@@ -31,6 +31,7 @@ import PdfStripSpec (pdfStripSpec)
 import PdfRenderSpec (pdfRenderSpec)
 import GfxTransportSpec (gfxTransportSpec)
 import RenderCacheSpec (renderCacheSpec)
+import DocModelSpec (docModelSpec)
 import qualified Cmedit.JxlVarDct as JVD
 import qualified Cmedit.Jxl as Jxl
 import qualified Control.Monad.ST as ST
@@ -10132,6 +10133,7 @@ main = do
   pdfRenderSpec check
   gfxTransportSpec check
   renderCacheSpec check
+  docModelSpec check
 
   -- Report -------------------------------------------------------------------
   (passed, failed) <- readIORef results

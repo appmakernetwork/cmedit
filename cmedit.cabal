@@ -109,6 +109,14 @@ library
                       Cmedit.PdfRender
                       Cmedit.PdfStrip
                       Cmedit.Docx
+                      Cmedit.DocModel
+                      Cmedit.TextShape
+                      Cmedit.DocObject
+                      Cmedit.DocLayoutTypes
+                      Cmedit.DocLayout
+                      Cmedit.Chart
+                      Cmedit.MathLayout
+                      Cmedit.DocxDraw
                       Cmedit.Xlsx
                       Cmedit.Formula
                       Cmedit.Epub
@@ -162,6 +170,7 @@ test-suite cmedit-test
                       PdfRenderSpec
                       GfxTransportSpec
                       RenderCacheSpec
+                      DocModelSpec
     build-depends:    base, cmedit, bytestring, directory, text, containers, time
     if !os(windows)
         build-depends: unix
