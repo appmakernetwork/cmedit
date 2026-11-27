@@ -36,13 +36,15 @@ module Cmedit.FontTT
   , glyphContours
   , contoursToPath
   , ttHeaderBBox
+  , gposKerning
   ) where
 
-import Data.Bits (testBit, shiftR, (.&.), shiftL, (.|.))
+import Data.Bits (testBit, shiftR, (.&.), shiftL, (.|.), popCount)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as BC
 import Data.Char (chr, ord)
 import qualified Data.IntMap.Strict as IM
+import qualified Data.IntSet as IS
 import Data.List (foldl')
 import qualified Data.Map.Strict as M
 import Data.Maybe (fromMaybe, listToMaybe, mapMaybe)
@@ -136,7 +138,42 @@ parseSfnt k bs = do
       italicAngle = if BS.length postT >= 8 then fixed1616 postT 4 else 0
       fixedPitch = BS.length postT >= 16 && u32 postT 12 /= 0
       kern = kernTable kernT
-      common f = f
+      gposT = fromMaybe BS.empty (tab "GPOS")
+      -- Vertical metrics (see the 'Font' fields for the conventions). The
+      -- line gap follows whichever table 'asc'/'desc' came from.
+      hheaUsed = BS.length hheaT >= 8 && (i16 hheaT 4 /= 0 || i16 hheaT 6 /= 0)
+      lineGap
+        | hheaUsed = if BS.length hheaT >= 10 then fromIntegral (i16 hheaT 8) else 0
+        | BS.length os2T >= 74 = fromIntegral (i16 os2T 72)
+        | otherwise = 0
+      hasTypo = BS.length os2T >= 74
+      hasWin = BS.length os2T >= 78
+      typoAsc = if hasTypo then fromIntegral (i16 os2T 68) else asc
+      typoDesc = if hasTypo then fromIntegral (i16 os2T 70) else desc
+      typoGap = if hasTypo then fromIntegral (i16 os2T 72) else lineGap
+      winAsc = if hasWin then fromIntegral (u16 os2T 74) else asc
+      winDesc = if hasWin then negate (fromIntegral (u16 os2T 76)) else desc
+      useTypo = BS.length os2T >= 64 && testBit fsSel 7
+      -- post: underlinePosition is the stroke's top, made the centre here.
+      postUl = BS.length postT >= 12 && i16 postT 10 > 0
+      ulThickU = fromIntegral (i16 postT 10) :: Double
+      ulPosU = fromIntegral (i16 postT 8) - ulThickU / 2
+      -- OS/2 yStrikeoutSize / yStrikeoutPosition, likewise top → centre.
+      hasStrike = BS.length os2T >= 30 && i16 os2T 26 > 0
+      stThickU = fromIntegral (i16 os2T 26) :: Double
+      stPosU = fromIntegral (i16 os2T 28) - stThickU / 2
+      metrics f =
+        let ulT = if postUl then ulThickU / em else fontUnderlineThick f
+            ulP = if postUl then ulPosU / em else fontUnderlinePos f
+        in f { fontLineGap = lineGap / em
+             , fontWinAscent = winAsc / em, fontWinDescent = winDesc / em
+             , fontTypoAscent = typoAsc / em, fontTypoDescent = typoDesc / em
+             , fontTypoLineGap = typoGap / em
+             , fontUseTypoMetrics = useTypo
+             , fontUnderlinePos = ulP, fontUnderlineThick = ulT
+             , fontStrikePos = if hasStrike then stPosU / em else 0.3 * asc / em
+             , fontStrikeThick = if hasStrike then stThickU / em else ulT }
+      common f = metrics f
         { fontNumGlyphs = numG
         , fontFamily = family, fontStyle = sub, fontFullName = nm 4
         , fontPSName = nm 6
@@ -169,6 +206,7 @@ parseSfnt k bs = do
             , fnName = \g -> if g >= 0 && g < numG then postNames g else Nothing
             , fnByName = byName
             , fnForCID = \c -> if c >= 0 && c < numG then Just c else Nothing
+            , fontGposKerning = gposKerning gposT
             }
       | Just (co, cl) <- M.lookup "CFF " tabs -> do
           cff <- parseCFF (slice co cl bs)
@@ -183,6 +221,9 @@ parseSfnt k bs = do
             , fontNumGlyphs = if numG > 0 then min numG (fontNumGlyphs cff) else fontNumGlyphs cff
             , fontAscent = asc / em, fontDescent = desc / em
             , fnAdvance = if nhm > 0 then \g -> advanceTT g * hscale else fnAdvance cff
+              -- GPOS values are sfnt units, like hmtx.
+            , fontGposKerning = let k = gposKerning gposT
+                                in if hscale == 1 then k else \l r -> k l r * hscale
             , fnName = \g -> case fnName cff g of
                                Nothing | g >= 0 && g < numG -> postNames g
                                r -> r
@@ -587,3 +628,180 @@ kernTable t
                    else if k < key then search (mid + 1) hi else search lo (mid - 1)
       in search 0 (n - 1)
 
+
+------------------------------------------------------------------------------
+-- GPOS pair kerning
+
+-- | Bounds on what one @GPOS@ table may make the kerning reader walk. Real
+-- fonts have a handful of kern lookups with a few dozen subtables between
+-- them; these caps only bite on a malformed or hostile table.
+maxGposScripts, maxGposFeatures, maxGposLookups, maxGposSubtables :: Int
+maxGposScripts = 256
+maxGposFeatures = 1024
+maxGposLookups = 64
+maxGposSubtables = 512
+
+-- | Horizontal pair kerning (glyph-space units, here the font's design
+-- units) from a @GPOS@ table, as a lookup @first -> second -> adjustment@.
+--
+-- What is read: the @kern@ feature of the default language system of the
+-- @latn@ script, else of @DFLT@, else of the first script that has one.
+-- Latin first, because the layouts this serves set Latin text and fonts
+-- file their Latin kerning there: DejaVu Sans's @DFLT@ names one small
+-- lookup and its @latn@ the class table that kerns A-V. (A lookup's
+-- coverage confines it to the glyphs it was built for, so a Latin lookup
+-- consulted for another script's glyphs simply finds nothing.) Then
+-- every lookup that feature names (each at most once, at most
+-- 'maxGposLookups'), whether type 2 (PairPos) directly or type 9
+-- (Extension) wrapping type 2; PairPos formats 1 (glyph pairs, binary
+-- searched) and 2 (class pairs), with Coverage formats 1 and 2 and
+-- ClassDef formats 1 and 2. A lookup's subtables are tried in order and the
+-- first that applies wins (format 1 applies when the pair is listed,
+-- format 2 whenever the first glyph is covered and both classes are in
+-- range, which is HarfBuzz's reading); the lookups' results are summed.
+--
+-- What is ignored: everything in the value records except the first
+-- glyph's XAdvance (so placement adjustments, the second glyph's record,
+-- vertical values and Device\/VariationIndex tables), the lookup flags
+-- (mark skipping is the caller's business: it asks about the two glyphs it
+-- considers adjacent), language systems other than the default, the
+-- required feature, other features, and every other lookup type.
+--
+-- Total and lazy: nothing is read until the first query, the feature and
+-- lookup lists are then resolved once (shared by every later query), and a
+-- query is a few binary searches per subtable. Every count is clamped to
+-- what the table can hold and to the caps above, so a garbage table costs
+-- bounded work and kerns nothing.
+gposKerning :: BS.ByteString -> Int -> Int -> Double
+gposKerning t
+  | BS.length t < 10 || u16 t 0 /= 1 || null subs = \_ _ -> 0
+  | otherwise = \l r -> fromIntegral (sum [ lookupKern sts l r | sts <- subs ])
+  where
+    len = BS.length t
+    -- A count of fixed-size records starting at @off@, clamped to the table.
+    countAt off recSize cap = max 0 (min cap (min (u16 t off) ((len - off - 2) `div` recSize)))
+    scriptList = u16 t 4
+    featureList = u16 t 6
+    lookupList = u16 t 8
+
+    -- The default LangSys of the preferred script.
+    scripts = [ (BC.unpack (slice r 4 t), u16 t (r + 4))
+              | i <- [0 .. countAt scriptList 6 maxGposScripts - 1]
+              , let r = scriptList + 2 + 6 * i ]
+    defaultLangSys so = let o = u16 t (scriptList + so) in [ scriptList + so + o | so > 0, o > 0 ]
+    langSys = case [ ls | tag <- ["latn", "DFLT"], Just so <- [lookup tag scripts], ls <- defaultLangSys so ]
+                   ++ [ ls | (_, so) <- scripts, ls <- defaultLangSys so ] of
+      (ls : _) -> Just ls
+      [] -> Nothing
+
+    -- Lookup indices of the kern features that LangSys names.
+    kernLookups = case langSys of
+      Nothing -> []
+      Just ls ->
+        let nF = u16 t featureList
+            fis = [ u16 t (ls + 6 + 2 * i) | i <- [0 .. countAt (ls + 4) 2 maxGposFeatures - 1] ]
+            feats = [ featureList + fo
+                    | fi <- fis, fi < nF
+                    , let r = featureList + 2 + 6 * fi
+                    , r + 6 <= len
+                    , slice r 4 t == BC.pack "kern"
+                    , let fo = u16 t (r + 4), fo > 0 ]
+            idxs = [ u16 t (f + 4 + 2 * i) | f <- feats, i <- [0 .. countAt (f + 2) 2 maxGposLookups - 1] ]
+        in take maxGposLookups (IS.toAscList (IS.fromList idxs))
+
+    -- Each kern lookup as its list of PairPos subtable offsets (absolute),
+    -- extensions unwrapped; the subtable total is capped across lookups.
+    subs = filter (not . null) (capSubs maxGposSubtables (map lookupSubs kernLookups))
+    capSubs _ [] = []
+    capSubs n (x : xs) | n <= 0 = []
+                       | otherwise = let x' = take n x in x' : capSubs (n - length x') xs
+    nLookups = u16 t lookupList
+    lookupSubs li
+      | li >= nLookups = []
+      | otherwise =
+          let lo = u16 t (lookupList + 2 + 2 * li)
+              l = lookupList + lo
+              ty = u16 t l
+              sts = [ l + u16 t (l + 6 + 2 * i) | lo > 0, i <- [0 .. countAt (l + 4) 2 maxGposSubtables - 1] ]
+          in case ty of
+               2 -> sts
+               9 -> [ st + off | st <- sts, u16 t st == 1, u16 t (st + 2) == 2
+                               , let off = u32 t (st + 4), off > 0, st + off < len ]
+               _ -> []
+
+    -- One lookup: the first applicable subtable's value.
+    lookupKern sts l r = case mapMaybe (\st -> pairPos st l r) sts of
+      (v : _) -> v
+      [] -> 0
+
+    pairPos st l r = case u16 t st of
+      1 -> do
+        ci <- coverage (st + u16 t (st + 2)) l
+        let vf1 = u16 t (st + 4); vf2 = u16 t (st + 6)
+            nSets = countAt (st + 8) 2 65535
+        if ci >= nSets then Nothing else do
+          let ps = st + u16 t (st + 10 + 2 * ci)
+              recSize = 2 + valueSize vf1 + valueSize vf2
+              n = countAt ps recSize 65535
+              search lo hi
+                | lo > hi = Nothing
+                | otherwise =
+                    let mid = (lo + hi) `div` 2
+                        rec = ps + 2 + recSize * mid
+                        g = u16 t rec
+                    in if g == r then Just (xAdvance vf1 (rec + 2))
+                       else if g < r then search (mid + 1) hi else search lo (mid - 1)
+          search 0 (n - 1)
+      2 -> do
+        _ <- coverage (st + u16 t (st + 2)) l
+        let vf1 = u16 t (st + 4); vf2 = u16 t (st + 6)
+            c1 = classOf (st + u16 t (st + 8)) l
+            c2 = classOf (st + u16 t (st + 10)) r
+            n1 = u16 t (st + 12); n2 = u16 t (st + 14)
+            recSize = valueSize vf1 + valueSize vf2
+            rec = st + 16 + recSize * (c1 * n2 + c2)
+        if c1 >= n1 || c2 >= n2 || rec + recSize > len then Nothing
+          else Just (xAdvance vf1 rec)
+      _ -> Nothing
+
+    -- Coverage index of a glyph.
+    coverage c g = case u16 t c of
+      1 -> let n = countAt (c + 2) 2 65535
+               search lo hi
+                 | lo > hi = Nothing
+                 | otherwise = let mid = (lo + hi) `div` 2; v = u16 t (c + 4 + 2 * mid)
+                               in if v == g then Just mid
+                                  else if v < g then search (mid + 1) hi else search lo (mid - 1)
+           in search 0 (n - 1)
+      2 -> let n = countAt (c + 2) 6 65535
+               search lo hi
+                 | lo > hi = Nothing
+                 | otherwise =
+                     let mid = (lo + hi) `div` 2; rr = c + 4 + 6 * mid
+                         s0 = u16 t rr; e0 = u16 t (rr + 2)
+                     in if g < s0 then search lo (mid - 1)
+                        else if g > e0 then search (mid + 1) hi
+                        else Just (u16 t (rr + 4) + g - s0)
+           in search 0 (n - 1)
+      _ -> Nothing
+
+    -- ClassDef class of a glyph (0 when unlisted).
+    classOf c g = case u16 t c of
+      1 -> let start = u16 t (c + 2); n = countAt (c + 4) 2 65535
+           in if g >= start && g < start + n then u16 t (c + 6 + 2 * (g - start)) else 0
+      2 -> let n = countAt (c + 2) 6 65535
+               search lo hi
+                 | lo > hi = 0
+                 | otherwise =
+                     let mid = (lo + hi) `div` 2; rr = c + 4 + 6 * mid
+                     in if g < u16 t rr then search lo (mid - 1)
+                        else if g > u16 t (rr + 2) then search (mid + 1) hi
+                        else u16 t (rr + 4)
+           in search 0 (n - 1)
+      _ -> 0
+
+    -- A ValueRecord's size, and its XAdvance (0 when the format omits it).
+    valueSize vf = 2 * popCount (vf .&. 0xFF)
+    xAdvance vf rec
+      | testBit vf 2 = i16 t (rec + 2 * popCount (vf .&. 0x3))
+      | otherwise = 0

@@ -40,6 +40,8 @@ module Cmedit.FontProvider
   , cacheLookup
   , cacheInsert
   , cacheFailed
+  , cacheAllocKeys
+  , maxFaceKey
   , maxCachedFonts
   , maxCachedFontBytes
   , maxFontFileBytes
@@ -53,6 +55,9 @@ module Cmedit.FontProvider
   , startDiscoveryWith
   , providerFiles
   , fontFor
+  , fontForClass
+  , allocFaceKeys
+  , allocFaceKey
   , facesForQueries
   , discoverFontFiles
   , trySync
@@ -121,6 +126,18 @@ fontFace key f =
           , faceKern = glyphKerning f }
 
 -- | One cached face.
+--
+-- __Face keys.__ Every key this module hands out, for a system face loaded
+-- through 'cacheInsert' or reserved by 'cacheAllocKeys' (an embedded font
+-- a document carries, a DOCX's de-obfuscated @.odttf@), comes from the one
+-- counter 'fcNextKey', which only ever increases and is only touched under
+-- the provider's lock: so no two faces of a session ever share a key, and a
+-- face evicted and reloaded gets a new one rather than its old one back.
+-- Keys start at 1 and stay below 'maxFaceKey', which is what lets
+-- 'Cmedit.PdfRenderFont.glyphKey' pack one with a 17-bit GID into its
+-- substitute-face key space (@glyphKey _ True key gid@); a front-end that
+-- draws embedded faces through the same packing can then never collide
+-- with a system face's glyphs in a scene's glyph cache.
 data CacheEntry = CacheEntry
   { ceFont  :: Font
   , ceKey   :: !Int    -- ^ Unique per loaded face, for the scene's glyph cache keys.
@@ -179,6 +196,24 @@ cacheInsert p bytes f c0 =
           case sortOn (ceUsed . snd) [ kv | kv@(q, _) <- M.toList (fcEntries c), q /= p ] of
             ((q, _) : _) -> evict c { fcEntries = M.delete q (fcEntries c) }
             [] -> c
+
+-- | The bound on face keys: 'Cmedit.PdfRenderFont.glyphKey' puts @key + 1@
+-- in bits 17..51. At one key per face loaded or embedded font opened, a
+-- session cannot get near it; 'cacheAllocKeys' still refuses to pass it.
+maxFaceKey :: Int
+maxFaceKey = 2 ^ (35 :: Int) - 2
+
+-- | Reserve @n@ fresh face keys (none for @n <= 0@, at most 4096 per call),
+-- from the same counter 'cacheInsert' uses, so they can never equal a key
+-- any other face of the session has or will have. Returns fewer (possibly
+-- none) only at 'maxFaceKey'.
+cacheAllocKeys :: Int -> FontCache -> ([Int], FontCache)
+cacheAllocKeys n c
+  | m <= 0 = ([], c)
+  | otherwise = ([k .. k + m - 1], c { fcNextKey = k + m })
+  where
+    k = fcNextKey c
+    m = max 0 (min (min 4096 n) (maxFaceKey + 1 - k))
 
 -- | Remember a file that did not parse (bounded).
 cacheFailed :: FilePath -> FontCache -> FontCache
@@ -322,7 +357,11 @@ discoverFontFiles roots = do
 -- font is installed at all, or none of the candidates loads. Background
 -- threads only: it may read a font file.
 fontFor :: FontProvider -> [FilePath] -> FontRequest -> IO (Maybe (Int, Font))
-fontFor fp files req = go (take fontCandidatesPer (substituteFor files req))
+fontFor fp files req = loadFirst fp (take fontCandidatesPer (substituteFor files req))
+
+-- The first of these files that loads, through the cache.
+loadFirst :: FontProvider -> [FilePath] -> IO (Maybe (Int, Font))
+loadFirst fp = go
   where
     go [] = pure Nothing
     go (p : ps) = do
@@ -339,6 +378,27 @@ fontFor fp files req = go (take fontCandidatesPer (substituteFor files req))
             case r of
               Right (Just (n, f)) -> let (x, c') = cacheInsert p n f c in pure (c', Just x)
               _ -> pure (cacheFailed p c, Nothing)
+
+-- | 'fontFor' with the substitution class given rather than derived from
+-- the family ('FontSys.substituteForClass'): a layout's per-character
+-- fallback ("a CJK face", "a math face", "a face for these symbols").
+fontForClass :: FontProvider -> [FilePath] -> FontClass -> FontRequest -> IO (Maybe (Int, Font))
+fontForClass fp files cls req = loadFirst fp (take fontCandidatesPer (substituteForClass files cls req))
+
+-- | Reserve @n@ face keys for fonts that do not come from a file this
+-- provider loads (embedded fonts), guaranteed distinct from every system
+-- face's key and from every other reservation (see 'CacheEntry').
+-- Exception-safe: a caller killed mid-call either got its keys or left the
+-- counter as it was.
+allocFaceKeys :: FontProvider -> Int -> IO [Int]
+allocFaceKeys fp n = modifyMVar (fpCache fp) $ \c ->
+  let (ks, c') = cacheAllocKeys n c in c' `seq` pure (c', ks)
+
+-- | One fresh face key ('allocFaceKeys'); 'Nothing' only at 'maxFaceKey'.
+allocFaceKey :: FontProvider -> IO (Maybe Int)
+allocFaceKey fp = do
+  ks <- allocFaceKeys fp 1
+  pure (case ks of (k : _) -> Just k; [] -> Nothing)
 
 -- Read and parse one font file (size-capped). Synchronous failures are the
 -- caller's to record; asynchronous ones propagate ('trySync').

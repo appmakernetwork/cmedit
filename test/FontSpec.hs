@@ -23,7 +23,10 @@ import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as BC
 import Data.Char (ord)
 import qualified Data.IntMap.Strict as IM
-import Data.List (foldl')
+import Data.List (foldl', nub)
+import qualified Data.Map.Strict as M
+import Data.Maybe (mapMaybe)
+import System.Directory (doesFileExist)
 import qualified Data.Text as T
 import Data.Word (Word8)
 import qualified Data.ByteString.Builder as BB
@@ -34,12 +37,20 @@ import Cmedit.Geom
 import Cmedit.Font
 import Cmedit.FontSys
 import Cmedit.FontT1 (encryptT1, decryptT1)
-import Cmedit.FontCore (cffStandardStrings)
+import Cmedit.FontCore (cffStandardStrings, u16, i16, u32)
+import Cmedit.FontTT (gposKerning)
+import Cmedit.FontProvider (emptyFontCache, cacheAllocKeys, cacheInsert, FontCache(..), maxFaceKey)
+import Cmedit.PdfObj (symbolEncodingNames)
+import Cmedit.PdfRenderFont (glyphKey)
 import qualified Data.Array as A
 
 fontSpec :: (String -> Bool -> IO ()) -> IO ()
 fontSpec check = do
   trueTypeTests check
+  metricsTests check
+  gposTests check
+  symbolTests check
+  providerKeyTests check
   cffTests check
   cidTests check
   type1Tests check
@@ -144,9 +155,13 @@ ttFontFuzz :: BS.ByteString
 ttFontFuzz = ttFontWith (take 6 ttGlyphs)
 
 ttFontWith :: [BS.ByteString] -> BS.ByteString
-ttFontWith glyphs = sfnt [0, 1, 0, 0]
+ttFontWith = ttFontWithT []
+
+-- | The TrueType fixture with tables added or replaced by tag.
+ttFontWithT :: [(String, BS.ByteString)] -> [BS.ByteString] -> BS.ByteString
+ttFontWithT extra glyphs = sfnt [0, 1, 0, 0] (M.toList (M.union (M.fromList extra) (M.fromList
   [ ("cmap", cmap), ("glyf", glyf), ("head", headT), ("hhea", hhea), ("hmtx", hmtx)
-  , ("kern", kern), ("loca", loca), ("maxp", maxp), ("name", name), ("post", post) ]
+  , ("kern", kern), ("loca", loca), ("maxp", maxp), ("name", name), ("post", post) ])))
   where
     nG = length glyphs
     padded = map (\g -> g <> BS.replicate (BS.length g `mod` 2) 0) glyphs
@@ -339,7 +354,10 @@ n = Left
 -- is 0x0e, then local and global subrs); acute; Aacute (endchar seac);
 -- "custom" (arithmetic + hflex), named from the String INDEX.
 cffFont :: BS.ByteString
-cffFont = buildCff "TestCFF" CffParts
+cffFont = buildCff "TestCFF" cffFontParts
+
+cffFontParts :: CffParts
+cffFontParts = CffParts
   { cpTop = \offs -> case offs of
       [(csO, _), (chO, _), (pO, pLen), _] ->
         dict [ (3, [I 391]), (4, [I 384]), (5, [I (-10), I (-20), I 900, I 800])
@@ -735,6 +753,10 @@ forceFont f =
      + a + b + c + d + e + g + x0 + y0 + x1 + y1 + fontAscent f + fontDescent f
      + maybe 0 fromIntegral (glyphForChar f 'A') + maybe 0 fromIntegral (glyphForCID f 1)
      + maybe 0 fromIntegral (glyphByName f "A") + glyphKerning f 1 2
+     + glyphGposKerning f 1 2 + glyphGposKerning f 2 1
+     + fontLineGap f + fontWinAscent f + fontWinDescent f + fontTypoAscent f + fontTypoDescent f
+     + fontTypoLineGap f + (if fontUseTypoMetrics f then 1 else 0)
+     + fontUnderlinePos f + fontUnderlineThick f + fontStrikePos f + fontStrikeThick f
 
 forceResult :: Either String Font -> Double
 forceResult (Left e) = fromIntegral (length e)
@@ -772,3 +794,375 @@ fuzzTests check = do
                         Just (w, rest) -> a <> BS.cons (w `xor` (1 `shiftL` (k `mod` 8))) rest
                         Nothing -> bs
     setByte k v bs = let (a, b) = BS.splitAt k bs in a <> BS.cons v (BS.drop 1 b)
+
+------------------------------------------------------------------------------
+-- Vertical and decoration metrics (plan 0043)
+
+-- | An OS/2 table (version 4, 78 bytes) with the fields the reader takes.
+os2Table :: Bool -> BS.ByteString
+os2Table useTypo = bytes (be16 4 ++ replicate 24 0
+  ++ be16 60 {- 26 yStrikeoutSize -} ++ be16 300 {- 28 yStrikeoutPosition -}
+  ++ replicate 32 0 ++ be16 (if useTypo then 0x80 else 0) {- 62 fsSelection -}
+  ++ replicate 4 0 ++ be16 750 ++ be16 ((-250) .&. 0xFFFF) ++ be16 90 {- 68..72 typo -}
+  ++ be16 950 ++ be16 270 {- 74 usWinAscent, 76 usWinDescent -})
+
+-- | post format 3 with an underline: position -120 (the top), thickness 40.
+postUl :: BS.ByteString
+postUl = bytes (be32 0x00030000 ++ be32 0 ++ be16 ((-120) .&. 0xFFFF) ++ be16 40 ++ replicate 20 0)
+
+-- | hhea with a line gap of 67.
+hheaGap :: BS.ByteString
+hheaGap = bytes (be32 0x00010000 ++ be16 800 ++ be16 ((-200) .&. 0xFFFF) ++ be16 67 ++ replicate 24 0 ++ be16 3)
+
+near :: Double -> Double -> Bool
+near a b = abs (a - b) < 1e-9
+
+-- | The metric fields as a list, for whole-record comparisons.
+metricList :: Font -> [Double]
+metricList f = [ fontLineGap f, fontWinAscent f, fontWinDescent f, fontTypoAscent f, fontTypoDescent f
+               , fontTypoLineGap f, fontUnderlinePos f, fontUnderlineThick f, fontStrikePos f, fontStrikeThick f ]
+
+metricsTests :: (String -> Bool -> IO ()) -> IO ()
+metricsTests check = do
+  case parseFont ttFont of
+    Left e -> check ("metrics: TT fixture parses (" ++ e ++ ")") False
+    Right f -> check "metrics: TT with no OS/2 and a zero-thickness post gets the defaults" $
+      and (zipWith near (metricList f) [0, 0.8, -0.2, 0.8, -0.2, 0, -0.1, 0.05, 0.24, 0.05])
+      && not (fontUseTypoMetrics f)
+  case parseFont (ttFontWithT [("OS/2", os2Table True), ("post", postUl), ("hhea", hheaGap)] ttGlyphs) of
+    Left e -> check ("metrics: TT+OS/2 fixture parses (" ++ e ++ ")") False
+    Right f -> do
+      check "metrics: hhea line gap, OS/2 typo and win (win descent negated), USE_TYPO_METRICS" $
+        near (fontLineGap f) 0.067 && near (fontWinAscent f) 0.95 && near (fontWinDescent f) (-0.27)
+        && near (fontTypoAscent f) 0.75 && near (fontTypoDescent f) (-0.25) && near (fontTypoLineGap f) 0.09
+        && fontUseTypoMetrics f && near (fontAscent f) 0.8 && near (fontDescent f) (-0.2)
+      check "metrics: post underline and OS/2 strikeout converted from the stroke's top to its centre" $
+        near (fontUnderlinePos f) (-0.14) && near (fontUnderlineThick f) 0.04
+        && near (fontStrikePos f) 0.27 && near (fontStrikeThick f) 0.06
+  check "metrics: fsSelection bit 7 clear reads False" $
+    either (const False) (not . fontUseTypoMetrics) (parseFont (ttFontWithT [("OS/2", os2Table False)] ttGlyphs))
+  -- No hhea: ascent and line gap both come from OS/2's typo values.
+  check "metrics: without hhea the line gap follows the OS/2 ascent" $
+    either (const False) (\f -> near (fontAscent f) 0.75 && near (fontLineGap f) 0.09)
+      (parseFont (sfnt [0, 1, 0, 0] [ (t, b) | (t, b) <- sfntTablesOf (ttFontWithT [("OS/2", os2Table False)] ttGlyphs), t /= "hhea" ]))
+  case parseFont cffFont of
+    Left e -> check ("metrics: CFF fixture parses (" ++ e ++ ")") False
+    Right f -> check "metrics: bare CFF derives from its FontBBox, CFF underline defaults" $
+      and (zipWith near (metricList f) [0, 0.8, -0.02, 0.8, -0.02, 0, -0.1, 0.05, 0.24, 0.05])
+  let cffUl = buildCff "TestCFF" cffFontParts
+        { cpTop = \o -> cpTop cffFontParts o <> dict [(1203, [I (-150)]), (1204, [I 70])] }
+  check "metrics: CFF Top DICT UnderlinePosition/Thickness (already the centre)" $
+    either (const False) (\f -> near (fontUnderlinePos f) (-0.15) && near (fontUnderlineThick f) 0.07
+                                && near (fontStrikeThick f) 0.07) (parseFont cffUl)
+  case parseFont pfa of
+    Left e -> check ("metrics: T1 fixture parses (" ++ e ++ ")") False
+    Right f -> check "metrics: Type 1 without FontInfo underline gets the defaults, bbox ascent" $
+      and (zipWith near (metricList f) [0, 0.8, -0.02, 0.8, -0.02, 0, -0.1, 0.05, 0.24, 0.05])
+  let t1Ul = BC.pack (concatMap (\l -> l ++ "\n" ++ (if l == "/isFixedPitch true def"
+                                                      then "/UnderlinePosition -133 def\n/UnderlineThickness 47 def\n" else ""))
+                                 (lines t1Clear)) <> t1Cipher
+  check "metrics: Type 1 FontInfo UnderlinePosition/Thickness" $
+    either (const False) (\f -> near (fontUnderlinePos f) (-0.133) && near (fontUnderlineThick f) 0.047) (parseFont t1Ul)
+  -- Real fonts, where installed: every field against an independent read
+  -- of the raw tables.
+  forM_ [ "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+        , "/usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf"
+        , "/usr/share/fonts/opentype/urw-base35/NimbusSans-Regular.otf"
+        , "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc" ] $ \path -> do
+    ex <- doesFileExist path
+    if not ex then pure () else do
+      bs <- BS.readFile path
+      case (parseFont bs, rawMetrics bs) of
+        (Right f, Just want) -> check ("metrics: " ++ path ++ " matches its raw hhea/OS/2/post") $
+          and (zipWith near (metricList f) want) && length want == 10
+          && fontUseTypoMetrics f == rawUseTypo bs
+        _ -> check ("metrics: " ++ path ++ " parses") False
+
+-- | The tables of a plain sfnt (face 0), for rebuilding fixtures.
+sfntTablesOf :: BS.ByteString -> [(String, BS.ByteString)]
+sfntTablesOf bs = [ (BC.unpack (BS.take 4 (BS.drop r bs)), BS.take (u32 bs (r + 12)) (BS.drop (u32 bs (r + 8)) bs))
+                  | i <- [0 .. u16 bs 4 - 1], let r = 12 + 16 * i ]
+
+-- | An independent reading of the metric fields, straight from the table
+-- directory of face 0 (collections included), for fonts with all of hhea,
+-- OS/2 (v2+) and post.
+rawTables :: BS.ByteString -> M.Map String BS.ByteString
+rawTables bs = M.fromList [ (BC.unpack (BS.take 4 (BS.drop r bs)), BS.take (u32 bs (r + 12)) (BS.drop (u32 bs (r + 8)) bs))
+                          | i <- [0 .. u16 bs (dir + 4) - 1], let r = dir + 12 + 16 * i ]
+  where dir = if BS.take 4 bs == BC.pack "ttcf" then u32 bs 12 else 0
+
+rawMetrics :: BS.ByteString -> Maybe [Double]
+rawMetrics bs = do
+  let t = rawTables bs
+  hd <- M.lookup "head" t; hh <- M.lookup "hhea" t; os <- M.lookup "OS/2" t; po <- M.lookup "post" t
+  let em = fromIntegral (u16 hd 18)
+      v = fromIntegral :: Int -> Double
+      ulT = v (i16 po 10); stT = v (i16 os 26)
+  pure (map (/ em) [ v (i16 hh 8), v (u16 os 74), negate (v (u16 os 76)), v (i16 os 68), v (i16 os 70)
+                   , v (i16 os 72), v (i16 po 8) - ulT / 2, ulT, v (i16 os 28) - stT / 2, stT ])
+
+rawUseTypo :: BS.ByteString -> Bool
+rawUseTypo bs = maybe False (\os -> u16 os 62 .&. 0x80 /= 0) (M.lookup "OS/2" (rawTables bs))
+
+------------------------------------------------------------------------------
+-- GPOS pair kerning (plan 0043)
+
+-- | A PairPos subtable: format 1 from (first, second, xAdvance) triples
+-- (with an XPlacement in front of each XAdvance, which must be skipped,
+-- and a second-glyph record behind it, which must be stepped over).
+pairPos1 :: [(Int, Int, Int)] -> BS.ByteString
+pairPos1 pairs = bytes (hdr ++ concat sets ++ cov)
+  where
+    firsts = nub (sortI [ a | (a, _, _) <- pairs ])
+    setFor a = [ (b, x) | (a', b, x) <- pairs, a' == a ]
+    setBytes a = be16 (length (setFor a)) ++ concat [ be16 b ++ be16 999 ++ be16 (x .&. 0xFFFF) ++ be16 7 | (b, x) <- sortP (setFor a) ]
+    hdrLen = 10 + 2 * length firsts
+    sets = map setBytes firsts
+    setOffs = scanl (+) hdrLen (map length sets)
+    covOff = last setOffs
+    hdr = be16 1 ++ be16 covOff ++ be16 0x0005 ++ be16 0x0004 ++ be16 (length firsts) ++ concatMap be16 (init setOffs)
+    cov = be16 1 ++ be16 (length firsts) ++ concatMap be16 firsts
+    sortI = foldr ins []
+    ins x [] = [x]
+    ins x (y : ys) = if x <= y then x : y : ys else y : ins x ys
+    sortP = foldr insP []
+    insP p [] = [p]
+    insP p (q : qs) = if fst p <= fst q then p : q : qs else q : insP p qs
+
+-- | A PairPos format 2 subtable: first glyphs 10..12 are class 1 (a
+-- ClassDef format 2 range; coverage format 2 over 10..13, so 13 is class
+-- 0), second glyphs 20..23 are classes 1, 2, 0, 1 (ClassDef format 1).
+-- Class (1,1) kerns -40, (1,2) -10, (0, 1) +5.
+pairPos2 :: BS.ByteString
+pairPos2 = bytes (hdr ++ recs ++ cov ++ cd1 ++ cd2)
+  where
+    c1n = 2; c2n = 3
+    val c1 c2 = case (c1, c2) of (1, 1) -> -40; (1, 2) -> -10; (0, 1) -> 5; _ -> 0 :: Int
+    recs = concat [ be16 (val c1 c2 .&. 0xFFFF) | c1 <- [0 .. c1n - 1], c2 <- [0 .. c2n - 1 :: Int] ]
+    hdrLen = 16
+    covOff = hdrLen + length recs
+    cov = be16 2 ++ be16 1 ++ be16 10 ++ be16 13 ++ be16 0
+    cd1Off = covOff + length cov
+    cd1 = be16 2 ++ be16 1 ++ be16 10 ++ be16 12 ++ be16 1
+    cd2Off = cd1Off + length cd1
+    cd2 = be16 1 ++ be16 20 ++ be16 4 ++ concatMap be16 [1, 2, 0, 1]
+    hdr = be16 2 ++ be16 covOff ++ be16 0x0004 ++ be16 0 ++ be16 cd1Off ++ be16 cd2Off ++ be16 c1n ++ be16 c2n
+
+-- | A GPOS table: one script (tag given) whose default LangSys names every
+-- feature, the features (tag, lookup indices), and the lookups (type,
+-- subtables). Type 9 lookups get each subtable wrapped in an Extension.
+gposWith :: [(String, [Int])] -> [(String, [Int])] -> [(Int, [BS.ByteString])] -> BS.ByteString
+gposWith scripts feats lookups = bytes (hdr ++ sl ++ fl ++ ll)
+  where
+    nF = length feats
+    -- Each script table: its default LangSys right behind it, naming the
+    -- given feature indices.
+    sTab fis = be16 4 ++ be16 0 ++ be16 0 ++ be16 0xFFFF ++ be16 (length fis) ++ concatMap be16 fis
+    sTabs = map (sTab . snd) scripts
+    sOffs = scanl (+) (2 + 6 * length scripts) (map length sTabs)
+    sl = be16 (length scripts) ++ concat [ map (fromIntegral . ord) tag ++ be16 o | ((tag, _), o) <- zip scripts sOffs ]
+         ++ concat sTabs
+    fTabs = [ be16 0 ++ be16 (length ls) ++ concatMap be16 ls | (_, ls) <- feats ]
+    fOffs = scanl (+) (2 + 6 * nF) (map length fTabs)
+    fl = be16 nF ++ concat [ map (fromIntegral . ord) tag ++ be16 o | ((tag, _), o) <- zip feats fOffs ] ++ concat fTabs
+    lTab (ty, subs) =
+      let subs' = if ty == 9 then [ be16 1 ++ be16 2 ++ be32 8 ++ BS.unpack st | st <- subs ] else map BS.unpack subs
+          hl = 6 + 2 * length subs'
+          so = scanl (+) hl (map length subs')
+      in be16 ty ++ be16 0 ++ be16 (length subs') ++ concatMap be16 (init so) ++ concat subs'
+    lTabs = map lTab lookups
+    lOffs = scanl (+) (2 + 2 * length lookups) (map length lTabs)
+    ll = be16 (length lookups) ++ concatMap be16 (init lOffs) ++ concat lTabs
+    hdr = be16 1 ++ be16 0 ++ be16 10 ++ be16 (10 + length sl) ++ be16 (10 + length sl + length fl)
+
+-- | The kerning fixture: lookup 0 two format-1 subtables (the first that
+-- lists a pair wins), lookup 1 an Extension around format 2, lookup 2 a
+-- second kern lookup that adds to lookup 0, lookup 3 a liga-only lookup
+-- that must not apply.
+gposFixture :: String -> BS.ByteString
+gposFixture script = gposWith [(script, [0, 1, 2])]
+  [ ("liga", [3]), ("kern", [0, 1]), ("kern", [2, 1]) ]
+  [ (2, [pairPos1 [(1, 2, -50), (1, 3, -30), (4, 2, 20)], pairPos1 [(1, 2, -999), (1, 5, -7)]])
+  , (9, [pairPos2])
+  , (2, [pairPos1 [(1, 2, -5)]])
+  , (2, [pairPos1 [(1, 2, 1000), (6, 6, 1000)]]) ]
+
+gposTests :: (String -> Bool -> IO ()) -> IO ()
+gposTests check = do
+  let k = gposKerning (gposFixture "DFLT")
+  check "GPOS: format 1 pairs, XPlacement skipped, second record stepped over, lookups summed" $
+    k 1 2 == -55 && k 1 3 == -30 && k 4 2 == 20 && k 2 1 == 0 && k 4 3 == 0
+  check "GPOS: within a lookup the first subtable listing the pair wins" $ k 1 5 == -7
+  check "GPOS: format 2 classes via Extension, coverage format 2, ClassDef formats 1 and 2" $
+    k 10 20 == -40 && k 12 21 == -10 && k 11 22 == 0 && k 11 23 == -40 && k 13 20 == 5 && k 14 20 == 0
+  check "GPOS: a lookup named by two kern features applies once; liga lookups never" $
+    k 6 6 == 0 && k 10 20 == -40
+  check "GPOS: the latn script's default LangSys when there is no DFLT" $
+    gposKerning (gposFixture "latn") 1 2 == -55
+  -- DejaVu Sans's shape: DFLT names a small lookup, latn the real table.
+  let both = gposWith [("DFLT", [0]), ("latn", [1]), ("cyrl", [0])] [("kern", [1]), ("kern", [0])]
+                      [(2, [pairPos1 [(1, 2, -50)]]), (2, [pairPos1 [(1, 2, -3)]])]
+  check "GPOS: latn's default LangSys is preferred over DFLT's" $ gposKerning both 1 2 == -50
+  check "GPOS: another script only as the last resort; empty or foreign tables kern nothing" $
+    gposKerning (gposFixture "cyrl") 1 2 == -55
+    && gposKerning BS.empty 1 2 == 0 && gposKerning (BS.replicate 64 0xFF) 1 2 == 0
+  case parseFont (ttFontWithT [("GPOS", gposFixture "DFLT")] ttGlyphs) of
+    Left e -> check ("GPOS: sfnt with GPOS parses (" ++ e ++ ")") False
+    Right f -> check "GPOS: reached through glyphGposKerning; glyphKerning stays the kern table's" $
+      glyphGposKerning f 1 2 == -55 && glyphKerning f 1 2 == -50 && glyphKerning f 4 2 == 0
+  check "GPOS: fonts without GPOS kern nothing through it" $
+    either (const False) (\f -> glyphGposKerning f 1 2 == 0) (parseFont ttFont)
+    && either (const False) (\f -> glyphGposKerning f 1 2 == 0) (parseFont cffFont)
+  -- Every truncation, and every bit flip, of the table must answer without
+  -- throwing (and in bounded time).
+  let g = gposFixture "DFLT"
+      pairs = [ (a, b) | a <- [0, 1, 4, 6, 10, 12, 13, 65535], b <- [0, 2, 3, 5, 6, 20, 21, 23] ]
+      run t = sum [ gposKerning t a b | (a, b) <- pairs ]
+      flipAt i = let (x, y) = BS.splitAt i g
+                 in case BS.uncons y of
+                      Just (w, rest) -> x <> BS.cons (w `xor` (1 `shiftL` (i `mod` 8))) rest
+                      Nothing -> g
+      variants = [ BS.take i g | i <- [0 .. BS.length g] ] ++ [ flipAt i | i <- [0 .. BS.length g - 1] ]
+                 ++ [ x <> BS.cons v (BS.drop 1 y) | i <- [0 .. BS.length g - 1], v <- [0, 0xFF], let (x, y) = BS.splitAt i g ]
+  r <- timeout 30000000 (try (evaluate (sum (map run variants))) :: IO (Either SomeException Double))
+  check "GPOS: truncations, bit flips and 0x00/0xFF bytes are total" $
+    case r of Just (Right _) -> True; _ -> False
+  -- A real font, when installed: its GPOS kerns something, and opening it
+  -- did not walk the table (the first query does).
+  let real = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+  ex <- doesFileExist real
+  if not ex then pure () else do
+    bs <- BS.readFile real
+    case parseFont bs of
+      Left _ -> check "GPOS: DejaVu Sans parses" False
+      Right f -> do
+        let gid c = maybe 0 id (glyphForChar f c)
+            kAV = glyphGposKerning f (gid 'A') (gid 'V')
+        check "GPOS: DejaVu Sans kerns A-V negatively, and not V-V" $
+          kAV < 0 && glyphGposKerning f (gid 'V') (gid 'V') == 0
+
+------------------------------------------------------------------------------
+-- Symbol fonts and the new substitution classes (plan 0043)
+
+symbolTests :: (String -> Bool -> IO ()) -> IO ()
+symbolTests check = do
+  let pua sf c = puaToUnicode sf (toEnum c)
+  check "PUA: Word's bullets" $
+    pua SymSymbol 0xF0B7 == Just '\x2022'
+    && pua SymWingdings 0xF0A7 == Just '\x25AA' && pua SymWingdings 0xF0D8 == Just '\x2B9A'
+    && pua SymWingdings 0xF0FC == Just '\x2714' && pua SymWingdings 0xF06C == Just '\x25CF'
+    && pua SymWingdings 0xF06E == Just '\x25A0' && pua SymWingdings 0xF071 == Just '\x2751'
+    && pua SymWingdings 0xF075 == Just '\x25C6' && pua SymWingdings 0xF076 == Just '\x2756'
+    && pua SymWingdings 0xF0A8 == Just '\x25FB' && pua SymWingdings 0xF0E0 == Just '\x1F86A'
+  check "PUA: byte codes too (Symbol text is Greek), and the table ends where it should" $
+    pua SymSymbol 0x61 == Just '\x3B1' && pua SymSymbol 0x44 == Just '\x394' && pua SymSymbol 0x57 == Just '\x3A9'
+    && pua SymSymbol 0xF0E5 == Just '\x2211' && pua SymSymbol 0xF0F2 == Just '\x222B' && pua SymSymbol 0xF0A5 == Just '\x221E'
+    && pua SymWingdings 0x5D == Just '\x2638' && pua SymWingdings 0x5E == Just '\x2648' && pua SymWingdings 0x69 == Just '\x2653'
+    && pua SymWingdings 0x81 == Just '\x2460' && pua SymWingdings 0x95 == Just '\x277F' && pua SymWingdings 0xC2 == Just '\x1F55B'
+    && pua SymWingdings 0xF0F0 == Just '\x21E8'
+    && pua SymDingbats 0x21 == Just '\x2701' && pua SymDingbats 0x6C == Just '\x25CF' && pua SymDingbats 0xFE == Just '\x27BE'
+    && pua SymDingbats 0xD4 == Just '\x2794' && pua SymDingbats 0xF0 == Nothing
+  check "PUA: no mapping outside the ranges, for empty codes, and for fonts without a table" $
+    pua SymSymbol 0xF000 == Nothing && pua SymSymbol 0x100 == Nothing && pua SymSymbol 0x1F == Nothing
+    && pua SymSymbol 0x60 == Nothing && pua SymWingdings 0xF0A0 == Nothing
+    && pua SymWingdings2 0xF0B7 == Nothing && pua SymWebdings 0x61 == Nothing
+  -- The Symbol table agrees with the standard-14 Symbol encoding's glyph
+  -- names wherever the AGL maps the name, except the deliberate Greek picks.
+  let agl = [ (c, ch) | (c, nm) <- IM.toList symbolEncodingNames, Just ch <- [aglNameToChar (BC.unpack nm)] ]
+      deliberate = [0x44, 0x57, 0x6D, 0xBD, 0xBE]
+      disagree = [ c | (c, ch) <- agl, c `notElem` deliberate, puaToUnicode SymSymbol (toEnum c) /= Just ch
+                     , fromEnum ch < 0xF000 ]
+  check ("PUA: Symbol agrees with the standard Symbol encoding by glyph name " ++ show disagree) (null disagree)
+  check "PUA: families as written" $
+    symbolFontOf (T.pack "Wingdings") == Just SymWingdings && symbolFontOf (T.pack "Wingdings 2") == Just SymWingdings2
+    && symbolFontOf (T.pack "Webdings") == Just SymWebdings && symbolFontOf (T.pack "Symbol") == Just SymSymbol
+    && symbolFontOf (T.pack "SymbolMT") == Just SymSymbol && symbolFontOf (T.pack "ZapfDingbats") == Just SymDingbats
+    && symbolFontOf (T.pack "Arial") == Nothing
+    && puaToUnicodeFor (T.pack "Wingdings") '\xF0D8' == Just '\x2B9A' && puaToUnicodeFor (T.pack "Calibri") '\xF0D8' == Nothing
+  check "PUA: candidates add common near-equivalents after the exact character" $
+    puaCandidates SymWingdings '\xF0D8' == "\x2B9A\x27A2\x25BA\x2192"
+    && puaCandidates SymWingdings '\xF0FC' == "\x2714\x2713" && puaCandidates SymSymbol '\xF0B7' == "\x2022"
+    && puaCandidates SymWebdings '\xF0B7' == ""
+  let linux = [ "/usr/share/fonts/truetype/" ++ f
+              | f <- [ "dejavu/DejaVuSans.ttf", "dejavu/DejaVuSerif.ttf", "dejavu/DejaVuMathTeXGyre.ttf"
+                     , "noto/NotoSansMath-Regular.ttf", "noto/NotoSansSymbols2-Regular.ttf", "noto/NotoSansSymbols-Regular.ttf"
+                     , "libreoffice/opens___.ttf", "ancient-scripts/Symbola_hint.ttf", "freefont/FreeSerif.ttf"
+                     , "droid/DroidSansFallbackFull.ttf", "hanazono/HanaMinA.ttf", "liberation/LiberationSans-Regular.ttf"
+                     , "liberation/LiberationSerif-Regular.ttf" ] ]
+           ++ [ "/usr/share/fonts/opentype/noto/" ++ f | f <- ["NotoSansCJK-Regular.ttc", "NotoSansCJK-Bold.ttc", "NotoSerifCJK-Regular.ttc"] ]
+           ++ [ "/usr/share/fonts/opentype/stix/STIXTwoMath-Regular.otf", "/usr/share/texmf/fonts/opentype/public/lm-math/latinmodern-math.otf"
+              , "/usr/share/fonts/opentype/urw-base35/StandardSymbolsPS.otf", "/usr/share/fonts/opentype/urw-base35/D050000L.otf" ]
+      windows = [ "C:\\Windows\\Fonts\\" ++ f | f <- [ "arial.ttf", "times.ttf", "cambria.ttc", "wingding.ttf", "WINGDNG2.TTF"
+                                                       , "seguisym.ttf", "msgothic.ttc", "msmincho.ttc", "YuGothR.ttc", "simsun.ttc"
+                                                       , "msyh.ttc", "msyhbd.ttc", "malgun.ttf", "batang.ttc", "mingliu.ttc", "msjh.ttc" ] ]
+      noCjk = filter (\f -> not (any (`isInfixS` f) ["CJK", "Droid", "Hana"])) linux
+      base f = reverse (takeWhile (\c -> c /= '/' && c /= '\\') (reverse f))
+      bestR files req = case substituteFor files req of (x : _) -> base x; [] -> ""
+      best files fam = bestR files (fontRequest (T.pack fam))
+      bestB files fam = bestR files (fontRequest (T.pack fam)) { frBold = True }
+  check "Sys: classes for the new families (full-width names folded)" $
+    map (\fam -> let (b, _, _) = parseFamilyName (T.pack fam) in classifyFamily b)
+        [ "Cambria Math", "STIX Two Math", "Wingdings", "Wingdings 3", "Webdings", "MS Gothic", "ＭＳ 明朝"
+        , "游ゴシック", "SimSun", "Microsoft YaHei", "Malgun Gothic", "PMingLiU", "Noto Sans CJK JP", "Cambria", "Symbol" ]
+      == [ ClsMath, ClsMath, ClsWingdings, ClsWingdings, ClsWingdings, ClsCJKSans, ClsCJKSerif
+         , ClsCJKSans, ClsCJKSerif, ClsCJKSans, ClsCJKSans, ClsCJKSerif, ClsCJKSans, ClsCambria, ClsSymbol ]
+  check "Sys: Cambria Math → the math faces, then serif" $
+    best linux "Cambria Math" == "STIXTwoMath-Regular.otf"
+    && best (filter (not . isInfixS "stix") linux) "Cambria Math" == "latinmodern-math.otf"
+    && best (filter (\f -> not (isInfixS "stix" f || isInfixS "lm-math" f)) linux) "Cambria Math" == "DejaVuMathTeXGyre.ttf"
+    && best (filter (\f -> not (any (`isInfixS` f) ["stix", "lm-math", "Math"])) linux) "Cambria Math" == "DejaVuSerif.ttf"
+    && best windows "Cambria Math" == "cambria.ttc"
+  check "Sys: Wingdings → the real file, else Unicode symbol faces" $
+    best windows "Wingdings" == "wingding.ttf" && best windows "Wingdings 2" == "WINGDNG2.TTF"
+    && best windows "Wingdings 3" == "seguisym.ttf"
+    && best linux "Wingdings" == "NotoSansSymbols2-Regular.ttf"
+    && best (filter (not . isInfixS "Symbols2") linux) "Webdings" == "Symbola_hint.ttf"
+  check "Sys: CJK families → pan-CJK collections, then the region's own fonts" $
+    best linux "MS Gothic" == "NotoSansCJK-Regular.ttc" && bestB linux "MS Gothic" == "NotoSansCJK-Bold.ttc"
+    && best linux "ＭＳ 明朝" == "NotoSerifCJK-Regular.ttc" && bestB linux "SimSun" == "NotoSerifCJK-Regular.ttc"
+    && best noCjk "MS Gothic" == "DejaVuSans.ttf"
+    && best (filter (not . isInfixS "CJK") linux) "Microsoft YaHei" == "DroidSansFallbackFull.ttf"
+    && best (filter (not . isInfixS "CJK") linux) "ＭＳ 明朝" == "HanaMinA.ttf"
+    && best (filter (not . isInfixS "CJK") linux) "SimSun" == "HanaMinA.ttf"
+    && bestB windows "SimSun" == "simsun.ttc"
+    && best windows "ＭＳ ゴシック" == "YuGothR.ttc" && best windows "MS Gothic" == "msgothic.ttc"
+    && best windows "宋体" == "simsun.ttc" && bestB windows "微软雅黑" == "msyhbd.ttc"
+    && best windows "맑은 고딕" == "malgun.ttf" && best windows "바탕" == "batang.ttc"
+    && best windows "新細明體" == "mingliu.ttc" && best windows "Noto Sans CJK TC" == "msjh.ttc"
+  check "Sys: substituteForClass forces the class; substituteFor is it at the derived class" $
+    bestR linux' (fontRequest (T.pack "Calibri")) == "DejaVuSans.ttf"
+    && (case substituteForClass linux' ClsCJKSans (fontRequest (T.pack "Calibri")) of (x : _) -> base x == "NotoSansCJK-Regular.ttc"; _ -> False)
+    && all (\fam -> let req = fontRequest (T.pack fam); (b, _, _) = parseFamilyName (T.pack fam)
+                    in substituteFor linux' req == substituteForClass linux' (classifyFamily b) req)
+           ["Helvetica", "Cambria Math", "Wingdings", "MS Mincho", "serif", "Nope"]
+  where
+    isInfixS a b = any (\t -> take (length a) t == a) (tailsS b)
+    tailsS [] = [[]]
+    tailsS xs@(_ : r) = xs : tailsS r
+    linux' = [ "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf"
+             , "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf" ]
+
+------------------------------------------------------------------------------
+-- Face keys for embedded fonts (plan 0043)
+
+providerKeyTests :: (String -> Bool -> IO ()) -> IO ()
+providerKeyTests check = do
+  let f = either (const (error "fixture")) id (parseFont ttFont)
+      -- Interleave system-face loads and reservations; every key handed out
+      -- must be fresh, including after an eviction-driven reload.
+      step (c, acc) (i :: Int)
+        | i `mod` 3 == 0 = let ((k, _), c') = cacheInsert ("/f" ++ show (i `mod` 20)) 1000 f c in (c', k : acc)
+        | otherwise = let (ks, c') = cacheAllocKeys (i `mod` 5) c in (c', ks ++ acc)
+      (cEnd, keys) = foldl' step (emptyFontCache, []) [0 .. 300]
+  check "keys: system loads and reservations never share a key" $
+    length keys == length (nub keys) && all (> 0) keys && fcNextKey cEnd == maximum keys + 1
+  check "keys: n <= 0 reserves nothing; a call is capped; maxFaceKey is never passed" $
+    fst (cacheAllocKeys 0 emptyFontCache) == [] && fst (cacheAllocKeys (-3) emptyFontCache) == []
+    && length (fst (cacheAllocKeys 100000 emptyFontCache)) == 4096
+    && fst (cacheAllocKeys 5 emptyFontCache { fcNextKey = maxFaceKey }) == [maxFaceKey]
+    && fst (cacheAllocKeys 5 emptyFontCache { fcNextKey = maxFaceKey + 1 }) == []
+  check "keys: distinct keys pack to distinct glyph keys, even at the bound" $
+    let ks = [1, 2, 3, maxFaceKey - 1, maxFaceKey]
+        gks = [ glyphKey 0 True k g | k <- ks, g <- [0, 1, 0x1ffff] ]
+    in length gks == length (nub gks) && all (> 0) gks
+       && all (\k -> glyphKey 0 True k 5 /= glyphKey 7 False 0 5) ks

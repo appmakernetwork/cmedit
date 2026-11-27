@@ -73,6 +73,7 @@ module Cmedit.PdfRenderFont
   , splitCodes
   , cmapCid
   , toUnicodeFirst
+  , glyphKey
   ) where
 
 import Data.Array (Array, listArray, (!), bounds)
@@ -227,6 +228,15 @@ chooseProgram f fu lookupSub d descr = case embeddedProgram f fu descr of
       Just (k, fnt) -> (Just (k, fnt, True), notes, fu')
       Nothing -> (Nothing, notes, fu')
 
+-- | The scene glyph-cache key of a glyph: @glyphKey fid False _ gid@ for a
+-- font embedded in the PDF (@fid@ its object number; negative: never
+-- cached), @glyphKey _ True key gid@ for a face with a
+-- "Cmedit.FontProvider" key. The two halves are disjoint (bit 52), and
+-- within the second a key below 'Cmedit.FontProvider.maxFaceKey' packs
+-- injectively with any GID below 2^17; so any front-end that draws every
+-- face it did not get from the PDF itself through provider keys (system
+-- faces from 'Cmedit.FontProvider.fontFor', embedded faces from
+-- 'Cmedit.FontProvider.allocFaceKeys') can never collide.
 glyphKey :: Int -> Bool -> Int -> Int -> Int
 glyphKey fid isSub subKey gid
   | isSub = (1 `shiftL` 52) .|. ((subKey + 1) `shiftL` 17) .|. (gid .&. 0x1ffff)

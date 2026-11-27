@@ -52,6 +52,18 @@ module Cmedit.Font
   , fontDescent
   , fontBBox
   , fontIsCID
+    -- * Vertical and decoration metrics (ems; descents negative)
+  , fontLineGap
+  , fontWinAscent
+  , fontWinDescent
+  , fontTypoAscent
+  , fontTypoDescent
+  , fontTypoLineGap
+  , fontUseTypoMetrics
+  , fontUnderlinePos
+  , fontUnderlineThick
+  , fontStrikePos
+  , fontStrikeThick
     -- * Glyphs
   , glyphPath
   , glyphAdvance
@@ -60,6 +72,7 @@ module Cmedit.Font
   , glyphForChar
   , glyphForCID
   , glyphKerning
+  , glyphGposKerning
     -- * Encodings and character maps
   , fontCmaps
   , cmapLookup
@@ -198,6 +211,14 @@ glyphForCID = fnForCID
 -- | Pair kerning between two GIDs, glyph-space units.
 glyphKerning :: Font -> Int -> Int -> Double
 glyphKerning = fontKerning
+
+-- | Pair kerning between two GIDs from OpenType @GPOS@ (the @kern@
+-- feature's PairPos lookups), glyph-space units; 0 when the font has none.
+-- Kept apart from 'glyphKerning' (legacy @kern@ only), which the PDF and
+-- SVG renderers use: a layout that wants @GPOS@ kerning asks for it, and
+-- decides itself whether to prefer it (see 'Cmedit.FontTT.gposKerning').
+glyphGposKerning :: Font -> Int -> Int -> Double
+glyphGposKerning = fontGposKerning
 
 -- | A cmap subtable by (platform, encoding), e.g. @(3,1)@ Windows Unicode
 -- BMP, @(3,0)@ Windows Symbol, @(1,0)@ Mac Roman, @(3,10)@ full Unicode.
