@@ -601,7 +601,8 @@ logic unit-testable without a terminal.
 | `Cmedit.About` | The About box's animated wordmark (pure frame→cells generation) |
 | `Cmedit.Render` | Model → cell grid, and the diff to escape codes |
 | `Cmedit.PdfRender` (+ `PdfRenderFont`, `PdfRenderShade`) | PDF page → scene for the page view: the graphics state, text with PDF's own widths (substitute fonts stretched to them), forms/Type 3/patterns shared via `CTransform`, shadings and meshes, transparency, annotation appearances |
-| `Cmedit.PdfStrip` | The PDF page view's fit-width layout: an anchor-based continuous column of pages, page bands rendered once and composited (or placed by source rectangle on kitty), screen ↔ page coordinates for the select tool, highlight tinting |
+| `Cmedit.PageGlyph` | One positioned character of a rendered page (scene-space box, text, direction): the format-neutral unit of the page view's select tool |
+| `Cmedit.PageStrip` | The PDF page view's fit-width layout: an anchor-based continuous column of pages, page bands rendered once and composited (or placed by source rectangle on kitty), screen ↔ page coordinates for the select tool, highlight tinting |
 | `Cmedit.PdfObj` | The PDF object layer shared by the reading view and the page renderer: lexer, object scan, object streams, filters, content tokenizer, page tree, the document budget (`Fuel`) |
 | `Cmedit.PdfImage` / `Cmedit.PdfFunc` / `Cmedit.Ccitt` | PDF image XObjects and inline images → RGBA (every colour space, masks, CMYK JPEG); PDF functions (sampled, exponential, stitching, PostScript calculator); CCITT fax G3/G4 |
 | `Cmedit.Jobs` | Background-job supervision: one job per kind, newest cancels the previous, forked unmasked so a kill is immediate |

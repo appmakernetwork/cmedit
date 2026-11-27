@@ -25,7 +25,7 @@ import Cmedit.History (pushHist)
 import Cmedit.Width (colToDisplay, displayToCol, textCells, wrapLine)
 import qualified Cmedit.Zip as Zip
 import Cmedit.ConfigFile
-  ( Config(..), ThemeName(..), PdfViewMode(..), PdfFit(..), PdfDrag(..), defaultConfig, RecentEntry(..)
+  ( Config(..), ThemeName(..), PageViewMode(..), PageFit(..), PageDrag(..), defaultConfig, RecentEntry(..)
   , maxRecentEntries, maxHistoryEntries, SessionSummary(..) )
 import Cmedit.Menu
 import Cmedit.Dialog
@@ -50,7 +50,7 @@ import Cmedit.Gfx (gfxFit, maxGfxPixels)
 import Cmedit.VecView (VecDoc(..), SceneSize(..), emptyVecDoc, vecDims, placeholderImage)
 import Cmedit.Scene (Scene)
 import Cmedit.Geom (Rect(..))
-import Cmedit.PdfStrip (TileKey(..), TileBits(..), HlRect(..))
+import Cmedit.PageStrip (TileKey(..), TileBits(..), HlRect(..))
 import qualified Data.Map.Strict as M
 import qualified Data.IntMap.Strict as IM
 import Cmedit.Pager (PagerDoc(..), pagerStatus)
@@ -58,11 +58,12 @@ import Cmedit.Rtf (RtfDoc(..))
 import qualified Cmedit.Rtf as Rtf
 import Cmedit.Xlsx (Workbook(..))
 import qualified Cmedit.Xlsx as Xlsx
+import Cmedit.PageGlyph (PageGlyph)
 import Cmedit.Pdf (PdfDoc(..))
 import qualified Cmedit.Pdf as Pdf
 import qualified Cmedit.PdfObj as PO
-import Cmedit.PdfStrip (StripGeom(..), Piece(..))
-import qualified Cmedit.PdfStrip as St
+import Cmedit.PageStrip (StripGeom(..), Piece(..))
+import qualified Cmedit.PageStrip as St
 import qualified Cmedit.Pager as Pg
 import Cmedit.Syntax (HlCache, CommentSyntax(..), langComment, langForPath)
 import Cmedit.Lint
@@ -149,7 +150,7 @@ data Document = Document
   , docCsvStash      :: !(Maybe CsvView)  -- ^ Table model kept while in plain-text view (preserves CSV undo).
   , docImage         :: !(Maybe ImageDoc) -- ^ Image-view model when this doc is an image.
   , docSvgStash      :: !(Maybe ImageDoc) -- ^ An SVG's picture-view model kept while its source is showing (see 'edSvgStash').
-  , docPdfView       :: !(Maybe PdfView)  -- ^ The PDF page view's state (see 'edPdfView'); its scenes are dropped while inactive.
+  , docPageView      :: !(Maybe PageView) -- ^ The PDF page view's state (see 'edPageView'); its scenes are dropped while inactive.
   , docPager         :: !(Maybe PagerDoc) -- ^ Paged read-only view when this doc is too big to load.
   , docRtf           :: !(Maybe RtfDoc)   -- ^ Formatted read-only view when this doc is an RTF file being shown as a document.
   , docPdf           :: !(Maybe PdfDoc)   -- ^ Reading view when this doc is a PDF.
@@ -419,7 +420,7 @@ bufferlessImage = maybe False (isNothing . idVec)
 activeVec :: Editor -> Maybe VecDoc
 activeVec ed = edImage ed >>= idVec
 
--- | The PDF page view's state, per document (see 'PdfView').
+-- | The PDF page view's state, per document (see 'PageView').
 --
 -- __The page view is a mode of the PDF view, not an image document.__ The
 -- document stays 'edPdf' (its pages, Go To page, its disabled actions, its
@@ -427,7 +428,7 @@ activeVec ed = edImage ed >>= idVec
 -- ('pvPic', an ordinary vector 'ImageDoc' whose 'vdSeq' is the page it holds)
 -- and borrows the whole picture machinery through 'activePicture'/
 -- 'modPicture': fit, zoom crops, drag-to-zoom, the cell raster, the overlay.
-data PdfView = PdfView
+data PageView = PageView
   { pvOn          :: !Bool    -- ^ The page view is showing (False: the reflow view).
   , pvManual      :: !Bool    -- ^ The user chose the mode (Alt+T); @pdf-view = auto@ never overrides it.
   , pvAutoPending :: !Bool    -- ^ Auto chose reflow for want of pixel caps; switch once, if they arrive.
@@ -450,10 +451,10 @@ data PdfView = PdfView
     -- with the window still there returns to 'pvPage' exactly; the reflow
     -- window cannot always show the page's start (a short document clamps
     -- the scroll), so deriving the page from it again would lose the page.
-  , pvFit         :: !PdfFit
+  , pvFit         :: !PageFit
     -- ^ The layout: one page fitted in the window ('pvPic', turned page by
-    -- page), or the continuous fit-width column ("Cmedit.PdfStrip").
-  , pvDrag        :: !PdfDrag  -- ^ What a drag does: zoom into the box, or select the text in it.
+    -- page), or the continuous fit-width column ("Cmedit.PageStrip").
+  , pvDrag        :: !PageDrag  -- ^ What a drag does: zoom into the box, or select the text in it.
   , pvAnchor      :: !Int
     -- ^ Fit width: the page at the view's top edge. 'pvPage' is then the
     -- page the view is /on/ (the most visible one), kept in step with it.
@@ -471,7 +472,7 @@ data PdfView = PdfView
     -- on a pixel terminal, sub-pixels for the cell picture), made once on
     -- jobs and composited per frame. Held to the view's neighbourhood.
   , pvTileFailed  :: ![TileKey]  -- ^ Bands whose raster failed: not asked for again.
-  , pvGlyphs      :: !(IM.IntMap [Pdf.PdfGlyph])
+  , pvGlyphs      :: !(IM.IntMap [PageGlyph])
     -- ^ Positioned characters of the pages parsed in this opening (they
     -- arrive with the page's scene), for the select tool. Small; held for
     -- the pages near the current one.
@@ -479,14 +480,14 @@ data PdfView = PdfView
     -- ^ A drag in progress over the page view, in text-area cells (anchor
     -- row and column, current row and column). Drawn as a rubber band; what
     -- it does on release depends on 'pvDrag'.
-  , pvSel         :: !(Maybe PdfBoxSel)  -- ^ The text the select tool took.
+  , pvSel         :: !(Maybe PageBoxSel)  -- ^ The text the select tool took.
   } deriving (Show)
 
 -- | A box selection in the page view: per page, the rectangle the user drew
 -- (page points), the characters inside it, their text, and one highlight
 -- rectangle per line. Stored in page coordinates, so it survives scrolling,
 -- zooming and a change of layout.
-data PdfBoxSel = PdfBoxSel
+data PageBoxSel = PageBoxSel
   { bsBoxes :: ![(Int, Rect)]
   , bsRects :: ![(Int, Rect)]
   , bsText  :: !Text
@@ -515,7 +516,7 @@ stripPixel :: Editor -> Bool
 stripPixel = edGfxCaps
 
 -- | The layout's geometry for the active document.
-stripGeomOf :: Editor -> PdfDoc -> PdfView -> StripGeom
+stripGeomOf :: Editor -> PdfDoc -> PageView -> StripGeom
 stripGeomOf ed pd pv =
   let lo = computeLayout ed
       tw = max 0 (loTextWidth lo); th = max 0 (loTextHeight lo)
@@ -532,8 +533,8 @@ stripGeomOf ed pd pv =
 
 -- | The geometry, the anchor in its pixels and the horizontal pan, when the
 -- fit-width layout is showing.
-stripState :: Editor -> Maybe (PdfDoc, PdfView, StripGeom, St.Anchor, Int)
-stripState ed = case (edPdf ed, edPdfView ed) of
+stripState :: Editor -> Maybe (PdfDoc, PageView, StripGeom, St.Anchor, Int)
+stripState ed = case (edPdf ed, edPageView ed) of
   (Just pd, Just pv) | pageStripOn ed ->
     let g = stripGeomOf ed pd pv
         a = (pvAnchor pv, St.offToPx g (pvAnchor pv) (pvOff pv))
@@ -542,12 +543,12 @@ stripState ed = case (edPdf ed, edPdfView ed) of
   _ -> Nothing
 
 -- | The scene id the bands of page @k@ would be drawn from (-1: none yet).
-stripSceneOf :: PdfView -> Int -> Int
+stripSceneOf :: PageView -> Int -> Int
 stripSceneOf pv k = maybe (-1) psSceneId (lookup k (pvScenes pv))
 
 -- Every band the pieces overlapping rows @[lo, hi)@ need (pages with a
 -- scene only), in order.
-stripTileKeys :: Editor -> PdfView -> StripGeom -> St.Anchor -> Int -> Int -> Int -> [TileKey]
+stripTileKeys :: Editor -> PageView -> StripGeom -> St.Anchor -> Int -> Int -> Int -> [TileKey]
 stripTileKeys ed pv g a pan lo hi =
   [ k | pc <- St.piecesIn g a lo hi, stripSceneOf pv (pcPage pc) >= 0
       , k <- St.tilesFor g pan (not (stripPixel ed)) (stripSceneOf pv) pc lo hi ]
@@ -562,7 +563,7 @@ stripScreenReady ed = case stripState ed of
 
 -- | Is the active document's page view in the continuous fit-width layout?
 pageStripOn :: Editor -> Bool
-pageStripOn ed = pageViewOn ed && maybe False ((== PdfFitWidth) . pvFit) (edPdfView ed)
+pageStripOn ed = pageViewOn ed && maybe False ((== PageFitWidth) . pvFit) (edPageView ed)
 
 -- | A cached page scene.
 data PageScene = PageScene
@@ -573,26 +574,31 @@ data PageScene = PageScene
   , psSize    :: !SceneSize   -- ^ Measured by the job ('Cmedit.VecView.measureScene'), never on this thread.
   } deriving (Show)
 
--- | Is the active document's PDF page view showing?
+-- | Is the active document's page view showing?
+--
+-- Only a PDF has a page view today, hence the 'edPdf' test. The invariant it
+-- will become, once another format has pages: 'edPageView' is 'Just' iff the
+-- active document has a graphical page source ('edPdf', or a future
+-- 'edDocx'), at which point this test is just 'pvOn'.
 pageViewOn :: Editor -> Bool
-pageViewOn ed = isJust (edPdf ed) && maybe False pvOn (edPdfView ed)
+pageViewOn ed = isJust (edPdf ed) && maybe False pvOn (edPageView ed)
 
 -- | The picture the image-view machinery works on: an image document's, or
 -- the PDF page view's current page. Not the fit-width layout's: that shows
--- several pages at once and has machinery of its own ("Cmedit.PdfStrip"),
+-- several pages at once and has machinery of its own ("Cmedit.PageStrip"),
 -- so every single-picture path (the fit, zoom crops, the cell raster, the
 -- overlay) is simply off while it shows.
 activePicture :: Editor -> Maybe ImageDoc
 activePicture ed = case edImage ed of
   Just i -> Just i
-  Nothing | pageViewOn ed, not (pageStripOn ed) -> fmap pvPic (edPdfView ed)
+  Nothing | pageViewOn ed, not (pageStripOn ed) -> fmap pvPic (edPageView ed)
           | otherwise -> Nothing
 
 -- | Update the picture 'activePicture' returns (no-op without one).
 modPicture :: (ImageDoc -> ImageDoc) -> Editor -> Editor
 modPicture f ed = case edImage ed of
   Just i -> ed { edImage = Just (f i) }
-  Nothing | pageViewOn ed, not (pageStripOn ed), Just pv <- edPdfView ed -> ed { edPdfView = Just pv { pvPic = f (pvPic pv) } }
+  Nothing | pageViewOn ed, not (pageStripOn ed), Just pv <- edPageView ed -> ed { edPageView = Just pv { pvPic = f (pvPic pv) } }
           | otherwise -> ed
 
 -- | The vector side of 'activePicture'.
@@ -707,9 +713,9 @@ data Editor = Editor
     -- ^ Mirrored by the driver before each frame: a pixel placement of the
     -- active vector picture, for the current view, is in hand. Until it is,
     -- the cell picture stays painted (see 'imageOverlayActive').
-  , edPdfView       :: !(Maybe PdfView)
+  , edPageView      :: !(Maybe PageView)
     -- ^ The PDF page view's state, when the active document is a PDF (per
-    -- document: 'docPdfView'). 'Nothing' for every other document.
+    -- document: 'docPageView'). 'Nothing' for every other document.
   , edSvgStash      :: !(Maybe ImageDoc)
     -- ^ An SVG's picture-view model, kept while its source is showing (Alt+T):
     -- toggling back reuses it outright when the buffer has not been edited
@@ -890,7 +896,7 @@ newEditor size cfg = Editor
   , edCsvStash      = Nothing
   , edImage         = Nothing
   , edSvgStash      = Nothing
-  , edPdfView       = Nothing
+  , edPageView       = Nothing
   , edVecClock      = 1
   , edFontsReady    = False
   , edVecGfxReady   = False
@@ -1117,7 +1123,7 @@ imageOverlayWanted ed = case activePicture ed of
     -- placed at a pixel: there the cells (with their border) still show.
     dragOk idoc
       | edGfxKitty ed && isNothing (edCellPx ed) =
-          isNothing (idDrag idoc) && maybe True (\pv -> isNothing (pvBox pv) && isNothing (pvSel pv)) (edPdfView ed)
+          isNothing (idDrag idoc) && maybe True (\pv -> isNothing (pvBox pv) && isNothing (pvSel pv)) (edPageView ed)
       | otherwise = True
 
 -- | Do pixels cover the fit-width layout this frame? (Its 'imageOverlayActive':
@@ -1309,7 +1315,7 @@ pictureShown ed = isJust (activePicture ed) || pageStripOn ed
 
 -- | Does a drag over the PDF page view select text (the select tool)?
 pdfSelectTool :: Editor -> Bool
-pdfSelectTool ed = pageViewOn ed && maybe False ((== PdfDragSelect) . pvDrag) (edPdfView ed)
+pdfSelectTool ed = pageViewOn ed && maybe False ((== PageDragSelect) . pvDrag) (edPageView ed)
 
 -- | Can the picture be dragged around (Ctrl+drag, middle drag)? When it is
 -- zoomed in, and always in the PDF fit-width column (which scrolls).
@@ -1439,7 +1445,7 @@ scrollBarInfo ed
           end = max 1e-9 (St.anchorFraction g (St.maxAnchor g))
           win = round (min 1 (St.anchorFraction g a / end) * fromIntegral (total - h))
       in if h > 0 then Just (loCols lo - 1, loTextTop lo, h, total, max 0 (min (total - h) win)) else Nothing
-  | pageViewOn ed, cfgScrollBarV (edConfig ed), Just pv <- edPdfView ed =
+  | pageViewOn ed, cfgScrollBarV (edConfig ed), Just pv <- edPageView ed =
       let lo = computeLayout ed
           h = loTextHeight lo
       in if pvPages pv > 1 && h > 0

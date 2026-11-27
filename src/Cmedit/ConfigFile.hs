@@ -15,9 +15,9 @@ module Cmedit.ConfigFile
   ( -- * Configuration
     Config(..)
   , ThemeName(..)
-  , PdfViewMode(..)
-  , PdfFit(..)
-  , PdfDrag(..)
+  , PageViewMode(..)
+  , PageFit(..)
+  , PageDrag(..)
   , defaultConfig
   , parseConfigText
   , updateConfigText
@@ -91,18 +91,18 @@ data ThemeName = ThemeDark | ThemeLight | ThemeAuto | ThemeCherryBlossom
 
 -- | How a PDF opens: its page as a picture, its text reflowed, or the page
 -- when the terminal can show pixels and the reflow otherwise.
-data PdfViewMode = PdfViewAuto | PdfViewPage | PdfViewReflow
+data PageViewMode = PageViewAuto | PageViewPage | PageViewReflow
   deriving (Eq, Show)
 
 -- | How the PDF page view lays pages out: one page fitted inside the window
 -- (turned page by page), or every page as wide as the window in one
 -- continuous column, scrolled smoothly past the page breaks.
-data PdfFit = PdfFitPage | PdfFitWidth
+data PageFit = PageFitPage | PageFitWidth
   deriving (Eq, Show)
 
 -- | What dragging a rectangle over the PDF page view does: zoom into it, or
 -- select the text inside it (Ctrl+C copies).
-data PdfDrag = PdfDragZoom | PdfDragSelect
+data PageDrag = PageDragZoom | PageDragSelect
   deriving (Eq, Show)
 
 data Config = Config
@@ -122,9 +122,9 @@ data Config = Config
   , cfgTheme          :: !ThemeName
   , cfgPagedView      :: !Bool   -- ^ Offer the read-only paged view for files too large to load, instead of refusing them.
   , cfgSvgPicture     :: !Bool   -- ^ @svg-view = picture@: open an SVG as its picture (Alt+T shows the source); @source@ opens the markup.
-  , cfgPdfView        :: !PdfViewMode -- ^ @pdf-view@: how a PDF opens (Alt+T switches either way).
-  , cfgPdfFit         :: !PdfFit      -- ^ @pdf-fit@: the page view's layout a PDF opens in (W switches).
-  , cfgPdfDrag        :: !PdfDrag     -- ^ @pdf-drag@: what a drag over the page view does (S switches).
+  , cfgPdfView        :: !PageViewMode -- ^ @pdf-view@: how a PDF opens (Alt+T switches either way).
+  , cfgPdfFit         :: !PageFit      -- ^ @pdf-fit@: the page view's layout a PDF opens in (W switches).
+  , cfgPdfDrag        :: !PageDrag     -- ^ @pdf-drag@: what a drag over the page view does (S switches).
   , cfgDebugStats     :: !Bool   -- ^ Show live session counters (frames, heap, jobs) on the status bar.
   , cfgLint           :: !Bool                -- ^ Master switch for external-linter diagnostics.
   , cfgLintOn         :: ![(LinterId, Bool)]  -- ^ Per-linter enable flags, one entry per 'Cmedit.Lint.linters' row.
@@ -148,9 +148,9 @@ defaultConfig = Config
   , cfgTheme          = ThemeAuto   -- follow the terminal background; dark when undetectable
   , cfgPagedView      = True
   , cfgSvgPicture     = True
-  , cfgPdfView        = PdfViewAuto
-  , cfgPdfFit         = PdfFitPage
-  , cfgPdfDrag        = PdfDragZoom
+  , cfgPdfView        = PageViewAuto
+  , cfgPdfFit         = PageFitPage
+  , cfgPdfDrag        = PageDragZoom
   , cfgDebugStats     = False
   , cfgLint           = True
   , cfgLintOn         = [ (linId l, linDefaultOn l) | l <- linters ]
@@ -216,17 +216,17 @@ applyKey key val cfg = case key of
     "source"  -> Right cfg { cfgSvgPicture = False }
     _         -> Left "svg-view expects 'picture' or 'source'"
   "pdf-view" -> case map toLower val of
-    "auto"   -> Right cfg { cfgPdfView = PdfViewAuto }
-    "page"   -> Right cfg { cfgPdfView = PdfViewPage }
-    "reflow" -> Right cfg { cfgPdfView = PdfViewReflow }
+    "auto"   -> Right cfg { cfgPdfView = PageViewAuto }
+    "page"   -> Right cfg { cfgPdfView = PageViewPage }
+    "reflow" -> Right cfg { cfgPdfView = PageViewReflow }
     _        -> Left "pdf-view expects 'auto', 'page' or 'reflow'"
   "pdf-fit" -> case map toLower val of
-    "page"  -> Right cfg { cfgPdfFit = PdfFitPage }
-    "width" -> Right cfg { cfgPdfFit = PdfFitWidth }
+    "page"  -> Right cfg { cfgPdfFit = PageFitPage }
+    "width" -> Right cfg { cfgPdfFit = PageFitWidth }
     _       -> Left "pdf-fit expects 'page' or 'width'"
   "pdf-drag" -> case map toLower val of
-    "zoom"   -> Right cfg { cfgPdfDrag = PdfDragZoom }
-    "select" -> Right cfg { cfgPdfDrag = PdfDragSelect }
+    "zoom"   -> Right cfg { cfgPdfDrag = PageDragZoom }
+    "select" -> Right cfg { cfgPdfDrag = PageDragSelect }
     _        -> Left "pdf-drag expects 'zoom' or 'select'"
   "debug-stats" -> boolKey (\b -> cfg { cfgDebugStats = b })
   "lint" -> boolKey (\b -> cfg { cfgLint = b })
@@ -345,9 +345,9 @@ configFields =
   , ("paged-view",               renderBool . cfgPagedView)
   , ("svg-view",                 \c -> if cfgSvgPicture c then "picture" else "source")
   , ("pdf-view",                 \c -> case cfgPdfView c of
-                                         PdfViewAuto -> "auto"; PdfViewPage -> "page"; PdfViewReflow -> "reflow")
-  , ("pdf-fit",                  \c -> case cfgPdfFit c of PdfFitPage -> "page"; PdfFitWidth -> "width")
-  , ("pdf-drag",                 \c -> case cfgPdfDrag c of PdfDragZoom -> "zoom"; PdfDragSelect -> "select")
+                                         PageViewAuto -> "auto"; PageViewPage -> "page"; PageViewReflow -> "reflow")
+  , ("pdf-fit",                  \c -> case cfgPdfFit c of PageFitPage -> "page"; PageFitWidth -> "width")
+  , ("pdf-drag",                 \c -> case cfgPdfDrag c of PageDragZoom -> "zoom"; PageDragSelect -> "select")
   , ("debug-stats",              renderBool . cfgDebugStats)
   , ("lint",                     renderBool . cfgLint)
   ] ++

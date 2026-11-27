@@ -1,11 +1,11 @@
 {-# LANGUAGE OverloadedStrings #-}
--- | Tests for the PDF page view's fit-width layout ("Cmedit.PdfStrip" and its
+-- | Tests for the PDF page view's fit-width layout ("Cmedit.PageStrip" and its
 -- model in "Cmedit.EditorDoc") and the select tool. The driver's half (band
 -- jobs, kitty placements, the highlight layer) is exercised by
 -- docs/plans/bench/pty_pdfstrip.py.
 --
--- Spec.hs calls 'pdfStripSpec' with its own @check@.
-module PdfStripSpec (pdfStripSpec) where
+-- Spec.hs calls 'pageStripSpec' with its own @check@.
+module PageStripSpec (pageStripSpec) where
 
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as BC
@@ -24,12 +24,12 @@ import Cmedit.Image (ImgMode(..))
 import Cmedit.Pdf (PdfDoc(..), parsePdf, pdfPageSource, pdfPageGlyphs)
 import Cmedit.PdfObj (fuelDefault)
 import qualified Cmedit.PdfRender as PR
-import Cmedit.PdfStrip
+import Cmedit.PageStrip
 import Cmedit.Scene (Scene(..))
 import Cmedit.VecView (SceneSize(..), sceneSize)
 
-pdfStripSpec :: (String -> Bool -> IO ()) -> IO ()
-pdfStripSpec check = do
+pageStripSpec :: (String -> Bool -> IO ()) -> IO ()
+pageStripSpec check = do
   geomTests check
   tileTests check
   modelTests check
@@ -65,15 +65,15 @@ geom = StripGeom 800 600 1 16 1 5 (const (612, 792))
 -- The fit-width page view of doc5 on a terminal of the given kind.
 openStrip :: Bool -> Editor
 openStrip gfx =
-  let cfg = defaultConfig { cfgPdfView = PdfViewPage, cfgPdfFit = PdfFitWidth }
+  let cfg = defaultConfig { cfgPdfView = PageViewPage, cfgPdfFit = PageFitWidth }
       e = (newEditor (40, 100) cfg) { edGfxCaps = gfx, edGfxKitty = gfx, edCellPx = if gfx then Just (8, 16) else Nothing }
   in pdfLoaded "/tmp/doc.pdf" doc5 e
 
 key :: Key -> Editor -> Editor
 key k e = fst (update k e)
 
-pv' :: Editor -> PdfView
-pv' = fromMaybe (error "no page view") . edPdfView
+pv' :: Editor -> PageView
+pv' = fromMaybe (error "no page view") . edPageView
 
 -- Play the driver: parse every page the view wants (scene and glyphs), then
 -- render every band it wants, until nothing more is asked for.
@@ -233,7 +233,7 @@ selectTests :: (String -> Bool -> IO ()) -> IO ()
 selectTests check = do
   let s1 = settle (openStrip True)
       s2 = key (KChar 's') s1
-  check "select: S switches the drag to selecting" (pvDrag (pv' s2) == PdfDragSelect)
+  check "select: S switches the drag to selecting" (pvDrag (pv' s2) == PageDragSelect)
   check "select: ... and the status says so" ("Select" `T.isInfixOf` T.pack (pageStatusFor s2 (pv' s2)))
   -- the title line "This is page 1" sits near the top of the first page:
   -- 72 pt down at 800/612 px per pt ≈ 94 px ≈ row 5 of 16 px cells
@@ -334,14 +334,14 @@ cropShapeTests check = do
 
 configTests :: (String -> Bool -> IO ()) -> IO ()
 configTests check = do
-  check "pdf-fit = width parses" (cfgPdfFit (fst (parseConfigText "pdf-fit = width\n" defaultConfig)) == PdfFitWidth)
-  check "pdf-drag = select parses" (cfgPdfDrag (fst (parseConfigText "pdf-drag = select\n" defaultConfig)) == PdfDragSelect)
+  check "pdf-fit = width parses" (cfgPdfFit (fst (parseConfigText "pdf-fit = width\n" defaultConfig)) == PageFitWidth)
+  check "pdf-drag = select parses" (cfgPdfDrag (fst (parseConfigText "pdf-drag = select\n" defaultConfig)) == PageDragSelect)
   check "pdf-fit rejects other values" (length (snd (parseConfigText "pdf-fit = both\n" defaultConfig)) == 1)
   check "pdf-fit and pdf-drag default to page and zoom"
-    (cfgPdfFit defaultConfig == PdfFitPage && cfgPdfDrag defaultConfig == PdfDragZoom)
+    (cfgPdfFit defaultConfig == PageFitPage && cfgPdfDrag defaultConfig == PageDragZoom)
   check "pdf-fit round-trips through the writer"
-    (cfgPdfFit (fst (parseConfigText (updateConfigText (defaultConfig { cfgPdfFit = PdfFitWidth }) "") defaultConfig)) == PdfFitWidth)
+    (cfgPdfFit (fst (parseConfigText (updateConfigText (defaultConfig { cfgPdfFit = PageFitWidth }) "") defaultConfig)) == PageFitWidth)
   check "Settings rows 16 and 17 set the layout and the drag"
-    (cfgPdfFit (edConfig (applySettingRow 16 1 ed0)) == PdfFitWidth
-     && cfgPdfDrag (edConfig (applySettingRow 17 1 ed0)) == PdfDragSelect)
+    (cfgPdfFit (edConfig (applySettingRow 16 1 ed0)) == PageFitWidth
+     && cfgPdfDrag (edConfig (applySettingRow 17 1 ed0)) == PageDragSelect)
   where ed0 = newEditor (40, 100) defaultConfig

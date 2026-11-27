@@ -27,7 +27,7 @@ import SvgSpec (svgSpec)
 import SvgViewSpec (svgViewSpec)
 import PdfViewSpec (pdfViewSpec)
 import PdfSelectSpec (pdfSelectSpec)
-import PdfStripSpec (pdfStripSpec)
+import PageStripSpec (pageStripSpec)
 import PdfRenderSpec (pdfRenderSpec)
 import GfxTransportSpec (gfxTransportSpec)
 import RenderCacheSpec (renderCacheSpec)
@@ -10128,7 +10128,7 @@ main = do
   svgViewSpec check
   pdfViewSpec check
   pdfSelectSpec check
-  pdfStripSpec check
+  pageStripSpec check
   pdfRenderSpec check
   gfxTransportSpec check
   renderCacheSpec check

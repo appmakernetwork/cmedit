@@ -489,7 +489,7 @@ in `README.md`; the cross-cutting structure that matters when editing:
   beside them are what stop a real document spending them on repetition. Extraction is at parity with
   `pdftotext`'s word count across the test corpus, which is the bar to hold if
   the heuristics are ever retuned.
-  **The page view (plan 0034 F2, `edPdfView`/`docPdfView`, `PdfView`) is a
+  **The page view (plan 0034 F2, `edPageView`/`docPageView`, `PageView`) is a
   mode of this view, not an image document**, and that is the decision to
   keep. The document stays `edPdf`: its pages, Go To page, the disabled-action
   lists and its place in the zipper are the PDF view's, unchanged. What the
@@ -500,7 +500,7 @@ in `README.md`; the cross-cutting structure that matters when editing:
   overlay, `gfxFitVector`): every one of those used to ask `edImage`, and now
   asks for "the picture on screen", which is either. `activeVec` stays the
   SVG-only question, because its callers guard an editable buffer a PDF does
-  not have. **Alt+T** (`MATogglePdfPage`, View ▸ Page/Reflow View) switches
+  not have. **Alt+T** (`MATogglePageView`, View ▸ Page/Reflow View) switches
   keeping the place: reflow → page lands on the page holding the reflow top
   line, page → reflow on that page's first line (a short document's reflow
   view cannot scroll its last pages to the top, so it lands as near as
@@ -585,7 +585,7 @@ in `README.md`; the cross-cutting structure that matters when editing:
   paging, zoom, modes, and that a non-embedded Helvetica page has text pixels
   where a blank page has none), and `pty_pdfbench.py` measures real files.
   **Fit width (`pvFit`, W, `pdf-fit`) is a layout of the page view, with its
-  own machinery (`Cmedit.PdfStrip`)**: every page as wide as the column, one
+  own machinery (`Cmedit.PageStrip`)**: every page as wide as the column, one
   column, a one-row gap at each break, scrolled by pixels. `activePicture`
   returns `Nothing` while it shows, so every single-picture path (fit, crop,
   cell raster, `vecGfxTarget`, `wantGfx`) is simply off and `pvPic` idles;
@@ -616,10 +616,11 @@ in `README.md`; the cross-cutting structure that matters when editing:
   paper (cells under pixels, pixels in the composite). The scrollbar counts
   pages as equal (exact for the usual document) and is scaled to meet the
   bottom at `maxAnchor`. **The select tool (`pvDrag`, S, `pdf-drag`) works in
-  both layouts**: `Pdf.pdfPageGlyphs` (scene-space character boxes) runs on a
-  job of its own (`JPdfGlyphs`, `pdfGlyphWant`: the pages on screen, after
-  their parse, so a page turn never waits for it; `pvGlyphs` holds ±4 pages
-  and is dropped with the scenes), a drag's cell box maps
+  both layouts**: `Pdf.pdfPageGlyphs` (scene-space character boxes, the
+  format-neutral `Cmedit.PageGlyph`) runs on a job of its own (`JPdfGlyphs`,
+  `pdfGlyphWant`: the pages on screen, after their parse, so a page turn
+  never waits for it; `pvGlyphs` holds ±4 pages and is dropped with the
+  scenes), a drag's cell box maps
   to page rectangles (`pdfBoxPages`: `rectToPages` in the strip, the inverse
   `viewFit` in fit page), `boxSelection` keeps per-page boxes, highlight
   rectangles and text, re-selecting when a page's glyphs arrive late, and
@@ -633,7 +634,7 @@ in `README.md`; the cross-cutting structure that matters when editing:
   Shift: terminals keep Shift+drag for their own selection. The driver
   re-asks the shape after every event, keys included, at the last mouse
   position (`drvPointer`), so S re-shapes the pointer where it already is.
-  `test/PdfStripSpec.hs` and `docs/plans/bench/pty_pdfstrip.py` cover it.
+  `test/PageStripSpec.hs` and `docs/plans/bench/pty_pdfstrip.py` cover it.
 - **Archive listings (`Cmedit.Zip`).** A `.zip`, and everything built on it
   (`.jar`, `.whl`, `.docx`, `.epub`, `.apk`; sniffed by `zipMagic` in
   `classifyFileWith`, *before* the size check and the binary refusal, exactly

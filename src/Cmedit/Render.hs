@@ -79,8 +79,8 @@ import Cmedit.TextBuffer
 import Cmedit.Types
 import Cmedit.Image (Image(..), ImgMode(..), renderImage)
 import Cmedit.Geom (Rect(..))
-import Cmedit.PdfStrip (StripGeom(..))
-import qualified Cmedit.PdfStrip as St
+import Cmedit.PageStrip (StripGeom(..))
+import qualified Cmedit.PageStrip as St
 import Cmedit.Width (cellAdvance, charWidth, colToDisplay, controlCaret, dropCellsEnd, fitCells, inputWindow, isCombining, strCells, takeCells, textCells, isControlChar, isInvisibleFormat, windowStart)
 
 -- | A rendered frame: a flat row-major grid plus the desired cursor position.
@@ -970,7 +970,7 @@ renderEditorCore mrc ed = runST $ do
               -- the page view is the PDF view's other mode: its picture is
               -- drawn by the image view's code ('activePicture')
               Just _ | pageStripOn ed ->
-                drawPdfStrip ed lo arr >> pure (Nothing, emptyRenderCache)
+                drawPageStrip ed lo arr >> pure (Nothing, emptyRenderCache)
               Just _ | pageViewOn ed, Just pic <- activePicture ed ->
                 drawImage ed pic lo arr >> drawPdfPageSel ed lo arr >> pure (Nothing, emptyRenderCache)
               Just pd -> drawPdf th ed pd lo arr >> pure (Nothing, emptyRenderCache)
@@ -2424,8 +2424,8 @@ shortName = reverse . takeWhile (/= '/') . reverse
 drawHints :: Theme -> Editor -> Layout -> Surf s -> ST s ()
 drawHints th ed lo arr = do
   let cols = loCols lo; rows = loRows lo; r = loHintRow lo
-      selTool = maybe False ((== PdfDragSelect) . pvDrag) (edPdfView ed)
-      hasSel = maybe False (isJust . pvSel) (edPdfView ed)
+      selTool = maybe False ((== PageDragSelect) . pvDrag) (edPageView ed)
+      hasSel = maybe False (isJust . pvSel) (edPageView ed)
   fillRow arr cols rows r (thHint th)
   let hints
        | edFocus ed == FSearch =
@@ -3248,8 +3248,8 @@ drawImage ed idoc lo arr = do
 -- otherwise (a cell terminal, or a menu over a pixel one) the cell picture
 -- sampled from the bands. Then what neither can draw: a failed page's
 -- reason, and (cells only) the rubber band of a drag.
-drawPdfStrip :: Editor -> Layout -> Surf s -> ST s ()
-drawPdfStrip ed lo arr = do
+drawPageStrip :: Editor -> Layout -> Surf s -> ST s ()
+drawPageStrip ed lo arr = do
   let cols = loCols lo; rows = loRows lo
       top = loTextTop lo; left = loTextLeft lo
       th = loTextHeight lo; tw = loTextWidth lo
@@ -3301,7 +3301,7 @@ drawPdfStrip ed lo arr = do
 -- tinted and the rubber band in reverse video. Under pixels the driver
 -- draws both as a layer of its own.
 drawPdfPageSel :: Editor -> Layout -> Surf s -> ST s ()
-drawPdfPageSel ed lo arr = when (not (imageOverlayActive ed)) $ case edPdfView ed of
+drawPdfPageSel ed lo arr = when (not (imageOverlayActive ed)) $ case edPageView ed of
   Just pv -> do
     let cols = loCols lo; rows = loRows lo
         top = loTextTop lo; left = loTextLeft lo

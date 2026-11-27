@@ -112,7 +112,6 @@ module Cmedit.Pdf
   , pdfStatus
   , pdfPlainText
     -- * Positioned glyphs (the page view's rectangle selection)
-  , PdfGlyph(..)
   , pdfPageGlyphs
   , pdfGlyphsIn
   , pdfGlyphsText
@@ -140,6 +139,7 @@ import qualified Data.Map.Strict as M
 
 import Cmedit.Geom (Affine(..), Pt(..), Rect(..), identityA, composeA, translateA, applyA)
 import qualified Cmedit.IntervalMap as IV
+import Cmedit.PageGlyph (PageGlyph(..))
 import Cmedit.PdfObj
 import Cmedit.Types (Pos(..), origin)
 import Cmedit.Width (colToDisplay, displayToCol, lineDisplayWidth, wrapLine)
@@ -1773,40 +1773,10 @@ pdfPlainText pd = T.unlines (concatMap pageLines (toList (pdPages pd)))
 -- lines into paragraphs: a copy of what is inside a box keeps the box's line
 -- breaks.
 
--- | One extracted character of a page, in the page's scene coordinates
--- (points, origin at the top-left of the crop box, y growing down,
--- @\/Rotate@ applied clockwise): the space 'pageGeometry' maps PDF default
--- user space into.
---
--- The box runs along the baseline from the glyph's pen position to the next
--- glyph's (character and word spacing included, so a word's boxes abut), and
--- across it from about 0.8 em above the baseline to 0.2 em below, moved by the
--- text rise.
--- A glyph standing for several characters (a ligature, a multi-character
--- @\/ToUnicode@ entry) is split into that many glyphs of equal advance, so a
--- selection over half of an "ffi" takes half of it; a combining mark stays
--- with the character before it.
---
--- The box is always the glyph's axis-aligned bounding box on the scene, so it
--- is what a highlight should cover and what a hit test should use, whichever
--- way the text runs. Text that does not run left to right on the displayed
--- page (a label set sideways, a landscape table printed on a portrait page)
--- says which way it runs in 'pgDir', and its baseline is then the coordinate
--- /across/ the line: an x for text running up or down the page.
-data PdfGlyph = PdfGlyph
-  { pgX0, pgX1   :: !Double   -- ^ Horizontal extent, @pgX0 <= pgX1@ (along the line, for 'pgDir' 0).
-  , pgTop, pgBot :: !Double   -- ^ Vertical extent, @pgTop <= pgBot@.
-  , pgBase       :: !Double
-      -- ^ The baseline, without the text rise (as the reflow clusters lines):
-      -- its y for 'pgDir' 0 and 2, its x for 1 and 3.
-  , pgSize       :: !Double   -- ^ Effective font size (points).
-  , pgText       :: !Text     -- ^ What the glyph stands for; never empty.
-  , pgSeq        :: !Int      -- ^ Content order, for stable tie-breaking.
-  , pgDir        :: !Int
-      -- ^ Which way the text advances on the displayed page, to the nearest
-      -- quarter turn: 0 rightward (ordinary text), 1 downward (turned a
-      -- quarter clockwise), 2 leftward (upside down), 3 upward.
-  } deriving (Eq, Show)
+-- The glyph type itself is format-neutral and lives in "Cmedit.PageGlyph"
+-- ('PageGlyph'); what is PDF-specific here is how it is produced. In PDF
+-- terms: the page box is the crop box, the rotation is @\/Rotate@, and a
+-- multi-character Unicode mapping is a @\/ToUnicode@ entry.
 
 -- | Most glyphs 'pdfPageGlyphs' returns for one page. A dense page of text has
 -- a few thousand; the interpreter's own bound ('maxPdfChars') is sized for a
@@ -1822,7 +1792,7 @@ maxSelGlyphs = 200000
 -- ('fuelDefault', the page renderer's per-page allowance), 'maxOpsPerPage',
 -- 'maxFormDepth' and 'maxPdfChars', and at most 'maxSelGlyphs' glyphs come
 -- back. Glyphs with a non-finite coordinate are dropped.
-pdfPageGlyphs :: PdfFile -> Dict -> [PdfGlyph]
+pdfPageGlyphs :: PdfFile -> Dict -> [PageGlyph]
 pdfPageGlyphs f d = zipWith number [0 ..] (take maxSelGlyphs (concatMap runGlyphs runs))
   where
     res = dictOf f (M.findWithDefault ONull (BC.pack "Resources") d)
@@ -1862,7 +1832,7 @@ pdfPageGlyphs f d = zipWith number [0 ..] (take maxSelGlyphs (concatMap runGlyph
           (x0, x1, y0, y1)
             | odd dir   = (minimum qxs, maximum qxs, min sy ey, max sy ey)
             | otherwise = (min sx ex, max sx ex, minimum qys, maximum qys)
-      in PdfGlyph { pgX0 = x0, pgX1 = x1, pgTop = y0, pgBot = y1
+      in PageGlyph { pgX0 = x0, pgX1 = x1, pgTop = y0, pgBot = y1
                   , pgBase = if odd dir then sx else sy
                   , pgSize = sz, pgText = u, pgSeq = 0, pgDir = dir }
     finiteGlyph g = all ok [pgX0 g, pgX1 g, pgTop g, pgBot g, pgBase g]
@@ -1886,7 +1856,7 @@ pdfPageGlyphs f d = zipWith number [0 ..] (take maxSelGlyphs (concatMap runGlyph
 -- | The glyphs a selection rectangle (scene coordinates, either corner first)
 -- takes: those whose box's centre is inside it, so dragging over half a word
 -- takes that half. A rectangle with no area takes nothing.
-pdfGlyphsIn :: Rect -> [PdfGlyph] -> [PdfGlyph]
+pdfGlyphsIn :: Rect -> [PageGlyph] -> [PageGlyph]
 pdfGlyphsIn (Rect ax0 ay0 ax1 ay1) = filter inside
   where
     x0 = min ax0 ax1; x1 = max ax0 ax1
@@ -1903,7 +1873,7 @@ pdfGlyphsIn (Rect ax0 ay0 ax1 ay1) = filter inside
 -- adjustment is not one). Text running in another direction ('pgDir') is a
 -- block of its own, read in its own direction. No trailing newline; a line's
 -- leading and trailing spaces are dropped.
-pdfGlyphsText :: [PdfGlyph] -> Text
+pdfGlyphsText :: [PageGlyph] -> Text
 pdfGlyphsText gs =
   T.intercalate (T.pack "\n\n") [ T.intercalate (T.singleton '\n') (map lineText col) | col <- selLayout gs ]
   where
@@ -1926,7 +1896,7 @@ pdfGlyphsText gs =
 -- of the selection, grouped exactly as 'pdfGlyphsText' groups them, each the
 -- union of that line's glyph boxes (spaces at the line's ends excluded, so a
 -- highlight does not run on past the last word).
-pdfGlyphRects :: [PdfGlyph] -> [Rect]
+pdfGlyphRects :: [PageGlyph] -> [Rect]
 pdfGlyphRects gs = [ r | col <- selLayout gs, ln <- col, Just r <- [lineRect (map sgGlyph ln)] ]
   where
     lineRect ln = case filter (not . isSpaceGlyph) ln of
@@ -1934,17 +1904,17 @@ pdfGlyphRects gs = [ r | col <- selLayout gs, ln <- col, Just r <- [lineRect (ma
       ink -> Just (Rect (minimum (map pgX0 ink)) (minimum (map pgTop ink))
                         (maximum (map pgX1 ink)) (maximum (map pgBot ink)))
 
-isSpaceGlyph :: PdfGlyph -> Bool
+isSpaceGlyph :: PageGlyph -> Bool
 isSpaceGlyph = T.all (== ' ') . pgText
 
 -- | A glyph seen in its own line's frame: turned so that its text runs left
 -- to right ('pgDir' 0), which is the frame every judgement below is made in.
 data SelGlyph = SelGlyph
   { sgX0, sgX1, sgBase, sgSize :: !Double
-  , sgGlyph :: !PdfGlyph
+  , sgGlyph :: !PageGlyph
   }
 
-upright :: PdfGlyph -> SelGlyph
+upright :: PageGlyph -> SelGlyph
 upright g = case pgDir g of
   1 -> SelGlyph (pgTop g) (pgBot g) (negate (pgBase g)) (pgSize g) g
   2 -> SelGlyph (negate (pgX1 g)) (negate (pgX0 g)) (negate (pgBase g)) (pgSize g) g
@@ -1964,7 +1934,7 @@ data Chunk = Chunk
 -- dropped): the reading order 'pdfGlyphsText' and 'pdfGlyphRects' share.
 -- Each writing direction is laid out on its own, in the order the page first
 -- draws it.
-selLayout :: [PdfGlyph] -> [[[SelGlyph]]]
+selLayout :: [PageGlyph] -> [[[SelGlyph]]]
 selLayout gs0 = concatMap layoutDir dirs
   where
     gs = sortOn pgSeq gs0

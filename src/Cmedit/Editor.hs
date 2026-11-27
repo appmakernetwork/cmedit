@@ -7,9 +7,9 @@ module Cmedit.Editor
   ( -- * State
     Editor(..)
   , Config(..)
-  , PdfViewMode(..)
-  , PdfFit(..)
-  , PdfDrag(..)
+  , PageViewMode(..)
+  , PageFit(..)
+  , PageDrag(..)
   , defaultConfig
   , Focus(..)
   , EditKind(..)
@@ -74,21 +74,21 @@ module Cmedit.Editor
   , leaveSvgIfRenamed
   , trimVecScenes
     -- * PDF page view
-  , PdfView(..)
+  , PageView(..)
   , PageScene(..)
   , PageWant(..)
   , pageViewOn
   , activePicture
   , modPicture
   , activePicVec
-  , togglePdfPage
+  , togglePageView
   , enterPageView
   , pdfTurnTo
   , pdfPageWant
   , pdfPrefetchWant
   , pdfPageParsed
   , pdfCapsArrived
-  , newPdfView
+  , newPageView
   , dropPageScenes
   , pdfSourcePages
   , pdfPageSize
@@ -99,7 +99,7 @@ module Cmedit.Editor
   , pdfNextPageFit
   , handlePdfPageKey
     -- ** Fit width, and the select tool
-  , PdfBoxSel(..)
+  , PageBoxSel(..)
   , pageStripOn
   , stripState
   , stripCellPx
@@ -130,8 +130,8 @@ module Cmedit.Editor
   , pictureShown
   , pdfSelectTool
   , pdfPageNear
-  , togglePdfFit
-  , togglePdfDrag
+  , togglePageFit
+  , togglePageDrag
   , pdfBoxPages
   , boxSelection
   , pdfSelectPage
@@ -447,11 +447,11 @@ import Cmedit.Xlsx (Workbook(..))
 import qualified Cmedit.Xlsx as Xlsx
 import Cmedit.Pdf (PdfDoc(..))
 import qualified Cmedit.Pdf as Pdf
-import qualified Cmedit.PdfStrip as St
+import qualified Cmedit.PageStrip as St
 import Cmedit.TextBuffer
 import Cmedit.Width (colToDisplay, displayToCol, inputWindow, takeCells, textCells, wrapLine)
 import Cmedit.ConfigFile
-  ( Config(..), ThemeName(..), PdfViewMode(..), PdfFit(..), PdfDrag(..), defaultConfig, RecentEntry(..)
+  ( Config(..), ThemeName(..), PageViewMode(..), PageFit(..), PageDrag(..), defaultConfig, RecentEntry(..)
   , maxRecentEntries, maxHistoryEntries, SessionSummary(..) )
 import Cmedit.Menu
 import Cmedit.Dialog
@@ -663,7 +663,7 @@ handleRtfMouse me rd ed
 -- into pages, so it can be navigated by them ('[' and ']', and Go To, which
 -- means \"page\" here rather than \"line\").
 handlePdfKey :: Key -> PdfDoc -> Editor -> (Editor, [Effect])
-handlePdfKey key _ ed | pageViewOn ed, Just pv <- edPdfView ed = handlePdfPageKey key pv ed
+handlePdfKey key _ ed | pageViewOn ed, Just pv <- edPageView ed = handlePdfPageKey key pv ed
 handlePdfKey key pd ed = case key of
   -- Plain movement scrolls the *window*, which is what this view is for; it
   -- deliberately leaves any selection alone, so you can scroll to see the
@@ -731,9 +731,9 @@ handlePdfKey key pd ed = case key of
 -- * at the fit the plain wheel turns pages (down = next);
 -- * Alt+T reads the text (reflow view, same page), where Ctrl+F and Ctrl+C
 --   live: both are sent there from here.
-handlePdfPageKey :: Key -> PdfView -> Editor -> (Editor, [Effect])
+handlePdfPageKey :: Key -> PageView -> Editor -> (Editor, [Effect])
 handlePdfPageKey key pv ed
-  | pvFit pv == PdfFitWidth = handlePdfStripKey key pv ed
+  | pvFit pv == PageFitWidth = handlePageStripKey key pv ed
   | otherwise = case key of
   KPageDown _     -> turn 1
   KPageUp _       -> turn (-1)
@@ -757,8 +757,8 @@ handlePdfPageKey key pv ed
   KChar '0'       -> noEff (refreshImage (zoomFull ed))
   KEsc | isJust (pvSel pv) -> noEff (clearSel ed)
   KEsc | zoomed   -> noEff (refreshImage (zoomFull ed))
-  KChar c | c == 'w' || c == 'W' -> noEff (togglePdfFit ed)
-  KChar c | c == 's' || c == 'S' -> noEff (togglePdfDrag ed)
+  KChar c | c == 'w' || c == 'W' -> noEff (togglePageFit ed)
+  KChar c | c == 's' || c == 'S' -> noEff (togglePageDrag ed)
   KChar c | c == 'a' || c == 'A' ->
       noEff (refreshImage (setImgMode (if idMode (pvPic pv) == HalfBlock then Ascii else HalfBlock) ed))
   KMouse me
@@ -771,8 +771,8 @@ handlePdfPageKey key pv ed
              then noEff (wheelZoom (not down) row col ed)
              else turn (if down then 1 else -1)
     -- The select tool owns the drag (switching tools mid-drag ends it:
-    -- 'togglePdfDrag').
-    | pvDrag pv == PdfDragSelect -> noEff (pdfBoxMouse me ed)
+    -- 'togglePageDrag').
+    | pvDrag pv == PageDragSelect -> noEff (pdfBoxMouse me ed)
     | otherwise -> noEff (handleImageMouse me (pvPic pv) ed)
   KChar _     -> readOnlyNote
   KEnter      -> readOnlyNote
@@ -785,7 +785,7 @@ handlePdfPageKey key pv ed
     zoomed = isJust (idCrop (pvPic pv))
     turn d = noEff (pdfTurnTo (pvPage pv + d) ed)
     readOnlyNote = noEff ed { edStatus = "Page view \x2014 PgUp/PgDn turn pages, +/- zoom, W fit width, S select, Alt+T for the text" }
-    clearSel e = e { edPdfView = Just pv { pvSel = Nothing }, edStatus = "" }
+    clearSel e = e { edPageView = Just pv { pvSel = Nothing }, edStatus = "" }
 
 -- | Keys in the fit-width layout of the page view: the pages are one
 -- continuous column, so movement /scrolls/ (by rows, by screens, to a page's
@@ -799,8 +799,8 @@ handlePdfPageKey key pv ed
 --   (otherwise they turn pages, as at the fit);
 -- * a drag zooms into its box or selects the text in it (S switches);
 -- * W goes back to one page fitted in the window.
-handlePdfStripKey :: Key -> PdfView -> Editor -> (Editor, [Effect])
-handlePdfStripKey key pv ed = case key of
+handlePageStripKey :: Key -> PageView -> Editor -> (Editor, [Effect])
+handlePageStripKey key pv ed = case key of
   KPageDown _     -> noEff (stripScrollScreen 1 ed)
   KPageUp _       -> noEff (stripScrollScreen (-1) ed)
   KChar ' '       -> noEff (stripScrollScreen 1 ed)
@@ -820,14 +820,14 @@ handlePdfStripKey key pv ed = case key of
   KChar '='       -> noEff (stripZoomStep True (stripCentre ed) ed)
   KChar '-'       -> noEff (stripZoomStep False (stripCentre ed) ed)
   KChar '0'       -> noEff (stripZoomTo 1 (stripCentre ed) ed)
-  KEsc | isJust (pvBox pv) -> noEff ed { edPdfView = Just pv { pvBox = Nothing }, edMouseSelecting = False }
-       | isJust (pvSel pv) -> noEff ed { edPdfView = Just pv { pvSel = Nothing }, edStatus = "" }
+  KEsc | isJust (pvBox pv) -> noEff ed { edPageView = Just pv { pvBox = Nothing }, edMouseSelecting = False }
+       | isJust (pvSel pv) -> noEff ed { edPageView = Just pv { pvSel = Nothing }, edStatus = "" }
        | pvZoom pv /= 1 -> noEff (stripZoomTo 1 (stripCentre ed) ed)
-  KChar c | c == 'w' || c == 'W' -> noEff (togglePdfFit ed)
-  KChar c | c == 's' || c == 'S' -> noEff (togglePdfDrag ed)
+  KChar c | c == 'w' || c == 'W' -> noEff (togglePageFit ed)
+  KChar c | c == 's' || c == 'S' -> noEff (togglePageDrag ed)
   KChar c | c == 'a' || c == 'A' ->
       let m = if idMode (pvPic pv) == HalfBlock then Ascii else HalfBlock
-      in noEff ed { edPdfView = Just pv { pvPic = (pvPic pv) { idMode = m } } }
+      in noEff ed { edPageView = Just pv { pvPic = (pvPic pv) { idMode = m } } }
   KMouse me
     | meButton me == MBWheelUp || meButton me == MBWheelDown ->
         let down = meButton me == MBWheelDown
@@ -978,9 +978,9 @@ pruneEntries ed = map (relabelEntry ed)
     unwantedMode a = case a of
       MAToggleRtf   -> not (isRtfFile ed)
       MAToggleSvg   -> not (isSvgFile ed || isJust (activeVec ed))
-      MATogglePdfPage -> isNothing (edPdf ed) || isNothing (edPdfView ed)
-      MAPdfFit -> not (pageViewOn ed)
-      MAPdfDrag -> not (pageViewOn ed)
+      MATogglePageView -> isNothing (edPdf ed) || isNothing (edPageView ed)
+      MAPageFit -> not (pageViewOn ed)
+      MAPageDrag -> not (pageViewOn ed)
       MAArchiveView -> not (containerViewActive ed || containerListing ed)
       -- A workbook keeps the freeze-header row (it is a view setting, and a
       -- spreadsheet has a header row more often than a CSV does) and loses
@@ -1156,9 +1156,9 @@ goToUnitOK _ _ = False
 -- Rewrite value-carrying menu labels to show the document's current setting.
 relabelEntry :: Editor -> MenuEntry -> MenuEntry
 relabelEntry ed e = case e of
-  MEItem _ acc MATogglePdfPage | pageViewOn ed -> MEItem "&Reflow View (PDF)" acc MATogglePdfPage
-  MEItem _ acc MAPdfFit | pageStripOn ed -> MEItem "Fit Pa&ge (PDF)" acc MAPdfFit
-  MEItem _ acc MAPdfDrag | maybe False ((== PdfDragSelect) . pvDrag) (edPdfView ed) -> MEItem "Drag &Zooms (PDF)" acc MAPdfDrag
+  MEItem _ acc MATogglePageView | pageViewOn ed -> MEItem "&Reflow View" acc MATogglePageView
+  MEItem _ acc MAPageFit | pageStripOn ed -> MEItem "Fit Pa&ge (PDF)" acc MAPageFit
+  MEItem _ acc MAPageDrag | maybe False ((== PageDragSelect) . pvDrag) (edPageView ed) -> MEItem "Drag &Zooms (PDF)" acc MAPageDrag
   -- One action, two meanings: in the PDF view Go To takes a page number (see
   -- 'gotoLine'), so the menu has to say so — the dialog already does.
   MEItem _ acc MAGoToLine | isJust (edPdf ed) ->
@@ -1219,7 +1219,7 @@ dropViewModes unwanted es = case span isModeItem es of
 
 viewModeActions :: [MenuAction]
 viewModeActions =
-  [MAToggleCsv, MAToggleFreezeHeader, MASortColumn, MAToggleRtf, MAToggleSvg, MATogglePdfPage, MAPdfFit, MAPdfDrag, MAArchiveView]
+  [MAToggleCsv, MAToggleFreezeHeader, MASortColumn, MAToggleRtf, MAToggleSvg, MATogglePageView, MAPageFit, MAPageDrag, MAArchiveView]
 
 windowEntries :: Editor -> [MenuEntry]
 windowEntries ed =
@@ -1268,7 +1268,7 @@ runAction a ed0 =
      -- finding goes to the reflow view (on the same page) and runs there,
      -- which is where the hit can be shown and copied; copying says where.
      else if pageViewOn ed && a `elem` [MAFind, MAFindNext, MAFindPrev]
-       then runAction a (togglePdfPage ed)
+       then runAction a (togglePageView ed)
      -- The page view's text is the select tool's (S, then drag a box).
      else if pageViewOn ed && a == MACopy
        then pdfCopyBox ed
@@ -1330,9 +1330,9 @@ runAction a ed0 =
        MAToggleCsv  -> noEff (toggleCsv ed)
        MAToggleRtf  -> noEff (toggleRtf ed)
        MAToggleSvg  -> noEff (toggleSvg ed)
-       MATogglePdfPage -> noEff (togglePdfPage ed)
-       MAPdfFit -> noEff (togglePdfFit ed)
-       MAPdfDrag -> noEff (togglePdfDrag ed)
+       MATogglePageView -> noEff (togglePageView ed)
+       MAPageFit -> noEff (togglePageFit ed)
+       MAPageDrag -> noEff (togglePageDrag ed)
        MAArchiveView -> archiveViewFlow ed
        MAToggleFreezeHeader -> noEff (toggleFreezeHeader ed)
        MASortColumn -> noEff (sortCsvColumn ed)
@@ -1412,10 +1412,10 @@ applySettingRow k v ed = case k of
   -- Read when an SVG is opened; nothing already open changes view.
   14 -> upd (\c -> c { cfgSvgPicture = on }) ed
   -- Likewise read when a PDF is opened.
-  15 -> upd (\c -> c { cfgPdfView = [PdfViewAuto, PdfViewPage, PdfViewReflow] !! max 0 (min 2 v) }) ed
+  15 -> upd (\c -> c { cfgPdfView = [PageViewAuto, PageViewPage, PageViewReflow] !! max 0 (min 2 v) }) ed
   -- Read when a PDF is opened, like the row above.
-  16 -> upd (\c -> c { cfgPdfFit = if on then PdfFitWidth else PdfFitPage }) ed
-  17 -> upd (\c -> c { cfgPdfDrag = if on then PdfDragSelect else PdfDragZoom }) ed
+  16 -> upd (\c -> c { cfgPdfFit = if on then PageFitWidth else PageFitPage }) ed
+  17 -> upd (\c -> c { cfgPdfDrag = if on then PageDragSelect else PageDragZoom }) ed
   18 ->                                                  -- master linting switch
     let ed1 = upd (\c -> c { cfgLint = on }) ed
     -- Off means no future pass will ever clear diagnostics, so drop them
@@ -1737,7 +1737,7 @@ handleAlt c ed = case c of
   -- picture whose file was renamed (to .rtf, .csv, ...) must still be able
   -- to go back to its text.
   't' | isJust (activeVec ed) -> runAction MAToggleSvg ed
-      | isJust (edPdf ed) && isJust (edPdfView ed) -> runAction MATogglePdfPage ed
+      | isJust (edPdf ed) && isJust (edPageView ed) -> runAction MATogglePageView ed
       | containerViewActive ed || containerListing ed -> runAction MAArchiveView ed
       | isRtfFile ed -> runAction MAToggleRtf ed
       | isSvgFile ed -> runAction MAToggleSvg ed

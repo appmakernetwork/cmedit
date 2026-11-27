@@ -19,6 +19,7 @@ import qualified Data.Text as T
 import System.Timeout (timeout)
 
 import Cmedit.Geom
+import Cmedit.PageGlyph
 import Cmedit.Pdf
 import Cmedit.PdfObj (Dict, PdfFile, fuelDefault, parsePdfFile, pdfPages)
 import Cmedit.PdfRender (defaultRenderEnv, renderPage)
@@ -73,7 +74,7 @@ page1 b = case parsePdfFile b of
   Right f | (p : _) <- pdfPages f -> Just (f, p)
   _ -> Nothing
 
-glyphsOf :: BS.ByteString -> [PdfGlyph]
+glyphsOf :: BS.ByteString -> [PageGlyph]
 glyphsOf b = maybe [] (uncurry pdfPageGlyphs) (page1 b)
 
 textOf :: BS.ByteString -> T.Text
@@ -96,7 +97,7 @@ near :: Double -> Double -> Double -> Bool
 near tol a b = abs (a - b) <= tol
 
 -- Inside the glyph's box, give or take half a point.
-onBox :: PdfGlyph -> Pt -> Bool
+onBox :: PageGlyph -> Pt -> Bool
 onBox g (Pt x y) = x >= pgX0 g - 0.5 && x <= pgX1 g + 0.5 && y >= pgTop g - 0.5 && y <= pgBot g + 0.5
 
 ------------------------------------------------------------------------------

@@ -24,7 +24,7 @@ import Cmedit.Types
 import Cmedit.TextBuffer
 import Cmedit.Width (colToDisplay, displayToCol, wrapLine)
 import Cmedit.ConfigFile
-  ( Config(..), ThemeName(..), PdfViewMode(..), PdfFit(..), PdfDrag(..), defaultConfig, RecentEntry(..)
+  ( Config(..), ThemeName(..), PageViewMode(..), PageFit(..), PageDrag(..), defaultConfig, RecentEntry(..)
   , maxRecentEntries, maxHistoryEntries, Session(..), SessionFile(..)
   , SessionSummary(..), maxSessionFiles )
 import Cmedit.Menu
@@ -47,8 +47,8 @@ import Cmedit.Manual (manualPath, manualText)
 import Cmedit.Clipboard (CopyOutcome(..))
 import Cmedit.Image (Image(..), ImgMode(..), renderImage, renderImagePlaced, viewFit, reduceImage)
 import Cmedit.Geom (Rect(..), rectW, rectH)
-import Cmedit.PdfStrip (StripGeom(..), Piece(..), TileKey(..), TileBits(..), HlRect(..))
-import qualified Cmedit.PdfStrip as St
+import Cmedit.PageStrip (StripGeom(..), Piece(..), TileKey(..), TileBits(..), HlRect(..))
+import qualified Cmedit.PageStrip as St
 import qualified Data.Map.Strict as M
 import qualified Data.IntMap.Strict as IM
 import Cmedit.Scene (Scene(..))
@@ -62,6 +62,7 @@ import Cmedit.Journal (Journal(..), RecoveryCase(..))
 import qualified Cmedit.Journal as J
 import Cmedit.Pager (PagerDoc(..))
 import Cmedit.Rtf (RtfDoc(..))
+import Cmedit.PageGlyph (PageGlyph)
 import Cmedit.Pdf (PdfDoc(..))
 import qualified Cmedit.Pdf as Pdf
 import qualified Cmedit.PdfObj as PO
@@ -109,7 +110,7 @@ setLoaded path lr ed =
         , edFocus = FEdit, edDialog = Nothing, edSearchMode = False
         , edDefPick = Nothing, edQuickOpen = Nothing, edComplete = Nothing
         , edCsv = Nothing, edCsvStash = Nothing
-        , edImage = Nothing, edSvgStash = Nothing, edPdfView = Nothing, edRtf = Nothing, edSheets = Nothing, edPdf = Nothing
+        , edImage = Nothing, edSvgStash = Nothing, edPageView = Nothing, edRtf = Nothing, edSheets = Nothing, edPdf = Nothing
         , edDiags = []                        -- a reloaded file's stale diags must not survive
         , edEditSeq = edEditSeq ed + 1         -- fresh buffer: the driver must re-lint (also covers Revert)
         }
@@ -294,7 +295,7 @@ blankReadOnly path status ed = ed
   , edFocus = if edFocus ed == FExplorer then FExplorer else FEdit
   , edDialog = Nothing, edSearchMode = False
   , edDefPick = Nothing, edQuickOpen = Nothing, edComplete = Nothing
-  , edCsv = Nothing, edCsvStash = Nothing, edImage = Nothing, edSvgStash = Nothing, edPdfView = Nothing, edRtf = Nothing
+  , edCsv = Nothing, edCsvStash = Nothing, edImage = Nothing, edSvgStash = Nothing, edPageView = Nothing, edRtf = Nothing
   , edSheets = Nothing, edPager = Nothing, edPdf = Nothing
   , edHlCache = Nothing, edDiags = []
   }
@@ -310,7 +311,7 @@ blankReadOnlyDoc path = Document
   , docFinalNewline = True, docReadOnly = True
   , docUndo = Seq.empty, docRedo = Seq.empty, docLastEdit = EKNone, docOverwrite = False
   , docDiscard = False, docCsv = Nothing, docCsvStash = Nothing
-  , docImage = Nothing, docSvgStash = Nothing, docPdfView = Nothing, docRtf = Nothing, docSheets = Nothing, docPager = Nothing
+  , docImage = Nothing, docSvgStash = Nothing, docPageView = Nothing, docRtf = Nothing, docSheets = Nothing, docPager = Nothing
   , docPdf = Nothing
   , docHlCache = Nothing
   , docDiags = []
@@ -322,7 +323,7 @@ blankReadOnlyDoc path = Document
 pdfLoaded :: FilePath -> PdfDoc -> Editor -> Editor
 pdfLoaded path pd ed = touchRecent path $ refreshImage $ refreshPdf $ ensureVisible $
   (blankReadOnly path status ed1)
-    { edPdf = Just pd, edPdfView = Just (newPdfView epoch (edConfig ed) (edGfxCaps ed) pd) }
+    { edPdf = Just pd, edPageView = Just (newPageView epoch (edConfig ed) (edGfxCaps ed) pd) }
   where
     status = "Viewing " ++ takeFileName path ++ "  "
                ++ show (Pdf.pdfPageCount pd) ++ " page" ++ plural (Pdf.pdfPageCount pd)
@@ -345,7 +346,7 @@ pdfLoadedNew path pd ed = case switchToOpen path ed of
 addPdfDocument :: FilePath -> PdfDoc -> Editor -> Editor
 addPdfDocument path pd ed =
   let (epoch, ed1) = tickVecClock ed
-      d = (pdfDocSnapshot path pd) { docPdfView = Just (newPdfView epoch (edConfig ed) (edGfxCaps ed) pd) }
+      d = (pdfDocSnapshot path pd) { docPageView = Just (newPageView epoch (edConfig ed) (edGfxCaps ed) pd) }
   in touchRecent path ed1 { edAfter = edAfter ed1 ++ [d] }
 
 pdfDocSnapshot :: FilePath -> PdfDoc -> Document
@@ -469,7 +470,7 @@ captureDoc ed = Document
     -- A page view keeps no scenes while its document is not showing: they
     -- are the expensive part, and re-parsing the page on return is cheap
     -- next to holding every open PDF's pages.
-  , docPdfView = fmap dropPageScenes (edPdfView ed)
+  , docPageView = fmap dropPageScenes (edPageView ed)
   , docPager = edPager ed
   , docRtf = edRtf ed
   , docSheets = edSheets ed
@@ -493,7 +494,7 @@ restoreDoc d ed0 = refreshPdf $ refreshRtf $ refreshImage $ trimVecScenes $ ensu
   , edOverwrite = docOverwrite d, edDiscard = docDiscard d
   , edCsv = docCsv d
   , edCsvStash = docCsvStash d
-  , edImage = docImage d, edSvgStash = docSvgStash d, edPdfView = docPdfView d
+  , edImage = docImage d, edSvgStash = docSvgStash d, edPageView = docPageView d
   , edPager = docPager d
   , edRtf = docRtf d
   , edSheets = docSheets d
@@ -632,7 +633,7 @@ docFromLoad seqNow path lr = Document
   , docUndo = Seq.empty, docRedo = Seq.empty, docLastEdit = EKNone, docOverwrite = False
   , docDiscard = False
   , docCsvStash = Nothing
-  , docImage = Nothing, docSvgStash = Nothing, docPdfView = Nothing
+  , docImage = Nothing, docSvgStash = Nothing, docPageView = Nothing
   , docPager = Nothing
   , docPdf = Nothing
   , docSheets = Nothing
@@ -678,7 +679,7 @@ imageLoaded path dc ed0 = touchRecent path $ refreshImage $ ensureVisible ed
   , edDialog = Nothing, edSearchMode = False
   , edDefPick = Nothing, edQuickOpen = Nothing, edComplete = Nothing
   , edCsv = Nothing, edCsvStash = Nothing
-  , edImage = Just (mkImageDoc epoch dc), edSvgStash = Nothing, edPdfView = Nothing
+  , edImage = Just (mkImageDoc epoch dc), edSvgStash = Nothing, edPageView = Nothing
   }
   where (epoch, ed) = tickVecClock ed0
         frames = dcFrames dc
@@ -720,7 +721,7 @@ pagerLoaded pg ed = touchRecent (pgPath pg) ed
   , edFocus = if edFocus ed == FExplorer then FExplorer else FEdit
   , edDialog = Nothing, edSearchMode = False
   , edDefPick = Nothing, edQuickOpen = Nothing, edComplete = Nothing
-  , edCsv = Nothing, edCsvStash = Nothing, edImage = Nothing, edSvgStash = Nothing, edPdfView = Nothing, edRtf = Nothing, edSheets = Nothing
+  , edCsv = Nothing, edCsvStash = Nothing, edImage = Nothing, edSvgStash = Nothing, edPageView = Nothing, edRtf = Nothing, edSheets = Nothing
   , edPdf = Nothing
   , edPager = Just pg
   , edHlCache = Nothing, edDiags = []
@@ -771,7 +772,7 @@ imageDocSnapshot path epoch dc = Document
   , docFinalNewline = True, docReadOnly = True
   , docUndo = Seq.empty, docRedo = Seq.empty, docLastEdit = EKNone, docOverwrite = False
   , docDiscard = False, docCsv = Nothing, docCsvStash = Nothing
-  , docImage = Just (mkImageDoc epoch dc), docSvgStash = Nothing, docPdfView = Nothing
+  , docImage = Just (mkImageDoc epoch dc), docSvgStash = Nothing, docPageView = Nothing
   , docPager = Nothing, docRtf = Nothing, docSheets = Nothing, docPdf = Nothing
   , docHlCache = Nothing
   , docDiags = []
@@ -793,7 +794,7 @@ pagerDocSnapshot pg = Document
   , docFinalNewline = True, docReadOnly = True
   , docUndo = Seq.empty, docRedo = Seq.empty, docLastEdit = EKNone, docOverwrite = False
   , docDiscard = False, docCsv = Nothing, docCsvStash = Nothing
-  , docImage = Nothing, docSvgStash = Nothing, docPdfView = Nothing, docRtf = Nothing, docSheets = Nothing, docPdf = Nothing
+  , docImage = Nothing, docSvgStash = Nothing, docPageView = Nothing, docRtf = Nothing, docSheets = Nothing, docPdf = Nothing
   , docPager = Just pg
   , docHlCache = Nothing
   , docDiags = []
@@ -1267,7 +1268,7 @@ fontsReady ed0 =
       (ed3, before) = goDocs ed2 (edBefore ed2)
       (ed4, after) = goDocs ed3 (edAfter ed3)
   in ed4 { edImage = img', edSvgStash = st', edBefore = before, edAfter = after
-          , edPdfView = fmap pdfFontsReady (edPdfView ed4) }
+          , edPageView = fmap pdfFontsReady (edPageView ed4) }
 
 -- | A background cell raster finished (driver callback). Kept when it is of
 -- the scene still showing; the grid is rebuilt from it.
@@ -1321,7 +1322,7 @@ trimVecScenes ed =
 
 ------------------------------------------------------------------------------
 -- PDF page view. A mode of the PDF view, not an image document: the
--- document stays 'edPdf', and 'edPdfView' adds a vector picture of one page
+-- document stays 'edPdf', and 'edPageView' adds a vector picture of one page
 -- ('pvPic') that the picture machinery reaches through 'activePicture'. The
 -- page's scene comes from the driver (a background job runs
 -- 'Cmedit.PdfRender.renderPage', fonts first), keyed by (path, epoch, page),
@@ -1350,13 +1351,13 @@ pagePicture epoch pd n =
 -- auto@ shows pages when the terminal draws pixels; when it chose reflow for
 -- want of them it remembers that ('pvAutoPending'), because the probe
 -- replies arrive after the first frame.
-newPdfView :: Int -> Config -> Bool -> PdfDoc -> PdfView
-newPdfView epoch cfg gfx pd =
+newPageView :: Int -> Config -> Bool -> PdfDoc -> PageView
+newPageView epoch cfg gfx pd =
   let (on, pending) = case cfgPdfView cfg of
-        PdfViewPage   -> (True, False)
-        PdfViewReflow -> (False, False)
-        PdfViewAuto   -> (gfx, not gfx)
-  in PdfView { pvOn = on, pvManual = False, pvAutoPending = pending
+        PageViewPage   -> (True, False)
+        PageViewReflow -> (False, False)
+        PageViewAuto   -> (gfx, not gfx)
+  in PageView { pvOn = on, pvManual = False, pvAutoPending = pending
              , pvPage = 1, pvPages = pdfSourcePages pd, pvEpoch = epoch
              , pvPic = pagePicture epoch pd 1, pvScenes = []
              , pvFailed = [], pvNoFit = [], pvLeftAt = Nothing
@@ -1367,7 +1368,7 @@ newPdfView epoch cfg gfx pd =
 
 -- | Drop every scene a page view holds (an inactive document keeps none);
 -- the current page re-parses when the document is shown again.
-dropPageScenes :: PdfView -> PdfView
+dropPageScenes :: PageView -> PageView
 dropPageScenes pv =
   let pic = pvPic pv
   in pv { pvScenes = [], pvTiles = M.empty, pvBox = Nothing, pvGlyphs = IM.empty
@@ -1379,12 +1380,12 @@ dropPageScenes pv =
 -- place. Reflow → page lands on the page holding the reflow window's top
 -- line; page → reflow lands on that page's first line. A manual choice
 -- sticks: @pdf-view = auto@ never switches this document again.
-togglePdfPage :: Editor -> Editor
-togglePdfPage ed = case (edPdf ed, edPdfView ed) of
+togglePageView :: Editor -> Editor
+togglePageView ed = case (edPdf ed, edPageView ed) of
   (Just pd, Just pv)
     | pvOn pv ->
         let pd' = Pdf.pdfGoToPage (pdfHeight ed) (min (Pdf.pdfPageCount pd) (pvPage pv)) pd
-        in ed { edPdf = Just pd', edPdfView = Just pv { pvOn = False, pvManual = True, pvAutoPending = False
+        in ed { edPdf = Just pd', edPageView = Just pv { pvOn = False, pvManual = True, pvAutoPending = False
                                                        , pvLeftAt = Just (pdTop pd'), pvTiles = M.empty, pvBox = Nothing }
               , edMouseSelecting = False
               , edStatus = "Reflow view \x2014 select, copy and find the text; Alt+T shows the pages" }
@@ -1393,7 +1394,7 @@ togglePdfPage ed = case (edPdf ed, edPdfView ed) of
 
 -- Show the page view on the reflow view's current page.
 enterPageView :: Bool -> Editor -> Editor
-enterPageView manual ed = case (edPdf ed, edPdfView ed) of
+enterPageView manual ed = case (edPdf ed, edPageView ed) of
   (Just pd, Just pv) ->
     -- 'pvPage' stays authoritative while the reflow window is where leaving
     -- put it; only a window the user (or a find) has moved since says
@@ -1401,7 +1402,7 @@ enterPageView manual ed = case (edPdf ed, edPdfView ed) of
     let n | pvLeftAt pv == Just (pdTop pd) = pvPage pv
           | otherwise = max 1 (min (pvPages pv) (reflowPageAt pd))
         pv1 = pv { pvOn = True, pvManual = pvManual pv || manual, pvAutoPending = False, pvLeftAt = Nothing }
-        ed1 = ed { edPdfView = Just pv1, edComplete = Nothing }
+        ed1 = ed { edPageView = Just pv1, edComplete = Nothing }
         ed2 = if n == pvPage pv then ed1 else pdfTurnTo n ed1
     in refreshImage ed2 { edStatus = pageStatusNote ed2 }
   _ -> ed
@@ -1434,13 +1435,13 @@ pdfCapsArrived :: Editor -> Editor
 pdfCapsArrived ed0
   | not (edGfxCaps ed0) = ed0
   | otherwise =
-      let ed1 = case edPdfView ed0 of
+      let ed1 = case edPageView ed0 of
             Just pv | pvAutoPending pv && not (pvManual pv) && isJust (edPdf ed0) -> enterPageView False ed0
             _ -> ed0
-          fixDoc d = case (docPdf d, docPdfView d) of
+          fixDoc d = case (docPdf d, docPageView d) of
             (Just pd, Just pv) | pvAutoPending pv && not (pvManual pv) ->
               let n = max 1 (min (pvPages pv) (reflowPageAt pd))
-              in d { docPdfView = Just pv { pvOn = True, pvAutoPending = False, pvPage = n
+              in d { docPageView = Just pv { pvOn = True, pvAutoPending = False, pvPage = n
                                           , pvAnchor = n, pvOff = 0
                                           , pvPic = pagePicture (pvEpoch pv) pd n, pvScenes = [] } }
             _ -> d
@@ -1452,8 +1453,8 @@ pdfCapsArrived ed0
 -- is then held to the new page ±1 within 'vecKeepCost'. The view returns to
 -- the fit on every turn.
 pdfTurnTo :: Int -> Editor -> Editor
-pdfTurnTo n0 ed = case (edPdf ed, edPdfView ed) of
-  (Just _, Just pv) | pvOn pv, pvFit pv == PdfFitWidth -> stripGoPage n0 ed
+pdfTurnTo n0 ed = case (edPdf ed, edPageView ed) of
+  (Just _, Just pv) | pvOn pv, pvFit pv == PageFitWidth -> stripGoPage n0 ed
   (Just pd, Just pv) | pvOn pv ->
     let n = max 1 (min (pvPages pv) n0)
         cur = pvPage pv
@@ -1476,7 +1477,7 @@ pdfTurnTo n0 ed = case (edPdf ed, edPdfView ed) of
           Nothing -> edStatus ed
     in if n == cur then ed
        -- (a selection is of the page it was made on, the only one highlighted)
-       else refreshImage ed { edPdfView = Just pv { pvPage = n, pvPic = pic, pvScenes = cache, pvNoFit = [], pvSel = Nothing }
+       else refreshImage ed { edPageView = Just pv { pvPage = n, pvPic = pic, pvScenes = cache, pvNoFit = [], pvSel = Nothing }
                             , edStatus = note }
   _ -> ed
 
@@ -1512,12 +1513,12 @@ pdfPageWant :: Editor -> Maybe PageWant
 pdfPageWant ed
   | pageStripOn ed = do
       p <- edPath ed
-      pv <- edPdfView ed
+      pv <- edPageView ed
       n <- listToMaybe [ k | k <- stripVisiblePages ed, needsScene pv k ]
       pure (PageWant p (pvEpoch pv) n)
 pdfPageWant ed = do
   p <- edPath ed
-  pv <- edPdfView ed
+  pv <- edPageView ed
   if pageViewOn ed then Just () else Nothing
   vd <- idVec (pvPic pv)
   if vdSeq vd /= pvPage pv then Just (PageWant p (pvEpoch pv) (pvPage pv)) else Nothing
@@ -1529,13 +1530,13 @@ pdfPrefetchWant :: Editor -> Maybe PageWant
 pdfPrefetchWant ed
   | pageStripOn ed = do
       p <- edPath ed
-      pv <- edPdfView ed
+      pv <- edPageView ed
       if any (needsScene pv) (stripVisiblePages ed) then Nothing else Just ()
       n <- listToMaybe [ k | k <- stripNearPages ed, needsScene pv k, k `notElem` pvNoFit pv ]
       pure (PageWant p (pvEpoch pv) n)
 pdfPrefetchWant ed = do
   p <- edPath ed
-  pv <- edPdfView ed
+  pv <- edPageView ed
   if pageViewOn ed then Just () else Nothing
   vd <- idVec (pvPic pv)
   _ <- vdScene vd
@@ -1551,8 +1552,8 @@ pdfPrefetchWant ed = do
 -- neighbour, dropped otherwise (another document, another opening of this
 -- one, a page since left behind).
 pdfPageParsed :: PageWant -> Int -> Bool -> Either String (Scene, SceneSize, [String]) -> Editor -> Editor
-pdfPageParsed w sid fontless res ed = case edPdfView ed of
-  Just pv | pvFit pv == PdfFitWidth, pvOn pv, edPath ed == Just (pwPath w), pvEpoch pv == pwEpoch w, isJust (edPdf ed) ->
+pdfPageParsed w sid fontless res ed = case edPageView ed of
+  Just pv | pvFit pv == PageFitWidth, pvOn pv, edPath ed == Just (pwPath w), pvEpoch pv == pwEpoch w, isJust (edPdf ed) ->
     stripPageParsed w sid fontless res pv ed
   Just pv | edPath ed == Just (pwPath w), pvEpoch pv == pwEpoch w, isJust (edPdf ed) -> case res of
     Right (sc, sz, notes)
@@ -1565,7 +1566,7 @@ pdfPageParsed w sid fontless res ed = case edPdfView ed of
               install vd = (installPageScene (pwPage w) ps vd)
                              { vdSeq = if redo then -1 else pwPage w, vdFontless = fontless && not redo }
               pic' = pic { idCache = idCache pic, idVec = fmap install (idVec pic) }
-              ed1 = refreshImage ed { edPdfView = Just pv { pvPic = pic' } }
+              ed1 = refreshImage ed { edPageView = Just pv { pvPic = pic' } }
           in if null notes || not (pvOn pv) then ed1
              else ed1 { edStatus = T.pack ("Page " ++ show (pwPage w) ++ ": " ++ intercalate "; " notes) }
       | abs (pwPage w - pvPage pv) <= 1 ->
@@ -1576,16 +1577,16 @@ pdfPageParsed w sid fontless res ed = case edPdfView ed of
               -- whatever the budget could not keep (the arrival or a page it
               -- displaced) is not prefetched again for this page
               lost = [ q | (q, _) <- pool, abs (q - pvPage pv) <= 1, isNothing (lookup q kept) ]
-          in ed { edPdfView = Just pv { pvScenes = kept, pvNoFit = lost ++ filter (`notElem` lost) (pvNoFit pv) } }
+          in ed { edPageView = Just pv { pvScenes = kept, pvNoFit = lost ++ filter (`notElem` lost) (pvNoFit pv) } }
       | otherwise -> ed
     Left err ->
       let pv1 = pv { pvFailed = (pwPage w, err) : filter ((/= pwPage w) . fst) (pvFailed pv) }
       in if pwPage w == pvPage pv
            then let pic = pvPic pv
                     pic' = pic { idVec = fmap (\vd -> vd { vdSeq = pwPage w, vdError = Just err }) (idVec pic) }
-                in ed { edPdfView = Just pv1 { pvPic = pic' }
+                in ed { edPageView = Just pv1 { pvPic = pic' }
                       , edStatus = T.pack ("Page " ++ show (pwPage w) ++ " could not be drawn: " ++ err) }
-           else ed { edPdfView = Just pv1 }
+           else ed { edPageView = Just pv1 }
   _ -> ed
 
 -- | The next page's overlay as a turn would ask for it, without turning: its
@@ -1595,7 +1596,7 @@ pdfPageParsed w sid fontless res ed = case edPdfView ed of
 -- raster for the next page on every frame).
 pdfNextPageFit :: Editor -> Maybe (Int, Scene, (Int, Int, Int, Int))
 pdfNextPageFit ed = do
-  pv <- edPdfView ed
+  pv <- edPageView ed
   if pageViewOn ed && not (pageStripOn ed) && isNothing (idCrop (pvPic pv)) then Just () else Nothing
   ps <- lookup (pvPage pv + 1) (pvScenes pv)
   let b = scBounds (psScene ps)
@@ -1603,7 +1604,7 @@ pdfNextPageFit ed = do
   pure (psSceneId ps, psScene ps, (0, 0, vw, vh))
 
 -- | Fonts arrived: a page drawn without them (and any cached one) is redrawn.
-pdfFontsReady :: PdfView -> PdfView
+pdfFontsReady :: PageView -> PageView
 pdfFontsReady pv =
   let pic = pvPic pv
       stale = maybe False vdFontless (idVec pic) || any (psFontless . snd) (pvScenes pv)
@@ -1675,7 +1676,7 @@ pdfZoomCentre zin ed =
   in wheelZoom zin (loTextHeight lo `div` 2) (loTextWidth lo `div` 2) ed
 
 ------------------------------------------------------------------------------
--- PDF page view: the fit-width layout ("Cmedit.PdfStrip"). Pages stacked in
+-- PDF page view: the fit-width layout ("Cmedit.PageStrip"). Pages stacked in
 -- one column, scrolled by pixels. Its scenes share the page view's pool
 -- ('pvScenes', every page in it; 'pvPic' is the fit-page layout's and sits
 -- idle here), its bands are 'pvTiles', and its position is an anchor
@@ -1689,13 +1690,13 @@ stripRowPx ed = if stripPixel ed then fromIntegral (snd (stripCellPx ed)) else 2
 
 -- Store a new anchor and pan (settled and clamped), then 'stripSync'.
 stripSet :: StripGeom -> St.Anchor -> Int -> Editor -> Editor
-stripSet g a pan ed = case edPdfView ed of
+stripSet g a pan ed = case edPageView ed of
   Just pv ->
     let (p, o) = St.settleAnchor g a
         pan' = max 0 (min (St.panMax g) pan)
         pv' = pv { pvAnchor = p, pvOff = St.pxToOff g p o
                  , pvPanX = if St.colWidth g > 0 then fromIntegral pan' / fromIntegral (St.colWidth g) else 0 }
-    in stripSync ed { edPdfView = Just pv' }
+    in stripSync ed { edPageView = Just pv' }
   Nothing -> ed
 
 -- | Keep the derived state in step with the anchor: settle it (a resize or
@@ -1718,7 +1719,7 @@ stripSync ed = case stripState ed of
                  , pvTiles = tiles, pvGlyphs = glyphs
                  -- what did not fit the budget is tried again from a new page
                  , pvNoFit = if cur /= pvPage pv then [] else pvNoFit pv }
-    in ed { edPdfView = Just pv' }
+    in ed { edPageView = Just pv' }
 
 -- The neighbourhood held around the view: a screen above, two below
 -- (reading goes down).
@@ -1748,13 +1749,13 @@ stripNearPages ed = case stripState ed of
 -- | Is page @k@ one the page view keeps a scene for? (The driver asks, to
 -- cancel a prefetch nobody needs any more.)
 pdfPageNear :: Editor -> Int -> Bool
-pdfPageNear ed k = case edPdfView ed of
+pdfPageNear ed k = case edPageView ed of
   Just pv | pageStripOn ed -> k `elem` (stripVisiblePages ed ++ stripNearPages ed)
           | otherwise -> abs (k - pvPage pv) <= 1
   Nothing -> False
 
 -- A page that has no scene yet and has not failed.
-needsScene :: PdfView -> Int -> Bool
+needsScene :: PageView -> Int -> Bool
 needsScene pv k = isNothing (lookup k (pvScenes pv)) && isNothing (lookup k (pvFailed pv))
 
 -- | The bands to render, most wanted first: what is on screen (top to
@@ -1782,14 +1783,14 @@ pdfTileRendered k res ed = case stripState ed of
   Nothing -> ed
   Just (_, pv, g, a, pan)
     | k `elem` stripTileKeys ed pv g a pan (stripNearLo g) (stripNearHi g) -> case res of
-        Just tb -> ed { edPdfView = Just pv { pvTiles = M.insert k tb (pvTiles pv) } }
-        Nothing -> ed { edPdfView = Just pv { pvTileFailed = take 64 (k : pvTileFailed pv) } }
+        Just tb -> ed { edPageView = Just pv { pvTiles = M.insert k tb (pvTiles pv) } }
+        Nothing -> ed { edPageView = Just pv { pvTileFailed = take 64 (k : pvTileFailed pv) } }
     | otherwise -> ed
 
 -- A page scene for the fit-width layout: into the pool when the view is
 -- near it, held to the neighbourhood within the memory budget (the pages on
 -- screen are always kept: dropping one would re-parse it forever).
-stripPageParsed :: PageWant -> Int -> Bool -> Either String (Scene, SceneSize, [String]) -> PdfView -> Editor -> Editor
+stripPageParsed :: PageWant -> Int -> Bool -> Either String (Scene, SceneSize, [String]) -> PageView -> Editor -> Editor
 stripPageParsed w sid fontless res pv ed = case res of
   Right (sc, sz, notes)
     | pwPage w `elem` vis || pwPage w `elem` near ->
@@ -1803,11 +1804,11 @@ stripPageParsed w sid fontless res pv ed = case res of
             pv1 = pv { pvScenes = kept, pvNoFit = lost ++ filter (`notElem` lost) (pvNoFit pv) }
             note = if null notes || pwPage w `notElem` vis then edStatus ed
                    else T.pack ("Page " ++ show (pwPage w) ++ ": " ++ intercalate "; " notes)
-        in stripSync ed { edPdfView = Just pv1, edStatus = note }
+        in stripSync ed { edPageView = Just pv1, edStatus = note }
     | otherwise -> ed
   Left err ->
     let pv1 = pv { pvFailed = (pwPage w, err) : filter ((/= pwPage w) . fst) (pvFailed pv) }
-    in ed { edPdfView = Just pv1
+    in ed { edPageView = Just pv1
           , edStatus = if pwPage w `elem` vis then T.pack ("Page " ++ show (pwPage w) ++ " could not be drawn: " ++ err)
                        else edStatus ed }
   where
@@ -1837,15 +1838,15 @@ glyphKeepPages = 4
 pdfGlyphWant :: Editor -> Maybe PageWant
 pdfGlyphWant ed = do
   p <- edPath ed
-  pv <- edPdfView ed
+  pv <- edPageView ed
   if pageViewOn ed then Just () else Nothing
   let pages = if pageStripOn ed then stripVisiblePages ed else [pvPage pv]
   n <- listToMaybe [ k | k <- pages, IM.notMember k (pvGlyphs pv) ]
   pure (PageWant p (pvEpoch pv) n)
 
 -- | Characters of a page arrived (driver callback).
-pdfGlyphsArrived :: PageWant -> [Pdf.PdfGlyph] -> Editor -> Editor
-pdfGlyphsArrived w gs ed = case edPdfView ed of
+pdfGlyphsArrived :: PageWant -> [PageGlyph] -> Editor -> Editor
+pdfGlyphsArrived w gs ed = case edPageView ed of
   Just pv | edPath ed == Just (pwPath w), pvEpoch pv == pwEpoch w ->
     let near k = abs (k - pvPage pv) <= glyphKeepPages || k `elem` stripVisiblePages ed
         pv1 = pv { pvGlyphs = IM.filterWithKey (\k _ -> near k) (IM.insert (pwPage w) gs (pvGlyphs pv)) }
@@ -1853,7 +1854,7 @@ pdfGlyphsArrived w gs ed = case edPdfView ed of
         pv2 = case pvSel pv1 of
           Just bs | any ((== pwPage w) . fst) (bsBoxes bs) -> pv1 { pvSel = Just (boxSelection pv1 (bsBoxes bs)) }
           _ -> pv1
-    in ed { edPdfView = Just pv2 }
+    in ed { edPageView = Just pv2 }
   _ -> ed
 
 ------------------------------------------------------------------------------
@@ -1922,13 +1923,13 @@ stripZoomTo z0 (x, y) ed = case stripState ed of
                top = y - py * sy                      -- where page k's top goes
                cl = x - px * sx                       -- and its left edge
                pan' = if St.colWidth g' > sgViewW g' then round (negate cl) else 0
-           in set (k, negate top) pan' (ed { edPdfView = Just pv { pvZoom = z } })
-         Nothing -> set a 0 (ed { edPdfView = Just pv { pvZoom = z } })
+           in set (k, negate top) pan' (ed { edPageView = Just pv { pvZoom = z } })
+         Nothing -> set a 0 (ed { edPageView = Just pv { pvZoom = z } })
   Nothing -> ed
 
 -- | One zoom step (in or out) about a layout pixel.
 stripZoomStep :: Bool -> (Double, Double) -> Editor -> Editor
-stripZoomStep zin at ed = case edPdfView ed of
+stripZoomStep zin at ed = case edPageView ed of
   Just pv -> stripZoomTo (if zin then pvZoom pv * wheelZoomStep else pvZoom pv / wheelZoomStep) at ed
   Nothing -> ed
 
@@ -1976,10 +1977,10 @@ stripZoomToBox box ed = case stripState ed of
 
 -- | W / View ▸ Fit Width: switch the page view between one page fitted in
 -- the window and the continuous fit-width column, staying on the same page.
-togglePdfFit :: Editor -> Editor
-togglePdfFit ed = case (edPdf ed, edPdfView ed) of
+togglePageFit :: Editor -> Editor
+togglePageFit ed = case (edPdf ed, edPageView ed) of
   (Just pd, Just pv) | pvOn pv -> case pvFit pv of
-    PdfFitPage ->
+    PageFitPage ->
       -- the page on screen joins the pool the column draws from
       let pic = pvPic pv
           leaving = case idVec pic of
@@ -1987,34 +1988,34 @@ togglePdfFit ed = case (edPdf ed, edPdfView ed) of
               [(pvPage pv, PageScene (vdSceneId vd) sc (vdNotes vd) (vdFontless vd) (SceneSize (vdCost vd) (vdBytes vd)))]
             _ -> []
           pool = leaving ++ filter ((/= pvPage pv) . fst) (pvScenes pv)
-          pv1 = pv { pvFit = PdfFitWidth, pvScenes = pool, pvAnchor = pvPage pv, pvOff = 0
+          pv1 = pv { pvFit = PageFitWidth, pvScenes = pool, pvAnchor = pvPage pv, pvOff = 0
                    , pvZoom = 1, pvPanX = 0, pvBox = Nothing
                      -- idle while the column shows: its scene is in the pool
                    , pvPic = pic { idCrop = Nothing, idDrag = Nothing, idCache = Nothing
                                  , idVec = fmap (\vd -> vd { vdScene = Nothing, vdCells = Nothing, vdSeq = -1 }) (idVec pic) } }
-          ed1 = stripSync ed { edPdfView = Just pv1, edMouseSelecting = False }
+          ed1 = stripSync ed { edPageView = Just pv1, edMouseSelecting = False }
       in ed1 { edStatus = "Fit width \x2014 scroll through the pages; W fits one page, +/- zoom" }
-    PdfFitWidth ->
+    PageFitWidth ->
       let n = pvPage pv
           fresh = (pagePicture (pvEpoch pv) pd n) { idMode = idMode (pvPic pv) }
           pic = case lookup n (pvScenes pv) of
             Just ps -> fresh { idVec = fmap (installPageScene n ps) (idVec fresh) }
             Nothing -> fresh
-          pv1 = pv { pvFit = PdfFitPage, pvPic = pic, pvTiles = M.empty, pvBox = Nothing
+          pv1 = pv { pvFit = PageFitPage, pvPic = pic, pvTiles = M.empty, pvBox = Nothing
                    , pvScenes = trimPageCache n (filter ((/= n) . fst) (pvScenes pv)) }
-      in refreshImage ed { edPdfView = Just pv1, edMouseSelecting = False, edStatus = "Fit page \x2014 PgUp/PgDn turn pages; W for the continuous fit-width view" }
+      in refreshImage ed { edPageView = Just pv1, edMouseSelecting = False, edStatus = "Fit page \x2014 PgUp/PgDn turn pages; W for the continuous fit-width view" }
   _ -> ed { edStatus = "Fit width is for the PDF page view" }
 
 -- | S / View ▸ Drag Selects Text: what dragging a box over the page view does.
-togglePdfDrag :: Editor -> Editor
-togglePdfDrag ed = case edPdfView ed of
+togglePageDrag :: Editor -> Editor
+togglePageDrag ed = case edPageView ed of
   Just pv | pageViewOn ed ->
-    let d = if pvDrag pv == PdfDragZoom then PdfDragSelect else PdfDragZoom
-    in ed { edPdfView = Just pv { pvDrag = d, pvBox = Nothing, pvPic = (pvPic pv) { idDrag = Nothing } }
+    let d = if pvDrag pv == PageDragZoom then PageDragSelect else PageDragZoom
+    in ed { edPageView = Just pv { pvDrag = d, pvBox = Nothing, pvPic = (pvPic pv) { idDrag = Nothing } }
           , edMouseSelecting = False
           , edStatus = case d of
-              PdfDragSelect -> "Drag selects text \x2014 draw a box over the text, Ctrl+C copies it; S to zoom by dragging"
-              PdfDragZoom -> "Drag zooms \x2014 draw a box to zoom into it; S to select text by dragging" }
+              PageDragSelect -> "Drag selects text \x2014 draw a box over the text, Ctrl+C copies it; S to zoom by dragging"
+              PageDragZoom -> "Drag zooms \x2014 draw a box to zoom into it; S to select text by dragging" }
   _ -> ed { edStatus = "Selecting by box is for the PDF page view" }
 
 ------------------------------------------------------------------------------
@@ -2025,7 +2026,7 @@ togglePdfDrag ed = case edPdfView ed of
 pdfBoxPages :: Editor -> (Int, Int, Int, Int) -> [(Int, Rect)]
 pdfBoxPages ed box = case stripState ed of
   Just (_, _, g, a, pan) -> St.rectToPages g pan a (stripCellRect ed box)
-  Nothing -> case (edPdfView ed, activePicture ed) of
+  Nothing -> case (edPageView ed, activePicture ed) of
     (Just pv, Just pic) | pageViewOn ed, Just vd <- idVec pic, isJust (vdScene vd) ->
       let (ar, ac, br, bc) = box
           r0 = min ar br; r1 = max ar br; c0 = min ac bc; c1 = max ac bc
@@ -2067,47 +2068,47 @@ picSceneToSub ed pic (Rect x0 y0 x1 y1) =
 -- per page, with its text and one highlight rectangle per line. A page whose
 -- characters have not arrived yet contributes its box and no text (they are
 -- folded in when they come: 'pdfGlyphsArrived').
-boxSelection :: PdfView -> [(Int, Rect)] -> PdfBoxSel
+boxSelection :: PageView -> [(Int, Rect)] -> PageBoxSel
 boxSelection pv boxes =
   let per = [ (k, Pdf.pdfGlyphsIn r (IM.findWithDefault [] k (pvGlyphs pv))) | (k, r) <- boxes ]
       texts = [ t | (_, gs) <- per, not (null gs), let t = Pdf.pdfGlyphsText gs, not (T.null t) ]
-  in PdfBoxSel { bsBoxes = boxes
+  in PageBoxSel { bsBoxes = boxes
                , bsRects = [ (k, r) | (k, gs) <- per, r <- Pdf.pdfGlyphRects gs ]
                , bsText = T.intercalate "\n\n" texts }
 
 -- | Select every character of the page the view is on (Ctrl+A).
 pdfSelectPage :: Editor -> Editor
-pdfSelectPage ed = case (edPdf ed, edPdfView ed) of
+pdfSelectPage ed = case (edPdf ed, edPageView ed) of
   (Just pd, Just pv) | pageViewOn ed ->
     let n = pvPage pv
         (w, h) = pdfPageSize pd n
         bs = boxSelection pv [(n, Rect (-1) (-1) (w + 1) (h + 1))]
-    in ed { edPdfView = Just pv { pvSel = Just bs }, edStatus = selNote n bs }
+    in ed { edPageView = Just pv { pvSel = Just bs }, edStatus = selNote n bs }
   _ -> ed
   where
     selNote n bs
       | T.null (bsText bs) = T.pack ("Page " ++ show n ++ " has no text to select" ++ loadingNote n)
       | otherwise = T.pack ("Selected page " ++ show n ++ ": " ++ show (T.length (bsText bs)) ++ " characters \x2014 Ctrl+C copies")
-    loadingNote n = case edPdfView ed of
+    loadingNote n = case edPageView ed of
       Just pv | IM.notMember n (pvGlyphs pv) -> " yet (still loading)"
       _ -> ""
 
 -- | Ctrl+C in the page view: copy the box selection's text.
 pdfCopyBox :: Editor -> (Editor, [Effect])
-pdfCopyBox ed = case edPdfView ed >>= pvSel of
+pdfCopyBox ed = case edPageView ed >>= pvSel of
   Just bs | not (T.null (bsText bs)) ->
     let t = detach (bsText bs)
     in (ed { edClipboard = t, edStatus = T.pack ("Copied " ++ show (T.length t) ++ " characters") }, [EffCopy t])
   Just _ -> (ed { edStatus = "No text in the selected box" }, [])
-  Nothing -> (ed { edStatus = case fmap pvDrag (edPdfView ed) of
-                     Just PdfDragSelect -> "Drag a box over the text to select it, then Ctrl+C (Ctrl+A takes the whole page)"
+  Nothing -> (ed { edStatus = case fmap pvDrag (edPageView ed) of
+                     Just PageDragSelect -> "Drag a box over the text to select it, then Ctrl+C (Ctrl+A takes the whole page)"
                      _ -> "Press S, then drag a box over the text to select it (Ctrl+A takes the whole page); or Alt+T for the reflow view" }, [])
 
 -- | Mouse press / drag / release of a box over the page view (select mode in
 -- either layout, and zoom mode in the fit-width one; the fit-page zoom drag
 -- is the image view's own). Coordinates are text-area cells.
 pdfBoxMouse :: MouseEvent -> Editor -> Editor
-pdfBoxMouse me ed = case edPdfView ed of
+pdfBoxMouse me ed = case edPageView ed of
   Nothing -> ed
   Just pv
     | mePressed me && not (meDrag me) && meButton me == MBLeft ->
@@ -2115,7 +2116,7 @@ pdfBoxMouse me ed = case edPdfView ed of
     | meDrag me, Just (ar, ac, _, _) <- pvBox pv ->
         let box = (ar, ac, clampR row, clampC col)
             pv1 = pv { pvBox = Just box }
-        in if pvDrag pv == PdfDragSelect
+        in if pvDrag pv == PageDragSelect
              then put pv1 { pvSel = Just (boxSelection pv1 (pdfBoxPages ed box)) } ed
              else put pv1 ed
     | not (mePressed me), Just box@(ar, ac, br, bc) <- pvBox pv ->
@@ -2123,7 +2124,7 @@ pdfBoxMouse me ed = case edPdfView ed of
             ed1 = ed { edMouseSelecting = False }
             pv1 = pv { pvBox = Nothing }
         in case pvDrag pv of
-             PdfDragSelect
+             PageDragSelect
                | moved ->
                    let bs = boxSelection pv1 (pdfBoxPages ed box)
                        missing = [ k | (k, _) <- bsBoxes bs, IM.notMember k (pvGlyphs pv1) ]
@@ -2133,7 +2134,7 @@ pdfBoxMouse me ed = case edPdfView ed of
                            | otherwise = "No text in the box (a picture or a scan has none to copy)"
                    in put pv1 { pvSel = Just bs } ed1 { edStatus = msg }
                | otherwise -> put pv1 { pvSel = Nothing } ed1    -- a click drops the selection
-             PdfDragZoom
+             PageDragZoom
                | moved && abs (br - ar) >= 1 && abs (bc - ac) >= 1 -> stripZoomToBox box (put pv1 ed1)
                | pvZoom pv /= 1 -> stripZoomTo 1 (stripCellCentre ed row col) (put pv1 ed1)
                | otherwise -> put pv1 ed1
@@ -2146,13 +2147,13 @@ pdfBoxMouse me ed = case edPdfView ed of
     inArea = row >= 0 && row < rows && col >= 0 && col < cols
     clampR r = max 0 (min (rows - 1) r)
     clampC c = max 0 (min (cols - 1) c)
-    put pv' e = e { edPdfView = Just pv' }
+    put pv' e = e { edPageView = Just pv' }
 
 -- | The highlights over the page view, in page points: the selected lines
 -- (fills), each with its page. The rubber band of a drag in progress is in
 -- cells ('pvBox') and drawn by the caller.
 pdfSelHighlights :: Editor -> [(Int, Rect)]
-pdfSelHighlights ed = case edPdfView ed of
+pdfSelHighlights ed = case edPageView ed of
   Just pv | pageViewOn ed, Just bs <- pvSel pv -> bsRects bs
   _ -> []
 
@@ -2184,7 +2185,7 @@ stripHighlights ed = case stripState ed of
 -- | Highlights over the fitted page picture, in the cell picture's
 -- sub-pixels (fills only; the rubber band is cells).
 picHighlightsSub :: Editor -> [Rect]
-picHighlightsSub ed = case (edPdfView ed, activePicture ed) of
+picHighlightsSub ed = case (edPageView ed, activePicture ed) of
   (Just pv, Just pic) | pageViewOn ed ->
     [ picSceneToSub ed pic r | (k, r) <- pdfSelHighlights ed, k == pvPage pv ]
   _ -> []
@@ -2684,7 +2685,7 @@ doNew ed0 = ensureVisible ed
   , edUndo = Seq.empty, edRedo = Seq.empty, edLastEdit = EKNone
   , edStatus = "New file", edFocus = FEdit, edDialog = Nothing, edSearchMode = False
   , edDefPick = Nothing, edQuickOpen = Nothing, edComplete = Nothing
-  , edCsv = Nothing, edCsvStash = Nothing, edImage = Nothing, edSvgStash = Nothing, edPdfView = Nothing, edRtf = Nothing, edSheets = Nothing
+  , edCsv = Nothing, edCsvStash = Nothing, edImage = Nothing, edSvgStash = Nothing, edPageView = Nothing, edRtf = Nothing, edSheets = Nothing
   , edPdf = Nothing
   }
   where ed = freshDocId ed0
@@ -2720,7 +2721,7 @@ openManual ed0 = case findOpenIndex manualPath ed of
          , edStatus = manualStatus
          , edFocus = FEdit, edDialog = Nothing, edSearchMode = False
          , edDefPick = Nothing, edQuickOpen = Nothing, edComplete = Nothing
-         , edCsv = Nothing, edCsvStash = Nothing, edImage = Nothing, edSvgStash = Nothing, edPdfView = Nothing, edRtf = Nothing, edSheets = Nothing
+         , edCsv = Nothing, edCsvStash = Nothing, edImage = Nothing, edSvgStash = Nothing, edPageView = Nothing, edRtf = Nothing, edSheets = Nothing
          , edPdf = Nothing
          }
   where
@@ -3219,7 +3220,7 @@ recoveredDoc it = Document
   , docFinalNewline = jFinalNewline j, docReadOnly = jReadOnly j
   , docUndo = Seq.empty, docRedo = Seq.empty, docLastEdit = EKNone
   , docOverwrite = False, docDiscard = False
-  , docCsvStash = Nothing, docImage = Nothing, docSvgStash = Nothing, docPdfView = Nothing, docPager = Nothing
+  , docCsvStash = Nothing, docImage = Nothing, docSvgStash = Nothing, docPageView = Nothing, docPager = Nothing
   , docPdf = Nothing, docSheets = Nothing, docHlCache = Nothing, docDiags = []
     -- 'Csv.markUnsaved' for exactly the reason 'docSavedBuffer' is empty above,
     -- and it has to be said twice because the table carries its own baseline:

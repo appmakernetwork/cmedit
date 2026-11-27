@@ -48,9 +48,9 @@ data MenuAction
   | MAToggleExplorer           -- ^ Show/focus/hide the file-explorer panel.
   | MAToggleCsv                -- ^ Toggle CSV table view (for .csv files).
   | MAToggleRtf                -- ^ Toggle the formatted RTF view (for .rtf files); shares Alt+T with 'MAToggleCsv', which no file can also be.
-  | MATogglePdfPage            -- ^ Switch a PDF between its page view (the pages as pictures) and its reflow view (Alt+T).
-  | MAPdfFit                   -- ^ The PDF page view's layout: one page fitted in the window, or the continuous fit-width column (W).
-  | MAPdfDrag                  -- ^ What a drag over the PDF page view does: zoom into the box, or select the text in it (S).
+  | MATogglePageView            -- ^ Switch a PDF between its page view (the pages as pictures) and its reflow view (Alt+T).
+  | MAPageFit                   -- ^ The PDF page view's layout: one page fitted in the window, or the continuous fit-width column (W).
+  | MAPageDrag                  -- ^ What a drag over the PDF page view does: zoom into the box, or select the text in it (S).
   | MAToggleSvg                -- ^ Swap an SVG between the picture it draws and its source (Alt+T, for .svg/.svgz files; no file is also a CSV, RTF or container).
   | MAArchiveView              -- ^ Swap a ZIP container (.docx/.xlsx/.epub) between its rendered reading view and its archive listing. Shares Alt+T with the two toggles above for the same reason they share it: Alt+T means "show this file as the other thing it is", and a file is only ever one kind of container.
   | MAToggleFreezeHeader       -- ^ Freeze the first table row while scrolling.
@@ -145,11 +145,11 @@ menuBar =
       -- Likewise for .svg: the picture/source toggle.
       , MEItem "SVG &Picture" "Alt+T" MAToggleSvg
       -- And for a PDF: relabelled "Reflow View" while the pages show.
-      , MEItem "&Page View (PDF)" "Alt+T" MATogglePdfPage
+      , MEItem "&Page View" "Alt+T" MATogglePageView
       -- The page view's two switches (relabelled to say what they switch
       -- to, and pruned unless the page view is showing).
-      , MEItem "F&it Width (PDF)" "W" MAPdfFit
-      , MEItem "Drag Selects Te&xt (PDF)" "S" MAPdfDrag
+      , MEItem "F&it Width (PDF)" "W" MAPageFit
+      , MEItem "Drag Selects Te&xt (PDF)" "S" MAPageDrag
       -- Relabelled per document ("Document View" when the listing is what is
       -- showing) and pruned unless the active file is a container that has
       -- both views.

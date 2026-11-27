@@ -107,7 +107,8 @@ library
                       Cmedit.PdfRenderFont
                       Cmedit.PdfRenderShade
                       Cmedit.PdfRender
-                      Cmedit.PdfStrip
+                      Cmedit.PageGlyph
+                      Cmedit.PageStrip
                       Cmedit.Docx
                       Cmedit.Xlsx
                       Cmedit.Formula
@@ -158,7 +159,7 @@ test-suite cmedit-test
                       SvgViewSpec
                       PdfViewSpec
                       PdfSelectSpec
-                      PdfStripSpec
+                      PageStripSpec
                       PdfRenderSpec
                       GfxTransportSpec
                       RenderCacheSpec

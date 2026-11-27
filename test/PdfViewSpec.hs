@@ -76,7 +76,7 @@ key :: Key -> Editor -> Editor
 key k e = fst (update k e)
 
 curPage :: Editor -> Int
-curPage = maybe 0 pvPage . edPdfView
+curPage = maybe 0 pvPage . edPageView
 
 -- Play the driver: render the wanted page with the stub and install it.
 drive :: Int -> Editor -> Editor
@@ -104,14 +104,14 @@ modeTests check = do
   check "pdf: the fixture parses into five pages" (pdfSourcePages doc5 == 5)
   let a0 = openPdf defaultConfig False
   check "pdf-view auto, no pixels: opens in reflow" (not (pageViewOn a0))
-  check "pdf-view auto, no pixels: waits for caps" (maybe False pvAutoPending (edPdfView a0))
+  check "pdf-view auto, no pixels: waits for caps" (maybe False pvAutoPending (edPageView a0))
   check "pdf-view auto with pixels: opens in the page view" (pageViewOn (openPdf defaultConfig True))
-  check "pdf-view = page opens pages without pixels" (pageViewOn (openPdf defaultConfig { cfgPdfView = PdfViewPage } False))
-  check "pdf-view = reflow opens reflow with pixels" (not (pageViewOn (openPdf defaultConfig { cfgPdfView = PdfViewReflow } True)))
+  check "pdf-view = page opens pages without pixels" (pageViewOn (openPdf defaultConfig { cfgPdfView = PageViewPage } False))
+  check "pdf-view = reflow opens reflow with pixels" (not (pageViewOn (openPdf defaultConfig { cfgPdfView = PageViewReflow } True)))
   -- Caps arriving after the open switch auto to pages, once.
   let a1 = pdfCapsArrived (setGfxCaps True False False a0)
   check "caps arriving switch auto to the page view" (pageViewOn a1)
-  check "... once: the pending flag is spent" (not (maybe True pvAutoPending (edPdfView a1)))
+  check "... once: the pending flag is spent" (not (maybe True pvAutoPending (edPageView a1)))
   let a2 = key (KAltChar 't') a1                     -- the user goes back to reflow
       a3 = pdfCapsArrived (setGfxCaps True False False a2)
   check "a second caps reply never switches again" (not (pageViewOn a3))
@@ -125,20 +125,20 @@ modeTests check = do
   let z0 = setLoadedNew "/tmp/a.txt" (LoadResult (fromText "x") LF Utf8 True False Nothing) a0
       z1 = pdfCapsArrived (setGfxCaps True False False z0)
       zd = [ d | d <- edBefore z1 ++ edAfter z1, isJust (docPdf d) ]
-  check "caps arriving switch an inactive auto PDF too" (any (maybe False pvOn . docPdfView) zd)
+  check "caps arriving switch an inactive auto PDF too" (any (maybe False pvOn . docPageView) zd)
   -- config key
   let (c1, w1) = parseConfigText "pdf-view = reflow\n" defaultConfig
-  check "pdf-view = reflow parses" (cfgPdfView c1 == PdfViewReflow && null w1)
-  check "pdf-view = page parses" (cfgPdfView (fst (parseConfigText "pdf-view = page\n" defaultConfig)) == PdfViewPage)
+  check "pdf-view = reflow parses" (cfgPdfView c1 == PageViewReflow && null w1)
+  check "pdf-view = page parses" (cfgPdfView (fst (parseConfigText "pdf-view = page\n" defaultConfig)) == PageViewPage)
   check "pdf-view rejects other values" (length (snd (parseConfigText "pdf-view = both\n" defaultConfig)) == 1)
-  check "pdf-view defaults to auto" (cfgPdfView defaultConfig == PdfViewAuto)
+  check "pdf-view defaults to auto" (cfgPdfView defaultConfig == PageViewAuto)
   check "pdf-view round-trips through the writer"
-    (cfgPdfView (fst (parseConfigText (updateConfigText defaultConfig { cfgPdfView = PdfViewPage } "") defaultConfig)) == PdfViewPage)
+    (cfgPdfView (fst (parseConfigText (updateConfigText defaultConfig { cfgPdfView = PageViewPage } "") defaultConfig)) == PageViewPage)
   check "pdf-view is in the --help key list" (any (T.isInfixOf "pdf-view" . T.pack) configKeysHelp)
   check "the Settings row sets pdf-view"
-    (cfgPdfView (edConfig (applySettingRow 15 2 ed0)) == PdfViewReflow
-     && cfgPdfView (edConfig (applySettingRow 15 1 ed0)) == PdfViewPage
-     && cfgPdfView (edConfig (applySettingRow 15 0 ed0)) == PdfViewAuto)
+    (cfgPdfView (edConfig (applySettingRow 15 2 ed0)) == PageViewReflow
+     && cfgPdfView (edConfig (applySettingRow 15 1 ed0)) == PageViewPage
+     && cfgPdfView (edConfig (applySettingRow 15 0 ed0)) == PageViewAuto)
   -- the mode is per document, through the zipper
   let p1 = openPdf defaultConfig True
       p2 = setLoadedNew "/tmp/a.txt" (LoadResult (fromText "x") LF Utf8 True False Nothing) p1
@@ -146,7 +146,7 @@ modeTests check = do
   check "the page view survives a document switch" (pageViewOn p3)
   check "an inactive PDF keeps no page scenes"
     (and [ maybe True (isNothing . vdScene) (pvPic pv `seq` idVec (pvPic pv)) && null (pvScenes pv)
-         | d <- edBefore p2 ++ edAfter p2, Just pv <- [docPdfView d] ])
+         | d <- edBefore p2 ++ edAfter p2, Just pv <- [docPageView d] ])
   check "a document switched back to re-asks for its page" (isJust (pdfPageWant p3))
 
 navTests :: (String -> Bool -> IO ()) -> IO ()
@@ -204,7 +204,7 @@ identityTests check = do
       let otherDoc = pdfPageParsed w1 { pwPath = "/tmp/other.pdf" } 8 False (okScene (pageScene 1)) p0
       check "a result for another document is dropped" (isNothing (activePicVec otherDoc >>= vdScene))
       let far = pdfPageParsed w1 { pwPage = 4 } 9 False (okScene (pageScene 4)) p1
-      check "a result for a far page is dropped" (maybe True null (fmap pvScenes (edPdfView far)))
+      check "a result for a far page is dropped" (maybe True null (fmap pvScenes (edPageView far)))
       let p2 = pdfLoaded "/tmp/doc.pdf" doc5 p1
       check "re-opening gives a new epoch" (fmap pwEpoch (pdfPageWant p2) /= Just (pwEpoch w1))
       -- prefetch: next page first, then the previous
@@ -215,17 +215,17 @@ identityTests check = do
         Nothing -> check "prefetch asks for the next page once the current is settled" False
         Just pw2 -> do
           let p3 = pdfPageParsed pw2 10 False (okScene (pageScene 2)) p1
-          check "a prefetched neighbour goes into the cache" (fmap (map fst . pvScenes) (edPdfView p3) == Just [2])
+          check "a prefetched neighbour goes into the cache" (fmap (map fst . pvScenes) (edPageView p3) == Just [2])
           check "with the next page cached, page 1 has nothing more to prefetch" (isNothing (pdfPrefetchWant p3))
           let p4 = key (KPageDown noMods) p3
           check "turning to a prefetched page installs it at once" (isNothing (pdfPageWant p4) && maybe False ((== 10) . vdSceneId) (activePicVec p4))
-          check "the page left behind is cached" (fmap (map fst . pvScenes) (edPdfView p4) == Just [1])
+          check "the page left behind is cached" (fmap (map fst . pvScenes) (edPageView p4) == Just [1])
           check "from page 2 the prefetch is page 3" (fmap pwPage (pdfPrefetchWant p4) == Just 3)
           -- the cache holds the current page +-1 only
           let pool = [ (k, PageScene k (pageScene 1) [] False (sceneSize (pageScene 1))) | k <- [1, 2, 4, 5] ]
           check "the page cache keeps only the neighbours" (map fst (trimPageCache 3 pool) == [2, 4])
           let p5 = pdfTurnTo 5 p4
-          check "a long jump leaves no stale neighbours" (maybe True (all ((>= 4) . fst) . pvScenes) (edPdfView p5))
+          check "a long jump leaves no stale neighbours" (maybe True (all ((>= 4) . fst) . pvScenes) (edPageView p5))
 
 actionTests :: (String -> Bool -> IO ()) -> IO ()
 actionTests check = do
@@ -240,12 +240,12 @@ actionTests check = do
   let pt = key (KChar 'x') p
   check "typing in the page view edits nothing" (pageViewOn pt && curPage pt == 1)
   check "View menu offers the page view for a PDF"
-    (any (\e -> case e of MEItem _ _ MATogglePdfPage -> True; _ -> False) (entriesFor p viewMenuIx))
+    (any (\e -> case e of MEItem _ _ MATogglePageView -> True; _ -> False) (entriesFor p viewMenuIx))
   check "... relabelled while the pages show"
-    (any (\e -> case e of MEItem l _ MATogglePdfPage -> "Reflow" `T.isInfixOf` l; _ -> False) (entriesFor p viewMenuIx))
+    (any (\e -> case e of MEItem l _ MATogglePageView -> "Reflow" `T.isInfixOf` l; _ -> False) (entriesFor p viewMenuIx))
   check "... and not for a text file"
-    (not (any (\e -> case e of MEItem _ _ MATogglePdfPage -> True; _ -> False) (entriesFor ed0 viewMenuIx)))
-  check "the page status shows page and zoom" ("Page 1/5 \xb7 100%" `T.isPrefixOf` T.pack (maybe "" pageStatus (edPdfView p)))
+    (not (any (\e -> case e of MEItem _ _ MATogglePageView -> True; _ -> False) (entriesFor ed0 viewMenuIx)))
+  check "the page status shows page and zoom" ("Page 1/5 \xb7 100%" `T.isPrefixOf` T.pack (maybe "" pageStatus (edPageView p)))
   check "the page view has no cursor" True
 
 viewMenuIx :: Int
@@ -264,7 +264,7 @@ zoomTests check = do
   check "Ctrl+wheel zooms into a crop" (isJust crop && curPage z1 == 1)
   check "the plain wheel at the fit turns the page" (curPage (key (wheel MBWheelDown noMods) p) == 2)
   check "zoomed, the plain wheel zooms instead of turning" (curPage (key (wheel MBWheelDown noMods) z1) == 1)
-  check "zoomed, the status shows the zoom" (not ("100%" `T.isInfixOf` T.pack (maybe "" pageStatus (edPdfView z1))))
+  check "zoomed, the status shows the zoom" (not ("100%" `T.isInfixOf` T.pack (maybe "" pageStatus (edPageView z1))))
   let z2 = key (KArrow DDown noMods) (key (KChar '+') (key (KChar '+') p))
       c1 = activePicture (key (KChar '+') (key (KChar '+') p)) >>= idCrop
       c2 = activePicture z2 >>= idCrop
@@ -344,26 +344,26 @@ reviewTests check = do
   let (asked, settled) = prefetchRounds (const (okScene heavyScene)) p3
   check ("review: heavy neighbours converge after at most two prefetches " ++ show asked)
     (length asked <= 2 && isNothing (pdfPrefetchWant settled))
-  check "review: the next page is the one kept" (fmap (map fst . pvScenes) (edPdfView settled) == Just [4])
+  check "review: the next page is the one kept" (fmap (map fst . pvScenes) (edPageView settled) == Just [4])
   -- a neighbour bigger than the whole budget is not kept at all
   let huge = Scene (Rect 0 0 612 792) [CImage identityA (Image 20000 20000 "test" (listArray (0, 3) [0, 0, 0, 0])) defaultImageOpts] []
       (askedH, settledH) = prefetchRounds (const (okScene huge)) p3
   check ("review: an over-budget neighbour is not cached and not asked for again " ++ show askedH)
-    (askedH == [4, 2] && fmap (null . pvScenes) (edPdfView settledH) == Just True && isNothing (pdfPrefetchWant settledH))
+    (askedH == [4, 2] && fmap (null . pvScenes) (edPageView settledH) == Just True && isNothing (pdfPrefetchWant settledH))
   check "pages: sceneBytes counts decoded images" (sceneBytes huge >= 4 * 20000 * 20000)
   -- a cover page with no text: the page view opens on page 1, not 2
   let coverPdf = either error id (parsePdf (coverBytes 3))
-      cv = pdfLoaded "/tmp/cover.pdf" coverPdf ((newEditor (40, 100) defaultConfig { cfgPdfView = PdfViewPage }) { edGfxCaps = True })
+      cv = pdfLoaded "/tmp/cover.pdf" coverPdf ((newEditor (40, 100) defaultConfig { cfgPdfView = PageViewPage }) { edGfxCaps = True })
   check ("review: a textless first page still opens on page 1 (" ++ show (curPage cv) ++ ")") (curPage cv == 1)
   let cv2 = pdfCapsArrived (setGfxCaps True False False (pdfLoaded "/tmp/cover.pdf" coverPdf ed0))
   check "review: ... and so does the auto switch" (pageViewOn cv2 && curPage cv2 == 1)
   -- light neighbours are both kept
   let (askedL, settledL) = prefetchRounds (\n -> okScene (pageScene n)) p3
   check ("review: light neighbours: next first, then previous " ++ show askedL) (askedL == [4, 2])
-  check "review: ... and both are kept" (fmap (length . pvScenes) (edPdfView settledL) == Just 2)
+  check "review: ... and both are kept" (fmap (length . pvScenes) (edPageView settledL) == Just 2)
   -- a turn lets a page that did not fit be tried again
   let turned = pdfTurnTo 4 settled
-  check "review: a turn forgets what did not fit" (maybe False (null . pvNoFit) (edPdfView turned))
+  check "review: a turn forgets what did not fit" (maybe False (null . pvNoFit) (edPageView turned))
   -- 2. A failed prefetch is not retried, and shows when turned to.
   let (askedF, settledF) = prefetchRounds (\n -> if n == 4 then Left "broken page" else okScene (pageScene n)) p3
   check ("review: a failed prefetch is asked for once " ++ show askedF) (askedF == [4, 2] && isNothing (pdfPrefetchWant settledF))
@@ -372,7 +372,7 @@ reviewTests check = do
     (curPage toFailed == 4 && maybe False ((== Just "broken page") . vdError) (activePicVec toFailed)
      && "broken page" `T.isInfixOf` edStatus toFailed)
   check "review: ... and does not parse it again" (isNothing (pdfPageWant toFailed))
-  let curFail = pdfPageParsed (PageWant "/tmp/doc.pdf" (maybe 0 pvEpoch (edPdfView p3)) 3) 9 False (Left "bad") (pdfTurnTo 3 (openPdf defaultConfig True))
+  let curFail = pdfPageParsed (PageWant "/tmp/doc.pdf" (maybe 0 pvEpoch (edPageView p3)) 3) 9 False (Left "bad") (pdfTurnTo 3 (openPdf defaultConfig True))
   check "review: a failed current page is quiet" (isNothing (pdfPageWant curFail) && isNothing (pdfPrefetchWant curFail))
   -- 3. The previous placement survives only a genuinely pending raster.
   check "placement: kept while the new one is pending" (keepPreviousPlacement True False Nothing)
@@ -380,7 +380,7 @@ reviewTests check = do
   check "placement: dropped when the picture failed" (not (keepPreviousPlacement True True Nothing))
   check "placement: dropped at another place" (not (keepPreviousPlacement False False Nothing))
   -- 4. Page -> reflow -> page keeps the page, on every page of a short document.
-  let s0 = pdfLoaded "/tmp/short.pdf" shortDoc ((newEditor (40, 100) defaultConfig { cfgPdfView = PdfViewPage }) { edGfxCaps = True })
+  let s0 = pdfLoaded "/tmp/short.pdf" shortDoc ((newEditor (40, 100) defaultConfig { cfgPdfView = PageViewPage }) { edGfxCaps = True })
       roundTrip k = curPage (key (KAltChar 't') (key (KAltChar 't') (pdfTurnTo k s0)))
   check ("review: a short document's round trip keeps every page " ++ show (map roundTrip [1 .. 8]))
     (map roundTrip [1 .. 8] == [1 .. 8])
@@ -395,7 +395,7 @@ reviewTests check = do
   let g0 = drive 1 (openPdf defaultConfig True) { edFontsReady = True }
       gw = fromMaybe (PageWant "" 0 0) (pdfPrefetchWant g0)
       g1 = pdfPageParsed gw 4 True (okScene (pageScene 2)) g0
-  check "review: a fontless neighbour is not cached once fonts are ready" (maybe False (null . pvScenes) (edPdfView g1))
+  check "review: a fontless neighbour is not cached once fonts are ready" (maybe False (null . pvScenes) (edPageView g1))
   -- 6. The next page's overlay key comes from the cache, without a turn.
   let n0 = snd (prefetchRounds (\n -> okScene (pageScene n)) (drive 1 (openPdf defaultConfig True)))
   check "review: the next page's fit comes from its cached scene"
@@ -421,7 +421,7 @@ reviewTests check = do
     Just (kc, img) -> do
       let rn = vecCellsRendered kc img False ["1 image not drawn (over the memory cap)"] n0
       check "notes: a cell raster's notes go to the status line" ("image not drawn" `T.isInfixOf` edStatus rn)
-      check "notes: ... and to the page status" ("image not drawn" `T.isInfixOf` T.pack (maybe "" pageStatus (edPdfView rn)))
+      check "notes: ... and to the page status" ("image not drawn" `T.isInfixOf` T.pack (maybe "" pageStatus (edPageView rn)))
     Nothing -> check "notes: a cell raster exists to test with" False
 
 -- Release review B1: a scene that shares its sub-scenes through 'CTransform'

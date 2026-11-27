@@ -86,10 +86,12 @@ import Cmedit.Svg (SvgEnv(..), defaultSvgEnv, parseSvgText, svgFontQueries, svgE
 import Cmedit.SvgTree (decodeSvgBytes)
 import Cmedit.VecView (VecDoc(..), VecKey(..), SceneSize, rasterVec, rasterNoteList, measureScene, imageRGBA, keepPreviousPlacement, vecBudget, vecDims, vecTruncatedText)
 import Cmedit.Geom (Rect(..))
-import Cmedit.PdfStrip (StripGeom(..), Piece(..), TileKey(..), TileBits(..), HlRect(..))
-import qualified Cmedit.PdfStrip as St
+import Cmedit.PageStrip (StripGeom(..), Piece(..), TileKey(..), TileBits(..), HlRect(..))
+import qualified Cmedit.PageStrip as St
 import Cmedit.Pager (PagerDoc(..))
 import qualified Cmedit.Pager as Pg
+import Cmedit.PageGlyph (PageGlyph)
+import qualified Cmedit.PageGlyph as PG
 import Cmedit.Pdf (PdfDoc(..))
 import qualified Cmedit.Pdf as Pdf
 import qualified Cmedit.DocText as DocText
@@ -1216,7 +1218,7 @@ data SearchMsg
   | SMPageParsed !PageWant !Int !Bool !(Either String (Scene, SceneSize, [String]))
       -- ^ A PDF page's scene: the request, its scene id, drawn before fonts
       --   were known, the scene and its notes.
-  | SMPageGlyphs !PageWant ![Pdf.PdfGlyph]
+  | SMPageGlyphs !PageWant ![PageGlyph]
       -- ^ A PDF page's positioned characters, for the select tool (empty
       --   when there are none or they could not be read).
   | SMStripTile !TileKey !(Maybe TileBits) !Bool
@@ -1547,7 +1549,7 @@ eventLoop editorRef prevRef titleRef q drv _src = do
         -- cached beside it) may take a cache slot: a late result for a closed
         -- or re-parsed document must not evict the entry that is on screen.
         let showing = fmap vdSceneId (activePicVec ed) == Just (vkScene k)
-            cached = maybe False (any ((== vkScene k) . psSceneId . snd) . pvScenes) (edPdfView ed)
+            cached = maybe False (any ((== vkScene k) . psSceneId . snd) . pvScenes) (edPageView ed)
         when (showing || (pre && cached)) $ do
           modifyIORef' (vdrGfx v) (\c -> take vecGfxCacheSize ((k, fmap fst res) : filter ((/= k) . fst) c))
           when (isNothing res && not pre) $
@@ -2482,7 +2484,7 @@ glyphUpkeep drv editorRef = do
           startJob drv JPdfGlyphs $ guardJob (const (post [])) $ do
             r <- trySync $ do
               let gs = Pdf.pdfPageGlyphs file dict
-              _ <- evaluate (foldl' (\acc gl -> acc + Pdf.pgX0 gl + fromIntegral (T.length (Pdf.pgText gl))) (0 :: Double) gs)
+              _ <- evaluate (foldl' (\acc gl -> acc + PG.pgX0 gl + fromIntegral (T.length (PG.pgText gl))) (0 :: Double) gs)
               pure gs
             post (either (const []) id r)
           writeIORef (vdrGlyphs v) (Just w)
@@ -2615,7 +2617,7 @@ pdfPageUpkeep drv editorRef caps gfxReady = do
       busy = isJust pendP' || isJust pendC || isJust pendG || promoted
              || (imageOverlayWanted ed && not gfxReady)
              || (pageStripOn ed && not (stripScreenReady ed))
-      stillWanted w = case edPdfView ed of
+      stillWanted w = case edPageView ed of
         Just pv -> pageViewOn ed && edPath ed == Just (pwPath w) && pvEpoch pv == pwEpoch w
                      && pdfPageNear ed (pwPage w)
                      && isNothing (lookup (pwPage w) (pvScenes pv))
@@ -4638,7 +4640,7 @@ pictureHighlights caps ed
                       (fromIntegral ((loTextLeft lo + c1 + 1) * cw)) (fromIntegral ((loTextTop lo + r1 + 1) * ch))
             moved (ar, ac, br, bc) = (ar, ac) /= (br, bc)
             band = [ HlRect (cellBox b) bandRGB 0.9 lw
-                   | Just b <- [idDrag pic, edPdfView ed >>= pvBox], moved b ]
+                   | Just b <- [idDrag pic, edPageView ed >>= pvBox], moved b ]
             -- The placement's cell box, computed here as 'vecGfxTarget' does
             -- but not through it: 'wantGfx' asks this function for the sixel
             -- key's highlights, and 'vecGfxTarget' asks 'wantGfx'.
@@ -4657,7 +4659,7 @@ pictureHighlights caps ed
                     fx x = bx + (x * fromIntegral vw / sw - fromIntegral cx) / fromIntegral (max 1 cwv) * bw
                     fy y = by + (y * fromIntegral vh / sh - fromIntegral cy) / fromIntegral (max 1 chv) * bh
                 in [ HlRect (Rect (fx x0) (fy y0) (fx x1) (fy y1)) selFillRGB 0.35 0
-                   | (k, Rect x0 y0 x1 y1) <- pdfSelHighlights ed, Just k == fmap pvPage (edPdfView ed) ]
+                   | (k, Rect x0 y0 x1 y1) <- pdfSelHighlights ed, Just k == fmap pvPage (edPageView ed) ]
               _ -> []
         in clipHighlights ed (fills ++ band)
 

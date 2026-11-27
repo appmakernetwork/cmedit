@@ -440,7 +440,7 @@ applyPendingDoc ed = case edPendingDoc ed of
   Just (p, unit, term) | edPath ed == Just p ->
     -- A search hit is shown (and selectable) in the reflow view, so a PDF
     -- showing its page view goes to its reflow view first.
-    let edP = if pageViewOn ed then togglePdfPage ed else ed
+    let edP = if pageViewOn ed then togglePageView ed else ed
         ed0 = edP { edPendingDoc = Nothing, edSearchTerm = detach term
                   , edSearchMode = False, edFocus = FEdit }
         h   = max 1 (rtfHeight ed0)
@@ -1072,7 +1072,7 @@ stagedDoc path lr buf' = Document
   , docUndo = Seq.singleton (UndoState (lrBuffer lr) origin Nothing)
   , docRedo = Seq.empty, docLastEdit = EKNone
   , docOverwrite = False, docDiscard = False
-  , docCsv = Nothing, docCsvStash = Nothing, docImage = Nothing, docSvgStash = Nothing, docPdfView = Nothing
+  , docCsv = Nothing, docCsvStash = Nothing, docImage = Nothing, docSvgStash = Nothing, docPageView = Nothing
   , docPager = Nothing, docRtf = Nothing, docSheets = Nothing, docPdf = Nothing
   , docHlCache = Nothing
   , docDiags = []

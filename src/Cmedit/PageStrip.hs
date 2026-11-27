@@ -32,7 +32,7 @@
 -- near the view. A scroll step then rasterises nothing: on kitty the bands
 -- are uploaded once and merely re-placed (a few dozen bytes per band), and
 -- everywhere else 'composeView' copies rows.
-module Cmedit.PdfStrip
+module Cmedit.PageStrip
   ( -- * Geometry
     StripGeom(..)
   , colWidth
