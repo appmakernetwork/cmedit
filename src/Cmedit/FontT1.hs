@@ -362,7 +362,11 @@ buildFont clear priv
 
     Affine ma _ _ md _ _ = matrix
     Rect _ by0 _ by1 = bbox
-    font = (emptyFontWith FmtType1)
+    -- FontInfo's UnderlinePosition / UnderlineThickness: the stroke's
+    -- centre and width in glyph units (the CFF defaults when absent).
+    ulPos = fromMaybe (-100) (lookupNum "UnderlinePosition" cts) * md
+    ulThick = abs (fromMaybe 50 (lookupNum "UnderlineThickness" cts) * md)
+    font = deriveMetrics ulPos ulThick $ (emptyFontWith FmtType1)
       { fontMatrix = matrix
       , fontUnitsPerEm = if ma /= 0 then abs (1 / ma) else 1000
       , fontNumGlyphs = nGlyphs

@@ -1775,6 +1775,19 @@ in `README.md`; the cross-cutting structure that matters when editing:
   fonts, style-ranked with the design honoured before the style), never by
   opening hundreds of fonts to read their name tables. Discovery, loading and
   the bounded LRU are `FontProvider`'s (see the vector-pictures bullet).
+  Plan 0043 added, for a typesetter: **vertical and decoration metrics** on
+  `Font` (`fontLineGap`, Win/Typo pairs, `fontUseTypoMetrics`, underline and
+  strikeout as stroke *centres*; ems, descents negative, documented defaults
+  for bare CFF/Type 1); **`fontGposKerning`**, a lazy bounded GPOS PairPos
+  reader (`FontTT.gposKerning`: `kern` feature of `latn`, then `DFLT`;
+  formats 1/2, Extension; first glyph's XAdvance only), held to HarfBuzz on
+  every system font, and deliberately **separate from `fontKerning`**, which
+  the PDF/SVG renderers use and which stays legacy-`kern`-only so they render
+  byte-identically; `ClsMath`/`ClsWingdings`/`ClsCJKSans`/`ClsCJKSerif` plus
+  `substituteForClass` for per-character fallback, and the symbol fonts'
+  code → Unicode tables (`puaToUnicode`, `SymbolFont`); and
+  `FontProvider.allocFaceKeys`, face keys for embedded fonts from the same
+  counter as system faces, packed with `PdfRenderFont.glyphKey _ True`.
 - **PDF page rendering (`Cmedit.PdfRender` over `PdfRenderFont`/
   `PdfRenderShade`, `PdfObj`, `PdfImage`, `PdfFunc`, `Ccitt`).** The page
   view's front-end: `renderPage :: RenderEnv -> PdfFile -> Fuel -> Dict ->

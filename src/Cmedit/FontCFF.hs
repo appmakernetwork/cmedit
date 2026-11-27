@@ -359,7 +359,11 @@ parseCFF bs
     italicAngle = dictNum 1202 0 top
     italic = italicAngle /= 0 || any (`T.isInfixOf` lw) ["italic", "oblique"]
     Affine ma _ _ _ _ _ = mainMat
-    font = (emptyFontWith (if isCID then FmtCFFCID else FmtCFF))
+    -- Top DICT UnderlinePosition (12 3) and UnderlineThickness (12 4), the
+    -- stroke's centre and width in glyph units (defaults -100 and 50).
+    ulPos = dictNum 1203 (-100) top * md
+    ulThick = abs (dictNum 1204 50 top * md)
+    font = deriveMetrics ulPos ulThick $ (emptyFontWith (if isCID then FmtCFFCID else FmtCFF))
       { fontMatrix = mainMat
       , fontUnitsPerEm = if ma /= 0 then abs (1 / ma) else 1000
       , fontNumGlyphs = nGlyphs

@@ -34,6 +34,9 @@ module Cmedit.FontCore
     Font(..)
   , FontFormat(..)
   , emptyFontWith
+  , deriveMetrics
+  , defaultUnderlinePos
+  , defaultUnderlineThick
   , weightFromName
     -- * Byte readers (total: 0 past the end)
   , u8, u16, i16, u24, u32, i32, fixed1616, f2dot14
@@ -115,6 +118,56 @@ data Font = Font
   , fontKerning    :: Int -> Int -> Double
       -- ^ Pair kerning in glyph-space units (TrueType @kern@ format 0); 0
       -- when the font has none.
+  , fontGposKerning :: Int -> Int -> Double
+      -- ^ Pair kerning in glyph-space units from OpenType @GPOS@ (the
+      -- @kern@ feature's PairPos lookups; see "Cmedit.FontTT"'s
+      -- 'Cmedit.FontTT.gposKerning' for exactly what is read). Separate
+      -- from 'fontKerning', which the PDF and SVG renderers use and which
+      -- must not change under them; nothing applies this one implicitly.
+      -- 0 for every pair when the font has no @GPOS@ (always, for bare CFF
+      -- and Type 1). Lazy: the tables are walked on the first query.
+    -- Vertical and decoration metrics, all in ems on the same y-up axis as
+    -- 'fontAscent' and 'fontDescent': an ascent is positive above the
+    -- baseline, a /descent is negative below it/ (so @ascent - descent@ is
+    -- a height), whatever sign the table stores. Every reader sets all of
+    -- them; a missing or short table gives the documented default, never an
+    -- exception.
+  , fontLineGap    :: !Double
+      -- ^ @hhea@ lineGap (the gap paired with 'fontAscent'\/'fontDescent':
+      -- @OS\/2@ sTypoLineGap when those came from @OS\/2@). 0 for CFF and
+      -- Type 1, and when absent.
+  , fontWinAscent  :: !Double
+      -- ^ @OS\/2@ usWinAscent; 'fontAscent' when absent (CFF, Type 1).
+  , fontWinDescent :: !Double
+      -- ^ @OS\/2@ usWinDescent, /negated/ (the table stores a positive
+      -- distance below the baseline); 'fontDescent' when absent.
+  , fontTypoAscent :: !Double
+      -- ^ @OS\/2@ sTypoAscender; 'fontAscent' when absent.
+  , fontTypoDescent :: !Double
+      -- ^ @OS\/2@ sTypoDescender (negative below the baseline, as stored);
+      -- 'fontDescent' when absent.
+  , fontTypoLineGap :: !Double
+      -- ^ @OS\/2@ sTypoLineGap; 'fontLineGap' when absent.
+  , fontUseTypoMetrics :: !Bool
+      -- ^ @OS\/2@ fsSelection bit 7 (USE_TYPO_METRICS), read whatever the
+      -- table version (FreeType's reading). False when absent.
+  , fontUnderlinePos :: !Double
+      -- ^ Centre line of the underline stroke (negative below the
+      -- baseline). @post@ stores the stroke's /top/, so this is
+      -- @underlinePosition - underlineThickness \/ 2@ (FreeType's
+      -- conversion); CFF @UnderlinePosition@ and Type 1 @FontInfo@ store
+      -- the centre already. Default (no table, or a zero thickness)
+      -- -0.1 em, CFF's own default of -100 units at 1\/1000.
+  , fontUnderlineThick :: !Double
+      -- ^ Underline stroke thickness (positive). Default 0.05 em.
+  , fontStrikePos  :: !Double
+      -- ^ Centre line of the strikeout stroke: @OS\/2@
+      -- @yStrikeoutPosition - yStrikeoutSize \/ 2@ (the table stores the
+      -- top). Default (no @OS\/2@, or a zero size) 0.3 × 'fontAscent',
+      -- about half the x-height in a Latin face.
+  , fontStrikeThick :: !Double
+      -- ^ Strikeout stroke thickness: @OS\/2@ yStrikeoutSize, else
+      -- 'fontUnderlineThick'.
   , fnGlyph        :: Int -> Path
   , fnAdvance      :: Int -> Double
   , fnName         :: Int -> Maybe String
@@ -139,9 +192,45 @@ emptyFontWith fmt = Font
   , fontAscent = 0.8, fontDescent = -0.2, fontBBox = Rect 0 0 0 0
   , fontIsCID = False, fontCmaps = [], fontBuiltinEncoding = Nothing
   , fontKerning = \_ _ -> 0
+  , fontGposKerning = \_ _ -> 0
+  , fontLineGap = 0, fontWinAscent = 0.8, fontWinDescent = -0.2
+  , fontTypoAscent = 0.8, fontTypoDescent = -0.2, fontTypoLineGap = 0
+  , fontUseTypoMetrics = False
+  , fontUnderlinePos = defaultUnderlinePos, fontUnderlineThick = defaultUnderlineThick
+  , fontStrikePos = 0.3 * 0.8, fontStrikeThick = defaultUnderlineThick
   , fnGlyph = const [], fnAdvance = const 0, fnName = const Nothing
   , fnByName = const Nothing, fnForCID = const Nothing, fnForChar = const Nothing
   }
+
+-- | The decoration defaults (ems): CFF's own Top DICT defaults,
+-- @UnderlinePosition -100@ and @UnderlineThickness 50@ at 1\/1000.
+defaultUnderlinePos, defaultUnderlineThick :: Double
+defaultUnderlinePos = -0.1
+defaultUnderlineThick = 0.05
+
+-- | Fill the vertical metrics a font without @hhea@\/@OS\/2@\/@post@ (bare
+-- CFF, Type 1) can only derive: the Win and Typo pairs from its
+-- 'fontAscent'\/'fontDescent' (which those readers take from the
+-- @FontBBox@), no line gap, and the strikeout from the ascent and the
+-- underline thickness. The underline is the caller's (both formats carry
+-- one), given in ems and checked here: a non-finite, absurd (over 2 em) or
+-- non-positive thickness falls back to the defaults.
+deriveMetrics :: Double -> Double -> Font -> Font
+deriveMetrics ulPos ulThick f = f
+  { fontLineGap = 0
+  , fontWinAscent = a, fontWinDescent = d
+  , fontTypoAscent = a, fontTypoDescent = d, fontTypoLineGap = 0
+  , fontUseTypoMetrics = False
+  , fontUnderlinePos = pos, fontUnderlineThick = th
+  , fontStrikePos = 0.3 * a, fontStrikeThick = th
+  }
+  where
+    a = fontAscent f
+    d = fontDescent f
+    okThick = sane ulThick && ulThick > 0 && sane ulPos
+    th = if okThick then ulThick else defaultUnderlineThick
+    pos = if okThick then ulPos else defaultUnderlinePos
+    sane v = not (isNaN v) && not (isInfinite v) && abs v <= 2
 
 -- | A CSS weight from the words of a PostScript @Weight@ or font name
 -- (lower-cased): Type 1 and CFF have no numeric weight, and a substitute
