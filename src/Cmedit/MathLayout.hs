@@ -2,9 +2,19 @@
 -- | OMML equations for the graphical page view (plan 0043, workstream F): a
 -- 'MathIR' in, a measured box of drawing commands out.
 --
--- __The signature of 'layoutMath' is a frozen contract__
--- (@docs\/plans\/incomplete\/0043-contracts.md@); workstream F owns the body
--- and everything else in this module (its @MathBox@ engine included).
+-- __'MathParseEnv' and the signatures of 'parseMath' and 'layoutMath' are
+-- a frozen contract__ (@docs\/plans\/incomplete\/0043-contracts.md@);
+-- workstream F owns the bodies and everything else in this module (its
+-- @MathBox@ engine included). F owns both halves, the OMML parser and the
+-- typesetter; workstream A only calls 'parseMath' where it meets an
+-- equation.
+--
+-- __Constants.__ The typesetter starts from TeX-style constants scaled
+-- from the font size (rule thickness, axis height, script shifts), with
+-- glyph shape available only through the kit's @tkGlyphBox@. If it turns
+-- out to need the OpenType MATH table (constants, glyph variants,
+-- assemblies), that is a contract extension to request from the
+-- coordinator, not something to reach around the kit for.
 --
 -- An equation is the one object whose size is not in the XML, so the
 -- /layout/ calls this to measure it (and discards the commands), and the
@@ -12,7 +22,11 @@
 -- the same face table, so the function being pure is what guarantees the
 -- two agree.
 module Cmedit.MathLayout
-  ( layoutMath
+  ( -- * Parsing
+    MathParseEnv(..)
+  , parseMath
+    -- * Typesetting
+  , layoutMath
   ) where
 
 import qualified Data.Text as T
@@ -20,6 +34,34 @@ import qualified Data.Text as T
 import Cmedit.DocModel
 import Cmedit.DocObject
 import Cmedit.Geom (Pt(..))
+import Cmedit.XmlNs (Element)
+
+-- | What 'parseMath' needs from the document parser.
+data MathParseEnv = MathParseEnv
+  { meBase     :: !RunProps
+      -- ^ The resolved run properties in force where the equation stands
+      -- (the paragraph mark's, for a display equation): they become
+      -- 'maProps', giving the equation its size and colour.
+  , meRunProps :: RunProps -> Element -> RunProps
+      -- ^ Apply a @w:rPr@ element found inside a math run (@m:r@) to
+      -- inherited properties, with the document's whole style cascade:
+      -- workstream A's resolver, passed in so this module needs none of A's
+      -- modules. Total. F uses the result's colour and, for an @m:nor@
+      -- run, its fonts.
+  }
+
+-- | Read an equation: the element is an @m:oMath@ (inline) or an
+-- @m:oMathPara@ (display; its @m:oMath@ children become one equation,
+-- separated as rows of an 'MEqArr' when there are several).
+--
+-- The contract: total for any element; nesting is cut at 'maxMathDepth'
+-- (deeper arguments become empty); every 'Text' is detached. 'Nothing'
+-- means the element is not an equation at all: the caller then drops it.
+-- The strings are notes for 'dmNotes'.
+--
+-- PLACEHOLDER (WS F): reads nothing.
+parseMath :: MathParseEnv -> Element -> (Maybe MathIR, [String])
+parseMath _ _ = (Nothing, ["equations are not read yet"])
 
 -- | Typeset an equation.
 --

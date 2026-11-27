@@ -110,6 +110,7 @@ library
                       Cmedit.PdfStrip
                       Cmedit.Docx
                       Cmedit.DocModel
+                      Cmedit.XmlNs
                       Cmedit.TextShape
                       Cmedit.DocObject
                       Cmedit.DocLayoutTypes
@@ -171,6 +172,7 @@ test-suite cmedit-test
                       GfxTransportSpec
                       RenderCacheSpec
                       DocModelSpec
+                      XmlNsSpec
     build-depends:    base, cmedit, bytestring, directory, text, containers, time
     if !os(windows)
         build-depends: unix

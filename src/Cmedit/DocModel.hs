@@ -738,9 +738,11 @@ data DocSettings = DocSettings
       -- (@w:noLineBreaksBefore@), empty for the built-in set.
   , setNoBreakAfter  :: !Text   -- ^ Characters that may not end a line.
   , setSplitPgBreakAndParaMark :: !Bool
-      -- ^ Compat: a page break ends its line and the rest of the paragraph
-      -- (even just its mark) starts the next page. Implied by
-      -- 'setCompatMode' >= 15.
+      -- ^ Compat: when a page break is the last thing in its paragraph, the
+      -- paragraph mark still moves to the next page (an empty line at its
+      -- top). Off, which is the default at every compatibility mode, the
+      -- mark stays with the break and the next page starts with the next
+      -- block.
   , setDoNotExpandShiftReturn :: !Bool
       -- ^ Compat: a justified line ended by a line break is not stretched.
   , setUlTrailSpace :: !Bool    -- ^ Compat: underline trailing spaces.
@@ -756,7 +758,7 @@ defaultSettings = DocSettings
   { setDefaultTab = twipsT 720, setEvenAndOdd = False, setMirrorMargins = False
   , setCompatMode = 15, setNoteNoKinsoku = False
   , setNoBreakBefore = T.empty, setNoBreakAfter = T.empty
-  , setSplitPgBreakAndParaMark = True, setDoNotExpandShiftReturn = False
+  , setSplitPgBreakAndParaMark = False, setDoNotExpandShiftReturn = False
   , setUlTrailSpace = False, setNoColumnBalance = False
   , setAdjustLineHeightInTable = False, setAllowSpaceOfSameStyleInTable = False
   , setUseFELayout = False }

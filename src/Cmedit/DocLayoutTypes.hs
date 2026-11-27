@@ -145,7 +145,9 @@ data BlockCursor
   | BCPar !Int !Int !IS.IntSet
       -- ^ Inside a paragraph: index into 'parInlines' of the first inline
       -- not fully placed, the character offset into it (non-zero only in an
-      -- 'IRun', and then less than its length), and the indices into
+      -- 'IRun', and then less than its length; the inline index may equal
+      -- the number of inlines, meaning only the paragraph mark's own line is
+      -- left), and the indices into
       -- 'parFloats' of the floats already placed on an earlier page, so a
       -- split paragraph never draws an anchored object twice. Never equal
       -- to the paragraph's start with an empty set (that is 'BCStart').
