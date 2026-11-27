@@ -30,6 +30,7 @@ module Cmedit.DocxDraw
   , parseVml
     -- * Rendering
   , DrawEnv(..)
+  , BoxSpec(..)
   , BoxLayout(..)
   , nullDrawEnv
   , renderDrawing
@@ -42,8 +43,8 @@ import Data.Text (Text)
 import Cmedit.DocModel
 import Cmedit.DocObject
 import Cmedit.Image (Image)
-import Cmedit.Scene (Cmd, Scene)
-import Cmedit.XmlNs (Element, Ns, RelLookup, defaultSupportedNs, noRels)
+import Cmedit.Scene (Cmd, Color, Scene)
+import Cmedit.XmlNs (Element, RelLookup, RelTarget, noRels)
 
 ------------------------------------------------------------------------------
 -- Parsing
@@ -55,16 +56,26 @@ data DrawParseEnv = DrawParseEnv
       -- ^ The relationships of the part the element came from (the body, a
       -- header, a diagram drawing part): @r:embed@ on a blip, @r:id@ on a
       -- @c:chart@, @r:dm@ on a diagram.
+  , dpRelsOfKind :: Text -> [RelTarget]
+      -- ^ The same part's relationships of one type (the last segment of
+      -- the type URI, as in 'Cmedit.XmlNs.RelPart': @"diagramDrawing"@), in
+      -- the part's own order. For targets that are reached by type and not
+      -- by an id in the markup; see 'parseDrawing' on SmartArt.
   , dpPart      :: Text -> Maybe (Element, RelLookup)
       -- ^ Another part of the package by canonical member name, parsed,
       -- with /its/ relationships: how SmartArt reaches its cached
       -- @word\/diagrams\/drawing*.xml@. A serves it from the parts it
       -- read under the package's byte and part budgets, so 'Nothing' is
       -- "absent, unreadable or over budget" (draw a placeholder).
-  , dpTextBox   :: Element -> Seq Block
+  , dpTextBox   :: Maybe Color -> Element -> Seq Block
       -- ^ The blocks of a @w:txbxContent@ element, parsed by A's body
       -- parser with the document's styles: paragraphs carry 'parOrd' @-1@,
-      -- and footnote references and floats are dropped. A bounds the
+      -- and footnote references and floats are dropped. The colour is the
+      -- shape's own text colour (its @wps:style@'s @a:fontRef@, resolved by
+      -- this module against the theme): when given, it replaces the
+      -- /automatic/ colour of the box's text, which is how a default Word
+      -- shape gets white text on its accent fill. Explicitly coloured runs
+      -- keep their colour. A bounds the
       -- nesting ('maxShapeNestDepth': past it the result is empty), so a
       -- text box in a text box in a text box terminates even if this module
       -- does not count.
@@ -83,27 +94,40 @@ data DrawParseEnv = DrawParseEnv
       -- ^ The document's default run properties: the starting point when
       -- DrawingML text (@a:txBody@ in a SmartArt node) is mapped onto
       -- 'Par's.
-  , dpSupported :: Ns -> Bool
-      -- ^ For @mc:AlternateContent@ inside a drawing
-      -- ('Cmedit.XmlNs.kidsAlt'): the same predicate A uses for the body.
   }
+-- (There is no alternate-content predicate here: an 'Element' never
+-- contains an @mc:AlternateContent@, 'Cmedit.XmlNs.takeElement' having
+-- already replaced each with its selected branch.)
 
 -- | An environment with no package behind it (tests).
 nullDrawParseEnv :: DrawParseEnv
 nullDrawParseEnv = DrawParseEnv
-  { dpRels = noRels, dpPart = const Nothing, dpTextBox = const Seq.empty
+  { dpRels = noRels, dpRelsOfKind = const [], dpPart = const Nothing
+  , dpTextBox = \_ _ -> Seq.empty
   , dpObject = \_ _ -> Nothing, dpTheme = defaultTheme, dpThemeXml = Nothing
-  , dpBase = defaultRunProps, dpSupported = defaultSupportedNs }
+  , dpBase = defaultRunProps }
 
 -- | Read a DrawingML drawing into the placement's extent (the two
 -- 'Twip64's: @wp:extent@, which becomes 'drW' and 'drH').
 --
 -- The element is the content of an @a:graphicData@, or a cached SmartArt
 -- root: one of @wps:wsp@ (a shape), @wpg:wgp@ (a group), @wpc:wpc@ (a
--- canvas), @pic:pic@ (a picture, when the caller wants it as a drawing),
--- @dgm:relIds@ (SmartArt: follow @r:dm@'s part to its cached drawing through
--- 'dpPart'; no cached drawing is a placeholder shape and a note) or
--- @dsp:drawing@. A parses the @wp:inline@ \/ @wp:anchor@ wrapper itself
+-- canvas), @lc:lockedCanvas@ (a drawing pasted from PowerPoint or Excel),
+-- @pic:pic@ (a picture, when the caller wants it as a drawing),
+-- @dgm:relIds@ (SmartArt) or @dsp:drawing@ (SmartArt's cached drawing
+-- itself).
+--
+-- __The SmartArt hop.__ @dgm:relIds@ names four parts by id, none of them
+-- the cached drawing. That one is reached in two steps: resolve @r:dm@
+-- through 'dpRels' to the diagram /data/ part and fetch it with 'dpPart';
+-- in it, @dgm:dataModel\/dgm:extLst\/a:ext\/dsp:dataModelExt@ carries a
+-- @relId@, which is resolved through the /body/ part's 'dpRels' again (the
+-- relationship belongs to the part that holds the drawing, not to the data
+-- part). When the extension is missing, take the first target of
+-- @dpRelsOfKind "diagramDrawing"@. Fetch that part with 'dpPart' (its
+-- root is @dsp:drawing@) and parse it with /its own/ relationships for the
+-- pictures inside it. No cached drawing at all is a placeholder shape and a
+-- note; the live layout is never computed. A parses the @wp:inline@ \/ @wp:anchor@ wrapper itself
 -- (position, wrap, extent: those are layout's) and calls this for what is
 -- inside.
 --
@@ -122,8 +146,14 @@ parseDrawing _ _ _ _ = (Nothing, ["drawings are not read yet"])
 -- it, the crop (@a:srcRect@) and opacity. What A calls for the common case
 -- of an inline photograph, so that it becomes a cheap 'ObjImage' rather
 -- than a one-shape 'Drawing', and what this module uses for pictures inside
--- groups. 'Nothing' when there is no usable internal blip (EMF and WMF
--- members included: they cannot be decoded).
+-- groups.
+--
+-- 'Nothing' when there is no usable internal blip (EMF and WMF members
+-- included: they cannot be decoded), __and also for any picture that is
+-- more than a plain rectangle of pixels__: one with a rotation or a flip
+-- in its @a:xfrm@, an outline (@a:ln@ with a fill), a geometry other than
+-- @prstGeom "rect"@, or effects. For those A falls through to
+-- 'parseDrawing', which yields an 'SkPicture' shape that can express them.
 --
 -- PLACEHOLDER (WS D): reads nothing.
 parsePicture :: DrawParseEnv -> Element -> Maybe ImageRef
@@ -145,7 +175,11 @@ data VmlObject
 -- @v:shape@, @v:rect@, @v:roundrect@, @v:oval@, @v:line@, @v:group@
 -- children, with @v:textbox@, @v:imagedata@ and @v:textpath@), or one such
 -- shape itself. Same contract as 'parseDrawing'; 'Nothing' when nothing in
--- it can be shown.
+-- it can be shown. A shape's type is resolved by its @o:spt@ number (the
+-- built-in shape type table), not by finding its @v:shapetype@ element: the
+-- definition a @type="#_x0000_t202"@ refers to may sit in a different
+-- @w:pict@, which this function is never shown. A @w:pict@ holding several
+-- shapes yields the first that can be shown, with a note.
 --
 -- PLACEHOLDER (WS D): reads nothing.
 parseVml :: DrawParseEnv -> Element -> (Maybe VmlObject, [String])
@@ -153,6 +187,23 @@ parseVml _ _ = (Nothing, ["VML drawings are not read yet"])
 
 ------------------------------------------------------------------------------
 -- Rendering
+
+-- | What a text box asks of the block-layout callback.
+data BoxSpec = BoxSpec
+  { bsWidth      :: !Twip64
+      -- ^ The width of the box's text area (the shape's width less its
+      -- insets). Lines are wrapped to it and paragraphs aligned in it.
+  , bsWrap       :: !Bool
+      -- ^ 'False' for a 'tbWrap' @False@ box: lines are not wrapped (each
+      -- paragraph is one line however long), while alignment is still
+      -- against 'bsWidth', so a centred no-wrap line overhangs both sides
+      -- equally.
+  , bsBackground :: !(Maybe Color)
+      -- ^ The fill the text sits on, when it is a flat colour: what an
+      -- automatic text colour is resolved against (white on a dark fill).
+      -- 'Nothing' (no fill, a gradient, a picture) resolves it as on white
+      -- paper.
+  } deriving (Eq, Show)
 
 -- | A story laid out in a column: what the block-layout callback returns.
 data BoxLayout = BoxLayout
@@ -167,18 +218,22 @@ data BoxLayout = BoxLayout
 data DrawEnv = DrawEnv
   { deKit    :: TextKit
       -- ^ For WordArt and placeholder labels.
-  , deLayout :: Twip64 -> Seq Block -> BoxLayout
-      -- ^ Lay a text box's blocks out in a column of the given width,
-      -- unpaginated (one tall column, no floats, no footnotes). The
+  , deLayout :: BoxSpec -> Seq Block -> BoxLayout
+      -- ^ Lay a text box's blocks out in one tall column as the spec says,
+      -- unpaginated (no floats, no footnotes). The
       -- callback already carries the nesting depth: called from inside a
       -- text box that is itself 'maxShapeNestDepth' deep it returns an
       -- empty layout with a note, so recursion through
       -- text-box-in-text-box is bounded even if this module forgets to
       -- count.
   , deImage  :: ImageRef -> Maybe Image
-      -- ^ A decoded raster picture, cropped and scaled as the page job saw
-      -- fit; 'Nothing' when the member was missing, undecodable or past the
-      -- page's image budget (draw a placeholder).
+      -- ^ The decoded picture of a reference's 'imPart': __the whole
+      -- member, reduced__ by the page job, exactly as
+      -- 'Cmedit.DocLayoutTypes.peImage' hands it over. __This module
+      -- applies 'imCrop' and 'imAlpha'__ when it draws the picture (the
+      -- job looks at neither, so the crop is applied once). 'Nothing' when
+      -- the member was missing, undecodable or past the page's image
+      -- budget (draw a placeholder).
   , deSvg    :: ImageRef -> Maybe Scene
       -- ^ A parsed SVG picture (@asvg:svgBlip@), preferred over 'deImage'
       -- when present.

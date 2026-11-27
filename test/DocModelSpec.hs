@@ -12,18 +12,23 @@ module DocModelSpec (docModelSpec) where
 
 import qualified Data.IntMap.Strict as IM
 import qualified Data.IntSet as IS
-import Data.List (sort)
+import Data.List (nub, sort)
+import Data.Maybe (isJust, isNothing)
 import qualified Data.Sequence as Seq
 import qualified Data.Text as T
 
 import Cmedit.Chart (renderChart)
 import Cmedit.DocLayout
 import Cmedit.DocLayoutTypes
+import Cmedit.DocPaint (faceGlyphKey, paintPage)
+import Cmedit.DocxParse
+import Cmedit.FontSys (FontRequest(..))
+import Cmedit.Geom (Rect(..))
 import Cmedit.DocModel
 import Cmedit.DocObject
 import Cmedit.DocxDraw (nullDrawEnv, renderDrawing)
 import Cmedit.MathLayout (layoutMath)
-import Cmedit.Scene (Color(..), black)
+import Cmedit.Scene (Color(..), Scene(..), black)
 import Cmedit.TextShape
 
 docModelSpec :: (String -> Bool -> IO ()) -> IO ()
@@ -93,7 +98,7 @@ helperTests check = do
     (map (formatNumber NfUpperRoman) [1, 4, 9, 14, 40, 1994, 2024] == ["I", "IV", "IX", "XIV", "XL", "MCMXCIV", "MMXXIV"]
        && formatNumber NfLowerRoman 3 == "iii" && formatNumber NfUpperRoman 0 == "0")
   check "docmodel: formatNumber chicago, bullet, none"
-    (map (formatNumber NfChicago) [1, 2, 5] == ["*", "\x2020", "**"]
+    (map (formatNumber NfChicago) [1, 2, 5, 16, 17] == ["*", "\x2020", "**", "\x00a7\x00a7\x00a7\x00a7", "17"]
        && formatNumber NfBullet 3 == "" && formatNumber NfNone 3 == "")
   check "docmodel: formatNumber is total at the extremes"
     (all (\f -> T.length (formatNumber f maxBound) < 64 && T.length (formatNumber f minBound) < 64)
@@ -165,7 +170,10 @@ img :: T.Text -> ImageRef
 img p = ImageRef p Nothing ImgRaster noCrop 100000
 
 runIn :: T.Text -> RunProps
-runIn fam = defaultRunProps { rpFonts = RunFonts fam fam fam fam HintDefault }
+runIn fam = runFonts fam fam fam fam
+
+runFonts :: T.Text -> T.Text -> T.Text -> T.Text -> RunProps
+runFonts a h e c = defaultRunProps { rpFonts = RunFonts a h e c HintDefault }
 
 parOf :: [Inline] -> Par
 parOf is = Par defaultParProps (-1) Nothing defaultRunProps (Seq.fromList is) Seq.empty
@@ -185,8 +193,8 @@ sampleDoc =
       cell = Cell 0 1 1 TwAuto (CellMargins 0 0 0 0)
                (CellBorders noBorder noBorder noBorder noBorder noBorder noBorder)
                Nothing VaTop TdLrTb False
-               (Seq.singleton (BPar (parOf [IRun (runIn "Cell") { rpBold = True } "cell"])))
-      table = Table [100] TwAuto TblFixed AlLeft 0 0
+               (Seq.singleton (BPar (parOf [IRun (runIn "Cell") { rpBold = True } "cell"]) { parOrd = 1 }))
+      table = Table [100] TwAuto TblFixed AlLeft 0 0 noBoxBorders
                 (Seq.singleton (Row (Seq.singleton cell) False False RhAuto 0 0))
       p0 = (parOf [ IRun (runIn "Body") "hello", IAnchor 0
                   , IObject (InlineObj defaultRunProps 5 5 (ObjImage (img "word/media/inline.png"))) ])
@@ -194,19 +202,44 @@ sampleDoc =
              , parList = Just (ListLabel "1." (runIn "Label") SuffixTab AlLeft 0) }
   in emptyDocModel
        { dmBlocks = Seq.fromList [BPar p0, BTable table]
-       , dmSections = Seq.singleton (Section 0 2 defaultSectProps [])
+       , dmSections = Seq.singleton (Section 0 2 defaultSectProps Seq.empty)
        , dmHdrFtrs = IM.singleton 1 (Seq.singleton (BPar (parOf [IRun (runIn "Header") "head"])))
        , dmFootnotes = IM.singleton 2 (Seq.singleton (BPar (parOf [INoteMark (runIn "Note")])))
        , dmParCount = 2 }
 
 walkTests :: (String -> Bool -> IO ()) -> IO ()
 walkTests check = do
-  let fams = map fkFamily (docFaceNeeds sampleDoc)
+  let fams = map (fkFamily . fst) (docFaceNeeds sampleDoc)
   check "docmodel: docFaceNeeds reaches body, list label, cell, header, note and text box"
     (all (`elem` fams) ["body", "label", "cell", "header", "note", "inner", "times new roman"])
-  check "docmodel: docFaceNeeds is sorted, distinct and keeps style bits apart"
-    (let ks = docFaceNeeds sampleDoc
-     in ks == sort ks && FaceKey "cell" True False `elem` ks && FaceKey "cell" False False `notElem` ks)
+  check "docmodel: docFaceNeeds is in order of first use, distinct, and keeps style bits apart"
+    (let ks = map fst (docFaceNeeds sampleDoc)
+     in take 3 ks == [FaceKey "times new roman" False False, FaceKey "label" False False, FaceKey "body" False False]
+        && length ks == length (nub ks)
+        && FaceKey "cell" True False `elem` ks && FaceKey "cell" False False `notElem` ks)
+  let western = runFonts "Arial" "Arial" "SimSun" "Arial"
+      needsOf t = docFaceNeeds emptyDocModel { dmBlocks = Seq.singleton (BPar (parOf [IRun western t])) }
+      lookupNeeds fam t = lookup (FaceKey fam False False) (needsOf t)
+  check "docmodel: docFaceNeeds asks only for the slots the text falls in"
+    (isNothing (lookupNeeds "simsun" "plain text, caf\xe9") && isJust (lookupNeeds "arial" "plain text")
+       && fmap (`hasNeed` needCJK) (lookupNeeds "simsun" "ab\x4e2d\x6587") == Just True
+       && fmap (`hasNeed` needCJK) (lookupNeeds "arial" "ab\x4e2d\x6587") == Just False
+       && fmap (`hasNeed` needLatin) (lookupNeeds "arial" "ab\x4e2d\x6587") == Just True)
+  check "docmodel: docFaceNeeds reports symbol codes, and math for an equation's text"
+    (fmap (`hasNeed` needSymbol) (lookupNeeds "arial" "\xf0b7") == Just True
+       && fmap (`hasNeed` needMath) (lookupNeeds "arial" "\x2211") == Just True
+       && (let eq = MathIR False MjCenter (runIn "Cambria Math") [MFrac FracBar [MRun defaultMathStyle "a"] [MRun defaultMathStyle "b"]]
+               dm = emptyDocModel { dmBlocks = Seq.singleton (BPar (parOf [IObject (InlineObj defaultRunProps 0 0 (ObjMath eq))])) }
+           in fmap (`hasNeed` (needMath <> needLatin)) (lookup (FaceKey "cambria math" False False) (docFaceNeeds dm)) == Just True))
+  check "docmodel: charNeeds"
+    (charNeeds 'a' == needLatin && charNeeds '\x4e2d' == needCJK && charNeeds '\xf0a7' == needSymbol
+       && charNeeds '\x222b' == needMath && charNeeds '\x05d0' == needOther
+       && mempty <> needCJK == needCJK && not (hasNeed needLatin needCJK) && hasNeed (needLatin <> needCJK) needCJK)
+  check "docmodel: faceRequests uses the font table's alternate names and hints"
+    (let dm = emptyDocModel { dmFonts = [FontInfo "Foo Mono" ["Bar Mono", "Baz"] FgModern FpFixed False] }
+         rs = faceRequests dm (mkFaceKey "foo mono" True False)
+     in map frFamily rs == ["foo mono", "Bar Mono", "Baz"] && all frMono rs && all frBold rs && not (any frSerif rs)
+        && faceRequests dm (mkFaceKey "Other" False True) == [faceKeyRequest (mkFaceKey "Other" False True)])
   check "docmodel: docFaceNeeds is capped"
     (let many = emptyDocModel { dmBlocks = Seq.fromList
                [ BPar (parOf [IRun (runIn (T.pack ("F" ++ show i))) "x"]) | i <- [1 .. 400 :: Int] ] }
@@ -218,7 +251,39 @@ walkTests check = do
     (map imPart (objectImages (ObjImage (img "a.png"))) == ["a.png"]
        && null (objectImages (ObjPlaceholder "EMF picture")))
   check "docmodel: foldDoc counts every object once"
-    (foldDoc (Visit (\a _ -> a) (\a _ -> a + 1)) (0 :: Int) sampleDoc == 3)
+    (foldDoc (Visit (\a _ _ -> a) (\a _ -> a + 1)) (0 :: Int) sampleDoc == 3)
+  check "docmodel: the walk reports text with the properties that set it"
+    (let texts = reverse (foldDoc (Visit (\a _ t -> if T.null t then a else t : a) (\a _ -> a)) [] sampleDoc)
+     in all (`elem` texts) ["1.", "hello", "in a box", "cell", "head"])
+  check "docmodel: bodyParOrds lists body and cell paragraphs in order, and no text box"
+    (bodyParOrds sampleDoc == [0, 1] && null (bodyParOrds emptyDocModel)
+       && maximum (bodyParOrds sampleDoc) == dmParCount sampleDoc - 1)
+  check "docmodel: a Fallback's or a synthesised paragraph repeats the ordinal before it"
+    (let p n = BPar (parOf [IRun defaultRunProps "x"]) { parOrd = n }
+         ords = bodyParOrds emptyDocModel { dmBlocks = Seq.fromList [p 0, p 1, p 1, p 2, p 2] }
+     in ords == [0, 1, 1, 2, 2] && and (zipWith (<=) ords (drop 1 ords)))
+  check "docmodel: forceDocModel walks the whole model"
+    (forceDocModel sampleDoc == () && forceDocModel emptyDocModel == ()
+       && forceDocModel emptyDocModel
+            { dmBlocks = Seq.singleton (BPar (parOf
+                [ IObject (InlineObj defaultRunProps 0 0 (ObjMath (MathIR True MjCenter defaultRunProps
+                    [MDelim (Just '(') Nothing (Just ')') True [[MRun defaultMathStyle "x"]], MBorderBox plainBorderBox []])))
+                , IEndnoteRef defaultRunProps 3 1 Nothing ]))
+            , dmFonts = [FontInfo "A" ["B"] FgAuto FpDefault False], dmNotes = ["note"] } == ())
+  check "docmodel: mathArgs gives every construct's rows"
+    (map (length . mathArgs)
+       [ MRun defaultMathStyle "x", MAlign, MFrac FracBar [] [], MSubSup [] [] [], MMatrix [] False [[[], []], [[], []]]
+       , MDelim Nothing Nothing Nothing True [[], [], []], MBorderBox plainBorderBox [] ] == [0, 0, 2, 3, 4, 3, 1])
+  check "docmodel: mulDivT scales without overflow and rounds to nearest"
+    (mulDivT 10 3 4 == 8 && mulDivT 7 1 2 == 4 && mulDivT (-7) 1 2 == -3 && mulDivT 5 5 0 == 0
+       && mulDivT maxTwip64 maxTwip64 maxTwip64 == maxTwip64
+       && mulDivT maxTwip64 maxTwip64 1 == maxTwip64 && mulDivT maxTwip64 (negate maxTwip64) 1 == negate maxTwip64
+       && mulDivT 1000 250 1000 == 250)
+  check "docmodel: units round-trip through points"
+    (all (\t -> ptToTwip64 (twip64ToPt t) == t) [0, 1, 7, 1279, 1281, 92160, 762394, maxTwip64 - 1, -12345])
+  check "docmodel: the run and picture bounds"
+    (maxRunChars == 2048 && maxImagePixels == 8000000 && maxPageImagePixels == 32000000
+       && maxRunSpacing == ptsT 1584 && maxIndent == inchesT 22)
 
 ------------------------------------------------------------------------------
 
@@ -233,10 +298,10 @@ checkpointTests check = do
        && psFootnotes start0 == emptyFootnoteState)
   check "doclayout: the initial page number honours pgNumType and the note starts"
     (let sp = defaultSectProps { spPgNum = PgNum (Just 7) NfLowerRoman }
-         dm = emptyDocModel { dmSections = Seq.singleton (Section 0 0 sp [])
+         dm = emptyDocModel { dmSections = Seq.singleton (Section 0 0 sp Seq.empty)
                             , dmFootnotePr = defaultFootnoteProps { npStart = 3 } }
          s = initialPageStart dm
-     in psSectPage s == 7 && fsNextFoot (psFootnotes s) == 3 && fsNextEnd (psFootnotes s) == 1)
+     in psSectPage s == 7 && fsNextFoot (psFootnotes s) == 3)
 
   -- Structural equality: equal cursors built separately are equal, and
   -- every field takes part.
@@ -251,7 +316,7 @@ checkpointTests check = do
        , a { psResume = BCPar 2 18 (IS.fromList [0, 3]) }
        , a { psResume = BCPar 2 17 (IS.fromList [0]) }
        , a { psFootnotes = emptyFootnoteState { fsNextFoot = 2 } }
-       , a { psFootnotes = emptyFootnoteState { fsQueue = Seq.singleton (5, 1) } } ])
+       , a { psFootnotes = emptyFootnoteState { fsQueue = Seq.singleton (QueuedNote 5 1 0) } } ])
   check "doclayout: table cursors compare by row and by cell"
     (BCTable 3 (IM.fromList [(0, CCDone), (2, CCAt 1 BCStart)]) == BCTable 3 (IM.fromList [(2, CCAt 1 BCStart), (0, CCDone)])
        && BCTable 3 (IM.fromList [(0, CCDone)]) /= BCTable 3 (IM.fromList [(0, CCAt 0 BCStart)])
@@ -296,10 +361,10 @@ checkpointTests check = do
   let fn done cont = (at 20 BCStart) { psFootnotes = emptyFootnoteState { fsDone = done, fsCont = cont } }
   rising "footnotes continuing after the body has ended"
     [ fn 4 Nothing
-    , fn 4 (Just (NoteCont 11 5 0 (BCPar 0 60 IS.empty)))
-    , fn 4 (Just (NoteCont 11 5 1 BCStart))
+    , fn 4 (Just (NoteCont 11 5 0 0 (BCPar 0 60 IS.empty)))
+    , fn 4 (Just (NoteCont 11 5 0 1 BCStart))
     , fn 5 Nothing
-    , fn 5 (Just (NoteCont 12 6 0 (BCPar 0 3 IS.empty)))
+    , fn 5 (Just (NoteCont 12 6 0 0 (BCPar 0 3 IS.empty)))
     , fn 6 Nothing ]
   check "doclayout: body progress outranks the footnote backlog"
     (pageStartKey ((at 3 BCStart) { psFootnotes = emptyFootnoteState { fsDone = 9 } })
@@ -317,7 +382,7 @@ checkpointTests check = do
 
   -- Reading a checkpoint.
   let land = defaultSectProps { spPageW = twipsT 15840, spPageH = twipsT 12240, spTitlePg = True }
-      dm2 = emptyDocModel { dmSections = Seq.fromList [Section 0 0 defaultSectProps [], Section 0 0 land []] }
+      dm2 = emptyDocModel { dmSections = Seq.fromList [Section 0 0 defaultSectProps Seq.empty, Section 0 0 land Seq.empty] }
   check "doclayout: pageStartSize reads the checkpoint's section"
     (pageStartSize dm2 start0 == (twipsT 12240, twipsT 15840)
        && pageStartSize dm2 start0 { psSect = 1 } == (twipsT 15840, twipsT 12240))
@@ -344,6 +409,34 @@ checkpointTests check = do
        && bxW (layBodyBox page) == twipsT 9360 && null (pageItems page) && null (pageImages page))
   check "doclayout: the placeholder unfold terminates"
     (length (pageStarts env sampleDoc) == 1 && length (pageStarts env emptyDocModel) == 1)
+  check "doclayout: pageStartsFrom resumes at a checkpoint and honours the page cap from there"
+    (let mid = start0 { psPage = 40, psBlock = 1 }
+         capped = env { leCaps = defaultLayoutCaps { lcMaxPages = 10 } }
+     in pageStartsFrom env sampleDoc mid == [mid] && pageStartsFrom capped sampleDoc mid == [mid]
+        && pageStarts env sampleDoc == pageStartsFrom env sampleDoc (initialPageStart sampleDoc))
+  check "doclayout: no table has a column memo in the placeholder environment"
+    (isNothing (tableMeasure env 1) && isNothing (tableMeasure env 99))
+  check "docpaint: the placeholder paintPage draws the paper at the page's size"
+    (let penv = PaintEnv env (const Nothing) (const Nothing) Nothing (const Nothing)
+         (sc, glyphs) = paintPage penv sampleDoc page
+     in scBounds sc == Rect 0 0 612 792 && length (scCmds sc) == 1 && null glyphs)
+  check "docpaint: glyph keys differ by face and by glyph, and noFace is never cached"
+    (faceGlyphKey (FaceId 5) 10 /= faceGlyphKey (FaceId 6) 10 && faceGlyphKey (FaceId 5) 10 /= faceGlyphKey (FaceId 5) 11
+       && faceGlyphKey (FaceId 5) 10 > 0 && faceGlyphKey noFace 10 < 0)
+  check "docxparse: docxPartsToRead orders by importance and leaves payload out"
+    (docxPartsToRead
+       [ "word/media/image1.png", "word/charts/chart1.xml", "word/header1.xml", "word/styles.xml"
+       , "word/document.xml", "customXml/item1.xml", "_rels/.rels", "word/_rels/document.xml.rels"
+       , "[Content_Types].xml", "word/fonts/font1.odttf", "word/footnotes.xml", "word/theme/theme1.xml" ]
+       == [ "[Content_Types].xml", "_rels/.rels", "word/document.xml", "word/_rels/document.xml.rels"
+          , "word/styles.xml", "word/theme/theme1.xml", "word/footnotes.xml", "word/header1.xml"
+          , "word/charts/chart1.xml" ])
+  check "docxparse: docxPartsToRead is capped at maxDocParts"
+    (length (docxPartsToRead [ T.pack ("word/x" ++ show i ++ ".xml") | i <- [1 .. 1000 :: Int] ]) == maxDocParts)
+  check "docxparse: the placeholder parseDocx is total and its model is forced and valid"
+    (let dm = parseDocx emptyPackage
+     in forceDocModel dm == () && Seq.length (dmSections dm) == 1 && not (null (dmNotes dm))
+        && null (bodyParOrds dm))
   check "doclayout: layoutPage is total for a stale checkpoint"
     (let stale = start0 { psPage = 400, psSect = 12, psBlock = 9999
                         , psResume = BCTable 3 (IM.singleton 0 CCDone) }
@@ -362,9 +455,9 @@ checkpointTests check = do
                 , layFootnotes = [r 7], layFront = [r 8] }
      in pageItems pl == map r [1 .. 8])
   check "doclayout: pageImages finds the pictures of placed objects, inside frames too"
-    (let o = PlacedObj (Box 0 0 5 5) (ObjImage (img "word/media/x.png")) defaultRunProps
+    (let o = PlacedObj (Box 0 0 5 7) (ObjImage (img "word/media/x.png")) 0 defaultRunProps
          pl = (emptyPageLayout start0 10 10) { layBody = [ItFrame (Frame 0 0 0 Nothing) [ItObject o]] }
-     in map imPart (pageImages pl) == ["word/media/x.png"])
+     in [ (imPart r, w, h) | (r, w, h) <- pageImages pl ] == [("word/media/x.png", 5, 7)])
 
 ------------------------------------------------------------------------------
 
@@ -389,6 +482,16 @@ shapeTests check = do
      in covered == [0 .. 11] && all (\r -> grWidth r == sum (map sgAdv (grGlyphs r))) runs
         && all (\r -> sum (map sgChars (grGlyphs r)) == grLen r) runs
         && all (\r -> all ((>= 0) . sgAdv) (grGlyphs r)) runs)
+  check "textshape: zero-width characters take no room"
+    (measureRun emptyFaceTable rp "a\x200b\&b\x00ad\&c\x2060\xfeff" == 3 * 6400
+       && all zeroWidthChar ("\x00ad\x200b\x200c\x200d\x2060\xfeff" :: String) && not (zeroWidthChar ' '))
+  check "textshape: every tail re-shapes to the tail of the whole"
+    (let t = "ab\x200b cd\x4e2d\x6587 e-f"
+         glyphsOf x = concatMap (map (\g -> (sgGid g, sgAdv g)) . grGlyphs) (shapeRun emptyFaceTable rp x)
+     in all (\k -> glyphsOf (T.drop k t) == drop k (glyphsOf t)) [0 .. T.length t])
+  check "textshape: advances are within 0..maxAdvance"
+    (all (\g -> sgAdv g >= 0 && sgAdv g <= maxAdvance)
+         (concatMap grGlyphs (shapeRun emptyFaceTable rp { rpSizeHp = maxBound } (T.replicate 50 "W"))))
   check "textshape: the tail of a run shapes like the tail of the whole"
     (measureRun emptyFaceTable rp "hello, " + measureRun emptyFaceTable rp "world"
        == measureRun emptyFaceTable rp "hello, world")
@@ -408,12 +511,12 @@ shapeTests check = do
        && mkFaceKey "Arial" True False /= mkFaceKey "Arial" False False
        && runFaceKey rp { rpBold = True } SlotAscii == FaceKey "times new roman" True False)
   check "textshape: faceChain is empty (not an error) for an unknown key"
-    (null (faceChain emptyFaceTable (mkFaceKey "Nope" False False)) && maybe True (const False) (lookupFace emptyFaceTable 3))
+    (null (faceChain emptyFaceTable (mkFaceKey "Nope" False False)) && maybe True (const False) (lookupFace emptyFaceTable (FaceId 3)))
 
   let br = lineBreaks defaultBreakRules
       opps t = [ breakBefore (br t) i | i <- [0 .. T.length t] ]
   check "textshape: breaks: none at the start, mandatory at the end"
-    (opps "ab" == [NoBreak, NoBreak, BreakMandatory] && opps "" == [NoBreak]
+    (opps "ab" == [NoBreak, NoBreak, BreakMandatory] && opps "" == [BreakMandatory]
        && breaksLength (br "ab") == 2 && breaksLength (br "") == 0)
   check "textshape: breaks: after spaces, not before them"
     (opps "ab  cd" == [NoBreak, NoBreak, NoBreak, NoBreak, BreakAllowed, NoBreak, BreakMandatory])
@@ -425,6 +528,16 @@ shapeTests check = do
     (opps "a-b" == [NoBreak, NoBreak, BreakAllowed, BreakMandatory]
        && opps (T.pack ['a', objectChar, 'b']) == [NoBreak, BreakAllowed, BreakAllowed, BreakMandatory]
        && opps "a\x2028\&b" == [NoBreak, NoBreak, BreakMandatory, BreakMandatory])
+  check "textshape: breaks: an inline letter (a note mark, a field) never wraps away from its word"
+    (opps (T.pack ['w', 'o', '.', inlineLetter, ' ', 'x']) == [NoBreak, NoBreak, NoBreak, NoBreak, NoBreak, BreakAllowed, BreakMandatory]
+       && opps (T.pack ['(', inlineLetter, ')']) == [NoBreak, NoBreak, NoBreak, BreakMandatory])
+  check "textshape: breaks: a suffix from a line start has the whole text's classes"
+    (let t = "one two\x4e2d\x6587 three-four\x3002 five"
+         whole = lineBreaks defaultBreakRules t
+         starts = [ k | k <- [1 .. T.length t - 1], breakBefore whole k /= NoBreak ]
+     in not (null starts)
+        && all (\k -> let sfx = lineBreaks defaultBreakRules (T.drop k t)
+                      in all (\i -> breakBefore sfx i == breakBefore whole (k + i)) [1 .. T.length t - k]) starts)
   check "textshape: breaks: between ideographs, with kinsoku"
     (opps "\x4e2d\x6587\x3002\x300c\x4e2d"
        == [NoBreak, BreakAllowed, NoBreak, BreakAllowed, NoBreak, BreakMandatory])
@@ -441,7 +554,9 @@ shapeTests check = do
 
 objectTests :: (String -> Bool -> IO ()) -> IO ()
 objectTests check = do
-  let chart = ChartIR Nothing [] [] Nothing defaultRunProps FillNone Nothing FillNone [] False
+  let chart = ChartIR { chTitle = Nothing, chPlots = [], chAxes = [], chLegend = Nothing
+                      , chText = defaultRunProps, chBack = FillNone, chBorder = Nothing
+                      , chPlotBack = FillNone, chPlotBorder = Nothing, chAccents = [], chWas3D = False }
       math = MathIR False MjCenter defaultRunProps
                [ MFrac FracBar [MRun defaultMathStyle "a"] [MRun defaultMathStyle "bc"]
                , MPhantom False False [MRun defaultMathStyle "zzz"] ]

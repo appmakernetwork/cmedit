@@ -1,3 +1,4 @@
+{-# OPTIONS_GHC -fno-omit-yields #-}
 {-# LANGUAGE BangPatterns #-}
 -- | The types the typesetter of the graphical page view speaks (plan 0043):
 -- pagination checkpoints ('PageStart'), the layout environment
@@ -25,6 +26,7 @@ module Cmedit.DocLayoutTypes
   , EndnoteCursor(..)
   , FootnoteState(..)
   , NoteCont(..)
+  , QueuedNote(..)
   , emptyFootnoteState
     -- * Progress
   , ProgressKey(..)
@@ -43,6 +45,7 @@ module Cmedit.DocLayoutTypes
   , defaultLayoutCaps
   , HFHeights(..)
   , hfHeights
+  , tableMeasure
     -- * A laid-out page
   , PageLayout(..)
   , emptyPageLayout
@@ -62,6 +65,7 @@ module Cmedit.DocLayoutTypes
   , PaintEnv(..)
   ) where
 
+import qualified Data.IntMap.Lazy as IML
 import qualified Data.IntMap.Strict as IM
 import qualified Data.IntSet as IS
 import qualified Data.Map as M
@@ -85,6 +89,37 @@ import Cmedit.TextShape (BreakRules, FaceId, FaceTable)
 -- pin a document buffer) and has structural equality: painting page @N@
 -- re-runs the layout from checkpoint @N@ and compares what comes out with
 -- checkpoint @N+1@.
+--
+-- "Strict all the way down" needs two things of whoever builds one: the
+-- maps inside a 'BCTable' are built with the /strict/ 'IM.IntMap' API
+-- (@Data.IntMap.Strict@; the lazy functions would store thunks that hold
+-- the discarded 'PageLayout'), and the pagination job forces each
+-- checkpoint (@ps == ps@ does it: equality on these types visits
+-- everything) before posting it.
+--
+-- __Which section a page belongs to.__ 'psSect' is the section of the
+-- first body content the page will place: the section containing
+-- 'psBlock' (the last section once the body is finished). A continuous
+-- section that begins part-way down a page therefore does not change that
+-- page's 'psSect'; the page keeps the page setup, headers and footers of
+-- the section at its top, and the new section's first /page/
+-- ('psFirstOfSect') is the next page that starts in it. A parity blank
+-- ('FlowPendingBlank') has the /new/ section as its 'psSect' (so it has
+-- that section's page size) but is not yet numbered by it: its
+-- 'psSectPage' is the previous page's number plus one and its
+-- 'psFirstOfSect' is 'False'. The page after it is the section's first:
+-- 'psFirstOfSect' is 'True' and 'psSectPage' is the section's 'pnStart',
+-- or the blank's number plus one. Whether a blank is needed is decided
+-- from the number that first page would otherwise print ('pnStart', or the
+-- previous page's plus one) against the parity the section asks for; a
+-- 'pnStart' of the wrong parity gets no blank, since none could fix it.
+-- The blank itself draws no header or footer.
+--
+-- __Endnotes before the next section.__ A 'FlowNormal' (or
+-- 'FlowPendingBlank') checkpoint at the first block of a section means the
+-- endnotes of the section before it are /complete/: with endnotes at
+-- section end, the layout emits 'FlowEndnotes' pages for the ending section
+-- first and only then moves on.
 --
 -- __Every page begins in column 0__, so there is no column field: a page
 -- break always restarts the columns.
@@ -176,9 +211,10 @@ data CellCursor
 -- | A position in an endnote stream.
 data EndnoteCursor = EndnoteCursor
   { ecNote   :: !Int
-      -- ^ Index into the stream's list of endnote ids: a section's
-      -- 'secEndnotes' (endnotes at section end), or the concatenation of
-      -- every section's (endnotes at document end).
+      -- ^ Index into the stream of endnotes: a section's 'secEndnotes'
+      -- (endnotes at section end), or the concatenation of every section's
+      -- (endnotes at document end). Which of the two is the document's
+      -- 'npPos' in 'dmEndnotePr', and only there.
   , ecBlock  :: !Int           -- ^ Index into that note's blocks.
   , ecResume :: !BlockCursor
   } deriving (Eq, Show)
@@ -187,19 +223,29 @@ data EndnoteCursor = EndnoteCursor
 data NoteCont = NoteCont
   { ncNote   :: !Int           -- ^ The note's id (a key of 'dmFootnotes').
   , ncNumber :: !Int           -- ^ The number it was given where it was referenced (0 for a custom mark).
+  , ncSect   :: !Int           -- ^ The section of the reference: its footnote properties format the number.
   , ncBlock  :: !Int           -- ^ Index into the note's blocks.
   , ncResume :: !BlockCursor
   } deriving (Eq, Show)
 
--- | The footnotes carried across a page boundary, and the note counters.
+-- | A footnote referenced on an earlier page that has not started yet.
+data QueuedNote = QueuedNote
+  { qnNote   :: !Int           -- ^ The note's id.
+  , qnNumber :: !Int           -- ^ The number given at the reference (0 for a custom mark).
+  , qnSect   :: !Int           -- ^ The section of the reference.
+  } deriving (Eq, Show)
+
+-- | The footnotes carried across a page boundary, and the footnote counter.
+-- (Endnotes need no counter: the parser numbers them, see 'secEndnotes'.)
 data FootnoteState = FootnoteState
   { fsCont     :: !(Maybe NoteCont)
       -- ^ The note at the head of the page's footnote area: the rest of one
       -- that began on an earlier page.
-  , fsQueue    :: !(Seq (Int, Int))
+  , fsQueue    :: !(Seq QueuedNote)
       -- ^ After it, notes referenced on earlier pages that have not started
-      -- yet, oldest first: (note id, number given). Bounded by the number
-      -- of footnotes in the document.
+      -- yet, oldest first. Bounded by the number of footnotes in the
+      -- document. (A 'Seq' is lazy in its elements: force each
+      -- 'QueuedNote' before appending it.)
   , fsDone     :: !Int
       -- ^ How many footnotes have been set /completely/ so far. Monotone;
       -- it is what makes a page that only continues footnotes a step
@@ -208,12 +254,11 @@ data FootnoteState = FootnoteState
       -- ^ The number the next automatically numbered footnote reference
       -- gets (per 'npRestart': reset at a section or at every page by the
       -- layout).
-  , fsNextEnd  :: !Int         -- ^ Likewise for endnote references.
   } deriving (Eq, Show)
 
--- | Nothing pending, both counters at 1.
+-- | Nothing pending, the counter at 1.
 emptyFootnoteState :: FootnoteState
-emptyFootnoteState = FootnoteState Nothing Seq.empty 0 1 1
+emptyFootnoteState = FootnoteState Nothing Seq.empty 0 1
 
 ------------------------------------------------------------------------------
 -- Progress
@@ -369,6 +414,14 @@ data LayoutEnv = LayoutEnv
       -- ^ Lazy in its values on purpose (see above). Keyed by section
       -- index. Measured with \"999\" standing for @PAGE@ and for the page
       -- counts, so a header's height does not depend on which page it is on.
+  , leTables :: IML.IntMap [(Twip64, Twip64)]
+      -- ^ Lazy in its values, the same way: for each /top-level/ body block
+      -- that is an auto-fit table (keyed by its index in 'dmBlocks'), the
+      -- minimum and maximum content width of each grid column, measured
+      -- once over the whole table. A table that spans pages is re-entered
+      -- at every page (and again by each page job); without this, every
+      -- entry would re-measure every cell of the table to find its column
+      -- widths.
   , leCaps   :: !LayoutCaps
   }
 
@@ -376,6 +429,12 @@ data LayoutEnv = LayoutEnv
 -- environment has no entry.
 hfHeights :: LayoutEnv -> Int -> HFKind -> HFHeights
 hfHeights env sect kind = M.findWithDefault (HFHeights 0 0) (sect, kind) (leHdrFtr env)
+
+-- | An auto-fit table's per-column (minimum, maximum) content widths from
+-- the environment's memo; 'Nothing' for a block it has no entry for (the
+-- layout then measures on the spot).
+tableMeasure :: LayoutEnv -> Int -> Maybe [(Twip64, Twip64)]
+tableMeasure env block = IML.lookup block (leTables env)
 
 ------------------------------------------------------------------------------
 -- A laid-out page
@@ -401,7 +460,7 @@ data PageLayout = PageLayout
       -- ^ The frame the body was laid out in: inside the margins, pushed
       -- down by a tall header and up by a tall footer and by the footnote
       -- area.
-  , layBehind   :: ![Item]     -- ^ Floats with @behindDoc@ (watermarks), page borders and backgrounds.
+  , layBehind   :: ![Item]     -- ^ The document background ('dmBackground'), page borders, floats with @behindDoc@ (watermarks).
   , layHeader   :: ![Item]
   , layFooter   :: ![Item]
   , layBody     :: ![Item]     -- ^ Body text, tables, inline objects, floats wrapped by text, column rules.
@@ -498,6 +557,11 @@ data PlacedObj = PlacedObj
       -- size, which the layout measured to get this box) and translates it
       -- here.
   , poObject :: !Object      -- ^ Shared with the model, not copied.
+  , poAvail  :: !Twip64
+      -- ^ The available width the layout measured an equation against (the
+      -- third argument of @layoutMath@), so the painter's second call gets
+      -- exactly the same one and draws what was measured. 0 for every other
+      -- object.
   , poProps  :: !RunProps    -- ^ Of the run that held it (the document's defaults for a float), for placeholder labels.
   } deriving (Eq, Show)
 
@@ -543,30 +607,36 @@ pageItems pl = concatMap flat (concat [ layBehind pl, layHeader pl, layFooter pl
 pageObjects :: PageLayout -> [PlacedObj]
 pageObjects pl = [ o | ItObject o <- pageItems pl ]
 
--- | The pictures a page job must decode before it can paint the page (the
--- driver memoises by member path, so a logo in a header decodes once).
--- Layout itself never needs them.
-pageImages :: PageLayout -> [ImageRef]
-pageImages = concatMap (objectImages . poObject) . pageObjects
+-- | The pictures a page job must decode before it can paint the page,
+-- each with the width and height of the box of the object that places it
+-- (the picture's own box for an 'ObjImage'; the whole drawing's for a
+-- picture inside one, an upper bound on its size). The driver uses the box
+-- to pick how far to reduce the decode (the smallest scale that still
+-- covers it at a useful zoom) and memoises by 'imPart', taking the largest
+-- box when a member is placed twice. Layout itself never needs media.
+pageImages :: PageLayout -> [(ImageRef, Twip64, Twip64)]
+pageImages pl =
+  [ (r, bxW (poBox o), bxH (poBox o)) | o <- pageObjects pl, r <- objectImages (poObject o) ]
 
 ------------------------------------------------------------------------------
 -- Painting
 
--- | What the painter (@Cmedit.DocPaint@, workstream C) needs beside a
--- 'PageLayout'. Its entry point is
---
--- > paintPage :: PaintEnv -> DocModel -> PageLayout -> (Scene, [PageGlyph])
---
--- with @PageGlyph@ from the format-neutral @Cmedit.PageGlyph@. Built by the
--- page job (workstream G), which is where media is read and decoded.
+-- | What the painter (@Cmedit.DocPaint.paintPage@, workstream C) needs
+-- beside a 'PageLayout'. Built by the page job (workstream G), which is
+-- where media is read and decoded.
 data PaintEnv = PaintEnv
   { peEnv        :: LayoutEnv
       -- ^ The same environment the page was laid out with: its faces draw
       -- the glyphs, and text boxes inside drawings are laid out with it.
   , peImage      :: ImageRef -> Maybe Image
-      -- ^ A decoded picture for a reference, already reduced to a sensible
-      -- size by the job. 'Nothing' (missing, undecodable, over the page's
-      -- image budget) paints a labelled placeholder and a note.
+      -- ^ The decoded picture of a reference's 'imPart': __the whole
+      -- member, reduced__ to a sensible size by the job, and nothing else.
+      -- The job memoises by 'imPart' and does not look at 'imCrop' or
+      -- 'imAlpha'; __cropping and opacity are applied by whoever draws the
+      -- picture__ (the painter for an 'ObjImage', "Cmedit.DocxDraw" for a
+      -- picture or an image fill inside a drawing), once. 'Nothing'
+      -- (missing, undecodable, over the page's image budget) paints a
+      -- labelled placeholder and a note.
   , peSvg        :: ImageRef -> Maybe Scene
       -- ^ A parsed SVG for a reference with an 'imSvgPart', parsed with
       -- external resolution disabled; preferred over 'peImage'.

@@ -42,12 +42,17 @@ data MathParseEnv = MathParseEnv
       -- ^ The resolved run properties in force where the equation stands
       -- (the paragraph mark's, for a display equation): they become
       -- 'maProps', giving the equation its size and colour.
+  , meMathFont :: !T.Text
+      -- ^ The document's math font (@m:mathPr\/m:mathFont@ in the settings
+      -- part; "Cambria Math" when it names none). The parser sets all four
+      -- font slots of 'maProps' to it: 'meBase' carries the /body/ font,
+      -- which is not what an equation is set in.
   , meRunProps :: RunProps -> Element -> RunProps
       -- ^ Apply a @w:rPr@ element found inside a math run (@m:r@) to
       -- inherited properties, with the document's whole style cascade:
       -- workstream A's resolver, passed in so this module needs none of A's
       -- modules. Total. F uses the result's colour and, for an @m:nor@
-      -- run, its fonts.
+      -- run, the whole result as that run's 'msProps'.
   }
 
 -- | Read an equation: the element is an @m:oMath@ (inline) or an
@@ -91,26 +96,11 @@ layoutMath kit ma _avail =
       | d <= 0 = []
       | otherwise =
           let row = concatMap (flat (d - 1))
-              rows = concatMap row
           in case node of
                MRun _ t -> [t]
-               MAlign -> []
                MFrac _ a b -> row a ++ [T.singleton '/'] ++ row b
                MRad _ a b -> T.singleton '\x221a' : row a ++ row b
-               MSup a b -> row a ++ row b
-               MSub a b -> row a ++ row b
-               MSubSup a b c -> row a ++ row b ++ row c
-               MPre a b c -> row a ++ row b ++ row c
                MNary ch _ _ _ _ a b c -> T.singleton ch : row a ++ row b ++ row c
-               MDelim o _ c _ es -> maybe [] (pure . T.singleton) o ++ rows es ++ maybe [] (pure . T.singleton) c
-               MMatrix _ _ rs -> concatMap rows rs
-               MEqArr rs -> rows rs
-               MAcc _ a -> row a
-               MBar _ a -> row a
-               MBorderBox _ _ _ _ _ _ a -> row a
-               MBox a -> row a
-               MFunc a b -> row a ++ row b
-               MLimLow a b -> row a ++ row b
-               MLimUpp a b -> row a ++ row b
-               MGroupChr _ _ a -> row a
+               MDelim o _ c _ es -> maybe [] (pure . T.singleton) o ++ concatMap row es ++ maybe [] (pure . T.singleton) c
                MPhantom shown _ a -> if shown then row a else []
+               _ -> concatMap row (mathArgs node)

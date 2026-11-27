@@ -14,6 +14,7 @@ import qualified Data.Text.Encoding as TE
 import Cmedit.Chart (ChartParseEnv(..), parseChart)
 import Cmedit.DocModel (defaultRunProps, defaultTheme, inchesT, twipsT, ptsT)
 import Cmedit.DocxDraw (nullDrawParseEnv, parseDrawing, parsePicture, parseVml)
+import Cmedit.DocxParse (canonicalParCount, canonicalSkipped)
 import Cmedit.MathLayout (MathParseEnv(..), parseMath)
 import Cmedit.Scene (Color(..))
 import Cmedit.XmlNs
@@ -45,6 +46,10 @@ root t = case parseTreeText t of
 -- Names of an element and its descendants, depth first.
 names :: Element -> [QName]
 names e = elName e : concatMap names (childElems e)
+
+-- An element and all its descendants.
+allOf :: Element -> [Element]
+allOf e = e : concatMap allOf (childElems e)
 
 -- Is a stream well nested, and how deep does it go?
 nesting :: [NsEvent] -> (Bool, Int)
@@ -84,7 +89,9 @@ nsTests check = do
        && uriNs "http://schemas.openxmlformats.org/package/2006/relationships" == NsRel
        && uriNs "http://schemas.openxmlformats.org/package/2006/content-types" == NsCt
        && uriNs "http://schemas.openxmlformats.org/package/2006/metadata/core-properties" == NsCp
-       && uriNs "http://purl.org/dc/elements/1.1/" == NsDc)
+       && uriNs "http://purl.org/dc/elements/1.1/" == NsDc
+       && uriNs "http://schemas.openxmlformats.org/drawingml/2006/lockedCanvas" == NsLc
+       && uriNs "http://purl.oclc.org/ooxml/drawingml/lockedCanvas" == NsLc)
   check "xmlns: an unknown URI is NsOther, the empty one NsNone, space is ignored"
     (uriNs "http://example.com/x" == NsOther && uriNs "" == NsNone && uriNs "  " == NsNone
        && uriNs (T.concat [" ", wT, "\n"]) == NsW
@@ -159,17 +166,17 @@ treeTests check = do
   let evs = nsEvents (T.concat ["<w:body xmlns:w='", wT, "'><w:p><w:r/></w:p><w:tbl/><w:p>x</w:p></w:body>"])
       inner = drop 1 evs
   check "xmlns: takeElement takes one subtree and returns the rest"
-    (case takeElement 100 inner of
-       Just (e1, False, r1) -> elIs NsW "p" e1 && case takeElement 100 r1 of
-         Just (e2, False, r2) -> elIs NsW "tbl" e2 && case takeElement 100 r2 of
+    (case takeElement defaultSupportedNs 100 inner of
+       Just (e1, False, r1) -> elIs NsW "p" e1 && case takeElement defaultSupportedNs 100 r1 of
+         Just (e2, False, r2) -> elIs NsW "tbl" e2 && case takeElement defaultSupportedNs 100 r2 of
            Just (e3, False, r3) -> textOf e3 == "x" && r3 == [NsEnd]
            _ -> False
          _ -> False
        _ -> False)
   check "xmlns: takeElement wants an element at the head"
-    (isNothing (takeElement 100 []) && isNothing (takeElement 100 [NsEnd]) && isNothing (takeElement 100 [NsText "x"]))
+    (isNothing (takeElement defaultSupportedNs 100 []) && isNothing (takeElement defaultSupportedNs 100 [NsEnd]) && isNothing (takeElement defaultSupportedNs 100 [NsText "x"]))
   check "xmlns: skipElement drops exactly one subtree"
-    (fmap (\(e, _, _) -> elLocal e) (takeElement 100 (skipElement inner)) == Just "tbl"
+    (fmap (\(e, _, _) -> elLocal e) (takeElement defaultSupportedNs 100 (skipElement inner)) == Just "tbl"
        && skipElement [NsEnd] == [NsEnd] && null (skipElement []))
   check "xmlns: parseTree reads bytes, with or without a BOM, and nothing from nothing"
     (let bytes = TE.encodeUtf8 (T.concat ["<w:a xmlns:w='", wT, "'/>"])
@@ -192,7 +199,7 @@ altTests :: (String -> Bool -> IO ()) -> IO ()
 altTests check = do
   let hdr extra = T.concat ["<mc:AlternateContent xmlns:mc='", mcU, "' xmlns:wps='", wpsU, "' xmlns:unk='http://example.com/new' ", extra, ">"]
       alt body = root (T.concat [hdr "", body, "</mc:AlternateContent>"])
-      sel = map elLocal . (\e -> [ c | NElem c <- selectAlternate defaultSupportedNs e ])
+      sel = map elLocal . childElems
       choice req inner = T.concat ["<mc:Choice Requires='", req, "'>", inner, "</mc:Choice>"]
       fallback inner = T.concat ["<mc:Fallback>", inner, "</mc:Fallback>"]
   check "xmlns: AlternateContent takes a Choice whose namespaces are all supported"
@@ -212,10 +219,18 @@ altTests check = do
   check "xmlns: Requires is resolved in the Choice's own scope"
     (sel (alt (T.concat [ "<mc:Choice Requires='p' xmlns:p='", wpsU, "'><new/></mc:Choice>", fallback "<old/>" ])) == ["new"]
        && sel (alt (T.concat [ "<mc:Choice Requires='wps' xmlns:wps='http://example.com/other'><new/></mc:Choice>", fallback "<old/>" ])) == ["old"])
-  check "xmlns: the caller's predicate decides what is supported"
-    (let e = alt (T.concat [choice "wps" "<new/>", fallback "<old/>"])
-     in [ elLocal c | NElem c <- selectAlternate (const False) e ] == ["old"]
-        && [ elLocal c | NElem c <- selectAlternate (const True) (alt (T.concat [choice "unk" "<new/>", fallback "<old/>"])) ] == ["new"])
+  check "xmlns: selectAlternate on a hand-built element (the body parser's use)"
+    (let sc = elScope (alt "")
+         leaf l = Element (QName NsNone l) [] sc []
+         ch req l = Element (QName NsMc "Choice") [(QName NsNone "Requires", req)] sc [NElem (leaf l)]
+         fb = Element (QName NsMc "Fallback") [] sc [NElem (leaf "old")]
+         ac kids = Element (QName NsMc "AlternateContent") [] sc (map NElem kids)
+         pick sup e = [ elLocal c | NElem c <- selectAlternate sup e ]
+     in pick defaultSupportedNs (ac [ch "wps" "new", fb]) == ["new"]
+        && pick defaultSupportedNs (ac [ch "unk" "new", fb]) == ["old"]
+        && pick (const False) (ac [ch "wps" "new", fb]) == ["old"]
+        && pick (const True) (ac [ch "unk" "a", ch "wps" "b", fb]) == ["a"]
+        && null (pick defaultSupportedNs (ac [ch "unk" "new"])))
   check "xmlns: the drawing canvas is not supported by default, so its fallback is used"
     (not (defaultSupportedNs NsWpc) && defaultSupportedNs NsWps && defaultSupportedNs NsWpg
        && not (defaultSupportedNs NsOther) && not (defaultSupportedNs NsNone))
@@ -223,9 +238,28 @@ altTests check = do
         [ "<r xmlns:mc='", mcU, "' xmlns:wps='", wpsU, "'><a/>"
         , "<mc:AlternateContent>", choice "wps" (T.concat ["<mc:AlternateContent>", choice "zz" "<deep/>", fallback "<b/><c/>", "</mc:AlternateContent>"])
         , fallback "<old/>", "</mc:AlternateContent><d/></r>" ])
-  check "xmlns: kidsAlt splices the selected branch in place, nested alternates included"
-    (map elLocal (childElemsAlt defaultSupportedNs run) == ["a", "b", "c", "d"]
-       && map elLocal (childElems run) == ["a", "AlternateContent", "d"])
+  check "xmlns: a tree never contains an AlternateContent: the selected branch is spliced in place, nested ones included"
+    (map elLocal (childElems run) == ["a", "b", "c", "d"]
+       && all ((/= QName NsMc "AlternateContent") . elName) (allOf run))
+  let boxed = root (T.concat
+        [ "<p xmlns:mc='", mcU, "' xmlns:wps='", wpsU, "'><mc:AlternateContent>"
+        , choice "wps" "<t>box</t>", fallback "<t>box</t>", "</mc:AlternateContent></p>" ])
+  check "xmlns: the plain helpers see one branch, not a shape and its fallback"
+    (textOf boxed == "box" && length (children NsNone "t" boxed) == 1 && isJust (child NsNone "t" boxed))
+  check "xmlns: an AlternateContent taken as the root keeps its name and holds only the selected branch"
+    (let e = alt (T.concat [choice "wps" "<new/>", fallback "<old/>"])
+     in elIs NsMc "AlternateContent" e && map elLocal (childElems e) == ["new"])
+  check "xmlns: the predicate given to takeElement decides the branch"
+    (let evs = nsEvents (T.concat
+           [ "<p xmlns:mc='", mcU, "' xmlns:wps='", wpsU, "'><mc:AlternateContent>"
+           , choice "wps" "<new/>", fallback "<old/>", "</mc:AlternateContent></p>" ])
+         pick sup = fmap (\(e, _, _) -> map elLocal (childElems e)) (takeElement sup 100 evs)
+     in pick (const True) == Just ["new"] && pick (const False) == Just ["old"])
+  check "xmlns: a Choice requiring the Word 2010 drawing extensions falls back"
+    (not (defaultSupportedNs NsWp14)
+       && map elLocal (childElems (root (T.concat
+            [ "<p xmlns:mc='", mcU, "' xmlns:wp14='http://schemas.microsoft.com/office/word/2010/wordprocessingDrawing'>"
+            , "<mc:AlternateContent>", choice "wp14" "<pct/>", fallback "<off/>", "</mc:AlternateContent></p>" ]))) == ["off"])
 
 ------------------------------------------------------------------------------
 
@@ -241,24 +275,38 @@ boundTests check = do
        Nothing -> False)
   let wide = T.concat ["<r>", T.replicate 1000 "<c>t</c>", "</r><after/>"]
   check "xmlns: a node budget cuts the tree, says so, and keeps the stream in step"
-    (case takeElement 10 (nsEvents wide) of
+    (case takeElement defaultSupportedNs 10 (nsEvents wide) of
        Just (e, cut, rest) -> cut && countNodes e <= 10 && countNodes e >= 5
-                              && fmap (\(a, _, _) -> elLocal a) (takeElement 10 rest) == Just "after"
+                              && fmap (\(a, _, _) -> elLocal a) (takeElement defaultSupportedNs 10 rest) == Just "after"
        Nothing -> False)
   check "xmlns: a budget that is not reached does not report a cut"
-    (case takeElement 5000 (nsEvents wide) of
+    (case takeElement defaultSupportedNs 5000 (nsEvents wide) of
        Just (e, cut, _) -> not cut && countNodes e == 2001
        Nothing -> False)
   check "xmlns: a budget of zero or less still returns the element itself"
-    (case takeElement 0 (nsEvents wide) of
+    (case takeElement defaultSupportedNs 0 (nsEvents wide) of
        Just (e, cut, _) -> cut && elLocal e == "r" && null (elKids e)
        Nothing -> False)
   let manyNs = T.concat
         [ "<a ", T.concat [ T.concat ["xmlns:p", T.pack (show i), "='", wT, "' "] | i <- [1 .. 1000 :: Int] ], "><p1:x/><p1000:y/></a>" ]
   check "xmlns: bindings in scope are capped; later prefixes resolve to NsOther"
     (let e = root manyNs
-     in length (scopeBindings (elScope e)) == maxNsBindings
+     in length (scopeBindings (elScope e)) == maxNsBindings && maxNsBindings == 64
         && map elName (childElems e) == [QName NsW "x", QName NsOther "y"])
+  check "xmlns: a prefix re-declared past the cap keeps its outer binding"
+    (let t = T.concat
+           [ "<a xmlns:q='", wT, "' ", T.concat [ T.concat ["xmlns:p", T.pack (show i), "='", wT, "' "] | i <- [1 .. 100 :: Int] ]
+           , "><b xmlns:q='", aT, "'><q:x/></b></a>" ]
+     in map elName (concatMap childElems (childElems (root t))) == [QName NsW "x"])
+  let manyAttrs = T.concat ["<a ", T.concat [ T.concat ["k", T.pack (show i), "='v' "] | i <- [1 .. 5000 :: Int] ], "/><b/>"]
+  check "xmlns: attributes per element are capped, in the stream and in the tree"
+    (case nsEvents manyAttrs of
+       (NsStart _ as _ : _) -> length as == maxNsAttrs
+       _ -> False)
+  check "xmlns: attributes are charged to the node budget"
+    (case takeElement defaultSupportedNs 10 (nsEvents "<r a='1' b='2' c='3' d='4' e='5' f='6' g='7' h='8'><c/><c/><c/></r>") of
+       Just (e, cut, _) -> cut && length (childElems e) == 1
+       Nothing -> False)
   check "xmlns: stray closing tags and unclosed elements still nest"
     (fst (nesting (nsEvents "</x></y><a><b></a></zz></q>text<c>")) && fst (nesting (nsEvents "<a><b><c>")))
   check "xmlns: text outside the root is dropped"
@@ -274,7 +322,7 @@ boundTests check = do
       total t = let evs = nsEvents t
                     tree = parseTreeText t
                 in fst (nesting evs) && length (show tree) >= 0
-                   && maybe True (\(e, _) -> length (concatMap (childElemsAlt defaultSupportedNs) (allOf e)) >= 0) tree
+                   && maybe True (\(e, _) -> length (concatMap childElems (allOf e)) >= 0) tree
   check "xmlns: every truncation of a sample is well nested and builds a tree"
     (all (\n -> total (T.take n sample)) [0 .. T.length sample])
   let bytes = TE.encodeUtf8 sample
@@ -285,15 +333,13 @@ boundTests check = do
   check "xmlns: the untruncated sample reads as written"
     (case parseTreeText sample of
        Just (e, False) -> names e == [ QName NsW "document", QName NsW "body", QName NsW "p", QName NsW "r"
-                                     , QName NsW "t", QName NsMc "AlternateContent", QName NsMc "Choice"
-                                     , QName NsWps "wsp", QName NsMc "Fallback", QName NsW "pict" ]
+                                     , QName NsW "t", QName NsWps "wsp" ]
        _ -> False)
   where
     depthOf :: Element -> Int
     depthOf e = 1 + maximum (0 : map depthOf (childElems e))
     countNodes :: Element -> Int
     countNodes e = 1 + sum [ case k of { NElem c -> countNodes c; NText _ -> 1 } | k <- elKids e ]
-    allOf e = e : concatMap allOf (childElems e)
 
 ------------------------------------------------------------------------------
 
@@ -302,6 +348,12 @@ valueTests check = do
   check "xmlns: readInt"
     (readInt "42" == Just 42 && readInt " -7 " == Just (-7) && readInt "+3" == Just 3
        && readInt "" == Nothing && readInt "1.5" == Nothing && readInt "12a" == Nothing && readInt "-" == Nothing)
+  check "xmlns: readInt saturates at every length, with no sign flip near the word size"
+    (all (\n -> readInt (T.replicate n "9") == Just (if n <= 18 then read (replicate n '9') else 1000000000000000000)
+                 && readInt (T.cons '-' (T.replicate n "9")) == Just (negate (if n <= 18 then read (replicate n '9') else 1000000000000000000)))
+         [1 .. 30]
+       && readInt "1000000000000000001" == Just 1000000000000000000
+       && readInt "999999999999999999" == Just 999999999999999999)
   check "xmlns: readInt saturates instead of overflowing"
     (readInt (T.replicate 40 "9") == Just 1000000000000000000
        && readInt (T.cons '-' (T.replicate 40 "9")) == Just (-1000000000000000000))
@@ -340,6 +392,9 @@ valueTests check = do
   check "xmlns: percentages, Transitional and Strict"
     (readPct100k "50000" == Just 50000 && readPct100k "50%" == Just 50000 && readPct100k "-12.5%" == Just (-12500)
        && readPct100k "%" == Nothing && readPct100k "half" == Nothing)
+  check "xmlns: table-width percentages, Transitional and Strict"
+    (readPct50 "2500" == Just 2500 && readPct50 "50%" == Just 2500 && readPct50 "100%" == Just 5000
+       && readPct50 "wide" == Nothing)
 
 ------------------------------------------------------------------------------
 
@@ -347,7 +402,36 @@ handOffTests :: (String -> Bool -> IO ()) -> IO ()
 handOffTests check = do
   let el = root "<anything><at all='1'/></anything>"
       cenv = ChartParseEnv defaultTheme defaultRunProps noRels
-      menv = MathParseEnv defaultRunProps (\rp _ -> rp)
+      menv = MathParseEnv defaultRunProps "Cambria Math" (\rp _ -> rp)
+  -- The canonical <w:p> ordinal (plan 4.3), pinned on a hand-built body.
+  let body inner = nsEvents (T.concat
+        [ "<w:document xmlns:w='", wT, "' xmlns:mc='", mcU, "' xmlns:wps='", wpsU, "' xmlns:a='", aT, "'>"
+        , "<w:p>outside the body</w:p><w:body>", inner, "</w:body><w:p>after the body</w:p></w:document>" ])
+      para = "<w:p><w:r><w:t>x</w:t></w:r></w:p>"
+      table = T.concat ["<w:tbl><w:tr><w:tc>", para, para, "</w:tc><w:tc>", para, "</w:tc></w:tr></w:tbl>"]
+      textbox = T.concat ["<w:p><w:r><w:drawing><wps:txbx><w:txbxContent>", para, para, "</w:txbxContent></wps:txbx><a:p/></w:drawing></w:r></w:p>"]
+      alternate = T.concat
+        [ "<mc:AlternateContent><mc:Choice Requires='wps'>", para, para, "</mc:Choice>"
+        , "<mc:Fallback>", para, para, para, "</mc:Fallback></mc:AlternateContent>" ]
+  check "ordinal: body paragraphs count, in order; nothing outside the body does"
+    (canonicalParCount (body (T.concat [para, para, para])) == 3 && canonicalParCount (body "") == 0
+       && canonicalParCount (nsEvents para) == 0)
+  check "ordinal: paragraphs in table cells count"
+    (canonicalParCount (body (T.concat [para, table, para])) == 5)
+  check "ordinal: text-box paragraphs and DrawingML paragraphs do not count; their anchor paragraph does"
+    (canonicalParCount (body (T.concat [para, textbox, para])) == 3)
+  check "ordinal: a Choice's paragraphs count whichever branch is selected; a Fallback's never do"
+    (canonicalParCount (body (T.concat [para, alternate, para])) == 4)
+  check "ordinal: sdt content counts, sdt properties and tracked deletions do not"
+    (canonicalParCount (body (T.concat
+       [ "<w:sdt><w:sdtPr><w:p/></w:sdtPr><w:sdtContent>", para, "</w:sdtContent></w:sdt>"
+       , "<w:del>", para, "</w:del><w:customXml>", para, "</w:customXml>" ])) == 2)
+  check "ordinal: the skip set is the reflow view's"
+    (all canonicalSkipped [QName NsW "txbxContent", QName NsW "drawing", QName NsW "pict", QName NsW "object", QName NsMc "Fallback", QName NsW "del", QName NsW "moveFrom"]
+       && not (any canonicalSkipped [QName NsW "p", QName NsW "tbl", QName NsW "sdtContent", QName NsMc "Choice", QName NsA "txbxContent"]))
+  check "ordinal: total on every truncation of a body"
+    (let t = T.concat [ "<w:document xmlns:w='", wT, "'><w:body>", para, table, textbox, "</w:body></w:document>" ]
+     in all (\n -> canonicalParCount (nsEvents (T.take n t)) >= 0) [0 .. T.length t])
   check "xmlns: noRels resolves nothing"
     (noRels "rId1" == RelMissing && RelPart "word/media/a.png" "image" /= RelExternal "http://x")
   check "chart: the placeholder parseChart is total"

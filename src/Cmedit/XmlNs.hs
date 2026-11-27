@@ -1,3 +1,4 @@
+{-# OPTIONS_GHC -fno-omit-yields #-}
 {-# LANGUAGE BangPatterns #-}
 {-# LANGUAGE OverloadedStrings #-}
 -- | Namespace-resolved XML for the OOXML parsers of the graphical page view
@@ -41,7 +42,14 @@
 --
 -- __Never an exception, always a bound__: any input, truncated or hostile,
 -- yields a well-nested stream; depth is at most 'maxNsDepth', bindings in
--- scope at most 'maxNsBindings', a tree at most its node budget. Every
+-- scope at most 'maxNsBindings', attributes per element at most
+-- 'maxNsAttrs', a tree at most its node budget.
+--
+-- __@mc:AlternateContent@ is resolved when a tree is built__, not by each
+-- parser: 'takeElement' replaces every alternate-content element with the
+-- one branch 'selectAlternate' picks, so an 'Element' never contains one
+-- and 'child', 'children' and 'textOf' can never see both a shape and its
+-- fallback. Every
 -- retained 'Text' is detached from the input (names are interned, values
 -- copied), so a tree never pins the decoded part.
 --
@@ -69,6 +77,7 @@ module Cmedit.XmlNs
   , maxTreeNodes
   , maxNsDepth
   , maxNsBindings
+  , maxNsAttrs
     -- * Queries
   , elIs
   , elNs
@@ -95,11 +104,10 @@ module Cmedit.XmlNs
   , readEmu
   , readUniversal
   , readPct100k
+  , readPct50
     -- * Markup compatibility
   , defaultSupportedNs
   , selectAlternate
-  , kidsAlt
-  , childElemsAlt
     -- * Relationships
   , RelTarget(..)
   , RelLookup
@@ -128,6 +136,7 @@ data Ns
   | NsA        -- ^ DrawingML main (@a:@).
   | NsWp       -- ^ DrawingML word-processing drawing (@wp:@: @inline@, @anchor@).
   | NsPic      -- ^ DrawingML picture (@pic:@).
+  | NsLc       -- ^ DrawingML locked canvas (@lc:lockedCanvas@: a drawing pasted from PowerPoint or Excel).
   | NsWps      -- ^ Word 2010 shapes (@wps:@).
   | NsWpg      -- ^ Word 2010 groups (@wpg:@).
   | NsWpc      -- ^ Word 2010 drawing canvas (@wpc:@).
@@ -169,6 +178,7 @@ uriTable = M.fromList
   , (ox "drawingml/2006/main", NsA), (st "drawingml/main", NsA)
   , (ox "drawingml/2006/wordprocessingDrawing", NsWp), (st "drawingml/wordprocessingDrawing", NsWp)
   , (ox "drawingml/2006/picture", NsPic), (st "drawingml/picture", NsPic)
+  , (ox "drawingml/2006/lockedCanvas", NsLc), (st "drawingml/lockedCanvas", NsLc)
   , (ox "drawingml/2006/chart", NsC), (st "drawingml/chart", NsC)
   , (ox "drawingml/2006/diagram", NsDgm), (st "drawingml/diagram", NsDgm)
   , (ox "officeDocument/2006/math", NsM), (st "officeDocument/math", NsM)
@@ -231,14 +241,26 @@ resolvePrefix (Scope _ bs) p
       Just ns -> ns
       Nothing -> if T.null p then NsNone else NsOther
 
--- | Bindings one scope may hold. Declarations past it are ignored (their
--- prefixes then resolve to 'NsOther'), which bounds the cost of resolving a
--- name whatever a hostile part declares. Real parts declare about thirty.
+-- | Bindings one scope may hold. Declarations past it are ignored, which
+-- bounds the cost of resolving a name (a scan of the scope) whatever a
+-- hostile part declares: a prefix first declared past the cap resolves to
+-- 'NsOther', and one /re/-declared past it keeps its outer binding. Real
+-- parts declare about thirty, nearly all on the root.
 maxNsBindings :: Int
-maxNsBindings = 256
+maxNsBindings = 64
+
+-- | Attributes kept per element (namespace declarations aside); the rest
+-- are dropped. OOXML elements carry a handful; without the cap one element
+-- with a few hundred thousand attributes would be kept whole, outside any
+-- node budget.
+maxNsAttrs :: Int
+maxNsAttrs = 256
 
 -- | Deepest element nesting in the event stream and in a tree. Equal to
--- 'Cmedit.Xml.maxXmlDepth', at which the tokeniser stops.
+-- 'Cmedit.Xml.maxXmlDepth', at which the tokeniser /ends its stream/: a
+-- part nested deeper than this loses everything after that point, not just
+-- the deep subtree (the open elements are closed, so the stream still
+-- nests).
 maxNsDepth :: Int
 maxNsDepth = 256
 
@@ -288,36 +310,34 @@ nsEvents = go M.empty 0 [] . parseXmlQualified
         [] -> go tbl depth stack rest
         (_ : up) -> NsEnd : go tbl (depth - 1) up rest
       XStart nm as
-        | depth >= maxNsDepth -> go tbl depth stack (skipRaw 1 rest)
+        | depth >= maxNsDepth -> map (const NsEnd) stack
         | otherwise ->
             let outer = case stack of
                   (s : _) -> s
                   [] -> emptyScope
                 scope = foldl' declare outer as
                 (tbl1, qn) = resolveName True scope tbl nm
-                (tbl2, ras) = foldl' (attrStep scope) (tbl1, []) as
+                (tbl2, _, ras) = foldl' (attrStep scope) (tbl1, 0 :: Int, []) as
             in NsStart qn (reverse ras) scope : go tbl2 (depth + 1) (scope : stack) rest
-
-    -- Past the depth limit: drop a whole subtree of raw events.
-    skipRaw :: Int -> [XmlEvent] -> [XmlEvent]
-    skipRaw 0 evs = evs
-    skipRaw _ [] = []
-    skipRaw !d (e : r) = case e of
-      XStart _ _ -> skipRaw (d + 1) r
-      XEnd _ -> skipRaw (d - 1) r
-      XText _ -> skipRaw d r
 
     declare sc@(Scope n bs) (k, v)
       | n >= maxNsBindings = sc
-      | k == "xmlns" = Scope (n + 1) ((T.empty, uriNs v) : bs)
-      | Just p <- T.stripPrefix "xmlns:" k, not (T.null p) = Scope (n + 1) ((T.copy p, uriNs v) : bs)
+      | k == "xmlns" = let !ns = uriNs v in Scope (n + 1) ((T.empty, ns) : bs)
+      | Just p <- T.stripPrefix "xmlns:" k, not (T.null p) =
+          let !p' = T.copy p
+              !ns = uriNs v
+          in Scope (n + 1) ((p', ns) : bs)
       | otherwise = sc
 
-    attrStep scope (tbl, acc) (k, v)
-      | k == "xmlns" || "xmlns:" `T.isPrefixOf` k = (tbl, acc)
+    -- Both halves of a kept attribute are forced before it is consed: a
+    -- lazy @T.copy v@ would be a thunk holding the decoded part.
+    attrStep scope (!tbl, !n, acc) (k, v)
+      | k == "xmlns" || "xmlns:" `T.isPrefixOf` k = (tbl, n, acc)
+      | n >= maxNsAttrs = (tbl, n, acc)
       | otherwise =
-          let (tbl', qn) = resolveName False scope tbl k
-          in (tbl', (qn, T.copy v) : acc)
+          let (!tbl', !qn) = resolveName False scope tbl k
+              !v' = T.copy v
+          in (tbl', n + 1, (qn, v') : acc)
 
     -- An element takes the default namespace when unprefixed; an attribute
     -- takes none.
@@ -327,8 +347,9 @@ nsEvents = go M.empty 0 [] . parseXmlQualified
                    | otherwise -> (a, T.drop 1 b)
           ns | T.null p = if isElem then resolvePrefix scope T.empty else NsNone
              | otherwise = resolvePrefix scope p
-          (tbl', l') = intern tbl l
-      in (tbl', QName ns l')
+          (!tbl', !l') = intern tbl l
+          !qn = QName ns l'
+      in (tbl', qn)
 
     intern tbl l = case M.lookup l tbl of
       Just shared -> (tbl, shared)
@@ -372,12 +393,22 @@ maxTreeNodes = 1000000
 -- nodes, and return the events after its end. 'Nothing' when the stream
 -- does not begin with an 'NsStart'.
 --
+-- The predicate says which namespaces the caller's parsers read
+-- ('defaultSupportedNs'). Every @mc:AlternateContent@ under the element is
+-- replaced, in place, by the children of the branch 'selectAlternate'
+-- picks with it (resolved in the scope of its own @mc:Choice@), nested ones
+-- included, so the result contains none. If the element taken is itself an
+-- alternate content, it is returned with the selected branch as its
+-- children. Every element and text node costs one node of the budget and
+-- every attribute one more, whether or not its branch is the one kept.
+--
 -- The 'Bool' says the tree was cut: nodes past the budget (and whole
 -- subtrees that would begin past it) are dropped, but the stream is still
 -- consumed to the element's own end, so the caller stays in step. The
 -- caller reports the cut in its notes.
-takeElement :: Int -> [NsEvent] -> Maybe (Element, Bool, [NsEvent])
-takeElement budget (NsStart q as sc : rest) = Just (build [Frame q as sc []] 1 1 False 0 rest)
+takeElement :: (Ns -> Bool) -> Int -> [NsEvent] -> Maybe (Element, Bool, [NsEvent])
+takeElement supported budget (NsStart q as sc : rest) =
+  Just (build [Frame q as sc []] 1 (1 + length as) False 0 rest)
   where
     -- open frames (innermost first), their number, nodes used, cut?, depth inside a
     -- dropped subtree, events
@@ -391,20 +422,29 @@ takeElement budget (NsStart q as sc : rest) = Just (build [Frame q as sc []] 1 1
       NsStart q' as' sc' : r
         | skip > 0 -> build frames depth n cut (skip + 1) r
         | n >= budget || depth >= maxNsDepth -> build frames depth n True 1 r
-        | otherwise -> build (Frame q' as' sc' [] : frames) (depth + 1) (n + 1) cut skip r
+        | otherwise -> build (Frame q' as' sc' [] : frames) (depth + 1) (n + 1 + length as') cut skip r
       NsEnd : r
         | skip > 0 -> build frames depth n cut (skip - 1) r
         | otherwise -> case frames of
-            [f] -> (finish f, cut, r)
-            (f : up) -> build (push (NElem (finish f)) up) (depth - 1) n cut skip r
+            [f] -> (rootOf (finish f), cut, r)
+            (f : up) -> build (close (finish f) up) (depth - 1) n cut skip r
             [] -> (Element q as sc [], cut, r)
     push node (Frame fq fa fs kids : up) = Frame fq fa fs (node : kids) : up
     push _ [] = []
+    -- A finished child joins its parent: an alternate content as the nodes
+    -- of its selected branch, anything else as itself.
+    close el up
+      | isAlternate el = foldl' (flip push) up (selectAlternate supported el)
+      | otherwise = push (NElem el) up
+    rootOf el
+      | isAlternate el = el { elKids = selectAlternate supported el }
+      | otherwise = el
+    isAlternate el = elName el == QName NsMc "AlternateContent"
     closeAll frames = case frames of
-      [f] -> finish f
-      (f : up) -> closeAll (push (NElem (finish f)) up)
+      [f] -> rootOf (finish f)
+      (f : up) -> closeAll (close (finish f) up)
       [] -> Element q as sc []
-takeElement _ _ = Nothing
+takeElement _ _ _ = Nothing
 
 data Frame = Frame !QName ![(QName, Text)] !Scope ![Node]
 
@@ -433,14 +473,15 @@ skipElement (NsStart _ _ _ : rest) = go (1 :: Int) rest
       NsText _ -> go d r
 skipElement evs = evs
 
--- | The root element of a whole part, under 'maxTreeNodes', and whether
--- the tree was cut. 'Nothing' when the bytes hold no element at all.
+-- | The root element of a whole part, under 'maxTreeNodes' and with
+-- 'defaultSupportedNs' deciding alternate content, and whether the tree was
+-- cut. 'Nothing' when the bytes hold no element at all.
 parseTree :: BS.ByteString -> Maybe (Element, Bool)
 parseTree = parseTreeText . decodeXmlBytes
 
 -- | 'parseTree' for decoded text.
 parseTreeText :: Text -> Maybe (Element, Bool)
-parseTreeText t = case takeElement maxTreeNodes (nsEvents t) of
+parseTreeText t = case takeElement defaultSupportedNs maxTreeNodes (nsEvents t) of
   Just (e, cut, _) -> Just (e, cut)
   Nothing -> Nothing
 
@@ -522,7 +563,7 @@ readInt t0 =
         Just ('+', r) -> (False, r)
         _ -> (False, t)
   in if T.null ds || not (T.all isDigit ds) then Nothing
-     else let v = T.foldl' (\a c -> if a >= lim then lim else a * 10 + digitToInt c) 0 ds
+     else let v = T.foldl' (\a c -> if a > (lim - 9) `div` 10 then lim else a * 10 + digitToInt c) 0 ds
           in Just (if neg then negate (min lim v) else min lim v)
   where lim = 1000000000000000000 :: Int
 
@@ -645,12 +686,25 @@ readPct100k t0 =
        Just p -> fmap (\d -> round (max (-1.0e9) (min 1.0e9 (d * 1000)))) (readDouble p)
        Nothing -> readInt t
 
+-- | A table width's percentage in fiftieths of a percent: @2500@
+-- (Transitional @w:w@ with @w:type="pct"@) or @50%@ (Strict), both 2500.
+-- For 'Cmedit.DocModel.pct50Of'.
+readPct50 :: Text -> Maybe Int
+readPct50 t0 =
+  let t = T.strip t0
+  in case T.stripSuffix "%" t of
+       Just p -> fmap (\d -> round (max (-1.0e9) (min 1.0e9 (d * 50)))) (readDouble p)
+       Nothing -> readInt t
+
 ------------------------------------------------------------------------------
 -- Markup compatibility
 
 -- | The namespaces whose content the page view's parsers read, for
--- 'selectAlternate': everything this module names except the drawing
--- canvas ('NsWpc', whose VML fallback is what gets drawn), and neither
+-- 'takeElement' and 'selectAlternate': everything this module names except
+-- the drawing canvas ('NsWpc', whose VML fallback is what gets drawn) and
+-- the Word 2010 drawing extensions ('NsWp14': a @Choice@ requiring them
+-- positions a float by percentage, which the model cannot express, and its
+-- @Fallback@ carries the same float with a plain offset), and neither
 -- 'NsOther' nor 'NsNone'. So a @Choice@ requiring @wps@ or @wpg@ is taken,
 -- and one requiring ink, 3D models, extended charts or anything newer falls
 -- back.
@@ -659,6 +713,7 @@ defaultSupportedNs ns = case ns of
   NsOther -> False
   NsNone -> False
   NsWpc -> False
+  NsWp14 -> False
   _ -> True
 
 -- | The content of the one branch of an @mc:AlternateContent@ to process
@@ -667,6 +722,11 @@ defaultSupportedNs ns = case ns of
 -- choice's own scope, to a supported namespace; otherwise the children of
 -- the @mc:Fallback@; otherwise nothing. Exactly one branch, never both: a
 -- shape with a DrawingML choice and a VML fallback is drawn once.
+--
+-- 'takeElement' applies this to every alternate content it builds, so a
+-- parser working on trees never calls it. It is exported for the one
+-- consumer that meets an alternate content as /events/: the body parser,
+-- which streams into a body-level one instead of taking it whole.
 selectAlternate :: (Ns -> Bool) -> Element -> [Node]
 selectAlternate supported ac =
   case [ c | c <- childElems ac, elIs NsMc "Choice" c, ok c ] of
@@ -678,23 +738,6 @@ selectAlternate supported ac =
       Just req ->
         let ps = T.words req
         in not (null ps) && all (supported . resolvePrefix (elScope c)) ps
-
--- | An element's children with every @mc:AlternateContent@ among them
--- replaced, in place, by its selected branch ('selectAlternate'), including
--- one that a selected branch itself begins with. What a parser iterates
--- instead of 'elKids' wherever alternate content can appear.
-kidsAlt :: (Ns -> Bool) -> Element -> [Node]
-kidsAlt supported e = concatMap (expand maxNsDepth) (elKids e)
-  where
-    expand :: Int -> Node -> [Node]
-    expand d k = case k of
-      NElem c | d > 0 && elIs NsMc "AlternateContent" c ->
-        concatMap (expand (d - 1)) (selectAlternate supported c)
-      _ -> [k]
-
--- | The element children of 'kidsAlt'.
-childElemsAlt :: (Ns -> Bool) -> Element -> [Element]
-childElemsAlt supported e = [ c | NElem c <- kidsAlt supported e ]
 
 ------------------------------------------------------------------------------
 -- Relationships

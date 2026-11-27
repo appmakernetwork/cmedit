@@ -35,7 +35,10 @@ data ChartParseEnv = ChartParseEnv
       -- 'chText' (the parser then applies the chart's own @c:txPr@; with
       -- none, Word's chart default of 10 pt).
   , ceRels  :: RelLookup
-      -- ^ The /chart part's/ relationships (a picture fill's @r:embed@).
+      -- ^ The /chart part's/ relationships. A 'ChartIR' holds no pictures
+      -- (a picture fill becomes a flat colour and a note), so today this
+      -- only tells the parser that a fill /was/ a picture; it is here so
+      -- that E can lift that limit without a signature change.
   }
 
 -- | Read a chart part: the element is its root, @c:chartSpace@.

@@ -1,3 +1,4 @@
+{-# OPTIONS_GHC -fno-omit-yields #-}
 {-# LANGUAGE BangPatterns #-}
 {-# LANGUAGE OverloadedStrings #-}
 -- | The resolved document model of the graphical page view (plan 0043):
@@ -39,6 +40,21 @@
 -- /elements/ are lazy: the parser forces each element before storing it
 -- (invariant 7), and stores lists already built.
 --
+-- __Three interiors are owned by their workstreams.__ 'Drawing' (and
+-- everything under it) belongs to workstream D, 'ChartIR' to E and 'MathIR'
+-- to F: each is produced and consumed by that one workstream, which may add
+-- fields and constructors without a coordinator round trip, /provided/ the
+-- types keep 'Eq' and 'Show', the walkers below ('foldBlocks' and friends,
+-- 'objectImages', 'forceDocModel') and "Cmedit.TextShape"'s @docFaceNeeds@
+-- stay complete for whatever is added, and nobody else constructs those
+-- types positionally (use record syntax, or the workstream's own smart
+-- constructors). Everything else in this module changes only through the
+-- coordinator.
+--
+-- __Import it qualified in the editor's modules.__ 'Theme' and 'Cell' are
+-- also names in the editor ("Cmedit.Render", "Cmedit.Types"); workstream
+-- G's modules import this one as @DM@.
+--
 -- __Every type derives 'Eq' and 'Show'__: 'Show' because the model sits in
 -- the editor state, which derives it; 'Eq' so tests can compare models and
 -- layouts. That is why fills are this module's own 'Fill' and not
@@ -56,6 +72,7 @@ module Cmedit.DocModel
   , emuToTwip64
   , ptToTwip64
   , twip64ToPt
+  , mulDivT
   , pct50Of
   , pct100kOf
   , line240Of
@@ -68,10 +85,13 @@ module Cmedit.DocModel
   , maxMathDepth, maxFieldNestDepth, maxChartTicks, maxChartPoints
   , maxTableCols, maxTextCols, maxEmbeddedFonts, maxEmbeddedFontBytes
   , maxDocXmlBytes, maxDocParts
+  , maxRunChars, maxImagePixels, maxPageImagePixels
+  , maxRunSpacing, maxIndent
     -- * The document
   , DocModel(..)
   , emptyDocModel
   , Section(..)
+  , SectEndnote(..)
   , SectProps(..)
   , defaultSectProps
   , sanitizeSect
@@ -97,6 +117,9 @@ module Cmedit.DocModel
   , defaultSettings
   , CoreProps(..)
   , EmbeddedFont(..)
+  , FontInfo(..)
+  , FontGeneric(..)
+  , FontPitch(..)
     -- * Blocks
   , Block(..)
   , Par(..)
@@ -128,6 +151,8 @@ module Cmedit.DocModel
   , Cell(..)
   , CellMargins(..)
   , CellBorders(..)
+  , BoxBorders(..)
+  , noBoxBorders
   , VAlign(..)
   , TextDir(..)
     -- * Inlines
@@ -202,6 +227,7 @@ module Cmedit.DocModel
   , AxisKind(..)
   , AxisPos(..)
   , AxisCross(..)
+  , CrossBetween(..)
   , TickMark(..)
   , TickLabelPos(..)
   , Legend(..)
@@ -214,6 +240,8 @@ module Cmedit.DocModel
   , defaultMathStyle
   , MathScript(..)
   , FracType(..)
+  , BorderBoxProps(..)
+  , plainBorderBox
   , LimLoc(..)
   , MathVPos(..)
     -- * Walking the model
@@ -221,12 +249,15 @@ module Cmedit.DocModel
   , foldBlocks
   , foldObject
   , foldDoc
+  , mathArgs
+  , bodyParOrds
+  , forceDocModel
   , objectImages
   , storyImages
   ) where
 
 import Data.Char (chr, ord)
-import Data.Foldable (foldl')
+import Data.Foldable (foldl', toList)
 import Data.Int (Int64)
 import qualified Data.IntMap.Strict as IM
 import Data.Sequence (Seq)
@@ -309,14 +340,31 @@ emuToTwip64 e
 ptToTwip64 :: Double -> Twip64
 ptToTwip64 p
   | isNaN p || isInfinite p = 0
-  | abs p > 8.0e8 = if p > 0 then maxTwip64 else negate maxTwip64
+  | abs p >= 858993459.2 = if p > 0 then maxTwip64 else negate maxTwip64
   | otherwise = clampTwip64 (round (p * 1280))
 
--- | Units to points, for the scene (one scene unit per point). Exact for
--- every value in range (a 41-bit integer divided by a power of two times 5).
+-- | Units to points, for the scene (one scene unit per point). Correctly
+-- rounded (1280 has a factor of 5, so most values are not exact binary
+-- fractions) and it round-trips: @ptToTwip64 (twip64ToPt t) == t@ for every
+-- value in range.
 twip64ToPt :: Twip64 -> Double
 twip64ToPt t = fromIntegral t / 1280
 {-# INLINE twip64ToPt #-}
+
+-- | @mulDivT a b c@ is @a * b \/ c@ rounded to nearest, computed without
+-- overflow and saturating at 'maxTwip64'; 0 when @c@ is 0. __The only way
+-- to scale a length by a ratio of two lengths__ (distributing a table's
+-- width over its columns, mapping a group's child space onto its box,
+-- shrinking margins): a plain product of two lengths can reach 2^80.
+mulDivT :: Twip64 -> Twip64 -> Twip64 -> Twip64
+mulDivT a b c
+  | c == 0 = 0
+  | otherwise =
+      let n = toInteger a * toInteger b
+          d = toInteger c
+          q = (2 * n + d) `div` (2 * d)
+          lim = toInteger maxTwip64
+      in fromInteger (max (negate lim) (min lim q))
 
 -- | Fiftieths of a percent of a base (@w:tblW w:type="pct"@: 5000 = 100%),
 -- rounded to nearest. The percentage is clamped to 0–1000%.
@@ -430,6 +478,28 @@ maxDocXmlBytes, maxDocParts :: Int
 maxDocXmlBytes = 64 * 1024 * 1024
 maxDocParts = 256
 
+-- | Characters in one 'IRun'. The parser splits a longer run into pieces
+-- of at most this many (see 'parInlines'), so that a pagination cursor's
+-- character offset is a short seek and a page never re-shapes megabytes of
+-- text to resume a paragraph.
+maxRunChars :: Int
+maxRunChars = 2048
+
+-- | Decoded pixels of one picture, and of all the pictures of one page
+-- (8 MP and 32 MP: 32 MiB and 128 MiB of RGBA). The page job reduces a
+-- picture to fit the first and paints a placeholder past the second.
+maxImagePixels, maxPageImagePixels :: Int
+maxImagePixels = 8 * 1000 * 1000
+maxPageImagePixels = 32 * 1000 * 1000
+
+-- | Word's own ranges, which the parser clamps to: letter spacing and
+-- baseline shift to ±1584 pt, and indents, tab stops and table indents to
+-- ±22 inches. They are what keep sums over a line or a page far from
+-- overflow.
+maxRunSpacing, maxIndent :: Twip64
+maxRunSpacing = 1584 * twip64PerPt
+maxIndent = 22 * twip64PerInch
+
 ------------------------------------------------------------------------------
 -- The document
 
@@ -445,10 +515,22 @@ maxDocParts = 256
 --   'dmHdrFtrs', note ids referenced by 'IFootnoteRef'\/'IEndnoteRef' are
 --   keys of 'dmFootnotes'\/'dmEndnotes' (a dangling reference is dropped at
 --   parse time), an 'IAnchor' indexes its own paragraph's 'parFloats'.
+-- * 'IFootnoteRef' and 'IEndnoteRef' occur only in the body (table cells
+--   included): never in a header, a footer, a note or a text box, where the
+--   parser drops them (plan §7).
+-- * The whole value has been through 'forceDocModel': no thunk in it can
+--   pin a decoded part. Equal 'RunProps', 'ParProps' and 'RunFonts' are
+--   shared (the parser interns them per parse; a million unshared runs
+--   would be hundreds of megabytes).
 -- * Nesting respects 'maxTableNestDepth', 'maxShapeNestDepth' and
 --   'maxMathDepth'; the block count respects 'maxDocBlocks'.
--- * 'parOrd' follows plan §4.3 and is strictly increasing in document order
---   over the body (headers, footers, notes and text boxes carry @-1@).
+-- * 'parOrd' follows plan §4.3 and is non-decreasing in document order
+--   over the body ('bodyParOrds'); headers, footers, notes and text boxes
+--   carry @-1@. It is strictly increasing except for the two kinds of
+--   paragraph that have no @\<w:p\>@ of their own in the canonical count,
+--   which repeat the ordinal before them (0 at the very start): one that
+--   came from a selected @mc:Fallback@, and one the parser synthesised (an
+--   empty trailing section, a cell with no paragraph).
 data DocModel = DocModel
   { dmSections  :: !(Seq Section)
   , dmBlocks    :: !(Seq Block)
@@ -471,6 +553,13 @@ data DocModel = DocModel
       -- text with no formatting at all looks like. Object renderers start
       -- from it.
   , dmEmbedded  :: ![EmbeddedFont]   -- ^ At most 'maxEmbeddedFonts'.
+  , dmFonts     :: ![FontInfo]
+      -- ^ @word\/fontTable.xml@'s description of each font the document
+      -- names, for choosing a substitute when it is not installed. At most
+      -- 256 entries.
+  , dmBackground :: !(Maybe Color)
+      -- ^ @w:background@, when @w:displayBackgroundShape@ is set: painted
+      -- over the whole of every page, under everything.
   , dmParCount  :: !Int
       -- ^ Canonical @\<w:p\>@ ordinals issued: one more than the largest
       -- 'parOrd' in the body.
@@ -487,13 +576,13 @@ data DocModel = DocModel
 -- | A document with one default section and no content.
 emptyDocModel :: DocModel
 emptyDocModel = DocModel
-  { dmSections = Seq.singleton (Section 0 0 defaultSectProps [])
+  { dmSections = Seq.singleton (Section 0 0 defaultSectProps Seq.empty)
   , dmBlocks = Seq.empty, dmHdrFtrs = IM.empty
   , dmFootnotes = IM.empty, dmEndnotes = IM.empty
   , dmFootnotePr = defaultFootnoteProps, dmEndnotePr = defaultEndnoteProps
   , dmTheme = defaultTheme, dmSettings = defaultSettings
   , dmCore = CoreProps T.empty T.empty
-  , dmDefaultRun = defaultRunProps, dmEmbedded = []
+  , dmDefaultRun = defaultRunProps, dmEmbedded = [], dmFonts = [], dmBackground = Nothing
   , dmParCount = 0, dmNotes = [], dmEstBytes = 0 }
 
 -- | One section: a run of body blocks sharing a page setup.
@@ -505,11 +594,18 @@ data Section = Section
   { secStart :: !Int         -- ^ Index into 'dmBlocks' of the section's first block.
   , secCount :: !Int         -- ^ Number of body blocks in it (0 for an empty section).
   , secProps :: !SectProps
-  , secEndnotes :: ![Int]
-      -- ^ Ids of the endnotes referenced from this section's body, in
-      -- reference order, each once. With endnotes at section end this is the
+  , secEndnotes :: !(Seq SectEndnote)
+      -- ^ The endnotes referenced from this section's body, in reference
+      -- order, each once. With endnotes at section end this is the
       -- section's endnote stream; at document end the stream is the
       -- concatenation over all sections.
+  } deriving (Eq, Show)
+
+-- | One endnote of a section's stream. Endnote numbers never depend on
+-- layout (they restart, at most, per section), so the parser assigns them.
+data SectEndnote = SectEndnote
+  { seNote   :: !Int   -- ^ The note's id (a key of 'dmEndnotes').
+  , seNumber :: !Int   -- ^ Its number, to be printed in the section's endnote format; 0 for a custom mark.
   } deriving (Eq, Show)
 
 -- | How a section /begins/ (OOXML's @w:type@ on a section's own
@@ -657,7 +753,7 @@ sanitizeSect sp =
         let a' = min total (abs a); b' = min total (abs b)
             avail = max 0 (total - min total minBody)
         in if a' + b' <= avail then (a', b')
-           else let a2 = a' * avail `div` (a' + b') in (a2, avail - a2)
+           else let a2 = min avail (max 0 (mulDivT a' avail (a' + b'))) in (a2, avail - a2)
       (ml, mr) = fit w (spMarL sp) (spMarR sp)
       (mt, mb) = fit h (spMarT sp) (spMarB sp)
       body = w - ml - mr
@@ -686,7 +782,9 @@ data NoteRestart = NrContinuous | NrEachSect | NrEachPage
 
 -- | Where notes are set. Footnotes are always at the page bottom here
 -- (@beneathText@ is treated the same, with no note); endnotes at the end of
--- the document or of each section.
+-- the document or of each section. Position is a document-wide setting:
+-- the layout reads 'npPos' __only from 'dmEndnotePr'__ and ignores it in a
+-- section's own 'spEndnotePr' (whose format, start and restart do apply).
 data NotePos = NpPageBottom | NpSectEnd | NpDocEnd
   deriving (Eq, Show)
 
@@ -782,6 +880,25 @@ data EmbeddedFont = EmbeddedFont
   , efKey    :: !Text    -- ^ @w:fontKey@ as written: @{XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX}@.
   } deriving (Eq, Show)
 
+-- | @w:family@: the generic kind of a font.
+data FontGeneric = FgAuto | FgRoman | FgSwiss | FgModern | FgScript | FgDecorative
+  deriving (Eq, Show)
+
+-- | @w:pitch@.
+data FontPitch = FpDefault | FpFixed | FpVariable
+  deriving (Eq, Show)
+
+-- | One @w:font@ of the font table: what the document knows about a font
+-- it names, so that a missing one is replaced by something of the same
+-- kind ("Cmedit.TextShape"'s @faceRequests@).
+data FontInfo = FontInfo
+  { fiName     :: !Text       -- ^ As the runs write it.
+  , fiAltNames :: ![Text]     -- ^ @w:altName@, split at commas: other names for the same design, tried before a substitute.
+  , fiGeneric  :: !FontGeneric
+  , fiPitch    :: !FontPitch
+  , fiSymbol   :: !Bool       -- ^ @w:charset w:val="02"@: a symbol encoding.
+  } deriving (Eq, Show)
+
 ------------------------------------------------------------------------------
 -- Blocks
 
@@ -812,8 +929,14 @@ data Par = Par
       -- an empty paragraph and of the mark's share of the last line.
   , parInlines :: !(Seq Inline)
       -- ^ A pagination cursor addresses this by index, so its order and
-      -- length are part of the contract: the parser merges adjacent 'IRun's
-      -- with equal properties and never emits an 'IRun' with empty text.
+      -- length are part of the contract, and the parser builds it by one
+      -- deterministic rule: adjacent 'IRun's with equal properties are
+      -- merged; the merged text is then cut into pieces of exactly
+      -- 'maxRunChars' characters (the last one shorter), a cut moving
+      -- /back/ to the nearest position that is not before a combining mark
+      -- (U+0300–U+036F, U+20D0–U+20FF, U+FE00–U+FE0F, U+200D) so a cluster
+      -- is never split; no 'IRun' is empty. Kerning is not applied across a
+      -- cut, like any other run boundary.
   , parFloats  :: !(Seq FloatObj)   -- ^ The paragraph's anchored objects; an 'IAnchor' says where each is anchored.
   } deriving (Eq, Show)
 
@@ -861,7 +984,7 @@ noParBorders = ParBorders noBorder noBorder noBorder noBorder noBorder noBorder
 -- direct formatting).
 data ParProps = ParProps
   { ppAlign       :: !Align
-  , ppIndLeft     :: !Twip64   -- ^ From the column's left edge (may be negative).
+  , ppIndLeft     :: !Twip64   -- ^ From the column's left edge (may be negative). Every indent and tab position is within ±'maxIndent'.
   , ppIndRight    :: !Twip64
   , ppIndFirst    :: !Twip64   -- ^ Extra indent of the first line; negative is a hanging indent.
   , ppSpaceBefore :: !Twip64   -- ^ Non-negative. @beforeAutospacing@ is already resolved to 14 pt.
@@ -922,7 +1045,7 @@ data NumFmt
   | NfUpperLetter
   | NfLowerRoman
   | NfUpperRoman
-  | NfChicago       -- ^ *, †, ‡, §, **, …
+  | NfChicago       -- ^ *, †, ‡, §, **, … up to §§§§ (16); decimal beyond, so a mark is never long.
   | NfBullet        -- ^ Not a number: the level text is the label.
   | NfNone          -- ^ No number at all.
   deriving (Eq, Show)
@@ -940,7 +1063,7 @@ formatNumber fmt n = case fmt of
   NfUpperLetter -> letters 'A'
   NfLowerRoman -> maybe dec T.toLower roman
   NfUpperRoman -> maybe dec id roman
-  NfChicago | n >= 1 && n <= 4000 ->
+  NfChicago | n >= 1 && n <= 16 ->
                 let syms = "*\x2020\x2021\x00a7" :: String
                     (q, r) = (n - 1) `divMod` 4
                 in T.replicate (q + 1) (T.singleton (syms !! r))
@@ -1066,6 +1189,14 @@ data CellBorders = CellBorders
   , cbTl2br, cbTr2bl :: !Border    -- ^ Diagonals.
   } deriving (Eq, Show)
 
+-- | Four edges of a box.
+data BoxBorders = BoxBorders
+  { bbTop, bbLeft, bbBottom, bbRight :: !Border
+  } deriving (Eq, Show)
+
+noBoxBorders :: BoxBorders
+noBoxBorders = BoxBorders noBorder noBorder noBorder noBorder
+
 data RowHeight
   = RhAuto
   | RhAtLeast !Twip64
@@ -1082,7 +1213,12 @@ data RowHeight
 -- but its bottom and side borders are the merged cell's borders on that
 -- row, which is how OOXML specifies them.
 data Cell = Cell
-  { cellGridCol  :: !Int          -- ^ First grid column it occupies (0-based, after the row's 'rowGridBefore').
+  { cellGridCol  :: !Int
+      -- ^ The first grid column it occupies, as an __absolute__ index into
+      -- 'tblGrid' (0-based; at least the row's 'rowGridBefore'). A covered
+      -- cell has the same value as the cell that covers it, whatever its
+      -- own row's 'rowGridBefore', which is what lets a pagination cursor
+      -- key cells by it across rows.
   , cellGridSpan :: !Int          -- ^ Grid columns it spans, at least 1; never past the grid.
   , cellRowSpan  :: !Int          -- ^ See above: 0 = covered, otherwise rows spanned (never past the table's last row).
   , cellWidth    :: !TblWidth     -- ^ @w:tcW@: the preferred width, an input to auto-fit.
@@ -1120,8 +1256,12 @@ data Table = Table
   , tblWidth    :: !TblWidth
   , tblLayout   :: !TblLayout
   , tblAlign    :: !Align        -- ^ 'AlLeft', 'AlCenter' or 'AlRight' only.
-  , tblIndent   :: !Twip64       -- ^ @w:tblInd@, from the column's left edge.
+  , tblIndent   :: !Twip64       -- ^ @w:tblInd@, from the column's left edge; within ±'maxIndent'.
   , tblCellSpacing :: !Twip64    -- ^ Gap between cells; non-zero switches border collapsing off.
+  , tblBorders  :: !BoxBorders
+      -- ^ The table's own outer borders. Drawn only when 'tblCellSpacing' is
+      -- non-zero (a frame around the separated cells); with collapsed
+      -- borders they are already in the outer cells' 'cellBorders'.
   , tblRows     :: !(Seq Row)    -- ^ Non-empty.
   } deriving (Eq, Show)
 
@@ -1166,7 +1306,7 @@ data ULine
 data Strike = StrikeNone | StrikeSingle | StrikeDouble
   deriving (Eq, Show)
 
-data VertAlign = VaBaseline | VaSuperscript | VaSubscript
+data VertAlign = VertBaseline | VertSuper | VertSub
   deriving (Eq, Show)
 
 data Caps = CapsNone | CapsSmall | CapsAll
@@ -1193,9 +1333,9 @@ data RunProps = RunProps
   , rpHighlight :: !(Maybe Color)   -- ^ @w:highlight@, one of the 16 fixed colours.
   , rpShade     :: !(Maybe Color)   -- ^ Run shading, drawn under the highlight.
   , rpVertAlign :: !VertAlign
-  , rpPosition  :: !Twip64    -- ^ @w:position@: raise (positive) or lower the baseline.
+  , rpPosition  :: !Twip64    -- ^ @w:position@: raise (positive) or lower the baseline. Within ±'maxRunSpacing'.
   , rpCaps      :: !Caps
-  , rpSpacing   :: !Twip64    -- ^ @w:spacing@: added after every character (may be negative).
+  , rpSpacing   :: !Twip64    -- ^ @w:spacing@: added after every character (may be negative). Within ±'maxRunSpacing'.
   , rpScale     :: !Int       -- ^ @w:w@: horizontal scaling in percent, 1–600 (100 = none).
   , rpKernHp    :: !Int
       -- ^ @w:kern@: pair kerning applies when this is positive /and/
@@ -1212,7 +1352,7 @@ defaultRunProps = RunProps
   , rpSizeHp = 20, rpBold = False, rpItalic = False
   , rpUnderline = UlNone, rpUlColor = Nothing, rpStrike = StrikeNone
   , rpColor = Nothing, rpHighlight = Nothing, rpShade = Nothing
-  , rpVertAlign = VaBaseline, rpPosition = 0, rpCaps = CapsNone
+  , rpVertAlign = VertBaseline, rpPosition = 0, rpCaps = CapsNone
   , rpSpacing = 0, rpScale = 100, rpKernHp = 0
   , rpBorder = noBorder, rpRtl = False }
   where tnr = "Times New Roman"
@@ -1252,7 +1392,8 @@ data DynField
 -- inside an 'IRun': every other inline is atomic.
 data Inline
   = IRun !RunProps !Text
-      -- ^ Text. Never empty, and free of tabs, line separators and field
+      -- ^ Text. Never empty, at most 'maxRunChars' characters (see
+      -- 'parInlines'), and free of tabs, line separators and field
       -- machinery (those are their own inlines); a non-breaking hyphen is
       -- U+2011 and an optional hyphen U+00AD. @w:sym@ arrives here too, as
       -- its code point with its font in 'rfAscii'\/'rfHAnsi'.
@@ -1276,7 +1417,9 @@ data Inline
   | IFootnoteRef !RunProps !Int !(Maybe Text)
       -- ^ A reference mark: the note's id, and a custom mark if the
       -- reference carries one (it then consumes no number).
-  | IEndnoteRef !RunProps !Int !(Maybe Text)
+  | IEndnoteRef !RunProps !Int !Int !(Maybe Text)
+      -- ^ Likewise for an endnote: id, the number the parser assigned (as
+      -- in 'secEndnotes'; 0 with a custom mark), custom mark.
   | INoteMark !RunProps
       -- ^ Inside a note's own body: the note's number (@w:footnoteRef@ \/
       -- @w:endnoteRef@), which the layout supplies.
@@ -1391,7 +1534,12 @@ data ImageRef = ImageRef
 ------------------------------------------------------------------------------
 -- Drawings
 
--- | A DrawingML, VML or cached-SmartArt picture: a shape tree in a local
+-- | __Owned by workstream D__ (see the module header), with every type
+-- under it ('Shape', 'ShapeKind', 'ShapeGeom', 'ShapeStyle', 'TextBox', …;
+-- 'Fill' and 'LineStyle' are shared with charts and change through the
+-- coordinator).
+--
+-- A DrawingML, VML or cached-SmartArt picture: a shape tree in a local
 -- coordinate space of 'drW' × 'drH' with the origin at its top-left. All
 -- three producers reduce to this one IR; VML's coordinate strings and
 -- SmartArt's @dsp:@ tree are converted by the parser.
@@ -1561,6 +1709,13 @@ data TextBox = TextBox
 -- Charts
 
 -- | A 2D chart, read from @word\/charts\/chart*.xml@'s cached values.
+-- __Owned by workstream E__ (see the module header): E's parser builds it
+-- and E's renderer draws it.
+--
+-- A chart holds no pictures: there is __no 'FillImage' anywhere in a
+-- 'ChartIR'__ (the parser turns a picture fill into a flat colour and a
+-- note), which is why the renderer needs no image lookup and
+-- 'objectImages' reports nothing for a chart.
 -- Numbers are 'Double's with the parser's guarantee that none is NaN or
 -- infinite (a point with no usable value is 'Nothing'). 3D chart types
 -- arrive as their 2D kind with 'chWas3D' set.
@@ -1573,6 +1728,7 @@ data ChartIR = ChartIR
   , chBack     :: !Fill            -- ^ Chart-space background.
   , chBorder   :: !(Maybe LineStyle)
   , chPlotBack :: !Fill            -- ^ Plot-area background.
+  , chPlotBorder :: !(Maybe LineStyle)   -- ^ Plot-area outline.
   , chAccents  :: ![Color]         -- ^ The theme's six accents: the series colour cycle.
   , chWas3D    :: !Bool
   } deriving (Eq, Show)
@@ -1661,10 +1817,11 @@ data DataLabels = DataLabels
   , dlPercent  :: !Bool
   , dlPos      :: !LabelPos
   , dlFmt      :: !Text      -- ^ A number format overriding the series'; empty = none.
+  , dlText     :: !(Maybe RunProps)   -- ^ Overrides 'chText' for the labels.
   } deriving (Eq, Show)
 
 noDataLabels :: DataLabels
-noDataLabels = DataLabels False False False False LpBestFit T.empty
+noDataLabels = DataLabels False False False False LpBestFit T.empty Nothing
 
 data AxisKind = AxCategory | AxValue | AxDate | AxSeries
   deriving (Eq, Show)
@@ -1674,6 +1831,12 @@ data AxisPos = AxLeft | AxRight | AxTop | AxBottom
 
 -- | Where an axis crosses its partner.
 data AxisCross = CrossAuto | CrossMin | CrossMax | CrossAt !Double
+  deriving (Eq, Show)
+
+-- | @c:crossBetween@ on a value axis: whether the category axis' points
+-- sit /between/ the tick marks (bars, and the default) or /on/ them (a line
+-- or area chart drawn edge to edge).
+data CrossBetween = BetweenTicks | OnTicks
   deriving (Eq, Show)
 
 data TickMark = TickNone | TickIn | TickOut | TickCross
@@ -1688,6 +1851,7 @@ data Axis = Axis
   , axPos       :: !AxisPos
   , axCrossAx   :: !Int               -- ^ The 'axId' of the axis it crosses.
   , axCrosses   :: !AxisCross
+  , axBetween   :: !CrossBetween
   , axHidden    :: !Bool              -- ^ @c:delete@.
   , axReversed  :: !Bool              -- ^ @orientation="maxMin"@.
   , axTitle     :: !(Maybe ChartText)
@@ -1721,12 +1885,14 @@ data MathJc = MjLeft | MjCenter | MjRight | MjCenterGroup
   deriving (Eq, Show)
 
 -- | An OMML equation (@m:oMath@; with 'maDisplay', an @m:oMathPara@ on a
--- line of its own). Nesting is at most 'maxMathDepth'; the parser replaces
+-- line of its own). __Owned by workstream F__ (see the module header). Nesting is at most 'maxMathDepth'; the parser replaces
 -- anything deeper with an empty list.
 data MathIR = MathIR
   { maDisplay :: !Bool
   , maJc      :: !MathJc      -- ^ A display equation's justification.
-  , maProps   :: !RunProps    -- ^ Base size and colour; the font is the document's math font (normally "Cambria Math").
+  , maProps   :: !RunProps
+      -- ^ Base size and colour, with all four font slots set to the
+      -- document's math font (@m:mathFont@, normally "Cambria Math").
   , maBody    :: ![MathNode]
   } deriving (Eq, Show)
 
@@ -1745,10 +1911,27 @@ data MathStyle = MathStyle
   , msExplicit :: !Bool       -- ^ @m:sty@ was written: honour 'msItalic' for every character.
   , msNormal :: !Bool         -- ^ @m:nor@: ordinary text inside the equation, set with the run's own font and no math spacing.
   , msColor  :: !(Maybe Color)
+  , msProps  :: !(Maybe RunProps)
+      -- ^ For an 'msNormal' run: its own resolved run properties (fonts
+      -- included), which it is set with instead of 'maProps'. 'Nothing'
+      -- otherwise.
   } deriving (Eq, Show)
 
 defaultMathStyle :: MathStyle
-defaultMathStyle = MathStyle MsRoman False True False False Nothing
+defaultMathStyle = MathStyle MsRoman False True False False Nothing Nothing
+
+-- | @m:borderBoxPr@: which sides are hidden and which strikes are drawn.
+data BorderBoxProps = BorderBoxProps
+  { mbxHideTop, mbxHideBottom, mbxHideLeft, mbxHideRight :: !Bool
+  , mbxStrikeH    :: !Bool   -- ^ A horizontal line through the middle.
+  , mbxStrikeV    :: !Bool   -- ^ A vertical line through the middle.
+  , mbxStrikeBLTR :: !Bool   -- ^ A diagonal from bottom-left to top-right.
+  , mbxStrikeTLBR :: !Bool   -- ^ A diagonal from top-left to bottom-right.
+  } deriving (Eq, Show)
+
+-- | A plain box: all four sides, no strikes.
+plainBorderBox :: BorderBoxProps
+plainBorderBox = BorderBoxProps False False False False False False False False
 
 data FracType = FracBar | FracSkewed | FracLinear | FracNoBar
   deriving (Eq, Show)
@@ -1785,9 +1968,7 @@ data MathNode
   | MEqArr ![[MathNode]]                                 -- ^ Rows, aligned at their 'MAlign' points.
   | MAcc !Char ![MathNode]                               -- ^ Accent character (a combining mark or its spacing form), base.
   | MBar !MathVPos ![MathNode]
-  | MBorderBox !Bool !Bool !Bool !Bool !Bool !Bool ![MathNode]
-      -- ^ Hide top, bottom, left, right; strike horizontally, strike
-      -- diagonally (either diagonal); content.
+  | MBorderBox !BorderBoxProps ![MathNode]
   | MBox ![MathNode]
   | MFunc ![MathNode] ![MathNode]                        -- ^ Function name (set upright), argument.
   | MLimLow ![MathNode] ![MathNode]                      -- ^ Base, limit.
@@ -1799,32 +1980,39 @@ data MathNode
 ------------------------------------------------------------------------------
 -- Walking the model
 
--- | What 'foldBlocks' reports: every 'RunProps' that can set text (runs,
--- paragraph marks, list labels, fields, note marks, object runs, chart and
--- equation text) and every 'Object' (inline, floating, or nested in a
--- drawing).
+-- | What the walkers report: every piece of text with the 'RunProps' that
+-- set it, and every 'Object' (inline, floating, or nested in a drawing).
+--
+-- 'vRun' is called for a run with its text; for a list label, a field's
+-- cached result, a custom note mark, WordArt, a chart's titles, series and
+-- category names, and an equation's characters, each with its text; and
+-- with the /empty/ text for properties that set a line's height but no
+-- characters of their own (a paragraph mark, a tab, a break, an object's
+-- run, a chart's default and tick-label properties, an equation's base).
 data Visit a = Visit
-  { vRun :: a -> RunProps -> a
+  { vRun :: a -> RunProps -> Text -> a
   , vObj :: a -> Object -> a
   }
 
 -- | A strict left fold over a story, descending into table cells, floats,
--- drawings and their text boxes. The one traversal of the model's shape, so
--- that "which fonts does this document need" ("Cmedit.TextShape") and
--- "which media does this page need" cannot each forget a different corner.
+-- drawings and their text boxes, charts and equations. The one traversal of
+-- the model's shape, so that "which fonts does this document need"
+-- ("Cmedit.TextShape") and "which media does this page need" cannot each
+-- forget a different corner. A workstream that adds a field holding text,
+-- run properties or an object to its IR extends the walk here.
 foldBlocks :: Visit a -> a -> Seq Block -> a
 foldBlocks v = foldl' (walkBlock v)
 
 -- | 'foldBlocks' for one object: 'vObj' for it, then everything inside it
 -- (a drawing's nested objects and the stories of its text boxes, a chart's
--- and an equation's text properties).
+-- and an equation's text).
 foldObject :: Visit a -> a -> Object -> a
 foldObject = walkObject
 
 walkBlock :: Visit a -> a -> Block -> a
 walkBlock v !a (BPar p) =
-  let a1 = vRun v a (parMark p)
-      a2 = maybe a1 (vRun v a1 . llProps) (parList p)
+  let a1 = vRun v a (parMark p) T.empty
+      a2 = maybe a1 (\l -> vRun v a1 (llProps l) (llText l)) (parList p)
       a3 = foldl' (walkInline v) a2 (parInlines p)
   in foldl' (\ !b f -> walkObject v b (foObject f)) a3 (parFloats p)
 walkBlock v !a (BTable t) =
@@ -1833,15 +2021,15 @@ walkBlock v !a (BTable t) =
 
 walkInline :: Visit a -> a -> Inline -> a
 walkInline v !a i = case i of
-  IRun rp _ -> vRun v a rp
-  ITab rp -> vRun v a rp
-  IPTab rp _ -> vRun v a rp
-  IBreak rp _ -> vRun v a rp
-  IField rp _ _ _ -> vRun v a rp
-  IObject o -> walkObject v (vRun v a (ioProps o)) (ioObject o)
-  IFootnoteRef rp _ _ -> vRun v a rp
-  IEndnoteRef rp _ _ -> vRun v a rp
-  INoteMark rp -> vRun v a rp
+  IRun rp t -> vRun v a rp t
+  ITab rp -> vRun v a rp T.empty
+  IPTab rp _ -> vRun v a rp T.empty
+  IBreak rp _ -> vRun v a rp T.empty
+  IField rp _ _ cached -> vRun v a rp (if T.null cached then "0123456789" else cached)
+  IObject o -> walkObject v (vRun v a (ioProps o) T.empty) (ioObject o)
+  IFootnoteRef rp _ mark -> vRun v a rp (maybe "0123456789" id mark)
+  IEndnoteRef rp _ _ mark -> vRun v a rp (maybe "0123456789" id mark)
+  INoteMark rp -> vRun v a rp "0123456789"
   IAnchor _ -> a
 
 walkObject :: Visit a -> a -> Object -> a
@@ -1850,7 +2038,7 @@ walkObject v !a o =
   in case o of
        ObjDrawing d -> foldl' (walkShape v) a1 (drShapes d)
        ObjChart c -> walkChart v a1 c
-       ObjMath m -> vRun v a1 (maProps m)
+       ObjMath m -> walkMath v (maProps m) (vRun v a1 (maProps m) T.empty) (maBody m)
        ObjImage _ -> a1
        ObjPlaceholder _ -> a1
 
@@ -1860,34 +2048,82 @@ walkShape v !a s = case shKind s of
   SkGeom _ _ Nothing -> a
   SkPicture _ _ -> a
   SkGroup _ ss -> foldl' (walkShape v) a ss
-  SkWordArt _ rp _ -> vRun v a rp
+  SkWordArt t rp _ -> vRun v a rp t
   SkObject o -> walkObject v a o
 
 walkChart :: Visit a -> a -> ChartIR -> a
 walkChart v !a c =
-  let texts = maybe [] ctLines (chTitle c) ++ concat [ maybe [] ctLines (axTitle x) | x <- chAxes c ]
-      a1 = vRun v a (chText c)
-      a2 = foldl' (\ !b (rp, _) -> vRun v b rp) a1 texts
-      a3 = foldl' (\ !b x -> maybe b (vRun v b) (axText x)) a2 (chAxes c)
-  in case chLegend c >>= lgText of
-       Just rp -> vRun v a3 rp
-       Nothing -> a3
+  let base = chText c
+      texts = maybe [] ctLines (chTitle c) ++ concat [ maybe [] ctLines (axTitle x) | x <- chAxes c ]
+      a1 = vRun v a base "0123456789"
+      a2 = foldl' (\ !b (rp, t) -> vRun v b rp t) a1 texts
+      a3 = foldl' (\ !b x -> maybe b (\rp -> vRun v b rp "0123456789") (axText x)) a2 (chAxes c)
+      legendProps = maybe base id (chLegend c >>= lgText)
+      series = concatMap plSeries (chPlots c)
+      a4 = foldl' (\ !b s -> vRun v b legendProps (serName s)) a3 series
+      a5 = foldl' (\ !b s -> case serCats s of
+                      CatsText ts -> foldl' (\ !d t -> vRun v d base t) b ts
+                      _ -> b) a4 series
+      labels = map plLabels (chPlots c) ++ [ l | s <- series, Just l <- [serLabels s] ]
+  in foldl' (\ !b l -> maybe b (\rp -> vRun v b rp "0123456789") (dlText l)) a5 labels
+
+walkMath :: Visit a -> RunProps -> a -> [MathNode] -> a
+walkMath v base = foldl' node
+  where
+    node !a n = case n of
+      MRun st t -> vRun v a (maybe base id (msProps st)) t
+      _ -> foldl' (foldl' node) (single a n) (mathArgs n)
+    -- The characters a construct draws itself.
+    single a n = case n of
+      MNary ch _ _ _ _ _ _ _ -> vRun v a base (T.singleton ch)
+      MDelim o sep cl _ _ -> vRun v a base (T.pack [ ch | Just ch <- [o, sep, cl] ])
+      MAcc ch _ -> vRun v a base (T.singleton ch)
+      MGroupChr ch _ _ -> vRun v a base (T.singleton ch)
+      _ -> a
+
+-- | The argument rows of a construct, in reading order (none for 'MRun'
+-- and 'MAlign'). The one place that knows each constructor's shape, shared
+-- by the walkers here and by anything that needs to visit an equation.
+mathArgs :: MathNode -> [[MathNode]]
+mathArgs n = case n of
+  MRun _ _ -> []
+  MAlign -> []
+  MFrac _ a b -> [a, b]
+  MRad _ a b -> [a, b]
+  MSup a b -> [a, b]
+  MSub a b -> [a, b]
+  MSubSup a b c -> [a, b, c]
+  MPre a b c -> [a, b, c]
+  MNary _ _ _ _ _ a b c -> [a, b, c]
+  MDelim _ _ _ _ es -> es
+  MMatrix _ _ rows -> concat rows
+  MEqArr rows -> rows
+  MAcc _ a -> [a]
+  MBar _ a -> [a]
+  MBorderBox _ a -> [a]
+  MBox a -> [a]
+  MFunc a b -> [a, b]
+  MLimLow a b -> [a, b]
+  MLimUpp a b -> [a, b]
+  MGroupChr _ _ a -> [a]
+  MPhantom _ _ a -> [a]
 
 -- | 'foldBlocks' over every story of a document: the body, headers and
 -- footers, footnotes, endnotes (and the document's default run properties).
 foldDoc :: Visit a -> a -> DocModel -> a
 foldDoc v a0 dm =
-  let a1 = foldBlocks v (vRun v a0 (dmDefaultRun dm)) (dmBlocks dm)
+  let a1 = foldBlocks v (vRun v a0 (dmDefaultRun dm) T.empty) (dmBlocks dm)
       stories m a = IM.foldl' (foldBlocks v) a m
   in stories (dmEndnotes dm) (stories (dmFootnotes dm) (stories (dmHdrFtrs dm) a1))
 
 -- The pictures an object holds /itself/: not those of objects nested in it,
--- which the walk reports as objects of their own.
+-- which the walk reports as objects of their own. A chart has none (see
+-- 'ChartIR').
 directImages :: Object -> [ImageRef]
 directImages o = case o of
   ObjImage r -> [r]
   ObjDrawing d -> concatMap shape (drShapes d)
-  ObjChart c -> fillRefs (chBack c) ++ fillRefs (chPlotBack c)
+  ObjChart _ -> []
   ObjMath _ -> []
   ObjPlaceholder _ -> []
   where
@@ -1903,7 +2139,7 @@ directImages o = case o of
       _ -> []
 
 imageVisit :: Visit [ImageRef]
-imageVisit = Visit { vRun = \a _ -> a, vObj = \a o -> foldl' (flip (:)) a (directImages o) }
+imageVisit = Visit { vRun = \a _ _ -> a, vObj = \a o -> foldl' (flip (:)) a (directImages o) }
 
 -- | Every picture an object needs decoded before it can be painted: its
 -- own, a drawing's pictures and image fills, and those of anything nested
@@ -1915,3 +2151,170 @@ objectImages = reverse . foldObject imageVisit []
 -- | 'objectImages' over all the objects of a story.
 storyImages :: Seq Block -> [ImageRef]
 storyImages = reverse . foldBlocks imageVisit []
+
+-- | The 'parOrd' of every body paragraph in document order, table cells
+-- included (row by row, cell by cell), text boxes not. For a model that
+-- satisfies the invariants this is non-decreasing, starts at 0 when not
+-- empty, and its maximum is @'dmParCount' - 1@.
+bodyParOrds :: DocModel -> [Int]
+bodyParOrds dm = concatMap block (toList (dmBlocks dm))
+  where
+    block b = case b of
+      BPar p -> [parOrd p]
+      BTable t -> concat [ concatMap block (toList (cellBlocks c))
+                         | r <- toList (tblRows t), c <- toList (rowCells r) ]
+
+------------------------------------------------------------------------------
+-- Forcing
+
+-- | Evaluate a model completely. Record fields are strict, but the
+-- /elements/ of lists, sequences and maps, and what is inside a 'Maybe' or
+-- a pair, are not: an unevaluated element is a thunk that can hold the
+-- decoded XML it was computed from. The parser calls this once on the
+-- finished model, before posting it (it is the last thing the parse job
+-- does, so the cost lands off the UI thread); afterwards the model is plain
+-- data all the way down.
+--
+-- Hand-written rather than @(==)@ on itself: derived equality stops at the
+-- first difference, and a NaN is different from itself. A workstream that
+-- adds a lazy position (a list, a 'Maybe', a tuple) to its IR extends this.
+forceDocModel :: DocModel -> ()
+forceDocModel dm =
+  fSeq fSection (dmSections dm)
+  `seq` fSeq fBlock (dmBlocks dm)
+  `seq` fStories (dmHdrFtrs dm) `seq` fStories (dmFootnotes dm) `seq` fStories (dmEndnotes dm)
+  `seq` fList w (thAccents (dmTheme dm))
+  `seq` fRun (dmDefaultRun dm)
+  `seq` fList w (dmEmbedded dm)
+  `seq` fList (\f -> fList w (fiAltNames f)) (dmFonts dm)
+  `seq` fMaybe w (dmBackground dm)
+  `seq` fList (fList w) (dmNotes dm)
+  where
+    fStories = IM.foldl' (\ !u st -> u `seq` fSeq fBlock st) ()
+
+-- WHNF, which for a type with only strict fields is everything.
+w :: a -> ()
+w x = x `seq` ()
+
+fList :: (a -> ()) -> [a] -> ()
+fList f = go
+  where go [] = ()
+        go (x : xs) = f x `seq` go xs
+
+fSeq :: (a -> ()) -> Seq a -> ()
+fSeq f = foldl' (\ !u x -> u `seq` f x) ()
+
+fMaybe :: (a -> ()) -> Maybe a -> ()
+fMaybe = maybe ()
+
+fSection :: Section -> ()
+fSection s =
+  let sp = secProps s
+  in fSeq w (secEndnotes s) `seq` fList w (spCols sp) `seq` fMaybe w (spBorders sp)
+     `seq` fMaybe w (spFootnotePr sp) `seq` fMaybe w (spEndnotePr sp)
+
+fBlock :: Block -> ()
+fBlock b = case b of
+  BPar p ->
+    let pp = parProps p
+    in fList w (ppTabs pp) `seq` fMaybe w (ppShade pp)
+       `seq` fMaybe (\l -> fRun (llProps l)) (parList p)
+       `seq` fRun (parMark p)
+       `seq` fSeq fInline (parInlines p)
+       `seq` fSeq (\f -> fObject (foObject f)) (parFloats p)
+  BTable t ->
+    fList w (tblGrid t)
+    `seq` fSeq (fSeq (\c -> fMaybe w (cellShade c) `seq` fSeq fBlock (cellBlocks c)) . rowCells) (tblRows t)
+
+fRun :: RunProps -> ()
+fRun rp = fMaybe w (rpUlColor rp) `seq` fMaybe w (rpColor rp)
+          `seq` fMaybe w (rpHighlight rp) `seq` fMaybe w (rpShade rp)
+
+fInline :: Inline -> ()
+fInline i = case i of
+  IRun rp _ -> fRun rp
+  ITab rp -> fRun rp
+  IPTab rp _ -> fRun rp
+  IBreak rp _ -> fRun rp
+  IField rp _ fmt _ -> fRun rp `seq` fMaybe w fmt
+  IObject o -> fRun (ioProps o) `seq` fObject (ioObject o)
+  IFootnoteRef rp _ mark -> fRun rp `seq` fMaybe w mark
+  IEndnoteRef rp _ _ mark -> fRun rp `seq` fMaybe w mark
+  INoteMark rp -> fRun rp
+  IAnchor _ -> ()
+
+fObject :: Object -> ()
+fObject o = case o of
+  ObjImage r -> fImage r
+  ObjDrawing d -> fList fShape (drShapes d)
+  ObjChart c -> fChart c
+  ObjMath m -> fRun (maProps m) `seq` fList fMath (maBody m)
+  ObjPlaceholder _ -> ()
+
+fImage :: ImageRef -> ()
+fImage r = fMaybe w (imSvgPart r)
+
+fShape :: Shape -> ()
+fShape s = case shKind s of
+  SkGeom g st tb -> fGeom g `seq` fStyle st `seq` fMaybe (fSeq fBlock . tbBlocks) tb
+  SkPicture r st -> fImage r `seq` fStyle st
+  SkGroup _ ss -> fList fShape ss
+  SkWordArt _ rp st -> fRun rp `seq` fStyle st
+  SkObject ob -> fObject ob
+  where
+    fGeom g = case g of
+      GeomPreset _ avs -> fList (\(n, x) -> n `seq` x `seq` ()) avs
+      GeomCustom avs gds paths -> fList w avs `seq` fList w gds `seq` fList (fList w . cpCmds) paths
+      GeomNone -> ()
+
+fStyle :: ShapeStyle -> ()
+fStyle st = fFill (styFill st) `seq` fMaybe fLine (styLine st)
+
+fFill :: Fill -> ()
+fFill f = case f of
+  FillGradient _ stops -> fList w stops
+  FillImage r -> fImage r
+  FillSolid _ -> ()
+  FillNone -> ()
+
+fLine :: LineStyle -> ()
+fLine l = fFill (lnFill l) `seq` fMaybe w (lnHead l) `seq` fMaybe w (lnTail l)
+          `seq` (case lnDash l of
+                   DashCustom xs -> fList w xs
+                   _ -> ())
+
+fChart :: ChartIR -> ()
+fChart c =
+  fMaybe fText (chTitle c) `seq` fList fPlot (chPlots c) `seq` fList fAxis (chAxes c)
+  `seq` fMaybe (fMaybe fRun . lgText) (chLegend c) `seq` fRun (chText c)
+  `seq` fFill (chBack c) `seq` fMaybe fLine (chBorder c)
+  `seq` fFill (chPlotBack c) `seq` fMaybe fLine (chPlotBorder c)
+  `seq` fList w (chAccents c)
+  where
+    fText t = fList (\(rp, x) -> fRun rp `seq` w x) (ctLines t)
+    fLabels l = fMaybe fRun (dlText l)
+    fPlot p = fList fSeries (plSeries p) `seq` fList w (plAxes p) `seq` fLabels (plLabels p)
+    fSeries s =
+      (case serCats s of
+         CatsNone -> ()
+         CatsText ts -> fList w ts
+         CatsNum xs -> fList (fMaybe w) xs)
+      `seq` fList (fMaybe w) (serVals s) `seq` fList (fMaybe w) (serSizes s)
+      `seq` fMaybe fFill (serFill s) `seq` fMaybe fLine (serLine s)
+      `seq` fMaybe fFill (mkFill (serMarker s))
+      `seq` fList (\(i, f) -> i `seq` fFill f) (serPoints s)
+      `seq` fMaybe fLabels (serLabels s)
+    fAxis x =
+      fMaybe fText (axTitle x) `seq` fMaybe w (axMin x) `seq` fMaybe w (axMax x)
+      `seq` fMaybe w (axMajorUnit x) `seq` fMaybe w (axMinorUnit x) `seq` fMaybe w (axLogBase x)
+      `seq` fMaybe fLine (axMajorGrid x) `seq` fMaybe fLine (axMinorGrid x) `seq` fMaybe fLine (axLine x)
+      `seq` fMaybe fRun (axText x)
+
+fMath :: MathNode -> ()
+fMath n =
+  (case n of
+     MRun st _ -> fMaybe w (msColor st) `seq` fMaybe fRun (msProps st)
+     MDelim o sep cl _ _ -> fMaybe w o `seq` fMaybe w sep `seq` fMaybe w cl
+     MMatrix aligns _ _ -> fList w aligns
+     _ -> ())
+  `seq` fList (fList fMath) (mathArgs n)

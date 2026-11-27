@@ -19,8 +19,10 @@ module Cmedit.DocLayout
   , initialPageStart
   , layoutPage
   , pageStarts
+  , pageStartsFrom
   ) where
 
+import qualified Data.IntMap.Lazy as IML
 import qualified Data.Map as M
 import qualified Data.Sequence as Seq
 
@@ -29,18 +31,28 @@ import Cmedit.DocLayoutTypes
 import Cmedit.TextShape (FaceTable, breakRulesFor)
 
 -- | Build a document's layout environment from its loaded faces: the
--- kinsoku rules from its settings, the default caps, and the lazy memo of
--- header and footer heights (one entry per section and kind the document
--- can use, each measuring that story with the layout's own block
--- typesetter; see 'leHdrFtr').
+-- kinsoku rules from its settings, the default caps, and the two lazy
+-- memos: header and footer heights (one entry per section and kind the
+-- document can use, each measuring that story with the layout's own block
+-- typesetter; see 'leHdrFtr') and auto-fit table column measures (one
+-- entry per top-level auto-fit table; see 'leTables').
 --
--- PLACEHOLDER (WS C): no heights are measured (every header and footer
--- counts as 0 high).
+-- Two things to get right in the real one. Sections that name the /same/
+-- story at the /same/ body width must share one thunk (build the
+-- measurement per (story id, width) and point every such section's entry
+-- at it), or a document with thousands of sections measures one header
+-- thousands of times. And a memo entry not yet forced holds the 'DocModel'
+-- it will measure, so the driver must drop the environment together with
+-- the model when it evicts a parked document.
+--
+-- PLACEHOLDER (WS C): nothing is measured (every header and footer counts
+-- as 0 high, and no table has a memo).
 mkLayoutEnv :: FaceTable -> DocModel -> LayoutEnv
 mkLayoutEnv faces dm = LayoutEnv
   { leFaces = faces
   , leBreaks = breakRulesFor (dmSettings dm)
   , leHdrFtr = M.empty
+  , leTables = IML.empty
   , leCaps = defaultLayoutCaps }
 
 -- | The checkpoint of page 1: the first section, its starting page number
@@ -49,7 +61,6 @@ mkLayoutEnv faces dm = LayoutEnv
 initialPageStart :: DocModel -> PageStart
 initialPageStart dm =
   let sp = maybe defaultSectProps secProps (Seq.lookup 0 (dmSections dm))
-      notePr sel dflt = npStart (maybe dflt id (sel sp))
   in PageStart
        { psPage = 1, psSect = 0
        , psSectPage = maybe 1 id (pnStart (spPgNum sp))
@@ -57,8 +68,7 @@ initialPageStart dm =
        , psMode = FlowNormal
        , psBlock = 0, psParOrd = 0, psResume = BCStart
        , psFootnotes = emptyFootnoteState
-           { fsNextFoot = notePr spFootnotePr (dmFootnotePr dm)
-           , fsNextEnd = notePr spEndnotePr (dmEndnotePr dm) } }
+           { fsNextFoot = npStart (maybe (dmFootnotePr dm) id (spFootnotePr sp)) } }
 
 -- | Lay out the page that starts at a checkpoint, and say where the next
 -- one starts ('Nothing' after the document's last page).
@@ -95,14 +105,20 @@ layoutPage _env dm ps =
 -- | The checkpoints of a whole document, lazily, first page first: the
 -- unfold of 'layoutPage' from 'initialPageStart', keeping only the
 -- checkpoints. Never empty.
---
--- It is its own safety net: it stops after 'lcMaxPages' checkpoints, and
--- it stops at the first successor that fails 'pageStartAdvances', so it
--- terminates even over a 'layoutPage' that breaks the progress contract.
--- The pagination job streams batches from this list; tests assert it never
--- has to use the second stop.
 pageStarts :: LayoutEnv -> DocModel -> [PageStart]
-pageStarts env dm = go (max 1 (lcMaxPages (leCaps env))) (initialPageStart dm)
+pageStarts env dm = pageStartsFrom env dm (initialPageStart dm)
+
+-- | The checkpoints from a given one on, itself first: how pagination
+-- resumes from the last checkpoint of a parked document instead of
+-- starting over (plan §5.2). Never empty.
+--
+-- It is its own safety net: it stops at the checkpoint whose page index
+-- reaches 'lcMaxPages', and it stops at the first successor that fails
+-- 'pageStartAdvances', so it terminates even over a 'layoutPage' that
+-- breaks the progress contract. The pagination job streams batches from
+-- this list; tests assert it never has to use the second stop.
+pageStartsFrom :: LayoutEnv -> DocModel -> PageStart -> [PageStart]
+pageStartsFrom env dm start = go (max 1 (lcMaxPages (leCaps env) - psPage start + 1)) start
   where
     go :: Int -> PageStart -> [PageStart]
     go n ps

@@ -1,3 +1,4 @@
+{-# OPTIONS_GHC -fno-omit-yields #-}
 {-# LANGUAGE OverloadedStrings #-}
 -- | What the object renderers of the graphical page view share (plan 0043):
 -- the result every one of them returns, and the text callback they draw
@@ -66,7 +67,7 @@ placeholderObj kit base w0 h0 label =
       box = rectPath 0 0 wp hp
       rp = base { rpSizeHp = 16, rpBold = False, rpItalic = False
                 , rpColor = Just (Color 0.35 0.35 0.35 1), rpUnderline = UlNone
-                , rpStrike = StrikeNone, rpCaps = CapsNone, rpVertAlign = VaBaseline
+                , rpStrike = StrikeNone, rpCaps = CapsNone, rpVertAlign = VertBaseline
                 , rpPosition = 0, rpSpacing = 0, rpScale = 100 }
       ext = tkMeasure kit rp label
       fits = not (T.null label) && teW ext + ptsT 4 <= w && teAsc ext + teDesc ext + ptsT 4 <= h
