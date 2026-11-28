@@ -851,6 +851,10 @@ data DocSettings = DocSettings
   , setAllowSpaceOfSameStyleInTable :: !Bool
       -- ^ Compat: contextual spacing is ignored inside tables unless this is set.
   , setUseFELayout  :: !Bool    -- ^ Compat: East Asian line-breaking rules for all text.
+  , setNoHtmlParaSpacing :: !Bool
+      -- ^ @w:doNotUseHTMLParagraphAutoSpacing@: the space after one paragraph
+      -- and before the next /add up/; without it they collapse to the larger
+      -- (both measured against LibreOffice).
   } deriving (Eq, Show)
 
 defaultSettings :: DocSettings
@@ -861,7 +865,7 @@ defaultSettings = DocSettings
   , setSplitPgBreakAndParaMark = False, setDoNotExpandShiftReturn = False
   , setUlTrailSpace = False, setNoColumnBalance = False
   , setAdjustLineHeightInTable = False, setAllowSpaceOfSameStyleInTable = False
-  , setUseFELayout = False }
+  , setUseFELayout = False, setNoHtmlParaSpacing = False }
 
 -- | @docProps\/core.xml@. The parser has already substituted these into
 -- @TITLE@ and @AUTHOR@ fields; they are kept for the status line.

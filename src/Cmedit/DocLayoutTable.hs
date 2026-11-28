@@ -44,6 +44,7 @@ module Cmedit.DocLayoutTable
   ) where
 
 import Data.Foldable (toList)
+import qualified Data.Array as A
 import qualified Data.IntMap.Strict as IM
 import Data.List (foldl')
 import Data.Maybe (fromMaybe, isJust)
@@ -319,7 +320,7 @@ layoutTable env t colX colW y0 bottom cur ctr0 =
       firstPageRow = startRow
 
       -- Place rows from i; opens are merged frames still open.
-      goRows :: Int -> IM.IntMap CellCursor -> Bool -> Twip64 -> [Open] -> [Item] -> [Item] -> [Item] -> Int -> [(Int, Int)] -> Int -> Bool -> TableOut
+      goRows :: Int -> IM.IntMap CellCursor -> Bool -> Twip64 -> [Open] -> [[Item]] -> [[Item]] -> [[Item]] -> Int -> [(Int, Int)] -> Int -> Bool -> TableOut
       goRows i cm firstHere y opens under items over ctr refs nPlaced forceNow
         | i >= nRows || (null opens && i > startRow + 100000) =
             done Nothing y under items over ctr refs nPlaced
@@ -352,16 +353,19 @@ layoutTable env t colX colW y0 bottom cur ctr0 =
                        opens' = [ o | o <- opens, csEnd (opSlot o) > i ] ++ newOpens
                        ctr' = foldl' (\c (_, out) -> max c (coCounter out)) ctr (ownLay ++ [ (opSlot o, out) | (o, out) <- openLay ])
                        refs' = refs ++ concat [ coRefs out | (s, out) <- ownLay, csEnd s == i ] ++ concat [ coRefs out | (_, out) <- openLay ]
-                   in goRows (i + 1) IM.empty False rowBottom opens' (under ++ u) (items ++ it) (over ++ ov) ctr' refs' (nPlaced + 1) False
+                   in goRows (i + 1) IM.empty False rowBottom opens' (u : under) (it : items) (ov : over) ctr' refs' (nPlaced + 1) False
                  else if noSplit && fitsEmpty && not forceNow
                    then breakBefore i y opens under items over ctr refs nPlaced
-                   else splitRow i r y slots opens under items over ctr refs nPlaced forceNow
+                   else splitRow i r y ownLay openLay opens under items over ctr refs nPlaced forceNow
 
       cellTB s = cmTop (margins (csCell s)) + cmBottom (margins (csCell s)) + rowBW (csOrigin s)
       -- The width of a row's top border (the widest of its cells'), which
       -- the row's height includes: Word and LibreOffice set cell text below
       -- the border, so a ruled table grows by its rules.
-      rowBW i = case Seq.lookup i rows of
+      -- Memoised per row (lazily): every cell of a row asks for it.
+      rowBWs = A.listArray (startRow, max startRow (nRows - 1)) [ rowBW0 i | i <- [startRow .. max startRow (nRows - 1)] ] :: A.Array Int Twip64
+      rowBW i = if i >= startRow && i < nRows then rowBWs A.! i else rowBW0 i
+      rowBW0 i = case Seq.lookup i rows of
         Nothing -> 0
         Just r -> maximum (0 : [ borderSpan bd | c <- toList (rowCells r), cellRowSpan c > 0
                                             , let bd = topOf i c, borderVisible bd, spacing == 0 ])
@@ -394,14 +398,18 @@ layoutTable env t colX colW y0 bottom cur ctr0 =
                      else IM.fromList ([ (csCol (opSlot o), toCC out) | (o, out) <- closed ]
                                        ++ [ (csCol s, CCAt 0 BCStart) | s <- slotsOf i True IM.empty, csCol s `notElem` map (csCol . opSlot . fst) closed ])
                 resume = mkResume i cm
-            in done (Just resume) y (under ++ concat [ a | (a, _, _) <- parts ]) (items ++ concat [ b' | (_, b', _) <- parts ])
-                    (over ++ concat [ c | (_, _, c) <- parts ]) ctr refs nPlaced
+            in done (Just resume) y (concat [ a | (a, _, _) <- parts ] : under) (concat [ b' | (_, b', _) <- parts ] : items)
+                    (concat [ c | (_, _, c) <- parts ] : over) ctr refs nPlaced
 
       -- Split row i at the bottom.
-      splitRow i r y slots opens under items over ctr refs nPlaced forceNow =
+      -- The cells were already laid out against the page bottom by the row
+      -- that did not fit (the same arguments): reuse them, laying out only
+      -- the open merged cells that do not end in this row.
+      splitRow i r y ownLay openLay0 opens under items over ctr refs nPlaced forceNow =
         let avail s top = bottom - top - cellTB s
-            ownLay = [ (s, content s (avail s y) forceNow ctr) | s <- slots ]
-            openLay = [ (o, content (opSlot o) (avail (opSlot o) (opTop o)) forceNow ctr) | o <- opens ]
+            ending = [ csCol (opSlot o) | (o, _) <- openLay0 ]
+            openLay = openLay0 ++ [ (o, content (opSlot o) (avail (opSlot o) (opTop o)) forceNow ctr)
+                                  | o <- opens, csCol (opSlot o) `notElem` ending ]
             advanced = any (\(s, out) -> progressed s out) ownLay || any (\(o, out) -> progressed (opSlot o) out) openLay
             exact = isExactRow r
         in if not advanced && not forceNow
@@ -416,9 +424,9 @@ layoutTable env t colX colW y0 bottom cur ctr0 =
                    allDone = all (\(_, v) -> case v of CCDone -> True; _ -> False) entries
                    ctr' = foldl' (\c (_, out) -> max c (coCounter out)) ctr (ownLay ++ [ (opSlot o, out) | (o, out) <- openLay ])
                    refs' = refs ++ concatMap (coRefs . snd) ownLay ++ concatMap (coRefs . snd) openLay
-                   under' = under ++ concat [ a | (a, _, _) <- parts ]
-                   items' = items ++ concat [ b' | (_, b', _) <- parts ]
-                   over' = over ++ concat [ c | (_, _, c) <- parts ]
+                   under' = concat [ a | (a, _, _) <- parts ] : under
+                   items' = concat [ b' | (_, b', _) <- parts ] : items
+                   over' = concat [ c | (_, _, c) <- parts ] : over
                in if exact || allDone
                     then -- the row is finished here (an exact row's overflow is clipped)
                          goRowsAfter (i + 1) rowBottom under' items' over' ctr' refs' (nPlaced + 1)
@@ -454,7 +462,7 @@ layoutTable env t colX colW y0 bottom cur ctr0 =
                            in rl x0 y0 x1 y0 (bbTop bb) ++ rl x0 y x1 y (bbBottom bb)
                               ++ rl x0 y0 x0 y (bbLeft bb) ++ rl x1 y0 x1 y (bbRight bb)
                       else []
-        in TableOut { toItems = under ++ items ++ over ++ frame, toBottom = y + lastBW, toResume = resume
+        in TableOut { toItems = concat (reverse under) ++ concat (reverse items) ++ concat (reverse over) ++ frame, toBottom = y + lastBW, toResume = resume
                     , toCounter = ctr, toRefs = refs, toPlacedAny = nPlaced > 0, toRows = nPlaced, toNotes = [] }
 
       -- Header rows repeated at the top of a continuation page.
@@ -471,8 +479,8 @@ layoutTable env t colX colW y0 bottom cur ctr0 =
                   RhAtLeast x -> max (x + rowBW i) need
                   RhAuto -> max twip64PerPt need
                 parts = [ frameItems i s y (y + h) out False True | (s, out) <- lay ]
-            in layHeaders (i + 1) (y + h) (under ++ concat [ a | (a, _, _) <- parts ]) (items ++ concat [ b' | (_, b', _) <- parts ])
-                          (over ++ concat [ c | (_, _, c) <- parts ]) ctr
+            in layHeaders (i + 1) (y + h) (concat [ a | (a, _, _) <- parts ] : under) (concat [ b' | (_, b', _) <- parts ] : items)
+                          (concat [ c | (_, _, c) <- parts ] : over) ctr
   in case (repeatHdr, hdrOut) of
        (True, Just (yH, u, it, ov, _))
          | yH - y0 <= tePageH env `div` 2 && (yH <= bottom || teForce env) ->

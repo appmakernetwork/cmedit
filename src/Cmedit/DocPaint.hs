@@ -85,8 +85,9 @@ paintPage pe dm pl =
       h = twip64ToPt (max 0 (layH pl))
       paper = CFill identityA NonZero (PSolid white) (rectPath 0 0 w h)
       layers = [layBehind pl, layHeader pl, layFooter pl, layBody pl, layFootnotes pl, layFront pl]
-      (cmds, notes) = foldl' (\(cs, ns) it -> let (c, n) = itemCmds pe dm 0 it in (cs ++ [c], ns ++ n))
-                             ([], []) (concat layers)
+      (cmdss, notess) = unzip (map (itemCmds pe dm 0) (concat layers))
+      cmds = cmdss
+      notes = concat notess
       allNotes = dedup (layNotes pl ++ notes ++ ftNotes (leFaces (peEnv pe)))
       glyphs = pageGlyphs pe (pageTextFlow pe dm pl)
   in ( Scene { scBounds = Rect 0 0 w h, scCmds = paper : concat cmds, scNotes = allNotes }, glyphs )
@@ -111,7 +112,9 @@ itemCmds pe dm depth it = case it of
   ItObject o -> objectCmds pe dm depth o
   ItField f -> (fieldCmds pe ft f, [])
   ItFrame fr kids ->
-    let (cs, ns) = foldl' (\(a, b) k -> let (c, n) = itemCmds pe dm depth k in (a ++ c, b ++ n)) ([], []) kids
+    let (css, nss) = unzip (map (itemCmds pe dm depth) kids)
+        cs = concat css
+        ns = concat nss
         m = composeA (translateA (pt (frX fr)) (pt (frY fr))) (turnA (frTurn fr))
         clipped = case frClip fr of
           Just b -> [CClip [ClipShape identityA NonZero (rectPath (pt (bxX b)) (pt (bxY b)) (pt (bxW b)) (pt (bxH b)))] cs]
@@ -198,7 +201,9 @@ fieldCmds pe ft f =
       runs = shapeRun ft (pfProps f) txt
       go _ [] = []
       go !x (gr : rest) =
-        let (pos, x') = foldl' (\(acc, gx) g -> (acc ++ [(sgGid g, pt gx, pt (pfBase f) - pt (grRise gr))], gx + sgAdv g)) ([], x) (grGlyphs gr)
+        let xs = scanl (\gx g -> gx + sgAdv g) x (grGlyphs gr)
+            pos = [ (sgGid g, pt gx, pt (pfBase f) - pt (grRise gr)) | (g, gx) <- zip (grGlyphs gr) xs ]
+            x' = last xs
         in glyphRunCmds faceGlyphKey ft (grFace gr) (pt (grEm gr)) (grHScale gr) (pfColor f) [ p | p@(g, _, _) <- pos, g >= 0 ] ++ go x' rest
   in go (pfX f) runs
 
@@ -244,7 +249,9 @@ drawEnv pe dm depth = DrawEnv
   { deKit = kitOf pe
   , deLayout = \spec blocks ->
       let (items, h, notes) = layoutBox (peEnv pe) dm (depth + 1) (bsWidth spec) (bsWrap spec) (bsBackground spec) blocks
-          (cs, ns) = foldl' (\(a, n) it -> let (c, m) = itemCmds pe dm (depth + 1) it in (a ++ c, n ++ m)) ([], []) items
+          (css, nss) = unzip (map (itemCmds pe dm (depth + 1)) items)
+          cs = concat css
+          ns = concat nss
       in BoxLayout { blHeight = h, blCmds = cs, blNotes = notes ++ ns }
   , deImage = peImage pe
   , deSvg = peSvg pe
