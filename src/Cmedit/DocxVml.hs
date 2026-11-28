@@ -60,6 +60,9 @@ maxVmlShapes = 512
 maxCssProps :: Int
 maxCssProps = 128
 
+maxWordArtChars :: Int
+maxWordArtChars = 1024
+
 -- | VML default coordinate space is 1000×1000 (ECMA-376 Part 4 §19.1.2.19).
 defaultVmlCoordSize :: Int
 defaultVmlCoordSize = 1000
@@ -343,10 +346,14 @@ parseVmlStandardShape ctx inGroup css el =
       (sty, styNotes) = parseVmlStyle ctx isOpenDefault el
   in case child NsV "textpath" el of
        Just tpEl ->
-         let str = T.copy (fromMaybe T.empty (ownAttr "string" tpEl))
+         let rawStr = fromMaybe T.empty (ownAttr "string" tpEl)
+             (str, waNotes) =
+               if T.compareLength rawStr maxWordArtChars == GT
+                 then (T.copy (T.take maxWordArtChars rawStr), ["WordArt text truncated"])
+                 else (T.copy rawStr, [])
              tpCss = parseCssStyle (fromMaybe T.empty (ownAttr "style" tpEl))
              rp = applyTextPathStyle (vcBase ctx) tpCss sty
-         in (Just (Shape xf (SkWordArt str rp sty)), Nothing, w, h, styNotes)
+         in (Just (Shape xf (SkWordArt str rp sty)), Nothing, w, h, styNotes ++ waNotes)
        Nothing ->
          case child NsV "imagedata" el of
            Just imgEl ->

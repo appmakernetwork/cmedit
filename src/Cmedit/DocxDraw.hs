@@ -83,6 +83,9 @@ maxDashEntries = 64
 maxTxBodyPars :: Int
 maxTxBodyPars = 256
 
+maxWordArtChars :: Int
+maxWordArtChars = 1024
+
 maxNotesPerObject :: Int
 maxNotesPerObject = 32
 
@@ -1252,8 +1255,8 @@ renderShape env depth (Shape xf kind)
              if T.null txt || bw <= 0 || bh <= 0
                then ([], [])
                else
-                 let waCmds = renderWordArt env txt rp style bw bh
-                 in if null waCmds then ([], []) else ([CTransform mat waCmds], [])
+                 let (waCmds, waNotes) = renderWordArt env txt rp style bw bh
+                 in if null waCmds then ([], waNotes) else ([CTransform mat waCmds], waNotes)
 
            SkObject obj ->
              let ow = max 0 (xfW xf)
@@ -1674,9 +1677,13 @@ drawingTextBoxes heightOf dr w0 h0 =
 ------------------------------------------------------------------------------
 -- WordArt (v:textpath) via TextKit
 
-renderWordArt :: DrawEnv -> Text -> RunProps -> ShapeStyle -> Double -> Double -> [Cmd]
-renderWordArt env txt rp style bw bh =
-  let col = case styFill style of
+renderWordArt :: DrawEnv -> Text -> RunProps -> ShapeStyle -> Double -> Double -> ([Cmd], [String])
+renderWordArt env txt0 rp style bw bh =
+  let (txt, waNotes) =
+        if T.compareLength txt0 maxWordArtChars == GT
+          then (T.take maxWordArtChars txt0, ["WordArt text truncated"])
+          else (txt0, [])
+      col = case styFill style of
               FillSolid c -> Just c
               FillGradient _ (Stop _ c : _) -> Just c
               _ -> rpColor rp
@@ -1686,11 +1693,11 @@ renderWordArt env txt rp style bw bh =
       asc = twip64ToPt ascT
       th = max 1.0 (twip64ToPt (ascT + descT))
   in if tw <= 1e-6 || bw <= 0 || bh <= 0
-       then []
+       then ([], waNotes)
        else
          let glyphs = tkDraw (deKit env) rp' (Pt 0 asc) txt
              m = scaleA (bw / tw) (bh / th)
-         in if null glyphs then [] else [CTransform m glyphs]
+         in (if null glyphs then [] else [CTransform m glyphs], waNotes)
 
 ------------------------------------------------------------------------------
 -- Small utilities
