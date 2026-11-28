@@ -46,6 +46,7 @@ import qualified Data.Text as T
 
 import Cmedit.Chart (ChartParseEnv(..), parseChart)
 import Cmedit.DocModel
+import Cmedit.Docx (docxBodyResolve)
 import Cmedit.DocxDraw (DrawParseEnv(..), VmlObject(..), parseDrawing, parsePicture, parseVml)
 import Cmedit.DocxNum
 import Cmedit.DocxStyle
@@ -159,22 +160,10 @@ parseDocx pkg =
 -- §4.3: the package relationships, then the content types, then the path
 -- heuristic of @Cmedit.Docx.docxBodyMember@.
 docxBodyPart :: Package -> Maybe Text
-docxBodyPart pkg =
-  case officeDocumentTarget (pkgMembers pkg) (readRoot "_rels/.rels") (readRoot "[Content_Types].xml") of
-    Just m -> Just m
-    Nothing -> bodyByPath (pkgMembers pkg)
+docxBodyPart pkg = docxBodyResolve (pkgMembers pkg) (readRoot "_rels/.rels") (readRoot "[Content_Types].xml")
   where
     idx = memberIndex (pkgMembers pkg)
     readRoot n = lookupMember idx n >>= pkgRead pkg
-
--- The path heuristic (the same as @Cmedit.Docx.docxBodyMember@, which this
--- module cannot import without a cycle through the reflow view's types).
-bodyByPath :: [Text] -> Maybe Text
-bodyByPath names
-  | "word/document.xml" `elem` names = Just "word/document.xml"
-  | otherwise = case [ n | n <- names, "/document.xml" `T.isSuffixOf` n, "word" `T.isInfixOf` n ] of
-      (n : _) -> Just n
-      [] -> Nothing
 
 ------------------------------------------------------------------------------
 -- The parse environment

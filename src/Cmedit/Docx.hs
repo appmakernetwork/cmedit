@@ -28,20 +28,24 @@
 module Cmedit.Docx
   ( -- * Detection
     docxBodyMember
+  , docxBodyResolve
     -- * Mapping
   , docxPars
+  , docxParsIndexed
   , maxDocxPars
   , maxDocxChars
   ) where
 
 import qualified Data.ByteString as BS
 import Data.Char (isHexDigit, digitToInt)
+import qualified Data.IntMap.Strict as IM
 import Data.List (isSuffixOf)
 import Data.Sequence (Seq, (|>))
 import qualified Data.Sequence as Seq
 import Data.Text (Text)
 import qualified Data.Text as T
 
+import Cmedit.Opc (officeDocumentTarget)
 import Cmedit.Rtf
   (RtfAlign(..), RtfFmt(..), RtfPar(..), RtfRun(..), defaultFmt, defaultPar)
 import Cmedit.Types (Color(..))
@@ -69,6 +73,20 @@ docxBodyMember names
       (n : _) -> Just n
       []      -> Nothing
 
+-- | The shared body-part resolver of plan 0043 §4.3: the part the package
+-- relationships (@_rels\/.rels@, type @officeDocument@) name, else the one
+-- part whose content-type override is a WordprocessingML main part, else
+-- 'docxBodyMember''s path heuristic. Given the member names and, when the
+-- caller has them, the bytes of @_rels\/.rels@ and @[Content_Types].xml@.
+--
+-- The reflow view and the page view ("Cmedit.DocxParse") both resolve the
+-- body with this, so a crafted archive cannot present one document in each
+-- view. Pure: the two small members are read by the caller.
+docxBodyResolve :: [Text] -> Maybe BS.ByteString -> Maybe BS.ByteString -> Maybe Text
+docxBodyResolve names rels ct = case officeDocumentTarget names rels ct of
+  Just m -> Just m
+  Nothing -> docxBodyMember names
+
 ------------------------------------------------------------------------------
 -- Bounds
 --
@@ -91,11 +109,20 @@ maxDocxChars = 8 * 1024 * 1024
 -- | Map @word\/document.xml@ to paragraphs, and say whether the bounds cut it
 -- short.
 docxPars :: BS.ByteString -> (Seq RtfPar, Bool)
-docxPars bs = finish (run st0 (parseXmlBytes bs))
+docxPars bs = let (pars, _, cut) = docxParsIndexed bs in (pars, cut)
+
+-- | 'docxPars' with, for each paragraph it emits, the canonical @\<w:p\>@
+-- ordinal of plan 0043 §4.3 (@Cmedit.DocxParse.canonicalParCount@'s count):
+-- the paragraph's own, or for a table row (which this mapping makes one
+-- paragraph) the ordinal of the row's first paragraph. Keyed by index into
+-- the sequence; every ordinal recorded is one the page view's model
+-- carries, which is what Alt+T place-keeping relies on.
+docxParsIndexed :: BS.ByteString -> (Seq RtfPar, IM.IntMap Int, Bool)
+docxParsIndexed bs = finish (run st0 (parseXmlBytes bs))
   where
-    finish st
-      | dsInP st  = (dsOut (endPar st), dsCut st)
-      | otherwise = (dsOut st, dsCut st)
+    finish st0'
+      | dsInP st0' = let st = endPar st0' in (dsOut st, dsOrdMap st, dsCut st)
+      | otherwise = (dsOut st0', dsOrdMap st0', dsCut st0')
 
 -- Per-document state. The element stack is what makes @w:jc@ inside @w:pPr@
 -- (a paragraph's alignment) distinguishable from @w:jc@ inside @w:tblPr@ (a
@@ -119,10 +146,15 @@ data DS = DS
   , dsOut   :: !(Seq RtfPar)
   , dsChar  :: !Int            -- ^ Characters emitted so far (against 'maxDocxChars').
   , dsCut   :: !Bool           -- ^ A bound was hit.
+  , dsOrd   :: !Int            -- ^ The next canonical @\<w:p\>@ ordinal.
+  , dsRowOrd :: !Int           -- ^ 'dsOrd' when the current table row began.
+  , dsParOrd :: !Int           -- ^ The ordinal of the paragraph in progress.
+  , dsOrdMap :: !(IM.IntMap Int) -- ^ Emitted paragraph index to its ordinal.
   }
 
 st0 :: DS
 st0 = DS [] Nothing defaultFmt defaultPar [] [] False False False 0 False 0 0 0 Seq.empty 0 False
+         0 0 0 IM.empty
 
 run :: DS -> [XmlEvent] -> DS
 run !st [] = st
@@ -162,7 +194,15 @@ parentOf st = case dsStack st of
   _           -> T.empty
 
 start :: Text -> [(Text, Text)] -> DS -> DS
-start nm as st = case nm of
+start nm as st0'
+  -- Every w:p outside a skipped subtree takes the next canonical ordinal
+  -- (a w:p inside an mc:Choice included, as canonicalParCount counts it).
+  | nm == "p" = start' nm as st0' { dsOrd = dsOrd st0' + 1 }
+  | nm == "tr" = start' nm as st0' { dsRowOrd = dsOrd st0' }
+  | otherwise = start' nm as st0'
+
+start' :: Text -> [(Text, Text)] -> DS -> DS
+start' nm as st = case nm of
   -- Content we deliberately do not read. Skipping the whole subtree is what
   -- keeps an image's alt text, a field's instruction code and a deleted
   -- revision out of the rendered document.
@@ -267,7 +307,10 @@ end nm st = case nm of
 startPar :: DS -> DS
 startPar st0' =
   let st = if dsInP st0' then endPar st0' else st0'
-  in st { dsInP = True, dsPar = defaultPar, dsFmt = defaultFmt
+      lastIssued = max 0 (dsOrd st - 1)
+      o | dsTbl st > 0 && dsOrd st > dsRowOrd st = dsRowOrd st
+        | otherwise = lastIssued
+  in st { dsInP = True, dsPar = defaultPar, dsFmt = defaultFmt, dsParOrd = o
         , dsRuns = [], dsChars = [], dsHead = 0, dsBullet = False, dsLevel = 0 }
 
 -- Close the paragraph in progress.
@@ -306,6 +349,7 @@ endPar st0' =
               }
       keep = any (not . T.null . rrText) runs1 || rpBreak par
   in st { dsOut = if keep then dsOut st |> par else dsOut st
+        , dsOrdMap = if keep then IM.insert (Seq.length (dsOut st)) (dsParOrd st) (dsOrdMap st) else dsOrdMap st
         , dsRuns = [], dsChars = [], dsInP = False
         , dsPar = defaultPar, dsBullet = False, dsHead = 0
         , dsCut = dsCut st || Seq.length (dsOut st) + 1 >= maxDocxPars }
