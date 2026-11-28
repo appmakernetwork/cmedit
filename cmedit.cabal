@@ -118,6 +118,9 @@ library
                       Cmedit.DocLayout
                       Cmedit.DocPaint
                       Cmedit.DocxParse
+                      Cmedit.Opc
+                      Cmedit.DocxStyle
+                      Cmedit.DocxNum
                       Cmedit.Chart
                       Cmedit.MathLayout
                       Cmedit.DocxDraw
