@@ -59,6 +59,7 @@ module Cmedit.Chart
   , accentColor
   ) where
 
+import Data.Array (Array, bounds, inRange, listArray, (!))
 import Data.Char (isDigit, toLower)
 import Data.List (foldl', sortBy, sortOn)
 import qualified Data.IntMap.Strict as IM
@@ -242,10 +243,19 @@ maxChartSeries = 256
 maxLegendEntries = 64
 maxMultiLvlDepth = 16
 
--- | Bounds for number-format codes (Excel caps custom codes at 255 chars).
+-- | Bounds for number-format codes (Excel caps custom codes at 255 chars),
+-- per-label / title / category text length, and per-chart text budgets.
 maxFormatCodeLen, maxFormatDigits :: Int
 maxFormatCodeLen = 255
 maxFormatDigits  = 30
+
+maxChartTextChars, maxChartSepChars :: Int
+maxChartTextChars = 256
+maxChartSepChars  = 32
+
+maxChartDataLabels, maxChartGlyphBudget :: Int
+maxChartDataLabels  = 500
+maxChartGlyphBudget = 16384
 
 nubOrd :: Ord a => [a] -> [a]
 nubOrd = go S.empty
@@ -263,6 +273,40 @@ sanitizeFormatCode raw
   | T.compareLength raw maxFormatCodeLen == GT =
       ("General", ["chart number format too long; using General"])
   | otherwise = (T.copy raw, [])
+
+-- | Truncate chart text to at most @cap@ characters with a trailing ellipsis
+-- when cut, detaching via 'T.copy'. Uses 'T.compareLength' so megabyte
+-- inputs never scan past @cap@.
+truncChartText :: Int -> Text -> (Text, Bool)
+truncChartText cap t
+  | cap <= 0 = (T.empty, not (T.null t))
+  | T.compareLength t cap == GT =
+      (T.copy (T.take (cap - 1) t `T.snoc` '\x2026'), True)
+  | otherwise = (T.copy t, False)
+
+-- | Non-copying render-time length clamp (defense-in-depth for hand-built IR).
+clampText :: Int -> Text -> Text
+clampText cap t
+  | cap <= 0 = T.empty
+  | T.compareLength t cap == GT = T.take (cap - 1) t `T.snoc` '\x2026'
+  | otherwise = t
+
+-- | Remaining character budget for drawing text in one chart.
+data TextBudget = TextBudget !Int !Bool
+
+initTextBudget :: TextBudget
+initTextBudget = TextBudget maxChartGlyphBudget False
+
+drawBudgeted :: TextKit -> TextBudget -> RunProps -> Pt -> Text -> ([Cmd], TextBudget)
+drawBudgeted kit tb@(TextBudget rem0 hit0) rp pt txt0
+  | T.null txt0 = ([], tb)
+  | rem0 <= 0   = ([], TextBudget 0 True)
+  | otherwise   =
+      let txt = clampText maxChartTextChars txt0
+          len = T.length txt
+      in if len <= rem0
+           then (tkDraw kit rp pt txt, TextBudget (rem0 - len) hit0)
+           else ([], TextBudget 0 True)
 
 ------------------------------------------------------------------------------
 -- Colours, HSL transforms, and Office accent cycle
@@ -638,52 +682,74 @@ parseTxPr env base parent = do
       in Just r3
 
 -- | Parse @c:title@ (for chart title or axis title).
-parseTitle :: ChartParseEnv -> RunProps -> Element -> Maybe ChartText
+parseTitle :: ChartParseEnv -> RunProps -> Element -> (Maybe ChartText, [String])
 parseTitle env base el = case child NsC "title" el of
-  Nothing -> Nothing
+  Nothing -> (Nothing, [])
   Just tEl ->
     if maybe False (readOnOff . valOf) (child NsC "delete" tEl)
-      then Nothing
+      then (Nothing, [])
       else
         let ov = maybe False (readOnOff . valOf) (child NsC "overlay" tEl)
             tBase = fromMaybe base (parseTxPr env base tEl)
-            lns = case child NsC "tx" tEl of
-              Nothing -> []
+            (lns, cutTxt) = case child NsC "tx" tEl of
+              Nothing -> ([], False)
               Just tx -> case child NsC "rich" tx of
                 Just rich -> parseRichLines env tBase rich
                 Nothing ->
-                  let txt = parseCachedTitleText tx
-                  in if T.null txt then [] else [(tBase, txt)]
-        in if null lns then Nothing else Just (ChartText lns ov)
+                  let (txt, cut) = parseCachedTitleText tx
+                  in (if T.null txt then [] else [(tBase, txt)], cut)
+            ns = [ "chart text truncated" | cutTxt ]
+        in if null lns then (Nothing, ns) else (Just (ChartText lns ov), ns)
 
-parseRichLines :: ChartParseEnv -> RunProps -> Element -> [(RunProps, Text)]
+parseRichLines :: ChartParseEnv -> RunProps -> Element -> ([(RunProps, Text)], Bool)
 parseRichLines env base rich =
-  concatMap parsePara (take 32 (children NsA "p" rich))
+  let res = map parsePara (take 32 (children NsA "p" rich))
+  in (concatMap fst res, any snd res)
   where
     parsePara p =
       let pDef = maybe base (applyRPr env base) (descend [(NsA, "pPr"), (NsA, "defRPr")] p)
-          go _ [] curRp curTxt acc =
-            let t = T.copy (T.concat (reverse curTxt))
-            in reverse (if T.null t then acc else (curRp, t) : acc)
-          go hasRun (k : ks) curRp curTxt acc
+          flush curRp curTxt cutLine acc =
+            let raw = T.concat (reverse curTxt)
+                t = if cutLine
+                      then T.copy (T.take (maxChartTextChars - 1) raw `T.snoc` '\x2026')
+                      else T.copy raw
+            in if T.null t then acc else (curRp, t) : acc
+          go _ [] curRp curTxt _ !cutLine !anyCut acc =
+            (reverse (flush curRp curTxt cutLine acc), anyCut || cutLine)
+          go hasRun (k : ks) curRp curTxt !used !cutLine !anyCut acc
             | elIs NsA "r" k || elIs NsA "fld" k =
                 let rp = maybe pDef (applyRPr env pDef) (child NsA "rPr" k)
-                    t  = maybe T.empty textOf (child NsA "t" k)
                     rp' = if hasRun then curRp else rp
-                in go True ks rp' (t : curTxt) acc
+                in if cutLine
+                     then go True ks rp' curTxt used True True acc
+                     else
+                       let t = maybe T.empty textOf (child NsA "t" k)
+                           remC = max 0 (maxChartTextChars - used)
+                       in if T.compareLength t remC == GT
+                            then let piece = T.copy (T.take remC t)
+                                 in go True ks rp' (piece : curTxt) maxChartTextChars True True acc
+                            else let len = T.length t
+                                 in go True ks rp' (T.copy t : curTxt) (used + len) False anyCut acc
             | elIs NsA "br" k =
-                let t = T.copy (T.concat (reverse curTxt))
-                in go False ks pDef [] ((curRp, t) : acc)
-            | otherwise = go hasRun ks curRp curTxt acc
-      in go False (childElems p) pDef [] []
+                let acc' = flush curRp curTxt cutLine acc
+                in go False ks pDef [] 0 False (anyCut || cutLine) acc'
+            | otherwise = go hasRun ks curRp curTxt used cutLine anyCut acc
+      in go False (childElems p) pDef [] 0 False False []
 
-parseCachedTitleText :: Element -> Text
+parseCachedTitleText :: Element -> (Text, Bool)
 parseCachedTitleText tx =
   case child NsC "strRef" tx >>= child NsC "strCache" of
-    Just sc -> T.copy (T.intercalate " " (filter (not . T.null) (map (maybe T.empty textOf . child NsC "v") (take 16 (children NsC "pt" sc)))))
+    Just sc ->
+      let parts = [ truncChartText maxChartTextChars (textOf v)
+                  | pt <- take 16 (children NsC "pt" sc)
+                  , Just v <- [child NsC "v" pt] ]
+          anyItemCut = any snd parts
+          joined = T.intercalate " " (filter (not . T.null) (map fst parts))
+          (res, cutJoined) = truncChartText maxChartTextChars joined
+      in (res, anyItemCut || cutJoined)
     Nothing -> case child NsC "v" tx of
-      Just v  -> T.copy (textOf v)
-      Nothing -> T.empty
+      Just v  -> truncChartText maxChartTextChars (textOf v)
+      Nothing -> (T.empty, False)
 
 ------------------------------------------------------------------------------
 -- Parsing cached data (strictly bounded, never allocates by c:ptCount)
@@ -720,34 +786,44 @@ parseNumCache cacheEl =
       (vals, cut) = readCachePoints getVal Nothing cacheEl
   in (vals, fmt, cut, nFmt)
 
-parseStrCache :: Element -> ([Text], Bool)
+parseStrCache :: Element -> ([Text], Bool, Bool)
 parseStrCache cacheEl =
-  let getVal pt = maybe T.empty (T.copy . textOf) (child NsC "v" pt)
-  in readCachePoints getVal T.empty cacheEl
+  let getVal pt = case child NsC "v" pt of
+        Nothing -> (T.empty, False)
+        Just v  -> truncChartText maxChartTextChars (textOf v)
+      (pairs, cutPts) = readCachePoints getVal (T.empty, False) cacheEl
+      cutTxt = any snd pairs
+  in (map fst pairs, cutPts, cutTxt)
 
-parseMultiLvlStrCache :: Element -> ([Text], Bool)
+parseMultiLvlStrCache :: Element -> ([Text], Bool, Bool)
 parseMultiLvlStrCache cacheEl =
   let lvls = take maxMultiLvlDepth (children NsC "lvl" cacheEl)
       parsed = map parseStrCache lvls
-      cut = any snd parsed
-      cols = map fst parsed
-      maxLen = minimum [maxChartPoints, foldl' (\a xs -> max a (length xs)) 0 cols]
-      getAt xs i = case drop i xs of
-        (x : _) -> x
-        []      -> T.empty
+      cutPts = any (\(_, c, _) -> c) parsed
+      cutLvl = any (\(_, _, t) -> t) parsed
+      cols = map (\(xs, _, _) -> listArray (0, length xs - 1) xs) parsed
+      maxLen = min maxChartPoints (foldl' (\a arr -> max a (snd (bounds arr) + 1)) 0 cols)
+      getAt arr i = if inRange (bounds arr) i then arr ! i else T.empty
       -- Combine outermost to innermost levels
       revCols = reverse cols
-      combine i = T.copy (T.intercalate " " (filter (not . T.null) (map (`getAt` i) revCols)))
-  in ([ combine i | i <- [0 .. maxLen - 1] ], cut)
+      combined =
+        [ truncChartText maxChartTextChars
+            (T.intercalate " " (filter (not . T.null) (map (`getAt` i) revCols)))
+        | i <- [0 .. maxLen - 1] ]
+      cutComb = any snd combined
+  in (map fst combined, cutPts, cutLvl || cutComb)
 
 parseCatElement :: Element -> (SerCats, Text, Bool, [String])
 parseCatElement catEl
   | Just sc <- descend [(NsC, "strRef"), (NsC, "strCache")] catEl =
-      let (ts, cut) = parseStrCache sc in (CatsText ts, T.empty, cut, [])
+      let (ts, cut, cutT) = parseStrCache sc
+      in (CatsText ts, T.empty, cut, [ "chart text truncated" | cutT ])
   | Just sl <- child NsC "strLit" catEl =
-      let (ts, cut) = parseStrCache sl in (CatsText ts, T.empty, cut, [])
+      let (ts, cut, cutT) = parseStrCache sl
+      in (CatsText ts, T.empty, cut, [ "chart text truncated" | cutT ])
   | Just ml <- descend [(NsC, "multiLvlStrRef"), (NsC, "multiLvlStrCache")] catEl =
-      let (ts, cut) = parseMultiLvlStrCache ml in (CatsText ts, T.empty, cut, [])
+      let (ts, cut, cutT) = parseMultiLvlStrCache ml
+      in (CatsText ts, T.empty, cut, [ "chart text truncated" | cutT ])
   | Just nc <- descend [(NsC, "numRef"), (NsC, "numCache")] catEl =
       let (vs, fmt, cut, ns) = parseNumCache nc in (CatsNum vs, fmt, cut, ns)
   | Just nl <- child NsC "numLit" catEl =
@@ -784,7 +860,10 @@ parseDataLabels env base parent = case child NsC "dLbls" parent of
             (fmt, nFmt) = case child NsC "numFmt" dlEl >>= ownAttr "formatCode" of
               Nothing -> (T.empty, [])
               Just f  -> sanitizeFormatCode f
-            sep = maybe T.empty (T.copy . textOf) (child NsC "separator" dlEl)
+            (sep, cutSep) = case child NsC "separator" dlEl of
+              Nothing -> (T.empty, False)
+              Just s  -> truncChartText maxChartSepChars (textOf s)
+            nSep = [ "chart text truncated" | cutSep ]
             txP = parseTxPr env base dlEl
             del = [ idx
                   | d <- take maxChartPoints (children NsC "dLbl" dlEl)
@@ -801,7 +880,7 @@ parseDataLabels env base parent = case child NsC "dLbls" parent of
               , dlSep      = sep
               , dlText     = txP
               , dlDeleted  = del
-              }, nFmt)
+              }, nFmt ++ nSep)
 
 parseMarker :: ChartParseEnv -> Color -> MarkerSym -> Element -> (Marker, [String])
 parseMarker env defColor defaultSym serEl = case child NsC "marker" serEl of
@@ -830,9 +909,10 @@ parseSeries env base accents pk posIdx serEl =
   let idx = fromMaybe posIdx (childVal NsC "idx" serEl >>= readInt)
       ord = fromMaybe posIdx (childVal NsC "order" serEl >>= readInt)
       autoCol = accentColor accents idx
-      name = case child NsC "tx" serEl of
-        Nothing -> T.empty
+      (name, cutName) = case child NsC "tx" serEl of
+        Nothing -> (T.empty, False)
         Just tx -> parseCachedTitleText tx
+      nName = [ "chart text truncated" | cutName ]
       (mFill, mLine, nSp) = parseSpPr env autoCol serEl
       defaultMarker = case pk of
         PkScatter ScatterMarkers       -> MkAuto
@@ -902,7 +982,7 @@ parseSeries env base accents pk posIdx serEl =
         , serIndex         = idx
         , serOrder         = ord
         }
-  in (ser, nSp ++ nMk ++ nDPt ++ nLbls ++ nCat ++ nVal ++ nSz ++ cutNote)
+  in (ser, nName ++ nSp ++ nMk ++ nDPt ++ nLbls ++ nCat ++ nVal ++ nSz ++ cutNote)
 
 parseGrouping :: Grouping -> Element -> Grouping
 parseGrouping def el = case childVal NsC "grouping" el of
@@ -1064,7 +1144,7 @@ parseAxis env base el = case kindM of
         lblSkip = case childVal NsC "tickLblSkip" el >>= readInt of
           Just k | k >= 1 -> Just (min maxChartPoints k)
           _               -> Nothing
-        axT = parseTitle env base el
+        (axT, nAxT) = parseTitle env base el
         axTxP = parseTxPr env base el
         ax = Axis
           { axId           = aid
@@ -1092,7 +1172,7 @@ parseAxis env base el = case kindM of
           , axLblSkip      = lblSkip
           , axText         = axTxP
           }
-    in Just (ax, logNote ++ nMG ++ nMg ++ nAx ++ nFmt)
+    in Just (ax, logNote ++ nMG ++ nMg ++ nAx ++ nFmt ++ nAxT)
   where
     kindM
       | elIs NsC "catAx" el  = Just AxCategory
@@ -1160,7 +1240,8 @@ parseChart env root
               autoTitle = case allSeries of
                 [s] | not (T.null (serName s)) -> Just (ChartText [(titleBase, serName s)] False)
                 _ -> Nothing
-              title = case parseTitle env titleBase chartEl of
+              (parsedTitle, nTitle) = parseTitle env titleBase chartEl
+              title = case parsedTitle of
                 Just t  -> Just t
                 Nothing -> case child NsC "title" chartEl of
                   Just tEl | not (maybe False (readOnOff . valOf) (child NsC "delete" tEl)) ->
@@ -1170,7 +1251,7 @@ parseChart env root
                   Nothing | autoTitleDel == Just False -> autoTitle
                   _ -> Nothing
               (leg, nLeg) = parseLegend env base chartEl
-              notes = nubOrd (nSpace ++ nPA ++ nPlots ++ nAxes ++ nLeg)
+              notes = nubOrd (nSpace ++ nPA ++ nPlots ++ nAxes ++ nTitle ++ nLeg)
               ir = ChartIR
                 { chTitle      = title
                 , chPlots      = plots
@@ -1211,11 +1292,12 @@ formatChartNumber fmt0 v
               | v < 0     -> (s1, False)
               | otherwise -> (s2, False)
           cleaned = stripFormatTags sec
-      in if T.null cleaned || T.toLower cleaned == "general"
-           then formatGeneral v
-           else if isDateFormat cleaned
-             then formatExcelDate cleaned v
-             else formatNumericSection cleaned forceNegSign (if forceNegSign then abs v else (if length secs >= 2 && v < 0 then abs v else v))
+      in clampText maxChartTextChars $
+           if T.null cleaned || T.toLower cleaned == "general"
+             then formatGeneral v
+             else if isDateFormat cleaned
+               then formatExcelDate cleaned v
+               else formatNumericSection cleaned forceNegSign (if forceNegSign then abs v else (if length secs >= 2 && v < 0 then abs v else v))
   where
     fmt = T.strip fmt0
 
@@ -1940,7 +2022,7 @@ seriesStrokeFor accents s defW = case serLine s of
 
 measureLinePt :: TextKit -> RunProps -> Text -> (Double, Double, Double)
 measureLinePt kit rp txt =
-  let ext = tkMeasure kit rp txt
+  let ext = tkMeasure kit rp (clampText maxChartTextChars txt)
   in (twip64ToPt (teW ext), twip64ToPt (teAsc ext), twip64ToPt (teDesc ext))
 
 measureChartText :: TextKit -> ChartText -> (Double, Double)
@@ -2178,11 +2260,16 @@ placeAllPlots
 placeAllPlots kit ch accents raxes plotRect =
   let res = [ placeOnePlot kit ch accents raxes plotRect pIdx pl
             | (pIdx, pl) <- zip [0 ..] (chPlots ch) ]
+      allLbls = concatMap (\(_, _, _, l, _) -> l) res
+      (keptLbls, cutLbls) = case splitAt maxChartDataLabels allLbls of
+        (ks, []) -> (ks, False)
+        (ks, _)  -> (ks, True)
+      lblNote = [ "chart data labels truncated" | cutLbls ]
   in ( concatMap (\(b, _, _, _, _) -> b) res
      , concatMap (\(_, s, _, _, _) -> s) res
      , concatMap (\(_, _, p, _, _) -> p) res
-     , concatMap (\(_, _, _, l, _) -> l) res
-     , concatMap (\(_, _, _, _, n) -> n) res
+     , keptLbls
+     , concatMap (\(_, _, _, _, n) -> n) res ++ lblNote
      )
 
 placeOnePlot
@@ -2497,7 +2584,7 @@ formatDataLabelText dl s ptIdx val pctM catName
                 Just p | dlPercent dl -> Just (formatChartNumber "0%" p)
                 _                     -> Nothing
             ]
-          txt = T.intercalate sep (filter (not . T.null) parts)
+          txt = clampText maxChartTextChars (T.intercalate sep (filter (not . T.null) parts))
       in if T.null txt then Nothing else Just txt
 
 clampLabelToPlot :: TextKit -> RunProps -> Text -> Double -> Double -> Rect -> PlacedLabel
@@ -2806,39 +2893,54 @@ renderChart kit ch w0 h0 =
                     plotBgCmds = fillRectCmd plotRect (chPlotBack ch) ++ strokeRectCmd plotRect (chPlotBorder ch)
                     hasCart = any (isCartesianPlot . plKind) (chPlots ch)
                     gridCmds = if hasCart then renderGridlines plotRect (clAxes lay) else []
-                    seriesCmds = renderAllPlots kit ch accents lay
-                    axisCmds = if hasCart then renderAxes kit (chText ch) plotRect (clAxes lay) else []
-                    labelCmds = concatMap (\l -> tkDraw kit (plbProps l) (Pt (rectX0 (plbBox l)) (plbBaseY l)) (plbText l)) (clLabels lay)
-                    titleCmds = renderTitle kit (chTitle ch) (clTitleBox lay)
-                    legendCmds = renderLegend kit (chText ch) (chLegend ch) (clLegBox lay) (clLegend lay)
+                    -- Spend the per-chart text budget in priority order:
+                    -- title -> legend -> axes -> radar labels -> data labels,
+                    -- while keeping the visual paint z-order unchanged.
+                    (titleCmds, tb1) = renderTitle kit initTextBudget (chTitle ch) (clTitleBox lay)
+                    (legendCmds, tb2) = renderLegend kit tb1 (chText ch) (chLegend ch) (clLegBox lay) (clLegend lay)
+                    (axisCmds, tb3) = if hasCart then renderAxes kit tb2 (chText ch) plotRect (clAxes lay) else ([], tb2)
+                    (seriesCmds, tb4) = renderAllPlots kit tb3 ch accents lay
+                    (labelCmds, TextBudget _ hitBudget) = renderDataLabels kit tb4 (clLabels lay)
                     inner = bgCmds ++ plotBgCmds ++ gridCmds ++ seriesCmds ++ axisCmds ++ labelCmds ++ titleCmds ++ legendCmds
                     clipped = [CClip [ClipShape identityA NonZero (rectPath 0 0 wp hp)] inner]
-                in ObjResult w h h clipped (clNotes lay)
+                    notes' = if hitBudget
+                               then nubOrd (clNotes lay ++ ["chart text budget exceeded"])
+                               else clNotes lay
+                in ObjResult w h h clipped notes'
   where
     isUnsup p = case plKind p of PkUnsupported _ -> True; _ -> False
-    rectX0 (Rect x _ _ _) = x
 
-renderTitle :: TextKit -> Maybe ChartText -> Maybe Rect -> [Cmd]
-renderTitle _ Nothing _ = []
-renderTitle _ _ Nothing = []
-renderTitle kit (Just ct) (Just (Rect tx0 ty0 tx1 _)) =
-  go ty0 (ctLines ct)
+renderDataLabels :: TextKit -> TextBudget -> [PlacedLabel] -> ([Cmd], TextBudget)
+renderDataLabels kit = go []
+  where
+    go acc !tb [] = (concat (reverse acc), tb)
+    go acc !tb (l : ls) =
+      let Rect x0 _ _ _ = plbBox l
+          (cs, tb') = drawBudgeted kit tb (plbProps l) (Pt x0 (plbBaseY l)) (plbText l)
+      in go (cs : acc) tb' ls
+
+renderTitle :: TextKit -> TextBudget -> Maybe ChartText -> Maybe Rect -> ([Cmd], TextBudget)
+renderTitle _ tb Nothing _ = ([], tb)
+renderTitle _ tb _ Nothing = ([], tb)
+renderTitle kit tb0 (Just ct) (Just (Rect tx0 ty0 tx1 _)) =
+  go [] tb0 ty0 (ctLines ct)
   where
     tw = tx1 - tx0
-    go _ [] = []
-    go cy ((rp, t) : rest) =
+    go acc !tb _ [] = (concat (reverse acc), tb)
+    go acc !tb cy ((rp, t) : rest) =
       let (lw, asc, desc) = measureLinePt kit rp t
           lx = tx0 + max 0 ((tw - lw) * 0.5)
-          cmds = tkDraw kit rp (Pt lx (cy + asc)) t
-      in cmds ++ go (cy + (asc + desc) * 1.15) rest
+          (cmds, tb') = drawBudgeted kit tb rp (Pt lx (cy + asc)) t
+      in go (cmds : acc) tb' (cy + (asc + desc) * 1.15) rest
 
-renderLegend :: TextKit -> RunProps -> Maybe Legend -> Maybe Rect -> [LegendEntry] -> [Cmd]
-renderLegend _ _ Nothing _ _ = []
-renderLegend _ _ _ Nothing _ = []
-renderLegend kit baseRp (Just lg) (Just box) entries =
+renderLegend :: TextKit -> TextBudget -> RunProps -> Maybe Legend -> Maybe Rect -> [LegendEntry] -> ([Cmd], TextBudget)
+renderLegend _ tb _ Nothing _ _ = ([], tb)
+renderLegend _ tb _ _ Nothing _ = ([], tb)
+renderLegend kit tb0 baseRp (Just lg) (Just box) entries =
   let bg = fillRectCmd box (lgFill lg) ++ strokeRectCmd box (lgBorder lg)
       rp = fromMaybe baseRp (lgText lg)
-      oneEntry e =
+      go acc !tb [] = (bg ++ concat (reverse acc), tb)
+      go acc !tb (e : es) =
         let Rect ex0 ey0 _ ey1 = leBox e
             eh = ey1 - ey0
             midY = (ey0 + ey1) * 0.5
@@ -2854,9 +2956,9 @@ renderLegend kit baseRp (Just lg) (Just box) entries =
                 in lCmd ++ mCmd
             (_, asc, desc) = measureLinePt kit rp (leText e)
             baseY = ey0 + (eh + asc - desc) * 0.5
-            tCmds = tkDraw kit rp (Pt (ex0 + 14.0) baseY) (leText e)
-        in swatchCmds ++ tCmds
-  in bg ++ concatMap oneEntry entries
+            (tCmds, tb') = drawBudgeted kit tb rp (Pt (ex0 + 14.0) baseY) (leText e)
+        in go ((swatchCmds ++ tCmds) : acc) tb' es
+  in go [] tb0 entries
 
 renderGridlines :: Rect -> [ResolvedAxis] -> [Cmd]
 renderGridlines plotRect@(Rect x0 y0 x1 y1) raxes =
@@ -2888,9 +2990,13 @@ renderGridlines plotRect@(Rect x0 y0 x1 y1) raxes =
                AxDate  -> drawGrid (axMinorGrid ax) (raMinorTicks ra) ++ drawGrid (axMajorGrid ax) (raMajorTicks ra)
                _       -> drawCatGrid (axMajorGrid ax)
 
-renderAxes :: TextKit -> RunProps -> Rect -> [ResolvedAxis] -> [Cmd]
-renderAxes kit baseRp plotRect@(Rect x0 y0 x1 y1) raxes =
-  concatMap oneAxis raxes
+renderAxes :: TextKit -> TextBudget -> RunProps -> Rect -> [ResolvedAxis] -> ([Cmd], TextBudget)
+renderAxes kit tb0 baseRp plotRect@(Rect x0 y0 x1 y1) raxes =
+  let go acc !tb [] = (concat (reverse acc), tb)
+      go acc !tb (ra : ras) =
+        let (cs, tb') = oneAxis tb ra
+        in go (cs : acc) tb' ras
+  in go [] tb0 raxes
   where
     findPartner ax = case [ ra | ra <- raxes, axId (raAxis ra) == axCrossAx ax ] of
       (p : _) -> Just p
@@ -2916,8 +3022,8 @@ renderAxes kit baseRp plotRect@(Rect x0 y0 x1 y1) raxes =
                     if axKind pAx == AxValue && not (raIsLog p) && raMin p < 0 && raMax p > 0
                       then maybe defC clampEdge (valToCoord plotRect p 0)
                       else defC
-    oneAxis ra
-      | axHidden (raAxis ra) = []
+    oneAxis tb ra
+      | axHidden (raAxis ra) = ([], tb)
       | otherwise =
           let ax = raAxis ra
               horiz = isAxisHorizontal (axPos ax)
@@ -2956,8 +3062,8 @@ renderAxes kit baseRp plotRect@(Rect x0 y0 x1 y1) raxes =
                       ++ tickCmdsFor (axMinorTick ax) 2.5 minCoords
               -- Tick labels (with collision thinning on horizontal axes)
               lblRp = fromMaybe baseRp (axText ax)
-              lblCmds = case axLabelPos ax of
-                TlNone -> []
+              (lblCmds, tb1) = case axLabelPos ax of
+                TlNone -> ([], tb)
                 lp ->
                   let anchorCoord = case lp of
                         TlLow    -> if horiz then y1 else x0
@@ -2970,42 +3076,44 @@ renderAxes kit baseRp plotRect@(Rect x0 y0 x1 y1) raxes =
                       lblGap = (if axMajorTick ax `elem` [TickOut, TickCross] then 5.0 else 3.0)
                       rawLbls = [ (normToCoord plotRect ax t, txt) | (t, txt) <- raLabels ra, not (T.null txt) ]
                   in if horiz
-                       then drawHorizLabels kit lblRp anchorCoord sideSign lblGap rawLbls
-                       else drawVertLabels kit lblRp anchorCoord sideSign lblGap rawLbls
+                       then drawHorizLabels kit tb lblRp anchorCoord sideSign lblGap rawLbls
+                       else drawVertLabels kit tb lblRp anchorCoord sideSign lblGap rawLbls
               -- Axis title
-              titleCmds = case axTitle ax of
-                Nothing -> []
-                Just ct -> drawAxisTitle kit baseRp plotRect ax ra ct
-          in spineCmds ++ ticksCmd ++ lblCmds ++ titleCmds
+              (titleCmds, tb2) = case axTitle ax of
+                Nothing -> ([], tb1)
+                Just ct -> drawAxisTitle kit tb1 baseRp plotRect ax ra ct
+          in (spineCmds ++ ticksCmd ++ lblCmds ++ titleCmds, tb2)
 
-drawHorizLabels :: TextKit -> RunProps -> Double -> Double -> Double -> [(Double, Text)] -> [Cmd]
-drawHorizLabels kit rp anchorY sideSign gap = go (-1e9)
+drawHorizLabels :: TextKit -> TextBudget -> RunProps -> Double -> Double -> Double -> [(Double, Text)] -> ([Cmd], TextBudget)
+drawHorizLabels kit tb0 rp anchorY sideSign gap = go [] tb0 (-1e9)
   where
-    go _ [] = []
-    go lastRight ((cx, txt) : rest) =
+    go acc !tb _ [] = (concat (reverse acc), tb)
+    go acc !tb lastRight ((cx, txt) : rest) =
       let (lw, asc, desc) = measureLinePt kit rp txt
           lx = cx - lw * 0.5
           rx = lx + lw
           baseY = if sideSign > 0 then anchorY + gap + asc else anchorY - gap - desc
       in if lx >= lastRight + 3.0
-           then tkDraw kit rp (Pt lx baseY) txt ++ go rx rest
-           else go lastRight rest
+           then let (cs, tb') = drawBudgeted kit tb rp (Pt lx baseY) txt
+                in go (cs : acc) tb' rx rest
+           else go acc tb lastRight rest
 
-drawVertLabels :: TextKit -> RunProps -> Double -> Double -> Double -> [(Double, Text)] -> [Cmd]
-drawVertLabels kit rp anchorX sideSign gap = go (-1e9)
+drawVertLabels :: TextKit -> TextBudget -> RunProps -> Double -> Double -> Double -> [(Double, Text)] -> ([Cmd], TextBudget)
+drawVertLabels kit tb0 rp anchorX sideSign gap = go [] tb0 (-1e9)
   where
-    go _ [] = []
-    go lastY ((cy, txt) : rest) =
+    go acc !tb _ [] = (concat (reverse acc), tb)
+    go acc !tb lastY ((cy, txt) : rest) =
       let (lw, asc, desc) = measureLinePt kit rp txt
           lh = asc + desc
           lx = if sideSign < 0 then anchorX - gap - lw else anchorX + gap
           baseY = cy + (asc - desc) * 0.5
       in if abs (cy - lastY) >= lh * 0.85
-           then tkDraw kit rp (Pt lx baseY) txt ++ go cy rest
-           else go lastY rest
+           then let (cs, tb') = drawBudgeted kit tb rp (Pt lx baseY) txt
+                in go (cs : acc) tb' cy rest
+           else go acc tb lastY rest
 
-drawAxisTitle :: TextKit -> RunProps -> Rect -> Axis -> ResolvedAxis -> ChartText -> [Cmd]
-drawAxisTitle kit baseRp (Rect x0 y0 x1 y1) ax ra ct =
+drawAxisTitle :: TextKit -> TextBudget -> RunProps -> Rect -> Axis -> ResolvedAxis -> ChartText -> ([Cmd], TextBudget)
+drawAxisTitle kit tb0 baseRp (Rect x0 y0 x1 y1) ax ra ct =
   let rpLbl = fromMaybe baseRp (axText ax)
       lblExtents = [ measureLinePt kit rpLbl t | (_, t) <- take 64 (raLabels ra), not (T.null t) ]
       maxLblW = foldl' (\a (lw, _, _) -> max a lw) 0 lblExtents
@@ -3013,31 +3121,39 @@ drawAxisTitle kit baseRp (Rect x0 y0 x1 y1) ax ra ct =
       (tw, th) = measureChartText kit ct
       midX = (x0 + x1) * 0.5
       midY = (y0 + y1) * 0.5
-      drawLines xStart yStart boxW = go yStart (ctLines ct)
+      drawLines xStart yStart boxW = go [] tb0 yStart (ctLines ct)
         where
-          go _ [] = []
-          go cy ((rp, t) : rest) =
+          go acc !tb _ [] = (concat (reverse acc), tb)
+          go acc !tb cy ((rp, t) : rest) =
             let (lw, asc, desc) = measureLinePt kit rp t
                 lx = xStart + max 0 ((boxW - lw) * 0.5)
-            in tkDraw kit rp (Pt lx (cy + asc)) t ++ go (cy + (asc + desc) * 1.15) rest
+                (cs, tb') = drawBudgeted kit tb rp (Pt lx (cy + asc)) t
+            in go (cs : acc) tb' (cy + (asc + desc) * 1.15) rest
   in case axPos ax of
        AxBottom -> drawLines (midX - tw * 0.5) (y1 + maxLblH + 9.0) tw
        AxTop    -> drawLines (midX - tw * 0.5) (y0 - maxLblH - 9.0 - th) tw
        AxLeft   ->
          let cx = x0 - maxLblW - 10.0 - th * 0.5
              m = translateA cx midY `composeA` rotateA (-pi / 2)
-         in [CTransform m (drawLines (-tw * 0.5) (-th * 0.5) tw)]
+             (cs, tb') = drawLines (-tw * 0.5) (-th * 0.5) tw
+         in ([CTransform m cs], tb')
        AxRight  ->
          let cx = x1 + maxLblW + 10.0 + th * 0.5
              m = translateA cx midY `composeA` rotateA (pi / 2)
-         in [CTransform m (drawLines (-tw * 0.5) (-th * 0.5) tw)]
+             (cs, tb') = drawLines (-tw * 0.5) (-th * 0.5) tw
+         in ([CTransform m cs], tb')
 
-renderAllPlots :: TextKit -> ChartIR -> [Color] -> ChartLayout -> [Cmd]
-renderAllPlots kit ch accents lay =
-  concat [ renderOnePlot kit ch accents lay pIdx pl | (pIdx, pl) <- zip [0 ..] (chPlots ch) ]
+renderAllPlots :: TextKit -> TextBudget -> ChartIR -> [Color] -> ChartLayout -> ([Cmd], TextBudget)
+renderAllPlots kit tb0 ch accents lay =
+  go [] tb0 (zip [0 ..] (chPlots ch))
+  where
+    go acc !tb [] = (concat (reverse acc), tb)
+    go acc !tb ((pIdx, pl) : rest) =
+      let (cs, tb') = renderOnePlot kit tb ch accents lay pIdx pl
+      in go (cs : acc) tb' rest
 
-renderOnePlot :: TextKit -> ChartIR -> [Color] -> ChartLayout -> Int -> Plot -> [Cmd]
-renderOnePlot kit ch accents lay pIdx pl =
+renderOnePlot :: TextKit -> TextBudget -> ChartIR -> [Color] -> ChartLayout -> Int -> Plot -> ([Cmd], TextBudget)
+renderOnePlot kit tb0 ch accents lay pIdx pl =
   let plotRect = clPlotRect lay
       clipPlot cmds =
         if rectW plotRect <= 0 || rectH plotRect <= 0
@@ -3049,7 +3165,7 @@ renderOnePlot kit ch accents lay pIdx pl =
        PkBar _ _ ->
          let bars = [ b | b <- clBars lay, pbPlotIdx b == pIdx ]
              drawBar b = fillRectCmd (pbRect b) (pbFill b) ++ strokeRectCmd (pbRect b) (pbLine b)
-         in clipPlot (concatMap drawBar bars)
+         in (clipPlot (concatMap drawBar bars), tb0)
        PkLine _ ->
          let ptsAll = [ p | p <- clPoints lay, ppPlotIdx p == pIdx ]
              drawSer (sIdx, s) =
@@ -3060,10 +3176,10 @@ renderOnePlot kit ch accents lay pIdx pl =
                    lineCmds = concatMap (\seg -> strokePathCmd plotRect ln (curvePath (serSmooth s) (map ppPos seg))) segs
                    mkCmds = concatMap (\p -> renderMarkerCmds col (serMarker s) (serIndex s) (ppPos p)) sPts
                in lineCmds ++ mkCmds
-         in clipPlot (concatMap drawSer (zip [0 ..] (plSeries pl)))
+         in (clipPlot (concatMap drawSer (zip [0 ..] (plSeries pl))), tb0)
        PkArea grp ->
          case plotAxisPair (clAxes lay) pl of
-           Nothing -> []
+           Nothing -> ([], tb0)
            Just (_, valAx) ->
              let ptsAll = [ p | p <- clPoints lay, ppPlotIdx p == pIdx ]
                  baseVal = if raIsLog valAx then raMin valAx else clampD (raMin valAx) (raMax valAx) 0.0
@@ -3091,9 +3207,9 @@ renderOnePlot kit ch accents lay pIdx pl =
                        strokeCmd = strokePathCmd plotRect (serLine s) (curvePath False topPos)
                        nextBase = if null topPos then prevTop else topPos
                    in fillCmd ++ strokeCmd ++ goArea nextBase rest
-             in clipPlot (goArea [] (zip [0 ..] (plSeries pl)))
-       PkPie _ -> renderSlices lay pIdx
-       PkDoughnut _ _ -> renderSlices lay pIdx
+             in (clipPlot (goArea [] (zip [0 ..] (plSeries pl))), tb0)
+       PkPie _ -> (renderSlices lay pIdx, tb0)
+       PkDoughnut _ _ -> (renderSlices lay pIdx, tb0)
        PkScatter style ->
          let ptsAll = [ p | p <- clPoints lay, ppPlotIdx p == pIdx ]
              showLines = style `elem` [ScatterLines, ScatterLineMarkers, ScatterSmooth, ScatterSmoothMarkers]
@@ -3112,7 +3228,7 @@ renderOnePlot kit ch accents lay pIdx pl =
                             then concatMap (\p -> renderMarkerCmds col mk (serIndex s) (ppPos p)) sPts
                             else []
                in lCmd ++ mCmd
-         in clipPlot (concatMap drawSer (zip [0 ..] (plSeries pl)))
+         in (clipPlot (concatMap drawSer (zip [0 ..] (plSeries pl))), tb0)
        PkBubble ->
          let ptsAll = [ p | p <- clPoints lay, ppPlotIdx p == pIdx ]
              drawSer (sIdx, s) =
@@ -3132,10 +3248,10 @@ renderOnePlot kit ch accents lay pIdx pl =
                            Nothing -> []
                      in fCmd ++ strokePathCmd box ln path
                in concatMap drawB sPts
-         in clipPlot (concatMap drawSer (zip [0 ..] (plSeries pl)))
+         in (clipPlot (concatMap drawSer (zip [0 ..] (plSeries pl))), tb0)
        PkRadar style ->
-         renderRadarPlot kit ch accents lay pIdx pl style
-       PkUnsupported _ -> []
+         renderRadarPlot kit tb0 ch accents lay pIdx pl style
+       PkUnsupported _ -> ([], tb0)
   where
     orElse (Just x) _ = Just x
     orElse Nothing  y = y
@@ -3175,8 +3291,8 @@ renderSlices lay pIdx =
                   sCmd = strokePathCmd plotRect (psLine sl) path
               in fCmd ++ sCmd) slices
 
-renderRadarPlot :: TextKit -> ChartIR -> [Color] -> ChartLayout -> Int -> Plot -> RadarStyle -> [Cmd]
-renderRadarPlot kit ch accents lay pIdx pl style =
+renderRadarPlot :: TextKit -> TextBudget -> ChartIR -> [Color] -> ChartLayout -> Int -> Plot -> RadarStyle -> ([Cmd], TextBudget)
+renderRadarPlot kit tb0 ch accents lay pIdx pl style =
   let plotRect@(Rect x0 y0 x1 y1) = clPlotRect lay
       sers = plSeries pl
       nCat = max 3 (min maxChartPoints (foldl' (\a s -> max a (length (serVals s))) 0 sers))
@@ -3197,11 +3313,15 @@ renderRadarPlot kit ch accents lay pIdx pl style =
           [ (t, lbl) | (t, lbl) <- take 12 (raLabels ra), t > 0 ]
         _ -> [ (fromIntegral k / 4.0, T.empty) | k <- [1 .. 4 :: Int] ]
       rpVal = maybe (chText ch) (\ra -> fromMaybe (chText ch) (axText (raAxis ra))) valAxM
-      valLblCmds = concat
-        [ let Pt sx sy = spokePt frac 0
-              (lw, asc, desc) = measureLinePt kit rpVal lbl
-          in tkDraw kit rpVal (Pt (sx - lw - 3) (sy + (asc - desc) * 0.5)) lbl
-        | (frac, lbl) <- ringSpecs, not (T.null lbl) ]
+      drawValLbls acc !tb [] = (concat (reverse acc), tb)
+      drawValLbls acc !tb ((frac, lbl) : rest)
+        | T.null lbl = drawValLbls acc tb rest
+        | otherwise =
+            let Pt sx sy = spokePt frac 0
+                (lw, asc, desc) = measureLinePt kit rpVal lbl
+                (cs, tb') = drawBudgeted kit tb rpVal (Pt (sx - lw - 3) (sy + (asc - desc) * 0.5)) lbl
+            in drawValLbls (cs : acc) tb' rest
+      (valLblCmds, tb1) = drawValLbls [] tb0 ringSpecs
       gridCmds =
         concat [ strokePathCmd plotRect (Just defaultGridLine) (webPoly frac) | (frac, _) <- ringSpecs ]
         ++ concat [ lineSegCmd plotRect defaultGridLine (Pt cx cy) (spokePt 1.0 i) | i <- [0 .. nCat - 1] ]
@@ -3213,13 +3333,17 @@ renderRadarPlot kit ch accents lay pIdx pl style =
           CatsNone    -> [ T.pack (show i) | i <- [1 .. nCat] ]
         [] -> []
       rpLbl = (chText ch) { rpSizeHp = max 14 (rpSizeHp (chText ch) - 2) }
-      catLblCmds = concat
-        [ let Pt sx sy = spokePt 1.12 i
-              (lw, asc, desc) = measureLinePt kit rpLbl t
-              lx = clampD x0 (max x0 (x1 - lw)) (sx - lw * 0.5)
-              by = clampD (y0 + asc) (max (y0 + asc) (y1 - desc)) (sy + (asc - desc) * 0.5)
-          in tkDraw kit rpLbl (Pt lx by) t
-        | (i, t) <- zip [0 .. min 32 (nCat - 1)] catLbls, not (T.null t) ]
+      drawCatLbls acc !tb [] = (concat (reverse acc), tb)
+      drawCatLbls acc !tb ((i, t) : rest)
+        | T.null t = drawCatLbls acc tb rest
+        | otherwise =
+            let Pt sx sy = spokePt 1.12 i
+                (lw, asc, desc) = measureLinePt kit rpLbl t
+                lx = clampD x0 (max x0 (x1 - lw)) (sx - lw * 0.5)
+                by = clampD (y0 + asc) (max (y0 + asc) (y1 - desc)) (sy + (asc - desc) * 0.5)
+                (cs, tb') = drawBudgeted kit tb rpLbl (Pt lx by) t
+            in drawCatLbls (cs : acc) tb' rest
+      (catLblCmds, tb2) = drawCatLbls [] tb1 (zip [0 .. min 32 (nCat - 1)] catLbls)
       ptsAll = [ p | p <- clPoints lay, ppPlotIdx p == pIdx ]
       drawSer (sIdx, s) =
         let sPts = [ p | p <- ptsAll, ppSerIdx p == sIdx ]
@@ -3243,4 +3367,4 @@ renderRadarPlot kit ch accents lay pIdx pl style =
                       then concatMap (\p -> renderMarkerCmds col mk (serIndex s) (ppPos p)) sPts
                       else []
         in fillCmd ++ lineCmd ++ mkCmd
-  in gridCmds ++ concatMap drawSer (zip [0 ..] sers) ++ catLblCmds
+  in (gridCmds ++ concatMap drawSer (zip [0 ..] sers) ++ catLblCmds, tb2)
