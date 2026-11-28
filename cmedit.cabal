@@ -182,6 +182,7 @@ test-suite cmedit-test
                       DocModelSpec
                       TextShapeSpec
                       XmlNsSpec
+                      DocxParseSpec
                       DocxDrawSpec
                       DocxChartSpec
                       DocxMathSpec

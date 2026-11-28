@@ -147,14 +147,15 @@ data DS = DS
   , dsChar  :: !Int            -- ^ Characters emitted so far (against 'maxDocxChars').
   , dsCut   :: !Bool           -- ^ A bound was hit.
   , dsOrd   :: !Int            -- ^ The next canonical @\<w:p\>@ ordinal.
-  , dsRowOrd :: !Int           -- ^ 'dsOrd' when the current table row began.
+  , dsRowOrds :: ![Int]        -- ^ Per open table row (innermost first): the ordinal of its first paragraph outside a vertically merged (covered) cell, or -1.
+  , dsCovered :: !Bool         -- ^ The current cell continues a vertical merge (the page view drops its content).
   , dsParOrd :: !Int           -- ^ The ordinal of the paragraph in progress.
   , dsOrdMap :: !(IM.IntMap Int) -- ^ Emitted paragraph index to its ordinal.
   }
 
 st0 :: DS
 st0 = DS [] Nothing defaultFmt defaultPar [] [] False False False 0 False 0 0 0 Seq.empty 0 False
-         0 0 0 IM.empty
+         0 [] False 0 IM.empty
 
 run :: DS -> [XmlEvent] -> DS
 run !st [] = st
@@ -197,8 +198,16 @@ start :: Text -> [(Text, Text)] -> DS -> DS
 start nm as st0'
   -- Every w:p outside a skipped subtree takes the next canonical ordinal
   -- (a w:p inside an mc:Choice included, as canonicalParCount counts it).
-  | nm == "p" = start' nm as st0' { dsOrd = dsOrd st0' + 1 }
-  | nm == "tr" = start' nm as st0' { dsRowOrd = dsOrd st0' }
+  | nm == "p" =
+      let o = dsOrd st0'
+          rows = case dsRowOrds st0' of
+            (-1 : up) | dsTbl st0' > 0, not (dsCovered st0') -> o : up
+            rs -> rs
+      in start' nm as st0' { dsOrd = o + 1, dsRowOrds = rows }
+  | nm == "tr" = start' nm as st0' { dsRowOrds = -1 : dsRowOrds st0' }
+  | nm == "tc" = start' nm as st0' { dsCovered = False }
+  | nm == "vMerge", parentOf st0' == "tcPr" =
+      start' nm as st0' { dsCovered = xAttr "val" as /= Just "restart" }
   | otherwise = start' nm as st0'
 
 start' :: Text -> [(Text, Text)] -> DS -> DS
@@ -297,7 +306,7 @@ end nm st = case nm of
        -- lose the table's shape entirely.
        | dsInP st                -> flushRun st
   "tc" -> st { dsCell = dsCell st + 1 }
-  "tr" -> if dsInP st then endPar st else st
+  "tr" -> (if dsInP st then endPar st else st) { dsRowOrds = drop 1 (dsRowOrds st) }
   "tbl"-> st { dsTbl = max 0 (dsTbl st - 1) }
   _    -> st
 
@@ -308,8 +317,9 @@ startPar :: DS -> DS
 startPar st0' =
   let st = if dsInP st0' then endPar st0' else st0'
       lastIssued = max 0 (dsOrd st - 1)
-      o | dsTbl st > 0 && dsOrd st > dsRowOrd st = dsRowOrd st
-        | otherwise = lastIssued
+      o = case dsRowOrds st of
+            (r : _) | dsTbl st > 0, r >= 0 -> r
+            _ -> lastIssued
   in st { dsInP = True, dsPar = defaultPar, dsFmt = defaultFmt, dsParOrd = o
         , dsRuns = [], dsChars = [], dsHead = 0, dsBullet = False, dsLevel = 0 }
 
@@ -348,8 +358,14 @@ endPar st0' =
                             then -360 else rpFirst (dsPar st)
               }
       keep = any (not . T.null . rrText) runs1 || rpBreak par
+      -- A table row's ordinal is known only once a paragraph outside a
+      -- covered cell has opened (the row may have started on a cell
+      -- separator before that).
+      ordNow = case dsRowOrds st of
+        (r : _) | dsTbl st > 0, r >= 0 -> r
+        _ -> dsParOrd st
   in st { dsOut = if keep then dsOut st |> par else dsOut st
-        , dsOrdMap = if keep then IM.insert (Seq.length (dsOut st)) (dsParOrd st) (dsOrdMap st) else dsOrdMap st
+        , dsOrdMap = if keep then IM.insert (Seq.length (dsOut st)) ordNow (dsOrdMap st) else dsOrdMap st
         , dsRuns = [], dsChars = [], dsInP = False
         , dsPar = defaultPar, dsBullet = False, dsHead = 0
         , dsCut = dsCut st || Seq.length (dsOut st) + 1 >= maxDocxPars }

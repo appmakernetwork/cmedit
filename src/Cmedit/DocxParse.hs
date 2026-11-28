@@ -1472,7 +1472,12 @@ finishTable env acc = do
       rows0 = map hmerge (toList (taRows acc))
       need = maximum (1 : [ xrBefore r + sum (map xcSpan (xrCells r)) + xrAfter r | r <- rows0 ])
       grid0 = taGrid acc
-      ngrid = max 1 (min maxTableCols (max (length grid0) need))
+      -- A declared grid is authoritative: spans are clamped to it, and it
+      -- grows only for rows with more cells than it has columns. With no
+      -- grid, the cells' spans define it.
+      needCells = maximum (1 : [ xrBefore r + length (xrCells r) + xrAfter r | r <- rows0 ])
+      ngrid | null grid0 = max 1 (min maxTableCols need)
+            | otherwise = max 1 (min maxTableCols (max (length grid0) needCells))
       dflt | not (null grid0) = sum grid0 `div` fromIntegral (length grid0)
            | otherwise = case [ w `div` fromIntegral (xcSpan c) | r <- rows0, c <- xrCells r, TwDxa w <- [xcW c], w > 0 ] of
                (w : _) -> w
