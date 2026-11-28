@@ -2116,8 +2116,10 @@ pageFlow cx pc fl0 pos0 band0 col0 = loop fl0 pos0 band0 col0 [] (fl0, pos0)
     closeBand fl band (flStart, posStart)
       | nCols band <= 1 || setNoColumnBalance (dmSettings dm) = (fl, maxColY fl band)
       | otherwise =
+          -- The unbalanced band ended the section within the height its
+          -- columns used, so no trial taller than that is needed.
           let lo0 = 0
-              hi0 = boxBottom body - bdTop band
+              hi0 = min (boxBottom body - bdTop band) (maxColY fl band - bdTop band + twip64PerPt)
               trial hgt =
                 let bandT = band
                     body' = body { bxH = (bdTop band + hgt) - bxY body }
@@ -2132,7 +2134,10 @@ pageFlow cx pc fl0 pos0 band0 col0 = loop fl0 pos0 band0 col0 [] (fl0, pos0)
                 | otherwise =
                     let mid = (lo + hi) `div` 2
                         (flT, ok) = trial mid
-                    in if ok then search lo mid (Just (mid, flT)) (k - 1) else search mid hi best (k - 1)
+                        -- A band that fits sets the same columns at the
+                        -- height it actually used, so search below that.
+                        used = max 0 (min mid (flBandMax flT - bdTop band))
+                    in if ok then search lo used (Just (mid, flT)) (k - 1) else search mid hi best (k - 1)
           in case search lo0 hi0 Nothing 14 of
                Just (_, flT) -> (flT, max (bdTop band) (flBandMax flT))
                Nothing -> (fl, maxColY fl band)
