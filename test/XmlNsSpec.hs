@@ -11,7 +11,6 @@ import Data.Maybe (isJust, isNothing)
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 
-import Cmedit.Chart (ChartParseEnv(..), parseChart)
 import Cmedit.DocModel (defaultRunProps, defaultTheme, inchesT, twipsT, ptsT)
 import Cmedit.DocxDraw (nullDrawParseEnv, parseDrawing, parsePicture, parseVml)
 import Cmedit.DocxParse (canonicalParCount, canonicalSkipped)
@@ -401,7 +400,6 @@ valueTests check = do
 handOffTests :: (String -> Bool -> IO ()) -> IO ()
 handOffTests check = do
   let el = root "<anything><at all='1'/></anything>"
-      cenv = ChartParseEnv defaultTheme defaultRunProps noRels
       menv = MathParseEnv defaultRunProps "Cambria Math" (\rp _ -> rp)
   -- The canonical <w:p> ordinal (plan 4.3), pinned on a hand-built body.
   let body inner = nsEvents (T.concat
@@ -434,8 +432,6 @@ handOffTests check = do
      in all (\n -> canonicalParCount (nsEvents (T.take n t)) >= 0) [0 .. T.length t])
   check "xmlns: noRels resolves nothing"
     (noRels "rId1" == RelMissing && RelPart "word/media/a.png" "image" /= RelExternal "http://x")
-  check "chart: the placeholder parseChart is total"
-    (let (r, notes) = parseChart cenv el in isNothing r && not (null notes))
   check "math: the placeholder parseMath is total"
     (let (r, notes) = parseMath menv el in isNothing r && not (null notes))
   check "docxdraw: the placeholder parsers are total"

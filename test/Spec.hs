@@ -33,6 +33,7 @@ import GfxTransportSpec (gfxTransportSpec)
 import RenderCacheSpec (renderCacheSpec)
 import DocModelSpec (docModelSpec)
 import XmlNsSpec (xmlNsSpec)
+import DocxChartSpec (docxChartSpec)
 import qualified Cmedit.JxlVarDct as JVD
 import qualified Cmedit.Jxl as Jxl
 import qualified Control.Monad.ST as ST
@@ -10136,6 +10137,7 @@ main = do
   renderCacheSpec check
   docModelSpec check
   xmlNsSpec check
+  docxChartSpec check
 
   -- Report -------------------------------------------------------------------
   (passed, failed) <- readIORef results
