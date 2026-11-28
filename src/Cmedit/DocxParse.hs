@@ -19,6 +19,7 @@ module Cmedit.DocxParse
   ( Package(..)
   , emptyPackage
   , docxPartsToRead
+  , docxPartsToReadWith
   , parseDocx
   , docxBodyPart
     -- * The canonical paragraph ordinal
@@ -91,29 +92,69 @@ emptyPackage = Package [] (const Nothing)
 -- on what was offered. (Following relationships to find parts would be
 -- more exact, and is what the parser does with what it is given; listing
 -- by name needs no parsing before the reads.)
+--
+-- __The body ranks right after the two package parts whatever it is
+-- called.__ From names alone that is the part the shared resolver's path
+-- heuristic picks (@word\/document.xml@), and failing it any top-level
+-- part with relationships of its own that is not one of the known
+-- auxiliary parts (a body renamed @word\/main.xml@). A driver that has
+-- already read @_rels\/.rels@ and @[Content_Types].xml@ (the first two
+-- members listed) can ask 'docxPartsToReadWith' for the exact order.
 docxPartsToRead :: [Text] -> [Text]
-docxPartsToRead names = take maxDocParts (map snd (sortOn fst [ (rank n, n) | n <- names, wanted n ]))
+docxPartsToRead names = docxPartsToReadWith names Nothing Nothing
+
+-- | 'docxPartsToRead' given the bytes of @_rels\/.rels@ and
+-- @[Content_Types].xml@ when they have been read: the body the shared
+-- resolver of plan §4.3 chooses ('docxBodyResolve', the very one
+-- 'parseDocx' will use) and its relationships rank third and fourth, so a
+-- body by any name is never lost to the read caps. With 'Nothing' for both
+-- it is 'docxPartsToRead'.
+docxPartsToReadWith :: [Text] -> Maybe BS.ByteString -> Maybe BS.ByteString -> [Text]
+docxPartsToReadWith names rels ct =
+  take maxDocParts (map snd (sortOn fst [ (rank n, n) | n <- names, wanted n ]))
   where
+    lowerNames = S.fromList (map (T.toLower . T.dropWhile (== '/')) names)
+    body = fmap (T.toLower . T.dropWhile (== '/')) (docxBodyResolve names rels ct)
+    bodyRels = fmap relsPartFor body
     wanted n =
       let l = T.toLower n
       in (".xml" `T.isSuffixOf` l || ".rels" `T.isSuffixOf` l)
          && not (any (`T.isInfixOf` l) ["/media/", "/embeddings/", "/fonts/", "customxml/"])
-    rank :: Text -> (Int, Text)
+    auxiliary base = any (`T.isPrefixOf` base)
+      [ "styles", "numbering", "settings", "fonttable", "theme", "footnotes", "endnotes"
+      , "header", "footer", "comments", "websettings", "people", "glossary", "item"
+      , "customizations", "vbadata", "keymapcustomizations", "app.xml", "core.xml", "custom.xml" ]
+    -- A body by another name: a part at most one directory deep, with
+    -- relationships of its own, that is none of the known auxiliary parts.
+    likelyBody l =
+      let base = snd (T.breakOnEnd "/" l)
+      in ".xml" `T.isSuffixOf` l && T.count "/" l <= 1 && not (auxiliary base)
+         && not ("docprops/" `T.isPrefixOf` l) && l /= "[content_types].xml"
+         && S.member (relsPartFor l) lowerNames
+    rank :: Text -> (Int, Int, Text)
     rank n =
-      let l = T.toLower n
+      let l = T.toLower (T.dropWhile (== '/') n)
           base = snd (T.breakOnEnd "/" l)
-          tier :: Int
-          tier | l == "[content_types].xml" = 0
-               | l == "_rels/.rels" = 1
-               | base == "document.xml" = 2
-               | base == "document.xml.rels" = 3
-               | base `elem` ["styles.xml", "numbering.xml", "settings.xml", "fonttable.xml"] = 4
-               | "theme" `T.isPrefixOf` base = 4
-               | "footnotes" `T.isPrefixOf` base || "endnotes" `T.isPrefixOf` base = 5
-               | "header" `T.isPrefixOf` base || "footer" `T.isPrefixOf` base = 6
-               | "docprops/" `T.isPrefixOf` l = 7
-               | otherwise = 8
-      in (tier, l)
+          tier :: (Int, Int)
+          tier | l == "[content_types].xml" = (0, 0)
+               | l == "_rels/.rels" = (1, 0)
+               | Just l == body = (2, 0)
+               | Just l == bodyRels = (3, 0)
+               | base == "document.xml" = (2, 1)
+               | base == "document.xml.rels" = (3, 1)
+               | likelyBody l = (2, 2)
+               | Just p <- T.stripSuffix ".rels" l, likelyBody (unRels p) = (3, 2)
+               | base `elem` ["styles.xml", "numbering.xml", "settings.xml", "fonttable.xml"] = (4, 0)
+               | "theme" `T.isPrefixOf` base = (4, 0)
+               | "footnotes" `T.isPrefixOf` base || "endnotes" `T.isPrefixOf` base = (5, 0)
+               | "header" `T.isPrefixOf` base || "footer" `T.isPrefixOf` base = (6, 0)
+               | "docprops/" `T.isPrefixOf` l = (7, 0)
+               | otherwise = (8, 0)
+      in (fst tier, snd tier, l)
+    -- "word/_rels/main.xml" (a .rels name less its suffix) to "word/main.xml".
+    unRels p = case T.breakOnEnd "_rels/" p of
+      (pre, rest) | not (T.null pre) -> T.dropEnd 6 pre <> rest
+      _ -> p
 
 -- | Parse a package into its resolved model.
 --
