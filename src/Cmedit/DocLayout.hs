@@ -74,7 +74,9 @@ import Cmedit.DocLayoutTypes
 import Cmedit.DocModel
 import Cmedit.DocObject (ObjResult(..), TextExtent(..), TextKit(..))
 import Cmedit.Font (fontMatrix, glyphPath)
-import Cmedit.Geom (Affine(..), Pt(..), Rect(..), composeA, pathBounds, rectPath, scaleA, transformPath, translateA)
+import Cmedit.FontCore (Font(..))
+import Data.Bits (testBit)
+import Cmedit.Geom (Affine(..), Path, Pt(..), Rect(..), composeA, pathBounds, rectPath, scaleA, transformPath, translateA)
 import Cmedit.MathLayout (layoutMath)
 import Cmedit.Scene (Cmd(..), Color(..), FillRule(..), Glyph(..), Paint(..), black, white)
 import Cmedit.TextShape
@@ -1539,7 +1541,7 @@ mkLayoutEnv :: FaceTable -> DocModel -> LayoutEnv
 mkLayoutEnv faces dm = env
   where
     env = LayoutEnv
-      { leFaces = faces
+      { leFaces = shareOutlines faces
       , leBreaks = breakRulesFor (dmSettings dm)
       , leHdrFtr = hf
       , leTables = tbls
@@ -1559,6 +1561,37 @@ mkLayoutEnv faces dm = env
     look msid sp = case msid of
       Nothing -> 0
       Just sid -> M.findWithDefault 0 (sid, sectBodyWidth sp) memo
+
+-- | Give every font program of a face table one shared outline per glyph:
+-- a glyph's 'glyphPath' is decoded the first time any page asks for it and
+-- the same 'Path' is reused by every later occurrence, page and paint (the
+-- PDF renderer's per-font table, here per program and lazy). Faces sharing
+-- a program (a synthesised bold beside the plain face) share its table.
+-- Outlines are unchanged, so pixels are too; the scene's glyph cache keys
+-- were already stable ('Cmedit.DocPaint.faceGlyphKey').
+shareOutlines :: FaceTable -> FaceTable
+shareOutlines ft = ft { ftFaces = IM.map share (ftFaces ft) }
+  where
+    programs = IM.fromList [ (dfProgram f, memoFont (dfFont f)) | f <- IM.elems (ftFaces ft) ]
+    share f = f { dfFont = IML.findWithDefault (dfFont f) (dfProgram f) programsL }
+    programsL = IML.fromList (IM.toList programs)
+
+-- A font whose glyph programs are each decoded once: a lazily built binary
+-- trie over the glyph id (17 levels, ids below 2^17), so only the glyphs
+-- used ever cost anything.
+memoFont :: Font -> Font
+memoFont fnt = fnt { fnGlyph = \g -> if g < 0 || g >= 131072 then fnGlyph fnt g else lookupT trie 17 g }
+  where
+    trie = build 17 0
+    build :: Int -> Int -> GTrie
+    build 0 p = GLeaf (fnGlyph fnt p)
+    build d p = GNode (build (d - 1) (2 * p)) (build (d - 1) (2 * p + 1))
+    lookupT t d g = case t of
+      GLeaf x -> x
+      GNode l r -> if testBit g (d - 1) then lookupT r (d - 1) g else lookupT l (d - 1) g
+
+-- Lazy in both children and the leaf: built only where it is walked.
+data GTrie = GNode GTrie GTrie | GLeaf Path
 
 -- A header or footer story's height at a width, with "999" for page numbers.
 measureHF :: Cx -> DocModel -> (Int, Twip64) -> Twip64

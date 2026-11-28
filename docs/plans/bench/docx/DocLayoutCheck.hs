@@ -50,6 +50,8 @@ import System.Environment (getArgs)
 import System.Exit (exitFailure)
 import System.FilePath ((</>), takeBaseName)
 import System.IO
+import System.Mem (performMajorGC)
+import GHC.Stats (getRTSStats, RTSStats(..), GCDetails(..))
 
 import Cmedit.Deflate (zlibCompress)
 import Cmedit.DocLayout
@@ -69,7 +71,8 @@ import Cmedit.TextShape
 import qualified Cmedit.Zip as Z
 
 data Opts = Opts
-  { oDump  :: Maybe FilePath
+  { oHeap  :: Bool
+  , oDump  :: Maybe FilePath
   , oPages :: Maybe FilePath
   , oDpi   :: Double
   , oIn    :: Maybe FilePath
@@ -81,6 +84,7 @@ parseArgs as o = case as of
   ("--pages-dir" : d : r) -> parseArgs r o { oPages = Just d }
   ("--dpi" : d : r) -> parseArgs r o { oDpi = read d }
   ("--timing" : r) -> parseArgs r o
+  ("--heap" : r) -> parseArgs r o { oHeap = True }
   (f : r) -> parseArgs r o { oIn = Just f }
   [] -> o
 
@@ -88,7 +92,7 @@ main :: IO ()
 main = do
   hSetBuffering stderr LineBuffering
   args <- getArgs
-  let o = parseArgs args (Opts Nothing Nothing 96 Nothing)
+  let o = parseArgs args (Opts False Nothing Nothing 96 Nothing)
   path <- maybe (hPutStrLn stderr "usage: DocLayoutCheck --dump OUT.json [--pages-dir DIR --dpi 96] INPUT.docx" >> exitFailure) pure (oIn o)
   t0 <- getMonotonicTime
   bytes <- BS.readFile path
@@ -127,6 +131,26 @@ main = do
     let penv = PaintEnv { peEnv = env, peImage = const Nothing, peSvg = const Nothing, peTotalPages = Just n, peSectPages = const Nothing }
         js = dumpJson (takeBaseName path) ft n (pageTextFlow penv dm) layouts
     BB.writeFile out js
+  -- --heap: paint every page, keep the scenes (as the page view keeps its
+  -- cache), force them by rasterising, and report the live heap they hold
+  -- (run with +RTS -T).
+  when (oHeap o) $ do
+    _ <- evaluate (length (show layouts))
+    performMajorGC
+    s0 <- getRTSStats
+    let pe0 = PaintEnv { peEnv = env, peImage = const Nothing, peSvg = const Nothing, peTotalPages = Just n, peSectPages = const Nothing }
+        scenes = [ fst (paintPage pe0 dm pl) | pl <- layouts ]
+    forM_ scenes $ \sc -> do
+      let (img, _) = renderScene (defaultRenderOpts 64 80 (scaleA 0.1 0.1)) sc
+      _ <- evaluate (imgW img)
+      pure ()
+    performMajorGC
+    s1 <- getRTSStats
+    hPutStrLn stderr ("heap: " ++ show (length scenes) ++ " scenes retained, live "
+                      ++ show (gcdetails_live_bytes (gc s1) `div` 1024) ++ " KiB (layouts alone "
+                      ++ show (gcdetails_live_bytes (gc s0) `div` 1024) ++ " KiB)")
+    _ <- evaluate (length (concatMap scCmds scenes))
+    pure ()
   forM_ (oPages o) $ \dir -> do
     createDirectoryIfMissing True dir
     let digits = length (show n)
