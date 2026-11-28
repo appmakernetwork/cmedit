@@ -18,8 +18,9 @@ Checks:
      placements; S and a drag select (status reports a selection, or that
      the box holds no text); Ctrl+Q deletes the placements.
   c. Ctrl+Q mid-pagination of the largest fixture quits within 1 s.
-  d. An idle page view uses no CPU (< 5% over 2 s) and the resident set
-     does not grow when the document is closed (printed: before/after).
+  d. An idle page view uses no CPU (< 5% over 2 s); after the editor's idle
+     collection on each side of closing the document, the live heap drops
+     by at least half and the resident set does not grow (about 75 s).
   e. Switching to another file cancels a pagination in progress (no CPU
      spent while away); switching back resumes it and it finishes.
 
@@ -257,10 +258,32 @@ def scenario_quit_mid_pagination():
         shutil.rmtree(home, ignore_errors=True)
 
 
-def scenario_idle_and_close():
-    home, p = setup("docx-view = page\n", "prose_12p_sans.docx")
+def major_gcs(path):
+    """The (live bytes, elapsed seconds) of each major collection in a
+    +RTS -S log so far."""
+    out = []
     try:
-        s = RawSession(home, [p], rows=ROWS, cols=COLS)
+        with open(path) as f:
+            for line in f:
+                if "(Gen:  1)" in line:
+                    parts = line.split()
+                    out.append((int(parts[2]), float(parts[6])))
+    except OSError:
+        pass
+    return out
+
+
+def scenario_idle_and_close():
+    """Idle CPU, then the memory a document holds, measured after a major
+    collection on each side of closing it (the editor's idle collection runs
+    30 s after the last work): the live heap must drop when the document is
+    closed, and the resident set must not grow. Sampling RSS straight after
+    the close compares a heap that has never been collected with one that has
+    just been, which reads as growth whether or not anything is retained."""
+    home, p = setup("docx-view = page\n", "prose_12p_sans.docx")
+    gclog = os.path.join(home, "gc.log")
+    try:
+        s = RawSession(home, [p, "+RTS", "-S" + gclog, "-RTS"], rows=ROWS, cols=COLS)
         try:
             kitty_replies(s)
             check(s.wait_screen("Page 1/", 10), "the page view did not open")
@@ -273,12 +296,20 @@ def scenario_idle_and_close():
             cpu = (c1 - c0) / ticks / 2.0
             print("  idle CPU over 2 s: %.1f%%" % (cpu * 100))
             check(cpu < 0.05, "an idle page view keeps the CPU busy (%.1f%%)" % (cpu * 100))
+            n0 = len(major_gcs(gclog))
+            check(s.until(lambda: len(major_gcs(gclog)) > n0, 45), "no idle collection with the document open")
+            live_open = major_gcs(gclog)[-1][0]
             before = rss_kb(s.pid)
             s.send(CTRL_W)
-            s.pump(1.5)
+            s.pump(1.0)
+            n1 = len(major_gcs(gclog))
+            check(s.until(lambda: len(major_gcs(gclog)) > n1, 45), "no idle collection after closing")
+            live_closed = major_gcs(gclog)[-1][0]
             after = rss_kb(s.pid)
-            print("  RSS with the document open %d KB, after closing it %d KB" % (before, after))
-            check(after <= before + 4096, "closing the document grew the resident set")
+            print("  after an idle collection: document open %d KB live, %d KB RSS; closed %d KB live, %d KB RSS"
+                  % (live_open // 1024, before, live_closed // 1024, after))
+            check(live_closed < live_open // 2, "closing the document did not release its heap")
+            check(after <= before + 2048, "closing the document grew the resident set")
             s.send(CTRL_Q)
             check(s.wait_exit(5), "did not quit")
         finally:
