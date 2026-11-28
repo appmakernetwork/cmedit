@@ -444,36 +444,33 @@ trFull = Just (v "l", v "t", v "r", v "b")
 trBox :: Text -> Text -> Text -> Text -> Maybe (GeomVal, GeomVal, GeomVal, GeomVal)
 trBox a b c d = Just (v a, v b, v c, v d)
 
-regPolyWithTr :: Int -> Double -> PresetDef
-regPolyWithTr n startDeg =
-  let pts = [ let ang = (startDeg + fromIntegral i * 360.0 / fromIntegral n) * pi / 180.0
-                  x = round (10800.0 + 10800.0 * cos ang) :: Int
-                  y = round (10800.0 + 10800.0 * sin ang) :: Int
-              in pl x y
-            | i <- [0 .. n - 1] ]
-      cmds = case pts of
-               (p0 : ps) -> mv p0 : map ln ps ++ [cl]
-               [] -> []
-      gds = [ g "ir" "+- r 0 wd6", g "ib" "+- b 0 hd6" ]
-  in PresetDef [] gds [path21600 cmds] (trBox "wd6" "hd6" "ir" "ib")
-
 -- Parameterized n-pointed star matching ECMA-376 starN semantics:
--- adj in [0..50000] controls inner radius (iwd2 = w * a / 100000).
-starDef :: Int -> Int -> PresetDef
-starDef n defAdj =
-  let gds0 = [ g "a"    "pin 0 adj 50000"
-             , g "iwd2" "*/ w a 100000"
-             , g "ihd2" "*/ h a 100000"
+-- adj in [0..50000] controls inner radius; hf/vf scale the outer bounding
+-- ellipse so odd/non-4k stars touch all four sides of the shape extent box.
+starDef :: Int -> Int -> Int -> Int -> Bool -> PresetDef
+starDef n defAdj hf vf shiftVc =
+  let avs = [("adj", defAdj)]
+         ++ [("hf", hf) | hf /= 100000]
+         ++ [("vf", vf) | vf /= 100000]
+      swd2Expr = if hf /= 100000 then "*/ wd2 hf 100000" else "val wd2"
+      shd2Expr = if vf /= 100000 then "*/ hd2 vf 100000" else "val hd2"
+      ycExpr   = if shiftVc      then "val shd2"          else "val vc"
+      gds0 = [ g "a"    "pin 0 adj 50000"
+             , g "swd2" swd2Expr
+             , g "shd2" shd2Expr
+             , g "syc"  ycExpr
+             , g "iwd2" "*/ swd2 a 50000"
+             , g "ihd2" "*/ shd2 a 50000"
              , g "il"   "+- hc 0 iwd2"
              , g "ir"   "+- hc iwd2 0"
-             , g "it"   "+- vc 0 ihd2"
-             , g "ib"   "+- vc ihd2 0"
+             , g "it"   "+- syc 0 ihd2"
+             , g "ib"   "+- syc ihd2 0"
              ]
       stepAng = 21600000.0 / fromIntegral (2 * n)
       mkVert i =
         let ang = round (16200000.0 + fromIntegral i * stepAng) `mod` 21600000 :: Int
-            rx = if even i then "wd2" else "iwd2"
-            ry = if even i then "hd2" else "ihd2"
+            rx = if even i then "swd2" else "iwd2"
+            ry = if even i then "shd2" else "ihd2"
             si = T.pack (show i)
             dx = "dx" <> si
             dy = "dy" <> si
@@ -483,7 +480,7 @@ starDef n defAdj =
         in ( [ g dx ("cos " <> rx <> " " <> angT)
              , g dy ("sin " <> ry <> " " <> angT)
              , g px ("+- hc " <> dx <> " 0")
-             , g py ("+- vc " <> dy <> " 0")
+             , g py ("+- syc " <> dy <> " 0")
              ]
            , p px py )
       verts = map mkVert [0 .. 2 * n - 1]
@@ -491,7 +488,7 @@ starDef n defAdj =
       cmds = case map snd verts of
                (p0 : ps) -> mv p0 : map ln ps ++ [cl]
                [] -> []
-  in PresetDef [("adj", defAdj)] gds [pathN cmds] (trBox "il" "it" "ir" "ib")
+  in PresetDef avs gds [pathN cmds] (trBox "il" "it" "ir" "ib")
 
 ------------------------------------------------------------------------------
 -- Built-in ECMA-376 preset table
@@ -717,7 +714,24 @@ presetTable = M.fromList
         , ln (p "r" "vc"), ln (p "x2" "b"), ln (p "x1" "b"), cl ] ]
       (trBox "x1" "t" "x2" "b"))
 
-  , ("heptagon", regPolyWithTr 7 (-90))
+  , ("heptagon", PresetDef [("hf", 102572), ("vf", 105210)]
+      [ g "swd2" "*/ wd2 hf 100000"
+      , g "shd2" "*/ hd2 vf 100000"
+      , g "dx1"  "*/ swd2 97493 100000"
+      , g "dx2"  "*/ swd2 78183 100000"
+      , g "dx3"  "*/ swd2 43388 100000"
+      , g "dy1"  "*/ shd2 62349 100000"
+      , g "dy2"  "*/ shd2 22252 100000"
+      , g "dy3"  "*/ shd2 90097 100000"
+      , g "x1"   "+- hc 0 dx1", g "x2" "+- hc 0 dx2", g "x3" "+- hc 0 dx3"
+      , g "x4"   "+- hc dx3 0", g "x5" "+- hc dx2 0", g "x6" "+- hc dx1 0"
+      , g "y1"   "+- shd2 0 dy1", g "y2" "+- shd2 dy2 0", g "y3" "+- shd2 dy3 0"
+      ]
+      [ pathN
+        [ mv (p "x1" "y2"), ln (p "x2" "y1"), ln (p "hc" "t")
+        , ln (p "x5" "y1"), ln (p "x6" "y2"), ln (p "x4" "y3")
+        , ln (p "x3" "y3"), cl ] ]
+      (trBox "x2" "y1" "x5" "y3"))
 
   , ("octagon", PresetDef [("adj", 29289)]
       [ g "a"  "pin 0 adj 50000"
@@ -733,8 +747,35 @@ presetTable = M.fromList
         , ln (p "r" "y2"), ln (p "x2" "b"), ln (p "dx" "b"), ln (p "l" "y2"), cl ] ]
       (trBox "il" "il" "ir" "ib"))
 
-  , ("decagon", regPolyWithTr 10 (-90))
-  , ("dodecagon", regPolyWithTr 12 (-75))
+  , ("decagon", PresetDef [("vf", 105146)]
+      [ g "shd2" "*/ hd2 vf 100000"
+      , g "dx1"  "cos wd2 2160000"
+      , g "dx2"  "cos wd2 4320000"
+      , g "x1"   "+- hc 0 dx1", g "x2" "+- hc 0 dx2"
+      , g "x3"   "+- hc dx2 0", g "x4" "+- hc dx1 0"
+      , g "dy1"  "sin shd2 4320000"
+      , g "dy2"  "sin shd2 2160000"
+      , g "y1"   "+- vc 0 dy1", g "y2" "+- vc 0 dy2"
+      , g "y3"   "+- vc dy2 0", g "y4" "+- vc dy1 0"
+      ]
+      [ pathN
+        [ mv (p "l" "vc"), ln (p "x1" "y2"), ln (p "x2" "y1")
+        , ln (p "x3" "y1"), ln (p "x4" "y2"), ln (p "r" "vc")
+        , ln (p "x4" "y3"), ln (p "x3" "y4"), ln (p "x2" "y4")
+        , ln (p "x1" "y3"), cl ] ]
+      (trBox "x1" "y2" "x4" "y3"))
+
+  , ("dodecagon", PresetDef []
+      [ g "x1" "*/ w 2894 21600",  g "x2" "*/ w 7906 21600"
+      , g "x3" "*/ w 13694 21600", g "x4" "*/ w 18706 21600"
+      , g "y1" "*/ h 2894 21600",  g "y2" "*/ h 7906 21600"
+      , g "y3" "*/ h 13694 21600", g "y4" "*/ h 18706 21600"
+      ]
+      [ pathN
+        [ mv (p "l" "y2"), ln (p "x1" "y1"), ln (p "x2" "t"), ln (p "x3" "t")
+        , ln (p "x4" "y1"), ln (p "r" "y2"), ln (p "r" "y3"), ln (p "x4" "y4")
+        , ln (p "x3" "b"), ln (p "x2" "b"), ln (p "x1" "y4"), ln (p "l" "y3"), cl ] ]
+      (trBox "x1" "y1" "x4" "y4"))
 
   , ("plus", PresetDef [("adj", 25000)]
       [ g "a"  "pin 0 adj 50000"
@@ -751,16 +792,16 @@ presetTable = M.fromList
     -- =====================================================================
     -- Stars
     -- =====================================================================
-  , ("star4",  starDef 4  12500)
-  , ("star5",  starDef 5  19098)
-  , ("star6",  starDef 6  28868)
-  , ("star7",  starDef 7  34601)
-  , ("star8",  starDef 8  37500)
-  , ("star10", starDef 10 42533)
-  , ("star12", starDef 12 37500)
-  , ("star16", starDef 16 37500)
-  , ("star24", starDef 24 37500)
-  , ("star32", starDef 32 37500)
+  , ("star4",  starDef 4  12500 100000 100000 False)
+  , ("star5",  starDef 5  19098 105146 110557 True)
+  , ("star6",  starDef 6  28868 115470 100000 False)
+  , ("star7",  starDef 7  34601 102572 105210 True)
+  , ("star8",  starDef 8  37500 100000 100000 False)
+  , ("star10", starDef 10 42533 105146 100000 False)
+  , ("star12", starDef 12 37500 100000 100000 False)
+  , ("star16", starDef 16 37500 100000 100000 False)
+  , ("star24", starDef 24 37500 100000 100000 False)
+  , ("star32", starDef 32 37500 100000 100000 False)
 
     -- =====================================================================
     -- Block Arrows
@@ -1891,20 +1932,27 @@ presetTable = M.fromList
   , ("noSmoking", PresetDef [("adj", 18750)]
       [ g "a"    "pin 0 adj 50000"
       , g "dr"   "*/ ss a 100000"
-      , g "iwd20" "+- wd2 0 dr"
-      , g "ihd20" "+- hd2 0 dr"
-      , g "iwd2" "max 0 iwd20"
-      , g "ihd2" "max 0 ihd20"
-      , g "x1"   "+- hc 0 iwd2"
-      , g "idx"  "cos iwd2 2700000"
-      , g "idy"  "sin ihd2 2700000"
+      , g "rx0"  "+- wd2 0 dr", g "ry0" "+- hd2 0 dr"
+      , g "rx"   "max 0 rx0",   g "ry"  "max 0 ry0"
+      , g "ang"  "at2 w h"
+      , g "cx1"  "cos ry ang",  g "cy1" "sin rx ang"
+      , g "m1"   "mod cx1 cy1 0"
+      , g "r1"   "*/ rx ry m1"
+      , g "dr2"  "*/ dr 1 2"
+      , g "dang" "at2 r1 dr2"
+      , g "d2"   "*/ dang 2 1"
+      , g "sw"   "+- -10800000 d2 0"
+      , g "st1"  "+- ang 0 dang"
+      , g "st2"  "+- st1 0 10800000"
+      , g "cx2"  "cos ry st1",  g "cy2" "sin rx st1"
+      , g "m2"   "mod cx2 cy2 0"
+      , g "r2"   "*/ rx ry m2"
+      , g "dx"   "cos r2 st1",  g "dy"  "sin r2 st1"
+      , g "x1"   "+- hc dx 0",  g "y1"  "+- vc dy 0"
+      , g "x2"   "+- hc 0 dx",  g "y2"  "+- vc 0 dy"
+      , g "idx"  "cos wd2 2700000", g "idy" "sin hd2 2700000"
       , g "il"   "+- hc 0 idx", g "ir" "+- hc idx 0"
       , g "it"   "+- vc 0 idy", g "ib" "+- vc idy 0"
-      , g "bar"  "*/ dr 1 2"
-      , g "bx1"  "+- il bar 0", g "by1" "+- it 0 bar"
-      , g "bx2"  "+- ir bar 0", g "by2" "+- ib 0 bar"
-      , g "bx3"  "+- ir 0 bar", g "by3" "+- ib bar 0"
-      , g "bx4"  "+- il 0 bar", g "by4" "+- it bar 0"
       ]
       [ pathN
         [ mv (p "l" "vc")
@@ -1912,15 +1960,11 @@ presetTable = M.fromList
         , arc (v "wd2") (v "hd2") (v "3cd4") (v "cd4")
         , arc (v "wd2") (v "hd2") (lit 0) (v "cd4")
         , arc (v "wd2") (v "hd2") (v "cd4") (v "cd4"), cl
-        , mv (p "x1" "vc")
-        , arc (v "iwd2") (v "ihd2") (v "cd2") (lit (-5400000))
-        , arc (v "iwd2") (v "ihd2") (v "cd4") (lit (-5400000))
-        , arc (v "iwd2") (v "ihd2") (lit 0) (lit (-5400000))
-        , arc (v "iwd2") (v "ihd2") (v "3cd4") (lit (-5400000)), cl
-        ]
-      , pathN
-        [ mv (p "bx1" "by1"), ln (p "bx2" "by2"), ln (p "bx3" "by3"), ln (p "bx4" "by4"), cl ]
-      ]
+        , mv (p "x1" "y1")
+        , arc (v "rx") (v "ry") (v "st1") (v "sw"), cl
+        , mv (p "x2" "y2")
+        , arc (v "rx") (v "ry") (v "st2") (v "sw"), cl
+        ] ]
       (trBox "il" "it" "ir" "ib"))
 
   , ("blockArc", PresetDef [("adj1", 10800000), ("adj2", 0), ("adj3", 25000)]
@@ -2079,60 +2123,51 @@ presetTable = M.fromList
       (trBox "il" "it" "ir" "ib"))
 
   , ("sun", PresetDef [("adj", 25000)]
-      [ g "a"  "pin 12500 adj 37500"
-      , g "dx" "*/ w a 100000"
-      , g "dy" "*/ h a 100000"
-      , g "crx0" "+- wd2 0 dx"
-      , g "cry0" "+- hd2 0 dy"
-      , g "crx" "max 0 crx0"
-      , g "cry" "max 0 cry0"
-      , g "cx0" "+- hc 0 crx"
-      , g "idx" "cos crx 2700000", g "idy" "sin cry 2700000"
-      , g "il" "+- hc 0 idx", g "ir" "+- hc idx 0"
-      , g "it" "+- vc 0 idy", g "ib" "+- vc idy 0"
-      , g "rx0" "*/ w 6 100", g "ry0" "*/ h 6 100"
-      , g "xL" "+- hc 0 rx0", g "xR" "+- hc rx0 0"
-      , g "yT" "+- vc 0 ry0", g "yB" "+- vc ry0 0"
-      , g "yTopIn" "*/ dy 80 100", g "yBotIn" "+- b 0 yTopIn"
-      , g "xLftIn" "*/ dx 80 100", g "xRgtIn" "+- r 0 xLftIn"
-      , g "d45x" "cos wd2 2700000", g "d45y" "sin hd2 2700000"
-      , g "irx" "+- wd2 0 xLftIn", g "iry" "+- hd2 0 yTopIn"
-      , g "d45ix" "cos irx 2700000", g "d45iy" "sin iry 2700000"
-      , g "neX" "+- hc d45x 0",   g "neY" "+- vc 0 d45y"
-      , g "seX" "+- hc d45x 0",   g "seY" "+- vc d45y 0"
-      , g "swX" "+- hc 0 d45x",   g "swY" "+- vc d45y 0"
-      , g "nwX" "+- hc 0 d45x",   g "nwY" "+- vc 0 d45y"
-      , g "neBx" "+- hc d45ix 0", g "neBy" "+- vc 0 d45iy"
-      , g "seBx" "+- hc d45ix 0", g "seBy" "+- vc d45iy 0"
-      , g "swBx" "+- hc 0 d45ix", g "swBy" "+- vc d45iy 0"
-      , g "nwBx" "+- hc 0 d45ix", g "nwBy" "+- vc 0 d45iy"
-      , g "rxH" "*/ rx0 7 10", g "ryH" "*/ ry0 7 10"
-      , g "ne1x" "+- neBx 0 rxH", g "ne1y" "+- neBy 0 ryH"
-      , g "ne2x" "+- neBx rxH 0", g "ne2y" "+- neBy ryH 0"
-      , g "se1x" "+- seBx rxH 0", g "se1y" "+- seBy 0 ryH"
-      , g "se2x" "+- seBx 0 rxH", g "se2y" "+- seBy ryH 0"
-      , g "sw1x" "+- swBx rxH 0", g "sw1y" "+- swBy ryH 0"
-      , g "sw2x" "+- swBx 0 rxH", g "sw2y" "+- swBy 0 ryH"
-      , g "nw1x" "+- nwBx 0 rxH", g "nw1y" "+- nwBy ryH 0"
-      , g "nw2x" "+- nwBx rxH 0", g "nw2y" "+- nwBy 0 ryH"
+      [ g "a"   "pin 12500 adj 46875"
+      , g "r0"  "+- 50000 0 a"
+      , g "g2"  "*/ r0 30274 32768"
+      , g "g3"  "*/ r0 12540 32768"
+      , g "g6"  "+- 50000 0 g2"
+      , g "g7"  "+- 50000 0 g3"
+      , g "g8"  "*/ r0 23170 32768"
+      , g "g9"  "+- 50000 g8 0"
+      , g "g10" "+- 50000 0 g8"
+      , g "g11" "*/ g6 3 4"
+      , g "g12" "*/ g7 3 4"
+      , g "g13" "+- g11 3662 0"
+      , g "g14" "+- g12 3662 0"
+      , g "g15" "+- g12 12500 0"
+      , g "g16" "+- 100000 0 g11"
+      , g "g17" "+- 100000 0 g13"
+      , g "g18" "+- 100000 0 g14"
+      , g "g19" "+- 100000 0 g15"
+      , g "xD2" "*/ w 18436 21600", g "yD1" "*/ h 3163 21600"
+      , g "xD1" "*/ w 3163 21600",  g "yD2" "*/ h 18436 21600"
+      , g "ir"  "*/ w g9 100000",   g "il"  "*/ w g10 100000"
+      , g "x1"  "*/ w g11 100000",  g "x2"  "*/ w g13 100000"
+      , g "x3"  "*/ w g14 100000",  g "x4"  "*/ w g15 100000"
+      , g "x8"  "*/ w g16 100000",  g "x7"  "*/ w g17 100000"
+      , g "x6"  "*/ w g18 100000",  g "x5"  "*/ w g19 100000"
+      , g "cx0" "*/ w a 100000"
+      , g "crx" "*/ w r0 100000",   g "cry" "*/ h r0 100000"
+      , g "ib"  "*/ h g9 100000",   g "it"  "*/ h g10 100000"
+      , g "y1"  "*/ h g11 100000",  g "y2"  "*/ h g13 100000"
+      , g "y3"  "*/ h g14 100000",  g "y4"  "*/ h g15 100000"
+      , g "y8"  "*/ h g16 100000",  g "y7"  "*/ h g17 100000"
+      , g "y6"  "*/ h g18 100000",  g "y5"  "*/ h g19 100000"
       ]
       [ pathN
-        [ mv (p "cx0" "vc")
-        , arc (v "crx") (v "cry") (v "cd2") (v "cd4")
-        , arc (v "crx") (v "cry") (v "3cd4") (v "cd4")
-        , arc (v "crx") (v "cry") (lit 0) (v "cd4")
-        , arc (v "crx") (v "cry") (v "cd4") (v "cd4"), cl ]
-      , pathN
-        [ mv (p "hc" "t"), ln (p "xR" "yTopIn"), ln (p "xL" "yTopIn"), cl
-        , mv (p "hc" "b"), ln (p "xL" "yBotIn"), ln (p "xR" "yBotIn"), cl
-        , mv (p "l" "vc"), ln (p "xLftIn" "yT"), ln (p "xLftIn" "yB"), cl
-        , mv (p "r" "vc"), ln (p "xRgtIn" "yB"), ln (p "xRgtIn" "yT"), cl
-        , mv (p "neX" "neY"), ln (p "ne1x" "ne1y"), ln (p "ne2x" "ne2y"), cl
-        , mv (p "seX" "seY"), ln (p "se1x" "se1y"), ln (p "se2x" "se2y"), cl
-        , mv (p "swX" "swY"), ln (p "sw1x" "sw1y"), ln (p "sw2x" "sw2y"), cl
-        , mv (p "nwX" "nwY"), ln (p "nw1x" "nw1y"), ln (p "nw2x" "nw2y"), cl
-        ]
-      ]
+        [ mv (p "r" "vc"),   ln (p "x8" "y5"), ln (p "x8" "y4"), cl
+        , mv (p "xD2" "yD1"),ln (p "x7" "y3"), ln (p "x6" "y2"), cl
+        , mv (p "hc" "t"),   ln (p "x5" "y1"), ln (p "x4" "y1"), cl
+        , mv (p "xD1" "yD1"),ln (p "x3" "y2"), ln (p "x2" "y3"), cl
+        , mv (p "l" "vc"),   ln (p "x1" "y4"), ln (p "x1" "y5"), cl
+        , mv (p "xD1" "yD2"),ln (p "x2" "y6"), ln (p "x3" "y7"), cl
+        , mv (p "hc" "b"),   ln (p "x4" "y8"), ln (p "x5" "y8"), cl
+        , mv (p "xD2" "yD2"),ln (p "x6" "y7"), ln (p "x7" "y6"), cl
+        , mv (p "cx0" "vc")
+        , arc (v "crx") (v "cry") (v "cd2") (lit 21600000), cl
+        ] ]
       (trBox "il" "it" "ir" "ib"))
 
   , ("moon", PresetDef [("adj", 50000)]
@@ -2311,13 +2346,14 @@ presetTable = M.fromList
       (trBox "il" "it" "ir" "ib"))
 
   , ("mathPlus", PresetDef [("adj1", 23520)]
-      [ g "a1" "pin 0 adj1 100000"
+      [ g "a1" "pin 0 adj1 73490"
+      , g "dx" "*/ w 73490 200000"
+      , g "dy" "*/ h 73490 200000"
       , g "d"  "*/ ss a1 200000"
-      , g "x1" "+- hc 0 d", g "x2" "+- hc d 0"
-      , g "y1" "+- vc 0 d", g "y2" "+- vc d 0"
-      , g "m"  "*/ ss 10 100"
-      , g "xl" "val m", g "xr" "+- r 0 m"
-      , g "yt" "val m", g "yb" "+- b 0 m"
+      , g "xl" "+- hc 0 dx", g "xr" "+- hc dx 0"
+      , g "x1" "+- hc 0 d",  g "x2" "+- hc d 0"
+      , g "yt" "+- vc 0 dy", g "yb" "+- vc dy 0"
+      , g "y1" "+- vc 0 d",  g "y2" "+- vc d 0"
       ]
       [ pathN
         [ mv (p "xl" "y1"), ln (p "x1" "y1"), ln (p "x1" "yt"), ln (p "x2" "yt")
@@ -2328,23 +2364,29 @@ presetTable = M.fromList
   , ("mathMinus", PresetDef [("adj1", 23520)]
       [ g "a1" "pin 0 adj1 100000"
       , g "d"  "*/ h a1 200000"
-      , g "y1" "+- vc 0 d", g "y2" "+- vc d 0"
-      , g "m"  "*/ w 10 100", g "xr" "+- r 0 m"
+      , g "dx" "*/ w 73490 200000"
+      , g "y1" "+- vc 0 d",  g "y2" "+- vc d 0"
+      , g "xl" "+- hc 0 dx", g "xr" "+- hc dx 0"
       ]
-      [ pathN [mv (p "m" "y1"), ln (p "xr" "y1"), ln (p "xr" "y2"), ln (p "m" "y2"), cl] ]
-      (trBox "m" "y1" "xr" "y2"))
+      [ pathN [mv (p "xl" "y1"), ln (p "xr" "y1"), ln (p "xr" "y2"), ln (p "xl" "y2"), cl] ]
+      (trBox "xl" "y1" "xr" "y2"))
 
   , ("mathEqual", PresetDef [("adj1", 23520), ("adj2", 11760)]
-      [ g "a1" "pin 0 adj1 40000", g "a2" "pin 0 adj2 40000"
-      , g "d"  "*/ h a1 100000",   g "g0" "*/ h a2 200000"
-      , g "y2" "+- vc 0 g0", g "y1" "+- y2 0 d"
-      , g "y3" "+- vc g0 0", g "y4" "+- y3 d 0"
-      , g "m"  "*/ w 10 100", g "xr" "+- r 0 m"
+      [ g "a1"    "pin 0 adj1 36745"
+      , g "a12"   "*/ a1 2 1"
+      , g "maxA2" "+- 100000 0 a12"
+      , g "a2"    "pin 0 adj2 maxA2"
+      , g "d"     "*/ h a1 100000"
+      , g "g0"    "*/ h a2 200000"
+      , g "dx"    "*/ w 73490 200000"
+      , g "y2"    "+- vc 0 g0", g "y1" "+- y2 0 d"
+      , g "y3"    "+- vc g0 0", g "y4" "+- y3 d 0"
+      , g "xl"    "+- hc 0 dx", g "xr" "+- hc dx 0"
       ]
       [ pathN
-        [ mv (p "m" "y1"), ln (p "xr" "y1"), ln (p "xr" "y2"), ln (p "m" "y2"), cl
-        , mv (p "m" "y3"), ln (p "xr" "y3"), ln (p "xr" "y4"), ln (p "m" "y4"), cl ] ]
-      (trBox "m" "y1" "xr" "y4"))
+        [ mv (p "xl" "y1"), ln (p "xr" "y1"), ln (p "xr" "y2"), ln (p "xl" "y2"), cl
+        , mv (p "xl" "y3"), ln (p "xr" "y3"), ln (p "xr" "y4"), ln (p "xl" "y4"), cl ] ]
+      (trBox "xl" "y1" "xr" "y4"))
 
   , ("ribbon", PresetDef [("adj1", 16667), ("adj2", 50000)]
       [ g "a1" "pin 0 adj1 33333", g "a2" "pin 20000 adj2 80000"

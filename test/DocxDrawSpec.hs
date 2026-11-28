@@ -962,3 +962,40 @@ docxDrawSpec check = do
                    && nearPt c2 (Pt 100 50) 1e-3 && nearPt p3 (Pt 100 100) 1e-3
                  _ -> False
      in ok2 && all (all (isCubicPath . epPath) . grPaths) [r3, r4, r5])
+
+  check "audit: star5/star6/star7/star10 and heptagon/decagon/dodecagon touch full extent box"
+    (let touchesAll nm =
+           case grPaths (evalPreset nm [] 100 100) of
+             [ep] -> case pathBBox (epPath ep) of
+                       Just (Rect x0 y0 x1 y1) ->
+                         abs x0 <= 0.1 && abs y0 <= 0.1
+                         && abs (x1 - 100) <= 0.1 && abs (y1 - 100) <= 0.1
+                       Nothing -> False
+             _ -> False
+     in all touchesAll ["star5", "star6", "star7", "star10", "heptagon", "decagon", "dodecagon"])
+
+  check "audit: mathPlus/mathMinus/mathEqual use ECMA-376 73490/100000 span"
+    (let spanOk nm =
+           case grPaths (evalPreset nm [] 100 100) of
+             [ep] -> case pathBBox (epPath ep) of
+                       Just (Rect x0 _ x1 _) ->
+                         abs (x0 - 13.255) < 0.05 && abs (x1 - 86.745) < 0.05
+                       Nothing -> False
+             _ -> False
+     in all spanOk ["mathPlus", "mathMinus", "mathEqual"])
+
+  check "audit: noSmoking uses single path with outer ellipse and two D-shaped holes"
+    (let r = evalPreset "noSmoking" [] 100 100
+     in case grPaths r of
+          [ep] -> length (filter (\case ClosePath -> True; _ -> False) (epPath ep)) == 3
+          _ -> False)
+
+  check "audit: sun uses ECMA-376 pin 46875 and 8 rays + center circle in one path"
+    (let rDef = evalPreset "sun" [] 100 100
+         rMax = evalPreset "sun" [("adj", 46875)] 100 100
+     in case (grPaths rDef, grPaths rMax) of
+          ([epDef], [epMax]) ->
+            length (filter (\case ClosePath -> True; _ -> False) (epPath epDef)) == 9
+            && hasPtNear (Pt 25 50) 1e-2 (pathPoints (epPath epDef))
+            && hasPtNear (Pt 46.875 50) 1e-2 (pathPoints (epPath epMax))
+          _ -> False)
