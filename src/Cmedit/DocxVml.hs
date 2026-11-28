@@ -60,6 +60,18 @@ maxVmlShapes = 512
 maxCssProps :: Int
 maxCssProps = 128
 
+maxWordArtChars :: Int
+maxWordArtChars = 1024
+
+-- | VML default coordinate space is 1000×1000 (ECMA-376 Part 4 §19.1.2.19).
+defaultVmlCoordSize :: Int
+defaultVmlCoordSize = 1000
+
+sanitizeCoordSize :: (Int, Int) -> (Int, Int)
+sanitizeCoordSize (cw0, ch0) =
+  ( if cw0 <= 0 then defaultVmlCoordSize else cw0
+  , if ch0 <= 0 then defaultVmlCoordSize else ch0 )
+
 ------------------------------------------------------------------------------
 -- Entry point
 
@@ -257,7 +269,7 @@ parseVmlGroup ctx depth inGroup css el =
   let (x, y, w, h) = readShapeBox inGroup css
       (rot, fh, fv) = readTransform css
       (ox, oy) = fromMaybe (0, 0) (ownAttr "coordorigin" el >>= parseIntPair)
-      (cw, ch) = fromMaybe (1000, 1000) (ownAttr "coordsize" el >>= parseIntPair)
+      (cw, ch) = sanitizeCoordSize $ fromMaybe (defaultVmlCoordSize, defaultVmlCoordSize) (ownAttr "coordsize" el >>= parseIntPair)
       -- Store group child coordinate units as Twip64 (1:1 scaled by renderDrawing!)
       chXf = Xfrm (fromIntegral ox) (fromIntegral oy)
                   (fromIntegral (max 0 cw)) (fromIntegral (max 0 ch))
@@ -265,15 +277,15 @@ parseVmlGroup ctx depth inGroup css el =
       rawKids = take maxVmlShapes [ c | c <- childElems el, isVmlVisual c ]
       truncNote = if length [ c | c <- childElems el, isVmlVisual c ] > maxVmlShapes
                     then ["VML group child count capped"] else []
-      step (acc, ns) c =
+      parseKid c =
         let cCss = parseCssStyle (fromMaybe T.empty (ownAttr "style" c))
             (mSh, _, _, _, cns) = parseShapeNode ctx (depth + 1) True cCss c
-        in case mSh of
-             Just s  -> (s : acc, ns ++ cns)
-             Nothing -> (acc, ns ++ cns)
-      (kidsRev, kidNotes) = foldl' step ([], []) rawKids
+        in (mSh, cns)
+      kidResults = map parseKid rawKids
+      kids = [ s | (Just s, _) <- kidResults ]
+      kidNotes = concatMap snd kidResults
       xf = Xfrm x y w h rot fh fv
-  in (Just (Shape xf (SkGroup chXf (reverse kidsRev))), Nothing, w, h, truncNote ++ kidNotes)
+  in (Just (Shape xf (SkGroup chXf kids)), Nothing, w, h, truncNote ++ kidNotes)
 
 parseVmlLine
   :: VmlCtx -> Bool -> M.Map Text Text -> Element
@@ -334,10 +346,14 @@ parseVmlStandardShape ctx inGroup css el =
       (sty, styNotes) = parseVmlStyle ctx isOpenDefault el
   in case child NsV "textpath" el of
        Just tpEl ->
-         let str = T.copy (fromMaybe T.empty (ownAttr "string" tpEl))
+         let rawStr = fromMaybe T.empty (ownAttr "string" tpEl)
+             (str, waNotes) =
+               if T.compareLength rawStr maxWordArtChars == GT
+                 then (T.copy (T.take maxWordArtChars rawStr), ["WordArt text truncated"])
+                 else (T.copy rawStr, [])
              tpCss = parseCssStyle (fromMaybe T.empty (ownAttr "style" tpEl))
              rp = applyTextPathStyle (vcBase ctx) tpCss sty
-         in (Just (Shape xf (SkWordArt str rp sty)), Nothing, w, h, styNotes)
+         in (Just (Shape xf (SkWordArt str rp sty)), Nothing, w, h, styNotes ++ waNotes)
        Nothing ->
          case child NsV "imagedata" el of
            Just imgEl ->
@@ -474,7 +490,7 @@ resolveVmlShapeGeom ctx el =
              `orElse` (mTpl >>= stSpt)
              `orElse` (typeRef >>= extractSptFromTypeId)
       orig = fromMaybe (0, 0) ((ownAttr "coordorigin" el >>= parseIntPair) `orElse` (mTpl >>= stCoordOrig))
-      csize = fromMaybe (21600, 21600) ((ownAttr "coordsize" el >>= parseIntPair) `orElse` (mTpl >>= stCoordSize))
+      csize = sanitizeCoordSize $ fromMaybe (defaultVmlCoordSize, defaultVmlCoordSize) ((ownAttr "coordsize" el >>= parseIntPair) `orElse` (mTpl >>= stCoordSize))
   in case mPathTxt of
        Just ptxt | not (T.null (T.strip ptxt)) ->
          let formulas = evalVmlFormulas el (fromMaybe T.empty (ownAttr "adj" el `orElse` (mTpl >>= stAdj)))
@@ -652,9 +668,8 @@ evalOneEqn adjs fs eqn =
 -- | Parse a VML path string (@m0,0 l21600,0 21600,21600 0,21600 x e@)
 -- into 'CustPath's normalised to @[0..cw] × [0..ch]@.
 parseVmlPath :: (Int, Int) -> (Int, Int) -> M.Map Int Int -> Text -> [CustPath]
-parseVmlPath (ox, oy) (cw0, ch0) formulas ptxt =
-  let cw = max 1 (abs cw0)
-      ch = max 1 (abs ch0)
+parseVmlPath (ox, oy) csize0 formulas ptxt =
+  let (cw, ch) = sanitizeCoordSize csize0
       toks = tokenizeVmlPath formulas ptxt
   in runVmlTokens ox oy cw ch toks
 
@@ -724,7 +739,7 @@ runVmlTokens ox oy cw ch = finish . go (0, 0) (0, 0) True True [] [] 0
             "r" -> consumePairs True  curPt stPt filled stroked cmds acc cnt rest
             "c" -> consumeCubics False curPt stPt filled stroked cmds acc cnt rest
             "v" -> consumeCubics True  curPt stPt filled stroked cmds acc cnt rest
-            "qb" -> consumePairs False curPt stPt filled stroked cmds acc cnt rest
+            "qb" -> consumeQuadBezier curPt stPt filled stroked cmds acc cnt rest
             "qx" -> case takeNums 2 rest of
               Just ([x, y], r) ->
                 let (_, cy) = curPt
@@ -739,8 +754,8 @@ runVmlTokens ox oy cw ch = finish . go (0, 0) (0, 0) True True [] [] 0
                     end = mkPt x y
                 in go (x, y) stPt filled stroked (PcQuad c1 end : cmds) acc (cnt + 1) r
               _ -> go curPt stPt filled stroked cmds acc (cnt + 1) rest
-            "ae" -> consumeAngleEllipse True  curPt stPt filled stroked cmds acc cnt rest
-            "al" -> consumeAngleEllipse False curPt stPt filled stroked cmds acc cnt rest
+            "ae" -> consumeAngleEllipse False curPt stPt filled stroked cmds acc cnt rest
+            "al" -> consumeAngleEllipse True  curPt stPt filled stroked cmds acc cnt rest
             "at" -> consumeBoxArc False False curPt stPt filled stroked cmds acc cnt rest
             "ar" -> consumeBoxArc True  False curPt stPt filled stroked cmds acc cnt rest
             "wa" -> consumeBoxArc False True  curPt stPt filled stroked cmds acc cnt rest
@@ -761,6 +776,47 @@ runVmlTokens ox oy cw ch = finish . go (0, 0) (0, 0) True True [] [] 0
                 (nx, ny) = if rel then (cx + a, cy + b) else (a, b)
             in consumePairs rel (nx, ny) stPt filled stroked (PcLine (mkPt nx ny) : cmds) acc (cnt + 1) r
           _ -> go curPt stPt filled stroked cmds acc cnt ts
+
+    -- VML qb (quadraticbezier): chain of quadratic Béziers with implied
+    -- on-curve midpoints between consecutive control points (TrueType rule).
+    -- An unstarted subpath begins at the final point and closes automatically.
+    consumeQuadBezier !curPt !stPt !filled !stroked !cmds !acc !cnt ts =
+      let (accPts, rest, cnt') = collectPairs cnt [] ts
+          started = case cmds of
+                      []          -> False
+                      PcClose : _ -> False
+                      _           -> True
+      in case accPts of
+           [] -> go curPt stPt filled stroked cmds acc cnt' rest
+           endPt@(ex, ey) : more ->
+             let pts = reverse accPts
+             in if not started
+                  then case more of
+                         [] ->
+                           go endPt endPt filled stroked (PcMove (mkPt ex ey) : cmds) acc cnt' rest
+                         _ ->
+                           let cmds1 = PcMove (mkPt ex ey) : cmds
+                               cmds2 = emitQbChain pts cmds1
+                               cmds3 = PcClose : cmds2
+                           in go endPt endPt filled stroked cmds3 acc cnt' rest
+                  else
+                    let cmds' = emitQbChain pts cmds
+                    in go endPt stPt filled stroked cmds' acc cnt' rest
+
+    collectPairs !cnt accPts ts
+      | cnt >= maxPathCmds = (accPts, ts, cnt)
+      | otherwise = case takeNums 2 ts of
+          Just ([x, y], r) -> collectPairs (cnt + 1) ((x, y) : accPts) r
+          _                -> (accPts, ts, cnt)
+
+    emitQbChain :: [(Int, Int)] -> [PathCmd] -> [PathCmd]
+    emitQbChain [] acc = acc
+    emitQbChain [(ex, ey)] acc = PcLine (mkPt ex ey) : acc
+    emitQbChain [(cx, cy), (ex, ey)] acc = PcQuad (mkPt cx cy) (mkPt ex ey) : acc
+    emitQbChain ((x1, y1) : rest@((x2, y2) : _)) acc =
+      let mx = (x1 + x2) `div` 2
+          my = (y1 + y2) `div` 2
+      in emitQbChain rest (PcQuad (mkPt x1 y1) (mkPt mx my) : acc)
 
     consumeCubics rel !curPt !stPt !filled !stroked !cmds !acc !cnt ts
       | cnt >= maxPathCmds = (curPt, stPt, filled, stroked, cmds, acc)
@@ -783,12 +839,12 @@ runVmlTokens ox oy cw ch = finish . go (0, 0) (0, 0) True True [] [] 0
                 swDeg = -(fromIntegral sw65 / 65536.0 :: Double)
                 stRad = stDeg * pi / 180.0
                 enRad = (stDeg + swDeg) * pi / 180.0
-                sx = cx + round (fromIntegral rx * cos stRad)
-                sy = cy + round (fromIntegral ry * sin stRad)
-                ex = cx + round (fromIntegral rx * cos enRad)
-                ey = cy + round (fromIntegral ry * sin enRad)
-                stOoxml = round (stDeg * 60000.0) :: Int
-                swOoxml = round (swDeg * 60000.0) :: Int
+                sx = clampRound (fromIntegral cx + fromIntegral rx * cos stRad)
+                sy = clampRound (fromIntegral cy + fromIntegral ry * sin stRad)
+                ex = clampRound (fromIntegral cx + fromIntegral rx * cos enRad)
+                ey = clampRound (fromIntegral cy + fromIntegral ry * sin enRad)
+                stOoxml = clampRound (stDeg * 60000.0)
+                swOoxml = clampRound (swDeg * 60000.0)
                 lead = if moveFirst then PcMove (mkPt sx sy) else PcLine (mkPt sx sy)
                 arcCmd = PcArc (GvLit (abs rx)) (GvLit (abs ry)) (GvLit stOoxml) (GvLit swOoxml)
                 stPt' = if moveFirst then (sx, sy) else stPt
@@ -810,14 +866,14 @@ runVmlTokens ox oy cw ch = finish . go (0, 0) (0, 0) True True [] [] 0
                 sw | cwDir && sw0 < 0     = sw0 + 2 * pi
                    | not cwDir && sw0 > 0 = sw0 - 2 * pi
                    | otherwise            = sw0
-                pStartX = round (cx + rx * cos a1)
-                pStartY = round (cy + ry * sin a1)
-                pEndX   = round (cx + rx * cos (a1 + sw))
-                pEndY   = round (cy + ry * sin (a1 + sw))
-                stOoxml = round (a1 * 10800000.0 / pi) :: Int
-                swOoxml = round (sw * 10800000.0 / pi) :: Int
+                pStartX = clampRound (cx + rx * cos a1)
+                pStartY = clampRound (cy + ry * sin a1)
+                pEndX   = clampRound (cx + rx * cos (a1 + sw))
+                pEndY   = clampRound (cy + ry * sin (a1 + sw))
+                stOoxml = clampRound (a1 * 10800000.0 / pi)
+                swOoxml = clampRound (sw * 10800000.0 / pi)
                 lead = if lineFirst then PcLine (mkPt pStartX pStartY) else PcMove (mkPt pStartX pStartY)
-                arcCmd = PcArc (GvLit (round rx)) (GvLit (round ry)) (GvLit stOoxml) (GvLit swOoxml)
+                arcCmd = PcArc (GvLit (clampRound rx)) (GvLit (clampRound ry)) (GvLit stOoxml) (GvLit swOoxml)
                 stPt' = if lineFirst then stPt else (pStartX, pStartY)
             in consumeBoxArc cwDir True (pEndX, pEndY) stPt' filled stroked
                  (arcCmd : lead : cmds) acc (cnt + 1) rest
@@ -909,9 +965,9 @@ parseVmlStroke isBareImage el =
              col = withAlpha op (fromMaybe black (
                      (vSt >>= ownAttr "color" >>= parseVmlColor)
                      `orElse` (ownAttr "strokecolor" el >>= parseVmlColor)))
-             w = max 0 (fromMaybe (ptToTwip64 0.75) (
+             w = max 0 (min (ptToTwip64 1584) (fromMaybe (ptToTwip64 0.75) (
                    (vSt >>= ownAttr "weight" >>= parseCssLength)
-                   `orElse` (ownAttr "strokeweight" el >>= parseCssLength)))
+                   `orElse` (ownAttr "strokeweight" el >>= parseCssLength))))
              dash = parseVmlDash (vSt >>= ownAttr "dashstyle")
              cap = case fmap (T.toLower . T.strip) (vSt >>= ownAttr "endcap") of
                      Just "round"  -> CapRound
@@ -1133,6 +1189,11 @@ isVmlFalse t = let s = T.toLower (T.strip t) in s == "f" || s == "false" || s ==
 
 lookupCssLen :: Text -> M.Map Text Text -> Maybe Twip64
 lookupCssLen k m = M.lookup k m >>= parseCssLength
+
+clampRound :: Double -> Int
+clampRound d
+  | isNaN d || isInfinite d = 0
+  | otherwise = round (max (-1e15) (min 1e15 d))
 
 orElse :: Maybe a -> Maybe a -> Maybe a
 orElse (Just x) _ = Just x

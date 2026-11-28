@@ -43,8 +43,9 @@ module Cmedit.DocxDraw
   , drawingTextBoxesWith
   ) where
 
-import Data.List (foldl', nub, sortOn)
+import Data.List (foldl', sortOn)
 import qualified Data.Map.Strict as M
+import qualified Data.Set as S
 import Data.Maybe (fromMaybe, isJust, isNothing, mapMaybe)
 import Data.Sequence (Seq)
 import qualified Data.Sequence as Seq
@@ -82,6 +83,22 @@ maxDashEntries = 64
 
 maxTxBodyPars :: Int
 maxTxBodyPars = 256
+
+maxWordArtChars :: Int
+maxWordArtChars = 1024
+
+maxNotesPerObject :: Int
+maxNotesPerObject = 32
+
+-- | Deduplicate notes in first-seen order in O(n log k) time and cap count.
+dedupNotes :: [String] -> [String]
+dedupNotes = go S.empty 0
+  where
+    go _ _ [] = []
+    go !seen !k (x : xs)
+      | k >= maxNotesPerObject = []
+      | S.member x seen        = go seen k xs
+      | otherwise              = x : go (S.insert x seen) (k + 1) xs
 
 ------------------------------------------------------------------------------
 -- Parsing (frozen types & signatures)
@@ -147,22 +164,22 @@ parseDrawing :: DrawParseEnv -> Twip64 -> Twip64 -> Element -> (Maybe Drawing, [
 parseDrawing env w0 h0 el
   | elIs NsWps "wsp" el || elIs NsDsp "sp" el || elIs NsA "sp" el =
       let (sh, ns) = parseShapeEl env True w h el
-      in (Just (Drawing (effW sh) (effH sh) [sh]), nub ns)
+      in (Just (Drawing (effW sh) (effH sh) [sh]), dedupNotes ns)
   | elIs NsWpg "wgp" el || elIs NsA "grpSp" el || elIs NsDsp "grpSp" el =
       let (sh, ns) = parseGroupEl env 0 True w h el
-      in (Just (Drawing (effW sh) (effH sh) [sh]), nub ns)
+      in (Just (Drawing (effW sh) (effH sh) [sh]), dedupNotes ns)
   | elIs NsWpc "wpc" el || elIs NsLc "lockedCanvas" el =
       let (shapes, ns) = parseCanvasKids env 0 w h el
-      in (Just (Drawing w h shapes), nub ns)
+      in (Just (Drawing w h shapes), dedupNotes ns)
   | elIs NsPic "pic" el || elIs NsA "pic" el =
       let (sh, ns) = parsePicShape env True w h el
-      in (Just (Drawing (effW sh) (effH sh) [sh]), nub ns)
+      in (Just (Drawing (effW sh) (effH sh) [sh]), dedupNotes ns)
   | elIs NsDgm "relIds" el =
       parseSmartArtRelIds env w h el
   | elIs NsDsp "drawing" el =
       parseDspDrawing env w h el
   | otherwise =
-      (Nothing, ["unsupported drawing element: " ++ T.unpack (T.take 48 (elLocal el))])
+      (Nothing, ["unsupported drawing element"])
   where
     w = max 0 w0
     h = max 0 h0
@@ -225,7 +242,8 @@ data VmlObject
 -- | Read a VML object (@w:pict@, @w:object@, or a VML shape element).
 parseVml :: DrawParseEnv -> Element -> (Maybe VmlObject, [String])
 parseVml env el =
-  let (mRes, ns) = parseVmlWith (dpRels env) (dpTextBox env) (dpTheme env) (dpBase env) el
+  let (mRes, ns0) = parseVmlWith (dpRels env) (dpTextBox env) (dpTheme env) (dpBase env) el
+      ns = dedupNotes ns0
   in case mRes of
        Just (VmlResInline w h o) -> (Just (VmlInline w h o), ns)
        Just (VmlResFloat f)      -> (Just (VmlFloat f), ns)
@@ -237,18 +255,17 @@ parseVml env el =
 
 parseSmartArtRelIds :: DrawParseEnv -> Twip64 -> Twip64 -> Element -> (Maybe Drawing, [String])
 parseSmartArtRelIds env w h relIdsEl =
-  let mTarget = findSmartArtDrawingPart env relIdsEl
-  in case mTarget of
-       Just partName ->
-         case dpPart env partName of
-           Just (dspRoot, dspRels) ->
-             parseDspDrawing (env { dpRels = dspRels }) w h dspRoot
-           Nothing ->
-             smartArtPlaceholder w h ["SmartArt cached drawing part unavailable"]
-       Nothing ->
-         smartArtPlaceholder w h ["SmartArt cached drawing missing"]
+  case findSmartArtDrawingPart env relIdsEl of
+    Right partName ->
+      case dpPart env partName of
+        Just (dspRoot, dspRels) ->
+          parseDspDrawing (env { dpRels = dspRels }) w h dspRoot
+        Nothing ->
+          smartArtPlaceholder w h ["SmartArt cached drawing part unavailable"]
+    Left note ->
+      smartArtPlaceholder w h [note]
 
-findSmartArtDrawingPart :: DrawParseEnv -> Element -> Maybe Text
+findSmartArtDrawingPart :: DrawParseEnv -> Element -> Either String Text
 findSmartArtDrawingPart env relIdsEl =
   let viaData = do
         dmId <- attr NsR "dm" relIdsEl
@@ -262,9 +279,13 @@ findSmartArtDrawingPart env relIdsEl =
         case dpRels env relId of
           RelPart p _ -> Just p
           _           -> Nothing
-      viaKind = firstJust (\t -> case t of RelPart p _ -> Just p; _ -> Nothing)
-                          (dpRelsOfKind env "diagramDrawing")
-  in viaData `orElse` viaKind
+      candidates = [ p | RelPart p _ <- dpRelsOfKind env "diagramDrawing" ]
+  in case viaData of
+       Just p -> Right p
+       Nothing -> case candidates of
+         [p] -> Right p
+         []  -> Left "SmartArt cached drawing missing"
+         _   -> Left "SmartArt cached drawing ambiguous"
 
 smartArtPlaceholder :: Twip64 -> Twip64 -> [String] -> (Maybe Drawing, [String])
 smartArtPlaceholder w h notes =
@@ -287,10 +308,10 @@ parseDspDrawing env w h el =
                                  , xfH = if h > 0 then h else xfH xf0 }
                         else Xfrm 0 0 w h 0 False False
              in if xfW chXf > 0 && xfH chXf > 0
-                  then (Just (Drawing (xfW xf) (xfH xf) [Shape xf (SkGroup chXf kids)]), nub ns)
-                  else (Just (Drawing w h kids), nub ns)
+                  then (Just (Drawing (xfW xf) (xfH xf) [Shape xf (SkGroup chXf kids)]), dedupNotes ns)
+                  else (Just (Drawing w h kids), dedupNotes ns)
            Nothing ->
-             (Just (Drawing w h kids), nub ns)
+             (Just (Drawing w h kids), dedupNotes ns)
 
 ------------------------------------------------------------------------------
 -- Shapes, groups, locked canvas, pictures
@@ -350,13 +371,10 @@ parseGroupChildren env depth els0
           capped = take maxShapesPerDrawing relevant
           capNote = if length relevant > maxShapesPerDrawing
                       then ["drawing shape count capped"] else []
-          step (acc, ns) c =
-            let (mSh, cns) = parseChildShape env depth c
-            in case mSh of
-                 Just sh -> (sh : acc, ns ++ cns)
-                 Nothing -> (acc, ns ++ cns)
-          (shRev, childNotes) = foldl' step ([], []) capped
-      in (reverse shRev, capNote ++ childNotes)
+          results = map (parseChildShape env depth) capped
+          kids = [ sh | (Just sh, _) <- results ]
+          childNotes = concatMap snd results
+      in (kids, dedupNotes (capNote ++ childNotes))
 
 isDrawableChild :: Element -> Bool
 isDrawableChild e =
@@ -748,8 +766,8 @@ parseLineEl env phClr mBase lnEl
       in case mFill of
            Nothing -> (Nothing, fNotes)
            Just fill ->
-             let w = max 0 (fromMaybe (maybe (emuToTwip64 9525) lnWidth mBase)
-                                      (ownAttr "w" lnEl >>= readEmu))
+             let w = max 0 (min (ptToTwip64 1584) (fromMaybe (maybe (emuToTwip64 9525) lnWidth mBase)
+                                      (ownAttr "w" lnEl >>= readEmu)))
                  dash = parseDashEl (maybe DashSolid lnDash mBase) lnEl
                  cap = case ownAttr "cap" lnEl of
                          Just "rnd"  -> CapRound
@@ -1188,14 +1206,12 @@ renderDrawing env dr w0 h0 =
                | (sx /= 1 || sy /= 1) && isFinite sx && isFinite sy && sx > 0 && sy > 0 =
                    [CTransform (scaleA sx sy) rawCmds]
                | otherwise = rawCmds
-         in ObjResult w h h cmds (nub (capNote ++ rawNotes))
+         in ObjResult w h h cmds (dedupNotes (capNote ++ rawNotes))
 
 renderShapeList :: DrawEnv -> Int -> [Shape] -> ([Cmd], [String])
-renderShapeList env depth = foldl' step ([], [])
-  where
-    step (cs, ns) sh =
-      let (scs, sns) = renderShape env depth sh
-      in (cs ++ scs, ns ++ sns)
+renderShapeList env depth shapes =
+  let (css, nss) = unzip (map (renderShape env depth) shapes)
+  in (concat css, dedupNotes (concat nss))
 
 renderShape :: DrawEnv -> Int -> Shape -> ([Cmd], [String])
 renderShape env depth (Shape xf kind)
@@ -1243,8 +1259,8 @@ renderShape env depth (Shape xf kind)
              if T.null txt || bw <= 0 || bh <= 0
                then ([], [])
                else
-                 let waCmds = renderWordArt env txt rp style bw bh
-                 in if null waCmds then ([], []) else ([CTransform mat waCmds], [])
+                 let (waCmds, waNotes) = renderWordArt env txt rp style bw bh
+                 in if null waCmds then ([], waNotes) else ([CTransform mat waCmds], waNotes)
 
            SkObject obj ->
              let ow = max 0 (xfW xf)
@@ -1301,16 +1317,17 @@ renderGeom env geom style bw bh =
       in (cs, grNotes gr ++ ns, grTextRect gr)
 
 renderEvalPaths :: DrawEnv -> [EvalPath] -> ShapeStyle -> Double -> Double -> ([Cmd], [String])
-renderEvalPaths env eps style bw bh = foldl' step ([], []) eps
-  where
-    step (cs, ns) ep =
-      let (fcs, fns) = case epFillMode ep of
-                         FmNone -> ([], [])
-                         fm     -> fillEvalPath env (epPath ep) (styFill style) fm bw bh
-          scs = if epStroked ep
-                  then maybe [] (\ls -> strokeEvalPath (epPath ep) ls bw bh) (styLine style)
-                  else []
-      in (cs ++ fcs ++ scs, ns ++ fns)
+renderEvalPaths env eps style bw bh =
+  let one ep =
+        let (fcs, fns) = case epFillMode ep of
+                           FmNone -> ([], [])
+                           fm     -> fillEvalPath env (epPath ep) (styFill style) fm bw bh
+            scs = if epStroked ep
+                    then maybe [] (\ls -> strokeEvalPath (epPath ep) ls bw bh) (styLine style)
+                    else []
+        in (fcs ++ scs, fns)
+      (css, nss) = unzip (map one eps)
+  in (concat css, dedupNotes (concat nss))
 
 fillEvalPath :: DrawEnv -> Path -> Fill -> FillMod -> Double -> Double -> ([Cmd], [String])
 fillEvalPath env path fill fm bw bh
@@ -1373,7 +1390,7 @@ strokeEvalPath path ls bw bh
       in case mPaint of
            Nothing -> []
            Just paint ->
-             let lw = max 0 (twip64ToPt (lnWidth ls))
+             let lw = max 0 (min 1584.0 (twip64ToPt (lnWidth ls)))
                  dashes = dashArray (lnDash ls) (max 0.5 lw)
                  ss = StrokeStyle lw (lnCap ls) (lnJoin ls) 8 dashes 0 False
                  mainStroke = CStroke identityA ss paint path
@@ -1597,13 +1614,12 @@ textBoxMatrix xf mTr tb bw bh blH =
                   TdLrTb -> translateA innerL (innerT + dy)
                   TdTbRl -> translateA (innerL + innerW - dy) innerT `composeA` rotateA (pi / 2)
                   TdBtLr -> translateA (innerL + dy) (innerT + innerH) `composeA` rotateA (-pi / 2)
-      -- Counteract shape flips so text remains right-reading inside flipped shapes.
+      -- Match Word's flip behaviour for shape text: flipH keeps text upright,
+      -- while flipV (or flipH+flipV) rotates text by 180 degrees.
       unflipMat
-        | xfFlipH xf || xfFlipV xf =
-            let cx = bw / 2; cy = bh / 2
-                sx = if xfFlipH xf then -1 else 1
-                sy = if xfFlipV xf then -1 else 1
-            in translateA cx cy `composeA` scaleA sx sy `composeA` translateA (-cx) (-cy)
+        | xfFlipH xf /= xfFlipV xf =
+            let trCx = (trL + trR) / 2
+            in translateA trCx 0 `composeA` scaleA (-1) 1 `composeA` translateA (-trCx) 0
         | otherwise = identityA
   in unflipMat `composeA` textMat
 
@@ -1669,9 +1685,13 @@ drawingTextBoxesWith layOf dr w0 h0 =
 ------------------------------------------------------------------------------
 -- WordArt (v:textpath) via TextKit
 
-renderWordArt :: DrawEnv -> Text -> RunProps -> ShapeStyle -> Double -> Double -> [Cmd]
-renderWordArt env txt rp style bw bh =
-  let col = case styFill style of
+renderWordArt :: DrawEnv -> Text -> RunProps -> ShapeStyle -> Double -> Double -> ([Cmd], [String])
+renderWordArt env txt0 rp style bw bh =
+  let (txt, waNotes) =
+        if T.compareLength txt0 maxWordArtChars == GT
+          then (T.take maxWordArtChars txt0, ["WordArt text truncated"])
+          else (txt0, [])
+      col = case styFill style of
               FillSolid c -> Just c
               FillGradient _ (Stop _ c : _) -> Just c
               _ -> rpColor rp
@@ -1681,11 +1701,11 @@ renderWordArt env txt rp style bw bh =
       asc = twip64ToPt ascT
       th = max 1.0 (twip64ToPt (ascT + descT))
   in if tw <= 1e-6 || bw <= 0 || bh <= 0
-       then []
+       then ([], waNotes)
        else
          let glyphs = tkDraw (deKit env) rp' (Pt 0 asc) txt
              m = scaleA (bw / tw) (bh / th)
-         in if null glyphs then [] else [CTransform m glyphs]
+         in (if null glyphs then [] else [CTransform m glyphs], waNotes)
 
 ------------------------------------------------------------------------------
 -- Small utilities
