@@ -82,6 +82,10 @@ for the sub-byte, gray+alpha, 16-bit and colour-key converters). Its header
 says how to make the baseline hash list a candidate is diffed against.
 `PngKill.hs` and `PngStreamKill.hs` are the kill tests for PNG's parallel
 stages (in memory, and through the streamed open).
+`DocxKill.hs` is the kill test for the DOCX page view's file reads (the
+layout job's package read and the page job's picture decode): a cancelled
+read must die rather than return a partial model, missing pictures or
+"changed on disk" (its header has the build line).
 
 `ImageFuzz.hs` (build like `ImageDecode.hs`, ideally with `-fno-omit-yields`
 so its timeout can interrupt a non-allocating loop) decodes N seeded mutants

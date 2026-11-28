@@ -12,6 +12,8 @@ module Cmedit.App
   , asyncThresholdFor
   , streamPng
   , LoadOutcome(..)
+  , readDocxModel
+  , decodePageImages
   ) where
 
 import Control.Concurrent (ThreadId, forkIO, forkOn, getNumCapabilities, killThread, myThreadId)
@@ -30,7 +32,7 @@ import Data.Ord (Down(..))
 import qualified Data.Map.Strict as M
 import qualified Data.Sequence as Seq
 import qualified Data.IntMap.Strict as IM
-import Data.Maybe (catMaybes, fromMaybe, isJust, isNothing, mapMaybe)
+import Data.Maybe (catMaybes, fromMaybe, isJust, isNothing, listToMaybe, mapMaybe)
 import Data.Time.Clock (UTCTime, diffUTCTime, getCurrentTime)
 import qualified Data.Set as Set
 import Data.Word (Word8)
@@ -2651,10 +2653,10 @@ startImgDecode drv w = do
       changed = Left "the file has changed since it was opened"
   startJob drv JImgDecode $ guardJob (post . Left) $ do
     r <- trySync $ do
-      mt0 <- fileMtime (iwPath w)
+      mt0 <- fileMtimeSync (iwPath w)
       if mt0 /= iwMtime w then pure changed else do
         bs <- BS.readFile (iwPath w)
-        mt1 <- fileMtime (iwPath w)
+        mt1 <- fileMtimeSync (iwPath w)
         if mt1 /= iwMtime w || jpegDims bs /= Just (iwFull w)
           then pure changed
           else case decodeJPEGScaled (iwDen w) bs of
@@ -2834,7 +2836,13 @@ docxChangedMsg = "the file has changed on disk \x2014 Revert to reload"
 
 -- Is the file still the one the document view was read from?
 docxSameFile :: FilePath -> Maybe DiskTime -> IO Bool
-docxSameFile path mt = (== mt) <$> fileMtime path
+docxSameFile path mt = (== mt) <$> fileMtimeSync path
+
+-- | 'Cmedit.TextBuffer.fileMtime' for the jobs: a stat that fails is
+-- 'Nothing', but an asynchronous exception (the job being cancelled) is
+-- re-thrown, so a cancelled job dies instead of concluding "changed on disk".
+fileMtimeSync :: FilePath -> IO (Maybe DiskTime)
+fileMtimeSync path = either (const Nothing) Just <$> trySync (getModificationTime path)
 
 -- | Start (or restart) a DOCX's pagination: check the file, parse the package
 -- unless the model is in memory, load the faces and build the layout
@@ -2860,13 +2868,17 @@ startDocLayout drv w ed = case edDocx ed of
             Just (dm, de) -> pure (Right (dm, deEnv de))
             Nothing -> do
               pm <- case dxModel dx of
-                Just dm -> pure (Right (dm, []))
+                Just dm -> fmap (\fonts -> (dm, fonts)) <$> readDocxFonts path (dxMtime dx) dm
                 Nothing -> readDocxModel path (dxMtime dx)
               case pm of
                 Left e -> pure (Left e)
                 Right (dm, fonts) -> do
-                  (de, fontless, notes) <- buildDocEnv (vdrFonts v) dm fonts
-                  post (SMDocParsed w de (DocxParsed dm fontless (docUsesTotals dm) (DM.dmNotes dm ++ notes)))
+                  (de, fontless, notes, faceBytes) <- buildDocEnv (vdrFonts v) dm fonts
+                  -- the whole-model walk and the notes on this thread, not the UI's
+                  !totals <- evaluate (docUsesTotals dm)
+                  let allNotes = DM.dmNotes dm ++ notes
+                  _ <- evaluate (sum (map length allNotes))
+                  post (SMDocParsed w de (DocxParsed dm fontless totals allNotes faceBytes))
                   pure (Right (dm, deEnv de))
           case got of
             Left e -> pure (Left e)
@@ -2931,11 +2943,11 @@ readDocxModel path mt = do
     Left e -> pure (Left e)
     Right (_, _, es) -> do
       let names = map Z.zeName es
-          wanted = DParse.docxPartsToRead names
           budget = 2 * toInteger (DM.maxDocXmlBytes + DM.maxEmbeddedFontBytes) + 16 * 1024 * 1024
       r <- withArchive budget path es $ \get -> do
         let readParts !_ !_ acc [] = pure acc
             readParts !total !count acc (nm : rest)
+              | M.member nm acc = readParts total count acc rest   -- (already read)
               | count >= DM.maxDocParts = pure acc
               | otherwise = do
                   e <- get nm
@@ -2944,21 +2956,53 @@ readDocxModel path mt = do
                       readParts (total + BS.length bs) (count + 1) (M.insert nm bs acc) rest
                     Right _ -> pure acc             -- the aggregate cap: stop here
                     Left _ -> readParts total (count + 1) acc rest
-        parts <- readParts 0 (0 :: Int) M.empty wanted
+            lower = T.toLower . T.dropWhile (== '/')
+        -- The content types and the package relationships come first in any
+        -- order ('DParse.docxPartsToRead' ranks them so); with them in hand
+        -- the rest of the order is the resolver's, so a body by another name
+        -- (and no relationships of its own) is ranked as the body.
+        first <- readParts 0 (0 :: Int) M.empty (take 2 (DParse.docxPartsToRead names))
+        let firstOf l = listToMaybe [ bs | (n, bs) <- M.toList first, lower n == l ]
+            used0 = sum (map BS.length (M.elems first))
+            order = DParse.docxPartsToReadWith names (firstOf "_rels/.rels") (firstOf "[content_types].xml")
+        parts <- readParts used0 (M.size first) first order
         let pkg = DParse.Package { DParse.pkgMembers = names, DParse.pkgRead = \n -> M.lookup n parts }
             dm = DParse.parseDocx pkg
         _ <- evaluate (DM.forceDocModel dm)
-        let readFonts !_ acc [] = pure (reverse acc)
-            readFonts !total acc (ef : rest) = do
-              e <- get (DM.efPart ef)
-              case e >>= maybe (Left "") Right . deobfuscateOdttf (DM.efKey ef) of
-                Right bs | total + BS.length bs <= DM.maxEmbeddedFontBytes ->
-                  readFonts (total + BS.length bs) ((ef, bs) : acc) rest
-                _ -> readFonts total acc rest
-        fonts <- readFonts 0 [] (take DM.maxEmbeddedFonts (DM.dmEmbedded dm))
+        fonts <- readEmbeddedFonts get dm
         pure (dm, fonts)
       same <- docxSameFile path mt
       pure $ if not same then Left docxChangedMsg else r
+
+-- | The embedded fonts a model names, read, de-obfuscated, under
+-- 'DM.maxEmbeddedFonts' and 'DM.maxEmbeddedFontBytes'.
+readEmbeddedFonts :: MemberReader -> DM.DocModel -> IO [(DM.EmbeddedFont, BS.ByteString)]
+readEmbeddedFonts get dm = go 0 [] (take DM.maxEmbeddedFonts (DM.dmEmbedded dm))
+  where
+    go :: Int -> [(DM.EmbeddedFont, BS.ByteString)] -> [DM.EmbeddedFont] -> IO [(DM.EmbeddedFont, BS.ByteString)]
+    go !_ acc [] = pure (reverse acc)
+    go !total acc (ef : rest) = do
+      e <- get (DM.efPart ef)
+      case e >>= maybe (Left "") Right . deobfuscateOdttf (DM.efKey ef) of
+        Right bs | total + BS.length bs <= DM.maxEmbeddedFontBytes ->
+          go (total + BS.length bs) ((ef, bs) : acc) rest
+        _ -> go total acc rest
+
+-- | Just the embedded fonts of a model already in memory, for a layout
+-- environment rebuilt under a new epoch (a re-pagination keeps the model,
+-- not the environment; without its embedded faces the second pagination
+-- would lay out in substitutes). The mtime is checked after the reads.
+readDocxFonts :: FilePath -> Maybe DiskTime -> DM.DocModel -> IO (Either String [(DM.EmbeddedFont, BS.ByteString)])
+readDocxFonts path mt dm
+  | null (DM.dmEmbedded dm) = pure (Right [])
+  | otherwise = do
+      d <- archiveDir path
+      case d of
+        Left e -> pure (Left e)
+        Right (_, _, es) -> do
+          r <- withArchive (2 * toInteger DM.maxEmbeddedFontBytes + 1024 * 1024) path es (\get -> readEmbeddedFonts get dm)
+          same <- docxSameFile path mt
+          pure $ if not same then Left docxChangedMsg else r
 
 -- | The faces a document's text needs ('TS.docFaceNeeds'), loaded and
 -- arranged into its 'TS.FaceTable', and the layout environment over it.
@@ -2973,7 +3017,7 @@ readDocxModel path mt = do
 -- past 'TS.maxDocFaces' or 'TS.maxDocFaceBytes', a key gets only what is
 -- already loaded, and a note says so. The table's version is 0 when font
 -- discovery had not finished (the pagination is redone when it has).
-buildDocEnv :: FontProvider -> DM.DocModel -> [(DM.EmbeddedFont, BS.ByteString)] -> IO (DocEnv, Bool, [String])
+buildDocEnv :: FontProvider -> DM.DocModel -> [(DM.EmbeddedFont, BS.ByteString)] -> IO (DocEnv, Bool, [String], Int)
 buildDocEnv fp dm embedded = do
   mfiles <- providerFiles 5000000 fp
   let files = fromMaybe [] mfiles
@@ -3057,7 +3101,8 @@ buildDocEnv fp dm embedded = do
         , TS.ftNotes = reverse (fbNotes b) }
       env = DLay.mkLayoutEnv ft dm
   _ <- evaluate (IM.size (TS.ftFaces ft))
-  pure (DocEnv env, fontless, TS.ftNotes ft)
+  -- the distinct font programs it pins, for the editor's parking budget
+  pure (DocEnv env, fontless, TS.ftNotes ft, sum (IM.elems (fbPrograms b)))
   where
     dedupe = nub
     addNote n ns = if n `elem` ns || length ns >= 8 then ns else n : ns
@@ -4283,9 +4328,10 @@ readHead path n = do
 readAt :: FilePath -> Integer -> Int -> IO (Maybe BS.ByteString)
 readAt _    _   n | n <= 0 = pure (Just BS.empty)
 readAt path off n = do
-  r <- try (withBinaryFile path ReadMode
-              (\h -> hSeek h AbsoluteSeek (max 0 off) >> BS.hGet h n))
-         :: IO (Either SomeException BS.ByteString)
+  -- trySync: a job killed in the middle of a read must die, not carry on
+  -- with "no bytes" (and post a result built from that)
+  r <- trySync (withBinaryFile path ReadMode
+                  (\h -> hSeek h AbsoluteSeek (max 0 off) >> BS.hGet h n))
   pure (either (const Nothing) Just r)
 
 -- | Read an archive's table of contents: the two short reads, whatever the
@@ -4411,7 +4457,9 @@ readMember budget h es nm = case Z.findEntry nm es of
   Just e  -> do
     left <- readIORef budget
     if left <= 0 then pure (Left "the archive asks for more to be read than a document needs") else do
-     r <- try $ do
+     -- trySync, not try: a kill is not a read error (the job must die
+     -- rather than treat the member as missing and post what it has)
+     r <- trySync $ do
       hSeek h AbsoluteSeek (max 0 (Z.zeOffset e))
       hdr <- BS.hGet h Z.localHeaderBytes
       case Z.localDataOffset hdr of
@@ -4429,18 +4477,17 @@ readMember budget h es nm = case Z.findEntry nm es of
               used = toInteger (BS.length raw) + either (const 0) (toInteger . BS.length) out
           modifyIORef' budget (subtract (max 1 used))
           pure out
-     pure (either (\ex -> Left (show (ex :: SomeException))) id r)
+     pure (either (\ex -> Left (show ex)) id r)
 
 type MemberReader = T.Text -> IO (Either String BS.ByteString)
 
 -- | A Word document: one member, one mapping, and the formatted view.
 docxOutcome :: FilePath -> MemberReader -> T.Text -> IO (Either String LoadOutcome)
 docxOutcome path get body = do
-  r <- get body
+  r <- stable (2 :: Int)
   case r of
     Left err -> pure (Left err)
-    Right bs -> do
-      mt <- fileMtime path
+    Right (bs, mt) -> do
       let (pars, ords, cut) = Docx.docxParsIndexed bs
           note | cut       = "truncated \x2014 only part of the document is shown"
                | otherwise = T.empty
@@ -4448,6 +4495,20 @@ docxOutcome path get body = do
            then Left "this document has no readable text"
            else Right (OutDocx path
                         (Rtf.mkRtfDocFrom (RtfFromContainer "DOCX") Seq.empty note pars) ords mt)
+  where
+    -- The mtime every page-view job checks against is the one the body was
+    -- read under: stat before and after the read, and read again (once) if
+    -- the file moved in between, rather than pair new bytes with an old
+    -- baseline or the other way round.
+    stable n = do
+      mt0 <- fileMtimeSync path
+      e <- get body
+      mt1 <- fileMtimeSync path
+      case e of
+        Left err -> pure (Left err)
+        Right bs | mt0 == mt1 -> pure (Right (bs, mt1))
+                 | n > 1 -> stable (n - 1)
+                 | otherwise -> pure (Left "the file kept changing while it was being read")
 
 -- | An e-book: container to package document to spine, then a chapter at a
 -- time. Chapters become the formatted view's sections, so @[@ and @]@ turn
@@ -4773,7 +4834,8 @@ ancestorDirs root p =
 -- The size of a file in bytes, or Nothing if it can't be stat'd.
 fileSizeSafe :: FilePath -> IO (Maybe Integer)
 fileSizeSafe p = do
-  r <- try (getFileSize p) :: IO (Either SomeException Integer)
+  -- (trySync: archiveDir runs on jobs, which a kill must stop)
+  r <- trySync (getFileSize p)
   pure (either (const Nothing) Just r)
 
 canonicalizeSafe :: FilePath -> IO FilePath

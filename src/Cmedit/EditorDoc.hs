@@ -1679,6 +1679,7 @@ data DocxParsed = DocxParsed
   , dpFontless :: !Bool   -- ^ Laid out before font discovery finished.
   , dpTotals   :: !Bool   -- ^ It has @NUMPAGES@ / @SECTIONPAGES@ fields.
   , dpNotes    :: ![String]
+  , dpFaceBytes :: !Int   -- ^ Font program bytes its layout environment pins (for 'trimDocxModels').
   }
 
 -- | Install a DOCX as the active document: its reflow view, plus a page
@@ -1743,7 +1744,8 @@ docxModelParsed w dp ed = case docxCurrent w ed of
     | not (Seq.null (dxPages dx)) && dxFontless dx /= dpFontless dp -> docxRepaginate ed
     | otherwise ->
         let dx' = dx { dxModel = Just (dpModel dp), dxFontless = dpFontless dp, dxTotals = dpTotals dp
-                     , dxNotes = dpNotes dp, dxSectSizes = docxSectSizes (dpModel dp) }
+                     , dxNotes = dpNotes dp, dxSectSizes = docxSectSizes (dpModel dp)
+                     , dxFaceBytes = dpFaceBytes dp }
             note = case dpNotes dp of
               [] -> edStatus ed
               ns -> T.pack ("Page view: " ++ intercalate "; " (take 3 ns))
@@ -2015,7 +2017,10 @@ trimDocxModels :: Editor -> Editor
 trimDocxModels ed =
   let docs = edBefore ed ++ edAfter ed
       slots = [ (i, dx, dm) | (i, d) <- zip [0 :: Int ..] docs, Just dx <- [docDocx d], Just dm <- [dxModel dx] ]
-      keep = keepScenes docxKeepModels docxKeepBytes [ (dxUsed dx, max 1 (DM.dmEstBytes dm)) | (_, dx, dm) <- slots ]
+      -- a kept model keeps its layout environment too, and the font programs
+      -- that pins (up to 'TextShape.maxDocFaceBytes') count against the budget
+      keep = keepScenes docxKeepModels docxKeepBytes
+               [ (dxUsed dx, max 1 (DM.dmEstBytes dm + dxFaceBytes dx)) | (_, dx, dm) <- slots ]
       dropIx = [ i | ((i, _, _), k) <- zip slots keep, not k ]
       fixDoc (i, d)
         | i `elem` dropIx = d { docDocx = fmap (\dx -> dx { dxModel = Nothing }) (docDocx d) }

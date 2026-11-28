@@ -5,7 +5,7 @@ module Cmedit.EditorState where
 
 
 import Data.Char (isAlpha, isAlphaNum, isSpace, isDigit)
-import Data.Foldable (toList)
+import Data.Foldable (foldl', toList)
 import Data.List (findIndex, intercalate, intersperse, isPrefixOf, isSuffixOf, partition, sortBy)
 import Data.Ord (comparing)
 import Data.Sequence (Seq, (|>))
@@ -539,6 +539,7 @@ data DocxState = DocxState
     -- ^ The document has @NUMPAGES@ or @SECTIONPAGES@ fields: pages painted
     -- before pagination finished show \"…\" there and are repainted then.
   , dxUsed         :: !Int              -- ^ When it was last the active document (the vector clock), for parking.
+  , dxFaceBytes    :: !Int              -- ^ Font program bytes its driver-side layout environment pins.
   } deriving (Show)
 
 -- | A fresh page source for a DOCX just opened.
@@ -546,7 +547,7 @@ newDocxState :: FilePath -> Maybe DiskTime -> IM.IntMap Int -> DocxState
 newDocxState path mt pm = DocxState
   { dxPath = path, dxMtime = mt, dxModel = Nothing, dxPages = Seq.empty, dxDone = False
   , dxStaleRetries = 0, dxParMap = pm, dxNotes = [], dxError = Nothing
-  , dxSectSizes = Seq.empty, dxFontless = False, dxTotals = False, dxUsed = 0 }
+  , dxSectSizes = Seq.empty, dxFontless = False, dxTotals = False, dxUsed = 0, dxFaceBytes = 0 }
 
 -- | A page size in points for page @n@ of a DOCX: its checkpoint's section
 -- (the last known checkpoint's past the paginated prefix); US Letter until
@@ -564,9 +565,13 @@ docxPageSize dx n =
 -- | Each section's page size in points.
 docxSectSizes :: DM.DocModel -> Seq (Double, Double)
 docxSectSizes dm =
-  fmap (\sec -> let sp = DM.secProps sec
-                in (max 1 (DM.twip64ToPt (DM.spPageW sp)), max 1 (DM.twip64ToPt (DM.spPageH sp))))
-       (DM.dmSections dm)
+  -- built strictly: a lazy 'fmap' would hold every 'DM.Section' (and so the
+  -- model's section records) for as long as a parked document keeps these
+  foldl' (\acc sec -> let sp = DM.secProps sec
+                          !w = max 1 (DM.twip64ToPt (DM.spPageW sp))
+                          !h = max 1 (DM.twip64ToPt (DM.spPageH sp))
+                      in acc |> (w, h))
+         Seq.empty (DM.dmSections dm)
 
 -- | Undo the obfuscation of an embedded @.odttf@ font (ECMA-376 Part 1
 -- §17.8.1): the first 32 bytes of the program are XORed with the 16 bytes

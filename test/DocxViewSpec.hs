@@ -34,6 +34,7 @@ import Cmedit.Scene (Scene(..))
 import Cmedit.Geom (Rect(..))
 import Cmedit.Dialog (Dialog(..))
 import Cmedit.EditorDoc (nextFile, switchToFile)
+import Cmedit.Render (refreshHighlight)
 import qualified Cmedit.PageStrip as St
 
 docxViewSpec :: (String -> Bool -> IO ()) -> IO ()
@@ -100,7 +101,7 @@ want :: Editor -> DocWant
 want ed = DocWant path0 (maybe 0 pvEpoch (edPageView ed))
 
 parsed :: DocxParsed
-parsed = DocxParsed model0 False False []
+parsed = DocxParsed model0 False False [] 0
 
 -- | Play the layout job: post the model, then pages @1..n@ in one batch.
 paginate :: Int -> Bool -> Editor -> Editor
@@ -333,6 +334,19 @@ parkingTests check = do
      in case edDocx back of
           Just dx | isNothing (dxModel dx) -> isJust (docxLayoutWant back)
           _ -> True)
+  check "a kept model's layout environment counts its font programs"
+    (let heavy = many { edBefore = map fatten (edBefore many), edAfter = map fatten (edAfter many)
+                      , edDocx = fmap fat (edDocx many) }
+         fat dx = dx { dxFaceBytes = 200 * 1024 * 1024 }
+         fatten d = d { docDocx = fmap fat (docDocx d) }
+         sw' = switchToFile 0 heavy
+         kept' = length [ () | d <- edBefore sw' ++ edAfter sw', Just dx <- [docDocx d], isJust (dxModel dx) ]
+     in kept' <= 1)
+  check "a view that does not draw the buffer keeps no highlight cache (it would hold the editor)"
+    (isNothing (edHlCache (refreshHighlight p0))
+     && isNothing (edHlCache (refreshHighlight (key (KAltChar 't') p0))))
+  check "closing a document resets the highlight cache"
+    (isNothing (edHlCache (key (KCtrlChar 'w') p0)))
   check "the oldest are the ones dropped"
     (let dropped = [ docPath d | d <- edBefore sw ++ edAfter sw, Just dx <- [docDocx d], isNothing (dxModel dx) ]
      in Just (Just path0) `notElem` map Just dropped || kept < docxKeepModels)
