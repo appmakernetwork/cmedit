@@ -31,6 +31,7 @@ docxChartSpec check = do
   geometryInvariantTests check
   numberFormatTests check
   hostileInputTests check
+  review3FixTests check
   fixtureCorpusTests check
 
 ------------------------------------------------------------------------------
@@ -753,6 +754,229 @@ hostileInputTests check = do
        && null (orCmds zeroRes))
 
 ------------------------------------------------------------------------------
+-- 4b. Fable Review #3 fixes (B2, S1, S3, S6, NIT)
+
+review3FixTests :: (String -> Bool -> IO ()) -> IO ()
+review3FixTests check = do
+  let w = ptsT 360; h = ptsT 240
+
+  -- B2a: formatCode > 255 chars at parse (numCache, dLbls, valAx) falls back to General + note
+  let bigFmt = T.replicate 300 "0"
+      b2Xml = wrapChart $ T.concat
+        [ "<c:chart><c:plotArea><c:barChart><c:barDir val='col'/><c:grouping val='clustered'/>"
+        , "<c:dLbls><c:numFmt formatCode='", bigFmt, "' sourceLinked='0'/><c:showVal val='1'/></c:dLbls>"
+        , "<c:ser><c:idx val='0'/><c:order val='0'/>"
+        , strCacheXml ["A", "B"]
+        , "<c:val><c:numRef><c:numCache><c:formatCode>", bigFmt, "</c:formatCode>"
+        , "<c:ptCount val='2'/><c:pt idx='0'><c:v>10</c:v></c:pt><c:pt idx='1'><c:v>25</c:v></c:pt>"
+        , "</c:numCache></c:numRef></c:val></c:ser>"
+        , "<c:axId val='1'/><c:axId val='2'/></c:barChart>"
+        , "<c:catAx><c:axId val='1'/><c:scaling><c:orientation val='minMax'/></c:scaling><c:axPos val='b'/><c:crossAx val='2'/></c:catAx>"
+        , "<c:valAx><c:axId val='2'/><c:scaling><c:orientation val='minMax'/></c:scaling><c:axPos val='l'/>"
+        , "<c:numFmt formatCode='", bigFmt, "' sourceLinked='0'/><c:crossAx val='1'/></c:valAx>"
+        , "</c:plotArea></c:chart>" ]
+      (b2IrM, b2Notes) = parseXmlChart b2Xml
+  check "B2: formatCode > 255 chars falls back to General at parse with note"
+    (case b2IrM of
+       Just ir ->
+         let ser = head (plSeries (head (chPlots ir)))
+             plLbl = plLabels (head (chPlots ir))
+             vAx = head [ a | a <- chAxes ir, axKind a == AxValue ]
+             res = renderChart nullTextKit ir w h
+         in serFmt ser == "General"
+            && dlFmt plLbl == "General"
+            && axNumFmt vAx == "General"
+            && elem "chart number format too long; using General" b2Notes
+            && allFiniteCmds (orCmds res)
+       Nothing -> False)
+
+  -- B2b: formatChartNumber caps >255 chars, clamps digit placeholders to 30, linear multi-section split
+  check "B2: formatChartNumber caps code length, clamps digit counts to 30, and splits sections linearly"
+    (formatChartNumber (T.replicate 300 "0") 42 == "42"
+     && formatChartNumber (T.replicate 300 ";") 42 == "42"
+     && T.length (formatChartNumber (T.replicate 80 "0") 42) == 30
+     && let dOut = formatChartNumber ("0." <> T.replicate 80 "0") 1.5 in T.isPrefixOf "1.5" dOut && T.length dOut <= 32
+     && formatChartNumber "#,##0;(#,##0);\"zero\";@" 1234 == "1,234"
+     && formatChartNumber "#,##0;(#,##0);\"zero\";@" (-56) == "(56)"
+     && formatChartNumber "#,##0;(#,##0);\"zero\";@" 0 == "zero"
+     && formatChartNumber "\"a;b\"0;\"c\\;d\"0" 7 == "a;b7")
+
+  -- S1a: Multi-series linear placement accuracy across bar/line/area/pie/radar
+  let mkSynChart pk nSer nPts =
+        let vals s = [ Just (fromIntegral (((i + s) `mod` 50) + 1)) | i <- [0 .. nPts - 1] ]
+            cats = CatsText [ T.pack ("C" ++ show i) | i <- [0 .. nPts - 1] ]
+            sers = [ Series (T.pack ("S" ++ show s)) cats (vals s) [] Nothing Nothing
+                            (Marker MkNone 5 Nothing Nothing) False [] [] [] 0 Nothing
+                            T.empty T.empty s s
+                   | s <- [0 .. nSer - 1] ]
+            pl = Plot pk sers [] False 150 0 100
+                      (DataLabels False False False False LpBestFit T.empty T.empty Nothing [])
+        in ChartIR Nothing [pl] [] Nothing defaultRunProps (FillSolid (Color 1 1 1 1))
+                   Nothing FillNone Nothing (thAccents defaultTheme) False BlanksGap
+  check "S1: multi-series stacked/percent bar, line, area, and radar place accurately"
+    (let cBarC = mkSynChart (PkBar BarColumn GrpClustered) 4 150
+         cBarS = mkSynChart (PkBar BarColumn GrpStacked) 4 150
+         cBarP = mkSynChart (PkBar BarColumn GrpPercent) 4 150
+         cLinS = mkSynChart (PkLine GrpStacked) 4 150
+         cLinP = mkSynChart (PkLine GrpPercent) 4 150
+         cAreS = mkSynChart (PkArea GrpStacked) 4 150
+         cRad  = mkSynChart (PkRadar RadarLines) 4 150
+         lBarC = layoutChart nullTextKit cBarC w h
+         lBarS = layoutChart nullTextKit cBarS w h
+         lBarP = layoutChart nullTextKit cBarP w h
+         lLinS = layoutChart nullTextKit cLinS w h
+         lLinP = layoutChart nullTextKit cLinP w h
+         lAreS = layoutChart nullTextKit cAreS w h
+         lRad  = layoutChart nullTextKit cRad  w h
+     in length (clBars lBarC) == 600
+        && length (clBars lBarS) == 600
+        && length (clBars lBarP) == 600
+        && length (clPoints lLinS) == 600
+        && length (clPoints lLinP) == 600
+        && length (clPoints lAreS) == 600
+        && length (clPoints lRad) == 600
+        && all (\c -> allFiniteCmds (orCmds (renderChart nullTextKit c w h)))
+               [cBarC, cBarS, cBarP, cLinS, cLinP, cAreS, cRad])
+
+  -- S1b: Dense >1024-category series render via direct 0.5-pt envelope path cleanly & finitely
+  check "S1: dense 8x2000 line/bar/area/radar charts render via direct dense envelope with finite Cmds"
+    (let mkDense pk =
+           let c0 = mkSynChart pk 8 2000
+               -- Inject a gap in the middle of series 0 to exercise gap splitting
+               pl0 = head (chPlots c0)
+               s0 = head (plSeries pl0)
+               vs' = take 500 (serVals s0) ++ [Nothing, Nothing] ++ drop 502 (serVals s0)
+               pl' = pl0 { plSeries = s0 { serVals = vs' } : drop 1 (plSeries pl0) }
+           in c0 { chPlots = [pl'] }
+         charts = [ mkDense (PkLine GrpStandard)
+                  , mkDense (PkLine GrpStacked)
+                  , mkDense (PkBar BarColumn GrpClustered)
+                  , mkDense (PkBar BarColumn GrpStacked)
+                  , mkDense (PkArea GrpStandard)
+                  , mkDense (PkArea GrpStacked)
+                  , mkDense (PkRadar RadarLines) ]
+     in all (\c -> let res = renderChart nullTextKit c w h
+                   in not (null (orCmds res)) && allFiniteCmds (orCmds res)) charts)
+
+  -- S3a: Oversized title, axis title, series name, categories (strCache & multiLvlStrCache), and separator
+  let longStr = T.replicate 400 "A"
+      longSep = T.replicate 60 "|"
+      s3Xml = wrapChart $ T.concat
+        [ "<c:chart>"
+        , "<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>", longStr, "</a:t></a:r></a:p></c:rich></c:tx></c:title>"
+        , "<c:plotArea><c:barChart><c:barDir val='col'/><c:grouping val='clustered'/>"
+        , "<c:dLbls><c:separator>", longSep, "</c:separator><c:showVal val='1'/><c:showCatName val='1'/></c:dLbls>"
+        , "<c:ser><c:idx val='0'/><c:order val='0'/>"
+        , "<c:tx><c:v>", longStr, "</c:v></c:tx>"
+        , strCacheXml [longStr, "Short"]
+        , numCacheXml "val" [10, 20]
+        , "</c:ser>"
+        , "<c:ser><c:idx val='1'/><c:order val='1'/>"
+        , "<c:tx><c:strRef><c:strCache><c:pt idx='0'><c:v>", longStr, "</c:v></c:pt></c:strCache></c:strRef></c:tx>"
+        , "<c:cat><c:multiLvlStrRef><c:multiLvlStrCache><c:lvl><c:pt idx='0'><c:v>", longStr, "</c:v></c:pt></c:lvl></c:multiLvlStrCache></c:multiLvlStrRef></c:cat>"
+        , numCacheXml "val" [15, 25]
+        , "</c:ser>"
+        , "<c:axId val='1'/><c:axId val='2'/></c:barChart>"
+        , "<c:catAx><c:axId val='1'/><c:scaling><c:orientation val='minMax'/></c:scaling><c:axPos val='b'/><c:crossAx val='2'/>"
+        , "<c:title><c:tx><c:v>", longStr, "</c:v></c:tx></c:title></c:catAx>"
+        , "<c:valAx><c:axId val='2'/><c:scaling><c:orientation val='minMax'/></c:scaling><c:axPos val='l'/><c:crossAx val='1'/></c:valAx>"
+        , "</c:plotArea></c:chart>" ]
+      (s3IrM, s3Notes) = parseXmlChart s3Xml
+      isTrunc256 t = T.length t == 256 && T.isSuffixOf "\x2026" t
+  check "S3: oversized chart title, axis title, series name, categories, and separator truncate with ellipsis and note"
+    (case s3IrM of
+       Just ir -> case chPlots ir of
+         (pl : _) -> case plSeries pl of
+           [s0, s1] ->
+             let titleTxt = case chTitle ir of Just ct -> snd (head (ctLines ct)); Nothing -> T.empty
+                 cat0 = case serCats s0 of CatsText (c : _) -> c; _ -> T.empty
+                 cat1 = case serCats s1 of CatsText (c : _) -> c; _ -> T.empty
+                 axTitleTxt = case [ axTitle' | a <- chAxes ir, Just axTitle' <- [axTitle a] ] of
+                   (ct : _) -> snd (head (ctLines ct))
+                   []       -> T.empty
+                 sep = dlSep (plLabels pl)
+                 res = renderChart nullTextKit ir w h
+             in isTrunc256 titleTxt
+                && isTrunc256 axTitleTxt
+                && isTrunc256 (serName s0)
+                && isTrunc256 (serName s1)
+                && isTrunc256 cat0
+                && isTrunc256 cat1
+                && T.length sep == 32 && T.isSuffixOf "\x2026" sep
+                && elem "chart text truncated" s3Notes
+                && allFiniteCmds (orCmds res)
+           _ -> False
+         [] -> False
+       Nothing -> False)
+
+  -- S3b: Per-chart data-label cap (500) and glyph budget (16384)
+  let s3bSer = Series (T.replicate 200 "X") CatsNone
+                      [ Just (fromIntegral i) | i <- [1 .. 600 :: Int] ]
+                      [] Nothing Nothing (Marker MkNone 5 Nothing Nothing) False [] [] [] 0 Nothing
+                      T.empty T.empty 0 0
+      s3bPl = Plot (PkBar BarColumn GrpClustered) [s3bSer] [] False 150 0 100
+                   (DataLabels True False True False LpOutsideEnd T.empty ", " Nothing [])
+      s3bIr = ChartIR Nothing [s3bPl] [] Nothing defaultRunProps (FillSolid (Color 1 1 1 1))
+                      Nothing FillNone Nothing (thAccents defaultTheme) False BlanksGap
+      s3bLay = layoutChart nullTextKit s3bIr w h
+      s3bRes = renderChart nullTextKit s3bIr w h
+  check "S3: per-chart data-label cap (500) and glyph budget (16384) bound output and emit notes"
+    (length (clLabels s3bLay) == 500
+     && elem "chart data labels truncated" (clNotes s3bLay)
+     && elem "chart data labels truncated" (orNotes s3bRes)
+     && elem "chart text budget exceeded" (orNotes s3bRes)
+     && allFiniteCmds (orCmds s3bRes))
+
+  -- S6: Dropped chart features each emit one deduplicated note
+  let s6Xml = wrapChart $ T.concat
+        [ "<c:chart><c:plotArea><c:lineChart><c:grouping val='standard'/>"
+        , "<c:ser><c:idx val='0'/><c:order val='0'/>"
+        , strCacheXml ["A", "B", "C"], numCacheXml "val" [10, 20, 30]
+        , "<c:trendline><c:trendlineType val='linear'/></c:trendline>"
+        , "<c:errBars><c:errBarType val='both'/></c:errBars>"
+        , "</c:ser>"
+        , "<c:ser><c:idx val='1'/><c:order val='1'/>"
+        , strCacheXml ["A", "B", "C"], numCacheXml "val" [15, 25, 35]
+        , "<c:trendline><c:trendlineType val='linear'/></c:trendline>"
+        , "<c:errBars><c:errBarType val='both'/></c:errBars>"
+        , "</c:ser>"
+        , "<c:dropLines/><c:hiLowLines/><c:upDownBars/><c:serLines/>"
+        , "<c:axId val='1'/><c:axId val='2'/></c:lineChart>"
+        , "<c:dTable/>"
+        , stdAxesXml
+        , "</c:plotArea></c:chart>" ]
+      (s6IrM, s6Notes) = parseXmlChart s6Xml
+      expectedS6 =
+        [ "chart trendlines not shown"
+        , "chart error bars not shown"
+        , "chart data table not shown"
+        , "chart up/down bars not shown"
+        , "chart high-low lines not shown"
+        , "chart drop lines not shown"
+        , "chart series lines not shown"
+        ]
+  check "S6: dropped chart features (trendline, errBars, dTable, upDownBars, hiLowLines, dropLines, serLines) emit deduplicated notes"
+    (isJust s6IrM
+     && all (`elem` s6Notes) expectedS6
+     && length s6Notes == length (nub s6Notes)
+     && case s6IrM of Just ir -> allFiniteCmds (orCmds (renderChart nullTextKit ir w h)); Nothing -> False)
+
+  -- NIT: Axis maximum headroom per Excel KB 214075
+  let (lo1, hi1, st1, _, _, _) = autoScaleLinear True  False (Just 18)   (Just 58)    Nothing Nothing Nothing Nothing
+      (lo2, hi2, st2, _, _, _) = autoScaleLinear False False (Just 18)   (Just 58)    Nothing Nothing Nothing Nothing
+      (lo3, hi3, st3, _, _, _) = autoScaleLinear True  False (Just (-58)) (Just (-18)) Nothing Nothing Nothing Nothing
+      (lo4, hi4, st4, _, _, _) = autoScaleLinear True  False (Just 0)    (Just 100)   Nothing Nothing Nothing Nothing
+      (lo5, hi5, st5, _, _, _) = autoScaleLinear False False (Just 90)   (Just 100)   Nothing Nothing Nothing Nothing
+      (lo6, hi6, st6, _, _, _) = autoScaleLinear True  True  (Just 0)    (Just 1)     Nothing Nothing Nothing Nothing
+  check "NIT: autoScaleLinear adds 5% headroom per Excel KB 214075 (18..58 -> 0..70)"
+    (approxEq 1e-6 lo1 0    && approxEq 1e-6 hi1 70   && approxEq 1e-6 st1 10
+     && approxEq 1e-6 lo2 0 && approxEq 1e-6 hi2 70   && approxEq 1e-6 st2 10
+     && approxEq 1e-6 lo3 (-70) && approxEq 1e-6 hi3 0 && approxEq 1e-6 st3 10
+     && approxEq 1e-6 lo4 0 && approxEq 1e-6 hi4 120  && approxEq 1e-6 st4 20
+     && approxEq 1e-6 lo5 88 && approxEq 1e-6 hi5 102 && approxEq 1e-6 st5 2
+     && approxEq 1e-6 lo6 0 && approxEq 1e-6 hi6 1    && approxEq 1e-6 st6 0.2)
+
+------------------------------------------------------------------------------
 -- 5. Synthetic & hostile .docx corpus fixtures
 
 fixtureCorpusTests :: (String -> Bool -> IO ()) -> IO ()
@@ -780,27 +1004,35 @@ fixtureCorpusTests check = do
   -- Synthetic fixtures (bar, line, pie)
   forFixture (base </> "fixtures" </> "t25_chart_bar.docx") readChartFromDocx $ \raw -> do
     let mIr = parseTree raw >>= \(el, _) -> fst (parseChart defaultEnv el)
-    check "corpus: t25_chart_bar.docx parses 2 series x 4 bars and renders finite"
+    check "corpus: t25_chart_bar.docx parses 2 series x 4 bars, scales 0..70 (KB 214075), renders finite"
       (case mIr of
          Just ir ->
            let lay = layoutChart nullTextKit ir w h
                res = renderChart nullTextKit ir w h
+               valAxes = [ ra | ra <- clAxes lay, axKind (raAxis ra) == AxValue ]
            in length (plSeries (head (chPlots ir))) == 2
               && length (clBars lay) == 8
               && length (clLegend lay) == 2
+              && (case valAxes of
+                    [va] -> approxEq 1e-6 (raMin va) 0 && approxEq 1e-6 (raMax va) 70 && approxEq 1e-6 (raMajorUnit va) 10
+                    _    -> False)
               && allFiniteCmds (orCmds res)
          Nothing -> False)
 
   forFixture (base </> "fixtures" </> "t25_chart_line.docx") readChartFromDocx $ \raw -> do
     let mIr = parseTree raw >>= \(el, _) -> fst (parseChart defaultEnv el)
-    check "corpus: t25_chart_line.docx parses 2 series x 4 points with markers and renders finite"
+    check "corpus: t25_chart_line.docx parses 2 series x 4 points, scales 0..70 (KB 214075), renders finite"
       (case mIr of
          Just ir ->
            let lay = layoutChart nullTextKit ir w h
                res = renderChart nullTextKit ir w h
+               valAxes = [ ra | ra <- clAxes lay, axKind (raAxis ra) == AxValue ]
            in length (plSeries (head (chPlots ir))) == 2
               && length (clPoints lay) == 8
               && all (\s -> mkSym (serMarker s) /= MkNone) (plSeries (head (chPlots ir)))
+              && (case valAxes of
+                    [va] -> approxEq 1e-6 (raMin va) 0 && approxEq 1e-6 (raMax va) 70 && approxEq 1e-6 (raMajorUnit va) 10
+                    _    -> False)
               && allFiniteCmds (orCmds res)
          Nothing -> False)
 
