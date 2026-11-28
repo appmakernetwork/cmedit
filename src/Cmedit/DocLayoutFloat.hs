@@ -20,6 +20,7 @@ module Cmedit.DocLayoutFloat
   ( -- * Moving laid-out items
     translateItems
   , translateItem
+  , borderSpan
     -- * Placing a float
   , FloatRefs(..)
   , resolveFloat
@@ -61,6 +62,17 @@ translateItem dx dy it = case it of
   where
     box b = b { bxX = bxX b + dx, bxY = bxY b + dy }
     decor d = d { dcUlY = dcUlY d + dy, dcStY = dcStY d + dy }
+
+-- | How much room a border takes across its line: its width, three widths
+-- for a double rule (line, gap, line) and five for a triple, as Word and
+-- LibreOffice reserve it (a double 1.5 pt table rule moves the text 4.5 pt).
+borderSpan :: Border -> Twip64
+borderSpan b
+  | not (borderVisible b) = 0
+  | otherwise = case bdStyle b of
+      BsDouble -> 3 * bdWidth b
+      BsTriple -> 5 * bdWidth b
+      _ -> bdWidth b
 
 ------------------------------------------------------------------------------
 -- Positioning

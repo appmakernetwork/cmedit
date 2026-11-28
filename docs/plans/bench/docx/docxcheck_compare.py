@@ -55,13 +55,32 @@ def _percentile(sorted_vals, pct):
     return float(sorted_vals[lo] * (1.0 - frac) + sorted_vals[hi] * frac)
 
 
-def _flatten_lines(dump):
+def _inside_excluded(words, boxes, tol=2.0):
+    """True when every word's centre lies inside one of the boxes.
+
+    The candidate dump lists, per page, the boxes of objects whose text it
+    does not report (a chart's labels, an equation's symbols: drawn by
+    renderers, not set as text). Reference lines inside them are left out of
+    the comparison on both sides, so the score measures text layout only.
+    """
+    if not boxes or not words:
+        return False
+    for w in words:
+        cx = (float(w["x0"]) + float(w["x1"])) / 2
+        cy = (float(w["top"]) + float(w["bot"])) / 2
+        if not any(b[0] - tol <= cx <= b[2] + tol and b[1] - tol <= cy <= b[3] + tol for b in boxes):
+            return False
+    return True
+
+
+def _flatten_lines(dump, excl=None):
     """Return list of dicts with page_idx (0-based), line_idx_in_page, line."""
     out = []
     for pi, pg in enumerate(dump.get("pages", [])):
+        boxes = (excl or {}).get(pi, [])
         for li, ln in enumerate(pg.get("lines", [])):
             words = [w for w in ln.get("words", []) if _norm_word(w.get("text", ""))]
-            if not words:
+            if not words or _inside_excluded(words, boxes):
                 continue
             out.append({
                 "page": pi,
@@ -75,9 +94,11 @@ def _flatten_lines(dump):
     return out
 
 
-def _page_words(page_dict):
+def _page_words(page_dict, boxes=None):
     ws = []
     for ln in page_dict.get("lines", []):
+        if _inside_excluded([w for w in ln.get("words", []) if _norm_word(w.get("text", ""))], boxes or []):
+            continue
         for w in ln.get("words", []):
             t = _norm_word(w.get("text", ""))
             if t:
@@ -94,6 +115,8 @@ def compare_dumps(ref_dump, cand_dump, fixture=None, tier=""):
     n_cand_p = len(cand_pages)
     page_exact = (n_ref_p == n_cand_p)
     page_delta = n_cand_p - n_ref_p
+    # Object boxes the candidate reports no text for (see _inside_excluded).
+    excl = {i: p.get("exclude", []) for i, p in enumerate(cand_pages)}
 
     # 1. Page-break agreement
     total_bounds = max(n_ref_p, n_cand_p) - 1
@@ -104,8 +127,8 @@ def compare_dumps(ref_dump, cand_dump, fixture=None, tier=""):
     else:
         pg_brk_total = total_bounds
         pg_brk_matched = 0
-        ref_pw = [_page_words(p) for p in ref_pages]
-        cand_pw = [_page_words(p) for p in cand_pages]
+        ref_pw = [_page_words(p, excl.get(i)) for i, p in enumerate(ref_pages)]
+        cand_pw = [_page_words(p, excl.get(i)) for i, p in enumerate(cand_pages)]
         for b in range(min(n_ref_p, n_cand_p) - 1):
             r_end = ref_pw[b][-3:]
             c_end = cand_pw[b][-3:]
@@ -116,8 +139,8 @@ def compare_dumps(ref_dump, cand_dump, fixture=None, tier=""):
         pg_brk_agree = pg_brk_matched / pg_brk_total
 
     # 2. Line-break agreement via sequence alignment of line-start words
-    ref_lines = _flatten_lines(ref_dump)
-    cand_lines = _flatten_lines(cand_dump)
+    ref_lines = _flatten_lines(ref_dump, excl)
+    cand_lines = _flatten_lines(cand_dump, excl)
     ref_keys = [tuple(ln["texts"][:3]) for ln in ref_lines]
     cand_keys = [tuple(ln["texts"][:3]) for ln in cand_lines]
 

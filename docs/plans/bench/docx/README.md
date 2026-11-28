@@ -23,6 +23,8 @@ All generated artifacts live outside git and outside `/tmp` (RAM on this host):
 | `gen_hostile.py` | Generates 32 adversarial §7 `.docx` fixtures (writes `.NO_SOFFICE` marker) | `python3 gen_hostile.py OUTDIR [--only NAME...] [--list]` |
 | `fuzz_docx.py` | Deterministic per-part truncation/bit-flip + container-level fuzzer over the synthetic corpus (writes `.NO_SOFFICE` marker) | `python3 fuzz_docx.py FIXTURE_DIR OUTDIR [--seed 43]` |
 | `docxcheck.sh` | End-to-end driver: generate → reference → self-test / CMeDit `DocLayoutCheck` compare | `./docxcheck.sh [--self-test] [--hostile] [--bin PATH] [--only NAME]` |
+| `gen_presets.py` | Pure-stdlib generator for all 130 DrawingML preset shapes (default + non-default `a:avLst`) in 4×5 Letter grids | `python3 gen_presets.py OUTDIR` |
+| `PresetCheck.hs` | Renders `gen_presets.py` shapes via `Cmedit.DocxDraw` + `Cmedit.Raster` at 96 dpi and scores silhouette IoU vs LibreOffice | `PresetCheck DOCX LO_PNG_DIR [--diff-dir DIR] [--threshold 0.95] [--check-coverage]` |
 
 ### Quick start
 
@@ -131,6 +133,13 @@ Field notes for `DocLayoutCheck.hs`:
   spacing directly.
 - `words`: non-empty whitespace-delimited tokens on the line with ink/metric
   bounding box `[x0, x1] × [top, bot]` in pt.
+- `exclude` (optional, per page): `[x0, top, x1, bot]` boxes of objects whose
+  text the candidate does not report: charts and equations, whose labels and
+  symbols are drawn by object renderers rather than set as text.
+  `docxcheck_compare.py` leaves out every line (reference and candidate)
+  whose words all lie inside one of them. Text-box text is set by the
+  layout, so `DocLayoutCheck` reports it (placed through the drawing's
+  transforms) instead of excluding it.
 
 When `--pages-dir` is given, `DocLayoutCheck` writes `page-1.png`, `page-2.png`,
 … (matching `pdftocairo -png -r DPI` naming; zero-padded when `>= 10` pages,
@@ -201,8 +210,10 @@ Microsoft Word's default) and avoid GSUB lookup type 4 in Plan 0043.**
    exports `<w:del><w:r><w:delText>...</w:delText></w:r></w:del>` visibly with
    strikethrough in headless PDF conversion, whereas Plan 0043 §3.1/§7 specifies
    hiding `w:del`/`w:moveFrom`/`w:vanish`. (`w:vanish` is hidden by both.)
-   `t1_run_styles` places its `w:del` probe on its own final paragraph so it
-   cannot disturb word coordinates on any other line.
+   `t1_run_styles` places its `w:del` probe in the document's last paragraph
+   (it used to sit mid-document, where LibreOffice's extra wrapped line moved
+   every line after it by one line pitch), so it cannot disturb word
+   coordinates on any other line.
 3. **OMML (`t25_math_omml`, Workstream F)**: LibreOffice re-typesets OMML
    through StarMath using `OpenSymbol`, so validate `Cmedit.MathLayout` via
    `DocxMathSpec` box invariants rather than strict bbox parity against LO.
@@ -243,3 +254,57 @@ Verified via `docs/plans/bench/docx/docxcheck.sh --self-test --hostile`:
   - Pages: **98 / 98 ok**
   - AE (`max channel diff > 2/255`): median **0.000%**, p90 **0.000%**, max **0.000%** (bar median ≤ 1.5%)
   - 24 dpi ink-density MAE: median **0.0000**, p90 **0.0000**, max **0.0000**
+
+## DrawingML Preset Fidelity Audit (Workstream D)
+
+`gen_presets.py` and `PresetCheck.hs` audit every DrawingML preset supported by
+`Cmedit.DocxPreset` against LibreOffice at 96 dpi using per-shape silhouette IoU
+(intersection over union of non-white ink masks aligned on each cell's shape
+extent box):
+
+```sh
+SCRATCH="$HOME/.cache/cmedit-work/p43/ws-d"
+export TMPDIR="$SCRATCH/tmp"
+mkdir -p "$TMPDIR" "$SCRATCH/presets" "$SCRATCH/build-presetcheck"
+
+# 1. Generate presets_default.docx (130 shapes) and presets_adjusted.docx (89 shapes)
+python3 docs/plans/bench/docx/gen_presets.py "$SCRATCH/presets"
+
+# 2. Convert with LibreOffice (throwaway profile) and rasterise at 96 dpi
+for kind in default adjusted; do
+  soffice --headless --nologo --nodefault --norestore --nolockcheck \
+    "-env:UserInstallation=file://$HOME/.cache/cmedit-work/p43/lo-profile" \
+    --convert-to pdf --outdir "$SCRATCH/presets" \
+    "$SCRATCH/presets/presets_${kind}.docx"
+  mkdir -p "$SCRATCH/presets/lo_png_${kind}"
+  pdftocairo -png -r 96 "$SCRATCH/presets/presets_${kind}.pdf" \
+    "$SCRATCH/presets/lo_png_${kind}/page"
+done
+
+# 3. Build PresetCheck with the Makefile's GHC flags and a scratch -outputdir
+ghc --make -O2 -Wall -Wno-unused-imports -Wno-name-shadowing \
+  -Wno-unused-do-bind -Wno-type-defaults \
+  -XLambdaCase -XOverloadedStrings -XBangPatterns -XTupleSections \
+  -XScopedTypeVariables -XMultiWayIf -XRecordWildCards -XNamedFieldPuns \
+  -isrc -iplatform/posix \
+  -package base -package bytestring -package text -package containers \
+  -package array -package process -package stm -package directory \
+  -package filepath -package mtl -package time -package unix \
+  -outputdir "$SCRATCH/build-presetcheck" \
+  -o "$SCRATCH/build-presetcheck/PresetCheck" \
+  docs/plans/bench/docx/PresetCheck.hs
+
+# 4. Score default and adjusted presets (writes side-by-side PPMs for < threshold)
+"$SCRATCH/build-presetcheck/PresetCheck" \
+  "$SCRATCH/presets/presets_default.docx" "$SCRATCH/presets/lo_png_default" \
+  --check-coverage --diff-dir "$SCRATCH/presets/diffs_default" --threshold 0.95
+"$SCRATCH/build-presetcheck/PresetCheck" \
+  "$SCRATCH/presets/presets_adjusted.docx" "$SCRATCH/presets/lo_png_adjusted" \
+  --diff-dir "$SCRATCH/presets/diffs_adjusted" --threshold 0.95
+```
+
+Note on callout bleed: in the default grid, `borderCallout1` and `callout1` have
+negative `adj4 = -38333`, so their callout lines extend left into the adjacent
+cell (`blockArc` / `bracketPair`). `PresetCheck` restricts the LibreOffice mask
+of non-callout presets to the shape's extent box plus a 6 px stroke/AA margin
+while still counting CMeDit ink anywhere in the cell.

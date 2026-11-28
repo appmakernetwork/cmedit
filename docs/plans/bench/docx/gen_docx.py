@@ -955,18 +955,21 @@ def f_t1_run_styles():
         + run("HIDDEN_VANISH_TEXT", "<w:vanish/>")
         + run("After vanish.")
     )
-    b.add_runs_p(
-        run("Tracked deletion probe (hidden in CMeDit per §7; LO shows struck-through): ")
-        + '<w:del w:id="1" w:author="Oracle" w:date="2026-01-01T00:00:00Z">'
-          '<w:r><w:delText>DELETED_TRACKED_TEXT</w:delText></w:r></w:del>'
-        + run(" end.")
-    )
     for sz in (8, 10, 12, 14, 18, 24):
         b.add_p(f"Font size {sz}pt in Liberation Serif: " + make_prose(100 + sz, sentences=1, words_per_sentence=(8, 12)),
                 rpr=f'<w:sz w:val="{sz * 2}"/><w:szCs w:val="{sz * 2}"/>')
     for fam in PINNED_FONTS:
         b.add_p(f"Pinned face ({fam}): " + make_prose(200, sentences=1, words_per_sentence=(8, 10), no_lig=True),
                 rpr=f'<w:rFonts w:ascii="{fam}" w:hAnsi="{fam}" w:cs="{fam}"/>')
+    # Last and short, so LibreOffice showing the deletion (it does; Word and
+    # CMeDit hide it) can neither move nor rewrap any other line: the
+    # probe stays one line either way.
+    b.add_runs_p(
+        run("Tracked deletion probe: ")
+        + '<w:del w:id="1" w:author="Oracle" w:date="2026-01-01T00:00:00Z">'
+          '<w:r><w:delText>DELETED_TRACKED_TEXT</w:delText></w:r></w:del>'
+        + run(" end.")
+    )
     return b
 
 

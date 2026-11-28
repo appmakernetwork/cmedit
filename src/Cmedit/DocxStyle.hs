@@ -442,7 +442,9 @@ parseSettings root =
         , setNoColumnBalance = cflag "noColumnBalance"
         , setAdjustLineHeightInTable = cflag "adjustLineHeightInTable"
         , setAllowSpaceOfSameStyleInTable = cflag "allowSpaceOfSameStyleInTable"
-        , setUseFELayout = cflag "useFELayout" }
+        , setUseFELayout = cflag "useFELayout"
+          -- Word writes it under w:compat; accept it at the top level too.
+        , setNoHtmlParaSpacing = cflag "doNotUseHTMLParagraphAutoSpacing" || on "doNotUseHTMLParagraphAutoSpacing" }
       mathFont = case descend [(NsM, "mathPr"), (NsM, "mathFont")] root >>= valOf of
         Just f | not (T.null (T.strip f)) -> T.copy (T.strip f)
         _ -> "Cambria Math"

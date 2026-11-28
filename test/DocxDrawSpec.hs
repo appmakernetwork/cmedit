@@ -918,3 +918,206 @@ docxDrawSpec check = do
   check ("raster: every preset (" ++ show (length presetNames) ++ " presets) lands ink inside its extent"
          ++ if null failedPresets then "" else " FAILED=" ++ show (take 5 failedPresets))
     (null failedPresets)
+
+  ----------------------------------------------------------------------------
+  -- 10. Preset fidelity regression tests (ECMA-376 audit)
+  ----------------------------------------------------------------------------
+  let nearPt (Pt x1 y1) (Pt x2 y2) tol = abs (x1 - x2) <= tol && abs (y1 - y2) <= tol
+      hasPtNear target tol pts = any (\q -> nearPt q target tol) pts
+
+  check "audit: pieWedge has corner at bottom-right (w,h) and arc from (0,h) to (w,0)"
+    (let r = evalPreset "pieWedge" [] 100 100
+         pts = concatMap (pathSamplePoints . epPath) (grPaths r)
+     in case grPaths r of
+          [ep] ->
+            case epPath ep of
+              (MoveTo p0 : _) ->
+                nearPt p0 (Pt 0 100) 1e-3
+                && hasPtNear (Pt 100 0) 0.5 pts
+                && hasPtNear (Pt 100 100) 1e-3 pts
+                && not (hasPtNear (Pt 0 0) 5.0 pts)
+              _ -> False
+          _ -> False)
+
+  check "audit: brackets and braces emit separate fill (no-stroke) and stroke (no-fill) paths"
+    (let names = ["leftBracket", "rightBracket", "bracketPair", "leftBrace", "rightBrace", "bracePair"]
+         okNm nm =
+           case grPaths (evalPreset nm [] 100 100) of
+             [pFill, pStroke] ->
+               epFillMode pFill == FmNorm && not (epStroked pFill)
+               && epFillMode pStroke == FmNone && epStroked pStroke
+             _ -> False
+     in all okNm names)
+
+  check "audit: curvedConnector2..5 use cubic Beziers matching ECMA-376 control points"
+    (let r2 = evalPreset "curvedConnector2" [] 100 100
+         r3 = evalPreset "curvedConnector3" [] 100 100
+         r4 = evalPreset "curvedConnector4" [] 100 100
+         r5 = evalPreset "curvedConnector5" [] 100 100
+         isCubicPath p = any (\case CubicTo {} -> True; _ -> False) p
+                         && not (any (\case QuadTo {} -> True; _ -> False) p)
+         ok2 = case map epPath (grPaths r2) of
+                 [[MoveTo p0, CubicTo c1 c2 p3]] ->
+                   nearPt p0 (Pt 0 0) 1e-3 && nearPt c1 (Pt 50 0) 1e-3
+                   && nearPt c2 (Pt 100 50) 1e-3 && nearPt p3 (Pt 100 100) 1e-3
+                 _ -> False
+     in ok2 && all (all (isCubicPath . epPath) . grPaths) [r3, r4, r5])
+
+  check "audit: star5/star6/star7/star10 and heptagon/decagon/dodecagon touch full extent box"
+    (let touchesAll nm =
+           case grPaths (evalPreset nm [] 100 100) of
+             [ep] -> case pathBBox (epPath ep) of
+                       Just (Rect x0 y0 x1 y1) ->
+                         abs x0 <= 0.1 && abs y0 <= 0.1
+                         && abs (x1 - 100) <= 0.1 && abs (y1 - 100) <= 0.1
+                       Nothing -> False
+             _ -> False
+     in all touchesAll ["star5", "star6", "star7", "star10", "heptagon", "decagon", "dodecagon"])
+
+  check "audit: mathPlus/mathMinus/mathEqual use ECMA-376 73490/100000 span"
+    (let spanOk nm =
+           case grPaths (evalPreset nm [] 100 100) of
+             [ep] -> case pathBBox (epPath ep) of
+                       Just (Rect x0 _ x1 _) ->
+                         abs (x0 - 13.255) < 0.05 && abs (x1 - 86.745) < 0.05
+                       Nothing -> False
+             _ -> False
+     in all spanOk ["mathPlus", "mathMinus", "mathEqual"])
+
+  check "audit: noSmoking uses single path with outer ellipse and two D-shaped holes"
+    (let r = evalPreset "noSmoking" [] 100 100
+     in case grPaths r of
+          [ep] -> length (filter (\case ClosePath -> True; _ -> False) (epPath ep)) == 3
+          _ -> False)
+
+  check "audit: sun uses ECMA-376 pin 46875 and 8 rays + center circle in one path"
+    (let rDef = evalPreset "sun" [] 100 100
+         rMax = evalPreset "sun" [("adj", 46875)] 100 100
+     in case (grPaths rDef, grPaths rMax) of
+          ([epDef], [epMax]) ->
+            length (filter (\case ClosePath -> True; _ -> False) (epPath epDef)) == 9
+            && hasPtNear (Pt 25 50) 1e-2 (pathPoints (epPath epDef))
+            && hasPtNear (Pt 46.875 50) 1e-2 (pathPoints (epPath epMax))
+          _ -> False)
+
+  check "audit: curvedRightArrow/Left/Up/Down emit 3 paths (norm, darkenLess, stroke) with arcs"
+    (let okCurved nm =
+           case grPaths (evalPreset nm [] 100 100) of
+             [p1, p2, p3] ->
+               epFillMode p1 == FmNorm && not (epStroked p1)
+               && epFillMode p2 == FmDarkenLess && not (epStroked p2)
+               && epFillMode p3 == FmNone && epStroked p3
+               && any (\case CubicTo {} -> True; _ -> False) (epPath p1)
+             _ -> False
+         rRight = evalPreset "curvedRightArrow" [] 100 100
+         ptsRight = concatMap (pathPoints . epPath) (grPaths rRight)
+     in all okCurved ["curvedRightArrow", "curvedLeftArrow", "curvedUpArrow", "curvedDownArrow"]
+        && hasPtNear (Pt 100 75) 1e-2 ptsRight)
+
+  check "audit: bentArrow, bentUpArrow, and uturnArrow match ECMA-376 head and tip coordinates"
+    (let rBent = evalPreset "bentArrow" [] 100 100
+         rBUp  = evalPreset "bentUpArrow" [] 100 100
+         rUt   = evalPreset "uturnArrow" [] 100 100
+         ptsBent = concatMap (pathPoints . epPath) (grPaths rBent)
+         ptsBUp  = concatMap (pathPoints . epPath) (grPaths rBUp)
+         ptsUt   = concatMap (pathPoints . epPath) (grPaths rUt)
+     in hasPtNear (Pt 100 25) 1e-2 ptsBent      -- bentArrow tip at (r, hh=25)
+        && hasPtNear (Pt 75 0) 1e-2 ptsBUp      -- bentUpArrow tip at (r-hh=75, 0)
+        && hasPtNear (Pt 50 25) 1e-2 ptsBUp     -- bentUpArrow left head wing at (r-2*hh=50, hw=25)
+        && hasPtNear (Pt 75 75) 1e-2 ptsUt)     -- uturnArrow tip at (r-hh=75, h*adj5=75)
+
+  check "audit: quadArrow, halfFrame, and notchedRightArrow honor adjusted handle formulas"
+    (let rQuad = evalPreset "quadArrow" [("adj1", 15000), ("adj2", 30000), ("adj3", 30000)] 100 100
+         ptsQuad = concatMap (pathPoints . epPath) (grPaths rQuad)
+         rHalf = evalPreset "halfFrame" [("adj1", 20000), ("adj2", 45000)] 100 100
+         ptsHalf = concatMap (pathPoints . epPath) (grPaths rHalf)
+         rNotch = evalPreset "notchedRightArrow" [("adj1", 30000), ("adj2", 35000)] 100 100
+         ptsNotch = concatMap (pathPoints . epPath) (grPaths rNotch)
+     in hasPtNear (Pt 20 20) 1e-2 ptsQuad       -- maxA3 = (100000 - 2*30000)/2 = 20000
+        && hasPtNear (Pt 80 20) 1e-2 ptsHalf    -- x2 = r - y1*w/h = 80 at y1 = 20
+        && hasPtNear (Pt 45 55) 1e-2 ptsHalf    -- y2 = b - x1*h/w = 55 at x1 = 45
+        && hasPtNear (Pt 10.5 50) 1e-2 ptsNotch) -- notch = dy1 * dx1 / hd2 = 15*35/50 = 10.5
+
+  check "audit: moon uses ECMA-376 eccentric inner arc passing through (w,0), (x1,vc), (w,h)"
+    (let r = evalPreset "moon" [] 100 100
+         pts = concatMap (pathSamplePoints . epPath) (grPaths r)
+     in case grPaths r of
+          [_] ->
+            hasPtNear (Pt 100 0) 0.2 pts
+            && hasPtNear (Pt 100 100) 0.2 pts
+            && hasPtNear (Pt 0 50) 0.2 pts
+            && hasPtNear (Pt 50 50) 0.5 pts
+            -- Exact quarter points of eccentric inner ellipse (cx=175, cy=50, rx=125, ry=62.5)
+            && hasPtNear (Pt 63.20 22.05) 0.5 pts
+            && hasPtNear (Pt 63.20 77.95) 0.5 pts
+          _ -> False)
+
+  check "audit: cloud and cloudCallout use 43200-space arc lobes and crease path"
+    (let rc  = evalPreset "cloud" [] 100 100
+         rcc = evalPreset "cloudCallout" [] 100 100
+     in length (grPaths rc) == 2
+        && length (grPaths rcc) == 5
+        && epFillMode (grPaths rc !! 1) == FmNone
+        && epStroked (grPaths rc !! 1))
+
+  check "audit: heart, lightningBolt, flowChartDocument, and flowChartMultidocument match ECMA-376 coords"
+    (let rH  = evalPreset "heart" [] 100 100
+         rL  = evalPreset "lightningBolt" [] 100 100
+         rD  = evalPreset "flowChartDocument" [] 100 100
+         rMD = evalPreset "flowChartMultidocument" [] 100 100
+         ptsH  = concatMap (pathPoints . epPath) (grPaths rH)
+         ptsL  = concatMap (pathPoints . epPath) (grPaths rL)
+         ptsD  = concatMap (pathPoints . epPath) (grPaths rD)
+     in hasPtNear (Pt 50 25) 1e-2 ptsH           -- heart top cusp at (hc, hd4)
+        && hasPtNear (Pt 50 100) 1e-2 ptsH       -- heart bottom tip at (hc, b)
+        && hasPtNear (Pt (8472 / 216.0) 0) 1e-2 ptsL
+        && hasPtNear (Pt 100 (17322 / 216.0)) 1e-2 ptsD
+        && length (grPaths rMD) == 2)
+
+  check "audit: wave and doubleWave use cubic amplitude 10/3*dy and adj2 shear"
+    (let rW  = evalPreset "wave" [("adj1", 18000), ("adj2", 10000)] 100 100
+         rDW = evalPreset "doubleWave" [("adj1", 10000), ("adj2", 10000)] 100 100
+         ptsW  = concatMap (pathPoints . epPath) (grPaths rW)
+         ptsDW = concatMap (pathPoints . epPath) (grPaths rDW)
+     in hasPtNear (Pt 80 18) 1e-2 ptsW           -- xtR = r - 2*adj2*w = 80, y1 = 18
+        && hasPtNear (Pt 20 82) 1e-2 ptsW        -- xbL = 2*adj2*w = 20, y2 = 82
+        && hasPtNear (Pt 80 10) 1e-2 ptsDW
+        && hasPtNear (Pt 20 90) 1e-2 ptsDW)
+
+  check "audit: ribbon and ribbon2 emit 3 paths (norm, darkenLess folds, stroke)"
+    (let okRib nm =
+           case grPaths (evalPreset nm [] 100 100) of
+             [p1, p2, p3] ->
+               epFillMode p1 == FmNorm && not (epStroked p1)
+               && epFillMode p2 == FmDarkenLess && not (epStroked p2)
+               && epFillMode p3 == FmNone && epStroked p3
+             _ -> False
+     in okRib "ribbon" && okRib "ribbon2")
+
+  check "audit: wedgeRectCallout, wedgeRoundRectCallout, and teardrop match adjusted ECMA-376 geometry"
+    (let rWR  = evalPreset "wedgeRectCallout" [("adj1", 20000), ("adj2", 70000)] 100 100
+         rWRR = evalPreset "wedgeRoundRectCallout" [("adj1", 20000), ("adj2", 70000), ("adj3", 30000)] 100 100
+         rTD  = evalPreset "teardrop" [("adj", 40000)] 100 100
+         ptsWR  = concatMap (pathPoints . epPath) (grPaths rWR)
+         ptsWRR = concatMap (pathPoints . epPath) (grPaths rWRR)
+     in -- With dxPos > 0 (20 > 0), bottom wedge attaches at x1 = 7/12*w and x2 = 10/12*w
+        hasPtNear (Pt (700 / 12.0) 100) 1e-2 ptsWR
+        && hasPtNear (Pt (1000 / 12.0) 100) 1e-2 ptsWR
+        && hasPtNear (Pt 70 120) 1e-2 ptsWR
+        && hasPtNear (Pt 70 120) 1e-2 ptsWRR
+        && any (\case QuadTo {} -> True; _ -> False) (concatMap epPath (grPaths rTD)))
+
+  check "audit: arcTo near 2*pi avoids full-turn wraparound"
+    (let cp = CustPath 100 100 False True
+                [ PcMove (GeomPt (GvLit 100) (GvLit 50))
+                , PcArc (GvLit 50) (GvLit 50) (GvLit 21599999) (GvLit 5400000) ]
+         r = evalCustom [] [] [cp] 100 100
+         pts = concatMap (pathSamplePoints . epPath) (grPaths r)
+     in case grPaths r of
+          [ep] ->
+            allFinitePath (epPath ep)
+            && hasPtNear (Pt 100 50) 0.2 pts
+            && hasPtNear (Pt 50 100) 0.2 pts
+            -- Must stay in lower-right quadrant (x >= 49, y >= 49), not sweep backwards
+            && all (\(Pt x y) -> x >= 49 && y >= 49) pts
+          _ -> False)

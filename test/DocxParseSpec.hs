@@ -23,6 +23,7 @@ import Data.List (isSuffixOf, sort)
 import qualified Data.Map.Strict as M
 import Data.Maybe (isJust, isNothing, mapMaybe)
 import qualified Data.Sequence as Seq
+import qualified Data.Set as S
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 import System.Directory (doesDirectoryExist, getHomeDirectory, listDirectory)
@@ -43,6 +44,7 @@ import qualified Cmedit.Zip as Z
 docxParseSpec :: (String -> Bool -> IO ()) -> IO ()
 docxParseSpec check = do
   opcTests check
+  partOrderTests check
   styleTests check
   numberingTests check
   runTests check
@@ -200,6 +202,43 @@ opcTests check = do
     (deobfuscateFont guid font == ES.deobfuscateOdttf guid font)
   check "opc: de-obfuscation is total on a short font and a bad key"
     (fmap BS.length (deobfuscateFont guid (BS.pack [1, 2, 3])) == Just 3 && isNothing (deobfuscateFont "x" font))
+
+------------------------------------------------------------------------------
+-- Which parts the driver reads (Fable review #2, N5)
+
+-- A body that _rels/.rels names something other than document.xml must not
+-- fall past the read caps behind hundreds of other parts.
+partOrderTests :: (String -> Bool -> IO ()) -> IO ()
+partOrderTests check = do
+  let body = T.concat ["<w:document", nsDecl, "><w:body>", p "renamed body", "</w:body></w:document>"]
+      pkgRels = rels [rel "rId1" "officeDocument" "word/main.xml"]
+      filler = [ (T.pack ("word/header" ++ show i ++ ".xml"), "<w:hdr/>") | i <- [1 .. 400 :: Int] ]
+      withOwnRels = [ ("_rels/.rels", pkgRels), ("word/main.xml", body)
+                    , ("word/_rels/main.xml.rels", rels []) ] ++ filler
+      noOwnRels = [ ("_rels/.rels", pkgRels), ("word/main.xml", body) ] ++ filler
+      -- What the driver hands over: only the members it read, under the part cap.
+      capped parts order =
+        let m = M.fromList [ (k, TE.encodeUtf8 v) | (k, v) <- parts ]
+            readable = S.fromList (take maxDocParts order)
+        in Package (M.keys m) (\n -> if S.member n readable then M.lookup n m else Nothing)
+      names1 = map fst withOwnRels
+      names2 = map fst noOwnRels
+      relsBytes = Just (TE.encodeUtf8 pkgRels)
+      order1 = docxPartsToRead names1
+      order2 = docxPartsToReadWith names2 relsBytes Nothing
+      text dm = map parText (pars dm)
+  check "parts: a renamed body with its own relationships ranks right after the package parts by name alone"
+    (take 3 order1 == ["_rels/.rels", "word/main.xml", "word/_rels/main.xml.rels"]
+       && length order1 == maxDocParts)
+  check "parts: given _rels/.rels, the resolver's body ranks third whatever its name"
+    (take 2 order2 == ["_rels/.rels", "word/main.xml"]
+       && take 3 (docxPartsToReadWith names1 relsBytes Nothing) == ["_rels/.rels", "word/main.xml", "word/_rels/main.xml.rels"])
+  check "parts: the renamed body survives the part cap and is the body the page view reads"
+    (text (parseDocx (capped withOwnRels order1)) == ["renamed body"]
+       && text (parseDocx (capped noOwnRels order2)) == ["renamed body"])
+  check "parts: the order is unchanged for an ordinary package"
+    (docxPartsToReadWith ["word/document.xml", "_rels/.rels", "word/styles.xml", "[Content_Types].xml"] Nothing Nothing
+       == ["[Content_Types].xml", "_rels/.rels", "word/document.xml", "word/styles.xml"])
 
 ------------------------------------------------------------------------------
 -- Styles and themes

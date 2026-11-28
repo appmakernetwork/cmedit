@@ -113,6 +113,7 @@ data SCx = SCx
   , scInTable :: !Bool
   , scNoWrap  :: !Bool          -- ^ Lines are not wrapped (a no-wrap text box).
   , scRefs    :: !Bool          -- ^ Footnote references are set (the body and its tables).
+  , scCellMarB :: !Twip64       -- ^ In a table cell: its bottom margin.
   }
 
 storyCx :: DocModel -> Int -> Int -> SCx
@@ -121,7 +122,7 @@ storyCx dm sect page =
   in SCx { scBody = False, scPage = page, scPageFmt = pnFmt (spPgNum sp)
          , scFootFmt = npFmt (footProps dm sect), scEndFmt = npFmt (endProps dm sect)
          , scMark = T.empty, scBg = Nothing, scGrid = 0, scSect = sect, scDepth = 0
-         , scInTable = False, scNoWrap = False, scRefs = False }
+         , scInTable = False, scNoWrap = False, scRefs = False, scCellMarB = 0 }
 
 sectAt :: DocModel -> Int -> SectProps
 sectAt dm i =
@@ -537,12 +538,7 @@ fitLine cx tc noWrap shrink st0 win s us0 = go 0 st0 (xEnd st0) Nothing False No
         let off = s + k
             cls = if k == 0 then NoBreak else classAt win off
             untrusted = k > 0 && not (wFull win) && off >= wLim win
-        in case () of
-          _ | k > 0, cls == BreakMandatory -> Fit k xnt (endBy prev) Nothing
-            | k > 0, Just p <- prev, KBreak _ bk <- uKind p -> Fit k xnt (LBreak bk) Nothing
-            | untrusted -> maybe (Fit k xnt LWrap Nothing) fromCand cand
-            | forcing && uStart u -> Fit k xnt LWrap Nothing
-            | otherwise ->
+            step forcing' =
                 let cand' = if k > 0 && cls == BreakAllowed && uStart u
                               then Just (k, xnt + hyphW prev, softPrev prev) else cand
                     isTab = isJust (tabOf tc st u)
@@ -554,13 +550,22 @@ fitLine cx tc noWrap shrink st0 win s us0 = go 0 st0 (xEnd st0) Nothing False No
                       | otherwise = (spIn + spPend, 0)
                     allowance = if shrink then spIn' `div` 4 else 0
                     over = not noWrap && not (isHang u) && xnt' - allowance > xR && (uW u > 0 || isTab)
-                in if over && not forcing
+                in if over && not forcing'
                      then case cand' of
                        Just c@(ck, _, _) | ck > 0 -> fromCand c
                        _ | k == 0 -> go 1 st' xnt' cand' True (Just u) spIn' spPend' rest
                          | uStart u -> Fit k xnt LWrap Nothing
                          | otherwise -> go (k + 1) st' xnt' cand' True (Just u) spIn' spPend' rest
-                     else go (k + 1) st' xnt' cand' forcing (Just u) spIn' spPend' rest
+                     else go (k + 1) st' xnt' cand' forcing' (Just u) spIn' spPend' rest
+        in case () of
+          _ | k > 0, cls == BreakMandatory -> Fit k xnt (endBy prev) Nothing
+            | k > 0, Just p <- prev, KBreak _ bk <- uKind p -> Fit k xnt (LBreak bk) Nothing
+            | untrusted, Just c <- cand -> fromCand c
+            -- Past the trusted window with no opportunity: break at the next
+            -- cluster start, never inside a cluster.
+            | untrusted && uStart u -> Fit k xnt LWrap Nothing
+            | forcing && uStart u -> Fit k xnt LWrap Nothing
+            | otherwise -> step (forcing || untrusted)
     fromCand (c, x, h) = Fit c x LWrap h
     endBy prev = case prev of
       Just p | KBreak _ bk <- uKind p -> LBreak bk
@@ -715,7 +720,10 @@ nextLine cx sc p colX colW (il, ir) y ps
           win0 = if not (wFull (pWin ps)) && pOff ps >= wBase (pWin ps) + winSize `div` 2
                    then mkWin (cxRules cx) (pOff ps) (pUnits ps) else pWin ps
           st0 = xStart textX
-          shrinkOK = ppAlign pp == AlBoth || ppAlign pp == AlDistribute
+          -- Word 2013+ layout (compatibility mode 15) only; LibreOffice
+          -- does the same (measured: a mode-14 copy of a justified page sets
+          -- one more line).
+          shrinkOK = (ppAlign pp == AlBoth || ppAlign pp == AlDistribute) && setCompatMode (dmSettings (cxDM cx)) >= 15
           fit = fitLine cx tc (scNoWrap sc) shrinkOK st0 win0 (pOff ps) (pUnits ps)
           (lineUs, restUs) = splitAt (ftCount fit) (pUnits ps)
           endsPar = null restUs && case ftEnd fit of
@@ -774,7 +782,8 @@ buildLine cx sc p tc colX top h baseOff (_, right) st0 us natEnd hyph justify al
       natEnd' = natEnd
       slackRaw = right - natEnd'
       slack = max 0 slackRaw
-      shrinkBy = if (align == AlBoth || align == AlDistribute) && slackRaw < 0 then slackRaw else 0
+      shrinkBy = if (align == AlBoth || align == AlDistribute) && slackRaw < 0 && setCompatMode (dmSettings (cxDM cx)) >= 15
+                   then slackRaw else 0
       eligible = [ k | (k, u) <- zip [0 ..] us, k > lastTab, k < nUs - trailing
                      , if align == AlDistribute && not (any isHang (drop (lastTab + 1) us)) && shrinkBy == 0
                          then uStart u && k < nUs - trailing - 1 else isHang u ]
@@ -905,7 +914,7 @@ hyphenRun cx _ bg rp x base top bottom =
               , prDecor = noDecor black }
   | gr <- take 1 (shapeRun (cxFT cx) rp "-") ]
 
--- A tab leader: its character repeated across the gap, flush with its end.
+-- A tab leader: its character repeated across the gap.
 leaderItems :: Cx -> SCx -> Maybe Color -> RunProps -> TabLeader -> Twip64 -> Twip64 -> Twip64 -> Twip64 -> Twip64 -> [Item]
 leaderItems cx _ bg rp ldr a b base top bottom =
   let ch = case ldr of
@@ -916,13 +925,15 @@ leaderItems cx _ bg rp ldr a b base top bottom =
         LeaderNone -> ""
   in case shapeRun (cxFT cx) rp ch of
        (gr : _) | (g : _) <- grGlyphs gr, sgAdv g > 0, b > a ->
+         -- As many whole leader characters as fit, spread evenly over the
+         -- whole gap so the leader runs from the text to the text.
          let w = sgAdv g
              n = fromIntegral (min 2000 ((b - a) `div` w)) :: Int
-             x0 = b - fromIntegral n * w
+             step = if n > 0 then (b - a) `div` fromIntegral n else w
          in [ ItGlyphs PlacedRun
                 { prFace = grFace gr, prEm = grEm gr, prHScale = grHScale gr, prColor = autoColor (rpColor rp) bg
-                , prX = x0, prBase = base - grRise gr, prW = fromIntegral n * w, prTop = top, prBottom = bottom
-                , prGlyphs = [ PlacedGlyph (sgGid g) (fromIntegral k * w) w T.empty | k <- [0 .. n - 1] ]
+                , prX = a, prBase = base - grRise gr, prW = b - a, prTop = top, prBottom = bottom
+                , prGlyphs = [ PlacedGlyph (sgGid g) (fromIntegral k * step) step T.empty | k <- [0 .. n - 1] ]
                 , prDecor = noDecor black } | n > 0 ]
        _ -> []
 
@@ -957,10 +968,17 @@ data Notes = Notes
   , nsDone    :: !Int
   , nsStarted :: !Int
   , nsSplit   :: !Bool          -- ^ A note on this page continues on the next: later ones queue.
+  , nsDropped :: !Bool          -- ^ The pending queue was full: some notes are not shown.
   }
 
+-- | Footnotes that may wait for a page at once. A document referencing more
+-- notes than its pages can hold queues them all; past this many the rest
+-- are not set (with a note), so a checkpoint stays small.
+maxPendingNotes :: Int
+maxPendingNotes = 1024
+
 emptyNotes :: Notes
-emptyNotes = Notes IM.empty 0 [] Nothing Seq.empty 0 0 False
+emptyNotes = Notes IM.empty 0 [] Nothing Seq.empty 0 0 False False
 
 data Flow = Flow
   { flY        :: !Twip64
@@ -985,6 +1003,8 @@ data Flow = Flow
   , flReflow   :: !Bool
   , flBandMax  :: !Twip64         -- ^ The lowest column bottom of the band so far.
   , flLastExtra :: !Twip64        -- ^ The last line's room below its text (see 'soHText').
+  , flPreHit   :: [(Int, Int)]    -- ^ Pre-registered floats whose anchor this pass reached.
+  , flDefer    :: [(Int, Int)]    -- ^ Floats whose anchor the re-flow moved off the page: the page ends before it.
   }
 
 emptyFlow :: Twip64 -> Flow
@@ -992,7 +1012,7 @@ emptyFlow y = Flow
   { flY = y, flItems = [], flBehind = [], flFront = [], flColEmpty = True, flPageBody = False
   , flLines = 0, flPrev = Nothing, flAfter = 0, flNatTop = False, flCounter = 1, flNotes = emptyNotes
   , flExcl = [], flFloatN = 0, flKeepUntil = -1, flRefsOut = [], flPNotes = [], flPre = M.empty
-  , flLog = [], flReflow = False, flBandMax = 0, flLastExtra = 0 }
+  , flLog = [], flReflow = False, flBandMax = 0, flLastExtra = 0, flPreHit = [], flDefer = [] }
 
 data Stop = SFull | SColBreak | SPageBreak | SEnd
   deriving (Eq, Show)
@@ -1083,7 +1103,7 @@ addRefs cx sc geo refs fl
 tableEnv :: Cx -> SCx -> Geo -> Bool -> Maybe [(Twip64, Twip64)] -> TEnv
 tableEnv cx sc geo force memo = TEnv
   { teCell = \req ->
-      let sc' = sc { scBody = False, scInTable = True, scDepth = scDepth sc + 1, scBg = crBg req
+      let sc' = sc { scBody = False, scInTable = True, scDepth = scDepth sc + 1, scBg = crBg req, scCellMarB = crMarB req
                    , scGrid = if setAdjustLineHeightInTable (dmSettings (cxDM cx)) then scGrid sc else 0 }
           so = layStory cx sc' (crBlocks req) (crStart req) (crW req) (crAvail req) (crForce req) (crCounter req) Nothing
       in CellOut { coItems = soBehind so ++ soItems so ++ soFront so, coH = soH so, coResume = soResume so
@@ -1187,7 +1207,11 @@ addNotes cx sc geo fl lineBottom refs forced = go (flNotes fl) True refs
                        Nothing -> ns1 { nsDone = nsDone ns1 + 1 }
                        Just (blk, rc) -> ns1 { nsCont = Just (NoteCont nid num (scSect sc) blk rc), nsSplit = True }
                  in go ns2 False rest
-    queue ns nid num = let !q = QueuedNote nid num (scSect sc) in ns { nsQueue = nsQueue ns Seq.|> q }
+    -- The queue of notes waiting for a page is capped ('maxPendingNotes');
+    -- past it a note is not set at all, and the page says so.
+    queue ns nid num
+      | Seq.length (nsQueue ns) >= maxPendingNotes = ns { nsDropped = True }
+      | otherwise = let !q = QueuedNote nid num (scSect sc) in ns { nsQueue = nsQueue ns Seq.|> q }
 
 -- A note's height in its area: to the bottom of its last line.
 noteH :: StoryOut -> Twip64
@@ -1212,6 +1236,10 @@ sepHeight cx = let lm = runMetrics (cxFT cx) (dmDefaultRun (cxDM cx)) in lmAscen
 placePar :: Cx -> SCx -> Seq Block -> Int -> Par -> BlockCursor -> Geo -> Flow -> (Flow, Maybe (Stop, (Int, BlockCursor)))
 placePar cx sc story b p cur geo fl0
   | scBody sc && isStart && ppPageBreakBefore pp && flPageBody fl0 = (fl0, Just (SPageBreak, (b, BCStart)))
+  -- A paragraph whose float the re-flow pushed off this page goes to the next
+  -- page with it (unless nothing precedes it here).
+  | scBody sc && not (flColEmpty fl0) && any (\fi -> (b, fi) `elem` flDefer fl0) (IS.toList (IS.fromList [0 .. Seq.length (parFloats p) - 1] `IS.difference` placed0))
+      = (fl0, Just (SFull, (b, cur)))
   | otherwise = lineLoop flStart ps0 0 [] y0
   where
     dm = cxDM cx
@@ -1251,10 +1279,10 @@ placePar cx sc story b p cur geo fl0
       _ -> False
     topB | joinedPrev = pbdBetween bd
          | otherwise = pbdTop bd
-    topExtra = if borderVisible topB then bdSpace topB + bdWidth topB else 0
+    topExtra = if borderVisible topB then bdSpace topB + borderSpan topB else 0
     -- Space after the previous paragraph and before this one collapse to
-    -- the larger.
-    y0 = flY fl0 + max afterPrev before
+    -- the larger, or add up under doNotUseHTMLParagraphAutoSpacing.
+    y0 = flY fl0 + (if setNoHtmlParaSpacing (dmSettings dm) then afterPrev + before else max afterPrev before)
     boxTop = y0
     -- Floats.
     flF = placeFloats cx sc b p placed0 geo boxTop fl0
@@ -1295,7 +1323,12 @@ placePar cx sc story b p cur geo fl0
                                    else (yL, ln0)
                      bottom = yL' + lnH ln
                      forced = gForce geo && flColEmpty fl && k == 0
-                     fitsBody = bottom <= effBottom geo fl
+                     -- In a table cell the paragraph's space after is part
+                     -- of the row, so its last line must leave room for it,
+                     -- less what the cell's bottom margin already gives
+                     -- (both measured on LibreOffice's page breaks).
+                     cellAfter = if scInTable sc && lnLast ln then max 0 (ppSpaceAfter pp - scCellMarB sc) else 0
+                     fitsBody = bottom + cellAfter <= effBottom geo fl
                      notesR | null (lnRefs ln) = Just (flNotes fl)
                             | gNotes geo = addNotes cx sc geo fl bottom (lnRefs ln) forced
                             | otherwise = Just (flNotes fl)
@@ -1360,14 +1393,14 @@ placePar cx sc story b p cur geo fl0
     -- The line did not fit: keep rules decide where the column ends.
     splitHere fl ps k snaps
       | k == 0 = (fl0, Just (SFull, (b, cur)))
-      | scBody sc && isStart && not emptyBefore && ppKeepLines pp && fitsColumn =
+      | keeps && isStart && movable && ppKeepLines pp && fitsColumn =
           (fl0, Just (SFull, (b, BCStart)))
-      | scBody sc && ppWidowControl pp && firstLine && k == 1 && not emptyBefore =
+      | keeps && ppWidowControl pp && firstLine && k == 1 && movable =
           (fl0, Just (SFull, (b, BCStart)))
-      | scBody sc && ppWidowControl pp && k >= 2 && remainingOne ps =
+      | keeps && ppWidowControl pp && k >= 2 && remainingOne ps =
           case snaps of
             ((flB, psB) : _)
-              | k - 1 == 1 && firstLine && not emptyBefore -> (fl0, Just (SFull, (b, BCStart)))
+              | k - 1 == 1 && firstLine && movable -> (fl0, Just (SFull, (b, BCStart)))
               | otherwise -> stopAt flB psB (k - 1) SFull
             [] -> stopAt fl ps k SFull
       | otherwise = stopAt fl ps k SFull
@@ -1382,6 +1415,12 @@ placePar cx sc story b p cur geo fl0
                     Nothing -> True
                     Just l -> go (acc + lnH l) (lnNext l) (n + 1 :: Int)
           in go placedH ps 0
+    -- Keep rules hold in the body only: a row splits wherever its cells'
+    -- lines fall (LibreOffice, measured; not in notes, headers or boxes).
+    keeps = scBody sc
+    -- Moving the paragraph on is allowed when something precedes it here,
+    -- or, in a cell, when the cell need not take a line (its row can move).
+    movable = not emptyBefore || (not (scBody sc) && not (gForce geo))
     remainingOne ps = case nextLine cx sc p 0 colW (0, colW) 0 ps of
       Just l -> case nextLine cx sc p 0 colW (0, colW) 0 (lnNext l) of
         Nothing -> True
@@ -1395,7 +1434,7 @@ placePar cx sc story b p cur geo fl0
     finishPortion :: Flow -> Int -> Twip64 -> Maybe (Stop, (Int, BlockCursor)) -> (Flow, Maybe (Stop, (Int, BlockCursor)))
     finishPortion fl k y stopR =
       let botB = if joinedNext && stopR == Nothing then noBorder else pbdBottom bd
-          botExtra = if borderVisible botB && k > 0 then bdSpace botB + bdWidth botB else 0
+          botExtra = if borderVisible botB && k > 0 then bdSpace botB + borderSpan botB else 0
           yEnd = y + botExtra
           deco = if k > 0 then parDecor cx p (gX geo) colW boxTop yEnd topB botB else ([], [])
           fl' = fl { flY = yEnd
@@ -1444,10 +1483,10 @@ parDecor _ p colX colW top bottom topB botB =
       bd = ppBorders pp
       (il, ir, _) = indents p
       lB = pbdLeft bd; rB = pbdRight bd
-      xL = colX + il - (if borderVisible lB then bdSpace lB + bdWidth lB else 0)
-      xR = colX + colW - ir + (if borderVisible rB then bdSpace rB + bdWidth rB else 0)
+      xL = colX + il - (if borderVisible lB then bdSpace lB + borderSpan lB else 0)
+      xR = colX + colW - ir + (if borderVisible rB then bdSpace rB + borderSpan rB else 0)
       shade = [ ItRect (Box xL top (max 0 (xR - xL)) (max 0 (bottom - top))) c | Just c <- [ppShade pp] ]
-      half x = bdWidth x `div` 2
+      half x = borderSpan x `div` 2
       rules = [ ItRule (Rule xL (top + half topB) xR (top + half topB) topB) | borderVisible topB ]
            ++ [ ItRule (Rule xL (bottom - half botB) xR (bottom - half botB) botB) | borderVisible botB ]
            ++ [ ItRule (Rule (xL + half lB) top (xL + half lB) bottom lB) | borderVisible lB ]
@@ -1477,6 +1516,7 @@ placeFloats cx sc b p placed geo paraY fl0 =
               fl2 = case (ex, pre) of
                 (Just e, Nothing) -> fl1 { flExcl = e : flExcl fl1, flLog = (key, box) : flLog fl1
                                          , flReflow = flReflow fl1 || bxY box < paraY }
+                (_, Just _) -> fl1 { flPreHit = key : flPreHit fl1 }
                 _ -> fl1
               fl3 = case foWrap fo of
                 WrapTight _ -> note "tight text wrap shown as a box" fl2
@@ -1589,9 +1629,11 @@ endnoteStream dm nb
 
 -- Whether a page (or column) top at a block drops its first space-before:
 -- everywhere but the first page and the first page of a section (where the
--- space before less the previous paragraph's space after remains). That is
--- LibreOffice's behaviour, the oracle's, after a page break as well; Word
--- keeps the space after a hard page break.
+-- space before less the previous paragraph's space after remains). This is
+-- LibreOffice's behaviour, measured (the oracle): after a hard page break
+-- and with pageBreakBefore it drops the space too. Word is believed to keep
+-- the full space before in all three cases (suppressSpBfAfterPgBrk is the
+-- compatibility switch that turns that off); unmeasured, so not followed.
 naturalTop :: DocModel -> Int -> BlockCursor -> Bool
 naturalTop dm b cur = case cur of
   BCStart | b > 0 ->
@@ -1602,10 +1644,13 @@ naturalTop dm b cur = case cur of
   _ -> False
 
 -- The ordinal of the paragraph a position is in (or the first one after).
-parOrdAt :: DocModel -> Int -> BlockCursor -> Int
+-- 'Nothing' for a block that holds no paragraph near the position (a run
+-- of vertically merged continuation rows): the caller keeps the previous
+-- page's ordinal rather than jumping to the end of the document.
+parOrdAt :: DocModel -> Int -> BlockCursor -> Maybe Int
 parOrdAt dm b cur = case Seq.lookup b (dmBlocks dm) of
-  Nothing -> dmParCount dm
-  Just blk -> fromMaybe (dmParCount dm) (blockOrd (maxTableNestDepth + 1) blk cur)
+  Nothing -> Just (dmParCount dm)
+  Just blk -> blockOrd (maxTableNestDepth + 1) blk cur
   where
     blockOrd :: Int -> Block -> BlockCursor -> Maybe Int
     blockOrd d blk c
@@ -1617,7 +1662,7 @@ parOrdAt dm b cur = case Seq.lookup b (dmBlocks dm) of
                   BCTable i _ -> i
                   _ -> 0
             in firstJust [ firstJust [ blockOrd (d - 1) x BCStart | x <- toList (Seq.take 4 (cellBlocks cl)) ]
-                         | row <- toList (Seq.take 2 (Seq.drop r (tblRows t))), cl <- toList (rowCells row), cellRowSpan cl > 0 ]
+                         | row <- toList (Seq.take 64 (Seq.drop r (tblRows t))), cl <- toList (rowCells row), cellRowSpan cl > 0 ]
     firstJust xs = case [ x | Just x <- xs ] of
       (x : _) -> Just x
       [] -> Nothing
@@ -1772,8 +1817,9 @@ fullPage env dm ps =
       bodyDone = case pos0 of
         PDone -> True
         _ -> False
-      run pre =
-        let fl0 = (emptyFlow top) { flCounter = ctr0, flPre = pre
+      run pre = runD pre []
+      runD pre defer =
+        let fl0 = (emptyFlow top) { flCounter = ctr0, flPre = pre, flDefer = defer
                                   , flNatTop = naturalTop dm (psBlock ps) (psResume ps) && psMode ps == FlowNormal
                                   , flExcl = [ e | ((bk, fi), bx) <- M.toList pre, Just fo <- [floatAt dm bk fi], Just e <- [exclusionOf fo bx] ] }
             fl1 = carryNotes cx dm pc fl0 (if bodyDone then bxH body else bxH body `div` 2)
@@ -1781,9 +1827,18 @@ fullPage env dm ps =
                                        PBody b _ -> sectionOf dm b
                                        _ -> sect) top
         in pageFlow cx pc fl1 pos0 band0 0
+      -- At most one re-flow for floats found above their anchors. If the
+      -- re-flow pushes an anchor off the page, its float must not leave a
+      -- hole here: a last pass keeps only the floats whose anchors stayed.
       r1@(fl1', _, _, _, _) = run M.empty
       ((flF, posF, endF, seps, bandF), reflowNote) =
-        if flReflow fl1' then (run (M.fromList (flLog fl1')), True) else (r1, False)
+        if not (flReflow fl1') then (r1, False)
+        else
+          let pre = M.fromList (flLog fl1')
+              r2@(fl2', _, _, _, _) = run pre
+              kept = M.filterWithKey (\k _ -> k `elem` flPreHit fl2') pre
+              lost = [ k | k <- M.keys pre, k `notElem` flPreHit fl2' ]
+          in if null lost then (r2, True) else (runD kept lost, True)
       notesF = freezeBand pc (flNotes flF) bandF
       pageBorder = pageBorderItems sp body w h (psFirstOfSect ps)
       free = max 0 (boxBottom body - nsFrozenH notesF - flY flF)
@@ -1801,7 +1856,8 @@ fullPage env dm ps =
         , layBody = translateItems 0 vShift (reverse (flItems flF)) ++ seps
         , layFootnotes = nsFrozen notesF
         , layFront = hdrF ++ ftrF ++ reverse (flFront flF)
-        , layNotes = reverse (flPNotes flF) ++ [ "float position pinned after one re-flow" | reflowNote && flReflow flF ] }
+        , layNotes = reverse (flPNotes flF) ++ [ "float position pinned after one re-flow" | reflowNote && flReflow flF ]
+                     ++ [ "too many footnotes waiting for a page; some not shown" | nsDropped notesF ] }
       next = nextStart dm ps posF endF flF notesF
   in (pl, next)
 
@@ -1830,44 +1886,52 @@ pageBorderItems sp body w h firstPage = case spBorders sp of
 carryNotes :: Cx -> DocModel -> PCx -> Flow -> Twip64 -> Flow
 carryNotes cx dm pc fl cap =
   let fs = psFootnotes (pcPS pc)
+      queue = fsQueue fs
       colW = case bdCols (bandFor dm (pcBody pc) (psSect (pcPS pc)) 0) of
         ((_, cw) : _) -> cw
         [] -> bxW (pcBody pc)
       notes0 = (flNotes fl) { nsCont = Nothing, nsQueue = Seq.empty }
-      items = (case fsCont fs of
-                 Just c -> [Left c]
-                 Nothing -> []) ++ map Right (toList (fsQueue fs))
-      go ns [] = ns
-      go ns (x : rest)
-        | nsSplit ns || nsStarted ns >= lcMaxFootnotes (cxCaps cx) = go (requeue ns x) rest
-        | otherwise =
-            let area = IM.findWithDefault (Area 0 [] 0) 0 (nsAreas ns)
-                sep = if arH area == 0 then sepHeight cx else arAfter area
-                room = cap - arH area - sep
-                (nid, num, sect, start) = case x of
-                  Left c -> (ncNote c, ncNumber c, ncSect c, (ncBlock c, ncResume c))
-                  Right q -> (qnNote q, qnNumber q, qnSect q, (0, BCStart))
-                blocks = IM.findWithDefault Seq.empty nid (dmFootnotes dm)
-                scN = (storyCx dm sect (psSectPage (pcPS pc)))
-                        { scMark = if num > 0 then formatNumber (npFmt (footProps dm sect)) num else T.empty }
-                force = arH area == 0
-                so = layStory cx scN blocks start colW (max 0 room) force 1 Nothing
-                isCont = case x of
-                  Left _ -> True
-                  Right _ -> False
-            in if room <= 0 && not force then go (requeue ns x) rest
-               else
-                 let sepI = if arH area == 0 then [sepRule cx isCont colW] else []
-                     area' = Area (arH area + sep + noteH so) (arItems area ++ sepI ++ translateItems 0 (arH area + sep) (soItems so)) (soH so - noteH so)
-                     ns1 = ns { nsAreas = IM.insert 0 area' (nsAreas ns), nsStarted = nsStarted ns + 1 }
-                     ns2 = case soResume so of
-                       Nothing -> ns1 { nsDone = nsDone ns1 + 1 }
-                       Just (blk, rc) -> ns1 { nsCont = Just (NoteCont nid num sect blk rc), nsSplit = True }
-                 in go ns2 rest
-      requeue ns x = case x of
-        Left c -> ns { nsCont = Just c, nsSplit = True }
-        Right q -> ns { nsQueue = nsQueue ns Seq.|> q }
-  in fl { flNotes = go notes0 items }
+      full ns = nsSplit ns || nsStarted ns >= lcMaxFootnotes (cxCaps cx)
+      -- The queued notes from index i on stay queued. The rest of the queue
+      -- is the old one's tail ('Seq.drop'), so consecutive checkpoints
+      -- share it instead of each holding a copy (plan §5.1: a small record
+      -- and shared queues).
+      fromQueue ns i
+        | i >= Seq.length queue || full ns = ns { nsQueue = Seq.drop i queue }
+        | otherwise = case tryOne ns (Right (Seq.index queue i)) of
+            Just ns' -> fromQueue ns' (i + 1)
+            Nothing -> ns { nsQueue = Seq.drop i queue }
+      result = case fsCont fs of
+        Just c -> case tryOne notes0 (Left c) of
+          Just ns1 -> fromQueue ns1 0
+          Nothing -> notes0 { nsCont = Just c, nsSplit = True, nsQueue = queue }
+        Nothing -> fromQueue notes0 0
+      -- Start one note in the first column's area, or 'Nothing' when it
+      -- cannot start on this page.
+      tryOne ns x =
+        let area = IM.findWithDefault (Area 0 [] 0) 0 (nsAreas ns)
+            sep = if arH area == 0 then sepHeight cx else arAfter area
+            room = cap - arH area - sep
+            (nid, num, sect, start) = case x of
+              Left c -> (ncNote c, ncNumber c, ncSect c, (ncBlock c, ncResume c))
+              Right q -> (qnNote q, qnNumber q, qnSect q, (0, BCStart))
+            blocks = IM.findWithDefault Seq.empty nid (dmFootnotes dm)
+            scN = (storyCx dm sect (psSectPage (pcPS pc)))
+                    { scMark = if num > 0 then formatNumber (npFmt (footProps dm sect)) num else T.empty }
+            force = arH area == 0
+            so = layStory cx scN blocks start colW (max 0 room) force 1 Nothing
+            isCont = case x of
+              Left _ -> True
+              Right _ -> False
+        in if room <= 0 && not force then Nothing
+           else
+             let sepI = if arH area == 0 then [sepRule cx isCont colW] else []
+                 area' = Area (arH area + sep + noteH so) (arItems area ++ sepI ++ translateItems 0 (arH area + sep) (soItems so)) (soH so - noteH so)
+                 ns1 = ns { nsAreas = IM.insert 0 area' (nsAreas ns), nsStarted = nsStarted ns + 1 }
+             in Just $ case soResume so of
+                  Nothing -> ns1 { nsDone = nsDone ns1 + 1 }
+                  Just (blk, rc) -> ns1 { nsCont = Just (NoteCont nid num sect blk rc), nsSplit = True }
+  in fl { flNotes = result }
 
 -- Close a band's footnote areas into the page's frozen stack.
 freezeBand :: PCx -> Notes -> Band -> Notes
@@ -2048,7 +2112,7 @@ nextStart dm ps pos _ fl ns =
       fs = FootnoteState { fsCont = nsCont ns, fsQueue = nsQueue ns
                          , fsDone = fsDone (psFootnotes ps) + nsDone ns, fsNextFoot = flCounter fl }
       pending = isJust (nsCont ns) || not (Seq.null (nsQueue ns))
-      ord b c = max (psParOrd ps) (parOrdAt dm b c)
+      ord b c = max (psParOrd ps) (fromMaybe (psParOrd ps) (parOrdAt dm b c))
       base = ps { psPage = psPage ps + 1, psFootnotes = fs }
   in case pos of
        PBody b cur ->
@@ -2057,7 +2121,11 @@ nextStart dm ps pos _ fl ns =
              first = s' /= psSect ps
              numbered = if first then fromMaybe (psSectPage ps + 1) (pnStart (spPgNum sp')) else psSectPage ps + 1
              fprops = footProps dm s'
-             fs' = if first && npRestart fprops == NrEachSect then fs { fsNextFoot = npStart fprops } else fs
+             -- The counter restarts where the section's first block starts a
+             -- page; a continuous section that began part-way down this page
+             -- already restarted it there ('resetCtr').
+             sectStart = isStartC cur && b == maybe (-1) secStart (Seq.lookup s' (dmSections dm))
+             fs' = if first && sectStart && npRestart fprops == NrEachSect then fs { fsNextFoot = npStart fprops } else fs
              parity = case spBreak sp' of
                SbEvenPage -> Just True
                SbOddPage -> Just False
