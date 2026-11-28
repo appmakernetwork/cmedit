@@ -1199,7 +1199,11 @@ maybePersistSession drv editorRef = do
     -- changed: opening a folder mid-session sends this write to the new key and
     -- leaves the old key's file as its last write left it.
     _ <- persistSession ed
-    writeIORef (drvSession drv) shape
+    -- forced: the comparison above stops at the first difference, and an
+    -- unevaluated component holds the editor it came from
+    writeIORef (drvSession drv) $! forceShape shape
+  where
+    forceShape sh@(f, ps, i) = maybe () (\x -> length x `seq` ()) f `seq` sum (map length ps) `seq` i `seq` sh
 
 -- | Collapse a run of consecutive drag events (same button) to its last one.
 --
@@ -2810,7 +2814,7 @@ docxUpkeep drv editorRef = do
       live = Set.fromList (docxLiveEnvs ed)
   envs <- readIORef (vdrDocEnv v)
   when (any (`Set.notMember` live) (M.keys envs)) $
-    writeIORef (vdrDocEnv v) (M.filterWithKey (\k _ -> Set.member k live) envs)
+    writeIORef (vdrDocEnv v) $! M.filterWithKey (\k _ -> Set.member k live) envs
   pend <- readIORef (vdrDocLayout v)
   case docxLayoutWant ed of
     Just w | pend /= Just w -> startDocLayout drv w ed
@@ -2873,7 +2877,8 @@ startDocLayout drv w ed = case edDocx ed of
         Left e -> post (SMDocFailed w (takeWhile (/= '\n') (show e)))
         Right (Left msg) -> post (SMDocFailed w msg)
         Right (Right ()) -> pure ()
-    writeIORef (vdrDocLayout v) (Just w)
+    -- (forced: an unevaluated want holds the editor it was computed from)
+    writeIORef (vdrDocLayout v) $! Just $! w
 
 -- | The unfold of the layout, posting checkpoints: the first page's at once
 -- (and, for a fresh document, the first page itself, which needs no layout),

@@ -2300,17 +2300,30 @@ tokRunsFor (Just c) li = hlTokenRuns c li
 -- before each repaint and keeps the returned editor, which is what carries
 -- the lexer states across frames; rendering stays correct without it, just
 -- slower (the cache would be rebuilt from scratch every frame).
+--
+-- Only for the views that draw the buffer through the cache (the text area),
+-- and the refreshed cache is stored /evaluated/. Both halves matter: the
+-- cache is a 'Just' around a call that reads this editor and the previous
+-- cache, so a frame that never draws the buffer (a DOCX's reflow or page view,
+-- an RTF's formatted view, a PDF, the pager) used to store a thunk that held
+-- this frame's whole editor, and the next frame's held that one: a chain of
+-- every editor since the document opened, its page scenes included, which
+-- also survived closing the document (an untitled buffer never refreshes the
+-- cache, so the last thunk was never forced). Measured: 14.7 MB live after
+-- closing a five-page DOCX, against 0.2 MB once it is gone.
 refreshHighlight :: Editor -> Editor
 refreshHighlight ed
-  | edSearchMode ed || isJust (edImage ed) || isJust (edCsv ed) = ed
+  | edSearchMode ed || isJust (edImage ed) || isJust (edCsv ed) || isJust (edRtf ed)
+    || isJust (edPdf ed) || isJust (edPager ed) || pageViewOn ed = ed
   | otherwise = case langForPath (edPath ed) of
       Nothing -> ed
       Just lang ->
         let lo    = computeLayout ed
             buf   = edBuffer ed
             lastL = min (lineCount buf - 1) (edTop ed + loTextHeight lo - 1)
-        in ed { edHlCache = Just (refreshHlCacheFor lang (bufLines buf) (edDocSeq ed)
-                                    (edTop ed) lastL (edHlCache ed)) }
+            !hc   = refreshHlCacheFor lang (bufLines buf) (edDocSeq ed)
+                      (edTop ed) lastL (edHlCache ed)
+        in ed { edHlCache = Just hc }
 
 ------------------------------------------------------------------------------
 -- Menu bar

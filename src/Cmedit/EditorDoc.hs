@@ -3130,6 +3130,8 @@ doNew ed0 = ensureVisible ed
   , edDefPick = Nothing, edQuickOpen = Nothing, edComplete = Nothing
   , edCsv = Nothing, edCsvStash = Nothing, edImage = Nothing, edSvgStash = Nothing, edPageView = Nothing, edRtf = Nothing, edSheets = Nothing
   , edPdf = Nothing, edDocx = Nothing
+    -- the closed document's highlight cache is not this one's
+  , edHlCache = Nothing, edDiags = []
   }
   where ed = freshDocId ed0
 
