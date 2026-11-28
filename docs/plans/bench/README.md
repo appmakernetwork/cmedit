@@ -388,6 +388,7 @@ DA1 and `CSI 6;16;8t`; a fake sixel terminal answers DA1 with attribute 4.
 ```sh
 python3 docs/plans/bench/pty_svg.py      # SVG: floor, kitty, zoom, heavy, fonts, svgz, resize
 python3 docs/plans/bench/pty_pdf.py      # PDF page view: floor, kitty, PgDn, zoom, manual mode, fonts
+python3 docs/plans/bench/pty_docx.py     # DOCX page view: floor, kitty, fit width, select, quit mid-pagination, idle
 python3 docs/plans/bench/pty_pdfbench.py [--sixel|--nocaps] [--max N] LIST_OR_PDFS...
 ```
 
