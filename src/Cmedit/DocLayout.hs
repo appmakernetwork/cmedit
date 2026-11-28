@@ -504,12 +504,15 @@ data Fit = Fit
   , ftHyph  :: !(Maybe U)        -- ^ Broken after this soft hyphen: draw a hyphen.
   }
 
-fitLine :: Cx -> TabCx -> Bool -> XSt -> Win -> Int -> [U] -> Fit
-fitLine cx tc noWrap st0 win s us0 = go 0 st0 (xEnd st0) Nothing False Nothing us0
+fitLine :: Cx -> TabCx -> Bool -> Bool -> XSt -> Win -> Int -> [U] -> Fit
+fitLine cx tc noWrap shrink st0 win s us0 = go 0 st0 (xEnd st0) Nothing False Nothing 0 0 us0
   where
     xR = tcRight tc
-    go :: Int -> XSt -> Twip64 -> Maybe (Int, Twip64, Maybe U) -> Bool -> Maybe U -> [U] -> Fit
-    go !k !st !xnt cand forcing prev us = case us of
+    -- spIn: the width of the spaces between words since the last tab (what
+    -- a justified line may shrink by a fifth, as Word and LibreOffice do);
+    -- spPend: spaces since the last word, not yet between two words.
+    go :: Int -> XSt -> Twip64 -> Maybe (Int, Twip64, Maybe U) -> Bool -> Maybe U -> Twip64 -> Twip64 -> [U] -> Fit
+    go !k !st !xnt cand forcing prev !spIn !spPend us = case us of
       [] -> case prev of
         Just p | KBreak _ bk <- uKind p -> Fit k xnt (LBreak bk) Nothing
         _ -> Fit k xnt LPar Nothing
@@ -525,16 +528,22 @@ fitLine cx tc noWrap st0 win s us0 = go 0 st0 (xEnd st0) Nothing False Nothing u
             | otherwise ->
                 let cand' = if k > 0 && cls == BreakAllowed && uStart u
                               then Just (k, xnt + hyphW prev, softPrev prev) else cand
+                    isTab = isJust (tabOf tc st u)
                     st' = addU tc st u
                     xnt' = if isHang u then xnt else xEnd st'
-                    over = not noWrap && not (isHang u) && xnt' > xR && (uW u > 0 || isJust (tabOf tc st u))
+                    (spIn', spPend')
+                      | isTab = (0, 0)
+                      | isHang u = (spIn, spPend + uW u)
+                      | otherwise = (spIn + spPend, 0)
+                    allowance = if shrink then spIn' `div` 5 else 0
+                    over = not noWrap && not (isHang u) && xnt' - allowance > xR && (uW u > 0 || isTab)
                 in if over && not forcing
                      then case cand' of
                        Just c@(ck, _, _) | ck > 0 -> fromCand c
-                       _ | k == 0 -> go 1 st' xnt' cand' True (Just u) rest
+                       _ | k == 0 -> go 1 st' xnt' cand' True (Just u) spIn' spPend' rest
                          | uStart u -> Fit k xnt LWrap Nothing
-                         | otherwise -> go (k + 1) st' xnt' cand' True (Just u) rest
-                     else go (k + 1) st' xnt' cand' forcing (Just u) rest
+                         | otherwise -> go (k + 1) st' xnt' cand' True (Just u) spIn' spPend' rest
+                     else go (k + 1) st' xnt' cand' forcing (Just u) spIn' spPend' rest
     fromCand (c, x, h) = Fit c x LWrap h
     endBy prev = case prev of
       Just p | KBreak _ bk <- uKind p -> LBreak bk
@@ -600,7 +609,9 @@ indents p = let pp = parProps p in (ppIndLeft pp, ppIndRight pp, ppIndFirst pp)
 lineMetricsOf :: Cx -> Par -> Bool -> [U] -> Maybe ListLabel -> (Twip64, Twip64, Twip64)
 lineMetricsOf cx p withMark us lbl =
   let mk = runMetrics (cxFT cx) (parMark p)
-      fromMark = [(lmAscent mk, lmDescent mk, lmLineGap mk) | withMark || null us]
+      -- The mark sets the height of an empty line only (LibreOffice; Word
+      -- also lets a larger mark raise a paragraph's last line).
+      fromMark = [(lmAscent mk, lmDescent mk, lmLineGap mk) | null us || (withMark && null fromUs)]
       fromLbl = case lbl of
         Just l -> let lm = runMetrics (cxFT cx) (llProps l) in [(lmAscent lm, lmDescent lm, lmLineGap lm)]
         Nothing -> []
@@ -612,11 +623,16 @@ lineMetricsOf cx p withMark us lbl =
 -- Height and baseline offset of a line from its metrics, the paragraph's
 -- line rule and the grid. The extra of a taller rule goes below the text.
 lineBox :: SCx -> Par -> (Twip64, Twip64, Twip64) -> (Twip64, Twip64)
-lineBox sc p (asc, desc, gap) =
-  let natural = asc + desc + gap
+lineBox sc p (asc0, desc0, gap0) =
+  let -- Line metrics are kept in whole twips, and a proportional rule is
+      -- truncated to a whole twip: what Word and LibreOffice do (Liberation
+      -- Serif 11 pt at 1.15 lines is 14.5 pt, not 14.546).
+      twip x = ((x + 32) `div` 64) * 64
+      asc = twip asc0; desc = twip desc0; gap = twip gap0
+      natural = asc + desc + gap
       pp = parProps p
       h0 = case ppLine pp of
-        LineAuto f -> line240Of f natural
+        LineAuto f -> ((natural `div` 64) * fromIntegral (max 1 (min 31680 f)) `div` 240) * 64
         LineExact x -> max 0 x
         LineAtLeast x -> max natural x
       pitch = scGrid sc
@@ -672,7 +688,8 @@ nextLine cx sc p colX colW (il, ir) y ps
           win0 = if not (wFull (pWin ps)) && pOff ps >= wBase (pWin ps) + winSize `div` 2
                    then mkWin (cxRules cx) (pOff ps) (pUnits ps) else pWin ps
           st0 = xStart textX
-          fit = fitLine cx tc (scNoWrap sc) st0 win0 (pOff ps) (pUnits ps)
+          shrinkOK = ppAlign pp == AlBoth || ppAlign pp == AlDistribute
+          fit = fitLine cx tc (scNoWrap sc) shrinkOK st0 win0 (pOff ps) (pUnits ps)
           (lineUs, restUs) = splitAt (ftCount fit) (pUnits ps)
           endsPar = null restUs && case ftEnd fit of
             LBreak (BrLine _) -> False
@@ -721,15 +738,18 @@ buildLine cx sc p tc colX top h baseOff (_, right) st0 us natEnd hyph justify al
       trailing = length (takeWhile isHang (reverse us))
       nUs = length us
       natEnd' = natEnd
-      slack = max 0 (right - natEnd')
+      slackRaw = right - natEnd'
+      slack = max 0 slackRaw
+      shrinkBy = if (align == AlBoth || align == AlDistribute) && slackRaw < 0 then slackRaw else 0
       eligible = [ k | (k, u) <- zip [0 ..] us, k > lastTab, k < nUs - trailing
-                     , if align == AlDistribute && not (any isHang (drop (lastTab + 1) us))
+                     , if align == AlDistribute && not (any isHang (drop (lastTab + 1) us)) && shrinkBy == 0
                          then uStart u && k < nUs - trailing - 1 else isHang u ]
       nE = length eligible
-      extraMap = if justify && nE > 0 && slack > 0
-                   then let (q, r) = slack `quotRem` fromIntegral nE
-                        in IM.fromList [ (k, q + (if j < r then 1 else 0)) | (j, k) <- zip [0 ..] eligible ]
-                   else IM.empty
+      spread amount = let (q, r) = amount `quotRem` fromIntegral nE
+                      in IM.fromList [ (k, q + (if j < abs r then signum r else 0)) | (j, k) <- zip [0 ..] eligible ]
+      extraMap | nE > 0 && shrinkBy < 0 = spread shrinkBy
+               | justify && nE > 0 && slack > 0 = spread slack
+               | otherwise = IM.empty
       shift = case align of
         AlCenter -> max 0 ((right - natEnd') `div` 2) `min` slack
         AlRight -> slack
@@ -891,6 +911,7 @@ data Geo = Geo
 data Area = Area
   { arH     :: !Twip64
   , arItems :: [Item]
+  , arAfter :: !Twip64        -- ^ The last note's space after: kept only if another follows.
   }
 
 data Notes = Notes
@@ -961,6 +982,11 @@ flowBlocks cx sc story limit geo = go
       | flLines fl >= lcMaxLines (cxCaps cx) = (note "line cap reached on a page" fl, SFull, (b, cur))
       | otherwise = case Seq.index story b of
           BPar p
+            | scBody sc && b == limit - 1 && limit < n && Seq.null (parInlines p) && Seq.null (parFloats p)
+              && not (isJust (parList p)) ->
+                -- An empty paragraph that only carries a section break takes
+                -- no room (LibreOffice drops it on import).
+                go fl (b + 1, BCStart)
             | needKeep b p cur fl ->
                 let c = chainEnd b
                     fits f = let (_, st, (b', cur')) = flowBlocks cx sc story (c + 1) geo f { flKeepUntil = c } (b, BCStart)
@@ -1039,6 +1065,7 @@ data StoryOut = StoryOut
   , soBehind  :: [Item]
   , soFront   :: [Item]
   , soH       :: !Twip64
+  , soHText   :: !Twip64        -- ^ Without the last paragraph's space after (a note, a header).
   , soResume  :: !(Maybe (Int, BlockCursor))
   , soCounter :: !Int
   , soRefs    :: [(Int, Int)]
@@ -1062,7 +1089,7 @@ layStory cx sc blocks start w avail force ctr pageRefs =
         _ -> Just pos
       h = flY fl + (if stop == SEnd then flAfter fl else 0)
   in StoryOut { soItems = reverse (flItems fl), soBehind = reverse (flBehind fl), soFront = reverse (flFront fl)
-              , soH = h, soResume = resume, soCounter = flCounter fl, soRefs = reverse (flRefsOut fl)
+              , soH = h, soHText = flY fl, soResume = resume, soCounter = flCounter fl, soRefs = reverse (flRefsOut fl)
               , soNotes = flPNotes fl }
 
 -- The minimum and maximum content widths of a story (for auto-fit tables):
@@ -1106,8 +1133,8 @@ addNotes cx sc geo fl lineBottom refs forced = go (flNotes fl) True refs
     go ns firstRef ((nid, num) : rest)
       | nsSplit ns || nsStarted ns >= cap = go (queue ns nid num) False rest
       | otherwise =
-          let area = IM.findWithDefault (Area 0 []) (gCol geo) (nsAreas ns)
-              sep = if arH area == 0 then sepHeight cx else 0
+          let area = IM.findWithDefault (Area 0 [] 0) (gCol geo) (nsAreas ns)
+              sep = if arH area == 0 then sepHeight cx else arAfter area
               base = gBottom geo - nsFrozenH ns
               room = base - lineBottom - arH area - sep
               blocks = IM.findWithDefault Seq.empty nid (dmFootnotes dm)
@@ -1119,13 +1146,17 @@ addNotes cx sc geo fl lineBottom refs forced = go (flNotes fl) True refs
                else
                  let items = translateItems 0 (arH area + sep) (soItems so)
                      sepItems = if arH area == 0 then [sepRule cx False colW] else []
-                     area' = Area (arH area + sep + soH so) (arItems area ++ sepItems ++ items)
+                     area' = Area (arH area + sep + noteH so) (arItems area ++ sepItems ++ items) (soH so - noteH so)
                      ns1 = ns { nsAreas = IM.insert (gCol geo) area' (nsAreas ns), nsStarted = nsStarted ns + 1 }
                      ns2 = case soResume so of
                        Nothing -> ns1 { nsDone = nsDone ns1 + 1 }
                        Just (blk, rc) -> ns1 { nsCont = Just (NoteCont nid num (scSect sc) blk rc), nsSplit = True }
                  in go ns2 False rest
     queue ns nid num = let !q = QueuedNote nid num (scSect sc) in ns { nsQueue = nsQueue ns Seq.|> q }
+
+-- A note's height in its area: to the bottom of its last line.
+noteH :: StoryOut -> Twip64
+noteH = soHText
 
 -- The footnote separator: a short rule (or a full-width one before a note
 -- continued from an earlier page), centred in a line of the default style.
@@ -1171,6 +1202,11 @@ placePar cx sc story b p cur geo fl0
     before | not isStart || startsWithBreak = 0
            | sameStyle && ppContextual pp = 0
            | flColEmpty fl0 && flNatTop fl0 && scBody sc = 0
+           -- At the top of a page after an explicit or section break the
+           -- previous paragraph's space after still takes its share
+           -- (LibreOffice's reading of Word's spacing).
+           | flColEmpty fl0 && scBody sc && b > 0, Just (BPar q) <- Seq.lookup (b - 1) story =
+               max 0 (ppSpaceBefore pp - ppSpaceAfter (parProps q))
            | otherwise = ppSpaceBefore pp
     -- Borders.
     bd = ppBorders pp
@@ -1434,7 +1470,7 @@ mkLayoutEnv faces dm = env
 measureHF :: Cx -> DocModel -> (Int, Twip64) -> Twip64
 measureHF cx dm (sid, w) = case IM.lookup sid (dmHdrFtrs dm) of
   Nothing -> 0
-  Just blocks -> soH (layStory cx (storyCx dm 0 999) blocks (0, BCStart) (max 1 w) maxTwip64 True 1 Nothing)
+  Just blocks -> soHText (layStory cx (storyCx dm 0 999) blocks (0, BCStart) (max 1 w) maxTwip64 True 1 Nothing)
 
 -- | The checkpoint of page 1: the first section, its starting page number
 -- (1 unless 'pnStart' says otherwise), the top of the first block, no
@@ -1757,8 +1793,8 @@ carryNotes cx dm pc fl cap =
       go ns (x : rest)
         | nsSplit ns || nsStarted ns >= lcMaxFootnotes (cxCaps cx) = go (requeue ns x) rest
         | otherwise =
-            let area = IM.findWithDefault (Area 0 []) 0 (nsAreas ns)
-                sep = if arH area == 0 then sepHeight cx else 0
+            let area = IM.findWithDefault (Area 0 [] 0) 0 (nsAreas ns)
+                sep = if arH area == 0 then sepHeight cx else arAfter area
                 room = cap - arH area - sep
                 (nid, num, sect, start) = case x of
                   Left c -> (ncNote c, ncNumber c, ncSect c, (ncBlock c, ncResume c))
@@ -1774,7 +1810,7 @@ carryNotes cx dm pc fl cap =
             in if room <= 0 && not force then go (requeue ns x) rest
                else
                  let sepI = if arH area == 0 then [sepRule cx isCont colW] else []
-                     area' = Area (arH area + sep + soH so) (arItems area ++ sepI ++ translateItems 0 (arH area + sep) (soItems so))
+                     area' = Area (arH area + sep + noteH so) (arItems area ++ sepI ++ translateItems 0 (arH area + sep) (soItems so)) (soH so - noteH so)
                      ns1 = ns { nsAreas = IM.insert 0 area' (nsAreas ns), nsStarted = nsStarted ns + 1 }
                      ns2 = case soResume so of
                        Nothing -> ns1 { nsDone = nsDone ns1 + 1 }

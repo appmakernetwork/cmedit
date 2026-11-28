@@ -58,7 +58,7 @@ import qualified Cmedit.DocModel as DM
 import Cmedit.DocModel (DocModel, Twip64, twip64ToPt)
 import Cmedit.DocPaint (paintPage)
 import Cmedit.DocxParse (Package(..), docxPartsToRead, parseDocx)
-import Cmedit.Font (Font, fontAscent, fontBold, fontDescent, fontItalic, fontFamily)
+import Cmedit.Font (Font, fontAscent, fontBold, fontDescent, fontItalic, fontFamily, glyphForChar)
 import Cmedit.FontProvider
 import Cmedit.FontSys (FontClass(..), FontRequest(..), symbolFontOf)
 import Cmedit.Geom (scaleA)
@@ -124,7 +124,7 @@ main = do
   forM_ (DM.dmNotes dm ++ ftNotes ft) (\s -> hPutStrLn stderr ("  note: " ++ s))
   let layouts = [ fst (layoutPage env dm s) | s <- sts ]
   forM_ (oDump o) $ \out -> do
-    let js = dumpJson (takeBaseName path) ft layouts
+    let js = dumpJson (takeBaseName path) ft n layouts
     BB.writeFile out js
   forM_ (oPages o) $ \dir -> do
     createDirectoryIfMissing True dir
@@ -248,8 +248,8 @@ buildFaceTable fp files dm = do
 
 data W = W { wText :: String, wX0, wX1, wTop, wBot :: Double }
 
-dumpJson :: String -> FaceTable -> [PageLayout] -> BB.Builder
-dumpJson fixture ft pls =
+dumpJson :: String -> FaceTable -> Int -> [PageLayout] -> BB.Builder
+dumpJson fixture ft total pls =
   "{\"schema\": 1, \"fixture\": " <> str fixture <> ", \"source\": \"cmedit\", \"pages\": ["
   <> mconcat (sepBy ", " (map page pls)) <> "]}\n"
   where
@@ -264,24 +264,61 @@ dumpJson fixture ft pls =
          <> mconcat (sepBy ", " [ "{\"text\": " <> str (wText w) <> ", \"x0\": " <> num (wX0 w) <> ", \"x1\": " <> num (wX1 w)
                                    <> ", \"top\": " <> num (wTop w) <> ", \"bot\": " <> num (wBot w) <> "}" | w <- ws ])
          <> "]}"
-    -- Lines in flow order: runs grouped by their line band, in item order.
+    -- Lines in flow order: runs grouped by their line band, in item order,
+    -- then cut where pdftotext cuts them: at a gap wider than about half an
+    -- em (a tab). Words split at spaces and at smaller gaps. Leader glyphs
+    -- (no source text) count as their character, as they do in a PDF.
     linesOf items =
-      let runs = [ r | ItGlyphs r <- flatten items ]
+      let runs = [ r | it <- flatten items, r <- asRun it ]
           groups = groupConsec (\a b -> prTop a == prTop b && prBottom a == prBottom b && prX b >= prX a - 1) runs
-      in map wordsOf groups
+      in concatMap segments groups
+    -- A NUMPAGES field as the run the painter draws for it.
+    asRun it = case it of
+      ItGlyphs r -> [r]
+      ItField f ->
+        let txt = DM.formatNumber (pfFmt f) total
+            (_, gl) = foldl' (\(x, acc) (gr, g, c) -> (x + sgAdv g, acc ++ [(grFace gr, grEm gr, PlacedGlyph (sgGid g) x (sgAdv g) c)])) (0, [])
+                        [ (gr, g, T.singleton ch) | gr <- shapeRun ft (pfProps f) txt, (g, ch) <- zip (grGlyphs gr) (T.unpack (T.drop (grStart gr) txt)) ]
+        in case gl of
+             ((fid, em, _) : _) -> [ PlacedRun { prFace = fid, prEm = em, prHScale = 100, prColor = pfColor f, prX = pfX f
+                                               , prBase = pfBase f, prW = pfW f, prTop = pfTop f, prBottom = pfBottom f
+                                               , prGlyphs = [ g | (_, _, g) <- gl ], prDecor = pfDecor f } ]
+             [] -> []
+      _ -> []
     flatten = concatMap (\it -> case it of
                             ItFrame _ _ -> []
                             _ -> [it])
-    wordsOf rs =
-      let gl = sortOn (\(x, _, _, _, _) -> x)
-                 [ (twip64ToPt (prX r + DM.clampTwip64 (lgX g)), twip64ToPt (prX r + lgX g + lgAdv g), c, asc r, desc r)
-                 | r <- rs, g <- prGlyphs r, c <- T.unpack (lgSrc g) ]
-          split [] = []
-          split xs = let (w, rest) = break (\(_, _, c, _, _) -> isSpace c) (dropWhile (\(_, _, c, _, _) -> isSpace c) xs)
+    segments rs =
+      let gl = sortOn (\(x, _, _, _, _, _) -> x)
+                 [ (twip64ToPt (prX r + lgX g), twip64ToPt (prX r + lgX g + lgAdv g), c, asc r, desc r, twip64ToPt (prEm r))
+                 | r <- rs, g <- prGlyphs r, c <- srcOf r g ]
+          cut [] = []
+          cut (x : xs) = go [x] x xs
+            where go acc _ [] = [reverse acc]
+                  go acc p@(_, p1, _, _, _, sz) (y@(y0, _, _, _, _, _) : ys)
+                    | y0 - p1 > 0.6 * sz = reverse acc : go [y] y ys
+                    | otherwise = go (y : acc) (if isSpace (thd y) then p else y) ys
+                  thd (_, _, c, _, _, _) = c
+      in map wordsOf (cut gl)
+    srcOf r g
+      | not (T.null (lgSrc g)) = T.unpack (lgSrc g)
+      | otherwise = case lookupFace ft (prFace r) of
+          Just f -> take 1 [ c | c <- ".-_\x00b7", glyphForChar (dfFont f) c == Just (lgGid g) ]
+          Nothing -> []
+    wordsOf gl =
+      let split [] = []
+          split xs = let xs' = dropWhile (\(_, _, c, _, _, _) -> isSpace c) xs
+                         (w, rest) = brk xs'
                      in if null w then [] else w : split rest
-      in [ W { wText = [ c | (_, _, c, _, _) <- w ], wX0 = minimum [ a | (a, _, _, _, _) <- w ]
-             , wX1 = maximum [ b | (_, b, _, _, _) <- w ]
-             , wTop = minimum [ t | (_, _, _, t, _) <- w ], wBot = maximum [ d | (_, _, _, _, d) <- w ] }
+          brk [] = ([], [])
+          brk (a : more) = let (w, r) = go [a] a more in (reverse w, r)
+            where go acc _ [] = (acc, [])
+                  go acc (_, p1, _, _, _, sz) (y@(y0, _, c, _, _, _) : ys)
+                    | isSpace c || y0 - p1 > 0.15 * sz = (acc, y : ys)
+                    | otherwise = go (y : acc) y ys
+      in [ W { wText = [ c | (_, _, c, _, _, _) <- w ], wX0 = minimum [ a | (a, _, _, _, _, _) <- w ]
+             , wX1 = maximum [ b | (_, b, _, _, _, _) <- w ]
+             , wTop = minimum [ t | (_, _, _, t, _, _) <- w ], wBot = maximum [ d | (_, _, _, _, d, _) <- w ] }
          | w <- split gl ]
     asc r = twip64ToPt (prBase r) - faceAsc r * twip64ToPt (prEm r)
     desc r = twip64ToPt (prBase r) - faceDesc r * twip64ToPt (prEm r)

@@ -185,6 +185,10 @@ lineTests check = do
      in and [ abs ((x - pt 72) - (right - e)) <= 1 | ((_, x, _), e) <- zip ls' ends ])
   check "doclayout: justified lines reach the margin except the last"
     (let ends = lineEnds (layBody (aligned AlBoth)) in take 2 ends == [right, right] && ends !! 2 < right)
+  check "doclayout: a justified line may shrink its spaces by up to a fifth to fit"
+    (let j al = map (\(_, _, t) -> length (T.words t)) (bodyLines (layBody (one (pages (docOf sp0 [parP defaultParProps { ppAlign = al } [run (wordsN 19)]])))))
+     in j AlBoth == [19] && j AlLeft == [18, 1]
+        && lineEnds (layBody (one (pages (docOf sp0 [parP defaultParProps { ppAlign = AlBoth } [run (wordsN 19)]])))) == [right])
   check "doclayout: distributed lines reach the margin, the last included"
     (let ends = lineEnds (layBody (aligned AlDistribute)) in all (== right) ends)
   -- Indents.
