@@ -658,6 +658,19 @@ paintTests check = do
   check "docpaint: NUMPAGES shows the total, or an ellipsis while it is unknown"
     (T.isSuffixOf "12" (T.concat (map pgText gs))
        && T.isSuffixOf "\x2026" (T.concat (map pgText (snd (paintPage (pe Nothing) dm pl)))))
+  let tbox = TextBox { tbBlocks = Seq.fromList [txt "boxed words"], tbInsL = 0, tbInsT = 0, tbInsR = 0, tbInsB = 0
+                     , tbVAlign = VaTop, tbDir = TdLrTb, tbWrap = True }
+      shapeD = Drawing { drW = pt 200, drH = pt 50
+                       , drShapes = [ Shape { shXfrm = identityXfrm { xfX = pt 10, xfY = pt 5, xfW = pt 180, xfH = pt 40 }
+                                            , shKind = SkGeom GeomNone (ShapeStyle FillNone Nothing) (Just tbox) } ] }
+      ddoc = docOf sp0 [par [IObject (InlineObj rp0 (pt 200) (pt 50) (ObjDrawing shapeD))]]
+      dpl = fst (layoutPage (envOf ddoc) ddoc (initialPageStart ddoc))
+      (_, dgs) = paintPage (PaintEnv (envOf ddoc) (const Nothing) (const Nothing) Nothing (const Nothing)) ddoc dpl
+  check "docpaint: text-box text is selectable, placed where the drawing puts it"
+    (T.concat (map pgText dgs) == "boxed words"
+       && case dgs of
+            (g : _) -> abs (pgX0 g - (72 + 10)) < 0.01 && pgDir g == 0
+            [] -> False)
   let img = ImageRef "word/media/a.png" Nothing ImgRaster noCrop 100000
       idoc = docOf sp0 [par [IObject (InlineObj rp0 (pt 50) (pt 40) (ObjImage img))]]
       ipl = fst (layoutPage (envOf idoc) idoc (initialPageStart idoc))

@@ -77,6 +77,7 @@ data CellReq = CellReq
   , crForce   :: !Bool
   , crBg      :: !(Maybe Color)
   , crCounter :: !Int
+  , crMarB    :: !Twip64    -- ^ The cell's bottom margin (the last paragraph's space after may use it).
   }
 
 data CellOut = CellOut
@@ -254,12 +255,14 @@ layoutTable env t colX colW y0 bottom cur ctr0 =
                 natural = snd (teMinMax env (tePageH env) (cellBlocks c))
                 len = if spec > mt then spec - mt else max twip64PerPt (min natural (max twip64PerPt (avail)))
                 out = teCell env CellReq { crBlocks = cellBlocks c, crStart = csStart s, crW = len
-                                         , crAvail = maxTwip64, crForce = True, crBg = cellShade c, crCounter = ctr }
+                                         , crAvail = maxTwip64, crForce = True, crBg = cellShade c, crCounter = ctr
+                                         , crMarB = cmBottom (margins c) }
             in out { coH = len, coResume = Nothing, coItems = [ItFrame (Frame 0 0 0 Nothing) (coItems out)]
                    , coRefs = coRefs out }
         | otherwise =
             teCell env CellReq { crBlocks = cellBlocks (csCell s), crStart = csStart s, crW = contentW (csCell s)
-                               , crAvail = max 0 avail, crForce = force, crBg = cellShade (csCell s), crCounter = ctr }
+                               , crAvail = max 0 avail, crForce = force, crBg = cellShade (csCell s), crCounter = ctr
+                               , crMarB = cmBottom (margins (csCell s)) }
 
       -- The frame of a slot from top to bottom: shading, content, borders.
       frameItems :: Int -> CellSlot -> Twip64 -> Twip64 -> CellOut -> Bool -> Bool -> ([Item], [Item], [Item])

@@ -113,6 +113,7 @@ data SCx = SCx
   , scInTable :: !Bool
   , scNoWrap  :: !Bool          -- ^ Lines are not wrapped (a no-wrap text box).
   , scRefs    :: !Bool          -- ^ Footnote references are set (the body and its tables).
+  , scCellMarB :: !Twip64       -- ^ In a table cell: its bottom margin.
   }
 
 storyCx :: DocModel -> Int -> Int -> SCx
@@ -121,7 +122,7 @@ storyCx dm sect page =
   in SCx { scBody = False, scPage = page, scPageFmt = pnFmt (spPgNum sp)
          , scFootFmt = npFmt (footProps dm sect), scEndFmt = npFmt (endProps dm sect)
          , scMark = T.empty, scBg = Nothing, scGrid = 0, scSect = sect, scDepth = 0
-         , scInTable = False, scNoWrap = False, scRefs = False }
+         , scInTable = False, scNoWrap = False, scRefs = False, scCellMarB = 0 }
 
 sectAt :: DocModel -> Int -> SectProps
 sectAt dm i =
@@ -1085,7 +1086,7 @@ addRefs cx sc geo refs fl
 tableEnv :: Cx -> SCx -> Geo -> Bool -> Maybe [(Twip64, Twip64)] -> TEnv
 tableEnv cx sc geo force memo = TEnv
   { teCell = \req ->
-      let sc' = sc { scBody = False, scInTable = True, scDepth = scDepth sc + 1, scBg = crBg req
+      let sc' = sc { scBody = False, scInTable = True, scDepth = scDepth sc + 1, scBg = crBg req, scCellMarB = crMarB req
                    , scGrid = if setAdjustLineHeightInTable (dmSettings (cxDM cx)) then scGrid sc else 0 }
           so = layStory cx sc' (crBlocks req) (crStart req) (crW req) (crAvail req) (crForce req) (crCounter req) Nothing
       in CellOut { coItems = soBehind so ++ soItems so ++ soFront so, coH = soH so, coResume = soResume so
@@ -1298,8 +1299,10 @@ placePar cx sc story b p cur geo fl0
                      bottom = yL' + lnH ln
                      forced = gForce geo && flColEmpty fl && k == 0
                      -- In a table cell the paragraph's space after is part
-                     -- of the row, so its last line must leave room for it.
-                     cellAfter = if scInTable sc && lnLast ln then ppSpaceAfter pp else 0
+                     -- of the row, so its last line must leave room for it,
+                     -- less what the cell's bottom margin already gives
+                     -- (both measured on LibreOffice's page breaks).
+                     cellAfter = if scInTable sc && lnLast ln then max 0 (ppSpaceAfter pp - scCellMarB sc) else 0
                      fitsBody = bottom + cellAfter <= effBottom geo fl
                      notesR | null (lnRefs ln) = Just (flNotes fl)
                             | gNotes geo = addNotes cx sc geo fl bottom (lnRefs ln) forced
