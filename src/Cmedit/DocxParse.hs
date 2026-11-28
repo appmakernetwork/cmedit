@@ -1105,10 +1105,32 @@ resolveRun env cc sid d = do
           paraR = esR (effStyle st sid)
           isDef = Just sid == stDefaultPar st || T.null sid
           charR = esR (effStyle st (charStyleId st (rStyle d)))
-          merged = stDefRPr st <> (if isDef then paraR <> ccR cc else ccR cc <> paraR) <> charR <> d
+          layers = if isDef then [paraR, ccR cc] else [ccR cc, paraR]
+          merged0 = stDefRPr st <> mconcat layers <> charR <> d
+          merged = toggleStyles (stDefRPr st) (layers ++ [charR]) d merged0
       rp <- internMergedRun env merged
       modify' $ \s' -> s' { psMemoR = M.insert key rp (psMemoR s') }
       pure rp
+
+-- | ECMA-376 §17.7.3's toggle properties (bold, italic, caps, small caps,
+-- strike, double strike, vanish): across the style hierarchy (table,
+-- paragraph and character styles) each style that turns one on /toggles/
+-- it, so a bold character style in a bold paragraph style gives plain
+-- text, as Word and LibreOffice draw it. The document defaults are the
+-- starting value and direct formatting is absolute. Within one style's
+-- basedOn chain the ordinary override still applies ('effStyle').
+toggleStyles :: RPr -> [RPr] -> RPr -> RPr -> RPr
+toggleStyles base layers direct merged = merged
+  { rB = pick rB, rI = pick rI, rCaps = pick rCaps, rSmall = pick rSmall
+  , rStrike = pick rStrike, rDStrike = pick rDStrike, rVanish = pick rVanish }
+  where
+    pick f = case f direct of
+      Just v -> Just v
+      Nothing ->
+        let start = fromMaybe False (f base)
+            flips = length [ () | l <- layers, f l == Just True ]
+            v = if odd flips then not start else start
+        in if any (isJust . f) (base : layers) then Just v else Nothing
 
 withAuto :: Maybe Color -> RunProps -> P RunProps
 withAuto auto rp = case auto of
