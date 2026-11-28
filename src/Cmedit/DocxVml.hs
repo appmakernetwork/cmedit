@@ -739,7 +739,7 @@ runVmlTokens ox oy cw ch = finish . go (0, 0) (0, 0) True True [] [] 0
             "r" -> consumePairs True  curPt stPt filled stroked cmds acc cnt rest
             "c" -> consumeCubics False curPt stPt filled stroked cmds acc cnt rest
             "v" -> consumeCubics True  curPt stPt filled stroked cmds acc cnt rest
-            "qb" -> consumePairs False curPt stPt filled stroked cmds acc cnt rest
+            "qb" -> consumeQuadBezier curPt stPt filled stroked cmds acc cnt rest
             "qx" -> case takeNums 2 rest of
               Just ([x, y], r) ->
                 let (_, cy) = curPt
@@ -754,8 +754,8 @@ runVmlTokens ox oy cw ch = finish . go (0, 0) (0, 0) True True [] [] 0
                     end = mkPt x y
                 in go (x, y) stPt filled stroked (PcQuad c1 end : cmds) acc (cnt + 1) r
               _ -> go curPt stPt filled stroked cmds acc (cnt + 1) rest
-            "ae" -> consumeAngleEllipse True  curPt stPt filled stroked cmds acc cnt rest
-            "al" -> consumeAngleEllipse False curPt stPt filled stroked cmds acc cnt rest
+            "ae" -> consumeAngleEllipse False curPt stPt filled stroked cmds acc cnt rest
+            "al" -> consumeAngleEllipse True  curPt stPt filled stroked cmds acc cnt rest
             "at" -> consumeBoxArc False False curPt stPt filled stroked cmds acc cnt rest
             "ar" -> consumeBoxArc True  False curPt stPt filled stroked cmds acc cnt rest
             "wa" -> consumeBoxArc False True  curPt stPt filled stroked cmds acc cnt rest
@@ -776,6 +776,47 @@ runVmlTokens ox oy cw ch = finish . go (0, 0) (0, 0) True True [] [] 0
                 (nx, ny) = if rel then (cx + a, cy + b) else (a, b)
             in consumePairs rel (nx, ny) stPt filled stroked (PcLine (mkPt nx ny) : cmds) acc (cnt + 1) r
           _ -> go curPt stPt filled stroked cmds acc cnt ts
+
+    -- VML qb (quadraticbezier): chain of quadratic Béziers with implied
+    -- on-curve midpoints between consecutive control points (TrueType rule).
+    -- An unstarted subpath begins at the final point and closes automatically.
+    consumeQuadBezier !curPt !stPt !filled !stroked !cmds !acc !cnt ts =
+      let (accPts, rest, cnt') = collectPairs cnt [] ts
+          started = case cmds of
+                      []          -> False
+                      PcClose : _ -> False
+                      _           -> True
+      in case accPts of
+           [] -> go curPt stPt filled stroked cmds acc cnt' rest
+           endPt@(ex, ey) : more ->
+             let pts = reverse accPts
+             in if not started
+                  then case more of
+                         [] ->
+                           go endPt endPt filled stroked (PcMove (mkPt ex ey) : cmds) acc cnt' rest
+                         _ ->
+                           let cmds1 = PcMove (mkPt ex ey) : cmds
+                               cmds2 = emitQbChain pts cmds1
+                               cmds3 = PcClose : cmds2
+                           in go endPt endPt filled stroked cmds3 acc cnt' rest
+                  else
+                    let cmds' = emitQbChain pts cmds
+                    in go endPt stPt filled stroked cmds' acc cnt' rest
+
+    collectPairs !cnt accPts ts
+      | cnt >= maxPathCmds = (accPts, ts, cnt)
+      | otherwise = case takeNums 2 ts of
+          Just ([x, y], r) -> collectPairs (cnt + 1) ((x, y) : accPts) r
+          _                -> (accPts, ts, cnt)
+
+    emitQbChain :: [(Int, Int)] -> [PathCmd] -> [PathCmd]
+    emitQbChain [] acc = acc
+    emitQbChain [(ex, ey)] acc = PcLine (mkPt ex ey) : acc
+    emitQbChain [(cx, cy), (ex, ey)] acc = PcQuad (mkPt cx cy) (mkPt ex ey) : acc
+    emitQbChain ((x1, y1) : rest@((x2, y2) : _)) acc =
+      let mx = (x1 + x2) `div` 2
+          my = (y1 + y2) `div` 2
+      in emitQbChain rest (PcQuad (mkPt x1 y1) (mkPt mx my) : acc)
 
     consumeCubics rel !curPt !stPt !filled !stroked !cmds !acc !cnt ts
       | cnt >= maxPathCmds = (curPt, stPt, filled, stroked, cmds, acc)

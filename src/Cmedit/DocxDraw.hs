@@ -254,18 +254,17 @@ parseVml env el =
 
 parseSmartArtRelIds :: DrawParseEnv -> Twip64 -> Twip64 -> Element -> (Maybe Drawing, [String])
 parseSmartArtRelIds env w h relIdsEl =
-  let mTarget = findSmartArtDrawingPart env relIdsEl
-  in case mTarget of
-       Just partName ->
-         case dpPart env partName of
-           Just (dspRoot, dspRels) ->
-             parseDspDrawing (env { dpRels = dspRels }) w h dspRoot
-           Nothing ->
-             smartArtPlaceholder w h ["SmartArt cached drawing part unavailable"]
-       Nothing ->
-         smartArtPlaceholder w h ["SmartArt cached drawing missing"]
+  case findSmartArtDrawingPart env relIdsEl of
+    Right partName ->
+      case dpPart env partName of
+        Just (dspRoot, dspRels) ->
+          parseDspDrawing (env { dpRels = dspRels }) w h dspRoot
+        Nothing ->
+          smartArtPlaceholder w h ["SmartArt cached drawing part unavailable"]
+    Left note ->
+      smartArtPlaceholder w h [note]
 
-findSmartArtDrawingPart :: DrawParseEnv -> Element -> Maybe Text
+findSmartArtDrawingPart :: DrawParseEnv -> Element -> Either String Text
 findSmartArtDrawingPart env relIdsEl =
   let viaData = do
         dmId <- attr NsR "dm" relIdsEl
@@ -279,9 +278,13 @@ findSmartArtDrawingPart env relIdsEl =
         case dpRels env relId of
           RelPart p _ -> Just p
           _           -> Nothing
-      viaKind = firstJust (\t -> case t of RelPart p _ -> Just p; _ -> Nothing)
-                          (dpRelsOfKind env "diagramDrawing")
-  in viaData `orElse` viaKind
+      candidates = [ p | RelPart p _ <- dpRelsOfKind env "diagramDrawing" ]
+  in case viaData of
+       Just p -> Right p
+       Nothing -> case candidates of
+         [p] -> Right p
+         []  -> Left "SmartArt cached drawing missing"
+         _   -> Left "SmartArt cached drawing ambiguous"
 
 smartArtPlaceholder :: Twip64 -> Twip64 -> [String] -> (Maybe Drawing, [String])
 smartArtPlaceholder w h notes =
@@ -1610,13 +1613,12 @@ textBoxMatrix xf mTr tb bw bh blH =
                   TdLrTb -> translateA innerL (innerT + dy)
                   TdTbRl -> translateA (innerL + innerW - dy) innerT `composeA` rotateA (pi / 2)
                   TdBtLr -> translateA (innerL + dy) (innerT + innerH) `composeA` rotateA (-pi / 2)
-      -- Counteract shape flips so text remains right-reading inside flipped shapes.
+      -- Match Word's flip behaviour for shape text: flipH keeps text upright,
+      -- while flipV (or flipH+flipV) rotates text by 180 degrees.
       unflipMat
-        | xfFlipH xf || xfFlipV xf =
-            let cx = bw / 2; cy = bh / 2
-                sx = if xfFlipH xf then -1 else 1
-                sy = if xfFlipV xf then -1 else 1
-            in translateA cx cy `composeA` scaleA sx sy `composeA` translateA (-cx) (-cy)
+        | xfFlipH xf /= xfFlipV xf =
+            let trCx = (trL + trR) / 2
+            in translateA trCx 0 `composeA` scaleA (-1) 1 `composeA` translateA (-trCx) 0
         | otherwise = identityA
   in unflipMat `composeA` textMat
 
