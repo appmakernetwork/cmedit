@@ -269,14 +269,14 @@ layoutTable env t colX colW y0 bottom cur ctr0 =
             x0 = colXAt g + spacing `div` 2
             x1 = colXAt (g + cellGridSpan c) - spacing `div` 2
             m = margins c
-            innerH = bot - top - cmTop m - cmBottom m
+            innerH = bot - top - cmTop m - cmBottom m - rowBW (csOrigin s)
             vOff | not complete = 0
                  | otherwise = case cellVAlign c of
                      VaCenter -> max 0 ((innerH - coH out) `div` 2)
                      VaBottom -> max 0 (innerH - coH out)
                      VaTop -> 0
             cx0 = x0 + cmLeft m
-            cy0 = top + cmTop m
+            cy0 = top + cmTop m + rowBW (csOrigin s)
             body = case (cellTextDir c, coItems out) of
               (TdTbRl, [ItFrame _ kids]) ->
                 [ItFrame (Frame (x1 - cmRight m - vOff) cy0 1 (Just (Box 0 0 (max 0 innerH) (max 0 (x1 - x0))))) kids]
@@ -354,7 +354,23 @@ layoutTable env t colX colW y0 bottom cur ctr0 =
                    then breakBefore i y opens under items over ctr refs nPlaced
                    else splitRow i r y slots opens under items over ctr refs nPlaced forceNow
 
-      cellTB s = cmTop (margins (csCell s)) + cmBottom (margins (csCell s))
+      cellTB s = cmTop (margins (csCell s)) + cmBottom (margins (csCell s)) + rowBW (csOrigin s)
+      -- The width of a row's top border (the widest of its cells'), which
+      -- the row's height includes: Word and LibreOffice set cell text below
+      -- the border, so a ruled table grows by its rules.
+      rowBW i = case Seq.lookup i rows of
+        Nothing -> 0
+        Just r -> maximum (0 : [ bdWidth bd | c <- toList (rowCells r), cellRowSpan c > 0
+                                            , let bd = topOf i c, borderVisible bd, spacing == 0 ])
+      topOf i c
+        | i == firstPageRow = cbTop (cellBorders c)
+        | otherwise = case cellAt (i - 1) (cellGridCol c) of
+            Just a -> strongerBorder (cbTop (cellBorders c)) (cbBottom (cellBorders a))
+            Nothing -> cbTop (cellBorders c)
+      rowBotBW i = case Seq.lookup i rows of
+        Nothing -> 0
+        Just r -> maximum (0 : [ bdWidth (cbBottom (cellBorders c)) | c <- toList (rowCells r)
+                                            , borderVisible (cbBottom (cellBorders c)), spacing == 0 ])
       markLine = twip64PerPt * 6
       isExactRow r = case rowHeight r of
         RhExact _ -> True
@@ -405,6 +421,12 @@ layoutTable env t colX colW y0 bottom cur ctr0 =
                          goRowsAfter (i + 1) rowBottom under' items' over' ctr' refs' (nPlaced + 1)
                     else done (Just (mkResume i cm)) rowBottom under' items' over' ctr' refs' (nPlaced + 1)
 
+      lastRowOf resume = case resume of
+        Nothing -> nRows - 1
+        Just (BCTable r m) | IM.null m -> r - 1
+                           | otherwise -> r
+        Just _ -> 0
+
       goRowsAfter i y under items over ctr refs nPlaced
         | i >= nRows = done Nothing y under items over ctr refs nPlaced
         | otherwise = done (Just (mkResume i IM.empty)) y under items over ctr refs nPlaced
@@ -419,15 +441,17 @@ layoutTable env t colX colW y0 bottom cur ctr0 =
         | i == 0 && IM.null cm = BCStart
         | otherwise = BCTable i cm
 
-      done resume y under items over ctr refs nPlaced =
-        let frame = if spacing > 0 && nPlaced > 0
+      done resume y0' under items over ctr refs nPlaced =
+        let y = y0'
+            lastBW = if nPlaced > 0 then rowBotBW (lastRowOf resume) else 0
+            frame = if spacing > 0 && nPlaced > 0
                       then let bb = tblBorders t
                                x0 = tx; x1 = tx + tableW
                                rl a b' c d bd = [ ItRule (Rule a b' c d bd) | borderVisible bd ]
                            in rl x0 y0 x1 y0 (bbTop bb) ++ rl x0 y x1 y (bbBottom bb)
                               ++ rl x0 y0 x0 y (bbLeft bb) ++ rl x1 y0 x1 y (bbRight bb)
                       else []
-        in TableOut { toItems = under ++ items ++ over ++ frame, toBottom = y, toResume = resume
+        in TableOut { toItems = under ++ items ++ over ++ frame, toBottom = y + lastBW, toResume = resume
                     , toCounter = ctr, toRefs = refs, toPlacedAny = nPlaced > 0, toRows = nPlaced, toNotes = [] }
 
       -- Header rows repeated at the top of a continuation page.

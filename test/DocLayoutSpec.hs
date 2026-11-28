@@ -416,6 +416,10 @@ paginationTests check = do
 cellOf :: Int -> Int -> [Block] -> Cell
 cellOf col span bs = Cell col span 1 TwAuto (CellMargins 0 (pt 5) 0 (pt 5)) allBorders Nothing VaTop TdLrTb False (Seq.fromList bs)
 
+-- A cell with no borders (exact text geometry).
+cellNB :: Int -> Int -> [Block] -> Cell
+cellNB col span bs = (cellOf col span bs) { cellBorders = CellBorders noBorder noBorder noBorder noBorder noBorder noBorder }
+
 allBorders :: CellBorders
 allBorders = let b = Border BsSingle (pt 1) 0 black in CellBorders b b b b noBorder noBorder
 
@@ -431,16 +435,16 @@ tableTests check = do
                                    , rowOf [cellOf 0 2 [txt "wide"]] ]
       pl = one (pages ((docOf sp0 [t, txt "after"])))
       runsOf p = sort [ (prTop r, prX r, T.concat (map lgSrc (prGlyphs r))) | ItGlyphs r <- layBody p ]
-  check "doclayout: table cells sit in their grid columns with their margins, rows stack"
-    (runsOf pl == [(pt 72, pt 77, "a"), (pt 72, pt 177, "b"), (pt 82, pt 77, "wide"), (pt 92, pt 72, "after")])
+  check "doclayout: table cells sit in their grid columns with their margins, rows stack below their top rules"
+    (runsOf pl == [(pt 73, pt 77, "a"), (pt 73, pt 177, "b"), (pt 84, pt 77, "wide"), (pt 95, pt 72, "after")])
   check "doclayout: collapsed borders draw each shared edge"
     (let rules = [ r | ItRule r <- layBody pl ] in length rules >= 7)
   let strong = strongerBorder (Border BsSingle (pt 1) 0 black) (Border BsDouble (pt 2) 0 black)
   check "doclayout: the stronger border wins a shared edge"
     (bdStyle strong == BsDouble)
   -- Splitting across pages with a repeating header row.
-  let hdrRow = (rowOf [cellOf 0 1 [txt "H1"], cellOf 1 1 [txt "H2"]]) { rowHeader = True }
-      body k = rowOf [cellOf 0 1 [txt (T.pack ("r" ++ show k))], cellOf 1 1 [txt "x"]]
+  let hdrRow = (rowOf [cellNB 0 1 [txt "H1"], cellNB 1 1 [txt "H2"]]) { rowHeader = True }
+      body k = rowOf [cellNB 0 1 [txt (T.pack ("r" ++ show k))], cellNB 1 1 [txt "x"]]
       big = tableOf [pt 100, pt 100] (hdrRow : [ body k | k <- [1 .. 150 :: Int] ])
       bigDoc = docOf sp0 [big]
       bps = pages bigDoc
@@ -468,8 +472,8 @@ tableTests check = do
     (map (length . pageText) (pages cantTall) == [64, 36])
   -- Vertical merges.
   let merged = tableOf [pt 100, pt 100]
-                 [ rowOf [ (cellOf 0 1 [txt "m1", txt "m2", txt "m3"]) { cellRowSpan = 2 }, cellOf 1 1 [txt "a"] ]
-                 , rowOf [ (cellOf 0 1 []) { cellRowSpan = 0 }, cellOf 1 1 [txt "b"] ] ]
+                 [ rowOf [ (cellNB 0 1 [txt "m1", txt "m2", txt "m3"]) { cellRowSpan = 2 }, cellNB 1 1 [txt "a"] ]
+                 , rowOf [ (cellNB 0 1 []) { cellRowSpan = 0 }, cellNB 1 1 [txt "b"] ] ]
       mp = one (pages ((docOf sp0 [merged, txt "after"])))
   check "doclayout: a merged cell spans its rows and the last row grows to fit it"
     (lookup "after" [ (tx, y) | (y, _, tx) <- bodyLines (layBody mp) ] == Just (pt 102))

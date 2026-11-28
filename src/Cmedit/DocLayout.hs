@@ -250,6 +250,9 @@ data U = U
   , uAsc, uDesc, uGap :: !Twip64
   }
 
+twipR :: Twip64 -> Twip64
+twipR x = ((x + 32) `div` 64) * 64
+
 isObjU :: U -> Bool
 isObjU u = case uKind u of
   KObj {} -> True
@@ -605,6 +608,7 @@ data Line = Line
   , lnNext   :: PSt
   , lnLast   :: !Bool          -- ^ The paragraph is complete after it.
   , lnWidthL, lnWidthR :: !Twip64  -- ^ The interval it was set in (column-relative).
+  , lnExtra  :: !Twip64        -- ^ What the line rule added below the text.
   }
 
 -- The inline position a unit list resumes at.
@@ -743,7 +747,8 @@ nextLine cx sc p colX colW (il, ir) y ps
             Just _ -> AlCenter
             Nothing -> ppAlign pp
       in Just Line { lnH = h, lnItems = items, lnEnd = ftEnd fit, lnRefs = refs, lnNext = ps'
-                   , lnLast = lastLine, lnWidthL = left, lnWidthR = right }
+                   , lnLast = lastLine, lnWidthL = left, lnWidthR = right
+                   , lnExtra = max 0 (h - baseOff - twipR desc) }
 
 -- A unit placed on the line: its x (column-relative) and width.
 data PU = PU !U !Twip64 !Twip64
@@ -969,6 +974,7 @@ data Flow = Flow
   , flLog      :: [((Int, Int), Box)]
   , flReflow   :: !Bool
   , flBandMax  :: !Twip64         -- ^ The lowest column bottom of the band so far.
+  , flLastExtra :: !Twip64        -- ^ The last line's room below its text (see 'soHText').
   }
 
 emptyFlow :: Twip64 -> Flow
@@ -976,7 +982,7 @@ emptyFlow y = Flow
   { flY = y, flItems = [], flBehind = [], flFront = [], flColEmpty = True, flPageBody = False
   , flLines = 0, flPrev = Nothing, flAfter = 0, flNatTop = False, flCounter = 1, flNotes = emptyNotes
   , flExcl = [], flFloatN = 0, flKeepUntil = -1, flRefsOut = [], flPNotes = [], flPre = M.empty
-  , flLog = [], flReflow = False, flBandMax = 0 }
+  , flLog = [], flReflow = False, flBandMax = 0, flLastExtra = 0 }
 
 data Stop = SFull | SColBreak | SPageBreak | SEnd
   deriving (Eq, Show)
@@ -1030,7 +1036,7 @@ flowBlocks cx sc story limit geo = go
                  let fl2 = addRefs cx sc geo (toRefs out)
                              fl' { flY = toBottom out, flItems = reverse (toItems out) ++ flItems fl'
                                  , flColEmpty = False, flPageBody = flPageBody fl' || scBody sc
-                                 , flPrev = Nothing, flAfter = 0, flCounter = toCounter out
+                                 , flPrev = Nothing, flAfter = 0, flCounter = toCounter out, flLastExtra = 0
                                  , flLines = flLines fl' + toRows out
                                  , flPNotes = foldr (\s acc -> if s `elem` acc then acc else s : acc) (flPNotes fl') (toNotes out) }
                  in case toResume out of
@@ -1084,7 +1090,7 @@ data StoryOut = StoryOut
   , soBehind  :: [Item]
   , soFront   :: [Item]
   , soH       :: !Twip64
-  , soHText   :: !Twip64        -- ^ Without the last paragraph's space after (a note, a header).
+  , soHText   :: !Twip64        -- ^ To the bottom of the last line's text: no space after, no line-rule extra (a note in its area).
   , soResume  :: !(Maybe (Int, BlockCursor))
   , soCounter :: !Int
   , soRefs    :: [(Int, Int)]
@@ -1108,7 +1114,7 @@ layStory cx sc blocks start w avail force ctr pageRefs =
         _ -> Just pos
       h = flY fl + (if stop == SEnd then flAfter fl else 0)
   in StoryOut { soItems = reverse (flItems fl), soBehind = reverse (flBehind fl), soFront = reverse (flFront fl)
-              , soH = h, soHText = flY fl, soResume = resume, soCounter = flCounter fl, soRefs = reverse (flRefsOut fl)
+              , soH = h, soHText = flY fl - flLastExtra fl, soResume = resume, soCounter = flCounter fl, soRefs = reverse (flRefsOut fl)
               , soNotes = flPNotes fl }
 
 -- The minimum and maximum content widths of a story (for auto-fit tables):
@@ -1288,6 +1294,7 @@ placePar cx sc story b p cur geo fl0
                         let fl' = fl { flY = bottom, flItems = reverse (lnItems ln) ++ flItems fl
                                      , flColEmpty = False, flPageBody = flPageBody fl || scBody sc
                                      , flLines = flLines fl + 1, flCounter = pCounter (lnNext ln), flNotes = ns
+                                     , flLastExtra = lnExtra ln
                                      , flRefsOut = if gNotes geo then flRefsOut fl else reverse (lnRefs ln) ++ flRefsOut fl }
                             snaps' = (fl, ps) : snaps
                             k' = k + 1
@@ -1507,7 +1514,7 @@ mkLayoutEnv faces dm = env
 measureHF :: Cx -> DocModel -> (Int, Twip64) -> Twip64
 measureHF cx dm (sid, w) = case IM.lookup sid (dmHdrFtrs dm) of
   Nothing -> 0
-  Just blocks -> soHText (layStory cx (storyCx dm 0 999) blocks (0, BCStart) (max 1 w) maxTwip64 True 1 Nothing)
+  Just blocks -> soH (layStory cx (storyCx dm 0 999) blocks (0, BCStart) (max 1 w) maxTwip64 True 1 Nothing)
 
 -- | The checkpoint of page 1: the first section, its starting page number
 -- (1 unless 'pnStart' says otherwise), the top of the first block, no
@@ -1570,24 +1577,18 @@ endnoteStream dm nb
       in (maybe Seq.empty secEndnotes (Seq.lookup s (dmSections dm)), max 0 s)
   | otherwise = (foldl' (Seq.><) Seq.empty (map secEndnotes (toList (dmSections dm))), Seq.length (dmSections dm) - 1)
 
--- Whether a page (or column) top at a block is reached by natural flow, so
--- its first space-before is dropped (Word keeps it on the first page and
--- after an explicit or section break).
+-- Whether a page (or column) top at a block drops its first space-before:
+-- everywhere but the first page and the first page of a section (where the
+-- space before less the previous paragraph's space after remains). That is
+-- LibreOffice's behaviour, the oracle's, after a page break as well; Word
+-- keeps the space after a hard page break.
 naturalTop :: DocModel -> Int -> BlockCursor -> Bool
 naturalTop dm b cur = case cur of
   BCStart | b > 0 ->
     let s = sectionOf dm b
         sectStartHere = s > 0 && maybe False ((== b) . secStart) (Seq.lookup s (dmSections dm))
                         && spBreak (sectAt dm s) /= SbContinuous
-        pbb = case Seq.lookup b (dmBlocks dm) of
-          Just (BPar p) -> ppPageBreakBefore (parProps p)
-          _ -> False
-        prevBreak = case Seq.lookup (b - 1) (dmBlocks dm) of
-          Just (BPar p) -> case Seq.lookup (Seq.length (parInlines p) - 1) (parInlines p) of
-            Just (IBreak _ k) -> isPageish k
-            _ -> False
-          _ -> False
-    in not (sectStartHere || pbb || prevBreak)
+    in not sectStartHere
   _ -> False
 
 -- The ordinal of the paragraph a position is in (or the first one after).
