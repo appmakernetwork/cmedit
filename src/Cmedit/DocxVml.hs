@@ -274,15 +274,15 @@ parseVmlGroup ctx depth inGroup css el =
       rawKids = take maxVmlShapes [ c | c <- childElems el, isVmlVisual c ]
       truncNote = if length [ c | c <- childElems el, isVmlVisual c ] > maxVmlShapes
                     then ["VML group child count capped"] else []
-      step (acc, ns) c =
+      parseKid c =
         let cCss = parseCssStyle (fromMaybe T.empty (ownAttr "style" c))
             (mSh, _, _, _, cns) = parseShapeNode ctx (depth + 1) True cCss c
-        in case mSh of
-             Just s  -> (s : acc, ns ++ cns)
-             Nothing -> (acc, ns ++ cns)
-      (kidsRev, kidNotes) = foldl' step ([], []) rawKids
+        in (mSh, cns)
+      kidResults = map parseKid rawKids
+      kids = [ s | (Just s, _) <- kidResults ]
+      kidNotes = concatMap snd kidResults
       xf = Xfrm x y w h rot fh fv
-  in (Just (Shape xf (SkGroup chXf (reverse kidsRev))), Nothing, w, h, truncNote ++ kidNotes)
+  in (Just (Shape xf (SkGroup chXf kids)), Nothing, w, h, truncNote ++ kidNotes)
 
 parseVmlLine
   :: VmlCtx -> Bool -> M.Map Text Text -> Element

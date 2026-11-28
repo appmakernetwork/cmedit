@@ -42,8 +42,9 @@ module Cmedit.DocxDraw
   , drawingTextBoxes
   ) where
 
-import Data.List (foldl', nub, sortOn)
+import Data.List (foldl', sortOn)
 import qualified Data.Map.Strict as M
+import qualified Data.Set as S
 import Data.Maybe (fromMaybe, isJust, isNothing, mapMaybe)
 import Data.Sequence (Seq)
 import qualified Data.Sequence as Seq
@@ -81,6 +82,19 @@ maxDashEntries = 64
 
 maxTxBodyPars :: Int
 maxTxBodyPars = 256
+
+maxNotesPerObject :: Int
+maxNotesPerObject = 32
+
+-- | Deduplicate notes in first-seen order in O(n log k) time and cap count.
+dedupNotes :: [String] -> [String]
+dedupNotes = go S.empty 0
+  where
+    go _ _ [] = []
+    go !seen !k (x : xs)
+      | k >= maxNotesPerObject = []
+      | S.member x seen        = go seen k xs
+      | otherwise              = x : go (S.insert x seen) (k + 1) xs
 
 ------------------------------------------------------------------------------
 -- Parsing (frozen types & signatures)
@@ -146,22 +160,22 @@ parseDrawing :: DrawParseEnv -> Twip64 -> Twip64 -> Element -> (Maybe Drawing, [
 parseDrawing env w0 h0 el
   | elIs NsWps "wsp" el || elIs NsDsp "sp" el || elIs NsA "sp" el =
       let (sh, ns) = parseShapeEl env True w h el
-      in (Just (Drawing (effW sh) (effH sh) [sh]), nub ns)
+      in (Just (Drawing (effW sh) (effH sh) [sh]), dedupNotes ns)
   | elIs NsWpg "wgp" el || elIs NsA "grpSp" el || elIs NsDsp "grpSp" el =
       let (sh, ns) = parseGroupEl env 0 True w h el
-      in (Just (Drawing (effW sh) (effH sh) [sh]), nub ns)
+      in (Just (Drawing (effW sh) (effH sh) [sh]), dedupNotes ns)
   | elIs NsWpc "wpc" el || elIs NsLc "lockedCanvas" el =
       let (shapes, ns) = parseCanvasKids env 0 w h el
-      in (Just (Drawing w h shapes), nub ns)
+      in (Just (Drawing w h shapes), dedupNotes ns)
   | elIs NsPic "pic" el || elIs NsA "pic" el =
       let (sh, ns) = parsePicShape env True w h el
-      in (Just (Drawing (effW sh) (effH sh) [sh]), nub ns)
+      in (Just (Drawing (effW sh) (effH sh) [sh]), dedupNotes ns)
   | elIs NsDgm "relIds" el =
       parseSmartArtRelIds env w h el
   | elIs NsDsp "drawing" el =
       parseDspDrawing env w h el
   | otherwise =
-      (Nothing, ["unsupported drawing element: " ++ T.unpack (T.take 48 (elLocal el))])
+      (Nothing, ["unsupported drawing element"])
   where
     w = max 0 w0
     h = max 0 h0
@@ -224,7 +238,8 @@ data VmlObject
 -- | Read a VML object (@w:pict@, @w:object@, or a VML shape element).
 parseVml :: DrawParseEnv -> Element -> (Maybe VmlObject, [String])
 parseVml env el =
-  let (mRes, ns) = parseVmlWith (dpRels env) (dpTextBox env) (dpTheme env) (dpBase env) el
+  let (mRes, ns0) = parseVmlWith (dpRels env) (dpTextBox env) (dpTheme env) (dpBase env) el
+      ns = dedupNotes ns0
   in case mRes of
        Just (VmlResInline w h o) -> (Just (VmlInline w h o), ns)
        Just (VmlResFloat f)      -> (Just (VmlFloat f), ns)
@@ -286,10 +301,10 @@ parseDspDrawing env w h el =
                                  , xfH = if h > 0 then h else xfH xf0 }
                         else Xfrm 0 0 w h 0 False False
              in if xfW chXf > 0 && xfH chXf > 0
-                  then (Just (Drawing (xfW xf) (xfH xf) [Shape xf (SkGroup chXf kids)]), nub ns)
-                  else (Just (Drawing w h kids), nub ns)
+                  then (Just (Drawing (xfW xf) (xfH xf) [Shape xf (SkGroup chXf kids)]), dedupNotes ns)
+                  else (Just (Drawing w h kids), dedupNotes ns)
            Nothing ->
-             (Just (Drawing w h kids), nub ns)
+             (Just (Drawing w h kids), dedupNotes ns)
 
 ------------------------------------------------------------------------------
 -- Shapes, groups, locked canvas, pictures
@@ -349,13 +364,10 @@ parseGroupChildren env depth els0
           capped = take maxShapesPerDrawing relevant
           capNote = if length relevant > maxShapesPerDrawing
                       then ["drawing shape count capped"] else []
-          step (acc, ns) c =
-            let (mSh, cns) = parseChildShape env depth c
-            in case mSh of
-                 Just sh -> (sh : acc, ns ++ cns)
-                 Nothing -> (acc, ns ++ cns)
-          (shRev, childNotes) = foldl' step ([], []) capped
-      in (reverse shRev, capNote ++ childNotes)
+          results = map (parseChildShape env depth) capped
+          kids = [ sh | (Just sh, _) <- results ]
+          childNotes = concatMap snd results
+      in (kids, dedupNotes (capNote ++ childNotes))
 
 isDrawableChild :: Element -> Bool
 isDrawableChild e =
@@ -1187,14 +1199,12 @@ renderDrawing env dr w0 h0 =
                | (sx /= 1 || sy /= 1) && isFinite sx && isFinite sy && sx > 0 && sy > 0 =
                    [CTransform (scaleA sx sy) rawCmds]
                | otherwise = rawCmds
-         in ObjResult w h h cmds (nub (capNote ++ rawNotes))
+         in ObjResult w h h cmds (dedupNotes (capNote ++ rawNotes))
 
 renderShapeList :: DrawEnv -> Int -> [Shape] -> ([Cmd], [String])
-renderShapeList env depth = foldl' step ([], [])
-  where
-    step (cs, ns) sh =
-      let (scs, sns) = renderShape env depth sh
-      in (cs ++ scs, ns ++ sns)
+renderShapeList env depth shapes =
+  let (css, nss) = unzip (map (renderShape env depth) shapes)
+  in (concat css, dedupNotes (concat nss))
 
 renderShape :: DrawEnv -> Int -> Shape -> ([Cmd], [String])
 renderShape env depth (Shape xf kind)
@@ -1300,16 +1310,17 @@ renderGeom env geom style bw bh =
       in (cs, grNotes gr ++ ns, grTextRect gr)
 
 renderEvalPaths :: DrawEnv -> [EvalPath] -> ShapeStyle -> Double -> Double -> ([Cmd], [String])
-renderEvalPaths env eps style bw bh = foldl' step ([], []) eps
-  where
-    step (cs, ns) ep =
-      let (fcs, fns) = case epFillMode ep of
-                         FmNone -> ([], [])
-                         fm     -> fillEvalPath env (epPath ep) (styFill style) fm bw bh
-          scs = if epStroked ep
-                  then maybe [] (\ls -> strokeEvalPath (epPath ep) ls bw bh) (styLine style)
-                  else []
-      in (cs ++ fcs ++ scs, ns ++ fns)
+renderEvalPaths env eps style bw bh =
+  let one ep =
+        let (fcs, fns) = case epFillMode ep of
+                           FmNone -> ([], [])
+                           fm     -> fillEvalPath env (epPath ep) (styFill style) fm bw bh
+            scs = if epStroked ep
+                    then maybe [] (\ls -> strokeEvalPath (epPath ep) ls bw bh) (styLine style)
+                    else []
+        in (fcs ++ scs, fns)
+      (css, nss) = unzip (map one eps)
+  in (concat css, dedupNotes (concat nss))
 
 fillEvalPath :: DrawEnv -> Path -> Fill -> FillMod -> Double -> Double -> ([Cmd], [String])
 fillEvalPath env path fill fm bw bh

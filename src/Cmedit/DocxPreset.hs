@@ -122,7 +122,7 @@ evalPreset name avOverrides wPt0 hPt0 =
        Nothing  ->
          let fallback = EvalPath (rectPath 0 0 wPt hPt) FmNorm True
          in GeomResult [fallback] (Just (Rect 0 0 wPt hPt)) False
-              ["unknown preset geometry: " ++ T.unpack (T.take 64 name)]
+              ["unknown preset shape drawn as a rectangle"]
 
 -- | Evaluate a DrawingML @a:custGeom@ into paths in points within
 -- @[0..wPt] × [0..hPt]@.
