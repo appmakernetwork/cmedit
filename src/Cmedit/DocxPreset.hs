@@ -134,7 +134,7 @@ evalCustom avLst gdLst paths wPt0 hPt0 =
       hEmu = hPt * emuPerPt
       cappedPaths = take maxCustomPaths paths
       truncated = length paths > maxCustomPaths
-      evalOne cp =
+      evalOne !budget cp =
         let cw = cpW cp
             ch = cpH cp
             (envW, scaleX) = if cw > 0
@@ -145,10 +145,16 @@ evalCustom avLst gdLst paths wPt0 hPt0 =
                                else (hEmu, 1.0 / emuPerPt)
             env0 = baseGuides envW envH
             env1 = evalGuideList env0 (take maxGuideSteps (avLst ++ gdLst))
-            seg = evalPathCmds wPt hPt env1 scaleX scaleY (cpCmds cp)
+            (seg, used) = evalPathCmdsBudget budget wPt hPt env1 scaleX scaleY (cpCmds cp)
             fm = if cpFilled cp then FmNorm else FmNone
-        in EvalPath seg fm (cpStroked cp)
-      res = map evalOne cappedPaths
+        in (EvalPath seg fm (cpStroked cp), budget - used)
+      goPaths _ [] = []
+      goPaths !budget (cp : rest)
+        | budget <= 0 = []
+        | otherwise =
+            let (ep, budget') = evalOne budget cp
+            in ep : goPaths budget' rest
+      res = goPaths maxPathCmds cappedPaths
       notes = if truncated then ["custom geometry path count capped"] else []
   in GeomResult res (Just (Rect 0 0 wPt hPt)) True notes
 
@@ -310,7 +316,13 @@ evalVal env (GvRef r) = case M.lookup r env of
 -- Path command evaluation
 
 evalPathCmds :: Double -> Double -> GuideEnv -> Double -> Double -> [PathCmd] -> Path
-evalPathCmds wPt hPt env sx sy cmds0 = go Nothing Nothing (take maxPathCmds cmds0)
+evalPathCmds wPt hPt env sx sy cmds0 =
+  fst (evalPathCmdsBudget maxPathCmds wPt hPt env sx sy cmds0)
+
+evalPathCmdsBudget :: Int -> Double -> Double -> GuideEnv -> Double -> Double -> [PathCmd] -> (Path, Int)
+evalPathCmdsBudget budget0 wPt hPt env sx sy cmds0 =
+  let (revSegs, used) = go 0 [] Nothing Nothing (take maxPathCmds cmds0)
+  in (reverse revSegs, used)
   where
     boundX = maxPathCoordFactor * max 1.0 wPt
     boundY = maxPathCoordFactor * max 1.0 hPt
@@ -320,43 +332,47 @@ evalPathCmds wPt hPt env sx sy cmds0 = go Nothing Nothing (take maxPathCmds cmds
       Pt (clampX (evalVal env vx * sx))
          (clampY (evalVal env vy * sy))
 
-    go _ _ [] = []
-    go _ _ (PcMove p : rest) =
+    go !used acc _ _ [] = (acc, used)
+    go !used acc _ _ _ | used >= budget0 = (acc, used)
+    go !used acc _ _ (PcMove p : rest) =
       let !q = pt p
-      in MoveTo q : go (Just q) (Just q) rest
-    go cur st (PcLine p : rest) =
+      in go (used + 1) (MoveTo q : acc) (Just q) (Just q) rest
+    go !used acc cur st (PcLine p : rest) =
       let !q = pt p
       in case cur of
-           Nothing -> MoveTo q : go (Just q) (Just q) rest
-           Just _  -> LineTo q : go (Just q) st rest
-    go cur st (PcQuad p1 p2 : rest) =
+           Nothing -> go (used + 1) (MoveTo q : acc) (Just q) (Just q) rest
+           Just _  -> go (used + 1) (LineTo q : acc) (Just q) st rest
+    go !used acc cur st (PcQuad p1 p2 : rest) =
       let !q1 = pt p1; !q2 = pt p2
       in case cur of
-           Nothing -> MoveTo q2 : go (Just q2) (Just q2) rest
-           Just _  -> QuadTo q1 q2 : go (Just q2) st rest
-    go cur st (PcCubic p1 p2 p3 : rest) =
+           Nothing -> go (used + 1) (MoveTo q2 : acc) (Just q2) (Just q2) rest
+           Just _  -> go (used + 1) (QuadTo q1 q2 : acc) (Just q2) st rest
+    go !used acc cur st (PcCubic p1 p2 p3 : rest) =
       let !q1 = pt p1; !q2 = pt p2; !q3 = pt p3
       in case cur of
-           Nothing -> MoveTo q3 : go (Just q3) (Just q3) rest
-           Just _  -> CubicTo q1 q2 q3 : go (Just q3) st rest
-    go cur st (PcArc vrX vrY vst vsw : rest) =
+           Nothing -> go (used + 1) (MoveTo q3 : acc) (Just q3) (Just q3) rest
+           Just _  -> go (used + 1) (CubicTo q1 q2 q3 : acc) (Just q3) st rest
+    go !used acc cur st (PcArc vrX vrY vst vsw : rest) =
       let rx = min boundX (abs (sanitize (evalVal env vrX * sx)))
           ry = min boundY (abs (sanitize (evalVal env vrY * sy)))
           stRad = angToRad (evalVal env vst)
           swRad = angToRad (evalVal env vsw)
       in case cur of
-           Nothing -> go cur st rest
+           Nothing -> go used acc cur st rest
            Just curPt ->
-             let (segs, endPt) = evalArc clampX clampY curPt rx ry stRad swRad
-             in segs ++ go (Just endPt) st rest
-    go _ st (PcClose : rest) =
-      ClosePath : go st st rest
+             let (segs0, endPt) = evalArc clampX clampY curPt rx ry stRad swRad
+                 remB = budget0 - used
+                 segs = take remB segs0
+                 !n = length segs
+             in go (used + n) (reverse segs ++ acc) (Just endPt) st rest
+    go !used acc _ st (PcClose : rest) =
+      go (used + 1) (ClosePath : acc) st st rest
 
 -- | Convert an ECMA-376 @arcTo@ (geometric start and swing angles in radians,
 -- clockwise in y-down space) into cubic Bézier segments starting at @curPt@.
 evalArc :: (Double -> Double) -> (Double -> Double) -> Pt -> Double -> Double -> Double -> Double -> ([Seg], Pt)
 evalArc clampX clampY curPt@(Pt curX curY) rx ry stRad swRad
-  | rx < 1e-9 || ry < 1e-9 || abs swRad < 1e-9 = ([], curPt)
+  | rx < 1e-4 || ry < 1e-4 || abs swRad < 1e-9 = ([], curPt)
   | otherwise =
       let swClamped = max (-2 * pi) (min (2 * pi) swRad)
           t1 = geoToParam rx ry stRad

@@ -765,8 +765,8 @@ parseLineEl env phClr mBase lnEl
       in case mFill of
            Nothing -> (Nothing, fNotes)
            Just fill ->
-             let w = max 0 (fromMaybe (maybe (emuToTwip64 9525) lnWidth mBase)
-                                      (ownAttr "w" lnEl >>= readEmu))
+             let w = max 0 (min (ptToTwip64 1584) (fromMaybe (maybe (emuToTwip64 9525) lnWidth mBase)
+                                      (ownAttr "w" lnEl >>= readEmu)))
                  dash = parseDashEl (maybe DashSolid lnDash mBase) lnEl
                  cap = case ownAttr "cap" lnEl of
                          Just "rnd"  -> CapRound
@@ -1389,7 +1389,7 @@ strokeEvalPath path ls bw bh
       in case mPaint of
            Nothing -> []
            Just paint ->
-             let lw = max 0 (twip64ToPt (lnWidth ls))
+             let lw = max 0 (min 1584.0 (twip64ToPt (lnWidth ls)))
                  dashes = dashArray (lnDash ls) (max 0.5 lw)
                  ss = StrokeStyle lw (lnCap ls) (lnJoin ls) 8 dashes 0 False
                  mainStroke = CStroke identityA ss paint path

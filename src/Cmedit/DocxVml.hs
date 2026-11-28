@@ -965,9 +965,9 @@ parseVmlStroke isBareImage el =
              col = withAlpha op (fromMaybe black (
                      (vSt >>= ownAttr "color" >>= parseVmlColor)
                      `orElse` (ownAttr "strokecolor" el >>= parseVmlColor)))
-             w = max 0 (fromMaybe (ptToTwip64 0.75) (
+             w = max 0 (min (ptToTwip64 1584) (fromMaybe (ptToTwip64 0.75) (
                    (vSt >>= ownAttr "weight" >>= parseCssLength)
-                   `orElse` (ownAttr "strokeweight" el >>= parseCssLength)))
+                   `orElse` (ownAttr "strokeweight" el >>= parseCssLength))))
              dash = parseVmlDash (vSt >>= ownAttr "dashstyle")
              cap = case fmap (T.toLower . T.strip) (vSt >>= ownAttr "endcap") of
                      Just "round"  -> CapRound
