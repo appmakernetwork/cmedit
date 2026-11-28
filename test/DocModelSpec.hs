@@ -17,7 +17,6 @@ import Data.Maybe (isJust, isNothing)
 import qualified Data.Sequence as Seq
 import qualified Data.Text as T
 
-import Cmedit.Chart (renderChart)
 import Cmedit.DocLayout
 import Cmedit.DocLayoutTypes
 import Cmedit.DocPaint (faceGlyphKey, paintPage)
@@ -554,10 +553,7 @@ shapeTests check = do
 
 objectTests :: (String -> Bool -> IO ()) -> IO ()
 objectTests check = do
-  let chart = ChartIR { chTitle = Nothing, chPlots = [], chAxes = [], chLegend = Nothing
-                      , chText = defaultRunProps, chBack = FillNone, chBorder = Nothing
-                      , chPlotBack = FillNone, chPlotBorder = Nothing, chAccents = [], chWas3D = False }
-      math = MathIR False MjCenter defaultRunProps
+  let math = MathIR False MjCenter defaultRunProps
                [ MFrac FracBar [MRun defaultMathStyle "a"] [MRun defaultMathStyle "bc"]
                , MPhantom False False [MRun defaultMathStyle "zzz"] ]
   check "docobject: emptyObj and placeholderObj keep the box they were given"
@@ -570,11 +566,6 @@ objectTests check = do
     (let e = tkMeasure nullTextKit defaultRunProps "abcd"
      in teW e == 4 * 6400 && teAsc e + teDesc e == 12800
         && teW (tkMeasure nullTextKit defaultRunProps "") == 0)
-  check "chart: the placeholder renderChart returns exactly its box"
-    (let r = renderChart nullTextKit chart (ptsT 200) (ptsT 120)
-         z = renderChart nullTextKit chart (-4) 0
-     in (orW r, orH r, orBase r) == (ptsT 200, ptsT 120, ptsT 120) && not (null (orNotes r))
-        && (orW z, orH z) == (0, 0) && null (orCmds z))
   check "math: the placeholder layoutMath measures the equation's characters"
     (let r = layoutMath nullTextKit math (ptsT 400)
          e = layoutMath nullTextKit math { maBody = [] } 0

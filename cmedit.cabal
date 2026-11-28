@@ -180,6 +180,7 @@ test-suite cmedit-test
                       TextShapeSpec
                       XmlNsSpec
                       DocxDrawSpec
+                      DocxChartSpec
     build-depends:    base, cmedit, bytestring, directory, text, containers, time
     if !os(windows)
         build-depends: unix
