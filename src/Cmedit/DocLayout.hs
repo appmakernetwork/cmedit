@@ -960,10 +960,17 @@ data Notes = Notes
   , nsDone    :: !Int
   , nsStarted :: !Int
   , nsSplit   :: !Bool          -- ^ A note on this page continues on the next: later ones queue.
+  , nsDropped :: !Bool          -- ^ The pending queue was full: some notes are not shown.
   }
 
+-- | Footnotes that may wait for a page at once. A document referencing more
+-- notes than its pages can hold queues them all; past this many the rest
+-- are not set (with a note), so a checkpoint stays small.
+maxPendingNotes :: Int
+maxPendingNotes = 1024
+
 emptyNotes :: Notes
-emptyNotes = Notes IM.empty 0 [] Nothing Seq.empty 0 0 False
+emptyNotes = Notes IM.empty 0 [] Nothing Seq.empty 0 0 False False
 
 data Flow = Flow
   { flY        :: !Twip64
@@ -988,6 +995,7 @@ data Flow = Flow
   , flReflow   :: !Bool
   , flBandMax  :: !Twip64         -- ^ The lowest column bottom of the band so far.
   , flLastExtra :: !Twip64        -- ^ The last line's room below its text (see 'soHText').
+  , flPreHit   :: [(Int, Int)]    -- ^ Pre-registered floats whose anchor this pass reached.
   }
 
 emptyFlow :: Twip64 -> Flow
@@ -995,7 +1003,7 @@ emptyFlow y = Flow
   { flY = y, flItems = [], flBehind = [], flFront = [], flColEmpty = True, flPageBody = False
   , flLines = 0, flPrev = Nothing, flAfter = 0, flNatTop = False, flCounter = 1, flNotes = emptyNotes
   , flExcl = [], flFloatN = 0, flKeepUntil = -1, flRefsOut = [], flPNotes = [], flPre = M.empty
-  , flLog = [], flReflow = False, flBandMax = 0, flLastExtra = 0 }
+  , flLog = [], flReflow = False, flBandMax = 0, flLastExtra = 0, flPreHit = [] }
 
 data Stop = SFull | SColBreak | SPageBreak | SEnd
   deriving (Eq, Show)
@@ -1190,7 +1198,11 @@ addNotes cx sc geo fl lineBottom refs forced = go (flNotes fl) True refs
                        Nothing -> ns1 { nsDone = nsDone ns1 + 1 }
                        Just (blk, rc) -> ns1 { nsCont = Just (NoteCont nid num (scSect sc) blk rc), nsSplit = True }
                  in go ns2 False rest
-    queue ns nid num = let !q = QueuedNote nid num (scSect sc) in ns { nsQueue = nsQueue ns Seq.|> q }
+    -- The queue of notes waiting for a page is capped ('maxPendingNotes');
+    -- past it a note is not set at all, and the page says so.
+    queue ns nid num
+      | Seq.length (nsQueue ns) >= maxPendingNotes = ns { nsDropped = True }
+      | otherwise = let !q = QueuedNote nid num (scSect sc) in ns { nsQueue = nsQueue ns Seq.|> q }
 
 -- A note's height in its area: to the bottom of its last line.
 noteH :: StoryOut -> Twip64
@@ -1491,6 +1503,7 @@ placeFloats cx sc b p placed geo paraY fl0 =
               fl2 = case (ex, pre) of
                 (Just e, Nothing) -> fl1 { flExcl = e : flExcl fl1, flLog = (key, box) : flLog fl1
                                          , flReflow = flReflow fl1 || bxY box < paraY }
+                (_, Just _) -> fl1 { flPreHit = key : flPreHit fl1 }
                 _ -> fl1
               fl3 = case foWrap fo of
                 WrapTight _ -> note "tight text wrap shown as a box" fl2
@@ -1795,9 +1808,17 @@ fullPage env dm ps =
                                        PBody b _ -> sectionOf dm b
                                        _ -> sect) top
         in pageFlow cx pc fl1 pos0 band0 0
+      -- At most one re-flow for floats found above their anchors. If the
+      -- re-flow pushes an anchor off the page, its float must not leave a
+      -- hole here: a last pass keeps only the floats whose anchors stayed.
       r1@(fl1', _, _, _, _) = run M.empty
       ((flF, posF, endF, seps, bandF), reflowNote) =
-        if flReflow fl1' then (run (M.fromList (flLog fl1')), True) else (r1, False)
+        if not (flReflow fl1') then (r1, False)
+        else
+          let pre = M.fromList (flLog fl1')
+              r2@(fl2', _, _, _, _) = run pre
+              kept = M.filterWithKey (\k _ -> k `elem` flPreHit fl2') pre
+          in if M.size kept == M.size pre then (r2, True) else (run kept, True)
       notesF = freezeBand pc (flNotes flF) bandF
       pageBorder = pageBorderItems sp body w h (psFirstOfSect ps)
       free = max 0 (boxBottom body - nsFrozenH notesF - flY flF)
@@ -1815,7 +1836,8 @@ fullPage env dm ps =
         , layBody = translateItems 0 vShift (reverse (flItems flF)) ++ seps
         , layFootnotes = nsFrozen notesF
         , layFront = hdrF ++ ftrF ++ reverse (flFront flF)
-        , layNotes = reverse (flPNotes flF) ++ [ "float position pinned after one re-flow" | reflowNote && flReflow flF ] }
+        , layNotes = reverse (flPNotes flF) ++ [ "float position pinned after one re-flow" | reflowNote && flReflow flF ]
+                     ++ [ "too many footnotes waiting for a page; some not shown" | nsDropped notesF ] }
       next = nextStart dm ps posF endF flF notesF
   in (pl, next)
 
@@ -1844,44 +1866,52 @@ pageBorderItems sp body w h firstPage = case spBorders sp of
 carryNotes :: Cx -> DocModel -> PCx -> Flow -> Twip64 -> Flow
 carryNotes cx dm pc fl cap =
   let fs = psFootnotes (pcPS pc)
+      queue = fsQueue fs
       colW = case bdCols (bandFor dm (pcBody pc) (psSect (pcPS pc)) 0) of
         ((_, cw) : _) -> cw
         [] -> bxW (pcBody pc)
       notes0 = (flNotes fl) { nsCont = Nothing, nsQueue = Seq.empty }
-      items = (case fsCont fs of
-                 Just c -> [Left c]
-                 Nothing -> []) ++ map Right (toList (fsQueue fs))
-      go ns [] = ns
-      go ns (x : rest)
-        | nsSplit ns || nsStarted ns >= lcMaxFootnotes (cxCaps cx) = go (requeue ns x) rest
-        | otherwise =
-            let area = IM.findWithDefault (Area 0 [] 0) 0 (nsAreas ns)
-                sep = if arH area == 0 then sepHeight cx else arAfter area
-                room = cap - arH area - sep
-                (nid, num, sect, start) = case x of
-                  Left c -> (ncNote c, ncNumber c, ncSect c, (ncBlock c, ncResume c))
-                  Right q -> (qnNote q, qnNumber q, qnSect q, (0, BCStart))
-                blocks = IM.findWithDefault Seq.empty nid (dmFootnotes dm)
-                scN = (storyCx dm sect (psSectPage (pcPS pc)))
-                        { scMark = if num > 0 then formatNumber (npFmt (footProps dm sect)) num else T.empty }
-                force = arH area == 0
-                so = layStory cx scN blocks start colW (max 0 room) force 1 Nothing
-                isCont = case x of
-                  Left _ -> True
-                  Right _ -> False
-            in if room <= 0 && not force then go (requeue ns x) rest
-               else
-                 let sepI = if arH area == 0 then [sepRule cx isCont colW] else []
-                     area' = Area (arH area + sep + noteH so) (arItems area ++ sepI ++ translateItems 0 (arH area + sep) (soItems so)) (soH so - noteH so)
-                     ns1 = ns { nsAreas = IM.insert 0 area' (nsAreas ns), nsStarted = nsStarted ns + 1 }
-                     ns2 = case soResume so of
-                       Nothing -> ns1 { nsDone = nsDone ns1 + 1 }
-                       Just (blk, rc) -> ns1 { nsCont = Just (NoteCont nid num sect blk rc), nsSplit = True }
-                 in go ns2 rest
-      requeue ns x = case x of
-        Left c -> ns { nsCont = Just c, nsSplit = True }
-        Right q -> ns { nsQueue = nsQueue ns Seq.|> q }
-  in fl { flNotes = go notes0 items }
+      full ns = nsSplit ns || nsStarted ns >= lcMaxFootnotes (cxCaps cx)
+      -- The queued notes from index i on stay queued. The rest of the queue
+      -- is the old one's tail ('Seq.drop'), so consecutive checkpoints
+      -- share it instead of each holding a copy (plan §5.1: a small record
+      -- and shared queues).
+      fromQueue ns i
+        | i >= Seq.length queue || full ns = ns { nsQueue = Seq.drop i queue }
+        | otherwise = case tryOne ns (Right (Seq.index queue i)) of
+            Just ns' -> fromQueue ns' (i + 1)
+            Nothing -> ns { nsQueue = Seq.drop i queue }
+      result = case fsCont fs of
+        Just c -> case tryOne notes0 (Left c) of
+          Just ns1 -> fromQueue ns1 0
+          Nothing -> notes0 { nsCont = Just c, nsSplit = True, nsQueue = queue }
+        Nothing -> fromQueue notes0 0
+      -- Start one note in the first column's area, or 'Nothing' when it
+      -- cannot start on this page.
+      tryOne ns x =
+        let area = IM.findWithDefault (Area 0 [] 0) 0 (nsAreas ns)
+            sep = if arH area == 0 then sepHeight cx else arAfter area
+            room = cap - arH area - sep
+            (nid, num, sect, start) = case x of
+              Left c -> (ncNote c, ncNumber c, ncSect c, (ncBlock c, ncResume c))
+              Right q -> (qnNote q, qnNumber q, qnSect q, (0, BCStart))
+            blocks = IM.findWithDefault Seq.empty nid (dmFootnotes dm)
+            scN = (storyCx dm sect (psSectPage (pcPS pc)))
+                    { scMark = if num > 0 then formatNumber (npFmt (footProps dm sect)) num else T.empty }
+            force = arH area == 0
+            so = layStory cx scN blocks start colW (max 0 room) force 1 Nothing
+            isCont = case x of
+              Left _ -> True
+              Right _ -> False
+        in if room <= 0 && not force then Nothing
+           else
+             let sepI = if arH area == 0 then [sepRule cx isCont colW] else []
+                 area' = Area (arH area + sep + noteH so) (arItems area ++ sepI ++ translateItems 0 (arH area + sep) (soItems so)) (soH so - noteH so)
+                 ns1 = ns { nsAreas = IM.insert 0 area' (nsAreas ns), nsStarted = nsStarted ns + 1 }
+             in Just $ case soResume so of
+                  Nothing -> ns1 { nsDone = nsDone ns1 + 1 }
+                  Just (blk, rc) -> ns1 { nsCont = Just (NoteCont nid num sect blk rc), nsSplit = True }
+  in fl { flNotes = result }
 
 -- Close a band's footnote areas into the page's frozen stack.
 freezeBand :: PCx -> Notes -> Band -> Notes
@@ -2071,7 +2101,11 @@ nextStart dm ps pos _ fl ns =
              first = s' /= psSect ps
              numbered = if first then fromMaybe (psSectPage ps + 1) (pnStart (spPgNum sp')) else psSectPage ps + 1
              fprops = footProps dm s'
-             fs' = if first && npRestart fprops == NrEachSect then fs { fsNextFoot = npStart fprops } else fs
+             -- The counter restarts where the section's first block starts a
+             -- page; a continuous section that began part-way down this page
+             -- already restarted it there ('resetCtr').
+             sectStart = isStartC cur && b == maybe (-1) secStart (Seq.lookup s' (dmSections dm))
+             fs' = if first && sectStart && npRestart fprops == NrEachSect then fs { fsNextFoot = npStart fprops } else fs
              parity = case spBreak sp' of
                SbEvenPage -> Just True
                SbOddPage -> Just False
