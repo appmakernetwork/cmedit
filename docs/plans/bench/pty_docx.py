@@ -18,9 +18,10 @@ Checks:
      placements; S and a drag select (status reports a selection, or that
      the box holds no text); Ctrl+Q deletes the placements.
   c. Ctrl+Q mid-pagination of the largest fixture quits within 1 s.
-  d. An idle page view uses no CPU (< 5% over 2 s); after the editor's idle
-     collection on each side of closing the document, the live heap drops
-     by at least half and the resident set does not grow (about 75 s).
+  d. An idle page view uses no CPU (< 5% over 2 s); measured after the
+     editor's idle collection with a text file showing, with the DOCX
+     showing and after closing it, closing gives back at least half of what
+     showing it took and the resident set does not grow (about 100 s).
   e. Switching to another file cancels a pagination in progress (no CPU
      spent while away); switching back resumes it and it finishes.
 
@@ -274,18 +275,32 @@ def major_gcs(path):
 
 
 def scenario_idle_and_close():
-    """Idle CPU, then the memory a document holds, measured after a major
-    collection on each side of closing it (the editor's idle collection runs
-    30 s after the last work): the live heap must drop when the document is
-    closed, and the resident set must not grow. Sampling RSS straight after
-    the close compares a heap that has never been collected with one that has
-    just been, which reads as growth whether or not anything is retained."""
+    """Idle CPU, then the memory a document holds, each figure taken after the
+    editor's idle collection (30 s after the last work): with a text file
+    showing (the floor), with the DOCX showing, and after closing it. Closing
+    must give back most of what showing it took (fonts stay in the provider's
+    cache, which is by design), and the resident set must not grow. Sampling
+    RSS straight after the close compares a heap that has never been
+    collected with one that has just been, which reads as growth whether or
+    not anything is retained."""
     home, p = setup("docx-view = page\n", "prose_12p_sans.docx")
     gclog = os.path.join(home, "gc.log")
+    txt = os.path.join(home, "notes.txt")
+    with open(txt, "w") as f:
+        f.write("notes\n")
     try:
-        s = RawSession(home, [p, "+RTS", "-S" + gclog, "-RTS"], rows=ROWS, cols=COLS)
+        s = RawSession(home, [txt, p, "+RTS", "-S" + gclog, "-RTS"], rows=ROWS, cols=COLS)
         try:
             kitty_replies(s)
+            s.pump(1.0)
+
+            def after_idle_gc(what):
+                n = len(major_gcs(gclog))
+                check(s.until(lambda: len(major_gcs(gclog)) > n, 45), "no idle collection " + what)
+                return major_gcs(gclog)[-1][0], rss_kb(s.pid)
+
+            live_floor, rss_floor = after_idle_gc("with the text file showing")
+            s.send(b"\x1b.")                         # Alt+. : the DOCX
             check(s.wait_screen("Page 1/", 10), "the page view did not open")
             settled(s)
             s.pump(2.0)                              # prefetch and overlays settle
@@ -296,20 +311,16 @@ def scenario_idle_and_close():
             cpu = (c1 - c0) / ticks / 2.0
             print("  idle CPU over 2 s: %.1f%%" % (cpu * 100))
             check(cpu < 0.05, "an idle page view keeps the CPU busy (%.1f%%)" % (cpu * 100))
-            n0 = len(major_gcs(gclog))
-            check(s.until(lambda: len(major_gcs(gclog)) > n0, 45), "no idle collection with the document open")
-            live_open = major_gcs(gclog)[-1][0]
-            before = rss_kb(s.pid)
+            live_open, rss_open = after_idle_gc("with the document showing")
             s.send(CTRL_W)
             s.pump(1.0)
-            n1 = len(major_gcs(gclog))
-            check(s.until(lambda: len(major_gcs(gclog)) > n1, 45), "no idle collection after closing")
-            live_closed = major_gcs(gclog)[-1][0]
-            after = rss_kb(s.pid)
-            print("  after an idle collection: document open %d KB live, %d KB RSS; closed %d KB live, %d KB RSS"
-                  % (live_open // 1024, before, live_closed // 1024, after))
-            check(live_closed < live_open // 2, "closing the document did not release its heap")
-            check(after <= before + 2048, "closing the document grew the resident set")
+            live_closed, rss_closed = after_idle_gc("after closing")
+            print("  live heap / RSS after an idle collection (KB): text %d / %d, DOCX showing %d / %d, closed %d / %d"
+                  % (live_floor // 1024, rss_floor, live_open // 1024, rss_open, live_closed // 1024, rss_closed))
+            took = live_open - live_floor
+            kept = live_closed - live_floor
+            check(kept <= took // 2 + 1024 * 1024, "closing the document did not release its heap")
+            check(rss_closed <= rss_open + 2048, "closing the document grew the resident set")
             s.send(CTRL_Q)
             check(s.wait_exit(5), "did not quit")
         finally:
