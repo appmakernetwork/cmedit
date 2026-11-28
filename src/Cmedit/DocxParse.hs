@@ -22,6 +22,11 @@ module Cmedit.DocxParse
   , docxPartsToReadWith
   , parseDocx
   , docxBodyPart
+    -- * Object budget
+  , maxDocChartPoints
+  , maxDocShapes
+  , maxDocChartXmlBytes
+  , maxObjectPartBytes
     -- * The canonical paragraph ordinal
   , canonicalSkipped
   , canonicalParCount
@@ -111,9 +116,16 @@ docxPartsToRead names = docxPartsToReadWith names Nothing Nothing
 -- it is 'docxPartsToRead'.
 docxPartsToReadWith :: [Text] -> Maybe BS.ByteString -> Maybe BS.ByteString -> [Text]
 docxPartsToReadWith names rels ct =
-  take maxDocParts (map snd (sortOn fst [ (rank n, n) | n <- names, wanted n ]))
+  -- The best 'maxDocParts' by rank, kept in a bounded set: linear in the
+  -- member count (times log 'maxDocParts'), so a central directory of
+  -- hundreds of thousands of names costs one pass, not a sort of all of them.
+  map snd (S.toAscList (foldl' keep S.empty [ (rank n, n) | n <- names, wanted n ]))
   where
-    lowerNames = S.fromList (map (T.toLower . T.dropWhile (== '/')) names)
+    keep acc x
+      | S.size acc < maxDocParts = S.insert x acc
+      | x < S.findMax acc = S.insert x (S.deleteMax acc)
+      | otherwise = acc
+    lowerNames = S.fromList [ l | n <- names, let l = T.toLower (T.dropWhile (== '/') n), ".rels" `T.isSuffixOf` l ]
     body = fmap (T.toLower . T.dropWhile (== '/')) (docxBodyResolve names rels ct)
     bodyRels = fmap relsPartFor body
     wanted n =
@@ -203,8 +215,10 @@ parseDocx pkg =
 docxBodyPart :: Package -> Maybe Text
 docxBodyPart pkg = docxBodyResolve (pkgMembers pkg) (readRoot "_rels/.rels") (readRoot "[Content_Types].xml")
   where
-    idx = memberIndex (pkgMembers pkg)
-    readRoot n = lookupMember idx n >>= pkgRead pkg
+    -- The two root parts by exact name first (no index of every member).
+    readRoot n = case pkgRead pkg n of
+      Just b -> Just b
+      Nothing -> lookupMember (memberIndex (pkgMembers pkg)) n >>= pkgRead pkg
 
 ------------------------------------------------------------------------------
 -- The parse environment
@@ -223,7 +237,18 @@ data Env = Env
   , evRels     :: Text -> ([Rel], RelLookup)
       -- ^ A part's relationships (memoised lazily per part).
   , evTree     :: Text -> Maybe (Element, RelLookup)
-      -- ^ A part parsed whole with its relationships (memoised lazily).
+      -- ^ A part parsed whole with its relationships. __Not memoised__: a
+      -- tree costs many times its XML, so it is built for the one consumer
+      -- that asked and released with it (Fable review #3, S7); what is
+      -- built /from/ an object part is memoised instead ('evChart',
+      -- 'psSmart').
+  , evChart    :: Text -> ChartRes
+      -- ^ A chart part's object, parsed once however many references it
+      -- has (memoised lazily per member; review #3, B1).
+  , evDspShapes :: Text -> Int
+      -- ^ The shapes of a SmartArt cached-drawing part (memoised lazily).
+  , evDataExt  :: Text -> Maybe Text
+      -- ^ A SmartArt data part's @dsp:dataModelExt\/\@relId@ (memoised lazily).
   , evBody     :: Text
   }
 
@@ -337,6 +362,13 @@ data PS = PS
   , psSecs     :: !(Seq (Int, Int, Element))  -- ^ Closed sections: start, count, their @w:sectPr@.
   , psFinalSect :: !(Maybe Element)
   , psBg       :: !(Maybe Element)
+  , psBudgetOn :: !Bool           -- ^ This state charges the object budget (off in a text box's sub-parse, whose content its drawing was charged for).
+  , psPoints   :: !Int            -- ^ Chart points the document may still add ('maxDocChartPoints').
+  , psShapes   :: !Int            -- ^ Shapes it may still add ('maxDocShapes').
+  , psChartBytes :: !Int          -- ^ Chart XML it may still parse ('maxDocChartXmlBytes').
+  , psChartSeen :: !(S.Set Text)  -- ^ Chart parts already charged for their XML.
+  , psSmart    :: !(M.Map (Text, Text, Twip64, Twip64) (Object, [String]))
+      -- ^ SmartArt objects by (referring part, data part, extent): parsed once per placement size.
   }
 
 type P = State PS
@@ -349,7 +381,9 @@ initPS evs = PS
   , psMemoR = M.empty, psMergedR = M.empty, psShowR = M.empty, psFonts = M.empty
   , psMemoP = M.empty, psShowP = M.empty, psStyleIds = M.empty
   , psFootIds = IS.empty, psEndIds = IS.empty, psHasEnd = False
-  , psBody = Seq.empty, psSecStart = 0, psSecs = Seq.empty, psFinalSect = Nothing, psBg = Nothing }
+  , psBody = Seq.empty, psSecStart = 0, psSecs = Seq.empty, psFinalSect = Nothing, psBg = Nothing
+  , psBudgetOn = True, psPoints = maxDocChartPoints, psShapes = maxDocShapes
+  , psChartBytes = maxDocChartXmlBytes, psChartSeen = S.empty, psSmart = M.empty }
 
 note :: String -> P ()
 note n = modify' $ \s ->
@@ -949,7 +983,7 @@ textBox env cx col el
   | otherwise =
       let cx' = cx { cxStory = StBox, cxTbl = 0, cxShape = cxShape cx + 1, cxFallback = False, cxAuto = col }
           evs = concatMap nodeEvents (elKids el) ++ [NsEnd]
-      in evalState (storyBlocks env cx') (initPS evs)
+      in evalState (storyBlocks env cx') ((initPS evs) { psBudgetOn = False })
 
 nodeEvents :: Node -> [NsEvent]
 nodeEvents n = case n of
@@ -957,17 +991,151 @@ nodeEvents n = case n of
   NElem e -> NsStart (elName e) (elAttrs e) (elScope e) : concatMap nodeEvents (elKids e) ++ [NsEnd]
 
 chartRef :: Env -> RelLookup -> Element -> (Object, [String])
-chartRef env rels el = case attr NsR "id" el of
-  Nothing -> (ObjPlaceholder "Chart", ["a chart with no part is not shown"])
+chartRef env rels el = case chartPartOf rels el of
+  Left why -> (ObjPlaceholder "Chart", [why])
+  Right p -> let r = evChart env p in (crObj r, crNotes r)
+
+-- The part a @c:chart@ reference names, or why there is none.
+chartPartOf :: RelLookup -> Element -> Either String Text
+chartPartOf rels el = case attr NsR "id" el of
+  Nothing -> Left "a chart with no part is not shown"
   Just rid -> case rels rid of
-    RelPart p _ -> case evTree env p of
-      Just (root, crels) ->
-        case parseChart (ChartParseEnv (th0 env) (evDefRun env) crels) root of
-          (Just ir, ns) -> (ObjChart ir, ns)
-          (Nothing, ns) -> (ObjPlaceholder "Chart", ns ++ ["some charts are not shown"])
-      Nothing -> (ObjPlaceholder "Chart", ["a chart part could not be read"])
-    RelExternal _ -> (ObjPlaceholder "Chart", ["linked (external) charts are not shown"])
-    RelMissing -> (ObjPlaceholder "Chart", ["a chart part is missing"])
+    RelPart p _ -> Right p
+    RelExternal _ -> Left "linked (external) charts are not shown"
+    RelMissing -> Left "a chart part is missing"
+
+-- | A chart part's parsed object, its notes and its points (what the
+-- object budget charges each reference).
+data ChartRes = ChartRes
+  { crObj    :: !Object
+  , crNotes  :: ![String]
+  , crPoints :: !Int
+  }
+
+chartPart :: Env -> Text -> ChartRes
+chartPart env p = case pkgRead (evPkg env) p >>= parseTree of
+  Nothing -> ChartRes (ObjPlaceholder "Chart") ["a chart part could not be read"] 0
+  Just (root, cut) ->
+    let crels = snd (evRels env p)
+        cutN = [ "a chart part was too large and was cut" | cut ]
+    in case parseChart (ChartParseEnv (th0 env) (evDefRun env) crels) root of
+         (Just ir, ns) -> ChartRes (ObjChart ir) (ns ++ cutN) (chartPoints ir)
+         (Nothing, ns) -> ChartRes (ObjPlaceholder "Chart") (ns ++ cutN ++ ["some charts are not shown"]) 0
+
+chartPoints :: ChartIR -> Int
+chartPoints ir = sum [ 1 + length (serVals s) + length (serSizes s) + catLen (serCats s)
+                     | pl <- chPlots ir, s <- plSeries pl ]
+  where
+    catLen c = case c of
+      CatsNone -> 0
+      CatsText ts -> length ts
+      CatsNum xs -> length xs
+
+------------------------------------------------------------------------------
+-- The object budget (Fable review #3, B1)
+
+-- | What one document's objects may add up to, counted per /reference/
+-- (a chart drawn twice costs twice: every copy is forced and painted):
+-- chart points (values, sizes and categories of every series), shapes (of
+-- drawings, groups, SmartArt and VML), and the chart XML parsed (each
+-- distinct part once). Past any of them an object becomes a placeholder and
+-- the document says so. An ordinary document is orders of magnitude below
+-- each: a report's charts hold hundreds of points, its drawings dozens of
+-- shapes.
+maxDocChartPoints, maxDocShapes, maxDocChartXmlBytes, maxObjectPartBytes :: Int
+maxDocChartPoints = 1000000
+maxDocShapes = 200000
+maxDocChartXmlBytes = 16 * 1024 * 1024
+
+-- | One chart or SmartArt cached-drawing part larger than this is a
+-- placeholder without being parsed. Equal to @Cmedit.Zip.maxMemberBytes@:
+-- the largest single part a driver reads, so any one chart a document has
+-- is drawn (a 40-series, 10 000-point chart is 14 MB of XML and parses in
+-- about 1.5 s), while 'maxDocChartXmlBytes' bounds what all of them cost
+-- together.
+maxObjectPartBytes = 16 * 1024 * 1024
+
+-- Charge an object element (the child of an @a:graphicData@, a @w:pict@)
+-- for everything it will build, before building it: the chart parts it
+-- references (anywhere inside, text boxes and groups included), the
+-- SmartArt drawings it hops to, and the shapes it holds. 'False' (and a
+-- note) when it does not fit; then nothing is charged and the caller shows
+-- a placeholder.
+chargeObject :: Env -> Ctx -> Element -> P Bool
+chargeObject env cx el = do
+  s <- get
+  if not (psBudgetOn s) then pure True else do
+    let descs = selfAndDescendants el
+        charts = [ p | d <- descs, elIs NsC "chart" d, Right p <- [chartPartOf (cxRels cx) d] ]
+        smart = [ evDspShapes env dp | d <- descs, elIs NsDgm "relIds" d, Just dp <- [smartArtPart env cx d] ]
+        shapes = length [ () | d <- descs, shapeLike d ] + sum smart
+        newParts = nubOrd [ p | p <- charts, not (S.member p (psChartSeen s)) ]
+        partBytes p = maybe 0 BS.length (pkgRead (evPkg env) p)
+        newBytes = sum (map partBytes newParts)
+        hugePart = any ((> maxObjectPartBytes) . partBytes) newParts
+                   || any (maybe False ((> maxObjectPartBytes) . partBytes) . smartArtPart env cx)
+                          [ d | d <- descs, elIs NsDgm "relIds" d ]
+    if hugePart
+      then note "charts and SmartArt too large to read are shown as placeholders" >> pure False
+      else if newBytes > psChartBytes s
+      then over "chart parts" >> pure False
+      else do
+        let points = sum [ crPoints (evChart env p) | p <- charts ]
+        if points > psPoints s || shapes > psShapes s
+          then over (if points > psPoints s then "chart points" else "shapes") >> pure False
+          else do
+            put s { psPoints = psPoints s - points, psShapes = psShapes s - shapes
+                  , psChartBytes = psChartBytes s - newBytes
+                  , psChartSeen = foldr S.insert (psChartSeen s) newParts }
+            pure True
+  where
+    over what = note ("the document has more " ++ what ++ " than are shown; the rest are placeholders")
+    shapeLike d = case elName d of
+      QName NsWps "wsp" -> True
+      QName NsWpg "grpSp" -> True
+      QName NsWpg "wgp" -> True
+      QName NsPic "pic" -> True
+      QName NsA "graphicFrame" -> True
+      QName NsDsp "sp" -> True
+      QName NsDsp "grpSp" -> True
+      QName NsV l -> l `elem` ["shape", "rect", "roundrect", "oval", "line", "group", "polyline", "arc", "curve", "image"]
+      _ -> False
+
+-- Occurrences of an element named @<prefix:sp@ (followed by a space, @>@ or
+-- @/@): a cheap count of a cached SmartArt drawing's shapes.
+spCount :: BS.ByteString -> Int
+spCount = go 0
+  where
+    go !n b = case BS.breakSubstring ":sp" b of
+      (_, r) | BS.null r -> n
+             | otherwise ->
+                 let after = BS.drop 3 r
+                     n' = case BS.uncons after of
+                       Just (c, _) | c == 32 || c == 62 || c == 47 -> n + 1
+                       _ -> n
+                 in go n' after
+
+selfAndDescendants :: Element -> [Element]
+selfAndDescendants e = e : concatMap selfAndDescendants (childElems e)
+
+-- The cached-drawing part of a SmartArt reference, by the hop
+-- "Cmedit.DocxDraw" makes: @r:dm@ to the data part, its
+-- @dsp:dataModelExt\/\@relId@ through the referring part's relationships,
+-- else the referring part's first @diagramDrawing@ relationship.
+smartArtPart :: Env -> Ctx -> Element -> Maybe Text
+smartArtPart env cx el =
+  let viaData = do
+        dm <- attr NsR "dm" el
+        RelPart dataPart _ <- Just (cxRels cx dm)
+        rid <- evDataExt env dataPart
+        RelPart p _ <- Just (cxRels cx rid)
+        Just p
+      firstDrawing = case [ p | RelPart p _ <- relsOfKind (evIdx env) (cxPart cx) (cxRelList cx) "diagramDrawing" ] of
+        (p : _) -> Just p
+        [] -> Nothing
+  in case viaData of
+       Just p -> Just p
+       Nothing -> firstDrawing
 
 -- What the child of an @a:graphicData@ is.
 graphicObject :: Env -> Ctx -> Twip64 -> Twip64 -> Element -> (Object, [String])
@@ -986,6 +1154,36 @@ graphicObject env cx w h g
       (Just d, ns) -> (ObjDrawing d, ns)
       (Nothing, ns) -> (ObjPlaceholder lbl, ns ++ [T.unpack lbl ++ " objects are not shown"])
 
+-- 'graphicObject' with the budget charged and SmartArt memoised: a
+-- SmartArt is parsed once per (referring part, data part, extent), however
+-- many times it is placed.
+graphicObjectP :: Env -> Ctx -> Twip64 -> Twip64 -> Element -> P (Object, [String])
+graphicObjectP env cx w h g = do
+  ok <- chargeObject env cx g
+  if not ok then pure (ObjPlaceholder (placeholderLabel g), []) else
+    if elNs g == NsDgm
+      then do
+        let key = (cxPart cx, fromMaybe T.empty (attr NsR "dm" g >>= relPartName . cxRels cx), w, h)
+        memo <- gets psSmart
+        case M.lookup key memo of
+          Just r -> pure r
+          Nothing -> do
+            let r = graphicObject env cx w h g
+            modify' $ \s -> s { psSmart = M.insert key r (psSmart s) }
+            pure r
+      else pure (graphicObject env cx w h g)
+  where
+    relPartName t = case t of
+      RelPart p _ -> Just p
+      _ -> Nothing
+
+placeholderLabel :: Element -> Text
+placeholderLabel g
+  | elIs NsC "chart" g = "Chart"
+  | elNs g == NsDgm = "SmartArt"
+  | elIs NsPic "pic" g = "Picture"
+  | otherwise = "Drawing"
+
 -- @w:drawing@: its @wp:inline@ and @wp:anchor@ wrappers.
 drawingEl :: Env -> Ctx -> RunKey -> Element -> P ()
 drawingEl env cx rk e = mapM_ one (childElems e)
@@ -994,13 +1192,13 @@ drawingEl env cx rk e = mapM_ one (childElems e)
       | hiddenDoc wr = pure ()
       | elIs NsWp "inline" wr = do
           let (w, h) = extentOf wr
-              (obj, ns) = maybe (ObjPlaceholder "Object", []) (graphicObject env cx w h) (graphicChild wr)
+          (obj, ns) <- maybe (pure (ObjPlaceholder "Object", [])) (graphicObjectP env cx w h) (graphicChild wr)
           notes ns
           emitItem rk (XObj w h obj)
       | elIs NsWp "anchor" wr = do
           let (w, h) = extentOf wr
-              (obj, ns) = maybe (ObjPlaceholder "Object", []) (graphicObject env cx w h) (graphicChild wr)
-              (fo, ns2) = anchorFloat wr w h obj
+          (obj, ns) <- maybe (pure (ObjPlaceholder "Object", [])) (graphicObjectP env cx w h) (graphicChild wr)
+          let (fo, ns2) = anchorFloat wr w h obj
           notes (ns ++ ns2)
           emitFloat cx rk fo
       | otherwise = pure ()
@@ -1072,7 +1270,12 @@ anchorFloat wr w h obj =
 
 -- @w:pict@ \/ @w:object@: VML.
 vmlEl :: Env -> Ctx -> RunKey -> Element -> P ()
-vmlEl env cx rk e = case parseVml (drawEnv env cx) e of
+vmlEl env cx rk e = do
+  ok <- chargeObject env cx e
+  if ok then vmlEl' env cx rk e else pure ()
+
+vmlEl' :: Env -> Ctx -> RunKey -> Element -> P ()
+vmlEl' env cx rk e = case parseVml (drawEnv env cx) e of
   (Just (VmlInline w h obj), ns) -> notes ns >> emitItem rk (XObj (max 0 w) (max 0 h) obj)
   (Just (VmlFloat fo), ns) -> notes ns >> emitFloat cx rk fo
   (Nothing, ns) -> do
@@ -1821,15 +2024,29 @@ buildModel pkg body bytes =
       relsOfPart p =
         let rs = maybe [] parseRels (lookupMember idx (relsPartFor p) >>= pkgRead pkg)
         in (rs, mkRelLookup idx p rs)
-      relsMemo = ML.fromList [ (mm, relsOfPart mm) | mm <- members ]
+      -- Memo tables only over the parts the driver can have read (and the
+      -- package root): an archive of 400 000 members needs no table of them.
+      readable = docxPartsToRead members
+      relsMemo = ML.fromList [ (mm, relsOfPart mm) | mm <- T.empty : readable ]
       relsOf p = fromMaybe (relsOfPart p) (ML.lookup p relsMemo)
       treeOf p = do
         bs <- pkgRead pkg p
         (el, cut) <- parseTree bs
         Just (el, snd (relsOf p), cut)
-      treeMemo = ML.fromList [ (mm, treeOf mm) | mm <- members ]
-      tree3 p = fromMaybe (treeOf p) (ML.lookup p treeMemo)
+      tree3 = treeOf
       tree p = fmap (\(e, r, _) -> (e, r)) (tree3 p)
+      chartMemo = ML.fromList [ (mm, chartPart env mm) | mm <- readable ]
+      dspMemo = ML.fromList [ (mm, dspShapes mm) | mm <- readable ]
+      dataMemo = ML.fromList [ (mm, dataExt mm) | mm <- readable ]
+      -- An estimate from the bytes (elements named @…:sp@), so budgeting
+      -- a SmartArt never costs a parse of its drawing.
+      dspShapes p = maybe 0 spCount (pkgRead pkg p)
+      dataExt p = case pkgRead pkg p >>= \b -> if BS.length b > maxObjectPartBytes then Nothing else parseTree b of
+        Just (root, _) -> case [ T.copy r | d <- selfAndDescendants root, elIs NsDsp "dataModelExt" d
+                                          , Just r <- [attr NsNone "relId" d] ] of
+          (r : _) -> Just r
+          [] -> Nothing
+        Nothing -> Nothing
       (bodyRels, bodyLookup) = relsOf body
       partOfType t = case [ p | r <- bodyRels, relType r == t, not (relExternal r)
                               , RelPart p _ <- [bodyLookup (relId r)] ] of
@@ -1872,7 +2089,10 @@ buildModel pkg body bytes =
         { evPkg = pkg, evIdx = idx, evTheme = ti, evSet = si, evStyles = styles
         , evNum = numbering, evCore = core
         , evMathFont = fromMaybe (siMathFont si) mathFontM
-        , evDefRun = defRun0, evRels = relsOf, evTree = tree, evBody = body }
+        , evDefRun = defRun0, evRels = relsOf, evTree = tree, evBody = body
+        , evChart = \p -> fromMaybe (chartPart env p) (ML.lookup p chartMemo)
+        , evDspShapes = \p -> fromMaybe (dspShapes p) (ML.lookup p dspMemo)
+        , evDataExt = \p -> fromMaybe (dataExt p) (ML.lookup p dataMemo) }
       footPart = partOfType "footnotes"
       endPart = partOfType "endnotes"
       run = do

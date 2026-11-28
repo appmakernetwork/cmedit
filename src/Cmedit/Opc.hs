@@ -56,6 +56,7 @@ import qualified Data.ByteString as BS
 import Data.Char (digitToInt, isHexDigit)
 import Data.List (foldl')
 import qualified Data.Map.Strict as M
+import qualified Data.Set as S
 import Data.Maybe (mapMaybe)
 import Data.Text (Text)
 import qualified Data.Text as T
@@ -71,18 +72,24 @@ import Cmedit.XmlNs
 -- | The archive's central directory as a lookup: a normalised name (no
 -- leading slash, lower case) to the member name as written. OPC part names
 -- compare case-insensitively; the ZIP reader needs the name as written.
-newtype MemberIndex = MemberIndex (M.Map Text Text)
+-- Two tables: names as written (less a leading slash), built at once, and
+-- the case-folded one, built only if an exact lookup ever misses (folding
+-- every name of a 400 000-member archive is most of the cost of indexing it).
+data MemberIndex = MemberIndex !(M.Map Text Text) (M.Map Text Text)
 
 memberIndex :: [Text] -> MemberIndex
 -- 'reverse': where two names normalise alike, the first one listed wins.
-memberIndex names = MemberIndex (M.fromList [ (normKey n, n) | n <- reverse names ])
+memberIndex names = MemberIndex (M.fromList [ (T.dropWhile (== '/') n, n) | n <- reverse names ])
+                                (M.fromList [ (normKey n, n) | n <- reverse names ])
 
 normKey :: Text -> Text
 normKey = T.toLower . T.dropWhile (== '/')
 
 -- | The member as written, if a part of this (normalised) name exists.
 lookupMember :: MemberIndex -> Text -> Maybe Text
-lookupMember (MemberIndex m) n = M.lookup (normKey n) m
+lookupMember (MemberIndex exact folded) n = case M.lookup (T.dropWhile (== '/') n) exact of
+  Just m -> Just m
+  Nothing -> M.lookup (normKey n) folded
 
 -- | The directory of a part (@"word/document.xml"@ → @"word"@; a part at the
 -- root has the empty directory).
@@ -254,20 +261,23 @@ mainDocumentTypes =
 -- @Cmedit.Docx.docxBodyResolve@ for the whole of it.
 officeDocumentTarget :: [Text] -> Maybe BS.ByteString -> Maybe BS.ByteString -> Maybe Text
 officeDocumentTarget names mRels mCt =
-  let idx = memberIndex names
+  -- Linear in the member count (no index is built: the resolver looks up
+  -- a handful of names, and a hostile archive may list 400 000).
+  let findMember p = let k = normKey p in case filter ((== k) . normKey) names of
+        (m : _) -> Just m
+        [] -> Nothing
       byRel = case mRels of
         Nothing -> Nothing
-        Just bs -> case [ m | r <- parseRels bs, relType r == "officeDocument", not (relExternal r)
-                            , Just p <- [resolveTarget "" (relTarget r)]
-                            , Just m <- [lookupMember idx p] ] of
+        Just bs -> case [ m | r <- take 64 (parseRels bs), relType r == "officeDocument", not (relExternal r)
+                            , Just p <- [resolveTarget "" (relTarget r)], Just m <- [findMember p] ] of
           (m : _) -> Just m
           [] -> Nothing
       byCt = case mCt of
         Nothing -> Nothing
         Just bs ->
           let ct = parseContentTypes bs
-          in case [ m | (p, c) <- M.toList (ctOverrides ct), c `elem` mainDocumentTypes
-                      , Just m <- [lookupMember idx p] ] of
+              mains = S.fromList [ p | (p, c) <- M.toList (ctOverrides ct), c `elem` mainDocumentTypes ]
+          in case [ m | m <- names, S.member (normKey m) mains ] of
                [m] -> Just m
                _ -> Nothing
   in case byRel of
@@ -289,10 +299,16 @@ fontKeyBytes guid =
     pairs (a : b : r) = fromIntegral (digitToInt a * 16 + digitToInt b) : pairs r
     pairs _ = []
 
--- | De-obfuscate an embedded font (@.odttf@): XOR its first 32 bytes with
--- the key ('fontKeyBytes', applied twice over). Pure and total: a font
--- shorter than 32 bytes is XORed as far as it goes, and a malformed key
--- gives 'Nothing'. The result is what @Cmedit.Font.parseFont@ expects.
+-- | De-obfuscate an embedded font (@.odttf@): XOR its first 32 bytes, or
+-- as many as it has, with the key ('fontKeyBytes', applied twice over:
+-- bytes 0–15 and 16–31 each XOR the 16 key bytes in order), as ECMA-376
+-- Part 1 §17.8.1 specifies and LibreOffice's reader does (its key positions
+-- 35, 33, …, 1 of the braced GUID are the same reversed byte order). Pure
+-- and total: 'Nothing' only for a malformed key; a font shorter than 32
+-- bytes is XORed as far as it goes (and will then fail to parse, which is
+-- the font reader's business, not this function's). The result is what
+-- @Cmedit.Font.parseFont@ expects. The one de-obfuscator: the driver calls
+-- this.
 deobfuscateFont :: Text -> BS.ByteString -> Maybe BS.ByteString
 deobfuscateFont guid bs = do
   key <- fontKeyBytes guid

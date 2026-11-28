@@ -97,8 +97,9 @@ loadPackage path = do
           let off = fromInteger (Z.zeOffset e)
           doff <- Z.localDataOffset (BS.take Z.localHeaderBytes (BS.drop off bs))
           Z.memberBytes e (BS.take (fromInteger (Z.zePacked e)) (BS.drop (off + doff) bs))
+        byName = M.fromList [ (Z.zeName e, e) | e <- reverse entries ]
         go _ [] acc = acc
-        go total (nm : rest) acc = case Z.findEntry nm entries of
+        go total (nm : rest) acc = case M.lookup nm byName of
           Nothing -> go total rest acc
           Just e -> case member e of
             Right b | total + BS.length b <= maxDocXmlBytes -> go (total + BS.length b) rest (M.insert nm b acc)
