@@ -133,6 +133,13 @@ Field notes for `DocLayoutCheck.hs`:
   spacing directly.
 - `words`: non-empty whitespace-delimited tokens on the line with ink/metric
   bounding box `[x0, x1] × [top, bot]` in pt.
+- `exclude` (optional, per page): `[x0, top, x1, bot]` boxes of objects whose
+  text the candidate does not report: charts and equations, whose labels and
+  symbols are drawn by object renderers rather than set as text.
+  `docxcheck_compare.py` leaves out every line (reference and candidate)
+  whose words all lie inside one of them. Text-box text is set by the
+  layout, so `DocLayoutCheck` reports it (placed through the drawing's
+  transforms) instead of excluding it.
 
 When `--pages-dir` is given, `DocLayoutCheck` writes `page-1.png`, `page-2.png`,
 … (matching `pdftocairo -png -r DPI` naming; zero-padded when `>= 10` pages,

@@ -55,13 +55,13 @@ import Cmedit.Deflate (zlibCompress)
 import Cmedit.DocLayout
 import Cmedit.DocLayoutTypes
 import qualified Cmedit.DocModel as DM
-import Cmedit.DocModel (DocModel, Twip64, twip64ToPt)
-import Cmedit.DocPaint (paintPage)
+import Cmedit.DocModel (Box(..), DocModel, Twip64, ptToTwip64, twip64ToPt)
+import Cmedit.DocPaint (pageTextFlow, paintPage)
 import Cmedit.DocxParse (Package(..), docxPartsToRead, parseDocx)
 import Cmedit.Font (Font, fontAscent, fontBold, fontDescent, fontItalic, fontFamily, glyphForChar)
 import Cmedit.FontProvider
 import Cmedit.FontSys (FontClass(..), FontRequest(..), symbolFontOf)
-import Cmedit.Geom (scaleA)
+import Cmedit.Geom (Affine(..), composeA, identityA, scaleA, translateA)
 import Cmedit.Image (Image(..), decodeImage)
 import Cmedit.Raster (RenderOpts(..), defaultRenderOpts, renderScene)
 import Cmedit.Scene (Scene(..), white)
@@ -124,7 +124,8 @@ main = do
   forM_ (DM.dmNotes dm ++ ftNotes ft) (\s -> hPutStrLn stderr ("  note: " ++ s))
   let layouts = [ fst (layoutPage env dm s) | s <- sts ]
   forM_ (oDump o) $ \out -> do
-    let js = dumpJson (takeBaseName path) ft n layouts
+    let penv = PaintEnv { peEnv = env, peImage = const Nothing, peSvg = const Nothing, peTotalPages = Just n, peSectPages = const Nothing }
+        js = dumpJson (takeBaseName path) ft n (pageTextFlow penv dm) layouts
     BB.writeFile out js
   forM_ (oPages o) $ \dir -> do
     createDirectoryIfMissing True dir
@@ -248,16 +249,75 @@ buildFaceTable fp files dm = do
 
 data W = W { wText :: String, wX0, wX1, wTop, wBot :: Double }
 
-dumpJson :: String -> FaceTable -> Int -> [PageLayout] -> BB.Builder
-dumpJson fixture ft total pls =
+dumpJson :: String -> FaceTable -> Int -> (PageLayout -> [Either (Affine, [Item]) Item]) -> [PageLayout] -> BB.Builder
+dumpJson fixture ft total flowOf pls =
   "{\"schema\": 1, \"fixture\": " <> str fixture <> ", \"source\": \"cmedit\", \"pages\": ["
   <> mconcat (sepBy ", " (map page pls)) <> "]}\n"
   where
     page pl =
-      let ls = [ l | l <- concatMap linesOf [layHeader pl, layBody pl, layFootnotes pl, layFooter pl], not (null l) ]
+      let ls = [ l | l <- linesOfFlow (flowOf pl), not (null l) ]
+          excl = [ poBox o | ItObject o <- pageItems pl, isExcluded (poObject o) ]
+          box b = "[" <> num (twip64ToPt (bxX b)) <> ", " <> num (twip64ToPt (bxY b)) <> ", "
+                  <> num (twip64ToPt (bxX b + bxW b)) <> ", " <> num (twip64ToPt (bxY b + bxH b)) <> "]"
       in "{\"page\": " <> BB.intDec (layPage pl) <> ", \"w\": " <> num (twip64ToPt (layW pl))
          <> ", \"h\": " <> num (twip64ToPt (layH pl)) <> ", \"lines\": ["
-         <> mconcat (sepBy ", " (map line ls)) <> "]}"
+         <> mconcat (sepBy ", " (map line ls)) <> "], \"exclude\": [" <> mconcat (sepBy ", " (map box excl)) <> "]}"
+    -- Objects whose text is drawn by renderers we do not dump (a chart's
+    -- labels, an equation's symbols): the comparator leaves out the
+    -- reference lines inside them.
+    isExcluded o = case o of
+      DM.ObjChart _ -> True
+      DM.ObjMath _ -> True
+      _ -> False
+    -- The page's text in reading order, frames and text boxes transformed to
+    -- page space: axis-aligned ones join the ordinary line grouping, turned
+    -- ones become lines of their own.
+    linesOfFlow flow =
+      let srcs = concatMap expandE flow
+          go [] = []
+          go xs@((m, _) : _)
+            | axisAligned m = let (as, rest) = span (axisAligned . fst) xs
+                              in linesOf [ r | (m', it) <- as, r0 <- asRun it, r <- [mapRun m' r0] ] ++ go rest
+            | otherwise = let (as, rest) = break (axisAligned . fst) xs
+                          in [ rotLine m' r | (m', it) <- as, r <- asRun it ] ++ go rest
+      in go srcs
+    expandE e = case e of
+      Right it -> expandI identityA it
+      Left (m, items) -> concatMap (expandI m) items
+    expandI m it = case it of
+      ItFrame fr kids ->
+        let m' = composeA m (composeA (translateA (twip64ToPt (frX fr)) (twip64ToPt (frY fr))) (turnA (frTurn fr)))
+        in concatMap (expandI m') kids
+      _ -> [(m, it)]
+    turnA t = case t `mod` 4 of
+      1 -> Affine 0 1 (-1) 0 0 0
+      2 -> Affine (-1) 0 0 (-1) 0 0
+      3 -> Affine 0 (-1) 1 0 0 0
+      _ -> identityA
+    axisAligned (Affine a b c d _ _) = abs b < 1e-9 && abs c < 1e-9 && a > 0 && d > 0
+    -- A run moved into page space by an axis-aligned matrix.
+    mapRun m@(Affine a _ _ d e f) r
+      | m == identityA = r
+      | otherwise =
+          let tx v = ptToTwip64 (a * twip64ToPt v + e)
+              ty v = ptToTwip64 (d * twip64ToPt v + f)
+              sc v = ptToTwip64 (a * twip64ToPt v)
+          in r { prX = tx (prX r), prBase = ty (prBase r), prTop = ty (prTop r), prBottom = ty (prBottom r)
+               , prEm = ptToTwip64 (d * twip64ToPt (prEm r)), prW = sc (prW r)
+               , prGlyphs = [ g { lgX = sc (lgX g), lgAdv = sc (lgAdv g) } | g <- prGlyphs r ] }
+    -- A turned run: one line, words split at spaces, boxes from the turned corners.
+    rotLine m r =
+      let ap (Affine a b c d e f) x y = (a * x + c * y + e, b * x + d * y + f)
+          gls = [ (c, ap m (twip64ToPt (prX r + lgX g)) (twip64ToPt (prTop r)), ap m (twip64ToPt (prX r + lgX g + lgAdv g)) (twip64ToPt (prBottom r)))
+                | g <- prGlyphs r, c <- srcOf r g ]
+          ws = filter (not . null) (splitWs gls)
+          splitWs xs = case break (\(c, _, _) -> isSpace c) xs of
+            (w, []) -> [w]
+            (w, _ : rest) -> w : splitWs rest
+      in [ W { wText = [ c | (c, _, _) <- w ]
+             , wX0 = minimum (concat [ [x0, x1] | (_, (x0, _), (x1, _)) <- w ]), wX1 = maximum (concat [ [x0, x1] | (_, (x0, _), (x1, _)) <- w ])
+             , wTop = minimum (concat [ [y0, y1] | (_, (_, y0), (_, y1)) <- w ]), wBot = maximum (concat [ [y0, y1] | (_, (_, y0), (_, y1)) <- w ]) }
+         | w <- ws ]
     line ws =
       let top = minimum (map wTop ws); bot = maximum (map wBot ws)
       in "{\"base\": " <> num bot <> ", \"top\": " <> num top <> ", \"bot\": " <> num bot <> ", \"words\": ["
@@ -268,9 +328,8 @@ dumpJson fixture ft total pls =
     -- then cut where pdftotext cuts them: at an empty gap wider than about
     -- an em (a tab). Words split at spaces and at smaller gaps. Leader glyphs
     -- (no source text) count as their character, as they do in a PDF.
-    linesOf items =
-      let runs = [ r | it <- flatten items, r <- asRun it ]
-          groups = groupConsec (\a b -> prTop a == prTop b && prBottom a == prBottom b) runs
+    linesOf runs =
+      let groups = groupConsec (\a b -> prTop a == prTop b && prBottom a == prBottom b) runs
       in concatMap segments groups
     -- A NUMPAGES field as the run the painter draws for it.
     asRun it = case it of
@@ -285,9 +344,6 @@ dumpJson fixture ft total pls =
                                                , prGlyphs = [ g | (_, _, g) <- gl ], prDecor = pfDecor f } ]
              [] -> []
       _ -> []
-    flatten = concatMap (\it -> case it of
-                            ItFrame _ _ -> []
-                            _ -> [it])
     segments rs =
       let gl = sortOn (\(x, _, _, _, _, _) -> x)
                  [ (twip64ToPt (prX r + lgX g), twip64ToPt (prX r + lgX g + lgAdv g), c, asc r, desc r, twip64ToPt (prEm r))
@@ -313,7 +369,7 @@ dumpJson fixture ft total pls =
           brk (a : more) = let (w, r) = go [a] a more in (reverse w, r)
             where go acc _ [] = (acc, [])
                   go acc (_, p1, _, _, _, sz) (y@(y0, _, c, _, _, _) : ys)
-                    | isSpace c || y0 - p1 > 0.15 * sz = (acc, y : ys)
+                    | isSpace c || y0 - p1 > 0.02 * sz = (acc, y : ys)
                     | otherwise = go (y : acc) y ys
       in [ W { wText = [ c | (_, _, c, _, _, _) <- w ], wX0 = minimum [ a | (a, _, _, _, _, _) <- w ]
              , wX1 = maximum [ b | (_, b, _, _, _, _) <- w ]
