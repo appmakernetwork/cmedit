@@ -72,6 +72,7 @@ import qualified Cmedit.Zip as Z
 
 data Opts = Opts
   { oHeap  :: Bool
+  , oShift :: Double
   , oDump  :: Maybe FilePath
   , oPages :: Maybe FilePath
   , oDpi   :: Double
@@ -85,6 +86,9 @@ parseArgs as o = case as of
   ("--dpi" : d : r) -> parseArgs r o { oDpi = read d }
   ("--timing" : r) -> parseArgs r o
   ("--heap" : r) -> parseArgs r o { oHeap = True }
+  -- --shift-px X: render the pages moved X device pixels right (to measure
+  -- what a sub-pixel offset alone costs the pixel comparison).
+  ("--shift-px" : x : r) -> parseArgs r o { oShift = read x }
   (f : r) -> parseArgs r o { oIn = Just f }
   [] -> o
 
@@ -92,7 +96,7 @@ main :: IO ()
 main = do
   hSetBuffering stderr LineBuffering
   args <- getArgs
-  let o = parseArgs args (Opts False Nothing Nothing 96 Nothing)
+  let o = parseArgs args (Opts False 0 Nothing Nothing 96 Nothing)
   path <- maybe (hPutStrLn stderr "usage: DocLayoutCheck --dump OUT.json [--pages-dir DIR --dpi 96] INPUT.docx" >> exitFailure) pure (oIn o)
   t0 <- getMonotonicTime
   bytes <- BS.readFile path
@@ -167,7 +171,7 @@ main = do
           scale = oDpi o / 72
           w = max 1 (round (twip64ToPt (layW pl) * scale)) :: Int
           h = max 1 (round (twip64ToPt (layH pl) * scale)) :: Int
-          opts = (defaultRenderOpts w h (scaleA scale scale)) { roBackground = white }
+          opts = (defaultRenderOpts w h (composeA (translateA (oShift o) 0) (scaleA scale scale))) { roBackground = white }
           (img, _) = renderScene opts sc
           name = "page-" ++ (let s = show k in replicate (digits - length s) '0' ++ s) ++ ".png"
       r <- try (BS.writeFile (dir </> name) (encodePng img)) :: IO (Either SomeException ())

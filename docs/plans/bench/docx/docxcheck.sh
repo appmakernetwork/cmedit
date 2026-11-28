@@ -10,6 +10,11 @@
 #   --bin PATH         Path to CMeDit DocLayoutCheck binary (or set DOC_LAYOUT_CHECK_BIN)
 #   --self-test        Run LibreOffice-vs-LibreOffice structural & pixel self-test
 #   --hostile          Also generate hostile & fuzz corpora under $OUT/{hostile,fuzz}
+#   --floor PATH       Also measure the pixel noise floor: render LibreOffice's
+#                      reference PDFs through CMeDit's PDF page stack (PATH is a
+#                      PdfRenderCheck build) and compare with pdftocairo, and
+#                      compare CMeDit's DOCX pages with that floor render
+#                      (geometry only). Informational; no pass/fail change.
 #   --dpi N            Reference PNG resolution in DPI (default: 96)
 #   --only NAME        Filter to a specific fixture (may be repeated)
 #   -h, --help         Show this help
@@ -25,6 +30,8 @@ OUT="$CACHE_BASE/docx"
 BIN="${DOC_LAYOUT_CHECK_BIN:-}"
 DPI="${DPI:-96}"
 SELF_TEST=0
+FLOOR_BIN=""
+PIXEL_RC=0
 DO_HOSTILE=0
 ONLY_ARGS=""
 
@@ -40,6 +47,8 @@ while [ "$#" -gt 0 ]; do
       SELF_TEST=1; shift ;;
     --hostile)
       DO_HOSTILE=1; shift ;;
+    --floor)
+      FLOOR_BIN="$2"; shift 2 ;;
     --only)
       ONLY_ARGS="$ONLY_ARGS $2"; shift 2 ;;
     -h|--help)
@@ -125,7 +134,19 @@ if ls "$OURS_DIR"/pages/*/*.png >/dev/null 2>&1; then
     --batch "$REF_DIR/pages" "$OURS_DIR/pages" \
     --dpi "$DPI" \
     --tsv "$OUT/results_pixel.tsv" \
-    --json "$OUT/results_pixel.json"
+    --json "$OUT/results_pixel.json" || PIXEL_RC=$?
 else
   echo "pixelcompare: no CMeDit page PNGs produced under $OURS_DIR/pages; skipping pixel comparison."
 fi
+
+if [ -n "$FLOOR_BIN" ]; then
+  echo "--- Pixel noise floor (LibreOffice's PDFs through CMeDit's PDF path vs pdftocairo) ---"
+  python3 -I "$HERE/pixelfloor.py" "$FLOOR_BIN" "$REF_DIR" "$OUT/floor_pages" --dpi "$DPI"
+  python3 -I "$HERE/pixelcompare.py" --batch "$REF_DIR/pages" "$OUT/floor_pages" --dpi "$DPI" \
+    --json "$OUT/results_pixel_floor.json" || true
+  echo "--- CMeDit DOCX pages vs the floor render (geometry only) ---"
+  python3 -I "$HERE/pixelcompare.py" --batch "$OUT/floor_pages" "$OURS_DIR/pages" --dpi "$DPI" \
+    --json "$OUT/results_pixel_vs_floor.json" || true
+fi
+
+exit "$PIXEL_RC"

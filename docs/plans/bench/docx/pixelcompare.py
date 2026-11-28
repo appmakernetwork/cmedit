@@ -247,11 +247,18 @@ def main(argv=None):
     ap.add_argument("--batch", action="store_true", help="Compare REF_PAGES_DIR CAND_PAGES_DIR")
     ap.add_argument("--self-test", action="store_true", help="Compare REF_PAGES_DIR PNGs against themselves")
     ap.add_argument("--dpi", type=float, default=96.0, help="Source PNG DPI (default 96)")
+    ap.add_argument("--ae-threshold", type=int, default=None,
+                    help="Count a pixel in AE when its max channel diff exceeds N/255 "
+                         "(default 2, the plan's bar; 38 is 0034's pdfrendercheck 15%% fuzz). "
+                         "Informational: the pass threshold is unchanged.")
     ap.add_argument("--tsv", dest="tsv_out", help="Write per-page TSV results")
     ap.add_argument("--json", dest="json_out", help="Write machine-readable JSON summary")
     ap.add_argument("ref", help="Reference PNG (or pages directory with --batch / --self-test)")
     ap.add_argument("cand", nargs="?", help="Candidate PNG (or pages directory with --batch)")
     args = ap.parse_args(argv)
+    if args.ae_threshold is not None:
+        global AE_CHANNEL_THRESH
+        AE_CHANNEL_THRESH = args.ae_threshold
 
     backend = "pil+numpy" if HAS_PIL_NUMPY else "magick"
 
