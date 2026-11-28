@@ -1465,7 +1465,9 @@ applySettingRow k v ed = case k of
   -- Read when a PDF is opened, like the row above.
   16 -> upd (\c -> c { cfgPdfFit = if on then PageFitWidth else PageFitPage }) ed
   17 -> upd (\c -> c { cfgPdfDrag = if on then PageDragSelect else PageDragZoom }) ed
-  18 ->                                                  -- master linting switch
+  -- Read when a DOCX is opened, like the PDF rows.
+  18 -> upd (\c -> c { cfgDocxView = [PageViewAuto, PageViewPage, PageViewReflow] !! max 0 (min 2 v) }) ed
+  19 ->                                                  -- master linting switch
     let ed1 = upd (\c -> c { cfgLint = on }) ed
     -- Off means no future pass will ever clear diagnostics, so drop them
     -- everywhere now (active doc and zipper) — squiggles must not outlive
@@ -1474,8 +1476,8 @@ applySettingRow k v ed = case k of
        else ed1 { edDiags = []
                 , edBefore = map (\d -> d { docDiags = [] }) (edBefore ed1)
                 , edAfter  = map (\d -> d { docDiags = [] }) (edAfter ed1) }
-  _ | k >= 19, k - 19 < length linters ->                -- one row per linter
-        let lid = linId (linters !! (k - 19))
+  _ | k >= 20, k - 20 < length linters ->                -- one row per linter
+        let lid = linId (linters !! (k - 20))
             ed1 = upd (\c -> c { cfgLintOn = setLintOn lid on (cfgLintOn c) }) ed
         -- Turning a linter off immediately drops its squiggles on the active
         -- doc; zipper docs refresh on their next lint pass.

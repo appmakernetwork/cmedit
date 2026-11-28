@@ -646,12 +646,15 @@ settingsSpec =
   , ( Nothing, "Open PDF files as", ["auto", "pages", "reflow"]
     , \c -> case cfgPdfView c of PageViewAuto -> 0; PageViewPage -> 1; PageViewReflow -> 2
     , "Pages as pictures, or reflowed text; auto shows pages when the terminal draws pixels." )
-  , ( Nothing, "PDF page layout", ["fit page", "fit width"]
+  , ( Nothing, "Page view layout", ["fit page", "fit width"]
     , \c -> case cfgPdfFit c of PageFitPage -> 0; PageFitWidth -> 1
     , "One page in the window, or a continuous column of pages as wide as the window (W switches)." )
-  , ( Nothing, "Dragging over a PDF page", ["zooms", "selects text"]
+  , ( Nothing, "Dragging over a page", ["zooms", "selects text"]
     , \c -> case cfgPdfDrag c of PageDragZoom -> 0; PageDragSelect -> 1
     , "Zoom into the box, or select the text inside it for Ctrl+C (S switches)." )
+  , ( Nothing, "Open DOCX files as", ["auto", "pages", "reflow"]
+    , \c -> case cfgDocxView c of PageViewAuto -> 0; PageViewPage -> 1; PageViewReflow -> 2
+    , "Laid-out pages, or reflowed text; auto shows pages when the terminal draws pixels." )
   -- Linting rows (row 'nEditingSettings' onward). The master switch first, then
   -- one row per 'linters' entry in table order. Per-linter hints and the
   -- availability notes are filled in by 'mkSettings' from 'edLintAvail'.

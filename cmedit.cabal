@@ -169,6 +169,7 @@ test-suite cmedit-test
                       SvgSpec
                       SvgViewSpec
                       PdfViewSpec
+                      DocxViewSpec
                       PdfSelectSpec
                       PageStripSpec
                       PdfRenderSpec
