@@ -2287,7 +2287,11 @@ perform drv eff ed = let loadQ = drvLoadQ drv in case eff of
     pure $ case o of
        OutText p lr -> setLoaded p lr ed
        OutDoc  p rd -> containerDocLoaded p rd ed
-       OutDocx p rd pm mt -> docxDocLoaded p rd pm mt ed
+       -- (a Revert of a DOCX comes this way too, and stays in the page view
+       -- if that is where it was)
+       OutDocx p rd pm mt ->
+         let ed' = docxDocLoaded p rd pm mt ed
+         in if docxPageOn ed && not (pageViewOn ed') then enterPageView True ed' else ed'
        OutBook p wb -> workbookLoaded p wb ed
        OutError msg -> setError msg ed
        -- An archive can produce none of these; if the file has been replaced
@@ -3182,6 +3186,15 @@ decodePageImages path refs
             pure (imgs, svgs, nubOrd notes)
           pure (either (\e -> (M.empty, M.empty, ["pictures not read: " ++ e])) id r)
 
+-- A PNG's width and height from its IHDR chunk.
+pngHeaderDims :: BS.ByteString -> Maybe (Int, Int)
+pngHeaderDims bs
+  | BS.length bs >= 24, BS.take 8 bs == BS.pack [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
+  , BS.take 4 (BS.drop 12 bs) == BS.pack [0x49, 0x48, 0x44, 0x52] =
+      let be32 o = foldl' (\a i -> a * 256 + fromIntegral (BS.index bs (o + i))) 0 [0 .. 3]
+      in Just (be32 16, be32 20)
+  | otherwise = Nothing
+
 -- | The resolution a picture is decoded at, at most: enough to zoom a little
 -- past the page without the pixels showing, far below a photograph's own.
 docxImageDpi :: Double
@@ -3206,6 +3219,11 @@ decodeForBox bs (tw, th) = case jpegDims bs of
          (den : _) -> decodeJPEGScaled den bs
          [] -> Left "too large to decode"
   Nothing -> do
+    -- a PNG says its size up front: one past the page's whole budget is
+    -- refused before it is decoded (the decoder's own cap is larger)
+    case pngHeaderDims bs of
+      Just (w, h) | w > 1000000 || h > 1000000 || w * h > DM.maxPageImagePixels -> Left "too large to decode"
+      _ -> Right ()
     img <- decodeImage bs
     let px = imgW img * imgH img
         k = head ([ k' | k' <- [1 .. 16], px `div` (k' * k') <= DM.maxImagePixels ] ++ [17])

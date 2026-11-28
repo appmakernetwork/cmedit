@@ -20,6 +20,8 @@ Checks:
   c. Ctrl+Q mid-pagination of the largest fixture quits within 1 s.
   d. An idle page view uses no CPU (< 5% over 2 s) and the resident set
      does not grow when the document is closed (printed: before/after).
+  e. Switching to another file cancels a pagination in progress (no CPU
+     spent while away); switching back resumes it and it finishes.
 
 With the M0 placeholder engine every document is one blank page, so the
 page-turning and selection checks run only where the document turns out
@@ -285,11 +287,49 @@ def scenario_idle_and_close():
         shutil.rmtree(home, ignore_errors=True)
 
 
+def scenario_switch_resume():
+    """Switching to another document cancels the pagination (no CPU spent on
+    a document nobody is looking at); switching back resumes it from the
+    last checkpoint and it finishes."""
+    home, p = setup("docx-view = page\n", "prose_25p_mixed.docx")
+    try:
+        other = os.path.join(home, "notes.txt")
+        with open(other, "w") as f:
+            f.write("notes\n")
+        s = RawSession(home, [p, other], rows=ROWS, cols=COLS)
+        try:
+            check(s.wait_screen("Page 1/", 10), "the page view did not open")
+            s.pump(0.3)
+            st = status(s)
+            if st is None or not st[2]:
+                print("  the pagination finished before the switch (%s pages)" % (st[1] if st else "?"))
+            s.send(b"\x1b.")                         # Alt+. : the next file
+            check(s.until(lambda: status(s) is None, 5), "Alt+. did not switch away")
+            s.pump(0.5)
+            c0 = proc_stat(s.pid)
+            s.pump(1.0)
+            cpu = (proc_stat(s.pid) - c0) / os.sysconf("SC_CLK_TCK")
+            print("  CPU while switched away: %.0f%%" % (cpu * 100))
+            check(cpu < 0.2, "the pagination kept running for a document not shown")
+            s.send(b"\x1b,")                         # Alt+, : back
+            check(s.wait_screen("Page 1/", 5), "switching back did not show the page view")
+            st = settled(s, 60)
+            check(st is not None and not st[2], "the pagination did not resume and finish")
+            print("  resumed and finished: %d pages" % st[1])
+            s.send(CTRL_Q)
+            check(s.wait_exit(5), "did not quit")
+        finally:
+            s.close()
+    finally:
+        shutil.rmtree(home, ignore_errors=True)
+
+
 SCENARIOS = [
     ("a. no replies: thumbnail, pages, Alt+T", scenario_portable),
     ("b. fake kitty: auto, PgDn, zoom, fit width, select", scenario_kitty),
     ("c. Ctrl+Q mid-pagination", scenario_quit_mid_pagination),
     ("d. idle CPU, RSS on close", scenario_idle_and_close),
+    ("e. switching away cancels the pagination, returning resumes it", scenario_switch_resume),
 ]
 
 
