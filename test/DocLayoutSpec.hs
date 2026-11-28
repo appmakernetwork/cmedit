@@ -772,6 +772,14 @@ reviewTests check = do
     (sum (map T.length (boxLines bigBox)) <= 20000
        && sum (map T.length (boxLines bigBox)) > 15000
        && "a text box with too much text was cut" `elem` bbNotes)
+  -- Review #3: vertical inside/outside alignment follows the binding (Word):
+  -- outside is the bottom on an odd page and the top on an even one.
+  let vfo al = FloatObj (FloatPos RelMargin (FpOffset 0)) (FloatPos RelPage (FpAlign al))
+                        (pt 100) (pt 50) 0 0 0 0 WrapNone False 0 False True (ObjPlaceholder "v")
+      vrf ev = FloatRefs (Box 0 0 (pt 600) (pt 800)) (Box (pt 72) (pt 72) (pt 456) (pt 656)) (Box (pt 72) (pt 72) (pt 456) (pt 656)) 0 0 0 ev
+      vy ev al = bxY (resolveFloat (vrf ev) (vfo al))
+  check "doclayout: vertical outside is the bottom on odd pages, the top on even; inside mirrors it"
+    (vy False FaOutside == pt 750 && vy True FaOutside == 0 && vy False FaInside == 0 && vy True FaInside == pt 750)
   where
     isPrefixOfL [] _ = True
     isPrefixOfL _ [] = False

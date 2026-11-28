@@ -98,8 +98,8 @@ resolveFloat rf fo =
       pg = rfPage rf
       (hx0, hx1) = hRef (fpRel (foPosH fo))
       (vy0, vy1) = vRef (fpRel (foPosV fo))
-      x = place (fpPlace (foPosH fo)) hx0 hx1 w True
-      y = place (fpPlace (foPosV fo)) vy0 vy1 h False
+      x = place (fpPlace (foPosH fo)) hx0 hx1 w
+      y = place (fpPlace (foPosV fo)) vy0 vy1 h
       x' = clampInto (bxX pg) (boxRight pg) w x
       y' = clampInto (bxY pg) (boxBottom pg) h y
   in Box x' y' w h
@@ -130,14 +130,19 @@ resolveFloat rf fo =
       RelOutsideMargin -> (boxBottom mg, boxBottom pg)
       RelLeftMargin -> (bxY mg, boxBottom mg)
       RelRightMargin -> (bxY mg, boxBottom mg)
-    place pl a b size horiz = case pl of
+    place pl a b size = case pl of
       FpOffset o -> a + clampTwip64 o
       FpAlign al -> case al of
         FaStart -> a
         FaCenter -> a + ((b - a) - size) `div` 2
         FaEnd -> b - size
-        FaInside -> if horiz && rfEvenPage rf then b - size else a
-        FaOutside -> if horiz && not (rfEvenPage rf) then b - size else a
+        -- Inside and outside follow the binding: across, inside is the
+        -- left on an odd page and the right on an even one; down (Word's
+        -- top-bound reading), inside is the top on an odd page and the
+        -- bottom on an even one. Outside is the mirror of each. (LibreOffice
+        -- puts both at the top vertically; Word does not.)
+        FaInside -> if rfEvenPage rf then b - size else a
+        FaOutside -> if rfEvenPage rf then a else b - size
     clampInto lo hi size v
       | size >= hi - lo = lo
       | v < lo = lo
