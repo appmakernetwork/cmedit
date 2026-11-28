@@ -203,8 +203,10 @@ Microsoft Word's default) and avoid GSUB lookup type 4 in Plan 0043.**
    exports `<w:del><w:r><w:delText>...</w:delText></w:r></w:del>` visibly with
    strikethrough in headless PDF conversion, whereas Plan 0043 §3.1/§7 specifies
    hiding `w:del`/`w:moveFrom`/`w:vanish`. (`w:vanish` is hidden by both.)
-   `t1_run_styles` places its `w:del` probe on its own final paragraph so it
-   cannot disturb word coordinates on any other line.
+   `t1_run_styles` places its `w:del` probe in the document's last paragraph
+   (it used to sit mid-document, where LibreOffice's extra wrapped line moved
+   every line after it by one line pitch), so it cannot disturb word
+   coordinates on any other line.
 3. **OMML (`t25_math_omml`, Workstream F)**: LibreOffice re-typesets OMML
    through StarMath using `OpenSymbol`, so validate `Cmedit.MathLayout` via
    `DocxMathSpec` box invariants rather than strict bbox parity against LO.
