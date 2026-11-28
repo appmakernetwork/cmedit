@@ -35,6 +35,7 @@ import RenderCacheSpec (renderCacheSpec)
 import DocModelSpec (docModelSpec)
 import TextShapeSpec (textShapeSpec)
 import XmlNsSpec (xmlNsSpec)
+import DocLayoutSpec (docLayoutSpec)
 import DocxDrawSpec (docxDrawSpec)
 import DocxChartSpec (docxChartSpec)
 import DocxMathSpec (docxMathSpec)
@@ -10144,6 +10145,7 @@ main = do
   docModelSpec check
   textShapeSpec check
   xmlNsSpec check
+  docLayoutSpec check
   docxDrawSpec check
   docxChartSpec check
   docxMathSpec check

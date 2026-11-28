@@ -1,4 +1,6 @@
 {-# OPTIONS_GHC -fno-omit-yields #-}
+{-# LANGUAGE BangPatterns #-}
+{-# LANGUAGE OverloadedStrings #-}
 -- | A laid-out page to a scene (plan 0043, workstream C): the last step
 -- before the rasteriser.
 --
@@ -9,18 +11,39 @@
 -- __Scene space__ is the vector stack's: one unit per point, y-down, origin
 -- at the page's top-left, bounds @Rect 0 0 w h@ in points. Layout units
 -- become points by 'twip64ToPt' and nowhere else.
+--
+-- The painter decides nothing about layout: every position, colour and
+-- decoration geometry is already in the 'PageLayout'. What it adds is the
+-- drawing: glyph outlines from the layout's faces (synthetic bold and
+-- italic as the face table says), rules in their border styles, pictures
+-- cropped and faded as their references say, and the object renderers'
+-- commands each wrapped in one @CTransform@ placing the object's local
+-- space on its box. Alongside the scene it produces the page's characters
+-- as 'PageGlyph's for the select tool, in reading order (header, body,
+-- footnotes, footer).
 module Cmedit.DocPaint
   ( paintPage
   , faceGlyphKey
+  , itemCmds
   ) where
 
+import Data.List (foldl')
+import qualified Data.Map.Strict as M
+import qualified Data.Text as T
+
+import Cmedit.Chart (renderChart)
+import Cmedit.DocLayout (autoColor, docTextKit, glyphRunCmds, layoutBox)
 import Cmedit.DocLayoutTypes
 import Cmedit.DocModel
-import Cmedit.Geom (Rect(..), identityA, rectPath)
-import Cmedit.PageGlyph (PageGlyph)
+import Cmedit.DocObject (ObjResult(..), TextKit, placeholderObj)
+import Cmedit.DocxDraw (BoxLayout(..), BoxSpec(..), DrawEnv(..), renderDrawing)
+import Cmedit.Geom (Affine(..), Pt(..), Rect(..), Seg(..), composeA, identityA, rectPath, scaleA, translateA)
+import Cmedit.Image (Image(..))
+import Cmedit.MathLayout (layoutMath)
+import Cmedit.PageGlyph (PageGlyph(..))
 import Cmedit.PdfRenderFont (glyphKey)
-import Cmedit.Scene (Cmd(..), FillRule(..), Paint(..), Scene(..), white)
-import Cmedit.TextShape (FaceId(..))
+import Cmedit.Scene
+import Cmedit.TextShape (FaceId(..), FaceTable(..), GlyphRun(..), ShapedGlyph(..), shapeRun)
 
 -- | The scene glyph-cache key of a glyph of a face:
 -- "Cmedit.PdfRenderFont"'s 'glyphKey' on its provider-key half, so a page
@@ -36,8 +59,6 @@ faceGlyphKey (FaceId k) gid
 -- | Paint a page: the scene, and the page's characters as positioned boxes
 -- for the select tool.
 --
--- The contract:
---
 -- * __Pure and total__ for any 'PageLayout' (a face id the environment
 --   does not have, an object with no decoded picture, a placement of zero
 --   size: each draws nothing or a placeholder, never an exception).
@@ -48,23 +69,249 @@ faceGlyphKey (FaceId k) gid
 -- * The glyphs are in reading order (header, body, footnotes, footer),
 --   one per character of every 'lgSrc' (a glyph standing for several
 --   characters is split into that many boxes of equal advance), with boxes
---   from the run's line band ('prTop', 'prBottom'), numbered by
---   @pgSeq@ in that order.
+--   from the run's line band, numbered by @pgSeq@ in that order.
 -- * @NUMPAGES@ and @SECTIONPAGES@ placeholders are filled from the
 --   environment, or drawn as \"…\" while it does not know the totals.
--- * Objects are drawn by their renderers ("Cmedit.Chart",
---   "Cmedit.MathLayout" with the placement's 'poAvail',
---   "Cmedit.DocxDraw") and embedded with one @CTransform@ each; an
---   'ObjImage' is drawn here, with its crop and opacity applied here.
+-- * Objects are drawn by their renderers and embedded with one
+--   @CTransform@ each; an 'ObjImage' is drawn here, with its crop and
+--   opacity applied here.
 -- * Notes from the layout, the object renderers and the face table are
 --   gathered into the scene's notes, deduplicated.
---
--- PLACEHOLDER (WS C): the paper and nothing on it.
 paintPage :: PaintEnv -> DocModel -> PageLayout -> (Scene, [PageGlyph])
-paintPage _ _ pl =
+paintPage pe dm pl =
   let w = twip64ToPt (max 0 (layW pl))
       h = twip64ToPt (max 0 (layH pl))
-  in ( Scene { scBounds = Rect 0 0 w h
-             , scCmds = [CFill identityA NonZero (PSolid white) (rectPath 0 0 w h)]
-             , scNotes = layNotes pl }
-     , [] )
+      paper = CFill identityA NonZero (PSolid white) (rectPath 0 0 w h)
+      layers = [layBehind pl, layHeader pl, layFooter pl, layBody pl, layFootnotes pl, layFront pl]
+      (cmds, notes) = foldl' (\(cs, ns) it -> let (c, n) = itemCmds pe dm 0 it in (cs ++ [c], ns ++ n))
+                             ([], []) (concat layers)
+      allNotes = dedup (layNotes pl ++ notes ++ ftNotes (leFaces (peEnv pe)))
+      glyphs = pageGlyphs pe (concat [layHeader pl, layBody pl, layFootnotes pl, layFooter pl])
+  in ( Scene { scBounds = Rect 0 0 w h, scCmds = paper : concat cmds, scNotes = allNotes }, glyphs )
+
+dedup :: [String] -> [String]
+dedup = go M.empty
+  where go _ [] = []
+        go seen (x : xs) | M.member x seen = go seen xs
+                         | otherwise = x : go (M.insert x () seen) xs
+
+pt :: Twip64 -> Double
+pt = twip64ToPt
+
+-- | One item's commands (and notes), at a text-box nesting depth.
+itemCmds :: PaintEnv -> DocModel -> Int -> Item -> ([Cmd], [String])
+itemCmds pe dm depth it = case it of
+  ItGlyphs pr -> (runCmds ft pr, [])
+  ItRect b c
+    | bxW b > 0 && bxH b > 0 -> ([CFill identityA NonZero (PSolid c) (rectPath (pt (bxX b)) (pt (bxY b)) (pt (bxW b)) (pt (bxH b)))], [])
+    | otherwise -> ([], [])
+  ItRule r -> (ruleCmds r, [])
+  ItObject o -> objectCmds pe dm depth o
+  ItField f -> (fieldCmds pe ft f, [])
+  ItFrame fr kids ->
+    let (cs, ns) = foldl' (\(a, b) k -> let (c, n) = itemCmds pe dm depth k in (a ++ c, b ++ n)) ([], []) kids
+        m = composeA (translateA (pt (frX fr)) (pt (frY fr))) (turnA (frTurn fr))
+        clipped = case frClip fr of
+          Just b -> [CClip [ClipShape identityA NonZero (rectPath (pt (bxX b)) (pt (bxY b)) (pt (bxW b)) (pt (bxH b)))] cs]
+          Nothing -> cs
+    in ([CTransform m clipped | not (null cs)], ns)
+  where
+    ft = leFaces (peEnv pe)
+
+-- Quarter turns clockwise on the y-down page.
+turnA :: Int -> Affine
+turnA t = case t `mod` 4 of
+  1 -> Affine 0 1 (-1) 0 0 0
+  2 -> Affine (-1) 0 0 (-1) 0 0
+  3 -> Affine 0 (-1) 1 0 0 0
+  _ -> identityA
+
+-- A placed run: its glyphs and its decorations.
+runCmds :: FaceTable -> PlacedRun -> [Cmd]
+runCmds ft pr =
+  let x0 = pt (prX pr)
+      base = pt (prBase pr)
+      pos = [ (lgGid g, x0 + pt (lgX g), base) | g <- prGlyphs pr, lgGid g >= 0 ]
+      glyphs = glyphRunCmds faceGlyphKey ft (prFace pr) (pt (prEm pr)) (prHScale pr) (prColor pr) pos
+  in glyphs ++ decorCmds (prDecor pr) (prColor pr) x0 (pt (prW pr))
+
+decorCmds :: Decor -> Color -> Double -> Double -> [Cmd]
+decorCmds d col x w
+  | w <= 0 = []
+  | otherwise = under ++ strike
+  where
+    th t = max 0.25 (pt t)
+    bar c y t = CFill identityA NonZero (PSolid c) (rectPath x (y - t / 2) w t)
+    stroke c y t dash = CStroke identityA defaultStroke { ssWidth = t, ssDash = dash } (PSolid c) [MoveTo (Pt x y), LineTo (Pt (x + w) y)]
+    uy = pt (dcUlY d); ut = th (dcUlThick d); uc = dcUlColor d
+    under = case dcUnder d of
+      UlNone -> []
+      UlSingle -> [bar uc uy ut]
+      UlWords -> [bar uc uy ut]
+      UlDouble -> [bar uc (uy - ut) ut, bar uc (uy + ut) ut]
+      UlThick -> [bar uc uy (2 * ut)]
+      UlDotted -> [stroke uc uy ut [ut, ut]]
+      UlDash -> [stroke uc uy ut [4 * ut, 2 * ut]]
+      UlDotDash -> [stroke uc uy ut [4 * ut, 2 * ut, ut, 2 * ut]]
+      UlDotDotDash -> [stroke uc uy ut [4 * ut, 2 * ut, ut, 2 * ut, ut, 2 * ut]]
+      UlWave -> [wave uc uy ut]
+    wave c y t =
+      let step = max 1 (3 * t)
+          n = max 1 (min 4000 (floor (w / step) :: Int))
+          pts = [ Pt (x + fromIntegral k * w / fromIntegral n) (y + (if even k then (-t) else t)) | k <- [0 .. n] ]
+      in CStroke identityA defaultStroke { ssWidth = t, ssJoin = JoinRound } (PSolid c)
+                 (case pts of
+                    (p0 : ps) -> MoveTo p0 : map LineTo ps
+                    [] -> [])
+    sy = pt (dcStY d); st = th (dcStThick d)
+    strike = case dcStrike d of
+      StrikeNone -> []
+      StrikeSingle -> [bar col sy st]
+      StrikeDouble -> [bar col (sy - st) st, bar col (sy + st) st]
+
+-- A border rule in its style.
+ruleCmds :: Rule -> [Cmd]
+ruleCmds r =
+  let b = ruBorder r
+      w = max 0.25 (pt (bdWidth b))
+      p0 = Pt (pt (ruX0 r)) (pt (ruY0 r)); p1 = Pt (pt (ruX1 r)) (pt (ruY1 r))
+      Pt ax ay = p0; Pt bx by = p1
+      len = sqrt ((bx - ax) ^ (2 :: Int) + (by - ay) ^ (2 :: Int))
+      (nx, ny) = if len > 0 then (-(by - ay) / len, (bx - ax) / len) else (0, 0)
+      line off wd dash = CStroke identityA defaultStroke { ssWidth = wd, ssDash = dash, ssAdjust = True } (PSolid (bdColor b))
+                           [MoveTo (Pt (ax + nx * off) (ay + ny * off)), LineTo (Pt (bx + nx * off) (by + ny * off))]
+  in if not (borderVisible b) || len <= 0 then [] else case bdStyle b of
+       BsDouble -> [line (-w) (w / 1.5) [], line w (w / 1.5) []]
+       BsTriple -> [line (-w) (w / 2) [], line 0 (w / 2) [], line w (w / 2) []]
+       BsDotted -> [line 0 w [w, w]]
+       BsDashed -> [line 0 w [3 * w, 2 * w]]
+       BsDotDash -> [line 0 w [3 * w, w, w, w]]
+       BsDotDotDash -> [line 0 w [3 * w, w, w, w, w, w]]
+       _ -> [line 0 w []]
+
+-- A NUMPAGES / SECTIONPAGES placeholder filled in.
+fieldCmds :: PaintEnv -> FaceTable -> PlacedField -> [Cmd]
+fieldCmds pe ft f =
+  let txt = fieldText pe f
+      runs = shapeRun ft (pfProps f) txt
+      go _ [] = []
+      go !x (gr : rest) =
+        let (pos, x') = foldl' (\(acc, gx) g -> (acc ++ [(sgGid g, pt gx, pt (pfBase f) - pt (grRise gr))], gx + sgAdv g)) ([], x) (grGlyphs gr)
+        in glyphRunCmds faceGlyphKey ft (grFace gr) (pt (grEm gr)) (grHScale gr) (pfColor f) [ p | p@(g, _, _) <- pos, g >= 0 ] ++ go x' rest
+  in go (pfX f) runs
+
+fieldText :: PaintEnv -> PlacedField -> T.Text
+fieldText pe f =
+  let n = case pfKind f of
+        FldNumPages -> peTotalPages pe
+        FldSectionPages -> peSectPages pe (pfSect f)
+        FldPage -> Nothing
+  in maybe "\x2026" (formatNumber (pfFmt f)) n
+
+------------------------------------------------------------------------------
+-- Objects
+
+kitOf :: PaintEnv -> TextKit
+kitOf pe = docTextKit faceGlyphKey (leFaces (peEnv pe))
+
+-- An object in its box.
+objectCmds :: PaintEnv -> DocModel -> Int -> PlacedObj -> ([Cmd], [String])
+objectCmds pe dm depth po =
+  let b = poBox po
+      bw = max 0 (bxW b); bh = max 0 (bxH b)
+      place r = ([CTransform (translateA (pt (bxX b)) (pt (bxY b))) (orCmds r) | not (null (orCmds r))], orNotes r)
+  in case poObject po of
+       ObjImage r -> imageCmds pe po r
+       other -> place (renderObject pe dm depth (poProps po) (poAvail po) other bw bh)
+
+-- Render a non-picture object (or a picture, for a drawing's nested
+-- object) into a box of a size, in object-local points.
+renderObject :: PaintEnv -> DocModel -> Int -> RunProps -> Twip64 -> Object -> Twip64 -> Twip64 -> ObjResult
+renderObject pe dm depth rp avail o bw bh = case o of
+  ObjDrawing d -> renderDrawing (drawEnv pe dm depth) d bw bh
+  ObjChart c -> renderChart kit c bw bh
+  ObjMath m -> layoutMath kit m (if avail > 0 then avail else bw)
+  ObjPlaceholder label -> placeholderObj kit rp bw bh label
+  ObjImage r ->
+    let (cs, ns) = imageCmds pe (PlacedObj (Box 0 0 bw bh) o 0 rp) r
+    in ObjResult bw bh bh cs ns
+  where kit = kitOf pe
+
+drawEnv :: PaintEnv -> DocModel -> Int -> DrawEnv
+drawEnv pe dm depth = DrawEnv
+  { deKit = kitOf pe
+  , deLayout = \spec blocks ->
+      let (items, h, notes) = layoutBox (peEnv pe) dm (depth + 1) (bsWidth spec) (bsWrap spec) (bsBackground spec) blocks
+          (cs, ns) = foldl' (\(a, n) it -> let (c, m) = itemCmds pe dm (depth + 1) it in (a ++ c, n ++ m)) ([], []) items
+      in BoxLayout { blHeight = h, blCmds = cs, blNotes = notes ++ ns }
+  , deImage = peImage pe
+  , deSvg = peSvg pe
+  , deObject = \o w h -> renderObject pe dm (depth + 1) (dmDefaultRun dm) 0 o w h
+  , deBase = dmDefaultRun dm }
+
+-- A picture: an SVG scene or a decoded image, cropped and faded as its
+-- reference says, clipped to its box.
+imageCmds :: PaintEnv -> PlacedObj -> ImageRef -> ([Cmd], [String])
+imageCmds pe po r =
+  let b = poBox po
+      x = pt (bxX b); y = pt (bxY b); w = pt (bxW b); h = pt (bxH b)
+      Crop cl ct cr cb = imCrop r
+      fr v = fromIntegral (max (-100000) (min 100000 v)) / 100000 :: Double
+      (l, t, rr, bb) = (fr cl, fr ct, fr cr, fr cb)
+      sw = max 1e-6 (1 - l - rr); sh = max 1e-6 (1 - t - bb)
+      opacity = max 0 (min 1 (fromIntegral (imAlpha r) / 100000))
+      clip cs = [CClip [ClipShape identityA NonZero (rectPath x y w h)] cs]
+      fade cs | opacity >= 0.999 = cs
+              | otherwise = [CGroup defaultGroup { goOpacity = opacity } cs]
+      svg = case (imKind r, imSvgPart r) of
+        (ImgSvg, Just _) -> peSvg pe r
+        _ -> Nothing
+      placeholder = let res = placeholderObj (kitOf pe) (poProps po) (bxW b) (bxH b) "Picture"
+                    in [CTransform (translateA x y) (orCmds res)]
+  in if w <= 0 || h <= 0 then ([], []) else case svg of
+       Just sc ->
+         let Rect sx0 sy0 sx1 sy1 = scBounds sc
+             scW = max 1e-6 (sx1 - sx0); scH = max 1e-6 (sy1 - sy0)
+             fullW = w / sw; fullH = h / sh
+             m = composeA (translateA (x - l * fullW) (y - t * fullH))
+                          (composeA (scaleA (fullW / scW) (fullH / scH)) (translateA (-sx0) (-sy0)))
+         in (clip (fade [CTransform m (scCmds sc)]), [])
+       Nothing -> case peImage pe r of
+         Just img | imgW img > 0 && imgH img > 0 ->
+           let fullW = w / sw; fullH = h / sh
+               m = Affine fullW 0 0 fullH (x - l * fullW) (y - t * fullH)
+           in (clip [CImage m img defaultImageOpts { ioOpacity = opacity }], [])
+         _ -> (placeholder, ["some pictures could not be shown"])
+
+------------------------------------------------------------------------------
+-- Glyphs for selection
+
+pageGlyphs :: PaintEnv -> [Item] -> [PageGlyph]
+pageGlyphs pe items = zipWith (\k g -> g { pgSeq = k }) [0 ..] (concatMap (go identityA 0) items)
+  where
+    go :: Affine -> Int -> Item -> [PageGlyph]
+    go m dir it = case it of
+      ItGlyphs pr -> runGlyphs m dir pr
+      ItField f ->
+        let txt = fieldText pe f
+            n = T.length txt
+            adv = if n > 0 then pfW f `div` fromIntegral n else 0
+        in [ box m dir (pfX f + fromIntegral k * adv) adv (pfTop f) (pfBottom f) (pfBase f)
+                     (pt (pfBottom f - pfTop f) * 0.8) (T.singleton c)
+           | (k, c) <- zip [0 :: Int ..] (T.unpack txt), n > 0 ]
+      ItFrame fr kids ->
+        let m' = composeA m (composeA (translateA (pt (frX fr)) (pt (frY fr))) (turnA (frTurn fr)))
+        in concatMap (go m' ((dir + frTurn fr) `mod` 4)) kids
+      _ -> []
+    runGlyphs m dir pr = concat
+      [ [ box m dir (prX pr + lgX g + fromIntegral k * part) part (prTop pr) (prBottom pr) (prBase pr) (pt (prEm pr)) (T.singleton c)
+        | (k, c) <- zip [0 :: Int ..] cs ]
+      | g <- prGlyphs pr, let cs = T.unpack (lgSrc g), not (null cs)
+      , let part = lgAdv g `div` fromIntegral (length cs) ]
+    box m dir x0 adv top bot base size txt =
+      let ps = [ apply m (Pt (pt x) (pt y)) | x <- [x0, x0 + adv], y <- [top, bot] ]
+          xs = [ a | Pt a _ <- ps ]; ys = [ c | Pt _ c <- ps ]
+          Pt bx by = apply m (Pt (pt x0) (pt base))
+      in PageGlyph { pgX0 = minimum xs, pgX1 = maximum xs, pgTop = minimum ys, pgBot = maximum ys
+                   , pgBase = if odd dir then bx else by, pgSize = size, pgText = txt, pgSeq = 0, pgDir = dir }
+    apply (Affine a b c d e f) (Pt x y) = Pt (a * x + c * y + e) (b * x + d * y + f)

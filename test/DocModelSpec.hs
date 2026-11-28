@@ -399,26 +399,13 @@ checkpointTests check = do
        && pageHFKind evenOdd start0 { psSectPage = 3, psFirstOfSect = False } == HFDefault
        && pageHFKind evenOdd start0 { psSect = 1, psSectPage = 2 } == HFFirst)
 
-  -- The placeholder layout: one page, then the end; and the unfold's own
-  -- safety net.
+  -- The unfold's own safety net (the real layout is covered in DocLayoutSpec).
   let env = mkLayoutEnv emptyFaceTable sampleDoc
-      (page, next) = layoutPage env sampleDoc (initialPageStart sampleDoc)
-  check "doclayout: the placeholder layoutPage yields one page of the section's size"
-    (next == Nothing && layPage page == 1 && (layW page, layH page) == (twipsT 12240, twipsT 15840)
-       && bxW (layBodyBox page) == twipsT 9360 && null (pageItems page) && null (pageImages page))
-  check "doclayout: the placeholder unfold terminates"
-    (length (pageStarts env sampleDoc) == 1 && length (pageStarts env emptyDocModel) == 1)
   check "doclayout: pageStartsFrom resumes at a checkpoint and honours the page cap from there"
     (let mid = start0 { psPage = 40, psBlock = 1 }
          capped = env { leCaps = defaultLayoutCaps { lcMaxPages = 10 } }
      in pageStartsFrom env sampleDoc mid == [mid] && pageStartsFrom capped sampleDoc mid == [mid]
         && pageStarts env sampleDoc == pageStartsFrom env sampleDoc (initialPageStart sampleDoc))
-  check "doclayout: no table has a column memo in the placeholder environment"
-    (isNothing (tableMeasure env 1) && isNothing (tableMeasure env 99))
-  check "docpaint: the placeholder paintPage draws the paper at the page's size"
-    (let penv = PaintEnv env (const Nothing) (const Nothing) Nothing (const Nothing)
-         (sc, glyphs) = paintPage penv sampleDoc page
-     in scBounds sc == Rect 0 0 612 792 && length (scCmds sc) == 1 && null glyphs)
   check "docpaint: glyph keys differ by face and by glyph, and noFace is never cached"
     (faceGlyphKey (FaceId 5) 10 /= faceGlyphKey (FaceId 6) 10 && faceGlyphKey (FaceId 5) 10 /= faceGlyphKey (FaceId 5) 11
        && faceGlyphKey (FaceId 5) 10 > 0 && faceGlyphKey noFace 10 < 0)
