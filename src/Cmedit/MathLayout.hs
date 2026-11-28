@@ -1476,8 +1476,8 @@ layoutRad env st d degHide degNodes baseNodes = do
             then return Nothing
             else Just <$> layoutRow env StScriptScript d degNodes
   let theta = mmRuleThick mm
-      phi0 = if isDisplayStyle st then mmXHeight mm `div` 4 else theta
-      phi = max ((theta * 5) `div` 4) phi0
+      phi0 = if isDisplayStyle st then mmXHeight mm `div` 3 else mmXHeight mm `div` 4
+      phi = max (theta * 3) phi0
       -- Ensure non-empty vertical span even for empty radicand.
       radAsc = max (mmXHeight mm) (mbAsc radB)
       radDesc = mbDesc radB
