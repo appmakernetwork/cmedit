@@ -121,6 +121,8 @@ library
                       Cmedit.Chart
                       Cmedit.MathLayout
                       Cmedit.DocxDraw
+                      Cmedit.DocxPreset
+                      Cmedit.DocxVml
                       Cmedit.Xlsx
                       Cmedit.Formula
                       Cmedit.Epub
@@ -176,6 +178,7 @@ test-suite cmedit-test
                       RenderCacheSpec
                       DocModelSpec
                       XmlNsSpec
+                      DocxDrawSpec
     build-depends:    base, cmedit, bytestring, directory, text, containers, time
     if !os(windows)
         build-depends: unix

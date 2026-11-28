@@ -828,8 +828,9 @@ runVmlTokens ox oy cw ch = finish . go (0, 0) (0, 0) True True [] [] 0
 
 parseVmlStyle :: VmlCtx -> Bool -> Element -> (ShapeStyle, [String])
 parseVmlStyle ctx isOpenDefault el =
-  let (fill, fNotes) = parseVmlFill ctx isOpenDefault el
-      mLn = parseVmlStroke el
+  let isBareImage = isJust (child NsV "imagedata" el)
+      (fill, fNotes) = parseVmlFill ctx (isOpenDefault || isBareImage) el
+      mLn = parseVmlStroke isBareImage el
   in (ShapeStyle fill mLn, fNotes)
 
 parseVmlFill :: VmlCtx -> Bool -> Element -> (Fill, [String])
@@ -889,15 +890,16 @@ parseVmlGradStops c1 c2 op mColors =
         Just (Stop p (withAlpha op c))
       _ -> Nothing
 
-parseVmlStroke :: Element -> Maybe LineStyle
-parseVmlStroke el =
+parseVmlStroke :: Bool -> Element -> Maybe LineStyle
+parseVmlStroke isBareImage el =
   let strokedAttr = fmap (T.toLower . T.strip) (ownAttr "stroked" el)
       vSt = child NsV "stroke" el
+      hasExplicitStroke = isJust vSt || isJust (ownAttr "strokecolor" el) || isJust (ownAttr "strokeweight" el)
       strokeOn = case vSt >>= ownAttr "on" of
                    Just v  -> not (isVmlFalse v)
                    Nothing -> case strokedAttr of
                                 Just v  -> not (isVmlFalse v)
-                                Nothing -> True
+                                Nothing -> not isBareImage || hasExplicitStroke
   in if not strokeOn
        then Nothing
        else
