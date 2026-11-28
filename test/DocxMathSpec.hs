@@ -719,10 +719,10 @@ boundsAndModelTests check = do
 
   -- SHOULD S3: single oversized m:t run is truncated at maxMathRunChars with a note
   check "math-bounds: single oversized m:t run is truncated at maxMathRunChars with note"
-    (let big = T.replicate 10000 "x"
+    (let big = T.replicate (2 * maxMathRunChars + 100) "x"
          (mIr, pNotes) = parseMath testEnv (mathEl ("<m:r><m:t>" <> big <> "</m:t></m:r>"))
          -- Also verify multiple m:t children inside one m:r obey maxMathRunChars
-         multiChunk = T.concat (replicate 20 ("<m:t>" <> T.replicate 100 "y" <> "</m:t>"))
+         multiChunk = T.concat (replicate (maxMathRunChars `div` 100 + 5) ("<m:t>" <> T.replicate 100 "y" <> "</m:t>"))
          (mIr2, pNotes2) = parseMath testEnv (mathEl ("<m:r>" <> multiChunk <> "</m:r>"))
      in case (mIr, mIr2) of
           (Just ir1, Just ir2) ->
@@ -737,7 +737,8 @@ boundsAndModelTests check = do
 
   -- SHOULD S3: sum over many m:r runs in one equation is capped at maxMathChars
   check "math-bounds: many short m:r runs in one equation are capped at maxMathChars with note"
-    (let manyRuns = T.concat (replicate 3000 "<m:r><m:t>ab</m:t></m:r>")
+    (let -- 8-character runs, so the run count stays under maxMathNodes
+         manyRuns = T.concat (replicate (maxMathChars `div` 8 + 100) "<m:r><m:t>abcdefgh</m:t></m:r>")
          (mIr, pNotes) = parseMath testEnv (mathEl manyRuns)
      in case mIr of
           Just ir ->
@@ -751,7 +752,7 @@ boundsAndModelTests check = do
   -- SHOULD S3: multi-oMath oMathPara shares the equation character cap across rows
   check "math-bounds: multi-oMath oMathPara shares equation text cap across rows"
     (let row = "<m:oMath><m:r><m:t>" <> T.replicate 500 "z" <> "</m:t></m:r></m:oMath>"
-         (mIr, pNotes) = parseMath testEnv (mathParaEl (T.concat (replicate 10 row)))
+         (mIr, pNotes) = parseMath testEnv (mathParaEl (T.concat (replicate (maxMathChars `div` 500 + 2) row)))
      in case mIr of
           Just ir ->
             countMathChars (maBody ir) == maxMathChars
@@ -760,7 +761,7 @@ boundsAndModelTests check = do
 
   -- SHOULD S3: plain w:r inside OMML obeys run and equation character caps
   check "math-bounds: plain w:r inside OMML obeys maxMathRunChars cap"
-    (let (mIr, pNotes) = parseMath testEnv (mathEl ("<w:r><w:t>" <> T.replicate 2000 "a" <> "</w:t></w:r>"))
+    (let (mIr, pNotes) = parseMath testEnv (mathEl ("<w:r><w:t>" <> T.replicate (maxMathRunChars + 500) "a" <> "</w:t></w:r>"))
      in case mIr of
           Just ir ->
             countMathChars (maBody ir) == maxMathRunChars
@@ -783,7 +784,7 @@ boundsAndModelTests check = do
 
   -- SHOULD S3: layoutMath enforces maxMathRunChars directly on raw MathIR (math, m:nor, m:lit)
   check "math-bounds: layoutMath caps oversized direct-IR runs (math, normal, literal)"
-    (let big = T.replicate 20000 "x"
+    (let big = T.replicate (maxMathRunChars + 5000) "x"
          stNor = defaultMathStyle { msNormal = True }
          stLit = defaultMathStyle { msLit = True }
          rMath = layoutMath probeKit (mkIR False [MRun defaultMathStyle big]) (ptsT 400)
@@ -797,9 +798,12 @@ boundsAndModelTests check = do
 
   -- SHOULD S3: layoutMath enforces per-equation glyph budget across many runs and operators
   check "math-bounds: layoutMath enforces maxMathGlyphs across many runs and n-ary operators"
-    (let manyRuns = replicate 3000 (MRun defaultMathStyle "ab")
+    (let manyRuns = replicate (maxMathGlyphs `div` 8 + 100) (MRun defaultMathStyle "abcdefgh")
          rRuns = layoutMath probeKit (mkIR False manyRuns) (ptsT 400)
-         manyOps = replicate 2500 (MNary '\x2211' LimSubSup True True False [] [] [])
+         r8 = MRun defaultMathStyle "abcdefgh"
+         -- 9 glyphs each (operator plus an 8-character body; the hidden
+         -- limits draw nothing), so the element count stays under maxMathNodes
+         manyOps = replicate (maxMathGlyphs `div` 9 + 100) (MNary '\x2211' LimSubSup True True False [] [] [r8])
          rOps = layoutMath probeKit (mkIR False manyOps) (ptsT 400)
          manyDelims = [MDelim (Just '(') (Just ',') (Just ')') False (replicate 1000 [])]
          rDel = layoutMath probeKit (mkIR False manyDelims) (ptsT 400)

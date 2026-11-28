@@ -84,16 +84,21 @@ maxMathNodes :: Int
 maxMathNodes = 4096
 
 -- | Maximum characters retained from a single math run (@m:r@ or @w:r@).
+-- Generous for a long @\\text{…}@-style run.
 maxMathRunChars :: Int
-maxMathRunChars = 512
+maxMathRunChars = 4096
 
 -- | Maximum total characters retained across all runs in one equation.
+-- Sized so a genuine long derivation (a 40-row @m:eqArr@ of 80-character
+-- rows is 3 200) is never cut, while a hostile one costs at most about
+-- 11 MB of scene (about 700 bytes a glyph, measured) and tens of ms.
 maxMathChars :: Int
-maxMathChars = 2048
+maxMathChars = 16384
 
--- | Maximum glyphs laid out and emitted in one equation.
+-- | Maximum glyphs laid out and emitted in one equation (characters plus
+-- operators, delimiters, accents and separators).
 maxMathGlyphs :: Int
-maxMathGlyphs = 2048
+maxMathGlyphs = 16384
 
 maxMatrixRows :: Int
 maxMatrixRows = 256
