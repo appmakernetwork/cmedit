@@ -14,6 +14,9 @@ module Cmedit.App
   , LoadOutcome(..)
   , readDocxModel
   , decodePageImages
+  , planDecode
+  , imageHeaderDims
+  , maxPagePictures
   ) where
 
 import Control.Concurrent (ThreadId, forkIO, forkOn, getNumCapabilities, killThread, myThreadId)
@@ -3218,21 +3221,35 @@ decodePageImages path refs
             svgs <- fmap M.fromList $ fmap concat $ forM svgParts $ \p -> do
               e <- get p
               pure [ (p, sc) | Right bs <- [e], Right sc <- [parseSvg defaultSvgEnv { seResolve = const Nothing } bs] ]
-            let go !_ acc notes [] = pure (acc, notes)
-                go !used acc notes ((nm, (bw, bh)) : rest) = do
-                  e <- get nm
-                  case e of
-                    Left _ -> go used acc ("a picture is missing from the file" : notes) rest
-                    Right bs -> case decodeForBox bs (boxPixels bw bh) of
-                      Left err -> go used acc (("a picture could not be decoded: " ++ err) : notes) rest
-                      Right img -> do
-                        let px = imgW img * imgH img
-                        if used + px > DM.maxPageImagePixels
-                          then go used acc ("pictures past this page's memory budget are not shown" : notes) rest
-                          else do
-                            _ <- evaluate img
-                            go (used + px) (M.insert nm img acc) notes rest
-            (imgs, notes) <- go 0 M.empty [] rasters
+            let overBudget = "pictures past this page's memory budget are not shown"
+                go !_ acc notes [] = pure (acc, notes)
+                go !used acc notes ((nm, (bw, bh)) : rest)
+                  -- the budget is spent: nothing more is read or decoded,
+                  -- and the rest are placeholders
+                  | DM.maxPageImagePixels - used < minUsefulPixels = pure (acc, overBudget : notes)
+                  | otherwise = do
+                      e <- get nm
+                      case e of
+                        Left _ -> go used acc ("a picture is missing from the file" : notes) rest
+                        Right bs -> case planDecode bs (boxPixels bw bh) of
+                          Left err -> go used acc (("a picture could not be decoded: " ++ err) : notes) rest
+                          -- decided from the header, before any decoding:
+                          -- a picture that would not fit what is left is skipped
+                          Right (Just px, _) | used + px > DM.maxPageImagePixels ->
+                            go used acc (overBudget : notes) rest
+                          Right (_, dec) -> case dec of
+                            Left err -> go used acc (("a picture could not be decoded: " ++ err) : notes) rest
+                            Right img -> do
+                              let px = imgW img * imgH img
+                              if used + px > DM.maxPageImagePixels
+                                then go used acc (overBudget : notes) rest
+                                else do
+                                  _ <- evaluate img
+                                  go (used + px) (M.insert nm img acc) notes rest
+                (kept, dropped) = splitAt maxPagePictures rasters
+            (imgs, notes) <- go 0 M.empty
+                               [ "only the first " ++ show maxPagePictures ++ " pictures of a page are shown" | not (null dropped) ]
+                               kept
             pure (imgs, svgs, nubOrd notes)
           pure (either (\e -> (M.empty, M.empty, ["pictures not read: " ++ e])) id r)
 
@@ -3256,28 +3273,63 @@ boxPixels w h =
   let px t = max 1 (ceiling (DM.twip64ToPt (max 0 t) / 72 * docxImageDpi))
   in (px w, px h)
 
--- | Decode a picture for a box of @(tw, th)@ pixels: a JPEG at the coarsest
--- scale that still covers the box (and holds at most 'DM.maxImagePixels');
--- anything else whole, reduced by whole factors until it fits the cap.
-decodeForBox :: BS.ByteString -> (Int, Int) -> Either String Image
-decodeForBox bs (tw, th) = case jpegDims bs of
+-- | Distinct picture members one page decodes. A page placing more shows the
+-- rest as placeholders: each member costs a read and a header sniff even
+-- when the pixel budget refuses it, and a file is free to name thousands.
+maxPagePictures :: Int
+maxPagePictures = 64
+
+-- | Below this much of the page's pixel budget left, nothing more is read.
+minUsefulPixels :: Int
+minUsefulPixels = 4096
+
+-- | Plan the decode of a picture for a box of @(tw, th)@ pixels: a JPEG at
+-- the coarsest scale that still covers the box (and holds at most
+-- 'DM.maxImagePixels'); anything else whole, reduced by whole factors until
+-- it fits the cap. Returns the pixels the result will have when the header
+-- says (so the caller can refuse it against its budget /before/ decoding),
+-- and the decode itself, lazily.
+planDecode :: BS.ByteString -> (Int, Int) -> Either String (Maybe Int, Either String Image)
+planDecode bs (tw, th) = case jpegDims bs of
   Just (iw, ih) ->
     let fits den = (iw `div` den) * (ih `div` den) <= DM.maxImagePixels
         covers den = iw `div` den >= min iw tw && ih `div` den >= min ih th
         dens = [ den | den <- [8, 4, 2, 1], fits den ]
     in case [ den | den <- dens, covers den ] ++ reverse dens of
-         (den : _) -> decodeJPEGScaled den bs
+         (den : _) -> Right (Just ((iw `div` den) * (ih `div` den)), decodeJPEGScaled den bs)
          [] -> Left "too large to decode"
-  Nothing -> do
-    -- a PNG says its size up front: one past the page's whole budget is
-    -- refused before it is decoded (the decoder's own cap is larger)
-    case pngHeaderDims bs of
-      Just (w, h) | w > 1000000 || h > 1000000 || w * h > DM.maxPageImagePixels -> Left "too large to decode"
-      _ -> Right ()
-    img <- decodeImage bs
-    let px = imgW img * imgH img
-        k = head ([ k' | k' <- [1 .. 16], px `div` (k' * k') <= DM.maxImagePixels ] ++ [17])
-    if k > 16 then Left "too large to decode" else pure (reduceImage k img)
+  Nothing -> case imageHeaderDims bs of
+    -- one past the page's whole budget is refused outright (the decoder's
+    -- own cap is larger)
+    Just (w, h) | w > 1000000 || h > 1000000 || w * h > DM.maxPageImagePixels -> Left "too large to decode"
+                | w <= 0 || h <= 0 -> Left "a picture with no area"
+                | otherwise ->
+                    let k = reductionFor (w * h)
+                    in if k > 16 then Left "too large to decode"
+                       else Right (Just ((w `div` k) * (h `div` k)), reduced)
+    Nothing -> Right (Nothing, reduced)
+  where
+    reduced = do
+      img <- decodeImage bs
+      let k = reductionFor (imgW img * imgH img)
+      if k > 16 then Left "too large to decode" else pure (reduceImage k img)
+    reductionFor px = head ([ k' | k' <- [1 .. 16], px `div` (k' * k') <= DM.maxImagePixels ] ++ [17])
+
+-- | A picture's width and height from its header, for the formats that put
+-- it at a fixed place: PNG (IHDR), GIF (the logical screen) and BMP (the
+-- info header; a negative height is a top-down bitmap). JPEG has its own
+-- ('jpegDims'); anything else answers 'Nothing' and is decoded to find out
+-- (within the decoder's own pixel cap).
+imageHeaderDims :: BS.ByteString -> Maybe (Int, Int)
+imageHeaderDims bs
+  | Just d <- pngHeaderDims bs = Just d
+  | BS.length bs >= 10, BS.take 3 bs == BS.pack [0x47, 0x49, 0x46] = Just (le 6 2, le 8 2)
+  | BS.length bs >= 26, BS.take 2 bs == BS.pack [0x42, 0x4D] =
+      let h = le 22 4
+          h' = if h >= 2 ^ (31 :: Int) then 2 ^ (32 :: Int) - h else h
+      in Just (le 18 4, h')
+  | otherwise = Nothing
+  where le o n = foldr (\i a -> a * 256 + fromIntegral (BS.index bs (o + i))) 0 [0 .. n - 1]
 
 -- | 'startVecGfx' for the next page, as a prefetch.
 startVecGfxPre :: Drv -> VecKey -> Scene -> IO ()
