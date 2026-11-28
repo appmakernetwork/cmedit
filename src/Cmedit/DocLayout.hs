@@ -523,9 +523,11 @@ fitLine :: Cx -> TabCx -> Bool -> Bool -> XSt -> Win -> Int -> [U] -> Fit
 fitLine cx tc noWrap shrink st0 win s us0 = go 0 st0 (xEnd st0) Nothing False Nothing 0 0 us0
   where
     xR = tcRight tc
-    -- spIn: the width of the spaces between words since the last tab (what
-    -- a justified line may shrink by a fifth, as Word and LibreOffice do);
-    -- spPend: spaces since the last word, not yet between two words.
+    -- spIn: the width of the spaces between words since the last tab, which
+    -- a justified line may shrink by up to a quarter, as Word and
+    -- LibreOffice do (measured on the oracle corpus: lines needing 23% of
+    -- shrink were set); spPend: spaces since the last word, not yet
+    -- between two words.
     go :: Int -> XSt -> Twip64 -> Maybe (Int, Twip64, Maybe U) -> Bool -> Maybe U -> Twip64 -> Twip64 -> [U] -> Fit
     go !k !st !xnt cand forcing prev !spIn !spPend us = case us of
       [] -> case prev of
@@ -550,7 +552,7 @@ fitLine cx tc noWrap shrink st0 win s us0 = go 0 st0 (xEnd st0) Nothing False No
                       | isTab = (0, 0)
                       | isHang u = (spIn, spPend + uW u)
                       | otherwise = (spIn + spPend, 0)
-                    allowance = if shrink then spIn' `div` 5 else 0
+                    allowance = if shrink then spIn' `div` 4 else 0
                     over = not noWrap && not (isHang u) && xnt' - allowance > xR && (uW u > 0 || isTab)
                 in if over && not forcing
                      then case cand' of
@@ -660,11 +662,15 @@ lineBox sc p (asc0, desc0, gap0) (tasc, tdesc, tgap) =
       snap = pitch > 0 && ppSnapToGrid pp && not (isExact (ppLine pp))
       h1 = if snap then ((h0 + pitch - 1) `div` pitch) * pitch else h0
       h = max twip64PerPt h1
-      -- The baseline sits the gap and the ascent below the top; a taller
-      -- rule's extra goes below the text (LibreOffice's model; the oracle).
-      -- An exact rule smaller than the text keeps the descent at the bottom.
+      -- The baseline sits the gap and the ascent below the top; a
+      -- proportional rule's extra goes below the text (LibreOffice's model;
+      -- the oracle).
+      -- An at-least rule's extra goes above the text; an exact rule's
+      -- difference is shared out in proportion to the ascent (both measured
+      -- against LibreOffice).
       base0 = case ppLine pp of
-        LineExact _ | h0 < natural -> h0 - desc
+        LineExact _ | natural > 0 -> gap + asc + mulDivT (h0 - natural) asc natural
+        LineAtLeast _ -> gap + asc + (h0 - natural)
         _ -> gap + asc
       base = if snap then (h1 - h0) `div` 2 + base0 else base0
   in (h, base)
@@ -1080,7 +1086,7 @@ tableEnv cx sc geo force memo = TEnv
       let sc' = sc { scBody = False, scInTable = True, scDepth = scDepth sc + 1, scBg = crBg req
                    , scGrid = if setAdjustLineHeightInTable (dmSettings (cxDM cx)) then scGrid sc else 0 }
           so = layStory cx sc' (crBlocks req) (crStart req) (crW req) (crAvail req) (crForce req) (crCounter req) Nothing
-      in CellOut { coItems = soItems so ++ soFront so, coH = soH so, coResume = soResume so
+      in CellOut { coItems = soBehind so ++ soItems so ++ soFront so, coH = soH so, coResume = soResume so
                  , coCounter = soCounter so, coRefs = soRefs so }
   , teMinMax = \w bs -> storyMinMax cx sc w bs
   , teForce = force

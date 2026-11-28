@@ -296,7 +296,7 @@ dumpJson fixture ft total pls =
           cut (x : xs) = go [x] x xs
             where go acc _ [] = [reverse acc]
                   go acc (_, p1, _, _, _, sz) (y@(y0, _, _, _, _, _) : ys)
-                    | y0 - p1 > 0.9 * sz = reverse acc : go [y] y ys
+                    | y0 - p1 > 1.0 * sz = reverse acc : go [y] y ys
                     | otherwise = go (y : acc) y ys
       in map wordsOf (cut gl)
     srcOf r g
