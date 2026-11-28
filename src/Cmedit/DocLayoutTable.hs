@@ -50,7 +50,7 @@ import Data.Maybe (fromMaybe, isJust)
 import Data.Sequence (Seq)
 import qualified Data.Sequence as Seq
 
-import Cmedit.DocLayoutFloat (translateItems)
+import Cmedit.DocLayoutFloat (borderSpan, translateItems)
 import Cmedit.DocLayoutTypes
 import Cmedit.DocModel
 import Cmedit.Scene (Color)
@@ -333,7 +333,7 @@ layoutTable env t colX colW y0 bottom cur ctr0 =
                 h0 = max need minH
                 h = case rowHeight r of
                       RhExact x -> max twip64PerPt x
-                      RhAtLeast x -> max x h0
+                      RhAtLeast x -> max (x + rowBW i) h0   -- the rule above the row is not part of its height (LibreOffice)
                       RhAuto -> max twip64PerPt h0
                 rowBottom = y + h
                 allComplete = all (\(_, out) -> not (isJust (coResume out))) ownLay
@@ -360,7 +360,7 @@ layoutTable env t colX colW y0 bottom cur ctr0 =
       -- the border, so a ruled table grows by its rules.
       rowBW i = case Seq.lookup i rows of
         Nothing -> 0
-        Just r -> maximum (0 : [ bdWidth bd | c <- toList (rowCells r), cellRowSpan c > 0
+        Just r -> maximum (0 : [ borderSpan bd | c <- toList (rowCells r), cellRowSpan c > 0
                                             , let bd = topOf i c, borderVisible bd, spacing == 0 ])
       topOf i c
         | i == firstPageRow = cbTop (cellBorders c)
@@ -369,7 +369,7 @@ layoutTable env t colX colW y0 bottom cur ctr0 =
             Nothing -> cbTop (cellBorders c)
       rowBotBW i = case Seq.lookup i rows of
         Nothing -> 0
-        Just r -> maximum (0 : [ bdWidth (cbBottom (cellBorders c)) | c <- toList (rowCells r)
+        Just r -> maximum (0 : [ borderSpan (cbBottom (cellBorders c)) | c <- toList (rowCells r)
                                             , borderVisible (cbBottom (cellBorders c)), spacing == 0 ])
       markLine = twip64PerPt * 6
       isExactRow r = case rowHeight r of
@@ -465,7 +465,7 @@ layoutTable env t colX colW y0 bottom cur ctr0 =
                 need = maximum (0 : [ coH out + cellTB s | (s, out) <- lay ])
                 h = case rowHeight (rowAt i) of
                   RhExact x -> max twip64PerPt x
-                  RhAtLeast x -> max x need
+                  RhAtLeast x -> max (x + rowBW i) need
                   RhAuto -> max twip64PerPt need
                 parts = [ frameItems i s y (y + h) out False True | (s, out) <- lay ]
             in layHeaders (i + 1) (y + h) (under ++ concat [ a | (a, _, _) <- parts ]) (items ++ concat [ b' | (_, b', _) <- parts ])

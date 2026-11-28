@@ -905,7 +905,7 @@ hyphenRun cx _ bg rp x base top bottom =
               , prDecor = noDecor black }
   | gr <- take 1 (shapeRun (cxFT cx) rp "-") ]
 
--- A tab leader: its character repeated across the gap, flush with its end.
+-- A tab leader: its character repeated across the gap.
 leaderItems :: Cx -> SCx -> Maybe Color -> RunProps -> TabLeader -> Twip64 -> Twip64 -> Twip64 -> Twip64 -> Twip64 -> [Item]
 leaderItems cx _ bg rp ldr a b base top bottom =
   let ch = case ldr of
@@ -916,13 +916,15 @@ leaderItems cx _ bg rp ldr a b base top bottom =
         LeaderNone -> ""
   in case shapeRun (cxFT cx) rp ch of
        (gr : _) | (g : _) <- grGlyphs gr, sgAdv g > 0, b > a ->
+         -- As many whole leader characters as fit, spread evenly over the
+         -- whole gap so the leader runs from the text to the text.
          let w = sgAdv g
              n = fromIntegral (min 2000 ((b - a) `div` w)) :: Int
-             x0 = b - fromIntegral n * w
+             step = if n > 0 then (b - a) `div` fromIntegral n else w
          in [ ItGlyphs PlacedRun
                 { prFace = grFace gr, prEm = grEm gr, prHScale = grHScale gr, prColor = autoColor (rpColor rp) bg
-                , prX = x0, prBase = base - grRise gr, prW = fromIntegral n * w, prTop = top, prBottom = bottom
-                , prGlyphs = [ PlacedGlyph (sgGid g) (fromIntegral k * w) w T.empty | k <- [0 .. n - 1] ]
+                , prX = a, prBase = base - grRise gr, prW = b - a, prTop = top, prBottom = bottom
+                , prGlyphs = [ PlacedGlyph (sgGid g) (fromIntegral k * step) step T.empty | k <- [0 .. n - 1] ]
                 , prDecor = noDecor black } | n > 0 ]
        _ -> []
 
@@ -1251,7 +1253,7 @@ placePar cx sc story b p cur geo fl0
       _ -> False
     topB | joinedPrev = pbdBetween bd
          | otherwise = pbdTop bd
-    topExtra = if borderVisible topB then bdSpace topB + bdWidth topB else 0
+    topExtra = if borderVisible topB then bdSpace topB + borderSpan topB else 0
     -- Space after the previous paragraph and before this one collapse to
     -- the larger.
     y0 = flY fl0 + max afterPrev before
@@ -1295,7 +1297,10 @@ placePar cx sc story b p cur geo fl0
                                    else (yL, ln0)
                      bottom = yL' + lnH ln
                      forced = gForce geo && flColEmpty fl && k == 0
-                     fitsBody = bottom <= effBottom geo fl
+                     -- In a table cell the paragraph's space after is part
+                     -- of the row, so its last line must leave room for it.
+                     cellAfter = if scInTable sc && lnLast ln then ppSpaceAfter pp else 0
+                     fitsBody = bottom + cellAfter <= effBottom geo fl
                      notesR | null (lnRefs ln) = Just (flNotes fl)
                             | gNotes geo = addNotes cx sc geo fl bottom (lnRefs ln) forced
                             | otherwise = Just (flNotes fl)
@@ -1360,14 +1365,14 @@ placePar cx sc story b p cur geo fl0
     -- The line did not fit: keep rules decide where the column ends.
     splitHere fl ps k snaps
       | k == 0 = (fl0, Just (SFull, (b, cur)))
-      | scBody sc && isStart && not emptyBefore && ppKeepLines pp && fitsColumn =
+      | keeps && isStart && movable && ppKeepLines pp && fitsColumn =
           (fl0, Just (SFull, (b, BCStart)))
-      | scBody sc && ppWidowControl pp && firstLine && k == 1 && not emptyBefore =
+      | keeps && ppWidowControl pp && firstLine && k == 1 && movable =
           (fl0, Just (SFull, (b, BCStart)))
-      | scBody sc && ppWidowControl pp && k >= 2 && remainingOne ps =
+      | keeps && ppWidowControl pp && k >= 2 && remainingOne ps =
           case snaps of
             ((flB, psB) : _)
-              | k - 1 == 1 && firstLine && not emptyBefore -> (fl0, Just (SFull, (b, BCStart)))
+              | k - 1 == 1 && firstLine && movable -> (fl0, Just (SFull, (b, BCStart)))
               | otherwise -> stopAt flB psB (k - 1) SFull
             [] -> stopAt fl ps k SFull
       | otherwise = stopAt fl ps k SFull
@@ -1382,6 +1387,12 @@ placePar cx sc story b p cur geo fl0
                     Nothing -> True
                     Just l -> go (acc + lnH l) (lnNext l) (n + 1 :: Int)
           in go placedH ps 0
+    -- Keep rules hold in the body only: a row splits wherever its cells'
+    -- lines fall (LibreOffice, measured; not in notes, headers or boxes).
+    keeps = scBody sc
+    -- Moving the paragraph on is allowed when something precedes it here,
+    -- or, in a cell, when the cell need not take a line (its row can move).
+    movable = not emptyBefore || (not (scBody sc) && not (gForce geo))
     remainingOne ps = case nextLine cx sc p 0 colW (0, colW) 0 ps of
       Just l -> case nextLine cx sc p 0 colW (0, colW) 0 (lnNext l) of
         Nothing -> True
@@ -1395,7 +1406,7 @@ placePar cx sc story b p cur geo fl0
     finishPortion :: Flow -> Int -> Twip64 -> Maybe (Stop, (Int, BlockCursor)) -> (Flow, Maybe (Stop, (Int, BlockCursor)))
     finishPortion fl k y stopR =
       let botB = if joinedNext && stopR == Nothing then noBorder else pbdBottom bd
-          botExtra = if borderVisible botB && k > 0 then bdSpace botB + bdWidth botB else 0
+          botExtra = if borderVisible botB && k > 0 then bdSpace botB + borderSpan botB else 0
           yEnd = y + botExtra
           deco = if k > 0 then parDecor cx p (gX geo) colW boxTop yEnd topB botB else ([], [])
           fl' = fl { flY = yEnd
@@ -1444,10 +1455,10 @@ parDecor _ p colX colW top bottom topB botB =
       bd = ppBorders pp
       (il, ir, _) = indents p
       lB = pbdLeft bd; rB = pbdRight bd
-      xL = colX + il - (if borderVisible lB then bdSpace lB + bdWidth lB else 0)
-      xR = colX + colW - ir + (if borderVisible rB then bdSpace rB + bdWidth rB else 0)
+      xL = colX + il - (if borderVisible lB then bdSpace lB + borderSpan lB else 0)
+      xR = colX + colW - ir + (if borderVisible rB then bdSpace rB + borderSpan rB else 0)
       shade = [ ItRect (Box xL top (max 0 (xR - xL)) (max 0 (bottom - top))) c | Just c <- [ppShade pp] ]
-      half x = bdWidth x `div` 2
+      half x = borderSpan x `div` 2
       rules = [ ItRule (Rule xL (top + half topB) xR (top + half topB) topB) | borderVisible topB ]
            ++ [ ItRule (Rule xL (bottom - half botB) xR (bottom - half botB) botB) | borderVisible botB ]
            ++ [ ItRule (Rule (xL + half lB) top (xL + half lB) bottom lB) | borderVisible lB ]
