@@ -362,7 +362,9 @@ pdfDocSnapshot path pd = (blankReadOnlyDoc path) { docPdf = Just pd }
 refreshPdf :: Editor -> Editor
 refreshPdf ed = case edPdf ed of
   -- (a DOCX page view's fit-width geometry follows the window the same way)
-  Nothing | isJust (edDocx ed) -> stripSync ed
+  -- (and a goal set while it was elsewhere, say by the capability probe
+  -- switching it to its pages, lands once there is somewhere to land)
+  Nothing | isJust (edDocx ed) -> resolveGoal (stripSync ed)
           | otherwise -> ed
   Just pd ->
     let lo = computeLayout ed
