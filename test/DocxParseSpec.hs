@@ -53,6 +53,7 @@ docxParseSpec check = do
   fieldTests check
   noteTests check
   objectTests check
+  objectBudgetTests check
   ordinalTests check
   miscTests check
   corpusTests check
@@ -198,10 +199,13 @@ opcTests check = do
                  && BS.index d 0 == (0 `xor` 0x88) && BS.index d 16 == (16 `xor` 0x88) && BS.index d 31 == (31 `xor` 0x12)
                  && deobfuscateFont guid d == Just font
        Nothing -> False)
-  check "opc: de-obfuscation agrees with the driver's (EditorState.deobfuscateOdttf)"
+  check "opc: de-obfuscation agrees with the driver's former copy on a normal font"
     (deobfuscateFont guid font == ES.deobfuscateOdttf guid font)
-  check "opc: de-obfuscation is total on a short font and a bad key"
-    (fmap BS.length (deobfuscateFont guid (BS.pack [1, 2, 3])) == Just 3 && isNothing (deobfuscateFont "x" font))
+  check "opc: a font shorter than 32 bytes is XORed as far as it goes; a bad key is Nothing"
+    (deobfuscateFont guid (BS.pack [1, 2, 3]) == Just (BS.pack [1 `xor` 0x88, 2 `xor` 0x77, 3 `xor` 0x66])
+       && fmap BS.unpack (deobfuscateFont guid (BS.replicate 20 0)) == Just (take 20 (cycle (maybe [] id (fontKeyBytes guid))))
+       && deobfuscateFont guid BS.empty == Just BS.empty
+       && isNothing (deobfuscateFont "x" font) && isNothing (deobfuscateFont "{1234-}" (BS.pack [1])))
 
 ------------------------------------------------------------------------------
 -- Which parts the driver reads (Fable review #2, N5)
@@ -821,6 +825,82 @@ objectTests check = do
       _ -> []
 
 ------------------------------------------------------------------------------
+-- One object part, many references (Fable review #3, B1)
+
+chartXml :: Int -> Int -> T.Text
+chartXml nser npts = T.concat
+  [ "<c:chartSpace xmlns:c=\"http://schemas.openxmlformats.org/drawingml/2006/chart\">"
+  , "<c:chart><c:plotArea><c:lineChart><c:grouping val=\"standard\"/>"
+  , T.concat [ T.concat [ "<c:ser><c:idx val=\"", tshow k, "\"/><c:order val=\"", tshow k, "\"/><c:val><c:numRef><c:numCache>"
+                        , T.concat [ "<c:pt idx=\"" <> tshow i <> "\"><c:v>" <> tshow (i `mod` 97) <> "</c:v></c:pt>" | i <- [0 .. npts - 1] ]
+                        , "</c:numCache></c:numRef></c:val></c:ser>" ] | k <- [0 .. nser - 1] ]
+  , "<c:axId val=\"1\"/><c:axId val=\"2\"/></c:lineChart>"
+  , "<c:catAx><c:axId val=\"1\"/><c:crossAx val=\"2\"/></c:catAx><c:valAx><c:axId val=\"2\"/><c:crossAx val=\"1\"/></c:valAx>"
+  , "</c:plotArea></c:chart></c:chartSpace>" ]
+  where tshow = T.pack . show
+
+chartRefXml :: T.Text -> T.Text
+chartRefXml rid = T.concat
+  [ "<w:r><w:drawing><wp:inline><wp:extent cx=\"914400\" cy=\"914400\"/><wp:docPr id=\"1\" name=\"c\"/>"
+  , "<a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/chart\">"
+  , "<c:chart xmlns:c=\"http://schemas.openxmlformats.org/drawingml/2006/chart\" r:id=\"", rid, "\"/>"
+  , "</a:graphicData></a:graphic></wp:inline></w:drawing></w:r>" ]
+
+objectBudgetTests :: (String -> Bool -> IO ()) -> IO ()
+objectBudgetTests check = do
+  let objs dm = foldDoc (Visit { vRun = \a _ _ -> a, vObj = \a o -> o : a }) [] dm
+      charts dm = [ ir | ObjChart ir <- objs dm ]
+      holders dm = [ l | ObjPlaceholder l <- objs dm ]
+      pkgWith xml n = mkPkg [("word/charts/chart1.xml", xml)] [rel "ch" "chart" "charts/chart1.xml"]
+                           (T.concat (replicate n ("<w:p>" <> chartRefXml "ch" <> "</w:p>")))
+      dmS = parseDocx (pkgWith (chartXml 2 5) 50)
+  check "budget: fifty references to one chart part are fifty charts"
+    (length (charts dmS) == 50 && null (holders dmS))
+  shared <- case charts dmS of
+    (a : rest) -> and <$> mapM (sameObj a) rest
+    [] -> pure False
+  check "budget: every reference shares one parsed chart" shared
+  -- 2 series x 10 000 points: 20 002 points a reference, so 1 000 000 admit 49.
+  let dmB = parseDocx (pkgWith (chartXml 2 10000) 120)
+  check "budget: references past the chart-point budget are placeholders, with a note"
+    (length (charts dmB) == maxDocChartPoints `div` 20002 && length (holders dmB) == 120 - length (charts dmB)
+       && any ("chart points" `T.isInfixOf`) (map T.pack (dmNotes dmB)))
+  let pad = T.replicate (maxObjectPartBytes `div` 10 + 1) "<!-- x -->"
+      dmH = parseDocx (pkgWith (chartXml 1 3 <> pad) 3)
+  check "budget: a chart part larger than maxObjectPartBytes is a placeholder without being parsed"
+    (null (charts dmH) && length (holders dmH) == 3)
+  -- SmartArt: the cached drawing behind one data part, placed many times.
+  let dsp = T.concat
+        [ "<dsp:drawing xmlns:dsp=\"http://schemas.microsoft.com/office/drawing/2008/diagram\""
+        , " xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"><dsp:spTree>"
+        , "<dsp:nvGrpSpPr><dsp:cNvPr id=\"0\" name=\"\"/><dsp:cNvGrpSpPr/></dsp:nvGrpSpPr><dsp:grpSpPr/>"
+        , "<dsp:sp modelId=\"{1}\"><dsp:nvSpPr><dsp:cNvPr id=\"1\" name=\"\"/><dsp:cNvSpPr/></dsp:nvSpPr>"
+        , "<dsp:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"914400\" cy=\"457200\"/></a:xfrm>"
+        , "<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val=\"4472C4\"/></a:solidFill></dsp:spPr></dsp:sp>"
+        , "</dsp:spTree></dsp:drawing>" ]
+      dataXml = T.concat
+        [ "<dgm:dataModel xmlns:dgm=\"http://schemas.openxmlformats.org/drawingml/2006/diagram\""
+        , " xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\""
+        , " xmlns:dsp=\"http://schemas.microsoft.com/office/drawing/2008/diagram\">"
+        , "<dgm:ptLst/><dgm:extLst><a:ext uri=\"http://schemas.microsoft.com/office/drawing/2008/diagram\">"
+        , "<dsp:dataModelExt relId=\"dr\" minVer=\"http://schemas.openxmlformats.org/drawingml/2006/diagram\"/></a:ext></dgm:extLst></dgm:dataModel>" ]
+      smartRef = T.concat
+        [ "<w:p><w:r><w:drawing><wp:inline><wp:extent cx=\"914400\" cy=\"457200\"/><wp:docPr id=\"2\" name=\"s\"/>"
+        , "<a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/diagram\">"
+        , "<dgm:relIds xmlns:dgm=\"http://schemas.openxmlformats.org/drawingml/2006/diagram\" r:dm=\"dm\" r:lo=\"lo\" r:qs=\"qs\" r:cs=\"cs\"/>"
+        , "</a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>" ]
+      dmA = parseDocx (mkPkg [("word/diagrams/data1.xml", dataXml), ("word/diagrams/drawing1.xml", dsp)]
+                             [ rel "dm" "diagramData" "diagrams/data1.xml"
+                             , rel "dr" "diagramDrawing" "diagrams/drawing1.xml" ]
+                             (T.concat (replicate 30 smartRef)))
+      drawings = [ d | ObjDrawing d <- objs dmA ]
+  check "budget: thirty placements of one SmartArt are thirty drawings" (length drawings == 30)
+  sharedA <- case drawings of
+    (a : rest) -> and <$> mapM (sameObj a) rest
+    [] -> pure False
+  check "budget: every placement of one SmartArt shares one parsed drawing" sharedA
+
+------------------------------------------------------------------------------
 -- The canonical ordinal
 
 ordinalTests :: (String -> Bool -> IO ()) -> IO ()
@@ -932,8 +1012,9 @@ pkgFromBytes bs = do
         let off = fromInteger (Z.zeOffset e)
         doff <- Z.localDataOffset (BS.take Z.localHeaderBytes (BS.drop off bs))
         Z.memberBytes e (BS.take (fromInteger (Z.zePacked e)) (BS.drop (off + doff) bs))
+      byName = M.fromList [ (Z.zeName e, e) | e <- reverse entries ]
       readAll _ [] acc = acc
-      readAll total (n : ns) acc = case Z.findEntry n entries of
+      readAll total (n : ns) acc = case M.lookup n byName of
         Nothing -> readAll total ns acc
         Just e -> case member e of
           Right b | total + BS.length b <= maxDocXmlBytes -> readAll (total + BS.length b) ns (M.insert n b acc)
