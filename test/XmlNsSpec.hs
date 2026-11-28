@@ -402,7 +402,6 @@ handOffTests :: (String -> Bool -> IO ()) -> IO ()
 handOffTests check = do
   let el = root "<anything><at all='1'/></anything>"
       cenv = ChartParseEnv defaultTheme defaultRunProps noRels
-      menv = MathParseEnv defaultRunProps "Cambria Math" (\rp _ -> rp)
   -- The canonical <w:p> ordinal (plan 4.3), pinned on a hand-built body.
   let body inner = nsEvents (T.concat
         [ "<w:document xmlns:w='", wT, "' xmlns:mc='", mcU, "' xmlns:wps='", wpsU, "' xmlns:a='", aT, "'>"
@@ -436,8 +435,6 @@ handOffTests check = do
     (noRels "rId1" == RelMissing && RelPart "word/media/a.png" "image" /= RelExternal "http://x")
   check "chart: the placeholder parseChart is total"
     (let (r, notes) = parseChart cenv el in isNothing r && not (null notes))
-  check "math: the placeholder parseMath is total"
-    (let (r, notes) = parseMath menv el in isNothing r && not (null notes))
   check "docxdraw: the placeholder parsers are total"
     (let (d, n1) = parseDrawing nullDrawParseEnv 100 100 el
          (v, n2) = parseVml nullDrawParseEnv el
