@@ -92,6 +92,44 @@ module Cmedit.Editor
   , dropPageScenes
   , pdfSourcePages
   , pdfPageSize
+    -- * DOCX page view (plan 0043)
+  , DocxState(..)
+  , PageGoal(..)
+  , PageSrc(..)
+  , pageSrc
+  , pageSrcSize
+  , pageSrcLabel
+  , pageSrcReady
+  , docxPageOn
+  , newDocxState
+  , docxPageSize
+  , docxSectSizes
+  , DocWant(..)
+  , DocxParsed(..)
+  , docxDocLoaded
+  , docxDocLoadedNew
+  , addDocxDocument
+  , docxLayoutWant
+  , docxModelParsed
+  , docxPaged
+  , docxLayoutFailed
+  , docxStale
+  , docxRepaginate
+  , docxFontsReady
+  , docxLiveEnvs
+  , docUsesTotals
+  , docxGoToPage
+  , pageViewEnd
+  , resolveGoal
+  , setGoal
+  , pageForOrd
+  , reflowParOrd
+  , parForOrd
+  , trimDocxModels
+  , docxKeepModels
+  , docxKeepBytes
+  , pageCount
+  , deobfuscateOdttf
   , pdfPan
   , pdfZoomCentre
   , pageStatus
@@ -743,7 +781,7 @@ handlePdfPageKey key pv ed
   KChar 'n'       -> turn 1
   KChar 'p'       -> turn (-1)
   KHome _         -> noEff (pdfTurnTo 1 ed)
-  KEnd _          -> noEff (pdfTurnTo (pvPages pv) ed)
+  KEnd _          -> noEff (pageViewEnd ed)
   KArrow d _
     | zoomed -> noEff (case d of
                          DLeft  -> pdfPan (-0.1) 0 ed
@@ -978,7 +1016,7 @@ pruneEntries ed = map (relabelEntry ed)
     unwantedMode a = case a of
       MAToggleRtf   -> not (isRtfFile ed)
       MAToggleSvg   -> not (isSvgFile ed || isJust (activeVec ed))
-      MATogglePageView -> isNothing (edPdf ed) || isNothing (edPageView ed)
+      MATogglePageView -> isNothing (pageSrc ed) || isNothing (edPageView ed)
       MAPageFit -> not (pageViewOn ed)
       MAPageDrag -> not (pageViewOn ed)
       MAArchiveView -> not (containerViewActive ed || containerListing ed)
@@ -1150,18 +1188,18 @@ containerRefusal ed
 -- 'Cmedit.EditorDoc.gotoLine' makes.
 goToUnitOK :: MenuAction -> Editor -> Bool
 goToUnitOK MAGoToLine ed =
-  isJust (edSheets ed) || maybe False ((> 0) . Rtf.rtfSectionCount) (edRtf ed)
+  isJust (edSheets ed) || docxPageOn ed || maybe False ((> 0) . Rtf.rtfSectionCount) (edRtf ed)
 goToUnitOK _ _ = False
 
 -- Rewrite value-carrying menu labels to show the document's current setting.
 relabelEntry :: Editor -> MenuEntry -> MenuEntry
 relabelEntry ed e = case e of
   MEItem _ acc MATogglePageView | pageViewOn ed -> MEItem "&Reflow View" acc MATogglePageView
-  MEItem _ acc MAPageFit | pageStripOn ed -> MEItem "Fit Pa&ge (PDF)" acc MAPageFit
-  MEItem _ acc MAPageDrag | maybe False ((== PageDragSelect) . pvDrag) (edPageView ed) -> MEItem "Drag &Zooms (PDF)" acc MAPageDrag
+  MEItem _ acc MAPageFit | pageStripOn ed -> MEItem "Fit Pa&ge" acc MAPageFit
+  MEItem _ acc MAPageDrag | maybe False ((== PageDragSelect) . pvDrag) (edPageView ed) -> MEItem "Drag &Zooms" acc MAPageDrag
   -- One action, two meanings: in the PDF view Go To takes a page number (see
   -- 'gotoLine'), so the menu has to say so — the dialog already does.
-  MEItem _ acc MAGoToLine | isJust (edPdf ed) ->
+  MEItem _ acc MAGoToLine | isJust (edPdf ed) || docxPageOn ed ->
     MEItem "&Go to Page\x2026" acc MAGoToLine
   -- And two more units for the same one action: a workbook's sheets, an
   -- e-book's chapters.
@@ -1173,6 +1211,10 @@ relabelEntry ed e = case e of
   -- archive, from the archive it offers the document back.
   MEItem _ acc MAArchiveView | containerListing ed ->
     MEItem "&Document View" acc MAArchiveView
+  -- A DOCX with a page view spends Alt+T on page ↔ reflow; the archive is
+  -- still a menu item away, without the accelerator.
+  MEItem lbl _ MAArchiveView | isJust (edDocx ed), isJust (edPageView ed) ->
+    MEItem lbl "" MAArchiveView
   -- Save As is an export in the buffer-less views, and says so.
   MEItem _ acc MASaveAs | isJust (edSheets ed) ->
     MEItem "&Export Sheet as CSV\x2026" acc MASaveAs
@@ -1275,7 +1317,7 @@ runAction a ed0 =
      else if pageViewOn ed && a == MASelectAll
        then noEff (pdfSelectPage ed)
      else if pageViewOn ed && a `elem` [MACut, MAPaste]
-       then noEff ed { edStatus = "A PDF is read-only \x2014 Ctrl+C copies the text selected with S and a drag" }
+       then noEff ed { edStatus = "The page view is read-only \x2014 Ctrl+C copies the text selected with S and a drag" }
      else if isJust (edPdf ed) && a `elem` pdfDisabledActions
        then noEff ed { edStatus = "Not available in the PDF view" }
      else if isJust (edPdf ed) && a `elem` [MASave, MASaveAll, MARevert]
@@ -1284,6 +1326,13 @@ runAction a ed0 =
      -- to the format, so the same guard applies — and, for a workbook, to the
      -- table actions that would edit the grid. Guarding here and not only in
      -- 'pruneEntries' is what makes the keyboard shortcuts inert too.
+     -- A DOCX's pages are laid out from the file, so its Revert re-reads the
+     -- document view (the driver re-sniffs, as Alt+T from the listing does):
+     -- what a page view refused with "changed on disk" offers.
+     else if isJust (edDocx ed) && a == MARevert
+       then case edPath ed of
+              Just p -> (ed { edStatus = "Reading the document again\x2026" }, [EffContainerView p False])
+              Nothing -> noEff ed
      else if containerViewActive ed && a `elem` containerDisabledActions
        then noEff ed { edStatus = T.pack (containerRefusal ed) }
      else case a of
@@ -1416,7 +1465,9 @@ applySettingRow k v ed = case k of
   -- Read when a PDF is opened, like the row above.
   16 -> upd (\c -> c { cfgPdfFit = if on then PageFitWidth else PageFitPage }) ed
   17 -> upd (\c -> c { cfgPdfDrag = if on then PageDragSelect else PageDragZoom }) ed
-  18 ->                                                  -- master linting switch
+  -- Read when a DOCX is opened, like the PDF rows.
+  18 -> upd (\c -> c { cfgDocxView = [PageViewAuto, PageViewPage, PageViewReflow] !! max 0 (min 2 v) }) ed
+  19 ->                                                  -- master linting switch
     let ed1 = upd (\c -> c { cfgLint = on }) ed
     -- Off means no future pass will ever clear diagnostics, so drop them
     -- everywhere now (active doc and zipper) — squiggles must not outlive
@@ -1425,8 +1476,8 @@ applySettingRow k v ed = case k of
        else ed1 { edDiags = []
                 , edBefore = map (\d -> d { docDiags = [] }) (edBefore ed1)
                 , edAfter  = map (\d -> d { docDiags = [] }) (edAfter ed1) }
-  _ | k >= 19, k - 19 < length linters ->                -- one row per linter
-        let lid = linId (linters !! (k - 19))
+  _ | k >= 20, k - 20 < length linters ->                -- one row per linter
+        let lid = linId (linters !! (k - 20))
             ed1 = upd (\c -> c { cfgLintOn = setLintOn lid on (cfgLintOn c) }) ed
         -- Turning a linter off immediately drops its squiggles on the active
         -- doc; zipper docs refresh on their next lint pass.
@@ -1594,6 +1645,8 @@ dispatchKey key ed = case edFocus ed of
   -- Image view is a separate mode (like CSV) and takes priority over text/CSV.
   FEdit | Just idoc <- edImage ed -> handleImageKey key idoc ed
   FEdit | Just pg <- edPager ed    -> handlePagerKey key pg ed
+        -- a DOCX's page view is a mode of its reflow view, so it comes first
+        | docxPageOn ed, Just pv <- edPageView ed -> handlePdfPageKey key pv ed
         | Just rd <- edRtf ed      -> handleRtfKey key rd ed
         | Just pd <- edPdf ed      -> handlePdfKey key pd ed
   FEdit    -> case edCsv ed of
@@ -1737,7 +1790,8 @@ handleAlt c ed = case c of
   -- picture whose file was renamed (to .rtf, .csv, ...) must still be able
   -- to go back to its text.
   't' | isJust (activeVec ed) -> runAction MAToggleSvg ed
-      | isJust (edPdf ed) && isJust (edPageView ed) -> runAction MATogglePageView ed
+      -- (a DOCX's page view first: its archive listing stays in the View menu)
+      | isJust (pageSrc ed) && isJust (edPageView ed) -> runAction MATogglePageView ed
       | containerViewActive ed || containerListing ed -> runAction MAArchiveView ed
       | isRtfFile ed -> runAction MAToggleRtf ed
       | isSvgFile ed -> runAction MAToggleSvg ed
@@ -2216,6 +2270,14 @@ scrollBarTo row ed = case scrollBarInfo ed of
          then case edSearch ed of
                 Just ss -> ed { edSearch = Just ss { ssTop = target } }
                 Nothing -> ed
+         -- (the page view's bar measures pages: see 'scrollBarInfo'; it is
+         -- checked before the reflow view a DOCX's page view sits beside)
+         else if pageStripOn ed then case stripState ed of
+           Just (_, _, g, _, pan) ->
+             let end = St.anchorFraction g (St.maxAnchor g)
+             in stripSet g (St.fractionAnchor g (end * fromIntegral target / fromIntegral (max 1 (total - h)))) pan ed
+           Nothing -> ed
+         else if pageViewOn ed then pdfTurnTo (target `div` max 1 h + 1) ed
          else case edCsv ed of
            Just v  -> csvPut (Csv.clearSel
                         (Csv.setCursor (min (Csv.nRows v - 1) target) (csvCurCol v) v)) ed
@@ -2224,11 +2286,6 @@ scrollBarTo row ed = case scrollBarInfo ed of
            Nothing -> case edRtf ed of
              Just rd -> ed { edRtf = Just (Rtf.rtfClamp (rtfHeight ed) rd { rdTop = target }) }
              Nothing -> case edPdf ed of
-               -- (the page view's bar measures pages: see 'scrollBarInfo')
-               Just _ | pageStripOn ed, Just (_, _, g, _, pan) <- stripState ed ->
-                 let end = St.anchorFraction g (St.maxAnchor g)
-                 in stripSet g (St.fractionAnchor g (end * fromIntegral target / fromIntegral (max 1 (total - h)))) pan ed
-               Just _ | pageViewOn ed -> pdfTurnTo (target `div` max 1 h + 1) ed
                Just pd -> ed { edPdf = Just (Pdf.pdfClamp (pdfHeight ed) pd { pdTop = target }) }
                Nothing -> scrollLine (target - edTop ed) ed
 

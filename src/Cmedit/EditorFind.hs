@@ -1073,7 +1073,7 @@ stagedDoc path lr buf' = Document
   , docRedo = Seq.empty, docLastEdit = EKNone
   , docOverwrite = False, docDiscard = False
   , docCsv = Nothing, docCsvStash = Nothing, docImage = Nothing, docSvgStash = Nothing, docPageView = Nothing
-  , docPager = Nothing, docRtf = Nothing, docSheets = Nothing, docPdf = Nothing
+  , docPager = Nothing, docRtf = Nothing, docSheets = Nothing, docPdf = Nothing, docDocx = Nothing
   , docHlCache = Nothing
   , docDiags = []
   -- Titled (so the id is unused) and modified with no journal yet: the

@@ -964,6 +964,11 @@ renderEditorCore mrc ed = runST $ do
         Just idoc -> drawImage ed idoc lo arr >> pure (Nothing, emptyRenderCache)
         Nothing   -> case edPager ed of
           Just pg -> drawPager th ed pg lo arr >> pure (Nothing, emptyRenderCache)
+          -- a DOCX's page view is a mode of its reflow view: drawn instead
+          Nothing | docxPageOn ed, pageStripOn ed ->
+                      drawPageStrip ed lo arr >> pure (Nothing, emptyRenderCache)
+                  | docxPageOn ed, Just pic <- activePicture ed ->
+                      drawImage ed pic lo arr >> drawPdfPageSel ed lo arr >> pure (Nothing, emptyRenderCache)
           Nothing -> case edRtf ed of
             Just rd -> drawRtf th ed rd lo arr >> pure (Nothing, emptyRenderCache)
             Nothing -> case edPdf ed of
@@ -1057,7 +1062,7 @@ sanitizeGrid arr cols rows = forM_ [0 .. rows - 1] $ \r -> row (r * cols) 0
 scrollHintFor :: Editor -> Layout -> Maybe ScrollHint
 scrollHintFor ed lo
   | edSearchMode ed || isJust (edImage ed) || isJust (edCsv ed) || isJust (edPdf ed)
-      || edWordWrap ed = Nothing
+      || pageViewOn ed || edWordWrap ed = Nothing
   | loTextHeight lo < 4 = Nothing
   | otherwise = Just ScrollHint
       { shTop    = loTextTop lo
@@ -3507,6 +3512,7 @@ computeCursor ed lo = case edFocus ed of
   -- screen. What it does have is its own selection, and while one is being
   -- made its caret is the one thing on screen worth pointing at — exactly the
   -- PDF view's rule below, and for the same reason.
+  FEdit | pageViewOn ed -> Nothing
   FEdit | Just rd <- edRtf ed ->
     case rdAnchor rd of
       Nothing -> Nothing
@@ -3519,8 +3525,8 @@ computeCursor ed lo = case edFocus ed of
   -- The PDF view has no buffer for a cursor to sit in — but it does have a
   -- selection, and while one is being made the caret is the one thing on
   -- screen worth pointing at. With no selection it goes back to having no
-  -- position at all, so no cursor is shown.
-  FEdit | pageViewOn ed -> Nothing
+  -- position at all, so no cursor is shown. (The page view, of either
+  -- format, has none: it was answered above, before the reflow views.)
   FEdit | Just pd <- edPdf ed ->
     case pdAnchor pd of
       Nothing -> Nothing
