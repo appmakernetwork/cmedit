@@ -1045,13 +1045,15 @@ chartPoints ir = sum [ 1 + length (serVals s) + length (serSizes s) + catLen (se
 maxDocChartPoints, maxDocShapes, maxDocChartXmlBytes, maxObjectPartBytes :: Int
 maxDocChartPoints = 1000000
 maxDocShapes = 200000
-maxDocChartXmlBytes = 4 * 1024 * 1024
+maxDocChartXmlBytes = 16 * 1024 * 1024
 
 -- | One chart or SmartArt cached-drawing part larger than this is a
--- placeholder without being parsed (a 10 000-point, four-series chart is
--- about 1.5 MB of XML; a part past this would be cut by the tree budget
--- anyway, after seconds of tokenising).
-maxObjectPartBytes = 4 * 1024 * 1024
+-- placeholder without being parsed. Equal to @Cmedit.Zip.maxMemberBytes@:
+-- the largest single part a driver reads, so any one chart a document has
+-- is drawn (a 40-series, 10 000-point chart is 14 MB of XML and parses in
+-- about 1.5 s), while 'maxDocChartXmlBytes' bounds what all of them cost
+-- together.
+maxObjectPartBytes = 16 * 1024 * 1024
 
 -- Charge an object element (the child of an @a:graphicData@, a @w:pict@)
 -- for everything it will build, before building it: the chart parts it
