@@ -200,8 +200,8 @@ glyphRunCmds key ft fid em hs col pos = case lookupFace ft fid of
             base = composeA (scaleA sx (-em)) (composeA shear (fontMatrix fnt))
             one dx (gid, x, y) = Glyph (composeA (translateA (x + dx) y) base) (key fid gid) (glyphPath fnt gid)
             copies = if dfSynthBold f then [0, em * 0.035] else [0]
-            gl = [ one dx p | dx <- copies, p <- pos ]
-        in [CGlyphs (Affine 1 0 0 1 0 0) (PSolid col) gl]
+            gl = [ one dx p | dx <- copies, p@(gid, _, _) <- pos, gid >= 0 ]
+        in [CGlyphs (Affine 1 0 0 1 0 0) (PSolid col) gl | not (null gl)]
 
 -- | An automatic text colour over a background: black, or white over a dark
 -- one.
@@ -913,6 +913,7 @@ data Flow = Flow
   , flPre      :: !(M.Map (Int, Int) Box)
   , flLog      :: [((Int, Int), Box)]
   , flReflow   :: !Bool
+  , flBandMax  :: !Twip64         -- ^ The lowest column bottom of the band so far.
   }
 
 emptyFlow :: Twip64 -> Flow
@@ -920,7 +921,7 @@ emptyFlow y = Flow
   { flY = y, flItems = [], flBehind = [], flFront = [], flColEmpty = True, flPageBody = False
   , flLines = 0, flPrev = Nothing, flAfter = 0, flNatTop = False, flCounter = 1, flNotes = emptyNotes
   , flExcl = [], flFloatN = 0, flKeepUntil = -1, flRefsOut = [], flPNotes = [], flPre = M.empty
-  , flLog = [], flReflow = False }
+  , flLog = [], flReflow = False, flBandMax = 0 }
 
 data Stop = SFull | SColBreak | SPageBreak | SEnd
   deriving (Eq, Show)
@@ -945,11 +946,12 @@ flowBlocks cx sc story limit geo = go
       | flLines fl >= lcMaxLines (cxCaps cx) = (note "line cap reached on a page" fl, SFull, (b, cur))
       | otherwise = case Seq.index story b of
           BPar p
-            | needKeep p cur fl ->
+            | needKeep b p cur fl ->
                 let c = chainEnd b
-                    (_, st, (b', cur')) = flowBlocks cx sc story (c + 1) geo fl { flKeepUntil = c } (b, BCStart)
-                    ok = st == SEnd || st == SPageBreak || st == SColBreak || b' > c || (b' == c && notStart cur')
-                in if ok then par p fl { flKeepUntil = c } else (fl, SFull, (b, BCStart))
+                    fits f = let (_, st, (b', cur')) = flowBlocks cx sc story (c + 1) geo f { flKeepUntil = c } (b, BCStart)
+                             in st == SEnd || st == SPageBreak || st == SColBreak || b' > c || (b' == c && notStart cur')
+                    fresh = fl { flY = gTop geo, flColEmpty = True, flItems = [], flPrev = Nothing, flAfter = 0 }
+                in if fits fl || not (fits fresh) then par p fl { flKeepUntil = c } else (fl, SFull, (b, BCStart))
             | otherwise -> par p fl
           BTable t -> table t fl
       where
@@ -977,10 +979,9 @@ flowBlocks cx sc story limit geo = go
     notStart c = case c of
       BCStart -> False
       _ -> True
-    needKeep p cur fl = scBody sc && ppKeepNext (parProps p) && notStartC cur && not (flColEmpty fl)
-                        && b0ok
-      where b0ok = True
-            notStartC c = case c of
+    needKeep b p cur fl = scBody sc && ppKeepNext (parProps p) && notStartC cur && not (flColEmpty fl)
+                          && b > flKeepUntil fl
+      where notStartC c = case c of
               BCStart -> True
               _ -> False
     chainEnd b = let lim = min (n - 1) (min (limit - 1) (b + 64))
@@ -1845,7 +1846,8 @@ pageFlow cx pc fl0 pos0 band0 col0 = loop fl0 pos0 band0 col0 [] (fl0, pos0)
     -- A column is full or broken: the next one in the band, or the page ends.
     nextCol fl pos band col seps start natural
       | col + 1 < nCols band =
-          let fl' = fl { flY = bdTop band, flColEmpty = True, flPrev = Nothing, flAfter = 0, flNatTop = natural }
+          let fl' = fl { flY = bdTop band, flColEmpty = True, flPrev = Nothing, flAfter = 0, flNatTop = natural
+                       , flBandMax = max (flBandMax fl) (flY fl) }
           in loop fl' pos band (col + 1) seps start
       | otherwise = finish fl pos (if natural then EndNatural else EndExplicit) band seps
 
@@ -1870,7 +1872,7 @@ pageFlow cx pc fl0 pos0 band0 col0 = loop fl0 pos0 band0 col0 [] (fl0, pos0)
                      band' = bandFor dm body s' yB
                      seps' = seps ++ sepsOf band yB
                      notes' = freezeAreas (boxBottom body) (bdCols band) (flNotes flB)
-                     flN = resetCtr flB { flY = yB, flNotes = notes', flColEmpty = not (flPageBody flB) }
+                     flN = resetCtr flB { flY = yB, flNotes = notes', flColEmpty = not (flPageBody flB), flBandMax = 0 }
                  in loop flN (PBody nb BCStart) band' 0 seps' (flN, PBody nb BCStart)
                SbNextColumn | col + 1 < nCols band ->
                  nextCol fl (PBody nb BCStart) band col seps start False
@@ -1886,7 +1888,7 @@ pageFlow cx pc fl0 pos0 band0 col0 = loop fl0 pos0 band0 col0 [] (fl0, pos0)
                 let bandT = band
                     body' = body { bxH = (bdTop band + hgt) - bxY body }
                     pcT = pc { pcBody = body' }
-                    (flT, posT, _, _, _) = pageFlowBand cx pcT flStart posStart bandT
+                    (flT, posT, _, _, _) = pageFlowBand cx pcT flStart { flBandMax = 0 } posStart bandT
                 in (flT, endsSection posT)
               endsSection p = case p of
                 PBody b _ -> b >= secEnd dm (bdSect band)
@@ -1898,9 +1900,9 @@ pageFlow cx pc fl0 pos0 band0 col0 = loop fl0 pos0 band0 col0 [] (fl0, pos0)
                         (flT, ok) = trial mid
                     in if ok then search lo mid (Just (mid, flT)) (k - 1) else search mid hi best (k - 1)
           in case search lo0 hi0 Nothing 14 of
-               Just (hgt, flT) -> (flT, bdTop band + hgt)
+               Just (_, flT) -> (flT, max (bdTop band) (flBandMax flT))
                Nothing -> (fl, maxColY fl band)
-    maxColY fl _ = flY fl
+    maxColY fl _ = max (flY fl) (flBandMax fl)
 
     finish fl pos end band seps =
       (fl, pos, end, seps ++ sepsOf band (boxBottom body - nsFrozenH (flNotes fl)), band)
@@ -1922,9 +1924,10 @@ pageFlowBand cx pc fl pos band = go fl pos 0
             sc = (storyCx dm s (psSectPage (pcPS pc))) { scBody = True, scRefs = True }
             (f', stop, (b', cur')) = flowBlocks cx sc (dmBlocks dm) (secEnd dm s) geo f (b, cur)
         in case stop of
-             SEnd -> (f', PBody b' cur', EndDone, [], band)
+             SEnd -> (f' { flBandMax = max (flBandMax f') (flY f') }, PBody b' cur', EndDone, [], band)
              _ | col + 1 < length (bdCols band) ->
-                   go f' { flY = bdTop band, flColEmpty = True, flPrev = Nothing, flAfter = 0, flNatTop = True } (PBody b' cur') (col + 1)
+                   go f' { flY = bdTop band, flColEmpty = True, flPrev = Nothing, flAfter = 0, flNatTop = True
+                         , flBandMax = max (flBandMax f') (flY f') } (PBody b' cur') (col + 1)
                | otherwise -> (f', PBody b' cur', EndNatural, [], band)
       _ -> (f, p, EndDone, [], band)
 

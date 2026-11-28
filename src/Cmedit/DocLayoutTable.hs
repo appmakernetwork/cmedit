@@ -341,7 +341,8 @@ layoutTable env t colX colW y0 bottom cur ctr0 =
                 fits = rowBottom <= bottom && allComplete
                 noSplit = rowCantSplit r || any (rotated . csCell) slots || isExactRow r
                 fitsEmpty = h <= tePageH env
-            in if fits || (forceNow && noSplit)
+                rotatedRow = any (rotated . csCell) slots
+            in if fits || (forceNow && rotatedRow)
                  then
                    let (u, it, ov) = placeRow i y rowBottom ownLay openLay False
                        newOpens = [ Open s y | (s, _) <- ownLay, csEnd s > i ]

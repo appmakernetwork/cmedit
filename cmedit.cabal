@@ -116,6 +116,8 @@ library
                       Cmedit.DocObject
                       Cmedit.DocLayoutTypes
                       Cmedit.DocLayout
+                      Cmedit.DocLayoutFloat
+                      Cmedit.DocLayoutTable
                       Cmedit.DocPaint
                       Cmedit.DocxParse
                       Cmedit.Chart
@@ -179,6 +181,7 @@ test-suite cmedit-test
                       DocModelSpec
                       TextShapeSpec
                       XmlNsSpec
+                      DocLayoutSpec
                       DocxDrawSpec
                       DocxChartSpec
                       DocxMathSpec
