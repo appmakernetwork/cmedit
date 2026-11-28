@@ -610,7 +610,7 @@ lineMetricsOf cx p withMark us lbl =
   in (mx (\(a, _, _) -> a), mx (\(_, d, _) -> d), mx (\(_, _, g) -> g))
 
 -- Height and baseline offset of a line from its metrics, the paragraph's
--- line rule and the grid. The extra of a taller rule goes above the text.
+-- line rule and the grid. The extra of a taller rule goes below the text.
 lineBox :: SCx -> Par -> (Twip64, Twip64, Twip64) -> (Twip64, Twip64)
 lineBox sc p (asc, desc, gap) =
   let natural = asc + desc + gap
@@ -623,7 +623,13 @@ lineBox sc p (asc, desc, gap) =
       snap = pitch > 0 && ppSnapToGrid pp && not (isExact (ppLine pp))
       h1 = if snap then ((h0 + pitch - 1) `div` pitch) * pitch else h0
       h = max twip64PerPt h1
-      base = if snap then (h1 - h0) `div` 2 + h0 - desc - gap else h0 - desc - gap
+      -- The baseline sits the gap and the ascent below the top; a taller
+      -- rule's extra goes below the text (LibreOffice's model; the oracle).
+      -- An exact rule smaller than the text keeps the descent at the bottom.
+      base0 = case ppLine pp of
+        LineExact _ | h0 < natural -> h0 - desc
+        _ -> gap + asc
+      base = if snap then (h1 - h0) `div` 2 + base0 else base0
   in (h, base)
   where isExact l = case l of
           LineExact _ -> True
@@ -1175,7 +1181,9 @@ placePar cx sc story b p cur geo fl0
     topB | joinedPrev = pbdBetween bd
          | otherwise = pbdTop bd
     topExtra = if borderVisible topB then bdSpace topB + bdWidth topB else 0
-    y0 = flY fl0 + afterPrev + before
+    -- Space after the previous paragraph and before this one collapse to
+    -- the larger.
+    y0 = flY fl0 + max afterPrev before
     boxTop = y0
     -- Floats.
     flF = placeFloats cx sc b p placed0 geo boxTop fl0
