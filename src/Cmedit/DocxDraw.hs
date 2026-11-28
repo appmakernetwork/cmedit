@@ -40,6 +40,7 @@ module Cmedit.DocxDraw
   , xfrmToAffine
   , TextBoxFrame(..)
   , drawingTextBoxes
+  , drawingTextBoxesWith
   ) where
 
 import Data.List (foldl', nub, sortOn)
@@ -1622,7 +1623,13 @@ data TextBoxFrame = TextBoxFrame
 -- painter make the text of text boxes selectable. The callback gives a
 -- column's content height for a spec (the painter's block layout).
 drawingTextBoxes :: (BoxSpec -> Seq Block -> Twip64) -> Drawing -> Twip64 -> Twip64 -> [TextBoxFrame]
-drawingTextBoxes heightOf dr w0 h0 =
+drawingTextBoxes heightOf dr w h = map fst (drawingTextBoxesWith (\sp bs -> (heightOf sp bs, ())) dr w h)
+
+-- | 'drawingTextBoxes' with a callback that also returns the layout it
+-- made, handed back beside each frame: the painter lays each box out once
+-- and uses that layout for the height, the drawing and the selection.
+drawingTextBoxesWith :: (BoxSpec -> Seq Block -> (Twip64, a)) -> Drawing -> Twip64 -> Twip64 -> [(TextBoxFrame, a)]
+drawingTextBoxesWith layOf dr w0 h0 =
   let w = max 0 w0
       h = max 0 h0
       dw = drW dr
@@ -1633,7 +1640,6 @@ drawingTextBoxes heightOf dr w0 h0 =
           | otherwise = identityA
   in if w <= 0 && h <= 0 then [] else go top 0 (take maxShapesPerDrawing (drShapes dr))
   where
-    go :: Affine -> Int -> [Shape] -> [TextBoxFrame]
     go m depth shapes
       | depth >= maxShapeNestDepth = []
       | otherwise = concatMap (one m depth) shapes
@@ -1656,8 +1662,8 @@ drawingTextBoxes heightOf dr w0 h0 =
                        GeomPreset name avs -> grTextRect (evalPreset name avs bw bh)
                        GeomCustom avs gds paths -> grTextRect (evalCustom avs gds paths bw bh)
                      spec = textBoxSpec style mTr tb bw bh
-                     blH = heightOf spec (tbBlocks tb)
-                 in [TextBoxFrame (mat `composeA` textBoxMatrix xf mTr tb bw bh blH) spec (tbBlocks tb)]
+                     (blH, lay) = layOf spec (tbBlocks tb)
+                 in [(TextBoxFrame (mat `composeA` textBoxMatrix xf mTr tb bw bh blH) spec (tbBlocks tb), lay)]
            _ -> []
 
 ------------------------------------------------------------------------------

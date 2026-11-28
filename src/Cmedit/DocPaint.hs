@@ -32,13 +32,14 @@ module Cmedit.DocPaint
 import Data.List (foldl')
 import qualified Data.Map.Strict as M
 import qualified Data.Text as T
+import Data.Sequence (Seq)
 
 import Cmedit.Chart (renderChart)
 import Cmedit.DocLayout (autoColor, docTextKit, glyphRunCmds, layoutBox)
 import Cmedit.DocLayoutTypes
 import Cmedit.DocModel
 import Cmedit.DocObject (ObjResult(..), TextKit, placeholderObj)
-import Cmedit.DocxDraw (BoxLayout(..), BoxSpec(..), DrawEnv(..), TextBoxFrame(..), drawingTextBoxes, renderDrawing)
+import Cmedit.DocxDraw (BoxLayout(..), BoxSpec(..), DrawEnv(..), TextBoxFrame(..), drawingTextBoxesWith, renderDrawing)
 import Cmedit.Geom (Affine(..), Pt(..), Rect(..), Seg(..), composeA, identityA, rectPath, scaleA, translateA)
 import Cmedit.Image (Image(..))
 import Cmedit.MathLayout (layoutMath)
@@ -85,11 +86,12 @@ paintPage pe dm pl =
       h = twip64ToPt (max 0 (layH pl))
       paper = CFill identityA NonZero (PSolid white) (rectPath 0 0 w h)
       layers = [layBehind pl, layHeader pl, layFooter pl, layBody pl, layFootnotes pl, layFront pl]
-      (cmdss, notess) = unzip (map (itemCmds pe dm 0) (concat layers))
+      cache = boxCache pe dm (pageItems pl)
+      (cmdss, notess) = unzip (map (itemCmdsC cache pe dm 0) (concat layers))
       cmds = cmdss
       notes = concat notess
       allNotes = dedup (layNotes pl ++ notes ++ ftNotes (leFaces (peEnv pe)))
-      glyphs = pageGlyphs pe (pageTextFlow pe dm pl)
+      glyphs = pageGlyphs pe (pageTextFlowC cache pe dm pl)
   in ( Scene { scBounds = Rect 0 0 w h, scCmds = paper : concat cmds, scNotes = allNotes }, glyphs )
 
 dedup :: [String] -> [String]
@@ -103,16 +105,19 @@ pt = twip64ToPt
 
 -- | One item's commands (and notes), at a text-box nesting depth.
 itemCmds :: PaintEnv -> DocModel -> Int -> Item -> ([Cmd], [String])
-itemCmds pe dm depth it = case it of
+itemCmds = itemCmdsC M.empty
+
+itemCmdsC :: BoxCache -> PaintEnv -> DocModel -> Int -> Item -> ([Cmd], [String])
+itemCmdsC cache pe dm depth it = case it of
   ItGlyphs pr -> (runCmds ft pr, [])
   ItRect b c
     | bxW b > 0 && bxH b > 0 -> ([CFill identityA NonZero (PSolid c) (rectPath (pt (bxX b)) (pt (bxY b)) (pt (bxW b)) (pt (bxH b)))], [])
     | otherwise -> ([], [])
   ItRule r -> (ruleCmds r, [])
-  ItObject o -> objectCmds pe dm depth o
+  ItObject o -> objectCmds cache pe dm depth o
   ItField f -> (fieldCmds pe ft f, [])
   ItFrame fr kids ->
-    let (css, nss) = unzip (map (itemCmds pe dm depth) kids)
+    let (css, nss) = unzip (map (itemCmdsC cache pe dm depth) kids)
         cs = concat css
         ns = concat nss
         m = composeA (translateA (pt (frX fr)) (pt (frY fr))) (turnA (frTurn fr))
@@ -222,13 +227,18 @@ kitOf :: PaintEnv -> TextKit
 kitOf pe = docTextKit faceGlyphKey (leFaces (peEnv pe))
 
 -- An object in its box.
-objectCmds :: PaintEnv -> DocModel -> Int -> PlacedObj -> ([Cmd], [String])
-objectCmds pe dm depth po =
+objectCmds :: BoxCache -> PaintEnv -> DocModel -> Int -> PlacedObj -> ([Cmd], [String])
+objectCmds cache pe dm depth po =
   let b = poBox po
       bw = max 0 (bxW b); bh = max 0 (bxH b)
       place r = ([CTransform (translateA (pt (bxX b)) (pt (bxY b))) (orCmds r) | not (null (orCmds r))], orNotes r)
   in case poObject po of
        ObjImage r -> imageCmds pe po r
+       -- A page-level drawing reuses the text-box layouts its selection
+       -- text was made from (each box is laid out once per page).
+       ObjDrawing d | depth == 0 ->
+         let laid = [ (tfSpec f, tfBlocks f, l) | (f, l) <- cachedBoxes cache pe dm po ]
+         in place (renderDrawing (drawEnvWith laid pe dm depth) d bw bh)
        other -> place (renderObject pe dm depth (poProps po) (poAvail po) other bw bh)
 
 -- Render a non-picture object (or a picture, for a drawing's nested
@@ -245,10 +255,18 @@ renderObject pe dm depth rp avail o bw bh = case o of
   where kit = kitOf pe
 
 drawEnv :: PaintEnv -> DocModel -> Int -> DrawEnv
-drawEnv pe dm depth = DrawEnv
+drawEnv = drawEnvWith []
+
+-- A drawing environment whose block layout first looks among layouts
+-- already made for this drawing (by spec and blocks).
+drawEnvWith :: [(BoxSpec, Seq Block, (Twip64, [Item], [String]))] -> PaintEnv -> DocModel -> Int -> DrawEnv
+drawEnvWith laid pe dm depth = DrawEnv
   { deKit = kitOf pe
   , deLayout = \spec blocks ->
-      let (items, h, notes) = layoutBox (peEnv pe) dm (depth + 1) (bsWidth spec) (bsWrap spec) (bsBackground spec) blocks
+      let (h, items, notes) = case [ l | (sp, bs, l) <- laid, sp == spec, bs == blocks ] of
+            (l : _) -> l
+            [] -> let (is, hh, ns) = layoutBox (peEnv pe) dm (depth + 1) (bsWidth spec) (bsWrap spec) (bsBackground spec) blocks
+                  in (hh, is, ns)
           (css, nss) = unzip (map (itemCmds pe dm (depth + 1)) items)
           cs = concat css
           ns = concat nss
@@ -302,28 +320,57 @@ imageCmds pe po r =
 -- transformed frame ('Left' with the matrix from box-layout points to page
 -- points).
 pageTextFlow :: PaintEnv -> DocModel -> PageLayout -> [Either (Affine, [Item]) Item]
-pageTextFlow pe dm pl = concatMap expand (concat [layHeader pl, layBody pl, layFootnotes pl, layFooter pl])
+pageTextFlow pe dm pl = pageTextFlowC (boxCache pe dm (pageItems pl)) pe dm pl
+
+pageTextFlowC :: BoxCache -> PaintEnv -> DocModel -> PageLayout -> [Either (Affine, [Item]) Item]
+pageTextFlowC cache pe dm pl = concatMap expand (concat [layHeader pl, layBody pl, layFootnotes pl, layFooter pl])
   ++ concatMap boxesOnly (layBehind pl ++ layFront pl)
   where
     expand it = Right it : boxesOnly it
     boxesOnly it = case it of
-      ItObject po -> map Left (objectText pe dm po)
+      ItObject po -> map Left (boxText po (cachedBoxes cache pe dm po))
       _ -> []
+
+-- The page's drawings' text boxes, each laid out once, keyed by where the
+-- drawing is placed (the object itself settles a tie).
+type BoxCache = M.Map (Twip64, Twip64, Twip64, Twip64) [(Object, [(TextBoxFrame, (Twip64, [Item], [String]))])]
+
+boxCache :: PaintEnv -> DocModel -> [Item] -> BoxCache
+boxCache pe dm items = M.fromListWith (++)
+  [ (boxKey (poBox po), [(poObject po, objectBoxes pe dm po)]) | ItObject po <- items, isDrawing (poObject po) ]
+  where isDrawing o = case o of
+          ObjDrawing _ -> True
+          _ -> False
+
+boxKey :: Box -> (Twip64, Twip64, Twip64, Twip64)
+boxKey b = (bxX b, bxY b, bxW b, bxH b)
+
+cachedBoxes :: BoxCache -> PaintEnv -> DocModel -> PlacedObj -> [(TextBoxFrame, (Twip64, [Item], [String]))]
+cachedBoxes cache pe dm po = case M.lookup (boxKey (poBox po)) cache of
+  Just cands | Just bs <- lookup (poObject po) cands -> bs
+  _ -> objectBoxes pe dm po
+
+-- Every text box of a placed drawing, laid out once (at text-box depth 1).
+objectBoxes :: PaintEnv -> DocModel -> PlacedObj -> [(TextBoxFrame, (Twip64, [Item], [String]))]
+objectBoxes pe dm po = case poObject po of
+  ObjDrawing d ->
+    let b = poBox po
+        lay spec blocks = let (items, h, notes) = layoutBox (peEnv pe) dm 1 (bsWidth spec) (bsWrap spec) (bsBackground spec) blocks
+                          in (h, (h, items, notes))
+    in drawingTextBoxesWith lay d (bxW b) (bxH b)
+  _ -> []
+
+boxText :: PlacedObj -> [(TextBoxFrame, (Twip64, [Item], [String]))] -> [(Affine, [Item])]
+boxText po bs =
+  let b = poBox po
+      place = translateA (pt (bxX b)) (pt (bxY b))
+  in [ (composeA place (tfMatrix f), items) | (f, (_, items, _)) <- bs ]
 
 -- | The laid-out text of a placed object's text boxes, each with the matrix
 -- from its box-layout space (points) to page points. Empty for anything but
 -- a drawing.
 objectText :: PaintEnv -> DocModel -> PlacedObj -> [(Affine, [Item])]
-objectText pe dm po = case poObject po of
-  ObjDrawing d ->
-    let b = poBox po
-        place = translateA (pt (bxX b)) (pt (bxY b))
-        lay spec blocks = layoutBox (peEnv pe) dm 1 (bsWidth spec) (bsWrap spec) (bsBackground spec) blocks
-        heightOf spec blocks = let (_, h, _) = lay spec blocks in h
-    in [ (composeA place (tfMatrix f), items)
-       | f <- drawingTextBoxes heightOf d (bxW b) (bxH b)
-       , let (items, _, _) = lay (tfSpec f) (tfBlocks f) ]
-  _ -> []
+objectText pe dm po = boxText po (objectBoxes pe dm po)
 
 pageGlyphs :: PaintEnv -> [Either (Affine, [Item]) Item] -> [PageGlyph]
 pageGlyphs pe flow = zipWith (\k g -> g { pgSeq = k }) [0 ..] (concatMap one flow)
