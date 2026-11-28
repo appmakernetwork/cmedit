@@ -626,7 +626,9 @@ charStyleId st m = case m of
   _ -> fromMaybe T.empty (stDefaultChar st)
 
 runEl :: Env -> Ctx -> Text -> Element -> P ()
-runEl env cx sid r = go False (childElems r)
+runEl env cx sid r = do
+  when (rRtl rk == Just True) (note "RTL/complex-script shaping not supported")
+  go False (childElems r)
   where
     th = th0 env
     rk = maybe emptyRPr (readRPr th) (child NsW "rPr" r)
@@ -1755,10 +1757,11 @@ buildModel pkg body bytes =
       relsOf p = fromMaybe (relsOfPart p) (ML.lookup p relsMemo)
       treeOf p = do
         bs <- pkgRead pkg p
-        (el, _) <- parseTree bs
-        Just (el, snd (relsOf p))
+        (el, cut) <- parseTree bs
+        Just (el, snd (relsOf p), cut)
       treeMemo = ML.fromList [ (mm, treeOf mm) | mm <- members ]
-      tree p = fromMaybe (treeOf p) (ML.lookup p treeMemo)
+      tree3 p = fromMaybe (treeOf p) (ML.lookup p treeMemo)
+      tree p = fmap (\(e, r, _) -> (e, r)) (tree3 p)
       (bodyRels, bodyLookup) = relsOf body
       partOfType t = case [ p | r <- bodyRels, relType r == t, not (relExternal r)
                               , RelPart p _ <- [bodyLookup (relId r)] ] of
@@ -1766,8 +1769,8 @@ buildModel pkg body bytes =
         [] -> Nothing
       want t = case partOfType t of
         Nothing -> (Nothing, [])
-        Just p -> case tree p of
-          Just (el, _) -> (Just (p, el), [])
+        Just p -> case tree3 p of
+          Just (el, _, cut) -> (Just (p, el), [ "the document's " ++ T.unpack t ++ " part was too large and was cut" | cut ])
           Nothing -> (Nothing, ["the document's " ++ T.unpack t ++ " part could not be read"])
       (setP, n1) = want "settings"
       (themeP, n2) = want "theme"
