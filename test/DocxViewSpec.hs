@@ -35,6 +35,7 @@ import Cmedit.Geom (Rect(..))
 import Cmedit.Dialog (Dialog(..))
 import Cmedit.EditorDoc (nextFile, switchToFile)
 import Cmedit.Render (refreshHighlight)
+import Cmedit.App (planDecode, imageHeaderDims)
 import qualified Cmedit.PageStrip as St
 
 docxViewSpec :: (String -> Bool -> IO ()) -> IO ()
@@ -48,6 +49,7 @@ docxViewSpec check = do
   parkingTests check
   menuTests check
   odttfTests check
+  pictureTests check
 
 ------------------------------------------------------------------------------
 -- Fixtures
@@ -379,3 +381,27 @@ odttfTests check = do
   check "odttf: bytes past 32 are untouched" (fmap (BS.drop 32) (deobfuscateOdttf guid obf) == Just (BS.drop 32 plain))
   check "odttf: a key that is not a GUID is refused" (isNothing (deobfuscateOdttf "{nonsense}" obf))
   check "odttf: a program too short is refused" (isNothing (deobfuscateOdttf guid (BS.take 10 obf)))
+
+-- The page job's picture plan (review #3 S2): sizes come from the header, so
+-- a picture the page's budget cannot hold is refused before it is decoded.
+pictureTests :: (String -> Bool -> IO ()) -> IO ()
+pictureTests check = do
+  let be32 n = [ fromIntegral (n `div` (256 ^ k) `mod` 256) | k <- [3, 2, 1, 0 :: Int] ]
+      le n k = [ fromIntegral (n `div` (256 ^ i) `mod` 256) | i <- [0 .. k - 1 :: Int] ]
+      -- a PNG that is only its header: decoding it would fail
+      png w h = BS.pack ([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]
+                         ++ be32 w ++ be32 h ++ [8, 6, 0, 0, 0])
+      gif w h = BS.pack ([0x47, 0x49, 0x46, 0x38, 0x39, 0x61] ++ le w 2 ++ le h 2)
+      bmp w h = BS.pack ([0x42, 0x4D] ++ replicate 16 0 ++ le w 4 ++ le h 4 ++ replicate 8 0)
+  check "picture header: PNG" (imageHeaderDims (png 5600 5600) == Just (5600, 5600))
+  check "picture header: GIF" (imageHeaderDims (gif 320 200) == Just (320, 200))
+  check "picture header: BMP, bottom-up and top-down"
+    (imageHeaderDims (bmp 640 480) == Just (640, 480) && imageHeaderDims (bmp 640 (2 ^ (32 :: Int) - 480)) == Just (640, 480))
+  check "picture header: unknown formats are not guessed" (isNothing (imageHeaderDims (BS.pack [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12])))
+  check "a big PNG's reduced size is known before decoding"
+    (case planDecode (png 5600 5600) (100, 100) of
+       Right (Just px, _) -> px == 2800 * 2800
+       _ -> False)
+  check "a PNG past the whole page budget is refused outright"
+    (either (const True) (const False) (planDecode (png 8000 8000) (100, 100)))
+  check "a picture with no area is refused" (either (const True) (const False) (planDecode (png 0 10) (1, 1)))
