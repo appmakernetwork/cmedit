@@ -48,6 +48,10 @@ maxCustomPaths = 128
 maxArcSegs :: Int
 maxArcSegs = 16
 
+-- | Maximum evaluated path coordinate as a multiple of the shape box extent.
+maxPathCoordFactor :: Double
+maxPathCoordFactor = 64.0
+
 ------------------------------------------------------------------------------
 -- Result types
 
@@ -141,7 +145,7 @@ evalCustom avLst gdLst paths wPt0 hPt0 =
                                else (hEmu, 1.0 / emuPerPt)
             env0 = baseGuides envW envH
             env1 = evalGuideList env0 (take maxGuideSteps (avLst ++ gdLst))
-            seg = evalPathCmds env1 scaleX scaleY (cpCmds cp)
+            seg = evalPathCmds wPt hPt env1 scaleX scaleY (cpCmds cp)
             fm = if cpFilled cp then FmNorm else FmNone
         in EvalPath seg fm (cpStroked cp)
       res = map evalOne cappedPaths
@@ -175,15 +179,19 @@ evalPresetDef def avOverrides wPt hPt known notes0 =
                   let e = evalGuideList (baseGuides wEmu (fromIntegral ch)) allGuides
                   in (e, 1.0 / emuPerPt, hPt / fromIntegral ch)
               | otherwise = (envMain, 1.0 / emuPerPt, 1.0 / emuPerPt)
-            seg = evalPathCmds env scaleX scaleY (ppCmds pp)
+            seg = evalPathCmds wPt hPt env scaleX scaleY (ppCmds pp)
         in EvalPath seg (ppFill pp) (ppStroke pp)
+      boundX = maxPathCoordFactor * max 1.0 wPt
+      boundY = maxPathCoordFactor * max 1.0 hPt
+      clampX x = max (-boundX) (min boundX (sanitize x))
+      clampY y = max (-boundY) (min boundY (sanitize y))
       tr = case pdTextRect def of
              Nothing -> Just (Rect 0 0 wPt hPt)
              Just (vl, vt, vr, vb) ->
-               let xl = sanitize (evalVal envMain vl / emuPerPt)
-                   yt = sanitize (evalVal envMain vt / emuPerPt)
-                   xr = sanitize (evalVal envMain vr / emuPerPt)
-                   yb = sanitize (evalVal envMain vb / emuPerPt)
+               let xl = clampX (evalVal envMain vl / emuPerPt)
+                   yt = clampY (evalVal envMain vt / emuPerPt)
+                   xr = clampX (evalVal envMain vr / emuPerPt)
+                   yb = clampY (evalVal envMain vb / emuPerPt)
                in Just (Rect (min xl xr) (min yt yb) (max xl xr) (max yt yb))
   in GeomResult (map evalOne (pdPaths def)) tr known notes0
 
@@ -301,12 +309,16 @@ evalVal env (GvRef r) = case M.lookup r env of
 ------------------------------------------------------------------------------
 -- Path command evaluation
 
-evalPathCmds :: GuideEnv -> Double -> Double -> [PathCmd] -> Path
-evalPathCmds env sx sy cmds0 = go Nothing Nothing (take maxPathCmds cmds0)
+evalPathCmds :: Double -> Double -> GuideEnv -> Double -> Double -> [PathCmd] -> Path
+evalPathCmds wPt hPt env sx sy cmds0 = go Nothing Nothing (take maxPathCmds cmds0)
   where
+    boundX = maxPathCoordFactor * max 1.0 wPt
+    boundY = maxPathCoordFactor * max 1.0 hPt
+    clampX x = max (-boundX) (min boundX (sanitize x))
+    clampY y = max (-boundY) (min boundY (sanitize y))
     pt (GeomPt vx vy) =
-      Pt (sanitize (evalVal env vx * sx))
-         (sanitize (evalVal env vy * sy))
+      Pt (clampX (evalVal env vx * sx))
+         (clampY (evalVal env vy * sy))
 
     go _ _ [] = []
     go _ _ (PcMove p : rest) =
@@ -328,22 +340,22 @@ evalPathCmds env sx sy cmds0 = go Nothing Nothing (take maxPathCmds cmds0)
            Nothing -> MoveTo q3 : go (Just q3) (Just q3) rest
            Just _  -> CubicTo q1 q2 q3 : go (Just q3) st rest
     go cur st (PcArc vrX vrY vst vsw : rest) =
-      let rx = abs (sanitize (evalVal env vrX * sx))
-          ry = abs (sanitize (evalVal env vrY * sy))
+      let rx = min boundX (abs (sanitize (evalVal env vrX * sx)))
+          ry = min boundY (abs (sanitize (evalVal env vrY * sy)))
           stRad = angToRad (evalVal env vst)
           swRad = angToRad (evalVal env vsw)
       in case cur of
            Nothing -> go cur st rest
            Just curPt ->
-             let (segs, endPt) = evalArc curPt rx ry stRad swRad
+             let (segs, endPt) = evalArc clampX clampY curPt rx ry stRad swRad
              in segs ++ go (Just endPt) st rest
     go _ st (PcClose : rest) =
       ClosePath : go st st rest
 
 -- | Convert an ECMA-376 @arcTo@ (geometric start and swing angles in radians,
 -- clockwise in y-down space) into cubic Bézier segments starting at @curPt@.
-evalArc :: Pt -> Double -> Double -> Double -> Double -> ([Seg], Pt)
-evalArc curPt@(Pt curX curY) rx ry stRad swRad
+evalArc :: (Double -> Double) -> (Double -> Double) -> Pt -> Double -> Double -> Double -> Double -> ([Seg], Pt)
+evalArc clampX clampY curPt@(Pt curX curY) rx ry stRad swRad
   | rx < 1e-9 || ry < 1e-9 || abs swRad < 1e-9 = ([], curPt)
   | otherwise =
       let swClamped = max (-2 * pi) (min (2 * pi) swRad)
@@ -357,15 +369,15 @@ evalArc curPt@(Pt curX curY) rx ry stRad swRad
           k = (4.0 / 3.0) * tan (step / 4.0)
           onE t =
             let ct = cos t; st' = sin t
-            in ( Pt (sanitize (cx + rx * ct)) (sanitize (cy + ry * st'))
-               , Pt (sanitize (-rx * st'))    (sanitize (ry * ct)) )
+            in ( Pt (clampX (cx + rx * ct)) (clampY (cy + ry * st'))
+               , Pt (sanitize (-rx * st'))  (sanitize (ry * ct)) )
           mkSeg i =
             let ta = t1 + fromIntegral i * step
                 tb = ta + step
                 (pa, da) = onE ta
                 (pb, db) = onE tb
-                c1 = Pt (sanitize (ptX pa + k * ptX da)) (sanitize (ptY pa + k * ptY da))
-                c2 = Pt (sanitize (ptX pb - k * ptX db)) (sanitize (ptY pb - k * ptY db))
+                c1 = Pt (clampX (ptX pa + k * ptX da)) (clampY (ptY pa + k * ptY da))
+                c2 = Pt (clampX (ptX pb - k * ptX db)) (clampY (ptY pb - k * ptY db))
             in CubicTo c1 c2 pb
           segs = map mkSeg [0 .. nseg - 1]
           endPt = fst (onE (t1 + dt))

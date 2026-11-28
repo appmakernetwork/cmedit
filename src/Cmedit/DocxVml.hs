@@ -60,6 +60,15 @@ maxVmlShapes = 512
 maxCssProps :: Int
 maxCssProps = 128
 
+-- | VML default coordinate space is 1000×1000 (ECMA-376 Part 4 §19.1.2.19).
+defaultVmlCoordSize :: Int
+defaultVmlCoordSize = 1000
+
+sanitizeCoordSize :: (Int, Int) -> (Int, Int)
+sanitizeCoordSize (cw0, ch0) =
+  ( if cw0 <= 0 then defaultVmlCoordSize else cw0
+  , if ch0 <= 0 then defaultVmlCoordSize else ch0 )
+
 ------------------------------------------------------------------------------
 -- Entry point
 
@@ -257,7 +266,7 @@ parseVmlGroup ctx depth inGroup css el =
   let (x, y, w, h) = readShapeBox inGroup css
       (rot, fh, fv) = readTransform css
       (ox, oy) = fromMaybe (0, 0) (ownAttr "coordorigin" el >>= parseIntPair)
-      (cw, ch) = fromMaybe (1000, 1000) (ownAttr "coordsize" el >>= parseIntPair)
+      (cw, ch) = sanitizeCoordSize $ fromMaybe (defaultVmlCoordSize, defaultVmlCoordSize) (ownAttr "coordsize" el >>= parseIntPair)
       -- Store group child coordinate units as Twip64 (1:1 scaled by renderDrawing!)
       chXf = Xfrm (fromIntegral ox) (fromIntegral oy)
                   (fromIntegral (max 0 cw)) (fromIntegral (max 0 ch))
@@ -474,7 +483,7 @@ resolveVmlShapeGeom ctx el =
              `orElse` (mTpl >>= stSpt)
              `orElse` (typeRef >>= extractSptFromTypeId)
       orig = fromMaybe (0, 0) ((ownAttr "coordorigin" el >>= parseIntPair) `orElse` (mTpl >>= stCoordOrig))
-      csize = fromMaybe (21600, 21600) ((ownAttr "coordsize" el >>= parseIntPair) `orElse` (mTpl >>= stCoordSize))
+      csize = sanitizeCoordSize $ fromMaybe (defaultVmlCoordSize, defaultVmlCoordSize) ((ownAttr "coordsize" el >>= parseIntPair) `orElse` (mTpl >>= stCoordSize))
   in case mPathTxt of
        Just ptxt | not (T.null (T.strip ptxt)) ->
          let formulas = evalVmlFormulas el (fromMaybe T.empty (ownAttr "adj" el `orElse` (mTpl >>= stAdj)))
@@ -652,9 +661,8 @@ evalOneEqn adjs fs eqn =
 -- | Parse a VML path string (@m0,0 l21600,0 21600,21600 0,21600 x e@)
 -- into 'CustPath's normalised to @[0..cw] × [0..ch]@.
 parseVmlPath :: (Int, Int) -> (Int, Int) -> M.Map Int Int -> Text -> [CustPath]
-parseVmlPath (ox, oy) (cw0, ch0) formulas ptxt =
-  let cw = max 1 (abs cw0)
-      ch = max 1 (abs ch0)
+parseVmlPath (ox, oy) csize0 formulas ptxt =
+  let (cw, ch) = sanitizeCoordSize csize0
       toks = tokenizeVmlPath formulas ptxt
   in runVmlTokens ox oy cw ch toks
 
@@ -783,12 +791,12 @@ runVmlTokens ox oy cw ch = finish . go (0, 0) (0, 0) True True [] [] 0
                 swDeg = -(fromIntegral sw65 / 65536.0 :: Double)
                 stRad = stDeg * pi / 180.0
                 enRad = (stDeg + swDeg) * pi / 180.0
-                sx = cx + round (fromIntegral rx * cos stRad)
-                sy = cy + round (fromIntegral ry * sin stRad)
-                ex = cx + round (fromIntegral rx * cos enRad)
-                ey = cy + round (fromIntegral ry * sin enRad)
-                stOoxml = round (stDeg * 60000.0) :: Int
-                swOoxml = round (swDeg * 60000.0) :: Int
+                sx = clampRound (fromIntegral cx + fromIntegral rx * cos stRad)
+                sy = clampRound (fromIntegral cy + fromIntegral ry * sin stRad)
+                ex = clampRound (fromIntegral cx + fromIntegral rx * cos enRad)
+                ey = clampRound (fromIntegral cy + fromIntegral ry * sin enRad)
+                stOoxml = clampRound (stDeg * 60000.0)
+                swOoxml = clampRound (swDeg * 60000.0)
                 lead = if moveFirst then PcMove (mkPt sx sy) else PcLine (mkPt sx sy)
                 arcCmd = PcArc (GvLit (abs rx)) (GvLit (abs ry)) (GvLit stOoxml) (GvLit swOoxml)
                 stPt' = if moveFirst then (sx, sy) else stPt
@@ -810,14 +818,14 @@ runVmlTokens ox oy cw ch = finish . go (0, 0) (0, 0) True True [] [] 0
                 sw | cwDir && sw0 < 0     = sw0 + 2 * pi
                    | not cwDir && sw0 > 0 = sw0 - 2 * pi
                    | otherwise            = sw0
-                pStartX = round (cx + rx * cos a1)
-                pStartY = round (cy + ry * sin a1)
-                pEndX   = round (cx + rx * cos (a1 + sw))
-                pEndY   = round (cy + ry * sin (a1 + sw))
-                stOoxml = round (a1 * 10800000.0 / pi) :: Int
-                swOoxml = round (sw * 10800000.0 / pi) :: Int
+                pStartX = clampRound (cx + rx * cos a1)
+                pStartY = clampRound (cy + ry * sin a1)
+                pEndX   = clampRound (cx + rx * cos (a1 + sw))
+                pEndY   = clampRound (cy + ry * sin (a1 + sw))
+                stOoxml = clampRound (a1 * 10800000.0 / pi)
+                swOoxml = clampRound (sw * 10800000.0 / pi)
                 lead = if lineFirst then PcLine (mkPt pStartX pStartY) else PcMove (mkPt pStartX pStartY)
-                arcCmd = PcArc (GvLit (round rx)) (GvLit (round ry)) (GvLit stOoxml) (GvLit swOoxml)
+                arcCmd = PcArc (GvLit (clampRound rx)) (GvLit (clampRound ry)) (GvLit stOoxml) (GvLit swOoxml)
                 stPt' = if lineFirst then stPt else (pStartX, pStartY)
             in consumeBoxArc cwDir True (pEndX, pEndY) stPt' filled stroked
                  (arcCmd : lead : cmds) acc (cnt + 1) rest
@@ -1133,6 +1141,11 @@ isVmlFalse t = let s = T.toLower (T.strip t) in s == "f" || s == "false" || s ==
 
 lookupCssLen :: Text -> M.Map Text Text -> Maybe Twip64
 lookupCssLen k m = M.lookup k m >>= parseCssLength
+
+clampRound :: Double -> Int
+clampRound d
+  | isNaN d || isInfinite d = 0
+  | otherwise = round (max (-1e15) (min 1e15 d))
 
 orElse :: Maybe a -> Maybe a -> Maybe a
 orElse (Just x) _ = Just x
