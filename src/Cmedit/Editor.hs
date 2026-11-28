@@ -129,7 +129,6 @@ module Cmedit.Editor
   , docxKeepModels
   , docxKeepBytes
   , pageCount
-  , deobfuscateOdttf
   , pdfPan
   , pdfZoomCentre
   , pageStatus

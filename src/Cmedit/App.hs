@@ -109,6 +109,7 @@ import qualified Cmedit.DocLayoutTypes as DL
 import qualified Cmedit.DocLayout as DLay
 import qualified Cmedit.DocPaint as DPaint
 import qualified Cmedit.DocxParse as DParse
+import qualified Cmedit.Opc as Opc
 import qualified Cmedit.TextShape as TS
 import qualified Cmedit.FontSys as FS
 import qualified Cmedit.Epub as Epub
@@ -2960,11 +2961,17 @@ readDocxModel path mt = do
                     Right _ -> pure acc             -- the aggregate cap: stop here
                     Left _ -> readParts total (count + 1) acc rest
             lower = T.toLower . T.dropWhile (== '/')
-        -- The content types and the package relationships come first in any
-        -- order ('DParse.docxPartsToRead' ranks them so); with them in hand
-        -- the rest of the order is the resolver's, so a body by another name
-        -- (and no relationships of its own) is ranked as the body.
-        first <- readParts 0 (0 :: Int) M.empty (take 2 (DParse.docxPartsToRead names))
+        -- The content types and the package relationships are read first;
+        -- with them in hand the rest of the order is the resolver's
+        -- ('DParse.docxPartsToReadWith'), so a body by another name (and no
+        -- relationships of its own) is ranked as the body. They are tried
+        -- under their usual spelling (a lookup in the reader's index) and
+        -- looked for case-insensitively only if absent: ranking every member
+        -- just to find the top two cost 0.6 s on a 400 000-member archive.
+        first0 <- readParts 0 (0 :: Int) M.empty ["[Content_Types].xml", "_rels/.rels"]
+        first <- if M.size first0 == 2 then pure first0
+                 else readParts 0 (0 :: Int) first0
+                        (take 2 [ n | n <- names, lower n `elem` ["[content_types].xml", "_rels/.rels"] ])
         let firstOf l = listToMaybe [ bs | (n, bs) <- M.toList first, lower n == l ]
             used0 = sum (map BS.length (M.elems first))
             order = DParse.docxPartsToReadWith names (firstOf "_rels/.rels") (firstOf "[content_types].xml")
@@ -2986,7 +2993,7 @@ readEmbeddedFonts get dm = go 0 [] (take DM.maxEmbeddedFonts (DM.dmEmbedded dm))
     go !_ acc [] = pure (reverse acc)
     go !total acc (ef : rest) = do
       e <- get (DM.efPart ef)
-      case e >>= maybe (Left "") Right . deobfuscateOdttf (DM.efKey ef) of
+      case e >>= maybe (Left "") Right . Opc.deobfuscateFont (DM.efKey ef) of
         Right bs | total + BS.length bs <= DM.maxEmbeddedFontBytes ->
           go (total + BS.length bs) ((ef, bs) : acc) rest
         _ -> go total acc rest
@@ -4493,7 +4500,11 @@ withArchive :: Integer -> FilePath -> [Z.ZipEntry]
 withArchive budget path es act = do
   -- One budget for the whole open, spent by every member read from here on.
   left <- newIORef budget
-  r <- trySync (withBinaryFile path ReadMode (\h -> act (readMember left h es)))
+  -- one name index per open: a member lookup is a map lookup, not a walk of
+  -- the central directory (a 400 000-entry archive made every read O(entries));
+  -- the first entry of a name wins, as 'Z.findEntry' would have it
+  let idx = M.fromListWith (\_ old -> old) [ (Z.zeName e, e) | e <- es ]
+  r <- trySync (withBinaryFile path ReadMode (\h -> act (readMember left h idx)))
   pure (either (\e -> Left (takeWhile (/= '\n') (show e))) Right r)
 
 -- Extract one member by name. Two seeks: the local header (whose name and
@@ -4503,8 +4514,8 @@ withArchive budget path es act = do
 -- Every read is charged to the archive's budget — the bytes read plus the
 -- bytes they became — and refused once it is gone. Nothing else stops a file
 -- naming the same member any number of times.
-readMember :: IORef Integer -> Handle -> [Z.ZipEntry] -> T.Text -> IO (Either String BS.ByteString)
-readMember budget h es nm = case Z.findEntry nm es of
+readMember :: IORef Integer -> Handle -> M.Map T.Text Z.ZipEntry -> T.Text -> IO (Either String BS.ByteString)
+readMember budget h idx nm = case M.lookup nm idx of
   Nothing -> pure (Left ("the archive has no \"" ++ T.unpack nm ++ "\""))
   Just e  -> do
     left <- readIORef budget

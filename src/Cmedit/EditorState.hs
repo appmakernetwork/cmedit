@@ -573,22 +573,6 @@ docxSectSizes dm =
                       in acc |> (w, h))
          Seq.empty (DM.dmSections dm)
 
--- | Undo the obfuscation of an embedded @.odttf@ font (ECMA-376 Part 1
--- §17.8.1): the first 32 bytes of the program are XORed with the 16 bytes
--- of the @w:fontKey@ GUID taken in reverse order of its hex digits, twice
--- over. 'Nothing' for a key that is not a GUID or a program too short to
--- have been obfuscated. (The driver's to do, plan 0043 contracts §8 item 3;
--- pure so the rule can be pinned by a test.)
-deobfuscateOdttf :: Text -> BS.ByteString -> Maybe BS.ByteString
-deobfuscateOdttf key bs = do
-  let hex = T.filter (`notElem` ("{}-" :: String)) (T.strip key)
-  if T.length hex /= 32 || not (T.all isHexDigit hex) || BS.length bs < 32 then Nothing else Just ()
-  let byteAt i = fromIntegral (digitToInt (T.index hex (2 * i)) * 16 + digitToInt (T.index hex (2 * i + 1))) :: Word8
-      guid = map byteAt [0 .. 15]
-      keyAt i = guid !! (15 - (i `mod` 16))
-      (hd, tl) = BS.splitAt 32 bs
-  pure (BS.pack (zipWith (\i b -> b `xor` keyAt i) [0 ..] (BS.unpack hd)) <> tl)
-
 -- | The source of a page view's pages.
 data PageSrc = SrcPdf !PdfDoc | SrcDocx !DocxState
 
