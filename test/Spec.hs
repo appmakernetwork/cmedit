@@ -32,7 +32,11 @@ import PdfRenderSpec (pdfRenderSpec)
 import GfxTransportSpec (gfxTransportSpec)
 import RenderCacheSpec (renderCacheSpec)
 import DocModelSpec (docModelSpec)
+import TextShapeSpec (textShapeSpec)
 import XmlNsSpec (xmlNsSpec)
+import DocxDrawSpec (docxDrawSpec)
+import DocxChartSpec (docxChartSpec)
+import DocxMathSpec (docxMathSpec)
 import qualified Cmedit.JxlVarDct as JVD
 import qualified Cmedit.Jxl as Jxl
 import qualified Control.Monad.ST as ST
@@ -10135,7 +10139,11 @@ main = do
   gfxTransportSpec check
   renderCacheSpec check
   docModelSpec check
+  textShapeSpec check
   xmlNsSpec check
+  docxDrawSpec check
+  docxChartSpec check
+  docxMathSpec check
 
   -- Report -------------------------------------------------------------------
   (passed, failed) <- readIORef results

@@ -209,6 +209,8 @@ module Cmedit.DocModel
   , TextBox(..)
     -- * Charts
   , ChartIR(..)
+  , emptyChartIR
+  , DispBlanks(..)
   , ChartText(..)
   , Plot(..)
   , PlotKind(..)
@@ -1719,23 +1721,37 @@ data TextBox = TextBox
 -- Numbers are 'Double's with the parser's guarantee that none is NaN or
 -- infinite (a point with no usable value is 'Nothing'). 3D chart types
 -- arrive as their 2D kind with 'chWas3D' set.
+-- | How empty points are plotted (@c:dispBlanksAs@).
+data DispBlanks = BlanksGap | BlanksZero | BlanksSpan
+  deriving (Eq, Show)
+
 data ChartIR = ChartIR
-  { chTitle    :: !(Maybe ChartText)
-  , chPlots    :: ![Plot]          -- ^ Overlaid in order (a combo chart has several).
-  , chAxes     :: ![Axis]
-  , chLegend   :: !(Maybe Legend)
-  , chText     :: !RunProps        -- ^ Default text properties (@c:txPr@ over the document's defaults; charts default to 10 pt).
-  , chBack     :: !Fill            -- ^ Chart-space background.
-  , chBorder   :: !(Maybe LineStyle)
-  , chPlotBack :: !Fill            -- ^ Plot-area background.
+  { chTitle      :: !(Maybe ChartText)
+  , chPlots      :: ![Plot]          -- ^ Overlaid in order (a combo chart has several).
+  , chAxes       :: ![Axis]
+  , chLegend     :: !(Maybe Legend)
+  , chText       :: !RunProps        -- ^ Default text properties (@c:txPr@ over the document's defaults; charts default to 10 pt).
+  , chBack       :: !Fill            -- ^ Chart-space background.
+  , chBorder     :: !(Maybe LineStyle)
+  , chPlotBack   :: !Fill            -- ^ Plot-area background.
   , chPlotBorder :: !(Maybe LineStyle)   -- ^ Plot-area outline.
-  , chAccents  :: ![Color]         -- ^ The theme's six accents: the series colour cycle.
-  , chWas3D    :: !Bool
+  , chAccents    :: ![Color]         -- ^ The theme's six accents: the series colour cycle.
+  , chWas3D      :: !Bool
+  , chDispBlanks :: !DispBlanks
   } deriving (Eq, Show)
+
+-- | An empty chart with default styling.
+emptyChartIR :: ChartIR
+emptyChartIR = ChartIR
+  { chTitle = Nothing, chPlots = [], chAxes = [], chLegend = Nothing
+  , chText = defaultRunProps { rpSizeHp = 20 }, chBack = FillNone, chBorder = Nothing
+  , chPlotBack = FillNone, chPlotBorder = Nothing, chAccents = thAccents defaultTheme
+  , chWas3D = False, chDispBlanks = BlanksGap }
 
 -- | A title or axis title: styled text, one entry per line.
 data ChartText = ChartText
-  { ctLines :: ![(RunProps, Text)]
+  { ctLines   :: ![(RunProps, Text)]
+  , ctOverlay :: !Bool               -- ^ @c:overlay@: drawn over the plot area without shrinking it.
   } deriving (Eq, Show)
 
 data BarDir = BarColumn | BarHorizontal
@@ -1744,7 +1760,7 @@ data BarDir = BarColumn | BarHorizontal
 data Grouping = GrpStandard | GrpClustered | GrpStacked | GrpPercent
   deriving (Eq, Show)
 
-data ScatterStyle = ScatterMarkers | ScatterLines | ScatterLineMarkers | ScatterSmooth
+data ScatterStyle = ScatterMarkers | ScatterLines | ScatterLineMarkers | ScatterSmooth | ScatterSmoothMarkers
   deriving (Eq, Show)
 
 data RadarStyle = RadarLines | RadarMarkers | RadarFilled
@@ -1759,17 +1775,19 @@ data PlotKind
   | PkScatter !ScatterStyle
   | PkBubble
   | PkRadar !RadarStyle
+  | PkUnsupported !Text   -- ^ Surface, stock, or other unsupported plot type (labelled placeholder + note).
   deriving (Eq, Show)
 
 -- | One plot of the plot area.
 data Plot = Plot
-  { plKind    :: !PlotKind
-  , plSeries  :: ![Series]
-  , plAxes    :: ![Int]        -- ^ @c:axId@s it is drawn against (keys of 'axId'); empty for pie and doughnut.
-  , plVary    :: !Bool         -- ^ @c:varyColors@: colour by point, not by series.
-  , plGap     :: !Int          -- ^ Bar gap width in percent of a bar (0–500, default 150).
-  , plOverlap :: !Int          -- ^ Bar overlap in percent (-100–100).
-  , plLabels  :: !DataLabels
+  { plKind        :: !PlotKind
+  , plSeries      :: ![Series]
+  , plAxes        :: ![Int]        -- ^ @c:axId@s it is drawn against (keys of 'axId'); empty for pie and doughnut.
+  , plVary        :: !Bool         -- ^ @c:varyColors@: colour by point, not by series.
+  , plGap         :: !Int          -- ^ Bar gap width in percent of a bar (0–500, default 150).
+  , plOverlap     :: !Int          -- ^ Bar overlap in percent (-100–100).
+  , plBubbleScale :: !Int          -- ^ Bubble scale in percent (0–300, default 100).
+  , plLabels      :: !DataLabels
   } deriving (Eq, Show)
 
 -- | A series' categories (or X values).
@@ -1785,26 +1803,31 @@ data MarkerSym
 
 data Marker = Marker
   { mkSym  :: !MarkerSym
-  , mkSize :: !Int          -- ^ Points, 2–72.
-  , mkFill :: !(Maybe Fill) -- ^ 'Nothing': the series colour.
+  , mkSize :: !Int                 -- ^ Points, 2–72.
+  , mkFill :: !(Maybe Fill)        -- ^ 'Nothing': the series colour.
+  , mkLine :: !(Maybe LineStyle)   -- ^ Optional marker outline.
   } deriving (Eq, Show)
 
 -- | One series. Every list has at most 'maxChartPoints' entries, built
 -- from the points actually present in the cache (never from @c:ptCount@).
 data Series = Series
-  { serName    :: !Text
-  , serCats    :: !SerCats
-  , serVals    :: ![Maybe Double]
-  , serSizes   :: ![Maybe Double]     -- ^ Bubble sizes; empty otherwise.
-  , serFill    :: !(Maybe Fill)       -- ^ 'Nothing': from the accent cycle, by series index.
-  , serLine    :: !(Maybe LineStyle)
-  , serMarker  :: !Marker
-  , serSmooth  :: !Bool
-  , serPoints  :: ![(Int, Fill)]      -- ^ Per-point fills (@c:dPt@), ascending by point index.
-  , serExplode :: !Int                -- ^ Pie explosion in percent.
-  , serLabels  :: !(Maybe DataLabels) -- ^ Overrides the plot's.
-  , serFmt     :: !Text               -- ^ The values' number format code ("General", "0.00%", …).
-  , serIndex   :: !Int                -- ^ @c:idx@: position in the colour cycle.
+  { serName          :: !Text
+  , serCats          :: !SerCats
+  , serVals          :: ![Maybe Double]
+  , serSizes         :: ![Maybe Double]       -- ^ Bubble sizes; empty otherwise.
+  , serFill          :: !(Maybe Fill)         -- ^ 'Nothing': from the accent cycle, by series index.
+  , serLine          :: !(Maybe LineStyle)
+  , serMarker        :: !Marker
+  , serSmooth        :: !Bool
+  , serPoints        :: ![(Int, Fill)]        -- ^ Per-point fills (@c:dPt@), ascending by point index.
+  , serPointLines    :: ![(Int, LineStyle)]   -- ^ Per-point outlines (@c:dPt@).
+  , serPointExplodes :: ![(Int, Int)]         -- ^ Per-point pie explosion in percent (@c:dPt@).
+  , serExplode       :: !Int                  -- ^ Series-level pie explosion in percent.
+  , serLabels        :: !(Maybe DataLabels)   -- ^ Overrides the plot's.
+  , serFmt           :: !Text                 -- ^ The values' number format code ("General", "0.00%", …).
+  , serCatFmt        :: !Text                 -- ^ The categories' number format code (for numeric/date categories).
+  , serIndex         :: !Int                  -- ^ @c:idx@: position in the colour cycle.
+  , serOrder         :: !Int                  -- ^ @c:order@: plotting order.
   } deriving (Eq, Show)
 
 data LabelPos = LpBestFit | LpCenter | LpInsideEnd | LpInsideBase | LpOutsideEnd | LpLeft | LpRight | LpTop | LpBottom
@@ -1816,12 +1839,14 @@ data DataLabels = DataLabels
   , dlSeries   :: !Bool
   , dlPercent  :: !Bool
   , dlPos      :: !LabelPos
-  , dlFmt      :: !Text      -- ^ A number format overriding the series'; empty = none.
+  , dlFmt      :: !Text               -- ^ A number format overriding the series'; empty = none.
+  , dlSep      :: !Text               -- ^ Separator between label parts (empty = default @", "@).
   , dlText     :: !(Maybe RunProps)   -- ^ Overrides 'chText' for the labels.
+  , dlDeleted  :: ![Int]              -- ^ Point indices with @c:dLbl\/c:delete@.
   } deriving (Eq, Show)
 
 noDataLabels :: DataLabels
-noDataLabels = DataLabels False False False False LpBestFit T.empty Nothing
+noDataLabels = DataLabels False False False False LpBestFit T.empty T.empty Nothing []
 
 data AxisKind = AxCategory | AxValue | AxDate | AxSeries
   deriving (Eq, Show)
@@ -1846,27 +1871,29 @@ data TickLabelPos = TlNextTo | TlLow | TlHigh | TlNone
   deriving (Eq, Show)
 
 data Axis = Axis
-  { axId        :: !Int
-  , axKind      :: !AxisKind
-  , axPos       :: !AxisPos
-  , axCrossAx   :: !Int               -- ^ The 'axId' of the axis it crosses.
-  , axCrosses   :: !AxisCross
-  , axBetween   :: !CrossBetween
-  , axHidden    :: !Bool              -- ^ @c:delete@.
-  , axReversed  :: !Bool              -- ^ @orientation="maxMin"@.
-  , axTitle     :: !(Maybe ChartText)
-  , axMin, axMax :: !(Maybe Double)   -- ^ Explicit bounds; 'Nothing' = auto-scale.
+  { axId           :: !Int
+  , axKind         :: !AxisKind
+  , axPos          :: !AxisPos
+  , axCrossAx      :: !Int               -- ^ The 'axId' of the axis it crosses.
+  , axCrosses      :: !AxisCross
+  , axBetween      :: !CrossBetween
+  , axHidden       :: !Bool              -- ^ @c:delete@.
+  , axReversed     :: !Bool              -- ^ @orientation="maxMin"@.
+  , axTitle        :: !(Maybe ChartText)
+  , axMin, axMax   :: !(Maybe Double)    -- ^ Explicit bounds; 'Nothing' = auto-scale.
   , axMajorUnit, axMinorUnit :: !(Maybe Double)
       -- ^ Explicit units, positive when present. The renderer still
       -- generates ticks by bounded count ('maxChartTicks'), never by
       -- stepping.
-  , axLogBase   :: !(Maybe Double)    -- ^ A logarithmic scale's base (at least 2).
+  , axLogBase      :: !(Maybe Double)    -- ^ A logarithmic scale's base (at least 2).
   , axMajorGrid, axMinorGrid :: !(Maybe LineStyle)
-  , axLine      :: !(Maybe LineStyle)
+  , axLine         :: !(Maybe LineStyle)
   , axMajorTick, axMinorTick :: !TickMark
-  , axLabelPos  :: !TickLabelPos
-  , axNumFmt    :: !Text              -- ^ Number format code for the tick labels.
-  , axText      :: !(Maybe RunProps)  -- ^ Overrides 'chText' for the tick labels.
+  , axLabelPos     :: !TickLabelPos
+  , axNumFmt       :: !Text              -- ^ Number format code for the tick labels.
+  , axNumFmtLinked :: !Bool              -- ^ @sourceLinked@ on @c:numFmt@.
+  , axLblSkip      :: !(Maybe Int)       -- ^ @c:tickLblSkip@ on category axis.
+  , axText         :: !(Maybe RunProps)  -- ^ Overrides 'chText' for the tick labels.
   } deriving (Eq, Show)
 
 data LegendPos = LegTop | LegBottom | LegLeft | LegRight | LegTopRight
@@ -1876,6 +1903,9 @@ data Legend = Legend
   { lgPos     :: !LegendPos
   , lgOverlay :: !Bool               -- ^ Drawn over the plot area instead of beside it.
   , lgText    :: !(Maybe RunProps)
+  , lgDeleted :: ![Int]              -- ^ @c:legendEntry\/c:delete@ indices.
+  , lgFill    :: !Fill               -- ^ Legend box background.
+  , lgBorder  :: !(Maybe LineStyle)  -- ^ Legend box outline.
   } deriving (Eq, Show)
 
 ------------------------------------------------------------------------------
@@ -1910,6 +1940,7 @@ data MathStyle = MathStyle
       -- operators upright.
   , msExplicit :: !Bool       -- ^ @m:sty@ was written: honour 'msItalic' for every character.
   , msNormal :: !Bool         -- ^ @m:nor@: ordinary text inside the equation, set with the run's own font and no math spacing.
+  , msLit    :: !Bool         -- ^ @m:lit@: literal text (no automatic math italicisation or operator spacing).
   , msColor  :: !(Maybe Color)
   , msProps  :: !(Maybe RunProps)
       -- ^ For an 'msNormal' run: its own resolved run properties (fonts
@@ -1918,7 +1949,7 @@ data MathStyle = MathStyle
   } deriving (Eq, Show)
 
 defaultMathStyle :: MathStyle
-defaultMathStyle = MathStyle MsRoman False True False False Nothing Nothing
+defaultMathStyle = MathStyle MsRoman False True False False False Nothing Nothing
 
 -- | @m:borderBoxPr@: which sides are hidden and which strikes are drawn.
 data BorderBoxProps = BorderBoxProps
@@ -1975,6 +2006,14 @@ data MathNode
   | MLimUpp ![MathNode] ![MathNode]
   | MGroupChr !Char !MathVPos ![MathNode]                -- ^ A stretched character (an over- or underbrace) on that side of the content.
   | MPhantom !Bool !Bool ![MathNode]                     -- ^ Shown?, zero width?, content.
+  | MDelimShp !(Maybe Char) !(Maybe Char) !(Maybe Char) !Bool !Bool ![[MathNode]]
+      -- ^ Like 'MDelim', with @m:shp@: 'True' = @match@ content height instead of symmetric about the math axis.
+  | MMatrixSp ![Align] !Bool !Twip64 !Twip64 ![[[MathNode]]]
+      -- ^ Like 'MMatrix', with explicit row gap and column gap (0 = default).
+  | MGroupChrJc !Char !MathVPos !MathVPos ![MathNode]
+      -- ^ Like 'MGroupChr', with explicit @m:vertJc@ ('MvTop' or 'MvBottom').
+  | MPhantomEx !Bool !Bool !Bool !Bool ![MathNode]
+      -- ^ Like 'MPhantom': shown?, zero width?, zero ascent?, zero descent?, content.
   deriving (Eq, Show)
 
 ------------------------------------------------------------------------------
@@ -2062,7 +2101,7 @@ walkChart v !a c =
       series = concatMap plSeries (chPlots c)
       a4 = foldl' (\ !b s -> vRun v b legendProps (serName s)) a3 series
       a5 = foldl' (\ !b s -> case serCats s of
-                      CatsText ts -> foldl' (\ !d t -> vRun v d base t) b ts
+                      CatsText ts -> foldl' (\ !d t -> vRun v (vRun v d base t) legendProps t) b ts
                       _ -> b) a4 series
       labels = map plLabels (chPlots c) ++ [ l | s <- series, Just l <- [serLabels s] ]
   in foldl' (\ !b l -> maybe b (\rp -> vRun v b rp "0123456789") (dlText l)) a5 labels
@@ -2071,14 +2110,31 @@ walkMath :: Visit a -> RunProps -> a -> [MathNode] -> a
 walkMath v base = foldl' node
   where
     node !a n = case n of
-      MRun st t -> vRun v a (maybe base id (msProps st)) t
+      MRun st t
+        | msNormal st -> vRun v a (maybe base id (msProps st)) t
+        | msLit st ->
+            let rp = base { rpBold = msBold st, rpItalic = if msExplicit st then msItalic st else False }
+            in vRun v a rp t
+        | msExplicit st ->
+            vRun v a (base { rpBold = msBold st, rpItalic = msItalic st }) t
+        | msBold st || msItalic st ->
+            let (stT, upT) = T.partition isAutoItalic t
+                a1 = if T.null upT then a else vRun v a base upT
+            in if T.null stT then a1
+               else vRun v a1 (base { rpBold = msBold st, rpItalic = msItalic st }) stT
+        | otherwise -> vRun v a base t
       _ -> foldl' (foldl' node) (single a n) (mathArgs n)
+    isAutoItalic c =
+      (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+      || (c >= '\x03b1' && c <= '\x03c9')
     -- The characters a construct draws itself.
     single a n = case n of
       MNary ch _ _ _ _ _ _ _ -> vRun v a base (T.singleton ch)
       MDelim o sep cl _ _ -> vRun v a base (T.pack [ ch | Just ch <- [o, sep, cl] ])
+      MDelimShp o sep cl _ _ _ -> vRun v a base (T.pack [ ch | Just ch <- [o, sep, cl] ])
       MAcc ch _ -> vRun v a base (T.singleton ch)
       MGroupChr ch _ _ -> vRun v a base (T.singleton ch)
+      MGroupChrJc ch _ _ _ -> vRun v a base (T.singleton ch)
       _ -> a
 
 -- | The argument rows of a construct, in reading order (none for 'MRun'
@@ -2096,7 +2152,9 @@ mathArgs n = case n of
   MPre a b c -> [a, b, c]
   MNary _ _ _ _ _ a b c -> [a, b, c]
   MDelim _ _ _ _ es -> es
+  MDelimShp _ _ _ _ _ es -> es
   MMatrix _ _ rows -> concat rows
+  MMatrixSp _ _ _ _ rows -> concat rows
   MEqArr rows -> rows
   MAcc _ a -> [a]
   MBar _ a -> [a]
@@ -2106,7 +2164,9 @@ mathArgs n = case n of
   MLimLow a b -> [a, b]
   MLimUpp a b -> [a, b]
   MGroupChr _ _ a -> [a]
+  MGroupChrJc _ _ _ a -> [a]
   MPhantom _ _ a -> [a]
+  MPhantomEx _ _ _ _ a -> [a]
 
 -- | 'foldBlocks' over every story of a document: the body, headers and
 -- footers, footnotes, endnotes (and the document's default run properties).
@@ -2286,13 +2346,15 @@ fLine l = fFill (lnFill l) `seq` fMaybe w (lnHead l) `seq` fMaybe w (lnTail l)
 fChart :: ChartIR -> ()
 fChart c =
   fMaybe fText (chTitle c) `seq` fList fPlot (chPlots c) `seq` fList fAxis (chAxes c)
-  `seq` fMaybe (fMaybe fRun . lgText) (chLegend c) `seq` fRun (chText c)
+  `seq` fMaybe fLegend (chLegend c) `seq` fRun (chText c)
   `seq` fFill (chBack c) `seq` fMaybe fLine (chBorder c)
   `seq` fFill (chPlotBack c) `seq` fMaybe fLine (chPlotBorder c)
   `seq` fList w (chAccents c)
   where
     fText t = fList (\(rp, x) -> fRun rp `seq` w x) (ctLines t)
-    fLabels l = fMaybe fRun (dlText l)
+    fLegend lg = fMaybe fRun (lgText lg) `seq` fList w (lgDeleted lg)
+                 `seq` fFill (lgFill lg) `seq` fMaybe fLine (lgBorder lg)
+    fLabels l = fMaybe fRun (dlText l) `seq` fList w (dlDeleted l)
     fPlot p = fList fSeries (plSeries p) `seq` fList w (plAxes p) `seq` fLabels (plLabels p)
     fSeries s =
       (case serCats s of
@@ -2301,20 +2363,24 @@ fChart c =
          CatsNum xs -> fList (fMaybe w) xs)
       `seq` fList (fMaybe w) (serVals s) `seq` fList (fMaybe w) (serSizes s)
       `seq` fMaybe fFill (serFill s) `seq` fMaybe fLine (serLine s)
-      `seq` fMaybe fFill (mkFill (serMarker s))
+      `seq` fMaybe fFill (mkFill (serMarker s)) `seq` fMaybe fLine (mkLine (serMarker s))
       `seq` fList (\(i, f) -> i `seq` fFill f) (serPoints s)
+      `seq` fList (\(i, l) -> i `seq` fLine l) (serPointLines s)
+      `seq` fList (\(i, e) -> i `seq` e `seq` ()) (serPointExplodes s)
       `seq` fMaybe fLabels (serLabels s)
     fAxis x =
       fMaybe fText (axTitle x) `seq` fMaybe w (axMin x) `seq` fMaybe w (axMax x)
       `seq` fMaybe w (axMajorUnit x) `seq` fMaybe w (axMinorUnit x) `seq` fMaybe w (axLogBase x)
       `seq` fMaybe fLine (axMajorGrid x) `seq` fMaybe fLine (axMinorGrid x) `seq` fMaybe fLine (axLine x)
-      `seq` fMaybe fRun (axText x)
+      `seq` fMaybe w (axLblSkip x) `seq` fMaybe fRun (axText x)
 
 fMath :: MathNode -> ()
 fMath n =
   (case n of
      MRun st _ -> fMaybe w (msColor st) `seq` fMaybe fRun (msProps st)
      MDelim o sep cl _ _ -> fMaybe w o `seq` fMaybe w sep `seq` fMaybe w cl
+     MDelimShp o sep cl _ _ _ -> fMaybe w o `seq` fMaybe w sep `seq` fMaybe w cl
      MMatrix aligns _ _ -> fList w aligns
+     MMatrixSp aligns _ _ _ _ -> fList w aligns
      _ -> ())
   `seq` fList (fList fMath) (mathArgs n)
