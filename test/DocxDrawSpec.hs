@@ -918,3 +918,47 @@ docxDrawSpec check = do
   check ("raster: every preset (" ++ show (length presetNames) ++ " presets) lands ink inside its extent"
          ++ if null failedPresets then "" else " FAILED=" ++ show (take 5 failedPresets))
     (null failedPresets)
+
+  ----------------------------------------------------------------------------
+  -- 10. Preset fidelity regression tests (ECMA-376 audit)
+  ----------------------------------------------------------------------------
+  let nearPt (Pt x1 y1) (Pt x2 y2) tol = abs (x1 - x2) <= tol && abs (y1 - y2) <= tol
+      hasPtNear target tol pts = any (\q -> nearPt q target tol) pts
+
+  check "audit: pieWedge has corner at bottom-right (w,h) and arc from (0,h) to (w,0)"
+    (let r = evalPreset "pieWedge" [] 100 100
+         pts = concatMap (pathSamplePoints . epPath) (grPaths r)
+     in case grPaths r of
+          [ep] ->
+            case epPath ep of
+              (MoveTo p0 : _) ->
+                nearPt p0 (Pt 0 100) 1e-3
+                && hasPtNear (Pt 100 0) 0.5 pts
+                && hasPtNear (Pt 100 100) 1e-3 pts
+                && not (hasPtNear (Pt 0 0) 5.0 pts)
+              _ -> False
+          _ -> False)
+
+  check "audit: brackets and braces emit separate fill (no-stroke) and stroke (no-fill) paths"
+    (let names = ["leftBracket", "rightBracket", "bracketPair", "leftBrace", "rightBrace", "bracePair"]
+         okNm nm =
+           case grPaths (evalPreset nm [] 100 100) of
+             [pFill, pStroke] ->
+               epFillMode pFill == FmNorm && not (epStroked pFill)
+               && epFillMode pStroke == FmNone && epStroked pStroke
+             _ -> False
+     in all okNm names)
+
+  check "audit: curvedConnector2..5 use cubic Beziers matching ECMA-376 control points"
+    (let r2 = evalPreset "curvedConnector2" [] 100 100
+         r3 = evalPreset "curvedConnector3" [] 100 100
+         r4 = evalPreset "curvedConnector4" [] 100 100
+         r5 = evalPreset "curvedConnector5" [] 100 100
+         isCubicPath p = any (\case CubicTo {} -> True; _ -> False) p
+                         && not (any (\case QuadTo {} -> True; _ -> False) p)
+         ok2 = case map epPath (grPaths r2) of
+                 [[MoveTo p0, CubicTo c1 c2 p3]] ->
+                   nearPt p0 (Pt 0 0) 1e-3 && nearPt c1 (Pt 50 0) 1e-3
+                   && nearPt c2 (Pt 100 50) 1e-3 && nearPt p3 (Pt 100 100) 1e-3
+                 _ -> False
+     in ok2 && all (all (isCubicPath . epPath) . grPaths) [r3, r4, r5])
