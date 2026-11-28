@@ -34,6 +34,7 @@ import RenderCacheSpec (renderCacheSpec)
 import DocModelSpec (docModelSpec)
 import TextShapeSpec (textShapeSpec)
 import XmlNsSpec (xmlNsSpec)
+import DocxDrawSpec (docxDrawSpec)
 import qualified Cmedit.JxlVarDct as JVD
 import qualified Cmedit.Jxl as Jxl
 import qualified Control.Monad.ST as ST
@@ -10138,6 +10139,7 @@ main = do
   docModelSpec check
   textShapeSpec check
   xmlNsSpec check
+  docxDrawSpec check
 
   -- Report -------------------------------------------------------------------
   (passed, failed) <- readIORef results
