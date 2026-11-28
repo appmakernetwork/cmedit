@@ -146,6 +146,7 @@ docLayoutSpec check = do
   sectionTests check
   floatTests check
   paintTests check
+  reviewTests check
   fuzzTests check
 
 ------------------------------------------------------------------------------
@@ -682,6 +683,81 @@ paintTests check = do
 
 ------------------------------------------------------------------------------
 -- Fuzz: random models terminate, advance and stay bounded
+
+------------------------------------------------------------------------------
+-- Fable review #2 (M1) cases
+
+reviewTests :: (String -> Bool -> IO ()) -> IO ()
+reviewTests check = do
+  -- B1: thousands of references whose notes cannot all fit: the pending queue
+  -- is capped and stays in order, and pages say what was dropped.
+  let tiny = rp0 { rpSizeHp = 4 }
+      longNote = Seq.fromList [ txt (T.pack ("n" ++ show k)) | k <- [1 .. 3 :: Int] ]
+      firstNote = Seq.fromList [ txt "first" | _ <- [1 .. 200 :: Int] ]
+      refs = concat [ [IRun tiny "x", IFootnoteRef tiny k Nothing] | k <- [1 .. 2000] ]
+      qd = (docOf sp0 [par refs]) { dmFootnotes = IM.fromList ((1, firstNote) : [ (k, longNote) | k <- [2 .. 2000] ]) }
+      qenv = envOf qd
+      qsts = take 3 (pageStarts qenv qd)
+      queues = [ map qnNote (toList (fsQueue (psFootnotes s))) | s <- qsts ]
+  check "doclayout: the pending footnote queue is capped and kept in order"
+    (length qsts == 3 && all ((<= 1024) . length) queues && maximum (map length queues) == 1024
+       && all (\q -> q == sort q) queues
+       && any (\st -> "too many footnotes waiting for a page; some not shown" `elem` layNotes (fst (layoutPage qenv qd st))) qsts)
+  check "doclayout: consecutive checkpoints carry the queue's tail, not a rebuilt copy"
+    (case drop 1 queues of
+       (a : b : _) -> case b of
+         (h : _) -> dropWhile (/= h) a `isPrefixOfL` b && length (dropWhile (/= h) a) > 0
+         [] -> True
+       _ -> False)
+  -- S1: a continuous section with per-section numbering restarts once, at
+  -- its start, not again at the top of the next page.
+  let fnSect = (dmFootnotePr emptyDocModel) { npRestart = NrEachSect }
+      refPar k = par [run "r", IFootnoteRef rp0 k Nothing]
+      s1 = docSects [ (sp0, [refPar 1, refPar 2])
+                    , (sp0 { spBreak = SbContinuous, spFootnotePr = Just fnSect }, map refPar [3 .. 90]) ]
+      s1d = s1 { dmFootnotes = IM.fromList [ (k, Seq.singleton (txt "n")) | k <- [1 .. 90] ] }
+      marks = concatMap pageText (pages s1d)
+  check "doclayout: footnote numbers restart at a continuous section, and not again on its next page"
+    (take 3 marks == ["r1", "r2", "r1"] && length marks == 90 && marks !! 70 == "r69")
+  -- S3: a float positioned at the page top whose anchor the re-flow pushes to
+  -- the next page leaves no hole behind.
+  let bigF = FloatObj (FloatPos RelMargin (FpOffset 0)) (FloatPos RelMargin (FpOffset 0))
+                      (pt 300) (pt 300) 0 0 0 0 WrapTopBottom False 0 False True (ObjPlaceholder "f")
+      anchored = BPar (Par defaultParProps 0 Nothing rp0 (Seq.fromList [IAnchor 0, run "anchor"]) (Seq.singleton bigF))
+      s3 = docOf sp0 ([ txt "f" | _ <- [1 .. 60 :: Int] ] ++ [anchored])
+      s3p = pages s3
+  check "doclayout: a float whose anchor the re-flow moves on leaves no hole"
+    (case s3p of
+       (p1 : p2 : _) -> (case bodyLines (layBody p1) of
+                           ((y, _, _) : _) -> y == pt 72
+                           [] -> False)
+                        && null [ () | ItObject _ <- pageItems p1 ] && not (null [ () | ItObject _ <- pageItems p2 ])
+       _ -> False)
+  -- S8 (b), (c): spacing that adds up, and shrinking only in Word 2013+ mode.
+  let addUp = (docOf sp0 [parP defaultParProps { ppSpaceAfter = pt 6 } [run "one"], parP defaultParProps { ppSpaceBefore = pt 4 } [run "two"]])
+                { dmSettings = defaultSettings { setNoHtmlParaSpacing = True } }
+  check "doclayout: doNotUseHTMLParagraphAutoSpacing adds the spacing up"
+    (baselines (layBody (one (pages addUp))) == [pt 80, pt 100])
+  let old14 = (docOf sp0 [parP defaultParProps { ppAlign = AlBoth } [run (wordsN 19)]]) { dmSettings = defaultSettings { setCompatMode = 14 } }
+  check "doclayout: justified spaces shrink only in compatibility mode 15"
+    (map (\(_, _, t) -> length (T.words t)) (bodyLines (layBody (one (pages old14)))) == [18, 1])
+  -- N1: a table resumed in rows that hold no paragraph keeps the page's ordinal.
+  let mergedRows = [ rowOf [ (cellNB 0 1 [ txt (T.pack (show k)) | k <- [1 .. 120 :: Int] ]) { cellRowSpan = 40 } ] ]
+                   ++ [ rowOf [ (cellNB 0 1 []) { cellRowSpan = 0 } ] | _ <- [2 .. 40 :: Int] ]
+      n1 = docOf sp0 [tableOf [pt 100] mergedRows, txt "after"]
+      n1s = pageStarts (envOf n1) n1
+  check "doclayout: psParOrd never jumps to the end inside a merged table"
+    (all ((< dmParCount n1 - 1) . psParOrd) (take (length n1s - 1) n1s)
+       && and (zipWith (<=) (map psParOrd n1s) (drop 1 (map psParOrd n1s))))
+  -- N2: an unbreakable run longer than the break window never breaks inside a cluster.
+  let clus = docOf sp0 [txt (T.cons 'a' (T.replicate 9000 "\x0301") `T.append` " b")]
+      firsts = [ T.take 1 t | (_, _, t) <- concatMap (bodyLines . layBody) (pages clus) ]
+  check "doclayout: a forced break past the break window keeps clusters whole"
+    (all (\f -> f /= "\x0301") firsts)
+  where
+    isPrefixOfL [] _ = True
+    isPrefixOfL _ [] = False
+    isPrefixOfL (x : xs) (y : ys) = x == y && isPrefixOfL xs ys
 
 fuzzTests :: (String -> Bool -> IO ()) -> IO ()
 fuzzTests check = do

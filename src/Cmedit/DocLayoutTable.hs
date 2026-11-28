@@ -44,6 +44,7 @@ module Cmedit.DocLayoutTable
   ) where
 
 import Data.Foldable (toList)
+import qualified Data.Array as A
 import qualified Data.IntMap.Strict as IM
 import Data.List (foldl')
 import Data.Maybe (fromMaybe, isJust)
@@ -361,7 +362,10 @@ layoutTable env t colX colW y0 bottom cur ctr0 =
       -- The width of a row's top border (the widest of its cells'), which
       -- the row's height includes: Word and LibreOffice set cell text below
       -- the border, so a ruled table grows by its rules.
-      rowBW i = case Seq.lookup i rows of
+      -- Memoised per row (lazily): every cell of a row asks for it.
+      rowBWs = A.listArray (startRow, max startRow (nRows - 1)) [ rowBW0 i | i <- [startRow .. max startRow (nRows - 1)] ] :: A.Array Int Twip64
+      rowBW i = if i >= startRow && i < nRows then rowBWs A.! i else rowBW0 i
+      rowBW0 i = case Seq.lookup i rows of
         Nothing -> 0
         Just r -> maximum (0 : [ borderSpan bd | c <- toList (rowCells r), cellRowSpan c > 0
                                             , let bd = topOf i c, borderVisible bd, spacing == 0 ])
