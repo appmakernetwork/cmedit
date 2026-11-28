@@ -714,6 +714,10 @@ nextLine cx sc p colX colW (il, ir) y ps
           (lineUs, restUs) = splitAt (ftCount fit) (pUnits ps)
           endsPar = null restUs && case ftEnd fit of
             LBreak (BrLine _) -> False
+            -- A column break that ends its paragraph takes the mark to the
+            -- next column (LibreOffice; a page break leaves it behind unless
+            -- the compatibility flag says otherwise).
+            LBreak BrColumn -> not (scBody sc)
             LBreak _ -> not (setSplitPgBreakAndParaMark (dmSettings (cxDM cx))) || not (scBody sc)
             _ -> True
           markLine = null (pUnits ps)
@@ -1891,7 +1895,7 @@ pageFlow cx pc fl0 pos0 band0 col0 = loop fl0 pos0 band0 col0 [] (fl0, pos0)
     geoOf fl band col =
       let (x, w) = fromMaybe (bxX body, bxW body) (lookupCol col band)
       in Geo { gX = x, gW = w, gTop = bdTop band, gBottom = boxBottom body, gCol = col
-             , gForce = True, gRefs = pcRefs pc, gNotes = True }
+             , gForce = bdTop band <= bxY body, gRefs = pcRefs pc, gNotes = True }
          `seq1` fl
     seq1 a _ = a
     lookupCol k band = case drop k (bdCols band) of
@@ -1966,10 +1970,13 @@ pageFlow cx pc fl0 pos0 band0 col0 = loop fl0 pos0 band0 col0 [] (fl0, pos0)
           in case spBreak sp' of
                SbContinuous ->
                  let (flB, yB) = closeBand fl band start
-                     band' = bandFor dm body s' yB
+                     band' = bandFor dm body s' (yB + flAfter flB)
                      seps' = seps ++ sepsOf band yB
                      notes' = freezeAreas (boxBottom body) (bdCols band) (flNotes flB)
-                     flN = resetCtr flB { flY = yB, flNotes = notes', flColEmpty = not (flPageBody flB), flBandMax = 0 }
+                     -- The new band begins below the last paragraph's space after.
+                     yB' = yB + flAfter flB
+                     flN = resetCtr flB { flY = yB', flNotes = notes', flColEmpty = True, flBandMax = 0
+                                        , flAfter = 0, flPrev = Nothing, flNatTop = False }
                  in loop flN (PBody nb BCStart) band' 0 seps' (flN, PBody nb BCStart)
                SbNextColumn | col + 1 < nCols band ->
                  nextCol fl (PBody nb BCStart) band col seps start False
