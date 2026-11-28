@@ -60,10 +60,11 @@ module Cmedit.Chart
   ) where
 
 import Data.Char (isDigit, toLower)
-import Data.List (foldl', nub, sortBy, sortOn)
+import Data.List (foldl', sortBy, sortOn)
 import qualified Data.IntMap.Strict as IM
 import qualified Data.IntSet as IS
 import qualified Data.Map.Strict as M
+import qualified Data.Set as S
 import Data.Maybe (catMaybes, fromMaybe, isJust, isNothing, mapMaybe)
 import Data.Ord (comparing)
 import Data.Text (Text)
@@ -240,6 +241,28 @@ maxChartPlots = 16
 maxChartSeries = 256
 maxLegendEntries = 64
 maxMultiLvlDepth = 16
+
+-- | Bounds for number-format codes (Excel caps custom codes at 255 chars).
+maxFormatCodeLen, maxFormatDigits :: Int
+maxFormatCodeLen = 255
+maxFormatDigits  = 30
+
+nubOrd :: Ord a => [a] -> [a]
+nubOrd = go S.empty
+  where
+    go _ [] = []
+    go seen (x : xs)
+      | S.member x seen = go seen xs
+      | otherwise       = x : go (S.insert x seen) xs
+
+-- | Cap a number-format code at 'maxFormatCodeLen' characters (Excel's limit);
+-- past that, fall back to @"General"@ with a note. Uses 'T.compareLength' so
+-- oversized codes do not scan past the cap.
+sanitizeFormatCode :: Text -> (Text, [String])
+sanitizeFormatCode raw
+  | T.compareLength raw maxFormatCodeLen == GT =
+      ("General", ["chart number format too long; using General"])
+  | otherwise = (T.copy raw, [])
 
 ------------------------------------------------------------------------------
 -- Colours, HSL transforms, and Office accent cycle
@@ -688,12 +711,14 @@ readCachePoints extract emptyVal cacheEl =
                    in ([ IM.findWithDefault emptyVal i mp | i <- [0 .. maxI] ], cut)
               else (map snd (sortBy (comparing fst) pairs), cut)
 
-parseNumCache :: Element -> ([Maybe Double], Text, Bool)
+parseNumCache :: Element -> ([Maybe Double], Text, Bool, [String])
 parseNumCache cacheEl =
-  let fmt = maybe T.empty (T.copy . textOf) (child NsC "formatCode" cacheEl)
+  let (fmt, nFmt) = case child NsC "formatCode" cacheEl of
+        Nothing -> (T.empty, [])
+        Just e  -> sanitizeFormatCode (textOf e)
       getVal pt = child NsC "v" pt >>= readDouble . textOf
       (vals, cut) = readCachePoints getVal Nothing cacheEl
-  in (vals, fmt, cut)
+  in (vals, fmt, cut, nFmt)
 
 parseStrCache :: Element -> ([Text], Bool)
 parseStrCache cacheEl =
@@ -715,65 +740,68 @@ parseMultiLvlStrCache cacheEl =
       combine i = T.copy (T.intercalate " " (filter (not . T.null) (map (`getAt` i) revCols)))
   in ([ combine i | i <- [0 .. maxLen - 1] ], cut)
 
-parseCatElement :: Element -> (SerCats, Text, Bool)
+parseCatElement :: Element -> (SerCats, Text, Bool, [String])
 parseCatElement catEl
   | Just sc <- descend [(NsC, "strRef"), (NsC, "strCache")] catEl =
-      let (ts, cut) = parseStrCache sc in (CatsText ts, T.empty, cut)
+      let (ts, cut) = parseStrCache sc in (CatsText ts, T.empty, cut, [])
   | Just sl <- child NsC "strLit" catEl =
-      let (ts, cut) = parseStrCache sl in (CatsText ts, T.empty, cut)
+      let (ts, cut) = parseStrCache sl in (CatsText ts, T.empty, cut, [])
   | Just ml <- descend [(NsC, "multiLvlStrRef"), (NsC, "multiLvlStrCache")] catEl =
-      let (ts, cut) = parseMultiLvlStrCache ml in (CatsText ts, T.empty, cut)
+      let (ts, cut) = parseMultiLvlStrCache ml in (CatsText ts, T.empty, cut, [])
   | Just nc <- descend [(NsC, "numRef"), (NsC, "numCache")] catEl =
-      let (vs, fmt, cut) = parseNumCache nc in (CatsNum vs, fmt, cut)
+      let (vs, fmt, cut, ns) = parseNumCache nc in (CatsNum vs, fmt, cut, ns)
   | Just nl <- child NsC "numLit" catEl =
-      let (vs, fmt, cut) = parseNumCache nl in (CatsNum vs, fmt, cut)
-  | otherwise = (CatsNone, T.empty, False)
+      let (vs, fmt, cut, ns) = parseNumCache nl in (CatsNum vs, fmt, cut, ns)
+  | otherwise = (CatsNone, T.empty, False, [])
 
-parseValElement :: Element -> ([Maybe Double], Text, Bool)
+parseValElement :: Element -> ([Maybe Double], Text, Bool, [String])
 parseValElement valEl
   | Just nc <- descend [(NsC, "numRef"), (NsC, "numCache")] valEl = parseNumCache nc
   | Just nl <- child NsC "numLit" valEl = parseNumCache nl
-  | otherwise = ([], T.empty, False)
+  | otherwise = ([], T.empty, False, [])
 
 ------------------------------------------------------------------------------
 -- Parsing DataLabels, Markers, Series, Plots, Axes, Legend, ChartSpace
 
-parseDataLabels :: ChartParseEnv -> RunProps -> Element -> Maybe DataLabels
-parseDataLabels env base parent = do
-  dlEl <- child NsC "dLbls" parent
-  if maybe False (readOnOff . valOf) (child NsC "delete" dlEl)
-    then Just noDataLabels
-    else
-      let flag name = maybe False (readOnOff . valOf) (child NsC name dlEl)
-          pos = case childVal NsC "dLblPos" dlEl of
-            Just "ctr"    -> LpCenter
-            Just "inEnd"  -> LpInsideEnd
-            Just "inBase" -> LpInsideBase
-            Just "outEnd" -> LpOutsideEnd
-            Just "l"      -> LpLeft
-            Just "r"      -> LpRight
-            Just "t"      -> LpTop
-            Just "b"      -> LpBottom
-            _             -> LpBestFit
-          fmt = maybe T.empty T.copy (child NsC "numFmt" dlEl >>= ownAttr "formatCode")
-          sep = maybe T.empty (T.copy . textOf) (child NsC "separator" dlEl)
-          txP = parseTxPr env base dlEl
-          del = [ idx
-                | d <- take maxChartPoints (children NsC "dLbl" dlEl)
-                , maybe False (readOnOff . valOf) (child NsC "delete" d)
-                , Just idx <- [childVal NsC "idx" d >>= readInt]
-                ]
-      in Just DataLabels
-           { dlValue    = flag "showVal"
-           , dlCategory = flag "showCatName"
-           , dlSeries   = flag "showSerName"
-           , dlPercent  = flag "showPercent"
-           , dlPos      = pos
-           , dlFmt      = fmt
-           , dlSep      = sep
-           , dlText     = txP
-           , dlDeleted  = del
-           }
+parseDataLabels :: ChartParseEnv -> RunProps -> Element -> (Maybe DataLabels, [String])
+parseDataLabels env base parent = case child NsC "dLbls" parent of
+  Nothing -> (Nothing, [])
+  Just dlEl ->
+    if maybe False (readOnOff . valOf) (child NsC "delete" dlEl)
+      then (Just noDataLabels, [])
+      else
+        let flag name = maybe False (readOnOff . valOf) (child NsC name dlEl)
+            pos = case childVal NsC "dLblPos" dlEl of
+              Just "ctr"    -> LpCenter
+              Just "inEnd"  -> LpInsideEnd
+              Just "inBase" -> LpInsideBase
+              Just "outEnd" -> LpOutsideEnd
+              Just "l"      -> LpLeft
+              Just "r"      -> LpRight
+              Just "t"      -> LpTop
+              Just "b"      -> LpBottom
+              _             -> LpBestFit
+            (fmt, nFmt) = case child NsC "numFmt" dlEl >>= ownAttr "formatCode" of
+              Nothing -> (T.empty, [])
+              Just f  -> sanitizeFormatCode f
+            sep = maybe T.empty (T.copy . textOf) (child NsC "separator" dlEl)
+            txP = parseTxPr env base dlEl
+            del = [ idx
+                  | d <- take maxChartPoints (children NsC "dLbl" dlEl)
+                  , maybe False (readOnOff . valOf) (child NsC "delete" d)
+                  , Just idx <- [childVal NsC "idx" d >>= readInt]
+                  ]
+        in (Just DataLabels
+              { dlValue    = flag "showVal"
+              , dlCategory = flag "showCatName"
+              , dlSeries   = flag "showSerName"
+              , dlPercent  = flag "showPercent"
+              , dlPos      = pos
+              , dlFmt      = fmt
+              , dlSep      = sep
+              , dlText     = txP
+              , dlDeleted  = del
+              }, nFmt)
 
 parseMarker :: ChartParseEnv -> Color -> MarkerSym -> Element -> (Marker, [String])
 parseMarker env defColor defaultSym serEl = case child NsC "marker" serEl of
@@ -819,23 +847,23 @@ parseSeries env base accents pk posIdx serEl =
         _                              -> False
       smooth = maybe defaultSmooth (readOnOff . valOf) (child NsC "smooth" serEl)
       explode = clampInt 0 400 (fromMaybe 0 (childVal NsC "explosion" serEl >>= readInt))
-      mLbls = parseDataLabels env base serEl
+      (mLbls, nLbls) = parseDataLabels env base serEl
       -- Category / X values
-      (cats, catFmt, cutCat) = case child NsC "cat" serEl of
+      (cats, catFmt, cutCat, nCat) = case child NsC "cat" serEl of
         Just cEl -> parseCatElement cEl
         Nothing  -> case child NsC "xVal" serEl of
           Just xEl -> parseCatElement xEl
-          Nothing  -> (CatsNone, T.empty, False)
+          Nothing  -> (CatsNone, T.empty, False, [])
       -- Y values
-      (vals, valFmt, cutVal) = case child NsC "val" serEl of
+      (vals, valFmt, cutVal, nVal) = case child NsC "val" serEl of
         Just vEl -> parseValElement vEl
         Nothing  -> case child NsC "yVal" serEl of
           Just yEl -> parseValElement yEl
-          Nothing  -> ([], T.empty, False)
+          Nothing  -> ([], T.empty, False, [])
       -- Bubble sizes
-      (sizes, _, cutSz) = case child NsC "bubbleSize" serEl of
+      (sizes, _, cutSz, nSz) = case child NsC "bubbleSize" serEl of
         Just bEl -> parseValElement bEl
-        Nothing  -> ([], T.empty, False)
+        Nothing  -> ([], T.empty, False, [])
       -- Per-point overrides (c:dPt)
       dPts = take maxChartPoints (children NsC "dPt" serEl)
       parseDPt (fs, ls, exs, ns) dpt =
@@ -874,7 +902,7 @@ parseSeries env base accents pk posIdx serEl =
         , serIndex         = idx
         , serOrder         = ord
         }
-  in (ser, nSp ++ nMk ++ nDPt ++ cutNote)
+  in (ser, nSp ++ nMk ++ nDPt ++ nLbls ++ nCat ++ nVal ++ nSz ++ cutNote)
 
 parseGrouping :: Grouping -> Element -> Grouping
 parseGrouping def el = case childVal NsC "grouping" el of
@@ -941,7 +969,8 @@ parsePlot env base accents el
   where
     finishPlot pk is3D defVary gap ov bScale extraNotes pEl =
       let vary = maybe defVary (readOnOff . valOf) (child NsC "varyColors" pEl)
-          lbls = fromMaybe noDataLabels (parseDataLabels env base pEl)
+          (mLbls, nPlLbls) = parseDataLabels env base pEl
+          lbls = fromMaybe noDataLabels mLbls
           axIds = mapMaybe (\e -> valOf e >>= readInt) (take 8 (children NsC "axId" pEl))
           serEls = take maxChartSeries (children NsC "ser" pEl)
           parsedSers = [ parseSeries env base accents pk i sEl | (i, sEl) <- zip [0 ..] serEls ]
@@ -958,7 +987,7 @@ parsePlot env base accents el
             , plBubbleScale = bScale
             , plLabels      = lbls
             }
-      in (pl, is3D, n3D ++ extraNotes ++ nSer)
+      in (pl, is3D, n3D ++ extraNotes ++ nPlLbls ++ nSer)
 
 defaultGridLine, defaultMinorGridLine, defaultAxisLine :: LineStyle
 defaultGridLine      = LineStyle (FillSolid (Color 0.85 0.85 0.85 1)) (ptToTwip64 0.75) DashSolid CapButt JoinMiter Nothing Nothing
@@ -1028,7 +1057,9 @@ parseAxis env base el = case kindM of
           Just "none" -> TlNone
           _           -> TlNextTo
         numFmtEl = child NsC "numFmt" el
-        numFmt = maybe T.empty T.copy (numFmtEl >>= ownAttr "formatCode")
+        (numFmt, nFmt) = case numFmtEl >>= ownAttr "formatCode" of
+          Nothing -> (T.empty, [])
+          Just f  -> sanitizeFormatCode f
         linked = maybe True (readOnOff . Just) (numFmtEl >>= ownAttr "sourceLinked")
         lblSkip = case childVal NsC "tickLblSkip" el >>= readInt of
           Just k | k >= 1 -> Just (min maxChartPoints k)
@@ -1061,7 +1092,7 @@ parseAxis env base el = case kindM of
           , axLblSkip      = lblSkip
           , axText         = axTxP
           }
-    in Just (ax, logNote ++ nMG ++ nMg ++ nAx)
+    in Just (ax, logNote ++ nMG ++ nMg ++ nAx ++ nFmt)
   where
     kindM
       | elIs NsC "catAx" el  = Just AxCategory
@@ -1139,7 +1170,7 @@ parseChart env root
                   Nothing | autoTitleDel == Just False -> autoTitle
                   _ -> Nothing
               (leg, nLeg) = parseLegend env base chartEl
-              notes = nub (nSpace ++ nPA ++ nPlots ++ nAxes ++ nLeg)
+              notes = nubOrd (nSpace ++ nPA ++ nPlots ++ nAxes ++ nLeg)
               ir = ChartIR
                 { chTitle      = title
                 , chPlots      = plots
@@ -1167,6 +1198,7 @@ parseChart env root
 formatChartNumber :: Text -> Double -> Text
 formatChartNumber fmt0 v
   | not (isFinite v) = T.empty
+  | T.compareLength fmt0 maxFormatCodeLen == GT = formatGeneral v
   | T.null fmt || T.toLower fmt == "general" = formatGeneral v
   | otherwise =
       let secs = splitFormatSections fmt
@@ -1204,16 +1236,16 @@ formatGeneral v0
     dropWhileEnd p = reverse . dropWhile p . reverse
 
 splitFormatSections :: Text -> [Text]
-splitFormatSections = go False False T.empty [] . T.unpack
+splitFormatSections = go False False [] [] . T.unpack
   where
-    go _ _ cur acc [] = reverse (T.pack (reverse (T.unpack cur)) : acc)
+    go _ _ cur acc [] = reverse (T.pack (reverse cur) : acc)
     go inQ esc cur acc (c : cs)
-      | esc       = go inQ False (T.cons c cur) acc cs
-      | c == '\\' = go inQ True (T.cons c cur) acc cs
-      | c == '"'  = go (not inQ) False (T.cons c cur) acc cs
+      | esc       = go inQ False (c : cur) acc cs
+      | c == '\\' = go inQ True (c : cur) acc cs
+      | c == '"'  = go (not inQ) False (c : cur) acc cs
       | c == ';' && not inQ =
-          go False False T.empty (T.pack (reverse (T.unpack cur)) : acc) cs
-      | otherwise = go inQ False (T.cons c cur) acc cs
+          go False False [] (T.pack (reverse cur) : acc) cs
+      | otherwise = go inQ False (c : cur) acc cs
 
 -- | Strip @[Red]@, @[$-409]@, @_x@, @*x@ from a format section while keeping
 -- currency symbols embedded in @[$€-407]@ tags.
@@ -1337,9 +1369,9 @@ formatNumericSection sec negSign v0 =
       (intPat, decPat) = case break (== '.') coreNoTrail of
         (i, '.' : d) -> (i, d)
         (i, _)       -> (i, "")
-      reqDec = length (filter (== '0') decPat)
-      maxDec = length (filter (`elem` ("0#?" :: String)) decPat)
-      minInt = length (filter (== '0') intPat)
+      reqDec = min maxFormatDigits (length (filter (== '0') decPat))
+      maxDec = min maxFormatDigits (length (filter (`elem` ("0#?" :: String)) decPat))
+      minInt = min maxFormatDigits (length (filter (== '0') intPat))
       scaled = v0 * (100.0 ** fromIntegral pctCount) / (1000.0 ** fromIntegral trailCommas)
       numStr
         | null core = ""
@@ -1963,7 +1995,7 @@ layoutChart kit ch w0 h0 =
              -- 4. Place data geometry for every plot
              (bars, slices, pts, lbls, plotNotes) =
                placeAllPlots kit ch accents raxes plotRect
-             notes = nub (baseNotes ch ++ axNotes ++ plotNotes)
+             notes = nubOrd (baseNotes ch ++ axNotes ++ plotNotes)
          in ChartLayout
               { clW        = wp
               , clH        = hp
