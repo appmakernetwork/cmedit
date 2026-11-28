@@ -28,6 +28,11 @@ module Cmedit.MathLayout
   , parseMathPr
     -- * Typesetting
   , layoutMath
+    -- * Bounds (for tests)
+  , maxMathNodes
+  , maxMathRunChars
+  , maxMathChars
+  , maxMathGlyphs
     -- * TeX styles, metrics and alphabets (for tests)
   , TeXStyle(..)
   , MathMetrics(..)
@@ -78,6 +83,18 @@ data MathParseEnv = MathParseEnv
 maxMathNodes :: Int
 maxMathNodes = 4096
 
+-- | Maximum characters retained from a single math run (@m:r@ or @w:r@).
+maxMathRunChars :: Int
+maxMathRunChars = 512
+
+-- | Maximum total characters retained across all runs in one equation.
+maxMathChars :: Int
+maxMathChars = 2048
+
+-- | Maximum glyphs laid out and emitted in one equation.
+maxMathGlyphs :: Int
+maxMathGlyphs = 2048
+
 maxMatrixRows :: Int
 maxMatrixRows = 256
 
@@ -93,9 +110,15 @@ maxEqArrRows = 256
 ------------------------------------------------------------------------------
 -- OMML Parser
 
+addNoteList :: String -> [String] -> [String]
+addNoteList msg ns
+  | msg `elem` ns = ns
+  | otherwise     = msg : ns
+
 data ParseSt = ParseSt
-  { psBudget :: !Int
-  , psNotes  :: ![String]
+  { psBudget     :: !Int
+  , psCharBudget :: !Int
+  , psNotes      :: ![String]
   }
 
 newtype PM a = PM { runPM :: ParseSt -> (a, ParseSt) }
@@ -116,13 +139,45 @@ instance Monad PM where
     in runPM (k a) s1
 
 addNote :: String -> PM ()
-addNote msg = PM $ \s -> ((), s { psNotes = msg : psNotes s })
+addNote msg = PM $ \s -> ((), s { psNotes = addNoteList msg (psNotes s) })
 
 spendNode :: PM Bool
 spendNode = PM $ \s ->
   if psBudget s <= 0
-    then (False, s { psNotes = "equation element budget reached" : psNotes s })
+    then (False, s { psNotes = addNoteList "equation element budget reached" (psNotes s) })
     else (True, s { psBudget = psBudget s - 1 })
+
+hasParseBudget :: PM Bool
+hasParseBudget = PM $ \s -> (psBudget s > 0, s)
+
+-- | Collect text chunks for a single run up to 'maxMathRunChars' and the
+-- equation's remaining 'psCharBudget'. Scans at most the allowed prefix of
+-- each chunk, detaches the retained 'Text' with 'T.copy', and records a note
+-- if any non-empty text was truncated.
+takeRunChunks :: [T.Text] -> PM T.Text
+takeRunChunks chunks = PM $ \st ->
+  let remEq = psCharBudget st
+      lim = min maxMathRunChars remEq
+      go !rem acc [] = (rem, acc, False)
+      go !rem acc (c : cs)
+        | T.null c = go rem acc cs
+        | rem <= 0 = (0, acc, True)
+        | otherwise =
+            let (pref, rest) = T.splitAt rem c
+            in if T.null rest
+                 then go (rem - T.length pref) (pref : acc) cs
+                 else (0, pref : acc, True)
+      (remLeft, revAcc, truncated) = go lim [] chunks
+      taken = lim - remLeft
+      txt = T.copy (T.concat (reverse revAcc))
+      notes'
+        | not truncated = psNotes st
+        | remEq <= maxMathRunChars = addNoteList "equation text capped" (psNotes st)
+        | otherwise = addNoteList "math run text capped" (psNotes st)
+      st' = st { psCharBudget = remEq - taken
+               , psNotes = notes'
+               }
+  in (txt, st')
 
 -- | Parse @m:mathPr@ from @word\/settings.xml@: returns the configured math
 -- font (if present and non-empty) and notes for non-default @m:dispDef@ or
@@ -162,12 +217,12 @@ parseMath env el
             Nothing -> (Nothing, [])
           baseProps = mkMathBaseProps env inlineFont
           oMaths = take maxEqArrRows (children NsM "oMath" el)
-          ((body, extraNotes), st) = runPM (parseParaBody env oMaths el) (ParseSt maxMathNodes [])
+          ((body, extraNotes), st) = runPM (parseParaBody env oMaths el) (ParseSt maxMathNodes maxMathChars [])
           notes = nub (prNotes ++ extraNotes ++ reverse (psNotes st))
       in (Just (MathIR True jc baseProps body), notes)
   | elIs NsM "oMath" el =
       let baseProps = mkMathBaseProps env Nothing
-          (body, st) = runPM (parseSeq env False maxMathDepth (childElems el)) (ParseSt maxMathNodes [])
+          (body, st) = runPM (parseSeq env False maxMathDepth (childElems el)) (ParseSt maxMathNodes maxMathChars [])
           notes = nub (reverse (psNotes st))
       in (Just (MathIR False MjLeft baseProps body), notes)
   | otherwise = (Nothing, [])
@@ -217,25 +272,37 @@ parseSeq env inEq d els
   | d <= 0 = do
       if null els then return () else addNote "equation nesting capped"
       return []
-  | otherwise = concat <$> mapM (parseElem env inEq d) els
+  | otherwise = go [] els
+  where
+    go acc [] = return (concat (reverse acc))
+    go acc (e : es) = do
+      ok <- spendNode
+      if not ok
+        then return (concat (reverse acc))
+        else do
+          ns <- parseElemBody env inEq d e
+          go (ns : acc) es
 
 parseArg :: MathParseEnv -> Bool -> Int -> Maybe Element -> PM [MathNode]
 parseArg _ _ _ Nothing = return []
 parseArg env inEq d (Just el) = parseSeq env inEq (d - 1) (childElems el)
 
-parseElem :: MathParseEnv -> Bool -> Int -> Element -> PM [MathNode]
-parseElem env inEq d el
-  | d <= 0 = addNote "equation nesting capped" >> return []
-  | otherwise = do
-      ok <- spendNode
+mapMWhileParseBudget :: (a -> PM b) -> [a] -> PM [b]
+mapMWhileParseBudget f = go []
+  where
+    go acc [] = return (reverse acc)
+    go acc (x : xs) = do
+      ok <- hasParseBudget
       if not ok
-        then return []
-        else parseElemBody env inEq d el
+        then return (reverse acc)
+        else do
+          y <- f x
+          go (y : acc) xs
 
 parseElemBody :: MathParseEnv -> Bool -> Int -> Element -> PM [MathNode]
 parseElemBody env inEq d el
   -- Math run: m:r
-  | elIs NsM "r" el = return (parseRun env inEq el)
+  | elIs NsM "r" el = parseRun env inEq el
 
   -- Fraction: m:f
   | elIs NsM "f" el = do
@@ -308,7 +375,7 @@ parseElemBody env inEq d el
       if length esAll > maxDelimElems
         then addNote "delimiter elements capped"
         else return ()
-      es <- mapM (\e -> parseSeq env False (d - 1) (childElems e)) (take maxDelimElems esAll)
+      es <- mapMWhileParseBudget (\e -> parseSeq env False (d - 1) (childElems e)) (take maxDelimElems esAll)
       return [if isMatch
                 then MDelimShp begChr sepChr endChr grow True es
                 else MDelim begChr sepChr endChr grow es]
@@ -325,7 +392,7 @@ parseElemBody env inEq d el
       if length mrsAll > maxMatrixRows
         then addNote "matrix rows capped"
         else return ()
-      rows <- mapM (parseMatrixRow env (d - 1)) (take maxMatrixRows mrsAll)
+      rows <- mapMWhileParseBudget (parseMatrixRow env (d - 1)) (take maxMatrixRows mrsAll)
       return [if rGap == 0 && cGap == 0
                 then MMatrix aligns plcHide rows
                 else MMatrixSp aligns plcHide rGap cGap rows]
@@ -336,7 +403,7 @@ parseElemBody env inEq d el
       if length esAll > maxEqArrRows
         then addNote "equation array rows capped"
         else return ()
-      rows <- mapM (\e -> parseSeq env True (d - 1) (childElems e)) (take maxEqArrRows esAll)
+      rows <- mapMWhileParseBudget (\e -> parseSeq env True (d - 1) (childElems e)) (take maxEqArrRows esAll)
       return [MEqArr rows]
 
   -- Accent: m:acc
@@ -434,11 +501,11 @@ parseElemBody env inEq d el
       parseArg env inEq d (child NsW "sdtContent" el)
 
   -- Plain Word run inside OMML (rare, treat as m:nor text)
-  | elIs NsW "r" el =
+  | elIs NsW "r" el = do
       let wRp = maybe (meBase env) (meRunProps env (meBase env)) (child NsW "rPr" el)
-          txt = T.copy (T.concat [ textOf t | t <- childElems el, elIs NsW "t" t ])
           st = MathStyle MsRoman (rpBold wRp) (rpItalic wRp) True True False (rpColor wRp) (Just wRp)
-      in return [ MRun st txt | not (T.null txt) ]
+      txt <- takeRunChunks [ textOf t | t <- childElems el, elIs NsW "t" t ]
+      return [ MRun st txt | not (T.null txt) ]
 
   -- Unknown OMML element: descend into any m:e children and record a note
   | otherwise = do
@@ -455,10 +522,10 @@ parseMatrixRow env d mr = do
   if length esAll > maxMatrixCols
     then addNote "matrix columns capped"
     else return ()
-  mapM (\e -> parseSeq env False (d - 1) (childElems e)) (take maxMatrixCols esAll)
+  mapMWhileParseBudget (\e -> parseSeq env False (d - 1) (childElems e)) (take maxMatrixCols esAll)
 
-parseRun :: MathParseEnv -> Bool -> Element -> [MathNode]
-parseRun env inEq el =
+parseRun :: MathParseEnv -> Bool -> Element -> PM [MathNode]
+parseRun env inEq el = do
   let mPr = child NsM "rPr" el
       wPr = child NsW "rPr" el
       nor = fromMaybe False (mPr >>= onOffChild NsM "nor")
@@ -480,12 +547,12 @@ parseRun env inEq el =
              let col = resolvedW >>= rpColor
              in MathStyle scr bold italic explicit False lit col Nothing
       chunks = [ runChildText c | c <- childElems el ]
-      txt = T.copy (T.concat chunks)
-      prefix = [ MAlign | aln && inEq ]
+  txt <- takeRunChunks chunks
+  let prefix = [ MAlign | aln && inEq ]
       body | T.null txt = []
            | inEq && not nor && T.any (== '&') txt = splitAlign st txt
            | otherwise = [MRun st txt]
-  in prefix ++ body
+  return (prefix ++ body)
   where
     runChildText c
       | elIs NsM "t" c || elIs NsW "t" c = textOf c
@@ -493,11 +560,15 @@ parseRun env inEq el =
       | otherwise = T.empty
     splitAlign st t =
       let parts = T.splitOn "&" t
-          emit [] = []
-          emit [p] = [ MRun st (T.copy p) | not (T.null p) ]
-          emit (p : ps) =
-            (if T.null p then [] else [MRun st (T.copy p)]) ++ (MAlign : emit ps)
-      in emit parts
+          emit _ [] = []
+          emit _ [p] = [ MRun st (T.copy p) | not (T.null p) ]
+          emit !k (p : ps)
+            | k >= maxMatrixCols =
+                let rest = T.intercalate "&" (p : ps)
+                in [ MRun st (T.copy rest) | not (T.null rest) ]
+            | otherwise =
+                (if T.null p then [] else [MRun st (T.copy p)]) ++ (MAlign : emit (k + 1) ps)
+      in emit (0 :: Int) parts
 
 parseMathScript :: Maybe T.Text -> MathScript
 parseMathScript mv = case fmap (T.toLower . T.strip) mv of
@@ -980,8 +1051,9 @@ data LayEnv = LayEnv
   }
 
 data LaySt = LaySt
-  { lsFuel  :: !Int
-  , lsNotes :: ![String]
+  { lsFuel        :: !Int
+  , lsGlyphBudget :: !Int
+  , lsNotes       :: ![String]
   }
 
 newtype LM a = LM { runLM :: LaySt -> (a, LaySt) }
@@ -1002,13 +1074,45 @@ instance Monad LM where
     in runLM (k a) s1
 
 layNote :: String -> LM ()
-layNote msg = LM $ \s -> ((), s { lsNotes = msg : lsNotes s })
+layNote msg = LM $ \s -> ((), s { lsNotes = addNoteList msg (lsNotes s) })
 
 spendLay :: LM Bool
 spendLay = LM $ \s ->
   if lsFuel s <= 0
-    then (False, s { lsNotes = "equation layout budget reached" : lsNotes s })
+    then (False, s { lsNotes = addNoteList "equation layout budget reached" (lsNotes s) })
     else (True, s { lsFuel = lsFuel s - 1 })
+
+hasLayFuel :: LM Bool
+hasLayFuel = LM $ \s -> (lsFuel s > 0, s)
+
+-- | Reserve up to @n@ glyphs from the equation's per-equation glyph budget.
+-- Returns the number of glyphs granted (@0 <= granted <= n@) and records a
+-- note when the budget is exhausted.
+spendGlyphs :: Int -> LM Int
+spendGlyphs n
+  | n <= 0 = return 0
+  | otherwise = LM $ \s ->
+      let remG = lsGlyphBudget s
+      in if n <= remG
+           then (n, s { lsGlyphBudget = remG - n })
+           else (remG, s { lsGlyphBudget = 0
+                         , lsNotes = addNoteList "equation glyph budget reached" (lsNotes s) })
+
+-- | Take as much of @t@ as fits in the equation's remaining glyph budget,
+-- scanning at most the remaining budget characters and noting truncation.
+takeGlyphText :: T.Text -> LM T.Text
+takeGlyphText t
+  | T.null t = return T.empty
+  | otherwise = LM $ \s ->
+      let remG = lsGlyphBudget s
+      in if remG <= 0
+           then (T.empty, s { lsNotes = addNoteList "equation glyph budget reached" (lsNotes s) })
+           else
+             let (pref, rest) = T.splitAt remG t
+             in if T.null rest
+                  then (pref, s { lsGlyphBudget = remG - T.length pref })
+                  else (pref, s { lsGlyphBudget = 0
+                                , lsNotes = addNoteList "equation glyph budget reached" (lsNotes s) })
 
 -- | Typeset an equation.
 --
@@ -1025,7 +1129,7 @@ layoutMath kit ma avail =
       col = fromMaybe black (rpColor baseRp)
       env = LayEnv kit baseRp col (maJc ma) False
       st0 = if maDisplay ma then StDisplay else StText
-      (root, finalSt) = runLM (layoutRoot env st0 (maDisplay ma) avail (maBody ma)) (LaySt maxMathNodes [])
+      (root, finalSt) = runLM (layoutRoot env st0 (maDisplay ma) avail (maBody ma)) (LaySt maxMathNodes maxMathGlyphs [])
       w = max 0 (clampTwip64 (mbW root))
       asc = max 0 (clampTwip64 (mbAsc root))
       desc = max 0 (clampTwip64 (mbDesc root))
@@ -1087,16 +1191,19 @@ splitBreakChunks (b : bs) = go [b] bs
 
 packChunks :: MathMetrics -> TeXStyle -> Twip64 -> Twip64 -> [[MathBox]] -> [[MathBox]]
 packChunks _ _ _ _ [] = []
-packChunks mm st avail indent (c0 : cs) = go True c0 cs
+packChunks mm st avail indent (c0 : cs) =
+  let b0 = packRow mm st c0
+  in go True [c0] (mbW b0) (mbLastAtom b0) cs
   where
-    go _ cur [] = [cur]
-    go isFirst cur (c : rest) =
+    go _ revCur _ _ [] = [concat (reverse revCur)]
+    go isFirst revCur curW curLast (c : rest) =
       let lim = if isFirst then avail else max 1 (avail - indent)
-          cand = cur ++ c
-          candW = mbW (packRow mm st cand)
+          cb = packRow mm st c
+          sp = atomSpace mm st curLast (mbFirstAtom cb)
+          candW = clampTwip64 (clampTwip64 (curW + sp) + mbW cb)
       in if candW <= lim
-           then go isFirst cand rest
-           else cur : go False c rest
+           then go isFirst (c : revCur) candW (mbLastAtom cb) rest
+           else concat (reverse revCur) : go False [c] (mbW cb) (mbLastAtom cb) rest
 
 shiftHoriz :: Twip64 -> MathBox -> MathBox
 shiftHoriz dx b =
@@ -1139,7 +1246,28 @@ layoutRow env st d nodes
 
 layoutAtoms :: LayEnv -> TeXStyle -> Int -> [MathNode] -> LM [MathBox]
 layoutAtoms _ _ d _ | d <= 0 = return []
-layoutAtoms env st d nodes = concat <$> mapM (layoutNode env st d) nodes
+layoutAtoms env st d nodes = go [] nodes
+  where
+    go acc [] = return (concat (reverse acc))
+    go acc (n : ns) = do
+      ok <- spendLay
+      if not ok
+        then return (concat (reverse acc))
+        else do
+          bs <- layoutNodeBody env st d n
+          go (bs : acc) ns
+
+mapMWhileLayFuel :: (a -> LM b) -> [a] -> LM [b]
+mapMWhileLayFuel f = go []
+  where
+    go acc [] = return (reverse acc)
+    go acc (x : xs) = do
+      ok <- hasLayFuel
+      if not ok
+        then return (reverse acc)
+        else do
+          y <- f x
+          go (y : acc) xs
 
 packRow :: MathMetrics -> TeXStyle -> [MathBox] -> MathBox
 packRow _ _ [] = emptyBox
@@ -1166,20 +1294,11 @@ packRow mm st bs =
 ------------------------------------------------------------------------------
 -- Node Dispatch
 
-layoutNode :: LayEnv -> TeXStyle -> Int -> MathNode -> LM [MathBox]
-layoutNode env st d node
-  | d <= 0 = return []
-  | otherwise = do
-      ok <- spendLay
-      if not ok
-        then return []
-        else layoutNodeBody env st d node
-
 layoutNodeBody :: LayEnv -> TeXStyle -> Int -> MathNode -> LM [MathBox]
 layoutNodeBody env st d node = case node of
   MAlign -> return []
 
-  MRun mst txt -> return (layoutRun env st mst txt)
+  MRun mst txt -> layoutRun env st mst txt
 
   MFrac ft num den -> (:[]) <$> layoutFrac env st (d - 1) ft num den
 
@@ -1249,23 +1368,41 @@ layoutNodeBody env st d node = case node of
 ------------------------------------------------------------------------------
 -- Math Runs (m:r)
 
-layoutRun :: LayEnv -> TeXStyle -> MathStyle -> T.Text -> [MathBox]
-layoutRun env st mst txt
-  | T.null txt = []
-  | msNormal mst =
+layoutRun :: LayEnv -> TeXStyle -> MathStyle -> T.Text -> LM [MathBox]
+layoutRun env st mst txt0
+  | T.null txt0 = return []
+  | otherwise = do
+      let (pref, rest) = T.splitAt maxMathRunChars txt0
+      txt1 <- if T.null rest
+                then return pref
+                else layNote "math run text capped" >> return pref
       let kit = leKit env
-          rp0 = fromMaybe (leBase env) (msProps mst)
-          rp = rp0 { rpSizeHp = styleSizeHp (rpSizeHp rp0) st }
-      in [measureTextBox kit rp txt ANone False False]
-  | msLit mst =
-      let kit = leKit env
-          rp = runPropsFor env st mst (msBold mst) (if msExplicit mst then msItalic mst else False)
-      in [measureTextBox kit rp txt ANone (T.length txt == 1) False]
-  | otherwise =
-      let trimmed = stripMathOpSpaces txt
-          chars = T.unpack trimmed
-          atoms = map (makeCharAtom env st mst) chars
-      in mergeOrdAtoms (leKit env) atoms
+      if msNormal mst
+        then do
+          txt <- takeGlyphText txt1
+          if T.null txt
+            then return []
+            else do
+              let rp0 = fromMaybe (leBase env) (msProps mst)
+                  rp = rp0 { rpSizeHp = styleSizeHp (rpSizeHp rp0) st }
+              return [measureTextBox kit rp txt ANone False False]
+        else if msLit mst
+          then do
+            txt <- takeGlyphText txt1
+            if T.null txt
+              then return []
+              else do
+                let rp = runPropsFor env st mst (msBold mst) (if msExplicit mst then msItalic mst else False)
+                return [measureTextBox kit rp txt ANone (T.length txt == 1) False]
+          else do
+            let trimmed = stripMathOpSpaces txt1
+            txt <- takeGlyphText trimmed
+            if T.null txt
+              then return []
+              else do
+                let chars = T.unpack txt
+                    atoms = map (makeCharAtom env st mst) chars
+                return (mergeOrdAtoms kit atoms)
 
 -- | Strip whitespace adjacent to math operators/relations/punctuation or at
 -- run edges in non-normal math runs (e.g. @" = "@ -> @"="@), while keeping
@@ -1380,9 +1517,10 @@ layoutFrac env st d ft numNodes denNodes = case ft of
   FracLinear -> do
     numB <- layoutRow env st d numNodes
     denB <- layoutRow env st d denNodes
+    g <- spendGlyphs 1
     let mm = mathMetrics (leKit env) (leBase env) st
         rp = (leBase env) { rpSizeHp = styleSizeHp (rpSizeHp (leBase env)) st }
-        slashB = measureTextBox (leKit env) rp "/" AOrd True False
+        slashB = if g > 0 then measureTextBox (leKit env) rp "/" AOrd True False else emptyBox
     return (packRow mm st [numB, slashB, denB])
 
   FracSkewed -> do
@@ -1662,7 +1800,8 @@ layoutNary env st d ch limLoc subHide supHide grow subNodes supNodes baseNodes =
       opHp = max 2 (min 3276 (round (fromIntegral curHp * growScale)))
       opRp = (leBase env) { rpSizeHp = opHp, rpBold = False, rpItalic = False }
       opTxt = T.singleton ch
-      opRaw = measureTextBox kit opRp opTxt AOp True False
+  g <- spendGlyphs 1
+  let opRaw = if g > 0 then measureTextBox kit opRp opTxt AOp True False else emptyBox
       -- Centre the operator vertically on the math axis.
       opMidAbove = (mbAsc opRaw - mbDesc opRaw) `div` 2
       opShiftDown = opMidAbove - mmAxis mm  -- positive = shift down
@@ -1738,7 +1877,9 @@ layoutDelim env st d begChr sepChr endChr grow isMatch elemRows = do
   let mm = mathMetrics (leKit env) (leBase env) st
       em = mmEm mm
       axis = mmAxis mm
-  elemBoxes <- mapM (layoutRow env st d) elemRows
+      (cappedRows, extraRows) = splitAt maxDelimElems elemRows
+  if null extraRows then return () else layNote "delimiter elements capped"
+  elemBoxes <- mapMWhileLayFuel (layoutRow env st d) cappedRows
   let maxAsc = maximum (0 : map mbAsc elemBoxes)
       maxDesc = maximum (0 : map mbDesc elemBoxes)
       margin = (em * 6) `div` 100
@@ -1756,24 +1897,34 @@ layoutDelim env st d begChr sepChr endChr grow isMatch elemRows = do
                 halfH = max ((em * 55) `div` 100) (max dUp dDn + margin)
             in (axis + halfH, max 0 (halfH - axis))
       mkDel mc = case mc of
-        Nothing -> []
-        Just ch -> [buildDelimiter env st mm ch delTop delBot grow]
+        Nothing -> return []
+        Just ch -> (:[]) <$> buildDelimiter env st mm ch delTop delBot grow
       mkSep = case sepChr of
-        Nothing -> []
+        Nothing -> return []
         Just sc
-          | sc == ',' || sc == ';' ->
-              let rp = (leBase env) { rpSizeHp = styleSizeHp (rpSizeHp (leBase env)) st }
-              in [measureTextBox (leKit env) rp (T.singleton sc) APunct True False]
+          | sc == ',' || sc == ';' -> do
+              g <- spendGlyphs 1
+              if g <= 0
+                then return []
+                else do
+                  let rp = (leBase env) { rpSizeHp = styleSizeHp (rpSizeHp (leBase env)) st }
+                  return [measureTextBox (leKit env) rp (T.singleton sc) APunct True False]
           | otherwise ->
-              [buildDelimiter env st mm sc delTop delBot grow]
-      interleave [] = []
-      interleave [x] = [x]
-      interleave (x : xs) = x : mkSep ++ interleave xs
-      parts = mkDel begChr ++ interleave elemBoxes ++ mkDel endChr
+              (:[]) <$> buildDelimiter env st mm sc delTop delBot grow
+      interleave [] = return []
+      interleave [x] = return [x]
+      interleave (x : xs) = do
+        s <- mkSep
+        rest <- interleave xs
+        return (x : s ++ rest)
+  openParts <- mkDel begChr
+  midParts <- interleave elemBoxes
+  closeParts <- mkDel endChr
+  let parts = openParts ++ midParts ++ closeParts
       packed = packRow mm st parts
   return packed { mbFirstAtom = AInner, mbLastAtom = AInner }
 
-buildDelimiter :: LayEnv -> TeXStyle -> MathMetrics -> Char -> Twip64 -> Twip64 -> Bool -> MathBox
+buildDelimiter :: LayEnv -> TeXStyle -> MathMetrics -> Char -> Twip64 -> Twip64 -> Bool -> LM MathBox
 buildDelimiter env st mm ch delTop delBot grow =
   let kit = leKit env
       em = mmEm mm
@@ -1786,12 +1937,19 @@ buildDelimiter env st mm ch delTop delBot grow =
               AClose -> AClose
               _      -> AOrd
   in if useGlyph
-       then measureTextBox kit rp (T.singleton ch) cls True False
+       then do
+         g <- spendGlyphs 1
+         if g <= 0
+           then return emptyBox
+           else return (measureTextBox kit rp (T.singleton ch) cls True False)
        else case proceduralDelim (leColor env) emPt ch (twip64ToPt delTop) (twip64ToPt delBot) of
               Just (wPt, drawFn) ->
-                mkBox (ptToTwip64 wPt) delTop delBot drawFn cls True False
-              Nothing ->
-                scaledGlyphDelim kit rp ch delTop delBot cls
+                return (mkBox (ptToTwip64 wPt) delTop delBot drawFn cls True False)
+              Nothing -> do
+                g <- spendGlyphs 1
+                if g <= 0
+                  then return emptyBox
+                  else return (scaledGlyphDelim kit rp ch delTop delBot cls)
 
 -- | Procedural vector paths for the 14 standard stretchy delimiters:
 -- @( ) [ ] { } | ‖ ⌈ ⌉ ⌊ ⌋ ⟨ ⟩@.
@@ -2002,7 +2160,7 @@ layoutMatrix env st d aligns _plcHide rGapOverride cGapOverride rows = do
       em = mmEm mm
       cellSt = matrixCellStyle st
       cappedRows = take maxMatrixRows rows
-  grid <- mapM (\row -> mapM (layoutRow env cellSt d) (take maxMatrixCols row)) cappedRows
+  grid <- mapMWhileLayFuel (\row -> mapMWhileLayFuel (layoutRow env cellSt d) (take maxMatrixCols row)) cappedRows
   let nCols = maximum (0 : map length grid)
       colW j = maximum (0 : [ mbW (r !! j) | r <- grid, j < length r ])
       colWs = [ colW j | j <- [0 .. nCols - 1] ]
@@ -2050,12 +2208,12 @@ layoutEqArr env st d rows = do
   let mm = mathMetrics (leKit env) (leBase env) st
       em = mmEm mm
       cappedRows = take maxEqArrRows rows
-      splitRows = map splitAtAlign cappedRows
+      splitRows = map (take maxMatrixCols . splitAtAlign) cappedRows
       maxSegs = maximum (0 : map length splitRows)
   if maxSegs <= 1
     then do
       -- Plain stacked rows, aligned per equation justification.
-      lineBoxes <- mapM (layoutRow env st d) cappedRows
+      lineBoxes <- mapMWhileLayFuel (layoutRow env st d) cappedRows
       let w = maximum (0 : map mbW lineBoxes)
           rowGap = (em * 35) `div` 100
           minAsc = (em * 70) `div` 100
@@ -2080,7 +2238,7 @@ layoutEqArr env st d rows = do
     else do
       -- Aligned columns at '&' (MAlign): even columns right-aligned, odd columns
       -- left-aligned right at the alignment point; extra gap between pairs.
-      segGrid <- mapM (mapM (layoutRow env st d)) splitRows
+      segGrid <- mapMWhileLayFuel (mapMWhileLayFuel (layoutRow env st d)) splitRows
       let nCols = min maxMatrixCols maxSegs
           -- Add natural math spacing before odd columns starting with ARel/ABin.
           padGrid = map (padSegs mm st) segGrid
@@ -2252,19 +2410,23 @@ layoutAcc env st d ch baseNodes = do
             in mbDraw baseB ox oy (shifted ++ acc)
       in return (mkBox (mbW baseB) asc (mbDesc baseB) draw AOrd False False)
 
-    AccGlyph gc ->
-      let kit = leKit env
-          rp = (leBase env) { rpSizeHp = styleSizeHp (rpSizeHp (leBase env)) st, rpBold = False, rpItalic = False }
-          accB = measureTextBox kit rp (T.singleton gc) AOrd True False
-          w = max (mbW baseB) (mbW accB)
-          baseX = (w - mbW baseB) `div` 2
-          accX = (w - mbW accB) `div` 2
-          accBaseY = accBotY - mbDesc accB
-          asc = max (mbAsc baseB) (mbAsc accB - accBaseY)
-          draw ox oy acc =
-            mbDraw baseB (ox + twip64ToPt baseX) oy
-              (mbDraw accB (ox + twip64ToPt accX) (oy + twip64ToPt accBaseY) acc)
-      in return (mkBox w asc (mbDesc baseB) draw AOrd False False)
+    AccGlyph gc -> do
+      g <- spendGlyphs 1
+      if g <= 0
+        then return baseB
+        else do
+          let kit = leKit env
+              rp = (leBase env) { rpSizeHp = styleSizeHp (rpSizeHp (leBase env)) st, rpBold = False, rpItalic = False }
+              accB = measureTextBox kit rp (T.singleton gc) AOrd True False
+              w = max (mbW baseB) (mbW accB)
+              baseX = (w - mbW baseB) `div` 2
+              accX = (w - mbW accB) `div` 2
+              accBaseY = accBotY - mbDesc accB
+              asc = max (mbAsc baseB) (mbAsc accB - accBaseY)
+              draw ox oy acc =
+                mbDraw baseB (ox + twip64ToPt baseX) oy
+                  (mbDraw accB (ox + twip64ToPt accX) (oy + twip64ToPt accBaseY) acc)
+          return (mkBox w asc (mbDesc baseB) draw AOrd False False)
 
 data AccentKind
   = AccHat | AccCheck | AccTilde | AccBar | AccVec | AccLeftVec | AccDots !Int | AccGlyph !Char

@@ -717,6 +717,101 @@ boundsAndModelTests check = do
     (let r = layoutMath probeKit (mkIR True []) (ptsT 400)
      in orW r == 0 && orH r == 0 && orBase r == 0 && null (orCmds r))
 
+  -- SHOULD S3: single oversized m:t run is truncated at maxMathRunChars with a note
+  check "math-bounds: single oversized m:t run is truncated at maxMathRunChars with note"
+    (let big = T.replicate 10000 "x"
+         (mIr, pNotes) = parseMath testEnv (mathEl ("<m:r><m:t>" <> big <> "</m:t></m:r>"))
+         -- Also verify multiple m:t children inside one m:r obey maxMathRunChars
+         multiChunk = T.concat (replicate 20 ("<m:t>" <> T.replicate 100 "y" <> "</m:t>"))
+         (mIr2, pNotes2) = parseMath testEnv (mathEl ("<m:r>" <> multiChunk <> "</m:r>"))
+     in case (mIr, mIr2) of
+          (Just ir1, Just ir2) ->
+            let r1 = layoutMath probeKit ir1 (ptsT 400)
+            in countMathChars (maBody ir1) == maxMathRunChars
+               && "math run text capped" `elem` pNotes
+               && length (extractGlyphs (orCmds r1)) == maxMathRunChars
+               && allCmdsFinite (orCmds r1)
+               && countMathChars (maBody ir2) == maxMathRunChars
+               && "math run text capped" `elem` pNotes2
+          _ -> False)
+
+  -- SHOULD S3: sum over many m:r runs in one equation is capped at maxMathChars
+  check "math-bounds: many short m:r runs in one equation are capped at maxMathChars with note"
+    (let manyRuns = T.concat (replicate 3000 "<m:r><m:t>ab</m:t></m:r>")
+         (mIr, pNotes) = parseMath testEnv (mathEl manyRuns)
+     in case mIr of
+          Just ir ->
+            let r = layoutMath probeKit ir (ptsT 400)
+            in countMathChars (maBody ir) == maxMathChars
+               && "equation text capped" `elem` pNotes
+               && length (extractGlyphs (orCmds r)) <= maxMathGlyphs
+               && allCmdsFinite (orCmds r)
+          Nothing -> False)
+
+  -- SHOULD S3: multi-oMath oMathPara shares the equation character cap across rows
+  check "math-bounds: multi-oMath oMathPara shares equation text cap across rows"
+    (let row = "<m:oMath><m:r><m:t>" <> T.replicate 500 "z" <> "</m:t></m:r></m:oMath>"
+         (mIr, pNotes) = parseMath testEnv (mathParaEl (T.concat (replicate 10 row)))
+     in case mIr of
+          Just ir ->
+            countMathChars (maBody ir) == maxMathChars
+            && "equation text capped" `elem` pNotes
+          Nothing -> False)
+
+  -- SHOULD S3: plain w:r inside OMML obeys run and equation character caps
+  check "math-bounds: plain w:r inside OMML obeys maxMathRunChars cap"
+    (let (mIr, pNotes) = parseMath testEnv (mathEl ("<w:r><w:t>" <> T.replicate 2000 "a" <> "</w:t></w:r>"))
+     in case mIr of
+          Just ir ->
+            countMathChars (maBody ir) == maxMathRunChars
+            && "math run text capped" `elem` pNotes
+          Nothing -> False)
+
+  -- SHOULD S3: exact boundary run at maxMathRunChars is not truncated and adds no cap note
+  check "math-bounds: run of exactly maxMathRunChars is not truncated"
+    (let exact = T.replicate maxMathRunChars "x"
+         (mIr, pNotes) = parseMath testEnv (mathEl ("<m:r><m:t>" <> exact <> "</m:t></m:r>"))
+     in case mIr of
+          Just ir ->
+            let r = layoutMath probeKit ir (ptsT 400)
+            in countMathChars (maBody ir) == maxMathRunChars
+               && null pNotes
+               && length (extractGlyphs (orCmds r)) == maxMathRunChars
+               && not ("math run text capped" `elem` orNotes r)
+               && not ("equation glyph budget reached" `elem` orNotes r)
+          Nothing -> False)
+
+  -- SHOULD S3: layoutMath enforces maxMathRunChars directly on raw MathIR (math, m:nor, m:lit)
+  check "math-bounds: layoutMath caps oversized direct-IR runs (math, normal, literal)"
+    (let big = T.replicate 20000 "x"
+         stNor = defaultMathStyle { msNormal = True }
+         stLit = defaultMathStyle { msLit = True }
+         rMath = layoutMath probeKit (mkIR False [MRun defaultMathStyle big]) (ptsT 400)
+         rNor  = layoutMath probeKit (mkIR False [MRun stNor big]) (ptsT 400)
+         rLit  = layoutMath probeKit (mkIR False [MRun stLit big]) (ptsT 400)
+         ok r = length (extractGlyphs (orCmds r)) == maxMathRunChars
+                && "math run text capped" `elem` orNotes r
+                && orW r > 0 && orH r > 0 && orBase r <= orH r
+                && allCmdsFinite (orCmds r)
+     in ok rMath && ok rNor && ok rLit)
+
+  -- SHOULD S3: layoutMath enforces per-equation glyph budget across many runs and operators
+  check "math-bounds: layoutMath enforces maxMathGlyphs across many runs and n-ary operators"
+    (let manyRuns = replicate 3000 (MRun defaultMathStyle "ab")
+         rRuns = layoutMath probeKit (mkIR False manyRuns) (ptsT 400)
+         manyOps = replicate 2500 (MNary '\x2211' LimSubSup True True False [] [] [])
+         rOps = layoutMath probeKit (mkIR False manyOps) (ptsT 400)
+         manyDelims = [MDelim (Just '(') (Just ',') (Just ')') False (replicate 1000 [])]
+         rDel = layoutMath probeKit (mkIR False manyDelims) (ptsT 400)
+     in length (extractGlyphs (orCmds rRuns)) == maxMathGlyphs
+        && "equation glyph budget reached" `elem` orNotes rRuns
+        && allCmdsFinite (orCmds rRuns)
+        && length (extractGlyphs (orCmds rOps)) == maxMathGlyphs
+        && "equation glyph budget reached" `elem` orNotes rOps
+        && allCmdsFinite (orCmds rOps)
+        && "delimiter elements capped" `elem` orNotes rDel
+        && allCmdsFinite (orCmds rDel))
+
   -- docFaceNeeds reports math runs AND m:nor runs' own faces
   check "math-model: docFaceNeeds reports math faces (upright/italic/bold) and m:nor faces"
     (let norRp = defaultRunProps { rpFonts = RunFonts "Liberation Serif" "Liberation Serif" "Liberation Serif" "Liberation Serif" HintDefault }
@@ -746,3 +841,9 @@ boundsAndModelTests check = do
          dm = emptyDocModel { dmBlocks = Seq.singleton (BPar p) }
      in map (length . mathArgs) nodes == [2, 2, 1, 1]
         && forceDocModel dm == ())
+
+countMathChars :: [MathNode] -> Int
+countMathChars = sum . map go
+  where
+    go (MRun _ t) = T.length t
+    go node       = sum (map countMathChars (mathArgs node))
