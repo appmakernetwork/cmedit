@@ -32,6 +32,7 @@ import Data.Time.Clock (diffUTCTime, getCurrentTime)
 import Cmedit.DocModel
 import Cmedit.Docx (docxBodyResolve, docxPars, docxParsIndexed)
 import Cmedit.DocxParse
+import qualified Cmedit.EditorState as ES
 import Cmedit.Opc
 import Cmedit.Rtf (RtfPar(..), RtfRun(..))
 import Cmedit.Scene (Color(..))
@@ -195,6 +196,8 @@ opcTests check = do
                  && BS.index d 0 == (0 `xor` 0x88) && BS.index d 16 == (16 `xor` 0x88) && BS.index d 31 == (31 `xor` 0x12)
                  && deobfuscateFont guid d == Just font
        Nothing -> False)
+  check "opc: de-obfuscation agrees with the driver's (EditorState.deobfuscateOdttf)"
+    (deobfuscateFont guid font == ES.deobfuscateOdttf guid font)
   check "opc: de-obfuscation is total on a short font and a bad key"
     (fmap BS.length (deobfuscateFont guid (BS.pack [1, 2, 3])) == Just 3 && isNothing (deobfuscateFont "x" font))
 
