@@ -49,7 +49,7 @@ leftSections =
   , ("View",
       [ ("Alt+Z",       "Word wrap")
       , ("Alt+L",       "Line numbers")
-      , ("Alt+T",       "Table / doc view")
+      , ("Alt+T",       "Table/page view")
       , ("F10",         "Open the menus")
       ])
   ]

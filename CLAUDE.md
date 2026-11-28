@@ -635,6 +635,100 @@ in `README.md`; the cross-cutting structure that matters when editing:
   re-asks the shape after every event, keys included, at the last mouse
   position (`drvPointer`), so S re-shapes the pointer where it already is.
   `test/PageStripSpec.hs` and `docs/plans/bench/pty_pdfstrip.py` cover it.
+- **DOCX page view (plan 0043, `edDocx`/`docDocx`, `DocxState`).** The PDF
+  page view's machinery a second time, with the one thing PDF never needed:
+  the pages are not in the file. **It is a mode of the DOCX reading view, as
+  the PDF page view is of the PDF one**: the document stays `edRtf` (the
+  reflow view from `Cmedit.Docx`, still the fast open, `DocText` and the CLI
+  converter), `edDocx` is its *page source* (the resolved `DocModel` and the
+  pagination checkpoints), and `edPageView` is the very `PageView` a PDF has.
+  The invariant that makes it work: **`edPageView` is `Just` iff the document
+  has a graphical page source** (`edPdf` or `edDocx`), so `pageViewOn` is just
+  `pvOn`, and every page-view path (fit, zoom crops, prefetch, the scene
+  cache, `PageStrip`, the select tool, the overlay) reaches the format through
+  `pageSrc` (`pageSrcSize` for a page's points, `pageSrcReady` for "can page
+  k be drawn now", `pageSrcLabel` for the status zone). A DOCX's page view
+  must be checked *before* its reflow view wherever both could answer
+  (`dispatchKey`, `renderEditorCore`, `computeCursor`, `scrollBarTo`; the
+  status zone and `scrollBarInfo` already put the page view first), and
+  `goToUnitOK` lets Go To through `rtfDisabledActions` there, where it means
+  a page.
+  **Pagination is a background unfold that streams checkpoints**
+  (`JDocLayout`, `App.startDocLayout`, one in flight, keyed by
+  `DocWant` = (path, `pvEpoch`)). The job checks the mtime against
+  `dxMtime` before and after reading, reads the members
+  `DocxParse.docxPartsToRead` names in its order under `Zip.maxMemberBytes`
+  each and `maxDocXmlBytes`/`maxDocParts` in all (**the driver enforces both
+  package caps**; the parser only sees a `Package` lookup), parses, reads and
+  de-obfuscates the embedded `.odttf` faces (`deobfuscateOdttf`, ECMA-376
+  §17.8.1, pure and pinned by a test), builds the `FaceTable`
+  (`buildDocEnv`: each `docFaceNeeds` key's own face, then a fallback per
+  `CharNeeds` bit, one `FaceId` from `allocFaceKey` per (program, synthetic
+  bold, synthetic italic, symbol font), the caps counted in programs) and the
+  `LayoutEnv`, then unfolds `layoutPage`, posting page 1's checkpoint at once
+  and then every `docxBatchPages`, each forced before it crosses (`ps == ps`).
+  The pure reducer `docxPaged` takes a batch only when its start index is
+  exactly `Seq.length dxPages`, and each checkpoint only when
+  `pageStartAdvances` holds against the one before; a layout that breaks its
+  progress contract ends the pagination with a note instead of looping.
+  `pvPages` is the paginated prefix and `pvPagesKnown` says whether it is the
+  count (`Page 3/37…` until it is); `pvGoal` (`GoalPar`/`GoalPage`) carries a
+  jump past the prefix (Ctrl+G, End, a reflow → page toggle onto a paragraph
+  not reached yet) and resolves as batches land (`resolveGoal`, also from
+  `refreshPdf` after every key); **any move the view makes drops it**
+  (`pdfTurnTo` and `stripSet` both go through `dropGoal`). Pagination runs only
+  while the page view shows: a reader who never looks at the pages pays
+  nothing, a document switch changes `docxLayoutWant` (which cancels the job),
+  and coming back resumes from the last checkpoint.
+  **The `LayoutEnv` is driver-side and is evicted with the model.** Its faces
+  are records of closures and the editor derives `Show`, and its lazy memos
+  hold the model, so `VecDrv.vdrDocEnv` keys it by (path, epoch) and
+  `docxUpkeep` drops every entry `docxLiveEnvs` (the documents whose
+  `dxModel` is in memory) no longer names. On `SMDocParsed` the environment is
+  stored *before* the model reaches the editor, so a page job can never see a
+  model without its environment. Parking: `captureDoc` drops the page scenes
+  (`dropPageScenes`), `trimDocxModels` (in `restoreDoc`, through
+  `VecView.keepScenes` against `dmEstBytes`) keeps the models of the
+  `docxKeepModels` most recently shown documents within `docxKeepBytes`, and
+  the checkpoints always stay; a parked document re-parses on return (mtime
+  checked) and carries on from its last checkpoint.
+  **A page is one code path, the pagination's own**: the page job
+  (`startDocxPage`, dispatched by `startPageParse` on the page source, as
+  `JPageRender`/`JPagePrefetch`) runs `layoutPage` from the page's checkpoint
+  and checks it arrives at the next one (§5.1: unchecked for the last known
+  page while paginating; the last page must answer `Nothing`); a mismatch
+  posts `SMDocStale` and `docxStale` re-paginates under a new epoch at most
+  once per opening and font set (`dxStaleRetries`), a second one only noted.
+  It decodes only the pictures `pageImages` lists, each member once at its
+  largest box: a JPEG at the coarsest `decodeJPEGScaled` scale covering the
+  box at `docxImageDpi`, everything within `maxImagePixels` a picture and
+  `maxPageImagePixels` a page, whole members (crop and opacity are the
+  painter's); an SVG with external references disabled. Then `paintPage`,
+  `measureScene` on the job, and the page's `PageGlyph`s go to the select
+  tool with the scene (the glyph job only re-paints, without pictures, a page
+  whose characters were dropped). Two re-paint triggers are the document's,
+  not the page's: fonts arriving after a fontless pagination re-paginate it
+  (`docxFontsReady`, the active document now and the others when shown), and
+  pages painted before the total was known are invalidated when the
+  pagination ends if the model has `NUMPAGES`/`SECTIONPAGES` fields
+  (`dxTotals`, computed on the job by `docUsesTotals`).
+  **Alt+T keeps the place through ordinals**: `Docx.docxParsIndexed` records
+  each reflow paragraph's canonical `<w:p>` ordinal (`dxParMap`), and each
+  checkpoint has `psParOrd`; page → reflow lands on the last reflow paragraph
+  at or before the page's top (`parForOrd`), reflow → page on the page the
+  window's top paragraph *begins* on (`pageForOrd`: a checkpoint resuming that
+  paragraph mid-way means it began on the page before), with `pvLeftAt`
+  meaning what it does for a PDF. Alt+T is the page ↔ reflow toggle for any
+  DOCX (every one has a page view, on or off), so **View ▸ Archive Contents
+  stays in the menu with its Alt+T accelerator stripped** (`relabelEntry`).
+  Ctrl+F goes to the reflow view and finds there; Revert, refused for other
+  containers, re-reads a DOCX's document view (`EffContainerView`), which is
+  what the "changed on disk — Revert to reload" refusal points at.
+  `docx-view = auto|page|reflow` (`cfgDocxView`, Settings row 18), **default
+  `reflow`** until the oracle bars of plan §9 hold; `auto` mirrors
+  `pdf-view`'s `pvAutoPending`/`pdfCapsArrived`. `test/DocxViewSpec.hs`
+  covers the reducers, goals and place-keeping on hand-built models;
+  `docs/plans/bench/pty_docx.py` drives the real binary.
 - **Archive listings (`Cmedit.Zip`).** A `.zip`, and everything built on it
   (`.jar`, `.whl`, `.docx`, `.epub`, `.apk`; sniffed by `zipMagic` in
   `classifyFileWith`, *before* the size check and the binary refusal, exactly

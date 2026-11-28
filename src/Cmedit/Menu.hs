@@ -148,8 +148,8 @@ menuBar =
       , MEItem "&Page View" "Alt+T" MATogglePageView
       -- The page view's two switches (relabelled to say what they switch
       -- to, and pruned unless the page view is showing).
-      , MEItem "F&it Width (PDF)" "W" MAPageFit
-      , MEItem "Drag Selects Te&xt (PDF)" "S" MAPageDrag
+      , MEItem "F&it Width" "W" MAPageFit
+      , MEItem "Drag Selects Te&xt" "S" MAPageDrag
       -- Relabelled per document ("Document View" when the listing is what is
       -- showing) and pruned unless the active file is a container that has
       -- both views.

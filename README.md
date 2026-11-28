@@ -214,7 +214,22 @@ escape sequences and the POSIX `termios` API.
   Everything the readers do
   not model is skipped rather than mis-rendered, all three are **read-only**
   (there is no serialiser back to any of these formats, and could not be), and
-  **Alt+T** shows the archive listing underneath — with Alt+T again coming back.
+  **Alt+T** shows the archive listing underneath — with Alt+T again coming back
+  (for a Word document, Alt+T switches to its pages instead, below, and
+  View ▸ Archive Contents shows the listing).
+- **Word page view**: a `.docx` can also be shown as its *pages*, typeset
+  from the document by cmedit itself — styles, numbering, tables, headers and
+  footers, pictures, shapes, charts and equations, in the document's fonts or
+  the closest installed ones — and drawn with the same machinery as the PDF
+  page view: true pixels on kitty and sixel terminals, a half-block thumbnail
+  elsewhere, PgDn/PgUp, zoom, the continuous fit-width column (**W**) and box
+  text selection (**S**, then Ctrl+C). Word files do not record their page
+  breaks, so the pages are laid out in the background: page 1 shows as soon
+  as it is ready, the status bar counts the rest as they arrive
+  (`Page 3/37…`), and a jump past them lands when they get there. **Alt+T**
+  switches between the pages and the reflowed text on the same paragraph.
+  `docx-view = auto|page|reflow` chooses how a `.docx` opens (reflow by
+  default for now).
   Any failure at any stage falls back to that listing with a note saying why, so
   a damaged file still opens. Only the members a format needs are ever
   decompressed, so a 1 GB `.docx` full of photographs costs the members its
@@ -499,8 +514,8 @@ Run `cmedit --help` for the full key map and the list of config-file keys
 | Go back / forward (history) | Alt+← / Alt+→ |
 | Switch open files | Alt+. / Alt+, , Alt+1…9, or the Window menu (Alt+W) |
 | Word wrap / Line numbers | Alt+Z / Alt+L |
-| Table view (CSV) / formatted view (RTF) / archive contents (DOCX, XLSX, EPUB) | Alt+T |
-| Previous / next page (PDF), chapter (EPUB), sheet (XLSX) | `[` / `]` |
+| Table view (CSV) / formatted view (RTF) / page view (PDF, DOCX) / archive contents (XLSX, EPUB) | Alt+T |
+| Previous / next page (PDF, DOCX page view), chapter (EPUB), sheet (XLSX) | `[` / `]` |
 | Select / copy in a reading view (PDF, RTF, DOCX, EPUB) | drag, double/triple-click, Shift+arrows / Ctrl+C |
 | Export a sheet as CSV / a reading view as text | Ctrl+Shift+S |
 | Sort CSV column (table view) | Alt+S |
@@ -602,7 +617,7 @@ logic unit-testable without a terminal.
 | `Cmedit.Render` | Model → cell grid, and the diff to escape codes |
 | `Cmedit.PdfRender` (+ `PdfRenderFont`, `PdfRenderShade`) | PDF page → scene for the page view: the graphics state, text with PDF's own widths (substitute fonts stretched to them), forms/Type 3/patterns shared via `CTransform`, shadings and meshes, transparency, annotation appearances |
 | `Cmedit.PageGlyph` | One positioned character of a rendered page (scene-space box, text, direction): the format-neutral unit of the page view's select tool |
-| `Cmedit.PageStrip` | The PDF page view's fit-width layout: an anchor-based continuous column of pages, page bands rendered once and composited (or placed by source rectangle on kitty), screen ↔ page coordinates for the select tool, highlight tinting |
+| `Cmedit.PageStrip` | The page view's fit-width layout (PDF and DOCX): an anchor-based continuous column of pages, page bands rendered once and composited (or placed by source rectangle on kitty), screen ↔ page coordinates for the select tool, highlight tinting |
 | `Cmedit.PdfObj` | The PDF object layer shared by the reading view and the page renderer: lexer, object scan, object streams, filters, content tokenizer, page tree, the document budget (`Fuel`) |
 | `Cmedit.PdfImage` / `Cmedit.PdfFunc` / `Cmedit.Ccitt` | PDF image XObjects and inline images → RGBA (every colour space, masks, CMYK JPEG); PDF functions (sampled, exponential, stitching, PostScript calculator); CCITT fax G3/G4 |
 | `Cmedit.Jobs` | Background-job supervision: one job per kind, newest cancels the previous, forked unmasked so a kill is immediate |

@@ -30,11 +30,13 @@ module Cmedit.Docx
     docxBodyMember
     -- * Mapping
   , docxPars
+  , docxParsIndexed
   , maxDocxPars
   , maxDocxChars
   ) where
 
 import qualified Data.ByteString as BS
+import qualified Data.IntMap.Strict as IM
 import Data.Char (isHexDigit, digitToInt)
 import Data.List (isSuffixOf)
 import Data.Sequence (Seq, (|>))
@@ -91,11 +93,23 @@ maxDocxChars = 8 * 1024 * 1024
 -- | Map @word\/document.xml@ to paragraphs, and say whether the bounds cut it
 -- short.
 docxPars :: BS.ByteString -> (Seq RtfPar, Bool)
-docxPars bs = finish (run st0 (parseXmlBytes bs))
+docxPars bs = let (ps, _, cut) = docxParsIndexed bs in (ps, cut)
+
+-- | 'docxPars' with each emitted paragraph's canonical @\<w:p\>@ ordinal
+-- (plan 0043 §4.3; a collapsed table row maps to its first cell's), for
+-- keeping one's place between the reflow and page views.
+--
+-- TEMP (WS A owns): a stand-in written by workstream G against the frozen
+-- signature, until workstream A's version lands. It counts every @w:p@ the
+-- mapping does not skip (the skipped subtrees are a superset of
+-- @DocxParse.canonicalSkipped@ only by elements that never hold one), and
+-- counts body paragraphs only (document.xml has nothing else).
+docxParsIndexed :: BS.ByteString -> (Seq RtfPar, IM.IntMap Int, Bool)
+docxParsIndexed bs = finish (run st0 (parseXmlBytes bs))
   where
     finish st
-      | dsInP st  = (dsOut (endPar st), dsCut st)
-      | otherwise = (dsOut st, dsCut st)
+      | dsInP st  = let st' = endPar st in (dsOut st', dsOrdMap st', dsCut st')
+      | otherwise = (dsOut st, dsOrdMap st, dsCut st)
 
 -- Per-document state. The element stack is what makes @w:jc@ inside @w:pPr@
 -- (a paragraph's alignment) distinguishable from @w:jc@ inside @w:tblPr@ (a
@@ -119,10 +133,14 @@ data DS = DS
   , dsOut   :: !(Seq RtfPar)
   , dsChar  :: !Int            -- ^ Characters emitted so far (against 'maxDocxChars').
   , dsCut   :: !Bool           -- ^ A bound was hit.
+  , dsOrd   :: !Int            -- ^ Canonical @w:p@ ordinals issued so far.
+  , dsParOrd :: !Int           -- ^ The ordinal of the paragraph (or table row) in progress.
+  , dsRowP  :: !Bool           -- ^ The current table row has seen its first @w:p@.
+  , dsOrdMap :: !(IM.IntMap Int) -- ^ Emitted paragraph index → ordinal.
   }
 
 st0 :: DS
-st0 = DS [] Nothing defaultFmt defaultPar [] [] False False False 0 False 0 0 0 Seq.empty 0 False
+st0 = DS [] Nothing defaultFmt defaultPar [] [] False False False 0 False 0 0 0 Seq.empty 0 False 0 0 False IM.empty
 
 run :: DS -> [XmlEvent] -> DS
 run !st [] = st
@@ -138,7 +156,7 @@ step st ev = case ev of
 
   XStart nm as ->
     let st' = st { dsStack = nm : dsStack st }
-    in if skipping st' then st' else start nm as st'
+    in if skipping st' then st' else start nm as (countP nm st')
 
   XEnd nm ->
     let d   = length (dsStack st)
@@ -150,6 +168,15 @@ step st ev = case ev of
          Nothing         -> popStack st'
   where
     popStack s = s { dsStack = drop 1 (dsStack s) }
+
+-- Issue the canonical ordinal of a @w:p@ (TEMP, see 'docxParsIndexed'): a
+-- body paragraph takes it; inside a table, the row takes its first one.
+countP :: Text -> DS -> DS
+countP nm st
+  | nm /= "p" || inTblProps st = st
+  | dsTbl st > 0 = if dsRowP st then st { dsOrd = dsOrd st + 1 }
+                   else st { dsOrd = dsOrd st + 1, dsParOrd = dsOrd st, dsRowP = True }
+  | otherwise = st { dsOrd = dsOrd st + 1, dsParOrd = dsOrd st }
 
 skipping :: DS -> Bool
 skipping = (/= Nothing) . dsSkip
@@ -216,7 +243,7 @@ start nm as st = case nm of
 
   -- Tables lay out on tab stops, exactly as RTF's \cell does.
   "tbl" -> st { dsTbl = dsTbl st + 1 }
-  "tr"  -> st { dsCell = 0 }
+  "tr"  -> st { dsCell = 0, dsRowP = False }
   "tc"  -> if dsCell st > 0 then emit "\t" st else st
   _     -> st
   where
@@ -306,6 +333,7 @@ endPar st0' =
               }
       keep = any (not . T.null . rrText) runs1 || rpBreak par
   in st { dsOut = if keep then dsOut st |> par else dsOut st
+        , dsOrdMap = if keep then IM.insert (Seq.length (dsOut st)) (dsParOrd st) (dsOrdMap st) else dsOrdMap st
         , dsRuns = [], dsChars = [], dsInP = False
         , dsPar = defaultPar, dsBullet = False, dsHead = 0
         , dsCut = dsCut st || Seq.length (dsOut st) + 1 >= maxDocxPars }
