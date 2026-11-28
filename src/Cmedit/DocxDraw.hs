@@ -38,6 +38,8 @@ module Cmedit.DocxDraw
     -- * Helpers
   , resolveColorEl
   , xfrmToAffine
+  , TextBoxFrame(..)
+  , drawingTextBoxes
   ) where
 
 import Data.List (foldl', nub, sortOn)
@@ -1548,43 +1550,115 @@ renderTextBox :: DrawEnv -> Xfrm -> ShapeStyle -> Maybe Rect -> TextBox -> Doubl
 renderTextBox env xf style mTr tb bw bh
   | Seq.null (tbBlocks tb) || bw <= 0 || bh <= 0 = ([], [])
   | otherwise =
-      let Rect trL trT trR trB = fromMaybe (Rect 0 0 bw bh) mTr
-          inL = twip64ToPt (tbInsL tb)
-          inT = twip64ToPt (tbInsT tb)
-          inR = twip64ToPt (tbInsR tb)
-          inB = twip64ToPt (tbInsB tb)
-          innerL = trL + inL
-          innerT = trT + inT
-          innerW = max 0 ((trR - trL) - inL - inR)
-          innerH = max 0 ((trB - trT) - inT - inB)
-          bg = case styFill style of
-                 FillSolid c -> Just c
-                 _           -> Nothing
-          (colW, availH) = case tbDir tb of
-                             TdLrTb -> (ptToTwip64 innerW, innerH)
-                             TdTbRl -> (ptToTwip64 innerH, innerW)
-                             TdBtLr -> (ptToTwip64 innerH, innerW)
-          BoxLayout blH blCmds blNotes = deLayout env (BoxSpec colW (tbWrap tb) bg) (tbBlocks tb)
-          blHPt = twip64ToPt blH
-          dy = case tbVAlign tb of
-                 VaTop    -> 0
-                 VaCenter -> max 0 ((availH - blHPt) / 2)
-                 VaBottom -> max 0 (availH - blHPt)
-          textMat = case tbDir tb of
-                      TdLrTb -> translateA innerL (innerT + dy)
-                      TdTbRl -> translateA (innerL + innerW - dy) innerT `composeA` rotateA (pi / 2)
-                      TdBtLr -> translateA (innerL + dy) (innerT + innerH) `composeA` rotateA (-pi / 2)
-          -- Counteract shape flips so text remains right-reading inside flipped shapes.
-          unflipMat
-            | xfFlipH xf || xfFlipV xf =
-                let cx = bw / 2; cy = bh / 2
-                    sx = if xfFlipH xf then -1 else 1
-                    sy = if xfFlipV xf then -1 else 1
-                in translateA cx cy `composeA` scaleA sx sy `composeA` translateA (-cx) (-cy)
-            | otherwise = identityA
-          placed = [CTransform (unflipMat `composeA` textMat) blCmds]
+      let spec = textBoxSpec style mTr tb bw bh
+          BoxLayout blH blCmds blNotes = deLayout env spec (tbBlocks tb)
+          placed = [CTransform (textBoxMatrix xf mTr tb bw bh blH) blCmds]
           clipped = [CClip [ClipShape identityA NonZero (rectPath 0 0 bw bh)] placed]
       in if null blCmds then ([], blNotes) else (clipped, blNotes)
+
+-- The column a text box's content is laid out in.
+textBoxSpec :: ShapeStyle -> Maybe Rect -> TextBox -> Double -> Double -> BoxSpec
+textBoxSpec style mTr tb bw bh =
+  let Rect trL trT trR trB = fromMaybe (Rect 0 0 bw bh) mTr
+      innerW = max 0 ((trR - trL) - twip64ToPt (tbInsL tb) - twip64ToPt (tbInsR tb))
+      innerH = max 0 ((trB - trT) - twip64ToPt (tbInsT tb) - twip64ToPt (tbInsB tb))
+      bg = case styFill style of
+             FillSolid c -> Just c
+             _           -> Nothing
+      colW = case tbDir tb of
+               TdLrTb -> ptToTwip64 innerW
+               _      -> ptToTwip64 innerH
+  in BoxSpec colW (tbWrap tb) bg
+
+-- Where a text box's laid-out content goes: box-layout space (points,
+-- origin at the column's top-left) to the shape's own box space, given the
+-- content's height (vertical anchoring).
+textBoxMatrix :: Xfrm -> Maybe Rect -> TextBox -> Double -> Double -> Twip64 -> Affine
+textBoxMatrix xf mTr tb bw bh blH =
+  let Rect trL trT trR trB = fromMaybe (Rect 0 0 bw bh) mTr
+      inL = twip64ToPt (tbInsL tb)
+      inT = twip64ToPt (tbInsT tb)
+      inR = twip64ToPt (tbInsR tb)
+      inB = twip64ToPt (tbInsB tb)
+      innerL = trL + inL
+      innerT = trT + inT
+      innerW = max 0 ((trR - trL) - inL - inR)
+      innerH = max 0 ((trB - trT) - inT - inB)
+      availH = case tbDir tb of
+                 TdLrTb -> innerH
+                 _      -> innerW
+      blHPt = twip64ToPt blH
+      dy = case tbVAlign tb of
+             VaTop    -> 0
+             VaCenter -> max 0 ((availH - blHPt) / 2)
+             VaBottom -> max 0 (availH - blHPt)
+      textMat = case tbDir tb of
+                  TdLrTb -> translateA innerL (innerT + dy)
+                  TdTbRl -> translateA (innerL + innerW - dy) innerT `composeA` rotateA (pi / 2)
+                  TdBtLr -> translateA (innerL + dy) (innerT + innerH) `composeA` rotateA (-pi / 2)
+      -- Counteract shape flips so text remains right-reading inside flipped shapes.
+      unflipMat
+        | xfFlipH xf || xfFlipV xf =
+            let cx = bw / 2; cy = bh / 2
+                sx = if xfFlipH xf then -1 else 1
+                sy = if xfFlipV xf then -1 else 1
+            in translateA cx cy `composeA` scaleA sx sy `composeA` translateA (-cx) (-cy)
+        | otherwise = identityA
+  in unflipMat `composeA` textMat
+
+-- | One text box of a drawing as 'renderDrawing' places it: the matrix
+-- from its box-layout space (points, the column's top-left at the origin)
+-- to the drawing's object-local points, the column it is laid out in, its
+-- blocks, and the shape box (in its own space) the text is clipped to.
+data TextBoxFrame = TextBoxFrame
+  { tfMatrix :: !Affine
+  , tfSpec   :: !BoxSpec
+  , tfBlocks :: Seq Block
+  }
+
+-- | Every text box of a drawing drawn into a box of the given size, with
+-- the same geometry 'renderDrawing' uses (shape and group transforms, the
+-- preset's text rectangle, insets, anchoring, direction): what lets the
+-- painter make the text of text boxes selectable. The callback gives a
+-- column's content height for a spec (the painter's block layout).
+drawingTextBoxes :: (BoxSpec -> Seq Block -> Twip64) -> Drawing -> Twip64 -> Twip64 -> [TextBoxFrame]
+drawingTextBoxes heightOf dr w0 h0 =
+  let w = max 0 w0
+      h = max 0 h0
+      dw = drW dr
+      dh = drH dr
+      sx = if dw > 0 && w > 0 then twip64ToPt w / twip64ToPt dw else 1
+      sy = if dh > 0 && h > 0 then twip64ToPt h / twip64ToPt dh else 1
+      top | isFinite sx && isFinite sy && sx > 0 && sy > 0 = scaleA sx sy
+          | otherwise = identityA
+  in if w <= 0 && h <= 0 then [] else go top 0 (take maxShapesPerDrawing (drShapes dr))
+  where
+    go :: Affine -> Int -> [Shape] -> [TextBoxFrame]
+    go m depth shapes
+      | depth >= maxShapeNestDepth = []
+      | otherwise = concatMap (one m depth) shapes
+    one m depth (Shape xf kind) =
+      let bw = max 0 (twip64ToPt (xfW xf))
+          bh = max 0 (twip64ToPt (xfH xf))
+          mat = m `composeA` xfrmToAffine xf
+      in case kind of
+           SkGroup chXf kids
+             | xfW chXf <= 0 || xfH chXf <= 0 || bw <= 0 || bh <= 0 -> []
+             | otherwise ->
+                 let gsx = bw / twip64ToPt (xfW chXf)
+                     gsy = bh / twip64ToPt (xfH chXf)
+                     chMat = scaleA gsx gsy `composeA` translateA (-twip64ToPt (xfX chXf)) (-twip64ToPt (xfY chXf))
+                 in go (mat `composeA` chMat) (depth + 1) (take maxShapesPerDrawing kids)
+           SkGeom geom style (Just tb)
+             | not (Seq.null (tbBlocks tb)) && bw > 0 && bh > 0 ->
+                 let mTr = case geom of
+                       GeomNone -> Just (Rect 0 0 bw bh)
+                       GeomPreset name avs -> grTextRect (evalPreset name avs bw bh)
+                       GeomCustom avs gds paths -> grTextRect (evalCustom avs gds paths bw bh)
+                     spec = textBoxSpec style mTr tb bw bh
+                     blH = heightOf spec (tbBlocks tb)
+                 in [TextBoxFrame (mat `composeA` textBoxMatrix xf mTr tb bw bh blH) spec (tbBlocks tb)]
+           _ -> []
 
 ------------------------------------------------------------------------------
 -- WordArt (v:textpath) via TextKit

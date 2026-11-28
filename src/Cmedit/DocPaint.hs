@@ -25,6 +25,8 @@ module Cmedit.DocPaint
   ( paintPage
   , faceGlyphKey
   , itemCmds
+  , objectText
+  , pageTextFlow
   ) where
 
 import Data.List (foldl')
@@ -36,7 +38,7 @@ import Cmedit.DocLayout (autoColor, docTextKit, glyphRunCmds, layoutBox)
 import Cmedit.DocLayoutTypes
 import Cmedit.DocModel
 import Cmedit.DocObject (ObjResult(..), TextKit, placeholderObj)
-import Cmedit.DocxDraw (BoxLayout(..), BoxSpec(..), DrawEnv(..), renderDrawing)
+import Cmedit.DocxDraw (BoxLayout(..), BoxSpec(..), DrawEnv(..), TextBoxFrame(..), drawingTextBoxes, renderDrawing)
 import Cmedit.Geom (Affine(..), Pt(..), Rect(..), Seg(..), composeA, identityA, rectPath, scaleA, translateA)
 import Cmedit.Image (Image(..))
 import Cmedit.MathLayout (layoutMath)
@@ -86,7 +88,7 @@ paintPage pe dm pl =
       (cmds, notes) = foldl' (\(cs, ns) it -> let (c, n) = itemCmds pe dm 0 it in (cs ++ [c], ns ++ n))
                              ([], []) (concat layers)
       allNotes = dedup (layNotes pl ++ notes ++ ftNotes (leFaces (peEnv pe)))
-      glyphs = pageGlyphs pe (concat [layHeader pl, layBody pl, layFootnotes pl, layFooter pl])
+      glyphs = pageGlyphs pe (pageTextFlow pe dm pl)
   in ( Scene { scBounds = Rect 0 0 w h, scCmds = paper : concat cmds, scNotes = allNotes }, glyphs )
 
 dedup :: [String] -> [String]
@@ -181,10 +183,10 @@ ruleCmds r =
       line off wd dash = CStroke identityA defaultStroke { ssWidth = wd, ssDash = dash, ssAdjust = True } (PSolid (bdColor b))
                            [MoveTo (Pt (ax + nx * off) (ay + ny * off)), LineTo (Pt (bx + nx * off) (by + ny * off))]
   in if not (borderVisible b) || len <= 0 then [] else case bdStyle b of
-       BsDouble -> [line (-w) (w / 1.5) [], line w (w / 1.5) []]
-       BsTriple -> [line (-w) (w / 2) [], line 0 (w / 2) [], line w (w / 2) []]
+       BsDouble -> [line (-w) w [], line w w []]
+       BsTriple -> [line (-2 * w) w [], line 0 w [], line (2 * w) w []]
        BsDotted -> [line 0 w [w, w]]
-       BsDashed -> [line 0 w [3 * w, 2 * w]]
+       BsDashed -> [line 0 w [6 * w, 4 * w]]
        BsDotDash -> [line 0 w [3 * w, w, w, w]]
        BsDotDotDash -> [line 0 w [3 * w, w, w, w, w, w]]
        _ -> [line 0 w []]
@@ -286,9 +288,46 @@ imageCmds pe po r =
 ------------------------------------------------------------------------------
 -- Glyphs for selection
 
-pageGlyphs :: PaintEnv -> [Item] -> [PageGlyph]
-pageGlyphs pe items = zipWith (\k g -> g { pgSeq = k }) [0 ..] (concatMap (go identityA 0) items)
+-- | The text of a page in reading order (header, body, footnotes, footer),
+-- with the text of each drawing's text boxes following the drawing: the
+-- box text is set by this workstream's layout ('layoutBox', the drawing's
+-- 'deLayout'), so it is selectable like any other. Box text comes as a
+-- transformed frame ('Left' with the matrix from box-layout points to page
+-- points).
+pageTextFlow :: PaintEnv -> DocModel -> PageLayout -> [Either (Affine, [Item]) Item]
+pageTextFlow pe dm pl = concatMap expand (concat [layHeader pl, layBody pl, layFootnotes pl, layFooter pl])
+  ++ concatMap boxesOnly (layBehind pl ++ layFront pl)
   where
+    expand it = Right it : boxesOnly it
+    boxesOnly it = case it of
+      ItObject po -> map Left (objectText pe dm po)
+      _ -> []
+
+-- | The laid-out text of a placed object's text boxes, each with the matrix
+-- from its box-layout space (points) to page points. Empty for anything but
+-- a drawing.
+objectText :: PaintEnv -> DocModel -> PlacedObj -> [(Affine, [Item])]
+objectText pe dm po = case poObject po of
+  ObjDrawing d ->
+    let b = poBox po
+        place = translateA (pt (bxX b)) (pt (bxY b))
+        lay spec blocks = layoutBox (peEnv pe) dm 1 (bsWidth spec) (bsWrap spec) (bsBackground spec) blocks
+        heightOf spec blocks = let (_, h, _) = lay spec blocks in h
+    in [ (composeA place (tfMatrix f), items)
+       | f <- drawingTextBoxes heightOf d (bxW b) (bxH b)
+       , let (items, _, _) = lay (tfSpec f) (tfBlocks f) ]
+  _ -> []
+
+pageGlyphs :: PaintEnv -> [Either (Affine, [Item]) Item] -> [PageGlyph]
+pageGlyphs pe flow = zipWith (\k g -> g { pgSeq = k }) [0 ..] (concatMap one flow)
+  where
+    one x = case x of
+      Right it -> go identityA 0 it
+      Left (m, items) -> concatMap (go m (dirOf m)) items
+    dirOf (Affine a b _ _ _ _)
+      | abs b > abs a = if b > 0 then 1 else 3
+      | a < 0 = 2
+      | otherwise = 0
     go :: Affine -> Int -> Item -> [PageGlyph]
     go m dir it = case it of
       ItGlyphs pr -> runGlyphs m dir pr
