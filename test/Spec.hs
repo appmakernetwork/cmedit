@@ -36,6 +36,7 @@ import TextShapeSpec (textShapeSpec)
 import XmlNsSpec (xmlNsSpec)
 import DocxDrawSpec (docxDrawSpec)
 import DocxChartSpec (docxChartSpec)
+import DocxMathSpec (docxMathSpec)
 import qualified Cmedit.JxlVarDct as JVD
 import qualified Cmedit.Jxl as Jxl
 import qualified Control.Monad.ST as ST
@@ -10142,6 +10143,7 @@ main = do
   xmlNsSpec check
   docxDrawSpec check
   docxChartSpec check
+  docxMathSpec check
 
   -- Report -------------------------------------------------------------------
   (passed, failed) <- readIORef results

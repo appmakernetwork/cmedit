@@ -553,9 +553,6 @@ shapeTests check = do
 
 objectTests :: (String -> Bool -> IO ()) -> IO ()
 objectTests check = do
-  let math = MathIR False MjCenter defaultRunProps
-               [ MFrac FracBar [MRun defaultMathStyle "a"] [MRun defaultMathStyle "bc"]
-               , MPhantom False False [MRun defaultMathStyle "zzz"] ]
   check "docobject: emptyObj and placeholderObj keep the box they were given"
     (let e = emptyObj 300 (-5)
          p = placeholderObj nullTextKit defaultRunProps (ptsT 100) (ptsT 40) "EMF picture"
@@ -566,13 +563,6 @@ objectTests check = do
     (let e = tkMeasure nullTextKit defaultRunProps "abcd"
      in teW e == 4 * 6400 && teAsc e + teDesc e == 12800
         && teW (tkMeasure nullTextKit defaultRunProps "") == 0)
-  check "math: the placeholder layoutMath measures the equation's characters"
-    (let r = layoutMath nullTextKit math (ptsT 400)
-         e = layoutMath nullTextKit math { maBody = [] } 0
-     in orW r == 4 * 6400 && orBase r <= orH r && orH r == 12800 && orW e == 0)
-  check "math: the placeholder is bounded on deep nesting"
-    (let deep = iterate (\n -> MBox [n]) (MRun defaultMathStyle "x") !! 500
-     in orW (layoutMath nullTextKit math { maBody = [deep] } 0) == 0)
   check "docxdraw: the placeholder renderDrawing returns exactly its box"
     (let r = renderDrawing nullDrawEnv (Drawing 10 10 []) (ptsT 50) (ptsT 60)
      in (orW r, orH r, orBase r) == (ptsT 50, ptsT 60, ptsT 60))

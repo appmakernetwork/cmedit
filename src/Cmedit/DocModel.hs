@@ -1940,6 +1940,7 @@ data MathStyle = MathStyle
       -- operators upright.
   , msExplicit :: !Bool       -- ^ @m:sty@ was written: honour 'msItalic' for every character.
   , msNormal :: !Bool         -- ^ @m:nor@: ordinary text inside the equation, set with the run's own font and no math spacing.
+  , msLit    :: !Bool         -- ^ @m:lit@: literal text (no automatic math italicisation or operator spacing).
   , msColor  :: !(Maybe Color)
   , msProps  :: !(Maybe RunProps)
       -- ^ For an 'msNormal' run: its own resolved run properties (fonts
@@ -1948,7 +1949,7 @@ data MathStyle = MathStyle
   } deriving (Eq, Show)
 
 defaultMathStyle :: MathStyle
-defaultMathStyle = MathStyle MsRoman False True False False Nothing Nothing
+defaultMathStyle = MathStyle MsRoman False True False False False Nothing Nothing
 
 -- | @m:borderBoxPr@: which sides are hidden and which strikes are drawn.
 data BorderBoxProps = BorderBoxProps
@@ -2005,6 +2006,14 @@ data MathNode
   | MLimUpp ![MathNode] ![MathNode]
   | MGroupChr !Char !MathVPos ![MathNode]                -- ^ A stretched character (an over- or underbrace) on that side of the content.
   | MPhantom !Bool !Bool ![MathNode]                     -- ^ Shown?, zero width?, content.
+  | MDelimShp !(Maybe Char) !(Maybe Char) !(Maybe Char) !Bool !Bool ![[MathNode]]
+      -- ^ Like 'MDelim', with @m:shp@: 'True' = @match@ content height instead of symmetric about the math axis.
+  | MMatrixSp ![Align] !Bool !Twip64 !Twip64 ![[[MathNode]]]
+      -- ^ Like 'MMatrix', with explicit row gap and column gap (0 = default).
+  | MGroupChrJc !Char !MathVPos !MathVPos ![MathNode]
+      -- ^ Like 'MGroupChr', with explicit @m:vertJc@ ('MvTop' or 'MvBottom').
+  | MPhantomEx !Bool !Bool !Bool !Bool ![MathNode]
+      -- ^ Like 'MPhantom': shown?, zero width?, zero ascent?, zero descent?, content.
   deriving (Eq, Show)
 
 ------------------------------------------------------------------------------
@@ -2101,14 +2110,31 @@ walkMath :: Visit a -> RunProps -> a -> [MathNode] -> a
 walkMath v base = foldl' node
   where
     node !a n = case n of
-      MRun st t -> vRun v a (maybe base id (msProps st)) t
+      MRun st t
+        | msNormal st -> vRun v a (maybe base id (msProps st)) t
+        | msLit st ->
+            let rp = base { rpBold = msBold st, rpItalic = if msExplicit st then msItalic st else False }
+            in vRun v a rp t
+        | msExplicit st ->
+            vRun v a (base { rpBold = msBold st, rpItalic = msItalic st }) t
+        | msBold st || msItalic st ->
+            let (stT, upT) = T.partition isAutoItalic t
+                a1 = if T.null upT then a else vRun v a base upT
+            in if T.null stT then a1
+               else vRun v a1 (base { rpBold = msBold st, rpItalic = msItalic st }) stT
+        | otherwise -> vRun v a base t
       _ -> foldl' (foldl' node) (single a n) (mathArgs n)
+    isAutoItalic c =
+      (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+      || (c >= '\x03b1' && c <= '\x03c9')
     -- The characters a construct draws itself.
     single a n = case n of
       MNary ch _ _ _ _ _ _ _ -> vRun v a base (T.singleton ch)
       MDelim o sep cl _ _ -> vRun v a base (T.pack [ ch | Just ch <- [o, sep, cl] ])
+      MDelimShp o sep cl _ _ _ -> vRun v a base (T.pack [ ch | Just ch <- [o, sep, cl] ])
       MAcc ch _ -> vRun v a base (T.singleton ch)
       MGroupChr ch _ _ -> vRun v a base (T.singleton ch)
+      MGroupChrJc ch _ _ _ -> vRun v a base (T.singleton ch)
       _ -> a
 
 -- | The argument rows of a construct, in reading order (none for 'MRun'
@@ -2126,7 +2152,9 @@ mathArgs n = case n of
   MPre a b c -> [a, b, c]
   MNary _ _ _ _ _ a b c -> [a, b, c]
   MDelim _ _ _ _ es -> es
+  MDelimShp _ _ _ _ _ es -> es
   MMatrix _ _ rows -> concat rows
+  MMatrixSp _ _ _ _ rows -> concat rows
   MEqArr rows -> rows
   MAcc _ a -> [a]
   MBar _ a -> [a]
@@ -2136,7 +2164,9 @@ mathArgs n = case n of
   MLimLow a b -> [a, b]
   MLimUpp a b -> [a, b]
   MGroupChr _ _ a -> [a]
+  MGroupChrJc _ _ _ a -> [a]
   MPhantom _ _ a -> [a]
+  MPhantomEx _ _ _ _ a -> [a]
 
 -- | 'foldBlocks' over every story of a document: the body, headers and
 -- footers, footnotes, endnotes (and the document's default run properties).
@@ -2349,6 +2379,8 @@ fMath n =
   (case n of
      MRun st _ -> fMaybe w (msColor st) `seq` fMaybe fRun (msProps st)
      MDelim o sep cl _ _ -> fMaybe w o `seq` fMaybe w sep `seq` fMaybe w cl
+     MDelimShp o sep cl _ _ _ -> fMaybe w o `seq` fMaybe w sep `seq` fMaybe w cl
      MMatrix aligns _ _ -> fList w aligns
+     MMatrixSp aligns _ _ _ _ -> fList w aligns
      _ -> ())
   `seq` fList (fList fMath) (mathArgs n)
