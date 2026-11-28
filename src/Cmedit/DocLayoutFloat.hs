@@ -28,6 +28,7 @@ module Cmedit.DocLayoutFloat
   , ExclKind(..)
   , exclusionOf
   , lineInterval
+  , lineIntervals
   , clearBelow
   , minWrapWidth
   ) where
@@ -200,6 +201,37 @@ lineInterval exs y h (l0, r0) = go exs (l0, r0) Nothing
     maxJ m v = maybe v (max v) m
     nextBottom yy = let bs = [ boxBottom (exBox e) | e <- exs, boxBottom (exBox e) > yy ]
                     in if null bs then yy + hh else foldl' min (head bs) bs
+
+-- | Like 'lineInterval', but a float that lets text run on both of its
+-- sides ('WsBoth') splits the line into two stretches, left to right (at
+-- most four in all): Word and LibreOffice set a line on both sides of a
+-- float in the middle of a column.
+lineIntervals :: [Excl] -> Twip64 -> Twip64 -> (Twip64, Twip64) -> Either Twip64 [(Twip64, Twip64)]
+lineIntervals exs y h (l0, r0) =
+  let hh = max 1 h
+      minW = min minWrapWidth (r0 - l0)
+      overlapV e = let b = exBox e in bxY b < y + hh && boxBottom b > y
+      relevant = [ e | e <- exs, overlapV e ]
+      cut ivs e = concatMap (cutOne e) ivs
+      cutOne e (l, r)
+        | not (bxX b < r && boxRight b > l) = [(l, r)]
+        | otherwise = case exKind e of
+            ExTopBottom -> []
+            ExSide side ->
+              let left = (l, min r (bxX b)); right = (max l (boxRight b), r)
+                  ok (a, c) = c - a >= minW
+                  w (a, c) = c - a
+              in case side of
+                   WsLeft -> filter ok [left]
+                   WsRight -> filter ok [right]
+                   WsLargest -> filter ok [if w left >= w right then left else right]
+                   WsBoth -> filter ok [left, right]
+        where b = exBox e
+      ivs = take 4 (foldl' cut [(l0, r0)] relevant)
+      bottoms = [ boxBottom (exBox e) | e <- relevant, boxBottom (exBox e) > y ]
+  in if null ivs
+       then Left (if null bottoms then y + hh else foldl' min (head bottoms) bottoms)
+       else Right ivs
 
 -- | Below which y a line break that clears floats on a side may start a
 -- line (the bottom of the lowest exclusion on that side overlapping @y@).

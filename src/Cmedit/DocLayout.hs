@@ -250,6 +250,11 @@ data U = U
   , uAsc, uDesc, uGap :: !Twip64
   }
 
+isObjU :: U -> Bool
+isObjU u = case uKind u of
+  KObj {} -> True
+  _ -> False
+
 isHang :: U -> Bool
 isHang u = case uKind u of
   KSpace -> True
@@ -266,8 +271,12 @@ textUnits cx i rp off txt = concat (zipWith runU [0 ..] (shapeRun (cxFT cx) rp t
       let rr = RR { rrKey = i * 4096 + j, rrFace = grFace gr, rrEm = grEm gr, rrHS = grHScale gr
                   , rrRise = grRise gr, rrMet = grMetrics gr, rrRp = rp }
           lm = grMetrics gr
-          asc = lmAscent lm + grRise gr
-          desc = max 0 (lmDescent lm - grRise gr)
+          -- A raised or lowered (super/subscript) run is measured at the
+          -- size it is drawn at, so it raises the line only by what really
+          -- sticks out.
+          scaled x = if grRise gr /= 0 then mulDivT x (grEm gr) (max 1 (emSize rp)) else x
+          asc = scaled (lmAscent lm) + grRise gr
+          desc = max 0 (scaled (lmDescent lm) - grRise gr)
           cs = take (grLen gr) (drop (grStart gr) chars)
           go _ [] _ = []
           go !c (ch : rest) gs =
@@ -293,6 +302,9 @@ atomUnit cx i rp ch kind txt =
       rise = case runs of
         (gr : _) -> grRise gr
         [] -> 0
+      scaled x = case runs of
+        (gr : _) | grRise gr /= 0 -> mulDivT x (grEm gr) (max 1 (emSize rp))
+        _ -> x
       mk (x0, acc) (j, gr) =
         let rr = RR { rrKey = i * 4096 + j, rrFace = grFace gr, rrEm = grEm gr, rrHS = grHScale gr
                     , rrRise = grRise gr, rrMet = grMetrics gr, rrRp = rp }
@@ -305,7 +317,7 @@ atomUnit cx i rp ch kind txt =
       (w, pieces) = foldl' mk (0, []) (zip [0 ..] runs)
   in U { uChar = ch, uW = w, uInl = i, uOff = 0, uStart = True, uKind = kind
        , uPieces = reverse pieces
-       , uAsc = lmAscent lm + rise, uDesc = max 0 (lmDescent lm - rise), uGap = lmLineGap lm }
+       , uAsc = scaled (lmAscent lm) + rise, uDesc = max 0 (scaled (lmDescent lm) - rise), uGap = lmLineGap lm }
 
 -- A unit that draws nothing but sets a line's height.
 blankUnit :: Cx -> Int -> RunProps -> Char -> Twip64 -> UKind -> U
@@ -622,8 +634,8 @@ lineMetricsOf cx p withMark us lbl =
 
 -- Height and baseline offset of a line from its metrics, the paragraph's
 -- line rule and the grid. The extra of a taller rule goes below the text.
-lineBox :: SCx -> Par -> (Twip64, Twip64, Twip64) -> (Twip64, Twip64)
-lineBox sc p (asc0, desc0, gap0) =
+lineBox :: SCx -> Par -> (Twip64, Twip64, Twip64) -> (Twip64, Twip64, Twip64) -> (Twip64, Twip64)
+lineBox sc p (asc0, desc0, gap0) (tasc, tdesc, tgap) =
   let -- Line metrics are kept in whole twips, and a proportional rule is
       -- truncated to a whole twip: what Word and LibreOffice do (Liberation
       -- Serif 11 pt at 1.15 lines is 14.5 pt, not 14.546).
@@ -632,7 +644,12 @@ lineBox sc p (asc0, desc0, gap0) =
       natural = asc + desc + gap
       pp = parProps p
       h0 = case ppLine pp of
-        LineAuto f -> ((natural `div` 64) * fromIntegral (max 1 (min 31680 f)) `div` 240) * 64
+        -- A proportional rule scales the text's height, not an object's
+        -- (a tall inline picture gets no extra room below it).
+        LineAuto f ->
+          let textNat = twip tasc + twip tdesc + twip tgap
+              scaledText = ((textNat `div` 64) * fromIntegral (max 1 (min 31680 f)) `div` 240) * 64
+          in natural + (scaledText - textNat)
         LineExact x -> max 0 x
         LineAtLeast x -> max natural x
       pitch = scGrid sc
@@ -698,7 +715,9 @@ nextLine cx sc p colX colW (il, ir) y ps
           markLine = null (pUnits ps)
           lastLine = endsPar || markLine
           (asc, desc, gap) = lineMetricsOf cx p lastLine lineUs lbl
-          (h, baseOff) = lineBox sc p (asc, desc, gap)
+          textUs = [ u | u <- lineUs, not (isObjU u) ]
+          textM = lineMetricsOf cx p (lastLine || null textUs) textUs lbl
+          (h, baseOff) = lineBox sc p (asc, desc, gap) textM
           refs = [ (nid, num) | u <- lineUs, KFoot nid num <- [uKind u] ]
           ctr' = foldl' (\c (_, num) -> if num > 0 then max c (num + 1) else c) (pCounter ps) refs
           (ni, nc) = posOf p restUs
@@ -1226,7 +1245,7 @@ placePar cx sc story b p cur geo fl0
     flStart = fst flF
     placedF = snd flF
     ps0 = mkPSt cx sc colW p i0 off0 firstLine (flCounter fl0)
-    markH = let (h, _) = lineBox sc p (lineMetricsOf cx p True [] Nothing) in h
+    markH = let m = lineMetricsOf cx p True [] Nothing; (h, _) = lineBox sc p m m in h
     cursorOf ps = let (i, o) = (pInl ps, pChr ps)
                   in if i == 0 && o == 0 && IS.null placedF then BCStart else BCPar i o placedF
 
@@ -1249,13 +1268,13 @@ placePar cx sc story b p cur geo fl0
                 [] -> markH
                 _ -> max markH (flY fl - fst (prevTop snaps))
               (yL, ival) = findInterval fl yTop est
-          in case nextLine cx sc p (gX geo) colW ival yL ps of
+          in case setLine ival yL ps of
                Nothing -> finishPortion fl k y Nothing
                Just ln0 ->
                  let (yL', ln) = if lnH ln0 > est
                                    then let (yy, iv) = findInterval fl yTop (lnH ln0)
                                         in if iv /= ival || yy /= yL
-                                             then maybe (yL, ln0) (\l -> (yy, l)) (nextLine cx sc p (gX geo) colW iv yy ps)
+                                             then maybe (yL, ln0) (\l -> (yy, l)) (setLine iv yy ps)
                                              else (yL, ln0)
                                    else (yL, ln0)
                      bottom = yL' + lnH ln
@@ -1298,10 +1317,28 @@ placePar cx sc story b p cur geo fl0
 
     findInterval fl y h =
       let colL = gX geo; colR = gX geo + colW
-      in case lineInterval (flExcl fl) y h (colL, colR) of
-           Right (l, r) -> (y, (l - colL, r - colL))
+      in case lineIntervals (flExcl fl) y h (colL, colR) of
+           Right ivs -> (y, [ (l - colL, r - colL) | (l, r) <- ivs ])
            Left y' | y' > y && y' < effBottom geo fl -> findInterval fl y' h
-                   | otherwise -> (y, (0, colW))
+                   | otherwise -> (y, [(0, colW)])
+
+    -- A line set in one or more stretches beside floats: each stretch takes
+    -- the text the one before it left, all on one band.
+    setLine ivs yy ps = case ivs of
+      [] -> nextLine cx sc p (gX geo) colW (0, colW) yy ps
+      (iv : more) -> do
+        l1 <- nextLine cx sc p (gX geo) colW iv yy ps
+        pure (extend l1 more)
+      where
+        extend l [] = l
+        extend l (iv : more)
+          | lnLast l = l
+          | otherwise = case lnEnd l of
+              LBreak bk | isPageish bk -> l
+              _ -> case nextLine cx sc p (gX geo) colW iv yy (lnNext l) of
+                Nothing -> l
+                Just l2 -> extend l2 { lnH = max (lnH l) (lnH l2), lnItems = lnItems l ++ lnItems l2
+                                     , lnRefs = lnRefs l ++ lnRefs l2, lnWidthL = lnWidthL l } more
 
     -- The line did not fit: keep rules decide where the column ends.
     splitHere fl ps k snaps

@@ -265,12 +265,12 @@ dumpJson fixture ft total pls =
                                    <> ", \"top\": " <> num (wTop w) <> ", \"bot\": " <> num (wBot w) <> "}" | w <- ws ])
          <> "]}"
     -- Lines in flow order: runs grouped by their line band, in item order,
-    -- then cut where pdftotext cuts them: at a gap wider than about half an
-    -- em (a tab). Words split at spaces and at smaller gaps. Leader glyphs
+    -- then cut where pdftotext cuts them: at an empty gap wider than about
+    -- an em (a tab). Words split at spaces and at smaller gaps. Leader glyphs
     -- (no source text) count as their character, as they do in a PDF.
     linesOf items =
       let runs = [ r | it <- flatten items, r <- asRun it ]
-          groups = groupConsec (\a b -> prTop a == prTop b && prBottom a == prBottom b && prX b >= prX a - 1) runs
+          groups = groupConsec (\a b -> prTop a == prTop b && prBottom a == prBottom b) runs
       in concatMap segments groups
     -- A NUMPAGES field as the run the painter draws for it.
     asRun it = case it of
@@ -295,10 +295,9 @@ dumpJson fixture ft total pls =
           cut [] = []
           cut (x : xs) = go [x] x xs
             where go acc _ [] = [reverse acc]
-                  go acc p@(_, p1, _, _, _, sz) (y@(y0, _, _, _, _, _) : ys)
-                    | y0 - p1 > 0.6 * sz = reverse acc : go [y] y ys
-                    | otherwise = go (y : acc) (if isSpace (thd y) then p else y) ys
-                  thd (_, _, c, _, _, _) = c
+                  go acc (_, p1, _, _, _, sz) (y@(y0, _, _, _, _, _) : ys)
+                    | y0 - p1 > 0.9 * sz = reverse acc : go [y] y ys
+                    | otherwise = go (y : acc) y ys
       in map wordsOf (cut gl)
     srcOf r g
       | not (T.null (lgSrc g)) = T.unpack (lgSrc g)

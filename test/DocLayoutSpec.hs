@@ -244,12 +244,13 @@ spacingTests check = do
       gap pl = case baselines (layBody pl) of
         [a, b] -> b - a
         _ -> -1
-  check "doclayout: space after and space before add up"
-    (gap (two defaultParProps { ppSpaceAfter = pt 6 } defaultParProps { ppSpaceBefore = pt 4 }) == pt 20)
+  check "doclayout: space after and space before collapse to the larger"
+    (gap (two defaultParProps { ppSpaceAfter = pt 6 } defaultParProps { ppSpaceBefore = pt 4 }) == pt 16
+       && gap (two defaultParProps { ppSpaceAfter = pt 2 } defaultParProps { ppSpaceBefore = pt 9 }) == pt 19)
   check "doclayout: contextual spacing drops the spacing between paragraphs of one style"
     (gap (two defaultParProps { ppSpaceAfter = pt 6, ppContextual = True } defaultParProps { ppSpaceBefore = pt 4, ppContextual = True }) == pt 10)
   check "doclayout: contextual spacing keeps the spacing between different styles"
-    (gap (two defaultParProps { ppSpaceAfter = pt 6, ppContextual = True } defaultParProps { ppSpaceBefore = pt 4, ppContextual = True, ppStyle = 3 }) == pt 20)
+    (gap (two defaultParProps { ppSpaceAfter = pt 6, ppContextual = True } defaultParProps { ppSpaceBefore = pt 4, ppContextual = True, ppStyle = 3 }) == pt 16)
   check "doclayout: space before applies at the top of the first page"
     (baselines (layBody (head (pages (docOf sp0 [parP defaultParProps { ppSpaceBefore = pt 12 } [run "x"]])))) == [pt 92])
   let ruled l = baselines (layBody (head (pages (docOf sp0 [parP defaultParProps { ppLine = l } [run (wordsN 40)]]))))
