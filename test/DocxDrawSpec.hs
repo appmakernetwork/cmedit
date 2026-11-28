@@ -999,3 +999,41 @@ docxDrawSpec check = do
             && hasPtNear (Pt 25 50) 1e-2 (pathPoints (epPath epDef))
             && hasPtNear (Pt 46.875 50) 1e-2 (pathPoints (epPath epMax))
           _ -> False)
+
+  check "audit: curvedRightArrow/Left/Up/Down emit 3 paths (norm, darkenLess, stroke) with arcs"
+    (let okCurved nm =
+           case grPaths (evalPreset nm [] 100 100) of
+             [p1, p2, p3] ->
+               epFillMode p1 == FmNorm && not (epStroked p1)
+               && epFillMode p2 == FmDarkenLess && not (epStroked p2)
+               && epFillMode p3 == FmNone && epStroked p3
+               && any (\case CubicTo {} -> True; _ -> False) (epPath p1)
+             _ -> False
+         rRight = evalPreset "curvedRightArrow" [] 100 100
+         ptsRight = concatMap (pathPoints . epPath) (grPaths rRight)
+     in all okCurved ["curvedRightArrow", "curvedLeftArrow", "curvedUpArrow", "curvedDownArrow"]
+        && hasPtNear (Pt 100 75) 1e-2 ptsRight)
+
+  check "audit: bentArrow, bentUpArrow, and uturnArrow match ECMA-376 head and tip coordinates"
+    (let rBent = evalPreset "bentArrow" [] 100 100
+         rBUp  = evalPreset "bentUpArrow" [] 100 100
+         rUt   = evalPreset "uturnArrow" [] 100 100
+         ptsBent = concatMap (pathPoints . epPath) (grPaths rBent)
+         ptsBUp  = concatMap (pathPoints . epPath) (grPaths rBUp)
+         ptsUt   = concatMap (pathPoints . epPath) (grPaths rUt)
+     in hasPtNear (Pt 100 25) 1e-2 ptsBent      -- bentArrow tip at (r, hh=25)
+        && hasPtNear (Pt 75 0) 1e-2 ptsBUp      -- bentUpArrow tip at (r-hh=75, 0)
+        && hasPtNear (Pt 50 25) 1e-2 ptsBUp     -- bentUpArrow left head wing at (r-2*hh=50, hw=25)
+        && hasPtNear (Pt 75 75) 1e-2 ptsUt)     -- uturnArrow tip at (r-hh=75, h*adj5=75)
+
+  check "audit: quadArrow, halfFrame, and notchedRightArrow honor adjusted handle formulas"
+    (let rQuad = evalPreset "quadArrow" [("adj1", 15000), ("adj2", 30000), ("adj3", 30000)] 100 100
+         ptsQuad = concatMap (pathPoints . epPath) (grPaths rQuad)
+         rHalf = evalPreset "halfFrame" [("adj1", 20000), ("adj2", 45000)] 100 100
+         ptsHalf = concatMap (pathPoints . epPath) (grPaths rHalf)
+         rNotch = evalPreset "notchedRightArrow" [("adj1", 30000), ("adj2", 35000)] 100 100
+         ptsNotch = concatMap (pathPoints . epPath) (grPaths rNotch)
+     in hasPtNear (Pt 20 20) 1e-2 ptsQuad       -- maxA3 = (100000 - 2*30000)/2 = 20000
+        && hasPtNear (Pt 80 20) 1e-2 ptsHalf    -- x2 = r - y1*w/h = 80 at y1 = 20
+        && hasPtNear (Pt 45 55) 1e-2 ptsHalf    -- y2 = b - x1*h/w = 55 at x1 = 45
+        && hasPtNear (Pt 10.5 50) 1e-2 ptsNotch) -- notch = dy1 * dx1 / hd2 = 15*35/50 = 10.5

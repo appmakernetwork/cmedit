@@ -904,24 +904,27 @@ presetTable = M.fromList
       (trBox "x1" "y1" "x2" "y2"))
 
   , ("quadArrow", PresetDef [("adj1", 22500), ("adj2", 22500), ("adj3", 22500)]
-      [ g "a1" "pin 0 adj1 50000"
-      , g "a2" "pin 0 adj2 50000"
-      , g "a3" "pin 0 adj3 50000"
-      , g "dx" "*/ ss a3 100000"
-      , g "hs" "*/ ss a1 200000"
-      , g "hh" "*/ ss a2 100000"
-      , g "x1" "val dx"
-      , g "x2" "+- hc 0 hh"
-      , g "x3" "+- hc 0 hs"
-      , g "x4" "+- hc hs 0"
-      , g "x5" "+- hc hh 0"
-      , g "x6" "+- r 0 dx"
-      , g "y1" "val dx"
-      , g "y2" "+- vc 0 hh"
-      , g "y3" "+- vc 0 hs"
-      , g "y4" "+- vc hs 0"
-      , g "y5" "+- vc hh 0"
-      , g "y6" "+- b 0 dx"
+      [ g "a2"    "pin 0 adj2 50000"
+      , g "maxA1" "*/ a2 2 1"
+      , g "a1"    "pin 0 adj1 maxA1"
+      , g "q1"    "+- 100000 0 maxA1"
+      , g "maxA3" "*/ q1 1 2"
+      , g "a3"    "pin 0 adj3 maxA3"
+      , g "dx"    "*/ ss a3 100000"
+      , g "hh"    "*/ ss a2 100000"
+      , g "hs"    "*/ ss a1 200000"
+      , g "x1"    "val dx"
+      , g "x2"    "+- hc 0 hh"
+      , g "x3"    "+- hc 0 hs"
+      , g "x4"    "+- hc hs 0"
+      , g "x5"    "+- hc hh 0"
+      , g "x6"    "+- r 0 dx"
+      , g "y1"    "val dx"
+      , g "y2"    "+- vc 0 hh"
+      , g "y3"    "+- vc 0 hs"
+      , g "y4"    "+- vc hs 0"
+      , g "y5"    "+- vc hh 0"
+      , g "y6"    "+- b 0 dx"
       ]
       [ pathN
         [ mv (p "l" "vc"), ln (p "x1" "y2"), ln (p "x1" "y3")
@@ -935,52 +938,57 @@ presetTable = M.fromList
       (trBox "x3" "y3" "x4" "y4"))
 
   , ("bentArrow", PresetDef [("adj1", 25000), ("adj2", 25000), ("adj3", 25000), ("adj4", 43750)]
-      [ g "a1" "pin 0 adj1 50000"
-      , g "a2" "pin 0 adj2 50000"
-      , g "a3" "pin 0 adj3 50000"
-      , g "a4" "pin 0 adj4 50000"
-      , g "sw" "*/ ss a1 100000"
-      , g "hh" "*/ ss a2 100000"
-      , g "hw" "*/ ss a3 100000"
-      , g "br" "*/ ss a4 100000"
-      , g "x1" "val sw"
-      , g "x2" "+- r 0 hw"
-      , g "y1" "val hh"
-      , g "y2" "+- y1 sw 0"
-      , g "y3" "+- y2 hh 0"
-      , g "yc" "+- y1 sw 0"
-      , g "ir" "min br x2"
-      , g "ir0" "+- ir 0 sw"
-      , g "ir2" "max 0 ir0"
+      [ g "a2"    "pin 0 adj2 50000"
+      , g "maxA1" "*/ a2 2 1"
+      , g "a1"    "pin 0 adj1 maxA1"
+      , g "a3"    "pin 0 adj3 50000"
+      , g "sw"    "*/ ss a1 100000"
+      , g "hh"    "*/ ss a2 100000"
+      , g "sw2"   "*/ sw 1 2"
+      , g "y1"    "+- hh 0 sw2"
+      , g "hw"    "*/ ss a3 100000"
+      , g "x2"    "+- r 0 hw"
+      , g "q1"    "+- b 0 y1"
+      , g "q2"    "min x2 q1"
+      , g "maxA4" "*/ 100000 q2 ss"
+      , g "a4"    "pin 0 adj4 maxA4"
+      , g "rOut"  "*/ ss a4 100000"
+      , g "rIn0"  "+- rOut 0 sw"
+      , g "rIn"   "max rIn0 0"
+      , g "x1"    "+- sw rIn 0"
+      , g "y2"    "+- y1 sw 0"
+      , g "y3"    "+- y2 y1 0"
+      , g "y4"    "+- y1 rOut 0"
       ]
       [ pathN
         [ mv (p "l" "b")
-        , ln (p "l" "y2")
-        , qd (p "l" "y1") (p "x1" "y1")
+        , ln (p "l" "y4")
+        , arc (v "rOut") (v "rOut") (v "cd2") (v "cd4")
         , ln (p "x2" "y1")
         , ln (p "x2" "t")
-        , ln (p "r" "y2")
+        , ln (p "r" "hh")
         , ln (p "x2" "y3")
         , ln (p "x2" "y2")
         , ln (p "x1" "y2")
-        , ln (p "x1" "b")
+        , arc (v "rIn") (v "rIn") (v "3cd4") (lit (-5400000))
+        , ln (p "sw" "b")
         , cl ] ]
-      (trBox "l" "y1" "x2" "y2"))
+      (trBox "l" "y4" "sw" "b"))
 
   , ("bentUpArrow", PresetDef [("adj1", 25000), ("adj2", 25000), ("adj3", 25000)]
-      [ g "a1" "pin 0 adj1 50000"
-      , g "a2" "pin 0 adj2 50000"
-      , g "a3" "pin 0 adj3 50000"
-      , g "sw" "*/ ss a1 100000"
-      , g "hh" "*/ ss a2 100000"
-      , g "hw" "*/ ss a3 100000"
-      , g "y1" "val hw"
-      , g "y2" "+- b 0 sw"
-      , g "x3" "+- r 0 hh"
-      , g "x2" "+- x3 0 sw"
-      , g "x1" "+- x2 0 hh"
-      , g "xc" "+- x2 0 0"
-      , g "xmid" "+/ x2 x3 2"
+      [ g "a1"   "pin 0 adj1 50000"
+      , g "a2"   "pin 0 adj2 50000"
+      , g "a3"   "pin 0 adj3 50000"
+      , g "y1"   "*/ ss a3 100000"
+      , g "hw2"  "*/ ss a2 50000"
+      , g "x1"   "+- r 0 hw2"
+      , g "hh"   "*/ ss a2 100000"
+      , g "xmid" "+- r 0 hh"
+      , g "sw2"  "*/ ss a1 200000"
+      , g "x2"   "+- xmid 0 sw2"
+      , g "x3"   "+- xmid sw2 0"
+      , g "sw"   "*/ ss a1 100000"
+      , g "y2"   "+- b 0 sw"
       ]
       [ pathN
         [ mv (p "l" "y2"), ln (p "x2" "y2"), ln (p "x2" "y1")
@@ -989,126 +997,278 @@ presetTable = M.fromList
       (trBox "l" "y2" "x3" "b"))
 
   , ("uturnArrow", PresetDef [("adj1", 25000), ("adj2", 25000), ("adj3", 25000), ("adj4", 43750), ("adj5", 75000)]
-      [ g "a1" "pin 0 adj1 50000"
-      , g "a2" "pin 0 adj2 50000"
-      , g "a3" "pin 0 adj3 50000"
-      , g "sw" "*/ ss a1 100000"
-      , g "hh" "*/ ss a2 100000"
-      , g "hw" "*/ ss a3 100000"
-      , g "x1" "val sw"
-      , g "x4" "+- r 0 hh"
-      , g "x3" "+- x4 0 sw"
-      , g "x2" "+- x3 0 hh"
-      , g "xm" "+/ x3 x4 2"
-      , g "y2" "+- b 0 hw"
-      , g "rOut" "+/ x4 0 2"
-      , g "rIn0" "+- rOut 0 sw"
-      , g "rIn" "max 0 rIn0"
-      ]
-      [ pathN
-        [ mv (p "l" "b"), ln (p "l" "rOut")
-        , arc (v "rOut") (v "rOut") (v "cd2") (v "cd2")
-        , ln (p "x4" "y2"), ln (p "r" "y2"), ln (p "xm" "b")
-        , ln (p "x2" "y2"), ln (p "x3" "y2"), ln (p "x3" "rOut")
-        , arc (v "rIn") (v "rIn") (lit 0) (lit (-10800000))
-        , ln (p "x1" "b"), cl ] ]
-      (trBox "l" "rOut" "x1" "b"))
-
-  , ("curvedRightArrow", PresetDef [("adj1", 25000), ("adj2", 50000), ("adj3", 25000)]
-      [ g "a1" "pin 0 adj1 50000"
-      , g "a2" "pin 0 adj2 100000"
-      , g "a3" "pin 0 adj3 50000"
-      , g "th" "*/ ss a1 100000"
-      , g "hh" "*/ ss a2 100000"
-      , g "hw" "*/ ss a3 100000"
-      , g "x1" "+- r 0 hw"
-      , g "y1" "val th"
-      , g "y2" "+- b 0 hh"
-      , g "y3" "+- y2 0 th"
-      , g "hh2" "*/ hh 1 2"
-      , g "ym" "+- b 0 hh2"
-      , g "ym2" "+- y2 th 0"
-      ]
-      [ pathN
-        [ mv (p "r" "t")
-        , qd (p "l" "t") (p "l" "vc")
-        , qd (p "l" "y2") (p "x1" "y2")
-        , ln (p "x1" "b")
-        , ln (p "r" "y2")
-        , ln (p "x1" "y3")
-        , ln (p "x1" "y3")
-        , qd (p "x1" "vc") (p "r" "y1")
-        , cl ] ]
-      (trBox "l" "y1" "x1" "y2"))
-
-  , ("curvedLeftArrow", PresetDef [("adj1", 25000), ("adj2", 50000), ("adj3", 25000)]
-      [ g "a1" "pin 0 adj1 50000"
-      , g "a2" "pin 0 adj2 100000"
-      , g "a3" "pin 0 adj3 50000"
-      , g "th" "*/ ss a1 100000"
-      , g "hh" "*/ ss a2 100000"
-      , g "hw" "*/ ss a3 100000"
-      , g "x1" "val hw"
-      , g "y1" "val th"
-      , g "y2" "+- b 0 hh"
-      , g "y3" "+- y2 0 th"
-      ]
-      [ pathN
-        [ mv (p "l" "t")
-        , qd (p "r" "t") (p "r" "vc")
-        , qd (p "r" "y2") (p "x1" "y2")
-        , ln (p "x1" "b")
-        , ln (p "l" "y2")
-        , ln (p "x1" "y3")
-        , qd (p "x1" "vc") (p "l" "y1")
-        , cl ] ]
-      (trBox "x1" "y1" "r" "y2"))
-
-  , ("curvedUpArrow", PresetDef [("adj1", 25000), ("adj2", 50000), ("adj3", 25000)]
-      [ g "a1" "pin 0 adj1 50000"
-      , g "a2" "pin 0 adj2 100000"
-      , g "a3" "pin 0 adj3 50000"
-      , g "th" "*/ ss a1 100000"
-      , g "hw" "*/ ss a3 100000"
-      , g "hh" "*/ ss a2 100000"
-      , g "x1" "val th"
-      , g "x2" "+- r 0 hh"
-      , g "x3" "+- x2 0 th"
-      , g "y1" "val hw"
-      ]
-      [ pathN
-        [ mv (p "l" "t")
-        , qd (p "l" "b") (p "hc" "b")
-        , qd (p "x2" "b") (p "x2" "y1")
-        , ln (p "r" "y1")
-        , ln (p "x2" "t")
-        , ln (p "x3" "y1")
-        , qd (p "hc" "y1") (p "x1" "t")
-        , cl ] ]
-      (trBox "x1" "y1" "x2" "b"))
-
-  , ("curvedDownArrow", PresetDef [("adj1", 25000), ("adj2", 50000), ("adj3", 25000)]
-      [ g "a1" "pin 0 adj1 50000"
-      , g "a2" "pin 0 adj2 100000"
-      , g "a3" "pin 0 adj3 50000"
-      , g "th" "*/ ss a1 100000"
-      , g "hw" "*/ ss a3 100000"
-      , g "hh" "*/ ss a2 100000"
-      , g "x1" "val th"
-      , g "x2" "+- r 0 hh"
-      , g "x3" "+- x2 0 th"
-      , g "y1" "+- b 0 hw"
+      [ g "a2"    "pin 0 adj2 25000"
+      , g "maxA1" "*/ a2 2 1"
+      , g "a1"    "pin 0 adj1 maxA1"
+      , g "q1"    "*/ a1 ss h"
+      , g "q2"    "+- 100000 0 q1"
+      , g "maxA3" "*/ q2 h ss"
+      , g "a3"    "pin 0 adj3 maxA3"
+      , g "q3"    "+- a3 a1 0"
+      , g "minA5" "*/ q3 ss h"
+      , g "a5"    "pin minA5 adj5 100000"
+      , g "sw"    "*/ ss a1 100000"
+      , g "hh"    "*/ ss a2 100000"
+      , g "sw2"   "*/ sw 1 2"
+      , g "hg"    "+- hh 0 sw2"
+      , g "yTip"  "*/ h a5 100000"
+      , g "ah"    "*/ ss a3 100000"
+      , g "yHead" "+- yTip 0 ah"
+      , g "x4"    "+- r 0 hg"
+      , g "q4"    "*/ x4 1 2"
+      , g "q5"    "min q4 yHead"
+      , g "maxA4" "*/ q5 100000 ss"
+      , g "a4"    "pin 0 adj4 maxA4"
+      , g "rOut"  "*/ ss a4 100000"
+      , g "rIn0"  "+- rOut 0 sw"
+      , g "rIn"   "max rIn0 0"
+      , g "x1"    "+- sw rIn 0"
+      , g "xm"    "+- r 0 hh"
+      , g "x2"    "+- xm 0 hh"
+      , g "x3"    "+- x2 hg 0"
+      , g "x5"    "+- x4 0 rOut"
+      , g "x6"    "+- x3 0 rIn"
       ]
       [ pathN
         [ mv (p "l" "b")
-        , qd (p "l" "t") (p "hc" "t")
-        , qd (p "x2" "t") (p "x2" "y1")
-        , ln (p "r" "y1")
-        , ln (p "x2" "b")
-        , ln (p "x3" "y1")
-        , qd (p "hc" "y1") (p "x1" "b")
+        , ln (p "l" "rOut")
+        , arc (v "rOut") (v "rOut") (v "cd2") (v "cd4")
+        , ln (p "x5" "t")
+        , arc (v "rOut") (v "rOut") (v "3cd4") (v "cd4")
+        , ln (p "x4" "yHead")
+        , ln (p "r" "yHead")
+        , ln (p "xm" "yTip")
+        , ln (p "x2" "yHead")
+        , ln (p "x3" "yHead")
+        , ln (p "x3" "x1")
+        , arc (v "rIn") (v "rIn") (lit 0) (lit (-5400000))
+        , ln (p "x1" "sw")
+        , arc (v "rIn") (v "rIn") (v "3cd4") (lit (-5400000))
+        , ln (p "sw" "b")
         , cl ] ]
-      (trBox "x1" "t" "x2" "y1"))
+      (trBox "l" "rOut" "sw" "b"))
+
+  , ("curvedRightArrow", PresetDef [("adj1", 25000), ("adj2", 50000), ("adj3", 25000)]
+      [ g "maxA2" "*/ 50000 h ss"
+      , g "a2"    "pin 0 adj2 maxA2"
+      , g "a1"    "pin 0 adj1 a2"
+      , g "th"    "*/ ss a1 100000"
+      , g "hh"    "*/ ss a2 100000"
+      , g "q1"    "+/ th hh 4"
+      , g "ry"    "+- hd2 0 q1"
+      , g "d2"    "*/ ry 2 1"
+      , g "s1"    "*/ d2 d2 1", g "s2" "*/ th th 1", g "s3" "+- s1 0 s2", g "s4" "sqrt s3"
+      , g "dxMax" "*/ s4 w d2"
+      , g "maxA3" "*/ 100000 dxMax ss"
+      , g "a3"    "pin 0 adj3 maxA3"
+      , g "hw"    "*/ ss a3 100000"
+      , g "y1"    "+- ry th 0"
+      , g "w2"    "*/ w w 1", g "hw2" "*/ hw hw 1", g "s5" "+- w2 0 hw2", g "s6" "sqrt s5"
+      , g "dy"    "*/ s6 ry w"
+      , g "y2"    "+- ry dy 0"
+      , g "y3"    "+- y1 dy 0"
+      , g "dh"    "+- hh 0 th", g "dh2" "*/ dh 1 2"
+      , g "y4"    "+- y2 0 dh2"
+      , g "y5"    "+- y3 dh2 0"
+      , g "hh2"   "*/ hh 1 2"
+      , g "yTip"  "+- b 0 hh2"
+      , g "x1"    "+- r 0 hw"
+      , g "ang1"  "at2 hw dy"
+      , g "st2"   "+- cd2 0 ang1"
+      , g "sw1"   "+- 0 0 ang1"
+      , g "th2"   "*/ th 1 2"
+      , g "ang2"  "at2 dxMax th2"
+      , g "sw3"   "+- ang2 0 cd4"
+      , g "sw4"   "+- cd4 ang2 0"
+      , g "st4"   "+- cd2 0 ang2"
+      ]
+      [ pathNoStroke FmNorm
+        [ mv (p "l" "ry")
+        , arc (v "w") (v "ry") (v "cd2") (v "sw1")
+        , ln (p "x1" "y4"), ln (p "r" "yTip"), ln (p "x1" "y5"), ln (p "x1" "y3")
+        , arc (v "w") (v "ry") (v "st2") (v "ang1"), cl ]
+      , pathNoStroke FmDarkenLess
+        [ mv (p "r" "th")
+        , arc (v "w") (v "ry") (v "3cd4") (v "sw3")
+        , arc (v "w") (v "ry") (v "st4") (v "sw4"), cl ]
+      , pathNoFill
+        [ mv (p "l" "ry")
+        , arc (v "w") (v "ry") (v "cd2") (v "sw1")
+        , ln (p "x1" "y4"), ln (p "r" "yTip"), ln (p "x1" "y5"), ln (p "x1" "y3")
+        , arc (v "w") (v "ry") (v "st2") (v "ang1")
+        , ln (p "l" "ry")
+        , arc (v "w") (v "ry") (v "cd2") (v "cd4")
+        , ln (p "r" "th")
+        , arc (v "w") (v "ry") (v "3cd4") (v "sw3") ]
+      ]
+      (trBox "l" "ry" "x1" "y3"))
+
+  , ("curvedLeftArrow", PresetDef [("adj1", 25000), ("adj2", 50000), ("adj3", 25000)]
+      [ g "maxA2" "*/ 50000 h ss"
+      , g "a2"    "pin 0 adj2 maxA2"
+      , g "a1"    "pin 0 adj1 a2"
+      , g "th"    "*/ ss a1 100000"
+      , g "hh"    "*/ ss a2 100000"
+      , g "q1"    "+/ th hh 4"
+      , g "ry"    "+- hd2 0 q1"
+      , g "d2"    "*/ ry 2 1"
+      , g "s1"    "*/ d2 d2 1", g "s2" "*/ th th 1", g "s3" "+- s1 0 s2", g "s4" "sqrt s3"
+      , g "dxMax" "*/ s4 w d2"
+      , g "maxA3" "*/ 100000 dxMax ss"
+      , g "a3"    "pin 0 adj3 maxA3"
+      , g "hw"    "*/ ss a3 100000"
+      , g "y1"    "+- ry th 0"
+      , g "w2"    "*/ w w 1", g "hw2" "*/ hw hw 1", g "s5" "+- w2 0 hw2", g "s6" "sqrt s5"
+      , g "dy"    "*/ s6 ry w"
+      , g "y2"    "+- ry dy 0"
+      , g "y3"    "+- y1 dy 0"
+      , g "dh"    "+- hh 0 th", g "dh2" "*/ dh 1 2"
+      , g "y4"    "+- y2 0 dh2"
+      , g "y5"    "+- y3 dh2 0"
+      , g "hh2"   "*/ hh 1 2"
+      , g "yTip"  "+- b 0 hh2"
+      , g "ang1"  "at2 hw dy"
+      , g "th2"   "*/ th 1 2"
+      , g "ang2"  "at2 dxMax th2"
+      , g "sw1"   "+- ang2 0 ang1"
+      , g "sw2"   "+- ang1 ang2 0"
+      , g "st2"   "+- 0 0 ang2"
+      ]
+      [ pathNoStroke FmNorm
+        [ mv (p "l" "yTip"), ln (p "hw" "y4"), ln (p "hw" "y2")
+        , arc (v "w") (v "ry") (v "ang1") (v "sw1")
+        , arc (v "w") (v "ry") (v "st2") (v "sw2")
+        , ln (p "hw" "y5"), cl ]
+      , pathNoStroke FmDarkenLess
+        [ mv (p "r" "y1")
+        , arc (v "w") (v "ry") (lit 0) (lit (-5400000))
+        , ln (p "l" "t")
+        , arc (v "w") (v "ry") (v "3cd4") (v "cd4"), cl ]
+      , pathNoFill
+        [ mv (p "r" "y1")
+        , arc (v "w") (v "ry") (lit 0) (lit (-5400000))
+        , ln (p "l" "t")
+        , arc (v "w") (v "ry") (v "3cd4") (v "cd4")
+        , ln (p "r" "y1")
+        , arc (v "w") (v "ry") (lit 0) (v "ang1")
+        , ln (p "hw" "y5"), ln (p "l" "yTip"), ln (p "hw" "y4"), ln (p "hw" "y2")
+        , arc (v "w") (v "ry") (v "ang1") (v "sw1") ]
+      ]
+      (trBox "hw" "ry" "r" "y3"))
+
+  , ("curvedUpArrow", PresetDef [("adj1", 25000), ("adj2", 50000), ("adj3", 25000)]
+      [ g "maxA2" "*/ 50000 w ss"
+      , g "a2"    "pin 0 adj2 maxA2"
+      , g "a1"    "pin 0 adj1 a2"
+      , g "th"    "*/ ss a1 100000"
+      , g "hh"    "*/ ss a2 100000"
+      , g "q1"    "+/ th hh 4"
+      , g "rx"    "+- wd2 0 q1"
+      , g "d2"    "*/ rx 2 1"
+      , g "s1"    "*/ d2 d2 1", g "s2" "*/ th th 1", g "s3" "+- s1 0 s2", g "s4" "sqrt s3"
+      , g "dyMax" "*/ s4 h d2"
+      , g "maxA3" "*/ 100000 dyMax ss"
+      , g "a3"    "pin 0 adj3 maxA3"
+      , g "hw"    "*/ ss a3 100000"
+      , g "x1"    "+- rx th 0"
+      , g "h2"    "*/ h h 1", g "hw2" "*/ hw hw 1", g "s5" "+- h2 0 hw2", g "s6" "sqrt s5"
+      , g "dx"    "*/ s6 rx h"
+      , g "x2"    "+- rx dx 0"
+      , g "x3"    "+- x1 dx 0"
+      , g "dh"    "+- hh 0 th", g "dh2" "*/ dh 1 2"
+      , g "x4"    "+- x2 0 dh2"
+      , g "x5"    "+- x3 dh2 0"
+      , g "hh2"   "*/ hh 1 2"
+      , g "xTip"  "+- r 0 hh2"
+      , g "ang1"  "at2 hw dx"
+      , g "th2"   "*/ th 1 2"
+      , g "ang2"  "at2 dyMax th2"
+      , g "sw2"   "+- ang2 0 ang1"
+      , g "st1"   "+- cd4 0 ang1"
+      , g "sw1"   "+- ang1 ang2 0"
+      , g "st2"   "+- cd4 0 ang2"
+      , g "xm"    "+/ rx x1 2"
+      ]
+      [ pathNoStroke FmNorm
+        [ mv (p "xTip" "t"), ln (p "x5" "hw"), ln (p "x3" "hw")
+        , arc (v "rx") (v "h") (v "st1") (v "sw1")
+        , arc (v "rx") (v "h") (v "st2") (v "sw2")
+        , ln (p "x4" "hw"), cl ]
+      , pathNoStroke FmDarkenLess
+        [ mv (p "rx" "b")
+        , arc (v "rx") (v "h") (v "cd4") (v "cd4")
+        , ln (p "th" "t")
+        , arc (v "rx") (v "h") (v "cd2") (lit (-5400000)), cl ]
+      , pathNoFill
+        [ mv (p "xm" "dyMax")
+        , arc (v "rx") (v "h") (v "st2") (v "sw2")
+        , ln (p "x4" "hw"), ln (p "xTip" "t"), ln (p "x5" "hw"), ln (p "x3" "hw")
+        , arc (v "rx") (v "h") (v "st1") (v "ang1")
+        , ln (p "rx" "b")
+        , arc (v "rx") (v "h") (v "cd4") (v "cd4")
+        , ln (p "th" "t")
+        , arc (v "rx") (v "h") (v "cd2") (lit (-5400000)) ]
+      ]
+      (trBox "rx" "hw" "x3" "b"))
+
+  , ("curvedDownArrow", PresetDef [("adj1", 25000), ("adj2", 50000), ("adj3", 25000)]
+      [ g "maxA2" "*/ 50000 w ss"
+      , g "a2"    "pin 0 adj2 maxA2"
+      , g "a1"    "pin 0 adj1 a2"
+      , g "th"    "*/ ss a1 100000"
+      , g "hh"    "*/ ss a2 100000"
+      , g "q1"    "+/ th hh 4"
+      , g "rx"    "+- wd2 0 q1"
+      , g "d2"    "*/ rx 2 1"
+      , g "s1"    "*/ d2 d2 1", g "s2" "*/ th th 1", g "s3" "+- s1 0 s2", g "s4" "sqrt s3"
+      , g "dyMax" "*/ s4 h d2"
+      , g "maxA3" "*/ 100000 dyMax ss"
+      , g "a3"    "pin 0 adj3 maxA3"
+      , g "hw"    "*/ ss a3 100000"
+      , g "x1"    "+- rx th 0"
+      , g "h2"    "*/ h h 1", g "hw2" "*/ hw hw 1", g "s5" "+- h2 0 hw2", g "s6" "sqrt s5"
+      , g "dx"    "*/ s6 rx h"
+      , g "x2"    "+- rx dx 0"
+      , g "x3"    "+- x1 dx 0"
+      , g "dh"    "+- hh 0 th", g "dh2" "*/ dh 1 2"
+      , g "x4"    "+- x2 0 dh2"
+      , g "x5"    "+- x3 dh2 0"
+      , g "hh2"   "*/ hh 1 2"
+      , g "xTip"  "+- r 0 hh2"
+      , g "y1"    "+- b 0 hw"
+      , g "ang1"  "at2 hw dx"
+      , g "sw1"   "+- 0 0 ang1"
+      , g "y2"    "+- b 0 dyMax"
+      , g "xm"    "+/ rx x1 2"
+      , g "th2"   "*/ th 1 2"
+      , g "ang2"  "at2 dyMax th2"
+      , g "st1"   "+- 3cd4 ang1 0"
+      , g "st3"   "+- 3cd4 0 ang2"
+      , g "sw3"   "+- ang2 0 cd4"
+      , g "sw4"   "+- cd4 ang2 0"
+      ]
+      [ pathNoStroke FmNorm
+        [ mv (p "xTip" "b"), ln (p "x4" "y1"), ln (p "x2" "y1")
+        , arc (v "rx") (v "h") (v "st1") (v "sw1")
+        , ln (p "x1" "t")
+        , arc (v "rx") (v "h") (v "3cd4") (v "ang1")
+        , ln (p "x5" "y1"), cl ]
+      , pathNoStroke FmDarkenLess
+        [ mv (p "xm" "y2")
+        , arc (v "rx") (v "h") (v "st3") (v "sw3")
+        , ln (p "l" "b")
+        , arc (v "rx") (v "h") (v "cd2") (v "sw4"), cl ]
+      , pathNoFill
+        [ mv (p "xm" "y2")
+        , arc (v "rx") (v "h") (v "st3") (v "sw3")
+        , ln (p "l" "b")
+        , arc (v "rx") (v "h") (v "cd2") (v "cd4")
+        , ln (p "x1" "t")
+        , arc (v "rx") (v "h") (v "3cd4") (v "ang1")
+        , ln (p "x5" "y1"), ln (p "xTip" "b"), ln (p "x4" "y1"), ln (p "x2" "y1")
+        , arc (v "rx") (v "h") (v "st1") (v "sw1") ]
+      ]
+      (trBox "rx" "t" "x3" "y1"))
 
   , ("chevron", PresetDef [("adj", 50000)]
       [ g "maxAdj" "*/ 100000 w ss"
@@ -1145,8 +1305,7 @@ presetTable = M.fromList
       , g "dy1" "*/ h a1 200000"
       , g "y1" "+- vc 0 dy1"
       , g "y2" "+- vc dy1 0"
-      , g "dxh" "*/ dx1 1 2"
-      , g "x0" "min x1 dxh"
+      , g "x0" "*/ dy1 dx1 hd2"
       ]
       [ pathN
         [ mv (p "l" "y1"), ln (p "x1" "y1"), ln (p "x1" "t")
@@ -2072,14 +2231,16 @@ presetTable = M.fromList
       (trBox "d" "d" "x2" "y2"))
 
   , ("halfFrame", PresetDef [("adj1", 33333), ("adj2", 33333)]
-      [ g "maxA1" "*/ 100000 h ss"
-      , g "maxA2" "*/ 100000 w ss"
-      , g "a1" "pin 0 adj1 maxA1"
-      , g "a2" "pin 0 adj2 maxA2"
-      , g "y1" "*/ ss a1 100000"
-      , g "x1" "*/ ss a2 100000"
-      , g "x2" "+- r 0 x1"
-      , g "y2" "+- b 0 y1"
+      [ g "maxA2" "*/ 100000 w ss"
+      , g "a2"    "pin 0 adj2 maxA2"
+      , g "x1"    "*/ ss a2 100000"
+      , g "dy1"   "*/ h x1 w"
+      , g "y2"    "+- b 0 dy1"
+      , g "maxA1" "*/ 100000 y2 ss"
+      , g "a1"    "pin 0 adj1 maxA1"
+      , g "y1"    "*/ ss a1 100000"
+      , g "dx1"   "*/ w y1 h"
+      , g "x2"    "+- r 0 dx1"
       ]
       [ pathN
         [ mv (p "l" "t"), ln (p "r" "t"), ln (p "x2" "y1")
