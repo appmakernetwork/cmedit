@@ -386,7 +386,7 @@ Pixel error alone is noisy under substitute-font line-break drift, so validation
    - Line-width error on identical lines (isolates advance & `w:kern`-gated GPOS kerning accuracy).
    - Baseline pitch error (isolates vertical font metrics & line-spacing accuracy).
 3. **Secondary pixel metrics (`pdftocairo` vs `Cmedit.Raster`)**:
-   - Direct AE comparison (percentage of pixels whose max RGB channel diff > 2 out of 255, matching `0034`'s `pdfrendercheck.sh`) on pages whose line/page breaks agree.
+   - Direct AE comparison: the percentage of pixels whose max RGB channel diff is > 38 out of 255, which is `0034`'s `pdfrendercheck.sh` 15% fuzz. (This item originally said > 2/255 and claimed to match that script; it did not, and the strict threshold measures sub-pixel glyph phase rather than layout. See the note under §9.2.)
    - 24 dpi ink-density comparison (PIL/numpy) on pages with break drift.
 4. **Word ground truth without Microsoft Word**:
    - Real Word-saved `.docx` files embed `w:lastRenderedPageBreak` markers and `<Pages>` in `docProps/app.xml`.
@@ -403,7 +403,7 @@ Pixel error alone is noisy under substitute-font line-break drift, so validation
 | Pinned-font synthetic corpus | Page count | Exact on ≥ 95% of documents |
 | Pinned-font synthetic corpus | Line-break agreement (aligned) | ≥ 98% |
 | Pinned-font synthetic corpus | Word displacement (agreeing lines) | p95 ≤ 1.0 pt |
-| Pinned-font synthetic corpus | Pixel AE (agreeing pages vs `pdftocairo`, channel diff > 2/255) | Median ≤ 1.5% |
+| Pinned-font synthetic corpus | Pixel AE (vs `pdftocairo`, channel diff > 38/255, `0034`'s 15% fuzz) | Median ≤ 4% |
 | Real-world Word corpus | Page-break & `<Pages>` agreement with Word markers | Within 5 percentage points of LibreOffice's own score |
 | Text parity | `DocModel` body plain text vs `rtfPlainText . docxPars` (normalised: empty pars dropped, table cells `\t`-joined, excluding notes/text boxes/dynamic fields) | Exact match |
 | Throughput (`-O2`, typical 20-page prose/table doc) | Time to page 1 ready & pagination rate | Page 1 ≤ 250 ms; steady-state ≥ 50 pages/s |
@@ -412,6 +412,14 @@ Pixel error alone is noisy under substitute-font line-break drift, so validation
 | Bounds-checked raster (`-DRASTER_SAFE`) | Every corpus page | 0 out-of-range accesses |
 | `pty_docx.py` (fake kitty + no-reply) | Page 1 open, PgDn, zoom, strip scroll, box-select, `Alt+T`, `Ctrl+Q` mid-pagination, close RSS | `Ctrl+Q` < 1 s mid-pagination; idle CPU 0%; RSS drops on close |
 | Suite & portability | `make test`, `make windows-check`, `make soak`, `pty_pdf.py` | All green, 0 new warnings, zero PDF/SVG regressions |
+
+**Pixel bar, revised at M1 (measured, user's decision).** The original bar (median ≤ 1.5% at > 2/255) could not be met even with geometry identical to LibreOffice's:
+
+- **Noise floor:** our own PDF path (`PdfRender` + `Raster`) drawing LibreOffice's reference PDFs scores median 2.27% against `pdftocairo` at 96 dpi.
+- **Our DOCX pages:** they score 6.5%. 98–100% of the differing pixels are glyph edges, and the cause is a 0.05–0.5 px horizontal drift. LibreOffice's PDF export truncates glyph widths to 1/1000 em.
+- **Sensitivity:** a uniform 0.1 px shift of our own render costs 5.0% by itself.
+
+So at 2/255 the metric measures sub-pixel phase. Positional fidelity is the structural metric's job, and there displacement p95 is 0.58 pt. At `0034`'s 15% fuzz the floor is 0.03% and our pages score 3.38%. `pixelcompare.py --ae-threshold 2` and `docxcheck.sh --floor` still report the strict figures and the floor, informationally.
 
 ---
 
