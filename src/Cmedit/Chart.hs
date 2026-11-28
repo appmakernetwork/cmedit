@@ -60,6 +60,9 @@ module Cmedit.Chart
   ) where
 
 import Data.Array (Array, bounds, inRange, listArray, (!))
+import Data.Array.ST (STUArray, newArray, readArray, runSTUArray, writeArray)
+import Data.Array.Unboxed (UArray)
+import qualified Data.Array.Unboxed as UA
 import Data.Char (isDigit, toLower)
 import Data.List (foldl', sortBy, sortOn)
 import qualified Data.IntMap.Strict as IM
@@ -1777,9 +1780,88 @@ plotAxisPair raxes pl =
          (a : b : _) -> Just (a, b)
          _           -> Nothing
 
--- | Collect observed numeric values for a value/date axis across all plots
--- attached to it.
-collectAxisData :: ChartIR -> [Axis] -> Axis -> ([Double], Bool, Bool, Int, [Text], Text)
+-- | Strict single-pass numeric range summary for axis scaling (avoids building
+-- multi-million-element @[Double]@ lists on large charts).
+data ValStats = ValStats
+  { vsAny       :: !Bool
+  , vsMin       :: !Double
+  , vsMax       :: !Double
+  , vsAnyPos    :: !Bool
+  , vsPosMin    :: !Double
+  , vsPosMax    :: !Double
+  , vsHasNonPos :: !Bool
+  }
+
+emptyValStats :: ValStats
+emptyValStats = ValStats False 0 0 False 0 0 False
+
+addValStat :: ValStats -> Double -> ValStats
+addValStat !st !v
+  | not (isFinite v) = st
+  | otherwise =
+      let !lo = if vsAny st then min (vsMin st) v else v
+          !hi = if vsAny st then max (vsMax st) v else v
+      in if v > 0
+           then
+             let !pLo = if vsAnyPos st then min (vsPosMin st) v else v
+                 !pHi = if vsAnyPos st then max (vsPosMax st) v else v
+             in ValStats True lo hi True pLo pHi (vsHasNonPos st)
+           else ValStats True lo hi (vsAnyPos st) (vsPosMin st) (vsPosMax st) True
+
+foldMaybeVals :: ValStats -> [Maybe Double] -> ValStats
+foldMaybeVals !st0 = go 0 st0
+  where
+    go !i !st _ | i >= maxChartPoints = st
+    go _  !st [] = st
+    go !i !st (mv : rest) = case mv of
+      Just v  -> go (i + 1) (addValStat st v) rest
+      Nothing -> go (i + 1) st rest
+
+-- | O(1) category lookup table built once per series or category axis.
+data CatLookup
+  = CatArrText !(Array Int Text) !Int
+  | CatArrNum  !(Array Int (Maybe Double)) !Int !Text
+  | CatArrNone
+
+buildCatLookup :: SerCats -> Text -> CatLookup
+buildCatLookup cats fmt = case cats of
+  CatsNone -> CatArrNone
+  CatsText ts ->
+    let xs = take maxChartPoints ts
+        n = length xs
+    in if n == 0 then CatArrNone else CatArrText (listArray (0, n - 1) xs) n
+  CatsNum xs ->
+    let ys = take maxChartPoints xs
+        n = length ys
+    in if n == 0 then CatArrNone else CatArrNum (listArray (0, n - 1) ys) n fmt
+
+lookupCat :: CatLookup -> Int -> Text
+lookupCat lk i = case lk of
+  CatArrText arr n
+    | i >= 0 && i < n -> arr ! i
+    | otherwise       -> T.pack (show (i + 1))
+  CatArrNum arr n fmt
+    | i >= 0 && i < n -> case arr ! i of
+        Just v  -> formatChartNumber fmt v
+        Nothing -> T.pack (show (i + 1))
+    | otherwise       -> T.pack (show (i + 1))
+  CatArrNone -> T.pack (show (i + 1))
+
+lookupCatAxis :: CatLookup -> Int -> Text
+lookupCatAxis lk i = case lk of
+  CatArrText arr n
+    | i >= 0 && i < n -> arr ! i
+    | otherwise       -> T.pack (show (i + 1))
+  CatArrNum arr n fmt
+    | i >= 0 && i < n -> case arr ! i of
+        Just v  -> formatChartNumber (if T.null fmt then "General" else fmt) v
+        Nothing -> T.empty
+    | otherwise       -> T.pack (show (i + 1))
+  CatArrNone -> T.pack (show (i + 1))
+
+-- | Collect observed numeric statistics and category metadata for an axis
+-- across all plots attached to it in O(S * N) time.
+collectAxisData :: ChartIR -> [Axis] -> Axis -> (ValStats, Bool, Bool, Int, CatLookup, Text)
 collectAxisData ch allAxes ax =
   let attachedPlots =
         [ pl | pl <- chPlots ch
@@ -1804,33 +1886,72 @@ collectAxisData ch allAxes ax =
                             PkLine GrpPercent   -> True
                             PkArea GrpPercent   -> True
                             _                   -> False) attachedPlots
-      -- Gather numeric values
-      valsFromPlot pl
+      -- Gather numeric range stats in a single O(S * N) pass (only evaluated for value/date axes)
+      foldPlot !st pl
         | not (isValRole pl) =
-            -- X axis of scatter/bubble or numeric/date category axis
-            concatMap (\s -> case serCats s of
-                               CatsNum xs -> catMaybes (take maxChartPoints xs)
-                               CatsText ts -> [1 .. fromIntegral (length (take maxChartPoints ts))]
-                               CatsNone -> [1 .. fromIntegral (length (take maxChartPoints (serVals s)))])
-                      (plSeries pl)
+            foldl' (\acc s -> case serCats s of
+                                 CatsNum xs  -> foldMaybeVals acc xs
+                                 CatsText ts ->
+                                   let n = min maxChartPoints (length ts)
+                                   in if n > 0 then addValStat (addValStat acc 1) (fromIntegral n) else acc
+                                 CatsNone    ->
+                                   let n = min maxChartPoints (length (serVals s))
+                                   in if n > 0 then addValStat (addValStat acc 1) (fromIntegral n) else acc)
+                   st (plSeries pl)
         | otherwise = case plKind pl of
-            PkBar _ GrpStacked  -> stackedTotals (plSeries pl)
-            PkLine GrpStacked   -> stackedTotals (plSeries pl)
-            PkArea GrpStacked   -> stackedTotals (plSeries pl)
-            PkBar _ GrpPercent  -> [0, 1]
-            PkLine GrpPercent   -> [0, 1]
-            PkArea GrpPercent   -> [0, 1]
-            _ -> concatMap (catMaybes . take maxChartPoints . serVals) (plSeries pl)
-      stackedTotals sers =
+            PkBar _ GrpStacked  -> foldStackedTotals st (plSeries pl)
+            PkLine GrpStacked   -> foldStackedTotals st (plSeries pl)
+            PkArea GrpStacked   -> foldStackedTotals st (plSeries pl)
+            PkBar _ GrpPercent  -> addValStat (addValStat st 0) 1
+            PkLine GrpPercent   -> addValStat (addValStat st 0) 1
+            PkArea GrpPercent   -> addValStat (addValStat st 0) 1
+            _ -> foldl' (\acc s -> foldMaybeVals acc (serVals s)) st (plSeries pl)
+      foldStackedTotals !st sers =
         let nPts = min maxChartPoints (foldl' (\a s -> max a (length (serVals s))) 0 sers)
-            atIdx s i = case drop i (serVals s) of
-              (Just v : _) | isFinite v -> v
-              _                         -> 0
-            posSum i = sum [ max 0 (atIdx s i) | s <- sers ]
-            negSum i = sum [ min 0 (atIdx s i) | s <- sers ]
-        in concat [ [posSum i, negSum i] | i <- [0 .. nPts - 1] ]
-      allVals = filter isFinite (concatMap valsFromPlot attachedPlots)
-      -- Category count and labels
+        in if nPts <= 0
+             then st
+             else
+               let posArr :: UArray Int Double
+                   posArr = runSTUArray $ do
+                     arr <- newArray (0, nPts - 1) 0.0
+                     let addSer s = go 0 (serVals s)
+                           where
+                             go !i _ | i >= nPts = return ()
+                             go _ [] = return ()
+                             go !i (mv : rest) = do
+                               case mv of
+                                 Just v | isFinite v && v > 0 -> do
+                                   cur <- readArray arr i
+                                   writeArray arr i (cur + v)
+                                 _ -> return ()
+                               go (i + 1) rest
+                     mapM_ addSer sers
+                     return arr
+                   negArr :: UArray Int Double
+                   negArr = runSTUArray $ do
+                     arr <- newArray (0, nPts - 1) 0.0
+                     let addSer s = go 0 (serVals s)
+                           where
+                             go !i _ | i >= nPts = return ()
+                             go _ [] = return ()
+                             go !i (mv : rest) = do
+                               case mv of
+                                 Just v | isFinite v && v < 0 -> do
+                                   cur <- readArray arr i
+                                   writeArray arr i (cur + v)
+                                 _ -> return ()
+                               go (i + 1) rest
+                     mapM_ addSer sers
+                     return arr
+                   goFold !i !acc
+                     | i >= nPts = acc
+                     | otherwise =
+                         let !acc1 = addValStat acc (posArr UA.! i)
+                             !acc2 = addValStat acc1 (negArr UA.! i)
+                         in goFold (i + 1) acc2
+               in goFold 0 st
+      valStats = foldl' foldPlot emptyValStats attachedPlots
+      -- Category count and lookup
       allSers = concatMap plSeries attachedPlots
       catCount = min maxChartPoints $
         foldl' (\a s -> max a (max (length (serVals s)) (catLen (serCats s)))) 0 allSers
@@ -1848,25 +1969,19 @@ collectAxisData ch allAxes ax =
         | not (T.null (axNumFmt ax)) && (not (axNumFmtLinked ax) || T.toLower (axNumFmt ax) /= "general") = axNumFmt ax
         | axKind ax == AxValue = if T.null valFmt then axNumFmt ax else valFmt
         | otherwise            = if T.null catFmt then axNumFmt ax else catFmt
-      catLabels = case allSers of
-        [] -> []
+      catLookup = case allSers of
+        [] -> CatArrNone
         _  ->
           let pickCat = case filter (\s -> case serCats s of CatsNone -> False; _ -> True) allSers of
                 (s : _) -> serCats s
                 []      -> CatsNone
-          in case pickCat of
-               CatsText ts -> take maxChartPoints ts
-               CatsNum xs  ->
-                 [ maybe T.empty (formatChartNumber (if T.null effFmt then "General" else effFmt)) mx
-                 | mx <- take maxChartPoints xs ]
-               CatsNone    -> [ T.pack (show i) | i <- [1 .. catCount] ]
-      -- Check partner value axis's crossBetween
+          in buildCatLookup pickCat effFmt
       _ = allAxes
-  in (allVals, anchorZero, isPct, catCount, catLabels, effFmt)
+  in (valStats, anchorZero, isPct, catCount, catLookup, effFmt)
 
 resolveOneAxis :: ChartIR -> [Axis] -> Axis -> ResolvedAxis
 resolveOneAxis ch allAxes ax =
-  let (vals, anchorZero, isPct, catCount, catLabels, effFmt) = collectAxisData ch allAxes ax
+  let (valStats, anchorZero, isPct, catCount, catLookup, effFmt) = collectAxisData ch allAxes ax
       partnerBetween =
         case [ axBetween a | a <- allAxes, axId a == axCrossAx ax ] of
           (b : _) -> b
@@ -1881,15 +1996,19 @@ resolveOneAxis ch allAxes ax =
                | otherwise     = effFmt
          in case axLogBase ax of
               Just b | b >= 2.0 ->
-                let (lo, hi, ticks, notes) = autoScaleLog b vals (axMin ax) (axMax ax)
+                let logSample =
+                      (if vsAnyPos valStats then [vsPosMin valStats, vsPosMax valStats] else [])
+                      ++ [0.0 | vsHasNonPos valStats]
+                    (lo, hi, ticks, notes) = autoScaleLog b logSample (axMin ax) (axMax ax)
                     logB x = log x / log b
                     spanL = max 1e-12 (logB hi - logB lo)
                     lbls = [ (clampD 0 1 ((logB t - logB lo) / spanL), formatChartNumber fmt t) | t <- ticks ]
                 in ResolvedAxis ax True b lo hi b 1 ticks [] lbls 0 between notes
               _ ->
-                let (mLo, mHi) = case vals of
-                      [] -> (Nothing, Nothing)
-                      _  -> (Just (minimum vals), Just (maximum vals))
+                let (mLo, mHi) =
+                      if vsAny valStats
+                        then (Just (vsMin valStats), Just (vsMax valStats))
+                        else (Nothing, Nothing)
                     (lo, hi, maj, minU, majT, minT) =
                       autoScaleLinear anchorZero isPct mLo mHi (axMin ax) (axMax ax) (axMajorUnit ax) (axMinorUnit ax)
                     spanV = max 1e-12 (hi - lo)
@@ -1897,20 +2016,20 @@ resolveOneAxis ch allAxes ax =
                 in ResolvedAxis ax False 10 lo hi maj minU majT minT lbls 0 between []
        AxDate ->
          -- If numeric serial dates are present, use continuous linear date scale
-         if not (null vals) && any (\s -> case serCats s of CatsNum _ -> True; _ -> False) (concatMap plSeries (chPlots ch))
+         if vsAny valStats && any (\s -> case serCats s of CatsNum _ -> True; _ -> False) (concatMap plSeries (chPlots ch))
            then
              let fmt = if T.null effFmt || T.toLower effFmt == "general" then "yyyy-mm-dd" else effFmt
                  (lo, hi, maj, minU, majT, minT) =
-                   autoScaleLinear False False (Just (minimum vals)) (Just (maximum vals))
+                   autoScaleLinear False False (Just (vsMin valStats)) (Just (vsMax valStats))
                                    (axMin ax) (axMax ax) (axMajorUnit ax) (axMinorUnit ax)
                  spanV = max 1e-12 (hi - lo)
                  lbls = [ (clampD 0 1 ((t - lo) / spanV), formatChartNumber fmt t) | t <- majT ]
              in ResolvedAxis ax False 10 lo hi maj minU majT minT lbls catCount between []
-           else resolveCategoryAxis ax catCount catLabels between
-       _ -> resolveCategoryAxis ax catCount catLabels between
+           else resolveCategoryAxis ax catCount catLookup between
+       _ -> resolveCategoryAxis ax catCount catLookup between
 
-resolveCategoryAxis :: Axis -> Int -> [Text] -> CrossBetween -> ResolvedAxis
-resolveCategoryAxis ax catCount catLabels between =
+resolveCategoryAxis :: Axis -> Int -> CatLookup -> CrossBetween -> ResolvedAxis
+resolveCategoryAxis ax catCount catLookup between =
   let n = max 1 catCount
       stride = max (fromMaybe 1 (axLblSkip ax))
                    (max 1 (ceiling (fromIntegral n / fromIntegral maxChartTicks :: Double)))
@@ -1918,10 +2037,7 @@ resolveCategoryAxis ax catCount catLabels between =
         BetweenTicks -> (fromIntegral i + 0.5) / fromIntegral n
         OnTicks      -> if n <= 1 then 0.5 else fromIntegral i / fromIntegral (n - 1)
       idxs = take maxChartTicks [ 0, stride .. n - 1 ]
-      lblAt i = case drop i catLabels of
-        (t : _) -> t
-        []      -> T.pack (show (i + 1))
-      lbls = [ (posFor i, lblAt i) | i <- idxs ]
+      lbls = [ (posFor i, lookupCatAxis catLookup i) | i <- idxs ]
       tickCount = min maxChartTicks (case between of BetweenTicks -> n + 1; OnTicks -> n)
       tickStride = max 1 (ceiling (fromIntegral (case between of BetweenTicks -> n + 1; OnTicks -> n)
                                    / fromIntegral maxChartTicks :: Double))
@@ -1996,19 +2112,6 @@ seriesColor accents s =
     Nothing -> case serLine s >>= (fillPrimaryColor . lnFill) of
       Just c  -> c
       Nothing -> accentColor accents (serIndex s)
-
-pointFillFor :: [Color] -> Plot -> Series -> Int -> Fill
-pointFillFor accents pl s ptIdx =
-  case lookup ptIdx (serPoints s) of
-    Just f  -> f
-    Nothing -> if plVary pl
-      then FillSolid (accentColor accents ptIdx)
-      else fromMaybe (FillSolid (accentColor accents (serIndex s))) (serFill s)
-
-pointLineFor :: Series -> Int -> Maybe LineStyle
-pointLineFor s ptIdx = case lookup ptIdx (serPointLines s) of
-  Just l  -> Just l
-  Nothing -> serLine s
 
 seriesStrokeFor :: [Color] -> Series -> Double -> Maybe LineStyle
 seriesStrokeFor accents s defW = case serLine s of
@@ -2109,6 +2212,79 @@ shrinkRect l t r b (Rect x0 y0 x1 y1) =
       ny1 = max ny0 (y1 - b)
   in Rect nx0 ny0 nx1 ny1
 
+-- | Precomputed O(1) / O(log K) per-series lookup tables built once before
+-- placing bars, slices, points, and labels.
+data SeriesLookups = SeriesLookups
+  { slCats       :: !CatLookup
+  , slPointFills :: !(IM.IntMap Fill)
+  , slPointLines :: !(IM.IntMap LineStyle)
+  , slPointExp   :: !(IM.IntMap Int)
+  , slVaryPts    :: !Bool
+  , slDefFill    :: !Fill
+  , slDefLine    :: !(Maybe LineStyle)
+  , slDl         :: !DataLabels
+  , slDlDeleted  :: !IS.IntSet
+  , slHasLbl     :: !Bool
+  }
+
+buildSeriesLookups :: [Color] -> Plot -> Series -> SeriesLookups
+buildSeriesLookups accents pl s =
+  let dl = effectiveDataLabels pl s
+      hasLbl = dlValue dl || dlCategory dl || dlSeries dl || dlPercent dl
+      isPieLike = case plKind pl of
+        PkPie _        -> True
+        PkDoughnut _ _ -> True
+        _              -> False
+      varyPts = plVary pl
+      defFill = fromMaybe (FillSolid (accentColor accents (serIndex s))) (serFill s)
+  in SeriesLookups
+       { slCats       = if hasLbl || isPieLike then buildCatLookup (serCats s) (serCatFmt s) else CatArrNone
+       , slPointFills = IM.fromList (serPoints s)
+       , slPointLines = IM.fromList (serPointLines s)
+       , slPointExp   = IM.fromList (serPointExplodes s)
+       , slVaryPts    = varyPts
+       , slDefFill    = defFill
+       , slDefLine    = serLine s
+       , slDl         = dl
+       , slDlDeleted  = if hasLbl then IS.fromList (dlDeleted dl) else IS.empty
+       , slHasLbl     = hasLbl
+       }
+
+pointFillForLk :: [Color] -> SeriesLookups -> Int -> Fill
+pointFillForLk accents lk ptIdx
+  | IM.null (slPointFills lk) =
+      if slVaryPts lk then FillSolid (accentColor accents ptIdx) else slDefFill lk
+  | otherwise = case IM.lookup ptIdx (slPointFills lk) of
+      Just f  -> f
+      Nothing -> if slVaryPts lk then FillSolid (accentColor accents ptIdx) else slDefFill lk
+
+pointLineForLk :: SeriesLookups -> Int -> Maybe LineStyle
+pointLineForLk lk ptIdx
+  | IM.null (slPointLines lk) = slDefLine lk
+  | otherwise = case IM.lookup ptIdx (slPointLines lk) of
+      Just l  -> Just l
+      Nothing -> slDefLine lk
+
+buildValArr :: Int -> [Maybe Double] -> UArray Int Double
+buildValArr nCat vs = runSTUArray $ do
+  arr <- newArray (0, max 0 (nCat - 1)) (0.0 / 0.0)
+  let go !i _ | i >= nCat = return ()
+      go _ [] = return ()
+      go !i (mv : rest) = do
+        case mv of
+          Just v | isFinite v -> writeArray arr i v
+          _ -> return ()
+        go (i + 1) rest
+  go 0 vs
+  return arr
+
+valAtArr :: UArray Int Double -> Int -> Int -> Maybe Double
+valAtArr arr n i
+  | i >= 0 && i < n =
+      let !v = arr UA.! i
+      in if isFinite v then Just v else Nothing
+  | otherwise = Nothing
+
 -- | Build legend entries (for pies: one per slice; otherwise: one per series),
 -- omitting deleted legend entries.
 buildLegendEntries :: [Color] -> ChartIR -> [LegendEntry]
@@ -2119,13 +2295,10 @@ buildLegendEntries accents ch = case chLegend ch of
         raw = case chPlots ch of
           [pl] | isPieKind (plKind pl), (s : _) <- plSeries pl ->
             let n = min maxLegendEntries (max (length (serVals s)) (catCountOf (serCats s)))
-                catName i = case serCats s of
-                  CatsText ts -> case drop i ts of (t : _) -> t; [] -> T.pack (show (i + 1))
-                  CatsNum xs  -> case drop i xs of (Just v : _) -> formatChartNumber (serCatFmt s) v; _ -> T.pack (show (i + 1))
-                  CatsNone    -> T.pack (show (i + 1))
-            in [ let f = pointFillFor accents pl s i
+                lk = buildSeriesLookups accents pl s
+            in [ let f = pointFillForLk accents lk i
                      c = fromMaybe (accentColor accents i) (fillPrimaryColor f)
-                 in LegendEntry i (catName i) c f Nothing SwatchBox (Rect 0 0 0 0)
+                 in LegendEntry i (lookupCat (slCats lk) i) c f Nothing SwatchBox (Rect 0 0 0 0)
                | i <- [0 .. n - 1] ]
           _ ->
             let allSers = [ (pl, s) | pl <- chPlots ch, s <- plSeries pl ]
@@ -2297,6 +2470,9 @@ placeBarPlot kit ch accents raxes plotRect@(Rect px0 py0 px1 py1) pIdx pl dir gr
       let sers = plSeries pl
           nS = length sers
           nCat = max 1 (raCatCount catAx)
+          sersPrep =
+            [ (sIdx, s, buildSeriesLookups accents pl s, buildValArr nCat (serVals s))
+            | (sIdx, s) <- zip [0 ..] sers ]
           catSpan = case dir of
             BarColumn     -> max 1e-6 (px1 - px0)
             BarHorizontal -> max 1e-6 (py1 - py0)
@@ -2308,13 +2484,6 @@ placeBarPlot kit ch accents raxes plotRect@(Rect px0 py0 px1 py1) pIdx pl dir gr
           catStart i =
             let cMid = catToCoord plotRect catAx i
             in cMid - slotW * 0.5
-          valAt s i = case drop i (serVals s) of
-            (Just v : _) | isFinite v -> Just v
-            _                         -> Nothing
-          catName s i = case serCats s of
-            CatsText ts -> case drop i ts of (t : _) -> t; [] -> T.pack (show (i + 1))
-            CatsNum xs  -> case drop i xs of (Just v : _) -> formatChartNumber (serCatFmt s) v; _ -> T.pack (show (i + 1))
-            CatsNone    -> T.pack (show (i + 1))
           mkBarRect c0 c1 v0 v1 = case dir of
             BarColumn     -> safeRect c0 v0 c1 v1
             BarHorizontal -> safeRect v0 c0 v1 c1
@@ -2325,7 +2494,7 @@ placeBarPlot kit ch accents raxes plotRect@(Rect px0 py0 px1 py1) pIdx pl dir gr
                   perCat i =
                     let c0 = catStart i + off
                         c1 = c0 + barW
-                        step (!pSum, !nSum, accB, accL) (sIdx, s) = case valAt s i of
+                        step (!pSum, !nSum, accB, accL) (sIdx, s, lk, vArr) = case valAtArr vArr nCat i of
                           Nothing -> (pSum, nSum, accB, accL)
                           Just v ->
                             let (v0, v1, pSum', nSum') =
@@ -2335,21 +2504,25 @@ placeBarPlot kit ch accents raxes plotRect@(Rect px0 py0 px1 py1) pIdx pl dir gr
                             in case (valToCoord plotRect valAx v0, valToCoord plotRect valAx v1) of
                                  (Just yA, Just yB) ->
                                    let r = mkBarRect c0 c1 yA yB
-                                       b = PlacedBar pIdx sIdx i v r (pointFillFor accents pl s i) (pointLineFor s i)
-                                       ml = mkBarLabel kit ch pl s i v Nothing (catName s i) dir r plotRect
-                                   in (pSum', nSum', b : accB, maybe accL (: accL) ml)
+                                       b = PlacedBar pIdx sIdx i v r (pointFillForLk accents lk i) (pointLineForLk lk i)
+                                       accL' = if slHasLbl lk
+                                                 then case mkBarLabel kit ch lk s i v Nothing (lookupCat (slCats lk) i) dir r plotRect of
+                                                        Just l  -> l : accL
+                                                        Nothing -> accL
+                                                 else accL
+                                   in (pSum', nSum', b : accB, accL')
                                  _ -> (pSum', nSum', accB, accL)
-                        (_, _, bs, ls) = foldl' step (0.0, 0.0, [], []) (zip [0 ..] sers)
+                        (_, _, bs, ls) = foldl' step (0.0, 0.0, [], []) sersPrep
                     in (reverse bs, reverse ls)
               in map perCat [0 .. nCat - 1]
             GrpPercent ->
               let barW = slotW / (1.0 + gap)
                   off  = (slotW - barW) * 0.5
                   perCat i =
-                    let denom = sum [ abs v | s <- sers, Just v <- [valAt s i] ]
+                    let denom = foldl' (\acc (_, _, _, vArr) -> case valAtArr vArr nCat i of Just v -> acc + abs v; Nothing -> acc) 0.0 sersPrep
                         c0 = catStart i + off
                         c1 = c0 + barW
-                        step (!pSum, !nSum, accB, accL) (sIdx, s) = case valAt s i of
+                        step (!pSum, !nSum, accB, accL) (sIdx, s, lk, vArr) = case valAtArr vArr nCat i of
                           Nothing -> (pSum, nSum, accB, accL)
                           Just v ->
                             let frac = if denom > 0 then v / denom else 0
@@ -2360,11 +2533,15 @@ placeBarPlot kit ch accents raxes plotRect@(Rect px0 py0 px1 py1) pIdx pl dir gr
                             in case (valToCoord plotRect valAx v0, valToCoord plotRect valAx v1) of
                                  (Just yA, Just yB) ->
                                    let r = mkBarRect c0 c1 yA yB
-                                       b = PlacedBar pIdx sIdx i frac r (pointFillFor accents pl s i) (pointLineFor s i)
-                                       ml = mkBarLabel kit ch pl s i v (Just (abs frac)) (catName s i) dir r plotRect
-                                   in (pSum', nSum', b : accB, maybe accL (: accL) ml)
+                                       b = PlacedBar pIdx sIdx i frac r (pointFillForLk accents lk i) (pointLineForLk lk i)
+                                       accL' = if slHasLbl lk
+                                                 then case mkBarLabel kit ch lk s i v (Just (abs frac)) (lookupCat (slCats lk) i) dir r plotRect of
+                                                        Just l  -> l : accL
+                                                        Nothing -> accL
+                                                 else accL
+                                   in (pSum', nSum', b : accB, accL')
                                  _ -> (pSum', nSum', accB, accL)
-                        (_, _, bs, ls) = foldl' step (0.0, 0.0, [], []) (zip [0 ..] sers)
+                        (_, _, bs, ls) = foldl' step (0.0, 0.0, [], []) sersPrep
                     in (reverse bs, reverse ls)
               in map perCat [0 .. nCat - 1]
             _ -> -- Clustered / Standard
@@ -2372,19 +2549,23 @@ placeBarPlot kit ch accents raxes plotRect@(Rect px0 py0 px1 py1) pIdx pl dir gr
                   barW = slotW / units
                   perCat i =
                     let s0 = catStart i
-                        oneSer (sIdx, s) = case valAt s i of
-                          Nothing -> Nothing
+                        step (accB, accL) (sIdx, s, lk, vArr) = case valAtArr vArr nCat i of
+                          Nothing -> (accB, accL)
                           Just v -> case valToCoord plotRect valAx v of
-                            Nothing -> Nothing
+                            Nothing -> (accB, accL)
                             Just vc ->
                               let c0 = s0 + (gap * 0.5 + fromIntegral sIdx * (1.0 - ov)) * barW
                                   c1 = c0 + barW
                                   r = mkBarRect c0 c1 baseCoord vc
-                                  b = PlacedBar pIdx sIdx i v r (pointFillFor accents pl s i) (pointLineFor s i)
-                                  ml = mkBarLabel kit ch pl s i v Nothing (catName s i) dir r plotRect
-                              in Just (b, ml)
-                        items = mapMaybe oneSer (zip [0 ..] sers)
-                    in (map fst items, mapMaybe snd items)
+                                  b = PlacedBar pIdx sIdx i v r (pointFillForLk accents lk i) (pointLineForLk lk i)
+                                  accL' = if slHasLbl lk
+                                            then case mkBarLabel kit ch lk s i v Nothing (lookupCat (slCats lk) i) dir r plotRect of
+                                                   Just l  -> l : accL
+                                                   Nothing -> accL
+                                            else accL
+                              in (b : accB, accL')
+                        (bs, ls) = foldl' step ([], []) sersPrep
+                    in (reverse bs, reverse ls)
               in map perCat [0 .. nCat - 1]
       in (concatMap fst barsAndLabels, [], [], concatMap snd barsAndLabels, [])
 
@@ -2398,44 +2579,93 @@ placeLineOrAreaPlot kit ch raxes plotRect pIdx pl grp =
     Just (catAx, valAx) ->
       let sers = plSeries pl
           nCat = max 1 (raCatCount catAx)
-          rawAt s i = case drop i (serVals s) of
-            (Just v : _) | isFinite v -> Just v
-            _ -> case chDispBlanks ch of
-                   BlanksZero -> Just 0.0
-                   _          -> Nothing
-          catName s i = case serCats s of
-            CatsText ts -> case drop i ts of (t : _) -> t; [] -> T.pack (show (i + 1))
-            CatsNum xs  -> case drop i xs of (Just v : _) -> formatChartNumber (serCatFmt s) v; _ -> T.pack (show (i + 1))
-            CatsNone    -> T.pack (show (i + 1))
-          stackedVals = case grp of
+          blanksZero = chDispBlanks ch == BlanksZero
+          normVal mv = case mv of
+            Just v | isFinite v -> Just v
+            _ -> if blanksZero then Just 0.0 else Nothing
+          -- Stream up to nCat normalized values for a series in O(nCat)
+          serRawStream s = go 0 (serVals s)
+            where
+              go !i _ | i >= nCat = []
+              go !i []
+                | blanksZero = Just 0.0 : go (i + 1) []
+                | otherwise  = []
+              go !i (mv : rest) = normVal mv : go (i + 1) rest
+          -- Emit (PlacedPoint, origValue) pairs in O(nCat) for a series
+          emitSeries (sIdx, s, lk) rawVs plotVs =
+            let hasL = slHasLbl lk
+                go !i (mr : rs) (mp : ps) accP accL = case mp of
+                  Nothing -> go (i + 1) rs ps accP accL
+                  Just v ->
+                    let cx = catToCoord plotRect catAx i
+                    in case valToCoord plotRect valAx v of
+                         Nothing -> go (i + 1) rs ps accP accL
+                         Just cy ->
+                           let pos = finitePt (Pt cx cy)
+                               pt = PlacedPoint pIdx sIdx i pos v 0
+                               accL' = if hasL
+                                         then let origV = fromMaybe v mr
+                                                  pctM = if grp == GrpPercent then Just (abs v) else Nothing
+                                              in case mkPointLabel kit ch lk s i origV pctM (lookupCat (slCats lk) i) pos plotRect of
+                                                   Just l  -> l : accL
+                                                   Nothing -> accL
+                                         else accL
+                           in go (i + 1) rs ps (pt : accP) accL'
+                go _ _ _ accP accL = (reverse accP, reverse accL)
+            in go 0 rawVs plotVs [] []
+          sersPrep = [ (sIdx, s, buildSeriesLookups [] pl s) | (sIdx, s) <- zip [0 ..] sers ]
+          res = case grp of
             GrpStacked ->
-              let step sums s =
-                    let nxt = [ (case rawAt s i of Just v -> v; Nothing -> 0) + prev | (i, prev) <- zip [0 ..] sums ]
-                    in (nxt, zipWith (\i acc -> fmap (const acc) (rawAt s i)) [0 ..] nxt)
-              in snd (mapAccumL' step (replicate nCat 0.0) sers)
+              let step sums (sIdx, s, lk) =
+                    let raws = serRawStream s
+                        goStack [] _ accS accV = (reverse accS, reverse accV)
+                        goStack (prev : ps) rlist accS accV =
+                          let (mr, rs) = case rlist of (x : xs) -> (x, xs); [] -> (Nothing, [])
+                              !nxt = prev + fromMaybe 0.0 mr
+                              mvOut = case mr of Just _ -> Just nxt; Nothing -> Nothing
+                          in goStack ps rs (nxt : accS) (mvOut : accV)
+                        (sums', plotVs) = goStack sums raws [] []
+                        paddedRaws = raws ++ repeat Nothing
+                    in (sums', emitSeries (sIdx, s, lk) paddedRaws plotVs)
+              in snd (mapAccumL' step (replicate nCat 0.0) sersPrep)
             GrpPercent ->
-              let denoms = [ sum [ abs v | s <- sers, Just v <- [rawAt s i] ] | i <- [0 .. nCat - 1] ]
-                  step sums s =
-                    let nxt = [ (case rawAt s i of
-                                   Just v | d > 0 -> v / d
-                                   _              -> 0) + prev
-                              | (i, (prev, d)) <- zip [0 ..] (zip sums denoms) ]
-                    in (nxt, zipWith (\i acc -> fmap (const acc) (rawAt s i)) [0 ..] nxt)
-              in snd (mapAccumL' step (replicate nCat 0.0) sers)
-            _ -> [ [ rawAt s i | i <- [0 .. nCat - 1] ] | s <- sers ]
-          perSeries (sIdx, (s, vs)) =
-            let pts = [ PlacedPoint pIdx sIdx i (finitePt (Pt cx cy)) v 0
-                      | (i, Just v) <- zip [0 ..] vs
-                      , let cx = catToCoord plotRect catAx i
-                      , Just cy <- [valToCoord plotRect valAx v]
-                      ]
-                lbls = mapMaybe (\pt ->
-                  let i = ppPtIdx pt
-                      origV = fromMaybe (ppValue pt) (rawAt s i)
-                      pctM = if grp == GrpPercent then Just (abs (ppValue pt)) else Nothing
-                  in mkPointLabel kit ch pl s i origV pctM (catName s i) (ppPos pt) plotRect) pts
-            in (pts, lbls)
-          res = map perSeries (zip [0 ..] (zip sers stackedVals))
+              let denomArr :: UArray Int Double
+                  denomArr = runSTUArray $ do
+                    arr <- newArray (0, nCat - 1) 0.0
+                    let addSer s = go 0 (serRawStream s)
+                          where
+                            go !i _ | i >= nCat = return ()
+                            go _ [] = return ()
+                            go !i (mv : rest) = do
+                              case mv of
+                                Just v -> do
+                                  cur <- readArray arr i
+                                  writeArray arr i (cur + abs v)
+                                Nothing -> return ()
+                              go (i + 1) rest
+                    mapM_ addSer sers
+                    return arr
+                  step sums (sIdx, s, lk) =
+                    let raws = serRawStream s
+                        goPct !_ [] _ accS accV = (reverse accS, reverse accV)
+                        goPct !i (prev : ps) rlist accS accV =
+                          let (mr, rs) = case rlist of (x : xs) -> (x, xs); [] -> (Nothing, [])
+                              !d = denomArr UA.! i
+                              !dv = case mr of
+                                      Just v | d > 0 -> v / d
+                                      _              -> 0.0
+                              !nxt = prev + dv
+                              mvOut = case mr of Just _ -> Just nxt; Nothing -> Nothing
+                          in goPct (i + 1) ps rs (nxt : accS) (mvOut : accV)
+                        (sums', plotVs) = goPct 0 sums raws [] []
+                        paddedRaws = raws ++ repeat Nothing
+                    in (sums', emitSeries (sIdx, s, lk) paddedRaws plotVs)
+              in snd (mapAccumL' step (replicate nCat 0.0) sersPrep)
+            _ ->
+              let one (sIdx, s, lk) =
+                    let raws = serRawStream s
+                    in emitSeries (sIdx, s, lk) raws raws
+              in map one sersPrep
       in ([], [], concatMap fst res, concatMap snd res, [])
 
 -- | Place slices and data labels for pie and doughnut charts.
@@ -2447,23 +2677,21 @@ placePiePlot kit ch accents plotRect@(Rect x0 y0 x1 y1) pIdx pl firstAng holePct
     [] -> ([], [], [], [], ["pie chart has no series"])
     (s : _) ->
       let vals0 = [ (i, abs v) | (i, Just v) <- zip [0 ..] (take maxChartPoints (serVals s)), isFinite v ]
-          total = sum (map snd vals0)
+          total = foldl' (\a (_, v) -> a + v) 0.0 vals0
       in if total <= 0 || not (isFinite total)
            then ([], [], [], [], ["pie chart has all-zero values"])
            else
-             let maxExp = foldl' (\a (i, _) -> max a (fromMaybe (serExplode s) (lookup i (serPointExplodes s)))) 0 vals0
+             let lk = buildSeriesLookups accents pl s
+                 expMap = slPointExp lk
+                 expFor i = if IM.null expMap then serExplode s else IM.findWithDefault (serExplode s) i expMap
+                 maxExp = foldl' (\a (i, _) -> max a (expFor i)) 0 vals0
                  cx0 = (x0 + x1) * 0.5
                  cy0 = (y0 + y1) * 0.5
-                 hasOutLbl = dlPos (effectiveDataLabels pl s) == LpOutsideEnd
-                             && (dlValue (effectiveDataLabels pl s) || dlCategory (effectiveDataLabels pl s)
-                                 || dlSeries (effectiveDataLabels pl s) || dlPercent (effectiveDataLabels pl s))
+                 hasOutLbl = dlPos (slDl lk) == LpOutsideEnd && slHasLbl lk
                  baseR = min (rectW plotRect) (rectH plotRect) * (if hasOutLbl then 0.36 else 0.44)
                  outerR = max 1.0 (baseR / (1.0 + fromIntegral maxExp / 100.0))
                  innerR = if holePct > 0 then outerR * (fromIntegral (clampInt 10 90 holePct) / 100.0) else 0.0
-                 catName i = case serCats s of
-                   CatsText ts -> case drop i ts of (t : _) -> t; [] -> T.pack (show (i + 1))
-                   CatsNum xs  -> case drop i xs of (Just v : _) -> formatChartNumber (serCatFmt s) v; _ -> T.pack (show (i + 1))
-                   CatsNone    -> T.pack (show (i + 1))
+                 defSliceLine = Just (LineStyle (FillSolid white) (ptToTwip64 0.75) DashSolid CapButt JoinMiter Nothing Nothing)
                  go _ [] = ([], [])
                  go ang ((i, v) : rest)
                    | v <= 0 = go ang rest
@@ -2471,15 +2699,17 @@ placePiePlot kit ch accents plotRect@(Rect x0 y0 x1 y1) pIdx pl firstAng holePct
                        let frac = v / total
                            sweep = 360.0 * frac
                            midRad = ((ang + sweep * 0.5) - 90.0) * pi / 180.0
-                           expPct = fromMaybe (serExplode s) (lookup i (serPointExplodes s))
+                           expPct = expFor i
                            expDist = outerR * (fromIntegral expPct / 100.0)
                            sc = finitePt (Pt (cx0 + cos midRad * expDist) (cy0 + sin midRad * expDist))
-                           fill = pointFillFor accents pl s i
-                           ln = case pointLineFor s i of
+                           fill = pointFillForLk accents lk i
+                           ln = case pointLineForLk lk i of
                              Just l  -> Just l
-                             Nothing -> Just (LineStyle (FillSolid white) (ptToTwip64 0.75) DashSolid CapButt JoinMiter Nothing Nothing)
+                             Nothing -> defSliceLine
                            sl = PlacedSlice pIdx i v frac ang sweep sc outerR innerR fill ln
-                           ml = mkPieLabel kit ch pl s i v frac (catName i) sl plotRect
+                           ml = if slHasLbl lk
+                                  then mkPieLabel kit ch lk s i v frac (lookupCat (slCats lk) i) sl plotRect
+                                  else Nothing
                            (rs, rl) = go (ang + sweep) rest
                        in (sl : rs, maybe rl (: rl) ml)
                  (slices, lbls) = go (fromIntegral (firstAng `mod` 360)) vals0
@@ -2494,19 +2724,21 @@ placeScatterPlot kit ch raxes plotRect pIdx pl isBubble =
     Nothing -> ([], [], [], [], [])
     Just (xAx, yAx) ->
       let sers = plSeries pl
-          allSizes = [ sz | s <- sers, Just sz <- take maxChartPoints (serSizes s), isFinite sz && sz > 0 ]
-          maxSz = if null allSizes then 1.0 else maximum allSizes
+          maxSz = if isBubble
+                    then let mx = foldl' (\a s -> foldl' (\b mv -> case mv of Just sz | isFinite sz && sz > 0 -> max b sz; _ -> b) a (take maxChartPoints (serSizes s))) 0.0 sers
+                         in if mx > 0 then mx else 1.0
+                    else 1.0
           maxR = min (rectW plotRect) (rectH plotRect) * 0.12 * (fromIntegral (clampInt 0 300 (plBubbleScale pl)) / 100.0)
           xValsOf s = case serCats s of
             CatsNum xs -> take maxChartPoints xs
             _          -> [ Just (fromIntegral i) | i <- [1 .. length (take maxChartPoints (serVals s))] ]
           perSeries (sIdx, s) =
-            let xs = xValsOf s
+            let lk = buildSeriesLookups [] pl s
+                xs = xValsOf s
                 ys = take maxChartPoints (serVals s)
-                szs = take maxChartPoints (serSizes s) ++ repeat (Just 1.0)
-                n = min (length xs) (length ys)
+                szs = if isBubble then take maxChartPoints (serSizes s) ++ repeat (Just 1.0) else repeat (Just 1.0)
                 pts = [ PlacedPoint pIdx sIdx i (finitePt (Pt px py)) yv rad
-                      | (i, mx, my, msz) <- zip4 [0 .. n - 1] xs ys szs
+                      | (i, mx, my, msz) <- zip4 [0 .. maxChartPoints - 1] xs ys szs
                       , Just xv <- [mx], Just yv <- [my]
                       , Just px <- [valToCoord plotRect xAx xv]
                       , Just py <- [valToCoord plotRect yAx yv]
@@ -2517,8 +2749,10 @@ placeScatterPlot kit ch raxes plotRect pIdx pl isBubble =
                                     else 0.0
                       , not isBubble || rad > 0
                       ]
-                lbls = mapMaybe (\pt ->
-                  mkPointLabel kit ch pl s (ppPtIdx pt) (ppValue pt) Nothing (T.pack (show (ppPtIdx pt + 1))) (ppPos pt) plotRect) pts
+                lbls = if slHasLbl lk
+                         then mapMaybe (\pt ->
+                           mkPointLabel kit ch lk s (ppPtIdx pt) (ppValue pt) Nothing (T.pack (show (ppPtIdx pt + 1))) (ppPos pt) plotRect) pts
+                         else []
             in (pts, lbls)
           res = map perSeries (zip [0 ..] sers)
       in ([], [], concatMap fst res, concatMap snd res, [])
@@ -2543,15 +2777,18 @@ placeRadarPlot kit ch raxes plotRect@(Rect x0 y0 x1 y1) pIdx pl =
         Just ra -> (raMin ra, raMax ra)
         Nothing -> (0.0, max 1.0 (foldl' (\a v -> max a v) 0 [ v | s <- sers, Just v <- serVals s, isFinite v ]))
       perSeries (sIdx, s) =
-        let pts = [ PlacedPoint pIdx sIdx i (finitePt (Pt (cx + cos ang * r) (cy + sin ang * r))) v 0
+        let lk = buildSeriesLookups [] pl s
+            pts = [ PlacedPoint pIdx sIdx i (finitePt (Pt (cx + cos ang * r) (cy + sin ang * r))) v 0
                   | (i, Just v) <- zip [0 ..] (take maxChartPoints (serVals s))
                   , isFinite v
                   , let frac = clampD 0 1 ((v - lo) / max 1e-12 (hi - lo))
                         r = frac * radMax
                         ang = -pi / 2 + 2 * pi * fromIntegral i / fromIntegral nCat
                   ]
-            lbls = mapMaybe (\pt ->
-              mkPointLabel kit ch pl s (ppPtIdx pt) (ppValue pt) Nothing (T.pack (show (ppPtIdx pt + 1))) (ppPos pt) plotRect) pts
+            lbls = if slHasLbl lk
+                     then mapMaybe (\pt ->
+                       mkPointLabel kit ch lk s (ppPtIdx pt) (ppValue pt) Nothing (T.pack (show (ppPtIdx pt + 1))) (ppPos pt) plotRect) pts
+                     else []
         in (pts, lbls)
       res = map perSeries (zip [0 ..] sers)
   in ([], [], concatMap fst res, concatMap snd res, [])
@@ -2569,10 +2806,10 @@ mapAccumL' f !acc (x : xs) =
 effectiveDataLabels :: Plot -> Series -> DataLabels
 effectiveDataLabels pl s = fromMaybe (plLabels pl) (serLabels s)
 
-formatDataLabelText :: DataLabels -> Series -> Int -> Double -> Maybe Double -> Text -> Maybe Text
-formatDataLabelText dl s ptIdx val pctM catName
+formatDataLabelTextWith :: DataLabels -> IS.IntSet -> Series -> Int -> Double -> Maybe Double -> Text -> Maybe Text
+formatDataLabelTextWith dl delSet s ptIdx val pctM catName
   | not (dlValue dl || dlCategory dl || dlSeries dl || dlPercent dl) = Nothing
-  | ptIdx `elem` dlDeleted dl = Nothing
+  | IS.member ptIdx delSet = Nothing
   | otherwise =
       let sep = if T.null (dlSep dl) then ", " else dlSep dl
           fmt = if T.null (dlFmt dl) then (if T.null (serFmt s) then "General" else serFmt s) else dlFmt dl
@@ -2600,11 +2837,11 @@ clampLabelToPlot kit rp txt cx cy (Rect px0 py0 px1 py1) =
       box = Rect bx0 by0 (bx0 + effW) (by0 + effH)
   in PlacedLabel txt rp box (by0 + asc)
 
-mkBarLabel :: TextKit -> ChartIR -> Plot -> Series -> Int -> Double -> Maybe Double -> Text -> BarDir -> Rect -> Rect -> Maybe PlacedLabel
-mkBarLabel kit ch pl s ptIdx val pctM catName dir (Rect bx0 by0 bx1 by1) plotRect =
-  let dl = effectiveDataLabels pl s
+mkBarLabel :: TextKit -> ChartIR -> SeriesLookups -> Series -> Int -> Double -> Maybe Double -> Text -> BarDir -> Rect -> Rect -> Maybe PlacedLabel
+mkBarLabel kit ch lk s ptIdx val pctM catName dir (Rect bx0 by0 bx1 by1) plotRect =
+  let dl = slDl lk
       rp = fromMaybe ((chText ch) { rpSizeHp = max 14 (rpSizeHp (chText ch) - 2) }) (dlText dl)
-  in case formatDataLabelText dl s ptIdx val pctM catName of
+  in case formatDataLabelTextWith dl (slDlDeleted lk) s ptIdx val pctM catName of
        Nothing  -> Nothing
        Just txt ->
          let (lw, asc, desc) = measureLinePt kit rp txt
@@ -2624,11 +2861,11 @@ mkBarLabel kit ch pl s ptIdx val pctM catName dir (Rect bx0 by0 bx1 by1) plotRec
                  _            -> (if val >= 0 then bx1 + lw * 0.6 + 2 else bx0 - lw * 0.6 - 2, midY)
          in Just (clampLabelToPlot kit rp txt cx cy plotRect)
 
-mkPointLabel :: TextKit -> ChartIR -> Plot -> Series -> Int -> Double -> Maybe Double -> Text -> Pt -> Rect -> Maybe PlacedLabel
-mkPointLabel kit ch pl s ptIdx val pctM catName (Pt px py) plotRect =
-  let dl = effectiveDataLabels pl s
+mkPointLabel :: TextKit -> ChartIR -> SeriesLookups -> Series -> Int -> Double -> Maybe Double -> Text -> Pt -> Rect -> Maybe PlacedLabel
+mkPointLabel kit ch lk s ptIdx val pctM catName (Pt px py) plotRect =
+  let dl = slDl lk
       rp = fromMaybe ((chText ch) { rpSizeHp = max 14 (rpSizeHp (chText ch) - 2) }) (dlText dl)
-  in case formatDataLabelText dl s ptIdx val pctM catName of
+  in case formatDataLabelTextWith dl (slDlDeleted lk) s ptIdx val pctM catName of
        Nothing  -> Nothing
        Just txt ->
          let (lw, asc, desc) = measureLinePt kit rp txt
@@ -2641,11 +2878,11 @@ mkPointLabel kit ch pl s ptIdx val pctM catName (Pt px py) plotRect =
                _        -> (px, py - lh * 0.5 - 4)
          in Just (clampLabelToPlot kit rp txt cx cy plotRect)
 
-mkPieLabel :: TextKit -> ChartIR -> Plot -> Series -> Int -> Double -> Double -> Text -> PlacedSlice -> Rect -> Maybe PlacedLabel
-mkPieLabel kit ch pl s ptIdx val frac catName sl plotRect =
-  let dl = effectiveDataLabels pl s
+mkPieLabel :: TextKit -> ChartIR -> SeriesLookups -> Series -> Int -> Double -> Double -> Text -> PlacedSlice -> Rect -> Maybe PlacedLabel
+mkPieLabel kit ch lk s ptIdx val frac catName sl plotRect =
+  let dl = slDl lk
       rp = fromMaybe ((chText ch) { rpSizeHp = max 14 (rpSizeHp (chText ch) - 2) }) (dlText dl)
-  in case formatDataLabelText dl s ptIdx val (Just frac) catName of
+  in case formatDataLabelTextWith dl (slDlDeleted lk) s ptIdx val (Just frac) catName of
        Nothing  -> Nothing
        Just txt ->
          let midRad = ((psStartDeg sl + psSweepDeg sl * 0.5) - 90.0) * pi / 180.0
@@ -2793,21 +3030,17 @@ curvePath :: Bool -> [Pt] -> Path
 curvePath _ [] = []
 curvePath _ [p] = [MoveTo (finitePt p)]
 curvePath False (p0 : ps) = MoveTo (finitePt p0) : map (LineTo . finitePt) ps
-curvePath True pts =
-  let n = length pts
-      arr = IM.fromList (zip [0 ..] pts)
-      at i = IM.findWithDefault (head pts) (clampInt 0 (n - 1) i) arr
-      seg i =
-        let pPrev = at (i - 1)
-            Pt x0 y0 = at i
-            p1@(Pt x1 y1) = at (i + 1)
-            pNext = at (i + 2)
-            Pt xp yp = pPrev
-            Pt xn yn = pNext
-            c1 = finitePt (Pt (x0 + (x1 - xp) / 6.0) (y0 + (y1 - yp) / 6.0))
-            c2 = finitePt (Pt (x1 - (xn - x0) / 6.0) (y1 - (yn - y0) / 6.0))
-        in CubicTo c1 c2 (finitePt p1)
-  in MoveTo (finitePt (at 0)) : [ seg i | i <- [0 .. n - 2] ]
+curvePath True (p0 : p1 : rest) =
+  MoveTo (finitePt p0) : go p0 p0 p1 rest
+  where
+    go (Pt xp yp) pA@(Pt x0 y0) pB@(Pt x1 y1) xs =
+      let Pt xn yn = case xs of (pn : _) -> pn; [] -> pB
+          c1 = finitePt (Pt (x0 + (x1 - xp) / 6.0) (y0 + (y1 - yp) / 6.0))
+          c2 = finitePt (Pt (x1 - (xn - x0) / 6.0) (y1 - (yn - y0) / 6.0))
+          seg = CubicTo c1 c2 (finitePt pB)
+      in case xs of
+           []        -> [seg]
+           (p2 : rs) -> seg : go pA pB p2 rs
 
 resolveMarkerSym :: Int -> MarkerSym -> MarkerSym
 resolveMarkerSym idx = \case
@@ -3143,17 +3376,57 @@ drawAxisTitle kit tb0 baseRp (Rect x0 y0 x1 y1) ax ra ct =
              (cs, tb') = drawLines (-tw * 0.5) (-th * 0.5) tw
          in ([CTransform m cs], tb')
 
+-- | Pre-group layout geometry by plot index (and series index for points) in
+-- O(N) total so multi-series rendering avoids O(S^2 * N) filtering.
+groupByPlot :: (a -> Int) -> [a] -> IM.IntMap [a]
+groupByPlot keyOf = fmap (concat . reverse) . go IM.empty
+  where
+    go !m [] = m
+    go !m (x0 : xs) =
+      let !k0 = keyOf x0
+          (runRev, rest) = takeRun k0 [x0] xs
+          run = reverse runRev
+          m' = IM.alter (Just . (run :) . fromMaybe []) k0 m
+      in go m' rest
+    takeRun !k0 !acc (x : rest)
+      | keyOf x == k0 = takeRun k0 (x : acc) rest
+    takeRun _ acc rest = (acc, rest)
+
+groupPointsByPlotSer :: [PlacedPoint] -> IM.IntMap (IM.IntMap [PlacedPoint])
+groupPointsByPlotSer = fmap (fmap (concat . reverse)) . go IM.empty
+  where
+    go !m [] = m
+    go !m (p0 : ps) =
+      let !pi0 = ppPlotIdx p0
+          !si0 = ppSerIdx p0
+          (runRev, rest) = takeRun pi0 si0 [p0] ps
+          run = reverse runRev
+          m' = IM.alter (Just . IM.alter (Just . (run :) . fromMaybe []) si0 . fromMaybe IM.empty) pi0 m
+      in go m' rest
+    takeRun !pi0 !si0 !acc (p : rest)
+      | ppPlotIdx p == pi0 && ppSerIdx p == si0 = takeRun pi0 si0 (p : acc) rest
+    takeRun _ _ acc rest = (acc, rest)
+
 renderAllPlots :: TextKit -> TextBudget -> ChartIR -> [Color] -> ChartLayout -> ([Cmd], TextBudget)
 renderAllPlots kit tb0 ch accents lay =
   go [] tb0 (zip [0 ..] (chPlots ch))
   where
+    barsByPlot   = groupByPlot pbPlotIdx (clBars lay)
+    slicesByPlot = groupByPlot psPlotIdx (clSlices lay)
+    ptsByPlot    = groupPointsByPlotSer (clPoints lay)
     go acc !tb [] = (concat (reverse acc), tb)
     go acc !tb ((pIdx, pl) : rest) =
-      let (cs, tb') = renderOnePlot kit tb ch accents lay pIdx pl
+      let pBars   = IM.findWithDefault [] pIdx barsByPlot
+          pSlices = IM.findWithDefault [] pIdx slicesByPlot
+          pPts    = IM.findWithDefault IM.empty pIdx ptsByPlot
+          (cs, tb') = renderOnePlot kit tb ch accents lay pBars pSlices pPts pl
       in go (cs : acc) tb' rest
 
-renderOnePlot :: TextKit -> TextBudget -> ChartIR -> [Color] -> ChartLayout -> Int -> Plot -> ([Cmd], TextBudget)
-renderOnePlot kit tb0 ch accents lay pIdx pl =
+renderOnePlot
+  :: TextKit -> TextBudget -> ChartIR -> [Color] -> ChartLayout
+  -> [PlacedBar] -> [PlacedSlice] -> IM.IntMap [PlacedPoint] -> Plot
+  -> ([Cmd], TextBudget)
+renderOnePlot kit tb0 ch accents lay pBars pSlices pPts pl =
   let plotRect = clPlotRect lay
       clipPlot cmds =
         if rectW plotRect <= 0 || rectH plotRect <= 0
@@ -3163,39 +3436,39 @@ renderOnePlot kit tb0 ch accents lay pIdx pl =
       ry0 (Rect _ b _ _) = b
   in case plKind pl of
        PkBar _ _ ->
-         let bars = [ b | b <- clBars lay, pbPlotIdx b == pIdx ]
-             drawBar b = fillRectCmd (pbRect b) (pbFill b) ++ strokeRectCmd (pbRect b) (pbLine b)
-         in (clipPlot (concatMap drawBar bars), tb0)
+         let drawBar b = fillRectCmd (pbRect b) (pbFill b) ++ strokeRectCmd (pbRect b) (pbLine b)
+         in (clipPlot (concatMap drawBar pBars), tb0)
        PkLine _ ->
-         let ptsAll = [ p | p <- clPoints lay, ppPlotIdx p == pIdx ]
-             drawSer (sIdx, s) =
-               let sPts = [ p | p <- ptsAll, ppSerIdx p == sIdx ]
+         let drawSer (sIdx, s) =
+               let sPts = IM.findWithDefault [] sIdx pPts
                    segs = splitByGaps (chDispBlanks ch) sPts
                    col  = seriesColor accents s
                    ln   = seriesStrokeFor accents s 2.0
                    lineCmds = concatMap (\seg -> strokePathCmd plotRect ln (curvePath (serSmooth s) (map ppPos seg))) segs
-                   mkCmds = concatMap (\p -> renderMarkerCmds col (serMarker s) (serIndex s) (ppPos p)) sPts
+                   mkCmds = if mkSym (serMarker s) == MkNone
+                              then []
+                              else concatMap (\p -> renderMarkerCmds col (serMarker s) (serIndex s) (ppPos p)) sPts
                in lineCmds ++ mkCmds
          in (clipPlot (concatMap drawSer (zip [0 ..] (plSeries pl))), tb0)
        PkArea grp ->
          case plotAxisPair (clAxes lay) pl of
            Nothing -> ([], tb0)
            Just (_, valAx) ->
-             let ptsAll = [ p | p <- clPoints lay, ppPlotIdx p == pIdx ]
-                 baseVal = if raIsLog valAx then raMin valAx else clampD (raMin valAx) (raMax valAx) 0.0
+             let baseVal = if raIsLog valAx then raMin valAx else clampD (raMin valAx) (raMax valAx) 0.0
                  baseY = fromMaybe (ry1 plotRect) (valToCoord plotRect valAx baseVal)
                  ry1 (Rect _ _ _ d) = d
                  isStacked = grp == GrpStacked || grp == GrpPercent
                  goArea _ [] = []
                  goArea prevTop ((sIdx, s) : rest) =
-                   let sPts = [ p | p <- ptsAll, ppSerIdx p == sIdx ]
+                   let sPts = IM.findWithDefault [] sIdx pPts
                        topPos = map ppPos sPts
                        botPos = if isStacked && not (null prevTop)
                                   then reverse prevTop
                                   else case topPos of
                                          [] -> []
-                                         _  -> let Pt lx _ = last topPos; Pt fx _ = head topPos
-                                               in [Pt lx baseY, Pt fx baseY]
+                                         (Pt fx _ : ps) ->
+                                           let Pt lx _ = foldl' (\_ p -> p) (Pt fx 0) ps
+                                           in [Pt lx baseY, Pt fx baseY]
                        poly = case topPos of
                          [] -> []
                          (p0 : ps) -> MoveTo p0 : map LineTo ps ++ map LineTo botPos ++ [ClosePath]
@@ -3208,14 +3481,13 @@ renderOnePlot kit tb0 ch accents lay pIdx pl =
                        nextBase = if null topPos then prevTop else topPos
                    in fillCmd ++ strokeCmd ++ goArea nextBase rest
              in (clipPlot (goArea [] (zip [0 ..] (plSeries pl))), tb0)
-       PkPie _ -> (renderSlices lay pIdx, tb0)
-       PkDoughnut _ _ -> (renderSlices lay pIdx, tb0)
+       PkPie _ -> (renderSlices lay pSlices, tb0)
+       PkDoughnut _ _ -> (renderSlices lay pSlices, tb0)
        PkScatter style ->
-         let ptsAll = [ p | p <- clPoints lay, ppPlotIdx p == pIdx ]
-             showLines = style `elem` [ScatterLines, ScatterLineMarkers, ScatterSmooth, ScatterSmoothMarkers]
+         let showLines = style `elem` [ScatterLines, ScatterLineMarkers, ScatterSmooth, ScatterSmoothMarkers]
              showMarks = style `elem` [ScatterMarkers, ScatterLineMarkers, ScatterSmoothMarkers]
              drawSer (sIdx, s) =
-               let sPts = [ p | p <- ptsAll, ppSerIdx p == sIdx ]
+               let sPts = IM.findWithDefault [] sIdx pPts
                    col  = seriesColor accents s
                    ln   = if showLines then seriesStrokeFor accents s 1.5 else Nothing
                    lCmd = if showLines
@@ -3230,19 +3502,20 @@ renderOnePlot kit tb0 ch accents lay pIdx pl =
                in lCmd ++ mCmd
          in (clipPlot (concatMap drawSer (zip [0 ..] (plSeries pl))), tb0)
        PkBubble ->
-         let ptsAll = [ p | p <- clPoints lay, ppPlotIdx p == pIdx ]
-             drawSer (sIdx, s) =
-               let sPts = [ p | p <- ptsAll, ppSerIdx p == sIdx ]
+         let drawSer (sIdx, s) =
+               let sPts = IM.findWithDefault [] sIdx pPts
                    col  = seriesColor accents s
                    defFill = FillSolid (fadeColor 0.70 col)
                    defLn = Just (LineStyle (FillSolid col) (ptToTwip64 1.0) DashSolid CapButt JoinMiter Nothing Nothing)
+                   pfMap = IM.fromList (serPoints s)
+                   plMap = IM.fromList (serPointLines s)
                    drawB p =
                      let r = ppRadius p
                          Pt bx by = ppPos p
                          box = Rect (bx - r) (by - r) (bx + r) (by + r)
                          path = circlePath (ppPos p) r
-                         fill = fromMaybe defFill (lookup (ppPtIdx p) (serPoints s) `orElse` serFill s)
-                         ln   = pointLineFor s (ppPtIdx p) `orElse` defLn
+                         fill = fromMaybe defFill (IM.lookup (ppPtIdx p) pfMap `orElse` serFill s)
+                         ln   = (IM.lookup (ppPtIdx p) plMap `orElse` serLine s) `orElse` defLn
                          fCmd = case fillToPaint box fill of
                            Just pt -> [CFill identityA NonZero pt path]
                            Nothing -> []
@@ -3250,7 +3523,7 @@ renderOnePlot kit tb0 ch accents lay pIdx pl =
                in concatMap drawB sPts
          in (clipPlot (concatMap drawSer (zip [0 ..] (plSeries pl))), tb0)
        PkRadar style ->
-         renderRadarPlot kit tb0 ch accents lay pIdx pl style
+         renderRadarPlot kit tb0 ch accents lay pPts pl style
        PkUnsupported _ -> ([], tb0)
   where
     orElse (Just x) _ = Just x
@@ -3269,10 +3542,9 @@ splitByGaps _ (p0 : ps) = go [p0] (ppPtIdx p0) ps
       | ppPtIdx p == prevIdx + 1 = go (p : cur) (ppPtIdx p) rest
       | otherwise                = reverse cur : go [p] (ppPtIdx p) rest
 
-renderSlices :: ChartLayout -> Int -> [Cmd]
-renderSlices lay pIdx =
-  let slices = [ s | s <- clSlices lay, psPlotIdx s == pIdx ]
-      plotRect = clPlotRect lay
+renderSlices :: ChartLayout -> [PlacedSlice] -> [Cmd]
+renderSlices lay slices =
+  let plotRect = clPlotRect lay
   in if null slices
        then
          -- All-zero or empty pie: subtle dashed ring so box isn't confusingly blank
@@ -3291,8 +3563,8 @@ renderSlices lay pIdx =
                   sCmd = strokePathCmd plotRect (psLine sl) path
               in fCmd ++ sCmd) slices
 
-renderRadarPlot :: TextKit -> TextBudget -> ChartIR -> [Color] -> ChartLayout -> Int -> Plot -> RadarStyle -> ([Cmd], TextBudget)
-renderRadarPlot kit tb0 ch accents lay pIdx pl style =
+renderRadarPlot :: TextKit -> TextBudget -> ChartIR -> [Color] -> ChartLayout -> IM.IntMap [PlacedPoint] -> Plot -> RadarStyle -> ([Cmd], TextBudget)
+renderRadarPlot kit tb0 ch accents lay pPts pl style =
   let plotRect@(Rect x0 y0 x1 y1) = clPlotRect lay
       sers = plSeries pl
       nCat = max 3 (min maxChartPoints (foldl' (\a s -> max a (length (serVals s))) 0 sers))
@@ -3344,9 +3616,8 @@ renderRadarPlot kit tb0 ch accents lay pIdx pl style =
                 (cs, tb') = drawBudgeted kit tb rpLbl (Pt lx by) t
             in drawCatLbls (cs : acc) tb' rest
       (catLblCmds, tb2) = drawCatLbls [] tb1 (zip [0 .. min 32 (nCat - 1)] catLbls)
-      ptsAll = [ p | p <- clPoints lay, ppPlotIdx p == pIdx ]
       drawSer (sIdx, s) =
-        let sPts = [ p | p <- ptsAll, ppSerIdx p == sIdx ]
+        let sPts = IM.findWithDefault [] sIdx pPts
             col  = seriesColor accents s
             poly = case map ppPos sPts of
               []        -> []
