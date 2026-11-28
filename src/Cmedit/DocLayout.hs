@@ -690,7 +690,16 @@ nextLine cx sc p colX colW (il, ir) y ps
             LBreak _ -> True
             _ -> False
           items = buildLine cx sc p tc colX y h baseOff (left, right) st0 lineUs (ftNat fit) (ftHyph fit)
-                            justify (ppAlign pp) (lblUnits, lblX)
+                            (justify && not (isJust mathJc)) lineAlign (lblUnits, lblX)
+          -- A display equation is placed by its own justification.
+          mathJc = case [ maJc m | u <- lineUs, KObj io _ _ _ <- [uKind u], ObjMath m <- [ioObject io], maDisplay m ] of
+            (j : _) -> Just j
+            [] -> Nothing
+          lineAlign = case mathJc of
+            Just MjLeft -> AlLeft
+            Just MjRight -> AlRight
+            Just _ -> AlCenter
+            Nothing -> ppAlign pp
       in Just Line { lnH = h, lnItems = items, lnEnd = ftEnd fit, lnRefs = refs, lnNext = ps'
                    , lnLast = lastLine, lnWidthL = left, lnWidthR = right }
 
@@ -1685,13 +1694,19 @@ fullPage env dm ps =
         if flReflow fl1' then (run (M.fromList (flLog fl1')), True) else (r1, False)
       notesF = freezeBand pc (flNotes flF) bandF
       pageBorder = pageBorderItems sp body w h (psFirstOfSect ps)
+      free = max 0 (boxBottom body - nsFrozenH notesF - flY flF)
+      vShift = case spVAlign sp of
+        _ | length (bdCols bandF) /= 1 || bdTop bandF /= top -> 0
+        PvCenter -> free `div` 2
+        PvBottom -> free
+        _ -> 0
       bg = [ ItRect (Box 0 0 w h) c | Just c <- [dmBackground dm] ]
       pl = PageLayout
         { layPage = psPage ps, laySect = psSect ps, laySectPage = psSectPage ps
         , layW = w, layH = h, layBodyBox = body
         , layBehind = bg ++ pageBorder ++ hdrB ++ ftrB ++ reverse (flBehind flF)
         , layHeader = hdrI, layFooter = ftrI
-        , layBody = reverse (flItems flF) ++ seps
+        , layBody = translateItems 0 vShift (reverse (flItems flF)) ++ seps
         , layFootnotes = nsFrozen notesF
         , layFront = hdrF ++ ftrF ++ reverse (flFront flF)
         , layNotes = reverse (flPNotes flF) ++ [ "float position pinned after one re-flow" | reflowNote && flReflow flF ] }
