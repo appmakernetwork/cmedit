@@ -1042,13 +1042,14 @@ docxDrawSpec check = do
     (let r = evalPreset "moon" [] 100 100
          pts = concatMap (pathSamplePoints . epPath) (grPaths r)
      in case grPaths r of
-          [ep] ->
+          [_] ->
             hasPtNear (Pt 100 0) 0.2 pts
             && hasPtNear (Pt 100 100) 0.2 pts
             && hasPtNear (Pt 0 50) 0.2 pts
             && hasPtNear (Pt 50 50) 0.5 pts
-            -- Inner crescent passes through (50,50) with sharp horns (x > 75 at y = 10)
-            && any (\(Pt x y) -> y > 5 && y < 25 && x > 68 && x < 98) pts
+            -- Exact quarter points of eccentric inner ellipse (cx=175, cy=50, rx=125, ry=62.5)
+            && hasPtNear (Pt 63.20 22.05) 0.5 pts
+            && hasPtNear (Pt 63.20 77.95) 0.5 pts
           _ -> False)
 
   check "audit: cloud and cloudCallout use 43200-space arc lobes and crease path"
@@ -1105,3 +1106,18 @@ docxDrawSpec check = do
         && hasPtNear (Pt 70 120) 1e-2 ptsWR
         && hasPtNear (Pt 70 120) 1e-2 ptsWRR
         && any (\case QuadTo {} -> True; _ -> False) (concatMap epPath (grPaths rTD)))
+
+  check "audit: arcTo near 2*pi avoids full-turn wraparound"
+    (let cp = CustPath 100 100 False True
+                [ PcMove (GeomPt (GvLit 100) (GvLit 50))
+                , PcArc (GvLit 50) (GvLit 50) (GvLit 21599999) (GvLit 5400000) ]
+         r = evalCustom [] [] [cp] 100 100
+         pts = concatMap (pathSamplePoints . epPath) (grPaths r)
+     in case grPaths r of
+          [ep] ->
+            allFinitePath (epPath ep)
+            && hasPtNear (Pt 100 50) 0.2 pts
+            && hasPtNear (Pt 50 100) 0.2 pts
+            -- Must stay in lower-right quadrant (x >= 49, y >= 49), not sweep backwards
+            && all (\(Pt x y) -> x >= 49 && y >= 49) pts
+          _ -> False)
