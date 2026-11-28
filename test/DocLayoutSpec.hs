@@ -754,6 +754,24 @@ reviewTests check = do
       firsts = [ T.take 1 t | (_, _, t) <- concatMap (bodyLines . layBody) (pages clus) ]
   check "doclayout: a forced break past the break window keeps clusters whole"
     (all (\f -> f /= "\x0301") firsts)
+  -- Review #3, S3: an unwrapped text-box line and a text box's whole text are
+  -- bounded, cut with a note.
+  let benv = envOf (docOf sp0 [])
+      bdm = docOf sp0 []
+      boxLines (items, _, _) = [ t | (_, _, t) <- bodyLines items ]
+      longLine = layoutBox benv bdm 1 (pt 100) False Nothing (Seq.fromList [txt (T.replicate 3000 "abcd "), txt "next"])
+      (_, _, llNotes) = longLine
+  check "doclayout: an unwrapped text-box line is cut at its cap, the next paragraph kept"
+    ((case boxLines longLine of
+       [a, b] -> T.length a <= 1000 && T.length a > 900 && b == "next"
+       _ -> False)
+       && "a text box line too long to show whole was cut" `elem` llNotes)
+  let bigBox = layoutBox benv bdm 1 (pt 400) True Nothing (Seq.fromList [ txt (wordsN 100) | _ <- [1 .. 200 :: Int] ])
+      (_, _, bbNotes) = bigBox
+  check "doclayout: a text box's text is capped in total, with a note"
+    (sum (map T.length (boxLines bigBox)) <= 20000
+       && sum (map T.length (boxLines bigBox)) > 15000
+       && "a text box with too much text was cut" `elem` bbNotes)
   where
     isPrefixOfL [] _ = True
     isPrefixOfL _ [] = False

@@ -256,6 +256,11 @@ data U = U
 twipR :: Twip64 -> Twip64
 twipR x = ((x + 32) `div` 64) * 64
 
+isBreakU :: U -> Bool
+isBreakU u = case uKind u of
+  KBreak _ _ -> True
+  _ -> False
+
 isObjU :: U -> Bool
 isObjU u = case uKind u of
   KObj {} -> True
@@ -566,6 +571,9 @@ fitLine cx tc noWrap shrink st0 win s us0 = go 0 st0 (xEnd st0) Nothing False No
             -- Past the trusted window with no opportunity: break at the next
             -- cluster start, never inside a cluster.
             | untrusted && uStart u -> Fit k xnt LWrap Nothing
+            -- A line that is not wrapped (a no-wrap text box) is cut at
+            -- 'maxNoWrapUnits' characters; the caller drops the rest of it.
+            | noWrap && k >= maxNoWrapUnits && uStart u -> Fit k xnt LWrap Nothing
             | forcing && uStart u -> Fit k xnt LWrap Nothing
             | otherwise -> step (forcing || untrusted)
     fromCand (c, x, h) = Fit c x LWrap h
@@ -578,6 +586,17 @@ fitLine cx tc noWrap shrink st0 win s us0 = go 0 st0 (xEnd st0) Nothing False No
     hyphW prev = case softPrev prev of
       Just p -> hyphenWidth cx p
       Nothing -> 0
+
+-- | Characters one unwrapped line (a @wrap="none"@ text box) may set; past
+-- it the line is cut with a note. Body lines are bounded by the page
+-- instead.
+maxNoWrapUnits :: Int
+maxNoWrapUnits = 1000
+
+-- | Characters of text one text box may set, all of its paragraphs
+-- together; past it the box's text is cut with a note.
+maxBoxChars :: Int
+maxBoxChars = 20000
 
 hyphenRp :: U -> RunProps
 hyphenRp u = case uPieces u of
@@ -618,6 +637,7 @@ data Line = Line
   , lnLast   :: !Bool          -- ^ The paragraph is complete after it.
   , lnWidthL, lnWidthR :: !Twip64  -- ^ The interval it was set in (column-relative).
   , lnExtra  :: !Twip64        -- ^ What the line rule added below the text.
+  , lnTrunc  :: !Bool          -- ^ An unwrapped line cut at 'maxNoWrapUnits'.
   }
 
 -- The inline position a unit list resumes at.
@@ -727,7 +747,12 @@ nextLine cx sc p colX colW (il, ir) y ps
           -- one more line).
           shrinkOK = (ppAlign pp == AlBoth || ppAlign pp == AlDistribute) && setCompatMode (dmSettings (cxDM cx)) >= 15
           fit = fitLine cx tc (scNoWrap sc) shrinkOK st0 win0 (pOff ps) (pUnits ps)
-          (lineUs, restUs) = splitAt (ftCount fit) (pUnits ps)
+          (lineUs, restUs0) = splitAt (ftCount fit) (pUnits ps)
+          -- An unwrapped line cut at its cap skips to its next break.
+          truncated = scNoWrap sc && ftCount fit >= maxNoWrapUnits && case ftEnd fit of
+            LWrap -> True
+            _ -> False
+          restUs = if truncated then dropWhile (not . isBreakU) restUs0 else restUs0
           endsPar = null restUs && case ftEnd fit of
             LBreak (BrLine _) -> False
             -- A column break that ends its paragraph takes the mark to the
@@ -768,7 +793,7 @@ nextLine cx sc p colX colW (il, ir) y ps
             Nothing -> ppAlign pp
       in Just Line { lnH = h, lnItems = items, lnEnd = ftEnd fit, lnRefs = refs, lnNext = ps'
                    , lnLast = lastLine, lnWidthL = left, lnWidthR = right
-                   , lnExtra = max 0 (h - baseOff - twipR desc) }
+                   , lnExtra = max 0 (h - baseOff - twipR desc), lnTrunc = truncated }
 
 -- A unit placed on the line: its x (column-relative) and width.
 data PU = PU !U !Twip64 !Twip64
@@ -1340,6 +1365,8 @@ placePar cx sc story b p cur geo fl0
                                      , flColEmpty = False, flPageBody = flPageBody fl || scBody sc
                                      , flLines = flLines fl + 1, flCounter = pCounter (lnNext ln), flNotes = ns
                                      , flLastExtra = lnExtra ln
+                                     , flPNotes = if lnTrunc ln && "a text box line too long to show whole was cut" `notElem` flPNotes fl
+                                                    then "a text box line too long to show whole was cut" : flPNotes fl else flPNotes fl
                                      , flRefsOut = if gNotes geo then flRefsOut fl else reverse (lnRefs ln) ++ flRefsOut fl }
                             snaps' = (fl, ps) : snaps
                             k' = k + 1
@@ -2199,5 +2226,31 @@ layoutBox env dm depth w wrap bg blocks
   | otherwise =
       let cx = mkCx env dm
           sc = (storyCx dm 0 1) { scBg = bg, scNoWrap = not wrap, scDepth = depth }
-          so = layStory cx sc blocks (0, BCStart) (max 1 w) maxTwip64 True 1 Nothing
-      in (soBehind so ++ soItems so ++ soFront so, soH so, soNotes so)
+          (blocks', cut) = capBoxText maxBoxChars blocks
+          so = layStory cx sc blocks' (0, BCStart) (max 1 w) maxTwip64 True 1 Nothing
+      in (soBehind so ++ soItems so ++ soFront so, soH so
+         , soNotes so ++ [ "a text box with too much text was cut" | cut ])
+
+-- Keep at most @budget@ characters of a text box's text (in reading order),
+-- cutting the paragraph that crosses the limit and dropping what follows; a
+-- table that does not fit whole is dropped. Whether anything was cut.
+capBoxText :: Int -> Seq Block -> (Seq Block, Bool)
+capBoxText budget0 blocks = go budget0 (toList blocks) []
+  where
+    go _ [] acc = (Seq.fromList (reverse acc), False)
+    go budget (b : rest) acc = case b of
+      BPar p ->
+        let (inls, left, cutHere) = capInlines budget (toList (parInlines p))
+            b' = BPar p { parInlines = Seq.fromList inls }
+        in if cutHere then (Seq.fromList (reverse (b' : acc)), True) else go left rest (b' : acc)
+      BTable _ ->
+        let n = foldBlocks (Visit (\a _ t -> a + T.length t) (\a _ -> a)) 0 (Seq.singleton b)
+        in if n > budget then (Seq.fromList (reverse acc), True) else go (budget - n) rest (b : acc)
+    capInlines budget inls = case inls of
+      [] -> ([], budget, False)
+      (i : more) -> case i of
+        IRun rp t
+          | T.length t > budget -> ([ IRun rp (T.take budget t) | budget > 0 ], 0, True)
+          | otherwise -> let (r, l, c) = capInlines (budget - T.length t) more in (i : r, l, c)
+        _ | budget <= 0 -> ([], 0, True)
+          | otherwise -> let (r, l, c) = capInlines (budget - 1) more in (i : r, l, c)
