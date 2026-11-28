@@ -1116,8 +1116,9 @@ resolveRun env cc sid d = do
 -- strike, double strike, vanish): across the style hierarchy (table,
 -- paragraph and character styles) each style that turns one on /toggles/
 -- it, so a bold character style in a bold paragraph style gives plain
--- text, as Word and LibreOffice draw it. The document defaults are the
--- starting value and direct formatting is absolute. Within one style's
+-- text, as Word and LibreOffice draw it; one that says false turns it off.
+-- The document defaults are the starting value and direct formatting is
+-- absolute. Within one style's
 -- basedOn chain the ordinary override still applies ('effStyle').
 toggleStyles :: RPr -> [RPr] -> RPr -> RPr -> RPr
 toggleStyles base layers direct merged = merged
@@ -1127,9 +1128,13 @@ toggleStyles base layers direct merged = merged
     pick f = case f direct of
       Just v -> Just v
       Nothing ->
-        let start = fromMaybe False (f base)
-            flips = length [ () | l <- layers, f l == Just True ]
-            v = if odd flips then not start else start
+        -- A style that says true toggles; one that says false turns the
+        -- property off (a non-bold character style in a bold paragraph).
+        let step acc l = case f l of
+              Just True -> not acc
+              Just False -> False
+              Nothing -> acc
+            v = foldl' step (fromMaybe False (f base)) layers
         in if any (isJust . f) (base : layers) then Just v else Nothing
 
 withAuto :: Maybe Color -> RunProps -> P RunProps
