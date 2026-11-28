@@ -696,7 +696,12 @@ pageStatus pv =
                | vdExhausted v || vdCellsPartial v -> "  (truncated)"
                | (n : _) <- vdRasterNotes v -> "  (" ++ n ++ ")"
         _ -> ""
-  in "Page " ++ show (pvPage pv) ++ "/" ++ show (pvPages pv) ++ " \xb7 " ++ show zoom ++ "%" ++ pending ++ "   PDF "
+  in "Page " ++ show (pvPage pv) ++ "/" ++ pageCount pv ++ " \xb7 " ++ show zoom ++ "%" ++ pending ++ "   PDF "
+
+-- | The page count as the status line shows it: @37…@ while a DOCX is still
+-- being paginated (the count is the pages laid out so far).
+pageCount :: PageView -> String
+pageCount pv = show (pvPages pv) ++ (if pvPagesKnown pv then "" else "\x2026")
 
 -- | The page view's status in either layout, with the drag tool when it
 -- selects: "Page 3/12 · Width 100% · Select".
@@ -704,12 +709,16 @@ pageStatusFor :: Editor -> PageView -> String
 pageStatusFor ed pv = case stripState ed of
   Just _ ->
     let pending = if stripScreenReady ed then "" else "  rendering\x2026"
-    in "Page " ++ show (pvPage pv) ++ "/" ++ show (pvPages pv) ++ " \xb7 Width "
-         ++ show (round (100 * pvZoom pv) :: Int) ++ "%" ++ tool ++ pending ++ "   PDF "
+    in label ("Page " ++ show (pvPage pv) ++ "/" ++ pageCount pv ++ " \xb7 Width "
+         ++ show (round (100 * pvZoom pv) :: Int) ++ "%" ++ tool ++ pending ++ "   PDF ")
   Nothing -> let s = pageStatus pv
                  (a, b) = T.breakOn "   PDF " (T.pack s)
-             in if null tool then s else T.unpack a ++ tool ++ T.unpack b
+             in label (if null tool then s else T.unpack a ++ tool ++ T.unpack b)
   where tool = if pvDrag pv == PageDragSelect then " \xb7 Select" else ""
+        -- the format's name ends the zone ("PDF " for a PDF, "DOCX " for a DOCX)
+        label str = case pageSrcLabel ed of
+          "PDF" -> str
+          other -> let (a, _) = T.breakOn "   PDF " (T.pack str) in T.unpack a ++ "   " ++ other ++ " "
 
 -- | The clickable regions of the status bar's right side.
 data StatusZone = SZGoTo | SZOverwrite | SZEncoding | SZLineEnding | SZDiagnostics
@@ -842,7 +851,7 @@ openGoTo ed = openDialog dlg ed
     -- Whatever unit the active view is actually divided into. A laid-out row
     -- number would mean nothing in any of these, which is the point of asking
     -- for something else instead ('Cmedit.EditorDoc.gotoLine' reads it).
-    dlg | isJust (edPdf ed)                = mkGoToPage
+    dlg | isJust (edPdf ed) || docxPageOn ed = mkGoToPage
         | isJust (edSheets ed)             = mkGoToUnit "Sheet"
         | Just rd <- edRtf ed
         , Rtf.rtfSectionCount rd > 0       = mkGoToUnit "Chapter"

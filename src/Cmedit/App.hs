@@ -28,6 +28,7 @@ import Data.List (dropWhileEnd, isPrefixOf, isSuffixOf, sort, sortOn)
 import Data.Ord (Down(..))
 import qualified Data.Map.Strict as M
 import qualified Data.Sequence as Seq
+import qualified Data.IntMap.Strict as IM
 import Data.Maybe (fromMaybe, isJust, isNothing, mapMaybe)
 import Data.Time.Clock (UTCTime, diffUTCTime, getCurrentTime)
 import qualified Data.Set as Set
@@ -96,6 +97,13 @@ import Cmedit.Pdf (PdfDoc(..))
 import qualified Cmedit.Pdf as Pdf
 import qualified Cmedit.DocText as DocText
 import qualified Cmedit.Docx as Docx
+import qualified Cmedit.DocModel as DM
+import qualified Cmedit.DocLayoutTypes as DL
+import qualified Cmedit.DocLayout as DLay
+import qualified Cmedit.DocPaint as DPaint
+import qualified Cmedit.DocxParse as DParse
+import qualified Cmedit.TextShape as TS
+import qualified Cmedit.FontSys as FS
 import qualified Cmedit.Epub as Epub
 import qualified Cmedit.Odf as Odf
 import qualified Cmedit.Csv as Csv
@@ -335,6 +343,7 @@ addOne cfg e f0 = do
     OutPaged pg   -> addPagerDocument pg e
     OutPdf p pd   -> addPdfDocument p pd e
     OutDoc p rd   -> addContainerDoc p rd e
+    OutDocx p rd pm mt -> addDocxDocument p rd pm mt e
     OutBook p wb  -> addWorkbookDocument p wb e
     OutError _    -> e
 
@@ -1020,8 +1029,9 @@ data JobKind = JSearch | JDefs | JQuickOpen | JLoad | JReplace | JJournal
              | JSvgParse   -- ^ An SVG document → scene (with its font and image loads).
              | JVecCells   -- ^ A vector picture's cell-resolution raster.
              | JVecGfx     -- ^ A vector picture's pixel-overlay raster.
-             | JPdfPage    -- ^ The PDF page view's current page → scene.
-             | JPdfPrefetch -- ^ A neighbouring page → scene, while the view is idle.
+             | JPageRender -- ^ The page view's current page → scene (a PDF's page, or a DOCX's laid out and painted).
+             | JPagePrefetch -- ^ A neighbouring page → scene, while the view is idle.
+             | JDocLayout  -- ^ A DOCX's parse, fonts and pagination, streaming checkpoints.
              | JVecGfxPrefetch -- ^ The next page's overlay raster, while the view is idle.
              | JImgDecode  -- ^ A finer decode of a reduced JPEG, for a zoom that needs it.
              | JStripTile !Int -- ^ One band of a page for the PDF fit-width layout (several slots run at once).
@@ -1050,6 +1060,20 @@ data VecDrv = VecDrv
   , vdrTiles    :: !(IORef (M.Map Int TileKey)) -- ^ The fit-width layout's band jobs in flight, by slot.
   , vdrStrip    :: !(IORef StripOut)            -- ^ What the fit-width layout has put on the terminal.
   , vdrGlyphs   :: !(IORef (Maybe PageWant))     -- ^ The character extraction in flight.
+  , vdrDocLayout :: !(IORef (Maybe DocWant))     -- ^ The DOCX pagination in flight ('JDocLayout').
+  , vdrDocEnv   :: !(IORef (M.Map (FilePath, Int) DocEnv))
+    -- ^ The layout environment of every open DOCX whose model is in memory,
+    --   by (path, page-view epoch): not in the editor state, because its
+    --   faces are records of closures (plan 0043 §4.1). Evicted exactly when
+    --   the model is ('docxLiveEnvs'), since an unforced memo in it holds the
+    --   model too.
+  }
+
+-- | A DOCX's driver-side layout environment, and the faces it pins (counted
+-- in font programs and bytes against 'maxDocFaces' / 'maxDocFaceBytes').
+data DocEnv = DocEnv
+  { deEnv   :: DL.LayoutEnv
+  , deBytes :: !Int
   }
 
 -- | The terminal's side of the PDF fit-width layout and of the select
@@ -1101,6 +1125,7 @@ newVecDrv = do
             <*> newIORef [] <*> newIORef 0
             <*> newIORef Nothing <*> newIORef Nothing <*> newIORef Nothing
             <*> newIORef 0 <*> newIORef M.empty <*> newIORef emptyStripOut <*> newIORef Nothing
+            <*> newIORef Nothing <*> newIORef M.empty
 
 -- | What the driver watches to decide a fresh lint pass is due: the active
 -- document path, its edit counter, and the linting configuration/availability.
@@ -1381,6 +1406,7 @@ eventLoop editorRef prevRef titleRef q drv _src = do
             OutPaged pg  -> notifyUnfocused drv ("Finished indexing " ++ takeFileName (pgPath pg))
             OutPdf p _   -> notifyUnfocused drv ("Finished reading " ++ takeFileName p)
             OutDoc p _   -> notifyUnfocused drv ("Finished reading " ++ takeFileName p)
+            OutDocx p _ _ _ -> notifyUnfocused drv ("Finished reading " ++ takeFileName p)
             OutBook p _  -> notifyUnfocused drv ("Finished reading " ++ takeFileName p)
             OutError _   -> pure ()
           renderNow drv editorRef prevRef titleRef
@@ -2236,6 +2262,7 @@ perform drv eff ed = let loadQ = drvLoadQ drv in case eff of
     pure $ case o of
        OutText p lr -> setLoaded p lr ed
        OutDoc  p rd -> containerDocLoaded p rd ed
+       OutDocx p rd pm mt -> docxDocLoaded p rd pm mt ed
        OutBook p wb -> workbookLoaded p wb ed
        OutError msg -> setError msg ed
        -- An archive can produce none of these; if the file has been replaced
@@ -2600,11 +2627,11 @@ pdfPageUpkeep drv editorRef caps gfxReady = do
   case want of
     Just w
       | pendF == Just w -> pure ()      -- the prefetch already under way is this page
-      | pendP /= Just w -> startPageParse drv JPdfPage (vdrPage v) w ed
+      | pendP /= Just w -> startPageParse drv JPageRender (vdrPage v) w ed
       | otherwise -> pure ()
     Nothing -> when (isJust pendP) $ do
       writeIORef (vdrPage v) Nothing
-      cancelJob drv JPdfPage
+      cancelJob drv JPageRender
   -- Current-page work comes first. While any of it is pending (the page's
   -- parse, its cell raster, its overlay) a prefetch is cancelled, not merely
   -- not started: with few capabilities a prefetch competing for the CPU
@@ -2625,11 +2652,11 @@ pdfPageUpkeep drv editorRef caps gfxReady = do
   case pendF of
     Just w | not promoted && (busy || not (stillWanted w)) -> do
       writeIORef (vdrPrefetch v) Nothing
-      cancelJob drv JPdfPrefetch
+      cancelJob drv JPagePrefetch
     _ -> pure ()
   pendF' <- readIORef (vdrPrefetch v)
   when (not busy && isNothing pendF') $ case pdfPrefetchWant ed of
-    Just w -> startPageParse drv JPdfPrefetch (vdrPrefetch v) w ed
+    Just w -> startPageParse drv JPagePrefetch (vdrPrefetch v) w ed
     Nothing -> pure ()
   -- The next page's overlay, at exactly the key the turn will look up:
   -- computed from the cached scene and the current placement geometry
@@ -2994,7 +3021,11 @@ data LoadOutcome
   | OutImage !FilePath !Decoded          -- ^ Frames + delays (ms), a singleton for a still; a large JPEG reduced ('jpegOpenDen').
   | OutPaged !PagerDoc                   -- ^ Too large for a buffer: the read-only paged view.
   | OutPdf   !FilePath !PdfDoc           -- ^ A PDF, already extracted into its reading view.
-  | OutDoc   !FilePath !RtfDoc           -- ^ A DOCX or EPUB, already mapped onto the formatted reading view.
+  | OutDoc   !FilePath !RtfDoc           -- ^ An EPUB or ODT, already mapped onto the formatted reading view.
+  | OutDocx  !FilePath !RtfDoc !(IM.IntMap Int) !(Maybe DiskTime)
+      -- ^ A DOCX: its reflow view, each reflow paragraph's canonical
+      --   ordinal (for Alt+T to the page view), and the file's mtime, which
+      --   every page-view job checks the file against.
   | OutBook  !FilePath !Workbook         -- ^ An XLSX, already mapped onto the read-only grid.
   | OutError !String
 
@@ -3660,6 +3691,9 @@ convertPath cfg sheetNo path = do
       OutDoc _ rd  -> ok (Rtf.rtfPlainText rd)
                          (T.unpack (originName (rdOrigin rd)) ++ ", "
                           ++ count (Rtf.rtfParCount rd) "paragraph")
+      OutDocx _ rd _ _ -> ok (Rtf.rtfPlainText rd)
+                         (T.unpack (originName (rdOrigin rd)) ++ ", "
+                          ++ count (Rtf.rtfParCount rd) "paragraph")
       OutBook _ wb -> book wb
       OutText p lr
         -- An .rtf is text on disk, so it arrives as a buffer of markup — and
@@ -3721,6 +3755,7 @@ extractDocFile path = do
     Right ok -> case ok of
       OutPdf  _ pd -> Just (DocText.extractPdf pd)
       OutDoc  _ rd -> Just (DocText.extractRtf (rtfKindOf path) rd)
+      OutDocx _ rd _ _ -> Just (DocText.extractRtf (rtfKindOf path) rd)
       OutBook _ wb -> Just (DocText.extractBook wb)
       -- An .rtf is text on disk, so it arrives as a buffer of markup; the
       -- searchable document is what parsing that markup yields, exactly as in
@@ -3828,7 +3863,7 @@ archiveOutcome path = do
     Left err -> pure (OutError (takeFileName path ++ ": " ++ err))
     Right (_, _, es) -> do
       let names = map Z.zeName es
-      out <- withArchive path es $ \get ->
+      out <- fmap (either (Just . Left) id) $ withArchive Z.maxArchiveBytes path es $ \get ->
         if | Just body <- Docx.docxBodyMember names -> Just <$> docxOutcome path get body
            | Xlsx.isXlsx names                      -> Just <$> xlsxOutcome path get
            | Epub.isEpub names                      -> Just <$> epubOutcome path get
@@ -3843,19 +3878,19 @@ archiveOutcome path = do
 -- Once, because an e-book's chapters are one member each and re-opening the
 -- file per chapter would turn a book into a few hundred opens.
 --
--- @Nothing@ means \"not a container we read\"; a @Left@ means we tried and
--- could not. Both end at the listing, but only the second has anything to say
--- about why.
-withArchive :: FilePath -> [Z.ZipEntry]
-            -> (MemberReader -> IO (Maybe (Either String LoadOutcome)))
-            -> IO (Maybe (Either String LoadOutcome))
-withArchive path es act = do
-  -- One budget for the whole open ('Z.maxArchiveBytes'), spent by every
-  -- member read from here on.
-  left <- newIORef Z.maxArchiveBytes
-  r <- try (withBinaryFile path ReadMode (\h -> act (readMember left h es)))
-         :: IO (Either SomeException (Maybe (Either String LoadOutcome)))
-  pure (either (\e -> Just (Left (show e))) id r)
+-- The byte budget is the caller's: an open of the reading view spends
+-- 'Z.maxArchiveBytes' (charged by 'readMember', the bytes read plus the bytes
+-- they became), a page-view job its own. A failure to open or read the file
+-- at all is a @Left@; anything the body decides is its own result (the
+-- reading-view open's @Nothing@ means \"not a container we read\").
+withArchive :: Integer -> FilePath -> [Z.ZipEntry]
+            -> (MemberReader -> IO a)
+            -> IO (Either String a)
+withArchive budget path es act = do
+  -- One budget for the whole open, spent by every member read from here on.
+  left <- newIORef budget
+  r <- trySync (withBinaryFile path ReadMode (\h -> act (readMember left h es)))
+  pure (either (\e -> Left (takeWhile (/= '\n') (show e))) Right r)
 
 -- Extract one member by name. Two seeks: the local header (whose name and
 -- extra lengths are its own, not the central directory's — see
@@ -3896,16 +3931,17 @@ type MemberReader = T.Text -> IO (Either String BS.ByteString)
 docxOutcome :: FilePath -> MemberReader -> T.Text -> IO (Either String LoadOutcome)
 docxOutcome path get body = do
   r <- get body
-  pure $ case r of
-    Left err -> Left err
-    Right bs ->
-      let (pars, cut) = Docx.docxPars bs
+  case r of
+    Left err -> pure (Left err)
+    Right bs -> do
+      mt <- fileMtime path
+      let (pars, ords, cut) = Docx.docxParsIndexed bs
           note | cut       = "truncated \x2014 only part of the document is shown"
                | otherwise = T.empty
-      in if Seq.null pars
+      pure $ if Seq.null pars
            then Left "this document has no readable text"
-           else Right (OutDoc path
-                        (Rtf.mkRtfDocFrom (RtfFromContainer "DOCX") Seq.empty note pars))
+           else Right (OutDocx path
+                        (Rtf.mkRtfDocFrom (RtfFromContainer "DOCX") Seq.empty note pars) ords mt)
 
 -- | An e-book: container to package document to spine, then a chapter at a
 -- time. Chapters become the formatted view's sections, so @[@ and @]@ turn
@@ -4106,6 +4142,7 @@ applyOutcome installText installImage o ed = case o of
   OutPaged pg   -> pagerLoadedNew pg ed
   OutPdf p pd   -> pdfLoadedNew p pd ed
   OutDoc p rd   -> containerDocLoadedNew p rd ed
+  OutDocx p rd pm mt -> docxDocLoadedNew p rd pm mt ed
   OutBook p wb  -> workbookLoadedNew p wb ed
   OutError msg  -> setError msg ed
 

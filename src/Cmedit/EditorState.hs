@@ -65,6 +65,8 @@ import qualified Cmedit.PdfObj as PO
 import Cmedit.PageStrip (StripGeom(..), Piece(..))
 import qualified Cmedit.PageStrip as St
 import qualified Cmedit.Pager as Pg
+import qualified Cmedit.DocModel as DM
+import qualified Cmedit.DocLayoutTypes as DL
 import Cmedit.Syntax (HlCache, CommentSyntax(..), langComment, langForPath)
 import Cmedit.Lint
   ( Diag(..), Severity(..), LintAvail, LinterId, Linter(..), linters, linterById
@@ -154,6 +156,7 @@ data Document = Document
   , docPager         :: !(Maybe PagerDoc) -- ^ Paged read-only view when this doc is too big to load.
   , docRtf           :: !(Maybe RtfDoc)   -- ^ Formatted read-only view when this doc is an RTF file being shown as a document.
   , docPdf           :: !(Maybe PdfDoc)   -- ^ Reading view when this doc is a PDF.
+  , docDocx          :: !(Maybe DocxState) -- ^ A DOCX's page source (see 'edDocx'); its model may be parked away while inactive.
   , docSheets        :: !(Maybe Workbook) -- ^ Workbook when this doc is an @.xlsx@ (the sheets; the showing one lives in 'docCsv').
   , docHlCache       :: !(Maybe HlCache)  -- ^ Cached syntax-highlight states/runs (perf only; keyed by 'docDocSeq').
   , docDiags         :: ![Diag]           -- ^ Latest linter diagnostics for this doc (sorted by line,col; @[]@ until a lint pass posts).
@@ -481,7 +484,111 @@ data PageView = PageView
     -- row and column, current row and column). Drawn as a rubber band; what
     -- it does on release depends on 'pvDrag'.
   , pvSel         :: !(Maybe PageBoxSel)  -- ^ The text the select tool took.
+  , pvPagesKnown  :: !Bool
+    -- ^ 'pvPages' is the document's page count. Always for a PDF; for a DOCX
+    -- only once its pagination has finished ('dxDone'): until then it is the
+    -- paginated prefix, and the status line says @Page 3/37…@.
+  , pvGoal        :: !(Maybe PageGoal)
+    -- ^ Where the view is going once pagination gets there: a jump from the
+    -- reflow view to a paragraph not paginated yet, or Ctrl+G / End past the
+    -- known pages. Resolved as checkpoints arrive; any manual move drops it.
   } deriving (Show)
+
+-- | A destination the page view cannot reach yet (see 'pvGoal').
+data PageGoal
+  = GoalPar !Int    -- ^ The page holding this canonical @\<w:p\>@ ordinal.
+  | GoalPage !Int   -- ^ This page (clamped to the count once it is known).
+  deriving (Eq, Show)
+
+-- | A DOCX document's graphical page source (plan 0043 §6.1): what the page
+-- view needs beside the reflow view ('edRtf') of the same file.
+--
+-- __The layout environment is not here.__ It holds fonts, which are records
+-- of closures, and the editor state derives 'Show'; it lives in the driver,
+-- keyed by (path, 'pvEpoch'), and is evicted together with 'dxModel'.
+--
+-- The model is parked away (set to 'Nothing') for documents not shown
+-- recently ('trimDocxModels'), but the checkpoints stay: returning re-parses
+-- the file (checking its mtime) and carries on from the last checkpoint.
+data DocxState = DocxState
+  { dxPath         :: !FilePath
+  , dxMtime        :: !(Maybe DiskTime)  -- ^ The file's mtime when the document view was read; every job checks it.
+  , dxModel        :: !(Maybe DM.DocModel)  -- ^ The resolved model, once the layout job has parsed it.
+  , dxPages        :: !(Seq DL.PageStart)
+    -- ^ The pagination checkpoints: element @k@ is where page @k+1@ starts.
+    -- Appended (strictly) by 'docxPaged', each only when it advances on the
+    -- one before it.
+  , dxDone         :: !Bool            -- ^ The last checkpoint's page is the last page.
+  , dxStaleRetries :: !Int
+    -- ^ Automatic re-paginations after a page job found the checkpoints out
+    -- of step with the layout (at most one per opening and font set).
+  , dxParMap       :: !(IM.IntMap Int)  -- ^ Reflow paragraph index → canonical @\<w:p\>@ ordinal (Alt+T place-keeping).
+  , dxNotes        :: ![String]         -- ^ The parser's notes, for the status line.
+  , dxError        :: !(Maybe String)   -- ^ Why there are no pages (the file changed on disk, the parse failed).
+  , dxSectSizes    :: !(Seq (Double, Double))
+    -- ^ Each section's page size in points. Kept when the model is parked,
+    -- so the fit-width column has every known page's true size meanwhile.
+  , dxFontless     :: !Bool
+    -- ^ The checkpoints (and the model's environment) were made before
+    -- font discovery finished: redone when the fonts arrive.
+  , dxTotals       :: !Bool
+    -- ^ The document has @NUMPAGES@ or @SECTIONPAGES@ fields: pages painted
+    -- before pagination finished show \"…\" there and are repainted then.
+  , dxUsed         :: !Int              -- ^ When it was last the active document (the vector clock), for parking.
+  } deriving (Show)
+
+-- | A fresh page source for a DOCX just opened.
+newDocxState :: FilePath -> Maybe DiskTime -> IM.IntMap Int -> DocxState
+newDocxState path mt pm = DocxState
+  { dxPath = path, dxMtime = mt, dxModel = Nothing, dxPages = Seq.empty, dxDone = False
+  , dxStaleRetries = 0, dxParMap = pm, dxNotes = [], dxError = Nothing
+  , dxSectSizes = Seq.empty, dxFontless = False, dxTotals = False, dxUsed = 0 }
+
+-- | A page size in points for page @n@ of a DOCX: its checkpoint's section
+-- (the last known checkpoint's past the paginated prefix); US Letter until
+-- the model has been read.
+docxPageSize :: DocxState -> Int -> (Double, Double)
+docxPageSize dx n =
+  let k = Seq.length (dxPages dx)
+      cp = Seq.lookup (max 0 (min (k - 1) (n - 1))) (dxPages dx)
+      sizes = dxSectSizes dx
+      sect = maybe 0 DL.psSect cp
+  in case Seq.lookup (max 0 (min (Seq.length sizes - 1) sect)) sizes of
+       Just wh -> wh
+       Nothing -> (612, 792)
+
+-- | Each section's page size in points.
+docxSectSizes :: DM.DocModel -> Seq (Double, Double)
+docxSectSizes dm =
+  fmap (\sec -> let sp = DM.secProps sec
+                in (max 1 (DM.twip64ToPt (DM.spPageW sp)), max 1 (DM.twip64ToPt (DM.spPageH sp))))
+       (DM.dmSections dm)
+
+-- | The source of a page view's pages.
+data PageSrc = SrcPdf !PdfDoc | SrcDocx !DocxState
+
+-- | The active document's page source, when it has one.
+pageSrc :: Editor -> Maybe PageSrc
+pageSrc ed = case (edPdf ed, edDocx ed) of
+  (Just pd, _) -> Just (SrcPdf pd)
+  (_, Just dx) -> Just (SrcDocx dx)
+  _ -> Nothing
+
+-- | A page's displayed size in points, from whichever source has it.
+pageSrcSize :: PageSrc -> Int -> (Double, Double)
+pageSrcSize (SrcPdf pd) = pdfPageSize pd
+pageSrcSize (SrcDocx dx) = docxPageSize dx
+
+-- | The name the status line gives the page source.
+pageSrcLabel :: Editor -> String
+pageSrcLabel ed = if isJust (edDocx ed) then "DOCX" else "PDF"
+
+-- | Can page @k@ of the active page source be drawn now? Always for a PDF; a
+-- DOCX needs its model and the page's checkpoint, and no error.
+pageSrcReady :: Editor -> Int -> Bool
+pageSrcReady ed k = case edDocx ed of
+  Nothing -> True
+  Just dx -> isJust (dxModel dx) && isNothing (dxError dx) && k >= 1 && k <= Seq.length (dxPages dx)
 
 -- | A box selection in the page view: per page, the rectangle the user drew
 -- (page points), the characters inside it, their text, and one highlight
@@ -516,8 +623,8 @@ stripPixel :: Editor -> Bool
 stripPixel = edGfxCaps
 
 -- | The layout's geometry for the active document.
-stripGeomOf :: Editor -> PdfDoc -> PageView -> StripGeom
-stripGeomOf ed pd pv =
+stripGeomOf :: Editor -> PageSrc -> PageView -> StripGeom
+stripGeomOf ed src pv =
   let lo = computeLayout ed
       tw = max 0 (loTextWidth lo); th = max 0 (loTextHeight lo)
       (cw, ch) = stripCellPx ed
@@ -529,17 +636,17 @@ stripGeomOf ed pd pv =
        , sgGap = if pixel then ch else 2
        , sgZoom = pvZoom pv
        , sgPages = pvPages pv
-       , sgSize = pdfPageSize pd }
+       , sgSize = pageSrcSize src }
 
 -- | The geometry, the anchor in its pixels and the horizontal pan, when the
 -- fit-width layout is showing.
-stripState :: Editor -> Maybe (PdfDoc, PageView, StripGeom, St.Anchor, Int)
-stripState ed = case (edPdf ed, edPageView ed) of
-  (Just pd, Just pv) | pageStripOn ed ->
-    let g = stripGeomOf ed pd pv
+stripState :: Editor -> Maybe (PageSrc, PageView, StripGeom, St.Anchor, Int)
+stripState ed = case (pageSrc ed, edPageView ed) of
+  (Just src, Just pv) | pageStripOn ed ->
+    let g = stripGeomOf ed src pv
         a = (pvAnchor pv, St.offToPx g (pvAnchor pv) (pvOff pv))
         pan = round (pvPanX pv * fromIntegral (St.colWidth g))
-    in Just (pd, pv, g, a, pan)
+    in Just (src, pv, g, a, pan)
   _ -> Nothing
 
 -- | The scene id the bands of page @k@ would be drawn from (-1: none yet).
@@ -576,12 +683,14 @@ data PageScene = PageScene
 
 -- | Is the active document's page view showing?
 --
--- Only a PDF has a page view today, hence the 'edPdf' test. The invariant it
--- will become, once another format has pages: 'edPageView' is 'Just' iff the
--- active document has a graphical page source ('edPdf', or a future
--- 'edDocx'), at which point this test is just 'pvOn'.
+-- The invariant: 'edPageView' is 'Just' iff the active document has a
+-- graphical page source ('edPdf' or 'edDocx'), so this is just 'pvOn'.
 pageViewOn :: Editor -> Bool
-pageViewOn ed = isJust (edPdf ed) && maybe False pvOn (edPageView ed)
+pageViewOn ed = maybe False pvOn (edPageView ed)
+
+-- | Is the active document a DOCX whose page view is showing?
+docxPageOn :: Editor -> Bool
+docxPageOn ed = isJust (edDocx ed) && pageViewOn ed
 
 -- | The picture the image-view machinery works on: an image document's, or
 -- the PDF page view's current page. Not the fit-width layout's: that shows
@@ -724,6 +833,10 @@ data Editor = Editor
   , edPager         :: !(Maybe PagerDoc) -- ^ Paged read-only view, when the active doc is too big to hold in a buffer (a fourth view mode; see "Cmedit.Pager").
   , edRtf           :: !(Maybe RtfDoc)  -- ^ Formatted RTF view, when the active doc is an @.rtf@ shown as a document rather than as its markup (a fifth view mode; see "Cmedit.Rtf"). Read-only and derived: the buffer stays the document and is the only thing saved.
   , edSheets        :: !(Maybe Workbook) -- ^ Open workbook, when the active doc is an @.xlsx@ (see "Cmedit.Xlsx"). The showing sheet is an ordinary 'edCsv' table view, so the renderer, key handler and scroll bars need to know nothing about workbooks; this holds the other sheets and marks the view read-only.
+  , edDocx          :: !(Maybe DocxState)
+    -- ^ A DOCX's graphical page source, beside its reflow view ('edRtf'):
+    -- the resolved model and the pagination checkpoints (see 'DocxState').
+    -- Per document ('docDocx'). 'Nothing' for every other document.
   , edPdf           :: !(Maybe PdfDoc)  -- ^ PDF reading view, when the active doc is a PDF (a sixth view mode; see "Cmedit.Pdf"). Like the image view and unlike the RTF one it has no buffer at all: the file is binary, so there is nothing to toggle to and nothing to save.
   , edHlCache       :: !(Maybe HlCache) -- ^ Cached syntax-highlight states/runs for the active doc (perf only; keyed by 'edDocSeq').
   , edRecent        :: ![RecentEntry]   -- ^ Recently-opened files, most recent first (global; persisted by the driver).
@@ -904,6 +1017,7 @@ newEditor size cfg = Editor
   , edRtf           = Nothing
   , edSheets        = Nothing
   , edPdf           = Nothing
+  , edDocx          = Nothing
   , edHlCache       = Nothing
   , edRecent        = []
   , edDetectedDark  = Nothing

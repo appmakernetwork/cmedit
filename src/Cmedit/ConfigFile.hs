@@ -125,6 +125,7 @@ data Config = Config
   , cfgPdfView        :: !PageViewMode -- ^ @pdf-view@: how a PDF opens (Alt+T switches either way).
   , cfgPdfFit         :: !PageFit      -- ^ @pdf-fit@: the page view's layout a PDF opens in (W switches).
   , cfgPdfDrag        :: !PageDrag     -- ^ @pdf-drag@: what a drag over the page view does (S switches).
+  , cfgDocxView       :: !PageViewMode -- ^ @docx-view@: how a Word document opens (Alt+T switches either way).
   , cfgDebugStats     :: !Bool   -- ^ Show live session counters (frames, heap, jobs) on the status bar.
   , cfgLint           :: !Bool                -- ^ Master switch for external-linter diagnostics.
   , cfgLintOn         :: ![(LinterId, Bool)]  -- ^ Per-linter enable flags, one entry per 'Cmedit.Lint.linters' row.
@@ -151,6 +152,9 @@ defaultConfig = Config
   , cfgPdfView        = PageViewAuto
   , cfgPdfFit         = PageFitPage
   , cfgPdfDrag        = PageDragZoom
+    -- reflow until the page view's oracle bars hold (plan 0043 §6.2): a
+    -- slightly-off page as the default would regress on the reflow view
+  , cfgDocxView       = PageViewReflow
   , cfgDebugStats     = False
   , cfgLint           = True
   , cfgLintOn         = [ (linId l, linDefaultOn l) | l <- linters ]
@@ -228,6 +232,11 @@ applyKey key val cfg = case key of
     "zoom"   -> Right cfg { cfgPdfDrag = PageDragZoom }
     "select" -> Right cfg { cfgPdfDrag = PageDragSelect }
     _        -> Left "pdf-drag expects 'zoom' or 'select'"
+  "docx-view" -> case map toLower val of
+    "auto"   -> Right cfg { cfgDocxView = PageViewAuto }
+    "page"   -> Right cfg { cfgDocxView = PageViewPage }
+    "reflow" -> Right cfg { cfgDocxView = PageViewReflow }
+    _        -> Left "docx-view expects 'auto', 'page' or 'reflow'"
   "debug-stats" -> boolKey (\b -> cfg { cfgDebugStats = b })
   "lint" -> boolKey (\b -> cfg { cfgLint = b })
   _ | Just suffix <- stripPrefix' "lint-" key
@@ -313,7 +322,13 @@ configKeysHelp =
   , "pdf-drag = zoom|select"
   , "                     What dragging a box over the page view does: zoom"
   , "                     into it (default), or select the text inside it for"
-  , "                     Ctrl+C. S switches."
+  , "                     Ctrl+C. S switches. pdf-fit and pdf-drag apply to a"
+  , "                     Word document's page view too."
+  , "docx-view = auto|page|reflow"
+  , "                     Open a Word document (.docx) as laid-out pages or as"
+  , "                     reflowed text (default). 'auto' shows pages when the"
+  , "                     terminal can draw pixels. Alt+T switches either way;"
+  , "                     View > Archive Contents shows the archive."
   , "debug-stats = BOOL   Show live session counters (frame time, heap, jobs)"
   , "                     on the status bar (default off). For a one-shot"
   , "                     summary instead, run with --stats-on-exit."
@@ -348,6 +363,8 @@ configFields =
                                          PageViewAuto -> "auto"; PageViewPage -> "page"; PageViewReflow -> "reflow")
   , ("pdf-fit",                  \c -> case cfgPdfFit c of PageFitPage -> "page"; PageFitWidth -> "width")
   , ("pdf-drag",                 \c -> case cfgPdfDrag c of PageDragZoom -> "zoom"; PageDragSelect -> "select")
+  , ("docx-view",                \c -> case cfgDocxView c of
+                                         PageViewAuto -> "auto"; PageViewPage -> "page"; PageViewReflow -> "reflow")
   , ("debug-stats",              renderBool . cfgDebugStats)
   , ("lint",                     renderBool . cfgLint)
   ] ++

@@ -70,6 +70,8 @@ import qualified Cmedit.Rtf as Rtf
 import Cmedit.Xlsx (Workbook(..))
 import qualified Cmedit.Xlsx as Xlsx
 import qualified Cmedit.Pager as Pg
+import qualified Cmedit.DocModel as DM
+import qualified Cmedit.DocLayoutTypes as DL
 import Cmedit.EditorState
 import Cmedit.EditorEdit
 
@@ -110,7 +112,7 @@ setLoaded path lr ed =
         , edFocus = FEdit, edDialog = Nothing, edSearchMode = False
         , edDefPick = Nothing, edQuickOpen = Nothing, edComplete = Nothing
         , edCsv = Nothing, edCsvStash = Nothing
-        , edImage = Nothing, edSvgStash = Nothing, edPageView = Nothing, edRtf = Nothing, edSheets = Nothing, edPdf = Nothing
+        , edImage = Nothing, edSvgStash = Nothing, edPageView = Nothing, edRtf = Nothing, edSheets = Nothing, edPdf = Nothing, edDocx = Nothing
         , edDiags = []                        -- a reloaded file's stale diags must not survive
         , edEditSeq = edEditSeq ed + 1         -- fresh buffer: the driver must re-lint (also covers Revert)
         }
@@ -296,7 +298,7 @@ blankReadOnly path status ed = ed
   , edDialog = Nothing, edSearchMode = False
   , edDefPick = Nothing, edQuickOpen = Nothing, edComplete = Nothing
   , edCsv = Nothing, edCsvStash = Nothing, edImage = Nothing, edSvgStash = Nothing, edPageView = Nothing, edRtf = Nothing
-  , edSheets = Nothing, edPager = Nothing, edPdf = Nothing
+  , edSheets = Nothing, edPager = Nothing, edPdf = Nothing, edDocx = Nothing
   , edHlCache = Nothing, edDiags = []
   }
 
@@ -312,7 +314,7 @@ blankReadOnlyDoc path = Document
   , docUndo = Seq.empty, docRedo = Seq.empty, docLastEdit = EKNone, docOverwrite = False
   , docDiscard = False, docCsv = Nothing, docCsvStash = Nothing
   , docImage = Nothing, docSvgStash = Nothing, docPageView = Nothing, docRtf = Nothing, docSheets = Nothing, docPager = Nothing
-  , docPdf = Nothing
+  , docPdf = Nothing, docDocx = Nothing
   , docHlCache = Nothing
   , docDiags = []
   -- Read-only, so never journalled; and titled, so the id is unused anyway.
@@ -359,7 +361,9 @@ pdfDocSnapshot path pd = (blankReadOnlyDoc path) { docPdf = Just pd }
 -- document, so the extracted pages never move under the layout.
 refreshPdf :: Editor -> Editor
 refreshPdf ed = case edPdf ed of
-  Nothing -> ed
+  -- (a DOCX page view's fit-width geometry follows the window the same way)
+  Nothing | isJust (edDocx ed) -> stripSync ed
+          | otherwise -> ed
   Just pd ->
     let lo = computeLayout ed
     in stripSync ed { edPdf = Just (Pdf.pdfRelayout (tabWidthOf ed) (loTextWidth lo)
@@ -445,6 +449,7 @@ goToSheetIn k ed = case (edSheets ed, edCsv ed) of
 -- | Jump the reading view to a page (the Go To command in this mode).
 pdfGoToPageIn :: Int -> Editor -> Editor
 pdfGoToPageIn n ed
+  | docxPageOn ed = docxGoToPage n ed { edStatus = "" }
   | pageViewOn ed = (pdfTurnTo n ed) { edStatus = "" }
 pdfGoToPageIn n ed = case edPdf ed of
   Nothing -> ed
@@ -475,6 +480,7 @@ captureDoc ed = Document
   , docRtf = edRtf ed
   , docSheets = edSheets ed
   , docPdf = edPdf ed
+  , docDocx = fmap (\dx -> dx { dxUsed = edVecClock ed }) (edDocx ed)
   , docHlCache = edHlCache ed
   , docDiags = edDiags ed
   , docDocId = edDocId ed, docDocSeq = edDocSeq ed, docJournalSeq = edJournalSeq ed
@@ -482,7 +488,7 @@ captureDoc ed = Document
 
 -- Make a saved 'Document' the active one.
 restoreDoc :: Document -> Editor -> Editor
-restoreDoc d ed0 = refreshPdf $ refreshRtf $ refreshImage $ trimVecScenes $ ensureVisible ed
+restoreDoc d ed0 = refreshPdf $ refreshRtf $ refreshImage $ trimDocxModels $ trimVecScenes $ ensureVisible ed
   { edBuffer = docBuffer d, edSavedBuffer = docSavedBuffer d, edCursor = docCursor d, edSelAnchor = docSelAnchor d
   , edDesiredCol = docDesiredCol d, edTop = docTop d, edLeft = docLeft d
   , edPath = docPath d, edModified = docModified d
@@ -499,6 +505,7 @@ restoreDoc d ed0 = refreshPdf $ refreshRtf $ refreshImage $ trimVecScenes $ ensu
   , edRtf = docRtf d
   , edSheets = docSheets d
   , edPdf = docPdf d
+  , edDocx = docDocx d
   , edHlCache = docHlCache d
   , edDiags = docDiags d
   , edDocId = docDocId d, edDocSeq = docDocSeq d, edJournalSeq = docJournalSeq d
@@ -635,7 +642,7 @@ docFromLoad seqNow path lr = Document
   , docCsvStash = Nothing
   , docImage = Nothing, docSvgStash = Nothing, docPageView = Nothing
   , docPager = Nothing
-  , docPdf = Nothing
+  , docPdf = Nothing, docDocx = Nothing
   , docSheets = Nothing
   , docHlCache = Nothing
   , docDiags = []
@@ -722,7 +729,7 @@ pagerLoaded pg ed = touchRecent (pgPath pg) ed
   , edDialog = Nothing, edSearchMode = False
   , edDefPick = Nothing, edQuickOpen = Nothing, edComplete = Nothing
   , edCsv = Nothing, edCsvStash = Nothing, edImage = Nothing, edSvgStash = Nothing, edPageView = Nothing, edRtf = Nothing, edSheets = Nothing
-  , edPdf = Nothing
+  , edPdf = Nothing, edDocx = Nothing
   , edPager = Just pg
   , edHlCache = Nothing, edDiags = []
   }
@@ -773,7 +780,7 @@ imageDocSnapshot path epoch dc = Document
   , docUndo = Seq.empty, docRedo = Seq.empty, docLastEdit = EKNone, docOverwrite = False
   , docDiscard = False, docCsv = Nothing, docCsvStash = Nothing
   , docImage = Just (mkImageDoc epoch dc), docSvgStash = Nothing, docPageView = Nothing
-  , docPager = Nothing, docRtf = Nothing, docSheets = Nothing, docPdf = Nothing
+  , docPager = Nothing, docRtf = Nothing, docSheets = Nothing, docPdf = Nothing, docDocx = Nothing
   , docHlCache = Nothing
   , docDiags = []
   -- Read-only, so never journalled; and titled, so the id is unused anyway.
@@ -794,7 +801,7 @@ pagerDocSnapshot pg = Document
   , docFinalNewline = True, docReadOnly = True
   , docUndo = Seq.empty, docRedo = Seq.empty, docLastEdit = EKNone, docOverwrite = False
   , docDiscard = False, docCsv = Nothing, docCsvStash = Nothing
-  , docImage = Nothing, docSvgStash = Nothing, docPageView = Nothing, docRtf = Nothing, docSheets = Nothing, docPdf = Nothing
+  , docImage = Nothing, docSvgStash = Nothing, docPageView = Nothing, docRtf = Nothing, docSheets = Nothing, docPdf = Nothing, docDocx = Nothing
   , docPager = Just pg
   , docHlCache = Nothing
   , docDiags = []
@@ -1267,8 +1274,9 @@ fontsReady ed0 =
         in (e3, d { docImage = di, docSvgStash = ds' } : rest)
       (ed3, before) = goDocs ed2 (edBefore ed2)
       (ed4, after) = goDocs ed3 (edAfter ed3)
-  in ed4 { edImage = img', edSvgStash = st', edBefore = before, edAfter = after
-          , edPageView = fmap pdfFontsReady (edPageView ed4) }
+  in docxFontsReady
+       ed4 { edImage = img', edSvgStash = st', edBefore = before, edAfter = after
+           , edPageView = if isJust (edDocx ed4) then edPageView ed4 else fmap pdfFontsReady (edPageView ed4) }
 
 -- | A background cell raster finished (driver callback). Kept when it is of
 -- the scene still showing; the grid is rebuilt from it.
@@ -1341,30 +1349,43 @@ data PageWant = PageWant
 pdfSourcePages :: PdfDoc -> Int
 pdfSourcePages pd = max 1 (Seq.length (Pdf.srcPages (pdSource pd)))
 
--- A page's picture with no scene yet.
-pagePicture :: Int -> PdfDoc -> Int -> ImageDoc
-pagePicture epoch pd n =
+-- A page's picture with no scene yet, sized by the page source.
+pagePicture :: Int -> (Int -> (Double, Double)) -> Int -> ImageDoc
+pagePicture epoch size n =
   let im = mkVectorDoc epoch
-  in im { idVec = fmap (\vd -> vd { vdSize = pdfPageSize pd n }) (idVec im) }
+  in im { idVec = fmap (\vd -> vd { vdSize = size n }) (idVec im) }
+
+-- The picture of page @n@ of the active document's page view.
+pagePictureOf :: Editor -> PageView -> Int -> ImageDoc
+pagePictureOf ed pv n = pagePicture (pvEpoch pv) (maybe (const (612, 792)) pageSrcSize (pageSrc ed)) n
 
 -- | The page view's initial state for a freshly opened PDF. @pdf-view =
 -- auto@ shows pages when the terminal draws pixels; when it chose reflow for
 -- want of them it remembers that ('pvAutoPending'), because the probe
 -- replies arrive after the first frame.
 newPageView :: Int -> Config -> Bool -> PdfDoc -> PageView
-newPageView epoch cfg gfx pd =
-  let (on, pending) = case cfgPdfView cfg of
+newPageView epoch cfg gfx pd = mkPageView epoch (cfgPdfView cfg) cfg gfx (pdfSourcePages pd) True (pdfPageSize pd)
+
+-- | The same for a freshly opened DOCX, under @docx-view@. It has one page
+-- until its pagination says otherwise ('pvPagesKnown' is 'False').
+newDocxPageView :: Int -> Config -> Bool -> DocxState -> PageView
+newDocxPageView epoch cfg gfx dx = mkPageView epoch (cfgDocxView cfg) cfg gfx 1 False (docxPageSize dx)
+
+mkPageView :: Int -> PageViewMode -> Config -> Bool -> Int -> Bool -> (Int -> (Double, Double)) -> PageView
+mkPageView epoch mode cfg gfx pages known size =
+  let (on, pending) = case mode of
         PageViewPage   -> (True, False)
         PageViewReflow -> (False, False)
         PageViewAuto   -> (gfx, not gfx)
   in PageView { pvOn = on, pvManual = False, pvAutoPending = pending
-             , pvPage = 1, pvPages = pdfSourcePages pd, pvEpoch = epoch
-             , pvPic = pagePicture epoch pd 1, pvScenes = []
+             , pvPage = 1, pvPages = pages, pvEpoch = epoch
+             , pvPic = pagePicture epoch size 1, pvScenes = []
              , pvFailed = [], pvNoFit = [], pvLeftAt = Nothing
              , pvFit = cfgPdfFit cfg, pvDrag = cfgPdfDrag cfg
              , pvAnchor = 1, pvOff = 0, pvZoom = 1, pvPanX = 0
              , pvTiles = M.empty, pvTileFailed = [], pvGlyphs = IM.empty
-             , pvBox = Nothing, pvSel = Nothing }
+             , pvBox = Nothing, pvSel = Nothing
+             , pvPagesKnown = known, pvGoal = Nothing }
 
 -- | Drop every scene a page view holds (an inactive document keeps none);
 -- the current page re-parses when the document is shown again.
@@ -1381,6 +1402,7 @@ dropPageScenes pv =
 -- line; page → reflow lands on that page's first line. A manual choice
 -- sticks: @pdf-view = auto@ never switches this document again.
 togglePageView :: Editor -> Editor
+togglePageView ed | isJust (edDocx ed) = docxTogglePageView ed
 togglePageView ed = case (edPdf ed, edPageView ed) of
   (Just pd, Just pv)
     | pvOn pv ->
@@ -1390,10 +1412,11 @@ togglePageView ed = case (edPdf ed, edPageView ed) of
               , edMouseSelecting = False
               , edStatus = "Reflow view \x2014 select, copy and find the text; Alt+T shows the pages" }
     | otherwise -> enterPageView True ed
-  _ -> ed { edStatus = "The page view is only for PDF files" }
+  _ -> ed { edStatus = "The page view is only for PDF and DOCX files" }
 
 -- Show the page view on the reflow view's current page.
 enterPageView :: Bool -> Editor -> Editor
+enterPageView manual ed | isJust (edDocx ed) = docxEnterPageView manual ed
 enterPageView manual ed = case (edPdf ed, edPageView ed) of
   (Just pd, Just pv) ->
     -- 'pvPage' stays authoritative while the reflow window is where leaving
@@ -1436,14 +1459,19 @@ pdfCapsArrived ed0
   | not (edGfxCaps ed0) = ed0
   | otherwise =
       let ed1 = case edPageView ed0 of
-            Just pv | pvAutoPending pv && not (pvManual pv) && isJust (edPdf ed0) -> enterPageView False ed0
+            Just pv | pvAutoPending pv && not (pvManual pv) && isJust (pageSrc ed0) -> enterPageView False ed0
             _ -> ed0
-          fixDoc d = case (docPdf d, docPageView d) of
-            (Just pd, Just pv) | pvAutoPending pv && not (pvManual pv) ->
+          fixDoc d = case (docPdf d, docDocx d, docPageView d) of
+            (Just pd, _, Just pv) | pvAutoPending pv && not (pvManual pv) ->
               let n = max 1 (min (pvPages pv) (reflowPageAt pd))
               in d { docPageView = Just pv { pvOn = True, pvAutoPending = False, pvPage = n
                                           , pvAnchor = n, pvOff = 0
-                                          , pvPic = pagePicture (pvEpoch pv) pd n, pvScenes = [] } }
+                                          , pvPic = pagePicture (pvEpoch pv) (pdfPageSize pd) n, pvScenes = [] } }
+            -- A DOCX in the zipper switches too, landing where its reflow
+            -- window is the next time it is shown (the goal resolves then).
+            (_, Just dx, Just pv) | pvAutoPending pv && not (pvManual pv) ->
+              let goal = fmap GoalPar (docRtf d >>= \rd -> reflowParOrd dx rd)
+              in d { docPageView = Just pv { pvOn = True, pvAutoPending = False, pvGoal = goal } }
             _ -> d
       in ed1 { edBefore = map fixDoc (edBefore ed1), edAfter = map fixDoc (edAfter ed1) }
 
@@ -1453,9 +1481,9 @@ pdfCapsArrived ed0
 -- is then held to the new page ±1 within 'vecKeepCost'. The view returns to
 -- the fit on every turn.
 pdfTurnTo :: Int -> Editor -> Editor
-pdfTurnTo n0 ed = case (edPdf ed, edPageView ed) of
+pdfTurnTo n0 ed0 = case (pageSrc ed, edPageView ed) of
   (Just _, Just pv) | pvOn pv, pvFit pv == PageFitWidth -> stripGoPage n0 ed
-  (Just pd, Just pv) | pvOn pv ->
+  (Just _, Just pv) | pvOn pv ->
     let n = max 1 (min (pvPages pv) n0)
         cur = pvPage pv
         old = pvPic pv
@@ -1464,7 +1492,7 @@ pdfTurnTo n0 ed = case (edPdf ed, edPageView ed) of
             [(cur, PageScene (vdSceneId vd) sc (vdNotes vd) (vdFontless vd) (SceneSize (vdCost vd) (vdBytes vd)))]
           _ -> []
         pool = leaving ++ filter ((/= cur) . fst) (pvScenes pv)
-        fresh = (pagePicture (pvEpoch pv) pd n) { idMode = idMode old }
+        fresh = (pagePictureOf ed pv n) { idMode = idMode old }
         pic = case (lookup n pool, lookup n (pvFailed pv)) of
           (Just ps, _) -> fresh { idVec = fmap (\vd -> installPageScene n ps vd) (idVec fresh) }
           -- a page that already failed in this opening shows its error at
@@ -1479,6 +1507,16 @@ pdfTurnTo n0 ed = case (edPdf ed, edPageView ed) of
        -- (a selection is of the page it was made on, the only one highlighted)
        else refreshImage ed { edPageView = Just pv { pvPage = n, pvPic = pic, pvScenes = cache, pvNoFit = [], pvSel = Nothing }
                             , edStatus = note }
+  _ -> ed
+  where
+    -- any move the view makes drops a pending goal (a goal that resolves
+    -- turns through here too, and is cleared by the same token)
+    ed = dropGoal ed0
+
+-- | Forget where the page view was going ('pvGoal').
+dropGoal :: Editor -> Editor
+dropGoal ed = case edPageView ed of
+  Just pv | isJust (pvGoal pv) -> ed { edPageView = Just pv { pvGoal = Nothing } }
   _ -> ed
 
 installPageScene :: Int -> PageScene -> VecDoc -> VecDoc
@@ -1514,12 +1552,12 @@ pdfPageWant ed
   | pageStripOn ed = do
       p <- edPath ed
       pv <- edPageView ed
-      n <- listToMaybe [ k | k <- stripVisiblePages ed, needsScene pv k ]
+      n <- listToMaybe [ k | k <- stripVisiblePages ed, needsScene pv k, pageSrcReady ed k ]
       pure (PageWant p (pvEpoch pv) n)
 pdfPageWant ed = do
   p <- edPath ed
   pv <- edPageView ed
-  if pageViewOn ed then Just () else Nothing
+  if pageViewOn ed && pageSrcReady ed (pvPage pv) then Just () else Nothing
   vd <- idVec (pvPic pv)
   if vdSeq vd /= pvPage pv then Just (PageWant p (pvEpoch pv) (pvPage pv)) else Nothing
 
@@ -1532,7 +1570,7 @@ pdfPrefetchWant ed
       p <- edPath ed
       pv <- edPageView ed
       if any (needsScene pv) (stripVisiblePages ed) then Nothing else Just ()
-      n <- listToMaybe [ k | k <- stripNearPages ed, needsScene pv k, k `notElem` pvNoFit pv ]
+      n <- listToMaybe [ k | k <- stripNearPages ed, needsScene pv k, k `notElem` pvNoFit pv, pageSrcReady ed k ]
       pure (PageWant p (pvEpoch pv) n)
 pdfPrefetchWant ed = do
   p <- edPath ed
@@ -1541,7 +1579,7 @@ pdfPrefetchWant ed = do
   vd <- idVec (pvPic pv)
   _ <- vdScene vd
   if vdSeq vd == pvPage pv && isNothing (vecCellWant ed) then Just () else Nothing
-  n <- listToMaybe [ k | k <- [pvPage pv + 1, pvPage pv - 1], k >= 1, k <= pvPages pv
+  n <- listToMaybe [ k | k <- [pvPage pv + 1, pvPage pv - 1], k >= 1, k <= pvPages pv, pageSrcReady ed k
                        , isNothing (lookup k (pvScenes pv))
                        , isNothing (lookup k (pvFailed pv))   -- failed: never again
                        , k `notElem` pvNoFit pv ]              -- did not fit: not for this page
@@ -1553,9 +1591,9 @@ pdfPrefetchWant ed = do
 -- one, a page since left behind).
 pdfPageParsed :: PageWant -> Int -> Bool -> Either String (Scene, SceneSize, [String]) -> Editor -> Editor
 pdfPageParsed w sid fontless res ed = case edPageView ed of
-  Just pv | pvFit pv == PageFitWidth, pvOn pv, edPath ed == Just (pwPath w), pvEpoch pv == pwEpoch w, isJust (edPdf ed) ->
+  Just pv | pvFit pv == PageFitWidth, pvOn pv, edPath ed == Just (pwPath w), pvEpoch pv == pwEpoch w, isJust (pageSrc ed) ->
     stripPageParsed w sid fontless res pv ed
-  Just pv | edPath ed == Just (pwPath w), pvEpoch pv == pwEpoch w, isJust (edPdf ed) -> case res of
+  Just pv | edPath ed == Just (pwPath w), pvEpoch pv == pwEpoch w, isJust (pageSrc ed) -> case res of
     Right (sc, sz, notes)
       | pwPage w == pvPage pv ->
           let pic = pvPic pv
@@ -1611,6 +1649,400 @@ pdfFontsReady pv =
   in if not stale then pv
      else pv { pvScenes = filter (not . psFontless . snd) (pvScenes pv)
              , pvPic = pic { idVec = fmap (\vd -> if vdFontless vd then vd { vdSeq = -1, vdFontless = False } else vd) (idVec pic) } }
+
+------------------------------------------------------------------------------
+-- DOCX page view (plan 0043). A mode of the DOCX reading view exactly as the
+-- PDF page view is a mode of the PDF one: the document stays the reflow view
+-- ('edRtf', from "Cmedit.Docx"), 'edDocx' is its page source (the resolved
+-- model and the pagination checkpoints), and 'edPageView' is the same page
+-- view a PDF has, with every piece of its machinery (fit, zoom, prefetch, the
+-- fit-width column, the select tool) reached by dispatch on 'pageSrc'.
+--
+-- What DOCX adds is that its pages are not in the file: they are laid out,
+-- by a background job ('JDocLayout' in the driver) that parses the package,
+-- loads the fonts and unfolds 'Cmedit.DocLayout.layoutPage', posting the
+-- checkpoints in batches ('docxPaged'). Page 1 is viewable as soon as the
+-- first batch lands; the rest follow, and 'pvGoal' carries a jump to a page
+-- that is not laid out yet.
+
+-- | The identity of one pagination: which opening of which file.
+data DocWant = DocWant
+  { dwPath  :: !FilePath
+  , dwEpoch :: !Int
+  } deriving (Eq, Show)
+
+-- | What the layout job parsed (posted once per job, before the checkpoints).
+data DocxParsed = DocxParsed
+  { dpModel    :: !DM.DocModel
+  , dpFontless :: !Bool   -- ^ Laid out before font discovery finished.
+  , dpTotals   :: !Bool   -- ^ It has @NUMPAGES@ / @SECTIONPAGES@ fields.
+  , dpNotes    :: ![String]
+  }
+
+-- | Install a DOCX as the active document: its reflow view, plus a page
+-- source and a page view (on or off by @docx-view@). The checkpoints come
+-- later, from the driver.
+docxDocLoaded :: FilePath -> RtfDoc -> IM.IntMap Int -> Maybe DiskTime -> Editor -> Editor
+docxDocLoaded path rd pm mt ed0 =
+  let (epoch, ed1) = tickVecClock ed0
+      dx = newDocxState path mt pm
+      pv = newDocxPageView epoch (edConfig ed0) (edGfxCaps ed0) dx
+      ed2 = containerDocLoaded path rd ed1
+      ed3 = ed2 { edDocx = Just dx, edPageView = Just pv, edDiskMtime = mt }
+  in refreshImage $ stripSync $
+       if pvOn pv then ed3 { edStatus = T.pack ("Viewing " ++ takeFileName path ++ "  \x2014 laying out the pages\x2026  (Alt+T for the text)") }
+       else ed3
+
+-- | Open one as a new document, or switch to it if it is already open.
+docxDocLoadedNew :: FilePath -> RtfDoc -> IM.IntMap Int -> Maybe DiskTime -> Editor -> Editor
+docxDocLoadedNew path rd pm mt ed = case switchToOpen path ed of
+  Just ed'
+    | edFocus ed == FExplorer -> ed' { edFocus = FExplorer }
+    | otherwise               -> ed'
+  Nothing
+    | isPristine ed -> docxDocLoaded path rd pm mt ed
+    | otherwise     -> docxDocLoaded path rd pm mt (pushActive ed)
+
+-- | Append one to the open-files list (startup, 2nd+ file).
+addDocxDocument :: FilePath -> RtfDoc -> IM.IntMap Int -> Maybe DiskTime -> Editor -> Editor
+addDocxDocument path rd pm mt ed =
+  let (epoch, ed1) = tickVecClock ed
+      dx = newDocxState path mt pm
+      d = (blankReadOnlyDoc path) { docRtf = Just rd, docDocx = Just dx, docDiskMtime = mt
+                                  , docPageView = Just (newDocxPageView epoch (edConfig ed) (edGfxCaps ed) dx) }
+  in touchRecent path ed1 { edAfter = edAfter ed1 ++ [d] }
+
+-- | The pagination the active document needs, if any: a DOCX whose page view
+-- is showing and whose model or pages are not complete. (Not while its
+-- reflow view shows: a reader who never looks at the pages pays nothing.)
+-- Switching documents makes this change, which is what cancels the job; the
+-- job started on return resumes from the last checkpoint.
+docxLayoutWant :: Editor -> Maybe DocWant
+docxLayoutWant ed = case (edDocx ed, edPageView ed) of
+  (Just dx, Just pv)
+    | pvOn pv, isNothing (dxError dx), isNothing (edLoading ed)
+    , isNothing (dxModel dx) || not (dxDone dx) -> Just (DocWant (dxPath dx) (pvEpoch pv))
+  _ -> Nothing
+
+-- Is this result for the active document's current pagination?
+docxCurrent :: DocWant -> Editor -> Maybe (DocxState, PageView)
+docxCurrent w ed = case (edDocx ed, edPageView ed) of
+  (Just dx, Just pv) | edPath ed == Just (dwPath w), dxPath dx == dwPath w, pvEpoch pv == dwEpoch w -> Just (dx, pv)
+  _ -> Nothing
+
+-- | The layout job parsed the package (driver callback; its layout
+-- environment is already in the driver's table). Stored when it is for the
+-- pagination the view is showing; if the checkpoints there were made under a
+-- different font set, they are redone.
+docxModelParsed :: DocWant -> DocxParsed -> Editor -> Editor
+docxModelParsed w dp ed = case docxCurrent w ed of
+  Nothing -> ed
+  Just (dx, _)
+    | not (Seq.null (dxPages dx)) && dxFontless dx /= dpFontless dp -> docxRepaginate ed
+    | otherwise ->
+        let dx' = dx { dxModel = Just (dpModel dp), dxFontless = dpFontless dp, dxTotals = dpTotals dp
+                     , dxNotes = dpNotes dp, dxSectSizes = docxSectSizes (dpModel dp) }
+            note = case dpNotes dp of
+              [] -> edStatus ed
+              ns -> T.pack ("Page view: " ++ intercalate "; " (take 3 ns))
+        in docxSettle ed { edDocx = Just dx', edStatus = note }
+
+-- | A batch of checkpoints (driver callback): @start@ is how many the job
+-- believed the view already had. Taken only when that is exactly how many it
+-- has (a batch from a superseded job, or a duplicate, is dropped), and each
+-- checkpoint only when it advances on the one before it
+-- ('Cmedit.DocLayoutTypes.pageStartAdvances'): a layout that broke its
+-- progress contract stops the pagination there, with a note, instead of
+-- looping. @done@: the last one's page is the document's last.
+docxPaged :: DocWant -> Int -> [DL.PageStart] -> Bool -> Editor -> Editor
+docxPaged w start cps done ed = case docxCurrent w ed of
+  Just (dx, pv) | start == Seq.length (dxPages dx), not (dxDone dx) ->
+    let go acc [] = (acc, False)
+        go acc (c : cs) = case Seq.viewr acc of
+          _ Seq.:> prev | not (DL.pageStartAdvances prev c) -> (acc, True)
+          _ -> let !acc' = acc |> c in go acc' cs
+        -- the first checkpoint of a document is page 1, whatever follows
+        (pages, broken) = case (Seq.null (dxPages dx), cps) of
+          (True, c : _) | DL.psPage c /= 1 -> (dxPages dx, True)
+          _ -> go (dxPages dx) cps
+        done' = (done || broken) && not (Seq.null pages)
+        notes = [ "pagination stopped: the layout made no progress after page " ++ show (Seq.length pages) | broken ]
+        totalsLanded = done' && dxTotals dx
+        dx' = dx { dxPages = pages, dxDone = done', dxNotes = dxNotes dx ++ notes }
+        -- pages painted before the total was known show "…" for it
+        pv' | totalsLanded = invalidatePages pv
+            | otherwise = pv
+        ed1 = ed { edDocx = Just dx', edPageView = Just pv' }
+        ed2 = if null notes then ed1 else ed1 { edStatus = T.pack (head notes) }
+    in docxSettle ed2
+  _ -> ed
+
+-- Every page scene of the view is to be painted again (the old ones stay on
+-- screen until the new ones land).
+invalidatePages :: PageView -> PageView
+invalidatePages pv =
+  let pic = pvPic pv
+  in pv { pvScenes = [], pvTiles = M.empty, pvNoFit = []
+        , pvPic = pic { idVec = fmap (\vd -> vd { vdSeq = -1 }) (idVec pic) } }
+
+-- | The layout job could not produce pages (driver callback): the file
+-- changed on disk, or it is not a document the page view can read. Said once;
+-- the reflow view is unaffected.
+docxLayoutFailed :: DocWant -> String -> Editor -> Editor
+docxLayoutFailed w err ed = case docxCurrent w ed of
+  Just (dx, pv) ->
+    let pic = pvPic pv
+        pic' = pic { idVec = fmap (\vd -> vd { vdSeq = pvPage pv, vdError = Just err }) (idVec pic) }
+    in ed { edDocx = Just dx { dxError = Just err }
+          , edPageView = Just pv { pvPic = pic' }
+          , edStatus = T.pack ("No page view: " ++ err ++ " \x2014 Alt+T shows the text") }
+  Nothing -> ed
+
+-- | A page job laid its page out from the stored checkpoint and did not
+-- arrive at the next one (driver callback): the checkpoints are out of step
+-- with the layout (fonts changed between pagination and painting). Paginated
+-- again, once per opening and font set; a second mismatch is noted and the
+-- pages are painted as they are.
+docxStale :: DocWant -> Int -> Editor -> Editor
+docxStale w page ed = case docxCurrent w ed of
+  Just (dx, _)
+    | dxStaleRetries dx < 1 ->
+        (docxRepaginate ed { edDocx = Just dx { dxStaleRetries = dxStaleRetries dx + 1 } })
+          { edStatus = "The pages were out of step with the layout \x2014 laying them out again" }
+    | otherwise ->
+        let n = "page " ++ show page ++ " may not match the pagination (the layout is unsettled)"
+        in ed { edDocx = Just dx { dxNotes = dxNotes dx ++ [ n | n `notElem` dxNotes dx ] } }
+  Nothing -> ed
+
+-- | Start the active DOCX's pagination again under a new epoch (fonts have
+-- arrived, or the checkpoints went stale): every checkpoint, scene and band
+-- is dropped, the model is kept (it does not depend on fonts), and the view
+-- comes back to the page it was on once that is laid out again.
+docxRepaginate :: Editor -> Editor
+docxRepaginate ed = case (edDocx ed, edPageView ed) of
+  (Just dx, Just pv) ->
+    let (ep, ed1) = tickVecClock ed
+        (dx', pv') = resetPagination ep dx pv
+    in stripSync (refreshImage ed1 { edDocx = Just dx', edPageView = Just pv' })
+  _ -> ed
+
+-- The pure half of 'docxRepaginate' (also used for documents in the zipper).
+resetPagination :: Int -> DocxState -> PageView -> (DocxState, PageView)
+resetPagination ep dx pv =
+  let old = pvPage pv
+      dx' = dx { dxPages = Seq.empty, dxDone = False }
+      pv0 = dropPageScenes pv
+      goal = case pvGoal pv of
+        Just g -> Just g
+        Nothing | old > 1 -> Just (GoalPage old)
+                | otherwise -> Nothing
+  in ( dx'
+     , pv0 { pvEpoch = ep, pvPage = 1, pvPages = 1, pvPagesKnown = False, pvAnchor = 1, pvOff = 0
+           , pvGoal = goal, pvFailed = [], pvNoFit = [], pvTileFailed = [], pvSel = Nothing
+           , pvPic = (pagePicture ep (docxPageSize dx') 1) { idMode = idMode (pvPic pv) } } )
+
+-- | Fonts arrived: every DOCX laid out without them is laid out again, the
+-- active one now and the others when next shown.
+docxFontsReady :: Editor -> Editor
+docxFontsReady ed0 =
+  let ed1 = case edDocx ed0 of
+        Just dx | dxFontless dx, not (Seq.null (dxPages dx)) || isJust (dxModel dx) ->
+          docxRepaginate ed0 { edDocx = Just dx { dxStaleRetries = 0 } }
+        _ -> ed0
+      goDocs e [] = (e, [])
+      goDocs e (d : ds) = case (docDocx d, docPageView d) of
+        (Just dx, Just pv) | dxFontless dx ->
+          let (ep, e1) = tickVecClock e
+              (dx', pv') = resetPagination ep dx { dxStaleRetries = 0, dxModel = Nothing } pv
+              (e2, rest) = goDocs e1 ds
+          in (e2, d { docDocx = Just dx', docPageView = Just pv' } : rest)
+        _ -> let (e1, rest) = goDocs e ds in (e1, d : rest)
+      (ed2, before) = goDocs ed1 (edBefore ed1)
+      (ed3, after) = goDocs ed2 (edAfter ed2)
+  in ed3 { edBefore = before, edAfter = after }
+
+-- After the page source moved: the page count, the current picture's size
+-- (it was a guess until the model said), the fit-width geometry, and any
+-- goal that can now be reached.
+docxSettle :: Editor -> Editor
+docxSettle ed = case (edDocx ed, edPageView ed) of
+  (Just dx, Just pv) ->
+    let pic = pvPic pv
+        sized = case idVec pic of
+          Just vd | isNothing (vdScene vd) -> pic { idVec = Just vd { vdSize = docxPageSize dx (pvPage pv) } }
+          _ -> pic
+        pv' = pv { pvPages = max 1 (Seq.length (dxPages dx)), pvPagesKnown = dxDone dx, pvPic = sized }
+    in resolveGoal (stripSync (refreshImage ed { edPageView = Just pv' }))
+  _ -> ed
+
+-- | Go where 'pvGoal' points, once the pagination has got there (or has
+-- finished: a page past the end lands on the last).
+resolveGoal :: Editor -> Editor
+resolveGoal ed = case (edDocx ed, edPageView ed) of
+  (Just dx, Just pv) | Just g <- pvGoal pv ->
+    let known = Seq.length (dxPages dx)
+        target = case g of
+          GoalPage n | n <= known -> Just n
+                     | dxDone dx -> Just known
+                     | otherwise -> Nothing
+          GoalPar o -> case pageForOrd dx o of
+            Just k -> Just k
+            Nothing | dxDone dx -> Just known
+                    | otherwise -> Nothing
+    in case target of
+         Just k | known > 0 -> pdfTurnTo k ed      -- (which drops the goal)
+         _ -> ed
+  _ -> ed
+
+-- | Record a goal for the page view.
+setGoal :: PageGoal -> Editor -> Editor
+setGoal g ed = case edPageView ed of
+  Just pv -> ed { edPageView = Just pv { pvGoal = Just g } }
+  Nothing -> ed
+
+-- | The page of a DOCX that shows the paragraph with canonical ordinal @o@
+-- from its start: the page it begins on. 'Nothing' while the pagination has
+-- not got past it.
+pageForOrd :: DocxState -> Int -> Maybe Int
+pageForOrd dx o =
+  let cps = dxPages dx
+  in case Seq.findIndexL (\cp -> DL.psParOrd cp >= o) cps of
+       Just i -> case Seq.lookup i cps of
+         Just cp | DL.psParOrd cp == o, DL.psResume cp == DL.BCStart -> Just (i + 1)
+         _ -> Just (max 1 i)
+       Nothing | dxDone dx, not (Seq.null cps) -> Just (Seq.length cps)
+               | otherwise -> Nothing
+
+-- | The canonical ordinal of the paragraph at the top of a reflow window.
+reflowParOrd :: DocxState -> RtfDoc -> Maybe Int
+reflowParOrd dx rd = do
+  i <- reflowParAt rd
+  fmap snd (IM.lookupLE i (dxParMap dx))
+
+-- The reflow paragraph (0-based) whose lines include the window's top.
+reflowParAt :: RtfDoc -> Maybe Int
+reflowParAt rd = case rdCache rd of
+  Just (_, _, _, starts) | not (Seq.null starts) ->
+    -- the last paragraph starting at or above the top (starts ascend)
+    let top = rdTop rd
+        go lo hi | lo >= hi = lo
+                 | otherwise = let mid = (lo + hi + 1) `div` 2
+                               in if Seq.index starts mid <= top then go mid hi else go lo (mid - 1)
+    in Just (go 0 (Seq.length starts - 1))
+  _ -> Nothing
+
+-- | The reflow paragraph (0-based) to show for a page whose top is in the
+-- paragraph with ordinal @o@: the last one at or before it.
+parForOrd :: DocxState -> Int -> Maybe Int
+parForOrd dx o = IM.foldlWithKey' (\acc i v -> if v <= o then Just i else acc) Nothing (dxParMap dx)
+
+-- | Alt+T in a DOCX with a page view: page ↔ reflow, keeping the place, the
+-- PDF view's ergonomics exactly. Page → reflow lands on the paragraph at the
+-- page's top (its 'DL.psParOrd', through the reflow mapping's ordinals);
+-- reflow → page on the page that paragraph begins on, or, when it is not
+-- paginated yet, on a goal ('pvGoal') that resolves as the pages arrive.
+docxTogglePageView :: Editor -> Editor
+docxTogglePageView ed = case (edRtf ed, edDocx ed, edPageView ed) of
+  (Just _, Just dx, Just pv)
+    | pvOn pv ->
+        let ed1 = refreshRtf ed { edPageView = Just pv { pvOn = False, pvManual = True, pvAutoPending = False
+                                                     , pvTiles = M.empty, pvBox = Nothing, pvGoal = Nothing }
+                                , edMouseSelecting = False }
+            ordM = fmap DL.psParOrd (Seq.lookup (pvPage pv - 1) (dxPages dx))
+        in case (edRtf ed1, edPageView ed1) of
+             (Just rd, Just pv1) ->
+               let rd' = case ordM >>= parForOrd dx of
+                     Just i -> Rtf.rtfClamp (rtfHeight ed1) rd { rdTop = fst (Rtf.rtfParLineRange (i + 1) rd) }
+                     Nothing -> rd
+               in ed1 { edRtf = Just rd', edPageView = Just pv1 { pvLeftAt = Just (rdTop rd') }
+                      , edStatus = "Reflow view \x2014 select, copy and find the text; Alt+T shows the pages" }
+             _ -> ed1
+    | otherwise -> docxEnterPageView True ed
+  _ -> ed
+
+-- Show a DOCX's page view on the reflow window's place.
+docxEnterPageView :: Bool -> Editor -> Editor
+docxEnterPageView manual ed = case (edRtf ed, edDocx ed, edPageView ed) of
+  (Just rd, Just dx, Just pv) ->
+    let target
+          | pvLeftAt pv == Just (rdTop rd) = Left (pvPage pv)
+          | otherwise = case reflowParOrd dx rd of
+              Nothing -> Left 1
+              Just o -> maybe (Right (GoalPar o)) Left (pageForOrd dx o)
+        pv1 = pv { pvOn = True, pvManual = pvManual pv || manual, pvAutoPending = False, pvLeftAt = Nothing }
+        ed1 = ed { edPageView = Just pv1, edComplete = Nothing, edMouseSelecting = False }
+        known = Seq.length (dxPages dx)
+        ed2 = case target of
+          Left k | k == pvPage pv -> ed1
+                 | otherwise -> pdfTurnTo k ed1
+          Right g -> setGoal g (if known > 1 then pdfTurnTo known ed1 else ed1)
+        ed3 = stripSync (refreshImage ed2)
+    in ed3 { edStatus = pageStatusNote ed3 }
+  _ -> ed
+
+-- | Go to page @n@ of a DOCX (Ctrl+G, End): there now when it is laid out,
+-- otherwise as far as the pages go and onwards as they arrive.
+docxGoToPage :: Int -> Editor -> Editor
+docxGoToPage n ed = case edDocx ed of
+  Just dx | not (dxDone dx), n > Seq.length (dxPages dx) ->
+    let known = Seq.length (dxPages dx)
+        ed1 = if known >= 1 then pdfTurnTo known ed else ed
+    in (setGoal (GoalPage n) ed1)
+         { edStatus = T.pack ("Going to " ++ (if n >= maxBound `div` 2 then "the last page" else "page " ++ show n)
+                              ++ " once it is laid out\x2026") }
+  _ -> pdfTurnTo n ed
+
+-- | The last page, as End and Ctrl+End ask for it.
+pageViewEnd :: Editor -> Editor
+pageViewEnd ed
+  | isJust (edDocx ed) = docxGoToPage maxBound ed
+  | otherwise = maybe ed (\pv -> pdfTurnTo (pvPages pv) ed) (edPageView ed)
+
+-- | How many inactive DOCX models stay in memory, and within what estimate
+-- ('DM.dmEstBytes'). The checkpoints always stay; a dropped model (and its
+-- layout environment, which the driver evicts with it) is re-parsed when the
+-- document is shown again.
+docxKeepModels, docxKeepBytes :: Int
+docxKeepModels = 3
+docxKeepBytes = 256 * 1024 * 1024
+
+-- | Park the inactive DOCX models beyond 'docxKeepModels' /
+-- 'docxKeepBytes', most recently shown kept first. Run after every document
+-- switch ('restoreDoc').
+trimDocxModels :: Editor -> Editor
+trimDocxModels ed =
+  let docs = edBefore ed ++ edAfter ed
+      slots = [ (i, dx, dm) | (i, d) <- zip [0 :: Int ..] docs, Just dx <- [docDocx d], Just dm <- [dxModel dx] ]
+      keep = keepScenes docxKeepModels docxKeepBytes [ (dxUsed dx, max 1 (DM.dmEstBytes dm)) | (_, dx, dm) <- slots ]
+      dropIx = [ i | ((i, _, _), k) <- zip slots keep, not k ]
+      fixDoc (i, d)
+        | i `elem` dropIx = d { docDocx = fmap (\dx -> dx { dxModel = Nothing }) (docDocx d) }
+        | otherwise = d
+      nb = length (edBefore ed)
+      docs' = map fixDoc (zip [0 ..] docs)
+  in if null dropIx then ed else ed { edBefore = take nb docs', edAfter = drop nb docs' }
+
+-- | The (path, epoch) of every open DOCX whose model is in memory: exactly
+-- the layout environments the driver may keep.
+docxLiveEnvs :: Editor -> [(FilePath, Int)]
+docxLiveEnvs ed =
+  [ (dxPath dx, pvEpoch pv)
+  | (Just dx, Just pv) <- (edDocx ed, edPageView ed) : [ (docDocx d, docPageView d) | d <- edBefore ed ++ edAfter ed ]
+  , isJust (dxModel dx) ]
+
+-- | Does a model have fields whose text is a page count?
+docUsesTotals :: DM.DocModel -> Bool
+docUsesTotals dm =
+  any blocks (dmStories dm)
+  where
+    dmStories m = DM.dmBlocks m : IM.elems (DM.dmHdrFtrs m) ++ IM.elems (DM.dmFootnotes m) ++ IM.elems (DM.dmEndnotes m)
+    blocks = any block
+    block b = case b of
+      DM.BPar p -> any inline (DM.parInlines p)
+      DM.BTable t -> any (\r -> any (\c -> blocks (DM.cellBlocks c)) (DM.rowCells r)) (DM.tblRows t)
+    inline i = case i of
+      DM.IField _ k _ _ -> k == DM.FldNumPages || k == DM.FldSectionPages
+      _ -> False
 
 -- | Does this mouse event start a pan drag: Ctrl+drag or the middle button,
 -- over a picture that can move (zoomed in, or the PDF fit-width column)?
@@ -1690,7 +2122,7 @@ stripRowPx ed = if stripPixel ed then fromIntegral (snd (stripCellPx ed)) else 2
 
 -- Store a new anchor and pan (settled and clamped), then 'stripSync'.
 stripSet :: StripGeom -> St.Anchor -> Int -> Editor -> Editor
-stripSet g a pan ed = case edPageView ed of
+stripSet g a pan ed0 = let ed = dropGoal ed0 in case edPageView ed of
   Just pv ->
     let (p, o) = St.settleAnchor g a
         pan' = max 0 (min (St.panMax g) pan)
@@ -1841,8 +2273,16 @@ pdfGlyphWant ed = do
   pv <- edPageView ed
   if pageViewOn ed then Just () else Nothing
   let pages = if pageStripOn ed then stripVisiblePages ed else [pvPage pv]
-  n <- listToMaybe [ k | k <- pages, IM.notMember k (pvGlyphs pv) ]
+  n <- listToMaybe [ k | k <- pages, IM.notMember k (pvGlyphs pv), pageSrcReady ed k, glyphsDue pv k ]
   pure (PageWant p (pvEpoch pv) n)
+  where
+    -- A DOCX page's characters arrive with its scene (the painter makes
+    -- both); they are only extracted on their own for a page whose scene is
+    -- in but whose characters were dropped.
+    glyphsDue pv k
+      | isNothing (edDocx ed) = True
+      | otherwise = isJust (lookup k (pvScenes pv))
+                    || maybe False (\vd -> vdSeq vd == k && isJust (vdScene vd)) (idVec (pvPic pv))
 
 -- | Characters of a page arrived (driver callback).
 pdfGlyphsArrived :: PageWant -> [PageGlyph] -> Editor -> Editor
@@ -1887,6 +2327,7 @@ stripGoPage n ed = case stripState ed of
 
 -- | The end of the document, or its start.
 stripGoEnd, stripGoStart :: Editor -> Editor
+stripGoEnd ed | Just dx <- edDocx ed, not (dxDone dx) = docxGoToPage maxBound ed
 stripGoEnd ed = case stripState ed of
   Just (_, _, g, _, pan) -> stripSet g (St.maxAnchor g) pan ed
   Nothing -> ed
@@ -1978,8 +2419,8 @@ stripZoomToBox box ed = case stripState ed of
 -- | W / View ▸ Fit Width: switch the page view between one page fitted in
 -- the window and the continuous fit-width column, staying on the same page.
 togglePageFit :: Editor -> Editor
-togglePageFit ed = case (edPdf ed, edPageView ed) of
-  (Just pd, Just pv) | pvOn pv -> case pvFit pv of
+togglePageFit ed = case (pageSrc ed, edPageView ed) of
+  (Just _, Just pv) | pvOn pv -> case pvFit pv of
     PageFitPage ->
       -- the page on screen joins the pool the column draws from
       let pic = pvPic pv
@@ -1997,14 +2438,14 @@ togglePageFit ed = case (edPdf ed, edPageView ed) of
       in ed1 { edStatus = "Fit width \x2014 scroll through the pages; W fits one page, +/- zoom" }
     PageFitWidth ->
       let n = pvPage pv
-          fresh = (pagePicture (pvEpoch pv) pd n) { idMode = idMode (pvPic pv) }
+          fresh = (pagePictureOf ed pv n) { idMode = idMode (pvPic pv) }
           pic = case lookup n (pvScenes pv) of
             Just ps -> fresh { idVec = fmap (installPageScene n ps) (idVec fresh) }
             Nothing -> fresh
           pv1 = pv { pvFit = PageFitPage, pvPic = pic, pvTiles = M.empty, pvBox = Nothing
                    , pvScenes = trimPageCache n (filter ((/= n) . fst) (pvScenes pv)) }
       in refreshImage ed { edPageView = Just pv1, edMouseSelecting = False, edStatus = "Fit page \x2014 PgUp/PgDn turn pages; W for the continuous fit-width view" }
-  _ -> ed { edStatus = "Fit width is for the PDF page view" }
+  _ -> ed { edStatus = "Fit width is for the page view" }
 
 -- | S / View ▸ Drag Selects Text: what dragging a box over the page view does.
 togglePageDrag :: Editor -> Editor
@@ -2016,7 +2457,7 @@ togglePageDrag ed = case edPageView ed of
           , edStatus = case d of
               PageDragSelect -> "Drag selects text \x2014 draw a box over the text, Ctrl+C copies it; S to zoom by dragging"
               PageDragZoom -> "Drag zooms \x2014 draw a box to zoom into it; S to select text by dragging" }
-  _ -> ed { edStatus = "Selecting by box is for the PDF page view" }
+  _ -> ed { edStatus = "Selecting by box is for the page view" }
 
 ------------------------------------------------------------------------------
 -- The select tool: a box over the page view, its text, its highlight
@@ -2078,10 +2519,10 @@ boxSelection pv boxes =
 
 -- | Select every character of the page the view is on (Ctrl+A).
 pdfSelectPage :: Editor -> Editor
-pdfSelectPage ed = case (edPdf ed, edPageView ed) of
-  (Just pd, Just pv) | pageViewOn ed ->
+pdfSelectPage ed = case (pageSrc ed, edPageView ed) of
+  (Just src, Just pv) | pageViewOn ed ->
     let n = pvPage pv
-        (w, h) = pdfPageSize pd n
+        (w, h) = pageSrcSize src n
         bs = boxSelection pv [(n, Rect (-1) (-1) (w + 1) (h + 1))]
     in ed { edPageView = Just pv { pvSel = Just bs }, edStatus = selNote n bs }
   _ -> ed
@@ -2686,7 +3127,7 @@ doNew ed0 = ensureVisible ed
   , edStatus = "New file", edFocus = FEdit, edDialog = Nothing, edSearchMode = False
   , edDefPick = Nothing, edQuickOpen = Nothing, edComplete = Nothing
   , edCsv = Nothing, edCsvStash = Nothing, edImage = Nothing, edSvgStash = Nothing, edPageView = Nothing, edRtf = Nothing, edSheets = Nothing
-  , edPdf = Nothing
+  , edPdf = Nothing, edDocx = Nothing
   }
   where ed = freshDocId ed0
 
@@ -2722,7 +3163,7 @@ openManual ed0 = case findOpenIndex manualPath ed of
          , edFocus = FEdit, edDialog = Nothing, edSearchMode = False
          , edDefPick = Nothing, edQuickOpen = Nothing, edComplete = Nothing
          , edCsv = Nothing, edCsvStash = Nothing, edImage = Nothing, edSvgStash = Nothing, edPageView = Nothing, edRtf = Nothing, edSheets = Nothing
-         , edPdf = Nothing
+         , edPdf = Nothing, edDocx = Nothing
          }
   where
     ed = pushNavIfFar (Just manualPath) origin ed0
@@ -2859,7 +3300,7 @@ gotoLine t ed | Just rd <- edRtf ed, Rtf.rtfSectionCount rd > 0 =
 -- dialog is titled "Go to Page" in this mode ('openGoTo') and the number is
 -- read as one. Laid-out row numbers move with the window width and would mean
 -- nothing to anyone.
-gotoLine t ed | isJust (edPdf ed) =
+gotoLine t ed | isJust (edPdf ed) || docxPageOn ed =
   case reads (T.unpack (T.strip t)) :: [(Int, String)] of
     ((n, _) : _) -> pdfGoToPageIn n ed
     _ -> ed { edStatus = "Invalid page number" }
@@ -3221,7 +3662,7 @@ recoveredDoc it = Document
   , docUndo = Seq.empty, docRedo = Seq.empty, docLastEdit = EKNone
   , docOverwrite = False, docDiscard = False
   , docCsvStash = Nothing, docImage = Nothing, docSvgStash = Nothing, docPageView = Nothing, docPager = Nothing
-  , docPdf = Nothing, docSheets = Nothing, docHlCache = Nothing, docDiags = []
+  , docPdf = Nothing, docDocx = Nothing, docSheets = Nothing, docHlCache = Nothing, docDiags = []
     -- 'Csv.markUnsaved' for exactly the reason 'docSavedBuffer' is empty above,
     -- and it has to be said twice because the table carries its own baseline:
     -- 'mkCsvLines' would adopt the recovered grid as the saved one, and then a
