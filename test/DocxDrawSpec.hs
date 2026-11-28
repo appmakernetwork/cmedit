@@ -1037,3 +1037,71 @@ docxDrawSpec check = do
         && hasPtNear (Pt 80 20) 1e-2 ptsHalf    -- x2 = r - y1*w/h = 80 at y1 = 20
         && hasPtNear (Pt 45 55) 1e-2 ptsHalf    -- y2 = b - x1*h/w = 55 at x1 = 45
         && hasPtNear (Pt 10.5 50) 1e-2 ptsNotch) -- notch = dy1 * dx1 / hd2 = 15*35/50 = 10.5
+
+  check "audit: moon uses ECMA-376 eccentric inner arc passing through (w,0), (x1,vc), (w,h)"
+    (let r = evalPreset "moon" [] 100 100
+         pts = concatMap (pathSamplePoints . epPath) (grPaths r)
+     in case grPaths r of
+          [ep] ->
+            hasPtNear (Pt 100 0) 0.2 pts
+            && hasPtNear (Pt 100 100) 0.2 pts
+            && hasPtNear (Pt 0 50) 0.2 pts
+            && hasPtNear (Pt 50 50) 0.5 pts
+            -- Inner crescent passes through (50,50) with sharp horns (x > 75 at y = 10)
+            && any (\(Pt x y) -> y > 5 && y < 25 && x > 68 && x < 98) pts
+          _ -> False)
+
+  check "audit: cloud and cloudCallout use 43200-space arc lobes and crease path"
+    (let rc  = evalPreset "cloud" [] 100 100
+         rcc = evalPreset "cloudCallout" [] 100 100
+     in length (grPaths rc) == 2
+        && length (grPaths rcc) == 5
+        && epFillMode (grPaths rc !! 1) == FmNone
+        && epStroked (grPaths rc !! 1))
+
+  check "audit: heart, lightningBolt, flowChartDocument, and flowChartMultidocument match ECMA-376 coords"
+    (let rH  = evalPreset "heart" [] 100 100
+         rL  = evalPreset "lightningBolt" [] 100 100
+         rD  = evalPreset "flowChartDocument" [] 100 100
+         rMD = evalPreset "flowChartMultidocument" [] 100 100
+         ptsH  = concatMap (pathPoints . epPath) (grPaths rH)
+         ptsL  = concatMap (pathPoints . epPath) (grPaths rL)
+         ptsD  = concatMap (pathPoints . epPath) (grPaths rD)
+     in hasPtNear (Pt 50 25) 1e-2 ptsH           -- heart top cusp at (hc, hd4)
+        && hasPtNear (Pt 50 100) 1e-2 ptsH       -- heart bottom tip at (hc, b)
+        && hasPtNear (Pt (8472 / 216.0) 0) 1e-2 ptsL
+        && hasPtNear (Pt 100 (17322 / 216.0)) 1e-2 ptsD
+        && length (grPaths rMD) == 2)
+
+  check "audit: wave and doubleWave use cubic amplitude 10/3*dy and adj2 shear"
+    (let rW  = evalPreset "wave" [("adj1", 18000), ("adj2", 10000)] 100 100
+         rDW = evalPreset "doubleWave" [("adj1", 10000), ("adj2", 10000)] 100 100
+         ptsW  = concatMap (pathPoints . epPath) (grPaths rW)
+         ptsDW = concatMap (pathPoints . epPath) (grPaths rDW)
+     in hasPtNear (Pt 80 18) 1e-2 ptsW           -- xtR = r - 2*adj2*w = 80, y1 = 18
+        && hasPtNear (Pt 20 82) 1e-2 ptsW        -- xbL = 2*adj2*w = 20, y2 = 82
+        && hasPtNear (Pt 80 10) 1e-2 ptsDW
+        && hasPtNear (Pt 20 90) 1e-2 ptsDW)
+
+  check "audit: ribbon and ribbon2 emit 3 paths (norm, darkenLess folds, stroke)"
+    (let okRib nm =
+           case grPaths (evalPreset nm [] 100 100) of
+             [p1, p2, p3] ->
+               epFillMode p1 == FmNorm && not (epStroked p1)
+               && epFillMode p2 == FmDarkenLess && not (epStroked p2)
+               && epFillMode p3 == FmNone && epStroked p3
+             _ -> False
+     in okRib "ribbon" && okRib "ribbon2")
+
+  check "audit: wedgeRectCallout, wedgeRoundRectCallout, and teardrop match adjusted ECMA-376 geometry"
+    (let rWR  = evalPreset "wedgeRectCallout" [("adj1", 20000), ("adj2", 70000)] 100 100
+         rWRR = evalPreset "wedgeRoundRectCallout" [("adj1", 20000), ("adj2", 70000), ("adj3", 30000)] 100 100
+         rTD  = evalPreset "teardrop" [("adj", 40000)] 100 100
+         ptsWR  = concatMap (pathPoints . epPath) (grPaths rWR)
+         ptsWRR = concatMap (pathPoints . epPath) (grPaths rWRR)
+     in -- With dxPos > 0 (20 > 0), bottom wedge attaches at x1 = 7/12*w and x2 = 10/12*w
+        hasPtNear (Pt (700 / 12.0) 100) 1e-2 ptsWR
+        && hasPtNear (Pt (1000 / 12.0) 100) 1e-2 ptsWR
+        && hasPtNear (Pt 70 120) 1e-2 ptsWR
+        && hasPtNear (Pt 70 120) 1e-2 ptsWRR
+        && any (\case QuadTo {} -> True; _ -> False) (concatMap epPath (grPaths rTD)))
