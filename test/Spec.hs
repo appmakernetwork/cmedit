@@ -32,6 +32,7 @@ import PdfRenderSpec (pdfRenderSpec)
 import GfxTransportSpec (gfxTransportSpec)
 import RenderCacheSpec (renderCacheSpec)
 import DocModelSpec (docModelSpec)
+import TextShapeSpec (textShapeSpec)
 import XmlNsSpec (xmlNsSpec)
 import qualified Cmedit.JxlVarDct as JVD
 import qualified Cmedit.Jxl as Jxl
@@ -10135,6 +10136,7 @@ main = do
   gfxTransportSpec check
   renderCacheSpec check
   docModelSpec check
+  textShapeSpec check
   xmlNsSpec check
 
   -- Report -------------------------------------------------------------------
