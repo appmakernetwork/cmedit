@@ -4357,7 +4357,15 @@ archiveOutcome path = do
     Right (_, _, es) -> do
       let names = map Z.zeName es
       out <- fmap (either (Just . Left) id) $ withArchive Z.maxArchiveBytes path es $ \get ->
-        if | Just body <- Docx.docxBodyMember names -> Just <$> docxOutcome path get body
+        if | Just _ <- Docx.docxBodyMember names -> do
+               -- The body is the part the shared resolver names (plan 0043
+               -- §4.3), the same one the page view's parser reads, so a
+               -- crafted package cannot show different documents in the two.
+               rels <- either (const Nothing) Just <$> get "_rels/.rels"
+               ct   <- either (const Nothing) Just <$> get "[Content_Types].xml"
+               case Docx.docxBodyResolve names rels ct of
+                 Just body -> Just <$> docxOutcome path get body
+                 Nothing   -> pure Nothing
            | Xlsx.isXlsx names                      -> Just <$> xlsxOutcome path get
            | Epub.isEpub names                      -> Just <$> epubOutcome path get
            | Odf.isOdf names                        -> Just <$> odfOutcome path get
