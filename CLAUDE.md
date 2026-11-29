@@ -725,8 +725,16 @@ in `README.md`; the cross-cutting structure that matters when editing:
   containers, re-reads a DOCX's document view (`EffContainerView`), which is
   what the "changed on disk — Revert to reload" refusal points at.
   `docx-view = auto|page|reflow` (`cfgDocxView`, Settings row 18), **default
-  `reflow`** until the oracle bars of plan §9 hold; `auto` mirrors
-  `pdf-view`'s `pvAutoPending`/`pdfCapsArrived`. `test/DocxViewSpec.hs`
+  `auto`** (flipped once plan §9's bars held, Fable review #4): pages when the
+  terminal draws pixels, mirroring `pdf-view`'s `pvAutoPending`/
+  `pdfCapsArrived`. **The B3 rule: `auto` never chooses pages for a document
+  the page view cannot draw** — one whose text has a right-to-left or
+  complex-shaping script (`complexScript`, one pass over the reflow text on
+  the load thread, carried as `dxScript`): it opens the text without waiting
+  for pixels and says why; `docx-view = page` and Alt+T still show pages,
+  with a note. And an auto-chosen page view that fails (`docxLayoutFailed`)
+  or finds no body where the reflow found text falls back to the text
+  (`autoFallback`); one the user asked for stays. `test/DocxViewSpec.hs`
   covers the reducers, goals and place-keeping on hand-built models;
   `docs/plans/bench/pty_docx.py` drives the real binary.
 - **Archive listings (`Cmedit.Zip`).** A `.zip`, and everything built on it

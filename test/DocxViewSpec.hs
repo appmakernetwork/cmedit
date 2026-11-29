@@ -102,8 +102,9 @@ openDocx cfg gfx =
   let e = (newEditor (40, 100) cfg) { edGfxCaps = gfx, edGfxKitty = gfx }
   in docxDocLoaded path0 rd0 parMap0 Nothing Nothing e
 
-pageCfg :: Config
+pageCfg, reflowCfg :: Config
 pageCfg = defaultConfig { cfgDocxView = PageViewPage }
+reflowCfg = defaultConfig { cfgDocxView = PageViewReflow }
 
 -- | The request the active document's pagination would answer.
 want :: Editor -> DocWant
@@ -142,7 +143,7 @@ emptySize = SceneSize 1 1
 
 configTests :: (String -> Bool -> IO ()) -> IO ()
 configTests check = do
-  check "docx-view defaults to reflow" (cfgDocxView defaultConfig == PageViewReflow)
+  check "docx-view defaults to auto" (cfgDocxView defaultConfig == PageViewAuto)
   check "docx-view = page parses" (cfgDocxView (fst (parseConfigText "docx-view = page\n" defaultConfig)) == PageViewPage)
   check "docx-view = auto parses" (cfgDocxView (fst (parseConfigText "docx-view = auto\n" defaultConfig)) == PageViewAuto)
   check "docx-view rejects other values" (length (snd (parseConfigText "docx-view = maybe\n" defaultConfig)) == 1)
@@ -160,9 +161,11 @@ configTests check = do
 
 installTests :: (String -> Bool -> IO ()) -> IO ()
 installTests check = do
-  let r0 = openDocx defaultConfig True
+  let r0 = openDocx reflowCfg True
   check "a DOCX has a page source" (isJust (edDocx r0))
-  check "... and a page view (the invariant), off by default" (isJust (edPageView r0) && not (pageViewOn r0))
+  check "... and a page view (the invariant), off under docx-view = reflow" (isJust (edPageView r0) && not (pageViewOn r0))
+  check "by default (auto) a DOCX opens its pages when the terminal draws pixels" (pageViewOn (openDocx defaultConfig True))
+  check "... and its text when it does not" (not (pageViewOn (openDocx defaultConfig False)))
   check "... and its reflow view" (isJust (edRtf r0))
   check "reflow: no pagination is wanted" (isNothing (docxLayoutWant r0))
   let p0 = openDocx pageCfg False
@@ -288,7 +291,7 @@ toggleTests check = do
      in pageForOrd dx 0 == Just 1)
   check "Ctrl+F in the page view goes to the reflow view" (not (pageViewOn (fst (runAction MAFind p1))))
   check "a reflow-only DOCX still toggles to its pages"
-    (pageViewOn (key (KAltChar 't') (openDocx defaultConfig False)))
+    (pageViewOn (key (KAltChar 't') (openDocx reflowCfg False)))
   where
     parLine k rd = case rdCache rd of
       Just (_, _, _, starts) -> Seq.index starts k
@@ -469,7 +472,7 @@ review4Tests check = do
   check "an empty model body while the reflow has text falls back too" (not (pageViewOn e0))
   -- S3: the view comes back after a re-read
   let r1 = gotoLine "4" (paginate 6 True (openDocx pageCfg False))
-      back = restoreDocxView True True 4 0 (openDocx defaultConfig False)
+      back = restoreDocxView True True 4 0 (openDocx reflowCfg False)
   check "a re-read comes back in the page view, going to its page"
     (pageViewOn back && goal back == Just (GoalPage 4) && maybe False pvManual (edPageView back))
   check "a re-read from reflow stays in reflow"
@@ -479,7 +482,7 @@ review4Tests check = do
   check "Ctrl+G 4 then the page view is on page 4" (curPage r1 == 4)
   let screenText e = let scr = renderEditor e in map cellChar (elems (scrCells scr))
   check "a DOCX's reflow hint bar offers Alt+T for the pages, not the archive"
-    (let t = screenText (openDocx defaultConfig False) in "Pages" `isInfixOf'` t && not ("Archive" `isInfixOf'` t))
+    (let t = screenText (openDocx reflowCfg False) in "Pages" `isInfixOf'` t && not ("Archive" `isInfixOf'` t))
   -- an image-only document: an empty reflow view that does not fall over
   let img = openWith defaultConfig False (mkRtfDocFrom (RtfFromContainer "DOCX") Seq.empty "no text" Seq.empty) Nothing
   check "an image-only DOCX opens with an empty reflow view" (isJust (edRtf img) && isJust (edDocx img))
