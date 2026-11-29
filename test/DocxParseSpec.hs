@@ -240,6 +240,22 @@ partOrderTests check = do
   check "parts: the renamed body survives the part cap and is the body the page view reads"
     (text (parseDocx (capped withOwnRels order1)) == ["renamed body"]
        && text (parseDocx (capped noOwnRels order2)) == ["renamed body"])
+  let core5 = ["[Content_Types].xml", "_rels/.rels", "word/document.xml", "word/_rels/document.xml.rels", "word/styles.xml"]
+      many = core5 ++ [ T.pack ("word/x" ++ show i ++ ".xml") | i <- [1 .. 3000 :: Int] ]
+      picked = docxPartsToRead many
+      firstListed = S.fromList [ T.pack ("word/x" ++ show i ++ ".xml") | i <- [1 .. maxDocParts - 5] ]
+  check "parts: past the cap the named parts all stay and the rest are the first the directory lists"
+    (length picked == maxDocParts && take 3 picked == take 3 core5
+       && all (`elem` picked) core5 && all (`S.member` firstListed) (filter (`notElem` core5) picked))
+  -- A relationships part spelt in another case still names the styles.
+  let stx = stylesXml "<w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"N\"><w:rPr><w:b/></w:rPr></w:style>"
+      base0 = mkPkg [("word/styles.xml", stx)] [] (p "x")
+      relsBytes0 = pkgRead base0 "word/_rels/document.xml.rels"
+      renamed = Package (map (\n -> if n == "word/_rels/document.xml.rels" then "word/_rels/Document.XML.rels" else n) (pkgMembers base0))
+                        (\n -> if n == "word/_rels/Document.XML.rels" then relsBytes0
+                               else if n == "word/_rels/document.xml.rels" then Nothing else pkgRead base0 n)
+  check "parts: a relationships part spelt in another case is still found"
+    (map (map (rpBold . fst) . runsOf) (pars (parseDocx renamed)) == [[True]])
   check "parts: the order is unchanged for an ordinary package"
     (docxPartsToReadWith ["word/document.xml", "_rels/.rels", "word/styles.xml", "[Content_Types].xml"] Nothing Nothing
        == ["[Content_Types].xml", "_rels/.rels", "word/document.xml", "word/styles.xml"])

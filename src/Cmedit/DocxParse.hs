@@ -36,7 +36,7 @@ import Control.Monad (forM, unless, when)
 import Control.Monad.State.Strict (State, evalState, get, gets, modify', put, runState)
 import Data.Bits ((.&.), (.|.))
 import qualified Data.ByteString as BS
-import Data.Char (chr, digitToInt, isHexDigit)
+import Data.Char (chr, digitToInt, isAsciiUpper, isHexDigit)
 import Data.Foldable (toList)
 import qualified Data.IntMap.Strict as IM
 import qualified Data.IntSet as IS
@@ -91,7 +91,7 @@ emptyPackage = Package [] (const Nothing)
 -- the content types and package relationships, then the body and its
 -- relationships, styles, numbering, settings, theme and font table, then
 -- notes, headers and footers, then everything else (charts, diagrams) in
--- name order.
+-- name order (past the cap, the first of those the directory lists).
 --
 -- A pure function of the member list, so the driver and the parser agree
 -- on what was offered. (Following relationships to find parts would be
@@ -116,22 +116,54 @@ docxPartsToRead names = docxPartsToReadWith names Nothing Nothing
 -- it is 'docxPartsToRead'.
 docxPartsToReadWith :: [Text] -> Maybe BS.ByteString -> Maybe BS.ByteString -> [Text]
 docxPartsToReadWith names rels ct =
-  -- The best 'maxDocParts' by rank, kept in a bounded set: linear in the
-  -- member count (times log 'maxDocParts'), so a central directory of
-  -- hundreds of thousands of names costs one pass, not a sort of all of them.
-  map snd (S.toAscList (foldl' keep S.empty [ (rank n, n) | n <- names, wanted n ]))
+  -- The best 'maxDocParts' by rank, kept in a bounded set: one pass over
+  -- the member list, and per member only slices and comparisons (a name is
+  -- case-folded only if it has a capital letter), so a central directory
+  -- of 400 000 names costs tens of milliseconds, not a sort of all of them.
+  map snd (S.toAscList (fst (foldl' keep (S.empty, Nothing) names)))
   where
-    keep acc x
-      | S.size acc < maxDocParts = S.insert x acc
-      | x < S.findMax acc = S.insert x (S.deleteMax acc)
-      | otherwise = acc
-    lowerNames = S.fromList [ l | n <- names, let l = T.toLower (T.dropWhile (== '/') n), ".rels" `T.isSuffixOf` l ]
-    body = fmap (T.toLower . T.dropWhile (== '/')) (docxBodyResolve names rels ct)
+    -- The bounded set and its largest element (cached: most names of a
+    -- huge directory are compared with it and rejected).
+    keep (!acc, mx) n
+      | not (xmlOrRels n) = (acc, mx)
+      | otherwise =
+          let l = norm n
+          in if not (wanted l) then (acc, mx) else
+               let x = (rank l, n)
+               in if S.size acc < maxDocParts
+                    then let acc' = S.insert x acc in (acc', Just (S.findMax acc'))
+                    else case mx of
+                      Just m | beats x m -> let acc' = S.insert x (S.deleteMax acc) in (acc', Just (S.findMax acc'))
+                      _ -> (acc, mx)
+    -- Once the set is full, a part of the last tier ("everything else")
+    -- never displaces another of that tier: those are the first the
+    -- directory lists, not the first by name, so a directory of 400 000
+    -- such names is one comparison each instead of a churn of insertions.
+    -- (Below the cap, which every real package is, the order is exactly
+    -- by rank and name.)
+    beats ((t, u, l), _) ((t', u', l'), _)
+      | t /= t' = t < t'
+      | t >= 8 = False
+      | otherwise = (u, l) < (u', l')
+    -- The suffix test on the name as written (a fold only when its last
+    -- five characters have a capital).
+    xmlOrRels n =
+      let e5 = T.takeEnd 5 n
+      in T.isSuffixOf ".xml" e5 || e5 == ".rels"
+         || (T.any isAsciiUpper e5 && (T.isSuffixOf ".xml" (T.toLower e5) || T.toLower e5 == ".rels"))
+    norm n = let s0 = T.dropWhile (== '/') n
+             in if T.any isAsciiUpper s0 then T.toLower s0 else s0
+    -- The parts that have relationships of their own (from the few .rels names).
+    relSources = S.fromList [ unRels (T.dropEnd 5 (norm n)) | n <- names, isRels n ]
+    isRels n = let e5 = T.takeEnd 5 n in e5 == ".rels" || (T.any isAsciiUpper e5 && T.toLower e5 == ".rels")
+    body = fmap norm (docxBodyResolve names rels ct)
     bodyRels = fmap relsPartFor body
-    wanted n =
-      let l = T.toLower n
-      in (".xml" `T.isSuffixOf` l || ".rels" `T.isSuffixOf` l)
-         && not (any (`T.isInfixOf` l) ["/media/", "/embeddings/", "/fonts/", "customxml/"])
+    wanted l =
+      (".xml" `T.isSuffixOf` l || ".rels" `T.isSuffixOf` l)
+      && not ("customxml/" `T.isPrefixOf` l)
+      -- The payload directories are at least two levels deep, so a name
+      -- with one slash needs no substring search.
+      && (T.count "/" l < 2 || not (any (`T.isInfixOf` l) ["/media/", "/embeddings/", "/fonts/", "/customxml/"]))
     auxiliary base = any (`T.isPrefixOf` base)
       [ "styles", "numbering", "settings", "fonttable", "theme", "footnotes", "endnotes"
       , "header", "footer", "comments", "websettings", "people", "glossary", "item"
@@ -139,16 +171,23 @@ docxPartsToReadWith names rels ct =
     -- A body by another name: a part at most one directory deep, with
     -- relationships of its own, that is none of the known auxiliary parts.
     likelyBody l =
-      let base = snd (T.breakOnEnd "/" l)
-      in ".xml" `T.isSuffixOf` l && T.count "/" l <= 1 && not (auxiliary base)
-         && not ("docprops/" `T.isPrefixOf` l) && l /= "[content_types].xml"
-         && S.member (relsPartFor l) lowerNames
+      S.member l relSources && ".xml" `T.isSuffixOf` l && T.count "/" l <= 1
+      && not (auxiliary (snd (T.breakOnEnd "/" l)))
+      && not ("docprops/" `T.isPrefixOf` l) && l /= "[content_types].xml"
     rank :: Text -> (Int, Int, Text)
-    rank n =
-      let l = T.toLower (T.dropWhile (== '/') n)
-          base = snd (T.breakOnEnd "/" l)
+    rank l =
+      let base = T.takeWhileEnd (/= '/') l
+          -- Most names of a huge directory are none of the named parts:
+          -- decided by two first characters and two equalities, before the
+          -- full chain of comparisons.
+          plain = case (T.uncons base, T.uncons l) of
+            (Just (b, _), Just (c, _)) ->
+              b `notElem` ("dsnftehcwDSNFTEHCW" :: String) && c `notElem` ("[_dD" :: String)
+              && not (".rels" `T.isSuffixOf` l) && Just l /= body && not (S.member l relSources)
+            _ -> False
           tier :: (Int, Int)
-          tier | l == "[content_types].xml" = (0, 0)
+          tier | plain = (8, 0)
+               | l == "[content_types].xml" = (0, 0)
                | l == "_rels/.rels" = (1, 0)
                | Just l == body = (2, 0)
                | Just l == bodyRels = (3, 0)
@@ -2020,13 +2059,43 @@ parsePackage pkg = case docxBodyPart pkg of
 buildModel :: Package -> Text -> BS.ByteString -> DocModel
 buildModel pkg body bytes =
   let members = pkgMembers pkg
-      idx = memberIndex members
+      -- The names this parse can look up, found by following
+      -- relationships from the package and the body (breadth first, at
+      -- most 'maxDocParts' parts): every part reached, its relationship
+      -- part, every target it names, and the fixed fallbacks. Indexing only
+      -- those, and keying the memo tables on the parts reached, keeps the
+      -- parse independent of how many members the archive lists (a
+      -- 400 000-member archive is one length test per member, in
+      -- 'memberIndexFor').
+      -- Relationship parts by folded name, for a part whose .rels is
+      -- spelt in another case (built on the first miss; only names ending
+      -- in .rels are folded, and most parts have no .rels at all).
+      relsByFold = M.fromList [ (T.toLower (T.dropWhile (== '/') m), m) | m <- reverse members, isRelsName m ]
+      isRelsName m = let e = T.takeEnd 5 m in e == ".rels" || (T.any isAsciiUpper e && T.toLower e == ".rels")
+      readPart n = case pkgRead pkg n of
+        Just b -> Just b
+        Nothing -> M.lookup (T.toLower n) relsByFold >>= pkgRead pkg
+      reach = bfs S.empty (Seq.fromList [T.empty, body]) (0 :: Int)
+      bfs seen q n = case Seq.viewl q of
+        Seq.EmptyL -> []
+        prt Seq.:< rest
+          | n >= maxDocParts -> []
+          | S.member prt seen -> bfs seen rest n
+          | otherwise ->
+              let rp = relsPartFor prt
+                  ts = case readPart rp of
+                    Nothing -> []
+                    Just b -> [ t | rl <- parseRels b, not (relExternal rl)
+                                  , Just t <- [resolveTarget prt (relTarget rl)] ]
+                  parts = [ t | t <- ts, ".xml" `T.isSuffixOf` T.toLower t ]
+              in (prt, rp, ts) : bfs (S.insert prt seen) (foldl' (Seq.|>) rest parts) (n + 1)
+      readable = [ prt | (prt, _, _) <- reach, not (T.null prt) ]
+      lookupSet = S.fromList (body : "docProps/core.xml"
+                              : concat [ prt : ts | (prt, _, ts) <- reach ])
+      idx = memberIndexFor lookupSet members
       relsOfPart p =
-        let rs = maybe [] parseRels (lookupMember idx (relsPartFor p) >>= pkgRead pkg)
+        let rs = maybe [] parseRels (readPart (relsPartFor p))
         in (rs, mkRelLookup idx p rs)
-      -- Memo tables only over the parts the driver can have read (and the
-      -- package root): an archive of 400 000 members needs no table of them.
-      readable = docxPartsToRead members
       relsMemo = ML.fromList [ (mm, relsOfPart mm) | mm <- T.empty : readable ]
       relsOf p = fromMaybe (relsOfPart p) (ML.lookup p relsMemo)
       treeOf p = do

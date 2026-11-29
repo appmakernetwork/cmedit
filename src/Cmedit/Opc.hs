@@ -26,6 +26,7 @@ module Cmedit.Opc
   ( -- * Part names
     MemberIndex
   , memberIndex
+  , memberIndexFor
   , lookupMember
   , resolveTarget
   , relsPartFor
@@ -53,9 +54,10 @@ module Cmedit.Opc
 
 import Data.Bits (xor)
 import qualified Data.ByteString as BS
-import Data.Char (digitToInt, isHexDigit)
+import Data.Char (digitToInt, isAsciiUpper, isHexDigit)
 import Data.List (foldl')
 import qualified Data.Map.Strict as M
+import qualified Data.IntSet as IS
 import qualified Data.Set as S
 import Data.Maybe (mapMaybe)
 import Data.Text (Text)
@@ -72,24 +74,66 @@ import Cmedit.XmlNs
 -- | The archive's central directory as a lookup: a normalised name (no
 -- leading slash, lower case) to the member name as written. OPC part names
 -- compare case-insensitively; the ZIP reader needs the name as written.
--- Two tables: names as written (less a leading slash), built at once, and
--- the case-folded one, built only if an exact lookup ever misses (folding
--- every name of a 400 000-member archive is most of the cost of indexing it).
-data MemberIndex = MemberIndex !(M.Map Text Text) (M.Map Text Text)
+-- Answered from up to four tables, each built only when first consulted:
+-- names as written (less a leading slash) and case-folded, over every
+-- member ('memberIndex') or, for 'memberIndexFor', over just the members
+-- that can answer the names it was told it would be asked (with the full
+-- tables as the fallback for any other name). Folding or indexing every name
+-- of a 400 000-member archive is most of the cost of opening it.
+data MemberIndex = MemberIndex
+  (Maybe (S.Set Text))   -- the folded names the restricted tables answer for
+  (M.Map Text Text)      -- restricted, exact
+  (M.Map Text Text)      -- restricted, folded
+  (M.Map Text Text)      -- every member, exact
+  (M.Map Text Text)      -- every member, folded
 
+-- | An index of every member.
 memberIndex :: [Text] -> MemberIndex
+memberIndex names = MemberIndex Nothing M.empty M.empty (exactAll names) (foldedAll names)
+
 -- 'reverse': where two names normalise alike, the first one listed wins.
-memberIndex names = MemberIndex (M.fromList [ (T.dropWhile (== '/') n, n) | n <- reverse names ])
-                                (M.fromList [ (normKey n, n) | n <- reverse names ])
+exactAll, foldedAll :: [Text] -> M.Map Text Text
+exactAll names = M.fromList [ (T.dropWhile (== '/') n, n) | n <- reverse names ]
+foldedAll names = M.fromList [ (normKey n, n) | n <- reverse names ]
+
+-- | An index for a known set of names to look up (the parts read and the
+-- targets of their relationships): one pass over the members with a length
+-- test before anything is folded, so its cost is a scan, not an index of
+-- the whole archive. A name outside the set is still answered, from the
+-- full tables, built on that first miss.
+memberIndexFor :: S.Set Text -> [Text] -> MemberIndex
+memberIndexFor wanted names =
+  let exactW = S.map (T.dropWhile (== '/')) wanted
+      foldW = S.map normKey wanted
+      lens = IS.fromList (map T.length (S.toList foldW))
+      -- One strict pass; where two names match one key, the first listed
+      -- wins (as in 'memberIndex').
+      firstWins = M.insertWith (\_ old -> old)
+      exactR = foldl' (\ !m n -> let st = T.dropWhile (== '/') n
+                                 in if IS.member (T.length st) lens && S.member st exactW then firstWins st n m else m)
+                      M.empty names
+      -- A name with no capital is its own fold: no copy for it.
+      foldR = foldl' (\ !m n -> let st = T.dropWhile (== '/') n
+                                in if not (IS.member (T.length st) lens) then m
+                                   else let k = if T.any isAsciiUpper st then T.toLower st else st
+                                        in if S.member k foldW then firstWins k n m else m)
+                     M.empty names
+  in MemberIndex (Just foldW) exactR foldR (exactAll names) (foldedAll names)
 
 normKey :: Text -> Text
 normKey = T.toLower . T.dropWhile (== '/')
 
 -- | The member as written, if a part of this (normalised) name exists.
 lookupMember :: MemberIndex -> Text -> Maybe Text
-lookupMember (MemberIndex exact folded) n = case M.lookup (T.dropWhile (== '/') n) exact of
-  Just m -> Just m
-  Nothing -> M.lookup (normKey n) folded
+lookupMember (MemberIndex mw exR foR exA foA) n =
+  let st = T.dropWhile (== '/') n
+      k = normKey n
+      look e f = case M.lookup st e of
+        Just m -> Just m
+        Nothing -> M.lookup k f
+  in case mw of
+       Just w | S.member k w -> look exR foR
+       _ -> look exA foA
 
 -- | The directory of a part (@"word/document.xml"@ → @"word"@; a part at the
 -- root has the empty directory).
@@ -263,9 +307,13 @@ officeDocumentTarget :: [Text] -> Maybe BS.ByteString -> Maybe BS.ByteString -> 
 officeDocumentTarget names mRels mCt =
   -- Linear in the member count (no index is built: the resolver looks up
   -- a handful of names, and a hostile archive may list 400 000).
-  let findMember p = let k = normKey p in case filter ((== k) . normKey) names of
+  let findMember p = case filter ((== p) . T.dropWhile (== '/')) names of
         (m : _) -> Just m
-        [] -> Nothing
+        [] -> let k = normKey p
+                  n = T.length k
+              in case filter (\m -> T.length (T.dropWhile (== '/') m) == n && normKey m == k) names of
+                   (m : _) -> Just m
+                   [] -> Nothing
       byRel = case mRels of
         Nothing -> Nothing
         Just bs -> case [ m | r <- take 64 (parseRels bs), relType r == "officeDocument", not (relExternal r)

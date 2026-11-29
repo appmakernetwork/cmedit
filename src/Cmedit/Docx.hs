@@ -68,7 +68,7 @@ import Cmedit.Xml (XmlEvent(..), parseXmlBytes, xAttr, xAttrInt)
 docxBodyMember :: [Text] -> Maybe Text
 docxBodyMember names
   | "word/document.xml" `elem` names = Just "word/document.xml"
-  | otherwise = case [ n | n <- names, "/document.xml" `isSuffixOf` T.unpack n
+  | otherwise = case [ n | n <- names, "/document.xml" `T.isSuffixOf` n
                          , "word" `T.isInfixOf` n ] of
       (n : _) -> Just n
       []      -> Nothing
