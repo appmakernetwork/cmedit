@@ -33,7 +33,6 @@ import Data.Time.Clock (diffUTCTime, getCurrentTime)
 import Cmedit.DocModel
 import Cmedit.Docx (docxBodyResolve, docxPars, docxParsIndexed)
 import Cmedit.DocxParse
-import qualified Cmedit.EditorState as ES
 import Cmedit.Opc
 import Cmedit.Rtf (RtfPar(..), RtfRun(..))
 import Cmedit.Scene (Color(..))
@@ -199,8 +198,9 @@ opcTests check = do
                  && BS.index d 0 == (0 `xor` 0x88) && BS.index d 16 == (16 `xor` 0x88) && BS.index d 31 == (31 `xor` 0x12)
                  && deobfuscateFont guid d == Just font
        Nothing -> False)
-  check "opc: de-obfuscation agrees with the driver's former copy on a normal font"
-    (deobfuscateFont guid font == ES.deobfuscateOdttf guid font)
+  check "opc: de-obfuscation of a normal font, against a fixed vector"
+    (let key = [0x88, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11, 0xF0, 0xDE, 0xBC, 0x9A, 0x78, 0x56, 0x34, 0x12]
+     in deobfuscateFont guid font == Just (BS.pack (zipWith xor [0 .. 31] (key ++ key)) <> BS.pack [32 .. 99]))
   check "opc: a font shorter than 32 bytes is XORed as far as it goes; a bad key is Nothing"
     (deobfuscateFont guid (BS.pack [1, 2, 3]) == Just (BS.pack [1 `xor` 0x88, 2 `xor` 0x77, 3 `xor` 0x66])
        && fmap BS.unpack (deobfuscateFont guid (BS.replicate 20 0)) == Just (take 20 (cycle (maybe [] id (fontKeyBytes guid))))

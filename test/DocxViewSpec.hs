@@ -36,6 +36,7 @@ import Cmedit.Dialog (Dialog(..))
 import Cmedit.EditorDoc (nextFile, switchToFile)
 import Cmedit.Render (refreshHighlight)
 import Cmedit.App (planDecode, imageHeaderDims)
+import Cmedit.Opc (deobfuscateFont)
 import qualified Cmedit.PageStrip as St
 
 docxViewSpec :: (String -> Bool -> IO ()) -> IO ()
@@ -376,11 +377,12 @@ odttfTests check = do
       keyBytes = reverse [0x01, 0x23, 0x45, 0x67, 0x89, 0xAB, 0xCD, 0xEF, 0x01, 0x23, 0x45, 0x67, 0x89, 0xAB, 0xCD, 0xEF]
       plain = BS.pack [0 .. 63]
       obf = BS.pack (zipWith (\i b -> if i < 32 then b `xor` (keyBytes !! (i `mod` 16)) else b) [0 :: Int ..] (BS.unpack plain))
-  check "odttf: de-obfuscation undoes the XOR of the first 32 bytes" (deobfuscateOdttf guid obf == Just plain)
-  check "odttf: it is its own inverse" (deobfuscateOdttf guid plain == Just obf)
-  check "odttf: bytes past 32 are untouched" (fmap (BS.drop 32) (deobfuscateOdttf guid obf) == Just (BS.drop 32 plain))
-  check "odttf: a key that is not a GUID is refused" (isNothing (deobfuscateOdttf "{nonsense}" obf))
-  check "odttf: a program too short is refused" (isNothing (deobfuscateOdttf guid (BS.take 10 obf)))
+  check "odttf: de-obfuscation undoes the XOR of the first 32 bytes" (deobfuscateFont guid obf == Just plain)
+  check "odttf: it is its own inverse" (deobfuscateFont guid plain == Just obf)
+  check "odttf: bytes past 32 are untouched" (fmap (BS.drop 32) (deobfuscateFont guid obf) == Just (BS.drop 32 plain))
+  check "odttf: a key that is not a GUID is refused" (isNothing (deobfuscateFont "{nonsense}" obf))
+  check "odttf: a program shorter than 32 bytes is XORed as far as it goes"
+    (deobfuscateFont guid (BS.take 10 obf) == Just (BS.take 10 plain))
 
 -- The page job's picture plan (review #3 S2): sizes come from the header, so
 -- a picture the page's budget cannot hold is refused before it is decoded.
