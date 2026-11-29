@@ -5,7 +5,7 @@
 -- 'MathIR' in, a measured box of drawing commands out.
 --
 -- __'MathParseEnv' and the signatures of 'parseMath' and 'layoutMath' are
--- a frozen contract__ (@docs\/plans\/incomplete\/0043-contracts.md@);
+-- a frozen contract__ (@docs\/plans\/completed\/0043-contracts.md@);
 -- workstream F owns the bodies and everything else in this module (its
 -- @MathBox@ engine included). F owns both halves, the OMML parser and the
 -- typesetter; workstream A only calls 'parseMath' where it meets an

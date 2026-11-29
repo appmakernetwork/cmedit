@@ -6,7 +6,7 @@
 -- __'DrawParseEnv', 'VmlObject', 'DrawEnv', 'BoxLayout' and the
 -- signatures of 'parseDrawing', 'parsePicture', 'parseVml' and
 -- 'renderDrawing' are a frozen contract__
--- (@docs\/plans\/incomplete\/0043-contracts.md@); workstream D owns the
+-- (@docs\/plans\/completed\/0043-contracts.md@); workstream D owns the
 -- bodies and everything else in this module (with "Cmedit.DocxPreset" and
 -- "Cmedit.DocxVml"). D owns both halves, the parsers and the renderer;
 -- workstream A calls the parsers where it meets a drawing and supplies,

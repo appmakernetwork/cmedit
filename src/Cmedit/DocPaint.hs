@@ -5,7 +5,7 @@
 -- before the rasteriser.
 --
 -- __The signatures of 'paintPage' and 'faceGlyphKey' are a frozen
--- contract__ (@docs\/plans\/incomplete\/0043-contracts.md@); workstream C
+-- contract__ (@docs\/plans\/completed\/0043-contracts.md@); workstream C
 -- owns the body of 'paintPage' and everything behind it.
 --
 -- __Scene space__ is the vector stack's: one unit per point, y-down, origin

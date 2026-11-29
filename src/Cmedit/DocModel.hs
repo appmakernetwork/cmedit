@@ -8,7 +8,7 @@
 --
 -- __This module is a frozen contract.__ Eight workstreams build against it
 -- without talking to each other; a change goes through the coordinator, never
--- into a workstream's branch. @docs\/plans\/incomplete\/0043-contracts.md@ is
+-- into a workstream's branch. @docs\/plans\/completed\/0043-contracts.md@ is
 -- the guide to it.
 --
 -- __"Resolved" is the whole point.__ Nothing downstream of the parser ever

@@ -6,7 +6,7 @@
 -- E): a 'ChartIR' and a box in, drawing commands out.
 --
 -- __'ChartParseEnv' and the signatures of 'parseChart' and 'renderChart'
--- are a frozen contract__ (@docs\/plans\/incomplete\/0043-contracts.md@);
+-- are a frozen contract__ (@docs\/plans\/completed\/0043-contracts.md@);
 -- workstream E owns the bodies and everything else in this module. E owns
 -- both halves, the parser and the renderer, so 'ChartIR' is produced and
 -- consumed by one pair of hands; workstream A only calls 'parseChart' on the

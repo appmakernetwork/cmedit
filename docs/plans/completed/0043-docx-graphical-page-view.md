@@ -1,7 +1,7 @@
 # 0043 — Graphical DOCX page view (Tier 2.5)
 
 **Theme:** capability — native, pure-Haskell graphical page rendering for `.docx` documents (`DocModel` → paginated `Scene` → `Raster` → `VecView`), bringing `.docx` to parity with the PDF page view (`0034`, plus fit-width continuous strip and box-select) across text, styles, tables, floats, DrawingML shapes, SmartArt, 2D charts, and OMML math equations
-**Status:** proposal (co-designed and reviewed with Fable)
+**Status:** ✅ **RESOLVED 2026-11-29** (started 2026-11-28; co-designed with Fable, eight workstreams across Claude Opus and Gemini Neon agents, four Fable milestone reviews). `docx-view` defaults to `auto`. Measured outcome in §12.
 **Estimated effort:** 3–5 weeks solo, or ~4–6 days across parallel workstreams with milestone reviews (roughly 9,000–13,000 LOC total; ~0.8–1.0× the scale of `0034`, reusing its entire rasteriser, font, and terminal-pixel stack)
 **Risk:** medium–high. Unlike PDF (a fixed-layout drawing script), OOXML is a reflowable semantic format with deep style inheritance, floating/table/footnote interactions at page breaks, and rich hostile-input surfaces (multi-part ZIP amplification, external-relationship NTLM/SSRF traps, layout non-termination). The design mitigates these with integer layout units, strict checkpoint pagination, explicit well-founded progress invariants, and a staged LibreOffice/Word oracle started on day one.
 
@@ -440,3 +440,67 @@ So at 2/255 the metric measures sub-pixel phase. Positional fidelity is the stru
 - **Unify DOCX reflow view onto `DocModel`** (gives terminal reflow real resolved heading sizes, numbering strings, and table columns).
 - **Graphical ODT / RTF / EPUB page views** reusing `DocModel` → `DocLayout` → `DocPaint` → `PageView`.
 - **OpenType `GSUB`/`GPOS` shaping + UAX #9 BiDi** in `Cmedit.Font*` / `Cmedit.TextShape` (unlocks Arabic, Hebrew, and Indic scripts across SVG, DOCX, and ODT).
+
+---
+
+## 12. Outcome (measured, 2026-11-29)
+
+All §9.2 bars hold on `p43/integration` at the release tip. The pixel bar is the revised one (§9.2 note).
+
+| Bar | Result |
+|---|---|
+| Pinned corpus: page count | 37/37 exact (100%) |
+| Pinned corpus: line breaks (aligned) | 99.25%; page breaks 100% |
+| Pinned corpus: word displacement | median 0.152 pt, p95 0.581 pt |
+| Pinned corpus: pixel AE (> 38/255) | median 3.38% (bar 4%). At > 2/255 it is 6.5%, against a PDF-path floor of 2.27% |
+| Real-world Word corpus | 59 Word-saved documents (514 pages, 46 with `lastRenderedPageBreak`), scored against Word's own `<Pages>` and markers (see the table after this one) |
+| Text parity | `DocxParseSpec` |
+| Throughput (`-O2`) | page 1 ready in 15–21 ms; 190–300 pages/s on the prose and table fixtures |
+| Hostile corpus (34 files) | 0 exceptions, 0 external opens or spawns (an `LD_PRELOAD` shim logging `open`/`socket`/`exec`, Review #3). Every file finishes in ≤ 0.31 s except the two whole-document memory fixtures (2 720 and 4 823 pages, page 1 in 0.32 and 0.62 s, 390–510 pages/s), which pass their RSS bar at 102 and 155 MB (≤ 400 MB, `DocLayoutCheck --rss-bar`) |
+| Fuzz (223 variants) | 0 exceptions; the 38 truncated containers are refused with a note |
+| `-DRASTER_SAFE` | 0 out-of-range accesses, every page of 516 files (pinned, hostile, fuzz and the Review #3 adversarial fixtures) at 72 dpi; two files over 3 000 pages were only partly covered within the 90 s per-file timeout |
+| `pty_docx.py` | six scenarios pass: open, PgDn, zoom, strip, box-select, Alt+T, Ctrl+Q mid-pagination (19 ms), idle CPU 0%, RSS released on close, default `auto` |
+| Suite & portability | `make test` 6099 passed, 0 failed; `make windows-check` clean; 0 build warnings; `make soak` flat; `pty_pdf.py`, `pty_pdfstrip.py`, `pty_svg.py` pass |
+
+The real-world Word comparison:
+
+| Against Word's record | LibreOffice 25.2.3 | CMeDit |
+|---|---|---|
+| `<Pages>` exact | 45/59 (76.3%) | 50/59 (84.7%) |
+| Break marker's word at the top of its page | 33/140 (23.6%) | 31/140 (22.1%) |
+| Break marker's word on the right page | 46/140 (32.9%) | 47/140 (33.6%) |
+
+Both renderers score low on the markers. The likely reason is that most of these documents use Calibri or Cambria, which neither has here (§9.1 item 1). CMeDit stays within 1.5 points of LibreOffice on every measure, and is ahead on page counts.
+
+### What the reviews changed
+
+The four Fable reviews (contracts; layout and memory; features and security; release) found these, all fixed before the flip:
+
+- **Footnote queue (Review #2).** Each checkpoint copied the pending queue, so a crafted file paginated in O(pages × queue) memory. The queue is now shared by tail and capped at 1 024.
+- **Cancellation (Review #2).** A killed job survived its cancellation and posted wrong results. Reads now use `trySync`; `docs/plans/bench/DocxKill.hs` kills jobs at 1 000 points.
+- **Highlight-cache leak (Review #2).** It chained an `Editor` per frame behind every derived view.
+- **Repeated object parsing (Review #3).** An object part was parsed once per reference: 10 GB from a 1.7 MB file. Parts are now memoised under a whole-document object budget.
+- **Chart number formats (Review #3).** They cost quadratic time, which hung the page.
+- **Unbounded object text (Review #3).** Text in math, charts, WordArt and no-wrap text boxes had no cap.
+- **VML coordinates (Review #3).** A zero `coordsize` blew geometry up to 2.6 GB.
+- **Picture budget (Review #3).** Pictures were decoded first and only then measured against the page budget.
+- **Auto-fit tables (Review #4).** Lazy measures retained shaped units: 6.5 GB for a 73 KB file, now 155 MB.
+- **CJK fallback (Review #4).** The fallback face resolved to the run's own Latin family, so CJK text was invisible.
+- **`auto` on unshaped scripts (Review #4).** It chose pages for scripts the shaper cannot draw. It now chooses reflow for them, with a note.
+
+Two more came from measurement rather than review. DOCX scenes shared no glyph outlines; sharing them per program and GID cut scene heap by 90% with byte-identical pixels. The 400 000-entry archive took 1.9 s to open, and the parser's part of that is now about 170 ms.
+
+### Deviations and known gaps
+
+- **Right-to-left and complex scripts** (Hebrew, Arabic, the Indic scripts, Thai, …) are not shaped. `auto` keeps such documents in the reflow view with a note; `docx-view = page` or Alt+T shows the unshaped pages.
+- **Followed LibreOffice, not Word.** Space-before at a page top after a hard page break follows LibreOffice (it is dropped), because Word could not be measured. Word probably keeps it in full.
+- **Followed Word, not LibreOffice.**
+  - Vertical `inside`/`outside` float alignment follows Word: `outside` is the bottom on odd pages. LibreOffice puts both at the top. Neither has been checked against real Word.
+  - Group shapes are drawn at their stated `chExt` sizes, as Word draws them; LibreOffice stretches the children to fill the group.
+- **Unexplained misses.** Two Tier 1 table fixtures (`t1_table_spans_borders`, `t1_table_widths`) still differ from LibreOffice in ways not traced to a Word rule.
+- **Font collections.** The font loader reads only a TTC's first face, which affects CJK glyph forms and Cambria Math on Windows.
+- **Selection.** Text in a chart or an equation is not selectable; text in a text box is.
+- **Image-only documents** open with an empty reflow view and a note.
+- **Contract modules.** `Cmedit.DocObject` and `Cmedit.DocLayoutTypes` are contract modules not in §4's list. SmartArt has no module of its own; the cached drawing is rendered inside `Cmedit.DocxDraw`.
+- **Reflow view.** It is still the single-member `Cmedit.Docx` mapping and is not routed through `DocModel` (§11). Both views resolve the same body part (`docxBodyResolve`).
+

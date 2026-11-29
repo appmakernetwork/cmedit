@@ -5,7 +5,7 @@
 -- ('LayoutEnv'), one laid-out page ('PageLayout') and what the painter
 -- needs beside it ('PaintEnv').
 --
--- __Frozen contract__ (@docs\/plans\/incomplete\/0043-contracts.md@).
+-- __Frozen contract__ (@docs\/plans\/completed\/0043-contracts.md@).
 --
 -- __Why these are not in "Cmedit.DocLayout".__ That module is workstream
 -- C's implementation and will churn for weeks; the editor (workstream G)

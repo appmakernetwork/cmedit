@@ -6,7 +6,7 @@
 -- query and unit helpers every parser shares, and the
 -- @mc:AlternateContent@ rule.
 --
--- __Frozen contract__ (@docs\/plans\/incomplete\/0043-contracts.md@). It is
+-- __Frozen contract__ (@docs\/plans\/completed\/0043-contracts.md@). It is
 -- the type the parse-side hand-off is written in: workstream A walks a part
 -- and hands an 'Element' to the object workstreams' parsers
 -- (@Cmedit.DocxDraw.parseDrawing@, @Cmedit.Chart.parseChart@,

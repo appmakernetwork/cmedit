@@ -275,8 +275,8 @@ with `--floor` for the floor figures):
 | Pagination rate | **190–300 pages/s** | ≥ 50 pages/s |
 | Hostile corpus (`gen_hostile.py`) | **0** exceptions, at most **0.31 s** per file | 0 exceptions, ≤ 1 s per file |
 | Truncation & bit-flip fuzz (`fuzz_docx.py`) | **0** exceptions | 0 exceptions, bounded time |
-| Bounds-checked raster (`-DRASTER_SAFE`) | **516** files, clean | 0 out-of-range accesses |
-| Word markers (`word_markers.py score`) | **2 / 2** Word-saved files agree | within 5 points of LibreOffice's score |
+| Bounds-checked raster (`-DRASTER_SAFE`) | **516** files, clean (`DocLayoutCheck` built `-O1 -DRASTER_SAFE`, every page at 72 dpi; pinned, hostile, fuzz and the Review #3 adversarial fixtures; 90 s per file, so two files over 3 000 pages were only partly covered) | 0 out-of-range accesses |
+| Word markers (`word_markers.py score`) | 59 Word-saved files: `<Pages>` exact **50/59** (LibreOffice 45/59); marker at page top **31/140** (LO 33/140); on the right page **47/140** (LO 46/140) | within 5 points of LibreOffice's score |
 
 Notes on reading the table:
 
@@ -290,9 +290,14 @@ Notes on reading the table:
   (LibreOffice's PDF export truncates glyph widths to 1/1000 em). At 2/255 the
   metric measures sub-pixel phase; positions are the structural metric's job,
   and there the displacement p95 is 0.581 pt. See the note under plan §9.2.
-- **The Word-marker figure is a smoke test.** Only n = 2 Word-saved files were
-  available on this host (see the inventory above), so it shows agreement on
-  those two and says little about Word fidelity in general.
+- **The Word-marker corpus is the user's own documents.** There are 59 Word-saved
+  files, 514 pages, and 46 of them carry `lastRenderedPageBreak`. They were
+  copied under anonymous names to `~/.cache/cmedit-work/p43/realworld/` and are
+  never committed. Both renderers score low on the markers, most likely because
+  the Calibri and Cambria these documents use are not installed, so each
+  renderer substitutes fonts and its line breaks drift. CMeDit stays within 1.5
+  points of LibreOffice on every measure and beats it on page counts. (The
+  inventory above was the first, two-file scan.)
 
 ## DrawingML Preset Fidelity Audit (Workstream D)
 

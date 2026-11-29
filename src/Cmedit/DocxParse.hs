@@ -5,7 +5,7 @@
 -- the entry point the driver calls.
 --
 -- __'Package', 'docxPartsToRead' and the signature of 'parseDocx' are a
--- frozen contract__ (@docs\/plans\/incomplete\/0043-contracts.md@);
+-- frozen contract__ (@docs\/plans\/completed\/0043-contracts.md@);
 -- workstream A owns the body of 'parseDocx' and everything behind it
 -- (@Cmedit.Opc@, @Cmedit.DocxStyle@, @Cmedit.DocxNum@).
 --

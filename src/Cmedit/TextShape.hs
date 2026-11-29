@@ -6,7 +6,7 @@
 -- break.
 --
 -- __The types and signatures in this module are a frozen contract__ (see
--- @docs\/plans\/incomplete\/0043-contracts.md@). Workstream B owns the
+-- @docs\/plans\/completed\/0043-contracts.md@). Workstream B owns the
 -- /bodies/: every exported type and signature is frozen; a signature change
 -- goes through the coordinator.
 --

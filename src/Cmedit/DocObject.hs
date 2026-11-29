@@ -4,7 +4,7 @@
 -- the result every one of them returns, and the text callback they draw
 -- labels and symbols through.
 --
--- __Frozen contract__ (@docs\/plans\/incomplete\/0043-contracts.md@). It is
+-- __Frozen contract__ (@docs\/plans\/completed\/0043-contracts.md@). It is
 -- a module of its own, rather than part of any one renderer, so that
 -- "Cmedit.Chart" (workstream E), "Cmedit.MathLayout" (F), "Cmedit.DocxDraw"
 -- (D) and the painter (C) can each import it without importing each other.

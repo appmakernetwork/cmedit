@@ -813,7 +813,7 @@ in `README.md`; the cross-cutting structure that matters when editing:
   frozen contracts, changed only by the coordinator; `Drawing`, `ChartIR`
   and `MathIR` belong to their renderers, which may extend them provided
   `foldBlocks`, `objectImages`, `forceDocModel` and `docFaceNeeds` stay
-  complete for what is added. `docs/plans/incomplete/0043-contracts.md` is
+  complete for what is added. `docs/plans/completed/0043-contracts.md` is
   the guide to what crosses the module boundaries (units, break rules,
   section rules, the progress order, who crops a picture); the Haddock is
   the authority on a field. The rules that hold the stack together:

@@ -7,7 +7,7 @@
 --
 -- __The signatures of 'mkLayoutEnv', 'initialPageStart', 'layoutPage',
 -- 'pageStarts' and 'pageStartsFrom' are a frozen contract__
--- (@docs\/plans\/incomplete\/0043-contracts.md@); the types they mention
+-- (@docs\/plans\/completed\/0043-contracts.md@); the types they mention
 -- live in "Cmedit.DocLayoutTypes" so the editor can hold them without
 -- depending on this module's implementation. The other exports are the
 -- painter's ("Cmedit.DocPaint") and the oracle's.
