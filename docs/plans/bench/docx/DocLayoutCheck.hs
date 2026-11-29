@@ -77,6 +77,7 @@ data Opts = Opts
   , oPages :: Maybe FilePath
   , oDpi   :: Double
   , oIn    :: Maybe FilePath
+  , oRss   :: Maybe Int
   }
 
 parseArgs :: [String] -> Opts -> Opts
@@ -86,6 +87,11 @@ parseArgs as o = case as of
   ("--dpi" : d : r) -> parseArgs r o { oDpi = read d }
   ("--timing" : r) -> parseArgs r o
   ("--heap" : r) -> parseArgs r o { oHeap = True }
+  -- --rss-bar MB: fail (exit 1, after everything else) when the peak
+  -- resident size once the document is paginated (the layout environment,
+  -- every checkpoint and page 1, what the page view holds) is over MB.
+  -- Linux only (/proc/self/status VmHWM).
+  ("--rss-bar" : m : r) -> parseArgs r o { oRss = Just (read m) }
   -- --shift-px X: render the pages moved X device pixels right (to measure
   -- what a sub-pixel offset alone costs the pixel comparison).
   ("--shift-px" : x : r) -> parseArgs r o { oShift = read x }
@@ -96,7 +102,7 @@ main :: IO ()
 main = do
   hSetBuffering stderr LineBuffering
   args <- getArgs
-  let o = parseArgs args (Opts False 0 Nothing Nothing 96 Nothing)
+  let o = parseArgs args (Opts False 0 Nothing Nothing 96 Nothing Nothing)
   path <- maybe (hPutStrLn stderr "usage: DocLayoutCheck --dump OUT.json [--pages-dir DIR --dpi 96] INPUT.docx" >> exitFailure) pure (oIn o)
   t0 <- getMonotonicTime
   bytes <- BS.readFile path
@@ -130,6 +136,15 @@ main = do
     , " ms; page 1 ready ", ms tFonts t4, " ms (excluding discovery); paginate ", ms t3 t5, " ms = "
     , showFFloat (Just 1) (fromIntegral n / max 1e-9 (t5 - t3)) "", " pages/s" ]
   forM_ (DM.dmNotes dm ++ ftNotes ft) (\s -> hPutStrLn stderr ("  note: " ++ s))
+  hwm <- peakRssMB
+  rssOK <- case (oRss o, hwm) of
+    (Just bar, Just mb) -> do
+      hPutStrLn stderr ("  peak RSS after pagination: " ++ show mb ++ " MB  [bar <= " ++ show bar ++ " MB] -> "
+                        ++ (if mb <= bar then "PASS" else "FAIL"))
+      pure (mb <= bar)
+    (Just _, Nothing) -> hPutStrLn stderr "  peak RSS: unavailable (no /proc/self/status)" >> pure True
+    (Nothing, Just mb) -> hPutStrLn stderr ("  peak RSS after pagination: " ++ show mb ++ " MB") >> pure True
+    _ -> pure True
   let layouts = [ fst (layoutPage env dm s) | s <- sts ]
   forM_ (oDump o) $ \out -> do
     let penv = PaintEnv { peEnv = env, peImage = const Nothing, peSvg = const Nothing, peTotalPages = Just n, peSectPages = const Nothing }
@@ -177,7 +192,17 @@ main = do
       r <- try (BS.writeFile (dir </> name) (encodePng img)) :: IO (Either SomeException ())
       either (\e -> hPutStrLn stderr ("page " ++ show k ++ ": " ++ show e)) pure r
   _ <- pure (oDpi o)
-  pure ()
+  when (not rssOK) exitFailure
+
+-- The process's peak resident size so far, in MB (Linux).
+peakRssMB :: IO (Maybe Int)
+peakRssMB = do
+  r <- try (readFile "/proc/self/status") :: IO (Either SomeException String)
+  pure $ case r of
+    Right st -> case [ w | l <- lines st, ("VmHWM:" : w : _) <- [words l] ] of
+      (w : _) | [(kb, "")] <- reads w -> Just (kb `div` 1024)
+      _ -> Nothing
+    Left _ -> Nothing
 
 ------------------------------------------------------------------------------
 -- The package

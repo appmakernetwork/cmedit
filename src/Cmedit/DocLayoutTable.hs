@@ -110,12 +110,16 @@ measureTable mm t =
   let grid = tblGrid t
       n = length grid
       cells = [ c | r <- toList (Seq.take 2000 (tblRows t)), c <- toList (rowCells r), cellRowSpan c > 0 ]
-      measured = [ (c, mm (max 1 (spanW c)) (cellBlocks c)) | c <- cells ]
+      -- Strict pairs throughout: the result is kept for the document's
+      -- lifetime ('leTables'), and a lazy component would hold the measured
+      -- cells' shaped units alive with it.
+      measured = [ (c, forceP (mm (max 1 (spanW c)) (cellBlocks c))) | c <- cells ]
+      forceP (a, b) = a `seq` b `seq` (a, b)
       spanW c = sum (take (cellGridSpan c) (drop (cellGridCol c) grid))
       marg c = cmLeft (cellMar c) + cmRight (cellMar c)
       single = foldl' (\m (c, (lo, hi)) ->
                          if cellGridSpan c == 1 && cellGridCol c < n
-                           then IM.insertWith (\(a, b) (x, y) -> (max a x, max b y)) (cellGridCol c) (lo + marg c, hi + marg c) m
+                           then IM.insertWith (\(a, b) (x, y) -> forceP (max a x, max b y)) (cellGridCol c) (forceP (lo + marg c, hi + marg c)) m
                            else m) IM.empty measured
       base = [ IM.findWithDefault (0, 0) g single | g <- [0 .. n - 1] ]
       spread acc (c, (lo, hi)) =
@@ -125,8 +129,9 @@ measureTable mm t =
             needHi = hi + marg c - sum (map snd cur)
             addEach x = if x > 0 then x `div` fromIntegral k + 1 else 0
             upd = [ (a + addEach needLo, b + addEach needHi) | (a, b) <- cur ]
-        in if cellGridSpan c > 1 && g0 < n then take g0 acc ++ upd ++ drop (g0 + k) acc else acc
-  in foldl' spread base measured
+        in if cellGridSpan c > 1 && g0 < n then forcePairs (take g0 acc ++ upd ++ drop (g0 + k) acc) else acc
+      forcePairs xs = foldr (\(a, b) r -> a `seq` b `seq` r) () xs `seq` xs
+  in forcePairs (foldl' spread (forcePairs base) measured)
 
 -- | The widths of a table's grid columns in a column of a width.
 columnWidths :: Maybe [(Twip64, Twip64)] -> Table -> Twip64 -> [Twip64]

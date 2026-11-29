@@ -80,6 +80,7 @@ module Cmedit.TextShape
   , runMetrics
   , faceMetrics
   , zeroWidthChar
+  , missingGlyphEm
     -- * Line breaking
   , BreakOpp(..)
   , Breaks
@@ -845,7 +846,9 @@ shapeRun ft rp txt
                 | otherwise =
                     let baseAdv = case mFace of
                           Nothing -> if pgIsNoSpace p then 0 else quantEm 0.5 gEm
-                          Just f  -> quantEm (advanceEm (dfFont f) (pgGid p)) gEm
+                          Just f
+                            | pgGid p == 0 -> quantEm (missingGlyphEm (dfFont f)) gEm
+                            | otherwise -> quantEm (advanceEm (dfFont f) (pgGid p)) gEm
                         kAdv = case (mFace, rest) of
                           (Just f, p' : _)
                             | kern && not (pgIsZw p') && not (pgIsNoSpace p) ->
@@ -857,6 +860,13 @@ shapeRun ft rp txt
                         sp = if pgIsNoSpace p then 0 else spacing
                     in max 0 (min maxAdvance (scaled + sp))
           in ShapedGlyph (pgGid p) adv (pgChar p) (pgChars p) : go rest
+
+-- | The advance, in ems, of a character the face has no glyph for (drawn
+-- as glyph 0, the missing-glyph box): the face's own @.notdef@ advance,
+-- held to between half an em and one em so the box is neither a sliver
+-- (Nimbus Sans: 0.28 em) nor wider than a CJK ideograph.
+missingGlyphEm :: Font -> Double
+missingGlyphEm f = let e = advanceEm f 0 in if isNaN e then 0.5 else max 0.5 (min 1 e)
 
 -- A glyph's advance in ems.
 advanceEm :: Font -> Int -> Double

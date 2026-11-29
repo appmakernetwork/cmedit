@@ -12,7 +12,10 @@
 -- Spec.hs calls 'docLayoutSpec' with its own @check@.
 module DocLayoutSpec (docLayoutSpec) where
 
+import Control.Exception (evaluate)
 import Data.Foldable (toList)
+import GHC.Stats (GCDetails(..), RTSStats(..), getRTSStats, getRTSStatsEnabled)
+import System.Mem (performMajorGC)
 import qualified Data.IntMap.Strict as IM
 import qualified Data.IntSet as IS
 import Data.List (foldl', nub, sort, sortOn)
@@ -29,7 +32,12 @@ import Cmedit.DocPaint (paintPage)
 import Cmedit.Geom (Rect(..))
 import Cmedit.PageGlyph (PageGlyph(..))
 import Cmedit.Scene (Cmd(..), Color(..), Scene(..), black)
-import Cmedit.TextShape (emptyFaceTable)
+import qualified Data.ByteString as BS
+import qualified Data.Map.Strict as M
+import System.Directory (doesFileExist)
+import Cmedit.Font (parseFont)
+import Cmedit.Scene (Glyph(..))
+import Cmedit.TextShape (DocFace(..), FaceId(..), FaceTable(..), emptyFaceTable)
 
 ------------------------------------------------------------------------------
 -- The builder
@@ -147,6 +155,8 @@ docLayoutSpec check = do
   floatTests check
   paintTests check
   reviewTests check
+  memoryTests check
+  missingGlyphTests check
   fuzzTests check
 
 ------------------------------------------------------------------------------
@@ -784,6 +794,61 @@ reviewTests check = do
     isPrefixOfL [] _ = True
     isPrefixOfL _ [] = False
     isPrefixOfL (x : xs) (y : ys) = x == y && isPrefixOfL xs ys
+
+-- Review #4 B1: the auto-fit measurements kept in the environment for the
+-- document's lifetime hold numbers, not the measured cells' shaped units.
+-- (Needs the RTS stat counters, +RTS -T, as the suite runs with.)
+memoryTests :: (String -> Bool -> IO ()) -> IO ()
+memoryTests check = do
+  on <- getRTSStatsEnabled
+  if not on then check "doclayout: auto-fit measurements retain no units (no RTS stats; skipped)" True else do
+    let cellTxt = T.replicate 40 "lorem "
+        autoT = BTable (Table [pt 100, pt 100, pt 100, pt 100] TwAuto TblAutoFit AlLeft 0 0 noBoxBorders
+                         (Seq.fromList [ rowOf [ cellOf c 1 [txt cellTxt] | c <- [0 .. 3] ] | _ <- [1 .. 25 :: Int] ]))
+        dm = docOf sp0 (concat (replicate 12 [autoT, txt "between"]))
+        env = envOf dm
+        live = gcdetails_live_bytes . gc <$> (performMajorGC >> getRTSStats)
+    _ <- evaluate (length (show dm))
+    l0 <- live
+    -- Paginate (which reads the measurements as layout needs them) and keep
+    -- the environment alive across the collection.
+    n <- evaluate (length (pageStarts env dm))
+    l1 <- live
+    total <- evaluate (sum [ a + b | k <- [0 .. 23], Just cols <- [tableMeasure env k], (a, b) <- cols ])
+    check "doclayout: auto-fit measurements retain no shaped units"
+      (n > 1 && total > 0 && l1 < l0 + 4 * 1024 * 1024)
+
+-- Review #4 S2: a character no face has is drawn as a missing-glyph box (the
+-- face's empty .notdef replaced), at a sensible advance, with a page note.
+-- Skipped when the system font is absent.
+missingGlyphTests :: (String -> Bool -> IO ()) -> IO ()
+missingGlyphTests check = do
+  let path = "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf"
+  ex <- doesFileExist path
+  mf <- if ex then either (const Nothing) Just . parseFont <$> BS.readFile path else pure Nothing
+  case mf of
+    Nothing -> check "docpaint: missing glyphs (no Liberation Sans; skipped)" True
+    Just f -> do
+      let face = DocFace (FaceId 1) f 1 False False False Nothing 0
+          ft = FaceTable (IM.singleton 1 face) M.empty [FaceId 1] 1 []
+          paintOf t =
+            let dm = docOf sp0 [txt t]
+                env = mkLayoutEnv ft dm
+                pl = fst (layoutPage env dm (initialPageStart dm))
+            in (pl, paintPage (PaintEnv env (const Nothing) (const Nothing) Nothing (const Nothing)) dm pl)
+          (mpl, (msc, mgs)) = paintOf "a\x4E2D b"
+          (_, (osc, _)) = paintOf "ab"
+          glyphsOf sc = [ (k, p) | CGlyphs _ _ gl <- scCmds sc, Glyph _ k p <- gl ]
+          note = "some characters have no glyph in an installed font"
+          xs = [ pgX0 g | g <- mgs ]
+      check "docpaint: a character no face has is drawn as a box, with a page note"
+        (length (glyphsOf msc) == 4 && length (filter (not . null . snd) (glyphsOf msc)) == 3
+           && note `elem` scNotes msc && note `notElem` scNotes osc
+           && T.concat (map pgText mgs) == "a\x4E2D b" && T.concat (pageText mpl) == "a\x4E2D b")
+      check "docpaint: the missing glyph takes at least half an em"
+        (case xs of
+           (_ : x1 : x2 : _) -> x2 - x1 >= 5.5 - 0.01
+           _ -> False)
 
 fuzzTests :: (String -> Bool -> IO ()) -> IO ()
 fuzzTests check = do

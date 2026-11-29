@@ -109,7 +109,7 @@ itemCmds = itemCmdsC M.empty
 
 itemCmdsC :: BoxCache -> PaintEnv -> DocModel -> Int -> Item -> ([Cmd], [String])
 itemCmdsC cache pe dm depth it = case it of
-  ItGlyphs pr -> (runCmds ft pr, [])
+  ItGlyphs pr -> (runCmds ft pr, [ missingGlyphNote | any ((== 0) . lgGid) (prGlyphs pr) ])
   ItRect b c
     | bxW b > 0 && bxH b > 0 -> ([CFill identityA NonZero (PSolid c) (rectPath (pt (bxX b)) (pt (bxY b)) (pt (bxW b)) (pt (bxH b)))], [])
     | otherwise -> ([], [])
@@ -127,6 +127,11 @@ itemCmdsC cache pe dm depth it = case it of
     in ([CTransform m clipped | not (null cs)], ns)
   where
     ft = leFaces (peEnv pe)
+
+-- Said once per page (notes are deduplicated) when a character was drawn
+-- as glyph 0: no face in its chain has it.
+missingGlyphNote :: String
+missingGlyphNote = "some characters have no glyph in an installed font"
 
 -- Quarter turns clockwise on the y-down page.
 turnA :: Int -> Affine

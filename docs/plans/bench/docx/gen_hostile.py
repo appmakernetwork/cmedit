@@ -539,6 +539,31 @@ def write_h_corrupt_zip(path):
         fh.write(bytes(data[:-64]))
 
 
+_AUTOFIT_TXT = ("lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod tempor " * 3)[:200]
+
+
+def _autofit_table(rows, cols, text):
+    cell = f"<w:tc><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:tc>"
+    row = "<w:tr>" + cell * cols + "</w:tr>"
+    return '<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/></w:tblPr>' + row * rows + "</w:tbl><w:p/>"
+
+
+def h_autofit_tables():
+    # Review #4 B1: every cell of an auto-fit table is measured once for the
+    # document's lifetime; a lazy measurement kept every cell's shaped units
+    # (6 GB resident for this 73 KB file).
+    b = DocxBuilder(title="Hostile: 230 auto-fit tables of 50x4 cells")
+    b.add_raw(_autofit_table(50, 4, _AUTOFIT_TXT) * 230)
+    return b
+
+
+def h_autofit_small_many():
+    b = DocxBuilder(title="Hostile: 1440 small auto-fit tables among prose")
+    prose = "".join(f"<w:p><w:r><w:t>{_AUTOFIT_TXT} {i}</w:t></w:r></w:p>" for i in range(3))
+    b.add_raw((prose + _autofit_table(4, 3, _AUTOFIT_TXT)) * 1440)
+    return b
+
+
 HOSTILE_CASES = [
     ("h_ext_rel_http", "security", "External HTTP image/hyperlink TargetMode=External", h_ext_rel_http),
     ("h_ext_rel_file", "security", "External file:///etc/passwd TargetMode=External", h_ext_rel_file),
@@ -569,6 +594,8 @@ HOSTILE_CASES = [
     ("h_keepnext_chain", "layout", "keepNext chain of 159 paragraphs", h_keepnext_chain),
     ("h_tblheader_tall", "layout", "tblHeader repeating row taller than half a page", h_tblheader_tall),
     ("h_footnote_in_footnote", "cycle", "Footnote references inside footnotes & header", h_footnote_in_footnote),
+    ("h_autofit_tables", "memory", "230 auto-fit tables of 50x4 200-character cells (measurements must not retain shaping)", h_autofit_tables),
+    ("h_autofit_small_many", "memory", "1440 small auto-fit tables among prose", h_autofit_small_many),
     ("h_fldchar_deep10000", "nesting", "10000-deep nested fldChar begin/end", h_fldchar_deep10000),
     ("h_truncated_member", "corrupt", "Truncated word/document.xml member", write_h_truncated_member),
     ("h_corrupt_zip", "corrupt", "Bit-flipped and truncated ZIP container", write_h_corrupt_zip),

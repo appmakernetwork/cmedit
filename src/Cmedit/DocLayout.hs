@@ -76,7 +76,7 @@ import Cmedit.DocObject (ObjResult(..), TextExtent(..), TextKit(..))
 import Cmedit.Font (fontMatrix, glyphPath)
 import Cmedit.FontCore (Font(..))
 import Data.Bits (testBit)
-import Cmedit.Geom (Affine(..), Path, Pt(..), Rect(..), composeA, pathBounds, rectPath, scaleA, transformPath, translateA)
+import Cmedit.Geom (Affine(..), Path, Pt(..), Rect(..), Seg(..), composeA, pathBounds, rectPath, scaleA, transformPath, translateA)
 import Cmedit.MathLayout (layoutMath)
 import Cmedit.Scene (Cmd(..), Color(..), FillRule(..), Glyph(..), Paint(..), black, white)
 import Cmedit.TextShape
@@ -201,10 +201,29 @@ glyphRunCmds key ft fid em hs col pos = case lookupFace ft fid of
             sx = em * fromIntegral (max 1 hs) / 100
             shear = if dfSynthItalic f then Affine 1 0 0.21 1 0 0 else Affine 1 0 0 1 0 0
             base = composeA (scaleA sx (-em)) (composeA shear (fontMatrix fnt))
-            one dx (gid, x, y) = Glyph (composeA (translateA (x + dx) y) base) (key fid gid) (glyphPath fnt gid)
+            one dx (gid, x, y) = Glyph (composeA (translateA (x + dx) y) base) (key fid gid) (outline gid)
+            -- Glyph 0 stands for a character the face lacks: its own
+            -- .notdef outline, or a box when that is empty (Liberation and
+            -- the URW fonts draw nothing there).
+            outline gid
+              | gid == 0, null (glyphPath fnt 0) = missingBox fnt
+              | otherwise = glyphPath fnt gid
             copies = if dfSynthBold f then [0, em * 0.035] else [0]
             gl = [ one dx p | dx <- copies, p@(gid, _, _) <- pos, gid >= 0 ]
         in [CGlyphs (Affine 1 0 0 1 0 0) (PSolid col) gl | not (null gl)]
+
+-- A hollow missing-glyph box in the font's units (y up), as wide as
+-- 'missingGlyphEm' less a margin each side and 0.7 em tall: the outer
+-- square one way round and the inner the other, so it fills non-zero.
+missingBox :: Font -> Path
+missingBox fnt =
+  let Affine a _ _ _ _ _ = fontMatrix fnt
+      upem = if a > 0 && not (isInfinite (1 / a)) then 1 / a else 1000
+      w = missingGlyphEm fnt * upem
+      x0 = 0.1 * w; x1 = 0.9 * w; y0 = 0; y1 = 0.7 * upem
+      t = 0.06 * upem
+  in [ MoveTo (Pt x0 y0), LineTo (Pt x1 y0), LineTo (Pt x1 y1), LineTo (Pt x0 y1), ClosePath
+     , MoveTo (Pt (x0 + t) (y0 + t)), LineTo (Pt (x0 + t) (y1 - t)), LineTo (Pt (x1 - t) (y1 - t)), LineTo (Pt (x1 - t) (y0 + t)), ClosePath ]
 
 -- | An automatic text colour over a background: black, or white over a dark
 -- one.
@@ -1174,29 +1193,43 @@ layStory cx sc blocks start w avail force ctr pageRefs =
               , soH = h, soHText = flY fl - flLastExtra fl, soResume = resume, soCounter = flCounter fl, soRefs = reverse (flRefsOut fl)
               , soNotes = flPNotes fl }
 
+-- A min/max measurement in progress (strict, so nothing it read is kept).
+data MinMax = MinMax !Int !Twip64 !Twip64 !Twip64
+
 -- The minimum and maximum content widths of a story (for auto-fit tables):
 -- the widest unbreakable stretch, and the widest paragraph set on one line,
 -- each with its indents.
 storyMinMax :: Cx -> SCx -> Twip64 -> Seq Block -> (Twip64, Twip64)
-storyMinMax cx sc w bs = foldl' (\(a, b) (c, d) -> (max a c, max b d)) (0, 0) (map one (toList (Seq.take 200 bs)))
+storyMinMax cx sc w bs = go 0 0 (toList (Seq.take 200 bs))
   where
+    -- Strict throughout: the widths outlive the measurement (they are kept
+    -- in 'leTables' for the document's lifetime), and a lazy component would
+    -- keep every measured paragraph's shaped units alive with it.
+    go !a !b [] = (a, b)
+    go !a !b (blk : rest) = case one blk of
+      (c, d) -> go (max a c) (max b d) rest
     one blk = case blk of
       BPar p ->
         let us = take 20000 (parUnits cx sc w p 0 0 1)
             (il, ir, iF) = indents p
             ind = max 0 il + max 0 ir
             win = mkWin (cxRules cx) 0 us
-            -- widest stretch between break opportunities
-            (_, best, cur) = foldl' (\(k, bst, c) u ->
-                                        let brk = k > 0 && classAt win k /= NoBreak
-                                            c' = (if brk then 0 else c) + (if isHang u then 0 else uW u)
-                                        in (k + 1, max bst c', c')) (0 :: Int, 0, 0) us
-            total = sum [ if isTabUnit u then setDefaultTab (dmSettings (cxDM cx)) else uW u | u <- us ]
+            tabW = setDefaultTab (dmSettings (cxDM cx))
+            -- widest stretch between break opportunities, and the total
+            step (MinMax k bst c tot) u =
+              let brk = k > 0 && classAt win k /= NoBreak
+                  c' = (if brk then 0 else c) + (if isHang u then 0 else uW u)
+              in MinMax (k + 1) (max bst c') c' (tot + (if isTabUnit u then tabW else uW u))
+            MinMax _ best cur total = foldl' step (MinMax 0 0 0 0) us
             lblW = maybe 0 (\l -> measureRun (cxFT cx) (llProps l) (llText l)) (parList p)
-        in (max best cur + ind + max 0 iF, total + ind + max 0 iF + lblW)
+            !lo = max best cur + ind + max 0 iF
+            !hi = total + ind + max 0 iF + lblW
+        in (lo, hi)
       BTable t ->
         let cols = measureTable (\cw b -> storyMinMax cx sc cw b) t
-        in (sum (map fst cols), sum (map snd cols))
+            !lo = sum (map fst cols)
+            !hi = sum (map snd cols)
+        in (lo, hi)
     isTabUnit u = case uKind u of
       KTab _ -> True
       KPTab _ _ -> True
