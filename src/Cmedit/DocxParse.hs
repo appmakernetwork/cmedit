@@ -182,7 +182,7 @@ docxPartsToReadWith names rels ct =
           -- full chain of comparisons.
           plain = case (T.uncons base, T.uncons l) of
             (Just (b, _), Just (c, _)) ->
-              b `notElem` ("dsnftehcwDSNFTEHCW" :: String) && c `notElem` ("[_dD" :: String)
+              not (namedInitial b) && c /= '[' && c /= '_' && c /= 'd' && c /= 'D'
               && not (".rels" `T.isSuffixOf` l) && Just l /= body && not (S.member l relSources)
             _ -> False
           tier :: (Int, Int)
@@ -202,6 +202,15 @@ docxPartsToReadWith names rels ct =
                | "docprops/" `T.isPrefixOf` l = (7, 0)
                | otherwise = (8, 0)
       in (fst tier, snd tier, l)
+    -- The first letters of the named parts' file names (document, styles,
+    -- settings, numbering, fontTable, footnotes, footer, theme, endnotes,
+    -- header, comments, webSettings), either case.
+    namedInitial ch = case ch of
+      'd' -> True; 's' -> True; 'n' -> True; 'f' -> True; 't' -> True; 'e' -> True
+      'h' -> True; 'c' -> True; 'w' -> True
+      'D' -> True; 'S' -> True; 'N' -> True; 'F' -> True; 'T' -> True; 'E' -> True
+      'H' -> True; 'C' -> True; 'W' -> True
+      _ -> False
     -- "word/_rels/main.xml" (a .rels name less its suffix) to "word/main.xml".
     unRels p = case T.breakOnEnd "_rels/" p of
       (pre, rest) | not (T.null pre) -> T.dropEnd 6 pre <> rest
