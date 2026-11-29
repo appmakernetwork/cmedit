@@ -1,0 +1,31 @@
+# Architecture notes
+
+Per-subsystem design notes: the invariants, ownership contracts and traps
+that the code alone does not make obvious. `CLAUDE.md` at the repository root
+holds the cross-cutting architecture and imports this index; each file below
+is the authority for its subsystem.
+
+**Read the matching file before changing a subsystem**, including when the
+change is made from the hub (`Editor*.hs`), the driver (`App.hs`) or
+`Render.hs`, where most features are wired. **When a subsystem's design
+changes, update its file in the same commit.** Each file's **Covers:** line
+lists the modules it documents.
+
+| File | Covers |
+|---|---|
+| `render-terminal.md` | frame diff, scroll hints, REP, render cache, theme remap, capability probes, OSC 8/22/9 hints, URL opening |
+| `ui-chrome.md` | scroll bars, explorer/browser, config & Settings, menus, status bar, nav history, editing QoL, themes, About/help/manual, syntax highlighting |
+| `csv.md` | CSV table view and its three caches (`csvWidths`/`csvDirty`/`csvNl`) |
+| `images.md` | image view, PNG/JPEG/GIF/WebP decoders, kitty/sixel overlay, animation |
+| `jxl.md` | JPEG XL decoder **and the parallelism rules every decoder follows** |
+| `vector.md` | SVG view, `Scene`/`Geom` contract, rasteriser, fonts, `Jobs` |
+| `rtf-pager.md` | paged view for huge files, RTF view (selection model) |
+| `pdf.md` | PDF reading view, page view, `PageStrip`, `PdfRender` |
+| `docx-pages.md` | DOCX page view and the typesetting stack (plan 0043) |
+| `office-archives.md` | ZIP listings, DOCX/XLSX/EPUB/ODF reading views, formulas, CLI conversion |
+| `search.md` | workspace find/replace, document search, Go to Definition, Quick Open |
+| `lint.md` | external linters |
+| `journal-session.md` | crash journal, session restore, session snapshots |
+
+Plans, measurements and rejected experiments are in `docs/plans/`
+(`0000-INDEX.md`); these notes record the conclusions.

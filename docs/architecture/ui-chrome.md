@@ -1,0 +1,185 @@
+# UI chrome: scroll bars, explorer, browser, config & settings, menus, editing features, themes
+
+**Covers:** `src/Cmedit/Browser.hs`, `src/Cmedit/Menu.hs`, `src/Cmedit/Dialog.hs`, `src/Cmedit/About.hs`, `src/Cmedit/HelpCard.hs`, `src/Cmedit/Manual.hs`, `src/Cmedit/ConfigFile.hs`, `src/Cmedit/Syntax.hs`, `src/Cmedit/History.hs`
+
+The chrome and the small pure features around the views: scroll bars, the
+Open browser and explorer (`Cmedit.Browser`), config/recents
+(`Cmedit.ConfigFile`), Settings (`Cmedit.Dialog`), menus (`Cmedit.Menu`),
+themes, About/help/manual, and highlighting (`Cmedit.Syntax`).
+
+## Scroll bars
+- The right column is reserved per `scrollbar-vertical` (`cfgScrollBarV`,
+  default on): `computeLayout` folds it into `loVBarW` (1/0) once;
+  `csvViewportFor`/`searchRegion` subtract that, never a literal 1. Reserve
+  on *config*, never *content*, else wrap width oscillates with height.
+- `scrollBarInfo` returns `Nothing` when off, disabling drawing and
+  `scrollBarPress`/`scrollBarTo` together. `scrollBarInfo`/`scrollThumb`
+  (EditorState) are shared by `Render.drawVScroll` and the hub;
+  `edScrollDrag` swallows the mouse mid-drag. Under wrap the bar counts
+  buffer lines, not visual rows, deliberately (O(1) on huge files).
+- Horizontal (`scrollbar-horizontal`, `cfgScrollBarH`): a row above the
+  status bar (`loHBarRow`) only when the view scrolls sideways (CSV, or
+  unwrapped non-image text) and search isn't showing.
+  `hScrollBarInfo`/`Render.drawHScroll`/`edHScrollDrag` mirror the
+  vertical set. Track: `loTextLeft` (CSV: past the row gutter) to one short
+  of the corner if `loVBarW` is 1. CSV drag is cell-granular
+  (`Csv.csvXOff`); keys stay column-aligned.
+
+## Browser and explorer (`Cmedit.Browser`)
+- Open dialog (`FBrowser`): a lazy tree; listings round-trip
+  `EffBrowse`/`EffListDir` → `startBrowser`/`browserLoaded`; nodes are
+  addressed by path. `edBrowserPick` (Open Folder): Enter on a dir emits
+  `EffExplorerOpen`.
+- Explorer (`edExplorer`, `FExplorer`): same model
+  (`mkBrowserNoParent`), separate from `edBrowser`;
+  `EffExplorerOpen`/`EffExplorerList` → `explorerStart`/`explorerLoaded`.
+- **Every text/CSV/image draw and mouse hit-test must offset by
+  `loContentLeft`**: the panel shifts the document right (`sidebarWidth
+  ed`; `loTextLeft = loContentLeft + gutter`). 0 with no folder open.
+- Panel state is global (like `edBrowser`/`edMenu`): never in `Document`.
+- `edSidebarDrag` (divider), `edExpCollapsed` (one-column strip; Ctrl+B
+  expands and focuses from anywhere), `✕` → `DKConfirmCloseFolder`.
+  `fileMarkFor` (open/active/`●`/`◆`); `Render.fileKind` type tint applies
+  only to *unopened* files, state colours win.
+- Self-refresh: expanding always re-lists. `App.pollFs` (2 s focused, plus
+  focus-in) re-lists only expanded dirs whose hi-res mtime moved against
+  `drvDirMtimes` (recorded before every listing).
+- All listings land via `Browser.mergeChildren` (via
+  `Editor.mergeKeepSel`), keeping expanded subtrees and re-anchoring the
+  selection by path. Never call `fillChildren` directly, or a refresh
+  collapses the user's subtrees.
+- File ops: Ins/Ctrl+N `DKNewPath` (trailing `/` = folder), F2 `DKRename`,
+  Del `DKConfirmDelete`. The target is re-derived from the selection at
+  confirm (no Dialog payload). `EffCreatePath`/`EffRenamePath`/
+  `EffDeletePath` re-list the parent (`refreshExplorerDir`) and select the
+  result; `renamePaths` prefix-rewrites docs/recents/nav stops. Focus
+  returns via `backToExplorer` (Esc too, `cancelDialog`).
+
+## Config & recents (`Cmedit.ConfigFile`)
+- Leaf module (no Cmedit imports) so `Editor` imports it cycle-free. Owns
+  `Config`/`defaultConfig` and pure parsers for `~/.config/cmedit/config`
+  (`key = value`; bad lines become one-time warnings) and
+  `~/.config/cmedit/recent` (`line:col:path`, newest first, capped).
+- `main` loads config *before* CLI flags, so flags win.
+- `edRecent` is global: `touchRecent`/`recordRecent`; `doClose` records the
+  cursor, `setLoaded` restores it (`restoreRecentPos`); `MARecentFile`
+  spliced above Exit by `entriesFor`. Persist only when *path order*
+  changes (not cursor moves), plus on exit via `recentsForPersist` in a
+  `finally` (SIGTERM counts).
+- **Adding a config key** = extend `Config`/`applyKey`/`configFields`/
+  `configKeysHelp`, one `settingsSpec` row, one `applySettingRow` case.
+
+## Settings dialog (`DKSettings`, Ctrl+,)
+- Generic choice rows (`Dialog.Choice`: label, values, index, section
+  header, hint). Focus: fields → options → choices → buttons. Enter does
+  *not* confirm on a choice. Every change goes through `choiceChanged`;
+  renderer and mouse share `choiceCols`.
+- `EditorEdit.settingsSpec` is the **single source of truth** for row k;
+  `Editor.applySettingRow` interprets the same indices, updating config AND
+  live mirrors (wrap, line numbers, whitespace, CSV freeze).
+- `openSettings` reconciles session toggles *into* `edConfig` (rows show
+  effective values) and stashes it in `edSettingsStash`; Cancel/Esc
+  re-applies it through `applySettingRow`: one path for apply and revert.
+- Save: `EffSaveConfig` → `ConfigFile.updateConfigText`: in place, every
+  duplicate rewritten (the parser's last line wins), `#` comments and
+  unknown lines kept, absent keys appended only when non-default.
+
+## Menus
+- Always use `Editor.entriesFor ed mi`, never `Menu.entriesOf`, or the
+  dynamic menus break. `entriesFor`/`pruneEntries`: Window from open files;
+  Table View only for `.csv`/`.tsv`; Delete only with a selection; Revert
+  only when `revertAvailable`; Save All only with >1 file and unsaved
+  edits; the image view drops `imageDisabledFind`.
+- `runAction` guards the same actions so shortcuts (Ctrl+F/R/G, F3) are
+  inert too.
+- Mnemonics: `&` in titles and items (`F&ind`). `parseMnemonic`,
+  `menuTitleDisp`, `menuAccelFor` via `mnemonicChar`. Bar geometry uses the
+  display title, never raw `menuTitle`.
+- Menu and Dialog are Editor-independent data: never import `Editor`.
+
+## Stale files & Revert
+- Docs record disk mtime (`edDiskMtime`/`docDiskMtime`). Opening a menu
+  emits `EffStatFile` → `noteDiskMtime` → `edDiskChanged`. `App.pollFs`
+  (`fsPollDelayUs`, plus focus-in) stats every open doc → `noteDiskMtimes`.
+- `MARevert` → `EffRevert` → `revertLoaded` (confirms if dirty).
+- Re-opening an open file switches to it (`setLoadedNew`/`imageLoadedNew`
+  consult `findOpenIndex`); the driver canonicalises paths so CLI and
+  browser paths compare equal.
+
+## Editing features (pure `Editor` logic)
+- Line ops (duplicate, Alt+↑↓, delete, Alt+J) use `selLineSpan` (a
+  selection ending at col 0 excludes that line), guarded by
+  `lineOpBlocked`, pruned in CSV/image. `EKMoveLine` coalesces into one
+  undo.
+- Ctrl+/ comment via `Syntax.langComment`; `Input.otherKey` maps Kitty
+  Ctrl+punctuation back to `KCtrlChar`. Brackets: `TextBuffer.matchBracket`
+  (`maxBracketScan`), `bracketPair`, Ctrl+].
+- Find live highlight: `liveMatchSpans` → `expandLineCells`; capped count
+  via `refreshFindCount` (FDialog wrapper); `matchOrdinalMsg`.
+- Ctrl+Space completion (`edComplete`, drawn only when `edFocus == FEdit`):
+  all open buffers, active one outward from the cursor; an unhandled key
+  dismisses and passes through.
+- `edSavedEol`/`edSavedEnc` baseline EOL/BOM; every modified-flag
+  computation must compose `metaModified` (afterEdit, undo/redo, csvMod).
+- `statusRightInfo` builds the status text AND its `StatusZone`s in one
+  place; `statusClick` dispatches. `relabelEntry` rewrites EOL/BOM/theme
+  labels per doc.
+- Save fixups (`applySaveFixups`/`…All`; trim-trailing-whitespace,
+  final-newline) run in the driver's `EffSaveTo`/`EffSaveAll` as undoable
+  edits; CSV/image exempt.
+- Nav history (`edNavBack`/`edNavFwd`): `pushNavIfFar` before each
+  *user-initiated* jump (go to line, find, bracket, Ctrl+Home/End,
+  `openMatch`, quick open, recents, explorer/browser opens, MASwitchFile;
+  Alt+digits go through the action); same-file under `navFarLines` skip.
+  `navBack`/`navFwd` must use `openMatchRaw` (push-free), or the stacks
+  self-corrupt.
+- `edFindHist`/`edReplHist` persist in `~/.config/cmedit/history`,
+  show-escaped so multi-line terms survive; `histRecall` (draft stashed);
+  bounded by `pushHist` (`Cmedit.History`, see CLAUDE.md). `dlgPristine`: first
+  key replaces a seeded term; renames deliberately not pristine.
+
+## Themes
+- `Render.themeFor (resolvedTheme ed)` per frame. **Paint with
+  `resolvedTheme`, never `cfgTheme`**, or `auto` breaks. `thTokens` gives
+  each theme its syntax palette.
+- `theme = auto|dark-terminal|light-terminal|cherry-blossom|flashbang|`
+  `midnight|graphite` (old `dark`/`light` parse). `auto` uses
+  `edDetectedDark` (OSC 11, re-queried on focus-in), dark if no answer.
+- Picker `DKTheme`/`mkTheme` (one button per `themeChoices`); its eight
+  buttons are why rows wrap (`EditorState.buttonRows`, `buttonRowMaxW`,
+  shared by renderer, mouse, `dialogGeom`). `resolvedTheme` reads the
+  focused button, so preview is live and Esc restores by writing nothing;
+  Enter commits via `applyTheme`.
+- Terminal themes keep the terminal background; the forced four repaint via
+  `thRemap` (remap contract: see CLAUDE.md). Graphite's chrome sits *below* the
+  page (`gpBar` darker than `gpBase`), so its remap maps hardcoded `White`
+  panel grounds just above the page.
+- `EditorEdit.themeLabel` is config word and UI label: keep it parseable by
+  `applyKey`. Cursor colour (OSC 12) follows `resolvedTheme`.
+
+## About box, help card, manual
+- `Cmedit.About`: pure `aboutFrameCells width frame`, overlaid by
+  `Render.drawDialog` on `aboutCanvasH` blank lines (`aboutCanvasMinW`).
+  Ticks at `aboutTickUs` only while `aboutAnimating`; `tickAbout` no-ops at
+  the end so a settled box costs nothing; `openAbout` resets.
+- `Cmedit.HelpCard` (F1, `DKHelp`) is the same mechanism
+  (`helpFrameCells`, `helpCanvasMinW`). Both must import `Cmedit.Types`
+  only (Editor and Render import them) and emit single-width glyphs (Spec
+  checks `charWidth == 1`). Keep the card curated; the manual is the
+  exhaustive reference.
+- `openManual` (EditorDoc; `DKHelp` btn 0, `MAManual`): read-only doc at
+  `manualPath` (`cmedit://Manual.md`: can't collide with canonical paths,
+  `.md` picks the lexer). `doClose`/`saveAsDialogFlow` special-case it
+  (never in recents; Save As seeds a plain name). `Cmedit.Help` is the
+  unrelated CLI `--help`.
+
+## Syntax highlighting (`Cmedit.Syntax`)
+- Lexers return one `Tok` per char plus a trailing `HlState` threaded
+  across lines. Only the visible window is lexed; line-start states come
+  from `HlCache` (`edHlCache`/`docHlCache`).
+- `HlCache` is **self-validating** (keeps its source line `Seq`, finds edits
+  pointer-equality-first). Never add invalidation calls.
+  `Render.refreshHighlight` persists it (from `App.renderNow`); old states
+  are re-adopted once a recomputed state converges.
+- Only `langForPath` extensions are lit. Keep lexers cheap (per visible
+  line). Lines over `maxHlLine` render unstyled, state passing through.

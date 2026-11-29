@@ -561,6 +561,9 @@ an `Effect` for the thin IO driver to perform. Rendering is pure too —
 `renderFrame` diffs it against the previously displayed frame. This keeps the
 logic unit-testable without a terminal.
 
+Design notes for each subsystem (the invariants and traps behind the code)
+are in [`docs/architecture/`](docs/architecture/README.md).
+
 | Module | Responsibility |
 | --- | --- |
 | `Cmedit.Types` | Shared types: keys, mouse, colours, styles, cells |
