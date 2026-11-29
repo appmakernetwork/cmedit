@@ -217,6 +217,10 @@ escape sequences and the POSIX `termios` API.
   **Alt+T** shows the archive listing underneath — with Alt+T again coming back
   (for a Word document, Alt+T switches to its pages instead, below, and
   View ▸ Archive Contents shows the listing).
+  Any failure at any stage falls back to that listing with a note saying why, so
+  a damaged file still opens. Only the members a format needs are ever
+  decompressed, so a 1 GB `.docx` full of photographs costs the members its
+  text lives in and no more.
 - **Word page view**: a `.docx` can also be shown as its *pages*, typeset
   from the document by cmedit itself — styles, numbering, tables, headers and
   footers, pictures, shapes, charts and equations, in the document's fonts or
@@ -228,12 +232,11 @@ escape sequences and the POSIX `termios` API.
   as it is ready, the status bar counts the rest as they arrive
   (`Page 3/37…`), and a jump past them lands when they get there. **Alt+T**
   switches between the pages and the reflowed text on the same paragraph.
-  `docx-view = auto|page|reflow` chooses how a `.docx` opens (reflow by
-  default for now).
-  Any failure at any stage falls back to that listing with a note saying why, so
-  a damaged file still opens. Only the members a format needs are ever
-  decompressed, so a 1 GB `.docx` full of photographs costs the members its
-  text lives in and no more.
+  `docx-view = auto|page|reflow` chooses how a `.docx` opens: `auto`, the
+  default, shows the pages when the terminal draws pixels and the text
+  otherwise, and always the text for a right-to-left or complex-script
+  document (Hebrew, Arabic, Thai, the Indic scripts, …), which the page view
+  cannot lay out yet.
 - **Six themes plus auto**: `theme = light-terminal` in the config (or
   View ▸ Theme to pick one live, with preview) swaps the syntax palette for one readable on
   light terminal backgrounds; dark-terminal and light-terminal keep your

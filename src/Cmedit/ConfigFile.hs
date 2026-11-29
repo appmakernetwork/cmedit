@@ -152,9 +152,10 @@ defaultConfig = Config
   , cfgPdfView        = PageViewAuto
   , cfgPdfFit         = PageFitPage
   , cfgPdfDrag        = PageDragZoom
-    -- reflow until the page view's oracle bars hold (plan 0043 §6.2): a
-    -- slightly-off page as the default would regress on the reflow view
-  , cfgDocxView       = PageViewReflow
+    -- pages when the terminal draws pixels, the text otherwise (and always
+    -- for a script the page view cannot lay out); flipped from reflow once
+    -- plan 0043's oracle bars held (§6.2, Fable review #4)
+  , cfgDocxView       = PageViewAuto
   , cfgDebugStats     = False
   , cfgLint           = True
   , cfgLintOn         = [ (linId l, linDefaultOn l) | l <- linters ]
@@ -326,9 +327,11 @@ configKeysHelp =
   , "                     Word document's page view too."
   , "docx-view = auto|page|reflow"
   , "                     Open a Word document (.docx) as laid-out pages or as"
-  , "                     reflowed text (default). 'auto' shows pages when the"
-  , "                     terminal can draw pixels. Alt+T switches either way;"
-  , "                     View > Archive Contents shows the archive."
+  , "                     reflowed text. 'auto' (default) shows pages when the"
+  , "                     terminal can draw pixels and the text otherwise, and"
+  , "                     always the text for right-to-left or complex-script"
+  , "                     documents. Alt+T switches either way; View > Archive"
+  , "                     Contents shows the archive."
   , "debug-stats = BOOL   Show live session counters (frame time, heap, jobs)"
   , "                     on the status bar (default off). For a one-shot"
   , "                     summary instead, run with --stats-on-exit."

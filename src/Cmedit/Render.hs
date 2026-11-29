@@ -2430,7 +2430,14 @@ drawStatus th ed lo arr = do
   drawStr arr cols rows r (strCells prefix + strCells name) (thStatus th) ro
   -- transient status message just after the filename
   when (not (null status)) $
-    drawStr arr cols rows r (strCells left + 2) (thStatusKey th) status
+    -- cut so it stops two cells short of the right-hand zones, instead of
+    -- running into them ("Alt+T to reaPage 1/5")
+    let start = strCells left + 2
+        room = max 0 (cols - strCells right - 2 - start)
+        shown | strCells status <= room = status
+              | room <= 1 = ""
+              | otherwise = takeCells (room - 1) status ++ "\x2026"
+    in drawStr arr cols rows r start (thStatusKey th) shown
   drawStr arr cols rows r (max 0 (cols - strCells right)) (thStatus th) right
 
 shortName :: FilePath -> String
@@ -2481,7 +2488,7 @@ drawHints th ed lo arr = do
          [ ("^G", "GoTo") | Rtf.rtfSectionCount rd > 0 ] ++
          [ ("\x2191\x2193", "Scroll"), ("drag", "Select"), ("^F", "Find")
          , ("^C", "Copy")
-         , ("A+T", if Rtf.rtfDerived rd then "Archive" else "Markup")
+         , ("A+T", if isJust (edDocx ed) then "Pages" else if Rtf.rtfDerived rd then "Archive" else "Markup")
          , ("^O", "Open"), ("^W", "Close"), ("^Q", "Quit"), ("F10", "Menu") ]
        | otherwise = case edImage ed of
        Just _ ->

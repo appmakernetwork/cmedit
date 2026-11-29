@@ -25,10 +25,10 @@ Checks:
   e. Switching to another file cancels a pagination in progress (no CPU
      spent while away); switching back resumes it and it finishes.
 
-With the M0 placeholder engine every document is one blank page, so the
-page-turning and selection checks run only where the document turns out
-to have more pages or text; the structure is the same once the real
-typesetter lands, and the pass/fail assertions tighten by themselves.
+  f. No docx-view line in the config (the default, auto): a no-reply
+     terminal opens the reflowed text, a fake kitty switches it to a page
+     placement once the replies arrive, and a Hebrew document stays text
+     (and says why) even then.
 
     python3 docs/plans/bench/pty_docx.py
 
@@ -366,12 +366,71 @@ def scenario_switch_resume():
         shutil.rmtree(home, ignore_errors=True)
 
 
+def scenario_default():
+    home, p = setup("")
+    try:
+        s = RawSession(home, [p], rows=ROWS, cols=COLS)
+        try:
+            s.pump(1.5)
+            check(status(s) is None, "the default opened pages on a terminal that draws no pixels")
+            check(not placements(s), "a pixel placement was sent to a silent terminal")
+            kitty_replies(s)
+            check(s.until(lambda: bool(placements(s)), 15), "the default did not switch to the pages once pixels were known")
+            check(s.wait_screen("Page 1/", 5), "the page view status is missing")
+            s.send(CTRL_Q)
+            check(s.wait_exit(5), "did not quit")
+        finally:
+            s.close()
+        # a right-to-left document stays text under the default, pixels or not
+        heb = os.path.join(home, "hebrew.docx")
+        write_docx(heb, ["\u05e9\u05dc\u05d5\u05dd \u05e2\u05d5\u05dc\u05dd", "second paragraph"])
+        s = RawSession(home, [heb], rows=ROWS, cols=COLS)
+        try:
+            kitty_replies(s)
+            s.pump(2.0)
+            check(status(s) is None and not placements(s), "the default opened the pages of a Hebrew document")
+            check("Hebrew" in s.screen.text(), "no note says why the pages are not shown")
+            s.send(ALT_T)
+            check(s.wait_screen("Page 1/", 5), "Alt+T did not show the pages anyway")
+            s.send(CTRL_Q)
+            check(s.wait_exit(5), "did not quit")
+        finally:
+            s.close()
+    finally:
+        shutil.rmtree(home, ignore_errors=True)
+
+
+def write_docx(path, paragraphs):
+    """A minimal valid .docx with these paragraphs (stdlib zipfile)."""
+    import zipfile
+    from xml.sax.saxutils import escape
+    body = "".join('<w:p><w:r><w:t xml:space="preserve">%s</w:t></w:r></w:p>' % escape(t) for t in paragraphs)
+    doc = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+           '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+           '<w:body>%s<w:sectPr><w:pgSz w:w="12240" w:h="15840"/></w:sectPr></w:body></w:document>' % body)
+    ct = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+          '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+          '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+          '<Default Extension="xml" ContentType="application/xml"/>'
+          '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
+          '</Types>')
+    rels = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>'
+            '</Relationships>')
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("[Content_Types].xml", ct)
+        z.writestr("_rels/.rels", rels)
+        z.writestr("word/document.xml", doc)
+
+
 SCENARIOS = [
     ("a. no replies: thumbnail, pages, Alt+T", scenario_portable),
     ("b. fake kitty: auto, PgDn, zoom, fit width, select", scenario_kitty),
     ("c. Ctrl+Q mid-pagination", scenario_quit_mid_pagination),
     ("d. idle CPU, RSS on close", scenario_idle_and_close),
     ("e. switching away cancels the pagination, returning resumes it", scenario_switch_resume),
+    ("f. the default (auto): text without pixels, pages with them, never for Hebrew", scenario_default),
 ]
 
 

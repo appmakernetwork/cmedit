@@ -1371,7 +1371,15 @@ newPageView epoch cfg gfx pd = mkPageView epoch (cfgPdfView cfg) cfg gfx (pdfSou
 -- | The same for a freshly opened DOCX, under @docx-view@. It has one page
 -- until its pagination says otherwise ('pvPagesKnown' is 'False').
 newDocxPageView :: Int -> Config -> Bool -> DocxState -> PageView
-newDocxPageView epoch cfg gfx dx = mkPageView epoch (cfgDocxView cfg) cfg gfx 1 False (docxPageSize dx)
+newDocxPageView epoch cfg gfx dx = mkPageView epoch mode cfg gfx 1 False (docxPageSize dx)
+  where
+    -- @auto@ never chooses pages for a document whose script the page view
+    -- cannot lay out (right to left, or needing shaping): it opens the text,
+    -- and does not wait for the terminal's pixels either. An explicit
+    -- @docx-view = page@, or Alt+T, still shows the pages.
+    mode = case cfgDocxView cfg of
+      PageViewAuto | isJust (dxScript dx) -> PageViewReflow
+      m -> m
 
 mkPageView :: Int -> PageViewMode -> Config -> Bool -> Int -> Bool -> (Int -> (Double, Double)) -> PageView
 mkPageView epoch mode cfg gfx pages known size =
@@ -1685,32 +1693,61 @@ data DocxParsed = DocxParsed
 -- | Install a DOCX as the active document: its reflow view, plus a page
 -- source and a page view (on or off by @docx-view@). The checkpoints come
 -- later, from the driver.
-docxDocLoaded :: FilePath -> RtfDoc -> IM.IntMap Int -> Maybe DiskTime -> Editor -> Editor
-docxDocLoaded path rd pm mt ed0 =
+docxDocLoaded :: FilePath -> RtfDoc -> IM.IntMap Int -> Maybe DiskTime -> Maybe String -> Editor -> Editor
+docxDocLoaded path rd pm mt cx ed0 =
   let (epoch, ed1) = tickVecClock ed0
-      dx = newDocxState path mt pm
+      dx = newDocxState path mt pm cx
       pv = newDocxPageView epoch (edConfig ed0) (edGfxCaps ed0) dx
       ed2 = containerDocLoaded path rd ed1
       ed3 = ed2 { edDocx = Just dx, edPageView = Just pv, edDiskMtime = mt }
   in refreshImage $ stripSync $
-       if pvOn pv then ed3 { edStatus = T.pack ("Viewing " ++ takeFileName path ++ "  \x2014 laying out the pages\x2026  (Alt+T for the text)") }
-       else ed3
+       if pvOn pv then ed3 { edStatus = layingOutStatus path }
+       else case cx of
+         Just sc | cfgDocxView (edConfig ed0) == PageViewAuto ->
+           ed3 { edStatus = T.pack ("Viewing " ++ takeFileName path ++ " as text: the page view cannot lay out "
+                                    ++ sc ++ " yet (Alt+T shows the pages anyway)") }
+         _ -> ed3
+
+-- | Put a freshly re-read DOCX back the way it was showing before (review
+-- #4 S3): its page view on or off, whether that was the user's choice, the
+-- page (a goal, since the new opening has no pages yet) and the reflow
+-- window's top line.
+restoreDocxView :: Bool -> Bool -> Int -> Int -> Editor -> Editor
+restoreDocxView on manual page top ed0 =
+  let ed = case edRtf ed0 of
+        Just rd -> ed0 { edRtf = Just (Rtf.rtfClamp (rtfHeight ed0) rd { rdTop = top }) }
+        Nothing -> ed0
+  in case edPageView ed of
+       Just pv ->
+         let pv1 = pv { pvOn = on, pvManual = manual, pvAutoPending = pvAutoPending pv && not on && not manual
+                      , pvGoal = if on && page > 1 then Just (GoalPage page) else Nothing }
+             ed1 = ed { edPageView = Just pv1 }
+             st | on && not (pvOn pv) = edStatus ed
+                | not on && pvOn pv = "Reflow view \x2014 Alt+T shows the pages"
+                | otherwise = edStatus ed
+         in refreshImage (stripSync ed1) { edStatus = st }
+       Nothing -> ed
+
+-- | The status line while a freshly opened DOCX's pages are being laid out
+-- (cleared once they are, if it is still showing).
+layingOutStatus :: FilePath -> Text
+layingOutStatus path = T.pack ("Viewing " ++ takeFileName path ++ "  \x2014 laying out the pages\x2026  (Alt+T for the text)")
 
 -- | Open one as a new document, or switch to it if it is already open.
-docxDocLoadedNew :: FilePath -> RtfDoc -> IM.IntMap Int -> Maybe DiskTime -> Editor -> Editor
-docxDocLoadedNew path rd pm mt ed = case switchToOpen path ed of
+docxDocLoadedNew :: FilePath -> RtfDoc -> IM.IntMap Int -> Maybe DiskTime -> Maybe String -> Editor -> Editor
+docxDocLoadedNew path rd pm mt cx ed = case switchToOpen path ed of
   Just ed'
     | edFocus ed == FExplorer -> ed' { edFocus = FExplorer }
     | otherwise               -> ed'
   Nothing
-    | isPristine ed -> docxDocLoaded path rd pm mt ed
-    | otherwise     -> docxDocLoaded path rd pm mt (pushActive ed)
+    | isPristine ed -> docxDocLoaded path rd pm mt cx ed
+    | otherwise     -> docxDocLoaded path rd pm mt cx (pushActive ed)
 
 -- | Append one to the open-files list (startup, 2nd+ file).
-addDocxDocument :: FilePath -> RtfDoc -> IM.IntMap Int -> Maybe DiskTime -> Editor -> Editor
-addDocxDocument path rd pm mt ed =
+addDocxDocument :: FilePath -> RtfDoc -> IM.IntMap Int -> Maybe DiskTime -> Maybe String -> Editor -> Editor
+addDocxDocument path rd pm mt cx ed =
   let (epoch, ed1) = tickVecClock ed
-      dx = newDocxState path mt pm
+      dx = newDocxState path mt pm cx
       d = (blankReadOnlyDoc path) { docRtf = Just rd, docDocx = Just dx, docDiskMtime = mt
                                   , docPageView = Just (newDocxPageView epoch (edConfig ed) (edGfxCaps ed) dx) }
   in touchRecent path ed1 { edAfter = edAfter ed1 ++ [d] }
@@ -1749,7 +1786,26 @@ docxModelParsed w dp ed = case docxCurrent w ed of
             note = case dpNotes dp of
               [] -> edStatus ed
               ns -> T.pack ("Page view: " ++ intercalate "; " (take 3 ns))
-        in docxSettle ed { edDocx = Just dx', edStatus = note }
+            -- the reflow view read text where the model found none (a body in
+            -- a namespace the page view's parser does not know, say)
+            emptyBody = Seq.null (DM.dmBlocks (dpModel dp))
+                        && maybe False ((> 0) . Rtf.rtfParCount) (edRtf ed)
+        in if emptyBody
+             then autoFallback "the page view found no body in this document" ed { edDocx = Just dx' }
+             else docxSettle ed { edDocx = Just dx', edStatus = note }
+
+-- | A page view @docx-view = auto@ chose, that cannot show this document,
+-- goes back to the text with the reason on the status line (review #4 S1);
+-- one the user asked for (Alt+T, or @docx-view = page@) stays, and says why
+-- it is empty.
+autoFallback :: String -> Editor -> Editor
+autoFallback why ed = case edPageView ed of
+  Just pv | pvOn pv, not (pvManual pv), cfgDocxView (edConfig ed) == PageViewAuto ->
+    let ed1 = refreshRtf ed { edPageView = Just pv { pvOn = False, pvAutoPending = False, pvGoal = Nothing
+                                                   , pvTiles = M.empty, pvBox = Nothing }
+                            , edMouseSelecting = False }
+    in ed1 { edStatus = T.pack ("Showing the text: " ++ why ++ " (Alt+T shows the pages anyway)") }
+  _ -> ed { edStatus = T.pack ("No page view: " ++ why ++ " \x2014 Alt+T shows the text") }
 
 -- | A batch of checkpoints (driver callback): @start@ is how many the job
 -- believed the view already had. Taken only when that is exactly how many it
@@ -1771,13 +1827,18 @@ docxPaged w start cps done ed = case docxCurrent w ed of
           _ -> go (dxPages dx) cps
         done' = (done || broken) && not (Seq.null pages)
         notes = [ "pagination stopped: the layout made no progress after page " ++ show (Seq.length pages) | broken ]
+             ++ [ "only the first " ++ show DM.maxDocPages ++ " pages are laid out"
+                | done', not broken, Seq.length pages >= DM.maxDocPages ]
         totalsLanded = done' && dxTotals dx
         dx' = dx { dxPages = pages, dxDone = done', dxNotes = dxNotes dx ++ notes }
         -- pages painted before the total was known show "…" for it
         pv' | totalsLanded = invalidatePages pv
             | otherwise = pv
         ed1 = ed { edDocx = Just dx', edPageView = Just pv' }
-        ed2 = if null notes then ed1 else ed1 { edStatus = T.pack (head notes) }
+        ed2 | not (null notes) = ed1 { edStatus = T.pack (head notes) }
+            -- the open's "laying out the pages…" is over once they are
+            | done', edStatus ed1 == layingOutStatus (dxPath dx) = ed1 { edStatus = "" }
+            | otherwise = ed1
     in docxSettle ed2
   _ -> ed
 
@@ -1797,9 +1858,8 @@ docxLayoutFailed w err ed = case docxCurrent w ed of
   Just (dx, pv) ->
     let pic = pvPic pv
         pic' = pic { idVec = fmap (\vd -> vd { vdSeq = pvPage pv, vdError = Just err }) (idVec pic) }
-    in ed { edDocx = Just dx { dxError = Just err }
-          , edPageView = Just pv { pvPic = pic' }
-          , edStatus = T.pack ("No page view: " ++ err ++ " \x2014 Alt+T shows the text") }
+    in autoFallback err ed { edDocx = Just dx { dxError = Just err }
+                           , edPageView = Just pv { pvPic = pic' } }
   Nothing -> ed
 
 -- | A page job laid its page out from the stored checkpoint and did not
@@ -1955,8 +2015,11 @@ docxTogglePageView ed = case (edRtf ed, edDocx ed, edPageView ed) of
             ordM = fmap DL.psParOrd (Seq.lookup (pvPage pv - 1) (dxPages dx))
         in case (edRtf ed1, edPageView ed1) of
              (Just rd, Just pv1) ->
-               let rd' = case ordM >>= parForOrd dx of
-                     Just i -> Rtf.rtfClamp (rtfHeight ed1) rd { rdTop = fst (Rtf.rtfParLineRange (i + 1) rd) }
+               let line = fmap (\i -> fst (Rtf.rtfParLineRange (i + 1) rd)) (ordM >>= parForOrd dx)
+                   rd' = case line of
+                     -- the caret too: a Find from here starts on the page's
+                     -- paragraph, not at the top of the document
+                     Just l -> (Rtf.rtfClamp (rtfHeight ed1) rd { rdTop = l }) { rdCaret = Pos l 0, rdAnchor = Nothing }
                      Nothing -> rd
                in ed1 { edRtf = Just rd', edPageView = Just pv1 { pvLeftAt = Just (rdTop rd') }
                       , edStatus = "Reflow view \x2014 select, copy and find the text; Alt+T shows the pages" }
@@ -1981,7 +2044,10 @@ docxEnterPageView manual ed = case (edRtf ed, edDocx ed, edPageView ed) of
                  | otherwise -> pdfTurnTo k ed1
           Right g -> setGoal g (if known > 1 then pdfTurnTo known ed1 else ed1)
         ed3 = stripSync (refreshImage ed2)
-    in ed3 { edStatus = pageStatusNote ed3 }
+        note = case dxScript dx of
+          Just sc -> T.pack ("Page view \x2014 " ++ sc ++ " is not laid out correctly here; Alt+T for the text")
+          Nothing -> pageStatusNote ed3
+    in ed3 { edStatus = note }
   _ -> ed
 
 -- | Go to page @n@ of a DOCX (Ctrl+G, End): there now when it is laid out,
