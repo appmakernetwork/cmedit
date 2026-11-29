@@ -1121,3 +1121,222 @@ docxDrawSpec check = do
             -- Must stay in lower-right quadrant (x >= 49, y >= 49), not sweep backwards
             && all (\(Pt x y) -> x >= 49 && y >= 49) pts
           _ -> False)
+
+  ----------------------------------------------------------------------------
+  -- 10. Fable Review #3 fixes (S5, S4, S3, NITs a-d)
+  ----------------------------------------------------------------------------
+
+  check "r3 S5: missing, zero, negative, or garbage VML coordsize defaults to 1000,1000"
+    (let mkShape csAttr =
+           let el = wrapRoot "w:pict" $ T.concat
+                      [ "<v:shape ", csAttr, " style='width:80pt;height:40pt'"
+                      , " path='m 0,0 l 1000,0 1000,1000 0,1000 x e' fillcolor='red'/>" ]
+           in case parseVml nullDrawParseEnv el of
+                (Just (VmlInline w h (ObjDrawing dr)), _) ->
+                  case drShapes dr of
+                    [Shape _ (SkGeom (GeomCustom avs gds paths) _ _)] ->
+                      case grPaths (evalCustom avs gds paths (twip64ToPt w) (twip64ToPt h)) of
+                        [ep] -> pathBBox (epPath ep) == Just (Rect 0 0 80 40)
+                        _ -> False
+                    _ -> False
+                _ -> False
+     in mkShape ""
+        && mkShape "coordsize='0,0'"
+        && mkShape "coordsize='-5,-10'"
+        && mkShape "coordsize='garbage'")
+
+  check "r3 S5: extreme VML and custom path coordinates are clamped to +/-64x shape box"
+    (let el = wrapRoot "w:pict"
+                "<v:shape coordsize='1,1' style='width:10pt;height:5pt' path='m 0,0 l 999999,999999 ae 0,0,100000,100000,0,23592960 e' fillcolor='blue'/>"
+         okVml = case parseVml nullDrawParseEnv el of
+           (Just (VmlInline w h (ObjDrawing dr)), _) ->
+             case drShapes dr of
+               [Shape _ (SkGeom (GeomCustom avs gds paths) _ _)] ->
+                 let pts = concatMap (pathPoints . epPath) (grPaths (evalCustom avs gds paths (twip64ToPt w) (twip64ToPt h)))
+                 in not (null pts)
+                    && all (\(Pt x y) -> abs x <= 64 * 10 + 1e-6 && abs y <= 64 * 5 + 1e-6) pts
+               _ -> False
+           _ -> False
+         cpBig = CustPath 1 1 True True
+                   [ PcMove (GeomPt (GvLit (-500000)) (GvLit 500000))
+                   , PcLine (GeomPt (GvLit 500000) (GvLit (-500000))) ]
+         rBig = evalCustom [] [] [cpBig] 2 1
+         ptsBig = concatMap (pathPoints . epPath) (grPaths rBig)
+         okBig = not (null ptsBig)
+                 && all (\(Pt x y) -> abs x <= 64 * 2 + 1e-6 && abs y <= 64 * 1 + 1e-6) ptsBig
+     in okVml && okBig)
+
+  check "r3 S4: unknown preset note is constant, deduplicated via Set, and notes capped per object"
+    (let r1 = evalPreset "attackerBogus1" [] 100 50
+         r2 = evalPreset "attackerBogus2" [] 100 50
+         okConst = grNotes r1 == ["unknown preset shape drawn as a rectangle"]
+                   && grNotes r2 == ["unknown preset shape drawn as a rectangle"]
+         (_, unsupNotes) = parseDrawing nullDrawParseEnv (ptsT 50) (ptsT 50)
+                             (parseEl (T.concat ["<wps:attackerTag", nsHeader, "/>"]))
+         okUnsup = unsupNotes == ["unsupported drawing element"]
+         -- 500 shapes with distinct bogus preset names must collapse to 1 note
+         bogusShapes =
+           [ Shape (Xfrm 0 0 (ptsT 20) (ptsT 20) 0 False False)
+                   (SkGeom (GeomPreset (T.pack ("bogus_" ++ show i)) []) (ShapeStyle (FillSolid (Color 1 0 0 1)) Nothing) Nothing)
+           | i <- [1 .. 500 :: Int] ]
+         drBogus = Drawing (ptsT 100) (ptsT 100) bogusShapes
+         resBogus = renderDrawing nullDrawEnv drBogus (ptsT 100) (ptsT 100)
+         okCollapse = orNotes resBogus == ["unknown preset shape drawn as a rectangle"]
+         -- Distinct notes from text box layouts are capped per object (<= 32)
+         tb1 = TextBox (Seq.singleton (BPar (Par defaultParProps (-1) Nothing defaultRunProps Seq.empty Seq.empty)))
+                       0 0 0 0 VaTop TdLrTb True
+         shCap = Shape (Xfrm 0 0 (ptsT 50) (ptsT 50) 0 False False)
+                       (SkGeom (GeomPreset "rect" []) (ShapeStyle FillNone Nothing) (Just tb1))
+         capEnv = nullDrawEnv
+           { deLayout = \_ _ -> BoxLayout (ptsT 10) [] [ "distinct note #" ++ show i | i <- [1 .. 100 :: Int] ] }
+         resCap = renderDrawing capEnv (Drawing (ptsT 50) (ptsT 50) [shCap]) (ptsT 50) (ptsT 50)
+         okCap = length (orNotes resCap) == 32
+     in okConst && okUnsup && okCollapse && okCap)
+
+  check "r3 S3: VML textpath and SkWordArt truncate long text at 1024 chars with note"
+    (let huge = T.replicate 5000 "W"
+         el = wrapRoot "w:pict" $ T.concat
+                [ "<v:shape style='width:200pt;height:50pt' fillcolor='silver'>"
+                , "  <v:textpath string='", huge, "'/>"
+                , "</v:shape>" ]
+         okParse = case parseVml nullDrawParseEnv el of
+           (Just (VmlInline _ _ (ObjDrawing (Drawing _ _ [Shape _ (SkWordArt txt _ _)]))), ns) ->
+             T.length txt == 1024 && any ("truncated" `isInfixOf`) ns
+           _ -> False
+         -- Direct IR with > 1024 chars must also be capped on render
+         shDirect = Shape (Xfrm 0 0 (ptsT 200) (ptsT 50) 0 False False)
+                          (SkWordArt huge defaultRunProps (ShapeStyle (FillSolid black) Nothing))
+         chkKit = stubTextKit
+           { tkMeasure = \rp t -> if T.length t > 1024
+                                     then error "WordArt text exceeded 1024-char cap"
+                                     else tkMeasure stubTextKit rp t
+           , tkDraw = \rp p t -> if T.length t > 1024
+                                    then error "WordArt text exceeded 1024-char cap"
+                                    else tkDraw stubTextKit rp p t }
+         resDirect = renderDrawing (nullDrawEnv { deKit = chkKit }) (Drawing (ptsT 200) (ptsT 50) [shDirect]) (ptsT 200) (ptsT 50)
+         okRender = not (null (orCmds resDirect)) && any ("truncated" `isInfixOf`) (orNotes resDirect)
+     in okParse && okRender)
+
+  check "r3 S3: renderTextBox and drawingTextBoxes pass wrap=False through BoxSpec without bypassing layout"
+    (let p = BPar (Par defaultParProps (-1) Nothing defaultRunProps (Seq.singleton (IRun defaultRunProps "hello")) Seq.empty)
+         tb = TextBox (Seq.singleton p) 0 0 0 0 VaTop TdLrTb False
+         sh = Shape (Xfrm 0 0 (ptsT 100) (ptsT 40) 0 False False)
+                    (SkGeom (GeomPreset "rect" []) (ShapeStyle FillNone Nothing) (Just tb))
+         dr = Drawing (ptsT 100) (ptsT 40) [sh]
+         frames = drawingTextBoxes (\_ _ -> ptsT 12) dr (ptsT 100) (ptsT 40)
+         okFrames = case frames of
+           [f] -> not (bsWrap (tfSpec f)) && bsWidth (tfSpec f) == ptsT 100
+           _   -> False
+         layEnv = nullDrawEnv
+           { deLayout = \spec _ ->
+               if not (bsWrap spec) && bsWidth spec == ptsT 100
+                 then BoxLayout (ptsT 12) [CFill identityA NonZero (PSolid black) (rectPath 0 0 10 10)] []
+                 else BoxLayout 0 [] ["wrong BoxSpec"] }
+         res = renderDrawing layEnv dr (ptsT 100) (ptsT 40)
+     in okFrames && not (null (orCmds res)) && null (orNotes res))
+
+  check "r3 NIT(a): VML ae draws line to arc start; al implies move to arc start"
+    (let evalVmlPath pStr =
+           case parseVmlPath (0, 0) (1000, 1000) M.empty pStr of
+             [cp] -> case grPaths (evalCustom [] [] [cp] 100 100) of
+                       [ep] -> epPath ep
+                       _    -> []
+             _ -> []
+         pAe = evalVmlPath "m 0,0 ae 500,500,200,200,0,5898240 e"
+         pAl = evalVmlPath "m 0,0 al 500,500,200,200,0,5898240 e"
+         okAe = case pAe of
+           (MoveTo (Pt 0 0) : LineTo (Pt sx sy) : CubicTo {} : _) ->
+             approx 0.5 sx 70 && approx 0.5 sy 50
+           _ -> False
+         okAl = case pAl of
+           (MoveTo (Pt 0 0) : MoveTo (Pt sx sy) : CubicTo {} : _) ->
+             approx 0.5 sx 70 && approx 0.5 sy 50
+           _ -> False
+     in okAe && okAl)
+
+  check "r3 NIT(b): VML qb emits quadratic Bezier chain with implied TrueType midpoints"
+    (let evalVmlPath pStr =
+           case parseVmlPath (0, 0) (1000, 1000) M.empty pStr of
+             [cp] -> case grPaths (evalCustom [] [] [cp] 100 100) of
+                       [ep] -> epPath ep
+                       _    -> []
+             _ -> []
+         -- 2 control points + end point: implied midpoint at (50, 100)
+         pChain = evalVmlPath "m 0,0 qb 0,1000 1000,1000 1000,0 e"
+         okChain = case pChain of
+           [MoveTo (Pt 0 0), QuadTo (Pt 0 100) (Pt 50 100), QuadTo (Pt 100 100) (Pt 100 0)] -> True
+           _ -> False
+         -- 1 control point + end point
+         pSingle = evalVmlPath "m 0,0 qb 500,1000 1000,0 e"
+         okSingle = case pSingle of
+           [MoveTo (Pt 0 0), QuadTo (Pt 50 100) (Pt 100 0)] -> True
+           _ -> False
+         -- Unstarted subpath: starts at last point and auto-closes
+         pUnstarted = evalVmlPath "qb 0,1000 1000,1000 1000,0 e"
+         okUnstarted = case pUnstarted of
+           [MoveTo (Pt 100 0), QuadTo (Pt 0 100) (Pt 50 100), QuadTo (Pt 100 100) (Pt 100 0), ClosePath] -> True
+           _ -> False
+     in okChain && okSingle && okUnstarted)
+
+  check "r3 NIT(c): SmartArt fallback returns placeholder with note when multiple diagramDrawing rels exist"
+    (let dspXml = parseEl $ T.concat
+           [ "<dsp:drawing", nsHeader, "><dsp:spTree>"
+           , "<dsp:sp><dsp:spPr><a:xfrm><a:off x='0' y='0'/><a:ext cx='1270000' cy='635000'/></a:xfrm>"
+           , "<a:prstGeom prst='rect'/></dsp:spPr></dsp:sp>"
+           , "</dsp:spTree></dsp:drawing>" ]
+         pEnvAmbig = nullDrawParseEnv
+           { dpRelsOfKind = \k -> if k == "diagramDrawing"
+                                    then [ RelPart "word/diagrams/drawing1.xml" k
+                                         , RelPart "word/diagrams/drawing2.xml" k ]
+                                    else []
+           , dpPart = \p -> if p `elem` ["word/diagrams/drawing1.xml", "word/diagrams/drawing2.xml"]
+                              then Just (dspXml, const RelMissing) else Nothing
+           }
+         relIds = parseEl $ T.concat ["<dgm:relIds", nsHeader, " r:dm='rMissing'/>"]
+         (mRes, ns) = parseDrawing pEnvAmbig (ptsT 100) (ptsT 50) relIds
+     in case mRes of
+          Just (Drawing _ _ [Shape _ (SkObject (ObjPlaceholder "SmartArt"))]) ->
+            any ("ambiguous" `isInfixOf`) ns
+          _ -> False)
+
+  check "r3 NIT(d): flipped shape text keeps flipH upright and rotates flipV / flipH+flipV by 180 deg"
+    (let p = BPar (Par defaultParProps (-1) Nothing defaultRunProps (Seq.singleton (IRun defaultRunProps "Hi")) Seq.empty)
+         tb = TextBox (Seq.singleton p) 0 0 0 0 VaTop TdLrTb True
+         matFor fh fv =
+           let sh = Shape (Xfrm 0 0 (ptsT 100) (ptsT 50) 0 fh fv)
+                          (SkGeom (GeomPreset "rect" []) (ShapeStyle FillNone Nothing) (Just tb))
+               dr = Drawing (ptsT 100) (ptsT 50) [sh]
+           in case drawingTextBoxes (\_ _ -> ptsT 10) dr (ptsT 100) (ptsT 50) of
+                [f] -> tfMatrix f
+                _   -> error "expected single text box frame"
+         hasLinear (Affine a b c d _ _) ea eb ec ed =
+           approx 1e-6 a ea && approx 1e-6 b eb && approx 1e-6 c ec && approx 1e-6 d ed
+         m00 = matFor False False
+         m10 = matFor True  False   -- flipH only: upright (+1, 0, 0, +1)
+         m01 = matFor False True    -- flipV only: 180 deg (-1, 0, 0, -1)
+         m11 = matFor True  True    -- flipH + flipV: 180 deg (-1, 0, 0, -1)
+     in hasLinear m00 1 0 0 1
+        && hasLinear m10 1 0 0 1
+        && hasLinear m01 (-1) 0 0 (-1)
+        && hasLinear m11 (-1) 0 0 (-1))
+
+  check "r3 S5: stroke widths are clamped to 1584 pt and arc bombs stay within maxPathCmds segments"
+    (let elVml = wrapRoot "w:pict"
+                   "<v:rect style='width:50pt;height:50pt' strokeweight='1e9pt' strokecolor='black'/>"
+         okVmlW = case parseVml nullDrawParseEnv elVml of
+           (Just (VmlInline _ _ (ObjDrawing (Drawing _ _ [Shape _ (SkGeom _ st _)]))), _) ->
+             maybe False (\ls -> lnWidth ls <= ptToTwip64 1584) (styLine st)
+           _ -> False
+         elDml = wrapRoot "wps:wsp" $ T.concat
+                   [ "<wps:spPr><a:xfrm><a:off x='0' y='0'/><a:ext cx='635000' cy='635000'/></a:xfrm>"
+                   , "<a:prstGeom prst='rect'/><a:ln w='999999999999'><a:solidFill><a:srgbClr val='000000'/></a:solidFill></a:ln></wps:spPr>" ]
+         okDmlW = case parseDrawing nullDrawParseEnv (ptsT 50) (ptsT 50) elDml of
+           (Just (Drawing _ _ [Shape _ (SkGeom _ st _)]), _) ->
+             maybe False (\ls -> lnWidth ls <= ptToTwip64 1584) (styLine st)
+           _ -> False
+         arcBomb = CustPath 100 100 True True
+                     (PcMove (GeomPt (GvLit 50) (GvLit 0))
+                      : replicate maxPathCmds (PcArc (GvLit 50) (GvLit 50) (GvLit 0) (GvLit 21600000)))
+         rBomb = evalCustom [] [] [arcBomb] 100 100
+         totalSegs = sum (map (length . epPath) (grPaths rBomb))
+     in okVmlW && okDmlW && totalSegs <= maxPathCmds)
