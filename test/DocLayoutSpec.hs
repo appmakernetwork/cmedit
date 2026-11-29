@@ -12,7 +12,10 @@
 -- Spec.hs calls 'docLayoutSpec' with its own @check@.
 module DocLayoutSpec (docLayoutSpec) where
 
+import Control.Exception (evaluate)
 import Data.Foldable (toList)
+import GHC.Stats (GCDetails(..), RTSStats(..), getRTSStats, getRTSStatsEnabled)
+import System.Mem (performMajorGC)
 import qualified Data.IntMap.Strict as IM
 import qualified Data.IntSet as IS
 import Data.List (foldl', nub, sort, sortOn)
@@ -147,6 +150,7 @@ docLayoutSpec check = do
   floatTests check
   paintTests check
   reviewTests check
+  memoryTests check
   fuzzTests check
 
 ------------------------------------------------------------------------------
@@ -784,6 +788,29 @@ reviewTests check = do
     isPrefixOfL [] _ = True
     isPrefixOfL _ [] = False
     isPrefixOfL (x : xs) (y : ys) = x == y && isPrefixOfL xs ys
+
+-- Review #4 B1: the auto-fit measurements kept in the environment for the
+-- document's lifetime hold numbers, not the measured cells' shaped units.
+-- (Needs the RTS stat counters, +RTS -T, as the suite runs with.)
+memoryTests :: (String -> Bool -> IO ()) -> IO ()
+memoryTests check = do
+  on <- getRTSStatsEnabled
+  if not on then check "doclayout: auto-fit measurements retain no units (no RTS stats; skipped)" True else do
+    let cellTxt = T.replicate 40 "lorem "
+        autoT = BTable (Table [pt 100, pt 100, pt 100, pt 100] TwAuto TblAutoFit AlLeft 0 0 noBoxBorders
+                         (Seq.fromList [ rowOf [ cellOf c 1 [txt cellTxt] | c <- [0 .. 3] ] | _ <- [1 .. 25 :: Int] ]))
+        dm = docOf sp0 (concat (replicate 12 [autoT, txt "between"]))
+        env = envOf dm
+        live = gcdetails_live_bytes . gc <$> (performMajorGC >> getRTSStats)
+    _ <- evaluate (length (show dm))
+    l0 <- live
+    -- Paginate (which reads the measurements as layout needs them) and keep
+    -- the environment alive across the collection.
+    n <- evaluate (length (pageStarts env dm))
+    l1 <- live
+    total <- evaluate (sum [ a + b | k <- [0 .. 23], Just cols <- [tableMeasure env k], (a, b) <- cols ])
+    check "doclayout: auto-fit measurements retain no shaped units"
+      (n > 1 && total > 0 && l1 < l0 + 4 * 1024 * 1024)
 
 fuzzTests :: (String -> Bool -> IO ()) -> IO ()
 fuzzTests check = do

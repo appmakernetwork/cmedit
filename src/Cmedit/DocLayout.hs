@@ -1174,29 +1174,43 @@ layStory cx sc blocks start w avail force ctr pageRefs =
               , soH = h, soHText = flY fl - flLastExtra fl, soResume = resume, soCounter = flCounter fl, soRefs = reverse (flRefsOut fl)
               , soNotes = flPNotes fl }
 
+-- A min/max measurement in progress (strict, so nothing it read is kept).
+data MinMax = MinMax !Int !Twip64 !Twip64 !Twip64
+
 -- The minimum and maximum content widths of a story (for auto-fit tables):
 -- the widest unbreakable stretch, and the widest paragraph set on one line,
 -- each with its indents.
 storyMinMax :: Cx -> SCx -> Twip64 -> Seq Block -> (Twip64, Twip64)
-storyMinMax cx sc w bs = foldl' (\(a, b) (c, d) -> (max a c, max b d)) (0, 0) (map one (toList (Seq.take 200 bs)))
+storyMinMax cx sc w bs = go 0 0 (toList (Seq.take 200 bs))
   where
+    -- Strict throughout: the widths outlive the measurement (they are kept
+    -- in 'leTables' for the document's lifetime), and a lazy component would
+    -- keep every measured paragraph's shaped units alive with it.
+    go !a !b [] = (a, b)
+    go !a !b (blk : rest) = case one blk of
+      (c, d) -> go (max a c) (max b d) rest
     one blk = case blk of
       BPar p ->
         let us = take 20000 (parUnits cx sc w p 0 0 1)
             (il, ir, iF) = indents p
             ind = max 0 il + max 0 ir
             win = mkWin (cxRules cx) 0 us
-            -- widest stretch between break opportunities
-            (_, best, cur) = foldl' (\(k, bst, c) u ->
-                                        let brk = k > 0 && classAt win k /= NoBreak
-                                            c' = (if brk then 0 else c) + (if isHang u then 0 else uW u)
-                                        in (k + 1, max bst c', c')) (0 :: Int, 0, 0) us
-            total = sum [ if isTabUnit u then setDefaultTab (dmSettings (cxDM cx)) else uW u | u <- us ]
+            tabW = setDefaultTab (dmSettings (cxDM cx))
+            -- widest stretch between break opportunities, and the total
+            step (MinMax k bst c tot) u =
+              let brk = k > 0 && classAt win k /= NoBreak
+                  c' = (if brk then 0 else c) + (if isHang u then 0 else uW u)
+              in MinMax (k + 1) (max bst c') c' (tot + (if isTabUnit u then tabW else uW u))
+            MinMax _ best cur total = foldl' step (MinMax 0 0 0 0) us
             lblW = maybe 0 (\l -> measureRun (cxFT cx) (llProps l) (llText l)) (parList p)
-        in (max best cur + ind + max 0 iF, total + ind + max 0 iF + lblW)
+            !lo = max best cur + ind + max 0 iF
+            !hi = total + ind + max 0 iF + lblW
+        in (lo, hi)
       BTable t ->
         let cols = measureTable (\cw b -> storyMinMax cx sc cw b) t
-        in (sum (map fst cols), sum (map snd cols))
+            !lo = sum (map fst cols)
+            !hi = sum (map snd cols)
+        in (lo, hi)
     isTabUnit u = case uKind u of
       KTab _ -> True
       KPTab _ _ -> True
