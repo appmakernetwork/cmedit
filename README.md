@@ -605,7 +605,25 @@ logic unit-testable without a terminal.
 | `Cmedit.Rtf` | RTF parser + document layout for the read-only formatted view of `.rtf` files |
 | `Cmedit.Zip` | ZIP central-directory reader, single-member extraction, and the file-tree listing shown for an archive |
 | `Cmedit.Xml` | Small non-validating XML pull parser (entities, CDATA, local-name matching), shared by the three container readers |
-| `Cmedit.Docx` | `word/document.xml` → the formatted view's paragraph model |
+| `Cmedit.Docx` | `word/document.xml` → the formatted view's paragraph model, each paragraph tagged with its canonical `<w:p>` ordinal for page ↔ reflow place-keeping |
+| `Cmedit.Opc` | OPC packaging for the Word page view: part names, content types, relationships resolved by central-directory lookup (external targets never fetched), the shared body-part resolver, `.odttf` de-obfuscation |
+| `Cmedit.XmlNs` | Namespace-URI XML for the OOXML parsers: resolved event stream, bounded strict element trees with `mc:AlternateContent` already resolved to one branch, query and unit helpers |
+| `Cmedit.DocxParse` | A Word package → the resolved `DocModel`: which parts to read, the streamed body, fields, notes, sections, objects (memoised per part under a document-wide object budget), the canonical paragraph ordinal |
+| `Cmedit.DocxStyle` | Styles, theme, settings and font table as partial property records merged along the style cascade, theme colours resolved as read |
+| `Cmedit.DocxNum` | List numbering: `numbering.xml` definitions and the document-order counters that finish every list label |
+| `Cmedit.DocModel` | The page view's resolved document IR (sections, blocks, runs, tables, floats, notes, object IRs) in integer `Twip64` units (1/64 twip), with the bounds, walkers and `forceDocModel` |
+| `Cmedit.TextShape` | Text shaping: face chains and fallbacks, per-glyph `Twip64` advance quantisation, `w:kern`-gated kerning, UAX #14 + CJK line-break opportunities |
+| `Cmedit.DocLayoutTypes` | The typesetter's shared types: `PageStart` checkpoints and their progress key, `LayoutEnv`, `PageLayout`, `PaintEnv` |
+| `Cmedit.DocLayout` | The typesetter: `layoutPage`, one page from one checkpoint to the next, and the checkpoint unfold (`pageStarts`); paragraphs, columns, headers/footers, footnotes, keep rules |
+| `Cmedit.DocLayoutTable` | Table layout: grid and auto-fit column widths, rows, merged cells, collapsed borders, splitting rows across pages, repeated header rows |
+| `Cmedit.DocLayoutFloat` | Floating objects: positioning against their reference boxes, text-wrap exclusions, page-space geometry helpers |
+| `Cmedit.DocPaint` | A laid-out page → scene plus the page's `PageGlyph`s: glyph outlines, rules, cropped pictures, object renderers placed by one `CTransform` each |
+| `Cmedit.DocObject` | What the object renderers share: the `ObjResult` they return and the `TextKit` measure/draw callback they set text through |
+| `Cmedit.DocxDraw` | DrawingML, VML and cached-SmartArt drawings: shapes, groups, fills, outlines, pictures, text boxes (laid out through a callback) → drawing commands |
+| `Cmedit.DocxPreset` | The DrawingML preset- and custom-geometry guide evaluator (ECMA-376 §20.1.9–10), total and bounded |
+| `Cmedit.DocxVml` | The VML parser: shapes, groups, paths, CSS styles, image data and OLE previews, `v:textpath` WordArt watermarks |
+| `Cmedit.Chart` | DrawingML 2D charts: chart part → `ChartIR` → drawing commands (bar, line, area, pie, doughnut, scatter, bubble, radar; axes auto-scaled with bounded ticks; legends, data labels) |
+| `Cmedit.MathLayout` | OMML equations: `m:oMath` → `MathIR` → a measured box of drawing commands (TeX-style constants from the font size) |
 | `Cmedit.Xlsx` | Workbook, worksheets and shared strings → the read-only spreadsheet grid |
 | `Cmedit.Formula` | Spreadsheet formula parser and evaluator, for the cells a workbook left uncalculated |
 | `Cmedit.Epub` | Container/package/spine plumbing + a minimal XHTML → paragraph mapper |
