@@ -515,14 +515,14 @@ in `README.md`; the cross-cutting structure that matters when editing:
   SVG's identity with the page in place of the edit counter (a PDF cannot be
   edited, and its pages can be turned): `pdfPageWant` names the current page
   when `pvPic` holds another; `App.pdfPageUpkeep` (inside `vectorUpkeep`,
-  every frame) runs `JPdfPage`: the pure `PdfRender.pageFontNeeds` pre-pass,
+  every frame) runs `JPageRender`: the pure `PdfRender.pageFontNeeds` pre-pass,
   `fontFor` for each need, then the pure `renderPage` under a `RenderEnv`,
   the scene forced on the job thread; `SMPageParsed` → `pdfPageParsed`
   installs it only for the very opening and page that asked (a neighbour is
   cached, anything else dropped). **Prefetch is what makes PgDn instant**:
   once the current page is settled (its scene in, its cells drawn, no job for
   it in flight, its overlay ready) the driver parses the next page, then the
-  previous (`pdfPrefetchWant`, `JPdfPrefetch`), and renders the next page's
+  previous (`pdfPrefetchWant`, `JPagePrefetch`), and renders the next page's
   *overlay* at exactly the key the turn will ask for, straight from the
   cached scene and the current placement geometry (`pdfNextPageFit`;
   `JVecGfxPrefetch`; `vdrGfx` holds three payloads). A prefetch the user has
@@ -660,7 +660,7 @@ in `README.md`; the cross-cutting structure that matters when editing:
   `DocxParse.docxPartsToRead` names in its order under `Zip.maxMemberBytes`
   each and `maxDocXmlBytes`/`maxDocParts` in all (**the driver enforces both
   package caps**; the parser only sees a `Package` lookup), parses, reads and
-  de-obfuscates the embedded `.odttf` faces (`deobfuscateOdttf`, ECMA-376
+  de-obfuscates the embedded `.odttf` faces (`Opc.deobfuscateFont`, ECMA-376
   §17.8.1, pure and pinned by a test), builds the `FaceTable`
   (`buildDocEnv`: each `docFaceNeeds` key's own face, then a fallback per
   `CharNeeds` bit, one `FaceId` from `allocFaceKey` per (program, synthetic
@@ -2237,7 +2237,8 @@ in `README.md`; the cross-cutting structure that matters when editing:
   width); the status bar gains a click-to-jump `SZDiagnostics` count zone,
   and `diagUnderCursor`'s message slots between the hover-URL override and
   `edStatus`; F8 / Find ▸ Next Problem cycles via `jumpNextDiag`
-  (`pushNavIfFar` applies). Settings rows 10.. come from the linters table
+  (`pushNavIfFar` applies). The Settings rows from `nEditingSettings` (19)
+  on, the master switch and then one per entry, come from the linters table
   (`nEditingSettings` splits the positional `applySettingRow`; a Spec test
   pins the row sync); `Choice.chNote` is an always-visible dimmed second
   line (`DRNote`, `thDialogDim`) carrying "✓ version" / "✗ not installed" plus
