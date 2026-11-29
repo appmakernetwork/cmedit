@@ -107,6 +107,9 @@ module Cmedit.Editor
   , DocWant(..)
   , DocxParsed(..)
   , docxDocLoaded
+  , restoreDocxView
+  , complexScript
+  , charScript
   , docxDocLoadedNew
   , addDocxDocument
   , docxLayoutWant
@@ -1175,6 +1178,8 @@ containerRefusal :: Editor -> String
 containerRefusal ed
   | isJust (edSheets ed) =
       "A workbook is open read-only \x2014 cmedit reads .xlsx but cannot write one"
+  | isJust (edDocx ed) =
+      "This document is open read-only \x2014 Alt+T shows its pages, View \x25b8 Archive Contents the archive"
   | otherwise =
       "This document is open read-only \x2014 Alt+T shows the archive it came from"
 

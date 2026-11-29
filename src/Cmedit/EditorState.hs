@@ -540,14 +540,73 @@ data DocxState = DocxState
     -- before pagination finished show \"…\" there and are repainted then.
   , dxUsed         :: !Int              -- ^ When it was last the active document (the vector clock), for parking.
   , dxFaceBytes    :: !Int              -- ^ Font program bytes its driver-side layout environment pins.
+  , dxScript       :: !(Maybe String)
+    -- ^ A right-to-left or complex-shaping script the text uses
+    -- ('complexScript'), which the page view cannot lay out: @docx-view =
+    -- auto@ then opens the reflow view (plan 0043 review #4 B3).
   } deriving (Show)
 
 -- | A fresh page source for a DOCX just opened.
-newDocxState :: FilePath -> Maybe DiskTime -> IM.IntMap Int -> DocxState
-newDocxState path mt pm = DocxState
+newDocxState :: FilePath -> Maybe DiskTime -> IM.IntMap Int -> Maybe String -> DocxState
+newDocxState path mt pm cx = DocxState
   { dxPath = path, dxMtime = mt, dxModel = Nothing, dxPages = Seq.empty, dxDone = False
   , dxStaleRetries = 0, dxParMap = pm, dxNotes = [], dxError = Nothing
-  , dxSectSizes = Seq.empty, dxFontless = False, dxTotals = False, dxUsed = 0, dxFaceBytes = 0 }
+  , dxSectSizes = Seq.empty, dxFontless = False, dxTotals = False, dxUsed = 0, dxFaceBytes = 0
+  , dxScript = cx }
+
+-- | The first script in a reflowed document that the page view cannot lay
+-- out (right to left, or needing complex shaping: there is no bidi
+-- reordering and no shaping engine), by name. One pass over the text, with
+-- a quick test per run that skips everything below U+0590.
+complexScript :: Seq Rtf.RtfPar -> Maybe String
+complexScript = go . concatMap Rtf.rpRuns . toList
+  where
+    go [] = Nothing
+    go (r : rs) = case T.find (\c -> c >= '\x0590' && isJust (charScript c)) (Rtf.rrText r) of
+      Just c -> charScript c
+      Nothing -> go rs
+
+-- | The script of a character, when it is one the page view cannot draw
+-- properly; 'Nothing' for everything it can.
+charScript :: Char -> Maybe String
+charScript c
+  | o < 0x0590 = Nothing
+  | o <= 0x05FF || (o >= 0xFB1D && o <= 0xFB4F) = Just "Hebrew"
+  | o <= 0x06FF || (o >= 0x0750 && o <= 0x077F) || (o >= 0x0870 && o <= 0x08FF)
+    || (o >= 0xFB50 && o <= 0xFDFF) || (o >= 0xFE70 && o <= 0xFEFF) = Just "Arabic"
+  | o <= 0x074F = Just "Syriac"
+  | o >= 0x0780 && o <= 0x07BF = Just "Thaana"
+  | o >= 0x07C0 && o <= 0x07FF = Just "N'Ko"
+  | o >= 0x0800 && o <= 0x086F = Just "right-to-left text"
+  | o >= 0x0900 && o <= 0x0DFF = Just (indic o)
+  | o >= 0x0E00 && o <= 0x0E7F = Just "Thai"
+  | o >= 0x0E80 && o <= 0x0EFF = Just "Lao"
+  | o >= 0x0F00 && o <= 0x0FFF = Just "Tibetan"
+  | o >= 0x1000 && o <= 0x109F = Just "Myanmar"
+  | o >= 0x1780 && o <= 0x17FF = Just "Khmer"
+  | o >= 0x1800 && o <= 0x18AF = Just "Mongolian"
+  | o >= 0x1900 && o <= 0x1AAF = Just "complex-script text"     -- Limbu, Tai Le, New Tai Lue, Buginese, Tai Tham
+  | o >= 0x1B00 && o <= 0x1C4F = Just "complex-script text"     -- Balinese, Sundanese, Batak, Lepcha
+  | o >= 0xA800 && o <= 0xA8FF = Just "complex-script text"     -- Syloti Nagri, Phags-pa, Saurashtra, Devanagari Ext.
+  | o >= 0xA980 && o <= 0xAAFF = Just "complex-script text"     -- Javanese, Myanmar Ext., Cham, Tai Viet
+  | o >= 0xABC0 && o <= 0xABFF = Just "complex-script text"     -- Meetei Mayek
+  | o >= 0x10800 && o <= 0x10FFF = Just "right-to-left text"
+  | o >= 0x11000 && o <= 0x11FFF = Just "complex-script text"   -- Brahmi and the historic Indic scripts
+  | o >= 0x1E800 && o <= 0x1EFFF = Just "right-to-left text"    -- Adlam, Mende Kikakui, Arabic math
+  | otherwise = Nothing
+  where
+    o = fromEnum c
+    indic k
+      | k < 0x0980 = "Devanagari"
+      | k < 0x0A00 = "Bengali"
+      | k < 0x0A80 = "Gurmukhi"
+      | k < 0x0B00 = "Gujarati"
+      | k < 0x0B80 = "Oriya"
+      | k < 0x0C00 = "Tamil"
+      | k < 0x0C80 = "Telugu"
+      | k < 0x0D00 = "Kannada"
+      | k < 0x0D80 = "Malayalam"
+      | otherwise = "Sinhala"
 
 -- | A page size in points for page @n@ of a DOCX: its checkpoint's section
 -- (the last known checkpoint's past the paginated prefix); US Letter until

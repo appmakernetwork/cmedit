@@ -34,8 +34,12 @@ import Cmedit.Scene (Scene(..))
 import Cmedit.Geom (Rect(..))
 import Cmedit.Dialog (Dialog(..))
 import Cmedit.EditorDoc (nextFile, switchToFile)
-import Cmedit.Render (refreshHighlight)
-import Cmedit.App (planDecode, imageHeaderDims)
+import Cmedit.Render (refreshHighlight, renderEditor, Screen(..))
+import Data.Array (elems)
+import Data.List (isInfixOf)
+import Cmedit.App (planDecode, imageHeaderDims, fallbackRequest, fallbackCandidates)
+import qualified Cmedit.FontSys as FS
+import qualified Cmedit.TextShape as TS
 import Cmedit.Opc (deobfuscateFont)
 import qualified Cmedit.PageStrip as St
 
@@ -51,6 +55,8 @@ docxViewSpec check = do
   menuTests check
   odttfTests check
   pictureTests check
+  fallbackTests check
+  review4Tests check
 
 ------------------------------------------------------------------------------
 -- Fixtures
@@ -94,7 +100,7 @@ cp k = (DLay.initialPageStart model0)
 openDocx :: Config -> Bool -> Editor
 openDocx cfg gfx =
   let e = (newEditor (40, 100) cfg) { edGfxCaps = gfx, edGfxKitty = gfx }
-  in docxDocLoaded path0 rd0 parMap0 Nothing e
+  in docxDocLoaded path0 rd0 parMap0 Nothing Nothing e
 
 pageCfg :: Config
 pageCfg = defaultConfig { cfgDocxView = PageViewPage }
@@ -316,7 +322,7 @@ parkingTests check = do
   let p0 = paginate 3 False (openDocx pageCfg False)
       wantOf e = DocWant (fromMaybe "" (edPath e)) (maybe 0 pvEpoch (edPageView e))
       -- open five more DOCX documents on top, each with a model and pages
-      openAt k e = let e1 = docxDocLoadedNew ("/tmp/d" ++ show k ++ ".docx") rd0 parMap0 Nothing e
+      openAt k e = let e1 = docxDocLoadedNew ("/tmp/d" ++ show k ++ ".docx") rd0 parMap0 Nothing Nothing e
                        w = wantOf e1
                        e2 = docxModelParsed w parsed e1
                    in docxPaged w 0 [cp 1, cp 2] False e2
@@ -407,3 +413,90 @@ pictureTests check = do
   check "a PNG past the whole page budget is refused outright"
     (either (const True) (const False) (planDecode (png 8000 8000) (100, 100)))
   check "a picture with no area is refused" (either (const True) (const False) (planDecode (png 0 10) (1, 1)))
+
+-- The per-character fallback face (review #4 B2): a CJK fallback for a run
+-- whose family is an installed Latin font must not be that Latin font.
+fallbackTests :: (String -> Bool -> IO ()) -> IO ()
+fallbackTests check = do
+  let files = [ "/f/LiberationSans-Regular.ttf", "/f/LiberationSans-Bold.ttf"
+              , "/f/NotoSansCJK-Regular.ttc", "/f/NotoSansCJK-Bold.ttc", "/f/DejaVuSans.ttf" ]
+      latin = TS.mkFaceKey "Liberation Sans" False False
+      latinBold = TS.mkFaceKey "Liberation Sans" True False
+      cjkKey = TS.mkFaceKey "Noto Sans CJK SC" False False
+  check "CJK fallback: the run's Latin family is not asked for"
+    (T.null (FS.frFamily (fallbackRequest FS.ClsCJKSans latin)))
+  check "CJK fallback: a CJK face comes first, not the literal Latin family"
+    (take 1 (fallbackCandidates files FS.ClsCJKSans latin) == ["/f/NotoSansCJK-Regular.ttc"])
+  check "CJK fallback: bold is kept"
+    (FS.frBold (fallbackRequest FS.ClsCJKSans latinBold)
+     && take 1 (fallbackCandidates files FS.ClsCJKSans latinBold) == ["/f/NotoSansCJK-Bold.ttc"])
+  check "CJK fallback: a run that names a CJK family keeps it"
+    (not (T.null (FS.frFamily (fallbackRequest FS.ClsCJKSans cjkKey))))
+  check "the literal family is still reachable last (any font at all)"
+    ("/f/LiberationSans-Regular.ttf" `elem` FS.substituteForClass files FS.ClsCJKSans (fallbackRequest FS.ClsCJKSans latin))
+
+-- Review #4: complex scripts (B3), falling back from an auto page view
+-- (S1), the view across a re-read (S3), and the nits.
+review4Tests :: (String -> Bool -> IO ()) -> IO ()
+review4Tests check = do
+  let par t = defaultPar { rpRuns = [RtfRun t defaultFmt] }
+      autoCfg = defaultConfig { cfgDocxView = PageViewAuto }
+      openWith cfg gfx rd cx = docxDocLoaded path0 rd parMap0 Nothing cx ((newEditor (40, 100) cfg) { edGfxCaps = gfx, edGfxKitty = gfx })
+  check "complex script: plain Latin, Greek, CJK need no fallback"
+    (isNothing (complexScript (Seq.fromList [par "Hello \x03B1\x03B2 \x4E2D\x6587"])))
+  check "complex script: Hebrew is found"
+    (complexScript (Seq.fromList [par "abc", par "\x05E9\x05DC\x05D5\x05DD"]) == Just "Hebrew")
+  check "complex script: Arabic, Devanagari, Thai, Khmer, Myanmar, Tibetan"
+    (map charScript ['\x0627', '\x0915', '\x0E01', '\x1780', '\x1000', '\x0F40']
+       == map Just ["Arabic", "Devanagari", "Thai", "Khmer", "Myanmar", "Tibetan"])
+  let rtl = openWith autoCfg True rd0 (Just "Hebrew")
+  check "auto never opens the pages of a Hebrew document, even with pixels" (not (pageViewOn rtl))
+  check "... and does not wait for caps either" (not (maybe True pvAutoPending (edPageView rtl)))
+  check "... and says why" ("Hebrew" `T.isInfixOf` edStatus rtl)
+  check "... caps arriving do not switch it" (not (pageViewOn (pdfCapsArrived (setGfxCaps True False False rtl))))
+  check "docx-view = page still shows its pages" (pageViewOn (openWith pageCfg False rd0 (Just "Hebrew")))
+  check "Alt+T still shows its pages, with a note"
+    (let e = key (KAltChar 't') rtl in pageViewOn e && "Hebrew" `T.isInfixOf` edStatus e)
+  -- S1: an auto page view that cannot be shown falls back to the text
+  let a0 = openWith autoCfg True rd0 Nothing
+      af = docxLayoutFailed (want a0) "this document's body is not one the page view reads" a0
+  check "auto page view failing falls back to reflow" (pageViewOn a0 && not (pageViewOn af))
+  check "... with the reason" ("body" `T.isInfixOf` edStatus af)
+  let m0 = openWith pageCfg False rd0 Nothing
+      mf = docxLayoutFailed (want m0) "broken" m0
+  check "a page view the user asked for stays, and says why it is empty" (pageViewOn mf && "broken" `T.isInfixOf` edStatus mf)
+  let e0 = docxModelParsed (want a0) parsed { dpModel = DM.emptyDocModel } a0
+  check "an empty model body while the reflow has text falls back too" (not (pageViewOn e0))
+  -- S3: the view comes back after a re-read
+  let r1 = gotoLine "4" (paginate 6 True (openDocx pageCfg False))
+      back = restoreDocxView True True 4 0 (openDocx defaultConfig False)
+  check "a re-read comes back in the page view, going to its page"
+    (pageViewOn back && goal back == Just (GoalPage 4) && maybe False pvManual (edPageView back))
+  check "a re-read from reflow stays in reflow"
+    (not (pageViewOn (restoreDocxView False True 1 3 (openDocx pageCfg False))))
+  check "... and keeps the reflow window's place"
+    (maybe 0 rdTop (edRtf (restoreDocxView False True 1 3 (openDocx pageCfg False))) == 3)
+  check "Ctrl+G 4 then the page view is on page 4" (curPage r1 == 4)
+  let screenText e = let scr = renderEditor e in map cellChar (elems (scrCells scr))
+  check "a DOCX's reflow hint bar offers Alt+T for the pages, not the archive"
+    (let t = screenText (openDocx defaultConfig False) in "Pages" `isInfixOf'` t && not ("Archive" `isInfixOf'` t))
+  -- an image-only document: an empty reflow view that does not fall over
+  let img = openWith defaultConfig False (mkRtfDocFrom (RtfFromContainer "DOCX") Seq.empty "no text" Seq.empty) Nothing
+  check "an image-only DOCX opens with an empty reflow view" (isJust (edRtf img) && isJust (edDocx img))
+  check "... which scrolls and toggles without trouble"
+    (let e = key (KAltChar 't') (key (KPageDown noMods) img) in pageViewOn e)
+  -- nits
+  let n0 = openDocx pageCfg False
+      n1 = docxPaged (want n0) 0 [cp 1, cp 2] True (docxModelParsed (want n0) parsed n0)
+  check "'laying out the pages' goes once the count is final"
+    ("laying out" `T.isInfixOf` edStatus n0 && not ("laying out" `T.isInfixOf` edStatus n1))
+  let f1 = key (KAltChar 't') (gotoLine "4" (paginate 6 True (openDocx pageCfg False)))
+  check "reflow from page 4 puts the caret on the page's paragraph (Find starts there)"
+    (maybe False (\rd -> posLine (rdCaret rd) == rdTop rd && rdTop rd > 0) (edRtf f1))
+  let capW = want n0
+      capped = docxPaged capW 0 [ cp k | k <- [1 .. DM.maxDocPages] ] True (docxModelParsed capW parsed n0)
+  check "a pagination stopped at the page cap says so"
+    (maybe False (any ("pages are laid out" `T.isInfixOf`) . map T.pack . dxNotes) (edDocx capped))
+
+isInfixOf' :: String -> String -> Bool
+isInfixOf' = isInfixOf

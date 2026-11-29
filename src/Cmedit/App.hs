@@ -16,6 +16,8 @@ module Cmedit.App
   , decodePageImages
   , planDecode
   , imageHeaderDims
+  , fallbackRequest
+  , fallbackCandidates
   , maxPagePictures
   ) where
 
@@ -85,7 +87,7 @@ import Data.Bits (shiftL, (.|.))
 import Cmedit.Jobs (JobTable, newJobTable, startJobIn, cancelJobIn, forkBackground)
 import Cmedit.JxlPar (workerCap)
 import Cmedit.FontProvider (FontProvider, newFontProvider, startFontDiscovery, providerFiles, facesForQueries, fontFor, fontForClass, allocFaceKey)
-import Cmedit.Font (Font, parseFont, fontFamily, fontBold, fontWeight, fontItalic, fontItalicAngle, fontNumGlyphs)
+import Cmedit.Font (Font, parseFont, fontFamily, fontBold, fontWeight, fontItalic, fontItalicAngle, fontNumGlyphs, glyphForChar)
 import qualified Cmedit.PdfRender as PR
 import qualified Cmedit.PdfObj as PO
 import Cmedit.Raster (RenderStats(..))
@@ -351,7 +353,7 @@ addOne cfg e f0 = do
     OutPaged pg   -> addPagerDocument pg e
     OutPdf p pd   -> addPdfDocument p pd e
     OutDoc p rd   -> addContainerDoc p rd e
-    OutDocx p rd pm mt -> addDocxDocument p rd pm mt e
+    OutDocx p rd pm mt cx -> addDocxDocument p rd pm mt cx e
     OutBook p wb  -> addWorkbookDocument p wb e
     OutError _    -> e
 
@@ -1070,6 +1072,10 @@ data VecDrv = VecDrv
   , vdrGlyphs   :: !(IORef (Maybe PageWant))     -- ^ The character extraction in flight.
   , vdrDocLayout :: !(IORef (Maybe DocWant))     -- ^ The DOCX pagination in flight ('JDocLayout').
   , vdrDocEnv   :: !(IORef (M.Map (FilePath, Int) DocEnv))
+  , vdrViewMemo :: !(IORef (M.Map FilePath (Bool, Bool, Int, Int)))
+    -- ^ A DOCX's view (page view on, chosen by hand, page, reflow top) as it
+    --   was when it left for its archive listing or was reverted, restored
+    --   when it comes back ('restoreDocxView'). At most 'viewMemoMax'.
     -- ^ The layout environment of every open DOCX whose model is in memory,
     --   by (path, page-view epoch): not in the editor state, because its
     --   faces are records of closures (plan 0043 §4.1). Evicted exactly when
@@ -1079,7 +1085,15 @@ data VecDrv = VecDrv
 
 -- | A DOCX's driver-side layout environment (its faces pin at most
 -- 'TS.maxDocFaces' programs and 'TS.maxDocFaceBytes', 'buildDocEnv').
-newtype DocEnv = DocEnv { deEnv :: DL.LayoutEnv }
+data DocEnv = DocEnv
+  { deEnv     :: DL.LayoutEnv
+  , deMembers :: !(M.Map T.Text Z.ZipEntry)
+    -- ^ The archive entries of the members the model names (pictures, SVGs,
+    --   embedded fonts), from the parse's one read of the central directory:
+    --   a page job or a re-pagination reads them without listing the archive
+    --   again (review #4 S7). Only these, not the whole directory: an
+    --   archive may have 400 000 members.
+  }
 
 -- | The terminal's side of the PDF fit-width layout and of the select
 -- tool's highlight layer: which bands are uploaded (kitty image ids), where
@@ -1130,7 +1144,7 @@ newVecDrv = do
             <*> newIORef [] <*> newIORef 0
             <*> newIORef Nothing <*> newIORef Nothing <*> newIORef Nothing
             <*> newIORef 0 <*> newIORef M.empty <*> newIORef emptyStripOut <*> newIORef Nothing
-            <*> newIORef Nothing <*> newIORef M.empty
+            <*> newIORef Nothing <*> newIORef M.empty <*> newIORef M.empty
 
 -- | What the driver watches to decide a fresh lint pass is due: the active
 -- document path, its edit counter, and the linting configuration/availability.
@@ -1424,7 +1438,7 @@ eventLoop editorRef prevRef titleRef q drv _src = do
             OutPaged pg  -> notifyUnfocused drv ("Finished indexing " ++ takeFileName (pgPath pg))
             OutPdf p _   -> notifyUnfocused drv ("Finished reading " ++ takeFileName p)
             OutDoc p _   -> notifyUnfocused drv ("Finished reading " ++ takeFileName p)
-            OutDocx p _ _ _ -> notifyUnfocused drv ("Finished reading " ++ takeFileName p)
+            OutDocx p _ _ _ _ -> notifyUnfocused drv ("Finished reading " ++ takeFileName p)
             OutBook p _  -> notifyUnfocused drv ("Finished reading " ++ takeFileName p)
             OutError _   -> pure ()
           renderNow drv editorRef prevRef titleRef
@@ -2293,15 +2307,24 @@ perform drv eff ed = let loadQ = drvLoadQ drv in case eff of
   -- file is already open and this replaces the view of it, so switching to
   -- "the already-open copy" would be a no-op that never showed the other view.
   EffContainerView path listing -> do
+    -- A DOCX remembers which of its views was showing, and where, across the
+    -- round trip (Revert, or the archive listing and back): the new opening
+    -- otherwise starts wherever docx-view says, on page 1.
+    when (edPath ed == Just path) $ case (edDocx ed, edPageView ed, edRtf ed) of
+      (Just _, Just pv, Just rd) ->
+        modifyIORef' (vdrViewMemo (drvVec drv))
+          (M.insert path (pvOn pv, pvManual pv, pvPage pv, rdTop rd) . M.filterWithKey (\k _ -> k /= path) . trimMemo)
+      _ -> pure ()
+    memo <- M.lookup path <$> readIORef (vdrViewMemo (drvVec drv))
     o <- if listing then zipOutcome path else archiveOutcome path
     pure $ case o of
        OutText p lr -> setLoaded p lr ed
        OutDoc  p rd -> containerDocLoaded p rd ed
        -- (a Revert of a DOCX comes this way too, and stays in the page view
        -- if that is where it was)
-       OutDocx p rd pm mt ->
-         let ed' = docxDocLoaded p rd pm mt ed
-         in if docxPageOn ed && not (pageViewOn ed') then enterPageView True ed' else ed'
+       OutDocx p rd pm mt cx -> case memo of
+         Just (on, manual, page, top) -> restoreDocxView on manual page top (docxDocLoaded p rd pm mt cx ed)
+         Nothing -> docxDocLoaded p rd pm mt cx ed
        OutBook p wb -> workbookLoaded p wb ed
        OutError msg -> setError msg ed
        -- An archive can produce none of these; if the file has been replaced
@@ -2829,6 +2852,13 @@ docxUpkeep drv editorRef = do
       writeIORef (vdrDocLayout v) Nothing
       cancelJob drv JDocLayout
 
+-- | How many DOCX views 'vdrViewMemo' remembers.
+viewMemoMax :: Int
+viewMemoMax = 16
+
+trimMemo :: M.Map FilePath a -> M.Map FilePath a
+trimMemo m = if M.size m >= viewMemoMax then M.empty else m
+
 -- | How often the pagination posts its checkpoints, after the first page
 -- (which is posted at once, so page 1 shows without waiting for the rest).
 docxBatchPages :: Int
@@ -2872,12 +2902,12 @@ startDocLayout drv w ed = case edDocx ed of
             Just (dm, de) -> pure (Right (dm, deEnv de))
             Nothing -> do
               pm <- case dxModel dx of
-                Just dm -> fmap (\fonts -> (dm, fonts)) <$> readDocxFonts path (dxMtime dx) dm
-                Nothing -> readDocxModel path (dxMtime dx)
+                Just dm -> fmap (\(fonts, mem) -> (dm, fonts, mem)) <$> readDocxFonts path (dxMtime dx) dm
+                Nothing -> readDocxModelIn path (dxMtime dx)
               case pm of
                 Left e -> pure (Left e)
-                Right (dm, fonts) -> do
-                  (de, fontless, notes, faceBytes) <- buildDocEnv (vdrFonts v) dm fonts
+                Right (dm, fonts, members) -> do
+                  (de, fontless, notes, faceBytes) <- buildDocEnv (vdrFonts v) members dm fonts
                   -- the whole-model walk and the notes on this thread, not the UI's
                   !totals <- evaluate (docUsesTotals dm)
                   let allNotes = DM.dmNotes dm ++ notes
@@ -2941,14 +2971,20 @@ docxPaginate post w env dm have lastCp = case lastCp of
 -- after the reads, so a write in the middle is caught. The model is forced
 -- here, on the job.
 readDocxModel :: FilePath -> Maybe DiskTime -> IO (Either String (DM.DocModel, [(DM.EmbeddedFont, BS.ByteString)]))
-readDocxModel path mt = do
+readDocxModel path mt = fmap (\(dm, fonts, _) -> (dm, fonts)) <$> readDocxModelIn path mt
+
+-- | 'readDocxModel', with the archive entries of the members the model names
+-- ('modelMembers'), for the layout environment to keep.
+readDocxModelIn :: FilePath -> Maybe DiskTime -> IO (Either String (DM.DocModel, [(DM.EmbeddedFont, BS.ByteString)], M.Map T.Text Z.ZipEntry))
+readDocxModelIn path mt = do
   d <- archiveDir path
   case d of
     Left e -> pure (Left e)
     Right (_, _, es) -> do
       let names = map Z.zeName es
+          idx = entryIndex es
           budget = 2 * toInteger (DM.maxDocXmlBytes + DM.maxEmbeddedFontBytes) + 16 * 1024 * 1024
-      r <- withArchive budget path es $ \get -> do
+      r <- withArchiveIdx budget path idx $ \get -> do
         let readParts !_ !_ acc [] = pure acc
             readParts !total !count acc (nm : rest)
               | M.member nm acc = readParts total count acc rest   -- (already read)
@@ -2980,9 +3016,20 @@ readDocxModel path mt = do
             dm = DParse.parseDocx pkg
         _ <- evaluate (DM.forceDocModel dm)
         fonts <- readEmbeddedFonts get dm
-        pure (dm, fonts)
+        let !members = modelMembers idx dm
+        pure (dm, fonts, members)
       same <- docxSameFile path mt
       pure $ if not same then Left docxChangedMsg else r
+
+-- | The archive entries of the members a model names: every picture (raster
+-- and SVG) of every story, and every embedded font.
+modelMembers :: M.Map T.Text Z.ZipEntry -> DM.DocModel -> M.Map T.Text Z.ZipEntry
+modelMembers idx dm =
+  let stories = DM.dmBlocks dm : IM.elems (DM.dmHdrFtrs dm) ++ IM.elems (DM.dmFootnotes dm) ++ IM.elems (DM.dmEndnotes dm)
+      refs = concatMap DM.storyImages stories
+      wanted = Set.fromList ([ DM.imPart r | r <- refs ] ++ [ p | r <- refs, Just p <- [DM.imSvgPart r] ]
+                             ++ map DM.efPart (DM.dmEmbedded dm))
+  in M.restrictKeys idx wanted
 
 -- | The embedded fonts a model names, read, de-obfuscated, under
 -- 'DM.maxEmbeddedFonts' and 'DM.maxEmbeddedFontBytes'.
@@ -3002,17 +3049,19 @@ readEmbeddedFonts get dm = go 0 [] (take DM.maxEmbeddedFonts (DM.dmEmbedded dm))
 -- environment rebuilt under a new epoch (a re-pagination keeps the model,
 -- not the environment; without its embedded faces the second pagination
 -- would lay out in substitutes). The mtime is checked after the reads.
-readDocxFonts :: FilePath -> Maybe DiskTime -> DM.DocModel -> IO (Either String [(DM.EmbeddedFont, BS.ByteString)])
-readDocxFonts path mt dm
-  | null (DM.dmEmbedded dm) = pure (Right [])
-  | otherwise = do
-      d <- archiveDir path
-      case d of
-        Left e -> pure (Left e)
-        Right (_, _, es) -> do
-          r <- withArchive (2 * toInteger DM.maxEmbeddedFontBytes + 1024 * 1024) path es (\get -> readEmbeddedFonts get dm)
-          same <- docxSameFile path mt
-          pure $ if not same then Left docxChangedMsg else r
+readDocxFonts :: FilePath -> Maybe DiskTime -> DM.DocModel -> IO (Either String ([(DM.EmbeddedFont, BS.ByteString)], M.Map T.Text Z.ZipEntry))
+readDocxFonts path mt dm = do
+  -- (the directory is listed again here: the environment that held the
+  -- members is the one being replaced)
+  d <- archiveDir path
+  case d of
+    Left e -> pure (Left e)
+    Right (_, _, es) -> do
+      let members = modelMembers (entryIndex es) dm
+      r <- if null (DM.dmEmbedded dm) then pure (Right [])
+           else withArchiveIdx (2 * toInteger DM.maxEmbeddedFontBytes + 1024 * 1024) path members (\get -> readEmbeddedFonts get dm)
+      same <- docxSameFile path mt
+      pure $ if not same then Left docxChangedMsg else fmap (\fs -> (fs, members)) r
 
 -- | The faces a document's text needs ('TS.docFaceNeeds'), loaded and
 -- arranged into its 'TS.FaceTable', and the layout environment over it.
@@ -3027,8 +3076,8 @@ readDocxFonts path mt dm
 -- past 'TS.maxDocFaces' or 'TS.maxDocFaceBytes', a key gets only what is
 -- already loaded, and a note says so. The table's version is 0 when font
 -- discovery had not finished (the pagination is redone when it has).
-buildDocEnv :: FontProvider -> DM.DocModel -> [(DM.EmbeddedFont, BS.ByteString)] -> IO (DocEnv, Bool, [String], Int)
-buildDocEnv fp dm embedded = do
+buildDocEnv :: FontProvider -> M.Map T.Text Z.ZipEntry -> DM.DocModel -> [(DM.EmbeddedFont, BS.ByteString)] -> IO (DocEnv, Bool, [String], Int)
+buildDocEnv fp members dm embedded = do
   mfiles <- providerFiles 5000000 fp
   let files = fromMaybe [] mfiles
       fontless = isNothing mfiles
@@ -3084,15 +3133,43 @@ buildDocEnv fp dm embedded = do
         (x : _) -> face key True x
         [] -> if null files then pure Nothing
               else firstJustM [ fontFor fp files q >>= sysFace key | q <- TS.faceRequests dm key ]
-      classes needs = [ c | (n, c) <- [ (TS.needCJK, FS.ClsCJKSans), (TS.needMath, FS.ClsMath)
-                                     , (TS.needSymbol, FS.ClsSans), (TS.needOther, FS.ClsSans) ]
-                          , TS.hasNeed needs n ]
-      classFace key cls
+      classes needs = [ (c, probe) | (n, c, probe) <- [ (TS.needCJK, FS.ClsCJKSans, Just '\x4E2D')
+                                                    , (TS.needMath, FS.ClsMath, Just '\x2211')
+                                                    , (TS.needSymbol, FS.ClsSans, Just '\x2022')
+                                                    , (TS.needOther, FS.ClsSans, Nothing) ]
+                                   , TS.hasNeed needs n ]
+      -- A fallback face for one kind of character: the class's candidates
+      -- ('fallbackCandidates', which do not start from the run's own family
+      -- unless that family is of the class), loaded one at a time, the first
+      -- that is not the key's own program and has a glyph for the probe
+      -- character. Asking for the class "as Liberation Sans" used to return
+      -- Liberation Sans, so CJK text set in a Latin run drew nothing at all.
+      classFace own key (cls, probe)
         | null files = pure Nothing
-        | otherwise = fontForClass fp files cls (TS.faceKeyRequest key) >>= sysFace key
+        | otherwise = firstJustM
+            [ do m <- fontForClass fp [p] cls (fallbackRequest cls key)
+                 case m of
+                   Just (prog, f) | Just prog /= own
+                                  , maybe True (\c -> isJust (glyphForChar f c)) probe -> sysFace key m
+                   _ -> pure Nothing
+            | p <- fallbackCandidates files cls key ]
   forM_ (TS.docFaceNeeds dm) $ \(key, needs) -> do
     mine <- ownFace key
-    fbs <- mapM (classFace key) (classes needs)
+    b0 <- readIORef st
+    let ownDf = mine >>= \(TS.FaceId k) -> IM.lookup k (fbFaces b0)
+        ownProg = fmap TS.dfProgram ownDf
+        ownHas c = maybe False (\df -> isJust (glyphForChar (TS.dfFont df) c)) ownDf
+        missingNote cls = case cls of
+          FS.ClsCJKSans -> "no installed font has the Chinese, Japanese or Korean characters"
+          FS.ClsMath -> "no installed font has the mathematical symbols"
+          _ -> "no installed font has some of the characters"
+    fbs <- mapM (classFace ownProg key) (classes needs)
+    -- say so when a kind of character has no face at all (its text cannot
+    -- be drawn), unless the key's own face is the one that carries it
+    forM_ (zip (classes needs) fbs) $ \((cls, probe), r) -> case (r, probe) of
+      (Nothing, Just c) | not (null files), not (ownHas c) ->
+        modifyIORef' st (\x -> x { fbNotes = addNote (missingNote cls) (fbNotes x) })
+      _ -> pure ()
     let chain = dedupe (catMaybes (mine : fbs))
     case mine of
       Nothing | not (null files) ->
@@ -3102,7 +3179,7 @@ buildDocEnv fp dm embedded = do
   -- the last resort: the document's own default face, then a generic sans
   -- and serif, so every lookup ends somewhere
   let dk = TS.runFaceKey (DM.dmDefaultRun dm) DM.SlotAscii
-  lr <- sequence [ ownFace dk, classFace dk FS.ClsSans, classFace dk FS.ClsSerif ]
+  lr <- sequence [ ownFace dk, classFace Nothing dk (FS.ClsSans, Just 'a'), classFace Nothing dk (FS.ClsSerif, Just 'a') ]
   b <- readIORef st
   let ft = TS.FaceTable
         { TS.ftFaces = fbFaces b, TS.ftChains = fbChains b
@@ -3112,10 +3189,28 @@ buildDocEnv fp dm embedded = do
       env = DLay.mkLayoutEnv ft dm
   _ <- evaluate (IM.size (TS.ftFaces ft))
   -- the distinct font programs it pins, for the editor's parking budget
-  pure (DocEnv env, fontless, TS.ftNotes ft, sum (IM.elems (fbPrograms b)))
+  pure (DocEnv env members, fontless, TS.ftNotes ft, sum (IM.elems (fbPrograms b)))
   where
     dedupe = nub
     addNote n ns = if n `elem` ns || length ns >= 8 then ns else n : ns
+
+-- | The request for a key's fallback face of a class: the run's family is
+-- kept only when it is itself of that class (a CJK family for a CJK
+-- fallback), so the candidates are the class's own faces and not the family
+-- the run already names; bold and italic carry over.
+fallbackRequest :: FS.FontClass -> TS.FaceKey -> FS.FontRequest
+fallbackRequest cls key =
+  let (famN, _, _) = FS.parseFamilyName (TS.fkFamily key)
+      famCls = FS.classifyFamily famN
+      cjk c = c == FS.ClsCJKSans || c == FS.ClsCJKSerif
+      keep = famCls == cls || (cjk cls && cjk famCls)
+  in (FS.fontRequest (if keep then TS.fkFamily key else T.empty))
+       { FS.frBold = TS.fkBold key, FS.frItalic = TS.fkItalic key }
+
+-- | The font files to try, in order, for a key's fallback face of a class
+-- (at most eight: each is loaded and probed in turn).
+fallbackCandidates :: [FilePath] -> FS.FontClass -> TS.FaceKey -> [FilePath]
+fallbackCandidates files cls key = take 8 (FS.substituteForClass files cls (fallbackRequest cls key))
 
 -- The face table under construction.
 data FaceBuild = FaceBuild
@@ -3160,7 +3255,7 @@ startDocxPage drv kind marker w ed = case edDocx ed of
               let env = deEnv de
                   (pl, nxt) = DLay.layoutPage env dm cp
                   stale = docxCheckpointStale dx (pwPage w) nxt
-              (images, svgs, imgNotes) <- decodePageImages (pwPath w) (DL.pageImages pl)
+              (images, svgs, imgNotes) <- decodePageImagesIn (pwPath w) (deMembers de) (DL.pageImages pl)
               same' <- docxSameFile (pwPath w) (dxMtime dx)
               if not same' then pure (Left docxChangedMsg) else do
                 let penv = docxPaintEnv dx env images svgs
@@ -3219,12 +3314,19 @@ decodePageImages path refs
       d <- archiveDir path
       case d of
         Left e -> pure (M.empty, M.empty, ["pictures not read: " ++ e])
-        Right (_, _, es) -> do
+        Right (_, _, es) -> decodePageImagesIn path (entryIndex es) refs
+
+-- | 'decodePageImages' over the member entries the layout environment keeps
+-- ('deMembers'): no listing of the archive per page.
+decodePageImagesIn :: FilePath -> M.Map T.Text Z.ZipEntry -> [(DM.ImageRef, DM.Twip64, DM.Twip64)] -> IO (M.Map T.Text Image, M.Map T.Text Scene, [String])
+decodePageImagesIn path idx refs
+  | null refs = pure (M.empty, M.empty, [])
+  | otherwise = do
           let rasters = M.toList (M.fromListWith maxBox [ (DM.imPart r, (w, h)) | (r, w, h) <- refs, not (T.null (DM.imPart r)) ])
               svgParts = nubOrd [ p | (r, _, _) <- refs, Just p <- [DM.imSvgPart r] ]
               maxBox (a, b) (c, e) = (max a c, max b e)
               budget = toInteger (8 * DM.maxPageImagePixels)
-          r <- withArchive budget path es $ \get -> do
+          r <- withArchiveIdx budget path idx $ \get -> do
             svgs <- fmap M.fromList $ fmap concat $ forM svgParts $ \p -> do
               e <- get p
               pure [ (p, sc) | Right bs <- [e], Right sc <- [parseSvg defaultSvgEnv { seResolve = const Nothing } bs] ]
@@ -3624,10 +3726,11 @@ data LoadOutcome
   | OutPaged !PagerDoc                   -- ^ Too large for a buffer: the read-only paged view.
   | OutPdf   !FilePath !PdfDoc           -- ^ A PDF, already extracted into its reading view.
   | OutDoc   !FilePath !RtfDoc           -- ^ An EPUB or ODT, already mapped onto the formatted reading view.
-  | OutDocx  !FilePath !RtfDoc !(IM.IntMap Int) !(Maybe DiskTime)
+  | OutDocx  !FilePath !RtfDoc !(IM.IntMap Int) !(Maybe DiskTime) !(Maybe String)
       -- ^ A DOCX: its reflow view, each reflow paragraph's canonical
       --   ordinal (for Alt+T to the page view), and the file's mtime, which
-      --   every page-view job checks the file against.
+      --   every page-view job checks the file against; and a script the page
+      --   view cannot lay out, when the text has one ('complexScript').
   | OutBook  !FilePath !Workbook         -- ^ An XLSX, already mapped onto the read-only grid.
   | OutError !String
 
@@ -4293,7 +4396,7 @@ convertPath cfg sheetNo path = do
       OutDoc _ rd  -> ok (Rtf.rtfPlainText rd)
                          (T.unpack (originName (rdOrigin rd)) ++ ", "
                           ++ count (Rtf.rtfParCount rd) "paragraph")
-      OutDocx _ rd _ _ -> ok (Rtf.rtfPlainText rd)
+      OutDocx _ rd _ _ _ -> ok (Rtf.rtfPlainText rd)
                          (T.unpack (originName (rdOrigin rd)) ++ ", "
                           ++ count (Rtf.rtfParCount rd) "paragraph")
       OutBook _ wb -> book wb
@@ -4357,7 +4460,7 @@ extractDocFile path = do
     Right ok -> case ok of
       OutPdf  _ pd -> Just (DocText.extractPdf pd)
       OutDoc  _ rd -> Just (DocText.extractRtf (rtfKindOf path) rd)
-      OutDocx _ rd _ _ -> Just (DocText.extractRtf (rtfKindOf path) rd)
+      OutDocx _ rd _ _ _ -> Just (DocText.extractRtf (rtfKindOf path) rd)
       OutBook _ wb -> Just (DocText.extractBook wb)
       -- An .rtf is text on disk, so it arrives as a buffer of markup; the
       -- searchable document is what parsing that markup yields, exactly as in
@@ -4497,13 +4600,23 @@ archiveOutcome path = do
 withArchive :: Integer -> FilePath -> [Z.ZipEntry]
             -> (MemberReader -> IO a)
             -> IO (Either String a)
-withArchive budget path es act = do
+withArchive budget path es = withArchiveIdx budget path (entryIndex es)
+
+-- | One name index for an archive's entries: a member lookup is a map
+-- lookup, not a walk of the central directory (a 400 000-entry archive made
+-- every read O(entries)); the first entry of a name wins, as 'Z.findEntry'
+-- would have it.
+entryIndex :: [Z.ZipEntry] -> M.Map T.Text Z.ZipEntry
+entryIndex es = M.fromListWith (\_ old -> old) [ (Z.zeName e, e) | e <- es ]
+
+-- | 'withArchive' over an index already built (a page job's, kept with the
+-- layout environment: 'deMembers').
+withArchiveIdx :: Integer -> FilePath -> M.Map T.Text Z.ZipEntry
+               -> (MemberReader -> IO a)
+               -> IO (Either String a)
+withArchiveIdx budget path idx act = do
   -- One budget for the whole open, spent by every member read from here on.
   left <- newIORef budget
-  -- one name index per open: a member lookup is a map lookup, not a walk of
-  -- the central directory (a 400 000-entry archive made every read O(entries));
-  -- the first entry of a name wins, as 'Z.findEntry' would have it
-  let idx = M.fromListWith (\_ old -> old) [ (Z.zeName e, e) | e <- es ]
   r <- trySync (withBinaryFile path ReadMode (\h -> act (readMember left h idx)))
   pure (either (\e -> Left (takeWhile (/= '\n') (show e))) Right r)
 
@@ -4552,12 +4665,16 @@ docxOutcome path get body = do
     Left err -> pure (Left err)
     Right (bs, mt) -> do
       let (pars, ords, cut) = Docx.docxParsIndexed bs
+          -- a body of pictures and shapes and no text still has pages
+          pictures = any (\pat -> not (BS.null (snd (BS.breakSubstring pat bs)))) ["<w:drawing", "<w:pict", "<w:object"]
           note | cut       = "truncated \x2014 only part of the document is shown"
+               | Seq.null pars = "no text, only pictures and shapes \x2014 Alt+T shows the pages"
                | otherwise = T.empty
-      pure $ if Seq.null pars
+          !script = complexScript pars
+      pure $ if Seq.null pars && not pictures
            then Left "this document has no readable text"
            else Right (OutDocx path
-                        (Rtf.mkRtfDocFrom (RtfFromContainer "DOCX") Seq.empty note pars) ords mt)
+                        (Rtf.mkRtfDocFrom (RtfFromContainer "DOCX") Seq.empty note pars) ords mt script)
   where
     -- The mtime every page-view job checks against is the one the body was
     -- read under: stat before and after the read, and read again (once) if
@@ -4772,7 +4889,7 @@ applyOutcome installText installImage o ed = case o of
   OutPaged pg   -> pagerLoadedNew pg ed
   OutPdf p pd   -> pdfLoadedNew p pd ed
   OutDoc p rd   -> containerDocLoadedNew p rd ed
-  OutDocx p rd pm mt -> docxDocLoadedNew p rd pm mt ed
+  OutDocx p rd pm mt cx -> docxDocLoadedNew p rd pm mt cx ed
   OutBook p wb  -> workbookLoadedNew p wb ed
   OutError msg  -> setError msg ed
 
