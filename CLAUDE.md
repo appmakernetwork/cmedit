@@ -642,6 +642,8 @@ in `README.md`; the cross-cutting structure that matters when editing:
   reflow view from `Cmedit.Docx`, still the fast open, `DocText` and the CLI
   converter), `edDocx` is its *page source* (the resolved `DocModel` and the
   pagination checkpoints), and `edPageView` is the very `PageView` a PDF has.
+  This bullet is the view and its jobs; the pure stack that parses, shapes,
+  lays out and paints the pages is the DOCX typesetting bullet after it.
   The invariant that makes it work: **`edPageView` is `Just` iff the document
   has a graphical page source** (`edPdf` or `edDocx`), so `pageViewOn` is just
   `pvOn`, and every page-view path (fit, zoom crops, prefetch, the scene
@@ -729,6 +731,146 @@ in `README.md`; the cross-cutting structure that matters when editing:
   `pdf-view`'s `pvAutoPending`/`pdfCapsArrived`. `test/DocxViewSpec.hs`
   covers the reducers, goals and place-keeping on hand-built models;
   `docs/plans/bench/pty_docx.py` drives the real binary.
+- **DOCX typesetting (plan 0043; `Cmedit.DocModel` → `Cmedit.DocLayout` →
+  `Cmedit.DocPaint`).** The pure stack under the DOCX page view, and the one
+  place in the editor where pages are *made* rather than read: a PDF's pages
+  are in the file, a DOCX's are a function of its XML and the fonts it is
+  set in. Each stage is a module boundary. **`Cmedit.Opc`** resolves part
+  names, `[Content_Types].xml` and relationships, and resolution is a
+  *lookup* in the central directory, never an access: a target that climbs
+  out of the package or names nothing is `RelMissing`, and
+  `TargetMode="External"` is `RelExternal`, never fetched, opened or
+  resolved (no URL, local path or UNC path, so no SSRF and no NTLM leak).
+  `officeDocumentTarget` is the one body-part resolver, shared with
+  `Cmedit.Docx`, so a crafted archive cannot show one document in the reflow
+  view and another in the pages. **`Cmedit.XmlNs`** names elements by
+  namespace *URI* (Transitional and Strict alike), because OOXML's prefixes
+  are neither fixed nor unique across vocabularies (`w:p`/`a:p`,
+  `r:id`/`w:id`). It has a lazy resolved event stream (`nsEvents`) and
+  `takeElement`, which builds one strict, node-budgeted subtree and replaces
+  every `mc:AlternateContent` in it with the single branch
+  `selectAlternate` picks, so no parser can draw a shape and its fallback
+  both. **`Cmedit.DocxParse`** streams the body one paragraph or table at a
+  time over **`DocxStyle`** (partial `Maybe` records merged right-biased
+  along the cascade, theme colours resolved as read) and **`DocxNum`**
+  (counters run in document order, so every list label is finished text and
+  pagination keeps no counters) into **`Cmedit.DocModel`**, the *resolved*
+  IR: no style id, theme reference, `vMerge` flag or numbering definition
+  survives the parser. Every length in it is a `Twip64`, an `Int64` counting
+  1/64 twip (1280 per point). It is an integer so a checkpoint compares with
+  exact `==` and no `NaN` can reach a loop guard, and it is fine enough that
+  twips are exact and EMUs round to it within 1/2560 pt (`emuToTwip64`). The
+  conversion helpers clamp at `maxTwip64`, and `mulDivT` is the only way to
+  scale a length by a ratio of lengths, since a plain product can reach
+  2^80. **`Cmedit.TextShape`** is the *single quantisation boundary*
+  (`quantEm`, per glyph advance and per kerning adjustment): advances are
+  `Double`s before it and integers after it, so two layouts of one page are
+  equal bit for bit. It also owns the face chains (`FaceTable`,
+  `docFaceNeeds`), the `w:kern` gate (`kernApplies`) and UAX #14 plus CJK
+  kinsoku break opportunities (`lineBreaks`, callable on a suffix so a
+  resumed paragraph is not re-analysed). **`Cmedit.DocLayout`** (with
+  `DocLayoutTable` and `DocLayoutFloat`; the types live in
+  `Cmedit.DocLayoutTypes` so the editor and the oracle compile against a
+  module that does not churn) is `layoutPage :: LayoutEnv -> DocModel ->
+  PageStart -> (PageLayout, Maybe PageStart)`.
+  **Pagination is checkpoints.** A `PageStart` is a small strict record
+  (block, resume cursor, flow mode, footnote queue; no `Text`) holding
+  everything a page depends on, so the background unfold
+  (`pageStarts`/`pageStartsFrom`) keeps only those, and a page job lays page
+  N out from checkpoint N with *the same function*. Pagination and painting
+  cannot drift, and the page job's check that it arrives at checkpoint N+1
+  is what triggers the at-most-once re-pagination (`dxStaleRetries`, in the
+  page-view bullet). **Termination is a stated invariant, not a hope**:
+  `pageStartKey` maps a checkpoint to a `ProgressKey` with a derived
+  lexicographic `Ord` (block, position in it, flow mode, notes done, note
+  continuation), and `pageStartAdvances` is "the next page number and a
+  strictly greater key". The layout guarantees it structurally (the first
+  line or row slice in an empty column is always placed, every line
+  consumes at least one cluster), and both the unfold and the driver's
+  reducer stop with a note at the first successor that fails it, so a
+  layout bug ends the pagination instead of looping.
+  **`Cmedit.DocPaint`** turns a `PageLayout` into a `Scene` plus the page's
+  `PageGlyph`s for the select tool and decides nothing about layout; glyph
+  keys come from `faceGlyphKey` (over `PdfRenderFont.glyphKey`), so an
+  embedded face can never share a cache key with a system one. **Objects
+  never paginate**: `Cmedit.DocxDraw` (with `DocxPreset`'s guide evaluator
+  and `DocxVml`), `Cmedit.Chart` and `Cmedit.MathLayout` take their IR, a box
+  from the XML and a `DocObject.TextKit` (no renderer sees a `Font`), and
+  return an `ObjResult` in object-local points, which the painter places
+  with one `CTransform`. An equation is the one object that measures itself,
+  so the layout calls `layoutMath` and discards the commands; a text box's
+  paragraphs come back through `DrawEnv`'s `deLayout` callback, which is how
+  `DocxDraw` lays out text without importing the layout.
+  **Ownership**: `DocModel`, `XmlNs`, `DocObject` and `DocLayoutTypes` are
+  frozen contracts, changed only by the coordinator; `Drawing`, `ChartIR`
+  and `MathIR` belong to their renderers, which may extend them provided
+  `foldBlocks`, `objectImages`, `forceDocModel` and `docFaceNeeds` stay
+  complete for what is added. `docs/plans/incomplete/0043-contracts.md` is
+  the guide to what crosses the module boundaries (units, break rules,
+  section rules, the progress order, who crops a picture); the Haddock is
+  the authority on a field. The rules that hold the stack together:
+  **Pure, total and bounded, with notes rather than exceptions.** Nothing
+  here does IO or throws. Every recursion and every declared count is capped
+  by the plan §5.4 constants (`maxDocBlocks`, `maxDocPages`,
+  `maxLinesPerPage`, `maxStyleDepth`, `maxTableNestDepth`,
+  `maxShapeNestDepth`, `maxMathDepth`, `maxFieldNestDepth`, `maxChartTicks`,
+  `maxChartPoints` and the rest, in `DocModel`), loops iterate the elements
+  present and never a declared count (`gridSpan="1000000"`, `c:ptCount`),
+  and whatever is cut or cannot be represented becomes an `ObjPlaceholder`
+  and a `dmNotes`/`orNotes` line the status shows.
+  **Object parts are parsed once per part, against a document-wide
+  budget** (`evChart`, `psSmart`, `chargeObject` against
+  `maxDocChartPoints`, `maxDocShapes`, `maxDocChartXmlBytes` and
+  `maxObjectPartBytes`), because a part referenced N times was once parsed N
+  times: a 1.7 MB file reached 10 GB. The budget counts points and shapes
+  per *reference* (every copy is forced and painted) and XML per distinct
+  part. A part's *tree* is deliberately not memoised (`evTree`): it costs
+  many times its XML, so it is released with its one consumer.
+  **Anything held for the document's lifetime must be strict and must not
+  retain shaping units.** The `LayoutEnv` memos (`leHdrFtr`, `leTables`)
+  are lazy by design, one thunk per measurement forced on first use, and
+  that is sound only if the evaluated value is small and final: a lazy
+  auto-fit table measure that kept its units reachable held 6.5 GB for a
+  73 KB file. So a memo's value must be forced to its numbers when it is
+  computed and must reference nothing that produced them. Checkpoints obey the same rule
+  (`BCTable` maps built with `Data.IntMap.Strict`, every checkpoint forced
+  before it is posted), and the parser interns equal property records and
+  runs `forceDocModel` on the finished model, since one lazy element can pin
+  a decoded part.
+  **Glyph outlines are shared per (font program, GID).** `mkLayoutEnv`
+  (`shareOutlines`/`memoFont`) puts each program's `fnGlyph` behind a lazy
+  17-level trie over the glyph id, so an outline is decoded once for the
+  whole document and every page and paint reuses the same `Path`: scene
+  heap down 90% (20.2 MB to 2.0 MB on `prose_05p_serif`), pixels
+  byte-identical.
+  **A per-character fallback face must never resolve to the run's own
+  family.** A fallback exists for the characters the run's face lacks; one
+  that resolves back to that family is the face that already lacks them, so
+  those characters draw nothing, and that made CJK text invisible. Fallbacks
+  are chosen by character class (`fontForClass` over the `CharNeeds` bits),
+  and that lookup must exclude the run's own family.
+  **Text inside objects is capped, since no page bounds it**: a body line is
+  bounded by the page width, but an equation (`maxMathChars`,
+  `maxMathGlyphs`), a chart (`maxChartTextChars`, `maxChartGlyphBudget`),
+  WordArt (`maxWordArtChars`, DrawingML and VML) and an unwrapped text box
+  (`maxNoWrapUnits` per line, `maxBoxChars` per box) are not.
+  **The oracle is LibreOffice, structure first and pixels second**
+  (`docs/plans/bench/docx/docxcheck.sh` over the `DocLayoutCheck` harness,
+  on a pinned Liberation/DejaVu corpus whose faces both renderers were shown
+  to share). The bars (plan §9.2): page count exact on ≥ 95% of documents,
+  ≥ 98% line-break agreement (sequence-aligned, so one early wrap does not
+  penalise every later line), word displacement p95 ≤ 1.0 pt, and pixel AE
+  median ≤ 4% counting pixels whose channel difference is > 38/255 (`0034`'s
+  15% fuzz). The pixel threshold was 2/255, and that bar could not be met
+  even with geometry identical to LibreOffice's: its PDF export truncates
+  glyph widths to 1/1000 em, our own PDF path drawing LibreOffice's PDFs
+  scores 2.27% at 2/255, and a uniform 0.1 px shift of our own render costs
+  5% by itself. At 2/255 the metric measures sub-pixel phase, which is the
+  structural metric's job (displacement p95 is 0.58 pt). The strict figure
+  and the floor are still reported, informationally
+  (`pixelcompare.py --ae-threshold 2`, `docxcheck.sh --floor`); the measured
+  results are in `docs/plans/bench/docx/README.md`. A retune of the layout
+  is held to these bars.
 - **Archive listings (`Cmedit.Zip`).** A `.zip`, and everything built on it
   (`.jar`, `.whl`, `.docx`, `.epub`, `.apk`; sniffed by `zipMagic` in
   `classifyFileWith`, *before* the size check and the binary refusal, exactly
