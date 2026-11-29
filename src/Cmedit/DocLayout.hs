@@ -76,7 +76,7 @@ import Cmedit.DocObject (ObjResult(..), TextExtent(..), TextKit(..))
 import Cmedit.Font (fontMatrix, glyphPath)
 import Cmedit.FontCore (Font(..))
 import Data.Bits (testBit)
-import Cmedit.Geom (Affine(..), Path, Pt(..), Rect(..), composeA, pathBounds, rectPath, scaleA, transformPath, translateA)
+import Cmedit.Geom (Affine(..), Path, Pt(..), Rect(..), Seg(..), composeA, pathBounds, rectPath, scaleA, transformPath, translateA)
 import Cmedit.MathLayout (layoutMath)
 import Cmedit.Scene (Cmd(..), Color(..), FillRule(..), Glyph(..), Paint(..), black, white)
 import Cmedit.TextShape
@@ -201,10 +201,29 @@ glyphRunCmds key ft fid em hs col pos = case lookupFace ft fid of
             sx = em * fromIntegral (max 1 hs) / 100
             shear = if dfSynthItalic f then Affine 1 0 0.21 1 0 0 else Affine 1 0 0 1 0 0
             base = composeA (scaleA sx (-em)) (composeA shear (fontMatrix fnt))
-            one dx (gid, x, y) = Glyph (composeA (translateA (x + dx) y) base) (key fid gid) (glyphPath fnt gid)
+            one dx (gid, x, y) = Glyph (composeA (translateA (x + dx) y) base) (key fid gid) (outline gid)
+            -- Glyph 0 stands for a character the face lacks: its own
+            -- .notdef outline, or a box when that is empty (Liberation and
+            -- the URW fonts draw nothing there).
+            outline gid
+              | gid == 0, null (glyphPath fnt 0) = missingBox fnt
+              | otherwise = glyphPath fnt gid
             copies = if dfSynthBold f then [0, em * 0.035] else [0]
             gl = [ one dx p | dx <- copies, p@(gid, _, _) <- pos, gid >= 0 ]
         in [CGlyphs (Affine 1 0 0 1 0 0) (PSolid col) gl | not (null gl)]
+
+-- A hollow missing-glyph box in the font's units (y up), as wide as
+-- 'missingGlyphEm' less a margin each side and 0.7 em tall: the outer
+-- square one way round and the inner the other, so it fills non-zero.
+missingBox :: Font -> Path
+missingBox fnt =
+  let Affine a _ _ _ _ _ = fontMatrix fnt
+      upem = if a > 0 && not (isInfinite (1 / a)) then 1 / a else 1000
+      w = missingGlyphEm fnt * upem
+      x0 = 0.1 * w; x1 = 0.9 * w; y0 = 0; y1 = 0.7 * upem
+      t = 0.06 * upem
+  in [ MoveTo (Pt x0 y0), LineTo (Pt x1 y0), LineTo (Pt x1 y1), LineTo (Pt x0 y1), ClosePath
+     , MoveTo (Pt (x0 + t) (y0 + t)), LineTo (Pt (x0 + t) (y1 - t)), LineTo (Pt (x1 - t) (y1 - t)), LineTo (Pt (x1 - t) (y0 + t)), ClosePath ]
 
 -- | An automatic text colour over a background: black, or white over a dark
 -- one.
