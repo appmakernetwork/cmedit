@@ -1282,24 +1282,29 @@ renarrowComplete ed = case edComplete ed of
                 else ed { edComplete = Just cp { cpPrefix = prefix, cpItems = items
                                                , cpSel = 0, cpTop = 0 } }
 
+-- | The screen cell @(row, col)@ a buffer position is drawn at in the plain
+-- text view (wrapped or scrolled), for anchoring popups at the caret. Not
+-- clamped: a position scrolled out of view lands off the text area.
+posScreenCell :: Editor -> Pos -> (Int, Int)
+posScreenCell ed p@(Pos l s) =
+  let lo = computeLayout ed
+      line = getLine' l (edBuffer ed)
+      tabw = tabWidthOf ed
+  in if edWordWrap ed
+       then let vrow = visualOffset ed (edTop ed) p
+                segs = lineSegs ed l
+                (segS, _) = segs !! segIndexOf segs s
+            in ( loTextTop lo + vrow
+               , loTextLeft lo + colToDisplay tabw s line - colToDisplay tabw segS line )
+       else ( loTextTop lo + (l - edTop ed)
+            , loTextLeft lo + colToDisplay tabw s line - edLeft ed )
+
 -- | Popup geometry @(top, left, height, width)@, anchored under the prefix
 -- start (above it when there's no room below). Shared with mouse hit-testing.
 completeGeom :: Editor -> Complete -> (Int, Int, Int, Int)
 completeGeom ed cp =
   let lo = computeLayout ed
-      Pos l s = cpStart cp
-      line = getLine' l (edBuffer ed)
-      tabw = tabWidthOf ed
-      (row, colBase)
-        | edWordWrap ed =
-            let vrow = visualOffset ed (edTop ed) (cpStart cp)
-                segs = lineSegs ed l
-                (segS, _) = segs !! segIndexOf segs s
-            in ( loTextTop lo + vrow
-               , loTextLeft lo + colToDisplay tabw s line - colToDisplay tabw segS line )
-        | otherwise =
-            ( loTextTop lo + (l - edTop ed)
-            , loTextLeft lo + colToDisplay tabw s line - edLeft ed )
+      (row, colBase) = posScreenCell ed (cpStart cp)
       h = min completeVisRows (length (cpItems cp))
       w = min (max 12 (2 + maximum (1 : map textCells (take 50 (cpItems cp)))))
               (max 12 (loCols lo - 2))

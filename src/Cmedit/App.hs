@@ -1998,6 +1998,12 @@ perform drv eff ed = let loadQ = drvLoadQ drv in case eff of
     let txt = fromMaybe (edClipboard ed) mt
     pure (applyPaste txt ed)
 
+  -- The same read as Paste, only to learn whether there is anything to
+  -- offer; choosing Paste from the menu reads again (EffPaste).
+  EffPasteMenu row col -> do
+    mt <- pasteFromClipboard
+    pure (pasteMenuReady row col (fromMaybe (edClipboard ed) mt) ed)
+
   EffOpenUrl url -> do
     ok <- openUrl url
     pure (if ok then ed

@@ -5301,6 +5301,72 @@ main = do
              row = [ cellChar (scrCells scr A.! (loStatusRow loU * scrW scr + c))
                    | c <- [0 .. scrW scr - 1] ]
          in "Ctrl+Click to open" `isInfixOf` row)
+  -- Text context menu: a right-click on the selection offers Cut / Copy
+  -- (and wins over the URL inside it); anywhere else it is not offered.
+  let edTSel = edUrl { edSelAnchor = Just (Pos 0 4), edCursor = Pos 0 17 }
+      tAt c  = MouseEvent MBRight (loTextLeft loU + c) (loTextTop loU) True False noMods 1
+      (edTM, tmEffs) = update (KMouse (tAt 6)) edTSel
+      tActs e = [ a | CtxItem _ _ a <- maybe [] cxEntries (edCtxMenu e) ]
+      tRun a e = update KEnter (head ([ x | x <- take 4 (iterate (fst . update (KArrow DDown noMods)) e)
+                                         , fmap cxSel (edCtxMenu x) == lookup a (zip (tActs x) [0 ..]) ] ++ [e]))
+  checkEq "text ctx: right-click on the selection offers Cut, Copy and Paste"
+          (tActs edTM) [CxCut, CxCopy, CxPaste]
+  check "text ctx: ... instead of opening the url inside it" (null tmEffs)
+  check "text ctx: the selection survives the right-click" (getSelection edTM == Just (Pos 0 4, Pos 0 17))
+  check "text ctx: right-click off the selection opens no menu"
+        (not (isJust' (edCtxMenu (fst (update (KMouse (tAt 1)) edTSel)))))
+  check "text ctx: right-click with no selection opens no menu"
+        (not (isJust' (edCtxMenu (fst (update (KMouse (tAt 2)) edUrl)))))
+  let (edTCut, tCutEffs) = tRun CxCut edTM
+  checkEq "text ctx: Cut copies the selection" [ t | EffCopy t <- tCutEffs ] ["https://a.b/c"]
+  checkEq "text ctx: Cut removes it" (getLine' 0 (edBuffer edTCut)) "see  end"
+  check "text ctx: Cut closes the menu" (not (isJust' (edCtxMenu edTCut)))
+  let (edTCopy, tCopyEffs) = tRun CxCopy edTM
+  checkEq "text ctx: Copy copies the selection" [ t | EffCopy t <- tCopyEffs ] ["https://a.b/c"]
+  checkEq "text ctx: Copy leaves the text" (getLine' 0 (edBuffer edTCopy)) "see https://a.b/c end"
+  let Just tCm = edCtxMenu edTM
+      (ty, tx, _, _) = ctxMenuGeom edTM tCm
+  checkEq "text ctx: clicking the Copy row copies"
+          [ t | EffCopy t <- snd (update (KMouse (MouseEvent MBLeft (tx + 2) (ty + 2) True False noMods 1)) edTM) ]
+          ["https://a.b/c"]
+  checkEq "text ctx: a read-only buffer offers only Copy"
+          (tActs (fst (update (KMouse (tAt 6)) edTSel { edReadOnly = True }))) [CxCopy]
+  let shF10 = KFn 10 (noMods { modShift = True })
+  checkEq "text ctx: Shift+F10 opens it over a selection" (tActs (fst (update shF10 edTSel))) [CxCut, CxCopy, CxPaste]
+  let (edTPaste, tPasteEffs) = tRun CxPaste edTM
+  check "text ctx: Paste asks the driver for the clipboard"
+        (any (\e -> case e of EffPaste -> True; _ -> False) tPasteEffs)
+  check "text ctx: Paste keeps the selection for the paste to replace"
+        (getSelection edTPaste == Just (Pos 0 4, Pos 0 17) && not (isJust' (edCtxMenu edTPaste)))
+  checkEq "text ctx: pasting over the selection replaces it"
+          (getLine' 0 (edBuffer (applyPaste "X" edTPaste))) "see X end"
+  check "text ctx: Shift+F10 without a selection is the menu bar"
+        (let e = fst (update shF10 edUrl) in edFocus e == FMenu && not (isJust' (edCtxMenu e)))
+  -- Right-click on the caret (no selection): the driver reads the clipboard
+  -- and a one-row Paste menu opens only when there is something in it.
+  let edCar = edUrl { edCursor = Pos 0 1, edSelAnchor = Nothing }
+      (edCarR, carEffs) = update (KMouse (tAt 1)) edCar
+      carProbe = [ (r, c) | EffPasteMenu r c <- carEffs ]
+  checkEq "caret ctx: right-click on the caret asks for the clipboard"
+          carProbe [((loTextTop loU), loTextLeft loU + 1)]
+  check "caret ctx: ... and opens nothing by itself" (not (isJust' (edCtxMenu edCarR)))
+  check "caret ctx: right-click off the caret only moves it"
+        (let (e, effs) = update (KMouse (tAt 2)) edCar
+         in null [ () | EffPasteMenu _ _ <- effs ] && edCursor e == Pos 0 2)
+  let edCarM = pasteMenuReady (loTextTop loU) (loTextLeft loU + 1) "clip" edCarR
+  checkEq "caret ctx: a non-empty clipboard offers Paste" (tActs edCarM) [CxPaste]
+  check "caret ctx: Paste from it pastes"
+        (any (\e -> case e of EffPaste -> True; _ -> False) (snd (update KEnter edCarM)))
+  let edCarE = pasteMenuReady (loTextTop loU) (loTextLeft loU + 1) "" edCarR
+  check "caret ctx: an empty clipboard opens no menu"
+        (not (isJust' (edCtxMenu edCarE)) && edStatus edCarE == "Clipboard is empty")
+  check "caret ctx: a stale reply after a selection appeared opens nothing"
+        (not (isJust' (edCtxMenu (pasteMenuReady 0 0 "clip" edTSel))))
+  check "caret ctx: a read-only buffer does not ask"
+        (null [ () | EffPasteMenu _ _ <- snd (update (KMouse (tAt 1)) edCar { edReadOnly = True }) ])
+  check "text ctx: not offered over a CSV table"
+        (let e = (setLoaded "t.csv" (mkLR "a,b\nc,d") ed0) { edSelAnchor = Just (Pos 0 0), edCursor = Pos 1 3 }
+         in isJust' (edCsv e) && not (isJust' (edCtxMenu (fst (update (KMouse (tAt 6)) e)))))
   -- A document line containing a URL emits an OSC 8 open around it and a
   -- close after — and the replay (which skips OSC strings) is still exact.
   let edUrl  = setLoaded "u.txt" (mkLR "docs at https://example.com/guide today\nplain") ed0

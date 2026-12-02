@@ -360,6 +360,7 @@ module Cmedit.Editor
   , CtxAction(..)
   , ctxMenuGeom
   , duplicateName
+  , pasteMenuReady
     -- * Background file loading (spinner)
   , beginLoading
   , tickLoading
@@ -1731,6 +1732,8 @@ editKey key ed = case key of
   KFn 4 _ -> runAction MAFindInFiles ed     -- workspace-wide find
   KFn 6 _ -> runAction MAReplaceInFiles ed  -- workspace-wide replace
   KFn 8 _ -> runAction MANextProblem ed     -- jump to the next linter diagnostic
+  -- Shift+F10 over a selection is the right-click menu, from the keyboard.
+  KFn 10 m | modShift m, plainTextShowing ed, hasSelection ed -> noEff (textCtxAtCursor ed)
   KFn 10 _ -> noEff (enterMenu ed)
   KFn 12 _ -> goToDefinition (edCursor ed) ed   -- Sublime's Goto Definition key
 
@@ -1782,14 +1785,22 @@ editKey key ed = case key of
   -- Ctrl+Click on a URL opens it in the system browser; on anything else it
   -- looks up the identifier's definition. Right-click on a URL opens it too:
   -- with mouse reporting on, terminals rarely forward link clicks to their
-  -- own OSC 8 handling, so the editor opens its links itself.
+  -- own OSC 8 handling, so the editor opens its links itself. A right-click
+  -- on the text selection (a URL inside it included) is the Cut/Copy/Paste menu
+  -- instead, and leaves the selection as it is.
   KMouse me
+    | mePressed me, not (meDrag me), meButton me == MBRight
+    , onTextSelection me ed -> noEff (openTextCtxMenu (meRow me) (meCol me) ed)
     | mePressed me, not (meDrag me), meButton me == MBLeft, modCtrl (meMods me)
     , Just url <- urlAtMouse me ed -> openLink url ed
     | mePressed me, not (meDrag me), meButton me == MBLeft, modCtrl (meMods me)
     , Just pos <- textClickPos me ed -> goToDefinition pos ed
     | mePressed me, not (meDrag me), meButton me == MBRight
     , Just url <- urlAtMouse me ed -> openLink url ed
+    -- A right-click on the caret itself (the first right-click put it there)
+    -- offers Paste, once the driver has looked at the clipboard.
+    | mePressed me, not (meDrag me), meButton me == MBRight
+    , onTextCaret me ed -> (ed, [EffPasteMenu (meRow me) (meCol me)])
   KMouse me   -> noEff (handleMouse me ed)
   _           -> noEff ed
 
@@ -3008,9 +3019,11 @@ handleCtxMenuKey key cm ed = case key of
         noEff (maybe ed put (hit me))
     | meButton me == MBLeft, Just i <- hit me -> activate i
     | inBox me  -> noEff ed                      -- a separator or the border
-    -- A press anywhere else dismisses; a right-press on another tree row
-    -- moves the menu there in one gesture.
+    -- A press anywhere else dismisses; a right-press on another tree row,
+    -- or on the text selection, moves the menu there in one gesture.
     | meButton me == MBRight, inExplorerRegion closed me -> explorerMouse me closed
+    | meButton me == MBRight, onTextSelection me closed ->
+        noEff (openTextCtxMenu (meRow me) (meCol me) closed)
     | otherwise -> noEff closed
   -- Everything else is eaten ('ctxMenuGeom' re-clamps after a resize).
   _              -> noEff ed
@@ -3032,9 +3045,14 @@ handleCtxMenuKey key cm ed = case key of
       (CtxItem _ _ act : _) -> runCtxAction act closed
       _                     -> noEff ed
 
--- Carry out a context-menu row on the explorer's selection. The file
--- operations are the same prompts the panel's keys raise.
+-- Carry out a context-menu row. The text rows are the Edit menu's actions
+-- (so every per-view and read-only guard in 'runAction' applies); the rest
+-- act on the explorer's selection with the same prompts the panel's keys
+-- raise.
 runCtxAction :: CtxAction -> Editor -> (Editor, [Effect])
+runCtxAction CxCut  ed = runAction MACut ed
+runCtxAction CxCopy ed = runAction MACopy ed
+runCtxAction CxPaste ed = runAction MAPaste ed
 runCtxAction act ed = case (edExplorer ed, explorerSelectedNode ed) of
   (Just br, Just n) ->
     let path = fnPath n
@@ -3058,6 +3076,69 @@ runCtxAction act ed = case (edExplorer ed, explorerSelectedNode ed) of
       CxCopyPath    -> copied path
       CxCopyRelPath -> copied (maybe path (\r -> makeRelative r path) (explorerRoot ed))
   _ -> noEff ed
+
+------------------------------------------------------------------------------
+-- Text-area context menu (right-click on the selection, or Shift+F10)
+
+-- | The plain text view is showing: no table, picture, pager or reading
+-- view sits over the buffer, so the selection under the mouse is the one
+-- drawn. (The other views fall through to 'handleEditKey' for keys they do
+-- not take; this keeps the menu off their hidden buffer.)
+plainTextShowing :: Editor -> Bool
+plainTextShowing ed =
+  isNothing (edCsv ed) && isNothing (edImage ed) && isNothing (edPager ed)
+    && isNothing (edRtf ed) && isNothing (edPdf ed) && isNothing (edSheets ed)
+    && isNothing (edDocx ed)
+
+-- | A mouse event lands on the text selection (end exclusive) in the plain
+-- text view. A click right of a line's end clamps to that end, so it counts
+-- when the selection runs on past the line break.
+onTextSelection :: MouseEvent -> Editor -> Bool
+onTextSelection me ed
+  | edFocus ed /= FEdit || not (plainTextShowing ed) = False
+  | otherwise = case (getSelection ed, textClickPos me ed) of
+      (Just (a, b), Just p) -> posLE a p && posLE p b && p /= b
+      _                     -> False
+
+-- | A mouse event lands on the caret, with no selection, in an editable
+-- plain text view. A click right of a line's end clamps to that end, so
+-- with the caret at the end of a line the whole void beyond it counts.
+onTextCaret :: MouseEvent -> Editor -> Bool
+onTextCaret me ed =
+  edFocus ed == FEdit && plainTextShowing ed && not (edReadOnly ed)
+    && not (hasSelection ed) && isNothing (edCtxMenu ed)
+    && textClickPos me ed == Just (edCursor ed)
+
+-- | The driver's reply to 'EffPasteMenu': the clipboard's contents. Opens
+-- the one-row Paste menu if there is something to paste and the caret
+-- context still holds (no selection, plain editable text, no menu up).
+pasteMenuReady :: Int -> Int -> Text -> Editor -> Editor
+pasteMenuReady row col clip ed
+  | edFocus ed /= FEdit || not (plainTextShowing ed) || edReadOnly ed
+    || hasSelection ed || isJust (edCtxMenu ed) = ed
+  | T.null clip = ed { edStatus = "Clipboard is empty" }
+  | otherwise = ed { edCtxMenu = Just (CtxMenu row col [CtxItem "Paste" "Ctrl+V" CxPaste] 0)
+                   , edStatus = "", edHoverUrl = Nothing }
+
+-- | Open the Cut/Copy/Paste menu over the text selection, anchored at a
+-- screen cell. Paste replaces the selection, as Ctrl+V does. Cut and Paste
+-- are left off a read-only buffer rather than offered and refused.
+openTextCtxMenu :: Int -> Int -> Editor -> Editor
+openTextCtxMenu row col ed =
+  let es = [ CtxItem "Cut" "Ctrl+X" CxCut | not (edReadOnly ed) ]
+           ++ [ CtxItem "Copy" "Ctrl+C" CxCopy ]
+           ++ [ CtxItem "Paste" "Ctrl+V" CxPaste | not (edReadOnly ed) ]
+  in ed { edCtxMenu = Just (CtxMenu row col es 0), edStatus = "", edHoverUrl = Nothing }
+
+-- Shift+F10: anchor the menu at the caret, kept inside the text area when
+-- the caret has scrolled out of view.
+textCtxAtCursor :: Editor -> Editor
+textCtxAtCursor ed =
+  let lo = computeLayout ed
+      (r, c) = posScreenCell ed (edCursor ed)
+      row = max (loTextTop lo) (min (loTextTop lo + loTextHeight lo - 1) r)
+      col = max (loTextLeft lo) (min (loTextLeft lo + loTextWidth lo - 1) c)
+  in openTextCtxMenu row col ed
 
 -- Update the panel width / collapse state from a divider drag.
 sidebarDragMove :: MouseEvent -> Editor -> Editor

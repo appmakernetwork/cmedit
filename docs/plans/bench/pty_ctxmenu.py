@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Integration check for the explorer's right-click context menu.
+"""Integration check for the right-click context menus (explorer and text).
 
 Drives the real ./cmedit over a PTY (pty_journal's Session and VT emulator)
 with a small workspace folder and asserts, on the rebuilt screen and on disk:
@@ -12,7 +12,11 @@ with a small workspace folder and asserts, on the rebuilt screen and on disk:
      and choosing it brings the new bytes into the buffer;
   4. Delete from the menu raises the confirmation, and confirming removes the
      file;
-  5. Esc dismisses the menu and leaves everything alone.
+  5. Esc dismisses the menu and leaves everything alone;
+  6. in the text area, a right-click on a drag-selected word offers Cut and
+     Copy (and nothing off the selection), and Cut removes the word;
+  7. with no selection, a right-click places the caret and a second one on
+     the caret offers Paste, which puts the cut word back.
 
     python3 docs/plans/bench/pty_ctxmenu.py
 
@@ -112,8 +116,58 @@ def main():
         check(s.until(lambda: not os.path.exists(os.path.join(ws, "beta-copy.txt")), 5),
               "confirmed delete left the file on disk")
 
+        # 6: text area. alpha.txt is open showing "alpha-new"; drag over
+        # "alpha" (screen cols c .. c+4), right-click inside it.
+        r = None
+        for i, line in enumerate(s.screen.text().split("\n")):
+            if "alpha-new" in line:
+                r, c = i, line.index("alpha-new")
+        check(r is not None, "alpha-new not in the text area")
+        s.send(mouse(0, r, c))
+        s.send(mouse(32, r, c + 5))
+        s.send(mouse(0, r, c + 5, press=False))
+        s.pump(0.3)
+        s.send(mouse(2, r, c + 2))
+        s.send(mouse(2, r, c + 2, press=False))
+        check(s.wait_screen("Ctrl+X", 5), "no text menu on the selection")
+        check(s.screen.has("Ctrl+C"), "text menu has no Copy")
+        s.send(ESC)
+        s.pump(0.3)
+        check(not s.screen.has("Ctrl+X"), "Esc did not close the text menu")
+        s.send(mouse(2, r, c + 7))      # off the selection: no menu
+        s.send(mouse(2, r, c + 7, press=False))
+        s.pump(0.5)
+        check(not s.screen.has("Ctrl+X"), "text menu opened off the selection")
+        # the right-click off the selection moved the caret; select again
+        s.send(mouse(0, r, c))
+        s.send(mouse(32, r, c + 5))
+        s.send(mouse(0, r, c + 5, press=False))
+        s.pump(0.3)
+        s.send(mouse(2, r, c + 2))
+        s.send(mouse(2, r, c + 2, press=False))
+        check(s.wait_screen("Ctrl+X", 5), "no text menu the second time")
+        pick(s, "Cut")
+        check(s.wait_screen("-new", 5) and not s.screen.has("alpha-new"),
+              "Cut did not remove the selection")
+
+        # 7: the line is now "-new" at col c; caret to its start, right-click
+        # it again for Paste.
+        s.send(mouse(2, r, c + 2))       # first right-click: moves the caret
+        s.send(mouse(2, r, c + 2, press=False))
+        s.pump(0.5)
+        check(not s.screen.has("Ctrl+V"), "first right-click opened a menu")
+        s.send(mouse(0, r, c))           # caret before "-new"
+        s.send(mouse(0, r, c, press=False))
+        s.pump(0.3)
+        s.send(mouse(2, r, c))
+        s.send(mouse(2, r, c, press=False))
+        check(s.wait_screen("Ctrl+V", 5), "no Paste menu on the caret")
+        check(not s.screen.has("Ctrl+X"), "caret menu offers Cut")
+        pick(s, "Paste")
+        check(s.wait_screen("alpha-new", 5), "Paste did not put the word back")
+
         print(s.screen.text())
-        print("OK: explorer context menu")
+        print("OK: explorer and text context menus")
         return 0
     except Failure as e:
         print(s.screen.text())

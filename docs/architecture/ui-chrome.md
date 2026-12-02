@@ -63,6 +63,22 @@ themes, About/help/manual, and highlighting (`Cmedit.Syntax`).
   guards and the unsaved-edits prompt apply); it is offered only for an open
   file. `EffDuplicatePath` copies a regular file to the first free
   `duplicateName`.
+- The text area reuses the same menu (`openTextCtxMenu`): a right-press on
+  the text selection (`onTextSelection`, end exclusive; it wins over the
+  URL right-click and does not touch the selection), or Shift+F10 with a
+  selection (anchored at the caret via `posScreenCell`; without one
+  Shift+F10 stays the menu bar). Only in `plainTextShowing`: the other views
+  fall through to `handleEditKey` with a hidden buffer. `CxCut`/`CxCopy`/
+  `CxPaste` run `MACut`/`MACopy`/`MAPaste` through `runAction`, so the view
+  guards apply (Paste replaces the selection, as Ctrl+V); Cut and Paste are
+  left off a read-only buffer.
+- With no selection, a right-press on the caret cell (`onTextCaret`; the
+  first right-press is an ordinary click that put it there) emits
+  `EffPasteMenu`: the driver reads the clipboard as `EffPaste` does and
+  replies via `pasteMenuReady`, which opens a one-row Paste menu only for a
+  non-empty clipboard and only if the caret context still holds. Choosing
+  it is `MAPaste` (a second read). The pure core cannot see the system
+  clipboard, hence the round trip.
 
 ## Config & recents (`Cmedit.ConfigFile`)
 - Leaf module (no Cmedit imports) so `Editor` imports it cycle-free. Owns

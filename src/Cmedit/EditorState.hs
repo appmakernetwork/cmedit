@@ -120,20 +120,24 @@ data Complete = Complete
   , cpTop    :: !Int
   } deriving (Eq, Show)
 
--- | What a row of the explorer's right-click menu does.
+-- | What a row of a right-click menu does. The explorer's rows act on its
+-- selected entry; 'CxCut', 'CxCopy' and 'CxPaste' (the text area's menu)
+-- act on the text selection.
 data CtxAction
   = CxOpen | CxReload | CxToggleDir | CxRefresh
   | CxNew | CxRename | CxDuplicate | CxDelete
   | CxCopyPath | CxCopyRelPath
+  | CxCut | CxCopy | CxPaste
   deriving (Eq, Show)
 
 -- | One row of a context menu: a label, a key hint, and what it does.
 data CtxEntry = CtxItem !Text !Text !CtxAction | CtxSep
   deriving (Eq, Show)
 
--- | The explorer's right-click menu. It acts on the explorer's *selection*
--- (a right-click selects the row first), so it carries no path of its own
--- and can never act on a row other than the highlighted one.
+-- | A right-click menu: the explorer's, or the text area's over a selection.
+-- It acts on a *selection* (a right-click selects the explorer row first; the
+-- text menu opens only on the text selection), so it carries no path or
+-- range of its own and can never act on anything but what is highlighted.
 data CtxMenu = CtxMenu
   { cxRow     :: !Int          -- ^ Anchor: the screen cell that was clicked.
   , cxCol     :: !Int
@@ -1935,6 +1939,7 @@ humanSize n
 data Effect
   = EffCopy !Text          -- ^ Place text on the system clipboard.
   | EffPaste               -- ^ Request the clipboard contents (driver replies via 'applyPaste').
+  | EffPasteMenu !Int !Int -- ^ Read the clipboard for a Paste menu anchored at (row, col); driver replies via 'pasteMenuReady'.
   | EffSaveTo !FilePath    -- ^ Write the buffer to a path.
   | EffOpen !FilePath      -- ^ Load a file (driver replies via 'setLoaded' or 'setError').
   | EffRevert !FilePath    -- ^ Reload a file in place, discarding edits (driver replies via 'revertLoaded').
