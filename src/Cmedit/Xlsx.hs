@@ -1,3 +1,4 @@
+{-# OPTIONS_GHC -fno-spec-constr -fno-liberate-case #-}
 -- | Reading a spreadsheet: an @.xlsx@ workbook's sheets mapped onto the CSV
 -- table view's grid.
 --

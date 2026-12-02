@@ -1,3 +1,4 @@
+{-# OPTIONS_GHC -fno-spec-constr -fno-liberate-case #-}
 -- | The user configuration file and the persisted recent-files list.
 --
 -- This is a leaf module (it imports nothing from Cmedit) so the pure model in

@@ -1,3 +1,4 @@
+{-# OPTIONS_GHC -fno-spec-constr -fno-liberate-case #-}
 -- | Command-line help and version text shown by @--help@ / @--version@.
 module Cmedit.Help
   ( versionString

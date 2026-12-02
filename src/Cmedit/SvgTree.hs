@@ -1,3 +1,4 @@
+{-# OPTIONS_GHC -fno-spec-constr -fno-liberate-case #-}
 {-# LANGUAGE BangPatterns #-}
 -- | The document side of "Cmedit.Svg": bytes to an element tree, the CSS
 -- cascade, and computed styles. Internal; "Cmedit.Svg" re-exports what a

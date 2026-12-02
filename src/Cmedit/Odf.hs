@@ -1,3 +1,4 @@
+{-# OPTIONS_GHC -fno-spec-constr -fno-liberate-case #-}
 -- | Reading OpenDocument: @.odt@ text documents and @.ods@ spreadsheets.
 --
 -- The third container format, and by far the cheapest, because everything it

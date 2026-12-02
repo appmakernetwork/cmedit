@@ -1,3 +1,4 @@
+{-# OPTIONS_GHC -fno-spec-constr -fno-liberate-case #-}
 -- | Document lifecycle: loading, the open-files zipper, view modes
 -- (CSV table / image), recents, navigation history, quick open and
 -- the save/close/quit flows.

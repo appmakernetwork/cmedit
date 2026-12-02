@@ -1,3 +1,4 @@
+{-# OPTIONS_GHC -fno-spec-constr -fno-liberate-case #-}
 -- | One positioned character of a rendered page: the format-neutral unit the
 -- page view's select tool works on. A page source (PDF today, through
 -- 'Cmedit.Pdf.pdfPageGlyphs') produces these in the same scene space its

@@ -1,3 +1,4 @@
+{-# OPTIONS_GHC -fno-spec-constr -fno-liberate-case #-}
 {-# OPTIONS_GHC -fno-omit-yields #-}
 {-# LANGUAGE BangPatterns, OverloadedStrings #-}
 -- | DrawingML, VML and cached-SmartArt drawings for the graphical page

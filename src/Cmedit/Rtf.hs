@@ -1,3 +1,4 @@
+{-# OPTIONS_GHC -fno-spec-constr -fno-liberate-case #-}
 -- | The RTF \"formatted\" view: reading a word-processor document in a terminal.
 --
 -- Rich Text Format is plain ASCII with markup, so an @.rtf@ file already opens

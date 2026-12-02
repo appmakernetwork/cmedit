@@ -1,3 +1,4 @@
+{-# OPTIONS_GHC -fno-spec-constr -fno-liberate-case #-}
 -- | A small, non-validating XML pull parser.
 --
 -- Three of the editor's reading views — DOCX, XLSX and EPUB — are ZIP

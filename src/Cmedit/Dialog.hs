@@ -1,3 +1,4 @@
+{-# OPTIONS_GHC -fno-spec-constr -fno-liberate-case #-}
 -- | Modal dialogs: open/save prompts, find, replace, go-to-line, the about
 -- box and confirmation popups. This module holds the dialog data and pure
 -- helpers for editing the input fields and moving focus. "Cmedit.Editor"

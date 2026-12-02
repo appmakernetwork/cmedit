@@ -1,3 +1,4 @@
+{-# OPTIONS_GHC -fno-spec-constr -fno-liberate-case #-}
 -- | Background-job supervision for the driver: at most one job of each kind,
 -- the newest cancelling the previous, and a job that can be cancelled when
 -- nothing wants its result any more.

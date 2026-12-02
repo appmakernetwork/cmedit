@@ -1,3 +1,4 @@
+{-# OPTIONS_GHC -fno-spec-constr -fno-liberate-case #-}
 -- | System font substitution: which installed font files should stand in
 -- for a font a document names but does not embed (PDF's standard 14 and
 -- every unembedded TrueType, SVG/CSS @font-family@ lists).

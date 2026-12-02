@@ -1,3 +1,4 @@
+{-# OPTIONS_GHC -fno-spec-constr -fno-liberate-case #-}
 -- | The menu-bar definition and its navigation state. This module is pure
 -- data: it knows what the menus look like and which 'MenuAction' each item
 -- triggers, but not how to perform them. "Cmedit.Editor" interprets the

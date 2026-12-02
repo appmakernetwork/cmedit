@@ -1,3 +1,4 @@
+{-# OPTIONS_GHC -fno-spec-constr -fno-liberate-case #-}
 -- | The display list: what a vector front-end ("Cmedit.Svg",
 -- "Cmedit.PdfRender") produces and what the rasteriser ("Cmedit.Raster")
 -- consumes.

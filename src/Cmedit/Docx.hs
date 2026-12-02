@@ -1,3 +1,4 @@
+{-# OPTIONS_GHC -fno-spec-constr -fno-liberate-case #-}
 -- | Reading a Word document: @word\/document.xml@ mapped onto the formatted
 -- view's paragraph model.
 --

@@ -1,3 +1,4 @@
+{-# OPTIONS_GHC -fno-spec-constr -fno-liberate-case #-}
 -- | The IO driver: terminal setup/teardown, a threaded input reader, a
 -- SIGWINCH-driven resize, the main event loop, and turning 'Effect's into
 -- real-world actions (clipboard, files). The pure model lives in

@@ -1,3 +1,4 @@
+{-# OPTIONS_GHC -fno-spec-constr -fno-liberate-case #-}
 {-# LANGUAGE BangPatterns #-}
 -- | SVG documents to "Cmedit.Scene" display lists (plan 0034, workstream D).
 --

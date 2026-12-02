@@ -1,3 +1,4 @@
+{-# OPTIONS_GHC -fno-spec-constr -fno-liberate-case #-}
 -- | OSC 8 hyperlink targets: recognising URLs in document text and turning
 -- file paths into @file://@ URIs. Pure and dependency-free (imports only
 -- boot libraries) so both the renderer and the tests can use it; the escape

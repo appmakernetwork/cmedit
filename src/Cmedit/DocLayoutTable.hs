@@ -1,3 +1,4 @@
+{-# OPTIONS_GHC -fno-spec-constr -fno-liberate-case #-}
 {-# OPTIONS_GHC -fno-omit-yields #-}
 {-# LANGUAGE BangPatterns #-}
 -- | Tables for the graphical page view's typesetter (plan 0043, workstream

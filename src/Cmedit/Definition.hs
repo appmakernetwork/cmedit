@@ -1,3 +1,4 @@
+{-# OPTIONS_GHC -fno-spec-constr -fno-liberate-case #-}
 -- | Go-to-definition: pure, language-aware detection of the lines where a
 -- named function / class / symbol is /defined/ (as opposed to merely used),
 -- plus the state of the definition-picker dialog.

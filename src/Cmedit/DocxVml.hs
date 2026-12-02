@@ -1,3 +1,4 @@
+{-# OPTIONS_GHC -fno-spec-constr -fno-liberate-case #-}
 {-# OPTIONS_GHC -fno-omit-yields #-}
 {-# LANGUAGE BangPatterns, OverloadedStrings #-}
 -- | VML drawing parser for the graphical page view (plan 0043, workstream D):

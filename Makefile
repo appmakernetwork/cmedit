@@ -27,8 +27,20 @@ TESTDIR  := dist-test
 #       made the resident set grow by allocation areas nobody needed. The
 #       threads that should run elsewhere are placed explicitly instead
 #       (Cmedit.Jobs.backgroundCap, Cmedit.JxlPar.workerCap).
+#   -A1m
+#       Allocation area of 1 MiB per capability instead of the default 4. The
+#       UI capability's nursery is touched in full, so this is ~3 MiB of
+#       private memory at idle (9.4 -> 6.5 MiB with one small file open), and
+#       20-30 MiB less peak RSS on big opens (32 MB CSV 258 -> 227). Opening
+#       large CSV/text/PNG/JPEG files takes the same time. The price is more
+#       minor collections while typing: ~0.4 ms more CPU per keystroke in a
+#       6k-line source file (1.8 -> 2.25 ms), latency unchanged. -A2m is the
+#       middle: 7.8 MiB idle, ~0.15 ms per key. Do not go below 1m (-A256k:
+#       +12% CPU opening the CSV, +37% typing, for 0.4 MiB), and do not add
+#       -n: nursery chunks made idle memory worse at every size tried.
+#       Numbers: docs/plans/completed/0045.
 # -rtsopts lets a user add +RTS -s / -hT when chasing a problem.
-RTSOPTS = -rtsopts "-with-rtsopts=--disable-delayed-os-memory-return -T -I2 -qm"
+RTSOPTS = -rtsopts "-with-rtsopts=--disable-delayed-os-memory-return -T -I2 -qm -A1m"
 
 # Packages shared by every platform; POSIX targets add -package unix.
 PKGS = -package base -package bytestring -package text -package containers \
@@ -48,9 +60,9 @@ PLATFORM_WINDOWS = platform/windows/Cmedit/Term.hs
 
 # Size-optimization flags: drop unused sections at link time (-split-sections +
 # --gc-sections) and strip symbols (-optl-s). Keeps -O2 so runtime speed is
-# unchanged; produces a smaller but still fully self-contained static binary
-# (~19MB vs ~27MB). For an even smaller (~3MB) build that needs the matching
-# GHC shared libs present at runtime, add -dynamic.
+# unchanged; produces a smaller but still fully self-contained binary. For a
+# far smaller build that needs the matching GHC shared libs present at
+# runtime, add -dynamic.
 SMALL = -split-sections -optl-Wl,--gc-sections -optl-s
 
 .PHONY: all small static test run clean deb windows windows-check soak soak-long
@@ -73,10 +85,39 @@ small: app/Main.hs $(SRC) $(PLATFORM_POSIX) cbits/cmedit_term.c
 # picks up GLIBC_2.38 symbols from GHC's libs and won't start on bookworm's
 # 2.36). The NSS linker warnings (getpwnam_r etc.) are for functions cmedit
 # never calls. This is what `make deb` ships.
+#
+# It links twice. Pass 1 (unstripped, with a link map and a profiling hook)
+# exists only so packaging/link-order.py can work out which code sections a
+# major GC reads and which ones startup executes; pass 2 links the real binary
+# with those sections packed together (--section-ordering-file, GNU ld 2.43+),
+# which cut the code resident with one text file open from ~39 to ~25 MiB.
+# Without a new enough ld or python3, or if the script fails, pass 2 links in
+# the default order: a bigger resident set, the same program.
+STATIC_OUT   = $(OUTDIR)-static
+STATIC_FLAGS = -threaded -O2 $(RTSOPTS) -optl-static -split-sections \
+               -optl-Wl,--gc-sections -outputdir $(STATIC_OUT) \
+               $(PKGS_POSIX) $(EXTS) $(WARN)
+STATIC_SRCS  = app/Main.hs -isrc -iplatform/posix cbits/cmedit_term.c
+LINK_ORDER   = $(STATIC_OUT)/link-order.ld
+
 static: app/Main.hs $(SRC) $(PLATFORM_POSIX) cbits/cmedit_term.c
-	$(GHC) --make app/Main.hs -isrc -iplatform/posix cbits/cmedit_term.c -o cmedit \
-	    -threaded -O2 $(RTSOPTS) -optl-static $(SMALL) -outputdir $(OUTDIR)-static \
-	    $(PKGS_POSIX) $(EXTS) $(WARN)
+	@rm -f $(LINK_ORDER)
+	@if ld --help 2>/dev/null | grep -q -e --section-ordering-file \
+	    && command -v python3 >/dev/null 2>&1; then \
+	  echo ">> static: pass 1 (link-order profile)"; \
+	  $(GHC) --make $(STATIC_SRCS) packaging/link-profile-hook.c \
+	      -o $(STATIC_OUT)/cmedit-pass1 $(STATIC_FLAGS) \
+	      -optl-Wl,-Map=$(STATIC_OUT)/cmedit-pass1.map \
+	  && python3 packaging/link-order.py $(STATIC_OUT)/cmedit-pass1 \
+	         $(STATIC_OUT)/cmedit-pass1.map $(LINK_ORDER) $(LINK_ORDER_FLAGS) \
+	  || { echo ">> static: no link order (default section order)"; rm -f $(LINK_ORDER); }; \
+	else \
+	  echo ">> static: ld has no --section-ordering-file (default section order)"; \
+	fi
+	@rm -f $(STATIC_OUT)/cmedit-pass1 $(STATIC_OUT)/cmedit-pass1.map $(STATIC_OUT)/cmedit
+	$(GHC) --make $(STATIC_SRCS) -o $(STATIC_OUT)/cmedit $(STATIC_FLAGS) -optl-s \
+	    $$(test -f $(LINK_ORDER) && echo -optl-Wl,--section-ordering-file=$(LINK_ORDER))
+	cp $(STATIC_OUT)/cmedit cmedit
 
 # Native Windows build (cmedit.exe). Run it on Windows itself — GHC via
 # ghcup plus make from MSYS2 (GHC's bundled MinGW toolchain does the linking;

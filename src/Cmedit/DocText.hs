@@ -1,3 +1,4 @@
+{-# OPTIONS_GHC -fno-spec-constr -fno-liberate-case #-}
 -- | Turning an already-parsed reading-view document into /searchable text/,
 -- for the workspace search's "look inside documents" option.
 --

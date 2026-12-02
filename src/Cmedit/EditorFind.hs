@@ -1,3 +1,4 @@
+{-# OPTIONS_GHC -fno-spec-constr -fno-liberate-case #-}
 -- | Find & replace: the in-file search engine and dialogs, live
 -- match feedback, input history, and the workspace-wide
 -- search/replace model.

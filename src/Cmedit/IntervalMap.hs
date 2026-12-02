@@ -1,3 +1,4 @@
+{-# OPTIONS_GHC -fno-spec-constr -fno-liberate-case #-}
 {-# LANGUAGE BangPatterns #-}
 -- | A map from 'Int' keys to values, stored as disjoint closed intervals:
 -- what a PDF CID font's @\/W@ and @\/W2@ tables are (@cFirst cLast w@ gives

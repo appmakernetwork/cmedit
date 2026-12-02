@@ -1,3 +1,4 @@
+{-# OPTIONS_GHC -fno-spec-constr -fno-liberate-case #-}
 -- | A small spreadsheet formula evaluator, for the cells a workbook does not
 -- answer for itself.
 --

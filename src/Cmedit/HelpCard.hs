@@ -1,3 +1,4 @@
+{-# OPTIONS_GHC -fno-spec-constr -fno-liberate-case #-}
 -- | The F1 keyboard quick-reference card: structured shortcut data plus the
 -- pure layout that turns it into positioned styled cells. The renderer
 -- overlays those cells on the blank canvas lines reserved at the top of the

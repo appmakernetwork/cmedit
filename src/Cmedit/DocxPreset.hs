@@ -1,3 +1,4 @@
+{-# OPTIONS_GHC -fno-spec-constr -fno-liberate-case #-}
 {-# OPTIONS_GHC -fno-omit-yields #-}
 {-# LANGUAGE BangPatterns, OverloadedStrings #-}
 -- | DrawingML preset-geometry and custom-geometry guide evaluator

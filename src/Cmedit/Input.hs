@@ -1,3 +1,4 @@
+{-# OPTIONS_GHC -fno-spec-constr -fno-liberate-case #-}
 -- | A hand-written input decoder. Raw bytes from the tty are turned into
 -- 'Key' events: printable UTF-8, Ctrl/Alt combinations, arrow and editing
 -- keys with xterm modifier encodings, function keys, SGR mouse reports and

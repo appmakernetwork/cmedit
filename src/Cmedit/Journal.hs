@@ -1,3 +1,4 @@
+{-# OPTIONS_GHC -fno-spec-constr -fno-liberate-case #-}
 -- | The crash-safe edit journal: its file format, its naming, and the recovery
 -- decision. Pure — every byte of IO (writing a journal, scanning the journal
 -- directory, removing one) lives in "Cmedit.App", which is what lets the whole

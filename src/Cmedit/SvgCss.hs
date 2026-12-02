@@ -1,3 +1,4 @@
+{-# OPTIONS_GHC -fno-spec-constr -fno-liberate-case #-}
 {-# LANGUAGE BangPatterns #-}
 -- | The CSS that SVG files actually contain: @\<style\>@ sheets, @style=\"\"@
 -- declaration lists, selectors and their specificity, and CSS colours.

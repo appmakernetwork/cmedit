@@ -1,3 +1,4 @@
+{-# OPTIONS_GHC -fno-spec-constr -fno-liberate-case #-}
 {-# LANGUAGE BangPatterns #-}
 -- | System fonts for the vector front-ends (plan 0034, workstream F): find
 -- the installed font files once, and turn a request ("Helvetica, bold", a

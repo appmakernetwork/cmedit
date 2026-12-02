@@ -1,3 +1,4 @@
+{-# OPTIONS_GHC -fno-spec-constr -fno-liberate-case #-}
 -- | Font programs to glyph outlines: TrueType, OpenType (TrueType or CFF
 -- outlines), TrueType collections, bare CFF (name-keyed and CID-keyed) and
 -- PostScript Type 1. The outlines feed the SVG and PDF page renderers

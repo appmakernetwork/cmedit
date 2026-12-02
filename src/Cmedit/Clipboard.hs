@@ -1,3 +1,4 @@
+{-# OPTIONS_GHC -fno-spec-constr -fno-liberate-case #-}
 -- | System clipboard integration. Copy/paste go through whichever external
 -- helper is available (@wl-copy@/@wl-paste@ on Wayland, @xclip@ or @xsel@ on
 -- X11, @pbcopy@/@pbpaste@ on macOS, @clip.exe@/PowerShell's @Get-Clipboard@

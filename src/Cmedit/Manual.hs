@@ -1,3 +1,4 @@
+{-# OPTIONS_GHC -fno-spec-constr -fno-liberate-case #-}
 -- | The built-in user manual: a Markdown document that Help \x25b8 Manual (or
 -- the Manual button on the F1 card) opens as a read-only document in the
 -- editor itself -- so reading it comes with everything the editor already

@@ -195,6 +195,20 @@ These came from real regressions; `docs/plans/completed/` has the numbers.
   `Left`, never an exception. Every format module has named caps
   (`max*`); new loops iterate what is present, never a declared count.
 - Judge memory changes by peak RSS (`VmHWM`), not allocation counts.
+- **Code size is resident memory.** A major GC reads the info table of every
+  static closure in the program, and info tables live in `.text`, so most of
+  the executable is paged in whatever the user is doing. Two things keep
+  that down (plan `0045`); do not undo either casually:
+  - **Cold modules carry `{-# OPTIONS_GHC -fno-spec-constr
+    -fno-liberate-case #-}`** as their first line (those two `-O2` passes
+    were a third of the binary). **A new module gets the pragma unless it is
+    a hot loop**: decoders, rasterisers, fonts, `Render`, `TextBuffer`,
+    `Width`, `Search`, `Regex`, `Syntax`, `Csv`, `Zip` stay at full `-O2`
+    (without the passes JPEG XL and JPEG decode take twice as long).
+  - **`make static` links twice** and orders sections with
+    `packaging/link-order.py` (GC-read and startup code packed together).
+    It degrades to the default order by itself; the binary is the same
+    program either way.
 
 ## Cross-cutting UI rules
 

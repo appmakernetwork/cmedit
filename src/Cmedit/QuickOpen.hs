@@ -1,3 +1,4 @@
+{-# OPTIONS_GHC -fno-spec-constr -fno-liberate-case #-}
 -- | The Ctrl+P "Go to File" quick-open picker: a query field, the streamed
 -- list of workspace files, and a from-scratch fuzzy matcher that ranks them.
 --

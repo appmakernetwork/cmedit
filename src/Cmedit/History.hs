@@ -1,3 +1,4 @@
+{-# OPTIONS_GHC -fno-spec-constr -fno-liberate-case #-}
 -- | Bounded history stacks (undo/redo, navigation trail, input history).
 --
 -- A leaf module — it imports nothing from Cmedit — so both the editor state

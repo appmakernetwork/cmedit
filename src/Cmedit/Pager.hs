@@ -1,3 +1,4 @@
+{-# OPTIONS_GHC -fno-spec-constr -fno-liberate-case #-}
 -- | The paged read-only view: how to look at a file that is too big to hold.
 --
 -- A file over 'Cmedit.EditorState.maxOpenBytes' cannot be decoded into a

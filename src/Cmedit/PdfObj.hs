@@ -1,3 +1,4 @@
+{-# OPTIONS_GHC -fno-spec-constr -fno-liberate-case #-}
 {-# LANGUAGE BangPatterns #-}
 -- | The PDF object layer: everything between a file's bytes and the things a
 -- reader of it wants to know (its pages, their resources, their content

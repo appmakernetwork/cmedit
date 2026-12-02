@@ -1,3 +1,4 @@
+{-# OPTIONS_GHC -fno-spec-constr -fno-liberate-case #-}
 {-# LANGUAGE BangPatterns #-}
 -- Scene measurement runs on job threads, over loops that may not allocate:
 -- without yield points there a kill (a newer request, Ctrl+Q) never lands.

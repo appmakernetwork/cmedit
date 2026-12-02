@@ -1,3 +1,4 @@
+{-# OPTIONS_GHC -fno-spec-constr -fno-liberate-case #-}
 -- | Core shared types: keyboard/mouse events, colours, styles and screen
 -- positions. Kept dependency-free so every other module can import it.
 {-# LANGUAGE MagicHash #-}

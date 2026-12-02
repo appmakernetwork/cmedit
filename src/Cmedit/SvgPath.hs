@@ -1,3 +1,4 @@
+{-# OPTIONS_GHC -fno-spec-constr -fno-liberate-case #-}
 {-# LANGUAGE BangPatterns #-}
 -- | The micro-syntaxes of SVG that are not CSS: numbers and number lists,
 -- path data, and transform lists. Internal to "Cmedit.Svg".

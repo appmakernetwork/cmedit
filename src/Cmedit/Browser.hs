@@ -1,3 +1,4 @@
+{-# OPTIONS_GHC -fno-spec-constr -fno-liberate-case #-}
 -- | A file-tree browser model used by the Open dialog. This module is pure:
 -- it holds the (lazily loaded) directory tree and the cursor/scroll state, and
 -- provides the navigation operations. Directory listings are fetched by the IO

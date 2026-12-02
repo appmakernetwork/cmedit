@@ -1,3 +1,4 @@
+{-# OPTIONS_GHC -fno-spec-constr -fno-liberate-case #-}
 -- | The editor model and its pure update function. All editing, navigation,
 -- selection, menu and dialog logic lives here as pure transformations of
 -- 'Editor'. Anything that needs the outside world (clipboard, files, quitting)

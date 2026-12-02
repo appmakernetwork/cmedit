@@ -1,3 +1,4 @@
+{-# OPTIONS_GHC -fno-spec-constr -fno-liberate-case #-}
 -- | Core buffer editing: selection, scrolling, wrap geometry,
 -- movement, undo, the editing primitives, line operations, comment
 -- toggling, bracket matching, save-time fixups, word completion and

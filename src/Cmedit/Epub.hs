@@ -1,3 +1,4 @@
+{-# OPTIONS_GHC -fno-spec-constr -fno-liberate-case #-}
 -- | Reading an e-book: an EPUB's chapters mapped onto the formatted view's
 -- paragraph model.
 --

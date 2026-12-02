@@ -1,3 +1,4 @@
+{-# OPTIONS_GHC -fno-spec-constr -fno-liberate-case #-}
 -- | ANSI / VT100 escape-sequence builders. Everything is produced as a
 -- 'Builder' so a whole frame can be assembled and flushed in one syscall.
 module Cmedit.Ansi

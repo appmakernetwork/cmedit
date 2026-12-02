@@ -1,3 +1,4 @@
+{-# OPTIONS_GHC -fno-spec-constr -fno-liberate-case #-}
 -- | External-linter integration: the pure, table-driven core. This module owns
 -- the catalogue of supported linters (ruff, flake8, eslint, stylelint, pyright,
 -- shellcheck), the extension routing, and the parsers that turn each tool's

@@ -1,3 +1,4 @@
+{-# OPTIONS_GHC -fno-spec-constr -fno-liberate-case #-}
 -- | The editor model itself: the state records, configuration,
 -- effects, layout and the small pure queries over them. The lowest
 -- layer of the editor logic (everything else imports it).

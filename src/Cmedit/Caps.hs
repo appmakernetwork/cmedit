@@ -1,3 +1,4 @@
+{-# OPTIONS_GHC -fno-spec-constr -fno-liberate-case #-}
 -- | Terminal capability tracking. The driver sends a burst of queries at
 -- startup ("Cmedit.Ansi"); the input parser decodes the replies to
 -- 'TermReply' values; this module folds them into a 'TermCaps' record. It is

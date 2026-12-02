@@ -1,3 +1,4 @@
+{-# OPTIONS_GHC -fno-spec-constr -fno-liberate-case #-}
 -- | The About-box wordmark animation. Pure frame generation: given a frame
 -- number and the canvas width, produce positioned styled cells for the
 -- renderer to overlay on the dialog. The choreography: the capitals "CMD"
