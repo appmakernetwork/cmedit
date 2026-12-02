@@ -886,10 +886,87 @@ main = do
       edPolled = noteDiskMtimes [("/w/a.txt", Just (mt 200)), ("/w/b.txt", Nothing)] edAB
   check "background doc flagged when newer on disk" (any docDiskChanged (edBefore edPolled))
   check "doc without a baseline stays unflagged" (not (edDiskChanged edPolled))
-  let edStale = noteDiskMtimes [("/w/a.txt", Just (mt 200))] (edA100 { edStatus = T.empty })
+  -- (with auto-reload off: a clean buffer would otherwise reload, not nag)
+  let edStale = noteDiskMtimes [("/w/a.txt", Just (mt 200))]
+                  (edA100 { edStatus = T.empty, edConfig = (edConfig edA100) { cfgAutoReload = False } })
   check "active doc flagged when newer on disk" (edDiskChanged edStale)
   check "stale active doc shows a notice"
         (T.pack "changed on disk" `T.isInfixOf` edStatus edStale)
+
+  -- Automatic reload: a clean document whose file changed reloads itself, and
+  -- the reload is one undo step.
+  let lrAt t m = (mkLR t) { lrMtime = Just (mt m) }
+      edR0  = setLoaded "/w/r.txt" (lrAt "one\ntwo\nthree" 100) ed0
+      edRF  = edR0 { edDiskChanged = True }                  -- the poll flagged it
+      edR1  = autoReloaded "/w/r.txt" (lrAt "one\nTWO\nthree\nfour" 200) edRF
+      txt e = bufferToText LF False (edBuffer e)
+      ctrlZ e = fst (update (KCtrlChar 'z') e)
+      ctrlY e = fst (update (KCtrlChar 'y') e)
+  checkEq "autoReloadWant: clean and flagged" (autoReloadWant edRF) (Just "/w/r.txt")
+  checkEq "autoReloadWant: not flagged" (autoReloadWant edR0) Nothing
+  checkEq "autoReloadWant: off in config"
+          (autoReloadWant edRF { edConfig = (edConfig edRF) { cfgAutoReload = False } }) Nothing
+  let edRDirty = (fst (update (KChar 'x') edR0)) { edDiskChanged = True }
+  checkEq "autoReloadWant: unsaved edits keep the buffer" (autoReloadWant edRDirty) Nothing
+  check "a dirty buffer ignores a reload that arrives"
+        (txt (autoReloaded "/w/r.txt" (lrAt "zzz" 200) edRDirty) == txt edRDirty)
+  check "a reload for another path is ignored"
+        (txt (autoReloaded "/w/other.txt" (lrAt "zzz" 200) edRF) == txt edRF)
+  checkEq "reload installs the disk text" (txt edR1) (T.pack "one\nTWO\nthree\nfour")
+  check "reload leaves the document clean and unflagged"
+        (not (edModified edR1) && not (edDiskChanged edR1) && edDiskMtime edR1 == Just (mt 200))
+  check "reload says Ctrl+Z restores" (T.pack "Ctrl+Z" `T.isInfixOf` edStatus edR1)
+  checkEq "reload is one undo step" (Seq.length (Cmedit.Editor.edUndo edR1)) 1
+  let edRU = ctrlZ edR1
+  checkEq "Ctrl+Z after a reload restores the old text" (txt edRU) (T.pack "one\ntwo\nthree")
+  check "the restored old text reads as modified" (edModified edRU)
+  let edRR = ctrlY edRU
+  check "Ctrl+Y returns to the disk text, clean"
+        (txt edRR == txt edR1 && not (edModified edRR))
+  check "the reload marker survives undo and redo"
+        (any usReload (Cmedit.Editor.edUndo edRR) && any usReload (Cmedit.Editor.edRedo edRU))
+  -- Identical content (a touch): only the baseline moves.
+  let edRT = autoReloaded "/w/r.txt" (lrAt "one\ntwo\nthree" 300) edRF
+  check "identical reload adds no undo step and clears the flag"
+        (Seq.null (Cmedit.Editor.edUndo edRT) && not (edDiskChanged edRT) && edDiskMtime edRT == Just (mt 300))
+  -- History survives one reload but not two: each reload pins a whole copy.
+  let edE  = fst (update (KChar 'q') edR0)                   -- an edit ...
+      edS  = edE { edModified = False, edSavedBuffer = edBuffer edE, edDiskChanged = True }  -- ... saved
+      edS1 = autoReloaded "/w/r.txt" (lrAt "A" 200) edS
+      edS2 = autoReloaded "/w/r.txt" (lrAt "B" 300) edS1 { edDiskChanged = True }
+  checkEq "first reload keeps the earlier edit's step" (Seq.length (Cmedit.Editor.edUndo edS1)) 2
+  checkEq "a second reload drops history from before the first" (Seq.length (Cmedit.Editor.edUndo edS2)) 1
+  checkEq "and its one step is the first reload's text" (txt (ctrlZ edS2)) (T.pack "A")
+  -- The caret: kept (clamped), or following a growing file from its last line.
+  let edTail = edRF { edCursor = Pos 2 0 }
+      edTail' = autoReloaded "/w/r.txt" (lrAt "one\ntwo\nthree\nfour\nfive" 200) edTail
+  checkEq "a caret on the last line follows the end" (edCursor edTail') (Pos 4 0)
+  let edMid = autoReloaded "/w/r.txt" (lrAt "one\ntwo\nthree\nfour" 200) edRF { edCursor = Pos 1 2 }
+  checkEq "a caret elsewhere stays put" (edCursor edMid) (Pos 1 2)
+  let edShrink = autoReloaded "/w/r.txt" (lrAt "x" 200) edRF { edCursor = Pos 2 3 }
+  checkEq "a caret past a shrunk file is clamped" (edCursor edShrink) (Pos 0 1)
+  -- The poll's notice is left to the reload when one will follow.
+  let edQ = noteDiskMtimes [("/w/r.txt", Just (mt 200))] (edR0 { edStatus = T.empty })
+  check "no Revert hint when an auto-reload will follow"
+        (edDiskChanged edQ && not (T.pack "Revert" `T.isInfixOf` edStatus edQ))
+  let edQoff = noteDiskMtimes [("/w/r.txt", Just (mt 200))]
+                 (edR0 { edStatus = T.empty, edConfig = (edConfig edR0) { cfgAutoReload = False } })
+  check "the Revert hint stays when auto-reload is off"
+        (T.pack "Revert" `T.isInfixOf` edStatus edQoff)
+  check "a failed reload points at Revert"
+        (T.pack "Revert" `T.isInfixOf` edStatus (autoReloadFailed "/w/r.txt" edRF))
+  -- CSV table: the grid reloads and Ctrl+Z restores the old grid.
+  let edC0 = (setLoaded "/w/t.csv" (lrAt "a,b\n1,2" 100) ed0) { edDiskChanged = True }
+      edC1 = autoReloaded "/w/t.csv" (lrAt "a,b\n1,2\n3,4" 200) edC0
+      rowsOf e = maybe 0 (Seq.length . csvRows) (edCsv e)
+  check "CSV reload stays in the table" (isJust (edCsv edC1))
+  checkEq "CSV reload shows the new rows" (rowsOf edC1) 3
+  check "CSV reload is clean" (not (edModified edC1))
+  let edCU = ctrlZ edC1
+  checkEq "Ctrl+Z in the table restores the old rows" (rowsOf edCU) 2
+  check "and the table reads as modified" (edModified edCU)
+  check "no auto-reload mid cell edit"
+        (Nothing == (autoReloadWant (fst (update (KChar 'z') edC0)) { edDiskChanged = True }))
 
   -- Large / binary files: detection and display --------------------------------
   check "looksBinary on text" (not (looksBinary (TE.encodeUtf8 (T.pack "hello world\nplain text"))))
@@ -8957,7 +9034,7 @@ main = do
 
     -- settingsSpec / applySettingRow position sync (extends the settings tests).
     checkEq "settingsSpec has editing + master + per-linter rows"
-      (length settingsSpec) (20 + length linters)
+      (length settingsSpec) (21 + length linters)
     check "applySettingRow round-trips every spec row to its default"
       (and [ edConfig (applySettingRow k (ixOf defaultConfig) ed0) == defaultConfig
            | (k, (_, _, _, ixOf, _)) <- zip [0 ..] settingsSpec ])
@@ -8970,6 +9047,12 @@ main = do
     check "applySettingRow 13 toggles cfgRestoreSession"
       (cfgRestoreSession (edConfig (applySettingRow 13 1 ed0))
        && not (cfgRestoreSession (edConfig (applySettingRow 13 0 ed0))))
+    -- Row 19 = auto-reload: config only (the driver's poll reads it).
+    check "applySettingRow 19 toggles cfgAutoReload"
+      (not (cfgAutoReload (edConfig (applySettingRow 19 0 ed0)))
+       && cfgAutoReload (edConfig (applySettingRow 19 1 ed0)))
+    checkEq "auto-reload = off parses"
+      (cfgAutoReload (fst (parseConfigText (T.pack "auto-reload = off\n") defaultConfig))) False
 
     -- Config: parsing, per-linter keys, unknown-key warning, round-trip.
     let (cl, wl) = parseConfigText (T.pack "lint-pyright = on\nlint = off\n") defaultConfig
@@ -9071,16 +9154,16 @@ main = do
 
     -- Master toggle off clears diagnostics everywhere (no future pass will).
     let edDirty = edLR { edDiags = [d0] }                 -- active + zipper both carry diags
-        edMOff  = applySettingRow 19 0 edDirty            -- row 19 = Linting master, 0 = off
+        edMOff  = applySettingRow 20 0 edDirty            -- row 20 = Linting master, 0 = off
     check "master lint off clears active diags" (null (edDiags edMOff))
     check "master lint off clears zipper diags"
       (all (null . docDiags) (edBefore edMOff ++ edAfter edMOff))
-    check "master lint on keeps diags" (edDiags (applySettingRow 19 1 edDirty) == [d0])
+    check "master lint on keeps diags" (edDiags (applySettingRow 20 1 edDirty) == [d0])
 
     -- lintersDetected refreshes an open Settings dialog's per-linter notes.
     let edSettingsNone = openSettings ed0                 -- edLintAvail all Nothing
         edSettingsAv = lintersDetected availAll edSettingsNone
-        ruffRow d = dlgChoices d !! 20                     -- master at 19, ruff (linters!!0) at 20
+        ruffRow d = dlgChoices d !! 21                     -- master at 20, ruff (linters!!0) at 21
     check "settings shows not-installed note before detection"
       (maybe False (\d -> maybe False (T.isInfixOf (T.pack "\x2717")) (chNote (ruffRow d)))
              (edDialog edSettingsNone))

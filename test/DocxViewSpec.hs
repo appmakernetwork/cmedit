@@ -155,9 +155,9 @@ configTests check = do
     (cfgDocxView (edConfig (applySettingRow 18 1 e0)) == PageViewPage
      && cfgDocxView (edConfig (applySettingRow 18 0 e0)) == PageViewAuto
      && cfgDocxView (edConfig (applySettingRow 18 2 e0)) == PageViewReflow)
-  check "the lint rows moved past it (nEditingSettings is 19)" (nEditingSettings == 19)
-  check "the Settings row 19 is the linting master"
-    (not (cfgLint (edConfig (applySettingRow 19 0 e0))) && cfgLint (edConfig (applySettingRow 19 1 e0)))
+  check "the lint rows moved past it (nEditingSettings is 20)" (nEditingSettings == 20)
+  check "the Settings row 20 is the linting master"
+    (not (cfgLint (edConfig (applySettingRow 20 0 e0))) && cfgLint (edConfig (applySettingRow 20 1 e0)))
 
 installTests :: (String -> Bool -> IO ()) -> IO ()
 installTests check = do

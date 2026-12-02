@@ -609,10 +609,105 @@ noteDiskMtimes stats ed =
     edActive
       | not (edDiskChanged ed), Just p <- edPath ed, newerThan (edDiskMtime ed) p =
           -- The transition fires once per external change, and knowing the
-          -- buffer is stale beats whatever hint was showing before.
-          ed { edDiskChanged = True
-             , edStatus = T.pack (takeFileName p ++ " changed on disk \x2014 File \x25b8 Revert reloads it") }
+          -- buffer is stale beats whatever hint was showing before. A clean
+          -- buffer that is about to reload itself says so when it has.
+          let stale = ed { edDiskChanged = True }
+          in if isJust (autoReloadWant stale) then stale
+             else stale { edStatus = T.pack (takeFileName p ++ " changed on disk \x2014 File \x25b8 Revert reloads it") }
       | otherwise = ed
+
+------------------------------------------------------------------------------
+-- Automatic reload (@auto-reload = on@)
+--
+-- A clean document whose file changes on disk reloads itself, and the reload
+-- is one undo step: Ctrl+Z brings back the text that was showing (which then
+-- differs from disk, so the document reads as modified and a save would put
+-- that version back), Ctrl+Y returns to the disk's. The driver decides /when/
+-- (after the poll or a document switch, once the file has stopped changing)
+-- and reads the file on a job; these functions decide /whether/ and install.
+
+-- | The active document's path, when it should reload itself from disk: the
+-- option is on, the file changed since it was loaded or saved, nothing in the
+-- buffer is unsaved, and it is showing a view over a live buffer (text, the
+-- CSV table between cell edits, RTF or SVG source). The bufferless views
+-- (pictures, PDF, DOCX, workbooks, the pager) keep the Revert route.
+autoReloadWant :: Editor -> Maybe FilePath
+autoReloadWant ed = case edPath ed of
+  Just p | cfgAutoReload (edConfig ed), edDiskChanged ed, not (edModified ed)
+         , isNothing (edLoading ed), reloadableView -> Just p
+  _ -> Nothing
+  where
+    reloadableView =
+      isNothing (edImage ed) && isNothing (edPager ed) && isNothing (edPdf ed)
+        && isNothing (edSheets ed) && isNothing (edDocx ed)
+        && maybe True (not . Rtf.rtfDerived) (edRtf ed)
+        && maybe True (isNothing . csvEdit) (edCsv ed)
+
+-- | Install the file just re-read for an automatic reload. Re-checks
+-- 'autoReloadWant' first: the read ran on a job, and in the meantime the user
+-- may have typed, switched documents or turned the option off, in which case
+-- nothing happens and the stale flag stays (so Revert is still offered).
+--
+-- An identical file (a @touch@, a formatter with nothing to do) only moves the
+-- baseline. Otherwise the text is replaced and the text that was showing
+-- becomes an undo step marked 'usReload'. History from before the /previous/
+-- reload is cut off here: a reloaded buffer shares no structure with the one
+-- it replaced, so each reload step is a whole copy of the file, and a log
+-- being tailed would otherwise pin one per change, up to 'maxUndo' of them.
+-- The caret keeps its place (clamped), or follows the end of a file that grew
+-- when it was on the last line.
+autoReloaded :: FilePath -> LoadResult -> Editor -> Editor
+autoReloaded path lr ed
+  | autoReloadWant ed /= Just path || isNothing (lrMtime lr) = ed
+  | sameText = ed { edDiskMtime = lrMtime lr, edDiskChanged = False
+                  , edReadOnly = lrReadOnly lr }
+  | Just v <- edCsv ed =
+      let fresh = Csv.mkCsvLines (csvDelimOf ed) (bufLines new)
+      in csvPut (Csv.reloadView v fresh) (common ed)
+  | otherwise =
+      let old    = edBuffer ed
+          lastOf b = lineCount b - 1
+          follow = posLine (edCursor ed) >= lastOf old && lineCount new > lineCount old
+          cur | follow    = Pos (lastOf new) (posCol (edCursor ed))
+              | otherwise = edCursor ed
+          step = (snapshot ed) { usReload = True }
+          kept = Seq.takeWhileL (not . usReload) (edUndo ed)
+      -- (refreshRtf: this runs from the driver, outside 'update', whose
+      -- pipeline would otherwise re-derive a formatted RTF view.)
+      in refreshRtf $ ensureVisible (common ed)
+           { edCursor = clampPos cur new
+           , edSelAnchor = if follow then Nothing else fmap (`clampPos` new) (edSelAnchor ed)
+           , edUndo = pushHist maxUndo step kept
+           , edRedo = Seq.empty, edLastEdit = EKNone
+           -- Both stashes are views of the old text; leaving them would let a
+           -- toggle bring it back. They are rebuilt from the buffer on demand.
+           , edCsvStash = Nothing, edSvgStash = Nothing }
+  where
+    new = lrBuffer lr
+    sameText = new == edSavedBuffer ed
+               && lrLineEnding lr == edSavedEol ed && lrEncoding lr == edSavedEnc ed
+               && lrFinalNewline lr == edFinalNewline ed
+    common e = e
+      { edBuffer = new, edSavedBuffer = new
+      , edModified = False
+      , edDiskMtime = lrMtime lr, edDiskChanged = False
+      , edLineEnding = lrLineEnding lr, edSavedEol = lrLineEnding lr
+      , edEncoding = lrEncoding lr, edSavedEnc = lrEncoding lr
+      , edFinalNewline = lrFinalNewline lr, edReadOnly = lrReadOnly lr
+      , edDiags = []                     -- positions belong to the old text; the re-lint repopulates
+      , edEditSeq = edEditSeq e + 1, edDocSeq = edDocSeq e + 1
+      , edStatus = T.pack ("Reloaded " ++ takeFileName path
+                           ++ " (changed on disk) \x2014 Ctrl+Z restores the previous version") }
+
+-- | An automatic reload whose read did not come back as text (the file is now
+-- binary, too large, or unreadable): leave the document as it is, flagged, and
+-- point at Revert, which reports the reason in full.
+autoReloadFailed :: FilePath -> Editor -> Editor
+autoReloadFailed path ed
+  | edPath ed == Just path, edDiskChanged ed =
+      ed { edStatus = T.pack (takeFileName path
+                              ++ " changed on disk and was not reloaded \x2014 File \x25b8 Revert") }
+  | otherwise = ed
 
 -- | Append a document to the end of the open-files list (used at startup for
 -- the second and subsequent files named on the command line).

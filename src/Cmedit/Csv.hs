@@ -86,6 +86,7 @@ module Cmedit.Csv
   , undo
   , redo
   , rebaseHistory
+  , reloadView
     -- * The modified flag
   , isModified
   , markSaved
@@ -2048,6 +2049,26 @@ rebaseHistory old new =
       , csvDirty = dirtyFrom (csvSaved old) (csvRows new) }
       -- 'csvWidths' and 'csvNl' are deliberately absent: both are functions of
       -- 'csvRows' alone, this keeps @new@'s grid, and @new@ built them itself.
+
+-- | Put @new@, a table freshly parsed from the file on disk, in place of a
+-- clean @old@ whose file changed underneath it (auto-reload). @old@'s grid
+-- becomes the single undo step, so Ctrl+Z brings back the version that was
+-- showing (and the table reads as modified, which it then is); @new@ stays
+-- the saved point. Older history is dropped on purpose: every grid across a
+-- reload was parsed separately and shares nothing with its neighbours, so
+-- keeping them would pin a whole table per reload. The cursor, scroll and
+-- user sizes carry over; a cursor on the last row follows the end of a table
+-- that grew, the way @tail -f@ does.
+reloadView :: CsvView -> CsvView -> CsvView
+reloadView old new =
+  let atEnd = csvCurRow old >= nRows old - 1 && nRows new > nRows old
+      row   = if atEnd then nRows new - 1 else csvCurRow old
+  in clampCursor . dropStaleUserW $
+       new { csvUndo = Seq.singleton (csvRows old), csvRedo = Seq.empty
+           , csvCurRow = row, csvCurCol = csvCurCol old
+           , csvTop = csvTop old, csvLeft = csvLeft old, csvXOff = csvXOff old
+           , csvUserW = csvUserW old, csvUserH = csvUserH old
+           , csvSelAnchor = Nothing }
 
 -- | Has the grid diverged from the last saved/loaded state?
 --

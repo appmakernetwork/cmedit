@@ -227,7 +227,7 @@ maxUndo :: Int
 maxUndo = 1000
 
 snapshot :: Editor -> UndoState
-snapshot ed = UndoState (edBuffer ed) (edCursor ed) (edSelAnchor ed)
+snapshot ed = UndoState (edBuffer ed) (edCursor ed) (edSelAnchor ed) False
 
 -- Does a buffer differ from the last saved/loaded content? The O(1) size
 -- checks (line count, then the buffer's carried character count) short-circuit
@@ -258,7 +258,9 @@ undo ed = case Seq.viewl (edUndo ed) of
   (u Seq.:< us) ->
     ensureVisible ed
       { edUndo = us
-      , edRedo = pushHist maxUndo (snapshot ed) (edRedo ed)
+      -- The step that redoes a reload is the reload's own copy of the file:
+      -- it keeps the marker, so a later reload still finds and drops it.
+      , edRedo = pushHist maxUndo ((snapshot ed) { usReload = usReload u }) (edRedo ed)
       , edBuffer = usBuffer u
       , edCursor = clampPos (usCursor u) (usBuffer u)
       , edSelAnchor = usAnchor u
@@ -274,7 +276,7 @@ redo ed = case Seq.viewl (edRedo ed) of
   (u Seq.:< us) ->
     ensureVisible ed
       { edRedo = us
-      , edUndo = pushHist maxUndo (snapshot ed) (edUndo ed)
+      , edUndo = pushHist maxUndo ((snapshot ed) { usReload = usReload u }) (edUndo ed)
       , edBuffer = usBuffer u
       , edCursor = clampPos (usCursor u) (usBuffer u)
       , edSelAnchor = usAnchor u
@@ -527,7 +529,7 @@ applySaveFixupsAll ed0 =
                            , docCursor = clampPos (docCursor d) b'
                            , docSelAnchor = fmap (`clampPos` b') (docSelAnchor d)
                            , docUndo = pushHist maxUndo
-                               (UndoState (docBuffer d) (docCursor d) (docSelAnchor d)) (docUndo d)
+                               (UndoState (docBuffer d) (docCursor d) (docSelAnchor d) False) (docUndo d)
                            , docRedo = Seq.empty, docLastEdit = EKNone }
                        _ -> d
             in if cfgEnsureFinalNl cfg && not (docFinalNewline d1)
@@ -656,6 +658,9 @@ settingsSpec =
   , ( Nothing, "Open DOCX files as", ["auto", "pages", "reflow"]
     , \c -> case cfgDocxView c of PageViewAuto -> 0; PageViewPage -> 1; PageViewReflow -> 2
     , "Laid-out pages, or reflowed text; auto shows pages when the terminal draws pixels." )
+  , ( Nothing, "Reload files changed on disk", offOn
+    , boolIx cfgAutoReload
+    , "Reload an open file with no unsaved edits when it changes on disk; Ctrl+Z undoes the reload." )
   -- Linting rows (row 'nEditingSettings' onward). The master switch first, then
   -- one row per 'linters' entry in table order. Per-linter hints and the
   -- availability notes are filled in by 'mkSettings' from 'edLintAvail'.

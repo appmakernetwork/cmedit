@@ -127,6 +127,27 @@ themes, About/help/manual, and highlighting (`Cmedit.Syntax`).
   emits `EffStatFile` → `noteDiskMtime` → `edDiskChanged`. `App.pollFs`
   (`fsPollDelayUs`, plus focus-in) stats every open doc → `noteDiskMtimes`.
 - `MARevert` → `EffRevert` → `revertLoaded` (confirms if dirty).
+- **Auto-reload** (`auto-reload`, `cfgAutoReload`, default on, Settings row
+  19). `autoReloadWant` (pure): active doc clean, flagged, not loading, in a
+  view over a live buffer (text, CSV table between cell edits, buffer RTF,
+  SVG source); bufferless views keep Revert. The driver's
+  `maybeAutoReload` runs after `pollFs` (`FsTick`, passing `True`) and
+  after every key batch (focus-in, a switch to a doc flagged while
+  inactive). `drvReload` (`ReloadState`) holds the progress: the file must
+  be quiet (mtime ≥ `reloadQuietS` old, or same mtime+size as the last
+  look, re-polled after `reloadRecheckUs`), then a `JReload` job reads it
+  and posts `SMReloaded`; a read whose mtime moved is dropped and retried.
+  `RGaveUp` (now binary, over `maxOpenBytes`) is re-tried only from the
+  poll once the mtime moves, so keystrokes never re-stat or re-read.
+- `autoReloaded` re-checks `autoReloadWant` on arrival (typing meanwhile
+  wins). Identical bytes only move the baseline. Otherwise the old buffer
+  becomes one undo step with **`usReload`** set; `undo`/`redo` carry the
+  marker across. **History before the previous `usReload` step is cut**
+  (`Seq.takeWhileL`): a reloaded buffer shares nothing with its
+  predecessor, so each such step is a whole copy of the file. CSV uses
+  `Csv.reloadView` (one undo grid, older table history dropped for the same
+  reason). Caret clamped; on the last line of a file that grew it follows
+  the end. `noteDiskMtimes` skips its Revert hint when a reload will follow.
 - Re-opening an open file switches to it (`setLoadedNew`/`imageLoadedNew`
   consult `findOpenIndex`); the driver canonicalises paths so CLI and
   browser paths compare equal.

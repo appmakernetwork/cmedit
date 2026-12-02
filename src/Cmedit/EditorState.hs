@@ -181,6 +181,11 @@ data UndoState = UndoState
   { usBuffer :: !Buffer
   , usCursor :: !Pos
   , usAnchor :: !(Maybe Pos)
+  , usReload :: !Bool
+    -- ^ This step undoes (or, on the redo stack, redoes) an automatic reload
+    --   from disk. A reloaded buffer shares nothing with the one it replaced,
+    --   so each such step pins a whole copy of the file; 'autoReloaded' keeps
+    --   at most one by cutting the history at the previous one.
   } deriving (Show)
 
 -- | A saved, inactive document. The active document lives directly in the
@@ -2449,7 +2454,7 @@ pushNavIfFar tpath tpos ed
 -- "Linting" switch and rows @nEditingSettings+1 ..@ are one per 'linters'
 -- entry, in table order. A Spec test keeps this constant in step with the spec.
 nEditingSettings :: Int
-nEditingSettings = 19
+nEditingSettings = 20
 
 -- | The 'linters' entry a Settings dialog choice row maps to, if it is a
 -- per-linter row (the master switch and the editing rows return 'Nothing').

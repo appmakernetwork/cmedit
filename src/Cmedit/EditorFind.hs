@@ -1070,7 +1070,7 @@ stagedDoc path lr buf' = Document
   , docLineEnding = lrLineEnding lr, docSavedEol = lrLineEnding lr
   , docEncoding = lrEncoding lr, docSavedEnc = lrEncoding lr
   , docFinalNewline = lrFinalNewline lr, docReadOnly = lrReadOnly lr
-  , docUndo = Seq.singleton (UndoState (lrBuffer lr) origin Nothing)
+  , docUndo = Seq.singleton (UndoState (lrBuffer lr) origin Nothing False)
   , docRedo = Seq.empty, docLastEdit = EKNone
   , docOverwrite = False, docDiscard = False
   , docCsv = Nothing, docCsvStash = Nothing, docImage = Nothing, docSvgStash = Nothing, docPageView = Nothing
@@ -1127,7 +1127,7 @@ replaceInOpenDocs subst paths ed =
         | otherwise = (ed, 0)
       onDoc d
         | hit d, (b, c) <- doBuf (docBuffer d), c > 0 =
-                  let snap   = UndoState (docBuffer d) (docCursor d) (docSelAnchor d)
+                  let snap   = UndoState (docBuffer d) (docCursor d) (docSelAnchor d) False
                   in (d { docBuffer = b, docModified = True
                         , docUndo = pushHist maxUndo snap (docUndo d)
                         -- An inactive document edited in place: its own counter

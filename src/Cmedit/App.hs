@@ -39,7 +39,7 @@ import qualified Data.Map.Strict as M
 import qualified Data.Sequence as Seq
 import qualified Data.IntMap.Strict as IM
 import Data.Maybe (catMaybes, fromMaybe, isJust, isNothing, listToMaybe, mapMaybe)
-import Data.Time.Clock (UTCTime, diffUTCTime, getCurrentTime)
+import Data.Time.Clock (NominalDiffTime, UTCTime, diffUTCTime, getCurrentTime)
 import qualified Data.Set as Set
 import Data.Word (Word8)
 import qualified Data.Text as T
@@ -246,11 +246,12 @@ runTui cfg cfgWarns files readOnly statsOnExit restoreFlag = do
     stats <- newDrvStats
     vecDrv <- newVecDrv
     imgDecRef <- newIORef Nothing
+    reloadRef <- newIORef RIdle
     let drv = Drv loadQ searchQ searchGen defGen dirMtimes focused recentsRef sessionRef quickGen
                   capsRef pointerRef themeRef gfxRef gfxProbeRef gfxProbedRef gfxTmpRef renderCacheRef
                   lintGen lintFpRef lintAvRef lintRunRef
                   lintLastRef journalDir journalsRef journalFpRef journalWarnRef
-                  journalLastRef journalRunRef journalGate stats jobsRef vecDrv imgDecRef
+                  journalLastRef journalRunRef journalGate stats jobsRef vecDrv imgDecRef reloadRef
     src       <- mkHandleSource stdin
     clickRef  <- newIORef (ClickState 0 (-1) (-1) 0)
     mainTid   <- myThreadId
@@ -1003,7 +1004,21 @@ data Drv = Drv
   , drvImgDecode :: !(IORef (Maybe ImgWant))
       -- ^ The finer JPEG decode in flight ('imageUpkeep'): not re-requested
       --   while it runs, cleared only by the result for the same request.
+  , drvReload    :: !(IORef ReloadState)
+      -- ^ Where the automatic reload of the active file stands ('maybeAutoReload').
   }
+
+-- | The automatic reload's progress on the active document's file.
+data ReloadState
+  = RIdle
+  | RSettling !FilePath !(Maybe DiskTime) !(Maybe Integer)
+      -- ^ Seen changed but not yet quiet: the mtime and size it had then.
+  | RLoading !FilePath
+      -- ^ A 'JReload' read is in flight for this path.
+  | RGaveUp !FilePath !(Maybe DiskTime)
+      -- ^ This version of the file does not reload as text (binary now, or
+      --   too big); Revert is the way. Retried only once the mtime moves,
+      --   and only from the poll, so keystrokes never re-stat it.
 
 -- | Cheap session counters. Bumped with 'modifyIORef'' at a handful of sites
 -- and read once, at exit, by @--stats-on-exit@ — the single most useful thing
@@ -1047,6 +1062,7 @@ data JobKind = JSearch | JDefs | JQuickOpen | JLoad | JReplace | JJournal
              | JImgDecode  -- ^ A finer decode of a reduced JPEG, for a zoom that needs it.
              | JStripTile !Int -- ^ One band of a page for the PDF fit-width layout (several slots run at once).
              | JPdfGlyphs  -- ^ A PDF page's positioned characters, for the select tool.
+             | JReload     -- ^ An automatic reload's read of a file that changed on disk.
   deriving (Eq, Ord, Show)
 
 -- | The driver's half of the vector-picture view (plan 0034). Everything here
@@ -1290,6 +1306,10 @@ data SearchMsg
       --   document's content as of the given edit counter, and how many writes
       --   failed. Journals that were skipped because the document had been
       --   saved meanwhile are in neither number.
+  | SMReloaded   !FilePath !(Maybe DiskTime) !(Maybe LoadOutcome)
+      -- ^ An automatic reload's read finished ('maybeAutoReload'): the mtime
+      --   it was started for, and what the file now opens as, or Nothing when
+      --   it changed or vanished while it was being read (tried again).
 
 ------------------------------------------------------------------------------
 -- Main loop
@@ -1307,6 +1327,17 @@ spinnerDelayUs = 100000
 -- keystroke; directories are re-listed only when their mtime actually moved.
 fsPollDelayUs :: Int
 fsPollDelayUs = 2000000
+
+-- | An automatic reload waits until the file has stopped changing, so it never
+-- installs a file caught half-written: its mtime must be at least this old,
+-- or unchanged (with its size) since the previous look.
+reloadQuietS :: NominalDiffTime
+reloadQuietS = 0.5
+
+-- | How soon (µs) the poll looks again at a changed file that was not yet
+-- quiet, instead of the full 'fsPollDelayUs'.
+reloadRecheckUs :: Int
+reloadRecheckUs = 300000
 
 -- Debounce (µs) between the last edit and running the linters, so a burst of
 -- keystrokes triggers a single lint pass once typing settles.
@@ -1511,6 +1542,7 @@ eventLoop editorRef prevRef titleRef q drv _src = do
         FsTick -> do
           sweepExpiredGfxProbe drv
           changed <- pollFs drv editorRef
+          settling <- maybeAutoReload True drv editorRef
           -- The live counters ride the freshness poll rather than arming a
           -- timer of their own: a 2 s cadence is plenty for a diagnostic, and
           -- with the key off this is one Bool test every two seconds.
@@ -1519,7 +1551,8 @@ eventLoop editorRef prevRef titleRef q drv _src = do
           -- A quiet poll is not activity: keep the idle timer running so a
           -- 2-second poll can never starve the idle collection.
           midle' <- if changed then armIdle else pure midle
-          registerDelay fsPollDelayUs >>= \pt -> loop pt mlint mjour midle'
+          registerDelay (if settling then reloadRecheckUs else fsPollDelayUs)
+            >>= \pt -> loop pt mlint mjour midle'
         -- A key: drain everything else already queued and apply the whole batch
         -- before a single repaint (so held keys / fast typing never lag).
         GotKey k -> do
@@ -1532,12 +1565,17 @@ eventLoop editorRef prevRef titleRef q drv _src = do
               fillPagerNow drv editorRef
               maybePersistRecents drv editorRef
               maybePersistSession drv editorRef
+              -- Switching to a document flagged stale while it was inactive
+              -- (or a focus-in's poll) can start its reload now; a file not
+              -- yet quiet brings the next poll forward.
+              settling <- maybeAutoReload False drv editorRef
+              pollT' <- if settling then registerDelay reloadRecheckUs else pure pollT
               renderNow drv editorRef prevRef titleRef
               -- Edits/undo/redo/file-switch changed the fingerprint → debounce.
               mlint' <- maybeArmLint mlint
               mjour' <- maybeArmJournal mjour
               idle' <- armIdle
-              loop pollT mlint' mjour' idle'
+              loop pollT' mlint' mjour' idle'
             else pure ()   -- quit or EOF: stop the loop
 
     handleSearchMsg msg = case msg of
@@ -1650,6 +1688,16 @@ eventLoop editorRef prevRef titleRef q drv _src = do
       -- A finished write-behind pass. The model is told which journals now
       -- hold which version, so a document edited while its journal was being
       -- written stays stale and is rewritten by the next tick.
+      SMReloaded path mt res -> do
+        let next = case res of
+              Just (OutText _ _) -> RIdle
+              Just _             -> RGaveUp path mt
+              Nothing            -> RIdle
+        atomicModifyIORef' (drvReload drv) (\st -> (case st of RLoading p | p == path -> next; _ -> st, ()))
+        modifyIORef' editorRef $ case res of
+          Nothing              -> id
+          Just (OutText p lr)  -> autoReloaded p lr
+          Just _               -> autoReloadFailed path
       SMJournal done failed -> do
         unless (null done) (modifyIORef' editorRef (journalsWritten done))
         when (failed > 0) $ do
@@ -1686,6 +1734,7 @@ eventLoop editorRef prevRef titleRef q drv _src = do
       SMDocStale {}   -> True
       SMImgDecoded {} -> True
       SMFontsReady    -> True
+      SMReloaded {}   -> True
       _               -> False
 
     -- Re-arm the lint debounce when the fingerprint changed since last time
@@ -1939,6 +1988,69 @@ pollFs drv editorRef = do
           _        -> do                             -- changed: fold in a fresh listing
             entries <- listEntries d
             pure (explorerLoaded d entries e, M.insert d now seen, True)
+
+-- | Start the automatic reload of the active document when it wants one
+-- ('autoReloadWant') and its file has gone quiet ('reloadQuietS'). Returns
+-- True while the file is still changing, so the loop looks again after
+-- 'reloadRecheckUs' rather than a full poll interval. The read runs as a
+-- 'JReload' job and posts 'SMReloaded'; 'autoReloaded' re-checks everything
+-- on arrival, so typing meanwhile wins over the reload.
+maybeAutoReload :: Bool -> Drv -> IORef Editor -> IO Bool
+maybeAutoReload fromPoll drv editorRef = do
+  ed <- readIORef editorRef
+  st <- readIORef (drvReload drv)
+  case autoReloadWant ed of
+    Nothing -> do
+      case st of RSettling {} -> writeIORef (drvReload drv) RIdle; _ -> pure ()
+      pure False
+    Just p -> case st of
+      RLoading q | q == p -> pure False
+      RGaveUp q _ | q == p, not fromPoll -> pure False
+      _ -> do
+        mt  <- fileMtime p
+        sz  <- fileSizeSafe p
+        now <- getCurrentTime
+        let seenBefore = case st of
+              RSettling q m z -> q == p && m == mt && z == sz
+              _               -> False
+            quiet = seenBefore || maybe False (\t -> diffUTCTime now t >= reloadQuietS) mt
+            gaveUp = case st of
+              RGaveUp q m -> q == p && m == mt
+              _           -> False
+        case (mt, sz) of
+          _ | gaveUp -> pure False
+          -- Gone (or a size we cannot know): nothing to reload from. Deletion
+          -- never sets the flag; this is a file replaced and then removed.
+          (Nothing, _) -> writeIORef (drvReload drv) RIdle >> pure False
+          (_, Nothing) -> writeIORef (drvReload drv) RIdle >> pure False
+          (Just _, Just n)
+            -- Grown past what opens as text: the paged view's index pass
+            -- would read it all. Leave it flagged for Revert.
+            | n > maxOpenBytes -> do
+                writeIORef (drvReload drv) (RGaveUp p mt)
+                modifyIORef' editorRef (autoReloadFailed p)
+                pure False
+            | not quiet -> do
+                writeIORef (drvReload drv) (RSettling p mt sz)
+                pure True
+            | otherwise -> do
+                writeIORef (drvReload drv) (RLoading p)
+                let paged = cfgPagedView (edConfig ed)
+                startJob drv JReload $ do
+                  r   <- trySync (classifyFileWith paged p)
+                  mt1 <- fileMtime p
+                  -- A change during the read would pair new bytes with the
+                  -- old mtime or the reverse; drop it and let the poll see
+                  -- the newer mtime and try again. A read that threw is
+                  -- dropped the same way: something must clear 'RLoading'.
+                  let res = case r of
+                        Right o@(OutText _ lr)
+                          | isJust mt1 && mt1 == mt && lrMtime lr == mt -> Just o
+                          | otherwise -> Nothing
+                        Right o -> Just o
+                        Left _  -> Nothing
+                  atomically (writeTQueue (drvSearchQ drv) (SMReloaded p mt res))
+                pure False
 
 -- Re-list one explorer directory right now (after a create/rename/delete),
 -- keeping the poll's mtime baseline in step.

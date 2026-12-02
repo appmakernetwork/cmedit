@@ -119,6 +119,7 @@ data Config = Config
   , cfgEnsureFinalNl  :: !Bool   -- ^ Make sure the file ends with a newline on save.
   , cfgFreezeHeader   :: !Bool   -- ^ CSV table view: pin the first row while scrolling (View ▸ Freeze Header Row toggles it per-session).
   , cfgJournal        :: !Bool   -- ^ Journal unsaved changes to @~\/.cache\/cmedit\/journal@ so a crash can be recovered from (off for editing secrets).
+  , cfgAutoReload     :: !Bool   -- ^ A clean document whose file changes on disk reloads itself (one undo step).
   , cfgRestoreSession :: !Bool   -- ^ Reopen the last session (folder + files) when started with no arguments; @--restore@ forces it.
   , cfgTheme          :: !ThemeName
   , cfgPagedView      :: !Bool   -- ^ Offer the read-only paged view for files too large to load, instead of refusing them.
@@ -146,6 +147,7 @@ defaultConfig = Config
   , cfgEnsureFinalNl  = False
   , cfgFreezeHeader   = True    -- spreadsheets almost always have a header row
   , cfgJournal        = True    -- losing unsaved work is worse than a cache file
+  , cfgAutoReload     = True    -- like Sublime/VS Code; the reload is undoable
   , cfgRestoreSession = False   -- opt-in: a bare `cmedit` should stay a blank page
   , cfgTheme          = ThemeAuto   -- follow the terminal background; dark when undetectable
   , cfgPagedView      = True
@@ -203,6 +205,7 @@ applyKey key val cfg = case key of
   "freeze-header"            -> boolKey (\b -> cfg { cfgFreezeHeader = b })
   "journal"                  -> boolKey (\b -> cfg { cfgJournal = b })
   "restore-session"          -> boolKey (\b -> cfg { cfgRestoreSession = b })
+  "auto-reload"              -> boolKey (\b -> cfg { cfgAutoReload = b })
   "theme" -> case map toLower val of
     "dark-terminal"  -> Right cfg { cfgTheme = ThemeDark }
     "dark"           -> Right cfg { cfgTheme = ThemeDark }   -- legacy spelling
@@ -289,6 +292,9 @@ configKeysHelp =
   , "                     them when they have changed on disk since. Both"
   , "                     hold file content, so set it to off when editing"
   , "                     secrets."
+  , "auto-reload = BOOL   Reload an open file that changed on disk when it"
+  , "                     has no unsaved edits (default true). The reload is"
+  , "                     one undo step: Ctrl+Z brings back what was showing."
   , "restore-session = BOOL"
   , "                     Reopen this directory's session (folder and files)"
   , "                     when cmedit is started with no arguments (default"
@@ -360,6 +366,7 @@ configFields =
   , ("freeze-header",            renderBool . cfgFreezeHeader)
   , ("journal",                  renderBool . cfgJournal)
   , ("restore-session",          renderBool . cfgRestoreSession)
+  , ("auto-reload",              renderBool . cfgAutoReload)
   , ("theme",                    renderTheme . cfgTheme)
   , ("paged-view",               renderBool . cfgPagedView)
   , ("svg-view",                 \c -> if cfgSvgPicture c then "picture" else "source")
