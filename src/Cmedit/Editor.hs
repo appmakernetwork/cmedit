@@ -353,6 +353,12 @@ module Cmedit.Editor
     -- * Word completion (Ctrl+Space)
   , Complete(..)
   , completeGeom
+    -- * Explorer context menu (right-click)
+  , CtxMenu(..)
+  , CtxEntry(..)
+  , CtxAction(..)
+  , ctxMenuGeom
+  , duplicateName
     -- * Background file loading (spinner)
   , beginLoading
   , tickLoading
@@ -473,7 +479,7 @@ import Data.Maybe (fromMaybe, isJust, isNothing, mapMaybe)
 import Data.Char (toLower)
 import Data.Text (Text)
 import qualified Data.Text as T
-import System.FilePath (takeDirectory, takeExtension, takeFileName)
+import System.FilePath (makeRelative, takeDirectory, takeExtension, takeFileName)
 
 import Data.Array (Array)
 
@@ -1584,6 +1590,9 @@ dispatchKey (KFocus _) ed = noEff ed
 -- Terminal query replies are likewise consumed by the driver; if one slips
 -- through to the pure model it means nothing here.
 dispatchKey (KReply _) ed = noEff ed
+-- The explorer's right-click menu captures everything while it is up.
+dispatchKey key ed
+  | Just cm <- edCtxMenu ed = handleCtxMenuKey key cm ed
 -- A panel-width drag swallows all mouse events until release, whatever the focus.
 dispatchKey key ed
   | KMouse me <- key, edSidebarDrag ed = noEff (sidebarDragMove me ed)
@@ -2747,6 +2756,8 @@ handleExplorerKey key ed = case edExplorer ed of
          KInsert _       -> noEff (explorerNewPrompt ed)
          KCtrlChar 'n'   -> noEff (explorerNewPrompt ed)
          KFn 2 _         -> noEff (explorerRenamePrompt ed)
+         -- Shift+F10: the selected row's context menu, from the keyboard.
+         KFn 10 m | modShift m -> noEff (explorerCtxAtSel br ed)
          KDelete _       -> noEff (explorerDeletePrompt ed)
          KChar '.'       -> upd (Br.toggleHidden br)
          KChar c         -> upd (Br.typeAhead c br)
@@ -2911,6 +2922,12 @@ explorerMouse me ed = case edExplorer ed of
   Just br
     | meButton me == MBWheelUp   -> noEff ed { edExplorer = Just (Br.scrollInto th (Br.moveSel (-3) br)) }
     | meButton me == MBWheelDown -> noEff ed { edExplorer = Just (Br.scrollInto th (Br.moveSel 3 br)) }
+    -- Right-click on a tree row: select it and offer what can be done to it.
+    | mePressed me, not (meDrag me), meButton me == MBRight
+    , not (edExpCollapsed ed), meCol me < cl - 1
+    , Just idx <- rowAt, idx < Br.rowCount br ->
+        let ed' = ed { edExplorer = Just (Br.setSel idx br), edFocus = FExplorer }
+        in noEff (openCtxMenu (meRow me) (meCol me) ed')
     | not (mePressed me) || meButton me /= MBLeft -> noEff ed
     | edExpCollapsed ed          -> noEff (expandExplorer ed)
     | meCol me == cl - 1         -> noEff ed { edSidebarDrag = True, edFocus = FExplorer }
@@ -2929,6 +2946,117 @@ explorerMouse me ed = case edExplorer ed of
     cl   = loContentLeft lo
     ptop = loTextTop lo
     th   = explorerTreeHeight ed
+    rowAt | meRow me >= ptop + 1 = fmap (\b -> brTop b + (meRow me - (ptop + 1))) (edExplorer ed)
+          | otherwise            = Nothing
+
+------------------------------------------------------------------------------
+-- Explorer context menu (right-click, or Shift+F10 on the selection)
+
+-- What the menu offers for the selected entry. Reload appears only for a file
+-- that is open (there is nothing to reload otherwise); Duplicate only for
+-- files; Refresh only for a directory whose listing is showing.
+ctxEntriesFor :: Editor -> FileNode -> [CtxEntry]
+ctxEntriesFor ed n
+  | fnIsDir n =
+      [ CtxItem (if fnExpanded n then "Collapse" else "Expand") "Enter" CxToggleDir ]
+      ++ [ CtxItem "Refresh" "" CxRefresh | fnExpanded n ]
+      ++ [ CtxSep
+         , CtxItem "New File or Folder\x2026" "Ins" CxNew
+         , CtxItem "Rename\x2026" "F2" CxRename
+         , CtxItem "Delete\x2026" "Del" CxDelete
+         , CtxSep ] ++ copyItems
+  | otherwise =
+      [ CtxItem "Open" "Enter" CxOpen ]
+      ++ [ CtxItem "Reload from Disk" "" CxReload | isJust (fileMarkFor ed (fnPath n)) ]
+      ++ [ CtxSep
+         , CtxItem "New File or Folder\x2026" "Ins" CxNew
+         , CtxItem "Rename\x2026" "F2" CxRename
+         , CtxItem "Duplicate" "" CxDuplicate
+         , CtxItem "Delete\x2026" "Del" CxDelete
+         , CtxSep ] ++ copyItems
+  where
+    copyItems = [ CtxItem "Copy Path" "" CxCopyPath
+                , CtxItem "Copy Relative Path" "" CxCopyRelPath ]
+
+-- | Open the context menu for the explorer's selected entry, anchored at a
+-- screen cell.
+openCtxMenu :: Int -> Int -> Editor -> Editor
+openCtxMenu row col ed = case explorerSelectedNode ed of
+  Nothing -> ed
+  Just n  -> ed { edCtxMenu = Just (CtxMenu row col (ctxEntriesFor ed n) 0), edStatus = "" }
+
+-- Shift+F10: anchor the menu on the selected row itself.
+explorerCtxAtSel :: Browser -> Editor -> Editor
+explorerCtxAtSel br ed =
+  let lo  = computeLayout ed
+      row = loTextTop lo + 1 + (brSelected br - brTop br)
+  in openCtxMenu row (min 4 (max 0 (loContentLeft lo - 2))) ed
+
+handleCtxMenuKey :: Key -> CtxMenu -> Editor -> (Editor, [Effect])
+handleCtxMenuKey key cm ed = case key of
+  KEsc           -> noEff closed
+  KArrow DUp _   -> noEff (step (-1))
+  KArrow DDown _ -> noEff (step 1)
+  KHome _        -> noEff (put (head (items ++ [0])))
+  KEnd _         -> noEff (put (last (0 : items)))
+  KEnter         -> activate (cxSel cm)
+  KMouse me
+    | meButton me `elem` [MBWheelUp, MBWheelDown] -> noEff ed
+    -- Hovering highlights; a release (of the press that opened it) is nothing.
+    | not (mePressed me) || meDrag me || meButton me == MBNone ->
+        noEff (maybe ed put (hit me))
+    | meButton me == MBLeft, Just i <- hit me -> activate i
+    | inBox me  -> noEff ed                      -- a separator or the border
+    -- A press anywhere else dismisses; a right-press on another tree row
+    -- moves the menu there in one gesture.
+    | meButton me == MBRight, inExplorerRegion closed me -> explorerMouse me closed
+    | otherwise -> noEff closed
+  -- Everything else is eaten ('ctxMenuGeom' re-clamps after a resize).
+  _              -> noEff ed
+  where
+    closed = ed { edCtxMenu = Nothing }
+    es     = cxEntries cm
+    items  = [ i | (i, CtxItem {}) <- zip [0 ..] es ]
+    put i  = ed { edCtxMenu = Just cm { cxSel = i } }
+    step d = case items of
+      [] -> ed
+      _  -> let k = length (takeWhile (/= cxSel cm) items)
+            in put (items !! ((k + d) `mod` length items))
+    (y0, x0, h, innerW) = ctxMenuGeom ed cm
+    inBox me = meRow me >= y0 && meRow me < y0 + h
+               && meCol me >= x0 && meCol me <= x0 + innerW + 1
+    hit me | inBox me, let i = meRow me - (y0 + 1), i `elem` items = Just i
+           | otherwise = Nothing
+    activate i = case drop i es of
+      (CtxItem _ _ act : _) -> runCtxAction act closed
+      _                     -> noEff ed
+
+-- Carry out a context-menu row on the explorer's selection. The file
+-- operations are the same prompts the panel's keys raise.
+runCtxAction :: CtxAction -> Editor -> (Editor, [Effect])
+runCtxAction act ed = case (edExplorer ed, explorerSelectedNode ed) of
+  (Just br, Just n) ->
+    let path = fnPath n
+        copied t = (ed, [EffCopy (T.pack t)])
+    in case act of
+      CxOpen        -> explorerActivate br ed
+      CxToggleDir   -> explorerActivate br ed
+      CxRefresh     -> (ed, [EffExplorerList path])
+      -- Reload is Revert on that file: bring it to the front first (Revert
+      -- acts on the active document), and let Revert ask before it discards
+      -- unsaved edits.
+      CxReload      -> case findOpenIndex path ed of
+                         Just k  -> runAction MARevert (switchToFile k ed)
+                         Nothing -> noEff ed { edStatus = "Not open: nothing to reload" }
+      CxNew         -> noEff (explorerNewPrompt ed)
+      CxRename      -> noEff (explorerRenamePrompt ed)
+      CxDelete      -> noEff (explorerDeletePrompt ed)
+      CxDuplicate
+        | fnIsDir n -> noEff ed { edStatus = "Only files can be duplicated" }
+        | otherwise -> (ed, [EffDuplicatePath path])
+      CxCopyPath    -> copied path
+      CxCopyRelPath -> copied (maybe path (\r -> makeRelative r path) (explorerRoot ed))
+  _ -> noEff ed
 
 -- Update the panel width / collapse state from a divider drag.
 sidebarDragMove :: MouseEvent -> Editor -> Editor

@@ -119,6 +119,58 @@ data Complete = Complete
   , cpTop    :: !Int
   } deriving (Eq, Show)
 
+-- | What a row of the explorer's right-click menu does.
+data CtxAction
+  = CxOpen | CxReload | CxToggleDir | CxRefresh
+  | CxNew | CxRename | CxDuplicate | CxDelete
+  | CxCopyPath | CxCopyRelPath
+  deriving (Eq, Show)
+
+-- | One row of a context menu: a label, a key hint, and what it does.
+data CtxEntry = CtxItem !Text !Text !CtxAction | CtxSep
+  deriving (Eq, Show)
+
+-- | The explorer's right-click menu. It acts on the explorer's *selection*
+-- (a right-click selects the row first), so it carries no path of its own
+-- and can never act on a row other than the highlighted one.
+data CtxMenu = CtxMenu
+  { cxRow     :: !Int          -- ^ Anchor: the screen cell that was clicked.
+  , cxCol     :: !Int
+  , cxEntries :: ![CtxEntry]
+  , cxSel     :: !Int          -- ^ Highlighted row (always a 'CtxItem').
+  } deriving (Eq, Show)
+
+-- | Box geometry of a context menu, @(y0, x0, height, innerWidth)@, kept on
+-- screen: it opens below-right of the anchor and flips up / slides left when
+-- it would not fit. Shared by the renderer and the mouse hit-test.
+ctxMenuGeom :: Editor -> CtxMenu -> (Int, Int, Int, Int)
+ctxMenuGeom ed cm =
+  let (rows, cols) = edSize ed
+      es = cxEntries cm
+      labelW = maximum (1 : [ textCells l | CtxItem l _ _ <- es ])
+      hintW  = maximum (0 : [ textCells k | CtxItem _ k _ <- es ])
+      innerW = labelW + 2 + (if hintW > 0 then hintW + 2 else 0)
+      h  = length es + 2
+      x0 = max 0 (min (cxCol cm) (cols - innerW - 2))
+      below = cxRow cm + 1
+      y0 | below + h <= rows  = below
+         | cxRow cm - h >= 0  = cxRow cm - h
+         | otherwise          = max 0 (rows - h)
+  in (y0, x0, h, innerW)
+
+-- | The name a duplicate of a file gets on its @n@th attempt (1-based):
+-- @notes.txt@ becomes @notes-copy.txt@, then @notes-copy2.txt@, and so on.
+-- A dotfile (@.env@) has no extension to preserve.
+duplicateName :: Int -> FilePath -> FilePath
+duplicateName n path =
+  let dir  = takeDirectory path
+      name = takeFileName path
+      ext  = takeExtension name
+      (stem, ext') | null ext || ext == name = (name, "")
+                   | otherwise = (take (length name - length ext) name, ext)
+      suffix = "-copy" ++ (if n <= 1 then "" else show n)
+  in dir ++ "/" ++ stem ++ suffix ++ ext'
+
 -- | A single undo checkpoint.
 data UndoState = UndoState
   { usBuffer :: !Buffer
@@ -878,6 +930,7 @@ data Editor = Editor
   , edHistPos       :: !(Maybe Int)     -- ^ Index being browsed in the focused field's history, if any.
   , edHistStash     :: !Text            -- ^ The in-progress field text stashed while browsing history.
   , edComplete      :: !(Maybe Complete) -- ^ The Ctrl+Space word-completion popup, when open.
+  , edCtxMenu       :: !(Maybe CtxMenu)  -- ^ The explorer's right-click menu, when open (global UI state; captures all input).
   , edCsv           :: !(Maybe CsvView) -- ^ Table view, when the active doc is in CSV mode.
   , edCsvStash      :: !(Maybe CsvView) -- ^ Table model retained while viewing a CSV doc as plain text (keeps its undo across toggles).
   , edImage         :: !(Maybe ImageDoc) -- ^ Image view, when the active doc is an image (a separate mode to text/CSV).
@@ -1073,6 +1126,7 @@ newEditor size cfg = Editor
   , edHistPos       = Nothing
   , edHistStash     = ""
   , edComplete      = Nothing
+  , edCtxMenu       = Nothing
   , edCsv           = Nothing
   , edCsvStash      = Nothing
   , edImage         = Nothing
@@ -1457,6 +1511,7 @@ pointerShapeFor ed row col
   | isJust (edCsvColDrag ed) = "col-resize"                -- mid column-width drag
   | isJust (edCsvRowDrag ed) = "row-resize"                -- mid row-height drag
   | edSidebarDrag ed         = "col-resize"                -- mid panel-width drag
+  | isJust (edCtxMenu ed)    = "default"
   | edFocus ed `elem` [FDialog, FBrowser, FDefPick, FQuickOpen, FMenu] = "default"
   | edShowMenu ed   && row == loMenuRow lo   = "pointer"
   | edShowStatus ed && row == loStatusRow lo = "pointer"
@@ -1892,6 +1947,7 @@ data Effect
   | EffCreatePath !FilePath   -- ^ Create a file (or, with a trailing @/@, a directory); the driver refreshes the explorer.
   | EffRenamePath !FilePath !FilePath -- ^ Rename/move a file or directory on disk.
   | EffDeletePath !FilePath   -- ^ Delete a file (or a directory recursively).
+  | EffDuplicatePath !FilePath -- ^ Copy a file beside itself under a free 'duplicateName'.
   | EffStartSearch !SearchReq -- ^ Kick off a background workspace search (driver streams results back).
   | EffFindDefs !DefReq    -- ^ Kick off a background go-to-definition scan (driver streams sites back via 'defFound'/'defDone').
   | EffQuickOpen !Int !FilePath -- ^ Start a quick-open file walk (gen, root); driver replies via 'quickOpenSeed'/'quickFilesFound'/'quickDone'.

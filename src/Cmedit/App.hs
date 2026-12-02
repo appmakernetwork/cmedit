@@ -51,7 +51,7 @@ import Text.Printf (printf)
 import Text.Read (readMaybe)
 import System.Directory
   ( XdgDirectory(XdgCache)
-  , canonicalizePath, createDirectoryIfMissing, doesDirectoryExist, doesFileExist, doesPathExist
+  , canonicalizePath, copyFile, createDirectoryIfMissing, doesDirectoryExist, doesFileExist, doesPathExist
   , findExecutable, getCurrentDirectory, getFileSize, getHomeDirectory
   , getModificationTime
   , getXdgDirectory, listDirectory
@@ -1949,6 +1949,10 @@ refreshExplorerDir drv dir ed
       entries <- listEntries dir
       pure (explorerLoaded dir entries ed)
 
+-- How many "-copy" names Duplicate tries before giving up.
+maxDuplicateTries :: Int
+maxDuplicateTries = 999
+
 dropTrailingSlash :: FilePath -> FilePath
 dropTrailingSlash = reverse . dropWhile (== '/') . reverse
 
@@ -2173,6 +2177,28 @@ perform drv eff ed = let loadQ = drvLoadQ drv in case eff of
       Right () -> do
         ed1 <- refreshExplorerDir drv (takeDirectory path) ed
         pure (fileOpDone ("Deleted " ++ takeFileName path) ed1)
+
+  -- Duplicate a file beside itself under the first free "-copy" name. Only a
+  -- regular file: copying a pipe or a device would read it forever.
+  EffDuplicatePath path -> do
+    r <- try $ do
+      regular <- isRegularFile path
+      when (not regular) $ ioError (userError (takeFileName path ++ " is not a regular file"))
+      let pick n
+            | n > maxDuplicateTries = ioError (userError "too many copies already")
+            | otherwise = do
+                let cand = duplicateName n path
+                taken <- doesPathExist cand
+                if taken then pick (n + 1) else pure cand
+      dest <- pick (1 :: Int)
+      copyFile path dest
+      pure dest
+    case r :: Either SomeException FilePath of
+      Left e     -> pure (setError (fsOpError e) ed)
+      Right dest -> do
+        ed1 <- refreshExplorerDir drv (takeDirectory dest) ed
+        pure (selectInExplorer dest
+                (fileOpDone ("Duplicated as " ++ takeFileName dest) ed1))
 
   EffSetTitle t -> do
     emit (setTitle t) >> hFlush stdout

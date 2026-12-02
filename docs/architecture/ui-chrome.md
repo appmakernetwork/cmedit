@@ -54,6 +54,15 @@ themes, About/help/manual, and highlighting (`Cmedit.Syntax`).
   `EffDeletePath` re-list the parent (`refreshExplorerDir`) and select the
   result; `renamePaths` prefix-rewrites docs/recents/nav stops. Focus
   returns via `backToExplorer` (Esc too, `cancelDialog`).
+- Context menu (`edCtxMenu`, right-click or Shift+F10): global UI state, no
+  `Focus` of its own. While it is `Just`, `dispatchKey` hands *every* key to
+  `handleCtxMenuKey` first. It carries no path: a right-click selects the
+  row, and `runCtxAction` acts on the selection, reusing the key prompts
+  above. `ctxMenuGeom` (EditorState) is shared by `Render.drawCtxMenu` and
+  the hit-test. Reload is `MARevert` after `switchToFile` (so the per-view
+  guards and the unsaved-edits prompt apply); it is offered only for an open
+  file. `EffDuplicatePath` copies a regular file to the first free
+  `duplicateName`.
 
 ## Config & recents (`Cmedit.ConfigFile`)
 - Leaf module (no Cmedit imports) so `Editor` imports it cycle-free. Owns

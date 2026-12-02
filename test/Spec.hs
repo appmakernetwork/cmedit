@@ -726,6 +726,77 @@ main = do
   -- until the file loads, then a text/CSV file hands focus to the editor (an
   -- image keeps it in the panel — checked with the image fixtures below).
   check "opening a file keeps panel focus until it loads" (edFocus edOpenF == FExplorer)
+  -- Right-click context menu ------------------------------------------------
+  -- Rows: header at loTextTop, then sub/ (0), a.txt (1), b.txt (2).
+  let ctxTop   = loTextTop loExp
+      rclick r = KMouse (MouseEvent MBRight 2 r True False noMods 1)
+      lclick r c = KMouse (MouseEvent MBLeft c r True False noMods 1)
+      (edCtx, ctxEffs) = update (rclick (ctxTop + 2)) edExp
+      ctxActs e = [ a | CtxItem _ _ a <- maybe [] cxEntries (edCtxMenu e) ]
+  check "right-click opens a context menu" (isJust' (edCtxMenu edCtx))
+  check "right-click opens nothing by itself" (null ctxEffs)
+  checkEq "right-click selects the row" (selOf edCtx) 1
+  check "an unopened file offers no Reload" (CxReload `notElem` ctxActs edCtx)
+  check "a file offers Duplicate" (CxDuplicate `elem` ctxActs edCtx)
+  -- Esc dismisses; other keys are swallowed while it is up.
+  check "Esc closes the context menu" (not (isJust' (edCtxMenu (fst (update KEsc edCtx)))))
+  checkEq "typing is swallowed by the context menu"
+          (selOf (fst (update (KChar 'b') edCtx))) 1
+  -- Enter on the first row is Open.
+  check "context Open opens the file"
+        (any (\e -> case e of EffOpen "/w/a.txt" -> True; _ -> False)
+             (snd (update KEnter edCtx)))
+  -- Arrow keys skip separators and wrap.
+  let ctxSelAct e = case edCtxMenu e of
+        Just cm | (CtxItem _ _ a : _) <- drop (cxSel cm) (cxEntries cm) -> Just a
+        _ -> Nothing
+      ctxDown e = fst (update (KArrow DDown noMods) e)
+  checkEq "context Down skips the separator" (ctxSelAct (ctxDown edCtx)) (Just CxNew)
+  checkEq "context Up wraps to the last row"
+          (ctxSelAct (fst (update (KArrow DUp noMods) edCtx))) (Just CxCopyRelPath)
+  -- Walk to a given action with Down, then Enter.
+  let ctxRun a e = update KEnter (head ([ x | x <- take 12 (iterate ctxDown e), ctxSelAct x == Just a ] ++ [e]))
+  checkEq "context Duplicate asks the driver"
+          [ p | EffDuplicatePath p <- snd (ctxRun CxDuplicate edCtx) ] ["/w/a.txt"]
+  checkEq "context Copy Relative Path"
+          [ t | EffCopy t <- snd (ctxRun CxCopyRelPath edCtx) ] [T.pack "a.txt"]
+  checkEq "context Copy Path"
+          [ t | EffCopy t <- snd (ctxRun CxCopyPath edCtx) ] [T.pack "/w/a.txt"]
+  check "context Delete raises the confirmation"
+        (fmap dlgKind (edDialog (fst (ctxRun CxDelete edCtx))) == Just DKConfirmDelete)
+  check "context Rename raises the prompt"
+        (fmap dlgKind (edDialog (fst (ctxRun CxRename edCtx))) == Just DKRename)
+  -- A left click on a row runs it; a click elsewhere only dismisses.
+  let Just ctxCm = edCtxMenu edCtx
+      (cy, cx, _, _) = ctxMenuGeom edCtx ctxCm
+  check "clicking a context row runs it"
+        (any (\e -> case e of EffOpen "/w/a.txt" -> True; _ -> False)
+             (snd (update (lclick (cy + 1) (cx + 2)) edCtx)))
+  let (edCtxOut, ctxOutEffs) = update (lclick (ctxTop + 1) 60) edCtx
+  check "clicking outside dismisses without acting"
+        (not (isJust' (edCtxMenu edCtxOut)) && null ctxOutEffs)
+  -- The menu stays on screen when opened on the last row.
+  let (rowsExp, _) = edSize edExp
+      edLow = edExp { edCtxMenu = Just ctxCm { cxRow = rowsExp - 1 } }
+      (ly, _, lh, _) = ctxMenuGeom edLow (ctxCm { cxRow = rowsExp - 1 })
+  check "context menu flips up at the bottom" (ly >= 0 && ly + lh <= rowsExp)
+  -- A directory: Expand, no Duplicate; Shift+F10 opens it from the keyboard.
+  let edCtxDir = fst (update (KFn 10 (noMods { modShift = True })) edExp)
+  check "Shift+F10 opens the context menu" (isJust' (edCtxMenu edCtxDir))
+  checkEq "a directory's first row toggles it" (take 1 (ctxActs edCtxDir)) [CxToggleDir]
+  check "a directory offers no Duplicate" (CxDuplicate `notElem` ctxActs edCtxDir)
+  check "context Expand lists the directory"
+        (any (\e -> case e of EffExplorerList "/w/sub" -> True; _ -> False)
+             (snd (update KEnter edCtxDir)))
+  -- An open file offers Reload, which reverts that file.
+  let edOpenA = (setLoadedNew "/w/a.txt" (mkLR "aaa") edOpenF) { edFocus = FExplorer }
+      edCtxA  = fst (update (rclick (ctxTop + 2)) edOpenA)
+  check "an open file offers Reload" (CxReload `elem` ctxActs edCtxA)
+  checkEq "context Reload reverts the file"
+          [ p | EffRevert p <- snd (ctxRun CxReload edCtxA) ] ["/w/a.txt"]
+  checkEq "duplicateName keeps the extension" (duplicateName 1 "/w/a.txt") "/w/a-copy.txt"
+  checkEq "duplicateName numbers later copies" (duplicateName 3 "/w/a.tar.gz") "/w/a.tar-copy3.gz"
+  checkEq "duplicateName on a dotfile" (duplicateName 1 "/w/.env") "/w/.env-copy"
   check "loading text from the panel blurs it"
         (edFocus (setLoadedNew "/w/a.txt" (mkLR "aaa") edOpenF) == FEdit)
   -- Right arrow on a directory requests its listing (lazy load).

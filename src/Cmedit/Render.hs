@@ -996,6 +996,7 @@ renderEditorCore mrc ed = runST $ do
   when (edFocus ed == FDefPick) $ maybe (pure ()) (\dp -> drawDefPick th ed dp arr) (edDefPick ed)
   when (edFocus ed == FQuickOpen) $ maybe (pure ()) (\qo -> drawQuickOpen th ed qo arr) (edQuickOpen ed)
   when (edFocus ed == FEdit) $ maybe (pure ()) (\cp -> drawComplete th ed cp arr) (edComplete ed)
+  maybe (pure ()) (\cm -> drawCtxMenu th ed cm arr) (edCtxMenu ed)
   maybe (pure ()) (\ld -> drawLoading th ed lo ld arr) (edLoading ed)
   -- Forced-background themes remap every cell onto their palette (see
   -- 'thRemap'); dark/light skip this entirely. Share the single remapped
@@ -2376,6 +2377,28 @@ drawDropdown th ed lo arr = do
         fillRect arr cols rows r (x0 + 1) 1 innerW st
         drawStrU arr cols rows r (x0 + 2) st mIdx (T.unpack disp)
         drawStr arr cols rows r (x0 + 1 + innerW - accelW - 1) ast (T.unpack accel)
+
+-- The explorer's right-click menu: the dropdown's look, anchored at the click
+-- ('ctxMenuGeom' is shared with the hit-test).
+drawCtxMenu :: Theme -> Editor -> CtxMenu -> Surf s -> ST s ()
+drawCtxMenu th ed cm arr = do
+  let (rows, cols) = edSize ed
+      (y0, x0, h, innerW) = ctxMenuGeom ed cm
+  fillRect arr cols rows y0 x0 h (innerW + 2) (thMenuItem th)
+  drawBox th arr cols rows y0 x0 h (innerW + 2) (thMenuItem th)
+  forM_ (zip [0 ..] (cxEntries cm)) $ \(j, e) -> do
+    let r = y0 + 1 + j
+    case e of
+      CtxSep ->
+        drawStr arr cols rows r x0 (thMenuItem th)
+          ('\9500' : replicate innerW '\9472' ++ "\9508")
+      CtxItem lbl hint _ -> do
+        let selected = cxSel cm == j
+            st  = if selected then thMenuSel th else thMenuItem th
+            ast = if selected then thMenuSel th else thMenuAccel th
+        fillRect arr cols rows r (x0 + 1) 1 innerW st
+        drawStr arr cols rows r (x0 + 2) st (T.unpack lbl)
+        drawStr arr cols rows r (x0 + 1 + innerW - strCells (T.unpack hint) - 1) ast (T.unpack hint)
 
 drawBox :: Theme -> Surf s -> Int -> Int -> Int -> Int -> Int -> Int -> Style -> ST s ()
 drawBox _ arr cols rows y0 x0 h w st = do
