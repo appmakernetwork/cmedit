@@ -8,7 +8,7 @@ module Cmedit.Help
 import Cmedit.ConfigFile (configKeysHelp)
 
 versionString :: String
-versionString = "CMeDit 0.12.0"
+versionString = "CMeDit 0.13.0"
 
 helpString :: String
 helpString = unlines $
