@@ -443,6 +443,7 @@ package index is required.
 make          # builds the optimized ./cmedit binary (ghc --make)
 make test     # builds and runs the test suite
 make run      # build and launch
+make release  # release assets: static tarball, .deb and .rpm (packaging/RELEASING.md)
 ```
 
 ### Windows

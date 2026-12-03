@@ -5,6 +5,8 @@ dist-*/
 /cmedit-test
 /cmedit-soak
 *.deb
+*.rpm
+cmedit-*-linux-*.tar.gz
 *.o
 *.hi
 

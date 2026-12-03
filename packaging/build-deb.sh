@@ -8,6 +8,7 @@
 # the installed files are owned by root:root.
 #
 # Usage:  packaging/build-deb.sh
+#         NO_BUILD=1 packaging/build-deb.sh   # reuse ./cmedit from `make static`
 # Output: cmedit_<version>-<revision>_<arch>.deb in the project root.
 
 set -euo pipefail
@@ -37,8 +38,11 @@ echo ">> Building $PKG $VERSION-$REVISION for $ARCH"
 # --- build the optimized binary ----------------------------------------------
 # Fully static so the package installs on distros with an older glibc than the
 # build machine (a dynamic build on trixie needs GLIBC_2.38, which bookworm's
-# glibc 2.36 doesn't have).
-make -C "$ROOT" static
+# glibc 2.36 doesn't have). NO_BUILD=1 (set by build-release.sh, which builds
+# once for every package) skips the rebuild.
+if [ -z "${NO_BUILD:-}" ]; then
+    make -C "$ROOT" static
+fi
 
 # --- lay out the staging tree (FHS) ------------------------------------------
 rm -rf "$STAGE"

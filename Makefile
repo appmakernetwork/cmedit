@@ -65,7 +65,7 @@ PLATFORM_WINDOWS = platform/windows/Cmedit/Term.hs
 # runtime, add -dynamic.
 SMALL = -split-sections -optl-Wl,--gc-sections -optl-s
 
-.PHONY: all small static test run clean deb windows windows-check soak soak-long
+.PHONY: all small static test run clean deb rpm release windows windows-check soak soak-long
 
 all: cmedit
 
@@ -84,7 +84,7 @@ small: app/Main.hs $(SRC) $(PLATFORM_POSIX) cbits/cmedit_term.c
 # distros older than the build machine (a normal build on trixie/glibc 2.41
 # picks up GLIBC_2.38 symbols from GHC's libs and won't start on bookworm's
 # 2.36). The NSS linker warnings (getpwnam_r etc.) are for functions cmedit
-# never calls. This is what `make deb` ships.
+# never calls. This is what `make deb`, `make rpm` and `make release` ship.
 #
 # It links twice. Pass 1 (unstripped, with a link map and a profiling hook)
 # exists only so packaging/link-order.py can work out which code sections a
@@ -101,6 +101,7 @@ STATIC_SRCS  = app/Main.hs -isrc -iplatform/posix cbits/cmedit_term.c
 LINK_ORDER   = $(STATIC_OUT)/link-order.ld
 
 static: app/Main.hs $(SRC) $(PLATFORM_POSIX) cbits/cmedit_term.c
+	@mkdir -p $(STATIC_OUT)
 	@rm -f $(LINK_ORDER)
 	@if ld --help 2>/dev/null | grep -q -e --section-ordering-file \
 	    && command -v python3 >/dev/null 2>&1; then \
@@ -189,7 +190,17 @@ run: cmedit
 deb:
 	packaging/build-deb.sh
 
+# Build an RPM package (.rpm) into the project root; needs rpmbuild
+# (Debian: apt install rpm). See packaging/.
+rpm:
+	packaging/build-rpm.sh
+
+# Every GitHub release asset (tarball, .deb, .rpm) from one static build.
+# See packaging/RELEASING.md.
+release:
+	packaging/build-release.sh
+
 clean:
 	rm -rf $(OUTDIR) $(OUTDIR)-small $(OUTDIR)-static $(OUTDIR)-windows \
-	    $(OUTDIR)-wincheck $(TESTDIR) dist-soak dist-deb cmedit cmedit.exe \
-	    cmedit-test cmedit-soak *.deb
+	    $(OUTDIR)-wincheck $(TESTDIR) dist-soak dist-deb dist-rpm dist-release cmedit \
+	    cmedit.exe cmedit-test cmedit-soak *.deb *.rpm

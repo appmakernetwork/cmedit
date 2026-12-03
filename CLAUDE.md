@@ -29,6 +29,8 @@ make test           # build and run the test suite (./cmedit-test)
 make run            # build and launch
 make windows-check  # typecheck against the Windows platform layer (works on Linux)
 make windows        # native Windows build; only on Windows
+make deb / rpm      # Debian / RPM package of the static binary (packaging/)
+make release        # all GitHub release assets: tarball, .deb, .rpm (packaging/RELEASING.md)
 make clean
 ```
 
