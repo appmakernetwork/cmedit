@@ -32,6 +32,9 @@ module Cmedit.Image
   , decodeJPEG
   , decodeJPEGScaled
   , jpegDims
+  , jpegStoredDims
+  , jpegOrientation
+  , decodeJPEGStored
   , jpegFitScale
   , JpegSamples(..)
   , decodeJPEGSamples
@@ -2242,7 +2245,13 @@ data JComp = JComp { jcId :: !Int, jcH :: !Int, jcV :: !Int, jcTq :: !Int }
 
 data JFrame = JFrame { jfW :: !Int, jfH :: !Int, jfComps :: ![JComp] }
 
--- | Decode a JPEG to RGBA for display.
+-- | Decode a JPEG to RGBA for display, turned the right way up: the
+-- orientation an EXIF segment records ('jpegOrientation') is applied to the
+-- pixels, as every browser and photo viewer applies it, so a phone held
+-- upright shows upright (and a picture saved from the view is upright with
+-- no tag at all). 'decodeJPEGSamples' (a PDF's @DCTDecode@) leaves the
+-- samples as stored, because PDF ignores EXIF, and so does
+-- 'decodeJPEGStored' (a Word document's pictures).
 --
 -- The samples are libjpeg-turbo's (its default decode: the accurate integer
 -- IDCT and the triangle-filter chroma upsampling; see the reconstruction
@@ -2264,13 +2273,25 @@ decodeJPEG = decodeJPEGScaled 1
 -- | Decode a JPEG to RGBA at 1/@den@ of its size, for @den@ 1, 2, 4 or 8:
 -- @ceil (W/den)@ by @ceil (H/den)@ pixels, exactly the picture libjpeg-turbo
 -- decodes at that scale (its default decode, scale 1/den: see the
--- reduced-size kernels). @den@ 1 is 'decodeJPEG'. The reduction happens in
--- the inverse DCT, so a smaller picture costs less to reconstruct (the
--- entropy decoding is the same at every scale) and never exists at full
--- size. The size limits apply to the /output/; the source frame is bounded
+-- reduced-size kernels), turned upright as 'decodeJPEG' is (an orientation
+-- of 5 to 8 swaps the two sides). @den@ 1 is 'decodeJPEG'. The reduction
+-- happens in the inverse DCT, so a smaller picture costs less to
+-- reconstruct (the entropy decoding is the same at every scale) and never
+-- exists at full size. The size limits apply to the /output/; the source frame is bounded
 -- separately (see 'jpegFrameScaled').
 decodeJPEGScaled :: Int -> BS.ByteString -> Either String Image
-decodeJPEGScaled den bs = do
+decodeJPEGScaled = decodeJPEGScaledAs True
+
+-- | 'decodeJPEGScaled' without the EXIF turn: the picture as stored
+-- ('jpegStoredDims'), for a container that places it itself. A Word
+-- document draws a picture's stored pixels and turns or flips it by its
+-- drawing's own @a:xfrm@ (what a program inserting a phone photo writes),
+-- so applying EXIF as well would turn it twice.
+decodeJPEGStored :: Int -> BS.ByteString -> Either String Image
+decodeJPEGStored = decodeJPEGScaledAs False
+
+decodeJPEGScaledAs :: Bool -> Int -> BS.ByteString -> Either String Image
+decodeJPEGScaledAs upright den bs = do
   when' (den `notElem` [1, 2, 4, 8]) "unsupported JPEG scale"
   (w, h, comps) <- jpegFrameScaled den bs
   let (jfif, adobe) = jpegColourMarkers bs
@@ -2280,7 +2301,7 @@ decodeJPEGScaled den bs = do
       mode | length comps == 4 = JView4 (maybe False (/= 0) adobe) (isJust adobe)
            | length comps == 3 && rgbCoded = JViewRgb
            | otherwise         = JView
-  Right (decodeJpegImage den mode bs w h comps)
+  Right (decodeJpegImage den (if upright then jpegOrientation bs else 1) mode bs w h comps)
 
 -- | 'decodeImage''s JPEG decode: full size when the picture is within the
 -- size limits, otherwise the first of 1/2, 1/4 and 1/8 that is, so a photo
@@ -2300,14 +2321,79 @@ jpegFitScale (w, h) =
   head ([ d | d <- [1, 2, 4, 8], fits (scaledDim w d) (scaledDim h d) ] ++ [1])
   where fits a b = either (const False) (const True) (checkDims a b)
 
--- | A JPEG's full-size frame dimensions, from a walk over its headers to
--- the frame header (nothing is decoded); 'Nothing' when there is none.
+-- | A JPEG's full-size dimensions as shown, upright ('decodeJPEG'): the
+-- frame's, swapped when the EXIF orientation turns the picture a quarter.
+-- From a walk over its headers (nothing is decoded); 'Nothing' when there
+-- is no frame header.
 jpegDims :: BS.ByteString -> Maybe (Int, Int)
-jpegDims bs
+jpegDims bs = case jpegStoredDims bs of
+  Just (w, h) | jpegOrientation bs >= 5 -> Just (h, w)
+  d -> d
+
+-- | A JPEG's frame dimensions as stored, before any EXIF turn (the size
+-- 'decodeJPEGStored' decodes at 1/1).
+jpegStoredDims :: BS.ByteString -> Maybe (Int, Int)
+jpegStoredDims bs
   | BS.length bs < 2 || at bs 0 /= 0xFF || at bs 1 /= 0xD8 = Nothing
   | otherwise = case findFrame bs 2 of
       Right fr -> Just (jfW fr, jfH fr)
       Left _   -> Nothing
+
+-- | The orientation a JPEG's EXIF data records (TIFF tag 0x0112, 1 to 8;
+-- 1 is "as stored"): from the first APP1 segment before the first scan
+-- that starts with @Exif@ and two zero bytes, as Chromium and libexif take
+-- it, read from its first IFD. Anything absent, malformed or out of range
+-- is 1: every read is bounded by the segment, and the walk by 512 markers,
+-- like 'jpegColourMarkers'. XMP's copy of the tag is ignored, as browsers
+-- ignore it.
+jpegOrientation :: BS.ByteString -> Int
+jpegOrientation bs = go 2 (0 :: Int)
+  where
+    n = BS.length bs
+    go pos k
+      | k > 512 || pos + 3 >= n = 1
+      | at bs pos /= 0xFF = go (pos + 1) (k + 1)
+      | otherwise =
+          let m = at bs (pos + 1) in
+          if m == 0xFF then go (pos + 1) (k + 1)
+          else if m == 0xD8 || (m >= 0xD0 && m <= 0xD7) then go (pos + 2) (k + 1)
+          else if m == 0xDA || m == 0xD9 then 1
+          else
+            let len = be16 bs (pos + 2); seg = pos + 4 in
+            if len < 2 then 1
+            else if m == 0xE1 && len >= 8 && BS.take 6 (BS.drop seg bs) == fourCC "Exif\0\0"
+              then exifOrientation (BS.take (len - 8) (BS.drop (seg + 6) bs))
+            else go (pos + 2 + len) (k + 1)
+
+-- The orientation tag of an EXIF block's TIFF structure (byte order mark,
+-- 42, the first IFD's offset; each IFD entry 12 bytes: tag, type, count,
+-- value). The tag must be one SHORT (type 3) holding 1 to 8. The entries
+-- read are those present, whatever the count claims.
+exifOrientation :: BS.ByteString -> Int
+exifOrientation t
+  | tl < 8 = 1
+  | BS.take 2 t == fourCC "II" = look False
+  | BS.take 2 t == fourCC "MM" = look True
+  | otherwise = 1
+  where
+    tl = BS.length t
+    u16 big o | big       = at t o * 256 + at t (o + 1)
+              | otherwise = at t o + at t (o + 1) * 256
+    u32 big o | big       = u16 big o * 65536 + u16 big (o + 2)
+              | otherwise = u16 big o + u16 big (o + 2) * 65536
+    look big
+      | u16 big 2 /= 42 || ifd < 8 || ifd + 2 > tl = 1
+      | otherwise = entry 0
+      where
+        ifd = u32 big 4
+        cnt = min (u16 big ifd) ((tl - ifd - 2) `quot` 12)
+        entry i
+          | i >= cnt = 1
+          | u16 big e /= 0x0112 = entry (i + 1)
+          | u16 big (e + 2) == 3 && u32 big (e + 4) == 1
+          , let v = u16 big (e + 8), v >= 1 && v <= 8 = v
+          | otherwise = 1
+          where e = ifd + 2 + 12 * i
 
 -- A dimension at 1/den: rounded up, as libjpeg sizes its scaled output.
 scaledDim :: Int -> Int -> Int
@@ -2326,7 +2412,8 @@ data JpegSamples = JpegSamples
       -- inverted: in a PDF the image's @\/Decode@ says what they mean).
   }
 
--- | Decode a JPEG to its component samples. Whether the colour transform
+-- | Decode a JPEG to its component samples, as stored (no EXIF orientation:
+-- PDF ignores it). Whether the colour transform
 -- (YCbCr to RGB for three components, YCCK to CMYK for four) is applied
 -- follows pdf.js and libjpeg: the Adobe marker's flag when there is one,
 -- else the caller's override (PDF's @\/ColorTransform@), else "yes" for three
@@ -2339,7 +2426,7 @@ decodeJPEGSamples override bs = do
       transform = case adobe of
         Just t  -> t /= 0
         Nothing -> fromMaybe (n == 3 && map jcId comps /= [82, 71, 66]) override
-      img = decodeJpegImage 1 (JRaw (transform && n >= 3)) bs w h comps
+      img = decodeJpegImage 1 1 (JRaw (transform && n >= 3)) bs w h comps
   Right (JpegSamples w h n adobe (imgPix img))
 
 -- The checked frame header: dimensions and components.
@@ -2501,6 +2588,24 @@ kGray = 0; kRaw1 = 1; kYcc = 2; kRgb = 3
 
 kFour :: Int -> Int
 kFour fl = 8 + fl
+
+-- Where an EXIF orientation puts a decoded @w@ x @h@ picture's pixels:
+-- stored pixel (x, y) goes to output pixel @t0 + x*dx + y*dy@ (in pixels,
+-- row-major in the turned picture, which is @h@ x @w@ for 5 to 8). 2
+-- mirrors, 3 is a half turn, 4 flips, 5 transposes, 6 is a quarter turn
+-- clockwise, 7 transverses and 8 is a quarter turn anticlockwise, as EXIF
+-- defines them (and "Cmedit.Jxl" applies JPEG XL's); 1 and anything else
+-- leave the picture as stored.
+jTurn :: Int -> Int -> Int -> (Int, Int, Int)
+jTurn o w h = case o of
+  2 -> (w - 1, -1, w)
+  3 -> (w * h - 1, -1, -w)
+  4 -> ((h - 1) * w, 1, -w)
+  5 -> (0, h, 1)
+  6 -> (h - 1, h, -1)
+  7 -> (w * h - 1, -h, -1)
+  8 -> ((w - 1) * h, -h, 1)
+  _ -> (0, 1, w)
 
 -- Walk markers to the frame (SOF) header, rejecting unsupported variants.
 findFrame :: BS.ByteString -> Int -> Either String JFrame
@@ -2966,13 +3071,15 @@ data CoefSrc s = CoefSrc
   , csFetch  :: Int -> ST s ()
   }
 
-decodeJpegImage :: Int -> JOut -> BS.ByteString -> Int -> Int -> [JComp] -> Image
-decodeJpegImage den mode bs w h comps =
+decodeJpegImage :: Int -> Int -> JOut -> BS.ByteString -> Int -> Int -> [JComp] -> Image
+decodeJpegImage den orient mode bs w h comps =
   -- Not 'buildImage': on the whole-image path the RGBA buffer is allocated
   -- only after the scans, so it is never live alongside the entropy
   -- decoder's garbage; on the streaming path there are no whole-image
   -- coefficient buffers at all (see 'jpegStreamable').
-  Image (scaledDim w den) (scaledDim h den) "JPEG" (runSTUArray (decodeJpegST True den mode bs w h comps))
+  let ow = scaledDim w den; oh = scaledDim h den
+      (iw, ih) = if orient >= 5 && orient <= 8 then (oh, ow) else (ow, oh)
+  in Image iw ih "JPEG" (runSTUArray (decodeJpegST True den orient mode bs w h comps))
 
 -- The decoder proper. Its own function so that @s@ is in scope for the
 -- local signatures below: without them @mkConv@ is let-generalised over
@@ -2988,14 +3095,19 @@ decodeJpegImage den mode bs w h comps =
 -- what the abandoned bands consumed, so the only sound recovery is to
 -- discard everything and decode again from the start, sequentially.
 --
+-- @orient@ is an EXIF orientation (2 to 8 turn or flip the picture; anything
+-- else leaves it as stored): each converted row is written to the output
+-- already in its turned place ('jTurn'), so a turned picture costs no second
+-- whole-picture buffer.
+--
 -- @den@ (1, 2, 4 or 8) is the scale: the picture is @ow@ x @oh@, w and h
 -- divided by den and rounded up. Entropy decoding and the coefficient
 -- buffers are the same at every scale; what changes is each component's
 -- block size in its plane ('juDs', from 8 down to 8 / den, chosen by
 -- 'jUpFor'), and so the IDCT kernel, the plane geometry and the upsampling.
-decodeJpegST :: forall s. Bool -> Int -> JOut -> BS.ByteString -> Int -> Int -> [JComp]
+decodeJpegST :: forall s. Bool -> Int -> Int -> JOut -> BS.ByteString -> Int -> Int -> [JComp]
              -> ST s (STUArray s Int Word8)
-decodeJpegST allowPar den mode bs w h comps = do
+decodeJpegST allowPar den orient mode bs w h comps = do
     let hmax = maximum (map jcH comps)
         vmax = maximum (map jcV comps)
         mcuW = 8*hmax; mcuH = 8*vmax
@@ -3004,6 +3116,8 @@ decodeJpegST allowPar den mode bs w h comps = do
         -- The output: its size, the smallest block size any component can
         -- have at this scale, and the output rows one MCU row makes.
         ow = scaledDim w den; oh = scaledDim h den
+        turned = orient >= 2 && orient <= 8
+        (t0, tdx, tdy) = jTurn orient ow oh
         mind = 8 `quot` den
         oMcuH = mind * vmax
         ncomp = length comps
@@ -3196,6 +3310,10 @@ decodeJpegST allowPar den mode bs w h comps = do
           -- shared by several output rows is expanded once.
           tags   <- newArray (0, 3) (-1) :: ST s (STUArray s Int Int)
           mDone  <- newArray (0, 0) 0 :: ST s (STUArray s Int Int)
+          -- A turned picture's rows are converted here first, then placed.
+          rowBuf <- newArray (0, if turned then ow * 4 - 1 else 0) 0 :: ST s (STUArray s Int Word8)
+          row32 <- castSTUArray rowBuf :: ST s (STUArray s Int Word32)
+          img32 <- castSTUArray img :: ST s (STUArray s Int Word32)
           let recon = [ (c, bpr, pl, qtbl, u)
                       | (c, (bpr,_,_,_), pl, qtbl, u) <- zip5 comps compInfo planes qtbls ups ]
               -- 'idctRow m' reconstructs MCU row m of every component into
@@ -3263,20 +3381,28 @@ decodeJpegST allowPar den mode bs w h comps = do
                         sync y
                 forLoop y0 (y1-1) $ \y -> do
                   sync y
-                  let !io = y*ow*4
+                  let !io = if turned then 0 else y*ow*4
+                      dst = if turned then rowBuf else img
                   o0 <- prep s0 y
                   case kernel of
-                    k | k == kGray -> cvtGray False img io ow (srcOf s0) o0
-                      | k == kRaw1 -> cvtGray True img io ow (srcOf s0) o0
+                    k | k == kGray -> cvtGray False dst io ow (srcOf s0) o0
+                      | k == kRaw1 -> cvtGray True dst io ow (srcOf s0) o0
                       | otherwise -> do
                           o1 <- prep s1 y
                           o2 <- prep s2 y
-                          if | k == kYcc -> cvtYcc img io ow (srcOf s0) o0 (srcOf s1) o1 (srcOf s2) o2 jYccTab
-                             | k == kRgb -> cvtRgb img io ow (srcOf s0) o0 (srcOf s1) o1 (srcOf s2) o2
+                          if | k == kYcc -> cvtYcc dst io ow (srcOf s0) o0 (srcOf s1) o1 (srcOf s2) o2 jYccTab
+                             | k == kRgb -> cvtRgb dst io ow (srcOf s0) o0 (srcOf s1) o1 (srcOf s2) o2
                              | otherwise -> do
                                  o3 <- prep s3 y
-                                 cvtFour (k - kFour 0) img io ow (srcOf s0) o0 (srcOf s1) o1
+                                 cvtFour (k - kFour 0) dst io ow (srcOf s0) o0 (srcOf s1) o1
                                          (srcOf s2) o2 (srcOf s3) o3 jYccTab
+                  when turned $ do
+                    let place !x !d
+                          | x >= ow = pure ()
+                          | otherwise = do
+                              unsafeRead row32 x >>= unsafeWrite img32 d
+                              place (x + 1) (d + tdx)
+                    place 0 (t0 + y * tdy)
           pure runRange
     -- The output image, unfilled: the fill is dead work, since every
     -- conversion branch writes all four bytes of every pixel (w, h >= 1 and
@@ -3304,7 +3430,7 @@ decodeJpegST allowPar den mode bs w h comps = do
     let nw = min 4 nwAll
         parallel = allowPar && nw > 1 && den < 8 && mpc >= 16 && ow * oh >= 262144
         -- What an interrupted-and-resumed parallel stage falls back to.
-        restart = decodeJpegST False den mode bs w h comps
+        restart = decodeJpegST False den orient mode bs w h comps
         -- Bands of 4..8 MCU rows, at least two per worker. Measured at 4
         -- workers, 8 rows were as fast as 16 (the halo rows cost a few per
         -- cent of a 4:2:0 picture's IDCT) and held 17 MB less coefficient

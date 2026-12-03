@@ -82,7 +82,7 @@ import qualified Cmedit.Definition as D
 import Cmedit.Deflate (zlibCompressFast)
 import Cmedit.Editor
 import Cmedit.Gfx
-import Cmedit.Image (Image, imgW, imgH, imgPix, sniffImage, decodeFrames, decodeJPEGScaled, jpegDims, jpegFitScale, scaleRGBA, jpegCostHint, decodePNGParts, pngParRetry, decodeImage, reduceImage)
+import Cmedit.Image (Image, imgW, imgH, imgPix, sniffImage, decodeFrames, decodeJPEGScaled, decodeJPEGStored, jpegDims, jpegStoredDims, jpegFitScale, scaleRGBA, jpegCostHint, decodePNGParts, pngParRetry, decodeImage, reduceImage)
 import System.IO.Unsafe (unsafeInterleaveIO)
 import Data.Bits (shiftL, (.|.))
 import Cmedit.Jobs (JobTable, newJobTable, startJobIn, cancelJobIn, forkBackground)
@@ -3761,18 +3761,20 @@ minUsefulPixels = 4096
 
 -- | Plan the decode of a picture for a box of @(tw, th)@ pixels: a JPEG at
 -- the coarsest scale that still covers the box (and holds at most
--- 'DM.maxImagePixels'); anything else whole, reduced by whole factors until
--- it fits the cap. Returns the pixels the result will have when the header
--- says (so the caller can refuse it against its budget /before/ decoding),
--- and the decode itself, lazily.
+-- 'DM.maxImagePixels'), as stored, without its EXIF turn (Word draws the
+-- stored pixels and turns a picture by its drawing: 'decodeJPEGStored');
+-- anything else whole, reduced by whole factors until it fits the cap.
+-- Returns the pixels the result will have when the header says (so the
+-- caller can refuse it against its budget /before/ decoding), and the
+-- decode itself, lazily.
 planDecode :: BS.ByteString -> (Int, Int) -> Either String (Maybe Int, Either String Image)
-planDecode bs (tw, th) = case jpegDims bs of
+planDecode bs (tw, th) = case jpegStoredDims bs of
   Just (iw, ih) ->
     let fits den = (iw `div` den) * (ih `div` den) <= DM.maxImagePixels
         covers den = iw `div` den >= min iw tw && ih `div` den >= min ih th
         dens = [ den | den <- [8, 4, 2, 1], fits den ]
     in case [ den | den <- dens, covers den ] ++ reverse dens of
-         (den : _) -> Right (Just ((iw `div` den) * (ih `div` den)), decodeJPEGScaled den bs)
+         (den : _) -> Right (Just ((iw `div` den) * (ih `div` den)), decodeJPEGStored den bs)
          [] -> Left "too large to decode"
   Nothing -> case imageHeaderDims bs of
     -- one past the page's whole budget is refused outright (the decoder's

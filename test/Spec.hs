@@ -110,7 +110,7 @@ import qualified Cmedit.Pdf as Pdf
 import qualified Cmedit.Rtf as Rtf
 import Cmedit.Csv
 import qualified Cmedit.Inflate as Inflate
-import Cmedit.Image (Image(..), ImgMode(..), JpegSamples(..), decodeImage, decodeJPEG, decodeJPEGScaled, jpegDims, decodeJPEGSamples, jpegCostHint, decodeFrames, decodeGIFFrames, sniffImage, renderImage, renderImagePlaced, viewFit, scaleRGBA, reduceImage, jpegFitScale)
+import Cmedit.Image (Image(..), ImgMode(..), JpegSamples(..), decodeImage, decodeJPEG, decodeJPEGScaled, jpegDims, jpegStoredDims, jpegOrientation, decodeJPEGStored, decodeJPEGSamples, jpegCostHint, decodeFrames, decodeGIFFrames, sniffImage, renderImage, renderImagePlaced, viewFit, scaleRGBA, reduceImage, jpegFitScale)
 import Cmedit.Render (renderEditor, renderFrame, refreshHighlight, scrollPlan, Screen(..), ScrollHint(..), Theme(..), defaultTheme, lightTheme, themeFor, FileKind(..), fileKind, expandLineCells)
 import Cmedit.ConfigFile (ThemeName(..), defaultConfig)
 import Cmedit.Ansi (styleSgr, styleSgrWith)
@@ -1892,6 +1892,73 @@ main = do
   checkEq "jpeg dims: the full-size frame" (jpegDims jpegColour420) (Just (32, 24))
   checkEq "jpeg dims: a big frame, from the header alone" (jpegDims (manyScanJpeg 6300 6300 1)) (Just (6300, 6300))
   checkEq "jpeg dims: not a JPEG" (jpegDims (BS.pack [0x89, 0x50, 0x4E, 0x47])) Nothing
+  -- EXIF orientation: a phone photo is stored sideways with a tag saying so,
+  -- and shows upright (as in every browser; Pillow's exif_transpose agrees
+  -- byte for byte on all eight, in both byte orders, at 1/1 and 1/2).
+  -- Marker surgery: an APP1 Exif segment straight after SOI, its first IFD
+  -- holding an unrelated tag and then the orientation.
+  let exifTiff big entries =
+        let u16 v = if big then [fromIntegral (v `shiftR` 8), fromIntegral (v .&. 255)] else le16b v
+            u32 v = if big then be32b v else le32b v
+        in (if big then [0x4D, 0x4D] else [0x49, 0x49]) ++ u16 42 ++ u32 8
+           ++ u16 (length entries)
+           ++ concat [ u16 tag ++ u16 ty ++ u32 cnt ++ u16 v ++ u16 0 | (tag, ty, cnt, v) <- entries ]
+           ++ u32 0
+      app1 payload = BS.pack ([0xFF, 0xE1] ++ [fromIntegral ((length payload + 2) `shiftR` 8), fromIntegral ((length payload + 2) .&. 255)] ++ payload)
+      exifSeg big entries = app1 (map (fromIntegral . ord) "Exif" ++ [0, 0] ++ exifTiff big entries)
+      orientSeg big o = exifSeg big [(0x010F, 2, 4, 0x4361), (0x0112, 3, 1, o)]
+      afterSoi seg bs = BS.concat [BS.take 2 bs, seg, BS.drop 2 bs]
+      -- The source pixel of upright pixel (x, y), from the EXIF definitions.
+      exifSrc o w h x y = case o of
+        2 -> (w - 1 - x, y)
+        3 -> (w - 1 - x, h - 1 - y)
+        4 -> (x, h - 1 - y)
+        5 -> (y, x)
+        6 -> (y, h - 1 - x)
+        7 -> (w - 1 - y, h - 1 - x)
+        8 -> (w - 1 - y, x)
+        _ -> (x, y)
+      uprightOf o im =
+        let w = imgW im; h = imgH im
+            (ow, oh) = if o >= 5 then (h, w) else (w, h)
+        in (ow, oh, [ pixelAt im sx sy | y <- [0 .. oh - 1], x <- [0 .. ow - 1], let (sx, sy) = exifSrc o w h x y ])
+      allPixels im = (imgW im, imgH im, [ pixelAt im x y | y <- [0 .. imgH im - 1], x <- [0 .. imgW im - 1] ])
+  forM_ [ (o, big) | o <- [1 .. 8], big <- [False, True] ] $ \(o, big) -> do
+    let f = afterSoi (orientSeg big o) jpegColour420
+        lbl = "jpeg exif orientation " ++ show o ++ (if big then " (MM)" else " (II)")
+    checkEq (lbl ++ ": read") (jpegOrientation f) o
+    checkEq (lbl ++ ": dims as shown") (jpegDims f) (Just (if o >= 5 then (24, 32) else (32, 24)))
+    checkEq (lbl ++ ": the picture, upright")
+      (fmap allPixels (decodeImage f)) (fmap (uprightOf o) (decodeImage jpegColour420))
+  let six = afterSoi (orientSeg False 6) jpegColour420
+  checkEq "jpeg exif orientation 6 at 1/2: turned after the reduction"
+    (fmap allPixels (decodeJPEGScaled 2 six)) (fmap (uprightOf 6) (decodeJPEGScaled 2 jpegColour420))
+  checkEq "jpeg exif orientation: a Word picture is decoded as stored (its drawing turns it)"
+    (fmap allPixels (decodeJPEGStored 2 six), jpegStoredDims six)
+    (fmap allPixels (decodeJPEGScaled 2 jpegColour420), Just (32, 24))
+  checkEq "jpeg exif orientation: a PDF's samples stay as stored"
+    (fmap (U.elems . jsData) (decodeJPEGSamples Nothing six))
+    (fmap (U.elems . jsData) (decodeJPEGSamples Nothing jpegColour420))
+  checkEq "jpeg exif orientation: none, or malformed, is as stored"
+    (map jpegOrientation
+      [ jpegColour420
+      , afterSoi (orientSeg False 0) jpegColour420                                   -- out of range
+      , afterSoi (orientSeg True 9) jpegColour420
+      , afterSoi (exifSeg False [(0x0112, 4, 1, 6)]) jpegColour420                   -- a LONG, not a SHORT
+      , afterSoi (exifSeg False [(0x0112, 3, 2, 6)]) jpegColour420                   -- two values
+      , afterSoi (app1 (map (fromIntegral . ord) "Exif" ++ [0, 0, 0x49, 0x49, 42, 0, 0xF0, 0, 0, 0])) jpegColour420   -- IFD past the end
+      , afterSoi (app1 (map (fromIntegral . ord) "Exif" ++ [0, 0, 0x49, 0x49, 42, 0, 8, 0, 0, 0, 0x88, 0x13, 0x12, 0x01, 3, 0])) jpegColour420   -- 5000 entries claimed, half of one present
+      , afterSoi (app1 (map (fromIntegral . ord) "Exif" ++ [0, 0] ++ drop 2 (exifTiff False [(0x0112, 3, 1, 6)]))) jpegColour420   -- no byte order mark
+      ])
+    (replicate 8 1)
+  checkEq "jpeg exif orientation: an XMP APP1 first is skipped; the first Exif one decides"
+    (map jpegOrientation
+      [ afterSoi (BS.append (app1 (map (fromIntegral . ord) "http://ns.adobe.com/xap/1.0/" ++ [0, 0x3C])) (orientSeg False 8)) jpegColour420
+      , afterSoi (BS.append (orientSeg True 3) (orientSeg False 6)) jpegColour420
+      , BS.concat [BS.take 20 jpegColour420, orientSeg False 5, BS.drop 20 jpegColour420] ])   -- after the JFIF APP0
+    [8, 3, 5]
+  checkEq "jpeg exif orientation: a segment cut short by the end of the file"
+    (jpegOrientation (BS.take 30 (afterSoi (orientSeg False 6) jpegColour420))) 1
   -- The size limits apply to the picture decoded: decodeImage opens a JPEG
   -- past them at the first scale that fits, rather than refusing it. A
   -- frame decoded streaming may be up to four times the full-size pixel

@@ -28,6 +28,11 @@ checks:
      there (parking returns to the opening scale, not the one a file would
      have opened at), and zooming in then places full-resolution pixels with
      no re-read, no "(1/4 scale)" note, no stuck note and no hang.
+  f. orientation: scenario b on a copy of the photo whose EXIF says it is
+     stored turned a quarter (orientation 6, as a phone held upright writes
+     it): the picture opens upright, the status bar names the upright size,
+     and the refined placement equals Pillow's exif_transpose of a full
+     decode.
 
 Needs Pillow and numpy (the reference decode). Scratch goes under $TMPDIR.
 
@@ -46,8 +51,11 @@ import tempfile
 import threading
 import time
 
+import struct
+
 import numpy as np
 from PIL import Image as PILImage
+from PIL import ImageOps
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import pty_journal as pj  # noqa: E402
@@ -207,9 +215,23 @@ def scale_rgba(rgba, crop, out_w, out_h):
     return (tot // n).astype(np.uint8)
 
 
+def upright(path):
+    """The picture as shown: turned as its EXIF orientation says."""
+    return ImageOps.exif_transpose(PILImage.open(path))
+
+
 def full_rgba(path):
-    im = PILImage.open(path)
-    return np.asarray(im.convert("RGBA"))
+    return np.asarray(upright(path).convert("RGBA"))
+
+
+def with_orientation(src, dst, o):
+    """Copy a JPEG with an APP1 Exif segment recording orientation o."""
+    tiff = b"II" + struct.pack("<HI", 42, 8) + struct.pack("<H", 1) \
+        + struct.pack("<HHIHH", 0x0112, 3, 1, o, 0) + struct.pack("<I", 0)
+    payload = b"Exif\0\0" + tiff
+    data = open(src, "rb").read()
+    with open(dst, "wb") as f:
+        f.write(data[:2] + b"\xff\xe1" + struct.pack(">H", len(payload) + 2) + payload + data[2:])
 
 
 # ---------------------------------------------------------------- reading placements
@@ -368,12 +390,17 @@ def check_full_crop(s, view, ref, after):
     return diff, want
 
 
-def scenario_refine():
+def scenario_refine(orientation=None):
     home = new_home()
     try:
         path = os.path.join(home, "big.jpg")
-        shutil.copy(PHOTO, path)
-        full = PILImage.open(path).size
+        if orientation is None:
+            shutil.copy(PHOTO, path)
+        else:
+            with_orientation(PHOTO, path, orientation)
+        full = upright(path).size
+        if orientation in (5, 6, 7, 8):
+            check(full == PILImage.open(path).size[::-1], "the test copy is not turned")
         s, _ = kitty_session(home, [path])
         try:
             check(s.until(lambda: PLACE.search(bytes(s.raw)) is not None, 30), "no kitty placement appeared")
@@ -605,7 +632,9 @@ SCENARIOS = [("open", "open a 28 MP JPEG on kitty: time and memory", scenario_op
              ("refine", "zoom refines to a full-resolution placement", scenario_refine),
              ("revert", "Revert mid-refinement installs nothing stale", scenario_revert),
              ("dumb", "dumb-terminal floor: half-block picture", scenario_dumb),
-             ("pipe", "a piped JPEG survives a tab switch at full size", scenario_pipe)]
+             ("pipe", "a piped JPEG survives a tab switch at full size", scenario_pipe),
+             ("orient", "an EXIF-turned photo opens and refines upright",
+              lambda: scenario_refine(orientation=6))]
 
 
 def main():

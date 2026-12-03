@@ -219,6 +219,32 @@ and the parallelism rules are in `jxl.md`.
   Must reproduce the bit-serial reader on corrupt input (fuzz lists pin it).
   No restart after a scan's last unit, else the search skips the next scan.
 
+## JPEG: EXIF orientation
+- **Display decodes are upright**: `decodeJPEG`/`decodeJPEGScaled` (so
+  `decodeImage`, the image view, SVG `<image>`) apply
+  `jpegOrientation` (tag 0x0112 from the first `Exif\0\0` APP1 before the
+  first scan, Chromium's rule; malformed or absent = 1, every read bounded
+  by the segment), and **`jpegDims` is the upright size**, swapped for 5-8.
+  Everything sized from it (`idFull`, `jpegOpenDen`, the refine's
+  same-size check) is in upright terms, so nothing downstream knows
+  a picture was turned; a picture saved from the view is upright with no tag.
+  `decodeJPEGSamples` (PDF `DCTDecode`) stays as stored: PDF ignores EXIF.
+  So do Word pictures (`App.planDecode`: `jpegStoredDims`,
+  `decodeJPEGStored`): Word draws the stored pixels and a program that
+  inserts a phone photo writes the turn into the drawing's `a:xfrm`
+  (python-docx does; `wp:extent` is the upright box), so EXIF on top would
+  turn it twice.
+- **The turn is in the row loop, not a pass after it**: `runRange` converts
+  a turned picture's row into a per-state scratch row, then places it with
+  `jTurn`'s stride (bands write disjoint pixels, so the output is the same
+  at any capability count). A whole-picture pass held two full buffers:
+  +114 MB peak on a 28 MP photo; in the loop the peak is unchanged
+  (161 MB) and the decode ~30 ms slower.
+- Byte-identical to Pillow's `ImageOps.exif_transpose` of its decode for all
+  eight, both byte orders, at 1/1 and the scaled decodes. Check: `Spec.hs`
+  "jpeg exif orientation"; `pty_jpegview.py orient` (opens and refines
+  upright). Only JPEG: PNG `eXIf` and WebP EXIF are not read.
+
 ## JPEG: hostile-file bounds
 - `jpegScanWork` (from `jpegFrame`) refuses up front: `jpegScanComps` <= 4
   components per scan, each once (libjpeg `get_sos`; `jScanRows` doesn't
