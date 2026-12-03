@@ -8,6 +8,9 @@ module Cmedit.Input
   ( ByteSource(..)
   , mkHandleSource
   , nextKey
+  , PixelMouse(..)
+  , pixelMouseOff
+  , pixelMouseStep
   ) where
 
 import Control.Exception (SomeException, catch)
@@ -132,7 +135,10 @@ decodeEsc src = do
       | c == fromIntegral (fromEnum ']') -> parseStringSeq src ']'
       | c == fromIntegral (fromEnum 'P') -> parseStringSeq src 'P'
       | c == fromIntegral (fromEnum '_') -> parseStringSeq src '_'
-      | c == 0x1b -> pure KEsc             -- ESC ESC -> treat the first as Esc
+      -- ESC ESC: the first is the Esc key, and the second starts whatever
+      -- comes next (pushed back, not dropped: Esc pressed just as a
+      -- terminal reply arrives must not turn the reply into typed keys).
+      | c == 0x1b -> srcPushBack src (BS.singleton 0x1b) >> pure KEsc
       | c == 0x7f || c == 0x08 -> pure (KAltChar '\DEL')  -- Alt+Backspace
       | c >= 0x01 && c <= 0x1a -> pure (KAltChar (chr (fromIntegral c + 0x60)))
       | c < 0x80  -> pure (KAltChar (chr (fromIntegral c)))
@@ -290,6 +296,10 @@ interpretCSI body final =
        -- Primary device attributes reply (CSI ? .. c).
        'c' | private   -> CsiKey (KReply (TrDA1 params))
            | otherwise -> CsiKey (KUnknown (0x1b : fromIntegral (fromEnum '[') : body ++ [final]))
+       -- DECRPM reply to a private-mode DECRQM query: CSI ? mode ; state $ y
+       -- (the '$' is an intermediate byte, so it ends the body).
+       'y' | private, last s == '$', (mode : st : _) <- params
+           -> CsiKey (KReply (TrDecrqm mode st))
        -- XTWINOPS replies: CSI 4;h;w t (text area px), CSI 6;h;w t (cell px).
        't' -> case params of
                 (4 : h : w : _) -> CsiKey (KReply (TrTextPx h w))
@@ -452,6 +462,7 @@ parseMouse body final =
        , meDrag    = drag
        , meMods    = mods
        , meClicks  = 1          -- the driver upgrades this to 2/3 for multi-clicks
+       , mePx      = Nothing    -- the driver fills this in when it asked for pixels
        }
 
 -- | Largest bracketed-paste payload accepted. Past this the rest of the paste
@@ -568,3 +579,49 @@ decodeOne ws =
 
 decodeUtf8Bytes :: [Word8] -> T.Text
 decodeUtf8Bytes = TE.decodeUtf8With TEE.lenientDecode . BS.pack
+
+------------------------------------------------------------------------------
+-- SGR-Pixels mouse reports (mode 1016)
+
+-- | What the reader thread knows about SGR-Pixels mouse reports, which
+-- image edit mode switches on while its canvas takes the mouse. The driver
+-- writes the first three ('App.pixelMouseUpkeep'); the reader updates
+-- 'pmLive' itself, from the terminal's own word.
+--
+-- __Why the reader follows the terminal, not the driver.__ A switch is an
+-- escape on its way to the terminal, and reports already in flight (or made
+-- before the terminal reads it) still use the old encoding: a cell report
+-- read as pixels lands near the top-left corner, a pixel report read as
+-- cells lands far off the grid. So the driver sends a DECRQM for 1016 right
+-- behind each switch, and the reader changes how it reads reports only when
+-- the reply arrives: everything before the reply was made before the switch
+-- took effect (the switch and the query travel in one write, so the gap
+-- between them is a matter of microseconds). A report that cannot be cells
+-- (off the grid) while a switch is pending is read as pixels too.
+data PixelMouse = PixelMouse
+  { pmCell :: !(Int, Int)  -- ^ One cell in pixels (width, height); (0, 0) unknown.
+  , pmGrid :: !(Int, Int)  -- ^ The grid in cells (columns, rows).
+  , pmWant :: !Bool        -- ^ The driver has asked for pixel reports.
+  , pmLive :: !Bool        -- ^ The terminal's latest DECRPM for 1016 said set.
+  } deriving (Eq, Show)
+
+-- | Cell reports, nothing asked for.
+pixelMouseOff :: PixelMouse
+pixelMouseOff = PixelMouse (0, 0) (0, 0) False False
+
+-- | One parsed key through the reader's pixel-report state: a DECRPM reply
+-- for 1016 updates 'pmLive' (and passes on, for the capability fold); a
+-- mouse report in pixels becomes the cell it is in, its pixels kept in
+-- 'mePx'. Everything else passes through untouched.
+pixelMouseStep :: PixelMouse -> Key -> (PixelMouse, Key)
+pixelMouseStep pm k = case k of
+  KReply (TrDecrqm 1016 st) -> (pm { pmLive = st == 1 || st == 3 }, k)
+  KMouse me
+    | (cw, ch) <- pmCell pm, cw > 0, ch > 0, pixels me ->
+        ( pm
+        , KMouse me { meCol = meCol me `div` cw, meRow = meRow me `div` ch
+                    , mePx = Just (meCol me, meRow me) } )
+  _ -> (pm, k)
+  where
+    (cols, rows) = pmGrid pm
+    pixels me = pmLive pm || (pmWant pm && (meCol me >= cols || meRow me >= rows))

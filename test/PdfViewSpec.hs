@@ -39,6 +39,7 @@ pdfViewSpec check = do
   zoomTests check
   reviewTests check
   sharingTests check
+  picViewTests check
 
 ------------------------------------------------------------------------------
 -- Fixtures
@@ -183,7 +184,7 @@ navTests check = do
     (fmap (\(_, _, hh, total, win) -> (hh, total, win)) (scrollBarInfo (key (KPageDown noMods) p)) == Just (h, 5 * h, h))
   let barCol = loCols lo - 1
       clickRow = loTextTop lo + (h * 3) `div` 5 + 1
-      clicked = key (KMouse (MouseEvent MBLeft barCol clickRow True False noMods 1)) p
+      clicked = key (KMouse (MouseEvent MBLeft barCol clickRow True False noMods 1 Nothing)) p
   check ("a click on the scrollbar turns to that page (" ++ show (curPage clicked) ++ ")") (curPage clicked == 4)
 
 identityTests :: (String -> Bool -> IO ()) -> IO ()
@@ -257,7 +258,7 @@ zoomTests check = do
       lo = computeLayout p
       midR = loTextTop lo + loTextHeight lo `div` 2
       midC = loTextLeft lo + loTextWidth lo `div` 2
-      wheel b mods = KMouse (MouseEvent b midC midR True False mods 1)
+      wheel b mods = KMouse (MouseEvent b midC midR True False mods 1 Nothing)
       ctrl = ctrlOnly
       z1 = key (wheel MBWheelUp ctrl) p
       crop = activePicture z1 >>= idCrop
@@ -455,3 +456,34 @@ sharingTests check = do
   rc <- timeout 5000000 (measureScene (Scene (Rect 0 0 1 1) cyc []))
   check ("sharing: a cyclic scene is measured, not walked forever " ++ show rc) (isJust rc)
 
+------------------------------------------------------------------------------
+-- a: pixels, ASCII, colour on the page view (the picture's view rides page
+-- turns and the fit toggles)
+
+picViewTests :: (String -> Bool -> IO ()) -> IO ()
+picViewTests check = do
+  let cfg = defaultConfig { cfgPdfView = PageViewPage, cfgPdfFit = PageFitPage }
+      p0 = drive 1 (openPdf cfg True)
+      p1 = key (KChar 'a') p0
+      viewOfPv e = maybe ViewColour (\pv -> picView e (pvPic pv)) (edPageView e)
+  check "pic view: a page opens in pixels on a pixel terminal" (viewOfPv p0 == ViewPixels && imageOverlayWanted p0)
+  check "pic view: a turns the page to ASCII, the placement dropped"
+    (viewOfPv p1 == ViewAscii && not (imageOverlayWanted p1) && edStatus p1 == "Page view: ASCII")
+  let p2 = drive 2 (key (KPageDown noMods) p1)
+  check "pic view: the next page shows in ASCII too" (curPage p2 == 2 && viewOfPv p2 == ViewAscii && not (imageOverlayWanted p2))
+  let p3 = key (KChar 'a') p2
+      p4 = key (KChar 'a') p3
+  check "pic view: then colour, then pixels again (the placement wanted)"
+    (viewOfPv p3 == ViewColour && not (imageOverlayWanted p3) && viewOfPv p4 == ViewPixels && imageOverlayWanted p4)
+  -- the fit-width layout keeps the view, and its overlay follows it
+  let w1 = key (KChar 'w') p1
+      w2 = key (KChar 'a') w1
+  check "pic view: fit width keeps ASCII, its pixels off" (pageStripOn w1 && viewOfPv w1 == ViewAscii && not (stripOverlayActive w1))
+  check "pic view: a in the fit-width layout goes on to colour, then pixels"
+    (viewOfPv w2 == ViewColour && edStatus w2 == "Page view: colour (half-block)"
+       && viewOfPv (key (KChar 'a') w2) == ViewPixels && stripOverlayActive (key (KChar 'a') w2))
+  check "pic view: fit page again keeps the view" (not (pageStripOn (key (KChar 'w') w2)) && viewOfPv (key (KChar 'w') w2) == ViewColour)
+  -- without pixels: the two cell styles
+  let n0 = drive 1 (openPdf cfg False)
+  check "pic view: without pixels a toggles ASCII and colour"
+    (map viewOfPv (scanl (flip key) n0 (replicate 3 (KChar 'a'))) == [ViewColour, ViewAscii, ViewColour, ViewAscii])

@@ -75,6 +75,9 @@ library
                       Cmedit.JxlVarDct
                       Cmedit.Jxl
                       Cmedit.Image
+                      Cmedit.ImageEncode
+                      Cmedit.ImageCrop
+                      Cmedit.ImageEdit
                       Cmedit.Pager
                       Cmedit.Ccitt
                       Cmedit.PdfObj
@@ -190,6 +193,9 @@ test-suite cmedit-test
                       DocxDrawSpec
                       DocxChartSpec
                       DocxMathSpec
+                      ImageEncodeSpec
+                      ImageEditSpec
+                      HintBarSpec
     build-depends:    base, cmedit, bytestring, directory, text, containers, time
     if !os(windows)
         build-depends: unix

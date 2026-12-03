@@ -45,9 +45,19 @@ import Cmedit.Csv (CsvView(..))
 import qualified Cmedit.Csv as Csv
 import Cmedit.About (aboutCanvasH, aboutCanvasMinW, aboutTotalFrames)
 import Cmedit.Manual (manualPath, manualText)
-import Cmedit.Clipboard (CopyOutcome(..))
-import Cmedit.Image (Image(..), ImgMode(..), renderImage, renderImagePlaced, viewFit, reduceImage)
-import Cmedit.Geom (Rect(..), rectW, rectH)
+import Cmedit.Clipboard (CopyOutcome(..), ImageCopyOutcome(..))
+import Cmedit.Image (Image(..), ImgMode(..), renderImage, renderImagePlaced, viewFit, reduceImage, jpegFitScale)
+import Cmedit.ImageEdit
+  ( AnnoDoc(..), AnnoPrefs(..), AnnoFont, FontState(..), Draft(..), Shape(..), Anno(..), Tool(..), SaveFmt(..)
+  , BaseImg(..), CropDraft(..)
+  , annoTouch, annoPinned, annoBaseFixed, annoEdited, annoCommit, annoMarkSaved, annoDirty, annoItemsKey
+  , savedKey, nextCounter, editUndo, editRedo, cropCommitted, maxCropSnaps
+  , cropStart, cropEffective, cropPending, cropRotate, cropReset, cropPressWith, cropDragWith, cropReleaseWith
+  , cropEndDrag, cropTurning, cropMove, cropHandleTol
+  , dragStep, finishDrag, toolWidth, maxAnnotations, maxTextChars, saveFmtForPath, saveFmtName
+  , annoNeedsFont )
+import Cmedit.ImageCrop (Frame(..), cropOutSize, showDeci)
+import Cmedit.Geom (Rect(..), Pt(..), rectW, rectH)
 import Cmedit.PageStrip (StripGeom(..), Piece(..), TileKey(..), TileBits(..), HlRect(..))
 import qualified Cmedit.PageStrip as St
 import qualified Data.Map.Strict as M
@@ -938,9 +948,17 @@ refreshImage ed = case activePicture ed of
 -- or a file whose picture is no longer that size, marks the document stuck
 -- at its current scale with a note, so it is not asked for again. A result
 -- for a document no longer showing is dropped; it asks again when it is.
+--
+-- Nor into a picture whose base is fixed ('annoBaseFixed': this session
+-- wrote its file, or cropped it), nor while a write or a crop holds input
+-- ('edImageBusy': the write reports, and was cut from, the scale it began
+-- at; 'imageRefineWant' names nothing meanwhile, so it is asked for again
+-- afterwards if still wanted). A result that arrives anyway, already queued
+-- when the driver cancelled it, is dropped without a word.
 imageRedecoded :: ImgWant -> Either String Image -> Editor -> Editor
 imageRedecoded w res ed = case edImage ed of
-  Just idoc | isNothing (idVec idoc), edPath ed == Just (iwPath w), idEpoch idoc == iwEpoch w ->
+  Just idoc | isNothing (idVec idoc), edPath ed == Just (iwPath w), idEpoch idoc == iwEpoch w
+            , not (annoBaseFixed (idAnno idoc)), isNothing (edImageBusy ed) ->
     let stuck why = (modImage (\d -> d { idDenStuck = True }) ed)
                       { edStatus = T.pack ("Showing this picture at 1/" ++ show (idDen idoc)
                                            ++ " scale: " ++ why) }
@@ -965,9 +983,13 @@ imageRedecoded w res ed = case edImage ed of
 -- showing never holds more than its opening decode, and its refinement
 -- count starts again. Showing it again re-asks for the finer scale if the
 -- view (whose crop is kept) still needs it. Anything else is unchanged.
+-- A picture with annotations keeps its pixels: they are what the
+-- annotations are drawn over and what a save writes, and once the file has
+-- been written over they could not be read back ('annoPinned').
 parkImage :: ImageDoc -> ImageDoc
 parkImage idoc
-  | isNothing (idVec idoc), base > idDen idoc, [(img, dl)] <- idFrames idoc =
+  | isNothing (idVec idoc), base > idDen idoc, not (annoPinned (idAnno idoc))
+  , [(img, dl)] <- idFrames idoc =
       let !img' = reduceImage (base `quot` idDen idoc) img
       in idoc { idImage = img', idFrames = [(img', dl)], idFrame = 0, idDen = base
               , idCache = Nothing, idRefines = 0 }
@@ -983,8 +1005,12 @@ pushActive ed = let !d = parkDoc ed in ed { edBefore = edBefore ed ++ [d] }
 -- active one), with its picture parked ('parkImage'). Strict in the parked
 -- picture, so the refined pixels are released when the switch happens, not
 -- whenever something next looks at the document.
+--
+-- A picture's drawing in progress is settled first ('editSettle'): a message
+-- being typed is placed (it counts as an unsaved change from then on), a
+-- drag is dropped.
 parkDoc :: Editor -> Document
-parkDoc = parkDocument . captureDoc
+parkDoc = parkDocument . captureDoc . editSettle
 
 -- | 'parkImage' on a document's picture, strictly (see 'parkDoc'). A no-op
 -- on one already parked, so it is safe on anything taken from the zipper.
@@ -1159,13 +1185,630 @@ wheelZoom zoomIn row col ed = case activePicture ed of
 wheelZoomStep :: Double
 wheelZoomStep = 1.25
 
-setImgMode :: ImgMode -> Editor -> Editor
-setImgMode m ed = case activePicture ed of
-  Just d  -> (modPicture (const d { idMode = m }) ed)
-                { edStatus = T.pack ("Image view: " ++ modeName m) }
+-- | @a@ in a picture view (an image, an SVG, a PDF or DOCX page in either
+-- layout): the next way of showing it ('nextPicView': pixels, ASCII,
+-- colour where the terminal draws pixels, else the two cell styles), named
+-- on the status line. Leaving pixels drops the overlay
+-- ('imageOverlayWanted', 'stripOverlayActive' read 'idPixels'), so the
+-- driver deletes the kitty image or repaints the cells under the sixel
+-- one; coming back places it again. The fit-width layout keeps its mode on
+-- the current page's picture, which page turns pass on ('inheritPicView').
+cyclePicView :: Editor -> Editor
+cyclePicView ed = case (activePicture ed, edPageView ed) of
+  (Just d, _) -> let d' = turn d in say d' (refreshImage (modPicture (const d') ed))
+  (Nothing, Just pv) | pageStripOn ed ->
+    let d' = turn (pvPic pv) in say d' ed { edPageView = Just pv { pvPic = d' } }
+  _ -> ed
+  where
+    turn d = setPicView (nextPicView (edGfxCaps ed) (picView ed d)) d
+    say d e = e { edStatus = T.pack (what ++ picViewName (picView e d)) }
+    what = if pageViewOn ed then "Page view: " else "Image view: "
+
+------------------------------------------------------------------------------
+-- Image edit mode: the picture's state transitions and its save flows (the
+-- model and the drawing are "Cmedit.ImageEdit"; the keys and the mouse are
+-- the hub's)
+
+-- | Update the active bitmap's annotation state. The cell picture (what
+-- shows under a menu) carries the committed annotations, so it is re-derived
+-- when they changed; the modified flag follows the saved point.
+modAnno :: (AnnoDoc -> AnnoDoc) -> Editor -> Editor
+modAnno f ed = case edImage ed of
+  Just idoc | isNothing (idVec idoc) ->
+    let ad = idAnno idoc
+        !ad' = f ad
+        redraw = annoItemsKey ad' /= annoItemsKey ad
+        ed1 = ed { edImage = Just idoc { idAnno = ad'
+                                       , idCache = if redraw then Nothing else idCache idoc }
+                 , edModified = annoDirty ad' }
+    in if redraw then refreshImage ed1 else ed1
+  _ -> ed
+
+-- | Where image edit mode is asked for on a terminal that cannot show it.
+imageEditNeedsPixels :: Text
+imageEditNeedsPixels =
+  "Editing a picture needs a terminal that shows pictures in pixels (kitty graphics or sixel)"
+
+imageEditHint :: Text
+imageEditHint =
+  "Edit: drag to draw \x2014 P M L A R O T N tools, X crop, C colour, [ ] size, Ctrl+Z undo, E done"
+
+-- | E, Edit ▸ Edit Image, the palette: show or leave image edit mode. A
+-- crop frame that would change the picture is applied first (like a
+-- phone's Done), and the mode left once it is ('cropResult').
+toggleImageEdit :: Editor -> (Editor, [Effect])
+toggleImageEdit ed = case activeAnno ed of
+  Nothing -> noEff ed { edStatus = "Only a picture (PNG, JPEG, GIF, WebP\x2026) can be edited" }
+  Just ad
+    | adOn ad            -> either (noEff . leaveImageEdit) id (cropFirst MAEditImage ed)
+    | not (edGfxCaps ed) -> noEff ed { edStatus = imageEditNeedsPixels }
+    | isNothing (edCellPx ed) ->
+        noEff ed { edStatus = "Editing a picture needs the terminal's cell size in pixels, which it did not report" }
+    | otherwise ->
+        -- The mode draws over pixels: a picture shown as ASCII or colour
+        -- cells ('cyclePicView') goes back to them (colour cells under a
+        -- menu, as when it opened), and stays there after.
+        noEff (refreshImage (modAnno (\a -> annoTouch a { adOn = True })
+                               (modPicture (\d -> if idPixels d then d else setPicView ViewPixels d) ed)))
+          { edStatus = imageEditHint }
+
+-- | Leave image edit mode, keeping the edits: a message being typed is
+-- placed, a drag in progress and a crop frame that changes nothing are
+-- dropped (one that would change the picture is applied before this, by
+-- 'toggleImageEdit').
+leaveImageEdit :: Editor -> Editor
+leaveImageEdit ed0 = case activeAnno ed of
+  Just ad | adOn ad ->
+    let ed1 = refreshImage (modAnno (\a -> annoTouch a { adOn = False, adDraft = Nothing, adCrop = Nothing }) ed)
+    in ed1 { edStatus = if annoEdited ad
+                          then "Edits kept \x2014 Ctrl+S saves the picture, Ctrl+C copies it, E edits more"
+                          else "" }
+  _ -> ed
+  where ed = annoCommitText ed0
+
+-- | Change the tool, colour, size or fill. They are the session's, not the
+-- picture's; a message being typed takes the new colour and size at once.
+setAnnoPrefs :: AnnoPrefs -> Editor -> Editor
+setAnnoPrefs p ed =
+  modAnno (\a -> if isJust (adDraft a) then annoTouch a else a) ed { edAnnoPrefs = p }
+
+-- | A press on the picture, at @pt@ (source pixels) where the view shows
+-- @scale@ terminal pixels per source pixel. A message being typed is placed
+-- first (a click elsewhere finishes it, as in a paint program).
+annoPress :: Pt -> Double -> Bool -> Editor -> Editor
+annoPress pt scale snap ed0 = case activeAnno ed of
   Nothing -> ed
-  where modeName HalfBlock = "colour (half-block)"
-        modeName Ascii     = "ASCII"
+  Just ad -> case apTool p of
+    -- A badge's number is drawn with the text face, like a message: without
+    -- it the disc would show (and save) with no digits.
+    TCounter -> withFont "numbers" $
+      commitShape (SCounter pt (nextCounter ad)) (toolWidth p TCounter scale) ed
+    TText -> withFont "text" $
+      (modAnno (\a -> annoTouch a { adDraft = Just (DText pt T.empty scale) }) ed)
+        { edStatus = "Type the message \x2014 Enter places it, Shift+Enter starts a new line, Esc cancels" }
+    t -> modAnno (\a -> annoTouch a { adDraft = Just (DDrag t pt pt [pt] 1 scale snap) }) ed
+  where
+    ed = annoCommitText ed0
+    p = edAnnoPrefs ed
+    withFont what go = case edAnnoFont ed of
+      FontReady _ -> go
+      FontMissing -> ed { edStatus = "No font was found to draw " <> what <> " with" }
+      FontUnknown -> ed { edStatus = "The text font is still loading \x2014 try again in a moment" }
+
+-- | The pointer moved with the button down.
+annoDragTo :: Pt -> Bool -> Editor -> Editor
+annoDragTo pt snap ed = case activeAnno ed of
+  Just ad | Just d@DDrag{} <- adDraft ad ->
+    modAnno (\a -> annoTouch a { adDraft = Just (dragStep pt snap d) }) ed
+  _ -> ed
+
+-- | The button came up: the drag becomes an annotation.
+annoRelease :: Pt -> Bool -> Editor -> Editor
+annoRelease pt snap ed = case activeAnno ed of
+  Just ad | Just d@DDrag{} <- adDraft ad -> finishDraft (dragStep pt snap d) ed
+  _ -> ed
+
+-- | Commit the draft in progress (a drag or a message) if it amounts to
+-- anything, else drop it.
+annoCommitDraft :: Editor -> Editor
+annoCommitDraft ed = case activeAnno ed >>= adDraft of
+  Just d  -> finishDraft d ed
+  Nothing -> ed
+
+-- | Place the message being typed, if there is one.
+annoCommitText :: Editor -> Editor
+annoCommitText ed = case activeAnno ed >>= adDraft of
+  Just d@DText{} -> finishDraft d ed
+  _              -> ed
+
+finishDraft :: Draft -> Editor -> Editor
+finishDraft d ed =
+  let p = edAnnoPrefs ed
+      tool = case d of
+        DDrag { drTool = t } -> t
+        DText {}             -> TText
+      ed1 = modAnno (\a -> annoTouch a { adDraft = Nothing }) ed
+  in case finishDrag p d of
+       Just sh -> commitShape sh (toolWidth p tool (drScale d)) ed1
+       Nothing -> ed1
+
+commitShape :: Shape -> Double -> Editor -> Editor
+commitShape sh w ed = case activeAnno ed of
+  Just ad -> case annoCommit sh (apColor (edAnnoPrefs ed)) w ad of
+    Just ad' -> modAnno (const ad') ed
+    Nothing  -> ed { edStatus = T.pack ("A picture holds at most " ++ show maxAnnotations ++ " annotations") }
+  Nothing -> ed
+
+-- | Settle the drawing in progress before the picture stops being the one
+-- in front, or before an action that saves, closes or quits: a message
+-- being typed is placed ('annoCommitText'), a drag is dropped, a drag of
+-- the crop frame ends where it is. One place for every route ('parkDoc',
+-- 'Cmedit.Editor.runAction'), so none of them can save without the message
+-- or lose it silently.
+--
+-- The crop frame itself stays: it is per picture (it rides the zipper with
+-- it) and not an edit until applied. A save, a copy or leaving the mode
+-- applies it first ('cropFirst'); a close or an exit asks about it like any
+-- unsaved change ('annoDirty').
+editSettle :: Editor -> Editor
+editSettle ed0 =
+  let ed = annoCommitText ed0
+  in case activeAnno ed of
+       Just ad | Just DDrag{} <- adDraft ad -> annoCancelDraft ed
+               | Just cd <- adCrop ad, isJust (cdDrag cd) -> modCrop cropEndDrag ed
+       _ -> ed
+
+-- | Drop the draft in progress.
+annoCancelDraft :: Editor -> Editor
+annoCancelDraft = modAnno (\a -> if isJust (adDraft a) then annoTouch a { adDraft = Nothing } else a)
+
+-- | Edit the message being typed (capped at 'maxTextChars').
+annoEditText :: (Text -> Text) -> Editor -> Editor
+annoEditText f ed = case activeAnno ed >>= adDraft of
+  Just d@DText{} ->
+    let !t = T.take maxTextChars (f (drText d))
+    in modAnno (\a -> annoTouch a { adDraft = Just d { drText = t } }) ed
+  _ -> ed
+
+-- | Ctrl+Z on a picture: drop a crop frame or a draft, else take back the
+-- last edit (an annotation, or a crop: the picture before it comes back).
+annoUndoAct :: Editor -> Editor
+annoUndoAct ed = case edImage ed of
+  Just idoc | isNothing (idVec idoc) ->
+    let ad = idAnno idoc in
+    if | isJust (adCrop ad)  -> cropCancel ed
+       | isJust (adDraft ad) -> annoCancelDraft ed
+       | Just (ad', mb) <- editUndo (imageBase idoc) ad ->
+           (installEdit ad' mb ed) { edStatus = if isJust mb then "Crop undone \x2014 Ctrl+Y redoes it" else "" }
+       | adBaseId ad /= 0 ->
+           ed { edStatus = T.pack ("Nothing more to undo (only the last " ++ show maxCropSnaps ++ " crops can be undone)") }
+       | otherwise -> ed { edStatus = "Nothing to undo" }
+  _ -> ed { edStatus = "Nothing to undo" }
+
+-- | Ctrl+Y on a picture: put back the last undone edit. With a crop frame
+-- up nothing is redone (a redone crop would change the picture under the
+-- frame, and dropping the frame would lose it unasked): the status says to
+-- finish the crop first when there is something to redo.
+annoRedoAct :: Editor -> Editor
+annoRedoAct ed = case edImage ed of
+  Just idoc | isNothing (idVec idoc), isJust (adCrop (idAnno idoc)), not (Seq.null (adRedo (idAnno idoc))) ->
+      ed { edStatus = "Finish the crop first \x2014 Enter applies it, Esc cancels it; then Ctrl+Y redoes" }
+  Just idoc | isNothing (idVec idoc), isNothing (adCrop (idAnno idoc))
+            , Just (ad', mb) <- editRedo (imageBase idoc) (idAnno idoc) ->
+      (installEdit ad' mb ed) { edStatus = if isJust mb then "Crop redone" else "" }
+  _ -> ed { edStatus = "Nothing to redo" }
+
+-- | Install the result of an undo or a redo: the new edit state, and the
+-- base picture to show when it moved (a crop undone or redone; under a
+-- fresh epoch, so the overlay re-places and nothing keyed by the old base
+-- lands on the new one).
+installEdit :: AnnoDoc -> Maybe BaseImg -> Editor -> Editor
+installEdit ad' Nothing ed = modAnno (const ad') ed
+installEdit ad' (Just b) ed0 = case edImage ed0 of
+  Just idoc ->
+    let (ep, ed) = tickVecClock ed0
+        !idoc' = (setImageBase ep b idoc) { idAnno = ad' }
+    in refreshImage ed { edImage = Just idoc', edModified = annoDirty ad' }
+  Nothing -> ed0
+
+------------------------------------------------------------------------------
+-- Crop (X): the frame, and applying it
+
+-- | Update the active picture's crop frame, if one is being set.
+modCrop :: (CropDraft -> CropDraft) -> Editor -> Editor
+modCrop f = modAnno (\a -> case adCrop a of
+  Just cd -> annoTouch a { adCrop = Just (f cd) }
+  Nothing -> a)
+
+cropHint :: Text
+cropHint =
+  "Crop: drag an edge, a corner or a new frame; drag just outside a corner (or Alt+drag) to turn; Enter applies, Esc cancels"
+
+-- | X, or the toolbar's Crop: a frame on the whole picture (drag its edges
+-- in, draw a new one, or turn it to straighten). A message being typed is
+-- placed first; a drag is dropped.
+cropBegin :: Editor -> Editor
+cropBegin ed0 = case edImage ed of
+  Just idoc | isNothing (idVec idoc), editingImage ed, isNothing (adCrop (idAnno idoc)) ->
+    (modAnno (\a -> annoTouch a { adCrop = Just (cropStart (imageDims idoc)), adDraft = Nothing }) ed)
+      { edStatus = cropHint }
+  _ -> ed
+  where ed = annoCommitText ed0
+
+-- | Esc (or Cancel, or Ctrl+Z) while setting a crop: the frame goes, the
+-- picture is as it was.
+cropCancel :: Editor -> Editor
+cropCancel ed = case activeAnno ed >>= adCrop of
+  Just _  -> (modAnno (\a -> annoTouch a { adCrop = Nothing }) ed) { edStatus = "Crop cancelled" }
+  Nothing -> ed
+
+-- | Drop the crop frame without a word (one that changes nothing).
+dropCrop :: Editor -> Editor
+dropCrop = modAnno (\a -> if isJust (adCrop a) then annoTouch a { adCrop = Nothing } else a)
+
+-- | Turn the frame by @d@ tenths of a degree, saying where it is now.
+cropRotateAct :: Int -> Editor -> Editor
+cropRotateAct d ed = case activeAnno ed >>= adCrop of
+  Just cd ->
+    let cd' = cropRotate d cd
+        f = cropEffective cd'
+        (w, h) = cropOutSize f
+    in (modCrop (const cd') ed)
+         { edStatus = T.pack ("Rotate " ++ showDeci (frDeci f) ++ " \x2014 the crop is "
+                              ++ show w ++ "\x00D7" ++ show h
+                              ++ (if frDeci f == 0 then "" else "; [ ] turns 1\x00B0, { } 0.1\x00B0")) }
+  Nothing -> ed
+
+-- | Reset: the whole picture, upright.
+cropResetAct :: Editor -> Editor
+cropResetAct ed = (modCrop cropReset ed) { edStatus = "Crop reset to the whole picture" }
+
+-- | A press in the picture's area while setting a crop, Alt held or not
+-- (see 'Cmedit.ImageEdit.cropGrab'): only the part of the picture on screen
+-- (the zoom's crop) can be taken. A press that starts a turn says so.
+cropPressAct :: Bool -> Pt -> Double -> Editor -> Editor
+cropPressAct alt pt scale ed = case edImage ed of
+  Just idoc -> turnNote (modCrop (cropPressWith alt (cropHandleTol (fromMaybe (8, 16) (edCellPx ed))) scale (imageCrop idoc) pt) ed)
+  Nothing -> ed
+
+-- | The pointer moved while setting a crop (@whole@: Ctrl or Shift held,
+-- so a turn goes in whole degrees).
+cropDragAct :: Bool -> Pt -> Editor -> Editor
+cropDragAct whole pt = turnNote . modCrop (cropDragWith whole pt)
+
+cropReleaseAct :: Bool -> Pt -> Editor -> Editor
+cropReleaseAct whole pt ed =
+  let turning = maybe False cropTurning (activeAnno ed >>= adCrop)
+      ed' = modCrop (cropReleaseWith whole pt) ed
+  in if turning then turnStatus False ed' else ed'
+
+-- While a drag turns the frame, the status follows the angle (the crop
+-- bar's readout does too).
+turnNote :: Editor -> Editor
+turnNote ed
+  | maybe False cropTurning (activeAnno ed >>= adCrop) = turnStatus True ed
+  | otherwise = ed
+
+-- The frame's angle and the cut it makes, on the status line; mid-drag,
+-- how to keep to whole degrees.
+turnStatus :: Bool -> Editor -> Editor
+turnStatus dragging ed = case activeAnno ed >>= adCrop of
+  Just cd ->
+    let f = cropEffective cd
+        (w, h) = cropOutSize f
+    in ed { edStatus = T.pack ("Rotate " ++ showDeci (frDeci f) ++ " \x2014 the crop is "
+                               ++ show w ++ "\x00D7" ++ show h
+                               ++ (if dragging then "; Ctrl or Shift: whole degrees" else "")) }
+  Nothing -> ed
+
+-- | Arrow keys while setting a crop: move the frame a source pixel (ten
+-- with Shift).
+cropMoveAct :: Double -> Double -> Editor -> Editor
+cropMoveAct dx dy = modCrop (cropMove dx dy)
+
+-- | Before an action that writes the picture or leaves the mode (Save,
+-- Save As, Copy, Done): a crop frame that would change the picture is
+-- applied first, and the action follows once it is ('Right': the job is
+-- on its way, see 'cropResult'); one that would not is dropped and the
+-- action goes ahead now ('Left').
+cropFirst :: MenuAction -> Editor -> Either Editor (Editor, [Effect])
+cropFirst a ed = case activeAnno ed >>= adCrop of
+  Just cd | cropPending cd -> Right (cropApply (Just a) ed)
+          | otherwise -> Left (dropCrop ed)
+  Nothing -> Left ed
+
+-- | Is a finer decode of the picture still on its way? Then a crop (or a
+-- save) now would be cut from fewer pixels than it will have, and the crop
+-- would fix that for good.
+refineComing :: ImageDoc -> Bool
+refineComing idoc =
+  not (annoBaseFixed (idAnno idoc)) && not (idStream idoc) && not (idDenStuck idoc)
+    && jpegFitScale (idFull idoc) < idDen idoc
+
+-- | Enter, Apply (or an action that needs the crop first: @after@): cut the
+-- frame out of the picture, on a driver job ('EffCropImage'). Input waits
+-- for it ('edImageBusy'), and Esc cancels it. The annotations so far are
+-- flattened into the picture by the same job, so they are cropped (and
+-- turned) with it.
+cropApply :: Maybe MenuAction -> Editor -> (Editor, [Effect])
+cropApply after ed0 = case edImage ed of
+  Just idoc | isNothing (idVec idoc), Just cd <- adCrop (idAnno idoc) ->
+    let items = adItems (idAnno idoc)
+        f = cropEffective cd
+    in if | not (cropPending cd) ->
+              noEff (dropCrop ed) { edStatus = "Nothing to crop \x2014 the frame holds the whole picture" }
+          | refineComing idoc ->
+              noEff (abandonPending ed) { edStatus = "The full-size picture is still being read \x2014 try again in a moment" }
+          | any annoNeedsFont items, isNothing (fontOfState (edAnnoFont ed)) ->
+              noEff (abandonPending ed) { edStatus = "The text font is not loaded, so the text and numbers cannot be cropped with the picture" }
+          | otherwise ->
+              let req = edImageReq ed + 1
+              in ( ed { edImageBusy = Just (ImageBusy req "Cropping\x2026 Esc cancels"), edImageReq = req, edStatus = "" }
+                 , [EffCropImage (CropReq req (idEpoch idoc) f after)] )
+  _ -> noEff ed
+  where
+    ed = editSettle ed0
+    fontOfState st = case st of
+      FontReady fo -> Just fo
+      _            -> Nothing
+
+-- | Driver callback: the crop job's new picture (in the base's pixels: at
+-- 1/'idDen' of the frame's size), or why there is none. Dropped unless it
+-- is the request input waits for, for the same picture model. The picture
+-- before it becomes an undo snapshot, the zoom goes back to the whole new
+-- picture, and the action that asked for the crop (if any) comes back for
+-- the hub to carry on with ('Cmedit.Editor.cropResult').
+cropDone :: CropReq -> Either String Image -> Editor -> (Editor, Maybe MenuAction)
+cropDone cr res ed0
+  | fmap ibReq (edImageBusy ed0) /= Just (crReq cr) = (ed0, Nothing)
+  | otherwise =
+  let ed = ed0 { edImageBusy = Nothing }
+  in case (res, edImage ed) of
+       (Left err, _) -> (setError ("Could not crop the picture: " ++ err) ed, Nothing)
+       (Right img, Just idoc) | isNothing (idVec idoc), idEpoch idoc == crEpoch cr ->
+         let f = crFrame cr
+             den = max 1 (idDen idoc)
+             full@(fw, fh) = cropOutSize f
+             base = BaseImg { biImage = img, biFrames = [(img, 0)], biFrame = 0
+                            , biFull = full, biDen = den, biBaseDen = den }
+             ad' = cropCommitted (imageBase idoc) (idAnno idoc)
+             turned = if frDeci f == 0 then "" else " and straightened " ++ showDeci (frDeci f)
+             ed1 = installEdit ad' (Just base) ed
+         in ( ed1 { edStatus = T.pack ("Cropped to " ++ show fw ++ "\x00D7" ++ show fh ++ turned
+                                       ++ " \x2014 Ctrl+Z undoes it") }
+            , crThen cr )
+       _ -> ((abandonPending ed) { edStatus = "The picture changed before the crop could be applied" }, Nothing)
+
+-- | Driver callback: the text face was looked for ('annoFontWanted').
+annoFontLoaded :: Maybe AnnoFont -> Editor -> Editor
+annoFontLoaded mf ed =
+  let ed1 = ed { edAnnoFont = maybe FontMissing FontReady mf }
+      hasText = maybe False (any annoNeedsFont . adItems) (activeAnno ed)
+  in if hasText then refreshImage (modImage (\d -> d { idCache = Nothing }) ed1) else ed1
+
+------------------------------------------------------------------------------
+-- Writing the picture: Save, Save As, Copy
+
+-- | The format a picture was decoded from, when it is one this editor can
+-- also write.
+sourceSaveFmt :: ImageDoc -> Maybe SaveFmt
+sourceSaveFmt idoc = case imgFmt (idImage idoc) of
+  "PNG"  -> Just SavePng
+  "JPEG" -> Just SaveJpeg
+  _      -> Nothing
+
+-- | Ctrl+S on a picture. Edits written to the file the picture came from
+-- replace it for good, so the first such save asks (and says what a JPEG
+-- costs); after that the file is this session's own and Ctrl+S just
+-- writes. A picture in a format that cannot be written, or one only shown
+-- at a reduced scale, goes to Save As instead. A crop frame that would
+-- change the picture is applied first, and the save follows it
+-- ('cropFirst').
+--
+-- Called from the quit and close prompts too ('edQuitting' /
+-- 'edPendingClose' set): every way this ends without a write under way or a
+-- dialog that carries the save on (whose Cancel clears them) gives the flags
+-- up ('abandonPending'), so a later, unrelated save cannot quit or close.
+imageSave :: Editor -> (Editor, [Effect])
+imageSave ed0 = case cropFirst MASave ed0 of
+  Right r -> r
+  Left ed -> imageSaveNow ed
+
+imageSaveNow :: Editor -> (Editor, [Effect])
+imageSaveNow ed = case (edImage ed, edPath ed) of
+  (Just idoc, Just path) | isNothing (idVec idoc) ->
+    let ad = idAnno idoc
+    in if | not (annoDirty ad) -> noEff (abandonPending ed) { edStatus = unchanged ad }
+          | adWritten ad, Just fmt <- saveFmtForPath path -> imageOutTo path fmt False ed
+          | Just fmt <- sourceSaveFmt idoc, saveFmtForPath path == Just fmt ->
+              if | idDen idoc == 1 -> noEff (askImageReplace path fmt ed)
+                 | jpegFitScale (idFull idoc) == 1 && refineComing idoc ->
+                     noEff (abandonPending ed) { edStatus = "The full-size picture is still being read \x2014 try again in a moment" }
+                 | otherwise ->
+                     let ed1 = imageSaveAsFlow ed
+                     in noEff ed1 { edStatus = T.pack ("This picture is too large to show whole: Save As writes it at 1/"
+                                                       ++ show (idDen idoc) ++ " scale") }
+          | otherwise ->
+              let ed1 = imageSaveAsFlow ed
+              in noEff ed1 { edStatus = T.pack (imgFmt (idImage idoc)
+                                                ++ " cannot be written \x2014 save the edited picture as PNG or JPEG") }
+  _ -> save ed
+  where
+    unchanged ad
+      | annoEdited ad = "No unsaved changes"
+      | imageEditable ed = "Nothing to save \x2014 E edits the picture, Save As writes a PNG or JPEG copy"
+      | otherwise      = "Nothing to save \x2014 Save As writes a PNG or JPEG copy of the picture"
+
+-- | A quit or a close waiting on a save that is not going to happen gives
+-- up: the next save, whatever it is for, must not carry it on.
+abandonPending :: Editor -> Editor
+abandonPending ed = (clearQuitState ed) { edPendingClose = False }
+
+-- | Ask before the edited picture replaces the file it came from. The
+-- focus starts on Cancel, as for every prompt that destroys a file.
+askImageReplace :: FilePath -> SaveFmt -> Editor -> Editor
+askImageReplace path fmt =
+  openDialog (setFocus 2 (mkConfirm DKConfirmImageSave "Replace Picture"
+      (T.pack (takeFileName path ++ " will be replaced by the edited picture,\n"
+               ++ "and the original cannot be restored."
+               ++ (if fmt == SaveJpeg then "\nSaving a JPEG again loses a little quality." else "")))
+      ["Replace", "Save As\x2026", "Cancel"]))
+
+-- | The Replace button of that prompt (or a Save As that named the file).
+imageReplaceConfirmed :: Editor -> (Editor, [Effect])
+imageReplaceConfirmed ed = case (edImage ed, edPath ed) of
+  (Just idoc, Just path) | isNothing (idVec idoc), Just fmt <- saveFmtForPath path ->
+    imageOutTo path fmt False ed
+  _ -> noEff ed
+
+-- | Ctrl+Shift+S, File ▸ Save As on a picture: a crop frame that would
+-- change it is applied first ('cropFirst'), then 'imageSaveAsFlow'.
+imageSaveAs :: Editor -> (Editor, [Effect])
+imageSaveAs ed0 = case cropFirst MASaveAs ed0 of
+  Right r -> r
+  Left ed -> noEff (imageSaveAsFlow ed)
+
+-- | Save As on a picture: a PNG or JPEG of it (with its edits), which the
+-- document then becomes, like any Save As.
+imageSaveAsFlow :: Editor -> Editor
+imageSaveAsFlow ed = case edImage ed of
+  Just idoc | isNothing (idVec idoc) ->
+    openDialog ((mkSaveAs (T.pack (pictureSeed idoc (edPath ed)))) { dlgTitle = "Save Picture As (PNG or JPEG)" }) ed
+  _ -> ed
+
+-- | The name Save As offers for a picture: its own once this session has
+-- written it, otherwise a sibling ("-edited", or a PNG beside a format
+-- that cannot be written), so a reflexive Enter never aims at the original.
+pictureSeed :: ImageDoc -> Maybe FilePath -> FilePath
+pictureSeed _ Nothing = "picture.png"
+pictureSeed idoc (Just p)
+  | adWritten ad = p
+  | otherwise =
+      let stem = dropExtension p
+          ext = if isJust (saveFmtForPath p) then takeExtension p else ".png"
+      in if | annoEdited ad -> stem ++ "-edited" ++ ext
+            | isJust (saveFmtForPath p)   -> stem ++ "-copy" ++ ext
+            | otherwise                   -> stem ++ ext
+  where ad = idAnno idoc
+
+-- | A picture's Save As target, as typed: a name with no extension becomes a
+-- PNG; anything but .png/.jpg/.jpeg is refused (the format is chosen by the
+-- name, and only those two can be written).
+pictureTarget :: FilePath -> Either Text FilePath
+pictureTarget p
+  | null (takeExtension p) = Right (p ++ ".png")
+  | isJust (saveFmtForPath p) = Right p
+  | otherwise = Left "A picture saves as PNG or JPEG: end the name in .png or .jpg"
+
+-- | Start a picture write. Input waits for it (the driver's 'imageOutDone'
+-- clears 'edImageBusy'), so the picture cannot change while it is encoded.
+imageOutTo :: FilePath -> SaveFmt -> Bool -> Editor -> (Editor, [Effect])
+imageOutTo path fmt retarget ed0 = imageOut (ToFile path fmt retarget)
+  (T.pack ("Saving " ++ takeFileName path ++ " (" ++ saveFmtName fmt ++ ")\x2026 Esc cancels")) ed0
+
+-- | Ctrl+C (Copy Image) on a picture: the picture, with its edits, as a PNG
+-- on the system clipboard. Works on any terminal. A crop frame that would
+-- change the picture is applied first ('cropFirst').
+copyPicture :: Editor -> (Editor, [Effect])
+copyPicture ed0 = case cropFirst MACopy ed0 of
+  Right r -> r
+  Left ed -> imageOut ToClipboard "Copying the picture\x2026" ed
+
+-- Each request gets the next number ('edImageReq'), which its result must
+-- carry to be applied ('imageOutCurrent').
+imageOut :: ImageTarget -> Text -> Editor -> (Editor, [Effect])
+imageOut target note ed0 = case edImage ed of
+  Just idoc | isNothing (idVec idoc) ->
+    let req = edImageReq ed + 1
+        out = ImageOut { imoTarget = target, imoEpoch = idEpoch idoc
+                       , imoState = savedKey (idAnno idoc), imoReq = req }
+    in ( ed { edImageBusy = Just (ImageBusy req note), edImageReq = req
+            , edSaveAsTarget = Nothing, edStatus = "" }
+       , [EffImageOut out] )
+  _ -> noEff (abandonPending ed)
+  where ed = annoCommitText ed0
+
+-- | Is this the write input is waiting for? A result for any other (one
+-- cancelled with Esc, whose answer was already on its way) is dropped: it
+-- must neither be reported nor end the wait of the write after it.
+imageOutCurrent :: ImageOut -> Editor -> Bool
+imageOutCurrent out ed = fmap ibReq (edImageBusy ed) == Just (imoReq out)
+
+-- | Driver callback: what became of a picture write ('EffImageOut'),
+-- dispatched to 'imageOutDone' or 'imageCopied'. Stale results are dropped.
+imageOutResult :: ImageOut -> Either String ImageWritten -> Editor -> (Editor, [Effect])
+imageOutResult out res ed = case (imoTarget out, res) of
+  (ToClipboard, Left err)                 -> noEff (imageCopied out (Left err) ed)
+  (ToClipboard, Right (WroteClipboard o)) -> noEff (imageCopied out (Right o) ed)
+  (ToFile {}, Left err)                   -> imageOutDone out (Left err) ed
+  (ToFile {}, Right (WroteFile n mt))     -> imageOutDone out (Right (n, mt)) ed
+  (ToFile {}, Right (WroteClipboard _))   -> imageOutDone out (Left "the picture went to the clipboard instead") ed
+  (ToClipboard, Right (WroteFile _ _))    -> noEff (imageCopied out (Left "the picture went to a file instead") ed)
+
+-- | Driver callback: a picture write to a file finished (or failed). A save
+-- to the picture's own file, or a Save As (which the document becomes),
+-- moves the saved point to the annotations it wrote; a quit or a close that
+-- was waiting on it carries on (a failure gives them up: 'setError'). A
+-- result for a request input is no longer waiting for is dropped.
+imageOutDone :: ImageOut -> Either String (Int, Maybe DiskTime) -> Editor -> (Editor, [Effect])
+imageOutDone out res ed0
+  | not (imageOutCurrent out ed0) = noEff ed0
+  | otherwise =
+  let ed = ed0 { edImageBusy = Nothing }
+  in case (res, imoTarget out) of
+       (Left err, _) -> noEff (setError err ed)
+       (Right _, ToClipboard) -> noEff ed
+       (Right (n, mt), ToFile path fmt retarget) -> case edImage ed of
+         Just idoc | isNothing (idVec idoc), idEpoch idoc == imoEpoch out ->
+           let ad' = annoMarkSaved (imoState out) (idAnno idoc)
+               scale = if idDen idoc > 1 then " at 1/" ++ show (idDen idoc) ++ " scale" else ""
+               ed1 = ed { edImage = Just idoc { idAnno = ad' }
+                        , edModified = annoDirty ad'
+                        , edPath = if retarget then Just path else edPath ed
+                        , edDiskMtime = mt, edDiskChanged = False
+                        , edStatus = T.pack ("Saved " ++ takeFileName path ++ " (" ++ saveFmtName fmt
+                                             ++ scale ++ ", " ++ show n ++ " bytes)") }
+               ed2 = recordRecent path (activeCursorPos ed1) ed1
+           in if | edQuitting ed2     -> noEff (quitStep ed2)
+                 | edPendingClose ed2 -> noEff (doClose ed2 { edPendingClose = False })
+                 | otherwise          -> (ed2, [EffSetTitle (windowTitle ed2)])
+         _ -> noEff (abandonPending ed) { edStatus = T.pack ("Saved " ++ path) }
+
+-- | Driver callback: what became of a Copy Image (dropped when stale, as
+-- 'imageOutDone').
+imageCopied :: ImageOut -> Either String ImageCopyOutcome -> Editor -> Editor
+imageCopied out r ed0
+  | not (imageOutCurrent out ed0) = ed0
+  | otherwise =
+  let ed = ed0 { edImageBusy = Nothing }
+  in case r of
+       Left err              -> ed { edStatus = T.pack ("Could not copy the picture: " ++ err) }
+       Right ImageCopied     -> ed { edStatus = "Picture copied to the clipboard (PNG)" }
+       Right NoImageHelper   -> ed { edStatus = "Copying a picture needs wl-copy (Wayland) or xclip (X11)" }
+       Right ImageCopyFailed -> ed { edStatus = "The clipboard helper failed \x2014 is a display available?" }
+
+-- | Esc while a picture write runs: ask the driver to stop it. Input stays
+-- held until the driver answers, because only it knows whether the write
+-- has already begun ('imageOutCancelled' / 'imageOutCancelLate').
+imageOutCancel :: Editor -> (Editor, [Effect])
+imageOutCancel ed = case edImageBusy ed of
+  Just b  -> (ed, [EffImageOutCancel (ibReq b)])
+  Nothing -> noEff ed
+
+-- | Driver callback: write @req@ was stopped before it touched anything. A
+-- quit or a close waiting on it stops too.
+imageOutCancelled :: Int -> Editor -> Editor
+imageOutCancelled req ed
+  | fmap ibReq (edImageBusy ed) /= Just req = ed
+  | otherwise = (abandonPending ed) { edImageBusy = Nothing, edStatus = "Cancelled" }
+
+-- | Driver callback: Esc came after write @req@ had begun writing; it
+-- finishes (and is reported) as usual.
+imageOutCancelLate :: Int -> Editor -> Editor
+imageOutCancelLate req ed = case edImageBusy ed of
+  Just b | ibReq b == req ->
+    ed { edImageBusy = Just b { ibNote = "Already writing \x2014 too late to cancel" } }
+  _ -> ed
 
 ------------------------------------------------------------------------------
 -- Vector pictures (SVG). The RTF view's one-way model on the image view's
@@ -1598,7 +2241,7 @@ pdfTurnTo n0 ed0 = case (pageSrc ed, edPageView ed) of
             [(cur, PageScene (vdSceneId vd) sc (vdNotes vd) (vdFontless vd) (SceneSize (vdCost vd) (vdBytes vd)))]
           _ -> []
         pool = leaving ++ filter ((/= cur) . fst) (pvScenes pv)
-        fresh = (pagePictureOf ed pv n) { idMode = idMode old }
+        fresh = inheritPicView old (pagePictureOf ed pv n)
         pic = case (lookup n pool, lookup n (pvFailed pv)) of
           (Just ps, _) -> fresh { idVec = fmap (\vd -> installPageScene n ps vd) (idVec fresh) }
           -- a page that already failed in this opening shows its error at
@@ -1999,7 +2642,7 @@ resetPagination ep dx pv =
   in ( dx'
      , pv0 { pvEpoch = ep, pvPage = 1, pvPages = 1, pvPagesKnown = False, pvAnchor = 1, pvOff = 0
            , pvGoal = goal, pvFailed = [], pvNoFit = [], pvTileFailed = [], pvSel = Nothing
-           , pvPic = (pagePicture ep (docxPageSize dx') 1) { idMode = idMode (pvPic pv) } } )
+           , pvPic = inheritPicView (pvPic pv) (pagePicture ep (docxPageSize dx') 1) } )
 
 -- | Fonts arrived: every DOCX laid out without them is laid out again, the
 -- active one now and the others when next shown.
@@ -2215,11 +2858,13 @@ docUsesTotals dm =
 
 -- | Does this mouse event start a pan drag: Ctrl+drag or the middle button,
 -- over a picture that can move (zoomed in, or the PDF fit-width column)?
--- (Not Shift: terminals keep Shift+drag for their own text selection.)
+-- (Not Shift: terminals keep Shift+drag for their own text selection.) In
+-- image edit mode Ctrl+drag draws a constrained shape, so only the middle
+-- button pans there.
 panStarts :: MouseEvent -> Editor -> Bool
 panStarts me ed =
   mePressed me && not (meDrag me)
-    && (meButton me == MBMiddle || (meButton me == MBLeft && modCtrl (meMods me)))
+    && (meButton me == MBMiddle || (meButton me == MBLeft && modCtrl (meMods me) && not (editingImage ed)))
     && edFocus ed == FEdit && picturePannable ed
     && row >= 0 && row < loTextHeight lo && col >= 0 && col < loTextWidth lo
   where lo = computeLayout ed
@@ -2607,7 +3252,7 @@ togglePageFit ed = case (pageSrc ed, edPageView ed) of
       in ed1 { edStatus = "Fit width \x2014 scroll through the pages; W fits one page, +/- zoom" }
     PageFitWidth ->
       let n = pvPage pv
-          fresh = (pagePictureOf ed pv n) { idMode = idMode (pvPic pv) }
+          fresh = inheritPicView (pvPic pv) (pagePictureOf ed pv n)
           pic = case lookup n (pvScenes pv) of
             Just ps -> fresh { idVec = fmap (installPageScene n ps) (idVec fresh) }
             Nothing -> fresh
@@ -3202,14 +3847,28 @@ save ed
 -- | Save every open document that has unsaved changes (File ▸ Save All). Asks
 -- for confirmation first, since it writes several files at once. Docs without a
 -- path (untitled) can't be batch-saved and are left for a manual Save.
+--
+-- An edited picture is not among them: its save may ask first (replacing
+-- an original) or need a new name, so it is saved on its own (Ctrl+S, or the
+-- quit prompt). It is left out of the count and the menu entry alike
+-- ('saveAllDocs'), so the prompt never promises a file the driver skips.
 saveAll :: Editor -> (Editor, [Effect])
 saveAll ed
   | not (anyDocModified ed) = noEff ed { edStatus = "No unsaved changes" }
+  | n == 0 = noEff ed { edStatus = "Save All saves text files \x2014 Ctrl+S saves an edited picture" }
   | otherwise =
-      let n = length (filter docModified (allOpenDocs ed))
-      in noEff (openDialog (mkConfirm DKConfirmSaveAll "Save All"
-           (T.pack ("Save " ++ show n ++ " file" ++ plural n ++ " with unsaved changes?"))
+      noEff (openDialog (mkConfirm DKConfirmSaveAll "Save All"
+           (T.pack ("Save " ++ show n ++ " file" ++ plural n ++ " with unsaved changes?"
+                    ++ (if pics > 0 then "\n(Edited pictures are saved one at a time, with Ctrl+S.)" else "")))
            ["Save All", "Cancel"]) ed)
+  where
+    n = length (saveAllDocs ed)
+    pics = length [ () | d <- allOpenDocs ed, docModified d, bufferlessImage (docImage d) ]
+
+-- | The modified documents Save All is for: every one but an edited
+-- picture (see 'saveAll').
+saveAllDocs :: Editor -> [Document]
+saveAllDocs ed = [ d | d <- allOpenDocs ed, docModified d, not (bufferlessImage (docImage d)) ]
 
 anyDocModified :: Editor -> Bool
 anyDocModified ed = edModified ed || any docModified (edBefore ed ++ edAfter ed)
@@ -3402,11 +4061,12 @@ exportSuggestion ed
 saveAsRefusal :: Editor -> Maybe String
 saveAsRefusal ed
   | isJust (exportSuggestion ed) = Nothing
-  | bufferlessImage (edImage ed) = Just "There is no text in an image to save"
+  -- (a bitmap's Save As writes the picture: 'imageSaveAsFlow')
   | isJust (edPager ed)  = Just "This file is open read-only \x2014 it is already on disk as it is"
   | otherwise            = Nothing
 
 saveAsDialogFlow :: Editor -> Editor
+saveAsDialogFlow ed | bufferlessImage (edImage ed) = imageSaveAsFlow ed
 saveAsDialogFlow ed = case saveAsRefusal ed of
   Just msg -> ed { edStatus = T.pack msg }
   Nothing  -> case exportSuggestion ed of
@@ -3431,6 +4091,10 @@ exportOverSourceMsg = "That is the file this view came from \x2014 choose anothe
 -- own path, because it is still the workbook (or PDF, or e-book) and a later
 -- Ctrl+S must not aim at the CSV.
 saveAsTo :: FilePath -> Editor -> (Editor, [Effect])
+saveAsTo p ed0
+  | bufferlessImage (edImage ed0) = case saveFmtForPath p of
+      Just fmt -> imageOutTo p fmt True ed0
+      Nothing  -> noEff (abandonPending ed0) { edSaveAsTarget = Nothing, edStatus = "A picture saves as PNG or JPEG" }
 saveAsTo p ed0 = case exportSuggestion ed of
   Just (_, txt) -> (ed, [EffExportTo p txt])
   Nothing       -> (leaveSvgIfRenamed ed { edPath = Just p }, [EffSaveTo p])

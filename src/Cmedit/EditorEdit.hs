@@ -770,7 +770,7 @@ statusRightInfo ed = flatten segs
         Nothing -> segsDoc
     segsDoc = case edImage ed of
       Just idoc | Just vd <- idVec idoc ->
-        let m = case idMode idoc of HalfBlock -> "colour"; Ascii -> "ASCII"
+        let m = picViewWord (picView ed idoc)
             what = case (vdScene vd, vdError vd) of
               (Just _, _) -> "SVG  " ++ svgSizeLabel vd
               (Nothing, Just _) -> "SVG (not shown)"
@@ -781,7 +781,7 @@ statusRightInfo ed = flatten segs
         in [ plain (what ++ extra ++ "   PICTURE/" ++ m ++ " ") ]
       Just idoc ->
         let img = idImage idoc
-            m   = case idMode idoc of HalfBlock -> "colour"; Ascii -> "ASCII"
+            m   = picViewWord (picView ed idoc)
             nf  = length (idFrames idoc)
             anim = if nf > 1
                      then "frame " ++ show (idFrame idoc + 1) ++ "/" ++ show nf ++ "  "

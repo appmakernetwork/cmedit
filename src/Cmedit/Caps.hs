@@ -37,6 +37,7 @@ data TermCaps = TermCaps
   , tcUndercurl :: !Bool           -- ^ Fingerprinted as understanding SGR colon forms (4:3).
   , tcRep       :: !Bool           -- ^ REP confirmed working by the cursor-position probe.
   , tcVersion   :: !(Maybe String) -- ^ XTVERSION reply, for the fingerprint and diagnostics.
+  , tcPixelMouse :: !Bool          -- ^ DECRQM said the terminal can switch SGR-Pixels mouse reports (mode 1016: state 1 or 2), so image edit mode may ask for them.
   } deriving (Eq, Show)
 
 defaultCaps :: TermCaps
@@ -48,6 +49,7 @@ defaultCaps = TermCaps
   , tcUndercurl = False
   , tcRep       = False
   , tcVersion   = Nothing
+  , tcPixelMouse = False
   }
 
 -- | Fold one terminal reply into the capability record. Replies that carry
@@ -61,6 +63,13 @@ applyReply rep caps = case rep of
   TrKittyGfx ok   -> caps { tcKittyGfx  = ok }
   TrKittyShm ok   -> caps { tcKittyShm  = ok }
   TrKittyZlib ok  -> caps { tcKittyZlib = ok }
+  -- DECRPM states: 0 not recognised, 1 set, 2 reset, 3 permanently set,
+  -- 4 permanently reset. Only 1 and 2 mean the mode can be switched, which
+  -- is what image edit mode does: 4 can never be set, and 3 would be a
+  -- terminal that always reports pixels (switching it off would not work
+  -- either), so both count as unsupported. (The reader thread follows
+  -- these replies on its own, as the fence for a switch: 'pixelMouseStep'.)
+  TrDecrqm 1016 st -> caps { tcPixelMouse = st == 1 || st == 2 }
   TrCursorPos r c -> case repProbeResult r c of
                        Just ok -> caps { tcRep = ok }
                        Nothing -> caps

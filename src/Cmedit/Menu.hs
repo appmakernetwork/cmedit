@@ -65,6 +65,7 @@ data MenuAction
   | MANextFile | MAPrevFile
   | MAAbout | MAHelp
   | MAManual                   -- ^ Open the built-in manual as a read-only document.
+  | MAEditImage                 -- ^ Show or leave image edit mode on a picture (E): draw arrows, boxes, text over it, then save or copy the result. Pruned unless the terminal shows pixels (kitty or sixel).
   | MANop
   deriving (Eq, Show)
 
@@ -118,6 +119,9 @@ menuBar =
       , MEItem "Toggle C&omment" "Ctrl+/" MAToggleComment
       , MESep
       , MEItem "Select &All"     "Ctrl+A" MASelectAll
+      -- A picture's (pruned elsewhere; relabelled "Done Editing" while
+      -- the mode shows).
+      , MEItem "Edit &Image"      "E"      MAEditImage
       ]
   , Menu "F&ind"
       [ MEItem "&Find\x2026"     "Ctrl+F" MAFind

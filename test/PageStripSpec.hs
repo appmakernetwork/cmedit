@@ -96,7 +96,7 @@ settle = go (50 :: Int)
              (pdfGlyphsArrived w (pdfPageGlyphs f d) ed)
 
 mouse :: MouseButton -> Bool -> Bool -> Int -> Int -> Editor -> Editor
-mouse b pressed drag row col = key (KMouse (MouseEvent b col row pressed drag noMods 1))
+mouse b pressed drag row col = key (KMouse (MouseEvent b col row pressed drag noMods 1 Nothing))
 
 ------------------------------------------------------------------------------
 
@@ -282,7 +282,7 @@ pointerTests check = do
   let s1 = settle (openStrip True)
       lo = computeLayout s1
       r = loTextTop lo + 10; c = loTextLeft lo + 20
-      hover m e = pointerShapeAt (MouseEvent MBNone c r True True m 1) e
+      hover m e = pointerShapeAt (MouseEvent MBNone c r True True m 1 Nothing) e
       ctrl = noMods { modCtrl = True }
   check "pointer: zoom drag is a crosshair in fit width" (hover noMods s1 == "crosshair")
   check "pointer: the select tool is an I-beam" (hover noMods (key (KChar 's') s1) == "text")
@@ -291,7 +291,7 @@ pointerTests check = do
   check "pointer: Ctrl over the fit-width column is a hand" (hover ctrl s1 == "grab")
   check "pointer: Ctrl over an unzoomed fitted page is not (nothing to pan)" (hover ctrl f1 == "crosshair")
   -- Ctrl+drag pans the column: the grabbed point follows the pointer
-  let ev b p d rr cc = KMouse (MouseEvent b cc rr p d ctrl 1)
+  let ev b p d rr cc = KMouse (MouseEvent b cc rr p d ctrl 1 Nothing)
       p1 = key (ev MBLeft True False r c) s1
       p2 = key (ev MBLeft True True (r - 3) c) p1
       p3 = key (ev MBLeft False False (r - 3) c) p2
@@ -303,13 +303,13 @@ pointerTests check = do
   -- the middle button pans a zoomed fitted page
   let z1 = key (KChar '+') f1
       crop0 = idCrop =<< activePicture z1
-      m1 = key (KMouse (MouseEvent MBMiddle c r True False noMods 1)) z1
-      m2 = key (KMouse (MouseEvent MBMiddle c (r - 5) True True noMods 1)) m1
+      m1 = key (KMouse (MouseEvent MBMiddle c r True False noMods 1 Nothing)) z1
+      m2 = key (KMouse (MouseEvent MBMiddle c (r - 5) True True noMods 1 Nothing)) m1
   -- (zoomed 125% on a portrait page in a wide window, only up and down can move)
   check "pan: middle-drag moves a zoomed page's crop"
     (isJust crop0 && fmap (\(_, y, _, _) -> y) (idCrop =<< activePicture m2) > fmap (\(_, y, _, _) -> y) crop0)
   check "pan: a motion with no button ends a pan whose release was missed"
-    (isNothing (edPanDrag (key (KMouse (MouseEvent MBNone c r True True noMods 1)) m2)))
+    (isNothing (edPanDrag (key (KMouse (MouseEvent MBNone c r True True noMods 1 Nothing)) m2)))
 
 cropShapeTests :: (String -> Bool -> IO ()) -> IO ()
 cropShapeTests check = do

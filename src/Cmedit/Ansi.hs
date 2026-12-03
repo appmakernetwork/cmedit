@@ -26,6 +26,9 @@ module Cmedit.Ansi
   , leaveAltScreen
   , enableMouse
   , disableMouse
+  , enablePixelMouse
+  , disablePixelMouse
+  , queryPixelMouse
   , enableBracketedPaste
   , disableBracketedPaste
   , enableKittyKeys
@@ -160,8 +163,28 @@ enableMouse =
 
 disableMouse :: Builder
 disableMouse =
+  csi (string7 "?1016l") <>
   csi (string7 "?1006l") <> csi (string7 "?1003l") <>
   csi (string7 "?1002l") <> csi (string7 "?1000l")
+
+-- | SGR-Pixels mouse reports (mode 1016): the same SGR reports with the
+-- position in pixels. Image edit mode switches it on while it shows, and only
+-- after 'queryPixelMouse' said the terminal knows the mode (one that did not
+-- would keep sending cells, which would then be read as pixels).
+enablePixelMouse :: Builder
+enablePixelMouse = csi (string7 "?1016h")
+
+-- | Back to cell reports. A terminal keeps one coordinate encoding, and
+-- resetting 1016 leaves it with none (the legacy X10 bytes), so SGR (1006)
+-- is set again.
+disablePixelMouse :: Builder
+disablePixelMouse = csi (string7 "?1016l") <> csi (string7 "?1006h")
+
+-- | DECRQM for mode 1016, answered @CSI ? 1016 ; Ps $ y@ by terminals that
+-- implement the query ('Cmedit.Caps.applyReply'). A well-formed CSI
+-- sequence: silent terminals drop it.
+queryPixelMouse :: Builder
+queryPixelMouse = csi (string7 "?1016$p")
 
 enableBracketedPaste :: Builder
 enableBracketedPaste = csi (string7 "?2004h")

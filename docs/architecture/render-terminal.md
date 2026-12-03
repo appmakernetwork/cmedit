@@ -28,7 +28,8 @@
 
 ## Probes (`App.enterScreen`, `Cmedit.Input`, `Caps.applyReply`)
 - Sent: OSC 11, XTWINOPS 14/16, XTVERSION, kitty query, REP probe (2 chars
-  + `REP 2` + DECXCPR; cursor column tells), DA1 last as fence.
+  + `REP 2` + DECXCPR; cursor column tells), DECRQM `?1016$p` (SGR-Pixels
+  mouse), DA1 last as fence.
 - `Input` decodes OSC/DCS/APC, `?`-CSI `R`/`c`, CSI `t` into `KReply
   TermReply`; `applyBatch` eats them like `KFocus`. `applyReply` →
   `drvCaps :: TermCaps`; background and cell px go to `setDetectedDark`/
@@ -39,6 +40,39 @@
   terminal.
 - Bare `ESC ]`/`ESC P`/`ESC _` decode as Alt+]/P/_ if no payload follows
   within the ESC timeout.
+- **SGR-Pixels mouse (1016)** is a corruptible upgrade: a terminal that does
+  not know it keeps sending cells, which would then be read as pixels. Only
+  a DECRQM reply of 1 or 2 (`CSI ?1016;Ps$y` → `TrDecrqm` →
+  `tcPixelMouse`) unlocks it: the mode exists and can be switched. 0 (not
+  recognised), 4 (permanently reset) and 3 (permanently set: switching off
+  would fail too) count as unsupported.
+- **It is on only while image edit mode's canvas takes the mouse**
+  (`editCanvasLive`: focus on the picture, no dialog, menu, context menu,
+  palette or loading; `App.pixelMouseUpkeep`, which also needs the cell
+  size). Menus, dialogs and panels get plain cell reports from the terminal,
+  and per-pixel motion never floods them. Exit sends `?1016l` too
+  (`disableMouse`).
+- **Every report is converted in the reader** (`Input.pixelMouseStep` over
+  the shared `EditDrv.adrMouse`), so every handler (menu bar, explorer,
+  status bar, bars, the toolbar, click counting) hit-tests in cells and the
+  pixels ride along in `MouseEvent.mePx`.
+- **The reader follows the terminal, not the driver.** A switch is an escape
+  on its way; reports already in flight, or made before the terminal reads
+  it, keep the old encoding. So the switch (`?1016h`, or `?1016l` +
+  `?1006h`) goes out with a DECRQM for 1016 right behind it, in the same
+  frame, and the reader changes how it reads reports only when that reply
+  arrives (`pmLive`; the replies also reach `applyReply`). Everything before
+  the reply was made before the switch took effect (the switch and the
+  query travel in one write: the gap is microseconds). While a switch on is
+  pending, a report off the grid cannot be cells and is read as pixels.
+  Flipping the conversion when the escape is *queued* mis-scaled clicks
+  around every toggle (a cell report divided by the cell size lands on the
+  menu bar's corner).
+- Sixel terminals without the reply draw at cell precision.
+- **ESC ESC pushes the second ESC back** (`Input.decodeEsc`): a bare Esc
+  (legacy keyboards) arriving just before a terminal reply must not turn
+  the reply into typed keys. More replies arrive mid-session now (every
+  1016 fence), so this collision is no longer theoretical.
 
 ## Ambient hints (no gate needed)
 - OSC 22 pointer on hover change (`pointerShapeFor`, last in `drvPointer`);

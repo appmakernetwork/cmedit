@@ -53,6 +53,7 @@ module Cmedit.TextBuffer
   , stripBom
   , canWrite
   , saveFile
+  , saveBytes
   , bufferBuilder
   , replaceInFile
   , DiskTime
@@ -643,9 +644,17 @@ canWrite path = do
 -- number of bytes written and the file's new modification time on success.
 saveFile :: FilePath -> Encoding -> LineEnding -> Bool -> Buffer
          -> IO (Either String (Int, Maybe DiskTime))
-saveFile path enc le final b = do
-  let bytes = bufferBuilder enc le final b
-      tmp   = path ++ ".cmedit-tmp"
+saveFile path enc le final b = writeChecked path (bufferBuilder enc le final b)
+
+-- | Write already-encoded bytes (an edited picture) exactly as 'saveFile'
+-- writes a buffer: a read-only target is refused, the write goes through a
+-- temp file and a rename, and the new modification time comes back.
+saveBytes :: FilePath -> BS.ByteString -> IO (Either String (Int, Maybe DiskTime))
+saveBytes path bs = writeChecked path (BB.byteString bs)
+
+writeChecked :: FilePath -> BB.Builder -> IO (Either String (Int, Maybe DiskTime))
+writeChecked path bytes = do
+  let tmp   = path ++ ".cmedit-tmp"
   -- Refuse to clobber an existing read-only file: the atomic temp+rename would
   -- otherwise silently replace it (a writable directory is enough), so check the
   -- target's permissions first and report it clearly.

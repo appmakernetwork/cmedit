@@ -14,7 +14,7 @@
 -- Each is then truncated at every length and bit-flipped at every offset
 -- (Type 1 forms: sampled, see 'fuzzTests'), and every result is forced
 -- completely: the readers must never throw.
-module FontSpec (fontSpec, hostileHexPfa, hostileComposite) where
+module FontSpec (fontSpec, hostileHexPfa, hostileComposite, ttFont) where
 
 import Control.Exception (SomeException, evaluate, try)
 import Control.Monad (forM_)

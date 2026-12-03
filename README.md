@@ -154,9 +154,10 @@ escape sequences and the POSIX `termios` API.
 - **Image view mode**: opening a `.bmp`, `.gif`, `.jpg`/`.jpeg`, `.png`,
   `.webp`, or `.ppm`/`.pgm`/`.pbm` (detected by magic bytes) shows a read-only,
   scaled rendering of the picture — useful for glancing at images over SSH where
-  a real viewer isn't an option. Drawn with Unicode half-block glyphs in 24-bit
-  colour (two pixels per cell); press **`a`** to switch to a monochrome ASCII
-  ramp. **Drag a rectangle** to zoom into that region (still aspect-fit), or
+  a real viewer isn't an option. Drawn in real pixels on kitty and sixel
+  terminals, otherwise with Unicode half-block glyphs in 24-bit colour (two
+  pixels per cell); press **`a`** to step through pixels, an ASCII ramp and
+  half-blocks (just the last two without pixel graphics). **Drag a rectangle** to zoom into that region (still aspect-fit), or
   turn the **scroll wheel** to zoom in and out around the point under the
   pointer; a single click or **Esc** snaps back to the whole image. The
   image re-scales to fit on resize, and an undecodable file reports a clear error
@@ -167,6 +168,22 @@ escape sequences and the POSIX `termios` API.
   lossy VarDCT, ANS entropy coding, the weighted predictor, every DCT size,
   the restoration filters, patches, splines, noise and layered frames — and
   Netpbm) is written from first principles using only GHC boot libraries.
+- **Editing pictures**: on a terminal that shows pictures in pixels
+  (kitty graphics or sixel), press **`e`** on a picture (or **Edit ▸ Edit
+  Image**) for a toolbar of pen, highlighter marker, line, arrow, box, oval,
+  text and numbered-badge tools, a colour palette plus any `#rrggbb`, sizes
+  and a fill toggle — draw with the mouse (pixel-precise where the terminal
+  reports pixels), Ctrl+Z / Ctrl+Y to undo and redo, Esc when done. **`x`
+  crops**: drag a frame (or its edges and corners), turn it with `[` `]`
+  (1°) and `{` `}` (0.1°) up to 45° to straighten a horizon — the frame
+  shrinks to stay inside the picture — and Enter cuts it out, smoothly
+  resampled when turned and pixel-exact when not; a crop is one undo step
+  like a drawing. **Ctrl+C copies the picture** (with its edits) to the
+  clipboard as a PNG on any terminal (`wl-copy` or `xclip`); **Ctrl+S**
+  writes it back to a PNG or JPEG after asking first, and **Save As**
+  writes a PNG or JPEG by the name's extension (other formats are edited
+  and then saved as one of those). Both encoders are written from scratch
+  too.
 - **Archive listings**: opening a `.zip` — or anything built on it, a `.jar`,
   `.whl`, `.apk` (detected by magic bytes, not by name) —
   shows its contents as a read-only file tree with sizes, compression savings
@@ -596,6 +613,9 @@ are in [`docs/architecture/`](docs/architecture/README.md).
 | `Cmedit.Inflate` | Hand-rolled DEFLATE (RFC 1951), shared by PNG and PDF's compressed streams |
 | `Cmedit.Deflate` | Hand-rolled RFC 1950 zlib + DEFLATE compressor (constant Huffman code, sent as a dynamic block) for kitty `o=z` graphics transport |
 | `Cmedit.Image` | From-scratch BMP/PNM/GIF/PNG/JPEG (baseline+progressive)/WebP (VP8L+VP8) decoders + image→cell scaler |
+| `Cmedit.ImageEncode` | From-scratch PNG and baseline JPEG encoders (RGBA in, file bytes out) for saving and copying pictures |
+| `Cmedit.ImageEdit` | The image view's edit mode: annotation model, crop sessions and snapshots, one undo/redo history, tools, toolbar and crop bar layout, drawing through the rasteriser, flattening for save/copy |
+| `Cmedit.ImageCrop` | Crop frames in source pixels: turned-frame fit (shrink about the centre), move/resize/new-frame geometry, handle hit-testing, and the resampler (exact row copy at 0°, premultiplied bilinear when turned, parallel bands) |
 | `Cmedit.Jxl` | From-scratch JPEG XL decoder: container, headers, frames, VarDCT reconstruction, features, blending, XYB→sRGB |
 | `Cmedit.JxlBits` / `JxlEntropy` | JPEG XL bit reader; ANS/prefix codes, LZ77, hybrid integers, clustered contexts |
 | `Cmedit.JxlModular` / `JxlVarDct` | JPEG XL modular mode (MA trees, weighted predictor, RCT/palette/squeeze); DCT family, dequantisation, gaborish, EPF, HF coefficients |

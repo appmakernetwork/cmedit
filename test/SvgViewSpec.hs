@@ -445,6 +445,15 @@ reviewTests check = do
   check "overlay: wanted for a vector picture on a pixel terminal" (imageOverlayWanted k1)
   check "overlay: not active (cells painted) until the placement is ready" (not (imageOverlayActive k1))
   check "overlay: active once ready" (imageOverlayActive k1 { edVecGfxReady = True })
+  -- a: the cells become the picture (no placement wanted), then pixels again
+  let kr = k1 { edVecGfxReady = True }
+      ka = key (KChar 'a') kr
+  check "overlay: a turns the SVG to ASCII cells, no placement wanted"
+    (not (imageOverlayWanted ka) && not (imageOverlayActive ka { edVecGfxReady = True })
+       && edStatus ka == "Image view: ASCII")
+  check "overlay: ... and the cell raster is asked for (the cells draw it)" (isJust (vecCellWant ka) || maybe False (isJust . vdCells) (activeVec ka))
+  check "overlay: colour next, then pixels again"
+    (not (imageOverlayWanted (key (KChar 'a') ka)) && imageOverlayWanted (key (KChar 'a') (key (KChar 'a') ka)))
 
   -- 9. Drawn before font discovery finished: redrawn when fonts arrive.
   let f0 = openSvg circleSvg

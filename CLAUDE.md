@@ -165,6 +165,10 @@ when adding or changing one:
   Views *derived* from a live buffer (RTF, SVG) never write back to it.
 - `MAGoToLine` is reinterpreted per view (page, chapter, sheet) via
   `goToUnitOK`/`relabelEntry`, because laid-out rows move with the width.
+- Its hint-bar entries (`EditorState.hintItems`) are buttons: each carries
+  the `Key` a click presses (`Nothing` for gestures and key groups), so a
+  hint whose key the view ignores is a dead button. See `ui-chrome.md`,
+  "Hint bar".
 
 ## Memory and performance invariants
 

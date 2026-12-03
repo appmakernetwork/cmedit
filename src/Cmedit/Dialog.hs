@@ -12,6 +12,7 @@ module Cmedit.Dialog
   , mkOpen
   , mkSaveAs
   , mkExportAs
+  , mkAnnoColor
   , mkFind
   , mkReplace
   , mkGoToLine
@@ -74,6 +75,8 @@ data DialogKind
   | DKConfirmCloseFolder
   | DKConfirmRevert
   | DKConfirmOverwrite
+  | DKConfirmImageSave -- ^ Ctrl+S on an edited picture's original file: Replace / Save As… / Cancel (focus on Cancel).
+  | DKAnnoColor      -- ^ Image edit mode's custom colour: one hex field (#rgb or #rrggbb).
   | DKConfirmReplaceAll
   | DKRecover        -- ^ Startup: journals from a previous session were found (Recover / Discard / Keep for later).
   | DKSessionChanged
@@ -141,6 +144,11 @@ mkSaveAs path = Dialog DKSaveAs "Save As"
 mkExportAs :: Text -> Text -> Dialog
 mkExportAs title path = Dialog DKSaveAs title
   [field "Path:" path] [] [] ["Export", "Cancel"] 0 "" False
+
+-- | Image edit mode's custom colour, seeded with the current one as hex.
+mkAnnoColor :: Text -> Dialog
+mkAnnoColor hex = Dialog DKAnnoColor "Custom Colour"
+  [field "Hex (#rrggbb):" hex] [] [] ["OK", "Cancel"] 0 "" True
 
 mkFind :: Text -> Bool -> Bool -> Dialog
 mkFind term caseSens wholeWord = Dialog DKFind "Find"

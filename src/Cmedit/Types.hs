@@ -137,6 +137,7 @@ data TermReply
   | TrKittyGfx !Bool               -- ^ Kitty graphics probe reply (i=31): True when it came back "OK".
   | TrKittyShm !Bool               -- ^ Kitty local transport probe reply (i=32): True when it came back "OK".
   | TrKittyZlib !Bool              -- ^ Kitty zlib compression probe reply (i=33): True when it came back "OK".
+  | TrDecrqm !Int !Int             -- ^ DECRPM reply (CSI ? mode ; state $ y) to a DECRQM private-mode query: the mode and its state (0 = not recognised, 1/2 = set/reset, 3/4 = permanently so).
   deriving (Eq, Show)
 
 data MouseButton = MBLeft | MBMiddle | MBRight
@@ -154,6 +155,13 @@ data MouseEvent = MouseEvent
   , meDrag    :: !Bool     -- ^ True if this is a motion (drag) report.
   , meMods    :: !Mods
   , meClicks  :: !Int      -- ^ Click count for a press (1 single, 2 double, 3 triple); set by the driver.
+  , mePx      :: !(Maybe (Int, Int))
+    -- ^ The pointer in terminal pixels (x, y from the grid's top-left), when
+    -- the terminal reports pixels (SGR-Pixels, mode 1016, switched on only
+    -- while image edit mode's canvas takes the mouse): the reader thread turns
+    -- such a report back into cells for 'meCol'/'meRow' and keeps the pixels
+    -- here ('Cmedit.Input.pixelMouseStep'). 'Nothing' on the usual cell
+    -- reports.
   } deriving (Eq, Show)
 
 -- | A terminal colour. We support the 16 ANSI colours, the 256-colour cube and

@@ -31,6 +31,9 @@ import PdfSelectSpec (pdfSelectSpec)
 import PageStripSpec (pageStripSpec)
 import PdfRenderSpec (pdfRenderSpec)
 import GfxTransportSpec (gfxTransportSpec)
+import ImageEncodeSpec (imageEncodeSpec)
+import ImageEditSpec (imageEditSpec)
+import HintBarSpec (hintBarSpec)
 import RenderCacheSpec (renderCacheSpec)
 import DocModelSpec (docModelSpec)
 import TextShapeSpec (textShapeSpec)
@@ -435,7 +438,7 @@ main = do
           (yClk, xClk, _, _) = dialogGeom edClk dClk loClk
           valStartClk = (xClk + 2) + (T.length (T.pack "Find:") + 1)
           rowClk = (yClk + 1) + fieldRowIndex dClk 0 + 1   -- field line index 1 ("cd")
-          meClk  = MouseEvent MBLeft (valStartClk + 1) rowClk True False noMods 1
+          meClk  = MouseEvent MBLeft (valStartClk + 1) rowClk True False noMods 1 Nothing
           edClk2 = fst (update (KMouse meClk) edClk)
       checkEq "click lands cursor on the clicked cell (line 1, col 1)"
         (maybe (-1) curOf (edDialog edClk2)) 4
@@ -729,8 +732,8 @@ main = do
   -- Right-click context menu ------------------------------------------------
   -- Rows: header at loTextTop, then sub/ (0), a.txt (1), b.txt (2).
   let ctxTop   = loTextTop loExp
-      rclick r = KMouse (MouseEvent MBRight 2 r True False noMods 1)
-      lclick r c = KMouse (MouseEvent MBLeft c r True False noMods 1)
+      rclick r = KMouse (MouseEvent MBRight 2 r True False noMods 1 Nothing)
+      lclick r c = KMouse (MouseEvent MBLeft c r True False noMods 1 Nothing)
       (edCtx, ctxEffs) = update (rclick (ctxTop + 2)) edExp
       ctxActs e = [ a | CtxItem _ _ a <- maybe [] cxEntries (edCtxMenu e) ]
   check "right-click opens a context menu" (isJust' (edCtxMenu edCtx))
@@ -2389,7 +2392,7 @@ main = do
                   (newEditor (24, 80) defaultConfig)
           topOf e = maybe (-1) rdTop (edRtf e)
           click row col pressed dragging =
-            KMouse (MouseEvent MBLeft col row pressed dragging noMods 1)
+            KMouse (MouseEvent MBLeft col row pressed dragging noMods 1 Nothing)
       case scrollBarInfo edS of
         Nothing -> check "rtf scrollbar is showing for a long document" False
         Just (bx, btop, bh, total, _) -> do
@@ -2932,7 +2935,7 @@ main = do
     -- Mouse: a drag across the first line selects it; a plain click leaves no
     -- selection (and so no cursor) behind.
     let mouseAt r c pressed dragging =
-          KMouse (MouseEvent MBLeft c r pressed dragging noMods 1)
+          KMouse (MouseEvent MBLeft c r pressed dragging noMods 1 Nothing)
         edDragged = feed edPdfDoc [ mouseAt 1 0 True False, mouseAt 1 12 True True
                                   , mouseAt 1 12 False False ]
     checkEq "pdf mouse drag selects what it crossed"
@@ -2940,7 +2943,7 @@ main = do
     let edClicked = feed edPdfDoc [ mouseAt 1 5 True False, mouseAt 1 5 False False ]
     check "pdf a plain click selects nothing"
       (not (isJust' (edPdf edClicked >>= Pdf.pdfSelection)))
-    let edDoubled = feed edPdfDoc [KMouse (MouseEvent MBLeft 2 1 True False noMods 2)]
+    let edDoubled = feed edPdfDoc [KMouse (MouseEvent MBLeft 2 1 True False noMods 2 Nothing)]
     check "pdf double-click takes a word"
       (let t = maybe (T.pack "") Pdf.pdfSelText (edPdf edDoubled)
        in not (T.null t) && T.all (\c -> c /= ' ') t)
@@ -3016,7 +3019,7 @@ main = do
       Just (bx, btop, bh, total, _) -> do
         checkEq "pdf scrollbar measures laid-out rows"
           total (maybe 0 Pdf.pdfLineCount (edPdf edWide))
-        let clickAt row = KMouse (MouseEvent MBLeft bx row True False noMods 1)
+        let clickAt row = KMouse (MouseEvent MBLeft bx row True False noMods 1 Nothing)
             edMid = fst (update (clickAt (btop + bh - 1)) edWide)
         check "pdf scrollbar click scrolls the view"
           (maybe 0 pdTop (edPdf edMid) > 0)
@@ -4353,15 +4356,14 @@ main = do
     checkEq "an ordinary document is saved, not exported"
       (exportSuggestion (setLoadedText (T.pack "hello") ed0)) Nothing
 
-    -- Views with no text refuse rather than writing an empty file, which is
-    -- what Save As did before this existed.
+    -- A picture has no text to export; its Save As writes the picture (a
+    -- PNG or JPEG, with any annotations), never its empty buffer.
     let edImg = imageLoaded "/tmp/x.png"
                   (fullDecode [(Image 1 1 "PNG" (listArray (0, 3) [0, 0, 0, 255]), 0)]) ed0
     checkEq "an image has nothing to export" (exportSuggestion edImg) Nothing
-    check "and says so rather than offering a dialog"
-      (case saveAsRefusal edImg of Just m -> "no text" `isInfixOf` m; Nothing -> False)
-    check "Save As on an image opens no dialog"
-      (edDialog (saveAsDialogFlow edImg) == Nothing)
+    checkEq "an image's Save As is not refused" (saveAsRefusal edImg) Nothing
+    checkEq "Save As on an image offers a picture name beside the original"
+      (fmap (fieldValue 0) (edDialog (saveAsDialogFlow edImg))) (Just (T.pack "/tmp/x-copy.png"))
 
     -- The dialog, and the effect it produces.
     let edDlg = saveAsDialogFlow edWb
@@ -5353,7 +5355,7 @@ main = do
   let edUrl = setLoaded "u.txt" (mkLR "see https://a.b/c end") ed0
       loU = computeLayout edUrl
       urlEvt btn mods press drag =
-        MouseEvent btn (loTextLeft loU + 6) (loTextTop loU) press drag mods 1
+        MouseEvent btn (loTextLeft loU + 6) (loTextTop loU) press drag mods 1 Nothing
       ctrlM = Mods False False True
       hasOpen effs = [ u | EffOpenUrl u <- effs ] == ["https://a.b/c"]
   check "link: ctrl+click on a url opens it"
@@ -5361,7 +5363,7 @@ main = do
   check "link: ctrl+click beside the url goes to definition instead"
         (null [ u | EffOpenUrl u <- snd (update
                  (KMouse (MouseEvent MBLeft (loTextLeft loU + 1) (loTextTop loU)
-                            True False ctrlM 1)) edUrl) ])
+                            True False ctrlM 1 Nothing)) edUrl) ])
   check "link: right-click on a url opens it"
         (hasOpen (snd (update (KMouse (urlEvt MBRight noMods True False)) edUrl)))
   check "link: hover sets the status hint and the hand pointer"
@@ -5381,7 +5383,7 @@ main = do
   -- Text context menu: a right-click on the selection offers Cut / Copy
   -- (and wins over the URL inside it); anywhere else it is not offered.
   let edTSel = edUrl { edSelAnchor = Just (Pos 0 4), edCursor = Pos 0 17 }
-      tAt c  = MouseEvent MBRight (loTextLeft loU + c) (loTextTop loU) True False noMods 1
+      tAt c  = MouseEvent MBRight (loTextLeft loU + c) (loTextTop loU) True False noMods 1 Nothing
       (edTM, tmEffs) = update (KMouse (tAt 6)) edTSel
       tActs e = [ a | CtxItem _ _ a <- maybe [] cxEntries (edCtxMenu e) ]
       tRun a e = update KEnter (head ([ x | x <- take 4 (iterate (fst . update (KArrow DDown noMods)) e)
@@ -5404,7 +5406,7 @@ main = do
   let Just tCm = edCtxMenu edTM
       (ty, tx, _, _) = ctxMenuGeom edTM tCm
   checkEq "text ctx: clicking the Copy row copies"
-          [ t | EffCopy t <- snd (update (KMouse (MouseEvent MBLeft (tx + 2) (ty + 2) True False noMods 1)) edTM) ]
+          [ t | EffCopy t <- snd (update (KMouse (MouseEvent MBLeft (tx + 2) (ty + 2) True False noMods 1 Nothing)) edTM) ]
           ["https://a.b/c"]
   checkEq "text ctx: a read-only buffer offers only Copy"
           (tActs (fst (update (KMouse (tAt 6)) edTSel { edReadOnly = True }))) [CxCopy]
@@ -6155,7 +6157,7 @@ main = do
                           , isJust (csvRowMarkerAt edRH0 vRH r c) ]
       rowOfRH ed = maybe 0 (\v -> rowHeight v 1) (edCsv ed)
       mouseRH r c pressed drag clicks =
-        KMouse (MouseEvent MBLeft c r pressed drag noMods clicks)
+        KMouse (MouseEvent MBLeft c r pressed drag noMods clicks Nothing)
       runRH = foldl (\e k -> fst (update k e))
   case markerRH of
     ((mr, mc) : _) -> do
@@ -6909,7 +6911,7 @@ main = do
   -- A left click below the last result row leaves the search view.
   let loS = computeLayout edFind
       deadClick = KMouse (MouseEvent MBLeft (loContentLeft loS + 5)
-                           (loTextTop loS + loTextHeight loS - 2) True False noMods 1)
+                           (loTextTop loS + loTextHeight loS - 2) True False noMods 1 Nothing)
       edDeadClk = fst (update deadClick edFind)
   check "click on the empty results area closes the search view" (not (searchViewActive edDeadClk))
   checkEq "and returns focus to the editor" (edFocus edDeadClk) FEdit
@@ -6981,7 +6983,7 @@ main = do
 
   -- Informational (single-button) dialogs dismiss on a click off the box; a
   -- multi-button confirm stays modal.
-  let outsideClick = KMouse (MouseEvent MBLeft 0 0 True False noMods 1)
+  let outsideClick = KMouse (MouseEvent MBLeft 0 0 True False noMods 1 Nothing)
       edWarn = setError "blob.bin: binary file \x2014 cannot be edited" ed0
       edWarnDismissed = fst (update outsideClick edWarn)
   check "warning dialog present" (edDialog edWarn /= Nothing)
@@ -7024,7 +7026,7 @@ main = do
     -- A drag-select released below the text area still ends the drag.
     let edDrag0 = keys (concat (replicate 3 [KChar 'x', KChar 'y', KEnter]))
         loD = computeLayout edDrag0
-        mouseAt r c pressed drag = KMouse (MouseEvent MBLeft c r pressed drag noMods 1)
+        mouseAt r c pressed drag = KMouse (MouseEvent MBLeft c r pressed drag noMods 1 Nothing)
         edDrag = foldl (\e k -> fst (update k e)) edDrag0
                    [ mouseAt (loTextTop loD) (loTextLeft loD) True False
                    , mouseAt (loTextTop loD + 1) (loTextLeft loD + 1) True True
@@ -7204,7 +7206,7 @@ main = do
                                      (loTextWidth loB) (loTextHeight loB) cw ch
             in ( fromIntegral cx + (fromIntegral (c - oX) + 0.5) * fromIntegral cw / fromIntegral oW
                , fromIntegral cy + fromIntegral (2 * r + 1 - oY) * fromIntegral ch / fromIntegral oH ) :: (Double, Double)
-        wheelAt b r c = KMouse (MouseEvent b (loTextLeft loB + c) (loTextTop loB + r) True False noMods 1)
+        wheelAt b r c = KMouse (MouseEvent b (loTextLeft loB + c) (loTextTop loB + r) True False noMods 1 Nothing)
         zoomAt b r c e = fst (update (wheelAt b r c) e)
         (r0, c0) = (5, 20)
         edIn = zoomAt MBWheelUp r0 c0 edBig
@@ -7241,8 +7243,8 @@ main = do
     check "wheel down at the fit stays at the fit"
       ((idCrop =<< edImage (zoomAt MBWheelDown r0 c0 edBig)) == Nothing)
     check "a click still resets the zoom"
-      (let (e1, _) = update (KMouse (MouseEvent MBLeft (loTextLeft loB + 3) (loTextTop loB + 3) True False noMods 1)) edIn3
-           (e2, _) = update (KMouse (MouseEvent MBLeft (loTextLeft loB + 3) (loTextTop loB + 3) False False noMods 1)) e1
+      (let (e1, _) = update (KMouse (MouseEvent MBLeft (loTextLeft loB + 3) (loTextTop loB + 3) True False noMods 1 Nothing)) edIn3
+           (e2, _) = update (KMouse (MouseEvent MBLeft (loTextLeft loB + 3) (loTextTop loB + 3) False False noMods 1 Nothing)) e1
        in (idCrop =<< edImage e2) == Nothing)
     -- A small image held at native size (cell-pixel size known): the first
     -- notch jumps to fill, and wheeling back out must return to the fit
@@ -7254,7 +7256,7 @@ main = do
     check "and wheels back out to the native fit"
       ((idCrop =<< edImage (zoomAt MBWheelDown r0 c0 edSmallIn)) == Nothing)
     check "the wheel outside the text area does nothing"
-      ((idCrop =<< edImage (fst (update (KMouse (MouseEvent MBWheelUp 0 0 True False noMods 1)) edBig))) == Nothing)
+      ((idCrop =<< edImage (fst (update (KMouse (MouseEvent MBWheelUp 0 0 True False noMods 1 Nothing)) edBig))) == Nothing)
 
   -- Reduced-scale JPEG viewing (plan 0035 D2-D4): the view's geometry is the
   -- file's full resolution, the pixels are a 1/den decode, and a zoom that
@@ -7330,7 +7332,7 @@ main = do
     checkEq "at the fit no finer decode is wanted" (imageRefineWant edJ) Nothing
     check "and the status bar says nothing about the scale" (not ("scale)" `isInfixOf` fst (statusRightInfo edJ)))
     let wheel e = fst (update (KMouse (MouseEvent MBWheelUp (loTextLeft loJ + loTextWidth loJ `div` 2)
-                                                 (loTextTop loJ + loTextHeight loJ `div` 2) True False noMods 1)) e)
+                                                 (loTextTop loJ + loTextHeight loJ `div` 2) True False noMods 1 Nothing)) e)
         zooms = iterate wheel edJ
         firstWant = [ (n, w, e) | (n, e) <- zip [0 :: Int ..] (take 40 zooms), Just w <- [imageRefineWant e] ]
     case firstWant of
@@ -7442,7 +7444,7 @@ main = do
     -- Other formats are untouched: a full-size bitmap never asks.
     let edPng = imageLoaded "/w/big.png" (fullDecode [(blank 1200 1000, 0)]) edK
     checkEq "a full-size bitmap never wants a re-decode, however zoomed"
-      (imageRefineWant (iterate (\e -> fst (update (KMouse (MouseEvent MBWheelUp 30 10 True False noMods 1)) e)) edPng !! 12)) Nothing
+      (imageRefineWant (iterate (\e -> fst (update (KMouse (MouseEvent MBWheelUp 30 10 True False noMods 1 Nothing)) e)) edPng !! 12)) Nothing
 
   -- Input parsing: Ctrl+Shift+F/H arrive as CSI u under the Kitty protocol.
   kcsF <- parseBytes (csiU 102 6)   -- 'f' with shift(1)+ctrl(4) -> mods param 6
@@ -7903,7 +7905,7 @@ main = do
     let (txt, zones) = statusRightInfo ed0
         start = 80 - length txt
         statusRow = 22   -- menu row + 21 text rows
-        clickAt col e = key (KMouse (MouseEvent MBLeft col statusRow True False noMods 1)) e
+        clickAt col e = key (KMouse (MouseEvent MBLeft col statusRow True False noMods 1 Nothing)) e
         colOf z = head [ start + s | (s, _, zz) <- zones, zz == z ]
     checkEq "click LF switches EOL" (edLineEnding (clickAt (colOf SZLineEnding) ed0)) CRLF
     check "click INS toggles overwrite" (edOverwrite (clickAt (colOf SZOverwrite) ed0))
@@ -8408,7 +8410,7 @@ main = do
         wide = T.pack (replicate 300 'x')
         edH = (newEditor (24, 80) defaultConfig)
                 { edBuffer = fromText (T.unlines (replicate 5 wide)) }
-        wheel b sh = KMouse (MouseEvent b 40 10 True False (Mods sh False False) 1)
+        wheel b sh = KMouse (MouseEvent b 40 10 True False (Mods sh False False) 1 Nothing)
     -- SGR horizontal wheel buttons decode.
     kWL <- parseBytes (map (fromIntegral . fromEnum) "\x1b[<66;5;5M")
     kWR <- parseBytes (map (fromIntegral . fromEnum) "\x1b[<67;5;5M")
@@ -8452,9 +8454,9 @@ main = do
         check "thumb at top, sane size" (tt == 0 && tl >= 1 && tl < h)
     -- Click near the bottom of the track jumps deep into the file; the bar
     -- follows; dragging to the top comes back; release ends the drag.
-    let press r = KMouse (MouseEvent MBLeft 79 r True False noMods 1)
-        dragTo r = KMouse (MouseEvent MBLeft 79 r True True noMods 1)
-        release r = KMouse (MouseEvent MBLeft 79 r False False noMods 1)
+    let press r = KMouse (MouseEvent MBLeft 79 r True False noMods 1 Nothing)
+        dragTo r = KMouse (MouseEvent MBLeft 79 r True True noMods 1 Nothing)
+        release r = KMouse (MouseEvent MBLeft 79 r False False noMods 1 Nothing)
         edJ = key (press 20) big
     check "click jumps deep" (edTop edJ > 200)
     check "click starts a drag" (edScrollDrag edJ)
@@ -8594,9 +8596,9 @@ main = do
     case hScrollBarInfo edWide of
       Nothing -> check "wide text line shows an hbar" False
       Just (hbarRow, hx0, htrack, htotal, _) -> do
-        let pressH c = KMouse (MouseEvent MBLeft c hbarRow True False noMods 1)
-            dragH c = KMouse (MouseEvent MBLeft c hbarRow True True noMods 1)
-            releaseH c = KMouse (MouseEvent MBLeft c hbarRow False False noMods 1)
+        let pressH c = KMouse (MouseEvent MBLeft c hbarRow True False noMods 1 Nothing)
+            dragH c = KMouse (MouseEvent MBLeft c hbarRow True True noMods 1 Nothing)
+            releaseH c = KMouse (MouseEvent MBLeft c hbarRow False False noMods 1 Nothing)
             rel1 = max 0 (min (htrack - 1) 40)
             rel2 = max 0 (min (htrack - 1) 60)
             expect1 = scrollTrackTargetRef htrack htotal rel1
@@ -8629,9 +8631,9 @@ main = do
       Just vBefore -> case hScrollBarInfo edCsvW of
         Nothing -> check "wide csv triggers horizontal overflow" False
         Just (hbarRowC, hx0C, htrackC, htotalC, _) -> do
-          let pressC c = KMouse (MouseEvent MBLeft c hbarRowC True False noMods 1)
-              dragC c = KMouse (MouseEvent MBLeft c hbarRowC True True noMods 1)
-              releaseC c = KMouse (MouseEvent MBLeft c hbarRowC False False noMods 1)
+          let pressC c = KMouse (MouseEvent MBLeft c hbarRowC True False noMods 1 Nothing)
+              dragC c = KMouse (MouseEvent MBLeft c hbarRowC True True noMods 1 Nothing)
+              releaseC c = KMouse (MouseEvent MBLeft c hbarRowC False False noMods 1 Nothing)
               rel1 = max 0 (min (htrackC - 1) 5)
               rel2 = max 0 (min (htrackC - 1) 60)
               expect1 = scrollTrackTargetRef htrackC htotalC rel1
@@ -10361,6 +10363,9 @@ main = do
   pageStripSpec check
   pdfRenderSpec check
   gfxTransportSpec check
+  imageEncodeSpec check
+  imageEditSpec check
+  hintBarSpec check
   renderCacheSpec check
   docModelSpec check
   textShapeSpec check

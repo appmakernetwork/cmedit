@@ -10,6 +10,7 @@ module Cmedit.Render
   , renderEditor
   , renderEditorCached
   , renderFrame
+  , damageRect
   , scrollPlan
   , refreshHighlight
   , Theme(..)
@@ -30,7 +31,7 @@ module Cmedit.Render
 import Control.Monad (forM_, when)
 import Control.Monad.ST (ST, runST)
 import Data.Bits ((.|.))
-import Data.Array (Array, (!), bounds, listArray)
+import Data.Array (Array, (!), (//), bounds, listArray)
 import Data.Array.Base (unsafeAt, unsafeWrite)
 import Data.Array.MArray (newArray, readArray, writeArray)
 import Data.Array.Unsafe (unsafeFreeze)
@@ -79,6 +80,7 @@ import Cmedit.TextBuffer
 import Cmedit.Types
 import Cmedit.Image (Image(..), ImgMode(..), renderImage)
 import Cmedit.Geom (Rect(..))
+import Cmedit.ImageEdit (AnnoDoc(..), AnnoPrefs(..), Draft(..), Rgb(..), TbItem(..), contrastOn, toolbarLayout, cropBarOf)
 import Cmedit.PageStrip (StripGeom(..))
 import qualified Cmedit.PageStrip as St
 import Cmedit.Width (cellAdvance, charWidth, colToDisplay, controlCaret, dropCellsEnd, fitCells, inputWindow, isCombining, strCells, takeCells, textCells, isControlChar, isInvisibleFormat, windowStart)
@@ -984,6 +986,7 @@ renderEditorCore mrc ed = runST $ do
                 Nothing -> case mrc of
                   Nothing -> drawTextArea th ed lo arr >> pure (Nothing, emptyRenderCache)
                   Just rc -> drawTextAreaCached rc thName th ed lo arr
+  maybe (pure ()) (\tr -> drawEditToolbar th ed lo tr arr) (loToolRow lo)
   maybe (pure ()) (drawVScroll th arr cols rows) (scrollBarInfo ed)
   maybe (pure ()) (drawHScrollWith th arr cols rows ed lo mWidest) (loHBarRow lo)
   when (isJust (edExplorer ed)) $ drawExplorer th ed lo arr
@@ -2416,6 +2419,55 @@ drawBox _ arr cols rows y0 x0 h w st = do
     putCell arr cols rows r c2 (Cell '\9474' st)
 
 ------------------------------------------------------------------------------
+-- Image edit toolbar
+
+-- | Image edit mode's toolbar: one row directly above the picture, in the menu
+-- bar's colours, laid out by 'Cmedit.ImageEdit.toolbarLayout' (which the
+-- mouse hit-test shares). The current tool (and the fill, when on) shows
+-- in the active style; the colour swatches are cells painted in their own
+-- colours, the current one marked. While a crop frame is being set it is
+-- the crop bar instead, its name and Apply in the active style. The bar
+-- spans the whole row, like the menu bar above it: over the explorer panel
+-- (which starts below it, at 'loTextTop') and the scroll-bar column too, so
+-- no cell of the row is left unpainted; the items start where the
+-- picture's area does.
+drawEditToolbar :: Theme -> Editor -> Layout -> Int -> Surf s -> ST s ()
+drawEditToolbar th ed lo r arr = do
+  let cols = loCols lo; rows = loRows lo
+      x0 = loTextLeft lo
+      w = loTextWidth lo
+      p = edAnnoPrefs ed
+      bar = thMenuBar th
+      on = thMenuActive th
+      mcb = maybe Nothing (\idoc -> cropBarOf (idAnno idoc)) (edImage ed)
+  fillRow arr cols rows r bar
+  forM_ (toolbarLayout w p mcb) $ \(c, _, it, lbl, mn) -> do
+    let col = x0 + c
+    case it of
+      TbSwatch rgb ->
+        let Rgb cr cg cb = rgb
+            Rgb kr kg kb = contrastOn rgb
+            st = Style (ColorRGB kr kg kb) (ColorRGB cr cg cb) attrNone
+        in drawStr arr cols rows r col st (if rgb == apColor p then "\x2039\x203A" else lbl)
+      -- the custom-colour well wears its colour once there is one
+      TbCustom | Just rgb <- apCustom p ->
+        let Rgb cr cg cb = rgb
+            Rgb kr kg kb = contrastOn rgb
+            st = Style (ColorRGB kr kg kb) (ColorRGB cr cg cb) attrNone
+        in drawStr arr cols rows r col st (if rgb == apColor p then "\x2039#\x203A" else lbl)
+      TbSep -> drawStr arr cols rows r col bar lbl
+      _ ->
+        let active = case it of
+              TbTool t    -> t == apTool p
+              TbFill      -> apFill p
+              TbCropLabel -> True
+              TbApply     -> True
+              _           -> False
+            st = if active then on else bar
+        in maybe (drawStr arr cols rows r col st lbl)
+                 (\i -> drawStrU arr cols rows r col st i lbl) mn
+
+------------------------------------------------------------------------------
 -- Status bar
 
 drawStatus :: Theme -> Editor -> Layout -> Surf s -> ST s ()
@@ -2424,7 +2476,9 @@ drawStatus th ed lo arr = do
   fillRow arr cols rows r (thStatus th)
   let name = maybe "untitled" id (fmap shortName (edPath ed))
       modi = if edModified ed then "\9679 " else "  "   -- ●
-      ro   = if edReadOnly ed then " [RO]" else ""
+      -- (a picture that can be edited is not read-only: it saves as PNG
+      -- or JPEG)
+      ro   = if edReadOnly ed && not (imageEditable ed) then " [RO]" else ""
       tabs = if fileCount ed > 1
                then "[" ++ show (fileIndex ed) ++ "/" ++ show (fileCount ed) ++ "] "
                else ""
@@ -2444,6 +2498,7 @@ drawStatus th ed lo arr = do
       -- diagnostic under the cursor ("<tool>: <code>: <msg>", code omitted when
       -- empty), then the ordinary transient status message.
       status = case edHoverUrl ed of
+        _ | Just b <- edImageBusy ed -> T.unpack (ibNote b)
         Just u  -> "Ctrl+Click to open " ++ T.unpack u
         Nothing -> case diagUnderCursor ed of
           Just d  -> diagStatusMsg d
@@ -2472,69 +2527,12 @@ shortName = reverse . takeWhile (/= '/') . reverse
 drawHints :: Theme -> Editor -> Layout -> Surf s -> ST s ()
 drawHints th ed lo arr = do
   let cols = loCols lo; rows = loRows lo; r = loHintRow lo
-      selTool = maybe False ((== PageDragSelect) . pvDrag) (edPageView ed)
-      hasSel = maybe False (isJust . pvSel) (edPageView ed)
   fillRow arr cols rows r (thHint th)
-  let hints
-       | edFocus ed == FSearch =
-         maybe id (\ss -> if ssShowReplace ss
-                            then (++ [("A+R", "ReplaceAll"), ("^\x21b5", "ReplaceFile")]) else id) (edSearch ed)
-         [ ("\x21b5", "Search/Open"), ("Tab", "Field"), ("\x2191\x2193", "Move")
-         , ("\x2190\x2192", "Fold"), ("A+C", "Case"), ("A+W", "Word")
-         , ("A+X", "Regex"), ("A+D", "InDocs"), ("A+H", "Replace"), ("Esc", "Editor") ]
-       | edFocus ed == FExplorer =
-         [ ("\x2191\x2193", "Move"), ("\x21b5", "Open"), ("Ins", "New")
-         , ("F2", "Rename"), ("Del", "Delete"), (".", "Hidden")
-         , ("^B", "Editor"), ("F10", "Menu") ]
-       | pageStripOn ed =
-         [ ("PgDn", "Scroll"), ("]", "NextPage"), ("+-", "Zoom"), ("W", "FitPage")
-         , ("S", if selTool then "Zoom" else "Select") ] ++ [ ("^C", "Copy") | hasSel ] ++
-         [ ("^G", "GoToPage"), ("A+T", "Text"), ("F10", "Menu") ]
-       | pageViewOn ed =
-         [ ("PgDn", "Page"), ("+-", "Zoom"), ("W", "FitWidth")
-         , ("S", if selTool then "Zoom" else "Select") ] ++ [ ("^C", "Copy") | hasSel ] ++
-         [ ("^G", "GoToPage"), ("A+T", "Text"), ("F10", "Menu") ]
-       | isJust (edPdf ed) =
-         [ ("[ ]", "Page"), ("^G", "GoToPage"), ("^F", "Find"), ("F3", "FindNext")
-         , ("^C", "Copy"), ("^O", "Open"), ("^Q", "Quit"), ("F10", "Menu") ]
-       -- The container reading views are read-only, so the editing hints below
-       -- would all be lies. What they offer instead is what they can do: turn
-       -- the unit they are divided into, and show the archive underneath.
-       | isJust (edSheets ed) =
-         [ ("[ ]", "Sheet"), ("^G", "GoToSheet"), ("^C", "Copy"), ("A+T", "Archive")
-         , ("^O", "Open"), ("^W", "Close"), ("^Q", "Quit"), ("F10", "Menu") ]
-       -- The formatted view, whether it came from .rtf markup or from a
-       -- container. Both scroll and select; only the way *out* of them
-       -- differs, so only that hint does.
-       | Just rd <- edRtf ed =
-         [ ("[ ]", "Chapter") | Rtf.rtfSectionCount rd > 0 ] ++
-         [ ("^G", "GoTo") | Rtf.rtfSectionCount rd > 0 ] ++
-         [ ("\x2191\x2193", "Scroll"), ("drag", "Select"), ("^F", "Find")
-         , ("^C", "Copy")
-         , ("A+T", if isJust (edDocx ed) then "Pages" else if Rtf.rtfDerived rd then "Archive" else "Markup")
-         , ("^O", "Open"), ("^W", "Close"), ("^Q", "Quit"), ("F10", "Menu") ]
-       | otherwise = case edImage ed of
-       Just _ ->
-         [ ("a", "ASCII/Colour"), ("^O", "Open"), ("^W", "Close")
-         , ("^PgUp", "PrevFile"), ("^Q", "Quit"), ("F10", "Menu") ]
-       Nothing -> case edCsv ed of
-        Just _ ->
-          [ ("Enter", "Edit"), ("Tab", "Next"), ("A+\x2191\x2193", "Row")
-          , ("A+\x2190\x2192", "Col"), ("^Del", "DelRow"), ("A+Bksp", "DelCol")
-          , ("^S", "Save"), ("A+T", "Text") ]
-        Nothing ->
-          [ ("^S", "Save"), ("^O", "Open"), ("^F", "Find"), ("^G", "Go To")
-          , ("^Z", "Undo"), ("^X", "Cut"), ("^V", "Paste"), ("^Q", "Quit")
-          , ("F10", "Menu") ]
-  go 1 hints
-  where
-    cols = loCols lo; rows = loRows lo; r = loHintRow lo
-    go _ [] = pure ()
-    go col ((k, lbl) : rest) = do
-      drawStr arr cols rows r col (thHintKey th) k
-      let col2 = col + length k + 1
-      drawStr arr cols rows r col2 (thHint th) lbl
-      go (col2 + length lbl + 2) rest
+  -- 'hintLayout' places them, the same layout the mouse presses
+  -- ('hintPressAt'); 'drawStr' cuts the last one at the edge.
+  forM_ (hintLayout cols (hintItems ed)) $ \(c, _, h) -> do
+    drawStr arr cols rows r c (thHintKey th) (hintKey h)
+    drawStr arr cols rows r (c + strCells (hintKey h) + 1) (thHint th) (hintLabel h)
 
 ------------------------------------------------------------------------------
 -- Dialog
@@ -3674,6 +3672,26 @@ renderFrame caps mprev cur =
         Just _  -> linkClose
         Nothing -> mempty
   in hideCursor <> body <> linkPart <> resetSgr <> curPart
+
+-- | A frame with a rectangle of it (top row, left column, width, height, in
+-- cells; clipped to the screen) marked unknown, so that 'renderFrame'
+-- against it repaints those cells whatever the next frame holds there.
+-- For what no cell records: a sixel picture's pixels are on the terminal's
+-- screen, not in the grid, so when one is re-placed smaller (or moved) the
+-- blank cells it covered are blank in both frames and the diff would leave
+-- its old pixels standing. Repainting a cell over sixel pixels clears them.
+-- The marker holds a control character, which no frame does
+-- ('sanitizeGrid'), so it never matches a real cell.
+damageRect :: (Int, Int, Int, Int) -> Screen -> Screen
+damageRect (top, left, w, h) scr
+  | not (screenCovers scr) || null idxs = scr
+  | otherwise = scr { scrCells = scrCells scr // [ (i, damaged) | i <- idxs ] }
+  where
+    sw = scrW scr
+    r0 = max 0 top; r1 = min (scrH scr) (top + h)
+    c0 = max 0 left; c1 = min sw (left + w)
+    idxs = [ r * sw + c | r <- [r0 .. r1 - 1], c <- [c0 .. c1 - 1] ]
+    damaged = blankCell { cellChar = '\x01' }
 
 -- | Decide whether to turn this frame transition into a hardware scroll:
 -- when both frames carry matching hints with a plausible shift, build the

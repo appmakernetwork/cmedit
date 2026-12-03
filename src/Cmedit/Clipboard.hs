@@ -8,6 +8,8 @@ module Cmedit.Clipboard
   ( CopyOutcome(..)
   , copyToClipboard
   , pasteFromClipboard
+  , ImageCopyOutcome(..)
+  , copyImageToClipboard
   , osc52Copy
   , openUrl
   ) where
@@ -62,6 +64,32 @@ pasteFromClipboard = do
       case r of
         Just t  -> pure (Just t)
         Nothing -> go rest
+
+-- | What happened when we tried to put an image on the clipboard.
+data ImageCopyOutcome
+  = ImageCopied              -- ^ A helper accepted the PNG.
+  | NoImageHelper            -- ^ Neither @wl-copy@ nor @xclip@ is installed
+                             --   (OSC 52 carries text only, so there is no fallback).
+  | ImageCopyFailed          -- ^ A helper was tried but failed (no display?).
+  deriving (Eq, Show)
+
+-- | Put a PNG on the system clipboard as @image/png@. Linux/BSD only:
+-- @wl-copy --type image/png@ on Wayland, @xclip -t image/png@ on X11.
+-- @xsel@ cannot carry images. @wl-copy@ and @xclip@ fork a daemon that
+-- serves the selection, so the call returns once the bytes are handed over.
+copyImageToClipboard :: BS.ByteString -> IO ImageCopyOutcome
+copyImageToClipboard png = do
+  wayland <- isSet "WAYLAND_DISPLAY"
+  x11     <- isSet "DISPLAY"
+  backends <- candidates $
+       [ ("wl-copy", ["--type", "image/png"]) | wayland, not windows ]
+    ++ [ ("xclip", ["-selection", "clipboard", "-t", "image/png", "-i"]) | x11, not windows ]
+  if null backends then pure NoImageHelper else go backends
+  where
+    go [] = pure ImageCopyFailed
+    go ((cmd, args) : rest) = do
+      ok <- runCopyBytes cmd args png
+      if ok then pure ImageCopied else go rest
 
 ------------------------------------------------------------------------------
 -- Backend selection
@@ -151,9 +179,19 @@ pickOpener =
 -- Process plumbing
 
 runCopy :: String -> [String] -> Text -> IO Bool
-runCopy cmd args txt = handle onErr $ do
+runCopy cmd args txt = runCopyBytes cmd args (TE.encodeUtf8 txt)
+
+-- The helper's output goes to the null device, not to pipes: nothing reads
+-- them, and @xclip@ / @wl-copy@ leave a child serving the selection that
+-- inherits them, so pipes would sit open (in that child, and in this process
+-- until a GC closed them) and block it once it had written 64 KiB.
+-- ('createProcess' closes our copy of a 'UseHandle' handle itself.)
+runCopyBytes :: String -> [String] -> BS.ByteString -> IO Bool
+runCopyBytes cmd args bytes = handle onErr $ do
+  nul <- openFile (if windows then "NUL" else "/dev/null") ReadWriteMode
   (mIn, _, _, ph) <- createProcess (proc cmd args)
-    { std_in = CreatePipe, std_out = CreatePipe, std_err = CreatePipe }
+    { std_in = CreatePipe, std_out = UseHandle nul, std_err = UseHandle nul }
+    `onException` hClose nul
   case mIn of
     Nothing  -> pure False
     Just hin -> do
@@ -161,7 +199,7 @@ runCopy cmd args txt = handle onErr $ do
       -- to) makes the write fail with EPIPE. It must still be reaped, or
       -- every copy leaves a zombie behind.
       wrote <- try (do hSetBinaryMode hin True
-                       BS.hPutStr hin (TE.encodeUtf8 txt)
+                       BS.hPutStr hin bytes
                        hClose hin) :: IO (Either SomeException ())
       ec <- waitForProcess ph
       pure (either (const False) (const True) wrote && ec == ExitSuccess)

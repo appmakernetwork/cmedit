@@ -23,7 +23,7 @@ import Data.Array (Array)
 import Cmedit.Types
 import Cmedit.TextBuffer
 import Cmedit.History (pushHist)
-import Cmedit.Width (colToDisplay, displayToCol, textCells, wrapLine)
+import Cmedit.Width (colToDisplay, displayToCol, textCells, wrapLine, strCells)
 import qualified Cmedit.Zip as Zip
 import Cmedit.ConfigFile
   ( Config(..), ThemeName(..), PageViewMode(..), PageFit(..), PageDrag(..), defaultConfig, RecentEntry(..)
@@ -45,12 +45,18 @@ import Cmedit.Csv (CsvView(..))
 import qualified Cmedit.Csv as Csv
 import Cmedit.About (aboutCanvasH, aboutCanvasMinW, aboutTotalFrames)
 import Cmedit.HelpCard (helpCanvasMinW, helpDialogText)
-import Cmedit.Clipboard (CopyOutcome(..))
-import Cmedit.Image (Image(..), ImgMode(..), renderImage, renderImagePlaced, viewFit, jpegFitScale)
+import Cmedit.Clipboard (CopyOutcome(..), ImageCopyOutcome(..))
+import Cmedit.Image (Image(..), ImgMode(..), renderImage, renderImagePlaced, viewFit, jpegFitScale, scaleRGBA)
+import Cmedit.ImageEdit
+  ( AnnoDoc(..), AnnoPrefs(..), FontState(..), Draft(..), SaveFmt(..), Tool(..), BaseImg(..), CropDraft(..)
+  , emptyAnnoDoc, defaultAnnoPrefs, annoPinned, annoBaseFixed, annoVisible, annosCmds, cropView
+  , renderLayers, compositeBS, fontOf, toolbarHit, cropBarOf, cropDragging )
+import Cmedit.ImageCrop (Frame(..))
+import qualified Data.Array.Unboxed as UA
 import Cmedit.Gfx (gfxFit, maxGfxPixels)
 import Cmedit.VecView (VecDoc(..), SceneSize(..), emptyVecDoc, vecDims, placeholderImage)
 import Cmedit.Scene (Scene)
-import Cmedit.Geom (Rect(..))
+import Cmedit.Geom (Rect(..), Pt(..))
 import Cmedit.PageStrip (TileKey(..), TileBits(..), HlRect(..))
 import qualified Data.Map.Strict as M
 import qualified Data.IntMap.Strict as IM
@@ -246,6 +252,15 @@ data Document = Document
 data ImageDoc = ImageDoc
   { idImage :: !Image                         -- ^ The frame currently displayed ('idFrames' !! 'idFrame').
   , idMode  :: !ImgMode
+    -- ^ The cell picture's style: what shows wherever the cells are the
+    -- picture (a terminal without pixel graphics, a menu or dialog over the
+    -- pixels, or 'idPixels' off).
+  , idPixels :: !Bool
+    -- ^ Show the picture in pixels where the terminal can draw them (kitty
+    -- or sixel; the default). Off, the cells are the picture even there:
+    -- @a@ cycles pixels, ASCII, colour ('nextPicView'), so it always
+    -- changes what is on screen. Per picture, like 'idMode'; page turns
+    -- carry both ('inheritPicView').
   , idCrop  :: !(Maybe (Int, Int, Int, Int))  -- ^ Zoomed view rect in full-resolution source px (x,y,w,h); Nothing = whole image.
   , idDrag  :: !(Maybe (Int, Int, Int, Int))  -- ^ In-progress drag rect in text-area cells (aRow,aCol,curRow,curCol).
   , idFrames :: ![(Image, Int)]               -- ^ All frames with their delays (ms); a singleton for a static image.
@@ -289,6 +304,11 @@ data ImageDoc = ImageDoc
   , idRefines :: !Int
     -- ^ Re-decodes installed since the document last became active (at most
     -- 'maxImageRefines').
+  , idAnno :: !AnnoDoc
+    -- ^ Image edit mode's state for this picture: whether it is showing, the
+    -- annotations, their redo stack and saved point, a drag or text entry in
+    -- progress ("Cmedit.ImageEdit"). Per document, so it travels through
+    -- 'captureDoc'/'restoreDoc' inside the 'ImageDoc'.
   } deriving (Show)
 
 -- | A decoded bitmap as the loader hands it to the image view: its frames,
@@ -318,11 +338,11 @@ fullDecode frames = Decoded frames dims 1 Nothing False
 mkImageDoc :: Int -> Decoded -> ImageDoc
 mkImageDoc epoch dc = case dcFrames dc of
   frames@((img, _) : _) -> ImageDoc
-    { idImage = img, idMode = HalfBlock, idCrop = Nothing, idDrag = Nothing
+    { idImage = img, idMode = HalfBlock, idPixels = True, idCrop = Nothing, idDrag = Nothing
     , idFrames = frames, idFrame = 0, idCache = Nothing, idVec = Nothing
     , idFull = dcFull dc, idDen = max 1 (dcDen dc), idBaseDen = max 1 (dcDen dc)
     , idStream = dcStream dc, idEpoch = epoch
-    , idDenStuck = False, idRefines = 0
+    , idDenStuck = False, idRefines = 0, idAnno = emptyAnnoDoc
     }
   [] -> error "mkImageDoc: empty frame list"  -- decoders never produce this
 
@@ -387,9 +407,21 @@ pictureSample idoc crop@(x, y, w, h)
 renderPicture :: Editor -> ImageDoc -> Int -> Int -> Array (Int, Int) Cell
 renderPicture ed idoc cols rows =
   let crop@(_, _, cw, ch) = imageCrop idoc
-      placed = viewFit (cellAspect ed) (imageFitCap ed idoc) cols rows (max 1 cw) (max 1 ch)
+      placed@(ow, oh, _, _) = viewFit (cellAspect ed) (imageFitCap ed idoc) cols rows (max 1 cw) (max 1 ch)
       (img, dcrop) = pictureSample idoc crop
-  in renderImagePlaced (idMode idoc) cols rows placed dcrop img
+      ad = idAnno idoc
+      annos = toList (adItems ad)
+  in if isNothing (idVec idoc) && not (null annos)
+       -- Annotations ride on the cell picture too (it is what shows under a
+       -- menu or a dialog on a pixel terminal): the crop is scaled to the
+       -- sub-pixel box, the annotations painted over it at that size.
+       then let base = scaleRGBA img dcrop ow oh
+                (tiles, _) = renderLayers (cropView crop ow oh) ow oh
+                               (annosCmds (fontOf (edAnnoFont ed)) annos)
+                comp = compositeBS ow oh base tiles
+                pic = Image ow oh (imgFmt img) (UA.listArray (0, ow * oh * 4 - 1) (BS.unpack comp))
+            in renderImagePlaced (idMode idoc) cols rows placed (0, 0, ow, oh) pic
+       else renderImagePlaced (idMode idoc) cols rows placed dcrop img
 
 ------------------------------------------------------------------------------
 -- Reduced-scale JPEG decoding: the opening scale and the refinement.
@@ -464,10 +496,24 @@ imageRefineWant :: Editor -> Maybe ImgWant
 imageRefineWant ed = case (edImage ed, edPath ed) of
   (Just idoc, Just path)
     | isNothing (idVec idoc), idDen idoc > 1, not (idStream idoc), not (idDenStuck idoc)
-    , idRefines idoc < maxImageRefines, isNothing (edLoading ed)
-    , let need = imageNeedDen ed idoc, need < idDen idoc
+    , pinned || idRefines idoc < maxImageRefines, isNothing (edLoading ed)
+      -- Not while a write or a crop holds input: what it writes or cuts,
+      -- and the scale it reports, are the base's as it began (a request
+      -- in flight is cancelled, and asked for again afterwards).
+    , isNothing (edImageBusy ed)
+      -- Once this session has written the document's file it no longer holds
+      -- the pixels the annotations are drawn over, and once it has cropped
+      -- the picture the base is its own: never re-read it.
+    , not (annoBaseFixed ad)
+    , let need = if pinned then jpegFitScale (idFull idoc) else imageNeedDen ed idoc
+    , need < idDen idoc
     -> Just (ImgWant path (idEpoch idoc) need (idFull idoc) (edDiskMtime ed))
   _ -> Nothing
+  where
+    ad = maybe emptyAnnoDoc idAnno (edImage ed)
+    -- A picture being edited wants its finest decode: that is what a
+    -- save writes (and a picture saved over its own file must be whole).
+    pinned = annoPinned ad
 
 -- | The status bar's note on a reduced picture, while the view is showing
 -- fewer pixels than it could (a re-decode is on its way, or could not be
@@ -976,6 +1022,10 @@ data Editor = Editor
   , edGfxCaps       :: !Bool             -- ^ The terminal supports a pixel-graphics protocol (kitty or sixel); the driver mirrors 'Cmedit.Caps.TermCaps' here so the renderer can suppress the half-block picture under a real placement.
   , edGfxKitty      :: !Bool             -- ^ Specifically the kitty graphics protocol (placements; animation may still be client-driven — see 'edGfxKittyAnim').
   , edGfxKittyAnim  :: !Bool             -- ^ The terminal also implements kitty's animation actions (whitelisted real kitty), so it loops an uploaded animation itself. Without this, kitty-protocol animations are stepped by the editor's tick as cheap placement swaps.
+  , edAnnoPrefs     :: !AnnoPrefs        -- ^ Image edit mode's tool, colour and size (global, like a paint program's: they carry from picture to picture).
+  , edAnnoFont      :: !FontState        -- ^ The face text annotations draw with: looked for by a driver job the first time image edit mode shows ('annoFontWanted'), installed by 'annoFontLoaded'.
+  , edImageBusy     :: !(Maybe ImageBusy) -- ^ A picture write ('EffImageOut') is running: its request number and what the status bar says meanwhile. Input is held (Esc asks to cancel) until the driver's result for /that/ request ('imageOutDone' / 'imageCopied') or its confirmed cancel ('imageOutCancelled') clears it, so the document it writes cannot change under it.
+  , edImageReq      :: !Int              -- ^ The last picture write's request number ('ImageOut' 'imoReq'): a result or a cancel for any other is stale and dropped.
   , edHoverUrl      :: !(Maybe Text)     -- ^ The http(s) URL the mouse is hovering in the text area, for the status-bar hint ("Ctrl+Click to open"). Set/cleared by mouse motion, cleared by any keystroke.
   , edSettingsStash :: !(Maybe Config)   -- ^ The session-effective config captured when the Settings dialog opened; Cancel/Esc re-applies it (changes apply live, so cancel is an explicit undo).
   , edDiags         :: ![Diag]           -- ^ Linter diagnostics for the active document (sorted by line,col; the renderer draws squiggles/counts from these; per-doc twin 'docDiags').
@@ -1157,6 +1207,10 @@ newEditor size cfg = Editor
   , edGfxCaps       = False
   , edGfxKitty      = False
   , edGfxKittyAnim  = False
+  , edAnnoPrefs     = defaultAnnoPrefs
+  , edAnnoFont      = FontUnknown
+  , edImageBusy     = Nothing
+  , edImageReq      = 0
   , edHoverUrl      = Nothing
   , edSettingsStash = Nothing
   , edDiags         = []
@@ -1330,14 +1384,79 @@ setGfxCaps kitty kittyAnim sixel ed =
      , edGfxKitty = kitty
      , edGfxKittyAnim = kitty && kittyAnim }
 
+-- | How a picture shows: in the terminal's pixels (kitty or sixel), or in
+-- cells, as colour half-blocks or as ASCII art.
+data PicView = ViewPixels | ViewColour | ViewAscii
+  deriving (Eq, Show)
+
+-- | Does the picture want its pixels? 'idPixels', or image edit mode, which
+-- only exists over pixels (so whatever route enters it, the picture shows
+-- in pixels while it is on).
+picPixels :: ImageDoc -> Bool
+picPixels idoc = idPixels idoc || (isNothing (idVec idoc) && adOn (idAnno idoc))
+
+-- | What the picture shows as on this terminal: pixels only where the
+-- terminal draws them ('edGfxCaps'), otherwise the cell style.
+picView :: Editor -> ImageDoc -> PicView
+picView ed idoc
+  | edGfxCaps ed && picPixels idoc = ViewPixels
+  | otherwise = case idMode idoc of
+      HalfBlock -> ViewColour
+      Ascii     -> ViewAscii
+
+-- | What @a@ turns a view into: pixels, ASCII, colour and round again on a
+-- terminal that draws pixels (@pix@); elsewhere the two cell styles.
+nextPicView :: Bool -> PicView -> PicView
+nextPicView pix v = case v of
+  ViewPixels -> ViewAscii
+  ViewAscii  -> ViewColour
+  ViewColour -> if pix then ViewPixels else ViewAscii
+
+-- | Set a picture's view. Pixels keep colour half-blocks as their cell
+-- style, which is what shows under a menu.
+setPicView :: PicView -> ImageDoc -> ImageDoc
+setPicView v idoc = case v of
+  ViewPixels -> idoc { idPixels = True,  idMode = HalfBlock }
+  ViewColour -> idoc { idPixels = False, idMode = HalfBlock }
+  ViewAscii  -> idoc { idPixels = False, idMode = Ascii }
+
+-- | A new page's picture shows the way the page it replaces did.
+inheritPicView :: ImageDoc -> ImageDoc -> ImageDoc
+inheritPicView old new = new { idMode = idMode old, idPixels = idPixels old }
+
+-- | The view's name: the status note after @a@ (long) and the status bar's
+-- @IMAGE/…@ segment (short).
+picViewName, picViewWord :: PicView -> String
+picViewName v = case v of
+  ViewPixels -> "pixels"
+  ViewColour -> "colour (half-block)"
+  ViewAscii  -> "ASCII"
+picViewWord v = case v of
+  ViewPixels -> "pixels"
+  ViewColour -> "colour"
+  ViewAscii  -> "ASCII"
+
+-- | The hint bar's label for @a@: on a terminal that draws pixels, the view
+-- a press turns to (three of them: naming all would crowd the bar);
+-- elsewhere the two-way toggle it has always been.
+picViewHint :: Editor -> ImageDoc -> String
+picViewHint ed idoc
+  | edGfxCaps ed = case nextPicView True (picView ed idoc) of
+      ViewPixels -> "Pixels"
+      ViewColour -> "Colour"
+      ViewAscii  -> "ASCII"
+  | otherwise = "ASCII/Colour"
+
 -- | Will a real pixel-graphics placement cover the image view this frame? True
--- exactly when the terminal can draw pixels ('edGfxCaps') and the active image
--- is the unobstructed content — the same conditions the driver's @wantGfx@
--- uses to emit the placement. The renderer consults this to paint blank cells
--- instead of the half-block picture, so the blocky fallback (and its
--- transparency checkerboard) never bleeds through the overlay's transparent
--- pixels; keep it in step with @wantGfx@ so the two never disagree (blanking a
--- cell the driver won't cover would leave a hole, and vice versa).
+-- exactly when the terminal can draw pixels ('edGfxCaps'), the picture is
+-- shown in them ('picPixels': not ASCII or colour cells chosen with @a@) and
+-- the active image is the unobstructed content — the same conditions the
+-- driver's @wantGfx@ uses to emit the placement. The renderer consults this
+-- to paint blank cells instead of the half-block picture, so the blocky
+-- fallback (and its transparency checkerboard) never bleeds through the
+-- overlay's transparent pixels; keep it in step with @wantGfx@ so the two
+-- never disagree (blanking a cell the driver won't cover would leave a hole,
+-- and vice versa).
 imageOverlayActive :: Editor -> Bool
 imageOverlayActive ed =
   imageOverlayWanted ed
@@ -1355,6 +1474,8 @@ imageOverlayWanted ed = case activePicture ed of
   Just idoc ->
     let lo = computeLayout ed
     in edGfxCaps ed
+         -- (ASCII or colour cells chosen with @a@: the cells are the picture)
+         && picPixels idoc
          && (edFocus ed == FEdit || edFocus ed == FExplorer)
          && not (edSearchMode ed)
          && isNothing (edDialog ed)
@@ -1381,17 +1502,132 @@ stripOverlayActive ed =
   let lo = computeLayout ed
   in pageStripOn ed
        && edGfxCaps ed
+       -- the layout stays in device pixels ('stripPixel') when @a@ picks a
+       -- cell style: its cells are sampled from the bands, as under a menu
+       && maybe True (picPixels . pvPic) (edPageView ed)
        && (edFocus ed == FEdit || edFocus ed == FExplorer)
        && not (edSearchMode ed)
        && isNothing (edDialog ed)
        && isNothing (edLoading ed)
        && loTextWidth lo > 0 && loTextHeight lo > 0
 
--- | The active image doc, when it is a multi-frame animation.
+-- | The active image doc, when it is a multi-frame animation. An animation
+-- being edited (or carrying annotations) is a still of the frame they
+-- were drawn on.
 imageAnim :: Editor -> Maybe ImageDoc
 imageAnim ed = case edImage ed of
-  Just idoc | length (idFrames idoc) > 1 -> Just idoc
+  Just idoc | length (idFrames idoc) > 1, not (annoPinned (idAnno idoc)) -> Just idoc
   _                                      -> Nothing
+
+------------------------------------------------------------------------------
+-- Image edit mode (see "Cmedit.ImageEdit")
+
+-- | Can image edit mode work on the active document? A bitmap picture (not an
+-- SVG's picture, which has its own editable source, nor a PDF page) on a
+-- terminal that draws pixels: the cell picture is far too coarse to draw on,
+-- so the mode does not exist elsewhere. The cell size in pixels must be known
+-- too (XTWINOPS or the kernel's window size): without it neither where the
+-- picture is in pixels (sixel draws 1:1) nor where a draft layer goes (kitty
+-- places it at pixel offsets) can be worked out, so the pointer would not
+-- land where the drawing does.
+imageEditable :: Editor -> Bool
+imageEditable ed = edGfxCaps ed && isJust (edCellPx ed) && case edImage ed of
+  Just idoc -> isNothing (idVec idoc)
+  Nothing   -> False
+
+-- | Image edit mode is showing on the active picture.
+editingImage :: Editor -> Bool
+editingImage ed = case edImage ed of
+  Just idoc -> isNothing (idVec idoc) && adOn (idAnno idoc)
+  Nothing   -> False
+
+-- | Image edit mode shows and the picture is what takes the mouse: no dialog,
+-- menu, context menu, palette or panel has the focus. Only then does the
+-- driver ask for pixel-precise mouse reports (SGR-Pixels, 1016:
+-- 'App.pixelMouseUpkeep'); everything else is hit-tested in cells and gets
+-- cell reports straight from the terminal.
+editCanvasLive :: Editor -> Bool
+editCanvasLive ed = editingImage ed && edFocus ed == FEdit
+  && isNothing (edDialog ed) && isNothing (edCtxMenu ed) && isNothing (edLoading ed)
+
+-- | A drag is drawing on the picture, or moving, sizing or drawing the crop
+-- frame (the button is down): it owns every mouse event until the button
+-- comes up ('Cmedit.Editor.dispatchKey').
+editDragging :: Editor -> Bool
+editDragging ed = case edImage ed of
+  Just idoc | isNothing (idVec idoc), adOn (idAnno idoc) ->
+    case adDraft (idAnno idoc) of
+      Just DDrag{} -> True
+      _ -> maybe False cropDragging (adCrop (idAnno idoc))
+  _ -> False
+
+-- | A crop frame is being set on the active picture (its toolbar is the
+-- crop bar).
+cropping :: Editor -> Bool
+cropping ed = maybe False (isJust . adCrop) (activeAnno ed) && editingImage ed
+
+-- | The base picture of a bitmap view, as the edit history keeps it.
+imageBase :: ImageDoc -> BaseImg
+imageBase idoc = BaseImg
+  { biImage = idImage idoc, biFrames = idFrames idoc, biFrame = idFrame idoc
+  , biFull = idFull idoc, biDen = idDen idoc, biBaseDen = idBaseDen idoc }
+
+-- | Show another base picture (a crop, or undoing one) under a fresh epoch:
+-- everything keyed by the old one (the overlay, a re-decode or a write
+-- begun for it) is then stale. The zoom goes back to the whole picture.
+setImageBase :: Int -> BaseImg -> ImageDoc -> ImageDoc
+setImageBase epoch b idoc = idoc
+  { idImage = biImage b, idFrames = biFrames b, idFrame = biFrame b
+  , idFull = biFull b, idDen = biDen b, idBaseDen = biBaseDen b
+  , idCrop = Nothing, idDrag = Nothing, idCache = Nothing
+  , idEpoch = epoch, idRefines = 0 }
+
+-- | The active bitmap's annotation state.
+activeAnno :: Editor -> Maybe AnnoDoc
+activeAnno ed = case edImage ed of
+  Just idoc | isNothing (idVec idoc) -> Just (idAnno idoc)
+  _ -> Nothing
+
+-- | Should the driver look for the text face now? The first time image edit
+-- mode shows; once found (or found missing) it is never looked for again.
+annoFontWanted :: Editor -> Bool
+annoFontWanted ed = editingImage ed && case edAnnoFont ed of
+  FontUnknown -> True
+  _           -> False
+
+-- | Where the active picture shows on screen, in terminal pixels (left, top,
+-- width, height), and the source crop it shows: the box the pixel placement
+-- fills, computed as the driver's placement computes it ('gfxFit'). Kitty
+-- stretches its payload over whole cells; sixel draws it 1:1 from the box's
+-- top-left. The pointer maps through this to source pixels, and the scale
+-- (terminal pixels per source pixel) sizes new annotations.
+pictureBox :: Editor -> ImageDoc -> ((Double, Double, Double, Double), (Int, Int, Int, Int))
+pictureBox ed idoc =
+  let lo = computeLayout ed
+      crop@(_, _, cw, ch) = imageCrop idoc
+      px@(pw, ph) = case cellPxKey ed of (0, 0) -> (8, 16); p -> p
+      allowUp = isJust (idCrop idoc) || cellPxKey ed == (0, 0)
+      (row, col, cols, rows, pxW, pxH) = gfxFit px (loTextTop lo, loTextLeft lo, loTextWidth lo, loTextHeight lo) (cw, ch) allowUp
+      x0 = fromIntegral (col * pw); y0 = fromIntegral (row * ph)
+      box | edGfxKitty ed = (x0, y0, fromIntegral (cols * pw), fromIntegral (rows * ph))
+          | otherwise     = (x0, y0, fromIntegral pxW, fromIntegral pxH)
+  in (box, crop)
+
+-- | A mouse report as a point on the picture, in full-resolution source
+-- pixels, with the view's scale there (terminal pixels per source pixel,
+-- which sizes what is drawn). Pixel-precise when the terminal reports
+-- pixels ('mePx'), otherwise the centre of the cell.
+pointerSrc :: Editor -> ImageDoc -> MouseEvent -> (Pt, Double)
+pointerSrc ed idoc me =
+  let ((bx, by, bw, bh), (cx, cy, cw, ch)) = pictureBox ed idoc
+      (pw, ph) = case cellPxKey ed of (0, 0) -> (8, 16); p -> p
+      (px, py) = case mePx me of
+        Just (x, y) -> (fromIntegral x + 0.5, fromIntegral y + 0.5)
+        Nothing     -> ( (fromIntegral (meCol me) + 0.5) * fromIntegral pw
+                       , (fromIntegral (meRow me) + 0.5) * fromIntegral ph )
+      sx = bw / fromIntegral (max 1 cw)
+      sy = bh / fromIntegral (max 1 ch)
+  in (Pt (fromIntegral cx + (px - bx) / sx) (fromIntegral cy + (py - by) / sy), (sx + sy) / 2)
 
 -- | A real-kitty terminal drives the animation loop itself: the driver
 -- uploads every frame with its gap alongside the placement and issues the
@@ -1518,14 +1754,20 @@ csvColStartX v c
 pointerShapeFor :: Editor -> Int -> Int -> String
 pointerShapeFor ed row col
   | isJust (edLoading ed)   = "wait"
+  | isJust (edImageBusy ed) = "wait"                      -- a picture being written
   | isJust (edCsvColDrag ed) = "col-resize"                -- mid column-width drag
   | isJust (edCsvRowDrag ed) = "row-resize"                -- mid row-height drag
   | edSidebarDrag ed         = "col-resize"                -- mid panel-width drag
   | isJust (edCtxMenu ed)    = "default"
   | edFocus ed `elem` [FDialog, FBrowser, FDefPick, FQuickOpen, FMenu] = "default"
   | edShowMenu ed   && row == loMenuRow lo   = "pointer"
+  -- image edit mode's toolbar: a hand over its buttons
+  | Just tr <- loToolRow lo, row == tr       =
+      if isJust (toolbarHit (loTextWidth lo) (edAnnoPrefs ed) (activeAnno ed >>= cropBarOf) (col - loTextLeft lo)) then "pointer" else "default"
   | edShowStatus ed && row == loStatusRow lo = "pointer"
-  | edShowHints ed  && row == loHintRow lo   = "default"
+  -- the hint bar: a hand over a hint a click presses
+  | edShowHints ed  && row == loHintRow lo   =
+      if hintsTakeMouse ed && isJust (hintHit (loCols lo) (hintItems ed) col) then "pointer" else "default"
   | Just r <- loHBarRow lo, row == r         = "default"   -- horizontal scrollbar
   | loVBarW lo > 0 && col >= loCols lo - 1   = "default"   -- vertical scrollbar
   | onDivider                                = "col-resize" -- panel width handle
@@ -1564,6 +1806,163 @@ pictureShown ed = isJust (activePicture ed) || pageStripOn ed
 pdfSelectTool :: Editor -> Bool
 pdfSelectTool ed = pageViewOn ed && maybe False ((== PageDragSelect) . pvDrag) (edPageView ed)
 
+------------------------------------------------------------------------------
+-- The hint bar (nano-style, the bottom row)
+
+-- | One entry of the hint bar: the key as shown, what it does, and the key
+-- a left click on it presses ('Nothing': a gesture or a group of keys,
+-- drawn but inert). The click goes through the hub's 'dispatchKey' like the
+-- key itself, so every guard the key meets (read-only views, a picture
+-- being written, the completion popup, the crop frame) applies to it too.
+data Hint = Hint
+  { hintKey   :: !String
+  , hintLabel :: !String
+  , hintPress :: !(Maybe Key)
+  } deriving (Eq, Show)
+
+-- | The hint bar's entries for what has the focus and what the active
+-- document shows. The renderer draws them and the mouse presses them, both
+-- through 'hintLayout'.
+hintItems :: Editor -> [Hint]
+hintItems ed
+  | edFocus ed == FSearch =
+      maybe id (\ss -> if ssShowReplace ss
+                         then (++ [k "A+R" "ReplaceAll" (KAltChar 'r'), k "^\x21b5" "ReplaceFile" KModEnter]) else id) (edSearch ed)
+      [ k "\x21b5" "Search/Open" KEnter, k "Tab" "Field" KTab, inert "\x2191\x2193" "Move"
+      , inert "\x2190\x2192" "Fold", k "A+C" "Case" (KAltChar 'c'), k "A+W" "Word" (KAltChar 'w')
+      , k "A+X" "Regex" (KAltChar 'x'), k "A+D" "InDocs" (KAltChar 'd'), k "A+H" "Replace" (KAltChar 'h')
+      , k "Esc" "Editor" KEsc ]
+  | edFocus ed == FExplorer =
+      [ inert "\x2191\x2193" "Move", k "\x21b5" "Open" KEnter, k "Ins" "New" (KInsert noMods)
+      , k "F2" "Rename" (KFn 2 noMods), k "Del" "Delete" (KDelete noMods), k "." "Hidden" (KChar '.')
+      , k "^B" "Editor" (KCtrlChar 'b'), menu ]
+  | pageStripOn ed =
+      [ k "PgDn" "Scroll" (KPageDown noMods), k "]" "NextPage" (KChar ']'), inert "+-" "Zoom"
+      , k "W" "FitPage" (KChar 'w'), k "S" (if selTool then "Zoom" else "Select") (KChar 's') ]
+      ++ [ k "^C" "Copy" (KCtrlChar 'c') | hasSel ] ++
+      [ k "^G" "GoToPage" (KCtrlChar 'g'), k "A+T" "Text" (KAltChar 't'), menu ]
+  | pageViewOn ed =
+      [ k "PgDn" "Page" (KPageDown noMods), inert "+-" "Zoom", k "W" "FitWidth" (KChar 'w')
+      , k "S" (if selTool then "Zoom" else "Select") (KChar 's') ]
+      ++ [ k "^C" "Copy" (KCtrlChar 'c') | hasSel ] ++
+      [ k "^G" "GoToPage" (KCtrlChar 'g'), k "A+T" "Text" (KAltChar 't'), menu ]
+  | isJust (edPdf ed) =
+      [ inert "[ ]" "Page", k "^G" "GoToPage" (KCtrlChar 'g'), k "^F" "Find" (KCtrlChar 'f')
+      , k "F3" "FindNext" (KFn 3 noMods), k "^C" "Copy" (KCtrlChar 'c'), open, quit, menu ]
+  -- The container reading views are read-only, so the editing hints below
+  -- would all be lies. What they offer instead is what they can do: turn
+  -- the unit they are divided into, and show the archive underneath.
+  | isJust (edSheets ed) =
+      [ inert "[ ]" "Sheet", k "^G" "GoToSheet" (KCtrlChar 'g'), k "^C" "Copy" (KCtrlChar 'c')
+      , k "A+T" "Archive" (KAltChar 't'), open, close, quit, menu ]
+  -- The formatted view, whether it came from .rtf markup or from a
+  -- container. Both scroll and select; only the way *out* of them differs,
+  -- so only that hint does.
+  | Just rd <- edRtf ed =
+      [ inert "[ ]" "Chapter" | Rtf.rtfSectionCount rd > 0 ] ++
+      [ k "^G" "GoTo" (KCtrlChar 'g') | Rtf.rtfSectionCount rd > 0 ] ++
+      [ inert "\x2191\x2193" "Scroll", inert "drag" "Select", k "^F" "Find" (KCtrlChar 'f')
+      , k "^C" "Copy" (KCtrlChar 'c')
+      , k "A+T" (if isJust (edDocx ed) then "Pages" else if Rtf.rtfDerived rd then "Archive" else "Markup") (KAltChar 't')
+      , open, close, quit, menu ]
+  | otherwise = case edImage ed of
+      Just idoc | editingImage ed, isJust (adCrop (idAnno idoc)) ->
+        -- (all but ^S fit 80 columns: Alt+drag is how to turn a frame with
+        -- no room outside its corners)
+        [ inert "drag" "Frame", inert "A+drag" "Turn", inert "[]{}" "Rotate", inert "\x2190\x2192" "Move"
+        , k "Bksp" "Reset" KBackspace, k "\x21b5" "Apply" KEnter, k "Esc" "Cancel" KEsc, save ]
+      Just idoc | editingImage ed -> case adDraft (idAnno idoc) of
+        Just DText{} ->
+          [ k "\x21b5" "Place" KEnter, k "S+\x21b5" "NewLine" KModEnter, k "Bksp" "Erase" KBackspace
+          , k "Esc" "Cancel" KEsc ]
+        _ ->
+          [ inert "drag" "Draw", inert "PMLAROTN" "Tool", k "X" "Crop" (KChar 'x'), k "C" "Colour" (KChar 'c')
+          , inert "[]" "Size", k "F" "Fill" (KChar 'f'), k "^Z" "Undo" (KCtrlChar 'z'), k "^C" "Copy" (KCtrlChar 'c')
+          , save, k "E" "Done" (KChar 'e') ]
+      Just idoc | isNothing (idVec idoc) ->
+        [ k "E" "Edit" (KChar 'e') | imageEditable ed ] ++
+        [ k "a" (picViewHint ed idoc) (KChar 'a'), k "^C" "CopyImage" (KCtrlChar 'c') ] ++
+        [ save | edModified ed ] ++
+        [ open, close, quit, menu ]
+      Just idoc ->
+        [ k "a" (picViewHint ed idoc) (KChar 'a'), open, close
+        , k "^PgUp" "PrevFile" (KPageUp noMods { modCtrl = True }), quit, menu ]
+      Nothing -> case edCsv ed of
+        Just _ ->
+          [ k "Enter" "Edit" KEnter, k "Tab" "Next" KTab, inert "A+\x2191\x2193" "Row"
+          , inert "A+\x2190\x2192" "Col", k "^Del" "DelRow" (KDelete noMods { modCtrl = True })
+          , k "A+Bksp" "DelCol" (KAltChar '\DEL'), save, k "A+T" "Text" (KAltChar 't') ]
+        Nothing ->
+          [ save, open, k "^F" "Find" (KCtrlChar 'f'), k "^G" "Go To" (KCtrlChar 'g')
+          , k "^Z" "Undo" (KCtrlChar 'z'), k "^X" "Cut" (KCtrlChar 'x'), k "^V" "Paste" (KCtrlChar 'v')
+          , quit, menu ]
+  where
+    k key lbl press = Hint key lbl (Just press)
+    inert key lbl = Hint key lbl Nothing
+    menu  = k "F10" "Menu" (KFn 10 noMods)
+    open  = k "^O" "Open" (KCtrlChar 'o')
+    close = k "^W" "Close" (KCtrlChar 'w')
+    quit  = k "^Q" "Quit" (KCtrlChar 'q')
+    save  = k "^S" "Save" (KCtrlChar 's')
+    selTool = maybe False ((== PageDragSelect) . pvDrag) (edPageView ed)
+    hasSel = maybe False (isJust . pvSel) (edPageView ed)
+
+-- | Where the hint bar's entries go on a row @width@ cells wide: from column
+-- 1, the key, a space, the label, then two spaces; measured in cells
+-- ('strCells': the arrows and @↵@ are one cell, a wide glyph two). Each
+-- entry comes with its first column and the cells of it that are drawn:
+-- an entry the row cuts keeps only what shows, and one starting past the
+-- edge is left out. The renderer draws exactly these and 'hintHit' presses
+-- exactly these, so the two cannot disagree.
+hintLayout :: Int -> [Hint] -> [(Int, Int, Hint)]
+hintLayout width = go 1
+  where
+    go _ [] = []
+    go col (h : rest)
+      | col >= width = []
+      | otherwise =
+          let full = strCells (hintKey h) + 1 + strCells (hintLabel h)
+          in (col, min full (width - col), h) : go (col + full + 2) rest
+
+-- | The key a click at column @col@ of a @width@-cell hint row presses: an
+-- entry with a key to press, over a cell of it that is drawn, and only when
+-- the whole key text is drawn (a cut @F1@ of @F10@ would say the wrong key).
+hintHit :: Int -> [Hint] -> Int -> Maybe Key
+hintHit width hs col =
+  case [ p | (c, w, h) <- hintLayout width hs, Just p <- [hintPress h]
+           , col >= c, col < c + w, c + strCells (hintKey h) <= width ] of
+    (p : _) -> Just p
+    []      -> Nothing
+
+-- | Does the hint bar take a press now? It shows; the focus is one whose
+-- keys it lists and that dispatches keys itself (the editor, the search
+-- view, the explorer: over a menu, a dialog or the Open browser a click on
+-- it is a click elsewhere, as on the status bar); and no drag owns the
+-- mouse (a stroke, a pan, a selection or a zoom box released over the bar
+-- ends there without pressing anything, and the pointer does not promise
+-- otherwise).
+hintsTakeMouse :: Editor -> Bool
+hintsTakeMouse ed =
+  edShowHints ed
+    && edFocus ed `elem` [FEdit, FSearch, FExplorer]
+    && isNothing (edCtxMenu ed)
+    && isNothing (edLoading ed) && isNothing (edImageBusy ed)
+    && not (edMouseSelecting ed || edSidebarDrag ed || edScrollDrag ed || edHScrollDrag ed)
+    && isNothing (edPanDrag ed) && isNothing (edCsvColDrag ed) && isNothing (edCsvRowDrag ed)
+    && not (editDragging ed)
+    && maybe True (isNothing . idDrag) (activePicture ed)
+    && maybe True (isNothing . pvBox) (edPageView ed)
+
+-- | The key a mouse event presses on the hint bar: a left press (not a
+-- motion report) on a hint that has one, while the bar takes the mouse.
+hintPressAt :: Editor -> MouseEvent -> Maybe Key
+hintPressAt ed me
+  | mePressed me, not (meDrag me), meButton me == MBLeft
+  , hintsTakeMouse ed, meRow me == loHintRow lo =
+      hintHit (loCols lo) (hintItems ed) (meCol me)
+  | otherwise = Nothing
+  where lo = computeLayout ed
+
 -- | Can the picture be dragged around (Ctrl+drag, middle drag)? When it is
 -- zoomed in, and always in the PDF fit-width column (which scrolls).
 picturePannable :: Editor -> Bool
@@ -1599,6 +1998,7 @@ data Layout = Layout
   , loVBarW      :: !Int        -- ^ Columns reserved on the right for the vertical scrollbar: 1 when @scrollbar-vertical@ is on, 0 when off. Config-static like 'loHBarRow', so it can't oscillate with content either.
   , loStatusRow  :: !Int
   , loHintRow    :: !Int
+  , loToolRow    :: !(Maybe Int) -- ^ Image edit mode's toolbar row, directly above the picture, while it shows ('editingImage'); the picture fits the rows below it.
   } deriving (Show)
 
 computeLayout :: Editor -> Layout
@@ -1619,8 +2019,11 @@ computeLayout ed =
                 else if edShowLineNumbers ed
                   then max 4 (length (show nLines) + 2)
                   else 0
-      textTop = menuH
-      textH0  = rows - menuH - statusH - hintH
+      -- Image edit mode's toolbar takes the first row of the picture's area,
+      -- only while it shows: the picture fits what is left.
+      toolH   = if editingImage ed && not (searchViewActive ed) && rows - menuH - statusH - hintH >= 2 then 1 else 0
+      textTop = menuH + toolH
+      textH0  = rows - menuH - toolH - statusH - hintH
       -- Reserve one row directly above the status bar for the horizontal
       -- scrollbar, when the config enables it, the search view isn't showing,
       -- the active view can actually scroll sideways (CSV, or plain text that
@@ -1655,10 +2058,11 @@ computeLayout ed =
        , loTextWidth = textW
        , loGutter = gutter
        , loContentLeft = sideW
-       , loHBarRow = if wantHBar then Just (menuH + textH) else Nothing
+       , loHBarRow = if wantHBar then Just (textTop + textH) else Nothing
        , loVBarW = vbarW
-       , loStatusRow = menuH + textH + barH
-       , loHintRow = menuH + textH + barH + statusH
+       , loStatusRow = textTop + textH + barH
+       , loHintRow = textTop + textH + barH + statusH
+       , loToolRow = if toolH > 0 then Just menuH else Nothing
        }
 
 pageSize :: Editor -> Int
@@ -2009,6 +2413,24 @@ data Effect
     -- driver round trip rather than a pure toggle, because restoring is file IO
     -- by definition — and it runs the same code path as the startup restore.
     -- It adds; it never closes, so it needs no unsaved-changes prompt.
+  | EffImageOut !ImageOut
+    -- ^ Flatten the active picture's annotations into its pixels and write
+    -- the result: to a file as PNG or JPEG, or to the clipboard as PNG. A
+    -- driver job (render, encode, write); the driver replies via
+    -- 'imageWritten'. Not 'EffSaveTo', which writes a text buffer, nor
+    -- 'EffExportTo', which writes text.
+  | EffImageOutCancel !Int
+    -- ^ Esc while picture write (or crop) @n@ runs: stop it, if it has not
+    -- started writing yet (the driver answers 'imageOutCancelled' or, once
+    -- the file or the clipboard is being written, 'imageOutCancelLate'). A
+    -- cancelled write never touches the file; a cancelled crop is never
+    -- applied.
+  | EffCropImage !CropReq
+    -- ^ Apply a crop to the active picture: flatten its annotations into
+    -- its pixels and cut the frame out of them, on a driver job (it is a
+    -- pass over every pixel). The driver replies via 'cropResult' with the
+    -- new base picture. Input is held meanwhile ('edImageBusy'), Esc cancels
+    -- (through 'EffImageOutCancel', the same number space as writes).
   | EffContainerView !FilePath !Bool
     -- ^ Re-read a ZIP container into the other of its two views and install it
     -- over the active document: 'True' for the archive listing, 'False' for
@@ -2016,6 +2438,52 @@ data Effect
     -- so this is a round trip rather than a pure toggle — which also means the
     -- driver re-sniffs, and a container that has since become unreadable
     -- lands on the listing by the usual fallback rather than by a special case.
+  deriving (Show)
+
+-- | Where 'EffImageOut' sends the picture.
+data ImageTarget
+  = ToFile !FilePath !SaveFmt !Bool
+    -- ^ Path, format, and whether the document becomes that file (Save As)
+    -- rather than a save to its own path.
+  | ToClipboard
+  deriving (Eq, Show)
+
+-- | One picture write: where, the picture model it is of (its epoch: a
+-- Revert or a crop in between makes a new one), and the picture it contains
+-- (its base's crop id and its annotations' ids, 'savedKey': they become the
+-- saved point when it lands).
+data ImageOut = ImageOut
+  { imoTarget :: !ImageTarget
+  , imoEpoch  :: !Int
+  , imoState  :: !(Int, Seq Int)
+  , imoReq    :: !Int
+    -- ^ This request's number ('edImageReq'). Only a result carrying the
+    -- number 'edImageBusy' waits for is applied: one for a cancelled or an
+    -- earlier request is dropped, never mistaken for the current one.
+  } deriving (Eq, Show)
+
+-- | One crop to apply ('EffCropImage'): the request number (shared with
+-- picture writes: 'edImageBusy' waits for it), the picture model it is of,
+-- the frame (as it shows: 'cropEffective', in source pixels), and what to do
+-- once it is applied (the action that asked for it: Save, Save As, Copy, or
+-- leaving the mode; 'Nothing' for Apply itself).
+data CropReq = CropReq
+  { crReq   :: !Int
+  , crEpoch :: !Int
+  , crFrame :: !Frame
+  , crThen  :: !(Maybe MenuAction)
+  } deriving (Eq, Show)
+
+-- | A picture write in progress ('edImageBusy').
+data ImageBusy = ImageBusy
+  { ibReq  :: !Int    -- ^ The request it waits for ('imoReq').
+  , ibNote :: !Text   -- ^ What the status bar says meanwhile.
+  } deriving (Eq, Show)
+
+-- | What the driver did with an encoded picture ('EffImageOut').
+data ImageWritten
+  = WroteFile !Int !(Maybe DiskTime)  -- ^ Bytes written, the file's new mtime.
+  | WroteClipboard !ImageCopyOutcome  -- ^ What the clipboard helper said.
   deriving (Show)
 
 -- | The closed-file part of a workspace Replace All: which files to rewrite on

@@ -14,9 +14,9 @@ lists the modules it documents.
 | File | Covers |
 |---|---|
 | `render-terminal.md` | frame diff, scroll hints, REP, render cache, theme remap, capability probes, OSC 8/22/9 hints, URL opening |
-| `ui-chrome.md` | scroll bars, explorer/browser, config & Settings, menus, status bar, nav history, editing QoL, themes, About/help/manual, syntax highlighting |
+| `ui-chrome.md` | scroll bars, explorer/browser, config & Settings, menus, status bar, hint bar, nav history, editing QoL, themes, About/help/manual, syntax highlighting |
 | `csv.md` | CSV table view and its three caches (`csvWidths`/`csvDirty`/`csvNl`) |
-| `images.md` | image view, PNG/JPEG/GIF/WebP decoders, kitty/sixel overlay, animation |
+| `images.md` | image view (pixels / ASCII / colour), PNG/JPEG/GIF/WebP decoders, kitty/sixel overlay, animation |
 | `jxl.md` | JPEG XL decoder **and the parallelism rules every decoder follows** |
 | `vector.md` | SVG view, `Scene`/`Geom` contract, rasteriser, fonts, `Jobs` |
 | `rtf-pager.md` | paged view for huge files, RTF view (selection model) |

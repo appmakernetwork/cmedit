@@ -82,7 +82,7 @@ import qualified Cmedit.Definition as D
 import Cmedit.Deflate (zlibCompressFast)
 import Cmedit.Editor
 import Cmedit.Gfx
-import Cmedit.Image (Image, imgW, imgH, sniffImage, decodeFrames, decodeJPEGScaled, jpegDims, jpegFitScale, scaleRGBA, jpegCostHint, decodePNGParts, pngParRetry, decodeImage, reduceImage)
+import Cmedit.Image (Image, imgW, imgH, imgPix, sniffImage, decodeFrames, decodeJPEGScaled, jpegDims, jpegFitScale, scaleRGBA, jpegCostHint, decodePNGParts, pngParRetry, decodeImage, reduceImage)
 import System.IO.Unsafe (unsafeInterleaveIO)
 import Data.Bits (shiftL, (.|.))
 import Cmedit.Jobs (JobTable, newJobTable, startJobIn, cancelJobIn, forkBackground)
@@ -96,7 +96,13 @@ import Cmedit.Scene (Scene(..))
 import Cmedit.Svg (SvgEnv(..), defaultSvgEnv, parseSvg, parseSvgText, svgFontQueries, svgExternalRefs, sniffSvg)
 import Cmedit.SvgTree (decodeSvgBytes)
 import Cmedit.VecView (VecDoc(..), VecKey(..), SceneSize, rasterVec, rasterNoteList, measureScene, imageRGBA, keepPreviousPlacement, vecBudget, vecDims, vecTruncatedText)
-import Cmedit.Geom (Rect(..))
+import Cmedit.Geom (Rect(..), scaleA, translateA, composeA)
+import Cmedit.ImageEdit
+  ( AnnoDoc(..), AnnoFont(..), Anno(..), Shape(..), SaveFmt(..), emptyAnnoDoc, annoPinned, annoItemsKey
+  , annosCmds, cropView, renderLayers, compositeBS, flattenOnto, fontOf, annoNeedsFont
+  , hasDraftLayer, draftLayerCmds )
+import Cmedit.ImageCrop (Frame(..), cropOutSize, rotateCrop)
+import Cmedit.ImageEncode (encodePng, encodeJpeg, defaultJpegQuality)
 import Cmedit.PageStrip (StripGeom(..), Piece(..), TileKey(..), TileBits(..), HlRect(..))
 import qualified Cmedit.PageStrip as St
 import Cmedit.Pager (PagerDoc(..))
@@ -227,6 +233,7 @@ runTui cfg cfgWarns files readOnly statsOnExit restoreFlag = do
     pointerRef <- newIORef ("default", Nothing)
     themeRef  <- newIORef (Nothing :: Maybe ThemeName)
     gfxRef    <- newIORef (Nothing :: Maybe GfxKey)
+    sixelBoxRef <- newIORef Nothing
     gfxProbeRef  <- newIORef Nothing
     gfxProbedRef <- newIORef False
     gfxTmpRef    <- newIORef (0, 0, Seq.empty)
@@ -247,11 +254,14 @@ runTui cfg cfgWarns files readOnly statsOnExit restoreFlag = do
     vecDrv <- newVecDrv
     imgDecRef <- newIORef Nothing
     reloadRef <- newIORef RIdle
+    annoDrv <- EditDrv <$> newIORef pixelMouseOff <*> newIORef False <*> newIORef Nothing <*> newIORef Nothing
+                       <*> newTVarIO (0, OutDone)
     let drv = Drv loadQ searchQ searchGen defGen dirMtimes focused recentsRef sessionRef quickGen
-                  capsRef pointerRef themeRef gfxRef gfxProbeRef gfxProbedRef gfxTmpRef renderCacheRef
+                  capsRef pointerRef themeRef gfxRef sixelBoxRef gfxProbeRef gfxProbedRef gfxTmpRef renderCacheRef
                   lintGen lintFpRef lintAvRef lintRunRef
                   lintLastRef journalDir journalsRef journalFpRef journalWarnRef
                   journalLastRef journalRunRef journalGate stats jobsRef vecDrv imgDecRef reloadRef
+                  annoDrv
     src       <- mkHandleSource stdin
     clickRef  <- newIORef (ClickState 0 (-1) (-1) 0)
     mainTid   <- myThreadId
@@ -261,7 +271,7 @@ runTui cfg cfgWarns files readOnly statsOnExit restoreFlag = do
     installInterruptHandlers mainTid
 
     -- Background reader: parse keys and enqueue them.
-    void $ forkIO $ readerLoop src q clickRef
+    void $ forkIO $ readerLoop src q clickRef (adrMouse annoDrv)
     -- Probe which external linters are installed (off the main thread; the
     -- result arrives as an SMLintAvail message). The root, when a workspace
     -- folder was opened, lets node-local tools in node_modules/.bin be found.
@@ -878,12 +888,13 @@ enterScreen ed = do
            <> hideCursor <> clearScreen <> setTitle (windowTitle ed)
            -- Capability probes: background colour (theme=auto), pixel
            -- geometry (image aspect), XTVERSION (SGR fingerprint), kitty
-           -- graphics, the REP behaviour probe, and DA1 (sixel; also a fence
+           -- graphics, the REP behaviour probe, SGR-Pixels mouse reports
+           -- (DECRQM 1016, for image edit mode), and DA1 (sixel; also a fence
            -- every terminal answers). Replies arrive interleaved with keys
            -- and are decoded to KReply events; a terminal that answers none
            -- of them simply keeps every fallback behaviour.
            <> queryBg <> queryCellPx <> queryTextPx <> queryVersion
-           <> kittyGfxProbe <> kittyZlibProbe <> repProbe <> queryDA1
+           <> kittyGfxProbe <> kittyZlibProbe <> repProbe <> queryPixelMouse <> queryDA1
   hFlush stdout
 
 leaveScreen :: IO ()
@@ -906,8 +917,8 @@ data ClickState = ClickState !Double !Int !Int !Int
 doubleClickSecs :: Double
 doubleClickSecs = 0.4
 
-readerLoop :: ByteSource -> TQueue Key -> IORef ClickState -> IO ()
-readerLoop src q clickRef = go
+readerLoop :: ByteSource -> TQueue Key -> IORef ClickState -> IORef PixelMouse -> IO ()
+readerLoop src q clickRef pixRef = go
   where
     go = do
       -- No parse error may end this thread: it is the only reader, and
@@ -915,7 +926,10 @@ readerLoop src q clickRef = go
       -- 'KUnknown', which is the EOF sentinel.)
       k0 <- (nextKey src >>= evaluate)
               `catch` \(_ :: ErrorCall) -> pure (KUnknown [0])
-      k  <- annotateClicks clickRef k0
+      -- SGR-Pixels reports (image edit mode) become cells here, for every
+      -- handler; the pixels ride along in 'mePx' ('pixelMouseStep').
+      k1 <- atomicModifyIORef' pixRef (\pm -> pixelMouseStep pm k0)
+      k  <- annotateClicks clickRef k1
       atomically (writeTQueue q k)
       case k of
         KUnknown [] -> pure ()    -- EOF
@@ -956,6 +970,12 @@ data Drv = Drv
       --   zoom) re-shapes the pointer where it already is.
   , drvTheme     :: !(IORef (Maybe ThemeName)) -- ^ The theme whose cursor colour (OSC 12) is current.
   , drvGfx       :: !(IORef (Maybe GfxKey))    -- ^ The pixel-image placement currently on screen, if any.
+  , drvSixelBox  :: !(IORef (Maybe (Int, Int, Int, Int)))
+      -- ^ The cells (top, left, width, height) the single-picture sixel
+      --   placement on screen covers, if 'gfxOverlay' placed one: when the
+      --   next placement covers other cells (a crop, a zoom, an undo) or
+      --   none, 'renderNow' repaints these ('damageRect'), since sixel
+      --   pixels outlive the blank cells under them.
   , drvGfxProbe  :: !(IORef (Maybe (KittyLocalKind, String, Double)))
       -- ^ Active i=32 local-transport probe object, unlinked on error, timeout or exit.
   , drvGfxProbed :: !(IORef Bool)              -- ^ True once the i=32 local-transport probe has been sent.
@@ -1006,7 +1026,43 @@ data Drv = Drv
       --   while it runs, cleared only by the result for the same request.
   , drvReload    :: !(IORef ReloadState)
       -- ^ Where the automatic reload of the active file stands ('maybeAutoReload').
+  , drvEdit      :: !EditDrv
+      -- ^ Image edit mode's driver state.
   }
+
+-- | The driver's half of image edit mode (the model is "Cmedit.ImageEdit").
+data EditDrv = EditDrv
+  { adrMouse :: !(IORef PixelMouse)
+      -- ^ SGR-Pixels mouse reports (mode 1016), shared with the reader
+      --   thread: the main thread says what it asked for and the cell size
+      --   ('pixelMouseUpkeep'), the reader follows the terminal's DECRPM
+      --   replies and turns pixel reports into cells ('pixelMouseStep').
+  , adrFontAsked :: !(IORef Bool)
+      -- ^ The text face has been looked for ('annoFontUpkeep'; once a session).
+  , adrDraft :: !(IORef (Maybe (Int, Int, Int)))
+      -- ^ Kitty: the drawing in progress on screen, as a layer of its own
+      --   over the picture ('editDraftOverlay'): the picture's epoch, the
+      --   annotation state's generation it shows, and its tile count.
+  , adrBase :: !(IORef (Maybe (GfxKey, BS.ByteString)))
+      -- ^ Sixel: the last payload's picture with its committed annotations,
+      --   before the drawing in progress is burned in, so each step of a
+      --   drag repaints from it instead of re-rendering every annotation.
+      --   Held only while image edit mode shows ('editBaseUpkeep').
+  , adrOut :: !(TVar (Int, OutPhase))
+      -- ^ The latest picture write ('EffImageOut'): its request number and
+      --   how far it got. The gate between Esc and the write: the job
+      --   commits to writing and Esc cancels in one transaction each, so a
+      --   cancelled write never touches the file and a write that has begun
+      --   is never reported as cancelled.
+  }
+
+-- | A picture write's progress ('adrOut').
+data OutPhase
+  = OutEncoding   -- ^ Flattening and encoding: Esc may still stop it.
+  | OutWriting    -- ^ Committed: the file (or the clipboard) is being written.
+  | OutCancelled  -- ^ Stopped by Esc before it wrote anything.
+  | OutDone       -- ^ Nothing in flight.
+  deriving (Eq, Show)
 
 -- | The automatic reload's progress on the active document's file.
 data ReloadState
@@ -1063,6 +1119,9 @@ data JobKind = JSearch | JDefs | JQuickOpen | JLoad | JReplace | JJournal
              | JStripTile !Int -- ^ One band of a page for the PDF fit-width layout (several slots run at once).
              | JPdfGlyphs  -- ^ A PDF page's positioned characters, for the select tool.
              | JReload     -- ^ An automatic reload's read of a file that changed on disk.
+             | JImgExport  -- ^ An edited picture flattened and encoded (Save, Save As, Copy Image).
+             | JImgCrop    -- ^ A crop: the picture's annotations flattened in, the frame cut out.
+             | JAnnoFont   -- ^ The face image edit mode's text is drawn with.
   deriving (Eq, Ord, Show)
 
 -- | The driver's half of the vector-picture view (plan 0034). Everything here
@@ -1125,10 +1184,16 @@ data StripOut = StripOut
   , soFrame  :: !(Maybe String)   -- ^ The composite's identity (shown), when one is up.
   , soHl     :: !(Maybe [HlRect]) -- ^ The highlight layer's rectangles (absolute device pixels), when one is up.
   , soHlUp   :: !Bool             -- ^ The highlight swatches are uploaded.
+  , soSixBox :: !(Maybe (Int, Int, Int, Int))
+    -- ^ The cells (top, left, width, height) a sixel composite on screen
+    --   covers: when none covers them next frame (a menu, cells chosen with
+    --   @a@, the single-page layout), 'renderNow' repaints them
+    --   ('damageRect'), since sixel pixels outlive the cells under them
+    --   (the gaps between pages are blank cells in both frames).
   }
 
 emptyStripOut :: StripOut
-emptyStripOut = StripOut M.empty M.empty stripFirstId Nothing Nothing False
+emptyStripOut = StripOut M.empty M.empty stripFirstId Nothing Nothing False Nothing
 
 -- | Kitty image ids of the fit-width layout's bands (the single-picture
 -- overlay is id 1, a client-driven animation 1..n), and of the highlight.
@@ -1193,11 +1258,17 @@ data GfxKey = GfxKey
   , gkPx   :: !(Int, Int)               -- ^ Cell pixel size in effect.
   , gkKind :: !GfxKind
   , gkScene :: !Int                     -- ^ A vector picture's scene id (0 for a bitmap): a re-parse re-places.
+  , gkEpoch :: !Int                     -- ^ The picture model ('idEpoch'): a crop, or undoing one, re-places.
   , gkDen   :: !Int                     -- ^ The bitmap's decode scale ('idDen'): a refined decode re-places.
   , gkHl    :: ![HlRect]                -- ^ Sixel only: highlights burned into the payload
                                         --   (absolute device pixels): the rubber band of a
                                         --   drag, the PDF select tool's lines. Kitty draws
                                         --   them as a layer of their own ('hlOverlay').
+  , gkAnno  :: !(Int, Int, Bool)        -- ^ A bitmap's committed annotations ('annoItemsKey')
+                                        --   and whether the text face is in: a change re-places.
+  , gkDraft :: !Int                     -- ^ Sixel only: the generation of the drawing in progress,
+                                        --   burned into the payload (-1: none). Kitty draws it as
+                                        --   a layer of its own ('editDraftOverlay').
   , gkFrame :: !Int                     -- ^ Displayed animation frame. Static under
                                         --   real kitty (the terminal loops natively);
                                         --   the editor's tick steps it elsewhere —
@@ -1306,6 +1377,15 @@ data SearchMsg
       --   document's content as of the given edit counter, and how many writes
       --   failed. Journals that were skipped because the document had been
       --   saved meanwhile are in neither number.
+  | SMImageOut   !ImageOut !(Either String ImageWritten)
+      -- ^ A picture write's outcome ('EffImageOut'): written to its file or
+      --   the clipboard, or why not. Applied only if it is the request input
+      --   is waiting for ('imageOutResult').
+  | SMCropped    !CropReq !(Either String Image)
+      -- ^ A crop's new base picture ('EffCropImage'), or why there is none.
+      --   Applied only if it is the request input is waiting for ('cropResult').
+  | SMAnnoFont   !(Maybe AnnoFont)
+      -- ^ The face image edit mode's text is drawn with (Nothing: none found).
   | SMReloaded   !FilePath !(Maybe DiskTime) !(Maybe LoadOutcome)
       -- ^ An automatic reload's read finished ('maybeAutoReload'): the mtime
       --   it was started for, and what the file now opens as, or Nothing when
@@ -1488,18 +1568,20 @@ eventLoop editorRef prevRef titleRef q drv _src = do
           let msgs = msg : rest
           mapM_ handleSearchMsg msgs
           ed <- readIORef editorRef
-          -- A lint result for the active file, or fresh availability while the
-          -- settings dialog is open, must repaint even when no panel is shown.
-          let lintRepaint = any (lintAffectsView ed) msgs
-          when (searchViewActive ed || edFocus ed == FDefPick || edFocus ed == FQuickOpen
-                  || lintRepaint) $
-            renderNow drv editorRef prevRef titleRef
-          -- Detection completing (SMLintAvail) changes the fingerprint, which
-          -- arms the initial lint for a file opened before any keystroke.
-          mlint' <- maybeArmLint mlint
-          mjour' <- maybeArmJournal mjour
-          idle' <- armIdle
-          loop pollT mlint' mjour' idle'
+          -- A picture save that was the last step of a quit ends the session.
+          if edQuit ed then pure () else do
+            -- A lint result for the active file, or fresh availability while the
+            -- settings dialog is open, must repaint even when no panel is shown.
+            let lintRepaint = any (lintAffectsView ed) msgs
+            when (searchViewActive ed || edFocus ed == FDefPick || edFocus ed == FQuickOpen
+                    || lintRepaint) $
+              renderNow drv editorRef prevRef titleRef
+            -- Detection completing (SMLintAvail) changes the fingerprint, which
+            -- arms the initial lint for a file opened before any keystroke.
+            mlint' <- maybeArmLint mlint
+            mjour' <- maybeArmJournal mjour
+            idle' <- armIdle
+            loop pollT mlint' mjour' idle'
         -- Advance the spinner(s) / About animation one frame.
         Tick -> do
           writeIORef tickRef Nothing
@@ -1557,7 +1639,10 @@ eventLoop editorRef prevRef titleRef q drv _src = do
         -- before a single repaint (so held keys / fast typing never lag).
         GotKey k -> do
           rest <- atomically (flushTQueue q)
-          keep <- applyBatch (coalesceDrags (k : rest))
+          -- (not while editing a picture: every step of a freehand stroke is a point
+          -- of it, not a stale position)
+          edNow <- readIORef editorRef
+          keep <- applyBatch ((if editingImage edNow then id else coalesceDrags) (k : rest))
           if keep
             then do
               -- A resize (or any path that moved the paged view without going
@@ -1688,6 +1773,20 @@ eventLoop editorRef prevRef titleRef q drv _src = do
       -- A finished write-behind pass. The model is told which journals now
       -- hold which version, so a document edited while its journal was being
       -- written stays stale and is rewritten by the next tick.
+      -- A picture write finished (the job wrote it: 'EffImageOut'). A result
+      -- for a request input no longer waits for is dropped by the model.
+      SMImageOut out res -> do
+        ed <- readIORef editorRef
+        when (imageOutCurrent out ed) $ do
+          let (ed1, effs) = imageOutResult out res ed
+          ed' <- performEffects drv effs ed1
+          writeIORef editorRef ed'
+      SMCropped cr res -> do
+        ed <- readIORef editorRef
+        let (ed1, effs) = cropResult cr res ed
+        ed' <- performEffects drv effs ed1
+        writeIORef editorRef ed'
+      SMAnnoFont mf -> modifyIORef' editorRef (annoFontLoaded mf)
       SMReloaded path mt res -> do
         let next = case res of
               Just (OutText _ _) -> RIdle
@@ -1735,6 +1834,9 @@ eventLoop editorRef prevRef titleRef q drv _src = do
       SMImgDecoded {} -> True
       SMFontsReady    -> True
       SMReloaded {}   -> True
+      SMImageOut {}   -> True
+      SMCropped {}    -> True
+      SMAnnoFont {}   -> True
       _               -> False
 
     -- Re-arm the lint debounce when the fingerprint changed since last time
@@ -2148,6 +2250,9 @@ perform drv eff ed = let loadQ = drvLoadQ drv in case eff of
         (==) <$> canonicalizeSafe p <*> canonicalizeSafe path
       _               -> pure False
     if | own && isJust (exportSuggestion ed) -> pure ed { edStatus = exportOverSourceMsg }
+       -- A picture's own file, however it was spelled: that is Ctrl+S, which
+       -- asks before an original is replaced.
+       | own && bufferlessImage (edImage ed) -> let (ed1, effs) = imageSave ed in performEffects drv effs ed1
        | exists && not own -> pure (askOverwrite path ed)
        | otherwise -> let (ed1, effs) = saveAsTo path ed in performEffects drv effs ed1
 
@@ -2155,6 +2260,123 @@ perform drv eff ed = let loadQ = drvLoadQ drv in case eff of
   -- leave the open document alone. Deliberately not 'onSaved' — nothing about
   -- the workbook or PDF this came from has been saved, and marking it so would
   -- be a lie the modified flag then carried around.
+  -- Flatten the picture's annotations into its pixels and encode it, on a
+  -- job (a large picture takes a while); 'SMImageOut' brings the bytes back
+  -- to the loop, which writes them. Input is held meanwhile ('edImageBusy').
+  EffImageOut out -> let
+      what = case imoTarget out of
+        ToFile p _ _ -> "Could not save " ++ takeFileName p ++ ": "
+        ToClipboard  -> ""
+      refuse why = let (ed1, effs) = imageOutResult out (Left (what ++ why)) ed
+                   in performEffects drv effs ed1
+    in case edImage ed of
+    Just idoc | isNothing (idVec idoc), idEpoch idoc == imoEpoch out -> do
+      let annos = toList (adItems (idAnno idoc))
+          font = fontOf (edAnnoFont ed)
+          img = idImage idoc
+          (w, h) = (imgW img, imgH img)
+          -- annotations are in full-resolution pixels; a reduced decode is
+          -- written at its own size
+          den = fromIntegral (max 1 (idDen idoc)) :: Double
+          view = scaleA (1 / den) (1 / den)
+          encode pix = case imoTarget out of
+            ToFile _ SaveJpeg _ -> encodeJpeg w h defaultJpegQuality pix
+            _                   -> encodePng w h pix
+          gate = adrOut (drvEdit drv)
+          req = imoReq out
+          post r = atomically (writeTQueue (drvSearchQ drv) (SMImageOut out r))
+      -- text and number badges are drawn with the face: never write them
+      -- without it
+      if any annoNeedsFont annos && isNothing font
+        then refuse "there is no font to draw the text and numbers with"
+        else do
+          atomically (writeTVar gate (req, OutEncoding))
+          -- Flatten and encode (Esc may stop this: nothing is touched yet),
+          -- then commit, then write. The commit and Esc's cancel are one
+          -- transaction each ('OutPhase'), so a cancelled request never
+          -- writes and a committed one is always reported. The write runs
+          -- here too, off the event loop: the clipboard helper or a slow
+          -- disk cannot freeze the screen.
+          startJob drv JImgExport $ do
+            r <- trySync (evaluate (flattenOnto font view w h (imgPix img) annos >>= encode))
+            case r of
+              Left e -> post (Left (what ++ show e))
+              Right (Left err) -> post (Left (what ++ err))
+              Right (Right bs) -> do
+                go <- BS.length bs `seq` atomically (do
+                  (q, ph) <- readTVar gate
+                  if q == req && ph == OutEncoding
+                    then writeTVar gate (q, OutWriting) >> pure True
+                    else pure False)
+                when go $ do
+                  res <- trySync $ case imoTarget out of
+                    ToFile path _ _ -> fmap (\(n, mt) -> WroteFile n mt) <$> saveBytes path bs
+                    ToClipboard -> Right . WroteClipboard <$> copyImageToClipboard bs
+                  atomically (writeTVar gate (req, OutDone))
+                  post $ case res of
+                    Left e -> Left (what ++ show e)
+                    Right (Left err) -> Left (what ++ err)
+                    Right (Right wr) -> Right wr
+          pure ed
+    _ -> refuse "the picture changed before it could be written"
+
+  -- Apply a crop: flatten the annotations into the picture's pixels and
+  -- cut the frame out of them, on a job ('JImgCrop'). 'SMCropped' brings the
+  -- new picture back; input is held meanwhile ('edImageBusy'). Esc stops it
+  -- through the same gate as a write (it never reaches a writing phase, so
+  -- a cancel always wins and the result, if it comes, is dropped).
+  EffCropImage cr -> case edImage ed of
+    Just idoc | isNothing (idVec idoc), idEpoch idoc == crEpoch cr -> do
+      let annos = toList (adItems (idAnno idoc))
+          font = fontOf (edAnnoFont ed)
+          img = idImage idoc
+          (w, h) = (imgW img, imgH img)
+          dd = max 1 (idDen idoc)
+          den = fromIntegral dd :: Double
+          view = scaleA (1 / den) (1 / den)
+          f = crFrame cr
+          -- the frame in the decoded pixels (at 1/den): its centre and half
+          -- size, and the output at the decode's scale of the cut's size
+          (fw, fh) = cropOutSize f
+          out = ((fw + dd - 1) `div` dd, (fh + dd - 1) `div` dd)
+          gate = adrOut (drvEdit drv)
+          post r = atomically (writeTQueue (drvSearchQ drv) (SMCropped cr r))
+      atomically (writeTVar gate (crReq cr, OutEncoding))
+      startJob drv JImgCrop $ do
+        r <- trySync $ do
+          let res = do
+                pix <- flattenOnto font view w h (imgPix img) annos
+                rotateCrop img { imgPix = pix } (frCx f / den, frCy f / den)
+                           (fromIntegral fw / (2 * den), fromIntegral fh / (2 * den)) out (frDeci f)
+          case res of
+            Left e -> pure (Left e)
+            Right o -> imgPix o `seq` pure (Right o)
+        post (either (Left . show) id r)
+      pure ed
+    _ -> let (ed1, effs) = cropResult cr (Left "the picture changed before the crop could be applied") ed
+         in performEffects drv effs ed1
+
+  -- Esc while a picture write runs: stop it if it has not begun writing
+  -- (then nothing was touched); once it has, it finishes and is reported.
+  EffImageOutCancel req -> do
+    let gate = adrOut (drvEdit drv)
+    stopped <- atomically $ do
+      (q, ph) <- readTVar gate
+      if q == req && ph == OutEncoding
+        then writeTVar gate (q, OutCancelled) >> pure True
+        else pure False
+    if stopped
+      then do
+        cancelJob drv JImgExport
+        cancelJob drv JImgCrop
+        pure (imageOutCancelled req ed)
+      else do
+        -- not encoding: writing (it will report), or already finished with
+        -- its result queued; either way the result settles it
+        (q, ph) <- readTVarIO gate
+        pure $ if q == req && ph == OutWriting then imageOutCancelLate req ed
+               else ed
+
   EffExportTo path txt -> do
     res <- saveFile path Utf8 Cmedit.TextBuffer.LF True (fromText txt)
     pure $ case res of
@@ -5435,6 +5657,7 @@ renderNow drv editorRef prevRef titleRef = do
   vectorUpkeep drv editorRef
   imageUpkeep drv editorRef
   ed0 <- readIORef editorRef
+  annoFontUpkeep drv ed0
   prev <- readIORef prevRef
   caps <- readIORef (drvCaps drv)
   -- Refresh the highlight-state cache and keep the refreshed editor, so the
@@ -5460,8 +5683,10 @@ renderNow drv editorRef prevRef titleRef = do
   -- one and the image view is unobstructed; re-placed only when its identity
   -- changes or a full redraw invalidated the terminal's copy.
   gkBefore <- readIORef (drvGfx drv)
+  sixBefore <- readIORef (drvSixelBox drv)
   overlay0 <- gfxOverlay drv caps ed (isNothing prev)
   gkAfter <- readIORef (drvGfx drv)
+  sixAfter <- readIORef (drvSixelBox drv)
   -- The PDF fit-width layout's bands, then the highlight layer (a drag's
   -- rubber band, the select tool's lines) over whichever picture is up.
   -- Either is told when the single-picture overlay just deleted every image.
@@ -5471,11 +5696,27 @@ renderNow drv editorRef prevRef titleRef = do
         (Just a, Just b) -> a { gkFrame = gkFrame b } == b
         _ -> False
       wiped = isNothing prev || (isJust overlay0 && not swapOnly)
+  stripSixBefore <- soSixBox <$> readIORef (vdrStrip (drvVec drv))
   stripPart <- stripOverlay drv caps ed wiped
+  stripSixAfter <- soSixBox <$> readIORef (vdrStrip (drvVec drv))
+  -- A sixel picture re-placed over other cells (smaller after a crop or a
+  -- zoom, or gone: cells chosen with @a@, a menu over the fit-width
+  -- composite): its old pixels stay on the terminal's screen until the
+  -- cells over them are written, and those cells may be blank in both
+  -- frames, so the diff is told they are unknown. They are repainted, then
+  -- the new placement (later in this frame) goes over its own cells.
+  let damage before after p = case before of
+        Just old | after /= Just old -> damageRect old p
+        _ -> p
+      prevDiff = fmap (damage stripSixBefore stripSixAfter . damage sixBefore sixAfter) prev
   hlPart <- hlOverlay drv caps ed wiped
-  let overlay = case (overlay0, stripPart, hlPart) of
-        (Nothing, Nothing, Nothing) -> Nothing
-        _ -> Just (fromMaybe mempty overlay0 <> fromMaybe mempty stripPart <> fromMaybe mempty hlPart)
+  draftPart <- editDraftOverlay drv caps ed wiped
+  pixPart <- pixelMouseUpkeep drv caps ed
+  editBaseUpkeep drv ed
+  let overlay = case (overlay0, stripPart, hlPart, draftPart) of
+        (Nothing, Nothing, Nothing, Nothing) -> Nothing
+        _ -> Just (fromMaybe mempty overlay0 <> fromMaybe mempty stripPart <> fromMaybe mempty hlPart
+                   <> fromMaybe mempty draftPart)
       (overlayPart, cursorFix) = case overlay of
         Nothing -> (mempty, mempty)
         Just b  ->
@@ -5487,8 +5728,9 @@ renderNow drv editorRef prevRef titleRef = do
   -- The whole frame — diff, title, cursor colour, graphics — goes out inside
   -- one synchronized-output block so the terminal commits it atomically.
   emit (beginSync
+          <> pixPart
           <> cursorColorPart
-          <> renderFrame (renderCapsOf caps) prev scr
+          <> renderFrame (renderCapsOf caps) prevDiff scr
           <> titlePart
           <> overlayPart
           <> cursorFix
@@ -5527,8 +5769,10 @@ gfxOverlay drv caps ed fullRedraw = do
     (Just _, Nothing) -> do
       -- The picture left the screen (doc switch, overlay opened, zoom drag):
       -- delete any kitty placement; a sixel one is simply painted over by
-      -- the cell fallback as the diff repaints those cells.
+      -- the cell fallback as the diff repaints those cells (all of them:
+      -- 'renderNow' repaints the cells it covered, 'drvSixelBox').
       writeIORef (drvGfx drv) Nothing
+      writeIORef (drvSixelBox drv) Nothing
       pure (Just kittyGfxDeleteAll)
     (mprev, Just key)
       | mprev == Just key && not fullRedraw -> pure Nothing
@@ -5545,6 +5789,107 @@ gfxOverlay drv caps ed fullRedraw = do
                 _         -> Nothing
           writeIORef (drvGfx drv) (Just key)
           Just <$> placeGfxIO drv caps ed key prevFrame
+
+------------------------------------------------------------------------------
+-- Image edit mode's driver side
+
+-- | Look for the face text annotations are drawn with, the first time
+-- image edit mode shows ('annoFontWanted'), on a job: it may wait for the
+-- system font walk. The answer comes back as 'SMAnnoFont'.
+annoFontUpkeep :: Drv -> Editor -> IO ()
+annoFontUpkeep drv ed = when (annoFontWanted ed) $ do
+  let ref = adrFontAsked (drvEdit drv)
+  asked <- readIORef ref
+  unless asked $ do
+    writeIORef ref True
+    let fp = vdrFonts (drvVec drv)
+        req = (FS.fontRequest "sans-serif") { FS.frBold = True }
+    startJob drv JAnnoFont $ do
+      r <- trySync $ do
+        mfiles <- providerFiles 10000000 fp
+        case mfiles of
+          Just files -> fontFor fp files req
+          Nothing    -> pure Nothing
+      let mf = case r of
+            Right (Just (k, f)) -> Just (AnnoFont k f)
+            _                   -> Nothing
+      atomically (writeTQueue (drvSearchQ drv) (SMAnnoFont mf))
+
+-- | Pixel-precise pointer reports while image edit mode's canvas takes the
+-- mouse ('editCanvasLive': not while a menu, a dialog or a panel has it),
+-- when the startup probe said the terminal can switch SGR-Pixels (1016) and
+-- the cell size is known (the reader divides by it). Returns what to emit
+-- with this frame: the switch, then a DECRQM for 1016 whose reply is the
+-- reader's cue to read reports the new way ('pixelMouseStep'), so reports
+-- already in flight are never mis-scaled. Everything but the canvas is
+-- hit-tested in cells either way: the reader converts every report.
+pixelMouseUpkeep :: Drv -> TermCaps -> Editor -> IO Builder
+pixelMouseUpkeep drv caps ed = do
+  let ref = adrMouse (drvEdit drv)
+      want = editCanvasLive ed && tcPixelMouse caps && isJust (edCellPx ed)
+      cell = fromMaybe (0, 0) (edCellPx ed)
+      (rows, cols) = edSize ed
+  pm <- readIORef ref
+  if pmWant pm == want && pmCell pm == cell && pmGrid pm == (cols, rows) then pure mempty else do
+    atomicModifyIORef' ref (\p -> (p { pmWant = want, pmCell = cell, pmGrid = (cols, rows) }, ()))
+    pure $ if pmWant pm == want then mempty   -- only the geometry moved
+           else (if want then enablePixelMouse else disablePixelMouse) <> queryPixelMouse
+
+-- | Sixel's cached base ('adrBase') is a whole payload's pixels: it serves
+-- the drags of image edit mode and is let go as soon as the mode is not what
+-- shows (left, another document, the picture closed).
+editBaseUpkeep :: Drv -> Editor -> IO ()
+editBaseUpkeep drv ed = unless (editingImage ed) $ do
+  let ref = adrBase (drvEdit drv)
+  cur <- readIORef ref
+  when (isJust cur) (writeIORef ref Nothing)
+
+-- | Kitty image ids of the drawing-in-progress layer's tiles.
+draftImgId :: Int -> Int
+draftImgId i = 99970 + i
+
+-- | The drawing in progress (a drag, a message being typed) on kitty: drawn
+-- over the picture as a layer of its own, clipped to the picture, so a drag
+-- re-sends only that and never the picture under it. Re-drawn when the
+-- annotation state's generation moves; gone with the draft. Sixel burns the
+-- draft into its payload instead ('placeGfxIO').
+editDraftOverlay :: Drv -> TermCaps -> Editor -> Bool -> IO (Maybe Builder)
+editDraftOverlay drv caps ed wiped = do
+  let ref = adrDraft (drvEdit drv)
+  prev0 <- readIORef ref
+  let prev = if wiped then Nothing else prev0   -- a delete-all took it already
+      clearPrev = case prev of
+        Just (_, _, n) -> foldMap (kittyDeleteImage . draftImgId) [0 .. n - 1]
+        Nothing        -> mempty
+      want = case edImage ed of
+        Just idoc | tcKittyGfx caps, isJust (edCellPx ed), imageOverlayWanted ed
+                  , isNothing (idVec idoc), hasDraftLayer (idAnno idoc) -> Just idoc
+        _ -> Nothing
+  case want of
+    Nothing -> do
+      writeIORef ref Nothing
+      pure (if isJust prev then Just clearPrev else Nothing)
+    Just idoc
+      | Just (ep, g, _) <- prev, ep == idEpoch idoc, g == adGen (idAnno idoc) -> pure Nothing
+      | otherwise -> do
+          let (cw, ch) = overlayCellPx ed
+              ((bx, by, bw, bh), (cx, cy, cwd, chd)) = pictureBox ed idoc
+              boxW = max 1 (round bw); boxH = max 1 (round bh)
+              x0 = round bx :: Int; y0 = round by :: Int
+              view = scaleA (bw / fromIntegral (max 1 cwd)) (bh / fromIntegral (max 1 chd))
+                       `composeA` translateA (fromIntegral (-cx)) (fromIntegral (-cy))
+              scale = bw / fromIntegral (max 1 cwd)
+              (tiles, _) = renderLayers view boxW boxH
+                             (draftLayerCmds (fontOf (edAnnoFont ed)) (edAnnoPrefs ed) scale (idAnno idoc))
+          batchId <- beginGfxBatch drv
+          parts <- forM (zip [0 ..] tiles) $ \(i, (x, y, img)) -> do
+            pay <- encodeKittyFrame drv batchId caps (imageRGBA img) ZlibUntried
+            let ax = x0 + x; ay = y0 + y
+            pure (kittyTransmit (draftImgId i) (imgW img, imgH img) pay
+                  <> kittyPlaceAt (draftImgId i) 1 (ay `div` ch, ax `div` cw) (ax `mod` cw, ay `mod` ch)
+                                  (0, 0, imgW img, imgH img) 2)
+          writeIORef ref (Just (idEpoch idoc, adGen (idAnno idoc), length tiles))
+          pure (Just (clearPrev <> mconcat parts))
 
 -- | The cell pixel size the overlay geometry uses (8×16 when unknown).
 overlayCellPx :: Editor -> (Int, Int)
@@ -5711,7 +6056,7 @@ stripOverlay drv caps ed wiped = do
       -- after a delete-all they are gone; after a full redraw they may not be
       pre = if wiped then foldMap kittyDeleteImage (M.elems (soIds so0)) else mempty
       teardown = do
-        writeIORef (vdrStrip v) so { soIds = M.empty, soPlaced = M.empty, soFrame = Nothing }
+        writeIORef (vdrStrip v) so { soIds = M.empty, soPlaced = M.empty, soFrame = Nothing, soSixBox = Nothing }
         pure (Just (pre <> foldMap kittyDeleteImage (M.elems (soIds so))
               <> (if isJust (soFrame so) && tcKittyGfx caps then kittyDeleteImage 1 else mempty)))
   case stripState ed of
@@ -5751,7 +6096,8 @@ stripOverlay drv caps ed wiped = do
               (keep, gone) = M.partitionWithKey (\k _ -> M.member k (pvTiles pv)) ids
               free = foldMap kittyDeleteImage (M.elems gone)
           writeIORef (vdrStrip v) so { soIds = keep, soPlaced = M.filterWithKey (\i _ -> i `elem` M.elems keep) placedNow
-                                     , soNextId = if next > 2000000000 then stripFirstId else next, soFrame = Nothing }
+                                     , soNextId = if next > 2000000000 then stripFirstId else next, soFrame = Nothing
+                                     , soSixBox = Nothing }
           let out = pre <> dropComposite <> ups <> unplace <> moves <> free
               quiet = M.null gone && M.null (M.difference ids (soIds so)) && M.null (M.difference (soPlaced so) placedNow)
                       && all (\(i, pl) -> M.lookup i (soPlaced so) == Just pl) (M.toList placedNow)
@@ -5765,7 +6111,9 @@ stripOverlay drv caps ed wiped = do
             let desk = if tcKittyGfx caps then Nothing else Just (0x3A, 0x3A, 0x3A)
                 rgba = St.composeView g pan pieces look keysOf hls desk
                 freeTiles = foldMap kittyDeleteImage (M.elems (soIds so))
-            writeIORef (vdrStrip v) so { soIds = M.empty, soPlaced = M.empty, soFrame = Just frameKey }
+            writeIORef (vdrStrip v) so { soIds = M.empty, soPlaced = M.empty, soFrame = Just frameKey
+                                       , soSixBox = if tcKittyGfx caps then Nothing
+                                                    else Just (top, left, loTextWidth lo, loTextHeight lo) }
             if tcKittyGfx caps
               then do
                 batchId <- beginGfxBatch drv
@@ -5775,13 +6123,13 @@ stripOverlay drv caps ed wiped = do
               else do
                 recordGfxStat drv (fromIntegral (BS.length rgba)) "sixel"
                 pure (Just (sixelPlace (top, left) (sgViewW g, sgViewH g) rgba))
-    _ | M.null (soIds so) && isNothing (soFrame so) -> writeIORef (vdrStrip v) so >> pure (if wiped && not (M.null (soIds so0)) then Just pre else Nothing)
+    _ | M.null (soIds so) && isNothing (soFrame so) -> writeIORef (vdrStrip v) so { soSixBox = Nothing } >> pure (if wiped && not (M.null (soIds so0)) then Just pre else Nothing)
       -- Covered for a moment (a menu, a dialog): the bands only lose their
       -- placements, so closing it re-places them without re-sending a pixel.
       | pageStripOn ed && isNothing (soFrame so) ->
-          if M.null (soPlaced so) then writeIORef (vdrStrip v) so >> pure (if wiped then Just pre else Nothing)
+          if M.null (soPlaced so) then writeIORef (vdrStrip v) so { soSixBox = Nothing } >> pure (if wiped then Just pre else Nothing)
           else do
-            writeIORef (vdrStrip v) so { soPlaced = M.empty }
+            writeIORef (vdrStrip v) so { soPlaced = M.empty, soSixBox = Nothing }
             pure (Just (pre <> foldMap kittyDeletePlacements (M.keys (soPlaced so))))
       | otherwise -> teardown
 
@@ -5807,8 +6155,16 @@ wantGfx caps ed = do
               , gkPx   = cellPxKey ed
               , gkKind = kind
               , gkScene = maybe 0 vdSceneId (idVec idoc)
+              , gkEpoch = idEpoch idoc
               , gkDen = idDen idoc
               , gkHl = if kind == GfxSixel then pictureHighlights caps ed else []
+              , gkAnno = case idVec idoc of
+                  Nothing -> let (n, l) = annoItemsKey (idAnno idoc)
+                             in (n, l, n > 0 && isJust (fontOf (edAnnoFont ed)))
+                  Just _  -> (0, -1, False)
+              , gkDraft = case idVec idoc of
+                  Nothing | kind == GfxSixel, hasDraftLayer (idAnno idoc) -> adGen (idAnno idoc)
+                  _ -> -1
               , gkFrame = idFrame idoc
               }
 
@@ -5835,11 +6191,13 @@ vecPlacement drv caps ed mprev key = do
       writeIORef (drvGfx drv) (Just key)
       case gkKind key of
         GfxKitty -> do
+          writeIORef (drvSixelBox drv) Nothing
           batchId <- beginGfxBatch drv
           pay <- encodeKittyFrame drv batchId caps (vrRaw vr) (vrZlib vr)
           recordGfxStat drv (kittyPayloadWireBytes pay) (kittyPayloadMode pay)
           pure (Just (kittyPlacePayload (row, col) (cols, rows) (pxW, pxH) pay))
         GfxSixel -> do
+          writeIORef (drvSixelBox drv) (Just (sixelFootprint key (row, col) (pxW, pxH)))
           recordGfxStat drv (fromIntegral (BS.length (vrRaw vr))) "sixel"
           pure (Just (sixelPlace (row, col) (pxW, pxH) (burnHighlights ed (row, col) (pxW, pxH) (gkHl key) (vrRaw vr))))
     -- Nothing to place yet (still rendering) or ever (refused, failed): the
@@ -5850,7 +6208,17 @@ vecPlacement drv caps ed mprev key = do
       | keepPreviousPlacement samePlace failed (fmap (const ()) <$> look) -> pure Nothing
       | otherwise -> do
           writeIORef (drvGfx drv) Nothing
+          writeIORef (drvSixelBox drv) Nothing
           pure (Just kittyGfxDeleteAll)
+
+-- | The cells a sixel picture placed at cell @(row, col)@, @pxW × pxH@
+-- pixels drawn 1:1, covers: whole cells at the key's cell size, or the
+-- whole text area when the cell size is unknown (the placement assumed one,
+-- so its extent in cells is a guess).
+sixelFootprint :: GfxKey -> (Int, Int) -> (Int, Int) -> (Int, Int, Int, Int)
+sixelFootprint key (row, col) (pxW, pxH) = case gkPx key of
+  (cw, ch) | cw > 0, ch > 0 -> (row, col, (pxW + cw - 1) `div` cw, (pxH + ch - 1) `div` ch)
+  _ -> gkGeom key
 
 -- Scale the cropped source to the fitted pixel size and emit the placement.
 -- A multi-frame image on real kitty ('edGfxKittyAnim') uploads the whole
@@ -5865,7 +6233,7 @@ vecPlacement drv caps ed mprev key = do
 -- terminal deliberately shows a still (see 'imageKittyAnim').
 placeGfxIO :: Drv -> TermCaps -> Editor -> GfxKey -> Maybe Int -> IO Builder
 placeGfxIO drv caps ed key prevFrame = case edImage ed of
-  Nothing -> pure mempty
+  Nothing -> writeIORef (drvSixelBox drv) Nothing >> pure mempty
   Just idoc -> do
     let (_, _, cw, ch) = gkCrop key
         -- The fit is the full-resolution crop's; the pixels come from the
@@ -5883,13 +6251,34 @@ placeGfxIO drv caps ed key prevFrame = case edImage ed of
         -- sixel draws 1:1, so it keeps the fitted size and is upsampled.
         shrink = minimum [ 1.0, fromIntegral dcw / fromIntegral (max 1 pxW0)
                          , fromIntegral dch / fromIntegral (max 1 pxH0) ] :: Double
+        -- Annotations are drawn at the size they are shown at, so a picture
+        -- carrying them is sent at the fitted size, not shrunk to its decode.
+        ad = if isNothing (idVec idoc) then idAnno idoc else emptyAnnoDoc
+        annos = toList (adItems ad)
+        font = fontOf (edAnnoFont ed)
         (pxW, pxH)
-          | gkKind key == GfxKitty, shrink < 1 =
+          | gkKind key == GfxKitty, shrink < 1, null annos =
               (max 1 (min dcw (round (fromIntegral pxW0 * shrink))), max 1 (min dch (round (fromIntegral pxH0 * shrink))))
           | otherwise = (pxW0, pxH0)
         frames = idFrames idoc
         nFrames = length frames
         kittyAnim = gkKind key == GfxKitty && nFrames > 1 && isNothing (idCrop idoc)
+                    && not (annoPinned ad)   -- an edited animation is a still
+        -- the committed annotations painted over the scaled crop
+        withAnnos rgba
+          | null annos = rgba
+          | otherwise = compositeBS pxW pxH rgba
+              (fst (renderLayers (cropView (gkCrop key) pxW pxH) pxW pxH (annosCmds font annos)))
+        -- sixel: the drawing in progress too (kitty layers it: 'editDraftOverlay'),
+        -- the crop frame included
+        withDraft rgba
+          | hasDraftLayer ad =
+              let (_, _, gcw, _) = gkCrop key
+                  scale = fromIntegral pxW / fromIntegral (max 1 gcw)
+              in compositeBS pxW pxH rgba
+                   (fst (renderLayers (cropView (gkCrop key) pxW pxH) pxW pxH
+                           (draftLayerCmds font (edAnnoPrefs ed) scale ad)))
+          | otherwise = rgba
         -- 1-based image id of an animation frame in the client-driven scheme.
         frameId f = (f `mod` nFrames) + 1
         -- Shrink the common frame resolution so the whole upload fits the
@@ -5907,6 +6296,8 @@ placeGfxIO drv caps ed key prevFrame = case edImage ed of
           | nFrames > maxGfxTmpCount = caps { tcKittyShm = False }
           | otherwise                = caps
         useAltTransport = tcKittyShm animCaps || tcKittyZlib animCaps
+    writeIORef (drvSixelBox drv)
+      (if gkKind key == GfxSixel then Just (sixelFootprint key (row, col) (pxW, pxH)) else Nothing)
     case gkKind key of
       GfxKitty
         | kittyAnim, edGfxKittyAnim ed, not useAltTransport -> do
@@ -5948,13 +6339,24 @@ placeGfxIO drv caps ed key prevFrame = case edImage ed of
             pure (kittyClientAnimPayload (row, col) (cols, rows) (apxW, apxH)
                                          (gkFrame key `mod` nFrames) animPay)
         | otherwise -> do
-            let rgba = scaleRGBA img dcrop pxW pxH
+            let rgba = withAnnos (scaleRGBA img dcrop pxW pxH)
             batchId <- beginGfxBatch drv
             pay <- encodeKittyFrame drv batchId caps rgba ZlibUntried
             recordGfxStat drv (kittyPayloadWireBytes pay) (kittyPayloadMode pay)
             pure (kittyPlacePayload (row, col) (cols, rows) (pxW, pxH) pay)
       GfxSixel -> do
-        let rgba = burnHighlights ed (row, col) (pxW, pxH) (gkHl key) (scaleRGBA img dcrop pxW pxH)
+        -- While editing, the picture with its committed annotations is
+        -- kept, so a drag's every step burns only the draft into a copy.
+        let baseKey = key { gkDraft = -1, gkHl = [] }
+            baseRef = adrBase (drvEdit drv)
+        cached <- readIORef baseRef
+        base <- case cached of
+          Just (k, bs) | k == baseKey -> pure bs
+          _ -> do
+            let bs = withAnnos (scaleRGBA img dcrop pxW pxH)
+            writeIORef baseRef (if editingImage ed then Just (baseKey, bs) else Nothing)
+            pure bs
+        let rgba = burnHighlights ed (row, col) (pxW, pxH) (gkHl key) (withDraft base)
         recordGfxStat drv (fromIntegral (pxW * pxH * 4)) "sixel"
         pure (sixelPlace (row, col) (pxW, pxH) rgba)
 

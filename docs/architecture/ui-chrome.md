@@ -114,13 +114,80 @@ themes, About/help/manual, and highlighting (`Cmedit.Syntax`).
   dynamic menus break. `entriesFor`/`pruneEntries`: Window from open files;
   Table View only for `.csv`/`.tsv`; Delete only with a selection; Revert
   only when `revertAvailable`; Save All only with >1 file and unsaved
-  edits; the image view drops `imageDisabledFind`.
+  edits it would write (`saveAllDocs`: never an edited picture); the
+  image view drops `imageDisabledFind`. A bitmap picture drops
+  Cut/Paste/Select All (`dropPictureText`) and keeps **Edit Image** only
+  when `imageEditable` (`dropEditImage`); `relabelEntry` turns Copy into
+  **Copy Image** and Edit Image into **Done Editing** while the mode shows.
 - `runAction` guards the same actions so shortcuts (Ctrl+F/R/G, F3) are
-  inert too.
+  inert too. It first settles a picture's drawing in progress
+  (`editSettle`; not for Undo). On a bitmap, `pictureAction` intercepts
+  Undo/Redo (the edits': annotations and crops), Copy (Copy Image), Save
+  and Save As (picture writes, a pending crop applied first) before
+  anything else, and turns the text-only ones into
+  a note.
+- **Image edit toolbar** (`Render.drawEditToolbar`): a row in `thMenuBar`
+  under the menu bar (`loToolRow`), painted across the whole row (over the
+  explorer panel and the scroll-bar column too), laid out from `loTextLeft`
+  by `ImageEdit.toolbarLayout`, which clicks and the pointer shape share
+  (`toolbarHit`: a hand over a button). The active tool and the fill toggle
+  draw in `thMenuActive`; swatches are true-colour cells, the selected one
+  marked `‹›`; the `#` well holds the custom colour (painted in it once
+  there is one: a click picks it, or edits it when it is already current),
+  so picking a colour never changes the bar's width; the tool letters (the
+  shortcuts) are underlined. The status
+  bar describes the tool in use; the hint bar lists the mode's keys (a
+  message being typed has its own, and so does a crop frame: `A+drag`
+  Turn, the fallback for turning it when no room shows outside its
+  corners, see `images.md`), and outside the mode a picture's hint
+  bar offers `E Edit` only when `imageEditable`. While a crop frame is
+  up the row is the crop bar instead (see `images.md`, "Crop and
+  straighten"): its "Crop" label and Apply (the default, Enter) in
+  `thMenuActive`, Cancel plain, the angle readout at a fixed width. `[RO]` is not shown on an
+  imageEditable picture. Custom colour: `DKAnnoColor` (`mkAnnoColor`, a hex
+  field; a bad value keeps the dialog open).
 - Mnemonics: `&` in titles and items (`F&ind`). `parseMnemonic`,
   `menuTitleDisp`, `menuAccelFor` via `mnemonicChar`. Bar geometry uses the
   display title, never raw `menuTitle`.
 - Menu and Dialog are Editor-independent data: never import `Editor`.
+
+## Hint bar (bottom row)
+- **One list, one layout.** `EditorState.hintItems ed :: [Hint]` (key
+  text, label, `hintPress :: Maybe Key`) is the bar for the focus and the
+  view; `hintLayout width` places it (from column 1: key, a space, the
+  label, two spaces; measured with `strCells`, so `↵`/arrows are one
+  cell and a wide glyph two; an entry the row cuts keeps only the cells
+  that show, one starting past the edge is dropped). `Render.drawHints`
+  draws exactly that and `hintHit` presses exactly that (only over drawn
+  cells, and only when the whole key text is drawn: a cut `F1` of `F10`
+  presses nothing), like `toolbarLayout`/`toolbarHit`.
+- **A click is the key.** The hub's `dispatchKey` checks `hintPressAt`
+  after the drags that own the mouse (image edit stroke, panel width,
+  pan, scroll bars, CSV column/row) and re-dispatches the hint's key, so
+  it meets every guard the key does (`update`'s loading and busy holds
+  come first, then the completion popup, read-only views, the crop
+  frame's own keys). Left press only, as on the status and menu bars;
+  releases and motion go on as before, so a zoom box or a text
+  selection released over the bar ends there without pressing anything.
+- **`hintsTakeMouse`**: the bar shows, the focus is `FEdit`, `FSearch` or
+  `FExplorer` (the views whose keys it lists), no context menu, no load
+  or picture write, and no drag in progress (`edMouseSelecting`, panel,
+  scroll bars, pan, CSV drags, `editDragging`, an image zoom box `idDrag`,
+  a page box `pvBox`). With a menu, dialog or the Open browser up the
+  press goes to their handler: a click elsewhere, which closes the menu.
+  `pointerShapeFor` shows the hand over a pressable hint on the same
+  predicate. There is no hover highlight: no chrome has one.
+- **Adding a hint**: give it the `Key` the input parser produces (Ctrl+x
+  `KCtrlChar 'x'`, Alt `KAltChar`, Alt+Bksp `KAltChar '\DEL'`, F-keys
+  `KFn n noMods`, Ctrl+PgUp `KPageUp` with `modCtrl`, Ctrl/Shift+Enter
+  `KModEnter`); gestures (`drag Draw`) and key groups (`[ ] Page`, `+-`,
+  `PMLAROTN`) are `Nothing`. A clickable hint whose key does nothing in
+  its view is a lie the click exposes: fix the handler (the image view
+  ignored Ctrl+PgUp/PgDn although the SVG bar offered `^PgUp`).
+- The image view's `a` hint names the view the key goes to on a pixel
+  terminal (`picViewHint`, see `images.md`).
+- Check: `test/HintBarSpec.hs`; `docs/plans/bench/pty_hints.py click`,
+  `dragown`.
 
 ## Stale files & Revert
 - Docs record disk mtime (`edDiskMtime`/`docDiskMtime`). Opening a menu

@@ -249,9 +249,23 @@ module Cmedit.Editor
   , setGfxCaps
   , imageOverlayActive
   , imageOverlayWanted
+  , PicView(..)
+  , picView
+  , picPixels
+  , nextPicView
+  , setPicView
+  , cyclePicView
+  , picViewName
+  , picViewHint
   , tickVecClock
   , pointerShapeFor
   , pointerShapeAt
+  , Hint(..)
+  , hintItems
+  , hintLayout
+  , hintHit
+  , hintPressAt
+  , hintsTakeMouse
   , urlAtMouse
     -- * Layout (shared with the renderer)
   , Layout(..)
@@ -471,6 +485,37 @@ module Cmedit.Editor
   , openGoTo
   , gotoLine
   , captureDoc
+    -- * Image edit mode
+  , imageEditable
+  , editingImage
+  , activeAnno
+  , annoFontWanted
+  , annoFontLoaded
+  , pictureBox
+  , pointerSrc
+  , toggleImageEdit
+  , imageSave
+  , imageSaveAsFlow
+  , copyPicture
+  , imageOutDone
+  , imageCopied
+  , pictureSeed
+  , pictureTarget
+  , ImageOut(..)
+  , ImageTarget(..)
+  , ImageBusy(..)
+  , ImageWritten(..)
+  , imageOutResult
+  , imageOutCurrent
+  , imageOutCancelled
+  , imageOutCancelLate
+  , editCanvasLive
+  , editDragging
+  , editSettle
+  , saveAllDocs
+  , cropping
+  , cropResult
+  , CropReq(..)
   ) where
 
 import Data.Char (isAlpha, isAlphaNum, isSpace, isDigit)
@@ -521,6 +566,12 @@ import Cmedit.Csv (CsvView(..))
 import qualified Cmedit.Csv as Csv
 import Cmedit.About (aboutCanvasH, aboutCanvasMinW, aboutTotalFrames)
 import Cmedit.Clipboard (CopyOutcome(..))
+import Cmedit.ImageEdit
+  ( AnnoDoc(..), AnnoPrefs(..), Draft(..), Tool(..), TbItem(..), CropDraft(..), toolForKey, palette, pickColor, cycleColor
+  , CropDrag(..), setSize, colorName, rgbHex, parseHexColor, toolbarHit, maxTextChars, cropKey, cropBarOf
+  , cropGrab, cropHandleTol )
+import Cmedit.ImageCrop (Handle(..))
+import Cmedit.Geom (Pt(..))
 import Cmedit.Image (Image(..), ImgMode(..), renderImage, viewFit)
 import Cmedit.Link (urlSpans)
 import Cmedit.Syntax (HlCache, CommentSyntax(..), langComment, langForPath)
@@ -536,13 +587,17 @@ import Cmedit.EditorFind
 -- shortcuts (open/close/quit/menus/help) are delegated so the user is never
 -- trapped, and text-editing keys are swallowed (the doc is read-only).
 handleImageKey :: Key -> ImageDoc -> Editor -> (Editor, [Effect])
+handleImageKey key idoc ed
+  | isNothing (idVec idoc), adOn (idAnno idoc) = handleImageEditKey key idoc ed
 handleImageKey key idoc ed = case key of
   -- An SVG's picture sits over its editable source: the keys that would edit
   -- the buffer behind it say where the source is instead.
   KCtrlChar c | isVec, c `elem` ("xvkhacdj_/ " :: String) -> noEff ed { edStatus = svgSourceNote }
   KPaste _ | isVec -> noEff ed { edStatus = svgSourceNote }
-  KChar c | c == 'a' || c == 'A' ->
-      noEff (refreshImage (setImgMode (otherMode (idMode idoc)) ed))
+  -- E: edit the picture (where the terminal can show it in pixels).
+  KChar c | not isVec, c == 'e' || c == 'E' -> toggleImageEdit ed
+  -- a: pixels, ASCII, colour (just the two cell styles without pixels)
+  KChar c | c == 'a' || c == 'A' -> noEff (cyclePicView ed)
   KMouse me   -> noEff (handleImageMouse me idoc ed)
   -- Esc: zoom back out to the whole image if zoomed in, else normal Esc.
   KEsc | isJust (idCrop idoc) -> noEff (refreshImage (zoomFull ed))
@@ -551,13 +606,254 @@ handleImageKey key idoc ed = case key of
   KFn _ _     -> handleEditKey key ed
   -- Alt+Left/Right navigation history works from the image view too.
   KArrow _ m | hasAlt m -> handleEditKey key ed
+  -- Ctrl+PgUp/PgDn switch files, as everywhere.
+  KPageUp m   | hasCtrl m -> handleEditKey key ed
+  KPageDown m | hasCtrl m -> handleEditKey key ed
   KEsc        -> handleEditKey key ed
   KChar _ | isVec -> noEff ed { edStatus = svgSourceNote }
   KEnter  | isVec -> noEff ed { edStatus = svgSourceNote }
+  -- Ctrl+Shift+S: a picture's Save As writes a PNG or JPEG of it.
+  KCtrlShiftChar _ | not isVec -> handleEditKey key ed
   _           -> noEff ed
-  where otherMode HalfBlock = Ascii
-        otherMode Ascii     = HalfBlock
-        isVec = isJust (idVec idoc)
+  where isVec = isJust (idVec idoc)
+
+-- | Keys in image edit mode (see "Cmedit.ImageEdit"). While a message is being
+-- typed the printable keys are its text; otherwise single letters pick the
+-- tool, the colour and the size, as in a paint program. Everything global
+-- (menus, Ctrl shortcuts, file switching) still goes through
+-- 'handleEditKey', whose Ctrl+Z / Ctrl+C / Ctrl+S reach the picture's own
+-- actions in 'runAction'.
+handleImageEditKey :: Key -> ImageDoc -> Editor -> (Editor, [Effect])
+handleImageEditKey key idoc ed = case adDraft (idAnno idoc) of
+  Just DText{} -> case key of
+    KChar c | messageChar c -> noEff (annoEditText (`T.snoc` c) ed)
+            | otherwise     -> noEff ed
+    KModEnter     -> noEff (annoEditText (`T.snoc` '\n') ed)
+    KCtrlChar 'j' -> noEff (annoEditText (`T.snoc` '\n') ed)
+    KEnter        -> noEff ((annoCommitDraft ed) { edStatus = "" })
+    KBackspace    -> noEff (annoEditText (\t -> if T.null t then t else T.init t) ed)
+    KEsc          -> noEff ((annoCancelDraft ed) { edStatus = "" })
+    KCtrlChar 'z' -> noEff ((annoCancelDraft ed) { edStatus = "" })
+    KPaste t      -> noEff (annoEditText (\cur -> cur <> pasteForMessage (maxTextChars - T.length cur) t) ed)
+    KMouse me     -> handleImageEditMouse me idoc ed
+    KTab          -> noEff ed
+    KArrow _ m | not (hasAlt m) -> noEff ed
+    -- Anything else places the message first, then does what it does.
+    _ -> let ed1 = annoCommitText ed
+         in case edImage ed1 of
+              Just idoc1 -> handleImageEditKey key idoc1 ed1
+              Nothing    -> noEff ed1
+  _ | Just _ <- adCrop (idAnno idoc) -> case key of
+    -- Setting a crop: the frame's keys. Everything global still works;
+    -- the drawing keys wait until the crop is applied or cancelled.
+    KMouse me -> handleImageEditMouse me idoc ed
+    KChar c | c `elem` ("[" :: String) -> noEff (cropRotateAct (-10) ed)
+            | c `elem` ("]" :: String) -> noEff (cropRotateAct 10 ed)
+            | c `elem` ("{" :: String) -> noEff (cropRotateAct (-1) ed)
+            | c `elem` ("}" :: String) -> noEff (cropRotateAct 1 ed)
+            | toLower c == cropKey -> cropApply Nothing ed
+            | c == 'e' || c == 'E' -> toggleImageEdit ed
+            | c == '0' -> noEff ((refreshImage (zoomFull ed)) { edStatus = "Zoom reset to fit" })
+            | otherwise -> noEff ed { edStatus = "Setting a crop \x2014 Enter applies it, Esc cancels it" }
+    KEnter     -> cropApply Nothing ed
+    KEsc       -> noEff (cropCancel ed)
+    KBackspace -> noEff (cropResetAct ed)
+    KArrow dir m | not (hasAlt m) ->
+      let step = if modShift m then 10 else 1
+          (dx, dy) = case dir of
+            DUp -> (0, -step); DDown -> (0, step); DLeft -> (-step, 0); DRight -> (step, 0)
+      in noEff (cropMoveAct dx dy ed)
+    KCtrlChar _      -> handleEditKey key ed
+    KCtrlShiftChar _ -> handleEditKey key ed
+    KAltChar _       -> handleEditKey key ed
+    KFn _ _          -> handleEditKey key ed
+    KArrow _ m | hasAlt m -> handleEditKey key ed
+    _ -> noEff ed
+  _ -> case key of
+    KMouse me -> handleImageEditMouse me idoc ed
+    KChar c | toLower c == cropKey -> noEff (cropBegin ed)
+    KChar c | Just t <- toolForKey c -> pickTool t
+    KChar 'f' -> toggleFill
+    KChar 'F' -> toggleFill
+    KChar 'c' -> colour (cycleColor 1 p)
+    KChar 'C' -> colour (cycleColor (-1) p)
+    KChar d | d >= '1' && d <= '8' -> colour (pickColor (palette !! (fromEnum d - fromEnum '1')) p)
+    KChar '9' | Just c <- apCustom p -> colour (pickColor c p)
+    KChar '#' -> noEff (openAnnoColor ed)
+    KChar c | c `elem` ("[-_" :: String) -> size (-1)
+    KChar c | c `elem` ("]+=" :: String) -> size 1
+    KChar '0' -> noEff ((refreshImage (zoomFull ed)) { edStatus = "Zoom reset to fit" })
+    KChar c | c == 'e' || c == 'E' -> toggleImageEdit ed
+    -- Esc drops a drag in progress, else leaves the mode.
+    KEsc | isJust (adDraft (idAnno idoc)) -> noEff (annoCancelDraft ed)
+         | otherwise -> toggleImageEdit ed
+    KCtrlChar _      -> handleEditKey key ed
+    KCtrlShiftChar _ -> handleEditKey key ed
+    KAltChar _       -> handleEditKey key ed
+    KFn _ _          -> handleEditKey key ed
+    KArrow _ m | hasAlt m -> handleEditKey key ed
+    _ -> noEff ed
+  where
+    p = edAnnoPrefs ed
+    pickTool t = noEff ((setAnnoPrefs p { apTool = t } ed) { edStatus = toolHelp t })
+    toggleFill = noEff (annoRestyle (fillToggled p) ed)
+    colour p' = noEff (annoRestyle p' ed)
+    size d = noEff (annoRestyle (setSize (apSize p + d) p) ed)
+
+-- | What a paste adds to a message being typed: at most @room@ characters,
+-- the line breaks kept and every other control character (C0, DEL, C1)
+-- dropped. Cut to size before it is copied, so a huge paste is never held
+-- whole (the copy detaches the piece kept from the paste's buffer).
+pasteForMessage :: Int -> Text -> Text
+pasteForMessage room t = T.copy (T.take (max 0 room) (T.filter ok t))
+  where ok c = c == '\n' || messageChar c
+
+-- | A character a message may hold (besides its line breaks): none of the
+-- C0 controls, DEL or the C1 controls.
+messageChar :: Char -> Bool
+messageChar c = c >= ' ' && c /= '\DEL' && not (c >= '\x80' && c < '\xa0')
+
+-- | Apply a new colour, size or fill, saying what it now is. A message being
+-- typed takes it at once ('setAnnoPrefs').
+annoRestyle :: AnnoPrefs -> Editor -> Editor
+annoRestyle p' ed =
+  let p = edAnnoPrefs ed
+      msg | apFill p' /= apFill p = if apFill p' then "Boxes and ovals are filled"
+                                                 else "Boxes and ovals are outlined"
+          | apSize p' /= apSize p = T.pack ("Size " ++ show (apSize p'))
+          | otherwise             = "Colour: " <> colorName (apColor p')
+  in (setAnnoPrefs p' ed) { edStatus = msg }
+
+fillToggled :: AnnoPrefs -> AnnoPrefs
+fillToggled p = p { apFill = not (apFill p) }
+
+-- | What a tool does, for the status line when it is picked.
+toolHelp :: Tool -> Text
+toolHelp t = case t of
+  TPen     -> "Pen \x2014 drag to draw freehand"
+  TMarker  -> "Marker \x2014 drag across what to highlight"
+  TLine    -> "Line \x2014 drag from end to end; Ctrl or Shift keeps it to 45\x00B0"
+  TArrow   -> "Arrow \x2014 drag from the tail to the point; Ctrl or Shift keeps it to 45\x00B0"
+  TRect    -> "Box \x2014 drag from corner to corner; F fills it, Ctrl or Shift makes a square"
+  TEllipse -> "Oval \x2014 drag across its box; F fills it, Ctrl or Shift makes a circle"
+  TText    -> "Text \x2014 click where the message goes, then type"
+  TCounter -> "Number \x2014 each click places the next number"
+
+-- | The custom-colour dialog, seeded with the current colour.
+openAnnoColor :: Editor -> Editor
+openAnnoColor ed = openDialog (mkAnnoColor (rgbHex (apColor (edAnnoPrefs ed)))) ed
+
+-- | The mouse in image edit mode: the toolbar row, the wheel (zoom, as
+-- outside the mode), and the left button drawing on the picture. Nothing
+-- here reaches the text handlers.
+--
+-- A drag in progress comes first, wherever the pointer is: its release over
+-- the toolbar row (or anywhere else) still ends it, and nothing else reacts
+-- until it has ended ('dispatchKey' routes every mouse event here meanwhile).
+handleImageEditMouse :: MouseEvent -> ImageDoc -> Editor -> (Editor, [Effect])
+handleImageEditMouse me idoc ed
+  | dragging, isWheel = noEff ed
+  | dragging, meDrag me =
+      -- a motion with no button held means the release was lost (it
+      -- happened outside the window): finish there
+      if meButton me == MBLeft then noEff (dragTo ed) else noEff (releaseAt ed)
+  | dragging, not (mePressed me) = noEff (releaseAt ed)
+  | dragging = noEff ed      -- another button pressed mid-drag
+  | Just tr <- loToolRow lo, meRow me == tr =
+      if pressL then toolbarClick (meCol me - loTextLeft lo) ed else noEff ed
+  -- Alt+wheel turns a crop frame a tenth of a degree a notch.
+  | isWheel, inArea, croppingNow, modAlt (meMods me) =
+      noEff (cropRotateAct (if meButton me == MBWheelUp then -1 else 1) ed)
+  | isWheel =
+      if inArea then noEff (wheelZoom (meButton me == MBWheelUp) row col ed) else noEff ed
+  -- (Alt+press turns the frame: 'cropGrab'.)
+  | pressL, croppingNow = if inArea then noEff (cropPressAct (modAlt (meMods me)) pt scale ed) else noEff ed
+  | pressL = if inArea && onPicture then noEff (annoPress pt scale snap ed) else noEff ed
+  | otherwise = noEff ed
+  where
+    lo = computeLayout ed
+    row = meRow me - loTextTop lo
+    col = meCol me - loTextLeft lo
+    inArea = row >= 0 && row < loTextHeight lo && col >= 0 && col < loTextWidth lo
+    pressL = mePressed me && not (meDrag me) && meButton me == MBLeft
+    (pt, scale) = pointerSrc ed idoc me
+    (cx, cy, cw, ch) = imageCrop idoc
+    onPicture = let Pt x y = pt
+                in x >= fromIntegral cx && x <= fromIntegral (cx + cw)
+                   && y >= fromIntegral cy && y <= fromIntegral (cy + ch)
+    snap = modShift (meMods me) || modCtrl (meMods me)
+    isWheel = meButton me == MBWheelUp || meButton me == MBWheelDown
+    ad = idAnno idoc
+    croppingNow = isJust (adCrop ad)
+    cropDrag = maybe False (isJust . cdDrag) (adCrop ad)
+    drawDrag = case adDraft ad of
+      Just DDrag{} -> True
+      _            -> False
+    dragging = drawDrag || cropDrag
+    dragTo = if cropDrag then cropDragAct snap pt else annoDragTo pt snap
+    releaseAt = if cropDrag then cropReleaseAct snap pt else annoRelease pt snap
+
+-- | End a drag on the picture where it is (its release was lost): a stroke
+-- or a shape is committed, a crop frame stays where it was dragged.
+editEndDrag :: Editor -> Editor
+editEndDrag ed = case activeAnno ed >>= adCrop of
+  Just cd | isJust (cdDrag cd) -> editSettle ed
+  _ -> annoCommitDraft ed
+
+-- | A click on the image edit toolbar, @x@ cells from its left end. Tools and
+-- actions place a message being typed first; the colour, size and fill
+-- restyle it instead.
+toolbarClick :: Int -> Editor -> (Editor, [Effect])
+toolbarClick x ed = case toolbarHit (loTextWidth (computeLayout ed)) p (activeAnno ed >>= cropBarOf) x of
+  Nothing -> noEff ed
+  Just it -> case it of
+    TbTool t   -> noEff ((setAnnoPrefs p { apTool = t } ed1) { edStatus = toolHelp t })
+    TbCrop     -> noEff (cropBegin ed1)
+    TbFill     -> noEff (annoRestyle (fillToggled p) ed)
+    TbSwatch c -> noEff (annoRestyle (pickColor c p) ed)
+    TbCustom   -> case apCustom p of
+      Just c | c /= apColor p -> noEff (annoRestyle (pickColor c p) ed)
+      _                       -> noEff (openAnnoColor ed)
+    TbSizeDown -> noEff (annoRestyle (setSize (apSize p - 1) p) ed)
+    TbSizeUp   -> noEff (annoRestyle (setSize (apSize p + 1) p) ed)
+    TbUndo     -> runAction MAUndo ed   -- (drops a message being typed)
+    TbRedo     -> runAction MARedo ed1
+    TbCopy     -> runAction MACopy ed1
+    TbSave     -> runAction MASave ed1
+    TbDone     -> toggleImageEdit ed1
+    TbRotL     -> noEff (cropRotateAct (-10) ed)
+    TbRotR     -> noEff (cropRotateAct 10 ed)
+    TbCropReset -> noEff (cropResetAct ed)
+    TbApply    -> cropApply Nothing ed
+    TbCancel   -> noEff (cropCancel ed)
+    _          -> noEff ed
+  where
+    p = edAnnoPrefs ed
+    ed1 = annoCommitText ed
+
+-- | Driver callback: what became of a crop ('EffCropImage'), installed by
+-- 'cropDone'. The action that had the crop applied first (Save, Save As,
+-- Copy, Done: 'cropFirst') then carries on as if it had just been asked.
+cropResult :: CropReq -> Either String Image -> Editor -> (Editor, [Effect])
+cropResult cr res ed = case cropDone cr res ed of
+  (ed1, Just a)  -> runAction a ed1
+  (ed1, Nothing) -> noEff ed1
+
+-- | The picture's own Edit and File actions (see 'runAction'): undo and redo
+-- its annotations, copy it, save it. A picture has no text, so the text
+-- actions say what Copy does instead.
+pictureAction :: MenuAction -> Editor -> (Editor, [Effect])
+pictureAction a ed = case a of
+  MAUndo   -> noEff (annoUndoAct ed)
+  MARedo   -> noEff (annoRedoAct ed)
+  MACopy   -> copyPicture ed
+  MASave   -> imageSave ed
+  MASaveAs -> imageSaveAs ed
+  _        -> noEff ed { edStatus = "A picture has no text \x2014 Ctrl+C copies the picture" }
+
+-- | The actions 'pictureAction' answers for a bitmap picture.
+pictureActions :: [MenuAction]
+pictureActions = [MAUndo, MARedo, MACopy, MASave, MASaveAs, MACut, MAPaste, MASelectAll, MADelete]
 
 -- | Keys in the paged read-only view of a too-large file.
 --
@@ -810,8 +1106,7 @@ handlePdfPageKey key pv ed
   KEsc | zoomed   -> noEff (refreshImage (zoomFull ed))
   KChar c | c == 'w' || c == 'W' -> noEff (togglePageFit ed)
   KChar c | c == 's' || c == 'S' -> noEff (togglePageDrag ed)
-  KChar c | c == 'a' || c == 'A' ->
-      noEff (refreshImage (setImgMode (if idMode (pvPic pv) == HalfBlock then Ascii else HalfBlock) ed))
+  KChar c | c == 'a' || c == 'A' -> noEff (cyclePicView ed)
   KMouse me
     | meButton me == MBWheelUp || meButton me == MBWheelDown ->
         let down = meButton me == MBWheelDown
@@ -876,9 +1171,7 @@ handlePageStripKey key pv ed = case key of
        | pvZoom pv /= 1 -> noEff (stripZoomTo 1 (stripCentre ed) ed)
   KChar c | c == 'w' || c == 'W' -> noEff (togglePageFit ed)
   KChar c | c == 's' || c == 'S' -> noEff (togglePageDrag ed)
-  KChar c | c == 'a' || c == 'A' ->
-      let m = if idMode (pvPic pv) == HalfBlock then Ascii else HalfBlock
-      in noEff ed { edPageView = Just pv { pvPic = (pvPic pv) { idMode = m } } }
+  KChar c | c == 'a' || c == 'A' -> noEff (cyclePicView ed)
   KMouse me
     | meButton me == MBWheelUp || meButton me == MBWheelDown ->
         let down = meButton me == MBWheelDown
@@ -1001,7 +1294,19 @@ pruneEntries :: Editor -> [MenuEntry] -> [MenuEntry]
 pruneEntries ed = map (relabelEntry ed)
                     . dropRevert . dropCloseFolder . dropSaveAll . dropImageFind . dropDelete
                     . dropNextProblem . dropLineOps . dropFileProps . dropToggles . dropTV
+                    . dropEditImage . dropPictureText
   where
+    -- Edit Image exists only where it can work: a bitmap picture on a
+    -- terminal that shows pixels.
+    dropEditImage es
+      | imageEditable ed = es
+      | otherwise = tidySeps (filter (\e -> case e of MEItem _ _ MAEditImage -> False; _ -> True) es)
+    -- A picture has no text to cut, paste or select ('pictureAction').
+    dropPictureText es
+      | bufferlessImage (edImage ed) = tidySeps (filter keep es)
+      | otherwise = es
+      where keep (MEItem _ _ a) = a `notElem` [MACut, MAPaste, MASelectAll]
+            keep MESep          = True
     -- Next Problem only appears when it could have something to jump to:
     -- diagnostics are showing, or linting is on with an enabled, installed
     -- linter covering the active file's type.
@@ -1056,7 +1361,7 @@ pruneEntries ed = map (relabelEntry ed)
     -- Save All only appears when more than one file is open and something is
     -- unsaved (there's nothing to "save all" of a single file).
     dropSaveAll es
-      | fileCount ed > 1 && anyDocModified ed = es
+      | fileCount ed > 1 && not (null (saveAllDocs ed)) = es
       | otherwise = filter (\e -> case e of MEItem _ _ MASaveAll -> False; _ -> True) es
     dropCloseFolder es
       | isJust (edExplorer ed) = es
@@ -1209,6 +1514,9 @@ goToUnitOK _ _ = False
 -- Rewrite value-carrying menu labels to show the document's current setting.
 relabelEntry :: Editor -> MenuEntry -> MenuEntry
 relabelEntry ed e = case e of
+  -- A picture's Copy copies the picture (with its annotations).
+  MEItem _ acc MACopy | bufferlessImage (edImage ed) -> MEItem "&Copy Image" acc MACopy
+  MEItem _ acc MAEditImage | editingImage ed -> MEItem "Done Ed&iting" acc MAEditImage
   MEItem _ acc MATogglePageView | pageViewOn ed -> MEItem "&Reflow View" acc MATogglePageView
   MEItem _ acc MAPageFit | pageStripOn ed -> MEItem "Fit Pa&ge" acc MAPageFit
   MEItem _ acc MAPageDrag | maybe False ((== PageDragSelect) . pvDrag) (edPageView ed) -> MEItem "Drag &Zooms" acc MAPageDrag
@@ -1301,8 +1609,16 @@ openDocInfo ed =
 
 runAction :: MenuAction -> Editor -> (Editor, [Effect])
 runAction a ed0 =
-  let ed = leaveMenu ed0
-  in if isJust (edImage ed) && a `elem` imageDisabledFind
+  -- Every action (menu, palette, shortcut, toolbar) settles a picture's
+  -- drawing in progress first: a message being typed is placed, so Save,
+  -- Close, Exit or a switch of file count it ('editSettle'). Undo is the
+  -- exception: it drops the message ('annoUndoAct').
+  let ed = (if a == MAUndo then id else editSettle) (leaveMenu ed0)
+  in if bufferlessImage (edImage ed) && a `elem` pictureActions
+       -- A bitmap picture's Undo/Redo are its annotations', its Copy and
+       -- Save write the picture (keyboard shortcuts included).
+       then pictureAction a ed
+     else if isJust (edImage ed) && a `elem` imageDisabledFind
        -- In-file find is meaningless on a read-only image (also blocks the
        -- keyboard shortcuts Ctrl+F/R/G and F3, which bypass the pruned menu).
        then noEff ed { edStatus = "Not available in image view" }
@@ -1425,6 +1741,7 @@ runAction a ed0 =
        MAAbout      -> noEff (openAbout ed)
        MAHelp       -> noEff (openHelp ed)
        MAManual     -> noEff (openManual ed)
+       MAEditImage   -> toggleImageEdit ed
        MANop        -> noEff ed
 
 toggleWrap :: Editor -> Editor
@@ -1553,6 +1870,11 @@ update :: Key -> Editor -> (Editor, [Effect])
 -- load (the driver applies the result and clears the flag). Resize/EOF are
 -- handled by the driver before reaching here, so they still work.
 update _ ed | isJust (edLoading ed) = noEff ed
+-- Likewise while a picture is being written (Save, Save As, Copy Image): the
+-- document it is encoding must not change under it. Esc stops it.
+update k ed | isJust (edImageBusy ed) = case k of
+  KEsc -> imageOutCancel ed
+  _    -> noEff ed
 -- An over-long paste arrives truncated (the parser caps it rather than letting
 -- the terminal choose how much memory to hand us). Normalise it to a plain
 -- paste here so every consumer — buffer, dialog field, CSV cell, search field —
@@ -1600,6 +1922,16 @@ dispatchKey (KReply _) ed = noEff ed
 -- The explorer's right-click menu captures everything while it is up.
 dispatchKey key ed
   | Just cm <- edCtxMenu ed = handleCtxMenuKey key cm ed
+-- An image edit drag owns the mouse until the button comes up, wherever the
+-- pointer goes (over the toolbar, the explorer, the bars): nothing else may
+-- open, focus or scroll mid-stroke. A fresh left press means the release
+-- was lost (outside the window): the stroke ends where it was, and the press
+-- is handled as usual.
+dispatchKey key ed
+  | KMouse me <- key, editDragging ed, Just idoc <- edImage ed =
+      if mePressed me && not (meDrag me) && meButton me == MBLeft
+        then dispatchKey key (editEndDrag ed)
+        else handleImageEditMouse me idoc ed
 -- A panel-width drag swallows all mouse events until release, whatever the focus.
 dispatchKey key ed
   | KMouse me <- key, edSidebarDrag ed = noEff (sidebarDragMove me ed)
@@ -1619,6 +1951,13 @@ dispatchKey key ed
 -- So does a CSV row-height drag (grabbed on a tall row's gutter handle).
 dispatchKey key ed
   | KMouse me <- key, Just r <- edCsvRowDrag ed = noEff (csvRowDragMove me r ed)
+-- A left press on a hint in the bottom bar presses its key: the key is
+-- dispatched as if typed, so it meets every guard the key would. Releases,
+-- motion and presses elsewhere on the row go on as before ('hintPressAt';
+-- the drags above own the mouse first, so one released over the bar ends
+-- without pressing a hint).
+dispatchKey key ed
+  | KMouse me <- key, Just k <- hintPressAt ed me = dispatchKey k ed
 dispatchKey key ed = case edFocus ed of
   -- The Find/Replace dialogs keep a live match count in their message line;
   -- any key other than Up/Down ends a history-browsing run.
@@ -2125,6 +2464,16 @@ dispatchDialog kind btn d ed = case kind of
                   in if null p then noEff (cancelDialog ed)
                      else (pushNavIfFar (Just p) origin (closeDialog ed), [EffOpen p])
     | otherwise -> noEff (cancelDialog ed)
+  -- A picture's Save As: the name chooses PNG or JPEG. Naming the picture's
+  -- own file is a Ctrl+S (which asks before replacing an original).
+  DKSaveAs
+    | btn == 0, bufferlessImage (edImage ed) ->
+        let p = T.unpack (T.strip (fieldValue 0 d))
+        in if null p then noEff (cancelDialog ed)
+           else case pictureTarget p of
+                  Left msg -> noEff ed { edStatus = msg }
+                  Right p' | Just p' == edPath ed -> imageSave (closeDialog ed)
+                           | otherwise -> (closeDialog ed, [EffSaveAs p'])
   DKSaveAs
     | btn == 0 -> let p = T.unpack (T.strip (fieldValue 0 d))
                   in if null p then noEff (cancelDialog ed)
@@ -2184,6 +2533,15 @@ dispatchDialog kind btn d ed = case kind of
   DKConfirmOverwrite
     | btn == 0, Just p <- edSaveAsTarget ed -> saveAsTo p (closeDialog ed)
     | otherwise -> noEff (cancelDialog ed) { edSaveAsTarget = Nothing }
+  DKConfirmImageSave -> case btn of
+    0 -> imageReplaceConfirmed (closeDialog ed)
+    1 -> noEff (imageSaveAsFlow (closeDialog ed))
+    _ -> noEff (cancelDialog ed)
+  DKAnnoColor
+    | btn == 0 -> case parseHexColor (fieldValue 0 d) of
+        Just c  -> noEff (annoRestyle (pickColor c (edAnnoPrefs ed)) (closeDialog ed))
+        Nothing -> noEff ed { edStatus = "Not a colour \x2014 type #rgb or #rrggbb, e.g. #ff8800" }
+    | otherwise -> noEff (cancelDialog ed)
   DKConfirmReplaceAll
     | btn == 0  -> case edSearch ed of
                      Just ss -> doReplace (S.replaceablePaths ss) (closeDialog ed)
@@ -2241,9 +2599,10 @@ storeReplace d ed = pushReplHist (fieldValue 1 d) $ pushFindHist (fieldValue 0 d
 -- One step of the multi-file quit sequence.
 confirmQuitSeq :: Int -> Editor -> (Editor, [Effect])
 confirmQuitSeq btn ed = case btn of
-  0 -> -- Save this file, then continue to the next unsaved one (via onSaved).
+  0 -> -- Save this file, then continue to the next unsaved one (via onSaved,
+       -- or a picture's 'imageOutDone').
     let ed1 = closeDialog ed
-    in case edPath ed1 of
+    in if bufferlessImage (edImage ed1) then imageSave ed1 else case edPath ed1 of
          Just p  -> (ed1, [EffSaveTo p])
          Nothing -> noEff (saveAsDialogFlow ed1)
   1 -> -- Don't Save: mark this file discarded and move on.
@@ -2255,7 +2614,7 @@ confirmQuitSeq btn ed = case btn of
 confirmClose :: Int -> Editor -> (Editor, [Effect])
 confirmClose btn ed = case btn of
   0 -> let ed1 = (closeDialog ed) { edPendingClose = True }
-       in case edPath ed1 of
+       in if bufferlessImage (edImage ed1) then imageSave ed1 else case edPath ed1 of
             Just p  -> (ed1, [EffSaveTo p])
             Nothing -> noEff (saveAsDialogFlow ed1)
   1 -> noEff (doClose (closeDialog ed))
@@ -2420,15 +2779,51 @@ urlAtMouse me ed
 -- Overlay/panel focus states keep pointerShapeFor's own shapes.
 pointerShapeAt :: MouseEvent -> Editor -> String
 pointerShapeAt me ed
+  -- A load, or a picture write or crop holding input: "wait" everywhere,
+  -- before any of the shapes below says what a press would do.
+  | isJust (edLoading ed) || isJust (edImageBusy ed) = pointerShapeFor ed (meRow me) (meCol me)
   | edFocus ed == FEdit, isJust (urlAtMouse me ed) = "pointer"
   -- Over a picture that can be dragged around, holding Ctrl (or the middle
   -- button) turns the pointer into the hand that will grab it.
   | isNothing (edPanDrag ed), edFocus ed == FEdit, picturePannable ed
-  , modCtrl (meMods me) || meButton me == MBMiddle
+  , (modCtrl (meMods me) && not (editingImage ed)) || meButton me == MBMiddle
   , meRow me >= loTextTop lo, meRow me < loTextTop lo + loTextHeight lo
   , meCol me >= loTextLeft lo, meCol me < loTextLeft lo + loTextWidth lo = "grab"
+  -- Dragging the crop frame: the shape of what the drag took hold of, the
+  -- whole way, wherever the pointer goes (a turn sweeps over edges and the
+  -- inside; the drag owns the mouse).
+  | Just idoc <- edImage ed, Just cd <- adCrop (idAnno idoc), editCanvasLive ed
+  , Just g <- cdDrag cd = case cgHandle g of
+      Just HTurn -> "grabbing"
+      h -> cropHandleShape h
+  -- Setting a crop: what a press would take hold of ('cropGrab', the same
+  -- decision the press makes; the frame turns at most 45°, so the upright
+  -- shapes still point the right way). Turning has no standard pointer:
+  -- the open hand ("grab", closing to "grabbing" while it turns) says
+  -- "take hold of it here and drag", as Excalidraw's rotate handle does.
+  | Just idoc <- edImage ed, Just cd <- adCrop (idAnno idoc), editCanvasLive ed
+  , meRow me >= loTextTop lo, meRow me < loTextTop lo + loTextHeight lo
+  , meCol me >= loTextLeft lo, meCol me < loTextLeft lo + loTextWidth lo =
+      let (pt, scale) = pointerSrc ed idoc me
+          tol = cropHandleTol (fromMaybe (8, 16) (edCellPx ed))
+      in case cropGrab (modAlt (meMods me)) tol scale (imageCrop idoc) pt cd of
+           Just (Just HTurn) -> "grab"
+           Just h -> cropHandleShape h
+           Nothing -> "crosshair"
   | otherwise = pointerShapeFor ed (meRow me) (meCol me)
   where lo = computeLayout ed
+
+-- The pointer over (or dragging) a crop frame's handle: 'Nothing' draws a
+-- new frame.
+cropHandleShape :: Maybe Handle -> String
+cropHandleShape h = case h of
+  Just HMove -> "move"
+  Just (HSide sx sy)
+    | sx /= 0 && sy /= 0 -> if sx == sy then "nwse-resize" else "nesw-resize"
+    | sx /= 0            -> "ew-resize"
+    | otherwise          -> "ns-resize"
+  Just HTurn -> "grab"
+  Nothing -> "crosshair"
 
 -- | Open an http(s) URL via the driver, noting it on the status line (the
 -- hover hint is dropped so the note shows through until the next motion).
