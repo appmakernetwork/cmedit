@@ -23,7 +23,14 @@ sudo apt install fakeroot rpm     # dpkg-deb is already there; rpm provides rpmb
 
 1. Bump `version:` in `cmedit.cabal` (the scripts read it from there) and
    commit as `Version X.Y.Z`.
-2. Build the assets from a clean tree:
+2. Run the full suite, which builds the tests at `-O0` (`make test` uses
+   `-O1`), and check it prints `failed 0`:
+
+   ```sh
+   make test-full
+   ```
+
+3. Build the assets from a clean tree:
 
    ```sh
    make release
@@ -33,8 +40,8 @@ sudo apt install fakeroot rpm     # dpkg-deb is already there; rpm provides rpmb
    into the project root and prints their sizes, SHA-256 sums and the upload
    command. Rebuilding a package after a packaging-only fix:
    `DEB_REVISION=2 make release` / `RPM_RELEASE=2 make release`.
-3. Tag and push: `git tag vX.Y.Z && git push origin main vX.Y.Z`.
-4. Write the notes and publish:
+4. Tag and push: `git tag vX.Y.Z && git push origin main vX.Y.Z`.
+5. Write the notes and publish:
 
    ```sh
    gh release create vX.Y.Z --title 'CMeDit X.Y.Z' --notes-file NOTES.md \

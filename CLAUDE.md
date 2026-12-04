@@ -25,7 +25,8 @@ this file.
 
 ```sh
 make                # optimized ./cmedit (ghc --make -O2)
-make test           # build and run the test suite (./cmedit-test)
+make test           # build (-O1) and run the test suite (./cmedit-test), ~30 s run
+make test-full      # the same suite at -O0 (./cmedit-test-o0), ~4 min run
 make run            # build and launch
 make windows-check  # typecheck against the Windows platform layer (works on Linux)
 make windows        # native Windows build; only on Windows
@@ -49,6 +50,14 @@ make clean
 - Tests are hand-rolled programs (`test/Spec.hs` plus per-area `*Spec.hs`),
   no framework, no per-test selector; it prints `Passed N, failed M` and
   exits non-zero on failure. To run a subset, edit the spec.
+- **`make test` builds the suite at `-O1`; `make test-full` builds the same
+  suite at `-O0`.** Use `make test` while working. Run `make test-full`
+  before a release and after touching histories, caches, editor state or
+  background jobs: space behaviour must not depend on the optimiser, and only
+  `-O0` shows a lazy accumulator that strictness analysis would have rescued,
+  so the memory-retention guards mean the most there.
+- Builds compile in parallel (`JOBS`, default `nproc` capped at 8; `make
+  JOBS=1` to turn it off). Plain `make` never runs the tests.
 
 ## Verifying interactive (TUI) behaviour
 

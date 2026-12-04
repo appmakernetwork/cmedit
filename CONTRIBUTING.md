@@ -38,7 +38,10 @@ only on libraries that ship with GHC. Please keep it that way:
 - **Build with `make`, not `cabal`** — this project targets offline machines
   with no Hackage index. `make` drives `ghc --make` directly.
   - `make` — build the optimized `./cmedit`
-  - `make test` — build and run the test suite (`./cmedit-test`)
+  - `make test` — build (at `-O1`) and run the test suite (`./cmedit-test`)
+  - `make test-full` — the same suite built at `-O0` (`./cmedit-test-o0`);
+    run it before a release and after touching histories, caches, editor
+    state or background jobs
   - `make run` — build and launch
 - **No new dependencies** unless they ship with GHC (base, bytestring, text,
   containers, array, unix, process, stm, directory, filepath, mtl).
@@ -103,8 +106,9 @@ caches or background work.
 
 ### Measuring
 
-The test suite builds at `-O0`, which is right for correctness and wrong for
-performance. Build a harness against `src/` instead — `docs/plans/bench/`
+Neither test build is a performance measurement: `make test` builds at `-O1`
+(fast to run) and `make test-full` at `-O0` (where space behaviour cannot lean
+on the optimiser). Build a harness against `src/` instead — `docs/plans/bench/`
 has one, its exact command line, and the PTY probes that measure the real
 binary's startup, RSS and idle behaviour.
 

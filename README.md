@@ -464,7 +464,8 @@ package index is required.
 
 ```sh
 make          # builds the optimized ./cmedit binary (ghc --make)
-make test     # builds and runs the test suite
+make test      # builds (at -O1) and runs the test suite
+make test-full # the same suite at -O0, before releases
 make run      # build and launch
 make release  # release assets: static tarball, .deb and .rpm (packaging/RELEASING.md)
 ```
@@ -679,8 +680,11 @@ are in [`docs/architecture/`](docs/architecture/README.md).
 ## Tests
 
 `make test` runs a hand-rolled suite (no external framework needed offline)
-covering the text buffer, width/column mapping, the input parser, and the
-editor update function.
+covering the text buffer, width/column mapping, the input parser, the editor
+update function, every decoder and view. It is built at `-O1` so it runs in
+about half a minute; `make test-full` builds the same suite at `-O0`, where
+the memory-retention guards cannot be rescued by the optimiser, and is run
+before releases.
 
 ## License
 

@@ -59,7 +59,8 @@ index. GHC is 9.0.2.
 
 ```sh
 make                 # optimized ./cmedit
-make test            # full hand-written suite plus invariant lint
+make test            # hand-written suite (built -O1) plus invariant lint
+make test-full       # the same suite built -O0: before releases, and for state/cache/memory work
 make run             # build and launch in a terminal
 make windows-check   # typecheck all modules with the Windows platform layer
 make soak            # long-session performance/memory regression check
@@ -73,7 +74,8 @@ Verification should match the change:
 - Driver, terminal, filesystem, process, or portability work: also run
   `make windows-check`.
 - Histories, caches, editor state, CSV, rendering cost, or background jobs:
-  also run `make soak` when practical.
+  also run `make test-full` (the -O0 build, where the memory-retention
+  guards mean the most) and `make soak` when practical.
 - Interactive terminal behaviour: build the optimized binary and exercise it
   through a real PTY; piping stdin is not a valid TUI test.
 - Documentation-only changes do not require a rebuild unless commands or

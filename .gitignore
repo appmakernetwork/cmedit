@@ -3,6 +3,7 @@ dist-*/
 /cmedit
 /cmedit.exe
 /cmedit-test
+/cmedit-test-o0
 /cmedit-soak
 *.deb
 *.rpm

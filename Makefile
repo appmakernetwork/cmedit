@@ -9,6 +9,16 @@
 GHC      ?= ghc
 OUTDIR   := dist-build
 TESTDIR  := dist-test
+TESTDIR_FULL := dist-test-o0
+
+# Parallel compilation. `ghc --make` compiles independent modules at once
+# with -j; GHC's own larger allocation area (-A64m, for the compiler process,
+# not the editor) saves it collections. Measured on 20 cores: a clean -O2
+# build 451 -> 197 s, an EditorState change 91 -> 39 s. Capped at 8: more
+# jobs gained nothing, as the module graph is narrow near the hub. Override
+# with `make JOBS=1` (e.g. on a small machine short of memory).
+JOBS    ?= $(shell n=$$(nproc 2>/dev/null || echo 4); [ $$n -gt 8 ] && n=8; echo $$n)
+GHCJOBS  = -j$(JOBS) +RTS -A64m -RTS
 
 # RTS options baked into every shipped binary.
 #
@@ -65,18 +75,18 @@ PLATFORM_WINDOWS = platform/windows/Cmedit/Term.hs
 # runtime, add -dynamic.
 SMALL = -split-sections -optl-Wl,--gc-sections -optl-s
 
-.PHONY: all small static test run clean deb rpm release windows windows-check soak soak-long
+.PHONY: all small static test test-full run clean deb rpm release windows windows-check soak soak-long
 
 all: cmedit
 
 cmedit: app/Main.hs $(SRC) $(PLATFORM_POSIX) cbits/cmedit_term.c
-	$(GHC) --make app/Main.hs -isrc -iplatform/posix cbits/cmedit_term.c -o $@ \
+	$(GHC) $(GHCJOBS) --make app/Main.hs -isrc -iplatform/posix cbits/cmedit_term.c -o $@ \
 	    -threaded -O2 $(RTSOPTS) -outputdir $(OUTDIR) $(PKGS_POSIX) $(EXTS) $(WARN)
 
 # Smallest self-contained binary. Builds into a separate outputdir so it does
 # not clobber the regular `make` objects.
 small: app/Main.hs $(SRC) $(PLATFORM_POSIX) cbits/cmedit_term.c
-	$(GHC) --make app/Main.hs -isrc -iplatform/posix cbits/cmedit_term.c -o cmedit \
+	$(GHC) $(GHCJOBS) --make app/Main.hs -isrc -iplatform/posix cbits/cmedit_term.c -o cmedit \
 	    -threaded -O2 $(RTSOPTS) $(SMALL) -outputdir $(OUTDIR)-small $(PKGS_POSIX) $(EXTS) $(WARN)
 
 # Portable release binary: -optl-static also links the C libraries (libc, gmp,
@@ -106,7 +116,7 @@ static: app/Main.hs $(SRC) $(PLATFORM_POSIX) cbits/cmedit_term.c
 	@if ld --help 2>/dev/null | grep -q -e --section-ordering-file \
 	    && command -v python3 >/dev/null 2>&1; then \
 	  echo ">> static: pass 1 (link-order profile)"; \
-	  $(GHC) --make $(STATIC_SRCS) packaging/link-profile-hook.c \
+	  $(GHC) $(GHCJOBS) --make $(STATIC_SRCS) packaging/link-profile-hook.c \
 	      -o $(STATIC_OUT)/cmedit-pass1 $(STATIC_FLAGS) \
 	      -optl-Wl,-Map=$(STATIC_OUT)/cmedit-pass1.map \
 	  && python3 packaging/link-order.py $(STATIC_OUT)/cmedit-pass1 \
@@ -116,7 +126,7 @@ static: app/Main.hs $(SRC) $(PLATFORM_POSIX) cbits/cmedit_term.c
 	  echo ">> static: ld has no --section-ordering-file (default section order)"; \
 	fi
 	@rm -f $(STATIC_OUT)/cmedit-pass1 $(STATIC_OUT)/cmedit-pass1.map $(STATIC_OUT)/cmedit
-	$(GHC) --make $(STATIC_SRCS) -o $(STATIC_OUT)/cmedit $(STATIC_FLAGS) -optl-s \
+	$(GHC) $(GHCJOBS) --make $(STATIC_SRCS) -o $(STATIC_OUT)/cmedit $(STATIC_FLAGS) -optl-s \
 	    $$(test -f $(LINK_ORDER) && echo -optl-Wl,--section-ordering-file=$(LINK_ORDER))
 	cp $(STATIC_OUT)/cmedit cmedit
 
@@ -128,7 +138,7 @@ static: app/Main.hs $(SRC) $(PLATFORM_POSIX) cbits/cmedit_term.c
 # configuration.
 windows: app/Main.hs $(SRC) $(PLATFORM_WINDOWS)
 ifeq ($(OS),Windows_NT)
-	$(GHC) --make app/Main.hs -isrc -iplatform/windows -o cmedit.exe \
+	$(GHC) $(GHCJOBS) --make app/Main.hs -isrc -iplatform/windows -o cmedit.exe \
 	    -threaded -O2 $(RTSOPTS) -outputdir $(OUTDIR)-windows $(PKGS) $(EXTS) $(WARN)
 else
 	@echo "make windows builds the native Windows port and must run on Windows"
@@ -141,26 +151,49 @@ endif
 # (-fno-code: no object code, no linking, so no Windows libraries needed).
 # This is what CI runs on Linux to keep the port from rotting.
 windows-check: app/Main.hs $(SRC) $(PLATFORM_WINDOWS)
-	$(GHC) --make app/Main.hs -isrc -iplatform/windows -fno-code \
+	$(GHC) $(GHCJOBS) --make app/Main.hs -isrc -iplatform/windows -fno-code \
 	    -outputdir $(OUTDIR)-wincheck $(PKGS) $(EXTS) $(WARN)
 
-# -with-rtsopts=-T turns on the RTS stat counters so the suite's memory-
-# retention guards (GHC.Stats.getRTSStats) can measure live bytes. It costs
-# nothing at runtime and needs no profiling libraries.
-cmedit-test: test/Spec.hs $(wildcard test/*Spec.hs) $(SRC) $(PLATFORM_POSIX) cbits/cmedit_term.c
-	$(GHC) --make test/Spec.hs -isrc -itest -iplatform/posix cbits/cmedit_term.c -o $@ \
-	    -threaded -O0 -rtsopts "-with-rtsopts=-T" -outputdir $(TESTDIR) \
+# The test suite, two ways. -with-rtsopts=-T turns on the RTS stat counters
+# so the suite's memory-retention guards (GHC.Stats.getRTSStats) can measure
+# live bytes; it costs nothing at runtime and needs no profiling libraries.
+#
+#   make test       built at -O1: the everyday check. The run is dominated by
+#                   a few dozen fuzz, property and big-picture checks, which
+#                   -O1 makes 8x faster (measured: 247 -> 29 s for 7174
+#                   checks), for a slower rebuild after a hub change
+#                   (18 -> 56 s).
+#   make test-full  the same suite built at -O0. Space behaviour must not
+#                   depend on the optimiser (CLAUDE.md: banged writes, strict
+#                   accumulators), and only -O0 shows a lazy accumulator the
+#                   strictness analyser would have rescued, so the retention
+#                   guards mean the most here. Run it before a release and
+#                   after touching histories, caches, editor state or
+#                   background jobs.
+TEST_SRCS = test/Spec.hs $(wildcard test/*Spec.hs) $(SRC) $(PLATFORM_POSIX) cbits/cmedit_term.c
+
+cmedit-test: $(TEST_SRCS)
+	$(GHC) $(GHCJOBS) --make test/Spec.hs -isrc -itest -iplatform/posix cbits/cmedit_term.c -o $@ \
+	    -threaded -O1 -rtsopts "-with-rtsopts=-T" -outputdir $(TESTDIR) \
+	    $(PKGS_POSIX) $(EXTS) $(WARN)
+
+cmedit-test-o0: $(TEST_SRCS)
+	$(GHC) $(GHCJOBS) --make test/Spec.hs -isrc -itest -iplatform/posix cbits/cmedit_term.c -o $@ \
+	    -threaded -O0 -rtsopts "-with-rtsopts=-T" -outputdir $(TESTDIR_FULL) \
 	    $(PKGS_POSIX) $(EXTS) $(WARN)
 
 test: cmedit-test lint-invariants
 	./cmedit-test
+
+test-full: cmedit-test-o0 lint-invariants
+	./cmedit-test-o0
 
 # Long-session soak (see docs/plans/completed/0005-...). Built at -O2 with the
 # RTS counters on, because it measures memory and cost over time — the opposite
 # of what the -O0 correctness suite needs. Not part of `make test`: it takes
 # tens of seconds, and a slow `make test` is a test people stop running.
 cmedit-soak: soak/Soak.hs $(SRC) $(PLATFORM_POSIX) cbits/cmedit_term.c
-	$(GHC) --make soak/Soak.hs -isrc -iplatform/posix cbits/cmedit_term.c -o $@ \
+	$(GHC) $(GHCJOBS) --make soak/Soak.hs -isrc -iplatform/posix cbits/cmedit_term.c -o $@ \
 	    -threaded -O2 -rtsopts "-with-rtsopts=-T" -outputdir dist-soak \
 	    $(PKGS_POSIX) $(EXTS) $(WARN)
 
@@ -202,5 +235,5 @@ release:
 
 clean:
 	rm -rf $(OUTDIR) $(OUTDIR)-small $(OUTDIR)-static $(OUTDIR)-windows \
-	    $(OUTDIR)-wincheck $(TESTDIR) dist-soak dist-deb dist-rpm dist-release cmedit \
-	    cmedit.exe cmedit-test cmedit-soak *.deb *.rpm
+	    $(OUTDIR)-wincheck $(TESTDIR) $(TESTDIR_FULL) dist-soak dist-deb dist-rpm dist-release cmedit \
+	    cmedit.exe cmedit-test cmedit-test-o0 cmedit-soak *.deb *.rpm
