@@ -96,6 +96,7 @@ imageEditSpec check = do
   reviewFixEditorTests check
   retouchPresentedTests check
   hoverBrushTests check
+  brushSizeAndWheelTests check
 
 ------------------------------------------------------------------------------
 -- Fixtures
@@ -218,8 +219,11 @@ geometryTests check = do
       pen2 = dragStep (Pt 1 0) False pen1
   check "anno: a pen ignores a sub-pixel wiggle" (drNPts pen1 == 1)
   check "anno: and keeps a real move" (drNPts pen2 == 2)
-  check "anno: sizes are screen pixels, stored as source pixels"
-    (toolWidth p { apSize = 3 } TLine 2 == strokeScreenPx 3 / 2)
+  check "anno: sizes are in full-resolution picture pixels"
+    (toolWidth p { apSize = 3 } TLine == 3.0
+     && toolWidth p { apSize = 3 } TMarker == 3.0
+     && toolWidth p { apSize = 3 } TText == 3.0 * textSizeFactor
+     && toolWidth p { apSize = 3 } TCounter == 3.0 * badgeRadiusFactor)
   -- colours
   check "anno: #rgb parses" (parseHexColor "#f80" == Just (Rgb 0xff 0x88 0x00))
   check "anno: #rrggbb parses, any case" (parseHexColor " #00FF7f " == Just (Rgb 0 0xff 0x7f))
@@ -232,7 +236,7 @@ geometryTests check = do
   check "anno: and wraps backwards" (apColor (cycleColor (-1) p) == last palette)
   let cu = pickColor (Rgb 1 2 3) p
   check "anno: a custom colour becomes a swatch" (apCustom cu == Just (Rgb 1 2 3))
-  check "anno: the size is clamped" (apSize (setSize 99 p) == maxSize && apSize (setSize 0 p) == minSize)
+  check "anno: the size is clamped" (apSize (setSize 150 p) == maxSize && apSize (setSize 0 p) == minSize)
   -- formats
   check "anno: .png saves PNG" (saveFmtForPath "/a/b.PNG" == Just SavePng)
   check "anno: .jpg/.jpeg save JPEG" (saveFmtForPath "x.jpg" == Just SaveJpeg && saveFmtForPath "x.JPEG" == Just SaveJpeg)
@@ -260,6 +264,13 @@ toolbarTests check = do
   check "anno: ... with a custom colour too"
     (any (\(_, _, it, l, _) -> it == TbTool TArrow && "Arrow" `isInfixOf` l)
          (toolbarLayout 119 (pickColor (Rgb 1 2 3) p) Nothing))
+  let pMax = setSize maxSize p
+      pMaxCustom = pickColor (Rgb 1 2 3) pMax
+      fitsP pr w = all (\(c, cw, _, _, _) -> c >= 0 && c + cw <= w) (toolbarLayout w pr Nothing)
+  check "anno: toolbar fits 119 cells (spelt out) and 79 cells even at size 100"
+    (fitsP pMax 119 && fitsP pMax 79 && fitsP pMaxCustom 119 && fitsP pMaxCustom 79
+     && any (\(_, _, it, l, _) -> it == TbTool TArrow && "Arrow" `isInfixOf` l)
+            (toolbarLayout 119 pMaxCustom Nothing))
   let narrow = toolbarLayout 60 p Nothing
   check "anno: a narrow bar keeps every tool"
     (all (\t -> any (\(_, _, it, _, _) -> it == TbTool t) narrow) allTools)
@@ -440,10 +451,10 @@ drawTests check = do
   -- zoomed in: the middle button pans, Ctrl+drag still draws (constrained)
   let ((zx, zy, zw, zh), _) = pictureBox editingEd (let Just d = edImage editingEd in d)
       zc = floor ((zx + zw / 2) / 10); zr = floor ((zy + zh / 2) / 20)
-      zoomed = feed editingEd [KChar 'r', KMouse (MouseEvent MBWheelUp zc zr True False noMods 1 Nothing)]
       ctrl = Mods False False True
+      zoomed = feed editingEd [KChar 'r', KMouse (MouseEvent MBWheelUp zc zr True False ctrl 1 Nothing)]
       zoomCrop e = edImage e >>= idCrop
-  check "anno: the wheel zooms in image edit mode" (isJust (zoomCrop zoomed))
+  check "anno: Ctrl+wheel zooms in image edit mode" (isJust (zoomCrop zoomed))
   let ctrlPress = feed zoomed [KMouse ((at zoomed 100 50 True False) { meMods = ctrl })]
   check "anno: Ctrl+press on a zoomed picture draws, it does not pan"
     (isJust (adDraft (anno ctrlPress)) && isNothing (edPanDrag ctrlPress))
@@ -705,10 +716,12 @@ dragOwnershipTests check = do
   check "drag: a press after a lost release finishes the stroke"
     (length (items lost) == 1 && isNothing (adDraft (anno lost)))
   check "drag: ... and is handled as usual (the menu bar opens a menu)" (edFocus lost == FMenu)
-  -- the wheel mid-drag neither zooms nor ends it
+  -- the wheel (plain or Ctrl) mid-drag neither changes size, zooms, nor ends it
   let wheel = feed moving [KMouse (MouseEvent MBWheelUp 30 10 True False noMods 1 Nothing)]
+      wheelCtrl = feed moving [KMouse (MouseEvent MBWheelUp 30 10 True False noMods { modCtrl = True } 1 Nothing)]
   check "drag: the wheel waits for the drag"
-    (isJust (adDraft (anno wheel)) && isNothing (edImage wheel >>= idCrop))
+    (isJust (adDraft (anno wheel)) && apSize (edAnnoPrefs wheel) == apSize (edAnnoPrefs moving)
+     && isJust (adDraft (anno wheelCtrl)) && isNothing (edImage wheelCtrl >>= idCrop))
 
 ------------------------------------------------------------------------------
 -- A quit or a close waiting on a picture save that does not happen gives up
@@ -2109,12 +2122,17 @@ retouchToolbarAndHintTests check = do
   check "hints: pick-source mode shows click Set source and actionable Esc Cancel"
     ("Set source" `elem` hLabels edPick
      && any (\h -> hintKey h == "Esc" && hintPress h == Just KEsc) (hintItems edPick))
-  -- Every retouch hint row fits the 80-column hint bar whole.
-  let fits80 e = let lay = hintLayout 80 (hintItems e)
-                 in length lay == length (hintItems e)
-                    && and [ w == length (hintKey h) + 1 + length (hintLabel h) | (_, w, h) <- lay ]
-  check "hints: the Clone, Heal and pick-source rows fit 80 columns whole"
-    (all fits80 [edCloneNoSrc, edCloneSrc, edHealAuto, edHealSrc, edPick])
+  -- Every retouch hint row fits 120 columns whole (matching the default edit-mode bar),
+  -- and at 80 columns keeps its primary action plus wheel Size / ^wheel Zoom intact.
+  let fitsIn w0 e = let lay = hintLayout w0 (hintItems e)
+                    in length lay == length (hintItems e)
+                       && and [ w == length (hintKey h) + 1 + length (hintLabel h) | (_, w, h) <- lay ]
+      has80 lbl e = any (\(_, w, h) -> hintLabel h == lbl && w == length (hintKey h) + 1 + length (hintLabel h))
+                        (hintLayout 80 (hintItems e))
+  check "hints: the Clone, Heal and pick-source rows fit 120 columns whole (wheel Size/Zoom fit 80)"
+    (all (fitsIn 120) [edCloneNoSrc, edCloneSrc, edHealAuto, edHealSrc, edPick]
+     && fitsIn 80 edPick
+     && all (\e -> has80 "Size" e && has80 "Zoom" e) [edCloneNoSrc, edCloneSrc, edHealAuto, edHealSrc])
 
 ------------------------------------------------------------------------------
 -- Review fixes: reduced-scale resize, caps, the aligned source, the retouch
@@ -2184,25 +2202,28 @@ reviewFixEditorTests check = do
       (cl2, cap2) = dragStepRetouch (2100, 2100) 1 (Pt 2090 2090) cl1
   check "clone #2: a drag stops growing at the 4 MP cap, keeping the stroke so far"
     (not cap1 && drRNPts cl1 == 2 && cap2 && drRNPts cl2 == 2 && drRCapped cl2)
-  -- A big picture seen small with the biggest brush: the brush would be
-  -- ~400 source pixels, so it is clamped, and a drag hits the cap at once.
+  -- A diagonal heal drag at max brush (100 px diameter = 50 px radius) on a
+  -- 2000x1000 picture exceeds maxHealPixels (200k), stops with a warning, and
+  -- releases with the kept prefix.
   let big = flatImg 2000 1000 200
-      hEd = feed (mkKittyEdit big) (KChar 'h' : replicate 8 (KChar ']'))
-      (hDrag, _) = feedEffs hEd ([picMouse hEd 300 500 True False] ++ [ picMouse hEd x 500 True True | x <- [350, 400 .. 1900] ])
-      (hRel, hEffs) = feedEffs hDrag [picMouse hDrag 1900 500 False False]
+      hEd = feed (mkKittyEdit big) (KChar 'h' : replicate 25 (KChar ']'))
+      (hDrag, _) = feedEffs hEd ([picMouse hEd 300 100 True False] ++ [ picMouse hEd (300 + i * 80) (100 + i * 40) True True | i <- [1 .. 20] ])
+      (hRel, hEffs) = feedEffs hDrag [picMouse hDrag 1900 900 False False]
   check "heal #3: a long heal drag stops at the cap with a plain-language warning"
     ("Heal strokes are limited" `T.isInfixOf` edStatus hDrag && isJust (adDraft (anno hDrag)))
-  check "heal #3: releasing the capped drag applies the stroke so far, with the clamped brush"
+  check "heal #3: releasing the capped drag applies the stroke so far at max brush radius (50 px)"
     (case [ rr | EffRetouchImage rr <- hEffs ] of
-       [rr] -> let xs = [ x | Pt x _ <- rtPts rr ] in maximum xs < 1000 && minimum xs <= 305
-                 && brRadius (rtBrush rr) == maxHealBrushRadius
+       [rr] -> let xs = [ x | Pt x _ <- rtPts rr ] in maximum xs < 1900 && minimum xs <= 305
+                 && brRadius (rtBrush rr) == 50.0
                  && isJust (edImageBusy hRel)
        _ -> False)
   let pBig = defaultAnnoPrefs { apSize = maxSize }
-  check "heal #3: the heal brush is clamped (zoomed far out), clone is not"
-    (retouchRadiusFor THeal 1 pBig 0.05 == maxHealBrushRadius
-     && retouchRadiusFor THeal 2 pBig 0.05 == 2 * maxHealBrushRadius
-     && retouchRadiusFor TClone 1 pBig 0.05 == maxBrushRadius)
+  check "heal #3: maxSize (100 px) radius (50 px) is allowed by both heal and clone caps"
+    (retouchRadiusFor THeal 1 pBig == 50.0
+     && retouchRadiusFor THeal 2 pBig == 50.0
+     && retouchRadiusFor TClone 1 pBig == 50.0
+     && 50.0 <= maxHealBrushRadius
+     && 50.0 <= maxBrushRadius)
 
   -- #5: the first stroke after sampling holds the aligned offset in its
   -- draft; Esc or a failure leaves the sampled point as it was.
@@ -2921,7 +2942,8 @@ retouchPresentedTests check = do
      && fmap anId (adItems (anno edQoR2)) == fmap anId (adItems (anno edLo2)))
 
   -- 13. Save right after a baking stroke writes the expected pixels and updates savedKey/dirty state
-  let edSaveSrc = setRetouchSource (Pt 15 30) (feed (modAnno (const (ad2 { adOn = True })) ed0) [KChar 'h'])
+  let edSaveSrc = let e = setRetouchSource (Pt 15 30) (feed (modAnno (const (ad2 { adOn = True })) ed0) [KChar 'h'])
+                  in e { edAnnoPrefs = setSize 16 (edAnnoPrefs e) }
       edSaveBaked = runRetouch (feedEffs edSaveSrc [picMouse edSaveSrc 40 30 True False, picMouse edSaveSrc 40 30 False False])
       savedOut = ImageOut (ToFile "/tmp/pres-after-bake.png" SavePng False)
                           (maybe 0 idEpoch (edImage edSaveBaked)) (savedKey (anno edSaveBaked)) 1
@@ -2936,7 +2958,7 @@ retouchPresentedTests check = do
         pngBs <- encodePng (imgW img) (imgH img) flatPix
         decodeImage pngBs
       oracleSave = do
-        (_, a) <- applyRetouch fullP (Brush (retouchRadiusFor THeal 1 (edAnnoPrefs edSaveSrc) 1.0) retouchHardness) [Pt 40 30] (OpHeal (-25, 0))
+        (_, a) <- applyRetouch fullP (Brush (retouchRadiusFor THeal 1 (edAnnoPrefs edSaveSrc)) retouchHardness) [Pt 40 30] (OpHeal (-25, 0))
         applyPatch a fullP
   check "presented: Save right after a baking stroke writes expected pixels and tracks dirty -> clean -> undo(dirty) -> redo(clean)"
     (edModified edSaveBaked && not (edModified edSaveDone) && edModified edSaveUndo && not (edModified edSaveRedo)
@@ -2982,11 +3004,11 @@ hoverBrushTests check = do
     (all toolHasBrush brushTools && not (any toolHasBrush nonBrushTools)
      && length brushTools + length nonBrushTools == length allTools)
   check "hover: toolBrushRadius matches actual painted radius per tool"
-    (toolBrushRadius p0 TPen 1 2.0 == Just (toolWidth p0 TPen 2.0 / 2)
-     && toolBrushRadius p0 TMarker 1 2.0 == Just (toolWidth p0 TMarker 2.0 / 2)
-     && toolBrushRadius p0 TClone 1 2.0 == Just (retouchRadiusFor TClone 1 p0 2.0)
-     && toolBrushRadius p0 THeal 2 0.05 == Just (retouchRadiusFor THeal 2 p0 0.05)
-     && all (\t -> isNothing (toolBrushRadius p0 t 1 2.0)) nonBrushTools)
+    (toolBrushRadius p0 TPen 1 == Just (toolWidth p0 TPen / 2)
+     && toolBrushRadius p0 TMarker 1 == Just (toolWidth p0 TMarker / 2)
+     && toolBrushRadius p0 TClone 1 == Just (retouchRadiusFor TClone 1 p0)
+     && toolBrushRadius p0 THeal 2 == Just (retouchRadiusFor THeal 2 p0)
+     && all (\t -> isNothing (toolBrushRadius p0 t 1)) nonBrushTools)
 
   -- Draft layer & hoverPreviewSpec checks
   let sameCmds a b =
@@ -3005,14 +3027,14 @@ hoverBrushTests check = do
       cmdsHeal = draftLayerCmds Nothing pHeal sc adHov
       cmdsPen = draftLayerCmds Nothing pPen sc adHov
       cmdsMark = draftLayerCmds Nothing pMark sc adHov
-      rHeal = retouchRadiusFor THeal 1 pHeal sc
-      rPen = toolWidth pPen TPen sc / 2
-      rMark = toolWidth pMark TMarker sc / 2
+      rHeal = retouchRadiusFor THeal 1 pHeal
+      rPen = toolWidth pPen TPen / 2
+      rMark = toolWidth pMark TMarker / 2
   check "hover: Spot Heal hover includes brush outline only (no crosshair)"
     (hasHoverBrush pHeal adHov && hasDraftLayerFor pHeal adHov
      && sameCmds cmdsHeal (brushOutlineCmds sc hp rHeal)
      && length cmdsHeal == 2
-     && hoverPreviewSpec pHeal 1 sc Nothing adHov == (Just (hp, rHeal), Nothing))
+     && hoverPreviewSpec pHeal 1 Nothing adHov == (Just (hp, rHeal), Nothing))
   check "hover: Pen and Marker hover include brush outline at painted width"
     (hasHoverBrush pPen adHov && sameCmds cmdsPen (brushOutlineCmds sc hp rPen)
      && hasHoverBrush pMark adHov && sameCmds cmdsMark (brushOutlineCmds sc hp rMark))
@@ -3023,17 +3045,17 @@ hoverBrushTests check = do
       off = (-15, 8)
       adAligned = adHov { adSrc = Just (SrcAligned off) }
       expSrc = Pt (40 - 15) (30 + 8)
-      rClone = retouchRadiusFor TClone 1 pClone sc
+      rClone = retouchRadiusFor TClone 1 pClone
       cmdsPin = draftLayerCmds Nothing pClone sc adPin
       cmdsAligned = draftLayerCmds Nothing pClone sc adAligned
       groupsAligned = hoverLayerCmdGroups pClone 1 sc (adSrc adAligned) adAligned
       cmdsHealAligned = draftLayerCmds Nothing pHeal sc adAligned
   check "hover: Clone with fixed pin shows stationary pin crosshair + brush outline"
-    (hoverPreviewSpec pClone 1 sc (adSrc adPin) adPin == (Just (hp, rClone), Just pinPt)
+    (hoverPreviewSpec pClone 1 (adSrc adPin) adPin == (Just (hp, rClone), Just pinPt)
      && sameCmds cmdsPin (sourceCrosshairCmds sc pinPt ++ brushOutlineCmds sc hp rClone)
      && length cmdsPin == 4)
   check "hover: Clone with aligned source shows brush outline + offset crosshair at hover + offset"
-    (hoverPreviewSpec pClone 1 sc (adSrc adAligned) adAligned == (Just (hp, rClone), Just expSrc)
+    (hoverPreviewSpec pClone 1 (adSrc adAligned) adAligned == (Just (hp, rClone), Just expSrc)
      && length groupsAligned == 2
      && sameCmds cmdsAligned (brushOutlineCmds sc hp rClone ++ sourceCrosshairCmds sc expSrc)
      && sameCmds cmdsHealAligned (brushOutlineCmds sc hp rHeal ++ sourceCrosshairCmds sc expSrc))
@@ -3207,8 +3229,8 @@ hoverBrushTests check = do
   -- Finding 6: reduced-scale JPEG (idDen > 1) floors retouch hover & live drag radius at den full-res px
   let den4 = 4
       deepScale = 20.0
-      rCloneDen4 = retouchRadiusFor TClone den4 pClone deepScale
-      rHealDen4  = retouchRadiusFor THeal  den4 pHeal  deepScale
+      rCloneDen4 = retouchRadiusFor TClone den4 pClone
+      rHealDen4  = retouchRadiusFor THeal  den4 pHeal
       dcReduced  = Decoded
                      { dcFrames = [(patternImg 40 30, 0)]
                      , dcFull = (160, 120), dcDen = den4, dcMtime = Nothing, dcStream = True }
@@ -3222,9 +3244,9 @@ hoverBrushTests check = do
   check "hover: reduced-scale JPEG (idDen > 1) floors hover and live drag retouch radius at den full-res px"
     (rCloneDen4 == fromIntegral den4
      && rHealDen4 == fromIntegral den4
-     && toolBrushRadius pClone TClone den4 deepScale == Just (fromIntegral den4)
-     && toolBrushRadius pHeal  THeal  den4 deepScale == Just (fromIntegral den4)
-     && hoverPreviewSpec pHeal den4 deepScale Nothing adHov == (Just (hp, fromIntegral den4), Nothing)
+     && toolBrushRadius pClone TClone den4 == Just (fromIntegral den4)
+     && toolBrushRadius pHeal  THeal  den4 == Just (fromIntegral den4)
+     && hoverPreviewSpec pHeal den4 Nothing adHov == (Just (hp, fromIntegral den4), Nothing)
      && dragRadDen4 == Just (fromIntegral den4))
 
   -- Finding 7: releaseAt & setRetouchSource only restore hover when buttonless motion (?1003)
@@ -3292,3 +3314,197 @@ hoverBrushTests check = do
   check "hover: starting async undo/redo (EffUndoStep) clears adHover"
     (hasUndoJob undoEffs && isJust (edImageBusy edUndoBusy) && isNothing (adHover (anno edUndoBusy))
      && hasUndoJob redoEffs && isJust (edImageBusy edRedoBusy) && isNothing (adHover (anno edRedoBusy)))
+
+------------------------------------------------------------------------------
+-- Picture-pixel brush size, accelerating step ladder, and mouse wheel dispatch
+
+brushSizeAndWheelTests :: (String -> Bool -> IO ()) -> IO ()
+brushSizeAndWheelTests check = do
+  let p0 = defaultAnnoPrefs
+      ctrl = noMods { modCtrl = True }
+      alt  = noMods { modAlt = True }
+
+  -- 1. Default size, range, and per-tool picture-pixel sizing
+  check "size: default is 3, range is 1..100"
+    (apSize p0 == 3 && minSize == 1 && maxSize == 100)
+  check "size: Pen/Line/Arrow/Rect/Oval stroke width equals size px"
+    (all (\s -> all (\t -> toolWidth (setSize s p0) t == fromIntegral s)
+                     [TPen, TLine, TArrow, TRect, TEllipse])
+         [1, 3, 10, 50, 100])
+  check "size: Marker/Clone/Heal diameter equals size px (radius = size/2)"
+    (all (\s -> let pr = setSize s p0
+                    r  = fromIntegral s / 2
+                in toolWidth pr TMarker == fromIntegral s
+                    && toolBrushRadius pr TMarker 1 == Just r
+                    && retouchRadiusFor TClone 1 pr == max 1.0 r
+                    && retouchRadiusFor THeal 1 pr == max 1.0 r
+                    && toolBrushRadius pr TClone 1 == Just (max 1.0 r)
+                    && toolBrushRadius pr THeal 1 == Just (max 1.0 r))
+         [1, 2, 3, 10, 50, 100])
+  check "size: Text (6x) and Num badge (4x radius) scale proportionally from size px"
+    (textSizeFactor == 6.0 && badgeRadiusFactor == 4.0
+     && textPx 3 == 18.0 && badgeRadiusPx 3 == 12.0
+     && all (\s -> let pr = setSize s p0
+                    in toolWidth pr TText == fromIntegral s * textSizeFactor
+                       && toolWidth pr TCounter == fromIntegral s * badgeRadiusFactor)
+            [1, 3, 10, 50, 100])
+
+  -- 2. Width/radius independent of zoom scale AND of idDen
+  let edAtScale sc den tool sz =
+        let img = white (200 `div` den) (100 `div` den) "PNG"
+            dc  = Decoded [(img, 0)] (200, 100) den Nothing True
+            ed  = (feed (withFont (imageLoaded "/tmp/s.png" dc
+                           ((newEditor (24, 80) defaultConfig)
+                              { edGfxCaps = True, edGfxKitty = True, edCellPx = Just (10, 20) })))
+                        [KChar 'e'])
+                    { edAnnoPrefs = (setSize sz p0) { apTool = tool } }
+            edP = annoPress (Pt 40 30) sc False ed
+        in edP
+      draftWidth e = case adDraft (anno e) of
+        Just d@DDrag{} -> fmap anWidth (draftAnno (edAnnoPrefs e) (dragStep (Pt 80 60) False d))
+        Just d@DText{} -> fmap anWidth (draftAnno (edAnnoPrefs e) d { drText = "Hi" })
+        _              -> Nothing
+      retouchRad e = case adDraft (anno e) of
+        Just d@DRetouch{} -> Just (drRRadius d)
+        _                 -> Nothing
+      counterWidth sc den sz =
+        let e = edAtScale sc den TCounter sz
+        in case items e of
+             [a] -> Just (anWidth a)
+             _   -> Nothing
+  check "size: stroke/marker/text/counter widths are independent of zoom scale (0.25, 1, 4)"
+    (all (\t -> let ws = [ draftWidth (edAtScale sc 1 t 14) | sc <- [0.25, 1.0, 4.0] ]
+                 in ws == replicate 3 (Just (toolWidth (setSize 14 p0) t)))
+         [TPen, TMarker, TLine, TArrow, TRect, TEllipse, TText]
+     && [ counterWidth sc 1 14 | sc <- [0.25, 1.0, 4.0] ] == replicate 3 (Just (badgeRadiusPx 14)))
+  check "size: vector widths are independent of idDen (1, 2, 4)"
+    (all (\t -> let ws = [ draftWidth (edAtScale 1.0 den t 14) | den <- [1, 2, 4] ]
+                 in ws == replicate 3 (Just (toolWidth (setSize 14 p0) t)))
+         [TPen, TMarker, TLine, TArrow, TRect, TEllipse, TText])
+  check "size: retouch radius is independent of zoom scale and floored at idDen"
+    (let healScales = [ retouchRad (edAtScale sc 1 THeal 20) | sc <- [0.25, 1.0, 4.0] ]
+         healDens20 = [ retouchRad (edAtScale 1.0 den THeal 20) | den <- [1, 2, 4] ]
+         healDens3  = [ retouchRad (edAtScale 1.0 den THeal 3)  | den <- [1, 2, 4] ]
+     in healScales == [Just 10.0, Just 10.0, Just 10.0]
+        && healDens20 == [Just 10.0, Just 10.0, Just 10.0]
+        && healDens3 == [Just 1.5, Just 2.0, Just 4.0])
+
+  -- 3. Step ladder and clamping (up, down, off-ladder, keys, toolbar, status)
+  let walkUp = scanl (\pr _ -> stepSize 1 pr) (setSize minSize p0) [1 .. length sizeSteps - 1]
+      walkDn = scanl (\pr _ -> stepSize (-1) pr) (setSize maxSize p0) [1 .. length sizeSteps - 1]
+  check "size: stepSize ladder is [1..10, 12..20, 25..50, 60..100] and symmetric"
+    (sizeSteps == [1..10] ++ [12,14..20] ++ [25,30..50] ++ [60,70..100]
+     && map apSize walkUp == sizeSteps
+     && map apSize walkDn == reverse sizeSteps
+     && apSize (stepSize 1 (setSize maxSize p0)) == maxSize
+     && apSize (stepSize (-1) (setSize minSize p0)) == minSize)
+  check "size: off-ladder values step to the nearest strict neighbour"
+    (apSize (stepSize 1 (setSize 11 p0)) == 12
+     && apSize (stepSize (-1) (setSize 11 p0)) == 10
+     && apSize (stepSize 1 (setSize 23 p0)) == 25
+     && apSize (stepSize (-1) (setSize 23 p0)) == 20
+     && apSize (stepSize 1 (setSize 55 p0)) == 60
+     && apSize (stepSize (-1) (setSize 55 p0)) == 50)
+  let edUp1 = feed editingEd [KChar ']']
+      edAt10 = feed editingEd (replicate 7 (KChar ']'))
+      edAt12 = feed edAt10 [KChar ']']
+      edAtMin = feed editingEd (replicate 5 (KChar '['))
+      edAtMax = feed editingEd (replicate 30 (KChar ']'))
+      lo = computeLayout editingEd
+      tbRow = maybe 1 id (loToolRow lo)
+      tbCol it e = loTextLeft lo + head [ c | (c, _, i, _, _) <- toolbarLayout (loTextWidth lo) (edAnnoPrefs e) Nothing, i == it ]
+      edTbUp = feed edAt10 [KMouse (MouseEvent MBLeft (tbCol TbSizeUp edAt10) tbRow True False noMods 1 Nothing)]
+      edTbDn = feed edAt12 [KMouse (MouseEvent MBLeft (tbCol TbSizeDown edAt12) tbRow True False noMods 1 Nothing)]
+  check "size: [ ] and toolbar -/+ share ladder and show 'Size N px' even when clamped"
+    (apSize (edAnnoPrefs edUp1) == 4 && edStatus edUp1 == "Size 4 px"
+     && apSize (edAnnoPrefs edAt10) == 10 && apSize (edAnnoPrefs edAt12) == 12 && edStatus edAt12 == "Size 12 px"
+     && apSize (edAnnoPrefs edAtMin) == 1 && edStatus edAtMin == "Size 1 px"
+     && apSize (edAnnoPrefs edAtMax) == 100 && edStatus edAtMax == "Size 100 px"
+     && apSize (edAnnoPrefs edTbUp) == 12 && edStatus edTbUp == "Size 12 px"
+     && apSize (edAnnoPrefs edTbDn) == 10 && edStatus edTbDn == "Size 10 px")
+
+  -- 4. Wheel vs Ctrl+wheel dispatch (edit mode, toolbar, crop mode, outside edit mode)
+  let edView = pictureEd "/tmp/wheel.png" "PNG"
+      edEdit = feed edView [KChar 'e', KChar 'p']
+      ((px0, py0, pw, ph), _) = pictureBox edEdit (maybe (error "no img") id (edImage edEdit))
+      wc = floor ((px0 + pw / 2) / 10)
+      wr = floor ((py0 + ph / 2) / 20)
+      wheelEvt btn mods c r = KMouse (MouseEvent btn c r True False mods 1 Nothing)
+      zoomCrop e = edImage e >>= idCrop
+
+      -- Edit mode (drawing): plain wheel -> size, Ctrl+wheel -> zoom, +/- -> zoom
+      edWUp = feed edEdit [wheelEvt MBWheelUp noMods wc wr]
+      edWDn = feed edWUp  [wheelEvt MBWheelDown noMods wc wr]
+      edCWUp = feed edEdit [wheelEvt MBWheelUp ctrl wc wr]
+      edCWDn = feed edCWUp [wheelEvt MBWheelDown ctrl wc wr]
+      edKeyPlus  = feed edEdit [KChar '+']
+      edKeyEq    = feed edEdit [KChar '=']
+      edKeyMinus = feed edKeyPlus [KChar '-']
+      edKeyZero  = feed edKeyPlus [KChar '0']
+      -- Toolbar row: plain wheel changes size and never zooms; Ctrl+wheel never zooms
+      edBarWUp  = feed edEdit [wheelEvt MBWheelUp noMods (loTextLeft lo + 2) tbRow]
+      edBarCWUp = feed edEdit [wheelEvt MBWheelUp ctrl (loTextLeft lo + 2) tbRow]
+  check "wheel: edit mode plain wheel changes size (not zoom), status 'Size N px'"
+    (apSize (edAnnoPrefs edWUp) == 4 && edStatus edWUp == "Size 4 px" && isNothing (zoomCrop edWUp)
+     && apSize (edAnnoPrefs edWDn) == 3 && edStatus edWDn == "Size 3 px" && isNothing (zoomCrop edWDn))
+  check "wheel: edit mode Ctrl+wheel zooms without changing size"
+    (isJust (zoomCrop edCWUp) && apSize (edAnnoPrefs edCWUp) == 3
+     && isNothing (zoomCrop edCWDn) && apSize (edAnnoPrefs edCWDn) == 3)
+  check "wheel: edit mode keyboard +/=/-/0 zoom without changing size"
+    (isJust (zoomCrop edKeyPlus) && apSize (edAnnoPrefs edKeyPlus) == 3
+     && isJust (zoomCrop edKeyEq) && apSize (edAnnoPrefs edKeyEq) == 3
+     && isNothing (zoomCrop edKeyMinus) && isNothing (zoomCrop edKeyZero))
+  check "wheel: toolbar row plain wheel changes size, never zooms (plain or Ctrl)"
+    (apSize (edAnnoPrefs edBarWUp) == 4 && isNothing (zoomCrop edBarWUp)
+     && apSize (edAnnoPrefs edBarCWUp) == 3 && isNothing (zoomCrop edBarCWUp))
+
+  -- Crop mode: plain wheel and Ctrl+wheel both zoom; Alt+wheel turns; +/- zoom
+  let edCrop = feed edEdit [KChar 'x']
+      edCropW   = feed edCrop [wheelEvt MBWheelUp noMods wc wr]
+      edCropCW  = feed edCrop [wheelEvt MBWheelUp ctrl wc wr]
+      edCropAlt = feed edCrop [wheelEvt MBWheelUp alt wc wr]
+      edCropPlus = feed edCrop [KChar '+']
+      cropAngle e = fmap (frDeci . cdFrame) (adCrop (anno e))
+  check "wheel: crop mode plain wheel and Ctrl+wheel both zoom (size unchanged)"
+    (isJust (zoomCrop edCropW) && apSize (edAnnoPrefs edCropW) == 3
+     && isJust (zoomCrop edCropCW) && apSize (edAnnoPrefs edCropCW) == 3
+     && isJust (zoomCrop edCropPlus) && apSize (edAnnoPrefs edCropPlus) == 3)
+  check "wheel: crop mode Alt+wheel still turns the frame (no zoom, size unchanged)"
+    (cropAngle edCropAlt /= cropAngle edCrop
+     && isNothing (zoomCrop edCropAlt)
+     && apSize (edAnnoPrefs edCropAlt) == 3)
+
+  -- Outside edit mode: plain wheel zooms as before
+  let ((vx0, vy0, vw, vh), _) = pictureBox edView (maybe (error "no img") id (edImage edView))
+      vc = floor ((vx0 + vw / 2) / 10)
+      vr = floor ((vy0 + vh / 2) / 20)
+      edViewW = feed edView [wheelEvt MBWheelUp noMods vc vr]
+  check "wheel: outside edit mode plain wheel zooms as before"
+    (isJust (zoomCrop edViewW) && apSize (edAnnoPrefs edViewW) == 3)
+
+  -- 5. Large brush (size 100) hover at high zoom (> 250 px display radius fallback)
+  let p100 = (setSize maxSize p0) { apTool = THeal }
+      adHov100 = emptyAnnoDoc { adOn = True, adHover = Just (Pt 10 6) }
+      bigGroups = hoverLayerCmdGroups p100 1 10.0 Nothing adHov100
+      (bigLayers, bigDropped) = renderLayers (scaleA 10.0 10.0) 200 120 (concat bigGroups)
+  check "hover: size 100 at high zoom (500 px display radius) renders clipped layers cleanly"
+    (not (null bigGroups) && not bigDropped && not (null bigLayers))
+
+  -- 6. Hint bar entries in edit mode (default, Clone, Heal, Crop)
+  let hasInert k lbl hs = any (\h -> isNothing (hintPress h) && hintKey h == k && hintLabel h == lbl) hs
+      ed120 = edEdit { edSize = (24, 120) }
+      hsPen   = hintItems ed120
+      hsClone = hintItems (feed ed120 [KChar 's'])
+      hsHeal  = hintItems (feed ed120 [KChar 'h'])
+      hsCrop  = hintItems (feed ed120 [KChar 'x'])
+      laid120 hs = [ hintLabel h | (_, _, h) <- hintLayout 120 hs ]
+      laid80  hs = [ hintLabel h | (_, _, h) <- hintLayout 80 hs ]
+  check "hints: edit mode shows inert 'wheel Size' and '^wheel Zoom' and fits Done in 120 cols"
+    (hasInert "wheel" "Size" hsPen && hasInert "^wheel" "Zoom" hsPen
+     && hasInert "wheel" "Size" hsClone && hasInert "^wheel" "Zoom" hsClone
+     && hasInert "wheel" "Size" hsHeal && hasInert "^wheel" "Zoom" hsHeal
+     && "Done" `elem` laid120 hsPen
+     && "Done" `elem` laid120 hsClone
+     && "Done" `elem` laid120 hsHeal
+     && hasInert "wheel" "Zoom" hsCrop
+     && "Cancel" `elem` laid80 hsCrop)

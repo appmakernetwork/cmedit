@@ -1906,7 +1906,8 @@ hintItems ed
         -- (all but ^S fit 80 columns: Alt+drag is how to turn a frame with
         -- no room outside its corners)
         [ inert "drag" "Frame", inert "A+drag" "Turn", inert "[]{}" "Rotate", inert "\x2190\x2192" "Move"
-        , k "Bksp" "Reset" KBackspace, k "\x21b5" "Apply" KEnter, k "Esc" "Cancel" KEsc, save ]
+        , k "Bksp" "Reset" KBackspace, k "\x21b5" "Apply" KEnter, k "Esc" "Cancel" KEsc, save
+        , inert "wheel" "Zoom" ]
       Just idoc | editingImage ed ->
         let ad = idAnno idoc
             p  = edAnnoPrefs ed
@@ -1924,18 +1925,19 @@ hintItems ed
           _ | apTool p == TClone ->
             if hasSrc
               then [ inert "drag" "Clone", pickK, k "Bksp" "Clear" KBackspace
-                   , inert "[]" "Size", undoK, ctxKey, save, doneK ]
-              else [ inert "A+click" "Set source", pickK, inert "[]" "Size", undoK, ctxKey, save, doneK ]
+                   , inert "wheel" "Size", inert "^wheel" "Zoom", undoK, ctxKey, save, doneK ]
+              else [ inert "A+click" "Set source", pickK, inert "wheel" "Size", inert "^wheel" "Zoom"
+                   , undoK, ctxKey, save, doneK ]
           _ | apTool p == THeal ->
             if hasSrc
               then [ inert "drag" "Heal: from source", pickK, k "Bksp" "Auto" KBackspace
-                   , inert "[]" "Size", undoK, save, doneK ]
+                   , inert "wheel" "Size", inert "^wheel" "Zoom", undoK, save, doneK ]
               else [ inert "drag" "Heal: auto", inert "A+click" "Sample", pickK
-                   , inert "[]" "Size", undoK, save, doneK ]
+                   , inert "wheel" "Size", inert "^wheel" "Zoom", undoK, save, doneK ]
           _ ->
             [ inert "drag" "Draw", inert "PMLAROTNSH" "Tool", k "X" "Crop" (KChar 'x'), k "C" "Colour" (KChar 'c')
-            , inert "[]" "Size", k "F" "Fill" (KChar 'f'), undoK, k "^C" "Copy" (KCtrlChar 'c')
-            , save, doneK ]
+            , inert "wheel" "Size", inert "^wheel" "Zoom", k "F" "Fill" (KChar 'f'), undoK
+            , k "^C" "Copy" (KCtrlChar 'c'), save, doneK ]
       Just idoc | isNothing (idVec idoc) ->
         [ k "E" "Edit" (KChar 'e') | imageEditable ed ] ++
         [ k "a" (picViewHint ed idoc) (KChar 'a'), k "^C" "CopyImage" (KCtrlChar 'c') ] ++

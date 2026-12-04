@@ -1922,9 +1922,9 @@ def scenario_healauto():
             box = kitty_box(bytes(s.raw))
             key(s, b"h")
             check(wait_status(s, "Heal: auto"), "H did not enter Heal: auto: %r" % status_row(s))
-            # Make brush slightly larger so it covers the 10 px radius blemish cleanly.
-            for _ in range(3):
-                key(s, b"]", 0.06)
+            # Size up to 40 px diameter (20 px radius) to cover the 10 px radius blemish cleanly.
+            for _ in range(16):
+                key(s, b"]", 0.03)
             mark = len(s.raw)
             a, b = box.at(0.47, 0.50), box.at(0.53, 0.50)
             drag(s, a, b)
@@ -1957,8 +1957,8 @@ def scenario_healauto():
             enter_edit(s2, kitty=False)
             sbox = sixel_box(bytes(s2.raw))
             key(s2, b"h")
-            for _ in range(3):
-                key(s2, b"]", 0.06)
+            for _ in range(16):
+                key(s2, b"]", 0.03)
             mark = len(s2.raw)
             a, b = sbox.cell(0.47, 0.50), sbox.cell(0.53, 0.50)
             drag(s2, a, b, steps=3)
@@ -1988,8 +1988,8 @@ def scenario_clone():
             box = kitty_box(bytes(s.raw))
             key(s, b"s")
             check(wait_status(s, "Clone"), "S did not pick Clone: %r" % status_row(s))
-            for _ in range(3):
-                key(s, b"]", 0.06)
+            for _ in range(18):
+                key(s, b"]", 0.03)
             # Alt+click on the bullseye badge at (0.25, 0.50)
             alt_click(s, box.at(0.25, 0.50))
             check(wait_status(s, "Source set", 5), "Alt+click did not set source: %r" % status_row(s))
@@ -2039,8 +2039,8 @@ def scenario_ctxheal():
             enter_edit(s)
             box = kitty_box(bytes(s.raw))
             key(s, b"h")
-            for _ in range(3):
-                key(s, b"]", 0.06)
+            for _ in range(16):
+                key(s, b"]", 0.03)
             # Right-click clean sky at (0.70, 0.50) -> Set Source Here
             right_click(s, box.at(0.70, 0.50))
             pick_ctx_item(s, "Set Source Here")
@@ -2358,15 +2358,15 @@ def blemish_left(im, cx, cy, rad):
 
 
 def scenario_bigheal():
-    """Heal at the largest brush on a big picture shown small (the brush would
-    be ~350 source pixels): a single click heals (the brush is clamped to
-    what the solver takes), and a long drag stops growing at the cap with a
-    plain-language warning, keeping the stroke so far, which then lands."""
+    """Heal at the largest brush (100 px diameter = 50 px radius) on a big
+    picture shown small: a single click clears a 35 px blemish cleanly with
+    no ring, and a long diagonal drag stops growing at the heal area cap with
+    a plain-language warning, keeping the stroke so far, which then lands."""
     home = new_home()
     try:
         W, H = 4000, 2000
         pic = os.path.join(home, "bigheal.png")
-        make_big_blemish_picture(pic, (W, H), [(1000, 1000, 150)])
+        make_big_blemish_picture(pic, (W, H), [(1000, 1000, 35)])
         s = session(home, [pic], KITTY_REPLY)
         try:
             check(s.until(lambda: PLACE.search(bytes(s.raw)) is not None, 30), "no kitty placement")
@@ -2375,15 +2375,16 @@ def scenario_bigheal():
             box = kitty_box(bytes(s.raw))
             key(s, b"h")
             check(wait_status(s, "Heal: auto"), "H did not pick Heal: auto: %r" % status_row(s))
-            for _ in range(9):
-                key(s, b"]", 0.05)
-            # One click on the blemish with the biggest brush.
+            for _ in range(24):
+                key(s, b"]", 0.03)
+            check(wait_status(s, "Size 100 px"), "did not reach Size 100 px: %r" % status_row(s))
+            # One click on the blemish with the 100 px (50 px radius) brush.
             click(s, box.at(1000 / W, 1000 / H))
             check(wait_status(s, "Heal applied", 30), "a big-brush click did not heal: %r" % status_row(s))
             check("Could not" not in status_row(s), "the heal failed: %r" % status_row(s))
             wait_quiet(s)
-            # A long drag across the picture: capped, warned, kept.
-            a, b = box.at(0.55, 0.30), box.at(0.95, 0.30)
+            # A long diagonal drag across the picture: capped, warned, kept.
+            a, b = box.at(0.50, 0.20), box.at(0.90, 0.70)
             drag(s, a, b, steps=12)
             check(wait_status(s, "Heal strokes are limited", 5),
                   "no warning at the heal cap: %r" % status_row(s))
@@ -2395,21 +2396,19 @@ def scenario_bigheal():
             check(wait_file(out, 30), "Save As wrote nothing")
             _, im = load_rgb(out)
             check(im.size == (W, H), "saved size %r" % (im.size,))
-            left = blemish_left(im, 1000, 1000, 140)
+            left = blemish_left(im, 1000, 1000, 35)
             check(left == 0, "%d dark pixels of the blemish are left" % left)
             # No ring either: within and just past the blemish the result must
-            # match the clean gradient. (Blending the heal by the brush's soft
-            # coverage mixed the blemish back in past 55% of the radius: a
-            # ring 60 levels off, which the dark-pixel count above missed.)
+            # match the clean gradient.
             clean = os.path.join(home, "bigheal_clean.png")
             make_big_blemish_picture(clean, (W, H), [])
             _, cim = load_rgb(clean)
             px, cpx = im.load(), cim.load()
             worst = max(max(abs(px[x, y][i] - cpx[x, y][i]) for i in range(3))
-                        for y in range(820, 1181, 3) for x in range(820, 1181, 3)
-                        if (x - 1000) ** 2 + (y - 1000) ** 2 <= 175 ** 2)
+                        for y in range(950, 1051, 2) for x in range(950, 1051, 2)
+                        if (x - 1000) ** 2 + (y - 1000) ** 2 <= 45 ** 2)
             check(worst <= 8, "the heal left a ring: %d levels off the clean picture" % worst)
-            print("  one click with the clamped heal brush cleared a 150 px blemish; a long drag was capped and kept")
+            print("  one click with the 100 px heal brush cleared a 35 px blemish; a long drag was capped and kept")
             keep(out)
             quit_unsaved(s)
         finally:
@@ -2436,8 +2435,8 @@ def scenario_rapiddabs():
             box = kitty_box(bytes(s.raw))
             key(s, b"h")
             check(wait_status(s, "Heal: auto"), "H did not pick Heal: auto: %r" % status_row(s))
-            for _ in range(3):
-                key(s, b"]", 0.05)
+            for _ in range(16):
+                key(s, b"]", 0.03)
             wait_quiet(s)
             mark = len(s.raw)
             burst = b""
@@ -2627,8 +2626,8 @@ def scenario_retouchanno():
 
             # 1. Heal from clean white sky over Box A: merges Box A (only) and removes it.
             key(s, b"h")
-            for _ in range(4):
-                key(s, b"]", 0.06)
+            for _ in range(16):
+                key(s, b"]", 0.03)
             alt_click(s, box.at(0.26, 0.18))
             check(wait_status(s, "Source set", 5), "Alt+click did not set Heal source: %r" % status_row(s))
             wait_quiet(s)
@@ -2891,10 +2890,13 @@ def scenario_hoverzoom():
             key(s, b"h")
             check(wait_status(s, "Heal: auto", 5), "h did not select Heal: auto")
             wait_quiet(s, 0.2)
-            # Wheel-zoom all the way in to 4 source px across (~1112 display px => scale ~278 > 250)
+            # Step down to size 2 (radius 1.0 px = floor) so a subsequent '['
+            # to size 1 keeps the radius at its 1 px floor.
+            key(s, b"[")
+            # Ctrl+wheel-zoom all the way in to 4 source px across (~1112 display px => scale ~278 > 250)
             ctr = box.at(0.50, 0.50)
             for _ in range(25):
-                s.send(mouse(64, *ctr))
+                s.send(mouse(80, *ctr))
                 s.pump(0.03)
             wait_quiet(s, 0.3)
             # Hover: enters extreme-zoom fallback (> 250 px display radius) and uploads image 99993
@@ -2904,8 +2906,8 @@ def scenario_hoverzoom():
             chunk1 = bytes(s.raw[mark:])
             check(HOVER_BRUSH_T.search(chunk1) is not None and HOVER_BRUSH_P.search(chunk1) is not None,
                   "extreme-zoom fallback did not upload and place brush")
-            # A redraw that leaves the circle as it is ('[' steps the size down,
-            # repainting the toolbar, but the radius stays at its 1 px floor)
+            # A redraw that leaves the circle as it is ('[' steps size 2 -> 1,
+            # repainting the toolbar, while the radius stays at its 1 px floor)
             # must not re-rasterise or re-upload the fallback.
             mark = len(s.raw)
             key(s, b"[")
@@ -3111,6 +3113,122 @@ def scenario_hoversix():
         shutil.rmtree(home, ignore_errors=True)
 
 
+
+def scenario_wheelbrush():
+    """Plain wheel changes brush size (status 'Size N px', hover outline grows);
+    Ctrl+wheel zooms without changing size; a stroke drawn at fit zoom and at
+    zoomed-in view with the same size setting has the same width in the saved
+    picture."""
+    home = new_home()
+    try:
+        pic = os.path.join(home, "wheelbrush.png")
+        make_picture(pic)
+        s = session(home, [pic], KITTY_REPLY)
+        try:
+            check(s.until(lambda: PLACE.search(bytes(s.raw)) is not None, 15), "no kitty placement")
+            wait_quiet(s)
+            enter_edit(s)
+            box = kitty_box(bytes(s.raw))
+            key(s, b"p")
+            check(wait_status(s, "Pen", 5), "p did not pick Pen: %r" % status_row(s))
+            wait_quiet(s, 0.2)
+
+            # Hover at centre -> initial hover brush sprite at default size 3
+            ctr = box.at(0.50, 0.50)
+            mark = len(s.raw)
+            s.send(mouse(35, *ctr))
+            check(s.until(lambda: SYNC_END in s.raw[mark:], 5), "initial hover produced no frame")
+            pm0 = HOVER_BRUSH_PLACE_FULL.findall(bytes(s.raw[mark:]))
+            check(pm0, "initial hover did not place brush sprite")
+            w0 = int(pm0[-1][4])
+
+            # Plain wheel up (SGR 64) grows size to 4 px, does not zoom, refreshes hover sprite
+            mark = len(s.raw)
+            s.send(mouse(64, *ctr))
+            check(wait_status(s, "Size 4 px", 5), "plain wheel up did not show Size 4 px: %r" % status_row(s))
+            wait_quiet(s, 0.2)
+            chunk_w1 = bytes(s.raw[mark:])
+            check(PLACE.search(chunk_w1) is None, "plain wheel zoomed instead of resizing brush")
+            check(HOVER_BRUSH_T.search(chunk_w1) is not None and HOVER_BRUSH_P.search(chunk_w1) is not None,
+                  "plain wheel up did not refresh hover brush sprite")
+
+            # Scroll up 7 more times: 4->5->6->7->8->9->10->12 (checks accelerating ladder)
+            mark = len(s.raw)
+            for _ in range(7):
+                s.send(mouse(64, *ctr))
+                s.pump(0.04)
+            check(wait_status(s, "Size 12 px", 5), "wheel ladder did not reach Size 12 px: %r" % status_row(s))
+            wait_quiet(s, 0.2)
+            chunk_w12 = bytes(s.raw[mark:])
+            check(PLACE.search(chunk_w12) is None, "plain wheel zoomed during ladder climb")
+            pm12 = HOVER_BRUSH_PLACE_FULL.findall(chunk_w12)
+            check(pm12, "no hover brush sprite after reaching Size 12 px")
+            w12 = int(pm12[-1][4])
+            check(w12 > w0, "hover brush did not grow at Size 12 px (%d <= %d)" % (w12, w0))
+
+            # Ctrl+wheel up (SGR 80 = 64 + 16) zooms without changing size, and grows on-screen hover outline
+            mark = len(s.raw)
+            for _ in range(4):
+                s.send(mouse(80, *ctr))
+                s.pump(0.05)
+            check(wait_status(s, "Zoom ", 5), "Ctrl+wheel did not zoom: %r" % status_row(s))
+            wait_quiet(s, 0.3)
+            chunk_z = bytes(s.raw[mark:])
+            check(PLACE.search(chunk_z) is not None, "Ctrl+wheel did not re-place zoomed picture")
+            check("-12+" in toolbar_row(s), "Ctrl+wheel changed brush size in toolbar: %r" % toolbar_row(s))
+            pm_z = HOVER_BRUSH_PLACE_FULL.findall(chunk_z)
+            check(pm_z and int(pm_z[-1][4]) > w12,
+                  "Ctrl+wheel zoom did not enlarge hover brush sprite on screen: w12=%d pm_z=%r" % (w12, pm_z))
+
+            # Reset zoom ('0'), switch to Line ('l'), draw a horizontal stroke at fit zoom (y = 25%)
+            key(s, b"0")
+            wait_quiet(s, 0.25)
+            key(s, b"l")
+            check(wait_status(s, "Line", 5), "l did not pick Line: %r" % status_row(s))
+            wait_quiet(s, 0.2)
+            a1, b1 = box.at(0.15, 0.25), box.at(0.45, 0.25)
+            drag(s, a1, b1)
+            release(s, b1)
+            wait_quiet(s, 0.25)
+
+            # Zoom in with Ctrl+wheel anchored in the lower half (y = 75%), then draw a second
+            # horizontal stroke at the exact same size setting (12 px).
+            anchor = box.at(0.50, 0.75)
+            for _ in range(6):
+                s.send(mouse(80, *anchor))
+                s.pump(0.05)
+            check(wait_status(s, "Zoom ", 5), "second Ctrl+wheel zoom failed: %r" % status_row(s))
+            wait_quiet(s, 0.3)
+            a2, b2 = box.at(0.25, 0.55), box.at(0.75, 0.55)
+            drag(s, a2, b2)
+            release(s, b2)
+            wait_quiet(s, 0.25)
+
+            out = os.path.join(home, "wheelbrush_out.png")
+            save_as(s, out)
+            check(wait_file(out), "Save As wrote nothing")
+            _, im = load_rgb(out)
+
+            # Measure vertical thickness of each stroke in picture pixels.
+            bb_top = red_bbox(im, (0, 2, PIC_W, PIC_H // 2))
+            bb_bot = red_bbox(im, (0, PIC_H // 2, PIC_W, PIC_H - 2))
+            check(bb_top is not None, "fit-zoom stroke missing in upper half")
+            check(bb_bot is not None, "zoomed-in stroke missing in lower half")
+            h_top = bb_top[3] - bb_top[1] + 1
+            h_bot = bb_bot[3] - bb_bot[1] + 1
+            check(near(h_top, 12, 2) and near(h_bot, 12, 2) and near(h_top, h_bot, 1),
+                  "stroke thickness varied with zoom: fit=%d px (bb=%r), zoomed=%d px (bb=%r)"
+                  % (h_top, bb_top, h_bot, bb_bot))
+            print("  wheelbrush: wheel resized (w=%d->%d->%d), Ctrl+wheel zoomed, strokes fit=%d px vs zoomed=%d px OK"
+                  % (w0, w12, int(pm_z[-1][4]), h_top, h_bot))
+            keep(out)
+            quit_unsaved(s)
+        finally:
+            s.close()
+    finally:
+        shutil.rmtree(home, ignore_errors=True)
+
+
 SCENARIOS = [("kitty", "kitty: draw, type, undo/redo, save PNG and JPEG, copy", scenario_kitty),
              ("replace", "Ctrl+S Replace in place; Save As over a file asks", scenario_replace),
              ("sixel", "sixel: cell-precision drags, burnt-in draft", scenario_sixel),
@@ -3137,6 +3255,7 @@ SCENARIOS = [("kitty", "kitty: draw, type, undo/redo, save PNG and JPEG, copy", 
              ("hover", "kitty: brush footprint hover preview, aligned crosshair, budget", scenario_hover),
              ("hoverzoom", "kitty: extreme-zoom brush fallback cache and cleanup", scenario_hoverzoom),
              ("hoversix", "sixel: incremental hover sub-patches and transparent PNG ghost check", scenario_hoversix),
+             ("wheelbrush", "kitty: plain wheel resizes brush, Ctrl+wheel zooms, stroke width is zoom-invariant", scenario_wheelbrush),
              ("cropmem", "VmHWM of crop + undo on the Van Gogh JPEG", scenario_cropmem),
              ("retouchmem", "VmHWM of 20 heals + resize + undo on the Van Gogh JPEG", scenario_retouchmem)]
 

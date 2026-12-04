@@ -596,7 +596,7 @@ import Cmedit.Clipboard (CopyOutcome(..))
 import Cmedit.ImageEdit
   ( AnnoDoc(..), AnnoPrefs(..), Draft(..), Tool(..), TbItem(..), CropDraft(..), RetouchSrc(..), RetouchApplied(..)
   , toolForKey, toolIsRetouch, toolHasBrush, palette, pickColor, cycleColor
-  , CropDrag(..), setSize, colorName, rgbHex, parseHexColor, toolbarHit, maxTextChars, cropKey, cropBarOf
+  , CropDrag(..), stepSize, colorName, rgbHex, parseHexColor, toolbarHit, maxTextChars, cropKey, cropBarOf
   , cropGrab, cropHandleTol, cropPending, annoTouch, annoTouchHover, canUndo, canRedo, nextUndoLabel, nextRedoLabel )
 import Cmedit.ImageCrop (Handle(..))
 import Cmedit.ImageTransform (Turn(..), TransformOp(..))
@@ -682,6 +682,8 @@ handleImageEditKey key idoc ed = case adDraft (idAnno idoc) of
             | c `elem` ("}" :: String) -> noEff (cropRotateAct 1 ed)
             | toLower c == cropKey -> cropApply Nothing ed
             | c == 'e' || c == 'E' -> toggleImageEdit ed
+            | c == '+' || c == '=' -> noEff (clearAnnoHover (pdfZoomCentre True ed))
+            | c == '-' || c == '_' -> noEff (clearAnnoHover (pdfZoomCentre False ed))
             | c == '0' -> noEff ((refreshImage (zoomFull ed)) { edStatus = "Zoom reset to fit" })
             | otherwise -> noEff ed { edStatus = "Setting a crop \x2014 Enter applies it, Esc cancels it" }
     KEnter     -> cropApply Nothing ed
@@ -716,8 +718,10 @@ handleImageEditKey key idoc ed = case adDraft (idAnno idoc) of
     KChar d | d >= '1' && d <= '8' -> colour (pickColor (palette !! (fromEnum d - fromEnum '1')) p)
     KChar '9' | Just c <- apCustom p -> colour (pickColor c p)
     KChar '#' -> noEff (openAnnoColor ed)
-    KChar c | c `elem` ("[-_" :: String) -> size (-1)
-    KChar c | c `elem` ("]+=" :: String) -> size 1
+    KChar '[' -> size (-1)
+    KChar ']' -> size 1
+    KChar c | c == '+' || c == '=' -> noEff (clearAnnoHover (pdfZoomCentre True ed))
+    KChar c | c == '-' || c == '_' -> noEff (clearAnnoHover (pdfZoomCentre False ed))
     KChar '0' -> noEff ((refreshImage (zoomFull ed)) { edStatus = "Zoom reset to fit" })
     KChar c | c == 'e' || c == 'E' -> toggleImageEdit ed
     -- Esc cancels pick-source mode or drops a drag in progress, else leaves the mode.
@@ -742,7 +746,7 @@ handleImageEditKey key idoc ed = case adDraft (idAnno idoc) of
       in noEff ed2 { edStatus = toolHelp (adSrc (idAnno idoc)) t }
     toggleFill = noEff (annoRestyle (fillToggled p) ed)
     colour p' = noEff (annoRestyle p' ed)
-    size d = noEff (annoRestyle (setSize (apSize p + d) p) ed)
+    size d = noEff (annoStepSize d ed)
 
 -- | What a paste adds to a message being typed: at most @room@ characters,
 -- the line breaks kept and every other control character (C0, DEL, C1)
@@ -757,6 +761,13 @@ pasteForMessage room t = T.copy (T.take (max 0 room) (T.filter ok t))
 messageChar :: Char -> Bool
 messageChar c = c >= ' ' && c /= '\DEL' && not (c >= '\x80' && c < '\xa0')
 
+-- | Step the brush/stroke size along the accelerating ladder ('stepSize') and
+-- show the size in picture pixels on the status bar (even when clamped).
+annoStepSize :: Int -> Editor -> Editor
+annoStepSize d ed =
+  let p' = stepSize d (edAnnoPrefs ed)
+  in (setAnnoPrefs p' ed) { edStatus = T.pack ("Size " ++ show (apSize p') ++ " px") }
+
 -- | Apply a new colour, size or fill, saying what it now is. A message being
 -- typed takes it at once ('setAnnoPrefs').
 annoRestyle :: AnnoPrefs -> Editor -> Editor
@@ -764,7 +775,7 @@ annoRestyle p' ed =
   let p = edAnnoPrefs ed
       msg | apFill p' /= apFill p = if apFill p' then "Boxes and ovals are filled"
                                                  else "Boxes and ovals are outlined"
-          | apSize p' /= apSize p = T.pack ("Size " ++ show (apSize p'))
+          | apSize p' /= apSize p = T.pack ("Size " ++ show (apSize p') ++ " px")
           | otherwise             = "Colour: " <> colorName (apColor p')
   in (setAnnoPrefs p' ed) { edStatus = msg }
 
@@ -793,9 +804,10 @@ toolHelp msrc t = case t of
 openAnnoColor :: Editor -> Editor
 openAnnoColor ed = openDialog (mkAnnoColor (rgbHex (apColor (edAnnoPrefs ed)))) ed
 
--- | The mouse in image edit mode: the toolbar row, the wheel (zoom, as
--- outside the mode), and the left button drawing on the picture. Nothing
--- here reaches the text handlers.
+-- | The mouse in image edit mode: the toolbar row, the wheel (plain wheel
+-- adjusts brush/stroke size, Ctrl+wheel zooms anchored at the pointer; in crop
+-- mode plain and Ctrl+wheel zoom and Alt+wheel turns the frame), and the left
+-- button drawing on the picture. Nothing here reaches the text handlers.
 --
 -- A drag in progress comes first, wherever the pointer is: its release over
 -- the toolbar row (or anywhere else) still ends it, and nothing else reacts
@@ -811,7 +823,10 @@ handleImageEditMouse me idoc ed
   | dragging = noEff ed      -- another button pressed mid-drag
   | Just tr <- loToolRow lo, meRow me == tr =
       let ed' = clearAnnoHover ed
-      in if pressL then toolbarClick (meCol me - loTextLeft lo) ed' else noEff ed'
+      in if pressL then toolbarClick (meCol me - loTextLeft lo) ed'
+         else if isWheel && not croppingNow && not (modCtrl (meMods me)) && not (modAlt (meMods me))
+           then noEff (annoStepSize (if meButton me == MBWheelUp then 1 else -1) ed')
+           else noEff ed'
   -- Right-click on the canvas opens the image-edit context menu (anchored
   -- at the click, with point actions when clicking on the picture itself).
   | pressR, inArea =
@@ -820,21 +835,26 @@ handleImageEditMouse me idoc ed
   -- Alt+wheel turns a crop frame a tenth of a degree a notch.
   | isWheel, inArea, croppingNow, modAlt (meMods me) =
       noEff (cropRotateAct (if meButton me == MBWheelUp then -1 else 1) ed)
+  -- In crop mode there is no size: plain wheel and Ctrl+wheel zoom.
+  -- Outside crop mode, Ctrl+wheel zooms anchored at the pointer.
+  | isWheel, inArea, croppingNow || modCtrl (meMods me) =
+      let ed1 = wheelZoom (meButton me == MBWheelUp) row col ed
+          ed2 = case (edImage ed1, activeAnno ed) of
+            (Just idoc1, Just ad0) | isJust (adHover ad0), not croppingNow
+                                   , toolHasBrush (apTool (edAnnoPrefs ed1)) ->
+              let (pt1, _) = pointerSrc ed1 idoc1 me
+                  (cx1, cy1, cw1, ch1) = imageCrop idoc1
+                  Pt x1 y1 = pt1
+                  onPic1 = x1 >= fromIntegral cx1 && x1 <= fromIntegral (cx1 + cw1)
+                           && y1 >= fromIntegral cy1 && y1 <= fromIntegral (cy1 + ch1)
+              in if onPic1 then setAnnoHover pt1 ed1 else clearAnnoHover ed1
+            _ -> ed1
+      in noEff ed2
+  -- Plain wheel over the picture adjusts brush/stroke size along the ladder.
+  | isWheel, inArea =
+      noEff (annoStepSize (if meButton me == MBWheelUp then 1 else -1) ed)
   | isWheel =
-      if inArea
-        then let ed1 = wheelZoom (meButton me == MBWheelUp) row col ed
-                 ed2 = case (edImage ed1, activeAnno ed) of
-                   (Just idoc1, Just ad0) | isJust (adHover ad0), not croppingNow
-                                          , toolHasBrush (apTool (edAnnoPrefs ed1)) ->
-                     let (pt1, _) = pointerSrc ed1 idoc1 me
-                         (cx1, cy1, cw1, ch1) = imageCrop idoc1
-                         Pt x1 y1 = pt1
-                         onPic1 = x1 >= fromIntegral cx1 && x1 <= fromIntegral (cx1 + cw1)
-                                  && y1 >= fromIntegral cy1 && y1 <= fromIntegral (cy1 + ch1)
-                     in if onPic1 then setAnnoHover pt1 ed1 else clearAnnoHover ed1
-                   _ -> ed1
-             in noEff ed2
-        else noEff (clearAnnoHover ed)
+      noEff (clearAnnoHover ed)
   -- (Alt+press turns the frame: 'cropGrab'.)
   | pressL, croppingNow = if inArea then noEff (cropPressAct (modAlt (meMods me)) pt scale ed) else noEff ed
   -- Outside crop, Alt+click sets the Clone/Heal sample source (Photoshop convention).
@@ -934,8 +954,8 @@ toolbarClick x ed = case toolbarHit (loTextWidth (computeLayout ed)) p (activeAn
     TbCustom   -> case apCustom p of
       Just c | c /= apColor p -> noEff (annoRestyle (pickColor c p) ed)
       _                       -> noEff (openAnnoColor ed)
-    TbSizeDown -> noEff (annoRestyle (setSize (apSize p - 1) p) ed)
-    TbSizeUp   -> noEff (annoRestyle (setSize (apSize p + 1) p) ed)
+    TbSizeDown -> noEff (annoStepSize (-1) ed)
+    TbSizeUp   -> noEff (annoStepSize 1 ed)
     TbUndo     -> runAction MAUndo ed   -- (drops a message being typed)
     TbRedo     -> runAction MARedo ed1
     TbCopy     -> runAction MACopy ed1

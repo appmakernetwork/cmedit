@@ -77,14 +77,15 @@ module Cmedit.ImageEdit
   , defaultAnnoPrefs
   , minSize
   , maxSize
+  , sizeSteps
   , setSize
+  , stepSize
   , cycleColor
   , pickColor
-  , strokeScreenPx
-  , markerScreenPx
-  , textScreenPx
-  , badgeScreenPx
-  , retouchScreenRadiusPx
+  , textSizeFactor
+  , badgeRadiusFactor
+  , textPx
+  , badgeRadiusPx
   , retouchHardness
   , retouchRadius
   , retouchRadiusFor
@@ -423,10 +424,33 @@ defaultAnnoPrefs = AnnoPrefs TArrow (head palette) 3 False Nothing
 
 minSize, maxSize :: Int
 minSize = 1
-maxSize = 9
+maxSize = 100
+
+-- | Accelerating size ladder in full-resolution picture pixels:
+-- @+/-1@ up to 10, @+/-2@ up to 20, @+/-5@ up to 50, @+/-10@ up to 100.
+sizeSteps :: [Int]
+sizeSteps = [1 .. 10] ++ [12, 14 .. 20] ++ [25, 30 .. 50] ++ [60, 70 .. 100]
 
 setSize :: Int -> AnnoPrefs -> AnnoPrefs
 setSize n p = p { apSize = max minSize (min maxSize n) }
+
+-- | Step the size up (@d > 0@) or down (@d < 0@) by @abs d@ notches along
+-- 'sizeSteps', clamped to @['minSize', 'maxSize']@. Off-ladder values snap to
+-- the next stop in the requested direction.
+stepSize :: Int -> AnnoPrefs -> AnnoPrefs
+stepSize d p
+  | d > 0     = go stepUp d p
+  | d < 0     = go stepDown (-d) p
+  | otherwise = setSize (apSize p) p
+  where
+    go _ 0 !q = q
+    go f !k !q = go f (k - 1) (f q)
+    stepUp q = case dropWhile (<= apSize q) sizeSteps of
+      (s : _) -> setSize s q
+      []      -> setSize maxSize q
+    stepDown q = case reverse (takeWhile (< apSize q) sizeSteps) of
+      (s : _) -> setSize s q
+      []      -> setSize minSize q
 
 -- | The swatches the toolbar shows and @c@ cycles through: the palette, then
 -- the custom colour when there is one.
@@ -444,65 +468,82 @@ cycleColor d p =
 pickColor :: Rgb -> AnnoPrefs -> AnnoPrefs
 pickColor c p = p { apColor = c, apCustom = if c `elem` palette then apCustom p else Just c }
 
--- Sizes are chosen in /screen/ pixels (terminal pixels) at the zoom the
--- annotation is drawn at, then stored in source pixels: a size-3 line looks
--- the same weight whatever the zoom when it is drawn, and stays part of the
--- picture afterwards (zooming in shows it thicker, as it should).
-sizeTable :: [Double] -> Int -> Double
-sizeTable xs n = xs !! (max minSize (min maxSize n) - 1)
+-- Sizes are measured directly in /full-resolution picture pixels/ (raw image
+-- pixels), independent of zoom and of reduced-scale JPEG decode: a size-10
+-- stroke is always 10 picture pixels wide whether drawn zoomed out or zoomed
+-- way in.
 
-strokeScreenPx, markerScreenPx, textScreenPx, badgeScreenPx, retouchScreenRadiusPx :: Int -> Double
-strokeScreenPx = sizeTable [1.5, 2, 3, 4, 6, 8, 11, 14, 18]
-markerScreenPx n = max 10 (strokeScreenPx n * 4)
-textScreenPx = sizeTable [12, 14, 17, 20, 24, 30, 36, 46, 60]
-badgeScreenPx = sizeTable [9, 10, 12, 14, 16, 19, 22, 26, 32]
-retouchScreenRadiusPx = sizeTable [6, 9, 13, 18, 25, 34, 46, 62, 84]
+clampSizePx :: Int -> Double
+clampSizePx n = fromIntegral (max minSize (min maxSize n))
+
+-- | Text em-height per size pixel: at default size 3 this gives 18 px
+-- (comparable to the previous 17 px default at 1:1 zoom) and keeps text
+-- proportionate to stroke widths across 1..100 px.
+textSizeFactor :: Double
+textSizeFactor = 6.0
+
+-- | Number-badge disc radius per size pixel: at default size 3 this gives
+-- 12 px radius (matching the previous 12 px default at 1:1 zoom).
+badgeRadiusFactor :: Double
+badgeRadiusFactor = 4.0
+
+textPx, badgeRadiusPx :: Int -> Double
+textPx n        = clampSizePx n * textSizeFactor
+badgeRadiusPx n = clampSizePx n * badgeRadiusFactor
 
 -- | Fixed soft brush edge for clone stamp and healing brush (0 = softest,
 -- 1 = hard 1 px rim). 0.55 feathers smoothly without looking blurry.
 retouchHardness :: Double
 retouchHardness = 0.55
 
--- | Retouch brush radius in full-resolution source pixels, clamped to the
--- retouch engine's '[1, maxBrushRadius]' bounds.
-retouchRadius :: AnnoPrefs -> Double -> Double
-retouchRadius p scale =
-  min maxBrushRadius (max 1.0 (retouchScreenRadiusPx (apSize p) / max 1e-6 scale))
+-- | Retouch brush radius in full-resolution source pixels (brush diameter =
+-- 'apSize' px, radius = @apSize / 2@), clamped to the retouch engine's
+-- '[1, maxBrushRadius]' bounds.
+retouchRadius :: AnnoPrefs -> Double
+retouchRadius p =
+  min maxBrushRadius (max 1.0 (clampSizePx (apSize p) / 2))
 
 -- | Retouch brush radius for a specific tool and JPEG decode denominator @den@.
 -- Floors at @den@ full-resolution pixels (= 1 decoded pixel, matching the
 -- @max 1.0 (r / den)@ floor in 'applyRetouchOnPresented' and live previews)
--- and clamps 'THeal' so its decoded radius never exceeds 'maxHealBrushRadius',
--- guaranteeing even a single click stays inside 'maxHealPixels'.
-retouchRadiusFor :: Tool -> Int -> AnnoPrefs -> Double -> Double
-retouchRadiusFor t den0 p scale =
+-- and clamps 'THeal' so its decoded radius never exceeds 'maxHealBrushRadius'
+-- (and 'TClone' to 'maxBrushRadius'). At 'maxSize' = 100 (radius 50 px) both
+-- caps allow the full brush without clamping.
+retouchRadiusFor :: Tool -> Int -> AnnoPrefs -> Double
+retouchRadiusFor t den0 p =
   let !denD = fromIntegral (max 1 den0) :: Double
-      !r    = max denD (retouchRadius p scale)
+      !r    = max denD (retouchRadius p)
   in case t of
        THeal -> min r (maxHealBrushRadius * denD)
-       _     -> r
+       _     -> min r (maxBrushRadius * denD)
 
--- | The size an annotation made now gets, in source pixels, given the view's
--- scale (terminal pixels per source pixel): stroke width, text size, badge
--- radius, or retouch brush radius according to the tool.
-toolWidth :: AnnoPrefs -> Tool -> Double -> Double
-toolWidth p t scale = case t of
-  TClone   -> retouchRadius p scale
-  THeal    -> retouchRadius p scale
-  TMarker  -> markerScreenPx (apSize p) / max 1e-6 scale
-  TText    -> textScreenPx (apSize p) / max 1e-6 scale
-  TCounter -> badgeScreenPx (apSize p) / max 1e-6 scale
-  _        -> strokeScreenPx (apSize p) / max 1e-6 scale
+-- | The size an annotation made now gets, in full-resolution picture pixels
+-- (independent of zoom):
+--
+-- * Pen, Line, Arrow, Rect, Oval: stroke width = @size@ px.
+-- * Marker: brush diameter = @size@ px.
+-- * Clone, Heal: brush radius = @max 1 (size / 2)@ px (see 'retouchRadiusFor'
+--   for the decoded-pixel floor and retouch caps).
+-- * Text: font em-height = 'textSizeFactor' * @size@ px (6x).
+-- * Number badge: disc radius = 'badgeRadiusFactor' * @size@ px (4x).
+toolWidth :: AnnoPrefs -> Tool -> Double
+toolWidth p t = case t of
+  TClone   -> retouchRadius p
+  THeal    -> retouchRadius p
+  TMarker  -> clampSizePx (apSize p)
+  TText    -> textPx (apSize p)
+  TCounter -> badgeRadiusPx (apSize p)
+  _        -> clampSizePx (apSize p)
 
 -- | Circular brush footprint radius in full-resolution source pixels for tools
--- that have a brush ('toolHasBrush'), matching the actual painted width at
--- decode denominator @den@ and display scale @scale@ (terminal px / source px).
-toolBrushRadius :: AnnoPrefs -> Tool -> Int -> Double -> Maybe Double
-toolBrushRadius p t den scale = case t of
-  TClone  -> Just (retouchRadiusFor TClone den p scale)
-  THeal   -> Just (retouchRadiusFor THeal den p scale)
-  TPen    -> Just (toolWidth p TPen scale / 2)
-  TMarker -> Just (toolWidth p TMarker scale / 2)
+-- that have a brush ('toolHasBrush'), matching the actual painted footprint at
+-- decode denominator @den@ (independent of zoom).
+toolBrushRadius :: AnnoPrefs -> Tool -> Int -> Maybe Double
+toolBrushRadius p t den = case t of
+  TClone  -> Just (retouchRadiusFor TClone den p)
+  THeal   -> Just (retouchRadiusFor THeal den p)
+  TPen    -> Just (toolWidth p TPen / 2)
+  TMarker -> Just (toolWidth p TMarker / 2)
   _       -> Nothing
 
 ------------------------------------------------------------------------------
@@ -1339,7 +1380,7 @@ finishDrag p d = case d of
 draftAnno :: AnnoPrefs -> Draft -> Maybe Anno
 draftAnno p d = case d of
   DDrag { drTool = t } ->
-    let w = toolWidth p t (drScale d)
+    let w = toolWidth p t
         b = if drSnap d then constrainEnd t (drFrom d) (drTo d) else drTo d
         sh = case t of
           TPen    -> Just (SPen (reverse (drPts d)))
@@ -1350,7 +1391,7 @@ draftAnno p d = case d of
           TEllipse -> Just (SEllipse (drFrom d) b (apFill p))
           _ -> Nothing
     in fmap (\s -> Anno (-1) s (apColor p) w) sh
-  DText {} -> Just (Anno (-1) (SText (drAt d) (drText d)) (apColor p) (toolWidth p TText (drScale d)))
+  DText {} -> Just (Anno (-1) (SText (drAt d) (drText d)) (apColor p) (toolWidth p TText))
   DRetouch {} -> Nothing
 
 ------------------------------------------------------------------------------
@@ -1630,14 +1671,14 @@ hasDraftLayerFor p ad =
 -- * For Clone/Heal with an aligned source ('SrcAligned'), returns the source
 --   crosshair at @hover + offset@ (what 'retouchOpFor' will sample next) while
 --   hovering.
-hoverPreviewSpec :: AnnoPrefs -> Int -> Double -> Maybe RetouchSrc -> AnnoDoc
+hoverPreviewSpec :: AnnoPrefs -> Int -> Maybe RetouchSrc -> AnnoDoc
                  -> (Maybe (Pt, Double), Maybe Pt)
-hoverPreviewSpec p den scale msrc ad
+hoverPreviewSpec p den msrc ad
   | not (adOn ad) || isJust (adDraft ad) || isJust (adCrop ad) = (Nothing, Nothing)
   | otherwise =
       let brush = case adHover ad of
             Just hp | not (adPickSrc ad) ->
-              fmap (\r -> (hp, r)) (toolBrushRadius p (apTool p) den scale)
+              fmap (\r -> (hp, r)) (toolBrushRadius p (apTool p) den)
             _ -> Nothing
           cross
             | not (toolIsRetouch (apTool p)) = Nothing
@@ -1663,7 +1704,7 @@ staticDraftLayerCmds mf p scale msrc ad =
 -- distant crosshair never merges with the brush circle into one large tile.
 hoverLayerCmdGroups :: AnnoPrefs -> Int -> Double -> Maybe RetouchSrc -> AnnoDoc -> [[Cmd]]
 hoverLayerCmdGroups p den scale msrc ad =
-  let (mBrush, mCross) = hoverPreviewSpec p den scale msrc ad
+  let (mBrush, mCross) = hoverPreviewSpec p den msrc ad
       mAlignedCross = case msrc of
         Just (SrcAligned _) -> mCross
         _                   -> Nothing
@@ -2214,7 +2255,7 @@ draftCmds mf p d = case d of
     Just a -> annoCmds mf a ++ caret
   where
     caret = case d of
-      DText at t _ -> caretCmds mf (toolWidth p TText (drScale d)) at t (apColor p) (drScale d)
+      DText at t _ -> caretCmds mf (toolWidth p TText) at t (apColor p) (drScale d)
       _ -> []
 
 -- High-contrast circle outline at the active retouch brush position.
@@ -2782,10 +2823,10 @@ tbSep :: (TbItem, String, Maybe Int)
 tbSep = (TbSep, "\x2502", Nothing)
 
 -- The tools, colours, size and actions, at a level of abbreviation.
--- Level 0 (spelt out) is 119 cells: fits a 120-column terminal with every
--- drawing tool, Clone/Heal/Crop in a separated pixel-tool group, Fill, all
--- swatches + #, size and every action. Level 1 (abbreviated) is 79 cells:
--- fits an 80-column terminal with every tool, swatch and action.
+-- Level 0 (spelt out) is 117..119 cells (for 1..3-digit sizes): fits a
+-- 120-column terminal with every drawing tool, Clone/Heal/Crop in a separated
+-- pixel-tool group, Fill, all swatches + #, size and every action. Level 1
+-- (abbreviated) is 77..79 cells: fits an 80-column terminal across 1..100 px.
 mainBar :: AnnoPrefs -> Int -> Int -> [TbCell]
 mainBar p width lvl =
   let longTools = lvl == 0
@@ -2794,7 +2835,7 @@ mainBar p width lvl =
       retTools  = [ t | t <- allTools, toolIsRetouch t ]
       fmtGroup ts trailLast =
         let n = length ts
-        in [ let trail = if trailLast && i == n - 1 then " " else ""
+        in [ let trail = if trailLast && longTools && i == n - 1 then " " else ""
                  lbl = if longTools
                          then ' ' : T.unpack (toolName t) ++ trail
                          else ' ' : toUpper (toolKey t) : trail
@@ -2811,9 +2852,7 @@ mainBar p width lvl =
           | lvl == 3 = [ (TbSwatch c, "  ", Nothing) | c <- swatches p ]
           | otherwise = [ (TbSwatch c, "  ", Nothing) | c <- palette ]
                         ++ [ (TbCustom, " # ", Nothing) ]
-      size = if lvl == 0
-               then [ (TbSizeDown, " -", Nothing), (TbSize, show (apSize p), Nothing), (TbSizeUp, "+ ", Nothing) ]
-               else [ (TbSizeDown, "-", Nothing), (TbSize, show (apSize p), Nothing), (TbSizeUp, "+", Nothing) ]
+      size = [ (TbSizeDown, "-", Nothing), (TbSize, show (apSize p), Nothing), (TbSizeUp, "+", Nothing) ]
       acts = [ (TbUndo, " Undo", Nothing) | lvl < 2 ] ++ [ (TbRedo, " Redo", Nothing) | lvl < 2 ]
              ++ [ (TbCopy, " Copy", Nothing) | lvl < 3 ]
              ++ [ (TbSave, " Save", Nothing) | lvl < 5 ]

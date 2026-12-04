@@ -6509,7 +6509,7 @@ editHoverOverlay drv caps ed wiped = do
               scX = bw / fromIntegral (max 1 cwd)
               scY = bh / fromIntegral (max 1 chd)
               sc  = (scX + scY) / 2
-              (mBrush, mCross) = hoverPreviewSpec (edAnnoPrefs ed) (idDen idoc) sc (effectiveRetouchSrc ed) (idAnno idoc)
+              (mBrush, mCross) = hoverPreviewSpec (edAnnoPrefs ed) (idDen idoc) (effectiveRetouchSrc ed) (idAnno idoc)
           in case (mBrush, mCross) of
                (Nothing, Nothing) -> Nothing
                _ -> Just (bx, by, bw, bh, cx, cy, scX, scY, sc, mBrush, mCross)

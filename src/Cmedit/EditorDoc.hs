@@ -1183,7 +1183,8 @@ wheelZoom zoomIn row col ed = case activePicture ed of
         (fillW, _, _, _) = viewFit a Nothing cols (subH `div` 2) iw ih
         sFill = fromIntegral fillW / fromIntegral (max 1 iw) :: Double
         factor = (if whole then sFill else s') / sFull
-        msg z = T.pack ("Zoom " ++ showZoom z ++ " \x2014 scroll to zoom, click or Esc to reset")
+        msg z | editingImage ed = T.pack ("Zoom " ++ showZoom z ++ " \x2014 Ctrl+wheel or +/- to zoom, 0 to reset")
+              | otherwise       = T.pack ("Zoom " ++ showZoom z ++ " \x2014 scroll to zoom, click or Esc to reset")
     in if zoomIn && sCur >= sMax
          then ed { edStatus = "Maximum zoom" }
          else if s' <= sFull * 1.0001 || (whole && not zoomIn)
@@ -1385,7 +1386,7 @@ annoPress pt scale snap ed0 = case (edImage ed, activeAnno ed) of
             Nothing ->
               ed { edStatus = "Clone needs a source \x2014 Alt+click, G then click, or right-click \x2192 Set Source Here" }
             Just (op, commitSrc) ->
-              let !r = retouchRadiusFor (apTool p) (idDen idoc) p scale
+              let !r = retouchRadiusFor (apTool p) (idDen idoc) p
                   !(Pt px py) = pt
                   !d = DRetouch (apTool p) pt [pt] 1 scale r op commitSrc (px, py, px, py) False
               in modAnno (\a -> clearHoverA (annoTouch a { adDraft = Just d, adPickSrc = False })) ed
@@ -1393,7 +1394,7 @@ annoPress pt scale snap ed0 = case (edImage ed, activeAnno ed) of
         -- A badge's number is drawn with the text face, like a message: without
         -- it the disc would show (and save) with no digits.
         TCounter -> withFont "numbers" $
-          commitShape (SCounter pt (nextCounter ad)) (toolWidth p TCounter scale) ed
+          commitShape (SCounter pt (nextCounter ad)) (toolWidth p TCounter) ed
         TText -> withFont "text" $
           (modAnno (\a -> clearHoverA (annoTouch a { adDraft = Just (DText pt T.empty scale) })) ed)
             { edStatus = "Type the message \x2014 Enter places it, Shift+Enter starts a new line, Esc cancels" }
@@ -1593,7 +1594,7 @@ finishDraft d ed =
         DRetouch { drRTool = t } -> t
       ed1 = modAnno (\a -> annoTouch a { adDraft = Nothing }) ed
   in case finishDrag p d of
-       Just sh -> commitShape sh (toolWidth p tool (drScale d)) ed1
+       Just sh -> commitShape sh (toolWidth p tool) ed1
        Nothing -> ed1
 
 commitShape :: Shape -> Double -> Editor -> Editor

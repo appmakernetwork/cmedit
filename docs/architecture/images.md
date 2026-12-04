@@ -395,9 +395,14 @@ and the parallelism rules are in `jxl.md`.
   track `gfxFit`: kitty stretches over whole cells, sixel is 1:1). With
   SGR-Pixels (`mePx`, see `render-terminal.md`; on only while the canvas
   takes the mouse, `editCanvasLive`) it is pixel-exact, otherwise the cell
-  centre. New strokes are sized in *screen* pixels at the current
-  zoom (`strokeScreenPx`), stored in source pixels. Wheel zooms, middle drag
-  pans; **Ctrl (or Shift) constrains** a drag (`constrainEnd`), so Ctrl+drag
+  centre. Sizes (`apSize`, 1..100, default 3) are in **full-resolution picture
+  pixels**, independent of zoom and `idDen` (stroke width for
+  Pen/Line/Arrow/Rect/Oval, brush diameter for Marker/Clone/Heal, scaled
+  by `textSizeFactor` = 6 and `badgeRadiusFactor` = 4 for Text and Number
+  badges). Plain wheel steps size along the accelerating `sizeSteps` ladder
+  (same as `[`/`]` and toolbar `-`/`+`); `Ctrl+wheel` (and `+`/`-`, `0` to
+  fit) zooms, middle drag pans; in crop mode plain wheel and `Ctrl+wheel`
+  both zoom and `Alt+wheel` turns the frame; **Ctrl (or Shift) constrains** a drag (`constrainEnd`), so Ctrl+drag
   does not pan in this mode (`panStarts`). The driver does not coalesce button drags
   while editing, so a pen stroke keeps every point; buttonless hover
   motions (`MBNone`) are coalesced (`coalesceHover`).
@@ -608,8 +613,8 @@ and the parallelism rules are in `jxl.md`.
   ‹ angle ›, Reset, size; Apply and Cancel at the right; the label and
   Apply, the default, in the active style). The angle is
   padded to a fixed width so turning never shifts the bar. The spelt-out
-  main bar is 119 cells with Crop (Size is " - 3 + ", Fill sits with the
-  swatches).
+  main bar fits 119 cells with Crop across all sizes 1..100 (Size is
+  "-3+" .. "-100+", Fill sits with the swatches).
 - Measured (`cropmem`, dynamic `make` build, 120×40 kitty): the Van Gogh
   JPEG with the frame up peaks at ~75 MiB; a 3.1° crop (1199×950) then
   undo and redo raise the peak by 12-16 MiB (the cut, the old base kept for
@@ -692,10 +697,11 @@ and the parallelism rules are in `jxl.md`.
   after a sample holds the prospective `SrcAligned (dx, dy)` in the draft
   and commits it to `adSrc` only when the stroke lands (`retouchResult`), so
   cancelling with `Esc` restores the pre-press `SrcPoint`.
-- **Brush, area caps & live preview**: radius maps from the size control
-  (`[`,`]`) at current zoom (`retouchRadiusFor`, clamping Heal to
-  `maxHealBrushRadius` = 210 decoded px so single clicks always fit
-  `maxHealPixels`), with fixed soft hardness (`0.55`). Clone feathers by
+- **Brush, area caps & live preview**: brush diameter is `apSize` in
+  full-resolution picture pixels (radius `size / 2` via `retouchRadiusFor`,
+  floored at 1 decoded pixel = `idDen` full-res px, independent of zoom;
+  `maxHealBrushRadius` = 210 decoded px still guards against oversized
+  strokes), with fixed soft hardness (`0.55`). Clone feathers by
   that coverage; a heal does not (`healBlend`: full strength from 1/16
   coverage, about 93% of the radius), because the Poisson solve is already
   seamless at the mask's edge and a coverage feather mixed the blemish back
