@@ -46,17 +46,24 @@ import qualified Cmedit.Csv as Csv
 import Cmedit.About (aboutCanvasH, aboutCanvasMinW, aboutTotalFrames)
 import Cmedit.Manual (manualPath, manualText)
 import Cmedit.Clipboard (CopyOutcome(..), ImageCopyOutcome(..))
-import Cmedit.Image (Image(..), ImgMode(..), renderImage, renderImagePlaced, viewFit, reduceImage, jpegFitScale)
+import Cmedit.Image (Image(..), ImgMode(..), maxDim, maxPixels, renderImage, renderImagePlaced, viewFit, reduceImage, jpegFitScale)
 import Cmedit.ImageEdit
   ( AnnoDoc(..), AnnoPrefs(..), AnnoFont, FontState(..), Draft(..), Shape(..), Anno(..), Tool(..), SaveFmt(..)
-  , BaseImg(..), CropDraft(..)
-  , annoTouch, annoPinned, annoBaseFixed, annoEdited, annoCommit, annoMarkSaved, annoDirty, annoItemsKey
-  , savedKey, nextCounter, editUndo, editRedo, cropCommitted, maxCropSnaps
+  , BaseImg(..), CropDraft(..), RetouchSrc(..), StepLabel(..), UndoOutcome(..), UndoWork(..)
+  , annoTouch, annoTouchHover, annoPinned, annoBaseFixed, annoEdited, annoCommit, annoMarkSaved, annoDirty, annoItemsKey
+  , savedKey, nextCounter, editUndo, editRedo, editUndoNeedsJob, editRedoNeedsJob, finishUndoWithBase
+  , canRedo, cropCommitted, resizeCommitted, turnCommitted, turnCommittedFrames
+  , RetouchApplied(..), retouchCommittedBakedFlag, applyPatchToBase, stepLabelText, turnName
+  , maxCropSnaps, maxRetouchBytes, maxEditSteps
+  , toolIsRetouch, toolHasBrush, retouchRadius, retouchRadiusFor, retouchHardness, retouchOpFor, retouchSourcePin, sampleCompositedRgb
+  , pickColor, colorName, rgbHex, fontOf
   , cropStart, cropEffective, cropPending, cropRotate, cropReset, cropPressWith, cropDragWith, cropReleaseWith
   , cropEndDrag, cropTurning, cropMove, cropHandleTol
-  , dragStep, finishDrag, toolWidth, maxAnnotations, maxTextChars, saveFmtForPath, saveFmtName
+  , dragStep, dragStepRetouch, finishDrag, toolWidth, maxAnnotations, maxTextChars, saveFmtForPath, saveFmtName
   , annoNeedsFont )
 import Cmedit.ImageCrop (Frame(..), cropOutSize, showDeci)
+import Cmedit.ImageRetouch (Brush(..), Patch(..), patchEmpty, maxHealPixels, maxRetouchPixels)
+import Cmedit.ImageTransform (Turn(..), TransformOp(..), fitAspect, scalePercent, maxUpscaleFactor, maxDownscaleFactor)
 import Cmedit.Geom (Rect(..), Pt(..), rectW, rectH)
 import Cmedit.PageStrip (StripGeom(..), Piece(..), TileKey(..), TileBits(..), HlRect(..))
 import qualified Cmedit.PageStrip as St
@@ -1057,7 +1064,12 @@ modImage f ed = modPicture f ed
 
 -- Reset to the full-image fit.
 zoomFull :: Editor -> Editor
-zoomFull = modImage (\d -> d { idCrop = Nothing, idDrag = Nothing })
+zoomFull = modImage (\d -> case idCrop d of
+  Nothing -> d { idDrag = Nothing }
+  Just _  ->
+    let ad = idAnno d
+        ad' = if isJust (adHover ad) then annoTouchHover ad { adHover = Nothing } else ad
+    in d { idCrop = Nothing, idDrag = Nothing, idAnno = ad' })
 
 -- Map a text-area cell rectangle to a source-pixel rectangle within the current
 -- view, using the same fit geometry the renderer uses.
@@ -1231,7 +1243,7 @@ imageEditNeedsPixels =
 
 imageEditHint :: Text
 imageEditHint =
-  "Edit: drag to draw \x2014 P M L A R O T N tools, X crop, C colour, [ ] size, Ctrl+Z undo, E done"
+  "Edit: drag to draw \x2014 P M L A R O T N S H tools, X crop, C colour, [ ] size, Ctrl+Z undo, E done"
 
 -- | E, Edit ▸ Edit Image, the palette: show or leave image edit mode. A
 -- crop frame that would change the picture is applied first (like a
@@ -1259,34 +1271,134 @@ toggleImageEdit ed = case activeAnno ed of
 leaveImageEdit :: Editor -> Editor
 leaveImageEdit ed0 = case activeAnno ed of
   Just ad | adOn ad ->
-    let ed1 = refreshImage (modAnno (\a -> annoTouch a { adOn = False, adDraft = Nothing, adCrop = Nothing }) ed)
+    let ed1 = refreshImage (modAnno (\a -> annoTouch a { adOn = False, adDraft = Nothing, adCrop = Nothing, adPickSrc = False, adHover = Nothing }) ed)
     in ed1 { edStatus = if annoEdited ad
                           then "Edits kept \x2014 Ctrl+S saves the picture, Ctrl+C copies it, E edits more"
                           else "" }
   _ -> ed
   where ed = annoCommitText ed0
 
+-- | Record the hovered picture point (full-resolution source pixels) for the
+-- brush footprint preview. Bumps only 'adHoverGen' (never 'adGen' or 'idCache').
+setAnnoHover :: Pt -> Editor -> Editor
+setAnnoHover pt = modAnno (\a ->
+  if adHover a == Just pt then a else annoTouchHover a { adHover = Just pt })
+
+-- | Clear the hovered picture point (no-op if already 'Nothing'). Bumps only
+-- 'adHoverGen' (never 'adGen' or 'idCache').
+clearHoverA :: AnnoDoc -> AnnoDoc
+clearHoverA a = if isNothing (adHover a) then a else annoTouchHover a { adHover = Nothing }
+
+clearAnnoHover :: Editor -> Editor
+clearAnnoHover = modAnno clearHoverA
+
 -- | Change the tool, colour, size or fill. They are the session's, not the
 -- picture's; a message being typed takes the new colour and size at once.
+-- Switching into or out of a retouch tool also touches 'adGen' when a source
+-- pin is set so the stationary crosshair appears or disappears immediately.
+-- Changing tool or size while hovering touches 'adHoverGen' (and clears
+-- 'adHover' when switching to a tool with no brush) so the brush footprint
+-- updates immediately without re-sending the picture.
 setAnnoPrefs :: AnnoPrefs -> Editor -> Editor
 setAnnoPrefs p ed =
-  modAnno (\a -> if isJust (adDraft a) then annoTouch a else a) ed { edAnnoPrefs = p }
+  let oldP = edAnnoPrefs ed
+      toolChanged = apTool oldP /= apTool p
+      sizeChanged = apSize oldP /= apSize p
+      retouchSwitched = toolIsRetouch (apTool oldP) /= toolIsRetouch (apTool p)
+  in modAnno (\a ->
+       let a1 = if not (toolIsRetouch (apTool p)) && adPickSrc a then a { adPickSrc = False } else a
+           (a2, hoverChanged)
+             | not (toolHasBrush (apTool p)) =
+                 if isJust (adHover a1) then (a1 { adHover = Nothing }, True) else (a1, False)
+             | isJust (adHover a1) && (toolChanged || sizeChanged) = (a1, True)
+             | otherwise = (a1, False)
+           a3 = if hoverChanged then annoTouchHover a2 else a2
+           touch = isJust (adDraft a3) || (retouchSwitched && isJust (retouchSourcePin a3))
+       in if touch then annoTouch a3 else a3)
+     ed { edAnnoPrefs = p }
+
+-- | Set the Clone/Heal sample source at @pt@ (full-resolution source pixels).
+-- Clears one-shot pick-source mode and touches 'adGen' so the source
+-- crosshair shows immediately when Clone or Heal is active.
+setRetouchSource :: Pt -> Editor -> Editor
+setRetouchSource pt ed0 =
+  let ed = annoCommitText ed0
+      p  = edAnnoPrefs ed
+      msg = if toolIsRetouch (apTool p)
+              then "Source set \x2014 drag to " <> (if apTool p == TClone then "clone" else "heal from source") <> " (Backspace clears)"
+              else "Retouch source set \x2014 press S (Clone) or H (Heal) to drag"
+  in (modAnno (\a ->
+        annoTouchHover (annoTouch a { adSrc = Just (SrcPoint pt), adPickSrc = False, adHover = Nothing })) ed)
+       { edStatus = msg }
+
+-- | Clear the Clone/Heal sample source (Heal returns to auto spot healing).
+clearRetouchSource :: Editor -> Editor
+clearRetouchSource ed = case activeAnno ed of
+  Just ad | isJust (adSrc ad) || adPickSrc ad ->
+    (modAnno (\a -> annoTouchHover (annoTouch a { adSrc = Nothing, adPickSrc = False })) ed)
+      { edStatus = "Retouch source cleared (Heal: auto)" }
+  _ -> ed { edStatus = "No retouch source set" }
+
+-- | Toggle one-shot pick-source mode (@g@): WM fallback for Alt+click.
+armPickSource :: Editor -> Editor
+armPickSource ed0 =
+  let ed = annoCommitText ed0
+  in case activeAnno ed of
+       Just ad | adPickSrc ad ->
+         (modAnno (\a -> annoTouchHover (annoTouch a { adPickSrc = False })) ed) { edStatus = "Pick source cancelled" }
+       Just _ ->
+         (modAnno (\a -> annoTouchHover (annoTouch a { adPickSrc = True, adDraft = Nothing, adHover = Nothing })) ed)
+           { edStatus = "Click on the picture to set the retouch source (Esc cancels)" }
+       Nothing -> ed
+
+-- | Eyedropper: sample the composited colour at @pt@ (full-resolution source
+-- pixels) and make it the active drawing colour.
+pickColorAt :: Pt -> Editor -> Editor
+pickColorAt pt ed0 =
+  let ed = annoCommitText ed0
+  in case edImage ed of
+       Just idoc | isNothing (idVec idoc) ->
+         let rgb = sampleCompositedRgb (fontOf (edAnnoFont ed)) (idImage idoc)
+                     (idDen idoc) (toList (adItems (idAnno idoc))) pt
+             p' = pickColor rgb (edAnnoPrefs ed)
+             nm = colorName rgb
+             hx = rgbHex rgb
+             lbl = if nm == hx then hx else nm <> " (" <> hx <> ")"
+         in (setAnnoPrefs p' ed) { edStatus = "Picked colour: " <> lbl }
+       _ -> ed
 
 -- | A press on the picture, at @pt@ (source pixels) where the view shows
 -- @scale@ terminal pixels per source pixel. A message being typed is placed
 -- first (a click elsewhere finishes it, as in a paint program).
 annoPress :: Pt -> Double -> Bool -> Editor -> Editor
-annoPress pt scale snap ed0 = case activeAnno ed of
-  Nothing -> ed
-  Just ad -> case apTool p of
-    -- A badge's number is drawn with the text face, like a message: without
-    -- it the disc would show (and save) with no digits.
-    TCounter -> withFont "numbers" $
-      commitShape (SCounter pt (nextCounter ad)) (toolWidth p TCounter scale) ed
-    TText -> withFont "text" $
-      (modAnno (\a -> annoTouch a { adDraft = Just (DText pt T.empty scale) }) ed)
-        { edStatus = "Type the message \x2014 Enter places it, Shift+Enter starts a new line, Esc cancels" }
-    t -> modAnno (\a -> annoTouch a { adDraft = Just (DDrag t pt pt [pt] 1 scale snap) }) ed
+annoPress pt scale snap ed0 = case (edImage ed, activeAnno ed) of
+  (Just idoc, Just ad)
+    | adPickSrc ad ->
+        let ed1 = setRetouchSource pt ed
+        in if edHoverSeen ed1 && toolHasBrush (apTool (edAnnoPrefs ed1))
+             then setAnnoHover pt ed1
+             else ed1
+    | toolIsRetouch (apTool p) ->
+        if refineComing idoc
+          then ed { edStatus = "The full-size picture is still being read \x2014 try again in a moment" }
+          else case retouchOpFor (apTool p) (effectiveRetouchSrc ed) pt of
+            Nothing ->
+              ed { edStatus = "Clone needs a source \x2014 Alt+click, G then click, or right-click \x2192 Set Source Here" }
+            Just (op, commitSrc) ->
+              let !r = retouchRadiusFor (apTool p) (idDen idoc) p scale
+                  !(Pt px py) = pt
+                  !d = DRetouch (apTool p) pt [pt] 1 scale r op commitSrc (px, py, px, py) False
+              in modAnno (\a -> clearHoverA (annoTouch a { adDraft = Just d, adPickSrc = False })) ed
+    | otherwise -> case apTool p of
+        -- A badge's number is drawn with the text face, like a message: without
+        -- it the disc would show (and save) with no digits.
+        TCounter -> withFont "numbers" $
+          commitShape (SCounter pt (nextCounter ad)) (toolWidth p TCounter scale) ed
+        TText -> withFont "text" $
+          (modAnno (\a -> clearHoverA (annoTouch a { adDraft = Just (DText pt T.empty scale) })) ed)
+            { edStatus = "Type the message \x2014 Enter places it, Shift+Enter starts a new line, Esc cancels" }
+        t -> modAnno (\a -> clearHoverA (annoTouch a { adDraft = Just (DDrag t pt pt [pt] 1 scale snap) })) ed
+  _ -> ed
   where
     ed = annoCommitText ed0
     p = edAnnoPrefs ed
@@ -1297,23 +1409,174 @@ annoPress pt scale snap ed0 = case activeAnno ed of
 
 -- | The pointer moved with the button down.
 annoDragTo :: Pt -> Bool -> Editor -> Editor
-annoDragTo pt snap ed = case activeAnno ed of
-  Just ad | Just d@DDrag{} <- adDraft ad ->
+annoDragTo pt snap ed = case (edImage ed, activeAnno ed) of
+  (_, Just ad) | Just d@DDrag{} <- adDraft ad ->
     modAnno (\a -> annoTouch a { adDraft = Just (dragStep pt snap d) }) ed
+  (Just idoc, Just ad) | Just d@DRetouch{} <- adDraft ad ->
+    let !(d', hitCap) = dragStepRetouch (imgW (idImage idoc), imgH (idImage idoc)) (idDen idoc) pt d
+        ed1 = modAnno (\a -> annoTouch a { adDraft = Just d' }) ed
+    in if hitCap
+         then let !capPx = if drRTool d == THeal then maxHealPixels else maxRetouchPixels
+                  !side  = floor (sqrt (fromIntegral capPx :: Double)) :: Int
+                  !what  = if drRTool d == THeal then "Heal" else "Clone"
+              in ed1 { edStatus = T.pack (what ++ " strokes are limited to about "
+                                          ++ show side ++ "\x00D7" ++ show side
+                                          ++ " pixels; release and start another stroke") }
+         else ed1
   _ -> ed
 
--- | The button came up: the drag becomes an annotation.
-annoRelease :: Pt -> Bool -> Editor -> Editor
-annoRelease pt snap ed = case activeAnno ed of
-  Just ad | Just d@DDrag{} <- adDraft ad -> finishDraft (dragStep pt snap d) ed
-  _ -> ed
+-- | The button came up: a vector drag becomes an annotation; a retouch drag
+-- starts a keyed, cancellable driver job ('EffRetouchImage'), or queues behind
+-- an in-flight retouch job.
+annoRelease :: Pt -> Bool -> Editor -> (Editor, [Effect])
+annoRelease pt snap ed = case (edImage ed, activeAnno ed) of
+  (_, Just ad) | Just d@DDrag{} <- adDraft ad -> noEff (finishDraft (dragStep pt snap d) ed)
+  (Just idoc, Just ad) | Just d@DRetouch{} <- adDraft ad ->
+    let !(d', _) = dragStepRetouch (imgW (idImage idoc), imgH (idImage idoc)) (idDen idoc) pt d
+    in retouchApply d' ed
+  _ -> noEff ed
 
--- | Commit the draft in progress (a drag or a message) if it amounts to
--- anything, else drop it.
+retouchBusyNote :: StepLabel -> Int -> Text
+retouchBusyNote lbl nQueued =
+  let verb = if lbl == LblClone then "Cloning\x2026" else "Healing\x2026"
+      qTxt = if nQueued > 0 then " (" <> T.pack (show nQueued) <> " queued)" else ""
+  in verb <> qTxt <> " Esc cancels"
+
+-- | Start the driver job for a completed retouch stroke, or queue it (up to
+-- 'maxRetouchQueue') when another retouch stroke is already running. Keeps the
+-- draft visible while the job runs so the live preview does not flicker before
+-- the healed patch lands; 'retouchResult' and 'imageOutCancelled' clear it.
+retouchApply :: Draft -> Editor -> (Editor, [Effect])
+retouchApply d@DRetouch{} ed = case edImage ed of
+  Just idoc | isNothing (idVec idoc) ->
+    if | refineComing idoc ->
+           noEff (annoCancelDraft ed) { edStatus = "The full-size picture is still being read \x2014 try again in a moment" }
+       | otherwise ->
+        let !lbl = if drRTool d == TClone then LblClone else LblHeal
+            !br  = Brush (drRRadius d) retouchHardness
+            !pts = reverse (drRPts d)
+        in if isRetouchBusy ed
+             then if Seq.length (edRetouchQueue ed) >= maxRetouchQueue
+                    then noEff (annoCancelDraft ed)
+                           { edStatus = T.pack ("Retouch queue full (" ++ show maxRetouchQueue
+                                                ++ " pending) \x2014 wait for current strokes to finish") }
+                    else let !qr = QueuedRetouch br pts (drROp d) lbl (drRCommitSrc d)
+                             !q' = edRetouchQueue ed Seq.|> qr
+                             !busy' = fmap (\b -> b { ibNote = retouchBusyNote (maybe lbl rtLabel (edRetouchBusy ed)) (Seq.length q') })
+                                           (edImageBusy ed)
+                             ed1 = modAnno (\a -> annoTouch a { adDraft = Nothing }) ed
+                         in noEff ed1 { edRetouchQueue = q', edImageBusy = busy' }
+             else
+               let !req  = edImageReq ed + 1
+                   !note = retouchBusyNote lbl 0
+                   !rr   = RetouchReq
+                             { rtReq       = req
+                             , rtEpoch     = idEpoch idoc
+                             , rtBrush     = br
+                             , rtPts       = pts
+                             , rtOp        = drROp d
+                             , rtLabel     = lbl
+                             , rtCommitSrc = drRCommitSrc d
+                             }
+                   ed1 = modAnno (\a -> annoTouch a { adDraft = Nothing }) ed
+               in ( ed1 { edImageBusy = Just (ImageBusy req note), edRetouchBusy = Just rr, edImageReq = req, edStatus = "" }
+                  , [EffRetouchImage rr] )
+  _ -> noEff (annoCancelDraft ed)
+retouchApply _ ed = noEff ed
+
+-- | Launch the next queued retouch stroke (if any) on the updated picture epoch.
+startNextQueuedRetouch :: Editor -> (Editor, [Effect])
+startNextQueuedRetouch ed = case (Seq.viewl (edRetouchQueue ed), edImage ed) of
+  (qr Seq.:< rest, Just idoc) | isNothing (idVec idoc) ->
+    let !req  = edImageReq ed + 1
+        !note = retouchBusyNote (qrLabel qr) (Seq.length rest)
+        !rr   = RetouchReq
+                  { rtReq       = req
+                  , rtEpoch     = idEpoch idoc
+                  , rtBrush     = qrBrush qr
+                  , rtPts       = qrPts qr
+                  , rtOp        = qrOp qr
+                  , rtLabel     = qrLabel qr
+                  , rtCommitSrc = qrCommitSrc qr
+                  }
+    in ( ed { edImageBusy = Just (ImageBusy req note)
+            , edRetouchBusy = Just rr
+            , edRetouchQueue = rest
+            , edImageReq = req
+            }
+       , [EffRetouchImage rr] )
+  _ -> noEff ed { edRetouchQueue = Seq.empty }
+
+-- | Driver callback: a retouch job finished (or failed), carrying the
+-- pre-patched 'Image' and any baked annotations computed on the worker
+-- thread so the event loop never copies the full picture. Commits the aligned
+-- source only on success, notes merged drawings or trimmed undo history, and
+-- launches the next queued stroke if any.
+retouchResult :: RetouchReq -> Either String RetouchApplied -> Editor -> (Editor, [Effect])
+retouchResult rr res ed0
+  | fmap ibReq (edImageBusy ed0) /= Just (rtReq rr) = noEff ed0
+  | otherwise =
+  let -- Any draft currently in adDraft is a newer stroke the user is actively
+      -- dragging while rr ran (rr's own draft was moved to edRetouchBusy).
+      activeNewDraft = activeAnno ed0 >>= adDraft
+      edBase = ed0 { edImageBusy = Nothing, edRetouchBusy = Nothing }
+      ed = modAnno annoTouch edBase
+  in case (res, edImage ed) of
+       (Left err, _) ->
+         noEff ed { edRetouchQueue = Seq.empty
+                  , edStatus = T.pack ("Could not " ++ (if rtLabel rr == LblClone then "clone" else "heal") ++ ": " ++ err) }
+       (Right (RetouchApplied beforeP afterP patchedImg baked _), Just idoc)
+         | isNothing (idVec idoc), idEpoch idoc == rtEpoch rr ->
+         if all patchEmpty afterP && Seq.null baked
+           then startNextQueuedRetouch ed
+           else
+             let !mOrigFrames = if length (idFrames idoc) > 1
+                                  then Just (idFrames idoc, idFrame idoc)
+                                  else Nothing
+                 !base' = (imageBase idoc) { biImage = patchedImg, biFrames = [(patchedImg, 0)], biFrame = 0 }
+             in case retouchCommittedBakedFlag (rtLabel rr) beforeP afterP baked mOrigFrames (idAnno idoc) of
+                  Left _ ->
+                    noEff ed { edRetouchQueue = Seq.empty
+                             , edStatus = "The picture changed before the retouch could be applied" }
+                  Right (ad1, dropped) ->
+                    let !ad' = ad1 { adSrc = rtCommitSrc rr, adDraft = activeNewDraft }
+                        ed1 = installEditKeepZoom ad' base' ed
+                        !nBaked = Seq.length baked
+                        !lblTxt = stepLabelText (rtLabel rr)
+                        !msg
+                          | nBaked > 0 =
+                              let !noun = if nBaked == 1 then "1 drawing" else T.pack (show nBaked) <> " drawings"
+                                  !pron = if nBaked == 1 then "it" else "them"
+                              in if dropped
+                                   then lblTxt <> " merged " <> noun <> " into the picture (older undo steps were trimmed; Ctrl+Z restores " <> pron <> ")"
+                                   else lblTxt <> " merged " <> noun <> " into the picture (Ctrl+Z restores " <> pron <> ")"
+                          | dropped =
+                              lblTxt <> " applied (older undo steps were trimmed) \x2014 Ctrl+Z undoes"
+                          | otherwise =
+                              lblTxt <> " applied \x2014 Ctrl+Z undoes"
+                    in startNextQueuedRetouch ed1 { edStatus = msg }
+       _ -> noEff ed { edRetouchQueue = Seq.empty
+                     , edStatus = "The picture changed before the retouch could be applied" }
+
+-- | Pure convenience wrapper around 'retouchResult' for unit tests that supply
+-- @(before, after)@ patches directly (with no baked annotations).
+retouchDone :: RetouchReq -> Either String (Patch, Patch) -> Editor -> Editor
+retouchDone rr res ed0 = case (res, edImage ed0) of
+  (Left err, _) -> fst (retouchResult rr (Left err) ed0)
+  (Right (b, a), Just idoc) ->
+    case applyPatchToBase a (imageBase idoc) of
+      Left err    -> fst (retouchResult rr (Left err) ed0)
+      Right base' -> fst (retouchResult rr (Right (RetouchApplied [b] [a] (biImage base') Seq.empty [(pX a, pY a, pW a, pH a)])) ed0)
+  (Right _, Nothing) -> fst (retouchResult rr (Left "no picture") ed0)
+
+-- | Commit the draft in progress (a vector drag or a message) if it amounts
+-- to anything, else drop it. (For a lost release on a retouch drag, starts
+-- the retouch job too via 'annoRelease' or drops in pure 'editEndDrag'.)
 annoCommitDraft :: Editor -> Editor
 annoCommitDraft ed = case activeAnno ed >>= adDraft of
-  Just d  -> finishDraft d ed
-  Nothing -> ed
+  Just DRetouch{} -> annoCancelDraft ed
+  Just d            -> finishDraft d ed
+  Nothing           -> ed
 
 -- | Place the message being typed, if there is one.
 annoCommitText :: Editor -> Editor
@@ -1327,6 +1590,7 @@ finishDraft d ed =
       tool = case d of
         DDrag { drTool = t } -> t
         DText {}             -> TText
+        DRetouch { drRTool = t } -> t
       ed1 = modAnno (\a -> annoTouch a { adDraft = Nothing }) ed
   in case finishDrag p d of
        Just sh -> commitShape sh (toolWidth p tool (drScale d)) ed1
@@ -1347,20 +1611,24 @@ commitShape sh w ed = case activeAnno ed of
 -- or lose it silently.
 --
 -- The crop frame itself stays: it is per picture (it rides the zipper with
--- it) and not an edit until applied. A save, a copy or leaving the mode
--- applies it first ('cropFirst'); a close or an exit asks about it like any
--- unsaved change ('annoDirty').
+-- it) and not an edit until applied. A save, a copy, a transform or leaving
+-- the mode applies it first ('cropFirst'); a close or an exit asks about it
+-- like any unsaved change ('annoDirty').
 editSettle :: Editor -> Editor
 editSettle ed0 =
-  let ed = annoCommitText ed0
+  let ed1 = clearAnnoHover (annoCommitText ed0)
+      ed = modAnno (\a -> if adPickSrc a then annoTouch a { adPickSrc = False } else a) ed1
   in case activeAnno ed of
-       Just ad | Just DDrag{} <- adDraft ad -> annoCancelDraft ed
+       Just ad | Just DDrag{} <- adDraft ad    -> annoCancelDraft ed
+               | Just DRetouch{} <- adDraft ad -> annoCancelDraft ed
                | Just cd <- adCrop ad, isJust (cdDrag cd) -> modCrop cropEndDrag ed
        _ -> ed
 
 -- | Drop the draft in progress.
 annoCancelDraft :: Editor -> Editor
-annoCancelDraft = modAnno (\a -> if isJust (adDraft a) then annoTouch a { adDraft = Nothing } else a)
+annoCancelDraft = modAnno (\a ->
+  let a1 = clearHoverA a
+  in if isJust (adDraft a1) then annoTouch a1 { adDraft = Nothing } else a1)
 
 -- | Edit the message being typed (capped at 'maxTextChars').
 annoEditText :: (Text -> Text) -> Editor -> Editor
@@ -1370,38 +1638,87 @@ annoEditText f ed = case activeAnno ed >>= adDraft of
     in modAnno (\a -> annoTouch a { adDraft = Just d { drText = t } }) ed
   _ -> ed
 
--- | Ctrl+Z on a picture: drop a crop frame or a draft, else take back the
--- last edit (an annotation, or a crop: the picture before it comes back).
-annoUndoAct :: Editor -> Editor
+-- | Ctrl+Z on a picture: drop a crop frame, pick-source mode, or a draft,
+-- else take back the most recent step in the linear edit history. Heavy pixel
+-- work (large turns or patch application) runs on a cancellable background job.
+annoUndoAct :: Editor -> (Editor, [Effect])
 annoUndoAct ed = case edImage ed of
   Just idoc | isNothing (idVec idoc) ->
     let ad = idAnno idoc in
-    if | isJust (adCrop ad)  -> cropCancel ed
-       | isJust (adDraft ad) -> annoCancelDraft ed
-       | Just (ad', mb) <- editUndo (imageBase idoc) ad ->
-           (installEdit ad' mb ed) { edStatus = if isJust mb then "Crop undone \x2014 Ctrl+Y redoes it" else "" }
-       | adBaseId ad /= 0 ->
-           ed { edStatus = T.pack ("Nothing more to undo (only the last " ++ show maxCropSnaps ++ " crops can be undone)") }
-       | otherwise -> ed { edStatus = "Nothing to undo" }
-  _ -> ed { edStatus = "Nothing to undo" }
+    if | isJust (adCrop ad)  -> noEff (cropCancel ed)
+       | adPickSrc ad        -> noEff ((modAnno (\a -> annoTouch a { adPickSrc = False }) ed) { edStatus = "Pick source cancelled" })
+       | isJust (adDraft ad) -> noEff (annoCancelDraft ed)
+       | Just (lbl, work) <- editUndoNeedsJob (imageBase idoc) ad ->
+           let !req  = edImageReq ed + 1
+               !note = "Undoing " <> stepLabelText lbl <> "\x2026 Esc cancels"
+           in ( (clearAnnoHover ed) { edImageBusy = Just (ImageBusy req note), edImageReq = req, edStatus = "" }
+              , [EffUndoStep (UndoReq req (idEpoch idoc) True lbl work)] )
+       | otherwise -> noEff $ case editUndo (imageBase idoc) ad of
+           Just (Right (UndoOutcome ad' mb lbl)) ->
+             applyUndoOutcome True idoc ad' mb lbl ed
+           Just (Left err) -> setError ("Could not undo: " ++ err) ed
+           Nothing
+             | adHistoryTrimmed ad || adStateId ad /= 0 ->
+                 ed { edStatus = T.pack ("Nothing more to undo (older history was trimmed: at most "
+                                         ++ show maxEditSteps ++ " steps, "
+                                         ++ show maxCropSnaps ++ " crops/resizes, or "
+                                         ++ show (maxRetouchBytes `div` (1024 * 1024)) ++ " MiB of retouch patches)") }
+             | otherwise -> ed { edStatus = "Nothing to undo" }
+  _ -> noEff ed { edStatus = "Nothing to undo" }
 
--- | Ctrl+Y on a picture: put back the last undone edit. With a crop frame
--- up nothing is redone (a redone crop would change the picture under the
+-- | Ctrl+Y on a picture: put back the last undone step. With a crop frame
+-- up nothing is redone (a redone step could change the picture under the
 -- frame, and dropping the frame would lose it unasked): the status says to
 -- finish the crop first when there is something to redo.
-annoRedoAct :: Editor -> Editor
+annoRedoAct :: Editor -> (Editor, [Effect])
 annoRedoAct ed = case edImage ed of
-  Just idoc | isNothing (idVec idoc), isJust (adCrop (idAnno idoc)), not (Seq.null (adRedo (idAnno idoc))) ->
-      ed { edStatus = "Finish the crop first \x2014 Enter applies it, Esc cancels it; then Ctrl+Y redoes" }
-  Just idoc | isNothing (idVec idoc), isNothing (adCrop (idAnno idoc))
-            , Just (ad', mb) <- editRedo (imageBase idoc) (idAnno idoc) ->
-      (installEdit ad' mb ed) { edStatus = if isJust mb then "Crop redone" else "" }
-  _ -> ed { edStatus = "Nothing to redo" }
+  Just idoc | isNothing (idVec idoc), isJust (adCrop (idAnno idoc)), canRedo (idAnno idoc) ->
+      noEff ed { edStatus = "Finish the crop first \x2014 Enter applies it, Esc cancels it; then Ctrl+Y redoes" }
+  Just idoc | isNothing (idVec idoc), isNothing (adCrop (idAnno idoc)) ->
+      case editRedoNeedsJob (imageBase idoc) (idAnno idoc) of
+        Just (lbl, work) ->
+          let !req  = edImageReq ed + 1
+              !note = "Redoing " <> stepLabelText lbl <> "\x2026 Esc cancels"
+          in ( (clearAnnoHover ed) { edImageBusy = Just (ImageBusy req note), edImageReq = req, edStatus = "" }
+             , [EffUndoStep (UndoReq req (idEpoch idoc) False lbl work)] )
+        Nothing -> noEff $ case editRedo (imageBase idoc) (idAnno idoc) of
+          Just (Right (UndoOutcome ad' mb lbl)) ->
+            applyUndoOutcome False idoc ad' mb lbl ed
+          Just (Left err) -> setError ("Could not redo: " ++ err) ed
+          Nothing         -> ed { edStatus = "Nothing to redo" }
+  _ -> noEff ed { edStatus = "Nothing to redo" }
 
--- | Install the result of an undo or a redo: the new edit state, and the
--- base picture to show when it moved (a crop undone or redone; under a
--- fresh epoch, so the overlay re-places and nothing keyed by the old base
--- lands on the new one).
+applyUndoOutcome :: Bool -> ImageDoc -> AnnoDoc -> Maybe BaseImg -> StepLabel -> Editor -> Editor
+applyUndoOutcome isUndo idoc ad' mb lbl ed =
+  let keepZoom = case mb of
+        Just b  -> biFull b == idFull idoc && lbl `elem` [LblClone, LblHeal]
+        Nothing -> True
+      ed1 = case mb of
+        Nothing -> installEdit ad' Nothing ed
+        Just b  -> if keepZoom then installEditKeepZoom ad' b ed else installEdit ad' (Just b) ed
+      msg = case mb of
+        Just _  -> stepLabelText lbl <> (if isUndo then " undone \x2014 Ctrl+Y redoes" else " redone")
+        Nothing -> ""
+  in ed1 { edStatus = msg }
+
+-- | Driver callback: an async undo or redo job ('EffUndoStep') finished.
+undoStepDone :: UndoReq -> Either String BaseImg -> Editor -> Editor
+undoStepDone ur res ed0
+  | fmap ibReq (edImageBusy ed0) /= Just (urReq ur) = ed0
+  | otherwise =
+  let ed = ed0 { edImageBusy = Nothing }
+      verb = if urIsUndo ur then "undo" else "redo"
+  in case (res, edImage ed) of
+       (Left err, _) -> setError ("Could not " ++ verb ++ ": " ++ err) ed
+       (Right newBase, Just idoc) | isNothing (idVec idoc), idEpoch idoc == urEpoch ur ->
+         case finishUndoWithBase (urIsUndo ur) newBase (idAnno idoc) of
+           Just (Right (UndoOutcome ad' mb lbl)) -> applyUndoOutcome (urIsUndo ur) idoc ad' mb lbl ed
+           Just (Left err) -> setError ("Could not " ++ verb ++ ": " ++ err) ed
+           Nothing         -> ed { edStatus = "The picture changed before the step could be applied" }
+       _ -> ed { edStatus = "The picture changed before the step could be applied" }
+
+-- | Install the result of an undo, redo, crop or transform: resets zoom to
+-- fit under a fresh epoch when the base picture changed.
 installEdit :: AnnoDoc -> Maybe BaseImg -> Editor -> Editor
 installEdit ad' Nothing ed = modAnno (const ad') ed
 installEdit ad' (Just b) ed0 = case edImage ed0 of
@@ -1410,6 +1727,215 @@ installEdit ad' (Just b) ed0 = case edImage ed0 of
         !idoc' = (setImageBase ep b idoc) { idAnno = ad' }
     in refreshImage ed { edImage = Just idoc', edModified = annoDirty ad' }
   Nothing -> ed0
+
+-- | Install a same-dimensions patched base (retouch commit / undo / redo)
+-- under a fresh epoch while keeping the user's current zoom ('idCrop').
+installEditKeepZoom :: AnnoDoc -> BaseImg -> Editor -> Editor
+installEditKeepZoom ad' b ed0 = case edImage ed0 of
+  Just idoc ->
+    let (ep, ed) = tickVecClock ed0
+        !idoc' = idoc
+          { idImage   = biImage b
+          , idFrames  = biFrames b
+          , idFrame   = biFrame b
+          , idFull    = biFull b
+          , idDen     = biDen b
+          , idBaseDen = biBaseDen b
+          , idCache   = Nothing
+          , idEpoch   = ep
+          , idRefines = 0
+          , idAnno    = ad'
+          }
+    in refreshImage ed { edImage = Just idoc', edModified = annoDirty ad' }
+  Nothing -> ed0
+
+------------------------------------------------------------------------------
+-- Whole-picture transforms (Rotate, Flip, Resize)
+
+-- | The 'MenuAction' corresponding to a 'TransformOp' (for 'cropFirst').
+actionForTransform :: TransformOp -> MenuAction
+actionForTransform = \case
+  OpTurn TurnCW  -> MARotateCW
+  OpTurn TurnCCW -> MARotateCCW
+  OpTurn Turn180 -> MARotate180
+  OpTurn FlipH   -> MAFlipH
+  OpTurn FlipV   -> MAFlipV
+  OpResize {}    -> MAResizeImage
+
+-- | Start a whole-picture turn, flip, or resize on a keyed, cancellable
+-- driver job ('EffTransformImage'). If a pending crop frame is up, applies
+-- the crop first via 'cropFirst' and runs the transform once the crop lands;
+-- an untouched crop frame is dropped immediately.
+transformImage :: TransformOp -> Editor -> (Editor, [Effect])
+transformImage op ed0 = case cropFirst (actionForTransform op) ed0 of
+  Right r -> r
+  Left ed -> transformImageNow op ed
+
+transformImageNow :: TransformOp -> Editor -> (Editor, [Effect])
+transformImageNow op ed0 = case edImage ed of
+  Just idoc | isNothing (idVec idoc) ->
+    let items = adItems (idAnno idoc)
+        needFlatten = not (Seq.null items)
+    in if | refineComing idoc ->
+              noEff ed { edStatus = "The full-size picture is still being read \x2014 try again in a moment" }
+          | needFlatten, any annoNeedsFont items, isNothing (fontOf (edAnnoFont ed)) ->
+              noEff ed { edStatus = "The text font is not loaded, so the text and numbers cannot be transformed with the picture" }
+          | OpResize rw rh <- op, (rw, rh) == imageDims idoc ->
+              noEff ed { edStatus = "Size unchanged" }
+          | otherwise ->
+              let !req = edImageReq ed + 1
+                  !note = case op of
+                    OpResize {} -> "Resizing\x2026 Esc cancels"
+                    OpTurn t | t == FlipH || t == FlipV -> "Flipping\x2026 Esc cancels"
+                             | otherwise                -> "Rotating\x2026 Esc cancels"
+              in ( ed { edImageBusy = Just (ImageBusy req note), edImageReq = req, edStatus = "" }
+                 , [EffTransformImage (TransformReq req (idEpoch idoc) op needFlatten)] )
+  _ -> noEff ed
+  where ed = editSettle ed0
+
+-- | Driver callback: a whole-picture transform finished (or failed). Stale
+-- results are dropped; valid results install the new base, reset zoom to
+-- fit, and push a lossless 'StepTurn' (no annotations flattened) or a
+-- 'StepBase' snapshot (resize, or turn with annotations flattened).
+transformDone :: TransformReq -> Either String Image -> Editor -> Editor
+transformDone tr res ed0
+  | fmap ibReq (edImageBusy ed0) /= Just (trReq tr) = ed0
+  | otherwise =
+  let ed = ed0 { edImageBusy = Nothing }
+  in case (res, edImage ed) of
+       (Left err, _) -> setError ("Could not transform the picture: " ++ err) ed
+       (Right img, Just idoc) | isNothing (idVec idoc), idEpoch idoc == trEpoch tr ->
+         let !den = max 1 (idDen idoc)
+             !(fw, fh) = idFull idoc
+             !(newFull, newDen, newBaseDen) = case trOp tr of
+               OpTurn TurnCW   -> ((fh, fw), den, den)
+               OpTurn TurnCCW  -> ((fh, fw), den, den)
+               OpTurn _        -> ((fw, fh), den, den)
+               OpResize rw rh  -> ((rw, rh), 1, 1)
+             !mOrigFrames = if length (idFrames idoc) > 1
+                              then Just (idFrames idoc, idFrame idoc)
+                              else Nothing
+             !base' = BaseImg { biImage = img, biFrames = [(img, 0)], biFrame = 0
+                              , biFull = newFull, biDen = newDen, biBaseDen = newBaseDen }
+             !ad' = case trOp tr of
+               OpTurn t    -> turnCommittedFrames t (if trFlatten tr then Just (imageBase idoc) else Nothing) mOrigFrames (idAnno idoc)
+               OpResize {} -> resizeCommitted (imageBase idoc) (idAnno idoc)
+             !msg = case trOp tr of
+               OpTurn t       -> turnName t <> " \x2014 Ctrl+Z undoes"
+               OpResize rw rh -> T.pack ("Resized to " ++ show rw ++ "\x00D7" ++ show rh ++ " \x2014 Ctrl+Z undoes")
+             ed1 = installEdit ad' (Just base') ed
+         in ed1 { edStatus = msg }
+       _ -> ed { edStatus = "The picture changed before the transform could be applied" }
+
+-- | Open the Resize… dialog (applying a pending crop frame first via
+-- 'cropFirst' so the dialog is seeded with the cropped dimensions).
+openResizeDialog :: Editor -> (Editor, [Effect])
+openResizeDialog ed0 = case cropFirst MAResizeImage ed0 of
+  Right r -> r
+  Left ed -> case edImage ed of
+    Just idoc | isNothing (idVec idoc) ->
+      if refineComing idoc
+        then noEff ed { edStatus = "The full-size picture is still being read \x2014 try again in a moment" }
+        else noEff (openDialog (mkImageResize (imageDims idoc)) (editSettle ed))
+    _ -> noEff ed
+
+-- | Parse a strictly positive decimal integer from a dialog field.
+parsePositiveInt :: Text -> Maybe Int
+parsePositiveInt t =
+  let s = T.unpack (T.strip t)
+  in if not (null s) && all isDigit s && length s <= 9
+       then let n = read s in if n > 0 then Just n else Nothing
+       else Nothing
+
+-- | Parse a strictly positive decimal number (e.g. @50@ or @12.5@) for Percent.
+parsePositiveDouble :: Text -> Maybe Double
+parsePositiveDouble t =
+  let s = T.unpack (T.strip t)
+  in case span isDigit s of
+       (a, "") | not (null a) && length a <= 9 ->
+         let v = fromIntegral (read a :: Int) in if v > 0 then Just v else Nothing
+       (a, '.' : b) | (not (null a) || not (null b)) && all isDigit b && length a <= 9 && length b <= 6 ->
+         let v = read ((if null a then "0" else a) ++ "." ++ (if null b then "0" else b)) :: Double
+         in if not (isNaN v) && not (isInfinite v) && v > 0 then Just v else Nothing
+       _ -> Nothing
+
+-- | Validate target Resize dimensions against the positive, pixel-cap, and
+-- scale-factor caps from 'Cmedit.ImageTransform'.
+validateResizeDims :: (Int, Int) -> Text -> Text -> Either Text (Int, Int)
+validateResizeDims (ow, oh) wt ht =
+  case (parsePositiveInt wt, parsePositiveInt ht) of
+    (Just w, Just h)
+      | w > maxDim || h > maxDim ->
+          Left (T.pack ("Dimensions cannot exceed " ++ show maxDim ++ " px per side"))
+      | (fromIntegral w :: Integer) > fromIntegral ow * fromIntegral maxUpscaleFactor
+          || (fromIntegral h :: Integer) > fromIntegral oh * fromIntegral maxUpscaleFactor ->
+          Left (T.pack ("Cannot upscale more than " ++ show maxUpscaleFactor ++ "\x00D7 (max "
+                        ++ show (min maxDim (ow * maxUpscaleFactor)) ++ "\x00D7"
+                        ++ show (min maxDim (oh * maxUpscaleFactor)) ++ ")"))
+      | (fromIntegral ow :: Integer) > fromIntegral w * fromIntegral maxDownscaleFactor
+          || (fromIntegral oh :: Integer) > fromIntegral h * fromIntegral maxDownscaleFactor ->
+          Left (T.pack ("Cannot downscale more than " ++ show maxDownscaleFactor ++ "\x00D7"))
+      | (fromIntegral w :: Integer) * (fromIntegral h :: Integer) > fromIntegral maxPixels ->
+          Left (T.pack ("Exceeds maximum size (" ++ show (maxPixels `div` 1000000) ++ " megapixels)"))
+      | otherwise -> Right (w, h)
+    _ -> Left "Enter positive whole numbers for width and height"
+
+-- | Validate target Resize dimensions for a specific 'ImageDoc', also checking
+-- the upscale cap against the decoded pixel size when a large JPEG is held at
+-- a reduced scale ('idDen' > 1) because Resize builds exact @rw\x00D7rh@ pixels.
+validateResizeDimsFor :: ImageDoc -> Text -> Text -> Either Text (Int, Int)
+validateResizeDimsFor idoc wt ht = do
+  (w, h) <- validateResizeDims (imageDims idoc) wt ht
+  let !dw = imgW (idImage idoc)
+      !dh = imgH (idImage idoc)
+  if idDen idoc > 1
+     && ((fromIntegral w :: Integer) > fromIntegral dw * fromIntegral maxUpscaleFactor
+         || (fromIntegral h :: Integer) > fromIntegral dh * fromIntegral maxUpscaleFactor)
+    then Left (T.pack ("Cannot upscale decoded pixels more than " ++ show maxUpscaleFactor ++ "\x00D7 (max "
+                       ++ show (min maxDim (dw * maxUpscaleFactor)) ++ "\x00D7"
+                       ++ show (min maxDim (dh * maxUpscaleFactor)) ++ ")"))
+    else Right (w, h)
+
+-- | Keep the Resize… dialog's Width, Height, Percent and status message in
+-- sync whenever the user edits a field or toggles "Keep aspect ratio".
+syncResizeDialog :: Maybe Dialog -> Editor -> Editor
+syncResizeDialog prev ed = case (edDialog ed, edImage ed) of
+  (Just d, Just idoc) | dlgKind d == DKImageResize ->
+    let orig@(ow, oh) = imageDims idoc
+        wTxt = fieldValue 0 d; hTxt = fieldValue 1 d; pTxt = fieldValue 2 d
+        keep = optionValue 0 d
+        prevW = maybe wTxt (fieldValue 0) prev
+        prevH = maybe hTxt (fieldValue 1) prev
+        prevP = maybe pTxt (fieldValue 2) prev
+        prevKeep = maybe keep (optionValue 0) prev
+        pctOf a b = max (1 :: Int) (round (fromIntegral a * 100 / fromIntegral (max 1 b) :: Double))
+        d1
+          | pTxt /= prevP, Just pct <- parsePositiveDouble pTxt =
+              let (nw, nh) = scalePercent orig pct
+              in setFieldText 1 (T.pack (show nh)) (setFieldText 0 (T.pack (show nw)) d)
+          | wTxt /= prevW, keep, Just w <- parsePositiveInt wTxt =
+              let (_, nh) = fitAspect orig (Left w)
+              in setFieldText 2 (T.pack (show (pctOf w ow))) (setFieldText 1 (T.pack (show nh)) d)
+          | hTxt /= prevH, keep, Just h <- parsePositiveInt hTxt =
+              let (nw, _) = fitAspect orig (Right h)
+              in setFieldText 2 (T.pack (show (pctOf h oh))) (setFieldText 0 (T.pack (show nw)) d)
+          | (wTxt /= prevW || hTxt /= prevH) && not keep =
+              case (parsePositiveInt wTxt, parsePositiveInt hTxt) of
+                (Just w, Just h) | pctOf w ow == pctOf h oh ->
+                    setFieldText 2 (T.pack (show (pctOf w ow))) d
+                _ -> setFieldText 2 "" d
+          | keep && not prevKeep, Just w <- parsePositiveInt wTxt =
+              let (_, nh) = fitAspect orig (Left w)
+              in setFieldText 2 (T.pack (show (pctOf w ow))) (setFieldText 1 (T.pack (show nh)) d)
+          | otherwise = d
+        msg = case validateResizeDimsFor idoc (fieldValue 0 d1) (fieldValue 1 d1) of
+          Right (nw, nh)
+            | (nw, nh) == orig -> T.pack ("Original size: " ++ show ow ++ "\x00D7" ++ show oh ++ " px")
+            | otherwise        -> T.pack ("Original: " ++ show ow ++ "\x00D7" ++ show oh
+                                          ++ " px \x2192 " ++ show nw ++ "\x00D7" ++ show nh ++ " px")
+          Left err -> T.pack ("Original: " ++ show ow ++ "\x00D7" ++ show oh ++ " px \x2014 ") <> err
+    in ed { edDialog = Just d1 { dlgMessage = msg } }
+  _ -> ed
 
 ------------------------------------------------------------------------------
 -- Crop (X): the frame, and applying it
@@ -1430,7 +1956,7 @@ cropHint =
 cropBegin :: Editor -> Editor
 cropBegin ed0 = case edImage ed of
   Just idoc | isNothing (idVec idoc), editingImage ed, isNothing (adCrop (idAnno idoc)) ->
-    (modAnno (\a -> annoTouch a { adCrop = Just (cropStart (imageDims idoc)), adDraft = Nothing }) ed)
+    (modAnno (\a -> annoTouch a { adCrop = Just (cropStart (imageDims idoc)), adDraft = Nothing, adPickSrc = False, adHover = Nothing }) ed)
       { edStatus = cropHint }
   _ -> ed
   where ed = annoCommitText ed0
@@ -1506,20 +2032,20 @@ turnStatus dragging ed = case activeAnno ed >>= adCrop of
 cropMoveAct :: Double -> Double -> Editor -> Editor
 cropMoveAct dx dy = modCrop (cropMove dx dy)
 
--- | Before an action that writes the picture or leaves the mode (Save,
--- Save As, Copy, Done): a crop frame that would change the picture is
--- applied first, and the action follows once it is ('Right': the job is
--- on its way, see 'cropResult'); one that would not is dropped and the
--- action goes ahead now ('Left').
+-- | Before an action that writes the picture, transforms it, or leaves the
+-- mode (Save, Save As, Copy, Rotate/Flip/Resize, Done): a crop frame that
+-- would change the picture is applied first, and the action follows once it
+-- is ('Right': the job is on its way, see 'cropResult'); one that would not
+-- is dropped and the action goes ahead now ('Left').
 cropFirst :: MenuAction -> Editor -> Either Editor (Editor, [Effect])
 cropFirst a ed = case activeAnno ed >>= adCrop of
   Just cd | cropPending cd -> Right (cropApply (Just a) ed)
           | otherwise -> Left (dropCrop ed)
   Nothing -> Left ed
 
--- | Is a finer decode of the picture still on its way? Then a crop (or a
--- save) now would be cut from fewer pixels than it will have, and the crop
--- would fix that for good.
+-- | Is a finer decode of the picture still on its way? Then a crop, retouch
+-- or transform now would work on fewer pixels than it will have, and would
+-- fix that for good.
 refineComing :: ImageDoc -> Bool
 refineComing idoc =
   not (annoBaseFixed (idAnno idoc)) && not (idStream idoc) && not (idDenStuck idoc)
@@ -1539,7 +2065,7 @@ cropApply after ed0 = case edImage ed of
               noEff (dropCrop ed) { edStatus = "Nothing to crop \x2014 the frame holds the whole picture" }
           | refineComing idoc ->
               noEff (abandonPending ed) { edStatus = "The full-size picture is still being read \x2014 try again in a moment" }
-          | any annoNeedsFont items, isNothing (fontOfState (edAnnoFont ed)) ->
+          | any annoNeedsFont items, isNothing (fontOf (edAnnoFont ed)) ->
               noEff (abandonPending ed) { edStatus = "The text font is not loaded, so the text and numbers cannot be cropped with the picture" }
           | otherwise ->
               let req = edImageReq ed + 1
@@ -1548,9 +2074,6 @@ cropApply after ed0 = case edImage ed of
   _ -> noEff ed
   where
     ed = editSettle ed0
-    fontOfState st = case st of
-      FontReady fo -> Just fo
-      _            -> Nothing
 
 -- | Driver callback: the crop job's new picture (in the base's pixels: at
 -- 1/'idDen' of the frame's size), or why there is none. Dropped unless it
@@ -1575,7 +2098,7 @@ cropDone cr res ed0
              turned = if frDeci f == 0 then "" else " and straightened " ++ showDeci (frDeci f)
              ed1 = installEdit ad' (Just base) ed
          in ( ed1 { edStatus = T.pack ("Cropped to " ++ show fw ++ "\x00D7" ++ show fh ++ turned
-                                       ++ " \x2014 Ctrl+Z undoes it") }
+                                       ++ " \x2014 Ctrl+Z undoes") }
             , crThen cr )
        _ -> ((abandonPending ed) { edStatus = "The picture changed before the crop could be applied" }, Nothing)
 
@@ -1800,7 +2323,8 @@ imageOutCancel ed = case edImageBusy ed of
 imageOutCancelled :: Int -> Editor -> Editor
 imageOutCancelled req ed
   | fmap ibReq (edImageBusy ed) /= Just req = ed
-  | otherwise = (abandonPending ed) { edImageBusy = Nothing, edStatus = "Cancelled" }
+  | otherwise = (modAnno (\a -> annoTouch a { adDraft = Nothing }) (abandonPending ed))
+      { edImageBusy = Nothing, edRetouchBusy = Nothing, edRetouchQueue = Seq.empty, edStatus = "Cancelled" }
 
 -- | Driver callback: Esc came after write @req@ had begun writing; it
 -- finishes (and is reported) as usual.

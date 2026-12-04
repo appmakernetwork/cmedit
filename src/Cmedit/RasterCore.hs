@@ -95,6 +95,8 @@ module Cmedit.RasterCore
     -- * The engine
   , Env(..)
   , newEnv
+  , resetEnv
+  , resetBandEnv
   , flatTol
   , beginFill
   , addEdge
@@ -113,6 +115,7 @@ module Cmedit.RasterCore
   , fillLayer
   , copyRegion
   , layerToImage
+  , layerBlendOverST
   , clipRow
   , slotBudget, slotSegs, slotPixels, slotExhausted, slotSkipped, slotLayerBytes, slotCmds, slotPeakBytes, slotImagesDropped, slotNoResolve
     -- * Array access (bounds-checked under @-DRASTER_SAFE@)
@@ -546,6 +549,26 @@ newEnv budget = do
   rowE <- newArray (0, 255) 0 >>= newSTRef
   xs <- newArray (0, 511) 0 >>= newSTRef
   return (Env ints dbl edges acc rmin rmax cov col idx act cnt con own flg rowC rowE xs)
+
+-- | Reset per-render counters in an existing 'Env' so its scratch arrays can
+-- be reused across bands without reallocating them.
+resetEnv :: Env s -> Int -> ST s ()
+resetEnv env budget = do
+  let ints = envI env
+  forM_ [0 .. 15] $ \k -> wrA ints k 0
+  wrA ints slotBudget budget
+
+-- | Reset per-band state in an existing 'Env' while preserving the cumulative
+-- work budget and counters ('slotBudget', 'slotExhausted', 'slotSkipped',
+-- 'slotSegs', 'slotPixels', 'slotCmds') across bands.
+resetBandEnv :: Env s -> ST s ()
+resetBandEnv env = do
+  let ints = envI env
+  wrA ints slotEdges 0
+  wrA ints slotLayerBytes 0
+  wrA ints slotPeakBytes 0
+  wrA ints slotImagesDropped 0
+  wrA ints slotNoResolve 0
 
 -- Grow a buffer to at least n elements. Contents are not preserved unless
 -- asked (only the edge buffer needs them).
@@ -1970,3 +1993,66 @@ layerToImage ly = do
   go 0
   frozen <- unsafeFreeze out
   return (Image w h "vector" frozen)
+
+-- | Convert a premultiplied float 'Layer' directly into straight-alpha RGBA
+-- and composite it ("over") onto a @w x h@ destination byte buffer at @(ox, oy)@.
+-- Matches 'layerToImage' followed by straight-alpha "over" bit-for-bit without
+-- allocating an intermediate 'Image'.
+layerBlendOverST :: Layer s -> STUArray s Int Word8 -> Int -> Int -> Int -> Int -> ST s ()
+layerBlendOverST ly dst !w !h !ox !oy = do
+  let !tw = lyW ly
+      !th = lyH ly
+      pix = lyPix ly
+      !ty0 = max 0 (-oy)
+      !ty1 = min th (h - oy)
+      !tx0 = max 0 (-ox)
+      !tx1 = min tw (w - ox)
+      to8 :: Float -> Word8
+      to8 v = if v <= 0 then 0 else if v >= 1 then 255 else fromIntegral (truncate (v * 255 + 0.5) :: Int)
+      {-# INLINE to8 #-}
+      goY !ty
+        | ty >= ty1 = return ()
+        | otherwise = do
+            let !dy = oy + ty
+                !sRow = ty * tw
+                !dRow = dy * w + ox
+                goX !tx
+                  | tx >= tx1 = return ()
+                  | otherwise = do
+                      let !j = (sRow + tx) * 4
+                      a <- rdA pix (j + 3)
+                      when (a > 0.5 / 255) $ do
+                        r <- rdA pix j
+                        g <- rdA pix (j + 1)
+                        b <- rdA pix (j + 2)
+                        let !ia = 1 / a
+                            !srW = to8 (r * ia)
+                            !sgW = to8 (g * ia)
+                            !sbW = to8 (b * ia)
+                            !saW = to8 a
+                            !sa  = fromIntegral saW :: Int
+                            !d   = (dRow + tx) * 4
+                        if sa >= 255
+                          then do
+                            wrA dst d srW
+                            wrA dst (d + 1) sgW
+                            wrA dst (d + 2) sbW
+                            wrA dst (d + 3) 255
+                          else do
+                            dr <- rdA dst d
+                            dg <- rdA dst (d + 1)
+                            db <- rdA dst (d + 2)
+                            da <- rdA dst (d + 3)
+                            let !t    = fromIntegral da * (255 - sa)
+                                !outA = sa * 255 + t
+                                ch !s !dv =
+                                  if outA <= 0 then 0
+                                  else fromIntegral (min 255 ((s * sa * 255 + dv * t + outA `div` 2) `div` outA))
+                            wrA dst d       (ch (fromIntegral srW) (fromIntegral dr))
+                            wrA dst (d + 1) (ch (fromIntegral sgW) (fromIntegral dg))
+                            wrA dst (d + 2) (ch (fromIntegral sbW) (fromIntegral db))
+                            wrA dst (d + 3) (fromIntegral (min 255 ((outA + 127) `div` 255)))
+                      goX (tx + 1)
+            goX tx0
+            goY (ty + 1)
+  when (ty0 < ty1 && tx0 < tx1) $ goY ty0

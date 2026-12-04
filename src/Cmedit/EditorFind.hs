@@ -65,7 +65,7 @@ applyPaste txt ed0
       let d = if dlgPristine d0 && focusedField d0 == Just 0
                 then (setFieldText 0 "" d0) { dlgPristine = False }   -- paste replaces a seeded term too
                 else d0
-      in refreshFindCount ed0 { edDialog = Just (foldl (flip fieldInsert) d (T.unpack txt)) }
+      in syncResizeDialog (Just d0) (refreshFindCount ed0 { edDialog = Just (foldl (flip fieldInsert) d (T.unpack txt)) })
   | Just v <- edCsv ed0 =      -- table mode: paste into the current cell
       if edReadOnly ed0 then ed0 { edStatus = "File is read-only" }
       else let (v', msg) = Csv.pasteClip txt v in (csvMod v' ed0) { edStatus = msg }

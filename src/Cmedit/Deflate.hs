@@ -18,6 +18,7 @@ module Cmedit.Deflate
   , adler32
   ) where
 
+import Control.Concurrent (yield)
 import Data.Array.Base (unsafeAt, unsafeRead, unsafeWrite)
 import Data.Array.IO (IOUArray, newArray)
 import Data.Array.Unboxed (UArray, listArray)
@@ -356,18 +357,23 @@ runLz77 !bailFast !src !n !outPtr !hardLimit !checkAt = do
       !maxPos = 0x7FFFFE00 :: Int
       go !i !o !acc !nb !nextChk !prevI !prevO
         | bailFast && o >= hardLimit = pure (o, acc, nb, True)
-        | bailFast && i >= nextChk =
-            let !di = i - prevI
-                !do_ = o - prevO
-                -- Bail out if cumulative output >= 95% of input, OR if a later
-                -- 64 KiB window expanded (>= 98%) while cumulative output is
-                -- already >= 50% (catches noisy photos with a flat top border
-                -- without aborting flat slides that contain a small photo).
-                !badCum = o * 100 >= i * 95
-                !badWin = prevI > 0 && o * 2 >= i && do_ * 100 >= di * 98
-            in if badCum || badWin
-                 then pure (o, acc, nb, True)
-                 else go i o acc nb (i + checkAt) i o
+        | i >= nextChk =
+            if bailFast
+              then let !di = i - prevI
+                       !do_ = o - prevO
+                       -- Bail out if cumulative output >= 95% of input, OR if a later
+                       -- 64 KiB window expanded (>= 98%) while cumulative output is
+                       -- already >= 50% (catches noisy photos with a flat top border
+                       -- without aborting flat slides that contain a small photo).
+                       !badCum = o * 100 >= i * 95
+                       !badWin = prevI > 0 && o * 2 >= i && do_ * 100 >= di * 98
+                   in if badCum || badWin
+                        then pure (o, acc, nb, True)
+                        else yield >> go i o acc nb (i + checkAt) i o
+              else
+                -- Yield every 256 KiB so single-capability (-N1) background
+                -- PNG encodes stay responsive to Esc cancellation.
+                yield >> go i o acc nb (i + 262144) prevI prevO
         | i <= lim4 && i < maxPos = do
             let !w32 = read4 src i
                 !h   = hash4 w32

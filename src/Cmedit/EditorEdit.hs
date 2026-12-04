@@ -56,6 +56,7 @@ import qualified Cmedit.Rtf as Rtf
 import qualified Cmedit.Xlsx as Xlsx
 import qualified Cmedit.Pdf as Pdf
 import Cmedit.EditorState
+import Cmedit.ImageEdit (AnnoDoc(..), AnnoPrefs(..), Tool(..))
 
 
 ------------------------------------------------------------------------------
@@ -787,7 +788,16 @@ statusRightInfo ed = flatten segs
                      then "frame " ++ show (idFrame idoc + 1) ++ "/" ++ show nf ++ "  "
                      else ""
             (fw, fh) = idFull idoc
-        in [ plain (anim ++ imgFmt img ++ "  " ++ show fw ++ "\xd7" ++ show fh
+            ad = idAnno idoc
+            toolNote
+              | not (adOn ad) || isJust (adCrop ad) = ""
+              | adPickSrc ad = "Pick source\x2026  "
+              | apTool (edAnnoPrefs ed) == THeal =
+                  if isJust (adSrc ad) then "Heal: from source  " else "Heal: auto  "
+              | apTool (edAnnoPrefs ed) == TClone =
+                  if isJust (adSrc ad) then "Clone: source set  " else "Clone: no source  "
+              | otherwise = ""
+        in [ plain (toolNote ++ anim ++ imgFmt img ++ "  " ++ show fw ++ "\xd7" ++ show fh
                     ++ imageScaleNote ed idoc ++ "   IMAGE/" ++ m ++ " ") ]
       Nothing -> case edCsv ed of
         Just v ->

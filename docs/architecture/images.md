@@ -1,6 +1,6 @@
 # Image view, decoders and the pixel overlay
 
-**Covers:** `src/Cmedit/Image.hs`, `src/Cmedit/Inflate.hs`, `src/Cmedit/Deflate.hs`, `src/Cmedit/Gfx.hs`, `src/Cmedit/ImageEdit.hs`, `src/Cmedit/ImageCrop.hs`, `src/Cmedit/ImageEncode.hs`, `docs/plans/bench/pty_imageedit.py`, `docs/plans/bench/pty_hints.py`, `docs/plans/bench/imgbench.sh`, `docs/plans/bench/jpegcheck.sh`, `docs/plans/bench/jpeg_ref.py`, `docs/plans/bench/ImageFuzz.hs`, `docs/plans/bench/Png*Kill.hs`, `docs/plans/bench/pty_png.py`, `docs/plans/bench/pty_jpegview.py`, `docs/plans/bench/inflatedyn_fuzz.sh`
+**Covers:** `src/Cmedit/Image.hs`, `src/Cmedit/Inflate.hs`, `src/Cmedit/Deflate.hs`, `src/Cmedit/Gfx.hs`, `src/Cmedit/ImageEdit.hs`, `src/Cmedit/ImageCrop.hs`, `src/Cmedit/ImageRetouch.hs`, `src/Cmedit/ImageTransform.hs`, `src/Cmedit/ImageEncode.hs`, `docs/plans/bench/pty_imageedit.py`, `docs/plans/bench/pty_hints.py`, `docs/plans/bench/imgbench.sh`, `docs/plans/bench/jpegcheck.sh`, `docs/plans/bench/jpeg_ref.py`, `docs/plans/bench/ImageFuzz.hs`, `docs/plans/bench/Png*Kill.hs`, `docs/plans/bench/pty_png.py`, `docs/plans/bench/pty_jpegview.py`, `docs/plans/bench/inflatedyn_fuzz.sh`
 
 Read-only image view (`edImage`/`docImage`), IO-free decoders in
 `Cmedit.Image` (BMP, Netpbm, GIF, PNG, JPEG, WebP VP8L/VP8+ALPH) over
@@ -309,7 +309,7 @@ and the parallelism rules are in `jxl.md`.
 - Check: `docs/plans/bench/pty_jpegview.py`. PDF JPEG XObjects still decode
   at full size (phase 2b).
 
-## Editing images (`Cmedit.ImageEdit`, `Cmedit.ImageCrop`)
+## Editing images (`Cmedit.ImageEdit`, `Cmedit.ImageCrop`, `Cmedit.ImageRetouch`, `Cmedit.ImageTransform`)
 - **Gate**: `imageEditable` = a bitmap (`idVec` is `Nothing`: no SVG, no PDF
   page) on a pixel terminal (`edGfxCaps`, kitty or sixel) **whose cell size
   in pixels is known** (`edCellPx`: XTWINOPS or `ws_xpixel`). Cells are far
@@ -321,21 +321,35 @@ and the parallelism rules are in `jxl.md`.
   back in pixels by `e` ("Pixels or cells" above).
 - **Model**: `idAnno :: AnnoDoc` lives in the `ImageDoc`, so it rides the
   zipper with the picture (no `captureDoc` field). Annotations are vector
-  objects in **full-resolution source pixels** (`Pt`), only appended
-  (commit) or popped (undo); the redo stack is a `Seq` through `pushHist`.
-  Each has a session-unique id, and so does each crop's base (`adBaseId`,
-  0 for the decoded file): `adSaved` (`savedKey` = base id and annotation
-  ids at the last write) is the saved point (`annoDirty` drives
-  `edModified`, and also counts a pending crop frame), `annoItemsKey` is the
-  overlay's key, `adGen` bumps on every visible change (draft included).
-  `maxAnnotations` / `maxTextChars` / `maxCropSnaps` bound it.
+  objects in **full-resolution source pixels** (`Pt`) over the base pixels.
+  All edits share one linear undo/redo history (`adUndo`/`adRedo :: EditHist`,
+  `Seq EditStep` with strict fields) of four step kinds: `StepAnno` (vector
+  annotation), `StepRetouch` (before/after `[Patch]` over the tiles the
+  stroke changed, the annotations baked into the base with their former
+  indices (`Seq (Int, Anno)`), plus an optional multi-frame GIF backup on
+  the first pixel edit), `StepBase`
+  (crop, resize, or turn with flattened annotations, holding the prior
+  `BaseImg` + vector items), and `StepTurn` (lossless 90°/180°/flip with no
+  annotations to flatten: zero snapshot memory unless backing up GIF frames,
+  undone via `inverseTurn`).
+  Each committed state carries a monotonic `adStateId` (0 for the opened
+  file); `adSaved` (`savedKey` = `(adStateId, annotation ids)`) tracks the
+  saved point across every step kind (`annoDirty` drives `edModified` and
+  counts a pending crop frame), `annoItemsKey` is the overlay's key, and
+  `adGen` bumps on every visible change (draft and retouch source pin
+  included). Memory is bounded by `maxAnnotations`, `maxTextChars`,
+  `maxCropSnaps` (3 full-image snapshots), `maxRetouchBytes` (64 MiB of
+  before/after patches), and `maxEditSteps` (2500), with oldest steps
+  evicted (never evicting the newly pushed step itself) and
+  `adHistoryTrimmed` explaining why undo stops (naming all three limits).
 - **Pinning** (`annoPinned`: mode on, items, redo or crop snapshots, or
   `annoBaseFixed`): the decoded base must stay exactly as is. `parkImage` skips it,
   `imageAnim` is `Nothing` (a GIF is edited on its current frame and stands
   still; kitty's native/client animation is off), and `imageRefineWant` asks
   for `jpegFitScale` (the finest decode memory allows), not the view's need.
   **Once the base is fixed (`annoBaseFixed`: written this session, or
-  cropped, sticky) the file is never re-read or refined** into it: the file
+  modified in place by retouch, crop, turn or resize via `adBaseTouched`,
+  sticky) the file is never re-read or refined** into it: the file
   no longer holds those pixels, or the base is no longer the file's.
 - **Drawing goes through `Cmedit.Raster`** (`annoCmds`/`draftCmds` →
   `renderLayers`, banded, only over the annotations' device bounds) and
@@ -343,7 +357,20 @@ and the parallelism rules are in `jxl.md`.
   overlay payload (display size, `cropView`), the cell picture
   (`renderPicture`) and a save (`flattenOnto`, full size). **`flattenOnto`
   is a `Left` when the rasteriser dropped anything**: an export is refused,
-  never silently truncated.
+  never silently truncated. It composites row bands of at most
+  `flattenBandPixels` (2 MP, one 32 MiB float canvas reused for every band)
+  straight into a copy of the base (`Raster.renderBandsOverST`): each
+  command's device bounds are computed once, a band draws only the commands
+  that reach it and only over the box they cover (`tightBand`), and a band
+  nothing reaches costs nothing. The work budget is cumulative, one
+  `defaultBudget` per 4 MP of band area (`budgetSlicePixels`, what each
+  4 MP band had before bands shrank), so more bands neither multiply the work
+  allowed nor delay refusing a pathological drawing. Measured on 28 MP
+  (5600×5000, `-O2`, output hashes identical throughout), against the
+  4 MP bands without culling: 30 small drawings 178 → 69 ms, 10 page-sized
+  ones 1007 → 962 ms, 100 → 8.4 → 8.7 s, 500 refused after 5.0 → 5.4 s
+  (256 K bands with a budget each ran them for 52 s instead); VmHWM
+  393 → 234 MB.
 - **Text and number badges** need a face (`annoNeedsFont`: a badge's digits
   are glyphs): `annoFontUpkeep` runs `JAnnoFont` once, the first time the
   mode shows (bold sans-serif via the SVG font provider, 10 s budget), into
@@ -371,8 +398,9 @@ and the parallelism rules are in `jxl.md`.
   centre. New strokes are sized in *screen* pixels at the current
   zoom (`strokeScreenPx`), stored in source pixels. Wheel zooms, middle drag
   pans; **Ctrl (or Shift) constrains** a drag (`constrainEnd`), so Ctrl+drag
-  does not pan in this mode (`panStarts`). The driver does not coalesce drags
-  while editing, so a pen stroke keeps every point.
+  does not pan in this mode (`panStarts`). The driver does not coalesce button drags
+  while editing, so a pen stroke keeps every point; buttonless hover
+  motions (`MBNone`) are coalesced (`coalesceHover`).
 - **Overlay**: `GfxKey.gkAnno` re-places the picture when the committed
   annotations change (they are composited into the payload, which is then not
   shrunk to the decode size). **The drawing in progress never re-sends the
@@ -382,6 +410,36 @@ and the parallelism rules are in `jxl.md`.
   delete-all. Sixel cannot layer: `gkDraft` re-sends with the draft burnt in,
   over a cached base (`adrBase`: picture + committed annotations, kept only
   while the mode shows; `editBaseUpkeep` lets it go as soon as it does not).
+- **Hover brush preview**: `AnnoDoc.adHover` (full-resolution `Maybe Pt`)
+  and `adHoverGen` track the hovered picture point for brush tools (`TPen`,
+  `TMarker`, `TClone`, `THeal`; cleared whenever the pointer leaves the
+  picture, enters/clicks chrome, starts a drag/text/async undo-redo job,
+  loses terminal focus (`KFocus False`), or a menu/dialog/crop/non-brush
+  tool activates; restored after a drag release or canvas source-pick only
+  when `?1003` buttonless motion has been observed (`edHoverSeen`), and
+  never from the right-click context menu). `retouchRadiusFor` floors at
+  `idDen` full-resolution pixels (`1.0` decoded px) so hover, live drag
+  outline, and `applyRetouchOnPresented` agree on reduced-scale JPEGs.
+  Hover motion bumps `adHoverGen` only—never `adGen` or `gkAnno`—so
+  committed annotations and the base picture are never re-rasterised or
+  re-sent. For Clone/Heal with an aligned source (`SrcAligned`),
+  `hoverPreviewSpec` also places the source crosshair at `hover + offset`.
+  On kitty, `editHoverOverlay` keeps two resident sprites
+  (`hoverBrushImgId` 99993, `hoverCrossImgId` 99994; `adrHover`), uploaded
+  once per display radius and moved with `kittyDeletePlacements` +
+  `kittyPlaceAt` (z=3, clipped via `clipHoverPlace` using `floor` on pixel
+  centres for jitter-free 1 px tracking); the > 250 px display-radius
+  fallback (`BrushFallback`, `HoverFallbackKey`, `hoverFallbackImgId`)
+  renders all clipped bands, caches by key so unchanged frames emit
+  nothing, and deletes all tiles on exit/wipe/hover-off. On sixel,
+  `sixelHoverOverlay` slices only the old and new hover cell boxes
+  (`hoverCellBoxes`, `mergeCellBoxes`) from the cached pre-hover screen
+  RGBA (`adrSixelScreen`), composites `hoverLayerCmdGroups`, emits
+  sub-rectangle `sixelPlace` patches, damages cells with transparent pixels
+  (`rgbaHasTransparent`), and unconditionally damages previously painted
+  hover boxes (`shAbsBoxes`) whenever they are discarded (including a
+  `wiped` full-picture re-place with unchanged cell bounds) so `P2=1`
+  transparency never leaves ghost brush pixels on transparent pictures.
 - **Toolbar**: `loToolRow` (one row under the menu bar, only while
   editing with room) pushes `loTextTop` down; `toolbarLayout`/`toolbarHit`
   are one pure layout for drawing and clicks (measured in cells), degrading
@@ -532,15 +590,10 @@ and the parallelism rules are in `jxl.md`.
   **A reduced JPEG** is cut at decode scale (the job gets the frame / `den`;
   `idFull` becomes the frame's size, `den` stays), and only once nothing
   finer is coming (`refineComing`); otherwise Apply is refused with a note.
-- **One history**: a crop pushes a `CropSnap` (the previous `BaseImg` —
-  image, frames, decode scale — with the annotations it absorbed and its
-  base id) and clears the annotations and redo. `editUndo` pops an
-  annotation first, else a crop (its redo is `RCrop`, the cut picture).
-  **At most `maxCropSnaps` = 3 pictures are held besides the one showing**
-  (undo and redo crops together: undo and redo move a picture between the
-  two stacks, a new crop clears the redo; each is a whole decoded picture,
-  5 MB for the 1280×1014 Van Gogh); older crops drop off and Undo says so. The cut's base id is new,
-  so the saved point sees a crop and its undo.
+- **One history**: crops push a `StepBase` snapshot into the unified linear
+  `EditHist` (`adUndo`), sharing the undo/redo timeline with annotations,
+  retouch patches, turns and resizes. At most `maxCropSnaps` = 3 full-base
+  snapshots are retained (older steps drop off and Undo says why).
 - **A pending frame is a change, applied before anything leaves**: Save,
   Save As, Copy and Done/E go through `cropFirst`, which applies a frame
   that would change the picture and carries the action on afterwards
@@ -561,3 +614,191 @@ and the parallelism rules are in `jxl.md`.
   JPEG with the frame up peaks at ~75 MiB; a 3.1° crop (1199×950) then
   undo and redo raise the peak by 12-16 MiB (the cut, the old base kept for
   undo, the overlay payload); RSS stays there after the idle collection.
+
+### Clone, Heal and Eyedropper (`Cmedit.ImageRetouch`)
+- **Tools & "retouch what you see"**: `s` picks **Clone** (`TClone`, stamp
+  convention) and `h` picks **Heal** (`THeal`). Both act on the **presented
+  picture** `P` (the base with every annotation, at base resolution
+  `1/idDen`). `applyRetouchOnPresented` splits the stroke with
+  `retouchRegions` into its **write box** `W` (the clipped mask box, the
+  only pixels the stroke changes) and the rectangles it reads (Clone: `W`
+  and the shifted source box with 2×2 bilinear support; Heal: the 1 px
+  padded solver domain and its shifted source; Spot Heal: the ring box
+  grown by the search radius + 4). **Reads come from `P`, rendered only over
+  those rectangles** (`presentedRegion`, `applyRetouchAfterWith`, the
+  kernels reading through a `SubView`): the picture is never flattened
+  whole, and Spot Heal's large search window, or cloning *from* a drawing,
+  bakes nothing (the drawing's pixels are copied and it stays a vector).
+- **What is baked**: only annotations that actually paint inside `W` (any
+  alpha > 0 there: `Raster.cmdsPaintInRect` renders the annotation culled
+  to `W ∩ box`, cheap because `W` is small), plus, for z-order, the
+  transitive closure of annotations **under** a baked one that overlap it,
+  walked top-down. Overlap is exact (`cmdsOverlapInRect`: both leave alpha
+  on a common pixel of their boxes' intersection) and rendered only where
+  both can reach: `reachBoxes` lists a stroke segment by segment (each
+  segment's control points inflated by the stroke's reach, as `cmdsBounds`
+  inflates the whole path; anything else by its bounds), `reachCells`
+  marks them on 32 px cells and only cells both mark are drawn, so two
+  page-sized outlines that never cross cost no rendering. A per-stroke
+  budget of `closureProbePixels` (16 MP) rendered bounds it; past it, or
+  past `maxReachBoxes`/`maxReachCellMarks`, intersecting boxes count as
+  overlapping, which only bakes more (still correct). So a
+  box outline with drawings inside bakes them only where it touches them,
+  and a dab in the empty middle of nested outlines bakes nothing. Unbaked
+  annotations stay vectors in their order. **Inside `W` the result is
+  exactly retouching `P`**; outside it the presented picture is unchanged,
+  up to ±1-2 per channel where a baked annotation lies under an unbaked one
+  (two 8-bit roundings instead of one; on nearly transparent pixels of a
+  picture with transparency, alpha below about 50, straight-alpha storage
+  magnifies that to ±5). An annotation that needs a font
+  with none loaded counts by its conservative box (`annoDeviceBox`), and the
+  stroke is refused only if such an annotation would be baked.
+- **`P` is rendered on a fixed tile grid** (`presentedTilePx` = 256;
+  `presentedTile` → `Raster.renderTileOverBase`, annotations culled per
+  tile by bounds computed once in `presentedCmds`; a tile nothing paints is
+  `Nothing` and the base serves, uncopied). The job and the live preview
+  both assemble their regions from this grid (`assembleRegion`) because the
+  rasteriser's float rounding depends slightly on where a band starts (±1
+  on a handful of channels per 10⁵ pixels against `flattenOnto`): on one
+  grid, the preview and the commit see the same `P`.
+- **One-step undo/redo & memory**: `StepRetouch` stores the baked
+  annotations with their indices; undo restores the before patches and
+  re-inserts them at those indices (`restoreBaked`), redo verifies each id
+  (`removeBaked`), removes them and applies the after patches (inline
+  `editUndo`/`editRedo` and async `finishUndoWithBase`). The patches cover
+  only what changed: with nothing baked, `W`; otherwise the 32 px tiles of
+  `W` and of each baked annotation's own box that differ between the old
+  and new base (`changedRects`, adjacent tiles in a row joined), so a big
+  outline costs about its perimeter, not its box, and one bake does not
+  evict the history. Only when those tiles reach half of a picture over
+  `retouchSyncPixelsMax` (1 MP) do they become whole-image shares (the old
+  base and the new one, cheaper than copying that much). `stepBytes` is the
+  sum of the patches (8·w·h for shares) against `maxRetouchBytes`.
+  `maxRetouchPixels` (4 MP) caps the stroke itself (`checkStrokeBox`, the
+  same `Left` as `applyRetouch`), never what is baked.
+- **Heal modes**: with no source set, Heal acts as the **Spot Healing Brush**
+  (`OpSpot`, auto source search + Poisson/multigrid blend; status/hints show
+  `Heal: auto`). Once a source is sampled, Heal switches to the **Healing
+  Brush** (`OpHeal`, status/hints show `Heal: from source`). `Backspace` (or
+  context menu → Clear Source) clears the source and returns Heal to auto.
+  Clone requires a source and refuses a press without one. A spot heal
+  whose mask leaves no ring of picture around it (the whole picture
+  painted) is a plain-language `Left` (`spotNoRingMsg`), never a black fill
+  from an empty boundary.
+- **Source sampling (aligned)**: `Alt+click` sets `SrcPoint` (Photoshop
+  convention; outside crop mode, so `Alt+drag` in crop still turns the
+  frame). WM fallbacks: `g` arms one-shot pick-source mode (`adPickSrc`,
+  `Esc` cancels), or right-click → **Set Source Here**. The first stroke
+  after a sample holds the prospective `SrcAligned (dx, dy)` in the draft
+  and commits it to `adSrc` only when the stroke lands (`retouchResult`), so
+  cancelling with `Esc` restores the pre-press `SrcPoint`.
+- **Brush, area caps & live preview**: radius maps from the size control
+  (`[`,`]`) at current zoom (`retouchRadiusFor`, clamping Heal to
+  `maxHealBrushRadius` = 210 decoded px so single clicks always fit
+  `maxHealPixels`), with fixed soft hardness (`0.55`). Clone feathers by
+  that coverage; a heal does not (`healBlend`: full strength from 1/16
+  coverage, about 93% of the radius), because the Poisson solve is already
+  seamless at the mask's edge and a coverage feather mixed the blemish back
+  in as a ring where the brush visibly covered it. Both Clone
+  (`maxRetouchPixels` = 4 MP, keeping patch pairs <= 32 MiB) and Heal
+  (`maxHealPixels` = 200k px) stop growing a drag before the cap is
+  exceeded, keeping the prefix and warning in plain language.
+  During a drag
+  (`DRetouch`): Clone and Heal-with-source render an incremental live
+  preview via `LiveClonePreview` (`newLiveClonePreviewFrom` /
+  `extendLiveClonePreview`, cached in `adrPreview`) at z=2 on kitty (never
+  re-sending the whole picture) and in `withDraft` on sixel. It reads `P`
+  through a `PixelSource` (`App.presentedSourceIO`): each read renders only
+  the grid tiles it touches that are not cached yet in `adrPresented`
+  (keyed by `(epoch, den, annoItemsKey, fontPresent)`, capped at
+  `presentedCacheBytes` = 64 MiB; the base itself with no annotations), so
+  **no whole-picture flatten ever runs on the event loop**. A read inside
+  one painted tile is that tile, uncopied, and growing the live buffer
+  (`ensureLiveBox`) carries its pixels over and reads only the new strips. The preview
+  shows retouching `P` inside the brush, which is what the commit writes
+  inside `W`. When a stroke lands, `rekeyPresentedIO` re-keys the cache to
+  the new state, dropping only the tiles the result's `raRects` (`W` and
+  the baked annotations' boxes) touch, and moves the queued strokes' frozen
+  patches (`adrPendingPatches`) to the new epoch, so a drag in progress and
+  the queue keep their previews instead of rebuilding them. Spot Heal draws
+  a translucent brush mask instead. On release (`EffRetouchImage`),
+  `freezeRetouchPreviewIO` snapshots the stroke's small base-resolution
+  `Patch` from `adrPreview` into `adrPendingPatches` and lets `adrPreview`
+  go; `performMajorGC` runs before a retouch or undo job only when at least
+  `releasedGcBytes` (32 MiB) of preview or tiles were actually released (it
+  costs 15-50 ms on the event loop). `adrPending` caches the scaled display
+  tiles keyed by `PendingKey`; `adrPresented` is dropped when no Clone/Heal
+  drag or pending stroke needs it, or the draft layer goes. Vector draft
+  commands at z=3 draw the brush circle, queued stroke outlines
+  (`pendingRetouchCmds`), and source crosshair (and a stationary source pin
+  crosshair when idle on a retouch tool via `hasDraftLayerFor`).
+- **Async commit, queuing & zoom preservation**: release starts a keyed,
+  cancellable job (`EffRetouchImage` → `JImgRetouch`, sharing the
+  `adrOut`/Esc gate) that computes the before/after patches and applies
+  `applyPatch` on the worker thread so the event loop never copies the full
+  image. Additional retouch strokes started while a retouch job is in flight
+  queue in `edRetouchQueue` (up to `maxRetouchQueue` = 8, running in order
+  as each lands; `Esc` cancels the active job and clears the queue).
+  `retouchResult` installs the pre-patched base with `installEditKeepZoom`
+  (epoch bumped, zoom `idCrop` preserved), removes the baked annotations from
+  `adItems`, commits `rtCommitSrc`, marks `adBaseTouched = True`, preserves
+  multi-frame GIF frames on the first pixel edit, pushes `StepRetouch` into
+  the linear history, and reports a plain status note when drawings were
+  merged (e.g. `Heal merged 2 drawings into the picture (Ctrl+Z restores
+  them)`) or if older steps were evicted. Queued strokes run sequentially
+  against each updated picture and remaining `adItems`. Refused while
+  `refineComing` is true.
+- **Eyedropper**: right-click → **Pick Colour Here** (`pickColorAt`) samples
+  the 1×1 composited pixel (`sampleCompositedRgb`, base + vector annotations
+  above it) and sets the active drawing colour.
+- **Measured** (dynamic `make` build, 120×40 kitty):
+  on Van Gogh (1280×1014, 1.3 MP), `retouchmem` (20 heals + 50% resize +
+  undo) goes from 68.9 MiB to 89.7 MiB (`+20.8 MiB`); baking a whole-picture
+  box with Clone peaks at 86.8 MiB VmHWM (87.7 MiB with box drawn; undo/redo
+  +0.0 MiB) and a small box under a small Heal peaks at 77.4 MiB on bake
+  (81.7 MiB on undo/redo). On a synthetic 5600×5000 (28 MP, 106.8 MiB RGBA)
+  picture (170 MiB open+edit), baking a whole-picture box with Clone peaks
+  at 299.3 MiB VmHWM (299.6 MiB after undo/redo, down from 889 MiB — just
+  1.02× the image size over the drawn box) and a small box under a small
+  Heal peaks at 283.4 MiB on bake / 283.7 MiB after undo/redo (down from
+  496 MiB). Incremental live preview averages 0.32 ms/motion with 5
+  annotations cached in `adrPresented` (vs 0.31 ms/motion with 0 annotations;
+  one-time `presentedImage` build ~20 ms); those figures predate the tile
+  grid and were not re-measured. With the tile grid on a synthetic 24 MP
+  picture (6000×4000) with 8 page-sized box outlines: the first live-preview
+  frame after press+motion (`stall.py`, PTY) takes ~41 ms against ~25 ms
+  with no drawings (it took ~980 ms when the press flattened the picture);
+  motion costs 0.22 ms inside an outline and 0.78-0.95 ms across them
+  (0.66 ms reading a pre-flattened picture). The review's cases now bake
+  one dot (10 dots, Spot Heal, 12 MP; 30 KiB step), nothing (Clone 600 px
+  from a diagonal arrow; Clone in the middle of 8 nested outlines) and one
+  outline (Heal on the innermost outline's edge: 3.1 MiB step, 168 ms,
+  where box overlap baked 7 for 37 MiB).
+
+### Whole-picture transforms (`Cmedit.ImageTransform`)
+- **Actions**: Rotate Left 90°, Rotate Right 90°, Rotate 180°, Flip
+  Horizontal, Flip Vertical, and **Resize…** (`DKImageResize`, Width /
+  Height / Percent fields with Keep aspect ratio toggled on by default, live
+  sync via `fitAspect`/`scalePercent`, clearing Percent when Width and
+  Height diverge with aspect unlocked, and cap validation for positive
+  integers, `maxDim` (20000) per side, 8× upscale, 256× downscale and
+  `maxPixels`). Exposed in the image-edit context menu and in the Edit menu
+  while editing. Resizing a reduced-scale JPEG resamples to the exact
+  requested `rw×rh` and sets `biDen = biBaseDen = 1` so Save writes the
+  requested dimensions and never refines over the resized pixels.
+- **Flattening policy**: a turn/flip with **no annotations** runs lossless
+  `applyTurn` and pushes a zero-snapshot `StepTurn` (preserving multi-frame
+  GIF frames on the first pixel edit; undone via `inverseTurn`). A
+  turn/flip **with annotations** flattens annotations into the base first
+  and pushes a `StepBase` snapshot (consistent with crop, so text and badges
+  turn with the picture). Resize always flattens and pushes a `StepBase`
+  snapshot.
+- **Job, resumability & async undo/redo**: all forward transforms dispatch
+  through a keyed, cancellable job (`EffTransformImage` → `JImgTransform`,
+  `adrOut`/Esc gate). `applyTurn` and `resize` force strict results and use
+  `parOrderedResumable` so killing a worker never poisons a thunk. Large
+  undo/redo steps (turns exceeding `transformSyncCostMax`, or retouch
+  patches on bases exceeding `retouchSyncPixelsMax`) also dispatch through
+  `EffUndoStep` → `JImgTransform` so the pure core never blocks. A pending
+  crop frame is applied first via `cropFirst` (`crThen`), then the transform
+  or Resize dialog follows; an untouched crop frame is dropped immediately.

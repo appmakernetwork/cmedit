@@ -39,6 +39,7 @@ module Cmedit.Image
   , JpegSamples(..)
   , decodeJPEGSamples
   , jpegCostHint
+  , maxDim
   , maxPixels
   , decodeFrames
   , decodePNGParts

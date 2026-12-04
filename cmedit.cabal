@@ -77,6 +77,8 @@ library
                       Cmedit.Image
                       Cmedit.ImageEncode
                       Cmedit.ImageCrop
+                      Cmedit.ImageRetouch
+                      Cmedit.ImageTransform
                       Cmedit.ImageEdit
                       Cmedit.Pager
                       Cmedit.Ccitt
@@ -195,6 +197,8 @@ test-suite cmedit-test
                       DocxMathSpec
                       ImageEncodeSpec
                       ImageEditSpec
+                      ImageRetouchSpec
+                      ImageTransformSpec
                       HintBarSpec
     build-depends:    base, cmedit, bytestring, directory, text, containers, time
     if !os(windows)

@@ -79,6 +79,16 @@ themes, About/help/manual, and highlighting (`Cmedit.Syntax`).
   non-empty clipboard and only if the caret context still holds. Choosing
   it is `MAPaste` (a second read). The pure core cannot see the system
   clipboard, hence the round trip.
+- Image edit mode reuses the same menu (`openImageCtxMenu`, right-click on
+  the canvas or `Shift+F10`): offers pruned Undo/Redo with step labels
+  (e.g. `Undo Heal`), point actions (`Set Source Here`, `Pick Colour Here`)
+  when right-clicked on the picture, `Clear Source` when a source is set,
+  Crop / Rotate / Flip / Resize, Copy / Save / Save As, and Done Editing; in
+  crop mode it offers Apply / Reset / Cancel Crop and Done Editing. Every
+  entry routes through `runAction` (via `CxAction`) or the same model
+  helpers so all guards apply. `imageOverlayWanted` checks
+  `isNothing (edCtxMenu ed)` so the pixel overlay drops to the cell fallback
+  while the context menu is open and never occludes it.
 
 ## Config & recents (`Cmedit.ConfigFile`)
 - Leaf module (no Cmedit imports) so `Editor` imports it cycle-free. Owns
@@ -118,7 +128,7 @@ themes, About/help/manual, and highlighting (`Cmedit.Syntax`).
   image view drops `imageDisabledFind`. A bitmap picture drops
   Cut/Paste/Select All (`dropPictureText`) and keeps **Edit Image** only
   when `imageEditable` (`dropEditImage`); `relabelEntry` turns Copy into
-  **Copy Image** and Edit Image into **Done Editing** while the mode shows.
+  **Copy Image** and Edit Image into **Done Editing** while the mode shows. While editing, the Edit menu also exposes Crop, Rotate Left/Right/180°, Flip Horizontal/Vertical and Resize… (`dropImageEditActions` prunes them otherwise).
 - `runAction` guards the same actions so shortcuts (Ctrl+F/R/G, F3) are
   inert too. It first settles a picture's drawing in progress
   (`editSettle`; not for Undo). On a bitmap, `pictureAction` intercepts

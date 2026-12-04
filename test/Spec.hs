@@ -33,6 +33,8 @@ import PdfRenderSpec (pdfRenderSpec)
 import GfxTransportSpec (gfxTransportSpec)
 import ImageEncodeSpec (imageEncodeSpec)
 import ImageEditSpec (imageEditSpec)
+import ImageRetouchSpec (imageRetouchSpec)
+import ImageTransformSpec (imageTransformSpec)
 import HintBarSpec (hintBarSpec)
 import RenderCacheSpec (renderCacheSpec)
 import DocModelSpec (docModelSpec)
@@ -10432,6 +10434,8 @@ main = do
   gfxTransportSpec check
   imageEncodeSpec check
   imageEditSpec check
+  imageRetouchSpec check
+  imageTransformSpec check
   hintBarSpec check
   renderCacheSpec check
   docModelSpec check

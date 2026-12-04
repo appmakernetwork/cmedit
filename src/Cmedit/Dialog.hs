@@ -13,6 +13,7 @@ module Cmedit.Dialog
   , mkSaveAs
   , mkExportAs
   , mkAnnoColor
+  , mkImageResize
   , mkFind
   , mkReplace
   , mkGoToLine
@@ -77,6 +78,7 @@ data DialogKind
   | DKConfirmOverwrite
   | DKConfirmImageSave -- ^ Ctrl+S on an edited picture's original file: Replace / Save As… / Cancel (focus on Cancel).
   | DKAnnoColor      -- ^ Image edit mode's custom colour: one hex field (#rgb or #rrggbb).
+  | DKImageResize    -- ^ Image edit mode's Resize dialog: width, height, percent, keep-aspect.
   | DKConfirmReplaceAll
   | DKRecover        -- ^ Startup: journals from a previous session were found (Recover / Discard / Keep for later).
   | DKSessionChanged
@@ -149,6 +151,20 @@ mkExportAs title path = Dialog DKSaveAs title
 mkAnnoColor :: Text -> Dialog
 mkAnnoColor hex = Dialog DKAnnoColor "Custom Colour"
   [field "Hex (#rrggbb):" hex] [] [] ["OK", "Cancel"] 0 "" True
+
+-- | Image edit mode's Resize dialog, seeded with the picture's current
+-- dimensions and 100%, with "Keep aspect ratio" on by default.
+mkImageResize :: (Int, Int) -> Dialog
+mkImageResize (w, h) = Dialog DKImageResize "Resize Image"
+  [ field "Width (px):"  (T.pack (show w))
+  , field "Height (px):" (T.pack (show h))
+  , field "Percent (%):" "100"
+  ]
+  [("Keep aspect ratio", True)]
+  []
+  ["Resize", "Cancel"] 0
+  (T.pack ("Original size: " ++ show w ++ "\x00D7" ++ show h ++ " px"))
+  True
 
 mkFind :: Text -> Bool -> Bool -> Dialog
 mkFind term caseSens wholeWord = Dialog DKFind "Find"

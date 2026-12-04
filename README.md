@@ -171,9 +171,15 @@ escape sequences and the POSIX `termios` API.
 - **Editing pictures**: on a terminal that shows pictures in pixels
   (kitty graphics or sixel), press **`e`** on a picture (or **Edit ▸ Edit
   Image**) for a toolbar of pen, highlighter marker, line, arrow, box, oval,
-  text and numbered-badge tools, a colour palette plus any `#rrggbb`, sizes
-  and a fill toggle — draw with the mouse (pixel-precise where the terminal
-  reports pixels), Ctrl+Z / Ctrl+Y to undo and redo, Esc when done. **`x`
+  text, numbered-badge, **Clone (`s`)** and **Heal (`h`, spot auto-heal or
+  from a sampled source via `Alt+click`/`g`/right-click; acts on the picture
+  as shown, merging touched drawings in one undo step)** tools, a colour
+  palette plus any `#rrggbb` or right-click eyedropper (**Pick Colour Here**),
+  sizes and a fill toggle — draw with the mouse (pixel-precise where the
+  terminal reports pixels), right-click (or `Shift+F10`) for a context menu
+  with Rotate 90°/180°, Flip Horizontal/Vertical and **Resize…** (Lanczos-3 /
+  Mitchell with aspect lock), Ctrl+Z / Ctrl+Y across one unified undo/redo
+  history, Esc when done. **`x`
   crops**: drag a frame (or its edges and corners), turn it with `[` `]`
   (1°) and `{` `}` (0.1°) up to 45° to straighten a horizon — the frame
   shrinks to stay inside the picture — and Enter cuts it out, smoothly
@@ -616,6 +622,8 @@ are in [`docs/architecture/`](docs/architecture/README.md).
 | `Cmedit.ImageEncode` | From-scratch PNG and baseline JPEG encoders (RGBA in, file bytes out) for saving and copying pictures |
 | `Cmedit.ImageEdit` | The image view's edit mode: annotation model, crop sessions and snapshots, one undo/redo history, tools, toolbar and crop bar layout, drawing through the rasteriser, flattening for save/copy |
 | `Cmedit.ImageCrop` | Crop frames in source pixels: turned-frame fit (shrink about the centre), move/resize/new-frame geometry, handle hit-testing, and the resampler (exact row copy at 0°, premultiplied bilinear when turned, parallel bands) |
+| `Cmedit.ImageRetouch` | Clone stamp, healing brush (Poisson/multigrid blend) and spot healing (automatic source search), conservative read/write bounds, live clone preview, and bounded `Patch` extraction/application |
+| `Cmedit.ImageTransform` | Bit-exact whole-picture turns/flips (`Turn`, `inverseTurn`) and separable premultiplied-alpha resize (Lanczos-3 down, Mitchell up) with aspect-ratio helpers |
 | `Cmedit.Jxl` | From-scratch JPEG XL decoder: container, headers, frames, VarDCT reconstruction, features, blending, XYB→sRGB |
 | `Cmedit.JxlBits` / `JxlEntropy` | JPEG XL bit reader; ANS/prefix codes, LZ77, hybrid integers, clustered contexts |
 | `Cmedit.JxlModular` / `JxlVarDct` | JPEG XL modular mode (MA trees, weighted predictor, RCT/palette/squeeze); DCT family, dequantisation, gaborish, EPF, HF coefficients |

@@ -66,6 +66,14 @@ data MenuAction
   | MAAbout | MAHelp
   | MAManual                   -- ^ Open the built-in manual as a read-only document.
   | MAEditImage                 -- ^ Show or leave image edit mode on a picture (E): draw arrows, boxes, text over it, then save or copy the result. Pruned unless the terminal shows pixels (kitty or sixel).
+  | MACropImage                 -- ^ Start a crop / straighten frame in image edit mode (X).
+  | MARotateCCW                 -- ^ Rotate the picture 90° anticlockwise.
+  | MARotateCW                  -- ^ Rotate the picture 90° clockwise.
+  | MARotate180                 -- ^ Rotate the picture 180°.
+  | MAFlipH                     -- ^ Flip the picture horizontally (left-to-right).
+  | MAFlipV                     -- ^ Flip the picture vertically (top-to-bottom).
+  | MAResizeImage               -- ^ Open the Resize Image dialog.
+  | MAClearRetouchSource        -- ^ Clear the sampled Clone/Heal source (Heal returns to auto).
   | MANop
   deriving (Eq, Show)
 
@@ -119,6 +127,16 @@ menuBar =
       , MEItem "Toggle C&omment" "Ctrl+/" MAToggleComment
       , MESep
       , MEItem "Select &All"     "Ctrl+A" MASelectAll
+      -- Picture transforms (pruned unless image edit mode is active).
+      , MESep
+      , MEItem "Cr&op / Straighten\x2026" "X" MACropImage
+      , MEItem "Rotate &Left 90\x00B0"    ""  MARotateCCW
+      , MEItem "Rotate Ri&ght 90\x00B0"   ""  MARotateCW
+      , MEItem "Rotate &180\x00B0"        ""  MARotate180
+      , MEItem "Flip &Horizontal"         ""  MAFlipH
+      , MEItem "Flip &Vertical"           ""  MAFlipV
+      , MEItem "Resi&ze Image\x2026"      ""  MAResizeImage
+      , MESep
       -- A picture's (pruned elsewhere; relabelled "Done Editing" while
       -- the mode shows).
       , MEItem "Edit &Image"      "E"      MAEditImage

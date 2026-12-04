@@ -2387,16 +2387,25 @@ drawCtxMenu :: Theme -> Editor -> CtxMenu -> Surf s -> ST s ()
 drawCtxMenu th ed cm arr = do
   let (rows, cols) = edSize ed
       (y0, x0, h, innerW) = ctxMenuGeom ed cm
+      es  = cxEntries cm
+      n   = length es
+      vis = max 0 (h - 2)
+      top = max 0 (min (max 0 (n - vis)) (cxTop cm))
   fillRect arr cols rows y0 x0 h (innerW + 2) (thMenuItem th)
   drawBox th arr cols rows y0 x0 h (innerW + 2) (thMenuItem th)
-  forM_ (zip [0 ..] (cxEntries cm)) $ \(j, e) -> do
-    let r = y0 + 1 + j
+  when (top > 0 && innerW >= 2) $
+    putCell arr cols rows y0 (x0 + innerW) (Cell '\9650' (thMenuAccel th))
+  when (top + vis < n && h >= 2 && innerW >= 2) $
+    putCell arr cols rows (y0 + h - 1) (x0 + innerW) (Cell '\9660' (thMenuAccel th))
+  forM_ (zip [0 .. vis - 1] (drop top es)) $ \(j, e) -> do
+    let idx = top + j
+        r   = y0 + 1 + j
     case e of
       CtxSep ->
         drawStr arr cols rows r x0 (thMenuItem th)
           ('\9500' : replicate innerW '\9472' ++ "\9508")
       CtxItem lbl hint _ -> do
-        let selected = cxSel cm == j
+        let selected = cxSel cm == idx
             st  = if selected then thMenuSel th else thMenuItem th
             ast = if selected then thMenuSel th else thMenuAccel th
         fillRect arr cols rows r (x0 + 1) 1 innerW st

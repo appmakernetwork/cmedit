@@ -42,6 +42,7 @@ import Data.Maybe (catMaybes, fromMaybe, isJust, isNothing, listToMaybe, mapMayb
 import Data.Time.Clock (NominalDiffTime, UTCTime, diffUTCTime, getCurrentTime)
 import qualified Data.Set as Set
 import Data.Word (Word8)
+import Data.Array.Unboxed (UArray)
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 import qualified Data.Text.Encoding.Error as TEE
@@ -92,16 +93,27 @@ import Cmedit.Font (Font, parseFont, fontFamily, fontBold, fontWeight, fontItali
 import qualified Cmedit.PdfRender as PR
 import qualified Cmedit.PdfObj as PO
 import Cmedit.Raster (RenderStats(..))
-import Cmedit.Scene (Scene(..))
+import Cmedit.Scene (Scene(..), Cmd)
 import Cmedit.Svg (SvgEnv(..), defaultSvgEnv, parseSvg, parseSvgText, svgFontQueries, svgExternalRefs, sniffSvg)
 import Cmedit.SvgTree (decodeSvgBytes)
 import Cmedit.VecView (VecDoc(..), VecKey(..), SceneSize, rasterVec, rasterNoteList, measureScene, imageRGBA, keepPreviousPlacement, vecBudget, vecDims, vecTruncatedText)
-import Cmedit.Geom (Rect(..), scaleA, translateA, composeA)
+import Cmedit.Geom (Rect(..), Pt(..), scaleA, translateA, composeA)
 import Cmedit.ImageEdit
-  ( AnnoDoc(..), AnnoFont(..), Anno(..), Shape(..), SaveFmt(..), emptyAnnoDoc, annoPinned, annoItemsKey
+  ( AnnoDoc(..), AnnoPrefs(..), AnnoFont(..), Anno(..), Shape(..), Draft(..), BaseImg(..), UndoWork(..), SaveFmt(..)
+  , RetouchApplied(..), emptyAnnoDoc, annoPinned, annoItemsKey, retouchHardness, retouchSyncPixelsMax, toolIsRetouch, retouchSourcePin
   , annosCmds, cropView, renderLayers, compositeBS, flattenOnto, fontOf, annoNeedsFont
-  , hasDraftLayer, draftLayerCmds )
+  , hasDraftLayer, hasDraftLayerFor, hasHoverBrush, hoverPreviewSpec, staticDraftLayerCmds, hoverLayerCmdGroups
+  , draftLayerCmds, brushOutlineCmds, brushSpriteImage, crosshairSpriteImage, clipHoverPlace
+  , cropRGBA, rgbaHasTransparent, hoverCellBoxes, mergeCellBoxes
+  , retouchStrokePreviewTiles, retouchPatchPreviewTiles, pendingRetouchCmds
+  , applyRetouchOnPresented, applyPatchToBaseWith, applyTurnToBaseWith
+  , presentedCmds, presentedTilesFor, presentedTileRect, presentedTile, assembleRegion )
 import Cmedit.ImageCrop (Frame(..), cropOutSize, rotateCrop)
+import Cmedit.ImageRetouch
+  ( Brush(..), Patch(..), RetouchOp(..), LiveClonePreview, maxBrushRadius
+  , PixelSource(..), imagePixelSource, clonePreviewFrom, newLiveClonePreviewFrom
+  , extendLiveClonePreview, liveClonePreviewPatch, liveClonePreviewScale, liveClonePreviewBytes )
+import qualified Cmedit.ImageTransform as IT
 import Cmedit.ImageEncode (encodePng, encodeJpeg, defaultJpegQuality)
 import Cmedit.PageStrip (StripGeom(..), Piece(..), TileKey(..), TileBits(..), HlRect(..))
 import qualified Cmedit.PageStrip as St
@@ -254,8 +266,9 @@ runTui cfg cfgWarns files readOnly statsOnExit restoreFlag = do
     vecDrv <- newVecDrv
     imgDecRef <- newIORef Nothing
     reloadRef <- newIORef RIdle
-    annoDrv <- EditDrv <$> newIORef pixelMouseOff <*> newIORef False <*> newIORef Nothing <*> newIORef Nothing
-                       <*> newTVarIO (0, OutDone)
+    annoDrv <- EditDrv <$> newIORef pixelMouseOff <*> newIORef False <*> newIORef Nothing
+                       <*> newIORef emptyHoverDrv <*> newIORef Nothing <*> newIORef Nothing <*> newIORef Nothing
+                       <*> newIORef Nothing <*> newIORef Nothing <*> newIORef (0, []) <*> newIORef Nothing <*> newTVarIO (0, OutDone)
     let drv = Drv loadQ searchQ searchGen defGen dirMtimes focused recentsRef sessionRef quickGen
                   capsRef pointerRef themeRef gfxRef sixelBoxRef gfxProbeRef gfxProbedRef gfxTmpRef renderCacheRef
                   lintGen lintFpRef lintAvRef lintRunRef
@@ -1043,17 +1056,136 @@ data EditDrv = EditDrv
       -- ^ Kitty: the drawing in progress on screen, as a layer of its own
       --   over the picture ('editDraftOverlay'): the picture's epoch, the
       --   annotation state's generation it shows, and its tile count.
+  , adrHover :: !(IORef HoverDrv)
+      -- ^ Kitty: cached resident brush-outline and source-crosshair sprites
+      --   and their current placements ('editHoverOverlay'), so hover motion
+      --   re-places without re-rasterising or re-uploading pixels.
   , adrBase :: !(IORef (Maybe (GfxKey, BS.ByteString)))
       -- ^ Sixel: the last payload's picture with its committed annotations,
       --   before the drawing in progress is burned in, so each step of a
       --   drag repaints from it instead of re-rendering every annotation.
       --   Held only while image edit mode shows ('editBaseUpkeep').
+  , adrSixelScreen :: !(IORef (Maybe SixelScreenCache))
+      -- ^ Sixel: the last pre-hover payload placed on screen (picture +
+      --   committed annotations + any static pin/pending retouch), so hover
+      --   motion repaints only the old and new bounding boxes ('sixelHoverOverlay').
+  , adrSixelHover :: !(IORef (Maybe SixelHoverState))
+      -- ^ Sixel: the hover footprint currently drawn on screen (epoch, gens,
+      --   and cell boxes relative to the picture's top-left cell).
+  , adrPreview :: !(IORef (Maybe PreviewCache))
+      -- ^ Incremental live clone preview buffer for the active drag, reused
+      --   across pointer motion events so each step is O(r^2) rather than
+      --   re-rasterising the whole stroke.
+  , adrPending :: !(IORef (Maybe (PendingKey, [(Int, Int, Image)])))
+      -- ^ The preview tiles of the strokes waiting for a retouch job (the
+      --   one running and the queue), sourced from the presented image: they
+      --   do not change while the user draws the next stroke, so a motion
+      --   event re-uses them instead of re-rasterising each stroke.
+  , adrPendingPatches :: !(IORef (Int, [(StrokeFP, Patch)]))
+      -- ^ Frozen small base-resolution preview patches for pending Clone/Heal
+      --   strokes (keyed by picture epoch and stroke fingerprint), snapshotted
+      --   from 'adrPreview' when a drag ends so the live preview can go; moved
+      --   to the new epoch when an earlier stroke lands ('rekeyPresentedIO').
+  , adrPresented :: !(IORef (Maybe PresentedCache))
+      -- ^ Tiles of the presented picture (base composited with committed
+      --   annotations at base resolution) that live retouch previews have
+      --   read, rendered on demand ('presentedSourceIO'); never the whole
+      --   picture. Re-keyed, not rebuilt, when a stroke lands
+      --   ('rekeyPresentedIO'); dropped when no Clone/Heal drag or pending
+      --   stroke needs it, or edit mode ends.
   , adrOut :: !(TVar (Int, OutPhase))
       -- ^ The latest picture write ('EffImageOut'): its request number and
       --   how far it got. The gate between Esc and the write: the job
       --   commits to writing and Esc cancels in one transaction each, so a
       --   cancelled write never touches the file and a write that has begun
       --   is never reported as cancelled.
+  }
+
+-- | Everything the kitty extreme-zoom brush fallback's tiles (display radius
+-- > 250 px) are drawn from: cell size, picture box (x0, y0, w, h), crop
+-- origin, view scale (x, y), hover point and radius. An equal key means the
+-- tiles on the terminal are already right, so the frame emits nothing.
+data HoverFallbackKey = HoverFallbackKey !Int !Int !Int !Int !Int !Int !Int !Int !Double !Double !Pt !Double
+  deriving (Eq)
+
+-- | Kitty hover brush resident state ('editHoverOverlay').
+data HoverBrushState
+  = BrushNone
+  | BrushSprite !(Int, Int, Int, Int, Int, Int) !(Maybe (Int, Int, Int, Int, Int, Int))
+    -- ^ Resident brush sprite at 'hoverBrushImgId': (qRx, qRy, halfX, halfY, sw, sh)
+    --   and its current placement (ax, ay, srcX, srcY, srcW, srcH).
+  | BrushFallback !HoverFallbackKey !Int
+    -- ^ Extreme-zoom clipped fallback tiles uploaded at 'hoverFallbackImgId' 0 .. n-1.
+
+-- | Kitty hover sprite cache ('editHoverOverlay').
+data HoverDrv = HoverDrv
+  { hdBrush      :: !HoverBrushState
+    -- ^ Resident brush sprite or extreme-zoom fallback tiles.
+  , hdCrossUp    :: !Bool
+    -- ^ Whether 'hoverCrossImgId' (27x27 crosshair) is currently resident.
+  , hdCrossPlace :: !(Maybe (Int, Int, Int, Int, Int, Int))
+    -- ^ Current placement of 'hoverCrossImgId': (ax, ay, srcX, srcY, srcW, srcH).
+  }
+
+emptyHoverDrv :: HoverDrv
+emptyHoverDrv = HoverDrv BrushNone False Nothing
+
+-- | Sixel pre-hover screen buffer cached while editing ('sixelHoverOverlay').
+data SixelScreenCache = SixelScreenCache
+  { sscKey  :: !GfxKey
+  , sscRow  :: !Int
+  , sscCol  :: !Int
+  , sscW    :: !Int
+  , sscH    :: !Int
+  , sscRgba :: !BS.ByteString
+  }
+
+-- | Sixel hover footprint currently painted over the picture ('sixelHoverOverlay').
+data SixelHoverState = SixelHoverState
+  { shEpoch    :: !Int
+  , shGen      :: !Int
+  , shHoverGen :: !Int
+  , shOrigin   :: !(Int, Int)
+    -- ^ Picture top-left @(row, col)@ when 'shBoxes' were painted.
+  , shBoxes    :: ![(Int, Int, Int, Int)]
+  }
+
+shAbsBoxes :: SixelHoverState -> [(Int, Int, Int, Int)]
+shAbsBoxes st =
+  let (r0, c0) = shOrigin st
+  in [ (r0 + dr, c0 + dc, dCols, dRows) | (dr, dc, dCols, dRows) <- shBoxes st ]
+
+-- | The presented picture's tiles read so far ('adrPresented'), keyed by
+-- @(idEpoch, idDen, annoItemsKey, isJust font)@. A tile is 'Nothing' when no
+-- drawing paints in it (the base's pixels serve).
+data PresentedCache = PresentedCache
+  { prKey     :: !(Int, Int, (Int, Int), Bool)
+  , prBounded :: [(Maybe Rect, Cmd)]   -- ^ The drawings' commands with their bounds (lazy: built on first use).
+  , prTiles   :: !(M.Map (Int, Int) (Maybe (UArray Int Word8)))
+  , prBytes   :: !Int
+  }
+
+-- | Most bytes of rendered tiles 'adrPresented' holds; past it the cache
+-- starts again (a 4 MP Clone reads at most 8 MP, 32 MiB).
+presentedCacheBytes :: Int
+presentedCacheBytes = 64 * 1024 * 1024
+
+-- | Released buffers worth a major collection before a retouch or undo job
+-- allocates ('performMajorGC' costs 15-50 ms on the event loop).
+releasedGcBytes :: Int
+releasedGcBytes = 32 * 1024 * 1024
+
+-- | Cached incremental live clone preview state for the active retouch drag.
+data PreviewCache = PreviewCache
+  { pcEpoch :: !Int
+  , pcDen   :: !Int
+  , pcAnno  :: !(Int, Int)
+  , pcFont  :: !Bool
+  , pcRad   :: !Double
+  , pcOff   :: !(Double, Double)
+  , pcFirst :: !Pt
+  , pcCount :: !Int
+  , pcLive  :: !LiveClonePreview
   }
 
 -- | A picture write's progress ('adrOut').
@@ -1121,6 +1253,8 @@ data JobKind = JSearch | JDefs | JQuickOpen | JLoad | JReplace | JJournal
              | JReload     -- ^ An automatic reload's read of a file that changed on disk.
              | JImgExport  -- ^ An edited picture flattened and encoded (Save, Save As, Copy Image).
              | JImgCrop    -- ^ A crop: the picture's annotations flattened in, the frame cut out.
+             | JImgRetouch -- ^ A Clone or Heal stroke applied to the picture's base pixels.
+             | JImgTransform -- ^ A whole-picture turn, flip, or resize.
              | JAnnoFont   -- ^ The face image edit mode's text is drawn with.
   deriving (Eq, Ord, Show)
 
@@ -1325,6 +1459,14 @@ coalesceDrags (KMouse a : rest@(KMouse b : _))
 coalesceDrags (k : ks) = k : coalesceDrags ks
 coalesceDrags []       = []
 
+-- | Collapse consecutive no-button hover motions in image edit mode while
+-- preserving every left-drag point for freehand/retouch strokes.
+coalesceHover :: [Key] -> [Key]
+coalesceHover (KMouse a : rest@(KMouse b : _))
+  | meDrag a && meDrag b && meButton a == MBNone && meButton b == MBNone = coalesceHover rest
+coalesceHover (k : ks) = k : coalesceHover ks
+coalesceHover []       = []
+
 -- A message from a background search/replace worker to the main loop.
 data SearchMsg
   = SMFile     !Int !FileResult   -- ^ gen, one file's disk matches.
@@ -1384,6 +1526,12 @@ data SearchMsg
   | SMCropped    !CropReq !(Either String Image)
       -- ^ A crop's new base picture ('EffCropImage'), or why there is none.
       --   Applied only if it is the request input is waiting for ('cropResult').
+  | SMRetouched  !RetouchReq !(Either String RetouchApplied)
+      -- ^ A Clone/Heal stroke's before/after patches, pre-patched base and any baked annotations ('EffRetouchImage'), or why it failed.
+  | SMTransformed !TransformReq !(Either String Image)
+      -- ^ A whole-picture turn/flip/resize result ('EffTransformImage'), or why it failed.
+  | SMUndoStep !UndoReq !(Either String BaseImg)
+      -- ^ Heavy undo/redo step result ('EffUndoStep'), or why it failed.
   | SMAnnoFont   !(Maybe AnnoFont)
       -- ^ The face image edit mode's text is drawn with (Nothing: none found).
   | SMReloaded   !FilePath !(Maybe DiskTime) !(Maybe LoadOutcome)
@@ -1639,10 +1787,10 @@ eventLoop editorRef prevRef titleRef q drv _src = do
         -- before a single repaint (so held keys / fast typing never lag).
         GotKey k -> do
           rest <- atomically (flushTQueue q)
-          -- (not while editing a picture: every step of a freehand stroke is a point
-          -- of it, not a stale position)
+          -- (while editing a picture, keep every button-drag step for freehand
+          -- strokes, but still coalesce no-button hover motions so a burst draws once)
           edNow <- readIORef editorRef
-          keep <- applyBatch ((if editingImage edNow then id else coalesceDrags) (k : rest))
+          keep <- applyBatch ((if editingImage edNow then coalesceHover else coalesceDrags) (k : rest))
           if keep
             then do
               -- A resize (or any path that moved the paged view without going
@@ -1786,6 +1934,14 @@ eventLoop editorRef prevRef titleRef q drv _src = do
         let (ed1, effs) = cropResult cr res ed
         ed' <- performEffects drv effs ed1
         writeIORef editorRef ed'
+      SMRetouched rr res -> do
+        ed <- readIORef editorRef
+        let (ed1, effs) = retouchResult rr res ed
+        rekeyPresentedIO drv rr res ed ed1
+        ed' <- performEffects drv effs ed1
+        writeIORef editorRef ed'
+      SMTransformed tr res -> modifyIORef' editorRef (transformDone tr res)
+      SMUndoStep ur res -> modifyIORef' editorRef (undoStepDone ur res)
       SMAnnoFont mf -> modifyIORef' editorRef (annoFontLoaded mf)
       SMReloaded path mt res -> do
         let next = case res of
@@ -1835,8 +1991,11 @@ eventLoop editorRef prevRef titleRef q drv _src = do
       SMFontsReady    -> True
       SMReloaded {}   -> True
       SMImageOut {}   -> True
-      SMCropped {}    -> True
-      SMAnnoFont {}   -> True
+      SMCropped {}     -> True
+      SMRetouched {}   -> True
+      SMTransformed {} -> True
+      SMUndoStep {}    -> True
+      SMAnnoFont {}    -> True
       _               -> False
 
     -- Re-arm the lint debounce when the fingerprint changed since last time
@@ -1940,10 +2099,12 @@ eventLoop editorRef prevRef titleRef q drv _src = do
       -- system light/dark switch made while we were away.
       KFocus f    -> do
         writeIORef (drvFocused drv) f
-        when f $ do
-          void (pollFs drv editorRef)
-          emit queryBg
-          hFlush stdout
+        if f
+          then do
+            void (pollFs drv editorRef)
+            emit queryBg
+            hFlush stdout
+          else modifyIORef' editorRef (fst . update (KFocus False))
         applyBatch ks
       -- A reply to one of our startup queries: fold it into the caps /
       -- editor state. Never reaches the pure update.
@@ -2341,6 +2502,7 @@ perform drv eff ed = let loadQ = drvLoadQ drv in case eff of
           out = ((fw + dd - 1) `div` dd, (fh + dd - 1) `div` dd)
           gate = adrOut (drvEdit drv)
           post r = atomically (writeTQueue (drvSearchQ drv) (SMCropped cr r))
+      writeIORef (adrPresented (drvEdit drv)) Nothing
       atomically (writeTVar gate (crReq cr, OutEncoding))
       startJob drv JImgCrop $ do
         r <- trySync $ do
@@ -2356,8 +2518,99 @@ perform drv eff ed = let loadQ = drvLoadQ drv in case eff of
     _ -> let (ed1, effs) = cropResult cr (Left "the picture changed before the crop could be applied") ed
          in performEffects drv effs ed1
 
-  -- Esc while a picture write runs: stop it if it has not begun writing
-  -- (then nothing was touched); once it has, it finishes and is reported.
+  -- Apply a Clone or Heal stroke to the presented picture on a background job
+  -- ('JImgRetouch'), baking only the annotations that paint where the stroke
+  -- writes (and those under them they overlap). Uses the same 'adrOut' gate
+  -- as export/crop so Esc cancels.
+  EffRetouchImage rr -> case edImage ed of
+    Just idoc | isNothing (idVec idoc), idEpoch idoc == rtEpoch rr -> do
+      let img   = idImage idoc
+          den   = max 1 (idDen idoc)
+          items = adItems (idAnno idoc)
+          font  = fontOf (edAnnoFont ed)
+          gate  = adrOut (drvEdit drv)
+          post r = atomically (writeTQueue (drvSearchQ drv) (SMRetouched rr r))
+      -- Snapshot this stroke's small preview patch so the overlay stays
+      -- flicker-free while the job runs, then let its live preview go
+      -- (unless it is a queued stroke starting while the next one is being
+      -- dragged: the preview is that drag's). The presented tiles stay
+      -- (bounded, and re-keyed when the stroke lands); a collection is worth
+      -- its pause only if a big preview was let go.
+      freezeRetouchPreviewIO drv font idoc (rtBrush rr) (rtPts rr) (rtOp rr)
+      released <- case adDraft (idAnno idoc) of
+        Just DRetouch{} -> pure 0
+        _               -> dropLivePreviewIO drv
+      when (released >= releasedGcBytes) performMajorGC
+      atomically (writeTVar gate (rtReq rr, OutEncoding))
+      startJob drv JImgRetouch $ do
+        r <- trySync $ case applyRetouchOnPresented font img den items (rtBrush rr) (rtPts rr) (rtOp rr) of
+          Left e -> pure (Left e)
+          Right ra@(RetouchApplied bs as img' baked rects) ->
+            foldr (seq . pPix) () bs `seq` foldr (seq . pPix) () as `seq` imgPix img'
+              `seq` Seq.length baked `seq` length rects `seq` pure (Right ra)
+        post (either (Left . show) id r)
+      pure ed
+    _ -> let (ed1, effs) = retouchResult rr (Left "the picture changed before the retouch could be applied") ed
+         in performEffects drv effs ed1
+
+  -- Apply a whole-picture turn, flip, or resize on a background job
+  -- ('JImgTransform'), flattening vector annotations first when requested.
+  EffTransformImage tr -> case edImage ed of
+    Just idoc | isNothing (idVec idoc), idEpoch idoc == trEpoch tr -> do
+      let annos = toList (adItems (idAnno idoc))
+          font = fontOf (edAnnoFont ed)
+          img = idImage idoc
+          (w, h) = (imgW img, imgH img)
+          dd = max 1 (idDen idoc)
+          den = fromIntegral dd :: Double
+          view = scaleA (1 / den) (1 / den)
+          gate = adrOut (drvEdit drv)
+          post r = atomically (writeTQueue (drvSearchQ drv) (SMTransformed tr r))
+      writeIORef (adrPresented (drvEdit drv)) Nothing
+      atomically (writeTVar gate (trReq tr, OutEncoding))
+      startJob drv JImgTransform $ do
+        r <- trySync $ do
+          let res = do
+                base <- if trFlatten tr && not (null annos)
+                          then do
+                            pix <- flattenOnto font view w h (imgPix img) annos
+                            Right img { imgPix = pix }
+                          else Right img
+                case trOp tr of
+                  IT.OpTurn t       -> IT.applyTurn t base
+                  IT.OpResize rw rh -> IT.resize rw rh base
+          case res of
+            Left e -> pure (Left e)
+            Right o -> imgPix o `seq` pure (Right o)
+        post (either (Left . show) id r)
+      pure ed
+    _ -> pure (transformDone tr (Left "the picture changed before the transform could be applied") ed)
+
+  -- Execute heavy pixel work for an undo/redo step on a background job
+  -- ('JImgTransform'), sharing the 'adrOut' gate so Esc cancels cleanly.
+  EffUndoStep ur -> case edImage ed of
+    Just idoc | isNothing (idVec idoc), idEpoch idoc == urEpoch ur -> do
+      let base = imageBase idoc
+          gate = adrOut (drvEdit drv)
+          post r = atomically (writeTQueue (drvSearchQ drv) (SMUndoStep ur r))
+      released <- dropPresentedIO drv
+      when (released >= releasedGcBytes) performMajorGC
+      atomically (writeTVar gate (urReq ur, OutEncoding))
+      startJob drv JImgTransform $ do
+        r <- trySync $ do
+          let res = case urWork ur of
+                UWApplyPatch pat mFrames -> applyPatchToBaseWith pat mFrames base
+                UWApplyTurn  t   mFrames -> applyTurnToBaseWith  t   mFrames base
+          case res of
+            Left e   -> pure (Left e)
+            Right b' -> imgPix (biImage b') `seq` pure (Right b')
+        post (either (Left . show) id r)
+      pure ed
+    _ -> pure (undoStepDone ur (Left "the picture changed before the step could be applied") ed)
+
+  -- Esc while a picture write, crop, retouch or transform runs: stop it if it
+  -- has not begun writing (then nothing was touched); once it has, it finishes
+  -- and is reported.
   EffImageOutCancel req -> do
     let gate = adrOut (drvEdit drv)
     stopped <- atomically $ do
@@ -2369,6 +2622,8 @@ perform drv eff ed = let loadQ = drvLoadQ drv in case eff of
       then do
         cancelJob drv JImgExport
         cancelJob drv JImgCrop
+        cancelJob drv JImgRetouch
+        cancelJob drv JImgTransform
         pure (imageOutCancelled req ed)
       else do
         -- not encoding: writing (it will report), or already finished with
@@ -5707,18 +5962,21 @@ renderNow drv editorRef prevRef titleRef = do
   -- cells over them are written, and those cells may be blank in both
   -- frames, so the diff is told they are unknown. They are repainted, then
   -- the new placement (later in this frame) goes over its own cells.
+  (sixelHoverPart, sixelHoverDmg) <- sixelHoverOverlay drv caps ed wiped
   let damage before after p = case before of
         Just old | after /= Just old -> damageRect old p
         _ -> p
-      prevDiff = fmap (damage stripSixBefore stripSixAfter . damage sixBefore sixAfter) prev
+      applyDmg p = foldr damageRect (damage stripSixBefore stripSixAfter (damage sixBefore sixAfter p)) sixelHoverDmg
+      prevDiff = fmap applyDmg prev
   hlPart <- hlOverlay drv caps ed wiped
   draftPart <- editDraftOverlay drv caps ed wiped
+  hoverPart <- editHoverOverlay drv caps ed wiped
   pixPart <- pixelMouseUpkeep drv caps ed
   editBaseUpkeep drv ed
-  let overlay = case (overlay0, stripPart, hlPart, draftPart) of
-        (Nothing, Nothing, Nothing, Nothing) -> Nothing
+  let overlay = case (overlay0, stripPart, hlPart, draftPart, hoverPart, sixelHoverPart) of
+        (Nothing, Nothing, Nothing, Nothing, Nothing, Nothing) -> Nothing
         _ -> Just (fromMaybe mempty overlay0 <> fromMaybe mempty stripPart <> fromMaybe mempty hlPart
-                   <> fromMaybe mempty draftPart)
+                   <> fromMaybe mempty draftPart <> fromMaybe mempty hoverPart <> fromMaybe mempty sixelHoverPart)
       (overlayPart, cursorFix) = case overlay of
         Nothing -> (mempty, mempty)
         Just b  ->
@@ -5842,13 +6100,336 @@ pixelMouseUpkeep drv caps ed = do
 -- shows (left, another document, the picture closed).
 editBaseUpkeep :: Drv -> Editor -> IO ()
 editBaseUpkeep drv ed = unless (editingImage ed) $ do
-  let ref = adrBase (drvEdit drv)
-  cur <- readIORef ref
-  when (isJust cur) (writeIORef ref Nothing)
+  let e = drvEdit drv
+  cur <- readIORef (adrBase e)
+  when (isJust cur) (writeIORef (adrBase e) Nothing)
+  curP <- readIORef (adrPresented e)
+  when (isJust curP) (writeIORef (adrPresented e) Nothing)
+  writeIORef (adrPendingPatches e) (0, [])
+  scur <- readIORef (adrSixelScreen e)
+  when (isJust scur) (writeIORef (adrSixelScreen e) Nothing)
+  hcur <- readIORef (adrSixelHover e)
+  when (isJust hcur) (writeIORef (adrSixelHover e) Nothing)
 
 -- | Kitty image ids of the drawing-in-progress layer's tiles.
 draftImgId :: Int -> Int
 draftImgId i = 99970 + i
+
+-- | Dedicated resident kitty image ids for the hover brush outline and source
+-- crosshair sprites (placed/moved without re-transmitting pixels).
+hoverBrushImgId, hoverCrossImgId :: Int
+hoverBrushImgId = 99993
+hoverCrossImgId = 99994
+
+-- | Kitty image id for extreme-zoom hover brush fallback tile @i@ (tile 0
+-- reuses 'hoverBrushImgId'; further bands take 99901.., below the draft
+-- tiles' 99970.. and clear of the fit-width strip's 'stripFirstId'.. range).
+-- A band holds 'bandPixels' (4 MP), so a picture box needs a handful at most.
+hoverFallbackImgId :: Int -> Int
+hoverFallbackImgId 0 = hoverBrushImgId
+hoverFallbackImgId i = 99900 + i
+
+-- | Pending (in-flight + queued) retouch strokes awaiting completion.
+pendingRetouchList :: Editor -> [(Brush, [Pt], RetouchOp)]
+pendingRetouchList ed =
+  [ (rtBrush r, rtPts r, rtOp r) | Just r <- [edRetouchBusy ed], isRetouchBusy ed ]
+  ++ [ (qrBrush q, qrPts q, qrOp q) | q <- toList (edRetouchQueue ed) ]
+
+-- | Non-hover active draft layer on kitty (drag, text, crop, or pending retouch).
+-- Hover brush outlines and idle source crosshairs are placed separately by
+-- 'editHoverOverlay' so hover motion never re-transmits draft/pending tiles.
+hasActiveDraftOverlay :: Editor -> AnnoDoc -> Bool
+hasActiveDraftOverlay ed ad =
+  hasDraftLayer ad || isRetouchBusy ed || not (Seq.null (edRetouchQueue ed))
+
+-- | Non-hover overlay burned into the full sixel payload (drag, text, crop,
+-- pending retouch, or stationary source pin). Hover footprints are patched
+-- incrementally over 'adrSixelScreen' by 'sixelHoverOverlay'.
+hasStaticSixelOverlay :: Editor -> AnnoDoc -> Bool
+hasStaticSixelOverlay ed ad =
+  hasActiveDraftOverlay ed ad
+  || (adOn ad && toolIsRetouch (apTool (edAnnoPrefs ed)) && isJust (retouchSourcePin ad))
+
+-- | What the pending strokes' preview tiles ('adrPending') were made for:
+-- the picture's epoch and decode scale, the view (crop and box), the
+-- committed annotations on them, whether the text face was there, and each
+-- pending stroke (brush, op, point count and end points: a queued stroke
+-- never changes, so this tells them apart).
+type StrokeFP = (Brush, RetouchOp, Int, Maybe Pt, Maybe Pt)
+
+strokeFP :: Brush -> [Pt] -> RetouchOp -> StrokeFP
+strokeFP br pts op = (br, op, length pts, listToMaybe pts, listToMaybe (reverse pts))
+
+type PendingKey = ( Int, Int, (Int, Int, Int, Int), Int, Int, (Int, Int), Bool
+                  , [StrokeFP] )
+
+-- | Store a frozen small preview 'Patch' for a pending Clone/Heal stroke in
+-- 'adrPendingPatches', discarding entries from earlier epochs.
+putPendingPatchIO :: Drv -> Int -> StrokeFP -> Patch -> IO ()
+putPendingPatchIO drv ep fp pat = do
+  let ref = adrPendingPatches (drvEdit drv)
+  (oldEp, ps) <- readIORef ref
+  let ps' = if oldEp == ep then (fp, pat) : filter ((/= fp) . fst) ps else [(fp, pat)]
+  writeIORef ref (ep, ps')
+
+-- | Snapshot a released Clone/Heal stroke's small preview 'Patch' from
+-- 'adrPreview' (or, failing that, from the presented tiles around the
+-- stroke) into 'adrPendingPatches', so the overlay keeps it while the job
+-- runs and the queue waits.
+freezeRetouchPreviewIO :: Drv -> Maybe AnnoFont -> ImageDoc -> Brush -> [Pt] -> RetouchOp -> IO ()
+freezeRetouchPreviewIO drv mf idoc br pts op = case op of
+  OpSpot -> pure ()
+  OpClone off -> go off
+  OpHeal  off -> go off
+  where
+    ad   = idAnno idoc
+    ep   = idEpoch idoc
+    den  = max 1 (idDen idoc)
+    denD = fromIntegral den :: Double
+    aKey = annoItemsKey ad
+    hasFont = isJust mf
+    fp   = strokeFP br pts op
+    scPt (Pt x y) = Pt (x / denD) (y / denD)
+    go off = do
+      (oldEp, ps) <- readIORef (adrPendingPatches (drvEdit drv))
+      unless (oldEp == ep && isJust (lookup fp ps)) $ do
+        mp <- readIORef (adrPreview (drvEdit drv))
+        case mp of
+          Just pc | pcEpoch pc == ep, pcDen pc == den
+                  , pcAnno pc == aKey, pcFont pc == hasFont
+                  , pcRad pc == brRadius br, pcOff pc == off
+                  , Just (pcFirst pc) == listToMaybe pts
+                  , length pts >= pcCount pc -> do
+              forM_ (drop (pcCount pc) pts) (extendLiveClonePreview (pcLive pc) . scPt)
+              pat <- liveClonePreviewPatch (pcLive pc)
+              putPendingPatchIO drv ep fp pat
+          _ -> do
+            src <- presentedSourceIO drv mf idoc
+            let !ptsImg = map scPt pts
+                !rImg   = min maxBrushRadius (max 1.0 (brRadius br / denD))
+                !brImg  = Brush rImg (brHardness br)
+                !offImg = (fst off / denD, snd off / denD)
+            r <- clonePreviewFrom src brImg ptsImg offImg
+            case r of
+              Right pat -> putPendingPatchIO drv ep fp pat
+              Left _    -> pure ()
+
+-- | The presented picture (base composited with committed annotations at
+-- base resolution) as a 'PixelSource' for live retouch previews: each read
+-- renders only the tiles it touches that are not cached yet ('presentedTile',
+-- drawings culled per tile) and assembles just the rectangle asked for. With
+-- no annotations it is the base itself, with no copy. Nothing here ever
+-- flattens the whole picture.
+presentedSourceIO :: Drv -> Maybe AnnoFont -> ImageDoc -> IO PixelSource
+presentedSourceIO drv mf idoc
+  | Seq.null (adItems ad) = do
+      cur <- readIORef ref
+      when (isJust cur) (writeIORef ref Nothing)
+      pure (imagePixelSource img)
+  | otherwise = do
+      cur <- readIORef ref
+      case cur of
+        Just pc | prKey pc == key -> pure ()
+        _ -> writeIORef ref (Just (PresentedCache key (presentedCmds mf view (toList (adItems ad))) M.empty 0))
+      pure (PixelSource (imgW img) (imgH img) readRect)
+  where
+    ad   = idAnno idoc
+    img  = idImage idoc
+    dims = (imgW img, imgH img)
+    ref  = adrPresented (drvEdit drv)
+    !den = max 1 (idDen idoc)
+    !denD = fromIntegral den :: Double
+    view = scaleA (1 / denD) (1 / denD)
+    !key = (idEpoch idoc, den, annoItemsKey ad, isJust mf)
+    readRect x y w h = do
+      ts <- forM (presentedTilesFor dims (x, y, w, h)) $ \ij -> do
+        mb <- tileAt ij
+        pure (fmap (\b -> (presentedTileRect dims ij, b)) mb)
+      pure $! assembleRegion img (x, y, w, h) (catMaybes ts)
+    -- A tile from the cache, or rendered and cached. A reader made for an
+    -- earlier picture state renders without caching.
+    tileAt ij = do
+      cur <- readIORef ref
+      case cur of
+        Just pc | prKey pc == key -> case M.lookup ij (prTiles pc) of
+          Just t -> pure t
+          Nothing -> do
+            let !t = either (const Nothing) id (presentedTile view (prBounded pc) img ij)
+                !bytes = maybe 0 (\_ -> let (_, _, tw, th) = presentedTileRect dims ij in tw * th * 4) t
+                !pc0 = if prBytes pc + bytes > presentedCacheBytes then pc { prTiles = M.empty, prBytes = 0 } else pc
+            writeIORef ref (Just pc0 { prTiles = M.insert ij t (prTiles pc0), prBytes = prBytes pc0 + bytes })
+            pure t
+        _ -> pure $! either (const Nothing) id
+                       (presentedTile view (presentedCmds mf view (toList (adItems ad))) img ij)
+
+-- | Let the live preview of the drag that ended go ('adrPreview'),
+-- returning the bytes it held.
+dropLivePreviewIO :: Drv -> IO Int
+dropLivePreviewIO drv = do
+  let ref = adrPreview (drvEdit drv)
+  cur <- readIORef ref
+  writeIORef ref Nothing
+  maybe (pure 0) (liveClonePreviewBytes . pcLive) cur
+
+-- | Let the presented tiles go ('adrPresented'), returning the bytes they held.
+dropPresentedIO :: Drv -> IO Int
+dropPresentedIO drv = do
+  let ref = adrPresented (drvEdit drv)
+  cur <- readIORef ref
+  writeIORef ref Nothing
+  pure (maybe 0 prBytes cur)
+
+-- | A retouch stroke landed: the presented picture changed only over the
+-- result's 'raRects' (its write box and the drawings it baked), so the
+-- cached presented tiles elsewhere stay valid. Re-key 'adrPresented' to the
+-- new picture state, dropping only the tiles those rectangles touch, and
+-- carry the queued strokes' frozen preview patches ('adrPendingPatches')
+-- over to the new epoch so they keep showing until their own jobs land.
+rekeyPresentedIO :: Drv -> RetouchReq -> Either String RetouchApplied -> Editor -> Editor -> IO ()
+rekeyPresentedIO drv rr res edOld edNew = case (res, edImage edOld, edImage edNew) of
+  (Right ra, Just old, Just new)
+    | idEpoch old == rtEpoch rr, idEpoch new /= idEpoch old
+    , isNothing (idVec new), idDen new == idDen old -> do
+        let mf    = fontOf (edAnnoFont edNew)
+            den   = max 1 (idDen new)
+            denD  = fromIntegral den :: Double
+            view  = scaleA (1 / denD) (1 / denD)
+            dims  = (imgW (idImage new), imgH (idImage new))
+            oldKey = (idEpoch old, den, annoItemsKey (idAnno old), isJust mf)
+            newKey = (idEpoch new, den, annoItemsKey (idAnno new), isJust mf)
+            touched ij = any (overlaps (presentedTileRect dims ij)) (raRects ra)
+            overlaps (ax, ay, aw, ah) (bx, by, bw, bh) =
+              ax < bx + bw && bx < ax + aw && ay < by + bh && by < ay + ah
+            items' = adItems (idAnno new)
+        cur <- readIORef (adrPresented (drvEdit drv))
+        case cur of
+          Just pc | prKey pc == oldKey, not (Seq.null items') -> do
+            let (gone, kept) = M.partitionWithKey (\ij _ -> touched ij) (prTiles pc)
+                !freed = sum [ maybe 0 (\_ -> let (_, _, tw, th) = presentedTileRect dims ij in tw * th * 4) t
+                             | (ij, t) <- M.toList gone ]
+            writeIORef (adrPresented (drvEdit drv))
+              (Just (PresentedCache newKey (presentedCmds mf view (toList items')) kept (prBytes pc - freed)))
+          Just _ -> writeIORef (adrPresented (drvEdit drv)) Nothing
+          Nothing -> pure ()
+        (ep, ps) <- readIORef (adrPendingPatches (drvEdit drv))
+        when (ep == idEpoch old) $ do
+          let landed = strokeFP (rtBrush rr) (rtPts rr) (rtOp rr)
+          writeIORef (adrPendingPatches (drvEdit drv)) (idEpoch new, filter ((/= landed) . fst) ps)
+  _ -> pure ()
+
+-- | Compute display-resolution preview tiles for pending retouch strokes plus
+-- the active Clone/Heal drag using the incremental 'LiveClonePreview' cache
+-- ('adrPreview'), reading the presented picture tile by tile
+-- ('presentedSourceIO') so drawings are copied and replaced as presented
+-- without re-overlaying committed annotations over the tiles. Pending
+-- strokes reuse their frozen small preview patches ('adrPendingPatches').
+livePreviewTilesIO :: Drv -> Maybe AnnoFont -> ImageDoc -> (Int, Int, Int, Int) -> Int -> Int
+                   -> Editor -> IO [(Int, Int, Image)]
+livePreviewTilesIO drv mf idoc crop boxW boxH ed = do
+  let pend = [ (br, pts, op, off)
+             | (br, pts, op) <- pendingRetouchList ed
+             , Just off <- [case op of { OpClone o -> Just o; OpHeal o -> Just o; OpSpot -> Nothing }] ]
+      aKey = annoItemsKey ad
+      hasFont = isJust mf
+      pkey = ( idEpoch idoc, den, crop, boxW, boxH, aKey, hasFont
+             , [ strokeFP br pts op | (br, pts, op) <- pendingRetouchList ed ] )
+      pendRef = adrPending (drvEdit drv)
+      ppRef   = adrPendingPatches (drvEdit drv)
+      presRef = adrPresented (drvEdit drv)
+      draftOff = case adDraft ad of
+        Just d@DRetouch{} -> case drROp d of
+          OpClone off -> Just (d, off)
+          OpHeal  off -> Just (d, off)
+          OpSpot      -> Nothing
+        _ -> Nothing
+  if null pend && isNothing draftOff
+    then do
+      writeIORef pendRef Nothing
+      writeIORef pRef Nothing
+      writeIORef ppRef (0, [])
+      writeIORef presRef Nothing
+      pure []
+    else do
+      pendingTiles <-
+        if null pend
+          then writeIORef pendRef Nothing >> writeIORef ppRef (0, []) >> pure []
+          else do
+            cached <- readIORef pendRef
+            case cached of
+              Just (k, ts) | k == pkey -> pure ts
+              _ -> do
+                ts <- fmap concat $ forM pend $ \(br, pts, op, off) -> do
+                  -- Snapshot from adrPreview if this stroke just transitioned
+                  -- from an active drag into the retouch queue.
+                  freezeRetouchPreviewIO drv mf idoc br pts op
+                  (epP, ps) <- readIORef ppRef
+                  let fp = strokeFP br pts op
+                  case if epP == idEpoch idoc then lookup fp ps else Nothing of
+                    Just pat -> pure (retouchPatchPreviewTiles pat den crop boxW boxH)
+                    Nothing
+                      | Seq.null (adItems ad) ->
+                          pure (retouchStrokePreviewTiles (idImage idoc) den crop boxW boxH br pts off)
+                      | imgW (idImage idoc) * imgH (idImage idoc) <= retouchSyncPixelsMax
+                        || isJust draftOff -> do
+                          src <- presentedSourceIO drv mf idoc
+                          let !ptsImg = map scPt pts
+                              !rImg   = min maxBrushRadius (max 1.0 (brRadius br / denD))
+                              !brImg  = Brush rImg (brHardness br)
+                              !offImg = (fst off / denD, snd off / denD)
+                          r <- clonePreviewFrom src brImg ptsImg offImg
+                          case r of
+                            Right pat -> do
+                              putPendingPatchIO drv (idEpoch idoc) fp pat
+                              pure (retouchPatchPreviewTiles pat den crop boxW boxH)
+                            Left _ -> pure []
+                      | otherwise -> pure []
+                writeIORef pendRef (Just (pkey, ts))
+                pure ts
+      draftTiles <- case draftOff of
+        Just (d, off) -> activeTile aKey hasFont d off
+        Nothing -> do
+          -- the presented tiles stay for the pending strokes (re-keyed as they land)
+          writeIORef pRef Nothing
+          pure []
+      pure (pendingTiles ++ draftTiles)
+  where
+    ad   = idAnno idoc
+    den  = max 1 (idDen idoc)
+    denD = fromIntegral den :: Double
+    pRef = adrPreview (drvEdit drv)
+    scPt (Pt x y) = Pt (x / denD) (y / denD)
+    activeTile aKey hasFont d off@(dx, dy) =
+      let !nPts   = drRNPts d
+          !ptsRev = drRPts d
+          !rImg   = min maxBrushRadius (max 1.0 (drRRadius d / denD))
+          !brImg  = Brush rImg retouchHardness
+          !offImg = (dx / denD, dy / denD)
+      in case reverse ptsRev of
+           [] -> writeIORef pRef Nothing >> pure []
+           (pFirst : pRest) -> do
+             mp <- readIORef pRef
+             mLive <- case mp of
+               Just pc | pcEpoch pc == idEpoch idoc, pcDen pc == den
+                       , pcAnno pc == aKey, pcFont pc == hasFont
+                       , pcRad pc == drRRadius d, pcOff pc == off
+                       , pcFirst pc == pFirst, nPts >= pcCount pc -> do
+                   let !delta = nPts - pcCount pc
+                       !newPts = reverse (take delta ptsRev)
+                   forM_ newPts (extendLiveClonePreview (pcLive pc) . scPt)
+                   writeIORef pRef (Just pc { pcCount = nPts })
+                   pure (Just (pcLive pc))
+               _ -> do
+                   src <- presentedSourceIO drv mf idoc
+                   el <- newLiveClonePreviewFrom src brImg offImg (scPt pFirst)
+                   case el of
+                     Left _    -> writeIORef pRef Nothing >> pure Nothing
+                     Right lcp -> do
+                       forM_ pRest (extendLiveClonePreview lcp . scPt)
+                       writeIORef pRef (Just (PreviewCache (idEpoch idoc) den aKey hasFont (drRRadius d) off pFirst nPts lcp))
+                       pure (Just lcp)
+             case mLive of
+               Nothing  -> pure []
+               Just lcp -> maybe [] (: []) <$> liveClonePreviewScale lcp den crop boxW boxH
 
 -- | The drawing in progress (a drag, a message being typed) on kitty: drawn
 -- over the picture as a layer of its own, clipped to the picture, so a drag
@@ -5865,33 +6446,266 @@ editDraftOverlay drv caps ed wiped = do
         Nothing        -> mempty
       want = case edImage ed of
         Just idoc | tcKittyGfx caps, isJust (edCellPx ed), imageOverlayWanted ed
-                  , isNothing (idVec idoc), hasDraftLayer (idAnno idoc) -> Just idoc
+                  , isNothing (idVec idoc), hasActiveDraftOverlay ed (idAnno idoc) -> Just idoc
         _ -> Nothing
   case want of
     Nothing -> do
       writeIORef ref Nothing
+      writeIORef (adrPreview (drvEdit drv)) Nothing
+      writeIORef (adrPending (drvEdit drv)) Nothing
+      writeIORef (adrPendingPatches (drvEdit drv)) (0, [])
+      writeIORef (adrPresented (drvEdit drv)) Nothing
       pure (if isJust prev then Just clearPrev else Nothing)
     Just idoc
       | Just (ep, g, _) <- prev, ep == idEpoch idoc, g == adGen (idAnno idoc) -> pure Nothing
       | otherwise -> do
           let (cw, ch) = overlayCellPx ed
-              ((bx, by, bw, bh), (cx, cy, cwd, chd)) = pictureBox ed idoc
+              ((bx, by, bw, bh), crop@(cx, cy, cwd, chd)) = pictureBox ed idoc
               boxW = max 1 (round bw); boxH = max 1 (round bh)
               x0 = round bx :: Int; y0 = round by :: Int
               view = scaleA (bw / fromIntegral (max 1 cwd)) (bh / fromIntegral (max 1 chd))
                        `composeA` translateA (fromIntegral (-cx)) (fromIntegral (-cy))
               scale = bw / fromIntegral (max 1 cwd)
-              (tiles, _) = renderLayers view boxW boxH
-                             (draftLayerCmds (fontOf (edAnnoFont ed)) (edAnnoPrefs ed) scale (idAnno idoc))
+              font  = fontOf (edAnnoFont ed)
+          previewTiles <- livePreviewTilesIO drv font idoc crop boxW boxH ed
+          let vecCmds = pendingRetouchCmds (edAnnoPrefs ed) (pendingRetouchList ed)
+                        ++ staticDraftLayerCmds font (edAnnoPrefs ed) scale Nothing (idAnno idoc)
+              (vecTiles, _) = renderLayers view boxW boxH vecCmds
+              layered = map (\t -> (2 :: Int, t)) previewTiles ++ map (\t -> (3 :: Int, t)) vecTiles
           batchId <- beginGfxBatch drv
-          parts <- forM (zip [0 ..] tiles) $ \(i, (x, y, img)) -> do
+          parts <- forM (zip [0 ..] layered) $ \(i, (z, (x, y, img))) -> do
             pay <- encodeKittyFrame drv batchId caps (imageRGBA img) ZlibUntried
             let ax = x0 + x; ay = y0 + y
             pure (kittyTransmit (draftImgId i) (imgW img, imgH img) pay
                   <> kittyPlaceAt (draftImgId i) 1 (ay `div` ch, ax `div` cw) (ax `mod` cw, ay `mod` ch)
-                                  (0, 0, imgW img, imgH img) 2)
-          writeIORef ref (Just (idEpoch idoc, adGen (idAnno idoc), length tiles))
+                                  (0, 0, imgW img, imgH img) z)
+          writeIORef ref (Just (idEpoch idoc, adGen (idAnno idoc), length layered))
           pure (Just (clearPrev <> mconcat parts))
+
+-- | Idle brush footprint outline and source crosshair on kitty: uploads the
+-- circle and crosshair sprites once per radius and re-places them on hover
+-- motion (~100 bytes/move, 0 rasterisation, never touching the picture or
+-- committed annotations).
+editHoverOverlay :: Drv -> TermCaps -> Editor -> Bool -> IO (Maybe Builder)
+editHoverOverlay drv caps ed wiped = do
+  let ref = adrHover (drvEdit drv)
+      hasBrushRes BrushNone           = False
+      hasBrushRes (BrushSprite _ _)   = True
+      hasBrushRes (BrushFallback _ n) = n > 0
+      delBrushImgs BrushNone           = mempty
+      delBrushImgs (BrushSprite _ _)   = kittyDeleteImage hoverBrushImgId
+      delBrushImgs (BrushFallback _ n) = foldMap (kittyDeleteImage . hoverFallbackImgId) [0 .. n - 1]
+  hd0 <- readIORef ref
+  let hd = if wiped then emptyHoverDrv else hd0
+      preUsed = wiped && (hasBrushRes (hdBrush hd0) || hdCrossUp hd0)
+      pre = if preUsed
+              then delBrushImgs (hdBrush hd0)
+                   <> (if hdCrossUp hd0 then kittyDeleteImage hoverCrossImgId else mempty)
+              else mempty
+      want = case edImage ed of
+        Just idoc | tcKittyGfx caps, isJust (edCellPx ed), imageOverlayWanted ed
+                  , isNothing (idVec idoc) ->
+          let ((bx, by, bw, bh), (cx, cy, cwd, chd)) = pictureBox ed idoc
+              scX = bw / fromIntegral (max 1 cwd)
+              scY = bh / fromIntegral (max 1 chd)
+              sc  = (scX + scY) / 2
+              (mBrush, mCross) = hoverPreviewSpec (edAnnoPrefs ed) (idDen idoc) sc (effectiveRetouchSrc ed) (idAnno idoc)
+          in case (mBrush, mCross) of
+               (Nothing, Nothing) -> Nothing
+               _ -> Just (bx, by, bw, bh, cx, cy, scX, scY, sc, mBrush, mCross)
+        _ -> Nothing
+  case want of
+    Nothing -> do
+      let freeAll = not (editingImage ed)
+          (delBrush, delBrushAct, brush') = case hdBrush hd of
+            BrushNone -> (mempty, False, BrushNone)
+            BrushSprite sp mp
+              | freeAll   -> (kittyDeleteImage hoverBrushImgId, True, BrushNone)
+              | isJust mp -> (kittyDeletePlacements hoverBrushImgId, True, BrushSprite sp Nothing)
+              | otherwise -> (mempty, False, BrushSprite sp Nothing)
+            BrushFallback _ n ->
+              (delBrushImgs (hdBrush hd), n > 0, BrushNone)
+          (delCross, delCrossAct, crossUp', crossPlace')
+            | freeAll && hdCrossUp hd  = (kittyDeleteImage hoverCrossImgId, True, False, Nothing)
+            | isJust (hdCrossPlace hd) = (kittyDeletePlacements hoverCrossImgId, True, hdCrossUp hd, Nothing)
+            | otherwise                = (mempty, False, hdCrossUp hd, Nothing)
+          emitted = preUsed || delBrushAct || delCrossAct
+      writeIORef ref (HoverDrv brush' crossUp' crossPlace')
+      pure (if emitted then Just (pre <> delBrush <> delCross) else Nothing)
+    Just (bx, by, bw, bh, cx, cy, scX, scY, sc, mBrush, mCross) -> do
+      let (cw, ch) = overlayCellPx ed
+          x0 = round bx :: Int; y0 = round by :: Int
+          boxW = max 1 (round bw :: Int); boxH = max 1 (round bh :: Int)
+          view = scaleA scX scY `composeA` translateA (fromIntegral (-cx)) (fromIntegral (-cy))
+          clipPlace sw sh halfX halfY =
+            clipHoverPlace (x0, y0, boxW, boxH) (cx, cy) (scX, scY) (sw, sh, halfX, halfY)
+          placeOf imgId (ax, ay, sx, sy, sw', sh') =
+            kittyPlaceAt imgId 1 (ay `div` ch, ax `div` cw) (ax `mod` cw, ay `mod` ch) (sx, sy, sw', sh') 3
+      (brushOut, brushChanged, brush') <- case mBrush of
+        Nothing -> case hdBrush hd of
+          BrushNone -> pure (mempty, False, BrushNone)
+          BrushSprite sp mp
+            | isJust mp -> pure (kittyDeletePlacements hoverBrushImgId, True, BrushSprite sp Nothing)
+            | otherwise -> pure (mempty, False, BrushSprite sp Nothing)
+          BrushFallback _ n ->
+            pure (delBrushImgs (hdBrush hd), n > 0, BrushNone)
+        Just (hp, r) ->
+          let rx = max 0.5 (r * scX); ry = max 0.5 (r * scY)
+          in if rx <= 250 && ry <= 250
+               then do
+                 let qRx = round (rx * 4) :: Int
+                     qRy = round (ry * 4) :: Int
+                 (upB, didUp, sp@(_, _, halfX, halfY, sw, sh), oldP) <- case hdBrush hd of
+                   BrushSprite cur@(cRx, cRy, _, _, _, _) curP | cRx == qRx && cRy == qRy ->
+                     pure (mempty, False, cur, curP)
+                   prevBrush -> do
+                     let (hx, hy, img) = brushSpriteImage rx ry
+                         sw' = imgW img; sh' = imgH img
+                     batchId <- beginGfxBatch drv
+                     pay <- encodeKittyFrame drv batchId caps (imageRGBA img) ZlibUntried
+                     let delOld = delBrushImgs prevBrush
+                     pure (delOld <> kittyTransmit hoverBrushImgId (sw', sh') pay, True, (qRx, qRy, hx, hy, sw', sh'), Nothing)
+                 let newP = clipPlace sw sh halfX halfY hp
+                 if not didUp && newP == oldP
+                   then pure (mempty, False, BrushSprite sp newP)
+                   else
+                     let delP = if not didUp && isJust oldP then kittyDeletePlacements hoverBrushImgId else mempty
+                         plB  = maybe mempty (placeOf hoverBrushImgId) newP
+                     in pure (upB <> delP <> plB, True, BrushSprite sp newP)
+               else do
+                 -- Extreme zoom-in fallback (> 250 px display radius): render all
+                 -- clipped bands and cache by geometry + hover point + radius so
+                 -- unchanged frames emit nothing and exit/wipe always frees them.
+                 let !fk = HoverFallbackKey cw ch x0 y0 boxW boxH cx cy scX scY hp r
+                 case hdBrush hd of
+                   BrushFallback curFk curN | curFk == fk ->
+                     pure (mempty, False, BrushFallback curFk curN)
+                   prevBrush -> do
+                     let (tiles, _) = renderLayers view boxW boxH (brushOutlineCmds sc hp r)
+                         delOld = delBrushImgs prevBrush
+                         n = length tiles
+                     parts <- if null tiles
+                       then pure []
+                       else do
+                         batchId <- beginGfxBatch drv
+                         forM (zip [0 ..] tiles) $ \(i, (tx, ty, img)) -> do
+                           pay <- encodeKittyFrame drv batchId caps (imageRGBA img) ZlibUntried
+                           let iid = hoverFallbackImgId i
+                               p   = (x0 + tx, y0 + ty, 0, 0, imgW img, imgH img)
+                           pure (kittyTransmit iid (imgW img, imgH img) pay <> placeOf iid p)
+                     let changed = hasBrushRes prevBrush || n > 0
+                     pure (delOld <> mconcat parts, changed, BrushFallback fk n)
+      (crossOut, crossChanged, crossUp', crossPlace') <- case mCross of
+        Nothing ->
+          let b = if isJust (hdCrossPlace hd) then kittyDeletePlacements hoverCrossImgId else mempty
+          in pure (b, isJust (hdCrossPlace hd), hdCrossUp hd, Nothing)
+        Just sp -> do
+          let (cHalf, cImg) = crosshairSpriteImage
+              cSide = imgW cImg
+          (upC, didUp) <- if hdCrossUp hd
+            then pure (mempty, False)
+            else do
+              batchId <- beginGfxBatch drv
+              pay <- encodeKittyFrame drv batchId caps (imageRGBA cImg) ZlibUntried
+              pure (kittyTransmit hoverCrossImgId (cSide, cSide) pay, True)
+          let newP = clipPlace cSide cSide cHalf cHalf sp
+          if not didUp && newP == hdCrossPlace hd
+            then pure (mempty, False, True, newP)
+            else
+              let delP = if not didUp && isJust (hdCrossPlace hd) then kittyDeletePlacements hoverCrossImgId else mempty
+                  plC  = maybe mempty (placeOf hoverCrossImgId) newP
+              in pure (upC <> delP <> plC, True, True, newP)
+      writeIORef ref (HoverDrv brush' crossUp' crossPlace')
+      pure (if preUsed || brushChanged || crossChanged
+              then Just (pre <> brushOut <> crossOut)
+              else Nothing)
+
+-- | Incremental sixel hover layer: repaints only the cell-aligned old and new
+-- bounding boxes of the hover brush outline (and aligned source crosshair)
+-- from the cached pre-hover screen buffer ('adrSixelScreen'), avoiding a full
+-- picture re-encode on every hover motion. Returns any cell boxes that need
+-- blanking via 'damageRect' before the sixel payload is emitted (including
+-- previously painted hover boxes whenever they are discarded, so P2=1
+-- transparency never leaves ghost brush pixels on transparent areas).
+sixelHoverOverlay :: Drv -> TermCaps -> Editor -> Bool -> IO (Maybe Builder, [(Int, Int, Int, Int)])
+sixelHoverOverlay drv caps ed wiped = do
+  let hoverRef  = adrSixelHover (drvEdit drv)
+      screenRef = adrSixelScreen (drvEdit drv)
+  prev0 <- readIORef hoverRef
+  let prev    = if wiped then Nothing else prev0
+      wipeDmg = if wiped then maybe [] shAbsBoxes prev0 else []
+  gkCur <- readIORef (drvGfx drv)
+  case (gkCur, edImage ed) of
+    (Just key, Just idoc)
+      | tcSixel caps, not (tcKittyGfx caps), isJust (edCellPx ed), imageOverlayWanted ed
+      , gkKind key == GfxSixel, isNothing (idVec idoc) -> do
+          let ad = idAnno idoc
+              needHover = hasHoverBrush (edAnnoPrefs ed) ad
+          if not needHover && isNothing prev
+            then writeIORef hoverRef Nothing >> pure (Nothing, wipeDmg)
+            else do
+              let (cw, ch) = overlayCellPx ed
+                  (_, _, gcw, gch) = gkCrop key
+              mScreen <- readIORef screenRef
+              sc <- case mScreen of
+                Just s | sscKey s == key -> pure s
+                _ -> do
+                  -- Cold-cache fallback (e.g. tiny terminal with no toolbar row where
+                  -- entering edit mode did not change GfxKey.gkGeom).
+                  let (img, dcrop) = pictureSample idoc (gkCrop key)
+                      cellPx = case gkPx key of (0, 0) -> (8, 16); p -> p
+                      (top, left, tw, th) = gkGeom key
+                      allowUpscale = isJust (idCrop idoc) || gkPx key == (0, 0)
+                      (r0, c0, _, _, pxW0, pxH0) = gfxFit cellPx (top, left, tw, th) (gcw, gch) allowUpscale
+                      annos = toList (adItems ad)
+                      font = fontOf (edAnnoFont ed)
+                      base0 = scaleRGBA img dcrop pxW0 pxH0
+                      base1 = if null annos then base0
+                                else compositeBS pxW0 pxH0 base0
+                                       (fst (renderLayers (cropView (gkCrop key) pxW0 pxH0) pxW0 pxH0 (annosCmds font annos)))
+                      sc0 = SixelScreenCache key r0 c0 pxW0 pxH0 base1
+                  when (editingImage ed) (writeIORef screenRef (Just sc0))
+                  pure sc0
+              let row = sscRow sc; col = sscCol sc; pxW = sscW sc; pxH = sscH sc; screenRgba = sscRgba sc
+                  view = cropView (gkCrop key) pxW pxH
+                  scX  = fromIntegral pxW / fromIntegral (max 1 gcw)
+                  scY  = fromIntegral pxH / fromIntegral (max 1 gch)
+                  scale = (scX + scY) / 2
+                  newGroups = hoverLayerCmdGroups (edAnnoPrefs ed) (idDen idoc) scale (effectiveRetouchSrc ed) ad
+                  emitBox groups (dr, dc, dCols, dRows) =
+                    let x0 = dc * cw; y0 = dr * ch
+                        subW = min pxW ((dc + dCols) * cw) - x0
+                        subH = min pxH ((dr + dRows) * ch) - y0
+                    in if subW <= 0 || subH <= 0
+                         then (mempty, [(row + dr, col + dc, dCols, dRows)])
+                         else
+                           let subBase = cropRGBA pxW pxH screenRgba x0 y0 subW subH
+                               subView = translateA (fromIntegral (-x0)) (fromIntegral (-y0)) `composeA` view
+                               tiles   = concatMap (fst . renderLayers subView subW subH) groups
+                               patch   = compositeBS subW subH subBase tiles
+                               dmg     = [ (row + dr, col + dc, dCols, dRows) | rgbaHasTransparent subBase ]
+                           in (sixelPlace (row + dr, col + dc) (subW, subH) patch, dmg)
+              if null newGroups
+                then case prev of
+                  Nothing -> writeIORef hoverRef Nothing >> pure (Nothing, wipeDmg)
+                  Just st -> do
+                    let outs = map (emitBox []) (shBoxes st)
+                        extraDmg = if shOrigin st /= (row, col) then shAbsBoxes st else []
+                    writeIORef hoverRef Nothing
+                    pure (if null outs then Nothing else Just (foldMap fst outs), wipeDmg ++ extraDmg ++ concatMap snd outs)
+                else case prev of
+                  Just st | shEpoch st == idEpoch idoc, shGen st == adGen ad, shHoverGen st == adHoverGen ad ->
+                    pure (Nothing, [])
+                  _ -> do
+                    let newBoxes   = hoverCellBoxes view (cw, ch) (pxW, pxH) newGroups
+                        oldBoxes   = maybe [] shBoxes prev
+                        dirtyBoxes = mergeCellBoxes (oldBoxes ++ newBoxes)
+                        outs       = map (emitBox newGroups) dirtyBoxes
+                    writeIORef hoverRef (Just (SixelHoverState (idEpoch idoc) (adGen ad) (adHoverGen ad) (row, col) newBoxes))
+                    pure (if null dirtyBoxes then Nothing else Just (foldMap fst outs), wipeDmg ++ concatMap snd outs)
+    _ -> do
+      when (isJust prev0) (writeIORef hoverRef Nothing)
+      pure (Nothing, maybe [] shAbsBoxes prev0)
 
 -- | The cell pixel size the overlay geometry uses (8×16 when unknown).
 overlayCellPx :: Editor -> (Int, Int)
@@ -6165,7 +6979,7 @@ wantGfx caps ed = do
                              in (n, l, n > 0 && isJust (fontOf (edAnnoFont ed)))
                   Just _  -> (0, -1, False)
               , gkDraft = case idVec idoc of
-                  Nothing | kind == GfxSixel, hasDraftLayer (idAnno idoc) -> adGen (idAnno idoc)
+                  Nothing | kind == GfxSixel, hasStaticSixelOverlay ed (idAnno idoc) -> adGen (idAnno idoc)
                   _ -> -1
               , gkFrame = idFrame idoc
               }
@@ -6271,15 +7085,17 @@ placeGfxIO drv caps ed key prevFrame = case edImage ed of
           | null annos = rgba
           | otherwise = compositeBS pxW pxH rgba
               (fst (renderLayers (cropView (gkCrop key) pxW pxH) pxW pxH (annosCmds font annos)))
-        -- sixel: the drawing in progress too (kitty layers it: 'editDraftOverlay'),
-        -- the crop frame included
-        withDraft rgba
-          | hasDraftLayer ad =
+        -- sixel: non-hover draft layer (drag, text, crop, pending retouch, or
+        -- stationary source pin); hover footprints are patched incrementally by
+        -- 'sixelHoverOverlay' over the cached screen buffer ('adrSixelScreen').
+        withDraft prevTiles rgba
+          | hasStaticSixelOverlay ed ad =
               let (_, _, gcw, _) = gkCrop key
                   scale = fromIntegral pxW / fromIntegral (max 1 gcw)
-              in compositeBS pxW pxH rgba
-                   (fst (renderLayers (cropView (gkCrop key) pxW pxH) pxW pxH
-                           (draftLayerCmds font (edAnnoPrefs ed) scale ad)))
+                  vecCmds = pendingRetouchCmds (edAnnoPrefs ed) (pendingRetouchList ed)
+                            ++ staticDraftLayerCmds font (edAnnoPrefs ed) scale (effectiveRetouchSrc ed) ad
+                  vecTiles = fst (renderLayers (cropView (gkCrop key) pxW pxH) pxW pxH vecCmds)
+              in compositeBS pxW pxH rgba (prevTiles ++ vecTiles)
           | otherwise = rgba
         -- 1-based image id of an animation frame in the client-driven scheme.
         frameId f = (f `mod` nFrames) + 1
@@ -6358,7 +7174,17 @@ placeGfxIO drv caps ed key prevFrame = case edImage ed of
             let bs = withAnnos (scaleRGBA img dcrop pxW pxH)
             writeIORef baseRef (if editingImage ed then Just (baseKey, bs) else Nothing)
             pure bs
-        let rgba = burnHighlights ed (row, col) (pxW, pxH) (gkHl key) (withDraft base)
+        sixelPrevTiles <- if hasActiveDraftOverlay ed ad
+                            then livePreviewTilesIO drv font idoc (gkCrop key) pxW pxH ed
+                            else do
+                              writeIORef (adrPreview (drvEdit drv)) Nothing
+                              writeIORef (adrPending (drvEdit drv)) Nothing
+                              writeIORef (adrPendingPatches (drvEdit drv)) (0, [])
+                              writeIORef (adrPresented (drvEdit drv)) Nothing
+                              pure []
+        let rgba = burnHighlights ed (row, col) (pxW, pxH) (gkHl key) (withDraft sixelPrevTiles base)
+        writeIORef (adrSixelScreen (drvEdit drv))
+          (if editingImage ed then Just (SixelScreenCache key row col pxW pxH rgba) else Nothing)
         recordGfxStat drv (fromIntegral (pxW * pxH * 4)) "sixel"
         pure (sixelPlace (row, col) (pxW, pxH) rgba)
 

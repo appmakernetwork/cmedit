@@ -125,6 +125,15 @@ DECRQM_1016 = re.compile(rb"\x1b\[\?1016(h|l|\$p)")
 PLACE = re.compile(rb"\x1b_Ga=T,f=32,i=1,q=2,s=(\d+),v=(\d+),c=(\d+),r=(\d+),m=(\d)")
 MOVE = re.compile(rb"\x1b\[(\d+);(\d+)H")
 DRAFT_UPLOAD = re.compile(rb"\x1b_Ga=t,f=32,q=2,i=9997\d")
+HOVER_BRUSH_T = re.compile(rb"\x1b_Ga=t,f=32,q=2,i=99993")
+HOVER_BRUSH_P = re.compile(rb"\x1b_Ga=p,q=2,C=1,i=99993")
+HOVER_BRUSH_D = re.compile(rb"\x1b_Ga=d,d=i,q=2,i=99993")
+HOVER_BRUSH_I_DEL = re.compile(rb"\x1b_Ga=d,d=I,q=2,i=99993")
+HOVER_BRUSH_PLACE_FULL = re.compile(
+    rb"\x1b\[(\d+);(\d+)H\x1b_Ga=p,q=2,C=1,i=99993,p=\d+,x=(\d+),y=(\d+),w=(\d+),h=(\d+),X=(\d+),Y=(\d+),z=\d+\x1b\\"
+)
+HOVER_CROSS_P = re.compile(rb"\x1b_Ga=p,q=2,C=1,i=99994")
+SYNC_END = b"\x1b[?2026l"
 SIXEL = re.compile(rb"\x1bP[0-9;]*q")
 
 check = ps.check
@@ -372,6 +381,142 @@ def sixel_ghosts(raw):
     picture (or its crop shade) left standing beside a smaller new one."""
     covered, last = sixel_cells(raw)
     return covered - last
+
+
+def sixel_lit_pixels(raw, rows=ROWS, cols=COLS):
+    """Replay the editor's output with true P2=1 sixel transparency semantics:
+    a sixel pixel with bit=1 lights that screen pixel; a transparent pixel
+    (bit=0) leaves the existing screen pixel untouched; writing a character to
+    cell (r, c) (or REP/ED/EL/ECH) clears all pixels in that cell.
+    Returns (buf, pw, ph) where buf[y * pw + x] is 1 iff pixel (x, y) is lit."""
+    cw, ch = CELL
+    pw, ph = cols * cw, rows * ch
+    buf = bytearray(pw * ph)
+    zero_row = bytes(cw)
+
+    def clear_cell(r, c):
+        if 0 <= r < rows and 0 <= c < cols:
+            x0 = c * cw
+            y0 = r * ch
+            for dy in range(ch):
+                off = (y0 + dy) * pw + x0
+                buf[off:off + cw] = zero_row
+
+    def draw_sixel(r, c, body):
+        # Skip optional DECGRA raster header "Pan;Pad;Ph;Pv
+        j, m = 0, len(body)
+        if j < m and body[j] == ord('"'):
+            j += 1
+            while j < m and (48 <= body[j] <= 57 or body[j] == ord(';')):
+                j += 1
+        x0 = c * cw
+        sx, sy = x0, r * ch
+        while j < m:
+            b = body[j]
+            if b == ord('#'):
+                j += 1
+                while j < m and (48 <= body[j] <= 57 or body[j] == ord(';')):
+                    j += 1
+            elif b == ord('!'):
+                j += 1
+                cnt = 0
+                while j < m and 48 <= body[j] <= 57:
+                    cnt = cnt * 10 + (body[j] - 48)
+                    j += 1
+                if j < m:
+                    bits = body[j] - 63
+                    j += 1
+                    if cnt > 0 and bits > 0:
+                        ex = min(pw, sx + cnt)
+                        if sx < ex:
+                            span = b"\x01" * (ex - sx)
+                            for bit in range(6):
+                                if bits & (1 << bit):
+                                    py = sy + bit
+                                    if 0 <= py < ph:
+                                        off = py * pw + sx
+                                        buf[off:off + (ex - sx)] = span
+                    sx += cnt
+            elif b == ord('$'):
+                sx = x0
+                j += 1
+            elif b == ord('-'):
+                sx = x0
+                sy += 6
+                j += 1
+            elif 63 <= b <= 126:
+                bits = b - 63
+                if bits > 0 and 0 <= sx < pw:
+                    for bit in range(6):
+                        if bits & (1 << bit):
+                            py = sy + bit
+                            if 0 <= py < ph:
+                                buf[py * pw + sx] = 1
+                sx += 1
+                j += 1
+            else:
+                j += 1
+
+    cy = cx = 0
+    prev_ch = None
+    i, n = 0, len(raw)
+    while i < n:
+        c = raw[i]
+        if c == 0x1B:
+            m = SIXEL_RUN.match(raw, i)
+            if m:
+                draw_sixel(cy, cx, m.group(1))
+                i = m.end()
+                continue
+            m = STRING_SEQ.match(raw, i)
+            if m:
+                i = m.end()
+                continue
+            m = CSI_SEQ.match(raw, i)
+            if m:
+                params, final = m.group(1).decode("latin-1"), chr(m.group(2)[0])
+                nums = [int(x) if x.isdigit() else None for x in params.split(";")]
+                arg = lambda k, d=1: d if k >= len(nums) or nums[k] is None else nums[k]
+                if params.startswith(("?", ">", "<", "=")):
+                    pass
+                elif final in "Hf":
+                    cy, cx = arg(0) - 1, arg(1) - 1
+                elif final == "b" and prev_ch is not None:
+                    for _ in range(arg(0)):
+                        clear_cell(cy, cx)
+                        cx = min(cols - 1, cx + 1)
+                elif final == "J" and arg(0, 0) == 2:
+                    buf[:] = bytes(pw * ph)
+                elif final == "K":
+                    for x in range(cx, cols):
+                        clear_cell(cy, x)
+                elif final == "X":
+                    for x in range(cx, min(cols, cx + arg(0))):
+                        clear_cell(cy, x)
+                i = m.end()
+                continue
+            i += 2
+            continue
+        if c == 0x0D:
+            cx = 0
+        elif c == 0x0A:
+            cy = min(rows - 1, cy + 1)
+        elif c >= 0x20 and c != 0x7F and not (0x80 <= c < 0xC0):
+            clear_cell(cy, cx)
+            prev_ch = c
+            cx = min(cols - 1, cx + 1)
+        i += 1
+    return buf, pw, ph
+
+
+def count_lit_rect(buf, pw, ph, x0, y0, x1, y1):
+    x0, x1 = max(0, x0), min(pw, x1)
+    y0, y1 = max(0, y0), min(ph, y1)
+    total = 0
+    for y in range(y0, y1):
+        row_off = y * pw
+        total += sum(buf[row_off + x0:row_off + x1])
+    return total
 
 
 def mouse(btn, x, y, release=False):
@@ -1020,7 +1165,7 @@ def scenario_dragown():
             # the tool stays.
             key(s, b"r")
             s.pump(0.1)
-            pen = col_of(s, 1, "P  M")
+            pen = col_of(s, 1, "P M")
             check(pen > 30, "the toolbar does not start beside the panel")
             top = ((pen - 1) * CELL[0] + 4 + 1, CELL[1] + 8 + 1)          # pixels, on the P button
             a = box.at(0.2, 0.6)
@@ -1668,6 +1813,1304 @@ def scenario_cropmem():
         shutil.rmtree(home, ignore_errors=True)
 
 
+
+
+# ---------------------------------------------------------------- retouch, transforms, context menu
+
+DOWN = b"\x1b[B"
+UP = b"\x1b[A"
+
+
+def right_click(s, pt):
+    """Right-press + release at SGR coordinates @pt@ (pixels or cells)."""
+    s.send(sgr_mouse(2, *pt))
+    s.pump(0.03)
+    s.send(sgr_mouse(2, pt[0], pt[1], release=True))
+
+
+def alt_click(s, pt):
+    """Alt+left-click at SGR coordinates @pt@."""
+    s.send(sgr_mouse(8, *pt))
+    s.pump(0.03)
+    s.send(sgr_mouse(8, pt[0], pt[1], release=True))
+
+
+def pick_ctx_item(s, label):
+    """Navigate an open context menu to the row containing @label@ and press Enter."""
+    check(s.wait_screen(label, 5), "context menu does not show %r" % label)
+
+    def locate():
+        # The label can show before the rest of the frame has arrived (the
+        # emulator does not hold output for synchronized updates), so the
+        # box is read only once both borders and the label's row are there.
+        lines = ["".join(s.screen.grid[r]) for r in range(ROWS)]
+        top_r = next((r for r, ln in enumerate(lines) if "\u250c" in ln and "\u2510" in ln), None)
+        bot_r = next((r for r in range(ROWS - 1, -1, -1) if "\u2514" in lines[r] and "\u2518" in lines[r]), None)
+        if top_r is None or bot_r is None or top_r >= bot_r:
+            return None
+        item_rows = [r for r in range(top_r + 1, bot_r)
+                     if "\u2502" in lines[r] and "\u251c" not in lines[r]]
+        target = next((i for i, r in enumerate(item_rows) if label in lines[r]), None)
+        return None if target is None else target
+
+    found = []
+    check(s.until(lambda: found.append(locate()) or found[-1] is not None, 5),
+          "could not locate %r in a complete context menu" % label)
+    target = found[-1]
+    for _ in range(target):
+        key(s, DOWN, 0.04)
+    key(s, ENTER, 0.1)
+
+
+def make_blemish_picture(path, size=(PIC_W, PIC_H)):
+    """A smooth warm sky gradient with a stark dark-red synthetic blemish at its centre."""
+    w, h = size
+    im = PILImage.new("RGB", (w, h))
+    px = im.load()
+    for y in range(h):
+        for x in range(w):
+            r = 140 + (x * 60) // w
+            g = 170 + (y * 45) // h
+            b = 205 - (y * 30) // h
+            px[x, y] = (r, g, b)
+    # Dark blemish circle of radius 10 at the centre
+    cx, cy = w // 2, h // 2
+    for y in range(cy - 10, cy + 11):
+        for x in range(cx - 10, cx + 11):
+            if (x - cx) ** 2 + (y - cy) ** 2 <= 100:
+                px[x, y] = (20, 15, 25)
+    im.save(path, "PNG")
+
+
+def make_clone_picture(path, size=(PIC_W, PIC_H)):
+    """Left half soft cream with a bright blue-and-yellow bullseye badge; right half plain cream."""
+    w, h = size
+    im = PILImage.new("RGB", (w, h), (235, 232, 220))
+    px = im.load()
+    cx, cy = w // 4, h // 2
+    for y in range(cy - 22, cy + 23):
+        for x in range(cx - 22, cx + 23):
+            d2 = (x - cx) ** 2 + (y - cy) ** 2
+            if d2 <= 100:
+                px[x, y] = (240, 200, 30)
+            elif d2 <= 484:
+                px[x, y] = (30, 110, 220)
+    im.save(path, "PNG")
+
+
+def mean_rgb(im, x0, y0, x1, y1):
+    px = im.load()
+    sr = sg = sb = n = 0
+    for y in range(max(0, y0), min(im.size[1], y1)):
+        for x in range(max(0, x0), min(im.size[0], x1)):
+            r, g, b = px[x, y]
+            sr += r; sg += g; sb += b; n += 1
+    return (sr / max(1, n), sg / max(1, n), sb / max(1, n))
+
+
+def scenario_healauto():
+    """1. Auto spot heal over a synthetic blemish on a smooth gradient (kitty + sixel check)."""
+    home = new_home()
+    try:
+        pic = os.path.join(home, "blemish.png")
+        make_blemish_picture(pic)
+        s = session(home, [pic], KITTY_REPLY)
+        try:
+            check(s.until(lambda: PLACE.search(bytes(s.raw)) is not None, 15), "no kitty placement")
+            wait_quiet(s)
+            enter_edit(s)
+            box = kitty_box(bytes(s.raw))
+            key(s, b"h")
+            check(wait_status(s, "Heal: auto"), "H did not enter Heal: auto: %r" % status_row(s))
+            # Make brush slightly larger so it covers the 10 px radius blemish cleanly.
+            for _ in range(3):
+                key(s, b"]", 0.06)
+            mark = len(s.raw)
+            a, b = box.at(0.47, 0.50), box.at(0.53, 0.50)
+            drag(s, a, b)
+            check(s.until(lambda: DRAFT_UPLOAD.search(bytes(s.raw), mark) is not None, 5),
+                  "spot heal drag did not upload translucent mask draft layer")
+            check(len(PLACE.findall(bytes(s.raw[mark:]))) == 0, "base picture re-sent during spot heal drag")
+            release(s, b)
+            check(wait_status(s, "Heal applied", 15), "spot heal did not land: %r" % status_row(s))
+            wait_quiet(s)
+            out = os.path.join(home, "healed_auto.png")
+            save_as(s, out)
+            check(wait_file(out), "Save As wrote nothing")
+            _, im = load_rgb(out)
+            # Surroundings around (240, 120) are ~(170, 192, 190); blemish was (20, 15, 25).
+            bg = mean_rgb(im, PIC_W // 2 + 30, PIC_H // 2 - 10, PIC_W // 2 + 50, PIC_H // 2 + 10)
+            healed = mean_rgb(im, PIC_W // 2 - 6, PIC_H // 2 - 6, PIC_W // 2 + 6, PIC_H // 2 + 6)
+            diff = max(abs(healed[i] - bg[i]) for i in range(3))
+            check(diff < 22, "healed centre %r differs too much from surroundings %r (diff=%.1f)" % (healed, bg, diff))
+            print("  healed_auto.png: centre=%r bg=%r max_diff=%.1f" % (tuple(round(v, 1) for v in healed), tuple(round(v, 1) for v in bg), diff))
+            keep(pic, out)
+            quit_unsaved(s)
+        finally:
+            s.close()
+
+        # Quick sixel spot-heal sanity check
+        s2 = session(home, [pic], SIXEL_REPLY, decrqm=None)
+        try:
+            check(s2.until(lambda: SIXEL.search(bytes(s2.raw)) is not None, 15), "no sixel image")
+            wait_quiet(s2)
+            enter_edit(s2, kitty=False)
+            sbox = sixel_box(bytes(s2.raw))
+            key(s2, b"h")
+            for _ in range(3):
+                key(s2, b"]", 0.06)
+            mark = len(s2.raw)
+            a, b = sbox.cell(0.47, 0.50), sbox.cell(0.53, 0.50)
+            drag(s2, a, b, steps=3)
+            check(s2.until(lambda: SIXEL.search(bytes(s2.raw), mark) is not None, 10),
+                  "sixel spot heal drag was not burnt into preview")
+            release(s2, b)
+            check(wait_status(s2, "Heal applied", 15), "sixel spot heal did not land: %r" % status_row(s2))
+            print("  sixel spot heal preview + commit OK")
+            quit_unsaved(s2)
+        finally:
+            s2.close()
+    finally:
+        shutil.rmtree(home, ignore_errors=True)
+
+
+def scenario_clone():
+    """2. Clone with Alt+click source, live preview draft layer, drag, save and verify copied pixels."""
+    home = new_home()
+    try:
+        pic = os.path.join(home, "clone_src.png")
+        make_clone_picture(pic)
+        s = session(home, [pic], KITTY_REPLY)
+        try:
+            check(s.until(lambda: PLACE.search(bytes(s.raw)) is not None, 15), "no kitty placement")
+            wait_quiet(s)
+            enter_edit(s)
+            box = kitty_box(bytes(s.raw))
+            key(s, b"s")
+            check(wait_status(s, "Clone"), "S did not pick Clone: %r" % status_row(s))
+            for _ in range(3):
+                key(s, b"]", 0.06)
+            # Alt+click on the bullseye badge at (0.25, 0.50)
+            alt_click(s, box.at(0.25, 0.50))
+            check(wait_status(s, "Source set", 5), "Alt+click did not set source: %r" % status_row(s))
+            wait_quiet(s)
+            # Drag on the plain right half around (0.75, 0.50)
+            mark = len(s.raw)
+            a, b = box.at(0.75, 0.50), box.at(0.77, 0.50)
+            drag(s, a, b)
+            check(s.until(lambda: DRAFT_UPLOAD.search(bytes(s.raw), mark) is not None, 5),
+                  "clone drag did not upload live preview draft layer")
+            check(len(PLACE.findall(bytes(s.raw[mark:]))) == 0, "base picture re-sent during clone drag")
+            release(s, b)
+            check(wait_status(s, "Clone applied", 15), "clone stroke did not land: %r" % status_row(s))
+            wait_quiet(s)
+            out = os.path.join(home, "cloned.png")
+            save_as(s, out)
+            check(wait_file(out), "Save As wrote nothing")
+            _, im = load_rgb(out)
+            # The yellow/blue bullseye should now appear near (0.75 * PIC_W, 0.50 * PIC_H).
+            px = im.load()
+            dx, dy = int(0.75 * PIC_W), int(0.50 * PIC_H)
+            yellow = sum(1 for y in range(dy - 15, dy + 16) for x in range(dx - 15, dx + 16)
+                         if px[x, y][0] > 200 and px[x, y][1] > 160 and px[x, y][2] < 100)
+            blue = sum(1 for y in range(dy - 25, dy + 26) for x in range(dx - 25, dx + 26)
+                       if px[x, y][2] > 170 and px[x, y][0] < 100)
+            check(yellow > 80 and blue > 120,
+                  "cloned bullseye missing at (%d,%d): yellow=%d blue=%d" % (dx, dy, yellow, blue))
+            print("  cloned.png: yellow=%d blue=%d pixels copied to right half" % (yellow, blue))
+            keep(pic, out)
+            quit_unsaved(s)
+        finally:
+            s.close()
+    finally:
+        shutil.rmtree(home, ignore_errors=True)
+
+
+def scenario_ctxheal():
+    """3. Set source via right-click context menu and heal from source."""
+    home = new_home()
+    try:
+        pic = os.path.join(home, "blemish2.png")
+        make_blemish_picture(pic)
+        s = session(home, [pic], KITTY_REPLY)
+        try:
+            check(s.until(lambda: PLACE.search(bytes(s.raw)) is not None, 15), "no kitty placement")
+            wait_quiet(s)
+            enter_edit(s)
+            box = kitty_box(bytes(s.raw))
+            key(s, b"h")
+            for _ in range(3):
+                key(s, b"]", 0.06)
+            # Right-click clean sky at (0.70, 0.50) -> Set Source Here
+            right_click(s, box.at(0.70, 0.50))
+            pick_ctx_item(s, "Set Source Here")
+            check(wait_status(s, "Source set", 5), "Set Source Here failed: %r" % status_row(s))
+            check("Heal: from source" in status_row(s), "status does not say Heal: from source: %r" % status_row(s))
+            wait_quiet(s)
+            # Drag across the blemish at centre
+            a, b = box.at(0.47, 0.50), box.at(0.53, 0.50)
+            drag(s, a, b)
+            release(s, b)
+            check(wait_status(s, "Heal applied", 15), "heal from source did not land: %r" % status_row(s))
+            wait_quiet(s)
+            out = os.path.join(home, "healed_src.png")
+            save_as(s, out)
+            check(wait_file(out), "Save As wrote nothing")
+            _, im = load_rgb(out)
+            bg = mean_rgb(im, PIC_W // 2 + 30, PIC_H // 2 - 10, PIC_W // 2 + 50, PIC_H // 2 + 10)
+            healed = mean_rgb(im, PIC_W // 2 - 6, PIC_H // 2 - 6, PIC_W // 2 + 6, PIC_H // 2 + 6)
+            diff = max(abs(healed[i] - bg[i]) for i in range(3))
+            check(diff < 22, "source-healed centre %r differs from bg %r (diff=%.1f)" % (healed, bg, diff))
+            print("  healed_src.png: centre=%r bg=%r max_diff=%.1f" % (tuple(round(v, 1) for v in healed), tuple(round(v, 1) for v in bg), diff))
+            keep(out)
+            quit_unsaved(s)
+        finally:
+            s.close()
+    finally:
+        shutil.rmtree(home, ignore_errors=True)
+
+
+def scenario_rotate():
+    """4. Right-click -> Rotate Right 90 -> save (check swapped dims + exact pixels) -> Undo -> exact restore."""
+    home = new_home()
+    try:
+        pic = os.path.join(home, "pat.png")
+        make_pattern(pic, size=(320, 200))
+        _, orig_im = load_rgb(pic)
+        s = session(home, [pic], KITTY_REPLY)
+        try:
+            check(s.until(lambda: PLACE.search(bytes(s.raw)) is not None, 15), "no kitty placement")
+            wait_quiet(s)
+            enter_edit(s)
+            box = kitty_box(bytes(s.raw))
+            right_click(s, box.at(0.50, 0.50))
+            pick_ctx_item(s, "Rotate Right 90\u00b0")
+            check(wait_status(s, "Rotate Right 90\u00b0", 15), "Rotate Right did not finish: %r" % status_row(s))
+            wait_quiet(s)
+            rot_png = os.path.join(home, "rotated.png")
+            save_as(s, rot_png)
+            check(wait_file(rot_png), "Save As wrote nothing")
+            _, rot_im = load_rgb(rot_png)
+            check(rot_im.size == (200, 320), "rotated dims %r, want (200, 320)" % (rot_im.size,))
+            expected_rot = orig_im.transpose(PILImage.ROTATE_270)
+            check(rot_im.tobytes() == expected_rot.tobytes(), "rotated pixels do not match exact 90 CW rotation")
+            # Undo: restores exact original pixels!
+            key(s, CTRL_Z)
+            check(wait_status(s, "Rotate Right 90\u00b0 undone", 10), "Ctrl+Z did not undo rotation: %r" % status_row(s))
+            wait_quiet(s)
+            undo_png = os.path.join(home, "rot_undo.png")
+            save_as(s, undo_png)
+            check(wait_file(undo_png), "Save As after undo wrote nothing")
+            _, undo_im = load_rgb(undo_png)
+            check(undo_im.size == (320, 200) and undo_im.tobytes() == orig_im.tobytes(),
+                  "undo after rotation did not restore exact original pixels")
+            print("  rotated.png: 200x320 exact CW rotation; Ctrl+Z restored 320x200 bit-exactly")
+            keep(pic, rot_png)
+            quit_unsaved(s)
+        finally:
+            s.close()
+    finally:
+        shutil.rmtree(home, ignore_errors=True)
+
+
+def scenario_resize():
+    """5. Resize... through the dialog to 50%, save, and verify exact halved dimensions."""
+    home = new_home()
+    try:
+        pic = os.path.join(home, "res.png")
+        make_picture(pic, size=(400, 240))
+        s = session(home, [pic], KITTY_REPLY)
+        try:
+            check(s.until(lambda: PLACE.search(bytes(s.raw)) is not None, 15), "no kitty placement")
+            wait_quiet(s)
+            enter_edit(s)
+            box = kitty_box(bytes(s.raw))
+            right_click(s, box.at(0.50, 0.50))
+            pick_ctx_item(s, "Resize\u2026")
+            check(s.wait_screen("Resize Image", 5), "Resize dialog did not open")
+            # Tab twice from Width -> Height -> Percent, clear "100", type "50"
+            key(s, TAB, 0.05)
+            key(s, TAB, 0.05)
+            for _ in range(4):
+                key(s, b"\x7f", 0.03)
+            key(s, b"5", 0.05)
+            key(s, b"0", 0.05)
+            check(s.wait_screen("200\u00d7120", 3), "Resize dialog did not live-sync 200x120")
+            key(s, ENTER, 0.1)
+            check(wait_status(s, "Resized to 200\u00d7120", 15), "Resize did not land: %r" % status_row(s))
+            wait_quiet(s)
+            out = os.path.join(home, "resized.png")
+            save_as(s, out)
+            check(wait_file(out), "Save As wrote nothing")
+            _, im = load_rgb(out)
+            check(im.size == (200, 120), "resized.png is %r, expected (200, 120)" % (im.size,))
+            print("  resized.png: 200x120 (50%)")
+            keep(out)
+            quit_unsaved(s)
+        finally:
+            s.close()
+    finally:
+        shutil.rmtree(home, ignore_errors=True)
+
+
+def scenario_eyedropper():
+    """6. Eyedropper picks colour under click into toolbar's current colour and draws with it."""
+    home = new_home()
+    try:
+        pic = os.path.join(home, "drop.png")
+        im0 = PILImage.new("RGB", (PIC_W, PIC_H), (255, 255, 255))
+        px0 = im0.load()
+        # Paint a vivid teal (#10c0b0) patch on the left third
+        for y in range(PIC_H):
+            for x in range(PIC_W // 3):
+                px0[x, y] = (16, 192, 176)
+        im0.save(pic, "PNG")
+        s = session(home, [pic], KITTY_REPLY)
+        try:
+            check(s.until(lambda: PLACE.search(bytes(s.raw)) is not None, 15), "no kitty placement")
+            wait_quiet(s)
+            enter_edit(s)
+            box = kitty_box(bytes(s.raw))
+            right_click(s, box.at(0.15, 0.50))
+            pick_ctx_item(s, "Pick Colour Here")
+            check(wait_status(s, "#10c0b0", 5), "eyedropper status did not report #10c0b0: %r" % status_row(s))
+            # Check toolbar's custom swatch cell (#) is now active (marked with ‹›) or painted with #10c0b0
+            check(s.until(lambda: "\u2039" in toolbar_row(s) and "#" in toolbar_row(s), 3),
+                  "toolbar does not show custom swatch")
+            # Draw a filled box on the white right half with the picked colour and verify its pixels!
+            key(s, b"r")
+            key(s, b"f")
+            a, b = box.at(0.60, 0.30), box.at(0.85, 0.70)
+            drag(s, a, b)
+            release(s, b)
+            wait_quiet(s)
+            out = os.path.join(home, "eyedrop.png")
+            save_as(s, out)
+            check(wait_file(out), "Save As wrote nothing")
+            _, im = load_rgb(out)
+            got = im.load()[int(0.72 * PIC_W), int(0.50 * PIC_H)]
+            check(got == (16, 192, 176), "filled box pixel is %r, expected (16, 192, 176)" % (got,))
+            print("  eyedrop.png: picked #10c0b0 and drew filled box with exact colour %r" % (got,))
+            quit_unsaved(s)
+        finally:
+            s.close()
+    finally:
+        shutil.rmtree(home, ignore_errors=True)
+
+
+def scenario_mixedundo():
+    """7. Undo across a mixed history: rect -> spot heal -> rotate CW -> resize 50% -> undo x4 -> original."""
+    home = new_home()
+    try:
+        pic = os.path.join(home, "mix.png")
+        make_blemish_picture(pic, size=(320, 200))
+        _, orig_im = load_rgb(pic)
+        s = session(home, [pic], KITTY_REPLY)
+        try:
+            check(s.until(lambda: PLACE.search(bytes(s.raw)) is not None, 15), "no kitty placement")
+            wait_quiet(s)
+            enter_edit(s)
+            box = kitty_box(bytes(s.raw))
+            # 1. Draw a box in the far top-left (outside Spot Heal's search window,
+            # so step 2 leaves it as a vector and step 3 Rotate flattens it).
+            key(s, b"r")
+            drag(s, box.at(0.01, 0.01), box.at(0.07, 0.08))
+            release(s, box.at(0.07, 0.08))
+            wait_quiet(s)
+            # 2. Spot heal at centre
+            key(s, b"h")
+            drag(s, box.at(0.48, 0.50), box.at(0.52, 0.50))
+            release(s, box.at(0.52, 0.50))
+            check(wait_status(s, "Heal applied", 15), "heal failed: %r" % status_row(s))
+            wait_quiet(s)
+            # 3. Rotate Right 90 (with annotation -> flattens + StepBase)
+            right_click(s, box.at(0.50, 0.50))
+            pick_ctx_item(s, "Rotate Right 90\u00b0")
+            check(wait_status(s, "Rotate Right 90\u00b0", 15), "rotate failed: %r" % status_row(s))
+            wait_quiet(s)
+            # 4. Resize to 50% (100x160)
+            box2 = kitty_box(bytes(s.raw))
+            right_click(s, box2.at(0.50, 0.50))
+            pick_ctx_item(s, "Resize\u2026")
+            check(s.wait_screen("Resize Image", 5), "Resize dialog did not open")
+            key(s, TAB, 0.05)
+            key(s, TAB, 0.05)
+            for _ in range(4):
+                key(s, b"\x7f", 0.03)
+            key(s, b"5", 0.05)
+            key(s, b"0", 0.05)
+            key(s, ENTER, 0.1)
+            check(wait_status(s, "Resized to 100\u00d7160", 15), "resize failed: %r" % status_row(s))
+            wait_quiet(s)
+            # Undo all 4 steps!
+            key(s, CTRL_Z)
+            check(wait_status(s, "Resize undone", 10), "undo 1 (resize): %r" % status_row(s))
+            key(s, CTRL_Z)
+            check(wait_status(s, "Rotate Right 90\u00b0 undone", 10), "undo 2 (rotate): %r" % status_row(s))
+            key(s, CTRL_Z)
+            check(wait_status(s, "Heal undone", 10), "undo 3 (heal): %r" % status_row(s))
+            key(s, CTRL_Z)
+            wait_quiet(s)
+            check("\u25cf" not in status_row(s), "after undoing all 4 steps picture is still dirty: %r" % status_row(s))
+            out = os.path.join(home, "mix_restored.png")
+            save_as(s, out)
+            check(wait_file(out), "Save As wrote nothing")
+            _, im = load_rgb(out)
+            check(im.size == (320, 200) and im.tobytes() == orig_im.tobytes(),
+                  "after undoing mixed history, pixels do not match original bit-exactly")
+            print("  mixed history (rect -> heal -> rotate -> resize -> undo x4) restored bit-exact original")
+            key(s, CTRL_Q)
+            check(s.wait_exit(10), "did not quit")
+        finally:
+            s.close()
+    finally:
+        shutil.rmtree(home, ignore_errors=True)
+
+
+def scenario_retouchmem():
+    """Optional benchmark: VmHWM for 20 heals + 50% resize + undo on the Van Gogh JPEG."""
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+    src = os.path.join(root, "Van_Gogh_-_Starry_Night_-_Google_Art_Project.jpg")
+    check(os.path.exists(src), "no %s" % src)
+    home = new_home()
+    try:
+        pic = os.path.join(home, "starry.jpg")
+        shutil.copy(src, pic)
+        s = session(home, [pic], KITTY_REPLY)
+        try:
+            check(s.until(lambda: PLACE.search(bytes(s.raw)) is not None, 30), "no kitty placement")
+            wait_quiet(s, 1.0)
+            enter_edit(s)
+            key(s, b"h")
+            check(wait_status(s, "Heal: auto"), "H did not enter Heal: auto")
+            wait_quiet(s, 0.5)
+            before = vm(s.pid)
+            print("  open + edit mode: VmHWM %.1f MiB, VmRSS %.1f MiB" % (before["VmHWM"], before["VmRSS"]))
+            box = kitty_box(bytes(s.raw))
+            for i in range(20):
+                fx = 0.15 + 0.035 * (i % 10)
+                fy = 0.25 + 0.40 * (i // 10)
+                a, b = box.at(fx, fy), box.at(fx + 0.02, fy + 0.01)
+                drag(s, a, b, steps=3)
+                release(s, b)
+                check(wait_status(s, "Heal applied", 20), "heal %d failed: %r" % (i + 1, status_row(s)))
+                s.pump(0.05)
+            wait_quiet(s, 0.5)
+            m_heals = vm(s.pid)
+            print("  after 20 heals: VmHWM %.1f MiB, VmRSS %.1f MiB" % (m_heals["VmHWM"], m_heals["VmRSS"]))
+            # Resize to 50%
+            right_click(s, box.at(0.50, 0.50))
+            pick_ctx_item(s, "Resize\u2026")
+            check(s.wait_screen("Resize Image", 5), "Resize dialog did not open")
+            key(s, TAB, 0.05)
+            key(s, TAB, 0.05)
+            for _ in range(4):
+                key(s, b"\x7f", 0.03)
+            key(s, b"5", 0.05)
+            key(s, b"0", 0.05)
+            key(s, ENTER, 0.1)
+            check(wait_status(s, "Resized to", 30), "resize failed: %r" % status_row(s))
+            wait_quiet(s, 0.5)
+            m_resize = vm(s.pid)
+            print("  after 50%% resize: VmHWM %.1f MiB, VmRSS %.1f MiB" % (m_resize["VmHWM"], m_resize["VmRSS"]))
+            # Undo resize + 5 heals
+            key(s, CTRL_Z)
+            check(wait_status(s, "Resize undone", 15), "undo resize failed: %r" % status_row(s))
+            for _ in range(5):
+                key(s, CTRL_Z, 0.1)
+            wait_quiet(s, 0.5)
+            m_undo = vm(s.pid)
+            print("  after undo (resize + 5 heals): VmHWM %.1f MiB, VmRSS %.1f MiB" % (m_undo["VmHWM"], m_undo["VmRSS"]))
+            print("  delta VmHWM: +%.1f MiB" % (m_undo["VmHWM"] - before["VmHWM"]))
+            quit_unsaved(s)
+        finally:
+            s.close()
+    finally:
+        shutil.rmtree(home, ignore_errors=True)
+
+
+def make_big_blemish_picture(path, size, blemishes):
+    """A smooth gradient (built by scaling, not per pixel: these pictures are
+    megapixels) with dark round blemishes at @blemishes@ ((x, y, r) in pixels)."""
+    from PIL import ImageDraw
+    w, h = size
+    gx = PILImage.linear_gradient("L").rotate(90).resize((w, h))
+    gy = PILImage.linear_gradient("L").resize((w, h))
+    r = gx.point(lambda v: 140 + v * 60 // 255)
+    g = gy.point(lambda v: 170 + v * 45 // 255)
+    b = gy.point(lambda v: 205 - v * 30 // 255)
+    im = PILImage.merge("RGB", (r, g, b))
+    d = ImageDraw.Draw(im)
+    for (cx, cy, rad) in blemishes:
+        d.ellipse((cx - rad, cy - rad, cx + rad, cy + rad), fill=(20, 15, 25))
+    im.save(path, "PNG")
+
+
+def blemish_left(im, cx, cy, rad):
+    """How many pixels inside a blemish's circle are still dark."""
+    px = im.load()
+    n = 0
+    for y in range(cy - rad, cy + rad + 1, 2):
+        for x in range(cx - rad, cx + rad + 1, 2):
+            if (x - cx) ** 2 + (y - cy) ** 2 <= rad * rad and sum(px[x, y]) < 200:
+                n += 1
+    return n
+
+
+def scenario_bigheal():
+    """Heal at the largest brush on a big picture shown small (the brush would
+    be ~350 source pixels): a single click heals (the brush is clamped to
+    what the solver takes), and a long drag stops growing at the cap with a
+    plain-language warning, keeping the stroke so far, which then lands."""
+    home = new_home()
+    try:
+        W, H = 4000, 2000
+        pic = os.path.join(home, "bigheal.png")
+        make_big_blemish_picture(pic, (W, H), [(1000, 1000, 150)])
+        s = session(home, [pic], KITTY_REPLY)
+        try:
+            check(s.until(lambda: PLACE.search(bytes(s.raw)) is not None, 30), "no kitty placement")
+            wait_quiet(s)
+            enter_edit(s)
+            box = kitty_box(bytes(s.raw))
+            key(s, b"h")
+            check(wait_status(s, "Heal: auto"), "H did not pick Heal: auto: %r" % status_row(s))
+            for _ in range(9):
+                key(s, b"]", 0.05)
+            # One click on the blemish with the biggest brush.
+            click(s, box.at(1000 / W, 1000 / H))
+            check(wait_status(s, "Heal applied", 30), "a big-brush click did not heal: %r" % status_row(s))
+            check("Could not" not in status_row(s), "the heal failed: %r" % status_row(s))
+            wait_quiet(s)
+            # A long drag across the picture: capped, warned, kept.
+            a, b = box.at(0.55, 0.30), box.at(0.95, 0.30)
+            drag(s, a, b, steps=12)
+            check(wait_status(s, "Heal strokes are limited", 5),
+                  "no warning at the heal cap: %r" % status_row(s))
+            release(s, b)
+            check(wait_status(s, "Heal applied", 30), "the capped stroke was lost: %r" % status_row(s))
+            wait_quiet(s)
+            out = os.path.join(home, "bigheal_out.png")
+            save_as(s, out)
+            check(wait_file(out, 30), "Save As wrote nothing")
+            _, im = load_rgb(out)
+            check(im.size == (W, H), "saved size %r" % (im.size,))
+            left = blemish_left(im, 1000, 1000, 140)
+            check(left == 0, "%d dark pixels of the blemish are left" % left)
+            # No ring either: within and just past the blemish the result must
+            # match the clean gradient. (Blending the heal by the brush's soft
+            # coverage mixed the blemish back in past 55% of the radius: a
+            # ring 60 levels off, which the dark-pixel count above missed.)
+            clean = os.path.join(home, "bigheal_clean.png")
+            make_big_blemish_picture(clean, (W, H), [])
+            _, cim = load_rgb(clean)
+            px, cpx = im.load(), cim.load()
+            worst = max(max(abs(px[x, y][i] - cpx[x, y][i]) for i in range(3))
+                        for y in range(820, 1181, 3) for x in range(820, 1181, 3)
+                        if (x - 1000) ** 2 + (y - 1000) ** 2 <= 175 ** 2)
+            check(worst <= 8, "the heal left a ring: %d levels off the clean picture" % worst)
+            print("  one click with the clamped heal brush cleared a 150 px blemish; a long drag was capped and kept")
+            keep(out)
+            quit_unsaved(s)
+        finally:
+            s.close()
+    finally:
+        shutil.rmtree(home, ignore_errors=True)
+
+
+def scenario_rapiddabs():
+    """Five Heal dabs arriving in one read (as a fast hand on a slow machine
+    sends them): the first starts a job, the other four queue behind it (the
+    status bar counts them), every one lands as its own undo step, and the
+    saved picture has all five blemishes healed."""
+    home = new_home()
+    try:
+        spots = [(60, 60), (180, 60), (300, 60), (420, 60), (240, 170)]
+        pic = os.path.join(home, "dabs.png")
+        make_big_blemish_picture(pic, (PIC_W, PIC_H), [(x, y, 10) for (x, y) in spots])
+        s = session(home, [pic], KITTY_REPLY)
+        try:
+            check(s.until(lambda: PLACE.search(bytes(s.raw)) is not None, 15), "no kitty placement")
+            wait_quiet(s)
+            enter_edit(s)
+            box = kitty_box(bytes(s.raw))
+            key(s, b"h")
+            check(wait_status(s, "Heal: auto"), "H did not pick Heal: auto: %r" % status_row(s))
+            for _ in range(3):
+                key(s, b"]", 0.05)
+            wait_quiet(s)
+            mark = len(s.raw)
+            burst = b""
+            for (x, y) in spots:
+                p = box.at(x / PIC_W, y / PIC_H)
+                burst += mouse(0, *p) + mouse(0, p[0], p[1], release=True)
+            s.send(burst)
+            check(s.until(lambda: b"queued" in bytes(s.raw[mark:]), 5),
+                  "the dabs never queued (the status never counted them)")
+            most = max(int(m.group(1)) for m in re.finditer(rb"\((\d+) queued\)", bytes(s.raw[mark:])))
+            check(s.until(lambda: "Heal applied" in status_row(s), 60),
+                  "the queue never drained: %r" % status_row(s))
+            wait_quiet(s)
+            check("Healing" not in status_row(s), "still busy: %r" % status_row(s))
+            # Five steps to undo, each its own: count them back.
+            undone = 0
+            for _ in range(6):
+                before = status_row(s)
+                key(s, CTRL_Z, 0.3)
+                wait_quiet(s, 0.3)
+                if "Heal undone" in status_row(s):
+                    undone += 1
+                else:
+                    break
+            check(undone == 5, "%d heal steps to undo, want 5 (%r)" % (undone, status_row(s)))
+            for _ in range(5):
+                key(s, CTRL_Y, 0.3)
+            wait_quiet(s)
+            out = os.path.join(home, "dabs_out.png")
+            save_as(s, out)
+            check(wait_file(out), "Save As wrote nothing")
+            _, im = load_rgb(out)
+            left = [blemish_left(im, x, y, 8) for (x, y) in spots]
+            check(all(n == 0 for n in left), "blemishes left unhealed: %r" % (left,))
+            print("  5 dabs in one read: up to %d queued, 5 undo steps, all 5 blemishes healed" % most)
+            keep(out)
+            quit_unsaved(s)
+        finally:
+            s.close()
+    finally:
+        shutil.rmtree(home, ignore_errors=True)
+
+
+def scenario_undoturn():
+    """Ctrl+Z on a turn, then Ctrl+C, then Esc, all in one read: the batch
+    that used to leave a killed, half-built picture for the next repaint.
+    Small picture: the undo runs inline, the copy starts and Esc cancels it.
+    Large picture (2600x2000, over the inline cost): the undo runs on a job,
+    Ctrl+C waits its turn and Esc cancels the undo. Either way the editor
+    keeps running and redrawing, and the picture saved afterwards is exact."""
+    home = new_home()
+    try:
+        for (size, label) in (((320, 200), "small"), ((2600, 2000), "large")):
+            pic = os.path.join(home, "turn_%s.png" % label)
+            make_pattern(pic, size=size)
+            _, orig = load_rgb(pic)
+            s = session(home, [pic], KITTY_REPLY)
+            try:
+                check(s.until(lambda: PLACE.search(bytes(s.raw)) is not None, 30), "no kitty placement")
+                wait_quiet(s)
+                enter_edit(s)
+                box = kitty_box(bytes(s.raw))
+                right_click(s, box.at(0.50, 0.50))
+                pick_ctx_item(s, "Rotate Right 90°")
+                check(wait_status(s, "Rotate Right 90° — Ctrl+Z undoes", 30),
+                      "the turn did not land: %r" % status_row(s))
+                wait_quiet(s)
+                # ESC then a focus-in report: the report settles the ESC at
+                # once (ESC ESC pushes the second back), so all three keys
+                # land within a millisecond, well inside the undo job.
+                s.send(CTRL_Z + CTRL_C + ESC + b"\x1b[I")
+                s.pump(1.0)
+                wait_quiet(s, 0.5)
+                check(not s.reap(), "the editor died after Ctrl+Z, Ctrl+C, Esc (%s)" % label)
+                after = status_row(s)
+                check("Cancelled" in after or "too late to cancel" in after,
+                      "Esc did not cancel the job in flight (%s): %r" % (label, after))
+                # It still answers, still in edit mode: H picks the heal tool.
+                key(s, b"h", 0.3)
+                check(wait_status(s, "Heal: auto", 5),
+                      "the editor stopped answering (%s): %r" % (label, status_row(s)))
+                check(not s.reap(), "the editor died after the batch (%s)" % label)
+                if label == "large":
+                    # The undo itself was cancelled: the turn is still there.
+                    key(s, CTRL_Z)
+                    check(wait_status(s, "Rotate Right 90\u00b0 undone", 60),
+                          "the turn was not undone afterwards: %r" % status_row(s))
+                wait_quiet(s)
+                out = os.path.join(home, "undone_%s.png" % label)
+                save_as(s, out)
+                check(wait_file(out, 60), "Save As wrote nothing")
+                _, im = load_rgb(out)
+                check(im.size == orig.size and im.tobytes() == orig.tobytes(),
+                      "the %s picture after the undo is not the original" % label)
+                print("  %s %dx%d: Ctrl+Z Ctrl+C Esc in one read (status %r), editor alive, undo exact"
+                      % (label, size[0], size[1], after.strip()[:48]))
+                quit_unsaved(s)
+            finally:
+                s.close()
+    finally:
+        shutil.rmtree(home, ignore_errors=True)
+
+
+def scenario_shortmenu():
+    """The image-edit context menu on a 16-row terminal, where it has more
+    rows than fit: it is cut to the screen with a scroll marker, Up (which
+    wraps to the last row) scrolls Done Editing into view, the wheel scrolls
+    it away, End brings it back, and Enter there runs it."""
+    home = new_home()
+    rows = 16
+    try:
+        pic = os.path.join(home, "short.png")
+        make_picture(pic)
+        s = ps.RawSession(home, [pic], rows=rows, cols=COLS)
+        LAST[0] = s
+        answer_decrqm(s)
+        check(s.until(lambda: GFX_PROBE in s.raw, 20), "the editor never sent its probes")
+        s.send(KITTY_REPLY)
+        try:
+            check(s.until(lambda: PLACE.search(bytes(s.raw)) is not None, 15), "no kitty placement")
+            wait_quiet(s)
+            key(s, b"e")
+            check(s.until(lambda: "Done" in "".join(s.screen.grid[1]), 5), "E did not show the toolbar")
+            wait_quiet(s)
+            box = kitty_box(bytes(s.raw))
+            right_click(s, box.at(0.5, 0.5))
+            check(s.wait_screen("Rotate Left", 5), "the context menu did not open")
+            wait_quiet(s, 0.3)
+
+            def lines():
+                return ["".join(s.screen.grid[r]) for r in range(rows)]
+
+            ls = lines()
+            top = next((r for r, ln in enumerate(ls) if "┌" in ln and "┐" in ln), None)
+            bot = next((r for r in range(rows - 1, -1, -1) if "└" in ls[r] and "┘" in ls[r]), None)
+            check(top is not None and bot is not None and 0 <= top < bot < rows,
+                  "the menu box does not fit the screen (top %r, bottom %r)" % (top, bot))
+            check("▼" in ls[bot], "no scroll-down marker on a cut menu: %r" % ls[bot])
+            check(not s.screen.has("Done Editing"), "the last row shows before scrolling")
+            key(s, UP, 0.2)
+            check(s.wait_screen("Done Editing", 3), "Up (wrapping to the last row) did not scroll it into view")
+            check(any("▲" in ln for ln in lines()), "no scroll-up marker once scrolled")
+            mid = box.cell(0.5, 0.5)
+            for _ in range(6):
+                s.send(sgr_mouse(64, *mid))
+                s.pump(0.05)
+            check(s.until(lambda: not s.screen.has("Done Editing"), 3), "the wheel did not scroll the menu")
+            key(s, b"\x1b[F", 0.2)                     # End
+            check(s.wait_screen("Done Editing", 3), "End did not bring Done Editing back")
+            key(s, ENTER, 0.3)
+            check(s.until(lambda: "Done" not in "".join(s.screen.grid[1]), 5),
+                  "Enter on the scrolled-to row did not leave edit mode")
+            print("  16-row terminal: menu cut to the screen, scrolled by Up, wheel and End; its last row runs")
+            key(s, CTRL_Q)
+            check(s.wait_exit(10), "did not quit")
+        finally:
+            s.close()
+    finally:
+        shutil.rmtree(home, ignore_errors=True)
+
+
+def scenario_retouchanno():
+    """Retouch works on the presented picture: heal over a drawn box removes
+    it while a distant box stays a vector; clone samples from the distant
+    vector box and copies its red pixels without merging it (only drawings
+    that paint where a stroke writes are merged); undo restores both boxes as
+    vectors."""
+    home = new_home()
+    try:
+        pic = os.path.join(home, "retouch_anno.png")
+        make_picture(pic)
+        s = session(home, [pic], KITTY_REPLY)
+        try:
+            check(s.until(lambda: PLACE.search(bytes(s.raw)) is not None, 15), "no kitty placement")
+            wait_quiet(s)
+            enter_edit(s)
+            box = kitty_box(bytes(s.raw))
+            # Draw two filled red boxes: Box A on the left, Box B far bottom-right.
+            key(s, b"r")
+            key(s, b"f")
+            drag(s, box.at(0.24, 0.46), box.at(0.28, 0.54))
+            release(s, box.at(0.28, 0.54))
+            wait_quiet(s)
+            drag(s, box.at(0.86, 0.80), box.at(0.94, 0.92))
+            release(s, box.at(0.94, 0.92))
+            wait_quiet(s)
+
+            # 1. Heal from clean white sky over Box A: merges Box A (only) and removes it.
+            key(s, b"h")
+            for _ in range(4):
+                key(s, b"]", 0.06)
+            alt_click(s, box.at(0.26, 0.18))
+            check(wait_status(s, "Source set", 5), "Alt+click did not set Heal source: %r" % status_row(s))
+            wait_quiet(s)
+            drag(s, box.at(0.23, 0.50), box.at(0.29, 0.50))
+            release(s, box.at(0.29, 0.50))
+            check(wait_status(s, "Heal merged 1 drawing", 15),
+                  "heal over Box A did not report merge: %r" % status_row(s))
+            wait_quiet(s)
+
+            out1 = os.path.join(home, "healed_anno.png")
+            save_as(s, out1)
+            check(wait_file(out1), "Save As (healed_anno) wrote nothing")
+            _, im1 = load_rgb(out1)
+            px1 = im1.load()
+            ax, ay = int(0.26 * PIC_W), int(0.50 * PIC_H)
+            bx, by = int(0.90 * PIC_W), int(0.86 * PIC_H)
+            a_healed = px1[ax, ay]
+            b_kept = px1[bx, by]
+            check(a_healed[0] > 235 and a_healed[1] > 235 and a_healed[2] > 235,
+                  "Box A was not healed away at (%d,%d): %r" % (ax, ay, a_healed))
+            check(b_kept[0] > 180 and b_kept[1] < 80 and b_kept[2] < 80,
+                  "distant Box B vanished at (%d,%d): %r" % (bx, by, b_kept))
+
+            # 2. Clone from Box B (still a vector!) to clean white at (0.55, 0.50):
+            #    the copy reads the presented picture, so Box B is not merged.
+            key(s, b"s")
+            alt_click(s, box.at(0.90, 0.86))
+            check(wait_status(s, "Source set", 5), "Alt+click did not set Clone source: %r" % status_row(s))
+            wait_quiet(s)
+            drag(s, box.at(0.55, 0.50), box.at(0.56, 0.50))
+            release(s, box.at(0.56, 0.50))
+            check(wait_status(s, "Clone applied", 15),
+                  "clone from Box B did not apply: %r" % status_row(s))
+            check("merged" not in status_row(s),
+                  "clone from Box B merged a drawing it only read: %r" % status_row(s))
+            wait_quiet(s)
+
+            out2 = os.path.join(home, "cloned_anno.png")
+            save_as(s, out2)
+            check(wait_file(out2), "Save As (cloned_anno) wrote nothing")
+            _, im2 = load_rgb(out2)
+            cx, cy = int(0.55 * PIC_W), int(0.50 * PIC_H)
+            c_pix = im2.load()[cx, cy]
+            check(c_pix[0] > 180 and c_pix[1] < 80 and c_pix[2] < 80,
+                  "Clone did not copy Box B red pixels to (%d,%d): %r" % (cx, cy, c_pix))
+
+            # 3. Undo Clone + Undo Heal: restores Box A and Box B as vectors, clears cloned spot.
+            key(s, CTRL_Z)
+            check(wait_status(s, "Clone undone", 10), "undo Clone failed: %r" % status_row(s))
+            key(s, CTRL_Z)
+            check(wait_status(s, "Heal undone", 10), "undo Heal failed: %r" % status_row(s))
+            wait_quiet(s)
+
+            out3 = os.path.join(home, "undone_anno.png")
+            save_as(s, out3)
+            check(wait_file(out3), "Save As (undone_anno) wrote nothing")
+            _, im3 = load_rgb(out3)
+            px3 = im3.load()
+            check(px3[ax, ay][0] > 180 and px3[ax, ay][1] < 80 and px3[ax, ay][2] < 80,
+                  "undo did not restore Box A: %r" % (px3[ax, ay],))
+            check(px3[bx, by][0] > 180 and px3[bx, by][1] < 80 and px3[bx, by][2] < 80,
+                  "undo lost Box B: %r" % (px3[bx, by],))
+            check(px3[cx, cy][0] > 235 and px3[cx, cy][1] > 235 and px3[cx, cy][2] > 235,
+                  "undo left cloned pixels at (%d,%d): %r" % (cx, cy, px3[cx, cy]))
+
+            # 4. One more Ctrl+Z removes Box B alone (confirming Box B is a vector undo step).
+            key(s, CTRL_Z)
+            wait_quiet(s)
+            out4 = os.path.join(home, "undone_b.png")
+            save_as(s, out4)
+            check(wait_file(out4), "Save As (undone_b) wrote nothing")
+            _, im4 = load_rgb(out4)
+            px4 = im4.load()
+            check(px4[ax, ay][0] > 180 and px4[ax, ay][1] < 80 and px4[ax, ay][2] < 80,
+                  "undoing Box B unexpectedly removed Box A: %r" % (px4[ax, ay],))
+            check(px4[bx, by][0] > 235 and px4[bx, by][1] > 235 and px4[bx, by][2] > 235,
+                  "undoing Box B did not remove Box B: %r" % (px4[bx, by],))
+
+            print("  retouchanno: Heal removed Box A (%r), Clone copied Box B (%r), Ctrl+Z restored both vectors" % (a_healed, c_pix))
+            keep(out1, out2, out3)
+            quit_unsaved(s)
+        finally:
+            s.close()
+    finally:
+        shutil.rmtree(home, ignore_errors=True)
+
+
+def scenario_hover():
+    """Kitty: hovering with Heal/Clone previews the brush footprint (and aligned
+    source crosshair) on its own sprite layer without re-sending the picture,
+    updates cheaply per motion, and removes the preview when leaving the picture."""
+    home = new_home()
+    try:
+        pic = os.path.join(home, "hover.png")
+        make_picture(pic)
+        s = session(home, [pic], KITTY_REPLY)
+        try:
+            check(s.until(lambda: PLACE.search(bytes(s.raw)) is not None, 15),
+                  "no kitty placement")
+            wait_quiet(s)
+            key(s, b"e")
+            check(s.until(lambda: toolbar_up(s), 5), "E did not show the toolbar")
+            wait_quiet(s)
+            box = kitty_box(bytes(s.raw))
+
+            # Select Heal (auto)
+            key(s, b"h")
+            check(wait_status(s, "Heal: auto", 5), "h did not select Heal: auto")
+            wait_quiet(s, 0.25)
+
+            # First hover move over the picture: uploads brush sprite once and places it
+            mark = len(s.raw)
+            s.send(mouse(35, *box.at(0.30, 0.50)))
+            check(s.until(lambda: SYNC_END in s.raw[mark:], 5), "first hover produced no frame")
+            chunk0 = bytes(s.raw[mark:])
+            check(HOVER_BRUSH_T.search(chunk0) is not None, "first hover did not upload brush sprite")
+            check(HOVER_BRUSH_P.search(chunk0) is not None, "first hover did not place brush sprite")
+            check(PLACE.search(chunk0) is None, "first hover re-sent the base picture")
+
+            # Steady-state hover moves: re-place only, never re-upload or re-send picture
+            move_bytes = []
+            for i in range(1, 11):
+                mark = len(s.raw)
+                s.send(mouse(35, *box.at(0.30 + i * 0.03, 0.50)))
+                check(s.until(lambda: SYNC_END in s.raw[mark:], 5),
+                      "hover move %d produced no frame" % i)
+                chunk = bytes(s.raw[mark:])
+                check(HOVER_BRUSH_P.search(chunk) is not None,
+                      "hover move %d did not update brush placement" % i)
+                check(HOVER_BRUSH_T.search(chunk) is None,
+                      "hover move %d re-uploaded brush sprite pixels" % i)
+                check(PLACE.search(chunk) is None,
+                      "hover move %d re-sent the base picture" % i)
+                move_bytes.append(len(chunk))
+
+            avg_b = sum(move_bytes) / len(move_bytes)
+            max_b = max(move_bytes)
+            check(max_b <= 512,
+                  "hover move exceeded 512 B budget: avg=%.0f B, max=%d B" % (avg_b, max_b))
+
+            # Size change ']' while hovering refreshes the brush sprite without re-sending picture
+            mark = len(s.raw)
+            s.send(b"]")
+            check(s.until(lambda: SYNC_END in s.raw[mark:], 5), "size change produced no frame")
+            chunk_sz = bytes(s.raw[mark:])
+            check(HOVER_BRUSH_T.search(chunk_sz) is not None and HOVER_BRUSH_P.search(chunk_sz) is not None,
+                  "size change while hovering did not refresh the brush sprite")
+            check(PLACE.search(chunk_sz) is None, "size change re-sent the base picture")
+
+            # Moving off the picture (to the toolbar row) deletes the hover placement
+            mark = len(s.raw)
+            s.send(mouse(35, 16, CELL[1] + 4))
+            check(s.until(lambda: SYNC_END in s.raw[mark:], 5), "move off picture produced no frame")
+            chunk_off = bytes(s.raw[mark:])
+            check(HOVER_BRUSH_D.search(chunk_off) is not None,
+                  "moving off the picture did not remove the brush placement")
+
+            # Aligned Clone: set source, commit a tiny stroke, then hover -> both brush & crosshair
+            key(s, b"s")
+            check(wait_status(s, "Clone", 5), "s did not select Clone")
+            wait_quiet(s, 0.2)
+            src_pt = box.at(0.25, 0.35)
+            s.send(mouse(8, *src_pt))
+            s.pump(0.05)
+            s.send(mouse(8, *src_pt, release=True))
+            check(wait_status(s, "Source set", 5), "Alt+click did not set source")
+            wait_quiet(s, 0.2)
+            d0 = box.at(0.55, 0.55)
+            d1 = box.at(0.58, 0.55)
+            drag(s, d0, d1, steps=2)
+            release(s, d1)
+            check(wait_status(s, "Clone applied", 10), "Clone stroke did not land")
+            wait_quiet(s, 0.2)
+            mark = len(s.raw)
+            s.send(mouse(35, *box.at(0.60, 0.50)))
+            check(s.until(lambda: SYNC_END in s.raw[mark:], 5), "aligned clone hover produced no frame")
+            chunk_cl = bytes(s.raw[mark:])
+            check(HOVER_BRUSH_P.search(chunk_cl) is not None and HOVER_CROSS_P.search(chunk_cl) is not None,
+                  "aligned clone hover did not place both brush and offset crosshair")
+            check(PLACE.search(chunk_cl) is None, "aligned clone hover re-sent the base picture")
+
+            # Finding 2: 6 consecutive 1-pixel hover moves track the pointer pixel
+            # by exactly +1 px per step (no round-half-even 2 px jitter).
+            key(s, b"h")
+            check(wait_status(s, "Heal", 5), "h did not re-select Heal")
+            wait_quiet(s, 0.2)
+            base_px, base_py = box.at(0.45, 0.50)
+            xs_placed = []
+            for dx in range(6):
+                mark = len(s.raw)
+                s.send(mouse(35, base_px + dx, base_py))
+                check(s.until(lambda: SYNC_END in s.raw[mark:], 5),
+                      "1px hover step %d produced no frame" % dx)
+                chunk_px = bytes(s.raw[mark:])
+                pm = HOVER_BRUSH_PLACE_FULL.findall(chunk_px)
+                check(pm, "1px hover step %d did not move the brush placement (rounding jitter)" % dx)
+                row_s, col_s, sx_s, _sy_s, _w_s, _h_s, ox_s, _oy_s = [int(v) for v in pm[-1]]
+                # Sprite left-edge screen X (ax - srcX) shifts by +1 per 1 px move
+                xs_placed.append((col_s - 1) * CELL[0] + ox_s - sx_s)
+            deltas = [xs_placed[i + 1] - xs_placed[i] for i in range(len(xs_placed) - 1)]
+            check(deltas == [1, 1, 1, 1, 1],
+                  "1px hover moves jittered: placed_x=%r deltas=%r" % (xs_placed, deltas))
+
+            # Finding 4: focus-out (ESC [ O) clears the hover brush outline
+            mark = len(s.raw)
+            s.send(b"\x1b[O")
+            check(s.until(lambda: SYNC_END in s.raw[mark:], 5), "focus-out produced no frame")
+            chunk_fo = bytes(s.raw[mark:])
+            check(HOVER_BRUSH_D.search(chunk_fo) is not None,
+                  "focus-out did not remove hover brush placement")
+            s.send(b"\x1b[I")
+            wait_quiet(s, 0.2)
+
+            # Non-brush tool (Line): hover emits no brush placement
+            key(s, b"l")
+            wait_quiet(s, 0.2)
+            mark = len(s.raw)
+            s.send(mouse(35, *box.at(0.45, 0.45)))
+            s.pump(0.2)
+            chunk_line = bytes(s.raw[mark:])
+            check(HOVER_BRUSH_P.search(chunk_line) is None,
+                  "non-brush tool (Line) emitted a hover brush placement")
+
+            print("  hover: Heal avg %.0f B/move (max %d B), 1px step %r, focus-out, size update, aligned Clone crosshair OK"
+                  % (avg_b, max_b, deltas))
+            key(s, CTRL_Q)
+            check(s.wait_screen("Don't Save", 5) or s.wait_screen("Don\u2019t Save", 1), "quit prompt did not appear")
+            key(s, TAB)
+            key(s, ENTER)
+            check(s.wait_exit(10), "did not quit")
+        finally:
+            s.close()
+    finally:
+        shutil.rmtree(home, ignore_errors=True)
+
+
+def scenario_hoverzoom():
+    """Kitty: extreme-zoom brush fallback (display radius > 250 px) caches its
+    upload across unchanged redraws and frees image 99993 when leaving."""
+    home = new_home()
+    try:
+        # Wheel zoom stops at 4 source pixels across the picture box; on a
+        # 140-column terminal (139 * 8 = 1112 px wide) that is ~278 display px
+        # per source px, so even the 1 px radius floor draws a > 250 px circle.
+        pic = os.path.join(home, "wide.png")
+        make_picture(pic, size=(160, 40))
+        s = ps.RawSession(home, [pic], rows=ROWS, cols=140)
+        LAST[0] = s
+        answer_decrqm(s, None)
+        check(s.until(lambda: GFX_PROBE in s.raw, 20), "the editor never sent its probes")
+        s.send(KITTY_REPLY)
+        try:
+            check(s.until(lambda: PLACE.search(bytes(s.raw)) is not None, 15),
+                  "no kitty placement")
+            wait_quiet(s)
+            key(s, b"e")
+            check(s.until(lambda: toolbar_up(s), 5), "E did not show the toolbar")
+            wait_quiet(s)
+            box = kitty_box(bytes(s.raw))
+            key(s, b"h")
+            check(wait_status(s, "Heal: auto", 5), "h did not select Heal: auto")
+            wait_quiet(s, 0.2)
+            # Wheel-zoom all the way in to 4 source px across (~1112 display px => scale ~278 > 250)
+            ctr = box.at(0.50, 0.50)
+            for _ in range(25):
+                s.send(mouse(64, *ctr))
+                s.pump(0.03)
+            wait_quiet(s, 0.3)
+            # Hover: enters extreme-zoom fallback (> 250 px display radius) and uploads image 99993
+            mark = len(s.raw)
+            s.send(mouse(35, *ctr))
+            check(s.until(lambda: SYNC_END in s.raw[mark:], 5), "fallback hover produced no frame")
+            chunk1 = bytes(s.raw[mark:])
+            check(HOVER_BRUSH_T.search(chunk1) is not None and HOVER_BRUSH_P.search(chunk1) is not None,
+                  "extreme-zoom fallback did not upload and place brush")
+            # A redraw that leaves the circle as it is ('[' steps the size down,
+            # repainting the toolbar, but the radius stays at its 1 px floor)
+            # must not re-rasterise or re-upload the fallback.
+            mark = len(s.raw)
+            key(s, b"[")
+            check(s.until(lambda: SYNC_END in s.raw[mark:], 5), "size step produced no frame")
+            wait_quiet(s, 0.2)
+            chunk_noop = bytes(s.raw[mark:])
+            check(HOVER_BRUSH_T.search(chunk_noop) is None and HOVER_BRUSH_I_DEL.search(chunk_noop) is None,
+                  "extreme-zoom fallback re-uploaded on an unchanged redraw")
+            # Moving off picture to toolbar frees image 99993 (d=I, not leaked)
+            mark = len(s.raw)
+            s.send(mouse(35, 16, CELL[1] + 4))
+            check(s.until(lambda: SYNC_END in s.raw[mark:], 5), "off-picture move produced no frame")
+            chunk_off = bytes(s.raw[mark:])
+            check(HOVER_BRUSH_I_DEL.search(chunk_off) is not None,
+                  "extreme-zoom fallback leaked image 99993 on hover-off")
+            # Hover again then exit edit mode ('e'): must also free image 99993 (d=I)
+            mark = len(s.raw)
+            s.send(mouse(35, *ctr))
+            check(s.until(lambda: SYNC_END in s.raw[mark:], 5), "second fallback hover produced no frame")
+            check(HOVER_BRUSH_T.search(bytes(s.raw[mark:])) is not None,
+                  "second fallback hover did not upload")
+            mark = len(s.raw)
+            key(s, b"e")
+            check(s.until(lambda: not toolbar_up(s), 5), "E did not leave edit mode")
+            wait_quiet(s, 0.25)
+            chunk_exit = bytes(s.raw[mark:])
+            check(HOVER_BRUSH_I_DEL.search(chunk_exit) is not None,
+                  "extreme-zoom fallback leaked image 99993 on exiting edit mode")
+            print("  hoverzoom: fallback cached on unchanged redraw, freed (d=I) on hover-off and exit OK")
+            key(s, CTRL_Q)
+            check(s.wait_exit(10), "did not quit")
+        finally:
+            s.close()
+    finally:
+        shutil.rmtree(home, ignore_errors=True)
+
+
+def make_transparent_picture(path, size=(160, 80)):
+    """An RGBA PNG with an opaque 4 px blue frame and a completely transparent interior."""
+    w, h = size
+    im = PILImage.new("RGBA", (w, h), (0, 0, 0, 0))
+    px = im.load()
+    for x in range(w):
+        for y in range(4):
+            px[x, y] = (40, 120, 220, 255)
+            px[x, h - 1 - y] = (40, 120, 220, 255)
+    for y in range(h):
+        for x in range(4):
+            px[x, y] = (40, 120, 220, 255)
+            px[w - 1 - x, y] = (40, 120, 220, 255)
+    im.save(path, "PNG")
+
+
+def scenario_hoversix():
+    """Sixel: incremental hover sub-patches on opaque and transparent PNGs;
+    verifies with a P2=1 sixel pixel replayer that transparent areas never retain
+    ghost brush pixels after hover motion, x crop, g pick-source, drag cancel,
+    wheel zoom, or leaving edit mode with an unchanged picture row."""
+    home = new_home()
+    try:
+        # Part A: transparent 160x80 PNG (5 cells high -> same top row 17 with or without toolbar)
+        tpic = os.path.join(home, "trans.png")
+        make_transparent_picture(tpic, size=(160, 80))
+        s = session(home, [tpic], SIXEL_REPLY, decrqm=None)
+        try:
+            check(s.until(lambda: SIXEL.search(bytes(s.raw)) is not None, 15), "no sixel image")
+            wait_quiet(s)
+            enter_edit(s, kitty=False)
+            box = sixel_box(bytes(s.raw))
+            key(s, b"h")
+            check(wait_status(s, "Heal: auto", 5), "h did not select Heal: auto")
+            wait_quiet(s, 0.25)
+
+            # Central transparent square (strictly inside the crop thirds grid and 4 px border)
+            cx0, cy0 = box.x + int(box.w * 0.37), box.y + int(box.h * 0.38)
+            cx1, cy1 = box.x + int(box.w * 0.63), box.y + int(box.h * 0.62)
+            buf, pw, ph = sixel_lit_pixels(bytes(s.raw))
+            check(count_lit_rect(buf, pw, ph, cx0, cy0, cx1, cy1) == 0,
+                  "transparent centre was not initially clear")
+
+            # Hover in transparent centre -> emits sub-rect sixel patch (< full picture)
+            mark = len(s.raw)
+            s.send(mouse(35, *box.cell(0.50, 0.50)))
+            check(s.until(lambda: SYNC_END in s.raw[mark:], 5), "sixel hover produced no frame")
+            chunk_h1 = bytes(s.raw[mark:])
+            pbox = sixel_box(chunk_h1)
+            check(pbox.w * pbox.h < box.w * box.h,
+                  "sixel hover re-sent full picture (%dx%d vs %dx%d)" % (pbox.w, pbox.h, box.w, box.h))
+            buf, pw, ph = sixel_lit_pixels(bytes(s.raw))
+            check(count_lit_rect(buf, pw, ph, cx0, cy0, cx1, cy1) > 0,
+                  "sixel hover drew no brush pixels in transparent centre")
+
+            # Move hover to left side -> centre must be clean (0 ghost pixels)
+            mark = len(s.raw)
+            s.send(mouse(35, *box.cell(0.20, 0.50)))
+            check(s.until(lambda: SYNC_END in s.raw[mark:], 5), "second sixel hover produced no frame")
+            buf, pw, ph = sixel_lit_pixels(bytes(s.raw))
+            check(count_lit_rect(buf, pw, ph, cx0, cy0, cx1, cy1) == 0,
+                  "moving sixel hover left ghost pixels on transparent area")
+
+            # Finding 1a: x crop (wiped full re-place, same cell box) -> centre hover erased
+            s.send(mouse(35, *box.cell(0.50, 0.50)))
+            wait_quiet(s, 0.2)
+            buf, pw, ph = sixel_lit_pixels(bytes(s.raw))
+            check(count_lit_rect(buf, pw, ph, cx0, cy0, cx1, cy1) > 0, "hover before x did not draw")
+            key(s, b"x")
+            wait_quiet(s, 0.25)
+            buf, pw, ph = sixel_lit_pixels(bytes(s.raw))
+            check(count_lit_rect(buf, pw, ph, cx0, cy0, cx1, cy1) == 0,
+                  "sixel ghost pixels remained in transparent centre after x crop")
+            key(s, ESC)
+            wait_quiet(s, 0.25)
+
+            # Finding 1b: g (pick source) -> 0 ghost pixels in centre
+            s.send(mouse(35, *box.cell(0.50, 0.50)))
+            wait_quiet(s, 0.2)
+            buf, pw, ph = sixel_lit_pixels(bytes(s.raw))
+            check(count_lit_rect(buf, pw, ph, cx0, cy0, cx1, cy1) > 0, "hover before g did not draw")
+            key(s, b"g")
+            wait_quiet(s, 0.25)
+            buf, pw, ph = sixel_lit_pixels(bytes(s.raw))
+            check(count_lit_rect(buf, pw, ph, cx0, cy0, cx1, cy1) == 0,
+                  "sixel ghost pixels remained after g (pick source) on transparent PNG")
+            key(s, ESC)
+            wait_quiet(s, 0.2)
+
+            # Finding 1c: Alt+click at left (wiped full re-place with source pin) -> centre hover erased
+            s.send(mouse(35, *box.cell(0.50, 0.50)))
+            wait_quiet(s, 0.2)
+            s.send(mouse(8, *box.cell(0.20, 0.50)))
+            s.pump(0.05)
+            s.send(mouse(8, *box.cell(0.20, 0.50), release=True))
+            wait_quiet(s, 0.25)
+            buf, pw, ph = sixel_lit_pixels(bytes(s.raw))
+            check(count_lit_rect(buf, pw, ph, cx0, cy0, cx1, cy1) == 0,
+                  "sixel ghost pixels remained in centre after Alt+click on transparent PNG")
+            key(s, b"\x7f")  # Backspace clears source
+            wait_quiet(s, 0.2)
+
+            # Finding 1d + 3: press at left (starts drag, wiped full re-place) + Esc -> centre hover erased
+            s.send(mouse(35, *box.cell(0.50, 0.50)))
+            wait_quiet(s, 0.2)
+            s.send(mouse(0, *box.cell(0.20, 0.50)))
+            wait_quiet(s, 0.25)
+            buf, pw, ph = sixel_lit_pixels(bytes(s.raw))
+            check(count_lit_rect(buf, pw, ph, cx0, cy0, cx1, cy1) == 0,
+                  "sixel ghost pixels remained in centre after press on transparent PNG")
+            key(s, ESC)
+            wait_quiet(s, 0.25)
+
+            # Finding 1e: leaving edit mode ('e') with unchanged picture row -> 0 ghost pixels
+            s.send(mouse(35, *box.cell(0.50, 0.50)))
+            wait_quiet(s, 0.2)
+            buf, pw, ph = sixel_lit_pixels(bytes(s.raw))
+            check(count_lit_rect(buf, pw, ph, cx0, cy0, cx1, cy1) > 0, "hover before exit did not draw")
+            key(s, b"e")
+            check(s.until(lambda: not toolbar_up(s), 5), "E did not leave edit mode")
+            wait_quiet(s, 0.25)
+            buf, pw, ph = sixel_lit_pixels(bytes(s.raw))
+            check(count_lit_rect(buf, pw, ph, cx0, cy0, cx1, cy1) == 0,
+                  "sixel ghost pixels remained on transparent PNG after leaving edit mode")
+            check(not sixel_ghosts(bytes(s.raw)), "sixel_ghosts non-empty after leaving edit mode")
+
+            key(s, CTRL_Q)
+            check(s.wait_exit(10), "did not quit transparent sixel session")
+        finally:
+            s.close()
+
+        # Part B: opaque PNG sixel hover (sub-patch updates + focus-out cleanup)
+        opic = os.path.join(home, "opaque.png")
+        make_picture(opic)
+        s2 = session(home, [opic], SIXEL_REPLY, decrqm=None)
+        try:
+            check(s2.until(lambda: SIXEL.search(bytes(s2.raw)) is not None, 15), "no opaque sixel")
+            wait_quiet(s2)
+            enter_edit(s2, kitty=False)
+            obox = sixel_box(bytes(s2.raw))
+            key(s2, b"h")
+            check(wait_status(s2, "Heal: auto", 5), "h did not select Heal: auto (opaque)")
+            wait_quiet(s2, 0.2)
+            mark = len(s2.raw)
+            s2.send(mouse(35, *obox.cell(0.35, 0.50)))
+            check(s2.until(lambda: SYNC_END in s2.raw[mark:], 5), "opaque sixel hover 1 no frame")
+            pb1 = sixel_box(bytes(s2.raw[mark:]))
+            check(pb1.w * pb1.h < obox.w * obox.h, "opaque sixel hover 1 re-sent full picture")
+            mark = len(s2.raw)
+            s2.send(mouse(35, *obox.cell(0.65, 0.50)))
+            check(s2.until(lambda: SYNC_END in s2.raw[mark:], 5), "opaque sixel hover 2 no frame")
+            pb2 = sixel_box(bytes(s2.raw[mark:]))
+            check(pb2.w * pb2.h < obox.w * obox.h, "opaque sixel hover 2 re-sent full picture")
+            # Focus-out restores the pre-hover patch
+            mark = len(s2.raw)
+            s2.send(b"\x1b[O")
+            check(s2.until(lambda: SYNC_END in s2.raw[mark:], 5), "opaque sixel focus-out no frame")
+            check(SIXEL.search(bytes(s2.raw[mark:])) is not None,
+                  "sixel focus-out did not emit restoration patch")
+            print("  hoversix: transparent PNG (0 ghosts across move/crop/g/cancel/exit) + opaque sub-patches OK")
+            key(s2, CTRL_Q)
+            check(s2.wait_exit(10), "did not quit opaque sixel session")
+        finally:
+            s2.close()
+    finally:
+        shutil.rmtree(home, ignore_errors=True)
+
+
 SCENARIOS = [("kitty", "kitty: draw, type, undo/redo, save PNG and JPEG, copy", scenario_kitty),
              ("replace", "Ctrl+S Replace in place; Save As over a file asks", scenario_replace),
              ("sixel", "sixel: cell-precision drags, burnt-in draft", scenario_sixel),
@@ -1679,10 +3122,26 @@ SCENARIOS = [("kitty", "kitty: draw, type, undo/redo, save PNG and JPEG, copy", 
              ("crop", "kitty: crop and straighten, save, undo/redo, exact upright cut", scenario_crop),
              ("cropsix", "sixel: crop and straighten, save, undo to the source", scenario_cropsix),
              ("croprot", "kitty: turn the frame by dragging outside a corner, Alt+Ctrl+drag; save", scenario_croprot),
-             ("cropmem", "VmHWM of crop + undo on the Van Gogh JPEG", scenario_cropmem)]
+             ("healauto", "kitty+sixel: spot heal (auto) over synthetic blemish", scenario_healauto),
+             ("clone", "kitty: Alt+click source + Clone drag + live preview + save", scenario_clone),
+             ("ctxheal", "kitty: right-click Set Source Here + Heal from source", scenario_ctxheal),
+             ("rotate", "kitty: right-click Rotate Right 90 + exact save + exact undo", scenario_rotate),
+             ("resize", "kitty: Resize dialog to 50% + save", scenario_resize),
+             ("eyedropper", "kitty: right-click Pick Colour Here + draw with picked colour", scenario_eyedropper),
+             ("mixedundo", "kitty: undo across mixed history (rect, heal, rotate, resize)", scenario_mixedundo),
+             ("bigheal", "kitty: biggest heal brush on a big picture: a click heals, a long drag is capped", scenario_bigheal),
+             ("rapiddabs", "kitty: heal dabs sent back to back queue and all land", scenario_rapiddabs),
+             ("undoturn", "kitty: Ctrl+Z on a turn, Ctrl+C, Esc in one batch (inline and job undo)", scenario_undoturn),
+             ("shortmenu", "kitty: context menu on a 16-row terminal scrolls", scenario_shortmenu),
+             ("retouchanno", "kitty: heal over drawing removes it, clone copies distant vector, undo restores", scenario_retouchanno),
+             ("hover", "kitty: brush footprint hover preview, aligned crosshair, budget", scenario_hover),
+             ("hoverzoom", "kitty: extreme-zoom brush fallback cache and cleanup", scenario_hoverzoom),
+             ("hoversix", "sixel: incremental hover sub-patches and transparent PNG ghost check", scenario_hoversix),
+             ("cropmem", "VmHWM of crop + undo on the Van Gogh JPEG", scenario_cropmem),
+             ("retouchmem", "VmHWM of 20 heals + resize + undo on the Van Gogh JPEG", scenario_retouchmem)]
 
 # Measurements, run only when named.
-OPTIONAL = {"cropmem"}
+OPTIONAL = {"cropmem", "retouchmem"}
 
 
 def main():

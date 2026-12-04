@@ -21,7 +21,9 @@
 -- -O0, so pictures here are small.
 module ImageEditSpec (imageEditSpec) where
 
-import Data.Array.Unboxed (UArray, listArray, (!))
+import Data.Array.Base (unsafeAt)
+import Data.Array.ST (runSTUArray, newArray)
+import Data.Array.Unboxed (UArray, bounds, listArray, (!))
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Builder as BB
 import qualified Data.ByteString.Lazy as BL
@@ -40,11 +42,12 @@ import Cmedit.ConfigFile (defaultConfig)
 import Cmedit.Dialog (Dialog(..), DialogKind(..), Field(..), fieldValue, focusedButton)
 import Cmedit.Clipboard (ImageCopyOutcome(..))
 import Cmedit.Editor
-import Cmedit.EditorDoc (modAnno, parkImage, pushActive)
+import Cmedit.EditorDoc (modAnno, parkImage, pushActive, annoCancelDraft, annoPress)
 import Cmedit.EditorState
-  ( ImageDoc(..), Effect(..), Layout(..), computeLayout, fullDecode, imageAnim )
+  ( ImageDoc(..), Decoded(..), Effect(..), Layout(..), computeLayout, fullDecode, imageAnim )
 import Cmedit.Geom (Pt(..), identityA, scaleA)
-import Cmedit.Image (Image(..), maxPixels)
+import Cmedit.Image (Image(..), maxPixels, decodeImage)
+import Cmedit.ImageEncode (encodePng)
 import Cmedit.Input (ByteSource(..), nextKey, PixelMouse(..), pixelMouseOff, pixelMouseStep)
 import Cmedit.Menu (MenuEntry(..), MenuAction(..))
 import Cmedit.Types
@@ -52,6 +55,11 @@ import Cmedit.Font (parseFont)
 import qualified Cmedit.Browser as Br
 import Cmedit.EditorState (Decoded(..), Document(..), pointerShapeFor, imageRefineWant, imageDims)
 import Cmedit.ImageCrop
+import Cmedit.Raster (cmdsOverlapInRect)
+import Cmedit.ImageRetouch (Brush(..), Patch(..), RetouchOp(..), applyRetouch, applyPatch, applyPatches, extractPatch, maxHealBrushRadius, maxBrushRadius)
+import qualified Cmedit.ImageTransform as IT
+import Cmedit.EditorEdit (statusRightInfo)
+import Cmedit.EditorState (CtxMenu(..), CtxEntry(..), CtxAction(..), Hint(..), hintItems, hintLayout, imageOverlayWanted, ctxMenuGeom)
 import Cmedit.Render (Screen(..), renderEditor, renderFrame, damageRect)
 import qualified Data.Array as A
 import FontSpec (ttFont)
@@ -80,6 +88,14 @@ imageEditSpec check = do
   cropEditorTests check
   cropToolbarTests check
   sixelDamageTests check
+  linearHistoryTests check
+  retouchEditorTests check
+  transformAndResizeTests check
+  ctxMenuAndEyedropperTests check
+  retouchToolbarAndHintTests check
+  reviewFixEditorTests check
+  retouchPresentedTests check
+  hoverBrushTests check
 
 ------------------------------------------------------------------------------
 -- Fixtures
@@ -160,11 +176,11 @@ modelTests check = do
   check "anno: an untouched picture is clean" (not (annoDirty emptyAnnoDoc))
   let Just u1 = annoUndo a2
   check "anno: undo takes the last one back" (map anId (toList (adItems u1)) == [1])
-  check "anno: and keeps it for redo" ([ anId a | RAnno a <- toList (adRedo u1) ] == [2])
+  check "anno: and keeps it for redo" ([ anId a | EditStep { esKind = StepAnno a } <- toList (ehSteps (adRedo u1)) ] == [2])
   let Just r1 = annoRedo u1
   check "anno: redo puts it back" (map anId (toList (adItems r1)) == [1, 2])
   let Just c1 = annoCommit (SLine (Pt 0 0) (Pt 3 3)) red 2 u1
-  check "anno: a new annotation clears the redo stack" (Seq.null (adRedo c1))
+  check "anno: a new annotation clears the redo stack" (not (canRedo c1))
   check "anno: ids are never reused" (map anId (toList (adItems c1)) == [1, 3])
   check "anno: undo on nothing is Nothing" (isNothing (annoUndo emptyAnnoDoc))
   check "anno: every change moves the generation" (adGen a2 > adGen a1 && adGen u1 > adGen a2)
@@ -1174,7 +1190,7 @@ cropTurnEditorTests check = do
   let (c4, effs4) = run c3 [release c3 x1 y1]
   check "turn: the release ends it where it is" (deciOf c4 == Just want && not (editDragging c4) && maybe False (isNothing . cdDrag) (cdOf c4))
   check "turn: ... no undo step, no redo, no annotation: one pending change"
-    (null (items c4) && Seq.null (adRedo (anno c4)) && Seq.null (adCrops (anno c4)) && edModified c4
+    (null (items c4) && not (canRedo (anno c4)) && not (canUndo (anno c4)) && edModified c4
      && null [ () | EffCropImage _ <- effs4 ])
   check "turn: Ctrl+Z after it drops the frame, as for any frame change"
     (isNothing (cdOf (feed c4 [KCtrlChar 'z'])) && not (edModified (feed c4 [KCtrlChar 'z'])))
@@ -1324,7 +1340,7 @@ cropEditorTests check = do
       let (c4, _) = runCrop (c3, effs3)
       check "crop: the picture becomes the cut" (dimsOf c4 == (100, 50) && fmap (imgW . idImage) (edImage c4) == Just 100)
       check "crop: the frame is gone and input is back" (isNothing (adCrop (anno c4)) && isNothing (edImageBusy c4))
-      check "crop: the annotations went into it" (null (items c4) && fmap (length . csItems) (Seq.lookup 0 (adCrops (anno c4))) == Just 1)
+      check "crop: the annotations went into it" (null (items c4) && [ length its | EditStep { esKind = StepBase _ its } <- toList (ehSteps (adUndo (anno c4))) ] == [1])
       check "crop: the picture is modified" (edModified c4)
       check "crop: a new picture model (the overlay re-places)" (fmap idEpoch (edImage c4) /= fmap idEpoch (edImage c3))
       check "crop: the status says what happened" ("Cropped to 100\x00D7\&50 and straightened 1.1\x00B0" `T.isInfixOf` edStatus c4)
@@ -1388,10 +1404,10 @@ cropEditorTests check = do
   -- only the last few crops are kept for undo
   let straighten e = runCrop (feedEffs e [KChar 'x', KChar ']', KEnter])
       four = fst (straighten (fst (straighten (fst (straighten (fst (straighten editingEd)))))))
-  check "crop: snapshots are capped" (Seq.length (adCrops (anno four)) == maxCropSnaps)
+  check "crop: snapshots are capped" (ehSnaps (adUndo (anno four)) == maxCropSnaps)
   let undone = iterate (\e -> feed e [KCtrlChar 'z']) four !! maxCropSnaps
-  check "crop: undo goes back that far" (dimsOf undone /= (200, 100) && Seq.null (adCrops (anno undone)))
-  check "crop: ... and says why it stops" ("crops can be undone" `T.isInfixOf` edStatus (feed undone [KCtrlChar 'z']))
+  check "crop: undo goes back that far" (dimsOf undone /= (200, 100) && ehSnaps (adUndo (anno undone)) == 0 && not (canUndo (anno undone)))
+  check "crop: ... and says why it stops" ("older history was trimmed" `T.isInfixOf` edStatus (feed undone [KCtrlChar 'z']))
   -- a reduced JPEG: refused while the full size is on its way, cut at its scale once it is all there is
   let jpegAt stuck = let e = imageLoaded "/tmp/big.jpg" (Decoded [(white 200 100 "JPEG", 0)] (400, 200) 2 Nothing False)
                                ((newEditor (24, 80) defaultConfig) { edGfxCaps = True, edGfxKitty = True, edCellPx = Just (10, 20) })
@@ -1456,7 +1472,7 @@ cropEditorTests check = do
       redoFramed = feed framed [KCtrlChar 'y']
   check "crop: Ctrl+Y with a frame up asks to finish the crop first"
     ("Finish the crop first" `T.isInfixOf` edStatus redoFramed && isJust (adCrop (anno redoFramed))
-     && not (Seq.null (adRedo (anno redoFramed))) && null (items redoFramed))
+     && canRedo (anno redoFramed) && null (items redoFramed))
   check "crop: ... and with nothing to redo says so" ("Nothing to redo" `T.isInfixOf` edStatus (feed p2 [KCtrlChar 'y']))
   -- the pointer waits while a crop runs, over the frame's edge too
   case adCrop (anno c2) of
@@ -1563,3 +1579,1716 @@ sixelDamageTests check = do
     (all (\r -> moveTo (r, c0) `BS.isInfixOf` damaged) [r0 .. r0 + 3] && BS.length damaged > BS.length same)
   check "sixel: damage off the screen is clipped (nothing to repaint)"
     (out (damageRect (-10, -10, 5, 5) scr) == same && out (damageRect (scrH scr, 0, 3, 3) scr) == same)
+
+------------------------------------------------------------------------------
+-- Helpers for retouch & transform tests
+
+picMouse :: Editor -> Double -> Double -> Bool -> Bool -> Key
+picMouse ed x y pr dr = KMouse (at ed x y pr dr)
+
+-- A colourful patterned picture (every pixel distinct) for exact pixel checks.
+patternImg :: Int -> Int -> Image
+patternImg w h = Image w h "PNG" (listArray (0, w * h * 4 - 1)
+  [ c | y <- [0 .. h - 1], x <- [0 .. w - 1]
+      , c <- [ fromIntegral ((x * 3 + y * 5) `mod` 256)
+             , fromIntegral ((x * 7 + y * 2 + 40) `mod` 256)
+             , fromIntegral (((x * 11) + (y * 13) + 80) `mod` 256)
+             , 255 :: Word8 ] ])
+
+-- A 60x40 picture: left half green Rgb 30 200 60, right half blue Rgb 40 80 220.
+twoToneImg :: Image
+twoToneImg = Image 60 40 "PNG" (listArray (0, 60 * 40 * 4 - 1)
+  [ c | _ <- [0 .. 39 :: Int], x <- [0 .. 59 :: Int]
+      , c <- if x < 30 then [30, 200, 60, 255 :: Word8] else [40, 80, 220, 255 :: Word8] ])
+
+mkKittyEdit :: Image -> Editor
+mkKittyEdit img =
+  feed (imageLoaded "/tmp/retouch.png" (fullDecode [(img, 0)])
+          ((newEditor (24, 120) defaultConfig) { edGfxCaps = True, edGfxKitty = True, edCellPx = Just (10, 20) }))
+       [KChar 'e']
+
+-- Purely run an EffRetouchImage emitted by the model.
+runRetouch :: (Editor, [Effect]) -> Editor
+runRetouch (ed, effs) = case ([ rr | EffRetouchImage rr <- effs ], edImage ed) of
+  ([rr], Just idoc) ->
+    let res = applyRetouchOnPresented (fontOf (edAnnoFont ed)) (idImage idoc) (idDen idoc)
+                (adItems (idAnno idoc)) (rtBrush rr) (rtPts rr) (rtOp rr)
+    in fst (retouchResult rr res ed)
+  _ -> ed
+
+-- Purely run an EffTransformImage emitted by the model.
+runTransform :: (Editor, [Effect]) -> Editor
+runTransform (ed, effs) = case ([ tr | EffTransformImage tr <- effs ], edImage ed) of
+  ([tr], Just idoc) ->
+    let img = idImage idoc
+        annos = toList (adItems (idAnno idoc))
+        res = do
+          base <- if trFlatten tr && not (null annos)
+                    then do
+                      pix <- flattenOnto Nothing identityA (imgW img) (imgH img) (imgPix img) annos
+                      Right img { imgPix = pix }
+                    else Right img
+          case trOp tr of
+            IT.OpTurn t -> IT.applyTurn t base
+            IT.OpResize rw rh -> IT.resize rw rh base
+    in transformDone tr res ed
+  _ -> ed
+
+-- Purely run an EffCropImage emitted by the model (mirroring cropEditorTests).
+runCropSimple :: (Editor, [Effect]) -> (Editor, [Effect])
+runCropSimple (ed, effs) = case ([ cr | EffCropImage cr <- effs ], edImage ed) of
+  ([cr], Just idoc) ->
+    let img = idImage idoc
+        f = crFrame cr
+        (fw, fh) = cropOutSize f
+        res = do
+          pix <- flattenOnto Nothing identityA (imgW img) (imgH img) (imgPix img) (toList (adItems (idAnno idoc)))
+          rotateCrop img { imgPix = pix } (frCx f, frCy f)
+                     (fromIntegral fw / 2, fromIntegral fh / 2) (fw, fh) (frDeci f)
+    in cropResult cr res ed
+  _ -> (ed, [])
+
+------------------------------------------------------------------------------
+-- Unified linear history, byte budget, saved-point tracking
+
+linearHistoryTests :: (String -> Bool -> IO ()) -> IO ()
+linearHistoryTests check = do
+  -- 1. Interleaved annotation -> retouch -> lossless turn -> annotation -> crop -> resize,
+  -- then undo all the way back to original pixels (bit-exact) and redo all the way forward.
+  let img0 = patternImg 80 60
+      ed0 = mkKittyEdit img0
+      pixOf e = fmap (imgPix . idImage) (edImage e)
+      dimsOf e = maybe (0, 0) imageDims (edImage e)
+      -- Step 1: vector annotation (rect far from the Clone stroke below so it stays a vector until Crop)
+      ed1 = case annoCommit (SRect (Pt 55 2) (Pt 75 12) True) (head palette) 2 (anno ed0) of
+              Just ad' -> modAnno (const ad') ed0
+              Nothing  -> ed0
+      -- Step 2: retouch stroke (clone from (50, 30) to (10, 30))
+      ed2a = setRetouchSource (Pt 50 30) (feed ed1 [KChar 's'])
+      (ed2b, effs2) = feedEffs ed2a [picMouse ed2a 10 30 True False, picMouse ed2a 14 30 False False]
+      ed2 = runRetouch (ed2b, effs2)
+      -- Step 3: lossless turn (first undo rect? No, keep rect -> flattened turn; test lossless on separate branch below too)
+      -- Let's do a crop (Step 3), then a lossless TurnCW (Step 4, 0 annotations after crop!), then Resize (Step 5)!
+      ed3a = feed ed2 [KChar 'x', picMouse ed2 20 15 True False, picMouse ed2 60 45 True True, picMouse ed2 60 45 False False]
+      (ed3, _) = runCropSimple (feedEffs ed3a [KEnter])
+      ed4 = runTransform (runAction MARotateCW ed3)
+      ed5 = runTransform (transformImage (IT.OpResize 20 25) ed4)
+  check "hist: interleaved steps advance dims and annotations"
+    (length (items ed1) == 1 && length (items ed2) == 1 && pixOf ed2 /= pixOf ed0
+     && dimsOf ed3 == (40, 30) && null (items ed3)
+     && dimsOf ed4 == (30, 40) && ehSnaps (adUndo (anno ed4)) == 1  -- TurnCW with no annos used lossless StepTurn!
+     && dimsOf ed5 == (20, 25) && ehSnaps (adUndo (anno ed5)) == 2)
+  -- Undo step 5 (Resize) -> back to ed4 bit-exact
+  let u4 = feed ed5 [KCtrlChar 'z']
+  check "hist: undo resize restores rotated pixels bit-exactly" (dimsOf u4 == dimsOf ed4 && pixOf u4 == pixOf ed4)
+  -- Undo step 4 (TurnCW via inverseTurn) -> back to ed3 bit-exact
+  let u3 = feed u4 [KCtrlChar 'z']
+  check "hist: undo lossless turn restores cropped pixels bit-exactly" (dimsOf u3 == dimsOf ed3 && pixOf u3 == pixOf ed3)
+  -- Undo step 3 (Crop) -> back to ed2 bit-exact with its annotation
+  let u2 = feed u3 [KCtrlChar 'z']
+  check "hist: undo crop restores retouched base + vector annotation"
+    (dimsOf u2 == (80, 60) && pixOf u2 == pixOf ed2 && length (items u2) == 1)
+  -- Undo step 2 (Clone retouch) -> back to ed1 (original pixels bit-exact + annotation still there!)
+  let u1 = feed u2 [KCtrlChar 'z']
+  check "hist: undo retouch restores original base pixels bit-exactly while keeping annotation"
+    (pixOf u1 == pixOf ed0 && length (items u1) == 1)
+  -- Undo step 1 (Rect annotation) -> back to ed0, clean!
+  let u0 = feed u1 [KCtrlChar 'z']
+  check "hist: undo annotation returns to original clean picture"
+    (pixOf u0 == pixOf ed0 && null (items u0) && not (edModified u0))
+  -- Redo all 5 steps forward and verify bit-exact match with ed5!
+  let r5 = iterate (\e -> feed e [KCtrlChar 'y']) u0 !! 5
+  check "hist: redo walks all 5 interleaved steps back to the final pixels"
+    (dimsOf r5 == dimsOf ed5 && pixOf r5 == pixOf ed5 && edModified r5)
+
+  -- 2. Byte budget eviction
+  let smallPatch n = case extractPatch (patternImg 20 20) 0 0 10 10 of
+        Right pat -> EditStep n (n + 1) LblHeal (StepRetouch [pat] [pat] Seq.empty Nothing)
+        Left err  -> error err
+      -- Each step has 2 patches of 10*10*4 = 400 bytes -> 800 bytes/step.
+      -- With a 2000-byte budget, pushing 4 steps keeps only the newest 2 (1600 bytes) and reports dropped=True.
+      (h1, d1) = pushEditHistWithin 10 10 2000 (smallPatch 0) emptyEditHist
+      (h2, d2) = pushEditHistWithin 10 10 2000 (smallPatch 1) h1
+      (h3, d3) = pushEditHistWithin 10 10 2000 (smallPatch 2) h2
+      (h4, d4) = pushEditHistWithin 10 10 2000 (smallPatch 3) h3
+  check "hist: byte budget keeps steps while within budget"
+    (not d1 && not d2 && Seq.length (ehSteps h2) == 2 && ehBytes h2 == 1600)
+  check "hist: byte budget evicts oldest steps once exceeded"
+    (d3 && d4 && Seq.length (ehSteps h4) == 2 && ehBytes h4 <= 2000
+     && [ esAfter st | st <- toList (ehSteps h4) ] == [4, 3])
+  let trimmedEd = modAnno (\a -> a { adUndo = h4, adStateId = 4, adHistoryTrimmed = True }) ed0
+      stoppedEd = iterate (\e -> feed e [KCtrlChar 'z']) trimmedEd !! 3
+  check "hist: undo after budget eviction stops with clear message"
+    ("older history was trimmed" `T.isInfixOf` edStatus stoppedEd && "MiB" `T.isInfixOf` edStatus stoppedEd)
+
+  -- 3. Saved-point / dirty tracking across every step kind
+  let markSaved e =
+        let out = ImageOut (ToFile "/tmp/retouch.png" SavePng False) (maybe 0 idEpoch (edImage e)) (savedKey (anno e)) 1
+        in fst (imageOutDone out (Right (10, Nothing)) e { edImageBusy = Just (ImageBusy 1 "") })
+      s0 = markSaved ed0
+  -- 3a. save -> retouch -> undo -> clean -> redo -> dirty
+  let sr1 = runRetouch (feedEffs (setRetouchSource (Pt 50 30) (feed s0 [KChar 's']))
+                          [picMouse s0 10 30 True False, picMouse s0 12 30 False False])
+      srUndo = feed sr1 [KCtrlChar 'z']
+      srRedo = feed srUndo [KCtrlChar 'y']
+  check "dirty: save -> retouch -> undo -> clean -> redo -> dirty"
+    (not (edModified s0) && edModified sr1 && not (edModified srUndo) && edModified srRedo)
+  -- 3b. save -> lossless turn -> undo -> clean -> redo -> dirty
+  let st1 = runTransform (runAction MARotateCCW s0)
+      stUndo = feed st1 [KCtrlChar 'z']
+      stRedo = feed stUndo [KCtrlChar 'y']
+  check "dirty: save -> turn -> undo -> clean -> redo -> dirty"
+    (edModified st1 && not (edModified stUndo) && edModified stRedo)
+  -- 3c. save -> resize -> undo -> clean -> redo -> dirty
+  let sz1 = runTransform (transformImage (IT.OpResize 40 30) s0)
+      szUndo = feed sz1 [KCtrlChar 'z']
+      szRedo = feed szUndo [KCtrlChar 'y']
+  check "dirty: save -> resize -> undo -> clean -> redo -> dirty"
+    (edModified sz1 && not (edModified szUndo) && edModified szRedo)
+  -- 3d. save -> crop -> undo -> clean -> redo -> dirty
+  let sc0 = feed s0 [KChar 'x', KChar ']']
+      (sc1, _) = runCropSimple (feedEffs sc0 [KEnter])
+      scUndo = feed sc1 [KCtrlChar 'z']
+      scRedo = feed scUndo [KCtrlChar 'y']
+  check "dirty: save -> crop -> undo -> clean -> redo -> dirty"
+    (edModified sc1 && not (edModified scUndo) && edModified scRedo)
+
+------------------------------------------------------------------------------
+-- Retouch tools (Clone & Heal): sampling, offsets, live preview, jobs
+
+retouchEditorTests :: (String -> Bool -> IO ()) -> IO ()
+retouchEditorTests check = do
+  let img = twoToneImg   -- 60x40: left green, right blue
+      ed0 = mkKittyEdit img
+      edClone = feed ed0 [KChar 's']
+      edHeal  = feed ed0 [KChar 'h']
+  check "retouch: S picks Clone and H picks Heal"
+    (apTool (edAnnoPrefs edClone) == TClone && apTool (edAnnoPrefs edHeal) == THeal)
+  -- Clone without source refuses and shows not-allowed pointer
+  let (noSrcEd, noSrcEffs) = feedEffs edClone [picMouse edClone 15 20 True False, picMouse edClone 18 20 False False]
+  check "retouch: Clone without source refuses press and starts no draft"
+    ("Clone needs a source" `T.isInfixOf` edStatus noSrcEd
+     && isNothing (adDraft (anno noSrcEd)) && null [ () | EffRetouchImage _ <- noSrcEffs ])
+  let hoverNoSrc = case picMouse edClone 15 20 False True of
+        KMouse me -> me { meButton = MBNone }
+        _         -> error "mouse"
+  check "retouch: Clone without source shows not-allowed pointer, Alt shows cell"
+    (pointerShapeAt hoverNoSrc edClone == "not-allowed"
+     && pointerShapeAt hoverNoSrc { meMods = noMods { modAlt = True } } edClone == "cell")
+  -- Alt+click sets source (SrcPoint)
+  let altClick x y e = case picMouse e x y True False of
+        KMouse me -> KMouse me { meMods = noMods { modAlt = True } }
+        k         -> k
+      edSourced = feed edClone [altClick 45 20 edClone]
+  check "retouch: Alt+click sets SrcPoint and enables crosshair pointer"
+    (case adSrc (anno edSourced) of { Just (SrcPoint (Pt sx sy)) -> abs (sx - 45) < 2 && abs (sy - 20) < 2; _ -> False }
+     && pointerShapeAt hoverNoSrc edSourced == "crosshair"
+     && hasDraftLayerFor (edAnnoPrefs edSourced) (anno edSourced))
+  -- G (WM fallback) arms adPickSrc; Esc cancels; G + click sets source
+  let edArm = feed edClone [KChar 'g']
+  check "retouch: G arms pick-source mode with cell pointer and status"
+    (adPickSrc (anno edArm) && pointerShapeAt hoverNoSrc edArm == "cell"
+     && "Pick source" `isInfixOf` fst (statusRightInfo edArm))
+  let edArmEsc = feed edArm [KEsc]
+  check "retouch: Esc cancels pick-source without leaving edit mode"
+    (not (adPickSrc (anno edArmEsc)) && editingImage edArmEsc)
+  let edPicked = feed edArm [picMouse edArm 45 20 True False]
+  check "retouch: clicking while armed sets source and disarms"
+    (not (adPickSrc (anno edPicked)) && isJust (adSrc (anno edPicked)))
+  -- Aligned offset: first drag locks SrcAligned (dx, dy); second drag keeps same offset!
+  let edDrag1 = feed edSourced [picMouse edSourced 15 20 True False, picMouse edSourced 18 20 True True]
+      tiles1 = case edImage edDrag1 of
+        Just idoc -> retouchPreviewTiles (idImage idoc) (idDen idoc) (imageCrop idoc) 200 133 (idAnno idoc)
+        Nothing   -> []
+  check "retouch: dragging Clone shows live clone preview tiles; the aligned offset waits in the draft"
+    (not (null tiles1)
+     && case adSrc (anno edDrag1) of { Just (SrcPoint _) -> True; _ -> False }
+     && case adDraft (anno edDrag1) of
+          Just d@DRetouch{} -> case drRCommitSrc d of { Just (SrcAligned _) -> True; _ -> False }
+          _ -> False)
+  let (edBusy1, effs1) = feedEffs edDrag1 [picMouse edDrag1 18 20 False False]
+  case [ rr | EffRetouchImage rr <- effs1 ] of
+    [rr1] -> do
+      check "retouch: release emits EffRetouchImage with OpClone offset ~ (+30, 0)"
+        (case rtOp rr1 of { OpClone (dx, dy) -> abs (dx - 30) < 3 && abs dy < 3; _ -> False }
+         && isJust (edImageBusy edBusy1))
+      -- Busy / cancel / stale job paths
+      let (edEsc, effsEsc) = update KEsc edBusy1
+          edCanc = imageOutCancelled (rtReq rr1) edEsc
+      check "retouch: Esc during retouch emits cancel and clears busy + draft"
+        ([ r | EffImageOutCancel r <- effsEsc ] == [rtReq rr1]
+         && isNothing (edImageBusy edCanc) && isNothing (adDraft (anno edCanc)))
+      let staleRr = rr1 { rtReq = rtReq rr1 + 99 }
+          edStale = retouchDone staleRr (Left "ignored") edBusy1
+      check "retouch: stale retouchDone is dropped" (isJust (edImageBusy edStale))
+      -- Valid completion while zoomed in preserves idCrop and copies blue pixels onto green side!
+      let edZoomed = edBusy1 { edImage = fmap (\d -> d { idCrop = Just (5, 5, 40, 30) }) (edImage edBusy1) }
+          edDone1 = runRetouch (edZoomed, effs1)
+          pxAt x y e = case edImage e of
+            Just idoc -> let i = (y * imgW (idImage idoc) + x) * 4; a = imgPix (idImage idoc)
+                         in (a ! i, a ! (i + 1), a ! (i + 2))
+            Nothing   -> (0, 0, 0)
+      check "retouch: valid retouchDone applies blue patch onto green side and preserves zoom"
+        (let (r, g, b) = pxAt 15 20 edDone1 in b > 180 && g < 120 && r < 80
+         && fmap idCrop (edImage edDone1) == Just (Just (5, 5, 40, 30))
+         && annoBaseFixed (anno edDone1))
+      -- Second drag reuses the exact same aligned offset!
+      let (_, effs2) = feedEffs edDone1 [picMouse edDone1 15 30 True False, picMouse edDone1 17 30 False False]
+      check "retouch: second Clone stroke keeps aligned offset"
+        (case [ rtOp rr | EffRetouchImage rr <- effs2 ] of
+           [OpClone (dx2, dy2)] -> case rtOp rr1 of
+             OpClone (dx1, dy1) -> abs (dx2 - dx1) < 1e-6 && abs (dy2 - dy1) < 1e-6
+             _ -> False
+           _ -> False)
+    _ -> check "retouch: release emitted one EffRetouchImage" False
+
+  -- Heal auto (OpSpot) vs Heal from source (OpHeal) + Backspace clears
+  check "retouch: Heal without source says Heal: auto on status bar"
+    ("Heal: auto" `isInfixOf` fst (statusRightInfo edHeal))
+  let edSpotDrag = feed edHeal [picMouse edHeal 15 20 True False, picMouse edHeal 18 20 True True]
+      spotTiles = case edImage edSpotDrag of
+        Just idoc -> retouchPreviewTiles (idImage idoc) (idDen idoc) (imageCrop idoc) 200 133 (idAnno idoc)
+        Nothing   -> []
+      spotCmds = draftLayerCmds Nothing (edAnnoPrefs edSpotDrag) 2.0 (anno edSpotDrag)
+      (_, effsSpot) = feedEffs edSpotDrag [picMouse edSpotDrag 18 20 False False]
+  check "retouch: Spot Heal uses translucent vector mask (no clone preview tiles) and emits OpSpot"
+    (null spotTiles && not (null spotCmds) && [ rtOp rr | EffRetouchImage rr <- effsSpot ] == [OpSpot])
+  let edHealSrc = setRetouchSource (Pt 45 20) edHeal
+      (_, effsHealSrc) = feedEffs edHealSrc [picMouse edHealSrc 15 20 True False, picMouse edHealSrc 17 20 False False]
+  check "retouch: Heal with source says Heal: from source and emits OpHeal"
+    ("Heal: from source" `isInfixOf` fst (statusRightInfo edHealSrc)
+     && case [ rtOp rr | EffRetouchImage rr <- effsHealSrc ] of { [OpHeal _] -> True; _ -> False })
+  let edCleared = feed edHealSrc [KBackspace]
+  check "retouch: Backspace clears source and returns Heal to auto"
+    (isNothing (adSrc (anno edCleared)) && "Heal: auto" `isInfixOf` fst (statusRightInfo edCleared))
+
+  -- Reduced JPEG with refineComing refuses retouch; once retouched, base is pinned
+  let jpegPending = feed (imageLoaded "/tmp/big.jpg" (Decoded [(twoToneImg, 0)] (120, 80) 2 Nothing False)
+                            ((newEditor (24, 120) defaultConfig) { edGfxCaps = True, edGfxKitty = True, edCellPx = Just (10, 20) }))
+                         [KChar 'e', KChar 'h']
+      edRefused = feed jpegPending [picMouse jpegPending 15 20 True False]
+  check "retouch: reduced JPEG with refineComing refuses retouch"
+    ("still being read" `T.isInfixOf` edStatus edRefused && isNothing (adDraft (anno edRefused)))
+
+------------------------------------------------------------------------------
+-- Whole-picture transforms and Resize… dialog
+
+transformAndResizeTests :: (String -> Bool -> IO ()) -> IO ()
+transformAndResizeTests check = do
+  let img = patternImg 80 60
+      ed0 = mkKittyEdit img
+      dimsOf e = maybe (0, 0) imageDims (edImage e)
+      pixOf e = fmap (imgPix . idImage) (edImage e)
+
+  -- Lossless turn (no annotations): emits EffTransformImage with trFlatten=False, busy/cancel/stale, StepTurn undo exact
+  let (edBusy, effs) = runAction MARotateCW ed0
+  case [ tr | EffTransformImage tr <- effs ] of
+    [tr] -> do
+      check "xform: Rotate Right emits EffTransformImage without flatten when no annotations"
+        (trOp tr == IT.OpTurn IT.TurnCW && not (trFlatten tr) && isJust (edImageBusy edBusy))
+      let (edEsc, escEffs) = update KEsc edBusy
+          edCanc = imageOutCancelled (trReq tr) edEsc
+      check "xform: Esc cancels transform job"
+        ([ r | EffImageOutCancel r <- escEffs ] == [trReq tr] && isNothing (edImageBusy edCanc))
+      check "xform: stale transformDone is dropped"
+        (isJust (edImageBusy (transformDone tr { trReq = trReq tr + 5 } (Right img) edBusy)))
+      let edRot = runTransform (edBusy, effs)
+          edUndo = feed edRot [KCtrlChar 'z']
+      check "xform: Rotate Right swaps dims (60x80), uses 0 snapshots, and undo restores bit-exactly"
+        (dimsOf edRot == (60, 80) && ehSnaps (adUndo (anno edRot)) == 0
+         && dimsOf edUndo == (80, 60) && pixOf edUndo == pixOf ed0)
+    _ -> check "xform: Rotate Right emits one EffTransformImage" False
+
+  -- Turn with annotations flattens and keeps a StepBase snapshot
+  let edWithBox = case annoCommit (SRect (Pt 5 5) (Pt 25 25) False) (head palette) 2 (anno ed0) of
+        Just ad' -> modAnno (const ad') ed0
+        Nothing  -> ed0
+      (edFBusy, effsF) = runAction MAFlipH edWithBox
+      edFlipped = runTransform (edFBusy, effsF)
+      edFlipUndo = feed edFlipped [KCtrlChar 'z']
+  check "xform: Flip H with annotations sets trFlatten=True, snapshots, and undo restores annotations"
+    ([ trFlatten tr | EffTransformImage tr <- effsF ] == [True]
+     && null (items edFlipped) && ehSnaps (adUndo (anno edFlipped)) == 1
+     && length (items edFlipUndo) == 1 && pixOf edFlipUndo == pixOf ed0)
+
+  -- Pending crop frame + transform -> applies crop first, then runs transform via cropResult
+  let edPendingCrop = feed ed0 [KChar 'x', KChar ']']
+      (edC1, effsC1) = runAction MARotateCW edPendingCrop
+  check "xform: pending crop + Rotate Right applies crop first with crThen = Just MARotateCW"
+    ([ crThen cr | EffCropImage cr <- effsC1 ] == [Just MARotateCW])
+  let (edC2, effsC2) = runCropSimple (edC1, effsC1)
+  check "xform: cropResult carries on into EffTransformImage"
+    ([ trOp tr | EffTransformImage tr <- effsC2 ] == [IT.OpTurn IT.TurnCW] && isJust (edImageBusy edC2))
+  -- Pending crop frame + Resize… -> applies crop first, then opens DKImageResize seeded with cropped dims
+  let (edR1, effsR1) = runAction MAResizeImage edPendingCrop
+      (edR2, _) = runCropSimple (edR1, effsR1)
+  check "xform: pending crop + Resize opens Resize dialog with cropped dims"
+    ([ crThen cr | EffCropImage cr <- effsR1 ] == [Just MAResizeImage]
+     && fmap dlgKind (edDialog edR2) == Just DKImageResize
+     && fmap (fieldValue 0) (edDialog edR2) == Just (T.pack (show (fst (dimsOf edR2)))))
+  -- Untouched crop frame + Flip V drops frame and runs transform directly
+  let edFreshCrop = feed ed0 [KChar 'x']
+      (_, effsFresh) = runAction MAFlipV edFreshCrop
+  check "xform: untouched crop frame + Flip V drops frame and transforms directly"
+    (null [ () | EffCropImage _ <- effsFresh ]
+     && [ trOp tr | EffTransformImage tr <- effsFresh ] == [IT.OpTurn IT.FlipV])
+
+  -- Resize… dialog field sync & validation
+  let (edDlg0, _) = openResizeDialog ed0
+      valOf i e = maybe "" (fieldValue i) (edDialog e)
+  check "resize: dialog seeds original dims and 100% with Keep aspect ratio on"
+    (fmap dlgKind (edDialog edDlg0) == Just DKImageResize
+     && valOf 0 edDlg0 == "80" && valOf 1 edDlg0 == "60" && valOf 2 edDlg0 == "100")
+  -- Type "40" into pristine Width -> Height becomes 30, Percent becomes 50
+  let edW = feed edDlg0 [KChar '4', KChar '0']
+  check "resize: editing Width with keep-aspect updates Height (30) and Percent (50)"
+    (valOf 0 edW == "40" && valOf 1 edW == "30" && valOf 2 edW == "50")
+  -- Tab to Height, backspace twice, type "90" -> Width becomes 120, Percent becomes 150
+  let edH = feed edW [KTab, KBackspace, KBackspace, KChar '9', KChar '0']
+  check "resize: editing Height with keep-aspect updates Width (120) and Percent (150)"
+    (valOf 0 edH == "120" && valOf 1 edH == "90" && valOf 2 edH == "150")
+  -- Tab to Percent, clear, type "25" -> Width becomes 20, Height becomes 15
+  let edP = feed edH [KTab, KBackspace, KBackspace, KBackspace, KChar '2', KChar '5']
+  check "resize: editing Percent updates both Width (20) and Height (15)"
+    (valOf 0 edP == "20" && valOf 1 edP == "15" && valOf 2 edP == "25")
+  -- Tab to Keep aspect checkbox, Space turns it off; back to Width, change to 50 -> Height stays 15
+  let edFree = feed edP [KTab, KChar ' ', KBackTab, KBackTab, KBackTab, KBackspace, KBackspace, KChar '5', KChar '0']
+  check "resize: unchecking keep-aspect lets Width edit independently"
+    (valOf 0 edFree == "50" && valOf 1 edFree == "15")
+  -- Re-checking keep-aspect snaps Height back from Width (50 -> 38)
+  let edSnap = feed edFree [KTab, KTab, KTab, KChar ' ']
+  check "resize: re-enabling keep-aspect snaps Height to aspect ratio"
+    (valOf 0 edSnap == "50" && valOf 1 edSnap == "38")
+  -- Validation caps
+  check "resize: validateResizeDims rejects 0, non-numeric, >8x up, >256x down, >maxPixels"
+    (isLeft (validateResizeDims (80, 60) "0" "60")
+     && isLeft (validateResizeDims (80, 60) "abc" "60")
+     && isLeft (validateResizeDims (80, 60) "700" "60")
+     && isLeft (validateResizeDims (1000, 1000) "1" "1000")
+     && isLeft (validateResizeDims (10000, 10000) "20000" "20000")
+     && validateResizeDims (80, 60) "40" "30" == Right (40, 30))
+  -- Confirming valid dialog emits EffTransformImage (OpResize 40 30)
+  let (edConfirm, effsConf) = feedEffs edW [KEnter]
+  check "resize: Enter on valid dialog closes it and emits EffTransformImage (OpResize 40 30)"
+    (isNothing (edDialog edConfirm) && [ trOp tr | EffTransformImage tr <- effsConf ] == [IT.OpResize 40 30])
+  -- Confirming invalid dialog (>8x) keeps dialog open with error status
+  let edBad = feed edDlg0 [KChar '9', KChar '9', KChar '9']
+      (edBadRes, effsBad) = feedEffs edBad [KEnter]
+  check "resize: Enter on out-of-cap dims keeps dialog open and reports error"
+    (isJust (edDialog edBadRes) && "Cannot upscale" `T.isInfixOf` edStatus edBadRes
+     && null [ () | EffTransformImage _ <- effsBad ])
+
+------------------------------------------------------------------------------
+-- Image-edit context menu, Edit menu bar pruning, and Eyedropper
+
+ctxMenuAndEyedropperTests :: (String -> Bool -> IO ()) -> IO ()
+ctxMenuAndEyedropperTests check = do
+  let ed0 = mkKittyEdit twoToneImg   -- 60x40: x<30 green (30,200,60), x>=30 blue (40,80,220)
+      labelsOf e = case edCtxMenu e of
+        Just cm -> [ l | CtxItem l _ _ <- cxEntries cm ]
+        Nothing -> []
+      rightClickAt x y e = case picMouse e x y True False of
+        KMouse me -> KMouse me { meButton = MBRight }
+        k         -> k
+
+  -- 1. Right-click on picture opens context menu and drops graphics overlay while open
+  let edMenu = feed ed0 [rightClickAt 10 20 ed0]
+      ls = labelsOf edMenu
+  check "ctx: right-click opens image-edit context menu with point, transform, output & Done items"
+    (isJust (edCtxMenu edMenu)
+     && "Set Source Here" `elem` ls && "Pick Colour Here" `elem` ls
+     && "Rotate Right 90\x00B0" `elem` ls && "Resize\x2026" `elem` ls
+     && "Copy Image" `elem` ls && "Done Editing" `elem` ls
+     && not ("Clear Source" `elem` ls) && not (any ("Undo" `T.isPrefixOf`) ls))
+  check "ctx: graphics overlay yields while context menu is open and returns on Esc"
+    (not (imageOverlayWanted edMenu) && imageOverlayWanted (feed edMenu [KEsc]))
+
+  -- 2. Shift+F10 opens context menu without point actions
+  let edShiftF10 = feed ed0 [KFn 10 noMods { modShift = True }]
+      lsSF = labelsOf edShiftF10
+  check "ctx: Shift+F10 opens image context menu without point-only actions"
+    (isJust (edCtxMenu edShiftF10)
+     && not ("Set Source Here" `elem` lsSF) && not ("Pick Colour Here" `elem` lsSF)
+     && "Rotate Left 90\x00B0" `elem` lsSF && "Done Editing" `elem` lsSF)
+
+  -- 3. Context menu shows Undo/Redo with step labels and Clear Source when set
+  let edHist = feed (setRetouchSource (Pt 45 20)
+                      (runRetouch (feedEffs (feed (case annoCommit (SRect (Pt 5 5) (Pt 15 15) True) (head palette) 2 (anno ed0) of
+                                                     Just a' -> modAnno (const a') ed0; Nothing -> ed0)
+                                                  [KChar 'h'])
+                                            [picMouse ed0 10 20 True False, picMouse ed0 12 20 False False])))
+                    [KCtrlChar 'z']
+      lsHist = labelsOf (feed edHist [rightClickAt 10 20 edHist])
+  check "ctx: shows labelled Undo/Redo and Clear Source when applicable"
+    ("Undo Rect" `elem` lsHist && "Redo Heal" `elem` lsHist && "Clear Source" `elem` lsHist)
+
+  -- 4. Crop mode context menu (untouched vs pending)
+  let edCropFresh = feed ed0 [KChar 'x']
+      edCropPend  = feed edCropFresh [KChar ']']
+      lsCF = labelsOf (feed edCropFresh [rightClickAt 10 20 edCropFresh])
+      lsCP = labelsOf (feed edCropPend  [rightClickAt 10 20 edCropPend])
+  check "ctx: crop mode shows Cancel Crop when untouched, and Apply/Reset/Cancel when pending"
+    ("Cancel Crop" `elem` lsCF && not ("Apply Crop" `elem` lsCF)
+     && "Apply Crop" `elem` lsCP && "Reset Crop" `elem` lsCP && "Cancel Crop" `elem` lsCP)
+
+  -- 5. Executing context menu actions (Set Source Here, Clear Source, Rotate Right, Cancel Crop)
+  let pickEntry lbl e = case edCtxMenu e of
+        Just cm ->
+          let idx = head ([ i | (i, CtxItem l _ _) <- zip [0 ..] (cxEntries cm), l == lbl ] ++ [0])
+              eSel = e { edCtxMenu = Just cm { cxSel = idx } }
+          in update KEnter eSel
+        Nothing -> (e, [])
+      (edSetSrc, _) = pickEntry "Set Source Here" edMenu
+      edMenu2 = feed edSetSrc [rightClickAt 10 20 edSetSrc]
+      (edClrSrc, _) = pickEntry "Clear Source" edMenu2
+      (_, effsRotCtx) = pickEntry "Rotate Right 90\x00B0" edMenu
+      edCropMenu = feed edCropPend [rightClickAt 10 20 edCropPend]
+      (edCropCanc, _) = pickEntry "Cancel Crop" edCropMenu
+  check "ctx: Set Source Here, Clear Source, Rotate Right and Cancel Crop execute cleanly"
+    (isJust (adSrc (anno edSetSrc)) && isNothing (adSrc (anno edClrSrc))
+     && [ trOp tr | EffTransformImage tr <- effsRotCtx ] == [IT.OpTurn IT.TurnCW]
+     && isNothing (adCrop (anno edCropCanc)))
+
+  -- 6. Eyedropper: samples green base pixel, blue base pixel, AND red vector annotation on top!
+  let (edGreen, _) = pickEntry "Pick Colour Here" (feed ed0 [rightClickAt 10 20 ed0])
+      (edBlue, _)  = pickEntry "Pick Colour Here" (feed ed0 [rightClickAt 45 20 ed0])
+      edRedBox = case annoCommit (SRect (Pt 5 5) (Pt 25 35) True) (Rgb 220 40 40) 2 (anno ed0) of
+        Just a' -> modAnno (const a') ed0
+        Nothing -> ed0
+      edPickedRed = pickColorAt (Pt 15 20) edRedBox
+  check "eyedropper: samples base colours and composited vector annotation on top"
+    (apColor (edAnnoPrefs edGreen) == Rgb 30 200 60
+     && apColor (edAnnoPrefs edBlue) == Rgb 40 80 220
+     && apColor (edAnnoPrefs edPickedRed) == Rgb 220 40 40)
+
+  -- 7. Edit menu bar pruning: transforms appear while editing and vanish when viewing
+  let edViewing = fst (toggleImageEdit ed0)
+      editActs e = [ a | (_, a) <- editEntries e ]
+  check "menu: Edit menu shows transforms and Resize while editing, prunes them when viewing"
+    (all (`elem` editActs ed0) [MACropImage, MARotateCCW, MARotateCW, MARotate180, MAFlipH, MAFlipV, MAResizeImage]
+     && all (`notElem` editActs edViewing) [MACropImage, MARotateCCW, MARotateCW, MARotate180, MAFlipH, MAFlipV, MAResizeImage])
+
+------------------------------------------------------------------------------
+-- Toolbar (80 & 120 cols) and Hint bar for Clone & Heal
+
+retouchToolbarAndHintTests :: (String -> Bool -> IO ()) -> IO ()
+retouchToolbarAndHintTests check = do
+  let p = defaultAnnoPrefs
+      main120 = toolbarLayout 119 p Nothing
+      main80  = toolbarLayout 79 p Nothing
+      labelOf it cells = head ([ l | (_, _, i, l, _) <- cells, i == it ] ++ [""])
+      colOf it cells = head ([ c | (c, _, i, _, _) <- cells, i == it ] ++ [-1])
+  check "toolbar: 120-col bar spells out Clone and Heal and both are clickable"
+    ("Clone" `isInfixOf` labelOf (TbTool TClone) main120
+     && "Heal" `isInfixOf` labelOf (TbTool THeal) main120
+     && toolbarHit 119 p Nothing (colOf (TbTool TClone) main120) == Just (TbTool TClone)
+     && toolbarHit 119 p Nothing (colOf (TbTool THeal) main120) == Just (TbTool THeal))
+  check "toolbar: 80-col bar keeps S and H clickable"
+    ("S" `isInfixOf` labelOf (TbTool TClone) main80
+     && "H" `isInfixOf` labelOf (TbTool THeal) main80
+     && toolbarHit 79 p Nothing (colOf (TbTool TClone) main80) == Just (TbTool TClone)
+     && toolbarHit 79 p Nothing (colOf (TbTool THeal) main80) == Just (TbTool THeal))
+  let ed0 = mkKittyEdit twoToneImg
+      edCloneNoSrc = feed ed0 [KChar 's']
+      edCloneSrc   = setRetouchSource (Pt 45 20) edCloneNoSrc
+      edHealAuto   = feed ed0 [KChar 'h']
+      edHealSrc    = setRetouchSource (Pt 45 20) edHealAuto
+      edPick       = feed edCloneNoSrc [KChar 'g']
+      hLabels e = map hintLabel (hintItems e)
+      hKeys e   = map hintKey (hintItems e)
+  check "hints: Clone hints change with source and offer actionable G Source / Bksp Clear"
+    ("Set source" `elem` hLabels edCloneNoSrc && "G" `elem` hKeys edCloneNoSrc
+     && any (\h -> hintKey h == "G" && hintLabel h == "Source" && hintPress h == Just (KChar 'g')) (hintItems edCloneNoSrc)
+     && "Clone" `elem` hLabels edCloneSrc && "Clear" `elem` hLabels edCloneSrc
+     && any (\h -> hintKey h == "Bksp" && hintPress h == Just KBackspace) (hintItems edCloneSrc))
+  check "hints: Heal hints say Heal: auto or Heal: from source in words"
+    ("Heal: auto" `elem` hLabels edHealAuto && not ("Auto" `elem` hLabels edHealAuto)
+     && "Heal: from source" `elem` hLabels edHealSrc && "Auto" `elem` hLabels edHealSrc
+     && not (any (\l -> l `elem` ["PickSrc", "Heal:src", "Heal:auto", "SetSource", "ClearSrc"])
+                 (concatMap hLabels [edCloneNoSrc, edCloneSrc, edHealAuto, edHealSrc, edPick])))
+  check "hints: pick-source mode shows click Set source and actionable Esc Cancel"
+    ("Set source" `elem` hLabels edPick
+     && any (\h -> hintKey h == "Esc" && hintPress h == Just KEsc) (hintItems edPick))
+  -- Every retouch hint row fits the 80-column hint bar whole.
+  let fits80 e = let lay = hintLayout 80 (hintItems e)
+                 in length lay == length (hintItems e)
+                    && and [ w == length (hintKey h) + 1 + length (hintLabel h) | (_, w, h) <- lay ]
+  check "hints: the Clone, Heal and pick-source rows fit 80 columns whole"
+    (all fits80 [edCloneNoSrc, edCloneSrc, edHealAuto, edHealSrc, edPick])
+
+------------------------------------------------------------------------------
+-- Review fixes: reduced-scale resize, caps, the aligned source, the retouch
+-- queue, async undo, GIF frames, the context menu, labels and the dialog.
+
+-- | Run one retouch job the model asked for, as the driver does (patches and
+-- the patched picture), returning the effects too (the next queued stroke).
+landRetouch :: RetouchReq -> Editor -> (Editor, [Effect])
+landRetouch rr ed = case edImage ed of
+  Just idoc ->
+    let res = applyRetouchOnPresented (fontOf (edAnnoFont ed)) (idImage idoc) (idDen idoc)
+                (adItems (idAnno idoc)) (rtBrush rr) (rtPts rr) (rtOp rr)
+    in retouchResult rr res ed
+  Nothing -> (ed, [])
+
+-- | A big picture (one colour) without building a list per pixel.
+flatImg :: Int -> Int -> Word8 -> Image
+flatImg w h v = Image w h "PNG" (listArray (0, w * h * 4 - 1) (replicate (w * h * 4) v))
+
+screenRows :: Editor -> [String]
+screenRows e =
+  let scr = renderEditor e
+      cs = map cellChar (A.elems (scrCells scr))
+      chunk [] = []
+      chunk xs = let (a, b) = splitAt (scrW scr) xs in a : chunk b
+  in chunk cs
+
+reviewFixEditorTests :: (String -> Bool -> IO ()) -> IO ()
+reviewFixEditorTests check = do
+  let kittyEd0 = (newEditor (24, 120) defaultConfig) { edGfxCaps = True, edGfxKitty = True, edCellPx = Just (10, 20) }
+      dimsOf e = maybe (0, 0) imageDims (edImage e)
+      decodedOf e = maybe (0, 0) (\d -> (imgW (idImage d), imgH (idImage d))) (edImage e)
+      denOf e = maybe (0, 0) (\d -> (idDen d, idBaseDen d)) (edImage e)
+      valOf i e = maybe "" (fieldValue i) (edDialog e)
+
+  -- #1: a JPEG held at 1/2. The dialog speaks the picture's own size, and
+  -- the resize builds exactly the size it promised: what Save writes.
+  let jpegEd0 = imageLoaded "/tmp/big.jpg" (Decoded [(patternImg 40 30, 0)] (80, 60) 2 Nothing False) kittyEd0
+      jpegEd = feed (jpegEd0 { edImage = fmap (\d -> d { idDenStuck = True }) (edImage jpegEd0) }) [KChar 'e']
+      (jDlg, _) = openResizeDialog jpegEd
+      jDlgW = feed jDlg [KChar '6', KChar '0']
+      (jBusy, jEffs) = feedEffs jDlgW [KEnter]
+      jResized = runTransform (jBusy, jEffs)
+      jUndo = feed jResized [KCtrlChar 'z']
+  check "resize #1: a reduced JPEG's dialog offers its full size (80x60) and asks 60x45"
+    (denOf jpegEd == (2, 2) && valOf 0 jDlg == "80" && valOf 1 jDlg == "60"
+     && [ trOp tr | EffTransformImage tr <- jEffs ] == [IT.OpResize 60 45])
+  check "resize #1: the result is exactly 60x45 pixels at scale 1 (what Save writes)"
+    (dimsOf jResized == (60, 45) && decodedOf jResized == (60, 45) && denOf jResized == (1, 1))
+  check "resize #1: nothing is refined over the resized pixels, and undo brings back the 1/2 decode"
+    (isNothing (imageRefineWant jResized)
+     && dimsOf jUndo == (80, 60) && decodedOf jUndo == (40, 30) && denOf jUndo == (2, 2)
+     && isNothing (imageRefineWant jUndo))
+  check "resize #1: the decoded pixels bound the upscale (8x of 40x30, not of 80x60)"
+    (isLeft (validateResizeDimsFor (maybe (error "no doc") id (edImage jpegEd)) "640" "480")
+     && validateResizeDimsFor (maybe (error "no doc") id (edImage jpegEd)) "320" "240" == Right (320, 240))
+
+  -- #11: Resize enforces Image.maxDim per side.
+  check "resize #11: a side over 20000 is refused by the dialog"
+    (case validateResizeDims (4000, 1) "20001" "1" of
+       Left e -> "20000" `T.isInfixOf` e
+       Right _ -> False)
+
+  -- #2 / #3: a drag stops growing at the area cap and keeps what it has.
+  let cl0 = DRetouch TClone (Pt 10 10) [Pt 10 10] 1 1.0 40 (OpClone (5, 5)) Nothing (10, 10, 10, 10) False
+      (cl1, cap1) = dragStepRetouch (2100, 2100) 1 (Pt 900 900) cl0
+      (cl2, cap2) = dragStepRetouch (2100, 2100) 1 (Pt 2090 2090) cl1
+  check "clone #2: a drag stops growing at the 4 MP cap, keeping the stroke so far"
+    (not cap1 && drRNPts cl1 == 2 && cap2 && drRNPts cl2 == 2 && drRCapped cl2)
+  -- A big picture seen small with the biggest brush: the brush would be
+  -- ~400 source pixels, so it is clamped, and a drag hits the cap at once.
+  let big = flatImg 2000 1000 200
+      hEd = feed (mkKittyEdit big) (KChar 'h' : replicate 8 (KChar ']'))
+      (hDrag, _) = feedEffs hEd ([picMouse hEd 300 500 True False] ++ [ picMouse hEd x 500 True True | x <- [350, 400 .. 1900] ])
+      (hRel, hEffs) = feedEffs hDrag [picMouse hDrag 1900 500 False False]
+  check "heal #3: a long heal drag stops at the cap with a plain-language warning"
+    ("Heal strokes are limited" `T.isInfixOf` edStatus hDrag && isJust (adDraft (anno hDrag)))
+  check "heal #3: releasing the capped drag applies the stroke so far, with the clamped brush"
+    (case [ rr | EffRetouchImage rr <- hEffs ] of
+       [rr] -> let xs = [ x | Pt x _ <- rtPts rr ] in maximum xs < 1000 && minimum xs <= 305
+                 && brRadius (rtBrush rr) == maxHealBrushRadius
+                 && isJust (edImageBusy hRel)
+       _ -> False)
+  let pBig = defaultAnnoPrefs { apSize = maxSize }
+  check "heal #3: the heal brush is clamped (zoomed far out), clone is not"
+    (retouchRadiusFor THeal 1 pBig 0.05 == maxHealBrushRadius
+     && retouchRadiusFor THeal 2 pBig 0.05 == 2 * maxHealBrushRadius
+     && retouchRadiusFor TClone 1 pBig 0.05 == maxBrushRadius)
+
+  -- #5: the first stroke after sampling holds the aligned offset in its
+  -- draft; Esc or a failure leaves the sampled point as it was.
+  let tEd = mkKittyEdit twoToneImg
+      srcPt = Pt 45 20
+      sEd = setRetouchSource srcPt (feed tEd [KChar 's'])
+      sDrag = feed sEd [picMouse sEd 15 20 True False, picMouse sEd 18 20 True True]
+      sEsc = feed sDrag [KEsc]
+      (sRel, sEffs) = feedEffs sDrag [picMouse sDrag 18 20 False False]
+      sRR = head [ rr | EffRetouchImage rr <- sEffs ]
+      sFail = fst (retouchResult sRR (Left "the job failed") sRel)
+      sCanc = imageOutCancelled (rtReq sRR) (fst (update KEsc sRel))
+      sOk = fst (landRetouch sRR sRel)
+  check "source #5: Esc on the first stroke after sampling keeps the sampled point"
+    (adSrc (anno sDrag) == Just (SrcPoint srcPt) && adSrc (anno sEsc) == Just (SrcPoint srcPt)
+     && isNothing (adDraft (anno sEsc)))
+  check "source #5: a stroke that fails or is cancelled keeps the sampled point"
+    (adSrc (anno sFail) == Just (SrcPoint srcPt) && adSrc (anno sCanc) == Just (SrcPoint srcPt))
+  check "source #5: a stroke that lands locks the aligned offset"
+    (case adSrc (anno sOk) of { Just (SrcAligned _) -> True; _ -> False })
+
+  -- #6: dabs made while a retouch job runs queue (bounded) and all land in
+  -- order, each on the picture the one before it left.
+  let qEd = feed tEd [KChar 'h']
+      dab e x y = feedEffs e [picMouse e x y True False, picMouse e (x + 1) y False False]
+      (q1, qe1) = dab qEd 8 8
+      rq1 = head [ rr | EffRetouchImage rr <- qe1 ]
+      (q2, qe2) = dab q1 50 8
+      (q3, qe3) = dab q2 50 32
+  check "queue #6: dabs during a running heal are queued, not dropped"
+    (null [ () | EffRetouchImage _ <- qe2 ++ qe3 ] && Seq.length (edRetouchQueue q3) == 2
+     && isRetouchBusy q3 && maybe False (("2 queued" `T.isInfixOf`) . ibNote) (edImageBusy q3))
+  let (l1, le1) = landRetouch rq1 q3
+      rq2s = [ rr | EffRetouchImage rr <- le1 ]
+  check "queue #6: when a stroke lands the next queued one starts on the new picture"
+    (case rq2s of
+       [rq2] -> Seq.length (edRetouchQueue l1) == 1 && rtEpoch rq2 == maybe (-1) idEpoch (edImage l1)
+                && rtEpoch rq2 /= rtEpoch rq1
+       _ -> False)
+  let (l2, le2) = landRetouch (head rq2s) l1
+      (l3, le3) = landRetouch (head [ rr | EffRetouchImage rr <- le2 ]) l2
+  check "queue #6: every dab lands, one undo step each"
+    (null [ () | EffRetouchImage _ <- le3 ] && isNothing (edImageBusy l3) && Seq.null (edRetouchQueue l3)
+     && Seq.length (ehSteps (adUndo (anno l3))) == 3)
+  let qFull = foldl (\e i -> fst (dab e (10 + fromIntegral i * 4) 20)) q1 [1 .. maxRetouchQueue + 1 :: Int]
+  check "queue #6: the queue holds at most maxRetouchQueue strokes and says when it is full"
+    (Seq.length (edRetouchQueue qFull) == maxRetouchQueue && "queue full" `T.isInfixOf` edStatus qFull)
+  let qEsc = imageOutCancelled (rtReq rq1) (fst (update KEsc q3))
+  check "queue #6: Esc cancels the running stroke and empties the queue"
+    (isNothing (edImageBusy qEsc) && Seq.null (edRetouchQueue qEsc) && not (isRetouchBusy qEsc))
+
+  -- #17: a release lost mid-stroke (a fresh press arrives): the stroke is
+  -- applied, as the pen's is, and the press starts the next one.
+  let (lost, lostEffs) = feedEffs sDrag [picMouse sDrag 30 30 True False]
+  check "drag #17: a retouch stroke whose release was lost is applied, not dropped"
+    (length [ () | EffRetouchImage _ <- lostEffs ] == 1 && isJust (edImageBusy lost))
+
+  -- #8: a turn's undo on a big picture goes to a job; a small one is inline
+  -- and evaluated; patch undo past retouchSyncPixelsMax goes to a job.
+  let bigBase = BaseImg (Image 3000 2000 "PNG" (listArray (0, -1) [])) [] 0 (3000, 2000) 1 1
+      smallBase = BaseImg (patternImg 80 60) [(patternImg 80 60, 0)] 0 (80, 60) 1 1
+      turned = turnCommitted IT.TurnCW Nothing emptyAnnoDoc
+      smallPatch = either error id (extractPatch (patternImg 80 60) 0 0 4 4)
+      retouched = retouchCommitted LblHeal smallPatch smallPatch emptyAnnoDoc
+  check "undo #8: a large turn or patch undo is sent to a job, a small one is not"
+    (fmap snd (editUndoNeedsJob bigBase turned) `seq`
+       (case editUndoNeedsJob bigBase turned of
+          Just (LblTurn IT.TurnCW, UWApplyTurn IT.TurnCCW Nothing) -> True
+          _ -> False)
+     && (case editUndoNeedsJob bigBase { biImage = Image 1001 1000 "PNG" (listArray (0, -1) []) } retouched of
+           Just (LblHeal, UWApplyPatch _ _) -> True
+           _ -> False)
+     && isNothing (editUndoNeedsJob smallBase turned))
+  let rEd = mkKittyEdit (patternImg 80 60)
+      (rBusy, rEffs) = runAction MARotateCW rEd
+      rTurned = runTransform (rBusy, rEffs)
+      -- the #8 trigger: Ctrl+Z on the turn, Ctrl+C, Esc, in one batch
+      (rU, _) = update (KCtrlChar 'z') rTurned
+      (rC, rCEffs) = update (KCtrlChar 'c') rU
+      (rE, rEEffs) = update KEsc rC
+      rDone = foldl (\e ef -> case ef of { EffImageOutCancel n -> imageOutCancelled n e; _ -> e }) rE rEEffs
+  check "undo #8: Ctrl+Z on a turn, Ctrl+C, Esc leave the picture whole and the editor working"
+    (dimsOf rU == (80, 60) && fmap (imgPix . idImage) (edImage rU) == fmap (imgPix . idImage) (edImage rEd)
+     && not (null [ () | EffImageOut _ <- rCEffs ])
+     && isNothing (edImageBusy rDone) && dimsOf rDone == (80, 60)
+     && dimsOf (feed rDone [KCtrlChar 'y']) == (60, 80))
+  let ubEd = rTurned { edImage = fmap (\d -> d) (edImage rTurned) }
+      ur = UndoReq (edImageReq ubEd + 1) (maybe 0 idEpoch (edImage ubEd)) True (LblTurn IT.TurnCW) (UWApplyTurn IT.TurnCCW Nothing)
+      ubBusy = ubEd { edImageBusy = Just (ImageBusy (urReq ur) "Undoing"), edImageReq = urReq ur }
+      ubBase = either error id (applyTurnToBaseWith IT.TurnCCW Nothing (imageBase (maybe (error "no doc") id (edImage ubEd))))
+      ubDone = undoStepDone ur (Right ubBase) ubBusy
+      ubCanc = imageOutCancelled (urReq ur) (fst (update KEsc ubBusy))
+  check "undo #8: a job-run undo lands as one step; cancelling it changes nothing"
+    (dimsOf ubDone == (80, 60) && isNothing (edImageBusy ubDone) && canRedo (anno ubDone)
+     && dimsOf ubCanc == (60, 80) && isNothing (edImageBusy ubCanc) && canUndo (anno ubCanc))
+
+  -- #14: a pixel edit keeps a GIF's frames for undo.
+  let fA = patternImg 40 30
+      fB = flatImg 40 30 90
+      gEd = feed (imageLoaded "/tmp/anim.gif" (fullDecode [(fA, 100), (fB, 100)]) kittyEd0) [KChar 'e']
+      nFrames e = maybe 0 (length . idFrames) (edImage e)
+      gSrc = setRetouchSource (Pt 30 15) (feed gEd [KChar 's'])
+      (gRel, gEffs) = feedEffs gSrc [picMouse gSrc 8 8 True False, picMouse gSrc 9 8 False False]
+      gCloned = fst (landRetouch (head [ rr | EffRetouchImage rr <- gEffs ]) gRel)
+      gUndo = feed gCloned [KCtrlChar 'z']
+      (gtBusy, gtEffs) = runAction MAFlipH gEd
+      gTurned = runTransform (gtBusy, gtEffs)
+      gtUndo = feed gTurned [KCtrlChar 'z']
+  check "gif #14: a retouch freezes the GIF to its frame, and undo brings every frame back"
+    (nFrames gEd == 2 && nFrames gCloned == 1 && nFrames gUndo == 2)
+  check "gif #14: so does a turn"
+    (nFrames gTurned == 1 && nFrames gtUndo == 2
+     && fmap (imgPix . idImage) (edImage gtUndo) == Just (imgPix fA))
+
+  -- #10: live preview tiles source from the presented image (cloning over a
+  -- drawing covers it; cloning from a drawing copies its pixels).
+  let base60 = flatImg 60 40 30
+      withRedBox = case annoCommit (SRect (Pt 4 4) (Pt 20 20) True) (Rgb 220 40 40) 2 emptyAnnoDoc of
+        Just a -> a
+        Nothing -> emptyAnnoDoc
+      -- Drag Clone from clean area (45, 12) onto the red box centre (12, 12)
+      drOver = DRetouch TClone (Pt 12 12) [Pt 12 12] 1 1.0 5.0 (OpClone (33, 0)) Nothing (12, 12, 12, 12) False
+      -- Drag Clone from red box centre (12, 12) onto clean area (45, 12)
+      drFrom = DRetouch TClone (Pt 45 12) [Pt 45 12] 1 1.0 5.0 (OpClone (-33, 0)) Nothing (45, 45, 12, 12) False
+      pxAt (ox, oy, Image w _ _ px) gx gy =
+        let lx = gx - ox; ly = gy - oy
+        in (px ! ((ly * w + lx) * 4), px ! ((ly * w + lx) * 4 + 1))
+      tOver = retouchPreviewTilesWith Nothing base60 1 (0, 0, 60, 40) 60 40 withRedBox { adDraft = Just drOver }
+      tFrom = retouchPreviewTilesWith Nothing base60 1 (0, 0, 60, 40) 60 40 withRedBox { adDraft = Just drFrom }
+  check "preview #10: cloning over an annotation replaces it in the preview tile; cloning from it copies its colour"
+    (case (tOver, tFrom) of
+       ([to], [tf]) ->
+         -- Centre of drOver (12, 12) now shows clean base (30, 30), while corner outside circle (7, 7) still shows red box!
+         pxAt to 12 12 == (30, 30) && pxAt to 7 7 == (220, 40)
+         -- Centre of drFrom (45, 12) copied the red box (220, 40)!
+         && pxAt tf 45 12 == (220, 40)
+       _ -> False)
+
+  -- #12: on a short terminal the context menu fits and scrolls.
+  let shortEd = feed (imageLoaded "/tmp/short.png" (fullDecode [(twoToneImg, 0)])
+                        ((newEditor (12, 100) defaultConfig) { edGfxCaps = True, edGfxKitty = True, edCellPx = Just (10, 20) }))
+                     [KChar 'e']
+      cOpen = feed shortEd [KFn 10 noMods { modShift = True }]
+      cm0 = maybe (error "no context menu") id (edCtxMenu cOpen)
+      (_, _, ch0, _) = ctxMenuGeom cOpen cm0
+      nItems = length [ () | CtxItem {} <- cxEntries cm0 ]
+      cEnd = feed cOpen (replicate (nItems - 1) (KArrow DDown noMods))
+      cmEnd = maybe (error "no context menu") id (edCtxMenu cEnd)
+      selLabel cm = case drop (cxSel cm) (cxEntries cm) of { (CtxItem l _ _ : _) -> l; _ -> "" }
+      cEndRows = screenRows cEnd
+  check "ctx #12: a menu taller than the terminal is cut to the screen and scrolls"
+    (length (cxEntries cm0) + 2 > 12 && ch0 <= 12 && cxTop cm0 == 0
+     && any ('\9660' `elem`) (screenRows cOpen))
+  check "ctx #12: arrowing to the last row scrolls it into view (drawn and selectable)"
+    (selLabel cmEnd == "Done Editing" && cxTop cmEnd > 0
+     && any ("Done Editing" `isInfixOf`) cEndRows && any ('\9650' `elem`) cEndRows)
+  check "ctx #12: Enter on the scrolled-to row runs it"
+    (not (editingImage (feed cEnd [KEnter])))
+
+  -- #13: the pointer over an open context menu is the menu's, not the canvas's.
+  let tEdMenu = feed tEd [KFn 10 noMods { modShift = True }]
+      hoverMe = case picMouse tEdMenu 10 10 False True of
+        KMouse me -> me { meButton = MBNone }
+        _ -> error "mouse"
+  check "ctx #13: no crosshair over the picture while the context menu is up"
+    (pointerShapeAt hoverMe tEd == "crosshair" && pointerShapeAt hoverMe tEdMenu /= "crosshair")
+
+  -- #15: labels and Backspace.
+  let nEd = case annoCommit (SCounter (Pt 10 10) 1) (Rgb 220 40 40) 8 (anno tEd) of
+        Just a -> modAnno (const a) tEd
+        Nothing -> tEd
+      nMenu = feed nEd [KFn 10 noMods { modShift = True }]
+      nLabels = case edCtxMenu nMenu of
+        Just cm -> [ l | CtxItem l _ _ <- cxEntries cm ]
+        Nothing -> []
+  check "labels #15: the context menu says Undo Number, not Undo Num"
+    ("Undo Number" `elem` nLabels && not ("Undo Num" `elem` nLabels))
+  let penEd = feed tEd [KChar 'p']
+      penBk = feed penEd { edStatus = "" } [KBackspace]
+      healBk = feed (feed tEd [KChar 'h']) { edStatus = "" } [KBackspace]
+  check "labels #15: Backspace with the pen and no source says nothing about retouching"
+    (not ("retouch" `T.isInfixOf` T.toLower (edStatus penBk)) && "source" `T.isInfixOf` T.toLower (edStatus healBk))
+
+  -- #16: the "trimmed" message names every limit, the step count included.
+  let trimEd = modAnno (\a -> a { adHistoryTrimmed = True }) tEd
+      trimMsg = edStatus (feed trimEd [KCtrlChar 'z'])
+  check "undo #16: the trimmed-history note names the 2500-step limit"
+    (maxEditSteps == 2500 && "2500 steps" `T.isInfixOf` trimMsg && "64 MiB" `T.isInfixOf` trimMsg)
+
+  -- #18: with Keep aspect off, Percent follows only while both sides agree.
+  let (rd0, _) = openResizeDialog rEd
+      rdFree = feed rd0 [KTab, KTab, KTab, KChar ' ', KBackTab, KBackTab, KBackTab]
+      rdW = feed rdFree [KBackspace, KBackspace, KChar '4', KChar '0']
+      rdH = feed rdW [KTab, KBackspace, KBackspace, KChar '3', KChar '0']
+  check "resize #18: with Keep aspect off, Percent clears when the sides disagree and follows when they agree"
+    (valOf 0 rdW == "40" && valOf 1 rdW == "60" && valOf 2 rdW == ""
+     && valOf 0 rdH == "40" && valOf 1 rdH == "30" && valOf 2 rdH == "50")
+
+------------------------------------------------------------------------------
+-- Retouching on the presented image (minimal prefix baking, undo/redo, fonts,
+-- queued strokes, reduced JPEG, savedKey, huge annotations)
+
+retouchPresentedTests :: (String -> Bool -> IO ()) -> IO ()
+retouchPresentedTests check = do
+  let pxOf (Image w _ _ px) x y =
+        let o = (y * w + x) * 4 in (px ! o, px ! (o + 1), px ! (o + 2), px ! (o + 3))
+      flattenAll mf img den annos =
+        let d = fromIntegral (max 1 den) :: Double
+            v = scaleA (1 / d) (1 / d)
+        in case flattenOnto mf v (imgW img) (imgH img) (imgPix img) (toList annos) of
+             Right pix -> img { imgPix = pix }
+             Left err  -> error ("flattenAll: " ++ err)
+      commitMany annos ad0 =
+        foldl (\ad (sh, col, w) -> maybe (error "commitMany") id (annoCommit sh col w ad)) ad0 annos
+      remOf baked items0 = either error id (removeBaked baked items0)
+
+  -- 1. Heal (OpSpot & OpHeal) over an annotation removes it and matches healing on P = flattenOnto(base, allAnnos).
+  let base80 = flatImg 80 60 140
+      -- Two annotations: A0 (red box at centre) and A1 (blue box far top-right, outside R)
+      ad2 = commitMany
+              [ (SRect (Pt 34 24) (Pt 46 36) True, Rgb 220 30 30, 2)
+              , (SRect (Pt 68 2) (Pt 78 10) True,  Rgb 30 60 220, 2) ]
+              emptyAnnoDoc
+      fullP = flattenAll Nothing base80 1 (adItems ad2)
+      -- OpHeal from clean left side (15, 30) over centre red box (40, 30)
+      brH = Brush 8.0 0.55
+      ptsH = [Pt 40 30]
+      opH = OpHeal (-25, 0)
+      resHeal = applyRetouchOnPresented Nothing base80 1 (adItems ad2) brH ptsH opH
+      oracleHeal = do
+        (_, a) <- applyRetouch fullP brH ptsH opH
+        applyPatch a fullP
+  check "presented: OpHeal over an annotation bakes only [A0], keeps [A1] vector, and matches P bit-exactly"
+    (case (resHeal, oracleHeal) of
+       (Right (RetouchApplied _ _ img' baked _), Right oracleImg) ->
+         let remItems = remOf baked (adItems ad2)
+             finalPresented = flattenAll Nothing img' 1 remItems
+             (r, g, b, _) = pxOf finalPresented 40 30
+         in Seq.length baked == 1 && Seq.length remItems == 1
+            -- Red box at (40, 30) was healed away to ~140 grey
+            && abs (fromIntegral r - 140 :: Int) <= 3
+            && abs (fromIntegral g - 140 :: Int) <= 3
+            && abs (fromIntegral b - 140 :: Int) <= 3
+            -- Pixel-exact equality with running applyRetouch directly on P!
+            && imgPix finalPresented == imgPix oracleImg
+       _ -> False)
+
+  -- Spot Heal over a small red box removes it and matches OpSpot on P bit-exactly
+  let adSpot = commitMany
+                 [ (SRect (Pt 14 14) (Pt 18 18) True, Rgb 230 20 20, 2)
+                 , (SRect (Pt 68 48) (Pt 78 58) True, Rgb 20 200 40, 2) ]
+                 emptyAnnoDoc
+      fullPSpot = flattenAll Nothing base80 1 (adItems adSpot)
+      brS = Brush 4.0 0.55
+      ptsS = [Pt 16 16]
+      resSpot = applyRetouchOnPresented Nothing base80 1 (adItems adSpot) brS ptsS OpSpot
+      oracleSpot = do
+        (_, a) <- applyRetouch fullPSpot brS ptsS OpSpot
+        applyPatch a fullPSpot
+  check "presented: Spot Heal over a small drawing removes it, keeps distant drawing vector, and matches P bit-exactly"
+    (case (resSpot, oracleSpot) of
+       (Right (RetouchApplied _ _ img' baked _), Right oracleImg) ->
+         let remItems = remOf baked (adItems adSpot)
+             finalPresented = flattenAll Nothing img' 1 remItems
+             (r, g, b, _) = pxOf finalPresented 16 16
+         in Seq.length baked == 1 && Seq.length remItems == 1
+            && abs (fromIntegral r - 140 :: Int) <= 3
+            && abs (fromIntegral g - 140 :: Int) <= 3
+            && abs (fromIntegral b - 140 :: Int) <= 3
+            && imgPix finalPresented == imgPix oracleImg
+       _ -> False)
+
+  -- 2. Clone FROM an annotation copies the annotation's pixels into the destination, bit-exact with P.
+  let brC = Brush 5.0 0.55
+      ptsC = [Pt 16 44]
+      opC = OpClone (24, -14)   -- (16, 44) + (24, -14) = (40, 30) (centre of A0 red box!)
+      resClone = applyRetouchOnPresented Nothing base80 1 (adItems ad2) brC ptsC opC
+      oracleClone = do
+        (_, a) <- applyRetouch fullP brC ptsC opC
+        applyPatch a fullP
+  check "presented: Clone from an annotation copies its pixels, bakes nothing (the source drawing stays a vector) and matches P bit-exactly"
+    (case (resClone, oracleClone) of
+       (Right (RetouchApplied _ _ img' baked _), Right oracleImg) ->
+         let remItems = remOf baked (adItems ad2)
+             finalPresented = flattenAll Nothing img' 1 remItems
+         in Seq.null baked && Seq.length remItems == 2
+            && pxOf finalPresented 16 44 == (220, 30, 30, 255)
+            && imgPix finalPresented == imgPix oracleImg
+       _ -> False)
+
+  -- 3. Only what paints under the stroke: [A0 (far), A1 (hit), A2 (far)] -> bakes [A1], leaves [A0, A2] in order.
+  let ad3 = commitMany
+              [ (SRect (Pt 2 2) (Pt 12 12) True,   Rgb 20 200 20, 2)   -- A0 (far)
+              , (SRect (Pt 34 24) (Pt 46 36) True, Rgb 220 30 30, 2)   -- A1 (hit)
+              , (SRect (Pt 66 46) (Pt 78 58) True, Rgb 30 60 220, 2) ] -- A2 (far, above A1)
+              emptyAnnoDoc
+      fullP3 = flattenAll Nothing base80 1 (adItems ad3)
+      res3 = applyRetouchOnPresented Nothing base80 1 (adItems ad3) brH ptsH opH
+      oracle3 = do
+        (_, a) <- applyRetouch fullP3 brH ptsH opH
+        applyPatch a fullP3
+  check "presented: hitting middle item A1 in [A0, A1, A2] bakes only [A1], keeps [A0, A2] vectors in order, and matches P"
+    (case (res3, oracle3) of
+       (Right (RetouchApplied _ _ img' baked _), Right oracleImg) ->
+         let remItems = remOf baked (adItems ad3)
+             finalPresented = flattenAll Nothing img' 1 remItems
+         in fmap (\(i, a) -> (i, anId a)) baked == Seq.fromList [(1, anId (Seq.index (adItems ad3) 1))]
+            && fmap anId remItems == fmap anId (Seq.fromList [Seq.index (adItems ad3) 0, Seq.index (adItems ad3) 2])
+            && imgPix finalPresented == imgPix oracleImg
+       _ -> False)
+
+  -- Non-intersecting stroke bakes nothing (0 items, no extra cost)
+  let resMiss = applyRetouchOnPresented Nothing base80 1 (adItems ad3) (Brush 3.0 0.55) [Pt 16 48] (OpClone (10, 0))
+  check "presented: non-intersecting retouch bakes 0 annotations and keeps all vectors"
+    (case resMiss of
+       Right (RetouchApplied _ _ _ baked _) -> Seq.null baked
+       Left _ -> False)
+
+  -- 4. One-step undo & redo (both sync editUndo/editRedo and async finishUndoWithBase) + status wording + savedKey
+  let ed0 = mkKittyEdit base80
+      edA = modAnno (const (ad3 { adOn = True })) ed0
+      edSrc = setRetouchSource (Pt 15 30) (feed edA [KChar 'h'])
+      (edBusy, effsH) = feedEffs edSrc [picMouse edSrc 40 30 True False, picMouse edSrc 40 30 False False]
+      edMerged = runRetouch (edBusy, effsH)
+      edUndone = feed edMerged [KCtrlChar 'z']
+      edRedone = feed edUndone [KCtrlChar 'y']
+  check "presented: merging the drawing under the stroke shows a plain status note and leaves the others"
+    (Seq.length (adItems (anno edMerged)) == 2
+     && "Heal merged 1 drawing into the picture (Ctrl+Z restores it)" `T.isInfixOf` edStatus edMerged)
+  check "presented: single-step undo restores original base pixels AND all 3 annotations in order"
+    (fmap (imgPix . idImage) (edImage edUndone) == Just (imgPix base80)
+     && fmap anId (adItems (anno edUndone)) == fmap anId (adItems ad3))
+  check "presented: single-step redo re-bakes the same drawing and restores retouched pixels bit-exactly"
+    (fmap (imgPix . idImage) (edImage edRedone) == fmap (imgPix . idImage) (edImage edMerged)
+     && fmap anId (adItems (anno edRedone)) == fmap anId (adItems (anno edMerged)))
+
+  -- Singular status wording ("1 drawing ... restores it")
+  let ed1A = modAnno (const (ad2 { adOn = True })) ed0
+      ed1Src = setRetouchSource (Pt 15 30) (feed ed1A [KChar 'h'])
+      ed1M = runRetouch (feedEffs ed1Src [picMouse ed1Src 40 30 True False, picMouse ed1Src 40 30 False False])
+  check "presented: merging 1 drawing uses singular status wording"
+    ("Heal merged 1 drawing into the picture (Ctrl+Z restores it)" `T.isInfixOf` edStatus ed1M)
+
+  -- Defensive id-mismatch check on redo
+  let corruptedDoc = (anno edUndone) { adItems = Seq.drop 1 (adItems (anno edUndone)) }
+      baseCur = maybe (error "no img") imageBase (edImage edUndone)
+  check "presented: redo refuses defensively if adItems ids do not match baked items"
+    (case editRedo baseCur corruptedDoc of
+       Just (Left e) -> "out of sync" `isInfixOf` e
+       _ -> False)
+
+  -- Async undo/redo path (finishUndoWithBase) restores and re-strips baked annotations
+  let asyncUndoRes = finishUndoWithBase True baseCur (anno edMerged)
+      asyncRedoRes = case asyncUndoRes of
+        Just (Right (UndoOutcome adU _ _)) -> finishUndoWithBase False baseCur adU
+        _ -> Nothing
+      asyncBadRedo = finishUndoWithBase False baseCur corruptedDoc
+  check "presented: async finishUndoWithBase restores baked items on undo and re-strips on redo (with mismatch guard)"
+    (case (asyncUndoRes, asyncRedoRes, asyncBadRedo) of
+       (Just (Right (UndoOutcome adU _ _)), Just (Right (UndoOutcome adR _ _)), Just (Left _)) ->
+         fmap anId (adItems adU) == fmap anId (adItems ad3)
+         && fmap anId (adItems adR) == fmap anId (adItems (anno edMerged))
+       _ -> False)
+
+  -- Saved-state tracking across baking retouch -> undo -> redo
+  let outKey e = ImageOut (ToFile "/tmp/pres.png" SavePng False) (maybe 0 idEpoch (edImage e)) (savedKey (anno e)) 1
+      edSaved = fst (imageOutDone (outKey edA) (Right (100, Nothing)) edA { edImageBusy = Just (ImageBusy 1 "") })
+      edSavedSrc = setRetouchSource (Pt 15 30) (feed edSaved [KChar 'h'])
+      edAfterBake = runRetouch (feedEffs edSavedSrc [picMouse edSavedSrc 40 30 True False, picMouse edSavedSrc 40 30 False False])
+      edAfterUndo = feed edAfterBake [KCtrlChar 'z']
+      edAfterRedo = feed edAfterUndo [KCtrlChar 'y']
+  check "presented: savedKey tracks clean -> bake-retouch (dirty) -> undo (clean) -> redo (dirty)"
+    (not (edModified edSaved) && edModified edAfterBake && not (edModified edAfterUndo) && edModified edAfterRedo)
+
+  -- 5. Missing font guard: only refuses when an annotation in the baked prefix needs the font
+  let adText = commitMany [(SText (Pt 30 24) "AB", Rgb 220 30 30, 14)] emptyAnnoDoc
+      adBadge = commitMany [(SCounter (Pt 60 44) 7, Rgb 220 30 30, 8)] emptyAnnoDoc
+      -- Intersecting text/badge without font -> refused in applyRetouchOnPresented & editor flow
+      resTextHitNoFont = applyRetouchOnPresented Nothing base80 1 (adItems adText) brS [Pt 34 26] OpSpot
+      resBadgeHitNoFont = applyRetouchOnPresented Nothing base80 1 (adItems adBadge) (Brush 3.0 0.55) [Pt 60 44] (OpClone (-20, 0))
+      edTextNoFont = (modAnno (const (adText { adOn = True })) ed0) { edAnnoFont = FontMissing }
+      edTextNoFontSrc = setRetouchSource (Pt 5 5) (feed edTextNoFont [KChar 's'])
+      edTextHitRefused = runRetouch (feedEffs edTextNoFontSrc [picMouse edTextNoFontSrc 34 26 True False, picMouse edTextNoFontSrc 34 26 False False])
+      -- Far from text/badge without font -> succeeds without baking!
+      resTextFarNoFont = applyRetouchOnPresented Nothing base80 1 (adItems adText) (Brush 2.0 0.55) [Pt 5 5] (OpClone (0, 2))
+      resBadgeFarNoFont = applyRetouchOnPresented Nothing base80 1 (adItems adBadge) (Brush 2.0 0.55) [Pt 5 5] (OpClone (0, 2))
+      edTextFarOk = runRetouch (feedEffs edTextNoFontSrc [picMouse edTextNoFontSrc 5 5 True False, picMouse edTextNoFontSrc 5 5 False False])
+      -- Z-order: text far from the stroke and not overlapping the rect is never
+      -- baked, below or above it: both succeed, baking only the SRect.
+      adTextBelowRect = commitMany
+                          [ (SText (Pt 50 40) "HI", Rgb 220 30 30, 10)
+                          , (SRect (Pt 4 4) (Pt 14 14) True, Rgb 30 60 220, 2) ]
+                          emptyAnnoDoc
+      adRectBelowText = commitMany
+                          [ (SRect (Pt 4 4) (Pt 14 14) True, Rgb 30 60 220, 2)
+                          , (SText (Pt 50 40) "HI", Rgb 220 30 30, 10) ]
+                          emptyAnnoDoc
+      resBelowHit = applyRetouchOnPresented Nothing base80 1 (adItems adTextBelowRect) (Brush 3.0 0.55) [Pt 9 9] (OpClone (12, 0))
+      resAboveHit = applyRetouchOnPresented Nothing base80 1 (adItems adRectBelowText) (Brush 3.0 0.55) [Pt 9 9] (OpClone (12, 0))
+      -- With loaded font: text bakes and heals cleanly
+      edTextFont = withFont (modAnno (const (adText { adOn = True })) ed0)
+      edTextFontSrc = setRetouchSource (Pt 5 5) (feed edTextFont [KChar 'h'])
+      edTextHealed = runRetouch (feedEffs edTextFontSrc [picMouse edTextFontSrc 34 22 True False, picMouse edTextFontSrc 34 22 False False])
+  check "presented: missing font refuses retouch overlapping text or badge (leaving picture and items intact)"
+    (isLeft resTextHitNoFont && isLeft resBadgeHitNoFont
+     && "font is not loaded" `T.isInfixOf` edStatus edTextHitRefused
+     && Seq.length (adItems (anno edTextHitRefused)) == 1
+     && fmap (imgPix . idImage) (edImage edTextHitRefused) == Just (imgPix base80))
+  check "presented: missing font ALLOWS retouch far from text or badge without baking them"
+    (case (resTextFarNoFont, resBadgeFarNoFont) of
+       (Right (RetouchApplied _ _ _ b1 _), Right (RetouchApplied _ _ _ b2 _)) ->
+         Seq.null b1 && Seq.null b2
+         && Seq.length (adItems (anno edTextFarOk)) == 1
+         && "Clone applied" `T.isInfixOf` edStatus edTextFarOk
+       _ -> False)
+  check "presented: missing font allows [SText far, SRect hit] and [SRect hit, SText far], baking only the rect"
+    ((case resBelowHit of
+        Right (RetouchApplied _ _ _ baked _) -> fmap (anId . snd) baked == fmap anId (Seq.drop 1 (adItems adTextBelowRect))
+        Left _ -> False)
+     && case resAboveHit of
+          Right (RetouchApplied _ _ _ baked _) -> Seq.length baked == 1
+          Left _ -> False)
+  check "presented: text annotation WITH loaded font bakes and heals cleanly"
+    (null (items edTextHealed) && "merged 1 drawing" `T.isInfixOf` edStatus edTextHealed)
+
+  -- 6. Queued strokes bake sequentially against updated picture
+  let adQ = commitMany
+              [ (SRect (Pt 10 10) (Pt 18 18) True, Rgb 220 30 30, 2)   -- A0
+              , (SRect (Pt 60 40) (Pt 68 48) True, Rgb 30 60 220, 2) ] -- A1
+              emptyAnnoDoc
+      edQ0 = setRetouchSource (Pt 40 14) (feed (modAnno (const (adQ { adOn = True })) ed0) [KChar 's'])
+      -- Stroke 1: Clone clean (40,14) over A0 (14,14)
+      (edQ1, eQ1) = feedEffs edQ0 [picMouse edQ0 14 14 True False, picMouse edQ0 14 14 False False]
+      rq1 = head [ rr | EffRetouchImage rr <- eQ1 ]
+      -- Stroke 2 queued while Stroke 1 runs: Clone over A1 (64, 44) (offset +26, 0 -> src (90,44) clamped clean edge)
+      (edQ2, eQ2) = feedEffs edQ1 [picMouse edQ1 64 44 True False, picMouse edQ1 64 44 False False]
+      (edL1, eL1) = landRetouch rq1 edQ2
+      rq2 = head [ rr | EffRetouchImage rr <- eL1 ]
+      (edL2, eL2) = landRetouch rq2 edL1
+      edQU1 = feed edL2 [KCtrlChar 'z']
+      edQU2 = feed edQU1 [KCtrlChar 'z']
+  check "presented: queued strokes bake sequentially (stroke 1 bakes A0, stroke 2 bakes A1) and undo restores both"
+    (null [ () | EffRetouchImage _ <- eQ2 ]
+     && Seq.length (adItems (anno edL1)) == 1
+     && null (items edL2) && null eL2
+     && Seq.length (adItems (anno edQU1)) == 1
+     && fmap anId (adItems (anno edQU2)) == fmap anId (adItems adQ)
+     && fmap (imgPix . idImage) (edImage edQU2) == Just (imgPix base80))
+
+  -- 7. Reduced-scale JPEG (idDen = 2): full-res annotations baked at 1/2 base scale match flattenOnto
+  let baseHalf = flatImg 40 30 150   -- represents 80x60 full-res at idDen = 2
+      adFull = commitMany
+                 [ (SRect (Pt 20 20) (Pt 40 40) True, Rgb 220 30 30, 4)   -- full-res [20..40], base [10..20]
+                 , (SRect (Pt 68 48) (Pt 78 58) True, Rgb 30 60 220, 4) ] -- full-res [68..78], base [34..39]
+                 emptyAnnoDoc
+      fullPHalf = flattenAll Nothing baseHalf 2 (adItems adFull)
+      resHalf = applyRetouchOnPresented Nothing baseHalf 2 (adItems adFull) (Brush 8.0 0.55) [Pt 30 30] (OpClone (-24, 0))
+      oracleHalf = do
+        (_, a) <- applyRetouch fullPHalf (Brush 4.0 0.55) [Pt 15 15] (OpClone (-12, 0))
+        applyPatch a fullPHalf
+  check "presented: reduced-scale JPEG (idDen=2) bakes full-res annotation at 1/2 scale matching flattenOnto"
+    (case (resHalf, oracleHalf) of
+       (Right (RetouchApplied bP _ img' baked _), Right oracleImg) ->
+         let remItems = remOf baked (adItems adFull)
+             finalPres = flattenAll Nothing img' 2 remItems
+         in Seq.length baked == 1 && Seq.length remItems == 1
+            && imgPix finalPres == imgPix oracleImg
+            && case applyPatches bP img' of
+                 Right restored -> imgPix restored == imgPix baseHalf
+                 Left _ -> False
+       _ -> False)
+
+  -- 8. Undo storage follows what changed: a stroke baking a tiny drawing in
+  --    the corner of a >1 MP picture stores small patches (not the drawings'
+  --    union box), while one whose change covers most of the picture shares
+  --    whole-image patches, accounted honestly.
+  let bigW = 1024; bigH = 1000   -- 1,024,000 px > retouchSyncPixelsMax (1,000,000)
+      bigPix = runSTUArray (newArray (0, bigW * bigH * 4 - 1) 120)
+      bigBase = Image bigW bigH "PNG" bigPix
+      bigBox = commitMany
+                 [ (SRect (Pt 0 0) (Pt 6 6) True, Rgb 220 30 30, 2)
+                 , (SRect (Pt 1018 994) (Pt 1024 1000) True, Rgb 30 60 220, 2) ]
+                 emptyAnnoDoc
+      resBig = applyRetouchOnPresented Nothing bigBase 1 (adItems bigBox) (Brush 4.0 0.55) [Pt 1020 996] (OpClone (-40, 0))
+      uarrEq :: UArray Int Word8 -> UArray Int Word8 -> Bool
+      uarrEq u1 u2 = bounds u1 == bounds u2 && go 0
+        where
+          !n = snd (bounds u1) + 1
+          go !i | i >= n = True
+                | unsafeAt u1 i /= unsafeAt u2 i = False
+                | otherwise = go (i + 1)
+  check "presented: baking a tiny corner drawing on a >1 MP picture stores small patches and restores exactly"
+    (case resBig of
+       Right (RetouchApplied bP aP img' baked _) ->
+         let st = EditStep 0 1 LblClone (StepRetouch bP aP baked Nothing)
+         in fmap fst baked == Seq.fromList [1]
+            && not (null bP) && length bP == length aP
+            && stepBytes st == 2 * sum (map patchBytes bP)
+            && stepBytes st < 64 * 1024
+            && case applyPatches bP img' of
+                 Right restored -> uarrEq (imgPix restored) (imgPix bigBase)
+                 Left _ -> False
+       Left _ -> False)
+  let fillBox = commitMany [(SRect (Pt 0 0) (Pt 1024 1000) True, Rgb 220 30 30, 2)] emptyAnnoDoc
+      resFill = applyRetouchOnPresented Nothing bigBase 1 (adItems fillBox) (Brush 4.0 0.55) [Pt 500 500] (OpClone (-40, 0))
+  check "presented: a change covering most of a >1 MP picture shares whole-image patches and accounts honestly"
+    (case resFill of
+       Right (RetouchApplied [bP] [aP] img' baked _) ->
+         let st = EditStep 0 1 LblClone (StepRetouch [bP] [aP] baked Nothing)
+         in Seq.length baked == 1
+            && pX bP == 0 && pY bP == 0 && pW bP == bigW && pH bP == bigH
+            && pW aP == bigW && pH aP == bigH
+            && stepBytes st == bigW * bigH * 8
+            && case applyPatch bP img' of
+                 Right restored -> uarrEq (imgPix restored) (imgPix bigBase)
+                 Left _ -> False
+       _ -> False)
+
+  -- 8b. The review's over-baking cases: only drawings that paint where the
+  --     stroke writes are baked, so small dabs never merge everything.
+  let revW = 1200; revH = 900
+      revBase = Image revW revH "PNG" (runSTUArray (newArray (0, revW * revH * 4 - 1) 130))
+      -- ten small dots; Spot Heal on the newest
+      dots = commitMany
+               [ (SEllipse (Pt (fromIntegral (60 + 100 * k)) 450) (Pt (fromIntegral (72 + 100 * k)) 462) True, Rgb 230 20 20, 2)
+               | k <- [0 .. 9 :: Int] ]
+               emptyAnnoDoc
+      resDots = applyRetouchOnPresented Nothing revBase 1 (adItems dots) (Brush 12.5 0.55) [Pt 966 456] OpSpot
+      -- a long diagonal arrow; a Clone dab inside its box but ~480 px from the shaft
+      arrow = commitMany [(SArrow (Pt 10 10) (Pt 1190 890), Rgb 230 20 20, 6)] emptyAnnoDoc
+      resArrow = applyRetouchOnPresented Nothing revBase 1 (adItems arrow) (Brush 7.5 0.55) [Pt 1000 150] (OpClone (-30, 0))
+      -- eight nested box outlines; one Clone dab in the empty centre
+      nested = commitMany
+                 [ (SRect (Pt (fromIntegral (40 * k)) (fromIntegral (30 * k)))
+                          (Pt (fromIntegral (revW - 40 * k)) (fromIntegral (revH - 30 * k))) False, Rgb 230 20 20, 4)
+                 | k <- [1 .. 8 :: Int] ]
+                 emptyAnnoDoc
+      resNested = applyRetouchOnPresented Nothing revBase 1 (adItems nested) (Brush 10 0.55) [Pt 600 450] (OpClone (-20, 0))
+      small r = case r of
+        Right (RetouchApplied bP aP _ baked _) ->
+          Just (Seq.length baked, 2 * sum (map patchBytes bP) == sum (map patchBytes bP ++ map patchBytes aP)
+                                  && sum (map patchBytes bP) <= 64 * 64 * 4)
+        Left _ -> Nothing
+  check "presented: Spot Heal on the newest of ten small dots bakes only that dot, with patches the size of the dab"
+    (case resDots of
+       Right (RetouchApplied bP _ _ baked _) ->
+         fmap fst baked == Seq.fromList [9] && sum (map patchBytes bP) <= 64 * 64 * 4
+       Left _ -> False)
+  check "presented: a Clone dab inside a diagonal arrow's box but far from its shaft bakes nothing"
+    (small resArrow == Just (0, True))
+  check "presented: a Clone dab in the empty centre of eight nested box outlines bakes nothing"
+    (small resNested == Just (0, True))
+  let edNested = modAnno (const (nested { adOn = True })) (mkKittyEdit revBase)
+      edNSrc = setRetouchSource (Pt 580 450) (feed edNested [KChar 's'])
+      edNDone = runRetouch (feedEffs edNSrc [picMouse edNSrc 600 450 True False, picMouse edNSrc 600 450 False False])
+  check "presented: that dab merges no drawing and keeps the whole undo history"
+    (Seq.length (adItems (anno edNDone)) == 8
+     && not (adHistoryTrimmed (anno edNDone))
+     && Seq.length (ehSteps (adUndo (anno edNDone))) == Seq.length (ehSteps (adUndo nested)) + 1
+     && "Clone applied" `T.isInfixOf` edStatus edNDone
+     && not ("merged" `T.isInfixOf` edStatus edNDone))
+
+  -- Heal over the innermost outline's left edge: that outline is baked and
+  -- none of the seven around it (their paint never meets it), and the
+  -- overlap tests render nothing: only cells both outlines reach are drawn.
+  let resInner = applyRetouchOnPresented Nothing revBase 1 (adItems nested) (Brush 6 0.55) [Pt 320 400, Pt 320 500] (OpHeal (-15, 0))
+      bigOutline k = annoCmds Nothing (Anno k (SRect (Pt (fromIntegral (240 * k)) (fromIntegral (160 * k)))
+                                                       (Pt (fromIntegral (6000 - 240 * k)) (fromIntegral (4000 - 160 * k))) False) (Rgb 230 20 20) 8)
+      crossing = annoCmds Nothing (Anno 9 (SLine (Pt 0 2000) (Pt 6000 2000)) (Rgb 0 0 0) 4)
+  check "presented: Heal over the innermost of eight nested outlines bakes only that outline"
+    (case resInner of
+       Right (RetouchApplied bP _ _ baked _) ->
+         fmap fst baked == Seq.fromList [7] && sum (map patchBytes bP) < 1024 * 1024
+       Left _ -> False)
+  check "presented: overlap of two 24 MP nested outlines is decided without rendering"
+    (cmdsOverlapInRect identityA (bigOutline 2) (bigOutline 1) (480, 320, 5040, 3360) 0 == Right (False, 0))
+  check "presented: a line across an outline overlaps it, rendering only the cells both reach"
+    (case cmdsOverlapInRect identityA crossing (bigOutline 1) (0, 0, 6000, 4000) (64 * 1024) of
+       Right (True, spent) -> spent > 0 && spent < 64 * 1024
+       _ -> False)
+
+  -- 8c. z-order closure: a drawing under a baked one that overlaps it is baked
+  --     too; one whose box overlaps but whose paint does not stays a vector.
+  --     Inside the write box the result is retouching P; outside, the
+  --     presented picture is unchanged (exactly here: nothing unbaked lies
+  --     over anything baked).
+  let zAd = commitMany
+              [ (SRect (Pt 20 20) (Pt 40 40) True, Rgb 20 200 20, 2)    -- A: under B, overlaps it at (30..40, 30..40)
+              , (SRect (Pt 50 38) (Pt 56 46) True, Rgb 200 200 20, 2)   -- C: inside B's box, B's paint does not reach it
+              , (SRect (Pt 30 30) (Pt 75 55) False, Rgb 220 30 30, 3)   -- B: an outline, hit by the stroke on its right side
+              , (SRect (Pt 2 50) (Pt 8 58) True, Rgb 30 60 220, 2) ]    -- D: far, on top
+              emptyAnnoDoc
+      zP = flattenAll Nothing base80 1 (adItems zAd)
+      zRes = applyRetouchOnPresented Nothing base80 1 (adItems zAd) (Brush 3.0 0.55) [Pt 75 45] (OpClone (0, -3))
+      zOracle = do
+        (_, a) <- applyRetouch zP (Brush 3.0 0.55) [Pt 75 45] (OpClone (0, -3))
+        applyPatch a zP
+  check "presented: closure bakes the drawing under a baked one that overlaps it, not one whose paint does not"
+    (case (zRes, zOracle) of
+       (Right (RetouchApplied _ _ img' baked _), Right oracleImg) ->
+         let remItems = remOf baked (adItems zAd)
+             finalPresented = flattenAll Nothing img' 1 remItems
+         in fmap fst baked == Seq.fromList [0, 2]
+            && fmap anId remItems == fmap anId (Seq.fromList [Seq.index (adItems zAd) 1, Seq.index (adItems zAd) 3])
+            && imgPix finalPresented == imgPix oracleImg
+       _ -> False)
+  check "presented: the tile-rendered presented picture matches flattenOnto"
+    (imgPix (presentedImage Nothing base80 1 (adItems zAd)) == imgPix zP)
+
+  -- 9. Over-cap strokes (strokeBoxFits == False) with intersecting annotations
+  --    always return the exact same Left refusal as applyRetouch (never silently
+  --    retouching the base under annotations).
+  let healCapW = 500; healCapH = 500  -- 250,000 px > maxHealPixels (200,000)
+      healCapImg = Image healCapW healCapH "PNG" (runSTUArray (newArray (0, healCapW * healCapH * 4 - 1) 128))
+      healCapBox = commitMany [(SRect (Pt 10 10) (Pt 30 30) True, Rgb 220 30 30, 2)] emptyAnnoDoc
+      overHealPts = [Pt 5 5, Pt 495 495]
+      overHealBr  = Brush 8.0 0.55
+      resOverHealPres  = applyRetouchOnPresented Nothing healCapImg 1 (adItems healCapBox) overHealBr overHealPts (OpHeal (0, 0))
+      resOverHealPlain = applyRetouch healCapImg overHealBr overHealPts (OpHeal (0, 0))
+      resOverSpotPres  = applyRetouchOnPresented Nothing healCapImg 1 (adItems healCapBox) overHealBr overHealPts OpSpot
+      resOverSpotPlain = applyRetouch healCapImg overHealBr overHealPts OpSpot
+      cloneCapW = 2050; cloneCapH = 2050  -- 4,202,500 px > maxRetouchPixels (4,194,304)
+      cloneCapImg = Image cloneCapW cloneCapH "PNG" (runSTUArray (newArray (0, cloneCapW * cloneCapH * 4 - 1) 128))
+      cloneCapBox = commitMany [(SRect (Pt 10 10) (Pt 30 30) True, Rgb 220 30 30, 2)] emptyAnnoDoc
+      overClonePts = [Pt 2 2, Pt 2048 2048]
+      overCloneBr  = Brush 8.0 0.55
+      resOverClonePres  = applyRetouchOnPresented Nothing cloneCapImg 1 (adItems cloneCapBox) overCloneBr overClonePts (OpClone (0, 0))
+      resOverClonePlain = applyRetouch cloneCapImg overCloneBr overClonePts (OpClone (0, 0))
+  check "presented: over-cap Heal/Spot with annotations returns exact same Left as applyRetouch (never silent base edit)"
+    (case (resOverHealPres, resOverHealPlain, resOverSpotPres, resOverSpotPlain) of
+       (Left e1, Left e2, Left e3, Left e4) -> e1 == e2 && e3 == e4 && "limited to" `isInfixOf` e1
+       _ -> False)
+  check "presented: over-cap Clone with annotations returns exact same Left as applyRetouch (never silent base edit)"
+    (case (resOverClonePres, resOverClonePlain) of
+       (Left e1, Left e2) -> e1 == e2 && "limited to" `isInfixOf` e1
+       _ -> False)
+
+  -- 10. Reduced decode scale (idDen = 2) with a text annotation (both with loaded font and without)
+  let mTestFont = case parseFont ttFont of { Right f -> Just (AnnoFont 0 f); Left _ -> Nothing }
+      adHalfText = commitMany [(SText (Pt 24 20) "AB", Rgb 220 30 30, 16)] emptyAnnoDoc
+      fullPHalfText = flattenAll mTestFont baseHalf 2 (adItems adHalfText)
+      resHalfText = applyRetouchOnPresented mTestFont baseHalf 2 (adItems adHalfText) (Brush 8.0 0.55) [Pt 32 28] (OpClone (-24, 0))
+      oracleHalfText = do
+        (_, a) <- applyRetouch fullPHalfText (Brush 4.0 0.55) [Pt 16 14] (OpClone (-12, 0))
+        applyPatch a fullPHalfText
+      resHalfTextNoFontHit = applyRetouchOnPresented Nothing baseHalf 2 (adItems adHalfText) (Brush 8.0 0.55) [Pt 32 28] (OpClone (-24, 0))
+      resHalfTextNoFontFar = applyRetouchOnPresented Nothing baseHalf 2 (adItems adHalfText) (Brush 4.0 0.55) [Pt 6 6] (OpClone (0, 4))
+  check "presented: reduced-scale decode (idDen=2) with text annotation bakes at 1/2 scale matching flattenOnto"
+    (isJust mTestFont
+     && case (resHalfText, oracleHalfText) of
+          (Right (RetouchApplied bP _ img' baked _), Right oracleImg) ->
+            Seq.length baked == 1
+            && imgPix img' == imgPix oracleImg
+            && case applyPatches bP img' of
+                 Right restored -> imgPix restored == imgPix baseHalf
+                 Left _ -> False
+          _ -> False)
+  check "presented: reduced-scale decode (idDen=2) with missing font refuses overlapping text and allows far stroke"
+    (isLeft resHalfTextNoFontHit
+     && case resHalfTextNoFontFar of
+          Right (RetouchApplied _ _ _ baked _) -> Seq.null baked
+          Left _ -> False)
+
+  -- 11. Animated GIF (3 frames, idFrame = 1) + baked annotation: collapses frames, undo restores frames + idFrame + items
+  let gifF0 = flatImg 80 60 50
+      gifF1 = flatImg 80 60 140
+      gifF2 = flatImg 80 60 210
+      gifKitty0 = (newEditor (24, 120) defaultConfig) { edGfxCaps = True, edGfxKitty = True, edCellPx = Just (10, 20) }
+      gifLoaded = imageLoaded "/tmp/anim-bake.gif" (fullDecode [(gifF0, 100), (gifF1, 120), (gifF2, 80)]) gifKitty0
+      gifAt1 = gifLoaded { edImage = fmap (\d -> d { idImage = gifF1, idFrame = 1 }) (edImage gifLoaded) }
+      gifEdit0 = modAnno (const (ad2 { adOn = True })) (feed gifAt1 [KChar 'e'])
+      gifSrc = setRetouchSource (Pt 15 30) (feed gifEdit0 [KChar 'h'])
+      gifBaked = runRetouch (feedEffs gifSrc [picMouse gifSrc 40 30 True False, picMouse gifSrc 40 30 False False])
+      gifUndone = feed gifBaked [KCtrlChar 'z']
+      gifRedone = feed gifUndone [KCtrlChar 'y']
+  check "presented: animated GIF baking retouch collapses frames; undo restores all frames, idFrame, pixels, and items; redo re-collapses"
+    (fmap (length . idFrames) (edImage gifEdit0) == Just 3
+     && fmap idFrame (edImage gifEdit0) == Just 1
+     && fmap (length . idFrames) (edImage gifBaked) == Just 1
+     && fmap idFrame (edImage gifBaked) == Just 0
+     && Seq.length (adItems (anno gifBaked)) == 1
+     && fmap (length . idFrames) (edImage gifUndone) == Just 3
+     && fmap idFrame (edImage gifUndone) == Just 1
+     && fmap (imgPix . idImage) (edImage gifUndone) == Just (imgPix gifF1)
+     && fmap anId (adItems (anno gifUndone)) == fmap anId (adItems ad2)
+     && fmap (length . idFrames) (edImage gifRedone) == Just 1
+     && fmap idFrame (edImage gifRedone) == Just 0
+     && fmap anId (adItems (anno gifRedone)) == fmap anId (adItems (anno gifBaked))
+     && fmap (imgPix . idImage) (edImage gifRedone) == fmap (imgPix . idImage) (edImage gifBaked))
+
+  -- 12. Queued strokes where Stroke 1 bakes an item that Stroke 2 would also have intersected
+  let edQo0 = setRetouchSource (Pt 15 30) (feed (modAnno (const (ad2 { adOn = True })) ed0) [KChar 's'])
+      -- Stroke 1: Clone clean (15, 30) over centre red box A0 (40, 30) -> bakes A0 and paints (40,30) grey (140)
+      (edQo1, eQo1) = feedEffs edQo0 [picMouse edQo0 40 30 True False, picMouse edQo0 40 30 False False]
+      rqo1 = head [ rr | EffRetouchImage rr <- eQo1 ]
+      -- Stroke 2 (queued while Stroke 1 runs): also targets (40, 30) (would also have intersected A0!),
+      -- cloning (15, 30) -> (41, 30) (same aligned offset -25, 0)
+      (edQo2, eQo2) = feedEffs edQo1 [picMouse edQo1 41 30 True False, picMouse edQo1 41 30 False False]
+      (edLo1, eLo1) = landRetouch rqo1 edQo2
+      rqo2 = head [ rr | EffRetouchImage rr <- eLo1 ]
+      (edLo2, eLo2) = landRetouch rqo2 edLo1
+      edQoU1 = feed edLo2 [KCtrlChar 'z']
+      edQoU2 = feed edQoU1 [KCtrlChar 'z']
+      edQoR1 = feed edQoU2 [KCtrlChar 'y']
+      edQoR2 = feed edQoR1 [KCtrlChar 'y']
+  check "presented: queued stroke 2 intersecting already-baked item from stroke 1 bakes 0 items, keeps A1 vector, and undoes/redoes cleanly"
+    (null [ () | EffRetouchImage _ <- eQo2 ]
+     && Seq.length (adItems (anno edLo1)) == 1
+     && Seq.length (adItems (anno edLo2)) == 1
+     && null eLo2
+     && "Clone applied" `T.isInfixOf` edStatus edLo2
+     && Seq.length (adItems (anno edQoU1)) == 1
+     && fmap anId (adItems (anno edQoU2)) == fmap anId (adItems ad2)
+     && fmap (imgPix . idImage) (edImage edQoU2) == Just (imgPix base80)
+     && fmap (imgPix . idImage) (edImage edQoR2) == fmap (imgPix . idImage) (edImage edLo2)
+     && fmap anId (adItems (anno edQoR2)) == fmap anId (adItems (anno edLo2)))
+
+  -- 13. Save right after a baking stroke writes the expected pixels and updates savedKey/dirty state
+  let edSaveSrc = setRetouchSource (Pt 15 30) (feed (modAnno (const (ad2 { adOn = True })) ed0) [KChar 'h'])
+      edSaveBaked = runRetouch (feedEffs edSaveSrc [picMouse edSaveSrc 40 30 True False, picMouse edSaveSrc 40 30 False False])
+      savedOut = ImageOut (ToFile "/tmp/pres-after-bake.png" SavePng False)
+                          (maybe 0 idEpoch (edImage edSaveBaked)) (savedKey (anno edSaveBaked)) 1
+      edSaveDone = fst (imageOutDone savedOut (Right (200, Nothing)) edSaveBaked { edImageBusy = Just (ImageBusy 1 "") })
+      edSaveUndo = feed edSaveDone [KCtrlChar 'z']
+      edSaveRedo = feed edSaveUndo [KCtrlChar 'y']
+      saveDecoded = do
+        idoc <- maybe (Left "no img") Right (edImage edSaveBaked)
+        let img = idImage idoc
+            annos = toList (adItems (idAnno idoc))
+        flatPix <- flattenOnto Nothing identityA (imgW img) (imgH img) (imgPix img) annos
+        pngBs <- encodePng (imgW img) (imgH img) flatPix
+        decodeImage pngBs
+      oracleSave = do
+        (_, a) <- applyRetouch fullP (Brush (retouchRadiusFor THeal 1 (edAnnoPrefs edSaveSrc) 1.0) retouchHardness) [Pt 40 30] (OpHeal (-25, 0))
+        applyPatch a fullP
+  check "presented: Save right after a baking stroke writes expected pixels and tracks dirty -> clean -> undo(dirty) -> redo(clean)"
+    (edModified edSaveBaked && not (edModified edSaveDone) && edModified edSaveUndo && not (edModified edSaveRedo)
+     && case (saveDecoded, oracleSave) of
+          (Right decImg, Right oImg) ->
+            -- Centre of A0 healed to ~140 grey, distant vector A1 (70, 5) still blue (30, 60, 220, 255)
+            let (r, g, b, _) = pxOf decImg 40 30
+            in abs (fromIntegral r - 140 :: Int) <= 3
+               && abs (fromIntegral g - 140 :: Int) <= 3
+               && abs (fromIntegral b - 140 :: Int) <= 3
+               && pxOf decImg 70 5 == (30, 60, 220, 255)
+               && imgW decImg == imgW oImg && imgH decImg == imgH oImg
+          _ -> False)
+
+  -- 14. Undo a baking stroke, draw a new annotation -> redo is cleared and nothing dangles
+  let edBr0 = edMerged
+      edBrUndo = feed edBr0 [KCtrlChar 'z']
+      edBrNew = modAnno (\ad -> maybe ad id (annoCommit (SLine (Pt 5 5) (Pt 15 15)) (Rgb 200 200 0) 2 ad)) edBrUndo
+      edBrRedoAttempt = feed edBrNew [KCtrlChar 'y']
+      -- Undo all 4 annotations (A_new, A2, A1, A0) -> back to empty items & original base with nothing dangling
+      edBrClean = feed edBrRedoAttempt [KCtrlChar 'z', KCtrlChar 'z', KCtrlChar 'z', KCtrlChar 'z']
+  check "presented: undo baking stroke then draw new annotation clears redo and leaves nothing dangling"
+    (canRedo (anno edBrUndo)
+     && not (canRedo (anno edBrNew))
+     && Seq.length (adItems (anno edBrNew)) == 4
+     && fmap anId (adItems (anno edBrRedoAttempt)) == fmap anId (adItems (anno edBrNew))
+     && fmap (imgPix . idImage) (edImage edBrRedoAttempt) == Just (imgPix base80)
+     && Seq.null (adItems (anno edBrClean))
+     && not (canUndo (anno edBrClean))
+     && fmap (imgPix . idImage) (edImage edBrClean) == Just (imgPix base80))
+
+------------------------------------------------------------------------------
+-- Hover brush footprint preview
+
+hoverBrushTests :: (String -> Bool -> IO ()) -> IO ()
+hoverBrushTests check = do
+  let p0 = defaultAnnoPrefs
+      pTool t = p0 { apTool = t }
+      allTools = [TPen, TMarker, TLine, TArrow, TRect, TEllipse, TText, TCounter, TClone, THeal]
+      brushTools = [TPen, TMarker, TClone, THeal]
+      nonBrushTools = [TLine, TArrow, TRect, TEllipse, TText, TCounter]
+  check "hover: toolHasBrush matches exactly Pen, Marker, Clone, Heal"
+    (all toolHasBrush brushTools && not (any toolHasBrush nonBrushTools)
+     && length brushTools + length nonBrushTools == length allTools)
+  check "hover: toolBrushRadius matches actual painted radius per tool"
+    (toolBrushRadius p0 TPen 1 2.0 == Just (toolWidth p0 TPen 2.0 / 2)
+     && toolBrushRadius p0 TMarker 1 2.0 == Just (toolWidth p0 TMarker 2.0 / 2)
+     && toolBrushRadius p0 TClone 1 2.0 == Just (retouchRadiusFor TClone 1 p0 2.0)
+     && toolBrushRadius p0 THeal 2 0.05 == Just (retouchRadiusFor THeal 2 p0 0.05)
+     && all (\t -> isNothing (toolBrushRadius p0 t 1 2.0)) nonBrushTools)
+
+  -- Draft layer & hoverPreviewSpec checks
+  let sameCmds a b =
+        let flat cs = [ (x, y, imgW im, imgH im, imgPix im)
+                      | (x, y, im) <- fst (renderLayers identityA 120 100 cs) ]
+        in flat a == flat b
+  let adOn0 = emptyAnnoDoc { adOn = True }
+      hp = Pt 40 30
+      adHov = adOn0 { adHover = Just hp }
+      sc = 2.0
+      pHeal = pTool THeal
+      pClone = pTool TClone
+      pPen = pTool TPen
+      pMark = pTool TMarker
+      pRect = pTool TRect
+      cmdsHeal = draftLayerCmds Nothing pHeal sc adHov
+      cmdsPen = draftLayerCmds Nothing pPen sc adHov
+      cmdsMark = draftLayerCmds Nothing pMark sc adHov
+      rHeal = retouchRadiusFor THeal 1 pHeal sc
+      rPen = toolWidth pPen TPen sc / 2
+      rMark = toolWidth pMark TMarker sc / 2
+  check "hover: Spot Heal hover includes brush outline only (no crosshair)"
+    (hasHoverBrush pHeal adHov && hasDraftLayerFor pHeal adHov
+     && sameCmds cmdsHeal (brushOutlineCmds sc hp rHeal)
+     && length cmdsHeal == 2
+     && hoverPreviewSpec pHeal 1 sc Nothing adHov == (Just (hp, rHeal), Nothing))
+  check "hover: Pen and Marker hover include brush outline at painted width"
+    (hasHoverBrush pPen adHov && sameCmds cmdsPen (brushOutlineCmds sc hp rPen)
+     && hasHoverBrush pMark adHov && sameCmds cmdsMark (brushOutlineCmds sc hp rMark))
+
+  -- Clone/Heal with fixed pin vs aligned offset
+  let pinPt = Pt 12 14
+      adPin = adHov { adSrc = Just (SrcPoint pinPt) }
+      off = (-15, 8)
+      adAligned = adHov { adSrc = Just (SrcAligned off) }
+      expSrc = Pt (40 - 15) (30 + 8)
+      rClone = retouchRadiusFor TClone 1 pClone sc
+      cmdsPin = draftLayerCmds Nothing pClone sc adPin
+      cmdsAligned = draftLayerCmds Nothing pClone sc adAligned
+      groupsAligned = hoverLayerCmdGroups pClone 1 sc (adSrc adAligned) adAligned
+      cmdsHealAligned = draftLayerCmds Nothing pHeal sc adAligned
+  check "hover: Clone with fixed pin shows stationary pin crosshair + brush outline"
+    (hoverPreviewSpec pClone 1 sc (adSrc adPin) adPin == (Just (hp, rClone), Just pinPt)
+     && sameCmds cmdsPin (sourceCrosshairCmds sc pinPt ++ brushOutlineCmds sc hp rClone)
+     && length cmdsPin == 4)
+  check "hover: Clone with aligned source shows brush outline + offset crosshair at hover + offset"
+    (hoverPreviewSpec pClone 1 sc (adSrc adAligned) adAligned == (Just (hp, rClone), Just expSrc)
+     && length groupsAligned == 2
+     && sameCmds cmdsAligned (brushOutlineCmds sc hp rClone ++ sourceCrosshairCmds sc expSrc)
+     && sameCmds cmdsHealAligned (brushOutlineCmds sc hp rHeal ++ sourceCrosshairCmds sc expSrc))
+
+  -- Suppression in non-idle / non-brush states
+  let adDrag = adHov { adDraft = Just (DDrag TPen hp hp [hp] 1 2.0 False) }
+      adCropping = adHov { adCrop = Just (cropStart (80, 60)) }
+      adPicking = adHov { adPickSrc = True }
+      adOff = adHov { adOn = False }
+  check "hover: suppressed for non-brush tool, active drag, crop, pick-source, or outside edit mode"
+    (not (hasHoverBrush pRect adHov) && null (draftLayerCmds Nothing pRect sc adHov)
+     && not (hasHoverBrush pHeal adDrag)
+     && not (hasHoverBrush pHeal adCropping)
+     && not (hasHoverBrush pHeal adPicking) && null (draftLayerCmds Nothing pHeal sc adPicking)
+     && not (hasHoverBrush pHeal adOff) && null (draftLayerCmds Nothing pHeal sc adOff))
+
+  -- Editor state transitions
+  let img = patternImg 80 60
+      viewEd = imageLoaded "/tmp/hover.png" (fullDecode [(img, 0)])
+                 ((newEditor (24, 80) defaultConfig) { edGfxCaps = True, edGfxKitty = True, edCellPx = Just (10, 20) })
+      mkHoverMe e x y = case picMouse e x y False True of
+        KMouse me -> KMouse me { meButton = MBNone, mePressed = False, meDrag = True }
+        _         -> error "expected KMouse"
+      cellHover r c = KMouse (MouseEvent MBNone c r False True noMods 1 Nothing)
+      edEdit = feed viewEd [KChar 'e', KChar 'h']
+      gen0 = adGen (anno edEdit)
+      hgen0 = adHoverGen (anno edEdit)
+      key0 = annoItemsKey (anno edEdit)
+      -- Hover outside edit mode does nothing
+      viewHov = feed viewEd [cellHover 10 40]
+  check "hover: outside edit mode motion does not set adHover or bump adHoverGen"
+    (isNothing (adHover (anno viewHov)) && adHoverGen (anno viewHov) == 0)
+
+  -- Hover over picture sets adHover and bumps adHoverGen ONLY (never adGen or annoItemsKey)
+  let edH1 = feed edEdit [mkHoverMe edEdit 20 15]
+      edH2 = feed edH1 [mkHoverMe edH1 35 25]
+      lo = computeLayout edEdit
+  check "hover: motion over picture sets adHover and bumps adHoverGen without bumping adGen"
+    (isJust (adHover (anno edH1)) && isJust (adHover (anno edH2))
+     && adHover (anno edH1) /= adHover (anno edH2)
+     && adHoverGen (anno edH1) > hgen0 && adHoverGen (anno edH2) > adHoverGen (anno edH1)
+     && adGen (anno edH1) == gen0 && adGen (anno edH2) == gen0
+     && annoItemsKey (anno edH2) == key0)
+
+  -- Moving to toolbar, menu bar, hint bar, scrollbar, or letterbox clears hover without bumping adGen
+  let toolR = maybe 1 id (loToolRow lo)
+      edToolRow = feed edH2 [cellHover toolR (loTextLeft lo + 2)]
+      edMenuBar = feed edH2 [cellHover 0 5]
+      edHintBar = feed edH2 [cellHover (fst (edSize edH2) - 1) 10]
+      edScroll  = feed edH2 [cellHover (loTextTop lo + 3) (snd (edSize edH2) - 1)]
+      edOffPic  = feed edH2 [cellHover (loTextTop lo) (loTextLeft lo)]  -- letterbox corner
+  check "hover: leaving picture (toolbar, menu bar, hint bar, scrollbar, letterbox) clears adHover"
+    (isNothing (adHover (anno edToolRow)) && adGen (anno edToolRow) == gen0
+     && adHoverGen (anno edToolRow) > adHoverGen (anno edH2)
+     && isNothing (adHover (anno edMenuBar))
+     && isNothing (adHover (anno edHintBar))
+     && isNothing (adHover (anno edScroll))
+     && isNothing (adHover (anno edOffPic)))
+
+  -- Size change & brush tool switch keep hover and bump adHoverGen without bumping adGen
+  let edBigger = feed edH2 [KChar ']']
+      edPen = feed edBigger [KChar 'p']
+      edMarker = feed edPen [KChar 'm']
+      edClone = feed edMarker [KChar 's']
+  check "hover: changing size or switching between brush tools keeps adHover and bumps adHoverGen only"
+    (adHover (anno edBigger) == adHover (anno edH2)
+     && adHoverGen (anno edBigger) > adHoverGen (anno edH2)
+     && adGen (anno edBigger) == gen0
+     && adHover (anno edPen) == adHover (anno edH2)
+     && adHoverGen (anno edPen) > adHoverGen (anno edBigger)
+     && adGen (anno edPen) == gen0
+     && adHover (anno edMarker) == adHover (anno edH2)
+     && adHover (anno edClone) == adHover (anno edH2))
+
+  -- Switching to non-brush tools clears hover; hovering with non-brush tool stays Nothing
+  let edRect = feed edH2 [KChar 'r']
+      edRectHov = feed edRect [mkHoverMe edRect 25 20]
+      edLine = feed edH2 [KChar 'l']
+  check "hover: non-brush tools clear hover and ignore hover motion"
+    (isNothing (adHover (anno edRect))
+     && isNothing (adHover (anno edRectHov))
+     && adHoverGen (anno edRectHov) == adHoverGen (anno edRect)
+     && isNothing (adHover (anno edLine)))
+
+  -- Menu, context menu, dialog, crop, pick-source, and exiting edit mode clear hover
+  let edMenu = feed edH2 [KAltChar 'e']
+      edCtx  = feed edH2 [KFn 10 noMods { modShift = True }]
+      (edDlg, _) = openResizeDialog edH2
+      edCrop = feed edH2 [KChar 'x']
+      edPick = feed edH2 [KChar 'g']
+      edExit = feed edH2 [KChar 'e']
+  check "hover: menu, context menu, dialog, crop, pick-source, and exiting edit mode clear adHover"
+    (isNothing (adHover (anno edMenu))
+     && isNothing (adHover (anno edCtx))
+     && isNothing (adHover (anno edDlg))
+     && isNothing (adHover (anno edCrop))
+     && isNothing (adHover (anno edPick))
+     && isNothing (adHover (anno edExit)))
+
+  -- Pointer shape remains crosshair over picture while hovering
+  let hovEvt = case mkHoverMe edH2 20 15 of { KMouse me -> me; _ -> error "mouse" }
+      barEvt = MouseEvent MBNone (loTextLeft lo + 2) toolR False True noMods 1 Nothing
+  check "hover: pointer shape is crosshair over picture and not over toolbar or context menu"
+    (pointerShapeAt hovEvt edH2 == "crosshair"
+     && pointerShapeAt barEvt edH2 /= "crosshair"
+     && pointerShapeAt hovEvt edCtx /= "crosshair")
+
+  -- Sixel partial-box helpers
+  let farGroups = hoverLayerCmdGroups pClone 1 1.0 (Just (SrcAligned (120, 0)))
+                    (adOn0 { adHover = Just (Pt 20 20) })
+      boxes = hoverCellBoxes identityA (8, 16) (200, 100) farGroups
+      mergedNearH = mergeCellBoxes [(0, 0, 3, 3), (0, 3, 3, 3)]
+      mergedNearV = mergeCellBoxes [(0, 0, 3, 3), (3, 0, 3, 3)]
+      mergedFar   = mergeCellBoxes [(0, 0, 3, 3), (10, 0, 3, 3)]
+      rgba = BS.pack [255,0,0,255, 0,255,0,128, 0,0,255,255, 1,2,3,127]
+      subOpaque = cropRGBA 2 2 rgba 0 0 2 1
+      subAlpha  = cropRGBA 2 2 rgba 1 1 1 1
+  check "hover: sixel hoverCellBoxes keeps distant brush & crosshair separate; mergeCellBoxes merges touching boxes"
+    (length boxes == 2
+     && mergedNearH == [(0, 0, 6, 3)]
+     && mergedNearV == [(0, 0, 3, 6)]
+     && length mergedFar == 2
+     && BS.length subOpaque == 8 && not (rgbaHasTransparent subOpaque)
+     && subAlpha == BS.pack [1, 2, 3, 127] && rgbaHasTransparent subAlpha)
+
+  -- Finding 2: clipHoverPlace uses floor consistently so sprite centre tracks
+  -- consecutive 1 px pointer moves with no round-half-even jitter (unclipped & clipped).
+  let (bx0, by0, bW, bH) = (40, 20, 200, 120)
+      (bHx, bHy, bSpImg) = brushSpriteImage 12.0 12.0
+      bSw = imgW bSpImg; bSh = imgH bSpImg
+      scC = 1.75
+      ptrForPx x y = Pt ((fromIntegral (x - bx0) + 0.5) / scC) ((fromIntegral (y - by0) + 0.5) / scC)
+      centreOf x y = case clipHoverPlace (bx0, by0, bW, bH) (0, 0) (scC, scC) (bSw, bSh, bHx, bHy) (ptrForPx x y) of
+        Just (ax, ay, sx, sy, _, _) -> Just (ax + bHx - sx, ay + bHy - sy)
+        Nothing -> Nothing
+      consecUnclipped = [ centreOf x 70 == Just (x, 70) | x <- [bx0 + 30 .. bx0 + 45] ]
+      consecLeftEdge  = [ centreOf x (by0 + 2) == Just (x, by0 + 2) | x <- [bx0 .. bx0 + 15] ]
+      consecRightEdge = [ centreOf x (by0 + bH - 2) == Just (x, by0 + bH - 2) | x <- [bx0 + bW - 16 .. bx0 + bW - 1] ]
+  check "hover: clipHoverPlace tracks consecutive 1 px moves without jitter (interior and edges)"
+    (and consecUnclipped && and consecLeftEdge && and consecRightEdge)
+
+  -- Finding 3: annoPress clears adHover on DDrag/DRetouch/DText and annoCancelDraft keeps it Nothing
+  let edHovPen = feed (feed viewEd [KChar 'e', KChar 'p']) [mkHoverMe edEdit 20 15]
+      edDragPen = feed edHovPen [picMouse edHovPen 20 15 True False]
+      edDragPenEsc = feed edDragPen [KEsc]
+      edDragPenZ = feed edDragPen [KCtrlChar 'z']
+      edHovHeal = feed edEdit [mkHoverMe edEdit 20 15]
+      edDragHeal = feed edHovHeal [picMouse edHovHeal 20 15 True False]
+      edDragHealEsc = feed edDragHeal [KEsc]
+      edStaleHoverCancel = annoCancelDraft (modAnno (\a -> a { adHover = Just (Pt 20 15) }) edDragPen)
+  check "hover: starting a drag clears adHover and Esc/Ctrl+Z cancel does not resurrect it"
+    (isJust (adHover (anno edHovPen))
+     && isNothing (adHover (anno edDragPen)) && isJust (adDraft (anno edDragPen))
+     && isNothing (adHover (anno edDragPenEsc)) && isNothing (adDraft (anno edDragPenEsc))
+     && isNothing (adHover (anno edDragPenZ)) && isNothing (adDraft (anno edDragPenZ))
+     && isNothing (adHover (anno edDragHeal)) && isJust (adDraft (anno edDragHeal))
+     && isNothing (adHover (anno edDragHealEsc)) && isNothing (adDraft (anno edDragHealEsc))
+     && isNothing (adHover (anno edStaleHoverCancel)))
+
+  -- Finding 4: KFocus False clears adHover (idle and while retouch-busy); KFocus True preserves it
+  let edFocusIn  = feed edH2 [KFocus True]
+      edFocusOut = feed edH2 [KFocus False]
+      edBusyHov  = edH2 { edImageBusy = Just (ImageBusy 1 "Healing\x2026") }
+      edBusyOut  = feed edBusyHov [KFocus False]
+  check "hover: KFocus False clears adHover (idle and busy) while KFocus True keeps it"
+    (adHover (anno edFocusIn) == adHover (anno edH2)
+     && isNothing (adHover (anno edFocusOut))
+     && edFocus edFocusOut == edFocus edH2
+     && isNothing (adHover (anno edBusyOut)))
+
+  -- Finding 6: reduced-scale JPEG (idDen > 1) floors retouch hover & live drag radius at den full-res px
+  let den4 = 4
+      deepScale = 20.0
+      rCloneDen4 = retouchRadiusFor TClone den4 pClone deepScale
+      rHealDen4  = retouchRadiusFor THeal  den4 pHeal  deepScale
+      dcReduced  = Decoded
+                     { dcFrames = [(patternImg 40 30, 0)]
+                     , dcFull = (160, 120), dcDen = den4, dcMtime = Nothing, dcStream = True }
+      edRed0 = feed (imageLoaded "/tmp/red.jpg" dcReduced
+                       ((newEditor (24, 80) defaultConfig) { edGfxCaps = True, edGfxKitty = True, edCellPx = Just (10, 20) }))
+                    [KChar 'e', KChar 'h']
+      edRedPress = annoPress (Pt 40 30) deepScale False edRed0
+      dragRadDen4 = case adDraft (anno edRedPress) of
+        Just d@DRetouch{} -> Just (drRRadius d)
+        _                 -> Nothing
+  check "hover: reduced-scale JPEG (idDen > 1) floors hover and live drag retouch radius at den full-res px"
+    (rCloneDen4 == fromIntegral den4
+     && rHealDen4 == fromIntegral den4
+     && toolBrushRadius pClone TClone den4 deepScale == Just (fromIntegral den4)
+     && toolBrushRadius pHeal  THeal  den4 deepScale == Just (fromIntegral den4)
+     && hoverPreviewSpec pHeal den4 deepScale Nothing adHov == (Just (hp, fromIntegral den4), Nothing)
+     && dragRadDen4 == Just (fromIntegral den4))
+
+  -- Finding 7: releaseAt & setRetouchSource only restore hover when buttonless motion (?1003)
+  -- has been seen, and never from the right-click context menu ("Set Source Here").
+  let edNo1003 = feed viewEd [KChar 'e', KChar 'p']
+      edNo1003Rel = feed edNo1003 [picMouse edNo1003 20 15 True False, picMouse edNo1003 25 15 False False]
+      altClick e x y = case picMouse e x y True False of
+        KMouse me -> KMouse me { meMods = noMods { modAlt = True } }
+        k         -> k
+      edNo1003Alt = feed (feed viewEd [KChar 'e', KChar 's']) [altClick edEdit 20 15]
+      edNo1003G   = feed (feed viewEd [KChar 'e', KChar 's', KChar 'g']) [picMouse edEdit 20 15 True False]
+      -- With ?1003 hover previously seen:
+      ed1003Pen = feed (feed viewEd [KChar 'e', KChar 'p']) [mkHoverMe edEdit 18 14]
+      ed1003Rel = feed ed1003Pen [picMouse ed1003Pen 20 15 True False, picMouse ed1003Pen 25 15 False False]
+      ed1003Alt = feed (feed edH2 [KChar 's']) [altClick edH2 20 15]
+      ed1003G   = feed (feed edH2 [KChar 's', KChar 'g']) [picMouse edH2 20 15 True False]
+      -- Context menu "Set Source Here" never sets adHover even when edHoverSeen is True:
+      ed1003Ctx = setRetouchSource (Pt 20 15) edH2
+      edRightClick = case picMouse edH2 20 15 True False of
+        KMouse me -> feed edH2 [KMouse me { meButton = MBRight }]
+        _         -> edH2
+      edCtxPicked = case edCtxMenu edRightClick of
+        Just cm ->
+          let idx = length [ () | CtxItem _ _ _ <- takeWhile (\e -> case e of { CtxItem _ _ (CxSetSource _) -> False; _ -> True }) (cxEntries cm) ]
+              stepped = feed edRightClick (replicate idx (KArrow DDown noMods) ++ [KEnter])
+          in stepped
+        Nothing -> edRightClick
+  check "hover: without ?1003 motion, release / Alt+click / G+click do not leave stuck adHover"
+    (not (edHoverSeen edNo1003)
+     && isNothing (adHover (anno edNo1003Rel))
+     && isNothing (adHover (anno edNo1003Alt))
+     && isNothing (adHover (anno edNo1003G)))
+  check "hover: with ?1003 motion, release / Alt+click / G+click restore hover, but context-menu Set Source never does"
+    (edHoverSeen ed1003Pen
+     && isJust (adHover (anno ed1003Rel))
+     && isJust (adHover (anno ed1003Alt))
+     && isJust (adHover (anno ed1003G))
+     && isNothing (adHover (anno ed1003Ctx))
+     && isJust (adSrc (anno edCtxPicked))
+     && isNothing (adHover (anno edCtxPicked)))
+
+  -- Finding 8: left-press directly on toolbar row ('+') clears adHover while changing size
+  let mainBar = toolbarLayout (loTextWidth lo) (edAnnoPrefs edH2) Nothing
+      plusCol = loTextLeft lo + head ([ c | (c, _, TbSizeUp, _, _) <- mainBar ] ++ [0])
+      sizeBefore = apSize (edAnnoPrefs edH2)
+      edBarPress = feed edH2 [KMouse (MouseEvent MBLeft plusCol toolR True False noMods 1 Nothing)]
+  check "hover: direct left-press on toolbar '+' clears adHover and bumps size"
+    (isNothing (adHover (anno edBarPress))
+     && apSize (edAnnoPrefs edBarPress) == sizeBefore + 1)
+
+  -- Finding 9: starting an async undo/redo job (EffUndoStep) clears adHover
+  let bigEmpty = Image 4000 4000 "PNG" (listArray (0, -1) [])
+      edBig0 = feed (imageLoaded "/tmp/big.png" (fullDecode [(bigEmpty, 0)])
+                       ((newEditor (24, 80) defaultConfig) { edGfxCaps = True, edGfxKitty = True, edCellPx = Just (10, 20) }))
+                    [KChar 'e', KChar 'h']
+      edBigTurned = modAnno (turnCommitted IT.TurnCW Nothing) edBig0
+      edBigHov    = setAnnoHover (Pt 100 100) edBigTurned
+      (edUndoBusy, undoEffs) = update (KCtrlChar 'z') edBigHov
+      hasUndoJob es = any (\e -> case e of { EffUndoStep _ -> True; _ -> False }) es
+      -- Also test async redo: move that StepTurn onto adRedo
+      edBigRedoReady = modAnno (\a ->
+        let uSteps = ehSteps (adUndo a)
+        in a { adUndo = emptyEditHist, adRedo = EditHist uSteps 0 0, adHover = Just (Pt 100 100) }) edBigTurned
+      (edRedoBusy, redoEffs) = update (KCtrlChar 'y') edBigRedoReady
+  check "hover: starting async undo/redo (EffUndoStep) clears adHover"
+    (hasUndoJob undoEffs && isJust (edImageBusy edUndoBusy) && isNothing (adHover (anno edUndoBusy))
+     && hasUndoJob redoEffs && isJust (edImageBusy edRedoBusy) && isNothing (adHover (anno edRedoBusy)))

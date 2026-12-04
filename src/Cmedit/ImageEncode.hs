@@ -10,6 +10,8 @@ module Cmedit.ImageEncode
   , crc32
   ) where
 
+import Control.Concurrent (yield)
+import Control.Monad (when)
 import Data.Array.Base (unsafeAt)
 import Data.Array.Unboxed (UArray, bounds, listArray)
 import Data.Bits
@@ -160,6 +162,9 @@ filterPngRows !w !h !bpp !pix =
          let rowLoop !y !curBuf !prevBuf !bestBuf !candBuf
                | y >= h = pure ()
                | otherwise = do
+                   -- Yield periodically so single-capability (-N1) background
+                   -- exports remain promptly cancellable on Esc.
+                   when (y .&. 63 == 0 && y > 0) yield
                    loadRow pix w bpp y curBuf
                    -- Filter 0: None
                    !s0 <- scoreNone curBuf rowBytes

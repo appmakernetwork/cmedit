@@ -98,6 +98,10 @@ module Cmedit.Raster
   , defaultBudget
   , RenderStats(..)
   , renderScene
+  , renderBandsOverST
+  , cmdsPaintInRect
+  , cmdsOverlapInRect
+  , renderTileOverBase
   , fitView
     -- * Limits
   , rasterMaxPixels
@@ -111,6 +115,7 @@ module Cmedit.Raster
   , flattenPath
   , strokeExtent
   , cmdsBounds
+  , cmdBounds
     -- * Image reduction for front-ends
   , prescaleRGBA
   , prescaleMask
@@ -119,8 +124,9 @@ module Cmedit.Raster
 import Control.Monad (when, unless, forM_, foldM)
 import Control.Monad.ST (ST, runST)
 import Data.Array.Base (unsafeFreeze, numElements, STUArray(..))
-import Data.Array.ST (newArray)
+import Data.Array.ST (newArray, newArray_)
 import Data.Array.Unboxed (UArray)
+import qualified Data.IntSet as IS
 import qualified Data.Map.Strict as M
 import Data.STRef
 import Data.Word (Word8)
@@ -341,6 +347,413 @@ renderScene opts sc
   where
     w = roWidth opts
     h = roHeight opts
+
+-- | Conservative test: can a command with device bounds @mb@ touch any pixel in
+-- band @(bx, by, bw, bh)@? A command with no bounds draws nothing; non-finite
+-- or absurd bounds return 'True' so the command still runs and records its
+-- skip (a malformed drawing is refused, not dropped). The 1 px margin covers
+-- 'glyphsCmd''s quarter-pixel phase padding.
+cmdInBand :: Maybe Rect -> (Int, Int, Int, Int) -> Bool
+cmdInBand Nothing _ = False
+cmdInBand (Just r@(Rect rx0 ry0 rx1 ry1)) (bx, by, bw, bh)
+  | not (saneRect r) = True
+  | otherwise =
+      rx1 + 1 >= fromIntegral bx
+      && rx0 - 1 <= fromIntegral (bx + bw)
+      && ry1 + 1 >= fromIntegral by
+      && ry0 - 1 <= fromIntegral (by + bh)
+{-# INLINE cmdInBand #-}
+
+-- | Device bounds of a single command under @m@, computed once so callers can
+-- cull commands per band or tile ('renderBandsOverST', 'renderTileOverBase').
+cmdBounds :: Affine -> Cmd -> Maybe Rect
+cmdBounds m c = cmdsBounds m [c]
+
+-- A band too large for one float canvas.
+badBand :: (Int, Int, Int, Int) -> Bool
+badBand (_, _, bw, bh) =
+  bw <= 0 || bh <= 0 || bw > rasterMaxPixels || bh > rasterMaxPixels
+  || (fromIntegral bw :: Integer) * fromIntegral bh > fromIntegral rasterMaxPixels
+
+tooComplex :: String
+tooComplex = "the drawing is too complex to render at full size"
+
+-- Zero the first @n4@ floats of a canvas.
+clearCanvas :: STUArray s Int Float -> Int -> ST s ()
+clearCanvas pix !n4 = go 0
+  where
+    go !i | i >= n4   = return ()
+          | otherwise = wrA pix i 0 >> go (i + 1)
+
+-- Render @cmds@ for one band @(bx, by, bw, bh)@ into the float canvas @pix@
+-- (zero over its first @bw * bh@ pixels, row stride @bw@) with @bud@ work
+-- units. 'Just' the budget left, or 'Nothing' when the band was cut short
+-- (budget spent or a command skipped): the caller refuses the whole render.
+-- The 'Env' keeps its cumulative counters across calls ('resetBandEnv').
+renderBandST :: Env s -> STUArray s Int Float -> Affine -> [Cmd] -> (Int, Int, Int, Int) -> Int
+             -> ST s (Maybe Int)
+renderBandST env pix view cmds (bx, by, bw, bh) !bud = do
+  resetBandEnv env
+  wrA (envI env) slotBudget bud
+  pending <- newSTRef 0
+  let !cap = defaultMaxLayerBytes bw bh
+      !box = IBox 0 0 bw bh
+  tiles <- newCache (cap `quot` 8)
+  masks <- newCache (cap `quot` 8)
+  glyphs <- newCache (min (32 * 1024 * 1024) (cap `quot` 16))
+  wrA (envI env) slotLayerBytes (layerBytes box)
+  wrA (envI env) slotPeakBytes (layerBytes box)
+  let ctx = Ctx env cap pending tiles masks glyphs
+      base = Layer 0 0 bw bh pix Nothing Nothing
+      bandView = translateA (fromIntegral (-bx)) (fromIntegral (-by)) `composeA` view
+      st = St bandView (ClipRect 0 0 (fromIntegral bw) (fromIntegral bh)) base 0 0 1 BlendNormal
+  drawCmds ctx st cmds
+  ex <- rdA (envI env) slotExhausted
+  left <- rdA (envI env) slotBudget
+  sk <- rdA (envI env) slotSkipped
+  return (if ex /= 0 || left <= 0 || sk > 0 then Nothing else Just left)
+
+-- Band pixels per work-budget slice of 'renderBandsOverST': each slice gets
+-- one 'defaultBudget', as each 4 MP band did when a flatten rendered whole
+-- 4 MP bands, so a drawing is refused after the same work as then.
+budgetSlicePixels :: Integer
+budgetSlicePixels = 4 * 1000 * 1000
+
+-- | Render @cmds@ across @bands@ (each @(bx, by, bw, bh)@ in device pixels
+-- under @view@) directly onto a @w x h@ straight-alpha RGBA buffer @dst@.
+-- Each command's device bounds are computed once and every band draws only
+-- the commands that reach it, over the tight box they cover (an empty band
+-- costs nothing); one float canvas and 'Env' serve all bands. The work
+-- budget is cumulative: every 'budgetSlicePixels' of band area brings one
+-- 'defaultBudget', unspent work is not carried into the next slice, and a
+-- band that runs out refuses the whole render, so splitting a picture into
+-- more bands neither multiplies the work allowed nor lets a pathological
+-- drawing run longer. 'Nothing' on success, or 'Just' the reason.
+renderBandsOverST :: Affine -> [Cmd] -> [(Int, Int, Int, Int)]
+                  -> STUArray s Int Word8 -> Int -> Int -> ST s (Maybe String)
+renderBandsOverST _ _ [] _ _ _ = return Nothing
+renderBandsOverST view cmds bands dst !w !h
+  | any badBand bands = return (Just tooComplex)
+  | otherwise = do
+      let bounded = [ (cmdBounds view c, c) | c <- cmds ]
+          !maxN = maximum [ bw * bh | (_, _, bw, bh) <- bands ]
+      env <- newEnv defaultBudget
+      pix <- newArray (0, max 1 (maxN * 4) - 1) 0 :: ST s (STUArray s Int Float)
+      let goBands !_ !_ !_ [] = return Nothing
+          goBands !dirty !slicePx !sliceBud (band@(_, _, bw0, bh0) : rest) = do
+            let here = [ bc | bc@(mb, _) <- bounded, cmdInBand mb band ]
+                !(tx, ty, tw, th) = tightBand band here
+                !slicePx' = slicePx + fromIntegral bw0 * fromIntegral bh0
+                -- the slice this band ends in starts afresh
+                next !left
+                  | slicePx' >= budgetSlicePixels =
+                      (slicePx' `rem` budgetSlicePixels, defaultBudget)
+                  | otherwise = (slicePx', left)
+            if null here || tw <= 0 || th <= 0
+              then let !(sp, sb) = next sliceBud in goBands dirty sp sb rest
+              else do
+                when dirty $ clearCanvas pix (tw * th * 4)
+                r <- renderBandST env pix view (map snd here) (tx, ty, tw, th) sliceBud
+                case r of
+                  Nothing -> return (Just tooComplex)
+                  Just left -> do
+                    layerBlendOverST (Layer 0 0 tw th pix Nothing Nothing) dst w h tx ty
+                    let !(sp, sb) = next left
+                    goBands True sp sb rest
+      goBands False 0 defaultBudget bands
+
+-- The part of a band its commands can reach (a 1 px margin, as 'cmdInBand'),
+-- or the whole band when any command's bounds are not sane.
+tightBand :: (Int, Int, Int, Int) -> [(Maybe Rect, Cmd)] -> (Int, Int, Int, Int)
+tightBand band@(bx, by, bw, bh) = go (bx + bw) (by + bh) bx by
+  where
+    !bx1 = bx + bw
+    !by1 = by + bh
+    go !x0 !y0 !x1 !y1 []
+      | x1 <= x0 || y1 <= y0 = (bx, by, 0, 0)
+      | otherwise = (x0, y0, x1 - x0, y1 - y0)
+    go !x0 !y0 !x1 !y1 ((mb, _) : rest) = case mb of
+      Nothing -> go x0 y0 x1 y1 rest
+      Just r@(Rect rx0 ry0 rx1 ry1)
+        | not (saneRect r) -> band
+        | otherwise ->
+            let !cx0 = max bx (min bx1 (floor (rx0 - 1)))
+                !cy0 = max by (min by1 (floor (ry0 - 1)))
+                !cx1 = max bx (min bx1 (ceiling (rx1 + 1)))
+                !cy1 = max by (min by1 (ceiling (ry1 + 1)))
+            in go (min x0 cx0) (min y0 cy0) (max x1 cx1) (max y1 cy1) rest
+
+-- Row bands of at most 0.25 MP covering a rectangle, for the probes below.
+probeBands :: (Int, Int, Int, Int) -> [(Int, Int, Int, Int)]
+probeBands (rx, ry, rw, rh) =
+  let !rowsPer = max 1 ((256 * 1024) `div` max 1 rw)
+  in [ (rx, y, rw, min (ry + rh) (y + rowsPer) - y) | y <- [ry, ry + rowsPer .. ry + rh - 1] ]
+
+-- | Do @cmds@ under @view@ leave any alpha at all (@> 0@, so even a faint
+-- antialiased fringe counts) inside the device rectangle @(rx, ry, rw, rh)@?
+-- Renders only the commands that reach it, band by band, and stops at the
+-- first painted band. 'Left' when the rasteriser cut the work short.
+cmdsPaintInRect :: Affine -> [Cmd] -> (Int, Int, Int, Int) -> Either String Bool
+cmdsPaintInRect view cmds rect@(_, _, rw, rh)
+  | rw <= 0 || rh <= 0 || null bounded = Right False
+  | any badBand bands = Left tooComplex
+  | otherwise = runST $ do
+      env <- newEnv defaultBudget
+      pix <- newArray (0, max 1 (maxN * 4) - 1) 0 :: ST s (STUArray s Int Float)
+      let go !_ !_ [] = return (Right False)
+          go !dirty !bud (b@(_, _, bw, bh) : rest) =
+            case [ c | (mb, c) <- bounded, cmdInBand mb b ] of
+              [] -> go dirty bud rest
+              here -> do
+                when dirty $ clearCanvas pix (bw * bh * 4)
+                r <- renderBandST env pix view here b bud
+                case r of
+                  Nothing -> return (Left tooComplex)
+                  Just left -> do
+                    hit <- anyAlpha pix (bw * bh)
+                    if hit then return (Right True) else go True left rest
+      go False defaultBudget bands
+  where
+    bounded = [ (mb, c) | c <- cmds, let mb = cmdBounds view c, cmdInBand mb rect ]
+    bands = probeBands rect
+    !maxN = maximum (1 : [ bw * bh | (_, _, bw, bh) <- bands ])
+
+-- | Do @as@ and @bs@ (each drawn alone under @view@) both leave alpha
+-- (@> 0@) on some common pixel of the device rectangle? Only the cells of
+-- the rectangle that both can reach ('reachCells') are rendered, so two
+-- outlines that cross nowhere cost no rendering at all however large their
+-- boxes; stops at the first band where both paint. @Right (hit, pixels
+-- rendered)@; 'Left' when more than @budget@ pixels would have to be
+-- rendered or the rasteriser cut the work short (either way the caller
+-- does not know, and must assume they overlap).
+cmdsOverlapInRect :: Affine -> [Cmd] -> [Cmd] -> (Int, Int, Int, Int) -> Int -> Either String (Bool, Int)
+cmdsOverlapInRect view as bs rect@(_, _, rw, rh) budget
+  | rw <= 0 || rh <= 0 || null boundedA || null boundedB = Right (False, 0)
+  | null regions = Right (False, 0)
+  | area > budget = Left "too large to compare"
+  | any badBand bands = Left tooComplex
+  | otherwise = runST $ do
+      env <- newEnv defaultBudget
+      pixA <- newArray (0, max 1 (maxN * 4) - 1) 0 :: ST s (STUArray s Int Float)
+      pixB <- newArray (0, max 1 (maxN * 4) - 1) 0 :: ST s (STUArray s Int Float)
+      let go !_ !_ [] = return (Right (False, area))
+          go !dirty !bud (b@(_, _, bw, bh) : rest) =
+            case ( [ c | (mb, c) <- boundedA, cmdInBand mb b ]
+                 , [ c | (mb, c) <- boundedB, cmdInBand mb b ] ) of
+              ([], _) -> go dirty bud rest
+              (_, []) -> go dirty bud rest
+              (hereA, hereB) -> do
+                when dirty $ clearCanvas pixA (bw * bh * 4) >> clearCanvas pixB (bw * bh * 4)
+                ra <- renderBandST env pixA view hereA b bud
+                case ra of
+                  Nothing -> return (Left tooComplex)
+                  Just leftA -> do
+                    rb <- renderBandST env pixB view hereB b leftA
+                    case rb of
+                      Nothing -> return (Left tooComplex)
+                      Just leftB -> do
+                        hit <- bothAlpha pixA pixB (bw * bh)
+                        if hit then return (Right (True, area)) else go True leftB rest
+      go False defaultBudget bands
+  where
+    boundedA = [ (mb, c) | c <- as, let mb = cmdBounds view c, cmdInBand mb rect ]
+    boundedB = [ (mb, c) | c <- bs, let mb = cmdBounds view c, cmdInBand mb rect ]
+    regions = case reachCells rect (reachBoxes view (map snd boundedA)) (reachBoxes view (map snd boundedB)) of
+      Just rs -> rs
+      Nothing -> [rect]
+    !area = sum [ w * h | (_, _, w, h) <- regions ]
+    bands = concatMap probeBands regions
+    !maxN = maximum (1 : [ bw * bh | (_, _, bw, bh) <- bands ])
+
+-- Most boxes 'reachBoxes' lists before giving up (and 'reachCells' then
+-- compares the whole rectangle).
+maxReachBoxes :: Int
+maxReachBoxes = 20000
+
+-- Device boxes that together hold every pixel the commands can paint: a
+-- stroke segment by segment (its control points, which hold the curve,
+-- inflated by the stroke's reach exactly as 'cmdsBounds' inflates the whole
+-- path, so joins, caps and the one-pixel minimum are inside), with each
+-- subpath's start as a box of its own (a zero-length subpath can still
+-- paint a cap); anything else by its 'cmdBounds'. 'Nothing' past
+-- 'maxReachBoxes'.
+reachBoxes :: Affine -> [Cmd] -> Maybe [Rect]
+reachBoxes view = go maxReachBoxes []
+  where
+    go !_ acc [] = Just acc
+    go !fuel acc (c : cs)
+      | fuel <= 0 = Nothing
+      | otherwise = case c of
+          CStroke a ss _ p ->
+            let dev = composeA view a
+                !reach = (if ssWidth ss > 0 then strokeExtent ss * expansionA dev else 0) + 2
+                segs = segBoxes (map (applyA dev) . segPts) p
+                !n = length (take (fuel + 1) segs)
+            in if n > fuel then Nothing
+               else go (fuel - n) (map (rectInflate reach) segs ++ acc) cs
+          _ -> case cmdBounds view c of
+            Nothing -> go fuel acc cs
+            Just r -> go (fuel - 1) (r : acc) cs
+    segPts sg = case sg of
+      MoveTo q -> [q]
+      LineTo q -> [q]
+      QuadTo q r -> [q, r]
+      CubicTo q r t -> [q, r, t]
+      ClosePath -> []
+    -- each segment's box from the current point through its points
+    segBoxes dpts = walk Nothing Nothing
+      where
+        walk _ _ [] = []
+        walk cur st (sg : rest) = case (sg, dpts sg) of
+          (MoveTo _, [q]) -> ptsBox [q] : walk (Just q) (Just q) rest
+          (ClosePath, _) -> case (cur, st) of
+            (Just u, Just v) -> ptsBox [u, v] : walk st st rest
+            _ -> walk cur st rest
+          (_, qs@(_ : _)) ->
+            let !end = last qs
+            in ptsBox (maybe qs (: qs) cur) : walk (Just end) (maybe (Just end) Just st) rest
+          _ -> walk cur st rest
+    ptsBox (Pt x y : ps) = foldr (\(Pt u v) (Rect a b c d) -> Rect (min a u) (min b v) (max c u) (max d v)) (Rect x y x y) ps
+    ptsBox [] = Rect 0 0 0 0
+
+-- Side of the cells 'reachCells' marks.
+reachCellPx :: Int
+reachCellPx = 32
+
+-- Most cells 'reachCells' marks before giving up.
+maxReachCellMarks :: Int
+maxReachCellMarks = 2 * 1000 * 1000
+
+-- The cells of @rect@ (as row runs, clipped to it) that boxes of both lists
+-- reach: a pixel both can paint lies in one. 'Nothing' when either list
+-- gave up or marking would pass 'maxReachCellMarks' (the caller then
+-- compares the whole rectangle).
+reachCells :: (Int, Int, Int, Int) -> Maybe [Rect] -> Maybe [Rect] -> Maybe [(Int, Int, Int, Int)]
+reachCells (rx, ry, rw, rh) (Just boxesA) (Just boxesB) = do
+  cellsA <- mark boxesA
+  cellsB <- mark boxesB
+  let both = IS.intersection cellsA cellsB
+  Just (runs (IS.toAscList both))
+  where
+    !cs = reachCellPx
+    !ncx = (rw + cs - 1) `quot` cs
+    !ncy = (rh + cs - 1) `quot` cs
+    -- the cells a box (a pixel wider, for antialiasing) covers
+    cellRange (Rect x0 y0 x1 y1)
+      | not (saneRect (Rect x0 y0 x1 y1)) = Just (0, 0, ncx - 1, ncy - 1)
+      | otherwise =
+          let !cx0 = max 0 ((floor (x0 - 1) - rx) `div` cs)
+              !cy0 = max 0 ((floor (y0 - 1) - ry) `div` cs)
+              !cx1 = min (ncx - 1) ((ceiling (x1 + 1) - rx) `div` cs)
+              !cy1 = min (ncy - 1) ((ceiling (y1 + 1) - ry) `div` cs)
+          in if cx1 < cx0 || cy1 < cy0 then Nothing else Just (cx0, cy0, cx1, cy1)
+    mark bxs = go 0 IS.empty bxs
+      where
+        go !_ !acc [] = Just acc
+        go !spent !acc (b : rest) = case cellRange b of
+          Nothing -> go spent acc rest
+          Just (cx0, cy0, cx1, cy1) ->
+            let !k = (cx1 - cx0 + 1) * (cy1 - cy0 + 1)
+            in if spent + k > maxReachCellMarks then Nothing
+               else go (spent + k)
+                       (IS.union acc (IS.fromDistinctAscList [ cy * ncx + cx | cy <- [cy0 .. cy1], cx <- [cx0 .. cx1] ]))
+                       rest
+    -- adjacent cells of a row joined into one rectangle
+    runs [] = []
+    runs (c0 : rest) = go c0 c0 rest
+      where
+        go s e (c : cs') | c == e + 1 && c `quot` ncx == s `quot` ncx = go s c cs'
+        go s e more =
+          let !cy = s `quot` ncx
+              !x0 = rx + (s `rem` ncx) * cs
+              !x1 = min (rx + rw) (rx + (e `rem` ncx + 1) * cs)
+              !y0 = ry + cy * cs
+              !y1 = min (ry + rh) (y0 + cs)
+          in (x0, y0, x1 - x0, y1 - y0) : runs more
+reachCells _ _ _ = Nothing
+
+-- Any pixel of the first @n@ with alpha above zero?
+anyAlpha :: STUArray s Int Float -> Int -> ST s Bool
+anyAlpha pix !n = go 3
+  where
+    !n4 = n * 4
+    go !i | i >= n4   = return False
+          | otherwise = do
+              a <- rdA pix i
+              if a > 0 then return True else go (i + 4)
+
+-- Any pixel of the first @n@ with alpha above zero in both canvases?
+bothAlpha :: STUArray s Int Float -> STUArray s Int Float -> Int -> ST s Bool
+bothAlpha pa pb !n = go 3
+  where
+    !n4 = n * 4
+    go !i | i >= n4   = return False
+          | otherwise = do
+              a <- rdA pa i
+              if a <= 0 then go (i + 4) else do
+                b <- rdA pb i
+                if b > 0 then return True else go (i + 4)
+
+-- | The tile @(tx, ty, tw, th)@ of @base@ with the commands that reach it
+-- (pre-bounded under @view@, as 'cmdBounds') composited over it, exactly as
+-- 'renderBandsOverST' paints those pixels. @Right Nothing@ when nothing
+-- reaches the tile or nothing drawn there leaves any alpha (the base's pixels
+-- are the answer; no buffer is allocated); 'Left' when the rasteriser cut
+-- the work short or the tile is too large. A tile outside the picture is
+-- @Right Nothing@.
+renderTileOverBase :: Affine -> [(Maybe Rect, Cmd)] -> Image -> (Int, Int, Int, Int)
+                   -> Either String (Maybe (UArray Int Word8))
+renderTileOverBase view bounded (Image iw ih _ src) tile@(tx, ty, tw, th)
+  | tw <= 0 || th <= 0 || tx < 0 || ty < 0 || tx + tw > iw || ty + th > ih = Right Nothing
+  | numElements src < iw * ih * 4 = Left "the picture's pixels are not the expected size"
+  | null here = Right Nothing
+  | otherwise = runST $ do
+      let bands = probeBands tile
+          !maxN = maximum (1 : [ bw * bh | (_, _, bw, bh) <- bands ])
+      env <- newEnv defaultBudget
+      pix <- newArray (0, max 1 (maxN * 4) - 1) 0 :: ST s (STUArray s Int Float)
+      out <- newSTRef Nothing
+      let ensureBuf = do
+            mb <- readSTRef out
+            case mb of
+              Just b -> return b
+              Nothing -> do
+                b <- newArray_ (0, tw * th * 4 - 1) :: ST s (STUArray s Int Word8)
+                let copyRow !ly
+                      | ly >= th = return ()
+                      | otherwise = do
+                          let !so = ((ty + ly) * iw + tx) * 4
+                              !doff = ly * tw * 4
+                              copyCol !k
+                                | k >= tw * 4 = return ()
+                                | otherwise = wrA b (doff + k) (atA src (so + k)) >> copyCol (k + 1)
+                          copyCol 0
+                          copyRow (ly + 1)
+                copyRow 0
+                writeSTRef out (Just b)
+                return b
+          go !_ !_ [] = do
+            mb <- readSTRef out
+            case mb of
+              Nothing -> return (Right Nothing)
+              Just b -> Right . Just <$> unsafeFreeze b
+          go !dirty !bud (b@(bx, by, bw, bh) : rest) =
+            case [ c | (mb, c) <- here, cmdInBand mb b ] of
+              [] -> go dirty bud rest
+              cs -> do
+                when dirty $ clearCanvas pix (bw * bh * 4)
+                r <- renderBandST env pix view cs b bud
+                case r of
+                  Nothing -> return (Left tooComplex)
+                  Just left -> do
+                    hit <- anyAlpha pix (bw * bh)
+                    when hit $ do
+                      buf <- ensureBuf
+                      layerBlendOverST (Layer 0 0 bw bh pix Nothing Nothing) buf tw th (bx - tx) (by - ty)
+                    go True left rest
+      if any badBand bands then return (Left tooComplex) else go False defaultBudget bands
+  where
+    here = [ bc | bc@(mb, _) <- bounded, cmdInBand mb tile ]
 
 emptyPix :: UArray Int Word8
 emptyPix = runST (newArray (0, 0) 0 >>= unsafeFreeze')

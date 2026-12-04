@@ -49,9 +49,12 @@ import Cmedit.Clipboard (CopyOutcome(..), ImageCopyOutcome(..))
 import Cmedit.Image (Image(..), ImgMode(..), renderImage, renderImagePlaced, viewFit, jpegFitScale, scaleRGBA)
 import Cmedit.ImageEdit
   ( AnnoDoc(..), AnnoPrefs(..), FontState(..), Draft(..), SaveFmt(..), Tool(..), BaseImg(..), CropDraft(..)
-  , emptyAnnoDoc, defaultAnnoPrefs, annoPinned, annoBaseFixed, annoVisible, annosCmds, cropView
+  , emptyAnnoDoc, defaultAnnoPrefs, annoTouchHover, annoPinned, annoBaseFixed, annoVisible, annosCmds, cropView
   , renderLayers, compositeBS, fontOf, toolbarHit, cropBarOf, cropDragging )
 import Cmedit.ImageCrop (Frame(..))
+import Cmedit.ImageEdit (StepLabel(..), RetouchSrc(..), UndoWork(..))
+import Cmedit.ImageRetouch (Brush(..), RetouchOp(..))
+import Cmedit.ImageTransform (TransformOp(..))
 import qualified Data.Array.Unboxed as UA
 import Cmedit.Gfx (gfxFit, maxGfxPixels)
 import Cmedit.VecView (VecDoc(..), SceneSize(..), emptyVecDoc, vecDims, placeholderImage)
@@ -134,6 +137,13 @@ data CtxAction
   | CxNew | CxRename | CxDuplicate | CxDelete
   | CxCopyPath | CxCopyRelPath
   | CxCut | CxCopy | CxPaste
+  | CxAction !MenuAction
+  | CxSetSource !Pt
+  | CxClearSource
+  | CxPickColor !Pt
+  | CxCropApply
+  | CxCropReset
+  | CxCropCancel
   deriving (Eq, Show)
 
 -- | One row of a context menu: a label, a key hint, and what it does.
@@ -149,11 +159,13 @@ data CtxMenu = CtxMenu
   , cxCol     :: !Int
   , cxEntries :: ![CtxEntry]
   , cxSel     :: !Int          -- ^ Highlighted row (always a 'CtxItem').
+  , cxTop     :: !Int          -- ^ First visible entry index (for short terminals).
   } deriving (Eq, Show)
 
 -- | Box geometry of a context menu, @(y0, x0, height, innerWidth)@, kept on
--- screen: it opens below-right of the anchor and flips up / slides left when
--- it would not fit. Shared by the renderer and the mouse hit-test.
+-- screen: it opens below-right of the anchor, flips up / slides left when it
+-- would not fit, and clamps height to the terminal's rows (scrolling inside
+-- when taller than the screen). Shared by the renderer and the mouse hit-test.
 ctxMenuGeom :: Editor -> CtxMenu -> (Int, Int, Int, Int)
 ctxMenuGeom ed cm =
   let (rows, cols) = edSize ed
@@ -161,13 +173,29 @@ ctxMenuGeom ed cm =
       labelW = maximum (1 : [ textCells l | CtxItem l _ _ <- es ])
       hintW  = maximum (0 : [ textCells k | CtxItem _ k _ <- es ])
       innerW = labelW + 2 + (if hintW > 0 then hintW + 2 else 0)
-      h  = length es + 2
+      h  = max 1 (min (length es + 2) rows)
       x0 = max 0 (min (cxCol cm) (cols - innerW - 2))
       below = cxRow cm + 1
       y0 | below + h <= rows  = below
          | cxRow cm - h >= 0  = cxRow cm - h
          | otherwise          = max 0 (rows - h)
   in (y0, x0, h, innerW)
+
+-- | Clamp 'cxTop' so the highlighted item 'cxSel' is visible within the
+-- context menu's current viewport height.
+ctxMenuClampTop :: Editor -> CtxMenu -> CtxMenu
+ctxMenuClampTop ed cm =
+  let (_, _, h, _) = ctxMenuGeom ed cm
+      vis    = max 1 (h - 2)
+      n      = length (cxEntries cm)
+      maxTop = max 0 (n - vis)
+      sel    = cxSel cm
+      top0   = max 0 (min maxTop (cxTop cm))
+      top1
+        | sel < top0        = sel
+        | sel >= top0 + vis = sel - vis + 1
+        | otherwise         = top0
+  in cm { cxTop = max 0 (min maxTop top1) }
 
 -- | The name a duplicate of a file gets on its @n@th attempt (1-based):
 -- @notes.txt@ becomes @notes-copy.txt@, then @notes-copy2.txt@, and so on.
@@ -1026,7 +1054,10 @@ data Editor = Editor
   , edAnnoFont      :: !FontState        -- ^ The face text annotations draw with: looked for by a driver job the first time image edit mode shows ('annoFontWanted'), installed by 'annoFontLoaded'.
   , edImageBusy     :: !(Maybe ImageBusy) -- ^ A picture write ('EffImageOut') is running: its request number and what the status bar says meanwhile. Input is held (Esc asks to cancel) until the driver's result for /that/ request ('imageOutDone' / 'imageCopied') or its confirmed cancel ('imageOutCancelled') clears it, so the document it writes cannot change under it.
   , edImageReq      :: !Int              -- ^ The last picture write's request number ('ImageOut' 'imoReq'): a result or a cancel for any other is stale and dropped.
+  , edRetouchBusy   :: !(Maybe RetouchReq) -- ^ Active in-flight retouch request (when 'edImageBusy' is a retouch job); lets rapid dabs queue behind it.
+  , edRetouchQueue  :: !(Seq QueuedRetouch) -- ^ Bounded queue (at most 'maxRetouchQueue') of retouch strokes drawn while a retouch job runs.
   , edHoverUrl      :: !(Maybe Text)     -- ^ The http(s) URL the mouse is hovering in the text area, for the status-bar hint ("Ctrl+Click to open"). Set/cleared by mouse motion, cleared by any keystroke.
+  , edHoverSeen     :: !Bool             -- ^ Whether buttonless mouse motion (?1003, MBNone drag) has been observed in this session; gates restoring the image-edit hover brush after a click/release.
   , edSettingsStash :: !(Maybe Config)   -- ^ The session-effective config captured when the Settings dialog opened; Cancel/Esc re-applies it (changes apply live, so cancel is an explicit undo).
   , edDiags         :: ![Diag]           -- ^ Linter diagnostics for the active document (sorted by line,col; the renderer draws squiggles/counts from these; per-doc twin 'docDiags').
   , edLintAvail     :: !LintAvail         -- ^ Which linters the driver has detected as installed (drives the run list and the Settings availability notes); global, refreshed by 'EffDetectLinters'.
@@ -1211,7 +1242,10 @@ newEditor size cfg = Editor
   , edAnnoFont      = FontUnknown
   , edImageBusy     = Nothing
   , edImageReq      = 0
+  , edRetouchBusy   = Nothing
+  , edRetouchQueue  = Seq.empty
   , edHoverUrl      = Nothing
+  , edHoverSeen     = False
   , edSettingsStash = Nothing
   , edDiags         = []
   , edLintAvail     = [ (linId l, Nothing) | l <- linters ]
@@ -1479,6 +1513,7 @@ imageOverlayWanted ed = case activePicture ed of
          && (edFocus ed == FEdit || edFocus ed == FExplorer)
          && not (edSearchMode ed)
          && isNothing (edDialog ed)
+         && isNothing (edCtxMenu ed)
          && isNothing (edLoading ed)
          -- A drag-to-zoom no longer drops the pixels for the blocky cells:
          -- its rubber band is drawn over them (a layer of its own on kitty,
@@ -1557,7 +1592,8 @@ editDragging :: Editor -> Bool
 editDragging ed = case edImage ed of
   Just idoc | isNothing (idVec idoc), adOn (idAnno idoc) ->
     case adDraft (idAnno idoc) of
-      Just DDrag{} -> True
+      Just DDrag{}    -> True
+      Just DRetouch{} -> True
       _ -> maybe False cropDragging (adCrop (idAnno idoc))
   _ -> False
 
@@ -1871,14 +1907,35 @@ hintItems ed
         -- no room outside its corners)
         [ inert "drag" "Frame", inert "A+drag" "Turn", inert "[]{}" "Rotate", inert "\x2190\x2192" "Move"
         , k "Bksp" "Reset" KBackspace, k "\x21b5" "Apply" KEnter, k "Esc" "Cancel" KEsc, save ]
-      Just idoc | editingImage ed -> case adDraft (idAnno idoc) of
-        Just DText{} ->
-          [ k "\x21b5" "Place" KEnter, k "S+\x21b5" "NewLine" KModEnter, k "Bksp" "Erase" KBackspace
-          , k "Esc" "Cancel" KEsc ]
-        _ ->
-          [ inert "drag" "Draw", inert "PMLAROTN" "Tool", k "X" "Crop" (KChar 'x'), k "C" "Colour" (KChar 'c')
-          , inert "[]" "Size", k "F" "Fill" (KChar 'f'), k "^Z" "Undo" (KCtrlChar 'z'), k "^C" "Copy" (KCtrlChar 'c')
-          , save, k "E" "Done" (KChar 'e') ]
+      Just idoc | editingImage ed ->
+        let ad = idAnno idoc
+            p  = edAnnoPrefs ed
+            hasSrc = isJust (adSrc ad)
+            ctxKey = k "S+F10" "Menu" (KFn 10 noMods { modShift = True })
+            undoK  = k "^Z" "Undo" (KCtrlChar 'z')
+            doneK  = k "E" "Done" (KChar 'e')
+            pickK  = k "G" "Source" (KChar 'g')
+        in case adDraft ad of
+          Just DText{} ->
+            [ k "\x21b5" "Place" KEnter, k "S+\x21b5" "NewLine" KModEnter, k "Bksp" "Erase" KBackspace
+            , k "Esc" "Cancel" KEsc ]
+          _ | adPickSrc ad ->
+            [ inert "click" "Set source", k "Esc" "Cancel" KEsc ]
+          _ | apTool p == TClone ->
+            if hasSrc
+              then [ inert "drag" "Clone", pickK, k "Bksp" "Clear" KBackspace
+                   , inert "[]" "Size", undoK, ctxKey, save, doneK ]
+              else [ inert "A+click" "Set source", pickK, inert "[]" "Size", undoK, ctxKey, save, doneK ]
+          _ | apTool p == THeal ->
+            if hasSrc
+              then [ inert "drag" "Heal: from source", pickK, k "Bksp" "Auto" KBackspace
+                   , inert "[]" "Size", undoK, save, doneK ]
+              else [ inert "drag" "Heal: auto", inert "A+click" "Sample", pickK
+                   , inert "[]" "Size", undoK, save, doneK ]
+          _ ->
+            [ inert "drag" "Draw", inert "PMLAROTNSH" "Tool", k "X" "Crop" (KChar 'x'), k "C" "Colour" (KChar 'c')
+            , inert "[]" "Size", k "F" "Fill" (KChar 'f'), undoK, k "^C" "Copy" (KCtrlChar 'c')
+            , save, doneK ]
       Just idoc | isNothing (idVec idoc) ->
         [ k "E" "Edit" (KChar 'e') | imageEditable ed ] ++
         [ k "a" (picViewHint ed idoc) (KChar 'a'), k "^C" "CopyImage" (KCtrlChar 'c') ] ++
@@ -2431,6 +2488,18 @@ data Effect
     -- pass over every pixel). The driver replies via 'cropResult' with the
     -- new base picture. Input is held meanwhile ('edImageBusy'), Esc cancels
     -- (through 'EffImageOutCancel', the same number space as writes).
+  | EffRetouchImage !RetouchReq
+    -- ^ Apply a clone/heal/spot stroke to the active picture's base pixels
+    -- on a driver job ('applyRetouch'). The driver replies via 'retouchDone'
+    -- with @(beforePatch, afterPatch)@. Input is held meanwhile and Esc cancels.
+  | EffTransformImage !TransformReq
+    -- ^ Apply a whole-picture turn, flip or resize on a driver job. The
+    -- driver replies via 'transformDone' with the new base picture. Input is
+    -- held meanwhile and Esc cancels.
+  | EffUndoStep !UndoReq
+    -- ^ Execute heavy pixel work for an undo or redo step (large turn or
+    -- patch application) on a cancellable driver job. Replies via
+    -- 'undoStepDone'.
   | EffContainerView !FilePath !Bool
     -- ^ Re-read a ZIP container into the other of its two views and install it
     -- over the active document: 'True' for the archive listing, 'False' for
@@ -2473,6 +2542,67 @@ data CropReq = CropReq
   , crFrame :: !Frame
   , crThen  :: !(Maybe MenuAction)
   } deriving (Eq, Show)
+
+-- | One retouch stroke to apply ('EffRetouchImage'): shares the request
+-- number space and busy gate ('edImageBusy') with writes and crops.
+data RetouchReq = RetouchReq
+  { rtReq       :: !Int
+  , rtEpoch     :: !Int
+  , rtBrush     :: !Brush          -- ^ Brush in full-resolution source pixels (driver divides by 'idDen').
+  , rtPts       :: ![Pt]           -- ^ Stroke polyline in full-resolution source pixels, drawing order.
+  , rtOp        :: !RetouchOp      -- ^ Op with offset in full-resolution source pixels.
+  , rtLabel     :: !StepLabel      -- ^ 'LblClone' or 'LblHeal'.
+  , rtCommitSrc :: !(Maybe RetouchSrc) -- ^ Aligned source committed to 'adSrc' only when the stroke lands.
+  } deriving (Eq, Show)
+
+-- | A retouch stroke drawn while an earlier retouch job was still running,
+-- queued to run next once the in-flight job lands.
+data QueuedRetouch = QueuedRetouch
+  { qrBrush     :: !Brush
+  , qrPts       :: ![Pt]
+  , qrOp        :: !RetouchOp
+  , qrLabel     :: !StepLabel
+  , qrCommitSrc :: !(Maybe RetouchSrc)
+  } deriving (Eq, Show)
+
+-- | Maximum number of retouch strokes queued behind an in-flight retouch job.
+maxRetouchQueue :: Int
+maxRetouchQueue = 8
+
+-- | Is the active busy job a retouch stroke (so rapid follow-up strokes can
+-- draw and queue behind it)?
+isRetouchBusy :: Editor -> Bool
+isRetouchBusy ed =
+  case (edImageBusy ed, edRetouchBusy ed) of
+    (Just b, Just r) -> ibReq b == rtReq r
+    _                -> False
+
+-- | The effective retouch source after any in-flight and queued retouch
+-- strokes land (without mutating 'adSrc' prematurely before they succeed).
+effectiveRetouchSrc :: Editor -> Maybe RetouchSrc
+effectiveRetouchSrc ed = case Seq.viewr (edRetouchQueue ed) of
+  _ Seq.:> lastQ -> qrCommitSrc lastQ
+  Seq.EmptyR -> case edRetouchBusy ed of
+    Just r | isRetouchBusy ed -> rtCommitSrc r
+    _                         -> activeAnno ed >>= adSrc
+
+-- | One whole-picture transform to apply ('EffTransformImage'): turn, flip,
+-- or resize, sharing the request number space and busy gate.
+data TransformReq = TransformReq
+  { trReq     :: !Int
+  , trEpoch   :: !Int
+  , trOp      :: !TransformOp
+  , trFlatten :: !Bool         -- ^ Flatten committed annotations into the base first.
+  } deriving (Eq, Show)
+
+-- | One heavy undo or redo step to run on a background job ('EffUndoStep').
+data UndoReq = UndoReq
+  { urReq    :: !Int
+  , urEpoch  :: !Int
+  , urIsUndo :: !Bool
+  , urLabel  :: !StepLabel
+  , urWork   :: !UndoWork
+  } deriving (Show)
 
 -- | A picture write in progress ('edImageBusy').
 data ImageBusy = ImageBusy
@@ -2559,7 +2689,12 @@ openHelp :: Editor -> Editor
 openHelp ed = openDialog (mkHelp helpDialogText) ed
 
 openDialog :: Dialog -> Editor -> Editor
-openDialog d ed = ed { edDialog = Just d, edFocus = FDialog, edMenu = closedMenu }
+openDialog d ed =
+  let img' = case edImage ed of
+        Just idoc | isNothing (idVec idoc), isJust (adHover (idAnno idoc)) ->
+          Just idoc { idAnno = annoTouchHover (idAnno idoc) { adHover = Nothing } }
+        other -> other
+  in ed { edDialog = Just d, edFocus = FDialog, edMenu = closedMenu, edImage = img' }
 
 -- Closing a menu returns to the editor (menu actions operate on the document),
 -- leaving the search view if it was showing behind the dropdown.

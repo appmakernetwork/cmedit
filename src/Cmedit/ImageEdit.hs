@@ -2,24 +2,36 @@
 {-# LANGUAGE BangPatterns #-}
 {-# LANGUAGE OverloadedStrings #-}
 -- | Editing a picture: the pure model behind the image view's edit mode
--- (Edit ▸ Edit Image, @e@). Two kinds of edit share one undo history:
--- annotations drawn over the picture, and crops (optionally turned a little
--- to straighten it; the geometry and the resampler are "Cmedit.ImageCrop").
+-- (Edit ▸ Edit Image, @e@). Four kinds of edit share one unified linear undo
+-- history ('EditHist'): vector annotations drawn over the picture, local pixel
+-- retouches (Clone stamp, Healing brush, Spot Heal via "Cmedit.ImageRetouch"),
+-- lossless axis-aligned turns/flips ("Cmedit.ImageTransform"), and destructive
+-- whole-picture changes (Crop/Straighten via "Cmedit.ImageCrop", Resize, or a
+-- turn that had to flatten vector annotations first).
 --
--- __What an annotation is.__ A vector object (a pen stroke, a line, an
--- arrow, a box, an oval, a text message, a numbered badge) in the picture's
--- /full-resolution source pixels/, so it stays put through zoom and pan and
--- is drawn at whatever resolution it is shown or saved at. Nothing here
--- touches the decoded pixels: the picture with its annotations is always
--- "the base image, then each annotation painted over it in order", and that
--- is computed where it is needed — the overlay payload (display size), the
--- half-block cell picture (cell size), a save or a copy (full size).
+-- __Vector annotations ('StepAnno').__ Stored in the picture's /full-resolution
+-- source pixels/, so they stay sharp through zoom and pan and are painted over
+-- the base wherever needed (display overlay, half-block cell picture, or full
+-- save/copy). They stay editable vectors until a crop, resize, turn, or an
+-- intersecting retouch stroke flattens them.
 --
--- __What a crop is.__ The one edit that does touch pixels: the annotations
--- so far are flattened into the base, and the frame is cut out of it into a
--- new base (a driver job). The picture before it is kept as a snapshot
--- ('CropSnap') so undo can put it back; at most 'maxCropSnaps' are kept,
--- since each holds a whole picture.
+-- __Pixel retouches ('StepRetouch').__ Clone and Heal strokes act on the
+-- /presented/ picture (base composited with vector annotations) via
+-- 'applyRetouchOnPresented': the stroke reads the presented pixels, rendered
+-- only over what it reads, and only the drawings that paint inside its write
+-- box (plus any drawing under one of those that overlaps it, for z-order)
+-- are baked into the base; every other annotation stays a vector in its
+-- place. 'StepRetouch' carries the baked annotations with their indices
+-- alongside @(before, after)@ patches over just the tiles that changed, so
+-- undo/redo stays one step. When the first pixel edit collapses an animated
+-- GIF to one frame, the original frame list is kept with the step so undo
+-- restores it.
+--
+-- __Whole-picture transforms ('StepTurn', 'StepBase').__ Turns and flips with
+-- no annotations on top record a zero-pixel 'StepTurn' undone by 'inverseTurn'
+-- (preserving animated frames if the first turn froze a GIF). Crops, resizes,
+-- and turns that flatten annotations record a 'StepBase' snapshot of the prior
+-- base and annotation list, capped at 'maxCropSnaps'.
 --
 -- __Drawing__ goes through the vector rasteriser ("Cmedit.Raster") rather
 -- than ad-hoc pixel loops, so strokes, joins, arrow heads and text are
@@ -28,16 +40,17 @@
 -- 'compositeBS' / 'flattenOnto' paint the bands over the base with
 -- straight-alpha "over". A save is never silently truncated: 'flattenOnto'
 -- is a 'Left' when the rasteriser ran out of budget or dropped a command.
--- The crop frame, its shade and grid are draft commands too ('cropCmds').
+-- Live Clone/Heal previews read the presented picture tile by tile
+-- ('presentedTile', cached by the driver) so drawings copy and heal as
+-- presented without the whole picture ever being flattened for them.
 --
--- __Undo.__ Annotations are only ever appended (a commit) or removed from
--- the end (an undo); a crop takes the list into its snapshot and starts an
--- empty one. So the present is "the base, then the list", the past is the
--- crop snapshots, and the redo stack ('Redo': annotations and undone crops)
--- is the only other history; both are 'Seq's bounded through 'pushHist'.
--- Each annotation and each crop carries a session-unique id: the saved
--- point ('adSaved') is the base's crop id and the list's ids, and the
--- overlay's cache key ('annoItemsKey') compares the list.
+-- __Undo ('EditHist').__ Both 'adUndo' and 'adRedo' are strictly bounded
+-- 'Seq' stacks ('maxEditSteps', 'maxCropSnaps', 'maxRetouchBytes'); trimming
+-- evicts oldest steps from the tail and never drops the step just pushed.
+-- Heavy undo/redo steps ('editUndoNeedsJob' / 'editRedoNeedsJob') can be
+-- routed through a cancellable background job and finished with
+-- 'finishUndoWithBase'. Each edit carries a monotonic state id so 'savedKey'
+-- tracks the exact saved point across branching and eviction.
 --
 -- Leaf-ish: imports the geometry, scene, rasteriser, font and image modules
 -- only, so "Cmedit.EditorState" can hold an 'AnnoDoc' without a cycle.
@@ -48,7 +61,10 @@ module Cmedit.ImageEdit
   , toolKey
   , toolForKey
   , toolName
+  , toolFullName
   , toolDrags
+  , toolIsRetouch
+  , toolHasBrush
     -- * Colours
   , Rgb(..)
   , palette
@@ -68,13 +84,21 @@ module Cmedit.ImageEdit
   , markerScreenPx
   , textScreenPx
   , badgeScreenPx
+  , retouchScreenRadiusPx
+  , retouchHardness
+  , retouchRadius
+  , retouchRadiusFor
   , toolWidth
-    -- * Annotations
+  , toolBrushRadius
+    -- * Annotations and retouch source
   , Shape(..)
+  , shapeTool
   , Anno(..)
+  , RetouchSrc(..)
+  , retouchOpFor
+  , retouchSourcePin
   , Draft(..)
   , AnnoDoc(..)
-  , Redo(..)
   , emptyAnnoDoc
   , annoDirty
   , annoPinned
@@ -89,17 +113,66 @@ module Cmedit.ImageEdit
   , annoMarkSaved
   , annoNeedsFont
   , annoTouch
+  , annoTouchHover
   , nextCounter
   , maxAnnotations
   , maxPenPoints
   , maxTextChars
-    -- * Crops: the undo snapshots
+    -- * Unified linear edit history
   , BaseImg(..)
-  , CropSnap(..)
+  , StepLabel(..)
+  , stepLabelText
+  , turnName
+  , StepKind(..)
+  , EditStep(..)
+  , EditHist(..)
+  , emptyEditHist
+  , UndoOutcome(..)
+  , UndoWork(..)
+  , retouchSyncPixelsMax
   , maxCropSnaps
+  , maxRetouchBytes
+  , maxEditSteps
+  , patchBytes
+  , stepBytes
+  , stepSnaps
+  , pushEditHistWithin
+  , pushEditHist
+  , canUndo
+  , canRedo
+  , nextUndoLabel
+  , nextRedoLabel
   , editUndo
   , editRedo
+  , editUndoNeedsJob
+  , editRedoNeedsJob
+  , finishUndoWithBase
+  , RetouchApplied(..)
+  , applyRetouchOnPresented
+  , presentedImage
+  , presentedTilePx
+  , presentedCmds
+  , presentedTilesFor
+  , presentedTileRect
+  , presentedTile
+  , assembleRegion
+  , presentedRegion
+  , changedRects
+  , removeBaked
+  , restoreBaked
+  , annoDeviceBox
+  , retouchCommitted
+  , retouchCommittedFlag
+  , retouchCommittedBakedFlag
   , cropCommitted
+  , resizeCommitted
+  , turnCommitted
+  , turnCommittedFrames
+  , baseCommitted
+  , applyTurnToBase
+  , applyTurnToBaseWith
+  , applyPatchToBase
+  , applyPatchToBaseWith
     -- * The crop frame being set
   , CropDraft(..)
   , CropDrag(..)
@@ -123,17 +196,38 @@ module Cmedit.ImageEdit
   , cropTurnReach
   , cropCmds
   , hasDraftLayer
+  , hasHoverBrush
+  , hasDraftLayerFor
+  , hoverPreviewSpec
+  , staticDraftLayerCmds
+  , hoverLayerCmdGroups
+  , draftLayerCmdsWith
   , draftLayerCmds
+  , brushOutlineCmds
+  , sourceCrosshairCmds
+  , brushSpriteImage
+  , crosshairSpriteImage
+  , clipHoverPlace
+  , cropRGBA
+  , rgbaHasTransparent
+  , hoverCellBoxes
+  , mergeCellBoxes
+  , retouchPreviewTiles
+  , retouchPreviewTilesWith
+  , retouchStrokePreviewTiles
+  , retouchPatchPreviewTiles
+  , pendingRetouchCmds
     -- * Drafts (a drag or a text entry in progress)
   , constrainEnd
   , draftAnno
   , dragStep
+  , dragStepRetouch
   , finishDrag
     -- * Fonts
   , AnnoFont(..)
   , FontState(..)
   , fontOf
-    -- * Drawing
+    -- * Drawing and eyedropper
   , annoCmds
   , annosCmds
   , draftCmds
@@ -141,6 +235,7 @@ module Cmedit.ImageEdit
   , renderLayers
   , compositeBS
   , flattenOnto
+  , sampleCompositedRgb
   , bandPixels
     -- * Saving
   , SaveFmt(..)
@@ -159,8 +254,8 @@ module Cmedit.ImageEdit
 
 import Control.Monad (forM_, when)
 import Control.Monad.ST (ST, runST)
-import Data.Array.Base (unsafeAt, unsafeRead, unsafeWrite, unsafeFreeze, unsafeThaw)
-import Data.Array.ST (STUArray)
+import Data.Array.Base (unsafeAt, unsafeRead, unsafeWrite, unsafeFreeze)
+import Data.Array.ST (STUArray, newArray_)
 import Data.Array.Unboxed (UArray, bounds)
 import Data.Array.MArray (thaw)
 import Data.Bits (shiftL, (.|.), (.&.))
@@ -169,32 +264,40 @@ import qualified Data.ByteString.Internal as BI
 import qualified Data.ByteString.Unsafe as BU
 import Data.Char (isHexDigit, digitToInt, toLower, toUpper)
 import Data.Foldable (toList)
-import Data.List (findIndex)
-import Data.Maybe (fromMaybe, mapMaybe)
+import qualified Data.IntMap.Strict as IM
+import qualified Data.IntSet as IS
+import Data.List (findIndex, foldl', partition)
+import Data.Maybe (fromMaybe, isJust, isNothing, mapMaybe)
 import Data.Sequence (Seq)
 import qualified Data.Sequence as Seq
 import Data.Text (Text)
 import qualified Data.Text as T
 import Data.Word (Word8)
 import Foreign.Marshal.Utils (copyBytes)
-import Foreign.Ptr (Ptr, castPtr)
+import Foreign.Ptr (Ptr, castPtr, plusPtr)
 import Foreign.Storable (peekByteOff, pokeByteOff)
 import Numeric (showHex)
 import System.FilePath (takeExtension)
 
 import Cmedit.Font (Font, fontMatrix, fontAscent, fontDescent, fontLineGap, glyphAdvance, glyphForChar, glyphPath)
 import Cmedit.Geom
-import Cmedit.History (pushHist)
-import Cmedit.Image (Image(..), maxPixels)
+import Cmedit.Image (Image(..), maxPixels, scaleRGBA)
 import Cmedit.ImageCrop
-import Cmedit.Raster (RenderOpts(..), RenderStats(..), defaultRenderOpts, renderScene, cmdsBounds)
+import Cmedit.ImageRetouch
+  ( Brush(..), RetouchOp(..), Patch(..), maxBrushRadius, maxHealBrushRadius, maxStrokePoints
+  , checkStrokeBox, strokeBoxFits, retouchReadWriteRect, sourceOffset, sourcePointForOffset, sourcePointAt
+  , applyRetouch, applyRetouchAfterWith, retouchRegions, clonePreview, extractPatch, applyPatch, applyPatches
+  , applyPatchInPlace, patchEmpty )
+import Cmedit.ImageTransform (Turn(..), TransformOp(..), inverseTurn, applyTurn, transformCost, transformSyncCostMax)
+import Cmedit.Raster (RenderOpts(..), RenderStats(..), defaultRenderOpts, renderScene, renderBandsOverST, cmdsBounds
+  , cmdBounds, cmdsPaintInRect, cmdsOverlapInRect, renderTileOverBase)
 import Cmedit.Scene
 import Cmedit.Width (strCells)
 
 ------------------------------------------------------------------------------
 -- Tools
 
--- | The drawing tools, in toolbar order.
+-- | The drawing and retouching tools, in toolbar order.
 data Tool
   = TPen       -- ^ Freehand line.
   | TMarker    -- ^ Wide translucent highlighter.
@@ -204,16 +307,20 @@ data Tool
   | TEllipse   -- ^ An oval (likewise).
   | TText      -- ^ A typed message.
   | TCounter   -- ^ A numbered badge: 1, 2, 3, ... in click order.
+  | TClone     -- ^ Clone stamp: copies base pixels from an aligned source.
+  | THeal      -- ^ Healing brush: seamless Poisson clone from source, or auto spot heal.
   deriving (Eq, Show, Enum, Bounded)
 
 allTools :: [Tool]
 allTools = [minBound .. maxBound]
 
--- | The tool's single-key mnemonic (also underlined in the toolbar).
+-- | The tool's single-key mnemonic (also underlined in the toolbar when it
+-- appears in the label; @s@ for Stamp/Clone matches Photoshop, @h@ for Heal).
 toolKey :: Tool -> Char
 toolKey t = case t of
   TPen -> 'p'; TMarker -> 'm'; TLine -> 'l'; TArrow -> 'a'
   TRect -> 'r'; TEllipse -> 'o'; TText -> 't'; TCounter -> 'n'
+  TClone -> 's'; THeal -> 'h'
 
 toolForKey :: Char -> Maybe Tool
 toolForKey c = lookup (toLower c) [ (toolKey t, t) | t <- allTools ]
@@ -221,11 +328,32 @@ toolForKey c = lookup (toLower c) [ (toolKey t, t) | t <- allTools ]
 toolName :: Tool -> Text
 toolName t = case t of
   TPen -> "Pen"; TMarker -> "Marker"; TLine -> "Line"; TArrow -> "Arrow"
-  TRect -> "Rect"; TEllipse -> "Oval"; TText -> "Text"; TCounter -> "Number"
+  TRect -> "Rect"; TEllipse -> "Oval"; TText -> "Text"; TCounter -> "Num"
+  TClone -> "Clone"; THeal -> "Heal"
+
+-- | Full human-readable tool name for undo/redo labels and status messages
+-- (keeps compact @"Num"@ in the toolbar).
+toolFullName :: Tool -> Text
+toolFullName TCounter = "Number"
+toolFullName t        = toolName t
 
 -- | Does the tool draw by dragging (as opposed to a click: text, badges)?
 toolDrags :: Tool -> Bool
 toolDrags t = t `notElem` [TText, TCounter]
+
+-- | Is this a pixel-retouching tool (Clone or Heal, acting on the presented picture)?
+toolIsRetouch :: Tool -> Bool
+toolIsRetouch t = t == TClone || t == THeal
+
+-- | Does the tool paint with a circular brush footprint previewed under the
+-- pointer while hovering?
+toolHasBrush :: Tool -> Bool
+toolHasBrush t = case t of
+  TPen    -> True
+  TMarker -> True
+  TClone  -> True
+  THeal   -> True
+  _       -> False
 
 ------------------------------------------------------------------------------
 -- Colours
@@ -323,23 +451,59 @@ pickColor c p = p { apColor = c, apCustom = if c `elem` palette then apCustom p 
 sizeTable :: [Double] -> Int -> Double
 sizeTable xs n = xs !! (max minSize (min maxSize n) - 1)
 
-strokeScreenPx, markerScreenPx, textScreenPx, badgeScreenPx :: Int -> Double
+strokeScreenPx, markerScreenPx, textScreenPx, badgeScreenPx, retouchScreenRadiusPx :: Int -> Double
 strokeScreenPx = sizeTable [1.5, 2, 3, 4, 6, 8, 11, 14, 18]
 markerScreenPx n = max 10 (strokeScreenPx n * 4)
 textScreenPx = sizeTable [12, 14, 17, 20, 24, 30, 36, 46, 60]
 badgeScreenPx = sizeTable [9, 10, 12, 14, 16, 19, 22, 26, 32]
+retouchScreenRadiusPx = sizeTable [6, 9, 13, 18, 25, 34, 46, 62, 84]
+
+-- | Fixed soft brush edge for clone stamp and healing brush (0 = softest,
+-- 1 = hard 1 px rim). 0.55 feathers smoothly without looking blurry.
+retouchHardness :: Double
+retouchHardness = 0.55
+
+-- | Retouch brush radius in full-resolution source pixels, clamped to the
+-- retouch engine's '[1, maxBrushRadius]' bounds.
+retouchRadius :: AnnoPrefs -> Double -> Double
+retouchRadius p scale =
+  min maxBrushRadius (max 1.0 (retouchScreenRadiusPx (apSize p) / max 1e-6 scale))
+
+-- | Retouch brush radius for a specific tool and JPEG decode denominator @den@.
+-- Floors at @den@ full-resolution pixels (= 1 decoded pixel, matching the
+-- @max 1.0 (r / den)@ floor in 'applyRetouchOnPresented' and live previews)
+-- and clamps 'THeal' so its decoded radius never exceeds 'maxHealBrushRadius',
+-- guaranteeing even a single click stays inside 'maxHealPixels'.
+retouchRadiusFor :: Tool -> Int -> AnnoPrefs -> Double -> Double
+retouchRadiusFor t den0 p scale =
+  let !denD = fromIntegral (max 1 den0) :: Double
+      !r    = max denD (retouchRadius p scale)
+  in case t of
+       THeal -> min r (maxHealBrushRadius * denD)
+       _     -> r
 
 -- | The size an annotation made now gets, in source pixels, given the view's
--- scale (terminal pixels per source pixel): stroke width, text size or badge
--- radius according to the tool.
+-- scale (terminal pixels per source pixel): stroke width, text size, badge
+-- radius, or retouch brush radius according to the tool.
 toolWidth :: AnnoPrefs -> Tool -> Double -> Double
-toolWidth p t scale =
-  let px = case t of
-        TMarker  -> markerScreenPx (apSize p)
-        TText    -> textScreenPx (apSize p)
-        TCounter -> badgeScreenPx (apSize p)
-        _        -> strokeScreenPx (apSize p)
-  in px / max 1e-6 scale
+toolWidth p t scale = case t of
+  TClone   -> retouchRadius p scale
+  THeal    -> retouchRadius p scale
+  TMarker  -> markerScreenPx (apSize p) / max 1e-6 scale
+  TText    -> textScreenPx (apSize p) / max 1e-6 scale
+  TCounter -> badgeScreenPx (apSize p) / max 1e-6 scale
+  _        -> strokeScreenPx (apSize p) / max 1e-6 scale
+
+-- | Circular brush footprint radius in full-resolution source pixels for tools
+-- that have a brush ('toolHasBrush'), matching the actual painted width at
+-- decode denominator @den@ and display scale @scale@ (terminal px / source px).
+toolBrushRadius :: AnnoPrefs -> Tool -> Int -> Double -> Maybe Double
+toolBrushRadius p t den scale = case t of
+  TClone  -> Just (retouchRadiusFor TClone den p scale)
+  THeal   -> Just (retouchRadiusFor THeal den p scale)
+  TPen    -> Just (toolWidth p TPen scale / 2)
+  TMarker -> Just (toolWidth p TMarker scale / 2)
+  _       -> Nothing
 
 ------------------------------------------------------------------------------
 -- Annotations
@@ -355,6 +519,18 @@ data Shape
   | SCounter !Pt !Int         -- ^ Centre, number.
   deriving (Eq, Show)
 
+-- | The tool that drew a shape (for undo/redo labels).
+shapeTool :: Shape -> Tool
+shapeTool = \case
+  SPen {}     -> TPen
+  SMarker {}  -> TMarker
+  SLine {}    -> TLine
+  SArrow {}   -> TArrow
+  SRect {}    -> TRect
+  SEllipse {} -> TEllipse
+  SText {}    -> TText
+  SCounter {} -> TCounter
+
 -- | One committed annotation. 'anWidth' is the stroke width, the text size
 -- or the badge radius, in source pixels.
 data Anno = Anno
@@ -363,6 +539,39 @@ data Anno = Anno
   , anColor :: !Rgb
   , anWidth :: !Double
   } deriving (Eq, Show)
+
+-- | Sampled source state for Clone and Heal (aligned sampling, Photoshop style):
+--
+-- * 'SrcPoint' @s@: the user just sampled @s@; the first stroke starting at
+--   @d0@ locks the offset @off = sourceOffset s d0@ (so @d0 + off == s@) and
+--   transitions to 'SrcAligned' @off@.
+-- * 'SrcAligned' @off@: subsequent strokes reuse @off@ until re-sampled or
+--   cleared.
+data RetouchSrc
+  = SrcPoint !Pt
+  | SrcAligned !(Double, Double)
+  deriving (Eq, Show)
+
+-- | Resolve the 'RetouchOp' and updated 'RetouchSrc' for a stroke starting at
+-- @startPt@ (full-resolution source pixels). Returns 'Nothing' for 'TClone'
+-- when no source is set (or for non-retouch tools).
+retouchOpFor :: Tool -> Maybe RetouchSrc -> Pt -> Maybe (RetouchOp, Maybe RetouchSrc)
+retouchOpFor TClone msrc startPt = case msrc of
+  Nothing               -> Nothing
+  Just (SrcPoint s)     -> let !off = sourceOffset s startPt in Just (OpClone off, Just (SrcAligned off))
+  Just (SrcAligned off) -> Just (OpClone off, Just (SrcAligned off))
+retouchOpFor THeal msrc startPt = case msrc of
+  Nothing               -> Just (OpSpot, Nothing)
+  Just (SrcPoint s)     -> let !off = sourceOffset s startPt in Just (OpHeal off, Just (SrcAligned off))
+  Just (SrcAligned off) -> Just (OpHeal off, Just (SrcAligned off))
+retouchOpFor _ _ _ = Nothing
+
+-- | The stationary source marker point when a source has just been sampled
+-- (before the first stroke locks its aligned offset).
+retouchSourcePin :: AnnoDoc -> Maybe Pt
+retouchSourcePin ad = case adSrc ad of
+  Just (SrcPoint pt) -> Just pt
+  _                  -> Nothing
 
 -- | An operation in progress.
 data Draft
@@ -380,48 +589,252 @@ data Draft
       , drText  :: !Text
       , drScale :: !Double
       }
+  | DRetouch
+      { drRTool      :: !Tool        -- ^ 'TClone' or 'THeal'.
+      , drRTo        :: !Pt          -- ^ Current pointer position (source pixels).
+      , drRPts       :: ![Pt]        -- ^ Stroke polyline points, newest first (source pixels).
+      , drRNPts      :: !Int
+      , drRScale     :: !Double      -- ^ Terminal pixels per source pixel when it began.
+      , drRRadius    :: !Double      -- ^ Brush radius in full-resolution source pixels.
+      , drROp        :: !RetouchOp   -- ^ Resolved op (with aligned offset in source pixels).
+      , drRCommitSrc :: !(Maybe RetouchSrc)
+        -- ^ Source state to commit to 'adSrc' when this stroke lands (keeps
+        -- 'SrcPoint' intact if cancelled or failed).
+      , drRBounds    :: !(Double, Double, Double, Double)
+        -- ^ Running @(minX, minY, maxX, maxY)@ of 'drRPts' in source pixels.
+      , drRCapped    :: !Bool
+        -- ^ True once growing the stroke further would exceed the area cap.
+      }
   deriving (Eq, Show)
+
+------------------------------------------------------------------------------
+-- Unified linear edit history
+
+-- | A base picture: what 'Cmedit.EditorState.ImageDoc' shows and samples,
+-- kept whole so undo and redo can swap it back in.
+data BaseImg = BaseImg
+  { biImage   :: !Image
+  , biFrames  :: ![(Image, Int)]
+  , biFrame   :: !Int
+  , biFull    :: !(Int, Int)
+  , biDen     :: !Int
+  , biBaseDen :: !Int
+  }
+
+instance Show BaseImg where
+  show b = "BaseImg " ++ show (biFull b) ++ " 1/" ++ show (biDen b)
+
+-- | Human-readable label for a history step (used in status messages and
+-- context-menu rows like "Undo Heal" or "Undo Rotate Right 90°").
+data StepLabel
+  = LblAnno !Tool
+  | LblClone
+  | LblHeal
+  | LblCrop
+  | LblResize
+  | LblTurn !Turn
+  deriving (Eq, Show)
+
+stepLabelText :: StepLabel -> Text
+stepLabelText = \case
+  LblAnno t -> toolFullName t
+  LblClone  -> "Clone"
+  LblHeal   -> "Heal"
+  LblCrop   -> "Crop"
+  LblResize -> "Resize"
+  LblTurn t -> turnName t
+
+turnName :: Turn -> Text
+turnName = \case
+  TurnCW  -> "Rotate Right 90\x00B0"
+  TurnCCW -> "Rotate Left 90\x00B0"
+  Turn180 -> "Rotate 180\x00B0"
+  FlipH   -> "Flip Horizontal"
+  FlipV   -> "Flip Vertical"
+
+-- | Payload of one step in the linear edit history.
+--
+-- * 'StepAnno': vector annotation appended to 'adItems'.
+-- * 'StepRetouch': before/after pixel patches over the rectangles the stroke
+--   changed, together with the annotations baked into the base by this
+--   stroke, each with its index in 'adItems' before it (empty when none
+--   painted where the stroke wrote). Undo restores the before patches and
+--   puts the baked annotations back at their places; redo removes them
+--   again and applies the after patches.
+-- * 'StepBase': whole-picture snapshot on the other side of a destructive
+--   base change (crop, resize, or a turn that had to flatten annotations).
+--   In 'adUndo' it holds the pre-edit @(base, items)@; when undone, the
+--   current @(base, items)@ is pushed to 'adRedo' in the same shape.
+-- * 'StepTurn': lossless axis-aligned turn/flip with no annotations flattened;
+--   holds zero pixel memory and undoes via 'inverseTurn'.
+data StepKind
+  = StepAnno !Anno
+  | StepRetouch ![Patch] ![Patch] !(Seq (Int, Anno)) !(Maybe ([(Image, Int)], Int))
+  | StepBase !BaseImg !(Seq Anno)
+  | StepTurn !Turn !(Maybe ([(Image, Int)], Int))
+  deriving (Show)
+
+-- | One step in the ordered undo/redo history, carrying the monotonic state
+-- ids immediately before and after it so 'savedKey' stays exact across all
+-- step kinds, branching, and eviction.
+data EditStep = EditStep
+  { esBefore :: !Int
+  , esAfter  :: !Int
+  , esLabel  :: !StepLabel
+  , esKind   :: !StepKind
+  } deriving (Show)
+
+-- | A strictly bounded history stack (most recent step at the head), keeping
+-- O(1) snapshot and patch-byte counters so eviction is structural at push
+-- time (via 'Seq.viewr', never a lazy list).
+data EditHist = EditHist
+  { ehSteps :: !(Seq EditStep)
+  , ehSnaps :: !Int
+  , ehBytes :: !Int
+  } deriving (Show)
+
+emptyEditHist :: EditHist
+emptyEditHist = EditHist Seq.empty 0 0
+
+-- | Maximum whole-image base snapshots ('StepBase': crop, resize, or
+-- flattened turn) retained per history stack.
+maxCropSnaps :: Int
+maxCropSnaps = 3
+
+-- | Total RGBA byte budget for retouch before/after patches per history stack
+-- (64 MiB). When pushing a retouch pushes the stack over this budget, oldest
+-- steps are evicted structurally from the tail until the budget holds.
+maxRetouchBytes :: Int
+maxRetouchBytes = 64 * 1024 * 1024
+
+-- | Maximum total steps per history stack (undo or redo): a round number
+-- the status bar and manual can quote, above 'maxAnnotations' so every
+-- annotation a picture may hold can still be undone one by one.
+maxEditSteps :: Int
+maxEditSteps = 2500
+
+patchBytes :: Patch -> Int
+patchBytes p = max 0 (pW p) * max 0 (pH p) * 4
+
+stepBytes :: EditStep -> Int
+stepBytes st = case esKind st of
+  StepRetouch bs as _ _ -> sum (map patchBytes bs) + sum (map patchBytes as)
+  _                   -> 0
+
+stepSnaps :: EditStep -> Int
+stepSnaps st = case esKind st of
+  StepBase {}                -> 1
+  StepRetouch _ _ _ (Just _) -> 1
+  StepTurn _ (Just _)        -> 1
+  _                          -> 0
+
+-- | Push a step onto a bounded 'EditHist', structurally dropping oldest steps
+-- from the tail whenever total steps, base snapshots, or patch bytes exceed
+-- the given caps. Never evicts the newly pushed step itself (when
+-- @maxSteps >= 1@). Returns the updated history and whether any older step was
+-- dropped. (Exported for unit testing small budgets directly.)
+pushEditHistWithin :: Int -> Int -> Int -> EditStep -> EditHist -> (EditHist, Bool)
+pushEditHistWithin maxSteps maxSnaps maxBytes st (EditHist s0 sn0 by0) =
+  let !s1  = st Seq.<| s0
+      !sn1 = sn0 + stepSnaps st
+      !by1 = by0 + stepBytes st
+      trim !dropped !s !sn !by
+        | Seq.null s = (EditHist Seq.empty 0 0, dropped)
+        | Seq.length s == 1 && maxSteps >= 1 = (EditHist s sn by, dropped)
+        | Seq.length s > maxSteps || sn > maxSnaps || by > maxBytes =
+            case Seq.viewr s of
+              rest Seq.:> oldest ->
+                trim True rest (sn - stepSnaps oldest) (by - stepBytes oldest)
+              Seq.EmptyR -> (EditHist Seq.empty 0 0, dropped)
+        | otherwise = (EditHist s sn by, dropped)
+  in trim False s1 sn1 by1
+
+pushEditHist :: EditStep -> EditHist -> (EditHist, Bool)
+pushEditHist = pushEditHistWithin maxEditSteps maxCropSnaps maxRetouchBytes
+
+-- | Result of undoing or redoing one step.
+data UndoOutcome = UndoOutcome
+  { uoDoc   :: !AnnoDoc
+  , uoBase  :: !(Maybe BaseImg)
+  , uoLabel :: !StepLabel
+  } deriving (Show)
+
+-- | Pixel work required by an undo/redo step that exceeds the inline threshold
+-- and should run on a background worker job ('EffUndoStep').
+data UndoWork
+  = UWApplyPatch ![Patch] !(Maybe ([(Image, Int)], Int))
+  | UWApplyTurn  !Turn  !(Maybe ([(Image, Int)], Int))
+  deriving (Show)
+
+-- | Maximum decoded pixel count for inline 'applyPatch' during undo/redo.
+-- Larger pictures route through a cancellable background job so thawing a
+-- 28 MP base never blocks the event loop.
+retouchSyncPixelsMax :: Int
+retouchSyncPixelsMax = 1000000
 
 -- | A picture's edits: per document, carried in its 'ImageDoc'.
 data AnnoDoc = AnnoDoc
-  { adOn      :: !Bool         -- ^ Image edit mode is showing for this picture.
-  , adItems   :: !(Seq Anno)   -- ^ Painted in order over the base, first at the bottom.
-  , adRedo    :: !(Seq Redo)   -- ^ Undone edits, most recent first.
-  , adSaved   :: !(Int, Seq Int)
-    -- ^ 'savedKey' when the picture was last written: the base's crop id
-    -- and the annotations' ids.
-  , adNextId  :: !Int          -- ^ The next annotation or crop id (never reused).
-  , adGen     :: !Int          -- ^ Bumped by every visible change (the overlay's key).
-  , adDraft   :: !(Maybe Draft)
-  , adWritten :: !Bool
+  { adOn             :: !Bool          -- ^ Image edit mode is showing for this picture.
+  , adItems          :: !(Seq Anno)    -- ^ Painted in order over the base, first at the bottom.
+  , adUndo           :: !EditHist      -- ^ Applied edits, most recent first.
+  , adRedo           :: !EditHist      -- ^ Undone edits, most recent first.
+  , adSaved          :: !(Int, Seq Int)
+    -- ^ 'savedKey' when the picture was last written: the state id and the
+    -- committed annotations' ids.
+  , adStateId        :: !Int           -- ^ Monotonic state id (0: freshly decoded picture).
+  , adNextId         :: !Int           -- ^ Next unique annotation / state id (never reused).
+  , adGen            :: !Int           -- ^ Bumped by every visible change (the overlay's key).
+  , adDraft          :: !(Maybe Draft)
+  , adWritten        :: !Bool
     -- ^ The document's file now holds a picture this session wrote: Ctrl+S
-    -- no longer asks before replacing it, and the file is no longer the
-    -- original the pixels were decoded from (nothing may re-read it into
-    -- the base).
-  , adCrops   :: !(Seq CropSnap)
-    -- ^ The pictures before each crop still undoable, most recent first, at
-    -- most 'maxCropSnaps'.
-  , adBaseId  :: !Int
-    -- ^ The crop the base is the result of (0: the picture as decoded).
-  , adCropped :: !Bool
-    -- ^ A crop was applied this session (even if undone since): the base
-    -- is the session's own, so it is never re-read or refined from the file.
-  , adCrop    :: !(Maybe CropDraft)
+    -- no longer asks before replacing it, and nothing may re-read the file.
+  , adBaseTouched    :: !Bool
+    -- ^ A pixel-modifying edit (crop, retouch, turn or resize) was applied
+    -- this session (even if undone since): the base is the session's own and
+    -- is never re-read, refined or parked.
+  , adHistoryTrimmed :: !Bool
+    -- ^ At least one oldest step was evicted from 'adUndo' to stay within
+    -- memory budgets.
+  , adCrop           :: !(Maybe CropDraft)
     -- ^ The crop frame being set (Crop, @x@): not an edit until applied.
+  , adSrc            :: !(Maybe RetouchSrc)
+    -- ^ Sampled source for Clone and Heal (aligned across strokes).
+  , adPickSrc        :: !Bool
+    -- ^ One-shot pick-source mode (@g@): next left-click sets 'adSrc'.
+  , adHover          :: !(Maybe Pt)
+    -- ^ Hovered picture point (full-resolution source pixels) for brush
+    -- preview while idle over the picture; 'Nothing' elsewhere.
+  , adHoverGen       :: !Int
+    -- ^ Bumped on hover position or hover-brush appearance changes (separate
+    -- from 'adGen' so hover motion never re-rasterises committed annotations
+    -- or re-sends the picture).
   } deriving (Show)
 
--- | An undone edit, waiting for redo.
-data Redo
-  = RAnno !Anno
-  | RCrop !Int !BaseImg   -- ^ An undone crop: its id and the picture it made.
-  deriving (Show)
-
 emptyAnnoDoc :: AnnoDoc
-emptyAnnoDoc = AnnoDoc False Seq.empty Seq.empty (0, Seq.empty) 1 0 Nothing False Seq.empty 0 False Nothing
+emptyAnnoDoc = AnnoDoc
+  { adOn = False
+  , adItems = Seq.empty
+  , adUndo = emptyEditHist
+  , adRedo = emptyEditHist
+  , adSaved = (0, Seq.empty)
+  , adStateId = 0
+  , adNextId = 1
+  , adGen = 0
+  , adDraft = Nothing
+  , adWritten = False
+  , adBaseTouched = False
+  , adHistoryTrimmed = False
+  , adCrop = Nothing
+  , adSrc = Nothing
+  , adPickSrc = False
+  , adHover = Nothing
+  , adHoverGen = 0
+  }
 
--- | What a write records as the saved point: the base and the list on it.
+-- | What a write records as the saved point: the history state id and the
+-- committed annotations' ids.
 savedKey :: AnnoDoc -> (Int, Seq Int)
-savedKey ad = (adBaseId ad, fmap anId (adItems ad))
+savedKey ad = (adStateId ad, fmap anId (adItems ad))
 
 -- | Unsaved changes: what the modified flag shows. A crop frame that would
 -- change the picture counts (Close and Exit ask about it; Save applies it
@@ -429,29 +842,27 @@ savedKey ad = (adBaseId ad, fmap anId (adItems ad))
 annoDirty :: AnnoDoc -> Bool
 annoDirty ad = savedKey ad /= adSaved ad || maybe False cropPending (adCrop ad)
 
--- | Has the picture been edited this session (annotated or cropped)?
+-- | Has the picture been edited from its initial decoded state?
 annoEdited :: AnnoDoc -> Bool
-annoEdited ad = not (Seq.null (adItems ad)) || adBaseId ad /= 0
+annoEdited ad = adStateId ad /= 0 || not (Seq.null (adItems ad))
 
--- | Must the base pixels stay exactly as decoded at their current scale? The
--- annotations are drawn over them, a crop made them, and (once written) the
--- file on disk no longer holds them: no parking to a coarser scale, no
--- re-reading.
+-- | Must the base pixels stay exactly as decoded at their current scale?
 annoPinned :: AnnoDoc -> Bool
 annoPinned ad = adOn ad || annoBaseFixed ad || not (Seq.null (adItems ad))
-  || not (Seq.null (adRedo ad)) || not (Seq.null (adCrops ad))
+  || not (Seq.null (ehSteps (adUndo ad))) || not (Seq.null (ehSteps (adRedo ad)))
 
 -- | The base can never come from the file again: this session wrote the
--- file, or cropped the picture.
+-- file, or modified the base pixels (crop, retouch, turn, resize).
 annoBaseFixed :: AnnoDoc -> Bool
-annoBaseFixed ad = adWritten ad || adCropped ad
+annoBaseFixed ad = adWritten ad || adBaseTouched ad
 
 -- | Is anything to be drawn over the picture?
 annoVisible :: AnnoDoc -> Bool
 annoVisible ad = not (Seq.null (adItems ad)) || hasDraftLayer ad
 
--- | Identifies the committed list (only ever appended to or popped from the
--- end, with ids never reused).
+-- | Identifies the committed list (ids are never reused; annotations are only
+-- appended/popped at the end or baked as a prefix from the front, which always
+-- changes 'Seq.length').
 annoItemsKey :: AnnoDoc -> (Int, Int)
 annoItemsKey ad = case Seq.viewr (adItems ad) of
   _ Seq.:> a -> (Seq.length (adItems ad), anId a)
@@ -473,108 +884,352 @@ maxTextChars = 2000
 annoTouch :: AnnoDoc -> AnnoDoc
 annoTouch ad = ad { adGen = adGen ad + 1 }
 
+annoTouchHover :: AnnoDoc -> AnnoDoc
+annoTouchHover ad = ad { adHoverGen = adHoverGen ad + 1 }
+
+canUndo :: AnnoDoc -> Bool
+canUndo = not . Seq.null . ehSteps . adUndo
+
+canRedo :: AnnoDoc -> Bool
+canRedo = not . Seq.null . ehSteps . adRedo
+
+nextUndoLabel :: AnnoDoc -> Maybe Text
+nextUndoLabel ad = case Seq.viewl (ehSteps (adUndo ad)) of
+  st Seq.:< _ -> Just (stepLabelText (esLabel st))
+  Seq.EmptyL  -> Nothing
+
+nextRedoLabel :: AnnoDoc -> Maybe Text
+nextRedoLabel ad = case Seq.viewl (ehSteps (adRedo ad)) of
+  st Seq.:< _ -> Just (stepLabelText (esLabel st))
+  Seq.EmptyL  -> Nothing
+
+-- Internal helper: push a new step onto 'adUndo', clearing 'adRedo', also
+-- returning whether any older step was evicted.
+recordStepFlag :: StepLabel -> StepKind -> AnnoDoc -> (AnnoDoc, Bool)
+recordStepFlag lbl kind ad =
+  let !s0 = adStateId ad
+      !s1 = adNextId ad
+      !st = EditStep s0 s1 lbl kind
+      !(u', dropped) = pushEditHist st (adUndo ad)
+  in ( annoTouch ad
+         { adUndo = u'
+         , adRedo = emptyEditHist
+         , adStateId = s1
+         , adNextId = s1 + 1
+         , adHistoryTrimmed = adHistoryTrimmed ad || dropped
+         , adDraft = Nothing
+         }
+     , dropped )
+
+recordStep :: StepLabel -> StepKind -> AnnoDoc -> AnnoDoc
+recordStep lbl kind ad = fst (recordStepFlag lbl kind ad)
+
 -- | Add an annotation (it clears the redo stack). 'Nothing' at the cap.
 annoCommit :: Shape -> Rgb -> Double -> AnnoDoc -> Maybe AnnoDoc
 annoCommit sh col w ad
   | Seq.length (adItems ad) >= maxAnnotations = Nothing
   | otherwise =
-      let !a = Anno (adNextId ad) sh col w
-      in Just (annoTouch ad { adItems = adItems ad Seq.|> a, adRedo = Seq.empty
-                            , adNextId = adNextId ad + 1, adDraft = Nothing })
+      let !aid = adNextId ad
+          !a = Anno aid sh col w
+          !st = EditStep (adStateId ad) aid (LblAnno (shapeTool sh)) (StepAnno a)
+          !(u', dropped) = pushEditHist st (adUndo ad)
+      in Just (annoTouch ad
+                 { adItems = adItems ad Seq.|> a
+                 , adUndo = u'
+                 , adRedo = emptyEditHist
+                 , adStateId = aid
+                 , adNextId = aid + 1
+                 , adHistoryTrimmed = adHistoryTrimmed ad || dropped
+                 , adDraft = Nothing
+                 })
 
--- | Take back the last annotation ('Nothing' when the list is empty; see
--- 'editUndo' for crops).
+-- | Take the baked annotations (each with its index before the stroke,
+-- ascending) out of @items@, verifying each id defensively.
+removeBaked :: Seq (Int, Anno) -> Seq Anno -> Either String (Seq Anno)
+removeBaked baked items0 = go items0 (reverse (toList baked))
+  where
+    go !items [] = Right items
+    go !items ((i, a) : rest) = case Seq.lookup i items of
+      Just b | anId b == anId a -> go (Seq.deleteAt i items) rest
+      _ -> Left "retouch history out of sync with annotations"
+
+-- | Put baked annotations back at their indices (the inverse of 'removeBaked').
+restoreBaked :: Seq (Int, Anno) -> Seq Anno -> Seq Anno
+restoreBaked baked items0 = foldl' (\items (i, a) -> Seq.insertAt i a items) items0 (toList baked)
+
+-- | Record a retouch stroke that may have baked annotations @baked@ (with
+-- their indices in 'adItems') into the base, optionally preserving original
+-- animation frames when this edit froze a multi-frame GIF. Verifies @baked@
+-- against 'adItems' defensively, removes them, and returns whether older undo
+-- steps were dropped.
+retouchCommittedBakedFlag :: StepLabel -> [Patch] -> [Patch] -> Seq (Int, Anno) -> Maybe ([(Image, Int)], Int)
+                          -> AnnoDoc -> Either String (AnnoDoc, Bool)
+retouchCommittedBakedFlag lbl beforeP afterP baked mFrames ad = do
+  !items' <- removeBaked baked (adItems ad)
+  let !(ad1, dropped) = recordStepFlag lbl (StepRetouch beforeP afterP baked mFrames) ad
+  Right (ad1 { adItems = items', adBaseTouched = True }, dropped)
+
+-- | Record a retouch stroke with no baked annotations (backwards-compatible).
+retouchCommittedFlag :: StepLabel -> Patch -> Patch -> Maybe ([(Image, Int)], Int)
+                     -> AnnoDoc -> (AnnoDoc, Bool)
+retouchCommittedFlag lbl beforeP afterP mFrames ad =
+  let !(ad1, dropped) = recordStepFlag lbl (StepRetouch [beforeP] [afterP] Seq.empty mFrames) ad
+  in (ad1 { adBaseTouched = True }, dropped)
+
+-- | Record a retouch stroke on a still image with no baked annotations.
+retouchCommitted :: StepLabel -> Patch -> Patch -> AnnoDoc -> AnnoDoc
+retouchCommitted lbl beforeP afterP ad =
+  fst (retouchCommittedFlag lbl beforeP afterP Nothing ad)
+
+-- | Record a destructive base change (crop, resize, or flattened turn):
+-- @old@ (the base before it, with the annotations then) becomes a snapshot,
+-- annotations start empty on the new base, and any retouch source or crop
+-- frame is cleared.
+baseCommitted :: StepLabel -> BaseImg -> AnnoDoc -> AnnoDoc
+baseCommitted lbl old ad =
+  (recordStep lbl (StepBase old (adItems ad)) ad)
+    { adItems = Seq.empty
+    , adBaseTouched = True
+    , adCrop = Nothing
+    , adSrc = Nothing
+    , adPickSrc = False
+    , adHover = Nothing
+    }
+
+cropCommitted :: BaseImg -> AnnoDoc -> AnnoDoc
+cropCommitted = baseCommitted LblCrop
+
+resizeCommitted :: BaseImg -> AnnoDoc -> AnnoDoc
+resizeCommitted = baseCommitted LblResize
+
+-- | Record a whole-picture turn/flip, optionally preserving original GIF
+-- frames on a lossless 'StepTurn' so undo restores the animation.
+turnCommittedFrames :: Turn -> Maybe BaseImg -> Maybe ([(Image, Int)], Int) -> AnnoDoc -> AnnoDoc
+turnCommittedFrames t Nothing mFrames ad =
+  (recordStep (LblTurn t) (StepTurn t mFrames) ad)
+    { adBaseTouched = True
+    , adCrop = Nothing
+    , adSrc = Nothing
+    , adPickSrc = False
+    , adHover = Nothing
+    }
+turnCommittedFrames t (Just oldBase) _ ad = baseCommitted (LblTurn t) oldBase ad
+
+-- | Record a whole-picture turn/flip on a still image (or with a snapshot).
+turnCommitted :: Turn -> Maybe BaseImg -> AnnoDoc -> AnnoDoc
+turnCommitted t mOld = turnCommittedFrames t mOld Nothing
+
+-- | Apply a 'Patch' to a 'BaseImg', collapsing animated frames to a single
+-- still frame unless original frames are being restored on undo.
+applyPatchToBaseWith :: [Patch] -> Maybe ([(Image, Int)], Int) -> BaseImg -> Either String BaseImg
+applyPatchToBaseWith ps mFrames b = do
+  !img' <- applyPatches ps (biImage b)
+  let !(fs, fi) = fromMaybe ([(img', 0)], 0) mFrames
+  Right $! b { biImage = img', biFrames = fs, biFrame = fi }
+
+applyPatchToBase :: Patch -> BaseImg -> Either String BaseImg
+applyPatchToBase p = applyPatchToBaseWith [p] Nothing
+
+-- | Apply an exact 'Turn' to a 'BaseImg', swapping 'biFull' for 90° turns,
+-- restoring original GIF frames when provided on undo.
+applyTurnToBaseWith :: Turn -> Maybe ([(Image, Int)], Int) -> BaseImg -> Either String BaseImg
+applyTurnToBaseWith t mFrames b = do
+  !img' <- applyTurn t (biImage b)
+  let !(fw, fh) = biFull b
+      !full' = case t of
+        TurnCW  -> (fh, fw)
+        TurnCCW -> (fh, fw)
+        _       -> (fw, fh)
+      !(fs, fi) = fromMaybe ([(img', 0)], 0) mFrames
+  Right $! b { biImage = img', biFrames = fs, biFrame = fi, biFull = full' }
+
+applyTurnToBase :: Turn -> BaseImg -> Either String BaseImg
+applyTurnToBase t = applyTurnToBaseWith t Nothing
+
+-- | Take back the last annotation when the top undo step is a vector
+-- annotation ('Nothing' otherwise; see 'editUndo' for full linear history).
 annoUndo :: AnnoDoc -> Maybe AnnoDoc
-annoUndo ad = case Seq.viewr (adItems ad) of
-  rest Seq.:> a -> Just (annoTouch ad { adItems = rest, adRedo = pushHist maxRedo (RAnno a) (adRedo ad)
-                                      , adDraft = Nothing })
-  Seq.EmptyR -> Nothing
-
--- | Put back the last undone annotation ('Nothing' when the next redo is
--- not one: see 'editRedo').
-annoRedo :: AnnoDoc -> Maybe AnnoDoc
-annoRedo ad = case Seq.viewl (adRedo ad) of
-  RAnno a Seq.:< rest | Seq.length (adItems ad) < maxAnnotations ->
-    Just (annoTouch ad { adItems = adItems ad Seq.|> a, adRedo = rest, adDraft = Nothing })
+annoUndo ad = case Seq.viewl (ehSteps (adUndo ad)) of
+  st@(EditStep s0 _ _ (StepAnno _)) Seq.:< older -> case Seq.viewr (adItems ad) of
+    rest Seq.:> _ ->
+      let !(r', _) = pushEditHist st (adRedo ad)
+          !u' = EditHist older (ehSnaps (adUndo ad)) (ehBytes (adUndo ad))
+      in Just (annoTouch ad { adItems = rest, adUndo = u', adRedo = r'
+                            , adStateId = s0, adDraft = Nothing })
+    Seq.EmptyR -> Nothing
   _ -> Nothing
 
--- | Entries the redo stack may hold.
-maxRedo :: Int
-maxRedo = maxAnnotations
+-- | Put back the last undone annotation when the top redo step is one
+-- ('Nothing' otherwise; see 'editRedo').
+annoRedo :: AnnoDoc -> Maybe AnnoDoc
+annoRedo ad = case Seq.viewl (ehSteps (adRedo ad)) of
+  st@(EditStep _ s1 _ (StepAnno a)) Seq.:< newer
+    | Seq.length (adItems ad) < maxAnnotations ->
+        let !(u', dropped) = pushEditHist st (adUndo ad)
+            !r' = EditHist newer (ehSnaps (adRedo ad)) (ehBytes (adRedo ad))
+        in Just (annoTouch ad { adItems = adItems ad Seq.|> a, adUndo = u', adRedo = r'
+                              , adStateId = s1, adHistoryTrimmed = adHistoryTrimmed ad || dropped
+                              , adDraft = Nothing })
+  _ -> Nothing
+
+-- | Undo the most recent step in the linear edit history.
+editUndo :: BaseImg -> AnnoDoc -> Maybe (Either String UndoOutcome)
+editUndo cur ad = case Seq.viewl (ehSteps (adUndo ad)) of
+  Seq.EmptyL -> Nothing
+  st@(EditStep s0 _ lbl kind) Seq.:< older ->
+    let !u' = EditHist older (ehSnaps (adUndo ad) - stepSnaps st) (ehBytes (adUndo ad) - stepBytes st)
+        finish mBase items' redoStep clearSrc =
+          let !(r', _) = pushEditHist redoStep (adRedo ad)
+              !ad' = annoTouch ad
+                       { adItems = items'
+                       , adUndo = u'
+                       , adRedo = r'
+                       , adStateId = s0
+                       , adDraft = Nothing
+                       , adCrop = Nothing
+                       , adSrc = if clearSrc then Nothing else adSrc ad
+                       , adPickSrc = False
+                       , adHover = if clearSrc then Nothing else adHover ad
+                       }
+          in Right (UndoOutcome ad' mBase lbl)
+    in Just $ case kind of
+         StepAnno _ -> case Seq.viewr (adItems ad) of
+           rest Seq.:> _ -> finish Nothing rest st False
+           Seq.EmptyR    -> Left "annotation history out of sync"
+         StepRetouch beforeP _ baked mFrames -> do
+           !b' <- applyPatchToBaseWith beforeP mFrames cur
+           finish (Just b') (restoreBaked baked (adItems ad)) st False
+         StepBase oldBase oldItems ->
+           let !redoStep = st { esKind = StepBase cur (adItems ad) }
+           in finish (Just oldBase) oldItems redoStep True
+         StepTurn t mFrames -> do
+           !b' <- applyTurnToBaseWith (inverseTurn t) mFrames cur
+           finish (Just b') (adItems ad) st True
+
+-- | Redo the most recent undone step in the linear edit history.
+editRedo :: BaseImg -> AnnoDoc -> Maybe (Either String UndoOutcome)
+editRedo cur ad = case Seq.viewl (ehSteps (adRedo ad)) of
+  Seq.EmptyL -> Nothing
+  st@(EditStep _ s1 lbl kind) Seq.:< newer ->
+    let !r' = EditHist newer (ehSnaps (adRedo ad) - stepSnaps st) (ehBytes (adRedo ad) - stepBytes st)
+        finish mBase items' undoStep clearSrc =
+          let !(u', dropped) = pushEditHist undoStep (adUndo ad)
+              !ad' = annoTouch ad
+                       { adItems = items'
+                       , adUndo = u'
+                       , adRedo = r'
+                       , adStateId = s1
+                       , adHistoryTrimmed = adHistoryTrimmed ad || dropped
+                       , adDraft = Nothing
+                       , adCrop = Nothing
+                       , adSrc = if clearSrc then Nothing else adSrc ad
+                       , adPickSrc = False
+                       , adHover = if clearSrc then Nothing else adHover ad
+                       }
+          in Right (UndoOutcome ad' mBase lbl)
+    in Just $ case kind of
+         StepAnno a
+           | Seq.length (adItems ad) >= maxAnnotations ->
+               Left ("A picture holds at most " ++ show maxAnnotations ++ " annotations")
+           | otherwise -> finish Nothing (adItems ad Seq.|> a) st False
+         StepRetouch _ afterP baked _ -> do
+           !items' <- removeBaked baked (adItems ad)
+           !b' <- applyPatchToBaseWith afterP Nothing cur
+           finish (Just b') items' st False
+         StepBase newBase newItems ->
+           let !undoStep = st { esKind = StepBase cur (adItems ad) }
+           in finish (Just newBase) newItems undoStep True
+         StepTurn t _ -> do
+           !b' <- applyTurnToBase t cur
+           finish (Just b') (adItems ad) st True
+
+-- | Does undoing the top step require heavy pixel work that should run on a
+-- background job rather than inline on the event loop?
+editUndoNeedsJob :: BaseImg -> AnnoDoc -> Maybe (StepLabel, UndoWork)
+editUndoNeedsJob cur ad = case Seq.viewl (ehSteps (adUndo ad)) of
+  EditStep _ _ lbl kind Seq.:< _ ->
+    let !(iw, ih) = (imgW (biImage cur), imgH (biImage cur))
+    in case kind of
+         StepTurn t mFrames
+           | transformCost (iw, ih) (OpTurn (inverseTurn t)) > transformSyncCostMax ->
+               Just (lbl, UWApplyTurn (inverseTurn t) mFrames)
+         StepRetouch beforeP _ _ mFrames
+           | iw * ih > retouchSyncPixelsMax ->
+               Just (lbl, UWApplyPatch beforeP mFrames)
+         _ -> Nothing
+  Seq.EmptyL -> Nothing
+
+-- | Does redoing the top step require heavy pixel work that should run on a
+-- background job rather than inline on the event loop?
+editRedoNeedsJob :: BaseImg -> AnnoDoc -> Maybe (StepLabel, UndoWork)
+editRedoNeedsJob cur ad = case Seq.viewl (ehSteps (adRedo ad)) of
+  EditStep _ _ lbl kind Seq.:< _ ->
+    let !(iw, ih) = (imgW (biImage cur), imgH (biImage cur))
+    in case kind of
+         StepTurn t _
+           | transformCost (iw, ih) (OpTurn t) > transformSyncCostMax ->
+               Just (lbl, UWApplyTurn t Nothing)
+         StepRetouch _ afterP baked _
+           | iw * ih > retouchSyncPixelsMax
+           , Right _ <- removeBaked baked (adItems ad) ->
+               Just (lbl, UWApplyPatch afterP Nothing)
+         _ -> Nothing
+  Seq.EmptyL -> Nothing
+
+-- | Finish an async undo (@isUndo = True@) or redo (@isUndo = False@) using a
+-- 'BaseImg' already computed on a background job.
+finishUndoWithBase :: Bool -> BaseImg -> AnnoDoc -> Maybe (Either String UndoOutcome)
+finishUndoWithBase True newBase ad = case Seq.viewl (ehSteps (adUndo ad)) of
+  st@(EditStep s0 _ lbl kind) Seq.:< older ->
+    let !u' = EditHist older (ehSnaps (adUndo ad) - stepSnaps st) (ehBytes (adUndo ad) - stepBytes st)
+        !(r', _) = pushEditHist st (adRedo ad)
+        !clearSrc = case kind of { StepTurn {} -> True; _ -> False }
+        !items' = case kind of
+          StepRetouch _ _ baked _ -> restoreBaked baked (adItems ad)
+          _                       -> adItems ad
+        !ad' = annoTouch ad
+                 { adItems = items'
+                 , adUndo = u'
+                 , adRedo = r'
+                 , adStateId = s0
+                 , adDraft = Nothing
+                 , adCrop = Nothing
+                 , adSrc = if clearSrc then Nothing else adSrc ad
+                 , adPickSrc = False
+                 , adHover = if clearSrc then Nothing else adHover ad
+                 }
+    in Just (Right (UndoOutcome ad' (Just newBase) lbl))
+  Seq.EmptyL -> Nothing
+finishUndoWithBase False newBase ad = case Seq.viewl (ehSteps (adRedo ad)) of
+  st@(EditStep _ s1 lbl kind) Seq.:< newer ->
+    let eItems' = case kind of
+          StepRetouch _ _ baked _ -> removeBaked baked (adItems ad)
+          _                       -> Right (adItems ad)
+    in Just $ case eItems' of
+         Left err -> Left err
+         Right !items' ->
+           let !r' = EditHist newer (ehSnaps (adRedo ad) - stepSnaps st) (ehBytes (adRedo ad) - stepBytes st)
+               !(u', dropped) = pushEditHist st (adUndo ad)
+               !clearSrc = case kind of { StepTurn {} -> True; _ -> False }
+               !ad' = annoTouch ad
+                        { adItems = items'
+                        , adUndo = u'
+                        , adRedo = r'
+                        , adStateId = s1
+                        , adHistoryTrimmed = adHistoryTrimmed ad || dropped
+                        , adDraft = Nothing
+                        , adCrop = Nothing
+                        , adSrc = if clearSrc then Nothing else adSrc ad
+                        , adPickSrc = False
+                        , adHover = if clearSrc then Nothing else adHover ad
+                        }
+           in Right (UndoOutcome ad' (Just newBase) lbl)
+  Seq.EmptyL -> Nothing
 
 -- | The picture as 'savedKey' describes it was just written to the
 -- document's file.
 annoMarkSaved :: (Int, Seq Int) -> AnnoDoc -> AnnoDoc
 annoMarkSaved k ad = ad { adSaved = k, adWritten = True }
-
-------------------------------------------------------------------------------
--- Crops: the base pictures undo restores
-
--- | A base picture: what 'Cmedit.EditorState.ImageDoc' shows and samples,
--- kept whole so undo and redo can swap it back in. (Defined here, not in
--- the editor state, so the history can hold it.)
-data BaseImg = BaseImg
-  { biImage   :: !Image
-  , biFrames  :: ![(Image, Int)]
-  , biFrame   :: !Int
-  , biFull    :: !(Int, Int)
-  , biDen     :: !Int
-  , biBaseDen :: !Int
-  }
-
-instance Show BaseImg where
-  show b = "BaseImg " ++ show (biFull b) ++ " 1/" ++ show (biDen b)
-
--- | The picture as it was before a crop.
-data CropSnap = CropSnap
-  { csBase   :: !BaseImg
-  , csItems  :: !(Seq Anno)   -- ^ Its annotations then (flattened into the crop).
-  , csBaseId :: !Int          -- ^ Its own crop id.
-  } deriving (Show)
-
--- | Crops undo can take back. Each snapshot holds a whole decoded picture
--- (a crop's result is never larger than what it was cut from, so the
--- snapshots and the redo stack's crops together hold at most this many
--- pictures no larger than the first): past it the oldest crop stays.
-maxCropSnaps :: Int
-maxCropSnaps = 3
-
--- | A crop was applied: @old@ (the base before it, with the annotations
--- then) becomes a snapshot, the new base (made by the driver: the old one
--- with the annotations flattened in, then cut) is the picture, with no
--- annotations of its own yet. The redo stack and the frame are gone.
-cropCommitted :: BaseImg -> AnnoDoc -> AnnoDoc
-cropCommitted old ad =
-  let snap = CropSnap old (adItems ad) (adBaseId ad)
-  in annoTouch ad { adCrops = pushHist maxCropSnaps snap (adCrops ad)
-                  , adItems = Seq.empty, adRedo = Seq.empty
-                  , adBaseId = adNextId ad, adNextId = adNextId ad + 1
-                  , adCropped = True, adCrop = Nothing, adDraft = Nothing }
-
--- | Undo across both kinds of edit, given the base showing now: the last
--- annotation, else the last crop (the new base to install comes back:
--- the snapshot's). 'Nothing' when there is nothing left.
-editUndo :: BaseImg -> AnnoDoc -> Maybe (AnnoDoc, Maybe BaseImg)
-editUndo cur ad
-  | Just ad' <- annoUndo ad = Just (ad', Nothing)
-  | snap Seq.:< older <- Seq.viewl (adCrops ad) =
-      Just ( annoTouch ad { adCrops = older, adItems = csItems snap, adBaseId = csBaseId snap
-                          , adRedo = pushHist maxRedo (RCrop (adBaseId ad) cur) (adRedo ad)
-                          , adDraft = Nothing, adCrop = Nothing }
-           , Just (csBase snap) )
-  | otherwise = Nothing
-
--- | Redo across both kinds of edit, given the base showing now.
-editRedo :: BaseImg -> AnnoDoc -> Maybe (AnnoDoc, Maybe BaseImg)
-editRedo cur ad = case Seq.viewl (adRedo ad) of
-  RAnno _ Seq.:< _ -> fmap (\a -> (a, Nothing)) (annoRedo ad)
-  RCrop cid base Seq.:< rest ->
-    let snap = CropSnap cur (adItems ad) (adBaseId ad)
-    in Just ( annoTouch ad { adCrops = pushHist maxCropSnaps snap (adCrops ad)
-                           , adItems = Seq.empty, adBaseId = cid, adRedo = rest
-                           , adDraft = Nothing, adCrop = Nothing }
-            , Just base )
-  Seq.EmptyL -> Nothing
 
 -- | Is this annotation drawn with the text face? A message, and a badge
 -- (its number). Neither is placed nor written without one: a badge would
@@ -609,8 +1264,8 @@ constrainEnd t p0@(Pt x0 y0) p1@(Pt x1 y1)
       in Pt (x0 + sg dx * s) (y0 + sg dy * s)
   | otherwise = const p1 p0
 
--- | Move a drag to a new pointer position (in source pixels). Freehand tools
--- collect the point when it is at least half a screen pixel from the last.
+-- | Move a drag to a new pointer position (in source pixels). Freehand and
+-- retouch tools collect points at least half a screen pixel from the last.
 dragStep :: Pt -> Bool -> Draft -> Draft
 dragStep p snap d = case d of
   DDrag { drTool = t } | t == TPen || t == TMarker ->
@@ -621,10 +1276,44 @@ dragStep p snap d = case d of
          then d { drTo = p, drPts = p : drPts d, drNPts = drNPts d + 1, drSnap = snap }
          else d { drSnap = snap }
   DDrag {} -> d { drTo = p, drSnap = snap }
+  DRetouch {} ->
+    let far = case drRPts d of
+          (q : _) -> ptLen (ptSub p q) * drRScale d >= 0.5
+          [] -> True
+        !(minX, minY, maxX, maxY) = drRBounds d
+        !(Pt px py) = p
+        !b' = (min minX px, min minY py, max maxX px, max maxY py)
+    in if far && drRNPts d < maxStrokePoints
+         then d { drRTo = p, drRPts = p : drRPts d, drRNPts = drRNPts d + 1, drRBounds = b' }
+         else d { drRTo = p }
   _ -> d
 
+-- | Advance a 'DRetouch' drag while enforcing the stroke area cap
+-- ('maxHealPixels' for Heal/Spot, 'maxRetouchPixels' for Clone) against the
+-- decoded image size @(iw, ih)@ and decode denominator @den0@.
+-- Returns @(draft', hitCap)@; when @hitCap@ is 'True', the new point is not
+-- added so releasing applies the valid stroke collected so far.
+dragStepRetouch :: (Int, Int) -> Int -> Pt -> Draft -> (Draft, Bool)
+dragStepRetouch imgDims den0 p@(Pt px py) d@DRetouch{} =
+  let far = case drRPts d of
+        (q : _) -> ptLen (ptSub p q) * drRScale d >= 0.5
+        [] -> True
+      !(minX, minY, maxX, maxY) = drRBounds d
+      !b'@(nMinX, nMinY, nMaxX, nMaxY) = (min minX px, min minY py, max maxX px, max maxY py)
+      !denD = fromIntegral (max 1 den0) :: Double
+      !rImg = min maxBrushRadius (max 1.0 (drRRadius d / denD))
+      !isHeal = drRTool d == THeal
+      !fits = strokeBoxFits isHeal (Brush rImg retouchHardness) imgDims
+                (nMinX / denD, nMinY / denD, nMaxX / denD, nMaxY / denD)
+  in if not far || drRNPts d >= maxStrokePoints
+       then (d { drRTo = p }, False)
+       else if not fits
+         then (d { drRTo = p, drRCapped = True }, True)
+         else (d { drRTo = p, drRPts = p : drRPts d, drRNPts = drRNPts d + 1, drRBounds = b' }, False)
+dragStepRetouch _ _ p d = (dragStep p False d, False)
+
 -- | The shape a drag would commit now; 'Nothing' for one too small to mean
--- anything (a click with a line tool).
+-- anything (a click with a line tool) or a retouch drag (committed via job).
 finishDrag :: AnnoPrefs -> Draft -> Maybe Shape
 finishDrag p d = case d of
   DDrag { drTool = t } ->
@@ -645,7 +1334,8 @@ finishDrag p d = case d of
   _ -> Nothing
 
 -- | The draft as an annotation, for drawing it while it is in progress (a
--- drag too small to commit still shows).
+-- drag too small to commit still shows). Retouch drafts draw their own
+-- overlay in 'draftCmds'.
 draftAnno :: AnnoPrefs -> Draft -> Maybe Anno
 draftAnno p d = case d of
   DDrag { drTool = t } ->
@@ -661,6 +1351,7 @@ draftAnno p d = case d of
           _ -> Nothing
     in fmap (\s -> Anno (-1) s (apColor p) w) sh
   DText {} -> Just (Anno (-1) (SText (drAt d) (drText d)) (apColor p) (toolWidth p TText (drScale d)))
+  DRetouch {} -> Nothing
 
 ------------------------------------------------------------------------------
 -- The crop frame being set
@@ -916,10 +1607,540 @@ cropCmds scale cd =
 hasDraftLayer :: AnnoDoc -> Bool
 hasDraftLayer ad = maybe False (const True) (adDraft ad) || maybe False (const True) (adCrop ad)
 
+-- | Should a brush footprint outline be shown at the hovered picture point?
+hasHoverBrush :: AnnoPrefs -> AnnoDoc -> Bool
+hasHoverBrush p ad =
+  adOn ad && isNothing (adDraft ad) && isNothing (adCrop ad)
+  && not (adPickSrc ad) && toolHasBrush (apTool p) && isJust (adHover ad)
+
+-- | Like 'hasDraftLayer', also true when a hover brush footprint or a
+-- stationary retouch source marker should show.
+hasDraftLayerFor :: AnnoPrefs -> AnnoDoc -> Bool
+hasDraftLayerFor p ad =
+  hasDraftLayer ad
+  || hasHoverBrush p ad
+  || (adOn ad && toolIsRetouch (apTool p) && isJust (retouchSourcePin ad))
+
+-- | Idle hover preview specification: @(Maybe (hoverPt, brushRadius), Maybe crosshairPt)@.
+--
+-- * For any brush tool ('toolHasBrush') while hovering over the picture (not
+--   dragging, cropping, or picking a source), returns the brush footprint.
+-- * For Clone/Heal with a fixed pin ('SrcPoint'), returns the pin crosshair
+--   whether hovering or not.
+-- * For Clone/Heal with an aligned source ('SrcAligned'), returns the source
+--   crosshair at @hover + offset@ (what 'retouchOpFor' will sample next) while
+--   hovering.
+hoverPreviewSpec :: AnnoPrefs -> Int -> Double -> Maybe RetouchSrc -> AnnoDoc
+                 -> (Maybe (Pt, Double), Maybe Pt)
+hoverPreviewSpec p den scale msrc ad
+  | not (adOn ad) || isJust (adDraft ad) || isJust (adCrop ad) = (Nothing, Nothing)
+  | otherwise =
+      let brush = case adHover ad of
+            Just hp | not (adPickSrc ad) ->
+              fmap (\r -> (hp, r)) (toolBrushRadius p (apTool p) den scale)
+            _ -> Nothing
+          cross
+            | not (toolIsRetouch (apTool p)) = Nothing
+            | otherwise = case msrc of
+                Just (SrcPoint s) -> Just s
+                Just (SrcAligned _)
+                  | Just hp <- adHover ad, not (adPickSrc ad) ->
+                      retouchOpFor (apTool p) msrc hp >>= \(op, _) -> sourcePointAt op hp
+                _ -> Nothing
+      in (brush, cross)
+
+-- | Non-hover draft layer commands (drag in progress, typed text, crop frame,
+-- or stationary retouch source pin when idle).
+staticDraftLayerCmds :: Maybe AnnoFont -> AnnoPrefs -> Double -> Maybe RetouchSrc -> AnnoDoc -> [Cmd]
+staticDraftLayerCmds mf p scale msrc ad =
+  maybe [] (draftCmds mf p) (adDraft ad)
+  ++ [ c | Nothing <- [adDraft ad], Nothing <- [adCrop ad], adOn ad, toolIsRetouch (apTool p)
+         , Just (SrcPoint s) <- [msrc], c <- sourceCrosshairCmds scale s ]
+  ++ maybe [] (cropCmds scale) (adCrop ad)
+
+-- | Hover-only overlay command groups (brush circle and, for aligned
+-- Clone/Heal, the moving source crosshair). Kept as separate groups so a
+-- distant crosshair never merges with the brush circle into one large tile.
+hoverLayerCmdGroups :: AnnoPrefs -> Int -> Double -> Maybe RetouchSrc -> AnnoDoc -> [[Cmd]]
+hoverLayerCmdGroups p den scale msrc ad =
+  let (mBrush, mCross) = hoverPreviewSpec p den scale msrc ad
+      mAlignedCross = case msrc of
+        Just (SrcAligned _) -> mCross
+        _                   -> Nothing
+  in [ brushOutlineCmds scale hp r | Just (hp, r) <- [mBrush] ]
+     ++ [ sourceCrosshairCmds scale sp | Just sp <- [mAlignedCross] ]
+
+-- | Full draft layer commands at decode denominator @den@ and effective
+-- retouch source @msrc@, at @scale@ terminal pixels per source pixel.
+draftLayerCmdsWith :: Maybe AnnoFont -> AnnoPrefs -> Int -> Double -> Maybe RetouchSrc -> AnnoDoc -> [Cmd]
+draftLayerCmdsWith mf p den scale msrc ad =
+  staticDraftLayerCmds mf p scale msrc ad
+  ++ concat (hoverLayerCmdGroups p den scale msrc ad)
+
 -- | That layer's commands, at @scale@ terminal pixels per source pixel.
 draftLayerCmds :: Maybe AnnoFont -> AnnoPrefs -> Double -> AnnoDoc -> [Cmd]
-draftLayerCmds mf p scale ad =
-  maybe [] (draftCmds mf p) (adDraft ad) ++ maybe [] (cropCmds scale) (adCrop ad)
+draftLayerCmds mf p scale ad = draftLayerCmdsWith mf p 1 scale (adSrc ad) ad
+
+-- | Live pixel preview tiles for a Clone or Heal-from-source drag (empty for
+-- Spot Healing, non-retouch drafts, or when off-screen). Runs 'clonePreview'
+-- (< 1 ms) on the base image and scales only the stroke's visible bounding
+-- box to display pixels, so kitty never re-sends the whole picture per motion
+-- event and sixel burns only the small patch over its cached base.
+retouchPreviewTiles :: Image -> Int -> (Int, Int, Int, Int) -> Int -> Int -> AnnoDoc -> [(Int, Int, Image)]
+retouchPreviewTiles = retouchPreviewTilesWith Nothing
+
+-- | Like 'retouchPreviewTiles', sampling from 'presentedImage' (base composited
+-- with committed annotations using @mf@ for text/badges) so the live preview
+-- copies and replaces drawings exactly as the committed retouch will.
+retouchPreviewTilesWith :: Maybe AnnoFont -> Image -> Int -> (Int, Int, Int, Int) -> Int -> Int -> AnnoDoc -> [(Int, Int, Image)]
+retouchPreviewTilesWith mf baseImg den0 crop boxW boxH ad = case adDraft ad of
+  Just d@DRetouch{} -> case drROp d of
+    OpClone off -> retouchStrokePreviewTiles presented den0 crop boxW boxH (Brush (drRRadius d) retouchHardness) (reverse (drRPts d)) off
+    OpHeal  off -> retouchStrokePreviewTiles presented den0 crop boxW boxH (Brush (drRRadius d) retouchHardness) (reverse (drRPts d)) off
+    OpSpot      -> []
+  _ -> []
+  where
+    presented = presentedImage mf baseImg den0 (adItems ad)
+
+-- | Scale a precomputed base-resolution preview 'Patch' into a
+-- display-resolution preview tile over @crop@ into a @boxW × boxH@ box.
+retouchPatchPreviewTiles :: Patch -> Int -> (Int, Int, Int, Int) -> Int -> Int -> [(Int, Int, Image)]
+retouchPatchPreviewTiles p@(Patch px py pw ph pBuf) den0 (cx, cy, cw, ch) boxW boxH
+  | patchEmpty p || boxW <= 0 || boxH <= 0 = []
+  | otherwise =
+      let !den  = max 1 den0
+          !denD = fromIntegral den :: Double
+          !sx0  = fromIntegral px * denD
+          !sy0  = fromIntegral py * denD
+          !sx1  = fromIntegral (px + pw) * denD
+          !sy1  = fromIntegral (py + ph) * denD
+          !vx0  = max sx0 (fromIntegral cx)
+          !vy0  = max sy0 (fromIntegral cy)
+          !vx1  = min sx1 (fromIntegral (cx + cw))
+          !vy1  = min sy1 (fromIntegral (cy + ch))
+      in if vx1 <= vx0 || vy1 <= vy0
+           then []
+           else
+             let !scX = fromIntegral boxW / fromIntegral (max 1 cw)
+                 !scY = fromIntegral boxH / fromIntegral (max 1 ch)
+                 !ox0 = max 0 (min boxW (floor ((vx0 - fromIntegral cx) * scX)))
+                 !oy0 = max 0 (min boxH (floor ((vy0 - fromIntegral cy) * scY)))
+                 !ox1 = max 0 (min boxW (ceiling ((vx1 - fromIntegral cx) * scX)))
+                 !oy1 = max 0 (min boxH (ceiling ((vy1 - fromIntegral cy) * scY)))
+                 !ow  = ox1 - ox0
+                 !oh  = oy1 - oy0
+             in if ow <= 0 || oh <= 0
+                  then []
+                  else
+                    let !subX0 = max 0 (min (pw - 1) (floor ((fromIntegral cx + fromIntegral ox0 / scX) / denD) - px))
+                        !subY0 = max 0 (min (ph - 1) (floor ((fromIntegral cy + fromIntegral oy0 / scY) / denD) - py))
+                        !subX1 = max (subX0 + 1) (min pw (ceiling ((fromIntegral cx + fromIntegral ox1 / scX) / denD) - px))
+                        !subY1 = max (subY0 + 1) (min ph (ceiling ((fromIntegral cy + fromIntegral oy1 / scY) / denD) - py))
+                        !patchImg = Image pw ph "RGBA" pBuf
+                        !bs = scaleRGBA patchImg (subX0, subY0, subX1 - subX0, subY1 - subY0) ow oh
+                    in [(ox0, oy0, bsToImage ow oh bs)]
+
+-- | Render a single completed/pending Clone or Heal-from-source stroke as a
+-- display-resolution preview tile (for queued/in-flight strokes and pure tests).
+retouchStrokePreviewTiles :: Image -> Int -> (Int, Int, Int, Int) -> Int -> Int
+                          -> Brush -> [Pt] -> (Double, Double) -> [(Int, Int, Image)]
+retouchStrokePreviewTiles baseImg den0 crop boxW boxH br pts (dx, dy) =
+  let !den = max 1 den0
+      !denD = fromIntegral den :: Double
+      !ptsImg = [ Pt (x / denD) (y / denD) | Pt x y <- pts ]
+      !rImg = min maxBrushRadius (max 1.0 (brRadius br / denD))
+      !brImg = Brush rImg (brHardness br)
+      !offImg = (dx / denD, dy / denD)
+  in case clonePreview baseImg brImg ptsImg offImg of
+       Left _  -> []
+       Right p -> retouchPatchPreviewTiles p den crop boxW boxH
+
+-- | Translucent vector overlay commands for in-flight or queued Spot Heal
+-- strokes so rapid dabs stay visible while waiting for earlier jobs to land.
+pendingRetouchCmds :: AnnoPrefs -> [(Brush, [Pt], RetouchOp)] -> [Cmd]
+pendingRetouchCmds p = concatMap $ \(br, pts, op) -> case op of
+  OpSpot -> freehand pts (solid (apColor p) 0.45) (2 * brRadius br)
+  _      -> []
+
+-- | Result of running a retouch stroke against the presented picture: the
+-- new base, the drawings baked into it (each with its index in 'adItems'
+-- before the stroke, ascending), and before/after patches over only the
+-- pixels that changed ('changedRects'), so the undo step costs what the
+-- stroke changed rather than the drawings' bounding boxes.
+data RetouchApplied = RetouchApplied
+  { raBefore :: ![Patch]           -- ^ Base pixels before the stroke, one patch per changed rectangle.
+  , raAfter  :: ![Patch]           -- ^ The same rectangles after baking and retouching.
+  , raImage  :: !Image             -- ^ Updated base image.
+  , raBaked  :: !(Seq (Int, Anno)) -- ^ Drawings baked into the base, with their former indices.
+  , raRects  :: ![(Int, Int, Int, Int)]
+      -- ^ Where the presented picture may differ afterwards (the stroke's write
+      --   box and each baked drawing's box), for callers caching it by region.
+  } deriving (Show)
+
+-- | Clipped pixel bounding box @(x0, y0, w, h)@ of raster commands under @view@
+-- on a @w × h@ canvas, matching 'bandsFor' / 'renderLayers'.
+cmdsDeviceBox :: Affine -> Int -> Int -> [Cmd] -> Maybe (Int, Int, Int, Int)
+cmdsDeviceBox view w h cmds = case cmdsBounds view cmds of
+  Nothing -> Nothing
+  Just (Rect bx0 by0 bx1 by1)
+    | any (\v -> isNaN v || isInfinite v) [bx0, by0, bx1, by1] -> Nothing
+    | otherwise ->
+        let !x0 = max 0 (min w (floor bx0))
+            !x1 = max 0 (min w (ceiling bx1))
+            !y0 = max 0 (min h (floor by0))
+            !y1 = max 0 (min h (ceiling by1))
+        in if x1 <= x0 || y1 <= y0 then Nothing else Just (x0, y0, x1 - x0, y1 - y0)
+
+-- | Transform a source-space 'Rect' under @view@ and clip to a @w × h@ device
+-- canvas, matching 'cmdsDeviceBox'.
+rectDeviceBox :: Affine -> Int -> Int -> Rect -> Maybe (Int, Int, Int, Int)
+rectDeviceBox view w h (Rect rx0 ry0 rx1 ry1)
+  | any (\v -> isNaN v || isInfinite v) [rx0, ry0, rx1, ry1] = Nothing
+  | otherwise =
+      let Pt ax ay = applyA view (Pt rx0 ry0)
+          Pt bx by = applyA view (Pt rx1 ry0)
+          Pt cx cy = applyA view (Pt rx0 ry1)
+          Pt dx dy = applyA view (Pt rx1 ry1)
+          xs = [ax, bx, cx, dx]
+          ys = [ay, by, cy, dy]
+      in if any (\v -> isNaN v || isInfinite v) (xs ++ ys)
+           then Nothing
+           else
+             let !x0 = max 0 (min w (floor (minimum xs)))
+                 !x1 = max 0 (min w (ceiling (maximum xs)))
+                 !y0 = max 0 (min h (floor (minimum ys)))
+                 !y1 = max 0 (min h (ceiling (maximum ys)))
+             in if x1 <= x0 || y1 <= y0 then Nothing else Just (x0, y0, x1 - x0, y1 - y0)
+
+-- | Clipped pixel bounding box @(x0, y0, w, h)@ of one annotation on a @w × h@
+-- base canvas under @view@. When the text face is not loaded (@Nothing@),
+-- 'SText' and 'SCounter' use a conservative local bounding box around their
+-- anchor so retouches far away still succeed while strokes overlapping (or
+-- baking past) them are caught and refused.
+annoDeviceBox :: Maybe AnnoFont -> Affine -> Int -> Int -> Anno -> Maybe (Int, Int, Int, Int)
+annoDeviceBox mf view w h a = case (mf, anShape a) of
+  (Nothing, SText (Pt x0 y0) txt)
+    | T.null txt -> Nothing
+    | otherwise ->
+        let !sz = if isNaN (anWidth a) || anWidth a <= 0 then 1 else anWidth a
+            ls = T.splitOn "\n" txt
+            !nLines = max 1 (length ls)
+            !maxCols = maximum (0 : map T.length ls)
+            !rx0 = x0 - 0.5 * sz
+            !ry0 = y0 - 0.5 * sz
+            !rx1 = x0 + (fromIntegral maxCols * 1.5 + 0.5) * sz
+            !ry1 = y0 + (fromIntegral nLines * 1.6 + 0.5) * sz
+        in rectDeviceBox view w h (Rect rx0 ry0 rx1 ry1)
+  (Nothing, SCounter (Pt cx cy) n) ->
+        let !r = if isNaN (anWidth a) || anWidth a <= 0 then 1 else anWidth a
+            !nDig = max 1 (length (show n))
+            !rx = max (r * 1.15) (fromIntegral nDig * r * 0.75)
+            !ry = r * 1.15
+        in rectDeviceBox view w h (Rect (cx - rx) (cy - ry) (cx + rx) (cy + ry))
+  _ -> cmdsDeviceBox view w h (annoCmds mf a)
+
+------------------------------------------------------------------------------
+-- The presented picture, region by region
+
+-- | Side of the square tiles the presented picture is rendered in. The job
+-- reading a stroke's source and the live preview build their regions from
+-- the same tile grid, so both see the same pixels (the rasteriser's float
+-- rounding depends a little on where a band starts).
+presentedTilePx :: Int
+presentedTilePx = 256
+
+-- | The drawings' raster commands under @view@, each with its device bounds
+-- computed once, for culling per tile ('presentedTile').
+presentedCmds :: Maybe AnnoFont -> Affine -> [Anno] -> [(Maybe Rect, Cmd)]
+presentedCmds mf view annos = [ (cmdBounds view c, c) | c <- annosCmds mf annos ]
+
+-- | The tiles (column, row) of a @w × h@ picture that a rectangle touches.
+presentedTilesFor :: (Int, Int) -> (Int, Int, Int, Int) -> [(Int, Int)]
+presentedTilesFor (iw, ih) (rx, ry, rw, rh)
+  | rw <= 0 || rh <= 0 || iw <= 0 || ih <= 0 = []
+  | otherwise =
+      let !t = presentedTilePx
+          !x0 = max 0 rx `quot` t
+          !y0 = max 0 ry `quot` t
+          !x1 = (min iw (rx + rw) - 1) `quot` t
+          !y1 = (min ih (ry + rh) - 1) `quot` t
+      in [ (i, j) | j <- [y0 .. y1], i <- [x0 .. x1] ]
+
+-- | A tile's rectangle in base pixels.
+presentedTileRect :: (Int, Int) -> (Int, Int) -> (Int, Int, Int, Int)
+presentedTileRect (iw, ih) (i, j) =
+  let !t = presentedTilePx
+      !x = i * t
+      !y = j * t
+  in (x, y, max 0 (min t (iw - x)), max 0 (min t (ih - y)))
+
+-- | One tile of the presented picture: 'Nothing' when no drawing leaves any
+-- alpha in it (the base's pixels are the answer, nothing is allocated).
+presentedTile :: Affine -> [(Maybe Rect, Cmd)] -> Image -> (Int, Int) -> Either String (Maybe (UArray Int Word8))
+presentedTile view bounded img ij =
+  renderTileOverBase view bounded img (presentedTileRect (imgW img, imgH img) ij)
+
+-- | A region of the presented picture from the base and its painted tiles
+-- (each with its rectangle), as @(x0, y0, image)@ with the image anchored at
+-- @(x0, y0)@: the base itself, uncopied, when no tile is painted, and the
+-- tile itself when the region lies inside one painted tile.
+assembleRegion :: Image -> (Int, Int, Int, Int) -> [((Int, Int, Int, Int), UArray Int Word8)] -> (Int, Int, Image)
+assembleRegion base _ [] = (0, 0, base)
+assembleRegion (Image _ _ fmt _) (rx, ry, rw, rh) [((tx, ty, tw, th), tBuf)]
+  | rx >= tx && ry >= ty && rx + rw <= tx + tw && ry + rh <= ty + th = (tx, ty, Image tw th fmt tBuf)
+assembleRegion base@(Image iw _ fmt src) (rx, ry, rw, rh) ts = (rx, ry, Image rw rh fmt arr)
+  where
+    arr = runST $ do
+      dst <- newArray_ (0, rw * rh * 4 - 1) :: ST s (STUArray s Int Word8)
+      let copyRows sBuf !sx !sy !sw !x0 !y0 !x1 !y1 =
+            forM_ [y0 .. y1 - 1] $ \y -> do
+              let !so = ((y - sy) * sw + (x0 - sx)) * 4
+                  !doff = ((y - ry) * rw + (x0 - rx)) * 4
+                  !n = (x1 - x0) * 4
+                  go !k | k >= n = return ()
+                        | otherwise = unsafeWrite dst (doff + k) (unsafeAt sBuf (so + k)) >> go (k + 1)
+              go 0
+      copyRows src 0 0 iw rx ry (rx + rw) (ry + rh)
+      forM_ ts $ \((tx, ty, tw, th), tBuf) -> do
+        let !x0 = max rx tx
+            !y0 = max ry ty
+            !x1 = min (rx + rw) (tx + tw)
+            !y1 = min (ry + rh) (ty + th)
+        when (x1 > x0 && y1 > y0) $ copyRows tBuf tx ty tw x0 y0 x1 y1
+      unsafeFreeze dst
+    _ = base
+
+-- | A rectangle of the presented picture, rendered tile by tile
+-- ('presentedTile'). 'Left' when the drawings could not be rendered whole.
+presentedRegion :: Affine -> [(Maybe Rect, Cmd)] -> Image -> (Int, Int, Int, Int) -> Either String (Int, Int, Image)
+presentedRegion view bounded img rect
+  | null bounded = Right (0, 0, img)
+  | otherwise = do
+      let dims = (imgW img, imgH img)
+      ts <- mapM (\ij -> fmap (\m -> (presentedTileRect dims ij, m)) (presentedTile view bounded img ij))
+                 (presentedTilesFor dims rect)
+      Right $! assembleRegion img rect [ (r, b) | (r, Just b) <- ts ]
+
+-- | Base image composited with all committed annotations at base resolution
+-- (@den0@), tile by tile as the retouch tools read it. The base itself, with
+-- no copy, when there are no annotations (or if they cannot be rendered).
+presentedImage :: Maybe AnnoFont -> Image -> Int -> Seq Anno -> Image
+presentedImage mf baseImg den0 items
+  | Seq.null items = baseImg
+  | otherwise =
+      let !denD = fromIntegral (max 1 den0) :: Double
+          !view = scaleA (1 / denD) (1 / denD)
+      in case presentedRegion view (presentedCmds mf view (toList items)) baseImg
+                (0, 0, imgW baseImg, imgH baseImg) of
+           Right (_, _, img) -> img
+           Left _            -> baseImg
+
+------------------------------------------------------------------------------
+-- Retouching what is presented
+
+-- | Pixels of overlap tests one stroke may spend rendering to decide which
+-- drawings under a baked one must be baked with it
+-- ('applyRetouchOnPresented'); only cells both drawings can reach are
+-- rendered ('cmdsOverlapInRect'). Past it, overlapping bounding boxes count
+-- as overlapping (more is baked, which is still correct).
+closureProbePixels :: Int
+closureProbePixels = 16 * 1000 * 1000
+
+-- | Side of the tiles 'changedRects' compares.
+changedTilePx :: Int
+changedTilePx = 32
+
+-- | The rectangles where two same-sized images differ, at 'changedTilePx'
+-- granularity, looking only inside @cands@ (which must cover every change):
+-- the changed tiles of each row, adjacent ones joined.
+changedRects :: Image -> Image -> [(Int, Int, Int, Int)] -> [(Int, Int, Int, Int)]
+changedRects (Image iw ih _ a) (Image _ _ _ b) cands =
+  concatMap runs (IM.toAscList rows)
+  where
+    !t = changedTilePx
+    !ntx = (iw + t - 1) `quot` t
+    tiles = IS.fromList
+      [ j * ntx + i
+      | (cx, cy, cw, ch) <- cands, cw > 0, ch > 0
+      , let !x0 = max 0 cx; !y0 = max 0 cy
+            !x1 = min iw (cx + cw); !y1 = min ih (cy + ch)
+      , x1 > x0, y1 > y0
+      , j <- [y0 `quot` t .. (y1 - 1) `quot` t], i <- [x0 `quot` t .. (x1 - 1) `quot` t] ]
+    changed = [ k | k <- IS.toAscList tiles, differs (k `rem` ntx) (k `quot` ntx) ]
+    rows = IM.fromListWith (flip (++)) [ (k `quot` ntx, [k `rem` ntx]) | k <- changed ]
+    differs !i !j =
+      let !x0 = i * t; !y0 = j * t
+          !x1 = min iw (x0 + t); !y1 = min ih (y0 + t)
+          !n = (x1 - x0) * 4
+          row !y | y >= y1 = False
+                 | otherwise =
+                     let !o = (y * iw + x0) * 4
+                         go !k | k >= n = row (y + 1)
+                               | unsafeAt a (o + k) /= unsafeAt b (o + k) = True
+                               | otherwise = go (k + 1)
+                     in go 0
+      in row y0
+    runs (j, is0) = go is0
+      where
+        go [] = []
+        go (i : rest) = let (i1, rest') = extend i rest in rect i i1 : go rest'
+        extend i (k : ks) | k == i + 1 = extend k ks
+        extend i ks = (i, ks)
+        rect i0 i1 =
+          let !x0 = i0 * t; !y0 = j * t
+          in (x0, y0, min iw ((i1 + 1) * t) - x0, min ih (y0 + t) - y0)
+
+-- | Run a retouch stroke (brush, polyline and op in full-resolution source
+-- pixels) against the presented picture @P@ (the base with every drawing,
+-- at base resolution @den0@), keeping drawings vectors wherever that does
+-- not change what is presented.
+--
+-- The stroke reads its pixels (destination, source, Spot Heal's search
+-- window) from @P@, rendered only over the rectangles it reads
+-- ('presentedRegion'), so cloning from a drawing copies its pixels and
+-- leaves the drawing a vector. Only drawings that actually paint (any
+-- alpha) inside the stroke's write box @W@ ('retouchRegions') are baked
+-- into the base, plus, for z-order, every drawing under a baked one that
+-- overlaps it (transitively: tested by rendering both over the cells of
+-- their boxes' intersection that both can reach, up to
+-- 'closureProbePixels' rendered, then by boxes). Unbaked
+-- drawings stay vectors in their order. Inside @W@ the result equals
+-- retouching @P@; outside it the presented picture is unchanged, up to
+-- ±1-2 per channel where a baked drawing lies under an unbaked one (two
+-- roundings to 8 bits instead of one).
+--
+-- The patches cover only the tiles that changed ('changedRects'); when
+-- they reach half of a picture over 1 MP they become whole-image shares
+-- (the before patch is the old base, the after patch the new one), which
+-- is cheaper than copying that much.
+applyRetouchOnPresented
+  :: Maybe AnnoFont
+  -> Image
+  -> Int
+  -> Seq Anno
+  -> Brush
+  -> [Pt]
+  -> RetouchOp
+  -> Either String RetouchApplied
+applyRetouchOnPresented mf baseImg den0 items br0 pts0 op0 = do
+  let !den  = max 1 den0
+      !denD = fromIntegral den :: Double
+      scPt (Pt x y) = Pt (x / denD) (y / denD)
+      !scOp = case op0 of
+        OpClone (dx, dy) -> OpClone (dx / denD, dy / denD)
+        OpHeal  (dx, dy) -> OpHeal  (dx / denD, dy / denD)
+        OpSpot           -> OpSpot
+      !br  = Brush (max 1.0 (brRadius br0 / denD)) (brHardness br0)
+      !pts = map scPt pts0
+      !(iw, ih) = (imgW baseImg, imgH baseImg)
+      !view = scaleA (1 / denD) (1 / denD)
+      runPlain = do
+        (b, a) <- applyRetouch baseImg br pts scOp
+        if patchEmpty a
+          then Right (RetouchApplied [] [] baseImg Seq.empty [])
+          else do
+            !img' <- applyPatch a baseImg
+            Right (RetouchApplied [b] [a] img' Seq.empty [(pX a, pY a, pW a, pH a)])
+  mReg <- retouchRegions (iw, ih) br pts scOp
+  case mReg of
+    Nothing -> runPlain
+    Just (wBox, _)
+      | Seq.null items -> runPlain
+      | otherwise -> do
+          let isHeal = case scOp of { OpClone _ -> False; _ -> True }
+              ptsBbox (Pt x0 y0 : ps) = go x0 y0 x0 y0 ps
+                where
+                  go !mnX !mnY !mxX !mxY [] = (mnX, mnY, mxX, mxY)
+                  go !mnX !mnY !mxX !mxY (Pt x y : qs) =
+                    go (min mnX x) (min mnY y) (max mxX x) (max mxY y) qs
+              ptsBbox [] = (0, 0, 0, 0)
+          -- The stroke's own cap first (the same Left as applyRetouch).
+          checkStrokeBox isHeal br (iw, ih) (ptsBbox pts)
+          let itemsL = toList items
+              -- each drawing's box, a pixel wider for glyph phase
+              info = [ (i, a, annoDeviceBox mf view iw ih a >>= growBox 1)
+                     | (i, a) <- zip [0 :: Int ..] itemsL ]
+              growBox m (x, y, w, h) =
+                let !x0 = max 0 (x - m); !y0 = max 0 (y - m)
+                    !x1 = min iw (x + w + m); !y1 = min ih (y + h + m)
+                in if x1 > x0 && y1 > y0 then Just (x0, y0, x1 - x0, y1 - y0) else Nothing
+              -- text without a face: only its box is known
+              boxOnly a = isNothing mf && annoNeedsFont a
+              cmdsOf = annoCmds mf
+              paintsInW (_, a, mb) = case mb >>= interBox wBox of
+                Nothing -> False
+                Just r | boxOnly a -> True
+                       | otherwise -> either (const True) id (cmdsPaintInRect view (cmdsOf a) r)
+              painters = IS.fromList [ i | x@(i, _, _) <- info, paintsInW x ]
+              -- top down: a drawing joins when it overlaps one already baked above it
+              closure !_ acc [] = acc
+              closure !bud acc (x@(i, a, mb) : rest)
+                | i `IS.member` painters = closure bud (x : acc) rest
+                | otherwise =
+                    let (hit, bud') = overlapsAny bud a mb acc
+                    in closure bud' (if hit then x : acc else acc) rest
+              overlapsAny !bud _ _ [] = (False, bud)
+              overlapsAny !bud a ma ((_, b, mb) : ys) = case (ma, mb) of
+                (Just ba, Just bb) | Just r <- interBox ba bb ->
+                  if boxOnly a || boxOnly b
+                    then (True, bud)
+                    else case cmdsOverlapInRect view (cmdsOf a) (cmdsOf b) r (max 0 bud) of
+                           Right (False, spent) -> overlapsAny (bud - spent) a ma ys
+                           Right (True, spent)  -> (True, bud - spent)
+                           Left _               -> (True, bud)
+                _ -> overlapsAny bud a ma ys
+              baked = closure closureProbePixels [] (reverse info)   -- ascending index
+              bakedAs = [ a | (_, a, _) <- baked ]
+          when (isNothing mf && any annoNeedsFont bakedAs) $
+            Left "the text font is not loaded, so text and numbers cannot be retouched with the picture"
+          let bounded = presentedCmds mf view itemsL
+          !strokeAfter <- applyRetouchAfterWith (iw, ih) (presentedRegion view bounded baseImg) br pts scOp
+          let mStroke = if patchEmpty strokeAfter then [] else [(pX strokeAfter, pY strokeAfter, pW strokeAfter, pH strokeAfter)]
+          if null baked
+            then case mStroke of
+              [] -> Right (RetouchApplied [] [] baseImg Seq.empty [])
+              (r@(x, y, w, h) : _) -> do
+                !before <- extractPatch baseImg x y w h
+                !img' <- applyPatch strokeAfter baseImg
+                Right (RetouchApplied [before] [strokeAfter] img' Seq.empty [r])
+            else do
+              let bakeCmds = annosCmds mf bakedAs
+              !bakedPix <- flattenOnto mf view iw ih (imgPix baseImg) bakedAs
+              let !bakedImg = baseImg { imgPix = bakedPix }
+              -- flattenOnto made a fresh unshared array when there was anything to
+              -- draw, and strokeAfter is forced: write it in place, no second copy.
+              !finalImg <- if null bakeCmds
+                             then applyPatch strokeAfter bakedImg
+                             else applyPatchInPlace strokeAfter bakedImg
+              let cands = mStroke ++ [ b | (_, _, Just b) <- baked ]
+                  rects = changedRects baseImg finalImg cands
+                  !area = sum [ fromIntegral (w * h) :: Integer | (_, _, w, h) <- rects ]
+                  !whole = fromIntegral iw * fromIntegral ih :: Integer
+              (bs, as) <-
+                if whole > fromIntegral retouchSyncPixelsMax && area * 2 >= whole
+                  then Right ([Patch 0 0 iw ih (imgPix baseImg)], [Patch 0 0 iw ih (imgPix finalImg)])
+                  else do
+                    bs <- mapM (\(x, y, w, h) -> extractPatch baseImg x y w h) rects
+                    as <- mapM (\(x, y, w, h) -> extractPatch finalImg x y w h) rects
+                    Right (bs, as)
+              Right (RetouchApplied bs as finalImg (Seq.fromList [ (i, a) | (i, a, _) <- baked ]) cands)
+  where
+    interBox (ax, ay, aw, ah) (bx, by, bw, bh) =
+      let !x0 = max ax bx; !y0 = max ay by
+          !x1 = min (ax + aw) (bx + bw); !y1 = min (ay + ah) (by + bh)
+      in if x1 > x0 && y1 > y0 then Just (x0, y0, x1 - x0, y1 - y0) else Nothing
+
+bsToImage :: Int -> Int -> BS.ByteString -> Image
+bsToImage w h bs =
+  let !n = w * h * 4
+      !arr = runST $ do
+        m <- newArray_ (0, n - 1) :: ST s (STUArray s Int Word8)
+        let go !i
+              | i >= n    = pure ()
+              | otherwise = unsafeWrite m i (BU.unsafeIndex bs i) >> go (i + 1)
+        go 0
+        unsafeFreeze m
+  in Image w h "RGBA" arr
 
 ------------------------------------------------------------------------------
 -- Fonts
@@ -976,15 +2197,97 @@ annoCmds mf (Anno _ sh col w0) =
       Nothing -> []
     SCounter c n -> badgeCmds mf c n col w
 
--- | A drag in progress, plus a text entry's caret.
+-- | A drag in progress: annotations, text caret, or retouch brush outline /
+-- spot-heal mask / moving source crosshair.
 draftCmds :: Maybe AnnoFont -> AnnoPrefs -> Draft -> [Cmd]
-draftCmds mf p d = case draftAnno p d of
-  Nothing -> []
-  Just a -> annoCmds mf a ++ caret
+draftCmds mf p d = case d of
+  DRetouch {} ->
+    let !sc = drRScale d
+        !spotMask = case drROp d of
+          OpSpot -> freehand (reverse (drRPts d)) (solid (apColor p) 0.45) (2 * drRRadius d)
+          _      -> []
+        !brushOutline = brushOutlineCmds sc (drRTo d) (drRRadius d)
+        !crosshair = maybe [] (sourceCrosshairCmds sc) (sourcePointAt (drROp d) (drRTo d))
+    in spotMask ++ brushOutline ++ crosshair
+  _ -> case draftAnno p d of
+    Nothing -> []
+    Just a -> annoCmds mf a ++ caret
   where
     caret = case d of
       DText at t _ -> caretCmds mf (toolWidth p TText (drScale d)) at t (apColor p) (drScale d)
       _ -> []
+
+-- High-contrast circle outline at the active retouch brush position.
+brushOutlineCmds :: Double -> Pt -> Double -> [Cmd]
+brushOutlineCmds scale pt r =
+  let !sc = max 1e-6 scale
+      !path = circlePath pt r
+  in [ CStroke identityA (StrokeStyle (3.0 / sc) CapButt JoinRound 4 [] 0 False) (PSolid (Color 0 0 0 0.65)) path
+     , CStroke identityA (StrokeStyle (1.2 / sc) CapButt JoinRound 4 [] 0 False) (PSolid (Color 1 1 1 0.95)) path ]
+
+-- High-contrast crosshair at the sampled or moving retouch source point.
+sourceCrosshairCmds :: Double -> Pt -> [Cmd]
+sourceCrosshairCmds scale (Pt sx sy) =
+  let !sc = max 1e-6 scale
+      !arm = 9.0 / sc
+      !gap = 2.5 / sc
+      !path = [ MoveTo (Pt (sx - arm) sy), LineTo (Pt (sx - gap) sy)
+              , MoveTo (Pt (sx + gap) sy), LineTo (Pt (sx + arm) sy)
+              , MoveTo (Pt sx (sy - arm)), LineTo (Pt sx (sy - gap))
+              , MoveTo (Pt sx (sy + gap)), LineTo (Pt sx (sy + arm)) ]
+      !ring = circlePath (Pt sx sy) (4.5 / sc)
+  in [ CStroke identityA (StrokeStyle (3.5 / sc) CapButt JoinMiter 4 [] 0 False) (PSolid (Color 0 0 0 0.7)) (path ++ ring)
+     , CStroke identityA (StrokeStyle (1.5 / sc) CapButt JoinMiter 4 [] 0 False) (PSolid (Color 1 1 1 0.98)) (path ++ ring) ]
+
+-- | Pre-rendered brush outline sprite at display radii @(rx, ry)@ (device
+-- pixels), matching 'brushOutlineCmds'. Returns @(halfX, halfY, image)@ with
+-- the circle centred at @(halfX + 0.5, halfY + 0.5)@.
+brushSpriteImage :: Double -> Double -> (Int, Int, Image)
+brushSpriteImage rx ry =
+  let !halfX = max 2 (ceiling (rx + 3.0))
+      !halfY = max 2 (ceiling (ry + 3.0))
+      !w = 2 * halfX + 1
+      !h = 2 * halfY + 1
+      !path = ovalPath (fromIntegral halfX + 0.5) (fromIntegral halfY + 0.5) rx ry
+      !cmds = [ CStroke identityA (StrokeStyle 3.0 CapButt JoinRound 4 [] 0 False) (PSolid (Color 0 0 0 0.65)) path
+              , CStroke identityA (StrokeStyle 1.2 CapButt JoinRound 4 [] 0 False) (PSolid (Color 1 1 1 0.95)) path ]
+      !opts = defaultRenderOpts w h identityA
+      !(img, _) = renderScene opts (Scene (Rect 0 0 (fromIntegral w) (fromIntegral h)) cmds [])
+  in (halfX, halfY, img)
+
+-- | Pre-rendered source crosshair sprite (27x27 device pixels), matching
+-- 'sourceCrosshairCmds', centred at @(13.5, 13.5)@.
+crosshairSpriteImage :: (Int, Image)
+crosshairSpriteImage =
+  let !half = 13
+      !side = 2 * half + 1
+      !cmds = sourceCrosshairCmds 1.0 (Pt (fromIntegral half + 0.5) (fromIntegral half + 0.5))
+      !opts = defaultRenderOpts side side identityA
+      !(img, _) = renderScene opts (Scene (Rect 0 0 (fromIntegral side) (fromIntegral side)) cmds [])
+  in (half, img)
+
+-- | Clipped kitty sprite placement @(ax, ay, srcX, srcY, srcW, srcH)@ for a
+-- sprite of size @(sw, sh)@ centred at pixel @(halfX, halfY)@ placed at source
+-- point @pt@ inside picture box @(x0, y0, boxW, boxH)@ showing source crop
+-- origin @(cx, cy)@ at scale @(scX, scY)@.
+-- Uses 'floor' on the device pixel coordinate (which sits at @pixel + 0.5@
+-- from 'pointerSrc') so consecutive 1 px moves shift the sprite centre by
+-- exactly 1 px with no round-half-even jitter.
+clipHoverPlace :: (Int, Int, Int, Int) -> (Int, Int) -> (Double, Double)
+               -> (Int, Int, Int, Int) -> Pt
+               -> Maybe (Int, Int, Int, Int, Int, Int)
+clipHoverPlace (x0, y0, boxW, boxH) (cx, cy) (scX, scY) (sw, sh, halfX, halfY) (Pt sx sy) =
+  let !px  = floor ((sx - fromIntegral cx) * scX) :: Int
+      !py  = floor ((sy - fromIntegral cy) * scY) :: Int
+      !tx  = px - halfX
+      !ty  = py - halfY
+      !vx0 = max 0 tx
+      !vy0 = max 0 ty
+      !vx1 = min boxW (tx + sw)
+      !vy1 = min boxH (ty + sh)
+  in if vx1 > vx0 && vy1 > vy0
+       then Just (x0 + vx0, y0 + vy0, vx0 - tx, vy0 - ty, vx1 - vx0, vy1 - vy0)
+       else Nothing
 
 -- A smooth freehand path through the points (quadratic curves between the
 -- midpoints, the usual cure for a jittery pointer), or a dot for a click.
@@ -1126,13 +2429,21 @@ cropView (cx, cy, cw, ch) outW outH =
   scaleA (fromIntegral outW / fromIntegral (max 1 cw)) (fromIntegral outH / fromIntegral (max 1 ch))
     `composeA` translateA (fromIntegral (-cx)) (fromIntegral (-cy))
 
--- | Largest band rendered at once: a 4 MP float canvas is 64 MB.
+-- | Largest band rendered at once for overlay tiles: a 4 MP float canvas is 64 MB.
 bandPixels :: Int
 bandPixels = 4 * 1000 * 1000
 
+-- | Band cap for 'flattenOnto' (2 MP = a 32 MiB float canvas, reused across
+-- all bands via 'renderBandsOverST' with no intermediate RGBA 'Image'). Each
+-- band re-flattens the paths that reach it, so much smaller bands cost time
+-- on large drawings (1 MP: +5% on 100 page-sized drawings at 28 MP); 4 MP
+-- raised the peak by 160 MB for no gain.
+flattenBandPixels :: Int
+flattenBandPixels = 2 * 1024 * 1024
+
 -- The bands covering the commands' device bounds on a w×h canvas.
-bandsFor :: Affine -> Int -> Int -> [Cmd] -> [(Int, Int, Int, Int)]
-bandsFor view w h cmds = case cmdsBounds view cmds of
+bandsForWith :: Int -> Affine -> Int -> Int -> [Cmd] -> [(Int, Int, Int, Int)]
+bandsForWith maxPx view w h cmds = case cmdsBounds view cmds of
   Nothing -> []
   Just (Rect bx0 by0 bx1 by1)
     | any bad [bx0, by0, bx1, by1] -> []
@@ -1140,12 +2451,15 @@ bandsFor view w h cmds = case cmdsBounds view cmds of
         let x0 = clampI 0 w (floor bx0); x1 = clampI 0 w (ceiling bx1)
             y0 = clampI 0 h (floor by0); y1 = clampI 0 h (ceiling by1)
             bw = x1 - x0
-            rowsPer = max 1 (bandPixels `div` max 1 bw)
+            rowsPer = max 1 (maxPx `div` max 1 bw)
         in if bw <= 0 || y1 <= y0 then []
            else [ (x0, y, bw, min y1 (y + rowsPer) - y) | y <- [y0, y0 + rowsPer .. y1 - 1] ]
   where
     bad v = isNaN v || isInfinite v
     clampI lo hi v = max lo (min hi v)
+
+bandsFor :: Affine -> Int -> Int -> [Cmd] -> [(Int, Int, Int, Int)]
+bandsFor = bandsForWith bandPixels
 
 renderBand :: Affine -> [Cmd] -> (Int, Int, Int, Int) -> (Image, RenderStats)
 renderBand view cmds (x, y, bw, bh) =
@@ -1176,6 +2490,81 @@ compositeBS w h base tiles
       BU.unsafeUseAsCString base $ \src -> copyBytes dst (castPtr src) n
       forM_ tiles $ \(ox, oy, img) -> blendPtr dst w h ox oy img
   where n = w * h * 4
+
+-- | Slice a sub-rectangle @(x0, y0, subW, subH)@ out of a @w × h@ RGBA
+-- 'BS.ByteString' (for partial sixel hover updates without copying the whole
+-- display buffer).
+cropRGBA :: Int -> Int -> BS.ByteString -> Int -> Int -> Int -> Int -> BS.ByteString
+cropRGBA w h src x0 y0 subW subH
+  | subW <= 0 || subH <= 0 || x0 < 0 || y0 < 0 || x0 + subW > w || y0 + subH > h
+    || BS.length src /= w * h * 4 = BS.empty
+  | otherwise = BI.unsafeCreate (subW * subH * 4) $ \dst ->
+      BU.unsafeUseAsCString src $ \sp ->
+        forM_ [0 .. subH - 1] $ \ry ->
+          copyBytes (dst `plusPtr` (ry * subW * 4))
+                    (castPtr sp `plusPtr` (((y0 + ry) * w + x0) * 4))
+                    (subW * 4)
+
+-- | True if any pixel in an RGBA 'BS.ByteString' has alpha < 128 (sixel's
+-- transparency threshold, where underlying cells must be damaged to erase old
+-- hover pixels).
+rgbaHasTransparent :: BS.ByteString -> Bool
+rgbaHasTransparent bs = go 3
+  where
+    !n = BS.length bs
+    go !i
+      | i >= n                    = False
+      | BU.unsafeIndex bs i < 128 = True
+      | otherwise                 = go (i + 4)
+
+-- | Cell-aligned bounding boxes @(dr, dc, dCols, dRows)@ relative to a
+-- picture's top-left cell for a list of command groups under @view@ on a
+-- @pxW × pxH@ picture with cell pixel size @(cw, ch)@.
+hoverCellBoxes :: Affine -> (Int, Int) -> (Int, Int) -> [[Cmd]] -> [(Int, Int, Int, Int)]
+hoverCellBoxes view (cw0, ch0) (pxW, pxH) groups
+  | pxW <= 0 || pxH <= 0 = []
+  | otherwise =
+      let !cw = max 1 cw0
+          !ch = max 1 ch0
+          !picCols = (pxW + cw - 1) `div` cw
+          !picRows = (pxH + ch - 1) `div` ch
+          boxOf cmds = case cmdsBounds view cmds of
+            Nothing -> Nothing
+            Just (Rect bx0 by0 bx1 by1)
+              | any (\v -> isNaN v || isInfinite v) [bx0, by0, bx1, by1] -> Nothing
+              | otherwise ->
+                  let !x0 = max 0 (min pxW (floor bx0))
+                      !y0 = max 0 (min pxH (floor by0))
+                      !x1 = max 0 (min pxW (ceiling bx1))
+                      !y1 = max 0 (min pxH (ceiling by1))
+                  in if x1 <= x0 || y1 <= y0
+                       then Nothing
+                       else
+                         let !dc0 = x0 `div` cw
+                             !dr0 = y0 `div` ch
+                             !dc1 = min picCols ((x1 + cw - 1) `div` cw)
+                             !dr1 = min picRows ((y1 + ch - 1) `div` ch)
+                         in if dc1 <= dc0 || dr1 <= dr0
+                              then Nothing
+                              else Just (dr0, dc0, dc1 - dc0, dr1 - dr0)
+      in mergeCellBoxes (mapMaybe boxOf groups)
+
+-- | Merge overlapping or touching @(r, c, cols, rows)@ cell boxes to a fixed
+-- point while keeping distant boxes separate.
+mergeCellBoxes :: [(Int, Int, Int, Int)] -> [(Int, Int, Int, Int)]
+mergeCellBoxes = foldr insertBox []
+  where
+    touches (r1, c1, w1, h1) (r2, c2, w2, h2) =
+      r1 <= r2 + h2 && r2 <= r1 + h1 && c1 <= c2 + w2 && c2 <= c1 + w1
+    joinBox (r1, c1, w1, h1) (r2, c2, w2, h2) =
+      let !r0 = min r1 r2; !c0 = min c1 c2
+          !rE = max (r1 + h1) (r2 + h2); !cE = max (c1 + w1) (c2 + w2)
+      in (r0, c0, cE - c0, rE - r0)
+    insertBox b acc =
+      let (hit, miss) = partition (touches b) acc
+      in if null hit
+           then b : miss
+           else insertBox (foldl' joinBox b hit) miss
 
 blendPtr :: Ptr Word8 -> Int -> Int -> Int -> Int -> Image -> IO ()
 blendPtr dst w h ox oy (Image tw th _ pix)
@@ -1235,52 +2624,47 @@ flattenOnto mf view w h base annos
   | null cmds = Right base
   | otherwise = runST $ do
       buf <- thaw base :: ST s (STUArray s Int Word8)
-      let go [] = pure Nothing
-          go (b@(x, y, _, _) : rest) =
-            let (img, st) = renderBand view cmds b
-            in if cutShort st then pure (Just "the drawing is too complex to render at full size")
-               else blendST buf w h x y img >> go rest
-      r <- go (bandsFor view w h cmds)
+      r <- renderBandsOverST view cmds (bandsForWith flattenBandPixels view w h cmds) buf w h
       case r of
-        Just e -> pure (Left e)
+        Just e  -> pure (Left e)
         Nothing -> Right <$> unsafeFreeze buf
   where
     cmds = annosCmds mf annos
 
-blendST :: STUArray s Int Word8 -> Int -> Int -> Int -> Int -> Image -> ST s ()
-blendST dst w h ox oy (Image tw th _ pix)
-  | numPix /= tw * th * 4 = pure ()
+-- | Eyedropper: sample the composited RGB colour under @pt@ (full-resolution
+-- source pixels), blending any committed annotations over the base pixel via
+-- a single 1×1 rasterised tile.
+sampleCompositedRgb :: Maybe AnnoFont -> Image -> Int -> [Anno] -> Pt -> Rgb
+sampleCompositedRgb mf (Image iw ih _ pix) den0 annos (Pt sx sy)
+  | iw <= 0 || ih <= 0 || bounds pix /= (0, iw * ih * 4 - 1) = Rgb 0 0 0
   | otherwise =
-      forM_ [max 0 (-oy) .. min th (h - oy) - 1] $ \ty ->
-        let dy = oy + ty
-            loop tx
-              | tx >= min tw (w - ox) = pure ()
-              | otherwise = do
-                  let s = (ty * tw + tx) * 4
-                      sa = fromIntegral (unsafeAt pix (s + 3)) :: Int
-                  when (sa > 0) $ do
-                    let d = (dy * w + ox + tx) * 4
-                    if sa >= 255
-                      then do
-                        unsafeWrite dst d (unsafeAt pix s)
-                        unsafeWrite dst (d + 1) (unsafeAt pix (s + 1))
-                        unsafeWrite dst (d + 2) (unsafeAt pix (s + 2))
-                        unsafeWrite dst (d + 3) 255
-                      else do
-                        dr <- unsafeRead dst d
-                        dg <- unsafeRead dst (d + 1)
-                        db <- unsafeRead dst (d + 2)
-                        da <- unsafeRead dst (d + 3)
-                        let (r, g, b, a) = over sa (fromIntegral (unsafeAt pix s)) (fromIntegral (unsafeAt pix (s + 1)))
-                                                (fromIntegral (unsafeAt pix (s + 2)))
-                                                (fromIntegral da) (fromIntegral dr) (fromIntegral dg) (fromIntegral db)
-                        unsafeWrite dst d r
-                        unsafeWrite dst (d + 1) g
-                        unsafeWrite dst (d + 2) b
-                        unsafeWrite dst (d + 3) a
-                  loop (tx + 1)
-        in loop (max 0 (-ox))
-  where numPix = let (lo, hi) = bounds pix in hi - lo + 1
+      let !den = max 1 den0
+          !denD = fromIntegral den :: Double
+          !bx = max 0 (min (iw - 1) (floor (sx / denD)))
+          !by = max 0 (min (ih - 1) (floor (sy / denD)))
+          !off = (by * iw + bx) * 4
+          !br = unsafeAt pix off
+          !bg = unsafeAt pix (off + 1)
+          !bb = unsafeAt pix (off + 2)
+          !ba = unsafeAt pix (off + 3)
+          cmds = annosCmds mf annos
+      in if null cmds
+           then Rgb br bg bb
+           else
+             let (Image tw th _ tpix, _) = renderBand (scaleA (1 / denD) (1 / denD)) cmds (bx, by, 1, 1)
+             in if tw == 1 && th == 1 && bounds tpix == (0, 3)
+                  then let !sa = fromIntegral (unsafeAt tpix 3) :: Int
+                       in if sa <= 0
+                            then Rgb br bg bb
+                            else if sa >= 255
+                              then Rgb (unsafeAt tpix 0) (unsafeAt tpix 1) (unsafeAt tpix 2)
+                              else let (r, g, b, _) = over sa (fromIntegral (unsafeAt tpix 0))
+                                                              (fromIntegral (unsafeAt tpix 1))
+                                                              (fromIntegral (unsafeAt tpix 2))
+                                                              (fromIntegral ba) (fromIntegral br)
+                                                              (fromIntegral bg) (fromIntegral bb)
+                                   in Rgb r g b
+                  else Rgb br bg bb
 
 ------------------------------------------------------------------------------
 -- Saving
@@ -1398,12 +2782,27 @@ tbSep :: (TbItem, String, Maybe Int)
 tbSep = (TbSep, "\x2502", Nothing)
 
 -- The tools, colours, size and actions, at a level of abbreviation.
+-- Level 0 (spelt out) is 119 cells: fits a 120-column terminal with every
+-- drawing tool, Clone/Heal/Crop in a separated pixel-tool group, Fill, all
+-- swatches + #, size and every action. Level 1 (abbreviated) is 79 cells:
+-- fits an 80-column terminal with every tool, swatch and action.
 mainBar :: AnnoPrefs -> Int -> Int -> [TbCell]
 mainBar p width lvl =
   let longTools = lvl == 0
-      tools = [ if longTools then (TbTool t, ' ' : T.unpack (toolName t) ++ " ", Just 1)
-                             else (TbTool t, [' ', toUpper (toolKey t), ' '], Just 1)
-              | t <- allTools ]
+      mnOf lbl k = findIndex ((== k) . toLower) lbl
+      drawTools = [ t | t <- allTools, not (toolIsRetouch t) ]
+      retTools  = [ t | t <- allTools, toolIsRetouch t ]
+      fmtGroup ts trailLast =
+        let n = length ts
+        in [ let trail = if trailLast && i == n - 1 then " " else ""
+                 lbl = if longTools
+                         then ' ' : T.unpack (toolName t) ++ trail
+                         else ' ' : toUpper (toolKey t) : trail
+             in (TbTool t, lbl, mnOf lbl (toolKey t))
+           | (i, t) <- zip [0 ..] ts ]
+      tools = fmtGroup drawTools True
+              ++ [tbSep]
+              ++ fmtGroup retTools False
               ++ [ if longTools then (TbCrop, " Crop ", Nothing) else (TbCrop, [' ', toUpper cropKey, ' '], Just 1) ]
       fill = [ if lvl == 0 then (TbFill, " Fill ", Just 1) else (TbFill, " F ", Just 1) ]
       -- The custom colour lives in the # well, so the bar is as wide
@@ -1412,11 +2811,9 @@ mainBar p width lvl =
           | lvl == 3 = [ (TbSwatch c, "  ", Nothing) | c <- swatches p ]
           | otherwise = [ (TbSwatch c, "  ", Nothing) | c <- palette ]
                         ++ [ (TbCustom, " # ", Nothing) ]
-      size = if lvl <= 0
-               then [ (TbSizeDown, " -", Nothing), (TbSize, " " ++ show (apSize p) ++ " ", Nothing), (TbSizeUp, "+ ", Nothing) ]
-               else [ (TbSizeDown, " -", Nothing), (TbSize, show (apSize p), Nothing), (TbSizeUp, "+ ", Nothing) ]
-      -- One space between the actions (and one after the last), so the
-      -- spelt-out bar fits a 120-column terminal (a 119-cell bar).
+      size = if lvl == 0
+               then [ (TbSizeDown, " -", Nothing), (TbSize, show (apSize p), Nothing), (TbSizeUp, "+ ", Nothing) ]
+               else [ (TbSizeDown, "-", Nothing), (TbSize, show (apSize p), Nothing), (TbSizeUp, "+", Nothing) ]
       acts = [ (TbUndo, " Undo", Nothing) | lvl < 2 ] ++ [ (TbRedo, " Redo", Nothing) | lvl < 2 ]
              ++ [ (TbCopy, " Copy", Nothing) | lvl < 3 ]
              ++ [ (TbSave, " Save", Nothing) | lvl < 5 ]
