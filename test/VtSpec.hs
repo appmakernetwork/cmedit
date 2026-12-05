@@ -251,17 +251,14 @@ eraseTests check = do
   check "vt: VPR passes the bottom margin, except in origin mode"
     (vtCursor (term 8 5 "\ESC[3;6r\ESC[4;1H\ESC[9e") == Just (7, 0)
      && vtCursor (term 8 5 "\ESC[3;6r\ESC[?6h\ESC[2;1H\ESC[9e") == Just (5, 0))
-  -- Findings 6-10 and 15 deliberately differ from xterm 398 (which keeps a
-  -- pending wrap under DECAWM off and through DECSTR, does not save DECAWM
-  -- in DECSC, and re-clears on a second 1049h): see reviewFixTests.
-  check "vt: DECAWM off sets no pending wrap"
-    (take 2 (rowsOf (term 3 5 "\ESC[?7labcde\ESC[?7hX")) == ["abcdX", ""])
+  check "vt: DECAWM off keeps the pending-wrap flag"
+    (take 2 (rowsOf (term 3 5 "\ESC[?7labcde\ESC[?7hX")) == ["abcde", "X"])
   check "vt: DECAWM off drops a wide glyph that does not fit"
     (take 1 (rowsOf (term 3 5 "\ESC[?7labcd中")) == ["abcd"] && take 1 (rowsOf (term 3 5 "\ESC[?7labc中")) == ["abc中"])
   check "vt: CBT keeps a pending wrap" (take 2 (rowsOf (term 3 10 "abcdefghij\ESC[ZX")) == ["abcdefghij", "X"])
   check "vt: EL with a bad param keeps a pending wrap" (take 2 (rowsOf (term 3 5 "abcde\ESC[5KX")) == ["abcde", "X"])
-  check "vt: DECSTR's saved cursor (home) carries no pending wrap"
-    (take 2 (rowsOf (term 3 5 "abcde\ESC[!p\ESC[uX")) == ["Xbcde", ""])
+  check "vt: DECSTR keeps the pending wrap in the saved cursor"
+    (take 2 (rowsOf (term 3 5 "abcde\ESC[!p\ESC[uX")) == ["abcde", "X"])
   check "vt: DECALN" (rowsOf (term 2 3 "\ESC#8") == ["EEE", "EEE"])
 
 ------------------------------------------------------------------------------
@@ -831,38 +828,44 @@ reviewFixTests check = do
   check ("vt: REP under IRM costs about what plain REP does (" ++ show (round (tIrm * 1000) :: Int) ++ " ms vs "
          ++ show (round (tPlain * 1000) :: Int) ++ " ms)")
     (tIrm < 10 * tPlain + 0.15)
-  -- 6: no pending wrap while DECAWM is off; changing DECAWM drops one.
+  -- 6: xterm keeps a pending wrap under DECAWM off and across DECAWM toggles
+  -- (while DECAWM is still off, a following glyph overwrites the last column).
   let aw1 = term 3 5 "\ESC[?7labcde\ESC[?7hX"
       aw2 = term 3 5 "abcde\ESC[?7l\ESC[?7hX"
-  check "vt: DECAWM off sets no pending wrap (the next glyph after ?7h overwrites)"
-    (rowsOf aw1 == ["abcdX", "", ""] && vtCursor aw1 == Just (0, 4))
-  check "vt: changing DECAWM drops a pending wrap" (rowsOf aw2 == ["abcdX", "", ""] && vtCursor aw2 == Just (0, 4))
+      aw3 = term 3 5 "\ESC[?7labcdeX"
+  check "vt: DECAWM off keeps a pending wrap for when ?7h returns (xterm)"
+    (rowsOf aw1 == ["abcde", "X", ""] && vtCursor aw1 == Just (1, 1)
+     && rowsOf aw3 == ["abcdX", "", ""] && vtCursor aw3 == Just (0, 4))
+  check "vt: toggling DECAWM keeps a pending wrap (xterm)"
+    (rowsOf aw2 == ["abcde", "X", ""] && vtCursor aw2 == Just (1, 1))
   check "vt: DECAWM off: a combining mark after the last column joins it"
     (cellComb (cell (term 3 5 "\ESC[?7labcde\x301") 0 4) == "\x301"
      && replies (evs 3 5 "\ESC[?7labcde\ESC[6n") == ["\ESC[1;5R"])
-  -- 7: a restored cursor is pending-wrapped only in the last column.
+  -- 7: after DECSTR, DECRC restores the pending wrap (xterm).
   let ds = term 3 10 "0123456789\ESC[!p\ESC8X"
-  check "vt: DECRC after DECSTR puts the glyph at home" (rowsOf ds == ["X123456789", "", ""] && vtCursor ds == Just (0, 1))
-  check "vt: DECRC still restores a pending wrap saved in the last column"
+  check "vt: DECRC after DECSTR restores the pending wrap (xterm)"
+    (rowsOf ds == ["0123456789", "X", ""] && vtCursor ds == Just (1, 1))
+  check "vt: DECRC restores a pending wrap saved in the last column"
     (rowsOf (term 3 5 "abcde\ESC7\ESC[H\ESC8X") == ["abcde", "X", ""])
-  -- 8: a resize forgets the saved pending wrap.
-  check "vt: a resize clears the saved cursor's pending wrap"
-    (take 1 (rowsOf (more "\ESC8X" (resizeVt 3 10 (term 3 5 "abcde\ESC7")))) == ["abcdX"]
-     && take 1 (rowsOf (more "\ESC8X" (resizeVt 2 5 (term 3 5 "abcde\ESC7")))) == ["abcdX"])
-  -- 9: saved cursors move with the lines a resize pushes off the top.
+  -- 8: a resize keeps the saved cursor's pending wrap (xterm).
+  check "vt: a resize keeps the saved cursor's pending wrap (xterm)"
+    (take 2 (rowsOf (more "\ESC8X" (resizeVt 3 10 (term 3 5 "abcde\ESC7")))) == ["abcde", "X"]
+     && take 2 (rowsOf (more "\ESC8X" (resizeVt 2 5 (term 3 5 "abcde\ESC7")))) == ["abcde", "X"]
+     && take 2 (rowsOf (more "\ESC8X" (resizeVt 3 3 (term 3 5 "abcde\ESC7")))) == ["abc", "X"])
+  -- 9: on resize, saved cursors stay at the same screen row, clamped (xterm).
   let five = "L0\r\nL1\r\nL2\r\nL3\r\nL4"
-  check "vt: a resize shifts the primary saved cursor with its line"
-    (rowsOf (more "\ESC8X" (resizeVt 3 10 (term 5 10 (five ++ "\ESC[3;1H\ESC7\ESC[5;1H")))) == ["X2", "L3", "L4"])
+  check "vt: a resize keeps the primary saved cursor at its screen row (xterm)"
+    (rowsOf (more "\ESC8X" (resizeVt 3 10 (term 5 10 (five ++ "\ESC[3;1H\ESC7\ESC[5;1H")))) == ["L2", "L3", "X4"])
   let altS = resizeVt 3 10 (term 5 10 (five ++ "\ESC[?1049h\ESC[3;1HA2\ESC[4;1HA3\ESC[5;1HA4\ESC[3;1H\ESC7\ESC[5;1H"))
-  check "vt: a resize shifts the alternate saved cursor, and the primary one under it"
-    (rowsOf (more "\ESC8X" altS) == ["X2", "A3", "A4"]
+  check "vt: a resize keeps the alternate saved cursor at its screen row and clamps the primary (xterm)"
+    (rowsOf (more "\ESC8X" altS) == ["A2", "A3", "X4"]
      && rowsOf (more "\ESC[?1049lX" altS) == ["L2", "L3", "L4X"])
-  -- 10: DECSC / DECRC carry DECAWM.
-  check "vt: DECRC restores DECAWM on"
-    (rowsOf (term 3 5 "\ESC7\ESC[?7l\ESC8abcdef") == ["abcde", "f", ""])
-  check "vt: DECRC restores DECAWM off"
-    (rowsOf (term 3 5 "\ESC[?7l\ESC7\ESC[?7h\ESC8abcdef") == ["abcdf", "", ""]
-     && replies (evs 3 5 "\ESC[?7l\ESC7\ESC[?7h\ESC8\ESC[?7$p") == ["\ESC[?7;2$y"])
+  -- 10: DECSC / DECRC do not save or restore DECAWM (xterm).
+  check "vt: DECRC does not restore DECAWM on (xterm)"
+    (rowsOf (term 3 5 "\ESC7\ESC[?7l\ESC8abcdef") == ["abcdf", "", ""])
+  check "vt: DECRC does not restore DECAWM off (xterm)"
+    (rowsOf (term 3 5 "\ESC[?7l\ESC7\ESC[?7h\ESC8abcdef") == ["abcde", "f", ""]
+     && replies (evs 3 5 "\ESC[?7l\ESC7\ESC[?7h\ESC8\ESC[?7$p") == ["\ESC[?7;1$y"])
   check "vt: DECRC with nothing saved leaves DECAWM alone"
     (rowsOf (term 3 5 "\ESC[?7l\ESC8abcdef") == ["abcdf", "", ""])
   -- 11: text extraction keeps real blanks before a soft wrap and drops padding.
@@ -923,8 +926,8 @@ reviewFixTests check = do
     (all (\p -> evs 3 10 ("\ESC]7;file://h/a" ++ p ++ "b\a") == []) ["%0A", "%7F", "%C2%85", "\t", "\x85"]
      && evs 3 10 "\ESC]7;file://h/a%C3%A9b\a" == [VtCwd "/a\xe9\&b"])
   let tw = term 3 10 "\ESC[?1049hhello\ESC[?1049h"
-  check "vt: 1049 set on the alternate screen keeps it" (take 1 (rowsOf tw) == ["hello"] && vtCursor tw == Just (0, 5))
-  check "vt: DECSTBM without parameters homes on a one-row screen" (rowsOf (term 1 10 "abc\ESC[rX") == ["Xbc"])
+  check "vt: 1049 set on the alternate screen clears it (xterm)" (all null (rowsOf tw) && vtCursor tw == Just (0, 5))
+  check "vt: DECSTBM without parameters does not home on a one-row screen (xterm)" (rowsOf (term 1 10 "abc\ESC[rX") == ["abcX"])
 
 ------------------------------------------------------------------------------
 -- Review fixes: memory (findings 2-5)
