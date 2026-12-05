@@ -2860,6 +2860,8 @@ drawTermPanel th ed lo arr = do
       tp = edTerm ed
       segStyle seg = case hsItem seg of
         HTab i | i == tpActive tp -> if focused then thMenuActive th else hdr { styleAttr = attrBold .|. attrUnderline }
+        -- a running command's figures stand out; an idle shell's directory is dim
+        HInfo | take 1 (hsText seg) == "\x25cf" -> hdr
         HInfo -> hdr { styleAttr = attrDim }
         HKey  -> thStatusKey th
         HTab _ -> hdr

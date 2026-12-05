@@ -21,21 +21,29 @@
 module Cmedit.EditorTerm where
 
 import qualified Data.ByteString as BS
-import Data.Foldable (toList)
-import Data.Maybe (fromMaybe, isJust, isNothing)
+import Data.Foldable (foldl', toList)
+import Data.List (find, minimumBy)
+import Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe)
+import Data.Ord (comparing)
+import qualified Data.Sequence as Seq
 import qualified Data.Text as T
+import qualified Data.Text.Encoding as TE
 import System.FilePath (isAbsolute, takeDirectory)
 
 import Cmedit.ConfigFile (Config(..))
 import Cmedit.Dialog
 import Cmedit.Menu (MenuAction(..))
 import Cmedit.TermPanel
+import Cmedit.TermReport
+import Cmedit.TermStats
 import Cmedit.TermTypes
+import Cmedit.TextBuffer (Buffer, Encoding(..), LineEnding(..), bufLines, fromText, lineCount, getLine')
 import Cmedit.Types
 import Cmedit.VtKeys (encodeKey, encodeMouse, encodePaste)
 import Cmedit.VtScreen
 
 import Cmedit.EditorState
+import Cmedit.EditorEdit (ensureVisible)
 import Cmedit.EditorDoc
 
 ------------------------------------------------------------------------------
@@ -170,10 +178,11 @@ closeTerminalFlow ed = case activeTerm (edTerm ed) of
 -- the panel.
 closeTerminalNow :: Int -> Editor -> (Editor, [Effect])
 closeTerminalNow tid ed0 =
-  let tp = removeTerminalId tid (edTerm ed0)
+  -- (its command history stays in the Terminal Activity report)
+  let tp = removeTerminalId tid (retireTerminal tid (edTerm ed0))
       ed = ed0 { edTerm = tp { tpPendingClose = Nothing } }
       ed' = if termCount tp == 0 then hidePanel ed else ed
-  in (ed', [EffTermClose tid])
+  in (ed', EffTermClose tid : [ EffTermReport | reportOpen ed' ])
 
 -- | Start the active (exited) terminal's shell again in its tab.
 restartTerminal :: Editor -> (Editor, [Effect])
@@ -183,7 +192,8 @@ restartTerminal ed = case activeTerm (edTerm ed) of
         tid = tpNextId tp
         cfg = edConfig ed
         grid = fromMaybe (gridSize t) (termGridOf (computeLayout ed))
-        t' = mkTerminal tid (cfgTermScrollback cfg) (cfgTermShell cfg) (tmCwd t) grid
+        -- the tab keeps its command history across the restart
+        t' = (mkTerminal tid (cfgTermScrollback cfg) (cfgTermShell cfg) (tmCwd t) grid) { tmStats = tmStats t }
         tp' = (mapActive (const t') tp) { tpNextId = tid + 1 }
     in (ed { edTerm = tp' }, [EffTermSpawn tid (cfgTermShell cfg) (tmCwd t) grid])
   _ -> noEff ed
@@ -203,6 +213,10 @@ termAction a ed = case a of
   MAClearScrollback  -> noEff (modifyPanel (mapActive clearScrollback) ed)
   MATermInterrupt    -> signalActive PSInt ed
   MATermKill         -> signalActive PSKill ed
+  MATermTerminate    -> signalActive PSTerm ed
+  MATermPause        -> signalActive PSStop ed
+  MATermResume       -> signalActive PSCont ed
+  MATermActivity     -> openActivity ed
   _ | a `elem` termPendingActions -> noEff (setStatus "Not available yet" ed)
   _ -> noEff ed
 
@@ -211,18 +225,19 @@ termAction a ed = case a of
 termFocusActions :: [MenuAction]
 termFocusActions =
   [ MANewTerminal, MANextTerminal, MAPrevTerminal, MAMaximiseTerminal, MAClearScrollback
-  , MATermInterrupt, MATermKill ]
+  , MATermInterrupt, MATermKill, MATermTerminate, MATermPause, MATermResume ]
 
 -- | Every terminal action ('runAction' sends these to 'termAction').
 termActions :: [MenuAction]
 termActions =
   [ MAToggleTerminal, MANewTerminal, MACloseTerminal, MANextTerminal, MAPrevTerminal
   , MAMaximiseTerminal, MAHideTerminal, MAClearScrollback, MATermInterrupt, MATermKill
-  , MATermSendSelection, MATermOpenOutput, MATermActivity, MAHostSplit ]
+  , MATermSendSelection, MATermOpenOutput, MATermActivity, MAHostSplit
+  , MATermTerminate, MATermPause, MATermResume ]
 
 -- | Menu slots for phases H2 and H3, pruned until they are wired.
 termPendingActions :: [MenuAction]
-termPendingActions = [MATermSendSelection, MATermOpenOutput, MATermActivity]
+termPendingActions = [MATermSendSelection, MATermOpenOutput]
 
 -- | Should the Terminal menu offer this action now?
 termEntryWanted :: Editor -> MenuAction -> Bool
@@ -230,6 +245,7 @@ termEntryWanted ed a
   | a `elem` termPendingActions = False
   | a == MAHostSplit = True
   | not (tpAvailable tp) = False
+  | a == MATermActivity = True
   | otherwise = case a of
       MAToggleTerminal   -> True
       MANewTerminal      -> True
@@ -241,6 +257,9 @@ termEntryWanted ed a
       MAClearScrollback  -> hasTerm
       MATermInterrupt    -> alive
       MATermKill         -> alive
+      MATermTerminate    -> alive
+      MATermPause        -> alive
+      MATermResume       -> alive
       _                  -> True
   where
     tp = edTerm ed
@@ -255,8 +274,20 @@ clearScrollback t = t { tmScreen = fst (feed "\ESC[3J" (tmScreen t)), tmScroll =
 
 signalActive :: PtySignal -> Editor -> (Editor, [Effect])
 signalActive sig ed = case activeTerm (edTerm ed) of
-  Just t | termAlive t -> (ed, [EffTermSignal (tmId t) sig])
+  Just t | termAlive t -> signalTermId (tmId t) sig ed
   _ -> noEff ed
+
+-- | Signal a terminal's foreground job, remembering which command it was
+-- for ('tmSigAt': without shell integration that is how the report knows
+-- the command was interrupted), and sample soon so the header and the
+-- report show what the signal did.
+signalTermId :: Int -> PtySignal -> Editor -> (Editor, [Effect])
+signalTermId tid sig ed =
+  let now = statsNow (edTerm ed)
+      note t = case (signalStatus sig, statsCurrent (tmStats t)) of
+        (Just code, Just r) -> t { tmSigAt = Just (crId r, code, now) }
+        _ -> t
+  in (modifyPanel (mapTermId tid note) ed, [EffTermSignal tid sig, EffTermSample tid])
 
 ------------------------------------------------------------------------------
 -- Keys while the panel has the focus
@@ -384,8 +415,15 @@ termMouse me ed
 -- grabs the edge (a double click maximises).
 headerMouse :: MouseEvent -> Editor -> (Editor, [Effect])
 headerMouse me ed
+  -- a right press: the header's menu (signals for the foreground job, the report)
+  | mePressed me, not (meDrag me), meButton me == MBRight =
+      let ed1 = case termHeaderHitAt ed (meCol me) of
+                  Just (HTab i) -> modifyPanel (setActiveIx i) ed
+                  _ -> ed
+      in noEff (openTermCtxMenu (meRow me) (meCol me) ed1)
   | not (mePressed me) || meDrag me || meButton me /= MBLeft = noEff ed
   | otherwise = case termHeaderHitAt ed (meCol me) of
+      Just HActivity -> openActivity ed
       Just (HTab i) -> noEff (focusOnly (modifyPanel (setActiveIx i) ed))
       Just HNew     -> newTerminal ed
       Just HMax     -> noEff (toggleMaximise ed)
@@ -446,7 +484,8 @@ barTo rel h total t ed =
 -- really runs (the driver resolved @$SHELL@ and an empty directory).
 termSpawned :: Int -> Int -> FilePath -> FilePath -> Editor -> Editor
 termSpawned tid pid prog dir =
-  modifyPanel (mapTermId tid (\t -> t { tmStatus = TSRunning pid, tmShell = prog, tmCwd = dir }))
+  modifyPanel (mapTermId tid (\t -> t { tmStatus = TSRunning pid, tmShell = prog, tmCwd = dir
+                                      , tmStats = statsSetCwd (T.pack dir) (tmStats t) }))
 
 termSpawnFailed :: Int -> String -> Editor -> Editor
 termSpawnFailed tid why ed =
@@ -465,18 +504,27 @@ termOutput tid bytes ed = case termById tid (edTerm ed) of
         t2 = foldl applyEvent t1 evs
         replies = BS.concat [ b | VtReply b <- evs ]
         bell = [ EffBell | any (== VtBell) evs, showing ]
+        -- shell marks need the driver's clock (and a last sample of a
+        -- command that is ending): 'termMarks' folds them in
+        marks = [ (l, m) | VtMark l m <- evs ]
     in ( modifyPanel (mapTermId tid (const t2)) ed
-       , [ EffTermWrite tid replies | not (BS.null replies) ] ++ bell )
+       , [ EffTermWrite tid replies | not (BS.null replies) ] ++ bell
+         ++ [ EffTermMarks tid marks | not (null marks) ] )
   where
     applyEvent t ev = case ev of
-      VtCwd d -> t { tmCwd = d }
+      VtCwd d -> t { tmCwd = d, tmStats = statsSetCwd (T.pack d) (tmStats t) }
       _ -> t
 
 -- | A terminal's child exited with this status (128+n for signal n).
 termExited :: Int -> Int -> Editor -> Editor
 termExited tid status ed = case termById tid (edTerm ed) of
   Nothing -> ed
-  Just _ -> modifyPanel (mapTermId tid (\t -> t { tmStatus = TSExited status })) ed
+  Just _ ->
+    -- a command still running when the shell went ends with the shell's status
+    let now = statsNow (edTerm ed)
+        end t = let !st = statsEnd now (Just status) (tmStats t)
+                in t { tmStatus = TSExited status, tmStats = st, tmSigAt = Nothing }
+    in modifyPanel (mapTermId tid end) ed
 
 -- | Derived after every batch: every terminal's grid matches what the
 -- layout gives the panel, and the driver resizes each pty that changed.
@@ -528,9 +576,426 @@ termConfirm :: DialogKind -> Int -> Editor -> (Editor, [Effect])
 termConfirm kind btn ed = case kind of
   DKConfirmQuitTerm | btn == 0 -> quit (closeDialog ed)
   DKConfirmCloseTerm | btn == 0, Just tid <- tpPendingClose (edTerm ed) -> closeTerminalNow tid (closeDialog ed)
-  _ -> noEff (closeDialog (modifyPanel (\p -> p { tpPendingClose = Nothing }) ed))
+  DKConfirmKillTerm | btn == 0, Just tid <- tpPendingKill (edTerm ed) ->
+    let (ed1, effs) = signalTermId tid PSKill (closeDialog (modifyPanel (\p -> p { tpPendingKill = Nothing }) ed))
+    in (setStatus "Sent SIGKILL" ed1, effs)
+  _ -> noEff (closeDialog (modifyPanel (\p -> p { tpPendingClose = Nothing, tpPendingKill = Nothing }) ed))
 
 -- | Ids of every live terminal (the driver's exit sweep closes them all
 -- anyway; this is for tests and the report).
 liveTermIds :: Editor -> [Int]
 liveTermIds ed = [ tmId t | t <- toList (tpTerms (edTerm ed)), termAlive t ]
+
+------------------------------------------------------------------------------
+-- Process statistics (plan 0046 §7, phase H3)
+--
+-- The driver samples each terminal's process tree on a timer
+-- ("Cmedit.TermDrv": never on the output path) and hands every snapshot to
+-- 'termSample'; shell marks come through 'termMarks'. Both fold into the
+-- terminal's 'tmStats', which the header ('liveInfo') and the Terminal
+-- Activity report read.
+
+-- | The live terminals, for the sampler's schedule. O(terminals).
+termSampleWants :: Editor -> [SampWant]
+termSampleWants ed =
+  [ SampWant (tmId t) pid (statsHasMarks st) (statsBusy st)
+  | t <- toList (tpTerms (edTerm ed)), TSRunning pid <- [tmStatus t], let st = tmStats t ]
+
+-- | The driver's clock, as of now.
+termSetClock :: TermClock -> Editor -> Editor
+termSetClock clk ed = ed { edTerm = (edTerm ed) { tpClock = Just clk } }
+
+-- | A command signalled from the editor counts as ended by that signal
+-- when it ends within this many seconds (see 'tmSigAt').
+sigGraceSecs :: Double
+sigGraceSecs = 3
+
+-- | One sample of terminal @tid@'s process tree.
+termSample :: TermClock -> Int -> ProcSnapshot -> Editor -> (Editor, [Effect])
+termSample clk tid sn ed0 = case termById tid (edTerm ed) of
+  Nothing -> noEff ed
+  Just t ->
+    let st0 = tmStats t
+        shellPgid = maybe (snShellPid sn) psPgid (find ((== snShellPid sn) . psPid) (snProcs sn))
+        -- Without marks the command ends when the foreground group is the
+        -- shell's again, and nothing says how. If the editor has just
+        -- signalled it, that is how.
+        ending = not (statsHasMarks st0) && snFgPgid sn == Just shellPgid
+        st1 = case (tmSigAt t, statsCurrent st0) of
+          (Just (rid, code, at), Just r)
+            | ending, crId r == rid, snTime sn - at <= sigGraceSecs -> statsEnd (snTime sn) (Just code) st0
+          _ -> st0
+        !st2 = statsSample sn st1
+        t' = t { tmStats = st2, tmSigAt = if statsBusy st2 then tmSigAt t else Nothing }
+    in finishedNote tid st0 st2 (modifyPanel (mapTermId tid (const t')) ed)
+  where ed = termSetClock clk ed0
+
+-- | Shell marks of terminal @tid@, stamped by the driver. A command that is
+-- ending gets the snapshot the driver has just taken as its last sample,
+-- folded in before the mark that closes it.
+termMarks :: TermClock -> Int -> Maybe ProcSnapshot -> [(Int, ShellMark)] -> Editor -> (Editor, [Effect])
+termMarks clk tid msn marks ed0 = case termById tid (edTerm ed) of
+  Nothing -> noEff ed
+  Just t ->
+    let st0 = tmStats t
+        cwd = T.pack (tmCwd t)
+        mark line mk = statsMark (tcMono clk) (tcWall clk) line mk cwd
+        step (st, sn) (line, mk) = case (mk, sn) of
+          (MarkDone _, Just s) | statsBusy st -> (mark line mk (statsSample s st), Nothing)
+          _ -> (mark line mk st, sn)
+        !st1 = fst (foldl' step (st0, msn) marks)
+        t' = t { tmStats = st1, tmSigAt = if statsBusy st1 then tmSigAt t else Nothing }
+    in finishedNote tid st0 st1 (modifyPanel (mapTermId tid (const t')) ed)
+  where ed = termSetClock clk ed0
+
+-- | Was a command of terminal @tid@ in sight when it ended: the panel
+-- shows that terminal and has the keys? (The driver adds the third
+-- condition, the window's focus.)
+termInSight :: Int -> Editor -> Bool
+termInSight tid ed =
+  let tp = edTerm ed
+  in termShowing ed && tpFocused tp && fmap tmId (activeTerm tp) == Just tid
+
+-- | After a fold: if a command finished and ran long enough
+-- (@terminal-notify-after@), say so. Out of sight the status bar says it
+-- now; in sight the driver says it only if the window is unfocused.
+finishedNote :: Int -> TermStats -> TermStats -> Editor -> (Editor, [Effect])
+finishedNote tid before after ed
+  | statsFinished after > statsFinished before
+  , Just r <- listToMaybe (statsRuns after)
+  , Just msg <- longRunNote (cfgTermNotifyAfter (edConfig ed)) r =
+      if termInSight tid ed then (ed, [EffTermNotify msg False])
+      else (setStatus msg ed, [EffTermNotify msg True])
+  | otherwise = noEff ed
+
+------------------------------------------------------------------------------
+-- The header's menu
+
+-- | The menu of the panel's header (a right press there, Shift+F10 while
+-- the panel has the keys): signals for the foreground job, the report,
+-- the tab.
+openTermCtxMenu :: Int -> Int -> Editor -> Editor
+openTermCtxMenu row col ed =
+  let alive = maybe False termAlive (activeTerm (edTerm ed))
+      item l k a = CtxItem l k (CxAction a)
+      signals =
+        [ item "Interrupt (SIGINT)" "" MATermInterrupt
+        , item "Terminate (SIGTERM)" "" MATermTerminate
+        , item "Kill (SIGKILL)" "" MATermKill
+        , CtxSep
+        , item "Pause (SIGSTOP)" "" MATermPause
+        , item "Resume (SIGCONT)" "" MATermResume
+        , CtxSep ]
+      es = (if alive then signals else [])
+           ++ [ item "Terminal Activity" "F9" MATermActivity, CtxSep
+              , item "New Terminal" "" MANewTerminal
+              , item "Close Terminal" "" MACloseTerminal ]
+  in ed { edCtxMenu = Just (CtxMenu row col es 0 0), edStatus = "", edHoverUrl = Nothing }
+
+-- | Shift+F10 in the panel: the header's menu, under the active tab.
+termCtxAtHeader :: Editor -> Editor
+termCtxAtHeader ed =
+  let lo = computeLayout ed
+      col = case [ hsCol s | s <- termHeaderSegs ed, hsItem s == HTab (tpActive (edTerm ed)) ] of
+              (c : _) -> c + 1
+              [] -> 1
+  in openTermCtxMenu (loPanelTop lo) col ed
+
+------------------------------------------------------------------------------
+-- The Terminal Activity report
+--
+-- An ordinary read-only Markdown document at 'reportPath', like the manual:
+-- find, selection, copy and word wrap are the editor's own. The driver
+-- regenerates it from its clock ('reportRefresh'); a regeneration is not an
+-- edit (no undo step, not modified, no journal, no lint, no navigation
+-- stop) and keeps the cursor on the command it was on.
+
+-- | The status-bar hint while the report is the active document.
+reportHint :: T.Text
+reportHint = "Terminal Activity \x2014 live \x00b7 Enter jump \x00b7 r rerun \x00b7 c copy \x00b7 k interrupt \x00b7 e CSV"
+
+-- | The report's CSV export, a document of the editor's own making.
+reportCsvPath :: FilePath
+reportCsvPath = "cmedit://terminal-activity.csv"
+
+-- | The terminals of the report, in its order: the tabs, then the closed
+-- terminals (newest first).
+reportTerms :: Editor -> ([ReportRef], [ReportTerm])
+reportTerms ed =
+  let tp = edTerm ed
+      live = [ ( RefLive (tmId t)
+               , ReportTerm (T.pack ("Terminal " ++ show i)) (T.pack (tmCwd t)) (T.pack (tmShell t))
+                            (termAlive t) (tmStats t) )
+             | (i, t) <- zip [1 :: Int ..] (toList (tpTerms tp)) ]
+      closed = [ (RefClosed i, ReportTerm (ctName c) (T.pack (ctCwd c)) (T.pack (ctShell c)) False (ctStats c))
+               | (i, c) <- zip [0 ..] (toList (tpClosed tp)) ]
+  in unzip (live ++ closed)
+
+-- | The report's text at this clock.
+reportText :: TermClock -> [ReportTerm] -> T.Text
+reportText clk terms =
+  let mem = maximum (0 : [ snMemTotal sn | rt <- terms, Just sn <- [statsLastSample (rtStats rt)] ])
+  in renderReportTz (tcZone clk) (tcMono clk) (tcWall clk) mem terms
+
+-- | Open the report (Terminal ▸ Terminal Activity, View, the header's @≡@,
+-- F9), or switch to it. The driver fills it in at once ('EffTermReport').
+openActivity :: Editor -> (Editor, [Effect])
+openActivity ed0
+  | not (tpAvailable (edTerm ed0)) = noEff (setStatus termUnavailableMsg ed0)
+  | otherwise = case findOpenIndex reportPath ed of
+      Just k -> ((switchToFile k ed) { edStatus = reportHint, edFocus = FEdit, edSearchMode = False }, [EffTermReport])
+      Nothing ->
+        let ed1 | isPristine ed = ed
+                | otherwise     = pushActive ed
+            buf = fromText "# Terminal Activity\n"
+        in ( ensureVisible (freshDocId ed1)
+               { edBuffer = buf, edSavedBuffer = buf
+               , edCursor = origin, edSelAnchor = Nothing, edDesiredCol = 0
+               , edTop = 0, edLeft = 0
+               , edPath = Just reportPath, edModified = False
+               , edDiskMtime = Nothing, edDiskChanged = False
+               , edLineEnding = LF, edSavedEol = LF, edEncoding = Utf8, edSavedEnc = Utf8
+               , edFinalNewline = True
+               , edReadOnly = True
+               , edUndo = Seq.empty, edRedo = Seq.empty, edLastEdit = EKNone
+               , edStatus = reportHint
+               , edFocus = FEdit, edDialog = Nothing, edSearchMode = False
+               , edDefPick = Nothing, edQuickOpen = Nothing, edComplete = Nothing
+               , edCsv = Nothing, edCsvStash = Nothing, edImage = Nothing, edSvgStash = Nothing
+               , edPageView = Nothing, edRtf = Nothing, edSheets = Nothing
+               , edPdf = Nothing, edDocx = Nothing
+               , edHlCache = Nothing, edDiags = []
+               }
+           , [EffTermReport] )
+  where ed = pushNavIfFar (Just reportPath) origin ed0
+
+-- | How often (seconds) the active report regenerates: twice a second
+-- while a command runs, once a second otherwise (its clock). 'Nothing':
+-- it is not the active document.
+reportInterval :: Editor -> Maybe Double
+reportInterval ed
+  | not (reportActive ed) = Nothing
+  | any (statsBusy . tmStats) (toList (tpTerms (edTerm ed))) = Just 0.5
+  | otherwise = Just 1
+
+-- | Regenerate the report at the driver's clock, when it is the active
+-- document (an inactive one is regenerated when it is switched to).
+-- @fresh@: it has just become the active document, so the status bar gets
+-- its hint.
+reportRefresh :: Bool -> TermClock -> Editor -> Editor
+reportRefresh fresh clk ed0
+  | not (reportActive ed) = ed
+  | otherwise =
+      let (refs, terms) = reportTerms ed
+          ed1 = installReport refs (reportText clk terms) ed
+      in if fresh && (T.null (edStatus ed1) || "File " `T.isPrefixOf` edStatus ed1)
+           then ed1 { edStatus = reportHint } else ed1
+  where ed = termSetClock clk ed0
+
+-- | Replace the report's text without disturbing the reader: the cursor
+-- stays on the command (or, in the running command's block, the row) it
+-- was on, else on the same line number; the view scrolls by as much as
+-- that line moved, so it stays where it was on the screen; a selection is
+-- kept while its lines exist. Not an edit: no undo step, not modified,
+-- no navigation stop; only the document's own counter moves (the
+-- highlight cache is keyed on it).
+installReport :: [ReportRef] -> T.Text -> Editor -> Editor
+installReport refs txt ed =
+  let old = edBuffer ed
+      buf = fromText txt
+      oldLs = toList (bufLines old)
+      newLs = toList (bufLines buf)
+      n = lineCount buf
+      Pos l c = edCursor ed
+      -- where its line went (the same number when it is nobody's), then
+      -- clamped: a selection moves by as much as the line did, and goes
+      -- when its other end is past the new text
+      lr = relocate (tpReport (edTerm ed)) refs oldLs newLs l
+      d = lr - l
+      l' = max 0 (min (n - 1) lr)
+      clampCol ln col = min col (T.length (getLine' ln buf))
+      anchor = case edSelAnchor ed of
+        Just (Pos al ac) | al + d >= 0, al + d < n -> Just (Pos (al + d) (clampCol (al + d) ac))
+        _ -> Nothing
+  in ed { edBuffer = buf, edSavedBuffer = buf, edModified = False
+        , edCursor = Pos l' (clampCol l' c), edSelAnchor = anchor
+        -- (never past the end: a report that fits shows from its top)
+        , edTop = if d == 0 then min (edTop ed) (max 0 (n - 1))
+                  else max 0 (min (max 0 (n - loTextHeight (computeLayout ed))) (edTop ed + d))
+        , edDocSeq = edDocSeq ed + 1
+        , edTerm = (edTerm ed) { tpReport = refs } }
+
+-- Where the cursor's line went: the line of the same command of the same
+-- terminal nearest to where it was; inside the running command's block,
+-- the same row of the block; anything else keeps its line number.
+relocate :: [ReportRef] -> [ReportRef] -> [T.Text] -> [T.Text] -> Int -> Int
+relocate oldRefs newRefs oldLs newLs l = case reportLocate oldLs l of
+  Just (ti, Just rid)
+    | Just ti' <- newTermIx ti ->
+        let own = fromMaybe False (fmap ((== Just rid) . reportRunAt) (listToMaybe (drop l oldLs)))
+            cands = [ i | (i, ln) <- zip [0 ..] newLs, reportRunAt ln == Just rid
+                        , reportLocate newLs i == Just (ti', Just rid) ]
+            nearest = minimumBy (comparing (\i -> abs (i - l))) cands
+            -- a row of the running block that has no id of its own: the
+            -- same distance below the block's first line
+            headOld = lastIdLine oldLs l rid
+            inBlock = [ h + (l - ho) | not own, Just ho <- [headOld], h <- take 1 cands
+                                     , reportLocate newLs (h + (l - ho)) == Just (ti', Just rid) ]
+        in case (inBlock, cands) of
+             (x : _, _) -> x
+             (_, [])    -> l
+             _          -> nearest
+  _ -> l
+  where
+    newTermIx ti = case listToMaybe (drop ti oldRefs) of
+      Just ref@(RefLive _) -> lookup ref (zip newRefs [0 ..])
+      _ -> if ti < length newRefs then Just ti else Nothing
+    lastIdLine ls from rid =
+      listToMaybe [ i | i <- [from, from - 1 .. max 0 (from - 64)]
+                      , fmap reportRunAt (listToMaybe (drop i ls)) == Just (Just rid) ]
+
+-- | The terminal and the command the cursor's line is about.
+data ReportAt = ReportAt
+  { raRef  :: !ReportRef
+  , raName :: !String          -- ^ "Terminal 2".
+  , raRun  :: !(Maybe CmdRun)  -- ^ The command of the line, if it is a command's.
+  }
+
+reportAt :: Editor -> Maybe ReportAt
+reportAt ed = do
+  let tp = edTerm ed
+  (ti, mrid) <- reportLocate (toList (bufLines (edBuffer ed))) (posLine (edCursor ed))
+  ref <- listToMaybe (drop ti (tpReport tp))
+  st <- case ref of
+    RefLive tid -> tmStats <$> termById tid tp
+    RefClosed i -> ctStats <$> Seq.lookup i (tpClosed tp)
+  let name = case ref of
+        RefLive tid -> maybe "The terminal" (\i -> "Terminal " ++ show (i + 1)) (termIndex tid tp)
+        RefClosed _ -> "That terminal"
+      run = mrid >>= \rid -> find ((== rid) . crId) (maybe id (:) (statsCurrent st) (statsRuns st))
+  pure (ReportAt ref name run)
+
+-- | The report's own keys, while it is the active document and has the
+-- keys: Enter (jump to the command's output), @r@ (run it again), @c@
+-- (copy its command line), @k@ / @K@ (interrupt / kill what its terminal
+-- runs), @e@ (the history as a CSV table). 'Nothing': not one of them, the
+-- key is the editor's (navigation, find, selection, the menus). On a line
+-- that is no command's they do nothing.
+reportKey :: Key -> Editor -> Maybe (Editor, [Effect])
+reportKey key ed
+  | not (reportActive ed) = Nothing
+  | otherwise = case key of
+      KEnter    -> Just (onRun reportJump)
+      KChar 'r' -> Just (onRun reportRerun)
+      KChar 'c' -> Just (onRun reportCopy)
+      KChar 'k' -> Just (onTerm (reportSignal False))
+      KChar 'K' -> Just (onTerm (reportSignal True))
+      KChar 'e' -> Just (openActivityCsv ed)
+      _ -> Nothing
+  where
+    onRun f = case reportAt ed of
+      Just ra | Just r <- raRun ra -> f ra r ed
+      _ -> noEff ed
+    onTerm f = maybe (noEff ed) (\ra -> f ra ed) (reportAt ed)
+
+-- Show the panel with terminal @tid@ in front and give it the keys.
+revealTerm :: Int -> Editor -> Editor
+revealTerm tid ed0 =
+  let ed1 = if tpVisible (edTerm ed0) then ed0 else relayout (modifyPanel (\p -> p { tpVisible = True }) ed0)
+      ed2 = case termIndex tid (edTerm ed1) of
+              Just i  -> modifyPanel (setActiveIx i) ed1
+              Nothing -> ed1
+  in focusOnly ed2
+
+-- Enter: the terminal scrolled to where the command's output starts.
+reportJump :: ReportAt -> CmdRun -> Editor -> (Editor, [Effect])
+reportJump ra r ed = case raRef ra of
+  RefClosed _ -> noEff (setStatus "That terminal is closed \x2014 its output is gone" ed)
+  RefLive tid -> case termById tid (edTerm ed) of
+    Nothing -> noEff ed
+    Just t ->
+      let ed1 = revealTerm tid ed
+          s = tmScreen t
+          why msg = noEff (setStatus msg ed1)
+      in if edFocus ed1 /= FTerm then noEff ed1 else case crLine r of
+           Nothing -> why "Without shell integration cmedit does not know where this command's output starts"
+           Just line
+             | line < vtFirstAbs s -> why "That output has left the scrollback"
+             | otherwise ->
+                 let back = max 0 (min (maxScroll t) (liveTop s - line))
+                 in noEff (modifyPanel (mapTermId tid (\x -> x { tmScroll = back, tmSel = Nothing })) ed1)
+
+-- r: run the command again in its terminal. A command line the shell
+-- reported is run; one read from the process table (no shell integration:
+-- its quoting is lost) is only typed, for the user to check.
+reportRerun :: ReportAt -> CmdRun -> Editor -> (Editor, [Effect])
+reportRerun ra r ed = case raRef ra of
+  RefClosed _ -> noEff (setStatus "That terminal is closed" ed)
+  RefLive tid -> case termById tid (edTerm ed) of
+    Just t
+      | T.null (crCmd r) -> noEff (setStatus "The command line is not known" ed)
+      | termDead t -> noEff (setStatus (T.pack (raName ra ++ "'s shell has exited")) ed)
+      | statsBusy (tmStats t) -> noEff (setStatus (T.pack (raName ra ++ " is running a command")) ed)
+      | otherwise ->
+          let ed1 = modifyPanel (mapTermId tid snapLive) (revealTerm tid ed)
+              bytes = TE.encodeUtf8 (T.filter (\ch -> ch >= ' ' && ch /= '\DEL') (crCmd r))
+          in if crExact r
+               then (ed1, [EffTermWrite tid (bytes <> "\r")])
+               else ( setStatus "Typed, not run: without shell integration the command line is an estimate \x2014 check it, then Enter" ed1
+                    , [EffTermWrite tid bytes] )
+    Nothing -> noEff ed
+
+-- c: the command line on the clipboard.
+reportCopy :: ReportAt -> CmdRun -> Editor -> (Editor, [Effect])
+reportCopy _ r ed
+  | T.null (crCmd r) = noEff (setStatus "The command line is not known" ed)
+  | otherwise = (ed { edClipboard = T.copy (crCmd r), edStatus = "Copied the command line" }, [EffCopy (crCmd r)])
+
+-- k / K: interrupt, or (after a prompt) kill, what the line's terminal runs.
+reportSignal :: Bool -> ReportAt -> Editor -> (Editor, [Effect])
+reportSignal kill ra ed = case raRef ra of
+  RefClosed _ -> noEff (setStatus "That terminal is closed" ed)
+  RefLive tid -> case termById tid (edTerm ed) of
+    Just t | termAlive t, Just r <- statsCurrent (tmStats t) ->
+      let cmd = if T.null (crCmd r) then "the running command" else T.take 60 (crCmd r)
+      in if kill
+           then noEff (openDialog (setFocus 1 (mkConfirm DKConfirmKillTerm "Kill Command"
+                         ("Kill " <> cmd <> " in " <> T.pack (raName ra) <> " (SIGKILL)?\nIt cannot clean up after itself.")
+                         ["Kill", "Cancel"]))
+                         (modifyPanel (\p -> p { tpPendingKill = Just tid }) ed))
+           else let (ed1, effs) = signalTermId tid PSInt ed
+                in (setStatus ("Sent SIGINT to " <> cmd) ed1, effs)
+    _ -> noEff (setStatus (T.pack ("Nothing is running in " ++ raName ra)) ed)
+
+-- | e: every finished command as a CSV document in the table view (sort it,
+-- filter it, Save As). It is the editor's own document until saved under a
+-- name; pressing @e@ again refills it.
+openActivityCsv :: Editor -> (Editor, [Effect])
+openActivityCsv ed0 =
+  let txt = reportCsv (snd (reportTerms ed0))
+      buf = fromText txt
+      rows = max 0 (lineCount buf - 1)
+      ed1 = case findOpenIndex reportCsvPath ed0 of
+              Just k  -> switchToFile k ed0
+              Nothing -> freshDocId (pushActive ed0)
+      ed2 = ensureVisible ed1
+              { edBuffer = buf, edSavedBuffer = buf
+              , edCursor = origin, edSelAnchor = Nothing, edDesiredCol = 0
+              , edTop = 0, edLeft = 0
+              , edPath = Just reportCsvPath, edModified = False
+              , edDiskMtime = Nothing, edDiskChanged = False
+              , edLineEnding = LF, edSavedEol = LF, edEncoding = Utf8, edSavedEnc = Utf8
+              , edFinalNewline = True
+              , edReadOnly = False
+              , edUndo = Seq.empty, edRedo = Seq.empty, edLastEdit = EKNone
+              , edFocus = FEdit, edDialog = Nothing, edSearchMode = False
+              , edDefPick = Nothing, edQuickOpen = Nothing, edComplete = Nothing
+              , edCsv = Nothing, edCsvStash = Nothing, edImage = Nothing, edSvgStash = Nothing
+              , edPageView = Nothing, edRtf = Nothing, edSheets = Nothing
+              , edPdf = Nothing, edDocx = Nothing
+              , edHlCache = Nothing, edDiags = []
+              , edDocSeq = edDocSeq ed1 + 1
+              }
+  in noEff (enterCsv ed2)
+       { edStatus = T.pack (show rows ++ " finished command" ++ (if rows == 1 then "" else "s")
+                            ++ " \x2014 Save As (Ctrl+Shift+S) keeps the table") }

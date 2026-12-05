@@ -44,6 +44,17 @@ module Cmedit.TermPanel
   , removeTerminalId
   , cycleActive
   , setActiveIx
+    -- * Process statistics (phase H3)
+  , TermClock(..)
+  , ClosedTerm(..)
+  , ReportRef(..)
+  , maxClosedTerms
+  , retireTerminal
+  , statsNow
+  , SampWant(..)
+  , liveInfo
+  , signalStatus
+  , longRunNote
     -- * Emulator plumbing
   , feedTerm
   , gridSize
@@ -65,6 +76,7 @@ module Cmedit.TermPanel
   , HeaderSeg(..)
   , TabInfo(..)
   , headerLayout
+  , headerLayoutW
   , headerHit
   , tabInfos
   , statusBadge
@@ -87,7 +99,7 @@ import qualified Data.ByteString as BS
 
 import Cmedit.ConfigFile (KeySpec(..))
 import Cmedit.History (pushHist)
-import Cmedit.TermStats (TermStats, emptyStats)
+import Cmedit.TermStats
 import Cmedit.TermTypes
 import Cmedit.Types
 import Cmedit.VtScreen
@@ -120,10 +132,141 @@ data TermPanel = TermPanel
     -- ^ This platform has pseudo-terminals ('ptySupported', set by the
     -- driver at startup). Without them the panel's entries are pruned and
     -- only the host split is offered.
+  , tpClock   :: !(Maybe TermClock)
+    -- ^ The driver's clock as of the last sample or report: the pure side's
+    -- "now" for elapsed times and for closing a command when its terminal
+    -- goes.
+  , tpClosed  :: !(Seq ClosedTerm)
+    -- ^ Histories of closed terminals, newest first, at most
+    -- 'maxClosedTerms': the report still lists what ran there.
+  , tpReport  :: ![ReportRef]
+    -- ^ The terminals of the report as last rendered, in its order, so a key
+    -- on a report line reaches the terminal that line was about.
+  , tpPendingKill :: !(Maybe Int)
+    -- ^ The terminal a "kill the command?" prompt is about.
   } deriving (Show)
 
 emptyPanel :: TermPanel
-emptyPanel = TermPanel False False Nothing False Seq.empty 0 1 Nothing Nothing True
+emptyPanel = TermPanel False False Nothing False Seq.empty 0 1 Nothing Nothing True Nothing Seq.empty [] Nothing
+
+-- | The driver's clocks, handed to the pure side with every sample and
+-- report.
+data TermClock = TermClock
+  { tcMono :: !Double   -- ^ Monotonic seconds ('GHC.Clock.getMonotonicTime').
+  , tcWall :: !Double   -- ^ POSIX seconds.
+  , tcZone :: !Int      -- ^ The local zone's offset from UTC, seconds east.
+  } deriving (Eq, Show)
+
+-- | What is left of a closed terminal: its name in the report and its
+-- command history.
+data ClosedTerm = ClosedTerm
+  { ctName  :: !Text
+  , ctShell :: !FilePath
+  , ctCwd   :: !FilePath
+  , ctStats :: !TermStats
+  }
+
+instance Show ClosedTerm where
+  show c = "ClosedTerm " ++ show (ctName c)
+
+-- | A terminal section of the report: a live tab (by terminal id) or a
+-- closed terminal (they have no child to signal or type to).
+data ReportRef
+  = RefLive !Int     -- ^ The terminal's id.
+  | RefClosed !Int   -- ^ Its place in 'tpClosed' when the report was rendered.
+  deriving (Eq, Show)
+
+-- | What the driver's sampler needs to know about one live terminal.
+data SampWant = SampWant
+  { swId    :: !Int    -- ^ The terminal.
+  , swPid   :: !Int    -- ^ Its shell.
+  , swMarks :: !Bool   -- ^ Shell marks own the command boundaries ('statsHasMarks').
+  , swBusy  :: !Bool   -- ^ A command is running ('statsBusy').
+  } deriving (Eq, Show)
+
+-- | Bound on remembered closed terminals.
+maxClosedTerms :: Int
+maxClosedTerms = 8
+
+-- | The latest monotonic time the pure side knows.
+statsNow :: TermPanel -> Double
+statsNow tp = maybe 0 tcMono (tpClock tp)
+
+-- | Keep a terminal's history as it leaves the panel (closed, or restarted
+-- in its tab): its running command ends now, hung up. A terminal in which
+-- nothing ran leaves nothing.
+retireTerminal :: Int -> TermPanel -> TermPanel
+retireTerminal tid tp = case termIndex tid tp of
+  Nothing -> tp
+  Just i -> case Seq.lookup i (tpTerms tp) of
+    Nothing -> tp
+    Just t ->
+      let !st = statsEnd (statsNow tp) (Just 129) (tmStats t)
+          c = ClosedTerm (T.pack ("Terminal " ++ show (i + 1) ++ " (closed)")) (tmShell t) (tmCwd t) st
+      in if statsFinished st == 0 then tp
+         else tp { tpClosed = pushHist maxClosedTerms c (tpClosed tp) }
+
+-- | The exit status a shell reports for a command a signal ended.
+signalStatus :: PtySignal -> Maybe Int
+signalStatus s = case s of
+  PSInt  -> Just 130
+  PSQuit -> Just 131
+  PSKill -> Just 137
+  PSTerm -> Just 143
+  PSHup  -> Just 129
+  _      -> Nothing
+
+-- | The note for a command that ended out of sight: 'Nothing' when
+-- notifications are off (@after@ 0) or it ran for less than @after@ seconds.
+longRunNote :: Int -> CmdRun -> Maybe Text
+longRunNote after r = case crEnd r of
+  Just e | after > 0, e - crStart r >= fromIntegral after ->
+    let cmd = if T.null (crCmd r) then "command" else T.take 60 (crCmd r)
+        took = fmtDuration (e - crStart r)
+    in Just $ case crExit r of
+         Just 0  -> "\x2713 " <> cmd <> " finished in " <> took
+         Just n  -> "\x2717 " <> cmd <> " failed (exit " <> T.pack (show n) <> ") after " <> took
+         Nothing -> "\x2713 " <> cmd <> " ended after " <> took
+  _ -> Nothing
+
+-- | The header's text for a running command, for a width in cells: the
+-- command line (cut), the time it has run, its CPU and memory now and a
+-- sparkline of its memory. The narrower the header, the fewer parts: the
+-- sparkline goes first, then CPU, then memory, then the command line.
+liveInfo :: Double -> TermStats -> Int -> Maybe String
+liveInfo now st w = case statsCurrent st of
+  Nothing -> Nothing
+  Just r ->
+    let live = statsLive st
+        sampled = crSamples r > 0
+        el = T.unpack (fmtDuration (max 0 (now - crStart r)))
+        rss = sum (map (psRss . lpSample) live)
+        cpu = sum (map lpCpuPct live)
+        cpuS = if sampled then show (round cpu :: Int) ++ "%" else ""
+        rssS = if sampled then T.unpack (fmtBytes rss) else ""
+        sparkS = if sampled then T.unpack (sparkline 8 (toList (crRssSpark r))) else ""
+        cmd0 = let c = T.unpack (T.map (\ch -> if ch < ' ' then ' ' else ch) (crCmd r))
+               in if null c then "command" else c
+        join' = foldr1 (\a b -> a ++ " \x00b7 " ++ b)
+        build minCmd parts =
+          let fixed = filter (not . null) parts
+              tailS = join' fixed
+              room = w - strCells tailS - 5      -- "● " before, " · " between
+          in if null fixed then Nothing
+             else if room >= minCmd then Just ("\x25cf " ++ cutCells room cmd0 ++ " \x00b7 " ++ tailS)
+             else Nothing
+        bare = if w >= strCells el + 2 then Just ("\x25cf " ++ el) else Just (takeCells w el)
+        firstJust = foldr (\m rest -> maybe rest Just m) Nothing
+    in firstJust
+         [ build 8 [el, cpuS, rssS ++ (if null sparkS then "" else ' ' : sparkS)]
+         , build 8 [el, cpuS, rssS]
+         , build 6 [el, rssS]
+         , build 4 [el]
+         , bare ]
+  where
+    cutCells n str
+      | strCells str <= n = str
+      | otherwise = takeCells (max 0 (n - 1)) str ++ "\x2026"
 
 -- | Bound on open terminals (tabs).
 maxTerminals :: Int
@@ -190,6 +333,10 @@ data Terminal = Terminal
   , tmStats    :: !TermStats      -- ^ Process statistics (phase H3).
   , tmBlocks   :: !(Seq CmdBlock) -- ^ Command blocks, newest first, at most 'maxBlocks' (phase H2).
   , tmActivity :: !Bool           -- ^ Output arrived while this tab was not showing.
+  , tmSigAt    :: !(Maybe (Int, Int, Double))
+    -- ^ The editor signalled this command: its id, the exit status that
+    -- signal gives, and when (monotonic). Without shell integration it is
+    -- the only word on how the command ended.
   }
 
 -- The emulator and statistics have no Show of their own to promise.
@@ -209,7 +356,7 @@ mkTerminal tid cap shell cwd (rows, cols) = Terminal
   { tmId = tid, tmShell = shell, tmCwd = cwd, tmTitle = T.empty
   , tmScreen = newVtScreen (clampScrollback cap) (max 1 rows) (max 1 cols)
   , tmScroll = 0, tmSel = Nothing, tmStatus = TSStarting
-  , tmStats = emptyStats 200, tmBlocks = Seq.empty, tmActivity = False }
+  , tmStats = emptyStats 200, tmBlocks = Seq.empty, tmActivity = False, tmSigAt = Nothing }
 
 termAlive :: Terminal -> Bool
 termAlive t = case tmStatus t of
@@ -398,6 +545,7 @@ data HeaderItem
   | HClose         -- ^ Close the active terminal.
   | HKey           -- ^ The toggle key's hint (a click is the key).
   | HInfo          -- ^ The active terminal's title or directory (inert: a press here drags the edge).
+  | HActivity      -- ^ Open the Terminal Activity report.
   deriving (Eq, Show)
 
 -- | One drawn span of the header: first column, text, what it is.
@@ -434,8 +582,14 @@ statusBadge st = case st of
 -- terminal). The renderer draws exactly these segments and 'headerHit'
 -- presses exactly these, like the hint bar.
 headerLayout :: Int -> Int -> [TabInfo] -> String -> String -> Bool -> [HeaderSeg]
-headerLayout width active tabs info keyHint maxed =
-  let buttons = [ (" + ", HNew), (if maxed then " \x25BE " else " \x25B4 ", HMax)
+headerLayout width active tabs info = headerLayoutW width active tabs (const info)
+
+-- | 'headerLayout' with an info text that depends on the cells it gets
+-- (the running command's figures: 'liveInfo'), and the @≡@ button that
+-- opens the Terminal Activity report.
+headerLayoutW :: Int -> Int -> [TabInfo] -> (Int -> String) -> String -> Bool -> [HeaderSeg]
+headerLayoutW width active tabs infoFor keyHint maxed =
+  let buttons = [ (" \x2261 ", HActivity), (" + ", HNew), (if maxed then " \x25BE " else " \x25B4 ", HMax)
                 , (" \x2013 ", HHide), (" \x2715 ", HClose) ]
       btnW = sum (map (strCells . fst) buttons)
       keyW = if null keyHint then 0 else strCells keyHint + 2
@@ -462,6 +616,7 @@ headerLayout width active tabs info keyHint maxed =
                     (s : _) -> hsCol s + strCells (hsText s)
                     []      -> 0
       infoW = leftEnd - afterTabs - 2
+      info = if infoW >= 4 then infoFor infoW else ""
       infoSeg = [ HeaderSeg (afterTabs + 1) (takeCells infoW info) HInfo | infoW >= 4, not (null info) ]
       keySeg = [ HeaderSeg leftEnd (" " ++ keyHint ++ " ") HKey | showRight, keyW > 0 ]
       placeBtns _ [] = []

@@ -212,6 +212,7 @@ test-suite cmedit-test
                       ImageTransformSpec
                       HintBarSpec
                       TermPanelSpec
+                      TermActivitySpec
                       PtySpec
                       VtKeysSpec
                       TermStatsSpec

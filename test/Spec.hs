@@ -37,6 +37,7 @@ import ImageRetouchSpec (imageRetouchSpec)
 import ImageTransformSpec (imageTransformSpec)
 import HintBarSpec (hintBarSpec)
 import TermPanelSpec (termPanelSpec)
+import TermActivitySpec (termActivitySpec)
 import PtySpec (ptySpec)
 import VtKeysSpec (vtKeysSpec)
 import TermStatsSpec (termStatsSpec)
@@ -9109,7 +9110,7 @@ main = do
 
     -- settingsSpec / applySettingRow position sync (extends the settings tests).
     checkEq "settingsSpec has editing + master + per-linter + terminal rows"
-      (length settingsSpec) (26 + length linters)
+      (length settingsSpec) (27 + length linters)
     check "applySettingRow round-trips every spec row to its default"
       (and [ edConfig (applySettingRow k (ixOf defaultConfig) ed0) == defaultConfig
            | (k, (_, _, _, ixOf, _)) <- zip [0 ..] settingsSpec ])
@@ -10442,6 +10443,7 @@ main = do
   imageTransformSpec check
   hintBarSpec check
   termPanelSpec check
+  termActivitySpec check
   ptySpec check
   vtKeysSpec check
   termStatsSpec check

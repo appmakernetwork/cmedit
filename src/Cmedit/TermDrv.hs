@@ -23,6 +23,23 @@ module Cmedit.TermDrv
   , cursorShapePart
   , termEnv
   , termBatchBytes
+    -- * Process sampling and the report's clock (phase H3)
+  , termClock
+  , termSchedule
+  , termTick
+  , termSampleNow
+  , termSampleSoon
+  , reportWanted
+  , reportDone
+  , Samp(..)
+  , sampAdjust
+  , sampDue
+  , sampGap
+  , sampleRamp
+  , idleRefreshS
+  , idleSampleS
+  , busySampleS
+  , busyPollS
   ) where
 
 import Control.Concurrent (ThreadId, forkIO, killThread, threadDelay)
@@ -35,6 +52,9 @@ import Data.ByteString.Builder (Builder, intDec, string7)
 import Data.IORef
 import qualified Data.IntMap.Strict as IM
 import Data.Maybe (catMaybes, fromMaybe)
+import Data.Time.Clock.POSIX (getPOSIXTime)
+import Data.Time.LocalTime (TimeZone, getCurrentTimeZone, timeZoneMinutes)
+import GHC.Clock (getMonotonicTime)
 import qualified Data.Text as T
 import System.Directory (doesFileExist, findExecutable, getCurrentDirectory)
 import System.Environment (getEnvironment, lookupEnv)
@@ -45,6 +65,8 @@ import System.Timeout (timeout)
 
 import Cmedit.Term (Pty, ptySupported, ptySpawn, ptyRead, ptyWrite, ptyResize, ptyPid, ptyForeground, ptySignal, ptyReap, ptyClose)
 import Cmedit.TermTypes
+import Cmedit.TermPanel (SampWant(..), TermClock(..))
+import Cmedit.ProcStat (sampleTree)
 
 -- | What a reader thread (or a host split) tells the main loop.
 data TermMsg
@@ -57,12 +79,33 @@ data TermDrv = TermDrv
   , tdQueue :: !(TBQueue TermMsg)
   , tdShape :: !(IORef (Maybe (CursorShape, Bool)))
       -- ^ The cursor shape last sent while a terminal had the keys.
+  , tdSamp  :: !(IORef (IM.IntMap Samp))
+      -- ^ The sampler's schedule, one entry per live terminal.
+  , tdTimer :: !(IORef (Maybe (Double, TVar Bool)))
+      -- ^ The sampler's timer and the monotonic time it is due: kept across
+      -- loop iterations until it fires or what is due next changes.
+  , tdReportAt  :: !(IORef Double)   -- ^ When the report was last regenerated (monotonic).
+  , tdReportWas :: !(IORef Bool)     -- ^ The report was the active document at the last look.
+  , tdZone  :: !(IORef (Double, Int))
+      -- ^ The local zone's offset (seconds east) and when it was read; read
+      -- again after 'zoneRefreshS' (daylight saving).
   }
+
+-- | One terminal's place in the sampling schedule.
+data Samp = Samp
+  { saPid   :: !Int
+  , saBusy  :: !Bool     -- a command runs (as of the last look at the model)
+  , saStage :: !Int      -- samples taken on the current command's ramp
+  , saDue   :: !Double   -- monotonic time of the next sample (infinite: none)
+  , saPoll  :: !Double   -- next look at the foreground group (no marks, busy)
+  } deriving (Eq, Show)
 
 -- | Bounded: a child that writes faster than the editor paints blocks in its
 -- own @write@ once 256 chunks (at most 16 MiB) wait, instead of growing the heap.
 newTermDrv :: IO TermDrv
 newTermDrv = TermDrv <$> newIORef IM.empty <*> newTBQueueIO 256 <*> newIORef Nothing
+                     <*> newIORef IM.empty <*> newIORef Nothing <*> newIORef 0 <*> newIORef False
+                     <*> newIORef (-1e9, 0)
 
 -- | About the most output one repaint folds in; the rest waits a frame.
 termBatchBytes :: Int
@@ -245,3 +288,190 @@ cursorShapePart td want = do
   where
     csiQ :: Int -> Builder
     csiQ n = string7 "\ESC[" <> intDec n <> string7 " q"
+
+------------------------------------------------------------------------------
+-- Process sampling (plan 0046 §7)
+--
+-- One timer for all terminals, a branch of the event loop's wait like the
+-- animation timers; nothing here runs on the output path. A sample is one
+-- 'ptyForeground' (an ioctl) and one walk of the shell's process tree in
+-- @/proc@ ('sampleTree', about 0.4 ms).
+--
+-- With shell marks ('swMarks') the marks own the boundaries and a
+-- terminal is sampled only while a command runs: at once, then on
+-- 'sampleRamp', then every 'busySampleS' (half that while the report is
+-- the active document). Without marks the foreground group is the
+-- boundary detector: it is polled (the ioctl alone) every 'idleSampleS'
+-- while the shell is idle and every 'busyPollS' while a command runs, and
+-- the tree is read at once when the group changes hands, so a start and an
+-- end are both seen promptly. An idle shell's own figures are refreshed
+-- every 'idleRefreshS' (every 'idleSampleS' while the report is open).
+
+-- | Gaps between the first samples of a command (seconds): short commands
+-- still get a few, long ones settle to 'busySampleS'.
+sampleRamp :: [Double]
+sampleRamp = [0.05, 0.1, 0.2, 0.4]
+
+idleSampleS, idleRefreshS, busySampleS, busyPollS, marksIdleS, zoneRefreshS :: Double
+idleSampleS = 1.0
+idleRefreshS = 10.0
+busySampleS = 1.0
+busyPollS = 0.1
+-- With marks an idle shell is sampled only for the report (its memory and
+-- uptime), and slowly.
+marksIdleS = 5.0
+zoneRefreshS = 60
+
+never :: Double
+never = 1 / 0
+
+-- | The driver's clocks for the pure side.
+termClock :: TermDrv -> IO TermClock
+termClock td = do
+  mono <- getMonotonicTime
+  wall <- realToFrac <$> getPOSIXTime
+  (at, z0) <- readIORef (tdZone td)
+  z <- if mono - at < zoneRefreshS then pure z0 else do
+         r <- try getCurrentTimeZone :: IO (Either SomeException TimeZone)
+         let z1 = either (const 0) ((* 60) . timeZoneMinutes) r
+         writeIORef (tdZone td) (mono, z1)
+         pure z1
+  pure (TermClock mono wall z)
+
+-- | Bring the schedule in line with the live terminals and give the timer
+-- to wait on ('Nothing': nothing is due, ever, until something changes).
+-- @report@: the interval at which the active report regenerates.
+-- Called once per loop iteration; O(terminals), no IO beyond the clock.
+termSchedule :: TermDrv -> [SampWant] -> Bool -> Maybe Double -> IO (Maybe (TVar Bool))
+termSchedule td wants reportOpen report = do
+  m <- readIORef (tdSamp td)
+  if null wants && IM.null m && report == Nothing
+    then writeIORef (tdTimer td) Nothing >> pure Nothing
+    else do
+      now <- getMonotonicTime
+      let m' = IM.fromList [ (swId w, sampAdjust now reportOpen w (IM.lookup (swId w) m)) | w <- wants ]
+          dueOf = sampDue
+      writeIORef (tdSamp td) m'
+      at <- readIORef (tdReportAt td)
+      let due = minimum (maybe never (at +) report
+                         : [ dueOf w s | w <- wants, Just s <- [IM.lookup (swId w) m'] ])
+      if isInfinite due then writeIORef (tdTimer td) Nothing >> pure Nothing else do
+        cur <- readIORef (tdTimer td)
+        case cur of
+          Just (d, tv) | d == due -> pure (Just tv)
+          _ -> do
+            tv <- registerDelay (max 0 (min 60000000 (ceiling ((due - now) * 1e6))))
+            writeIORef (tdTimer td) (Just (due, tv))
+            pure (Just tv)
+
+-- | The timer fired: take the samples that are due. @fast@: the report is
+-- the active document, so a running command is sampled twice as often.
+termTick :: TermDrv -> [SampWant] -> Bool -> Bool -> IO [(Int, ProcSnapshot)]
+termTick td wants reportOpen fast = do
+  writeIORef (tdTimer td) Nothing
+  now <- getMonotonicTime
+  m <- readIORef (tdSamp td)
+  ptys <- readIORef (tdPtys td)
+  rs <- forM wants $ \w -> case (IM.lookup (swId w) m, IM.lookup (swId w) ptys) of
+    (Just s, Just (p, _)) -> do
+      let heur = not (swMarks w)
+          fullDue = saDue s <= now + slack
+          pollDue = heur && saPoll s <= now + slack
+          pollGap = if saBusy s then busyPollS else idleSampleS
+      if not fullDue && not pollDue then pure Nothing else do
+        fg <- ptyForeground p
+        -- the foreground group changed hands: a command began or ended
+        let atShell = fg == Just (ptyPid p)
+            changed = heur && fg /= Nothing && atShell == saBusy s
+        if fullDue || changed
+          then do
+            r <- try (sampleTree (ptyPid p) fg) :: IO (Either SomeException ProcSnapshot)
+            let gap = sampGap fast reportOpen w s
+                s' = s { saStage = saStage s + 1, saDue = now + gap, saPoll = now + pollGap }
+            pure (Just (swId w, s', either (const Nothing) Just r))
+          else pure (Just (swId w, s { saPoll = now + pollGap }, Nothing))
+    _ -> pure Nothing
+  let done = catMaybes rs
+  modifyIORef' (tdSamp td) (\m0 -> foldr (\(i, s, _) -> IM.insert i s) m0 done)
+  pure [ (i, sn) | (i, _, Just sn) <- done ]
+  where slack = 0.002
+
+-- | A terminal's schedule entry after a look at the model at @now@
+-- (pure: "TermActivitySpec" walks the ramp with it). A new terminal, or a
+-- tab whose shell was restarted, is sampled at once.
+sampAdjust :: Double -> Bool -> SampWant -> Maybe Samp -> Samp
+sampAdjust now reportOpen w ms = case ms of
+  Just s | saPid s == swPid w -> adjust s
+  _ -> Samp (swPid w) (swBusy w) 0 now (now + idleSampleS)
+  where
+    adjust s
+      -- a command began: marks say so exactly, so sample it now; a
+      -- sample found it, so the next is one ramp step on
+      | swBusy w && not (saBusy s) =
+          s { saBusy = True, saStage = if swMarks w then 0 else 1
+            , saDue = if swMarks w then now else now + head sampleRamp, saPoll = now + busyPollS }
+      | not (swBusy w) && saBusy s =
+          s { saBusy = False, saStage = 0, saDue = now + idleGap reportOpen w, saPoll = now + idleSampleS }
+      -- the report was opened over an idle shell on the slow refresh
+      | not (swBusy w) && saDue s > now + idleGap reportOpen w = s { saDue = now }
+      | otherwise = s
+
+-- | When a terminal next needs the timer: its next sample, or without
+-- marks the next look at the foreground group if that is sooner.
+sampDue :: SampWant -> Samp -> Double
+sampDue w s | not (swMarks w) = min (saDue s) (saPoll s)
+            | otherwise = saDue s
+
+-- | The gap after a sample taken now: the ramp while a command is young,
+-- then 'busySampleS' (half of it when @fast@: the report is the active
+-- document); an idle shell's refresh otherwise.
+sampGap :: Bool -> Bool -> SampWant -> Samp -> Double
+sampGap fast reportOpen w s
+  | saBusy s = case drop (saStage s) sampleRamp of
+      (g : _) -> g
+      [] -> if fast then busySampleS / 2 else busySampleS
+  | otherwise = idleGap reportOpen w
+
+-- How long an idle shell goes between samples.
+idleGap :: Bool -> SampWant -> Double
+idleGap reportOpen w
+  | reportOpen && swMarks w = marksIdleS
+  | reportOpen              = idleSampleS
+  | swMarks w               = never
+  | otherwise               = idleRefreshS
+
+-- | One sample of a terminal now (the last one of a command whose end mark
+-- has just arrived).
+termSampleNow :: TermDrv -> Int -> IO (Maybe ProcSnapshot)
+termSampleNow td tid = do
+  ptys <- readIORef (tdPtys td)
+  case IM.lookup tid ptys of
+    Nothing -> pure Nothing
+    Just (p, _) -> do
+      r <- try (ptyForeground p >>= sampleTree (ptyPid p)) :: IO (Either SomeException ProcSnapshot)
+      pure (either (const Nothing) Just r)
+
+-- | Look at a terminal again shortly (it was signalled).
+termSampleSoon :: TermDrv -> Int -> IO ()
+termSampleSoon td tid = do
+  now <- getMonotonicTime
+  modifyIORef' (tdSamp td) (IM.adjust (\s -> s { saDue = min (saDue s) (now + 0.15), saPoll = now + 0.03 }) tid)
+
+-- | Should the report be regenerated now? @active@: it is the active
+-- document; @iv@: its interval; @force@: its terminals changed. 'Just'
+-- says whether it has just become the active document. An inactive report
+-- is left alone until it is switched to.
+reportWanted :: TermDrv -> Bool -> Double -> Bool -> IO (Maybe Bool)
+reportWanted td active iv force
+  | not active = Nothing <$ writeIORef (tdReportWas td) False
+  | otherwise = do
+      was <- readIORef (tdReportWas td)
+      now <- getMonotonicTime
+      at <- readIORef (tdReportAt td)
+      pure (if force || not was || now - at >= iv - 0.02 then Just (not was) else Nothing)
+
+-- | The report was regenerated.
+reportDone :: TermDrv -> IO ()
+reportDone td = do
+  getMonotonicTime >>= writeIORef (tdReportAt td)
+  writeIORef (tdReportWas td) True

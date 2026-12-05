@@ -82,6 +82,7 @@ import Cmedit.Definition (DefReq(..))
 import qualified Cmedit.Definition as D
 import Cmedit.Deflate (zlibCompressFast)
 import Cmedit.Editor
+import Cmedit.TermTypes (ShellMark(..))
 import Cmedit.Gfx
 import Cmedit.Image (Image, imgW, imgH, imgPix, sniffImage, decodeFrames, decodeJPEGScaled, decodeJPEGStored, jpegDims, jpegStoredDims, jpegFitScale, scaleRGBA, jpegCostHint, decodePNGParts, pngParRetry, decodeImage, reduceImage)
 import System.IO.Unsafe (unsafeInterleaveIO)
@@ -1552,7 +1553,7 @@ data SearchMsg
 
 -- One thing the loop woke up for.
 data LoopAction = GotKey !Key | GotLoad !LoadOutcome | GotSearch !SearchMsg | GotTerm !TermMsg
-                | Tick | FsTick | ImgTick | LintTick | JournalTick | IdleTick
+                | Tick | FsTick | ImgTick | LintTick | JournalTick | IdleTick | StatTick
 
 -- Spinner animation interval (µs) while a background file load is in progress.
 spinnerDelayUs :: Int
@@ -1672,6 +1673,10 @@ eventLoop editorRef prevRef titleRef q drv _src = do
       -- current frame's own delay, and not at all once nothing is animating —
       -- a still image costs nothing, like the settled About box.
       mimg <- keepTimer imgRef (imageTickUs ed0)
+      -- The terminal panel's process sampler and the Terminal Activity
+      -- report's clock: one timer, armed only while a terminal lives or
+      -- the report is the active document ("Cmedit.TermDrv").
+      mstat <- termSchedule (drvTerm drv) (termSampleWants ed0) (reportOpen ed0) (reportInterval ed0)
       action <- atomically $
                 (GotLoad   <$> readTQueue loadQ)
         `orElse` (GotSearch <$> readTQueue searchQ)
@@ -1688,6 +1693,9 @@ eventLoop editorRef prevRef titleRef q drv _src = do
                     Nothing -> retry)
         `orElse` (case mjour of
                     Just tv -> readTVar tv >>= check >> pure JournalTick
+                    Nothing -> retry)
+        `orElse` (case mstat of
+                    Just tv -> readTVar tv >>= check >> pure StatTick
                     Nothing -> retry)
         `orElse` (case midle of
                     Just tv -> readTVar tv >>= check >> pure IdleTick
@@ -1792,6 +1800,27 @@ eventLoop editorRef prevRef titleRef q drv _src = do
           midle' <- if changed then armIdle else pure midle
           registerDelay (if settling then reloadRecheckUs else fsPollDelayUs)
             >>= \pt -> loop pt mlint mjour midle'
+        -- The sampler's timer: read the process trees that are due, fold
+        -- them into the terminals' statistics, regenerate the report if it
+        -- is the active document. Repaint only what can have changed: the
+        -- header's figures while a command runs, the report, a note. Like a
+        -- quiet poll this is not activity, so the idle timer is left alone.
+        StatTick -> do
+          edS <- readIORef editorRef
+          let wantsS = termSampleWants edS
+          sns <- termTick (drvTerm drv) wantsS (reportOpen edS) (reportActive edS)
+          unless (null sns) $ do
+            clk <- termClock (drvTerm drv)
+            forM_ sns $ \(tid, sn) -> do
+              ed <- readIORef editorRef
+              let (e1, effs) = termSample clk tid sn ed
+              performEffects drv effs e1 >>= writeIORef editorRef
+          regen <- reportUpkeep False
+          ed <- readIORef editorRef
+          let busy = any swBusy wantsS || any swBusy (termSampleWants ed)
+          when (regen || edStatus ed /= edStatus edS || (termShowing ed && busy && not (null sns))) $
+            renderNow drv editorRef prevRef titleRef
+          loop pollT mlint mjour midle
         -- Terminal output: fold in what is queued (up to a byte budget, so a
         -- flood still repaints), send the emulator's replies, repaint once.
         GotTerm m -> do
@@ -1800,12 +1829,15 @@ eventLoop editorRef prevRef titleRef q drv _src = do
             ed <- readIORef editorRef
             ed' <- case msg of
               TMOut tid bs -> let (e1, effs) = termOutput tid bs ed in performEffects drv effs e1
-              TMExit tid st -> pure (termExited tid st ed)
+              TMExit tid st -> do
+                clk <- termClock (drvTerm drv)
+                pure (termExited tid st (termSetClock clk ed))
               TMNote t -> pure (setStatus t ed)
             writeIORef editorRef ed'
           syncTermSize
+          regen <- reportUpkeep (any isExit msgs)
           ed <- readIORef editorRef
-          when (termShowing ed || any isNote msgs) $ renderNow drv editorRef prevRef titleRef
+          when (termShowing ed || any isNote msgs || regen) $ renderNow drv editorRef prevRef titleRef
           armIdle >>= loop pollT mlint mjour
         -- A key: drain everything else already queued and apply the whole batch
         -- before a single repaint (so held keys / fast typing never lag).
@@ -1828,6 +1860,9 @@ eventLoop editorRef prevRef titleRef q drv _src = do
               -- yet quiet brings the next poll forward.
               settling <- maybeAutoReload False drv editorRef
               pollT' <- if settling then registerDelay reloadRecheckUs else pure pollT
+              -- The Terminal Activity report, when this batch switched to it
+              -- (or it is due anyway).
+              _ <- reportUpkeep False
               renderNow drv editorRef prevRef titleRef
               -- Edits/undo/redo/file-switch changed the fingerprint → debounce.
               mlint' <- maybeArmLint mlint
@@ -1838,6 +1873,21 @@ eventLoop editorRef prevRef titleRef q drv _src = do
 
     isNote (TMNote _) = True
     isNote _ = False
+    isExit (TMExit _ _) = True
+    isExit _ = False
+    -- Regenerate the Terminal Activity report from the driver's clock when
+    -- it is the active document and due (or @force@: its terminals
+    -- changed). 'True' when it did.
+    reportUpkeep force = do
+      ed <- readIORef editorRef
+      want <- reportWanted (drvTerm drv) (reportActive ed) (fromMaybe 1 (reportInterval ed)) force
+      case want of
+        Nothing -> pure False
+        Just fresh -> do
+          clk <- termClock (drvTerm drv)
+          writeIORef editorRef $! reportRefresh fresh clk ed
+          reportDone (drvTerm drv)
+          pure True
     -- Each pty follows the panel's grid (a resize, a drag of its edge, a
     -- maximise): once per batch, not per key.
     syncTermSize = do
@@ -2422,6 +2472,30 @@ perform drv eff ed = let loadQ = drvLoadQ drv in case eff of
   EffTermResize tid sz -> ed <$ resizeTerm (drvTerm drv) tid sz
   EffTermSignal tid sig -> ed <$ signalTerm (drvTerm drv) tid sig
   EffTermClose tid -> ed <$ closeTerm (drvTerm drv) tid
+  -- Shell marks: the driver's clock, and the last sample of a command that
+  -- is ending (one process-tree read per command, never per output chunk).
+  EffTermMarks tid marks -> do
+    clk <- termClock (drvTerm drv)
+    let busy = any (\w -> swId w == tid && swBusy w) (termSampleWants ed)
+        ends = or [ True | (_, MarkDone _) <- marks ]
+        starts = or [ True | (_, MarkExec _) <- marks ]
+    msn <- if ends && (busy || starts) then termSampleNow (drvTerm drv) tid else pure Nothing
+    let (ed1, effs) = termMarks clk tid msn marks ed
+    performEffects drv effs ed1
+  EffTermSample tid -> ed <$ termSampleSoon (drvTerm drv) tid
+  EffTermReport
+    | reportActive ed -> do
+        clk <- termClock (drvTerm drv)
+        reportDone (drvTerm drv)
+        pure (reportRefresh True clk ed)
+    | otherwise -> pure ed
+  -- A long command ended: the desktop notification (and the status line,
+  -- if the pure side did not already show it) while the window is unfocused.
+  EffTermNotify msg shown -> do
+    focused <- readIORef (drvFocused drv)
+    if focused then pure ed else do
+      notifyUnfocused drv (T.unpack msg)
+      pure (if shown then ed else setStatus msg ed)
 
   EffTermBusy ask -> do
     let ids = case ask of

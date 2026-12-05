@@ -190,6 +190,7 @@ data Config = Config
   , cfgTermScrollback :: !Int       -- ^ @terminal-scrollback@: lines kept above each terminal's screen (100-100000).
   , cfgTermIntegration :: !Bool     -- ^ @terminal-integration@: inject the shell-integration scripts (bash, zsh, fish).
   , cfgTermKey        :: !KeySpec   -- ^ @terminal-key@: the key that shows, focuses and leaves the terminal panel.
+  , cfgTermNotifyAfter :: !Int      -- ^ @terminal-notify-after@: a command that ran at least this many seconds is announced when it ends out of sight (0 = never).
   } deriving (Eq, Show)
 
 defaultConfig :: Config
@@ -226,6 +227,7 @@ defaultConfig = Config
   , cfgTermScrollback = 10000
   , cfgTermIntegration = True
   , cfgTermKey        = KSCtrl '`'   -- VS Code's; NUL on terminals without the kitty keyboard protocol
+  , cfgTermNotifyAfter = 10
   }
 
 -- | Apply a config file's text to a base config. Unknown keys and unparsable
@@ -323,6 +325,9 @@ applyKey key val cfg = case key of
   "terminal-key" -> case parseKeySpec val of
     Just k  -> Right cfg { cfgTermKey = k }
     Nothing -> Left "terminal-key expects a key such as ctrl+`, alt+`, ctrl+shift+t or f12"
+  "terminal-notify-after" -> case readMaybe val of
+    Just n | n >= 0 && n <= 86400 -> Right cfg { cfgTermNotifyAfter = n }
+    _ -> Left "terminal-notify-after expects a number of seconds between 0 (off) and 86400"
   _ | Just suffix <- stripPrefix' "lint-" key
     , Just l <- lookupLinter suffix ->
         boolKey (\b -> cfg { cfgLintOn = setLintOn (linId l) b (cfgLintOn cfg) })
@@ -437,6 +442,10 @@ configKeysHelp =
   , "terminal-key = KEY   The key that shows the terminal panel, moves between it"
   , "                     and the document, and is never sent to the shell"
   , "                     (default ctrl+`; also alt+`, ctrl+\\, f12, ...)."
+  , "terminal-notify-after = SECONDS"
+  , "                     Announce a command that ran at least this long when it"
+  , "                     ends while the panel is hidden or without the keys, or"
+  , "                     the window is not focused (default 10; 0 = never)."
   ]
 
 ------------------------------------------------------------------------------
@@ -478,6 +487,7 @@ configFields =
   , ("terminal-scrollback",      \c -> T.pack (show (cfgTermScrollback c)))
   , ("terminal-integration",     renderBool . cfgTermIntegration)
   , ("terminal-key",             T.pack . renderKeySpec . cfgTermKey)
+  , ("terminal-notify-after",    \c -> T.pack (show (cfgTermNotifyAfter c)))
   ] ++
   [ ( T.pack ("lint-" ++ linName l)
     , \c -> renderBool (maybe (linDefaultOn l) id (lookup (linId l) (cfgLintOn c))) )

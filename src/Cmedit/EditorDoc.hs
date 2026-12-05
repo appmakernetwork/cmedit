@@ -4366,6 +4366,8 @@ save :: Editor -> (Editor, [Effect])
 save ed
   | edReadOnly ed = noEff ed { edStatus = "File is read-only \x2014 Save As (Ctrl+Shift+S) to write a copy" }
   | otherwise = case edPath ed of
+      -- a document the editor made (the report's CSV export) has no file yet
+      Just p | isPseudoPath p -> noEff (saveAsDialogFlow ed)
       Just p  -> (ed, [EffSaveTo p])
       Nothing -> noEff (saveAsDialogFlow ed)
 
@@ -4405,6 +4407,9 @@ revert :: Editor -> (Editor, [Effect])
 revert ed = case edPath ed of
   Nothing -> noEff ed { edStatus = "Nothing to revert" }
   Just p
+    -- a document the editor made (the manual, the Terminal Activity
+    -- report, its CSV export) has no file to go back to
+    | isPseudoPath p -> noEff ed { edStatus = "Nothing to revert" }
     | edModified ed -> noEff (openDialog (mkConfirm DKConfirmRevert "Revert"
         (T.pack ("Discard unsaved changes and reload " ++ takeFileName p ++ "?"))
         ["Revert", "Cancel"]) ed)
@@ -4542,9 +4547,10 @@ doClose ed0 = case edAfter ed of
     (d : rb) -> switchTo d ed { edBefore = reverse rb, edAfter = [] }
     []       -> doNew ed
   where
-    -- The manual's pseudo-path is not a real file; keep it out of the recents.
+    -- A pseudo-path (the manual, the Terminal Activity report) is not a
+    -- real file; keep it out of the recents.
     ed = case edPath ed0 of
-      Just p | p /= manualPath -> recordRecent p (activeCursorPos ed0) ed0
+      Just p | not (isPseudoPath p) -> recordRecent p (activeCursorPos ed0) ed0
       _ -> ed0
 
 -- | What Save As means in a view that has no buffer: a suggested filename and
@@ -4568,6 +4574,9 @@ exportSuggestion ed
       Just (base ++ sheetSuffix ++ ".csv", Csv.csvToText v)
   | Just rd <- edRtf ed, Rtf.rtfDerived rd = Just (base ++ ".txt", Rtf.rtfPlainText rd)
   | Just pd <- edPdf ed                    = Just (base ++ ".txt", Pdf.pdfPlainText pd)
+  -- The Terminal Activity report stays the live report: Save As writes a
+  -- copy of the text as it stands.
+  | reportActive ed = Just ("terminal-activity.md", bufferToText LF True (edBuffer ed))
   | otherwise = Nothing
   where
     base = maybe "untitled" dropExtension (edPath ed)
@@ -4602,7 +4611,7 @@ saveAsDialogFlow ed = case saveAsRefusal ed of
     -- An archive's buffer is its listing, not its bytes ("Cmedit.Zip"), so
     -- seeding its own path would offer to replace the archive with a
     -- description of itself. (Typing that name back in is still asked about.)
-    seed (Just p) | p == manualPath  = takeFileName manualPath
+    seed (Just p) | isPseudoPath p   = takeFileName p
                   | isArchivePath p  = p ++ ".txt"
                   | otherwise        = p
     seed Nothing  = ""
@@ -4640,6 +4649,7 @@ askOverwrite p ed =
 exportTitle :: Editor -> String
 exportTitle ed
   | isJust (edSheets ed) = "Export Sheet as CSV"
+  | reportActive ed      = "Save a Copy of the Report"
   | otherwise            = "Export as Text"
 
 gotoLine :: Text -> Editor -> Editor
@@ -4734,9 +4744,9 @@ modifiedDocsToSave ed0 =
       -- archive's own path, and writing it would replace the archive with
       -- its table of contents.
       fromDoc d = [ (p, docEncoding d, docLineEnding d, docFinalNewline d, docBuffer d)
-                  | docModified d, not (docReadOnly d), Just p <- [docPath d] ]
+                  | docModified d, not (docReadOnly d), Just p <- [docPath d], not (isPseudoPath p) ]
       active = [ (p, edEncoding ed, edLineEnding ed, edFinalNewline ed, edBuffer ed)
-               | edModified ed, not (edReadOnly ed), Just p <- [edPath ed] ]
+               | edModified ed, not (edReadOnly ed), Just p <- [edPath ed], not (isPseudoPath p) ]
   in concatMap fromDoc (edBefore ed) ++ active ++ concatMap fromDoc (edAfter ed)
 
 -- | Driver callback: mark the given (path, new-mtime) documents saved after a

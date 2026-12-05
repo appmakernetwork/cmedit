@@ -296,6 +296,9 @@ module Cmedit.Editor
   , termHeaderSegs
   , termHeaderHitAt
   , termSettingsBase
+  , isPseudoPath
+  , reportActive
+  , reportOpen
     -- * Bounded histories (undo/redo, navigation, input recall)
   , maxUndo
   , maxNavStops
@@ -1727,6 +1730,8 @@ relabelEntry ed e = case e of
   -- Save As is an export in the buffer-less views, and says so.
   MEItem _ acc MASaveAs | isJust (edSheets ed) ->
     MEItem "&Export Sheet as CSV\x2026" acc MASaveAs
+  MEItem _ acc MASaveAs | reportActive ed ->
+    MEItem "Save a Cop&y\x2026" acc MASaveAs
   MEItem _ acc MASaveAs | isJust (exportSuggestion ed) ->
     MEItem "&Export as Text\x2026" acc MASaveAs
   MEItem _ acc MACycleLineEnding ->
@@ -1873,6 +1878,9 @@ runAction a ed0 =
        MAClearScrollback -> termAction a ed
        MATermInterrupt -> termAction a ed
        MATermKill -> termAction a ed
+       MATermTerminate -> termAction a ed
+       MATermPause -> termAction a ed
+       MATermResume -> termAction a ed
        MATermSendSelection -> termAction a ed
        MATermOpenOutput -> termAction a ed
        MATermActivity -> termAction a ed
@@ -2054,6 +2062,9 @@ applySettingRow k v ed = case k of
     | k == termSettingsBase + 4 ->
         if v < length termKeyChoices && v /= ixOfRow k (edConfig ed)
           then upd (\c -> c { cfgTermKey = termKeyChoices !! v }) ed else ed
+    | k == termSettingsBase + 5 ->
+        if v /= ixOfRow k (edConfig ed)
+          then upd (\c -> c { cfgTermNotifyAfter = termNotifyChoices !! max 0 (min 5 v) }) ed else ed
   _ -> ed
   where
     ixOfRow r c = case drop r settingsSpec of
@@ -2254,6 +2265,10 @@ dispatchKey key ed
 dispatchKey key ed
   | edFocus ed `elem` termKeyFoci, isTermToggle ed key = termToggle ed
   | edFocus ed `elem` termKeyFoci, key == KCtrlShiftChar '`' = termAction MANewTerminal ed
+  -- The Terminal Activity report: F9, and Shift+F9 everywhere (in the
+  -- panel plain F9 is the child's: htop and mc use it).
+  | KFn 9 m <- key, edFocus ed `elem` termKeyFoci, not (modCtrl m), not (modAlt m)
+  , modShift m || edFocus ed /= FTerm = runAction MATermActivity ed
   | KMouse me <- key, edFocus ed `elem` termKeyFoci, not (edMouseSelecting ed)
   , inTermPanel ed me = termMouse me ed
 dispatchKey key ed = case edFocus ed of
@@ -2263,6 +2278,8 @@ dispatchKey key ed = case edFocus ed of
   -- every other key is the child's.
   FTerm | KMouse me <- key -> termOutsideMouse me ed
         | KFn 10 m <- key, not (modShift m) -> noEff (enterMenu ed)
+        -- Shift+F10: the header's menu (signals, the report)
+        | KFn 10 _ <- key -> noEff (termCtxAtHeader ed)
         | otherwise -> handleTermKey key ed
   -- The Find/Replace dialogs keep a live match count in their message line;
   -- any key other than Up/Down ends a history-browsing run.
@@ -2316,6 +2333,8 @@ dispatchKey key ed = case edFocus ed of
         | Just pd <- edPdf ed      -> handlePdfKey key pd ed
   FEdit    -> case edCsv ed of
                 Just v  -> handleCsvKey key v ed
+                -- the Terminal Activity report's own keys (Enter, r, c, k, K, e)
+                Nothing | Just r <- reportKey key ed -> r
                 Nothing -> handleEditKey key ed
 
 -- | Handle a terminal resize: record the new size and re-clamp scrolling. The
@@ -2847,6 +2866,7 @@ dispatchDialog kind btn d ed = case kind of
   DKConfirmClose -> confirmClose btn ed
   DKConfirmQuitTerm  -> termConfirm kind btn ed
   DKConfirmCloseTerm -> termConfirm kind btn ed
+  DKConfirmKillTerm  -> termConfirm kind btn ed
   DKConfirmCloseFolder
     | btn == 0  -> noEff (closeFolder (closeDialog ed))
     | otherwise -> noEff (cancelDialog ed)

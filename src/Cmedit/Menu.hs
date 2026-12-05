@@ -85,6 +85,9 @@ data MenuAction
   | MAClearScrollback           -- ^ Forget the active terminal's scrollback.
   | MATermInterrupt             -- ^ SIGINT to the active terminal's foreground job.
   | MATermKill                  -- ^ SIGKILL to the active terminal's foreground job.
+  | MATermTerminate             -- ^ SIGTERM to the active terminal's foreground job.
+  | MATermPause                 -- ^ SIGSTOP to the active terminal's foreground job.
+  | MATermResume                -- ^ SIGCONT to the active terminal's foreground job.
   | MATermSendSelection         -- ^ Type the document's selection (or line) into the terminal (phase H2).
   | MATermOpenOutput            -- ^ Open the terminal's scrollback as a document (phase H2).
   | MATermActivity              -- ^ The live Terminal Activity report (phase H3).
@@ -199,6 +202,7 @@ menuBar =
       , MEItem "&Explorer"        "Ctrl+B" MAToggleExplorer
       -- (the key shown is the configured @terminal-key@: 'relabelEntry')
       , MEItem "Te&rminal"        "Ctrl+`" MAToggleTerminal
+      , MEItem "Terminal Activit&y" "F9"  MATermActivity
       , MESep
       -- Labels are rewritten per document to show the current value
       -- (Cmedit.Editor.relabelEntries).
@@ -224,10 +228,13 @@ menuBar =
       , MEItem "C&lear Scrollback"  ""          MAClearScrollback
       , MESep
       , MEItem "&Interrupt (SIGINT)" ""         MATermInterrupt
+      , MEItem "&Terminate (SIGTERM)" ""        MATermTerminate
       , MEItem "&Kill Command (SIGKILL)" ""     MATermKill
+      , MEItem "Pa&use (SIGSTOP)"   ""          MATermPause
+      , MEItem "&Resume (SIGCONT)"  ""          MATermResume
       , MEItem "&Send Selection"    ""          MATermSendSelection
       , MEItem "Open &Output as Document" ""    MATermOpenOutput
-      , MEItem "Terminal &Activity" ""          MATermActivity
+      , MEItem "Terminal &Activity" "F9"        MATermActivity
       , MESep
       , MEItem "Open Terminal &Here (Host Split)" "" MAHostSplit
       ]

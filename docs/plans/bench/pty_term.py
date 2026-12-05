@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PTY verification of the terminal panel (plan 0046, phase H1).
+"""PTY verification of the terminal panel (plan 0046, phases H1 and H3).
 
 Drives the real ./cmedit over a pseudo-terminal (pty_journal.Session and
 its small VT emulator, which answers no capability queries, so the editor
@@ -18,6 +18,16 @@ sees a terminal without the kitty keyboard protocol) and checks:
      ("Running Commands"); after Quit the job is gone (the pty is closed
      on the way out).
   c. idlequit: an idle shell does not hold up Ctrl+Q.
+  d. activity (phase H3): `python3 -c "b=bytearray(200 MiB); sleep(2)"`
+     shows in the header while it runs (name, time, memory over 100 MiB);
+     Shift+F9 opens the Terminal Activity report, whose row for it reads
+     about 2 s and a peak of 170..260 MiB; `sleep 30`, then `k` on its
+     line in the report, ends with INT; `e` opens the history as a CSV
+     table. PTY_TERM_SHOW=1 prints the screens.
+  e. headermenu (phase H3): a right press on the header opens its menu and
+     Interrupt ends a `sleep 30`; with terminal-notify-after = 1, a
+     `sleep 2` that ends while the document has the keys is announced on
+     the status bar.
 
 The shell is /bin/sh with a known prompt, in a throwaway HOME under
 ~/.cache/cmedit-work.
@@ -204,7 +214,144 @@ def scenario_idlequit():
         s.close()
 
 
-SCENARIOS = [("panel", scenario_panel), ("teardown", scenario_teardown), ("idlequit", scenario_idlequit)]
+SHIFT_F9 = b"\x1b[20;2~"    # Terminal Activity, from the panel too
+MEM_CMD = 'python3 -c "b=bytearray(200*1024*1024); import time; time.sleep(2)"'
+
+
+def show(title, s):
+    """Print the screen when PTY_TERM_SHOW is set (for a report or a look)."""
+    if os.environ.get("PTY_TERM_SHOW"):
+        print("---- %s ----" % title)
+        print("\n".join(l.rstrip() for l in lines(s)))
+        print("----")
+        sys.stdout.flush()
+
+
+def run_rows(s, run_id):
+    """The screen rows of the report that are command #run_id's."""
+    tag = "#%d " % run_id
+    return [(i, l) for i, l in enumerate(lines(s)) if tag in l[:24]]
+
+
+def parse_bytes(num, unit):
+    return float(num) * {"KiB": 1 / 1024, "MiB": 1, "GiB": 1024}[unit]
+
+
+def scenario_activity():
+    """Process statistics, the header's live figures and the Terminal Activity
+    report (phase H3). No shell integration here (/bin/sh): the samples find
+    the command boundaries."""
+    import re
+    home = new_home()
+    os.environ["SHELL"] = "/bin/sh"
+    os.environ["PS1"] = PROMPT
+    os.environ.pop("ENV", None)
+    s = pj.Session(home, rows=46, cols=120)
+    try:
+        s.pump(1.0)
+        s.send(TOGGLE)
+        check(s.wait_screen(PROMPT.strip(), 10), "no shell prompt in the panel:\n" + s.screen.text())
+        s.pump(1.2)   # an idle sample: the model knows the shell
+        s.type(MEM_CMD + "\r")
+        # the header shows the running command, its time and its memory
+        def live_header():
+            h = header_row(s)
+            return h is not None and "\u25cf python3" in lines(s)[h] and "MiB" in lines(s)[h]
+        check(s.until(live_header, 4), "the header shows no live figures:\n" + s.screen.text())
+        show("panel header, command running", s)
+        hdr = lines(s)[header_row(s)]
+        m = re.search(r"(\d+(?:\.\d+)?) (MiB|GiB)", hdr)
+        check(m and parse_bytes(*m.groups()) > 100, "header memory is off: %r" % hdr)
+        # it ends; the header goes back to the directory
+        check(s.until(lambda: "\u25cf" not in lines(s)[header_row(s)], 6),
+              "the header still shows a running command:\n" + s.screen.text())
+        # the report, from the panel
+        s.send(SHIFT_F9)
+        check(s.wait_screen("Recent commands", 5), "no Terminal Activity report:\n" + s.screen.text())
+        check(s.until(lambda: len(run_rows(s, 1)) >= 1, 3), "no row for command #1:\n" + s.screen.text())
+        show("Terminal Activity after the python run", s)
+        row = run_rows(s, 1)[0][1]
+        m = re.search(r"#1\s+\d\d:\d\d:\d\d\s+(\d+(?:\.\d+)?) (ms|s)\s+(\S+)\s+(\d+(?:\.\d+)?) (KiB|MiB|GiB)", row)
+        check(m, "cannot read the recent-commands row: %r" % row)
+        secs = float(m.group(1)) / (1000 if m.group(2) == "ms" else 1)
+        peak = parse_bytes(m.group(4), m.group(5))
+        check(1.7 <= secs <= 2.7, "duration %.2f s, wanted about 2 s: %r" % (secs, row))
+        check(170 <= peak <= 260, "peak %.0f MiB, wanted 170..260: %r" % (peak, row))
+        check("python3" in row, "the row does not name the command: %r" % row)
+        # a long command, interrupted from the report
+        s.send(TOGGLE)
+        s.pump(0.3)
+        s.type("sleep 30\r")
+        s.pump(1.5)
+        s.send(SHIFT_F9)
+        check(s.until(lambda: any("\u25cf" in l and "#2" in l and "sleep 30" in l for l in lines(s)[:header_row(s)]), 5),
+              "the report does not show the running sleep:\n" + s.screen.text())
+        show("Terminal Activity, sleep 30 running", s)
+        r, l = next((i, l) for i, l in enumerate(lines(s)) if "\u25cf" in l and "#2" in l and "sleep 30" in l)
+        click(s, r, l.find("#2"))
+        s.type("k")
+        def interrupted():
+            return any("INT" in l and "sleep 30" in l for _, l in run_rows(s, 2))
+        check(s.until(interrupted, 6), "sleep 30 did not end with INT:\n" + s.screen.text())
+        show("Terminal Activity after k", s)
+        # e: the history as a CSV table
+        s.type("e")
+        check(s.wait_screen("terminal-activity.csv", 3) and s.screen.has("duration_s"),
+              "no CSV table:\n" + s.screen.text())
+        show("the CSV export", s)
+        s.send(CTRL_Q)
+        s.pump(0.5)
+        if not s.reap():
+            s.send(b"\r")
+        check(s.wait_exit(5), "editor did not quit:\n" + s.screen.text())
+    finally:
+        s.close()
+
+
+def scenario_headermenu():
+    """The header's menu interrupts the running command, and a long command
+    that ends while the document has the keys is announced on the status bar
+    (terminal-notify-after)."""
+    home = new_home()
+    cfgdir = os.path.join(home, ".config", "cmedit")
+    os.makedirs(cfgdir, exist_ok=True)
+    with open(os.path.join(cfgdir, "config"), "w") as f:
+        f.write("terminal-notify-after = 1\n")
+    s = session(home)
+    try:
+        s.pump(0.5)
+        s.send(TOGGLE)
+        check(s.wait_screen(PROMPT.strip(), 10), "no shell prompt in the panel:\n" + s.screen.text())
+        s.pump(1.2)
+        s.type("sleep 30\r")
+        check(s.until(lambda: "\u25cf sleep 30" in lines(s)[header_row(s)], 4),
+              "the header does not show the running sleep:\n" + s.screen.text())
+        # a right press on the header: its menu, with the signals
+        h = header_row(s)
+        s.send(b"\x1b[<2;%d;%dM" % (30, h + 1))
+        s.send(b"\x1b[<2;%d;%dm" % (30, h + 1))
+        check(s.wait_screen("Interrupt (SIGINT)", 3) and s.screen.has("Pause (SIGSTOP)")
+              and s.screen.has("Terminal Activity"), "no header menu:\n" + s.screen.text())
+        show("the header's menu", s)
+        r, l = next((i, l) for i, l in enumerate(lines(s)) if "Interrupt (SIGINT)" in l)
+        click(s, r, l.find("Interrupt"))
+        check(s.until(lambda: "\u25cf" not in lines(s)[header_row(s)], 5),
+              "Interrupt did not end the sleep:\n" + s.screen.text())
+        # a command of 2 s that ends while the document has the keys
+        s.type("sleep 2\r")
+        s.pump(0.3)
+        s.send(TOGGLE)
+        check(s.until(lambda: any("sleep 2" in l and "after 2" in l for l in lines(s)[-2:]), 6),
+              "the long command was not announced:\n" + s.screen.text())
+        show("a long command announced", s)
+        s.send(CTRL_Q)
+        check(s.wait_exit(5), "editor did not quit:\n" + s.screen.text())
+    finally:
+        s.close()
+
+
+SCENARIOS = [("panel", scenario_panel), ("teardown", scenario_teardown), ("idlequit", scenario_idlequit),
+             ("activity", scenario_activity), ("headermenu", scenario_headermenu)]
 
 
 def main():

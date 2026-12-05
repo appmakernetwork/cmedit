@@ -691,6 +691,9 @@ settingsSpec =
   , ( Nothing, "Terminal key", ["Ctrl+`", "Alt+`", "Ctrl+\\", "custom"]
     , \c -> maybe (length termKeyChoices) id (lookup (cfgTermKey c) (zip termKeyChoices [0 ..]))
     , "Shows the panel and moves between it and the document; never sent to the shell." )
+  , ( Nothing, "Notify after", ["off", "5 s", "10 s", "30 s", "1 min", "5 min"]
+    , \c -> nearestIx fromIntegral termNotifyChoices (cfgTermNotifyAfter c)
+    , "Announce a command that ran at least this long when it ends out of sight." )
   ]
   where
     offOn = ["off", "on"]

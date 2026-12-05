@@ -260,7 +260,71 @@ themes, About/help/manual, and highlighting (`Cmedit.Syntax`).
   kitty, Windows Terminal, innermost first by their environment
   variables) at the workspace folder or the file's directory, off the main
   thread; the outcome is a status note.
-- Check: `test/TermPanelSpec.hs`; `docs/plans/bench/pty_term.py`.
+- **Process statistics (phase H3).** Each `Terminal` has a `TermStats`
+  (`tmStats`, strict, bounded), fed only by `EditorTerm.termSample` (a
+  `ProcSnapshot`) and `termMarks` (shell marks; `termOutput` hands them to
+  the driver as `EffTermMarks` because the pure side has no clock).
+  `tpClock` is the pure side's "now": the driver's clock as of the last
+  sample or report. A closed terminal's history moves to `tpClosed` (at
+  most `maxClosedTerms`); a restarted tab keeps its own.
+- **Sampling rules** (`TermDrv.termSchedule` / `termTick`). One timer for
+  all terminals, one more branch of the event loop's wait (`StatTick`),
+  kept across iterations by its due time; **never on the output path**,
+  and a tick does not re-arm the idle collection. With marks: sample
+  while `statsBusy` only, at the start mark, then `sampleRamp` (+50,
+  +150, +350, +750 ms), then every `busySampleS` (half while the report
+  is the active document), plus one sample before an end mark is folded
+  (`termSampleNow`, once per command). Without marks the foreground
+  group is the boundary detector: a bare `ptyForeground` every
+  `idleSampleS` while idle and every `busyPollS` while busy, and a tree
+  read at once when the group changes hands; an idle shell's own figures
+  refresh every `idleRefreshS` (1 s while the report is open). The
+  schedule's arithmetic is pure (`sampAdjust`, `sampDue`, `sampGap`;
+  `TermActivitySpec` walks the ramp). Measured over 60 s (sum of the
+  tasks' `schedstat`, three runs): editor idle with no panel 104-123 ms
+  of CPU; panel open on an idle shell 112-136 ms with the sampler and
+  105-156 ms with it compiled out, so its cost is inside the noise
+  (about 2 extra wake-ups a second on top of the editor's 100); with the
+  report as the active document 160-228 ms (it regenerates and repaints
+  every second).
+  `tmSigAt` records a signal the editor sent, so a command without marks
+  that ends within `sigGraceSecs` gets that signal's status.
+- **Header.** `liveInfo` builds the `HInfo` text for the cells it gets
+  (`headerLayoutW`): command, elapsed, CPU, memory, sparkline, dropping
+  the sparkline, CPU, memory and command in that order as it narrows. An
+  idle shell shows its directory. `HActivity` (`≡`) opens the report. A
+  right press on the header and Shift+F10 in the panel open
+  `openTermCtxMenu` (the ordinary `CtxMenu`, rows are `CxAction`s).
+- **Long commands.** `finishedNote` after each fold: a command that ran
+  `terminal-notify-after` seconds or more (`longRunNote`) sets the status
+  bar when its terminal was not in sight (`termInSight`) and always emits
+  `EffTermNotify`; the driver adds the window-focus condition and the
+  OSC 9 route (`notifyUnfocused`).
+- **The Terminal Activity document.** An ordinary read-only Markdown
+  document at `TermReport.reportPath`, opened by `openActivity` (F9;
+  Shift+F9 in the panel, where plain F9 is the child's). Contract:
+  - Only the driver regenerates it (`reportRefresh` with a `TermClock`;
+    `reportWanted`): while it is the active document, every
+    `reportInterval` (1 s, 0.5 s while a command runs), on becoming
+    active, and on `EffTermReport`. An inactive report is not touched.
+  - `installReport` is not an edit: no undo step, never modified, no
+    navigation stop; only `edDocSeq` moves (the highlight cache's key),
+    not `edEditSeq`, so lint and the journal are not armed. The cursor
+    follows its command (`relocate`: `reportLocate` before and after,
+    else the same line number), the view scrolls by as much as that line
+    moved, a selection is kept while its lines exist.
+  - It is a pseudo-path document (`isPseudoPath`, with the manual and the
+    CSV export `reportCsvPath`): not journalled, snapshotted, in a
+    session or the recents, linted or saved in place. Save As is an
+    export of the text (`exportSuggestion`), so the report stays the
+    report; the CSV export's Save asks for a name.
+  - `reportKey` runs before `handleEditKey` only when `reportActive`:
+    Enter, `r`, `c`, `k`, `K`, `e`. They resolve the cursor's line with
+    `reportLocate` and `tpReport` (the terminals as last rendered) and do
+    nothing on a line that is no command's. `r` runs only a command line
+    the shell reported (`crExact`); an estimate is typed without Enter.
+- Check: `test/TermPanelSpec.hs`, `test/TermActivitySpec.hs`;
+  `docs/plans/bench/pty_term.py` (scenarios `activity`, `headermenu`).
 
 ## Stale files & Revert
 - Docs record disk mtime (`edDiskMtime`/`docDiskMtime`). Opening a menu

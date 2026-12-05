@@ -352,6 +352,18 @@ escape sequences and the POSIX `termios` API.
   save, and both keep the file marked modified until then). The **status bar
   is clickable** too: `Ln, Col` opens Go to Line, `INS/OVR` toggles overwrite,
   and the `UTF-8`/`LF` cells switch encoding/line endings directly.
+- **A terminal panel that knows what runs in it**: **Ctrl+`** opens your shell
+  under the document (tabs, scrollback, mouse selection). While a command runs
+  the panel's header shows its name, elapsed time, CPU, memory and a memory
+  sparkline; a right-click on the header interrupts, terminates, kills, pauses
+  or resumes it; and a long command that finishes while you are elsewhere is
+  announced on the status bar (`terminal-notify-after`). **Terminal Activity**
+  (`F9`) is a live report, an ordinary read-only document you can search and
+  save: per terminal the running command with its process tree, every recent
+  command with duration, exit status, peak and average memory and CPU time,
+  the heaviest commands and per-program totals. On a command's line `Enter`
+  jumps to its output, `r` reruns it, `c` copies it, `k` interrupts and `e`
+  opens the history as a CSV table. Process figures are Linux only.
 - **Crash recovery**: unsaved changes are journalled every couple of seconds to
   `~/.cache/cmedit/journal` (a directory created mode `0700`; a very large file
   a little less often, and always on a background thread), so an SSH drop, a

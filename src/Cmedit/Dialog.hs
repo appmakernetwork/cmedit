@@ -76,6 +76,7 @@ data DialogKind
   | DKConfirmCloseFolder
   | DKConfirmQuitTerm  -- ^ Exit while a terminal runs a command: Quit / Cancel.
   | DKConfirmCloseTerm -- ^ Close a terminal that runs a command: Close / Cancel.
+  | DKConfirmKillTerm  -- ^ SIGKILL a terminal's running command (from the Terminal Activity report): Kill / Cancel.
   | DKConfirmRevert
   | DKConfirmOverwrite
   | DKConfirmImageSave -- ^ Ctrl+S on an edited picture's original file: Replace / Save As… / Cancel (focus on Cancel).

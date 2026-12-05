@@ -89,7 +89,9 @@ import qualified Cmedit.Lint as Lint
 import Cmedit.Journal (Journal(..), RecoveryCase(..))
 import qualified Cmedit.Journal as J
 import Cmedit.TermPanel
-import Cmedit.TermTypes (PtySignal(..))
+import Cmedit.TermTypes (PtySignal(..), ProcSnapshot, ShellMark)
+import Cmedit.TermReport (reportPath)
+import Cmedit.TermStats (statsBusy)
 
 
 ------------------------------------------------------------------------------
@@ -1861,13 +1863,30 @@ termHeaderSegs ed =
       spec = cfgTermKey (edConfig ed)
       focused = edFocus ed == FTerm
       keyHint = keySpecShort spec ++ (if focused then " Editor" else " Terminal")
-      info = case activeTerm tp of
+      info w = case activeTerm tp of
         Nothing -> ""
         Just t -> case tmStatus t of
           TSFailed why -> T.unpack why
           TSExited n   -> "exited with " ++ show n ++ " \x2014 Enter restarts, Ctrl+D closes"
-          _            -> tmCwd t
-  in headerLayout (loCols lo) (tpActive tp) (tabInfos tp) info keyHint (tpMax tp)
+          -- a running command: what it is and what it costs ('liveInfo');
+          -- an idle shell: where it is
+          _            -> fromMaybe (tmCwd t) (liveInfo (statsNow tp) (tmStats t) w)
+  in headerLayoutW (loCols lo) (tpActive tp) (tabInfos tp) info keyHint (tpMax tp)
+
+-- | A @cmedit:\/\/@ pseudo-path: a document the editor makes itself (the
+-- manual, the Terminal Activity report, its CSV export). Never a file:
+-- not journalled, not in a session or the recents, not linted, not saved
+-- in place.
+isPseudoPath :: FilePath -> Bool
+isPseudoPath = ("cmedit://" `isPrefixOf`)
+
+-- | Is the active document the Terminal Activity report, shown as text?
+reportActive :: Editor -> Bool
+reportActive ed = edPath ed == Just reportPath && isNothing (edCsv ed) && isNothing (edImage ed)
+
+-- | Is the Terminal Activity report open (active or not)?
+reportOpen :: Editor -> Bool
+reportOpen ed = edPath ed == Just reportPath || any ((== Just reportPath) . docPath) (edBefore ed ++ edAfter ed)
 
 -- | The header item under a column of the header row, if any.
 termHeaderHitAt :: Editor -> Int -> Maybe HeaderItem
@@ -2006,6 +2025,11 @@ hintItems ed
           [ k "Enter" "Edit" KEnter, k "Tab" "Next" KTab, inert "A+\x2191\x2193" "Row"
           , inert "A+\x2190\x2192" "Col", k "^Del" "DelRow" (KDelete noMods { modCtrl = True })
           , k "A+Bksp" "DelCol" (KAltChar '\DEL'), save, k "A+T" "Text" (KAltChar 't') ]
+        Nothing | reportActive ed ->
+          -- the keys of the Terminal Activity report ('Cmedit.EditorTerm.reportKey')
+          [ k "\x21b5" "Jump" KEnter, k "r" "Rerun" (KChar 'r'), k "c" "CopyCmd" (KChar 'c')
+          , k "k" "Interrupt" (KChar 'k'), k "K" "Kill" (KChar 'K'), k "e" "CSV" (KChar 'e')
+          , k "^F" "Find" (KCtrlChar 'f'), close, menu ]
         Nothing ->
           [ save, open, k "^F" "Find" (KCtrlChar 'f'), k "^G" "Go To" (KCtrlChar 'g')
           , k "^Z" "Undo" (KCtrlChar 'z'), k "^X" "Cut" (KCtrlChar 'x'), k "^V" "Paste" (KCtrlChar 'v')
@@ -2594,6 +2618,23 @@ data Effect
     -- ^ Ask the terminal cmedit runs in (tmux, zellij, WezTerm, kitty,
     -- Windows Terminal) to split its window and start a shell in this
     -- directory; the driver reports what happened on the status line.
+  | EffTermMarks !Int ![(Int, ShellMark)]
+    -- ^ Shell-integration marks of terminal @id@, with their absolute
+    -- lines, in stream order. The pure side has no clock: the driver stamps
+    -- them (sampling the process tree first when a command is ending) and
+    -- answers 'Cmedit.EditorTerm.termMarks'.
+  | EffTermReport
+    -- ^ The Terminal Activity report was opened, or its terminals changed:
+    -- regenerate it now ('Cmedit.EditorTerm.reportRefresh' with the
+    -- driver's clock) rather than at the next tick.
+  | EffTermNotify !Text !Bool
+    -- ^ A long command ended. The text, and whether the status bar already
+    -- shows it (the panel was hidden or without the keys). The driver adds
+    -- the desktop notification, and the status line when it was not shown,
+    -- only while the window is unfocused.
+  | EffTermSample !Int
+    -- ^ Sample terminal @id@'s process tree now (a signal was sent: what
+    -- it did should show without waiting for the timer).
   deriving (Show)
 
 -- | What an 'EffTermBusy' question is for.
@@ -3189,6 +3230,9 @@ termHeightChoices = [0.2, 0.25, 0.3, 0.4, 0.5]
 
 termScrollbackChoices :: [Int]
 termScrollbackChoices = [1000, 5000, 10000, 50000, 100000]
+
+termNotifyChoices :: [Int]
+termNotifyChoices = [0, 5, 10, 30, 60, 300]
 
 termKeyChoices :: [KeySpec]
 termKeyChoices = [KSCtrl '`', KSAlt '`', KSCtrl '\\']
