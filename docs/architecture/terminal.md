@@ -110,7 +110,16 @@ Typing latency with a 1500-process tree running in the panel: worst case
   Ctrl+C while text is selected (copy). Typing returns the view to the
   live screen. A dead terminal: Enter restarts, Ctrl+D/Ctrl+W close. A
   menu action that is not the panel's moves the keys to the document.
-  The Terminal menu shows a key only where it works (`relabelEntry`:
+  **The Terminal menu is off the bar until a terminal exists**
+  (`Editor.menuShown`: any terminal in `tpTerms`, running, exited or behind
+  a hidden panel; always where `tpAvailable` is false, since there it
+  holds the host split alone). The bar's layout is `Editor.menuBarSlots`,
+  read by `drawMenuBar`, `menuHitTest` and `dropdownGeom`, so a hidden
+  menu takes no columns; ←/→ skip it (`stepShownMenu`), Alt+R is inert
+  (`menuAccelShown`), and the command palette still lists its commands.
+  File ▸ Open Terminal Panel (`MAOpenTerminal`, `termOpen`) is the way in:
+  unlike the toggle it only ever shows and focuses the panel, starting a
+  terminal if there is none. The Terminal menu shows a key only where it works (`relabelEntry`:
   the tab and command keys and Shift+F9 while `tpFocused`, Ctrl+Shift+`
   with `edKittyKeys`), and every entry keeps a letter of its own in every
   relabelled state (`TermPanelSpec` walks the menus).

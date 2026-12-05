@@ -361,8 +361,9 @@ escape sequences and the POSIX `termios` API.
   save, and both keep the file marked modified until then). The **status bar
   is clickable** too: `Ln, Col` opens Go to Line, `INS/OVR` toggles overwrite,
   and the `UTF-8`/`LF` cells switch encoding/line endings directly.
-- **A terminal panel that knows what runs in it**: **Ctrl+`** opens your shell
-  under the document (tabs, scrollback, mouse selection). While a command runs
+- **A terminal panel that knows what runs in it**: **Ctrl+`** (or File ▸ Open
+  Terminal Panel) opens your shell under the document (tabs, scrollback,
+  mouse selection), and the Terminal menu joins the menu bar. While a command runs
   the panel's header shows its name, elapsed time, CPU, memory and a memory
   sparkline; a right-click on the header interrupts, terminates, kills, pauses
   or resumes it; and a long command that finishes while you are elsewhere is

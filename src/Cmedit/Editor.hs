@@ -481,6 +481,8 @@ module Cmedit.Editor
   , segIndexOf
   , visualOffset
   , dropdownGeom
+  , menuBarSlots
+  , menuShown
   , syncCsvToBuffer
   , csvGutterWidthFor
   , csvBorderColAt
@@ -572,7 +574,7 @@ import Data.Ord (comparing)
 import Data.Sequence (Seq, (|>))
 import qualified Data.Sequence as Seq
 import qualified Data.Set as Set
-import Data.Maybe (fromMaybe, isJust, isNothing, mapMaybe)
+import Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe, mapMaybe)
 import Data.Char (toLower)
 import Data.Text (Text)
 import qualified Data.Text as T
@@ -1728,6 +1730,7 @@ relabelEntry :: Editor -> MenuEntry -> MenuEntry
 relabelEntry ed e = case e of
   -- The terminal panel's key is whatever @terminal-key@ says.
   MEItem lbl _ MAToggleTerminal -> MEItem lbl (T.pack (keySpecLabel (cfgTermKey (edConfig ed)))) MAToggleTerminal
+  MEItem lbl _ MAOpenTerminal -> MEItem lbl (T.pack (keySpecLabel (cfgTermKey (edConfig ed)))) MAOpenTerminal
   -- (it keeps Maximise's letter: "Restore Panel" would need one of its
   -- own, and the menu has none left for it)
   MEItem _ acc MAMaximiseTerminal | tpMax (edTerm ed) -> MEItem "Un&maximise Panel" acc MAMaximiseTerminal
@@ -1921,6 +1924,7 @@ runActionCore a ed0 =
      else case a of
        MANew        -> noEff (newFileFlow ed)
        MAToggleTerminal -> termAction a ed
+       MAOpenTerminal -> termAction a ed
        MANewTerminal -> termAction a ed
        MACloseTerminal -> termAction a ed
        MANextTerminal -> termAction a ed
@@ -2575,7 +2579,7 @@ handleAlt c ed = case c of
   '\DEL' -> noEff (deleteWordLeft ed)
   -- Route through the menu action so the switch lands in the navigation history.
   d | d >= '1' && d <= '9' -> runAction (MASwitchFile (fromEnum d - fromEnum '1')) ed
-  _ -> case menuAccelFor c of
+  _ -> case menuAccelShown ed c of
          Just i  -> noEff ed { edFocus = FMenu
                              , edMenu = MenuState i True (firstSelectable (entriesFor ed i)) }
          Nothing -> noEff ed
@@ -2683,20 +2687,20 @@ menuMnemonic c ed =
                        (MEItem _ _ act : _) -> runAction act ed
                        _                    -> noEff ed
            Nothing -> noEff ed
-    else case menuAccelFor c of
+    else case menuAccelShown ed c of
            Just i  -> noEff ed { edMenu = MenuState i True (firstSelectable (entriesFor ed i)) }
            Nothing -> noEff ed
 
 menuLeft :: Editor -> Editor
 menuLeft ed =
   let ms = edMenu ed
-      i' = (msMenuIx ms - 1) `mod` length menuBar
+      i' = stepShownMenu ed (-1) (msMenuIx ms)
   in ed { edMenu = ms { msMenuIx = i', msItemIx = firstSelectable (entriesFor ed i') } }
 
 menuRight :: Editor -> Editor
 menuRight ed =
   let ms = edMenu ed
-      i' = (msMenuIx ms + 1) `mod` length menuBar
+      i' = stepShownMenu ed 1 (msMenuIx ms)
   in ed { edMenu = ms { msMenuIx = i', msItemIx = firstSelectable (entriesFor ed i') } }
 
 menuDown :: Editor -> Editor
@@ -3399,28 +3403,56 @@ visualRowToLineSeg ed top vrow0 = go top (max 0 vrow0)
 
 mouseMenuBar :: Int -> Editor -> Editor
 mouseMenuBar col ed =
-  case menuHitTest col of
+  case menuHitTest ed col of
     Just i  -> ed { edFocus = FMenu, edMenu = MenuState i True (firstSelectable (entriesFor ed i)) }
     Nothing -> ed
 
--- Map an x position on the menu bar to a menu index, matching the renderer's
--- layout (" File  Edit  ... " with two leading spaces and padding).
-menuHitTest :: Int -> Maybe Int
-menuHitTest x = go 1 (zip [0 ..] menuBar)
+-- | Is top-level menu @i@ on the bar now? The Terminal menu appears once a
+-- terminal of ours exists (File ▸ Open Terminal Panel and View ▸ Terminal
+-- start one), and always where there are no pseudo-terminals, since there it
+-- holds the host split alone. Every other menu is always shown.
+menuShown :: Editor -> Int -> Bool
+menuShown ed i = not (isTerminalMenu i) || termCount tp > 0 || not (tpAvailable tp)
+  where tp = edTerm ed
+
+-- | The menus on the bar with their starting columns: @(index, column,
+-- menu)@, laid out as " File  Edit  ... " (one leading space, a space either
+-- side of each title, one between). The renderer ('Cmedit.Render.drawMenuBar'),
+-- the hit test and the dropdown's placement all read this.
+menuBarSlots :: Editor -> [(Int, Int, Menu)]
+menuBarSlots ed = go 1 [ im | im@(i, _) <- zip [0 ..] menuBar, menuShown ed i ]
   where
-    go _ [] = Nothing
-    go start ((i, m) : rest) =
-      let w = T.length (menuTitleDisp m) + 2
-      in if x >= start && x < start + w then Just i else go (start + w + 1) rest
+    go _ [] = []
+    go col ((i, m) : rest) = (i, col, m) : go (col + T.length (menuTitleDisp m) + 3) rest
+
+-- | Alt+letter: the menu with that mnemonic, if it is on the bar.
+menuAccelShown :: Editor -> Char -> Maybe Int
+menuAccelShown ed c = case menuAccelFor c of
+  Just i | menuShown ed i -> Just i
+  _ -> Nothing
+
+-- | The next menu on the bar to the right (@1@) or left (@-1@) of @i@,
+-- wrapping around.
+stepShownMenu :: Editor -> Int -> Int -> Int
+stepShownMenu ed d i =
+  let n = length menuBar
+      cands = [ j | k <- [1 .. n], let j = (i + d * k) `mod` n, menuShown ed j ]
+  in case cands of
+       (j : _) -> j
+       []      -> i
+
+-- Map an x position on the menu bar to a menu index, matching the renderer's
+-- layout.
+menuHitTest :: Editor -> Int -> Maybe Int
+menuHitTest ed x =
+  listToMaybe [ i | (i, col, m) <- menuBarSlots ed
+                  , x >= col, x < col + T.length (menuTitleDisp m) + 2 ]
 
 -- Starting column of menu i on the bar (matches drawMenuBar / menuHitTest).
-menuStartCol :: Int -> Int
-menuStartCol target = go 1 (zip [0 ..] menuBar)
-  where
-    go col [] = col
-    go col ((i, m) : rest)
-      | i == target = col
-      | otherwise   = go (col + T.length (menuTitleDisp m) + 3) rest
+menuStartCol :: Editor -> Int -> Int
+menuStartCol ed target = case [ col | (i, col, _) <- menuBarSlots ed, i == target ] of
+  (col : _) -> col
+  []        -> 1
 
 -- | Geometry of the currently-open dropdown: @(y0, x0, height, innerWidth)@.
 -- Shared by the renderer and mouse hit-testing so they never disagree.
@@ -3433,7 +3465,7 @@ dropdownGeom ed =
       labelW = maximum (1 : [ textCells (fst (parseMnemonic l)) | MEItem l _ _ <- entries ])
       accelW = maximum (0 : [ T.length a | MEItem _ a _ <- entries ])
       innerW = labelW + 2 + accelW + 2
-      x0 = min (menuStartCol mi) (max 0 (cols - innerW - 2))
+      x0 = min (menuStartCol ed mi) (max 0 (cols - innerW - 2))
       y0 = loMenuRow lo + 1
       h = length entries + 2
   in (y0, x0, h, innerW)
@@ -3445,7 +3477,7 @@ handleMenuMouse me ed
   | not (mePressed me) || meDrag me = noEff ed   -- act on presses only, not releases/drags
   | meButton me /= MBLeft = noEff ed
   | edShowMenu ed && row == loMenuRow lo =
-      case menuHitTest col of
+      case menuHitTest ed col of
         Just i  -> noEff ed { edFocus = FMenu
                             , edMenu = MenuState i True (firstSelectable (entriesFor ed i)) }
         Nothing -> noEff (leaveMenu ed)
@@ -4228,7 +4260,7 @@ handleSearchKey key ed = case edSearch ed of
       KAltChar 'r' | ssShowReplace ss -> runReplaceAll ed
       KAltChar 'h' -> noEff ed { edSearch = Just (S.clampCursor ss { ssShowReplace = not (ssShowReplace ss) }) }
       -- Any other Alt+letter opens its menu (over the search view, which stays up).
-      KAltChar c   -> case menuAccelFor c of
+      KAltChar c   -> case menuAccelShown ed c of
                         Just i  -> noEff ed { edFocus = FMenu
                                             , edMenu = MenuState i True (firstSelectable (entriesFor ed i)) }
                         Nothing -> noEff ed

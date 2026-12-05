@@ -27,7 +27,7 @@ import Cmedit.Editor
 import Cmedit.EditorEdit (applyTheme)
 import Cmedit.EditorState (Layout(..), computeLayout, Hint(..), hintItems, ImageBusy(..))
 import Cmedit.Manual (manualText)
-import Cmedit.Menu (MenuAction(..), MenuEntry(..), Menu(..), menuBar, mnemonicItemIn)
+import Cmedit.Menu (MenuAction(..), MenuEntry(..), Menu(..), MenuState(..), menuBar, mnemonicItemIn)
 import Cmedit.TextBuffer (fromText, bufferToText, LineEnding(..))
 import Cmedit.Render (Screen(..), Theme(..), renderEditor, themeFor)
 import Cmedit.TermTypes (VtEvent(..))
@@ -45,6 +45,7 @@ termPanelSpec check = do
   renderTests check
   vtWireTests check
   uiFixTests check
+  menuBarTests check
 
 ------------------------------------------------------------------------------
 -- Fixtures
@@ -692,3 +693,58 @@ uiFixTests check = do
      && accel (blocks { edFocus = FEdit, edTerm = (edTerm blocks) { tpFocused = False } }) MATermPrevCmd == Just "")
   where
     toggleMaximiseT e = fst (termAction MAMaximiseTerminal e)
+
+------------------------------------------------------------------------------
+-- File > Open Terminal Panel, and the Terminal menu off the bar until a
+-- terminal of ours exists.
+
+menuBarTests :: (String -> Bool -> IO ()) -> IO ()
+menuBarTests check = do
+  let ixOf t = head [ i | (i, m) <- zip [0 ..] menuBar, menuTitle m == t ]
+      termIx = ixOf "Te&rminal"
+      winIx = ixOf "&Window"
+      helpIx = ixOf "&Help"
+      fileIx = ixOf "&File"
+      barRow e = head (screenRows e)
+      onBar e = [ i | (i, _, _) <- menuBarSlots e ]
+      fileActs e = [ a | MEItem _ _ a <- entriesFor e fileIx ]
+      menuAt' e i = e { edFocus = FMenu, edMenu = MenuState i True 0 }
+  check "menubar: no Terminal menu before a terminal exists"
+    (not (menuShown base termIx) && termIx `notElem` onBar base
+     && not ("Terminal" `isInfixOf` barRow base) && "Help" `isInfixOf` barRow base)
+  check "menubar: the Terminal menu appears with a terminal"
+    (menuShown shell termIx && "Terminal" `isInfixOf` barRow shell)
+  check "menubar: Alt+R opens nothing without a terminal, the Terminal menu with one"
+    (edFocus (feed base [KAltChar 'r']) /= FMenu
+     -- (from the document: in a focused panel Alt+R is the child's)
+     && msMenuIx (edMenu (feed shell [toggleKey, KAltChar 'r'])) == termIx)
+  check "menubar: Right from Window skips the hidden menu"
+    (msMenuIx (edMenu (feed (menuAt' base winIx) [KArrow DRight noMods])) == helpIx
+     && msMenuIx (edMenu (feed (menuAt' shell winIx) [KArrow DRight noMods])) == termIx
+     && msMenuIx (edMenu (feed (menuAt' base helpIx) [KArrow DLeft noMods])) == winIx)
+  let helpCol = head [ c | (i, c, _) <- menuBarSlots base, i == helpIx ]
+      clicked = feed base [press 1 0 (helpCol + 1)]
+  check "menubar: a click where Help is drawn opens Help"
+    (edFocus clicked == FMenu && msMenuIx (edMenu clicked) == helpIx
+     && "Help" `isInfixOf` drop helpCol (barRow base))
+  check "menubar: File offers Open Terminal Panel with the terminal key"
+    (MAOpenTerminal `elem` fileActs base
+     && not (null [ () | MEItem _ k MAOpenTerminal <- entriesFor base fileIx, k == "Ctrl+`" ]))
+  let (opn, opnEffs) = termAction MAOpenTerminal base
+  check "menubar: Open Terminal Panel shows the panel and starts a shell"
+    (tpVisible (edTerm opn) && termCount (edTerm opn) == 1
+     && not (null [ () | EffTermSpawn{} <- opnEffs ]))
+  check "menubar: Open Terminal Panel keeps the keys in a focused panel"
+    (edFocus (fst (termAction MAOpenTerminal shell)) == FTerm)
+  let back = feed shell [toggleKey]
+  check "menubar: Open Terminal Panel focuses a showing panel"
+    (edFocus back /= FTerm && edFocus (fst (termAction MAOpenTerminal back)) == FTerm)
+  let hiddenP = fst (termAction MAHideTerminal shell)
+  check "menubar: Open Terminal Panel brings a hidden panel back"
+    (let e = fst (termAction MAOpenTerminal hiddenP)
+     in tpVisible (edTerm e) && edFocus e == FTerm && termCount (edTerm e) == 1)
+  check "menubar: a hidden panel's terminal keeps the menu on the bar"
+    (menuShown hiddenP termIx)
+  let noPty = base { edTerm = (edTerm base) { tpAvailable = False } }
+  check "menubar: without ptys the Terminal menu stays for the host split"
+    (menuShown noPty termIx && MAOpenTerminal `notElem` fileActs noPty)

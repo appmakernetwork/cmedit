@@ -78,6 +78,7 @@ data MenuAction
   | MAClearRetouchSource        -- ^ Clear the sampled Clone/Heal source (Heal returns to auto).
   -- The terminal panel (plan 0046).
   | MAToggleTerminal            -- ^ The @terminal-key@ (Ctrl+`): show and focus the panel, or move between it and the document.
+  | MAOpenTerminal              -- ^ File ▸ Open Terminal Panel: show and focus the panel (starting a terminal if there is none); never moves the keys away from it.
   | MANewTerminal               -- ^ Start another terminal (a tab in the panel).
   | MACloseTerminal             -- ^ Close the active terminal (asks first when a command is running).
   | MANextTerminal | MAPrevTerminal
@@ -122,6 +123,8 @@ menuBar =
       [ MEItem "&New"            "Ctrl+N" MANew
       , MEItem "&Open\x2026"     "Ctrl+O" MAOpen
       , MEItem "Open &Folder\x2026" "" MAOpenFolder
+      -- (the key shown is the configured @terminal-key@: 'relabelEntry')
+      , MEItem "Open Terminal &Panel" "Ctrl+`" MAOpenTerminal
       , MEItem "Go to F&ile\x2026" "Ctrl+P" MAQuickOpen
       , MEItem "&Save"           "Ctrl+S" MASave
       , MEItem "Save &As\x2026"  "Ctrl+Shift+S" MASaveAs
@@ -223,7 +226,9 @@ menuBar =
       , MEItem "&Previous File"   "Alt+," MAPrevFile
       ]
   -- The terminal panel. Every entry is pruned when the platform has no
-  -- pseudo-terminal except the host split.
+  -- pseudo-terminal except the host split. The menu itself is off the bar
+  -- until a terminal exists ('Cmedit.Editor.menuShown'); File ▸ Open
+  -- Terminal Panel and View ▸ Terminal start one.
   , Menu "Te&rminal"
       -- (every letter is used once, in every relabelled state: see
       -- 'Cmedit.Editor.relabelEntry' and 'Cmedit.EditorCouple.coupleRelabel';

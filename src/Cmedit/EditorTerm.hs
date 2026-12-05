@@ -219,6 +219,14 @@ termToggle ed
   | otherwise = focusPanel ed
   where tp = edTerm ed
 
+-- | File ▸ Open Terminal Panel: like the toggle, but it only ever brings
+-- the panel up and gives it the keys.
+termOpen :: Editor -> (Editor, [Effect])
+termOpen ed
+  | not (tpAvailable (edTerm ed)) = noEff (setStatus termUnavailableMsg ed)
+  | not (tpVisible (edTerm ed)) = showPanel ed
+  | otherwise = focusPanel ed
+
 -- | Show the panel and give it the keys; start a terminal if there is none.
 showPanel :: Editor -> (Editor, [Effect])
 showPanel ed0 =
@@ -317,6 +325,7 @@ termAction a ed =
 termActionCore :: MenuAction -> Editor -> (Editor, [Effect])
 termActionCore a ed = case a of
   MAToggleTerminal   -> termToggle ed
+  MAOpenTerminal     -> termOpen ed
   MAHostSplit        -> (ed, [EffHostSplit (termStartDir ed)])
   _ | not (tpAvailable (edTerm ed)) -> noEff (setStatus termUnavailableMsg ed)
   MANewTerminal      -> newTerminal ed
@@ -347,7 +356,7 @@ termFocusActions =
 -- | Every terminal action ('runAction' sends these to 'termAction').
 termActions :: [MenuAction]
 termActions =
-  [ MAToggleTerminal, MANewTerminal, MACloseTerminal, MANextTerminal, MAPrevTerminal
+  [ MAToggleTerminal, MAOpenTerminal, MANewTerminal, MACloseTerminal, MANextTerminal, MAPrevTerminal
   , MAMaximiseTerminal, MAHideTerminal, MAClearScrollback, MATermInterrupt, MATermKill
   , MATermSendSelection, MATermOpenOutput, MATermActivity, MAHostSplit
   , MATermTerminate, MATermPause, MATermResume
@@ -370,6 +379,7 @@ termEntryWanted ed a
   | a == MATermActivity = True
   | otherwise = case a of
       MAToggleTerminal   -> True
+      MAOpenTerminal     -> True
       MANewTerminal      -> True
       MACloseTerminal    -> hasTerm
       MANextTerminal     -> termCount tp > 1

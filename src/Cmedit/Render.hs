@@ -2339,12 +2339,11 @@ drawMenuBar :: Theme -> Editor -> Layout -> Surf s -> ST s ()
 drawMenuBar th ed lo arr = do
   let cols = loCols lo; rows = loRows lo; r = loMenuRow lo
   fillRow arr cols rows r (thMenuBar th)
-  go 1 (zip [0 ..] menuBar)
+  mapM_ draw (menuBarSlots ed)
   where
     cols = loCols lo; rows = loRows lo; r = loMenuRow lo
     active i = edFocus ed == FMenu && msMenuIx (edMenu ed) == i
-    go _ [] = pure ()
-    go col ((i, m) : rest) = do
+    draw (i, col, m) = do
       let (disp, mIdx) = parseMnemonic (menuTitle m)
           title = T.unpack disp
           len = length title
@@ -2352,7 +2351,6 @@ drawMenuBar th ed lo arr = do
       putCell arr cols rows r col (Cell ' ' st)
       drawStrU arr cols rows r (col + 1) st mIdx title   -- underline the mnemonic
       putCell arr cols rows r (col + 1 + len) (Cell ' ' st)
-      go (col + len + 3) rest
 
 ------------------------------------------------------------------------------
 -- Dropdown

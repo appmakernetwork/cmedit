@@ -200,7 +200,7 @@ render tz mono wall ram terms = T.pack (intercalate "\n" (map (cut reportWidth) 
   where
     ls = [ "# " ++ T.unpack reportTitle, "", summary, "" ]
          ++ (if null terms
-               then [ "No terminal is open \x2014 open one with View > Terminal.", "" ]
+               then [ "No terminal is open \x2014 open one with File > Open Terminal Panel.", "" ]
                else concatMap (termSection tz mono) terms)
          ++ [ "---"
             , "`Enter` jump to output \x00b7 `r` rerun \x00b7 `c` copy command \x00b7 "
