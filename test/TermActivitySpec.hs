@@ -156,7 +156,7 @@ sampleTests check = do
   check "act: its peak is the largest sample" (map crPeakRss runs == [300 * mib])
   check "act: the directory the shell started in is the command's" (map crCwd runs == ["/work"])
   -- shell marks (the stand-in emulator sends none; the real one will)
-  let marked = fst (termMarks (clockAt 30) 1 Nothing [(7, MarkExec (Just "echo hi"))] shell)
+  let marked = fst (termMarks (clockAt 30) 1 Nothing [(7, MarkExec (Just "echo hi") True)] shell)
       done = fst (termMarks (clockAt 31) 1 (Just (snap 31 (Just ("echo hi", mib)))) [(9, MarkDone (Just 3))] marked)
   check "act: a mark starts a command exactly"
     (fmap (\r -> (crCmd r, crLine r, crExact r)) (statsCurrent (stats1 marked)) == Just ("echo hi", Just 7, True))
@@ -231,7 +231,7 @@ headerTests check = do
 
 notifyTests :: (String -> Bool -> IO ()) -> IO ()
 notifyTests check = do
-  let run d st = CmdRun 1 "make -j8" "/w" 100 (Just (100 + d)) 0 st 0 0 0 0 0 Seq.empty Seq.empty [] Nothing True
+  let run d st = CmdRun 1 "make -j8" "/w" 100 (Just (100 + d)) 0 st 0 0 0 0 0 Seq.empty Seq.empty [] Nothing True True
   check "act: a long command that worked" (longRunNote 10 (run 134 (Just 0)) == Just "\x2713 make -j8 finished in 2m 14s")
   check "act: one that failed" (longRunNote 10 (run 134 (Just 2)) == Just "\x2717 make -j8 failed (exit 2) after 2m 14s")
   check "act: a short one is not announced" (isNothing (longRunNote 10 (run 9.9 (Just 0))))
@@ -252,7 +252,7 @@ notifyTests check = do
   -- Finding 4: a long command finishing via shell marks while the panel is
   -- hidden updates edStatus (the App.hs GotTerm branch checks edStatus change
   -- to trigger a repaint).
-  let hidMarks0 = fst (termMarks (clockAt 10) 1 Nothing [(0, MarkExec (Just "long-job"))]
+  let hidMarks0 = fst (termMarks (clockAt 10) 1 Nothing [(0, MarkExec (Just "long-job") True)]
                         (fst (runAction MAHideTerminal shell)))
       (hidMarks1, effsHM) = termMarks (clockAt 25) 1 Nothing [(1, MarkDone (Just 0))] hidMarks0
   check "act: hidden panel + shell marks sets edStatus for long command"
@@ -477,12 +477,29 @@ keyTests check = do
     (writes effsR == ["make -j8"] && edFocus typed == FTerm && "Typed, not run" `T.isPrefixOf` edStatus typed)
   -- with marks: exact, so it runs; Enter knows the output's line
   let out = fst (termOutput 1 (BS.concat (replicate 80 "line\r\n")) shell)
-      m1 = fst (termMarks (clockAt 40) 1 Nothing [(5, MarkExec (Just "echo hi"))] out)
+      m1 = fst (termMarks (clockAt 40) 1 Nothing [(5, MarkExec (Just "echo hi") True)] out)
       m2 = fst (termMarks (clockAt 41) 1 Nothing [(6, MarkDone (Just 0))] m1)
-      repM = withReport 42 m2
+      -- back at an empty prompt (the emulator's marks and cursor say so)
+      m3 = fst (termOutput 1 "\ESC]133;A\a$ \ESC]133;B\a" m2)
+      repM = withReport 42 m3
       onM = cursorTo (lineOf (isRow 1) repM) repM
       (rerun, effsM) = update (KChar 'r') onM
   check "act: r runs a command the shell reported" (writes effsM == ["echo hi\r"] && edFocus rerun == FTerm)
+  -- text at the prompt: not run over it
+  let repTyped = withReport 42 (fst (termOutput 1 "ls" m3))
+      (skipped, effsSk) = update (KChar 'r') (cursorTo (lineOf (isRow 1) repTyped) repTyped)
+  check "act: r never runs over text at the prompt"
+    (null (writes effsSk) && edStatus skipped == "Rerun skipped: the prompt has input")
+  -- a command line the integration did not authenticate is only typed
+  let u1 = fst (termMarks (clockAt 40) 1 Nothing [(5, MarkExec (Just "echo hi") False)] out)
+      u2 = fst (termOutput 1 "\ESC]133;A\a$ \ESC]133;B\a" (fst (termMarks (clockAt 41) 1 Nothing [(6, MarkDone (Just 0))] u1)))
+      repU = withReport 42 u2
+      (typedU, effsU) = update (KChar 'r') (cursorTo (lineOf (isRow 1) repU) repU)
+  check "act: r types an unverified command line without Enter"
+    (writes effsU == ["echo hi"] && "Typed, not run: the shell integration did not report" `T.isPrefixOf` edStatus typedU)
+  check "act: the report says the command line is unverified"
+    (let busyU = fst (termMarks (clockAt 43) 1 Nothing [(90, MarkExec (Just "sleep 9") False)] u2)
+     in any ("unverified" `T.isInfixOf`) (docLines (withReport 44 busyU)))
   let jumped = fst (update KEnter onM)
       t = activeTerm (edTerm jumped)
   check "act: Enter shows the panel scrolled to the command's output"
@@ -493,7 +510,7 @@ keyTests check = do
   check "act: Enter without a known line focuses the terminal and says why"
     (null effsJ && edFocus noLine == FTerm && "Without shell integration" `T.isPrefixOf` edStatus noLine)
   check "act: r refuses while that terminal runs something"
-    (let busy = fst (termMarks (clockAt 43) 1 Nothing [(90, MarkExec (Just "sleep 9"))] onM)
+    (let busy = fst (termMarks (clockAt 43) 1 Nothing [(90, MarkExec (Just "sleep 9") True)] onM)
          (e, effs) = update (KChar 'r') busy
      in null effs && "is running a command" `T.isInfixOf` edStatus e)
   -- k and K act on what the line's terminal runs

@@ -34,6 +34,10 @@ module Cmedit.Term
     -- * Private files
   , setPrivateMode
   , setPrivateFileMode
+  , pathStat
+  , currentUid
+  , mkdirPrivate
+  , writeNewPrivate
     -- * Local graphics transfer (kitty t=s / t=t)
   , KittyLocalKind(..)
   , writeKittyLocal
@@ -77,7 +81,7 @@ import System.Environment (lookupEnv)
 import System.IO
 import Text.Read (readMaybe)
 
-import Cmedit.TermTypes (PtySignal)
+import Cmedit.TermTypes (PtySignal, PathStat)
 
 type HANDLE = Ptr ()
 type DWORD  = Word32
@@ -299,6 +303,21 @@ setPrivateMode _ = pure ()
 
 setPrivateFileMode :: FilePath -> IO ()
 setPrivateFileMode _ = pure ()
+
+-- | The terminal panel's private directory needs POSIX ownership and mode
+-- bits; there is no terminal panel here ('ptySupported' is 'False'), so
+-- these refuse, and the driver makes no private directory.
+pathStat :: FilePath -> IO (Maybe PathStat)
+pathStat _ = pure Nothing
+
+currentUid :: IO Int
+currentUid = pure (-1)
+
+mkdirPrivate :: FilePath -> IO (Either String ())
+mkdirPrivate _ = pure (Left "no private directories on Windows")
+
+writeNewPrivate :: FilePath -> BS.ByteString -> IO (Either String ())
+writeNewPrivate _ _ = pure (Left "no private files on Windows")
 
 ------------------------------------------------------------------------------
 -- Local graphics transfer (kitty t=t auto-deleted temporary file)

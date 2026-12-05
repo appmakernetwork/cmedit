@@ -133,7 +133,7 @@ formatTests check = do
 rampRun :: TermStats
 rampRun =
   let child rss ticks = mkProc 200 shellPid 200 "make" "make all" ticks 10 (rss * mib) (rss * mib)
-      s0 = mark 10 42 (MarkExec (Just "  make all  ")) (mark 9.9 41 MarkInput (mark 9 41 MarkPrompt born))
+      s0 = mark 10 42 (MarkExec (Just "  make all  ") True) (mark 9.9 41 (MarkInput 0) (mark 9 41 MarkPrompt born))
       samples = [ (10.0, 10, 0), (10.05, 20, 5), (10.15, 40, 25), (10.35, 80, 45), (10.75, 100, 85), (11.75, 60, 135) ]
       s1 = foldl' (\st (t, rss, ticks) -> statsSample (snap t 200 [child rss ticks]) st) s0 samples
   in s1
@@ -175,31 +175,31 @@ markTests check = do
   let hwmRun = mark 22 60 (MarkDone (Just 0))
                  (statsSample (snap 21 300 [mkProc 300 shellPid 300 "cc1" "cc1 a.c" 50 20 (40 * mib) (130 * mib)])
                    (statsSample (snap 20 300 [mkProc 300 shellPid 300 "cc1" "cc1 a.c" 0 20 (30 * mib) (30 * mib)])
-                     (mark 20 59 (MarkExec (Just "cc a.c")) born)))
+                     (mark 20 59 (MarkExec (Just "cc a.c") True) born)))
   check "VmHWM is a floor for the peak" (map crPeakRss (statsRuns hwmRun) == [130 * mib])
   -- a pipeline: the sum is over all its processes
   let pipe t a b = snap t 400 [ mkProc 400 shellPid 400 "sort" "sort big" 0 30 (a * mib) (a * mib)
                               , mkProc 401 shellPid 400 "uniq" "uniq -c" 0 30 (b * mib) (b * mib) ]
       pipeRun = mark 33 70 (MarkDone (Just 0))
                   (statsSample (pipe 32 20 10) (statsSample (pipe 31 60 70) (statsSample (pipe 30 50 5)
-                    (mark 30 69 (MarkExec (Just "sort big | uniq -c")) born))))
+                    (mark 30 69 (MarkExec (Just "sort big | uniq -c") True) born))))
   check "a pipeline's peak is the largest sum (130 MiB), not one process's 70"
     (map crPeakRss (statsRuns pipeRun) == [130 * mib])
   check "its processes are listed by peak" (concatMap (map prName . crProcs) (statsRuns pipeRun) == ["uniq", "sort"])
   -- (55*1 + 130*1 + 30*1) / 3
   check "a pipeline's average is of the sums" (all (near 4 (215 / 3 * fromIntegral mib) . fromIntegral . crAvgRss) (statsRuns pipeRun))
   -- lost marks
-  let lost = mark 41 81 MarkPrompt (mark 40 80 (MarkExec (Just "true")) born)
+  let lost = mark 41 81 MarkPrompt (mark 40 80 (MarkExec (Just "true") True) born)
   check "a prompt ends a command whose end mark was lost, status unknown"
     (map crExit (statsRuns lost) == [Nothing] && not (statsBusy lost))
-  let twice = mark 51 91 (MarkExec (Just "b")) (mark 50 90 (MarkExec (Just "a")) born)
+  let twice = mark 51 91 (MarkExec (Just "b") True) (mark 50 90 (MarkExec (Just "a") True) born)
   check "a second MarkExec ends the first" (map crCmd (statsRuns twice) == ["a"] && fmap crCmd (statsCurrent twice) == Just "b")
   check "MarkDone with nothing running is ignored" (null (statsRuns (mark 5 1 (MarkDone (Just 0)) born)))
   -- no command line in the mark: the foreground process names it
   let anon = statsSample (snap 60 500 [mkProc 500 shellPid 500 "rsync" "rsync -a src dst" 0 60 mib mib])
-               (mark 60 95 (MarkExec Nothing) born)
+               (mark 60 95 (MarkExec Nothing False) born)
   check "a mark without a command line takes the foreground process's" (fmap crCmd (statsCurrent anon) == Just "rsync -a src dst")
-  check "ids count up" (map crId (statsRuns (mark 71 2 (MarkDone Nothing) (mark 70 2 (MarkExec (Just "x")) done))) == [2, 1])
+  check "ids count up" (map crId (statsRuns (mark 71 2 (MarkDone Nothing) (mark 70 2 (MarkExec (Just "x") True) done))) == [2, 1])
   check "statsEnd closes the running command" (map crExit (statsRuns (statsEnd 13 (Just 129) running)) == [Just 129])
 
 ------------------------------------------------------------------------------
@@ -211,7 +211,7 @@ cpuTests check = do
   -- command's own process (pid 200, started with the command at 10).
   let old ticks = mkProc 150 shellPid 150 "indexer" "indexer --watch" ticks 5 (300 * mib) (900 * mib)
       new ticks = mkProc 200 shellPid 200 "gcc" "gcc x.c" ticks 10 (50 * mib) (50 * mib)
-      s0 = mark 10 1 (MarkExec (Just "gcc x.c")) born
+      s0 = mark 10 1 (MarkExec (Just "gcc x.c") True) born
       s1 = statsSample (snap 10 200 [old 5000, new 0]) s0
       s2 = statsSample (snap 11 200 [old 5010, new 150]) s1
       s3 = statsSample (snap 13 200 [old 5010, new 250, mkProc 201 200 200 "as" "as -o x.o" 30 12.5 (8 * mib) (8 * mib)]) s2
@@ -277,7 +277,7 @@ heuristicTests check = do
       m2 = statsSample (snap 8 330 [mkProc 330 shellPid 330 "ls" "ls" 0 7.9 mib mib]) m1
   check "the first mark ends a heuristic command" (not (statsBusy m1) && length (statsRuns m1) == 3)
   check "after a mark, samples start nothing" (not (statsBusy m2) && statsHasMarks m2 && length (statsRuns m2) == 3)
-  let m3 = statsSample (snap 9 shellPid []) (mark 8.5 4 (MarkExec (Just "ls")) m2)
+  let m3 = statsSample (snap 9 shellPid []) (mark 8.5 4 (MarkExec (Just "ls") True) m2)
   check "after a mark, the shell in the foreground ends nothing" (statsBusy m3)
   -- no /proc: timing still works
   let bare t fg = ProcSnapshot t (wall0 + t) 100 shellPid (Just fg) [] 0 1
@@ -292,13 +292,13 @@ heuristicTests check = do
 oneProc :: Double -> Int -> Text -> Text -> Int -> Int -> Maybe Int -> TermStats -> TermStats
 oneProc start pid comm cmd rss ticksPerSec exit st0 =
   let p k = mkProc pid shellPid pid comm cmd (ticksPerSec * k) start (rss * mib) (rss * mib)
-      s1 = mark start 1 (MarkExec (Just cmd)) st0
+      s1 = mark start 1 (MarkExec (Just cmd) True) st0
       s2 = foldl' (\st k -> statsSample (snap (start + fromIntegral k) pid [p k]) st) s1 [0, 1, 2]
   in mark (start + 3) 2 (MarkDone exit) s2
 
 aggregateTests :: (String -> Bool -> IO ()) -> IO ()
 aggregateTests check = do
-  let st = mark 51 9 (MarkDone (Just 0)) (mark 50 9 (MarkExec (Just "FOO=1 /usr/bin/true --x"))
+  let st = mark 51 9 (MarkDone (Just 0)) (mark 50 9 (MarkExec (Just "FOO=1 /usr/bin/true --x") True)
              (oneProc 40 520 "grep" "grep -r x" 10 0 (Just 1)
                (oneProc 30 510 "cargo" "cargo build" 300 100 (Just 0)
                  (oneProc 20 500 "cargo" "cargo test" 100 50 (Just 101) born))))
@@ -323,7 +323,7 @@ aggregateTests check = do
 boundTests :: (String -> Bool -> IO ()) -> IO ()
 boundTests check = do
   let push st i = let t = fromIntegral (i :: Int)
-                  in mark (t + 0.5) i (MarkDone (Just 0)) (mark t i (MarkExec (Just (T.pack ("cmd" ++ show (i `mod` 2000))))) st)
+                  in mark (t + 0.5) i (MarkDone (Just 0)) (mark t i (MarkExec (Just (T.pack ("cmd" ++ show (i `mod` 2000)))) True) st)
       st = foldl' push (emptyStats 200) [1 .. 10000]
   check "10 000 commands into a cap of 200 leave 200" (length (statsRuns st) == 200)
   check "the newest are kept, newest first" (map crId (take 3 (statsRuns st)) == [10000, 9999, 9998])
@@ -333,7 +333,7 @@ boundTests check = do
   -- a long command: sparklines and the process table stay bounded
   let many = foldl' (\s i -> statsSample (snap (100 + fromIntegral i) 5000
                        [ mkProc (5000 + i * 3 + k) shellPid 5000 "cc1" "cc1" i (100 + fromIntegral i) ((1 + (i + k) `mod` 97) * mib) 0 | k <- [0, 1, 2] ]) s)
-               (mark 100 1 (MarkExec (Just "make -j3")) born) [0 .. 999 :: Int]
+               (mark 100 1 (MarkExec (Just "make -j3") True) born) [0 .. 999 :: Int]
   case statsCurrent many of
     Just r -> do
       check "a sparkline keeps the last 120 samples" (length (crRssSpark r) == sparkCap && length (crCpuSpark r) == sparkCap)
@@ -357,7 +357,7 @@ leakTests check = do
           where go s i | i >= to = pure s
                        | otherwise = step s i >>= \s' -> go s' (i + 1)
         live = gcdetails_live_bytes . gc <$> (performMajorGC >> getRTSStats)
-    s1 <- run (mark 10 1 (MarkExec (Just "make -j2")) born) 0 20000
+    s1 <- run (mark 10 1 (MarkExec (Just "make -j2") True) born) 0 20000
     l1 <- live
     s2 <- run s1 20000 100000
     l2 <- live
@@ -405,7 +405,7 @@ simSnap start tau sims =
 -- A whole command: its marks and its samples on the ramp.
 simRun :: Double -> Double -> Int -> Text -> Maybe Int -> [Sim] -> TermStats -> TermStats
 simRun start dur line cmd exit sims st0 =
-  let s1 = mark start line (MarkExec (Just cmd)) (mark (start - 0.4) line MarkInput (mark (start - 2) line MarkPrompt st0))
+  let s1 = mark start line (MarkExec (Just cmd) True) (mark (start - 0.4) line (MarkInput 0) (mark (start - 2) line MarkPrompt st0))
       s2 = foldl' (\st tau -> statsSample (simSnap start tau sims) st) s1 (ramp dur)
   in mark (start + dur) (line + 3) (MarkDone exit) s2
 
@@ -453,7 +453,7 @@ sampleStats =
                         , Sim (3101 + k * 2) (3100 + k * 2) "cc1" (T.pack ("/usr/libexec/gcc/x86_64-linux-gnu/14/cc1 -quiet src/mod" ++ show k ++ ".c -O2"))
                               (fromIntegral k * 0.3 + 0.1) (150 + fromIntegral k * 40) (rise (150 + fromIntegral k * 37)) 0.96 1 ]
                       | k <- [0 .. 7 :: Int] ]
-      s1 = mark 1000 230 (MarkExec (Just "make -j8")) (mark 999 229 MarkPrompt hist)
+      s1 = mark 1000 230 (MarkExec (Just "make -j8") True) (mark 999 229 MarkPrompt hist)
   in foldl' (\st tau -> statsSample (simSnap 1000 tau make) st) s1 (ramp 83.4)
 
 sampleNow :: Double
@@ -526,9 +526,9 @@ reportTests check = do
   -- long and wide text cannot break the layout
   let wideCmd = T.replicate 60 "\x6f22\x5b57 `x` | **b** "
       wideSt  = statsSample (snap 501 900 [mkProc 900 shellPid 900 "\x30d7\x30ed\x30b0\x30e9\x30e0\x540d\x524d\x9577\x3044" wideCmd 5 500 (10 * mib) (10 * mib)])
-                  (mark 500 5 (MarkExec (Just wideCmd))
-                    (mark 400 4 (MarkDone (Just 2)) (mark 300 3 (MarkExec (Just wideCmd))
-                      (mark 250 2 (MarkDone (Just 0)) (mark 200 1 (MarkExec (Just "a\tb\nc\ESC[31m")) born)))))
+                  (mark 500 5 (MarkExec (Just wideCmd) True)
+                    (mark 400 4 (MarkDone (Just 2)) (mark 300 3 (MarkExec (Just wideCmd) True)
+                      (mark 250 2 (MarkDone (Just 0)) (mark 200 1 (MarkExec (Just "a\tb\nc\ESC[31m") True) born)))))
       wideRep = renderReport 600 (wall0 + 600) 0
                   [ReportTerm (T.replicate 30 "\x7aef\x672b") (T.replicate 40 "/\x30c7\x30a3\x30ec\x30af\x30c8\x30ea") "/bin/bash" False wideSt]
   check "wide and long command lines stay within 100 cells" (widest wideRep <= reportWidth)
@@ -553,7 +553,7 @@ csvTests :: (String -> Bool -> IO ()) -> IO ()
 csvTests check = do
   let st = mark 12.5 2 (MarkDone (Just 3))
              (statsSample (snap 11 200 [mkProc 200 shellPid 200 "sh" "sh" 50 10 (7 * mib) (8 * mib)])
-               (statsMark 10 1765000000 1 (MarkExec (Just "echo \"a,b\"\nnext")) "/tmp/x y" born))
+               (statsMark 10 1765000000 1 (MarkExec (Just "echo \"a,b\"\nnext") True) "/tmp/x y" born))
       csv = reportCsv [ReportTerm "Term, one" "/" "/bin/bash" True st, ReportTerm "empty" "/" "/bin/sh" True born]
   check "csv: the header"
     (T.takeWhile (/= '\n') csv == "terminal,id,start,command,cwd,duration_s,exit,peak_rss_bytes,avg_rss_bytes,cpu_s,samples")
@@ -565,7 +565,7 @@ csvTests check = do
     (length (T.lines big) == 13 && "Terminal 1,1,2026-12-05T09:01:40Z,git status," `T.isPrefixOf` (T.lines big !! 1))
   check "csv: the running command is not in it" (not ("make -j8" `T.isInfixOf` big))
   check "csv: an unknown exit status is an empty field"
-    (",,0,0,0.00,0\n" `T.isSuffixOf` reportCsv [ReportTerm "t" "" "" True (mark 2 1 MarkPrompt (mark 1 1 (MarkExec (Just "x")) born))])
+    (",,0,0,0.00,0\n" `T.isSuffixOf` reportCsv [ReportTerm "t" "" "" True (mark 2 1 MarkPrompt (mark 1 1 (MarkExec (Just "x") True) born))])
 
 ------------------------------------------------------------------------------
 -- Shell integration
@@ -640,10 +640,10 @@ shellTests check = do
       writeFile (home </> ".bashrc") "CMEDIT_SPEC_RC=ran\nPROMPT_COMMAND='printf \"[pc:%s]\" \"$?\"'\nPS1='$ '\nHISTCONTROL=ignoreboth\n"
       -- interactive bash with stdin from a pipe writes its prompts to stderr
       let script = "exec \"$0\" --rcfile \"$1\" -i 2>&1"
-          input  = "echo hi\nfalse\necho \"a;b\\\\c\"\n\ncd 'w rk%dir'\necho rc=$CMEDIT_SPEC_RC term=$CMEDIT_TERM\n. \"$CMEDIT_SPEC_FILE\"\ntrue\nexit\n"
+          input  = "echo hi\nfalse\necho \"a;b\\\\c\"\n\ncd 'w rk%dir'\necho rc=$CMEDIT_SPEC_RC term=$CMEDIT_TERM\necho n=${CMEDIT_NONCE:-unset}\n. \"$CMEDIT_SPEC_FILE\"\ntrue\nexit\n"
           rcfile = igArgs bashIg !! 1
           env'   = [ ("HOME", home), ("PATH", "/usr/bin:/bin"), ("HOSTNAME", "spechost")
-                   , ("CMEDIT_SPEC_FILE", rcfile) ] ++ igEnv bashIg
+                   , ("CMEDIT_SPEC_FILE", rcfile), ("CMEDIT_NONCE", "n0nce42") ] ++ igEnv bashIg
       r <- try (readCreateProcessWithExitCode ((proc sh ["-c", script, bash, rcfile]) { env = Just env', cwd = Just home }) input)
       case r of
         Left (e :: SomeException) -> check ("bash end to end ran: " ++ show e) False
@@ -652,14 +652,16 @@ shellTests check = do
               ix needle = let (before, rest) = T.breakOn needle o in if T.null rest then Nothing else Just (T.length before)
               c = ix "\ESC]133;C\a"; d0 = ix "\ESC]133;D;0\a"; d1 = ix "\ESC]133;D;1\a"
           check "bash: C, then D;0, then D;1" (isJust c && c < d0 && d0 < d1)
-          check "bash: the command line before C" ("\ESC]633;E;echo hi\a\ESC]133;C\a" `T.isInfixOf` o)
-          check "bash: the command line is escaped as VS Code does" ("\ESC]633;E;echo \"a\\x3bb\\\\\\\\c\"\a" `T.isInfixOf` o)
+          check "bash: the command line before C, with the nonce" ("\ESC]633;E;echo hi;n0nce42\a\ESC]133;C\a" `T.isInfixOf` o)
+          check "bash: the nonce is gone from the environment children see" ("n=unset" `T.isInfixOf` o && not ("n=n0nce42" `T.isInfixOf` o))
+          check "bash: sourced again, the nonce is kept" ("\ESC]633;E;true;n0nce42\a" `T.isInfixOf` o)
+          check "bash: the command line is escaped as VS Code does" ("\ESC]633;E;echo \"a\\x3bb\\\\\\\\c\";n0nce42\a" `T.isInfixOf` o)
           check "bash: the prompt is wrapped in A and B" ("\ESC]133;A\a$ \ESC]133;B\a" `T.isInfixOf` o)
           check "bash: OSC 7 with the cwd, percent-encoded" ("\ESC]7;file://" `T.isInfixOf` o && "/home/w%20rk%25dir\a" `T.isInfixOf` o)
           check "bash: the user's .bashrc ran first and CMEDIT_TERM is set" ("rc=ran term=1" `T.isInfixOf` o)
           check "bash: the user's PROMPT_COMMAND still runs and sees the status" ("[pc:0]" `T.isInfixOf` o && "[pc:1]" `T.isInfixOf` o)
           check "bash: an empty line sends no C and no D"
-            (T.count "\ESC]133;C\a" o == 8 && T.count "\ESC]133;D;" o == 7)
+            (T.count "\ESC]133;C\a" o == 9 && T.count "\ESC]133;D;" o == 8)
           check "bash: sourced twice, the hooks still run once per prompt"
             (let afterTwice = snd (T.breakOnEnd "CMEDIT_SPEC_FILE" o)
              -- (readline may draw a prompt twice, so the prompt marks are not counted)

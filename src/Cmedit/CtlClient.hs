@@ -24,7 +24,7 @@ module Cmedit.CtlClient
   , readStdinBounded
   ) where
 
-import Control.Exception (SomeException, try)
+import Control.Exception (IOException, SomeException, try)
 import Control.Monad (forM)
 import Data.Maybe (isJust)
 import qualified Data.ByteString as BS
@@ -41,11 +41,15 @@ import Cmedit.TermCouple (ClientArgs(..), ClientItem(..), splitLineSuffix)
 
 -- | One frame from a stream: 'Nothing' at a clean end of stream before any
 -- byte (a probe that connected and left), 'Left' for a short, oversized or
--- broken frame. Never allocates more than the header says, and refuses a
--- header over 'maxCtlFrame' before reading the rest.
+-- broken frame. A header over 'maxCtlFrame' is refused before anything else
+-- is read, and the rest is read in chunks of at most 'ctlChunk' bytes, so
+-- what it holds is what has arrived, never what the header claims: a peer
+-- that announces 16 MiB and stalls costs a chunk, not 16 MiB.
 readCtlFrame :: Handle -> IO (Maybe (Either String ByteString))
 readCtlFrame h = do
-  r <- try (BS.hGet h ctlHeaderLen) :: IO (Either SomeException ByteString)
+  -- only I/O errors are answers: a timeout or a kill around the read
+  -- must reach its caller
+  r <- try (BS.hGet h ctlHeaderLen) :: IO (Either IOException ByteString)
   case r of
     Left e -> pure (Just (Left (show e)))
     Right hdr
@@ -54,11 +58,20 @@ readCtlFrame h = do
       | otherwise -> case ctlFrameLen hdr of
           Left e -> pure (Just (Left e))
           Right n -> do
-            r2 <- try (BS.hGet h (n - ctlHeaderLen)) :: IO (Either SomeException ByteString)
+            r2 <- try (readBody (n - ctlHeaderLen) []) :: IO (Either IOException (Maybe [ByteString]))
             pure $ Just $ case r2 of
               Left e -> Left (show e)
-              Right rest | BS.length rest < n - ctlHeaderLen -> Left "truncated frame"
-                         | otherwise -> Right (hdr <> rest)
+              Right Nothing -> Left "truncated frame"
+              Right (Just cs) -> Right (BS.concat (hdr : reverse cs))
+  where
+    readBody 0 acc = pure (Just acc)
+    readBody left acc = do
+      c <- BS.hGetSome h (min ctlChunk left)
+      if BS.null c then pure Nothing else readBody (left - BS.length c) (c : acc)
+
+-- | The most a frame read takes from the stream at once.
+ctlChunk :: Int
+ctlChunk = 64 * 1024
 
 -- | Write bytes and flush; 'False' when the other end has gone.
 writeCtl :: Handle -> ByteString -> IO Bool

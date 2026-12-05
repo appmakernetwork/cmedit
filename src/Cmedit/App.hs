@@ -1862,9 +1862,20 @@ eventLoop editorRef prevRef titleRef q drv _src = do
           syncPaused
           regen <- reportUpkeep (any isExit msgs)
           ed <- readIORef editorRef
-          when (termShowing ed || any isNote msgs || regen || edStatus ed /= edStatus edBefore) $
+          -- Repaint whenever something on screen can have changed, the panel
+          -- hidden or not: a file the socket opened, an edit a filter made,
+          -- the problem count, a note (a few counters and the status line,
+          -- never a walk of a document).
+          when (termShowing ed || any isNote msgs || regen || visibleSig ed /= visibleSig edBefore) $
             renderNow drv editorRef prevRef titleRef
-          armIdle >>= loop pollT mlint mjour
+          -- A file opened through the socket or a buffer a filter rewrote is
+          -- a new fingerprint: lint and the journal follow, as after a key.
+          if any isDocMsg msgs
+            then do
+              mlint' <- maybeArmLint mlint
+              mjour' <- maybeArmJournal mjour
+              armIdle >>= loop pollT mlint' mjour'
+            else armIdle >>= loop pollT mlint mjour
         -- A key: drain everything else already queued and apply the whole batch
         -- before a single repaint (so held keys / fast typing never lag).
         GotKey k -> do
@@ -1903,6 +1914,14 @@ eventLoop editorRef prevRef titleRef q drv _src = do
     isNote _ = True
     isExit (TMExit _ _) = True
     isExit _ = False
+    isDocMsg (TMCtl _ _) = True
+    isDocMsg (TMFilter _ _) = True
+    isDocMsg _ = False
+    -- What a repaint after terminal messages must notice besides the panel:
+    -- the document shown and its text, its problems, the focus and the
+    -- overlays, the status line.
+    visibleSig e = ( edDocId e, edDocSeq e, edEditSeq e, length (edDiags e), fileCount e
+                   , (edFocus e, isJust (edDialog e), isJust (edLoading e)), edStatus e )
     -- Regenerate the Terminal Activity report from the driver's clock when
     -- it is the active document and due (or @force@: its terminals
     -- changed). 'True' when it did.
@@ -1921,10 +1940,21 @@ eventLoop editorRef prevRef titleRef q drv _src = do
     syncTermSize = do
       ed <- readIORef editorRef
       let (ed1, effs) = termSyncSize ed
-          -- the coupling's derived state: a waiting client's tab, the
-          -- problem list's share of the errors read from output
-          (ed2, effs2) = coupleSync ed1
-      performEffects drv (effs ++ effs2) ed2 >>= writeIORef editorRef
+      performEffects drv effs ed1 >>= writeIORef editorRef
+      coupleUpkeep (maxCtlConns + 1)
+    -- The coupling's derived state: a waiting client's tab, the next queued
+    -- control-socket open once nothing loads, the problem list's share of
+    -- the errors read from output. An open that settled at once (a small
+    -- file, text) lets the next queued one go now; one that loads in the
+    -- background waits for its 'GotLoad'.
+    coupleUpkeep :: Int -> IO ()
+    coupleUpkeep n = do
+      ed <- readIORef editorRef
+      let (ed2, effs2) = coupleSync ed
+      ed3 <- performEffects drv effs2 ed2
+      writeIORef editorRef ed3
+      when (n > 1 && ctlQueued ed3 && length (pcCtlQueue (couple ed3)) < length (pcCtlQueue (couple ed))) $
+        coupleUpkeep (n - 1)
     syncPaused = do
       gone <- prunePaused (drvTerm drv)
       unless (null gone) $
@@ -2501,7 +2531,9 @@ perform drv eff ed = let loadQ = drvLoadQ drv in case eff of
   EffTermSpawn tid shell dir grid -> do
     r <- spawnTerm (drvTerm drv) (SpawnOpts (cfgTermIntegration (edConfig ed))) tid shell dir grid
     pure $ case r of
-      Right (pid, prog, dir') -> termSpawned tid pid prog dir' ed
+      Right st ->
+        let ed1 = termStarted tid (startPid st) (startProg st) (startDir st) (startNonce st) ed
+        in maybe ed1 (`setStatus` ed1) (startNote st)
       Left why -> termSpawnFailed tid why ed
 
   EffTermWrite tid bs -> ed <$ writeTerm (drvTerm drv) tid bs
@@ -2517,7 +2549,7 @@ perform drv eff ed = let loadQ = drvLoadQ drv in case eff of
     clk <- termClock (drvTerm drv)
     let busy = any (\w -> swId w == tid && swBusy w) (termSampleWants ed)
         ends = or [ True | (_, MarkDone _) <- marks ]
-        starts = or [ True | (_, MarkExec _) <- marks ]
+        starts = or [ True | (_, MarkExec _ _) <- marks ]
     msn <- if ends && (busy || starts) then termSampleNow (drvTerm drv) tid else pure Nothing
     let (ed1, effs) = termMarks clk tid msn marks ed
     performEffects drv effs ed1
@@ -2560,14 +2592,12 @@ perform drv eff ed = let loadQ = drvLoadQ drv in case eff of
           in performEffects drv effs ed1
         (LinkOpen, Nothing) -> pure (setStatus (T.pack ("No file " ++ p ++ (if null (lkCwd req) then "" else " in " ++ lkCwd req))) ed)
 
-  EffTermErrors tid cmd cwd errs -> do
-    let paths = nubOrd (map tePath errs)
-    found <- forM paths $ \p -> (,) p <$> resolveTermPath cwd p
-    let table = [ (p, fp) | (p, Just fp) <- found ]
-        errs' = [ e { tePath = fp } | e <- errs, Just fp <- [lookup (tePath e) table] ]
-    pure $ if null errs'
-      then setStatus "The locations in the output name no file that exists here" ed
-      else termErrorsResolved tid cmd errs' ed
+  -- Each distinct path once, at most 'maxErrPaths' of them (each is a stat
+  -- on this thread). An automatic scan (a command finished) that finds no
+  -- file leaves the status line alone: it may be saying how the command went.
+  EffTermErrors manual tid cmd cwd errs -> do
+    found <- forM (termErrPaths errs) $ \p -> (,) p <$> resolveTermPath cwd p
+    pure (termErrorsFound manual tid cmd errs [ (p, fp) | (p, Just fp) <- found ] ed)
 
   EffFilter gen cmd input dir -> ed <$ runFilter (drvTerm drv) gen cmd input dir
 

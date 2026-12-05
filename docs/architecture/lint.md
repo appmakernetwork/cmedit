@@ -44,6 +44,10 @@ shellcheck). `Cmedit.Lint` is a leaf (ConfigFile imports it for the `lint`
   `syncTermDiags` after every batch; a lint pass replaces only its own
   tools' diags (`lintResults` keeps the `LTerminal` ones), so the two
   sources sit side by side in the squiggles, the status count and F8.
+- An automatic scan (a finished command) whose paths name no existing
+  file changes nothing, the status bar included; only Errors from Output
+  (manual) says so. The driver looks up at most `maxErrPaths` distinct
+  paths per scan.
 - F8/Shift+F8 (`MANextProblem`/`MAPrevProblem`) use `problemJump` while
   terminal errors exist (across files, in error order), else the
   per-document `jumpNextDiag`/`jumpPrevDiag`.

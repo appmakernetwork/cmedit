@@ -275,6 +275,8 @@ runningSection tz mono rt cur live idW =
            , "   " ++ col 9 "elapsed" ++ col 13 (bold (dur (wallOf mono r)))
                ++ "since " ++ clock tz (crStartWall r) ++ " \x00b7 " ++ plural (crSamples r) "sample"
                ++ (if crExact r then "" else " \x00b7 no shell integration, times are estimates")
+               ++ (if crExact r && not (crTrusted r) && not (T.null (crCmd r))
+                     then " \x00b7 command line unverified" else "")
            , "   " ++ col 9 "memory" ++ col 13 (bold (num (bytes rssNow)))
                ++ "now \x00b7 " ++ colR 7 (num (bytes (crPeakRss r))) ++ " peak \x00b7 "
                ++ colR 7 (num (bytes (crAvgRss r))) ++ " average   "

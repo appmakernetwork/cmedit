@@ -2666,10 +2666,14 @@ data Effect
     -- ^ Resolve a link in a terminal's output against its directory: the
     -- driver answers a hover with 'termLinkResolved' and opens what an
     -- open names ('openMatch' for a file, the browser for a URL).
-  | EffTermErrors !Int !(Maybe Text) !FilePath ![TermErr]
+  | EffTermErrors !Bool !Int !(Maybe Text) !FilePath ![TermErr]
     -- ^ Locations read from terminal @id@'s output (the command, its
-    -- directory): the driver keeps those naming a file that exists, made
-    -- absolute, and answers 'termErrorsResolved'.
+    -- directory): the driver keeps those naming a file that exists (at most
+    -- 'maxErrPaths' distinct paths are looked at), made absolute, and
+    -- answers 'termErrorsResolved'. 'True': the user asked (Terminal ▸
+    -- Errors from Output), so finding no file says so; 'False': the scan
+    -- after a command finished, which never touches the status line for
+    -- nothing found.
   | EffFilter !Int !String !Text !FilePath
     -- ^ Filter Selection Through Command: generation, the command (run by
     -- the system shell), the text for its standard input, the directory;

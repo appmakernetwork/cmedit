@@ -57,6 +57,7 @@ import qualified Data.IntMap.Strict as IM
 import qualified Data.IntSet as IS
 import Data.List (find, sortBy)
 import qualified Data.Map.Strict as M
+import Data.Maybe (isJust)
 import Data.Ord (Down(..), comparing)
 import Data.Sequence (Seq)
 import qualified Data.Sequence as Seq
@@ -85,6 +86,9 @@ data CmdRun = CmdRun
   , crProcs     :: ![ProcSummary]   -- ^ By peak memory, largest first; at most 'maxRunProcs'.
   , crLine      :: !(Maybe Int)     -- ^ Absolute line of the command's output start.
   , crExact     :: !Bool            -- ^ Boundaries from shell integration, not the heuristic.
+  , crTrusted   :: !Bool
+    -- ^ 'crCmd' came from the shell integration, authenticated by the
+    -- terminal's nonce ('MarkExec'): only such a line is run again as is.
   } deriving (Eq, Show)
 
 -- | One process seen during a command.
@@ -168,6 +172,7 @@ data Cur = Cur
   , cuWall     :: !Double
   , cuLine     :: !(Maybe Int)
   , cuExact    :: !Bool
+  , cuTrusted  :: !Bool      -- the command line is authenticated (see 'crTrusted')
   , cuPgid     :: !Int       -- heuristic runs: the foreground group; else 0
   , cuBorn     :: !Double    -- a process that started after this belongs to the run
   , cuPeakSum  :: !Int
@@ -268,12 +273,13 @@ statsMark mono wall line mark cwd ts0 =
   let ts1 = statsSetCwd cwd ts0 { tsMarks = True }
   in case mark of
        MarkPrompt   -> finishCur mono Nothing ts1
-       MarkInput    -> finishCur mono Nothing ts1
+       MarkInput _  -> finishCur mono Nothing ts1
        MarkDone st  -> finishCur mono st ts1
-       MarkExec cmd ->
+       MarkExec cmd ok ->
          let ts2 = finishCur mono Nothing ts1
-             !c  = newCur (tsNextId ts2) (maybe T.empty cleanCmd cmd) (tsCwd ts2)
+             !c0 = newCur (tsNextId ts2) (maybe T.empty cleanCmd cmd) (tsCwd ts2)
                           mono wall (Just line) True 0 (mono - 0.5)
+             !c  = c0 { cuTrusted = ok && isJust cmd }
          in ts2 { tsCur = Just c, tsNextId = tsNextId ts2 + 1 }
 
 cleanCmd :: Text -> Text
@@ -282,7 +288,7 @@ cleanCmd = T.copy . T.take maxCmdChars . T.strip
 newCur :: Int -> Text -> Text -> Double -> Double -> Maybe Int -> Bool -> Int -> Double -> Cur
 newCur i cmd cwd mono wall line exact pgid born = Cur
   { cuId = i, cuCmd = cmd, cuCwd = cwd, cuStart = mono, cuWall = wall
-  , cuLine = line, cuExact = exact, cuPgid = pgid, cuBorn = born
+  , cuLine = line, cuExact = exact, cuTrusted = False, cuPgid = pgid, cuBorn = born
   , cuPeakSum = 0, cuHwm = 0, cuInt = 0, cuFirstT = mono, cuLastT = mono
   , cuLastRss = 0, cuCpu = 0, cuPeakCpu = 0, cuSamples = 0
   , cuRssSpark = Seq.empty, cuCpuSpark = Seq.empty, cuProcs = IM.empty }
@@ -312,7 +318,8 @@ curToRun mEnd st c =
        , crPeakRss = max (cuPeakSum c) (cuHwm c), crAvgRss = avg
        , crCpuSecs = cuCpu c, crPeakCpu = cuPeakCpu c, crSamples = cuSamples c
        , crRssSpark = Seq.reverse (cuRssSpark c), crCpuSpark = Seq.reverse (cuCpuSpark c)
-       , crProcs = procs, crLine = cuLine c, crExact = cuExact c }
+       , crProcs = procs, crLine = cuLine c, crExact = cuExact c
+       , crTrusted = cuTrusted c }
 
 forceList :: [a] -> ()
 forceList = foldl' (\u x -> x `seq` u) ()

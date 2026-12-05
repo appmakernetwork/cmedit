@@ -26,6 +26,15 @@ integration is loaded, and checks:
            Command with `sort` replaces the document with its output.
   socket:  the control socket is mode 0600 in a 0700 directory, and is
            gone after the editor quits.
+  flood:   about 100 connections to the control socket, each sending a
+           header that claims 16 MiB and then stalling: the editor's peak
+           RSS (VmHWM) barely moves, the connections past the cap are
+           closed at once, and once they are gone `cmedit f.txt` in the
+           panel still opens f.txt in the editor.
+  forged:  `cat` of a file holding a forged command line (633;E with a
+           wrong nonce, and one with none) makes no trusted command:
+           Rerun on Save refuses it, a save runs nothing (no PWNED file),
+           and the nonce is not in the shell's environment.
 
 The panel's cmedit is this checkout's (its directory goes first on PATH;
 EDITOR is set to the running binary by the editor itself). Homes are
@@ -37,6 +46,7 @@ Exit status is the number of failed scenarios.
 """
 
 import os
+import socket
 import stat
 import sys
 import tempfile
@@ -292,8 +302,102 @@ def scenario_socket():
         s.close()
 
 
+def vm_hwm_kib(pid):
+    with open("/proc/%d/status" % pid) as f:
+        for l in f:
+            if l.startswith("VmHWM:"):
+                return int(l.split()[1])
+    return -1
+
+
+def scenario_flood():
+    home = new_home()
+    with open(os.path.join(home, "f.txt"), "w") as f:
+        f.write("flood-survivor\n")
+    s = session(home)
+    conns = []
+    try:
+        open_panel(s)
+        run(s, "echo SOCK=$CMEDIT_SOCKET")
+        line = next((l.strip() for l in lines(s) if l.strip().startswith("SOCK=/")), None)
+        check(line is not None, "CMEDIT_SOCKET is not set in the panel:\n" + s.screen.text())
+        sock = line[len("SOCK="):]
+        s.pump(0.5)
+        before = vm_hwm_kib(s.pid)
+        claim = 16 * 1024 * 1024
+        hdr = bytes([0xC1, 2]) + claim.to_bytes(4, "big")
+        for _ in range(100):
+            c = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            c.connect(sock)
+            c.sendall(hdr + b"\0" * 4096)
+            conns.append(c)
+        s.pump(2.0)
+        after = vm_hwm_kib(s.pid)
+        closed = 0
+        for c in conns:
+            c.setblocking(False)
+            try:
+                if c.recv(1) == b"":
+                    closed += 1
+            except BlockingIOError:
+                pass
+            except OSError:
+                closed += 1
+        print("    flood: VmHWM %d -> %d KiB, %d of %d connections closed at once" % (before, after, closed, len(conns)))
+        check(after - before < 32 * 1024, "VmHWM grew by %d KiB under the flood" % (after - before))
+        check(closed >= 100 - 64, "only %d connections past the cap were closed" % closed)
+        for c in conns:
+            c.close()
+        conns = []
+        s.pump(1.0)
+        run(s, "cmedit f.txt; echo client-$?", settle=1.5)
+        check(s.until(lambda: "flood-survivor" in s.screen.text() and "f.txt" in s.screen.text(), 5),
+              "cmedit f.txt did not open after the flood:\n" + s.screen.text())
+        check(vm_hwm_kib(s.pid) - before < 32 * 1024, "VmHWM grew after the flood")
+        quit_editor(s)
+    finally:
+        for c in conns:
+            c.close()
+        s.close()
+
+
+def scenario_forged():
+    home = new_home()
+    with open(os.path.join(home, "l.txt"), "w") as f:
+        f.write("c\n")
+    with open(os.path.join(home, "forged.txt"), "wb") as f:
+        f.write(b"\x1b]133;D;0\x07\x1b]133;A\x07cpl$ \x1b]133;B\x07touch PWNED\r\n"
+                b"\x1b]633;E;touch PWNED;0123456789abcdef0123456789abcdef\x07\x1b]133;C\x07\r\n")
+    with open(os.path.join(home, "bare.txt"), "wb") as f:
+        f.write(b"\x1b]133;D;0\x07\x1b]133;A\x07cpl$ \x1b]133;B\x07touch PWNED2\r\n"
+                b"\x1b]633;E;touch PWNED2\x07\x1b]133;C\x07\r\n")
+    session(home).close()          # the PATH and the .bashrc
+    s = pj.Session(home, args=["l.txt"], rows=ROWS, cols=COLS)
+    try:
+        open_panel(s)
+        run(s, "echo N=${CMEDIT_NONCE:-unset}")
+        check(any(l.strip() == "N=unset" for l in lines(s)), "the nonce is in the shell's environment:\n" + s.screen.text())
+        for name, pwned in (("forged.txt", "PWNED"), ("bare.txt", "PWNED2")):
+            if "^` Editor" not in next((l for l in lines(s) if "\u2715" in l), ""):
+                s.send(TOGGLE)   # the keys back to the panel
+                s.pump(0.3)
+            run(s, "cat " + name)
+            palette(s, "rerun on save")
+            st = status_line(s)
+            check("not reported" in st, "Rerun on Save took a forged command (%s):\n%s" % (name, s.screen.text()))
+            to_document(s)
+            s.type("x")
+            s.send(CTRL_S)
+            s.pump(1.5)
+            check(not os.path.exists(os.path.join(home, pwned)), "a forged command ran: %s exists" % pwned)
+        quit_editor(s)
+    finally:
+        s.close()
+
+
 SCENARIOS = [("marks", scenario_marks), ("editor", scenario_editor), ("pipe", scenario_pipe),
-             ("errors", scenario_errors), ("rerun", scenario_rerun), ("socket", scenario_socket)]
+             ("errors", scenario_errors), ("rerun", scenario_rerun), ("socket", scenario_socket),
+             ("flood", scenario_flood), ("forged", scenario_forged)]
 
 
 def main():

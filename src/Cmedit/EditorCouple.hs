@@ -19,6 +19,7 @@
 module Cmedit.EditorCouple where
 
 import qualified Data.ByteString as BS
+import Data.Containers.ListUtils (nubOrd)
 import Data.Foldable (toList)
 import Data.List (nub, sortOn)
 import qualified Data.Map.Strict as M
@@ -41,7 +42,7 @@ import Cmedit.TextBuffer
 import Cmedit.Types
 import Cmedit.VtKeys (encodePaste)
 import Cmedit.VtScreen
-import Cmedit.Width (colToDisplay)
+import Cmedit.Width (colToDisplay, strCells, takeCells)
 
 import Cmedit.EditorState
 import Cmedit.EditorEdit
@@ -119,7 +120,7 @@ blockFinished tid b ed = case termById tid (edTerm ed) of
         sameCmd = pcErrCmd (couple ed) == Just (tid, cbCmd b) && not (null (pcErrors (couple ed)))
         ed1 = rerunReport tid b ed
     in if not (null errs) && (failed || any loud errs)
-         then (ed1, [EffTermErrors tid (cbCmd b) (tmCwd t) errs])
+         then (ed1, [EffTermErrors False tid (cbCmd b) (tmCwd t) errs])
          else if sameCmd && not failed
            then noEff (setStatus (cmdName (cbCmd b) <> ": no problems now") (clearTermErrors ed1))
            else noEff ed1
@@ -136,6 +137,26 @@ termErrorsResolved tid cmd errs ed
   | otherwise =
       let ed1 = setCouple (\c -> c { pcErrors = errs, pcErrDiags = errDiags errs, pcErrCmd = Just (tid, cmd) }) ed
       in syncTermDiags (setStatus (cmdName cmd <> ": " <> errSummary errs <> " \x2014 F8 goes to the next") ed1)
+
+-- | The distinct paths an error list names, at most 'maxErrPaths': what
+-- the driver looks up for 'EffTermErrors' (a log naming one file a
+-- thousand times costs one lookup; one naming ten thousand files, a
+-- hundred).
+termErrPaths :: [TermErr] -> [FilePath]
+termErrPaths = take maxErrPaths . nubOrd . map tePath
+
+-- | The driver's answer to 'EffTermErrors' @manual@: the paths it found
+-- (as printed, resolved). Only the errors in those files are kept. None
+-- found is said only when the user asked (Errors from Output); an
+-- automatic scan after a command that happened to print @x:1:@ lines
+-- leaves the status bar alone.
+termErrorsFound :: Bool -> Int -> Maybe Text -> [TermErr] -> [(FilePath, FilePath)] -> Editor -> Editor
+termErrorsFound manual tid cmd errs found ed =
+  let table = M.fromList found
+      errs' = [ e { tePath = fp } | e <- errs, Just fp <- [M.lookup (tePath e) table] ]
+  in if null errs'
+       then (if manual then setStatus "The locations in the output name no file that exists here" ed else ed)
+       else termErrorsResolved tid cmd errs' ed
 
 clearTermErrors :: Editor -> Editor
 clearTermErrors ed = syncTermDiags (setCouple (\c -> c { pcErrors = [], pcErrDiags = M.empty, pcErrCmd = Nothing }) ed)
@@ -173,7 +194,7 @@ errorsFromOutput ed = case activeTerm (edTerm ed) of
         errs = parseErrors txt
     in if null errs
          then noEff (setStatus "No file:line locations in the output" (clearTermErrors ed))
-         else (setStatus "Reading the locations\x2026" ed, [EffTermErrors (tmId t) cmd (tmCwd t) errs])
+         else (setStatus "Reading the locations\x2026" ed, [EffTermErrors True (tmId t) cmd (tmCwd t) errs])
 
 -- | F8 / Shift+F8 (Find ▸ Next / Previous Problem). Within the active
 -- document it goes through its problems (the linters' and the output's)
@@ -239,27 +260,67 @@ termProblemsAvailable ed = not (M.null (pcErrDiags (couple ed)))
 -- the command that piped it ('openTextDoc'). Either is acknowledged at
 -- once; a waiting client's connection stays open until the tab closes
 -- ('ctlSweep').
-ctlRequest :: Int -> CtlReq -> Editor -> (Editor, [Effect])
-ctlRequest cid req ed =
-  let (edR, effsR) = case req of
+--
+-- One open at a time: while a load runs (or requests wait before this
+-- one) the request is queued ('pcCtlQueue') and 'coupleSyncWith' takes it
+-- once nothing loads, because a second open would cancel the first's load
+-- (@cmedit a.pdf b.pdf@ would never show a.pdf). @dismiss@ closes what is
+-- over the document first (a dialog, a menu, a popup), as Esc would: the
+-- hub passes its own ('Cmedit.Editor.ctlRequest').
+ctlRequestWith :: (Editor -> Editor) -> Int -> CtlReq -> Editor -> (Editor, [Effect])
+ctlRequestWith dismiss cid req ed
+  | ctlBusy ed =
+      if length (pcCtlQueue (couple ed)) >= maxCtlQueue
+        then (ed, [EffCtlReply cid (CtlErr "the editor is busy with other requests") True])
+        else ( setCouple (\c -> c { pcCtlQueue = pcCtlQueue c ++ [(cid, req)] }) ed
+             , [EffCtlReply cid CtlOk (not (ctlWaits req))] )
+  | otherwise =
+      let (ed1, effs) = ctlApply dismiss cid req ed
+      in (ed1, effs ++ [EffCtlReply cid CtlOk (not (ctlWaits req))])
+
+-- | Must a request wait its turn: a load is running, or others are queued?
+ctlBusy :: Editor -> Bool
+ctlBusy ed = isJust (edLoading ed) || not (null (pcCtlQueue (couple ed)))
+
+ctlWaits :: CtlReq -> Bool
+ctlWaits r = case r of
+  CtlOpen _ _ w -> w
+  CtlText _ _ w -> w
+
+-- | Carry out a request (already acknowledged, or acknowledged by the
+-- caller after this).
+ctlApply :: (Editor -> Editor) -> Int -> CtlReq -> Editor -> (Editor, [Effect])
+ctlApply dismiss cid req ed0 =
+  let ed = dismiss ed0
+      (edR, effsR) = case req of
         CtlOpen path ml wait ->
           let (ed1, effs) = case ml of
                 Just l -> openMatch path (max 0 (l - 1)) 0 0 ed
                 Nothing -> case findOpenIndex path ed of
                   Just k -> noEff (switchToFile k (pushNavIfFar (Just path) origin ed))
                   Nothing -> (pushNavIfFar (Just path) origin ed, [EffOpen path])
-          in ( addWait wait cid (WaitPath path) ed1 { edFocus = FEdit }
-             , effs ++ [EffCtlReply cid CtlOk (not wait)] )
+          in (addWait wait (WaitPath path) ed1 { edFocus = FEdit }, effs)
         CtlText title txt wait ->
           let ttl = if T.null (T.strip title) then pipeTitle (runningCmd ed) else title
               ed1 = openTextDoc ttl txt ed
-          in ( addWait wait cid (WaitDoc (edDocId ed1)) ed1
-             , [EffCtlReply cid CtlOk (not wait)] )
+          in (addWait wait (WaitDoc (edDocId ed1)) ed1, [])
       (edF, effsF) = syncTermFocusReport (syncTermFocus edR)
   in (edF, effsF ++ effsR)
   where
-    addWait w c k e | w = setCouple (\x -> x { pcWaits = pcWaits x ++ [CtlWait c k False] }) e
-                    | otherwise = e
+    addWait w k e | w = setCouple (\x -> x { pcWaits = pcWaits x ++ [CtlWait cid k False] }) e
+                  | otherwise = e
+
+-- | The next queued request, once nothing loads ('Nothing': none to take).
+ctlTakeQueued :: (Editor -> Editor) -> Editor -> Maybe (Editor, [Effect])
+ctlTakeQueued dismiss ed
+  | isJust (edLoading ed) = Nothing
+  | otherwise = case pcCtlQueue (couple ed) of
+      [] -> Nothing
+      ((cid, req) : rest) -> Just (ctlApply dismiss cid req (setCouple (\c -> c { pcCtlQueue = rest }) ed))
+
+-- | Requests are queued and nothing loads: 'coupleSyncWith' has one to take.
+ctlQueued :: Editor -> Bool
+ctlQueued ed = not (null (pcCtlQueue (couple ed))) && isNothing (edLoading ed)
 
 -- | Derived after every batch: a waiting client whose tab has closed is
 -- told so ('CtlClosed') and the keys go back to the panel it typed in;
@@ -290,12 +351,17 @@ ctlSweep ed = case pcWaits (couple ed) of
       WaitPath p -> T.pack ("could not open " ++ p)
       WaitDoc _ -> "could not show the text"
 
--- | Everything derived after a batch: the clients' tabs, the problem list.
-coupleSync :: Editor -> (Editor, [Effect])
-coupleSync ed =
+-- | Everything derived after a batch: the clients' tabs, the next queued
+-- request once nothing loads (its effects run after this, so the sweep
+-- comes first: a wait just added must not be judged before its open has
+-- run), the problem list. The driver calls it again while 'ctlQueued' says
+-- an open settled at once and more wait.
+coupleSyncWith :: (Editor -> Editor) -> Editor -> (Editor, [Effect])
+coupleSyncWith dismiss ed =
   let (ed1, effs1) = ctlSweep ed
-      (ed2, effsF) = syncTermFocusReport (syncTermFocus (syncTermDiags ed1))
-  in (ed2, effsF ++ effs1)
+      (ed1', effsQ) = fromMaybe (ed1, []) (ctlTakeQueued dismiss ed1)
+      (ed2, effsF) = syncTermFocusReport (syncTermFocus (syncTermDiags ed1'))
+  in (ed2, effsF ++ effs1 ++ effsQ)
 
 ------------------------------------------------------------------------------
 -- Output as a document
@@ -362,7 +428,7 @@ sendSelection ed0
               let Pos l _ = edCursor ed0
                   next = Pos (min (lineCount (edBuffer ed0) - 1) (l + 1)) 0
               in (getLine' l (edBuffer ed0), ed0 { edCursor = next, edSelAnchor = Nothing, edDesiredCol = 0 })
-          body = T.dropWhileEnd (== '\n') (T.filter (\c -> c == '\n' || c == '\t' || c >= ' ') txt)
+          body = T.dropWhileEnd (== '\n') (typeable "\n\t" txt)
           focusBack e = e { edFocus = docFocus e }
       in case activeTerm (edTerm ed1) of
            Just t | termAlive t ->
@@ -422,6 +488,10 @@ filterDone gen res ed = case pcFilterAt (couple ed) of
          Right out
            | edDocId ed1 /= docId || edEditSeq ed1 /= seq' ->
                setStatus "The document changed while the command ran \x2014 nothing was replaced" ed1
+           -- a view over the buffer (the table view) would be rewritten
+           -- behind its back
+           | not (bufferShowing ed1) ->
+               setStatus "The text is not showing any more \x2014 nothing was replaced" ed1
            | edReadOnly ed1 -> setStatus "File is read-only" ed1
            | otherwise ->
                let a = Pos al ac
@@ -441,30 +511,47 @@ filterDone gen res ed = case pcFilterAt (couple ed) of
 -- Rerun on Save
 
 -- | Terminal ▸ Rerun on Save: on, the active terminal's last command
--- (by the marks) is typed again after every save, when its shell is at a
--- prompt; off again with the same entry.
+-- (by the marks) is typed again after every save, when its shell waits at
+-- an empty prompt; off again with the same entry. Only a command line the
+-- shell integration reported (authenticated by the terminal's nonce,
+-- 'cbTrusted') is taken: any program's output can claim a command. The
+-- status line shows the whole line it will type (cut to the bar with an
+-- ellipsis), not a prefix.
 toggleRerun :: Editor -> Editor
 toggleRerun ed = case pcRerun (couple ed) of
   Just _ -> setStatus "Rerun on Save is off" (setCouple (\c -> c { pcRerun = Nothing, pcRerunRun = False }) ed)
   Nothing -> case activeTerm (edTerm ed) of
-    Just t | Just cmd <- lastFinished (tmBlocks t) >>= cbCmd, not (T.null (T.strip cmd)) ->
-      setStatus ("Rerun on Save: \x201c" <> T.take 60 cmd <> "\x201d runs again after every save")
-        (setCouple (\c -> c { pcRerun = Just (tmId t, T.copy cmd) }) ed)
+    Just t | Just b <- lastFinished (tmBlocks t), Just cmd0 <- cbCmd b, not (T.null (T.strip cmd0)) ->
+      let cmd = typeable "" cmd0
+          room = max 20 (loCols (computeLayout ed) - 40)
+      in if not (cbTrusted b)
+           then setStatus "Rerun on Save: the last command line was not reported by cmedit's shell integration" ed
+           else setStatus ("Rerun on Save: \x201c" <> cutCells room cmd <> "\x201d runs again after every save")
+                  (setCouple (\c -> c { pcRerun = Just (tmId t, T.copy cmd) }) ed)
     _ -> setStatus "Rerun on Save needs a command that has finished in this terminal (with shell integration)" ed
 
+-- | At most @n@ cells of @t@, an ellipsis marking a cut.
+cutCells :: Int -> Text -> Text
+cutCells n t =
+  let s = T.unpack t
+  in if strCells s <= n then t else T.pack (takeCells (max 0 (n - 1)) s) <> "\x2026"
+
 -- | After a save: type the command again where it ran, if that shell is
--- waiting at a prompt (never over a running command).
+-- waiting at an empty prompt (never over a running command, never after
+-- text typed at the prompt).
 rerunOnSave :: Editor -> (Editor, [Effect])
 rerunOnSave ed = case pcRerun (couple ed) of
   Nothing -> noEff ed
   Just (tid, cmd) -> case termById tid (edTerm ed) of
     Just t | termAlive t -> case blockAtPrompt (tmBlocks t) of
-      Just True ->
-        let line = T.filter (>= ' ') cmd
-        in ( setStatus ("Rerunning " <> T.take 60 line <> "\x2026")
-               (setCouple (\c -> c { pcRerunRun = True }) (modifyPanel (mapTermId tid snapLive) ed))
-           , [EffTermWrite tid (encodePaste defaultVtModes line <> "\r")] )
-      _ -> noEff (setStatus (T.take 60 cmd <> " is still running \x2014 not run again") ed)
+      Just True
+        | termPromptEmpty t ->
+            let line = typeable "" cmd
+            in ( setStatus ("Rerunning " <> cutCells 60 line)
+                   (setCouple (\c -> c { pcRerunRun = True }) (modifyPanel (mapTermId tid snapLive) ed))
+               , [EffTermWrite tid (encodePaste defaultVtModes line <> "\r")] )
+        | otherwise -> noEff (setStatus "Rerun skipped: the prompt has input" ed)
+      _ -> noEff (setStatus (cutCells 60 cmd <> " is still running \x2014 not run again") ed)
     _ -> noEff (setStatus "Rerun on Save is off: its terminal has closed"
                   (setCouple (\c -> c { pcRerun = Nothing, pcRerunRun = False }) ed))
 

@@ -293,6 +293,10 @@ module Cmedit.Editor
   , module Cmedit.TermCouple
   , module Cmedit.EditorTerm
   , module Cmedit.EditorCouple
+  , ctlRequest
+  , coupleSync
+  , ctlDismiss
+  , csvReadOnlyDisabled
   , termShowing
   , termWantsFocus
   , termGridOf
@@ -621,6 +625,7 @@ import Cmedit.Image (Image(..), ImgMode(..), renderImage, viewFit)
 import Cmedit.Link (urlSpans)
 import Cmedit.Syntax (HlCache, CommentSyntax(..), langComment, langForPath)
 import Cmedit.Lint (Linter(..), Diag(..), linters)
+import Cmedit.CtlProto (CtlReq)
 
 import Cmedit.EditorState
 import Cmedit.EditorEdit
@@ -1474,8 +1479,12 @@ pruneEntries :: Editor -> [MenuEntry] -> [MenuEntry]
 pruneEntries ed = map (coupleRelabel ed . relabelEntry ed)
                     . dropRevert . dropCloseFolder . dropSaveAll . dropImageFind . dropDelete
                     . dropNextProblem . dropLineOps . dropFileProps . dropToggles . dropTV
-                    . dropEditImage . dropImageEditActions . dropPictureText . dropTerm
+                    . dropEditImage . dropImageEditActions . dropPictureText . dropTerm . dropCsvReadOnly
   where
+    -- A read-only table: nothing that writes a cell ('csvReadOnlyDisabled').
+    dropCsvReadOnly es
+      | csvReadOnly ed = tidySeps (filter (\case MEItem _ _ a -> a `notElem` csvReadOnlyDisabled; _ -> True) es)
+      | otherwise = es
     -- The terminal panel's entries that mean nothing now (no terminal, one
     -- terminal, a hidden panel, no pseudo-terminals) and the H2/H3 slots.
     dropTerm = tidySeps . filter (\case MEItem _ _ a | a `elem` termActions || a == MAFilterSelection -> termEntryWanted ed a
@@ -1660,6 +1669,18 @@ archiveViewFlow ed = case edPath ed of
          | containerListing ed ->
              (ed { edStatus = "Reading the document\x2026" }, [EffContainerView p False])
   _ -> noEff ed { edStatus = "This file has no archive view" }
+
+-- | Actions refused in the table view of a read-only document (a read-only
+-- file, the table @cmd | cmedit -@ shows): everything that would change a
+-- cell or the table's order. Copy, Find and Go To work.
+csvReadOnlyDisabled :: [MenuAction]
+csvReadOnlyDisabled =
+  [ MACut, MAPaste, MADelete, MAUndo, MARedo, MAReplace, MASortColumn ]
+
+-- | Is a read-only document showing in the table view (a workbook has its
+-- own, stricter, list)?
+csvReadOnly :: Editor -> Bool
+csvReadOnly ed = isJust (edCsv ed) && edReadOnly ed && isNothing (edSheets ed)
 
 -- | Actions refused in a ZIP-container reading view (DOCX, EPUB, XLSX).
 --
@@ -1882,6 +1903,10 @@ runActionCore a ed0 =
               Nothing -> noEff ed
      else if containerViewActive ed && a `elem` containerDisabledActions
        then noEff ed { edStatus = T.pack (containerRefusal ed) }
+     -- The table view of a read-only document: the shortcuts are inert
+     -- like the pruned menu entries.
+     else if csvReadOnly ed && a `elem` csvReadOnlyDisabled
+       then noEff ed { edStatus = "File is read-only" }
      else case a of
        MANew        -> noEff (newFileFlow ed)
        MAToggleTerminal -> termAction a ed
@@ -2801,6 +2826,32 @@ hitDialogButton btns innerX innerW c =
   in case [ i | (i, lo', hi') <- go start btns, c >= lo', c < hi' ] of
        (i : _) -> Just i
        []      -> Nothing
+
+-- | A control-socket request (a @cmedit@ in a terminal), with what is over
+-- the document closed first ('ctlDismiss').
+ctlRequest :: Int -> CtlReq -> Editor -> (Editor, [Effect])
+ctlRequest = ctlRequestWith ctlDismiss
+
+-- | The coupling's derived state after a batch (the driver's
+-- 'Cmedit.EditorCouple.coupleSyncWith', with 'ctlDismiss' for a queued open).
+coupleSync :: Editor -> (Editor, [Effect])
+coupleSync = coupleSyncWith ctlDismiss
+
+-- | Before a control-socket open switches documents: a dialog is closed as
+-- Esc would close it (Settings puts back what it previewed, a prompt is
+-- cancelled), and the menus, the Open browser and the popups go, so
+-- nothing is left drawn over the new document with no way to reach it.
+ctlDismiss :: Editor -> Editor
+ctlDismiss ed0 =
+  let ed1 = case edDialog ed0 of
+        Just d | dlgKind d == DKSettings -> cancelSettings ed0
+               | otherwise -> cancelDialog ed0
+        Nothing -> ed0
+      ed2 = if isJust (edBrowser ed1) then closeBrowser ed1 else ed1
+  in ed2 { edMenu = closedMenu, edCtxMenu = Nothing, edComplete = Nothing, edQuickOpen = Nothing
+         , edDefPick = Nothing, edSearchMode = False
+         , edFocus = if edFocus ed2 `elem` [FMenu, FDialog, FBrowser, FDefPick, FQuickOpen, FSearch]
+                       then FEdit else edFocus ed2 }
 
 cancelDialog :: Editor -> Editor
 cancelDialog ed =
@@ -4449,8 +4500,42 @@ completeMouse me cp ed
 handleCsvKey :: Key -> CsvView -> Editor -> (Editor, [Effect])
 handleCsvKey key v ed
   | isJust (edSheets ed) = handleSheetKey key v ed
+  | edReadOnly ed        = handleCsvReadOnly key v ed
   | Csv.isEditing v      = handleCsvEdit key v ed
   | otherwise            = handleCsvNav key v ed
+
+-- | Keys in the table view of a read-only document (a read-only file,
+-- @cmd | cmedit -@'s table): navigation, selection, copy, find and the
+-- drags are 'handleCsvNav''s; every key that would change a cell is
+-- swallowed with a note, as in a workbook ('handleSheetKey'). A cell edit
+-- somehow open (a double click starts one) is dropped. The menus are
+-- pruned of the same ('csvReadOnlyDisabled') and 'runAction' refuses them.
+handleCsvReadOnly :: Key -> CsvView -> Editor -> (Editor, [Effect])
+handleCsvReadOnly key v0 ed0 =
+  let v = if Csv.isEditing v0 then Csv.cancelEdit v0 else v0
+      ed = if Csv.isEditing v0 then csvPut v ed0 else ed0
+      readOnlyNote = noEff ed { edStatus = "File is read-only" }
+  in case key of
+       KChar _         -> readOnlyNote
+       KEnter          -> readOnlyNote
+       KModEnter       -> readOnlyNote
+       KBackspace      -> readOnlyNote
+       KDelete _       -> readOnlyNote
+       KPaste _        -> readOnlyNote
+       KFn 2 _         -> readOnlyNote
+       KAltChar '\DEL' -> readOnlyNote           -- delete column
+       KCtrlChar 'x'   -> readOnlyNote
+       KCtrlChar 'v'   -> readOnlyNote
+       KCtrlChar 'z'   -> readOnlyNote
+       KCtrlChar 'y'   -> readOnlyNote
+       KArrow _ m | hasAlt m -> readOnlyNote      -- Alt+arrows insert/delete rows and columns
+       KMouse _ ->
+         -- a double click would open the cell for editing
+         let (ed1, effs) = handleCsvNav key v ed
+         in case edCsv ed1 of
+              Just v1 | Csv.isEditing v1 -> (csvPut (Csv.cancelEdit v1) ed1, effs)
+              _ -> (ed1, effs)
+       _ -> handleCsvNav key v ed
 
 -- | Keys in an open workbook's grid ("Cmedit.Xlsx").
 --

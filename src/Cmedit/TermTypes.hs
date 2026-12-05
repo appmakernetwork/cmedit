@@ -21,6 +21,8 @@ module Cmedit.TermTypes
     -- * Process samples
   , ProcSample(..)
   , ProcSnapshot(..)
+    -- * The private directory's checks
+  , PathStat(..)
   ) where
 
 import qualified Data.ByteString as BS
@@ -68,8 +70,13 @@ defaultVtModes = VtModes
 -- to the same marks).
 data ShellMark
   = MarkPrompt                -- ^ 133;A: a prompt starts.
-  | MarkInput                 -- ^ 133;B: the prompt ended, the user types the command.
-  | MarkExec !(Maybe Text)    -- ^ 133;C (or 633;E then C): the command runs; its command line when known.
+  | MarkInput !Int            -- ^ 133;B: the prompt ended, the user types the command from this column (of the mark's line).
+  | MarkExec !(Maybe Text) !Bool
+    -- ^ 133;C (or 633;E then C): the command runs; its command line when
+    -- known, and whether that line is authenticated: its 633;E carried the
+    -- terminal's nonce ('Cmedit.VtScreen.vtSetNonce'), so the shell
+    -- integration sent it and not a program's output. An unauthenticated line
+    -- is shown but never typed back into a shell.
   | MarkDone !(Maybe Int)     -- ^ 133;D[;status]: the command finished.
   deriving (Eq, Show)
 
@@ -117,4 +124,13 @@ data ProcSnapshot = ProcSnapshot
   , snProcs     :: ![ProcSample]  -- ^ The shell and all its descendants.
   , snMemTotal  :: !Int           -- ^ Bytes of RAM (MemTotal); 0 when unknown.
   , snCpus      :: !Int           -- ^ Online CPUs; at least 1.
+  } deriving (Eq, Show)
+
+-- | What @lstat@ says about a path, for the checks on the terminal panel's
+-- private directory ("Cmedit.TermDrv.privateDir"): never follows a symlink.
+data PathStat = PathStat
+  { pstDir   :: !Bool   -- ^ A directory (and not a symlink to one).
+  , pstLink  :: !Bool   -- ^ A symbolic link.
+  , pstOwner :: !Int    -- ^ Owner uid.
+  , pstMode  :: !Int    -- ^ Permission bits (@st_mode & 07777@).
   } deriving (Eq, Show)

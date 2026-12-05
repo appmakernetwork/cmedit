@@ -629,6 +629,35 @@ termSpawned tid pid prog dir ed =
   in modifyPanel (mapTermId tid (\t -> t { tmStatus = TSRunning pid, tmShell = prog, tmCwd = dir, tmInteg = integ
                                          , tmStats = statsSetCwd (T.pack dir) (tmStats t) })) ed
 
+-- | 'termSpawned' as the driver calls it, with what it did about the shell
+-- integration: the nonce the integration was started with, which the
+-- emulator checks every OSC 633;E command line against ('vtSetNonce'), or
+-- 'Nothing' when the shell started plain (another shell, the setting off,
+-- or a private directory that could not be made safely), and then there is
+-- no mark gutter either.
+termStarted :: Int -> Int -> FilePath -> FilePath -> Maybe T.Text -> Editor -> Editor
+termStarted tid pid prog dir mnonce ed =
+  modifyPanel (mapTermId tid (\t -> t { tmInteg = isJust mnonce
+                                      , tmScreen = vtSetNonce (maybe BS.empty TE.encodeUtf8 mnonce) (tmScreen t) }))
+    (termSpawned tid pid prog dir ed)
+
+-- | Text the editor types into a shell as keys (no bracketed paste around
+-- it): no C0 control but those in @keep@, no DEL, no C1, so nothing in it
+-- can act as Enter, an escape sequence or an editing key.
+typeable :: String -> T.Text -> T.Text
+typeable keep = T.filter (\c -> c `elem` keep || (c >= ' ' && c /= '\DEL' && not (c >= '\x80' && c < '\xa0')))
+
+-- | Is terminal @t@'s shell waiting at an empty prompt (by its marks and
+-- the emulator's cursor and line: 'promptEmpty')? 'False' on the alternate
+-- screen or with the cursor hidden.
+termPromptEmpty :: Terminal -> Bool
+termPromptEmpty t =
+  let s = tmScreen t
+  in not (vtAltActive s) && case vtCursor s of
+       Just (r, c) -> let l = liveTop s + r
+                      in promptEmpty (tmBlocks t) (l, c) (maybe T.empty fst (vtLineText s l))
+       Nothing -> False
+
 termSpawnFailed :: Int -> String -> Editor -> Editor
 termSpawnFailed tid why ed =
   setStatus (T.pack ("Cannot start the terminal: " ++ why))
@@ -1106,10 +1135,14 @@ reportRerun ra r ed = case raRef ra of
       | statsBusy (tmStats t) -> noEff (setStatus (T.pack (raName ra ++ " is running a command")) ed)
       | otherwise ->
           let ed1 = modifyPanel (mapTermId tid snapLive) (revealTerm tid ed)
-              bytes = TE.encodeUtf8 (T.filter (\ch -> ch >= ' ' && ch /= '\DEL') (crCmd r))
-          in if crExact r
-               then (ed1, [EffTermWrite tid (bytes <> "\r")])
-               else ( setStatus "Typed, not run: without shell integration the command line is an estimate \x2014 check it, then Enter" ed1
+              bytes = TE.encodeUtf8 (typeable "" (crCmd r))
+          in if crExact r && crTrusted r
+               then if termPromptEmpty t
+                      then (ed1, [EffTermWrite tid (bytes <> "\r")])
+                      else noEff (setStatus "Rerun skipped: the prompt has input" ed1)
+               else ( setStatus (if crExact r
+                                   then "Typed, not run: the shell integration did not report this command line \x2014 check it, then Enter"
+                                   else "Typed, not run: without shell integration the command line is an estimate \x2014 check it, then Enter") ed1
                     , [EffTermWrite tid bytes] )
     Nothing -> noEff ed
 
@@ -1173,7 +1206,9 @@ termJumpCmd dir ed = case activeTerm (edTerm ed) of
 
 -- | The command block whose prompt is on a row of the panel's grid.
 blockOnRow :: Terminal -> Int -> Maybe CmdBlock
-blockOnRow t r = blockAt (viewLine t r) (tmBlocks t)
+blockOnRow t r
+  | vtAltActive (tmScreen t) = Nothing   -- the rows show a full-screen program, not the blocks
+  | otherwise = blockAt (viewLine t r) (tmBlocks t)
 
 -- | A click on a block's mark selects its output (whole lines).
 selectBlockOutput :: CmdBlock -> Editor -> Editor
@@ -1188,7 +1223,9 @@ selectBlockOutput b ed = case (cbOutput b, cbEnd b) of
 -- failed?) per command block whose prompt is on screen. ✓ success, ✗
 -- failure, ● running, · finished with no status.
 termGutterMarks :: Terminal -> Int -> [(Int, Char, Maybe Bool)]
-termGutterMarks t rows =
+termGutterMarks t rows
+  | vtAltActive (tmScreen t) = []   -- the alternate screen hides the blocks' rows
+  | otherwise =
   let top = viewLine t 0
       bs = blocksInView top (top + rows - 1) (tmBlocks t)
       glyph b | blockRunning b = Just ('\x25cf', Nothing)
@@ -1202,7 +1239,7 @@ termGutterMarks t rows =
 -- | Rows of the panel's scroll bar that mark a failed command.
 termFailMarks :: Editor -> [Int]
 termFailMarks ed = case (activeTerm (edTerm ed), termScrollBar ed) of
-  (Just t, Just (_, top, h, total, _)) | total > 0 ->
+  (Just t, Just (_, top, h, total, _)) | total > 0, not (vtAltActive (tmScreen t)) ->
     let first = vtFirstAbs (tmScreen t)
         rowOf l = top + min (h - 1) (((l - first) * h) `div` total)
     in dedupe [ rowOf (cbPrompt b) | b <- toList (tmBlocks t), blockFailed b, cbPrompt b >= first ]
@@ -1235,10 +1272,13 @@ termLinkAt t r c
           from = c - length (takeWhile same (reverse (take c cells)))
           to = c + length (takeWhile same (drop c cells))
       pure (line, from, to, tgt)
+    -- on the alternate screen (less, top) the text is what it shows, not
+    -- the primary screen's line behind it
     textLink = do
-      (txt, _) <- vtLineText scr line
+      txt <- if vtAltActive scr then Just (cellsText cells) else fst <$> vtLineText scr line
       lc <- linkAtCell txt c
       pure (line, charToCell txt (lcFrom lc), charToCell txt (lcTo lc), lcTarget lc)
+    cellsText cs = T.concat [ T.cons (cellChar x) (cellComb x) | x <- cs, cellChar x /= '\0' ]   -- a wide glyph's continuation
 
 -- | What the hover hint says for a link ("Ctrl+Click to open …").
 linkLabel :: LinkTarget -> T.Text

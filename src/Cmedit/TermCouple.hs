@@ -6,7 +6,8 @@
 -- shows piped tabular text in the table view.
 --
 -- A leaf: boot libraries, "Cmedit.TermTypes", "Cmedit.Link",
--- "Cmedit.Lint" (for 'Severity'), "Cmedit.History" and "Cmedit.Width".
+-- "Cmedit.Lint" (for 'Severity'), "Cmedit.History", "Cmedit.Width" and
+-- "Cmedit.CtlProto" (for the queued requests).
 -- Nothing here does IO; the driver resolves paths ('teAlts', 'lcAlts')
 -- against the terminal's directory and keeps only those that exist.
 module Cmedit.TermCouple
@@ -16,6 +17,7 @@ module Cmedit.TermCouple
   , blockRunning
   , blockFailed
   , blockAtPrompt
+  , promptEmpty
   , blocksInView
   , blockAt
   , blockSummary
@@ -23,6 +25,7 @@ module Cmedit.TermCouple
     -- * The panel's coupling state
   , PanelCouple(..)
   , emptyCouple
+  , maxCtlQueue
   , TermHover(..)
   , HoverTarget(..)
   , CtlWait(..)
@@ -32,6 +35,7 @@ module Cmedit.TermCouple
   , parseErrors
   , maxTermErrs
   , maxErrScanLines
+  , maxErrPaths
   , errDiags
   , errSummary
     -- * Links in output
@@ -57,6 +61,7 @@ module Cmedit.TermCouple
   , pipeTitle
   ) where
 
+import qualified Data.ByteString as BS
 import Data.Char (isAlphaNum, isDigit, isSpace, toLower)
 import Data.List (isPrefixOf, sortOn)
 import qualified Data.Map.Strict as M
@@ -65,14 +70,18 @@ import Data.Sequence (Seq)
 import qualified Data.Sequence as Seq
 import Data.Text (Text)
 import qualified Data.Text as T
+import qualified Data.Text.Encoding as TE
+import qualified Data.Text.Encoding.Error as TEE
 import Text.Read (readMaybe)
+
+import Cmedit.CtlProto (CtlReq)
 
 import Cmedit.History (pushHist)
 import Cmedit.Link (urlSpans)
 import Cmedit.Lint (Diag(..), LinterId(..), Severity(..))
 import Cmedit.TermStats (fmtDuration)
 import Cmedit.TermTypes (ShellMark(..))
-import Cmedit.Width (charWidth)
+import Cmedit.Width (glyphCells)
 
 ------------------------------------------------------------------------------
 -- Command blocks
@@ -89,10 +98,16 @@ data CmdBlock = CmdBlock
   , cbCmd    :: !(Maybe Text)   -- ^ The command line (633;E; absent for lines the history ignored).
   , cbStart  :: !(Maybe Double)
   , cbEndT   :: !(Maybe Double)
+  , cbInputCol :: !Int          -- ^ The column of 'cbInput' where typing starts (133;B).
+  , cbTrusted :: !Bool
+    -- ^ 'cbCmd' is authenticated (its 633;E carried the terminal's nonce):
+    -- only such a line is ever typed back into the shell (Rerun on Save).
+    -- Any program's output can send the marks, so an unauthenticated line is
+    -- what that output claims and is shown as such.
   } deriving (Eq, Show)
 
 fresh :: Int -> CmdBlock
-fresh l = CmdBlock l Nothing Nothing Nothing Nothing Nothing Nothing Nothing
+fresh l = CmdBlock l Nothing Nothing Nothing Nothing Nothing Nothing Nothing 0 False
 
 -- | Fold one mark into a terminal's blocks (newest first, at most @cap@).
 --
@@ -106,11 +121,12 @@ blockMark cap now line mark bs = case mark of
     Just b | isNothing (cbOutput b) -> replace (fresh line)
            | isNothing (cbEnd b) -> push (fresh line) (replace b { cbEnd = Just line, cbEndT = Just now })
     _ -> push (fresh line) bs
-  MarkInput -> case newest of
-    Just b | isNothing (cbOutput b) -> replace b { cbInput = Just line }
-    _ -> push (fresh line) { cbInput = Just line } bs
-  MarkExec cmd ->
-    let run b = b { cbOutput = Just line, cbCmd = fmap (T.copy . T.take 2000) cmd, cbStart = Just now }
+  MarkInput col -> case newest of
+    Just b | isNothing (cbOutput b) -> replace b { cbInput = Just line, cbInputCol = max 0 col }
+    _ -> push (fresh line) { cbInput = Just line, cbInputCol = max 0 col } bs
+  MarkExec cmd ok ->
+    let run b = b { cbOutput = Just line, cbCmd = fmap (T.copy . T.take 2000) cmd, cbStart = Just now
+                  , cbTrusted = ok && isJust cmd }
     in case newest of
          Just b | isNothing (cbOutput b) -> replace (run b)
          _ -> push (run (fresh line)) bs
@@ -138,6 +154,18 @@ blockAtPrompt bs = case Seq.lookup 0 bs of
   Nothing -> Nothing
   Just b -> Just (not (blockRunning b))
 
+-- | Is the shell waiting at an /empty/ prompt? The newest block is a prompt
+-- whose input mark (133;B) came and that ran nothing yet, and the cursor
+-- (absolute line, column) is where the input starts with nothing after it
+-- on its line (@lineText@: that line's text). Text typed at the prompt
+-- (@rm -rf @), a right-hand prompt, a cursor elsewhere: not empty, so
+-- nothing is typed after it.
+promptEmpty :: Seq CmdBlock -> (Int, Int) -> Text -> Bool
+promptEmpty bs (cl, cc) lineText = case Seq.lookup 0 bs of
+  Just b | isNothing (cbOutput b), Just il <- cbInput b ->
+    il == cl && cc == cbInputCol b && charToCell lineText (T.length lineText) <= cc
+  _ -> False
+
 -- | The blocks whose prompt line lies in @[lo, hi]@ (newest first).
 blocksInView :: Int -> Int -> Seq CmdBlock -> [CmdBlock]
 blocksInView lo hi bs = [ b | b <- foldr (:) [] (Seq.takeWhileL ((>= lo) . cbPrompt) bs), cbPrompt b <= hi ]
@@ -153,7 +181,7 @@ lastFinished bs = listToMaybe [ b | b <- foldr (:) [] bs, isJust (cbEnd b) ]
 -- | "make -j8 · exit 2 · 12.4 s" (or "· running 3.1 s", given the time now).
 blockSummary :: Double -> CmdBlock -> Text
 blockSummary now b =
-  let cmd = maybe "(command)" (T.take 80) (cbCmd b)
+  let cmd = maybe "(command)" (\c -> T.take 80 c <> (if cbTrusted b then "" else " (unverified)")) (cbCmd b)
       dur = case (cbStart b, cbEndT b) of
         (Just s, Just e) -> [fmtDuration (e - s)]
         (Just s, Nothing) | now > 0 -> ["running " <> fmtDuration (now - s)]
@@ -206,10 +234,20 @@ data PanelCouple = PanelCouple
     -- ^ The filter running: the document id, its edit counter then, and the
     -- range (line, column) its output replaces.
   , pcFilterHist :: !(Seq Text)     -- ^ Commands given to Filter Selection, newest first (bounded).
+  , pcCtlQueue :: ![(Int, CtlReq)]
+    -- ^ Control-socket requests (connection id, request) waiting for the
+    -- open before them to settle, oldest first: one load at a time, since a
+    -- second open would cancel the first's ('ctlSweep' takes the next once
+    -- nothing loads). At most 'maxCtlQueue'; each was acknowledged when queued.
   } deriving (Eq, Show)
 
 emptyCouple :: PanelCouple
-emptyCouple = PanelCouple Nothing [] M.empty Nothing [] Nothing False 0 Nothing Seq.empty
+emptyCouple = PanelCouple Nothing [] M.empty Nothing [] Nothing False 0 Nothing Seq.empty []
+
+-- | Bound on 'pcCtlQueue' (the driver serves at most 64 connections at once,
+-- so this is a backstop).
+maxCtlQueue :: Int
+maxCtlQueue = 128
 
 ------------------------------------------------------------------------------
 -- Errors in output
@@ -232,6 +270,11 @@ maxTermErrs = 500
 -- | Lines of output scanned at most (the last ones).
 maxErrScanLines :: Int
 maxErrScanLines = 5000
+
+-- | Distinct paths the driver resolves for one scan at most (each is a
+-- @stat@ on the event loop's thread); errors in further files are dropped.
+maxErrPaths :: Int
+maxErrPaths = 100
 
 -- | Errors whose paths the driver resolved (absolute, existing), by file,
 -- as diagnostics of the 'LTerminal' source, sorted by position.
@@ -434,14 +477,18 @@ data LinkReq = LinkReq
 linkFromOsc8 :: Text -> Maybe LinkTarget
 linkFromOsc8 u
   | Just r <- T.stripPrefix "file://" u =
-      let path = T.dropWhile (/= '/') r
-      in if T.null path then Nothing else Just (LinkPath (pctDecode (T.unpack path)) Nothing Nothing)
+      let path = pctDecode (T.unpack (T.dropWhile (/= '/') r))
+      in if null path || any (\c -> c < ' ' || c == '\DEL' || (c >= '\x80' && c < '\xa0')) path
+           then Nothing else Just (LinkPath path Nothing Nothing)
   | any (`T.isPrefixOf` T.toLower u) ["http://", "https://"] = Just (LinkUrl u)
   | otherwise = Nothing
   where
-    pctDecode ('%' : a : b : rest) | Just n <- hex2 a b = toEnum n : pctDecode rest
-    pctDecode (c : rest) = c : pctDecode rest
-    pctDecode [] = []
+    -- %XX are bytes of the path's UTF-8 (caf%C3%A9 is café), decoded
+    -- leniently: a stray byte becomes U+FFFD
+    pctDecode = T.unpack . TE.decodeUtf8With TEE.lenientDecode . BS.pack . bytes
+    bytes ('%' : a : b : rest) | Just n <- hex2 a b = fromIntegral n : bytes rest
+    bytes (c : rest) = BS.unpack (TE.encodeUtf8 (T.singleton c)) ++ bytes rest
+    bytes [] = []
     hex2 a b = (\x y -> x * 16 + y) <$> hexv a <*> hexv b
     hexv c | isDigit c = Just (fromEnum c - fromEnum '0')
            | c >= 'a' && c <= 'f' = Just (fromEnum c - fromEnum 'a' + 10)
@@ -504,20 +551,21 @@ linkAtCell line col =
   let i = cellToChar line col
   in listToMaybe [ c | c <- linkCandidates line, i >= lcFrom c, i < lcTo c ]
 
--- | The character a cell column falls on (wide glyphs take two cells; a
--- column past the end maps past the end).
+-- | The character a cell column falls on (wide glyphs take two cells, a
+-- combining mark none: 'glyphCells', the one rule; a column past the end
+-- maps past the end).
 cellToChar :: Text -> Int -> Int
 cellToChar line col = go 0 0 (T.unpack line)
   where
     go i _ [] = i + 1
     go i c (x : xs)
-      | col < c + w = i
+      | w > 0 && col < c + w = i
       | otherwise = go (i + 1) (c + w) xs
-      where w = max 1 (charWidth x)
+      where w = glyphCells c x
 
 -- | The first cell of a character offset.
 charToCell :: Text -> Int -> Int
-charToCell line i = sum [ max 1 (charWidth x) | x <- T.unpack (T.take i line) ]
+charToCell line i = T.foldl' (\c x -> c + glyphCells c x) 0 (T.take i line)
 
 -- | Ways to read a path as printed, the likeliest first: as is, and
 -- without git's @a/@ and @b/@ prefixes.

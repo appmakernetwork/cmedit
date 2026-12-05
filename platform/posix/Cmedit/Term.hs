@@ -24,6 +24,10 @@ module Cmedit.Term
     -- * Private files
   , setPrivateMode
   , setPrivateFileMode
+  , pathStat
+  , currentUid
+  , mkdirPrivate
+  , writeNewPrivate
     -- * Local graphics transfer (kitty t=s / t=t)
   , KittyLocalKind(..)
   , writeKittyLocal
@@ -54,7 +58,7 @@ module Cmedit.Term
 import Control.Concurrent
   ( MVar, ThreadId, modifyMVar, newMVar, readMVar, threadDelay
   , threadWaitRead, threadWaitWrite, withMVar )
-import Control.Exception (SomeException, bracket, throwTo, try, AsyncException(UserInterrupt))
+import Control.Exception (SomeException, bracket, finally, throwTo, try, AsyncException(UserInterrupt))
 import Control.Monad (unless, void, when)
 import Data.Bits ((.&.), shiftR)
 import qualified Data.ByteString as BS
@@ -78,10 +82,13 @@ import System.Environment (lookupEnv)
 import System.IO
 import System.IO.Error (eofErrorType, mkIOError)
 import System.IO.Unsafe (unsafePerformIO)
+import System.Posix.Directory (createDirectory)
 import System.Posix.Files
   ( FileStatus, getSymbolicLinkStatus, isSymbolicLink, isDirectory, isRegularFile
-  , fileSize, setFileMode )
-import System.Posix.IO (fdToHandle, stdInput, stdOutput)
+  , fileSize, setFileMode, fileOwner, fileMode )
+import System.Posix.IO
+  ( fdToHandle, stdInput, stdOutput, openFd, OpenMode(WriteOnly), OpenFileFlags(..), defaultFileFlags )
+import System.Posix.User (getEffectiveUserID)
 import System.Posix.Process (getProcessID)
 import System.Posix.Signals
 import System.Posix.Signals.Exts (windowChange)
@@ -89,7 +96,7 @@ import System.Posix.Terminal
 import System.Posix.Types (CSsize(..), Fd(..))
 import Text.Read (readMaybe)
 
-import Cmedit.TermTypes (PtySignal(..))
+import Cmedit.TermTypes (PtySignal(..), PathStat(..))
 
 foreign import ccall unsafe "cmedit_get_winsize"
   c_get_winsize :: CInt -> Ptr CInt -> Ptr CInt -> IO CInt
@@ -313,6 +320,44 @@ setPrivateFileMode :: FilePath -> IO ()
 setPrivateFileMode path = do
   r <- try (setFileMode path 0o600) :: IO (Either SomeException ())
   pure (either (const ()) id r)
+
+-- | What @lstat@ says about a path (a symlink is reported as one, never
+-- followed); 'Nothing' when there is nothing there or it cannot be read.
+pathStat :: FilePath -> IO (Maybe PathStat)
+pathStat path = do
+  r <- try (getSymbolicLinkStatus path) :: IO (Either SomeException FileStatus)
+  pure $ case r of
+    Left _ -> Nothing
+    Right st -> Just PathStat
+      { pstDir = isDirectory st && not (isSymbolicLink st)
+      , pstLink = isSymbolicLink st
+      , pstOwner = fromIntegral (fileOwner st)
+      , pstMode = fromIntegral (fileMode st) .&. 0o7777 }
+
+-- | The effective user id.
+currentUid :: IO Int
+currentUid = fromIntegral <$> getEffectiveUserID
+
+-- | @mkdir(path, 0700)@: a new directory only, made in one step with its
+-- owner's mode (an existing name is a 'Left', never reused), then set to
+-- exactly @0700@ in case the umask took the owner's bits. The caller makes
+-- it only inside a directory nobody else can write to, and checks it with
+-- 'pathStat' afterwards.
+mkdirPrivate :: FilePath -> IO (Either String ())
+mkdirPrivate path = do
+  r <- try (createDirectory path 0o700 >> setFileMode path 0o700) :: IO (Either SomeException ())
+  pure (either (Left . show) Right r)
+
+-- | Write a new file, mode @0600@: @O_CREAT | O_EXCL | O_NOFOLLOW@, so an
+-- existing name (a symlink planted there included) is a 'Left' and nothing
+-- is written through it.
+writeNewPrivate :: FilePath -> BS.ByteString -> IO (Either String ())
+writeNewPrivate path bytes = do
+  r <- try (do fd <- openFd path WriteOnly defaultFileFlags
+                       { creat = Just 0o600, exclusive = True, nofollow = True, cloexec = True }
+               h <- fdToHandle fd
+               (hSetBinaryMode h True >> BS.hPut h bytes) `finally` hClose h) :: IO (Either SomeException ())
+  pure (either (Left . show) Right r)
 
 ------------------------------------------------------------------------------
 -- Local graphics transfer (kitty t=s POSIX shared memory)

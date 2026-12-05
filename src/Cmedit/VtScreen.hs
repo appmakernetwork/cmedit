@@ -47,6 +47,7 @@ module Cmedit.VtScreen
   , vtTextRange
   , vtAllText
   , vtSetColors
+  , vtSetNonce
   , vtScreenText
   , vtScrollbackCap
   ) where
@@ -67,6 +68,7 @@ import qualified Data.ByteString.Unsafe as BU
 import Data.Char (isDigit, toLower)
 import qualified Data.IntMap.Strict as IM
 import Data.List (foldl')
+import Data.Maybe (isJust)
 import Data.Sequence (Seq)
 import qualified Data.Sequence as Seq
 import Data.STRef (STRef, modifySTRef', newSTRef, readSTRef, writeSTRef)
@@ -149,6 +151,8 @@ data Cold = Cold
   , cBg          :: !RGB
   , cLink        :: !(Maybe Text)
   , cCmd         :: !(Maybe Text)  -- OSC 633;E command line waiting for its C
+  , cCmdOk       :: !Bool          -- and whether it carried 'cNonce'
+  , cNonce       :: !BS.ByteString -- the shell integration's nonce ('vtSetNonce'); empty: none
   , cTabs        :: !(UArray Int Bool)
   }
 
@@ -204,6 +208,7 @@ initCold rows cols = Cold
   , cTitle = T.empty, cTitles = [], cShape = CursorBlock, cBlink = False, cSync = False
   , cKitty = [], cKittyO = 0, cKittyOS = []
   , cFg = RGB 255 255 255, cBg = RGB 0 0 0, cLink = Nothing, cCmd = Nothing
+  , cCmdOk = False, cNonce = BS.empty
   , cTabs = defaultTabs cols }
 
 clampDim :: Int -> Int
@@ -268,6 +273,14 @@ vtScrollbackCap = vsCap
 vtSetColors :: (Word8, Word8, Word8) -> (Word8, Word8, Word8) -> VtScreen -> VtScreen
 vtSetColors (fr, fg, fb) (br, bgc, bb) s =
   s { vsCold = (vsCold s) { cFg = RGB fr fg fb, cBg = RGB br bgc bb } }
+
+-- | The nonce the shell integration appends to its OSC 633;E command lines
+-- (@633;E;line;nonce@, as VS Code's). A line that carries it is reported
+-- authenticated ('MarkExec'); one without it (or with another) came from
+-- some program's output and is reported unauthenticated. The nonce itself
+-- is never reported. Empty: no line is authenticated.
+vtSetNonce :: BS.ByteString -> VtScreen -> VtScreen
+vtSetNonce n s = s { vsCold = (vsCold s) { cNonce = BS.copy n } }
 
 primaryGrid :: VtScreen -> Grid
 primaryGrid s = if vtAltActive s then cOther (vsCold s) else vsGrid s
@@ -1440,7 +1453,7 @@ fullReset e = do
   forM_ [(rCX, 0), (rCY, 0), (rWRAP, 0), (rPEN0, 0), (rPEN1, 0), (rTOP, 0), (rBOT, rows - 1)
         , (rFLAGS, fAutowrap), (rCSET, 0), (rLAST, -1)] $ \(k, v) -> wr e k v
   clearScreen e
-  modCold e $ \c -> (initCold rows cols) { cTitle = cTitle c, cFg = cFg c, cBg = cBg c }
+  modCold e $ \c -> (initCold rows cols) { cTitle = cTitle c, cFg = cFg c, cBg = cBg c, cNonce = cNonce c }
 
 softReset :: Env s -> ST s ()
 softReset e = do
@@ -1825,15 +1838,21 @@ oscOp e body bel =
       let at = first + sbl + cy
       case fields of
         ("A" : _) -> emit e (VtMark at MarkPrompt)
-        ("B" : _) -> emit e (VtMark at MarkInput)
+        ("B" : _) -> do cx <- rd e rCX
+                        cols <- rd e rCOLS
+                        emit e (VtMark at (MarkInput (min cx (cols - 1))))
         ("C" : _) -> do c <- getCold e
-                        writeSTRef (eCold e) $! c { cCmd = Nothing }
-                        emit e (VtMark at (MarkExec (cCmd c)))
+                        writeSTRef (eCold e) $! c { cCmd = Nothing, cCmdOk = False }
+                        emit e (VtMark at (MarkExec (cCmd c) (cCmdOk c && isJust (cCmd c))))
         ("D" : rest) -> emit e (VtMark at (MarkDone (case rest of
                                                        (s : _) -> readSigned s
                                                        [] -> Nothing)))
-        ("E" : cmd : _) -> let !t = TE.decodeUtf8Lenient (unescape633 cmd)
-                           in modCold e (\c -> c { cCmd = Just t })
+        -- the nonce is the field after the (escaped, so ';'-free) line
+        ("E" : cmd : rest) -> do
+          c <- getCold e
+          let !t = TE.decodeUtf8Lenient (unescape633 cmd)
+              ok = not (BS.null (cNonce c)) && take 1 rest == [cNonce c]
+          writeSTRef (eCold e) $! c { cCmd = Just t, cCmdOk = ok }
         _ -> return ()
 
 -- | Neither a C0 or C1 control nor DEL.

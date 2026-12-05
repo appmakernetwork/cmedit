@@ -46,19 +46,26 @@ module Cmedit.TermDrv
   , busySampleS
   , busyPollS
   , SpawnOpts(..)
+  , TermStart(..)
   , privateDir
+  , makePrivateIn
+  , writePrivateFiles
+  , privateDirOk
+  , baseDirOk
     -- * The control socket and the coupling (phase H2)
   , ctlSocketPath
   , ctlReply
   , resolveTermPath
   , runFilter
+  , filterCommand
   , maxCtlConns
   ) where
 
-import Control.Concurrent (ThreadId, forkIO, killThread, threadDelay)
-import Control.Concurrent.MVar (newEmptyMVar, putMVar, takeMVar)
+import Control.Concurrent (ThreadId, forkIO, forkIOWithUnmask, killThread, threadDelay)
+import Control.Concurrent.MVar (MVar, newEmptyMVar, putMVar, readMVar, takeMVar, tryPutMVar, tryReadMVar)
 import Control.Concurrent.STM
-import Control.Exception (SomeException, catch, try)
+import Control.Exception (SomeException, bracket, catch, onException, try)
+import Data.Bits ((.&.))
 import Control.Monad (forM, forM_, unless, void, when)
 import qualified Data.ByteString as BS
 import Data.ByteString.Builder (Builder, intDec, string7)
@@ -74,26 +81,28 @@ import GHC.Clock (getMonotonicTimeNSec)
 import Numeric (showHex)
 import qualified Data.Text.Encoding.Error as TEE
 import System.Directory
-  ( XdgDirectory(..), canonicalizePath, createDirectory, createDirectoryIfMissing, doesDirectoryExist
+  ( XdgDirectory(..), canonicalizePath, createDirectoryIfMissing, doesDirectoryExist
   , doesFileExist, findExecutable, getCurrentDirectory, getHomeDirectory, getXdgDirectory
-  , removeDirectoryRecursive )
+  , removeDirectoryRecursive, removeFile )
 import System.Environment (getEnvironment, getExecutablePath, lookupEnv)
 import System.Exit (ExitCode(..))
-import System.FilePath (isAbsolute, takeDirectory, (</>))
+import System.FilePath (isAbsolute, splitDirectories, takeDirectory, (</>))
 import System.IO (Handle, IOMode(..), hClose, hSetBinaryMode, withBinaryFile)
 import System.Info (os)
 import System.Process
   ( readCreateProcessWithExitCode, proc, shell, CreateProcess(..), StdStream(..), createProcess
-  , terminateProcess, waitForProcess )
+  , getPid, terminateProcess, waitForProcess, ProcessHandle )
 import System.Timeout (timeout)
 
 import Cmedit.CtlClient (readCtlFrame, writeCtl)
 import Cmedit.CtlProto (CtlReq(..), CtlResp(..), decodeReq, encodeResp)
-import Cmedit.ShellInteg (Integration(..), shellIntegration)
+import Cmedit.Jobs (JobTable, newJobTable, startJobIn)
+import Cmedit.ShellInteg (Integration(..), shellIntegration, shellKind)
 import Cmedit.Term
   ( Pty, ptySupported, ptySpawn, ptyRead, ptyWrite, ptyResize, ptyPid, ptyForeground, ptySignal
   , ptySignalGroup, ptyGroupAlive
-  , ptyReap, ptyClose, setPrivateMode, setPrivateFileMode
+  , ptyReap, ptyClose
+  , pathStat, currentUid, mkdirPrivate, writeNewPrivate
   , CtlServer, ctlListen, ctlAccept, ctlCloseServer )
 import Cmedit.TermCouple (editorCommand, pathAlternatives)
 import Cmedit.TermTypes
@@ -135,6 +144,13 @@ data TermDrv = TermDrv
   , tdConns :: !(IORef (Int, IM.IntMap Handle))
       -- ^ Control connections waiting for an answer (or for their tab to
       -- close), by id; the next id.
+  , tdSlots :: !(IORef Int)
+      -- ^ Control connections held: those being read ('serveConn') and
+      -- those in 'tdConns'. At most 'maxCtlConns'; a connection past that is
+      -- closed at once, before anything is read from it.
+  , tdJobs :: !(JobTable ())
+      -- ^ Filter Selection Through Command: one at a time, a newer one
+      -- cancelling the older ('runFilter').
   , tdPaused :: !(IORef (IM.IntMap Int))
       -- ^ Per terminal id, the process group the editor stopped with SIGSTOP
       -- so Resume can reach it even after a job-control shell takes the
@@ -157,6 +173,7 @@ newTermDrv = TermDrv <$> newIORef IM.empty <*> newTBQueueIO 256 <*> newIORef Not
                      <*> newIORef IM.empty <*> newIORef Nothing <*> newIORef Nothing <*> newIORef 0 <*> newIORef False
                      <*> newIORef (-1e9, 0)
                      <*> newIORef Nothing <*> newIORef Nothing <*> newIORef (0, IM.empty)
+                     <*> newIORef 0 <*> newJobTable
                      <*> newIORef IM.empty
 
 -- | How a terminal starts, from the config.
@@ -164,57 +181,119 @@ data SpawnOpts = SpawnOpts
   { soIntegration :: !Bool   -- ^ @terminal-integration@: load the shell-integration scripts.
   }
 
--- | The private directory, made on first use:
--- @$XDG_RUNTIME_DIR/cmedit-<random>@ (else under the cache directory,
--- itself made @0700@), created afresh (an existing name is never reused)
--- with 64 random bits in its name, and restricted to its owner before
--- anything goes in it.
-privateDir :: TermDrv -> IO (Maybe FilePath)
+-- | The private directory, made on first use: @cmedit-<random>@ under
+-- @$XDG_RUNTIME_DIR@ when that is a real directory of this user's that
+-- nobody else can write to, else under the cache directory (checked the
+-- same way). It is made in one step with mode @0700@ (an existing name is
+-- never reused) and then checked with @lstat@: a real directory, not a
+-- symlink, owned by this user, mode exactly @0700@ ('privateDirOk').
+-- Anything else is refused ('Left' says why): then there is no control
+-- socket and no shell integration.
+privateDir :: TermDrv -> IO (Either String FilePath)
 privateDir td = do
   cur <- readIORef (tdPrivate td)
   case cur of
-    Just d -> pure (Just d)
+    Just d -> pure (Right d)
     Nothing -> do
+      uid <- currentUid
       rt <- lookupEnv "XDG_RUNTIME_DIR"
-      rtOk <- maybe (pure False) (\d -> if null d then pure False else doesDirectoryExist d) rt
-      base <- if rtOk then pure (fromMaybe "" rt) else do
+      rtOk <- case rt of
+        Just d | isAbsolute d -> maybe False (baseDirOk uid) <$> pathStat d
+        _ -> pure False
+      base <- if rtOk then pure (Right (fromMaybe "" rt)) else do
         c <- getXdgDirectory XdgCache "cmedit"
-        _ <- try (createDirectoryIfMissing True c >> setPrivateMode c) :: IO (Either SomeException ())
-        pure c
-      let attempt :: Int -> IO (Maybe FilePath)
-          attempt n | n <= 0 = pure Nothing
-          attempt n = do
-            tag <- randomTag
-            let d = base </> ("cmedit-" ++ tag)
-            r <- try (createDirectory d) :: IO (Either SomeException ())
-            case r of
-              Right () -> setPrivateMode d >> pure (Just d)
-              Left _ -> attempt (n - 1)
-      md <- attempt 8
-      writeIORef (tdPrivate td) md
-      pure md
+        _ <- try (createDirectoryIfMissing True (takeDirectory c)) :: IO (Either SomeException ())
+        st0 <- pathStat c
+        _ <- case st0 of
+          Nothing -> mkdirPrivate c
+          Just _ -> pure (Right ())
+        st <- pathStat c
+        pure $ case st of
+          Just s' | baseDirOk uid s' -> Right c
+          _ -> Left (c ++ " is not a directory of this user's that only it can write to")
+      case base of
+        Left why -> pure (Left why)
+        Right b -> do
+          md <- makePrivateIn b
+          either (const (pure ())) (writeIORef (tdPrivate td) . Just) md
+          pure md
+
+-- | Make a fresh private directory (@cmedit-@ and 64 random bits) in
+-- @base@, which the caller has checked ('baseDirOk'), and check it.
+makePrivateIn :: FilePath -> IO (Either String FilePath)
+makePrivateIn base = attempt (8 :: Int)
+  where
+    attempt n | n <= 0 = pure (Left ("could not make a private directory in " ++ base))
+    attempt n = do
+      tag <- randomTag
+      let d = base </> ("cmedit-" ++ tag)
+      r <- mkdirPrivate d
+      case r of
+        Left _ -> attempt (n - 1)
+        Right () -> do
+          ok <- checkPrivate d
+          if ok then pure (Right d) else pure (Left (d ++ " is not private (mode 0700, this user's)"))
+
+-- | Is @d@ (by @lstat@) a private directory of the current user's?
+checkPrivate :: FilePath -> IO Bool
+checkPrivate d = do
+  uid <- currentUid
+  maybe False (privateDirOk uid) <$> pathStat d
+
+-- | A private directory: a real directory (no symlink) owned by @uid@,
+-- mode exactly @0700@.
+privateDirOk :: Int -> PathStat -> Bool
+privateDirOk uid st = pstDir st && not (pstLink st) && pstOwner st == uid && pstMode st .&. 0o7777 == 0o700
+
+-- | A directory to make the private one in: a real directory owned by
+-- @uid@ that neither its group nor others can write to.
+baseDirOk :: Int -> PathStat -> Bool
+baseDirOk uid st = pstDir st && not (pstLink st) && pstOwner st == uid && pstMode st .&. 0o022 == 0
 
 -- | 16 hex digits from @/dev/urandom@ (the clock where there is none).
 randomTag :: IO String
-randomTag = do
-  r <- try (withBinaryFile "/dev/urandom" ReadMode (`BS.hGet` 8)) :: IO (Either SomeException BS.ByteString)
+randomTag = randomHex 8
+
+-- | @2n@ hex digits from @n@ bytes of @/dev/urandom@ (the clock where
+-- there is none).
+randomHex :: Int -> IO String
+randomHex n = do
+  r <- try (withBinaryFile "/dev/urandom" ReadMode (`BS.hGet` n)) :: IO (Either SomeException BS.ByteString)
   ns <- getMonotonicTimeNSec
   pure $ case r of
-    Right bs | BS.length bs == 8 -> concatMap (\w -> let h = showHex w "" in if length h < 2 then '0' : h else h) (BS.unpack bs)
+    Right bs | BS.length bs == n -> concatMap (\w -> let h = showHex w "" in if length h < 2 then '0' : h else h) (BS.unpack bs)
     _ -> showHex ns ""
 
--- | Write the integration's files (0600) under the private directory;
--- 'False' when any of them could not be written.
+-- | Write the integration's files under the private directory: each
+-- subdirectory made @0700@ and checked like the directory itself, each
+-- file new (an old copy is unlinked first, a symlink never followed) with
+-- mode @0600@. 'False' when any of them could not be written.
 writeIntegration :: FilePath -> Integration -> IO Bool
-writeIntegration dir ig = do
-  rs <- forM (igFiles ig) $ \(rel, body) -> do
-    let path = dir </> rel
-    r <- try (do createDirectoryIfMissing True (takeDirectory path)
-                 setPrivateMode (takeDirectory path)
-                 BS.writeFile path (TE.encodeUtf8 body)
-                 setPrivateFileMode path) :: IO (Either SomeException ())
-    pure (either (const False) (const True) r)
-  pure (and rs)
+writeIntegration dir ig = writePrivateFiles dir [ (rel, TE.encodeUtf8 body) | (rel, body) <- igFiles ig ]
+
+-- | 'writeIntegration' for any files (relative paths, no @..@).
+writePrivateFiles :: FilePath -> [(FilePath, BS.ByteString)] -> IO Bool
+writePrivateFiles dir files = do
+  dirOk <- checkPrivate dir
+  if not dirOk then pure False else and <$> mapM one files
+  where
+    one (rel, body)
+      | ".." `elem` splitDirectories rel || isAbsolute rel = pure False
+      | otherwise = do
+          let path = dir </> rel
+              subs = scanl1 (</>) (init (splitDirectories rel))
+          okDirs <- and <$> mapM (\sub -> sub `seq` ensureDir (dir </> sub)) subs
+          if not okDirs then pure False else do
+            st <- pathStat path
+            _ <- case st of
+              Just _ -> try (removeFile path) :: IO (Either SomeException ())
+              Nothing -> pure (Right ())
+            either (const False) (const True) <$> writeNewPrivate path body
+    ensureDir d = do
+      st <- pathStat d
+      case st of
+        Nothing -> mkdirPrivate d >> checkPrivate d
+        Just _ -> checkPrivate d
 
 -- | Put these variables in front of an environment (replacing the same names).
 overlayEnv :: [(String, String)] -> [(String, String)] -> [(String, String)]
@@ -244,11 +323,23 @@ resolveShell want = do
             pure (if ok then Right cand else Left (cand ++ ": no such file"))
     else maybe (Left (cand ++ ": not found on PATH")) Right <$> findExecutable cand
 
+-- | A terminal that started: its pid, the program and directory it really
+-- runs, the nonce its shell integration authenticates command lines with
+-- ('Nothing': it runs without the integration) and a note for the status
+-- line (the private directory could not be made safely).
+data TermStart = TermStart
+  { startPid   :: !Int
+  , startProg  :: !FilePath
+  , startDir   :: !FilePath
+  , startNonce :: !(Maybe T.Text)
+  , startNote  :: !(Maybe T.Text)
+  }
+
 -- | Start terminal @tid@: the shell in @dir@ (the current directory when
--- empty) at the grid's size, and its reader thread. Gives the pid and the
--- program, or why it could not start.
+-- empty) at the grid's size, and its reader thread. Gives what started,
+-- or why it could not start.
 spawnTerm :: TermDrv -> SpawnOpts -> Int -> FilePath -> FilePath -> (Int, Int)
-          -> IO (Either String (Int, FilePath, FilePath))
+          -> IO (Either String TermStart)
 spawnTerm td opts tid shell dir0 size = do
   dir <- if null dir0 then getCurrentDirectory else pure dir0
   rs <- resolveShell shell
@@ -256,32 +347,45 @@ spawnTerm td opts tid shell dir0 size = do
     Left e -> pure (Left e)
     Right prog -> do
       env0 <- termEnv
+      -- the private directory holds the integration's scripts and the
+      -- control socket; one that cannot be made safely means neither
+      let wantInteg = soIntegration opts && shellKind prog /= Nothing
+      md <- privateDir td
+      let note = case md of
+            Left why ->
+              Just (T.pack ("No private directory (" ++ why ++ "): shell integration and the control socket are off"))
+            _ -> Nothing
       -- shell integration: its scripts in the private directory, its
-      -- arguments first, its variables over ours; a shell it does not
-      -- know, or a script that cannot be written, starts plain
-      integ <- if not (soIntegration opts) then pure Nothing else do
-        md <- privateDir td
-        case md >>= \d -> (,) d <$> shellIntegration prog d env0 of
+      -- arguments first, its variables over ours, and a nonce of its own
+      -- (128 random bits) that it appends to the command lines it reports;
+      -- a shell it does not know, or a script that cannot be written,
+      -- starts plain
+      integ <- if not wantInteg then pure Nothing else case md of
+        Left _ -> pure Nothing
+        Right d -> case shellIntegration prog d env0 of
           Nothing -> pure Nothing
-          Just (d, ig) -> do
+          Just ig -> do
             ok <- writeIntegration d ig
-            pure (if ok then Just ig else Nothing)
+            if not ok then pure Nothing else do
+              nonce <- randomHex 16
+              pure (Just (ig, nonce))
       -- the control socket: a cmedit started in the terminal (and $EDITOR,
       -- $VISUAL: git commit, crontab -e) opens its files here
-      sock <- ctlSocketPath td
+      sock <- either (const (pure Nothing)) (const (ctlSocketPath td)) md
       exe <- try getExecutablePath :: IO (Either SomeException FilePath)
       let ctlEnv = case (sock, exe) of
             (Just sp, Right e) -> [("CMEDIT_SOCKET", sp), ("EDITOR", editorCommand e), ("VISUAL", editorCommand e)]
             _ -> []
-          env = overlayEnv (ctlEnv ++ maybe [] igEnv integ) env0
-          args = maybe [] igArgs integ
+          integEnv = maybe [] (\(ig, nonce) -> igEnv ig ++ [("CMEDIT_NONCE", nonce)]) integ
+          env = overlayEnv (ctlEnv ++ integEnv) [ kv | kv@(k, _) <- env0, k /= "CMEDIT_NONCE" ]
+          args = maybe [] (igArgs . fst) integ
       r <- ptySpawn prog args env dir size
       case r of
         Left e -> pure (Left e)
         Right p -> do
           rt <- forkIO (readerLoop td tid p)
           modifyIORef' (tdPtys td) (IM.insert tid (p, rt))
-          pure (Right (ptyPid p, prog, dir))
+          pure (Right (TermStart (ptyPid p) prog dir (fmap (T.pack . snd) integ) note))
 
 readerLoop :: TermDrv -> Int -> Pty -> IO ()
 readerLoop td tid p = go
@@ -422,7 +526,7 @@ closeAllTerms td = do
   mc <- atomicModifyIORef' (tdCtl td) (\x -> (Nothing, x))
   forM_ mc $ \(srv, _) -> void (try (ctlCloseServer srv) :: IO (Either SomeException ()))
   (_, conns) <- atomicModifyIORef' (tdConns td) (\(n, m) -> ((n, IM.empty), (n, m)))
-  forM_ (IM.elems conns) $ \h -> void (try (hClose h) :: IO (Either SomeException ()))
+  forM_ (IM.elems conns) $ \h -> closeQuiet h >> releaseSlot td
   md <- atomicModifyIORef' (tdPrivate td) (\x -> (Nothing, x))
   forM_ md $ \d -> (try (removeDirectoryRecursive d) :: IO (Either SomeException ())) >> pure ()
 
@@ -745,8 +849,8 @@ ctlSocketPath td = do
     Nothing -> do
       md <- privateDir td
       case md of
-        Nothing -> pure Nothing
-        Just d -> do
+        Left _ -> pure Nothing
+        Right d -> do
           let path = d </> "ctl"
           r <- try (ctlListen path) :: IO (Either SomeException (Either String CtlServer))
           case r of
@@ -757,45 +861,59 @@ ctlSocketPath td = do
             _ -> pure Nothing
 
 -- | Accept until the server is closed ('ctlCloseServer' wakes the accept
--- with an error); each connection is served on its own thread.
+-- with an error); each connection is served on its own thread, at most
+-- 'maxCtlConns' at once counting those waiting for their tab ('tdSlots'):
+-- one past that is closed before a byte of it is read.
 acceptLoop :: TermDrv -> CtlServer -> IO ()
 acceptLoop td srv = do
   r <- try (ctlAccept srv) :: IO (Either SomeException Handle)
   case r of
     Left _ -> pure ()
-    Right h -> forkIO (serveConn td h) >> acceptLoop td srv
+    Right h -> do
+      ok <- atomicModifyIORef' (tdSlots td) (\n -> if n >= maxCtlConns then (n, False) else (n + 1, True))
+      if ok then void (forkIO (serveConn td h)) else closeQuiet h
+      acceptLoop td srv
 
--- | One connection: one frame, within 10 s. A connection that sends
--- nothing (the stale-socket probe of 'ctlListen') is closed quietly; a
--- malformed frame is answered with an error. A request goes to the main
--- loop with its own id, the path of an open made absolute-canonical
--- (relative paths are refused) so it matches the open document's.
+closeQuiet :: Handle -> IO ()
+closeQuiet h = void (try (hClose h) :: IO (Either SomeException ()))
+
+-- | Give back a connection's slot ('tdSlots').
+releaseSlot :: TermDrv -> IO ()
+releaseSlot td = atomicModifyIORef' (tdSlots td) (\n -> (max 0 (n - 1), ()))
+
+-- | One connection: one frame, within 10 s (read in bounded chunks, so the
+-- memory it takes is what actually arrived, not what its header claims). A
+-- connection that sends nothing (the stale-socket probe of 'ctlListen') is
+-- closed quietly; a malformed frame is answered with an error. A request
+-- goes to the main loop with its own id, the path of an open made
+-- absolute-canonical (relative paths are refused) so it matches the open
+-- document's; its slot then belongs to 'tdConns' until 'ctlReply' closes it.
 serveConn :: TermDrv -> Handle -> IO ()
 serveConn td h = do
-  mf <- timeout 10000000 (readCtlFrame h)
-  case mf of
-    Nothing -> close
-    Just Nothing -> close
-    Just (Just (Left e)) -> refuse (T.pack e)
-    Just (Just (Right bs)) -> case decodeReq bs of
-      Left e -> refuse (T.pack e)
-      Right (CtlOpen p _ _) | not (isAbsolute p) -> refuse "the path must be absolute"
-      Right req -> do
-        isDir <- case req of
-          CtlOpen p _ _ -> doesDirectoryExist p
-          _ -> pure False
-        if isDir then refuse "that is a directory" else do
-          req' <- case req of
-            CtlOpen p l w -> (\c -> CtlOpen c l w) <$> canonicalSafe p
-            _ -> pure req
-          mcid <- atomicModifyIORef' (tdConns td) $ \(n, m) ->
-            if IM.size m >= maxCtlConns then ((n, m), Nothing) else ((n + 1, IM.insert n h m), Just n)
-          case mcid of
-            Nothing -> refuse "too many requests at once"
-            Just cid -> atomically (writeTBQueue (tdQueue td) (TMCtl cid req'))
+  handed <- serve `catch` \(_ :: SomeException) -> pure False
+  unless handed (closeQuiet h >> releaseSlot td)
   where
-    close = void (try (hClose h) :: IO (Either SomeException ()))
-    refuse msg = void (writeCtl h (encodeResp (CtlErr msg))) >> close
+    serve = do
+      mf <- timeout 10000000 (readCtlFrame h)
+      case mf of
+        Nothing -> pure False
+        Just Nothing -> pure False
+        Just (Just (Left e)) -> refuse (T.pack e)
+        Just (Just (Right bs)) -> case decodeReq bs of
+          Left e -> refuse (T.pack e)
+          Right (CtlOpen p _ _) | not (isAbsolute p) -> refuse "the path must be absolute"
+          Right req -> do
+            isDir <- case req of
+              CtlOpen p _ _ -> doesDirectoryExist p
+              _ -> pure False
+            if isDir then refuse "that is a directory" else do
+              req' <- case req of
+                CtlOpen p l w -> (\c -> CtlOpen c l w) <$> canonicalSafe p
+                _ -> pure req
+              cid <- atomicModifyIORef' (tdConns td) $ \(n, m) -> ((n + 1, IM.insert n h m), n)
+              atomically (writeTBQueue (tdQueue td) (TMCtl cid req'))
+              pure True
+    refuse msg = False <$ writeCtl h (encodeResp (CtlErr msg))
 
 canonicalSafe :: FilePath -> IO FilePath
 canonicalSafe p = either (const p) id <$> (try (canonicalizePath p) :: IO (Either SomeException FilePath))
@@ -808,8 +926,9 @@ ctlReply td cid resp close = do
   forM_ (IM.lookup cid m) $ \h -> do
     ok <- writeCtl h (encodeResp resp)
     when (close || not ok) $ do
-      void (try (hClose h) :: IO (Either SomeException ()))
-      atomicModifyIORef' (tdConns td) (\(n, x) -> ((n, IM.delete cid x), ()))
+      closeQuiet h
+      had <- atomicModifyIORef' (tdConns td) (\(n, x) -> ((n, IM.delete cid x), IM.member cid x))
+      when had (releaseSlot td)
 
 ------------------------------------------------------------------------------
 -- Links and errors in output
@@ -836,50 +955,98 @@ resolveTermPath cwd p0 = go (pathAlternatives p0)
 -- Filter Selection Through Command
 
 -- | Run @cmd@ with the system shell in @dir@, @input@ on its standard
--- input, off the main thread; post its output ('TMFilter'). At most a
--- minute and 64 MiB of output; a non-zero status is a failure with the
--- first line it wrote to standard error.
+-- input, off the main thread (a job of 'tdJobs': a newer filter cancels an
+-- older one, whose process group is then stopped); post its output
+-- ('TMFilter'). At most a minute and 64 MiB of output ('filterCommand').
 runFilter :: TermDrv -> Int -> String -> T.Text -> FilePath -> IO ()
-runFilter td gen cmd input dir0 = void . forkIO $ do
+runFilter td gen cmd input dir0 = void . startJobIn (tdJobs td) () $ do
   dir <- if null dir0 then getCurrentDirectory else pure dir0
-  r <- try (go dir) :: IO (Either SomeException (Either T.Text T.Text))
-  let res = either (\e -> Left (T.pack ("Could not run the command: " ++ firstLine (show e)))) id r
+  res <- filterCommand filterLimitUs filterCapBytes cmd input dir
   atomically (writeTBQueue (tdQueue td) (TMFilter gen res))
+
+filterLimitUs, filterCapBytes :: Int
+filterLimitUs = 60000000
+filterCapBytes = 64 * 1024 * 1024
+
+-- | Run @cmd@ (@sh -c@) in @dir@ with @input@ on its standard input: its
+-- output, or why not (a non-zero status, with the first line it wrote to
+-- standard error; more than @limitUs@; more than @cap@ bytes of output).
+--
+-- The command is its own process group. Whatever way it ends that is not a
+-- clean finish (the time limit, the cap, an exception, the job cancelled)
+-- the whole group gets SIGTERM, then SIGKILL after a short grace, so a
+-- grandchild (@sh -c 'sleep 120'@) does not outlive it holding the pipes;
+-- the group is signalled before the shell is reaped, so its id cannot have
+-- been reused. On every path all three pipes are closed, the helper
+-- threads stopped and the shell reaped (by its own waiter thread: a
+-- blocking @waitpid@ cannot be interrupted by the time limit).
+filterCommand :: Int -> Int -> String -> T.Text -> FilePath -> IO (Either T.Text T.Text)
+filterCommand limitUs cap cmd input dir = do
+  r <- try (bracket start stop run) :: IO (Either SomeException (Either T.Text T.Text))
+  pure (either (\e -> Left (T.pack ("Could not run the command: " ++ firstLine (show e)))) id r)
   where
-    cap = 64 * 1024 * 1024
-    go dir = do
+    start = do
       (Just hin, Just hout, Just herr, ph) <- createProcess (shell cmd)
-        { cwd = Just dir, std_in = CreatePipe, std_out = CreatePipe, std_err = CreatePipe }
-      mapM_ (`hSetBinaryMode` True) [hin, hout, herr]
-      _ <- forkIO ((BS.hPut hin (TE.encodeUtf8 input) >> hClose hin) `catch` \(_ :: SomeException) -> pure ())
-      errV <- newEmptyMVar
-      outV <- newEmptyMVar
-      _ <- forkIO ((readHead herr 4096 >>= putMVar errV) `catch` \(_ :: SomeException) -> putMVar errV BS.empty)
-      _ <- forkIO ((readCapped hout cap >>= putMVar outV) `catch` \(_ :: SomeException) -> putMVar outV (BS.empty, False))
-      mr <- timeout 60000000 $ do
-        (out, over) <- takeMVar outV
-        when over (terminateProcess ph)
-        ec <- waitForProcess ph
-        err <- takeMVar errV
-        pure (out, over, ec, err)
+        { cwd = Just dir, std_in = CreatePipe, std_out = CreatePipe, std_err = CreatePipe
+        , create_group = True }
+      let closeAll = mapM_ closeQuiet [hin, hout, herr]
+      (do mapM_ (`hSetBinaryMode` True) [hin, hout, herr]
+          mpid <- getPid ph
+          exitV <- newEmptyMVar
+          outV <- newEmptyMVar
+          errV <- newEmptyMVar
+          clean <- newIORef False
+          _ <- forkU ((try (waitForProcess ph) :: IO (Either SomeException ExitCode))
+                              >>= void . tryPutMVar exitV . either (const (ExitFailure (-1))) id)
+          writer <- forkU ((BS.hPut hin (TE.encodeUtf8 input) >> hClose hin) `catch` \(_ :: SomeException) -> pure ())
+          errT <- forkU ((readHead herr 4096 >>= putMVar errV) `catch` \(_ :: SomeException) -> void (tryPutMVar errV BS.empty))
+          outT <- forkU ((readCapped hout >>= putMVar outV) `catch` \(_ :: SomeException) -> void (tryPutMVar outV (BS.empty, False)))
+          pure (FProc hin hout herr ph (maybe 0 fromIntegral mpid) exitV outV errV clean [writer, errT, outT]))
+        `onException` (terminateProcess ph >> closeAll)
+    run fp = do
+      mr <- timeout limitUs $ do
+        (out, over) <- takeMVar (fpOut fp)
+        if over then pure Nothing else do
+          ec <- readMVar (fpExit fp)
+          -- standard error is drained by now unless something the command
+          -- started still holds it
+          err <- fromMaybe BS.empty <$> timeout 1000000 (takeMVar (fpErrV fp))
+          pure (Just (out, ec, err))
       case mr of
-        Nothing -> do
-          terminateProcess ph
-          pure (Left "The command ran for a minute and was stopped \x2014 nothing was replaced")
-        Just (out, over, ec, err)
-          | over -> pure (Left "The command wrote over 64 MiB \x2014 nothing was replaced")
-          | otherwise -> pure $ case ec of
-              ExitSuccess -> Right (TE.decodeUtf8With TEE.lenientDecode out)
-              ExitFailure n ->
-                let msg = T.strip (T.takeWhile (/= '\n') (TE.decodeUtf8With TEE.lenientDecode err))
-                in Left (T.pack ("The command failed (exit " ++ show n ++ ")") <> (if T.null msg then "" else ": " <> T.take 200 msg))
-    -- standard output: all of it, or give up past @n@ bytes (the flag)
-    readCapped hd n = loop 0 []
+        Nothing -> pure (Left (T.pack ("The command ran for " ++ fmtLimit ++ " and was stopped \x2014 nothing was replaced")))
+        Just Nothing -> pure (Left (T.pack ("The command wrote over " ++ show (cap `div` (1024 * 1024)) ++ " MiB \x2014 nothing was replaced")))
+        Just (Just (out, ec, err)) -> do
+          writeIORef (fpClean fp) True
+          pure $ case ec of
+            ExitSuccess -> Right (TE.decodeUtf8With TEE.lenientDecode out)
+            ExitFailure n ->
+              let msg = T.strip (T.takeWhile (/= '\n') (TE.decodeUtf8With TEE.lenientDecode err))
+              in Left (T.pack ("The command failed (exit " ++ show n ++ ")") <> (if T.null msg then "" else ": " <> T.take 200 msg))
+    stop fp = do
+      clean <- readIORef (fpClean fp)
+      unless clean (stopGroup fp)
+      mapM_ killThread (fpThreads fp)
+      mapM_ closeQuiet [fpIn fp, fpOutH fp, fpErr fp]
+      -- reaped by the waiter; the group was killed, so this is prompt
+      void (timeout 2000000 (readMVar (fpExit fp)))
+    -- SIGTERM to the group, a grace, then SIGKILL (a process that ignores
+    -- SIGTERM, or one still holding the pipes after the shell went)
+    stopGroup fp = do
+      let sig s = do
+            ok <- ptySignalGroup (fpPid fp) s
+            unless ok (void (try (terminateProcess (fpPh fp)) :: IO (Either SomeException ())))
+      sig PSTerm
+      _ <- timeout 300000 (readMVar (fpExit fp))
+      sig PSKill
+    fmtLimit | limitUs >= 60000000 && limitUs < 120000000 = "a minute"
+             | otherwise = show (limitUs `div` 1000000) ++ " s"
+    -- standard output: all of it, or give up past @cap@ bytes (the flag)
+    readCapped hd = loop 0 []
       where
         loop k acc = do
           c <- BS.hGetSome hd 65536
           if BS.null c then pure (BS.concat (reverse acc), False)
-          else if k + BS.length c > n then pure (BS.empty, True)
+          else if k + BS.length c > cap then pure (BS.empty, True)
           else loop (k + BS.length c) (c : acc)
     -- standard error: its first @n@ bytes, the rest drained
     readHead hd n = loop 0 []
@@ -889,3 +1056,22 @@ runFilter td gen cmd input dir0 = void . forkIO $ do
           if BS.null c then pure (BS.take n (BS.concat (reverse acc)))
           else loop (k + BS.length c) (if k >= n then acc else c : acc)
     firstLine = takeWhile (/= '\n')
+    -- the helpers start unmasked (they are forked inside 'bracket''s
+    -- acquire), so stopping them lands at once
+    forkU act = forkIOWithUnmask (\unmask -> unmask act)
+
+-- A running filter command: its pipes, process, pid (its group's id),
+-- the waiter's exit code, the readers' results, whether it finished
+-- cleanly, and its helper threads.
+data FProc = FProc
+  { fpIn      :: !Handle
+  , fpOutH    :: !Handle
+  , fpErr     :: !Handle
+  , fpPh      :: !ProcessHandle
+  , fpPid     :: !Int
+  , fpExit    :: !(MVar ExitCode)
+  , fpOut     :: !(MVar (BS.ByteString, Bool))
+  , fpErrV    :: !(MVar BS.ByteString)
+  , fpClean   :: !(IORef Bool)
+  , fpThreads :: ![ThreadId]
+  }

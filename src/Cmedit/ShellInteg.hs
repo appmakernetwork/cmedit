@@ -7,10 +7,18 @@
 --
 -- > OSC 133 ; A          a prompt starts
 -- > OSC 133 ; B          the prompt ended, the user types
--- > OSC 633 ; E ; line   the command line (\ as \\, ; as \x3b, controls as \xHH)
+-- > OSC 633 ; E ; line ; nonce   the command line (\ as \\, ; as \x3b, controls as \xHH)
 -- > OSC 133 ; C          the command runs
 -- > OSC 133 ; D ; n      the command finished with status n
 -- > OSC 7 ; file://host/path   the working directory, at each prompt
+--
+-- The nonce authenticates the command line (as VS Code's @VSCODE_NONCE@):
+-- the driver gives each terminal 128 random bits in @CMEDIT_NONCE@; each
+-- snippet copies it into an unexported shell variable and removes it from
+-- the environment before anything else runs, so the programs the shell
+-- starts never see it, and appends it to every 633;E it sends. A program's
+-- output can send the same sequences (a @cat@ of a hostile file) but not
+-- the nonce, so the editor never types back a line that lacks it.
 --
 -- Rules the snippets keep: the user's own startup files are read first and
 -- as the shell would have read them; sourcing a snippet twice installs
@@ -109,6 +117,12 @@ bashLines =
   [ "# cmedit shell integration for bash. cmedit starts bash with --rcfile on"
   , "# this file, which reads your own startup files first and then adds the"
   , "# marks the terminal panel uses (OSC 133, OSC 633;E, OSC 7)."
+  , "# The nonce that authenticates the command lines: kept, unexported, and"
+  , "# taken out of the environment before anything else runs."
+  , "if [ -n \"${CMEDIT_NONCE:-}\" ]; then"
+  , "  __cmedit_nonce=$CMEDIT_NONCE"
+  , "  unset CMEDIT_NONCE"
+  , "fi"
   , "if [ -n \"${CMEDIT_SHELL_LOGIN:-}\" ]; then"
   , "  unset CMEDIT_SHELL_LOGIN"
   , "  if [ -r /etc/profile ]; then . /etc/profile; fi"
@@ -203,7 +217,7 @@ bashLines =
   , "       [[ $HISTCMD != \"$__cmedit_hist\" ||"
   , "          ( -z ${HISTIGNORE:-} && ${HISTCONTROL:-} != *ignorespace* && ${HISTCONTROL:-} != *ignoreboth* ) ]]; then"
   , "      __cmedit_esc \"$h\""
-  , "      printf '\\e]633;E;%s\\a' \"$__cmedit_out\""
+  , "      printf '\\e]633;E;%s;%s\\a' \"$__cmedit_out\" \"${__cmedit_nonce:-}\""
   , "    fi"
   , "    printf '\\e]133;C\\a'"
   , "  }"
@@ -230,6 +244,7 @@ zshHead =
   [ "# cmedit shell integration for zsh. cmedit points ZDOTDIR at this directory"
   , "# so that zsh reads this file; it reads your own @F@ with your ZDOTDIR back"
   , "# in place (CMEDIT_ORIG_ZDOTDIR holds it, unset when you have none)."
+  , "if (( ${+CMEDIT_NONCE} )); then typeset -g __cmedit_nonce=$CMEDIT_NONCE; unset CMEDIT_NONCE; fi"
   , "if [[ -z ${__cmedit_zdot-} ]]; then typeset -g __cmedit_zdot=$ZDOTDIR; fi"
   , "if (( ${+CMEDIT_ORIG_ZDOTDIR} )); then ZDOTDIR=$CMEDIT_ORIG_ZDOTDIR; else unset ZDOTDIR; fi"
   , "if [[ ${ZDOTDIR-$HOME} != \"$__cmedit_zdot\" && -r ${ZDOTDIR-$HOME}/@F@ ]]; then"
@@ -304,7 +319,7 @@ zshHooks =
   , "  __cmedit_preexec() {"
   , "    __cmedit_ran=1"
   , "    __cmedit_esc \"$1\""
-  , "    builtin print -rn -- $'\\e]633;E;'\"$__cmedit_out\"$'\\a\\e]133;C\\a'"
+  , "    builtin print -rn -- $'\\e]633;E;'\"$__cmedit_out;${__cmedit_nonce-}\"$'\\a\\e]133;C\\a'"
   , "  }"
   , ""
   , "  typeset -ga precmd_functions preexec_functions"
@@ -334,6 +349,13 @@ fishLines =
   [ "# cmedit shell integration for fish. cmedit puts this directory at the front"
   , "# of XDG_DATA_DIRS so that fish reads this file before your config.fish."
   , ""
+  , "# The nonce that authenticates the command lines: kept, unexported, and"
+  , "# taken out of the environment for the programs you run."
+  , "if set -q CMEDIT_NONCE"
+  , "    set -g __cmedit_nonce $CMEDIT_NONCE"
+  , "    set -e CMEDIT_NONCE"
+  , "end"
+  , ""
   , "# Take the directory out of XDG_DATA_DIRS again, for the programs you run."
   , "if set -q CMEDIT_FISH_XDG"
   , "    if set -q CMEDIT_FISH_XDG_UNSET"
@@ -361,7 +383,8 @@ fishLines =
   , "    end"
   , ""
   , "    function __cmedit_preexec --on-event fish_preexec"
-  , "        printf '\\e]633;E;%s\\a\\e]133;C\\a' (__cmedit_esc $argv[1])"
+  , "        set -l c (__cmedit_esc $argv[1])"
+  , "        printf '\\e]633;E;%s;%s\\a\\e]133;C\\a' \"$c\" \"$__cmedit_nonce\""
   , "    end"
   , ""
   , "    function __cmedit_postexec --on-event fish_postexec"

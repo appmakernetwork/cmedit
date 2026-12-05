@@ -457,13 +457,29 @@ eventTests check = do
      && evs 3 10 "\ESC]7;http://x/y\a" == [])
   let mk s = evs 5 20 ("abc\r\n" ++ s)
   check "vt: OSC 133 marks at the cursor's absolute line"
-    (mk "\ESC]133;A\a" == [VtMark 1 MarkPrompt] && mk "\ESC]133;B\a" == [VtMark 1 MarkInput]
-     && mk "\ESC]133;C\a" == [VtMark 1 (MarkExec Nothing)] && mk "\ESC]133;D;2\a" == [VtMark 1 (MarkDone (Just 2))]
+    (mk "\ESC]133;A\a" == [VtMark 1 MarkPrompt] && mk "\ESC]133;B\a" == [VtMark 1 (MarkInput 0)]
+     && mk "\ESC]133;C\a" == [VtMark 1 (MarkExec Nothing False)] && mk "\ESC]133;D;2\a" == [VtMark 1 (MarkDone (Just 2))]
      && mk "\ESC]133;D\a" == [VtMark 1 (MarkDone Nothing)] && mk "\ESC]133;A;k=i\ESC\\" == [VtMark 1 MarkPrompt])
   check "vt: OSC 633 E gives the next C its command line"
     (mk "\ESC]633;E;ls\\x3b echo \\\\x;nonce\a\ESC]633;C\a\ESC]133;C\a"
-       == [VtMark 1 (MarkExec (Just "ls; echo \\x")), VtMark 1 (MarkExec Nothing)]
-     && mk "\ESC]633;A\a\ESC]633;B\a\ESC]633;D;0\a" == [VtMark 1 MarkPrompt, VtMark 1 MarkInput, VtMark 1 (MarkDone (Just 0))])
+       == [VtMark 1 (MarkExec (Just "ls; echo \\x") False), VtMark 1 (MarkExec Nothing False)]
+     && mk "\ESC]633;A\a\ESC]633;B\a\ESC]633;D;0\a" == [VtMark 1 MarkPrompt, VtMark 1 (MarkInput 0), VtMark 1 (MarkDone (Just 0))])
+  -- the shell integration's nonce: only a 633;E that carries it is
+  -- authenticated, and the nonce itself is never part of the line
+  let withNonce str = snd (feed (utf8 ("abc\r\n" ++ str)) (vtSetNonce "s3cr3t" (newVtScreen 100 5 20)))
+  check "vt: a 633;E with the terminal's nonce is authenticated, the nonce stripped"
+    (withNonce "\ESC]633;E;make test;s3cr3t\a\ESC]133;C\a" == [VtMark 1 (MarkExec (Just "make test") True)])
+  check "vt: a 633;E without the nonce, or with another, is not"
+    (withNonce "\ESC]633;E;make test\a\ESC]133;C\a" == [VtMark 1 (MarkExec (Just "make test") False)]
+     && withNonce "\ESC]633;E;make test;guess\a\ESC]133;C\a" == [VtMark 1 (MarkExec (Just "make test") False)]
+     && withNonce "\ESC]633;E;make test;s3cr3t;x\a\ESC]133;C\a" == [VtMark 1 (MarkExec (Just "make test") True)]
+     && withNonce "\ESC]633;E;make test\\x3bs3cr3t\a\ESC]133;C\a" == [VtMark 1 (MarkExec (Just "make test;s3cr3t") False)])
+  check "vt: no nonce set authenticates nothing, not even an empty one"
+    (mk "\ESC]633;E;ls;\a\ESC]133;C\a" == [VtMark 1 (MarkExec (Just "ls") False)])
+  check "vt: a reset (RIS) keeps the nonce"
+    (withNonce "\ESCc\ESC]633;E;ls;s3cr3t\a\ESC]133;C\a" == [VtMark 0 (MarkExec (Just "ls") True)])
+  check "vt: 133;B gives the column typing starts at"
+    (evs 5 20 "$ \ESC]133;B\a" == [VtMark 0 (MarkInput 2)])
   check "vt: OSC 9 and OSC 777 notifications"
     (evs 3 10 "\ESC]9;Build done\a" == [VtNotify "" "Build done"] && evs 3 10 "\ESC]9;4;1;50\a" == []
      && evs 3 10 "\ESC]777;notify;T;B;c\a" == [VtNotify "T" "B;c"])

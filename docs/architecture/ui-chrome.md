@@ -381,13 +381,37 @@ themes, About/help/manual, and highlighting (`Cmedit.Syntax`).
     Enter, `r`, `c`, `k`, `K`, `e`. They resolve the cursor's line with
     `reportLocate` and `tpReport` (the terminals as last rendered) and do
     nothing on a line that is no command's. `r` runs only a command line
-    the shell reported (`crExact`); an estimate is typed without Enter.
+    the shell reported *and* authenticated (`crExact && crTrusted`, see the
+    nonce below) at an empty prompt (`termPromptEmpty`; otherwise "Rerun
+    skipped: the prompt has input"); an estimate or an unverified line is
+    typed without Enter, through `typeable`.
 - **Shell integration (H2).** `Cmedit.ShellInteg` writes the bash/zsh/fish
   snippets into the driver's private directory and says how to start each
   shell so it reads them (bash `--rcfile`, zsh `ZDOTDIR`, fish a
   `vendor_conf.d` file via `XDG_DATA_DIRS`); the user's own startup files
   run first. `terminal-integration = off` (or another shell) spawns plainly.
-  `tmInteg` is set at spawn (`termSpawned`: the config and a known shell),
+  **The private directory** (`TermDrv.privateDir`): `$XDG_RUNTIME_DIR` only
+  when it is absolute and `baseDirOk` (by `lstat`: a real directory, ours,
+  not group/world-writable), else the XDG cache dir, made 0700 if missing
+  and checked the same way; inside it `cmedit-<16 hex>` is made with
+  `mkdir(0700)` (`Term.mkdirPrivate`, atomic: an existing path fails) and
+  re-checked by `privateDirOk` (real directory, ours, mode exactly 0700).
+  Every file goes through `writePrivateFiles`: no `..`, subdirectories
+  made and checked like the directory, an old file unlinked, then
+  `O_CREAT|O_EXCL|O_NOFOLLOW` 0600 (`Term.writeNewPrivate`), so a planted
+  symlink is replaced, never followed. Any failure means no private
+  directory: no socket, the shell spawned plainly, and `TermStart`'s
+  `startNote` on the status bar. The Windows `Term` has the same exports
+  as stubs (no directory, so no socket).
+  **The nonce.** Each spawn gets `randomHex 16` as `CMEDIT_NONCE` (an
+  inherited one is dropped); the snippets copy it into a shell variable,
+  `unset` it (children never see it) and append it as a third field of
+  `633;E;<cmd>;<nonce>`. `termStarted` hands it to the emulator
+  (`vtSetNonce`; RIS keeps it); `VtScreen` marks the next `MarkExec ok`
+  only when the field matches, so `cat`ting a file that prints 633;E (or
+  any program's output) yields an untrusted command line (`cbTrusted`,
+  `crTrusted` False): shown, with "(unverified)", never auto-typed.
+  `tmInteg` is set at spawn (`termStarted`: a nonce means the integration),
   and the 1-column mark gutter (`loTermGutter`, left of the grid) is
   reserved only while some terminal has it, so `/bin/sh` keeps its full
   width. `termGridOf` subtracts the gutter, so the pty is told the real
@@ -400,16 +424,23 @@ themes, About/help/manual, and highlighting (`Cmedit.Syntax`).
   command's prompt row (`termGutterMarks`); failures are red ticks on the
   panel's scroll bar (`termFailMarks`); hovering a mark shows the command,
   exit and duration, clicking it selects the output. Ctrl+Shift+↑/↓
-  (`termJumpCmd`) scroll to the previous/next prompt. Without marks there
+  (`termJumpCmd`) scroll to the previous/next prompt. While the
+  alternate screen is up the rows are a full-screen program's, not the
+  blocks': `termGutterMarks`, `blockOnRow` and `termFailMarks` give
+  nothing. `MarkInput col` records where typing starts (`cbInputCol`),
+  which `promptEmpty` compares with the cursor. Without marks there
   are no blocks: Open Output falls back to the terminal's selection or
   the whole scrollback, Errors from Output to the selection or the end
   of the text; Rerun on Save, the gutter
   and the jumps need marks.
 - **Hub half: `Cmedit.EditorCouple`** (between `EditorTerm` and `Editor`;
   pure, cold). `termOutputAt` folds output and calls `blockFinished` for
-  every newly finished block; `coupleSync` (`ctlSweep` then
-  `syncTermDiags`) runs after every batch in the driver's
-  `syncTermSize` and after a load. `coupleActions` route to
+  every newly finished block; `coupleSync` (`ctlSweep`, then one queued
+  control request, then `syncTermDiags`) runs after every batch in the
+  driver's `syncTermSize` and after a load. The driver's `GotTerm`
+  repaints when a cheap signature (`visibleSig`: doc id/seqs, diag count,
+  file count, focus, dialog, loading, status) moved, and arms lint and
+  journal after a `TMCtl`/`TMFilter` message (they change documents). `coupleActions` route to
   `coupleAction` *before* `termActions` (otherwise `termAction` swallows
   them); `coupleRelabel` relabels the toggles in `entriesFor`. State lives
   in `tpCouple :: PanelCouple` (global like the panel: hover, errors,
@@ -417,7 +448,8 @@ themes, About/help/manual, and highlighting (`Cmedit.Syntax`).
 - **Control socket (`$EDITOR`, `cmd | cmedit -`).** The driver listens on
   `<private dir>/ctl`, the directory `cmedit-<16 hex from /dev/urandom>`
   under `$XDG_RUNTIME_DIR` (else the XDG cache dir), mode 0700, the socket 0600
-  (`Term.setPrivateFileMode`); it is removed by `closeAllTerms`. Spawned
+  (`Term.setPrivateFileMode`); it is removed by `closeAllTerms`. No
+  private directory, no socket. Spawned
   shells get `CMEDIT_SOCKET` and `EDITOR`/`VISUAL` = `cmedit --wait`
   (`editorCommand` of the running binary). `app/Main.hs`: with
   `CMEDIT_SOCKET` set and arguments `parseClientArgs` accepts (files,
@@ -426,10 +458,18 @@ themes, About/help/manual, and highlighting (`Cmedit.Syntax`).
   of nesting an editor; `--nested`, or an editor that is gone, runs the
   editor as usual. Wire format: `Cmedit.CtlProto` (one 6-byte header and
   frame each way, total decoder, frames capped at `maxCtlFrame`, text at
-  `maxCtlText` 16 MiB, paths at `maxCtlPath`). Server (`TermDrv.serveConn`):
-  at most `maxCtlConns` (64) connections, 10 s to send the request, a
-  relative path or a directory is refused, the path is canonicalised, then
-  `TMCtl` posts to the event loop → `ctlRequest` opens it through the
+  `maxCtlText` 16 MiB, paths at `maxCtlPath`). Server: `acceptLoop` takes
+  a slot (`tdSlots`, at most `maxCtlConns` = 64, counting connections
+  being read *and* waiting clients) before it reads a byte or forks, and
+  closes the connection when none is free; the slot goes back when the
+  connection closes (`serveConn`, `ctlReply`, `closeAllTerms`).
+  `CtlClient.readCtlFrame` refuses a header over `maxCtlFrame`, then reads
+  the body in chunks of at most 64 KiB (`ctlChunk`), so a peer that claims
+  16 MiB and stalls holds a chunk, not the claim; it catches only
+  `IOException`, so the 10 s timeout around it lands. A relative path or
+  a directory is refused, the path is canonicalised, then `TMCtl` posts
+  to the event loop → `ctlRequest` (`ctlDismiss` first: dialogs as Esc,
+  Settings cancelled, menus, popups, the browser closed) opens it through the
   usual open (`openMatch`/`switchToFile`/`EffOpen`, so `classifyFileWith`
   decides the view) or shows the text read-only at `cmedit://<title>`
   (`pipeTitle`: what precedes the last `| cmedit`; `docTitle` adds
@@ -437,7 +477,13 @@ themes, About/help/manual, and highlighting (`Cmedit.Syntax`).
   table view). Without wait the reply is `CtlOk`
   at once; with it the connection is a `CtlWait` and `ctlSweep` answers
   `CtlClosed` when the tab closes (focus returns to the panel when the
-  last wait ends) or `CtlErr` if the open never happened.
+  last wait ends) or `CtlErr` if the open never happened. **One open at a
+  time:** a request arriving while a load runs (`edLoading`) or others
+  wait goes to `pcCtlQueue` (at most `maxCtlQueue`, else `CtlErr`) and is
+  acknowledged at once; `coupleSync` takes the next once nothing loads
+  (`ctlTakeQueued`), and the driver repeats it while `ctlQueued` says an
+  open settled at once, so `cmedit a.pdf b.pdf` shows both (a second
+  `EffOpen` would cancel the first's background load).
 - **Security limits (plan §9).** The socket can **only open a path or show
   text**; no request runs anything, and nothing may be added that could
   (a request naming a command is a protocol change, not a feature).
@@ -445,9 +491,14 @@ themes, About/help/manual, and highlighting (`Cmedit.Syntax`).
   socket, unguessable name). The child's OSC 52, title and OSC 8 targets
   are **never forwarded** to the real terminal: `drawTermPanel` strips
   `cellLink`, so the frame never carries the child's links.
-- **Links in output.** `termLinkAt`: an OSC 8 `cellLink` first, else text
-  candidates (`linkCandidates`: URLs via `Cmedit.Link`, path-like words
-  with `:line[:col]`). Hover (`MBNone` motion) emits `EffTermLink
+- **Links in output.** `termLinkAt`: an OSC 8 `cellLink` first (a
+  `file:` target is percent-decoded as bytes, then lenient UTF-8, and
+  refused if it decodes to a control character), else text candidates
+  (`linkCandidates`: URLs via `Cmedit.Link`, path-like words with
+  `:line[:col]`) in the line's text, which on the alternate screen is the
+  displayed cells, not the primary line behind them. `cellToChar`/
+  `charToCell` count cells with `Width.glyphCells` (a combining mark has
+  none). Hover (`MBNone` motion) emits `EffTermLink
   LinkHover`; the driver resolves the path (`resolveTermPath`: against the
   terminal's cwd from OSC 7, `~/`, alternatives such as `a/` `b/` diff
   prefixes; it must exist) and `termLinkResolved` underlines it
@@ -458,8 +509,11 @@ themes, About/help/manual, and highlighting (`Cmedit.Syntax`).
   (`parseErrors`: gcc/clang, GHC, rustc, tsc, Python tracebacks, pytest,
   eslint; at most `maxErrScanLines` lines, `maxTermErrs` errors) when it
   failed or a message says error/warning/exception; `EffTermErrors` →
-  the driver keeps the files that exist → `termErrorsResolved` replaces
-  `pcErrors`. They are `Diag`s with source `LTerminal` (see `lint.md`),
+  the driver looks up the distinct paths, at most `maxErrPaths` (100,
+  `termErrPaths`), keeps the files that exist → `termErrorsFound` →
+  `termErrorsResolved` replaces `pcErrors`. `EffTermErrors`'s Bool says
+  manual: only Errors from Output says "name no file that exists"; an
+  automatic scan that found none leaves the status bar alone. They are `Diag`s with source `LTerminal` (see `lint.md`),
   merged into each document's `edDiags` by `syncTermDiags` per batch, so
   they underline, count on the status bar ("terminal: 1E") and walk with
   F8/Shift+F8 (`problemJump`: within the file, then the next file in
@@ -467,21 +521,37 @@ themes, About/help/manual, and highlighting (`Cmedit.Syntax`).
   Terminal ▸ Errors from Output does the same on demand.
 - **Text in and out.** Send Selection types the selection (or the current
   line, moving down) into the active terminal as a bracketed paste plus
-  Enter, starting one if needed. Edit ▸ Filter Selection Through Command
+  Enter, starting one if needed. Text typed into a pty never carries
+  controls: `typeable` drops C0 (but what the caller keeps), DEL and C1.
+  Edit ▸ Filter Selection Through Command
   (`DKFilterCmd`, history in `pcFilterHist`) runs `sh -c` off the main
-  thread (`TermDrv.runFilter`: binary pipes, 60 s, 64 MiB cap, first
-  stderr line on failure); `filterDone` replaces the range as one undo
-  step only if the document and its `edEditSeq` are unchanged. Open Output
+  thread as a `Cmedit.Jobs` job (`runFilter` → `filterCommand`: binary
+  pipes, 60 s, 64 MiB cap, first stderr line on failure). The command is
+  its own process group (`create_group`); a waiter thread reaps it; on a
+  timeout, the cap or an exception the group gets SIGTERM, 300 ms, then
+  SIGKILL (`ptySignalGroup`), and every handle is closed and the process
+  waited for on every path (a background child holding the pipe dies with
+  the group). `filterDone` replaces the range as one undo step only if the
+  document and its `edEditSeq` are unchanged and the buffer is what shows
+  (`bufferShowing`; a table view entered meanwhile drops it with a note). Open Output
   / Open Scrollback as Document open read-only `cmedit://` documents
   (`openTextDoc`, numbered on collision; they rely on the pseudo-path
   exclusions for save, recents and session).
 - **Rerun on Save.** Toggles the active terminal's last command
-  (`pcRerun`); after a save (`onSaved`/`savedAll`) `rerunOnSave` retypes
-  it only while that terminal sits at a prompt (`blockAtPrompt`), and the
-  block's end reports "✓ cmd passed (1.2s)" / "✗ cmd failed, exit n".
+  (`pcRerun`), only a trusted one (`cbTrusted`), the status showing the
+  whole line cut by cells with an ellipsis (`cutCells`); after a save
+  (`onSaved`/`savedAll`) `rerunOnSave` retypes it only while that
+  terminal sits at an empty prompt (`blockAtPrompt` and
+  `termPromptEmpty`: the cursor on the B mark's row and column, nothing
+  after it, not the alternate screen; otherwise "Rerun skipped: the
+  prompt has input"), and the block's end reports "✓ cmd passed (1.2s)" /
+  "✗ cmd failed, exit n". A right prompt (zsh `RPROMPT`, fish
+  `fish_right_prompt`) fills the line after the cursor, so there the rerun
+  is skipped: the safe direction.
 - Check: `test/TermPanelSpec.hs`, `test/TermActivitySpec.hs`,
   `test/TermCoupleSpec.hs`; `docs/plans/bench/pty_term.py` (scenarios
-  `activity`, `headermenu`, `vtwire` among them) and `pty_term_couple.py`.
+  `activity`, `headermenu`, `vtwire` among them) and `pty_term_couple.py`
+  (`flood`: 100 stalled 16 MiB claims; `forged`: a `cat` of forged marks).
 
 ## Stale files & Revert
 - Docs record disk mtime (`edDiskMtime`/`docDiskMtime`). Opening a menu

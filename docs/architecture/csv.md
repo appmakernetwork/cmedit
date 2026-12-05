@@ -16,6 +16,13 @@
   front of the same engine, so there is one parser. Lines with no quote and
   no CR take a fast path.
 - Cells are `Text` slices; copy/cut detach (see CLAUDE.md).
+- **A read-only table** (`edReadOnly`, not a workbook: `cmd | cmedit -`
+  documents, Open Output, a read-only file) is read-only twice:
+  `handleCsvKey` routes it to `handleCsvReadOnly`, which swallows every
+  key that would write a cell (typing, Enter, Backspace/Delete, paste,
+  F2, Ctrl+X/V/Z/Y, Alt+arrows, Alt+Backspace) with "File is read-only"
+  and cancels a cell edit a double click opened; `csvReadOnlyDisabled`
+  is pruned from the menus (`pruneEntries`) and refused in `runAction`.
 - `cellWidth` runs on every cell at load: keep it a strict fold, no
   `T.unpack`/`T.splitOn` (`0026`).
 
