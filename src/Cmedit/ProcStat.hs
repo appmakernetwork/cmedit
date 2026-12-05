@@ -27,6 +27,7 @@ import Data.Word (Word8)
 import GHC.Clock (getMonotonicTime)
 import GHC.Conc (getNumProcessors)
 import System.Directory (doesDirectoryExist, doesFileExist, listDirectory)
+import System.IO (IOMode(..), withBinaryFile)
 
 import Cmedit.Term (procClockTicks)
 import Cmedit.TermTypes (ProcSample(..), ProcSnapshot(..))
@@ -40,6 +41,17 @@ maxTreeDepth = 64
 
 maxCmdlineChars :: Int
 maxCmdlineChars = 512
+
+-- | The most of @\/proc\/\<pid\>\/cmdline@ read (it may be as long as
+-- @ARG_MAX@); 'formatCmdline' keeps less than this.
+maxCmdlineBytes :: Int
+maxCmdlineBytes = 4096
+
+-- | The most threads of one process whose @children@ files are read: a
+-- JVM's fifteen thousand threads would otherwise cost a hundred
+-- milliseconds a sample. Children a later thread forked are missed.
+maxTaskThreads :: Int
+maxTaskThreads = 256
 
 -- | Parse @\/proc\/\<pid\>\/stat@. The @comm@ field is delimited by the first
 -- @(@ and the /last/ @)@ so process names containing spaces or @)@ parse
@@ -292,6 +304,12 @@ readFileStrictMaybe path = do
     Left _   -> Nothing
     Right bs -> Just bs
 
+-- | At most the first @n@ bytes of a file.
+readFilePrefixMaybe :: Int -> FilePath -> IO (Maybe BS.ByteString)
+readFilePrefixMaybe n path = do
+  r <- try (withBinaryFile path ReadMode (`BS.hGet` n)) :: IO (Either IOException BS.ByteString)
+  pure (either (const Nothing) Just r)
+
 readStatFile :: Int -> IO (Maybe ProcSample)
 readStatFile pid = do
   mbs <- readFileStrictMaybe ("/proc/" ++ show pid ++ "/stat")
@@ -305,7 +323,7 @@ enrichSample s0 = do
   let base = "/proc/" ++ show (psPid s0)
   mStatus  <- readFileStrictMaybe (base ++ "/status")
   mIo      <- readFileStrictMaybe (base ++ "/io")
-  mCmdline <- readFileStrictMaybe (base ++ "/cmdline")
+  mCmdline <- readFilePrefixMaybe maxCmdlineBytes (base ++ "/cmdline")
   let !s1 = maybe s0 (`parseStatus` s0) mStatus
       !s2 = maybe s1 (`parseIo` s1) mIo
       !cmd = formatCmdline (psComm s2) mCmdline
@@ -332,7 +350,7 @@ readChildrenFiles pid = do
   rTids <- try (listDirectory taskDir) :: IO (Either IOException [FilePath])
   case rTids of
     Left _     -> pure Nothing
-    Right tids -> go tids False []
+    Right tids -> go (take maxTaskThreads tids) False []
   where
     go [] !anyOk !acc = pure $ if anyOk then Just (reverse acc) else Nothing
     go (tid : rest) !anyOk !acc = do

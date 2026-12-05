@@ -39,6 +39,17 @@ sees a terminal without the kitty keyboard protocol) and checks:
      background and prints RESUMED_DONE, then clears once gone; Kill ends
      `sleep 30` without harming the shell; a long command finishing via
      shell marks while the panel is hidden repaints its status note.
+  h. paste (driver review fixes): a 200 KB bracketed paste from the outer
+     terminal into the panel, once while `cat > got1.txt` reads and once
+     while `sleep 3; cat > got2.txt` does not read yet: within a second of
+     each the editor still repaints (Ctrl+` moves the keys to the document
+     and back, the header says so), and once the child reads, every byte
+     arrives in order (`wc -c`, and the file equals the payload). Before
+     the writer thread the event loop waited in write(2) and froze for good.
+  i. restart: `exit` and Enter five times; the editor holds one /dev/ptmx
+     (each restart closes the exited pty), and under umask 002 with a
+     0775 ~/.cache/cmedit (the journal's) the control socket still works
+     (the cache directory is narrowed to 0700; CMEDIT_SOCKET is set).
 
   h. uifix (UI review fixes): with `less` on the alternate screen over
      lines the shell printed, a drag over a row and Terminal > Open
@@ -56,6 +67,7 @@ Exit status is the number of failed scenarios.
 """
 
 import os
+import select
 import subprocess
 import sys
 import tempfile
@@ -67,7 +79,7 @@ import pty_journal as pj  # noqa: E402
 if os.environ.get("CMEDIT_BIN"):
     pj.BINARY = os.path.abspath(os.environ["CMEDIT_BIN"])
 
-WORK = os.path.expanduser("~/.cache/cmedit-work")
+WORK = os.environ.get("PTY_TERM_WORK") or os.path.expanduser("~/.cache/cmedit-work")   # scratch homes
 ROWS, COLS = 30, 100
 PROMPT = "hub$ "
 TOGGLE = b"\x1b[96;5u"      # Ctrl+` as the kitty protocol reports it
@@ -617,9 +629,121 @@ def scenario_uifix():
         s.close()
 
 
+def send_big(s, data, chunk=4096):
+    """Write a large input to the editor, draining its output meanwhile
+    (a harness that only writes would stall a repainting editor)."""
+    off = 0
+    while off < len(data):
+        _, w, _ = select.select([], [s.fd], [], 0.02)
+        if w:
+            off += os.write(s.fd, data[off:off + chunk])
+        s.pump(0)
+
+
+def scenario_paste():
+    home = new_home()
+    s = session(home)
+    payload = "".join("%04d " % i + "p" * 94 + "\n" for i in range(2048)).encode()   # 200 KiB, lines of 100
+    try:
+        s.pump(0.5)
+        s.send(TOGGLE)
+        check(s.wait_screen(PROMPT.strip(), 10), "no shell prompt")
+
+        def responsive(what):
+            # the keys move to the document and back, each repainted at once
+            s.send(TOGGLE)
+            check(s.until(lambda: header_row(s) is not None and "Terminal" in lines(s)[header_row(s)], 1.0),
+                  "%s: the editor did not respond within 1 s:\n%s" % (what, s.screen.text()))
+            s.send(TOGGLE)
+            check(s.until(lambda: header_row(s) is not None and "Editor" in lines(s)[header_row(s)], 1.0),
+                  "%s: the keys did not come back within 1 s" % what)
+
+        def got(name, timeout):
+            path = os.path.join(home, name)
+            end = time.monotonic() + timeout
+            while time.monotonic() < end:
+                if os.path.exists(path) and os.path.getsize(path) >= len(payload):
+                    break
+                s.pump(0.2)
+            s.pump(0.5)
+            return open(path, "rb").read() if os.path.exists(path) else b""
+
+        for name, cmd, wait in (("got1.txt", "cat > got1.txt", 0.3), ("got2.txt", "sleep 3; cat > got2.txt", 0.3)):
+            s.type("clear; %s\r" % cmd)
+            s.pump(wait)
+            t0 = time.monotonic()
+            send_big(s, b"\x1b[200~" + payload + b"\x1b[201~")
+            responsive(name)
+            dt = time.monotonic() - t0
+            # Ctrl+D ends cat: queued behind the paste, so after all of it
+            s.send(b"\x04")
+            body = got(name, 20)
+            check(len(body) == len(payload), "%s: %d bytes arrived, wanted %d" % (name, len(body), len(payload)))
+            check(body == payload, "%s: the bytes arrived out of order or changed" % name)
+            check(s.until(lambda: lines(s)[header_row(s) - 0].find("Editor") >= 0 and
+                          any(l.startswith(PROMPT.strip()) for l in lines(s)[header_row(s):]), 10),
+                  "%s: no prompt after cat ended:\n%s" % (name, s.screen.text()))
+            if os.environ.get("PTY_TERM_SHOW"):
+                print("paste %s: sent and answered in %.2f s" % (name, dt))
+        s.send(TOGGLE)
+        s.pump(0.2)
+        s.send(CTRL_Q)
+        check(s.wait_exit(5), "editor did not quit:\n" + s.screen.text())
+    finally:
+        s.close()
+
+
+def ptmx_fds(pid):
+    n = 0
+    for fd in os.listdir("/proc/%d/fd" % pid):
+        try:
+            if os.readlink("/proc/%d/fd/%s" % (pid, fd)) in ("/dev/ptmx", "/dev/pts/ptmx"):
+                n += 1
+        except OSError:
+            pass
+    return n
+
+
+def scenario_restart():
+    home = new_home()
+    cache = os.path.join(home, ".cache", "cmedit")
+    os.makedirs(cache)
+    os.chmod(cache, 0o775)
+    old = os.umask(0o002)
+    try:
+        s = session(home)
+    finally:
+        os.umask(old)
+    try:
+        s.pump(0.5)
+        s.send(TOGGLE)
+        check(s.wait_screen(PROMPT.strip(), 10), "no shell prompt")
+        check(not s.screen.has("control socket"), "the private directory was refused:\n" + s.screen.text())
+        s.type("clear; echo sock=${CMEDIT_SOCKET:+yes}\r")
+        check(s.wait_screen("sock=yes", 5), "no control socket under umask 002:\n" + s.screen.text())
+        check(os.stat(cache).st_mode & 0o777 == 0o700, "the cache directory is %o" % (os.stat(cache).st_mode & 0o777))
+        base = ptmx_fds(s.pid)
+        for i in range(5):
+            s.type("exit\r")
+            check(s.wait_screen("[exited 0]", 5), "no exit badge (%d)" % i)
+            s.send(b"\r")
+            check(s.until(lambda: not s.screen.has("[exited 0]") and s.screen.has(PROMPT.strip()), 5),
+                  "no restart (%d):\n%s" % (i, s.screen.text()))
+        s.pump(0.3)
+        n = ptmx_fds(s.pid)
+        check(base == 1 and n == 1, "ptmx descriptors: %d at the start, %d after five restarts" % (base, n))
+        s.send(TOGGLE)
+        s.pump(0.2)
+        s.send(CTRL_Q)
+        check(s.wait_exit(5), "editor did not quit:\n" + s.screen.text())
+    finally:
+        s.close()
+
+
 SCENARIOS = [("panel", scenario_panel), ("teardown", scenario_teardown), ("idlequit", scenario_idlequit),
              ("activity", scenario_activity), ("headermenu", scenario_headermenu), ("vtwire", scenario_vtwire),
-             ("signals", scenario_signals), ("uifix", scenario_uifix)]
+             ("signals", scenario_signals), ("uifix", scenario_uifix), ("paste", scenario_paste),
+             ("restart", scenario_restart)]
 
 
 def main():

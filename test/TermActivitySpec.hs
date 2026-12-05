@@ -28,7 +28,8 @@ import Cmedit.EditorDoc (modifiedDocsToSave, pagerLoaded, pushActive, quit, reve
 import Cmedit.EditorState (Layout(..), computeLayout, CtxMenu(..), CtxEntry(..), CtxAction(..), Hint(..), hintItems)
 import Cmedit.Menu (MenuAction(..), MenuEntry(..))
 import Cmedit.Pager (mkPagerDoc)
-import Cmedit.TermDrv (Samp(..), sampAdjust, sampDue, sampGap, sampleRamp, idleSampleS, idleRefreshS, busySampleS, busyPollS)
+import Cmedit.TermDrv (Samp(..), sampAdjust, sampDue, sampGap, sampleRamp, idleSampleS, idleRefreshS, busySampleS, busyPollS
+                      , SampQ(..), SampReq(..), emptySampQ, sqRequest, sqTake, sqLanded, sqOutstanding)
 import Cmedit.TermPanel (SampWant(..))
 import Cmedit.TermReport (reportPath)
 import Cmedit.TermStats
@@ -47,6 +48,34 @@ termActivitySpec check = do
   regenTests check
   keyTests check
   scheduleTests check
+  samplerQueueTests check
+
+------------------------------------------------------------------------------
+-- The sampler's worker queue (driver review fix: trees are read off the
+-- main thread, one worker at a time, results in request order)
+
+samplerQueueTests :: (String -> Bool -> IO ()) -> IO ()
+samplerQueueTests check = do
+  let (q1, (k1, start1)) = sqRequest 1 101 (Just 7) False emptySampQ
+      (q2, (k2, start2)) = sqRequest 2 202 Nothing False q1
+      (q3, (k3, start3)) = sqRequest 1 101 (Just 7) False q2
+      (q4, (k4, start4)) = sqRequest 1 101 (Just 101) True q3
+  check "sampler: the first request starts the worker" (k1 == Just 0 && start1 && sqRunning q1)
+  check "sampler: a second terminal's joins it" (k2 == Just 1 && not start2)
+  check "sampler: a routine sample of a terminal already asked is skipped" (isNothing k3 && not start3 && q3 == q2)
+  check "sampler: a final one is always queued" (k4 == Just 2 && not start4 && sqOutstanding 1 q4 == 2)
+  let drain q = case sqTake q of
+        (q', Just r) -> let (q'', rs) = drain q' in (q'', r : rs)
+        (q', Nothing) -> (q', [])
+      (qe, taken) = drain q4
+  check "sampler: taken oldest first" (map srKey taken == [0, 1, 2] && map srTid taken == [1, 2, 1])
+  check "sampler: the final request keeps its flag and group" (map srFinal taken == [False, False, True] && srFg (last taken) == Just 101)
+  check "sampler: an empty queue stops the worker" (not (sqRunning qe))
+  check "sampler: still outstanding until landed" (sqOutstanding 1 qe == 2 && sqOutstanding 2 qe == 1)
+  let ql = sqLanded 1 (sqLanded 2 (sqLanded 1 qe))
+  check "sampler: landed counts down to none" (sqOutstanding 1 ql == 0 && sqOutstanding 2 ql == 0 && null (toList (sqWait ql)))
+  let (_, (k5, start5)) = sqRequest 1 101 Nothing False ql
+  check "sampler: once landed a new request starts a new worker" (isJust k5 && start5)
 
 ------------------------------------------------------------------------------
 -- Fixtures

@@ -235,6 +235,28 @@ themes, About/help/manual, and highlighting (`Cmedit.Syntax`).
   replies back, and after every key or output batch `termSyncSize`
   resizes each pty whose grid changed. `closeAllTerms` runs in `runTui`'s
   `finally`, so SIGTERM/SIGHUP close the ptys too.
+- **Input to a child never blocks the loop.** `ptyWrite` waits until the
+  child takes every byte, so it runs only on each pty's **writer thread**
+  (`TermDrv.writerLoop`): `EffTermWrite` (keys, pastes, emulator replies,
+  Send Selection, Rerun) appends to that terminal's `OutQ` (a `TVar`:
+  chunks in order, a byte count that goes down as 64 KiB slices are
+  written) and returns. Waiting input is capped per terminal
+  (`termInputCap`, the 32 MiB of `maxPasteBytes` plus 64 KiB); a chunk
+  that would pass it is refused whole, never cut (a bracketed paste is
+  never left open), and the status bar says how much the program has not
+  read. Before this a paste into a child that was not reading (`sleep`,
+  or `cat` whose echo the stopped loop no longer drained) froze the
+  editor for good. The reader closes the queue when the child's output
+  ends (what waits is dropped, the writer ends); `closeTerm` kills both
+  threads, and `restartTerminal` closes the exited pty (`EffTermClose` of
+  the old id) before it spawns. The pure queue (`outPush`, `outTake`,
+  `outWritten`) is tested in `TermCoupleSpec`; `pty_term.py paste`
+  checks a 200 KB paste into `cat` and into `sleep 3; cat` (the editor
+  answers within a second, every byte arrives in order).
+- **Driver threads** (reader, writer, the socket's accept loop and its
+  connections, the host split, the sampler) go through
+  `Jobs.forkBackground`: a background capability (never the UI's under
+  `-qm`) and asynchronous exceptions unmasked, so a kill on close lands.
 - **Layout.** The panel takes rows between the document area (its
   horizontal bar included) and the status bar, across the full width
   (the explorer stops above it): `loPanelTop`/`loPanelH` in
@@ -321,11 +343,30 @@ themes, About/help/manual, and highlighting (`Cmedit.Syntax`).
   while `statsBusy` only, at the start mark, then `sampleRamp` (+50,
   +150, +350, +750 ms), then every `busySampleS` (half while the report
   is the active document), plus one sample before an end mark is folded
-  (`termSampleNow`, once per command). Without marks the foreground
+  (once per command, `requestFinalSample`). Without marks the foreground
   group is the boundary detector: a bare `ptyForeground` every
   `idleSampleS` while idle and every `busyPollS` while busy, and a tree
   read at once when the group changes hands; an idle shell's own figures
-  refresh every `idleRefreshS` (1 s while the report is the active document). The
+  refresh every `idleRefreshS` (1 s while the report is the active document).
+  **Trees are read off the main thread**: `termTick` reads only the
+  foreground group (an ioctl) and asks the sampler (`sqRequest`; a routine
+  request for a terminal with one outstanding is skipped); one worker at a
+  time (`sqRunning`) reads them oldest first and posts `TMSample` (key,
+  terminal, shell pid, final), which `GotTerm` folds unless the shell has
+  gone or been replaced (`sampleLanded` compares the pid) or exited; these
+  batches do not re-arm the idle collection and repaint only while a
+  command runs (idle CPU over 60 s with the panel on an idle shell, sum of
+  the tasks' `schedstat`, three runs: 135-156 ms before, 123-152 ms
+  after). Marks wait for samples
+  (`queueMarks`/`App.pumpMarks`): a batch that ends a running command asks
+  the worker for its last sample and folds when that lands; any batch
+  waits while a sample of its terminal asked earlier has not landed, so
+  samples and marks fold in the order they were taken (an exit folds the
+  waiting batches without one). `ProcStat` bounds a read: at most
+  `maxTaskThreads` (256) `children` files per process and
+  `maxCmdlineBytes` (4 KiB) of `cmdline`. Measured before this, a
+  500-process tree cost 30 ms of the loop per sample, 3000 processes
+  185 ms, a 15000-thread process 112 ms. The
   schedule's arithmetic is pure (`sampAdjust`, `sampDue`, `sampGap`;
   `TermActivitySpec` walks the ramp). Measured over 60 s (sum of the
   tasks' `schedstat`, three runs): editor idle with no panel 104-123 ms
@@ -446,9 +487,14 @@ themes, About/help/manual, and highlighting (`Cmedit.Syntax`).
   Every file goes through `writePrivateFiles`: no `..`, subdirectories
   made and checked like the directory, an old file unlinked, then
   `O_CREAT|O_EXCL|O_NOFOLLOW` 0600 (`Term.writeNewPrivate`), so a planted
-  symlink is replaced, never followed. Any failure means no private
+  symlink is replaced, never followed. The cache fallback (`cacheBase`):
+  a cache directory that is ours and only too permissive (the journal
+  made it first under umask 002, so 0775: `baseFixable`) is narrowed to
+  0700, then checked like any base. Any failure means no private
   directory: no socket, the shell spawned plainly, and `TermStart`'s
-  `startNote` on the status bar. The Windows `Term` has the same exports
+  `startNote` on the status bar (`privateNote`: why first, the home
+  directory as `~` and a long path cut in its middle by cells, then what
+  is off). The Windows `Term` has the same exports
   as stubs (no directory, so no socket).
   **The nonce.** Each spawn gets `randomHex 16` as `CMEDIT_NONCE` (an
   inherited one is dropped); the snippets copy it into a shell variable,
@@ -528,7 +574,10 @@ themes, About/help/manual, and highlighting (`Cmedit.Syntax`).
   time:** a request arriving while a load runs (`edLoading`), a picture
   is being written (`edImageBusy`: the document it encodes must stay the
   active one; together `docHeld`) or others
-  wait goes to `pcCtlQueue` (at most `maxCtlQueue`, else `CtlErr`) and is
+  wait goes to `pcCtlQueue` (at most `maxCtlQueue` requests holding at
+  most `maxCtlQueueBytes`, 64 MiB, by `ctlReqBytes`, else `CtlErr`: an
+  acknowledged request gives its slot back, so the count alone let
+  128 x 16 MiB wait) and is
   acknowledged at once; `coupleSync` takes the next once nothing holds
   the document (`ctlTakeQueued`; the driver also runs it when a picture
   write settles), and the driver repeats it while `ctlQueued` says an
@@ -549,7 +598,9 @@ themes, About/help/manual, and highlighting (`Cmedit.Syntax`).
   displayed cells, not the primary line behind them. `cellToChar`/
   `charToCell` count cells with `Width.glyphCells` (a combining mark has
   none). Hover (`MBNone` motion) emits `EffTermLink
-  LinkHover`; the driver resolves the path (`resolveTermPath`: against the
+  LinkHover`; the driver resolves the path off the main thread
+  (`resolveLinkJob`, a `tdLookups` job, the answer a `TMLink`; a dead
+  network mount must not stall the keys) (`resolveTermPath`: against the
   terminal's cwd from OSC 7, `~/`, alternatives such as `a/` `b/` diff
   prefixes; it must exist) and `termLinkResolved` underlines it
   (`termHoverSpan`) with the target in the status hint. Ctrl+Click
@@ -560,7 +611,9 @@ themes, About/help/manual, and highlighting (`Cmedit.Syntax`).
   eslint; at most `maxErrScanLines` lines, `maxTermErrs` errors) when it
   failed or a message says error/warning/exception; `EffTermErrors` →
   the driver looks up the distinct paths, at most `maxErrPaths` (100,
-  `termErrPaths`), keeps the files that exist → `termErrorsFound` →
+  `termErrPaths`), off the main thread (`resolveErrorsJob`, one per
+  terminal, the answer a `TMErrors`), keeps the files that exist →
+  `termErrorsFound` →
   `termErrorsResolved` replaces `pcErrors`. `EffTermErrors`'s Bool says
   manual: only Errors from Output says "name no file that exists"; an
   automatic scan that found none leaves the status bar alone. They are `Diag`s with source `LTerminal` (see `lint.md`),
@@ -581,7 +634,10 @@ themes, About/help/manual, and highlighting (`Cmedit.Syntax`).
   timeout, the cap or an exception the group gets SIGTERM, 300 ms, then
   SIGKILL (`ptySignalGroup`), and every handle is closed and the process
   waited for on every path (a background child holding the pipe dies with
-  the group). `filterDone` replaces the range as one undo step only if the
+  the group). `closeAllTerms` cancels a running filter job and waits (in
+  the ptys' 1.5 s grace) for that cleanup (`tdFilterDone`), so quitting
+  or SIGTERM/SIGHUP during a filter does not leave its group running.
+  `filterDone` replaces the range as one undo step only if the
   document, its `edEditSeq` and its `edDocSeq` are unchanged, the buffer is
   what shows (`bufferShowing`; a table view entered meanwhile drops it
   with a note) and the range still holds the text the command was given

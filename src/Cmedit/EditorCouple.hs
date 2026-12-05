@@ -276,6 +276,7 @@ ctlRequestWith :: (Editor -> Editor) -> Int -> CtlReq -> Editor -> (Editor, [Eff
 ctlRequestWith dismiss cid req ed
   | ctlBusy ed =
       if length (pcCtlQueue (couple ed)) >= maxCtlQueue
+           || sum (map (ctlReqBytes . snd) (pcCtlQueue (couple ed))) + ctlReqBytes req > maxCtlQueueBytes
         then (ed, [EffCtlReply cid (CtlErr "the editor is busy with other requests") True])
         else ( setCouple (\c -> c { pcCtlQueue = pcCtlQueue c ++ [(cid, req)] }) ed
              , [EffCtlReply cid CtlOk (not (ctlWaits req))] )
