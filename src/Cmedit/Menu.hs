@@ -22,6 +22,7 @@ module Cmedit.Menu
   , mnemonicItemIn
   , isWindowMenu
   , isFileMenu
+  , isTerminalMenu
   ) where
 
 import Data.Char (toLower)
@@ -74,6 +75,20 @@ data MenuAction
   | MAFlipV                     -- ^ Flip the picture vertically (top-to-bottom).
   | MAResizeImage               -- ^ Open the Resize Image dialog.
   | MAClearRetouchSource        -- ^ Clear the sampled Clone/Heal source (Heal returns to auto).
+  -- The terminal panel (plan 0046).
+  | MAToggleTerminal            -- ^ The @terminal-key@ (Ctrl+`): show and focus the panel, or move between it and the document.
+  | MANewTerminal               -- ^ Start another terminal (a tab in the panel).
+  | MACloseTerminal             -- ^ Close the active terminal (asks first when a command is running).
+  | MANextTerminal | MAPrevTerminal
+  | MAMaximiseTerminal          -- ^ Give the panel every row but the document's minimum, or restore it.
+  | MAHideTerminal              -- ^ Hide the panel; its terminals keep running.
+  | MAClearScrollback           -- ^ Forget the active terminal's scrollback.
+  | MATermInterrupt             -- ^ SIGINT to the active terminal's foreground job.
+  | MATermKill                  -- ^ SIGKILL to the active terminal's foreground job.
+  | MATermSendSelection         -- ^ Type the document's selection (or line) into the terminal (phase H2).
+  | MATermOpenOutput            -- ^ Open the terminal's scrollback as a document (phase H2).
+  | MATermActivity              -- ^ The live Terminal Activity report (phase H3).
+  | MAHostSplit                 -- ^ Ask the terminal cmedit runs in (tmux, zellij, WezTerm, kitty, Windows Terminal) to split and start a shell.
   | MANop
   deriving (Eq, Show)
 
@@ -182,6 +197,8 @@ menuBar =
       , MEItem "&Line Numbers"    "Alt+L" MAToggleLineNumbers
       , MEItem "White&space"      ""      MAToggleWhitespace
       , MEItem "&Explorer"        "Ctrl+B" MAToggleExplorer
+      -- (the key shown is the configured @terminal-key@: 'relabelEntry')
+      , MEItem "Te&rminal"        "Ctrl+`" MAToggleTerminal
       , MESep
       -- Labels are rewritten per document to show the current value
       -- (Cmedit.Editor.relabelEntries).
@@ -192,6 +209,27 @@ menuBar =
   , Menu "&Window"
       [ MEItem "&Next File"       "Alt+." MANextFile
       , MEItem "&Previous File"   "Alt+," MAPrevFile
+      ]
+  -- The terminal panel. Every entry is pruned when the platform has no
+  -- pseudo-terminal except the host split; the phase H2/H3 entries are
+  -- pruned until they are wired ('Cmedit.EditorTerm.termPendingActions').
+  , Menu "Te&rminal"
+      [ MEItem "&New Terminal"      "Ctrl+Shift+`" MANewTerminal
+      , MEItem "&Close Terminal"    ""          MACloseTerminal
+      , MEItem "Ne&xt Terminal"     "Ctrl+PgDn" MANextTerminal
+      , MEItem "&Previous Terminal" "Ctrl+PgUp" MAPrevTerminal
+      , MESep
+      , MEItem "&Maximise Panel"    ""          MAMaximiseTerminal
+      , MEItem "&Hide Panel"        ""          MAHideTerminal
+      , MEItem "C&lear Scrollback"  ""          MAClearScrollback
+      , MESep
+      , MEItem "&Interrupt (SIGINT)" ""         MATermInterrupt
+      , MEItem "&Kill Command (SIGKILL)" ""     MATermKill
+      , MEItem "&Send Selection"    ""          MATermSendSelection
+      , MEItem "Open &Output as Document" ""    MATermOpenOutput
+      , MEItem "Terminal &Activity" ""          MATermActivity
+      , MESep
+      , MEItem "Open Terminal &Here (Host Split)" "" MAHostSplit
       ]
   , Menu "&Help"
       [ MEItem "&Command Palette\x2026" "Ctrl+Shift+P" MAPalette
@@ -210,6 +248,10 @@ isWindowMenu i = fmap menuTitleDisp (menuAt i) == Just "Window"
 -- section spliced in above Exit.
 isFileMenu :: Int -> Bool
 isFileMenu i = fmap menuTitleDisp (menuAt i) == Just "File"
+
+-- | True if menu @i@ is the Terminal menu.
+isTerminalMenu :: Int -> Bool
+isTerminalMenu i = fmap menuTitleDisp (menuAt i) == Just "Terminal"
 
 -- | Navigation state for the menu bar.
 data MenuState = MenuState

@@ -26,7 +26,7 @@ import Cmedit.TextBuffer
 import Cmedit.Width (colToDisplay, displayToCol, strCells, textCells, wrapLine)
 import Cmedit.ConfigFile
   ( Config(..), ThemeName(..), PageViewMode(..), PageFit(..), PageDrag(..), defaultConfig, RecentEntry(..)
-  , maxRecentEntries, maxHistoryEntries )
+  , maxRecentEntries, maxHistoryEntries, KeySpec(..) )
 import Cmedit.Menu
 import Cmedit.Dialog
 import Cmedit.Browser (Browser(..), FileNode(..), Entry)
@@ -672,7 +672,26 @@ settingsSpec =
   [ ( Nothing, T.pack (linName l), offOn
     , \c -> if lintOnOf c (linId l) then 1 else 0
     , "" )
-  | l <- linters ]
+  | l <- linters ] ++
+  -- The terminal panel's rows (row 'termSettingsBase' onward). A value set
+  -- by hand in the config file shows as "custom" (or the nearest choice),
+  -- and the hub leaves it alone until another value is picked.
+  [ ( Just "Terminal", "Shell", ["$SHELL", "bash", "zsh", "fish", "sh", "custom"]
+    , \c -> maybe (length termShellChoices) id (lookup (cfgTermShell c) (zip termShellChoices [0 ..]))
+    , "The program the terminal panel runs; a path set in the config file shows as custom." )
+  , ( Nothing, "Panel height", ["20%", "25%", "30%", "40%", "50%"]
+    , \c -> nearestIx id termHeightChoices (cfgTermHeight c)
+    , "The panel's share of the rows until its top edge is dragged." )
+  , ( Nothing, "Scrollback lines", map (T.pack . show) termScrollbackChoices
+    , \c -> nearestIx fromIntegral termScrollbackChoices (cfgTermScrollback c)
+    , "Lines each new terminal keeps above its screen." )
+  , ( Nothing, "Shell integration", offOn
+    , boolIx cfgTermIntegration
+    , "Load cmedit's integration into bash, zsh and fish (command blocks, the working directory)." )
+  , ( Nothing, "Terminal key", ["Ctrl+`", "Alt+`", "Ctrl+\\", "custom"]
+    , \c -> maybe (length termKeyChoices) id (lookup (cfgTermKey c) (zip termKeyChoices [0 ..]))
+    , "Shows the panel and moves between it and the document; never sent to the shell." )
+  ]
   where
     offOn = ["off", "on"]
     boolIx f c = if f c then 1 else 0

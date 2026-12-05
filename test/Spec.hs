@@ -36,6 +36,7 @@ import ImageEditSpec (imageEditSpec)
 import ImageRetouchSpec (imageRetouchSpec)
 import ImageTransformSpec (imageTransformSpec)
 import HintBarSpec (hintBarSpec)
+import TermPanelSpec (termPanelSpec)
 import RenderCacheSpec (renderCacheSpec)
 import DocModelSpec (docModelSpec)
 import TextShapeSpec (textShapeSpec)
@@ -9104,8 +9105,8 @@ main = do
         edPy = (setLoaded "/w/a.py" (mkLR "import os\n") ed0) { edLintAvail = availAll }
 
     -- settingsSpec / applySettingRow position sync (extends the settings tests).
-    checkEq "settingsSpec has editing + master + per-linter rows"
-      (length settingsSpec) (21 + length linters)
+    checkEq "settingsSpec has editing + master + per-linter + terminal rows"
+      (length settingsSpec) (26 + length linters)
     check "applySettingRow round-trips every spec row to its default"
       (and [ edConfig (applySettingRow k (ixOf defaultConfig) ed0) == defaultConfig
            | (k, (_, _, _, ixOf, _)) <- zip [0 ..] settingsSpec ])
@@ -10437,6 +10438,7 @@ main = do
   imageRetouchSpec check
   imageTransformSpec check
   hintBarSpec check
+  termPanelSpec check
   renderCacheSpec check
   docModelSpec check
   textShapeSpec check

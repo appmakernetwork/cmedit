@@ -307,7 +307,9 @@ interpretCSI body final =
                 _ -> CsiKey (KUnknown (0x1b : fromIntegral (fromEnum '[') : body ++ [final]))
        'S' -> CsiKey (KFn 4 m)
        -- CSI u (Kitty / fixterms): CSI code ; mods u
-       'u' -> CsiKey (otherKey (paramAt 1 0 params) m)
+       -- Kitty keyboard protocol query reply (CSI ? flags u).
+       'u' | private   -> CsiKey (KReply (TrKittyKeys (paramAt 1 0 params)))
+           | otherwise -> CsiKey (otherKey (paramAt 1 0 params) m)
        '~' -> case paramAt 1 0 params of
                 200 -> CsiPasteStart
                 -- xterm modifyOtherKeys: CSI 27 ; mods ; code ~
@@ -341,6 +343,9 @@ otherKey code m
       -- (upper) and unshifted (lower) key-code forms terminals may send.
       | hasCtrl m && hasShift m && c >= 0x41 && c <= 0x5a = KCtrlShiftChar (chr (c + 0x20))
       | hasCtrl m && hasShift m && c >= 0x61 && c <= 0x7a = KCtrlShiftChar (chr c)
+      -- Ctrl+Shift+` (a new terminal), whether the terminal reports the
+      -- unshifted key or the shifted '~'.
+      | hasCtrl m && hasShift m && (c == 0x60 || c == 0x7e) = KCtrlShiftChar '`'
       | hasCtrl m && c >= 0x41 && c <= 0x5a      = KCtrlChar (chr (c + 0x20))   -- Ctrl+A..Z
       | hasCtrl m && c >= 0x61 && c <= 0x7a      = KCtrlChar (chr c)            -- Ctrl+a..z
       -- Ctrl+punctuation (e.g. Ctrl+/ for toggle-comment): legacy bytes fold

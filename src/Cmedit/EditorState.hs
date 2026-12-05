@@ -27,7 +27,7 @@ import Cmedit.Width (colToDisplay, displayToCol, textCells, wrapLine, strCells)
 import qualified Cmedit.Zip as Zip
 import Cmedit.ConfigFile
   ( Config(..), ThemeName(..), PageViewMode(..), PageFit(..), PageDrag(..), defaultConfig, RecentEntry(..)
-  , maxRecentEntries, maxHistoryEntries, SessionSummary(..) )
+  , maxRecentEntries, maxHistoryEntries, SessionSummary(..), KeySpec(..) )
 import Cmedit.Menu
 import Cmedit.Dialog
 import Cmedit.Browser (Browser(..), FileNode(..), Entry)
@@ -88,6 +88,8 @@ import Cmedit.Lint
 import qualified Cmedit.Lint as Lint
 import Cmedit.Journal (Journal(..), RecoveryCase(..))
 import qualified Cmedit.Journal as J
+import Cmedit.TermPanel
+import Cmedit.TermTypes (PtySignal(..))
 
 
 ------------------------------------------------------------------------------
@@ -95,6 +97,7 @@ import qualified Cmedit.Journal as J
 
 -- | Which part of the UI currently has keyboard focus.
 data Focus = FEdit | FMenu | FDialog | FBrowser | FExplorer | FSearch | FDefPick | FQuickOpen
+  | FTerm   -- ^ The terminal panel: keys go to the active terminal's child ('Cmedit.EditorTerm').
   deriving (Eq, Show)
 
 -- | Per-file decoration shown in the explorer panel: whether the file is the
@@ -1093,6 +1096,13 @@ data Editor = Editor
     -- has ('DKSessionChanged'). Global, like 'edRecover', and emptied when the
     -- dialog is answered.
   , edStats         :: !(Maybe Text)     -- ^ Live session counters for the status bar (@debug-stats@). Pre-rendered by the driver so the pure side stays IO-free; 'Nothing' when the key is off.
+  , edKittyKeys     :: !Bool
+    -- ^ The terminal answered the kitty keyboard protocol's query, so keys
+    -- such as Ctrl+` and Ctrl+Space arrive apart (mirrored by the driver).
+  , edTerm          :: !TermPanel
+    -- ^ The terminal panel (plan 0046): global UI state like the explorer,
+    -- never in 'Document'. The driver owns the pseudo-terminals its
+    -- terminals stand for, by id.
   } deriving (Show)
 
 -- | One restored file that moved on disk while its session was closed, with
@@ -1194,6 +1204,8 @@ newEditor size cfg = Editor
   , edExpWidth      = defaultExplorerWidth
   , edExpCollapsed  = False
   , edSidebarDrag   = False
+  , edTerm          = emptyPanel
+  , edKittyKeys     = False
   , edScrollDrag    = False
   , edPanDrag       = Nothing
   , edHScrollDrag   = False
@@ -1800,6 +1812,13 @@ pointerShapeFor ed row col
   -- image edit mode's toolbar: a hand over its buttons
   | Just tr <- loToolRow lo, row == tr       =
       if isJust (toolbarHit (loTextWidth lo) (edAnnoPrefs ed) (activeAnno ed >>= cropBarOf) (col - loTextLeft lo)) then "pointer" else "default"
+  -- the terminal panel: its header is the resize edge (a hand over its
+  -- tabs and buttons), its grid selects text
+  | Just (DragEdge _) <- tpDrag (edTerm ed)  = "row-resize"
+  | loPanelH lo > 0 && row == loPanelTop lo  =
+      if isJust (termHeaderHitAt ed col) then "pointer" else "row-resize"
+  | loPanelH lo > 0 && row > loPanelTop lo && row < loPanelTop lo + loPanelH lo =
+      if loVBarW lo > 0 && col >= loCols lo - 1 then "default" else "text"
   | edShowStatus ed && row == loStatusRow lo = "pointer"
   -- the hint bar: a hand over a hint a click presses
   | edShowHints ed  && row == loHintRow lo   =
@@ -1833,6 +1852,29 @@ pointerShapeFor ed row col
     inContent = inRows && col >= loContentLeft lo
     inText    = inRows && col >= loTextLeft lo
 
+-- | The terminal panel's header as drawn: 'headerLayout' fed from the
+-- editor, shared by the renderer and the mouse.
+termHeaderSegs :: Editor -> [HeaderSeg]
+termHeaderSegs ed =
+  let lo = computeLayout ed
+      tp = edTerm ed
+      spec = cfgTermKey (edConfig ed)
+      focused = edFocus ed == FTerm
+      keyHint = keySpecShort spec ++ (if focused then " Editor" else " Terminal")
+      info = case activeTerm tp of
+        Nothing -> ""
+        Just t -> case tmStatus t of
+          TSFailed why -> T.unpack why
+          TSExited n   -> "exited with " ++ show n ++ " \x2014 Enter restarts, Ctrl+D closes"
+          _            -> tmCwd t
+  in headerLayout (loCols lo) (tpActive tp) (tabInfos tp) info keyHint (tpMax tp)
+
+-- | The header item under a column of the header row, if any.
+termHeaderHitAt :: Editor -> Int -> Maybe HeaderItem
+termHeaderHitAt ed col = case headerHit (termHeaderSegs ed) col of
+  Just HInfo -> Nothing
+  other      -> other
+
 -- | Is a picture what the text area shows (an image, an SVG, a PDF page in
 -- either layout)?
 pictureShown :: Editor -> Bool
@@ -1861,6 +1903,19 @@ data Hint = Hint
 -- through 'hintLayout'.
 hintItems :: Editor -> [Hint]
 hintItems ed
+  -- The terminal panel: what the editor keeps for itself while the child
+  -- has the keyboard (everything else is the child's).
+  | edFocus ed == FTerm =
+      let spec = cfgTermKey (edConfig ed)
+          mt = activeTerm (edTerm ed)
+          dead = maybe False termDead mt
+          hasSel = maybe False (isJust . tmSel) mt
+      in [ k (keySpecShort spec) "Editor" (keySpecKey spec) ]
+         ++ (if dead then [ k "\x21b5" "Restart" KEnter, k "^D" "Close" (KCtrlChar 'd') ] else [])
+         ++ [ k "S+PgUp" "Scroll" (KPageUp shiftOnly), k "S+PgDn" "Down" (KPageDown shiftOnly) ]
+         ++ [ k "^C" "Copy" (KCtrlChar 'c') | hasSel ]
+         ++ [ k "^PgDn" "NextTerm" (KPageDown ctrlOnly) | termCount (edTerm ed) > 1 ]
+         ++ [ menu ]
   | edFocus ed == FSearch =
       maybe id (\ss -> if ssShowReplace ss
                          then (++ [k "A+R" "ReplaceAll" (KAltChar 'r'), k "^\x21b5" "ReplaceFile" KModEnter]) else id) (edSearch ed)
@@ -2003,8 +2058,9 @@ hintHit width hs col =
 hintsTakeMouse :: Editor -> Bool
 hintsTakeMouse ed =
   edShowHints ed
-    && edFocus ed `elem` [FEdit, FSearch, FExplorer]
+    && edFocus ed `elem` [FEdit, FSearch, FExplorer, FTerm]
     && isNothing (edCtxMenu ed)
+    && isNothing (tpDrag (edTerm ed))
     && isNothing (edLoading ed) && isNothing (edImageBusy ed)
     && not (edMouseSelecting ed || edSidebarDrag ed || edScrollDrag ed || edHScrollDrag ed)
     && isNothing (edPanDrag ed) && isNothing (edCsvColDrag ed) && isNothing (edCsvRowDrag ed)
@@ -2058,6 +2114,8 @@ data Layout = Layout
   , loStatusRow  :: !Int
   , loHintRow    :: !Int
   , loToolRow    :: !(Maybe Int) -- ^ Image edit mode's toolbar row, directly above the picture, while it shows ('editingImage'); the picture fits the rows below it.
+  , loPanelTop   :: !Int         -- ^ The terminal panel's header row: directly below the document area (its horizontal scrollbar included), directly above the status bar.
+  , loPanelH     :: !Int         -- ^ The terminal panel's rows, header included; 0 when it is hidden or the window has no room for it. It spans the full width, under the explorer too.
   } deriving (Show)
 
 computeLayout :: Editor -> Layout
@@ -2078,11 +2136,16 @@ computeLayout ed =
                 else if edShowLineNumbers ed
                   then max 4 (length (show nLines) + 2)
                   else 0
+      -- The terminal panel takes its rows from the bottom of the area
+      -- between the menu bar and the status bar, leaving the document at
+      -- least 'minDocRows' ('panelRows').
+      availH  = rows - menuH - statusH - hintH
+      panelH  = panelRows (cfgTermHeight (edConfig ed)) availH (edTerm ed)
       -- Image edit mode's toolbar takes the first row of the picture's area,
       -- only while it shows: the picture fits what is left.
-      toolH   = if editingImage ed && not (searchViewActive ed) && rows - menuH - statusH - hintH >= 2 then 1 else 0
+      toolH   = if editingImage ed && not (searchViewActive ed) && availH - panelH >= 2 then 1 else 0
       textTop = menuH + toolH
-      textH0  = rows - menuH - toolH - statusH - hintH
+      textH0  = availH - panelH - toolH
       -- Reserve one row directly above the status bar for the horizontal
       -- scrollbar, when the config enables it, the search view isn't showing,
       -- the active view can actually scroll sideways (CSV, or plain text that
@@ -2119,9 +2182,11 @@ computeLayout ed =
        , loContentLeft = sideW
        , loHBarRow = if wantHBar then Just (textTop + textH) else Nothing
        , loVBarW = vbarW
-       , loStatusRow = textTop + textH + barH
-       , loHintRow = textTop + textH + barH + statusH
+       , loStatusRow = textTop + textH + barH + panelH
+       , loHintRow = textTop + textH + barH + panelH + statusH
        , loToolRow = if toolH > 0 then Just menuH else Nothing
+       , loPanelTop = textTop + textH + barH
+       , loPanelH = panelH
        }
 
 pageSize :: Editor -> Int
@@ -2509,7 +2574,33 @@ data Effect
     -- so this is a round trip rather than a pure toggle — which also means the
     -- driver re-sniffs, and a container that has since become unreadable
     -- lands on the listing by the usual fallback rather than by a special case.
+  -- The terminal panel (plan 0046). Terminals are addressed by 'tmId'; the
+  -- driver keeps one pseudo-terminal per id and drops anything addressed
+  -- to an id it no longer has.
+  | EffTermSpawn !Int !FilePath !FilePath !(Int, Int)
+    -- ^ Start terminal @id@: the program (empty: @$SHELL@, else @/bin/sh@)
+    -- in a directory (empty: cmedit's own) on a grid of (rows, cols). The
+    -- driver answers 'termSpawned' or 'termSpawnFailed', then streams the
+    -- child's output through 'termOutput' and its end through 'termExited'.
+  | EffTermWrite !Int !BS.ByteString   -- ^ Bytes for terminal @id@'s child (keys, pastes, emulator replies).
+  | EffTermResize !Int !(Int, Int)     -- ^ The grid of terminal @id@ is now (rows, cols): tell the pty.
+  | EffTermSignal !Int !PtySignal      -- ^ Signal terminal @id@'s foreground job.
+  | EffTermClose !Int                  -- ^ Hang terminal @id@ up and forget it (its tab is already gone).
+  | EffTermBusy !TermAsk
+    -- ^ Ask which live terminals are running a command (their foreground
+    -- process group is not the shell's) before a quit or a close; the
+    -- driver answers 'termBusyAnswer' with their ids.
+  | EffHostSplit !FilePath
+    -- ^ Ask the terminal cmedit runs in (tmux, zellij, WezTerm, kitty,
+    -- Windows Terminal) to split its window and start a shell in this
+    -- directory; the driver reports what happened on the status line.
   deriving (Show)
+
+-- | What an 'EffTermBusy' question is for.
+data TermAsk
+  = AskQuit          -- ^ Exit: confirm when anything is running.
+  | AskClose !Int    -- ^ Close this terminal: confirm when it is running something.
+  deriving (Eq, Show)
 
 -- | Where 'EffImageOut' sends the picture.
 data ImageTarget
@@ -2701,12 +2792,31 @@ openDialog d ed =
 -- Closing a menu returns to the editor (menu actions operate on the document),
 -- leaving the search view if it was showing behind the dropdown.
 leaveMenu :: Editor -> Editor
-leaveMenu ed = ed { edFocus = FEdit, edMenu = closedMenu, edSearchMode = False }
+leaveMenu ed = ed { edFocus = if termWantsFocus ed then FTerm else FEdit, edMenu = closedMenu, edSearchMode = False }
 
 -- Closing a dialog returns to whatever was underneath it: the search view when a
--- dialog was raised over it (e.g. the Replace All confirmation), else the editor.
+-- dialog was raised over it (e.g. the Replace All confirmation), the terminal
+-- panel when it was raised from there, else the editor.
 closeDialog :: Editor -> Editor
-closeDialog ed = ed { edDialog = Nothing, edFocus = if edSearchMode ed then FSearch else FEdit }
+closeDialog ed = ed { edDialog = Nothing
+                    , edFocus = if edSearchMode ed then FSearch
+                                else if termWantsFocus ed then FTerm else FEdit }
+
+-- | Should keys go back to the terminal panel once an overlay raised from it
+-- closes? It had the focus last ('tpFocused') and still shows.
+termWantsFocus :: Editor -> Bool
+termWantsFocus ed = tpFocused (edTerm ed) && termShowing ed
+
+-- | Is the terminal panel on screen (visible and given rows by the layout)?
+termShowing :: Editor -> Bool
+termShowing ed = tpVisible (edTerm ed) && loPanelH (computeLayout ed) > 0
+
+-- | The grid the layout gives the terminals: (rows, cols) under the
+-- panel's header, the scroll-bar column kept like the document's.
+termGridOf :: Layout -> Maybe (Int, Int)
+termGridOf lo
+  | loPanelH lo < 2 = Nothing
+  | otherwise = Just (loPanelH lo - 1, max 1 (loCols lo - loVBarW lo))
 
 ------------------------------------------------------------------------------
 -- Dialog body layout (shared with the renderer and used for mouse hit-testing)
@@ -3063,6 +3173,30 @@ nEditingSettings = 20
 
 -- | The 'linters' entry a Settings dialog choice row maps to, if it is a
 -- per-linter row (the master switch and the editing rows return 'Nothing').
+-- | The first of the terminal panel's Settings rows, after the lint rows
+-- (shell, panel height, scrollback, shell integration, key; see
+-- 'termSettingsRows').
+termSettingsBase :: Int
+termSettingsBase = nEditingSettings + 1 + length linters
+
+-- | The terminal rows' choices, shared by 'settingsSpec' (what a row shows)
+-- and the hub's @applySettingRow@ (what picking a value sets).
+termShellChoices :: [FilePath]
+termShellChoices = ["", "bash", "zsh", "fish", "sh"]
+
+termHeightChoices :: [Double]
+termHeightChoices = [0.2, 0.25, 0.3, 0.4, 0.5]
+
+termScrollbackChoices :: [Int]
+termScrollbackChoices = [1000, 5000, 10000, 50000, 100000]
+
+termKeyChoices :: [KeySpec]
+termKeyChoices = [KSCtrl '`', KSAlt '`', KSCtrl '\\']
+
+-- | Index of the nearest choice (for values set by hand in the config file).
+nearestIx :: (a -> Double) -> [a] -> a -> Int
+nearestIx f xs x = snd (minimum [ (abs (f c - f x), i) | (i, c) <- zip [0 ..] xs ])
+
 linterForSettingsRow :: Int -> Maybe Linter
 linterForSettingsRow i
   | j >= 0 && j < length linters = Just (linters !! j)

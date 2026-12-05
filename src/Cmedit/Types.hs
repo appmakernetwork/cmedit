@@ -98,7 +98,7 @@ hasAlt   = modAlt
 data Key
   = KChar !Char           -- ^ A printable character (already UTF-8 decoded).
   | KCtrlChar !Char       -- ^ Ctrl + the given (lower-case) letter or symbol.
-  | KCtrlShiftChar !Char  -- ^ Ctrl+Shift + a (lower-case) letter (needs the Kitty protocol to be distinguishable from Ctrl+letter).
+  | KCtrlShiftChar !Char  -- ^ Ctrl+Shift + a (lower-case) letter, or @`@ (needs the Kitty protocol to be distinguishable from Ctrl+letter).
   | KAltChar !Char        -- ^ Alt/Meta + a printable character.
   | KFn !Int !Mods        -- ^ Function key F1..F12.
   | KArrow !Dir !Mods     -- ^ Arrow key with modifiers.
@@ -138,6 +138,7 @@ data TermReply
   | TrKittyShm !Bool               -- ^ Kitty local transport probe reply (i=32): True when it came back "OK".
   | TrKittyZlib !Bool              -- ^ Kitty zlib compression probe reply (i=33): True when it came back "OK".
   | TrDecrqm !Int !Int             -- ^ DECRPM reply (CSI ? mode ; state $ y) to a DECRQM private-mode query: the mode and its state (0 = not recognised, 1/2 = set/reset, 3/4 = permanently so).
+  | TrKittyKeys !Int               -- ^ Kitty keyboard protocol query reply (CSI ? flags u): the terminal speaks it, so Ctrl+` and Ctrl+Space arrive apart.
   deriving (Eq, Show)
 
 data MouseButton = MBLeft | MBMiddle | MBRight

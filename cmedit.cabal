@@ -53,7 +53,15 @@ library
                       Cmedit.EditorEdit
                       Cmedit.EditorDoc
                       Cmedit.EditorFind
+                      Cmedit.EditorTerm
                       Cmedit.Editor
+                      Cmedit.TermTypes
+                      Cmedit.TermPanel
+                      Cmedit.TermDrv
+                      Cmedit.VtScreen
+                      Cmedit.VtKeys
+                      Cmedit.TermStats
+                      Cmedit.PtyShim
                       Cmedit.Menu
                       Cmedit.Dialog
                       Cmedit.Browser
@@ -200,6 +208,7 @@ test-suite cmedit-test
                       ImageRetouchSpec
                       ImageTransformSpec
                       HintBarSpec
+                      TermPanelSpec
     build-depends:    base, cmedit, bytestring, directory, text, containers, time
     if !os(windows)
         build-depends: unix

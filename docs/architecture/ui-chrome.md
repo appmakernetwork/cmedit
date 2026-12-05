@@ -1,6 +1,6 @@
 # UI chrome: scroll bars, explorer, browser, config & settings, menus, editing features, themes
 
-**Covers:** `src/Cmedit/Browser.hs`, `src/Cmedit/Menu.hs`, `src/Cmedit/Dialog.hs`, `src/Cmedit/About.hs`, `src/Cmedit/HelpCard.hs`, `src/Cmedit/Manual.hs`, `src/Cmedit/ConfigFile.hs`, `src/Cmedit/Syntax.hs`, `src/Cmedit/History.hs`
+**Covers:** `src/Cmedit/Browser.hs`, `src/Cmedit/Menu.hs`, `src/Cmedit/Dialog.hs`, `src/Cmedit/About.hs`, `src/Cmedit/HelpCard.hs`, `src/Cmedit/Manual.hs`, `src/Cmedit/ConfigFile.hs`, `src/Cmedit/Syntax.hs`, `src/Cmedit/History.hs`, `src/Cmedit/TermPanel.hs`, `src/Cmedit/EditorTerm.hs`, `src/Cmedit/TermDrv.hs`
 
 The chrome and the small pure features around the views: scroll bars, the
 Open browser and explorer (`Cmedit.Browser`), config/recents
@@ -198,6 +198,69 @@ themes, About/help/manual, and highlighting (`Cmedit.Syntax`).
   terminal (`picViewHint`, see `images.md`).
 - Check: `test/HintBarSpec.hs`; `docs/plans/bench/pty_hints.py click`,
   `dragown`.
+
+## Terminal panel (plan 0046)
+
+- **Model.** `Cmedit.TermPanel` (pure, cold): `TermPanel` in
+  `edTerm` is global UI state like the explorer (not per document, not in
+  `captureDoc`, never journalled or restored by a session): visibility,
+  focus, a dragged height (`tpHeight`, else `terminal-height` of the
+  rows), maximise, the `Terminal`s (at most `maxTerminals`), the gesture
+  in progress (`tpDrag`). A `Terminal` holds its emulator (`VtScreen`),
+  its scroll offset (lines back from the live screen), a selection in
+  absolute line numbers (`vtFirstAbs`-based, so it stays on its text as
+  output scrolls), its status (`TSStarting`/`TSRunning`/`TSExited`) and
+  slots for H2/H3 (`tmStats`, bounded `tmBlocks`).
+- **Hub.** `Cmedit.EditorTerm` (between `EditorFind` and `Editor`) has the
+  pure handlers; `Editor` routes to them. Effects: `EffTermSpawn`,
+  `EffTermWrite`, `EffTermResize`, `EffTermSignal`, `EffTermClose`,
+  `EffTermBusy` (the driver asks the ptys which run a command, then calls
+  `termBusyAnswer`), `EffHostSplit`. The driver half is `Cmedit.TermDrv`:
+  one reader thread per pty posting to a bounded `TBQueue` (a flood
+  blocks the child, not the heap); the event loop wakes on it and folds in
+  about 1 MiB per repaint (`drainTermMsgs`), writes the emulator's
+  replies back, and after every key or output batch `termSyncSize`
+  resizes each pty whose grid changed. `closeAllTerms` runs in `runTui`'s
+  `finally`, so SIGTERM/SIGHUP close the ptys too.
+- **Layout.** The panel takes rows between the document area (its
+  horizontal bar included) and the status bar, across the full width
+  (the explorer stops above it): `loPanelTop`/`loPanelH` in
+  `computeLayout`. The document keeps `minDocRows` (3); a panel needs
+  `minPanelRows` (header + 2) or it takes nothing (and cannot be focused).
+  Maximise gives it everything but the document's minimum. The header
+  row is `headerLayout` (tabs, the info text, the key hint, `+ ▴ – ✕`);
+  `Render.drawTermPanel` draws exactly `termHeaderSegs` and the mouse
+  presses exactly `termHeaderHitAt`, like the hint bar. The scroll hint
+  band is the document's text band, so the panel never breaks it.
+- **Focus and keys.** `FTerm` is a focus; `tpFocused` follows it
+  (`syncTermFocus`, after every update), so a menu or dialog opened from
+  the panel returns there (`termWantsFocus` in `leaveMenu`/`closeDialog`).
+  The toggle is `terminal-key` (default Ctrl+`, as in VS Code). Without
+  the kitty keyboard protocol (probed at startup with `CSI ? u`;
+  `edKittyKeys`) Ctrl+` arrives as NUL, the same byte as Ctrl+Space: NUL
+  toggles while the panel shows and stays word completion while it is
+  hidden. Ctrl+Shift+` opens another terminal. A focused panel sends every
+  key to the child (`VtKeys.encodeKey`) except the toggle, F10 (menus),
+  Shift+PgUp/PgDn/Home/End (scrollback), Ctrl+PgUp/PgDn (other terminal)
+  and Ctrl+C while text is selected (copy). Typing returns the view to
+  the live screen. A dead terminal: Enter restarts, Ctrl+D/Ctrl+W close.
+  A menu action that is not the panel's moves the keys to the document.
+- **Mouse.** A press on the header grabs the top edge (bottom fixed,
+  clamped to both minimums; the drag owns the mouse until release); a
+  double click there maximises. In the grid: focus, drag-select, double
+  (word) / triple (line) click, right click copies, the wheel scrolls
+  back. When the child turns mouse reporting on, events go to it
+  (`encodeMouse`) unless Shift is held.
+- **Quit / close.** With live terminals Exit asks the driver
+  (`EffTermBusy AskQuit`); a terminal whose foreground process group is
+  not the shell's gets a confirmation. Closing a running terminal asks
+  the same way.
+- **Host split.** Terminal ▸ Open Terminal Here splits the multiplexer or
+  terminal cmedit runs in (`TermDrv.hostSplitFor`: tmux, zellij, WezTerm,
+  kitty, Windows Terminal, innermost first by their environment
+  variables) at the workspace folder or the file's directory, off the main
+  thread; the outcome is a status note.
+- Check: `test/TermPanelSpec.hs`; `docs/plans/bench/pty_term.py`.
 
 ## Stale files & Revert
 - Docs record disk mtime (`edDiskMtime`/`docDiskMtime`). Opening a menu

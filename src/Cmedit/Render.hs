@@ -78,6 +78,8 @@ import Cmedit.Menu
 import Cmedit.Syntax
 import Cmedit.TextBuffer
 import Cmedit.Types
+import Cmedit.TermTypes (VtModes(..))
+import Cmedit.VtScreen (vtSize, vtViewCells, vtCursor, vtModes)
 import Cmedit.Image (Image(..), ImgMode(..), renderImage)
 import Cmedit.Geom (Rect(..))
 import Cmedit.ImageEdit (AnnoDoc(..), AnnoPrefs(..), Draft(..), Rgb(..), TbItem(..), contrastOn, toolbarLayout, cropBarOf)
@@ -990,6 +992,7 @@ renderEditorCore mrc ed = runST $ do
   maybe (pure ()) (drawVScroll th arr cols rows) (scrollBarInfo ed)
   maybe (pure ()) (drawHScrollWith th arr cols rows ed lo mWidest) (loHBarRow lo)
   when (isJust (edExplorer ed)) $ drawExplorer th ed lo arr
+  when (loPanelH lo > 0) $ drawTermPanel th ed lo arr
   when (edShowMenu ed)   $ drawMenuBar th ed lo arr
   when (edShowStatus ed) $ drawStatus th ed lo arr
   when (edShowHints ed)  $ drawHints th ed lo arr
@@ -2839,6 +2842,62 @@ drawComplete th ed cp arr = do
 ------------------------------------------------------------------------------
 -- File explorer panel (workspace sidebar)
 
+------------------------------------------------------------------------------
+-- The terminal panel (plan 0046)
+
+-- | The panel under the document: a header in the menu bar's colours
+-- ('termHeaderSegs', which the mouse hit-tests too), then the active
+-- terminal's grid as its emulator renders it ('vtViewCells'), the selection
+-- over it, its scroll bar, and the cursor. Focused, the cursor is the
+-- terminal's own ('computeCursor'); unfocused it is drawn as a dim reverse
+-- cell. The panel spans the whole width, under the explorer too.
+drawTermPanel :: Theme -> Editor -> Layout -> Surf s -> ST s ()
+drawTermPanel th ed lo arr = do
+  let cols = loCols lo; rows = loRows lo
+      top = loPanelTop lo
+      hdr = thMenuBar th
+      focused = edFocus ed == FTerm
+      tp = edTerm ed
+      segStyle seg = case hsItem seg of
+        HTab i | i == tpActive tp -> if focused then thMenuActive th else hdr { styleAttr = attrBold .|. attrUnderline }
+        HInfo -> hdr { styleAttr = attrDim }
+        HKey  -> thStatusKey th
+        HTab _ -> hdr
+        _     -> hdr { styleAttr = attrBold }
+  fillRow arr cols rows top hdr
+  forM_ (termHeaderSegs ed) $ \seg -> drawStr arr cols rows top (hsCol seg) (segStyle seg) (hsText seg)
+  case (activeTerm tp, termGridOf lo) of
+    (Just t, Just (gRows, gCols)) -> do
+      let scr = tmScreen t
+          off = tmScroll t
+          (_, vCols) = vtSize scr
+          sel = tmSel t >>= selBounds scr
+          blank = Cell ' ' (thText th)
+      forM_ [0 .. gRows - 1] $ \r -> do
+        let sr = top + 1 + r
+            cells = take gCols (vtViewCells scr off r)
+            absL = viewLine t r
+            span' = sel >>= selSpanOn vCols absL
+        forM_ (zip [0 ..] cells) $ \(c, cell) -> do
+          let inSel = maybe False (\(a, b) -> c >= a && c < b) span'
+          putCell arr cols rows sr c (if inSel then cell { cellStyle = thSelection th } else cell)
+        forM_ [length cells .. gCols - 1] $ \c -> putCell arr cols rows sr c blank
+      -- The cursor of a terminal that does not have the keys: a dim block.
+      case vtCursor scr of
+        Just (cr, cc) | not focused, termAlive t, vmCursorVisible (vtModes scr)
+                      , cr + min off (maxScroll t) < gRows, cc < gCols -> do
+          let sr = top + 1 + cr + min off (maxScroll t)
+              i = sr * cols + cc
+          when (sr < rows) $ do
+            cell <- readArray arr i
+            let st = cellStyle cell
+            writeArray arr i cell { cellStyle = st { styleAttr = styleAttr st .|. attrReverse .|. attrDim } }
+        _ -> pure ()
+      maybe (pure ()) (drawVScroll th arr cols rows) (termScrollBar ed)
+    (Nothing, Just (gRows, _)) ->
+      forM_ [0 .. gRows - 1] $ \r -> fillRow arr cols rows (top + 1 + r) (thText th)
+    _ -> pure ()
+
 drawExplorer :: Theme -> Editor -> Layout -> Surf s -> ST s ()
 drawExplorer th ed lo arr
   | cl <= 0   = pure ()
@@ -3540,6 +3599,15 @@ computeCursor :: Editor -> Layout -> Maybe (Int, Int)
 computeCursor ed _ | isJust (edLoading ed) = Nothing
 computeCursor ed lo = case edFocus ed of
   FMenu -> Nothing
+  -- The terminal's own cursor, where its child left it (moved down by the
+  -- lines the view is scrolled back, and gone once it scrolls off).
+  FTerm -> do
+    t <- activeTerm (edTerm ed)
+    (gRows, gCols) <- termGridOf lo
+    (r, c) <- vtCursor (tmScreen t)
+    let r' = r + min (tmScroll t) (maxScroll t)
+    if termAlive t && vmCursorVisible (vtModes (tmScreen t)) && r' < gRows && c < gCols
+      then Just (loPanelTop lo + 1 + r', c) else Nothing
   FBrowser -> Nothing
   FExplorer -> Nothing
   FDefPick -> Nothing

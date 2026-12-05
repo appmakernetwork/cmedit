@@ -150,6 +150,9 @@ import qualified Cmedit.Search as S
 import qualified Cmedit.Zip as Z
 import qualified Cmedit.QuickOpen as Q
 import Cmedit.Term
+import Cmedit.TermDrv
+import Cmedit.PtyShim (ptySupported)
+import Cmedit.VtScreen (vtCursorShape)
 import Cmedit.TextBuffer
 import Cmedit.Types
 
@@ -221,7 +224,9 @@ runTui cfg cfgWarns files readOnly statsOnExit restoreFlag = do
     -- The kernel often knows the terminal's pixel size (ws_xpixel/ws_ypixel);
     -- when it does, the image view gets the true cell aspect ratio from the
     -- first frame. The XTWINOPS replies refine or supply it later.
-    ed0Px <- applyTerminalPixels ed0J
+    ed0Px0 <- applyTerminalPixels ed0J
+    -- Nothing of the terminal panel is restored: its shells start on demand.
+    let ed0Px = ed0Px0 { edTerm = (edTerm ed0Px0) { tpAvailable = ptySupported } }
     editorRef <- newIORef ed0Px
     prevRef   <- newIORef (Nothing :: Maybe Screen)
     titleRef  <- newIORef ""
@@ -266,6 +271,7 @@ runTui cfg cfgWarns files readOnly statsOnExit restoreFlag = do
     vecDrv <- newVecDrv
     imgDecRef <- newIORef Nothing
     reloadRef <- newIORef RIdle
+    termDrv <- newTermDrv
     annoDrv <- EditDrv <$> newIORef pixelMouseOff <*> newIORef False <*> newIORef Nothing
                        <*> newIORef emptyHoverDrv <*> newIORef Nothing <*> newIORef Nothing <*> newIORef Nothing
                        <*> newIORef Nothing <*> newIORef Nothing <*> newIORef (0, []) <*> newIORef Nothing <*> newTVarIO (0, OutDone)
@@ -274,7 +280,7 @@ runTui cfg cfgWarns files readOnly statsOnExit restoreFlag = do
                   lintGen lintFpRef lintAvRef lintRunRef
                   lintLastRef journalDir journalsRef journalFpRef journalWarnRef
                   journalLastRef journalRunRef journalGate stats jobsRef vecDrv imgDecRef reloadRef
-                  annoDrv
+                  annoDrv termDrv
     src       <- mkHandleSource stdin
     clickRef  <- newIORef (ClickState 0 (-1) (-1) 0)
     mainTid   <- myThreadId
@@ -302,7 +308,8 @@ runTui cfg cfgWarns files readOnly statsOnExit restoreFlag = do
         -- Always record the recents and the session (both with final cursor
         -- positions) and the find/replace history on the way out — including
         -- SIGTERM/SIGHUP.
-        `finally` (do edF <- readIORef editorRef
+        `finally` (do closeAllTerms termDrv
+                      edF <- readIORef editorRef
                       saveRecentFile (recentsForPersist edF)
                       stamp <- persistSession edF
                       saveHistoryFile (toList (edFindHist edF))
@@ -907,12 +914,12 @@ enterScreen ed = do
            -- and are decoded to KReply events; a terminal that answers none
            -- of them simply keeps every fallback behaviour.
            <> queryBg <> queryCellPx <> queryTextPx <> queryVersion
-           <> kittyGfxProbe <> kittyZlibProbe <> repProbe <> queryPixelMouse <> queryDA1
+           <> kittyGfxProbe <> kittyZlibProbe <> repProbe <> queryPixelMouse <> queryKittyKeys <> queryDA1
   hFlush stdout
 
 leaveScreen :: IO ()
 leaveScreen = do
-  emit $ resetSgr <> kittyGfxDeleteAll <> resetCursorColor <> setPointerShape "default"
+  emit $ resetSgr <> kittyGfxDeleteAll <> resetCursorColor <> setPointerShape "default" <> cursorStyleDefault
            <> disableFocusEvents <> disableKittyKeys <> disableBracketedPaste
            <> disableMouse <> showCursor <> leaveAltScreen <> popTitle
   hFlush stdout
@@ -1041,6 +1048,8 @@ data Drv = Drv
       -- ^ Where the automatic reload of the active file stands ('maybeAutoReload').
   , drvEdit      :: !EditDrv
       -- ^ Image edit mode's driver state.
+  , drvTerm      :: !TermDrv
+      -- ^ The terminal panel's ptys and their reader threads ("Cmedit.TermDrv").
   }
 
 -- | The driver's half of image edit mode (the model is "Cmedit.ImageEdit").
@@ -1543,7 +1552,7 @@ data SearchMsg
 -- Main loop
 
 -- One thing the loop woke up for.
-data LoopAction = GotKey !Key | GotLoad !LoadOutcome | GotSearch !SearchMsg
+data LoopAction = GotKey !Key | GotLoad !LoadOutcome | GotSearch !SearchMsg | GotTerm !TermMsg
                 | Tick | FsTick | ImgTick | LintTick | JournalTick | IdleTick
 
 -- Spinner animation interval (µs) while a background file load is in progress.
@@ -1668,6 +1677,7 @@ eventLoop editorRef prevRef titleRef q drv _src = do
                 (GotLoad   <$> readTQueue loadQ)
         `orElse` (GotSearch <$> readTQueue searchQ)
         `orElse` (GotKey    <$> readTQueue q)
+        `orElse` (GotTerm   <$> readTBQueue (tdQueue (drvTerm drv)))
         `orElse` (case mtick of
                     Just tv -> readTVar tv >>= check >> pure Tick
                     Nothing -> retry)
@@ -1783,6 +1793,21 @@ eventLoop editorRef prevRef titleRef q drv _src = do
           midle' <- if changed then armIdle else pure midle
           registerDelay (if settling then reloadRecheckUs else fsPollDelayUs)
             >>= \pt -> loop pt mlint mjour midle'
+        -- Terminal output: fold in what is queued (up to a byte budget, so a
+        -- flood still repaints), send the emulator's replies, repaint once.
+        GotTerm m -> do
+          msgs <- drainTermMsgs (drvTerm drv) m
+          forM_ msgs $ \msg -> do
+            ed <- readIORef editorRef
+            ed' <- case msg of
+              TMOut tid bs -> let (e1, effs) = termOutput tid bs ed in performEffects drv effs e1
+              TMExit tid st -> pure (termExited tid st ed)
+              TMNote t -> pure (setStatus t ed)
+            writeIORef editorRef ed'
+          syncTermSize
+          ed <- readIORef editorRef
+          when (termShowing ed || any isNote msgs) $ renderNow drv editorRef prevRef titleRef
+          armIdle >>= loop pollT mlint mjour
         -- A key: drain everything else already queued and apply the whole batch
         -- before a single repaint (so held keys / fast typing never lag).
         GotKey k -> do
@@ -1793,6 +1818,7 @@ eventLoop editorRef prevRef titleRef q drv _src = do
           keep <- applyBatch ((if editingImage edNow then coalesceHover else coalesceDrags) (k : rest))
           if keep
             then do
+              syncTermSize
               -- A resize (or any path that moved the paged view without going
               -- through its key handler) may need a different window.
               fillPagerNow drv editorRef
@@ -1810,6 +1836,15 @@ eventLoop editorRef prevRef titleRef q drv _src = do
               idle' <- armIdle
               loop pollT' mlint' mjour' idle'
             else pure ()   -- quit or EOF: stop the loop
+
+    isNote (TMNote _) = True
+    isNote _ = False
+    -- Each pty follows the panel's grid (a resize, a drag of its edge, a
+    -- maximise): once per batch, not per key.
+    syncTermSize = do
+      ed <- readIORef editorRef
+      let (ed1, effs) = termSyncSize ed
+      performEffects drv effs ed1 >>= writeIORef editorRef
 
     handleSearchMsg msg = case msg of
       SMFile gen fr     -> modifyIORef' editorRef (searchFileFound gen fr)
@@ -2194,6 +2229,9 @@ applyReplyIO drv editorRef rep = do
     -- Unlink the probe on any i=32 reply (ENOENT is harmless if the terminal
     -- already unlinked it; guards against terminals that reply OK without unlinking).
     TrKittyShm _ -> unlinkPendingProbe drv
+    -- The kitty keyboard protocol is in force: Ctrl+` (the terminal panel's
+    -- default key) no longer arrives as Ctrl+Space's NUL.
+    TrKittyKeys _ -> modifyIORef' editorRef (\e -> e { edKittyKeys = True })
     _ -> pure ()
 
 -- | Post a desktop notification (OSC 9) — but only when the terminal is
@@ -2371,7 +2409,33 @@ perform drv eff ed = let loadQ = drvLoadQ drv in case eff of
   EffPaste -> do
     mt <- pasteFromClipboard
     let txt = fromMaybe (edClipboard ed) mt
-    pure (applyPaste txt ed)
+    if edFocus ed == FTerm
+      then let (ed1, effs) = termPasteText txt ed in performEffects drv effs ed1
+      else pure (applyPaste txt ed)
+
+  EffTermSpawn tid shell dir grid -> do
+    r <- spawnTerm (drvTerm drv) tid shell dir grid
+    pure $ case r of
+      Right (pid, prog, dir') -> termSpawned tid pid prog dir' ed
+      Left why -> termSpawnFailed tid why ed
+
+  EffTermWrite tid bs -> ed <$ writeTerm (drvTerm drv) tid bs
+  EffTermResize tid sz -> ed <$ resizeTerm (drvTerm drv) tid sz
+  EffTermSignal tid sig -> ed <$ signalTerm (drvTerm drv) tid sig
+  EffTermClose tid -> ed <$ closeTerm (drvTerm drv) tid
+
+  EffTermBusy ask -> do
+    let ids = case ask of
+          AskQuit -> liveTermIds ed
+          AskClose tid -> [tid]
+    busy <- busyTerms (drvTerm drv) ids
+    let (ed1, effs) = termBusyAnswer ask busy ed
+    performEffects drv effs ed1
+
+  EffHostSplit dir -> do
+    started <- startHostSplit (drvTerm drv) dir
+    pure (if started then setStatus "Opening a pane in the host terminal..." ed
+          else setStatus "No host to split: run cmedit inside tmux, zellij, WezTerm, kitty or Windows Terminal" ed)
 
   -- The same read as Paste, only to learn whether there is anything to
   -- offer; choosing Paste from the menu reads again (EffPaste).
@@ -5926,6 +5990,8 @@ renderNow drv editorRef prevRef titleRef = do
   writeIORef (drvRenderCache drv) $! rc1
   -- Theme-matched cursor colour (OSC 12), re-emitted only on theme changes.
   lastTheme <- readIORef (drvTheme drv)
+  shapePart <- cursorShapePart (drvTerm drv) $
+    if edFocus ed == FTerm then vtCursorShape . tmScreen <$> activeTerm (edTerm ed) else Nothing
   let theme = resolvedTheme ed
       cursorColorPart
         | lastTheme == Just theme = mempty
@@ -5990,6 +6056,7 @@ renderNow drv editorRef prevRef titleRef = do
   emit (beginSync
           <> pixPart
           <> cursorColorPart
+          <> shapePart
           <> renderFrame (renderCapsOf caps) prevDiff scr
           <> titlePart
           <> overlayPart

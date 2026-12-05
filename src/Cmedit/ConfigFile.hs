@@ -19,6 +19,9 @@ module Cmedit.ConfigFile
   , PageViewMode(..)
   , PageFit(..)
   , PageDrag(..)
+  , KeySpec(..)
+  , parseKeySpec
+  , renderKeySpec
   , defaultConfig
   , parseConfigText
   , updateConfigText
@@ -106,6 +109,57 @@ data PageFit = PageFitPage | PageFitWidth
 data PageDrag = PageDragZoom | PageDragSelect
   deriving (Eq, Show)
 
+-- | A key named in the config file (@terminal-key@): Ctrl, Ctrl+Shift or
+-- Alt with a character (letters lower-case), or a function key with or
+-- without Shift. Matched against decoded keys by "Cmedit.TermPanel".
+data KeySpec
+  = KSCtrl !Char
+  | KSCtrlShift !Char
+  | KSAlt !Char
+  | KSFn !Int !Bool
+  deriving (Eq, Show)
+
+-- | Parse @ctrl+`@, @alt+`@, @ctrl+shift+t@, @f12@, @shift+f5@ (any case;
+-- @space@ names the space bar).
+parseKeySpec :: String -> Maybe KeySpec
+parseKeySpec raw =
+  let ws = splitPlus (map toLower (filter (not . isSpace) raw))
+      mods = init' ws
+      key = if null ws then "" else last ws
+      ch = case key of
+             [c]     -> Just c
+             "space" -> Just ' '
+             _       -> Nothing
+      fn = case key of
+             ('f' : ds) | not (null ds), all (`elem` ['0' .. '9']) ds
+                        , n <- read ds, n >= 1, n <= 12 -> Just (n :: Int)
+             _ -> Nothing
+  in case (mods, ch, fn) of
+       (["ctrl"], Just c, _)          -> Just (KSCtrl c)
+       (["ctrl", "shift"], Just c, _) | c >= 'a' && c <= 'z' -> Just (KSCtrlShift c)
+       (["shift", "ctrl"], Just c, _) | c >= 'a' && c <= 'z' -> Just (KSCtrlShift c)
+       (["alt"], Just c, _)           -> Just (KSAlt c)
+       ([], _, Just n)                -> Just (KSFn n False)
+       (["shift"], _, Just n)         -> Just (KSFn n True)
+       _                              -> Nothing
+  where
+    init' xs = if null xs then [] else init xs
+    -- "ctrl++" names the plus key: an empty piece after a separator is '+'
+    splitPlus s = case break (== '+') s of
+      (a, '+' : '+' : rest) | null rest -> [a, "+"]
+      (a, '+' : rest) -> a : splitPlus rest
+      (a, _)          -> [a]
+
+-- | The config-file spelling of a 'KeySpec' ('parseKeySpec' reads it back).
+renderKeySpec :: KeySpec -> String
+renderKeySpec spec = case spec of
+  KSCtrl c      -> "ctrl+" ++ ch c
+  KSCtrlShift c -> "ctrl+shift+" ++ ch c
+  KSAlt c       -> "alt+" ++ ch c
+  KSFn n s      -> (if s then "shift+" else "") ++ "f" ++ show n
+  where ch ' ' = "space"
+        ch c   = [c]
+
 data Config = Config
   { cfgTabWidth       :: !Int
   , cfgTabsToSpaces   :: !Bool
@@ -131,6 +185,11 @@ data Config = Config
   , cfgDebugStats     :: !Bool   -- ^ Show live session counters (frames, heap, jobs) on the status bar.
   , cfgLint           :: !Bool                -- ^ Master switch for external-linter diagnostics.
   , cfgLintOn         :: ![(LinterId, Bool)]  -- ^ Per-linter enable flags, one entry per 'Cmedit.Lint.linters' row.
+  , cfgTermShell      :: !FilePath  -- ^ @terminal-shell@: the program the terminal panel runs; empty = @$SHELL@, else @/bin/sh@.
+  , cfgTermHeight     :: !Double    -- ^ @terminal-height@: the panel's share of the rows it splits with the document (0.1-0.9) until dragged.
+  , cfgTermScrollback :: !Int       -- ^ @terminal-scrollback@: lines kept above each terminal's screen (100-100000).
+  , cfgTermIntegration :: !Bool     -- ^ @terminal-integration@: inject the shell-integration scripts (bash, zsh, fish).
+  , cfgTermKey        :: !KeySpec   -- ^ @terminal-key@: the key that shows, focuses and leaves the terminal panel.
   } deriving (Eq, Show)
 
 defaultConfig :: Config
@@ -162,6 +221,11 @@ defaultConfig = Config
   , cfgDebugStats     = False
   , cfgLint           = True
   , cfgLintOn         = [ (linId l, linDefaultOn l) | l <- linters ]
+  , cfgTermShell      = ""
+  , cfgTermHeight     = 0.3
+  , cfgTermScrollback = 10000
+  , cfgTermIntegration = True
+  , cfgTermKey        = KSCtrl '`'   -- VS Code's; NUL on terminals without the kitty keyboard protocol
   }
 
 -- | Apply a config file's text to a base config. Unknown keys and unparsable
@@ -244,6 +308,21 @@ applyKey key val cfg = case key of
     _        -> Left "docx-view expects 'auto', 'page' or 'reflow'"
   "debug-stats" -> boolKey (\b -> cfg { cfgDebugStats = b })
   "lint" -> boolKey (\b -> cfg { cfgLint = b })
+  "terminal-shell" -> Right cfg { cfgTermShell = val }
+  "terminal-height" ->
+    let pct = case reverse val of
+                ('%' : ds) -> fmap (/ 100) (readMaybe (reverse ds))
+                _          -> readMaybe val
+    in case pct of
+         Just f | f >= 0.1 && f <= 0.9 -> Right cfg { cfgTermHeight = f }
+         _ -> Left "terminal-height expects a fraction between 0.1 and 0.9 (or 10% to 90%)"
+  "terminal-scrollback" -> case readMaybe val of
+    Just n | n >= 100 && n <= 100000 -> Right cfg { cfgTermScrollback = n }
+    _ -> Left "terminal-scrollback expects a number of lines between 100 and 100000"
+  "terminal-integration" -> boolKey (\b -> cfg { cfgTermIntegration = b })
+  "terminal-key" -> case parseKeySpec val of
+    Just k  -> Right cfg { cfgTermKey = k }
+    Nothing -> Left "terminal-key expects a key such as ctrl+`, alt+`, ctrl+shift+t or f12"
   _ | Just suffix <- stripPrefix' "lint-" key
     , Just l <- lookupLinter suffix ->
         boolKey (\b -> cfg { cfgLintOn = setLintOn (linId l) b (cfgLintOn cfg) })
@@ -342,6 +421,22 @@ configKeysHelp =
   , "debug-stats = BOOL   Show live session counters (frame time, heap, jobs)"
   , "                     on the status bar (default off). For a one-shot"
   , "                     summary instead, run with --stats-on-exit."
+  , "terminal-shell = PATH"
+  , "                     The program the terminal panel runs (default: $SHELL,"
+  , "                     else /bin/sh)."
+  , "terminal-height = FRACTION"
+  , "                     The panel's share of the rows below the menu bar until"
+  , "                     its top edge is dragged, 0.1-0.9 or 10%-90% (default"
+  , "                     0.3)."
+  , "terminal-scrollback = N"
+  , "                     Lines each terminal keeps above its screen, 100-100000"
+  , "                     (default 10000)."
+  , "terminal-integration = BOOL"
+  , "                     Load cmedit's shell integration into bash, zsh and fish"
+  , "                     (command blocks, the working directory; default true)."
+  , "terminal-key = KEY   The key that shows the terminal panel, moves between it"
+  , "                     and the document, and is never sent to the shell"
+  , "                     (default ctrl+`; also alt+`, ctrl+\\, f12, ...)."
   ]
 
 ------------------------------------------------------------------------------
@@ -378,6 +473,11 @@ configFields =
                                          PageViewAuto -> "auto"; PageViewPage -> "page"; PageViewReflow -> "reflow")
   , ("debug-stats",              renderBool . cfgDebugStats)
   , ("lint",                     renderBool . cfgLint)
+  , ("terminal-shell",           T.pack . cfgTermShell)
+  , ("terminal-height",          \c -> T.pack (show (cfgTermHeight c)))
+  , ("terminal-scrollback",      \c -> T.pack (show (cfgTermScrollback c)))
+  , ("terminal-integration",     renderBool . cfgTermIntegration)
+  , ("terminal-key",             T.pack . renderKeySpec . cfgTermKey)
   ] ++
   [ ( T.pack ("lint-" ++ linName l)
     , \c -> renderBool (maybe (linDefaultOn l) id (lookup (linId l) (cfgLintOn c))) )

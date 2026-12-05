@@ -19,6 +19,7 @@ module Cmedit.Ansi
   , showCursor
   , cursorStyleBar
   , cursorStyleBlock
+  , cursorStyleDefault
   , saveCursor
   , restoreCursor
     -- * Modes (setup / teardown strings)
@@ -29,6 +30,7 @@ module Cmedit.Ansi
   , enablePixelMouse
   , disablePixelMouse
   , queryPixelMouse
+  , queryKittyKeys
   , enableBracketedPaste
   , disableBracketedPaste
   , enableKittyKeys
@@ -141,6 +143,10 @@ cursorStyleBar = csi (string7 "6 q")
 cursorStyleBlock :: Builder
 cursorStyleBlock = csi (string7 "2 q")
 
+-- | The user's own cursor shape again (DECSCUSR 0).
+cursorStyleDefault :: Builder
+cursorStyleDefault = csi (string7 "0 q")
+
 saveCursor :: Builder
 saveCursor = esc <> char7 '7'
 
@@ -185,6 +191,13 @@ disablePixelMouse = csi (string7 "?1016l") <> csi (string7 "?1006h")
 -- sequence: silent terminals drop it.
 queryPixelMouse :: Builder
 queryPixelMouse = csi (string7 "?1016$p")
+
+-- | The kitty keyboard protocol's query (@CSI ? u@), answered @CSI ? flags u@
+-- by terminals that speak it. Sent after the flags are pushed; silent
+-- terminals drop it. Tells the terminal panel whether Ctrl+` and Ctrl+Space
+-- can arrive apart (both are NUL in the legacy encoding).
+queryKittyKeys :: Builder
+queryKittyKeys = csi (string7 "?u")
 
 enableBracketedPaste :: Builder
 enableBracketedPaste = csi (string7 "?2004h")

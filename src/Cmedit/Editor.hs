@@ -286,6 +286,16 @@ module Cmedit.Editor
   , choiceChanged
     -- * Effects
   , Effect(..)
+  , TermAsk(..)
+    -- * The terminal panel (plan 0046)
+  , module Cmedit.TermPanel
+  , module Cmedit.EditorTerm
+  , termShowing
+  , termWantsFocus
+  , termGridOf
+  , termHeaderSegs
+  , termHeaderHitAt
+  , termSettingsBase
     -- * Bounded histories (undo/redo, navigation, input recall)
   , maxUndo
   , maxNavStops
@@ -610,6 +620,8 @@ import Cmedit.EditorState
 import Cmedit.EditorEdit
 import Cmedit.EditorDoc
 import Cmedit.EditorFind
+import Cmedit.EditorTerm
+import Cmedit.TermPanel
 
 
 -- | Keys while viewing an image. Image-specific keys are handled here; global
@@ -1454,8 +1466,12 @@ pruneEntries :: Editor -> [MenuEntry] -> [MenuEntry]
 pruneEntries ed = map (relabelEntry ed)
                     . dropRevert . dropCloseFolder . dropSaveAll . dropImageFind . dropDelete
                     . dropNextProblem . dropLineOps . dropFileProps . dropToggles . dropTV
-                    . dropEditImage . dropImageEditActions . dropPictureText
+                    . dropEditImage . dropImageEditActions . dropPictureText . dropTerm
   where
+    -- The terminal panel's entries that mean nothing now (no terminal, one
+    -- terminal, a hidden panel, no pseudo-terminals) and the H2/H3 slots.
+    dropTerm = tidySeps . filter (\case MEItem _ _ a | a `elem` termActions -> termEntryWanted ed a
+                                        _ -> True)
     -- Edit Image exists only where it can work: a bitmap picture on a
     -- terminal that shows pixels.
     dropEditImage es
@@ -1681,6 +1697,9 @@ goToUnitOK _ _ = False
 -- Rewrite value-carrying menu labels to show the document's current setting.
 relabelEntry :: Editor -> MenuEntry -> MenuEntry
 relabelEntry ed e = case e of
+  -- The terminal panel's key is whatever @terminal-key@ says.
+  MEItem lbl _ MAToggleTerminal -> MEItem lbl (T.pack (keySpecLabel (cfgTermKey (edConfig ed)))) MAToggleTerminal
+  MEItem _ acc MAMaximiseTerminal | tpMax (edTerm ed) -> MEItem "&Restore Panel" acc MAMaximiseTerminal
   -- A picture's Copy copies the picture (with its annotations).
   MEItem _ acc MACopy | bufferlessImage (edImage ed) -> MEItem "&Copy Image" acc MACopy
   MEItem _ acc MAEditImage | editingImage ed -> MEItem "Done Ed&iting" acc MAEditImage
@@ -1780,8 +1799,17 @@ runAction a ed0 =
   -- drawing in progress first: a message being typed is placed, so Save,
   -- Close, Exit or a switch of file count it ('editSettle'). Undo is the
   -- exception: it drops the message ('annoUndoAct').
-  let ed = (if a == MAUndo then id else editSettle) (leaveMenu ed0)
-  in if bufferlessImage (edImage ed) && a `elem` pictureActions
+  let ed1 = (if a == MAUndo then id else editSettle) (leaveMenu ed0)
+      -- From the terminal panel, a terminal action keeps the keys there and
+      -- Copy/Paste act on the terminal; any other command is about the
+      -- document, so the keys go back to it.
+      ed = if edFocus ed1 == FTerm && a `notElem` (termActions ++ termKeepActions)
+             then ed1 { edFocus = docFocus ed1 } else ed1
+  in if a `elem` termActions then termAction a ed
+     else if a == MAExit then termQuitGate ed
+     else if edFocus ed == FTerm && a == MACopy then termCopy ed
+     else if edFocus ed == FTerm && a == MAPaste then (ed, [EffPaste])
+     else if bufferlessImage (edImage ed) && a `elem` pictureActions
        -- A bitmap picture's Undo/Redo are its annotations', its Copy and
        -- Save write the picture (keyboard shortcuts included).
        then pictureAction a ed
@@ -1835,6 +1863,20 @@ runAction a ed0 =
        then noEff ed { edStatus = T.pack (containerRefusal ed) }
      else case a of
        MANew        -> noEff (newFileFlow ed)
+       MAToggleTerminal -> termAction a ed
+       MANewTerminal -> termAction a ed
+       MACloseTerminal -> termAction a ed
+       MANextTerminal -> termAction a ed
+       MAPrevTerminal -> termAction a ed
+       MAMaximiseTerminal -> termAction a ed
+       MAHideTerminal -> termAction a ed
+       MAClearScrollback -> termAction a ed
+       MATermInterrupt -> termAction a ed
+       MATermKill -> termAction a ed
+       MATermSendSelection -> termAction a ed
+       MATermOpenOutput -> termAction a ed
+       MATermActivity -> termAction a ed
+       MAHostSplit -> termAction a ed
        MAOpen       -> openBrowser ed
        MAQuickOpen  -> openQuickOpen ed
        MAPalette    -> openPalette ed
@@ -1919,6 +1961,10 @@ runAction a ed0 =
        MAClearRetouchSource -> noEff ed { edStatus = "Only available while editing a picture" }
        MANop        -> noEff ed
 
+-- | Actions run from the panel that leave the keys with it.
+termKeepActions :: [MenuAction]
+termKeepActions = [MACopy, MAPaste, MAAbout, MAHelp, MASettings, MAToggleTheme, MAPalette, MAExit]
+
 toggleWrap :: Editor -> Editor
 toggleWrap ed = ed { edWordWrap = not (edWordWrap ed)
                    , edStatus = if edWordWrap ed then "Word wrap off" else "Word wrap on" }
@@ -1991,8 +2037,28 @@ applySettingRow k v ed = case k of
         -- Turning a linter off immediately drops its squiggles on the active
         -- doc; zipper docs refresh on their next lint pass.
         in if on then ed1 else ed1 { edDiags = filter ((/= lid) . dgTool) (edDiags ed1) }
+  -- The terminal rows. A value the row cannot show (a path, a key set by
+  -- hand) is "custom", or the nearest choice: picking that, or Cancel
+  -- re-applying it, leaves the config file's value alone.
+  _ | k == termSettingsBase ->
+        if v < length termShellChoices && v /= ixOfRow k (edConfig ed)
+          then upd (\c -> c { cfgTermShell = termShellChoices !! v }) ed else ed
+    | k == termSettingsBase + 1 ->
+        if v /= ixOfRow k (edConfig ed)
+          then relayout ((upd (\c -> c { cfgTermHeight = termHeightChoices !! max 0 (min 4 v) }) ed)
+                           { edTerm = (edTerm ed) { tpHeight = Nothing } }) else ed
+    | k == termSettingsBase + 2 ->
+        if v /= ixOfRow k (edConfig ed)
+          then upd (\c -> c { cfgTermScrollback = termScrollbackChoices !! max 0 (min 4 v) }) ed else ed
+    | k == termSettingsBase + 3 -> upd (\c -> c { cfgTermIntegration = on }) ed
+    | k == termSettingsBase + 4 ->
+        if v < length termKeyChoices && v /= ixOfRow k (edConfig ed)
+          then upd (\c -> c { cfgTermKey = termKeyChoices !! v }) ed else ed
   _ -> ed
   where
+    ixOfRow r c = case drop r settingsSpec of
+      ((_, _, _, ixOf, _) : _) -> ixOf c
+      [] -> 0
     on = v == 1
     upd f e = e { edConfig = f (edConfig e) }
     rescroll e = maybe (ensureVisible e) (\vw -> csvPut vw e) (edCsv e)
@@ -2083,7 +2149,7 @@ update key ed0 =
   -- PDF's width (a Settings change moves the text area under it): its check
   -- is a layout and a key comparison, and it is skipped for everything else.
   let refreshVecView e = if isJust (activePicVec e) then refreshImage (leaveSvgIfRenamed e) else e
-      (ed', effs) = fmapEd (enforceAnnoHover . refreshVecView . refreshPdf . refreshRtf) (dispatchKey key ed)
+      (ed', effs) = fmapEd (syncTermFocus . enforceAnnoHover . refreshVecView . refreshPdf . refreshRtf) (dispatchKey key ed)
   -- When a menu has just been opened, refresh the active file's stale-on-disk
   -- flag so the File menu can offer Revert if the file changed underneath us —
   -- and, for the File menu specifically, re-read the sessions directory, for the
@@ -2155,6 +2221,9 @@ dispatchKey key ed
 -- A panel-width drag swallows all mouse events until release, whatever the focus.
 dispatchKey key ed
   | KMouse me <- key, edSidebarDrag ed = noEff (sidebarDragMove me ed)
+-- So does a terminal-panel gesture (its edge, a selection, its scroll bar).
+dispatchKey key ed
+  | KMouse me <- key, termDragging ed = termDragMove me ed
 -- A scrollbar-thumb drag swallows mouse events until release, likewise.
 dispatchKey key ed
   -- A pan drag over a picture owns the mouse until it ends, wherever the
@@ -2178,7 +2247,23 @@ dispatchKey key ed
 -- without pressing a hint).
 dispatchKey key ed
   | KMouse me <- key, Just k <- hintPressAt ed me = dispatchKey k ed
+-- The terminal panel's keys that work from the document, the search view,
+-- the explorer and the panel alike: the toggle (Ctrl+` by default) and a new
+-- terminal (Ctrl+Shift+`). And the mouse over the panel goes to the panel,
+-- unless a text selection drag in the document owns it.
+dispatchKey key ed
+  | edFocus ed `elem` termKeyFoci, isTermToggle ed key = termToggle ed
+  | edFocus ed `elem` termKeyFoci, key == KCtrlShiftChar '`' = termAction MANewTerminal ed
+  | KMouse me <- key, edFocus ed `elem` termKeyFoci, not (edMouseSelecting ed)
+  , inTermPanel ed me = termMouse me ed
 dispatchKey key ed = case edFocus ed of
+  -- The terminal panel: the menu bar stays reachable (F10, and the mouse),
+  -- a press elsewhere hands the keys back to whatever it lands on, the
+  -- wheel scrolls what is under the pointer and leaves the keys here, and
+  -- every other key is the child's.
+  FTerm | KMouse me <- key -> termOutsideMouse me ed
+        | KFn 10 m <- key, not (modShift m) -> noEff (enterMenu ed)
+        | otherwise -> handleTermKey key ed
   -- The Find/Replace dialogs keep a live match count in their message line;
   -- any key other than Up/Down ends a history-browsing run.
   FDialog  -> let prevDlg = edDialog ed
@@ -2397,6 +2482,23 @@ handleAlt c ed = case c of
          Just i  -> noEff ed { edFocus = FMenu
                              , edMenu = MenuState i True (firstSelectable (entriesFor ed i)) }
          Nothing -> noEff ed
+
+-- | Where the terminal panel's global keys work.
+termKeyFoci :: [Focus]
+termKeyFoci = [FEdit, FSearch, FExplorer, FTerm]
+
+-- | A mouse event outside the panel while it has the keys: a press is a
+-- press on whatever is there (which takes the keys); the wheel scrolls what
+-- is under the pointer and the keys stay in the panel; motion and releases
+-- change nothing.
+termOutsideMouse :: MouseEvent -> Editor -> (Editor, [Effect])
+termOutsideMouse me ed
+  | meButton me `elem` [MBWheelUp, MBWheelDown, MBWheelLeft, MBWheelRight] =
+      let df = docFocus ed
+          (ed1, effs) = dispatchKey (KMouse me) ed { edFocus = df }
+      in (if edFocus ed1 == df then ed1 { edFocus = FTerm } else ed1, effs)
+  | mePressed me && not (meDrag me) = dispatchKey (KMouse me) ed { edFocus = docFocus ed }
+  | otherwise = noEff ed
 
 enterMenu :: Editor -> Editor
 enterMenu ed = ed { edFocus = FMenu
@@ -2743,6 +2845,8 @@ dispatchDialog kind btn d ed = case kind of
     | btn == 0  -> (closeDialog ed, [EffSaveAll])   -- confirmed Save All
     | otherwise -> noEff (cancelDialog ed)
   DKConfirmClose -> confirmClose btn ed
+  DKConfirmQuitTerm  -> termConfirm kind btn ed
+  DKConfirmCloseTerm -> termConfirm kind btn ed
   DKConfirmCloseFolder
     | btn == 0  -> noEff (closeFolder (closeDialog ed))
     | otherwise -> noEff (cancelDialog ed)

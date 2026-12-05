@@ -74,6 +74,8 @@ data DialogKind
   | DKConfirmSaveAll
   | DKConfirmClose
   | DKConfirmCloseFolder
+  | DKConfirmQuitTerm  -- ^ Exit while a terminal runs a command: Quit / Cancel.
+  | DKConfirmCloseTerm -- ^ Close a terminal that runs a command: Close / Cancel.
   | DKConfirmRevert
   | DKConfirmOverwrite
   | DKConfirmImageSave -- ^ Ctrl+S on an edited picture's original file: Replace / Save As… / Cancel (focus on Cancel).
