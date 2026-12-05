@@ -23,6 +23,10 @@
   F2, Ctrl+X/V/Z/Y, Alt+arrows, Alt+Backspace) with "File is read-only"
   and cancels a cell edit a double click opened; `csvReadOnlyDisabled`
   is pruned from the menus (`pruneEntries`) and refused in `runAction`.
+  Its hint bar is its own set (`hintItems`: move, Tab, copy, find, Save
+  As, Alt+T; none of Edit/DelRow/DelCol/Save, which would only answer
+  "File is read-only"), and Ctrl+Shift+S is Save As in the table
+  (`handleCsvNav`), as the read-only note and the report's CSV say.
 - `cellWidth` runs on every cell at load: keep it a strict fold, no
   `T.unpack`/`T.splitOn` (`0026`).
 

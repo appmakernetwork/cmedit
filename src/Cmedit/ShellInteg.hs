@@ -1,4 +1,4 @@
-{-# OPTIONS_GHC -fno-spec-constr -fno-liberate-case #-}
+{-# OPTIONS_GHC -fno-spec-constr -fno-liberate-case -funfolding-use-threshold=20 #-}
 -- | Shell integration for the terminal panel (plan 0046 §6): the startup
 -- snippets that make bash, zsh and fish mark their prompts and commands, and
 -- how to start each shell so that it reads them.

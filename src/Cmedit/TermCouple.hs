@@ -1,4 +1,4 @@
-{-# OPTIONS_GHC -fno-spec-constr -fno-liberate-case #-}
+{-# OPTIONS_GHC -fno-spec-constr -fno-liberate-case -funfolding-use-threshold=20 #-}
 -- | The pure side of the terminal panel's coupling to the editor (plan 0046
 -- §6, phase H2): command blocks folded from shell-integration marks, the
 -- compiler-error parser that feeds the diagnostics list, link candidates in
@@ -30,6 +30,8 @@ module Cmedit.TermCouple
   , HoverTarget(..)
   , CtlWait(..)
   , WaitKey(..)
+  , FilterAt(..)
+  , textPrint
     -- * Errors in output
   , TermErr(..)
   , parseErrors
@@ -220,6 +222,25 @@ data CtlWait = CtlWait
 data WaitKey = WaitPath !FilePath | WaitDoc !Int
   deriving (Eq, Show)
 
+-- | A Filter Selection in flight: what its output may replace, and how to
+-- tell that it still can.
+data FilterAt = FilterAt
+  { faDoc     :: !Int         -- ^ The document's id.
+  , faEditSeq :: !Int         -- ^ 'edEditSeq' then.
+  , faDocSeq  :: !Int         -- ^ 'edDocSeq' then.
+  , faFrom    :: !(Int, Int)  -- ^ The range (line, column) the output replaces.
+  , faTo      :: !(Int, Int)
+  , faPrint   :: !(Int, Int)  -- ^ 'textPrint' of the text given to the command.
+  } deriving (Eq, Show)
+
+-- | A text's length and a hash of its characters: two Ints that tell a
+-- changed text from the one a job was started on without keeping it.
+textPrint :: Text -> (Int, Int)
+textPrint t =
+  let !n = T.length t
+      !h = T.foldl' (\a c -> (a * 16777619 + fromEnum c) `mod` 2305843009213693951) 1469598103934665603 t
+  in (n, h)
+
 -- | The coupling's global state, in 'Cmedit.TermPanel.tpCouple'.
 data PanelCouple = PanelCouple
   { pcHover    :: !(Maybe TermHover)
@@ -230,9 +251,7 @@ data PanelCouple = PanelCouple
   , pcRerun    :: !(Maybe (Int, Text))  -- ^ Rerun on save: the terminal and the command.
   , pcRerunRun :: !Bool             -- ^ A rerun was typed and its result is not in yet.
   , pcFilter   :: !Int              -- ^ Filter-selection generation (a stale result is dropped).
-  , pcFilterAt :: !(Maybe (Int, Int, (Int, Int), (Int, Int)))
-    -- ^ The filter running: the document id, its edit counter then, and the
-    -- range (line, column) its output replaces.
+  , pcFilterAt :: !(Maybe FilterAt)   -- ^ The filter running.
   , pcFilterHist :: !(Seq Text)     -- ^ Commands given to Filter Selection, newest first (bounded).
   , pcCtlQueue :: ![(Int, CtlReq)]
     -- ^ Control-socket requests (connection id, request) waiting for the
@@ -302,8 +321,12 @@ errSummary es =
 -- message). A message that is only a severity (GHC puts the text on the
 -- next lines) takes the next indented line.
 parseErrors :: Text -> [TermErr]
-parseErrors txt = take maxTermErrs (go Nothing (zip [0 :: Int ..] ls))
+parseErrors txt = map detach (take maxTermErrs (go Nothing (zip [0 :: Int ..] ls)))
   where
+    -- a message is a slice of the scanned output (up to 'maxErrScanLines'
+    -- lines of it) and is kept in 'pcErrors' long after: copied out, so
+    -- the few kept messages never pin the whole scan
+    detach e = e { teMsg = T.copy (teMsg e) }
     ls = map (T.filter (/= '\r')) (T.lines txt)
     lineArr = Seq.fromList ls
     go _ [] = []

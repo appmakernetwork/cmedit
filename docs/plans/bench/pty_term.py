@@ -40,6 +40,13 @@ sees a terminal without the kitty keyboard protocol) and checks:
      `sleep 30` without harming the shell; a long command finishing via
      shell marks while the panel is hidden repaints its status note.
 
+  h. uifix (UI review fixes): with `less` on the alternate screen over
+     lines the shell printed, a drag over a row and Terminal > Open
+     Selection as Document give the text less shows, not the shell's line
+     behind it; a child that turned mouse reporting on (a small Python
+     program echoing what it reads) gets a press in the grid, the drag
+     and, with the pointer over the document by then, the release.
+
 The shell is /bin/sh with a known prompt, in a throwaway HOME under
 ~/.cache/cmedit-work.
 
@@ -515,9 +522,104 @@ def scenario_signals():
         s.close()
 
 
+MOUSE_ECHO = r"""
+import os, sys, termios, tty
+old = termios.tcgetattr(0)
+tty.setraw(0)
+sys.stdout.write("\x1b[?1002h\x1b[?1006hREADY\r\n"); sys.stdout.flush()
+try:
+    while True:
+        b = os.read(0, 64)
+        if not b or b"q" in b:
+            break
+        sys.stdout.write("EV:" + b.decode("latin1").replace("\x1b", "E") + "\r\n"); sys.stdout.flush()
+finally:
+    sys.stdout.write("\x1b[?1002l\x1b[?1006l"); sys.stdout.flush()
+    termios.tcsetattr(0, termios.TCSADRAIN, old)
+"""
+
+
+def scenario_uifix():
+    """Selection on the alternate screen is of what shows; a press sent to
+    the child gets its release when the drag ends over the document."""
+    import re
+    home = new_home()
+    with open(os.path.join(home, "alt.txt"), "w") as f:
+        f.write("".join("ALT-SCREEN-ROW-%d\n" % i for i in range(1, 60)))
+    with open(os.path.join(home, "mouse_echo.py"), "w") as f:
+        f.write(MOUSE_ECHO)
+    s = session(home)
+    try:
+        s.pump(0.5)
+        s.send(TOGGLE)
+        check(s.wait_screen(PROMPT.strip(), 10), "no shell prompt in the panel:\n" + s.screen.text())
+        # 1. the shell's own lines, then less over them on the alternate screen
+        s.type("clear; printf 'PRIMARY-LINE-%s\\n' 1 2 3 4 5 6 7 8\r")
+        check(s.wait_screen("PRIMARY-LINE-8", 5), "the shell's lines did not show:\n" + s.screen.text())
+        s.type("LESS= less %s\r" % os.path.join(home, "alt.txt"))
+        check(s.wait_screen("ALT-SCREEN-ROW-2", 5), "less did not show:\n" + s.screen.text())
+        h = header_row(s)
+        check(h is not None, "no panel header:\n" + s.screen.text())
+        row = h + 2                                   # the grid's second row
+        check(lines(s)[row].startswith("ALT-SCREEN-ROW-2"), "unexpected grid row %r" % lines(s)[row])
+        s.send(b"\x1b[<0;1;%dM" % (row + 1))
+        for c in range(2, 11):
+            s.send(b"\x1b[<32;%d;%dM" % (c, row + 1))
+        s.send(b"\x1b[<0;10;%dm" % (row + 1))
+        s.pump(0.3)
+        s.send(TOGGLE)                                # the keys to the document; the selection stays
+        s.pump(0.2)
+        s.send(b"\x1br")                              # Alt+R: the Terminal menu
+        check(s.wait_screen("Open Selection as Document", 5),
+              "the Terminal menu does not offer the selection:\n" + s.screen.text())
+        s.send(b"o")
+        check(s.until(lambda: any(l.strip() == "ALT-SCREEN" for l in lines(s)[:header_row(s) or 0]), 5),
+              "the selection's document does not hold what less showed:\n" + s.screen.text())
+        check(not any("PRIMARY-LI" in l for l in lines(s)[:header_row(s) or 0]),
+              "the selection copied the shell's hidden line:\n" + s.screen.text())
+        show("alternate-screen selection as a document", s)
+        s.send(TOGGLE)
+        s.type("q")
+        check(s.until(lambda: lines(s)[(header_row(s) or 0) + 1].startswith(PROMPT.strip()) or
+                      any(l.startswith(PROMPT.strip()) for l in lines(s)[(header_row(s) or 0) + 1:]), 5),
+              "less did not quit:\n" + s.screen.text())
+        # 2. a child with mouse reporting: press in the grid, release over the document
+        s.type("clear; python3 %s\r" % os.path.join(home, "mouse_echo.py"))
+        check(s.wait_screen("READY", 10), "the mouse echo did not start:\n" + s.screen.text())
+        h = header_row(s)
+        prow = h + 4
+        s.send(b"\x1b[<0;6;%dM" % (prow + 1))
+        check(s.wait_screen("EV:E[<0;6;4M", 5), "the child did not get the press:\n" + s.screen.text())
+        for r in range(prow - 1, 1, -1):
+            s.send(b"\x1b[<32;6;%dM" % (r + 1))
+            s.pump(0.02)
+        s.send(b"\x1b[<0;6;3m")                       # released over the document
+        check(s.until(lambda: any(re.search(r"EV:.*E\[<0;6;1m", l) for l in lines(s)), 5),
+              "the child never got the release of its press:\n" + s.screen.text())
+        check(any(re.search(r"E\[<32;6;1M", l) for l in lines(s)),
+              "the drag outside the grid was not clamped to it:\n" + s.screen.text())
+        show("release forwarded to the child", s)
+        # the mouse over the document is the document's again
+        s.send(b"\x1b[<0;6;3M")
+        s.send(b"\x1b[<0;6;3m")
+        s.pump(0.3)
+        check(not any(re.search(r"E\[<0;6;1M", l) for l in lines(s)),
+              "a click in the document after the release went to the child:\n" + s.screen.text())
+        s.send(TOGGLE)                                # (the click took the keys; back to the panel)
+        s.type("q")
+        check(s.until(lambda: any(l.startswith(PROMPT.strip()) for l in lines(s)[(header_row(s) or 0) + 1:]), 5),
+              "the mouse echo did not quit:\n" + s.screen.text())
+        s.send(TOGGLE)
+        s.pump(0.2)
+        s.send(CTRL_Q)
+        check(s.wait_exit(5), "editor did not quit:\n" + s.screen.text())
+    finally:
+        s.close()
+
+
 SCENARIOS = [("panel", scenario_panel), ("teardown", scenario_teardown), ("idlequit", scenario_idlequit),
              ("activity", scenario_activity), ("headermenu", scenario_headermenu), ("vtwire", scenario_vtwire),
-             ("signals", scenario_signals)]
+             ("signals", scenario_signals), ("uifix", scenario_uifix)]
 
 
 def main():

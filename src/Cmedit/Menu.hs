@@ -179,7 +179,7 @@ menuBar =
       , MEItem "&Go to Line\x2026" "Ctrl+G" MAGoToLine
       , MEItem "Go to &Bracket"  "Ctrl+]" MAGoToBracket
       , MEItem "Next Proble&m"   "F8"     MANextProblem
-      , MEItem "Previous Pro&blem" "Shift+F8" MAPrevProblem
+      , MEItem "Pre&vious Problem" "Shift+F8" MAPrevProblem
       , MESep
       , MEItem "Go Bac&k"        "Alt+\x2190" MANavBack
       , MEItem "Go For&ward"     "Alt+\x2192" MANavFwd
@@ -225,6 +225,9 @@ menuBar =
   -- The terminal panel. Every entry is pruned when the platform has no
   -- pseudo-terminal except the host split.
   , Menu "Te&rminal"
+      -- (every letter is used once, in every relabelled state: see
+      -- 'Cmedit.Editor.relabelEntry' and 'Cmedit.EditorCouple.coupleRelabel';
+      -- the keys shown are the ones that work where the menu was opened)
       [ MEItem "&New Terminal"      "Ctrl+Shift+`" MANewTerminal
       , MEItem "&Close Terminal"    ""          MACloseTerminal
       , MEItem "Ne&xt Terminal"     "Ctrl+PgDn" MANextTerminal
@@ -247,9 +250,9 @@ menuBar =
       , MEItem "Open Scroll&back as Document" "" MATermOpenScrollback
       , MEItem "&Errors from Output" ""         MATermErrors
       , MEItem "&Rerun on Save"     ""          MATermRerun
-      , MEItem "Terminal &Activity" "F9"        MATermActivity
+      , MEItem "Terminal Activit&y" "F9"        MATermActivity
       , MESep
-      , MEItem "Open Terminal &Here (Host Split)" "" MAHostSplit
+      , MEItem "Open Termin&al Here (Host Split)" "" MAHostSplit
       ]
   , Menu "&Help"
       [ MEItem "&Command Palette\x2026" "Ctrl+Shift+P" MAPalette

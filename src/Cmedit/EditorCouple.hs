@@ -1,4 +1,4 @@
-{-# OPTIONS_GHC -fno-spec-constr -fno-liberate-case #-}
+{-# OPTIONS_GHC -fno-spec-constr -fno-liberate-case -funfolding-use-threshold=20 #-}
 -- | The terminal panel's coupling to the editor (plan 0046 §6, phase H2),
 -- in the hub between "Cmedit.EditorTerm" (the panel itself) and
 -- "Cmedit.Editor": what a finished command means for the documents, the
@@ -116,7 +116,6 @@ blockFinished tid b ed = case termById tid (edTerm ed) of
   Just t ->
     let errs = maybe [] parseErrors (blockOutput t b)
         failed = maybe False (/= 0) (cbExit b)
-        loud e = any (`T.isInfixOf` T.toLower (teMsg e)) ["error", "warning", "exception"]
         sameCmd = pcErrCmd (couple ed) == Just (tid, cbCmd b) && not (null (pcErrors (couple ed)))
         ed1 = rerunReport tid b ed
     in if not (null errs) && (failed || any loud errs)
@@ -127,6 +126,12 @@ blockFinished tid b ed = case termById tid (edTerm ed) of
 
 ------------------------------------------------------------------------------
 -- Errors from output → the problem list
+
+-- Does an error's message say it is one? (Out of line: the text search
+-- unfolds into kilobytes wherever it is used.)
+loud :: TermErr -> Bool
+loud e = any (`T.isInfixOf` T.toLower (teMsg e)) ["error", "warning", "exception"]
+{-# NOINLINE loud #-}
 
 -- | The driver's answer to 'EffTermErrors': the errors whose files exist,
 -- paths absolute. They replace the list (and every document's share of
@@ -230,7 +235,7 @@ problemJump dir ed
 -- the last.
 jumpPrevDiag :: Editor -> Editor
 jumpPrevDiag ed = case edDiags ed of
-  [] -> ed { edStatus = "No problems" }
+  [] -> setStatus "No problems" ed
   ds ->
     let Pos cl cc = edCursor ed
         before = [ d | d <- ds, (dgLine d, dgCol d) < (cl, cc) ]
@@ -278,9 +283,16 @@ ctlRequestWith dismiss cid req ed
       let (ed1, effs) = ctlApply dismiss cid req ed
       in (ed1, effs ++ [EffCtlReply cid CtlOk (not (ctlWaits req))])
 
--- | Must a request wait its turn: a load is running, or others are queued?
+-- | Must a request wait its turn: a load is running, a picture is being
+-- written (the document it encodes must stay the active one: 'edImageBusy'
+-- holds the keys for the same reason), or others are queued?
 ctlBusy :: Editor -> Bool
-ctlBusy ed = isJust (edLoading ed) || not (null (pcCtlQueue (couple ed)))
+ctlBusy ed = docHeld ed || not (null (pcCtlQueue (couple ed)))
+
+-- | The active document must not change now: a load or a picture write is
+-- in flight.
+docHeld :: Editor -> Bool
+docHeld ed = isJust (edLoading ed) || isJust (edImageBusy ed)
 
 ctlWaits :: CtlReq -> Bool
 ctlWaits r = case r of
@@ -299,7 +311,7 @@ ctlApply dismiss cid req ed0 =
                 Nothing -> case findOpenIndex path ed of
                   Just k -> noEff (switchToFile k (pushNavIfFar (Just path) origin ed))
                   Nothing -> (pushNavIfFar (Just path) origin ed, [EffOpen path])
-          in (addWait wait (WaitPath path) ed1 { edFocus = FEdit }, effs)
+          in (addWait wait (WaitPath path) (setFocusE FEdit ed1), effs)
         CtlText title txt wait ->
           let ttl = if T.null (T.strip title) then pipeTitle (runningCmd ed) else title
               ed1 = openTextDoc ttl txt ed
@@ -313,14 +325,14 @@ ctlApply dismiss cid req ed0 =
 -- | The next queued request, once nothing loads ('Nothing': none to take).
 ctlTakeQueued :: (Editor -> Editor) -> Editor -> Maybe (Editor, [Effect])
 ctlTakeQueued dismiss ed
-  | isJust (edLoading ed) = Nothing
+  | docHeld ed = Nothing
   | otherwise = case pcCtlQueue (couple ed) of
       [] -> Nothing
       ((cid, req) : rest) -> Just (ctlApply dismiss cid req (setCouple (\c -> c { pcCtlQueue = rest }) ed))
 
 -- | Requests are queued and nothing loads: 'coupleSyncWith' has one to take.
 ctlQueued :: Editor -> Bool
-ctlQueued ed = not (null (pcCtlQueue (couple ed))) && isNothing (edLoading ed)
+ctlQueued ed = not (null (pcCtlQueue (couple ed))) && not (docHeld ed)
 
 -- | Derived after every batch: a waiting client whose tab has closed is
 -- told so ('CtlClosed') and the keys go back to the panel it typed in;
@@ -429,7 +441,7 @@ sendSelection ed0
                   next = Pos (min (lineCount (edBuffer ed0) - 1) (l + 1)) 0
               in (getLine' l (edBuffer ed0), ed0 { edCursor = next, edSelAnchor = Nothing, edDesiredCol = 0 })
           body = T.dropWhileEnd (== '\n') (typeable "\n\t" txt)
-          focusBack e = e { edFocus = docFocus e }
+          focusBack e = setFocusE (docFocus e) e
       in case activeTerm (edTerm ed1) of
            Just t | termAlive t ->
              let bs = encodePaste (vtModes (tmScreen t)) body <> "\r"
@@ -468,7 +480,8 @@ filterRun cmd0 ed0
           input = textInRange a b buf <> (if isNothing sel && edFinalNewline ed then "\n" else "")
           gen = pcFilter (couple ed) + 1
           ed1 = setCouple (\c -> c { pcFilter = gen, pcFilterHist = pushHist 20 (T.copy cmd) (Seq.filter (/= cmd) (pcFilterHist c))
-                                   , pcFilterAt = Just (edDocId ed, edEditSeq ed, (posLine a, posCol a), (posLine b, posCol b)) }) ed
+                                   , pcFilterAt = Just (FilterAt (edDocId ed) (edEditSeq ed) (edDocSeq ed) (posLine a, posCol a) (posLine b, posCol b)
+                                                               (textPrint (textInRange a b buf))) }) ed
       in ( setStatus ("Running " <> T.take 60 cmd <> "\x2026") ed1
          , [EffFilter gen (T.unpack cmd) input (termStartDir ed)] )
   where
@@ -481,18 +494,25 @@ filterRun cmd0 ed0
 -- changed since; otherwise dropped with a note.
 filterDone :: Int -> Either Text Text -> Editor -> Editor
 filterDone gen res ed = case pcFilterAt (couple ed) of
-  Just (docId, seq', (al, ac), (bl, bc)) | gen == pcFilter (couple ed) ->
+  Just (FilterAt docId seq' dseq (al, ac) (bl, bc) fp) | gen == pcFilter (couple ed) ->
     let ed1 = setCouple (\c -> c { pcFilterAt = Nothing }) ed
     in case res of
          Left why -> setStatus why ed1
          Right out
-           | edDocId ed1 /= docId || edEditSeq ed1 /= seq' ->
+           | edDocId ed1 /= docId || edEditSeq ed1 /= seq' || edDocSeq ed1 /= dseq ->
                setStatus "The document changed while the command ran \x2014 nothing was replaced" ed1
            -- a view over the buffer (the table view) would be rewritten
            -- behind its back
            | not (bufferShowing ed1) ->
                setStatus "The text is not showing any more \x2014 nothing was replaced" ed1
            | edReadOnly ed1 -> setStatus "File is read-only" ed1
+           -- the counters do not see every way a buffer is replaced (a
+           -- table round trip, Alt+T twice with a cell edited between,
+           -- rebuilds it from the table): the text the command was given
+           -- must still be what the range holds
+           | clampPos (Pos al ac) (edBuffer ed1) /= Pos al ac || clampPos (Pos bl bc) (edBuffer ed1) /= Pos bl bc
+               || textPrint (textInRange (Pos al ac) (Pos bl bc) (edBuffer ed1)) /= fp ->
+               setStatus "The document changed while the command ran \x2014 nothing was replaced" ed1
            | otherwise ->
                let a = Pos al ac
                    b = Pos bl bc
@@ -591,5 +611,5 @@ coupleRelabel ed e = case e of
   MEItem _ acc MATermRerun ->
     MEItem (if isJust (pcRerun (couple ed)) then "&Rerun on Save: on" else "&Rerun on Save: off") acc MATermRerun
   MEItem _ acc MATermOpenOutput | maybe False (isJust . tmSel) (activeTerm (edTerm ed)) ->
-    MEItem "Open Selection as &Document" acc MATermOpenOutput
+    MEItem "&Open Selection as Document" acc MATermOpenOutput
   _ -> e

@@ -1740,6 +1740,10 @@ eventLoop editorRef prevRef titleRef q drv _src = do
           rest <- atomically (flushTQueue searchQ)
           let msgs = msg : rest
           mapM_ handleSearchMsg msgs
+          -- A picture write that settled lets a control-socket open that
+          -- waited for it go ('ctlBusy' counts 'edImageBusy').
+          ctlWaited <- ctlQueued <$> readIORef editorRef
+          when ctlWaited (coupleUpkeep (maxCtlConns + 1))
           ed <- readIORef editorRef
           -- A picture save that was the last step of a quit ends the session.
           if edQuit ed then pure () else do
@@ -1747,7 +1751,7 @@ eventLoop editorRef prevRef titleRef q drv _src = do
             -- settings dialog is open, must repaint even when no panel is shown.
             let lintRepaint = any (lintAffectsView ed) msgs
             when (searchViewActive ed || edFocus ed == FDefPick || edFocus ed == FQuickOpen
-                    || lintRepaint) $
+                    || lintRepaint || ctlWaited) $
               renderNow drv editorRef prevRef titleRef
             -- Detection completing (SMLintAvail) changes the fingerprint, which
             -- arms the initial lint for a file opened before any keystroke.

@@ -1,4 +1,4 @@
-{-# OPTIONS_GHC -fno-spec-constr -fno-liberate-case #-}
+{-# OPTIONS_GHC -fno-spec-constr -fno-liberate-case -funfolding-use-threshold=20 #-}
 -- | The terminal panel in the hub (plan 0046): showing, focusing and
 -- resizing the panel, terminals as tabs, the keys and mouse while it has
 -- the focus, and the driver's callbacks (output, exit, spawn results).
@@ -12,10 +12,14 @@
 -- through "Cmedit.VtKeys" and the child's modes, except:
 --
 --  * the toggle (@terminal-key@, Ctrl+` by default: 'isTermToggle'),
---    Ctrl+Shift+` (a new terminal) and F10 (the menu bar), handled by
---    the hub before 'handleTermKey';
+--    Ctrl+Shift+` (a new terminal), Shift+F9 (the report), Shift+F10 (the
+--    header's menu) and F10 (the menu bar; the child's while a live
+--    terminal shows its alternate screen, 'termF10Child': mc and htop quit
+--    with it), handled by the hub before 'handleTermKey';
 --  * Shift+PgUp\/PgDn\/Home\/End (scroll back), Ctrl+PgUp\/PgDn (the
---    previous\/next terminal), and Ctrl+C while text is selected (copy);
+--    previous\/next terminal, with more than one), Ctrl+Shift+Up\/Down
+--    (the previous\/next command, with command blocks and off the
+--    alternate screen), and Ctrl+C while text is selected (copy);
 --  * on a terminal whose child has exited, Enter (restart) and Ctrl+D or
 --    Ctrl+W (close).
 module Cmedit.EditorTerm where
@@ -75,6 +79,14 @@ isTermToggle ed key =
         && (edFocus ed == FTerm || termShowing ed))
   where spec = cfgTermKey (edConfig ed)
 
+-- | Is F10 the child's now? While a live terminal shows its alternate
+-- screen a full-screen program has the panel (mc and htop quit with F10);
+-- at a shell prompt F10 is the menu bar as everywhere else.
+termF10Child :: Editor -> Bool
+termF10Child ed = case activeTerm (edTerm ed) of
+  Just t -> termAlive t && vtAltActive (tmScreen t)
+  Nothing -> False
+
 -- | The focus the panel hands back to: the search view or the document.
 docFocus :: Editor -> Focus
 docFocus = contentFocus
@@ -85,12 +97,12 @@ docFocus = contentFocus
 -- panel that stopped showing gives the focus back.
 syncTermFocus :: Editor -> Editor
 syncTermFocus ed
-  | edFocus ed == FTerm, not (termShowing ed) = setTF False ed { edFocus = docFocus ed }
+  | edFocus ed == FTerm, not (termShowing ed) = setTF False (setFocusE (docFocus ed) ed)
   | edFocus ed == FTerm = setTF True ed
   | edFocus ed `elem` [FEdit, FSearch, FExplorer] = setTF False ed
   | otherwise = ed
   where setTF b e | tpFocused (edTerm e) == b = e
-                  | otherwise = e { edTerm = (edTerm e) { tpFocused = b } }
+                  | otherwise = modifyPanel (\p -> p { tpFocused = b }) e
 
 -- | Reconcile focus reporting (?1004) with the current keyboard focus: when
 -- the focused live terminal changes (entering/leaving 'FTerm', switching tabs
@@ -115,7 +127,7 @@ syncTermFocusReport ed =
                Just tid | Just t <- termById tid tp, termAlive t
                         , Just bs <- encodeFocus (vtModes (tmScreen t)) True -> [EffTermWrite tid bs]
                _ -> []
-             ed' = ed { edTerm = tp { tpFocusSent = want } }
+             ed' = modifyPanel (\p -> p { tpFocusSent = want }) ed
          in (ed', outEff ++ inEff)
 
 -- | Forward the editor window's own focus-in/out ('KFocus') to the active
@@ -133,7 +145,7 @@ termWindowFocus focused ed
 -- output (?2026) frame hold expires, if any terminal is currently held.
 termSyncDue :: Editor -> Maybe Double
 termSyncDue ed = case [ shSince h + syncHoldTimeoutS
-                      | t <- toList (tpTerms (edTerm ed))
+                      | t <- termList (edTerm ed)
                       , Just h <- [tmSyncHold t] ] of
   [] -> Nothing
   ds -> Just (minimum ds)
@@ -147,8 +159,8 @@ termExpireSync now ed =
       expired t = case tmSyncHold t of
         Just h -> now - shSince h >= syncHoldTimeoutS
         Nothing -> False
-  in if any expired (toList (tpTerms tp))
-       then modifyPanel (\p -> p { tpTerms = fmap (\t -> if expired t then t { tmSyncHold = Nothing } else t) (tpTerms p) }) ed
+  in if any expired (termList tp)
+       then modifyPanel (mapTerms (\t -> if expired t then t { tmSyncHold = Nothing } else t)) ed
        else ed
 
 -- | The panel's scroll bar: @(column, top row, height, total lines, window
@@ -166,8 +178,35 @@ termScrollBar ed = do
 ------------------------------------------------------------------------------
 -- Showing, hiding, focusing
 
+-- Code size (plan 0045, 0046 §8). 'Editor' has well over a hundred strict
+-- fields, and every place that builds one compiles to several kilobytes;
+-- a function that builds it in three branches pays three times, and one
+-- that holds its fields across an inlined 'Seq' fold pays for them at
+-- every return point. So in this module an 'Editor' is built only by the
+-- few setters below, which are never inlined, and by the handful of
+-- functions that change several fields at once (one record update each).
+-- Everything else composes those. A call costs one more 'Editor' on the
+-- heap than a fused update would; all of this runs per key or per batch
+-- of output, never per byte.
+
 modifyPanel :: (TermPanel -> TermPanel) -> Editor -> Editor
 modifyPanel f ed = ed { edTerm = f (edTerm ed) }
+{-# NOINLINE modifyPanel #-}
+
+-- | Where the keys go.
+setFocusE :: Focus -> Editor -> Editor
+setFocusE f ed = ed { edFocus = f }
+{-# NOINLINE setFocusE #-}
+
+-- | The link the pointer is over (the status bar's hint).
+setHoverUrl :: Maybe T.Text -> Editor -> Editor
+setHoverUrl u ed = ed { edHoverUrl = u }
+{-# NOINLINE setHoverUrl #-}
+
+-- | The editor's clipboard and the note about it.
+setClipboard :: T.Text -> T.Text -> Editor -> Editor
+setClipboard txt note ed = ed { edClipboard = txt, edStatus = note }
+{-# NOINLINE setClipboard #-}
 
 -- | The toggle key (and View ▸ Terminal): hidden → show and focus (starting
 -- a shell the first time); focused → back to the document, the panel
@@ -176,7 +215,7 @@ termToggle :: Editor -> (Editor, [Effect])
 termToggle ed
   | not (tpAvailable tp) = noEff (setStatus termUnavailableMsg ed)
   | not (tpVisible tp) = showPanel ed
-  | edFocus ed == FTerm = noEff ed { edFocus = docFocus ed }
+  | edFocus ed == FTerm = noEff (setFocusE (docFocus ed) ed)
   | otherwise = focusPanel ed
   where tp = edTerm ed
 
@@ -194,15 +233,17 @@ focusPanel ed
   | otherwise = noEff (focusOnly ed)
 
 focusOnly :: Editor -> Editor
-focusOnly ed = ed { edFocus = if termShowing ed then FTerm else edFocus ed
-                  , edComplete = Nothing
-                  , edTerm = (edTerm ed) { tpFocused = termShowing ed } }
+focusOnly ed
+  | termShowing ed = ed { edFocus = FTerm, edComplete = Nothing, edTerm = (edTerm ed) { tpFocused = True } }
+  | otherwise = unfocused ed
+  where unfocused e = e { edComplete = Nothing, edTerm = (edTerm e) { tpFocused = False } }
+{-# NOINLINE focusOnly #-}
 
 -- | Hide the panel (its terminals keep running).
 hidePanel :: Editor -> Editor
 hidePanel ed =
   let ed1 = modifyPanel (\p -> p { tpVisible = False, tpFocused = False, tpDrag = Nothing }) ed
-  in relayout ed1 { edFocus = if edFocus ed == FTerm then docFocus ed else edFocus ed }
+  in relayout (if edFocus ed == FTerm then setFocusE (docFocus ed) ed1 else ed1)
 
 toggleMaximise :: Editor -> Editor
 toggleMaximise ed
@@ -229,7 +270,7 @@ newTerminal ed0
       in case addTerminal t (edTerm ed) of
            Nothing -> noEff ed
            Just tp ->
-             let (ed1, fEffs) = syncTermFocusReport (focusOnly ed { edTerm = tp { tpTheme = Just th } })
+             let (ed1, fEffs) = syncTermFocusReport (focusOnly (modifyPanel (const tp { tpTheme = Just th }) ed))
              in (ed1, fEffs ++ [EffTermSpawn tid (cfgTermShell cfg) dir grid])
 
 -- | Close the active terminal, asking first when it runs a command.
@@ -245,7 +286,7 @@ closeTerminalNow :: Int -> Editor -> (Editor, [Effect])
 closeTerminalNow tid ed0 =
   -- (its command history stays in the Terminal Activity report)
   let tp = removeTerminalId tid (retireTerminal tid (edTerm ed0))
-      ed = ed0 { edTerm = tp { tpPendingClose = Nothing } }
+      ed = modifyPanel (const tp { tpPendingClose = Nothing }) ed0
       ed' = if termCount tp == 0 then hidePanel ed else ed
   in (ed', EffTermClose tid : [ EffTermReport | reportOpen ed' ])
 
@@ -261,7 +302,7 @@ restartTerminal ed = case activeTerm (edTerm ed) of
         -- the tab keeps its command history across the restart
         t' = (setTermColors th (mkTerminal tid (cfgTermScrollback cfg) (cfgTermShell cfg) (tmCwd t) grid)) { tmStats = tmStats t }
         tp' = (mapActive (const t') tp) { tpNextId = tid + 1, tpTheme = Just th }
-        (ed1, fEffs) = syncTermFocusReport ed { edTerm = tp' }
+        (ed1, fEffs) = syncTermFocusReport (modifyPanel (const tp') ed)
     in (ed1, fEffs ++ [EffTermSpawn tid (cfgTermShell cfg) (tmCwd t) grid])
   _ -> noEff ed
 
@@ -417,21 +458,25 @@ signalTermId tid sig ed =
 -- Ctrl+Shift+` and F10, and routed the mouse).
 handleTermKey :: Key -> Editor -> (Editor, [Effect])
 handleTermKey key ed = case activeTerm (edTerm ed) of
-  Nothing -> noEff ed { edFocus = docFocus ed }
+  Nothing -> noEff (setFocusE (docFocus ed) ed)
   Just t ->
     let page = max 1 (fst (gridSize t) - 1)
         scroll n = noEff (modifyPanel (mapActive (scrollBy n)) ed)
         tid = tmId t
         modes = vtModes (tmScreen t)
+        several = termCount (edTerm ed) > 1
+        jumps = not (Seq.null (tmBlocks t)) && not (vtAltActive (tmScreen t))
     in case key of
       KPageUp m   | modShift m, not (modCtrl m), not (modAlt m) -> scroll page
       KPageDown m | modShift m, not (modCtrl m), not (modAlt m) -> scroll (negate page)
       KHome m     | modShift m, not (modCtrl m), not (modAlt m) -> scroll (maxScroll t)
       KEnd m      | modShift m, not (modCtrl m), not (modAlt m) -> noEff (modifyPanel (mapActive snapLive) ed)
-      KPageUp m   | modCtrl m, not (modShift m) -> noEff (switchTerm (-1) ed)
-      KPageDown m | modCtrl m, not (modShift m) -> noEff (switchTerm 1 ed)
-      KArrow DUp m   | modCtrl m, modShift m, not (modAlt m), not (Seq.null (tmBlocks t)) -> noEff (termJumpCmd (-1) ed)
-      KArrow DDown m | modCtrl m, modShift m, not (modAlt m), not (Seq.null (tmBlocks t)) -> noEff (termJumpCmd 1 ed)
+      -- (with one terminal there is no other to show, and on the alternate
+      -- screen no command to jump to: there these keys are the child's)
+      KPageUp m   | modCtrl m, not (modShift m), several -> noEff (switchTerm (-1) ed)
+      KPageDown m | modCtrl m, not (modShift m), several -> noEff (switchTerm 1 ed)
+      KArrow DUp m   | modCtrl m, modShift m, not (modAlt m), jumps -> noEff (termJumpCmd (-1) ed)
+      KArrow DDown m | modCtrl m, modShift m, not (modAlt m), jumps -> noEff (termJumpCmd 1 ed)
       KCtrlChar 'c' | Just txt <- tmSel t >>= selText (tmScreen t) -> termCopyText txt ed
       KResize   -> noEff ed
       KFocus _  -> noEff ed
@@ -449,7 +494,7 @@ handleTermKey key ed = case activeTerm (edTerm ed) of
 -- (so the next Ctrl+C is the child's interrupt again).
 termCopyText :: T.Text -> Editor -> (Editor, [Effect])
 termCopyText txt ed =
-  ( modifyPanel (mapActive (\x -> x { tmSel = Nothing })) ed { edClipboard = txt, edStatus = "Copied" }
+  ( modifyPanel (mapActive (\x -> x { tmSel = Nothing })) (setClipboard txt "Copied" ed)
   , [EffCopy txt] )
 
 -- | Edit ▸ Copy while the panel has the keys.
@@ -521,9 +566,13 @@ termMouse me ed
         | press MBLeft, modCtrl (meMods me), Just l <- termLinkAt t gridRow (meCol me - gut) ->
             termOpenLink t l (focusOnly ed)
         | childWantsMouse t me, Just bs <- encodeMouse (vtModes (tmScreen t)) (gridEvent me) ->
-            -- (a press focuses the panel too)
-            let ed1 = if mePressed me && not (meDrag me) then focusOnly ed else ed
-            in (ed1, [EffTermWrite (tmId t) bs])
+            -- (a press focuses the panel too, and the child is owed its
+            -- release wherever the button comes up: 'termChildDrag')
+            let isPress = mePressed me && not (meDrag me)
+                owed = isPress && meButton me `elem` [MBLeft, MBMiddle, MBRight]
+                ed1 = if isPress then focusOnly ed else ed
+                ed2 = if owed then modifyPanel (\p -> p { tpChildPress = Just (tmId t) }) ed1 else ed1
+            in (ed2, [EffTermWrite (tmId t) bs])
         | meButton me == MBNone, not (mePressed me) || meDrag me ->
             termHover t (termLinkAt t gridRow (meCol me - gut)) ed
         | meButton me == MBWheelUp   -> noEff (modifyPanel (mapActive (scrollBy 3)) ed)
@@ -548,6 +597,33 @@ termMouse me ed
     gridEvent e = e { meRow = meRow e - loPanelTop lo - 1, meCol = max 0 (meCol e - gut) }
     gridPoint t = (viewLine t (clampRow (meRow me - loPanelTop lo - 1)), max 0 (meCol me - gut))
     clampRow r = max 0 (min (loPanelH lo - 2) r)
+
+-- | A mouse event while the child is owed the release of a press it was
+-- sent ('tpChildPress'): drags and the release go to it with the pointer
+-- clamped to the grid, wherever it is (over the header, the document, the
+-- status bar), so a drag that ends outside the panel still ends for the
+-- child. 'Left': nothing is owed (any more: a fresh press says the
+-- release was lost, or the terminal is no longer the one showing), the
+-- record is cleared and the event is to be handled as usual.
+termChildDrag :: MouseEvent -> Editor -> Either Editor (Editor, [Effect])
+termChildDrag me ed = case tpChildPress tp of
+  Nothing -> Left ed
+  Just tid
+    | meButton me `elem` wheel -> Right (ed, [])
+    | mePressed me && not (meDrag me) -> Left clear
+    | Just t <- activeTerm tp, tmId t == tid, termAlive t, Just (rows, cols) <- termGridOf lo ->
+        let ev = me { meRow = clamp (rows - 1) (meRow me - loPanelTop lo - 1)
+                    , meCol = clamp (cols - 1) (meCol me - loTermGutter lo) }
+            released = not (mePressed me)
+            ed1 = if released then clear else ed
+        in Right (ed1, [ EffTermWrite tid bs | Just bs <- [encodeMouse (vtModes (tmScreen t)) ev] ])
+    | otherwise -> Left clear
+  where
+    tp = edTerm ed
+    lo = computeLayout ed
+    wheel = [MBWheelUp, MBWheelDown, MBWheelLeft, MBWheelRight]
+    clamp hi x = max 0 (min hi x)
+    clear = modifyPanel (\p -> p { tpChildPress = Nothing }) ed
 
 -- | A press on the header: a tab, a button, the key hint; elsewhere it
 -- grabs the edge (a double click maximises).
@@ -727,9 +803,8 @@ termExited tid status ed = case termById tid (edTerm ed) of
         end t = let !st = statsEnd now (Just status) (tmStats t)
                 in t { tmStatus = TSExited status, tmStats = st, tmSigAt = Nothing, tmSyncHold = Nothing
                      , tmPaused = Nothing }
-        tp = edTerm ed
-        tp' = if tpFocusSent tp == Just tid then tp { tpFocusSent = Nothing } else tp
-    in modifyPanel (mapTermId tid end) ed { edTerm = tp' }
+        unsent p = if tpFocusSent p == Just tid then p { tpFocusSent = Nothing } else p
+    in modifyPanel (mapTermId tid end . unsent) ed
 
 -- | Derived after every batch: every terminal's grid matches what the
 -- layout gives the panel, and the driver resizes each pty that changed.
@@ -737,8 +812,7 @@ termExited tid status ed = case termById tid (edTerm ed) of
 termSyncSize :: Editor -> (Editor, [Effect])
 termSyncSize ed = case termGridOf (computeLayout ed) of
   Just (rows, cols) | tpVisible (edTerm ed), termCount (edTerm ed) > 0 ->
-    let ts = tpTerms (edTerm ed)
-        stale = [ t | t <- toList ts, gridSize t /= (rows, cols) ]
+    let stale = [ t | t <- termList (edTerm ed), gridSize t /= (rows, cols) ]
         fix t | gridSize t == (rows, cols) = t
               | otherwise =
                   let s' = resizeVt rows cols (tmScreen t)
@@ -746,7 +820,7 @@ termSyncSize ed = case termGridOf (computeLayout ed) of
                        , tmScroll = min (tmScroll t) (vtScrollbackLen s')
                        , tmSyncHold = Nothing }
     in if null stale then noEff ed
-       else ( ed { edTerm = (edTerm ed) { tpTerms = fmap fix ts } }
+       else ( modifyPanel (mapTerms fix) ed
             , [ EffTermResize (tmId t) (rows, cols) | t <- stale, termAlive t ] )
   _ -> noEff ed
 
@@ -776,7 +850,7 @@ termBusyAnswer ask busy ed = case ask of
 -- | The quit gate: with live terminals, ask the driver what they run first.
 termQuitGate :: Editor -> (Editor, [Effect])
 termQuitGate ed
-  | any termAlive (toList (tpTerms (edTerm ed))) = (ed, [EffTermBusy AskQuit])
+  | any termAlive (termList (edTerm ed)) = (ed, [EffTermBusy AskQuit])
   | otherwise = quit ed
 
 -- | The answers of 'DKConfirmQuitTerm' and 'DKConfirmCloseTerm'.
@@ -796,7 +870,7 @@ termConfirm kind btn ed = case kind of
 -- | Ids of every live terminal (the driver's exit sweep closes them all
 -- anyway; this is for tests and the report).
 liveTermIds :: Editor -> [Int]
-liveTermIds ed = [ tmId t | t <- toList (tpTerms (edTerm ed)), termAlive t ]
+liveTermIds ed = [ tmId t | t <- termList (edTerm ed), termAlive t ]
 
 ------------------------------------------------------------------------------
 -- Process statistics (plan 0046 §7, phase H3)
@@ -811,11 +885,11 @@ liveTermIds ed = [ tmId t | t <- toList (tpTerms (edTerm ed)), termAlive t ]
 termSampleWants :: Editor -> [SampWant]
 termSampleWants ed =
   [ SampWant (tmId t) pid (statsHasMarks st) (statsBusy st)
-  | t <- toList (tpTerms (edTerm ed)), TSRunning pid <- [tmStatus t], let st = tmStats t ]
+  | t <- termList (edTerm ed), TSRunning pid <- [tmStatus t], let st = tmStats t ]
 
 -- | The driver's clock, as of now.
 termSetClock :: TermClock -> Editor -> Editor
-termSetClock clk ed = ed { edTerm = (edTerm ed) { tpClock = Just clk } }
+termSetClock clk = modifyPanel (\p -> p { tpClock = Just clk })
 
 -- | A command signalled from the editor counts as ended by that signal
 -- when it ends within this many seconds (see 'tmSigAt').
@@ -902,7 +976,8 @@ openTermCtxMenu row col ed =
         ++ [ item "Resume (SIGCONT)" "" MATermResume | paused ]
       sepIf xs = if null xs then [] else xs ++ [CtxSep]
       es = sepIf sigGroup1 ++ sepIf sigGroup2
-           ++ [ item "Terminal Activity" "F9" MATermActivity, CtxSep
+           -- (plain F9 is the child's while the panel has the keys)
+           ++ [ item "Terminal Activity" (if tpFocused (edTerm ed) then "Shift+F9" else "F9") MATermActivity, CtxSep
               , item "New Terminal" "" MANewTerminal
               , item "Close Terminal" "" MACloseTerminal ]
   in ed { edCtxMenu = Just (CtxMenu row col es 0 0), edStatus = "", edHoverUrl = Nothing }
@@ -941,9 +1016,9 @@ reportTerms ed =
       live = [ ( RefLive (tmId t)
                , ReportTerm (T.pack ("Terminal " ++ show i)) (T.pack (tmCwd t)) (T.pack (tmShell t))
                             (termAlive t) (tmStats t) )
-             | (i, t) <- zip [1 :: Int ..] (toList (tpTerms tp)) ]
+             | (i, t) <- zip [1 :: Int ..] (termList tp) ]
       closed = [ (RefClosed i, ReportTerm (ctName c) (T.pack (ctCwd c)) (T.pack (ctShell c)) False (ctStats c))
-               | (i, c) <- zip [0 ..] (toList (tpClosed tp)) ]
+               | (i, c) <- zip [0 ..] (closedList tp) ]
   in unzip (live ++ closed)
 
 -- | The report's text at this clock.
@@ -972,7 +1047,7 @@ openActivity ed0
 reportInterval :: Editor -> Maybe Double
 reportInterval ed
   | not (reportActive ed) = Nothing
-  | any (statsBusy . tmStats) (toList (tpTerms (edTerm ed))) = Just 0.5
+  | any (statsBusy . tmStats) (termList (edTerm ed)) = Just 0.5
   | otherwise = Just 1
 
 -- | Regenerate the report at the driver's clock, when it is the active
@@ -986,7 +1061,7 @@ reportRefresh fresh clk ed0
       let (refs, terms) = reportTerms ed
           ed1 = installReport refs (reportText clk terms) ed
       in if fresh && (T.null (edStatus ed1) || "File " `T.isPrefixOf` edStatus ed1)
-           then ed1 { edStatus = reportHint } else ed1
+           then setStatus reportHint ed1 else ed1
   where ed = termSetClock clk ed0
 
 -- | Replace the report's text without disturbing the reader: the cursor
@@ -996,6 +1071,7 @@ reportRefresh fresh clk ed0
 -- kept while its lines exist. Not an edit: no undo step, not modified,
 -- no navigation stop; only the document's own counter moves (the
 -- highlight cache is keyed on it).
+{-# NOINLINE installReport #-}
 installReport :: [ReportRef] -> T.Text -> Editor -> Editor
 installReport refs txt ed =
   let old = edBuffer ed
@@ -1150,7 +1226,7 @@ reportRerun ra r ed = case raRef ra of
 reportCopy :: ReportAt -> CmdRun -> Editor -> (Editor, [Effect])
 reportCopy _ r ed
   | T.null (crCmd r) = noEff (setStatus "The command line is not known" ed)
-  | otherwise = (ed { edClipboard = T.copy (crCmd r), edStatus = "Copied the command line" }, [EffCopy (crCmd r)])
+  | otherwise = (setClipboard (T.copy (crCmd r)) "Copied the command line" ed, [EffCopy (crCmd r)])
 
 -- k / K: interrupt, or (after a prompt) kill, what the line's terminal runs.
 reportSignal :: Bool -> ReportAt -> Editor -> (Editor, [Effect])
@@ -1183,7 +1259,7 @@ openActivityCsv ed0 =
                        ++ " \x2014 Save As (Ctrl+Shift+S) keeps the table")
       ed2 = (installPseudoDoc reportCsvPath False buf status ed1)
               { edDocSeq = edDocSeq ed1 + 1 }
-  in noEff (enterCsv ed2) { edStatus = status }
+  in noEff (setStatus status (enterCsv ed2))
 -- Command blocks (phase H2)
 
 -- | Scroll the active terminal so the previous (@-1@) or next (@1@)
@@ -1195,7 +1271,7 @@ termJumpCmd dir ed = case activeTerm (edTerm ed) of
   Just t ->
     let scr = tmScreen t
         top = viewLine t 0
-        prompts = [ b | b <- toList (tmBlocks t), cbPrompt b >= vtFirstAbs scr ]
+        prompts = [ b | b <- blockList t, cbPrompt b >= vtFirstAbs scr ]
         target | dir < 0 = listToMaybe [ b | b <- prompts, cbPrompt b < top ]
                | otherwise = listToMaybe (reverse [ b | b <- prompts, cbPrompt b > top ])
         scrollTo b x = x { tmScroll = max 0 (min (maxScroll x) (liveTop scr - cbPrompt b)) }
@@ -1242,7 +1318,7 @@ termFailMarks ed = case (activeTerm (edTerm ed), termScrollBar ed) of
   (Just t, Just (_, top, h, total, _)) | total > 0, not (vtAltActive (tmScreen t)) ->
     let first = vtFirstAbs (tmScreen t)
         rowOf l = top + min (h - 1) (((l - first) * h) `div` total)
-    in dedupe [ rowOf (cbPrompt b) | b <- toList (tmBlocks t), blockFailed b, cbPrompt b >= first ]
+    in dedupe [ rowOf (cbPrompt b) | b <- blockList t, blockFailed b, cbPrompt b >= first ]
   _ -> []
   where dedupe = foldr (\x acc -> if x `elem` take 1 acc then acc else x : acc) []
 
@@ -1293,14 +1369,14 @@ termHover :: Terminal -> Maybe (Int, Int, Int, LinkTarget) -> Editor -> (Editor,
 termHover t ml ed = case ml of
   Nothing
     | isNothing (pcHover pc) -> noEff ed
-    | otherwise -> noEff (setHover Nothing ed { edHoverUrl = Nothing })
+    | otherwise -> noEff (setHover Nothing (setHoverUrl Nothing ed))
   Just (line, from, to, tgt)
     | Just h <- pcHover pc, thTid h == tmId t, thLine h == line, thFrom h == from, thTo h == to -> noEff ed
     | otherwise ->
         let h = TermHover (tmId t) line from to
         in case tgt of
-             LinkUrl u -> noEff (setHover (Just (h (Just (HUrl u)))) ed { edHoverUrl = Just u })
-             LinkPath{} -> ( setHover (Just (h Nothing)) ed { edHoverUrl = Nothing }
+             LinkUrl u -> noEff (setHover (Just (h (Just (HUrl u)))) (setHoverUrl (Just u) ed))
+             LinkPath{} -> ( setHover (Just (h Nothing)) (setHoverUrl Nothing ed)
                            , [EffTermLink (LinkReq LinkHover (tmId t) line from to (tmCwd t) tgt)] )
   where
     pc = tpCouple (edTerm ed)
@@ -1313,7 +1389,7 @@ termOpenLink :: Terminal -> (Int, Int, Int, LinkTarget) -> Editor -> (Editor, [E
 termOpenLink t (line, from, to, tgt) ed0 = case tgt of
   LinkUrl u -> (setStatus ("Opening " <> u) ed, [EffOpenUrl (T.unpack u)])
   LinkPath{} -> (ed, [EffTermLink (LinkReq LinkOpen (tmId t) line from to (tmCwd t) tgt)])
-  where ed = modifyPanel (\p -> p { tpCouple = (tpCouple p) { pcHover = Nothing } }) ed0 { edHoverUrl = Nothing }
+  where ed = modifyPanel (\p -> p { tpCouple = (tpCouple p) { pcHover = Nothing } }) (setHoverUrl Nothing ed0)
 
 -- | The driver's answer to a hover: the file a path names (absolute), or
 -- that there is none. Dropped when the pointer has moved on.
@@ -1325,7 +1401,7 @@ termLinkResolved req found ed = case pcHover (tpCouple (edTerm ed)) of
           _ -> HNone
         ed1 = modifyPanel (\p -> p { tpCouple = (tpCouple p) { pcHover = Just h { thTarget = Just tgt } } }) ed
     in case tgt of
-         HFile{} -> ed1 { edHoverUrl = Just (linkLabel (lkTarget req)) }
+         HFile{} -> setHoverUrl (Just (linkLabel (lkTarget req))) ed1
          _ -> ed1
   _ -> ed
 

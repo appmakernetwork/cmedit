@@ -93,6 +93,7 @@ import Cmedit.TermTypes (PtySignal(..), ProcSnapshot, ShellMark)
 import Cmedit.TermReport (reportPath)
 import Cmedit.TermStats (statsBusy)
 import Cmedit.TermCouple (LinkReq, TermErr)
+import Cmedit.VtScreen (vtAltActive)
 import Cmedit.CtlProto (CtlResp)
 
 
@@ -1955,7 +1956,8 @@ hintItems ed
          ++ [ k "S+PgUp" "Scroll" (KPageUp shiftOnly), k "S+PgDn" "Down" (KPageDown shiftOnly) ]
          ++ [ k "^C" "Copy" (KCtrlChar 'c') | hasSel ]
          ++ [ k "^PgDn" "NextTerm" (KPageDown ctrlOnly) | termCount (edTerm ed) > 1 ]
-         ++ [ menu ]
+         -- (a full-screen program gets F10 itself: 'Cmedit.EditorTerm.termF10Child')
+         ++ [ menu | not (maybe False (\t -> termAlive t && vtAltActive (tmScreen t)) mt) ]
   | edFocus ed == FSearch =
       maybe id (\ss -> if ssShowReplace ss
                          then (++ [k "A+R" "ReplaceAll" (KAltChar 'r'), k "^\x21b5" "ReplaceFile" KModEnter]) else id) (edSearch ed)
@@ -2042,6 +2044,13 @@ hintItems ed
         [ k "a" (picViewHint ed idoc) (KChar 'a'), open, close
         , k "^PgUp" "PrevFile" (KPageUp noMods { modCtrl = True }), quit, menu ]
       Nothing -> case edCsv ed of
+        -- a read-only table (a read-only file, the table @cmd | cmedit -@
+        -- shows) refuses every editing key and plain Save: its buttons
+        -- are what it does answer
+        Just _ | edReadOnly ed ->
+          [ inert "\x2191\x2193\x2190\x2192" "Move", k "Tab" "Next" KTab, k "^C" "Copy" (KCtrlChar 'c')
+          , k "^F" "Find" (KCtrlChar 'f'), k "F3" "FindNext" (KFn 3 noMods)
+          , k "^S+S" "SaveAs" (KCtrlShiftChar 's'), k "A+T" "Text" (KAltChar 't'), close, menu ]
         Just _ ->
           [ k "Enter" "Edit" KEnter, k "Tab" "Next" KTab, inert "A+\x2191\x2193" "Row"
           , inert "A+\x2190\x2192" "Col", k "^Del" "DelRow" (KDelete noMods { modCtrl = True })
@@ -2846,6 +2855,9 @@ csvDelimOf ed = maybe ',' csvDelimForPath (edPath ed)
 
 setStatus :: Text -> Editor -> Editor
 setStatus s ed = ed { edStatus = s }
+-- (never inlined: each inlined copy builds a whole 'Editor', kilobytes of
+-- code at every one of its hundreds of call sites: plan 0046 §8)
+{-# NOINLINE setStatus #-}
 
 -- | The active document's cursor as a text position (a CSV table maps its
 -- current cell back to the underlying text), for recording into the recents.

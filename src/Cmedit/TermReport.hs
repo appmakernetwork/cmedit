@@ -1,4 +1,4 @@
-{-# OPTIONS_GHC -fno-spec-constr -fno-liberate-case #-}
+{-# OPTIONS_GHC -fno-spec-constr -fno-liberate-case -funfolding-use-threshold=20 #-}
 -- | The Terminal Activity report (plan 0046 §7): what is running in each
 -- terminal and what ran before, as a Markdown document.
 --

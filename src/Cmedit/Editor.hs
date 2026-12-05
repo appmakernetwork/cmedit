@@ -1728,7 +1728,17 @@ relabelEntry :: Editor -> MenuEntry -> MenuEntry
 relabelEntry ed e = case e of
   -- The terminal panel's key is whatever @terminal-key@ says.
   MEItem lbl _ MAToggleTerminal -> MEItem lbl (T.pack (keySpecLabel (cfgTermKey (edConfig ed)))) MAToggleTerminal
-  MEItem _ acc MAMaximiseTerminal | tpMax (edTerm ed) -> MEItem "&Restore Panel" acc MAMaximiseTerminal
+  -- (it keeps Maximise's letter: "Restore Panel" would need one of its
+  -- own, and the menu has none left for it)
+  MEItem _ acc MAMaximiseTerminal | tpMax (edTerm ed) -> MEItem "Un&maximise Panel" acc MAMaximiseTerminal
+  -- The keys the Terminal menu shows are the panel's own, taken only
+  -- while it has the keys ('tpFocused' outlives the menu): from the
+  -- document Ctrl+PgUp/PgDn turn files and the report is plain F9.
+  MEItem lbl _ a | a `elem` [MANextTerminal, MAPrevTerminal], not inPanel -> MEItem lbl "" a
+  MEItem lbl _ a | a `elem` [MATermPrevCmd, MATermNextCmd], not inPanel || termF10Child ed -> MEItem lbl "" a
+  MEItem lbl _ MATermActivity | inPanel -> MEItem lbl "Shift+F9" MATermActivity
+  -- (Ctrl+Shift+` is only told from Ctrl+` by the kitty keyboard protocol)
+  MEItem lbl _ MANewTerminal | not (edKittyKeys ed) -> MEItem lbl "" MANewTerminal
   -- A picture's Copy copies the picture (with its annotations).
   MEItem _ acc MACopy | bufferlessImage (edImage ed) -> MEItem "&Copy Image" acc MACopy
   MEItem _ acc MAEditImage | editingImage ed -> MEItem "Done Ed&iting" acc MAEditImage
@@ -1767,6 +1777,7 @@ relabelEntry ed e = case e of
   MEItem _ acc MAToggleTheme ->
     MEItem (T.pack ("The&me: " ++ themeLabel (cfgTheme (edConfig ed)) ++ "\x2026")) acc MAToggleTheme
   _ -> e
+  where inPanel = tpFocused (edTerm ed) && termShowing ed
 
 -- The Edit menu's line-operation group (hidden outside the plain-text view).
 lineOpActions :: [MenuAction]
@@ -2166,6 +2177,13 @@ toggleFreezeHeader ed =
 -- The update entry point
 
 update :: Key -> Editor -> (Editor, [Effect])
+-- A load or a picture write holds the document's input (below), not the
+-- terminal panel's: what is typed into a shell must reach it (Ctrl+C at a
+-- command that hangs, most of all) whatever the document is doing.
+update key ed
+  | docHeld ed, Just (ed1, effs1) <- termHeldKey key ed =
+      let (ed', effsF) = syncTermFocusReport (syncTermFocus ed1)
+      in (ed', effsF ++ effs1)
 -- While a file is loading in the background, swallow input so nothing races the
 -- load (the driver applies the result and clears the flag). Resize/EOF are
 -- handled by the driver before reaching here, so they still work.
@@ -2285,6 +2303,12 @@ dispatchKey key ed
 -- So does a terminal-panel gesture (its edge, a selection, its scroll bar).
 dispatchKey key ed
   | KMouse me <- key, termDragging ed = termDragMove me ed
+-- And a press forwarded to a terminal's child (vim with mouse=a) owns the
+-- mouse until its release, which the child must get wherever it happens.
+dispatchKey key ed
+  | KMouse me <- key, isJust (tpChildPress (edTerm ed)) = case termChildDrag me ed of
+      Right r  -> r
+      Left ed1 -> dispatchKey key ed1
 -- A scrollbar-thumb drag swallows mouse events until release, likewise.
 dispatchKey key ed
   -- A pan drag over a picture owns the mouse until it ends, wherever the
@@ -2319,17 +2343,20 @@ dispatchKey key ed
   -- panel plain F9 is the child's: htop and mc use it).
   | KFn 9 m <- key, edFocus ed `elem` termKeyFoci, not (modCtrl m), not (modAlt m)
   , modShift m || edFocus ed /= FTerm = runAction MATermActivity ed
+  -- (the completion popup is drawn over the panel when the text area is
+  -- too short for it: a click on one of its rows is the popup's)
   | KMouse me <- key, edFocus ed `elem` termKeyFoci, not (edMouseSelecting ed)
-  , inTermPanel ed me = termMouse me ed
+  , inTermPanel ed me, not (overCompletePopup me ed) = termMouse me ed
 dispatchKey key ed = case edFocus ed of
   -- The terminal panel: the menu bar stays reachable (F10, and the mouse),
   -- a press elsewhere hands the keys back to whatever it lands on, the
   -- wheel scrolls what is under the pointer and leaves the keys here, and
   -- every other key is the child's.
   FTerm | KMouse me <- key -> termOutsideMouse me ed
-        | KFn 10 m <- key, not (modShift m) -> noEff (enterMenu ed)
         -- Shift+F10: the header's menu (signals, the report)
-        | KFn 10 _ <- key -> noEff (termCtxAtHeader ed)
+        | KFn 10 m <- key, modShift m -> noEff (termCtxAtHeader ed)
+        -- (a full-screen program gets F10: 'termF10Child')
+        | KFn 10 _ <- key, not (termF10Child ed) -> noEff (enterMenu ed)
         | otherwise -> handleTermKey key ed
   -- The Find/Replace dialogs keep a live match count in their message line;
   -- any key other than Up/Down ends a history-browsing run.
@@ -2556,6 +2583,52 @@ handleAlt c ed = case c of
 -- | Where the terminal panel's global keys work.
 termKeyFoci :: [Focus]
 termKeyFoci = [FEdit, FSearch, FExplorer, FTerm]
+
+-- | Is this mouse event over the completion popup (which the document
+-- shows only while it has the keys)?
+overCompletePopup :: MouseEvent -> Editor -> Bool
+overCompletePopup me ed = case edComplete ed of
+  Just cp | edFocus ed == FEdit ->
+    let (y, x, h, w) = completeGeom ed cp
+    in meRow me >= y && meRow me < y + h && meCol me >= x && meCol me < x + w
+  _ -> False
+
+-- | A key or mouse event for the terminal panel while the document's input
+-- is held ('docHeld': a background load, a picture being written).
+-- 'Nothing' leaves it to the holds in 'update', which swallow it. The
+-- panel gets: its toggle (in and out: the only way back to Esc, which
+-- stops a picture write, is to leave the panel); with the keys there,
+-- every key that is the child's ('handleTermKey': typing, Ctrl+C, the
+-- scrollback keys) and the window's focus reports; the mouse over its
+-- grid (focus, selection, the wheel, the child's own mouse) and its
+-- gestures. Not: anything that would open a document, a menu or a dialog
+-- under the hold (the header's buttons, the report, a link's Ctrl+Click,
+-- F10).
+termHeldKey :: Key -> Editor -> Maybe (Editor, [Effect])
+termHeldKey key ed
+  | edFocus ed `notElem` termKeyFoci || isJust (edCtxMenu ed) = Nothing
+  | KMouse me <- key = heldMouse me
+  | isTermToggle ed key = Just (termToggle ed)
+  | edFocus ed /= FTerm || not (termShowing ed) = Nothing
+  | otherwise = case key of
+      KFocus b -> Just (termWindowFocus b (if b then ed else clearAnnoHover ed))
+      KFn 9 m | modShift m -> Nothing
+      KFn 10 m | modShift m || not (termF10Child ed) -> Nothing
+      KCtrlShiftChar '`' -> Nothing
+      KResize -> Nothing
+      KReply _ -> Nothing
+      _ -> Just (handleTermKey key ed)
+  where
+    lo = computeLayout ed
+    heldMouse me
+      | termDragging ed = Just (termDragMove me ed)
+      | isJust (tpChildPress (edTerm ed)) = case termChildDrag me ed of
+          Right r  -> Just r
+          Left ed1 -> termHeldKey key ed1
+      | edMouseSelecting ed || not (inTermPanel ed me) || meRow me == loPanelTop lo = Nothing
+      -- a link's Ctrl+Click would open a file under the hold
+      | mePressed me, not (meDrag me), meButton me == MBLeft, modCtrl (meMods me) = Nothing
+      | otherwise = Just (termMouse me ed)
 
 -- | A mouse event outside the panel while it has the keys: a press is a
 -- press on whatever is there (which takes the keys); the wheel scrolls what
@@ -4576,6 +4649,7 @@ handleCsvNav :: Key -> CsvView -> Editor -> (Editor, [Effect])
 handleCsvNav key v ed = case key of
   KCtrlChar 'q' -> runAction MAExit ed
   KCtrlChar 's' -> save ed
+  KCtrlShiftChar 's' -> runAction MASaveAs ed   -- (the read-only note and the hint bar name this key)
   KCtrlChar 'o' -> runAction MAOpen ed
   KCtrlChar 'n' -> runAction MANew ed
   KCtrlChar 'p' -> runAction MAQuickOpen ed

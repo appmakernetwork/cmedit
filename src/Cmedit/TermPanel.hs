@@ -1,4 +1,4 @@
-{-# OPTIONS_GHC -fno-spec-constr -fno-liberate-case #-}
+{-# OPTIONS_GHC -fno-spec-constr -fno-liberate-case -funfolding-use-threshold=20 #-}
 -- | The integrated terminal panel's model (plan 0046): which terminals exist,
 -- which one shows, how tall the panel is, what is selected and how far back
 -- each one is scrolled. Pure; the hub ("Cmedit.EditorTerm") drives it and
@@ -42,6 +42,10 @@ module Cmedit.TermPanel
   , termCount
   , mapTermId
   , mapActive
+  , mapTerms
+  , termList
+  , closedList
+  , blockList
   , addTerminal
   , removeTerminalId
   , cycleActive
@@ -122,7 +126,7 @@ import Cmedit.TermStats
 import Cmedit.TermTypes
 import Cmedit.Types
 import Cmedit.VtScreen
-import Cmedit.Width (charWidth, isControlChar, isInvisibleFormat, strCells, takeCells)
+import Cmedit.Width (isControlChar, isInvisibleFormat, strCells, takeCells)
 
 ------------------------------------------------------------------------------
 -- The panel
@@ -173,10 +177,14 @@ data TermPanel = TermPanel
   , tpFocusSent :: !(Maybe Int)
     -- ^ The terminal id that last received keyboard focus (for ?1004 focus
     -- reporting transitions).
+  , tpChildPress :: !(Maybe Int)
+    -- ^ The terminal whose child was sent a mouse press that has had no
+    -- release yet: until it comes, drags and the release are the child's
+    -- wherever the pointer goes ('Cmedit.EditorTerm.termChildDrag').
   } deriving (Show)
 
 emptyPanel :: TermPanel
-emptyPanel = TermPanel False False Nothing False Seq.empty 0 1 Nothing Nothing True Nothing Seq.empty [] Nothing emptyCouple Nothing Nothing
+emptyPanel = TermPanel False False Nothing False Seq.empty 0 1 Nothing Nothing True Nothing Seq.empty [] Nothing emptyCouple Nothing Nothing Nothing
 
 -- | The driver's clocks, handed to the pure side with every sample and
 -- report.
@@ -407,6 +415,36 @@ termAlive t = case tmStatus t of
 
 termDead :: Terminal -> Bool
 termDead = not . termAlive
+
+-- The accessors below are never inlined: a 'Seq' lookup or fold unfolded
+-- into a hub function that holds an 'Cmedit.EditorState.Editor' open
+-- costs kilobytes of code at each use (plan 0046 §8); a call costs
+-- nothing that matters at one per key.
+{-# NOINLINE activeTerm #-}
+{-# NOINLINE termIndex #-}
+{-# NOINLINE termById #-}
+{-# NOINLINE mapTermId #-}
+{-# NOINLINE mapActive #-}
+{-# NOINLINE mapTerms #-}
+{-# NOINLINE termList #-}
+{-# NOINLINE closedList #-}
+{-# NOINLINE blockList #-}
+
+-- | Every terminal, in tab order.
+termList :: TermPanel -> [Terminal]
+termList = toList . tpTerms
+
+-- | The closed terminals' histories, newest first.
+closedList :: TermPanel -> [ClosedTerm]
+closedList = toList . tpClosed
+
+-- | A terminal's command blocks, newest first.
+blockList :: Terminal -> [CmdBlock]
+blockList = toList . tmBlocks
+
+-- | Apply a function to every terminal.
+mapTerms :: (Terminal -> Terminal) -> TermPanel -> TermPanel
+mapTerms f tp = tp { tpTerms = fmap f (tpTerms tp) }
 
 activeTerm :: TermPanel -> Maybe Terminal
 activeTerm tp = Seq.lookup (tpActive tp) (tpTerms tp)
@@ -640,7 +678,10 @@ selBounds s sel =
          in Just ((l0, wordStart l0 c0), (l1, wordEnd l1 c1))
   where
     lineCells l = maybe 0 (strCells . T.unpack . fst) (vtLineText s l)
-    cellsOf l = maybe [] (cellChars . T.unpack . fst) (vtLineText s l)
+    -- one entry per cell of the row as it is drawn: a combining mark rides
+    -- on its glyph's cell and a wide glyph's second cell is '\0', which is
+    -- never a word character
+    cellsOf l = map cellChar (selRowCells s l)
     isWordCh c = isAlphaNum c || c `elem` ("_-./~:@%+=" :: String)
     wordStart l c =
       let cs = cellsOf l
@@ -653,17 +694,52 @@ selBounds s sel =
            (x : _) | isWordCh x -> c + length (takeWhile isWordCh (drop c cs))
            _ -> c + 1
 
--- One entry per cell: a wide glyph fills its second cell with a marker
--- that is never a word character.
-cellChars :: String -> [Char]
-cellChars = concatMap (\c -> if charWidth c == 2 then [c, '\0'] else [c])
+-- | The cells of the row an absolute line number stands for /in the view/:
+-- the line itself on the primary screen (cut to the grid's width), and on
+-- the alternate screen the row of that screen drawn in its place (a
+-- selection's lines are 'viewLine's, and there the view is the alternate
+-- grid, never the shell's text hidden behind it).
+selRowCells :: VtScreen -> Int -> [Cell]
+selRowCells s l
+  | vtAltActive s = if r >= 0 && r < rows then vtViewCells s 0 r else []
+  | i < 0 || i >= sbl + rows = []
+  | i < sbl = vtViewCells s (sbl - i) 0
+  | otherwise = vtViewCells s 0 (i - sbl)
+  where
+    (rows, _) = vtSize s
+    sbl = vtScrollbackLen s
+    i = l - vtFirstAbs s
+    r = l - liveTop s
 
--- | The selected text (soft wraps joined, hard breaks as newlines).
+-- | The selected text (soft wraps joined, hard breaks as newlines). On the
+-- alternate screen it is the text of the displayed cells (one line per
+-- row), like 'Cmedit.EditorTerm.termLinkAt': the absolute lines there
+-- number the primary screen's rows, which a full-screen program hides.
 selText :: VtScreen -> TermSel -> Maybe Text
 selText s sel = do
   (a, b) <- selBounds s sel
-  let t = vtTextRange s a b
+  let t = if vtAltActive s then altTextRange s a b else vtTextRange s a b
   if T.null t then Nothing else Just (T.copy t)
+
+-- 'vtTextRange' over the alternate screen's rows: continuation cells give
+-- nothing, combining marks follow their glyph, blanks before a line's end
+-- are dropped.
+altTextRange :: VtScreen -> (Int, Int) -> (Int, Int) -> Text
+altTextRange s (l0, c0) (l1, c1) =
+  let (rows, cols) = vtSize s
+      top = liveTop s
+      a = max top l0
+      b = min (top + rows - 1) l1
+      seg l =
+        let from = if l == l0 then max 0 c0 else 0
+            to   = if l == l1 then min cols c1 else cols
+            txt  = T.concat [ T.cons (cellChar x) (cellComb x)
+                            | x <- take (to - from) (drop from (vtViewCells s 0 (l - top)))
+                            , cellChar x /= '\0' ]
+        in if | l == b && to < cols -> txt
+              | l < b -> T.dropWhileEnd (== ' ') txt `T.snoc` '\n'
+              | otherwise -> T.dropWhileEnd (== ' ') txt
+  in if a > b then T.empty else T.concat (map seg [a .. b])
 
 -- | The cells of absolute line @l@ the selection covers: @(from, to)@,
 -- @to@ exclusive and clipped to @cols@.

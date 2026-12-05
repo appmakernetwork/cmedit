@@ -1,4 +1,5 @@
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE MagicHash #-}
 -- | Tests for the terminal panel's coupling to the editor (plan 0046 §6,
 -- phase H2): command blocks from synthetic shell marks, the error parsers
 -- over real-looking tool output, link candidates in output, the client's
@@ -44,7 +45,10 @@ import Cmedit.CtlProto (CtlReq(..), CtlResp(..), encodeReq, maxCtlFrame)
 import Cmedit.Dialog (DialogKind(..), dlgKind)
 import Cmedit.Editor
 import Cmedit.EditorDoc (enterCsv, modifiedDocsToSave, pagerLoaded, revertAvailable)
-import Cmedit.EditorState (Layout(..), computeLayout)
+import Cmedit.EditorState (Layout(..), computeLayout, Hint(..), hintItems, ImageBusy(..))
+import qualified Data.Text.Internal as TI
+import qualified Data.Text.Array as TA
+import GHC.Exts (Int(I#), sizeofByteArray#)
 import Cmedit.Lint (Diag(..), LinterId(..), Severity(..))
 import Cmedit.Menu (MenuAction(..), MenuEntry(..), Menu(..), menuBar)
 import Cmedit.Pager (mkPagerDoc)
@@ -70,6 +74,7 @@ termCoupleSpec check = do
   hubLinkTests check
   filterDriverTests check
   reviewFixTests check
+  uiReviewTests check
   reviewDriverTests check
 
 ------------------------------------------------------------------------------
@@ -499,6 +504,86 @@ filterDriverTests check = do
 ------------------------------------------------------------------------------
 -- The review's findings (plan 0046, H2 fixes): the pure half
 
+-- The UI review's fixes that live in the coupling: a filter result after a
+-- table round trip, a control-socket open during a picture write, the
+-- read-only table's hint bar, error messages detached from the scan.
+uiReviewTests :: (String -> Bool -> IO ()) -> IO ()
+uiReviewTests check = do
+  let base = newEditor (30, 100) defaultConfig
+      txt e = bufferToText LF False (edBuffer e)
+  -- 2: Filter Selection, then Alt+T, a cell edit, Alt+T back: the buffer was
+  -- rebuilt from the table and neither edit counter moved
+  let csvDoc = (docAt "/w/t.csv" "b,1\na,2\nc,3\n" base)
+                 { edFocus = FEdit, edSelAnchor = Just (Pos 0 0), edCursor = Pos 0 3 }
+      (asked, fEffs) = filterRun "tr a-z A-Z" csvDoc
+  case [ (g, i) | EffFilter g _ i _ <- fEffs ] of
+    [(g, i)] -> do
+      check "uifix filter: the selection is the input" (i == "b,1")
+      let table = fst (update (KAltChar 't') asked)
+          edited = feedK table [KChar 'Z', KChar 'Z', KChar 'Z', KChar 'Z', KEnter]
+          backEd = fst (update (KAltChar 't') edited)
+          done = filterDone g (Right "B,1") backEd
+      check "uifix filter: the round trip rebuilt the buffer behind the counters"
+        (isJust (edCsv table) && isNothing (edCsv backEd) && "b,ZZZZ\na,2" `T.isPrefixOf` txt backEd
+         && edEditSeq backEd == edEditSeq asked)   -- (the counter the guard used to trust)
+      check "uifix filter: a result for the text that was there is dropped"
+        (txt done == txt backEd && "changed while the command ran" `T.isInfixOf` edStatus done)
+      let same = fst (update (KAltChar 't') table)
+      check "uifix filter: a round trip that changed nothing still takes it"
+        (txt (filterDone g (Right "B,1") same) == "B,1\na,2\nc,3")
+      check "uifix filter: a result while the table shows is dropped"
+        (edBuffer (filterDone g (Right "B,1") table) == edBuffer table)
+      -- a report-style reinstall moves only edDocSeq
+      let reseq = asked { edDocSeq = edDocSeq asked + 1 }
+      check "uifix filter: a buffer replaced under the document counter is refused"
+        (txt (filterDone g (Right "B,1") reseq) == txt asked)
+    _ -> check "uifix filter: one EffFilter" False
+  check "uifix filter: the fingerprint tells texts apart, not slices"
+    (textPrint "b,1" == textPrint (T.take 3 "b,1ZZZ") && textPrint "b,1" /= textPrint "B,1"
+     && textPrint "ab" /= textPrint "ba" && textPrint "" /= textPrint "\0")
+
+  -- 4: a control-socket open waits for a picture write as it does for a load
+  let writing = base { edImageBusy = Just (ImageBusy 1 "Saving") }
+      (queued, qEffs) = ctlRequest 5 (CtlOpen "/w/x.txt" Nothing False) writing
+  check "uifix ctl: an open during a picture write is queued, not run"
+    (map fst (pcCtlQueue (tpCouple (edTerm queued))) == [5] && null [ () | EffOpen _ <- qEffs ]
+     && edPath queued == edPath writing)
+  let (still, sEffs) = coupleSync queued
+  check "uifix ctl: and stays queued while it runs"
+    (length (pcCtlQueue (tpCouple (edTerm still))) == 1 && null [ () | EffOpen _ <- sEffs ] && not (ctlQueued still))
+  let (after, aEffs) = coupleSync still { edImageBusy = Nothing }
+  check "uifix ctl: it runs once the write has settled"
+    (null (pcCtlQueue (tpCouple (edTerm after))) && [ p | EffOpen p <- aEffs ] == ["/w/x.txt"])
+  let (txtQ, _) = ctlRequest 6 (CtlText "t" "hello\n" False) writing
+  check "uifix ctl: piped text waits too" (edDocId txtQ == edDocId writing && length (pcCtlQueue (tpCouple (edTerm txtQ))) == 1)
+
+  -- 5: a read-only table's hint bar has no dead buttons
+  let (ro, _) = ctlRequest 1 (CtlText "" "a,b\n1,2\n" False) base
+      roFile = enterCsv ((docAt "/w/t.csv" "a,b\n1,2\n" base) { edReadOnly = True })
+      rw = enterCsv (docAt "/w/t.csv" "a,b\n1,2\n" base)
+      labels e = [ hintLabel h | h <- hintItems e ]
+      refused e = [ kk | Hint kk _ (Just k) <- hintItems e
+                       , "read-only" `T.isInfixOf` edStatus (fst (update k e { edStatus = "" })) ]
+  check "uifix hints: an editable table offers its editing keys"
+    (all (`elem` labels rw) ["Edit", "DelRow", "DelCol", "Save"])
+  check "uifix hints: a read-only table does not"
+    (and [ not (any (`elem` labels e) ["Edit", "DelRow", "DelCol", "Save"]) | e <- [ro, roFile] ])
+  check "uifix hints: none of its buttons answers read-only"
+    (null (refused ro) && null (refused roFile) && not (null (labels ro)))
+  check "uifix hints: its Save As button opens Save As"
+    (and [ fmap dlgKind (edDialog (fst (update (KCtrlShiftChar 's') e))) == Just DKSaveAs | e <- [ro, roFile] ]
+     && "SaveAs" `elem` labels ro)
+  check "uifix hints: Alt+T shows the text" (isNothing (edCsv (fst (update (KAltChar 't') roFile))))
+
+  -- 11: the kept messages are copies, not slices of the scanned output
+  let noise = T.replicate 4000 "compiling a module, nothing to see here\n"
+      errs = parseErrors (noise <> "src/a.c:3:5: error: something is wrong here\n" <> noise
+                          <> "error[E0425]: cannot find value `x`\n  --> src/main.rs:3:5\n"
+                          <> "Traceback (most recent call last):\n  File \"x.py\", line 3\nValueError: bad\n")
+      owned t = case t of TI.Text arr off len -> off == 0 && textArraySize arr == len
+  check "uifix errors: three forms read" (length errs == 3)
+  check "uifix errors: each message owns its bytes" (all (owned . teMsg) errs)
+
 reviewFixTests :: (String -> Bool -> IO ()) -> IO ()
 reviewFixTests check = do
   let sh = withShell (newEditor (30, 100) defaultConfig)
@@ -730,3 +815,7 @@ reviewDriverTests check = do
       rq <- filterCommand 20000000 (1024 * 1024) "trap '' TERM; while :; do echo y; done" "" scratch
       check "filter: one that ignores SIGTERM is killed" (case rq of Left m -> "wrote over" `T.isInfixOf` m; _ -> False)
     ) `finally` removePathForcibly scratch
+
+-- | The size in bytes of the array a 'T.Text' points into.
+textArraySize :: TA.Array -> Int
+textArraySize (TA.ByteArray ba) = I# (sizeofByteArray# ba)

@@ -211,6 +211,19 @@ themes, About/help/manual, and highlighting (`Cmedit.Syntax`).
   absolute line numbers (`vtFirstAbs`-based, so it stays on its text as
   output scrolls), its status (`TSStarting`/`TSRunning`/`TSExited`) and
   slots for H2/H3 (`tmStats`, bounded `tmBlocks`).
+- **Code size (plan §8).** The panel's cold modules (`EditorTerm`,
+  `EditorCouple`, `TermCouple`, `TermPanel`, `TermReport`, `TermStats`,
+  `ShellInteg`) carry `-funfolding-use-threshold=20` beside the cold
+  pragma, and **in the two hub modules an `Editor` is built only by a
+  few never-inlined setters** (`modifyPanel`, `setFocusE`, `setHoverUrl`,
+  `setClipboard`, `focusOnly`, `EditorState.setStatus`) or by one record
+  update per function. `Editor` has well over a hundred strict fields:
+  each inlined copy of a setter, each branch with its own `ed { .. }`,
+  and each `Seq` fold unfolded while an `Editor` is open (hence
+  `TermPanel.termList`/`blockList`/`mapTerms`, also `NOINLINE`) costs
+  kilobytes. Writing new handlers the same way is what keeps them small:
+  `EditorTerm` went from 1.92 MB of `.text` to 0.31 MB and `EditorCouple`
+  from 0.94 MB to 0.20 MB with no change in behaviour.
 - **Hub.** `Cmedit.EditorTerm` (between `EditorFind` and `Editor`) has the
   pure handlers; `Editor` routes to them. Effects: `EffTermSpawn`,
   `EffTermWrite`, `EffTermResize`, `EffTermSignal`, `EffTermClose`,
@@ -239,18 +252,52 @@ themes, About/help/manual, and highlighting (`Cmedit.Syntax`).
   the kitty keyboard protocol (probed at startup with `CSI ? u`;
   `edKittyKeys`) Ctrl+` arrives as NUL, the same byte as Ctrl+Space: NUL
   toggles while the panel shows and stays word completion while it is
-  hidden. Ctrl+Shift+` opens another terminal. A focused panel sends every
-  key to the child (`VtKeys.encodeKey`) except the toggle, F10 (menus),
-  Shift+PgUp/PgDn/Home/End (scrollback), Ctrl+PgUp/PgDn (other terminal)
-  and Ctrl+C while text is selected (copy). Typing returns the view to
-  the live screen. A dead terminal: Enter restarts, Ctrl+D/Ctrl+W close.
-  A menu action that is not the panel's moves the keys to the document.
+  hidden (the manual says so, and how to open the first terminal there).
+  Ctrl+Shift+` opens another terminal. **The keys a focused panel keeps**
+  (everything else goes to the child through `VtKeys.encodeKey`; the
+  manual's table lists exactly these, so change both together):
+  the toggle; Ctrl+Shift+`; Shift+F9 (the report); Shift+F10 (the
+  header's menu); F10 (the menu bar) *unless a live terminal shows its
+  alternate screen* (`termF10Child`: mc and htop quit with F10; the hint
+  bar drops its F10 button there); Shift+PgUp/PgDn/Home/End
+  (scrollback); Ctrl+PgUp/PgDn *with more than one terminal*;
+  Ctrl+Shift+↑/↓ *with command blocks and off the alternate screen*;
+  Ctrl+C while text is selected (copy). Typing returns the view to the
+  live screen. A dead terminal: Enter restarts, Ctrl+D/Ctrl+W close. A
+  menu action that is not the panel's moves the keys to the document.
+  The Terminal menu shows a key only where it works (`relabelEntry`:
+  the tab and command keys and Shift+F9 while `tpFocused`, Ctrl+Shift+`
+  with `edKittyKeys`), and every entry keeps a letter of its own in every
+  relabelled state (`TermPanelSpec` walks the menus).
+- **Under a held document.** `update` swallows input while a load
+  (`edLoading`) or a picture write (`edImageBusy`) runs; the panel is
+  exempt (`Editor.termHeldKey`, tried first when `docHeld`): its toggle
+  (in and out, so Esc can still reach a picture write), every key
+  `handleTermKey` takes while it has the keys, focus reports, the mouse
+  over its grid and its gestures. Not the header's buttons, the report,
+  F10 or a link's Ctrl+Click: nothing may open a document, a menu or a
+  dialog under the hold.
 - **Mouse.** A press on the header grabs the top edge (bottom fixed,
   clamped to both minimums; the drag owns the mouse until release); a
   double click there maximises. In the grid: focus, drag-select, double
   (word) / triple (line) click, right click copies, the wheel scrolls
   back. When the child turns mouse reporting on, events go to it
-  (`encodeMouse`) unless Shift is held.
+  (`encodeMouse`) unless Shift is held; a press sent to the child is
+  recorded (`tpChildPress`) and until its release the mouse is the
+  child's wherever the pointer goes (`termChildDrag`, before every other
+  mouse route: drags and the release are sent clamped to the grid, so a
+  drag that ends over the document still ends for vim). A click on the
+  completion popup, which is drawn over the panel when the text area is
+  too short for it, is the popup's (`overCompletePopup`).
+- **Selection is of what shows.** A selection's lines are `viewLine`s. On
+  the alternate screen those number the primary rows hidden behind it,
+  so `selText` and the word/line widening in `selBounds` read the
+  displayed cells there (`selRowCells`, `altTextRange` over
+  `vtViewCells`), never `vtTextRange`/`vtLineText`; Open Selection as
+  Document and Errors from Output go through `selText` too. Word
+  boundaries are found on cells (`selRowCells`: a combining mark rides
+  on its glyph's cell, a wide glyph's second cell is `'\0'`), not on
+  the characters of the line's text.
 - **Quit / close.** With live terminals Exit asks the driver
   (`EffTermBusy AskQuit`); a terminal whose foreground process group is
   not the shell's gets a confirmation. Closing a running terminal asks
@@ -478,10 +525,13 @@ themes, About/help/manual, and highlighting (`Cmedit.Syntax`).
   at once; with it the connection is a `CtlWait` and `ctlSweep` answers
   `CtlClosed` when the tab closes (focus returns to the panel when the
   last wait ends) or `CtlErr` if the open never happened. **One open at a
-  time:** a request arriving while a load runs (`edLoading`) or others
+  time:** a request arriving while a load runs (`edLoading`), a picture
+  is being written (`edImageBusy`: the document it encodes must stay the
+  active one; together `docHeld`) or others
   wait goes to `pcCtlQueue` (at most `maxCtlQueue`, else `CtlErr`) and is
-  acknowledged at once; `coupleSync` takes the next once nothing loads
-  (`ctlTakeQueued`), and the driver repeats it while `ctlQueued` says an
+  acknowledged at once; `coupleSync` takes the next once nothing holds
+  the document (`ctlTakeQueued`; the driver also runs it when a picture
+  write settles), and the driver repeats it while `ctlQueued` says an
   open settled at once, so `cmedit a.pdf b.pdf` shows both (a second
   `EffOpen` would cancel the first's background load).
 - **Security limits (plan §9).** The socket can **only open a path or show
@@ -532,8 +582,11 @@ themes, About/help/manual, and highlighting (`Cmedit.Syntax`).
   SIGKILL (`ptySignalGroup`), and every handle is closed and the process
   waited for on every path (a background child holding the pipe dies with
   the group). `filterDone` replaces the range as one undo step only if the
-  document and its `edEditSeq` are unchanged and the buffer is what shows
-  (`bufferShowing`; a table view entered meanwhile drops it with a note). Open Output
+  document, its `edEditSeq` and its `edDocSeq` are unchanged, the buffer is
+  what shows (`bufferShowing`; a table view entered meanwhile drops it
+  with a note) and the range still holds the text the command was given
+  (`FilterAt`'s `textPrint`, a length and a hash: a table round trip
+  rebuilds the buffer without moving `edEditSeq`). Open Output
   / Open Scrollback as Document open read-only `cmedit://` documents
   (`openTextDoc`, numbered on collision; they rely on the pseudo-path
   exclusions for save, recents and session).
