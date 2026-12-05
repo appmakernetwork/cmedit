@@ -1,8 +1,8 @@
 -- | The POSIX platform layer: raw mode (via the @termios@ API exposed by the
 -- @unix@ package), window-size queries (via a tiny @ioctl@ C helper), signal
--- wiring, and the one hot-path filesystem stat the portable libraries can't
--- express in a single call. This module has a Windows twin under
--- @platform/windows@ with the identical export list; the build picks one.
+-- wiring, the hot-path filesystem stat, pseudo-terminals, and the Unix domain
+-- control socket. This module has a Windows twin under @platform/windows@ with
+-- the identical export list; the build picks one.
 module Cmedit.Term
   ( -- * Raw mode
     setRawMode
@@ -27,37 +27,66 @@ module Cmedit.Term
   , KittyLocalKind(..)
   , writeKittyLocal
   , unlinkKittyLocal
+    -- * Pseudo-terminal
+  , Pty
+  , ptySupported
+  , ptySpawn
+  , ptyRead
+  , ptyWrite
+  , ptyResize
+  , ptyPid
+  , ptyForeground
+  , ptySignal
+  , ptyReap
+  , ptyClose
+  , procClockTicks
+    -- * Control socket
+  , CtlServer
+  , ctlListen
+  , ctlAccept
+  , ctlCloseServer
+  , ctlConnect
   ) where
 
-import Control.Concurrent (ThreadId)
+import Control.Concurrent
+  ( MVar, ThreadId, modifyMVar, newMVar, readMVar, threadDelay
+  , threadWaitRead, threadWaitWrite, withMVar )
 import Control.Exception (SomeException, bracket, throwTo, try, AsyncException(UserInterrupt))
-import Control.Monad (void, when)
+import Control.Monad (unless, void, when)
 import Data.Bits ((.&.), shiftR)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Unsafe as BU
 import Data.IORef (IORef, atomicModifyIORef', newIORef)
+import Data.Maybe (isJust)
 import Data.Word (Word8)
+import Foreign.C.Error (Errno(..), errnoToIOError)
 import Foreign.C.String (CString, withCString)
 import Foreign.C.Types (CInt(..), CSize(..))
-import Foreign.Marshal.Alloc (alloca)
-import Foreign.Ptr (Ptr, castPtr)
+import Foreign.Marshal.Alloc (alloca, allocaBytes)
+import Foreign.Marshal.Array (withArray0)
+import Foreign.Marshal.Utils (withMany)
+import Foreign.Ptr (Ptr, castPtr, nullPtr, plusPtr)
 import Foreign.Storable (peek)
 import GHC.Clock (getMonotonicTimeNSec)
+import GHC.Conc.IO (closeFdWith)
 import Numeric (showHex)
-import System.Directory (removeFile)
+import System.Directory (findExecutable, removeFile)
 import System.Environment (lookupEnv)
 import System.IO
+import System.IO.Error (eofErrorType, mkIOError)
 import System.IO.Unsafe (unsafePerformIO)
 import System.Posix.Files
   ( FileStatus, getSymbolicLinkStatus, isSymbolicLink, isDirectory, isRegularFile
   , fileSize, setFileMode )
-import System.Posix.IO (stdInput, stdOutput)
+import System.Posix.IO (fdToHandle, stdInput, stdOutput)
 import System.Posix.Process (getProcessID)
 import System.Posix.Signals
 import System.Posix.Signals.Exts (windowChange)
 import System.Posix.Terminal
-import System.Posix.Types (Fd(..))
+import System.Posix.Types (CSsize(..), Fd(..))
 import Text.Read (readMaybe)
+
+import Cmedit.TermTypes (PtySignal(..))
 
 foreign import ccall unsafe "cmedit_get_winsize"
   c_get_winsize :: CInt -> Ptr CInt -> Ptr CInt -> IO CInt
@@ -70,6 +99,47 @@ foreign import ccall safe "cmedit_shm_write"
 
 foreign import ccall unsafe "cmedit_shm_unlink"
   c_shm_unlink :: CString -> IO CInt
+
+foreign import ccall safe "cmedit_pty_spawn"
+  c_pty_spawn
+    :: CString -> Ptr CString -> Ptr CString -> CString
+    -> CInt -> CInt -> Ptr CInt -> Ptr CInt -> IO CInt
+
+foreign import ccall unsafe "cmedit_pty_read"
+  c_pty_read :: CInt -> Ptr Word8 -> CSize -> IO CSsize
+
+foreign import ccall unsafe "cmedit_pty_write"
+  c_pty_write :: CInt -> Ptr Word8 -> CSize -> IO CSsize
+
+foreign import ccall unsafe "cmedit_pty_resize"
+  c_pty_resize :: CInt -> CInt -> CInt -> IO CInt
+
+foreign import ccall unsafe "cmedit_pty_foreground"
+  c_pty_foreground :: CInt -> IO CInt
+
+foreign import ccall unsafe "cmedit_pty_signal"
+  c_pty_signal :: CInt -> CInt -> CInt -> IO CInt
+
+foreign import ccall unsafe "cmedit_killpg"
+  c_killpg :: CInt -> CInt -> IO CInt
+
+foreign import ccall unsafe "cmedit_pty_reap"
+  c_pty_reap :: CInt -> IO CInt
+
+foreign import ccall unsafe "cmedit_close_fd"
+  c_close_fd :: CInt -> IO CInt
+
+foreign import ccall unsafe "cmedit_clock_ticks"
+  c_clock_ticks :: IO CInt
+
+foreign import ccall safe "cmedit_ctl_listen"
+  c_ctl_listen :: CString -> Ptr CInt -> IO CInt
+
+foreign import ccall unsafe "cmedit_ctl_accept"
+  c_ctl_accept :: CInt -> Ptr CInt -> IO CInt
+
+foreign import ccall safe "cmedit_ctl_connect"
+  c_ctl_connect :: CString -> Ptr CInt -> IO CInt
 
 -- | Opaque saved terminal attributes, restored on teardown.
 newtype SavedTerm = SavedTerm TerminalAttributes
@@ -274,9 +344,313 @@ writeKittyLocal bs = do
         _ -> pure Nothing
 
 -- | Best-effort cleanup for a transfer object created by 'writeKittyLocal'.
--- @ENOENT@ is normal once the terminal has consumed and unlinked the object.
+-- @ENOENT@ is normal once the terminal has already consumed and unlinked the object.
 unlinkKittyLocal :: KittyLocalKind -> String -> IO ()
 unlinkKittyLocal KittyLocalShm name =
   void (withCString name c_shm_unlink)
 unlinkKittyLocal KittyLocalTemp path =
   void (try (removeFile path) :: IO (Either SomeException ()))
+
+------------------------------------------------------------------------------
+-- Pseudo-terminal
+
+-- | An active pseudo-terminal: master file descriptor, child PID, cached
+-- reap status, and a close lock so teardown is idempotent and race-free.
+data Pty = Pty
+  { ptyFdVar     :: !(MVar (Maybe Fd))
+  , ptyChildPid  :: !Int
+  , ptyExitVar   :: !(MVar (Maybe Int))
+  , ptyCloseLock :: !(MVar ())
+  }
+
+ptySupported :: Bool
+ptySupported = True
+
+ptyReadBufSize :: Int
+ptyReadBufSize = 65536
+
+formatErrno :: String -> CInt -> String
+formatErrno loc err = show (errnoToIOError loc (Errno err) Nothing Nothing)
+
+sigToCInt :: PtySignal -> CInt
+sigToCInt = \case
+  PSInt  -> 0
+  PSQuit -> 1
+  PSTerm -> 2
+  PSKill -> 3
+  PSStop -> 4
+  PSCont -> 5
+  PSHup  -> 6
+
+-- | Spawn @prog@ with @args@, the complete environment @env@, working
+-- directory @cwd@, and initial window size @(rows, cols)@ inside a new
+-- pseudo-terminal.
+ptySpawn
+  :: FilePath -> [String] -> [(String, String)] -> FilePath -> (Int, Int)
+  -> IO (Either String Pty)
+ptySpawn prog args env cwd (rows, cols) = do
+  mexe <- findExecutable prog
+  case mexe of
+    Nothing -> pure (Left ("ptySpawn: executable not found: " ++ prog))
+    Just resolved -> do
+      let argvList = prog : args
+          envList  = [k ++ "=" ++ v | (k, v) <- env]
+      withCString resolved $ \cprog ->
+        withCString cwd $ \ccwd ->
+          withMany withCString argvList $ \cargv ->
+            withArray0 nullPtr cargv $ \argvPtr ->
+              withMany withCString envList $ \cenv ->
+                withArray0 nullPtr cenv $ \envPtr ->
+                  alloca $ \pMaster ->
+                    alloca $ \pPid -> do
+                      rc <- c_pty_spawn cprog argvPtr envPtr ccwd
+                              (fromIntegral rows) (fromIntegral cols)
+                              pMaster pPid
+                      if rc /= 0
+                        then pure (Left (formatErrno "ptySpawn" rc))
+                        else do
+                          mfd <- peek pMaster
+                          pid <- peek pPid
+                          fdVar <- newMVar (Just (Fd mfd))
+                          exVar <- newMVar Nothing
+                          cLock <- newMVar ()
+                          pure (Right Pty
+                            { ptyFdVar     = fdVar
+                            , ptyChildPid  = fromIntegral pid
+                            , ptyExitVar   = exVar
+                            , ptyCloseLock = cLock
+                            })
+
+-- | Read up to 64 KiB from the PTY master. Blocks only the calling Haskell
+-- thread via 'threadWaitRead'. Returns an empty 'BS.ByteString' on EOF.
+-- Every returned chunk is copied into a fresh exact-size 'BS.ByteString'.
+ptyRead :: Pty -> IO BS.ByteString
+ptyRead p = go
+  where
+    go = do
+      mfd <- readMVar (ptyFdVar p)
+      case mfd of
+        Nothing -> pure BS.empty
+        Just fd -> do
+          waited <- try (threadWaitRead fd) :: IO (Either IOError ())
+          case waited of
+            Left _ -> pure BS.empty
+            Right () -> do
+              res <- withMVar (ptyFdVar p) $ \case
+                Nothing -> pure (Right BS.empty)
+                Just (Fd cfd) -> allocaBytes ptyReadBufSize $ \buf -> do
+                  n <- c_pty_read cfd buf (fromIntegral ptyReadBufSize)
+                  if | n > 0     -> Right <$> BS.packCStringLen (castPtr buf, fromIntegral n)
+                     | n == (-2) -> pure (Left ())
+                     | otherwise -> pure (Right BS.empty)
+              case res of
+                Left ()  -> go
+                Right bs -> pure bs
+
+data WriteStep = WriteStop | WriteAdv !Int | WriteWait !Fd
+
+-- | Write all bytes of @bs@ to the PTY master without blocking the RTS.
+ptyWrite :: Pty -> BS.ByteString -> IO ()
+ptyWrite p bs
+  | BS.null bs = pure ()
+  | otherwise  = go 0
+  where
+    total = BS.length bs
+    go !off
+      | off >= total = pure ()
+      | otherwise = do
+          step <- withMVar (ptyFdVar p) $ \case
+            Nothing -> pure WriteStop
+            Just fd@(Fd cfd) -> BU.unsafeUseAsCStringLen bs $ \(ptr, _) -> do
+              let !remLen = total - off
+              n <- c_pty_write cfd (castPtr ptr `plusPtr` off) (fromIntegral remLen)
+              pure $ if | n > 0     -> WriteAdv (fromIntegral n)
+                        | n == (-2) -> WriteWait fd
+                        | otherwise -> WriteStop
+          case step of
+            WriteStop    -> pure ()
+            WriteAdv k   -> go (off + k)
+            WriteWait fd -> do
+              waited <- try (threadWaitWrite fd) :: IO (Either IOError ())
+              case waited of
+                Left _   -> pure ()
+                Right () -> go off
+
+-- | Update the PTY window size (@TIOCSWINSZ@), sending SIGWINCH to the
+-- foreground process group.
+ptyResize :: Pty -> (Int, Int) -> IO ()
+ptyResize p (rows, cols) = withMVar (ptyFdVar p) $ \case
+  Nothing       -> pure ()
+  Just (Fd cfd) -> void (c_pty_resize cfd (fromIntegral rows) (fromIntegral cols))
+
+-- | PID of the shell (session leader) spawned inside the PTY.
+ptyPid :: Pty -> Int
+ptyPid = ptyChildPid
+
+-- | Foreground process group ID (@tcgetpgrp@ on the master), if available.
+ptyForeground :: Pty -> IO (Maybe Int)
+ptyForeground p = withMVar (ptyFdVar p) $ \case
+  Nothing -> pure Nothing
+  Just (Fd cfd) -> do
+    pg <- c_pty_foreground cfd
+    pure $ if pg > 0 then Just (fromIntegral pg) else Nothing
+
+-- | Deliver a signal to the foreground process group, falling back to the
+-- child PID. No-op once the child has already been reaped.
+ptySignal :: Pty -> PtySignal -> IO ()
+ptySignal p sig = do
+  reaped <- isJust <$> readMVar (ptyExitVar p)
+  unless reaped $ do
+    mfg <- ptyForeground p
+    let pg = maybe (-1) id mfg
+    void (c_pty_signal (fromIntegral pg) (fromIntegral (ptyChildPid p)) (sigToCInt sig))
+
+-- | Non-blocking reap (@waitpid(WNOHANG)@). Returns @Just status@ once the
+-- child has exited (@128 + sig@ when killed by signal). Safe to call
+-- repeatedly: the result is cached once the child is reaped.
+ptyReap :: Pty -> IO (Maybe Int)
+ptyReap p = modifyMVar (ptyExitVar p) $ \case
+  cached@(Just _) -> pure (cached, cached)
+  Nothing -> do
+    rc <- c_pty_reap (fromIntegral (ptyChildPid p))
+    if rc >= 0
+      then let !st = Just (fromIntegral rc) in pure (st, st)
+      else pure (Nothing, Nothing)
+
+-- | Tear down the PTY: send SIGHUP to the foreground group and the child's
+-- process group, close the master fd, and reap the child (escalating to
+-- SIGKILL after 0.5 s if still alive). Idempotent.
+ptyClose :: Pty -> IO ()
+ptyClose p = withMVar (ptyCloseLock p) $ \_ -> do
+  mfg <- ptyForeground p
+  alreadyReaped <- isJust <$> readMVar (ptyExitVar p)
+  unless alreadyReaped $ do
+    let sendGroup sig = do
+          case mfg of
+            Just fg | fg > 0 && fg /= ptyChildPid p ->
+              void (c_killpg (fromIntegral fg) (sigToCInt sig))
+            _ -> pure ()
+          void (c_killpg (fromIntegral (ptyChildPid p)) (sigToCInt sig))
+    sendGroup PSHup
+    sendGroup PSCont
+  mfd <- modifyMVar (ptyFdVar p) $ \cur -> pure (Nothing, cur)
+  case mfd of
+    Nothing -> pure ()
+    Just fd -> closeFdWith (\(Fd cfd) -> void (c_close_fd cfd)) fd
+  unless alreadyReaped $ do
+    r0 <- ptyReap p
+    case r0 of
+      Just _  -> pure ()
+      Nothing -> do
+        r1 <- waitReap 50
+        case r1 of
+          Just _  -> pure ()
+          Nothing -> do
+            case mfg of
+              Just fg | fg > 0 && fg /= ptyChildPid p ->
+                void (c_killpg (fromIntegral fg) (sigToCInt PSKill))
+              _ -> pure ()
+            void (c_killpg (fromIntegral (ptyChildPid p)) (sigToCInt PSKill))
+            void (waitReap 50)
+  where
+    waitReap :: Int -> IO (Maybe Int)
+    waitReap 0 = ptyReap p
+    waitReap n = do
+      threadDelay 10000
+      r <- ptyReap p
+      case r of
+        Just _  -> pure r
+        Nothing -> waitReap (n - 1)
+
+-- | System clock ticks per second (@sysconf(_SC_CLK_TCK)@).
+{-# NOINLINE procClockTicks #-}
+procClockTicks :: Int
+procClockTicks = unsafePerformIO (fromIntegral <$> c_clock_ticks)
+
+------------------------------------------------------------------------------
+-- Control socket (AF_UNIX, SOCK_STREAM)
+
+data CtlServer = CtlServer
+  { ctlFdVar :: !(MVar (Maybe Fd))
+  , ctlPath  :: !FilePath
+  }
+
+-- | Listen on a Unix domain stream socket at @path@ (mode @0600@; caller
+-- ensures the parent directory is @0700@). Removes a stale socket file first
+-- only if @connect()@ to it fails.
+ctlListen :: FilePath -> IO (Either String CtlServer)
+ctlListen path =
+  withCString path $ \cpath ->
+    alloca $ \perr -> do
+      fd <- c_ctl_listen cpath perr
+      if fd < 0
+        then do
+          err <- peek perr
+          pure (Left (formatErrno "ctlListen" err))
+        else do
+          fdVar <- newMVar (Just (Fd fd))
+          pure (Right (CtlServer fdVar path))
+
+-- | Accept one client connection on @srv@, returning a binary-mode 'Handle'.
+-- Blocks only the calling Haskell thread via 'threadWaitRead'.
+ctlAccept :: CtlServer -> IO Handle
+ctlAccept srv = go
+  where
+    go = do
+      mfd <- readMVar (ctlFdVar srv)
+      case mfd of
+        Nothing -> ioError (mkIOError eofErrorType "ctlAccept: server closed" Nothing (Just (ctlPath srv)))
+        Just fd -> do
+          threadWaitRead fd
+          res <- withMVar (ctlFdVar srv) $ \case
+            Nothing -> pure (Left (-3))
+            Just (Fd lfd) -> alloca $ \perr -> do
+              cfd <- c_ctl_accept lfd perr
+              if cfd >= 0
+                then pure (Right cfd)
+                else if cfd == (-2)
+                  then pure (Left (-2))
+                  else do
+                    err <- peek perr
+                    pure (Left err)
+          case res of
+            Left (-3) -> ioError (mkIOError eofErrorType "ctlAccept: server closed" Nothing (Just (ctlPath srv)))
+            Left (-2) -> go
+            Left err  -> ioError (errnoToIOError "ctlAccept" (Errno err) Nothing (Just (ctlPath srv)))
+            Right cfd -> do
+              h <- fdToHandle (Fd cfd)
+              hSetBinaryMode h True
+              hSetBuffering h NoBuffering
+              pure h
+
+-- | Close the listening socket and unlink its socket file. Idempotent.
+ctlCloseServer :: CtlServer -> IO ()
+ctlCloseServer srv = do
+  mfd <- modifyMVar (ctlFdVar srv) $ \cur -> pure (Nothing, cur)
+  case mfd of
+    Nothing -> pure ()
+    Just fd -> do
+      closeFdWith (\(Fd cfd) -> void (c_close_fd cfd)) fd
+      void (try (removeFile (ctlPath srv)) :: IO (Either SomeException ()))
+
+-- | Connect to a control socket at @path@, returning a binary-mode 'Handle'.
+ctlConnect :: FilePath -> IO (Either String Handle)
+ctlConnect path =
+  withCString path $ \cpath ->
+    alloca $ \perr -> do
+      cfd <- c_ctl_connect cpath perr
+      if cfd < 0
+        then do
+          err <- peek perr
+          pure (Left (formatErrno "ctlConnect" err))
+        else do
+          r <- try $ do
+            h <- fdToHandle (Fd cfd)
+            hSetBinaryMode h True
+            hSetBuffering h NoBuffering
+            pure h
+          case (r :: Either SomeException Handle) of
+            Left e  -> do
+              void (c_close_fd cfd)
+              pure (Left (show e))
+            Right h -> pure (Right h)
