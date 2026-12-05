@@ -7,7 +7,7 @@ module Cmedit.EditorState where
 
 import Data.Char (isAlpha, isAlphaNum, isSpace, isDigit)
 import Data.Foldable (foldl', toList)
-import Data.List (findIndex, intercalate, intersperse, isPrefixOf, isSuffixOf, partition, sortBy)
+import Data.List (findIndex, intercalate, intersperse, isPrefixOf, isSuffixOf, partition, sortBy, sortOn)
 import Data.Ord (comparing)
 import Data.Sequence (Seq, (|>))
 import qualified Data.Sequence as Seq
@@ -92,6 +92,8 @@ import Cmedit.TermPanel
 import Cmedit.TermTypes (PtySignal(..), ProcSnapshot, ShellMark)
 import Cmedit.TermReport (reportPath)
 import Cmedit.TermStats (statsBusy)
+import Cmedit.TermCouple (LinkReq, TermErr)
+import Cmedit.CtlProto (CtlResp)
 
 
 ------------------------------------------------------------------------------
@@ -2140,6 +2142,7 @@ data Layout = Layout
   , loToolRow    :: !(Maybe Int) -- ^ Image edit mode's toolbar row, directly above the picture, while it shows ('editingImage'); the picture fits the rows below it.
   , loPanelTop   :: !Int         -- ^ The terminal panel's header row: directly below the document area (its horizontal scrollbar included), directly above the status bar.
   , loPanelH     :: !Int         -- ^ The terminal panel's rows, header included; 0 when it is hidden or the window has no room for it. It spans the full width, under the explorer too.
+  , loTermGutter :: !Int         -- ^ Columns left of the terminal grid for command-block marks: 1 once a terminal runs a shell with the integration loaded ('tmInteg', known at spawn, before its first prompt), so the width never moves when marks arrive.
   } deriving (Show)
 
 computeLayout :: Editor -> Layout
@@ -2211,6 +2214,7 @@ computeLayout ed =
        , loToolRow = if toolH > 0 then Just menuH else Nothing
        , loPanelTop = textTop + textH + barH
        , loPanelH = panelH
+       , loTermGutter = if panelH > 0 && any tmInteg (tpTerms (edTerm ed)) then 1 else 0
        }
 
 pageSize :: Editor -> Int
@@ -2635,6 +2639,22 @@ data Effect
   | EffTermSample !Int
     -- ^ Sample terminal @id@'s process tree now (a signal was sent: what
     -- it did should show without waiting for the timer).
+  -- The panel's coupling to the editor (plan 0046 §6, phase H2).
+  | EffCtlReply !Int !CtlResp !Bool
+    -- ^ Answer control-socket connection @n@ (a @cmedit@ inside a
+    -- terminal); with 'True' the driver closes it after.
+  | EffTermLink !LinkReq
+    -- ^ Resolve a link in a terminal's output against its directory: the
+    -- driver answers a hover with 'termLinkResolved' and opens what an
+    -- open names ('openMatch' for a file, the browser for a URL).
+  | EffTermErrors !Int !(Maybe Text) !FilePath ![TermErr]
+    -- ^ Locations read from terminal @id@'s output (the command, its
+    -- directory): the driver keeps those naming a file that exists, made
+    -- absolute, and answers 'termErrorsResolved'.
+  | EffFilter !Int !String !Text !FilePath
+    -- ^ Filter Selection Through Command: generation, the command (run by
+    -- the system shell), the text for its standard input, the directory;
+    -- the driver answers 'filterDone' off the main thread.
   deriving (Show)
 
 -- | What an 'EffTermBusy' question is for.
@@ -2853,11 +2873,12 @@ termShowing :: Editor -> Bool
 termShowing ed = tpVisible (edTerm ed) && loPanelH (computeLayout ed) > 0
 
 -- | The grid the layout gives the terminals: (rows, cols) under the
--- panel's header, the scroll-bar column kept like the document's.
+-- panel's header, the scroll-bar column kept like the document's and the
+-- command-mark gutter ('loTermGutter') left of it.
 termGridOf :: Layout -> Maybe (Int, Int)
 termGridOf lo
   | loPanelH lo < 2 = Nothing
-  | otherwise = Just (loPanelH lo - 1, max 1 (loCols lo - loVBarW lo))
+  | otherwise = Just (loPanelH lo - 1, max 1 (loCols lo - loVBarW lo - loTermGutter lo))
 
 ------------------------------------------------------------------------------
 -- Dialog body layout (shared with the renderer and used for mouse hit-testing)
@@ -3326,7 +3347,7 @@ diagCounts ed = (length errs, length rest)
 -- consistently). ASCII only — the status bar's zone offsets assume
 -- 1 char = 1 cell.
 diagToolNames :: Editor -> [String]
-diagToolNames ed = [ linName l | l <- linters, linId l `elem` tools ]
+diagToolNames ed = [ linName l | l <- linters ++ [Lint.terminalSource], linId l `elem` tools ]
   where tools = map dgTool (edDiags ed)
 
 -- | Would Find ▸ Next Problem (F8) ever have anything to jump to for the
@@ -3362,9 +3383,13 @@ lintersDetected av ed = ed { edLintAvail = av, edDialog = fmap patch (edDialog e
 -- staleness is checked driver-side before this is called.
 lintResults :: FilePath -> [Diag] -> Editor -> Editor
 lintResults path ds ed
-  | edPath ed == Just path = ed { edDiags = ds }
+  | edPath ed == Just path = ed { edDiags = keepTerm (edDiags ed) }
   | otherwise = ed { edBefore = map upd (edBefore ed), edAfter = map upd (edAfter ed) }
-  where upd doc = if docPath doc == Just path then doc { docDiags = ds } else doc
+  where upd doc = if docPath doc == Just path then doc { docDiags = keepTerm (docDiags doc) } else doc
+        -- locations read from the terminal panel are its to replace
+        keepTerm old = case filter ((== Lint.LTerminal) . dgTool) old of
+          [] -> ds
+          ts -> sortOn (\d -> (dgLine d, dgCol d)) (ds ++ ts)
 
 ------------------------------------------------------------------------------
 -- Crash-recovery journal (the pure spine; see "Cmedit.Journal" for the format)

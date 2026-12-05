@@ -289,7 +289,9 @@ module Cmedit.Editor
   , TermAsk(..)
     -- * The terminal panel (plan 0046)
   , module Cmedit.TermPanel
+  , module Cmedit.TermCouple
   , module Cmedit.EditorTerm
+  , module Cmedit.EditorCouple
   , termShowing
   , termWantsFocus
   , termGridOf
@@ -624,7 +626,9 @@ import Cmedit.EditorEdit
 import Cmedit.EditorDoc
 import Cmedit.EditorFind
 import Cmedit.EditorTerm
+import Cmedit.EditorCouple
 import Cmedit.TermPanel
+import Cmedit.TermCouple
 
 
 -- | Keys while viewing an image. Image-specific keys are handled here; global
@@ -1466,14 +1470,14 @@ entriesFor ed mi
 -- can be reverted, the View menu's "Table View" unless the active file is a CSV,
 -- and the Edit menu's "Delete" unless there is a selection.
 pruneEntries :: Editor -> [MenuEntry] -> [MenuEntry]
-pruneEntries ed = map (relabelEntry ed)
+pruneEntries ed = map (coupleRelabel ed . relabelEntry ed)
                     . dropRevert . dropCloseFolder . dropSaveAll . dropImageFind . dropDelete
                     . dropNextProblem . dropLineOps . dropFileProps . dropToggles . dropTV
                     . dropEditImage . dropImageEditActions . dropPictureText . dropTerm
   where
     -- The terminal panel's entries that mean nothing now (no terminal, one
     -- terminal, a hidden panel, no pseudo-terminals) and the H2/H3 slots.
-    dropTerm = tidySeps . filter (\case MEItem _ _ a | a `elem` termActions -> termEntryWanted ed a
+    dropTerm = tidySeps . filter (\case MEItem _ _ a | a `elem` termActions || a == MAFilterSelection -> termEntryWanted ed a
                                         _ -> True)
     -- Edit Image exists only where it can work: a bitmap picture on a
     -- terminal that shows pixels.
@@ -1497,8 +1501,8 @@ pruneEntries ed = map (relabelEntry ed)
     -- diagnostics are showing, or linting is on with an enabled, installed
     -- linter covering the active file's type.
     dropNextProblem es
-      | nextProblemAvailable ed = es
-      | otherwise = filter (\e -> case e of MEItem _ _ MANextProblem -> False; _ -> True) es
+      | nextProblemAvailable ed || termProblemsAvailable ed = es
+      | otherwise = filter (\e -> case e of MEItem _ _ a -> a `notElem` [MANextProblem, MAPrevProblem]; _ -> True) es
     -- Line ending / BOM are meaningless for a read-only image or a PDF.
     dropFileProps es
       | isJust (edImage ed) || isJust (edPager ed) || isJust (edPdf ed)
@@ -1578,7 +1582,7 @@ dropTextToggles es = dropTrailingSep (filter (not . isTextToggle) es)
 -- The in-file find actions that don't apply to a read-only image (there's no
 -- text to search or line to jump to). Workspace Find/Replace in Files still do.
 imageDisabledFind :: [MenuAction]
-imageDisabledFind = [MAFind, MAFindNext, MAFindPrev, MAReplace, MAGoToLine, MAGoToDef, MAGoToBracket, MANextProblem]
+imageDisabledFind = [MAFind, MAFindNext, MAFindPrev, MAReplace, MAGoToLine, MAGoToDef, MAGoToBracket, MANextProblem, MAPrevProblem]
 
 -- | Actions refused in an SVG's picture view, on top of 'imageDisabledFind':
 -- they would edit the buffer under the picture through a cursor and a
@@ -1594,7 +1598,7 @@ svgSourceNote = "Picture view \x2014 Alt+T edits the SVG source"
 -- a streaming matcher over the file rather than a buffer scan; until that
 -- exists it is honestly absent rather than quietly broken.
 pagerDisabledFind :: [MenuAction]
-pagerDisabledFind = [MAFind, MAFindNext, MAFindPrev, MAReplace, MAGoToDef, MAGoToBracket, MANextProblem]
+pagerDisabledFind = [MAFind, MAFindNext, MAFindPrev, MAReplace, MAGoToDef, MAGoToBracket, MANextProblem, MAPrevProblem]
 
 -- | Actions that make no sense in the PDF reading view.
 --
@@ -1609,7 +1613,7 @@ pagerDisabledFind = [MAFind, MAFindNext, MAFindPrev, MAReplace, MAGoToDef, MAGoT
 -- matching wants the file's own text rather than a reflow of it.
 pdfDisabledActions :: [MenuAction]
 pdfDisabledActions =
-  [ MAReplace, MAGoToDef, MAGoToBracket, MANextProblem
+  [ MAReplace, MAGoToDef, MAGoToBracket, MANextProblem, MAPrevProblem
   , MACut, MAPaste, MADelete
   -- Undo and Redo stay for the RTF view, whose buffer is live and whose
   -- edits are real; here there is no buffer for them to move at all.
@@ -1632,7 +1636,7 @@ rtfDisabledActions =
   -- out of a read-only document compose. Replace stays: there is no
   -- serialiser back to any of these formats.
   [ MAReplace, MAGoToLine, MAGoToDef
-  , MAGoToBracket, MANextProblem
+  , MAGoToBracket, MANextProblem, MAPrevProblem
   -- Copy and Select All are deliberately absent: the view has its own
   -- selection over the laid-out text ('handleRtfMouse'), and copying out of a
   -- document you are reading is most of what that selection is for.
@@ -1673,7 +1677,7 @@ containerDisabledActions =
   [ MASave, MASaveAll, MARevert
   , MACut, MAPaste, MADelete, MAUndo, MARedo
   , MAReplace, MASortColumn, MAToggleCsv
-  , MAGoToDef, MAGoToBracket, MANextProblem ]
+  , MAGoToDef, MAGoToBracket, MANextProblem, MAPrevProblem ]
 
 -- Why a container view refused, in its own terms.
 containerRefusal :: Editor -> String
@@ -1810,7 +1814,12 @@ runAction a ed0 =
       -- document, so the keys go back to it.
       ed = if edFocus ed1 == FTerm && a `notElem` (termActions ++ termKeepActions)
              then ed1 { edFocus = docFocus ed1 } else ed1
-  in if a `elem` termActions then termAction a ed
+  in if a `elem` coupleActions then coupleAction a ed
+     else if a `elem` termActions then termAction a ed
+     -- With errors read from terminal output, Next/Previous Problem walks
+     -- them from any view (it opens their files), not only from text.
+     else if a `elem` [MANextProblem, MAPrevProblem] && termProblemsAvailable ed
+       then problemJump (if a == MANextProblem then 1 else -1) ed
      else if a == MAExit then termQuitGate ed
      else if edFocus ed == FTerm && a == MACopy then termCopy ed
      else if edFocus ed == FTerm && a == MAPaste then (ed, [EffPaste])
@@ -1881,10 +1890,16 @@ runAction a ed0 =
        MATermTerminate -> termAction a ed
        MATermPause -> termAction a ed
        MATermResume -> termAction a ed
-       MATermSendSelection -> termAction a ed
-       MATermOpenOutput -> termAction a ed
        MATermActivity -> termAction a ed
        MAHostSplit -> termAction a ed
+       MATermPrevCmd -> termAction a ed
+       MATermNextCmd -> termAction a ed
+       MATermSendSelection -> coupleAction a ed
+       MATermOpenOutput -> coupleAction a ed
+       MATermOpenScrollback -> coupleAction a ed
+       MATermErrors -> coupleAction a ed
+       MATermRerun -> coupleAction a ed
+       MAFilterSelection -> coupleAction a ed
        MAOpen       -> openBrowser ed
        MAQuickOpen  -> openQuickOpen ed
        MAPalette    -> openPalette ed
@@ -1938,7 +1953,8 @@ runAction a ed0 =
        MAToggleTheme     -> noEff (openDialog
                               (mkTheme (themeIndex (cfgTheme (edConfig ed)))) ed)
        MASettings        -> (openSettings ed, [EffDetectLinters])
-       MANextProblem     -> noEff (jumpNextDiag ed)
+       MANextProblem     -> problemJump 1 ed
+       MAPrevProblem     -> problemJump (-1) ed
        MAToggleExplorer -> toggleExplorer ed
        MASwitchFile k ->
          let target = case drop k (allOpenDocs ed) of
@@ -2400,7 +2416,8 @@ editKey key ed = case key of
           | otherwise  -> runAction MAFindNext ed
   KFn 4 _ -> runAction MAFindInFiles ed     -- workspace-wide find
   KFn 6 _ -> runAction MAReplaceInFiles ed  -- workspace-wide replace
-  KFn 8 _ -> runAction MANextProblem ed     -- jump to the next linter diagnostic
+  KFn 8 m | modShift m -> runAction MAPrevProblem ed
+          | otherwise  -> runAction MANextProblem ed     -- jump to the next linter diagnostic
   -- Shift+F10 over a selection is the right-click menu, from the keyboard.
   KFn 10 m | modShift m, plainTextShowing ed, hasSelection ed -> noEff (textCtxAtCursor ed)
   KFn 10 _ -> noEff (enterMenu ed)
@@ -2830,6 +2847,9 @@ dispatchDialog kind btn d ed = case kind of
     | otherwise -> noEff (cancelDialog ed)
   DKGoToLine
     | btn == 0 -> noEff (gotoLine (fieldValue 0 d) (closeDialog ed))
+    | otherwise -> noEff (cancelDialog ed)
+  DKFilterCmd
+    | btn == 0 -> filterRun (fieldValue 0 d) ed
     | otherwise -> noEff (cancelDialog ed)
   DKNewPath
     | btn == 0, name <- T.unpack (T.strip (fieldValue 0 d)), not (null name)
@@ -4484,6 +4504,7 @@ handleCsvNav key v ed = case key of
           | otherwise  -> runAction MAFindNext ed
   KFn 4 _ -> runAction MAFindInFiles ed
   KFn 6 _ -> runAction MAReplaceInFiles ed
+  KFn 8 m -> runAction (if hasShift m then MAPrevProblem else MANextProblem) ed
   KCtrlChar 'z' -> noEff (csvModUndo (Csv.undo v) ed)
   KCtrlChar 'y' -> noEff (csvModUndo (Csv.redo v) ed)
   -- Copy/cut use the rectangular selection (a mini-CSV) or just the cell.

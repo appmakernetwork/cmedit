@@ -17,6 +17,7 @@ module Cmedit.Dialog
   , mkFind
   , mkReplace
   , mkGoToLine
+  , mkFilterCmd
   , mkGoToPage
   , mkGoToUnit
   , mkNewPath
@@ -77,6 +78,7 @@ data DialogKind
   | DKConfirmQuitTerm  -- ^ Exit while a terminal runs a command: Quit / Cancel.
   | DKConfirmCloseTerm -- ^ Close a terminal that runs a command: Close / Cancel.
   | DKConfirmKillTerm  -- ^ SIGKILL a terminal's running command (from the Terminal Activity report): Kill / Cancel.
+  | DKFilterCmd        -- ^ Edit ▸ Filter Selection Through Command: one command field.
   | DKConfirmRevert
   | DKConfirmOverwrite
   | DKConfirmImageSave -- ^ Ctrl+S on an edited picture's original file: Replace / Save As… / Cancel (focus on Cancel).
@@ -211,6 +213,13 @@ mkRename :: Text -> Dialog
 mkRename oldName = Dialog DKRename "Rename"
   [field "New name:" oldName] [] [] ["Rename", "Cancel"] 0
   ("Renaming " <> oldName) False   -- renames tweak the old name, so keep it editable
+
+-- | Filter Selection Through Command, seeded with the last command (selected,
+-- so typing replaces it).
+mkFilterCmd :: Text -> Text -> Dialog
+mkFilterCmd lastCmd what = Dialog DKFilterCmd "Filter Through Command"
+  [field "Command:" lastCmd] [] [] ["Run", "Cancel"] 0
+  ("The " <> what <> " goes to the command's standard input and its output replaces it.") True
 
 mkConfirm :: DialogKind -> Text -> Text -> [Text] -> Dialog
 mkConfirm kind title msg buttons = Dialog kind title [] [] [] buttons 0 msg False

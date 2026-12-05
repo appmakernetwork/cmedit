@@ -4,12 +4,14 @@ module Main (main) where
 
 import Control.Monad (when)
 import GHC.IO.Encoding (setLocaleEncoding)
-import System.Environment (getArgs, getProgName)
-import System.Exit (exitFailure, exitSuccess)
+import System.Environment (getArgs, getProgName, lookupEnv)
+import System.Exit (ExitCode(..), exitFailure, exitSuccess, exitWith)
 import System.IO
 import Text.Read (readMaybe)
 
 import Cmedit.App (run, convertFiles)
+import Cmedit.CtlClient (runClient)
+import Cmedit.TermCouple (parseClientArgs)
 import Cmedit.ConfigFile (Config(..), loadConfigFile)
 import Cmedit.Help (helpString, versionString)
 
@@ -50,6 +52,18 @@ main = do
   -- history were silently never persisted.
   setLocaleEncoding utf8
   args <- getArgs
+  -- Inside a terminal of cmedit's own panel: ask the editor around us to
+  -- open the files (plan 0046 §6.1). No editor answering there any more
+  -- (or anything but files, --wait and -) runs this one as usual.
+  sock <- lookupEnv "CMEDIT_SOCKET"
+  case (sock, parseClientArgs args) of
+    (Just sp, Just ca) | not (null sp) -> do
+      r <- runClient sp ca
+      case r of
+        Just 0 -> exitSuccess
+        Just n -> exitWith (ExitFailure n)
+        Nothing -> pure ()
+    _ -> pure ()
   -- The config file supplies the defaults; command-line flags override it.
   (fileCfg, cfgWarns) <- loadConfigFile
   let opts = parseArgs args (baseOptions fileCfg)
@@ -100,6 +114,11 @@ parseArgs (a : rest) o = case a of
   "--stats-on-exit" -> parseArgs rest o { optStats = True }
   "--convert" -> parseArgs rest o { optConvert = True }
   "--restore" -> parseArgs rest o { optRestore = True }
+  -- the terminal panel's client options mean nothing to a standalone editor
+  -- (which returns when it quits anyway)
+  "--wait"  -> parseArgs rest o
+  "-w"      -> parseArgs rest o
+  "--nested" -> parseArgs rest o
   "--sheet" -> takeSheet rest o
   "-t" -> takeTabWidth rest o
   "--tab-width" -> takeTabWidth rest o

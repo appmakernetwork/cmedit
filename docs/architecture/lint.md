@@ -35,6 +35,19 @@ shellcheck). `Cmedit.Lint` is a leaf (ConfigFile imports it for the `lint`
 - Diags are per-document; loads/reverts reset them. Positions go stale
   between passes, so **every consumer clamps** before indexing.
 
+## Errors from the terminal panel (`LTerminal`)
+- `LTerminal` is a `LinterId` that is **not in `linters`**: nothing runs
+  it, detection and Settings never see it, `linterById` falls back to
+  `terminalSource` (name "terminal"). Its diags come from a terminal
+  command's output (`EditorCouple`, see `ui-chrome.md`, "Terminal panel"),
+  kept per path in `pcErrDiags` and merged into `edDiags` by
+  `syncTermDiags` after every batch; a lint pass replaces only its own
+  tools' diags (`lintResults` keeps the `LTerminal` ones), so the two
+  sources sit side by side in the squiggles, the status count and F8.
+- F8/Shift+F8 (`MANextProblem`/`MAPrevProblem`) use `problemJump` while
+  terminal errors exist (across files, in error order), else the
+  per-document `jumpNextDiag`/`jumpPrevDiag`.
+
 ## Rendering
 - `diagSpans` widens a hit over the identifier. `expandLineCellsFrom`'s
   separate `diagOver` list ORs `attrUndercurl` and sets `styleUl` on the

@@ -1706,6 +1706,7 @@ eventLoop editorRef prevRef titleRef q drv _src = do
         -- and drop the spinner.
         GotLoad o -> do
           modifyIORef' editorRef (applyPendingDoc . applyPendingJump . endLoading . applyOutcome setLoadedNew imageLoadedNew o)
+          syncTermSize
           fillPagerNow drv editorRef
           maybePersistRecents drv editorRef
           maybePersistSession drv editorRef
@@ -1825,14 +1826,17 @@ eventLoop editorRef prevRef titleRef q drv _src = do
         -- flood still repaints), send the emulator's replies, repaint once.
         GotTerm m -> do
           msgs <- drainTermMsgs (drvTerm drv) m
+          now <- getMonotonicTime
           forM_ msgs $ \msg -> do
             ed <- readIORef editorRef
             ed' <- case msg of
-              TMOut tid bs -> let (e1, effs) = termOutput tid bs ed in performEffects drv effs e1
+              TMOut tid bs -> let (e1, effs) = termOutputAt now tid bs ed in performEffects drv effs e1
               TMExit tid st -> do
                 clk <- termClock (drvTerm drv)
                 pure (termExited tid st (termSetClock clk ed))
               TMNote t -> pure (setStatus t ed)
+              TMCtl cid req -> let (e1, effs) = ctlRequest cid req ed in performEffects drv effs e1
+              TMFilter gen res -> pure (filterDone gen res ed)
             writeIORef editorRef ed'
           syncTermSize
           regen <- reportUpkeep (any isExit msgs)
@@ -1871,8 +1875,9 @@ eventLoop editorRef prevRef titleRef q drv _src = do
               loop pollT' mlint' mjour' idle'
             else pure ()   -- quit or EOF: stop the loop
 
-    isNote (TMNote _) = True
-    isNote _ = False
+    isNote (TMOut _ _) = False
+    isNote (TMExit _ _) = False
+    isNote _ = True
     isExit (TMExit _ _) = True
     isExit _ = False
     -- Regenerate the Terminal Activity report from the driver's clock when
@@ -1893,7 +1898,10 @@ eventLoop editorRef prevRef titleRef q drv _src = do
     syncTermSize = do
       ed <- readIORef editorRef
       let (ed1, effs) = termSyncSize ed
-      performEffects drv effs ed1 >>= writeIORef editorRef
+          -- the coupling's derived state: a waiting client's tab, the
+          -- problem list's share of the errors read from output
+          (ed2, effs2) = coupleSync ed1
+      performEffects drv (effs ++ effs2) ed2 >>= writeIORef editorRef
 
     handleSearchMsg msg = case msg of
       SMFile gen fr     -> modifyIORef' editorRef (searchFileFound gen fr)
@@ -2463,7 +2471,7 @@ perform drv eff ed = let loadQ = drvLoadQ drv in case eff of
       else pure (applyPaste txt ed)
 
   EffTermSpawn tid shell dir grid -> do
-    r <- spawnTerm (drvTerm drv) tid shell dir grid
+    r <- spawnTerm (drvTerm drv) (SpawnOpts (cfgTermIntegration (edConfig ed))) tid shell dir grid
     pure $ case r of
       Right (pid, prog, dir') -> termSpawned tid pid prog dir' ed
       Left why -> termSpawnFailed tid why ed
@@ -2505,6 +2513,33 @@ perform drv eff ed = let loadQ = drvLoadQ drv in case eff of
     let (ed1, effs) = termBusyAnswer ask busy ed
     performEffects drv effs ed1
 
+  -- The coupling (plan 0046 §6): the control socket's answers, links and
+  -- errors read from output resolved against the terminal's directory,
+  -- Filter Selection Through Command.
+  EffCtlReply cid resp close -> ed <$ ctlReply (drvTerm drv) cid resp close
+
+  EffTermLink req -> case lkTarget req of
+    LinkUrl u -> performEffects drv [EffOpenUrl (T.unpack u)] ed
+    LinkPath p ml mc -> do
+      found <- resolveTermPath (lkCwd req) p
+      case (lkAct req, found) of
+        (LinkHover, _) -> pure (termLinkResolved req found ed)
+        (LinkOpen, Just fp) ->
+          let (ed1, effs) = openLinkedFile fp ml mc ed
+          in performEffects drv effs ed1
+        (LinkOpen, Nothing) -> pure (setStatus (T.pack ("No file " ++ p ++ (if null (lkCwd req) then "" else " in " ++ lkCwd req))) ed)
+
+  EffTermErrors tid cmd cwd errs -> do
+    let paths = nubOrd (map tePath errs)
+    found <- forM paths $ \p -> (,) p <$> resolveTermPath cwd p
+    let table = [ (p, fp) | (p, Just fp) <- found ]
+        errs' = [ e { tePath = fp } | e <- errs, Just fp <- [lookup (tePath e) table] ]
+    pure $ if null errs'
+      then setStatus "The locations in the output name no file that exists here" ed
+      else termErrorsResolved tid cmd errs' ed
+
+  EffFilter gen cmd input dir -> ed <$ runFilter (drvTerm drv) gen cmd input dir
+
   EffHostSplit dir -> do
     started <- startHostSplit (drvTerm drv) dir
     pure (if started then setStatus "Opening a pane in the host terminal..." ed
@@ -2530,7 +2565,8 @@ perform drv eff ed = let loadQ = drvLoadQ drv in case eff of
     case res of
       Right (n, mt) -> do
         let (ed1, effs) = onSaved n mt ed'   -- effs includes EffLintNow
-        performEffects drv effs ed1
+            (ed2, effs2) = rerunOnSave ed1      -- Terminal ▸ Rerun on Save
+        performEffects drv (effs ++ effs2) ed2
       Left err      -> pure (setError err ed')
 
   -- Save As, once the dialog has a path. Two things here need the disk: an
@@ -3005,7 +3041,8 @@ perform drv eff ed = let loadQ = drvLoadQ drv in case eff of
       r <- saveFile p enc le fin buf
       pure (p, either (const Nothing) snd r)   -- (path, Just mtime) on success, Nothing on error
     let (edSaved, effs) = savedAll [ (p, mt) | (p, mt) <- results, isJust mt ] edFixed
-    performEffects drv effs edSaved   -- effs includes EffLintNow
+        (edRerun, effs2) = if any (isJust . snd) results then rerunOnSave edSaved else (edSaved, [])
+    performEffects drv (effs ++ effs2) edRerun   -- effs includes EffLintNow
 
   -- Write the user config file (from the Settings dialog), preserving the
   -- user's comments/layout. Any IO failure (e.g. a read-only config dir) turns

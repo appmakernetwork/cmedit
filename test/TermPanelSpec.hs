@@ -90,7 +90,7 @@ layoutTests check = do
   check "term: the document gives up the panel's rows"
     (loTextHeight lo0 - loTextHeight lo1 == loPanelH lo1)
   check "term: the grid is the panel under its header"
-    (termGridOf lo1 == Just (loPanelH lo1 - 1, loCols lo1 - loVBarW lo1))
+    (termGridOf lo1 == Just (loPanelH lo1 - 1, loCols lo1 - loVBarW lo1 - loTermGutter lo1))
   -- the default height is 30 % of the rows between menu and status bars
   let avail = loStatusRow lo0 - loTextTop lo0
   check "term: default height" (loPanelH lo1 == round (0.3 * fromIntegral avail :: Double))
@@ -246,7 +246,8 @@ mouseTests check = do
   let line = feed shell [press 3 (top + 1) 2, release (top + 1) 2 1]
   check "term: a triple click selects the line"
     ((activeTerm (edTerm line) >>= \t -> tmSel t >>= selText (tmScreen t)) == Just "hello world")
-  let dragSel = feed shell [press 1 (top + 1) 0, motion (top + 1) 4 1, release (top + 1) 4 1]
+  let g = loTermGutter lo
+      dragSel = feed shell [press 1 (top + 1) g, motion (top + 1) (4 + g) 1, release (top + 1) (4 + g) 1]
   check "term: a drag selects"
     ((activeTerm (edTerm dragSel) >>= \t -> tmSel t >>= selText (tmScreen t)) == Just "hello")
   let wheel = KMouse (MouseEvent MBWheelUp 5 (top + 2) True False noMods 1 Nothing)
@@ -258,13 +259,14 @@ renderTests check = do
   let lo = computeLayout shell
       rows = screenRows shell
       hdr = rows !! loPanelTop lo
+      g = loTermGutter lo
   check "term: the header shows the key and the buttons"
     ("^`" `isInfixOf` hdr && "\x2715" `isInfixOf` hdr && "+" `isInfixOf` hdr)
   check "term: the header names the shell" ("sh" `isInfixOf` hdr)
   check "term: the grid shows the output"
-    (take 11 (rows !! (loPanelTop lo + 1)) == "hello world" && take 2 (rows !! (loPanelTop lo + 2)) == "$ ")
+    (take 11 (drop g (rows !! (loPanelTop lo + 1))) == "hello world" && take 2 (drop g (rows !! (loPanelTop lo + 2))) == "$ ")
   check "term: the cursor is the shell's while it has the keys"
-    (scrCursor (renderEditor shell) == Just (loPanelTop lo + 2, 2))
+    (scrCursor (renderEditor shell) == Just (loPanelTop lo + 2, 2 + g))
   let back = feed shell [toggleKey]
   check "term: the cursor is the document's otherwise"
     (scrCursor (renderEditor back) /= Just (loPanelTop lo + 2, 2))

@@ -99,6 +99,7 @@ import qualified Data.ByteString as BS
 
 import Cmedit.ConfigFile (KeySpec(..))
 import Cmedit.History (pushHist)
+import Cmedit.TermCouple (CmdBlock(..), PanelCouple, emptyCouple)
 import Cmedit.TermStats
 import Cmedit.TermTypes
 import Cmedit.Types
@@ -144,10 +145,13 @@ data TermPanel = TermPanel
     -- on a report line reaches the terminal that line was about.
   , tpPendingKill :: !(Maybe Int)
     -- ^ The terminal a "kill the command?" prompt is about.
+  , tpCouple :: !PanelCouple
+    -- ^ The coupling to the editor (phase H2): link hover, errors from
+    -- output, @cmedit --wait@ clients, rerun on save.
   } deriving (Show)
 
 emptyPanel :: TermPanel
-emptyPanel = TermPanel False False Nothing False Seq.empty 0 1 Nothing Nothing True Nothing Seq.empty [] Nothing
+emptyPanel = TermPanel False False Nothing False Seq.empty 0 1 Nothing Nothing True Nothing Seq.empty [] Nothing emptyCouple
 
 -- | The driver's clocks, handed to the pure side with every sample and
 -- report.
@@ -307,16 +311,6 @@ data TermStatus
   | TSFailed !Text      -- ^ The spawn failed: why.
   deriving (Eq, Show)
 
--- | One command, from shell-integration marks (plan 0046 §6.3; filled in
--- phase H2). Lines are absolute.
-data CmdBlock = CmdBlock
-  { cbPrompt :: !Int
-  , cbOutput :: !(Maybe Int)
-  , cbEnd    :: !(Maybe Int)
-  , cbExit   :: !(Maybe Int)
-  , cbCmd    :: !(Maybe Text)
-  } deriving (Eq, Show)
-
 -- | Bound on remembered command blocks per terminal (newest first).
 maxBlocks :: Int
 maxBlocks = 2000
@@ -337,6 +331,8 @@ data Terminal = Terminal
     -- ^ The editor signalled this command: its id, the exit status that
     -- signal gives, and when (monotonic). Without shell integration it is
     -- the only word on how the command ended.
+  , tmCwdOsc   :: !Bool           -- ^ 'tmCwd' came from the shell (OSC 7), so it follows @cd@ (phase H2).
+  , tmInteg    :: !Bool           -- ^ Its shell loaded the shell integration (marks its commands; phase H2).
   }
 
 -- The emulator and statistics have no Show of their own to promise.
@@ -356,7 +352,8 @@ mkTerminal tid cap shell cwd (rows, cols) = Terminal
   { tmId = tid, tmShell = shell, tmCwd = cwd, tmTitle = T.empty
   , tmScreen = newVtScreen (clampScrollback cap) (max 1 rows) (max 1 cols)
   , tmScroll = 0, tmSel = Nothing, tmStatus = TSStarting
-  , tmStats = emptyStats 200, tmBlocks = Seq.empty, tmActivity = False, tmSigAt = Nothing }
+  , tmStats = emptyStats 200, tmBlocks = Seq.empty, tmActivity = False, tmSigAt = Nothing
+  , tmCwdOsc = False, tmInteg = False }
 
 termAlive :: Terminal -> Bool
 termAlive t = case tmStatus t of

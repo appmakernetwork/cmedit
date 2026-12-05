@@ -23,6 +23,7 @@ module Cmedit.Term
   , statEntry
     -- * Private files
   , setPrivateMode
+  , setPrivateFileMode
     -- * Local graphics transfer (kitty t=s / t=t)
   , KittyLocalKind(..)
   , writeKittyLocal
@@ -299,6 +300,13 @@ statEntry path = do
 setPrivateMode :: FilePath -> IO ()
 setPrivateMode path = do
   r <- try (setFileMode path 0o700) :: IO (Either SomeException ())
+  pure (either (const ()) id r)
+
+-- | Restrict a file to its owner, read and write (@0600@): the terminal
+-- panel's shell-integration scripts. Best-effort like 'setPrivateMode'.
+setPrivateFileMode :: FilePath -> IO ()
+setPrivateFileMode path = do
+  r <- try (setFileMode path 0o600) :: IO (Either SomeException ())
   pure (either (const ()) id r)
 
 ------------------------------------------------------------------------------

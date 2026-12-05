@@ -42,6 +42,7 @@ data MenuAction
   | MAToggleComment
   | MAFind | MAFindNext | MAFindPrev | MAReplace | MAGoToLine
   | MANextProblem              -- ^ Jump to the next linter diagnostic (F8).
+  | MAPrevProblem              -- ^ Jump to the previous one (Shift+F8).
   | MAFindInFiles | MAReplaceInFiles   -- ^ Workspace-wide (multi-file) find / replace.
   | MAGoToDef                  -- ^ Go to the definition of the identifier at the cursor.
   | MAGoToBracket              -- ^ Jump to the bracket matching the one at the cursor.
@@ -89,7 +90,12 @@ data MenuAction
   | MATermPause                 -- ^ SIGSTOP to the active terminal's foreground job.
   | MATermResume                -- ^ SIGCONT to the active terminal's foreground job.
   | MATermSendSelection         -- ^ Type the document's selection (or line) into the terminal (phase H2).
-  | MATermOpenOutput            -- ^ Open the terminal's scrollback as a document (phase H2).
+  | MATermOpenOutput            -- ^ Open the last command's output (or the terminal's selection) as a document (phase H2).
+  | MATermOpenScrollback        -- ^ Open the whole scrollback as a document.
+  | MATermPrevCmd | MATermNextCmd  -- ^ Scroll the terminal to the previous / next command's prompt.
+  | MATermErrors                -- ^ Read the errors in the last command's output into the problems list.
+  | MATermRerun                 -- ^ Toggle "Rerun on Save" for the active terminal's last command.
+  | MAFilterSelection           -- ^ Edit ▸ Filter Selection Through Command: run a command on the selection and replace it.
   | MATermActivity              -- ^ The live Terminal Activity report (phase H3).
   | MAHostSplit                 -- ^ Ask the terminal cmedit runs in (tmux, zellij, WezTerm, kitty, Windows Terminal) to split and start a shell.
   | MANop
@@ -145,6 +151,7 @@ menuBar =
       , MEItem "Toggle C&omment" "Ctrl+/" MAToggleComment
       , MESep
       , MEItem "Select &All"     "Ctrl+A" MASelectAll
+      , MEItem "&Filter Selection Through Command\x2026" "" MAFilterSelection
       -- Picture transforms (pruned unless image edit mode is active).
       , MESep
       , MEItem "Cr&op / Straighten\x2026" "X" MACropImage
@@ -172,6 +179,7 @@ menuBar =
       , MEItem "&Go to Line\x2026" "Ctrl+G" MAGoToLine
       , MEItem "Go to &Bracket"  "Ctrl+]" MAGoToBracket
       , MEItem "Next Proble&m"   "F8"     MANextProblem
+      , MEItem "Previous Pro&blem" "Shift+F8" MAPrevProblem
       , MESep
       , MEItem "Go Bac&k"        "Alt+\x2190" MANavBack
       , MEItem "Go For&ward"     "Alt+\x2192" MANavFwd
@@ -215,8 +223,7 @@ menuBar =
       , MEItem "&Previous File"   "Alt+," MAPrevFile
       ]
   -- The terminal panel. Every entry is pruned when the platform has no
-  -- pseudo-terminal except the host split; the phase H2/H3 entries are
-  -- pruned until they are wired ('Cmedit.EditorTerm.termPendingActions').
+  -- pseudo-terminal except the host split.
   , Menu "Te&rminal"
       [ MEItem "&New Terminal"      "Ctrl+Shift+`" MANewTerminal
       , MEItem "&Close Terminal"    ""          MACloseTerminal
@@ -231,9 +238,15 @@ menuBar =
       , MEItem "&Terminate (SIGTERM)" ""        MATermTerminate
       , MEItem "&Kill Command (SIGKILL)" ""     MATermKill
       , MEItem "Pa&use (SIGSTOP)"   ""          MATermPause
-      , MEItem "&Resume (SIGCONT)"  ""          MATermResume
+      , MEItem "Resume (SI&GCONT)"  ""          MATermResume
+      , MESep
+      , MEItem "Pre&vious Command"  "Ctrl+Shift+\x2191" MATermPrevCmd
+      , MEItem "Next Comman&d"      "Ctrl+Shift+\x2193" MATermNextCmd
       , MEItem "&Send Selection"    ""          MATermSendSelection
       , MEItem "Open &Output as Document" ""    MATermOpenOutput
+      , MEItem "Open Scroll&back as Document" "" MATermOpenScrollback
+      , MEItem "&Errors from Output" ""         MATermErrors
+      , MEItem "&Rerun on Save"     ""          MATermRerun
       , MEItem "Terminal &Activity" "F9"        MATermActivity
       , MESep
       , MEItem "Open Terminal &Here (Host Split)" "" MAHostSplit
