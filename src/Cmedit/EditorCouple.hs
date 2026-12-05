@@ -402,12 +402,16 @@ filterRun cmd0 ed0
   | T.null cmd = noEff ed
   | otherwise =
       let buf = edBuffer ed
-          (a, b) = fromMaybe (origin, docEnd buf) (getSelection ed)
+          sel = getSelection ed
+          (a, b) = fromMaybe (origin, docEnd buf) sel
+          -- the whole document goes as the file would be read, its final
+          -- newline included (the output's is dropped again on the way back)
+          input = textInRange a b buf <> (if isNothing sel && edFinalNewline ed then "\n" else "")
           gen = pcFilter (couple ed) + 1
           ed1 = setCouple (\c -> c { pcFilter = gen, pcFilterHist = pushHist 20 (T.copy cmd) (Seq.filter (/= cmd) (pcFilterHist c))
                                    , pcFilterAt = Just (edDocId ed, edEditSeq ed, (posLine a, posCol a), (posLine b, posCol b)) }) ed
       in ( setStatus ("Running " <> T.take 60 cmd <> "\x2026") ed1
-         , [EffFilter gen (T.unpack cmd) (textInRange a b buf) (termStartDir ed)] )
+         , [EffFilter gen (T.unpack cmd) input (termStartDir ed)] )
   where
     cmd = T.strip cmd0
     ed = closeDialog ed0

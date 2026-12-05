@@ -59,7 +59,7 @@ import System.IO (Handle, IOMode(..), hClose, hSetBinaryMode, withBinaryFile)
 import System.Info (os)
 import System.Process
   ( readCreateProcessWithExitCode, proc, shell, CreateProcess(..), StdStream(..), createProcess
-  , getCurrentPid, terminateProcess, waitForProcess )
+  , terminateProcess, waitForProcess )
 import System.Timeout (timeout)
 
 import Cmedit.CtlClient (readCtlFrame, writeCtl)
@@ -108,7 +108,7 @@ data SpawnOpts = SpawnOpts
   }
 
 -- | The private directory, made on first use:
--- @$XDG_RUNTIME_DIR/cmedit-<pid>-<random>@ (else under the cache directory,
+-- @$XDG_RUNTIME_DIR/cmedit-<random>@ (else under the cache directory,
 -- itself made @0700@), created afresh (an existing name is never reused)
 -- with 64 random bits in its name, and restricted to its owner before
 -- anything goes in it.
@@ -124,12 +124,11 @@ privateDir td = do
         c <- getXdgDirectory XdgCache "cmedit"
         _ <- try (createDirectoryIfMissing True c >> setPrivateMode c) :: IO (Either SomeException ())
         pure c
-      pid <- getCurrentPid
       let attempt :: Int -> IO (Maybe FilePath)
           attempt n | n <= 0 = pure Nothing
           attempt n = do
             tag <- randomTag
-            let d = base </> ("cmedit-" ++ show pid ++ "-" ++ tag)
+            let d = base </> ("cmedit-" ++ tag)
             r <- try (createDirectory d) :: IO (Either SomeException ())
             case r of
               Right () -> setPrivateMode d >> pure (Just d)

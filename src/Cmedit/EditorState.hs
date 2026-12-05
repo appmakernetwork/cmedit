@@ -2118,7 +2118,7 @@ data Layout = Layout
   , loToolRow    :: !(Maybe Int) -- ^ Image edit mode's toolbar row, directly above the picture, while it shows ('editingImage'); the picture fits the rows below it.
   , loPanelTop   :: !Int         -- ^ The terminal panel's header row: directly below the document area (its horizontal scrollbar included), directly above the status bar.
   , loPanelH     :: !Int         -- ^ The terminal panel's rows, header included; 0 when it is hidden or the window has no room for it. It spans the full width, under the explorer too.
-  , loTermGutter :: !Int         -- ^ Columns left of the terminal grid for command-block marks: 1 with @terminal-integration@ on (config-static, so the pty's width does not move when the first mark arrives).
+  , loTermGutter :: !Int         -- ^ Columns left of the terminal grid for command-block marks: 1 once a terminal runs a shell with the integration loaded ('tmInteg', known at spawn, before its first prompt), so the width never moves when marks arrive.
   } deriving (Show)
 
 computeLayout :: Editor -> Layout
@@ -2190,7 +2190,7 @@ computeLayout ed =
        , loToolRow = if toolH > 0 then Just menuH else Nothing
        , loPanelTop = textTop + textH + barH
        , loPanelH = panelH
-       , loTermGutter = if cfgTermIntegration (edConfig ed) && panelH > 0 then 1 else 0
+       , loTermGutter = if panelH > 0 && any tmInteg (tpTerms (edTerm ed)) then 1 else 0
        }
 
 pageSize :: Editor -> Int

@@ -185,6 +185,7 @@ data Terminal = Terminal
   , tmBlocks   :: !(Seq CmdBlock) -- ^ Command blocks, newest first, at most 'maxBlocks' (phase H2).
   , tmActivity :: !Bool           -- ^ Output arrived while this tab was not showing.
   , tmCwdOsc   :: !Bool           -- ^ 'tmCwd' came from the shell (OSC 7), so it follows @cd@ (phase H2).
+  , tmInteg    :: !Bool           -- ^ Its shell loaded the shell integration (marks its commands; phase H2).
   }
 
 -- The emulator and statistics have no Show of their own to promise.
@@ -204,7 +205,7 @@ mkTerminal tid cap shell cwd (rows, cols) = Terminal
   { tmId = tid, tmShell = shell, tmCwd = cwd, tmTitle = T.empty
   , tmScreen = newVtScreen (clampScrollback cap) (max 1 rows) (max 1 cols)
   , tmScroll = 0, tmSel = Nothing, tmStatus = TSStarting
-  , tmStats = emptyStats 200, tmBlocks = Seq.empty, tmActivity = False, tmCwdOsc = False }
+  , tmStats = emptyStats 200, tmBlocks = Seq.empty, tmActivity = False, tmCwdOsc = False, tmInteg = False }
 
 termAlive :: Terminal -> Bool
 termAlive t = case tmStatus t of

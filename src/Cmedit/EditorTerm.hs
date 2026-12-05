@@ -30,6 +30,7 @@ import System.FilePath (isAbsolute, takeDirectory)
 import Cmedit.ConfigFile (Config(..))
 import Cmedit.Dialog
 import Cmedit.Menu (MenuAction(..))
+import Cmedit.ShellInteg (shellKind)
 import Cmedit.TermCouple
 import Cmedit.TermPanel
 import Cmedit.TermTypes
@@ -492,9 +493,13 @@ barTo rel h total t ed =
 
 -- | The terminal's child started: its pid, the program and directory it
 -- really runs (the driver resolved @$SHELL@ and an empty directory).
+-- A shell the integration knows (bash, zsh, fish, with
+-- @terminal-integration@ on) marks its commands, so the panel gives it the
+-- mark gutter ('loTermGutter').
 termSpawned :: Int -> Int -> FilePath -> FilePath -> Editor -> Editor
-termSpawned tid pid prog dir =
-  modifyPanel (mapTermId tid (\t -> t { tmStatus = TSRunning pid, tmShell = prog, tmCwd = dir }))
+termSpawned tid pid prog dir ed =
+  let integ = cfgTermIntegration (edConfig ed) && isJust (shellKind prog)
+  in modifyPanel (mapTermId tid (\t -> t { tmStatus = TSRunning pid, tmShell = prog, tmCwd = dir, tmInteg = integ })) ed
 
 termSpawnFailed :: Int -> String -> Editor -> Editor
 termSpawnFailed tid why ed =
@@ -528,10 +533,13 @@ termOutputEv now tid bytes ed = case termById tid (edTerm ed) of
     applyEvent t ev = case ev of
       VtCwd d -> t { tmCwd = d, tmCwdOsc = True }
       _ -> t
+    -- (a mark that changed nothing, such as a D with no command running,
+    -- is not reported)
     applyMark (t, acc) (l, m) =
       let bs = blockMark maxBlocks now l m (tmBlocks t)
           t' = t { tmBlocks = bs }
-      in (t', maybe acc (\b -> (m, b) : acc) (Seq.lookup 0 bs))
+          newest = Seq.lookup 0 bs
+      in (t', if newest == Seq.lookup 0 (tmBlocks t) then acc else maybe acc (\b -> (m, b) : acc) newest)
 
 -- | A terminal's child exited with this status (128+n for signal n).
 termExited :: Int -> Int -> Editor -> Editor
@@ -716,9 +724,10 @@ termHover t ml ed = case ml of
 -- which opens the file it names (through the usual open, so a PDF, a
 -- picture or a table lands in its view) at the line it gives.
 termOpenLink :: Terminal -> (Int, Int, Int, LinkTarget) -> Editor -> (Editor, [Effect])
-termOpenLink t (line, from, to, tgt) ed = case tgt of
-  LinkUrl u -> (setStatus ("Opening " <> u) ed { edHoverUrl = Nothing }, [EffOpenUrl (T.unpack u)])
+termOpenLink t (line, from, to, tgt) ed0 = case tgt of
+  LinkUrl u -> (setStatus ("Opening " <> u) ed, [EffOpenUrl (T.unpack u)])
   LinkPath{} -> (ed, [EffTermLink (LinkReq LinkOpen (tmId t) line from to (tmCwd t) tgt)])
+  where ed = modifyPanel (\p -> p { tpCouple = (tpCouple p) { pcHover = Nothing } }) ed0 { edHoverUrl = Nothing }
 
 -- | The driver's answer to a hover: the file a path names (absolute), or
 -- that there is none. Dropped when the pointer has moved on.

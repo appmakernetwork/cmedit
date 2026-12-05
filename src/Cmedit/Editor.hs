@@ -1809,7 +1809,12 @@ runAction a ed0 =
       -- document, so the keys go back to it.
       ed = if edFocus ed1 == FTerm && a `notElem` (termActions ++ termKeepActions)
              then ed1 { edFocus = docFocus ed1 } else ed1
-  in if a `elem` termActions then termAction a ed
+  in if a `elem` coupleActions then coupleAction a ed
+     else if a `elem` termActions then termAction a ed
+     -- With errors read from terminal output, Next/Previous Problem walks
+     -- them from any view (it opens their files), not only from text.
+     else if a `elem` [MANextProblem, MAPrevProblem] && termProblemsAvailable ed
+       then problemJump (if a == MANextProblem then 1 else -1) ed
      else if a == MAExit then termQuitGate ed
      else if edFocus ed == FTerm && a == MACopy then termCopy ed
      else if edFocus ed == FTerm && a == MAPaste then (ed, [EffPaste])
@@ -4479,6 +4484,7 @@ handleCsvNav key v ed = case key of
           | otherwise  -> runAction MAFindNext ed
   KFn 4 _ -> runAction MAFindInFiles ed
   KFn 6 _ -> runAction MAReplaceInFiles ed
+  KFn 8 m -> runAction (if hasShift m then MAPrevProblem else MANextProblem) ed
   KCtrlChar 'z' -> noEff (csvModUndo (Csv.undo v) ed)
   KCtrlChar 'y' -> noEff (csvModUndo (Csv.redo v) ed)
   -- Copy/cut use the rectangular selection (a mini-CSV) or just the cell.
