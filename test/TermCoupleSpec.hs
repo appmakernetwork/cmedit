@@ -282,7 +282,7 @@ hubBlockTests check = do
     (fmap snd (termGridOf lo) == Just (loCols lo - loVBarW lo - 1))
   let (ok, _) = ran 1 "true" "" 0 sh
       (bad, effs) = ran 3 "make" "x.c:3:5: error: boom\r\n" 2 ok
-      Just t = activeTerm (edTerm bad)
+      t = actT bad
       bs = toList (tmBlocks t)
   check "hub: marks make blocks" (length bs == 3)
   case bs of
@@ -306,15 +306,22 @@ hubBlockTests check = do
   -- jumps: with the prompts scrolled off, back to the last command's
   let (long, _) = ran 7 "seq 60" (BS.concat [ "n\r\n" | _ <- [1 .. 60 :: Int] ]) 0 bad
       up = termJumpCmd (-1) long
-      Just tu = activeTerm (edTerm up)
+      tu = actT up
   check "hub: jumping back scrolls to a prompt" (tmScroll tu > 0 && "seq 60" `T.isInfixOf` edStatus up)
+  check "hub: the failed command is marked on the scroll bar" (not (null (termFailMarks long)))
   check "hub: and on to the live screen" (maybe (-1) tmScroll (activeTerm (edTerm (termJumpCmd 1 (termJumpCmd 1 up)))) == 0)
   -- a click on a mark selects that command's output
-  let Just tb = activeTerm (edTerm bad)
+  let tb = actT bad
       markRow = head [ r | (r, g, _) <- termGutterMarks tb 20, g == '\x2717' ]
       clicked = feedK bad [ KMouse (MouseEvent MBLeft 0 (loPanelTop lo + 1 + markRow) True False noMods 1 Nothing) ]
   check "hub: a click on a cross selects the output"
     ((activeTerm (edTerm clicked) >>= \x -> tmSel x >>= selText (tmScreen x)) == Just "x.c:3:5: error: boom")
+
+-- | The active terminal of an editor that has one.
+actT :: Editor -> Terminal
+actT ed = case activeTerm (edTerm ed) of
+  Just t -> t
+  Nothing -> error "no active terminal"
 
 hubErrorTests :: (String -> Bool -> IO ()) -> IO ()
 hubErrorTests check = do

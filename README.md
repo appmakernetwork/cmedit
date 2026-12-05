@@ -342,6 +342,15 @@ escape sequences and the POSIX `termios` API.
   shows its message. **F8** (or Find ▸ Next Problem) cycles through them.
   File ▸ Settings has a **Linting** section with a master switch and a row
   per linter showing install status and, if missing, the install command.
+- **The terminal panel works with your documents**: with bash, zsh or fish
+  each finished command gets a ✓/✗ mark (Ctrl+Shift+↑/↓ jump between
+  commands); file names and URLs in the output open on Ctrl+Click; compiler
+  errors from a failed command join the problem list (F8/Shift+F8 walk them
+  across files); `cmedit file`, `$EDITOR` (`git commit` waits for the tab to
+  close) and `cmd | cmedit -` open here instead of nesting an editor, over a
+  private socket that can only open files and show text. Send Selection,
+  Edit ▸ Filter Selection Through Command, Rerun on Save and Open Output as
+  Document carry text both ways.
 - **Navigation history (Alt+←/→)**: every long-distance jump — Go to Line,
   find, Go to Definition, a search result, a bracket jump, Ctrl+Home/End,
   opening or switching files — records where you were; Alt+Left walks back
@@ -609,6 +618,10 @@ are in [`docs/architecture/`](docs/architecture/README.md).
 | `Cmedit.EditorFind` | Find/replace engine, live match feedback, workspace search model |
 | `Cmedit.Editor` | The dispatch hub: `update`, key/mouse handlers, menus (re-exports the rest) |
 | `Cmedit.Menu` / `Cmedit.Dialog` | Menu and dialog data + pure helpers |
+| `Cmedit.EditorCouple` | The terminal panel's coupling in the hub: finished commands, control-socket requests, errors → problems, Send/Filter, Rerun on Save, output as a document |
+| `Cmedit.TermCouple` | Pure coupling model: command blocks from shell marks, link and error recognition in output, `cmedit` client arguments |
+| `Cmedit.ShellInteg` | Shell-integration snippets for bash/zsh/fish and how to start each shell with them |
+| `Cmedit.CtlProto` / `Cmedit.CtlClient` | The control socket's wire format (open a path or show text, nothing else) and the client a `cmedit` inside the panel runs |
 | `Cmedit.Browser` | Lazy file-tree model for the Open dialog |
 | `Cmedit.Search` | Workspace find/replace model: matching, globs, result tree |
 | `Cmedit.DocText` | Reading-view documents flattened to searchable text, each line addressed by page/chapter/paragraph/cell |
