@@ -39,6 +39,7 @@ import HintBarSpec (hintBarSpec)
 import TermPanelSpec (termPanelSpec)
 import PtySpec (ptySpec)
 import VtKeysSpec (vtKeysSpec)
+import VtSpec (vtSpec)
 import TermStatsSpec (termStatsSpec)
 import TermCoupleSpec (termCoupleSpec)
 import RenderCacheSpec (renderCacheSpec)
@@ -10445,6 +10446,7 @@ main = do
   termPanelSpec check
   ptySpec check
   vtKeysSpec check
+  vtSpec check
   termStatsSpec check
   termCoupleSpec check
   renderCacheSpec check
