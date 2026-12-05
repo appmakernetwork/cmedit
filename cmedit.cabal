@@ -54,9 +54,11 @@ library
                       Cmedit.EditorDoc
                       Cmedit.EditorFind
                       Cmedit.EditorTerm
+                      Cmedit.EditorCouple
                       Cmedit.Editor
                       Cmedit.TermTypes
                       Cmedit.TermPanel
+                      Cmedit.TermCouple
                       Cmedit.TermDrv
                       Cmedit.VtScreen
                       Cmedit.VtKeys
@@ -64,6 +66,7 @@ library
                       Cmedit.TermReport
                       Cmedit.ShellInteg
                       Cmedit.CtlProto
+                      Cmedit.CtlClient
                       Cmedit.ProcStat
                       Cmedit.Menu
                       Cmedit.Dialog
@@ -212,6 +215,7 @@ test-suite cmedit-test
                       ImageTransformSpec
                       HintBarSpec
                       TermPanelSpec
+                      TermCoupleSpec
                       PtySpec
                       VtKeysSpec
                       TermStatsSpec

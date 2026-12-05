@@ -2873,27 +2873,50 @@ drawTermPanel th ed lo arr = do
           (_, vCols) = vtSize scr
           sel = tmSel t >>= selBounds scr
           blank = Cell ' ' (thText th)
+          gut = loTermGutter lo
+          marks = termGutterMarks t gRows
       forM_ [0 .. gRows - 1] $ \r -> do
         let sr = top + 1 + r
             cells = take gCols (vtViewCells scr off r)
             absL = viewLine t r
             span' = sel >>= selSpanOn vCols absL
-        forM_ (zip [0 ..] cells) $ \(c, cell) -> do
-          let inSel = maybe False (\(a, b) -> c >= a && c < b) span'
-          putCell arr cols rows sr c (if inSel then cell { cellStyle = thSelection th } else cell)
-        forM_ [length cells .. gCols - 1] $ \c -> putCell arr cols rows sr c blank
+            hov = termHoverSpan ed t r
+        forM_ (zip [0 ..] cells) $ \(c, cell0) -> do
+          -- the child's OSC 8 targets stay here (plan 0046 §9): the
+          -- hyperlink is the panel's to follow ('termLinkAt'), never
+          -- passed on to the real terminal
+          let cell = cell0 { cellLink = Nothing }
+              inSel = maybe False (\(a, b) -> c >= a && c < b) span'
+              inHov = maybe False (\(a, b) -> c >= a && c < b) hov
+              st | inSel = thSelection th
+                 | otherwise = cellStyle cell
+              st' = if inHov then st { styleAttr = styleAttr st .|. attrUnderline } else st
+          putCell arr cols rows sr (c + gut) cell { cellStyle = st' }
+        forM_ [length cells .. gCols - 1] $ \c -> putCell arr cols rows sr (c + gut) blank
+        -- the command-mark gutter
+        when (gut > 0) $ putCell arr cols rows sr 0 $ case [ (g, f) | (mr, g, f) <- marks, mr == r ] of
+          ((g, f) : _) -> Cell g (Style (case f of Just True -> Red; Just False -> Green; Nothing -> Yellow)
+                                        (styleBg (thText th)) attrBold)
+          [] -> blank
       -- The cursor of a terminal that does not have the keys: a dim block.
       case vtCursor scr of
         Just (cr, cc) | not focused, termAlive t, vmCursorVisible (vtModes scr)
                       , cr + min off (maxScroll t) < gRows, cc < gCols -> do
           let sr = top + 1 + cr + min off (maxScroll t)
-              i = sr * cols + cc
+              i = sr * cols + cc + gut
           when (sr < rows) $ do
             cell <- readArray arr i
             let st = cellStyle cell
             writeArray arr i cell { cellStyle = st { styleAttr = styleAttr st .|. attrReverse .|. attrDim } }
         _ -> pure ()
       maybe (pure ()) (drawVScroll th arr cols rows) (termScrollBar ed)
+      -- failed commands, marked on the scroll bar
+      case termScrollBar ed of
+        Just (bc, _, _, _, _) -> forM_ (termFailMarks ed) $ \br -> do
+          let i = br * cols + bc
+          cell <- readArray arr i
+          writeArray arr i cell { cellStyle = (cellStyle cell) { styleFg = Red } }
+        Nothing -> pure ()
     (Nothing, Just (gRows, _)) ->
       forM_ [0 .. gRows - 1] $ \r -> fillRow arr cols rows (top + 1 + r) (thText th)
     _ -> pure ()
@@ -3607,7 +3630,7 @@ computeCursor ed lo = case edFocus ed of
     (r, c) <- vtCursor (tmScreen t)
     let r' = r + min (tmScroll t) (maxScroll t)
     if termAlive t && vmCursorVisible (vtModes (tmScreen t)) && r' < gRows && c < gCols
-      then Just (loPanelTop lo + 1 + r', c) else Nothing
+      then Just (loPanelTop lo + 1 + r', c + loTermGutter lo) else Nothing
   FBrowser -> Nothing
   FExplorer -> Nothing
   FDefPick -> Nothing

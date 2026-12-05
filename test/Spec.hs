@@ -40,6 +40,7 @@ import TermPanelSpec (termPanelSpec)
 import PtySpec (ptySpec)
 import VtKeysSpec (vtKeysSpec)
 import TermStatsSpec (termStatsSpec)
+import TermCoupleSpec (termCoupleSpec)
 import RenderCacheSpec (renderCacheSpec)
 import DocModelSpec (docModelSpec)
 import TextShapeSpec (textShapeSpec)
@@ -10445,6 +10446,7 @@ main = do
   ptySpec check
   vtKeysSpec check
   termStatsSpec check
+  termCoupleSpec check
   renderCacheSpec check
   docModelSpec check
   textShapeSpec check

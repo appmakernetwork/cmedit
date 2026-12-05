@@ -33,6 +33,7 @@ module Cmedit.Term
   , statEntry
     -- * Private files
   , setPrivateMode
+  , setPrivateFileMode
     -- * Local graphics transfer (kitty t=s / t=t)
   , KittyLocalKind(..)
   , writeKittyLocal
@@ -293,6 +294,9 @@ statEntry path = handle (\(_ :: SomeException) -> pure Nothing) $ do
 -- no @#ifdef@ around the journal directory.
 setPrivateMode :: FilePath -> IO ()
 setPrivateMode _ = pure ()
+
+setPrivateFileMode :: FilePath -> IO ()
+setPrivateFileMode _ = pure ()
 
 ------------------------------------------------------------------------------
 -- Local graphics transfer (kitty t=t auto-deleted temporary file)

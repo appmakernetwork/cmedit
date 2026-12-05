@@ -87,6 +87,7 @@ import qualified Data.ByteString as BS
 
 import Cmedit.ConfigFile (KeySpec(..))
 import Cmedit.History (pushHist)
+import Cmedit.TermCouple (CmdBlock(..), PanelCouple, emptyCouple)
 import Cmedit.TermStats (TermStats, emptyStats)
 import Cmedit.TermTypes
 import Cmedit.Types
@@ -120,10 +121,13 @@ data TermPanel = TermPanel
     -- ^ This platform has pseudo-terminals ('ptySupported', set by the
     -- driver at startup). Without them the panel's entries are pruned and
     -- only the host split is offered.
+  , tpCouple :: !PanelCouple
+    -- ^ The coupling to the editor (phase H2): link hover, errors from
+    -- output, @cmedit --wait@ clients, rerun on save.
   } deriving (Show)
 
 emptyPanel :: TermPanel
-emptyPanel = TermPanel False False Nothing False Seq.empty 0 1 Nothing Nothing True
+emptyPanel = TermPanel False False Nothing False Seq.empty 0 1 Nothing Nothing True emptyCouple
 
 -- | Bound on open terminals (tabs).
 maxTerminals :: Int
@@ -164,16 +168,6 @@ data TermStatus
   | TSFailed !Text      -- ^ The spawn failed: why.
   deriving (Eq, Show)
 
--- | One command, from shell-integration marks (plan 0046 §6.3; filled in
--- phase H2). Lines are absolute.
-data CmdBlock = CmdBlock
-  { cbPrompt :: !Int
-  , cbOutput :: !(Maybe Int)
-  , cbEnd    :: !(Maybe Int)
-  , cbExit   :: !(Maybe Int)
-  , cbCmd    :: !(Maybe Text)
-  } deriving (Eq, Show)
-
 -- | Bound on remembered command blocks per terminal (newest first).
 maxBlocks :: Int
 maxBlocks = 2000
@@ -190,6 +184,7 @@ data Terminal = Terminal
   , tmStats    :: !TermStats      -- ^ Process statistics (phase H3).
   , tmBlocks   :: !(Seq CmdBlock) -- ^ Command blocks, newest first, at most 'maxBlocks' (phase H2).
   , tmActivity :: !Bool           -- ^ Output arrived while this tab was not showing.
+  , tmCwdOsc   :: !Bool           -- ^ 'tmCwd' came from the shell (OSC 7), so it follows @cd@ (phase H2).
   }
 
 -- The emulator and statistics have no Show of their own to promise.
@@ -209,7 +204,7 @@ mkTerminal tid cap shell cwd (rows, cols) = Terminal
   { tmId = tid, tmShell = shell, tmCwd = cwd, tmTitle = T.empty
   , tmScreen = newVtScreen (clampScrollback cap) (max 1 rows) (max 1 cols)
   , tmScroll = 0, tmSel = Nothing, tmStatus = TSStarting
-  , tmStats = emptyStats 200, tmBlocks = Seq.empty, tmActivity = False }
+  , tmStats = emptyStats 200, tmBlocks = Seq.empty, tmActivity = False, tmCwdOsc = False }
 
 termAlive :: Terminal -> Bool
 termAlive t = case tmStatus t of

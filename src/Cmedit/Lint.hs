@@ -9,7 +9,7 @@
 -- the renderer draws the squiggles from 'diagSpans'.
 module Cmedit.Lint
   ( LinterId(..), Linter(..), Severity(..), Diag(..), LintAvail
-  , linters, linterById, lintersForPath
+  , linters, linterById, lintersForPath, terminalSource
   , parseLintOutput, diagSpans, diagAt
   , maxDiagsPerFile
   , mayFetchTool, versionUnchecked
@@ -23,6 +23,11 @@ import qualified Data.Text as T
 -- | The linters we know how to run and parse. 'Ord'/'Enum'/'Bounded' let the
 -- config and settings UI iterate the whole set generically.
 data LinterId = LRuff | LFlake8 | LEslint | LStylelint | LPyright | LShellcheck
+  | LTerminal
+    -- ^ Not a linter: locations read from the terminal panel's output (a
+    -- compiler's, a test runner's). Deliberately absent from 'linters', so it
+    -- has no config key, Settings row or run; a lint pass keeps these
+    -- ('Cmedit.EditorState.lintResults') and the panel replaces them.
   deriving (Eq, Ord, Show, Enum, Bounded)
 
 -- | Diagnostic severity. The 'Ord' instance is deliberately most-severe-first
@@ -140,9 +145,20 @@ linters =
            , linSupersededBy = Nothing, linDefaultOn = True, linNodeTool = False }
   ]
 
--- | Total table lookup (the table covers every constructor).
+-- | Total table lookup (the table covers every constructor but
+-- 'LTerminal', which gets 'terminalSource').
 linterById :: LinterId -> Linter
-linterById i = head [ l | l <- linters, linId l == i ]
+linterById i = case [ l | l <- linters, linId l == i ] of
+  (l : _) -> l
+  [] -> terminalSource
+
+-- | The source of diagnostics read from terminal output, named like a tool
+-- in the status bar ("terminal: 3E 0W") and never run.
+terminalSource :: Linter
+terminalSource = Linter
+  { linId = LTerminal, linName = "terminal", linExts = [], linCmd = ""
+  , linArgs = const [], linStdin = False, linInstall = ""
+  , linSupersededBy = Nothing, linDefaultOn = False, linNodeTool = False }
 
 -- | The extension of a path, lowercased, including the leading dot ("" if none).
 -- A local @takeExtension@ so the module stays free of System.FilePath: strip any
@@ -261,6 +277,7 @@ interpret LShellcheck rest =
                       Nothing -> (msg0, "")
   in (sev, code, msg)
 interpret LPyright rest = (SevWarning, "", rest)   -- unused: pyright has its own parser
+interpret LTerminal rest = (SevError, "", rest)   -- unused: never run
 
 -- | Pyright emits its own text format: @  /path/file.py:12:5 - error: Message@.
 -- Trim leading spaces, find @:\<digits\>:\<digits\> - @, read the severity word

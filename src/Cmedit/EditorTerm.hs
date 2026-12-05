@@ -22,13 +22,15 @@ module Cmedit.EditorTerm where
 
 import qualified Data.ByteString as BS
 import Data.Foldable (toList)
-import Data.Maybe (fromMaybe, isJust, isNothing)
+import Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe)
+import qualified Data.Sequence as Seq
 import qualified Data.Text as T
 import System.FilePath (isAbsolute, takeDirectory)
 
 import Cmedit.ConfigFile (Config(..))
 import Cmedit.Dialog
 import Cmedit.Menu (MenuAction(..))
+import Cmedit.TermCouple
 import Cmedit.TermPanel
 import Cmedit.TermTypes
 import Cmedit.Types
@@ -203,6 +205,8 @@ termAction a ed = case a of
   MAClearScrollback  -> noEff (modifyPanel (mapActive clearScrollback) ed)
   MATermInterrupt    -> signalActive PSInt ed
   MATermKill         -> signalActive PSKill ed
+  MATermPrevCmd      -> noEff (termJumpCmd (-1) ed)
+  MATermNextCmd      -> noEff (termJumpCmd 1 ed)
   _ | a `elem` termPendingActions -> noEff (setStatus "Not available yet" ed)
   _ -> noEff ed
 
@@ -211,24 +215,34 @@ termAction a ed = case a of
 termFocusActions :: [MenuAction]
 termFocusActions =
   [ MANewTerminal, MANextTerminal, MAPrevTerminal, MAMaximiseTerminal, MAClearScrollback
-  , MATermInterrupt, MATermKill ]
+  , MATermInterrupt, MATermKill, MATermPrevCmd, MATermNextCmd ]
 
 -- | Every terminal action ('runAction' sends these to 'termAction').
 termActions :: [MenuAction]
 termActions =
   [ MAToggleTerminal, MANewTerminal, MACloseTerminal, MANextTerminal, MAPrevTerminal
   , MAMaximiseTerminal, MAHideTerminal, MAClearScrollback, MATermInterrupt, MATermKill
-  , MATermSendSelection, MATermOpenOutput, MATermActivity, MAHostSplit ]
+  , MATermSendSelection, MATermOpenOutput, MATermActivity, MAHostSplit
+  , MATermPrevCmd, MATermNextCmd, MATermOpenScrollback, MATermErrors, MATermRerun ]
 
--- | Menu slots for phases H2 and H3, pruned until they are wired.
+-- | Menu slots for phase H3, pruned until they are wired.
 termPendingActions :: [MenuAction]
-termPendingActions = [MATermSendSelection, MATermOpenOutput, MATermActivity]
+termPendingActions = [MATermActivity]
+
+-- | The coupling's actions ("Cmedit.EditorCouple.coupleAction"); the
+-- Terminal menu's are also in 'termActions'.
+coupleActions :: [MenuAction]
+coupleActions =
+  [ MATermSendSelection, MATermOpenOutput, MATermOpenScrollback, MATermErrors, MATermRerun
+  , MAFilterSelection ]
 
 -- | Should the Terminal menu offer this action now?
 termEntryWanted :: Editor -> MenuAction -> Bool
 termEntryWanted ed a
   | a `elem` termPendingActions = False
   | a == MAHostSplit = True
+  -- runs the system shell, not a pty: offered wherever text can change
+  | a == MAFilterSelection = bufferShowing ed && not (edReadOnly ed)
   | not (tpAvailable tp) = False
   | otherwise = case a of
       MAToggleTerminal   -> True
@@ -241,11 +255,28 @@ termEntryWanted ed a
       MAClearScrollback  -> hasTerm
       MATermInterrupt    -> alive
       MATermKill         -> alive
+      MATermPrevCmd      -> hasBlocks
+      MATermNextCmd      -> hasBlocks
+      MATermSendSelection -> bufferShowing ed
+      MATermOpenOutput   -> hasTerm
+      MATermOpenScrollback -> hasTerm
+      MATermErrors       -> hasTerm || not (null (pcErrors (tpCouple tp)))
+      MATermRerun        -> isJust (pcRerun (tpCouple tp))
+                              || maybe False (isJust . (>>= cbCmd) . lastFinished . tmBlocks) (activeTerm tp)
       _                  -> True
   where
     tp = edTerm ed
     hasTerm = isJust (activeTerm tp)
     alive = maybe False termAlive (activeTerm tp)
+    hasBlocks = maybe False (not . Seq.null . tmBlocks) (activeTerm tp)
+
+-- | The active document shows its text buffer (not a table, picture,
+-- pager or reading view): there is text to send or filter.
+bufferShowing :: Editor -> Bool
+bufferShowing ed =
+  isNothing (edCsv ed) && isNothing (edImage ed) && isNothing (edPager ed)
+    && isNothing (edRtf ed) && isNothing (edPdf ed) && isNothing (edSheets ed)
+    && isNothing (edDocx ed)
 
 switchTerm :: Int -> Editor -> Editor
 switchTerm d ed = modifyPanel (cycleActive d) ed
@@ -278,6 +309,8 @@ handleTermKey key ed = case activeTerm (edTerm ed) of
       KEnd m      | modShift m, not (modCtrl m), not (modAlt m) -> noEff (modifyPanel (mapActive snapLive) ed)
       KPageUp m   | modCtrl m, not (modShift m) -> noEff (switchTerm (-1) ed)
       KPageDown m | modCtrl m, not (modShift m) -> noEff (switchTerm 1 ed)
+      KArrow DUp m   | modCtrl m, modShift m, not (modAlt m), not (Seq.null (tmBlocks t)) -> noEff (termJumpCmd (-1) ed)
+      KArrow DDown m | modCtrl m, modShift m, not (modAlt m), not (Seq.null (tmBlocks t)) -> noEff (termJumpCmd 1 ed)
       KCtrlChar 'c' | Just txt <- tmSel t >>= selText (tmScreen t) -> termCopyText txt ed
       KResize   -> noEff ed
       KFocus _  -> noEff ed
@@ -355,10 +388,23 @@ termMouse me ed
         | press MBLeft, Just (bc, top, h, total, _) <- termScrollBar ed, meCol me == bc ->
             let ed1 = barTo (meRow me - top) h total t ed
             in noEff (modifyPanel (\p -> p { tpDrag = Just DragBar }) ed1)
+        -- the command-mark gutter: a click selects that command's output,
+        -- the pointer over a mark tells what ran
+        | meCol me < gut, press MBLeft ->
+            noEff (focusOnly (maybe ed (`selectBlockOutput` ed) (blockOnRow t gridRow)))
+        | meCol me < gut, not (mePressed me) || meDrag me, meButton me == MBNone ->
+            case blockOnRow t gridRow of
+              Just b | isJust (cbOutput b) -> noEff (setStatus (blockSummary 0 b) ed)
+              _ -> noEff ed
+        -- links in the output: the pointer over one says so, Ctrl+Click opens it
+        | press MBLeft, modCtrl (meMods me), Just l <- termLinkAt t gridRow (meCol me - gut) ->
+            termOpenLink t l (focusOnly ed)
         | childWantsMouse t me, Just bs <- encodeMouse (vtModes (tmScreen t)) (gridEvent me) ->
             -- (a press focuses the panel too)
             let ed1 = if mePressed me && not (meDrag me) then focusOnly ed else ed
             in (ed1, [EffTermWrite (tmId t) bs])
+        | meButton me == MBNone, not (mePressed me) || meDrag me ->
+            termHover t (termLinkAt t gridRow (meCol me - gut)) ed
         | meButton me == MBWheelUp   -> noEff (modifyPanel (mapActive (scrollBy 3)) ed)
         | meButton me == MBWheelDown -> noEff (modifyPanel (mapActive (scrollBy (-3))) ed)
         | press MBLeft ->
@@ -376,8 +422,10 @@ termMouse me ed
   where
     lo = computeLayout ed
     press b = mePressed me && not (meDrag me) && meButton me == b
-    gridEvent e = e { meRow = meRow e - loPanelTop lo - 1 }
-    gridPoint t = (viewLine t (clampRow (meRow me - loPanelTop lo - 1)), max 0 (meCol me))
+    gut = loTermGutter lo
+    gridRow = meRow me - loPanelTop lo - 1
+    gridEvent e = e { meRow = meRow e - loPanelTop lo - 1, meCol = max 0 (meCol e - gut) }
+    gridPoint t = (viewLine t (clampRow (meRow me - loPanelTop lo - 1)), max 0 (meCol me - gut))
     clampRow r = max 0 (min (loPanelH lo - 2) r)
 
 -- | A press on the header: a tab, a button, the key hint; elsewhere it
@@ -418,7 +466,7 @@ termDragMove me ed = case tpDrag (edTerm ed) of
           t1 | r < 0 = scrollBy 1 t
              | r >= rows = scrollBy (-1) t
              | otherwise = t
-          p = (viewLine t1 (max 0 (min (rows - 1) r)), max 0 (meCol me))
+          p = (viewLine t1 (max 0 (min (rows - 1) r)), max 0 (meCol me - loTermGutter lo))
           t2 = t1 { tmSel = fmap (selExtend p) (tmSel t1) }
       in noEff (modifyPanel (mapActive (const t2)) ed)
   Just DragBar -> case (activeTerm (edTerm ed), termScrollBar ed) of
@@ -457,20 +505,33 @@ termSpawnFailed tid why ed =
 -- to the child, a bell rings once per batch, the rest is dropped here
 -- (plan 0046 §9: nothing the child sends reaches the real terminal).
 termOutput :: Int -> BS.ByteString -> Editor -> (Editor, [Effect])
-termOutput tid bytes ed = case termById tid (edTerm ed) of
-  Nothing -> noEff ed
+termOutput tid bytes ed = let (e, effs, _) = termOutputEv 0 tid bytes ed in (e, effs)
+
+-- | 'termOutput' with the monotonic time the output arrived: shell marks
+-- become command blocks ('blockMark', which keeps their start and end
+-- times), and each mark comes back with the block it left newest, for the
+-- coupling ("Cmedit.EditorCouple.termOutputAt") to act on.
+termOutputEv :: Double -> Int -> BS.ByteString -> Editor -> (Editor, [Effect], [(ShellMark, CmdBlock)])
+termOutputEv now tid bytes ed = case termById tid (edTerm ed) of
+  Nothing -> (ed, [], [])
   Just t0 ->
     let showing = termShowing ed && fmap tmId (activeTerm (edTerm ed)) == Just tid
         (t1, evs) = feedTerm showing bytes t0
         t2 = foldl applyEvent t1 evs
+        (t3, marks) = foldl applyMark (t2, []) [ (l, m) | VtMark l m <- evs ]
         replies = BS.concat [ b | VtReply b <- evs ]
         bell = [ EffBell | any (== VtBell) evs, showing ]
-    in ( modifyPanel (mapTermId tid (const t2)) ed
-       , [ EffTermWrite tid replies | not (BS.null replies) ] ++ bell )
+    in ( modifyPanel (mapTermId tid (const t3)) ed
+       , [ EffTermWrite tid replies | not (BS.null replies) ] ++ bell
+       , reverse marks )
   where
     applyEvent t ev = case ev of
-      VtCwd d -> t { tmCwd = d }
+      VtCwd d -> t { tmCwd = d, tmCwdOsc = True }
       _ -> t
+    applyMark (t, acc) (l, m) =
+      let bs = blockMark maxBlocks now l m (tmBlocks t)
+          t' = t { tmBlocks = bs }
+      in (t', maybe acc (\b -> (m, b) : acc) (Seq.lookup 0 bs))
 
 -- | A terminal's child exited with this status (128+n for signal n).
 termExited :: Int -> Int -> Editor -> Editor
@@ -534,3 +595,149 @@ termConfirm kind btn ed = case kind of
 -- anyway; this is for tests and the report).
 liveTermIds :: Editor -> [Int]
 liveTermIds ed = [ tmId t | t <- toList (tpTerms (edTerm ed)), termAlive t ]
+
+------------------------------------------------------------------------------
+-- Command blocks (phase H2)
+
+-- | Scroll the active terminal so the previous (@-1@) or next (@1@)
+-- command's prompt is the top row; past the last one the view returns to
+-- the live screen.
+termJumpCmd :: Int -> Editor -> Editor
+termJumpCmd dir ed = case activeTerm (edTerm ed) of
+  Nothing -> ed
+  Just t ->
+    let scr = tmScreen t
+        top = viewLine t 0
+        prompts = [ b | b <- toList (tmBlocks t), cbPrompt b >= vtFirstAbs scr ]
+        target | dir < 0 = listToMaybe [ b | b <- prompts, cbPrompt b < top ]
+               | otherwise = listToMaybe (reverse [ b | b <- prompts, cbPrompt b > top ])
+        scrollTo b x = x { tmScroll = max 0 (min (maxScroll x) (liveTop scr - cbPrompt b)) }
+    in case target of
+         Just b -> setStatus (blockSummary 0 b) (modifyPanel (mapActive (scrollTo b)) ed)
+         Nothing | dir > 0 -> setStatus "The latest command" (modifyPanel (mapActive snapLive) ed)
+                 | otherwise -> setStatus "No earlier command in the scrollback" ed
+
+-- | The command block whose prompt is on a row of the panel's grid.
+blockOnRow :: Terminal -> Int -> Maybe CmdBlock
+blockOnRow t r = blockAt (viewLine t r) (tmBlocks t)
+
+-- | A click on a block's mark selects its output (whole lines).
+selectBlockOutput :: CmdBlock -> Editor -> Editor
+selectBlockOutput b ed = case (cbOutput b, cbEnd b) of
+  (Just o, Just e) | e > o ->
+    setStatus (blockSummary 0 b <> " \x2014 output selected (Ctrl+C copies)")
+      (modifyPanel (mapActive (\t -> t { tmSel = Just (TermSel (o, 0) (e - 1, 0) SelLine) })) ed)
+  (Just _, Nothing) -> setStatus (blockSummary 0 b) ed
+  _ -> setStatus (blockSummary 0 b <> " \x2014 no output") ed
+
+-- | The panel's gutter marks for the rows it shows: (grid row, glyph,
+-- failed?) per command block whose prompt is on screen. ✓ success, ✗
+-- failure, ● running, · finished with no status.
+termGutterMarks :: Terminal -> Int -> [(Int, Char, Maybe Bool)]
+termGutterMarks t rows =
+  let top = viewLine t 0
+      bs = blocksInView top (top + rows - 1) (tmBlocks t)
+      glyph b | blockRunning b = Just ('\x25cf', Nothing)
+              | isNothing (cbOutput b) = Nothing
+              | otherwise = case cbExit b of
+                  Just 0 -> Just ('\x2713', Just False)
+                  Just _ -> Just ('\x2717', Just True)
+                  Nothing -> Just ('\x00b7', Just False)
+  in [ (cbPrompt b - top, g, f) | b <- bs, Just (g, f) <- [glyph b] ]
+
+-- | Rows of the panel's scroll bar that mark a failed command.
+termFailMarks :: Editor -> [Int]
+termFailMarks ed = case (activeTerm (edTerm ed), termScrollBar ed) of
+  (Just t, Just (_, top, h, total, _)) | total > 0 ->
+    let first = vtFirstAbs (tmScreen t)
+        rowOf l = top + min (h - 1) (((l - first) * h) `div` total)
+    in dedupe [ rowOf (cbPrompt b) | b <- toList (tmBlocks t), blockFailed b, cbPrompt b >= first ]
+  _ -> []
+  where dedupe = foldr (\x acc -> if x `elem` take 1 acc then acc else x : acc) []
+
+------------------------------------------------------------------------------
+-- Links in output (phase H2)
+
+-- | The link under a cell of the grid: an OSC 8 hyperlink the child drew
+-- (a @file:@ or http(s) target; its cells are never sent on to the real
+-- terminal), else a URL or a path-like word in the line's text
+-- ('linkCandidates'). (absolute line, first cell, cell after the last,
+-- target).
+termLinkAt :: Terminal -> Int -> Int -> Maybe (Int, Int, Int, LinkTarget)
+termLinkAt t r c
+  | r < 0 || c < 0 || r >= fst (gridSize t) = Nothing
+  | otherwise = case osc8 of
+      Just l -> Just l
+      Nothing -> textLink
+  where
+    scr = tmScreen t
+    line = viewLine t r
+    cells = vtViewCells scr (tmScroll t) r
+    osc8 = do
+      cell <- listToMaybe (drop c cells)
+      u <- cellLink cell
+      tgt <- linkFromOsc8 u
+      let same x = cellLink x == Just u
+          from = c - length (takeWhile same (reverse (take c cells)))
+          to = c + length (takeWhile same (drop c cells))
+      pure (line, from, to, tgt)
+    textLink = do
+      (txt, _) <- vtLineText scr line
+      lc <- linkAtCell txt c
+      pure (line, charToCell txt (lcFrom lc), charToCell txt (lcTo lc), lcTarget lc)
+
+-- | What the hover hint says for a link ("Ctrl+Click to open …").
+linkLabel :: LinkTarget -> T.Text
+linkLabel tgt = case tgt of
+  LinkUrl u -> u
+  LinkPath p l c -> T.pack (p ++ maybe "" (\n -> ':' : show n) l ++ maybe "" (\n -> ':' : show n) (l >> c))
+
+-- | The pointer moved over the grid: a URL is a link at once; a path is
+-- one once the driver has found the file ('termLinkResolved'), so a word
+-- that only looks like a path is never underlined.
+termHover :: Terminal -> Maybe (Int, Int, Int, LinkTarget) -> Editor -> (Editor, [Effect])
+termHover t ml ed = case ml of
+  Nothing
+    | isNothing (pcHover pc) -> noEff ed
+    | otherwise -> noEff (setHover Nothing ed { edHoverUrl = Nothing })
+  Just (line, from, to, tgt)
+    | Just h <- pcHover pc, thTid h == tmId t, thLine h == line, thFrom h == from, thTo h == to -> noEff ed
+    | otherwise ->
+        let h = TermHover (tmId t) line from to
+        in case tgt of
+             LinkUrl u -> noEff (setHover (Just (h (Just (HUrl u)))) ed { edHoverUrl = Just u })
+             LinkPath{} -> ( setHover (Just (h Nothing)) ed { edHoverUrl = Nothing }
+                           , [EffTermLink (LinkReq LinkHover (tmId t) line from to (tmCwd t) tgt)] )
+  where
+    pc = tpCouple (edTerm ed)
+    setHover x = modifyPanel (\p -> p { tpCouple = (tpCouple p) { pcHover = x } })
+
+-- | Ctrl+Click on a link: a URL goes to the browser; a path to the driver,
+-- which opens the file it names (through the usual open, so a PDF, a
+-- picture or a table lands in its view) at the line it gives.
+termOpenLink :: Terminal -> (Int, Int, Int, LinkTarget) -> Editor -> (Editor, [Effect])
+termOpenLink t (line, from, to, tgt) ed = case tgt of
+  LinkUrl u -> (setStatus ("Opening " <> u) ed { edHoverUrl = Nothing }, [EffOpenUrl (T.unpack u)])
+  LinkPath{} -> (ed, [EffTermLink (LinkReq LinkOpen (tmId t) line from to (tmCwd t) tgt)])
+
+-- | The driver's answer to a hover: the file a path names (absolute), or
+-- that there is none. Dropped when the pointer has moved on.
+termLinkResolved :: LinkReq -> Maybe FilePath -> Editor -> Editor
+termLinkResolved req found ed = case pcHover (tpCouple (edTerm ed)) of
+  Just h | thTid h == lkTid req, thLine h == lkLine req, thFrom h == lkFrom req, thTo h == lkTo req ->
+    let tgt = case (found, lkTarget req) of
+          (Just p, LinkPath _ l c) -> HFile p l c
+          _ -> HNone
+        ed1 = modifyPanel (\p -> p { tpCouple = (tpCouple p) { pcHover = Just h { thTarget = Just tgt } } }) ed
+    in case tgt of
+         HFile{} -> ed1 { edHoverUrl = Just (linkLabel (lkTarget req)) }
+         _ -> ed1
+  _ -> ed
+
+-- | The hovered link's cells on a grid row, when it is one (for the
+-- underline): (first cell, cell after the last).
+termHoverSpan :: Editor -> Terminal -> Int -> Maybe (Int, Int)
+termHoverSpan ed t r = case pcHover (tpCouple (edTerm ed)) of
+  Just h | thTid h == tmId t, thLine h == viewLine t r, isJust (edHoverUrl ed)
+         , Just tg <- thTarget h, tg /= HNone -> Just (thFrom h, thTo h)
+  _ -> Nothing
