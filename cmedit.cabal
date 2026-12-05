@@ -61,7 +61,10 @@ library
                       Cmedit.VtScreen
                       Cmedit.VtKeys
                       Cmedit.TermStats
-                      Cmedit.PtyShim
+                      Cmedit.TermReport
+                      Cmedit.ShellInteg
+                      Cmedit.CtlProto
+                      Cmedit.ProcStat
                       Cmedit.Menu
                       Cmedit.Dialog
                       Cmedit.Browser
@@ -209,6 +212,9 @@ test-suite cmedit-test
                       ImageTransformSpec
                       HintBarSpec
                       TermPanelSpec
+                      PtySpec
+                      VtKeysSpec
+                      TermStatsSpec
     build-depends:    base, cmedit, bytestring, directory, text, containers, time
     if !os(windows)
         build-depends: unix

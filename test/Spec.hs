@@ -37,6 +37,9 @@ import ImageRetouchSpec (imageRetouchSpec)
 import ImageTransformSpec (imageTransformSpec)
 import HintBarSpec (hintBarSpec)
 import TermPanelSpec (termPanelSpec)
+import PtySpec (ptySpec)
+import VtKeysSpec (vtKeysSpec)
+import TermStatsSpec (termStatsSpec)
 import RenderCacheSpec (renderCacheSpec)
 import DocModelSpec (docModelSpec)
 import TextShapeSpec (textShapeSpec)
@@ -10439,6 +10442,9 @@ main = do
   imageTransformSpec check
   hintBarSpec check
   termPanelSpec check
+  ptySpec check
+  vtKeysSpec check
+  termStatsSpec check
   renderCacheSpec check
   docModelSpec check
   textShapeSpec check

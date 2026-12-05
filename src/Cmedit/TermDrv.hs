@@ -4,9 +4,7 @@
 -- model is "Cmedit.TermPanel" / "Cmedit.EditorTerm"; "Cmedit.App" turns the
 -- panel's effects into calls here and feeds 'TermMsg's back to the editor.
 --
--- The pty calls go through the contract names only ('ptySpawn',
--- 'ptyRead', ...), so the switch from the phase H1 stand-in to
--- "Cmedit.Term" is a change of import.
+-- The pty calls are "Cmedit.Term"'s (package PTY).
 module Cmedit.TermDrv
   ( TermDrv
   , TermMsg(..)
@@ -45,7 +43,7 @@ import System.Info (os)
 import System.Process (readCreateProcessWithExitCode, proc, CreateProcess(..))
 import System.Timeout (timeout)
 
-import Cmedit.PtyShim
+import Cmedit.Term (Pty, ptySupported, ptySpawn, ptyRead, ptyWrite, ptyResize, ptyPid, ptyForeground, ptySignal, ptyReap, ptyClose)
 import Cmedit.TermTypes
 
 -- | What a reader thread (or a host split) tells the main loop.

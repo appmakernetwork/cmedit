@@ -12,8 +12,12 @@ sees a terminal without the kitty keyboard protocol) and checks:
      the header moves the panel's top edge; the maximise button leaves
      the document its three rows; `exit` shows "[exited 0]" and Ctrl+D
      closes the terminal and the panel.
-  b. teardown: a shell running a long `sleep` when the editor quits is
-     gone afterwards (the pty is closed on the way out).
+     After the drag `stty size` in the shell matches the panel's grid (the
+     pty is resized).
+  b. teardown: with a long `sleep` in the foreground, Ctrl+Q asks
+     ("Running Commands"); after Quit the job is gone (the pty is closed
+     on the way out).
+  c. idlequit: an idle shell does not hold up Ctrl+Q.
 
 The shell is /bin/sh with a known prompt, in a throwaway HOME under
 ~/.cache/cmedit-work.
@@ -117,6 +121,13 @@ def scenario_panel():
         drag(s, top, COLS // 2, top - 5)
         new_top = header_row(s)
         check(new_top == top - 5, "drag moved the header from %s to %s, wanted %s" % (top, new_top, top - 5))
+        # the pty follows the panel: the grid under the header, less the
+        # scroll bar column
+        status = next(i for i, l in enumerate(lines(s)) if "Ln " in l and "Col " in l)
+        want = "%d %d" % (status - new_top - 1, COLS - 1)
+        s.type("clear; stty size\r")
+        check(s.until(lambda: want in lines(s), 5),
+              "stty size is not %r after the drag:\n%s" % (want, s.screen.text()))
         # the maximise button: the document keeps menu bar + 3 rows
         row = lines(s)[new_top]
         col = row.find("\u25b4")
@@ -160,9 +171,11 @@ def scenario_teardown():
         s.send(TOGGLE)
         s.pump(0.2)
         s.send(CTRL_Q)
-        if not s.wait_exit(3):
-            # a quit confirmation (a real pty knows the foreground job)
-            s.send(b"\r")
+        # the pty knows the foreground job is not the shell: Quit asks first
+        check(s.wait_screen("Running Commands", 5) and s.screen.has("is running a command"),
+              "no quit confirmation for a running command:\n" + s.screen.text())
+        check(not s.reap(), "the editor quit without asking")
+        s.send(b"\r")
         check(s.wait_exit(5), "editor did not quit:\n" + s.screen.text())
         deadline = time.monotonic() + 3
         left = b"x"
@@ -175,7 +188,23 @@ def scenario_teardown():
         subprocess.run(["pkill", "-f", "sleep " + marker])
 
 
-SCENARIOS = [("panel", scenario_panel), ("teardown", scenario_teardown)]
+def scenario_idlequit():
+    """An idle shell is no reason to ask: Ctrl+Q quits at once."""
+    home = new_home()
+    s = session(home)
+    try:
+        s.pump(0.5)
+        s.send(TOGGLE)
+        check(s.wait_screen(PROMPT.strip(), 10), "no shell prompt")
+        s.send(TOGGLE)
+        s.pump(0.2)
+        s.send(CTRL_Q)
+        check(s.wait_exit(3), "an idle terminal held up the quit:\n" + s.screen.text())
+    finally:
+        s.close()
+
+
+SCENARIOS = [("panel", scenario_panel), ("teardown", scenario_teardown), ("idlequit", scenario_idlequit)]
 
 
 def main():

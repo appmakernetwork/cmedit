@@ -151,7 +151,6 @@ import qualified Cmedit.Zip as Z
 import qualified Cmedit.QuickOpen as Q
 import Cmedit.Term
 import Cmedit.TermDrv
-import Cmedit.PtyShim (ptySupported)
 import Cmedit.VtScreen (vtCursorShape)
 import Cmedit.TextBuffer
 import Cmedit.Types
