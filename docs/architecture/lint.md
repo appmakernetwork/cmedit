@@ -39,7 +39,7 @@ shellcheck). `Cmedit.Lint` is a leaf (ConfigFile imports it for the `lint`
 - `LTerminal` is a `LinterId` that is **not in `linters`**: nothing runs
   it, detection and Settings never see it, `linterById` falls back to
   `terminalSource` (name "terminal"). Its diags come from a terminal
-  command's output (`EditorCouple`, see `ui-chrome.md`, "Terminal panel"),
+  command's output (`EditorCouple`, see `terminal.md`),
   kept per path in `pcErrDiags` and merged into `edDiags` by
   `syncTermDiags` after every batch; a lint pass replaces only its own
   tools' diags (`lintResults` keeps the `LTerminal` ones), so the two

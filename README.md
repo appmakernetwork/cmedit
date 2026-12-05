@@ -616,7 +616,7 @@ are in [`docs/architecture/`](docs/architecture/README.md).
 | `Cmedit.Link` | OSC 8 hyperlink targets: URL recognition in text, `file://` URIs, link ids |
 | `Cmedit.ConfigFile` | The `~/.config/cmedit` config file + persisted recent-files list |
 | `Cmedit.Lint` | External-linter catalogue (ruff/flake8/eslint/stylelint/pyright/shellcheck): invocation + output parsing into diagnostics |
-| `Cmedit.Term` | The platform layer (`platform/{posix,windows}`, one module two implementations): raw mode, window size, resize/terminate wiring, walker stat |
+| `Cmedit.Term` | The platform layer (`platform/{posix,windows}`, one module two implementations): raw mode, window size, resize/terminate wiring, walker stat, ptys and the private control-socket directory (POSIX; stubs on Windows) |
 | `Cmedit.Ansi` | ANSI/VT escape-sequence builders (incl. queries, sync output, scroll regions) |
 | `Cmedit.Caps` | Terminal capability model: probe-reply folding, fingerprints, colour parsing |
 | `Cmedit.Gfx` | Kitty-graphics and sixel encoders (base64, quantiser, RLE) for the pixel image view |
@@ -630,6 +630,14 @@ are in [`docs/architecture/`](docs/architecture/README.md).
 | `Cmedit.EditorFind` | Find/replace engine, live match feedback, workspace search model |
 | `Cmedit.Editor` | The dispatch hub: `update`, key/mouse handlers, menus (re-exports the rest) |
 | `Cmedit.Menu` / `Cmedit.Dialog` | Menu and dialog data + pure helpers |
+| `Cmedit.TermPanel` | The terminal panel's pure model: terminals as tabs, height, focus, maximise, scroll offsets and selections (global UI state like the explorer) |
+| `Cmedit.EditorTerm` | The terminal panel in the hub: toggling, focus and keys, mouse and selection, the header and its signal menu, Terminal Activity, the driver's callbacks |
+| `Cmedit.TermDrv` | The panel's driver half: live ptys, a reader and a non-blocking writer thread per pty, the process sampler worker, the control-socket server, host splits |
+| `Cmedit.TermTypes` | Leaf types shared by the emulator, the sampler, the statistics and the hub |
+| `Cmedit.Vt` / `Cmedit.VtScreen` | The terminal emulator: a chunk-safe byte parser and the screen model (grid, modes, alternate screen, scroll regions, scrollback), following xterm |
+| `Cmedit.VtKeys` | Keys, mouse, bracketed paste and focus reports encoded for the child as its modes ask |
+| `Cmedit.ProcStat` | Linux `/proc` process-tree sampling (memory, CPU, I/O, threads), bounded per process |
+| `Cmedit.TermStats` / `Cmedit.TermReport` | What ran in each terminal (command boundaries from shell marks, memory and CPU from samples) and the live Terminal Activity document built from it |
 | `Cmedit.EditorCouple` | The terminal panel's coupling in the hub: finished commands, control-socket requests, errors → problems, Send/Filter, Rerun on Save, output as a document |
 | `Cmedit.TermCouple` | Pure coupling model: command blocks from shell marks, link and error recognition in output, `cmedit` client arguments |
 | `Cmedit.ShellInteg` | Shell-integration snippets for bash/zsh/fish and how to start each shell with them |

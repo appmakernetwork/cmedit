@@ -2,8 +2,46 @@
 
 **Theme:** capability — a shell inside the editor, coupled to it more tightly
 than a terminal in a box
-**Status:** ⏳ **PROPOSED** (master plan, written 2026-12-02; nothing built,
-nothing measured — every size and day figure below is an estimate)
+**Status:** ✅ **DONE** for stages 0–4 (shipped 2026-12-06); stage 5 stays
+open by design. The text below is the plan as written on 2026-12-02. Its
+size and day figures were estimates, and the measured ones are under
+"Outcome".
+**Verification:** `make test` and `make test-full` (**8 363 passing,
+0 failed** at `-O1` and `-O0`), `make windows-check` clean,
+`docs/plans/bench/pty_term.py` (10 scenarios) and `pty_term_couple.py` (8)
+passing on the `make static` binary.
+
+## Outcome
+
+- **Built:** stages 0–4. That is the host split, a shell-grade panel with several
+  terminals, full-screen programs (alternate screen, DECSTBM, mouse and
+  bracketed-paste pass-through, the kitty keyboard protocol towards the
+  child, focus and colour queries, synchronized output), and the coupling of
+  §6. Coupling here means nonce-authenticated shell integration for bash, zsh
+  and fish, command blocks, links, errors into the problem list, Filter /
+  Send Selection / Open Output, Rerun on Save, and a control socket for
+  `cmedit file`, `$EDITOR=cmedit --wait` and `cmd | cmedit -`. It also
+  includes the live **Terminal Activity** document (§7). About
+  10 100 lines in 15 modules, plus 4 100 lines of specs. The design and its
+  invariants are in `docs/architecture/terminal.md`. The frozen interfaces
+  the packages were built against are in `0046-contracts.md`.
+- **Measured:** the emulator parses about 90 MB/s and holds 10 000 lines of
+  120 columns in 1.17 MiB (target 1–3 MiB). With the panel closed, `.text` grew
+  52.5 → 54.9 MB and idle RSS 34.3 → 36.3 MB against 0.14.1. That misses the
+  "under 400 KiB" target of §8. Most of the excess came from inlined
+  rebuilds of the 118-field `Editor`; never-inlined setters and
+  `-funfolding-use-threshold=20` cut the panel's hub modules from 3.88 to
+  1.39 MB. An idle shell in the open panel costs CPU within the noise. A
+  60 KB–200 KB paste into a child that does not read no longer blocks the
+  loop (per-pty writer thread). Typing latency with a 1500-process tree
+  running is at most 69 ms.
+- **Not verified live:** zsh and fish integration (only bash is installed
+  here); the host-split commands of Stage 0 (no tmux, Zellij, WezTerm or kitty
+  on the build machine; the forms are still from memory); desktop
+  notifications; `vttest`/`esctest` (not installable offline).
+- **Open (stage 5):** re-wrap of scrollback on resize (rows are truncated),
+  ConPTY on Windows (the panel reports itself unavailable there), macOS
+  process statistics, the conformance sweep.
 **Depends on:** nothing. Benefits from `0040` (diff view) and `0015`
 (workspace index) but needs neither.
 

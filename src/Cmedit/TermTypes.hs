@@ -5,7 +5,7 @@
 -- the key encoder ("Cmedit.VtKeys"), the process sampler
 -- ("Cmedit.ProcStat"), the command statistics ("Cmedit.TermStats") and the
 -- hub all speak these types, so none of them needs to import another.
--- The contract is @docs/plans/incomplete/0046-contracts.md@.
+-- The contract is @docs/plans/completed/0046-contracts.md@.
 module Cmedit.TermTypes
   ( -- * Modes the child program sets
     VtModes(..)
