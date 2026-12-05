@@ -58,6 +58,7 @@ library
                       Cmedit.TermTypes
                       Cmedit.TermPanel
                       Cmedit.TermDrv
+                      Cmedit.Vt
                       Cmedit.VtScreen
                       Cmedit.VtKeys
                       Cmedit.TermStats
@@ -215,6 +216,7 @@ test-suite cmedit-test
                       TermActivitySpec
                       PtySpec
                       VtKeysSpec
+                      VtSpec
                       TermStatsSpec
     build-depends:    base, cmedit, bytestring, directory, text, containers, time
     if !os(windows)
