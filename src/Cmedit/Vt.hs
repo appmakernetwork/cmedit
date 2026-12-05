@@ -12,8 +12,15 @@
 -- Decoded C1 code points (U+0080..U+009F) act as C1 controls. DCS, SOS, PM
 -- and APC strings are swallowed without being stored. OSC strings are
 -- collected up to 'maxOscBytes' (1 MiB, 'maxOsc52Bytes', for OSC 52) and
--- dropped whole when longer. CSI keeps at most 'maxParams' parameters, each
--- clamped to 65535, and 16 colon sub-parameters per parameter.
+-- dropped whole when longer. Strings end at BEL (OSC only), ESC, CAN, SUB or
+-- the UTF-8 form of C1 ST (C2 9C, which a valid stream cannot contain
+-- otherwise). CSI keeps at most 'maxParams' parameters, each clamped to
+-- 65535, and 16 colon sub-parameters per parameter.
+--
+-- An OSC string cut by the end of a chunk keeps copies of its pieces, never
+-- slices of the chunk, and the pieces are merged as they arrive (each at
+-- least twice the size of the next newer one), so a string fed a byte at a
+-- time is O(log n) pieces and O(n log n) copying.
 module Cmedit.Vt
   ( VtParser
   , groundParser
@@ -69,10 +76,12 @@ data VtParser
     -- marker, intermediates, current number, current group (reversed),
     -- finished params (reversed), param count, sub-param count, any param
     -- byte seen, ignore
-  | POsc ![BS.ByteString] {-# UNPACK #-} !Int {-# UNPACK #-} !Int
-    -- pieces (reversed), length, kind (0 unknown yet, 1 OSC 52, 2 other, 3 too long)
-  | PStr
-    -- inside DCS / SOS / PM / APC: everything up to ESC is swallowed
+  | POsc ![BS.ByteString] {-# UNPACK #-} !Int {-# UNPACK #-} !Int !Bool
+    -- pieces (reversed, copies), length, kind (0 unknown yet, 1 OSC 52, 2
+    -- other, 3 too long), the chunk ended on a C2 that may start C1 ST
+  | PStr !Bool
+    -- inside DCS / SOS / PM / APC: everything up to ESC (or C1 ST) is
+    -- swallowed; the chunk ended on a C2
   deriving (Eq, Show)
 
 groundParser :: VtParser
@@ -105,8 +114,8 @@ vtStep p0 bs i0 = case p0 of
   PUtf8 acc need lo hi    -> utf8 acc need lo hi i0
   PEsc it                 -> esc it i0
   PCsi m it cur grp ps n ns anyp ign -> csi m it cur grp ps n ns anyp ign i0
-  POsc pcs len kind       -> osc pcs len kind i0
-  PStr                    -> str i0
+  POsc pcs len kind c2    -> osc pcs len kind c2 i0
+  PStr c2                 -> str c2 i0
   where
     !len0 = BS.length bs
     at :: Int -> Word8
@@ -160,11 +169,11 @@ vtStep p0 bs i0 = case p0 of
 
     c1 !c !j = case c of
       0x9b -> csi 0 0 0 [] [] 0 0 False False j
-      0x9d -> osc [] 0 0 j
-      0x90 -> str j
-      0x98 -> str j
-      0x9e -> str j
-      0x9f -> str j
+      0x9d -> osc [] 0 0 False j
+      0x90 -> str False j
+      0x98 -> str False j
+      0x9e -> str False j
+      0x9f -> str False j
       0x9c -> ground j
       _    -> Step (OpCtl c) PGround j
 
@@ -179,8 +188,8 @@ vtStep p0 bs i0 = case p0 of
              | b == 0x7f -> esc it (i + 1)
              | b >= 0x80 -> ground i
              | it == 0 && b == 0x5b -> csi 0 0 0 [] [] 0 0 False False (i + 1)   -- [
-             | it == 0 && b == 0x5d -> osc [] 0 0 (i + 1)                        -- ]
-             | it == 0 && (b == 0x50 || b == 0x58 || b == 0x5e || b == 0x5f) -> str (i + 1)  -- P X ^ _
+             | it == 0 && b == 0x5d -> osc [] 0 0 False (i + 1)                  -- ]
+             | it == 0 && (b == 0x50 || b == 0x58 || b == 0x5e || b == 0x5f) -> str False (i + 1)  -- P X ^ _
              | it < 0 -> ground (i + 1)
              | otherwise -> Step (OpEsc it (w b)) PGround (i + 1)
 
@@ -220,19 +229,32 @@ vtStep p0 bs i0 = case p0 of
       (v : subs) -> Param v subs
       []         -> Param 0 []
 
-    osc pcs !len !kind !i
-      | i >= len0 = Done (POsc pcs len kind)
+    osc pcs !len !kind !c2 !i
+      | c2 = if | i >= len0 -> Done (POsc pcs len kind True)
+                | at i == 0x9c -> finishOsc pcs kind False PGround (i + 1)
+                | otherwise -> let (pcs', len', kind') = addPiece pcs len kind c2Piece
+                               in osc pcs' len' kind' False i
+      | i >= len0 = Done (POsc pcs len kind False)
       | otherwise =
           let j = oscEnd i
-              (pcs', len', kind') = addPiece pcs len kind (BU.unsafeTake (j - i) (BU.unsafeDrop i bs))
-          in if j >= len0 then Done (POsc pcs' len' kind')
+              piece = BU.unsafeTake (j - i) (BU.unsafeDrop i bs)
+              (pcs', _, kind') = addPiece pcs len kind piece
+              -- the chunk ends inside the string: keep a copy, not the chunk
+              held c2' = let !copied = BS.copy piece
+                             (kp, kl, kk) = addPiece pcs len kind copied
+                         in Done (POsc (compact kp) kl kk c2')
+          in if j >= len0 then held False
              else let b = at j in
                   if | b == 0x07 -> finishOsc pcs' kind' True PGround (j + 1)
                      | b == 0x1b -> finishOsc pcs' kind' False (PEsc 0) (j + 1)
+                     | b == 0xc2 -> if j + 1 >= len0 then held True
+                                    else finishOsc pcs' kind' False PGround (j + 2)   -- C1 ST
                      | otherwise -> ground (j + 1)   -- CAN / SUB abort
 
+    -- up to BEL, ESC, CAN, SUB, C1 ST (C2 9C) or a C2 that ends the chunk
     oscEnd !j
-      | j < len0, let b = at j, b /= 0x07, b /= 0x1b, b /= 0x18, b /= 0x1a = oscEnd (j + 1)
+      | j < len0, let b = at j, b /= 0x07, b /= 0x1b, b /= 0x18, b /= 0x1a
+      , b /= 0xc2 || (j + 1 < len0 && at (j + 1) /= 0x9c) = oscEnd (j + 1)
       | otherwise = j
 
     addPiece pcs len kind piece
@@ -254,14 +276,31 @@ vtStep p0 bs i0 = case p0 of
       PEsc it -> esc it j
       _       -> ground j
 
-    str !i
-      | i >= len0 = Done PStr
+    str !c2 !i
+      | c2 = if | i >= len0 -> Done (PStr True)
+                | at i == 0x9c -> ground (i + 1)
+                | otherwise -> str False i
+      | i >= len0 = Done (PStr False)
       | otherwise = case at i of
           0x1b -> esc 0 (i + 1)
           0x18 -> ground (i + 1)
           0x1a -> ground (i + 1)
-          _    -> str (i + 1)
+          0xc2 | i + 1 >= len0 -> Done (PStr True)
+               | at (i + 1) == 0x9c -> ground (i + 2)   -- C1 ST
+          _    -> str False (i + 1)
 
     w :: Word8 -> Int
     w = fromIntegral
     {-# INLINE w #-}
+
+-- | A C2 held back at a chunk end that did not start C1 ST after all.
+c2Piece :: BS.ByteString
+c2Piece = BS.singleton 0xc2
+{-# NOINLINE c2Piece #-}
+
+-- | Merge the newest pieces while one is at least half the size of the one
+-- before it: sizes then at least double down the list.
+compact :: [BS.ByteString] -> [BS.ByteString]
+compact (p : q : rest)
+  | 2 * BS.length p >= BS.length q = let !m = BS.append q p in compact (m : rest)
+compact pcs = pcs

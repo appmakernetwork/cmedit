@@ -18,10 +18,12 @@ import Control.Monad (forM_, unless)
 import Data.Bits (shiftR, xor, (.&.))
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as BC
+import Data.IORef (newIORef, readIORef)
 import Data.List (foldl', isInfixOf)
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 import Data.Word (Word64, Word8)
+import GHC.Clock (getMonotonicTime)
 import GHC.Stats (GCDetails (..), RTSStats (..), getRTSStats, getRTSStatsEnabled)
 import System.Directory (doesFileExist)
 import System.Mem (performMajorGC)
@@ -49,6 +51,8 @@ vtSpec check = do
   fuzzTests check
   recordedTests check
   memoryTests check
+  reviewFixTests check
+  reviewMemoryTests check
 
 ------------------------------------------------------------------------------
 -- Helpers
@@ -247,14 +251,17 @@ eraseTests check = do
   check "vt: VPR passes the bottom margin, except in origin mode"
     (vtCursor (term 8 5 "\ESC[3;6r\ESC[4;1H\ESC[9e") == Just (7, 0)
      && vtCursor (term 8 5 "\ESC[3;6r\ESC[?6h\ESC[2;1H\ESC[9e") == Just (5, 0))
-  check "vt: DECAWM off keeps the pending-wrap flag"
-    (take 2 (rowsOf (term 3 5 "\ESC[?7labcde\ESC[?7hX")) == ["abcde", "X"])
+  -- Findings 6-10 and 15 deliberately differ from xterm 398 (which keeps a
+  -- pending wrap under DECAWM off and through DECSTR, does not save DECAWM
+  -- in DECSC, and re-clears on a second 1049h): see reviewFixTests.
+  check "vt: DECAWM off sets no pending wrap"
+    (take 2 (rowsOf (term 3 5 "\ESC[?7labcde\ESC[?7hX")) == ["abcdX", ""])
   check "vt: DECAWM off drops a wide glyph that does not fit"
     (take 1 (rowsOf (term 3 5 "\ESC[?7labcd中")) == ["abcd"] && take 1 (rowsOf (term 3 5 "\ESC[?7labc中")) == ["abc中"])
   check "vt: CBT keeps a pending wrap" (take 2 (rowsOf (term 3 10 "abcdefghij\ESC[ZX")) == ["abcdefghij", "X"])
   check "vt: EL with a bad param keeps a pending wrap" (take 2 (rowsOf (term 3 5 "abcde\ESC[5KX")) == ["abcde", "X"])
-  check "vt: DECSTR keeps the pending wrap in the saved cursor"
-    (take 2 (rowsOf (term 3 5 "abcde\ESC[!p\ESC[uX")) == ["abcde", "X"])
+  check "vt: DECSTR's saved cursor (home) carries no pending wrap"
+    (take 2 (rowsOf (term 3 5 "abcde\ESC[!p\ESC[uX")) == ["Xbcde", ""])
   check "vt: DECALN" (rowsOf (term 2 3 "\ESC#8") == ["EEE", "EEE"])
 
 ------------------------------------------------------------------------------
@@ -790,3 +797,224 @@ memoryTests check = do
     lineFor' i = let names = ["src", "README.md", "Makefile", "build.log", "notes-2026.txt", "a.out", "vendor", "test_data.csv"]
                      k = i `mod` 7
                  in unwords (take (4 + k) (drop (i `mod` 3) (cycle names))) ++ " " ++ show i
+
+------------------------------------------------------------------------------
+-- Review fixes (plan 0046 review): behaviour
+
+-- Every split of a stream gives the same screen and events as the whole.
+splitsAgree :: Int -> Int -> BS.ByteString -> Bool
+splitsAgree r c b =
+  let s0 = newVtScreen 4 r c
+      (whole, we) = feed b s0
+  in and [ let (s', e') = feedChunks [x, y] s0 in snapshot s' == snapshot whole && normEvents e' == normEvents we
+         | k <- [1 .. BS.length b - 1], let (x, y) = BS.splitAt k b ]
+
+reviewFixTests :: (String -> Bool -> IO ()) -> IO ()
+reviewFixTests check = do
+  -- 1: REP in insert mode is one shift per row, and the bulk paths agree
+  -- with printing the glyphs one by one.
+  let pre = "0123456789abcdefghijklmnopqrstuv\r\n\ESC[2;3HXY\ESC[1;4H"
+      setups = [ "", "\ESC[4h", "\ESC]8;;http://a\a", "\ESC[4h\ESC]8;;http://a\a", "\ESC[?7l", "\ESC[?7l\ESC[4h" ]
+      agree = and [ snapshot (term 4 13 (pre ++ su ++ g ++ "\ESC[" ++ show k ++ "b"))
+                      == snapshot (term 4 13 (pre ++ su ++ concat (replicate (k + 1) g)))
+                  | su <- setups, g <- ["x", "中", "\x1f600", "\x2500"], k <- [1 .. 30] ]
+  check "vt: REP in insert or link mode matches printing glyph by glyph" agree
+  n20 <- opaque 20
+  let repStream irm = BC.pack ((if irm then "\ESC[4h" else "") ++ concat (replicate n20 "a\ESC[65535b"))
+      timeFeed b = do
+        t0 <- getMonotonicTime
+        _ <- evaluate (vtCursor (fst (feed b (newVtScreen 0 1000 1000))))
+        t1 <- getMonotonicTime
+        return (t1 - t0)
+  tPlain <- timeFeed (repStream False)
+  tIrm <- timeFeed (repStream True)
+  check ("vt: REP under IRM costs about what plain REP does (" ++ show (round (tIrm * 1000) :: Int) ++ " ms vs "
+         ++ show (round (tPlain * 1000) :: Int) ++ " ms)")
+    (tIrm < 10 * tPlain + 0.15)
+  -- 6: no pending wrap while DECAWM is off; changing DECAWM drops one.
+  let aw1 = term 3 5 "\ESC[?7labcde\ESC[?7hX"
+      aw2 = term 3 5 "abcde\ESC[?7l\ESC[?7hX"
+  check "vt: DECAWM off sets no pending wrap (the next glyph after ?7h overwrites)"
+    (rowsOf aw1 == ["abcdX", "", ""] && vtCursor aw1 == Just (0, 4))
+  check "vt: changing DECAWM drops a pending wrap" (rowsOf aw2 == ["abcdX", "", ""] && vtCursor aw2 == Just (0, 4))
+  check "vt: DECAWM off: a combining mark after the last column joins it"
+    (cellComb (cell (term 3 5 "\ESC[?7labcde\x301") 0 4) == "\x301"
+     && replies (evs 3 5 "\ESC[?7labcde\ESC[6n") == ["\ESC[1;5R"])
+  -- 7: a restored cursor is pending-wrapped only in the last column.
+  let ds = term 3 10 "0123456789\ESC[!p\ESC8X"
+  check "vt: DECRC after DECSTR puts the glyph at home" (rowsOf ds == ["X123456789", "", ""] && vtCursor ds == Just (0, 1))
+  check "vt: DECRC still restores a pending wrap saved in the last column"
+    (rowsOf (term 3 5 "abcde\ESC7\ESC[H\ESC8X") == ["abcde", "X", ""])
+  -- 8: a resize forgets the saved pending wrap.
+  check "vt: a resize clears the saved cursor's pending wrap"
+    (take 1 (rowsOf (more "\ESC8X" (resizeVt 3 10 (term 3 5 "abcde\ESC7")))) == ["abcdX"]
+     && take 1 (rowsOf (more "\ESC8X" (resizeVt 2 5 (term 3 5 "abcde\ESC7")))) == ["abcdX"])
+  -- 9: saved cursors move with the lines a resize pushes off the top.
+  let five = "L0\r\nL1\r\nL2\r\nL3\r\nL4"
+  check "vt: a resize shifts the primary saved cursor with its line"
+    (rowsOf (more "\ESC8X" (resizeVt 3 10 (term 5 10 (five ++ "\ESC[3;1H\ESC7\ESC[5;1H")))) == ["X2", "L3", "L4"])
+  let altS = resizeVt 3 10 (term 5 10 (five ++ "\ESC[?1049h\ESC[3;1HA2\ESC[4;1HA3\ESC[5;1HA4\ESC[3;1H\ESC7\ESC[5;1H"))
+  check "vt: a resize shifts the alternate saved cursor, and the primary one under it"
+    (rowsOf (more "\ESC8X" altS) == ["X2", "A3", "A4"]
+     && rowsOf (more "\ESC[?1049lX" altS) == ["L2", "L3", "L4X"])
+  -- 10: DECSC / DECRC carry DECAWM.
+  check "vt: DECRC restores DECAWM on"
+    (rowsOf (term 3 5 "\ESC7\ESC[?7l\ESC8abcdef") == ["abcde", "f", ""])
+  check "vt: DECRC restores DECAWM off"
+    (rowsOf (term 3 5 "\ESC[?7l\ESC7\ESC[?7h\ESC8abcdef") == ["abcdf", "", ""]
+     && replies (evs 3 5 "\ESC[?7l\ESC7\ESC[?7h\ESC8\ESC[?7$p") == ["\ESC[?7;2$y"])
+  check "vt: DECRC with nothing saved leaves DECAWM alone"
+    (rowsOf (term 3 5 "\ESC[?7l\ESC8abcdef") == ["abcdf", "", ""])
+  -- 11: text extraction keeps real blanks before a soft wrap and drops padding.
+  let hw = term 3 6 "hello world"
+  check "vt: all text keeps the blank before a soft wrap"
+    (vtAllText hw == "hello world" && vtTextRange hw (0, 0) (1, 5) == "hello world" && vtLineText hw 0 == Just ("hello", True))
+  let wid = resizeVt 3 10 (term 3 5 "abcdefgh")
+  check "vt: a soft wrap widened by a resize joins without the new blanks"
+    (vtTextRange wid (0, 0) (1, 3) == "abcdefgh" && vtAllText wid == "abcdefgh")
+  let wg = term 3 5 "abcd中"
+  check "vt: a wide glyph wrapped early joins without the skipped column"
+    (vtTextRange wg (0, 0) (1, 2) == "abcd中" && vtAllText wg == "abcd中")
+  let sbw = term 2 6 "hello world\r\nx\r\ny\r\nz"
+      sbw2 = resizeVt 2 10 (term 2 5 "abcdefgh\r\n1\r\n2\r\n3")
+  check "vt: the same rules hold in the scrollback"
+    (vtScrollbackLen sbw == 3 && vtAllText sbw == "hello world\nx\ny\nz" && vtTextRange sbw (0, 0) (1, 5) == "hello world"
+     && vtAllText sbw2 == "abcdefgh\n1\n2\n3" && vtTextRange sbw2 (0, 2) (1, 2) == "cdefg")
+  -- 12: the UTF-8 form of C1 ST ends OSC and the swallowed strings.
+  check "vt: C1 ST (UTF-8) ends DCS, OSC, APC, PM and SOS"
+    (take 1 (rowsOf (term 3 20 "\x90ignored\x9cvisible")) == ["visible"]
+     && take 1 (rowsOf (term 3 20 "\x9d\&0;mytitle\x9cvisible")) == ["visible"]
+     && evs 3 20 "\x9d\&0;mytitle\x9cvisible" == [VtTitle "mytitle"]
+     && take 1 (rowsOf (term 3 20 "\x9f\&apc\x9c\&A\x9epm\x9c\&B\x98sos\x9c\&C\ESCPq\x9c\&D")) == ["ABCD"]
+     && vtTitle (term 3 20 "\ESC]2;a\xa0\&b\x9c") == "a\xa0\&b")
+  check "vt: C1 ST split across chunks"
+    (all (splitsAgree 3 20 . utf8) ["\x90ignored\x9cvisible", "\x9d\&0;mytitle\x9cvisible", "\ESC]2;a\xc2\&b\x9c\&c"])
+  -- 13: blanking half of a wide glyph drops its marks and link.
+  let o1 = term 3 10 "中\x301\ESC[1;2Hx"
+      o2 = term 3 10 "\ESC]8;;http://a\a中\ESC]8;;\a\ESC[1;1Hx"
+      o3 = resizeVt 3 5 (term 3 10 "abcd中\x301")
+      o4 = resizeVt 2 5 (term 2 10 "abcd中\x301\r\n1\r\n2")
+  check "vt: an orphaned wide head loses its combining marks"
+    (cell o1 0 0 == CellC ' ' defaultStyle Nothing "" && cellChar (cell o1 0 1) == 'x')
+  check "vt: an orphaned continuation loses its link"
+    (cellLink (cell o2 0 1) == Nothing && cellChar (cell o2 0 1) == ' ' && cellLink (cell o2 0 0) == Nothing)
+  check "vt: a wide glyph cut by narrowing loses its marks (screen and scrollback)"
+    (cellComb (cell o3 0 4) == "" && cellChar (cell o3 0 4) == ' '
+     && cellComb (vtViewCells o4 1 0 !! 4) == "" && cellChar (vtViewCells o4 1 0 !! 4) == ' ')
+  check "vt: ICH / DCH splitting a wide glyph drop its marks"
+    (cellComb (cell (term 3 6 "a中\x301\&b\ESC[1;3H\ESC[@") 0 1) == ""
+     && cellComb (cell (term 3 6 "a中\x301\&bc\ESC[1;3H\ESC[P") 0 1) == "")
+  -- 14: the soft-wrap flag goes when the row no longer runs on.
+  check "vt: rewriting the last column and a hard newline clear the soft wrap"
+    (vtLineText (term 3 5 "abcdefgh\ESC[1;1H12345\r\nnext") 0 == Just ("12345", False))
+  check "vt: DCH clears the soft wrap" (vtLineText (term 3 5 "abcdefgh\ESC[1;1H\ESC[2P") 0 == Just ("cde", False))
+  check "vt: ICH clears the soft wrap only when the last column ends up blank"
+    (vtLineText (term 3 5 "abcdefgh\ESC[1;4H\ESC[2@") 0 == Just ("abc", False)
+     && vtLineText (term 3 5 "abcdefgh\ESC[1;1H\ESC[2@") 0 == Just ("  abc", True))
+  check "vt: the soft wrap survives a partial rewrite and comes back with a real wrap"
+    (vtLineText (term 3 5 "abcdefgh\ESC[1;1HXY") 0 == Just ("XYcde", True)
+     && vtLineText (term 3 5 "abcdefgh\ESC[1;1H12345678") 0 == Just ("12345", True)
+     && vtLineText (term 3 5 "abcdefgh\ESC[1;1H\ESC[P\ESC[1;5Hfg") 0 == Just ("bcdef", True))
+  -- 15: control characters in links and paths, 1049 twice, DECSTBM on one row.
+  check "vt: OSC 8 refuses control characters in the URI"
+    (all (\u -> cellLink (cell (term 3 10 ("\ESC]8;;http://a" ++ u ++ "b\aX")) 0 0) == Nothing) ["\t", "\DEL", "\x85", "\n"]
+     && cellLink (cell (term 3 10 "\ESC]8;;http://a\xe9\&b\aX") 0 0) == Just "http://a\xe9\&b")
+  check "vt: OSC 7 refuses control characters in the path"
+    (all (\p -> evs 3 10 ("\ESC]7;file://h/a" ++ p ++ "b\a") == []) ["%0A", "%7F", "%C2%85", "\t", "\x85"]
+     && evs 3 10 "\ESC]7;file://h/a%C3%A9b\a" == [VtCwd "/a\xe9\&b"])
+  let tw = term 3 10 "\ESC[?1049hhello\ESC[?1049h"
+  check "vt: 1049 set on the alternate screen keeps it" (take 1 (rowsOf tw) == ["hello"] && vtCursor tw == Just (0, 5))
+  check "vt: DECSTBM without parameters homes on a one-row screen" (rowsOf (term 1 10 "abc\ESC[rX") == ["Xbc"])
+
+------------------------------------------------------------------------------
+-- Review fixes: memory (findings 2-5)
+
+-- An Int the optimiser cannot see through, so no case is floated to a CAF.
+opaque :: Int -> IO Int
+opaque n = newIORef n >>= readIORef
+
+liveBytes :: IO Word64
+liveBytes = gcdetails_live_bytes . gc <$> (performMajorGC >> getRTSStats)
+
+mibOf :: Word64 -> Word64 -> Double
+mibOf a b = (fromIntegral b - fromIntegral a) / (1024 * 1024)
+
+showMib :: Double -> String
+showMib m = show (fromIntegral (round (m * 100) :: Int) / 100 :: Double) ++ " MiB"
+
+-- Live bytes kept by building @x@ (forced by @force@), with @x@ still alive.
+retained :: (Int -> a) -> (a -> Int) -> Int -> IO Double
+retained mk force n = do
+  l0 <- liveBytes
+  let x = mk n
+  _ <- evaluate (force x)
+  l1 <- liveBytes
+  _ <- evaluate (force x)
+  return (mibOf l0 l1)
+
+reviewMemoryTests :: (String -> Bool -> IO ()) -> IO ()
+reviewMemoryTests check = do
+  on <- getRTSStatsEnabled
+  if not on then check "vt: review memory checks (no RTS stats; skipped)" True else do
+    -- 2: an OSC 8 link keeps only its URI, not the OSC body (60 KB id here).
+    n200 <- opaque 200
+    let idp = replicate 60000 'i'
+        linkStream k = BC.pack (concatMap (\i -> "\ESC]8;id=" ++ idp ++ ";http://a/" ++ show i ++ "\aab\ESC]8;;\a\r\n") [1 .. k])
+        ls = linkStream n200
+    _ <- evaluate (BS.length ls)
+    m2 <- retained (\_ -> fst (feed ls (newVtScreen 1000 3 10))) vtScrollbackLen n200
+    _ <- evaluate (BS.length ls)
+    check ("vt: OSC 8 links do not keep their OSC body (200 lines with a 60 KB id: " ++ showMib m2 ++ ")") (m2 < 1)
+    -- 2: the scrollback's link runs are built strictly (40 links per line).
+    n500 <- opaque 500
+    let runStream k = BC.pack (concat (replicate k (concat [ "\ESC]8;;http://x/" ++ show j ++ "\aabc\ESC]8;;\a" | j <- [1 .. 40 :: Int] ] ++ "\r\n")))
+        rs = runStream n500
+    _ <- evaluate (BS.length rs)
+    m2b <- retained (\_ -> fst (feed rs (newVtScreen 1000 3 120))) vtScrollbackLen n500
+    _ <- evaluate (BS.length rs)
+    check ("vt: link runs in the scrollback are strict (500 lines x 40 links: " ++ showMib m2b ++ ")") (m2b < 3.5)
+    -- 3: the kitty and title stacks and the saved cursors build no thunk chains.
+    n100k <- opaque 100000
+    m3a <- retained (\k -> fst (feed (BC.pack (concat (replicate k "\ESC[>1u"))) (newVtScreen 0 3 10)))
+                    (vmKittyFlags . vtModes) n100k
+    check ("vt: 100 000 kitty pushes keep the stack bounded (" ++ showMib m3a ++ ")") (m3a < 0.5)
+    n2k <- opaque 2000
+    m3b <- retained (\k -> fst (feed (BC.pack (concatMap (\i -> "\ESC]2;" ++ replicate 1000 't' ++ show i ++ "\a\ESC[22;0t") [1 .. k]))
+                                     (newVtScreen 0 3 10)))
+                    (T.length . vtTitle) n2k
+    check ("vt: 2000 title pushes keep the stack bounded (" ++ showMib m3b ++ ")") (m3b < 0.5)
+    n40k <- opaque 40000
+    m3c <- retained (\k -> foldl' (\s i -> resizeVt (2 + i `mod` 2) 5 s) (term 3 5 "ab\ESC7\ESC[?1049h\ESC7") [1 .. k])
+                    (fst . vtSize) n40k
+    check ("vt: 40 000 resizes leave no thunks on the saved cursors (" ++ showMib m3c ++ ")") (m3c < 0.25)
+    -- 4: an unfinished OSC keeps a copy, not the chunk it came in.
+    n32 <- opaque 32
+    m4a <- retained (\k -> [ fst (feed (BC.pack (replicate 65530 (toEnum (97 + i `mod` 26)) ++ "\ESC]0;a")) (newVtScreen 0 3 10))
+                           | i <- [1 .. k] ])
+                    (sum . map (fst . vtSize)) n32
+    check ("vt: an OSC cut by a chunk end does not pin the chunk (32 x 64 KiB: " ++ showMib m4a ++ ")") (m4a < 0.5)
+    n100k' <- opaque 100000
+    let oneByOne k = foldl' (\s _ -> fst (feed "A" s)) (fst (feed "\ESC]52;c;" (newVtScreen 0 3 10))) [1 .. k]
+    m4b <- retained oneByOne (fst . vtSize) n100k'
+    check ("vt: an OSC fed a byte at a time stays compact (100 000 bytes: " ++ showMib m4b ++ ")") (m4b < 1)
+    check "vt: and still decodes" (map (\case VtClipboard t -> T.length t; _ -> -1) (snd (feed "\a" (oneByOne n100k'))) == [75000])
+    -- 5: a 1 MiB OSC 52 decodes in one strict pass. The bound is 16 MiB
+    -- plus eight times what scanning an unknown OSC of the same length
+    -- costs: about nothing when optimised, the per-byte boxing at -O0.
+    n65k <- opaque 65000
+    let body = concat (replicate n65k "aGVsbG8gd29ybGQh")
+        payload = BC.pack ("\ESC]52;c;" ++ body ++ "\a")
+        unknown = BC.pack ("\ESC]5;c;" ++ body ++ "\a")
+        expected = T.replicate n65k "hello world!"
+    _ <- evaluate (BS.length payload + BS.length unknown + T.length expected)
+    a0 <- allocatedBytes
+    _ <- evaluate (length (snd (feed unknown (newVtScreen 0 3 10))))
+    a1 <- allocatedBytes
+    ok5 <- evaluate (snd (feed payload (newVtScreen 0 3 10)) == [VtClipboard expected])
+    a2 <- allocatedBytes
+    let scan = mibOf a0 a1
+        m5 = mibOf a1 a2
+    check ("vt: a 1 MiB OSC 52 allocates " ++ showMib m5 ++ " (< 16 + 8 x " ++ showMib scan ++ " for the scan)")
+      (ok5 && m5 < 16 + 8 * scan)
+  where
+    allocatedBytes = allocated_bytes <$> (performMajorGC >> getRTSStats)
