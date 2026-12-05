@@ -311,22 +311,9 @@ openTextDoc title body ed0 =
       ed1 = freshDocId (if isPristine ed0 then ed0 else pushActive ed0)
       buf = fromText (T.copy body)
       lines' = lineCount buf
-      ed2 = ensureVisible ed1
-        { edBuffer = buf, edSavedBuffer = buf
-        , edCursor = origin, edSelAnchor = Nothing, edDesiredCol = 0
-        , edTop = 0, edLeft = 0
-        , edPath = Just path, edModified = False
-        , edDiskMtime = Nothing, edDiskChanged = False
-        , edLineEnding = LF, edSavedEol = LF, edEncoding = Utf8, edSavedEnc = Utf8
-        , edFinalNewline = True, edReadOnly = True
-        , edUndo = Seq.empty, edRedo = Seq.empty, edLastEdit = EKNone
-        , edStatus = T.pack (name ++ " \x2014 " ++ show lines' ++ " line" ++ (if lines' == 1 then "" else "s")
-                             ++ ", read-only; Save As (Ctrl+Shift+S) keeps a copy")
-        , edFocus = FEdit, edDialog = Nothing, edSearchMode = False
-        , edDefPick = Nothing, edQuickOpen = Nothing, edComplete = Nothing
-        , edCsv = Nothing, edCsvStash = Nothing, edImage = Nothing, edSvgStash = Nothing
-        , edPageView = Nothing, edRtf = Nothing, edSheets = Nothing, edPdf = Nothing, edDocx = Nothing
-        , edHlCache = Nothing, edDiags = [] }
+      status = T.pack (name ++ " \x2014 " ++ show lines' ++ " line" ++ (if lines' == 1 then "" else "s")
+                       ++ ", read-only; Save As (Ctrl+Shift+S) keeps a copy")
+      ed2 = installPseudoDoc path True buf status ed1
   in if isCsvPath path then enterCsv ed2 else ed2
   where
     freshPseudo n =

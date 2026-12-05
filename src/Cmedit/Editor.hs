@@ -2901,8 +2901,8 @@ dispatchDialog kind btn d ed = case kind of
     | otherwise -> noEff (cancelDialog ed)
   DKConfirmRevert
     | btn == 0  -> case edPath ed of
-                     Just p  -> (closeDialog ed, [EffRevert p])
-                     Nothing -> noEff (cancelDialog ed)
+                     Just p | not (isPseudoPath p) -> (closeDialog ed, [EffRevert p])
+                     _ -> noEff (cancelDialog ed)
     | otherwise -> noEff (cancelDialog ed)
   DKConfirmOverwrite
     | btn == 0, Just p <- edSaveAsTarget ed -> saveAsTo p (closeDialog ed)
@@ -2983,8 +2983,8 @@ confirmQuitSeq btn ed = case btn of
        -- or a picture's 'imageOutDone').
     let ed1 = closeDialog ed
     in if bufferlessImage (edImage ed1) then imageSave ed1 else case edPath ed1 of
-         Just p  -> (ed1, [EffSaveTo p])
-         Nothing -> noEff (saveAsDialogFlow ed1)
+         Just p | not (isPseudoPath p) -> (ed1, [EffSaveTo p])
+         _                             -> noEff (saveAsDialogFlow ed1)
   1 -> -- Don't Save: mark this file discarded and move on.
     noEff (quitStep (closeDialog ed) { edDiscard = True })
   _ -> -- Cancel: abort the whole quit.
@@ -2995,8 +2995,8 @@ confirmClose :: Int -> Editor -> (Editor, [Effect])
 confirmClose btn ed = case btn of
   0 -> let ed1 = (closeDialog ed) { edPendingClose = True }
        in if bufferlessImage (edImage ed1) then imageSave ed1 else case edPath ed1 of
-            Just p  -> (ed1, [EffSaveTo p])
-            Nothing -> noEff (saveAsDialogFlow ed1)
+            Just p | not (isPseudoPath p) -> (ed1, [EffSaveTo p])
+            _                             -> noEff (saveAsDialogFlow ed1)
   1 -> noEff (doClose (closeDialog ed))
   _ -> noEff (cancelDialog ed)
 
@@ -3981,15 +3981,6 @@ openImageCtxMenuAtCenter ed =
 ------------------------------------------------------------------------------
 -- Text-area context menu (right-click on the selection, or Shift+F10)
 
--- | The plain text view is showing: no table, picture, pager or reading
--- view sits over the buffer, so the selection under the mouse is the one
--- drawn. (The other views fall through to 'handleEditKey' for keys they do
--- not take; this keeps the menu off their hidden buffer.)
-plainTextShowing :: Editor -> Bool
-plainTextShowing ed =
-  isNothing (edCsv ed) && isNothing (edImage ed) && isNothing (edPager ed)
-    && isNothing (edRtf ed) && isNothing (edPdf ed) && isNothing (edSheets ed)
-    && isNothing (edDocx ed)
 
 -- | A mouse event lands on the text selection (end exclusive) in the plain
 -- text view. A click right of a line's end clamps to that end, so it counts

@@ -107,7 +107,7 @@ relayout = refreshPdf . refreshRtf . refreshImage . ensureVisible
 -- the table view.
 setLoaded :: FilePath -> LoadResult -> Editor -> Editor
 setLoaded path lr ed =
-  let ed1 = ensureVisible ed
+  let ed1 = ensureVisible (clearViews ed)
         { edBuffer = lrBuffer lr
         , edSavedBuffer = lrBuffer lr
         , edCursor = origin
@@ -129,9 +129,6 @@ setLoaded path lr ed =
                       ++ (if lrReadOnly lr then " [read-only]" else ""))
         , edFocus = FEdit, edDialog = Nothing, edSearchMode = False
         , edDefPick = Nothing, edQuickOpen = Nothing, edComplete = Nothing
-        , edCsv = Nothing, edCsvStash = Nothing
-        , edImage = Nothing, edSvgStash = Nothing, edPageView = Nothing, edRtf = Nothing, edSheets = Nothing, edPdf = Nothing, edDocx = Nothing
-        , edDiags = []                        -- a reloaded file's stale diags must not survive
         , edEditSeq = edEditSeq ed + 1         -- fresh buffer: the driver must re-lint (also covers Revert)
         }
       -- CSV/TSV open in the table view and RTF in the formatted view: for both
@@ -297,8 +294,40 @@ refreshRtf ed = case edRtf ed of
 -- XLSX workbook — and the danger of writing the record out four times is not
 -- duplication but /drift/: a field added to 'Editor' and set in three of the
 -- four leaves one view mode able to survive into a document that is not it.
+-- | Clear every per-document view mode on the active document (one place,
+-- so adding a view mode cannot leak into documents that are not it).
+clearViews :: Editor -> Editor
+clearViews ed = ed
+  { edCsv = Nothing, edCsvStash = Nothing
+  , edImage = Nothing, edSvgStash = Nothing
+  , edPageView = Nothing, edPager = Nothing
+  , edRtf = Nothing, edSheets = Nothing
+  , edPdf = Nothing, edDocx = Nothing
+  , edHlCache = Nothing, edDiags = []
+  }
+
+-- | Install a fresh text buffer at @path@ as the active document, resetting
+-- every per-document field and view mode (used for @cmedit://@ documents:
+-- manual, Terminal Activity, CSV export, Open Output \/ Scrollback, piped
+-- @cmedit -@).
+installPseudoDoc :: FilePath -> Bool -> Buffer -> Text -> Editor -> Editor
+installPseudoDoc path ro buf status ed = ensureVisible (clearViews ed)
+  { edBuffer = buf, edSavedBuffer = buf
+  , edCursor = origin, edSelAnchor = Nothing, edDesiredCol = 0
+  , edTop = 0, edLeft = 0
+  , edPath = Just path, edModified = False
+  , edDiskMtime = Nothing, edDiskChanged = False
+  , edLineEnding = LF, edSavedEol = LF, edEncoding = Utf8, edSavedEnc = Utf8
+  , edFinalNewline = True, edReadOnly = ro
+  , edUndo = Seq.empty, edRedo = Seq.empty, edLastEdit = EKNone
+  , edOverwrite = False, edDiscard = False
+  , edStatus = status
+  , edFocus = FEdit, edDialog = Nothing, edSearchMode = False
+  , edDefPick = Nothing, edQuickOpen = Nothing, edComplete = Nothing
+  }
+
 blankReadOnly :: FilePath -> String -> Editor -> Editor
-blankReadOnly path status ed = ed
+blankReadOnly path status ed = (clearViews ed)
   { edBuffer = emptyBuffer, edSavedBuffer = emptyBuffer
   , edCursor = origin, edSelAnchor = Nothing, edDesiredCol = 0
   , edTop = 0, edLeft = 0
@@ -315,9 +344,6 @@ blankReadOnly path status ed = ed
   , edFocus = if edFocus ed == FExplorer then FExplorer else FEdit
   , edDialog = Nothing, edSearchMode = False
   , edDefPick = Nothing, edQuickOpen = Nothing, edComplete = Nothing
-  , edCsv = Nothing, edCsvStash = Nothing, edImage = Nothing, edSvgStash = Nothing, edPageView = Nothing, edRtf = Nothing
-  , edSheets = Nothing, edPager = Nothing, edPdf = Nothing, edDocx = Nothing
-  , edHlCache = Nothing, edDiags = []
   }
 
 -- | The same, as a zipper snapshot (for a file opened but not made active).
@@ -780,7 +806,7 @@ docFromLoad seqNow path lr = Document
 -- | Install a decoded image (its full frame sequence) as the active read-only
 -- image document.
 imageLoaded :: FilePath -> Decoded -> Editor -> Editor
-imageLoaded path dc ed0 = touchRecent path $ refreshImage $ ensureVisible ed
+imageLoaded path dc ed0 = touchRecent path $ refreshImage $ ensureVisible (clearViews ed)
   { edBuffer = emptyBuffer, edSavedBuffer = emptyBuffer
   , edCursor = origin, edSelAnchor = Nothing, edDesiredCol = 0
   , edTop = 0, edLeft = 0
@@ -800,8 +826,7 @@ imageLoaded path dc ed0 = touchRecent path $ refreshImage $ ensureVisible ed
   , edFocus = if edFocus ed == FExplorer then FExplorer else FEdit
   , edDialog = Nothing, edSearchMode = False
   , edDefPick = Nothing, edQuickOpen = Nothing, edComplete = Nothing
-  , edCsv = Nothing, edCsvStash = Nothing
-  , edImage = Just (mkImageDoc epoch dc), edSvgStash = Nothing, edPageView = Nothing
+  , edImage = Just (mkImageDoc epoch dc)
   }
   where (epoch, ed) = tickVecClock ed0
         frames = dcFrames dc
@@ -824,7 +849,7 @@ imageLoadedNew path frames ed = case switchToOpen path ed of
 -- | Install a paged (too-large-to-load) file as the active document. The index
 -- pass has already run; the first window arrives via 'EffPagerFill'.
 pagerLoaded :: PagerDoc -> Editor -> Editor
-pagerLoaded pg ed = touchRecent (pgPath pg) ed
+pagerLoaded pg ed = touchRecent (pgPath pg) (clearViews ed)
   { edBuffer = emptyBuffer, edSavedBuffer = emptyBuffer
   , edCursor = origin, edSelAnchor = Nothing, edDesiredCol = 0
   , edTop = 0, edLeft = 0
@@ -843,10 +868,7 @@ pagerLoaded pg ed = touchRecent (pgPath pg) ed
   , edFocus = if edFocus ed == FExplorer then FExplorer else FEdit
   , edDialog = Nothing, edSearchMode = False
   , edDefPick = Nothing, edQuickOpen = Nothing, edComplete = Nothing
-  , edCsv = Nothing, edCsvStash = Nothing, edImage = Nothing, edSvgStash = Nothing, edPageView = Nothing, edRtf = Nothing, edSheets = Nothing
-  , edPdf = Nothing, edDocx = Nothing
   , edPager = Just pg
-  , edHlCache = Nothing, edDiags = []
   }
 
 -- | 'pagerLoaded' for a new document (switching to it if already open).
@@ -4023,7 +4045,9 @@ fileLabel d = maybe "untitled" takeFileName (docPath d)
 -- | Whether "Revert" should be offered: the active file has a path on disk and
 -- either has unsaved edits or has changed on disk since we loaded/saved it.
 revertAvailable :: Editor -> Bool
-revertAvailable ed = isJust (edPath ed) && (edModified ed || edDiskChanged ed)
+revertAvailable ed = case edPath ed of
+  Just p | not (isPseudoPath p) -> edModified ed || edDiskChanged ed
+  _                             -> False
 
 -- | Switch directly to the open file at index @k@ (0-based, in open order).
 switchToFile :: Int -> Editor -> Editor
@@ -4382,7 +4406,9 @@ save ed
 saveAll :: Editor -> (Editor, [Effect])
 saveAll ed
   | not (anyDocModified ed) = noEff ed { edStatus = "No unsaved changes" }
-  | n == 0 = noEff ed { edStatus = "Save All saves text files \x2014 Ctrl+S saves an edited picture" }
+  | n == 0 = noEff ed { edStatus = if pics > 0
+                                     then "Save All saves text files \x2014 Ctrl+S saves an edited picture"
+                                     else "Save All saves files with a path \x2014 use Ctrl+S to name and save each one" }
   | otherwise =
       noEff (openDialog (mkConfirm DKConfirmSaveAll "Save All"
            (T.pack ("Save " ++ show n ++ " file" ++ plural n ++ " with unsaved changes?"
@@ -4392,10 +4418,14 @@ saveAll ed
     n = length (saveAllDocs ed)
     pics = length [ () | d <- allOpenDocs ed, docModified d, bufferlessImage (docImage d) ]
 
--- | The modified documents Save All is for: every one but an edited
--- picture (see 'saveAll').
+-- | The modified documents Save All writes: titled, writable text\/table
+-- documents with a real on-disk path (not edited pictures, not untitled, not
+-- @cmedit://@ pseudo-paths — matching 'modifiedDocsToSave').
 saveAllDocs :: Editor -> [Document]
-saveAllDocs ed = [ d | d <- allOpenDocs ed, docModified d, not (bufferlessImage (docImage d)) ]
+saveAllDocs ed =
+  [ d | d <- allOpenDocs ed, docModified d, not (docReadOnly d)
+      , not (bufferlessImage (docImage d))
+      , Just p <- [docPath d], not (isPseudoPath p) ]
 
 anyDocModified :: Editor -> Bool
 anyDocModified ed = edModified ed || any docModified (edBefore ed ++ edAfter ed)
@@ -4474,7 +4504,7 @@ newFileFlow ed
 -- @untitled-\<id\>@, and reusing the id of a buffer still open in the zipper
 -- would point two documents at one journal file.
 doNew :: Editor -> Editor
-doNew ed0 = ensureVisible ed
+doNew ed0 = ensureVisible (clearViews ed)
   { edBuffer = emptyBuffer, edSavedBuffer = emptyBuffer, edCursor = origin, edSelAnchor = Nothing
   , edDesiredCol = 0, edTop = 0, edLeft = 0
   , edPath = Nothing, edModified = False
@@ -4482,12 +4512,9 @@ doNew ed0 = ensureVisible ed
   , edLineEnding = LF, edSavedEol = LF, edEncoding = Utf8, edSavedEnc = Utf8
   , edFinalNewline = True, edReadOnly = False
   , edUndo = Seq.empty, edRedo = Seq.empty, edLastEdit = EKNone
+  , edOverwrite = False, edDiscard = False
   , edStatus = "New file", edFocus = FEdit, edDialog = Nothing, edSearchMode = False
   , edDefPick = Nothing, edQuickOpen = Nothing, edComplete = Nothing
-  , edCsv = Nothing, edCsvStash = Nothing, edImage = Nothing, edSvgStash = Nothing, edPageView = Nothing, edRtf = Nothing, edSheets = Nothing
-  , edPdf = Nothing, edDocx = Nothing
-    -- the closed document's highlight cache is not this one's
-  , edHlCache = Nothing, edDiags = []
   }
   where ed = freshDocId ed0
 
@@ -4507,24 +4534,8 @@ openManual ed0 = case findOpenIndex manualPath ed of
   Just k  -> (switchToFile k ed) { edStatus = manualStatus }
   Nothing ->
     let ed1 | isPristine ed = ed
-            | otherwise     = (pushActive ed)
-        buf = fromText manualText
-    in ensureVisible ed1
-         { edBuffer = buf, edSavedBuffer = buf
-         , edCursor = origin, edSelAnchor = Nothing, edDesiredCol = 0
-         , edTop = 0, edLeft = 0
-         , edPath = Just manualPath, edModified = False
-         , edDiskMtime = Nothing, edDiskChanged = False
-         , edLineEnding = LF, edSavedEol = LF, edEncoding = Utf8, edSavedEnc = Utf8
-         , edFinalNewline = True
-         , edReadOnly = True
-         , edUndo = Seq.empty, edRedo = Seq.empty, edLastEdit = EKNone
-         , edStatus = manualStatus
-         , edFocus = FEdit, edDialog = Nothing, edSearchMode = False
-         , edDefPick = Nothing, edQuickOpen = Nothing, edComplete = Nothing
-         , edCsv = Nothing, edCsvStash = Nothing, edImage = Nothing, edSvgStash = Nothing, edPageView = Nothing, edRtf = Nothing, edSheets = Nothing
-         , edPdf = Nothing, edDocx = Nothing
-         }
+            | otherwise     = pushActive ed
+    in installPseudoDoc manualPath True (fromText manualText) manualStatus (freshDocId ed1)
   where
     ed = pushNavIfFar (Just manualPath) origin ed0
     manualStatus = "Manual \x2014 Ctrl+F searches it, Ctrl+W closes it"

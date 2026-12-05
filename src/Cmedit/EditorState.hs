@@ -1893,9 +1893,17 @@ termHeaderSegs ed =
 isPseudoPath :: FilePath -> Bool
 isPseudoPath = ("cmedit://" `isPrefixOf`)
 
+-- | The plain text view is showing: no table, picture, pager, page view or
+-- reading view sits over the buffer.
+plainTextShowing :: Editor -> Bool
+plainTextShowing ed =
+  isNothing (edCsv ed) && isNothing (edImage ed) && isNothing (edPager ed)
+    && isNothing (edPageView ed) && isNothing (edRtf ed) && isNothing (edPdf ed)
+    && isNothing (edSheets ed) && isNothing (edDocx ed)
+
 -- | Is the active document the Terminal Activity report, shown as text?
 reportActive :: Editor -> Bool
-reportActive ed = edPath ed == Just reportPath && isNothing (edCsv ed) && isNothing (edImage ed)
+reportActive ed = edPath ed == Just reportPath && plainTextShowing ed
 
 -- | Is the Terminal Activity report open (active or not)?
 reportOpen :: Editor -> Bool

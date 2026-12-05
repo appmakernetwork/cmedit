@@ -431,6 +431,23 @@ int cmedit_killpg(int pgid, int sig_idx)
 }
 
 /*
+ * Return 1 if process group pgid (or pid pgid) still exists, 0 otherwise.
+ */
+int cmedit_pgid_alive(int pgid)
+{
+    if (pgid <= 0) {
+        return 0;
+    }
+    if (killpg((pid_t)pgid, 0) == 0 || errno == EPERM) {
+        return 1;
+    }
+    if (kill((pid_t)pgid, 0) == 0 || errno == EPERM) {
+        return 1;
+    }
+    return 0;
+}
+
+/*
  * Non-blocking waitpid on child_pid.
  * Returns:
  *   >= 0  exit status (WEXITSTATUS, or 128 + WTERMSIG)

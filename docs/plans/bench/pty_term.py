@@ -32,6 +32,13 @@ sees a terminal without the kitty keyboard protocol) and checks:
      output repaints via the 150 ms timeout before a 1.5 s sleep finishes
      and then finishes on release; OSC 9 emitted while the panel is hidden
      announces on the status bar.
+  g. signals (review fixes): in a job-control bash shell, an idle prompt
+     omits Terminate/Kill/Pause/Resume from the header menu and survives;
+     pausing `sh -c 'sleep 2; echo RESUMED_DONE'` stops it while bash
+     reclaims the foreground, Resume wakes the recorded group in the
+     background and prints RESUMED_DONE, then clears once gone; Kill ends
+     `sleep 30` without harming the shell; a long command finishing via
+     shell marks while the panel is hidden repaints its status note.
 
 The shell is /bin/sh with a known prompt, in a throwaway HOME under
 ~/.cache/cmedit-work.
@@ -391,6 +398,117 @@ def scenario_vtwire():
               "OSC 9 notification did not appear on status bar while hidden:\n" + s.screen.text())
         show("OSC 9 on status bar while hidden", s)
         s.pump(0.2)
+
+        s.send(CTRL_Q)
+        check(s.wait_exit(5), "editor did not quit:\n" + s.screen.text())
+    finally:
+        s.close()
+
+
+def scenario_signals():
+    """Job-control shell signal rules: idle prompt hides destructive signals,
+    Pause/Resume targets the recorded process group even after bash takes the
+    foreground back, Kill leaves the shell alive, and a hidden panel's
+    mark-driven long-command note repaints without a keypress."""
+    home = new_home()
+    cfgdir = os.path.join(home, ".config", "cmedit")
+    os.makedirs(cfgdir, exist_ok=True)
+    with open(os.path.join(cfgdir, "config"), "w") as f:
+        f.write("terminal-notify-after = 1\n")
+    with open(os.path.join(home, ".bashrc"), "w") as f:
+        f.write("PS1='hub$ '\n")
+    os.environ["SHELL"] = "/bin/bash"
+    os.environ["PS1"] = PROMPT
+    os.environ.pop("ENV", None)
+    s = pj.Session(home, rows=ROWS, cols=COLS)
+    try:
+        s.pump(0.5)
+        s.send(TOGGLE)
+        check(s.wait_screen(PROMPT.strip(), 10), "no bash prompt in the panel:\n" + s.screen.text())
+        s.pump(0.5)
+
+        def open_header_menu():
+            h = header_row(s)
+            check(h is not None, "header row missing:\n" + s.screen.text())
+            s.send(b"\x1b[<2;%d;%dM" % (30, h + 1))
+            s.send(b"\x1b[<2;%d;%dm" % (30, h + 1))
+            check(s.wait_screen("Interrupt (SIGINT)", 3), "header menu did not open:\n" + s.screen.text())
+
+        # 1. Idle prompt: destructive signals and Resume are absent; shell survives.
+        open_header_menu()
+        show("signals: idle header menu", s)
+        check(not s.screen.has("Terminate (SIGTERM)"), "Terminate shown at idle prompt:\n" + s.screen.text())
+        check(not s.screen.has("Kill (SIGKILL)"), "Kill shown at idle prompt:\n" + s.screen.text())
+        check(not s.screen.has("Pause (SIGSTOP)"), "Pause shown at idle prompt:\n" + s.screen.text())
+        check(not s.screen.has("Resume (SIGCONT)"), "Resume shown at idle prompt:\n" + s.screen.text())
+        s.send(b"\x1b")
+        s.pump(0.2)
+        s.type("echo SHELL_OK\r")
+        check(s.until(lambda: any("SHELL_OK" in l and "echo" not in l for l in lines(s)), 5),
+              "shell did not respond after idle menu:\n" + s.screen.text())
+
+        # 2. Pause a command under job-control bash, then Resume the recorded group.
+        s.type("sh -c 'sleep 2; echo RESUMED_DONE'\r")
+        check(s.until(lambda: header_row(s) is not None and "\u25cf" in lines(s)[header_row(s)], 4),
+              "header does not show running sh command:\n" + s.screen.text())
+        open_header_menu()
+        check(s.screen.has("Pause (SIGSTOP)") and s.screen.has("Kill (SIGKILL)")
+              and not s.screen.has("Resume (SIGCONT)"),
+              "running header menu wrong:\n" + s.screen.text())
+        r, l = next((i, l) for i, l in enumerate(lines(s)) if "Pause (SIGSTOP)" in l)
+        click(s, r, l.find("Pause"))
+        # Wait past the 2 s sleep: while paused, RESUMED_DONE must not appear.
+        s.pump(2.4)
+        check(not any("RESUMED_DONE" in l and "echo" not in l for l in lines(s)),
+              "command was not paused (RESUMED_DONE appeared):\n" + s.screen.text())
+        # Bash reclaimed the foreground, so Resume must be offered and Pause/Kill absent.
+        open_header_menu()
+        show("signals: paused header menu", s)
+        check(s.screen.has("Resume (SIGCONT)"), "Resume missing while paused:\n" + s.screen.text())
+        check(not s.screen.has("Pause (SIGSTOP)") and not s.screen.has("Kill (SIGKILL)"),
+              "Pause/Kill still shown after bash reclaimed foreground:\n" + s.screen.text())
+        r, l = next((i, l) for i, l in enumerate(lines(s)) if "Resume (SIGCONT)" in l)
+        click(s, r, l.find("Resume"))
+        check(s.until(lambda: any("Resumed in the background" in l for l in lines(s)[-2:]), 3),
+              "status bar did not note background resume:\n" + s.screen.text())
+        check(s.until(lambda: any("RESUMED_DONE" in l and "echo" not in l for l in lines(s)), 6),
+              "resumed command did not finish printing RESUMED_DONE:\n" + s.screen.text())
+        # Once the resumed group exits (trigger bash reap via Enter), Resume clears.
+        s.type("\r")
+        s.pump(0.5)
+        open_header_menu()
+        check(not s.screen.has("Resume (SIGCONT)"),
+              "Resume still offered after resumed group exited:\n" + s.screen.text())
+        s.send(b"\x1b")
+        s.pump(0.2)
+
+        # 3. Kill a running sleep 30: sleep dies, shell survives.
+        s.type("sleep 30\r")
+        check(s.until(lambda: header_row(s) is not None and "\u25cf" in lines(s)[header_row(s)], 4),
+              "header does not show running sleep 30:\n" + s.screen.text())
+        open_header_menu()
+        r, l = next((i, l) for i, l in enumerate(lines(s)) if "Kill (SIGKILL)" in l)
+        click(s, r, l.find("Kill"))
+        check(s.until(lambda: header_row(s) is not None and "\u25cf" not in lines(s)[header_row(s)], 5),
+              "Kill did not end sleep 30:\n" + s.screen.text())
+        s.type("echo STILL_ALIVE\r")
+        check(s.until(lambda: any("STILL_ALIVE" in l and "echo" not in l for l in lines(s)), 5),
+              "shell did not survive Kill:\n" + s.screen.text())
+
+        # 4. Hidden panel + shell marks: long command finishing repaints status note.
+        s.type("sleep 2\r")
+        check(s.until(lambda: header_row(s) is not None and "\u25cf" in lines(s)[header_row(s)], 4),
+              "header does not show running sleep 2:\n" + s.screen.text())
+        h = header_row(s)
+        hide_col = lines(s)[h].find("\u2013")
+        check(hide_col >= 0, "hide button missing from header:\n" + lines(s)[h])
+        click(s, h, hide_col)
+        check(s.until(lambda: header_row(s) is None, 3), "panel did not hide:\n" + s.screen.text())
+        # No further keys sent: the status bar must repaint when the mark arrives.
+        check(s.until(lambda: any("sleep 2" in l and "finished" in l for l in lines(s)[-2:]), 6),
+              "hidden panel long-command note did not repaint:\n" + s.screen.text())
+        show("signals: hidden panel note", s)
+
         s.send(CTRL_Q)
         check(s.wait_exit(5), "editor did not quit:\n" + s.screen.text())
     finally:
@@ -398,7 +516,8 @@ def scenario_vtwire():
 
 
 SCENARIOS = [("panel", scenario_panel), ("teardown", scenario_teardown), ("idlequit", scenario_idlequit),
-             ("activity", scenario_activity), ("headermenu", scenario_headermenu), ("vtwire", scenario_vtwire)]
+             ("activity", scenario_activity), ("headermenu", scenario_headermenu), ("vtwire", scenario_vtwire),
+             ("signals", scenario_signals)]
 
 
 def main():

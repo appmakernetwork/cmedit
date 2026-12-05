@@ -336,10 +336,10 @@ termEntryWanted ed a
       MAHideTerminal     -> tpVisible tp
       MAClearScrollback  -> hasTerm
       MATermInterrupt    -> alive
-      MATermKill         -> alive
-      MATermTerminate    -> alive
-      MATermPause        -> alive
-      MATermResume       -> alive
+      MATermKill         -> running
+      MATermTerminate    -> running
+      MATermPause        -> running
+      MATermResume       -> paused
       MATermPrevCmd      -> hasBlocks
       MATermNextCmd      -> hasBlocks
       MATermSendSelection -> bufferShowing ed
@@ -351,17 +351,35 @@ termEntryWanted ed a
       _                  -> True
   where
     tp = edTerm ed
-    hasTerm = isJust (activeTerm tp)
-    alive = maybe False termAlive (activeTerm tp)
-    hasBlocks = maybe False (not . Seq.null . tmBlocks) (activeTerm tp)
+    mt = activeTerm tp
+    hasTerm = isJust mt
+    alive = maybe False termAlive mt
+    running = maybe False termRunningCmd mt
+    paused = maybe False (\t -> termAlive t && isJust (tmPaused t)) mt
+    hasBlocks = maybe False (not . Seq.null . tmBlocks) mt
+
+-- | Is a command running in this terminal? Used to gate destructive signals
+-- (Terminate, Kill, Pause) so they are never offered at an idle shell prompt.
+termRunningCmd :: Terminal -> Bool
+termRunningCmd t =
+  termAlive t && (statsBusy st || (not (statsHasMarks st) && fgOther))
+  where
+    st = tmStats t
+    fgOther = case statsLastSample st of
+      Just sn -> case snFgPgid sn of
+        Just fg -> fg /= snShellPid sn
+        Nothing -> False
+      Nothing -> False
+
+-- | Driver callback: record or clear the process group the editor paused in
+-- terminal @tid@.
+termPaused :: Int -> Maybe Int -> Editor -> Editor
+termPaused tid mp = modifyPanel (mapTermId tid (\t -> t { tmPaused = mp }))
 
 -- | The active document shows its text buffer (not a table, picture,
--- pager or reading view): there is text to send or filter.
+-- pager, page view or reading view): there is text to send or filter.
 bufferShowing :: Editor -> Bool
-bufferShowing ed =
-  isNothing (edCsv ed) && isNothing (edImage ed) && isNothing (edPager ed)
-    && isNothing (edRtf ed) && isNothing (edPdf ed) && isNothing (edSheets ed)
-    && isNothing (edDocx ed)
+bufferShowing = plainTextShowing
 
 switchTerm :: Int -> Editor -> Editor
 switchTerm d ed = modifyPanel (cycleActive d) ed
@@ -371,8 +389,14 @@ clearScrollback t = t { tmScreen = fst (feed "\ESC[3J" (tmScreen t)), tmScroll =
 
 signalActive :: PtySignal -> Editor -> (Editor, [Effect])
 signalActive sig ed = case activeTerm (edTerm ed) of
-  Just t | termAlive t -> signalTermId (tmId t) sig ed
-  _ -> noEff ed
+  Just t
+    | not (termAlive t) -> noEff ed
+    | sig `elem` [PSTerm, PSKill, PSStop], not (termRunningCmd t) ->
+        noEff (setStatus "Nothing is running" ed)
+    | sig == PSCont, isNothing (tmPaused t) ->
+        noEff (setStatus "Nothing is paused" ed)
+    | otherwise -> signalTermId (tmId t) sig ed
+  Nothing -> noEff ed
 
 -- | Signal a terminal's foreground job, remembering which command it was
 -- for ('tmSigAt': without shell integration that is how the report knows
@@ -672,7 +696,8 @@ termExited tid status ed = case termById tid (edTerm ed) of
     -- a command still running when the shell went ends with the shell's status
     let now = statsNow (edTerm ed)
         end t = let !st = statsEnd now (Just status) (tmStats t)
-                in t { tmStatus = TSExited status, tmStats = st, tmSigAt = Nothing, tmSyncHold = Nothing }
+                in t { tmStatus = TSExited status, tmStats = st, tmSigAt = Nothing, tmSyncHold = Nothing
+                     , tmPaused = Nothing }
         tp = edTerm ed
         tp' = if tpFocusSent tp == Just tid then tp { tpFocusSent = Nothing } else tp
     in modifyPanel (mapTermId tid end) ed { edTerm = tp' }
@@ -730,9 +755,13 @@ termConfirm :: DialogKind -> Int -> Editor -> (Editor, [Effect])
 termConfirm kind btn ed = case kind of
   DKConfirmQuitTerm | btn == 0 -> quit (closeDialog ed)
   DKConfirmCloseTerm | btn == 0, Just tid <- tpPendingClose (edTerm ed) -> closeTerminalNow tid (closeDialog ed)
-  DKConfirmKillTerm | btn == 0, Just tid <- tpPendingKill (edTerm ed) ->
-    let (ed1, effs) = signalTermId tid PSKill (closeDialog (modifyPanel (\p -> p { tpPendingKill = Nothing }) ed))
-    in (setStatus "Sent SIGKILL" ed1, effs)
+  DKConfirmKillTerm | btn == 0, Just (tid, rid) <- tpPendingKill (edTerm ed) ->
+    let ed0 = closeDialog (modifyPanel (\p -> p { tpPendingKill = Nothing }) ed)
+    in case termById tid (edTerm ed0) of
+         Just t | termAlive t, Just r <- statsCurrent (tmStats t), crId r == rid ->
+           let (ed1, effs) = signalTermId tid PSKill ed0
+           in (setStatus "Sent SIGKILL" ed1, effs)
+         _ -> noEff (setStatus "That command has already ended" ed0)
   _ -> noEff (closeDialog (modifyPanel (\p -> p { tpPendingClose = Nothing, tpPendingKill = Nothing }) ed))
 
 -- | Ids of every live terminal (the driver's exit sweep closes them all
@@ -830,17 +859,20 @@ finishedNote tid before after ed
 -- the tab.
 openTermCtxMenu :: Int -> Int -> Editor -> Editor
 openTermCtxMenu row col ed =
-  let alive = maybe False termAlive (activeTerm (edTerm ed))
+  let mt = activeTerm (edTerm ed)
+      alive = maybe False termAlive mt
+      running = maybe False termRunningCmd mt
+      paused = maybe False (\t -> termAlive t && isJust (tmPaused t)) mt
       item l k a = CtxItem l k (CxAction a)
-      signals =
-        [ item "Interrupt (SIGINT)" "" MATermInterrupt
-        , item "Terminate (SIGTERM)" "" MATermTerminate
-        , item "Kill (SIGKILL)" "" MATermKill
-        , CtxSep
-        , item "Pause (SIGSTOP)" "" MATermPause
-        , item "Resume (SIGCONT)" "" MATermResume
-        , CtxSep ]
-      es = (if alive then signals else [])
+      sigGroup1 =
+        [ item "Interrupt (SIGINT)" "" MATermInterrupt | alive ]
+        ++ [ item "Terminate (SIGTERM)" "" MATermTerminate | running ]
+        ++ [ item "Kill (SIGKILL)" "" MATermKill | running ]
+      sigGroup2 =
+        [ item "Pause (SIGSTOP)" "" MATermPause | running ]
+        ++ [ item "Resume (SIGCONT)" "" MATermResume | paused ]
+      sepIf xs = if null xs then [] else xs ++ [CtxSep]
+      es = sepIf sigGroup1 ++ sepIf sigGroup2
            ++ [ item "Terminal Activity" "F9" MATermActivity, CtxSep
               , item "New Terminal" "" MANewTerminal
               , item "Close Terminal" "" MACloseTerminal ]
@@ -901,25 +933,7 @@ openActivity ed0
       Nothing ->
         let ed1 | isPristine ed = ed
                 | otherwise     = pushActive ed
-            buf = fromText "# Terminal Activity\n"
-        in ( ensureVisible (freshDocId ed1)
-               { edBuffer = buf, edSavedBuffer = buf
-               , edCursor = origin, edSelAnchor = Nothing, edDesiredCol = 0
-               , edTop = 0, edLeft = 0
-               , edPath = Just reportPath, edModified = False
-               , edDiskMtime = Nothing, edDiskChanged = False
-               , edLineEnding = LF, edSavedEol = LF, edEncoding = Utf8, edSavedEnc = Utf8
-               , edFinalNewline = True
-               , edReadOnly = True
-               , edUndo = Seq.empty, edRedo = Seq.empty, edLastEdit = EKNone
-               , edStatus = reportHint
-               , edFocus = FEdit, edDialog = Nothing, edSearchMode = False
-               , edDefPick = Nothing, edQuickOpen = Nothing, edComplete = Nothing
-               , edCsv = Nothing, edCsvStash = Nothing, edImage = Nothing, edSvgStash = Nothing
-               , edPageView = Nothing, edRtf = Nothing, edSheets = Nothing
-               , edPdf = Nothing, edDocx = Nothing
-               , edHlCache = Nothing, edDiags = []
-               }
+        in ( installPseudoDoc reportPath True (fromText "# Terminal Activity\n") reportHint (freshDocId ed1)
            , [EffTermReport] )
   where ed = pushNavIfFar (Just reportPath) origin ed0
 
@@ -1116,7 +1130,7 @@ reportSignal kill ra ed = case raRef ra of
            then noEff (openDialog (setFocus 1 (mkConfirm DKConfirmKillTerm "Kill Command"
                          ("Kill " <> cmd <> " in " <> T.pack (raName ra) <> " (SIGKILL)?\nIt cannot clean up after itself.")
                          ["Kill", "Cancel"]))
-                         (modifyPanel (\p -> p { tpPendingKill = Just tid }) ed))
+                         (modifyPanel (\p -> p { tpPendingKill = Just (tid, crId r) }) ed))
            else let (ed1, effs) = signalTermId tid PSInt ed
                 in (setStatus ("Sent SIGINT to " <> cmd) ed1, effs)
     _ -> noEff (setStatus (T.pack ("Nothing is running in " ++ raName ra)) ed)
@@ -1132,27 +1146,11 @@ openActivityCsv ed0 =
       ed1 = case findOpenIndex reportCsvPath ed0 of
               Just k  -> switchToFile k ed0
               Nothing -> freshDocId (pushActive ed0)
-      ed2 = ensureVisible ed1
-              { edBuffer = buf, edSavedBuffer = buf
-              , edCursor = origin, edSelAnchor = Nothing, edDesiredCol = 0
-              , edTop = 0, edLeft = 0
-              , edPath = Just reportCsvPath, edModified = False
-              , edDiskMtime = Nothing, edDiskChanged = False
-              , edLineEnding = LF, edSavedEol = LF, edEncoding = Utf8, edSavedEnc = Utf8
-              , edFinalNewline = True
-              , edReadOnly = False
-              , edUndo = Seq.empty, edRedo = Seq.empty, edLastEdit = EKNone
-              , edFocus = FEdit, edDialog = Nothing, edSearchMode = False
-              , edDefPick = Nothing, edQuickOpen = Nothing, edComplete = Nothing
-              , edCsv = Nothing, edCsvStash = Nothing, edImage = Nothing, edSvgStash = Nothing
-              , edPageView = Nothing, edRtf = Nothing, edSheets = Nothing
-              , edPdf = Nothing, edDocx = Nothing
-              , edHlCache = Nothing, edDiags = []
-              , edDocSeq = edDocSeq ed1 + 1
-              }
-  in noEff (enterCsv ed2)
-       { edStatus = T.pack (show rows ++ " finished command" ++ (if rows == 1 then "" else "s")
-                            ++ " \x2014 Save As (Ctrl+Shift+S) keeps the table") }
+      status = T.pack (show rows ++ " finished command" ++ (if rows == 1 then "" else "s")
+                       ++ " \x2014 Save As (Ctrl+Shift+S) keeps the table")
+      ed2 = (installPseudoDoc reportCsvPath False buf status ed1)
+              { edDocSeq = edDocSeq ed1 + 1 }
+  in noEff (enterCsv ed2) { edStatus = status }
 -- Command blocks (phase H2)
 
 -- | Scroll the active terminal so the previous (@-1@) or next (@1@)

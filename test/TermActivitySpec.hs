@@ -22,17 +22,18 @@ import qualified Data.Sequence as Seq
 import qualified Data.Text as T
 
 import Cmedit.ConfigFile (Config(..), defaultConfig, parseConfigText, updateConfigText)
-import Cmedit.Dialog (DialogKind(..), dlgKind)
+import Cmedit.Dialog (DialogKind(..), dlgKind, dlgMessage)
 import Cmedit.Editor
-import Cmedit.EditorDoc (sessionDocs)
+import Cmedit.EditorDoc (modifiedDocsToSave, pagerLoaded, pushActive, quit, revertAvailable, sessionDocs)
 import Cmedit.EditorState (Layout(..), computeLayout, CtxMenu(..), CtxEntry(..), CtxAction(..), Hint(..), hintItems)
 import Cmedit.Menu (MenuAction(..), MenuEntry(..))
+import Cmedit.Pager (mkPagerDoc)
 import Cmedit.TermDrv (Samp(..), sampAdjust, sampDue, sampGap, sampleRamp, idleSampleS, idleRefreshS, busySampleS, busyPollS)
 import Cmedit.TermPanel (SampWant(..))
 import Cmedit.TermReport (reportPath)
 import Cmedit.TermStats
 import Cmedit.TermTypes
-import Cmedit.TextBuffer (bufLines, lineCount)
+import Cmedit.TextBuffer (Encoding(..), LineEnding(..), bufLines, lineCount)
 import Cmedit.Types
 import Cmedit.Width (strCells)
 
@@ -248,6 +249,16 @@ notifyTests check = do
   let (hidden, effsHid) = endAt (fst (runAction MAHideTerminal running))
   check "act: the panel is hidden: the status bar says it"
     (map snd (notes effsHid) == [True] && "make -j8" `T.isInfixOf` edStatus hidden)
+  -- Finding 4: a long command finishing via shell marks while the panel is
+  -- hidden updates edStatus (the App.hs GotTerm branch checks edStatus change
+  -- to trigger a repaint).
+  let hidMarks0 = fst (termMarks (clockAt 10) 1 Nothing [(0, MarkExec (Just "long-job"))]
+                        (fst (runAction MAHideTerminal shell)))
+      (hidMarks1, effsHM) = termMarks (clockAt 25) 1 Nothing [(1, MarkDone (Just 0))] hidMarks0
+  check "act: hidden panel + shell marks sets edStatus for long command"
+    (edStatus hidMarks1 /= edStatus hidMarks0
+     && "long-job" `T.isInfixOf` edStatus hidMarks1
+     && map snd (notes effsHM) == [True])
   let quick = sampleAt 13 Nothing running
   check "act: a 3 s command ends quietly" (null (notes (snd quick)))
   let (off, errsOff) = parseConfigText "terminal-notify-after = 0\n" defaultConfig
@@ -265,26 +276,47 @@ menuTests check = do
       rightPress = KMouse (MouseEvent MBRight 30 top True False noMods 1 Nothing)
       menu = fst (update rightPress running)
       labels ed = [ l | Just cm <- [edCtxMenu ed], CtxItem l _ _ <- cxEntries cm ]
-  check "act: a right press on the header opens its menu"
+  check "act: a right press on the header opens its menu (running command: no Resume yet)"
     (labels menu == [ "Interrupt (SIGINT)", "Terminate (SIGTERM)", "Kill (SIGKILL)", "Pause (SIGSTOP)"
-                    , "Resume (SIGCONT)", "Terminal Activity", "New Terminal", "Close Terminal" ])
+                    , "Terminal Activity", "New Terminal", "Close Terminal" ])
   check "act: Shift+F10 in the panel opens it too"
     (labels (fst (update (KFn 10 noMods { modShift = True }) running)) == labels menu)
+  check "act: at an idle prompt the header menu offers only Interrupt"
+    (labels (fst (update rightPress shell)) == [ "Interrupt (SIGINT)", "Terminal Activity", "New Terminal", "Close Terminal" ])
   let (int, effsInt) = update KEnter menu
   check "act: Interrupt signals the foreground job"
     (signals effsInt == [(1, PSInt)] && isNothing (edCtxMenu int) && edFocus int == FTerm)
   check "act: and asks for a sample soon" (not (null [ () | EffTermSample 1 <- effsInt ]))
-  let sigOf a = signals (snd (runAction a running))
-  check "act: the Terminal menu's signals"
-    (map sigOf [MATermTerminate, MATermKill, MATermPause, MATermResume]
-       == [[(1, PSTerm)], [(1, PSKill)], [(1, PSStop)], [(1, PSCont)]])
-  let dead = termExited 1 0 running
-  check "act: a dead terminal's menu has no signals"
-    (labels (fst (update rightPress dead)) == ["Terminal Activity", "New Terminal", "Close Terminal"])
+  let sigOf ed a = signals (snd (runAction a ed))
+  check "act: the Terminal menu's signals while a command runs"
+    (map (sigOf running) [MATermTerminate, MATermKill, MATermPause]
+       == [[(1, PSTerm)], [(1, PSKill)], [(1, PSStop)]])
+  check "act: destructive signals are refused at an idle prompt"
+    (all (\a -> let (e, ef) = runAction a shell in null (signals ef) && edStatus e == "Nothing is running")
+         [MATermTerminate, MATermKill, MATermPause])
+  check "act: Interrupt stays available at an idle prompt"
+    (sigOf shell MATermInterrupt == [(1, PSInt)])
+  check "act: Resume is refused when nothing is paused"
+    (let (e, ef) = runAction MATermResume running in null (signals ef) && edStatus e == "Nothing is paused")
+  let paused = termPaused 1 (Just 4242) shell
+  check "act: once a group is paused, Resume is offered (even at the shell prompt) and signals it"
+    (labels (fst (update rightPress paused)) == [ "Interrupt (SIGINT)", "Resume (SIGCONT)", "Terminal Activity", "New Terminal", "Close Terminal" ]
+       && sigOf paused MATermResume == [(1, PSCont)])
+  let dead = termExited 1 0 paused
+  check "act: a dead terminal's menu has no signals and clears tmPaused"
+    (labels (fst (update rightPress dead)) == ["Terminal Activity", "New Terminal", "Close Terminal"]
+       && (activeTerm (edTerm dead) >>= tmPaused) == Nothing)
   let entries ed = concat [ [ a | MEItem _ _ a <- entriesFor ed i ] | i <- [0 .. 8] ]
   check "act: the menus offer Terminal Activity" (length (filter (== MATermActivity) (entries base)) == 2)
-  check "act: and the signals only with a live terminal"
-    (MATermPause `elem` entries shell && MATermPause `notElem` entries base)
+  check "act: idle shell prunes Terminate/Kill/Pause/Resume from the Terminal menu"
+    (MATermInterrupt `elem` entries shell
+       && all (`notElem` entries shell) [MATermTerminate, MATermKill, MATermPause, MATermResume])
+  check "act: running command offers Terminate/Kill/Pause in the Terminal menu"
+    (all (`elem` entries running) [MATermInterrupt, MATermTerminate, MATermKill, MATermPause]
+       && MATermResume `notElem` entries running
+       && MATermPause `notElem` entries base)
+  check "act: paused group offers Resume in the Terminal menu"
+    (MATermResume `elem` entries paused && MATermPause `notElem` entries paused)
   check "act: F9 opens the report from the document" (edPath (feed base [KFn 9 noMods]) == Just reportPath)
   check "act: in the panel F9 is the child's"
     (let (e, effs) = update (KFn 9 noMods) shell in edPath e /= Just reportPath && not (null (writes effs)))
@@ -477,6 +509,16 @@ keyTests check = do
     (let (e, effs) = update KEnter asked in null (signals effs) && isNothing (edDialog e))
   let (killed, effsKill) = termConfirm DKConfirmKillTerm 0 asked
   check "act: Kill kills" (signals effsKill == [(1, PSKill)] && isNothing (edDialog killed))
+  -- Finding 2: if the command ended (or a different one started) before the
+  -- user confirmed K, confirming must not kill the shell or the later command.
+  let endedBeforeConfirm = fst (sampleAt 15 Nothing asked)
+      (staleKill, effsStale) = termConfirm DKConfirmKillTerm 0 endedBeforeConfirm
+  check "act: confirming K after the command ended sends no signal"
+    (null (signals effsStale) && isNothing (edDialog staleKill) && edStatus staleKill == "That command has already ended")
+  let laterCmd = fst (sampleAt 16 (Just ("sleep 99", mib)) endedBeforeConfirm)
+      (wrongKill, effsWrong) = termConfirm DKConfirmKillTerm 0 laterCmd
+  check "act: confirming K after a different command started sends no signal"
+    (null (signals effsWrong) && isNothing (edDialog wrongKill) && edStatus wrongKill == "That command has already ended")
   check "act: K with nothing running asks nothing" (inert (KChar 'K') onRow || isNothing (edDialog (fst (update (KChar 'K') onRow))))
   -- a closed terminal: its commands are history only
   let closedRep = withReport 30 (fst (closeTerminalNow 1 finished))
@@ -494,7 +536,46 @@ keyTests check = do
     (not (journalableDoc (captureDoc csv { edModified = True }))
        && null [ p | (_, p, _) <- sessionDocs csv, p == reportCsvPath ] && isNothing (lintRequest True csv))
   check "act: Save on it asks for a name instead of writing the pseudo-path"
-    (let (e, effs) = runAction MASave csv { edModified = True } in null effs && isJust (edDialog e))
+    (let (e, effs) = runAction MASave csv { edModified = True } in null effs && fmap dlgKind (edDialog e) == Just DKSaveAs)
+  -- Finding 5: writable cmedit:// CSV behaves like an untitled buffer for
+  -- Revert, Close/Quit Save confirmation, and Save All.
+  let csvMod = csv { edModified = True }
+      fileActs e = [ a | MEItem _ _ a <- entriesFor e 0 ]
+  check "act: Revert is not offered for the CSV export"
+    (not (revertAvailable csvMod) && MARevert `notElem` fileActs csvMod)
+  let (clPrompt, _) = runAction MACloseFile csvMod
+      (clSave, clEffs) = update KEnter clPrompt
+  check "act: Close -> Save on CSV export opens Save As (never EffSaveTo pseudo-path)"
+    (fmap dlgKind (edDialog clSave) == Just DKSaveAs && null [ () | EffSaveTo{} <- clEffs ])
+  let (qPrompt, _) = quit csvMod
+      (qSave, qEffs) = update KEnter qPrompt
+  check "act: Quit -> Save on CSV export opens Save As (never EffSaveTo pseudo-path)"
+    (fmap dlgKind (edDialog qSave) == Just DKSaveAs && null [ () | EffSaveTo{} <- qEffs ])
+  let realMod = (pushActive csvMod) { edPath = Just "/tmp/real.txt", edModified = True, edReadOnly = False, edCsv = Nothing }
+      (saDlg, _) = saveAll realMod
+  check "act: Save All excludes the pseudo-path CSV from its count (matches modifiedDocsToSave)"
+    (length (saveAllDocs realMod) == 1 && length (modifiedDocsToSave realMod) == 1
+       && maybe False (\d -> "Save 1 file " `T.isInfixOf` dlgMessage d) (edDialog saDlg))
+  let onlyPseudo = (pushActive csvMod) { edPath = Just "/tmp/clean.txt", edModified = False, edReadOnly = False, edCsv = Nothing }
+      (saNone, _) = saveAll onlyPseudo
+  check "act: Save All is hidden and refuses when only the pseudo-path CSV is modified"
+    (null (saveAllDocs onlyPseudo) && MASaveAll `notElem` fileActs onlyPseudo && isNothing (edDialog saNone))
+  -- Finding 1: opening Terminal Activity or its CSV from a paged view clears
+  -- edPager, and reportActive is False whenever any view mode is active.
+  let pg = mkPagerDoc "/tmp/huge.log" 1024 3 [0] LF Utf8
+      fromPager = pagerLoaded pg finished
+      repFromPager = withReport 30 (fst (openActivity fromPager))
+  check "act: openActivity from a pager clears edPager and activates reportActive"
+    (isNothing (edPager repFromPager) && reportActive repFromPager
+       && edPath (fst (update (KChar 'e') repFromPager)) == Just reportCsvPath)
+  let csvFromPager = fst (openActivityCsv fromPager)
+  check "act: openActivityCsv from a pager clears edPager and enters table view"
+    (isNothing (edPager csvFromPager) && isJust (edCsv csvFromPager))
+  let manFromPager = openManual fromPager
+  check "act: openManual from a pager clears edPager"
+    (isNothing (edPager manFromPager) && edPath manFromPager == Just "cmedit://Manual.md")
+  check "act: reportActive is False when edPager is set"
+    (not (reportActive repFromPager { edPager = Just pg }))
   check "act: e again refills the same document"
     (let back = fst (runAction MATermActivity csv)
          again = fst (update (KChar 'e') (reportRefresh False (clockAt 31) back))
@@ -513,10 +594,10 @@ scheduleTests check = do
       near a b = abs (a - b) < 1e-9
       -- the driver's loop for one terminal: a look at the model, then a
       -- sample whenever one is due, for @n@ samples; the sample times
-      walk fast open w s0 n = go s0 n
+      walk act w s0 n = go s0 n
         where go _ 0 = []
               go s k = let t = saDue s
-                           s' = s { saStage = saStage s + 1, saDue = t + sampGap fast open w s }
+                           s' = s { saStage = saStage s + 1, saDue = t + sampGap act w s }
                        in t : go s' (k - 1 :: Int)
       idleM = sampAdjust 100 False (want True False) Nothing
       startM = sampAdjust 200 False (want True True) (Just idleM { saDue = 1 / 0 })
@@ -525,28 +606,36 @@ scheduleTests check = do
   check "sched: a new terminal is sampled at once" (saDue idleM == 100 && not (saBusy idleM))
   check "sched: with marks an idle shell asks for no timer"
     (isInfinite (sampDue (want True False) (sampAdjust 101 False (want True False)
-                   (Just idleM { saDue = 101 + sampGap False False (want True False) idleM }))))
+                   (Just idleM { saDue = 101 + sampGap False (want True False) idleM }))))
   check "sched: a start mark is sampled now" (saDue startM == 200 && saBusy startM && saStage startM == 0)
   check "sched: the ramp is +50, +150, +350, +750 ms, then every second"
-    (and (zipWith near (offsets (walk False False (want True True) startM 7)) (expectRamp busySampleS)))
+    (and (zipWith near (offsets (walk False (want True True) startM 7)) (expectRamp busySampleS)))
   check "sched: twice a second while the report is the active document"
-    (and (zipWith near (offsets (walk True True (want True True) startM 7)) (expectRamp (busySampleS / 2))))
+    (and (zipWith near (offsets (walk True (want True True) startM 7)) (expectRamp (busySampleS / 2))))
   check "sched: the ramp's gaps" (sampleRamp == [0.05, 0.1, 0.2, 0.4])
   -- without marks: the foreground group is polled, the tree read rarely
   let idleH0 = sampAdjust 100 False (want False False) Nothing
-      idleH = idleH0 { saStage = 1, saDue = 100 + sampGap False False (want False False) idleH0 }
+      idleH = idleH0 { saStage = 1, saDue = 100 + sampGap False (want False False) idleH0 }
   check "sched: without marks an idle shell is looked at every second"
     (near (sampDue (want False False) idleH) (100 + idleSampleS))
   check "sched: and its tree read only every idleRefreshS" (near (saDue idleH) (100 + idleRefreshS))
-  check "sched: with the report open, every second"
-    (near (sampGap False True (want False False) idleH0) idleSampleS)
-  check "sched: opening the report over a slow refresh samples now"
+  check "sched: with the report active, every second"
+    (near (sampGap True (want False False) idleH0) idleSampleS)
+  check "sched: switching to the report over a slow refresh samples now"
     (saDue (sampAdjust 103 True (want False False) (Just idleH)) == 103)
+  -- Finding 6: an inactive report tab does not keep idle shells on the fast cadence
+  let inactiveRep = fst (runAction MANew (fst (openActivity finished)))
+  check "sched: inactive report tab has reportOpen True, reportActive False"
+    (reportOpen inactiveRep && not (reportActive inactiveRep))
+  check "sched: inactive report tab keeps idle shells off the fast cadence"
+    (isInfinite (sampGap (reportActive inactiveRep) (want True False) idleM)
+       && near (sampGap (reportActive inactiveRep) (want False False) idleH0) idleRefreshS
+       && saDue (sampAdjust 103 (reportActive inactiveRep) (want False False) (Just idleH)) == saDue idleH)
   let startH = sampAdjust 300 False (want False True) (Just idleH)
   check "sched: a command a sample found is one ramp step in"
     (saBusy startH && saStage startH == 1 && near (saDue startH) 300.05 && near (saPoll startH) (300 + busyPollS))
   check "sched: its samples: +50, +150, +350, +750 ms after the one that found it"
-    (and (zipWith near [ t - 300 | t <- walk False False (want False True) startH 5 ] [0.05, 0.15, 0.35, 0.75, 1.75]))
+    (and (zipWith near [ t - 300 | t <- walk False (want False True) startH 5 ] [0.05, 0.15, 0.35, 0.75, 1.75]))
   let endH = sampAdjust 310 False (want False False) (Just startH)
   check "sched: back at the prompt the ramp is forgotten"
     (not (saBusy endH) && saStage endH == 0 && near (saPoll endH) (310 + idleSampleS) && near (saDue endH) (310 + idleRefreshS))

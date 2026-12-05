@@ -48,6 +48,8 @@ module Cmedit.Term
   , ptyPid
   , ptyForeground
   , ptySignal
+  , ptySignalGroup
+  , ptyGroupAlive
   , ptyReap
   , ptyClose
   , procClockTicks
@@ -351,6 +353,12 @@ ptyForeground _ = pure Nothing
 
 ptySignal :: Pty -> PtySignal -> IO ()
 ptySignal _ _ = pure ()
+
+ptySignalGroup :: Int -> PtySignal -> IO Bool
+ptySignalGroup _ _ = pure False
+
+ptyGroupAlive :: Int -> IO Bool
+ptyGroupAlive _ = pure False
 
 ptyReap :: Pty -> IO (Maybe Int)
 ptyReap _ = pure Nothing
