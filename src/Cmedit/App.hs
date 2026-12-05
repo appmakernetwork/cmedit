@@ -1676,7 +1676,7 @@ eventLoop editorRef prevRef titleRef q drv _src = do
       -- The terminal panel's process sampler and the Terminal Activity
       -- report's clock: one timer, armed only while a terminal lives or
       -- the report is the active document ("Cmedit.TermDrv").
-      mstat <- termSchedule (drvTerm drv) (termSampleWants ed0) (reportOpen ed0) (reportInterval ed0)
+      mstat <- termSchedule (drvTerm drv) (termSampleWants ed0) (reportActive ed0) (reportInterval ed0)
       action <- atomically $
                 (GotLoad   <$> readTQueue loadQ)
         `orElse` (GotSearch <$> readTQueue searchQ)
@@ -1809,13 +1809,14 @@ eventLoop editorRef prevRef titleRef q drv _src = do
         StatTick -> do
           edS <- readIORef editorRef
           let wantsS = termSampleWants edS
-          sns <- termTick (drvTerm drv) wantsS (reportOpen edS) (reportActive edS)
+          sns <- termTick (drvTerm drv) wantsS (reportActive edS)
           unless (null sns) $ do
             clk <- termClock (drvTerm drv)
             forM_ sns $ \(tid, sn) -> do
               ed <- readIORef editorRef
               let (e1, effs) = termSample clk tid sn ed
               performEffects drv effs e1 >>= writeIORef editorRef
+          syncPaused
           regen <- reportUpkeep False
           ed <- readIORef editorRef
           let busy = any swBusy wantsS || any swBusy (termSampleWants ed)
@@ -1825,6 +1826,7 @@ eventLoop editorRef prevRef titleRef q drv _src = do
         -- Terminal output: fold in what is queued (up to a byte budget, so a
         -- flood still repaints), send the emulator's replies, repaint once.
         GotTerm m -> do
+          ed0T <- readIORef editorRef
           msgs <- drainTermMsgs (drvTerm drv) m
           now <- getMonotonicTime
           forM_ msgs $ \msg -> do
@@ -1833,19 +1835,23 @@ eventLoop editorRef prevRef titleRef q drv _src = do
               TMOut tid bs -> let (e1, effs) = termOutputAt now tid bs ed in performEffects drv effs e1
               TMExit tid st -> do
                 clk <- termClock (drvTerm drv)
+                clearPausedTerm (drvTerm drv) tid
                 pure (termExited tid st (termSetClock clk ed))
               TMNote t -> pure (setStatus t ed)
               TMCtl cid req -> let (e1, effs) = ctlRequest cid req ed in performEffects drv effs e1
               TMFilter gen res -> pure (filterDone gen res ed)
             writeIORef editorRef ed'
           syncTermSize
+          syncPaused
           regen <- reportUpkeep (any isExit msgs)
           ed <- readIORef editorRef
-          when (termShowing ed || any isNote msgs || regen) $ renderNow drv editorRef prevRef titleRef
+          when (termShowing ed || any isNote msgs || regen || edStatus ed /= edStatus ed0T) $
+            renderNow drv editorRef prevRef titleRef
           armIdle >>= loop pollT mlint mjour
         -- A key: drain everything else already queued and apply the whole batch
         -- before a single repaint (so held keys / fast typing never lag).
         GotKey k -> do
+          syncPaused
           rest <- atomically (flushTQueue q)
           -- (while editing a picture, keep every button-drag step for freehand
           -- strokes, but still coalesce no-button hover motions so a burst draws once)
@@ -1902,6 +1908,10 @@ eventLoop editorRef prevRef titleRef q drv _src = do
           -- problem list's share of the errors read from output
           (ed2, effs2) = coupleSync ed1
       performEffects drv (effs ++ effs2) ed2 >>= writeIORef editorRef
+    syncPaused = do
+      gone <- prunePaused (drvTerm drv)
+      unless (null gone) $
+        modifyIORef' editorRef (\e -> foldl (\acc tid -> termPaused tid Nothing acc) e gone)
 
     handleSearchMsg msg = case msg of
       SMFile gen fr     -> modifyIORef' editorRef (searchFileFound gen fr)
@@ -2478,7 +2488,10 @@ perform drv eff ed = let loadQ = drvLoadQ drv in case eff of
 
   EffTermWrite tid bs -> ed <$ writeTerm (drvTerm drv) tid bs
   EffTermResize tid sz -> ed <$ resizeTerm (drvTerm drv) tid sz
-  EffTermSignal tid sig -> ed <$ signalTerm (drvTerm drv) tid sig
+  EffTermSignal tid sig -> do
+    out <- signalTerm (drvTerm drv) tid sig
+    let ed1 = maybe ed (\mp -> termPaused tid mp ed) (soPaused out)
+    pure (maybe ed1 (`setStatus` ed1) (soNote out))
   EffTermClose tid -> ed <$ closeTerm (drvTerm drv) tid
   -- Shell marks: the driver's clock, and the last sample of a command that
   -- is ending (one process-tree read per command, never per output chunk).

@@ -278,7 +278,7 @@ themes, About/help/manual, and highlighting (`Cmedit.Syntax`).
   group is the boundary detector: a bare `ptyForeground` every
   `idleSampleS` while idle and every `busyPollS` while busy, and a tree
   read at once when the group changes hands; an idle shell's own figures
-  refresh every `idleRefreshS` (1 s while the report is open). The
+  refresh every `idleRefreshS` (1 s while the report is the active document). The
   schedule's arithmetic is pure (`sampAdjust`, `sampDue`, `sampGap`;
   `TermActivitySpec` walks the ramp). Measured over 60 s (sum of the
   tasks' `schedstat`, three runs): editor idle with no panel 104-123 ms
@@ -295,6 +295,25 @@ themes, About/help/manual, and highlighting (`Cmedit.Syntax`).
   idle shell shows its directory. `HActivity` (`≡`) opens the report. A
   right press on the header and Shift+F10 in the panel open
   `openTermCtxMenu` (the ordinary `CtxMenu`, rows are `CxAction`s).
+- **Signals.** Terminate, Kill and Pause are offered in the Terminal
+  menu and the header's context menu only while a command runs
+  (`termRunningCmd`: `statsBusy`, or without marks a foreground process
+  group different from the shell's), and Resume only while the editor has
+  a paused process group recorded (`tmPaused`); Interrupt stays
+  available whenever the shell is alive. `runAction` (`signalActive`)
+  enforces the same guards. As a backstop against races, the driver
+  (`TermDrv.signalTerm`) refuses destructive signals (`PSTerm`, `PSKill`,
+  `PSStop`) when `tcgetpgrp` is the shell's own group (`ptyPid`, a
+  session leader) and signals the target group directly via
+  `ptySignalGroup` without falling back to the shell pid. On Pause, the
+  driver records the stopped process group per terminal (`tdPaused`,
+  mirrored to `tmPaused` via `termPaused`) so Resume signals that group
+  even after a job-control shell reclaims the foreground; if the shell
+  now holds the foreground, the status bar notes that the job resumed in
+  the background; `prunePaused` clears the record once `ptyGroupAlive`
+  reports the group is gone. In Terminal Activity, `K`
+  (`DKConfirmKillTerm`) binds `tpPendingKill` to `(tid, crId)` and
+  refuses to signal if that command has already ended.
 - **Long commands.** `finishedNote` after each fold: a command that ran
   `terminal-notify-after` seconds or more (`longRunNote`) sets the status
   bar when its terminal was not in sight (`termInSight`) and always emits
@@ -313,11 +332,15 @@ themes, About/help/manual, and highlighting (`Cmedit.Syntax`).
     follows its command (`relocate`: `reportLocate` before and after,
     else the same line number), the view scrolls by as much as that line
     moved, a selection is kept while its lines exist.
-  - It is a pseudo-path document (`isPseudoPath`, with the manual and the
-    CSV export `reportCsvPath`): not journalled, snapshotted, in a
-    session or the recents, linted or saved in place. Save As is an
-    export of the text (`exportSuggestion`), so the report stays the
-    report; the CSV export's Save asks for a name.
+  - It is a pseudo-path document (`isPseudoPath`, with the manual, the
+    CSV export `reportCsvPath`, and H2's text documents): opened via the
+    shared `installPseudoDoc` (which runs `clearViews` so no prior
+    pager or view mode is inherited), not journalled, snapshotted, in a
+    session or the recents, linted, reverted, or saved in place (Save,
+    Close/Quit confirmation, and Save All treat writable pseudo-paths
+    like untitled buffers). Save As is an export of the text
+    (`exportSuggestion`), so the report stays the report.
+  - `reportActive` requires `plainTextShowing` (any view mode hides it).
   - `reportKey` runs before `handleEditKey` only when `reportActive`:
     Enter, `r`, `c`, `k`, `K`, `e`. They resolve the cursor's line with
     `reportLocate` and `tpReport` (the terminals as last rendered) and do

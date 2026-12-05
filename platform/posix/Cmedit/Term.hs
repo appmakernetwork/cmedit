@@ -38,6 +38,8 @@ module Cmedit.Term
   , ptyPid
   , ptyForeground
   , ptySignal
+  , ptySignalGroup
+  , ptyGroupAlive
   , ptyReap
   , ptyClose
   , procClockTicks
@@ -123,6 +125,9 @@ foreign import ccall unsafe "cmedit_pty_signal"
 
 foreign import ccall unsafe "cmedit_killpg"
   c_killpg :: CInt -> CInt -> IO CInt
+
+foreign import ccall unsafe "cmedit_pgid_alive"
+  c_pgid_alive :: CInt -> IO CInt
 
 foreign import ccall unsafe "cmedit_pty_reap"
   c_pty_reap :: CInt -> IO CInt
@@ -512,6 +517,19 @@ ptySignal p sig = do
     mfg <- ptyForeground p
     let pg = maybe (-1) id mfg
     void (c_pty_signal (fromIntegral pg) (fromIntegral (ptyChildPid p)) (sigToCInt sig))
+
+-- | Deliver a signal directly to process group @pgid@ (no fallback to the
+-- shell). Returns 'True' when the signal was delivered.
+ptySignalGroup :: Int -> PtySignal -> IO Bool
+ptySignalGroup pgid sig
+  | pgid <= 0 = pure False
+  | otherwise = (== 0) <$> c_killpg (fromIntegral pgid) (sigToCInt sig)
+
+-- | Does process group @pgid@ still exist?
+ptyGroupAlive :: Int -> IO Bool
+ptyGroupAlive pgid
+  | pgid <= 0 = pure False
+  | otherwise = (/= 0) <$> c_pgid_alive (fromIntegral pgid)
 
 -- | Non-blocking reap (@waitpid(WNOHANG)@). Returns @Just status@ once the
 -- child has exited (@128 + sig@ when killed by signal). Safe to call

@@ -13,7 +13,10 @@ module Cmedit.TermDrv
   , spawnTerm
   , writeTerm
   , resizeTerm
+  , SignalOutcome(..)
   , signalTerm
+  , prunePaused
+  , clearPausedTerm
   , closeTerm
   , closeAllTerms
   , busyTerms
@@ -87,6 +90,7 @@ import Cmedit.CtlProto (CtlReq(..), CtlResp(..), decodeReq, encodeResp)
 import Cmedit.ShellInteg (Integration(..), shellIntegration)
 import Cmedit.Term
   ( Pty, ptySupported, ptySpawn, ptyRead, ptyWrite, ptyResize, ptyPid, ptyForeground, ptySignal
+  , ptySignalGroup, ptyGroupAlive
   , ptyReap, ptyClose, setPrivateMode, setPrivateFileMode
   , CtlServer, ctlListen, ctlAccept, ctlCloseServer )
 import Cmedit.TermCouple (editorCommand, pathAlternatives)
@@ -126,6 +130,10 @@ data TermDrv = TermDrv
   , tdConns :: !(IORef (Int, IM.IntMap Handle))
       -- ^ Control connections waiting for an answer (or for their tab to
       -- close), by id; the next id.
+  , tdPaused :: !(IORef (IM.IntMap Int))
+      -- ^ Per terminal id, the process group the editor stopped with SIGSTOP
+      -- so Resume can reach it even after a job-control shell takes the
+      -- foreground back.
   }
 
 -- | One terminal's place in the sampling schedule.
@@ -144,6 +152,7 @@ newTermDrv = TermDrv <$> newIORef IM.empty <*> newTBQueueIO 256 <*> newIORef Not
                      <*> newIORef IM.empty <*> newIORef Nothing <*> newIORef 0 <*> newIORef False
                      <*> newIORef (-1e9, 0)
                      <*> newIORef Nothing <*> newIORef Nothing <*> newIORef (0, IM.empty)
+                     <*> newIORef IM.empty
 
 -- | How a terminal starts, from the config.
 data SpawnOpts = SpawnOpts
@@ -297,8 +306,89 @@ writeTerm td tid bs = withPty td tid (`ptyWrite` bs)
 resizeTerm :: TermDrv -> Int -> (Int, Int) -> IO ()
 resizeTerm td tid sz = withPty td tid (`ptyResize` sz)
 
-signalTerm :: TermDrv -> Int -> PtySignal -> IO ()
-signalTerm td tid s = withPty td tid (`ptySignal` s)
+-- | What 'signalTerm' did: whether the terminal's paused-group record
+-- changed (@Just mp@ updates 'tmPaused'; @Nothing@ leaves it alone) and an
+-- optional status-bar note.
+data SignalOutcome = SignalOutcome
+  { soPaused :: !(Maybe (Maybe Int))
+  , soNote   :: !(Maybe T.Text)
+  } deriving (Eq, Show)
+
+-- | Deliver a signal to terminal @tid@.
+--
+-- Destructive signals ('PSTerm', 'PSKill', 'PSStop') never hit the shell
+-- itself: when @tcgetpgrp@ is the shell's own group (the shell is a session
+-- leader, so its pgid equals 'ptyPid') they are refused with a note, and
+-- otherwise sent directly to the foreground group ('ptySignalGroup', never
+-- falling back to the shell pid). 'PSStop' remembers the group it stopped;
+-- 'PSCont' signals that recorded group (even if a job-control shell took
+-- the foreground back) and says honestly when the job continues in the
+-- background. 'PSInt' stays available at an idle prompt.
+signalTerm :: TermDrv -> Int -> PtySignal -> IO SignalOutcome
+signalTerm td tid sig = do
+  m <- readIORef (tdPtys td)
+  case IM.lookup tid m of
+    Nothing -> pure (SignalOutcome Nothing Nothing)
+    Just (p, _) -> case sig of
+      PSCont -> do
+        pm <- readIORef (tdPaused td)
+        case IM.lookup tid pm of
+          Nothing -> pure (SignalOutcome (Just Nothing) (Just "Nothing is paused"))
+          Just g -> do
+            modifyIORef' (tdPaused td) (IM.delete tid)
+            ok <- ptySignalGroup g PSCont
+            if not ok
+              then pure (SignalOutcome (Just Nothing) (Just "The paused command has already ended"))
+              else do
+                fgNow <- ptyForeground p
+                let note | fgNow == Just g = "Resumed (SIGCONT)"
+                         | otherwise       = "Resumed in the background \x2014 type fg to bring it back"
+                pure (SignalOutcome (Just Nothing) (Just note))
+      PSStop -> do
+        fg <- ptyForeground p
+        case fg of
+          Just g | g /= ptyPid p -> do
+            ok <- ptySignalGroup g PSStop
+            if ok
+              then do
+                modifyIORef' (tdPaused td) (IM.insert tid g)
+                pure (SignalOutcome (Just (Just g)) (Just "Paused (SIGSTOP)"))
+              else pure (SignalOutcome Nothing (Just "Nothing is running"))
+          _ -> pure (SignalOutcome Nothing (Just "Nothing is running"))
+      _ | sig == PSTerm || sig == PSKill -> do
+        fg <- ptyForeground p
+        case fg of
+          Just g | g /= ptyPid p -> do
+            ok <- ptySignalGroup g sig
+            if ok
+              then do
+                pm <- readIORef (tdPaused td)
+                let wasPaused = IM.lookup tid pm == Just g
+                when wasPaused $ modifyIORef' (tdPaused td) (IM.delete tid)
+                let note = if sig == PSKill then "Sent SIGKILL" else "Sent SIGTERM"
+                pure (SignalOutcome (if wasPaused then Just Nothing else Nothing) (Just note))
+              else pure (SignalOutcome Nothing (Just "Nothing is running"))
+          _ -> pure (SignalOutcome Nothing (Just "Nothing is running"))
+      _ -> do
+        ptySignal p sig
+        pure (SignalOutcome Nothing Nothing)
+
+-- | Drop any recorded paused process group that no longer exists and return
+-- the terminal ids whose record was cleared. O(1) when nothing is paused.
+prunePaused :: TermDrv -> IO [Int]
+prunePaused td = do
+  pm <- readIORef (tdPaused td)
+  if IM.null pm then pure [] else do
+    dead <- fmap catMaybes . forM (IM.toList pm) $ \(tid, g) -> do
+      alive <- ptyGroupAlive g
+      pure (if alive then Nothing else Just tid)
+    unless (null dead) $
+      modifyIORef' (tdPaused td) (\m -> foldr IM.delete m dead)
+    pure dead
+
+-- | Forget any paused-group record for terminal @tid@ (its shell exited).
+clearPausedTerm :: TermDrv -> Int -> IO ()
+clearPausedTerm td tid = modifyIORef' (tdPaused td) (IM.delete tid)
 
 -- | Stop the reader first, so no output of a closed terminal is posted.
 closeTerm :: TermDrv -> Int -> IO ()
@@ -308,11 +398,13 @@ closeTerm td tid = do
     killThread rt
     ptyClose p
   modifyIORef' (tdPtys td) (IM.delete tid)
+  modifyIORef' (tdPaused td) (IM.delete tid)
 
 -- | On the way out (also on SIGTERM/SIGHUP): every pty in parallel, so a
 -- slow child costs one grace period, not one each.
 closeAllTerms :: TermDrv -> IO ()
 closeAllTerms td = do
+  writeIORef (tdPaused td) IM.empty
   m <- atomicModifyIORef' (tdPtys td) (\x -> (IM.empty, x))
   dones <- forM (IM.elems m) $ \(p, rt) -> do
     v <- newEmptyMVar
@@ -431,7 +523,7 @@ cursorShapePart td want = do
 -- while the shell is idle and every 'busyPollS' while a command runs, and
 -- the tree is read at once when the group changes hands, so a start and an
 -- end are both seen promptly. An idle shell's own figures are refreshed
--- every 'idleRefreshS' (every 'idleSampleS' while the report is open).
+-- every 'idleRefreshS' (every 'idleSampleS' while the report is active).
 
 -- | Gaps between the first samples of a command (seconds): short commands
 -- still get a few, long ones settle to 'busySampleS'.
@@ -469,13 +561,13 @@ termClock td = do
 -- @report@: the interval at which the active report regenerates.
 -- Called once per loop iteration; O(terminals), no IO beyond the clock.
 termSchedule :: TermDrv -> [SampWant] -> Bool -> Maybe Double -> IO (Maybe (TVar Bool))
-termSchedule td wants reportOpen report = do
+termSchedule td wants reportAct report = do
   m <- readIORef (tdSamp td)
   if null wants && IM.null m && report == Nothing
     then writeIORef (tdTimer td) Nothing >> pure Nothing
     else do
       now <- getMonotonicTime
-      let m' = IM.fromList [ (swId w, sampAdjust now reportOpen w (IM.lookup (swId w) m)) | w <- wants ]
+      let m' = IM.fromList [ (swId w, sampAdjust now reportAct w (IM.lookup (swId w) m)) | w <- wants ]
           dueOf = sampDue
       writeIORef (tdSamp td) m'
       at <- readIORef (tdReportAt td)
@@ -490,10 +582,11 @@ termSchedule td wants reportOpen report = do
             writeIORef (tdTimer td) (Just (due, tv))
             pure (Just tv)
 
--- | The timer fired: take the samples that are due. @fast@: the report is
--- the active document, so a running command is sampled twice as often.
-termTick :: TermDrv -> [SampWant] -> Bool -> Bool -> IO [(Int, ProcSnapshot)]
-termTick td wants reportOpen fast = do
+-- | The timer fired: take the samples that are due. @reportAct@: the
+-- report is the active document (faster busy sampling and live idle
+-- refresh; an inactive report tab does not keep idle shells sampling).
+termTick :: TermDrv -> [SampWant] -> Bool -> IO [(Int, ProcSnapshot)]
+termTick td wants reportAct = do
   writeIORef (tdTimer td) Nothing
   now <- getMonotonicTime
   m <- readIORef (tdSamp td)
@@ -512,7 +605,7 @@ termTick td wants reportOpen fast = do
         if fullDue || changed
           then do
             r <- try (sampleTree (ptyPid p) fg) :: IO (Either SomeException ProcSnapshot)
-            let gap = sampGap fast reportOpen w s
+            let gap = sampGap reportAct w s
                 s' = s { saStage = saStage s + 1, saDue = now + gap, saPoll = now + pollGap }
             pure (Just (swId w, s', either (const Nothing) Just r))
           else pure (Just (swId w, s { saPoll = now + pollGap }, Nothing))
@@ -526,7 +619,7 @@ termTick td wants reportOpen fast = do
 -- (pure: "TermActivitySpec" walks the ramp with it). A new terminal, or a
 -- tab whose shell was restarted, is sampled at once.
 sampAdjust :: Double -> Bool -> SampWant -> Maybe Samp -> Samp
-sampAdjust now reportOpen w ms = case ms of
+sampAdjust now reportAct w ms = case ms of
   Just s | saPid s == swPid w -> adjust s
   _ -> Samp (swPid w) (swBusy w) 0 now (now + idleSampleS)
   where
@@ -537,9 +630,9 @@ sampAdjust now reportOpen w ms = case ms of
           s { saBusy = True, saStage = if swMarks w then 0 else 1
             , saDue = if swMarks w then now else now + head sampleRamp, saPoll = now + busyPollS }
       | not (swBusy w) && saBusy s =
-          s { saBusy = False, saStage = 0, saDue = now + idleGap reportOpen w, saPoll = now + idleSampleS }
-      -- the report was opened over an idle shell on the slow refresh
-      | not (swBusy w) && saDue s > now + idleGap reportOpen w = s { saDue = now }
+          s { saBusy = False, saStage = 0, saDue = now + idleGap reportAct w, saPoll = now + idleSampleS }
+      -- the report became active over an idle shell on the slow refresh
+      | not (swBusy w) && saDue s > now + idleGap reportAct w = s { saDue = now }
       | otherwise = s
 
 -- | When a terminal next needs the timer: its next sample, or without
@@ -549,22 +642,22 @@ sampDue w s | not (swMarks w) = min (saDue s) (saPoll s)
             | otherwise = saDue s
 
 -- | The gap after a sample taken now: the ramp while a command is young,
--- then 'busySampleS' (half of it when @fast@: the report is the active
+-- then 'busySampleS' (half of it when @reportAct@: the report is the active
 -- document); an idle shell's refresh otherwise.
-sampGap :: Bool -> Bool -> SampWant -> Samp -> Double
-sampGap fast reportOpen w s
+sampGap :: Bool -> SampWant -> Samp -> Double
+sampGap reportAct w s
   | saBusy s = case drop (saStage s) sampleRamp of
       (g : _) -> g
-      [] -> if fast then busySampleS / 2 else busySampleS
-  | otherwise = idleGap reportOpen w
+      [] -> if reportAct then busySampleS / 2 else busySampleS
+  | otherwise = idleGap reportAct w
 
 -- How long an idle shell goes between samples.
 idleGap :: Bool -> SampWant -> Double
-idleGap reportOpen w
-  | reportOpen && swMarks w = marksIdleS
-  | reportOpen              = idleSampleS
-  | swMarks w               = never
-  | otherwise               = idleRefreshS
+idleGap reportAct w
+  | reportAct && swMarks w = marksIdleS
+  | reportAct              = idleSampleS
+  | swMarks w              = never
+  | otherwise              = idleRefreshS
 
 -- | One sample of a terminal now (the last one of a command whose end mark
 -- has just arrived).

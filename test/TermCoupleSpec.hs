@@ -28,15 +28,18 @@ import System.Timeout (timeout)
 
 import Cmedit.ConfigFile (defaultConfig)
 import Cmedit.CtlProto (CtlReq(..), CtlResp(..))
+import Cmedit.Dialog (DialogKind(..), dlgKind)
 import Cmedit.Editor
+import Cmedit.EditorDoc (modifiedDocsToSave, pagerLoaded, revertAvailable)
 import Cmedit.EditorState (Layout(..), computeLayout)
 import Cmedit.Lint (Diag(..), LinterId(..), Severity(..))
 import Cmedit.Menu (MenuAction(..))
+import Cmedit.Pager (mkPagerDoc)
 import Cmedit.Render (Screen(..), renderEditor)
 import Cmedit.TermCouple
 import Cmedit.TermDrv (TermMsg(..), newTermDrv, runFilter, tdQueue)
 import Cmedit.TermTypes (ShellMark(..))
-import Cmedit.TextBuffer (LineEnding(..), fromText, bufferToText)
+import Cmedit.TextBuffer (Encoding(..), LineEnding(..), fromText, bufferToText)
 import Cmedit.Types
 
 termCoupleSpec :: (String -> Bool -> IO ()) -> IO ()
@@ -403,6 +406,24 @@ hubSendTests check = do
       check "filter: a failure says why" (edStatus (filterDone g (Left "boom") asked) == "boom")
       check "filter: a stale generation is dropped" (edBuffer (filterDone (g + 1) (Right "q") asked) == edBuffer asked)
     _ -> check "filter: one EffFilter" False
+  -- Findings 1 & 5: H2 cmedit:// documents from a paged view clear edPager,
+  -- and are read-only pseudo-paths (no Revert, Save refused, Save As suggests
+  -- a plain name, excluded from Save All).
+  let pg = mkPagerDoc "/tmp/huge.log" 1024 3 [0] LF Utf8
+      fromPager = pagerLoaded pg sh
+      outDoc = openTextDoc "build output" "line 1\nline 2\n" fromPager
+      (ctlDoc, _) = ctlRequest 9 (CtlText "pipe" "a,b\n1,2\n" False) fromPager
+  check "couple: openTextDoc from a pager clears edPager"
+    (isNothing (edPager outDoc) && edReadOnly outDoc && bufferToText LF False (edBuffer outDoc) == "line 1\nline 2")
+  check "couple: CtlText from a pager clears edPager and enters table for CSV"
+    (isNothing (edPager ctlDoc) && edReadOnly ctlDoc && isJust (edCsv ctlDoc))
+  check "couple: H2 pseudo-path docs have no Revert and refuse in-place Save"
+    (not (revertAvailable outDoc) && not (revertAvailable ctlDoc)
+       && null (snd (runAction MASave outDoc))
+       && null (snd (runAction MARevert outDoc))
+       && fmap dlgKind (edDialog (fst (runAction MASaveAs outDoc))) == Just DKSaveAs
+       && null (saveAllDocs outDoc { edModified = True })
+       && null (modifiedDocsToSave outDoc { edModified = True }))
   -- rerun on save
   let (made, _) = ran 1 "make test" "ok\r\n" 0 sh
       on = toggleRerun made

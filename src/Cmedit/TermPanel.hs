@@ -143,8 +143,9 @@ data TermPanel = TermPanel
   , tpReport  :: ![ReportRef]
     -- ^ The terminals of the report as last rendered, in its order, so a key
     -- on a report line reaches the terminal that line was about.
-  , tpPendingKill :: !(Maybe Int)
-    -- ^ The terminal a "kill the command?" prompt is about.
+  , tpPendingKill :: !(Maybe (Int, Int))
+    -- ^ The terminal and command run id ('crId') a "kill the command?" prompt
+    -- is about.
   , tpCouple :: !PanelCouple
     -- ^ The coupling to the editor (phase H2): link hover, errors from
     -- output, @cmedit --wait@ clients, rerun on save.
@@ -333,6 +334,7 @@ data Terminal = Terminal
     -- the only word on how the command ended.
   , tmCwdOsc   :: !Bool           -- ^ 'tmCwd' came from the shell (OSC 7), so it follows @cd@ (phase H2).
   , tmInteg    :: !Bool           -- ^ Its shell loaded the shell integration (marks its commands; phase H2).
+  , tmPaused   :: !(Maybe Int)    -- ^ Process group the editor stopped with SIGSTOP, until resumed or gone.
   }
 
 -- The emulator and statistics have no Show of their own to promise.
@@ -353,7 +355,7 @@ mkTerminal tid cap shell cwd (rows, cols) = Terminal
   , tmScreen = newVtScreen (clampScrollback cap) (max 1 rows) (max 1 cols)
   , tmScroll = 0, tmSel = Nothing, tmStatus = TSStarting
   , tmStats = emptyStats 200, tmBlocks = Seq.empty, tmActivity = False, tmSigAt = Nothing
-  , tmCwdOsc = False, tmInteg = False }
+  , tmCwdOsc = False, tmInteg = False, tmPaused = Nothing }
 
 termAlive :: Terminal -> Bool
 termAlive t = case tmStatus t of
