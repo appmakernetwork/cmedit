@@ -2,14 +2,10 @@
 {-# LANGUAGE UnboxedTuples #-}
 -- | The terminal emulator's screen model (plan 0046): grid, modes, the
 -- alternate screen, scroll regions, scrollback, and 'feed', which folds the
--- child's output into it. Pure; the target is xterm's behaviour as far as
--- vim, less, htop, tmux, readline/zle and cmedit itself can tell. Where
--- xterm (398) keeps an odd state no program relies on, this does not:
--- DECAWM off sets no pending wrap and changing DECAWM drops one; DECSC saves
--- DECAWM; DECRC restores a pending wrap only in the last column; a resize
--- moves saved cursors with their lines and drops their pending wrap; 1049
--- set on the alternate screen neither switches nor clears; and a bare
--- DECSTBM homes the cursor even on a one-row screen.
+-- child's output into it. Pure; follows xterm (398), including pending wraps
+-- under DECAWM off, through DECSTR and across resizes, saved cursors staying
+-- at their screen row on resize without saving DECAWM, a second 1049 set
+-- clearing the alternate screen, and DECSTBM requiring at least two rows.
 --
 -- Representation. The live grid is one unboxed array per row, two words per
 -- cell: the code point (21 bits) with the underline colour above it, and the
@@ -128,11 +124,10 @@ data SbExtra = SbNone | SbExtra !(IM.IntMap Text) ![LinkRun]
 -- | Cells [start, end) link to the target.
 data LinkRun = LinkRun {-# UNPACK #-} !Int {-# UNPACK #-} !Int !Text
 
--- | DECSC state. Unlike xterm, DECAWM is saved too (VT510: "wrap flag
--- (autowrap or no autowrap)").
+-- | DECSC state (as xterm: DECAWM is not saved).
 data Saved = Saved
   { svX :: !Int, svY :: !Int, svWrap :: !Int, svPen0 :: !Int, svPen1 :: !Int
-  , svCset :: !Int, svOrigin :: !Bool, svAw :: !Bool }
+  , svCset :: !Int, svOrigin :: !Bool }
 
 data RGB = RGB !Word8 !Word8 !Word8
 
@@ -167,10 +162,8 @@ data VtScreen = VtScreen
   , vsParser :: !VtParser
   }
 
--- Register file (hot state). rWRAP is 1 for a pending autowrap (the last
--- column was written with DECAWM on), 2 when the last column was written
--- with DECAWM off (no wrap; a combining mark still joins that glyph), else 0.
--- Changing DECAWM resets it.
+-- Register file (hot state). rWRAP is 1 for a pending wrap (set even with
+-- DECAWM off, as xterm), else 0.
 rCX, rCY, rWRAP, rPEN0, rPEN1, rTOP, rBOT, rROWS, rCOLS, rFLAGS, rCSET, rLAST, rFIRST, nRegs :: Int
 rCX = 0; rCY = 1; rWRAP = 2; rPEN0 = 3; rPEN1 = 4; rTOP = 5; rBOT = 6; rROWS = 7
 rCOLS = 8; rFLAGS = 9; rCSET = 10; rLAST = 11; rFIRST = 12; nRegs = 13
@@ -864,7 +857,7 @@ fastRun e total chAt = go 0 >> when (total > 0) (wr e rLAST (chAt (total - 1)))
           clearExtras mg cy cx (cx + n)
           put n
           let cx' = cx + n
-          if cx' >= cols then atMargin e mg cy cols aw
+          if cx' >= cols then atMargin e mg cy cols
           else wr e rCX cx' >> wr e rWRAP 0
           go (k + n)
         else do
@@ -874,16 +867,16 @@ fastRun e total chAt = go 0 >> when (total > 0) (wr e rLAST (chAt (total - 1)))
           put (room - 1)
           unsafeWrite row (2 * (cols - 1)) (chAt (total - 1) .|. p0)
           unsafeWrite row (2 * (cols - 1) + 1) p1
-          atMargin e mg cy cols False
+          atMargin e mg cy cols
 {-# INLINE fastRun #-}
 
 -- | The last column was just written: the cursor stays there with a pending
--- wrap (DECAWM on) or the no-wrap marker (off), and the row no longer runs
--- on into the next until an autowrap says so again.
-atMargin :: Env s -> MG s -> Int -> Int -> Bool -> ST s ()
-atMargin e mg cy cols aw = do
+-- wrap (even with DECAWM off, as xterm), and the row no longer runs on into
+-- the next until an autowrap says so again.
+atMargin :: Env s -> MG s -> Int -> Int -> ST s ()
+atMargin e mg cy cols = do
   wr e rCX (cols - 1)
-  wr e rWRAP (if aw then 1 else 2)
+  wr e rWRAP 1
   setWrap mg cy 0
 {-# INLINE atMargin #-}
 
@@ -957,7 +950,7 @@ placeOne e cp w = do
         m' = if w == 2 then IM.insert (cx + 1) ex (IM.insert cx ex m) else IM.insert cx ex m
     unsafeWrite (mExtra mg) cy $! m'
   let cx' = cx + w
-  if cx' >= cols then atMargin e mg cy cols (fl .&. fAutowrap /= 0)
+  if cx' >= cols then atMargin e mg cy cols
   else wr e rCX cx' >> wr e rWRAP 0
 
 -- | Place m glyphs of width w at the cursor, which has no pending wrap and
@@ -993,7 +986,7 @@ placeRun e cp w m = do
         m' = foldl' (\acc k -> IM.insert k ex acc) m0 [cx .. cx + nCells - 1]
     unsafeWrite (mExtra mg) cy $! m'
   let cx' = cx + nCells
-  if cx' >= cols then atMargin e mg cy cols (fl .&. fAutowrap /= 0)
+  if cx' >= cols then atMargin e mg cy cols
   else wr e rCX cx' >> wr e rWRAP 0
 
 -- | REP of a glyph that needs the general path (insert mode, a link, not
@@ -1323,17 +1316,15 @@ saveCursor :: Env s -> ST s ()
 saveCursor e = do
   fl <- rd e rFLAGS
   sv <- Saved <$> rd e rCX <*> rd e rCY <*> rd e rWRAP <*> rd e rPEN0 <*> rd e rPEN1
-              <*> rd e rCSET <*> pure (fl .&. fOrigin /= 0) <*> pure (fl .&. fAutowrap /= 0)
+              <*> rd e rCSET <*> pure (fl .&. fOrigin /= 0)
   modCold e $ \c -> if fl .&. fAlt /= 0 then c { cSaveAlt = Just sv } else c { cSaveMain = Just sv }
 
--- | DECRC. A saved pending wrap comes back only in the last column (a
--- DECSTR home or a resize must not leave one at another column); with
--- nothing saved DECAWM is left alone.
+-- | DECRC (as xterm: restores a saved pending wrap and leaves DECAWM alone).
 restoreCursor :: Env s -> ST s ()
 restoreCursor e = do
   fl <- rd e rFLAGS
   c <- getCold e
-  let sv = maybe (Saved 0 0 0 0 0 0 False (fl .&. fAutowrap /= 0)) id
+  let sv = maybe (Saved 0 0 0 0 0 0 False) id
                  (if fl .&. fAlt /= 0 then cSaveAlt c else cSaveMain c)
   rows <- rd e rROWS
   cols <- rd e rCOLS
@@ -1341,12 +1332,11 @@ restoreCursor e = do
   top <- rd e rTOP
   bot <- rd e rBOT
   wr e rCY (if svOrigin sv then max top (min bot (svY sv)) else min (rows - 1) (svY sv))
-  wr e rWRAP (if svX sv == cols - 1 then svWrap sv else 0)
+  wr e rWRAP (if svX sv < cols then svWrap sv else 0)
   wr e rPEN0 (svPen0 sv)
   wr e rPEN1 (svPen1 sv)
   wr e rCSET (svCset sv)
-  let fl1 = if svOrigin sv then fl .|. fOrigin else fl .&. complement fOrigin
-  wr e rFLAGS (if svAw sv then fl1 .|. fAutowrap else fl1 .&. complement fAutowrap)
+  wr e rFLAGS (if svOrigin sv then fl .|. fOrigin else fl .&. complement fOrigin)
 
 ------------------------------------------------------------------------------
 -- Controls and escapes
@@ -1458,11 +1448,9 @@ softReset e = do
   fl <- rd e rFLAGS
   wr e rFLAGS ((fl .&. complement (fOrigin .|. fInsert .|. fLink)) .|. fAutowrap)
   forM_ [(rPEN0, 0), (rPEN1, 0), (rTOP, 0), (rBOT, rows - 1), (rCSET, 0)] $ \(k, v) -> wr e k v
-  -- A pending wrap stays (as xterm), the no-wrap marker goes with DECAWM off.
-  when (fl .&. fAutowrap == 0) $ wr e rWRAP 0
-  -- Only the active screen's saved cursor resets: home, no pending wrap
-  -- (xterm keeps the wrap there, so a glyph after DECRC lands on row 2).
-  let sv = Just (Saved 0 0 0 0 0 0 False True)
+  wn <- rd e rWRAP
+  -- As xterm: only the active screen's saved cursor resets, and it keeps the pending wrap.
+  let sv = Just (Saved 0 0 wn 0 0 0 False)
   modCold e $ \c ->
     let c' = c { cModes = (cModes c) { vmCursorVisible = True, vmAppCursor = False, vmAppKeypad = False }
                , cLink = Nothing }
@@ -1583,8 +1571,7 @@ csiOp e m it f ps
       0x72 -> do rows <- rd e rROWS                                  -- r DECSTBM
                  let t = paramAt 0 1 ps
                      b = min rows (paramAt 1 rows ps)
-                 -- the whole screen is a valid region even with one row
-                 when (t < b || (t == 1 && b == rows)) $ do
+                 when (t < b) $ do
                    wr e rTOP (t - 1)
                    wr e rBOT (b - 1)
                    cursorTo e 1 1
@@ -1672,10 +1659,7 @@ decset :: Env s -> Bool -> Param -> ST s ()
 decset e on (Param k _) = case k of
   1 -> modModes e (\m -> m { vmAppCursor = on })
   6 -> do flag fOrigin; cursorTo e 1 1
-  7 -> do fl <- rd e rFLAGS
-          -- changing DECAWM drops a pending wrap (or the no-wrap marker)
-          when ((fl .&. fAutowrap /= 0) /= on) $ wr e rWRAP 0
-          flag fAutowrap
+  7 -> flag fAutowrap
   12 -> modCold e (\c -> c { cBlink = on })
   25 -> modModes e (\m -> m { vmCursorVisible = on })
   66 -> modModes e (\m -> m { vmAppKeypad = on })
@@ -1695,10 +1679,7 @@ decset e on (Param k _) = case k of
                   switchScreen e False
   1048 -> if on then saveCursor e else restoreCursor e
   1049 -> if on
-            then do saveCursor e
-                    -- already on the alternate screen: nothing to switch or clear
-                    alt <- (/= 0) . (.&. fAlt) <$> rd e rFLAGS
-                    unless alt $ switchScreen e True >> clearScreen e
+            then saveCursor e >> switchScreen e True >> clearScreen e
             else switchScreen e False >> restoreCursor e   -- restores even when not on the alternate screen, as xterm
   2004 -> modModes e (\m -> m { vmBracketedPaste = on })
   2026 -> modCold e (\c -> c { cSync = on })
@@ -1948,9 +1929,9 @@ b64Val c
 -- | Change the size (rows, cols). Rows are cut or padded, never re-wrapped
 -- (soft-wrap columns are kept). Shrinking the primary screen pushes lines off
 -- its top into the scrollback as far as needed to keep the cursor row, and
--- growing it brings them back, as xterm does. Saved cursors move with their
--- lines (xterm leaves them at the same screen row) and lose a pending wrap.
--- Margins reset to the whole screen and tab stops to every 8 columns.
+-- growing it brings them back, as xterm does. Saved cursors stay at the same
+-- screen row (clamped) and keep their pending wrap, as xterm. Margins reset
+-- to the whole screen and tab stops to every 8 columns.
 resizeVt :: Int -> Int -> VtScreen -> VtScreen
 resizeVt r c s
   | rows == oRows && cols == oCols = s
@@ -1980,15 +1961,16 @@ resizeVt r c s
           altG' = mkGrid altRows
           dyMain = pull - k
           cy' = if alt then cy - kAlt else cy + dyMain
-          -- Saved cursors move with their screen's lines and lose a pending
-          -- wrap; built strictly, or each resize would wrap another thunk.
-          clampS dy msv = case msv of
+          -- Saved cursors stay at the same screen row (clamped) and keep
+          -- their pending wrap (as xterm); built strictly, or each resize
+          -- would wrap another thunk.
+          clampS msv = case msv of
             Nothing -> Nothing
             Just sv -> Just $! sv { svX = min (cols - 1) (svX sv)
-                                  , svY = max 0 (min (rows - 1) (svY sv + dy)), svWrap = 0 }
+                                  , svY = max 0 (min (rows - 1) (svY sv)) }
           cold' = cold { cOther = if alt then mainG' else altG'
-                       , cSaveMain = clampS dyMain (cSaveMain cold)
-                       , cSaveAlt = clampS (negate kAlt) (cSaveAlt cold)
+                       , cSaveMain = clampS (cSaveMain cold)
+                       , cSaveAlt = clampS (cSaveAlt cold)
                        , cTabs = defaultTabs cols }
           regs' = vsRegs s U.// [ (rCX, min (cols - 1) cx), (rCY, max 0 (min (rows - 1) cy'))
                                 , (rWRAP, 0), (rTOP, 0), (rBOT, rows - 1), (rROWS, rows), (rCOLS, cols)
