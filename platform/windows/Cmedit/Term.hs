@@ -37,6 +37,25 @@ module Cmedit.Term
   , KittyLocalKind(..)
   , writeKittyLocal
   , unlinkKittyLocal
+    -- * Pseudo-terminal
+  , Pty
+  , ptySupported
+  , ptySpawn
+  , ptyRead
+  , ptyWrite
+  , ptyResize
+  , ptyPid
+  , ptyForeground
+  , ptySignal
+  , ptyReap
+  , ptyClose
+  , procClockTicks
+    -- * Control socket
+  , CtlServer
+  , ctlListen
+  , ctlAccept
+  , ctlCloseServer
+  , ctlConnect
   ) where
 
 import Control.Concurrent (ThreadId, forkIO, threadDelay)
@@ -54,6 +73,8 @@ import System.Directory (doesDirectoryExist, doesFileExist, getFileSize, getTemp
 import System.Environment (lookupEnv)
 import System.IO
 import Text.Read (readMaybe)
+
+import Cmedit.TermTypes (PtySignal)
 
 type HANDLE = Ptr ()
 type DWORD  = Word32
@@ -295,3 +316,60 @@ writeKittyLocal bs = handle (\(e :: SomeException) -> case fromException e of Ju
 unlinkKittyLocal :: KittyLocalKind -> String -> IO ()
 unlinkKittyLocal _ path =
   void (try (removeFile path) :: IO (Either SomeException ()))
+
+------------------------------------------------------------------------------
+-- Pseudo-terminal (stubs until ConPTY)
+
+data Pty = Pty
+
+ptySupported :: Bool
+ptySupported = False
+
+ptySpawn
+  :: FilePath -> [String] -> [(String, String)] -> FilePath -> (Int, Int)
+  -> IO (Either String Pty)
+ptySpawn _ _ _ _ _ = pure (Left "The terminal panel is not available on Windows yet.")
+
+ptyRead :: Pty -> IO BS.ByteString
+ptyRead _ = pure BS.empty
+
+ptyWrite :: Pty -> BS.ByteString -> IO ()
+ptyWrite _ _ = pure ()
+
+ptyResize :: Pty -> (Int, Int) -> IO ()
+ptyResize _ _ = pure ()
+
+ptyPid :: Pty -> Int
+ptyPid Pty = 0
+
+ptyForeground :: Pty -> IO (Maybe Int)
+ptyForeground _ = pure Nothing
+
+ptySignal :: Pty -> PtySignal -> IO ()
+ptySignal _ _ = pure ()
+
+ptyReap :: Pty -> IO (Maybe Int)
+ptyReap _ = pure Nothing
+
+ptyClose :: Pty -> IO ()
+ptyClose _ = pure ()
+
+procClockTicks :: Int
+procClockTicks = 100
+
+------------------------------------------------------------------------------
+-- Control socket (stubs on Windows)
+
+data CtlServer = CtlServer
+
+ctlListen :: FilePath -> IO (Either String CtlServer)
+ctlListen _ = pure (Left "The terminal panel is not available on Windows yet.")
+
+ctlAccept :: CtlServer -> IO Handle
+ctlAccept _ = ioError (userError "The terminal panel is not available on Windows yet.")
+
+ctlCloseServer :: CtlServer -> IO ()
+ctlCloseServer CtlServer = pure ()
+
+ctlConnect :: FilePath -> IO (Either String Handle)
+ctlConnect _ = pure (Left "The terminal panel is not available on Windows yet.")
