@@ -262,7 +262,8 @@ restartTerminal ed = case activeTerm (edTerm ed) of
         t' = (setTermColors th (mkTerminal tid (cfgTermScrollback cfg) (cfgTermShell cfg) (tmCwd t) grid)) { tmStats = tmStats t }
         tp' = (mapActive (const t') tp) { tpNextId = tid + 1, tpTheme = Just th }
         (ed1, fEffs) = syncTermFocusReport ed { edTerm = tp' }
-    in (ed1, fEffs ++ [EffTermSpawn tid (cfgTermShell cfg) (tmCwd t) grid])
+    -- the old pty (its master fd, its threads) goes before the new starts
+    in (ed1, fEffs ++ [EffTermClose (tmId t), EffTermSpawn tid (cfgTermShell cfg) (tmCwd t) grid])
   _ -> noEff ed
 
 -- | The Terminal menu's actions (and View ▸ Terminal).

@@ -179,6 +179,12 @@ keyTests check = do
   check "term: an exit shows its status" (any ("[exited 3]" `isInfixOf`) (screenRows dead))
   let (restarted, rEffs) = update KEnter dead
   check "term: Enter restarts" (length [ () | EffTermSpawn{} <- rEffs ] == 1 && termCount (edTerm restarted) == 1)
+  check "term: a restart closes the old pty first"
+    ([ Left i | EffTermClose i <- rEffs ] ++ [ Right i | EffTermSpawn i _ _ _ <- rEffs ]
+       == [Left (activeId shell), Right (activeId restarted)]
+     && activeId restarted /= activeId shell
+     && length (takeWhile (\e -> case e of EffTermSpawn{} -> False; _ -> True) rEffs)
+          > length (takeWhile (\e -> case e of EffTermClose{} -> False; _ -> True) rEffs))
   let (closed, cEffs) = update (KCtrlChar 'd') dead
   check "term: Ctrl+D closes the last terminal and the panel"
     (termCount (edTerm closed) == 0 && length [ () | EffTermClose _ <- cEffs ] == 1

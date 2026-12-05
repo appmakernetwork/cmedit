@@ -26,6 +26,8 @@ module Cmedit.TermCouple
   , PanelCouple(..)
   , emptyCouple
   , maxCtlQueue
+  , maxCtlQueueBytes
+  , ctlReqBytes
   , TermHover(..)
   , HoverTarget(..)
   , CtlWait(..)
@@ -72,9 +74,10 @@ import Data.Text (Text)
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 import qualified Data.Text.Encoding.Error as TEE
+import qualified Data.Text.Foreign as TF
 import Text.Read (readMaybe)
 
-import Cmedit.CtlProto (CtlReq)
+import Cmedit.CtlProto (CtlReq(..))
 
 import Cmedit.History (pushHist)
 import Cmedit.Link (urlSpans)
@@ -248,6 +251,19 @@ emptyCouple = PanelCouple Nothing [] M.empty Nothing [] Nothing False 0 Nothing 
 -- so this is a backstop).
 maxCtlQueue :: Int
 maxCtlQueue = 128
+
+-- | Bound on the text the queued requests hold ('ctlReqBytes'): each may
+-- carry 'Cmedit.CtlProto.maxCtlText' (16 MiB) and its connection's slot is
+-- given back once it is acknowledged, so the count alone would let about
+-- 2 GiB wait.
+maxCtlQueueBytes :: Int
+maxCtlQueueBytes = 64 * 1024 * 1024
+
+-- | What a request holds while it waits: its text (UTF-8 bytes) and path.
+ctlReqBytes :: CtlReq -> Int
+ctlReqBytes r = case r of
+  CtlOpen p _ _ -> length p
+  CtlText t x _ -> TF.lengthWord8 t + TF.lengthWord8 x
 
 ------------------------------------------------------------------------------
 -- Errors in output

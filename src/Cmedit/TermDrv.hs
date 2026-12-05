@@ -12,6 +12,12 @@ module Cmedit.TermDrv
   , tdQueue
   , spawnTerm
   , writeTerm
+  , OutQ(..)
+  , emptyOutQ
+  , outPush
+  , outTake
+  , outWritten
+  , termInputCap
   , resizeTerm
   , SignalOutcome(..)
   , signalTerm
@@ -32,8 +38,24 @@ module Cmedit.TermDrv
   , termTick
   , syncSchedule
   , clearSyncTimer
-  , termSampleNow
   , termSampleSoon
+  , SampReq(..)
+  , SampQ(..)
+  , emptySampQ
+  , sqRequest
+  , sqTake
+  , sqLanded
+  , sqOutstanding
+  , sampleLanded
+  , samplesPending
+  , requestFinalSample
+  , MarkWait(..)
+  , queueMarks
+  , marksHead
+  , popMarks
+  , awaitMarks
+  , takeAllMarks
+  , dropMarks
   , reportWanted
   , reportDone
   , Samp(..)
@@ -52,19 +74,24 @@ module Cmedit.TermDrv
   , writePrivateFiles
   , privateDirOk
   , baseDirOk
+  , baseFixable
+  , cacheBase
     -- * The control socket and the coupling (phase H2)
   , ctlSocketPath
   , ctlReply
   , resolveTermPath
+  , resolveLinkJob
+  , resolveErrorsJob
   , runFilter
   , filterCommand
   , maxCtlConns
+  , privateNote
   ) where
 
-import Control.Concurrent (ThreadId, forkIO, forkIOWithUnmask, killThread, threadDelay)
+import Control.Concurrent (ThreadId, forkIOWithUnmask, killThread, threadDelay)
 import Control.Concurrent.MVar (MVar, newEmptyMVar, putMVar, readMVar, takeMVar, tryPutMVar, tryReadMVar)
 import Control.Concurrent.STM
-import Control.Exception (SomeException, bracket, catch, onException, try)
+import Control.Exception (IOException, SomeException, bracket, catch, finally, onException, try)
 import Data.Bits ((.&.))
 import Control.Monad (forM, forM_, unless, void, when)
 import qualified Data.ByteString as BS
@@ -72,6 +99,8 @@ import Data.ByteString.Builder (Builder, intDec, string7)
 import Data.IORef
 import qualified Data.IntMap.Strict as IM
 import Data.Maybe (catMaybes, fromMaybe)
+import Data.Sequence (Seq, ViewL(..), viewl, (|>), (<|))
+import qualified Data.Sequence as Seq
 import Data.Time.Clock.POSIX (getPOSIXTime)
 import Data.Time.LocalTime (TimeZone, getCurrentTimeZone, timeZoneMinutes)
 import GHC.Clock (getMonotonicTime)
@@ -96,15 +125,16 @@ import System.Timeout (timeout)
 
 import Cmedit.CtlClient (readCtlFrame, writeCtl)
 import Cmedit.CtlProto (CtlReq(..), CtlResp(..), decodeReq, encodeResp)
-import Cmedit.Jobs (JobTable, newJobTable, startJobIn)
+import Cmedit.Jobs (JobTable, newJobTable, startJobIn, cancelJobIn, forkBackground)
 import Cmedit.ShellInteg (Integration(..), shellIntegration, shellKind)
 import Cmedit.Term
   ( Pty, ptySupported, ptySpawn, ptyRead, ptyWrite, ptyResize, ptyPid, ptyForeground, ptySignal
   , ptySignalGroup, ptyGroupAlive
   , ptyReap, ptyClose
-  , pathStat, currentUid, mkdirPrivate, writeNewPrivate
+  , setPrivateMode, pathStat, currentUid, mkdirPrivate, writeNewPrivate
   , CtlServer, ctlListen, ctlAccept, ctlCloseServer )
-import Cmedit.TermCouple (editorCommand, pathAlternatives)
+import Cmedit.TermCouple (LinkAct(..), LinkReq(..), TermErr, editorCommand, pathAlternatives)
+import Cmedit.Width (strCells, takeCells)
 import Cmedit.TermTypes
 import Cmedit.TermPanel (SampWant(..), TermClock(..))
 import Cmedit.ProcStat (sampleTree)
@@ -116,9 +146,29 @@ data TermMsg
   | TMNote !T.Text              -- ^ A status-line note (a host split's outcome).
   | TMCtl !Int !CtlReq          -- ^ A control-socket request from connection @n@ (an open's path made canonical).
   | TMFilter !Int !(Either T.Text T.Text)  -- ^ Filter generation @n@ finished: its output, or why not.
+  | TMSample !Int !Int !Int !Bool !(Maybe ProcSnapshot)
+      -- ^ The sampler read a process tree: the request's key, terminal id,
+      -- shell pid, whether it is the last sample of an ending command
+      -- ('requestFinalSample'), and the snapshot ('Nothing': it failed).
+  | TMLink !LinkReq !(Maybe FilePath)
+      -- ^ A link's path looked up off the main thread ('resolveLinkJob').
+  | TMErrors !Bool !Int !(Maybe T.Text) ![TermErr] ![(FilePath, FilePath)]
+      -- ^ The files errors from output name, looked up off the main thread
+      -- ('resolveErrorsJob'): manual, terminal, command, the errors, the
+      -- paths found (as printed, resolved).
+
+-- | A live pty and its two threads: the reader posting its output and the
+-- writer feeding it what the editor sends ('tiOut'), so the event loop
+-- never waits on a child that is not reading.
+data TermIO = TermIO
+  { tiPty    :: !Pty
+  , tiReader :: !ThreadId
+  , tiWriter :: !ThreadId
+  , tiOut    :: !(TVar OutQ)
+  }
 
 data TermDrv = TermDrv
-  { tdPtys  :: !(IORef (IM.IntMap (Pty, ThreadId)))
+  { tdPtys  :: !(IORef (IM.IntMap TermIO))
   , tdQueue :: !(TBQueue TermMsg)
   , tdShape :: !(IORef (Maybe (CursorShape, Bool)))
       -- ^ The cursor shape last sent while a terminal had the keys.
@@ -151,6 +201,20 @@ data TermDrv = TermDrv
   , tdJobs :: !(JobTable ())
       -- ^ Filter Selection Through Command: one at a time, a newer one
       -- cancelling the older ('runFilter').
+  , tdFilterDone :: !(IORef (Maybe (MVar ())))
+      -- ^ Filled when the running filter job has stopped its command (its
+      -- process group killed, the shell reaped): 'closeAllTerms' cancels
+      -- the job and waits for this.
+  , tdLookups :: !(JobTable Int)
+      -- ^ Paths named by terminal output looked up off the main thread: the
+      -- hover's (key -1; a newer one cancels the older), a click's (-2) and
+      -- each terminal's errors (its id).
+  , tdSampQ :: !(IORef SampQ)
+      -- ^ The sampler's requests: one worker thread at a time reads the
+      -- trees ('sampleTree') and posts 'TMSample's.
+  , tdMarks :: !(IORef (IM.IntMap MarkWait))
+      -- ^ Shell marks whose statistics fold waits for a sample
+      -- ('queueMarks'): per terminal, in arrival order.
   , tdPaused :: !(IORef (IM.IntMap Int))
       -- ^ Per terminal id, the process group the editor stopped with SIGSTOP
       -- so Resume can reach it even after a job-control shell takes the
@@ -174,6 +238,8 @@ newTermDrv = TermDrv <$> newIORef IM.empty <*> newTBQueueIO 256 <*> newIORef Not
                      <*> newIORef (-1e9, 0)
                      <*> newIORef Nothing <*> newIORef Nothing <*> newIORef (0, IM.empty)
                      <*> newIORef 0 <*> newJobTable
+                     <*> newIORef Nothing <*> newJobTable
+                     <*> newIORef emptySampQ <*> newIORef IM.empty
                      <*> newIORef IM.empty
 
 -- | How a terminal starts, from the config.
@@ -200,23 +266,58 @@ privateDir td = do
       rtOk <- case rt of
         Just d | isAbsolute d -> maybe False (baseDirOk uid) <$> pathStat d
         _ -> pure False
-      base <- if rtOk then pure (Right (fromMaybe "" rt)) else do
-        c <- getXdgDirectory XdgCache "cmedit"
-        _ <- try (createDirectoryIfMissing True (takeDirectory c)) :: IO (Either SomeException ())
-        st0 <- pathStat c
-        _ <- case st0 of
-          Nothing -> mkdirPrivate c
-          Just _ -> pure (Right ())
-        st <- pathStat c
-        pure $ case st of
-          Just s' | baseDirOk uid s' -> Right c
-          _ -> Left (c ++ " is not a directory of this user's that only it can write to")
+      base <- if rtOk then pure (Right (fromMaybe "" rt)) else
+        getXdgDirectory XdgCache "cmedit" >>= cacheBase uid
       case base of
         Left why -> pure (Left why)
         Right b -> do
           md <- makePrivateIn b
           either (const (pure ())) (writeIORef (tdPrivate td) . Just) md
           pure md
+
+-- | The cache directory @c@ as the base of the private one: made @0700@
+-- when missing; when it is ours and only too permissive (the journal made
+-- it first under a umask such as @002@, so it is @0775@) it is narrowed to
+-- @0700@ ('baseFixable'), which costs the journal nothing. Checked by
+-- @lstat@ afterwards like any base ('baseDirOk'); 'Left' says why not in a
+-- few words. (A @chmod@ follows a symlink, but one planted between the
+-- @lstat@ and it needs write access to the cache directory's parent, and
+-- the check after it refuses the result anyway.)
+cacheBase :: Int -> FilePath -> IO (Either String FilePath)
+cacheBase uid c = do
+  _ <- try (createDirectoryIfMissing True (takeDirectory c)) :: IO (Either SomeException ())
+  st0 <- pathStat c
+  case st0 of
+    Nothing -> void (mkdirPrivate c)
+    Just s0 | baseFixable uid s0 -> setPrivateMode c
+    Just _ -> pure ()
+  st <- pathStat c
+  pure $ case st of
+    Just s' | baseDirOk uid s' -> Right c
+    Just s' | pstLink s' || not (pstDir s') -> Left (c ++ " is not a directory")
+            | pstOwner s' /= uid -> Left (c ++ " belongs to another user")
+            | otherwise -> Left (c ++ " is writable by others")
+    Nothing -> Left ("cannot make " ++ c)
+
+-- | A base directory that is ours and only too permissive: a real
+-- directory owned by @uid@ that its group or others can write to.
+baseFixable :: Int -> PathStat -> Bool
+baseFixable uid st = pstDir st && not (pstLink st) && pstOwner st == uid && pstMode st .&. 0o022 /= 0
+
+-- | The status note when there is no private directory: why first (what
+-- the user can fix), the home directory as @~@ and a long path cut in its
+-- middle (by cells), so it survives a narrow status bar; then what is off.
+privateNote :: FilePath -> String -> T.Text
+privateNote home why =
+  T.pack (unwords (map shorten (words why)) ++ " \x2014 no shell integration or control socket")
+  where
+    shorten w
+      | not (null home), home == w = "~"
+      | not (null home), (home ++ "/") == take (length home + 1) w = shorten' ('~' : drop (length home) w)
+      | otherwise = shorten' w
+    shorten' w
+      | strCells w <= 32 = w
+      | otherwise = takeCells 12 w ++ "\x2026" ++ reverse (takeCells 19 (reverse w))
 
 -- | Make a fresh private directory (@cmedit-@ and 64 random bits) in
 -- @base@, which the caller has checked ('baseDirOk'), and check it.
@@ -351,9 +452,9 @@ spawnTerm td opts tid shell dir0 size = do
       -- control socket; one that cannot be made safely means neither
       let wantInteg = soIntegration opts && shellKind prog /= Nothing
       md <- privateDir td
+      home <- either (const "") id <$> (try getHomeDirectory :: IO (Either SomeException FilePath))
       let note = case md of
-            Left why ->
-              Just (T.pack ("No private directory (" ++ why ++ "): shell integration and the control socket are off"))
+            Left why -> Just (privateNote home why)
             _ -> Nothing
       -- shell integration: its scripts in the private directory, its
       -- arguments first, its variables over ours, and a nonce of its own
@@ -383,17 +484,23 @@ spawnTerm td opts tid shell dir0 size = do
       case r of
         Left e -> pure (Left e)
         Right p -> do
-          rt <- forkIO (readerLoop td tid p)
-          modifyIORef' (tdPtys td) (IM.insert tid (p, rt))
+          out <- newTVarIO emptyOutQ
+          wt <- forkBackground (writerLoop out p)
+          rt <- forkBackground (readerLoop td tid p out)
+          modifyIORef' (tdPtys td) (IM.insert tid (TermIO p rt wt out))
           pure (Right (TermStart (ptyPid p) prog dir (fmap (T.pack . snd) integ) note))
 
-readerLoop :: TermDrv -> Int -> Pty -> IO ()
-readerLoop td tid p = go
+-- | The reader: output to the main loop until the child has gone; then the
+-- input queue is closed (what waits is dropped, the writer ends) and the
+-- exit is posted.
+readerLoop :: TermDrv -> Int -> Pty -> TVar OutQ -> IO ()
+readerLoop td tid p out = go
   where
     go = do
       bs <- ptyRead p
       if BS.null bs
-        then do st <- reap (40 :: Int)
+        then do atomically (modifyTVar' out closeOutQ)
+                st <- reap (40 :: Int)
                 atomically (writeTBQueue (tdQueue td) (TMExit tid st))
         else atomically (writeTBQueue (tdQueue td) (TMOut tid bs)) >> go
     -- The output can end a moment before the child is reapable.
@@ -404,13 +511,96 @@ readerLoop td tid p = go
         Nothing | n > 0 -> threadDelay 50000 >> reap (n - 1)
                 | otherwise -> pure (-1)
 
+-- | The writer: whatever the editor queued for the child, in order, a slice
+-- at a time; it waits on the child (its own thread only) and ends once the
+-- queue is closed and empty. A write that fails (the pty closed) just
+-- drains the queue.
+writerLoop :: TVar OutQ -> Pty -> IO ()
+writerLoop out p = loop
+  where
+    loop = do
+      mb <- atomically $ do
+        q <- readTVar out
+        case outTake outSlice q of
+          Just (b, q') -> Just b <$ writeTVar out q'
+          Nothing | oqClosed q -> pure Nothing
+                  | otherwise -> retry
+      forM_ mb $ \b -> do
+        -- (an IOException only: a kill on close must end the thread)
+        _ <- try (ptyWrite p b) :: IO (Either IOException ())
+        atomically (modifyTVar' out (outWritten (BS.length b)))
+        loop
+
 withPty :: TermDrv -> Int -> (Pty -> IO ()) -> IO ()
 withPty td tid f = do
   m <- readIORef (tdPtys td)
-  forM_ (IM.lookup tid m) (f . fst)
+  forM_ (IM.lookup tid m) (f . tiPty)
 
-writeTerm :: TermDrv -> Int -> BS.ByteString -> IO ()
-writeTerm td tid bs = withPty td tid (`ptyWrite` bs)
+-- | Queue bytes for terminal @tid@'s child (keys, a paste, the emulator's
+-- replies) and return at once: its writer thread delivers them in order.
+-- 'Just' the bytes already waiting when this would take the queue past
+-- 'termInputCap' (the bytes are dropped whole: the child has stopped
+-- reading); 'Nothing' otherwise, including a terminal that has gone.
+writeTerm :: TermDrv -> Int -> BS.ByteString -> IO (Maybe Int)
+writeTerm td tid bs = do
+  m <- readIORef (tdPtys td)
+  case IM.lookup tid m of
+    Nothing -> pure Nothing
+    Just ti -> atomically $ do
+      q <- readTVar (tiOut ti)
+      case outPush termInputCap bs q of
+        Just q' -> Nothing <$ writeTVar (tiOut ti) q'
+        Nothing | oqClosed q -> pure Nothing
+                | otherwise -> pure (Just (oqBytes q))
+
+-- | Input waiting for a terminal's child: the bytes not yet written (a
+-- slice being written included), the chunks in order, and whether the
+-- terminal has gone (nothing more is taken). Pure, so the cap and the order
+-- are tested ("TermCoupleSpec").
+data OutQ = OutQ
+  { oqBytes  :: !Int
+  , oqChunks :: !(Seq BS.ByteString)
+  , oqClosed :: !Bool
+  } deriving (Eq, Show)
+
+emptyOutQ :: OutQ
+emptyOutQ = OutQ 0 Seq.empty False
+
+closeOutQ :: OutQ -> OutQ
+closeOutQ q = q { oqChunks = Seq.empty, oqBytes = 0, oqClosed = True }
+
+-- | The most input that waits for one terminal: the largest paste
+-- ('Cmedit.Input.maxPasteBytes', 32 MiB) and room for keys and replies
+-- beside it.
+termInputCap :: Int
+termInputCap = 32 * 1024 * 1024 + 64 * 1024
+
+-- | The writer's slice: the waiting count goes down as the child takes it.
+outSlice :: Int
+outSlice = 64 * 1024
+
+-- | Queue @bs@ behind what waits, unless that would pass @cap@ bytes (then
+-- 'Nothing': the chunk is refused whole, never cut, so a bracketed paste
+-- is never left open) or the queue is closed.
+outPush :: Int -> BS.ByteString -> OutQ -> Maybe OutQ
+outPush cap bs q
+  | oqClosed q = Nothing
+  | BS.null bs = Just q
+  | oqBytes q + BS.length bs > cap = Nothing
+  | otherwise = Just q { oqBytes = oqBytes q + BS.length bs, oqChunks = oqChunks q |> bs }
+
+-- | The next slice to write (at most @n@ bytes of the first chunk); the
+-- count stays until 'outWritten'.
+outTake :: Int -> OutQ -> Maybe (BS.ByteString, OutQ)
+outTake n q = case viewl (oqChunks q) of
+  EmptyL -> Nothing
+  c :< rest
+    | BS.length c <= n -> Just (c, q { oqChunks = rest })
+    | otherwise -> let (a, b) = BS.splitAt n c in Just (a, q { oqChunks = b <| rest })
+
+-- | @k@ bytes were written (or dropped by a failed write).
+outWritten :: Int -> OutQ -> OutQ
+outWritten k q = q { oqBytes = max 0 (oqBytes q - k) }
 
 resizeTerm :: TermDrv -> Int -> (Int, Int) -> IO ()
 resizeTerm td tid sz = withPty td tid (`ptyResize` sz)
@@ -438,7 +628,7 @@ signalTerm td tid sig = do
   m <- readIORef (tdPtys td)
   case IM.lookup tid m of
     Nothing -> pure (SignalOutcome Nothing Nothing)
-    Just (p, _) -> case sig of
+    Just ti -> let p = tiPty ti in case sig of
       PSCont -> do
         pm <- readIORef (tdPaused td)
         case IM.lookup tid pm of
@@ -503,24 +693,32 @@ clearPausedTerm td tid = modifyIORef' (tdPaused td) (IM.delete tid)
 closeTerm :: TermDrv -> Int -> IO ()
 closeTerm td tid = do
   m <- readIORef (tdPtys td)
-  forM_ (IM.lookup tid m) $ \(p, rt) -> do
-    killThread rt
-    ptyClose p
+  forM_ (IM.lookup tid m) $ \ti -> do
+    killThread (tiReader ti)
+    killThread (tiWriter ti)
+    atomically (modifyTVar' (tiOut ti) closeOutQ)
+    ptyClose (tiPty ti)
   modifyIORef' (tdPtys td) (IM.delete tid)
   modifyIORef' (tdPaused td) (IM.delete tid)
+  dropMarks td tid
 
 -- | On the way out (also on SIGTERM/SIGHUP): every pty in parallel, so a
--- slow child costs one grace period, not one each.
+-- slow child costs one grace period, not one each, and a running filter
+-- command, whose process group is stopped (SIGTERM, then SIGKILL) by its
+-- own job's cleanup, which this waits for within the same grace.
 closeAllTerms :: TermDrv -> IO ()
 closeAllTerms td = do
   writeIORef (tdPaused td) IM.empty
+  writeIORef (tdMarks td) IM.empty
   m <- atomicModifyIORef' (tdPtys td) (\x -> (IM.empty, x))
-  dones <- forM (IM.elems m) $ \(p, rt) -> do
+  fdone <- readIORef (tdFilterDone td)
+  _ <- cancelJobIn (tdJobs td) ()
+  dones <- forM (IM.elems m) $ \ti -> do
     v <- newEmptyMVar
-    _ <- forkIO (do _ <- try (killThread rt >> ptyClose p) :: IO (Either SomeException ())
-                    putMVar v ())
+    let shut = killThread (tiReader ti) >> killThread (tiWriter ti) >> ptyClose (tiPty ti)
+    _ <- forkBackground ((try shut :: IO (Either SomeException ())) >> putMVar v ())
     pure v
-  void (timeout 1500000 (mapM_ takeMVar dones))
+  void (timeout 1500000 (mapM_ takeMVar dones >> mapM_ readMVar fdone))
   -- the control socket, and the clients still waiting (they see the end
   -- of the stream: the editor went away)
   mc <- atomicModifyIORef' (tdCtl td) (\x -> (Nothing, x))
@@ -537,7 +735,8 @@ busyTerms td tids = do
   m <- readIORef (tdPtys td)
   fmap catMaybes . forM tids $ \tid -> case IM.lookup tid m of
     Nothing -> pure Nothing
-    Just (p, _) -> do
+    Just ti -> do
+      let p = tiPty ti
       fg <- ptyForeground p
       pure $ case fg of
         Just g | g /= ptyPid p -> Just tid
@@ -569,7 +768,7 @@ startHostSplit td dir0 = do
   case hostSplitFor env dir of
     Nothing -> pure False
     Just (name, prog, args) -> do
-      _ <- forkIO $ do
+      _ <- forkBackground $ do
         r <- try (timeout 5000000 (readCreateProcessWithExitCode (proc prog args) { cwd = Just dir } ""))
         let note = case r of
               Left e -> name ++ ": " ++ firstLine (show (e :: SomeException))
@@ -717,17 +916,22 @@ syncSchedule td (Just due) = do
 clearSyncTimer :: TermDrv -> IO ()
 clearSyncTimer td = writeIORef (tdSyncTimer td) Nothing
 
--- | The timer fired: take the samples that are due. @reportAct@: the
+-- | The timer fired: ask for the samples that are due. @reportAct@: the
 -- report is the active document (faster busy sampling and live idle
 -- refresh; an inactive report tab does not keep idle shells sampling).
-termTick :: TermDrv -> [SampWant] -> Bool -> IO [(Int, ProcSnapshot)]
+-- Only the foreground group is read here (an ioctl); the trees are read by
+-- the sampler's worker ('sqRequest'), whose snapshots arrive as
+-- 'TMSample's: a tree of thousands of processes costs the worker, never
+-- the keys.
+termTick :: TermDrv -> [SampWant] -> Bool -> IO ()
 termTick td wants reportAct = do
   writeIORef (tdTimer td) Nothing
   now <- getMonotonicTime
   m <- readIORef (tdSamp td)
   ptys <- readIORef (tdPtys td)
   rs <- forM wants $ \w -> case (IM.lookup (swId w) m, IM.lookup (swId w) ptys) of
-    (Just s, Just (p, _)) -> do
+    (Just s, Just ti) -> do
+      let p = tiPty ti
       let heur = not (swMarks w)
           fullDue = saDue s <= now + slack
           pollDue = heur && saPoll s <= now + slack
@@ -739,15 +943,14 @@ termTick td wants reportAct = do
             changed = heur && fg /= Nothing && atShell == saBusy s
         if fullDue || changed
           then do
-            r <- try (sampleTree (ptyPid p) fg) :: IO (Either SomeException ProcSnapshot)
+            requestSample td (swId w) (ptyPid p) fg False
             let gap = sampGap reportAct w s
                 s' = s { saStage = saStage s + 1, saDue = now + gap, saPoll = now + pollGap }
-            pure (Just (swId w, s', either (const Nothing) Just r))
-          else pure (Just (swId w, s { saPoll = now + pollGap }, Nothing))
+            pure (Just (swId w, s'))
+          else pure (Just (swId w, s { saPoll = now + pollGap }))
     _ -> pure Nothing
   let done = catMaybes rs
-  modifyIORef' (tdSamp td) (\m0 -> foldr (\(i, s, _) -> IM.insert i s) m0 done)
-  pure [ (i, sn) | (i, _, Just sn) <- done ]
+  modifyIORef' (tdSamp td) (\m0 -> foldr (\(i, s) -> IM.insert i s) m0 done)
   where slack = 0.002
 
 -- | A terminal's schedule entry after a look at the model at @now@
@@ -794,16 +997,148 @@ idleGap reportAct w
   | swMarks w              = never
   | otherwise              = idleRefreshS
 
--- | One sample of a terminal now (the last one of a command whose end mark
--- has just arrived).
-termSampleNow :: TermDrv -> Int -> IO (Maybe ProcSnapshot)
-termSampleNow td tid = do
-  ptys <- readIORef (tdPtys td)
-  case IM.lookup tid ptys of
+------------------------------------------------------------------------------
+-- The sampler's worker and the marks that wait for it
+
+-- | One tree to read: the request's key, terminal, shell pid, foreground
+-- group (read on the main thread when asked), and whether it is the last
+-- sample of an ending command.
+data SampReq = SampReq
+  { srKey   :: !Int
+  , srTid   :: !Int
+  , srPid   :: !Int
+  , srFg    :: !(Maybe Int)
+  , srFinal :: !Bool
+  } deriving (Eq, Show)
+
+-- | The sampler's state: the next key, the requests not yet taken (in
+-- order), per terminal the requests asked and not yet landed, and whether a
+-- worker runs. Pure ("TermActivitySpec").
+data SampQ = SampQ
+  { sqNext    :: !Int
+  , sqWait    :: !(Seq SampReq)
+  , sqOut     :: !(IM.IntMap Int)
+  , sqRunning :: !Bool
+  } deriving (Eq, Show)
+
+emptySampQ :: SampQ
+emptySampQ = SampQ 0 Seq.empty IM.empty False
+
+-- | Ask for a tree. A routine sample of a terminal that has one asked and
+-- not landed is skipped (a slow tree is not read twice over); a final one
+-- is always queued. Gives the key ('Nothing': skipped) and whether a worker
+-- must be started.
+sqRequest :: Int -> Int -> Maybe Int -> Bool -> SampQ -> (SampQ, (Maybe Int, Bool))
+sqRequest tid pid fg final q
+  | not final && sqOutstanding tid q > 0 = (q, (Nothing, False))
+  | otherwise =
+      let k = sqNext q
+          q' = q { sqNext = k + 1, sqWait = sqWait q |> SampReq k tid pid fg final
+                 , sqOut = IM.insertWith (+) tid 1 (sqOut q), sqRunning = True }
+      in (q', (Just k, not (sqRunning q)))
+
+-- | The worker's next request; none left stops it (atomically with the
+-- check, so a request asked meanwhile starts a new one).
+sqTake :: SampQ -> (SampQ, Maybe SampReq)
+sqTake q = case viewl (sqWait q) of
+  EmptyL -> (q { sqRunning = False }, Nothing)
+  r :< rest -> (q { sqWait = rest }, Just r)
+
+-- | A sample of terminal @tid@ landed in the main loop.
+sqLanded :: Int -> SampQ -> SampQ
+sqLanded tid q = q { sqOut = IM.update (\n -> if n <= 1 then Nothing else Just (n - 1)) tid (sqOut q) }
+
+-- | Samples of terminal @tid@ asked and not yet landed.
+sqOutstanding :: Int -> SampQ -> Int
+sqOutstanding tid q = IM.findWithDefault 0 tid (sqOut q)
+
+-- | Queue a tree read; start the worker when none runs.
+requestSample :: TermDrv -> Int -> Int -> Maybe Int -> Bool -> IO (Maybe Int)
+requestSample td tid pid fg final = do
+  (mk, start) <- atomicModifyIORef' (tdSampQ td) (sqRequest tid pid fg final)
+  when start (void (forkBackground (sampler td)))
+  pure mk
+
+-- | The worker: reads the trees asked for, oldest first, posting each, and
+-- ends when there are none (one worker at a time: 'sqRunning').
+sampler :: TermDrv -> IO ()
+sampler td = loop `onException` atomicModifyIORef' (tdSampQ td) (\q -> (q { sqRunning = False }, ()))
+  where
+    loop = do
+      mr <- atomicModifyIORef' (tdSampQ td) sqTake
+      forM_ mr $ \r -> do
+        sn <- try (sampleTree (srPid r) (srFg r)) :: IO (Either SomeException ProcSnapshot)
+        atomically (writeTBQueue (tdQueue td) (TMSample (srKey r) (srTid r) (srPid r) (srFinal r) (either (const Nothing) Just sn)))
+        loop
+
+-- | A 'TMSample' reached the main loop: count it landed, and say whether it
+-- is still wanted (its terminal is the same shell; a restarted or closed
+-- one's is dropped).
+sampleLanded :: TermDrv -> Int -> Int -> IO Bool
+sampleLanded td tid pid = do
+  atomicModifyIORef' (tdSampQ td) (\q -> (sqLanded tid q, ()))
+  m <- readIORef (tdPtys td)
+  pure (maybe False ((== pid) . ptyPid . tiPty) (IM.lookup tid m))
+
+-- | Samples of terminal @tid@ asked and not yet landed.
+samplesPending :: TermDrv -> Int -> IO Int
+samplesPending td tid = sqOutstanding tid <$> readIORef (tdSampQ td)
+
+-- | The last sample of a command whose end mark has arrived, asked of the
+-- worker (the foreground group read here); its key, which the waiting
+-- marks remember ('awaitMarks'). 'Nothing': the terminal has gone.
+requestFinalSample :: TermDrv -> Int -> IO (Maybe Int)
+requestFinalSample td tid = do
+  m <- readIORef (tdPtys td)
+  case IM.lookup tid m of
     Nothing -> pure Nothing
-    Just (p, _) -> do
-      r <- try (ptyForeground p >>= sampleTree (ptyPid p)) :: IO (Either SomeException ProcSnapshot)
-      pure (either (const Nothing) Just r)
+    Just ti -> do
+      let p = tiPty ti
+      fg <- ptyForeground p
+      requestSample td tid (ptyPid p) fg True
+
+-- | Shell marks of one terminal that wait to be folded into its
+-- statistics: batches in arrival order, each with the driver's clock when
+-- it came, and the key of the final sample the first one waits for.
+data MarkWait = MarkWait
+  { mwBatches :: !(Seq (TermClock, [(Int, ShellMark)]))
+  , mwAwait   :: !(Maybe Int)
+  }
+
+-- | Put a batch of marks behind those of the terminal that wait.
+queueMarks :: TermDrv -> Int -> TermClock -> [(Int, ShellMark)] -> IO ()
+queueMarks td tid clk marks = modifyIORef' (tdMarks td) $ \m ->
+  let mw = IM.findWithDefault (MarkWait Seq.empty Nothing) tid m
+  in IM.insert tid mw { mwBatches = mwBatches mw |> (clk, marks) } m
+
+-- | The terminal's first waiting batch and the sample key it waits for.
+marksHead :: TermDrv -> Int -> IO (Maybe (TermClock, [(Int, ShellMark)], Maybe Int))
+marksHead td tid = do
+  m <- readIORef (tdMarks td)
+  pure $ case IM.lookup tid m of
+    Just mw | (clk, ms) :< _ <- viewl (mwBatches mw) -> Just (clk, ms, mwAwait mw)
+    _ -> Nothing
+
+-- | The first batch was folded.
+popMarks :: TermDrv -> Int -> IO ()
+popMarks td tid = modifyIORef' (tdMarks td) (IM.update pop tid)
+  where
+    pop mw = case viewl (mwBatches mw) of
+      _ :< rest | not (Seq.null rest) -> Just (MarkWait rest Nothing)
+      _ -> Nothing
+
+-- | The first batch waits for the sample with this key.
+awaitMarks :: TermDrv -> Int -> Int -> IO ()
+awaitMarks td tid k = modifyIORef' (tdMarks td) (IM.adjust (\mw -> mw { mwAwait = Just k }) tid)
+
+-- | Every waiting batch of the terminal, removed (its shell has exited).
+takeAllMarks :: TermDrv -> Int -> IO [(TermClock, [(Int, ShellMark)])]
+takeAllMarks td tid = atomicModifyIORef' (tdMarks td) $ \m ->
+  (IM.delete tid m, maybe [] (foldr (:) [] . mwBatches) (IM.lookup tid m))
+
+-- | Forget the terminal's waiting marks (it was closed).
+dropMarks :: TermDrv -> Int -> IO ()
+dropMarks td tid = modifyIORef' (tdMarks td) (IM.delete tid)
 
 -- | Look at a terminal again shortly (it was signalled).
 termSampleSoon :: TermDrv -> Int -> IO ()
@@ -856,7 +1191,7 @@ ctlSocketPath td = do
           case r of
             Right (Right srv) -> do
               writeIORef (tdCtl td) (Just (srv, path))
-              _ <- forkIO (acceptLoop td srv)
+              _ <- forkBackground (acceptLoop td srv)
               pure (Just path)
             _ -> pure Nothing
 
@@ -871,7 +1206,7 @@ acceptLoop td srv = do
     Left _ -> pure ()
     Right h -> do
       ok <- atomicModifyIORef' (tdSlots td) (\n -> if n >= maxCtlConns then (n, False) else (n + 1, True))
-      if ok then void (forkIO (serveConn td h)) else closeQuiet h
+      if ok then void (forkBackground (serveConn td h)) else closeQuiet h
       acceptLoop td srv
 
 closeQuiet :: Handle -> IO ()
@@ -943,13 +1278,31 @@ resolveTermPath cwd p0 = go (pathAlternatives p0)
     go [] = pure Nothing
     go (p : rest) = do
       full <- expand p
-      ok <- either (const False) id <$> (try (doesFileExist full) :: IO (Either SomeException Bool))
-      if ok then Just <$> canonicalSafe full else go rest
+      -- (IOExceptions only: a newer lookup's cancel must stop this one)
+      ok <- either (const False) id <$> (try (doesFileExist full) :: IO (Either IOException Bool))
+      if ok then Just . either (const full) id <$> (try (canonicalizePath full) :: IO (Either IOException FilePath))
+            else go rest
     expand p = case p of
       '~' : '/' : r -> (</> r) <$> getHomeDirectory
       _ | isAbsolute p -> pure p
         | null cwd -> (</> p) <$> getCurrentDirectory
         | otherwise -> pure (cwd </> p)
+
+-- | Look a link's path up off the main thread (a dead network mount must
+-- not stall the keys); the answer arrives as 'TMLink'. A newer hover's
+-- lookup cancels an older one's (its answer would be dropped anyway).
+resolveLinkJob :: TermDrv -> LinkReq -> FilePath -> FilePath -> IO ()
+resolveLinkJob td req cwd p = void . startJobIn (tdLookups td) (if lkAct req == LinkHover then -1 else -2) $ do
+  found <- resolveTermPath cwd p
+  atomically (writeTBQueue (tdQueue td) (TMLink req found))
+
+-- | Look up the files errors from output name (each distinct path once,
+-- the caller's list) off the main thread; the answer arrives as
+-- 'TMErrors'. A newer scan of the same terminal cancels the older.
+resolveErrorsJob :: TermDrv -> Bool -> Int -> Maybe T.Text -> FilePath -> [TermErr] -> [FilePath] -> IO ()
+resolveErrorsJob td manual tid cmd cwd errs paths = void . startJobIn (tdLookups td) tid $ do
+  found <- forM paths $ \p -> (,) p <$> resolveTermPath cwd p
+  atomically (writeTBQueue (tdQueue td) (TMErrors manual tid cmd errs [ (p, fp) | (p, Just fp) <- found ]))
 
 ------------------------------------------------------------------------------
 -- Filter Selection Through Command
@@ -959,10 +1312,13 @@ resolveTermPath cwd p0 = go (pathAlternatives p0)
 -- older one, whose process group is then stopped); post its output
 -- ('TMFilter'). At most a minute and 64 MiB of output ('filterCommand').
 runFilter :: TermDrv -> Int -> String -> T.Text -> FilePath -> IO ()
-runFilter td gen cmd input dir0 = void . startJobIn (tdJobs td) () $ do
-  dir <- if null dir0 then getCurrentDirectory else pure dir0
-  res <- filterCommand filterLimitUs filterCapBytes cmd input dir
-  atomically (writeTBQueue (tdQueue td) (TMFilter gen res))
+runFilter td gen cmd input dir0 = do
+  done <- newEmptyMVar
+  writeIORef (tdFilterDone td) (Just done)
+  void . startJobIn (tdJobs td) () $ (do
+    dir <- if null dir0 then getCurrentDirectory else pure dir0
+    res <- filterCommand filterLimitUs filterCapBytes cmd input dir
+    atomically (writeTBQueue (tdQueue td) (TMFilter gen res))) `finally` void (tryPutMVar done ())
 
 filterLimitUs, filterCapBytes :: Int
 filterLimitUs = 60000000

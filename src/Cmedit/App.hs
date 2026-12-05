@@ -82,7 +82,7 @@ import Cmedit.Definition (DefReq(..))
 import qualified Cmedit.Definition as D
 import Cmedit.Deflate (zlibCompressFast)
 import Cmedit.Editor
-import Cmedit.TermTypes (ShellMark(..))
+import Cmedit.TermTypes (ProcSnapshot, ShellMark(..))
 import Cmedit.Gfx
 import Cmedit.Image (Image, imgW, imgH, imgPix, sniffImage, decodeFrames, decodeJPEGScaled, decodeJPEGStored, jpegDims, jpegStoredDims, jpegFitScale, scaleRGBA, jpegCostHint, decodePNGParts, pngParRetry, decodeImage, reduceImage)
 import System.IO.Unsafe (unsafeInterleaveIO)
@@ -1815,19 +1815,11 @@ eventLoop editorRef prevRef titleRef q drv _src = do
         -- quiet poll this is not activity, so the idle timer is left alone.
         StatTick -> do
           edS <- readIORef editorRef
-          let wantsS = termSampleWants edS
-          sns <- termTick (drvTerm drv) wantsS (reportActive edS)
-          unless (null sns) $ do
-            clk <- termClock (drvTerm drv)
-            forM_ sns $ \(tid, sn) -> do
-              ed <- readIORef editorRef
-              let (e1, effs) = termSample clk tid sn ed
-              performEffects drv effs e1 >>= writeIORef editorRef
+          termTick (drvTerm drv) (termSampleWants edS) (reportActive edS)
           syncPaused
           regen <- reportUpkeep False
           ed <- readIORef editorRef
-          let busy = any swBusy wantsS || any swBusy (termSampleWants ed)
-          when (regen || edStatus ed /= edStatus edS || (termShowing ed && busy && not (null sns))) $
+          when (regen || edStatus ed /= edStatus edS) $
             renderNow drv editorRef prevRef titleRef
           loop pollT mlint mjour midle
         -- Synchronized-output (?2026) timeout: release expired frame holds
@@ -1851,12 +1843,40 @@ eventLoop editorRef prevRef titleRef q drv _src = do
             ed' <- case msg of
               TMOut tid bs -> let (e1, effs) = termOutputAt now tid bs ed in performEffects drv effs e1
               TMExit tid st -> do
-                clk <- termClock (drvTerm drv)
                 clearPausedTerm (drvTerm drv) tid
-                pure (termExited tid st (termSetClock clk ed))
+                -- marks still waiting for a sample fold without it (the
+                -- shell has gone), before the exit
+                waiting <- takeAllMarks (drvTerm drv) tid
+                edM <- foldM (\e (c, ms) -> let (e1, effs) = termMarks c tid Nothing ms e in performEffects drv effs e1)
+                             ed waiting
+                clk <- termClock (drvTerm drv)
+                pure (termExited tid st (termSetClock clk edM))
               TMNote t -> pure (setStatus t ed)
               TMCtl cid req -> let (e1, effs) = ctlRequest cid req ed in performEffects drv effs e1
               TMFilter gen res -> pure (filterDone gen res ed)
+              -- a tree the sampler read: folded unless its shell has gone
+              -- (a restart, a close); a final one lets its marks fold
+              TMSample key tid pid final msn -> do
+                live <- sampleLanded (drvTerm drv) tid pid
+                -- (and the shell still runs: a sample taken before its
+                -- exit is not folded after it)
+                let running = any ((== tid) . swId) (termSampleWants ed)
+                if not live then pure ed else do
+                  clk <- termClock (drvTerm drv)
+                  ed1 <- case msn of
+                    Just sn | not final, running -> let (e1, effs) = termSample clk tid sn ed in performEffects drv effs e1
+                    _ -> pure ed
+                  pumpMarks drv tid (if final then Just (key, msn) else Nothing) ed1
+              TMLink req found -> case (lkAct req, found, lkTarget req) of
+                (LinkHover, _, _) -> pure (termLinkResolved req found ed)
+                (LinkOpen, Just fp, LinkPath _ ml mc) ->
+                  let (e1, effs) = openLinkedFile fp ml mc ed in performEffects drv effs e1
+                (LinkOpen, _, LinkPath p _ _) ->
+                  pure (setStatus (T.pack ("No file " ++ p ++ (if null (lkCwd req) then "" else " in " ++ lkCwd req))) ed)
+                _ -> pure ed
+              -- an automatic scan that finds no file leaves the status
+              -- line alone: it may be saying how the command went
+              TMErrors manual tid cmd errs found -> pure (termErrorsFound manual tid cmd errs found ed)
             writeIORef editorRef ed'
           syncTermSize
           syncPaused
@@ -1866,7 +1886,12 @@ eventLoop editorRef prevRef titleRef q drv _src = do
           -- hidden or not: a file the socket opened, an edit a filter made,
           -- the problem count, a note (a few counters and the status line,
           -- never a walk of a document).
-          when (termShowing ed || any isNote msgs || regen || visibleSig ed /= visibleSig edBefore) $
+          -- A batch of samples alone changes the panel only while a
+          -- command runs (the header's figures; an idle shell shows its
+          -- directory), so an idle shell's refresh does not repaint.
+          let shown = if all isSample msgs then any swBusy (termSampleWants ed) || any swBusy (termSampleWants edBefore)
+                      else True
+          when ((termShowing ed && shown) || any isNote msgs || regen || visibleSig ed /= visibleSig edBefore) $
             renderNow drv editorRef prevRef titleRef
           -- A file opened through the socket or a buffer a filter rewrote is
           -- a new fingerprint: lint and the journal follow, as after a key.
@@ -1875,6 +1900,9 @@ eventLoop editorRef prevRef titleRef q drv _src = do
               mlint' <- maybeArmLint mlint
               mjour' <- maybeArmJournal mjour
               armIdle >>= loop pollT mlint' mjour'
+            -- the sampler's results are not activity (like its tick): they
+            -- leave the idle collection's timer alone
+            else if all isSample msgs then loop pollT mlint mjour midle
             else armIdle >>= loop pollT mlint mjour
         -- A key: drain everything else already queued and apply the whole batch
         -- before a single repaint (so held keys / fast typing never lag).
@@ -1911,12 +1939,17 @@ eventLoop editorRef prevRef titleRef q drv _src = do
 
     isNote (TMOut _ _) = False
     isNote (TMExit _ _) = False
+    isNote TMSample{} = False
+    isNote TMLink{} = False
     isNote _ = True
     isExit (TMExit _ _) = True
     isExit _ = False
     isDocMsg (TMCtl _ _) = True
     isDocMsg (TMFilter _ _) = True
+    isDocMsg (TMLink r _) = lkAct r == LinkOpen   -- a click's file opened
     isDocMsg _ = False
+    isSample TMSample{} = True
+    isSample _ = False
     -- What a repaint after terminal messages must notice besides the panel:
     -- the document shown and its text, its problems, the focus and the
     -- overlays, the status line.
@@ -2508,6 +2541,38 @@ recordDirMtime drv d = do
 ------------------------------------------------------------------------------
 -- Effects
 
+-- | Fold terminal @tid@'s waiting shell marks into its statistics, in
+-- order, as far as they can go: a batch that ends a running command waits
+-- for its last sample, asked of the sampler here and handed back as
+-- @landed@ (its key and snapshot) when it arrives; any batch waits while a
+-- sample of the terminal asked earlier has not landed, so samples and
+-- marks fold in the order they were taken.
+pumpMarks :: Drv -> Int -> Maybe (Int, Maybe ProcSnapshot) -> Editor -> IO Editor
+pumpMarks drv tid landed ed = do
+  let td = drvTerm drv
+      fold clk msn marks = do
+        popMarks td tid
+        let (e1, effs) = termMarks clk tid msn marks ed
+        performEffects drv effs e1 >>= pumpMarks drv tid Nothing
+  mh <- marksHead td tid
+  case mh of
+    Nothing -> pure ed
+    Just (clk, marks, Just k) -> case landed of
+      Just (k', msn) | k == k' -> fold clk msn marks
+      _ -> pure ed
+    Just (clk, marks, Nothing) -> do
+      out <- samplesPending td tid
+      let busy = any (\w -> swId w == tid && swBusy w) (termSampleWants ed)
+          ends = or [ True | (_, MarkDone _) <- marks ]
+          starts = or [ True | (_, MarkExec _ _) <- marks ]
+      if out > 0 then pure ed
+      else if ends && (busy || starts) then do
+        mk <- requestFinalSample td tid
+        case mk of
+          Just k -> ed <$ awaitMarks td tid k
+          Nothing -> fold clk Nothing marks
+      else fold clk Nothing marks
+
 performEffects :: Drv -> [Effect] -> Editor -> IO Editor
 performEffects _ [] ed = pure ed
 performEffects drv (e : es) ed = perform drv e ed >>= performEffects drv es
@@ -2536,23 +2601,29 @@ perform drv eff ed = let loadQ = drvLoadQ drv in case eff of
         in maybe ed1 (`setStatus` ed1) (startNote st)
       Left why -> termSpawnFailed tid why ed
 
-  EffTermWrite tid bs -> ed <$ writeTerm (drvTerm drv) tid bs
+  -- Queued for the terminal's writer thread: the loop never waits on a
+  -- child that does not read. Past 'termInputCap' waiting, it is dropped.
+  EffTermWrite tid bs -> do
+    r <- writeTerm (drvTerm drv) tid bs
+    pure $ case r of
+      Nothing -> ed
+      Just waiting -> setStatus (T.pack ("Terminal input dropped: the program has not read the "
+                                         ++ showMiB waiting ++ " sent before")) ed
+    where showMiB n = show ((n + 512 * 1024) `div` (1024 * 1024)) ++ " MiB"
   EffTermResize tid sz -> ed <$ resizeTerm (drvTerm drv) tid sz
   EffTermSignal tid sig -> do
     out <- signalTerm (drvTerm drv) tid sig
     let ed1 = maybe ed (\mp -> termPaused tid mp ed) (soPaused out)
     pure (maybe ed1 (`setStatus` ed1) (soNote out))
   EffTermClose tid -> ed <$ closeTerm (drvTerm drv) tid
-  -- Shell marks: the driver's clock, and the last sample of a command that
-  -- is ending (one process-tree read per command, never per output chunk).
+  -- Shell marks: the driver's clock now, and the last sample of a command
+  -- that is ending (one process-tree read per command, never per output
+  -- chunk), read by the sampler's worker; the fold waits for it
+  -- ('pumpMarks').
   EffTermMarks tid marks -> do
     clk <- termClock (drvTerm drv)
-    let busy = any (\w -> swId w == tid && swBusy w) (termSampleWants ed)
-        ends = or [ True | (_, MarkDone _) <- marks ]
-        starts = or [ True | (_, MarkExec _ _) <- marks ]
-    msn <- if ends && (busy || starts) then termSampleNow (drvTerm drv) tid else pure Nothing
-    let (ed1, effs) = termMarks clk tid msn marks ed
-    performEffects drv effs ed1
+    queueMarks (drvTerm drv) tid clk marks
+    pumpMarks drv tid Nothing ed
   EffTermSample tid -> ed <$ termSampleSoon (drvTerm drv) tid
   EffTermReport
     | reportActive ed -> do
@@ -2583,21 +2654,14 @@ perform drv eff ed = let loadQ = drvLoadQ drv in case eff of
 
   EffTermLink req -> case lkTarget req of
     LinkUrl u -> performEffects drv [EffOpenUrl (T.unpack u)] ed
-    LinkPath p ml mc -> do
-      found <- resolveTermPath (lkCwd req) p
-      case (lkAct req, found) of
-        (LinkHover, _) -> pure (termLinkResolved req found ed)
-        (LinkOpen, Just fp) ->
-          let (ed1, effs) = openLinkedFile fp ml mc ed
-          in performEffects drv effs ed1
-        (LinkOpen, Nothing) -> pure (setStatus (T.pack ("No file " ++ p ++ (if null (lkCwd req) then "" else " in " ++ lkCwd req))) ed)
+    -- looked up off this thread (a path on a dead mount would stall the
+    -- keys); the answer is a 'TMLink'
+    LinkPath p _ _ -> ed <$ resolveLinkJob (drvTerm drv) req (lkCwd req) p
 
-  -- Each distinct path once, at most 'maxErrPaths' of them (each is a stat
-  -- on this thread). An automatic scan (a command finished) that finds no
-  -- file leaves the status line alone: it may be saying how the command went.
-  EffTermErrors manual tid cmd cwd errs -> do
-    found <- forM (termErrPaths errs) $ \p -> (,) p <$> resolveTermPath cwd p
-    pure (termErrorsFound manual tid cmd errs [ (p, fp) | (p, Just fp) <- found ] ed)
+  -- Each distinct path once, at most 'maxErrPaths' of them, looked up off
+  -- this thread; the answer is a 'TMErrors'.
+  EffTermErrors manual tid cmd cwd errs ->
+    ed <$ resolveErrorsJob (drvTerm drv) manual tid cmd cwd errs (termErrPaths errs)
 
   EffFilter gen cmd input dir -> ed <$ runFilter (drvTerm drv) gen cmd input dir
 

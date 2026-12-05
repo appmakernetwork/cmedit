@@ -28,12 +28,13 @@ import System.Directory (createDirectoryIfMissing, createFileLink, doesDirectory
 import System.FilePath ((</>))
 import System.IO (hClose, hSetBinaryMode)
 import System.Posix.Process (getProcessID)
+import System.Posix.Files (setFileMode)
 import System.Process (createPipe)
 import qualified Data.Map.Strict as M
 import qualified Data.Sequence as Seq
 import Data.Foldable (toList)
 import Data.List (isInfixOf)
-import Data.Maybe (isJust, isNothing)
+import Data.Maybe (fromMaybe, isJust, isNothing)
 import qualified Data.Text as T
 import System.Timeout (timeout)
 
@@ -51,7 +52,10 @@ import Cmedit.Pager (mkPagerDoc)
 import Cmedit.Render (Screen(..), renderEditor)
 import Cmedit.TermCouple
 import Cmedit.Term (currentUid, pathStat)
-import Cmedit.TermDrv (TermMsg(..), newTermDrv, runFilter, tdQueue, filterCommand, makePrivateIn, writePrivateFiles, privateDirOk, baseDirOk)
+import Cmedit.TermDrv (TermMsg(..), newTermDrv, runFilter, tdQueue, filterCommand, makePrivateIn, writePrivateFiles, privateDirOk, baseDirOk
+                      , baseFixable, cacheBase, privateNote, OutQ(..), emptyOutQ, outPush, outTake, outWritten, termInputCap
+                      , SpawnOpts(..), spawnTerm, writeTerm, closeTerm, closeAllTerms)
+import Cmedit.Width (strCells)
 import Cmedit.TermTypes (ShellMark(..), PathStat(..))
 import Cmedit.TextBuffer (Encoding(..), LineEnding(..), fromText, bufferToText)
 import Cmedit.Types
@@ -579,6 +583,31 @@ reviewFixTests check = do
   let full = iterate (\e -> fst (ctlRequest 4 (CtlOpen "/w/q" Nothing False) e)) loading !! maxCtlQueue
       (_, fe) = ctlRequest 5 (CtlOpen "/w/q" Nothing False) full
   check "ctl queue: bounded" (case [ r | EffCtlReply 5 r True <- fe ] of [CtlErr _] -> True; _ -> False)
+  -- by bytes too: an acknowledged request gives its slot back, so the
+  -- count alone would let 128 x 16 MiB wait
+  let big = T.replicate (16 * 1024 * 1024) "x"
+      four = iterate (\e -> fst (ctlRequest 4 (CtlText "" big False) e)) loading !! 4
+      (fq, fbe) = ctlRequest 8 (CtlText "" big False) four
+      (_, fse) = ctlRequest 9 (CtlOpen "/w/small" Nothing False) (iterate (\e -> fst (ctlRequest 4 (CtlText "" big False) e)) loading !! 3)
+  check "ctl queue: 64 MiB of text waits" (length (pcCtlQueue (tpCouple (edTerm four))) == 4)
+  check "ctl queue: more text is refused" (case [ r | EffCtlReply 8 r True <- fbe ] of [CtlErr _] -> True; _ -> False)
+  check "ctl queue: and not queued" (length (pcCtlQueue (tpCouple (edTerm fq))) == 4)
+  check "ctl queue: the byte cap counts what the request holds" (ctlReqBytes (CtlText "" big False) == 16 * 1024 * 1024 && maxCtlQueueBytes == 64 * 1024 * 1024)
+  check "ctl queue: a path still fits beside it" (null [ () | EffCtlReply 9 (CtlErr _) _ <- fse ])
+
+  -- the input waiting for a pty's writer: in order, capped whole
+  let q0 = emptyOutQ
+      qa = fromMaybe q0 (outPush 100 "abc" q0)
+      qb = fromMaybe qa (outPush 100 "defgh" qa)
+      slices q = case outTake 2 q of
+        Just (b, q') -> b : slices q'
+        Nothing -> []
+  check "outq: order kept, sliced" (slices qb == ["ab", "c", "de", "fg", "h"] && oqBytes qb == 8)
+  check "outq: past the cap a chunk is refused whole" (outPush 10 "xyz" qb == Nothing && outPush 11 "xyz" qb /= Nothing)
+  check "outq: the count waits for the write" (fmap (oqBytes . snd) (outTake 2 qb) == Just 8 && oqBytes (outWritten 2 qb) == 6)
+  check "outq: a closed queue takes nothing" (outPush 100 "x" qb { oqClosed = True } == Nothing)
+  check "outq: empty bytes are free" (outPush 0 "" q0 == Just q0)
+  check "outq: the cap holds the largest paste" (termInputCap > 32 * 1024 * 1024)
 
   -- 9: a socket open clears what is over the document
   let finding = fst (runAction MAFind doc)
@@ -688,6 +717,30 @@ reviewDriverTests check = do
       check "base: world-writable refused" (not (baseDirOk uid (st True False uid 0o41777)))
       check "base: group-writable refused" (not (baseDirOk uid (st True False uid 0o40775)))
       check "base: someone else's refused" (not (baseDirOk uid (st True False (uid + 1) 0o40700)))
+      -- a cache directory the journal made under umask 002 is narrowed
+      check "base: ours and group-writable can be narrowed" (baseFixable uid (st True False uid 0o40775))
+      check "base: someone else's is not touched" (not (baseFixable uid (st True False (uid + 1) 0o40777)))
+      check "base: a symlink is not touched" (not (baseFixable uid (st True True uid 0o40777)))
+      check "base: one that is fine needs nothing" (not (baseFixable uid (st True False uid 0o40755)))
+      let loose = scratch </> "loose"
+      createDirectoryIfMissing True loose
+      setFileMode loose 0o775
+      cb <- cacheBase uid loose
+      ls <- pathStat loose
+      check "base: a 0775 cache directory of ours becomes usable" (cb == Right loose && maybe False (baseDirOk uid) ls)
+      check "base: narrowed to 0700" (maybe False (\x -> pstMode x .&. 0o777 == 0o700) ls)
+      cm <- cacheBase uid (scratch </> "fresh")
+      fs0 <- pathStat (scratch </> "fresh")
+      check "base: a missing one is made 0700" (cm == Right (scratch </> "fresh") && maybe False (privateDirOk uid) fs0)
+      writeFile (scratch </> "plain") ""
+      cf <- cacheBase uid (scratch </> "plain")
+      check "base: a file is refused, briefly" (either ("is not a directory" `isInfixOf`) (const False) cf)
+      let note = privateNote "/home/someone" "/home/someone/.cache/cmedit is writable by others"
+          longNote = privateNote "/h" ("/very/long/" ++ concat (replicate 20 "segment/") ++ "cmedit is writable by others")
+      check "private note: why first, home as ~, then what is off"
+        (T.isPrefixOf "~/.cache/cmedit is writable by others" note && "no shell integration or control socket" `T.isSuffixOf` note)
+      check ("private note: a long path is cut in its middle (" ++ show (strCells (T.unpack longNote)) ++ " cells)")
+        (strCells (T.unpack longNote) < 100 && "\x2026" `T.isInfixOf` longNote && "cmedit is writable by others \x2014" `T.isInfixOf` longNote)
       md <- makePrivateIn scratch
       case md of
         Left e -> check ("private: made (" ++ e ++ ")") False
@@ -729,4 +782,46 @@ reviewDriverTests check = do
       check ("filter: at once (" ++ show (t3 - t2) ++ " s)") (t3 - t2 < 5)
       rq <- filterCommand 20000000 (1024 * 1024) "trap '' TERM; while :; do echo y; done" "" scratch
       check "filter: one that ignores SIGTERM is killed" (case rq of Left m -> "wrote over" `T.isInfixOf` m; _ -> False)
+
+      -- 5: quitting while a filter runs stops its process group
+      tdq <- newTermDrv
+      let fpid = scratch </> "filter.pid"
+      runFilter tdq 9 ("echo $$ > '" ++ fpid ++ "'; sleep 120") "" scratch
+      let waitFile n = do
+            ok <- doesFileExist fpid
+            sz <- if ok then length <$> readFile fpid else pure 0
+            if sz > 1 || n <= (0 :: Int) then pure () else threadDelay 20000 >> waitFile (n - 1)
+      waitFile 200
+      fp <- takeWhile (/= '\n') <$> readFile fpid
+      tq0 <- getMonotonicTime
+      closeAllTerms tdq
+      tq1 <- getMonotonicTime
+      let goneP n = do
+            alive <- doesDirectoryExist ("/proc/" ++ fp)
+            if alive && n > (0 :: Int) then threadDelay 50000 >> goneP (n - 1) else pure (not alive)
+      fgone <- goneP 20
+      check ("filter: teardown stops a running filter (" ++ show (tq1 - tq0) ++ " s)") (not (null fp) && fgone && tq1 - tq0 < 2.5)
+
+      -- 6: a child that does not read never holds up the caller
+      tdw <- newTermDrv
+      sp <- spawnTerm tdw (SpawnOpts False) 0 "/bin/sh" scratch (24, 80)
+      case sp of
+        Left e -> check ("pty writer: spawned (" ++ e ++ ")") False
+        Right _ -> do
+          _ <- writeTerm tdw 0 "exec sleep 30\n"
+          let chunk = BS.replicate (200 * 1024) 0x61
+          w0 <- getMonotonicTime
+          r1 <- writeTerm tdw 0 chunk
+          w1 <- getMonotonicTime
+          check ("pty writer: 200 KiB to a sleeping child returns at once (" ++ show (w1 - w0) ++ " s)") (isNothing r1 && w1 - w0 < 0.2)
+          let huge = BS.replicate termInputCap 0x62
+          r2 <- writeTerm tdw 0 huge
+          check "pty writer: past the cap the input is dropped and said" (maybe False (> 0) r2)
+          c0 <- getMonotonicTime
+          closeTerm tdw 0
+          c1 <- getMonotonicTime
+          check ("pty writer: closing a blocked terminal is prompt (" ++ show (c1 - c0) ++ " s)") (c1 - c0 < 2)
+          r3 <- writeTerm tdw 0 "x"
+          check "pty writer: a closed terminal takes nothing, quietly" (isNothing r3)
+      closeAllTerms tdw
     ) `finally` removePathForcibly scratch

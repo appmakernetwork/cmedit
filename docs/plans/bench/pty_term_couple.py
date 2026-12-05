@@ -58,7 +58,7 @@ import pty_journal as pj  # noqa: E402
 if os.environ.get("CMEDIT_BIN"):
     pj.BINARY = os.path.abspath(os.environ["CMEDIT_BIN"])
 
-WORK = os.path.expanduser("~/.cache/cmedit-work")
+WORK = os.environ.get("PTY_TERM_WORK") or os.path.expanduser("~/.cache/cmedit-work")   # scratch homes
 ROWS, COLS = 30, 100
 TOGGLE = b"\x1b[96;5u"      # Ctrl+` as the kitty protocol reports it
 CTRL_S, CTRL_W, CTRL_Q = b"\x13", b"\x17", b"\x11"

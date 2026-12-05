@@ -26,7 +26,7 @@ module Cmedit.Jobs
   , forkBackground
   ) where
 
-import Control.Concurrent (ThreadId, forkOn, forkOnWithUnmask, getNumCapabilities, killThread, myThreadId)
+import Control.Concurrent (ThreadId, forkOnWithUnmask, getNumCapabilities, killThread, myThreadId)
 import Control.Concurrent.MVar (newEmptyMVar, putMVar, takeMVar)
 import Control.Exception (finally, mask_)
 import Data.IORef
@@ -91,6 +91,9 @@ backgroundCap = do
 bgNext :: IORef Int
 bgNext = unsafePerformIO (newIORef 0)
 
--- | 'forkIO' onto a 'backgroundCap'.
+-- | 'forkIO' onto a 'backgroundCap', the thread's asynchronous exceptions
+-- unmasked whatever the caller's state (as 'startJobIn' does), so a
+-- 'killThread' of it (a pty's reader or writer when its terminal closes)
+-- lands at once.
 forkBackground :: IO () -> IO ThreadId
-forkBackground act = backgroundCap >>= \c -> forkOn c act
+forkBackground act = backgroundCap >>= \c -> forkOnWithUnmask c (\unmask -> unmask act)
