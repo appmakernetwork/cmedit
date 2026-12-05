@@ -3,7 +3,13 @@
 -- | The terminal emulator's screen model (plan 0046): grid, modes, the
 -- alternate screen, scroll regions, scrollback, and 'feed', which folds the
 -- child's output into it. Pure; the target is xterm's behaviour as far as
--- vim, less, htop, tmux, readline/zle and cmedit itself can tell.
+-- vim, less, htop, tmux, readline/zle and cmedit itself can tell. Where
+-- xterm (398) keeps an odd state no program relies on, this does not:
+-- DECAWM off sets no pending wrap and changing DECAWM drops one; DECSC saves
+-- DECAWM; DECRC restores a pending wrap only in the last column; a resize
+-- moves saved cursors with their lines and drops their pending wrap; 1049
+-- set on the alternate screen neither switches nor clears; and a bare
+-- DECSTBM homes the cursor even on a one-row screen.
 --
 -- Representation. The live grid is one unboxed array per row, two words per
 -- cell: the code point (21 bits) with the underline colour above it, and the
@@ -60,9 +66,11 @@ import qualified Data.Array.Unboxed as U
 import Data.Bits (complement, shiftL, shiftR, (.&.), (.|.))
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as BC
+import qualified Data.ByteString.Internal as BI
 import qualified Data.ByteString.Unsafe as BU
 import Data.Char (isDigit, toLower)
 import qualified Data.IntMap.Strict as IM
+import Data.List (foldl')
 import Data.Sequence (Seq)
 import qualified Data.Sequence as Seq
 import Data.STRef (STRef, modifySTRef', newSTRef, readSTRef, writeSTRef)
@@ -70,8 +78,10 @@ import Data.Text (Text)
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 import Data.Word (Word8)
+import Foreign.Ptr (Ptr)
+import Foreign.Storable (pokeByteOff)
 import GHC.Base (unsafeChr)
-import GHC.Arr (STArray (..))
+import GHC.Arr (STArray (..), freezeSTArray, thawSTArray, unsafeFreezeSTArray)
 import GHC.Exts (ByteArray#, Int (I#), MutableByteArray#, copyMutableArray#, copyMutableByteArray#,
                  indexWord8Array#, int2Word#,
                  newByteArray#, sizeofByteArray#, unsafeFreezeByteArray#, word2Int#,
@@ -92,15 +102,23 @@ data Extra = Extra !(Maybe Text) !Text
 noExtra :: Extra
 noExtra = Extra Nothing T.empty
 
--- | A frozen grid: rows of 2*cols words, soft-wrap flags, sparse extras.
+-- | A frozen grid: rows of 2*cols words, soft-wrap columns, sparse extras.
+--
+-- A row's soft-wrap column is 0 when the row does not run on into the next
+-- one, else the number of its cells that belong to the wrapped text: the
+-- width when autowrap carried on from the last column, one less when a wide
+-- glyph did not fit and moved down whole. It survives a resize, so a row
+-- widened after it wrapped still joins without the new blanks. Writing the
+-- last column clears it (the next autowrap sets it again), and so do DCH and
+-- an ICH that leaves the last column blank: the row no longer runs on.
 data Grid = Grid
   { gRows  :: !(Array Int (UArray Int Int))
-  , gWrap  :: !(UArray Int Word8)
+  , gWrap  :: !(UArray Int Int)
   , gExtra :: !(Array Int (IM.IntMap Extra))
   }
 
--- | A packed scrollback row: (UTF-8 byte length * 2 + soft-wrap bit), the
--- UTF-8 text followed by the style runs, and the row's marks and links.
+-- | A packed scrollback row: (UTF-8 byte length * 2048 + soft-wrap column),
+-- the UTF-8 text followed by the style runs, and the row's marks and links.
 data SbRow = SbRow {-# UNPACK #-} !Int {-# UNPACK #-} !ByteArray !SbExtra
 
 -- | Links as runs (a linked word would otherwise cost a map entry per cell
@@ -110,9 +128,11 @@ data SbExtra = SbNone | SbExtra !(IM.IntMap Text) ![LinkRun]
 -- | Cells [start, end) link to the target.
 data LinkRun = LinkRun {-# UNPACK #-} !Int {-# UNPACK #-} !Int !Text
 
+-- | DECSC state. Unlike xterm, DECAWM is saved too (VT510: "wrap flag
+-- (autowrap or no autowrap)").
 data Saved = Saved
   { svX :: !Int, svY :: !Int, svWrap :: !Int, svPen0 :: !Int, svPen1 :: !Int
-  , svCset :: !Int, svOrigin :: !Bool }
+  , svCset :: !Int, svOrigin :: !Bool, svAw :: !Bool }
 
 data RGB = RGB !Word8 !Word8 !Word8
 
@@ -147,7 +167,10 @@ data VtScreen = VtScreen
   , vsParser :: !VtParser
   }
 
--- Register file (hot state).
+-- Register file (hot state). rWRAP is 1 for a pending autowrap (the last
+-- column was written with DECAWM on), 2 when the last column was written
+-- with DECAWM off (no wrap; a combining mark still joins that glyph), else 0.
+-- Changing DECAWM resets it.
 rCX, rCY, rWRAP, rPEN0, rPEN1, rTOP, rBOT, rROWS, rCOLS, rFLAGS, rCSET, rLAST, rFIRST, nRegs :: Int
 rCX = 0; rCY = 1; rWRAP = 2; rPEN0 = 3; rPEN1 = 4; rTOP = 5; rBOT = 6; rROWS = 7
 rCOLS = 8; rFLAGS = 9; rCSET = 10; rLAST = 11; rFIRST = 12; nRegs = 13
@@ -303,7 +326,9 @@ vtViewCells s offset vrow
           k = max 0 (min sbl offset)
           l = sbl - k + vrow
       in if l < sbl
-           then let r = Seq.index (vsSb s) l in rowCells cols (sbToRow cols r) (sbExtras r)
+           then let r = Seq.index (vsSb s) l
+                    (arr, cut) = sbToRow cols r
+                in rowCells cols arr (if cut then IM.delete (cols - 1) (sbExtras r) else sbExtras r)
            else live (vsGrid s) (l - sbl)
   where
     rows = reg s rROWS
@@ -327,15 +352,15 @@ rowString a b arr ex = go a
                        Just (Extra _ cm) | not (T.null cm) -> unsafeChr cp : T.unpack cm ++ go (c + 1)
                        _ -> unsafeChr cp : go (c + 1)
 
--- A line by absolute number: its cells (at its own width), extras, soft wrap.
-lineAt :: VtScreen -> Int -> Maybe (Int, UArray Int Int, IM.IntMap Extra, Bool)
+-- A line by absolute number: its cells (at its own width), extras, soft-wrap column.
+lineAt :: VtScreen -> Int -> Maybe (Int, UArray Int Int, IM.IntMap Extra, Int)
 lineAt s ab
   | i < 0 = Nothing
   | i < sbl = let r@(SbRow meta _ _) = Seq.index (vsSb s) i
                   w = max cols (sbCells r)
-              in Just (w, sbToRow w r, sbExtras r, meta .&. 1 /= 0)
+              in Just (w, fst (sbToRow w r), sbExtras r, sbWrapCol meta)
   | i - sbl < rows = let g = primaryGrid s; r = i - sbl
-                     in Just (cols, gRows g ! r, gExtra g ! r, gWrap g `unsafeAt` r /= 0)
+                     in Just (cols, gRows g ! r, gExtra g ! r, gWrap g `unsafeAt` r)
   | otherwise = Nothing
   where
     i = ab - reg s rFIRST
@@ -348,11 +373,21 @@ lineAt s ab
 vtLineText :: VtScreen -> Int -> Maybe (Text, Bool)
 vtLineText s ab = case lineAt s ab of
   Nothing -> Nothing
-  Just (w, arr, ex, wr) -> Just (T.dropWhileEnd (== ' ') (T.pack (rowString 0 w arr ex)), wr)
+  Just (w, arr, ex, wc) -> Just (T.dropWhileEnd (== ' ') (T.pack (rowString 0 w arr ex)), wc > 0)
+
+-- | Where a soft-wrapped row's text ends: at its wrap column, blanks
+-- included (they were written: "hello " wrapping into "world"), or past it
+-- when something was written there since.
+wrapEnd :: Int -> UArray Int Int -> IM.IntMap Extra -> Int -> Int
+wrapEnd w arr ex wc = min w (max wc (lastUsed (w - 1)))
+  where
+    lastUsed c | c < 0 = 0
+               | arr `unsafeAt` (2 * c) .&. cpMask /= 0x20 || IM.member c ex = c + 1
+               | otherwise = lastUsed (c - 1)
 
 -- | Text from (abs line, col) inclusive to (abs line, col) exclusive: soft
--- wraps joined, hard line breaks as newlines, blanks before a hard break
--- dropped.
+-- wraps joined (a wrapped row's text runs to its wrap column, see 'Grid'),
+-- hard line breaks as newlines, blanks before a hard break dropped.
 vtTextRange :: VtScreen -> (Int, Int) -> (Int, Int) -> Text
 vtTextRange s p q =
   let ((l0, c0), (l1, c1)) = if p <= q then (p, q) else (q, p)
@@ -362,25 +397,30 @@ vtTextRange s p q =
       b = min hi l1
       seg l = case lineAt s l of
         Nothing -> T.empty
-        Just (w, arr, ex, wr) ->
+        Just (w, arr, ex, wc) ->
           let from = if l == l0 then max 0 c0 else 0
               to   = if l == l1 then min w c1 else w
               txt  = T.pack (rowString from to arr ex)
-              brk  = l < b && not wr
           in if | l == b && to < w -> txt
-                | brk -> T.dropWhileEnd (== ' ') txt `T.snoc` '\n'
-                | wr && l < b -> txt
+                | l < b && wc > 0 -> T.pack (rowString from (min to (wrapEnd w arr ex wc)) arr ex)
+                | l < b -> T.dropWhileEnd (== ' ') txt `T.snoc` '\n'
                 | otherwise -> T.dropWhileEnd (== ' ') txt
   in if a > b then T.empty else T.concat (map seg [a .. b])
 
--- | Scrollback and the primary screen as one text, trailing empty lines dropped.
+-- | Scrollback and the primary screen as one text, trailing empty lines
+-- dropped; soft wraps joined as in 'vtTextRange'.
 vtAllText :: VtScreen -> Text
 vtAllText s =
   let lo = vtFirstAbs s
-      ls = [ maybe (T.empty, False) id (vtLineText s l) | l <- [lo .. lo + vtLineCount s - 1] ]
-      trimmed = reverse (dropWhile (\(t, _) -> T.null t) (reverse ls))
+      line l = case lineAt s l of
+        Nothing -> (T.empty, False)
+        Just (w, arr, ex, wc)
+          | wc > 0 -> (T.pack (rowString 0 (wrapEnd w arr ex wc) arr ex), True)
+          | otherwise -> (T.dropWhileEnd (== ' ') (T.pack (rowString 0 w arr ex)), False)
+      ls = map line [lo .. lo + vtLineCount s - 1]
+      trimmed = reverse (dropWhile (\(t, _) -> T.null (T.dropWhileEnd (== ' ') t)) (reverse ls))
       join [] = []
-      join [(t, _)] = [t]
+      join [(t, _)] = [T.dropWhileEnd (== ' ') t]
       join ((t, wr) : rest) = (if wr then t else t `T.snoc` '\n') : join rest
   in T.concat (join trimmed)
 
@@ -444,9 +484,9 @@ getUtf8 ba i =
 runBytes :: Int
 runBytes = 14
 
--- | Pack a row (2*cols words) for the scrollback.
-packRow :: Int -> STUArray s Int Int -> IM.IntMap Extra -> Bool -> ST s SbRow
-packRow cols row ex wrapped = do
+-- | Pack a row (2*cols words, soft-wrap column) for the scrollback.
+packRow :: Int -> STUArray s Int Int -> IM.IntMap Extra -> Int -> ST s SbRow
+packRow cols row ex wrapCol = do
   let rd = unsafeRead row
       sig c | c < 0 = return (-1)
             | otherwise = do
@@ -483,12 +523,23 @@ packRow cols row ex wrapped = do
   runs 0 tl 0 0
   ba <- freezeMBA m
   let !sx = compressExtras ex
-  return $! SbRow (tl * 2 + fromEnum wrapped) ba sx
+  return $! SbRow (tl * metaWrapSpan + wrapCol) ba sx
 
+-- | Wrap columns are at most 1000 (the column cap), below this.
+metaWrapSpan :: Int
+metaWrapSpan = 2048
+
+sbTextLen, sbWrapCol :: Int -> Int
+sbTextLen meta = meta `quot` metaWrapSpan
+sbWrapCol meta = meta `rem` metaWrapSpan
+
+-- | The run list is built in full here: a lazy spine would keep the whole
+-- per-cell map alive for as long as the scrollback keeps the row.
 compressExtras :: IM.IntMap Extra -> SbExtra
 compressExtras ex
   | IM.null ex = SbNone
-  | otherwise = SbExtra combs (runs [ (k, l) | (k, Extra (Just l) _) <- IM.toAscList ex ])
+  | otherwise = let !lr = strictList (runs [ (k, l) | (k, Extra (Just l) _) <- IM.toAscList ex ])
+                in SbExtra combs lr
   where
     combs = IM.mapMaybe (\(Extra _ c) -> if T.null c then Nothing else Just c) ex
     runs ((k, l) : rest) = grow k (k + 1) l rest
@@ -508,17 +559,18 @@ sbExtras (SbRow _ _ (SbExtra cm lr)) =
 sbCells :: SbRow -> Int
 sbCells (SbRow meta ba _) = go 0 0
   where
-    tl = meta `shiftR` 1
+    tl = sbTextLen meta
     go !i !n | i >= tl = n
              | otherwise = go i' (n + 1) where (_, i') = getUtf8 ba i
 
 -- | Unpack to exactly @cols@ cells: truncated (a cut wide glyph blanked) or
--- padded with default blanks.
-sbToRow :: Int -> SbRow -> UArray Int Int
-sbToRow cols (SbRow meta ba _) = runSTUArray $ do
+-- padded with default blanks. True when the last cell is a blanked head
+-- (its marks and link are then not the blank's).
+sbToRow :: Int -> SbRow -> (UArray Int Int, Bool)
+sbToRow cols (SbRow meta ba _) = runST $ do
   arr <- newArray (0, 2 * cols - 1) 0
   forM_ [0 .. cols - 1] $ \c -> unsafeWrite arr (2 * c) 0x20
-  let tl = meta `shiftR` 1
+  let tl = sbTextLen meta
       total = baSize ba
       text !i !c
         | i >= tl = return (c, False)
@@ -541,10 +593,21 @@ sbToRow cols (SbRow meta ba _) = runSTUArray $ do
               unsafeWrite arr (2 * c + 1) w1
             go (j + runBytes)
   go tl
-  when cut $ do
+  blanked <- if not cut then return False else do
     w0 <- unsafeRead arr (2 * (cols - 1))
-    when (isWideCp (w0 .&. cpMask)) $ unsafeWrite arr (2 * (cols - 1)) 0x20
-  return arr
+    if isWideCp (w0 .&. cpMask) then unsafeWrite arr (2 * (cols - 1)) 0x20 >> return True else return False
+  a <- unsafeFreezeSTUArray arr
+  return (a, blanked)
+
+-- | A list with its spine and elements evaluated.
+strictList :: [a] -> [a]
+strictList [] = []
+strictList (x : xs) = let !rest = strictList xs in x `seq` (x : rest)
+
+-- | Push onto a stack of at most n, evaluated in full (a lazy 'take' would
+-- chain a thunk per push).
+pushCapped :: Int -> a -> [a] -> [a]
+pushCapped n x xs = strictList (take n (x : xs))
 
 isWideCp :: Int -> Bool
 isWideCp cp = cp >= 0x1100 && charWidth (unsafeChr cp) == 2
@@ -555,7 +618,7 @@ isWideCp cp = cp >= 0x1100 && charWidth (unsafeChr cp) == 2
 data MG s = MG
   { mRows  :: !(STArray s Int (STUArray s Int Int))
   , mOwn   :: !(STUArray s Int Word8)   -- bytes, so a scroll can memmove them
-  , mWrap  :: !(STUArray s Int Word8)
+  , mWrap  :: !(STUArray s Int Int)     -- soft-wrap columns (see 'Grid')
   , mExtra :: !(STArray s Int (IM.IntMap Extra))
   }
 
@@ -576,7 +639,10 @@ thawGrid g = do
   forM_ [0 .. hi] $ \r -> unsafeThawSTUArray (gRows g ! r) >>= unsafeWrite rows r
   own <- newArray (0, hi) 0
   wrap <- thaw (gWrap g)
-  extra <- thaw (gExtra g)
+  -- The boxed arrays are copied with the primops: the generic thaw/freeze
+  -- (all there is without the RULES, at -O0) fill the copy with thunks
+  -- indexing the old array, chaining every feed's grid to the one before.
+  extra <- thawSTArray (gExtra g)
   return (MG rows own wrap extra)
 
 freezeGrid :: MG s -> ST s Grid
@@ -584,9 +650,9 @@ freezeGrid mg = do
   (_, hi) <- getBounds (mRows mg)
   fr <- newArray_ (0, hi) :: ST s (STArray s Int (UArray Int Int))
   forM_ [0 .. hi] $ \r -> unsafeRead (mRows mg) r >>= unsafeFreezeSTUArray >>= unsafeWrite fr r
-  rows <- freeze fr
+  rows <- unsafeFreezeSTArray fr
   wrap <- freeze (mWrap mg)
-  extra <- freeze (mExtra mg)
+  extra <- freezeSTArray (mExtra mg)
   return $! Grid rows wrap extra
 
 rd :: Env s -> Int -> ST s Int
@@ -673,37 +739,47 @@ clearExtras mg r a b = do
   unless (IM.null m) $ unsafeWrite (mExtra mg) r $! dropRange a b m
 {-# INLINE clearExtras #-}
 
--- | Before overwriting [a, b): a wide glyph cut by either edge loses its other half.
-fixBounds :: STUArray s Int Int -> Int -> Int -> Int -> ST s ()
-fixBounds row cols a b = do
+-- | Drop the marks and link of one cell (it was blanked as half of a wide glyph).
+dropExtra :: MG s -> Int -> Int -> ST s ()
+dropExtra mg r c = do
+  m <- unsafeRead (mExtra mg) r
+  unless (IM.null m) $ unsafeWrite (mExtra mg) r $! IM.delete c m
+
+-- | Before overwriting [a, b) of row r: a wide glyph cut by either edge
+-- loses its other half, with that half's marks and link.
+fixBounds :: MG s -> Int -> STUArray s Int Int -> Int -> Int -> Int -> ST s ()
+fixBounds mg r row cols a b = do
   when (a > 0 && a < cols) $ do
     w0 <- unsafeRead row (2 * a)
-    when (w0 .&. cpMask == 0) $ unsafeWrite row (2 * (a - 1)) 0x20
+    when (w0 .&. cpMask == 0) $ unsafeWrite row (2 * (a - 1)) 0x20 >> dropExtra mg r (a - 1)
   when (b > 0 && b < cols) $ do
     w0 <- unsafeRead row (2 * b)
-    when (w0 .&. cpMask == 0) $ unsafeWrite row (2 * b) 0x20
+    when (w0 .&. cpMask == 0) $ unsafeWrite row (2 * b) 0x20 >> dropExtra mg r b
 {-# INLINE fixBounds #-}
 
--- | Blank every orphaned half of a wide glyph in [a, b].
-fixRange :: STUArray s Int Int -> Int -> Int -> Int -> ST s ()
-fixRange row cols a b = go (max 0 a)
+-- | Blank every orphaned half of a wide glyph in [a, b]; the columns blanked.
+fixRange :: STUArray s Int Int -> Int -> Int -> Int -> ST s [Int]
+fixRange row cols a b = go (max 0 a) []
   where
-    go c | c > min (cols - 1) b = return ()
-         | otherwise = do
-             cp <- (.&. cpMask) <$> unsafeRead row (2 * c)
-             if cp == 0
-               then do
-                 ok <- if c == 0 then return False
+    go c acc
+      | c > min (cols - 1) b = return acc
+      | otherwise = do
+          cp <- (.&. cpMask) <$> unsafeRead row (2 * c)
+          ok <- if cp == 0
+                  then if c == 0 then return False
                        else isWideCp . (.&. cpMask) <$> unsafeRead row (2 * (c - 1))
-                 unless ok $ unsafeWrite row (2 * c) 0x20
-               else when (isWideCp cp) $ do
-                 ok <- if c + 1 >= cols then return False
-                       else (== 0) . (.&. cpMask) <$> unsafeRead row (2 * (c + 1))
-                 unless ok $ unsafeWrite row (2 * c) 0x20
-             go (c + 1)
+                  else if not (isWideCp cp) then return True
+                  else if c + 1 >= cols then return False
+                  else (== 0) . (.&. cpMask) <$> unsafeRead row (2 * (c + 1))
+          if ok then go (c + 1) acc else unsafeWrite row (2 * c) 0x20 >> go (c + 1) (c : acc)
 
-setWrapFlag :: Env s -> Int -> Bool -> ST s ()
-setWrapFlag e r v = grid e >>= \mg -> unsafeWrite (mWrap mg) r (if v then 1 else 0)
+-- | Set row r's soft-wrap column (0: the row does not run on).
+setWrap :: MG s -> Int -> Int -> ST s ()
+setWrap mg r v = unsafeWrite (mWrap mg) r v
+{-# INLINE setWrap #-}
+
+setWrapFlag :: Env s -> Int -> Int -> ST s ()
+setWrapFlag e r v = grid e >>= \mg -> setWrap mg r v
 
 ------------------------------------------------------------------------------
 -- feed
@@ -784,23 +860,32 @@ fastRun e total chAt = go 0 >> when (total > 0) (wr e rLAST (chAt (total - 1)))
       if left <= room || aw
         then do
           let n = min left room
-          fixBounds row cols cx (cx + n)
+          fixBounds mg cy row cols cx (cx + n)
           clearExtras mg cy cx (cx + n)
           put n
           let cx' = cx + n
-          if cx' >= cols then wr e rCX (cols - 1) >> wr e rWRAP 1
+          if cx' >= cols then atMargin e mg cy cols aw
           else wr e rCX cx' >> wr e rWRAP 0
           go (k + n)
         else do
           -- No autowrap: everything past the margin lands in the last column.
-          fixBounds row cols cx cols
+          fixBounds mg cy row cols cx cols
           clearExtras mg cy cx cols
           put (room - 1)
           unsafeWrite row (2 * (cols - 1)) (chAt (total - 1) .|. p0)
           unsafeWrite row (2 * (cols - 1) + 1) p1
-          wr e rCX (cols - 1)
-          wr e rWRAP 1
+          atMargin e mg cy cols False
 {-# INLINE fastRun #-}
+
+-- | The last column was just written: the cursor stays there with a pending
+-- wrap (DECAWM on) or the no-wrap marker (off), and the row no longer runs
+-- on into the next until an autowrap says so again.
+atMargin :: Env s -> MG s -> Int -> Int -> Bool -> ST s ()
+atMargin e mg cy cols aw = do
+  wr e rCX (cols - 1)
+  wr e rWRAP (if aw then 1 else 2)
+  setWrap mg cy 0
+{-# INLINE atMargin #-}
 
 decGraphic :: Int -> Int
 decGraphic c = case c of
@@ -833,41 +918,103 @@ putGlyph e cp w = do
   wn <- rd e rWRAP
   when (wn /= 0 && aw) (wrapLine e)
   cx0 <- rd e rCX
-  cx <- if w == 2 && cx0 >= cols - 1
-          then if | cols < 2 -> return (-1)
-                  | aw -> do
-                      -- A wide glyph never splits; xterm leaves the last column as it was.
-                      cy <- rd e rCY
-                      setWrapFlag e cy True
-                      wr e rCX 0
-                      index e
-                      return 0
-                  | otherwise -> return (-1)   -- xterm drops it
-          else return cx0
-  when (cx >= 0) $ do
-    cy <- rd e rCY
-    when (fl .&. fInsert /= 0) $ insertCells e cy cx w
-    mg <- grid e
-    row <- wrow mg cy cols
-    fixBounds row cols cx (cx + w)
-    clearExtras mg cy cx (cx + w)
-    p0 <- rd e rPEN0
-    p1 <- rd e rPEN1
-    unsafeWrite row (2 * cx) (cp .|. p0)
-    unsafeWrite row (2 * cx + 1) p1
-    when (w == 2) $ do
-      unsafeWrite row (2 * cx + 2) p0
-      unsafeWrite row (2 * cx + 3) p1
-    when (fl .&. fLink /= 0) $ do
-      c <- getCold e
-      m <- unsafeRead (mExtra mg) cy
-      let ex = Extra (cLink c) T.empty
-          m' = if w == 2 then IM.insert (cx + 1) ex (IM.insert cx ex m) else IM.insert cx ex m
-      unsafeWrite (mExtra mg) cy $! m'
-    let cx' = cx + w
-    if cx' >= cols then wr e rCX (cols - 1) >> wr e rWRAP 1
-    else wr e rCX cx' >> wr e rWRAP 0
+  if w == 2 && cx0 >= cols - 1
+    then if | cols < 2 -> return ()
+            | aw -> do
+                -- A wide glyph never splits; xterm leaves the last column as it was.
+                cy <- rd e rCY
+                setWrapFlag e cy (cols - 1)
+                wr e rCX 0
+                index e
+                placeOne e cp w
+            | otherwise -> return ()   -- xterm drops it
+    else placeOne e cp w
   wr e rLAST cp   -- REP repeats a dropped glyph too
+
+-- | 'placeRun' for one glyph, without the loops (the common non-ASCII path).
+placeOne :: Env s -> Int -> Int -> ST s ()
+placeOne e cp w = do
+  cols <- rd e rCOLS
+  fl <- rd e rFLAGS
+  cx <- rd e rCX
+  cy <- rd e rCY
+  when (fl .&. fInsert /= 0) $ insertCells e cy cx w
+  mg <- grid e
+  row <- wrow mg cy cols
+  fixBounds mg cy row cols cx (cx + w)
+  clearExtras mg cy cx (cx + w)
+  p0 <- rd e rPEN0
+  p1 <- rd e rPEN1
+  unsafeWrite row (2 * cx) (cp .|. p0)
+  unsafeWrite row (2 * cx + 1) p1
+  when (w == 2) $ do
+    unsafeWrite row (2 * cx + 2) p0
+    unsafeWrite row (2 * cx + 3) p1
+  when (fl .&. fLink /= 0) $ do
+    c <- getCold e
+    m <- unsafeRead (mExtra mg) cy
+    let ex = Extra (cLink c) T.empty
+        m' = if w == 2 then IM.insert (cx + 1) ex (IM.insert cx ex m) else IM.insert cx ex m
+    unsafeWrite (mExtra mg) cy $! m'
+  let cx' = cx + w
+  if cx' >= cols then atMargin e mg cy cols (fl .&. fAutowrap /= 0)
+  else wr e rCX cx' >> wr e rWRAP 0
+
+-- | Place m glyphs of width w at the cursor, which has no pending wrap and
+-- room for all of them before the margin: insert mode shifts the rest of
+-- the line once, and an OSC 8 link covers every cell.
+placeRun :: Env s -> Int -> Int -> Int -> ST s ()
+placeRun e cp w m = do
+  cols <- rd e rCOLS
+  fl <- rd e rFLAGS
+  cx <- rd e rCX
+  cy <- rd e rCY
+  let nCells = m * w
+  when (fl .&. fInsert /= 0) $ insertCells e cy cx nCells
+  mg <- grid e
+  row <- wrow mg cy cols
+  fixBounds mg cy row cols cx (cx + nCells)
+  clearExtras mg cy cx (cx + nCells)
+  p0 <- rd e rPEN0
+  p1 <- rd e rPEN1
+  let put j = when (j < m) $ do
+        let c = cx + j * w
+        unsafeWrite row (2 * c) (cp .|. p0)
+        unsafeWrite row (2 * c + 1) p1
+        when (w == 2) $ do
+          unsafeWrite row (2 * c + 2) p0
+          unsafeWrite row (2 * c + 3) p1
+        put (j + 1)
+  put 0
+  when (fl .&. fLink /= 0) $ do
+    c <- getCold e
+    m0 <- unsafeRead (mExtra mg) cy
+    let ex = Extra (cLink c) T.empty
+        m' = foldl' (\acc k -> IM.insert k ex acc) m0 [cx .. cx + nCells - 1]
+    unsafeWrite (mExtra mg) cy $! m'
+  let cx' = cx + nCells
+  if cx' >= cols then atMargin e mg cy cols (fl .&. fAutowrap /= 0)
+  else wr e rCX cx' >> wr e rWRAP 0
+
+-- | REP of a glyph that needs the general path (insert mode, a link, not
+-- ASCII): the same screen as n 'putGlyph's, with one shift per row.
+putRun :: Env s -> Int -> Int -> Int -> ST s ()
+putRun e cp w = go
+  where
+    go !k = when (k > 0) $ do
+      cols <- rd e rCOLS
+      fl <- rd e rFLAGS
+      wn <- rd e rWRAP
+      cx <- rd e rCX
+      let aw = fl .&. fAutowrap /= 0
+      if | wn /= 0 && not aw -> putGlyph e cp w   -- each lands in the last column: the last one stays
+         | w == 2 && cx >= cols - 1 -> putGlyph e cp w >> when aw (go (k - 1))
+         | wn /= 0 -> putGlyph e cp w >> go (k - 1)   -- wraps, then places one
+         | otherwise -> do
+             let m = min k ((cols - cx) `quot` w)
+             placeRun e cp w m
+             wr e rLAST cp
+             go (k - m)
 
 -- | A combining mark joins the glyph before the cursor.
 combine :: Env s -> Char -> ST s ()
@@ -888,7 +1035,7 @@ combine e c = do
 wrapLine :: Env s -> ST s ()
 wrapLine e = do
   cy <- rd e rCY
-  setWrapFlag e cy True
+  rd e rCOLS >>= setWrapFlag e cy
   wr e rCX 0
   index e
 
@@ -922,12 +1069,16 @@ shiftRows mg (I# src) (I# dst) (I# n) = do
   boxed (mRows mg)
   boxed (mExtra mg)
   bytes (mOwn mg)
-  bytes (mWrap mg)
+  ints (mWrap mg)
   where
     boxed :: STArray s Int e -> ST s ()
     boxed (STArray _ _ _ m) = ST (\st -> (# copyMutableArray# m src m dst n st, () #))
     bytes :: STUArray s Int Word8 -> ST s ()
     bytes (STUArray _ _ _ m) = ST (\st -> (# copyMutableByteArray# m src m dst n st, () #))
+    ints :: STUArray s Int Int -> ST s ()
+    ints (STUArray _ _ _ m) =
+      let !(I# s8) = I# src * 8; !(I# d8) = I# dst * 8; !(I# n8) = I# n * 8
+      in ST (\st -> (# copyMutableByteArray# m s8 m d8 n8 st, () #))
 
 -- Rows taken out by a scroll come back blank at the other end; an owned
 -- row is refilled in place rather than reallocated.
@@ -981,7 +1132,7 @@ pushRow e mg cols r
       row <- unsafeRead (mRows mg) r
       ex <- unsafeRead (mExtra mg) r
       wf <- unsafeRead (mWrap mg) r
-      sr <- packRow cols row ex (wf /= 0)
+      sr <- packRow cols row ex wf
       pushSb e sr
 
 pushSb :: Env s -> SbRow -> ST s ()
@@ -1016,7 +1167,7 @@ eraseCells e r a b = when (a < b) $ do
           unsafeWrite (mWrap mg) r wf
   else do
     row <- wrow mg r cols
-    fixBounds row cols a b
+    fixBounds mg r row cols a b
     let go c | c >= b = return ()
              | otherwise = unsafeWrite row (2 * c) 0x20 >> unsafeWrite row (2 * c + 1) w1 >> go (c + 1)
     go a
@@ -1038,13 +1189,17 @@ insertCells e r cx n0 = do
                  mv (c - 1)
     mv (cols - 1)
     forM_ [cx .. cx + n - 1] $ \c -> unsafeWrite row (2 * c) 0x20 >> unsafeWrite row (2 * c + 1) w1
-    fixRange row cols (cx - 1) (cx + n)
-    fixRange row cols (cols - 1) (cols - 1)
     m <- unsafeRead (mExtra mg) r
     unless (IM.null m) $ do
       let (lo, hi) = IM.partitionWithKey (\k _ -> k < cx) m
           hi' = IM.filterWithKey (\k _ -> k < cols) (IM.mapKeysMonotonic (+ n) hi)
       unsafeWrite (mExtra mg) r $! IM.union lo hi'
+    b1 <- fixRange row cols (cx - 1) (cx + n)
+    b2 <- fixRange row cols (cols - 1) (cols - 1)
+    mapM_ (dropExtra mg r) (b1 ++ b2)
+    -- A row whose last column is now blank no longer runs on.
+    lastCp <- (.&. cpMask) <$> unsafeRead row (2 * (cols - 1))
+    when (lastCp == 0x20) $ setWrap mg r 0
 
 deleteCells :: Env s -> Int -> Int -> Int -> ST s ()
 deleteCells e r cx n0 = do
@@ -1054,17 +1209,18 @@ deleteCells e r cx n0 = do
     mg <- grid e
     row <- wrow mg r cols
     w1 <- blankW1 e
-    fixBounds row cols cx (cx + n)
+    fixBounds mg r row cols cx (cx + n)
     forM_ [cx .. cols - 1 - n] $ \c -> do
       unsafeRead row (2 * (c + n)) >>= unsafeWrite row (2 * c)
       unsafeRead row (2 * (c + n) + 1) >>= unsafeWrite row (2 * c + 1)
     forM_ [cols - n .. cols - 1] $ \c -> unsafeWrite row (2 * c) 0x20 >> unsafeWrite row (2 * c + 1) w1
-    fixRange row cols (cx - 1) cx
     m <- unsafeRead (mExtra mg) r
     unless (IM.null m) $ do
       let (lo, rest) = IM.split cx m
           (_, hi) = IM.split (cx + n - 1) rest
       unsafeWrite (mExtra mg) r $! IM.union lo (IM.mapKeysMonotonic (subtract n) hi)
+    fixRange row cols (cx - 1) cx >>= mapM_ (dropExtra mg r)
+    setWrap mg r 0   -- the last column is blank now: the row no longer runs on
 
 eraseDisplay :: Env s -> Int -> ST s ()
 eraseDisplay e mode = do
@@ -1074,7 +1230,7 @@ eraseDisplay e mode = do
   cy <- rd e rCY
   case mode of
     0 -> do eraseCells e cy cx cols
-            setWrapFlag e cy False
+            setWrapFlag e cy 0
             forM_ [cy + 1 .. rows - 1] (blankRow e)
             wr e rWRAP 0
     1 -> do forM_ [0 .. cy - 1] (blankRow e)
@@ -1092,9 +1248,9 @@ eraseLine e mode = do
   cx <- rd e rCX
   cy <- rd e rCY
   case mode of
-    0 -> eraseCells e cy cx cols >> setWrapFlag e cy False >> wr e rWRAP 0
+    0 -> eraseCells e cy cx cols >> setWrapFlag e cy 0 >> wr e rWRAP 0
     1 -> eraseCells e cy 0 (min cols (cx + 1)) >> wr e rWRAP 0
-    2 -> eraseCells e cy 0 cols >> setWrapFlag e cy False >> wr e rWRAP 0
+    2 -> eraseCells e cy 0 cols >> setWrapFlag e cy 0 >> wr e rWRAP 0
     _ -> return ()
 
 ------------------------------------------------------------------------------
@@ -1165,27 +1321,32 @@ tabBack e n = do
 
 saveCursor :: Env s -> ST s ()
 saveCursor e = do
-  sv <- Saved <$> rd e rCX <*> rd e rCY <*> rd e rWRAP <*> rd e rPEN0 <*> rd e rPEN1
-              <*> rd e rCSET <*> ((/= 0) . (.&. fOrigin) <$> rd e rFLAGS)
   fl <- rd e rFLAGS
+  sv <- Saved <$> rd e rCX <*> rd e rCY <*> rd e rWRAP <*> rd e rPEN0 <*> rd e rPEN1
+              <*> rd e rCSET <*> pure (fl .&. fOrigin /= 0) <*> pure (fl .&. fAutowrap /= 0)
   modCold e $ \c -> if fl .&. fAlt /= 0 then c { cSaveAlt = Just sv } else c { cSaveMain = Just sv }
 
+-- | DECRC. A saved pending wrap comes back only in the last column (a
+-- DECSTR home or a resize must not leave one at another column); with
+-- nothing saved DECAWM is left alone.
 restoreCursor :: Env s -> ST s ()
 restoreCursor e = do
   fl <- rd e rFLAGS
   c <- getCold e
-  let sv = maybe (Saved 0 0 0 0 0 0 False) id (if fl .&. fAlt /= 0 then cSaveAlt c else cSaveMain c)
+  let sv = maybe (Saved 0 0 0 0 0 0 False (fl .&. fAutowrap /= 0)) id
+                 (if fl .&. fAlt /= 0 then cSaveAlt c else cSaveMain c)
   rows <- rd e rROWS
   cols <- rd e rCOLS
   wr e rCX (min (cols - 1) (svX sv))
   top <- rd e rTOP
   bot <- rd e rBOT
   wr e rCY (if svOrigin sv then max top (min bot (svY sv)) else min (rows - 1) (svY sv))
-  wr e rWRAP (if svX sv < cols then svWrap sv else 0)
+  wr e rWRAP (if svX sv == cols - 1 then svWrap sv else 0)
   wr e rPEN0 (svPen0 sv)
   wr e rPEN1 (svPen1 sv)
   wr e rCSET (svCset sv)
-  wr e rFLAGS (if svOrigin sv then fl .|. fOrigin else fl .&. complement fOrigin)
+  let fl1 = if svOrigin sv then fl .|. fOrigin else fl .&. complement fOrigin
+  wr e rFLAGS (if svAw sv then fl1 .|. fAutowrap else fl1 .&. complement fAutowrap)
 
 ------------------------------------------------------------------------------
 -- Controls and escapes
@@ -1297,9 +1458,11 @@ softReset e = do
   fl <- rd e rFLAGS
   wr e rFLAGS ((fl .&. complement (fOrigin .|. fInsert .|. fLink)) .|. fAutowrap)
   forM_ [(rPEN0, 0), (rPEN1, 0), (rTOP, 0), (rBOT, rows - 1), (rCSET, 0)] $ \(k, v) -> wr e k v
-  wn <- rd e rWRAP
-  -- As xterm: only the active screen's saved cursor resets, and it keeps the pending wrap.
-  let sv = Just (Saved 0 0 wn 0 0 0 False)
+  -- A pending wrap stays (as xterm), the no-wrap marker goes with DECAWM off.
+  when (fl .&. fAutowrap == 0) $ wr e rWRAP 0
+  -- Only the active screen's saved cursor resets: home, no pending wrap
+  -- (xterm keeps the wrap there, so a glyph after DECRC lands on row 2).
+  let sv = Just (Saved 0 0 0 0 0 0 False True)
   modCold e $ \c ->
     let c' = c { cModes = (cModes c) { vmCursorVisible = True, vmAppCursor = False, vmAppKeypad = False }
                , cLink = Nothing }
@@ -1330,7 +1493,7 @@ csiOp e m it f ps
       0x71 -> when (p0 == 0) $ reply e "\ESCP>|cmedit(0046)\ESC\\"  -- q XTVERSION
       0x75 -> do                                          -- u kitty push
         let flags = p0 .&. 31
-        modCold e $ \c -> c { cKitty = take 16 (vmKittyFlags (cModes c) : cKitty c)
+        modCold e $ \c -> c { cKitty = pushCapped 16 (vmKittyFlags (cModes c)) (cKitty c)
                             , cModes = (cModes c) { vmKittyFlags = flags } }
       _ -> return ()
   | m == 0x3c && it == 0 && f == 0x75 =                   -- < u kitty pop
@@ -1420,7 +1583,8 @@ csiOp e m it f ps
       0x72 -> do rows <- rd e rROWS                                  -- r DECSTBM
                  let t = paramAt 0 1 ps
                      b = min rows (paramAt 1 rows ps)
-                 when (t < b) $ do
+                 -- the whole screen is a valid region even with one row
+                 when (t < b || (t == 1 && b == rows)) $ do
                    wr e rTOP (t - 1)
                    wr e rBOT (b - 1)
                    cursorTo e 1 1
@@ -1453,7 +1617,7 @@ csiOp e m it f ps
         if lastc < 0x300 && fl .&. (fInsert .|. fLink) == 0
           then fastRun e n (const lastc)
           else let w = if lastc < 0x300 then 1 else charWidth (unsafeChr lastc)
-               in when (w > 0) $ forM_ [1 .. n] $ \_ -> putGlyph e lastc w
+               in when (w > 0) $ putRun e lastc w n
     ansiMode on (Param k _) = case k of
       4 -> flag fInsert on
       20 -> do flag fLnm on; modModes e (\md -> md { vmNewline = on })
@@ -1463,7 +1627,7 @@ csiOp e m it f ps
     winops = case p0 of
       18 -> do rows <- rd e rROWS; cols <- rd e rCOLS
                reply e ("\ESC[8;" ++ show rows ++ ";" ++ show cols ++ "t")
-      22 | titleOnly -> modCold e $ \c -> c { cTitles = take 10 (cTitle c : cTitles c) }
+      22 | titleOnly -> modCold e $ \c -> c { cTitles = pushCapped 10 (cTitle c) (cTitles c) }
       23 | titleOnly -> do
         c <- getCold e
         case cTitles c of
@@ -1508,7 +1672,10 @@ decset :: Env s -> Bool -> Param -> ST s ()
 decset e on (Param k _) = case k of
   1 -> modModes e (\m -> m { vmAppCursor = on })
   6 -> do flag fOrigin; cursorTo e 1 1
-  7 -> flag fAutowrap
+  7 -> do fl <- rd e rFLAGS
+          -- changing DECAWM drops a pending wrap (or the no-wrap marker)
+          when ((fl .&. fAutowrap /= 0) /= on) $ wr e rWRAP 0
+          flag fAutowrap
   12 -> modCold e (\c -> c { cBlink = on })
   25 -> modModes e (\m -> m { vmCursorVisible = on })
   66 -> modModes e (\m -> m { vmAppKeypad = on })
@@ -1528,7 +1695,10 @@ decset e on (Param k _) = case k of
                   switchScreen e False
   1048 -> if on then saveCursor e else restoreCursor e
   1049 -> if on
-            then saveCursor e >> switchScreen e True >> clearScreen e
+            then do saveCursor e
+                    -- already on the alternate screen: nothing to switch or clear
+                    alt <- (/= 0) . (.&. fAlt) <$> rd e rFLAGS
+                    unless alt $ switchScreen e True >> clearScreen e
             else switchScreen e False >> restoreCursor e   -- restores even when not on the alternate screen, as xterm
   2004 -> modModes e (\m -> m { vmBracketedPaste = on })
   2026 -> modCold e (\c -> c { cSync = on })
@@ -1625,20 +1795,24 @@ oscOp e body bel =
        _ -> return ()
   where
     title arg = do
-      let t = T.filter (\c -> c >= ' ' && c /= '\DEL' && (c < '\x80' || c >= '\xa0'))
-                       (TE.decodeUtf8Lenient (utf8Prefix 4096 arg))
+      let t = T.filter printableC (TE.decodeUtf8Lenient (utf8Prefix 4096 arg))
       modCold e (\c -> c { cTitle = t })
       emit e (VtTitle t)
+    -- a path or URI with control characters (raw or percent-encoded) is refused, as in titles
     cwd arg = case BS.stripPrefix "file://" arg of
-      Just rest | not (BS.null p) -> emit e (VtCwd (T.unpack (TE.decodeUtf8Lenient (percentDecode p))))
+      Just rest | not (BS.null p), T.all printableC path -> emit e (VtCwd (forceString (T.unpack path)))
         where p = BS.dropWhile (/= 0x2f) rest
+              path = TE.decodeUtf8Lenient (percentDecode p)
       _ -> return ()
     link arg = do
       let uri = BS.drop 1 (BS.dropWhile (/= 0x3b) arg)
           scheme = map toLower (BC.unpack (BC.takeWhile (/= ':') uri))
+          t = TE.decodeUtf8Lenient uri
           ok = not (BS.null uri) && BS.length uri <= 2048 && BC.elem ':' uri
-               && scheme `elem` ["http", "https", "file", "mailto"]
-          l = if ok then Just (TE.decodeUtf8Lenient uri) else Nothing
+               && scheme `elem` ["http", "https", "file", "mailto"] && T.all printableC t
+          -- evaluated now: a thunk here would keep the whole OSC body (and
+          -- every scrollback row the link reaches) alive
+          !l = if ok then Just $! t else Nothing
       modCold e (\c -> c { cLink = l })
       fl <- rd e rFLAGS
       wr e rFLAGS (if ok then fl .|. fLink else fl .&. complement fLink)
@@ -1677,8 +1851,16 @@ oscOp e body bel =
         ("D" : rest) -> emit e (VtMark at (MarkDone (case rest of
                                                        (s : _) -> readSigned s
                                                        [] -> Nothing)))
-        ("E" : cmd : _) -> modCold e (\c -> c { cCmd = Just (TE.decodeUtf8Lenient (unescape633 cmd)) })
+        ("E" : cmd : _) -> let !t = TE.decodeUtf8Lenient (unescape633 cmd)
+                           in modCold e (\c -> c { cCmd = Just t })
         _ -> return ()
+
+-- | Neither a C0 or C1 control nor DEL.
+printableC :: Char -> Bool
+printableC c = c >= ' ' && c /= '\DEL' && (c < '\x80' || c >= '\xa0')
+
+forceString :: String -> String
+forceString str = length str `seq` str
 
 readNum :: BS.ByteString -> Maybe Int
 readNum b
@@ -1725,37 +1907,50 @@ unescape633 = BS.pack . go . BS.unpack
     go (c : rest) = c : go rest
     go [] = []
 
+-- | Standard base64, padding ignored wherever it is; Nothing for any other
+-- byte or a dangling sixth bit group. Two scans to check and size, then one
+-- pass into the result: no intermediate lists (OSC 52 may carry 1 MiB).
 base64Decode :: BS.ByteString -> Maybe BS.ByteString
-base64Decode src = BS.pack <$> go (filter (/= 0x3d) (BS.unpack src))
+base64Decode src
+  | BS.any (\c -> c /= 0x3d && b64Val c < 0) src = Nothing
+  | n `rem` 4 == 1 = Nothing
+  | otherwise = Just (BI.unsafeCreate outLen (\p -> fill p 0 0 0 0))
   where
-    val c | c >= 0x41 && c <= 0x5a = Just (fromIntegral c - 0x41)
-          | c >= 0x61 && c <= 0x7a = Just (fromIntegral c - 0x47)
-          | c >= 0x30 && c <= 0x39 = Just (fromIntegral c + 4)
-          | c == 0x2b = Just 62
-          | c == 0x2f = Just 63
-          | otherwise = Nothing :: Maybe Int
-    go [] = Just []
-    go (a : b : c : d : rest) = do
-      [x, y, z, w] <- mapM val [a, b, c, d]
-      let n = (x `shiftL` 18) .|. (y `shiftL` 12) .|. (z `shiftL` 6) .|. w
-      (map fromIntegral [n `shiftR` 16, (n `shiftR` 8) .&. 255, n .&. 255] ++) <$> go rest
-    go [a, b, c] = do
-      [x, y, z] <- mapM val [a, b, c]
-      let n = (x `shiftL` 18) .|. (y `shiftL` 12) .|. (z `shiftL` 6)
-      Just (map fromIntegral [n `shiftR` 16, (n `shiftR` 8) .&. 255])
-    go [a, b] = do
-      [x, y] <- mapM val [a, b]
-      Just [fromIntegral (((x `shiftL` 18) .|. (y `shiftL` 12)) `shiftR` 16)]
-    go _ = Nothing
+    len = BS.length src
+    n = len - BS.count 0x3d src
+    outLen = n * 3 `quot` 4
+    fill :: Ptr Word8 -> Int -> Int -> Int -> Int -> IO ()
+    fill !p !i !acc !bits !o
+      | o >= outLen || i >= len = return ()
+      | otherwise =
+          let c = BU.unsafeIndex src i
+          in if c == 0x3d then fill p (i + 1) acc bits o
+             else let acc' = (acc `shiftL` 6) .|. b64Val c
+                      bits' = bits + 6
+                  in if bits' >= 8
+                       then do let sh = bits' - 8
+                               pokeByteOff p o (fromIntegral (acc' `shiftR` sh) :: Word8)
+                               fill p (i + 1) (acc' .&. ((1 `shiftL` sh) - 1)) sh (o + 1)
+                       else fill p (i + 1) acc' bits' o
+
+b64Val :: Word8 -> Int
+b64Val c
+  | c >= 0x41 && c <= 0x5a = fromIntegral c - 0x41
+  | c >= 0x61 && c <= 0x7a = fromIntegral c - 0x47
+  | c >= 0x30 && c <= 0x39 = fromIntegral c + 4
+  | c == 0x2b = 62
+  | c == 0x2f = 63
+  | otherwise = -1
 
 ------------------------------------------------------------------------------
 -- Resize
 
 -- | Change the size (rows, cols). Rows are cut or padded, never re-wrapped
--- (soft-wrap flags are kept). Shrinking the primary screen pushes lines off
+-- (soft-wrap columns are kept). Shrinking the primary screen pushes lines off
 -- its top into the scrollback as far as needed to keep the cursor row, and
--- growing it brings them back, as xterm does. Margins reset to the whole
--- screen and tab stops to every 8 columns.
+-- growing it brings them back, as xterm does. Saved cursors move with their
+-- lines (xterm leaves them at the same screen row) and lose a pending wrap.
+-- Margins reset to the whole screen and tab stops to every 8 columns.
 resizeVt :: Int -> Int -> VtScreen -> VtScreen
 resizeVt r c s
   | rows == oRows && cols == oCols = s
@@ -1764,7 +1959,7 @@ resizeVt r c s
       let k = if rows < oRows then max 0 (mainY + 1 - rows) else 0
       -- (thawed only to be read)
       pushed <- mapM (\i -> do row <- unsafeThawSTUArray (gRows mainG ! i)
-                               packRow oCols row (gExtra mainG ! i) (gWrap mainG `unsafeAt` i /= 0))
+                               packRow oCols row (gExtra mainG ! i) (gWrap mainG `unsafeAt` i))
                      [0 .. k - 1]
       let sbPushed = foldl (Seq.|>) (vsSb s) pushed
           over = max 0 (Seq.length sbPushed - vsCap s)
@@ -1773,22 +1968,27 @@ resizeVt r c s
           sb1' = if vsCap s <= 0 then Seq.empty else sb1
           pull = if rows > oRows then min (rows - oRows) (Seq.length sb1') else 0
           (sb2, back) = Seq.splitAt (Seq.length sb1' - pull) sb1'
-          backRows = [ (sbToRow cols x, cutEx (sbExtras x), meta .&. 1 /= 0) | x@(SbRow meta _ _) <- foldr (:) [] back ]
-          keptMain = [ (cutRow (gRows mainG ! i), cutEx (gExtra mainG ! i), gWrap mainG `unsafeAt` i /= 0)
-                     | i <- [k .. min oRows (k + rows - pull) - 1] ]
-          mainRows = take rows (backRows ++ keptMain ++ repeat (blankRowU cols, IM.empty, False))
+          backRows = [ let (arr, cut) = sbToRow cols x
+                           ex = cutEx (sbExtras x)
+                       in (arr, if cut then IM.delete (cols - 1) ex else ex, sbWrapCol meta)
+                     | x@(SbRow meta _ _) <- foldr (:) [] back ]
+          keptMain = [ cutLine mainG i | i <- [k .. min oRows (k + rows - pull) - 1] ]
+          mainRows = take rows (backRows ++ keptMain ++ repeat (blankRowU cols, IM.empty, 0))
           kAlt = if rows < oRows then max 0 (altY + 1 - rows) else 0
-          altRows = take rows ([ (cutRow (gRows altG ! i), cutEx (gExtra altG ! i), gWrap altG `unsafeAt` i /= 0)
-                               | i <- [kAlt .. oRows - 1] ] ++ repeat (blankRowU cols, IM.empty, False))
+          altRows = take rows ([ cutLine altG i | i <- [kAlt .. oRows - 1] ] ++ repeat (blankRowU cols, IM.empty, 0))
           mainG' = mkGrid mainRows
           altG' = mkGrid altRows
           dyMain = pull - k
           cy' = if alt then cy - kAlt else cy + dyMain
-          clampS dy = fmap (\sv -> sv { svX = min (cols - 1) (svX sv)
-                                      , svY = max 0 (min (rows - 1) (svY sv + dy)) })
+          -- Saved cursors move with their screen's lines and lose a pending
+          -- wrap; built strictly, or each resize would wrap another thunk.
+          clampS dy msv = case msv of
+            Nothing -> Nothing
+            Just sv -> Just $! sv { svX = min (cols - 1) (svX sv)
+                                  , svY = max 0 (min (rows - 1) (svY sv + dy)), svWrap = 0 }
           cold' = cold { cOther = if alt then mainG' else altG'
-                       , cSaveMain = clampS (if alt then dyMain else 0) (cSaveMain cold)
-                       , cSaveAlt = clampS 0 (cSaveAlt cold)
+                       , cSaveMain = clampS dyMain (cSaveMain cold)
+                       , cSaveAlt = clampS (negate kAlt) (cSaveAlt cold)
                        , cTabs = defaultTabs cols }
           regs' = vsRegs s U.// [ (rCX, min (cols - 1) cx), (rCY, max 0 (min (rows - 1) cy'))
                                 , (rWRAP, 0), (rTOP, 0), (rBOT, rows - 1), (rROWS, rows), (rCOLS, cols)
@@ -1807,19 +2007,23 @@ resizeVt r c s
     mainY = if alt then maybe (oRows - 1) svY (cSaveMain cold) else cy
     altY = if alt then cy else 0
     cutEx ex = if IM.null ex then ex else fst (IM.split cols ex)
-    cutRow :: UArray Int Int -> UArray Int Int
-    cutRow old = runSTUArray $ do
+    -- a row cut (or padded) to the new width; a cut wide head loses its extras
+    cutLine g i = let (arr, bl) = cutRow (gRows g ! i)
+                  in (arr, foldr IM.delete (cutEx (gExtra g ! i)) bl, gWrap g `unsafeAt` i)
+    cutRow :: UArray Int Int -> (UArray Int Int, [Int])
+    cutRow old = runST $ do
       arr <- newArray (0, 2 * cols - 1) 0
       forM_ [0 .. cols - 1] $ \i ->
         if i < oCols
           then unsafeWrite arr (2 * i) (old `unsafeAt` (2 * i)) >> unsafeWrite arr (2 * i + 1) (old `unsafeAt` (2 * i + 1))
           else unsafeWrite arr (2 * i) 0x20
-      fixRange arr cols (cols - 1) (cols - 1)
-      return arr
+      bl <- fixRange arr cols (cols - 1) (cols - 1)
+      a <- unsafeFreezeSTUArray arr
+      return (a, bl)
     mkGrid rs =
       let n = length rs
           !rowsA = listArray (0, n - 1) (map (\(a, _, _) -> a) rs)
-          !wrapA = U.listArray (0, n - 1) (map (\(_, _, w) -> if w then 1 else 0) rs)
+          !wrapA = U.listArray (0, n - 1) (map (\(_, _, w) -> w) rs)
           !exA = listArray (0, n - 1) (map (\(_, x, _) -> x) rs)
       in forceArr rowsA `seq` forceArr exA `seq` Grid rowsA wrapA exA
     forceArr a = foldr seq () [a ! i | i <- [0 .. length a - 1]]
