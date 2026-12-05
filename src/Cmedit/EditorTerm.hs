@@ -41,7 +41,7 @@ import Cmedit.TermStats
 import Cmedit.TermTypes
 import Cmedit.TextBuffer (Buffer, Encoding(..), LineEnding(..), bufLines, fromText, lineCount, getLine')
 import Cmedit.Types
-import Cmedit.VtKeys (encodeKey, encodeMouse, encodePaste)
+import Cmedit.VtKeys (encodeFocus, encodeKey, encodeMouse, encodePaste)
 import Cmedit.VtScreen
 
 import Cmedit.EditorState
@@ -92,6 +92,65 @@ syncTermFocus ed
   where setTF b e | tpFocused (edTerm e) == b = e
                   | otherwise = e { edTerm = (edTerm e) { tpFocused = b } }
 
+-- | Reconcile focus reporting (?1004) with the current keyboard focus: when
+-- the focused live terminal changes (entering/leaving 'FTerm', switching tabs
+-- while in 'FTerm', closing/restarting a tab), emit 'encodeFocus' False to
+-- the previous live terminal and 'encodeFocus' True to the new one, and
+-- record the new id in 'tpFocusSent'. Idempotent: a second call emits nothing.
+syncTermFocusReport :: Editor -> (Editor, [Effect])
+syncTermFocusReport ed =
+  let tp = edTerm ed
+      prev = tpFocusSent tp
+      want = if edFocus ed == FTerm
+               then activeTerm tp >>= \t -> if termAlive t then Just (tmId t) else Nothing
+               else Nothing
+  in if prev == want
+       then noEff ed
+       else
+         let outEff = case prev of
+               Just tid | Just t <- termById tid tp, termAlive t
+                        , Just bs <- encodeFocus (vtModes (tmScreen t)) False -> [EffTermWrite tid bs]
+               _ -> []
+             inEff = case want of
+               Just tid | Just t <- termById tid tp, termAlive t
+                        , Just bs <- encodeFocus (vtModes (tmScreen t)) True -> [EffTermWrite tid bs]
+               _ -> []
+             ed' = ed { edTerm = tp { tpFocusSent = want } }
+         in (ed', outEff ++ inEff)
+
+-- | Forward the editor window's own focus-in/out ('KFocus') to the active
+-- terminal while the panel has keyboard focus and the child enabled ?1004.
+termWindowFocus :: Bool -> Editor -> (Editor, [Effect])
+termWindowFocus focused ed
+  | edFocus ed == FTerm
+  , Just t <- activeTerm (edTerm ed)
+  , termAlive t
+  , Just bs <- encodeFocus (vtModes (tmScreen t)) focused =
+      (ed, [EffTermWrite (tmId t) bs])
+  | otherwise = noEff ed
+
+-- | Earliest monotonic time (seconds) at which any terminal's synchronized
+-- output (?2026) frame hold expires, if any terminal is currently held.
+termSyncDue :: Editor -> Maybe Double
+termSyncDue ed = case [ shSince h + syncHoldTimeoutS
+                      | t <- toList (tpTerms (edTerm ed))
+                      , Just h <- [tmSyncHold t] ] of
+  [] -> Nothing
+  ds -> Just (minimum ds)
+
+-- | Drop any synchronized-output (?2026) hold whose 'syncHoldTimeoutS' has
+-- elapsed by monotonic time @now@, so the renderer switches back to the live
+-- screen even when no further output arrives.
+termExpireSync :: Double -> Editor -> Editor
+termExpireSync now ed =
+  let tp = edTerm ed
+      expired t = case tmSyncHold t of
+        Just h -> now - shSince h >= syncHoldTimeoutS
+        Nothing -> False
+  in if any expired (toList (tpTerms tp))
+       then modifyPanel (\p -> p { tpTerms = fmap (\t -> if expired t then t { tmSyncHold = Nothing } else t) (tpTerms p) }) ed
+       else ed
+
 -- | The panel's scroll bar: @(column, top row, height, total lines, window
 -- start)@, like 'scrollBarInfo', while the active terminal has scrollback.
 termScrollBar :: Editor -> Maybe (Int, Int, Int, Int, Int)
@@ -99,9 +158,10 @@ termScrollBar ed = do
   let lo = computeLayout ed
   t <- activeTerm (edTerm ed)
   (rows, _) <- termGridOf lo
-  let sb = maxScroll t
+  let sb = maxScrollOf (displayScreen t)
+      sc = displayScroll t
   if loVBarW lo == 0 || sb <= 0 then Nothing else
-    Just (loCols lo - 1, loPanelTop lo + 1, rows, sb + rows, sb - min sb (tmScroll t))
+    Just (loCols lo - 1, loPanelTop lo + 1, rows, sb + rows, sb - min sb sc)
 
 ------------------------------------------------------------------------------
 -- Showing, hiding, focusing
@@ -164,10 +224,13 @@ newTerminal ed0
           tid = tpNextId (edTerm ed)
           dir = termStartDir ed
           grid = fromMaybe (24, 80) (termGridOf (computeLayout ed))
-          t = mkTerminal tid (cfgTermScrollback cfg) (cfgTermShell cfg) dir grid
+          th = resolvedTheme ed
+          t = setTermColors th (mkTerminal tid (cfgTermScrollback cfg) (cfgTermShell cfg) dir grid)
       in case addTerminal t (edTerm ed) of
            Nothing -> noEff ed
-           Just tp -> (focusOnly ed { edTerm = tp }, [EffTermSpawn tid (cfgTermShell cfg) dir grid])
+           Just tp ->
+             let (ed1, fEffs) = syncTermFocusReport (focusOnly ed { edTerm = tp { tpTheme = Just th } })
+             in (ed1, fEffs ++ [EffTermSpawn tid (cfgTermShell cfg) dir grid])
 
 -- | Close the active terminal, asking first when it runs a command.
 closeTerminalFlow :: Editor -> (Editor, [Effect])
@@ -194,15 +257,23 @@ restartTerminal ed = case activeTerm (edTerm ed) of
         tid = tpNextId tp
         cfg = edConfig ed
         grid = fromMaybe (gridSize t) (termGridOf (computeLayout ed))
+        th = resolvedTheme ed
         -- the tab keeps its command history across the restart
-        t' = (mkTerminal tid (cfgTermScrollback cfg) (cfgTermShell cfg) (tmCwd t) grid) { tmStats = tmStats t }
-        tp' = (mapActive (const t') tp) { tpNextId = tid + 1 }
-    in (ed { edTerm = tp' }, [EffTermSpawn tid (cfgTermShell cfg) (tmCwd t) grid])
+        t' = (setTermColors th (mkTerminal tid (cfgTermScrollback cfg) (cfgTermShell cfg) (tmCwd t) grid)) { tmStats = tmStats t }
+        tp' = (mapActive (const t') tp) { tpNextId = tid + 1, tpTheme = Just th }
+        (ed1, fEffs) = syncTermFocusReport ed { edTerm = tp' }
+    in (ed1, fEffs ++ [EffTermSpawn tid (cfgTermShell cfg) (tmCwd t) grid])
   _ -> noEff ed
 
 -- | The Terminal menu's actions (and View ▸ Terminal).
 termAction :: MenuAction -> Editor -> (Editor, [Effect])
-termAction a ed = case a of
+termAction a ed =
+  let (ed1, effs1) = termActionCore a ed
+      (ed2, effsF) = syncTermFocusReport (syncTermFocus ed1)
+  in (ed2, effsF ++ effs1)
+
+termActionCore :: MenuAction -> Editor -> (Editor, [Effect])
+termActionCore a ed = case a of
   MAToggleTerminal   -> termToggle ed
   MAHostSplit        -> (ed, [EffHostSplit (termStartDir ed)])
   _ | not (tpAvailable (edTerm ed)) -> noEff (setStatus termUnavailableMsg ed)
@@ -296,7 +367,7 @@ switchTerm :: Int -> Editor -> Editor
 switchTerm d ed = modifyPanel (cycleActive d) ed
 
 clearScrollback :: Terminal -> Terminal
-clearScrollback t = t { tmScreen = fst (feed "\ESC[3J" (tmScreen t)), tmScroll = 0, tmSel = Nothing }
+clearScrollback t = t { tmScreen = fst (feed "\ESC[3J" (tmScreen t)), tmScroll = 0, tmSel = Nothing, tmSyncHold = Nothing }
 
 signalActive :: PtySignal -> Editor -> (Editor, [Effect])
 signalActive sig ed = case activeTerm (edTerm ed) of
@@ -554,7 +625,7 @@ termOutputEv now tid bytes ed = case termById tid (edTerm ed) of
   Nothing -> (ed, [], [])
   Just t0 ->
     let showing = termShowing ed && fmap tmId (activeTerm (edTerm ed)) == Just tid
-        (t1, evs) = feedTerm showing bytes t0
+        (t1, evs) = feedTermAt now showing bytes t0
         t2 = foldl applyEvent t1 evs
         (t3, marks) = foldl applyMark (t2, []) [ (l, m) | VtMark l m <- evs ]
         replies = BS.concat [ b | VtReply b <- evs ]
@@ -562,13 +633,28 @@ termOutputEv now tid bytes ed = case termById tid (edTerm ed) of
         -- the statistics need the driver's clock (and a last sample of a
         -- command that is ending): 'termMarks' folds the marks in there
         rawMarks = [ (l, m) | VtMark l m <- evs ]
-    in ( modifyPanel (mapTermId tid (const t3)) ed
+        -- OSC 9 / OSC 777 notifications: sanitize, cap length, and rate-limit
+        -- per terminal so a hostile child cannot flood the status bar or host.
+        mNote = case listToMaybe [ msg | VtNotify ttl body <- evs, Just msg <- [sanitizeNotify ttl body] ] of
+                  Just msg | maybe True (\prev -> now - prev >= notifyCooldownS) (tmLastNotify t3) -> Just msg
+                  _ -> Nothing
+        t4 = case mNote of
+               Just _  -> t3 { tmLastNotify = Just now }
+               Nothing -> t3
+        ed1 = modifyPanel (mapTermId tid (const t4)) ed
+        (ed2, noteEff) = case mNote of
+          Nothing  -> (ed1, [])
+          Just msg -> if termInSight tid ed1
+                        then (ed1, [EffTermNotify msg False])
+                        else (setStatus msg ed1, [EffTermNotify msg True])
+    in ( ed2
        , [ EffTermWrite tid replies | not (BS.null replies) ] ++ bell
-         ++ [ EffTermMarks tid rawMarks | not (null rawMarks) ]
+         ++ [ EffTermMarks tid rawMarks | not (null rawMarks) ] ++ noteEff
        , reverse marks )
   where
     applyEvent t ev = case ev of
       VtCwd d -> t { tmCwd = d, tmCwdOsc = True, tmStats = statsSetCwd (T.pack d) (tmStats t) }
+      VtClipboard _ -> t   -- OSC 52 is deliberately dropped (plan 0046 §9)
       _ -> t
     -- (a mark that changed nothing, such as a D with no command running,
     -- is not reported)
@@ -586,8 +672,10 @@ termExited tid status ed = case termById tid (edTerm ed) of
     -- a command still running when the shell went ends with the shell's status
     let now = statsNow (edTerm ed)
         end t = let !st = statsEnd now (Just status) (tmStats t)
-                in t { tmStatus = TSExited status, tmStats = st, tmSigAt = Nothing }
-    in modifyPanel (mapTermId tid end) ed
+                in t { tmStatus = TSExited status, tmStats = st, tmSigAt = Nothing, tmSyncHold = Nothing }
+        tp = edTerm ed
+        tp' = if tpFocusSent tp == Just tid then tp { tpFocusSent = Nothing } else tp
+    in modifyPanel (mapTermId tid end) ed { edTerm = tp' }
 
 -- | Derived after every batch: every terminal's grid matches what the
 -- layout gives the panel, and the driver resizes each pty that changed.
@@ -598,8 +686,11 @@ termSyncSize ed = case termGridOf (computeLayout ed) of
     let ts = tpTerms (edTerm ed)
         stale = [ t | t <- toList ts, gridSize t /= (rows, cols) ]
         fix t | gridSize t == (rows, cols) = t
-              | otherwise = t { tmScreen = resizeVt rows cols (tmScreen t)
-                              , tmScroll = min (tmScroll t) (vtScrollbackLen (resizeVt rows cols (tmScreen t))) }
+              | otherwise =
+                  let s' = resizeVt rows cols (tmScreen t)
+                  in t { tmScreen = s'
+                       , tmScroll = min (tmScroll t) (vtScrollbackLen s')
+                       , tmSyncHold = Nothing }
     in if null stale then noEff ed
        else ( ed { edTerm = (edTerm ed) { tpTerms = fmap fix ts } }
             , [ EffTermResize (tmId t) (rows, cols) | t <- stale, termAlive t ] )

@@ -28,6 +28,10 @@ sees a terminal without the kitty keyboard protocol) and checks:
      Interrupt ends a `sleep 30`; with terminal-notify-after = 1, a
      `sleep 2` that ends while the document has the keys is announced on
      the status bar.
+  f. vtwire: OSC 0 sets the tab title in the header; ?2026 synchronized
+     output repaints via the 150 ms timeout before a 1.5 s sleep finishes
+     and then finishes on release; OSC 9 emitted while the panel is hidden
+     announces on the status bar.
 
 The shell is /bin/sh with a known prompt, in a throwaway HOME under
 ~/.cache/cmedit-work.
@@ -350,8 +354,51 @@ def scenario_headermenu():
         s.close()
 
 
+def scenario_vtwire():
+    """Emulator-to-hub wiring: OSC 0 tab title, ?2026 sync-output 150 ms
+    timeout and release, and OSC 9 notification while the panel is hidden."""
+    home = new_home()
+    s = session(home)
+    try:
+        s.pump(0.5)
+        s.send(TOGGLE)
+        check(s.wait_screen(PROMPT.strip(), 10), "no shell prompt in the panel:\n" + s.screen.text())
+        # 1. OSC 0 title becomes the tab label in the header
+        s.type("printf '\\033]0;%s-%s\\007' hello title\r")
+        check(s.until(lambda: header_row(s) is not None and "hello-title" in lines(s)[header_row(s)], 5),
+              "tab header did not show OSC 0 title:\n" + s.screen.text())
+        show("OSC 0 title in tab header", s)
+        # 2. ?2026 synchronized output: 150 ms timeout repaints without more
+        #    output (before the 1.5 s sleep finishes), then release completes.
+        s.type("printf '\\033[?2026h%s%s' SYNCHELD 1; sleep 1.5; printf '%s%s\\033[?2026l\\n' SYNCDONE 2\r")
+        check(s.until(lambda: any("SYNCHELD1" in l for l in lines(s)), 1.0),
+              "?2026 held text did not appear after 150 ms timeout:\n" + s.screen.text())
+        check(not any("SYNCDONE2" in l for l in lines(s)),
+              "SYNCDONE2 appeared before sleep finished:\n" + s.screen.text())
+        check(s.until(lambda: any("SYNCDONE2" in l for l in lines(s)), 5),
+              "?2026 released output did not appear:\n" + s.screen.text())
+        show("after ?2026 release", s)
+        # 3. OSC 9 emitted while the panel is hidden lands on the status bar
+        h = header_row(s)
+        check(h is not None, "no panel header before hide:\n" + s.screen.text())
+        hide_col = lines(s)[h].find("\u2013")
+        check(hide_col >= 0, "no hide button in %r" % lines(s)[h])
+        s.type("sleep 0.6; printf '\\033]9;%s-%s\\007' wire done\r")
+        s.pump(0.1)
+        click(s, h, hide_col)
+        check(header_row(s) is None, "panel did not hide:\n" + s.screen.text())
+        check(s.until(lambda: any("wire-done" in l for l in lines(s)[-2:]), 5),
+              "OSC 9 notification did not appear on status bar while hidden:\n" + s.screen.text())
+        show("OSC 9 on status bar while hidden", s)
+        s.pump(0.2)
+        s.send(CTRL_Q)
+        check(s.wait_exit(5), "editor did not quit:\n" + s.screen.text())
+    finally:
+        s.close()
+
+
 SCENARIOS = [("panel", scenario_panel), ("teardown", scenario_teardown), ("idlequit", scenario_idlequit),
-             ("activity", scenario_activity), ("headermenu", scenario_headermenu)]
+             ("activity", scenario_activity), ("headermenu", scenario_headermenu), ("vtwire", scenario_vtwire)]
 
 
 def main():

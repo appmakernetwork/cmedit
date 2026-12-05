@@ -240,20 +240,23 @@ termProblemsAvailable ed = not (M.null (pcErrDiags (couple ed)))
 -- once; a waiting client's connection stays open until the tab closes
 -- ('ctlSweep').
 ctlRequest :: Int -> CtlReq -> Editor -> (Editor, [Effect])
-ctlRequest cid req ed = case req of
-  CtlOpen path ml wait ->
-    let (ed1, effs) = case ml of
-          Just l -> openMatch path (max 0 (l - 1)) 0 0 ed
-          Nothing -> case findOpenIndex path ed of
-            Just k -> noEff (switchToFile k (pushNavIfFar (Just path) origin ed))
-            Nothing -> (pushNavIfFar (Just path) origin ed, [EffOpen path])
-    in ( addWait wait cid (WaitPath path) ed1 { edFocus = FEdit }
-       , effs ++ [EffCtlReply cid CtlOk (not wait)] )
-  CtlText title txt wait ->
-    let ttl = if T.null (T.strip title) then pipeTitle (runningCmd ed) else title
-        ed1 = openTextDoc ttl txt ed
-    in ( addWait wait cid (WaitDoc (edDocId ed1)) ed1
-       , [EffCtlReply cid CtlOk (not wait)] )
+ctlRequest cid req ed =
+  let (edR, effsR) = case req of
+        CtlOpen path ml wait ->
+          let (ed1, effs) = case ml of
+                Just l -> openMatch path (max 0 (l - 1)) 0 0 ed
+                Nothing -> case findOpenIndex path ed of
+                  Just k -> noEff (switchToFile k (pushNavIfFar (Just path) origin ed))
+                  Nothing -> (pushNavIfFar (Just path) origin ed, [EffOpen path])
+          in ( addWait wait cid (WaitPath path) ed1 { edFocus = FEdit }
+             , effs ++ [EffCtlReply cid CtlOk (not wait)] )
+        CtlText title txt wait ->
+          let ttl = if T.null (T.strip title) then pipeTitle (runningCmd ed) else title
+              ed1 = openTextDoc ttl txt ed
+          in ( addWait wait cid (WaitDoc (edDocId ed1)) ed1
+             , [EffCtlReply cid CtlOk (not wait)] )
+      (edF, effsF) = syncTermFocusReport (syncTermFocus edR)
+  in (edF, effsF ++ effsR)
   where
     addWait w c k e | w = setCouple (\x -> x { pcWaits = pcWaits x ++ [CtlWait c k False] }) e
                     | otherwise = e
@@ -289,7 +292,10 @@ ctlSweep ed = case pcWaits (couple ed) of
 
 -- | Everything derived after a batch: the clients' tabs, the problem list.
 coupleSync :: Editor -> (Editor, [Effect])
-coupleSync ed = let (ed1, effs) = ctlSweep ed in (syncTermDiags ed1, effs)
+coupleSync ed =
+  let (ed1, effs1) = ctlSweep ed
+      (ed2, effsF) = syncTermFocusReport (syncTermFocus (syncTermDiags ed1))
+  in (ed2, effsF ++ effs1)
 
 ------------------------------------------------------------------------------
 -- Output as a document

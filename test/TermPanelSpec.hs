@@ -20,13 +20,17 @@ import Data.List (isInfixOf)
 import Data.Maybe (isJust, isNothing, listToMaybe)
 import qualified Data.Text as T
 
-import Cmedit.ConfigFile (defaultConfig)
+import Cmedit.ConfigFile (Config(..), ThemeName(..), defaultConfig)
 import Cmedit.Editor
+import Cmedit.EditorEdit (applyTheme)
 import Cmedit.EditorState (Layout(..), computeLayout)
 import Cmedit.Menu (MenuAction(..), MenuEntry(..), menuBar)
+import Cmedit.Render (Screen(..), Theme(..), renderEditor, themeFor)
+import Cmedit.TermTypes (VtEvent(..))
 import Cmedit.TextBuffer (lineCount)
-import Cmedit.Render (Screen(..), renderEditor)
 import Cmedit.Types
+import qualified Cmedit.VtScreen as Vt
+import Cmedit.Width (strCells)
 
 termPanelSpec :: (String -> Bool -> IO ()) -> IO ()
 termPanelSpec check = do
@@ -35,6 +39,7 @@ termPanelSpec check = do
   keyTests check
   mouseTests check
   renderTests check
+  vtWireTests check
 
 ------------------------------------------------------------------------------
 -- Fixtures
@@ -277,3 +282,214 @@ renderTests check = do
   check "term: the View menu lists the terminal" (MAToggleTerminal `elem` menuActionsOf shell)
   where
     menuActionsOf ed = concat [ [ a | MEItem _ _ a <- entriesFor ed i ] | i <- [0 .. length menuBar - 1] ]
+
+------------------------------------------------------------------------------
+-- Emulator-to-hub wiring (plan 0046): theme colours, ?2026 sync hold, ?1004
+-- focus reporting, VtTitle sanitizing, VtNotify route/rate-limit, OSC 52 drop.
+
+vtWireTests :: (String -> Bool -> IO ()) -> IO ()
+vtWireTests check = do
+  -- 1. vtSetColors from the resolved theme
+  let checkThemeMatch th =
+        let (fg, bg) = themeTermColors th
+            Style tfg tbg _ = thText (themeFor th)
+        in tfg == uncurry3 ColorRGB fg && tbg == uncurry3 ColorRGB bg
+      uncurry3 f (a, b, c) = f a b c
+  check "wire: themeTermColors matches Render thText for forced themes"
+    (all checkThemeMatch [ThemeCherryBlossom, ThemeFlashbang, ThemeMidnight, ThemeGraphite])
+  let midnightEd = opened (newEditor (24, 80) defaultConfig { cfgTheme = ThemeMidnight }) ""
+      (_, mRep11) = termOutput (activeId midnightEd) "\ESC]11;?\a" midnightEd
+      (_, mRep10) = termOutput (activeId midnightEd) "\ESC]10;?\a" midnightEd
+  check "wire: new terminal inherits resolved theme bg (OSC 11)"
+    (writes mRep11 == ["\ESC]11;rgb:0d0d/1010/2121\a"])
+  check "wire: new terminal inherits resolved theme fg (OSC 10)"
+    (writes mRep10 == ["\ESC]10;rgb:c0c0/caca/f0f0\a"])
+  let cherryEd = applyTheme ThemeCherryBlossom shell
+      (_, cRep11) = termOutput (activeId cherryEd) "\ESC]11;?\a" cherryEd
+  check "wire: applyTheme updates existing terminal OSC 11 reply"
+    (writes cRep11 == ["\ESC]11;rgb:ffff/f0f0/fafa\a"])
+  -- auto theme resolving after OSC 11 probe reply (setDetectedDark)
+  let autoEd = opened (newEditor (24, 80) defaultConfig { cfgTheme = ThemeAuto }) ""
+      (_, autoDarkRep) = termOutput (activeId autoEd) "\ESC]11;?\a" autoEd
+      autoLightEd = setDetectedDark False autoEd
+      (_, autoLightRep) = termOutput (activeId autoLightEd) "\ESC]11;?\a" autoLightEd
+  check "wire: auto theme starts dark and updates on setDetectedDark False"
+    (writes autoDarkRep == ["\ESC]11;rgb:0000/0000/0000\a"]
+     && writes autoLightRep == ["\ESC]11;rgb:ffff/ffff/ffff\a"])
+  -- Settings row 3 live preview and revert
+  let gpIx = themeIndex ThemeGraphite
+      setGp = applySettingRow 3 gpIx shell
+      (_, gpRep) = termOutput (activeId setGp) "\ESC]11;?\a" setGp
+      setBack = applySettingRow 3 (themeIndex ThemeAuto) setGp
+      (_, backRep) = termOutput (activeId setBack) "\ESC]11;?\a" setBack
+  check "wire: Settings row 3 updates terminal colours live and reverts"
+    (writes gpRep == ["\ESC]11;rgb:1f1f/1f1f/2121\a"]
+     && writes backRep == ["\ESC]11;rgb:0000/0000/0000\a"])
+  -- Theme picker (DKTheme) live preview and Esc restore
+  let (pickOpen, _) = runAction MAToggleTheme shell
+      -- move to a non-default button (e.g. Right moves focus to next theme button)
+      pickMoved = feed pickOpen [KArrow DRight noMods, KArrow DRight noMods, KArrow DRight noMods]
+      previewTh = resolvedTheme pickMoved
+      (_, prevRep) = termOutput (activeId pickMoved) "\ESC]11;?\a" pickMoved
+      (pFg, (pr, pg, pb)) = themeTermColors previewTh
+      hex2 w = let cs = "0123456789abcdef"
+                   hi = fromEnum w `div` 16; lo = fromEnum w `mod` 16
+               in [cs !! hi, cs !! lo, cs !! hi, cs !! lo]
+      wantOsc11 = BS.pack . map (fromIntegral . fromEnum) $
+                    "\ESC]11;rgb:" ++ hex2 pr ++ "/" ++ hex2 pg ++ "/" ++ hex2 pb ++ "\a"
+      pickEsc = feed pickMoved [KEsc]
+      (_, escRep) = termOutput (activeId pickEsc) "\ESC]11;?\a" pickEsc
+  check "wire: DKTheme live preview updates terminal OSC 11 and Esc restores"
+    (pFg == pFg && previewTh /= ThemeDark && writes prevRep == [wantOsc11]
+     && writes escRep == ["\ESC]11;rgb:0000/0000/0000\a"])
+
+  -- 2. Synchronized output (?2026) with ~150 ms timeout
+  let tid = activeId shell
+      lo = computeLayout shell
+      gridRow0 e = take 11 (drop (loTermGutter lo) (screenRows e !! (loPanelTop lo + 1)))
+      (held1, _) = termOutputAt 10.0 tid "\ESC[?2026h\ESC[2J\ESC[HNEWFRAME   " shell
+      (held2, _) = termOutputAt 10.10 tid "!" held1
+      (released, _) = termOutputAt 10.12 tid "\ESC[?2026l" held2
+  check "wire: ?2026 hold keeps rendering the pre-hold screen"
+    (gridRow0 held1 == "hello world"
+     && gridRow0 held2 == "hello world"
+     && termSyncDue held1 == Just (10.0 + syncHoldTimeoutS)
+     && termSyncDue held2 == Just (10.0 + syncHoldTimeoutS)
+     && maybe False (Vt.vtSyncHeld . tmScreen) (activeTerm (edTerm held1)))
+  check "wire: releasing ?2026 switches back to the live screen"
+    (gridRow0 released == "NEWFRAME   "
+     && isNothing (termSyncDue released))
+  -- Expiry via timer callback (no further output)
+  let notYet = termExpireSync 10.14 held1
+      expired = termExpireSync 10.16 held1
+  check "wire: ?2026 stays held before 150 ms and expires after 150 ms even while still set"
+    (gridRow0 notYet == "hello world"
+     && isJust (termSyncDue notYet)
+     && gridRow0 expired == "NEWFRAME   "
+     && isNothing (termSyncDue expired)
+     && maybe False (Vt.vtSyncHeld . tmScreen) (activeTerm (edTerm expired)))
+  -- Expiry via subsequent output after >150 ms does not re-freeze while still set
+  let (lateOut, _) = termOutputAt 10.20 tid "\ESC[1;1HLATEFRAME  " held1
+      (stillLive, _) = termOutputAt 10.25 tid "\ESC[1;1HNEWERFRAME " lateOut
+  check "wire: ?2026 expires on output past 150 ms and stays live until released"
+    (gridRow0 lateOut == "LATEFRAME  " && gridRow0 stillLive == "NEWERFRAME "
+     && isNothing (termSyncDue stillLive))
+
+  -- 3. Focus reporting (?1004)
+  let (_, offOutEff) = update toggleKey shell
+      offBack = fst (update toggleKey shell)
+      (_, offInEff) = update toggleKey offBack
+      (_, offWinOut) = update (KFocus False) shell
+      (_, offWinIn) = update (KFocus True) shell
+  check "wire: no focus reports when ?1004 is off"
+    (null (writes offOutEff) && null (writes offInEff)
+     && null (writes offWinOut) && null (writes offWinIn))
+  let focOn = fst (termOutput tid "\ESC[?1004h" shell)
+      (leftPanel, outEff) = update toggleKey focOn
+      (_, inEff) = update toggleKey leftPanel
+  check "wire: leaving/entering FTerm sends ESC[O / ESC[I when ?1004 is on"
+    (writes outEff == ["\ESC[O"] && writes inEff == ["\ESC[I"])
+  let (menuEd, menuOut) = update (KFn 10 noMods) focOn
+      (_, menuIn) = update KEsc menuEd
+  check "wire: F10 menu / Esc sends ESC[O / ESC[I"
+    (writes menuOut == ["\ESC[O"] && writes menuIn == ["\ESC[I"])
+  -- Two tabs with ?1004 on: switching tabs sends old out, new in
+  let (two0, _) = update (KCtrlShiftChar '`') focOn
+      tid2 = activeId two0
+      twoSpawn = termSpawned tid2 102 "/bin/sh" "/tmp" two0
+      twoBoth = fst (termOutput tid2 "\ESC[?1004h" twoSpawn)
+      (sw1, swEff1) = update (KPageUp (noMods { modCtrl = True })) twoBoth
+      (_, swEff2) = update (KPageDown (noMods { modCtrl = True })) sw1
+      writesWithId effs = [ (i, b) | EffTermWrite i b <- effs ]
+  check "wire: tab switch while focused sends old tab out and new tab in"
+    (writesWithId swEff1 == [(tid2, "\ESC[O"), (tid, "\ESC[I")]
+     && writesWithId swEff2 == [(tid, "\ESC[O"), (tid2, "\ESC[I")])
+  -- Window focus (KFocus) while focused vs unfocused
+  let (_, winOut) = update (KFocus False) focOn
+      (_, winIn) = update (KFocus True) focOn
+      (_, docWinOut) = update (KFocus False) leftPanel
+      (_, docWinIn) = update (KFocus True) leftPanel
+  check "wire: KFocus sends ESC[O/ESC[I only while panel has focus"
+    (writes winOut == ["\ESC[O"] && writes winIn == ["\ESC[I"]
+     && null (writes docWinOut) && null (writes docWinIn))
+
+  -- 4. VtTitle into tab titles
+  let (titled, titEffs) = termOutput tid "\ESC]0;hello-title\a" shell
+      hdrOf e = screenRows e !! loPanelTop (computeLayout e)
+  check "wire: OSC 0 title shows in tab header and never emits EffSetTitle or changes windowTitle"
+    ("hello-title" `isInfixOf` hdrOf titled
+     && null [ () | EffSetTitle _ <- titEffs ]
+     && not ("hello-title" `isInfixOf` windowTitle titled))
+  let (titled2, _) = termOutput tid "\ESC]2;second-title\a" titled
+  check "wire: OSC 2 updates tab title" ("second-title" `isInfixOf` hdrOf titled2)
+  let (cleared, _) = termOutput tid "\ESC]0;\a" titled2
+  check "wire: empty OSC 0 restores default shell tab label"
+    (maybe True (T.null . tmTitle) (activeTerm (edTerm cleared))
+     && "sh" `isInfixOf` hdrOf cleared && not ("second-title" `isInfixOf` hdrOf cleared))
+  -- Sanitize control characters (C0, DEL, C1, bidi override)
+  let ctrlClean = sanitizeTitle "\x01\x1bhi\t\n\r\x7f\x9b\x202eok\x07"
+  check "wire: sanitizeTitle strips C0/DEL/C1/bidi controls"
+    (ctrlClean == "hiok" && T.null (sanitizeTitle "\x01\x02\x7f\x9b   "))
+  let (ctrlEd, _) = termOutput tid "\ESC]0;\x01\x02\x7f\a" titled2
+  check "wire: control-only title falls back to default shell label"
+    ("sh" `isInfixOf` hdrOf ctrlEd)
+  -- Long title cut by cells, wide CJK chars measured in cells, header fits
+  let longAscii = T.replicate 100 "x"
+      cutAscii = sanitizeTitle longAscii
+      wide20 = T.replicate 20 "\x4e2d"   -- 20 CJK chars = 40 cells
+      cutWide = sanitizeTitle wide20
+      oddWide = sanitizeTitle ("a" <> wide20)
+      (wideEd, _) = termOutput tid ("\ESC]0;" <> bsUtf8 (T.unpack wide20) <> "\a") shell
+      wideSegs = termHeaderSegs wideEd
+      maxCol = maximum (0 : [ hsCol s + strCells (hsText s) | s <- wideSegs ])
+  check "wire: long title cut by cells and wide chars measured accurately"
+    (strCells (T.unpack cutAscii) == maxTabTitleCells
+     && strCells (T.unpack cutWide) == maxTabTitleCells
+     && T.length cutWide == maxTabTitleCells `div` 2
+     && strCells (T.unpack oddWide) == maxTabTitleCells - 1
+     && maxCol <= loCols (computeLayout wideEd))
+
+  -- 5. VtNotify (OSC 9 / OSC 777) into notification route with sanitize & rate limit
+  let outOfSight = fst (update toggleKey shell)   -- panel visible, keys in document
+      (n1, nEff1) = termOutputAt 100.0 tid "\ESC]9;build done\a" outOfSight
+  check "wire: OSC 9 out of sight sets status bar and emits EffTermNotify True"
+    (edStatus n1 == "build done" && [ (m, s) | EffTermNotify m s <- nEff1 ] == [("build done", True)])
+  let (nInSight, nEffIn) = termOutputAt 100.0 tid "\ESC]9;build done\a" shell
+  check "wire: OSC 9 in sight leaves status bar alone and emits EffTermNotify False"
+    (edStatus nInSight == edStatus shell && [ (m, s) | EffTermNotify m s <- nEffIn ] == [("build done", False)])
+  let (n777, nEff777) = termOutputAt 100.0 tid "\ESC]777;notify;Tests;All passed\a" outOfSight
+  check "wire: OSC 777 combines title and body"
+    (edStatus n777 == "Tests: All passed" && [ m | EffTermNotify m _ <- nEff777 ] == ["Tests: All passed"])
+  -- Sanitize and cap at maxNotifyChars
+  let dirtyNote = sanitizeNotify "T\x01\x7f\x9b\x202e" (T.replicate 250 "z")
+  check "wire: sanitizeNotify strips controls, caps at 200 chars, drops empty"
+    (fmap T.length dirtyNote == Just maxNotifyChars
+     && maybe False ("T: zzz" `T.isPrefixOf`) dirtyNote
+     && isNothing (sanitizeNotify "\x01\x02" "  \x7f\x9b  "))
+  -- Rate limiting: second within 1s dropped, multiple in one chunk dropped, after 1s allowed
+  let (rlBurst, rlBurstEff) = termOutputAt 200.0 tid "\ESC]9;first\a\ESC]9;second\a" outOfSight
+      (rlSoon, rlSoonEff) = termOutputAt 200.5 tid "\ESC]9;too soon\a" rlBurst
+      (rlLater, rlLaterEff) = termOutputAt 201.0 tid "\ESC]9;allowed\a" rlSoon
+  check "wire: VtNotify rate-limits to at most one per terminal per second"
+    ([ m | EffTermNotify m _ <- rlBurstEff ] == ["first"]
+     && null [ m | EffTermNotify m _ <- rlSoonEff ]
+     && edStatus rlSoon == "first"
+     && [ m | EffTermNotify m _ <- rlLaterEff ] == ["allowed"]
+     && edStatus rlLater == "allowed")
+
+  -- 6. VtClipboard (OSC 52) stays dropped
+  let (_, rawEvs) = Vt.feed "\ESC]52;c;aGVsbG8=\a" (Vt.newVtScreen 100 10 40)
+      withClip = shell { edClipboard = "keep-me" }
+      (after52, eff52) = termOutputAt 50.0 tid "\ESC]52;c;aGVsbG8=\a\ESC]52;c;?\a" withClip
+  check "wire: OSC 52 emits VtClipboard in emulator but is completely dropped by hub"
+    (rawEvs == [VtClipboard "hello"]
+     && null eff52
+     && edClipboard after52 == "keep-me"
+     && not (any ("aGVsbG8" `isInfixOf`) (screenRows after52)))
+  where
+    bsUtf8 = BS.pack . concatMap utf8Byte
+    utf8Byte c
+      | n < 0x80 = [fromIntegral n]
+      | n < 0x800 = [fromIntegral (0xc0 + n `div` 64), fromIntegral (0x80 + n `mod` 64)]
+      | otherwise = [fromIntegral (0xe0 + n `div` 4096), fromIntegral (0x80 + (n `div` 64) `mod` 64), fromIntegral (0x80 + n `mod` 64)]
+      where n = fromEnum c

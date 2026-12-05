@@ -234,6 +234,7 @@ module Cmedit.Editor
   , tickImage
     -- * Terminal-reported appearance (driver callbacks)
   , resolvedTheme
+  , syncTermTheme
   , themeChoices
   , themeIndex
   , themeLabel
@@ -1804,6 +1805,12 @@ openDocInfo ed =
 
 runAction :: MenuAction -> Editor -> (Editor, [Effect])
 runAction a ed0 =
+  let (edR, effsR) = runActionCore a ed0
+      (edF, effsF) = syncTermFocusReport (syncTermTheme (syncTermFocus edR))
+  in (edF, effsF ++ effsR)
+
+runActionCore :: MenuAction -> Editor -> (Editor, [Effect])
+runActionCore a ed0 =
   -- Every action (menu, palette, shortcut, toolbar) settles a picture's
   -- drawing in progress first: a message being typed is placed, so Save,
   -- Close, Exit or a switch of file count it ('editSettle'). Undo is the
@@ -2018,7 +2025,7 @@ applySettingRow k v ed = case k of
   0 -> ensureVisible (upd (\c -> c { cfgTabWidth = v + 1 }) ed)
   1 -> upd (\c -> c { cfgTabsToSpaces = on }) ed
   2 -> upd (\c -> c { cfgAutoIndent = on }) ed
-  3 -> upd (\c -> c { cfgTheme = themeChoices !! min v (length themeChoices - 1) }) ed
+  3 -> syncTermTheme (upd (\c -> c { cfgTheme = themeChoices !! min v (length themeChoices - 1) }) ed)
   4 -> ensureVisible ((upd (\c -> c { cfgWordWrap = on }) ed) { edWordWrap = on })
   5 -> ensureVisible ((upd (\c -> c { cfgLineNumbers = on }) ed) { edShowLineNumbers = on })
   6 -> (upd (\c -> c { cfgShowWhitespace = on }) ed) { edShowWhitespace = on }
@@ -2176,7 +2183,9 @@ update key ed0 =
   -- PDF's width (a Settings change moves the text area under it): its check
   -- is a layout and a key comparison, and it is skipped for everything else.
   let refreshVecView e = if isJust (activePicVec e) then refreshImage (leaveSvgIfRenamed e) else e
-      (ed', effs) = fmapEd (syncTermFocus . enforceAnnoHover . refreshVecView . refreshPdf . refreshRtf) (dispatchKey key ed)
+      (ed1, effs1) = fmapEd (syncTermTheme . syncTermFocus . enforceAnnoHover . refreshVecView . refreshPdf . refreshRtf) (dispatchKey key ed)
+      (ed', effsF) = syncTermFocusReport ed1
+      effs = effsF ++ effs1
   -- When a menu has just been opened, refresh the active file's stale-on-disk
   -- flag so the File menu can offer Revert if the file changed underneath us —
   -- and, for the File menu specifically, re-read the sessions directory, for the
@@ -2220,8 +2229,8 @@ dispatchKey :: Key -> Editor -> (Editor, [Effect])
 -- Terminal focus reports are the driver's cue to refresh disk state; focus-out
 -- also clears any hovered image-edit brush outline so it does not stay frozen
 -- while the terminal is unfocused, without disturbing focus/menus/dialogs.
-dispatchKey (KFocus False) ed = noEff (clearAnnoHover ed)
-dispatchKey (KFocus True)  ed = noEff ed
+dispatchKey (KFocus False) ed = termWindowFocus False (clearAnnoHover ed)
+dispatchKey (KFocus True)  ed = termWindowFocus True ed
 -- Terminal query replies are likewise consumed by the driver; if one slips
 -- through to the pure model it means nothing here.
 dispatchKey (KReply _) ed = noEff ed

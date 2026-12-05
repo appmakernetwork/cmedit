@@ -578,11 +578,11 @@ toggleBom ed
 -- choosing @auto@ returns to following the terminal's background).
 applyTheme :: ThemeName -> Editor -> Editor
 applyTheme new ed =
-  ed { edConfig = (edConfig ed) { cfgTheme = new }
-     , edStatus = T.pack $ case new of
-         ThemeAuto -> "Theme: auto (following the terminal's background)"
-         _ -> "Theme: " ++ themeLabel new
-              ++ " (set theme = " ++ themeLabel new ++ " in the config to keep it)" }
+  syncTermTheme ed { edConfig = (edConfig ed) { cfgTheme = new }
+                   , edStatus = T.pack $ case new of
+                       ThemeAuto -> "Theme: auto (following the terminal's background)"
+                       _ -> "Theme: " ++ themeLabel new
+                            ++ " (set theme = " ++ themeLabel new ++ " in the config to keep it)" }
 
 -- | The theme's config-file word, doubling as its UI label (menu, settings) —
 -- keeping them one string means "set theme = <label>" advice always parses.

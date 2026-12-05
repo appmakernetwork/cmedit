@@ -300,6 +300,42 @@ themes, About/help/manual, and highlighting (`Cmedit.Syntax`).
   bar when its terminal was not in sight (`termInSight`) and always emits
   `EffTermNotify`; the driver adds the window-focus condition and the
   OSC 9 route (`notifyUnfocused`).
+- **Emulator wiring.**
+  - *Theme colours*: `TermPanel.themeTermColors` maps the **resolved**
+    theme (`resolvedTheme`, never `cfgTheme`) to the panel's default
+    fg/bg RGB (matching `Render.themeFor`'s `thText`: white-on-black for
+    dark/auto, black-on-white for light) and calls `VtScreen.vtSetColors`
+    (`setTermColors` on create/restart; `EditorState.syncTermTheme` on
+    `applyTheme`, `setDetectedDark`, Settings row 3 live preview, and
+    `DKTheme` preview/cancel), cached in `tpTheme` so unchanged updates
+    are O(1).
+  - *Synchronised output (`?2026`)*: `feedTermAt` keeps the pre-hold
+    persistent `VtScreen` and monotonic start time in `tmSyncHold ::
+    Maybe SyncHold` when `vtSyncHeld` rises, clearing it on release or
+    after `syncHoldTimeoutS` (150 ms) without re-freezing while `?2026`
+    stays set. `Render.drawTermPanel`, `computeCursor`, `App.renderNow`
+    (cursor shape) and `termScrollBar` read `displayScreen`/`displayScroll`.
+    `TermDrv.syncSchedule` keeps one timer across loop iterations
+    (`tdSyncTimer`, `SyncTick`, keyed on `termSyncDue`) so the panel
+    repaints on expiry even without further output.
+  - *Focus reporting (`?1004`)*: `EditorTerm.syncTermFocusReport`
+    (idempotent via `tpFocusSent`) emits `VtKeys.encodeFocus` through
+    `EffTermWrite` when focus enters/leaves `FTerm` or switches tabs while
+    focused (old tab out, new tab in); `termWindowFocus` forwards `KFocus`
+    in/out while `FTerm` holds focus (`App` routes both `KFocus True` and
+    `KFocus False` through `update` and `performEffects`).
+  - *Titles (`VtTitle`)*: OSC 0/2 updates `tmTitle` via `sanitizeTitle`
+    (strips C0/DEL/C1 and invisible format controls, caps to
+    `maxTabTitleCells` = 28 with `takeCells`); empty titles fall back to
+    the shell basename. Never forwarded to the real terminal's title.
+  - *Notifications (`VtNotify`)*: OSC 9 / OSC 777 pass through
+    `sanitizeNotify` (controls stripped, 200-char cap) and a per-terminal
+    rate limit (`notifyCooldownS` = 1 s, `tmLastNotify`), then follow
+    `finishedNote`'s route (status bar when not `termInSight`, repainting
+    hidden-panel output in `App` when `edStatus` changes, and
+    `EffTermNotify` → `notifyUnfocused` when the window is unfocused).
+  - *Clipboard (`VtClipboard`)*: OSC 52 is dropped in `EditorTerm.termOutputEv`
+    (no `EffCopy`, no clipboard change, nothing forwarded).
 - **The Terminal Activity document.** An ordinary read-only Markdown
   document at `TermReport.reportPath`, opened by `openActivity` (F9;
   Shift+F9 in the panel, where plain F9 is the child's). Contract:
@@ -422,7 +458,7 @@ themes, About/help/manual, and highlighting (`Cmedit.Syntax`).
   block's end reports "✓ cmd passed (1.2s)" / "✗ cmd failed, exit n".
 - Check: `test/TermPanelSpec.hs`, `test/TermActivitySpec.hs`,
   `test/TermCoupleSpec.hs`; `docs/plans/bench/pty_term.py` (scenarios
-  `activity`, `headermenu` among them) and `pty_term_couple.py`.
+  `activity`, `headermenu`, `vtwire` among them) and `pty_term_couple.py`.
 
 ## Stale files & Revert
 - Docs record disk mtime (`edDiskMtime`/`docDiskMtime`). Opening a menu

@@ -1553,7 +1553,7 @@ data SearchMsg
 
 -- One thing the loop woke up for.
 data LoopAction = GotKey !Key | GotLoad !LoadOutcome | GotSearch !SearchMsg | GotTerm !TermMsg
-                | Tick | FsTick | ImgTick | LintTick | JournalTick | IdleTick | StatTick
+                | Tick | FsTick | ImgTick | LintTick | JournalTick | IdleTick | StatTick | SyncTick
 
 -- Spinner animation interval (µs) while a background file load is in progress.
 spinnerDelayUs :: Int
@@ -1677,6 +1677,10 @@ eventLoop editorRef prevRef titleRef q drv _src = do
       -- report's clock: one timer, armed only while a terminal lives or
       -- the report is the active document ("Cmedit.TermDrv").
       mstat <- termSchedule (drvTerm drv) (termSampleWants ed0) (reportOpen ed0) (reportInterval ed0)
+      -- Synchronized-output (?2026) hold timeout: one kept timer, armed only
+      -- while a terminal holds ?2026 so the live screen paints after ~150 ms
+      -- even if no further output arrives.
+      msync <- syncSchedule (drvTerm drv) (termSyncDue ed0)
       action <- atomically $
                 (GotLoad   <$> readTQueue loadQ)
         `orElse` (GotSearch <$> readTQueue searchQ)
@@ -1696,6 +1700,9 @@ eventLoop editorRef prevRef titleRef q drv _src = do
                     Nothing -> retry)
         `orElse` (case mstat of
                     Just tv -> readTVar tv >>= check >> pure StatTick
+                    Nothing -> retry)
+        `orElse` (case msync of
+                    Just tv -> readTVar tv >>= check >> pure SyncTick
                     Nothing -> retry)
         `orElse` (case midle of
                     Just tv -> readTVar tv >>= check >> pure IdleTick
@@ -1822,11 +1829,22 @@ eventLoop editorRef prevRef titleRef q drv _src = do
           when (regen || edStatus ed /= edStatus edS || (termShowing ed && busy && not (null sns))) $
             renderNow drv editorRef prevRef titleRef
           loop pollT mlint mjour midle
+        -- Synchronized-output (?2026) timeout: release expired frame holds
+        -- and repaint the live screen even when no more output arrived.
+        SyncTick -> do
+          clearSyncTimer (drvTerm drv)
+          now <- getMonotonicTime
+          ed0 <- readIORef editorRef
+          let ed1 = termExpireSync now ed0
+          writeIORef editorRef ed1
+          when (termShowing ed1) $ renderNow drv editorRef prevRef titleRef
+          loop pollT mlint mjour midle
         -- Terminal output: fold in what is queued (up to a byte budget, so a
         -- flood still repaints), send the emulator's replies, repaint once.
         GotTerm m -> do
           msgs <- drainTermMsgs (drvTerm drv) m
           now <- getMonotonicTime
+          edBefore <- readIORef editorRef
           forM_ msgs $ \msg -> do
             ed <- readIORef editorRef
             ed' <- case msg of
@@ -1841,7 +1859,8 @@ eventLoop editorRef prevRef titleRef q drv _src = do
           syncTermSize
           regen <- reportUpkeep (any isExit msgs)
           ed <- readIORef editorRef
-          when (termShowing ed || any isNote msgs || regen) $ renderNow drv editorRef prevRef titleRef
+          when (termShowing ed || any isNote msgs || regen || edStatus ed /= edStatus edBefore) $
+            renderNow drv editorRef prevRef titleRef
           armIdle >>= loop pollT mlint mjour
         -- A key: drain everything else already queued and apply the whole batch
         -- before a single repaint (so held keys / fast typing never lag).
@@ -2191,12 +2210,13 @@ eventLoop editorRef prevRef titleRef q drv _src = do
       -- system light/dark switch made while we were away.
       KFocus f    -> do
         writeIORef (drvFocused drv) f
-        if f
-          then do
-            void (pollFs drv editorRef)
-            emit queryBg
-            hFlush stdout
-          else modifyIORef' editorRef (fst . update (KFocus False))
+        when f $ do
+          void (pollFs drv editorRef)
+          emit queryBg
+          hFlush stdout
+        ed <- readIORef editorRef
+        let (ed1, effs) = update (KFocus f) ed
+        performEffects drv effs ed1 >>= writeIORef editorRef
         applyBatch ks
       -- A reply to one of our startup queries: fold it into the caps /
       -- editor state. Never reaches the pure update.
@@ -6101,7 +6121,7 @@ renderNow drv editorRef prevRef titleRef = do
   -- Theme-matched cursor colour (OSC 12), re-emitted only on theme changes.
   lastTheme <- readIORef (drvTheme drv)
   shapePart <- cursorShapePart (drvTerm drv) $
-    if edFocus ed == FTerm then vtCursorShape . tmScreen <$> activeTerm (edTerm ed) else Nothing
+    if edFocus ed == FTerm then vtCursorShape . displayScreen <$> activeTerm (edTerm ed) else Nothing
   let theme = resolvedTheme ed
       cursorColorPart
         | lastTheme == Just theme = mempty

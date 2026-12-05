@@ -1387,9 +1387,20 @@ pdfHeight = loTextHeight . computeLayout
 pagerHeight :: Editor -> Int
 pagerHeight = loTextHeight . computeLayout
 
--- | Record the OSC 11 verdict (driver callback).
+-- | Keep every terminal emulator's reported fg/bg colours ('vtSetColors') in
+-- step with 'resolvedTheme'. O(1) no-op when the resolved theme is unchanged.
+syncTermTheme :: Editor -> Editor
+syncTermTheme ed =
+  let th = resolvedTheme ed
+      tp = edTerm ed
+  in if tpTheme tp == Just th
+       then ed
+       else ed { edTerm = setPanelTheme th tp }
+
+-- | Record the OSC 11 verdict (driver callback) and update any live terminal
+-- emulators when @theme = auto@ resolves to a different palette.
 setDetectedDark :: Bool -> Editor -> Editor
-setDetectedDark dark ed = ed { edDetectedDark = Just dark }
+setDetectedDark dark ed = syncTermTheme ed { edDetectedDark = Just dark }
 
 -- | Sub-pixel aspect ratio for the image view: the height of one half-cell in
 -- units of the cell width. 1.0 — the classic "a cell is twice as tall as it

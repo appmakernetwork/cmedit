@@ -2870,8 +2870,8 @@ drawTermPanel th ed lo arr = do
   forM_ (termHeaderSegs ed) $ \seg -> drawStr arr cols rows top (hsCol seg) (segStyle seg) (hsText seg)
   case (activeTerm tp, termGridOf lo) of
     (Just t, Just (gRows, gCols)) -> do
-      let scr = tmScreen t
-          off = tmScroll t
+      let scr = displayScreen t
+          off = displayScroll t
           (_, vCols) = vtSize scr
           sel = tmSel t >>= selBounds scr
           blank = Cell ' ' (thText th)
@@ -2880,7 +2880,7 @@ drawTermPanel th ed lo arr = do
       forM_ [0 .. gRows - 1] $ \r -> do
         let sr = top + 1 + r
             cells = take gCols (vtViewCells scr off r)
-            absL = viewLine t r
+            absL = liveTop scr - min (maxScrollOf scr) off + r
             span' = sel >>= selSpanOn vCols absL
             hov = termHoverSpan ed t r
         forM_ (zip [0 ..] cells) $ \(c, cell0) -> do
@@ -2903,8 +2903,8 @@ drawTermPanel th ed lo arr = do
       -- The cursor of a terminal that does not have the keys: a dim block.
       case vtCursor scr of
         Just (cr, cc) | not focused, termAlive t, vmCursorVisible (vtModes scr)
-                      , cr + min off (maxScroll t) < gRows, cc < gCols -> do
-          let sr = top + 1 + cr + min off (maxScroll t)
+                      , cr + min off (maxScrollOf scr) < gRows, cc < gCols -> do
+          let sr = top + 1 + cr + min off (maxScrollOf scr)
               i = sr * cols + cc + gut
           when (sr < rows) $ do
             cell <- readArray arr i
@@ -3629,9 +3629,11 @@ computeCursor ed lo = case edFocus ed of
   FTerm -> do
     t <- activeTerm (edTerm ed)
     (gRows, gCols) <- termGridOf lo
-    (r, c) <- vtCursor (tmScreen t)
-    let r' = r + min (tmScroll t) (maxScroll t)
-    if termAlive t && vmCursorVisible (vtModes (tmScreen t)) && r' < gRows && c < gCols
+    let scr = displayScreen t
+        off = displayScroll t
+    (r, c) <- vtCursor scr
+    let r' = r + min off (maxScrollOf scr)
+    if termAlive t && vmCursorVisible (vtModes scr) && r' < gRows && c < gCols
       then Just (loPanelTop lo + 1 + r', c + loTermGutter lo) else Nothing
   FBrowser -> Nothing
   FExplorer -> Nothing

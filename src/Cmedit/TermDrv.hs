@@ -27,6 +27,8 @@ module Cmedit.TermDrv
   , termClock
   , termSchedule
   , termTick
+  , syncSchedule
+  , clearSyncTimer
   , termSampleNow
   , termSampleSoon
   , reportWanted
@@ -112,6 +114,9 @@ data TermDrv = TermDrv
   , tdTimer :: !(IORef (Maybe (Double, TVar Bool)))
       -- ^ The sampler's timer and the monotonic time it is due: kept across
       -- loop iterations until it fires or what is due next changes.
+  , tdSyncTimer :: !(IORef (Maybe (Double, TVar Bool)))
+      -- ^ The synchronized-output (?2026) timeout timer and its due time:
+      -- kept across loop iterations so a stream of events cannot starve it.
   , tdReportAt  :: !(IORef Double)   -- ^ When the report was last regenerated (monotonic).
   , tdReportWas :: !(IORef Bool)     -- ^ The report was the active document at the last look.
   , tdZone  :: !(IORef (Double, Int))
@@ -141,7 +146,7 @@ data Samp = Samp
 -- own @write@ once 256 chunks (at most 16 MiB) wait, instead of growing the heap.
 newTermDrv :: IO TermDrv
 newTermDrv = TermDrv <$> newIORef IM.empty <*> newTBQueueIO 256 <*> newIORef Nothing
-                     <*> newIORef IM.empty <*> newIORef Nothing <*> newIORef 0 <*> newIORef False
+                     <*> newIORef IM.empty <*> newIORef Nothing <*> newIORef Nothing <*> newIORef 0 <*> newIORef False
                      <*> newIORef (-1e9, 0)
                      <*> newIORef Nothing <*> newIORef Nothing <*> newIORef (0, IM.empty)
 
@@ -489,6 +494,32 @@ termSchedule td wants reportOpen report = do
             tv <- registerDelay (max 0 (min 60000000 (ceiling ((due - now) * 1e6))))
             writeIORef (tdTimer td) (Just (due, tv))
             pure (Just tv)
+
+-- | Keep a timer armed for the earliest synchronized-output (?2026) hold
+-- expiry ('Cmedit.EditorTerm.termSyncDue'). Kept across loop iterations
+-- keyed on its due time, like 'tdTimer', so wake-ups never re-create it.
+-- O(1) with no clock read when nothing is held.
+syncSchedule :: TermDrv -> Maybe Double -> IO (Maybe (TVar Bool))
+syncSchedule td Nothing = do
+  cur <- readIORef (tdSyncTimer td)
+  case cur of
+    Nothing -> pure Nothing
+    Just _  -> writeIORef (tdSyncTimer td) Nothing >> pure Nothing
+syncSchedule td (Just due) = do
+  cur <- readIORef (tdSyncTimer td)
+  case cur of
+    Just (d, tv) | d == due -> pure (Just tv)
+    _ -> do
+      now <- getMonotonicTime
+      -- +1 ms slack ensures getMonotonicTime >= due when the timer fires
+      let us = max 1000 (min 5000000 (ceiling ((due - now) * 1e6) + 1000))
+      tv <- registerDelay us
+      writeIORef (tdSyncTimer td) (Just (due, tv))
+      pure (Just tv)
+
+-- | Disarm the synchronized-output timer after it has fired.
+clearSyncTimer :: TermDrv -> IO ()
+clearSyncTimer td = writeIORef (tdSyncTimer td) Nothing
 
 -- | The timer fired: take the samples that are due. @fast@: the report is
 -- the active document, so a running command is sampled twice as often.

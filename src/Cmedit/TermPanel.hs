@@ -26,6 +26,8 @@ module Cmedit.TermPanel
     -- * Terminals
   , Terminal(..)
   , TermStatus(..)
+  , SyncHold(..)
+  , syncHoldTimeoutS
   , CmdBlock(..)
   , maxBlocks
   , pushBlock
@@ -44,6 +46,10 @@ module Cmedit.TermPanel
   , removeTerminalId
   , cycleActive
   , setActiveIx
+    -- * Theme colours for the emulator
+  , themeTermColors
+  , setTermColors
+  , setPanelTheme
     -- * Process statistics (phase H3)
   , TermClock(..)
   , ClosedTerm(..)
@@ -57,12 +63,22 @@ module Cmedit.TermPanel
   , longRunNote
     -- * Emulator plumbing
   , feedTerm
+  , feedTermAt
+  , displayScreen
+  , displayScroll
+  , maxScrollOf
   , gridSize
   , liveTop
   , viewLine
   , maxScroll
   , scrollBy
   , snapLive
+    -- * Untrusted title and notification sanitizing
+  , maxTabTitleCells
+  , sanitizeTitle
+  , maxNotifyChars
+  , notifyCooldownS
+  , sanitizeNotify
     -- * Selection
   , TermSel(..)
   , SelMode(..)
@@ -90,21 +106,23 @@ module Cmedit.TermPanel
 
 import Data.Char (isAlphaNum)
 import Data.Foldable (toList)
+import Data.List (dropWhileEnd)
 import Data.Maybe (fromMaybe, listToMaybe)
 import Data.Sequence (Seq)
 import qualified Data.Sequence as Seq
 import Data.Text (Text)
 import qualified Data.Text as T
 import qualified Data.ByteString as BS
+import Data.Word (Word8)
 
-import Cmedit.ConfigFile (KeySpec(..))
+import Cmedit.ConfigFile (KeySpec(..), ThemeName(..))
 import Cmedit.History (pushHist)
 import Cmedit.TermCouple (CmdBlock(..), PanelCouple, emptyCouple)
 import Cmedit.TermStats
 import Cmedit.TermTypes
 import Cmedit.Types
 import Cmedit.VtScreen
-import Cmedit.Width (charWidth, strCells, takeCells)
+import Cmedit.Width (charWidth, isControlChar, isInvisibleFormat, strCells, takeCells)
 
 ------------------------------------------------------------------------------
 -- The panel
@@ -148,10 +166,16 @@ data TermPanel = TermPanel
   , tpCouple :: !PanelCouple
     -- ^ The coupling to the editor (phase H2): link hover, errors from
     -- output, @cmedit --wait@ clients, rerun on save.
+  , tpTheme :: !(Maybe ThemeName)
+    -- ^ The resolved theme last pushed to the terminals' emulators
+    -- ('vtSetColors'). 'Nothing' before the first sync.
+  , tpFocusSent :: !(Maybe Int)
+    -- ^ The terminal id that last received keyboard focus (for ?1004 focus
+    -- reporting transitions).
   } deriving (Show)
 
 emptyPanel :: TermPanel
-emptyPanel = TermPanel False False Nothing False Seq.empty 0 1 Nothing Nothing True Nothing Seq.empty [] Nothing emptyCouple
+emptyPanel = TermPanel False False Nothing False Seq.empty 0 1 Nothing Nothing True Nothing Seq.empty [] Nothing emptyCouple Nothing Nothing
 
 -- | The driver's clocks, handed to the pure side with every sample and
 -- report.
@@ -311,6 +335,19 @@ data TermStatus
   | TSFailed !Text      -- ^ The spawn failed: why.
   deriving (Eq, Show)
 
+-- | A synchronized-output (?2026) frame hold: the pre-hold persistent
+-- 'VtScreen' shown until the child releases ?2026 or 'syncHoldTimeoutS'
+-- elapses.
+data SyncHold = SyncHold
+  { shScreen :: !VtScreen  -- ^ The last screen before ?2026 was set.
+  , shSince  :: !Double    -- ^ Monotonic seconds when the hold began.
+  }
+
+-- | Maximum time (seconds) a ?2026 synchronized-output hold freezes the
+-- rendered frame before falling back to the live screen.
+syncHoldTimeoutS :: Double
+syncHoldTimeoutS = 0.15
+
 -- | Bound on remembered command blocks per terminal (newest first).
 maxBlocks :: Int
 maxBlocks = 2000
@@ -319,8 +356,12 @@ data Terminal = Terminal
   { tmId       :: !Int
   , tmShell    :: !FilePath       -- ^ The program run (shown until the child sets a title).
   , tmCwd      :: !FilePath       -- ^ Where it started (OSC 7 moves it in H2).
-  , tmTitle    :: !Text           -- ^ The child's title (OSC 0/2), empty until it sets one.
+  , tmTitle    :: !Text           -- ^ The child's sanitized title (OSC 0/2), empty until it sets one.
   , tmScreen   :: !VtScreen
+  , tmSyncHold :: !(Maybe SyncHold)
+    -- ^ Pre-hold screen while DEC mode ?2026 (synchronized output) is active.
+  , tmLastNotify :: !(Maybe Double)
+    -- ^ Monotonic seconds of the last accepted OSC 9/777 notification (rate limit).
   , tmScroll   :: !Int            -- ^ Lines scrolled back from the live screen (0 = live).
   , tmSel      :: !(Maybe TermSel)
   , tmStatus   :: !TermStatus
@@ -351,6 +392,7 @@ mkTerminal :: Int -> Int -> FilePath -> FilePath -> (Int, Int) -> Terminal
 mkTerminal tid cap shell cwd (rows, cols) = Terminal
   { tmId = tid, tmShell = shell, tmCwd = cwd, tmTitle = T.empty
   , tmScreen = newVtScreen (clampScrollback cap) (max 1 rows) (max 1 cols)
+  , tmSyncHold = Nothing, tmLastNotify = Nothing
   , tmScroll = 0, tmSel = Nothing, tmStatus = TSStarting
   , tmStats = emptyStats 200, tmBlocks = Seq.empty, tmActivity = False, tmSigAt = Nothing
   , tmCwdOsc = False, tmInteg = False }
@@ -414,13 +456,91 @@ setActiveIx i tp
   | otherwise = (mapActive (\t -> t { tmActivity = False }) tp { tpActive = i }) { tpDrag = Nothing }
 
 ------------------------------------------------------------------------------
+-- Theme colours for the emulator
+
+-- | Default foreground and background RGB for each resolved theme, matching
+-- "Cmedit.Render"'s @thText@ (and the forced themes' @Default@ remap). Passed
+-- to 'vtSetColors' so OSC 10/11/12 queries from child programs report the
+-- panel's actual colours.
+themeTermColors :: ThemeName -> ((Word8, Word8, Word8), (Word8, Word8, Word8))
+themeTermColors th = case th of
+  ThemeDark          -> ((255, 255, 255), (0, 0, 0))
+  ThemeLight         -> ((0, 0, 0), (255, 255, 255))
+  ThemeCherryBlossom -> ((45, 37, 48), (255, 240, 250))
+  ThemeFlashbang     -> ((26, 26, 26), (255, 255, 255))
+  ThemeMidnight      -> ((192, 202, 240), (13, 16, 33))
+  ThemeGraphite      -> ((204, 204, 204), (31, 31, 33))
+  ThemeAuto          -> ((255, 255, 255), (0, 0, 0))
+
+-- | Push a resolved theme's fg/bg colours into one terminal's emulator.
+setTermColors :: ThemeName -> Terminal -> Terminal
+setTermColors th t =
+  let (fg, bg) = themeTermColors th
+  in t { tmScreen = vtSetColors fg bg (tmScreen t)
+       , tmSyncHold = fmap (\h -> h { shScreen = vtSetColors fg bg (shScreen h) }) (tmSyncHold t) }
+
+-- | Keep every terminal's emulator colours in step with the resolved theme.
+-- O(1) no-op when the resolved theme has not changed.
+setPanelTheme :: ThemeName -> TermPanel -> TermPanel
+setPanelTheme th tp
+  | tpTheme tp == Just th = tp
+  | otherwise = tp { tpTheme = Just th, tpTerms = fmap (setTermColors th) (tpTerms tp) }
+
+------------------------------------------------------------------------------
+-- Untrusted title and notification sanitizing
+
+-- | Maximum display width (in cells) kept from a child's OSC 0/2 title.
+maxTabTitleCells :: Int
+maxTabTitleCells = 28
+
+-- | Sanitize an untrusted child title (OSC 0/2): strip C0/DEL/C1 control
+-- characters and invisible format controls, trim surrounding spaces, and cut
+-- to 'maxTabTitleCells' display cells (measured with 'takeCells'). Empty
+-- result leaves the default shell label in place.
+sanitizeTitle :: Text -> Text
+sanitizeTitle raw =
+  let s0 = dropWhile (== ' ') (filter isSafeChromeChar (T.unpack raw))
+      s1 = dropWhileEnd (== ' ') (takeCells maxTabTitleCells s0)
+  in T.pack s1
+
+-- | Maximum character length of a child notification (OSC 9 / OSC 777).
+maxNotifyChars :: Int
+maxNotifyChars = 200
+
+-- | Minimum gap (seconds) between accepted notifications from the same
+-- terminal.
+notifyCooldownS :: Double
+notifyCooldownS = 1.0
+
+-- | Sanitize a child notification's title and body: strip control and
+-- invisible format characters, combine non-empty parts, and cap at
+-- 'maxNotifyChars'. Returns 'Nothing' when nothing printable remains.
+sanitizeNotify :: Text -> Text -> Maybe Text
+sanitizeNotify title body =
+  let t = T.strip (T.filter isSafeChromeChar title)
+      b = T.strip (T.filter isSafeChromeChar body)
+      msg | T.null t  = b
+          | T.null b  = t
+          | otherwise = t <> ": " <> b
+  in if T.null msg then Nothing else Just (T.copy (T.take maxNotifyChars msg))
+
+isSafeChromeChar :: Char -> Bool
+isSafeChromeChar c = c >= ' ' && not (isControlChar c) && not (isInvisibleFormat c)
+
+------------------------------------------------------------------------------
 -- Emulator plumbing
 
--- | Feed child output to a terminal. A terminal scrolled back stays on the
--- text it shows (its offset grows with the lines pushed into the
--- scrollback); one not showing is marked as having activity.
+-- | Feed child output to a terminal (at monotonic time 0).
 feedTerm :: Bool -> BS.ByteString -> Terminal -> (Terminal, [VtEvent])
-feedTerm showing bytes t =
+feedTerm = feedTermAt 0
+
+-- | Feed child output to a terminal at monotonic time @now@. A terminal
+-- scrolled back stays on the text it shows (its offset grows with the lines
+-- pushed into the scrollback); one not showing is marked as having activity.
+-- Synchronized output (?2026) freezes the rendered frame on the pre-hold
+-- screen until released or 'syncHoldTimeoutS' elapses.
+feedTermAt :: Double -> Bool -> BS.ByteString -> Terminal -> (Terminal, [VtEvent])
+feedTermAt now showing bytes t =
   let s0 = tmScreen t
       (s1, evs) = feed bytes s0
       grown = liveTop s1 - liveTop s0
@@ -428,9 +548,35 @@ feedTerm showing bytes t =
              | otherwise = 0
       title = case [ x | VtTitle x <- evs ] of
                 [] -> tmTitle t
-                xs -> T.copy (last xs)
-  in (t { tmScreen = s1, tmScroll = scroll, tmTitle = title
+                xs -> sanitizeTitle (last xs)
+      hold | not (vtSyncHeld s1) = Nothing
+           | not (vtSyncHeld s0) = Just (SyncHold s0 now)
+           | otherwise = case tmSyncHold t of
+               Just h | now - shSince h >= syncHoldTimeoutS -> Nothing
+               other -> other
+  in (t { tmScreen = s1, tmSyncHold = hold, tmScroll = scroll, tmTitle = title
         , tmActivity = tmActivity t || not showing }, evs)
+
+-- | The screen to render for this terminal: the pre-hold snapshot while
+-- synchronized output (?2026) is held, otherwise the live 'tmScreen'.
+displayScreen :: Terminal -> VtScreen
+displayScreen t = maybe (tmScreen t) shScreen (tmSyncHold t)
+
+-- | The scrollback offset into 'displayScreen' matching 'tmScroll'.
+displayScroll :: Terminal -> Int
+displayScroll t
+  | tmScroll t <= 0 = 0
+  | otherwise =
+      let scr = displayScreen t
+          sb = maxScrollOf scr
+          delta = liveTop (tmScreen t) - liveTop scr
+      in max 0 (min sb (tmScroll t - delta))
+
+-- | The maximum scrollback offset of a 'VtScreen' (0 on the alternate screen).
+maxScrollOf :: VtScreen -> Int
+maxScrollOf s
+  | vtAltActive s = 0
+  | otherwise = vtScrollbackLen s
 
 -- | The absolute line of the live screen's top row.
 liveTop :: VtScreen -> Int
@@ -443,9 +589,7 @@ gridSize = vtSize . tmScreen
 -- | How far back the view can scroll (nothing on the alternate screen,
 -- which has no scrollback).
 maxScroll :: Terminal -> Int
-maxScroll t
-  | vtAltActive (tmScreen t) = 0
-  | otherwise = vtScrollbackLen (tmScreen t)
+maxScroll = maxScrollOf . tmScreen
 
 -- | The absolute line a view row shows.
 viewLine :: Terminal -> Int -> Int
