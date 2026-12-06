@@ -424,12 +424,13 @@ defaultAnnoPrefs = AnnoPrefs TArrow (head palette) 3 False Nothing
 
 minSize, maxSize :: Int
 minSize = 1
-maxSize = 100
+maxSize = 250
 
 -- | Accelerating size ladder in full-resolution picture pixels:
--- @+/-1@ up to 10, @+/-2@ up to 20, @+/-5@ up to 50, @+/-10@ up to 100.
+-- @+/-1@ up to 10, @+/-2@ up to 20, @+/-5@ up to 50, @+/-10@ up to 100,
+-- @+/-25@ up to 250.
 sizeSteps :: [Int]
-sizeSteps = [1 .. 10] ++ [12, 14 .. 20] ++ [25, 30 .. 50] ++ [60, 70 .. 100]
+sizeSteps = [1 .. 10] ++ [12, 14 .. 20] ++ [25, 30 .. 50] ++ [60, 70 .. 100] ++ [125, 150 .. 250]
 
 setSize :: Int -> AnnoPrefs -> AnnoPrefs
 setSize n p = p { apSize = max minSize (min maxSize n) }
@@ -478,7 +479,7 @@ clampSizePx n = fromIntegral (max minSize (min maxSize n))
 
 -- | Text em-height per size pixel: at default size 3 this gives 18 px
 -- (comparable to the previous 17 px default at 1:1 zoom) and keeps text
--- proportionate to stroke widths across 1..100 px.
+-- proportionate to stroke widths across 1..250 px.
 textSizeFactor :: Double
 textSizeFactor = 6.0
 
@@ -507,7 +508,7 @@ retouchRadius p =
 -- Floors at @den@ full-resolution pixels (= 1 decoded pixel, matching the
 -- @max 1.0 (r / den)@ floor in 'applyRetouchOnPresented' and live previews)
 -- and clamps 'THeal' so its decoded radius never exceeds 'maxHealBrushRadius'
--- (and 'TClone' to 'maxBrushRadius'). At 'maxSize' = 100 (radius 50 px) both
+-- (and 'TClone' to 'maxBrushRadius'). At 'maxSize' = 250 (radius 125 px) both
 -- caps allow the full brush without clamping.
 retouchRadiusFor :: Tool -> Int -> AnnoPrefs -> Double
 retouchRadiusFor t den0 p =

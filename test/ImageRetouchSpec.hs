@@ -580,12 +580,12 @@ boundsAndHostileTests check = do
     Left _       -> check "retouch extreme coordinate safely off-canvas" False
 
   -- Heal bbox exceeding maxHealPixels returns Left without running solver.
-  -- 500x500 solid buffer built cheaply via memset (newArray).
-  let bigPix = runSTUArray (newArray (0, 500 * 500 * 4 - 1) 128)
-      bigImg = Image 500 500 "BIG" bigPix
+  -- 1400x1400 solid buffer built cheaply via memset (newArray).
+  let bigPix = runSTUArray (newArray (0, 1400 * 1400 * 4 - 1) 128)
+      bigImg = Image 1400 1400 "BIG" bigPix
   check "retouch heal exceeding maxHealPixels returns Left"
-    (maxHealPixels < 500 * 500
-     && isLeft (applyRetouch bigImg (Brush 240.0 1.0) [Pt 250.0 250.0] (OpHeal (0, 0))))
+    (maxHealPixels < 1400 * 1400
+     && isLeft (applyRetouch bigImg (Brush 240.0 1.0) [Pt 200.0 200.0, Pt 1200.0 1200.0] (OpHeal (0, 0))))
 
 ------------------------------------------------------------------------------
 -- Determinism tests
@@ -633,6 +633,7 @@ reviewFixTests check = do
   -- (it used to fail for any brush over about 222 px).
   let bigPix = runSTUArray (newArray (0, 500 * 500 * 4 - 1) 128)
       bigImg = Image 500 500 "BIG" bigPix
+      hugeImg = Image 1400 1400 "HUGE" (runSTUArray (newArray (0, 1400 * 1400 * 4 - 1) 128))
       -- the clipped mask box is at most 2*ceil(r + 0.5) + 1 a side, and the
       -- solver adds a one-pixel ring all round
       healSide = 2 * ceiling (maxHealBrushRadius + 0.5) + 3 :: Int
@@ -645,10 +646,10 @@ reviewFixTests check = do
        (Right (_, a), Right (_, b)) -> not (patchEmpty a) && not (patchEmpty b)
        _ -> False)
   check "heal: a stroke past the cap is refused by strokeBoxFits and applyRetouch alike"
-    (not (strokeBoxFits True (Brush 100 0.55) (500, 500) (100, 100, 400, 400))
-     && isLeft (applyRetouch bigImg (Brush 100 0.55) [Pt 100 100, Pt 400 400] OpSpot))
+    (not (strokeBoxFits True (Brush 100 0.55) (1400, 1400) (100, 100, 1300, 1300))
+     && isLeft (applyRetouch hugeImg (Brush 100 0.55) [Pt 100 100, Pt 1300 1300] OpSpot))
   check "heal: the refusal is plain language, not an internal name"
-    (case applyRetouch bigImg (Brush 100 0.55) [Pt 100 100, Pt 400 400] OpSpot of
+    (case applyRetouch hugeImg (Brush 100 0.55) [Pt 100 100, Pt 1300 1300] OpSpot of
        Left e -> "Heal strokes are limited" `isInfixOf` e && not ("maxHealPixels" `isInfixOf` e)
        Right _ -> False)
 

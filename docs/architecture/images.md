@@ -395,7 +395,7 @@ and the parallelism rules are in `jxl.md`.
   track `gfxFit`: kitty stretches over whole cells, sixel is 1:1). With
   SGR-Pixels (`mePx`, see `render-terminal.md`; on only while the canvas
   takes the mouse, `editCanvasLive`) it is pixel-exact, otherwise the cell
-  centre. Sizes (`apSize`, 1..100, default 3) are in **full-resolution picture
+  centre. Sizes (`apSize`, 1..250, default 3) are in **full-resolution picture
   pixels**, independent of zoom and `idDen` (stroke width for
   Pen/Line/Arrow/Rect/Oval, brush diameter for Marker/Clone/Heal, scaled
   by `textSizeFactor` = 6 and `badgeRadiusFactor` = 4 for Text and Number
@@ -613,7 +613,7 @@ and the parallelism rules are in `jxl.md`.
   ‹ angle ›, Reset, size; Apply and Cancel at the right; the label and
   Apply, the default, in the active style). The angle is
   padded to a fixed width so turning never shifts the bar. The spelt-out
-  main bar fits 119 cells with Crop across all sizes 1..100 (Size is
+  main bar fits 119 cells with Crop across all sizes 1..250 (Size is
   "-3+" .. "-100+", Fill sits with the swatches).
 - Measured (`cropmem`, dynamic `make` build, 120×40 kitty): the Van Gogh
   JPEG with the frame up peaks at ~75 MiB; a 3.1° crop (1199×950) then
@@ -707,7 +707,7 @@ and the parallelism rules are in `jxl.md`.
   seamless at the mask's edge and a coverage feather mixed the blemish back
   in as a ring where the brush visibly covered it. Both Clone
   (`maxRetouchPixels` = 4 MP, keeping patch pairs <= 32 MiB) and Heal
-  (`maxHealPixels` = 200k px) stop growing a drag before the cap is
+  (`maxHealPixels` = 1.6 MP) stop growing a drag before the cap is
   exceeded, keeping the prefix and warning in plain language.
   During a drag
   (`DRetouch`): Clone and Heal-with-source render an incremental live

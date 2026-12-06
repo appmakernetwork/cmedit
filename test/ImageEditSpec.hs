@@ -236,7 +236,7 @@ geometryTests check = do
   check "anno: and wraps backwards" (apColor (cycleColor (-1) p) == last palette)
   let cu = pickColor (Rgb 1 2 3) p
   check "anno: a custom colour becomes a swatch" (apCustom cu == Just (Rgb 1 2 3))
-  check "anno: the size is clamped" (apSize (setSize 150 p) == maxSize && apSize (setSize 0 p) == minSize)
+  check "anno: the size is clamped" (apSize (setSize 300 p) == maxSize && apSize (setSize 0 p) == minSize)
   -- formats
   check "anno: .png saves PNG" (saveFmtForPath "/a/b.PNG" == Just SavePng)
   check "anno: .jpg/.jpeg save JPEG" (saveFmtForPath "x.jpg" == Just SaveJpeg && saveFmtForPath "x.JPEG" == Just SaveJpeg)
@@ -267,7 +267,7 @@ toolbarTests check = do
   let pMax = setSize maxSize p
       pMaxCustom = pickColor (Rgb 1 2 3) pMax
       fitsP pr w = all (\(c, cw, _, _, _) -> c >= 0 && c + cw <= w) (toolbarLayout w pr Nothing)
-  check "anno: toolbar fits 119 cells (spelt out) and 79 cells even at size 100"
+  check "anno: toolbar fits 119 cells (spelt out) and 79 cells even at the largest size"
     (fitsP pMax 119 && fitsP pMax 79 && fitsP pMaxCustom 119 && fitsP pMaxCustom 79
      && any (\(_, _, it, l, _) -> it == TbTool TArrow && "Arrow" `isInfixOf` l)
             (toolbarLayout 119 pMaxCustom Nothing))
@@ -2202,28 +2202,28 @@ reviewFixEditorTests check = do
       (cl2, cap2) = dragStepRetouch (2100, 2100) 1 (Pt 2090 2090) cl1
   check "clone #2: a drag stops growing at the 4 MP cap, keeping the stroke so far"
     (not cap1 && drRNPts cl1 == 2 && cap2 && drRNPts cl2 == 2 && drRCapped cl2)
-  -- A diagonal heal drag at max brush (100 px diameter = 50 px radius) on a
-  -- 2000x1000 picture exceeds maxHealPixels (200k), stops with a warning, and
+  -- A diagonal heal drag at max brush (250 px diameter = 125 px radius) on a
+  -- 2000x1000 picture exceeds maxHealPixels (1.6 MP), stops with a warning, and
   -- releases with the kept prefix.
   let big = flatImg 2000 1000 200
-      hEd = feed (mkKittyEdit big) (KChar 'h' : replicate 25 (KChar ']'))
+      hEd = feed (mkKittyEdit big) (KChar 'h' : replicate 40 (KChar ']'))
       (hDrag, _) = feedEffs hEd ([picMouse hEd 300 100 True False] ++ [ picMouse hEd (300 + i * 80) (100 + i * 40) True True | i <- [1 .. 20] ])
       (hRel, hEffs) = feedEffs hDrag [picMouse hDrag 1900 900 False False]
   check "heal #3: a long heal drag stops at the cap with a plain-language warning"
     ("Heal strokes are limited" `T.isInfixOf` edStatus hDrag && isJust (adDraft (anno hDrag)))
-  check "heal #3: releasing the capped drag applies the stroke so far at max brush radius (50 px)"
+  check "heal #3: releasing the capped drag applies the stroke so far at max brush radius (125 px)"
     (case [ rr | EffRetouchImage rr <- hEffs ] of
        [rr] -> let xs = [ x | Pt x _ <- rtPts rr ] in maximum xs < 1900 && minimum xs <= 305
-                 && brRadius (rtBrush rr) == 50.0
+                 && brRadius (rtBrush rr) == 125.0
                  && isJust (edImageBusy hRel)
        _ -> False)
   let pBig = defaultAnnoPrefs { apSize = maxSize }
-  check "heal #3: maxSize (100 px) radius (50 px) is allowed by both heal and clone caps"
-    (retouchRadiusFor THeal 1 pBig == 50.0
-     && retouchRadiusFor THeal 2 pBig == 50.0
-     && retouchRadiusFor TClone 1 pBig == 50.0
-     && 50.0 <= maxHealBrushRadius
-     && 50.0 <= maxBrushRadius)
+  check "heal #3: maxSize (250 px) radius (125 px) is allowed by both heal and clone caps"
+    (retouchRadiusFor THeal 1 pBig == 125.0
+     && retouchRadiusFor THeal 2 pBig == 125.0
+     && retouchRadiusFor TClone 1 pBig == 125.0
+     && 125.0 <= maxHealBrushRadius
+     && 125.0 <= maxBrushRadius)
 
   -- #5: the first stroke after sampling holds the aligned offset in its
   -- draft; Esc or a failure leaves the sampled point as it was.
@@ -2836,10 +2836,10 @@ retouchPresentedTests check = do
   -- 9. Over-cap strokes (strokeBoxFits == False) with intersecting annotations
   --    always return the exact same Left refusal as applyRetouch (never silently
   --    retouching the base under annotations).
-  let healCapW = 500; healCapH = 500  -- 250,000 px > maxHealPixels (200,000)
+  let healCapW = 1400; healCapH = 1400  -- 1,960,000 px > maxHealPixels (1,600,000)
       healCapImg = Image healCapW healCapH "PNG" (runSTUArray (newArray (0, healCapW * healCapH * 4 - 1) 128))
       healCapBox = commitMany [(SRect (Pt 10 10) (Pt 30 30) True, Rgb 220 30 30, 2)] emptyAnnoDoc
-      overHealPts = [Pt 5 5, Pt 495 495]
+      overHealPts = [Pt 5 5, Pt 1395 1395]
       overHealBr  = Brush 8.0 0.55
       resOverHealPres  = applyRetouchOnPresented Nothing healCapImg 1 (adItems healCapBox) overHealBr overHealPts (OpHeal (0, 0))
       resOverHealPlain = applyRetouch healCapImg overHealBr overHealPts (OpHeal (0, 0))
@@ -3325,8 +3325,8 @@ brushSizeAndWheelTests check = do
       alt  = noMods { modAlt = True }
 
   -- 1. Default size, range, and per-tool picture-pixel sizing
-  check "size: default is 3, range is 1..100"
-    (apSize p0 == 3 && minSize == 1 && maxSize == 100)
+  check "size: default is 3, range is 1..250"
+    (apSize p0 == 3 && minSize == 1 && maxSize == 250)
   check "size: Pen/Line/Arrow/Rect/Oval stroke width equals size px"
     (all (\s -> all (\t -> toolWidth (setSize s p0) t == fromIntegral s)
                      [TPen, TLine, TArrow, TRect, TEllipse])
@@ -3392,8 +3392,8 @@ brushSizeAndWheelTests check = do
   -- 3. Step ladder and clamping (up, down, off-ladder, keys, toolbar, status)
   let walkUp = scanl (\pr _ -> stepSize 1 pr) (setSize minSize p0) [1 .. length sizeSteps - 1]
       walkDn = scanl (\pr _ -> stepSize (-1) pr) (setSize maxSize p0) [1 .. length sizeSteps - 1]
-  check "size: stepSize ladder is [1..10, 12..20, 25..50, 60..100] and symmetric"
-    (sizeSteps == [1..10] ++ [12,14..20] ++ [25,30..50] ++ [60,70..100]
+  check "size: stepSize ladder is [1..10, 12..20, 25..50, 60..100, 125..250] and symmetric"
+    (sizeSteps == [1..10] ++ [12,14..20] ++ [25,30..50] ++ [60,70..100] ++ [125,150..250]
      && map apSize walkUp == sizeSteps
      && map apSize walkDn == reverse sizeSteps
      && apSize (stepSize 1 (setSize maxSize p0)) == maxSize
@@ -3409,7 +3409,7 @@ brushSizeAndWheelTests check = do
       edAt10 = feed editingEd (replicate 7 (KChar ']'))
       edAt12 = feed edAt10 [KChar ']']
       edAtMin = feed editingEd (replicate 5 (KChar '['))
-      edAtMax = feed editingEd (replicate 30 (KChar ']'))
+      edAtMax = feed editingEd (replicate 40 (KChar ']'))
       lo = computeLayout editingEd
       tbRow = maybe 1 id (loToolRow lo)
       tbCol it e = loTextLeft lo + head [ c | (c, _, i, _, _) <- toolbarLayout (loTextWidth lo) (edAnnoPrefs e) Nothing, i == it ]
@@ -3419,7 +3419,7 @@ brushSizeAndWheelTests check = do
     (apSize (edAnnoPrefs edUp1) == 4 && edStatus edUp1 == "Size 4 px"
      && apSize (edAnnoPrefs edAt10) == 10 && apSize (edAnnoPrefs edAt12) == 12 && edStatus edAt12 == "Size 12 px"
      && apSize (edAnnoPrefs edAtMin) == 1 && edStatus edAtMin == "Size 1 px"
-     && apSize (edAnnoPrefs edAtMax) == 100 && edStatus edAtMax == "Size 100 px"
+     && apSize (edAnnoPrefs edAtMax) == 250 && edStatus edAtMax == "Size 250 px"
      && apSize (edAnnoPrefs edTbUp) == 12 && edStatus edTbUp == "Size 12 px"
      && apSize (edAnnoPrefs edTbDn) == 10 && edStatus edTbDn == "Size 10 px")
 

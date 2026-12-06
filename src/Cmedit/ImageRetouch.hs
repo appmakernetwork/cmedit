@@ -189,9 +189,9 @@ maxRetouchPixels :: Int
 maxRetouchPixels = 4 * 1024 * 1024
 
 -- | Maximum number of pixels in the Poisson solver's padded bounding box
--- (comfortably accommodates a 400x400 stroke bbox plus its 1 px border ring).
+-- (1.6 megapixels, about 1264x1264: a stroke bbox plus its 1 px border ring).
 maxHealPixels :: Int
-maxHealPixels = 200000
+maxHealPixels = 1600000
 
 -- | Maximum number of multigrid V-cycles per channel in the Poisson solver.
 maxSolverIters :: Int
