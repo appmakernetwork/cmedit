@@ -19,6 +19,10 @@ capability replies of pty_imageedit.py) and checks:
   c. dumb: no replies: the explorer shows the folder, no folder view.
   d. ctxmenu: kitty; a right click on a file tile opens the context menu,
      Duplicate copies the file and the view shows the copy.
+  e. reveal: kitty with the explorer open; entering alpha, then alpha/beta,
+     in the folder view expands both in the explorer (deep.txt appears in
+     the panel) and selects beta there: Ctrl+B moves the keys to the
+     explorer and Enter collapses beta (deep.txt goes) and expands it again.
 
 Scratch homes go under ~/.cache/cmedit-work (/tmp is RAM).
 """
@@ -271,6 +275,48 @@ def scenario_ctxmenu():
         shutil.rmtree(home, ignore_errors=True)
 
 
+def panel_has(s, needle, width=28):
+    return any(needle in "".join(r[:width]) for r in s.screen.grid[2:ROWS - 2])
+
+
+def scenario_reveal():
+    home = new_home()
+    s = None
+    try:
+        d = make_folder(home)
+        os.makedirs(os.path.join(d, "alpha", "beta"))
+        with open(os.path.join(d, "alpha", "beta", "deep.txt"), "w") as f:
+            f.write("deep\n")
+        s = run_session(home, [d], ie.KITTY_REPLY)
+        check(s.until(lambda: has(s, "notes.md") and has(s, "Search"), 20),
+              "the folder view never showed")
+        ie.wait_quiet(s, 0.8)
+        check(not panel_has(s, "inner.txt"), "alpha expanded in the explorer before any move")
+        key(s, RIGHT, 0.3)              # .. -> alpha
+        key(s, ENTER, 0.5)
+        check(s.until(lambda: panel_has(s, "inner.txt"), 5),
+              "entering alpha did not expand it in the explorer")
+        key(s, RIGHT, 0.3)              # .. -> beta (folders first)
+        key(s, ENTER, 0.5)
+        check(s.until(lambda: has(s, "beta") and panel_has(s, "deep.txt"), 5),
+              "entering alpha/beta did not expand beta in the explorer")
+        key(s, b"\x02", 0.4)           # Ctrl+B: keys to the explorer
+        key(s, ENTER, 0.5)
+        check(s.until(lambda: not panel_has(s, "deep.txt"), 5),
+              "Enter in the explorer did not collapse beta: beta is not the selected row")
+        check(panel_has(s, "inner.txt"), "collapsing beta collapsed more than beta")
+        key(s, ENTER, 0.5)
+        check(s.until(lambda: panel_has(s, "deep.txt"), 5), "Enter did not expand beta again")
+    except Exception:
+        if s:
+            dump(s)
+        raise
+    finally:
+        if s:
+            s.close()
+        shutil.rmtree(home, ignore_errors=True)
+
+
 def main():
     if not os.path.exists(pj.BINARY):
         print("build ./cmedit first (make)")
@@ -278,7 +324,8 @@ def main():
     only = sys.argv[1:]
     failed = 0
     for name, fn in [("kitty", scenario_kitty), ("sixel", scenario_sixel),
-                     ("dumb", scenario_dumb), ("ctxmenu", scenario_ctxmenu)]:
+                     ("dumb", scenario_dumb), ("ctxmenu", scenario_ctxmenu),
+                     ("reveal", scenario_reveal)]:
         if only and name not in only:
             continue
         print(name)

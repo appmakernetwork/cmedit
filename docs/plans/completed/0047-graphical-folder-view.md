@@ -77,12 +77,12 @@ Built as shaped above; the notes are `docs/architecture/folder-view.md`.
 - **Tests:** `DirViewSpec`, `IconsSpec` (226), `ThumbSpec` (163, hostile
   input and non-regular files included); 8 843 passing at -O1, the same suite
   at -O0; `make windows-check` clean.
-- **Live (`docs/plans/bench/pty_folderview.py`, 4 scenarios):** kitty (ids
+- **Live (`docs/plans/bench/pty_folderview.py`, 5 scenarios):** kitty (ids
   from 3000000000, one upload per icon kind and thumbnail, a placement per
   tile, a menu deletes placements and closing it re-places with no upload,
   into a folder and back, `/` search and opening a hit), sixel (one sixel
   per tile, a selection move re-sends two, no pixels outside the grid), a
-  dumb terminal (no folder view), and the context menu's Duplicate.
+  dumb terminal (no folder view), the context menu's Duplicate, and the explorer following the view (two levels expanded, the deepest selected).
 - **Accepted limits:** a file rewritten at the same size keeps its
   thumbnail for the session; non-interlaced PNG thumbnails still decode the
   whole picture (96 MB for 6000x4000); not tried on a real kitty/WezTerm/
