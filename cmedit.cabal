@@ -116,11 +116,14 @@ library
                       Cmedit.RasterFilter
                       Cmedit.Raster
                       Cmedit.FontCore
+                      Cmedit.FontHint
                       Cmedit.FontTT
                       Cmedit.FontCFF
                       Cmedit.FontT1
                       Cmedit.FontSys
                       Cmedit.Font
+                      Cmedit.FontFineData
+                      Cmedit.FineFont
                       Cmedit.SvgPath
                       Cmedit.SvgCss
                       Cmedit.SvgTree

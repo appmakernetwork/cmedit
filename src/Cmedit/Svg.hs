@@ -129,6 +129,9 @@ data Face = Face
   , faceGlyph      :: Char -> Maybe (Int, Path, Double)
     -- ^ Glyph id (also the cache key base), outline, advance width.
   , faceKern       :: Int -> Int -> Double   -- ^ Pair adjustment in glyph units (0 when none).
+  , faceHinted     :: Double -> Double -> Maybe (Int -> Maybe Path)
+    -- ^ The face's hinting ('Cmedit.FontCore.fnHinted'; glyph space as
+    --   'faceGlyph'), or @\\_ _ -> Nothing@.
   }
 
 -- | What 'parseSvg' needs from its caller.
@@ -1353,6 +1356,7 @@ data PGlyph = PGlyph
   , pgX1    :: !Double
   , pgY     :: !Double
   , pgChunk :: !Int
+  , pgHint  :: GlyphHint
   , pgOnPath :: Maybe (PathTab, Double)
     -- ^ On a textPath: the path and the glyph's advance. Then 'pgX0' is the
     -- distance along the path, 'pgY' the offset across it, and 'pgAff' only
@@ -1537,7 +1541,8 @@ layoutText cx st i = do
                        aff = if onPath then local else translateA x0 (y0 + shift) `composeA` local
                        x1 = x0 + adv * s + spacing
                        key = if faceKey f < 0 then -1 else mixKey [3, faceKey f, gid]
-                       pg = PGlyph (tcOwner c) cst aff key gpath x0 x1 (y0 + shift) chunk'
+                       hint = if faceKey f < 0 || onPath then NoHint else HintBy (faceKey f) (faceHinted f) gid
+                       pg = PGlyph (tcOwner c) cst aff key gpath x0 x1 (y0 + shift) chunk' hint
                               (if onPath then fmap (\t -> (t, adv * s)) tab else Nothing)
                        keep = not onPath || isJust tab
                    in (if keep then pg : acc else acc, x1, y0, chunk', Just (f, gid), tp)
@@ -1631,7 +1636,7 @@ renderText cx st i = do
     cmds <- fmap concat $ forM runs $ \run -> do
       let rst = pgStyle (head run)
           visible = stVisible rst
-          glyphs = [ Glyph (pgAff g) (pgKey g) (pgPath g) | g <- run, not (null (pgPath g)) ]
+          glyphs = [ GlyphH (pgAff g) (pgKey g) (pgPath g) (pgHint g) | g <- run, not (null (pgPath g)) ]
           strokePath = concat [ transformPath (pgAff g) (pgPath g) | g <- run ]
           decos = if any (isJust . pgOnPath) run then [] else decorations rst run
       if not visible then pure [] else do

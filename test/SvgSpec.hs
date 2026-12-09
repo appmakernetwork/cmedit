@@ -819,7 +819,8 @@ squareFace key = Face
   , faceGlyph = \c -> if c >= ' ' && c <= '~'
                         then Just (fromEnum c, if c == ' ' then [] else rectPath 0 0 500 700, 500)
                         else Nothing
-  , faceKern = \a b -> if (a, b) == (fromEnum 'A', fromEnum 'V') then -100 else 0 }
+  , faceKern = \a b -> if (a, b) == (fromEnum 'A', fromEnum 'V') then -100 else 0
+  , faceHinted = \_ _ -> Nothing }
 
 fontEnv :: SvgEnv
 fontEnv = defaultSvgEnv { seFonts = \_ -> Just (squareFace 7) }

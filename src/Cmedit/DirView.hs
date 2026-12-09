@@ -43,6 +43,11 @@ module Cmedit.DirView
   , dvTypeAhead
   , dvToggleHidden
   , dvZoomBy
+    -- * Labels
+  , labelLines
+  , splitLabelBy
+  , ellipsizeEndBy
+  , ellipsizeStartBy
     -- * Header bar
   , Header(..)
   , headerGeom
@@ -455,3 +460,59 @@ searchHint dv = case dvSearch dv of
     in if T.null (T.strip (qoQuery qo))
          then "Type to search files under this folder" <> walking
          else T.pack (show n) <> (if n == 1 then " match" else " matches") <> walking <> capped
+
+------------------------------------------------------------------------------
+-- Labels
+
+-- | A tile's two label lines, at most @w@ wide by the measure @m@ (cells
+-- for terminal text, pixels for a label set in a font): the name over two
+-- lines ('splitLabelBy'), or for a search hit the name and the folder it
+-- is in.
+labelLines :: (String -> Int) -> Int -> DirView -> DirEntry -> (String, String)
+labelLines m w dv e
+  | dvSearching dv =
+      let d = takeDirectory (T.unpack (deRel e))
+      in (ellipsizeEndBy m w name, if d == "." then "" else ellipsizeStartBy m w d)
+  | otherwise = splitLabelBy m w name
+  where name = T.unpack (deName e)
+
+-- | A file name over two label rows @w@ wide by the measure @m@: whole when
+-- it fits, else broken across the rows, the second ending in the name's last
+-- characters behind an ellipsis so the extension still shows.
+--
+-- The break goes at a word boundary in the second half of the first row
+-- when there is one: after a space, @-@ or @_@, or before a @.@, so
+-- "dist-ghc-test" is "dist-ghc-" over "test", not "dist-ghc-te" over "st".
+splitLabelBy :: (String -> Int) -> Int -> String -> (String, String)
+splitLabelBy m w s
+  | m s <= w = (s, "")
+  | otherwise =
+      let full = takeBy m w s
+          n = length full
+          cuts = [ i | (i, c) <- zip [1 ..] full, c `elem` (" -_" :: String) ]
+                 ++ [ i | (i, c) <- zip [0 ..] (full ++ take 1 (drop n s)), c == '.', i > 0 ]
+          good = [ i | i <- cuts, i <= n, 2 * m (take i s) >= w ]
+          k = if null good then n else maximum good
+          a = take k s
+          rest = drop k s
+      in (a, if m rest <= w then rest else ellipsizeStartBy m w rest)
+
+-- | The string cut to @w@ with an ellipsis at the end when it is longer.
+ellipsizeEndBy :: (String -> Int) -> Int -> String -> String
+ellipsizeEndBy m w s
+  | m s <= w = s
+  | otherwise = takeBy m (max 0 (w - m "\x2026")) s ++ "\x2026"
+
+-- | The string's end, behind an ellipsis when it is longer than @w@.
+ellipsizeStartBy :: (String -> Int) -> Int -> String -> String
+ellipsizeStartBy m w s
+  | m s <= w = s
+  | otherwise = "\x2026" ++ reverse (takeBy (m . reverse) (max 0 (w - m "\x2026")) (reverse s))
+
+-- The longest prefix at most @w@ wide.
+takeBy :: (String -> Int) -> Int -> String -> String
+takeBy m w s = go 1
+  where
+    n = length s
+    go k | k > n || m (take k s) > w = take (k - 1) s
+         | otherwise = go (k + 1)

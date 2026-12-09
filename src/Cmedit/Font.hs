@@ -67,6 +67,7 @@ module Cmedit.Font
   , fontStrikeThick
     -- * Glyphs
   , glyphPath
+  , glyphHinter
   , glyphAdvance
   , glyphName
   , glyphByName
@@ -165,12 +166,31 @@ glyphPath f g
   | otherwise = []
   where
     p = fnGlyph f g
-    segOK s = case s of
-      MoveTo a -> ok a
-      LineTo a -> ok a
-      QuadTo a b -> ok a && ok b
-      CubicTo a b c -> ok a && ok b && ok c
-      ClosePath -> True
+
+-- | The face's TrueType hinting at one size, given in pixels per
+-- glyph-space unit across and down: 'Nothing' unless the face has
+-- instructions and hints that size ("Cmedit.FontHint"); else each glyph's
+-- hinted outline (glyph space, as 'glyphPath'), 'Nothing' for a glyph to
+-- draw as it is. Preparing a size runs the font's setup programs, so call
+-- it once per size and keep the function.
+glyphHinter :: Font -> Double -> Double -> Maybe (Int -> Maybe Path)
+glyphHinter f sx sy = fmap valid (fnHinted f sx sy)
+  where
+    valid h g
+      | g < 0 || g >= fontNumGlyphs f = Nothing
+      | otherwise = case h g of
+          Just p | all segOK p -> Just p
+          _ -> Nothing
+
+-- A segment with every coordinate finite and in range.
+segOK :: Seg -> Bool
+segOK s = case s of
+  MoveTo a -> ok a
+  LineTo a -> ok a
+  QuadTo a b -> ok a && ok b
+  CubicTo a b c -> ok a && ok b && ok c
+  ClosePath -> True
+  where
     ok (Pt x y) = fin x && fin y
     fin v = not (isNaN v) && abs v < 1e7
 

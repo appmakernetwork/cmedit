@@ -668,6 +668,9 @@ settingsSpec =
   , ( Nothing, "Folder view", offOn
     , boolIx cfgFolderView
     , "Opening a folder also shows it as icons and thumbnails (terminals that draw pixels)." )
+  , ( Nothing, "Folder view font", ["terminal", "CMeDit Fine"]
+    , boolIx cfgFolderFont
+    , "File names in the editor's own reading face, drawn as pixels, or in the terminal's font." )
   -- Linting rows (row 'nEditingSettings' onward). The master switch first, then
   -- one row per 'linters' entry in table order. Per-linter hints and the
   -- availability notes are filled in by 'mkSettings' from 'edLintAvail'.

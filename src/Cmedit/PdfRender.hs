@@ -1539,7 +1539,7 @@ showText s = do
         case pfType3 pf of
           Just t3 -> when (mode /= 3 && mode /= 7) $ mapM_ (\(code, _, gm) -> type3Glyph fid pf t3 code gm) placed
           Nothing -> do
-            let glyphs = [ Glyph (composeA gm (grMat g)) (grKey g) (grPath g)
+            let glyphs = [ GlyphH (composeA gm (grMat g)) (grKey g) (grPath g) (grHint g)
                          | (code, nb, gm) <- placed, Just g <- [pfGlyph pf code nb], not (null (grPath g)) ]
             when (not (pfDrawable pf) && not (null codes)) $ note (NFont (pfName pf))
             st <- get

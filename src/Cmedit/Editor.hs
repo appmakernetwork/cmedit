@@ -2140,7 +2140,9 @@ applySettingRow k v ed = case k of
   19 -> upd (\c -> c { cfgAutoReload = on }) ed
   -- Read when a folder is opened; a folder view already open stays.
   20 -> upd (\c -> c { cfgFolderView = on }) ed
-  21 ->                                                  -- master linting switch
+  -- Takes effect on the next frame: the labels are redrawn either way.
+  21 -> upd (\c -> c { cfgFolderFont = on }) ed
+  22 ->                                                  -- master linting switch
     let ed1 = upd (\c -> c { cfgLint = on }) ed
     -- Off means no future pass will ever clear diagnostics, so drop them
     -- everywhere now (active doc and zipper) — squiggles must not outlive
@@ -2149,8 +2151,8 @@ applySettingRow k v ed = case k of
        else ed1 { edDiags = []
                 , edBefore = map (\d -> d { docDiags = [] }) (edBefore ed1)
                 , edAfter  = map (\d -> d { docDiags = [] }) (edAfter ed1) }
-  _ | k >= 22, k - 22 < length linters ->                -- one row per linter
-        let lid = linId (linters !! (k - 22))
+  _ | k >= 23, k - 23 < length linters ->                -- one row per linter
+        let lid = linId (linters !! (k - 23))
             ed1 = upd (\c -> c { cfgLintOn = setLintOn lid on (cfgLintOn c) }) ed
         -- Turning a linter off immediately drops its squiggles on the active
         -- doc; zipper docs refresh on their next lint pass.

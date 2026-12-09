@@ -231,6 +231,9 @@ data Ctx s = Ctx
   , cxTiles   :: !(Cache s TileKey Tex)
   , cxMasks   :: !(Cache s MaskKey (IBox, STUArray s Int Float))
   , cxGlyphs  :: !(Cache s GlyphKey GlyphCov)
+  , cxHint    :: !(STRef s (M.Map (Int, Int, Int) (Maybe (Int -> Maybe Path))))
+    -- ^ Hinted faces at the sizes drawn this render, by face key and the
+    --   size quantised to 1/65536 pixel per unit ('GlyphHint').
   }
 
 type TileKey = (Int, Int, Int, Int, Int, Int, Int, Int, Int)
@@ -321,7 +324,8 @@ renderScene opts sc
       tiles <- newCache (cap `quot` 8)
       masks <- newCache (cap `quot` 8)
       glyphs <- newCache (min (32 * 1024 * 1024) (cap `quot` 16))
-      let ctx = Ctx env cap pending tiles masks glyphs
+      hints <- newSTRef M.empty
+      let ctx = Ctx env cap pending tiles masks glyphs hints
           box = IBox 0 0 w h
       -- The canvas is always allocated; the cap governs everything else.
       wrA (envI env) slotLayerBytes (layerBytes box)
@@ -401,9 +405,10 @@ renderBandST env pix view cmds (bx, by, bw, bh) !bud = do
   tiles <- newCache (cap `quot` 8)
   masks <- newCache (cap `quot` 8)
   glyphs <- newCache (min (32 * 1024 * 1024) (cap `quot` 16))
+  hints <- newSTRef M.empty
   wrA (envI env) slotLayerBytes (layerBytes box)
   wrA (envI env) slotPeakBytes (layerBytes box)
-  let ctx = Ctx env cap pending tiles masks glyphs
+  let ctx = Ctx env cap pending tiles masks glyphs hints
       base = Layer 0 0 bw bh pix Nothing Nothing
       bandView = translateA (fromIntegral (-bx)) (fromIntegral (-by)) `composeA` view
       st = St bandView (ClipRect 0 0 (fromIntegral bw) (fromIntegral bh)) base 0 0 1 BlendNormal
@@ -1353,7 +1358,9 @@ glyphsCmd ctx st dev paint glyphs = do
   -- quarter-pixel phase, up to an eighth of a pixel from its true position,
   -- so its coverage can reach a pixel beyond the exact outline's pixel box,
   -- and the run's mask must hold all of it ('fillGlyph').
-  let bounds = [ rectInflate 1 r | Glyph ga _ path <- glyphs, Just r <- [devPathBounds (composeA dev ga) path], saneRect r ]
+  -- A hinted glyph may land up to a pixel and a half from its outline
+  -- (half a pixel of baseline snap, the rest the font's own moves).
+  let bounds = [ rectInflate (hintSlack h) r | GlyphH ga _ path h <- glyphs, Just r <- [devPathBounds (composeA dev ga) path], saneRect r ]
       area = case bounds of
         [] -> IBox 0 0 0 0
         (b0 : brest) -> fillBoxFor st (foldl rectUnion b0 brest)
@@ -1367,10 +1374,10 @@ glyphsCmd ctx st dev paint glyphs = do
     ShNone -> return ()
     _ | direct ->
           let go [] = return ()
-              go (Glyph ga gk path : rest) = do
+              go (GlyphH ga gk path h : rest) = do
                 ok <- budgetLeft env
                 when ok $ do
-                  fillGlyph ctx st (composeA dev ga) gk path (Just (clipOver' st)) (paintSink st sh Nothing)
+                  fillGlyph ctx st (composeA dev ga) gk h path (Just (clipOver' st)) (paintSink st sh Nothing)
                   go rest
           in go glyphs
       | otherwise -> do
@@ -1379,10 +1386,10 @@ glyphsCmd ctx st dev paint glyphs = do
               unless (iboxEmpty box) $ withMem ctx (mw * mh * 4) (drawUnclipped sh glyphs) $ do
                 mask <- newArray (0, max 1 (mw * mh) - 1) 0
                 let go [] = return ()
-                    go (Glyph ga gk path : rest) = do
+                    go (GlyphH ga gk path h : rest) = do
                       ok <- budgetLeft env
                       when ok $ do
-                        fillGlyph ctx st (composeA dev ga) gk path Nothing (SkMask bx by mw mask)
+                        fillGlyph ctx st (composeA dev ga) gk h path Nothing (SkMask bx by mw mask)
                         go rest
                 go glyphs
                 emitMask env box mask (clipOver (stClip st) box) (paintSink st sh Nothing)
@@ -1390,6 +1397,30 @@ glyphsCmd ctx st dev paint glyphs = do
     clipOver' s = stClip s
     drawUnclipped sh gs = forM_ gs $ \(Glyph ga _ path) ->
       fillPath ctx st (composeA dev ga) NonZero path sh Nothing
+
+-- How far past its outline's box a glyph may draw ('glyphsCmd').
+hintSlack :: GlyphHint -> Double
+hintSlack NoHint = 1
+hintSlack HintBy{} = 2
+
+-- | The hinter for a face at the size this device matrix draws it, when
+-- the glyph may be hinted: upright (no rotation or shear, either axis may
+-- flip) and a size the face hints. One per face and size per render.
+hinterFor :: Ctx s -> GlyphHint -> Affine -> ST s (Maybe (Int -> Maybe Path))
+hinterFor _ NoHint _ = return Nothing
+hinterFor ctx (HintBy fk sizer _) (Affine a b c d _ _)
+  | b /= 0 || c /= 0 || not (sane a && sane d) = return Nothing
+  | otherwise = do
+      let sx = abs a; sy = abs d
+          k = (fk, round (sx * 65536), round (sy * 65536))
+      m <- readSTRef (cxHint ctx)
+      case M.lookup k m of
+        Just r -> return r
+        Nothing -> do
+          let r = sizer sx sy
+          writeSTRef (cxHint ctx) (M.insert k r (if M.size m >= 64 then M.empty else m))
+          return r
+  where sane v = abs v > 1e-9 && abs v < 1e6 && not (isNaN v)
 
 -- Fill one glyph into a sink, through the per-render glyph cache when its
 -- key allows. The cache holds coverage, keyed by the glyph's key, the
@@ -1400,22 +1431,42 @@ glyphsCmd ctx st dev paint glyphs = do
 -- and each repeat then costs a blit instead of flattening and
 -- rasterising. Glyphs larger than 'maxCachedGlyph' pixels (few, and large)
 -- are rasterised directly, exactly.
-fillGlyph :: Ctx s -> St s -> Affine -> Int -> Path -> Maybe (Clip s) -> Sink s -> ST s ()
-fillGlyph ctx st gm@(Affine a b c d e f) key path mclip sink
-  | key < 0 || not (abs e < 1e9 && abs f < 1e9 && all (\v -> abs v < 1e6) [a, b, c, d]) = exact
+--
+-- A glyph that may be hinted ('GlyphHint') and is drawn upright at a size
+-- its face hints has its baseline moved to the nearest whole pixel and is
+-- drawn from its hinted outline (or its own, for a glyph the face leaves
+-- alone); in the cache its y phase is 4, which no unhinted entry has.
+fillGlyph :: Ctx s -> St s -> Affine -> Int -> GlyphHint -> Path -> Maybe (Clip s) -> Sink s -> ST s ()
+fillGlyph ctx st gm0@(Affine a b c d e f0) key hint path0 mclip sink
+  | not (abs e < 1e9 && abs f0 < 1e9 && all (\v -> abs v < 1e6) [a, b, c, d]) = fillPathRaw ctx st gm0 NonZero path0 mclip sink
   | otherwise = do
-      let ix0 = floor e :: Int; iy0 = floor f :: Int
+      hinter <- hinterFor ctx hint gm0
+      case hinter of
+        Nothing -> go False f0 path0
+        Just h ->
+          let gid = case hint of HintBy _ _ g -> g; NoHint -> -1
+          in go True (fromIntegral (round f0 :: Int)) (maybe path0 id (h gid))
+  where
+   go hinted f path
+    | key < 0 = fillPathRaw ctx st (Affine a b c d e f) NonZero path mclip sink
+    | otherwise = do
+      let gm = Affine a b c d e f
+          exact = fillPathRaw ctx st gm NonZero path mclip sink
+          ix0 = floor e :: Int; iy0 = floor f :: Int
           px0 = round ((e - fromIntegral ix0) * 4) :: Int
           py0 = round ((f - fromIntegral iy0) * 4) :: Int
           (ix, px) = if px0 >= 4 then (ix0 + 1, 0) else (ix0, px0)
-          (iy, py) = if py0 >= 4 then (iy0 + 1, 0) else (iy0, py0)
+          (iy, py) | hinted = (iy0, 0)
+                   | py0 >= 4 = (iy0 + 1, 0)
+                   | otherwise = (iy0, py0)
           q v = round (v * 65536) :: Int
-          k = (key, q a, q b, q c, q d, px, py)
+          k = (key, q a, q b, q c, q d, px, if hinted then 4 else py)
           local = Affine a b c d (fromIntegral px / 4) (fromIntegral py / 4)
+          renderGlyph = renderGlyphCov ctx local path
       hit <- cacheLookup (cxGlyphs ctx) k
       gc <- case hit of
         Just g -> return (Just g)
-        Nothing -> renderGlyph local k
+        Nothing -> renderGlyph k
       case gc of
         Nothing -> exact
         Just (GlyphCov gx gy gw gh arr) -> do
@@ -1431,9 +1482,11 @@ fillGlyph ctx st gm@(Affine a b c d e f) key path mclip sink
                                                              (fromIntegral (ix + gx + gw)) (fromIntegral (iy + gy + gh))))
           unless (iboxEmpty vis) $
             emitMaskAt (cxEnv ctx) dbox arr vis (mclip >>= \cl -> clipOver cl vis) sink
-  where
-    exact = fillPathRaw ctx st gm NonZero path mclip sink
-    renderGlyph local k = case devPathBounds local path of
+
+-- Rasterise a glyph into the per-render cache at its phase ('fillGlyph');
+-- 'Nothing' when it is too large to cache or does not fit the memory cap.
+renderGlyphCov :: Ctx s -> Affine -> Path -> GlyphKey -> ST s (Maybe GlyphCov)
+renderGlyphCov ctx local path k = case devPathBounds local path of
       Just r | saneRect r -> do
         let IBox gx gy gx1 gy1 = rectToIBox r
             gw = gx1 - gx; gh = gy1 - gy
@@ -1942,7 +1995,7 @@ cmdsBounds m0 cmds0 = case goList (20000 :: Int) m0 cmds0 of
         in (fuel, rectInflate reach <$> devPathBounds dev p)
       CGlyphs a _ gs ->
         let dev = composeA m a
-        in (fuel - length gs, foldr (\(Glyph ga _ p) acc -> unionM (devPathBounds (composeA dev ga) p) acc) Nothing gs)
+        in (fuel - length gs, foldr (\(GlyphH ga _ p h) acc -> unionM (rectInflate (hintSlack h - 1) <$> devPathBounds (composeA dev ga) p) acc) Nothing gs)
       CImage a _ _ -> (fuel, devPathBounds (composeA m a) unitSquare)
       CStencil a _ _ _ -> (fuel, devPathBounds (composeA m a) unitSquare)
       CGouraud a ts -> (fuel, polysBounds [[ applyA (composeA m a) p | GouraudTri p0 _ p1 _ p2 _ <- ts, p <- [p0, p1, p2] ]])

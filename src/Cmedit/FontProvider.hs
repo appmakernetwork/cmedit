@@ -124,7 +124,8 @@ fontFace key f =
           , faceGlyph = \c -> do
               g <- glyphForChar f c
               pure (g, glyphPath f g, glyphAdvance f g)
-          , faceKern = glyphKerning f }
+          , faceKern = glyphKerning f
+          , faceHinted = glyphHinter f }
 
 -- | One cached face.
 --

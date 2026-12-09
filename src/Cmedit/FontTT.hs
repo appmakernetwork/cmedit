@@ -27,8 +27,14 @@
 --
 -- * __Component offsets are unscaled unless the font says otherwise__
 --   (@SCALED_COMPONENT_OFFSET@): Microsoft's reading, which is what every
---   shipping font is built for. @ROUND_XY_TO_GRID@ is a hinting concern and
---   is ignored, since outlines here are unhinted.
+--   shipping font is built for. @ROUND_XY_TO_GRID@ is a hinting concern:
+--   ignored by 'glyphContours' (unhinted outlines), honoured by
+--   "Cmedit.FontHint".
+--
+-- * __Hinting is a separate, optional view of the same glyphs.__
+--   'fnGlyph' is always the font's design outline; 'fnHinted' hands the
+--   tables to "Cmedit.FontHint" and gives the outline at one pixel size with
+--   its points moved vertically by the font's own instructions.
 module Cmedit.FontTT
   ( parseSfnt
   , sfntFaceCount
@@ -37,6 +43,7 @@ module Cmedit.FontTT
   , contoursToPath
   , ttHeaderBBox
   , gposKerning
+  , sfntHintTables
   ) where
 
 import Data.Bits (testBit, shiftR, (.&.), shiftL, (.|.), popCount)
@@ -56,6 +63,7 @@ import qualified Data.Sequence as Seq
 import Cmedit.Geom
 import Cmedit.FontCore
 import Cmedit.FontCFF (parseCFF)
+import Cmedit.FontHint (Contour, simpleGlyph, HintTables(..), mkHinter, hintSize)
 
 ------------------------------------------------------------------------------
 -- Container
@@ -186,15 +194,9 @@ parseSfnt k bs = do
         }
   case () of
     _ | Just (go, gl) <- M.lookup "glyf" tabs, Just _ <- M.lookup "loca" tabs -> do
-          let locaT = fromMaybe BS.empty (tab "loca")
-              glyfT = slice go gl bs
-              longLoca = i16 headT 50 /= 0
-              loca g | g < 0 || g >= numG = (0, 0)
-                     | longLoca = (u32 locaT (4 * g), u32 locaT (4 * g + 4))
-                     | otherwise = (2 * u16 locaT (2 * g), 2 * u16 locaT (2 * g + 2))
-              glyphAt g = let (a, b) = loca g
-                          in if b > a && a >= 0 then slice a (b - a) glyfT else BS.empty
+          let glyphAt = glyfAccess tab headT numG (slice go gl bs)
               byName = nameIndex postNames numG
+              hintT = ttHintTables tab glyphAt
           Right $ common (emptyFontWith FmtTrueType)
             { fontMatrix = scaleA (1 / em) (1 / em)
             , fontUnitsPerEm = em
@@ -202,6 +204,9 @@ parseSfnt k bs = do
             , fontBBox = Rect (fromIntegral (i16 headT 36)) (fromIntegral (i16 headT 38))
                               (fromIntegral (i16 headT 40)) (fromIntegral (i16 headT 42))
             , fnGlyph = \g -> contoursToPath (glyphContours glyphAt g)
+            , fnHinted = case mkHinter hintT of
+                Nothing -> \_ _ -> Nothing
+                Just h -> \sx sy -> fmap (\f g -> fmap contoursToPath (f g)) (hintSize h sx sy)
             , fnAdvance = advanceTT
             , fnName = \g -> if g >= 0 && g < numG then postNames g else Nothing
             , fnByName = byName
@@ -239,6 +244,59 @@ parseSfnt k bs = do
 ------------------------------------------------------------------------------
 -- glyf
 
+-- | A glyph's @glyf@ record through @loca@ (empty for a missing or blank
+-- glyph).
+glyfAccess :: (String -> Maybe BS.ByteString) -> BS.ByteString -> Int -> BS.ByteString -> Int -> BS.ByteString
+glyfAccess tab headT numG glyfT g =
+  let (a, b) = loca
+  in if b > a && a >= 0 then slice a (b - a) glyfT else BS.empty
+  where
+    locaT = fromMaybe BS.empty (tab "loca")
+    longLoca = i16 headT 50 /= 0
+    loca | g < 0 || g >= numG = (0, 0)
+         | longLoca = (u32 locaT (4 * g), u32 locaT (4 * g + 4))
+         | otherwise = (2 * u16 locaT (2 * g), 2 * u16 locaT (2 * g + 2))
+
+-- | What "Cmedit.FontHint" reads of a face.
+ttHintTables :: (String -> Maybe BS.ByteString) -> (Int -> BS.ByteString) -> HintTables
+ttHintTables tab glyphAt = HintTables
+  { htGlyph = glyphAt, htUpem = upem
+  , htFpgm = tabOr "fpgm", htPrep = tabOr "prep", htCvt = tabOr "cvt "
+  , htMaxp = tabOr "maxp"
+  , htAdvance = \g -> if nhm <= 0 then 0 else u16 hmtxT (4 * min (max 0 g) (nhm - 1))
+  , htLsb = \g -> if nhm <= 0 then 0
+                   else if g < nhm then i16 hmtxT (4 * max 0 g + 2)
+                   else i16 hmtxT (4 * nhm + 2 * (g - nhm))
+  , htVMetrics = vmetrics, htHeadFlags = u16 headT 16 }
+  where
+    tabOr t = fromMaybe BS.empty (tab t)
+    headT = tabOr "head"; hheaT = tabOr "hhea"; hmtxT = tabOr "hmtx"
+    os2T = tabOr "OS/2"; vheaT = tabOr "vhea"; vmtxT = tabOr "vmtx"
+    nvm = u16 vheaT 34
+    -- FreeType's TT_Get_VMetrics
+    vmetrics g yMax
+      | BS.length vheaT >= 36 && nvm > 0 && not (BS.null vmtxT) =
+          let k = min (max 0 g) (nvm - 1)
+              tsb = if g < nvm then i16 vmtxT (4 * k + 2) else i16 vmtxT (4 * nvm + 2 * (g - nvm))
+          in (tsb, u16 vmtxT (4 * k))
+      | BS.length os2T >= 72 = (i16 os2T 68 - yMax, abs (i16 os2T 68 - i16 os2T 70))
+      | otherwise = (i16 hheaT 4 - yMax, abs (i16 hheaT 4 - i16 hheaT 6))
+    upem0 = u16 headT 18
+    upem = if upem0 >= 16 && upem0 <= 16384 then upem0 else 1000
+    nhm = u16 hheaT 34
+
+-- | Face @k@'s hinting tables, for the bench oracle ('Left' when it has
+-- no @glyf@ outlines).
+sfntHintTables :: Int -> BS.ByteString -> Either String HintTables
+sfntHintTables k bs = do
+  tabs <- sfntTables k bs
+  let tab t = fmap (\(o, l) -> slice o l bs) (M.lookup t tabs)
+      headT = fromMaybe BS.empty (tab "head")
+      numG = u16 (fromMaybe BS.empty (tab "maxp")) 4
+  case M.lookup "glyf" tabs of
+    Just (go, gl) | M.member "loca" tabs -> Right (ttHintTables tab (glyfAccess tab headT numG (slice go gl bs)))
+    _ -> Left "no glyf outlines"
+
 -- | The declared bounding box in a glyph's @glyf@ header, if it has one
 -- (for the bench oracle).
 ttHeaderBBox :: BS.ByteString -> Maybe Rect
@@ -246,8 +304,6 @@ ttHeaderBBox g
   | BS.length g < 10 = Nothing
   | otherwise = Just (Rect (fromIntegral (i16 g 2)) (fromIntegral (i16 g 4))
                            (fromIntegral (i16 g 6)) (fromIntegral (i16 g 8)))
-
-type Contour = [(Double, Double, Bool)]
 
 maxCompositeDepth :: Int
 maxCompositeDepth = 10
@@ -324,56 +380,6 @@ glyphContours glyphAt g0 = snd (go 0 maxGlyphPoints g0)
                  else (budget', concat (reverse acc'))
         sb v = if v >= 128 then v - 256 else v
         nth i xs = Seq.lookup i xs
-
--- | Decode a simple glyph's contours.
-simpleGlyph :: BS.ByteString -> Int -> [Contour]
-simpleGlyph gb nC
-  | nC == 0 = []
-  | not ok = []
-  | otherwise = splitContours ends pts
-  where
-    len = BS.length gb
-    ends = [ u16 gb (10 + 2 * i) | i <- [0 .. nC - 1] ]
-    nPts = last ends + 1
-    ok = 10 + 2 * nC <= len && and (zipWith (<) ends (tail ends)) && nPts <= 65536
-    instrLen = u16 gb (10 + 2 * nC)
-    flagStart = 12 + 2 * nC + instrLen
-    (flags, xStart) = readFlags flagStart nPts
-    (xs, yStart) = readCoords xStart flags 1 4
-    (ys, _) = readCoords yStart flags 2 5
-    pts = zip3 (map fromIntegral xs) (map fromIntegral ys) (map (`testBit` 0) flags)
-
-    readFlags :: Int -> Int -> ([Int], Int)
-    readFlags off0 n0 = goF off0 n0 []
-      where
-        goF off n acc
-          | n <= 0 = (reverse acc, off)
-          | off >= len = (reverse acc ++ replicate n 1, off)   -- truncated: pad on-curve
-          | otherwise =
-              let f = u8 gb off
-              in if testBit f 3
-                   then let r = min n (1 + u8 gb (off + 1))
-                        in goF (off + 2) (n - r) (replicate r f ++ acc)
-                   else goF (off + 1) (n - 1) (f : acc)
-
-    readCoords :: Int -> [Int] -> Int -> Int -> ([Int], Int)
-    readCoords off0 fs shortBit sameBit = goC off0 0 fs []
-      where
-        goC off !v [] acc = v `seq` (reverse acc, off)
-        goC off !v (f : rest) acc
-          | testBit f shortBit =
-              let d = u8 gb off
-                  v' = if testBit f sameBit then v + d else v - d
-              in goC (off + 1) v' rest (v' : acc)
-          | testBit f sameBit = goC off v rest (v : acc)
-          | otherwise = let v' = v + i16 gb off in goC (off + 2) v' rest (v' : acc)
-
-    splitContours es ps = goS 0 es ps
-      where
-        goS _ [] _ = []
-        goS start (e : more) rest =
-          let (c, rest') = splitAt (e - start + 1) rest
-          in c : goS (e + 1) more rest'
 
 -- | Quadratic contours to a path: consecutive off-curve points imply an
 -- on-curve midpoint, and a contour that starts off-curve starts at its last

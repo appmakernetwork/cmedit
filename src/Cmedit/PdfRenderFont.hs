@@ -96,6 +96,7 @@ import Cmedit.FontSys (FontRequest(..))
 import Cmedit.Geom
 import qualified Cmedit.IntervalMap as IV
 import Cmedit.PdfObj
+import Cmedit.Scene (GlyphHint(..))
 
 data FontKind = FkSimple | FkCID | FkType3
   deriving (Eq, Show)
@@ -107,6 +108,7 @@ data GlyphRef = GlyphRef
   { grKey  :: !Int
   , grPath :: Path
   , grMat  :: !Affine
+  , grHint :: GlyphHint   -- ^ The face's hinting for this glyph ('NoHint' for Type 3 and CFF).
   }
 
 -- | A Type 3 font: glyph procedures run by the renderer.
@@ -363,7 +365,7 @@ simpleFont f fu0 lookupSub fid d = (pf, fu2)
         let fm = F.fontMatrix fnt
             st = if isSub then maybe 1 (\w -> stretchFor w (advanceEm fnt g)) (pdfWidth c) else 1
             m = if st == 1 then fm else composeA (scaleA st 1) fm
-        Just (GlyphRef (glyphKey fid isSub sk g) (paths g) m)
+        Just (GlyphRef (glyphKey fid isSub sk g) (paths g) m (hintRef fnt (glyphKey fid isSub sk 0) g))
     paths = case prog of
       Just (_, fnt, _) -> pathTable fnt
       Nothing -> const []
@@ -486,7 +488,7 @@ compositeFont f fu0 lookupSub fid d = (pf, fu6)
       let fm = F.fontMatrix fnt
           st = if isSub then stretchFor (w0cid cid) (advanceEm fnt g) else 1
           m = if st == 1 then fm else composeA (scaleA st 1) fm
-      Just (GlyphRef (glyphKey fid isSub sk g) (paths g) m)
+      Just (GlyphRef (glyphKey fid isSub sk g) (paths g) m (hintRef fnt (glyphKey fid isSub sk 0) g))
     pf = PFont
       { pfName = baseName f d
       , pfKind = FkCID
@@ -777,3 +779,10 @@ toUnicodeFirst limit0 b = go (contentTokens b) IM.empty limit
              else if u >= 0xdc00 && u <= 0xdfff then Nothing else Just (chr u)
       [a] -> Just (chr (fromIntegral a))
       _ -> Nothing
+
+-- | A glyph's hinting: through the face's own instructions when it has
+-- them (TrueType), under its face key; never for a face without a key.
+hintRef :: Font -> Int -> Int -> GlyphHint
+hintRef fnt fk g
+  | fk < 0 || g <= 0 = NoHint
+  | otherwise = HintBy fk (F.glyphHinter fnt) g

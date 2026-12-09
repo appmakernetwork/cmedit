@@ -151,3 +151,25 @@ An SVG shows in the image view as a picture derived from its text buffer
   `substituteForClass`; `puaToUnicode`/`SymbolFont`;
   `FontProvider.allocFaceKeys` (same counter as system faces, packed with
   `PdfRenderFont.glyphKey _ True`).
+
+## Hinting (`Cmedit.FontHint`, plan 0048)
+- A TrueType bytecode interpreter with **FreeType v40 (grey) semantics,
+  y only**: x moves are ignored, as FreeType's default does. Checked against
+  FreeType itself (`docs/plans/bench/HintCheck.hs` against a small C helper):
+  314 of 330 system TTFs identical at 8/12/14/17/22 px; the rest differ by
+  1-2/64 px on a few diagonal glyphs (FreeFont, Symbola).
+- Arithmetic is FreeType's: 16.16 `mulFix`/`divFix` scaling (integer ppem
+  when head flag 3 says so), IUP through unscaled font units, `normLen` for
+  vector instructions, GETINFO answering as v40. SHC touches what it moves;
+  phantom points pp3/pp4 come from vmtx, else OS/2 typo, else hhea.
+- Bounded: `maxInstructions` per program, `maxHintPpem` (96); a program
+  that fails or runs out yields `Nothing` and the glyph is drawn unhinted.
+- `Font.fnHinted sx sy` gives a per-size hinter (fpgm/prep run once);
+  `glyphHinter` wraps it. Only TrueType outlines hint; CFF/Type 1 do not.
+- In a `Scene`, `GlyphH m gid path (HintBy faceKey hinter gid)` asks for
+  hinting; the pattern synonym `Glyph` is the unhinted form. `Raster`
+  hints a glyph only when its matrix is **upright** (no rotation or skew,
+  equal-sign scales) and at most `maxHintPpem`; it then snaps the baseline
+  to a whole pixel, keys the glyph cache with a fixed y phase, and allows
+  2 px of bounds slack. Hinters are memoised per render (`cxHint`, at most
+  64). Every front end (DocLayout, PDF, SVG, ImageEdit) passes hints.

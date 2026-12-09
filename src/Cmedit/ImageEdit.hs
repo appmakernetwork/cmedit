@@ -280,7 +280,7 @@ import Foreign.Storable (peekByteOff, pokeByteOff)
 import Numeric (showHex)
 import System.FilePath (takeExtension)
 
-import Cmedit.Font (Font, fontMatrix, fontAscent, fontDescent, fontLineGap, glyphAdvance, glyphForChar, glyphPath)
+import Cmedit.Font (Font, fontMatrix, fontAscent, fontDescent, fontLineGap, glyphAdvance, glyphForChar, glyphPath, glyphHinter)
 import Cmedit.Geom
 import Cmedit.Image (Image(..), maxPixels, scaleRGBA)
 import Cmedit.ImageCrop
@@ -2411,7 +2411,8 @@ layoutText (AnnoFont key f) size (Pt x0 y0) txt =
                   g = fromMaybe 0 (glyphForChar f ch)
                   adv = glyphAdvance f g * fa * size
                   adv' = if isNaN adv || adv < 0 || adv > size * 4 then size * 0.5 else adv
-                  gl = Glyph (glyphM x bl) (gkey g) (glyphPath f g)
+                  gl = GlyphH (glyphM x bl) (gkey g) (glyphPath f g)
+                              (if g > 0 then HintBy (gkey 0) (glyphHinter f) g else NoHint)
               in (x + adv', gl : acc)
             (xEnd, gs) = T.foldl' step (x0, []) ln
         in (xEnd, reverse gs)

@@ -178,6 +178,7 @@ data Config = Config
   , cfgTheme          :: !ThemeName
   , cfgPagedView      :: !Bool   -- ^ Offer the read-only paged view for files too large to load, instead of refusing them.
   , cfgFolderView     :: !Bool   -- ^ Opening a folder also shows it as a graphical folder view (icons and thumbnails), where the terminal draws pixels (plan 0047).
+  , cfgFolderFont     :: !Bool   -- ^ The folder view sets its labels in CMeDit Fine, the editor's own reading face, as pictures (True); or in the terminal's font.
   , cfgSvgPicture     :: !Bool   -- ^ @svg-view = picture@: open an SVG as its picture (Alt+T shows the source); @source@ opens the markup.
   , cfgPdfView        :: !PageViewMode -- ^ @pdf-view@: how a PDF opens (Alt+T switches either way).
   , cfgPdfFit         :: !PageFit      -- ^ @pdf-fit@: the page view's layout a PDF opens in (W switches).
@@ -213,6 +214,7 @@ defaultConfig = Config
   , cfgTheme          = ThemeAuto   -- follow the terminal background; dark when undetectable
   , cfgPagedView      = True
   , cfgFolderView     = True
+  , cfgFolderFont     = True
   , cfgSvgPicture     = True
   , cfgPdfView        = PageViewAuto
   , cfgPdfFit         = PageFitPage
@@ -289,6 +291,11 @@ applyKey key val cfg = case key of
     _ -> Left "theme expects 'auto', 'dark-terminal', 'light-terminal', 'cherry-blossom', 'flashbang', 'midnight' or 'graphite'"
   "paged-view" -> boolKey (\b -> cfg { cfgPagedView = b })
   "folder-view" -> boolKey (\b -> cfg { cfgFolderView = b })
+  "folder-font" -> case map toLower val of
+    "fine" -> Right cfg { cfgFolderFont = True }
+    "cmedit-fine" -> Right cfg { cfgFolderFont = True }
+    "terminal" -> Right cfg { cfgFolderFont = False }
+    _ -> Left "folder-font expects 'fine' or 'terminal'"
   "svg-view" -> case map toLower val of
     "picture" -> Right cfg { cfgSvgPicture = True }
     "source"  -> Right cfg { cfgSvgPicture = False }
@@ -403,6 +410,10 @@ configKeysHelp =
   , "folder-view = BOOL   Opening a folder (cmedit DIR, File > Open Folder) also"
   , "                     shows it as a grid of icons and thumbnails, on a"
   , "                     terminal that draws pixels (default true)."
+  , "folder-font = fine|terminal"
+  , "                     Set the folder view's file names in CMeDit Fine, the"
+  , "                     editor's own reading face, drawn as pixels (default),"
+  , "                     or in the terminal's font."
   , "svg-view = picture|source"
   , "                     Open .svg files as the picture they draw (default)"
   , "                     or as their markup. Alt+T switches either way; the"
@@ -480,6 +491,7 @@ configFields =
   , ("theme",                    renderTheme . cfgTheme)
   , ("paged-view",               renderBool . cfgPagedView)
   , ("folder-view",              renderBool . cfgFolderView)
+  , ("folder-font",              \c -> if cfgFolderFont c then "fine" else "terminal")
   , ("svg-view",                 \c -> if cfgSvgPicture c then "picture" else "source")
   , ("pdf-view",                 \c -> case cfgPdfView c of
                                          PageViewAuto -> "auto"; PageViewPage -> "page"; PageViewReflow -> "reflow")

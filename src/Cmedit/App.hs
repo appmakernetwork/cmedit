@@ -2386,7 +2386,10 @@ applyReplyIO drv editorRef rep = do
                 (tcSixel caps'))
   case rep of
     -- theme=auto: dark or light follows the reported background.
-    TrBgColor r g b -> modifyIORef' editorRef (setDetectedDark (isDarkRgb r g b))
+    TrBgColor r g b -> do
+      modifyIORef' editorRef (setDetectedDark (isDarkRgb r g b))
+      -- the folder view's opaque (sixel) labels paint the default background
+      writeIORef (ddTermBg (drvDir drv)) (Just (r, g, b))
     -- Cell pixel size, directly (XTWINOPS 16) …
     TrCellPx h w | w > 0 && h > 0 -> modifyIORef' editorRef (setCellPx (w, h))
     -- … or derived from the text-area size (XTWINOPS 14) when nothing better

@@ -169,6 +169,14 @@ data Font = Font
       -- ^ Strikeout stroke thickness: @OS\/2@ yStrikeoutSize, else
       -- 'fontUnderlineThick'.
   , fnGlyph        :: Int -> Path
+  , fnHinted       :: Double -> Double -> Maybe (Int -> Maybe Path)
+      -- ^ TrueType hinting ("Cmedit.FontHint"): the face at a size given in
+      -- pixels per glyph-space unit across and down. 'Nothing' when the face
+      -- has no instructions, the size is out of range or the font's setup
+      -- programs fail; else a glyph's outline with its points moved in y to
+      -- the pixel grid (glyph space, as 'fnGlyph'), 'Nothing' for a glyph to
+      -- draw as it is. Expensive per size: call once per size and keep the
+      -- function.
   , fnAdvance      :: Int -> Double
   , fnName         :: Int -> Maybe String
   , fnByName       :: String -> Maybe Int
@@ -198,7 +206,7 @@ emptyFontWith fmt = Font
   , fontUseTypoMetrics = False
   , fontUnderlinePos = defaultUnderlinePos, fontUnderlineThick = defaultUnderlineThick
   , fontStrikePos = 0.3 * 0.8, fontStrikeThick = defaultUnderlineThick
-  , fnGlyph = const [], fnAdvance = const 0, fnName = const Nothing
+  , fnGlyph = const [], fnHinted = \_ _ -> Nothing, fnAdvance = const 0, fnName = const Nothing
   , fnByName = const Nothing, fnForCID = const Nothing, fnForChar = const Nothing
   }
 

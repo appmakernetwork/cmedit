@@ -110,6 +110,19 @@ icon or a thumbnail over the file's name. Plan 0047. Pixel terminals only
   `ddThumbs` holds results, failures included, within `maxThumbCacheBytes`.
   A file whose size changed gets a new key; one rewritten at the same size
   keeps its old thumbnail until the session ends (accepted).
+- Labels in CMeDit Fine (`folder-font = fine`, the default): while
+  `dirOverlayActive` holds and Fine covers every character of a name (and
+  of its folder in search results; `Render.dirPixelLabel`), the cell label
+  is left blank and the driver places a picture of the two label lines set
+  in hinted Fine (`FineFont.renderLabel`; type size `labelPpem` from the
+  cell height). Lines are split and ellipsised by the same rules as the
+  cell labels (`DirView.labelLines`/`splitLabelBy`, measured in pixels by
+  `labelWidth`); folders are bold (a synthetic second pass). kitty gets a
+  transparent picture over the tile's cells; sixel an opaque one on the
+  terminal's background (`ddTermBg` from the OSC 11 reply, else the xterm
+  palette guess in `termRGB`). The `LabelSpec` is the cache key
+  (`ddLabels`, LRU, `maxLabelCache`); placement ids are the slot plus
+  `labelSlot0`. Names Fine cannot set stay terminal text.
 - Freshness: `pollFs` re-lists every open folder view's folder whose mtime
   moved (`drvDirViewMtimes`, apart from the explorer's map).
 

@@ -74,12 +74,12 @@ import Cmedit.DocLayoutTable
 import Cmedit.DocLayoutTypes
 import Cmedit.DocModel
 import Cmedit.DocObject (ObjResult(..), TextExtent(..), TextKit(..))
-import Cmedit.Font (fontMatrix, glyphPath)
+import Cmedit.Font (fontMatrix, glyphPath, glyphHinter)
 import Cmedit.FontCore (Font(..))
 import Data.Bits (testBit)
 import Cmedit.Geom (Affine(..), Path, Pt(..), Rect(..), Seg(..), composeA, pathBounds, rectPath, scaleA, transformPath, translateA)
 import Cmedit.MathLayout (layoutMath)
-import Cmedit.Scene (Cmd(..), Color(..), FillRule(..), Glyph(..), Paint(..), black, white)
+import Cmedit.Scene (Cmd(..), Color(..), FillRule(..), Glyph(..), GlyphHint(..), Paint(..), black, white)
 import Cmedit.TextShape
 
 ------------------------------------------------------------------------------
@@ -202,7 +202,12 @@ glyphRunCmds key ft fid em hs col pos = case lookupFace ft fid of
             sx = em * fromIntegral (max 1 hs) / 100
             shear = if dfSynthItalic f then Affine 1 0 0.21 1 0 0 else Affine 1 0 0 1 0 0
             base = composeA (scaleA sx (-em)) (composeA shear (fontMatrix fnt))
-            one dx (gid, x, y) = Glyph (composeA (translateA (x + dx) y) base) (key fid gid) (outline gid)
+            one dx (gid, x, y) = GlyphH (composeA (translateA (x + dx) y) base) (key fid gid) (outline gid) (hint gid)
+            -- hinted when the face has instructions and the glyph is drawn
+            -- upright at a size it hints (the rasteriser decides)
+            faceK = key fid 0
+            hint gid | gid <= 0 || faceK < 0 = NoHint
+                     | otherwise = HintBy faceK (glyphHinter fnt) gid
             -- Glyph 0 stands for a character the face lacks: its own
             -- .notdef outline, or a box when that is empty (Liberation and
             -- the URW fonts draw nothing there).

@@ -23,7 +23,7 @@ import Cmedit.Editor
 import Cmedit.EditorState (CtxMenu(..), CtxEntry(..), CtxAction(..), Layout(..), computeLayout)
 import Cmedit.Icons (IconKind(..))
 import Cmedit.Menu (MenuEntry(..), MenuAction(..))
-import Cmedit.Render (Screen(..), renderEditor, splitLabel)
+import Cmedit.Render (Screen(..), renderEditor, splitLabel, dirPixelLabel)
 import Cmedit.Types
 
 dirViewSpec :: (String -> Bool -> IO ()) -> IO ()
@@ -344,8 +344,16 @@ renderTests check = do
       txt = screenText scr
   check "render: the header shows the crumbs and the search field"
     ("proj" `isInfixOf` txt && "Search" `isInfixOf` txt)
-  check "render: the labels are drawn"
-    (all (`isInfixOf` txt) ["docs", "main.hs", "README.md"])
+  let termFont = withView { edConfig = (edConfig withView) { cfgFolderFont = False } }
+      termTxt = screenText (renderEditor termFont)
+  check "render: with folder-font = terminal the labels are cell text"
+    (all (`isInfixOf` termTxt) ["docs", "main.hs", "README.md"])
+  check "render: with folder-font = fine the labels are pictures, not cell text"
+    (let dv = maybe (error "view") id (edDirView withView)
+     in all (dirPixelLabel withView dv) (filter ((/= "..") . deName) (foldr (:) [] (DV.dvEntries dv)))
+        && not ("main.hs" `isInfixOf` txt))
+  check "render: under a menu the labels go back to cell text"
+    ("main.hs" `isInfixOf` screenText (renderEditor (pressE (KFn 10 noMods) withView)))
   check "render: the counts line"
     ("2 folders, 3 files" `isInfixOf` txt)
   check "render: picture boxes are blank cells while pixels cover them"

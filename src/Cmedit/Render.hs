@@ -5,6 +5,7 @@
 module Cmedit.Render
   ( Screen(..)
   , splitLabel
+  , dirPixelLabel
   , ScrollHint(..)
   , RenderCache
   , emptyRenderCache
@@ -22,6 +23,7 @@ module Cmedit.Render
   , midnightTheme
   , graphiteTheme
   , themeFor
+  , isDarkTheme
   , FileKind(..)
   , fileKind
   , expandLineCells   -- exposed for the diagnostics-overlay unit test
@@ -64,6 +66,7 @@ import Cmedit.Pager (PagerDoc(..))
 import Cmedit.DirView (DirView(..), DirEntry(..), DirSearch(..), Header(..), Crumb(..))
 import qualified Cmedit.DirView as DV
 import Cmedit.Icons (iconCellGlyph)
+import Cmedit.FineFont (fineFont, fineCovers)
 import qualified Cmedit.Pager as Pg
 import Cmedit.Rtf (RtfDoc(..), RtfLine(..), RtfFmt(..))
 import qualified Cmedit.Pdf as Pdf
@@ -1617,49 +1620,33 @@ drawDirView th ed dv lo arr = do
       fillRect arr cols rows br bc bh bw blockSty
       putCell arr cols rows (br + bh `div` 2) (bc + bw `div` 2) (Cell ch (Style BrightWhite (ColorRGB cr cg cb) attrBold))
     let lw = max 1 (tw - 2)
-        name = T.unpack (deName e)
-        (l1, l2) | DV.dvSearching dv =
-                     let d = takeDirectory (T.unpack (deRel e))
-                     in (ellipsizeEnd lw name, if d == "." then "" else ellipsizeStart lw d)
-                 | otherwise = splitLabel lw name
+        (l1, l2) = DV.labelLines strCells lw dv e
         nameSty = if deIsDir e then tsty { styleAttr = attrBold } else tsty
         l2Sty = if DV.dvSearching dv && not sel then dim else nameSty
         centre s = c + 1 + (lw - strCells s) `div` 2
         lr = ir + ih
-    drawStr arr cols rows lr (centre l1) nameSty l1
-    unless (null l2) $ drawStr arr cols rows (lr + 1) (centre l2) l2Sty l2
+    -- set in CMeDit Fine by the driver instead ('dirPixelLabel')
+    unless (dirPixelLabel ed dv e) $ do
+      drawStr arr cols rows lr (centre l1) nameSty l1
+      unless (null l2) $ drawStr arr cols rows (lr + 1) (centre l2) l2Sty l2
   when (dvLoaded dv && DV.dvShownCount dv == 0) $
     drawStr arr cols rows (DV.grTop g + 1) (left + 2) dim
       (if DV.dvSearching dv then "No files match" else "This folder is empty")
 
--- | A file name over two label rows of @w@ cells: whole when it fits, else
--- broken across the rows, the second ending in the name's last characters
--- behind an ellipsis so the extension still shows.
---
--- The break goes at a word boundary in the second half of the first row
--- when there is one: after a space, @-@ or @_@, or before a @.@, so
--- "dist-ghc-test" is "dist-ghc-" over "test", not "dist-ghc-te" over "st".
+-- | A file name over two label rows of @w@ cells ('DV.splitLabelBy').
 splitLabel :: Int -> String -> (String, String)
-splitLabel w s
-  | strCells s <= w = (s, "")
-  | otherwise =
-      let full = takeCells w s
-          n = length full
-          cuts = [ i | (i, c) <- zip [1 ..] full, c `elem` (" -_" :: String) ]
-                 ++ [ i | (i, c) <- zip [0 ..] (full ++ take 1 (drop n s)), c == '.', i > 0 ]
-          good = [ i | i <- cuts, i <= n, 2 * strCells (take i s) >= w ]
-          k = if null good then n else maximum good
-          a = take k s
-          rest = drop k s
-      in (a, if strCells rest <= w then rest else ellipsizeStart w rest)
+splitLabel = DV.splitLabelBy strCells
 
-ellipsizeEnd :: Int -> String -> String
-ellipsizeEnd w s | strCells s <= w = s
-                 | otherwise = takeCells (max 0 (w - 1)) s ++ "\x2026"
-
-ellipsizeStart :: Int -> String -> String
-ellipsizeStart w s | strCells s <= w = s
-                   | otherwise = "\x2026" ++ lastCellsOf (max 0 (w - 1)) s
+-- | Is this tile's label a picture set in CMeDit Fine ("Cmedit.FineFont",
+-- drawn by "Cmedit.DirOverlay") rather than terminal text? When pixels
+-- cover the folder view, the @folder-font@ setting asks for it, and Fine
+-- has a glyph for every character of the name (and, for a search hit, of
+-- its folder). The driver asks the same question.
+dirPixelLabel :: Editor -> DirView -> DirEntry -> Bool
+dirPixelLabel ed dv e =
+  cfgFolderFont (edConfig ed) && dirOverlayActive ed && isJust fineFont
+  && fineCovers (T.unpack (deName e))
+  && (not (DV.dvSearching dv) || fineCovers (takeDirectory (T.unpack (deRel e))))
 
 -- | The last @n@ cells of a string.
 lastCellsOf :: Int -> String -> String

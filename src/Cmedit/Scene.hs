@@ -1,4 +1,5 @@
 {-# OPTIONS_GHC -fno-spec-constr -fno-liberate-case #-}
+{-# LANGUAGE PatternSynonyms #-}
 -- | The display list: what a vector front-end ("Cmedit.Svg",
 -- "Cmedit.PdfRender") produces and what the rasteriser ("Cmedit.Raster")
 -- consumes.
@@ -59,7 +60,8 @@ module Cmedit.Scene
   , emptyScene
   , Cmd(..)
   , ClipShape(..)
-  , Glyph(..)
+  , Glyph(GlyphH, Glyph)
+  , GlyphHint(..)
     -- * Colour and paint
   , Color(..)
   , black
@@ -163,9 +165,30 @@ data ClipShape = ClipShape !Affine !FillRule Path
 
 -- | One glyph of a 'CGlyphs' run: glyph space → the run's user space, the
 -- front-end's outline key (equal keys promise equal 'Path's; negative = no
--- caching), and the outline itself.
-data Glyph = Glyph !Affine !Int Path
+-- caching), the outline itself, and how it may be hinted. 'Glyph' builds
+-- and matches one without hinting, which is what most front-ends want.
+data Glyph = GlyphH !Affine !Int Path !GlyphHint
   deriving (Show)
+
+pattern Glyph :: Affine -> Int -> Path -> Glyph
+pattern Glyph a k p <- GlyphH a k p _ where
+  Glyph a k p = GlyphH a k p NoHint
+{-# COMPLETE Glyph #-}
+
+-- | Whether the rasteriser may draw a glyph hinted ("Cmedit.FontHint").
+-- 'HintBy' carries a face key (equal keys promise the same face, so the
+-- rasteriser keeps one hinter per face and size), the face's sizer
+-- ('Cmedit.FontCore.fnHinted': pixels per glyph unit across and down to a
+-- glyph's hinted outline) and the glyph id. The rasteriser uses it only
+-- where hinting is defined: an upright, unrotated, unsheared glyph at a size
+-- the face hints; the glyph's baseline then lands on a whole pixel.
+data GlyphHint
+  = NoHint
+  | HintBy !Int (Double -> Double -> Maybe (Int -> Maybe Path)) !Int
+
+instance Show GlyphHint where
+  show NoHint = "NoHint"
+  show (HintBy k _ g) = "HintBy " ++ show k ++ " " ++ show g
 
 -- | A triangle with a colour at each corner.
 data GouraudTri = GouraudTri {-# UNPACK #-} !Pt !Color {-# UNPACK #-} !Pt !Color {-# UNPACK #-} !Pt !Color
