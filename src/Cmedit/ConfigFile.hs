@@ -178,7 +178,7 @@ data Config = Config
   , cfgTheme          :: !ThemeName
   , cfgPagedView      :: !Bool   -- ^ Offer the read-only paged view for files too large to load, instead of refusing them.
   , cfgFolderView     :: !Bool   -- ^ Opening a folder also shows it as a graphical folder view (icons and thumbnails), where the terminal draws pixels (plan 0047).
-  , cfgFolderFont     :: !Bool   -- ^ The folder view sets its labels in CMeDit Fine, the editor's own reading face, as pictures (True); or in the terminal's font.
+  , cfgFolderFont     :: !Bool   -- ^ The folder view sets its labels and context menu in CMeDit Fine, the editor's own reading face, as pictures (True); or in the terminal's font and cell menu.
   , cfgSvgPicture     :: !Bool   -- ^ @svg-view = picture@: open an SVG as its picture (Alt+T shows the source); @source@ opens the markup.
   , cfgPdfView        :: !PageViewMode -- ^ @pdf-view@: how a PDF opens (Alt+T switches either way).
   , cfgPdfFit         :: !PageFit      -- ^ @pdf-fit@: the page view's layout a PDF opens in (W switches).
@@ -411,9 +411,9 @@ configKeysHelp =
   , "                     shows it as a grid of icons and thumbnails, on a"
   , "                     terminal that draws pixels (default true)."
   , "folder-font = fine|terminal"
-  , "                     Set the folder view's file names in CMeDit Fine, the"
-  , "                     editor's own reading face, drawn as pixels (default),"
-  , "                     or in the terminal's font."
+  , "                     Set the folder view's file names and context menu in"
+  , "                     CMeDit Fine, the editor's own reading face, drawn as"
+  , "                     pixels (default), or in the terminal's font and cell menu."
   , "svg-view = picture|source"
   , "                     Open .svg files as the picture they draw (default)"
   , "                     or as their markup. Alt+T switches either way; the"

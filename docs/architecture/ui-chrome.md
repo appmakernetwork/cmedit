@@ -58,8 +58,14 @@ themes, About/help/manual, and highlighting (`Cmedit.Syntax`).
   `Focus` of its own. While it is `Just`, `dispatchKey` hands *every* key to
   `handleCtxMenuKey` first. It carries no path: a right-click selects the
   row, and `runCtxAction` acts on the selection, reusing the key prompts
-  above. `ctxMenuGeom` (EditorState) is shared by `Render.drawCtxMenu` and
-  the hit-test. Reload is `MARevert` after `switchToFile` (so the per-view
+  above. `ctxMenuGeom` (EditorState) is shared by `Render.drawCtxMenu`, the
+  hit-test, and the folder view's graphical context menu
+  (`dirPixelCtxGeom` / `dirPixelCtxMenu` / `DirOverlay.ctxMenuSpec`). Only
+  context menus opened from the folder view itself (`edOpsFromDir`) are
+  graphical (suppressing `drawCtxMenu` and painting a CMeDit Fine picture
+  over the exact same cell box on pixel terminals when `folder-font = fine`;
+  see `folder-view.md`); the explorer's, terminal panel's, text, and image
+  context menus stay cell menus and turn `dirOverlayActive` off while open. Reload is `MARevert` after `switchToFile` (so the per-view
   guards and the unsaved-edits prompt apply); it is offered only for an open
   file. `EffDuplicatePath` copies a regular file to the first free
   `duplicateName`.

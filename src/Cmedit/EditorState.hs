@@ -5,6 +5,7 @@
 module Cmedit.EditorState where
 
 
+import Control.Monad (guard)
 import Data.Char (isAlpha, isAlphaNum, isSpace, isDigit)
 import Data.Foldable (foldl', toList)
 import Data.List (findIndex, intercalate, intersperse, isPrefixOf, isSuffixOf, partition, sortBy, sortOn)
@@ -66,6 +67,7 @@ import qualified Data.IntMap.Strict as IM
 import Cmedit.Pager (PagerDoc(..), pagerStatus)
 import Cmedit.DirView (DirView(..), DirSearch(..))
 import qualified Cmedit.DirView as DV
+import Cmedit.FineFont (fineFont, fineCovers, maxMenuPixels, fitsPixelCap)
 import Cmedit.Rtf (RtfDoc(..))
 import qualified Cmedit.Rtf as Rtf
 import Cmedit.Xlsx (Workbook(..))
@@ -1562,13 +1564,10 @@ dirGrid ed dv =
   let lo = computeLayout ed
   in DV.gridFor dv (loTextTop lo, loTextLeft lo, loTextWidth lo, loTextHeight lo) (edCellPx ed)
 
--- | Do pixels cover the folder view's pictures this frame? The terminal draws
--- them, and nothing is over the grid (a menu, a dialog, a context menu, a
--- picker, a load): then the cells under each picture are blank and the driver
--- places a picture on every visible tile ('Cmedit.App.dirOverlay'); otherwise
--- each picture is its one-cell glyph. Mirrored by the driver exactly.
-dirOverlayActive :: Editor -> Bool
-dirOverlayActive ed = case edDirView ed of
+-- | Can the folder view draw pixel overlays right now, ignoring any open
+-- context menu?
+dirPixelsReady :: Editor -> Bool
+dirPixelsReady ed = case edDirView ed of
   Nothing -> False
   Just _ ->
     let lo = computeLayout ed
@@ -1580,9 +1579,59 @@ dirOverlayActive ed = case edDirView ed of
          && not (edSearchMode ed)
          && not (searchViewActive ed)
          && isNothing (edDialog ed)
-         && isNothing (edCtxMenu ed)
          && isNothing (edLoading ed)
          && loTextWidth lo > 0 && loTextHeight lo > 0
+
+-- | Cell rectangle @(row, col, wCells, hCells)@ and pixel dimensions
+-- @(wPx, hPx, cw, ch)@ for the folder view's graphical context menu, or
+-- 'Nothing' when the menu should be drawn as a cell menu instead. Only menus
+-- opened from the folder view itself ('edOpsFromDir') are graphical; the
+-- explorer's and terminal panel's menus stay cell menus. Shared by
+-- 'dirPixelCtxMenu' and 'Cmedit.DirOverlay.ctxMenuSpec' so 'Cmedit.Render'
+-- never suppresses the cell menu unless the picture can actually be drawn.
+dirPixelCtxGeom :: Editor -> Maybe ((Int, Int, Int, Int), (Int, Int, Int, Int))
+dirPixelCtxGeom ed = do
+  guard (dirPixelsReady ed && edOpsFromDir ed && cfgFolderFont (edConfig ed) && isJust fineFont)
+  dv <- edDirView ed
+  cm <- edCtxMenu ed
+  guard (all entryCovered (cxEntries cm))
+  let (rows, cols) = edSize ed
+      (y0, x0, h0, innerW) = ctxMenuGeom ed cm
+      wCells = min (max 0 (cols - x0)) (innerW + 2)
+      hCells = min (max 0 (rows - y0)) h0
+  guard (y0 >= 0 && x0 >= 0 && wCells > 0 && hCells > 0)
+  let g = dirGrid ed dv
+      (cw, ch) = DV.grCellPx g
+  guard (cw > 0 && ch > 0)
+  guard (fitsPixelCap maxMenuPixels wCells cw && fitsPixelCap maxMenuPixels hCells ch)
+  let wPx = wCells * cw
+      hPx = hCells * ch
+  guard (fitsPixelCap maxMenuPixels wPx hPx)
+  pure ((y0, x0, wCells, hCells), (wPx, hPx, cw, ch))
+  where
+    entryCovered CtxSep = True
+    entryCovered (CtxItem l h _) = fineCovers (T.unpack l) && fineCovers (T.unpack h)
+
+-- | Is the open context menu drawn as a graphical picture in CMeDit Fine
+-- over the folder view rather than cell box-drawing characters? Follows
+-- @folder-font@ ('cfgFolderFont') and 'dirPixelCtxGeom': only menus opened
+-- from the folder view itself, and only when the menu fits within
+-- 'maxMenuPixels' and Fine covers every glyph, draw as pictures; otherwise
+-- the cell menu draws as before.
+dirPixelCtxMenu :: Editor -> Bool
+dirPixelCtxMenu = isJust . dirPixelCtxGeom
+
+-- | Do pixels cover the folder view's pictures this frame? The terminal draws
+-- them, and nothing cell-based is over the grid (a menu bar dropdown, a
+-- dialog, a picker, a load, or a cell-mode context menu): then the cells
+-- under each picture are blank and the driver places a picture on every
+-- visible tile ('Cmedit.DirOverlay.dirOverlay'); otherwise each picture is
+-- its one-cell glyph. While a graphical context menu ('dirPixelCtxMenu') is
+-- open over the folder view, pixels stay active and the menu itself is drawn
+-- as a picture above the tiles. Mirrored by the driver exactly.
+dirOverlayActive :: Editor -> Bool
+dirOverlayActive ed =
+  dirPixelsReady ed && (isNothing (edCtxMenu ed) || dirPixelCtxMenu ed)
 
 -- | The driver's half of 'imageOverlayActive': is a pixel placement /wanted/
 -- (the terminal can draw pixels and the image is the unobstructed content)?

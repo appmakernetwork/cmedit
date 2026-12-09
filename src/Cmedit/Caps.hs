@@ -15,6 +15,7 @@ module Cmedit.Caps
   , renderCapsOf
     -- * Reply payload parsing (used by the input parser)
   , parseOscColor
+  , parseOscPalette
     -- * Policy helpers
   , isDarkRgb
   , supportsUndercurl
@@ -22,7 +23,8 @@ module Cmedit.Caps
   , repProbeResult
   ) where
 
-import Data.Char (isHexDigit, digitToInt, toLower)
+import Data.Char (isDigit, isHexDigit, digitToInt, toLower)
+import qualified Data.IntMap.Strict as IM
 import Data.List (isInfixOf, isPrefixOf)
 import Data.Word (Word8)
 
@@ -38,6 +40,7 @@ data TermCaps = TermCaps
   , tcRep       :: !Bool           -- ^ REP confirmed working by the cursor-position probe.
   , tcVersion   :: !(Maybe String) -- ^ XTVERSION reply, for the fingerprint and diagnostics.
   , tcPixelMouse :: !Bool          -- ^ DECRQM said the terminal can switch SGR-Pixels mouse reports (mode 1016: state 1 or 2), so image edit mode may ask for them.
+  , tcPalette   :: !(IM.IntMap (Word8, Word8, Word8)) -- ^ ANSI palette replies (OSC 4, indices 0..15).
   } deriving (Eq, Show)
 
 defaultCaps :: TermCaps
@@ -50,6 +53,7 @@ defaultCaps = TermCaps
   , tcRep       = False
   , tcVersion   = Nothing
   , tcPixelMouse = False
+  , tcPalette   = IM.empty
   }
 
 -- | Fold one terminal reply into the capability record. Replies that carry
@@ -73,6 +77,9 @@ applyReply rep caps = case rep of
   TrCursorPos r c -> case repProbeResult r c of
                        Just ok -> caps { tcRep = ok }
                        Nothing -> caps
+  TrPaletteColor i r g b
+    | i >= 0 && i <= 15 -> caps { tcPalette = IM.insert i (r, g, b) (tcPalette caps) }
+    | otherwise         -> caps
   _               -> caps
 
 -- | The slice of 'TermCaps' the pure escape emitter needs.
@@ -106,6 +113,20 @@ parseOscColor s0
           in Just (fromIntegral ((v * 255 + m `div` 2) `div` m))
       | otherwise = Nothing
       where n = length ds
+
+-- | Parse an OSC 4 palette reply payload (the part after @"4;"@):
+-- @<idx>;<colour>@, accepting only ANSI indices @0..15@ and any colour
+-- 'parseOscColor' accepts. Hostile or malformed payloads return 'Nothing',
+-- never an exception.
+parseOscPalette :: String -> Maybe (Int, Word8, Word8, Word8)
+parseOscPalette s = case break (== ';') s of
+  (idxStr, ';' : val)
+    | not (null idxStr), length idxStr <= 2, all isDigit idxStr ->
+        let idx = foldl (\a c -> a * 10 + digitToInt c) 0 idxStr
+        in if idx >= 0 && idx <= 15
+             then (\(r, g, b) -> (idx, r, g, b)) <$> parseOscColor val
+             else Nothing
+  _ -> Nothing
 
 splitOn :: Char -> String -> [String]
 splitOn sep s = case break (== sep) s of

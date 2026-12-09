@@ -33,7 +33,9 @@ icon or a thumbnail over the file's name. Plan 0047. Pixel terminals only
 
 ## Hub
 - `handleDirViewKey` is the `FEdit` handler (before the image view's).
-  Arrows/PgUp/PgDn/Home/End move the selection; Enter/click activates (a
+  Arrows/PgUp/PgDn/Home/End move the selection; a click selects; Enter or
+  a double click on the selected tile (`meClicks` >= 2, counted by the
+  driver on the same cell) activates (a
   folder or the parent tile moves the view, `dirViewGo`; a file is
   `EffOpen`, the folder view stays behind it); Backspace/Alt+Up go up;
   letters are type-ahead; `.` hidden; `+`/`-`/Ctrl+wheel zoom; F5
@@ -81,12 +83,19 @@ icon or a thumbnail over the file's name. Plan 0047. Pixel terminals only
   selects the folder when it is under the workspace root.
 
 ## Pixels (`Cmedit.DirOverlay`, driver state)
-- `dirOverlayActive` (EditorState) mirrors the driver: pixels, nothing over
-  the grid (menu, dialog, context menu, picker, load), and on sixel a known
-  cell size. While it holds, the picture boxes are blank cells and the
-  driver places a picture on **every** visible tile (the icon until a
-  thumbnail exists); otherwise the boxes are the kind's glyph on a block of
-  its colour.
+- `dirOverlayActive` (EditorState) mirrors the driver: pixels, nothing
+  cell-based over the grid (menu bar dropdown, dialog, picker, load, or a
+  cell-mode context menu), and on sixel a known cell size. While it holds,
+  the picture boxes are blank cells and the driver places a picture on
+  **every** visible tile (the icon until a thumbnail exists); otherwise the
+  boxes are the kind's glyph on a block of its colour. When a context menu
+  opened from the folder view itself (`edOpsFromDir`) is open and
+  `dirPixelCtxMenu` holds (pixels ready, `folder-font = fine`, Fine covers
+  every label/hint, and the clipped pixel box fits within `maxMenuPixels`),
+  `dirOverlayActive` stays true so tiles and labels remain pictures and the
+  context menu itself is drawn as a picture. Context menus opened from the
+  explorer or the terminal panel stay cell menus and turn `dirOverlayActive`
+  off while open so tiles cannot cover them.
 - kitty: each distinct picture (an icon per kind and box size, a thumbnail
   per file and box) is uploaded once under an id in `dirFirstId..`, then
   placed per tile with `kittyPlaceCells` (placement id = slot, scaled to
@@ -119,10 +128,36 @@ icon or a thumbnail over the file's name. Plan 0047. Pixel terminals only
   cell labels (`DirView.labelLines`/`splitLabelBy`, measured in pixels by
   `labelWidth`); folders are bold (a synthetic second pass). kitty gets a
   transparent picture over the tile's cells; sixel an opaque one on the
-  terminal's background (`ddTermBg` from the OSC 11 reply, else the xterm
-  palette guess in `termRGB`). The `LabelSpec` is the cache key
+  terminal's background (`ddTermBg` from the OSC 11 reply and `tcPalette`
+  from OSC 4 replies for ANSI 0..15, else the xterm palette fallback in
+  `termRGB`). The `LabelSpec` is the cache key
   (`ddLabels`, LRU, `maxLabelCache`); placement ids are the slot plus
   `labelSlot0`. Names Fine cannot set stay terminal text.
+- Graphical context menu (`dirPixelCtxGeom`, `dirPixelCtxMenu`,
+  `DirOverlay.ctxMenuSpec`, `FineFont.renderMenu`): applies only to context
+  menus opened from the folder view (`edOpsFromDir`); the explorer's and
+  terminal panel's context menus remain cell menus (turning
+  `dirOverlayActive` off while open). Follows `folder-font`
+  (`cfgFolderFont`, default `fine`); with `folder-font = terminal`, on
+  non-pixel terminals, if Fine lacks a glyph, or if the clipped pixel box is
+  empty or exceeds `maxMenuPixels`, `dirPixelCtxGeom` returns `Nothing`
+  (shared by `dirPixelCtxMenu` and `ctxMenuSpec`) and the cell menu draws as
+  before. Covers the exact `ctxMenuGeom` cell rectangle so hit-testing,
+  keyboard navigation and `CtxMenu` stay unchanged (`Render` suppresses
+  `drawCtxMenu` while `dirPixelCtxMenu` holds). Rendered via `renderScene`
+  in hinted Fine (`labelPpem`) on the `resolvedTheme` palette (resolved with
+  the terminal's OSC 4 ANSI palette in `tcPalette` and OSC 11 background in
+  `ddTermBg`) with rounded corners, a subtle 1px border, soft shadow
+  (`FeDropShadow`), rounded selection accent bar, right-aligned dimmer hints
+  and hairline separators; `MenuSpec` is the pure `Eq`/`Ord` cache key.
+  kitty uploads under `menuFirstId..menuLastId` (`2500000000..2600000000`,
+  `maxMenuResident` LRU) and places with `kittyPlaceCellsZ` at `menuSlot`
+  (`200000`) on layer `menuZ = 1` above tiles and text, deleting the
+  placement on close without touching tile placements; sixel renders
+  opaquely onto the panel ground (`ddTermBg`/`termRGB`), paints after tiles,
+  re-paints whenever an underlying tile updates or any cell inside its box
+  changed in the diff (`Render.rectChanged`), and returns previous tile and
+  menu boxes as damage on close, move, or wipe (sixel has no delete-all).
 - Freshness: `pollFs` re-lists every open folder view's folder whose mtime
   moved (`drvDirViewMtimes`, apart from the explorer's map).
 

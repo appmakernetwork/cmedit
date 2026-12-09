@@ -129,6 +129,7 @@ data Key
 -- the same way it ignores 'KFocus'.
 data TermReply
   = TrBgColor !Word8 !Word8 !Word8 -- ^ OSC 11 reply: the terminal's background colour (8-bit per channel).
+  | TrPaletteColor !Int !Word8 !Word8 !Word8 -- ^ OSC 4 reply: ANSI palette index (0..15) and its 8-bit RGB colour.
   | TrDA1 ![Int]                   -- ^ Primary device attributes (CSI ? .. c): advertised feature params.
   | TrTermVersion !String          -- ^ XTVERSION reply (DCS > | text ST): terminal name/version.
   | TrCellPx !Int !Int             -- ^ XTWINOPS 16 reply (CSI 6;h;w t): one cell's (height, width) in pixels.

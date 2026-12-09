@@ -10,20 +10,24 @@ module DirViewSpec (dirViewSpec) where
 
 import qualified Data.Array as A
 import qualified Data.ByteString as BS
+import qualified Data.IntMap.Strict as IM
 import Data.List (isInfixOf)
 import Data.Maybe (isJust, isNothing)
 import qualified Data.Sequence as Seq
 import qualified Data.Text as T
 
-import Cmedit.ConfigFile (defaultConfig, Config(..))
-import Cmedit.DirOverlay (padCentre)
+import Cmedit.Caps (TermCaps(..), defaultCaps)
+import Cmedit.ConfigFile (defaultConfig, Config(..), ThemeName(..))
+import Cmedit.DirOverlay (DirDrv(..), newDirDrv, dirOverlay, padCentre, ctxMenuSpec, termRGB)
+import Cmedit.FineFont (LabelLine(..), LabelSpec(..), MenuRow(..), MenuSpec(..), fitsPixelCap, renderLabel, renderMenu)
 import Cmedit.DirView (Grid(..), Crumb(..), Header(..))
 import qualified Cmedit.DirView as DV
 import Cmedit.Editor
 import Cmedit.EditorState (CtxMenu(..), CtxEntry(..), CtxAction(..), Layout(..), computeLayout)
+import Cmedit.EditorTerm (openTermCtxMenu)
 import Cmedit.Icons (IconKind(..))
 import Cmedit.Menu (MenuEntry(..), MenuAction(..))
-import Cmedit.Render (Screen(..), renderEditor, splitLabel, dirPixelLabel)
+import Cmedit.Render (Screen(..), renderEditor, rectChanged, splitLabel, dirPixelLabel)
 import Cmedit.Types
 
 dirViewSpec :: (String -> Bool -> IO ()) -> IO ()
@@ -39,6 +43,7 @@ dirViewSpec check = do
   fenceTests check
   renderTests check
   padTests check
+  gfxCtxMenuTests check
 
 -- A small folder: two directories, four files, one hidden.
 listing :: [(FilePath, Bool, Maybe Integer)]
@@ -220,8 +225,12 @@ keyTests check = do
     (selName (pressE (KChar 'm') withView) == Just "main.hs")
   check "keys: typing never reaches the hidden buffer"
     (not (edModified (foldr pressE withView (map KChar "hello" ++ [KTab, KEnter, KDelete noMods]))))
-  let (ed, effs) = press (KMouse (click MBLeft (tileCell 1))) withView
-  check "mouse: a click on a folder tile opens it"
+  let (ed1, effs1) = press (KMouse (click MBLeft (tileCell 1))) withView
+  check "mouse: a single click on a folder tile only selects it"
+    (fmap dvPath (edDirView ed1) == fmap dvPath (edDirView withView)
+     && fmap dvSel (edDirView ed1) == Just 1 && null effs1)
+  let (ed, effs) = press (KMouse ((click MBLeft (tileCell 1)) { meClicks = 2 })) ed1
+  check "mouse: a double click on the selected folder tile opens it"
     (fmap dvPath (edDirView ed) == Just "/w/proj/docs" && not (null effs))
   let wheel = pressE (KMouse (MouseEvent MBWheelDown 10 10 True False noMods 1 Nothing)) withView
   check "mouse: the wheel scrolls (nothing to scroll in a small folder)"
@@ -392,3 +401,143 @@ padTests check = do
     (padCentre 4 4 4 4 (BS.replicate 64 7) == BS.replicate 64 7)
   check "pad: a larger picture is cropped to the box"
     (BS.length (padCentre 6 6 4 4 (BS.replicate 144 9)) == 64)
+
+gfxCtxMenuTests :: (String -> Bool -> IO ()) -> IO ()
+gfxCtxMenuTests check = do
+  let onFile = iterate (pressE (KArrow DRight noMods)) withView !! 3
+      dv = maybe (error "view") id (edDirView onFile)
+      g = dirGrid onFile dv
+      (r, c, _, _) = maybe (0, 0, 0, 0) id (DV.tileRect g 0 3)
+      edOpen = pressE (KMouse (click MBRight (r + 1, c + 2))) onFile
+      edDown = pressE (KArrow DDown noMods) edOpen
+      screenText scr = [ cellChar ch | ch <- A.elems (scrCells scr) ]
+      txtOpen = screenText (renderEditor edOpen)
+  check "ctx-gfx: inactive with no context menu open"
+    (not (dirPixelCtxMenu withView) && isNothing (ctxMenuSpec withView True IM.empty Nothing))
+  check "ctx-gfx: pixel terminal keeps dirOverlayActive on while context menu is open"
+    (dirOverlayActive edOpen && dirPixelCtxMenu edOpen)
+  check "ctx-gfx: tile boxes stay blank and cell menu is suppressed under graphical menu"
+    (not (any (`elem` txtOpen) ("\x25b0\x25a0" :: String))
+     && not ("main.hs" `isInfixOf` txtOpen)
+     && not ("Duplicate" `isInfixOf` txtOpen)
+     && not ('\9484' `elem` txtOpen))
+  let noPix = edOpen { edGfxCaps = False, edGfxKitty = False }
+  check "ctx-gfx: non-pixel terminal turns overlay off and draws cell context menu"
+    (not (dirOverlayActive noPix) && not (dirPixelCtxMenu noPix)
+     && isNothing (ctxMenuSpec noPix False IM.empty Nothing)
+     && "Duplicate" `isInfixOf` screenText (renderEditor noPix))
+  let termFont = edOpen { edConfig = (edConfig edOpen) { cfgFolderFont = False } }
+  check "ctx-gfx: folder-font = terminal falls back to cell context menu"
+    (not (dirOverlayActive termFont) && not (dirPixelCtxMenu termFont)
+     && isNothing (ctxMenuSpec termFont True IM.empty Nothing)
+     && "Duplicate" `isInfixOf` screenText (renderEditor termFont))
+  let sixOk = edOpen { edGfxKitty = False }
+      sixNoPx = sixOk { edCellPx = Nothing }
+  check "ctx-gfx: sixel with cell size keeps overlay on; without cell size turns off"
+    (dirOverlayActive sixOk && dirPixelCtxMenu sixOk
+     && not (dirOverlayActive sixNoPx) && not (dirPixelCtxMenu sixNoPx))
+  -- Finding 2 & 6: huge cell sizes fall back to the cell menu (never an
+  -- invisible menu that swallows input, and never Int overflow).
+  let hugeCell = setCellPx (2000, 2000) edOpen
+      overflowCell = setCellPx (maxBound, maxBound) edOpen
+  check "ctx-gfx: huge cell size falls back to cell menu"
+    (not (dirPixelCtxMenu hugeCell) && not (dirOverlayActive hugeCell)
+     && isNothing (ctxMenuSpec hugeCell True IM.empty Nothing)
+     && "Duplicate" `isInfixOf` screenText (renderEditor hugeCell))
+  check "ctx-gfx: overflow-sized cell px falls back cleanly without wrapping"
+    (not (dirPixelCtxMenu overflowCell)
+     && isNothing (ctxMenuSpec overflowCell True IM.empty Nothing)
+     && not (fitsPixelCap (4 * 1024 * 1024) (maxBound `div` 2) 4)
+     && isNothing (renderLabel (LabelSpec (maxBound `div` 2) 4 2 12 Nothing [LabelLine "a" (0, 0, 0) False])))
+  -- Finding 3(a): explorer and terminal context menus next to the folder view
+  -- stay cell menus and turn dirOverlayActive off; folder-view menus are graphical.
+  let withExp = explorerStart "/w/proj" listing withView
+      expCtx = pressE (KMouse (click MBRight (3, 4))) withExp
+      afterDirEsc = pressE KEsc edOpen
+      termCtx = openTermCtxMenu 10 10 afterDirEsc
+  check "ctx-gfx: explorer context menu next to folder view is not graphical"
+    (isJust (edCtxMenu expCtx)
+     && not (dirPixelCtxMenu expCtx)
+     && not (dirOverlayActive expCtx)
+     && isNothing (ctxMenuSpec expCtx True IM.empty Nothing)
+     && '\9484' `elem` screenText (renderEditor expCtx))
+  check "ctx-gfx: terminal panel context menu after folder menu is not graphical"
+    (isJust (edCtxMenu termCtx)
+     && not (dirPixelCtxMenu termCtx)
+     && not (dirOverlayActive termCtx)
+     && isNothing (ctxMenuSpec termCtx True IM.empty Nothing)
+     && "New Terminal" `isInfixOf` screenText (renderEditor termCtx))
+  -- Finding 4: OSC 4 palette overrides ANSI indices in termRGB & ctxMenuSpec,
+  -- falling back per index to xterm's table when an index got no reply.
+  let pal4 = IM.singleton 4 (0x81, 0xa2, 0xbe)
+  check "ctx-gfx: termRGB uses OSC 4 palette and falls back per index"
+    (termRGB True pal4 Nothing False Blue == (0x81, 0xa2, 0xbe)
+     && termRGB True pal4 Nothing False (Color256 4) == (0x81, 0xa2, 0xbe)
+     && termRGB True IM.empty Nothing False Blue == (0, 0, 238)
+     && termRGB True pal4 Nothing False White == (229, 229, 229))
+  check "ctx-gfx: ctxMenuSpec selection background follows OSC 4 ANSI blue"
+    (fmap (msSelBg . snd) (ctxMenuSpec edOpen True pal4 Nothing) == Just (0x81, 0xa2, 0xbe)
+     && fmap (msSelBg . snd) (ctxMenuSpec edOpen True IM.empty Nothing) == Just (0, 0, 238))
+  -- Finding 3(b): rectChanged detects underlying cell edits for sixel menus.
+  let scrA = renderEditor edOpen
+      scrB = renderEditor (edOpen { edStatus = "changed status" })
+      stRow = fst (edSize edOpen) - 2
+  check "ctx-gfx: rectChanged distinguishes untouched and repainted rects"
+    (not (rectChanged (2, 2, 10, 5) (Just scrA) scrB)
+     && rectChanged (stRow, 0, 20, 1) (Just scrA) scrB
+     && rectChanged (2, 2, 10, 5) Nothing scrA)
+  -- Finding 1 & 10: sixel dirOverlay returns damage for previous menu + tiles
+  -- even when wiped, emits Nothing (not Just mempty) on teardown, and re-sends
+  -- the sixel menu when underlying cells inside its rect change.
+  do
+    dd <- newDirDrv
+    let sixCaps = defaultCaps { tcSixel = True }
+        noEnc _ _ _ = error "kitty encoder should not run on sixel"
+    (out1, _) <- dirOverlay dd sixCaps sixOk False (const False) noEnc
+    check "ctx-gfx: sixel dirOverlay emits tiles and graphical menu" (isJust out1)
+    (outQuiet, _) <- dirOverlay dd sixCaps sixOk False (const False) noEnc
+    check "ctx-gfx: sixel dirOverlay is quiet when nothing changed" (isNothing outQuiet)
+    (outDirty, _) <- dirOverlay dd sixCaps sixOk False (const True) noEnc
+    check "ctx-gfx: sixel dirOverlay re-sends menu when cells under it changed" (isJust outDirty)
+    let leftView = sixOk { edDirView = Nothing, edCtxMenu = Nothing }
+    (outWipe, dmgWipe) <- dirOverlay dd sixCaps leftView True (const False) noEnc
+    let mRect = fmap fst (ctxMenuSpec sixOk False IM.empty Nothing)
+    check "ctx-gfx: sixel wiped teardown returns Nothing (no cursorFix) and damages old menu + tiles"
+      (isNothing outWipe
+       && length dmgWipe >= 2
+       && maybe False (`elem` dmgWipe) mRect)
+  case (edCtxMenu edOpen, ctxMenuSpec edOpen True IM.empty Nothing, ctxMenuSpec edDown True IM.empty Nothing) of
+    (Just cm, Just (rect, sp1), Just (_, sp2)) -> do
+      let (y0, x0, h, innerW) = ctxMenuGeom edOpen cm
+          (cw, ch) = grCellPx g
+      check "ctx-gfx: menu spec geometry matches ctxMenuGeom cell rectangle"
+        (rect == (y0, x0, innerW + 2, h)
+         && msW sp1 == (innerW + 2) * cw && msH sp1 == h * ch
+         && isNothing (msBg sp1))
+      check "ctx-gfx: moving highlighted row changes MenuSpec"
+        (sp1 /= sp2 && msRows sp1 /= msRows sp2)
+      let edLight = edOpen { edConfig = (edConfig edOpen) { cfgTheme = ThemeFlashbang } }
+          edDark  = edOpen { edConfig = (edConfig edOpen) { cfgTheme = ThemeMidnight } }
+      check "ctx-gfx: theme colours follow resolvedTheme"
+        (fmap (msCardBg . snd) (ctxMenuSpec edLight True IM.empty Nothing)
+         /= fmap (msCardBg . snd) (ctxMenuSpec edDark True IM.empty Nothing))
+      let mSixSp = ctxMenuSpec sixOk False IM.empty (Just (12, 34, 56))
+      check "ctx-gfx: sixel menu spec carries opaque panel background from termBg"
+        (fmap (msBg . snd) mSixSp == Just (Just (12, 34, 56)))
+      case (renderMenu sp1, renderMenu sp2, mSixSp >>= renderMenu . snd) of
+        (Just bs1, Just bs2, Just bsSix) -> do
+          let mid = ((msH sp1 `div` 2) * msW sp1 + (msW sp1 `div` 2)) * 4 + 3
+          check "ctx-gfx: renderMenu produces w*h*4 RGBA bytes and responds to selection"
+            (BS.length bs1 == msW sp1 * msH sp1 * 4
+             && BS.length bs2 == msW sp2 * msH sp2 * 4
+             && bs1 /= bs2)
+          check "ctx-gfx: kitty menu has transparent outer corner and opaque interior"
+            (BS.index bs1 3 < 255 && BS.index bs1 mid == 255)
+          check "ctx-gfx: sixel menu has opaque outer corner"
+            (BS.length bsSix == msW sp1 * msH sp1 * 4 && BS.index bsSix 3 == 255)
+        _ -> check "ctx-gfx: renderMenu returns RGBA bytes" False
+      check "ctx-gfx: renderMenu rejects empty, oversized and overflow specs"
+        (isNothing (renderMenu sp1 { msW = 0 })
+         && isNothing (renderMenu sp1 { msW = 4096, msH = 4096 })
+         && isNothing (renderMenu sp1 { msW = maxBound `div` 2, msH = 4 }))
+    _ -> check "ctx-gfx: ctxMenuSpec returns Just for open menu" False

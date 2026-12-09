@@ -52,6 +52,7 @@ module Cmedit.Ansi
   , popTitle
     -- * Terminal queries (answered via 'Cmedit.Types.TermReply')
   , queryBg
+  , queryPalette
   , queryCellPx
   , queryTextPx
   , queryVersion
@@ -268,6 +269,11 @@ popTitle = csi (string7 "23;0t")
 -- | OSC 11 with a @?@ payload: report the terminal background colour.
 queryBg :: Builder
 queryBg = osc (string7 "11;?")
+
+-- | OSC 4 with a @?@ payload for ANSI palette indices 0..15: report the
+-- terminal's 16-colour palette so pixel overlays match its theme.
+queryPalette :: Builder
+queryPalette = mconcat [ osc (string7 "4;" <> intDec i <> string7 ";?") | i <- [0 .. 15] ]
 
 -- | XTWINOPS 16: report one character cell's size in pixels.
 queryCellPx :: Builder

@@ -34,6 +34,7 @@ module Cmedit.Gfx
   , kittyPlaceAt
   , kittyDeletePlacements
   , kittyPlaceCells
+  , kittyPlaceCellsZ
   , kittyDeletePlacement
   , kittyDeleteImage
   , sixelPlace
@@ -355,6 +356,15 @@ kittyPlaceCells i p (row, col) (cols, rows) =
   moveTo row col
     <> apc (string7 "Ga=p,q=2,C=1,i=" <> intDec i <> string7 ",p=" <> intDec p
               <> string7 ",c=" <> intDec cols <> string7 ",r=" <> intDec rows)
+
+-- | Like 'kittyPlaceCells', placed on layer @z@ (default layer is 0;
+-- positive @z@ draws above tiles and terminal text).
+kittyPlaceCellsZ :: Int -> Int -> (Int, Int) -> (Int, Int) -> Int -> Builder
+kittyPlaceCellsZ i p (row, col) (cols, rows) z =
+  moveTo row col
+    <> apc (string7 "Ga=p,q=2,C=1,i=" <> intDec i <> string7 ",p=" <> intDec p
+              <> string7 ",c=" <> intDec cols <> string7 ",r=" <> intDec rows
+              <> string7 ",z=" <> intDec z)
 
 -- | Remove placement @p@ of image @i@ only.
 kittyDeletePlacement :: Int -> Int -> Builder

@@ -991,7 +991,7 @@ openTermCtxMenu row col ed =
            ++ [ item "Terminal Activity" (if tpFocused (edTerm ed) then "Shift+F9" else "F9") MATermActivity, CtxSep
               , item "New Terminal" "" MANewTerminal
               , item "Close Terminal" "" MACloseTerminal ]
-  in ed { edCtxMenu = Just (CtxMenu row col es 0 0), edStatus = "", edHoverUrl = Nothing }
+  in ed { edCtxMenu = Just (CtxMenu row col es 0 0), edStatus = "", edHoverUrl = Nothing, edOpsFromDir = False }
 
 -- | Shift+F10 in the panel: the header's menu, under the active tab.
 termCtxAtHeader :: Editor -> Editor

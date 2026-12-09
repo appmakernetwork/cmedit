@@ -75,6 +75,8 @@ module Cmedit.Editor
   , folderViewAllowed
   , dirGrid
   , dirOverlayActive
+  , dirPixelCtxGeom
+  , dirPixelCtxMenu
   , activeDocName
   , docName
   , dirViewDisabledActions
@@ -4302,7 +4304,10 @@ dirViewMouse me dv ed
       let dv' = DV.dvSetSel i (unfocus dv)
           ed' = ed { edDirView = Just dv' }
       in case meButton me of
-           MBLeft  -> dirActivate dv' ed'
+           -- one click selects; a double click on the selected tile opens it
+           -- (the driver counts clicks on the same cell, 'meClicks')
+           MBLeft | meClicks me >= 2 && dvSel dv == i -> dirActivate dv' ed'
+                  | otherwise -> noEff ed'
            MBRight -> noEff (openDirCtxMenu (meRow me) (meCol me) True ed')
            _       -> noEff ed'
   -- The empty part of the grid: the folder's own menu.
@@ -4482,7 +4487,7 @@ openImageCtxMenu row col mpt ed0 =
   let ed = clearAnnoHover (annoCommitText ed0)
       es = imageCtxEntries mpt ed
   in if null es then ed
-     else ed { edCtxMenu = Just (CtxMenu row col es 0 0), edStatus = "" }
+     else ed { edCtxMenu = Just (CtxMenu row col es 0 0), edStatus = "", edOpsFromDir = False }
 
 -- | Shift+F10 in image edit mode: open the context menu anchored in the
 -- upper-middle of the picture area.
@@ -4525,7 +4530,7 @@ pasteMenuReady row col clip ed
     || hasSelection ed || isJust (edCtxMenu ed) = ed
   | T.null clip = ed { edStatus = "Clipboard is empty" }
   | otherwise = ed { edCtxMenu = Just (CtxMenu row col [CtxItem "Paste" "Ctrl+V" CxPaste] 0 0)
-                   , edStatus = "", edHoverUrl = Nothing }
+                   , edStatus = "", edHoverUrl = Nothing, edOpsFromDir = False }
 
 -- | Open the Cut/Copy/Paste menu over the text selection, anchored at a
 -- screen cell. Paste replaces the selection, as Ctrl+V does. Cut and Paste
@@ -4535,7 +4540,7 @@ openTextCtxMenu row col ed =
   let es = [ CtxItem "Cut" "Ctrl+X" CxCut | not (edReadOnly ed) ]
            ++ [ CtxItem "Copy" "Ctrl+C" CxCopy ]
            ++ [ CtxItem "Paste" "Ctrl+V" CxPaste | not (edReadOnly ed) ]
-  in ed { edCtxMenu = Just (CtxMenu row col es 0 0), edStatus = "", edHoverUrl = Nothing }
+  in ed { edCtxMenu = Just (CtxMenu row col es 0 0), edStatus = "", edHoverUrl = Nothing, edOpsFromDir = False }
 
 -- Shift+F10: anchor the menu at the caret, kept inside the text area when
 -- the caret has scrolled out of view.

@@ -28,7 +28,7 @@ import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 import qualified Data.Text.Encoding.Error as TEE
 
-import Cmedit.Caps (parseOscColor)
+import Cmedit.Caps (parseOscColor, parseOscPalette)
 import Cmedit.Types
 
 -- | A byte stream with timeout-bounded reads, used by the parser to tell
@@ -196,6 +196,10 @@ parseStringSeq src intro = do
                     ("11", ';' : val) ->
                       maybe (unknown' s) (\(r, g, b) -> KReply (TrBgColor r g b))
                             (parseOscColor val)
+                    -- OSC 4 palette report: "4;idx;rgb:RRRR/GGGG/BBBB" (idx 0..15).
+                    ("4", ';' : rest) ->
+                      maybe (unknown' s) (\(idx, r, g, b) -> KReply (TrPaletteColor idx r g b))
+                            (parseOscPalette rest)
                     _ -> unknown' s
            -- XTVERSION reply: DCS > | name/version ST.
            'P' -> case s of

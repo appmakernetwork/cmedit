@@ -126,6 +126,7 @@ import Cmedit.Image (Image(..), ImgMode(..), JpegSamples(..), decodeImage, decod
 import Cmedit.Render (renderEditor, renderFrame, refreshHighlight, scrollPlan, Screen(..), ScrollHint(..), Theme(..), defaultTheme, lightTheme, themeFor, FileKind(..), fileKind, expandLineCells)
 import Cmedit.ConfigFile (ThemeName(..), defaultConfig)
 import Cmedit.Ansi (styleSgr, styleSgrWith)
+import qualified Data.IntMap.Strict as IM
 import Cmedit.Caps
 import Cmedit.Gfx (base64B, sixelEncode, gfxFit, kittyPlace)
 import qualified Data.ByteString.Builder as BB
@@ -5574,6 +5575,17 @@ main = do
   checkEq "osc color: 8-bit rgb"  (parseOscColor "rgb:ff/80/00") (Just (255, 128, 0))
   checkEq "osc color: hash form"  (parseOscColor "#102030") (Just (16, 32, 48))
   checkEq "osc color: junk"       (parseOscColor "cmyk:1/2/3") Nothing
+  checkEq "osc palette: 16-bit rgb" (parseOscPalette "4;rgb:8181/a2a2/bebe") (Just (4, 0x81, 0xa2, 0xbe))
+  checkEq "osc palette: 8-bit rgb"  (parseOscPalette "15;rgb:ff/80/00") (Just (15, 255, 128, 0))
+  checkEq "osc palette: idx 0 hash" (parseOscPalette "0;#102030") (Just (0, 16, 32, 48))
+  checkEq "osc palette: idx 16 out of range" (parseOscPalette "16;rgb:ff/00/00") Nothing
+  checkEq "osc palette: negative idx" (parseOscPalette "-1;rgb:ff/00/00") Nothing
+  checkEq "osc palette: huge idx" (parseOscPalette "999999999999999999999;rgb:ff/00/00") Nothing
+  checkEq "osc palette: non-digit idx" (parseOscPalette "4a;rgb:ff/00/00") Nothing
+  checkEq "osc palette: missing color" (parseOscPalette "4") Nothing
+  checkEq "osc palette: empty color" (parseOscPalette "4;") Nothing
+  checkEq "osc palette: junk color" (parseOscPalette "4;cmyk:1/2/3") Nothing
+  checkEq "osc palette: trailing junk" (parseOscPalette "4;rgb:ff/00/00;extra") Nothing
   check "bg luminance verdicts" (isDarkRgb 30 42 59 && not (isDarkRgb 250 250 240))
   checkEq "rep probe: col 5 = supported"   (repProbeResult 1 5) (Just True)
   checkEq "rep probe: col 3 = ignored"     (repProbeResult 1 3) (Just False)
@@ -5586,13 +5598,37 @@ main = do
   check "caps: unknown terminal keeps portable defaults"
         (let mystery = applyReply (TrTermVersion "MysteryTerm 1.0") defaultCaps
          in not (tcUndercurl mystery) && not (tcSixel mystery)
-              && not (tcKittyGfx mystery) && not (tcRep mystery))
+              && not (tcKittyGfx mystery) && not (tcRep mystery)
+              && IM.null (tcPalette mystery))
+  let palCaps = foldl (flip applyReply) defaultCaps
+        [ TrPaletteColor 4 0x81 0xa2 0xbe
+        , TrPaletteColor 0 0x1d 0x1f 0x21
+        , TrPaletteColor 16 0xff 0x00 0x00
+        , TrPaletteColor (-1) 0x00 0xff 0x00
+        , TrPaletteColor 4 0x55 0x66 0x77 ]
+  check "caps fold: OSC 4 stores 0..15, ignores out-of-range, overwrites existing"
+        (IM.lookup 0 (tcPalette palCaps) == Just (0x1d, 0x1f, 0x21)
+         && IM.lookup 4 (tcPalette palCaps) == Just (0x55, 0x66, 0x77)
+         && IM.notMember 16 (tcPalette palCaps)
+         && IM.notMember (-1) (tcPalette palCaps)
+         && IM.size (tcPalette palCaps) == 2)
 
   -- Reply parsing (the byte streams real terminals answer with) --------------
   kBg <- parseBytes (bytesOf "\ESC]11;rgb:1e1e/2a2a/3b3b\a")
   checkEq "parse OSC 11 reply (BEL)" kBg (KReply (TrBgColor 30 42 59))
   kBg2 <- parseBytes (bytesOf "\ESC]11;rgb:ffff/ffff/ffff\ESC\\")
   checkEq "parse OSC 11 reply (ST)" kBg2 (KReply (TrBgColor 255 255 255))
+  kPal1 <- parseBytes (bytesOf "\ESC]4;4;rgb:8181/a2a2/bebe\a")
+  checkEq "parse OSC 4 reply (16-bit BEL)" kPal1 (KReply (TrPaletteColor 4 0x81 0xa2 0xbe))
+  kPal2 <- parseBytes (bytesOf "\ESC]4;15;rgb:ff/80/00\ESC\\")
+  checkEq "parse OSC 4 reply (8-bit ST)" kPal2 (KReply (TrPaletteColor 15 255 128 0))
+  kPalBad1 <- parseBytes (bytesOf "\ESC]4;16;rgb:ff/00/00\a")
+  kPalBad2 <- parseBytes (bytesOf "\ESC]4;abc;rgb:ff/00/00\a")
+  kPalBad3 <- parseBytes (bytesOf "\ESC]4;4;notacolor\ESC\\")
+  let isNonEmptyUnknown (KUnknown xs) = not (null xs)
+      isNonEmptyUnknown _             = False
+  check "parse OSC 4 malformed replies become non-empty KUnknown"
+        (isNonEmptyUnknown kPalBad1 && isNonEmptyUnknown kPalBad2 && isNonEmptyUnknown kPalBad3)
   kDa <- parseBytes (bytesOf "\ESC[?62;4;22c")
   checkEq "parse DA1 reply" kDa (KReply (TrDA1 [62, 4, 22]))
   kCpr <- parseBytes (bytesOf "\ESC[?1;5R")

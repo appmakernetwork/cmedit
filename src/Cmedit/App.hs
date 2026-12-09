@@ -923,7 +923,7 @@ enterScreen ed = do
            -- every terminal answers). Replies arrive interleaved with keys
            -- and are decoded to KReply events; a terminal that answers none
            -- of them simply keeps every fallback behaviour.
-           <> queryBg <> queryCellPx <> queryTextPx <> queryVersion
+           <> queryBg <> queryPalette <> queryCellPx <> queryTextPx <> queryVersion
            <> kittyGfxProbe <> kittyZlibProbe <> repProbe <> queryPixelMouse <> queryKittyKeys <> queryDA1
   hFlush stdout
 
@@ -2310,7 +2310,7 @@ eventLoop editorRef prevRef titleRef q drv _src = do
         writeIORef (drvFocused drv) f
         when f $ do
           void (pollFs drv editorRef)
-          emit queryBg
+          emit (queryBg <> queryPalette)
           hFlush stdout
         ed <- readIORef editorRef
         let (ed1, effs) = update (KFocus f) ed
@@ -2365,8 +2365,13 @@ applyTerminalPixels ed = do
   let (rows, cols) = edSize ed
   pure $ case mpx of
     Just (x, y) | rows > 0, cols > 0, x >= cols, y >= rows ->
-      setCellPx (x `div` cols, y `div` rows) ed
+      setCellPx (min maxCellPx (x `div` cols), min maxCellPx (y `div` rows)) ed
     _ -> ed
+
+-- | Upper bound on a reported cell size in pixels (guards against hostile
+-- XTWINOPS replies and integer overflow in pixel-buffer calculations).
+maxCellPx :: Int
+maxCellPx = 512
 
 -- | Fold a terminal reply into the capability record and, where it carries
 -- editor-visible state (background colour, pixel geometry), the editor.
@@ -2389,15 +2394,16 @@ applyReplyIO drv editorRef rep = do
     TrBgColor r g b -> do
       modifyIORef' editorRef (setDetectedDark (isDarkRgb r g b))
       -- the folder view's opaque (sixel) labels paint the default background
-      writeIORef (ddTermBg (drvDir drv)) (Just (r, g, b))
+      writeIORef (ddTermBg (drvDir drv)) $! Just (r, g, b)
     -- Cell pixel size, directly (XTWINOPS 16) …
-    TrCellPx h w | w > 0 && h > 0 -> modifyIORef' editorRef (setCellPx (w, h))
+    TrCellPx h w | w > 0 && h > 0 ->
+      modifyIORef' editorRef (setCellPx (min maxCellPx w, min maxCellPx h))
     -- … or derived from the text-area size (XTWINOPS 14) when nothing better
     -- is known (the ioctl and the 16t reply both take precedence).
     TrTextPx h w -> modifyIORef' editorRef $ \ed ->
       let (rows, cols) = edSize ed
       in if isNothing (edCellPx ed) && rows > 0 && cols > 0 && w >= cols && h >= rows
-           then setCellPx (w `div` cols, h `div` rows) ed
+           then setCellPx (min maxCellPx (w `div` cols), min maxCellPx (h `div` rows)) ed
            else ed
     -- Once kitty graphics is confirmed, probe whether the terminal shares
     -- local shared memory / temp storage with us (i=32). Never sent to
@@ -6390,6 +6396,7 @@ renderNow drv editorRef prevRef titleRef = do
   -- cells repainted first, like the single picture's.
   dirBatch <- beginGfxBatch drv
   (dirPart, dirDmg) <- dirOverlay (drvDir drv) caps ed wiped
+                         (\r -> rectChanged r prev scr)
                          (\bs _ _ -> encodeKittyFrame drv dirBatch caps bs ZlibUntried)
   stripSixAfter <- soSixBox <$> readIORef (vdrStrip (drvVec drv))
   -- A sixel picture re-placed over other cells (smaller after a crop or a

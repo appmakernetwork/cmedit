@@ -27,13 +27,16 @@
   to exact `ColorRGB`/`Color256`. Checked by `test/RenderCacheSpec.hs`.
 
 ## Probes (`App.enterScreen`, `Cmedit.Input`, `Caps.applyReply`)
-- Sent: OSC 11, XTWINOPS 14/16, XTVERSION, kitty query, REP probe (2 chars
-  + `REP 2` + DECXCPR; cursor column tells), DECRQM `?1016$p` (SGR-Pixels
-  mouse), DA1 last as fence.
+- Sent: OSC 11, OSC 4 (`0..15`, `Ansi.queryPalette`, also re-queried on
+  focus-in beside OSC 11), XTWINOPS 14/16, XTVERSION, kitty query, REP probe
+  (2 chars + `REP 2` + DECXCPR; cursor column tells), DECRQM `?1016$p`
+  (SGR-Pixels mouse), DA1 last as fence.
 - `Input` decodes OSC/DCS/APC, `?`-CSI `R`/`c`, CSI `t` into `KReply
   TermReply`; `applyBatch` eats them like `KFocus`. `applyReply` →
-  `drvCaps :: TermCaps`; background and cell px go to `setDetectedDark`/
-  `setCellPx`.
+  `drvCaps :: TermCaps` (including `tcPalette` from bounded OSC 4 replies
+  for indices `0..15`, parsed by `Caps.parseOscPalette`, with per-index
+  xterm fallback when silent); background and cell px (clamped to `maxCellPx`)
+  go to `setDetectedDark`/`setCellPx`.
 - Rule: ignorable output (OSC hints, private modes, title stack) is
   unconditional; corruptible output (REP, SGR colon forms, pixels) needs a
   probe reply or the `supportsUndercurl` whitelist. Never regress a dumb

@@ -13,6 +13,7 @@ module Cmedit.Render
   , renderEditorCached
   , renderFrame
   , damageRect
+  , rectChanged
   , scrollPlan
   , refreshHighlight
   , Theme(..)
@@ -1010,7 +1011,7 @@ renderEditorCore mrc ed = runST $ do
   when (edFocus ed == FDefPick) $ maybe (pure ()) (\dp -> drawDefPick th ed dp arr) (edDefPick ed)
   when (edFocus ed == FQuickOpen) $ maybe (pure ()) (\qo -> drawQuickOpen th ed qo arr) (edQuickOpen ed)
   when (edFocus ed == FEdit) $ maybe (pure ()) (\cp -> drawComplete th ed cp arr) (edComplete ed)
-  maybe (pure ()) (\cm -> drawCtxMenu th ed cm arr) (edCtxMenu ed)
+  maybe (pure ()) (\cm -> unless (dirPixelCtxMenu ed) (drawCtxMenu th ed cm arr)) (edCtxMenu ed)
   maybe (pure ()) (\ld -> drawLoading th ed lo ld arr) (edLoading ed)
   -- Forced-background themes remap every cell onto their palette (see
   -- 'thRemap'); dark/light skip this entirely. Share the single remapped
@@ -3908,6 +3909,27 @@ damageRect (top, left, w, h) scr
     c0 = max 0 left; c1 = min sw (left + w)
     idxs = [ r * sw + c | r <- [r0 .. r1 - 1], c <- [c0 .. c1 - 1] ]
     damaged = blankCell { cellChar = '\x01' }
+
+-- | Did any cell inside @(top, left, w, h)@ change between @mprev@ and @cur@
+-- (including a bridged diff span or hardware scroll overlapping the box)?
+-- Used by the sixel menu overlay to re-send its pixels whenever the diff is
+-- about to repaint cells beneath it.
+rectChanged :: (Int, Int, Int, Int) -> Maybe Screen -> Screen -> Bool
+rectChanged (top, left, w, h) mprev cur
+  | w <= 0 || h <= 0 = False
+  | otherwise = case mprev of
+      Nothing -> True
+      Just p
+        | scrW p /= scrW cur || scrH p /= scrH cur
+            || not (screenCovers p && screenCovers cur) -> True
+        | Just (sTop, sBot, _, _) <- scrollPlan p cur
+        , r0 <= sBot && r1 > sTop -> True
+        | otherwise ->
+            any (\r -> any (\(a, e) -> a < c1 && e >= c0) (rowSpans p cur r))
+                [r0 .. r1 - 1]
+  where
+    r0 = max 0 top; r1 = min (scrH cur) (top + h)
+    c0 = max 0 left; c1 = min (scrW cur) (left + w)
 
 -- | Decide whether to turn this frame transition into a hardware scroll:
 -- when both frames carry matching hints with a plausible shift, build the

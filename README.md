@@ -680,7 +680,7 @@ are in [`docs/architecture/`](docs/architecture/README.md).
 | `Cmedit.Svg` (+ `SvgTree`, `SvgCss`, `SvgPath`) | SVG → scene: the element tree, CSS cascade, paths, paint servers, text layout; plus the font/image pre-pass |
 | `Cmedit.Font` (+ `FontTT`, `FontCFF`, `FontT1`, `FontCore`) | TrueType/OpenType/CFF/Type 1 font programs → glyph outlines |
 | `Cmedit.FontHint` | TrueType bytecode interpreter (FreeType v40 grey semantics, y only): hinted outlines at a pixel size |
-| `Cmedit.FineFont` (+ `FontFineData`) | CMeDit Fine, the editor's own reading face embedded in the binary; the folder view's label pictures |
+| `Cmedit.FineFont` (+ `FontFineData`) | CMeDit Fine, the editor's own reading face embedded in the binary; the folder view's label and context-menu pictures |
 | `Cmedit.FontSys` | Which installed font file substitutes for a requested family (pure ranking) |
 | `Cmedit.FontProvider` | Driver-side system-font discovery and a bounded on-demand font cache; the SVG `Face` adapter (and the PDF page view's font source) |
 | `Cmedit.VecView` | The vector-picture view model: virtual pixel grid, crop → device matrix, exact-size rasters, render keys |

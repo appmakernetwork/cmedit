@@ -23,10 +23,25 @@ capability replies of pty_imageedit.py) and checks:
      in the folder view expands both in the explorer (deep.txt appears in
      the panel) and selects beta there: Ctrl+B moves the keys to the
      explorer and Enter collapses beta (deep.txt goes) and expands it again.
+  f. dblclick: kitty, folder-font = terminal; a click on a folder tile
+     selects it (the status bar's position moves) and stays put, two clicks
+     far apart do too, and a double click goes into the folder.
+  g. ctxmenu_gfx: kitty, folder-font = fine (default); right-clicking a tile
+     keeps all tile/label placements intact (none deleted), uploads and
+     places the graphical context menu on layer z=1 under its own id range,
+     re-places on Down arrow, and deletes the menu placement on Esc.
+  h. ctxmenu_sixel: sixel, folder-font = fine (default); right-clicking a
+     tile paints the context menu as a sixel without cell-menu text, Down
+     repaints only the menu sixel, and Esc returns damage that re-sends
+     the tiles underneath with no pixels left outside the grid.
+
+Scenarios that find tiles by their label text run with folder-font =
+terminal; with CMeDit Fine the labels are pictures.
 
 Scratch homes go under ~/.cache/cmedit-work (/tmp is RAM).
 """
 
+import base64
 import os
 import re
 import shutil
@@ -44,9 +59,15 @@ import pty_imageedit as ie  # noqa: E402
 WORK = os.path.expanduser("~/.cache/cmedit-work")
 ROWS, COLS = ie.ROWS, ie.COLS
 FIRST_ID = 3000000000
+MENU_FIRST_ID = 2500000000
+MENU_LAST_ID = 2600000000
+MENU_SLOT = 200000
 
 UPLOAD = re.compile(rb"\x1b_Ga=t,f=32,(?:t=.,)?q=2,i=(\d+)")
 PLACE = re.compile(rb"\x1b_Ga=p,q=2,C=1,i=(\d+),p=(\d+),c=(\d+),r=(\d+)")
+PLACE_MENU = re.compile(rb"\x1b_Ga=p,q=2,C=1,i=(\d+),p=(\d+),c=(\d+),r=(\d+),z=(\d+)")
+CUP_PLACE = re.compile(rb"\x1b\[(\d+);(\d+)H\x1b_Ga=p,q=2,C=1,i=(\d+),p=(\d+),c=(\d+),r=(\d+)")
+CUP_SIXEL = re.compile(rb"\x1b\[(\d+);(\d+)H\x1bP[0-9;]*q")
 UNPLACE = re.compile(rb"\x1b_Ga=d,d=i,q=2,i=(\d+),p=(\d+)")
 SIXEL = re.compile(rb"\x1bP[0-9;]*q")
 
@@ -62,6 +83,25 @@ F10 = b"\x1b[21~"
 def new_home():
     os.makedirs(WORK, exist_ok=True)
     return tempfile.mkdtemp(prefix="cmedit-folderview-", dir=WORK)
+
+
+def terminal_font(home):
+    """Labels as terminal text (folder-font = terminal), for scenarios that
+    find tiles by their label on the screen."""
+    cfg = os.path.join(home, ".config", "cmedit")
+    os.makedirs(cfg, exist_ok=True)
+    with open(os.path.join(cfg, "config"), "w") as f:
+        f.write("folder-font = terminal\n")
+
+
+def tile_label(s, name):
+    """A cell on the grid's label for name: the last occurrence on the
+    screen is the grid's (the explorer's line is left of it)."""
+    for y, row in enumerate(s.screen.grid):
+        x = "".join(row).rfind(name)
+        if x > 30:
+            return (x + 2, y + 1)
+    return None
 
 
 def make_folder(home):
@@ -193,7 +233,8 @@ def scenario_sixel():
         key(s, RIGHT, 0.3)
         ie.wait_quiet(s, 0.6)
         n = len(SIXEL.findall(s.raw, mark))
-        check(1 <= n <= 3, "a selection move re-sent %d sixels" % n)
+        # the two tiles' pictures and, with Fine labels, their label pictures
+        check(1 <= n <= 6, "a selection move re-sent %d sixels" % n)
         covered, _ = ie.sixel_cells(bytes(s.raw), ROWS, COLS)
         # Rows 0..2 are the menu bar, the folder header and the counts line;
         # the last two the status and hint bars: no pixels there.
@@ -235,6 +276,7 @@ def scenario_ctxmenu():
     s = None
     try:
         d = make_folder(home)
+        terminal_font(home)
         s = run_session(home, [d], ie.KITTY_REPLY)
         check(s.until(lambda: has(s, "notes.md") and has(s, "Search"), 20),
               "the folder view never showed")
@@ -265,6 +307,48 @@ def scenario_ctxmenu():
         copy = [n for n in os.listdir(d) if n != "notes.md" and n.startswith("notes")][0]
         check(s.until(lambda: has(s, copy[:10]), 5), "the view does not show %s" % copy)
         print("  duplicated as %s" % copy)
+    except Exception:
+        if s:
+            dump(s)
+        raise
+    finally:
+        if s:
+            s.close()
+        shutil.rmtree(home, ignore_errors=True)
+
+
+def scenario_dblclick():
+    home = new_home()
+    s = None
+    try:
+        d = make_folder(home)
+        terminal_font(home)
+        s = run_session(home, [d], ie.KITTY_REPLY)
+        check(s.until(lambda: has(s, "notes.md") and has(s, "Search"), 20),
+              "the folder view never showed")
+        ie.wait_quiet(s, 0.8)
+        pos = tile_label(s, "alpha")
+        check(pos, "no alpha tile label")
+        x, y = pos
+
+        def click():
+            s.send(b"\x1b[<0;%d;%dM" % (x, y))
+            s.send(b"\x1b[<0;%d;%dm" % (x, y))
+
+        def status():
+            return "".join(s.screen.grid[ROWS - 2])
+
+        inside = lambda: has(s, "proj/alpha")
+        click()
+        check(s.until(lambda: " 2/" in status(), 3),
+              "a click did not select alpha: %r" % status().strip())
+        check(not s.until(inside, 0.8), "a single click went into alpha")
+        click()                          # a second single click, well apart
+        check(not s.until(inside, 0.8), "two slow clicks went into alpha")
+        click()
+        s.pump(0.05)
+        click()
+        check(s.until(inside, 3), "a double click did not go into alpha")
     except Exception:
         if s:
             dump(s)
@@ -317,6 +401,199 @@ def scenario_reveal():
         shutil.rmtree(home, ignore_errors=True)
 
 
+
+def decode_kitty_upload(raw, iid, start=0):
+    """Decode a raw kitty a=t,f=32 RGBA upload for image id iid from raw bytes."""
+    pat = re.compile(
+        rb"\x1b_Ga=t,f=32,q=2,i=%d,s=(\d+),v=(\d+),m=([01]);([^\x1b]*)\x1b\\" % iid)
+    m = pat.search(raw, start)
+    if not m:
+        return None
+    w, h = int(m.group(1)), int(m.group(2))
+    more = m.group(3) == b"1"
+    chunks = [m.group(4)]
+    pos = m.end()
+    cont = re.compile(rb"\x1b_Gm=([01]);([^\x1b]*)\x1b\\")
+    while more:
+        mc = cont.match(raw, pos)
+        if not mc:
+            return None
+        chunks.append(mc.group(2))
+        more = mc.group(1) == b"1"
+        pos = mc.end()
+    rgba = base64.b64decode(b"".join(chunks))
+    return (w, h, rgba)
+
+
+def scenario_ctxmenu_gfx():
+    home = new_home()
+    s = None
+    try:
+        d = make_folder(home)
+        # Reply to OSC 4 index 4 (ANSI Blue) with #81a2be before DA1 so the
+        # graphical menu's highlight bar uses the terminal's palette colour.
+        pal_rgb = (0x81, 0xa2, 0xbe)
+        reply = b"\x1b]4;4;rgb:8181/a2a2/bebe\x1b\\" + ie.KITTY_REPLY
+        s = run_session(home, [d], reply)
+        check(b"\x1b]4;4;?\x07" in s.raw, "startup probes did not query OSC 4 palette")
+        check(s.until(lambda: has(s, "Search") and len(places(s)) >= 4, 20),
+              "the folder view never placed tiles")
+        ie.wait_quiet(s, 0.8)
+        # Locate a non-parent tile placement directly from the kitty stream.
+        tile_pos = None
+        for m in CUP_PLACE.finditer(s.raw):
+            r, c, iid, pid = int(m.group(1)), int(m.group(2)), int(m.group(3)), int(m.group(4))
+            if iid >= FIRST_ID and 2 <= pid < 100000:
+                tile_pos = (c + 1, r + 1)
+                break
+        check(tile_pos, "no tile placement found to right-click")
+        tx, ty = tile_pos
+        # Select the tile first so right-clicking it does not also swap two
+        # label colours for the selection change; then ZERO tile or label
+        # placements may be deleted on right-click.
+        key(s, RIGHT, 0.3)
+        ie.wait_quiet(s, 0.4)
+        mark0 = len(s.raw)
+        s.send(b"\x1b[<2;%d;%dM" % (tx, ty))
+        s.send(b"\x1b[<2;%d;%dm" % (tx, ty))
+        check(s.until(lambda: any(
+            int(m.group(2)) == MENU_SLOT and int(m.group(5)) == 1
+            for m in PLACE_MENU.finditer(s.raw, mark0)), 5),
+            "no graphical context menu placement appeared on right-click")
+        ie.wait_quiet(s, 0.4)
+        tile_unplaces = [m for m in UNPLACE.finditer(s.raw, mark0)
+                         if int(m.group(2)) != MENU_SLOT]
+        check(not tile_unplaces,
+              "tile/label placements were deleted on right-click: %d" % len(tile_unplaces))
+        menu_ups = [iid for iid in uploads(s, mark0)
+                    if MENU_FIRST_ID <= iid < MENU_LAST_ID]
+        check(menu_ups, "no menu image upload in menu id range")
+        dec = decode_kitty_upload(bytes(s.raw), menu_ups[0], mark0)
+        check(dec is not None, "could not decode uploaded kitty menu RGBA")
+        mw, mh, mrgba = dec
+        check(len(mrgba) == mw * mh * 4, "decoded menu RGBA length mismatch")
+        pal_px = bytes([pal_rgb[0], pal_rgb[1], pal_rgb[2], 255])
+        xterm_blue_px = bytes([0, 0, 238, 255])
+        n_pal = sum(1 for off in range(0, len(mrgba), 4) if mrgba[off:off + 4] == pal_px)
+        n_xterm = sum(1 for off in range(0, len(mrgba), 4) if mrgba[off:off + 4] == xterm_blue_px)
+        check(n_pal >= 100 and n_xterm == 0,
+              "menu highlight did not follow OSC 4 palette (osc4_px=%d, xterm_blue_px=%d)" % (n_pal, n_xterm))
+        menu_pls = [m for m in PLACE_MENU.finditer(s.raw, mark0)
+                    if int(m.group(2)) == MENU_SLOT and int(m.group(5)) == 1]
+        check(menu_pls and MENU_FIRST_ID <= int(menu_pls[-1].group(1)) < MENU_LAST_ID,
+              "menu placement did not use menu id range and z=1")
+        grid_txt = "\n".join("".join(r[29:]) for r in s.screen.grid[2:ROWS - 2])
+        check("Duplicate" not in grid_txt and "Rename" not in grid_txt and "\u250c" not in grid_txt,
+              "cell-mode context menu text showed under graphical menu")
+        # Move highlight with Down arrow: menu repaints, tiles stay untouched.
+        mark1 = len(s.raw)
+        key(s, b"\x1b[B", 0.4)
+        ie.wait_quiet(s, 0.3)
+        menu_pls2 = [m for m in PLACE_MENU.finditer(s.raw, mark1)
+                     if int(m.group(2)) == MENU_SLOT and int(m.group(5)) == 1]
+        check(menu_pls2, "Down arrow did not repaint the graphical context menu")
+        tile_unplaces2 = [m for m in UNPLACE.finditer(s.raw, mark1)
+                          if int(m.group(2)) != MENU_SLOT]
+        check(not tile_unplaces2,
+              "tile/label placements were deleted on menu highlight move")
+        # Esc deletes the menu placement and leaves tiles untouched.
+        mark2 = len(s.raw)
+        key(s, ESC, 0.4)
+        ie.wait_quiet(s, 0.3)
+        menu_dels = [m for m in UNPLACE.finditer(s.raw, mark2)
+                     if int(m.group(2)) == MENU_SLOT
+                     and MENU_FIRST_ID <= int(m.group(1)) < MENU_LAST_ID]
+        check(menu_dels, "Esc did not delete the context menu placement")
+        tile_unplaces3 = [m for m in UNPLACE.finditer(s.raw, mark2)
+                          if int(m.group(2)) != MENU_SLOT]
+        check(not tile_unplaces3,
+              "tile/label placements were deleted on Esc")
+        print("  menu uploads: %d, id=%d, z=1, osc4_px=%d, deleted on Esc" % (len(menu_ups), menu_ups[0], n_pal))
+    except Exception:
+        if s:
+            dump(s)
+        raise
+    finally:
+        if s:
+            s.close()
+        shutil.rmtree(home, ignore_errors=True)
+
+
+def scenario_ctxmenu_sixel():
+    home = new_home()
+    s = None
+    try:
+        d = make_folder(home)
+        s = run_session(home, [d], ie.SIXEL_REPLY)
+        check(s.until(lambda: has(s, "Search") and len(SIXEL.findall(s.raw)) >= 4, 20),
+              "the folder view never sent sixels")
+        ie.wait_quiet(s, 0.8)
+        # Pick the 2nd sixel tile position in the grid (top row of tiles).
+        seen = []
+        for m in CUP_SIXEL.finditer(s.raw):
+            r, c = int(m.group(1)), int(m.group(2))
+            if r >= 4 and (r, c) not in seen:
+                seen.append((r, c))
+        check(len(seen) >= 2, "not enough sixel tiles found")
+        tr, tc = seen[1]
+        mark0 = len(s.raw)
+        s.send(b"\x1b[<2;%d;%dM" % (tc + 2, tr + 1))
+        s.send(b"\x1b[<2;%d;%dm" % (tc + 2, tr + 1))
+        check(s.until(lambda: len(SIXEL.findall(s.raw, mark0)) >= 1, 5),
+              "right-click sent no sixel for the context menu")
+        ie.wait_quiet(s, 0.4)
+        grid_txt = "\n".join("".join(r[29:]) for r in s.screen.grid[2:ROWS - 2])
+        check("Duplicate" not in grid_txt and "Rename" not in grid_txt and "\u250c" not in grid_txt,
+              "cell-mode context menu text showed under sixel menu")
+        # Down arrow repaints only the menu sixel (1 sixel).
+        mark1 = len(s.raw)
+        key(s, b"\x1b[B", 0.4)
+        ie.wait_quiet(s, 0.3)
+        n_down = len(SIXEL.findall(s.raw, mark1))
+        check(n_down == 1, "Down arrow sent %d sixels (expected 1)" % n_down)
+        # Esc clears the menu via damage and re-sends uncovered tiles underneath.
+        mark2 = len(s.raw)
+        key(s, ESC, 0.4)
+        ie.wait_quiet(s, 0.4)
+        n_esc = len(SIXEL.findall(s.raw, mark2))
+        check(n_esc >= 1, "Esc did not re-send tiles underneath the closed sixel menu")
+        covered, _ = ie.sixel_cells(bytes(s.raw), ROWS, COLS)
+        bad = [c for c in covered if c[0] < 3 or c[0] >= ROWS - 2]
+        check(not bad, "sixel pixels left outside the grid after menu close: %r" % sorted(bad)[:6])
+        # Finding 1: open small.png from the sixel graphical context menu and
+        # verify the old menu and tile sixels are damaged/wiped (zero ghosts
+        # outside the newly opened small image).
+        top_row = seen[0][0]
+        top_icons = sorted({c for (r, c) in seen if r == top_row})
+        check(len(top_icons) >= 5, "expected 5 top-row tiles (got %d)" % len(top_icons))
+        small_col = top_icons[4]
+        mark3 = len(s.raw)
+        s.send(b"\x1b[<2;%d;%dM" % (small_col + 2, top_row + 1))
+        s.send(b"\x1b[<2;%d;%dm" % (small_col + 2, top_row + 1))
+        check(s.until(lambda: len(SIXEL.findall(s.raw, mark3)) >= 1, 5),
+              "right-click on small.png sent no sixel context menu")
+        ie.wait_quiet(s, 0.4)
+        mark4 = len(s.raw)
+        key(s, ENTER, 0.5)
+        check(s.until(lambda: has(s, "small.png") and has(s, "300x200")
+                      and len(SIXEL.findall(s.raw, mark4)) >= 1, 10),
+              "Open from sixel menu did not open small.png")
+        ie.wait_quiet(s, 0.5)
+        after_open, _ = ie.sixel_cells(bytes(s.raw), ROWS, COLS)
+        img_only, _ = ie.sixel_cells(bytes(s.raw[mark4:]), ROWS, COLS)
+        ghosts = after_open - img_only
+        check(not ghosts,
+              "sixel ghost pixels left after Open from menu: %d cells (%r)" % (len(ghosts), sorted(ghosts)[:6]))
+        print("  sixel menu: 1 on Down, %d tile sixels on Esc, 0 ghost cells after Open" % n_esc)
+    except Exception:
+        if s:
+            dump(s)
+        raise
+    finally:
+        if s:
+            s.close()
+        shutil.rmtree(home, ignore_errors=True)
+
 def main():
     if not os.path.exists(pj.BINARY):
         print("build ./cmedit first (make)")
@@ -325,7 +602,9 @@ def main():
     failed = 0
     for name, fn in [("kitty", scenario_kitty), ("sixel", scenario_sixel),
                      ("dumb", scenario_dumb), ("ctxmenu", scenario_ctxmenu),
-                     ("reveal", scenario_reveal)]:
+                     ("ctxmenu_gfx", scenario_ctxmenu_gfx),
+                     ("ctxmenu_sixel", scenario_ctxmenu_sixel),
+                     ("reveal", scenario_reveal), ("dblclick", scenario_dblclick)]:
         if only and name not in only:
             continue
         print(name)
