@@ -27,16 +27,18 @@ module Cmedit.Browser
   , nodeAt
   , expandAt
   , selectPath
+  , isUnderDir
+  , ancestorDirs
   ) where
 
 import Data.Char (toLower)
-import Data.List (sortBy)
+import Data.List (isPrefixOf, sortBy)
 import qualified Data.Map.Strict as M
 import Data.Maybe (fromMaybe, isNothing)
 import Data.Ord (comparing)
 import Data.Text (Text)
 import qualified Data.Text as T
-import System.FilePath (takeDirectory, takeFileName)
+import System.FilePath (addTrailingPathSeparator, makeRelative, splitDirectories, takeDirectory, takeFileName, (</>))
 
 -- | A directory entry as reported by the IO driver: its full path, whether it
 -- is a directory, and (for files) its size in bytes if it could be stat'd.
@@ -233,3 +235,18 @@ selectPath path br =
   case [ i | (i, (_, n)) <- zip [0 ..] (visibleRows br), fnPath n == path ] of
     (i : _) -> setSel i br
     []      -> br
+
+-- | Is @path@ strictly inside directory @root@? Uses the platform's path
+-- separator ('addTrailingPathSeparator') rather than a hard-coded @'/'@.
+isUnderDir :: FilePath -> FilePath -> Bool
+isUnderDir root path =
+  let pfx = addTrailingPathSeparator root
+  in not (null root) && pfx `isPrefixOf` path && length path > length pfx
+
+-- | Strict ancestor directories of @p@ under @root@, shallowest first.
+ancestorDirs :: FilePath -> FilePath -> [FilePath]
+ancestorDirs root p =
+  let parts = filter (`notElem` [".", ""]) (splitDirectories (takeDirectory (makeRelative root p)))
+      go _   []       = []
+      go acc (x : xs) = let d = acc </> x in d : go d xs
+  in go root parts

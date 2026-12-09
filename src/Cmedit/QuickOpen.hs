@@ -16,6 +16,7 @@ module Cmedit.QuickOpen
   , newQuickOpen
   , qoQuery
   , qoAddFiles
+  , qoRemovePaths
   , qoEditField
   , qoRescore
   , qoMoveSel
@@ -30,7 +31,7 @@ module Cmedit.QuickOpen
   ) where
 
 import Data.Char (isUpper)
-import Data.List (foldl', sortBy)
+import Data.List (foldl', isPrefixOf, sortBy)
 import Data.Ord (comparing, Down(..))
 import Data.Sequence (Seq, (|>))
 import qualified Data.Sequence as Seq
@@ -38,6 +39,7 @@ import qualified Data.Set as Set
 import Data.Foldable (toList)
 import Data.Text (Text)
 import qualified Data.Text as T
+import System.FilePath (addTrailingPathSeparator, (</>))
 
 import Cmedit.Menu (MenuAction)
 import Cmedit.Search (SField(..), mkField)
@@ -134,6 +136,23 @@ mergeOn key = go
     go (x : xs) (y : ys)
       | key x <= key y = x : go xs (y : ys)
       | otherwise      = y : go (x : xs) ys
+
+-- | Remove files matching any deleted path (or living under a deleted
+-- directory) and re-score the matches.
+qoRemovePaths :: [FilePath] -> QuickOpen -> QuickOpen
+qoRemovePaths [] qo = qo
+qoRemovePaths deleted qo =
+  let root = qoRoot qo
+      delSet = Set.fromList deleted
+      delPfxs = map addTrailingPathSeparator deleted
+      isGone rel =
+        let p = root </> T.unpack rel
+        in Set.member p delSet || any (`isPrefixOf` p) delPfxs
+      !files' = Seq.filter (not . isGone) (qoFiles qo)
+      !recent' = filter (not . isGone) (qoRecent qo)
+  in if Seq.length files' == Seq.length (qoFiles qo) && length recent' == length (qoRecent qo)
+       then qo
+       else qoRescore qo { qoFiles = files', qoRecent = recent' }
 
 -- | Apply an edit to the query field, then re-rank from scratch (resetting
 -- the selection to the best match).

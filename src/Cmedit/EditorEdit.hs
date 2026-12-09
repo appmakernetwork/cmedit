@@ -761,15 +761,19 @@ pageStatusFor ed pv = case stripState ed of
           "PDF" -> str
           other -> let (a, _) = T.breakOn "   PDF " (T.pack str) in T.unpack a ++ "   " ++ other ++ " "
 
--- | The folder view's status: "PNG image · 2.4 MB   5/47   FOLDER ".
+-- | The folder view's status: "PNG image · 2.4 MB   5/47   FOLDER ", or
+-- "3 selected   5/47   FOLDER " when multiple tiles are marked.
 dirViewStatus :: DirView -> String
 dirViewStatus dv =
   let n = DV.dvShownCount dv
-      what = case DV.dvSelected dv of
-        Just e | DV.deParent e -> "Parent folder"
-               | otherwise -> iconLabel (DV.deKind e)
-                   ++ maybe "" (\s -> " \xb7 " ++ humanSize s) (if DV.deIsDir e then Nothing else DV.deSize e)
-        Nothing -> ""
+      m = DV.dvMarkCount dv
+      what
+        | m > 1 = show m ++ " selected"
+        | otherwise = case DV.dvSelected dv of
+            Just e | DV.deParent e -> "Parent folder"
+                   | otherwise -> iconLabel (DV.deKind e)
+                       ++ maybe "" (\s -> " \xb7 " ++ humanSize s) (if DV.deIsDir e then Nothing else DV.deSize e)
+            Nothing -> ""
       pos = if n == 0 then "" else show (DV.dvSel dv + 1) ++ "/" ++ show n
       sep a b = if null a || null b then a ++ b else a ++ "   " ++ b
   in sep (sep what pos) (if DV.dvSearching dv then "SEARCH " else "FOLDER ")

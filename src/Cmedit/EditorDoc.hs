@@ -968,7 +968,7 @@ folderViewAllowed ed = edGfxCaps ed && cfgFolderView (edConfig ed)
 openFolderView :: FilePath -> Editor -> (Editor, [Effect])
 openFolderView path ed
   | Just k <- findIndex (\d -> fmap dvPath (docDirView d) == Just path) (allOpenDocs ed) =
-      noEff ((switchToFile k ed) { edFocus = FEdit, edStatus = T.pack ("Folder " ++ path) })
+      ensureDirViewLoaded ((switchToFile k ed) { edFocus = FEdit, edStatus = T.pack ("Folder " ++ path) })
   | otherwise =
       let hidden = maybe False brShowHidden (edExplorer ed)
           base = if isPristine ed then ed else pushActive ed
@@ -1043,6 +1043,24 @@ selectInDirView :: FilePath -> Editor -> Editor
 selectInDirView p ed = case edDirView ed of
   Just dv -> dirScrollInto ed { edDirView = Just (DV.dvSelectPath p dv) }
   Nothing -> ed
+
+-- | If the now-active document is a folder view whose listing was cancelled
+-- before it landed (@dvLoaded == False@), ask the driver to list it again.
+ensureDirViewLoaded :: Editor -> (Editor, [Effect])
+ensureDirViewLoaded ed = case edDirView ed of
+  Just dv | not (dvLoaded dv) -> (ed, [EffDirViewList (dvPath dv) False])
+  _                           -> noEff ed
+
+-- | Prune deleted paths (and any hits under deleted directories) from the
+-- search results of every open folder view (active and in the zipper).
+pruneDirSearchPaths :: [FilePath] -> Editor -> Editor
+pruneDirSearchPaths [] ed = ed
+pruneDirSearchPaths deleted ed =
+  let upd = DV.dvSearchPrune deleted
+      updDoc d = d { docDirView = fmap upd (docDirView d) }
+  in dirScrollInto ed { edDirView = fmap upd (edDirView ed)
+                      , edBefore = map updDoc (edBefore ed)
+                      , edAfter = map updDoc (edAfter ed) }
 
 -- | Re-scale the active image's cached cell grid if the view size, paint
 -- mode or cell pixel geometry has changed. Cheap (a key comparison) when
@@ -2414,7 +2432,7 @@ imageOutDone out res ed0
                                              ++ scale ++ ", " ++ show n ++ " bytes)") }
                ed2 = recordRecent path (activeCursorPos ed1) ed1
            in if | edQuitting ed2     -> noEff (quitStep ed2)
-                 | edPendingClose ed2 -> noEff (doClose ed2 { edPendingClose = False })
+                 | edPendingClose ed2 -> ensureDirViewLoaded (doClose ed2 { edPendingClose = False })
                  | otherwise          -> (ed2, [EffSetTitle (windowTitle ed2)])
          _ -> noEff (abandonPending ed) { edStatus = T.pack ("Saved " ++ path) }
 
@@ -4181,7 +4199,7 @@ onSaved bytes mtime ed0 =
   in if edQuitting ed1
        then noEff (quitStep ed1)                       -- continue the quit sequence
        else if edPendingClose ed1
-         then noEff (doClose (ed1 { edPendingClose = False }))
+         then ensureDirViewLoaded (doClose (ed1 { edPendingClose = False }))
          -- Re-lint now that the file is on disk (save-time-only tools too).
          else (ed1, [EffSetTitle (windowTitle ed1), EffLintNow])
 
@@ -5372,7 +5390,7 @@ closeQuickOpen ed = ed { edQuickOpen = Nothing, edFocus = contentFocus ed }
 quickOpenSeed :: Int -> FilePath -> Editor -> Editor
 quickOpenSeed gen root ed
   | Just dv <- edDirView ed, Just ds <- dvSearch dv, qoGen (dsQO ds) == gen =
-      ed { edDirView = Just dv { dvSearch = Just ds { dsQO = (dsQO ds) { qoRoot = root } } } }
+      ed { edDirView = Just (DV.dvSearchSeed gen root dv) }
 quickOpenSeed gen root ed = case edQuickOpen ed of
   Just qo | qoGen qo == gen ->
     let recents = [ T.pack rel

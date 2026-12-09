@@ -72,11 +72,18 @@ module Cmedit.Editor
   , dirViewGo
   , dirViewPaths
   , selectInDirView
+  , ensureDirViewLoaded
+  , pruneDirSearchPaths
+  , DV.maxDirMultiOpen
   , folderViewAllowed
   , dirGrid
   , dirOverlayActive
   , dirPixelCtxGeom
   , dirPixelCtxMenu
+  , dirOccluders
+  , dirTilePixels
+  , rectsOverlap
+  , dirCtxEntries
   , activeDocName
   , docName
   , dirViewDisabledActions
@@ -588,7 +595,7 @@ module Cmedit.Editor
   ) where
 
 import Data.Char (isAlpha, isAlphaNum, isSpace, isDigit)
-import Data.Foldable (toList)
+import Data.Foldable (foldl', toList)
 import Data.List (find, findIndex, intercalate, isPrefixOf, isSuffixOf, sortBy)
 import Data.Ord (comparing)
 import Data.Sequence (Seq, (|>))
@@ -1659,7 +1666,7 @@ pagerDisabledFind = [MAFind, MAFindNext, MAFindPrev, MAReplace, MAGoToDef, MAGoT
 -- 'runActionCore').
 dirViewDisabledActions :: [MenuAction]
 dirViewDisabledActions =
-  [ MASave, MASaveAs, MARevert, MAUndo, MARedo, MACut, MAPaste, MADelete, MASelectAll
+  [ MASave, MASaveAs, MARevert, MAUndo, MARedo, MACut, MAPaste, MADelete
   , MAFindNext, MAFindPrev, MAReplace, MAGoToLine, MAGoToDef, MAGoToBracket
   , MANextProblem, MAPrevProblem, MAToggleWordWrap, MAToggleLineNumbers, MAToggleWhitespace
   , MACycleLineEnding, MAToggleBom ] ++ lineOpActions
@@ -1920,8 +1927,9 @@ runActionCore a ed0 =
      else if isJust (activeVec ed) && a `elem` svgPictureDisabled
        then noEff ed { edStatus = svgSourceNote }
      -- The folder view: nothing that addresses a buffer or a file's content.
-     -- Find is its search field; Copy copies the selected tile's path.
-     else if a `elem` [MAFind, MACopy] && isJust (edDirView ed) then dirFindCopy a ed
+     -- Find is its search field; Copy copies the selected tile(s)' path(s);
+     -- Select All marks every file and folder (never ".."), never the hidden buffer.
+     else if a `elem` [MAFind, MACopy, MASelectAll] && isJust (edDirView ed) then dirFindCopy a ed
      else if isJust (edDirView ed) && a `elem` dirViewDisabledActions
        then noEff ed { edStatus = "Not available in the folder view" }
      else if isJust (edPager ed) && a `elem` pagerDisabledFind
@@ -2002,7 +2010,7 @@ runActionCore a ed0 =
        MASaveAs     -> noEff (saveAsDialogFlow ed)
        MASaveAll    -> saveAll ed
        MARevert     -> revert ed
-       MACloseFile  -> noEff (closeFlow ed)
+       MACloseFile  -> ensureDirViewLoaded (closeFlow ed)
        MAExit       -> quit ed
        MAUndo       -> noEff (undo ed)
        MARedo       -> noEff (redo ed)
@@ -2054,7 +2062,7 @@ runActionCore a ed0 =
          let target = case drop k (allOpenDocs ed) of
                (d : _) -> pushNavIfFar (docPath d) (docCursorPos d) ed
                []      -> ed
-         in noEff (switchToFile k target)
+         in ensureDirViewLoaded (switchToFile k target)
        MARecentFile k -> case drop k (recentMenuPaths ed) of
                            (p : _) -> (pushNavIfFar (Just p) origin ed, [EffOpen p])
                            []      -> noEff ed
@@ -2063,8 +2071,8 @@ runActionCore a ed0 =
        MARestoreSession k -> case drop k (sessionMenuList ed) of
                                (s : _) -> (ed, [EffRestoreSession (sumFile s)])
                                []      -> noEff ed
-       MANextFile   -> noEff (nextFile ed)
-       MAPrevFile   -> noEff (prevFile ed)
+       MANextFile   -> ensureDirViewLoaded (nextFile ed)
+       MAPrevFile   -> ensureDirViewLoaded (prevFile ed)
        MAAbout      -> noEff (openAbout ed)
        MAHelp       -> noEff (openHelp ed)
        MAManual     -> noEff (openManual ed)
@@ -2242,6 +2250,7 @@ update key ed
 -- While a file is loading in the background, swallow input so nothing races the
 -- load (the driver applies the result and clears the flag). Resize/EOF are
 -- handled by the driver before reaching here, so they still work.
+update KEsc ed | isJust (edLoading ed) = (ed, [EffCancelOpenQueue])
 update _ ed | isJust (edLoading ed) = noEff ed
 -- Likewise while a picture is being written (Save, Save As, Copy Image): the
 -- document it is encoding must not change under it. Esc stops it.
@@ -2566,9 +2575,9 @@ editKey key ed = case key of
                                   (pushNavIfFar (edPath ed) (docEnd (edBuffer ed)) ed))
           | otherwise -> noEff (moveHoriz (hasShift m) (\e -> lineEnd (edCursor e) (edBuffer e)) ed)
 
-  KPageUp   m | hasCtrl m -> noEff (prevFile ed)
+  KPageUp   m | hasCtrl m -> ensureDirViewLoaded (prevFile ed)
               | otherwise -> noEff (moveVert (hasShift m) (negate (pageSize ed)) ed)
-  KPageDown m | hasCtrl m -> noEff (nextFile ed)
+  KPageDown m | hasCtrl m -> ensureDirViewLoaded (nextFile ed)
               | otherwise -> noEff (moveVert (hasShift m) (pageSize ed) ed)
 
   KDelete m | hasCtrl m -> noEff (deleteWordRight ed)      -- Ctrl+Delete: delete word forward
@@ -2627,8 +2636,8 @@ handleAlt c ed = case c of
       | otherwise    -> runAction MAToggleCsv ed
   's' -> runAction MASortColumn ed
   'j' -> runAction MAJoinLines ed
-  '.' -> noEff (nextFile ed)
-  ',' -> noEff (prevFile ed)
+  '.' -> ensureDirViewLoaded (nextFile ed)
+  ',' -> ensureDirViewLoaded (prevFile ed)
   '\DEL' -> noEff (deleteWordLeft ed)
   -- Route through the menu action so the switch lands in the navigation history.
   d | d >= '1' && d <= '9' -> runAction (MASwitchFile (fromEnum d - fromEnum '1')) ed
@@ -3054,8 +3063,14 @@ dispatchDialog kind btn d ed = case kind of
     -> (backToExplorer (closeDialog ed), [EffRenamePath old new])
     | otherwise -> noEff (backToExplorer (cancelDialog ed))
   DKConfirmDelete
-    | btn == 0, Just (p, _) <- opsSelected ed
-    -> (backToExplorer (closeDialog ed), [EffDeletePath p])
+    | btn == 0 -> case edDeleteTargets ed of
+        [p] ->
+          let ed1 = if edOpsFromDir ed then clearDirMarks ed else ed
+          in (backToExplorer (closeDialog ed1), [EffDeletePath p])
+        ps@(_ : _ : _) ->
+          let ed1 = if edOpsFromDir ed then clearDirMarks ed else ed
+          in (backToExplorer (closeDialog ed1), [EffDeletePaths ps])
+        [] -> noEff (backToExplorer (closeDialog ed))
     | otherwise -> noEff (backToExplorer (cancelDialog ed))
   DKFind
     | btn == 0 -> noEff (doFind (closeDialog (storeSearch d ed)))
@@ -3177,7 +3192,7 @@ confirmClose btn ed = case btn of
        in if bufferlessImage (edImage ed1) then imageSave ed1 else case edPath ed1 of
             Just p | not (isPseudoPath p) -> (ed1, [EffSaveTo p])
             _                             -> noEff (saveAsDialogFlow ed1)
-  1 -> noEff (doClose (closeDialog ed))
+  1 -> ensureDirViewLoaded (doClose (closeDialog ed))
   _ -> noEff (cancelDialog ed)
 
 ------------------------------------------------------------------------------
@@ -3757,7 +3772,7 @@ handleExplorerKey key ed = case edExplorer ed of
   Nothing -> noEff ed { edFocus = FEdit }
   Just br ->
     let th = explorerTreeHeight ed
-        upd b = noEff ed { edExplorer = Just (Br.scrollInto th b) }
+        upd b = syncDirIfMoved br (Br.scrollInto th b) ed
     in case key of
          KEsc            -> noEff ed { edFocus = contentFocus ed, edStatus = "" }
          KArrow DUp _    -> upd (Br.moveSel (-1) br)
@@ -3826,7 +3841,7 @@ explorerCollapseSel br ed = case Br.selectedNode br of
         let parentPath = takeDirectory (fnPath n)
             rows = Br.visibleRows br
         in case [ i | (i, (_, m)) <- zip [0 ..] rows, fnPath m == parentPath ] of
-             (i : _) -> noEff ed { edExplorer = Just (Br.scrollInto (explorerTreeHeight ed) (Br.setSel i br)) }
+             (i : _) -> syncDirToExplorer ed { edExplorer = Just (Br.scrollInto (explorerTreeHeight ed) (Br.setSel i br)) }
              []      -> noEff ed
   Nothing -> noEff ed
 
@@ -3893,24 +3908,62 @@ opsNewPrompt ed = case explorerTargetDir ed of
 explorerRenamePrompt :: Editor -> Editor
 explorerRenamePrompt ed = opsRenamePrompt ed { edOpsFromDir = False }
 
+-- | Clear multi-select marks on the active folder view, if any.
+clearDirMarks :: Editor -> Editor
+clearDirMarks ed = case edDirView ed of
+  Nothing -> ed
+  Just dv -> ed { edDirView = Just (DV.dvClearMarks dv) }
+
+-- | Targets for Delete: all marked entries in the folder view (when acting
+-- from the folder view with marks), else the single selected entry.
+opsDeleteTargets :: Editor -> [(FilePath, Bool)]
+opsDeleteTargets ed
+  | edOpsFromDir ed, Just dv <- edDirView ed =
+      case DV.dvMarkedEntries dv of
+        es@(_ : _) -> [ (dePath e, deIsDir e) | e <- es ]
+        [] -> maybe [] (: []) (opsSelected ed)
+  | otherwise = maybe [] (: []) (opsSelected ed)
+
 opsRenamePrompt :: Editor -> Editor
-opsRenamePrompt ed = case opsSelected ed of
-  Nothing -> ed { edStatus = "Nothing selected to rename" }
-  Just (p, _) -> openDialog (mkRename (T.pack (takeFileName p))) ed
+opsRenamePrompt ed
+  | edOpsFromDir ed, Just dv <- edDirView ed, DV.dvMarkCount dv > 1 =
+      ed { edStatus = "Select a single item to rename" }
+  | otherwise = case opsSelected ed of
+      Nothing -> ed { edStatus = "Nothing selected to rename" }
+      Just (p, _) -> openDialog (mkRename (T.pack (takeFileName p))) ed
 
 -- | Delete in the explorer: confirm, then remove the selected entry.
 explorerDeletePrompt :: Editor -> Editor
 explorerDeletePrompt ed = opsDeletePrompt ed { edOpsFromDir = False }
 
 opsDeletePrompt :: Editor -> Editor
-opsDeletePrompt ed = case opsSelected ed of
-  Nothing -> ed { edStatus = "Nothing selected to delete" }
-  Just (p, isDir) ->
+opsDeletePrompt ed = case opsDeleteTargets ed of
+  [] -> ed { edStatus = "Nothing selected to delete" }
+  [(p, isDir)] ->
     let what = takeFileName p
         msg | isDir     = "Delete the folder " ++ what ++ " and everything in it?"
             | otherwise = "Delete " ++ what ++ "?"
-    in openDialog (setFocus 1 (mkConfirm DKConfirmDelete "Delete"
-         (T.pack (msg ++ "\nThis cannot be undone.")) ["Delete", "Cancel"])) ed
+        !snap = [p]
+    in length p `seq` (openDialog (setFocus 1 (mkConfirm DKConfirmDelete "Delete"
+         (T.pack (msg ++ "\nThis cannot be undone.")) ["Delete", "Cancel"])) ed)
+         { edDeleteTargets = snap }
+  xs ->
+    let n = length xs
+        shown = take 5 [ takeFileName p ++ (if d then "/" else "") | (p, d) <- xs ]
+        more = n - length shown
+        names = intercalate ", " shown
+                ++ (if more > 0 then ", and " ++ show more ++ " more" else "")
+        dirCount = length [ () | (_, True) <- xs ]
+        dirNote | dirCount == 0 = ""
+                | dirCount == 1 = ", including 1 folder and everything in it"
+                | otherwise     = ", including " ++ show dirCount ++ " folders and everything in them"
+        msg = "Delete " ++ show n ++ " items" ++ dirNote ++ "?\n"
+              ++ names ++ "\nThis cannot be undone."
+        !snap = map fst xs
+        !forced = foldr (\fp acc -> length fp `seq` acc) () snap
+    in forced `seq` (openDialog (setFocus 1 (mkConfirm DKConfirmDelete "Delete"
+         (T.pack msg) ["Delete", "Cancel"])) ed)
+         { edDeleteTargets = snap }
 
 -- Cancel/close for the file-management dialogs returns focus to the panel,
 -- or to the folder view when that is where they were raised.
@@ -3965,14 +4018,16 @@ explorerMouse :: MouseEvent -> Editor -> (Editor, [Effect])
 explorerMouse me ed0 = case edExplorer ed of
   Nothing -> noEff ed
   Just br
-    | meButton me == MBWheelUp   -> noEff ed { edExplorer = Just (Br.scrollInto th (Br.moveSel (-3) br)) }
-    | meButton me == MBWheelDown -> noEff ed { edExplorer = Just (Br.scrollInto th (Br.moveSel 3 br)) }
+    | meButton me == MBWheelUp   ->
+        syncDirIfMoved br (Br.scrollInto th (Br.moveSel (-3) br)) ed
+    | meButton me == MBWheelDown ->
+        syncDirIfMoved br (Br.scrollInto th (Br.moveSel 3 br)) ed
     -- Right-click on a tree row: select it and offer what can be done to it.
     | mePressed me, not (meDrag me), meButton me == MBRight
     , not (edExpCollapsed ed), meCol me < cl - 1
     , Just idx <- rowAt, idx < Br.rowCount br ->
-        let ed' = ed { edExplorer = Just (Br.setSel idx br), edFocus = FExplorer }
-        in noEff (openCtxMenu (meRow me) (meCol me) ed')
+        let (ed1, effs) = syncDirIfMoved br (Br.setSel idx br) ed { edFocus = FExplorer }
+        in (openCtxMenu (meRow me) (meCol me) ed1, effs)
     | not (mePressed me) || meButton me /= MBLeft -> noEff ed
     | edExpCollapsed ed          -> noEff (expandExplorer ed)
     | meCol me == cl - 1         -> noEff ed { edSidebarDrag = True, edFocus = FExplorer }
@@ -3983,8 +4038,13 @@ explorerMouse me ed0 = case edExplorer ed of
     | otherwise ->
         let idx = brTop br + (meRow me - (ptop + 1))
         in if meRow me >= ptop + 1 && idx >= 0 && idx < Br.rowCount br
-             then let br' = Br.setSel idx br
-                  in explorerActivate br' (ed { edExplorer = Just br', edFocus = FExplorer })
+             then let oldP = fmap fnPath (Br.selectedNode br)
+                      br' = Br.setSel idx br
+                      isDir = maybe False fnIsDir (Br.selectedNode br')
+                      (ed1, effs1) = explorerActivate br' (ed { edExplorer = Just br', edFocus = FExplorer })
+                  in if isDir && fmap fnPath (Br.selectedNode br') /= oldP
+                       then let (ed2, effs2) = syncDirToExplorer ed1 in (ed2, effs1 ++ effs2)
+                       else (ed1, effs1)
              else noEff ed { edFocus = FExplorer }
   where
     ed   = clearAnnoHover ed0
@@ -4155,28 +4215,130 @@ runCtxAction act ed = case (edExplorer ed, explorerSelectedNode ed) of
 -- model and its geometry are "Cmedit.DirView"; the document lifecycle is in
 -- "Cmedit.EditorDoc" ('openFolderView', 'dirViewGo', 'dirViewLoaded').
 
+-- | Do two @(row, col, width, height)@ cell rectangles overlap?
+rectsOverlap :: (Int, Int, Int, Int) -> (Int, Int, Int, Int) -> Bool
+rectsOverlap (r1, c1, w1, h1) (r2, c2, w2, h2) =
+  w1 > 0 && h1 > 0 && w2 > 0 && h2 > 0
+  && r1 < r2 + h2 && r2 < r1 + h1 && c1 < c2 + w2 && c2 < c1 + w1
+
+-- | Cell rectangles @(row, col, width, height)@ of cell-mode menus currently
+-- drawn over the screen (cell context menus and menu-bar dropdowns). The
+-- folder view's own graphical context menu sits above tiles at z=1 (or paints
+-- after sixel tiles) and does not occlude them.
+dirOccluders :: Editor -> [(Int, Int, Int, Int)]
+dirOccluders ed = ctxOcc ++ dropOcc
+  where
+    (rows, cols) = edSize ed
+    clip (y0, x0, w0, h0) =
+      let r0 = max 0 y0; c0 = max 0 x0
+          r1 = min rows (y0 + h0); c1 = min cols (x0 + w0)
+      in [ (r0, c0, c1 - c0, r1 - r0) | r1 > r0 && c1 > c0 ]
+    ctxOcc = case edCtxMenu ed of
+      Just cm | not (dirPixelCtxMenu ed) ->
+        let (y0, x0, h, innerW) = ctxMenuGeom ed cm
+        in clip (y0, x0, innerW + 2, h)
+      _ -> []
+    dropOcc
+      | edFocus ed == FMenu && msOpen (edMenu ed) =
+          let (y0, x0, h, innerW) = dropdownGeom ed
+          in clip (y0, x0, innerW + 2, h)
+      | otherwise = []
+
+-- | Does a folder-view tile with cell box @tileBox@ render with pixel
+-- graphics this frame (rather than falling back to cell glyph + terminal
+-- text)? Shared by "Cmedit.Render" and "Cmedit.DirOverlay" so a tile is never
+-- both blank-for-pixels and unplaced.
+dirTilePixels :: Editor -> (Int, Int, Int, Int) -> Bool
+dirTilePixels ed =
+  let !active = dirOverlayActive ed
+      !occ    = if active then dirOccluders ed else []
+  in \tileBox -> active && not (any (rectsOverlap tileBox) occ)
+
+-- | Sync the explorer panel to the folder view's focused tile (without taking
+-- keyboard focus). Expands and selects purely when all ancestors under the
+-- explorer root are already loaded; otherwise emits 'EffExplorerReveal' so
+-- the driver loads the missing ancestors. Never triggers explorer-to-dir sync.
+syncExplorerToDir :: Editor -> (Editor, [Effect])
+syncExplorerToDir ed = case (edDirView ed, edExplorer ed) of
+  (Just dv, Just br)
+    | Just e <- DV.dvSelected dv
+    , not (deParent e) ->
+        let p = dePath e
+            root = fnPath (brRoot br)
+        in if not (Br.isUnderDir root p)
+             then noEff ed
+             else if fmap fnPath (Br.selectedNode br) == Just p
+               then noEff ed
+               else let ancs = Br.ancestorDirs root p
+                        allLoaded = all (\d -> maybe False (isJust . fnChildren) (Br.nodeAt d br)) ancs
+                    in if allLoaded
+                         then let br1 = foldl' (flip Br.expandAt) br ancs
+                                  br2 = Br.scrollInto (explorerTreeHeight ed) (Br.selectPath p br1)
+                              in noEff ed { edExplorer = Just br2 }
+                         else (ed, [EffExplorerReveal p])
+  _ -> noEff ed
+
+-- | Store updated explorer tree @br'@ and sync the active folder view if the
+-- explorer's selected path moved from @br@.
+syncDirIfMoved :: Browser -> Browser -> Editor -> (Editor, [Effect])
+syncDirIfMoved br br' ed =
+  let ed1 = ed { edExplorer = Just br' }
+  in if fmap fnPath (Br.selectedNode br') /= fmap fnPath (Br.selectedNode br)
+       then syncDirToExplorer ed1
+       else noEff ed1
+
+-- | Sync the active folder view (when visible) to the explorer's selected row,
+-- without taking focus from the explorer or re-triggering explorer sync. An
+-- entry in the folder already showing is selected directly; one in another
+-- folder switches the view to its parent folder via 'EffDirViewList' with
+-- @reveal = False@ and selects the entry once the listing lands.
+syncDirToExplorer :: Editor -> (Editor, [Effect])
+syncDirToExplorer ed = case (edDirView ed, explorerSelectedNode ed) of
+  (Just dv, Just n)
+    | not (fnParent n) ->
+        let p = fnPath n
+            parent = takeDirectory p
+        in if dvPath dv == parent
+             then if not (dvLoaded dv)
+                    then noEff ed { edDirView = Just dv { dvKeep = Just p } }
+                    else let dv0 = if DV.dvSearching dv then DV.dvSearchClose dv else dv
+                             dv1 = DV.dvClearMarks (DV.dvSelectPath p dv0)
+                         in noEff (dirScrollInto ed { edDirView = Just dv1 })
+             else ( ed { edDirView = Just (DV.dvGo parent (Just p) dv) }
+                  , [EffDirViewList parent False] )
+  _ -> noEff ed
+
 handleDirViewKey :: Key -> DirView -> Editor -> (Editor, [Effect])
 handleDirViewKey key dv ed
   | Just ds <- dvSearch dv, dsFocus ds, not (isMouseKey key) = dirSearchKey key ds dv ed
   | otherwise = case key of
       KMouse me -> dirViewMouse me dv ed
-      KArrow DUp m | hasAlt m -> dirUp dv ed
-      KArrow DLeft m | hasAlt m -> handleEditKey key ed
-      KArrow DRight m | hasAlt m -> handleEditKey key ed
+      KArrow DUp m    | hasAlt m   -> dirUp dv ed
+      KArrow DLeft m  | hasAlt m   -> handleEditKey key ed
+      KArrow DRight m | hasAlt m   -> handleEditKey key ed
+      KArrow DLeft m  | modShift m -> ext (-1)
+      KArrow DRight m | modShift m -> ext 1
+      KArrow DUp m    | modShift m -> ext (negate cols)
+      KArrow DDown m  | modShift m -> ext cols
       KArrow DLeft _  -> mv (-1)
       KArrow DRight _ -> mv 1
       KArrow DUp _    -> mv (negate cols)
       KArrow DDown _  -> mv cols
-      KPageUp m | hasCtrl m -> handleEditKey key ed
-      KPageDown m | hasCtrl m -> handleEditKey key ed
+      KPageUp m   | hasCtrl m  -> handleEditKey key ed
+      KPageDown m | hasCtrl m  -> handleEditKey key ed
+      KPageUp m   | modShift m -> ext (negate (cols * DV.grRows g))
+      KPageDown m | modShift m -> ext (cols * DV.grRows g)
       KPageUp _       -> mv (negate (cols * DV.grRows g))
       KPageDown _     -> mv (cols * DV.grRows g)
-      KHome _         -> put (DV.dvSetSel 0 dv)
-      KEnd _          -> put (DV.dvSetSel (DV.dvShownCount dv - 1) dv)
+      KHome m | modShift m -> extTo 0
+      KEnd m  | modShift m -> extTo (DV.dvShownCount dv - 1)
+      KHome _         -> selTo 0
+      KEnd _          -> selTo (DV.dvShownCount dv - 1)
       KEnter          -> dirActivate dv ed
       KBackspace      -> dirUp dv ed
       KChar '/'       -> dirSearchOpen dv ed
       KCtrlChar 'f'   -> dirSearchOpen dv ed
+      KCtrlChar 'a'   -> put (DV.dvSelectAll dv)
       KChar '.'       -> put (DV.dvToggleHidden dv)
       KChar '+'       -> put (DV.dvZoomBy 1 dv)
       KChar '='       -> put (DV.dvZoomBy 1 dv)
@@ -4186,9 +4348,10 @@ handleDirViewKey key dv ed
       KDelete _       -> noEff (opsDeletePrompt (fromDir ed))
       KInsert _       -> noEff (opsNewPrompt (fromDir ed))
       KFn 10 m | modShift m -> noEff (dirCtxAtSel dv ed)
-      KEsc | isJust (dvSearch dv) -> put (DV.dvSearchClose dv)
-           | otherwise -> noEff ed { edStatus = "" }
-      KChar c         -> put (DV.dvTypeAhead c dv)
+      KEsc | not (Set.null (dvMarks dv)) -> noEff ed { edDirView = Just (DV.dvClearMarks dv), edStatus = "" }
+           | isJust (dvSearch dv)        -> put (DV.dvSearchClose dv)
+           | otherwise                   -> noEff ed { edStatus = "" }
+      KChar c         -> putSync (DV.dvClearMarks (DV.dvTypeAhead c dv))
       KCtrlChar 'c'   -> dirCopyPath dv ed
       KCtrlChar _      -> handleEditKey key ed
       KCtrlShiftChar _ -> handleEditKey key ed
@@ -4199,7 +4362,11 @@ handleDirViewKey key dv ed
     g = dirGrid ed dv
     cols = DV.grCols g
     put dv' = noEff (dirScrollInto ed { edDirView = Just dv' })
-    mv d = put (DV.dvMove d dv)
+    putSync dv' = syncExplorerToDir (dirScrollInto ed { edDirView = Just dv' })
+    mv d = putSync (DV.dvClearMarks (DV.dvMove d dv))
+    selTo i = putSync (DV.dvClearMarks (DV.dvSetSel i dv))
+    ext d = putSync (DV.dvSelectRange (dvSel dv + d) dv)
+    extTo i = putSync (DV.dvSelectRange i dv)
 
 isMouseKey :: Key -> Bool
 isMouseKey (KMouse _) = True
@@ -4210,16 +4377,27 @@ isMouseKey _ = False
 fromDir :: Editor -> Editor
 fromDir ed = ed { edOpsFromDir = True }
 
--- | Open the selected tile: a folder (or the parent tile) moves the view
--- there, a file opens as a document of its own (the folder view stays open
--- behind it).
+-- | Open the selected tile(s): with multiple tiles marked, opens every marked
+-- file (folders are skipped); otherwise a folder (or the parent tile) moves
+-- the view there and a file opens as a document of its own (the folder view
+-- stays open behind it).
 dirActivate :: DirView -> Editor -> (Editor, [Effect])
-dirActivate dv ed = case DV.dvSelected dv of
-  Nothing -> noEff ed
-  Just e
-    | deParent e -> dirViewGo (dePath e) (Just (dvPath dv)) ed
-    | deIsDir e  -> dirViewGo (dePath e) Nothing ed
-    | otherwise  -> ( pushNavIfFar (Just (dePath e)) origin ed { edStatus = "" }, [EffOpen (dePath e)] )
+dirActivate dv ed
+  | marked <- DV.dvMarkedEntries dv, length marked > 1 =
+      case [ dePath e | e <- marked, not (deIsDir e) ] of
+        [] -> noEff ed { edStatus = "Select a single folder to open it" }
+        files@(f0 : _)
+          | length files > DV.maxDirMultiOpen ->
+              noEff ed { edStatus = T.pack ("Too many files selected (" ++ show (length files)
+                                            ++ "; limit is " ++ show DV.maxDirMultiOpen ++ ")") }
+          | otherwise ->
+              ( pushNavIfFar (Just f0) origin ed { edStatus = "" }, [EffOpenMany files] )
+  | otherwise = case DV.dvSelected dv of
+      Nothing -> noEff ed
+      Just e
+        | deParent e -> dirViewGo (dePath e) (Just (dvPath dv)) ed
+        | deIsDir e  -> dirViewGo (dePath e) Nothing ed
+        | otherwise  -> ( pushNavIfFar (Just (dePath e)) origin ed { edStatus = "" }, [EffOpen (dePath e)] )
 
 -- | Backspace / Alt+Up: the parent folder, with the folder we left selected.
 dirUp :: DirView -> Editor -> (Editor, [Effect])
@@ -4228,11 +4406,15 @@ dirUp dv ed =
   in if up == dvPath dv then noEff ed { edStatus = "Already at the top of the filesystem" }
      else dirViewGo up (Just (dvPath dv)) ed
 
--- | Ctrl+C: the selected tile's path to the clipboard.
+-- | Ctrl+C: the marked tiles' paths (newline-separated) or the selected tile's
+-- path to the clipboard.
 dirCopyPath :: DirView -> Editor -> (Editor, [Effect])
-dirCopyPath dv ed = case DV.dvSelected dv of
-  Just e | not (deParent e) -> (ed, [EffCopy (T.pack (dePath e))])
-  _ -> (ed, [EffCopy (T.pack (dvPath dv))])
+dirCopyPath dv ed = case DV.dvMarkedEntries dv of
+  es@(_ : _ : _) -> (ed, [EffCopy (T.intercalate "\n" [ T.pack (dePath e) | e <- es ])])
+  [e]            -> (ed, [EffCopy (T.pack (dePath e))])
+  []             -> case DV.dvSelected dv of
+    Just e | not (deParent e) -> (ed, [EffCopy (T.pack (dePath e))])
+    _ -> (ed, [EffCopy (T.pack (dvPath dv))])
 
 -- | Focus the search field (opening it, and starting the walk behind it,
 -- if needed). The walk is the Ctrl+P picker's, rooted at the folder; its
@@ -4240,7 +4422,10 @@ dirCopyPath dv ed = case DV.dvSelected dv of
 -- the walk ('quickFilesFound' routes the results by generation).
 dirSearchOpen :: DirView -> Editor -> (Editor, [Effect])
 dirSearchOpen dv ed = case dvSearch dv of
-  Just ds -> noEff ed { edDirView = Just dv { dvSearch = Just ds { dsFocus = True } }, edStatus = "" }
+  Just ds ->
+    let !ds' = ds { dsFocus = True }
+        dv' = DV.dvClearMarks dv { dvSearch = Just ds' }
+    in noEff ed { edDirView = Just dv', edStatus = "" }
   Nothing ->
     let gen = edQuickGen ed + 1
     in ( ed { edQuickGen = gen, edDirView = Just (DV.dvSearchStart gen dv), edStatus = "" }
@@ -4278,7 +4463,7 @@ dirSearchKey key ds dv ed = case key of
     put dv' = noEff (dirScrollInto ed { edDirView = Just dv' })
     edit f = put (DV.dvSearchEdit f dv)
     -- Down/Tab hand the keys to the hits (the field stays, with its query).
-    toGrid _ = put dv { dvSearch = Just ds { dsFocus = False } }
+    toGrid _ = syncExplorerToDir (dirScrollInto ed { edDirView = Just dv { dvSearch = Just ds { dsFocus = False } } })
 
 -- | The mouse over the folder view's text area.
 dirViewMouse :: MouseEvent -> DirView -> Editor -> (Editor, [Effect])
@@ -4301,17 +4486,35 @@ dirViewMouse me dv ed
         _ -> noEff (unsearch ed)
   | meRow me < DV.grTop g = noEff (unsearch ed)
   | Just i <- DV.tileAt g (dvTop dv) (DV.dvShownCount dv) (meRow me, meCol me) =
-      let dv' = DV.dvSetSel i (unfocus dv)
-          ed' = ed { edDirView = Just dv' }
+      let dv0 = unfocus dv
       in case meButton me of
-           -- one click selects; a double click on the selected tile opens it
-           -- (the driver counts clicks on the same cell, 'meClicks')
-           MBLeft | meClicks me >= 2 && dvSel dv == i -> dirActivate dv' ed'
-                  | otherwise -> noEff ed'
-           MBRight -> noEff (openDirCtxMenu (meRow me) (meCol me) True ed')
-           _       -> noEff ed'
-  -- The empty part of the grid: the folder's own menu.
+           -- Ctrl+click toggles a mark; Shift+click selects a range from the
+           -- anchor; a plain click clears marks and selects one tile; a plain
+           -- double-click on the selected tile opens it.
+           MBLeft | modCtrl (meMods me) ->
+                    let dv' = DV.dvToggleMark i dv0
+                    in syncExplorerToDir (dirScrollInto ed { edDirView = Just dv' })
+                  | modShift (meMods me) ->
+                    let dv' = DV.dvSelectRange i dv0
+                    in syncExplorerToDir (dirScrollInto ed { edDirView = Just dv' })
+                  | meClicks me >= 2 && dvSel dv == i ->
+                    let dv' = DV.dvClearMarks (DV.dvSetSel i dv0)
+                    in dirActivate dv' ed { edDirView = Just dv' }
+                  | otherwise ->
+                    let dv' = DV.dvClearMarks (DV.dvSetSel i dv0)
+                    in syncExplorerToDir (dirScrollInto ed { edDirView = Just dv' })
+           -- Right-click on a marked tile keeps the set; on an unmarked tile
+           -- replaces the set with that tile.
+           MBRight ->
+             let keepMarks = maybe False (`DV.dvIsMarked` dv0) (Seq.lookup i (DV.dvShown dv0))
+                 dv' = (if keepMarks then id else DV.dvClearMarks) (DV.dvSetSel i dv0)
+                 (ed1, effs) = syncExplorerToDir ed { edDirView = Just dv' }
+             in (openDirCtxMenu (meRow me) (meCol me) True ed1, effs)
+           _ -> noEff ed { edDirView = Just (DV.dvSetSel i dv0) }
+  -- The empty part of the grid: right-click opens the folder's menu; plain
+  -- left-click clears multi-select marks.
   | meButton me == MBRight = noEff (openDirCtxMenu (meRow me) (meCol me) False (unsearch ed))
+  | meButton me == MBLeft = noEff ed { edDirView = Just (DV.dvClearMarks (unfocus dv)) }
   | otherwise = noEff (unsearch ed)
   where
     lo = computeLayout ed
@@ -4330,34 +4533,42 @@ dirViewMouse me dv ed
            then Just (addSep p ++ takeWhile (/= '/') rest) else Nothing
     addSep p = if "/" `isSuffixOf` p then p else p ++ "/"
 
--- | What the folder view's context menu offers: for a tile, the explorer's
--- entries for that kind of entry; for the empty grid, the folder's own.
+-- | What the folder view's context menu offers: with multiple tiles marked,
+-- only multi-entry actions (Open, Delete, Copy Path, Copy Relative Path);
+-- for a single tile, the explorer's entries for that kind; for the empty
+-- grid, the folder's own.
 dirCtxEntries :: Editor -> DirView -> Bool -> [CtxEntry]
-dirCtxEntries ed dv onTile = case DV.dvSelected dv of
-  Just e | onTile, deParent e -> [ CtxItem "Open" "Enter" CxOpen ]
-  Just e | onTile, deIsDir e ->
+dirCtxEntries ed dv onTile
+  | onTile, DV.dvMarkCount dv > 1 =
       [ CtxItem "Open" "Enter" CxOpen
       , CtxSep
-      , CtxItem "New File or Folder\x2026" "Ins" CxNew
-      , CtxItem "Rename\x2026" "F2" CxRename
       , CtxItem "Delete\x2026" "Del" CxDelete
       , CtxSep ] ++ copyItems
-  Just e | onTile ->
-      [ CtxItem "Open" "Enter" CxOpen ]
-      ++ [ CtxItem "Reload from Disk" "" CxReload | isJust (fileMarkFor ed (dePath e)) ]
-      ++ [ CtxSep | not (DV.dvSearching dv) ]
-      ++ [ CtxItem "New File or Folder\x2026" "Ins" CxNew | not (DV.dvSearching dv) ]
-      ++ [ CtxItem "Rename\x2026" "F2" CxRename
-         , CtxItem "Duplicate" "" CxDuplicate
-         , CtxItem "Delete\x2026" "Del" CxDelete
-         , CtxSep ] ++ copyItems
-  _ ->
-      [ CtxItem "New File or Folder\x2026" "Ins" CxNew
-      , CtxItem "Refresh" "F5" CxRefresh
-      , CtxItem (if dvShowHidden dv then "Hide Hidden Files" else "Show Hidden Files") "." CxToggleHidden
-      , CtxItem "Search in Folder\x2026" "/" CxSearchFolder
-      , CtxSep
-      , CtxItem "Copy Path" "" CxCopyPath ]
+  | otherwise = case DV.dvSelected dv of
+      Just e | onTile, deParent e -> [ CtxItem "Open" "Enter" CxOpen ]
+      Just e | onTile, deIsDir e ->
+          [ CtxItem "Open" "Enter" CxOpen
+          , CtxSep
+          , CtxItem "New File or Folder\x2026" "Ins" CxNew
+          , CtxItem "Rename\x2026" "F2" CxRename
+          , CtxItem "Delete\x2026" "Del" CxDelete
+          , CtxSep ] ++ copyItems
+      Just e | onTile ->
+          [ CtxItem "Open" "Enter" CxOpen ]
+          ++ [ CtxItem "Reload from Disk" "" CxReload | isJust (fileMarkFor ed (dePath e)) ]
+          ++ [ CtxSep | not (DV.dvSearching dv) ]
+          ++ [ CtxItem "New File or Folder\x2026" "Ins" CxNew | not (DV.dvSearching dv) ]
+          ++ [ CtxItem "Rename\x2026" "F2" CxRename
+             , CtxItem "Duplicate" "" CxDuplicate
+             , CtxItem "Delete\x2026" "Del" CxDelete
+             , CtxSep ] ++ copyItems
+      _ ->
+          [ CtxItem "New File or Folder\x2026" "Ins" CxNew
+          , CtxItem "Refresh" "F5" CxRefresh
+          , CtxItem (if dvShowHidden dv then "Hide Hidden Files" else "Show Hidden Files") "." CxToggleHidden
+          , CtxItem "Search in Folder\x2026" "/" CxSearchFolder
+          , CtxSep
+          , CtxItem "Copy Path" "" CxCopyPath ]
   where
     copyItems = [ CtxItem "Copy Path" "Ctrl+C" CxCopyPath
                 , CtxItem "Copy Relative Path" "" CxCopyRelPath ]
@@ -4378,11 +4589,13 @@ dirCtxAtSel dv ed =
        Just (r, c, w, h) -> openDirCtxMenu (r + h - 2) (c + w `div` 2) True ed
        Nothing -> let lo = computeLayout ed in openDirCtxMenu (loTextTop lo + 2) (loTextLeft lo + 2) False ed
 
--- | Find and Copy in the folder view: the search field, the selected path.
+-- | Find, Copy and Select All in the folder view: the search field, the
+-- selected path(s), and marking all non-parent tiles (never the hidden buffer).
 dirFindCopy :: MenuAction -> Editor -> (Editor, [Effect])
 dirFindCopy a ed = case edDirView ed of
-  Just dv | a == MAFind -> dirSearchOpen dv ed
-          | otherwise   -> dirCopyPath dv ed
+  Just dv | a == MAFind      -> dirSearchOpen dv ed
+          | a == MASelectAll -> noEff (dirScrollInto ed { edDirView = Just (DV.dvSelectAll dv) })
+          | otherwise        -> dirCopyPath dv ed
   Nothing -> noEff ed
 
 -- | View > Folder View: the open folder, else the active file's folder.
@@ -4399,8 +4612,11 @@ runDirCtxAction :: CtxAction -> DirView -> Editor -> (Editor, [Effect])
 runDirCtxAction act dv ed0 =
   let ed = ed0 { edOpsFromDir = True }
       onTile = edDirCtxTile ed0
+      marked = if onTile then DV.dvMarkedEntries dv else []
+      multi = length marked > 1
       sel = if onTile then DV.dvSelected dv else Nothing
       copied t = (ed, [EffCopy (T.pack t)])
+      base = fromMaybe (dvPath dv) (explorerRoot ed)
       target = maybe (dvPath dv) dePath sel
   in case act of
        CxOpen        -> dirActivate dv ed
@@ -4414,11 +4630,17 @@ runDirCtxAction act dv ed0 =
        CxNew         -> noEff (opsNewPrompt ed { edDirCtxTile = onTile })
        CxRename      -> noEff (opsRenamePrompt ed)
        CxDelete      -> noEff (opsDeletePrompt ed)
-       CxDuplicate   -> case sel of
+       CxDuplicate
+         | multi     -> noEff ed { edStatus = "Select a single file to duplicate" }
+         | otherwise -> case sel of
                           Just e | not (deIsDir e) -> (ed, [EffDuplicatePath (dePath e)])
                           _ -> noEff ed { edStatus = "Only files can be duplicated" }
-       CxCopyPath    -> copied target
-       CxCopyRelPath -> copied (makeRelative (fromMaybe (dvPath dv) (explorerRoot ed)) target)
+       CxCopyPath
+         | multi     -> (ed, [EffCopy (T.intercalate "\n" [ T.pack (dePath e) | e <- marked ])])
+         | otherwise -> copied target
+       CxCopyRelPath
+         | multi     -> (ed, [EffCopy (T.intercalate "\n" [ T.pack (makeRelative base (dePath e)) | e <- marked ])])
+         | otherwise -> copied (makeRelative base target)
        _             -> noEff ed
 
 ------------------------------------------------------------------------------

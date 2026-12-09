@@ -20,6 +20,11 @@ module Cmedit.App
   , fallbackRequest
   , fallbackCandidates
   , maxPagePictures
+  , DeleteOutcome(..)
+  , deleteOnePath
+  , formatDeleteReport
+  , dirListGenCurrent
+  , shouldRevealAfterList
   ) where
 
 import Control.Concurrent (ThreadId, forkIO, forkOn, getNumCapabilities, killThread, myThreadId)
@@ -56,10 +61,11 @@ import System.Directory
   , canonicalizePath, copyFile, createDirectoryIfMissing, doesDirectoryExist, doesFileExist, doesPathExist
   , findExecutable, getCurrentDirectory, getFileSize, getHomeDirectory
   , getModificationTime
-  , getXdgDirectory, listDirectory
+  , getXdgDirectory, listDirectory, pathIsSymbolicLink
   , removeDirectoryRecursive, removeFile, renameDirectory, renameFile, renamePath )
-import System.FilePath ((</>), isPathSeparator, makeRelative, splitDirectories, takeDirectory, takeExtension, takeFileName)
+import System.FilePath ((</>), isPathSeparator, makeRelative, takeDirectory, takeExtension, takeFileName)
 import System.IO
+import System.IO.Error (isDoesNotExistError)
 import System.Process
   ( CreateProcess(..), StdStream(CreatePipe), proc
   , terminateProcess, waitForProcess, withCreateProcess )
@@ -120,7 +126,7 @@ import Cmedit.PageStrip (StripGeom(..), Piece(..), TileKey(..), TileBits(..), Hl
 import qualified Cmedit.PageStrip as St
 import Cmedit.Pager (PagerDoc(..))
 import Cmedit.DirOverlay (DirDrv(..), newDirDrv, ThumbKey, dirThumbWants, dirThumbArrived, dirOverlay, padCentre)
-import Cmedit.DirView (DirEntry(..), Grid(..), dvShown)
+import Cmedit.DirView (DirEntry(..), Grid(..), dvShown, maxDirEntries)
 import Cmedit.Thumb (Thumb(..), thumbnailFile)
 import qualified Cmedit.Pager as Pg
 import Cmedit.PageGlyph (PageGlyph)
@@ -277,6 +283,8 @@ runTui cfg cfgWarns files readOnly statsOnExit restoreFlag = do
     termDrv <- newTermDrv
     dirDrv <- newDirDrv
     dirViewMtimes <- newIORef M.empty
+    dirListGenRef <- newIORef (0, M.empty)
+    openQueueRef  <- newIORef []
     annoDrv <- EditDrv <$> newIORef pixelMouseOff <*> newIORef False <*> newIORef Nothing
                        <*> newIORef emptyHoverDrv <*> newIORef Nothing <*> newIORef Nothing <*> newIORef Nothing
                        <*> newIORef Nothing <*> newIORef Nothing <*> newIORef (0, []) <*> newIORef Nothing <*> newTVarIO (0, OutDone)
@@ -285,7 +293,7 @@ runTui cfg cfgWarns files readOnly statsOnExit restoreFlag = do
                   lintGen lintFpRef lintAvRef lintRunRef
                   lintLastRef journalDir journalsRef journalFpRef journalWarnRef
                   journalLastRef journalRunRef journalGate stats jobsRef vecDrv imgDecRef reloadRef
-                  annoDrv termDrv dirDrv dirViewMtimes
+                  annoDrv termDrv dirDrv dirViewMtimes dirListGenRef openQueueRef
     src       <- mkHandleSource stdin
     clickRef  <- newIORef (ClickState 0 (-1) (-1) 0)
     mainTid   <- myThreadId
@@ -1067,6 +1075,12 @@ data Drv = Drv
       -- ^ Each folder view's folder's mtime when last listed, for the
       --   freshness poll (apart from the explorer's 'drvDirMtimes', which a
       --   folder showing in both would otherwise fool).
+  , drvDirListGen :: !(IORef (Int, M.Map FilePath Int))
+      -- ^ Monotonic folder-listing generation counter and latest generation
+      --   per folder path; 'SMDirListed' drops stale generations.
+  , drvOpenQueue  :: !(IORef [FilePath])
+      -- ^ Remaining paths queued by 'EffOpenMany', opened sequentially as
+      --   each previous load settles so async 'JLoad' jobs do not cancel each other.
   }
 
 -- | The driver's half of image edit mode (the model is "Cmedit.ImageEdit").
@@ -1275,6 +1289,7 @@ data JobKind = JSearch | JDefs | JQuickOpen | JLoad | JReplace | JJournal
              | JVecGfxPrefetch -- ^ The next page's overlay raster, while the view is idle.
              | JImgDecode  -- ^ A finer decode of a reduced JPEG, for a zoom that needs it.
              | JStripTile !Int -- ^ One band of a page for the PDF fit-width layout (several slots run at once).
+             | JDirList        -- ^ Async folder view directory listing (at most one in flight; latest wins).
              | JDirThumb !Int  -- ^ A folder view thumbnail (several slots run at once).
              | JPdfGlyphs  -- ^ A PDF page's positioned characters, for the select tool.
              | JReload     -- ^ An automatic reload's read of a file that changed on disk.
@@ -1539,6 +1554,10 @@ data SearchMsg
       -- ^ A band of the fit-width layout (Nothing: it could not be drawn),
       --   and whether its drawing ran out of budget.
       -- ^ An overlay raster finished, as the RGBA payload to place.
+  | SMDirListed !Int !FilePath ![Br.Entry] !(Maybe DiskTime) !(Maybe (Maybe FilePath))
+      -- ^ An async folder-view listing finished: generation, path, entries,
+      --   directory mtime, and @Just expSel@ if the folder should be revealed
+      --   in the explorer provided the explorer's selection is still @expSel@.
   | SMDirThumb !ThumbKey !(Maybe BS.ByteString)
       -- ^ A folder view thumbnail, padded to its box (Nothing: the file has
       --   none it can show, so its icon stays).
@@ -1734,6 +1753,8 @@ eventLoop editorRef prevRef titleRef q drv _src = do
         -- and drop the spinner.
         GotLoad o -> do
           modifyIORef' editorRef (applyPendingDoc . applyPendingJump . endLoading . applyOutcome setLoadedNew imageLoadedNew o)
+          edQ <- readIORef editorRef >>= drainOpenQueue drv
+          writeIORef editorRef edQ
           syncTermSize
           fillPagerNow drv editorRef
           maybePersistRecents drv editorRef
@@ -2096,6 +2117,16 @@ eventLoop editorRef prevRef titleRef q drv _src = do
           case res of
             Just (_, notes@(_ : _)) | showing -> modifyIORef' editorRef (setStatus (T.intercalate "; " (map T.pack notes)))
             _ -> pure ()
+      SMDirListed gen path entries mt mRevealExp -> do
+        (_, genMap) <- readIORef (drvDirListGen drv)
+        when (dirListGenCurrent path gen genMap) $ do
+          modifyIORef' (drvDirViewMtimes drv) (maybe (M.delete path) (M.insert path) mt)
+          ed <- readIORef editorRef
+          let ed1 = dirViewLoaded path entries ed
+          ed2 <- if shouldRevealAfterList mRevealExp path ed1
+                   then revealInExplorerPath True path ed1
+                   else pure ed1
+          writeIORef editorRef ed2
       SMDirThumb k res -> dirThumbArrived (drvDir drv) k res
       SMImgDecoded w res -> do
         atomicModifyIORef' (drvImgDecode drv) (\cur -> (if cur == Just w then Nothing else cur, ()))
@@ -2196,6 +2227,7 @@ eventLoop editorRef prevRef titleRef q drv _src = do
       SMDocFailed {}  -> True
       SMDocStale {}   -> True
       SMImgDecoded {} -> True
+      SMDirListed {}  -> True
       SMDirThumb {}   -> True
       SMFontsReady    -> True
       SMReloaded {}   -> True
@@ -2478,6 +2510,7 @@ pollFs drv editorRef = do
       mt <- dirMtimeHiRes d
       case (mt, M.lookup d seen) of
         (Just now, Just old) | old /= now -> do
+          void (bumpDirListGen drv d)
           entries <- listEntries d
           pure (dirViewLoaded d entries e, M.insert d now seen, True)
         (Just now, Nothing) -> pure (e, M.insert d now seen, hit)
@@ -2561,9 +2594,13 @@ maybeAutoReload fromPoll drv editorRef = do
 -- keeping the poll's mtime baseline in step.
 refreshExplorerDir :: Drv -> FilePath -> Editor -> IO Editor
 refreshExplorerDir drv dir ed0 = do
-  -- (a folder view showing the folder is re-listed too)
+  -- (a folder view showing the folder is re-listed too; bump its listing
+  -- generation so any older in-flight async listing is dropped on arrival)
   ed <- if dir `elem` dirViewPaths ed0
-          then do entries <- listEntries dir
+          then do void (bumpDirListGen drv dir)
+                  mt <- dirMtimeHiRes dir
+                  modifyIORef' (drvDirViewMtimes drv) (maybe (M.delete dir) (M.insert dir) mt)
+                  entries <- listEntries dir
                   pure (dirViewLoaded dir entries ed0)
           else pure ed0
   if isNothing (edExplorer ed) then pure ed else do
@@ -2586,9 +2623,7 @@ fsOpError = show
 -- change landing within the same second the directory was listed.
 -- getModificationTime keeps sub-second precision where the OS provides it.
 dirMtimeHiRes :: FilePath -> IO (Maybe UTCTime)
-dirMtimeHiRes path = do
-  r <- try (getModificationTime path) :: IO (Either SomeException UTCTime)
-  pure (either (const Nothing) Just r)
+dirMtimeHiRes path = either (const Nothing) Just <$> trySync (getModificationTime path)
 
 -- Remember a directory's mtime at the moment it is (re-)listed, so the poll
 -- has a baseline. Recorded *before* the listing is taken: a change racing the
@@ -2638,7 +2673,7 @@ performEffects _ [] ed = pure ed
 performEffects drv (e : es) ed = perform drv e ed >>= performEffects drv es
 
 perform :: Drv -> Effect -> Editor -> IO Editor
-perform drv eff ed = let loadQ = drvLoadQ drv in case eff of
+perform drv eff ed = case eff of
   EffCopy txt -> do
     outcome <- copyToClipboard txt
     case outcome of
@@ -2997,27 +3032,18 @@ perform drv eff ed = let loadQ = drvLoadQ drv in case eff of
        Left err     -> setError err ed
 
   EffOpen path -> do
-    bump stOpened drv
-    -- Canonicalise so the already-open check (in setLoadedNew/imageLoadedNew)
-    -- matches files opened earlier by any route.
-    cpath <- canonicalizeSafe path
-    msz <- fileSizeSafe cpath
-    -- Images and PDFs are *decoded* rather than read, so the work is out of
-    -- proportion to the byte count: both go to the background thread far
-    -- sooner than a text file does.
-    asyncBar <- asyncThresholdFor cpath
-    case msz of
-      -- Big files load on a background thread with a spinner, so the event
-      -- loop keeps painting; small and new files resolve inline. That
-      -- includes files over 'maxOpenBytes': the paged view's index pass
-      -- reads the whole file, which is the longest load there is.
-      Just sz | sz > asyncBar -> do
-        startJob drv JLoad (classifyFileWith (cfgPagedView (edConfig ed)) cpath
-                              >>= atomically . writeTQueue loadQ)
-        pure (beginLoading (takeFileName cpath) ed)
-      -- Small files install inline; apply any pending result-jump immediately.
-      _ -> applyPendingDoc . applyPendingJump . flip (applyOutcome setLoadedNew imageLoadedNew) ed
-             <$> classifyFileWith (cfgPagedView (edConfig ed)) cpath
+    writeIORef (drvOpenQueue drv) []
+    fst <$> startOpenOne drv path ed
+
+  EffOpenMany paths -> do
+    writeIORef (drvOpenQueue drv) paths
+    drainOpenQueue drv ed
+
+  EffCancelOpenQueue -> do
+    dropped <- atomicModifyIORef' (drvOpenQueue drv) (\q -> ([], length q))
+    pure (if dropped > 0
+            then ed { edStatus = T.pack ("Cancelled remaining " ++ show dropped ++ " file opens") }
+            else ed)
 
   -- Reload the active file in place, discarding unsaved edits (the Revert
   -- command). Goes through the same magic-byte sniff as opening.
@@ -3082,15 +3108,23 @@ perform drv eff ed = let loadQ = drvLoadQ drv in case eff of
     entries <- listEntries path
     pure (explorerLoaded path entries ed)
 
-  -- The folder view's listing (plan 0047), and the explorer following it to
-  -- the same folder when asked: the folder's ancestors under the workspace
-  -- root are listed and expanded, and it is selected.
+  EffExplorerReveal path -> revealInExplorerPath False path ed
+
+  -- The folder view's listing (plan 0047), run asynchronously as a single
+  -- supervised 'JDirList' job so a burst of moves (e.g. arrowing across
+  -- folders in the explorer) keeps only the latest target in flight and
+  -- cancels superseded listings. Stale results are dropped by generation
+  -- ('drvDirListGen') and path ('dirViewLoaded').
   EffDirViewList path reveal -> do
-    mt <- dirMtimeHiRes path
-    modifyIORef' (drvDirViewMtimes drv) (maybe (M.delete path) (M.insert path) mt)
-    entries <- listEntries path
-    let ed1 = dirViewLoaded path entries ed
-    if reveal then revealDirInExplorer drv path ed1 else pure ed1
+    gen <- bumpDirListGen drv path
+    let !mRevealExp = if reveal
+                        then Just (edExplorer ed >>= fmap fnPath . Br.selectedNode)
+                        else Nothing
+    startJob drv JDirList $ guardJob (const (pure ())) $ do
+      mt <- dirMtimeHiRes path
+      entries <- listEntries path
+      atomically (writeTQueue (drvSearchQ drv) (SMDirListed gen path entries mt mRevealExp))
+    pure ed
 
   -- Explorer file management. Each op runs, then the affected directory is
   -- re-listed immediately (the freshness poll would catch it anyway, but the
@@ -3137,14 +3171,8 @@ perform drv eff ed = let loadQ = drvLoadQ drv in case eff of
                 (fileOpDone ("Renamed to " ++ takeFileName new)
                    (renamePaths old cnew ed2))))
 
-  EffDeletePath path -> do
-    isDir <- doesDirectoryExist path
-    r <- try (if isDir then removeDirectoryRecursive path else removeFile path)
-    case r :: Either SomeException () of
-      Left e   -> pure (setError (fsOpError e) ed)
-      Right () -> do
-        ed1 <- refreshExplorerDir drv (takeDirectory path) ed
-        pure (fileOpDone ("Deleted " ++ takeFileName path) ed1)
+  EffDeletePath path   -> deletePaths drv [path] ed
+  EffDeletePaths paths -> deletePaths drv paths ed
 
   -- Duplicate a file beside itself under the first free "-copy" name. Only a
   -- regular file: copying a pipe or a device would read it forever.
@@ -6007,15 +6035,146 @@ asyncThresholdFor path = do
              | isJust (sniffImage bs) || Pdf.sniffPdf bs || Z.zipMagic bs -> imageAsyncBytes
     _ -> asyncThresholdBytes
 
+-- | Outcome of deleting one path on disk.
+data DeleteOutcome
+  = DelOk
+  | DelMissing
+  | DelErr !String
+  deriving (Eq, Show)
+
+-- | Delete a single path safely: symlinks (to files, to directories, or
+-- broken) are unlinked directly with 'removeFile' and never followed or
+-- recursed into; missing paths are reported as 'DelMissing' rather than a
+-- generic IO failure; async exceptions pass through via 'trySync'.
+deleteOnePath :: FilePath -> IO DeleteOutcome
+deleteOnePath path = do
+  isLink <- trySync (pathIsSymbolicLink path)
+  case isLink of
+    Left err
+      | isNotFound err -> pure DelMissing
+      | otherwise      -> pure (DelErr (fsOpError err))
+    Right True -> do
+      r <- trySync (removeFile path)
+      pure $ case r of
+        Right () -> DelOk
+        Left err | isNotFound err -> DelMissing
+                 | otherwise      -> DelErr (fsOpError err)
+    Right False -> do
+      isDir <- trySync (doesDirectoryExist path)
+      case isDir of
+        Left err
+          | isNotFound err -> pure DelMissing
+          | otherwise      -> pure (DelErr (fsOpError err))
+        Right d -> do
+          r <- trySync (if d then removeDirectoryRecursive path else removeFile path)
+          pure $ case r of
+            Right () -> DelOk
+            Left err | isNotFound err -> DelMissing
+                     | otherwise      -> DelErr (fsOpError err)
+  where
+    isNotFound e = maybe False isDoesNotExistError (fromException e)
+
+-- | Format the outcome of deleting one or more snapshotted paths. Returns
+-- @Right msg@ when all succeeded, or @Left err@ (for 'setError') when any
+-- path failed or was already missing.
+formatDeleteReport :: [(FilePath, DeleteOutcome)] -> Either String String
+formatDeleteReport results =
+  let total   = length results
+      okCount = length [ () | (_, DelOk) <- results ]
+      fails   = [ (takeFileName p, r)
+                | (p, o) <- results
+                , Just r <- [case o of
+                               DelOk      -> Nothing
+                               DelMissing -> Just "no longer exists"
+                               DelErr e   -> Just e] ]
+  in case fails of
+       [] -> case results of
+               [(p, _)] -> Right ("Deleted " ++ takeFileName p)
+               _        -> Right ("Deleted " ++ show okCount ++ " items")
+       ((x, reason) : more) ->
+         let extra = if null more then "" else " (+" ++ show (length more) ++ " more)"
+         in Left ("Deleted " ++ show okCount ++ " of " ++ show total
+                  ++ "; could not delete " ++ x ++ ": " ++ reason ++ extra)
+
+-- | Delete every snapshotted path without stopping on errors, refresh each
+-- unique parent directory once, prune deleted/missing paths from folder-view
+-- search results, and report the outcome.
+deletePaths :: Drv -> [FilePath] -> Editor -> IO Editor
+deletePaths drv paths ed = do
+  results <- forM paths $ \path -> do
+    o <- deleteOnePath path
+    pure (path, o)
+  let gone = [ p | (p, o) <- results, o == DelOk || o == DelMissing ]
+      dirs = Set.toList (Set.fromList (map takeDirectory paths))
+  ed1 <- foldM (\e d -> refreshExplorerDir drv d e) ed dirs
+  let ed2 = pruneDirSearchPaths gone ed1
+  pure $ case formatDeleteReport results of
+    Right msg -> fileOpDone msg ed2
+    Left err  -> setError err ed2
+
+-- | Open one file (inline if below 'asyncThresholdFor', else on 'JLoad').
+-- Returns @(ed', isAsync)@.
+startOpenOne :: Drv -> FilePath -> Editor -> IO (Editor, Bool)
+startOpenOne drv path ed = do
+  bump stOpened drv
+  cpath <- canonicalizeSafe path
+  msz <- fileSizeSafe cpath
+  asyncBar <- asyncThresholdFor cpath
+  case msz of
+    Just sz | sz > asyncBar -> do
+      startJob drv JLoad (classifyFileWith (cfgPagedView (edConfig ed)) cpath
+                            >>= atomically . writeTQueue (drvLoadQ drv))
+      pure (beginLoading (takeFileName cpath) ed, True)
+    _ -> do
+      ed' <- applyPendingDoc . applyPendingJump . flip (applyOutcome setLoadedNew imageLoadedNew) ed
+               <$> classifyFileWith (cfgPagedView (edConfig ed)) cpath
+      pure (ed', False)
+
+-- | Pump 'drvOpenQueue' until either empty or an async 'JLoad' starts.
+drainOpenQueue :: Drv -> Editor -> IO Editor
+drainOpenQueue drv = go
+  where
+    go ed = do
+      next <- atomicModifyIORef' (drvOpenQueue drv) $ \q -> case q of
+        []       -> ([], Nothing)
+        (p : ps) -> (ps, Just p)
+      case next of
+        Nothing -> pure ed
+        Just p  -> do
+          (ed', isAsync) <- startOpenOne drv p ed
+          if isAsync then pure ed' else go ed'
+
+-- | Bump the monotonic folder-listing generation counter for @path@.
+bumpDirListGen :: Drv -> FilePath -> IO Int
+bumpDirListGen drv path = atomicModifyIORef' (drvDirListGen drv) $ \(n, m) ->
+  let !n' = n + 1
+      !m' = M.insert path n' m
+  in ((n', m'), n')
+
+-- | Is @gen@ still the latest folder-listing generation for @path@?
+dirListGenCurrent :: FilePath -> Int -> M.Map FilePath Int -> Bool
+dirListGenCurrent path gen genMap = M.lookup path genMap == Just gen
+
+-- | Should a finished folder listing reveal @path@ in the explorer? Only when
+-- requested (@Just wantExpSel@), the folder view is still showing @path@, and
+-- the explorer's selection has not been moved by the user since the request.
+shouldRevealAfterList :: Maybe (Maybe FilePath) -> FilePath -> Editor -> Bool
+shouldRevealAfterList Nothing _ _ = False
+shouldRevealAfterList (Just wantExpSel) path ed =
+  fmap dvPath (edDirView ed) == Just path
+  && (edExplorer ed >>= fmap fnPath . Br.selectedNode) == wantExpSel
+
 -- List a directory for the file browser as (fullPath, isDirectory, size) tuples
 -- (size is Nothing for directories). Unreadable directories yield an empty
--- listing rather than an error.
+-- listing rather than an error. Uses 'trySync' so a killed 'JDirList' stops
+-- instead of posting an empty listing, and bounds work to @maxDirEntries + 1@
+-- (enough for 'DirView.dirLoaded' to detect truncation).
 listEntries :: FilePath -> IO [(FilePath, Bool, Maybe Integer)]
 listEntries dir = do
-  r <- try (listDirectory dir) :: IO (Either SomeException [FilePath])
+  r <- trySync (listDirectory dir)
   case r of
     Left _      -> pure []
-    Right names -> forM (sort names) $ \n -> do
+    Right names -> forM (take (maxDirEntries + 1) (sort names)) $ \n -> do
       let p = dir </> n
       isd <- doesDirectoryExist p
       sz  <- if isd then pure Nothing else fileSizeSafe p
@@ -6029,30 +6188,30 @@ revealInExplorer paths ed = case edExplorer ed of
   Nothing  -> pure ed
   Just br0 -> do
     let root    = fnPath (brRoot br0)
-        rootPfx = if not (null root) && last root == '/' then root else root ++ "/"
-        targets = filter (rootPfx `isPrefixOf`) paths
+        targets = filter (Br.isUnderDir root) paths
     br1 <- foldM (revealPath root) br0 targets
     let br2 = case targets of (p : _) -> Br.selectPath p br1; [] -> br1
         th  = explorerTreeHeight ed
     pure ed { edExplorer = Just (Br.scrollInto th br2) }
 
--- | The folder view moved to @dir@: when the explorer is open and @dir@ is
--- under its root, list and expand the way down to it (the folder itself
--- included) and select it. The root itself is no row: nothing to select.
-revealDirInExplorer :: Drv -> FilePath -> Editor -> IO Editor
-revealDirInExplorer _ dir ed = case edExplorer ed of
+-- | Reveal @path@ in the explorer panel (without taking keyboard focus) when
+-- @path@ is under the workspace root. With @expandSelf = True@ (folder-view
+-- navigation into a directory), @path@ itself is expanded too; with @False@
+-- (selection sync to a tile), only strict ancestors are expanded.
+revealInExplorerPath :: Bool -> FilePath -> Editor -> IO Editor
+revealInExplorerPath expandSelf path ed = case edExplorer ed of
   Nothing -> pure ed
   Just br0 -> do
     let root = fnPath (brRoot br0)
-        rootPfx = if not (null root) && last root == '/' then root else root ++ "/"
-    if not (rootPfx `isPrefixOf` dir) then pure ed else do
-      br1 <- revealPath root br0 (dir </> "_")
-      let br2 = Br.selectPath dir br1
+    if not (Br.isUnderDir root path) then pure ed else do
+      br1 <- revealPath root br0 (if expandSelf then path </> "_" else path)
+      let br2 = Br.selectPath path br1
       pure ed { edExplorer = Just (Br.scrollInto (explorerTreeHeight ed) br2) }
 
 -- Ensure every ancestor directory of @p@ (under @root@) is loaded and expanded.
+-- Only missing ancestors are listed, and each listing is capped by 'maxDirEntries'.
 revealPath :: FilePath -> Browser -> FilePath -> IO Browser
-revealPath root br0 p = foldM ensure br0 (ancestorDirs root p)
+revealPath root br0 p = foldM ensure br0 (Br.ancestorDirs root p)
   where
     ensure br dir = case Br.nodeAt dir br of
       Just n | isNothing (fnChildren n) -> do    -- not listed yet: load then expand
@@ -6060,14 +6219,6 @@ revealPath root br0 p = foldM ensure br0 (ancestorDirs root p)
         pure (Br.fillChildren dir entries br)
       Just _  -> pure (Br.expandAt dir br)        -- already loaded: just expand
       Nothing -> pure br                          -- parent not loaded (shouldn't happen going shallow→deep)
-
--- Directories from just under @root@ down to @p@'s parent, shallowest first.
-ancestorDirs :: FilePath -> FilePath -> [FilePath]
-ancestorDirs root p =
-  let parts = filter (`notElem` [".", ""]) (splitDirectories (takeDirectory (makeRelative root p)))
-      go _   []       = []
-      go acc (x : xs) = let d = acc </> x in d : go d xs
-  in go root parts
 
 -- The size of a file in bytes, or Nothing if it can't be stat'd.
 fileSizeSafe :: FilePath -> IO (Maybe Integer)

@@ -180,14 +180,22 @@ def scenario_kitty():
         nplaced = len({m.group(2) for m in places(s)})
         check(nplaced >= 5, "expected a placement per tile, got %d" % nplaced)
 
-        # A menu covers the grid: placements are deleted; Esc places again
-        # without a new upload.
+        # A menu-bar dropdown overlapping part of the grid deletes only the
+        # overlapped tiles' placements; Esc places them again without a new upload.
         mark = len(s.raw)
-        key(s, F10, 0.4)
-        check(s.until(lambda: UNPLACE.search(s.raw, mark), 5), "menu left the pictures up")
+        key(s, F10, 0.2)
+        key(s, RIGHT, 0.1)  # Edit
+        key(s, RIGHT, 0.1)  # Find
+        key(s, RIGHT, 0.1)  # View (dropdown spills right over the grid)
+        key(s, b"\x1b[B", 0.4)  # Down opens dropdown
+        check(s.until(lambda: UNPLACE.search(s.raw, mark), 5), "menu dropdown left overlapped pictures up")
+        ie.wait_quiet(s, 0.3)
+        dels = {int(m.group(2)) for m in UNPLACE.finditer(s.raw, mark) if int(m.group(2)) < 100000}
+        check(1 <= len(dels) < nplaced,
+              "expected partial occlusion under View dropdown (deleted %d of %d)" % (len(dels), nplaced))
         mark2 = len(s.raw)
         key(s, ESC, 0.2)
-        check(s.until(lambda: not has(s, "Open Folder") and places(s, mark2), 5), "pictures not placed again after the menu")
+        check(s.until(lambda: not has(s, "Folder View") and places(s, mark2), 5), "pictures not placed again after the menu")
         ie.wait_quiet(s, 0.6)
         check(not uploads(s, mark), "uncovering re-uploaded pictures: %r" % uploads(s, mark))
 
@@ -594,6 +602,286 @@ def scenario_ctxmenu_sixel():
             s.close()
         shutil.rmtree(home, ignore_errors=True)
 
+
+def explorer_cell(s, needle):
+    """1-based (col, row) of @needle@ inside the explorer panel (cols < 28)."""
+    for y, row in enumerate(s.screen.grid):
+        if y < 2 or y >= ROWS - 2:
+            continue
+        x = "".join(row[:28]).find(needle)
+        if x >= 0:
+            return (x + 1, y + 1)
+    return None
+
+
+def scenario_explorer_ctx_occlusion():
+    home = new_home()
+    s = None
+    try:
+        d = make_folder(home)
+        s = run_session(home, [d], ie.KITTY_REPLY)
+        check(s.until(lambda: has(s, "notes.md") and has(s, "Search") and len(places(s)) >= 5, 20),
+              "the folder view never placed tiles")
+        ie.wait_quiet(s, 1.0)
+        # Focus explorer and move to small.png (End) so selection is already
+        # synced on the rightmost tile (uncovered by the explorer's context menu).
+        ep = explorer_cell(s, "small.png")
+        check(ep, "small.png not found in explorer")
+        ex, ey = ep
+        key(s, b"\x02", 0.2)     # Ctrl+B -> focus explorer
+        key(s, b"\x1b[F", 0.3)    # End -> select small.png (last row)
+        ie.wait_quiet(s, 0.5)
+        active_slots = {int(m.group(2)) for m in places(s) if int(m.group(2)) < 100000}
+        check(len(active_slots) >= 5, "expected >= 5 tile slots, got %d" % len(active_slots))
+        # Right-click near the right edge of the explorer panel so its cell
+        # context menu spills onto the first column(s) of the folder-view grid.
+        mark0 = len(s.raw)
+        s.send(b"\x1b[<2;25;%dM\x1b[<2;25;%dm" % (ey, ey))
+        check(s.until(lambda: has(s, "Duplicate"), 5),
+              "explorer right-click did not open context menu")
+        ie.wait_quiet(s, 0.4)
+        dels = {int(m.group(2)) for m in UNPLACE.finditer(s.raw, mark0)
+                if int(m.group(2)) < 100000}
+        check(len(dels) >= 1,
+              "no overlapped tile placements were deleted when explorer menu spilled over grid")
+        check(len(dels) < len(active_slots),
+              "all %d tile placements were deleted (expected partial occlusion, deleted %d)" % (len(active_slots), len(dels)))
+        # Esc closes the explorer menu and re-places the deleted tiles without re-uploading.
+        mark1 = len(s.raw)
+        key(s, ESC, 0.4)
+        check(s.until(lambda: not has(s, "Duplicate") and places(s, mark1), 5),
+              "Esc did not restore deleted tile placements")
+        ie.wait_quiet(s, 0.4)
+        replaced = {int(m.group(2)) for m in places(s, mark1) if int(m.group(2)) < 100000}
+        check(dels.issubset(replaced),
+              "not all deleted tiles were re-placed on Esc (deleted=%r, replaced=%r)" % (sorted(dels), sorted(replaced)))
+        check(not uploads(s, mark0),
+              "explorer menu occlusion/uncover re-uploaded pictures: %r" % uploads(s, mark0))
+        print("  explorer ctx occlusion (kitty): deleted %d/%d slots, re-placed on Esc, 0 re-uploads" % (len(dels), len(active_slots)))
+    except Exception:
+        if s:
+            dump(s)
+        raise
+    finally:
+        if s:
+            s.close()
+        shutil.rmtree(home, ignore_errors=True)
+
+
+def scenario_explorer_ctx_occlusion_sixel():
+    home = new_home()
+    s = None
+    try:
+        d = make_folder(home)
+        s = run_session(home, [d], ie.SIXEL_REPLY)
+        check(s.until(lambda: has(s, "notes.md") and has(s, "Search") and len(SIXEL.findall(s.raw)) >= 5, 20),
+              "the folder view never sent sixels")
+        ie.wait_quiet(s, 1.0)
+        ep = explorer_cell(s, "small.png")
+        check(ep, "small.png not found in explorer")
+        ex, ey = ep
+        key(s, b"\x02", 0.2)     # Ctrl+B -> focus explorer
+        key(s, b"\x1b[F", 0.3)    # End -> select small.png (last row)
+        ie.wait_quiet(s, 0.5)
+        # Right-click near the right edge of the explorer so its cell menu spills onto the grid.
+        s.send(b"\x1b[<2;25;%dM\x1b[<2;25;%dm" % (ey, ey))
+        check(s.until(lambda: has(s, "Duplicate"), 5),
+              "explorer right-click did not open context menu (sixel)")
+        ie.wait_quiet(s, 0.4)
+        # Uncovered rightmost tiles still have sixel pixels on screen.
+        covered, _ = ie.sixel_cells(bytes(s.raw), ROWS, COLS)
+        right_pix = [c for c in covered if c[1] >= 70]
+        check(right_pix, "uncovered sixel tiles on the right disappeared under explorer menu")
+        # Esc closes the menu and re-sends the uncovered tiles.
+        mark1 = len(s.raw)
+        key(s, ESC, 0.4)
+        check(s.until(lambda: not has(s, "Duplicate") and len(SIXEL.findall(s.raw, mark1)) >= 1, 5),
+              "Esc did not re-send occluded sixel tiles")
+        ie.wait_quiet(s, 0.4)
+        covered2, _ = ie.sixel_cells(bytes(s.raw), ROWS, COLS)
+        bad = [c for c in covered2 if c[0] < 3 or c[0] >= ROWS - 2]
+        check(not bad, "sixel pixels outside grid after explorer menu close: %r" % sorted(bad)[:6])
+        print("  explorer ctx occlusion (sixel): %d right-tile cells kept, %d sixels re-sent on Esc" % (len(right_pix), len(SIXEL.findall(s.raw, mark1))))
+    except Exception:
+        if s:
+            dump(s)
+        raise
+    finally:
+        if s:
+            s.close()
+        shutil.rmtree(home, ignore_errors=True)
+
+
+def scenario_sync():
+    home = new_home()
+    s = None
+    try:
+        d = make_folder(home)
+        terminal_font(home)
+        s = run_session(home, [d], ie.KITTY_REPLY)
+        check(s.until(lambda: has(s, "notes.md") and has(s, "Search"), 20),
+              "the folder view never showed")
+        ie.wait_quiet(s, 0.8)
+
+        def status():
+            return "".join(s.screen.grid[ROWS - 2])
+
+        # Folder view -> explorer: single-click notes.md tile.
+        pos = tile_label(s, "notes.md")
+        check(pos, "no notes.md tile label")
+        tx, ty = pos
+        s.send(b"\x1b[<0;%d;%dM\x1b[<0;%d;%dm" % (tx, ty, tx, ty))
+        check(s.until(lambda: " 4/5" in status(), 5),
+              "clicking notes.md did not select tile 4/5: %r" % status().strip())
+        ie.wait_quiet(s, 0.3)
+        # Verify the explorer selected notes.md: Ctrl+B focuses explorer, F2 opens
+        # Rename pre-filled with the explorer's currently selected entry.
+        key(s, b"\x02", 0.3)   # Ctrl+B -> focus explorer
+        key(s, b"\x1bOQ", 0.3) # F2 -> Rename prompt in explorer
+        check(s.until(lambda: has(s, "Rename") and has(s, "notes.md"), 5),
+              "explorer did not follow folder-view click onto notes.md")
+        key(s, ESC, 0.3)       # close Rename (focus stays in explorer)
+        check(s.until(lambda: not has(s, "Rename:"), 3), "Rename dialog did not close")
+        # Explorer -> folder view: Down moves explorer to small.png (tile 5/5).
+        key(s, b"\x1b[B", 0.4)
+        check(s.until(lambda: " 5/5" in status(), 5),
+              "folder view status did not follow explorer Down to 5/5: %r" % status().strip())
+        # Explorer -> folder view on a folder row (alpha): selects alpha (2/5) without entering it.
+        key(s, b"\x1b[A", 0.2) # notes.md
+        key(s, b"\x1b[A", 0.2) # big.png
+        key(s, b"\x1b[A", 0.4) # alpha (folder)
+        check(s.until(lambda: " 2/5" in status() and "Folder" in status(), 5),
+              "folder view did not follow explorer onto alpha tile 2/5: %r" % status().strip())
+        check(not has(s, "proj/alpha"), "selecting alpha in explorer entered alpha instead of selecting its tile")
+        print("  sync: click -> explorer notes.md, explorer Down -> 5/5, explorer alpha -> 2/5")
+    except Exception:
+        if s:
+            dump(s)
+        raise
+    finally:
+        if s:
+            s.close()
+        shutil.rmtree(home, ignore_errors=True)
+
+
+def scenario_multiselect():
+    home = new_home()
+    s = None
+    try:
+        d = make_folder(home)
+        terminal_font(home)
+        s = run_session(home, [d], ie.KITTY_REPLY)
+        check(s.until(lambda: has(s, "notes.md") and has(s, "Search"), 20),
+              "the folder view never showed")
+        ie.wait_quiet(s, 0.8)
+
+        def status():
+            return "".join(s.screen.grid[ROWS - 2])
+
+        pos1 = tile_label(s, "notes.md")
+        pos2 = tile_label(s, "small.png")
+        check(pos1 and pos2, "tile labels not found: %r %r" % (pos1, pos2))
+        x1, y1 = pos1
+        x2, y2 = pos2
+        # Ctrl+click (SGR button 0 + Ctrl bit 16 = 16) on two tiles.
+        s.send(b"\x1b[<16;%d;%dM\x1b[<16;%d;%dm" % (x1, y1, x1, y1))
+        s.pump(0.2)
+        s.send(b"\x1b[<16;%d;%dM\x1b[<16;%d;%dm" % (x2, y2, x2, y2))
+        check(s.until(lambda: "2 selected" in status(), 5),
+              "status did not say '2 selected': %r" % status().strip())
+        # Right-click one of the marked tiles: keeps selection and shows multi menu (no Rename).
+        s.send(b"\x1b[<2;%d;%dM\x1b[<2;%d;%dm" % (x2, y2 - 2, x2, y2 - 2))
+        check(s.until(lambda: has(s, "Copy Path") and has(s, "Delete"), 5),
+              "right-click on marked tile did not open multi context menu")
+        ie.wait_quiet(s, 0.3)
+        check(not has(s, "Rename") and not has(s, "Duplicate"),
+              "multi context menu unexpectedly showed Rename or Duplicate")
+        check("2 selected" in status(),
+              "right-click on marked tile dropped selection: %r" % status().strip())
+        # Esc closes menu, second Esc clears marks.
+        key(s, ESC, 0.3)
+        check(s.until(lambda: not has(s, "Copy Path"), 3), "Esc did not close menu")
+        key(s, ESC, 0.3)
+        check(s.until(lambda: "selected" not in status(), 3),
+              "second Esc did not clear marks: %r" % status().strip())
+        # Delete-with-snapshot: select notes.md, then Ctrl+click small.png to
+        # mark both, open Delete dialog, remove small.png on disk before
+        # confirming -> notes.md is deleted, missing small.png is reported, and
+        # unmarked big.png is untouched.
+        s.send(b"\x1b[<0;%d;%dM\x1b[<0;%d;%dm" % (x1, y1, x1, y1))
+        s.pump(0.2)
+        s.send(b"\x1b[<16;%d;%dM\x1b[<16;%d;%dm" % (x2, y2, x2, y2))
+        check(s.until(lambda: "2 selected" in status(), 5),
+              "re-marking 2 tiles failed: %r" % status().strip())
+        key(s, b"\x1b[3~", 0.3)  # Delete
+        check(s.until(lambda: has(s, "Delete 2 items") and has(s, "notes.md") and has(s, "small.png"), 5),
+              "multi-delete confirm dialog did not appear")
+        os.remove(os.path.join(d, "small.png"))
+        key(s, b"\x1b[D", 0.2)   # Left -> Delete button
+        key(s, ENTER, 0.4)       # Confirm
+        check(s.until(lambda: has(s, "Deleted 1 of 2") and has(s, "no longer exists"), 5),
+              "expected partial-delete error for missing snapshot target")
+        check(not os.path.exists(os.path.join(d, "notes.md")), "notes.md was not deleted")
+        check(os.path.exists(os.path.join(d, "big.png")), "unmarked big.png was deleted!")
+        key(s, ESC, 0.3)
+        print("  multiselect: 2 selected, multi menu hides Rename/Duplicate, Esc clears, delete-with-snapshot ok")
+    except Exception:
+        if s:
+            dump(s)
+        raise
+    finally:
+        if s:
+            s.close()
+        shutil.rmtree(home, ignore_errors=True)
+
+
+
+def scenario_multiopen_async():
+    home = new_home()
+    s = None
+    try:
+        d = os.path.join(home, "proj")
+        os.makedirs(d)
+        # Two BMPs > 64 KiB (imageAsyncBytes) so both load asynchronously on JLoad.
+        for name, col in (("async_a.bmp", (200, 60, 60)), ("async_b.bmp", (60, 60, 200))):
+            PILImage.new("RGB", (200, 200), col).save(os.path.join(d, name), format="BMP")
+            check(os.path.getsize(os.path.join(d, name)) > 64 * 1024, name + " not over imageAsyncBytes")
+        terminal_font(home)
+        s = run_session(home, [d], ie.KITTY_REPLY)
+        check(s.until(lambda: has(s, "async_a.bmp") and has(s, "async_b.bmp"), 20),
+              "folder view did not show async_a.bmp and async_b.bmp")
+        ie.wait_quiet(s, 0.8)
+
+        def status():
+            return "".join(s.screen.grid[ROWS - 2])
+
+        pos1 = tile_label(s, "async_a.bmp")
+        pos2 = tile_label(s, "async_b.bmp")
+        check(pos1 and pos2, "async bmp tiles not found: %r %r" % (pos1, pos2))
+        s.send(b"\x1b[<16;%d;%dM\x1b[<16;%d;%dm" % (pos1[0], pos1[1], pos1[0], pos1[1]))
+        s.pump(0.2)
+        s.send(b"\x1b[<16;%d;%dM\x1b[<16;%d;%dm" % (pos2[0], pos2[1], pos2[0], pos2[1]))
+        check(s.until(lambda: "2 selected" in status(), 5),
+              "could not mark both async images: %r" % status().strip())
+        key(s, ENTER, 0.5)
+        check(s.until(lambda: "async_b.bmp" in status() and "200×200" in status(), 15),
+              "second async image did not finish opening: %r" % status().strip())
+        ie.wait_quiet(s, 0.4)
+        # Switch to previous file (Alt+,): must be async_a.bmp (not cancelled by async_b.bmp!).
+        key(s, b"\x1b,", 0.4)
+        check(s.until(lambda: "async_a.bmp" in status() and "200×200" in status(), 5),
+              "first async image was lost (not open behind second): %r" % status().strip())
+        print("  multiopen_async: both >64 KiB images opened sequentially without cancellation")
+    except Exception:
+        if s:
+            dump(s)
+        raise
+    finally:
+        if s:
+            s.close()
+        shutil.rmtree(home, ignore_errors=True)
+
+
 def main():
     if not os.path.exists(pj.BINARY):
         print("build ./cmedit first (make)")
@@ -604,6 +892,11 @@ def main():
                      ("dumb", scenario_dumb), ("ctxmenu", scenario_ctxmenu),
                      ("ctxmenu_gfx", scenario_ctxmenu_gfx),
                      ("ctxmenu_sixel", scenario_ctxmenu_sixel),
+                     ("explorer_ctx_occlusion", scenario_explorer_ctx_occlusion),
+                     ("explorer_ctx_occlusion_sixel", scenario_explorer_ctx_occlusion_sixel),
+                     ("sync", scenario_sync),
+                     ("multiselect", scenario_multiselect),
+                     ("multiopen_async", scenario_multiopen_async),
                      ("reveal", scenario_reveal), ("dblclick", scenario_dblclick)]:
         if only and name not in only:
             continue

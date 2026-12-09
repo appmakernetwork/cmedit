@@ -62,7 +62,7 @@ import Data.Word (Word8)
 import Cmedit.Caps (TermCaps(..))
 import Cmedit.DirView (DirView(..), DirEntry(..), Grid(..))
 import qualified Cmedit.DirView as DV
-import Cmedit.Editor (Editor(..), CtxMenu(..), CtxEntry(..), dirGrid, dirOverlayActive, dirPixelCtxGeom, resolvedTheme)
+import Cmedit.Editor (Editor(..), CtxMenu(..), CtxEntry(..), dirGrid, dirOverlayActive, dirTilePixels, dirPixelCtxGeom, rectsOverlap, resolvedTheme)
 import Cmedit.FineFont (LabelSpec(..), LabelLine(..), MenuRow(..), MenuSpec(..), blendRGB, labelPpem, labelWidth, renderLabel, renderMenu)
 import Cmedit.Render (Theme(..), themeFor, isDarkTheme, dirPixelLabel)
 import Cmedit.Types (Color(..), Style(..))
@@ -283,22 +283,27 @@ dirOverlay dd caps ed wiped rectDirty enc = do
           (bw, bh) = boxPx g
           tiles = DV.visibleTiles g dv
           pal = tcPalette caps
+          tilePixFor = dirTilePixels ed
       thumbs <- readIORef (ddThumbs dd)
       termBg <- readIORef (ddTermBg dd)
-      -- each tile's picture and its bytes, and its label's when it is one
-      pics <- fmap concat $ forM (zip [1 ..] tiles) $ \(slot, (i, e, box@(_, c, tw, _))) -> do
-        let tk = (dePath e, fromMaybe (-1) (deSize e), bw, bh)
-            sel = i == dvSel dv
-            icon@(ir, _, _, ih) = DV.iconRect g box
-        pic <- case M.lookup tk thumbs of
-          Just (Just _, _) | not (deIsDir e) -> pure (PicThumb tk)
-          _ -> pure (PicIcon (deKind e) bw bh)
-        bytes <- picBytes dd thumbs pic
-        lab <- if not (dirPixelLabel ed dv e) then pure [] else do
-          spec <- labelSpec dd ed dv g (tcKittyGfx caps) pal termBg sel e tw
-          lb <- labelBytes dd spec
-          pure [(slot + labelSlot0, (ir + ih, c, tw, 2), sel, PicLabel spec, lb)]
-        pure ((slot :: Int, icon, sel, pic, bytes) : lab)
+      -- each unoccluded tile's picture and its bytes, and its label's when it is one;
+      -- tiles intersecting a cell-mode menu ('dirOccluders') fall back to cells in
+      -- Render and are omitted here so only their placements are deleted (kitty)
+      -- or damaged/re-sent on uncover (sixel).
+      pics <- fmap concat $ forM (zip [1 ..] tiles) $ \(slot, (i, e, box@(_, c, tw, _))) ->
+        if not (tilePixFor box) then pure [] else do
+          let tk = (dePath e, fromMaybe (-1) (deSize e), bw, bh)
+              sel = DV.dvTileSelected i e dv
+              icon@(ir, _, _, ih) = DV.iconRect g box
+          pic <- case M.lookup tk thumbs of
+            Just (Just _, _) | not (deIsDir e) -> pure (PicThumb tk)
+            _ -> pure (PicIcon (deKind e) bw bh)
+          bytes <- picBytes dd thumbs pic
+          lab <- if not (dirPixelLabel ed dv e) then pure [] else do
+            spec <- labelSpec dd ed dv g (tcKittyGfx caps) pal termBg sel e tw
+            lb <- labelBytes dd spec
+            pure [(slot + labelSlot0, (ir + ih, c, tw, 2), sel, PicLabel spec, lb)]
+          pure ((slot :: Int, icon, sel, pic, bytes) : lab)
       let mMenu = ctxMenuSpec ed (tcKittyGfx caps) pal termBg
       when (isNothing mMenu) $ writeIORef (ddMenuCache dd) M.empty
       if tcKittyGfx caps
@@ -428,8 +433,6 @@ dirOverlay dd caps ed wiped rectDirty enc = do
       writeIORef (ddSixel dd) $! want
       writeIORef (ddMenuSixel dd) $! nextMenu
       pure (if null resend && not sentMenu then Nothing else Just (tilesOut <> menuOut), dmg0 ++ extraDmg)
-    rectsOverlap (r1, c1, w1, h1) (r2, c2, w2, h2) =
-      r1 < r2 + h2 && r2 < r1 + h1 && c1 < c2 + w2 && c2 < c1 + w1
     sortOnSnd = foldr insertBy' []
       where insertBy' x [] = [x]
             insertBy' x (y : ys) | snd (snd x) <= snd (snd y) = x : y : ys

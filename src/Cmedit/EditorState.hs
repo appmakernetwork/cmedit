@@ -1011,6 +1011,9 @@ data Editor = Editor
   , edSaveAsTarget  :: !(Maybe FilePath)
     -- ^ The path an open 'DKConfirmOverwrite' prompt is asking about: Save As
     -- named a file that already exists, and the save waits on the answer.
+  , edDeleteTargets :: ![FilePath]
+    -- ^ Exact target path(s) snapshotted when 'DKConfirmDelete' opened, so
+    -- confirmation deletes only what the dialog named (cleared on close/cancel).
   , edPendingJump   :: !(Maybe (FilePath, Int, Int, Int)) -- ^ After opening a search result: (path, line, col, len) to move the cursor to once loaded.
   , edPendingDoc    :: !(Maybe (FilePath, Int, Text))
     -- ^ After opening a workspace-search result that was found /inside a
@@ -1248,6 +1251,7 @@ newEditor size cfg = Editor
   , edSearch        = Nothing
   , edSearchMode    = False
   , edSaveAsTarget  = Nothing
+  , edDeleteTargets = []
   , edPendingJump   = Nothing
   , edPendingDoc    = Nothing
   , edDefPick       = Nothing
@@ -1575,7 +1579,7 @@ dirPixelsReady ed = case edDirView ed of
          -- (sixel is drawn at the cell size, which it must know; kitty
          -- scales each picture to its cell box)
          && (edGfxKitty ed || isJust (edCellPx ed))
-         && edFocus ed `elem` [FEdit, FExplorer, FTerm]
+         && edFocus ed `elem` [FEdit, FExplorer, FTerm, FMenu]
          && not (edSearchMode ed)
          && not (searchViewActive ed)
          && isNothing (edDialog ed)
@@ -1591,7 +1595,7 @@ dirPixelsReady ed = case edDirView ed of
 -- never suppresses the cell menu unless the picture can actually be drawn.
 dirPixelCtxGeom :: Editor -> Maybe ((Int, Int, Int, Int), (Int, Int, Int, Int))
 dirPixelCtxGeom ed = do
-  guard (dirPixelsReady ed && edOpsFromDir ed && cfgFolderFont (edConfig ed) && isJust fineFont)
+  guard (dirPixelsReady ed && edFocus ed /= FMenu && edOpsFromDir ed && cfgFolderFont (edConfig ed) && isJust fineFont)
   dv <- edDirView ed
   cm <- edCtxMenu ed
   guard (all entryCovered (cxEntries cm))
@@ -1621,17 +1625,15 @@ dirPixelCtxGeom ed = do
 dirPixelCtxMenu :: Editor -> Bool
 dirPixelCtxMenu = isJust . dirPixelCtxGeom
 
--- | Do pixels cover the folder view's pictures this frame? The terminal draws
--- them, and nothing cell-based is over the grid (a menu bar dropdown, a
--- dialog, a picker, a load, or a cell-mode context menu): then the cells
--- under each picture are blank and the driver places a picture on every
--- visible tile ('Cmedit.DirOverlay.dirOverlay'); otherwise each picture is
--- its one-cell glyph. While a graphical context menu ('dirPixelCtxMenu') is
--- open over the folder view, pixels stay active and the menu itself is drawn
--- as a picture above the tiles. Mirrored by the driver exactly.
+-- | Can the folder view draw pixels this frame? True whenever the terminal
+-- supports pixels and no whole-grid modal (dialog, picker, file browser,
+-- search panel, or load spinner) covers it. Cell-mode context menus and
+-- menu-bar dropdowns keep this on and occlude only the tiles they overlap
+-- ('Cmedit.Editor.dirOccluders' / 'Cmedit.Editor.dirTilePixels'), while the
+-- folder view's own graphical context menu ('dirPixelCtxMenu') paints above
+-- the tiles without occluding any of them. Mirrored by the driver exactly.
 dirOverlayActive :: Editor -> Bool
-dirOverlayActive ed =
-  dirPixelsReady ed && (isNothing (edCtxMenu ed) || dirPixelCtxMenu ed)
+dirOverlayActive = dirPixelsReady
 
 -- | The driver's half of 'imageOverlayActive': is a pixel placement /wanted/
 -- (the terminal can draw pixels and the image is the unobstructed content)?
@@ -2079,11 +2081,17 @@ hintItems ed
   -- The folder view: its search field, or its grid.
   | Just dv <- edDirView ed, Just ds <- dvSearch dv, dsFocus ds =
       [ k "\x21b5" "Open" KEnter, k "\x2193" "Results" (KArrow DDown noMods), k "Esc" "Close" KEsc, menu ]
-  | isJust (edDirView ed) =
-      [ inert "\x2190\x2191\x2192\x2193" "Move", k "\x21b5" "Open" KEnter, k "Bksp" "Up" KBackspace
-      , k "/" "Search" (KChar '/'), k "." "Hidden" (KChar '.')
-      , k "+" "Bigger" (KChar '+'), k "-" "Smaller" (KChar '-'), k "Ins" "New" (KInsert noMods)
-      , k "F2" "Rename" (KFn 2 noMods), k "Del" "Delete" (KDelete noMods), menu ]
+  | Just dv <- edDirView ed =
+      let mc = DV.dvMarkCount dv
+          multi = mc > 1
+          hasMarks = mc > 0
+      in [ inert "\x2190\x2191\x2192\x2193" "Move", k "\x21b5" "Open" KEnter, k "Bksp" "Up" KBackspace
+         , k "/" "Search" (KChar '/'), k "^A" "All" (KCtrlChar 'a') ]
+         ++ [ k "Esc" "Clear" KEsc | hasMarks ]
+         ++ [ k "." "Hidden" (KChar '.'), k "+" "Bigger" (KChar '+'), k "-" "Smaller" (KChar '-')
+            , k "Ins" "New" (KInsert noMods) ]
+         ++ [ k "F2" "Rename" (KFn 2 noMods) | not multi ]
+         ++ [ k "Del" "Delete" (KDelete noMods), menu ]
   | pageStripOn ed =
       [ k "PgDn" "Scroll" (KPageDown noMods), k "]" "NextPage" (KChar ']'), inert "+-" "Zoom"
       , k "W" "FitPage" (KChar 'w'), k "S" (if selTool then "Zoom" else "Select") (KChar 's') ]
@@ -2675,6 +2683,11 @@ data Effect
   | EffPasteMenu !Int !Int -- ^ Read the clipboard for a Paste menu anchored at (row, col); driver replies via 'pasteMenuReady'.
   | EffSaveTo !FilePath    -- ^ Write the buffer to a path.
   | EffOpen !FilePath      -- ^ Load a file (driver replies via 'setLoaded' or 'setError').
+  | EffOpenMany ![FilePath]
+    -- ^ Open a bounded batch of files sequentially through the driver's queue
+    --   so async 'JLoad' jobs do not cancel one another.
+  | EffCancelOpenQueue
+    -- ^ Stop opening any remaining files queued by 'EffOpenMany' (Esc while loading).
   | EffRevert !FilePath    -- ^ Reload a file in place, discarding edits (driver replies via 'revertLoaded').
   | EffStatFile !FilePath  -- ^ Stat a path to refresh the stale-on-disk flag (driver replies via 'noteDiskMtime').
   | EffSetTitle !String    -- ^ Update the terminal title.
@@ -2683,6 +2696,9 @@ data Effect
   | EffListDir !FilePath   -- ^ List a directory for the browser (driver replies via 'browserLoaded').
   | EffExplorerOpen !FilePath -- ^ Open a directory as the workspace folder (driver replies via 'explorerStart').
   | EffExplorerList !FilePath -- ^ List a directory for the explorer panel (driver replies via 'explorerLoaded').
+  | EffExplorerReveal !FilePath
+    -- ^ Expand ancestors under the explorer root and select a path (without
+    --   taking focus), when an ancestor directory is not yet loaded in the tree.
   | EffDirViewList !FilePath !Bool
     -- ^ List a folder for the folder view (driver replies via 'dirViewLoaded');
     --   the flag asks for the folder to be revealed and selected in the
@@ -2690,6 +2706,7 @@ data Effect
   | EffCreatePath !FilePath   -- ^ Create a file (or, with a trailing @/@, a directory); the driver refreshes the explorer.
   | EffRenamePath !FilePath !FilePath -- ^ Rename/move a file or directory on disk.
   | EffDeletePath !FilePath   -- ^ Delete a file (or a directory recursively).
+  | EffDeletePaths ![FilePath] -- ^ Delete multiple files or directories (recursively) and refresh once.
   | EffDuplicatePath !FilePath -- ^ Copy a file beside itself under a free 'duplicateName'.
   | EffStartSearch !SearchReq -- ^ Kick off a background workspace search (driver streams results back).
   | EffFindDefs !DefReq    -- ^ Kick off a background go-to-definition scan (driver streams sites back via 'defFound'/'defDone').
@@ -3043,6 +3060,7 @@ leaveMenu ed = ed { edFocus = if termWantsFocus ed then FTerm else FEdit, edMenu
 -- panel when it was raised from there, else the editor.
 closeDialog :: Editor -> Editor
 closeDialog ed = ed { edDialog = Nothing
+                    , edDeleteTargets = []
                     , edFocus = if edSearchMode ed then FSearch
                                 else if termWantsFocus ed then FTerm else FEdit }
 

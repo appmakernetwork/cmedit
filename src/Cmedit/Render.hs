@@ -1572,7 +1572,7 @@ drawDirView th ed dv lo arr = do
       top = loTextTop lo; left = loTextLeft lo; w = loTextWidth lo
       hd = DV.headerGeom left w
       g = dirGrid ed dv
-      pixels = dirOverlayActive ed
+      tilePixFor = dirTilePixels ed
       bar = thMenuBar th
       dim = (thGutter th)
       crumbs = DV.crumbsFor (edHomeDir ed) (dvPath dv) (hdCrumbW hd)
@@ -1609,11 +1609,12 @@ drawDirView th ed dv lo arr = do
   drawStr arr cols rows (top + 1) (left + 1) dim (takeCells (max 0 (w - 2)) info)
   -- Tiles.
   forM_ (DV.visibleTiles g dv) $ \(i, e, box@(r, c, tw, tileH)) -> do
-    let sel = i == dvSel dv
+    let sel = DV.dvTileSelected i e dv
+        tilePix = tilePixFor box
         tsty = if sel then thSelection th else thText th
         (ir, ic, iw, ih) = DV.iconRect g box
     when sel $ fillRect arr cols rows r c tileH tw tsty
-    unless pixels $ do
+    unless tilePix $ do
       let (ch, (cr, cg, cb)) = iconCellGlyph (deKind e)
           bw = max 1 (min iw (iw * 2 `div` 3)); bh = max 1 (min ih (ih * 2 `div` 3))
           br = ir + (ih - bh) `div` 2; bc = ic + (iw - bw) `div` 2
@@ -1626,8 +1627,9 @@ drawDirView th ed dv lo arr = do
         l2Sty = if DV.dvSearching dv && not sel then dim else nameSty
         centre s = c + 1 + (lw - strCells s) `div` 2
         lr = ir + ih
-    -- set in CMeDit Fine by the driver instead ('dirPixelLabel')
-    unless (dirPixelLabel ed dv e) $ do
+    -- set in CMeDit Fine by the driver instead ('dirPixelLabel'), unless this
+    -- tile is occluded by a cell-mode menu ('dirTilePixels')
+    unless (tilePix && dirPixelLabel ed dv e) $ do
       drawStr arr cols rows lr (centre l1) nameSty l1
       unless (null l2) $ drawStr arr cols rows (lr + 1) (centre l2) l2Sty l2
   when (dvLoaded dv && DV.dvShownCount dv == 0) $

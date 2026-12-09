@@ -49,11 +49,18 @@ themes, About/help/manual, and highlighting (`Cmedit.Syntax`).
   selection by path. Never call `fillChildren` directly, or a refresh
   collapses the user's subtrees.
 - File ops: Ins/Ctrl+N `DKNewPath` (trailing `/` = folder), F2 `DKRename`,
-  Del `DKConfirmDelete`. The target is re-derived from the selection at
-  confirm (no Dialog payload). `EffCreatePath`/`EffRenamePath`/
-  `EffDeletePath` re-list the parent (`refreshExplorerDir`) and select the
-  result; `renamePaths` prefix-rewrites docs/recents/nav stops. Focus
-  returns via `backToExplorer` (Esc too, `cancelDialog`).
+  Del `DKConfirmDelete`. Delete snapshots its exact target path(s) in
+  `edDeleteTargets` when the dialog opens (cleared on close/cancel) so
+  confirm deletes only what the dialog listed; Create/Rename derive from
+  the selection at confirm. `EffDeletePath`/`EffDeletePaths` share
+  `deleteOnePath`/`deletePaths` (unlinking symlinks without following or
+  recursing into target directories, skipping and reporting missing paths,
+  continuing past errors with `"Deleted N of M; could not delete X: reason"`,
+  and pruning deleted paths from folder-view search results).
+  `EffCreatePath`/`EffRenamePath`/`EffDeletePath*` re-list affected parents
+  (`refreshExplorerDir`) and select the result; `renamePaths` prefix-rewrites
+  docs/recents/nav stops. Focus returns via `backToExplorer` (Esc too,
+  `cancelDialog`).
 - Context menu (`edCtxMenu`, right-click or Shift+F10): global UI state, no
   `Focus` of its own. While it is `Just`, `dispatchKey` hands *every* key to
   `handleCtxMenuKey` first. It carries no path: a right-click selects the
@@ -65,7 +72,12 @@ themes, About/help/manual, and highlighting (`Cmedit.Syntax`).
   graphical (suppressing `drawCtxMenu` and painting a CMeDit Fine picture
   over the exact same cell box on pixel terminals when `folder-font = fine`;
   see `folder-view.md`); the explorer's, terminal panel's, text, and image
-  context menus stay cell menus and turn `dirOverlayActive` off while open. Reload is `MARevert` after `switchToFile` (so the per-view
+  context menus stay cell menus and partially occlude only the folder-view
+  tiles they overlap (`dirOccluders` / `dirTilePixels`; see
+  `folder-view.md`). Selection syncs bidirectionally with the active folder
+  view (`syncDirToExplorer` / `syncExplorerToDir`, `EffExplorerReveal`),
+  without stealing focus or ping-ponging (folder rows select their tile in
+  the parent rather than entering). Reload is `MARevert` after `switchToFile` (so the per-view
   guards and the unsaved-edits prompt apply); it is offered only for an open
   file. `EffDuplicatePath` copies a regular file to the first free
   `duplicateName`.

@@ -53,13 +53,61 @@ icon or a thumbnail over the file's name. Plan 0047. Pixel terminals only
   boundary in the first row's second half (after a space, `-` or `_`,
   before a `.`), else at the cell limit; the second row keeps the end of
   the name behind an ellipsis so the extension shows.
-- Context menu: `openDirCtxMenu` sets `edOpsFromDir` (and `edDirCtxTile`:
-  tile or empty grid). `runCtxAction` hands such a menu to
-  `runDirCtxAction`. The file prompts are shared with the explorer and act
-  on `opsSelected`/`explorerTargetDir`, which read the flag; the explorer's
-  own prompts clear it (`explorerNewPrompt` etc.). `backToExplorer`
-  returns focus to the folder view when it raised them. The driver's file
-  ops re-list a folder view showing the folder (`refreshExplorerDir`) and
+- Multi-select: `dvMarks :: Set FilePath` and `dvAnchor :: Maybe Int`
+  (range anchor, strictly clamped via `clampAnchor`). Two invariants hold
+  across every update (`dirLoaded`, `dvToggleHidden`, `dvSearchFiles`,
+  `dvSearchPrune`, `dvToggleMark`, `dvSelectRange`, `dvSelectAll`; opening
+  or closing search and navigating to another folder clear marks):
+  1. `dvMarks` is always a subset of the non-parent paths in `dvShown`
+     (so marks in search mode survive top-level refreshes, hits pushed past
+     the 256-result cap drop, and `dvMarkCount = S.size . dvMarks` is O(1)).
+  2. Single-mark collapse: whenever an operation leaves at most one mark,
+     `dvMarks` is cleared, `dvAnchor` is reset, and if one mark remained
+     `dvSel` moves to it — so `dvMarks` is either empty or holds `>= 2`
+     entries and never disagrees with `dvSel`.
+  Gestures: Ctrl+click (`dvToggleMark`, seeding from the prior single
+  selection if non-parent; Ctrl+clicking `..` while marks exist is a
+  no-op), Shift+click / Shift+arrows / Shift+PgUp/PgDn / Shift+Home/End
+  (`dvSelectRange`, excluding `..`), Ctrl+A (`dvSelectAll`, excluding `..`,
+  intercepted in both `handleDirViewKey` and `runActionCore` → `dirFindCopy`
+  so `MASelectAll` never reaches the hidden buffer), Esc clears marks first
+  before closing search or clearing status, plain click clears marks and
+  selects one tile. `dvTileSelected` highlights every marked tile (or
+  `dvSel` when unmarked) in both `Render` (`thSelection`) and `DirOverlay`
+  (`LabelSpec`). `dirViewStatus` shows `"N selected"` when `N > 1`. With
+  `>= 2` marks, single-item actions (F2 Rename, Duplicate) are refused.
+- Multi-open: opening `>= 2` marked items opens the marked files (skipping
+  folders) up to `maxDirMultiOpen` (20); above 20 it refuses with a status
+  message stating the count and limit. Within the cap it emits
+  `EffOpenMany [FilePath]`, which the driver drains sequentially via
+  `drvOpenQueue` (starting the next file only when the previous sync or
+  async `JLoad` settles, so no file is cancelled). Pressing `Esc` while
+  loading emits `EffCancelOpenQueue` to stop remaining queued opens.
+- Context menu & delete: `openDirCtxMenu` sets `edOpsFromDir` (and
+  `edDirCtxTile`: tile or empty grid). Right-clicking a marked tile keeps
+  the marked set; right-clicking an unmarked tile clears marks and selects
+  that tile. With `>= 2` tiles marked, `dirCtxEntries` offers only
+  multi-entry actions: Open, Delete…, and newline-separated Copy Path /
+  Copy Relative Path (Rename and Duplicate are hidden; the graphical
+  `MenuSpec` derives from `dirCtxEntries`). `runCtxAction` hands such a
+  menu to `runDirCtxAction`. `opsDeletePrompt` snapshots the exact target
+  paths in `edDeleteTargets` (cleared on close/cancel) so `DKConfirmDelete`
+  never recomputes targets on confirm; when folders are included, the
+  prompt explicitly states they will be deleted with everything in them
+  (e.g. `"Delete 5 items, including 2 folders and everything in them?"`).
+  Both `EffDeletePath` and `EffDeletePaths` share `deleteOnePath` /
+  `deletePaths`: symlinks (to files, to directories, or broken) are checked
+  via `trySync . pathIsSymbolicLink` and unlinked with `removeFile` without
+  following or recursing; already-missing snapshot paths are skipped and
+  reported; one failure never stops the rest (`"Deleted N of M; could not
+  delete X: reason"` via `setError`); unique parent directories are
+  refreshed once via a `Set`; and deleted/missing paths are pruned from
+  active search results (`pruneDirSearchPaths`). The file prompts are
+  shared with the explorer and act on `opsSelected`/`opsDeleteTargets`/
+  `explorerTargetDir`, which read `edOpsFromDir`; the explorer's own
+  prompts clear it (`explorerNewPrompt` etc.). `backToExplorer` returns
+  focus to the folder view when it raised them. The driver's file ops
+  re-list a folder view showing the folder (`refreshExplorerDir`) and
   select the result (`selectInDirView`).
 - Search: `dirSearchOpen` starts the **Ctrl+P walk** (`EffQuickOpen`) at the
   folder with the next `edQuickGen`; `quickOpenSeed`/`quickFilesFound`/
@@ -79,23 +127,61 @@ icon or a thumbnail over the file's name. Plan 0047. Pixel terminals only
   View on a folder; View ▸ Folder View opens the workspace folder or the
   active file's folder. A folder already showing is switched to.
 - Moving the view with the explorer open asks for `EffDirViewList p True`:
-  the driver lists and expands the way down (`revealDirInExplorer`) and
-  selects the folder when it is under the workspace root.
+  the driver bumps a per-path generation counter (`drvDirListGen`, also
+  bumped by `refreshExplorerDir` and `pollFs`), snapshots the explorer's
+  current selection, and lists asynchronously (`JDirList` → `SMDirListed`,
+  using `trySync` in `dirMtimeHiRes`/`listEntries` so a killed job never
+  posts an empty listing). Stale generations are dropped, and the reveal
+  (`revealInExplorerPath True`) runs only if the folder view still shows
+  that folder and the explorer's selection has not moved since the request.
+  Switching back to a folder-view document whose listing was cancelled
+  (`dvLoaded == False`) re-emits `EffDirViewList` via `ensureDirViewLoaded`.
+- Bidirectional explorer sync (no ping-pong, no focus steal):
+  - **Folder view → explorer** (`syncExplorerToDir`): moving selection by
+    click, arrows/Shift+arrows/PgUp/PgDn/Home/End, type-ahead, or stepping
+    into search results updates the explorer to the focused tile (or hit's
+    real path in search results). Containment and ancestor walks use the
+    cross-platform `Browser.isUnderDir` (`addTrailingPathSeparator`) and
+    `Browser.ancestorDirs`. When all ancestor dirs under the explorer root
+    are already loaded, it expands and selects purely; otherwise it emits
+    `EffExplorerReveal` (`revealInExplorerPath False`, reusing `revealPath`
+    without expanding the target itself; synchronous, bounded by listing
+    only missing ancestors with each listing capped by `maxDirEntries`).
+    Multi-select uses the focused tile only.
+  - **Explorer → folder view** (`syncDirToExplorer`): moving selection in
+    the explorer (arrows, PgUp/PgDn, Home/End, type-ahead, Left-to-parent,
+    wheel, click, right-click) drives the **active** document's folder view
+    only (no-op if no folder view is visible). Same-folder entries (and
+    folder rows in their parent; folder rows are selected, never entered)
+    update `dvSel` and scroll into view purely. Entries in another folder
+    call `dvGo parent (Just p)` and emit `EffDirViewList parent False`;
+    rapid moves within an already-loading folder update `dvKeep` without
+    emitting another listing effect, and `JDirList` cancels any superseded
+    listing.
 
 ## Pixels (`Cmedit.DirOverlay`, driver state)
-- `dirOverlayActive` (EditorState) mirrors the driver: pixels, nothing
-  cell-based over the grid (menu bar dropdown, dialog, picker, load, or a
-  cell-mode context menu), and on sixel a known cell size. While it holds,
-  the picture boxes are blank cells and the driver places a picture on
-  **every** visible tile (the icon until a thumbnail exists); otherwise the
-  boxes are the kind's glyph on a block of its colour. When a context menu
-  opened from the folder view itself (`edOpsFromDir`) is open and
-  `dirPixelCtxMenu` holds (pixels ready, `folder-font = fine`, Fine covers
+- `dirOverlayActive` (EditorState, equal to `dirPixelsReady`) mirrors the
+  driver: pixels, no whole-grid modal overlay (dialogs, Open browser, Quick
+  Open, definition picker, workspace search, or loading modal), and on
+  sixel a known cell size. Cell-mode menus over the grid — the explorer's,
+  terminal panel's, and text context menus, a cell-fallback folder-view
+  context menu, and open menu-bar dropdowns (`FMenu && msOpen`) — keep
+  `dirOverlayActive` on and use **per-tile partial occlusion**:
+  `dirOccluders` computes the clipped cell rects of any active cell-mode
+  context menu (`ctxMenuGeom`) and open dropdown (`dropdownGeom`), and the
+  single shared predicate `dirTilePixels` (`dirOverlayActive ed && not (any
+  (rectsOverlap tileBox) (dirOccluders ed))`) is used by both `Render` and
+  `DirOverlay`. Unoccluded tiles stay pixel pictures (blank icon boxes and
+  pixel labels when `dirPixelLabel` holds); intersecting tiles fall back to
+  cell glyphs plus terminal text labels in `Render` and are omitted by
+  `DirOverlay` (kitty deletes only those tiles' icon/label placements while
+  keeping uploads; sixel omits them, returning their old rects as damage,
+  and re-sends them when uncovered). When a context menu opened from the
+  folder view itself (`edOpsFromDir`) is open and `dirPixelCtxMenu` holds
+  (pixels ready, `edFocus /= FMenu`, `folder-font = fine`, Fine covers
   every label/hint, and the clipped pixel box fits within `maxMenuPixels`),
-  `dirOverlayActive` stays true so tiles and labels remain pictures and the
-  context menu itself is drawn as a picture. Context menus opened from the
-  explorer or the terminal panel stay cell menus and turn `dirOverlayActive`
-  off while open so tiles cannot cover them.
+  it is not an occluder: tiles and labels stay pictures and the context
+  menu itself is drawn as a picture at `z = 1` (or after sixel tiles).
 - kitty: each distinct picture (an icon per kind and box size, a thumbnail
   per file and box) is uploaded once under an id in `dirFirstId..`, then
   placed per tile with `kittyPlaceCells` (placement id = slot, scaled to
@@ -135,9 +221,10 @@ icon or a thumbnail over the file's name. Plan 0047. Pixel terminals only
   `labelSlot0`. Names Fine cannot set stay terminal text.
 - Graphical context menu (`dirPixelCtxGeom`, `dirPixelCtxMenu`,
   `DirOverlay.ctxMenuSpec`, `FineFont.renderMenu`): applies only to context
-  menus opened from the folder view (`edOpsFromDir`); the explorer's and
-  terminal panel's context menus remain cell menus (turning
-  `dirOverlayActive` off while open). Follows `folder-font`
+  menus opened from the folder view (`edOpsFromDir`, while `edFocus /=
+  FMenu`); the explorer's, terminal panel's, and text context menus remain
+  cell menus (partially occluding only the tiles they overlap via
+  `dirOccluders`/`dirTilePixels`). Follows `folder-font`
   (`cfgFolderFont`, default `fine`); with `folder-font = terminal`, on
   non-pixel terminals, if Fine lacks a glyph, or if the clipped pixel box is
   empty or exceeds `maxMenuPixels`, `dirPixelCtxGeom` returns `Nothing`

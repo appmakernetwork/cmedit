@@ -10,13 +10,26 @@ module DirViewSpec (dirViewSpec) where
 
 import qualified Data.Array as A
 import qualified Data.ByteString as BS
+import qualified Data.ByteString.Builder as B
+import qualified Data.ByteString.Lazy as BL
+import Data.IORef (readIORef)
 import qualified Data.IntMap.Strict as IM
 import Data.List (isInfixOf)
+import qualified Data.Map.Strict as M
 import Data.Maybe (isJust, isNothing)
 import qualified Data.Sequence as Seq
+import qualified Data.Set as S
 import qualified Data.Text as T
 
+import Control.Exception (SomeException, finally, try)
+import System.Directory (createDirectoryIfMissing, createDirectoryLink, createFileLink, doesDirectoryExist, doesFileExist, getHomeDirectory, pathIsSymbolicLink, removePathForcibly)
+import System.FilePath ((</>))
+
+import Cmedit.App (DeleteOutcome(..), deleteOnePath, formatDeleteReport, dirListGenCurrent, shouldRevealAfterList)
+import Cmedit.Browser (FileNode(..), selectedNode)
+import qualified Cmedit.Browser as Br
 import Cmedit.Caps (TermCaps(..), defaultCaps)
+import Cmedit.Dialog (Dialog(..), DialogKind(..))
 import Cmedit.ConfigFile (defaultConfig, Config(..), ThemeName(..))
 import Cmedit.DirOverlay (DirDrv(..), newDirDrv, dirOverlay, padCentre, ctxMenuSpec, termRGB)
 import Cmedit.FineFont (LabelLine(..), LabelSpec(..), MenuRow(..), MenuSpec(..), fitsPixelCap, renderLabel, renderMenu)
@@ -25,6 +38,7 @@ import qualified Cmedit.DirView as DV
 import Cmedit.Editor
 import Cmedit.EditorState (CtxMenu(..), CtxEntry(..), CtxAction(..), Layout(..), computeLayout)
 import Cmedit.EditorTerm (openTermCtxMenu)
+import Cmedit.Gfx (KittyPayload(..))
 import Cmedit.Icons (IconKind(..))
 import Cmedit.Menu (MenuEntry(..), MenuAction(..))
 import Cmedit.Render (Screen(..), renderEditor, rectChanged, splitLabel, dirPixelLabel)
@@ -44,6 +58,15 @@ dirViewSpec check = do
   renderTests check
   padTests check
   gfxCtxMenuTests check
+  occlusionTests check
+  syncTests check
+  multiSelectTests check
+  deleteSnapshotTests check
+  marksInvariantTests check
+  listingOrderAndRevealTests check
+  multiOpenTests check
+  pathHelperTests check
+  symlinkDeleteFsTests check
 
 -- A small folder: two directories, four files, one hidden.
 listing :: [(FilePath, Bool, Maybe Integer)]
@@ -361,15 +384,28 @@ renderTests check = do
     (let dv = maybe (error "view") id (edDirView withView)
      in all (dirPixelLabel withView dv) (filter ((/= "..") . deName) (foldr (:) [] (DV.dvEntries dv)))
         && not ("main.hs" `isInfixOf` txt))
-  check "render: under a menu the labels go back to cell text"
-    ("main.hs" `isInfixOf` screenText (renderEditor (pressE (KFn 10 noMods) withView)))
+  let menuBar  = pressE (KFn 10 noMods) withView
+      menuOpen = pressE (KArrow DDown noMods) menuBar
+      menuTxt  = screenText (renderEditor menuOpen)
+      qoOpen   = pressE (KCtrlChar 'p') withView
+      qoTxt    = screenText (renderEditor qoOpen)
+  check "render: F10 alone (menu bar focused, no dropdown) leaves all tiles as pixels"
+    (dirOverlayActive menuBar && null (dirOccluders menuBar))
+  let dvM = maybe (error "view") id (edDirView menuOpen)
+      tsM = DV.visibleTiles (dirGrid menuOpen dvM) dvM
+      hasCovM = any (\(_, _, b) -> not (dirTilePixels menuOpen b)) tsM
+      hasUncovM = any (\(_, _, b) -> dirTilePixels menuOpen b) tsM
+  check "render: under a menu dropdown covered tiles fall back while uncovered stay pixel labels"
+    (dirOverlayActive menuOpen && hasCovM && hasUncovM && not ("README.md" `isInfixOf` menuTxt))
+  check "render: under a picker all labels go back to cell text"
+    (not (dirOverlayActive qoOpen) && "main.hs" `isInfixOf` qoTxt)
   check "render: the counts line"
     ("2 folders, 3 files" `isInfixOf` txt)
   check "render: picture boxes are blank cells while pixels cover them"
     (dirOverlayActive withView && not (any (`elem` txt) ("\x25b0\x25a0" :: String)))
-  let menuOpen = pressE (KFn 10 noMods) withView
-  check "render: under a menu the pictures fall back to glyphs"
-    (not (dirOverlayActive menuOpen) && any (`elem` screenText (renderEditor menuOpen)) ("\x25b0\x25a0\x25b2" :: String))
+  check "render: under a menu dropdown covered tiles fall back to glyphs; picker falls back whole grid"
+    (dirOverlayActive menuOpen && any (`elem` menuTxt) ("\x25b0\x25a0\x25b2" :: String)
+     && not (dirOverlayActive qoOpen) && any (`elem` qoTxt) ("\x25b0\x25a0\x25b2" :: String))
   check "render: a sixel terminal with no cell size shows glyphs (it could not place pixels)"
     (not (dirOverlayActive ((withView { edCellPx = Nothing }) { edGfxKitty = False })))
   let st = fst (statusRightInfo withView)
@@ -427,8 +463,9 @@ gfxCtxMenuTests check = do
      && isNothing (ctxMenuSpec noPix False IM.empty Nothing)
      && "Duplicate" `isInfixOf` screenText (renderEditor noPix))
   let termFont = edOpen { edConfig = (edConfig edOpen) { cfgFolderFont = False } }
-  check "ctx-gfx: folder-font = terminal falls back to cell context menu"
-    (not (dirOverlayActive termFont) && not (dirPixelCtxMenu termFont)
+  check "ctx-gfx: folder-font = terminal falls back to cell context menu with partial occlusion"
+    (dirOverlayActive termFont && not (dirPixelCtxMenu termFont)
+     && not (null (dirOccluders termFont))
      && isNothing (ctxMenuSpec termFont True IM.empty Nothing)
      && "Duplicate" `isInfixOf` screenText (renderEditor termFont))
   let sixOk = edOpen { edGfxKitty = False }
@@ -440,8 +477,9 @@ gfxCtxMenuTests check = do
   -- invisible menu that swallows input, and never Int overflow).
   let hugeCell = setCellPx (2000, 2000) edOpen
       overflowCell = setCellPx (maxBound, maxBound) edOpen
-  check "ctx-gfx: huge cell size falls back to cell menu"
-    (not (dirPixelCtxMenu hugeCell) && not (dirOverlayActive hugeCell)
+  check "ctx-gfx: huge cell size falls back to cell menu with partial occlusion"
+    (not (dirPixelCtxMenu hugeCell) && dirOverlayActive hugeCell
+     && not (null (dirOccluders hugeCell))
      && isNothing (ctxMenuSpec hugeCell True IM.empty Nothing)
      && "Duplicate" `isInfixOf` screenText (renderEditor hugeCell))
   check "ctx-gfx: overflow-sized cell px falls back cleanly without wrapping"
@@ -455,16 +493,18 @@ gfxCtxMenuTests check = do
       expCtx = pressE (KMouse (click MBRight (3, 4))) withExp
       afterDirEsc = pressE KEsc edOpen
       termCtx = openTermCtxMenu 10 10 afterDirEsc
-  check "ctx-gfx: explorer context menu next to folder view is not graphical"
+  check "ctx-gfx: explorer context menu next to folder view is cell-mode and keeps dirOverlayActive on"
     (isJust (edCtxMenu expCtx)
      && not (dirPixelCtxMenu expCtx)
-     && not (dirOverlayActive expCtx)
+     && dirOverlayActive expCtx
+     && not (null (dirOccluders expCtx))
      && isNothing (ctxMenuSpec expCtx True IM.empty Nothing)
      && '\9484' `elem` screenText (renderEditor expCtx))
-  check "ctx-gfx: terminal panel context menu after folder menu is not graphical"
+  check "ctx-gfx: terminal panel context menu after folder menu is cell-mode and keeps dirOverlayActive on"
     (isJust (edCtxMenu termCtx)
      && not (dirPixelCtxMenu termCtx)
-     && not (dirOverlayActive termCtx)
+     && dirOverlayActive termCtx
+     && not (null (dirOccluders termCtx))
      && isNothing (ctxMenuSpec termCtx True IM.empty Nothing)
      && "New Terminal" `isInfixOf` screenText (renderEditor termCtx))
   -- Finding 4: OSC 4 palette overrides ANSI indices in termRGB & ctxMenuSpec,
@@ -541,3 +581,665 @@ gfxCtxMenuTests check = do
          && isNothing (renderMenu sp1 { msW = 4096, msH = 4096 })
          && isNothing (renderMenu sp1 { msW = maxBound `div` 2, msH = 4 }))
     _ -> check "ctx-gfx: ctxMenuSpec returns Just for open menu" False
+
+
+occlusionTests :: (String -> Bool -> IO ()) -> IO ()
+occlusionTests check = do
+  -- Explorer right-click near the right edge of the explorer panel on row 6
+  -- (already selected) so its cell context menu spills over the bottom of the
+  -- first column(s) of the folder-view grid without changing selection.
+  let withExp0 = (explorerStart "/w/proj" listing withView) { edFocus = FEdit }
+      withExp  = pressE (KMouse (click MBLeft (6, 4))) withExp0
+      expCtx   = pressE (KMouse (click MBRight (6, 18))) withExp
+      dv      = maybe (error "view") id (edDirView expCtx)
+      g       = dirGrid expCtx dv
+      tiles   = DV.visibleTiles g dv
+      cov     = [ (slot, i, e, box) | (slot, (i, e, box)) <- zip [1 :: Int ..] tiles
+                                    , not (dirTilePixels expCtx box) ]
+      uncov   = [ (slot, i, e, box) | (slot, (i, e, box)) <- zip [1 :: Int ..] tiles
+                                    , dirTilePixels expCtx box ]
+      scr     = renderEditor expCtx
+      rectChars (r0, c0, w0, h0) =
+        [ cellChar (scrCells scr A.! (r * snd (edSize expCtx) + c))
+        | r <- [r0 .. r0 + h0 - 1], c <- [c0 .. c0 + w0 - 1]
+        , r >= 0, r < fst (edSize expCtx), c >= 0, c < snd (edSize expCtx) ]
+      glyphs  = "\x25b0\x25a0\x25b2" :: String
+  check "occlusion: explorer ctx menu spilling onto grid occludes some tiles and leaves others pixels"
+    (dirOverlayActive expCtx && not (dirPixelCtxMenu expCtx)
+     && not (null cov) && not (null uncov))
+  check "occlusion: Render leaves uncovered tile icon boxes blank and draws glyphs on covered ones"
+    (all (\(_, _, _, box) -> not (any (`elem` glyphs) (rectChars (DV.iconRect g box)))) uncov
+     && all (\(_, _, e, box) -> not (any (`elem` glyphs) (rectChars (DV.iconRect g box)))
+                                 && not (T.unpack (deName e) `isInfixOf` rectChars box)) uncov
+     && any (\(_, _, _, box) -> any (`elem` glyphs) (rectChars (DV.iconRect g box))) cov)
+  -- Kitty DirOverlay agrees with dirTilePixels: deletes only covered slots,
+  -- keeps uploads and uncovered placements, and Esc re-places without re-uploading.
+  do
+    dd <- newDirDrv
+    let kitCaps = defaultCaps { tcKittyGfx = True }
+        dummyEnc _ _ _ = pure (KpRaw BS.empty)
+        toBS = maybe BS.empty (BL.toStrict . B.toLazyByteString)
+    (out0, _) <- dirOverlay dd kitCaps withExp False (const False) dummyEnc
+    pl0 <- readIORef (ddPlaced dd)
+    up0 <- readIORef (ddKitty dd)
+    check "occlusion: kitty places all visible tiles before menu opens"
+      (isJust out0 && all (\(slot, _, _, _) -> M.member slot pl0) (cov ++ uncov))
+    (out1, _) <- dirOverlay dd kitCaps expCtx False (const False) dummyEnc
+    pl1 <- readIORef (ddPlaced dd)
+    up1 <- readIORef (ddKitty dd)
+    let bs1 = toBS out1
+        covSlots = [ s | (s, _, _, _) <- cov ]
+        uncovSlots = [ s | (s, _, _, _) <- uncov ]
+    check "occlusion: kitty deletes only covered tile/label placements and keeps uncovered + uploads"
+      (isJust out1
+       && all (\s -> not (M.member s pl1) && not (M.member (s + 100000) pl1)) covSlots
+       && all (\s -> M.member s pl1) uncovSlots
+       && M.keysSet up1 == M.keysSet up0
+       && not ("a=t," `BS.isInfixOf` bs1))
+    let expEsc = pressE KEsc expCtx
+    (out2, _) <- dirOverlay dd kitCaps expEsc False (const False) dummyEnc
+    pl2 <- readIORef (ddPlaced dd)
+    up2 <- readIORef (ddKitty dd)
+    check "occlusion: kitty Esc re-places covered tiles without re-uploading"
+      (isJust out2
+       && all (\s -> M.member s pl2) (covSlots ++ uncovSlots)
+       && M.keysSet up2 == M.keysSet up0
+       && not ("a=t," `BS.isInfixOf` toBS out2))
+  -- Sixel DirOverlay agrees with dirTilePixels: drops only covered tiles on
+  -- open (returning their damage) and re-sends them on Esc.
+  do
+    dd <- newDirDrv
+    let sixCaps = defaultCaps { tcSixel = True }
+        sixExp  = withExp { edGfxKitty = False }
+        sixCtx  = expCtx { edGfxKitty = False }
+        sixEsc  = (pressE KEsc expCtx) { edGfxKitty = False }
+        noEnc _ _ _ = error "kitty encoder should not run on sixel"
+    (_, _) <- dirOverlay dd sixCaps sixExp False (const False) noEnc
+    sx0 <- readIORef (ddSixel dd)
+    (_, dmg1) <- dirOverlay dd sixCaps sixCtx False (const False) noEnc
+    sx1 <- readIORef (ddSixel dd)
+    let covSlots = [ s | (s, _, _, _) <- cov ]
+        uncovSlots = [ s | (s, _, _, _) <- uncov ]
+    check "occlusion: sixel removes only covered tiles and returns damage for them"
+      (all (\s -> M.member s sx0) (covSlots ++ uncovSlots)
+       && all (\s -> not (M.member s sx1)) covSlots
+       && all (\s -> M.member s sx1) uncovSlots
+       && not (null dmg1))
+    (out2, _) <- dirOverlay dd sixCaps sixEsc False (const False) noEnc
+    sx2 <- readIORef (ddSixel dd)
+    check "occlusion: sixel Esc re-sends the uncovered tiles"
+      (isJust out2 && all (\s -> M.member s sx2) (covSlots ++ uncovSlots))
+  -- Menu-bar dropdown overlapping the grid: partial occlusion in Render & DirOverlay.
+  do
+    let dropEd = pressE (KArrow DDown noMods) (pressE (KFn 10 noMods) withView)
+        dvD    = maybe (error "view") id (edDirView dropEd)
+        gD     = dirGrid dropEd dvD
+        tsD    = DV.visibleTiles gD dvD
+        covD   = [ s | (s, (_, _, box)) <- zip [1 :: Int ..] tsD, not (dirTilePixels dropEd box) ]
+        uncovD = [ s | (s, (_, _, box)) <- zip [1 :: Int ..] tsD, dirTilePixels dropEd box ]
+    dd <- newDirDrv
+    let kitCaps = defaultCaps { tcKittyGfx = True }
+        dummyEnc _ _ _ = pure (KpRaw BS.empty)
+    _ <- dirOverlay dd kitCaps withView False (const False) dummyEnc
+    _ <- dirOverlay dd kitCaps dropEd False (const False) dummyEnc
+    plD <- readIORef (ddPlaced dd)
+    check "occlusion: menu-bar dropdown partially occludes only overlapping tiles"
+      (dirOverlayActive dropEd && not (null (dirOccluders dropEd))
+       && not (null covD) && not (null uncovD)
+       && all (\s -> not (M.member s plD)) covD
+       && all (\s -> M.member s plD) uncovD)
+    let afterEsc = pressE KEsc dropEd
+    _ <- dirOverlay dd kitCaps afterEsc False (const False) dummyEnc
+    plRestored <- readIORef (ddPlaced dd)
+    check "occlusion: closing menu-bar dropdown restores occluded placements"
+      (all (\s -> M.member s plRestored) (covD ++ uncovD))
+
+syncTests :: (String -> Bool -> IO ()) -> IO ()
+syncTests check = do
+  let withExp0 = (explorerStart "/w/proj" listing withView) { edFocus = FEdit }
+      docsSub  = [("/w/proj/docs/guide.md", False, Just 50), ("/w/proj/docs/ref.md", False, Just 60)]
+      expSelPath ed = fnPath <$> (edExplorer ed >>= selectedNode)
+      tileCell ed i =
+        let dv = maybe (error "view") id (edDirView ed)
+            g  = dirGrid ed dv
+        in case DV.tileRect g 0 i of
+             Just (r, c, _, _) -> (r + 1, c + 2)
+             Nothing           -> (0, 0)
+      listEffs effs   = [ (p, rev) | EffDirViewList p rev <- effs ]
+      revealEffs effs = [ p | EffExplorerReveal p <- effs ]
+  -- Folder view -> explorer on single click (no focus steal, no ping-pong).
+  let (edClick, effClick) = press (KMouse (click MBLeft (tileCell withExp0 3))) withExp0
+  check "sync: folder-view single click selects entry in explorer without stealing focus"
+    (selName edClick == Just "main.hs"
+     && expSelPath edClick == Just "/w/proj/main.hs"
+     && edFocus edClick == FEdit
+     && null (listEffs effClick))
+  -- Folder view -> explorer on arrow keys, End, Home, type-ahead.
+  let (edArrow, effArrow) = press (KArrow DRight noMods) withExp0
+  check "sync: folder-view arrow selection selects entry in explorer without ping-pong"
+    (selName edArrow == Just "docs"
+     && expSelPath edArrow == Just "/w/proj/docs"
+     && edFocus edArrow == FEdit
+     && null (listEffs effArrow))
+  let (edType, effType) = press (KChar 'p') withExp0
+  check "sync: folder-view type-ahead selects entry in explorer"
+    (selName edType == Just "photo.JPG"
+     && expSelPath edType == Just "/w/proj/photo.JPG"
+     && edFocus edType == FEdit
+     && null (listEffs effType))
+  let (edEnd, _) = press (KEnd noMods) withExp0
+  check "sync: folder-view End selects last entry in explorer"
+    (selName edEnd == Just "README.md" && expSelPath edEnd == Just "/w/proj/README.md")
+  -- Folder view search result -> explorer reveals hit's real path via EffExplorerReveal
+  -- when its ancestor folder is not yet loaded in the explorer.
+  let (edS0, _) = press (KChar '/') withExp0
+      gen = edQuickGen edS0
+      edS1 = foldl (flip pressE) (quickFilesFound gen ["src/deep/inner.hs"] (quickOpenSeed gen "/w/proj" edS0)) (map KChar "inner")
+      (edS2, effS2) = press (KArrow DDown noMods) edS1
+  check "sync: search result selection emits EffExplorerReveal for unloaded ancestor"
+    (edFocus edS2 == FEdit
+     && "/w/proj/src/deep/inner.hs" `elem` revealEffs effS2
+     && null (listEffs effS2))
+  -- Explorer -> folder view: focus explorer (Ctrl+B), move within same folder.
+  let edExpFoc = pressE (KCtrlChar 'b') withExp0
+      -- Move down in explorer until we land on a file in /w/proj (e.g. main.hs or README.md)
+      stepDown = press (KArrow DDown noMods)
+      (edE1, effE1) = stepDown edExpFoc
+      (edE2, effE2) = stepDown edE1
+      (edE3, effE3) = stepDown edE2
+  check "sync: explorer arrow within same folder selects tile in folder view with zero listing effects"
+    (edFocus edE3 == FExplorer
+     && maybe False (\p -> fmap dePath (edDirView edE3 >>= DV.dvSelected) == Just p) (expSelPath edE3)
+     && null (listEffs effE1) && null (listEffs effE2) && null (listEffs effE3)
+     && null (revealEffs effE1) && null (revealEffs effE2) && null (revealEffs effE3))
+  -- Explorer -> folder view: selecting a folder row selects its tile in parent,
+  -- does NOT enter the folder.
+  let edOnSrc = pressE (KArrow DDown noMods) (pressE (KHome noMods) edExpFoc)
+      (edDocsRow, effDocsRow) = press (KArrow DUp noMods) edOnSrc
+  check "sync: explorer folder row selects folder tile in parent without entering it"
+    (edFocus edDocsRow == FExplorer
+     && expSelPath edDocsRow == Just "/w/proj/docs"
+     && fmap dvPath (edDirView edDocsRow) == Just "/w/proj"
+     && selName edDocsRow == Just "docs"
+     && null (listEffs effDocsRow))
+  -- Explorer -> folder view: entry in another folder emits ONE EffDirViewList
+  -- with reveal=False and dvKeep set, without stealing focus.
+  let edDocsExpanded = explorerLoaded "/w/proj/docs" docsSub (pressE (KArrow DRight noMods) edDocsRow)
+      (edChild1, effChild1) = stepDown edDocsExpanded
+  check "sync: explorer entry in another folder triggers async listing with dvKeep and reveal=False"
+    (edFocus edChild1 == FExplorer
+     && expSelPath edChild1 == Just "/w/proj/docs/guide.md"
+     && fmap dvPath (edDirView edChild1) == Just "/w/proj/docs"
+     && fmap dvKeep (edDirView edChild1) == Just (Just "/w/proj/docs/guide.md")
+     && listEffs effChild1 == [("/w/proj/docs", False)]
+     && null (revealEffs effChild1))
+  -- Burst of moves in the same unloaded folder updates dvKeep without queueing
+  -- a second listing effect.
+  let (edChild2, effChild2) = stepDown edChild1
+  check "sync: rapid explorer move in already-loading folder updates dvKeep without extra listing"
+    (expSelPath edChild2 == Just "/w/proj/docs/ref.md"
+     && fmap dvKeep (edDirView edChild2) == Just (Just "/w/proj/docs/ref.md")
+     && null (listEffs effChild2))
+  let edLoaded = dirViewLoaded "/w/proj/docs" docsSub edChild2
+  check "sync: listing arrival selects latest target from dvKeep"
+    (selName edLoaded == Just "ref.md" && edFocus edLoaded == FExplorer)
+  -- Only the active document's folder view follows: if a text doc is active,
+  -- explorer navigation leaves the background folder view untouched.
+  let edBg = pressE (KCtrlChar 'b') (pushOther withExp0)
+      (_, effBg) = stepDown (explorerLoaded "/w/proj/docs" docsSub (pressE (KArrow DRight noMods) (pressE (KHome noMods) edBg)))
+  check "sync: explorer does not drive a non-active folder view"
+    (null (listEffs effBg))
+
+multiSelectTests :: (String -> Bool -> IO ()) -> IO ()
+multiSelectTests check = do
+  let tileCell ed i =
+        let dv = maybe (error "view") id (edDirView ed)
+            g  = dirGrid ed dv
+        in case DV.tileRect g 0 i of
+             Just (r, c, _, _) -> (r + 1, c + 2)
+             Nothing           -> (0, 0)
+      clickMod b mods pos = MouseEvent b (snd pos) (fst pos) True False mods 1 Nothing
+      ctrlM  = noMods { modCtrl = True }
+      shiftM = noMods { modShift = True }
+      marksOf ed = maybe S.empty dvMarks (edDirView ed)
+      -- Tiles in withView: 0="..", 1="docs", 2="src", 3="main.hs", 4="photo.JPG", 5="README.md"
+      -- Click main.hs (3), then Ctrl+click photo.JPG (4) -> 2 marked.
+      ed1 = pressE (KMouse (click MBLeft (tileCell withView 3))) withView
+      ed2 = pressE (KMouse (clickMod MBLeft ctrlM (tileCell ed1 4))) ed1
+  check "multiselect: Ctrl+click toggles marks and seeds from prior selection"
+    (marksOf ed2 == S.fromList ["/w/proj/main.hs", "/w/proj/photo.JPG"])
+  -- Ctrl+click toggling down from 2 marks to 1 collapses marks, focuses the
+  -- remaining tile, and resets the range anchor (invariant: 0 or >= 2 marks).
+  let edUnmark = pressE (KMouse (clickMod MBLeft ctrlM (tileCell ed2 3))) ed2
+  check "multiselect: Ctrl+click toggling down to 1 collapses marks and focuses remaining tile"
+    (S.null (marksOf edUnmark) && selName edUnmark == Just "photo.JPG"
+     && isNothing (edDirView edUnmark >>= dvAnchor))
+  -- Ctrl+click on ".." while marks exist is a complete no-op.
+  let edParent = pressE (KMouse (clickMod MBLeft ctrlM (tileCell ed2 0))) ed2
+  check "multiselect: Ctrl+click on '..' while marks exist is a no-op"
+    (edDirView edParent == edDirView ed2)
+  -- Shift+arrows extend and shrink range from anchor, never including "..".
+  let edSh1 = pressE (KArrow DRight shiftM) ed1 -- 3..4: main.hs, photo.JPG
+      edSh2 = pressE (KArrow DRight shiftM) edSh1 -- 3..5: main.hs, photo.JPG, README.md
+      edSh3 = pressE (KArrow DLeft shiftM) edSh2  -- 3..4: main.hs, photo.JPG
+      edShParent = pressE (KHome shiftM) ed1      -- 3..0 excludes ".." -> docs, src, main.hs
+  check "multiselect: Shift+arrows extend and shrink contiguous range"
+    (marksOf edSh1 == S.fromList ["/w/proj/main.hs", "/w/proj/photo.JPG"]
+     && marksOf edSh2 == S.fromList ["/w/proj/main.hs", "/w/proj/photo.JPG", "/w/proj/README.md"]
+     && marksOf edSh3 == S.fromList ["/w/proj/main.hs", "/w/proj/photo.JPG"]
+     && marksOf edShParent == S.fromList ["/w/proj/docs", "/w/proj/src", "/w/proj/main.hs"])
+  -- Shift+click selects contiguous range from anchor.
+  let edShClick = pressE (KMouse (clickMod MBLeft shiftM (tileCell ed1 5))) ed1
+  check "multiselect: Shift+click selects range from anchor"
+    (marksOf edShClick == S.fromList ["/w/proj/main.hs", "/w/proj/photo.JPG", "/w/proj/README.md"])
+  -- Ctrl+A selects all files and folders, excludes "..", never touches hidden buffer.
+  let edAll = pressE (KCtrlChar 'a') withView
+      (edAllAct, _) = runAction MASelectAll withView
+      allNonParent = S.fromList ["/w/proj/docs", "/w/proj/src", "/w/proj/main.hs", "/w/proj/photo.JPG", "/w/proj/README.md"]
+  check "multiselect: Ctrl+A (key and MASelectAll) selects all except '..' and never touches hidden buffer"
+    (marksOf edAll == allNonParent
+     && marksOf edAllAct == allNonParent
+     && isNothing (edSelAnchor edAll) && isNothing (edSelAnchor edAllAct)
+     && not (edModified edAll))
+  -- Esc clears marks first before closing search.
+  let (edSrch0, _) = press (KChar '/') withView
+      gen = edQuickGen edSrch0
+      edSrch1 = quickFilesFound gen ["main.hs", "README.md"] (quickOpenSeed gen "/w/proj" edSrch0)
+      edSrchMarked = pressE (KCtrlChar 'a') (pressE (KArrow DDown noMods) edSrch1)
+      edEsc1 = pressE KEsc edSrchMarked
+      edEsc2 = pressE KEsc edEsc1
+  check "multiselect: Esc clears marks first before closing search"
+    (not (S.null (marksOf edSrchMarked))
+     && S.null (marksOf edEsc1) && maybe False (isJust . dvSearch) (edDirView edEsc1)
+     && maybe False (isNothing . dvSearch) (edDirView edEsc2))
+  -- Plain click clears marks and selects one tile.
+  let edPlain = pressE (KMouse (click MBLeft (tileCell ed2 5))) ed2
+  check "multiselect: plain click resets marks and selects clicked tile"
+    (S.null (marksOf edPlain) && selName edPlain == Just "README.md")
+  -- Marks survive a re-list when >= 2 remain; when dropping a gone file leaves
+  -- only 1 mark it collapses onto that surviving tile.
+  let ed3 = pressE (KMouse (clickMod MBLeft ctrlM (tileCell ed2 5))) ed2 -- main.hs, photo.JPG, README.md
+      listingMinusPhoto = filter (\(p, _, _) -> p /= "/w/proj/photo.JPG") listing
+      edRelist3 = dirViewLoaded "/w/proj" (("/w/proj/extra.txt", False, Just 10) : listingMinusPhoto) ed3
+      edRelist2 = dirViewLoaded "/w/proj" (("/w/proj/extra.txt", False, Just 10) : listingMinusPhoto) ed2
+  check "multiselect: marks survive re-list when >= 2 remain and collapse when 1 remains"
+    (marksOf edRelist3 == S.fromList ["/w/proj/main.hs", "/w/proj/README.md"]
+     && S.null (marksOf edRelist2) && selName edRelist2 == Just "main.hs")
+  -- Status bar text shows "N selected" when N > 1.
+  check "multiselect: status bar shows 'N selected' when N > 1 and normal status otherwise"
+    ("2 selected" `isInfixOf` fst (statusRightInfo ed2)
+     && "3 selected" `isInfixOf` fst (statusRightInfo edSh2)
+     && not ("selected" `isInfixOf` fst (statusRightInfo ed1))
+     && not ("selected" `isInfixOf` fst (statusRightInfo edUnmark)))
+  -- Right-click on a marked tile keeps the marked set; right-click on an unmarked
+  -- tile replaces the set with that tile.
+  let edRMarked   = pressE (KMouse (click MBRight (tileCell ed2 3))) ed2
+      edRUnmarked = pressE (KMouse (click MBRight (tileCell ed2 5))) ed2
+      menuLabels ed = [ T.unpack lbl | Just cm <- [edCtxMenu ed], CtxItem lbl _ _ <- cxEntries cm ]
+  check "multiselect: right-click on marked tile keeps set; unmarked replaces it"
+    (marksOf edRMarked == marksOf ed2
+     && S.null (marksOf edRUnmarked) && selName edRUnmarked == Just "README.md")
+  -- Multi context menu contents: Open, Delete…, Copy Path, Copy Relative Path;
+  -- no Rename or Duplicate; graphical MenuSpec matches.
+  let multiLbls = menuLabels edRMarked
+      mSpecLbls = fmap (\(_, sp) -> [ miLabel m | m@MenuItem {} <- msRows sp ])
+                       (ctxMenuSpec edRMarked True IM.empty Nothing)
+  check "multiselect: multi ctx menu has Open/Delete/Copy Path/Copy Relative Path and hides Rename/Duplicate"
+    ("Open" `elem` multiLbls && "Delete\8230" `elem` multiLbls
+     && "Copy Path" `elem` multiLbls && "Copy Relative Path" `elem` multiLbls
+     && not ("Rename" `elem` multiLbls) && not ("Duplicate" `elem` multiLbls)
+     && mSpecLbls == Just multiLbls)
+  -- Multi Copy Path and Copy Relative Path are newline-separated.
+  let (_, effCp) = runAction MACopy ed2
+      edRCpRel = foldl (flip pressE) edRMarked [KArrow DDown noMods, KArrow DDown noMods, KArrow DDown noMods]
+      (_, effCpRel) = press KEnter edRCpRel
+  check "multiselect: Copy Path emits newline-separated paths"
+    (any (\case EffCopy t -> t == "/w/proj/main.hs\n/w/proj/photo.JPG"; _ -> False) effCp)
+  check "multiselect: Copy Relative Path emits newline-separated relative paths"
+    (any (\case EffCopy t -> t == "main.hs\nphoto.JPG"; _ -> False) effCpRel)
+  -- Multi Open emits EffOpenMany with all marked files and skips marked folders.
+  let edMix = pressE (KMouse (clickMod MBLeft ctrlM (tileCell ed2 1))) ed2 -- docs (dir) + main.hs + photo.JPG
+      edRMix = pressE (KMouse (click MBRight (tileCell edMix 3))) edMix
+      (_, effOpen) = press KEnter edRMix
+      opened = [ ps | EffOpenMany ps <- effOpen ]
+  check "multiselect: Open emits EffOpenMany for marked files and skips marked folders"
+    (opened == [["/w/proj/main.hs", "/w/proj/photo.JPG"]])
+  -- Multi Delete produces ONE confirmation dialog with count + names, and on
+  -- confirm clears marks and emits ONE EffDeletePaths with all marked paths.
+  let edDelDlg = pressE (KDelete noMods) ed2
+  case edDialog edDelDlg of
+    Just dlg -> do
+      let msg = T.unpack (dlgMessage dlg)
+      check "multiselect: Delete opens one confirmation dialog stating count and names"
+        (dlgKind dlg == DKConfirmDelete && "2" `isInfixOf` msg
+         && "main.hs" `isInfixOf` msg && "photo.JPG" `isInfixOf` msg)
+      -- Focus is on Cancel (button 1) by default; Left moves to Delete (button 0), Enter confirms.
+      let (edConfirmed, effDel) = press KEnter (pressE (KArrow DLeft noMods) edDelDlg)
+      check "multiselect: confirming Delete clears marks and emits EffDeletePaths for all marked paths"
+        (S.null (marksOf edConfirmed)
+         && any (\case EffDeletePaths ps -> ps == ["/w/proj/main.hs", "/w/proj/photo.JPG"]; _ -> False) effDel)
+    Nothing -> check "multiselect: Delete opens confirmation dialog" False
+
+-- | Open a folder view at @path@ with @entries@ loaded, on a pixel terminal.
+openAt :: FilePath -> [(FilePath, Bool, Maybe Integer)] -> Editor -> Editor
+openAt path entries ed0 =
+  let (ed1, _) = openFolderView path ed0
+  in dirViewLoaded path entries ed1
+
+-- | Item 1 & Item 9(b),(c),(d): delete target snapshot, wording, search prune,
+-- partial error reporting.
+deleteSnapshotTests :: (String -> Bool -> IO ()) -> IO ()
+deleteSnapshotTests check = do
+  let ed0 = openAt "/w/proj" listing gfxEd
+      -- Tiles: 0="..", 1="docs", 2="src", 3="main.hs", 4="photo.JPG", 5="README.md"
+      tileCell ed i = case edDirView ed of
+        Just dv -> case DV.tileRect (dirGrid ed dv) (dvTop dv) i of
+                     Just (r, c, _, _) -> (r + 1, c + 2)
+                     Nothing -> (0, 0)
+        Nothing -> (0, 0)
+      clickMod b mods pos = MouseEvent b (snd pos) (fst pos) True False mods 1 Nothing
+      ctrlM = noMods { modCtrl = True }
+      edSelMain = pressE (KMouse (clickMod MBLeft noMods (tileCell ed0 3))) ed0
+      edMarked2 = pressE (KMouse (clickMod MBLeft ctrlM (tileCell edSelMain 4))) edSelMain -- main.hs + photo.JPG
+      confirm dlgEd = press KEnter (pressE (KArrow DLeft noMods) dlgEd)
+  -- Marks change between prompt and confirm: only the snapshot is deleted.
+  let edPrompt = pressE (KDelete noMods) edMarked2
+      edMutated = case edDirView edPrompt of
+        Just dv -> edPrompt { edDirView = Just dv { dvMarks = S.fromList ["/w/proj/README.md", "/w/proj/docs"] } }
+        Nothing -> edPrompt
+      (edAfterMut, effMut) = confirm edMutated
+  check "delete snapshot: marks change between prompt and confirm -> only snapshot deleted"
+    (any (\case EffDeletePaths ps -> ps == ["/w/proj/main.hs", "/w/proj/photo.JPG"]; _ -> False) effMut
+     && null (edDeleteTargets edAfterMut))
+  -- Marks vanish between prompt and confirm (re-list drops them, dvSel lands on README.md):
+  -- nothing unlisted is deleted; only the snapshot paths are emitted.
+  let edVanished = dirViewLoaded "/w/proj" [("/w/proj/README.md", False, Just 120)] edPrompt
+      (edAfterVan, effVan) = confirm edVanished
+  check "delete snapshot: marks vanish -> unlisted dvSel is never deleted, snapshot used"
+    (any (\case EffDeletePaths ps -> ps == ["/w/proj/main.hs", "/w/proj/photo.JPG"]; _ -> False) effVan
+     && not (any (\case EffDeletePath "/w/proj/README.md" -> True; EffDeletePaths ps -> "/w/proj/README.md" `elem` ps; _ -> False) effVan)
+     && null (edDeleteTargets edAfterVan))
+  -- Cancel clears snapshot.
+  let edCancel = pressE KEsc edPrompt
+  check "delete snapshot: cancelling dialog clears edDeleteTargets"
+    (isNothing (edDialog edCancel) && null (edDeleteTargets edCancel))
+  -- Single delete in folder view uses snapshot even if dvSel changes before confirm.
+  let edSinglePrompt = pressE (KDelete noMods) edSelMain
+      edSingleMoved = case edDirView edSinglePrompt of
+        Just dv -> edSinglePrompt { edDirView = Just (DV.dvSetSel 5 dv) }
+        Nothing -> edSinglePrompt
+      (edAfterSingle, effSingle) = confirm edSingleMoved
+  check "delete snapshot: single delete in folder view uses snapshot"
+    (any (\case EffDeletePath "/w/proj/main.hs" -> True; _ -> False) effSingle
+     && null (edDeleteTargets edAfterSingle))
+  -- Single delete in explorer uses snapshot even if explorer selection moves before confirm.
+  let edExp0 = explorerStart "/w/proj" listing (newEditor (30, 100) defaultConfig)
+      -- Explorer rows: 0=docs, 1=src, 2=main.hs, 3=photo.JPG, 4=README.md
+      edExp1 = pressE (KArrow DDown noMods) (pressE (KArrow DDown noMods) edExp0 { edFocus = FExplorer }) -- main.hs
+      edExpPrompt = pressE (KDelete noMods) edExp1
+      edExpMoved = case edExplorer edExpPrompt of
+        Just br -> edExpPrompt { edExplorer = Just (Br.moveSel 1 br) }
+        Nothing -> edExpPrompt
+      (edAfterExp, effExp) = confirm edExpMoved
+  check "delete snapshot: single delete in explorer uses snapshot"
+    (any (\case EffDeletePath "/w/proj/main.hs" -> True; _ -> False) effExp
+     && null (edDeleteTargets edAfterExp))
+  -- Confirmation wording for folders (Item 9b).
+  let edSelDir = pressE (KMouse (clickMod MBLeft noMods (tileCell ed0 1))) ed0 -- docs (folder)
+      msgSingleDir = maybe "" (T.unpack . dlgMessage) (edDialog (pressE (KDelete noMods) edSelDir))
+      edOneDir = pressE (KMouse (clickMod MBLeft ctrlM (tileCell edSelDir 3))) edSelDir -- docs + main.hs
+      msgOneDir = maybe "" (T.unpack . dlgMessage) (edDialog (pressE (KDelete noMods) edOneDir))
+      edTwoDirs = pressE (KMouse (clickMod MBLeft ctrlM (tileCell edOneDir 2))) edOneDir -- docs + src + main.hs
+      msgTwoDirs = maybe "" (T.unpack . dlgMessage) (edDialog (pressE (KDelete noMods) edTwoDirs))
+      msgNoDirs = maybe "" (T.unpack . dlgMessage) (edDialog edPrompt)
+  check "delete wording: single folder says 'and everything in it'"
+    ("and everything in it" `isInfixOf` msgSingleDir)
+  check "delete wording: multi with 1 folder says 'including 1 folder and everything in it'"
+    ("Delete 2 items, including 1 folder and everything in it?" `isInfixOf` msgOneDir)
+  check "delete wording: multi with 2 folders says 'including 2 folders and everything in them'"
+    ("Delete 3 items, including 2 folders and everything in them?" `isInfixOf` msgTwoDirs)
+  check "delete wording: multi with 0 folders has no folder recursion clause"
+    ("Delete 2 items?" `isInfixOf` msgNoDirs && not ("folder" `isInfixOf` msgNoDirs))
+  -- Pruning deleted paths from search results (Item 9c).
+  let (edSrch0, _) = press (KChar '/') ed0
+      gen = edQuickGen edSrch0
+      edSrch1 = quickFilesFound gen ["main.hs", "sub/a.hs", "sub/b.hs", "sub2/c.hs"]
+                  (quickOpenSeed gen "/w/proj" edSrch0)
+      edSrchQ = pressE (KChar 's') edSrch1 -- matches main.hs, sub/a.hs, sub/b.hs, sub2/c.hs
+      edPruned = pruneDirSearchPaths ["/w/proj/main.hs", "/w/proj/sub"] edSrchQ
+      shownPaths ed = maybe [] (map dePath . toList . DV.dvShown) (edDirView ed)
+  check "delete search prune: removes deleted file and files under deleted dir, keeps sibling prefix"
+    (shownPaths edPruned == ["/w/proj/sub2/c.hs"])
+  -- Report formatting for partial failures and missing snapshot paths (Item 1 & 9d).
+  check "delete report: single ok"
+    (formatDeleteReport [("/w/a.txt", DelOk)] == Right "Deleted a.txt")
+  check "delete report: multi ok"
+    (formatDeleteReport [("/w/a.txt", DelOk), ("/w/b.txt", DelOk)] == Right "Deleted 2 items")
+  check "delete report: partial failure reports N of M and failing name/reason"
+    (formatDeleteReport [("/w/a.txt", DelOk), ("/w/b.txt", DelErr "permission denied"), ("/w/c.txt", DelOk)]
+      == Left "Deleted 2 of 3; could not delete b.txt: permission denied")
+  check "delete report: missing snapshot path is reported as no longer exists"
+    (formatDeleteReport [("/w/a.txt", DelOk), ("/w/gone.txt", DelMissing)]
+      == Left "Deleted 1 of 2; could not delete gone.txt: no longer exists")
+  where
+    toList = foldr (:) []
+
+-- | Item 2 & Item 5 & Item 8: marks always subset of dvShown, single-mark
+-- collapse, F2/Duplicate refusal with >= 2 marks, O(1) dvMarkCount.
+marksInvariantTests :: (String -> Bool -> IO ()) -> IO ()
+marksInvariantTests check = do
+  let ed0 = openAt "/w/proj" listing gfxEd
+      marksOf ed = maybe S.empty dvMarks (edDirView ed)
+      tileCell ed i = case edDirView ed of
+        Just dv -> case DV.tileRect (dirGrid ed dv) (dvTop dv) i of
+                     Just (r, c, _, _) -> (r + 1, c + 2)
+                     Nothing -> (0, 0)
+        Nothing -> (0, 0)
+      clickMod b mods pos = MouseEvent b (snd pos) (fst pos) True False mods 1 Nothing
+      shiftM = noMods { modShift = True }
+  -- 1. dirLoaded in search mode must NOT drop marks on subdirectory search hits.
+  let (edS0, _) = press (KChar '/') ed0
+      gen = edQuickGen edS0
+      edS1 = quickFilesFound gen ["sub/one.hs", "sub/two.hs", "sub/three.hs"]
+               (quickOpenSeed gen "/w/proj" edS0)
+      edS2 = pressE (KArrow DDown noMods) (pressE (KChar 's') edS1)
+      edSMarked = pressE (KCtrlChar 'a') edS2
+      edSReload = dirViewLoaded "/w/proj" listing edSMarked
+  check "marks invariant: dirLoaded in search mode keeps subdirectory search marks"
+    (marksOf edSReload == S.fromList ["/w/proj/sub/one.hs", "/w/proj/sub/two.hs", "/w/proj/sub/three.hs"]
+     && maybe 0 DV.dvMarkCount (edDirView edSReload) == 3)
+  -- 2. dvSearchFiles pushing a marked hit out of the 256-result cap drops it.
+  let (edCap0, _) = press (KChar '/') ed0
+      gCap = edQuickGen edCap0
+      -- Seed 2 low-scoring deep hits first, query "a", mark both.
+      edCap1 = quickFilesFound gCap ["zzzz/yyyy/xxxx/a1.txt", "zzzz/yyyy/xxxx/a2.txt"]
+                 (quickOpenSeed gCap "/w/proj" edCap0)
+      edCap2 = pressE (KCtrlChar 'a') (pressE (KArrow DDown noMods) (pressE (KChar 'a') edCap1))
+      -- Now stream 260 short top-scoring hits ("a1000" .. "a1259") that displace both old hits past 256.
+      better = [ T.pack ("a" ++ show (1000 + k)) | k <- [0 :: Int .. 259] ]
+      edCap3 = quickFilesFound gCap better edCap2
+  check "marks invariant: search batch pushing marked hits past 256 drops invisible marks"
+    (S.size (marksOf edCap2) == 2 && S.null (marksOf edCap3))
+  -- 3. Toggling hidden files drops marks on hidden files (and collapses if 1 left).
+  let edHid = pressE (KChar '.') ed0 -- now .hidden is visible
+      edHidAll = pressE (KCtrlChar 'a') edHid
+      edHidOff = pressE (KChar '.') edHidAll
+  check "marks invariant: toggling hidden files off drops hidden mark and keeps visible marks"
+    (S.member "/w/proj/.hidden" (marksOf edHidAll)
+     && not (S.member "/w/proj/.hidden" (marksOf edHidOff))
+     && S.size (marksOf edHidOff) == 5)
+  -- When only 1 visible + 1 hidden are marked, hiding collapses onto the 1 visible file.
+  let dvHid = case edDirView edHid of Just dv -> dv; Nothing -> DV.newDirView "/w/proj" True
+      idxHidden = maybe 0 id (Seq.findIndexL ((== "/w/proj/.hidden") . dePath) (DV.dvShown dvHid))
+      idxMain   = maybe 0 id (Seq.findIndexL ((== "/w/proj/main.hs") . dePath) (DV.dvShown dvHid))
+      dvTwo = DV.dvToggleMark idxHidden (DV.dvSetSel idxMain dvHid)
+      dvCollapsed = DV.dvToggleHidden dvTwo
+  check "marks invariant: hiding collapses 1 hidden + 1 visible mark onto the visible tile"
+    (S.size (dvMarks dvTwo) == 2
+     && S.null (dvMarks dvCollapsed)
+     && fmap (T.unpack . deName) (DV.dvSelected dvCollapsed) == Just "main.hs"
+     && isNothing (dvAnchor dvCollapsed))
+  -- 4. Opening search clears marks; closing search clears marks; navigation clears marks.
+  let edAll = pressE (KCtrlChar 'a') ed0
+      (edOpenSrch, _) = press (KChar '/') edAll
+      (edNavUp, _) = press KBackspace edAll
+  check "marks invariant: opening search clears marks"
+    (not (S.null (marksOf edAll)) && S.null (marksOf edOpenSrch))
+  check "marks invariant: navigating to another folder clears marks"
+    (S.null (marksOf edNavUp))
+  -- 5. Single-mark collapse on Shift+arrow shrinking back to 1 and Ctrl+A on 1-file folder.
+  let edSelMain = pressE (KMouse (clickMod MBLeft noMods (tileCell ed0 3))) ed0
+      edShift2 = pressE (KArrow DRight shiftM) edSelMain -- main.hs, photo.JPG
+      edShift1 = pressE (KArrow DLeft shiftM) edShift2   -- back to just main.hs
+  check "marks invariant: Shift+arrow shrinking to 1 collapses marks and resets anchor"
+    (S.size (marksOf edShift2) == 2
+     && S.null (marksOf edShift1) && selName edShift1 == Just "main.hs"
+     && isNothing (edDirView edShift1 >>= dvAnchor))
+  let edOneFile = openAt "/w/one" [("/w/one/solo.txt", False, Just 5)] gfxEd
+      edOneAll = pressE (KCtrlChar 'a') edOneFile
+  check "marks invariant: Ctrl+A on 1-item folder collapses marks and focuses that item"
+    (S.null (marksOf edOneAll) && selName edOneAll == Just "solo.txt")
+  -- 6. F2 Rename refused with >= 2 marked.
+  let edF2 = pressE (KFn 2 noMods) edShift2
+  check "marks invariant: F2 Rename refused with >= 2 marked"
+    (isNothing (edDialog edF2) && "single" `isInfixOf` T.unpack (edStatus edF2))
+
+-- | Item 4(a),(b),(c): generation counter, guarded reveal, reload unloaded folder view on switch.
+listingOrderAndRevealTests :: (String -> Bool -> IO ()) -> IO ()
+listingOrderAndRevealTests check = do
+  -- 4(a): generation counter per path.
+  let gm1 = M.fromList [("/w/a", 3), ("/w/b", 2)]
+  check "listing gen: latest generation accepted, older stale generation dropped"
+    (dirListGenCurrent "/w/a" 3 gm1
+     && not (dirListGenCurrent "/w/a" 2 gm1)
+     && not (dirListGenCurrent "/w/a" 1 gm1)
+     && dirListGenCurrent "/w/b" 2 gm1
+     && not (dirListGenCurrent "/w/c" 1 gm1))
+  -- Sync refresh bumps gen for /w/a to 4, invalidating in-flight gen 3.
+  let gm2 = M.insert "/w/a" 4 gm1
+  check "listing gen: sync refresh invalidates older in-flight generation"
+    (not (dirListGenCurrent "/w/a" 3 gm2) && dirListGenCurrent "/w/a" 4 gm2)
+  -- 4(b): reveal guarded by explorer selection at request time.
+  let edExp0 = explorerStart "/w/proj" listing gfxEd
+      (edV0, _) = openFolderView "/w/proj/docs" edExp0
+      expSel0 = edExplorer edV0 >>= fmap fnPath . selectedNode
+      edExpMoved = case edExplorer edV0 of
+        Just br -> edV0 { edExplorer = Just (Br.moveSel 2 br) }
+        Nothing -> edV0
+      (edVOther, _) = dirViewGo "/w/proj/src" Nothing edV0
+  check "listing reveal: reveals when explorer selection unchanged and dir active"
+    (shouldRevealAfterList (Just expSel0) "/w/proj/docs" edV0)
+  check "listing reveal: skips reveal when user moved explorer selection"
+    (not (shouldRevealAfterList (Just expSel0) "/w/proj/docs" edExpMoved))
+  check "listing reveal: skips reveal when reveal was False (Nothing)"
+    (not (shouldRevealAfterList Nothing "/w/proj/docs" edV0))
+  check "listing reveal: skips reveal when folder view moved to another folder"
+    (not (shouldRevealAfterList (Just expSel0) "/w/proj/docs" edVOther))
+  -- 4(c): switching to an unloaded folder view (dvLoaded == False) re-emits EffDirViewList.
+  let (edA, _) = openFolderView "/w/a" gfxEd -- dvLoaded == False
+      (edB, _) = openFolderView "/w/b" edA   -- A is now parked in edBefore with dvLoaded == False
+      (_, effSwitchOpen) = openFolderView "/w/a" edB
+      (_, effSwitchWin)  = runAction (MASwitchFile 0) edB
+      (_, effSwitchPrev) = runAction MAPrevFile edB
+      (_, effCloseB)     = runAction MACloseFile edB
+      edALoaded = dirViewLoaded "/w/a" [("/w/a/x.txt", False, Just 1)] edB
+      (_, effAlreadyLoaded) = runAction (MASwitchFile 0) edALoaded
+  let isListA effs = case effs of [EffDirViewList "/w/a" False] -> True; _ -> False
+  check "listing reload-on-switch: switching to unloaded folder view emits EffDirViewList"
+    (isListA effSwitchOpen && isListA effSwitchWin && isListA effSwitchPrev && isListA effCloseB)
+  check "listing reload-on-switch: switching to already-loaded folder view emits nothing"
+    (null effAlreadyLoaded)
+
+-- | Item 7: multi-open cap (maxDirMultiOpen = 20), EffOpenMany, Esc cancels queue.
+multiOpenTests :: (String -> Bool -> IO ()) -> IO ()
+multiOpenTests check = do
+  let mkFiles n = [ ("/w/many/f" ++ show (100 + k) ++ ".txt", False, Just 10) | k <- [1 .. n] ]
+      ed20 = pressE (KCtrlChar 'a') (openAt "/w/many" (mkFiles 20) gfxEd)
+      ed21 = pressE (KCtrlChar 'a') (openAt "/w/many" (mkFiles 21) gfxEd)
+      (_, eff20) = press KEnter ed20
+      (ed21After, eff21) = press KEnter ed21
+      st21 = T.unpack (edStatus ed21After)
+  check "multi-open: 20 files emits EffOpenMany with all 20 paths"
+    (case eff20 of
+       [EffOpenMany ps] -> length ps == 20 && head ps == "/w/many/f101.txt" && last ps == "/w/many/f120.txt"
+       _ -> False)
+  check "multi-open: > 20 files refused with count and limit in status, no effects"
+    (null eff21 && "21" `isInfixOf` st21 && show maxDirMultiOpen `isInfixOf` st21)
+  let edLoad = beginLoading "big.png" gfxEd
+      (_, effEsc) = update KEsc edLoad
+  check "multi-open: Esc while loading emits EffCancelOpenQueue"
+    (case effEsc of [EffCancelOpenQueue] -> True; _ -> False)
+
+-- | Item 10 & 11: cross-platform path prefix helper and ancestorDirs.
+pathHelperTests :: (String -> Bool -> IO ()) -> IO ()
+pathHelperTests check = do
+  check "path helpers: isUnderDir checks strict containment without sibling false positives"
+    (Br.isUnderDir "/w/proj" "/w/proj/a.hs"
+     && Br.isUnderDir "/w/proj/" "/w/proj/sub/a.hs"
+     && not (Br.isUnderDir "/w/proj" "/w/proj")
+     && not (Br.isUnderDir "/w/proj" "/w/proj/")
+     && not (Br.isUnderDir "/w/proj" "/w/proj2/a.hs")
+     && Br.isUnderDir "/" "/tmp"
+     && not (Br.isUnderDir "/" "/"))
+  check "path helpers: ancestorDirs lists strict ancestors shallowest first"
+    (Br.ancestorDirs "/w/proj" "/w/proj/a.hs" == []
+     && Br.ancestorDirs "/w/proj" "/w/proj/sub/deep/a.hs" == ["/w/proj/sub", "/w/proj/sub/deep"])
+
+-- | Item 9(a): real filesystem test for symlink-safe deleteOnePath under
+-- ~/.cache/cmedit-work/dirview3/.
+symlinkDeleteFsTests :: (String -> Bool -> IO ()) -> IO ()
+symlinkDeleteFsTests check = do
+  home <- getHomeDirectory
+  let scratch = home </> ".cache" </> "cmedit-work" </> "dirview3" </> "test-sym-delete"
+  removePathForcibly scratch
+  createDirectoryIfMissing True scratch
+  (do
+    let targetDir  = scratch </> "target_dir"
+        keepFile   = targetDir </> "keep.txt"
+        linkToDir  = scratch </> "link_to_dir"
+        targetFile = scratch </> "target_file.txt"
+        linkToFile = scratch </> "link_to_file"
+        brokenLink = scratch </> "broken_link"
+        plainFile  = scratch </> "plain.txt"
+        plainDir   = scratch </> "plain_dir"
+    createDirectoryIfMissing True targetDir
+    writeFile keepFile "must survive"
+    createDirectoryLink targetDir linkToDir
+    writeFile targetFile "must survive too"
+    createFileLink targetFile linkToFile
+    createFileLink (scratch </> "does_not_exist") brokenLink
+    writeFile plainFile "delete me"
+    createDirectoryIfMissing True plainDir
+    writeFile (plainDir </> "inside.txt") "delete me too"
+
+    rDirLink <- deleteOnePath linkToDir
+    dirLinkGone <- not <$> catchFalse (pathIsSymbolicLink linkToDir)
+    targetDirOk <- doesDirectoryExist targetDir
+    keepFileOk  <- doesFileExist keepFile
+    check "delete symlink: symlink to dir is unlinked without touching target dir or contents"
+      (rDirLink == DelOk && dirLinkGone && targetDirOk && keepFileOk)
+
+    rFileLink <- deleteOnePath linkToFile
+    fileLinkGone <- not <$> catchFalse (pathIsSymbolicLink linkToFile)
+    targetFileOk <- doesFileExist targetFile
+    check "delete symlink: symlink to file is unlinked without touching target file"
+      (rFileLink == DelOk && fileLinkGone && targetFileOk)
+
+    rBroken <- deleteOnePath brokenLink
+    brokenGone <- not <$> catchFalse (pathIsSymbolicLink brokenLink)
+    check "delete symlink: broken symlink is unlinked cleanly"
+      (rBroken == DelOk && brokenGone)
+
+    rMissing <- deleteOnePath (scratch </> "never_existed")
+    check "delete missing: nonexistent path returns DelMissing"
+      (rMissing == DelMissing)
+
+    rPlain <- deleteOnePath plainFile
+    plainGone <- not <$> doesFileExist plainFile
+    rPlainDir <- deleteOnePath plainDir
+    plainDirGone <- not <$> doesDirectoryExist plainDir
+    check "delete regular: regular file and real directory are removed"
+      (rPlain == DelOk && plainGone && rPlainDir == DelOk && plainDirGone)
+   ) `finally` removePathForcibly scratch
+  where
+    catchFalse act = fmap (either (\(_ :: SomeException) -> False) id) (try act)

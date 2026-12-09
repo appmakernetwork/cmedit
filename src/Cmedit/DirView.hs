@@ -18,6 +18,7 @@ module Cmedit.DirView
   , dirLoaded
   , dvGo
   , maxDirEntries
+  , maxDirMultiOpen
     -- * What is showing
   , dvShown
   , dvShownCount
@@ -43,6 +44,15 @@ module Cmedit.DirView
   , dvTypeAhead
   , dvToggleHidden
   , dvZoomBy
+    -- * Multi-select
+  , dvIsMarked
+  , dvTileSelected
+  , dvMarkedEntries
+  , dvMarkCount
+  , dvToggleMark
+  , dvSelectRange
+  , dvSelectAll
+  , dvClearMarks
     -- * Labels
   , labelLines
   , splitLabelBy
@@ -57,25 +67,30 @@ module Cmedit.DirView
   , crumbAt
     -- * Search
   , dvSearchStart
+  , dvSearchSeed
   , dvSearchEdit
   , dvSearchFiles
   , dvSearchDone
   , dvSearchClose
+  , dvSearchPrune
   , searchHint
   ) where
 
 import Data.Char (toLower)
 import Data.List (sortBy)
 import Data.Ord (comparing)
+import Data.Maybe (fromMaybe, isNothing)
 import Data.Sequence (Seq)
 import qualified Data.Sequence as Seq
+import Data.Set (Set)
+import qualified Data.Set as S
 import Data.Foldable (toList)
 import Data.Text (Text)
 import qualified Data.Text as T
 import System.FilePath (takeDirectory, takeFileName, (</>), splitDirectories, joinPath, isPathSeparator)
 
 import Cmedit.Icons (IconKind, iconKindFor, iconParentKind)
-import Cmedit.QuickOpen (QuickOpen(..), newQuickOpen, qoAddFiles, qoEditField, qoQuery)
+import Cmedit.QuickOpen (QuickOpen(..), newQuickOpen, qoAddFiles, qoEditField, qoQuery, qoRemovePaths)
 import Cmedit.Search (SField(..))
 import Cmedit.Width (strCells)
 
@@ -110,12 +125,18 @@ data DirView = DirView
   , dvSearch     :: !(Maybe DirSearch)
   , dvSeq        :: !Int                -- ^ Bumped on every change to what is shown, so caches can key on it.
   , dvKeep       :: !(Maybe FilePath)   -- ^ The tile to select when the pending listing lands (the folder we came up from).
+  , dvMarks      :: !(Set FilePath)     -- ^ Marked entry paths for multi-select (never contains the parent ".." tile).
+  , dvAnchor     :: !(Maybe Int)        -- ^ Anchor tile index for Shift+arrow / Shift+click range selection.
   } deriving (Eq, Show)
 
 -- | Most entries one listing keeps: a folder with more shows the first ones
 -- (sorted) and says so.
 maxDirEntries :: Int
 maxDirEntries = 20000
+
+-- | Maximum number of marked files opened in one multi-open action.
+maxDirMultiOpen :: Int
+maxDirMultiOpen = 20
 
 -- | Icon edge in pixels at each zoom step.
 zoomSizes :: [Int]
@@ -128,13 +149,14 @@ newDirView :: FilePath -> Bool -> DirView
 newDirView path hidden = DirView
   { dvPath = path, dvEntries = Seq.empty, dvLoaded = False, dvTruncated = False
   , dvSel = 0, dvTop = 0, dvShowHidden = hidden, dvZoom = 2, dvSearch = Nothing, dvSeq = 0
-  , dvKeep = Nothing }
+  , dvKeep = Nothing, dvMarks = S.empty, dvAnchor = Nothing }
 
 -- | Move the view to another folder: its listing is asked for by the caller;
 -- until it lands the grid is empty. @keep@ is the tile to select then.
 dvGo :: FilePath -> Maybe FilePath -> DirView -> DirView
 dvGo path keep dv = dv { dvPath = path, dvEntries = Seq.empty, dvLoaded = False, dvTruncated = False
-                       , dvSel = 0, dvTop = 0, dvSearch = Nothing, dvSeq = dvSeq dv + 1, dvKeep = keep }
+                       , dvSel = 0, dvTop = 0, dvSearch = Nothing, dvSeq = dvSeq dv + 1, dvKeep = keep
+                       , dvMarks = S.empty, dvAnchor = Nothing }
 
 -- | A listing for @path@ arrived: @(path, isDir, size)@ triples. A listing for
 -- another folder (the view moved on) is dropped. The selection stays on the
@@ -151,14 +173,16 @@ dirLoaded path raw dv
                    | let up = takeDirectory path, up /= path ]
           ents = parent ++ [ DirEntry (T.pack n) p d False sz (iconKindFor p d) (T.pack n)
                            | (p, d, sz) <- kept, let n = takeFileName p ]
-          dv1 = dv { dvEntries = Seq.fromList ents, dvLoaded = True, dvKeep = Nothing
+          !seqEnts = Seq.fromList ents
+          dv1 = dv { dvEntries = seqEnts, dvLoaded = True, dvKeep = Nothing
                    , dvTruncated = length sorted > maxDirEntries, dvSeq = dvSeq dv + 1 }
           target = case (dvLoaded dv, prevSel) of
                      (True, Just p) -> Just p
                      _              -> dvKeep dv
-      in case target of
-           Just p | Just i <- indexOfPath p dv1 -> dv1 { dvSel = i }
-           _ -> dv1 { dvSel = 0, dvTop = 0 }
+          dv2 = case target of
+                  Just p | Just i <- indexOfPath p dv1 -> dv1 { dvSel = i }
+                  _ -> dv1 { dvSel = 0, dvTop = 0 }
+      in normalizeMarks dv2
 
 ------------------------------------------------------------------------------
 -- What is showing
@@ -315,15 +339,146 @@ dvTypeAhead c dv =
 dvToggleHidden :: DirView -> DirView
 dvToggleHidden dv =
   let cur = dePath <$> dvSelected dv
-      dv1 = dv { dvShowHidden = not (dvShowHidden dv), dvSeq = dvSeq dv + 1 }
-  in case cur >>= \p -> indexOfPath p dv1 of
-       Just i -> dv1 { dvSel = i }
-       Nothing -> dv1 { dvSel = 0, dvTop = 0 }
+      dv0 = dv { dvShowHidden = not (dvShowHidden dv), dvSeq = dvSeq dv + 1, dvAnchor = Nothing }
+      dv1 = case cur >>= \p -> indexOfPath p dv0 of
+              Just i -> dv0 { dvSel = i }
+              Nothing -> dv0 { dvSel = 0, dvTop = 0 }
+  in normalizeMarks dv1
 
 dvZoomBy :: Int -> DirView -> DirView
 dvZoomBy d dv =
   let z = max 0 (min (length zoomSizes - 1) (dvZoom dv + d))
   in if z == dvZoom dv then dv else dv { dvZoom = z, dvSeq = dvSeq dv + 1 }
+
+------------------------------------------------------------------------------
+-- Multi-select
+--
+-- Invariants maintained by every update to 'DirView':
+--   1. @dvMarks@ is always a subset of the non-parent paths in @dvShown@.
+--   2. Either @dvMarks@ is empty (and @dvAnchor@ is Nothing), or it contains
+--      at least two entries (single marks collapse into plain @dvSel@).
+
+-- | Strictly clamp a range anchor index into @[0 .. n - 1]@ (never leaving a
+-- thunk inside @Just@ that could retain an old entry list at @-O0@).
+clampAnchor :: Int -> Maybe Int -> Maybe Int
+clampAnchor _ Nothing = Nothing
+clampAnchor n (Just a)
+  | n <= 0    = Nothing
+  | otherwise = let !a' = max 0 (min (n - 1) a) in Just a'
+
+-- | Collapse a mark set of size <= 1 into plain single-tile focus, clearing
+-- @dvMarks@ and resetting @dvAnchor@ (and moving @dvSel@ to the sole remaining
+-- mark when one existed). Precondition: @dvMarks@ is already a subset of
+-- non-parent paths in @dvShown@.
+collapseMarks :: Seq DirEntry -> DirView -> DirView
+collapseMarks shown dv = case S.size (dvMarks dv) of
+  0 -> if isNothing (dvAnchor dv) then dv else dv { dvAnchor = Nothing }
+  1 -> let !p = S.findMin (dvMarks dv)
+           !n = Seq.length shown
+           !sel' = fromMaybe (max 0 (min (max 0 (n - 1)) (dvSel dv)))
+                             (Seq.findIndexL ((== p) . dePath) shown)
+       in dv { dvMarks = S.empty, dvAnchor = Nothing, dvSel = sel' }
+  _ -> let !anc' = clampAnchor (Seq.length shown) (dvAnchor dv)
+       in if anc' == dvAnchor dv then dv else dv { dvAnchor = anc' }
+
+-- | Enforce both multi-select invariants after any update that may change
+-- @dvShown@: intersect @dvMarks@ with currently visible non-parent entries,
+-- collapse if <= 1 mark remains, and strictly clamp @dvAnchor@.
+normalizeMarks :: DirView -> DirView
+normalizeMarks dv
+  | S.null (dvMarks dv) =
+      if isNothing (dvAnchor dv) then dv else dv { dvAnchor = Nothing }
+  | otherwise =
+      let shown = dvShown dv
+          vis = S.fromList [ dePath e | e <- toList shown, not (deParent e) ]
+          !marks' = S.intersection (dvMarks dv) vis
+          dv1 = if marks' == dvMarks dv
+                  then dv
+                  else dv { dvMarks = marks', dvSeq = dvSeq dv + 1 }
+      in collapseMarks shown dv1
+
+-- | Is this entry marked (never true for the synthetic ".." parent tile)?
+dvIsMarked :: DirEntry -> DirView -> Bool
+dvIsMarked e dv = not (deParent e) && S.member (dePath e) (dvMarks dv)
+
+-- | Should tile @i@ (@e@) draw with the selection highlight? When marks are
+-- active (>= 2 marked), exactly the marked tiles are highlighted; otherwise
+-- the focused tile @dvSel@.
+dvTileSelected :: Int -> DirEntry -> DirView -> Bool
+dvTileSelected i e dv
+  | S.null (dvMarks dv) = i == dvSel dv
+  | otherwise           = dvIsMarked e dv
+
+-- | Currently visible marked entries, in grid order.
+dvMarkedEntries :: DirView -> [DirEntry]
+dvMarkedEntries dv
+  | S.null (dvMarks dv) = []
+  | otherwise = [ e | e <- toList (dvShown dv), dvIsMarked e dv ]
+
+-- | Number of currently visible marked entries (O(1) by invariant).
+dvMarkCount :: DirView -> Int
+dvMarkCount = S.size . dvMarks
+
+-- | Clear all multi-select marks and the range anchor.
+dvClearMarks :: DirView -> DirView
+dvClearMarks dv
+  | S.null (dvMarks dv) && isNothing (dvAnchor dv) = dv
+  | otherwise = dv { dvMarks = S.empty, dvAnchor = Nothing, dvSeq = dvSeq dv + 1 }
+
+-- | Ctrl+click on tile @i@: toggle its mark (the ".." parent tile is never
+-- marked, and Ctrl+clicking ".." while marks exist is a no-op). If no marks
+-- exist yet and another non-parent tile is already focused, include that
+-- focused tile so "click A, Ctrl+click B" marks both while "Ctrl+click A,
+-- Ctrl+click B" also marks both. Toggling down to <= 1 mark collapses back to
+-- single-tile selection on the remaining tile.
+dvToggleMark :: Int -> DirView -> DirView
+dvToggleMark i dv =
+  let shown = dvShown dv
+  in case Seq.lookup i shown of
+       Nothing -> dv
+       Just e
+         | deParent e ->
+             if S.null (dvMarks dv)
+               then dv { dvSel = i, dvAnchor = Nothing }
+               else dv
+         | otherwise ->
+             let !p = dePath e
+                 seed = if S.null (dvMarks dv) && i /= dvSel dv
+                          then case dvSelected dv of
+                                 Just cur | not (deParent cur) -> S.singleton (dePath cur)
+                                 _ -> S.empty
+                          else dvMarks dv
+                 !marks' = if S.member p seed then S.delete p seed else S.insert p seed
+                 !i' = i
+             in collapseMarks shown
+                  dv { dvSel = i', dvMarks = marks', dvAnchor = Just i', dvSeq = dvSeq dv + 1 }
+
+-- | Shift+click / Shift+arrow to tile @i@: mark every non-parent entry in the
+-- contiguous range between the anchor (falling back to @dvSel@) and @i@,
+-- collapsing back to plain focus when <= 1 non-parent entry is in range.
+dvSelectRange :: Int -> DirView -> DirView
+dvSelectRange i dv =
+  let shown = dvShown dv
+      !n = Seq.length shown
+  in if n == 0 then dv else
+       let !target = max 0 (min (n - 1) i)
+           !anc = max 0 (min (n - 1) (fromMaybe (dvSel dv) (dvAnchor dv)))
+           !lo = min anc target
+           !hi = max anc target
+           !marks = S.fromList [ dePath e
+                               | k <- [lo .. hi]
+                               , Just e <- [Seq.lookup k shown]
+                               , not (deParent e) ]
+       in collapseMarks shown
+            dv { dvSel = target, dvAnchor = Just anc, dvMarks = marks, dvSeq = dvSeq dv + 1 }
+
+-- | Ctrl+A: mark every visible file and folder, never the ".." parent tile.
+-- Collapses to single-tile selection if at most one non-parent tile is visible.
+dvSelectAll :: DirView -> DirView
+dvSelectAll dv =
+  let shown = dvShown dv
+      !marks = S.fromList [ dePath e | e <- toList shown, not (deParent e) ]
+  in collapseMarks shown dv { dvMarks = marks, dvAnchor = Nothing, dvSeq = dvSeq dv + 1 }
 
 ------------------------------------------------------------------------------
 -- Header bar: breadcrumbs on the left, the search field, the zoom buttons
@@ -410,10 +565,20 @@ crumbAt cs x = case [ c | c <- cs, x >= crCol c, x < crCol c + crW c ] of
 -- Search
 
 -- | Open the search field (a fresh picker rooted at the folder, with the
--- walk's generation @gen@; the driver starts the walk).
+-- walk's generation @gen@; the driver starts the walk). Clears any marks.
 dvSearchStart :: Int -> DirView -> DirView
-dvSearchStart gen dv = dv { dvSearch = Just (DirSearch (newQuickOpen gen (dvPath dv) [] []) True)
-                          , dvSeq = dvSeq dv + 1 }
+dvSearchStart gen dv =
+  let !ds' = DirSearch (newQuickOpen gen (dvPath dv) [] []) True
+  in dv { dvSearch = Just ds', dvMarks = S.empty, dvAnchor = Nothing, dvSeq = dvSeq dv + 1 }
+
+-- | Seed the search walk's canonical root for generation @gen@.
+dvSearchSeed :: Int -> FilePath -> DirView -> DirView
+dvSearchSeed gen root dv = case dvSearch dv of
+  Just ds | qoGen (dsQO ds) == gen ->
+    let !qo' = (dsQO ds) { qoRoot = root }
+        !ds' = ds { dsQO = qo' }
+    in normalizeMarks dv { dvSearch = Just ds' }
+  _ -> dv
 
 -- | Edit the query; the hits re-rank and the selection goes to the best one.
 dvSearchEdit :: (SField -> SField) -> DirView -> DirView
@@ -422,30 +587,57 @@ dvSearchEdit f dv = case dvSearch dv of
   Just ds ->
     -- (a leading '>' is the palette's command mode; here it means nothing)
     let strip fld = if ">" `T.isPrefixOf` sfText fld then fld { sfText = T.drop 1 (sfText fld), sfCur = max 0 (sfCur fld - 1) } else fld
-    in dv { dvSearch = Just ds { dsQO = qoEditField (strip . f) (dsQO ds) }
-          , dvSel = 0, dvTop = 0, dvSeq = dvSeq dv + 1 }
+        !qo' = qoEditField (strip . f) (dsQO ds)
+        !ds' = ds { dsQO = qo' }
+    in dv { dvSearch = Just ds'
+          , dvSel = 0, dvTop = 0, dvMarks = S.empty, dvAnchor = Nothing, dvSeq = dvSeq dv + 1 }
 
 -- | A batch of walked files for the search with generation @gen@.
 dvSearchFiles :: Int -> [Text] -> DirView -> DirView
 dvSearchFiles gen paths dv = case dvSearch dv of
   Just ds | qoGen (dsQO ds) == gen ->
-    let qo' = qoAddFiles paths (dsQO ds)
+    let !qo' = qoAddFiles paths (dsQO ds)
+        !ds' = ds { dsQO = qo' }
     in if qoMatches qo' == qoMatches (dsQO ds)
-         then dv { dvSearch = Just ds { dsQO = qo' } }
-         else dv { dvSearch = Just ds { dsQO = qo' }, dvSeq = dvSeq dv + 1
-                 , dvSel = if dsFocus ds then 0 else dvSel dv }
+         then dv { dvSearch = Just ds' }
+         else let dv1 = dv { dvSearch = Just ds', dvSeq = dvSeq dv + 1 }
+                  !n = dvShownCount dv1
+                  !sel' = if dsFocus ds then 0 else max 0 (min (max 0 (n - 1)) (dvSel dv))
+              in normalizeMarks dv1 { dvSel = sel' }
   _ -> dv
 
 -- | The walk for generation @gen@ finished (with its canonical root).
 dvSearchDone :: Int -> DirView -> DirView
 dvSearchDone gen dv = case dvSearch dv of
-  Just ds | qoGen (dsQO ds) == gen -> dv { dvSearch = Just ds { dsQO = (dsQO ds) { qoRunning = False } } }
+  Just ds | qoGen (dsQO ds) == gen ->
+    let !qo' = (dsQO ds) { qoRunning = False }
+        !ds' = ds { dsQO = qo' }
+    in dv { dvSearch = Just ds' }
   _ -> dv
 
 dvSearchClose :: DirView -> DirView
 dvSearchClose dv = case dvSearch dv of
   Nothing -> dv
-  Just _ -> dv { dvSearch = Nothing, dvSel = 0, dvTop = 0, dvSeq = dvSeq dv + 1 }
+  Just _ -> dv { dvSearch = Nothing, dvSel = 0, dvTop = 0, dvMarks = S.empty, dvAnchor = Nothing, dvSeq = dvSeq dv + 1 }
+
+-- | Prune deleted paths (and any files under deleted directories) from active
+-- search results, keeping selection valid and marks normalized.
+dvSearchPrune :: [FilePath] -> DirView -> DirView
+dvSearchPrune [] dv = dv
+dvSearchPrune deleted dv = case dvSearch dv of
+  Nothing -> dv
+  Just ds ->
+    let !qo' = qoRemovePaths deleted (dsQO ds)
+    in if qo' == dsQO ds
+         then dv
+         else let prevSel = dePath <$> dvSelected dv
+                  !ds' = ds { dsQO = qo' }
+                  dv1 = dv { dvSearch = Just ds', dvSeq = dvSeq dv + 1 }
+                  !n = dvShownCount dv1
+                  !sel' = case prevSel >>= (`indexOfPath` dv1) of
+                            Just i  -> i
+                            Nothing -> max 0 (min (max 0 (n - 1)) (dvSel dv1))
+              in normalizeMarks dv1 { dvSel = sel' }
 
 -- | The line under the bar while searching: how many hits, and whether the
 -- walk is still going or hit its cap.
