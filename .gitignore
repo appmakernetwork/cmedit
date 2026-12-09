@@ -23,3 +23,6 @@ test.htm
 
 # Python bytecode from the bench harnesses (docs/plans/bench)
 __pycache__/
+
+# fontgen build output (specimen sheets; CMeDit Fine is embedded via src/Cmedit/FontFineData.hs)
+fontgen/out/
