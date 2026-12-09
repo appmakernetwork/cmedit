@@ -419,7 +419,12 @@ docIcon k picto label =
   let c = iconColor k
       edge = hex (shade (-0.25) c)
       defs = gradient "pg" "#FFFFFF" "#E9EDF1"
-      sheet = path [("fill", "url(#pg)"), ("stroke", edge), ("stroke-width", "2"), ("stroke-linejoin", "round")] sheetOutline
+             ++ "<clipPath id=\"sheet\"><path d=\"" ++ sheetOutline ++ "\"/></clipPath>"
+      -- the page, then its pictogram kept on the page, then the outline and
+      -- the folded corner over both: the corner folds over the picture
+      sheet = path [("fill", "url(#pg)")] sheetOutline
+      outline = path [("fill", "none"), ("stroke", edge), ("stroke-width", "2"), ("stroke-linejoin", "round")] sheetOutline
+      onSheet = "<g clip-path=\"url(#sheet)\">" ++ picto ++ "</g>"
       fold = path [("fill", hex (shade 0.55 c)), ("stroke", edge), ("stroke-width", "2"), ("stroke-linejoin", "round")]
                   "M41 4V13A3 3 0 0 0 44 16H53Z"
       badge
@@ -428,7 +433,7 @@ docIcon k picto label =
             fillP (hex (shade (-0.45) c)) "M10 50L16 50L16 56Z"
             ++ rect 10 35 37 16 2.5 [("fill", hex c)]
             ++ strokeP (badgeInk k) (if length label >= 4 then 1.7 else 2) (strokeText (if length label >= 4 then 1.15 else 1.3) 28.5 43 label)
-  in svgDoc defs (sheet ++ fold ++ picto ++ badge)
+  in svgDoc defs (sheet ++ onSheet ++ outline ++ fold ++ badge)
 
 grey, greyD :: String
 grey = "#B4BEC9"
