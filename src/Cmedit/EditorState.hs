@@ -64,6 +64,8 @@ import Cmedit.PageStrip (TileKey(..), TileBits(..), HlRect(..))
 import qualified Data.Map.Strict as M
 import qualified Data.IntMap.Strict as IM
 import Cmedit.Pager (PagerDoc(..), pagerStatus)
+import Cmedit.DirView (DirView(..), DirSearch(..))
+import qualified Cmedit.DirView as DV
 import Cmedit.Rtf (RtfDoc(..))
 import qualified Cmedit.Rtf as Rtf
 import Cmedit.Xlsx (Workbook(..))
@@ -144,6 +146,8 @@ data CtxAction
   = CxOpen | CxReload | CxToggleDir | CxRefresh
   | CxNew | CxRename | CxDuplicate | CxDelete
   | CxCopyPath | CxCopyRelPath
+  | CxToggleHidden | CxSearchFolder   -- ^ The folder view's own menu (plan 0047).
+  | CxFolderView                      -- ^ The explorer's: show this folder in the folder view.
   | CxCut | CxCopy | CxPaste
   | CxAction !MenuAction
   | CxSetSource !Pt
@@ -262,6 +266,7 @@ data Document = Document
   , docSvgStash      :: !(Maybe ImageDoc) -- ^ An SVG's picture-view model kept while its source is showing (see 'edSvgStash').
   , docPageView      :: !(Maybe PageView) -- ^ The PDF page view's state (see 'edPageView'); its scenes are dropped while inactive.
   , docPager         :: !(Maybe PagerDoc) -- ^ Paged read-only view when this doc is too big to load.
+  , docDirView       :: !(Maybe DirView)  -- ^ The graphical folder view, when this doc is one (see 'edDirView').
   , docRtf           :: !(Maybe RtfDoc)   -- ^ Formatted read-only view when this doc is an RTF file being shown as a document.
   , docPdf           :: !(Maybe PdfDoc)   -- ^ Reading view when this doc is a PDF.
   , docDocx          :: !(Maybe DocxState) -- ^ A DOCX's page source (see 'edDocx'); its model may be parked away while inactive.
@@ -1044,6 +1049,26 @@ data Editor = Editor
     -- since ('vdSeq' still equals 'edDocSeq'), and otherwise shows it until
     -- the re-parse lands. Per document, like 'edCsvStash'.
   , edPager         :: !(Maybe PagerDoc) -- ^ Paged read-only view, when the active doc is too big to hold in a buffer (a fourth view mode; see "Cmedit.Pager").
+  , edDirView       :: !(Maybe DirView)
+    -- ^ The graphical folder view (plan 0047), when the active document is
+    -- one: a folder as a grid of icons and thumbnails. No buffer, no path
+    -- ('edPath' stays 'Nothing'; the folder is 'dvPath'), read-only like
+    -- the other views. Per document ('docDirView').
+  , edDirPending    :: !(Maybe FilePath)
+    -- ^ A folder opened before the terminal said whether it draws pixels
+    -- (@cmedit DIR@ at startup): the driver opens its folder view at the
+    -- capability fence if it does, and drops the request either way. Global.
+  , edDirCtxTile    :: !Bool
+    -- ^ The folder view's context menu showing was opened on a tile (its
+    -- entries act on the selection) rather than on the empty grid (they act
+    -- on the folder).
+  , edHomeDir       :: !(Maybe FilePath)
+    -- ^ The user's home directory (set by the driver at startup), shown as
+    -- @~@ in the folder view's breadcrumbs.
+  , edOpsFromDir    :: !Bool
+    -- ^ The file-management prompts and the context menu showing act on the
+    -- folder view's selection rather than the explorer's (set by whichever
+    -- raised them). Global, like 'edCtxMenu'.
   , edRtf           :: !(Maybe RtfDoc)  -- ^ Formatted RTF view, when the active doc is an @.rtf@ shown as a document rather than as its markup (a fifth view mode; see "Cmedit.Rtf"). Read-only and derived: the buffer stays the document and is the only thing saved.
   , edSheets        :: !(Maybe Workbook) -- ^ Open workbook, when the active doc is an @.xlsx@ (see "Cmedit.Xlsx"). The showing sheet is an ordinary 'edCsv' table view, so the renderer, key handler and scroll bars need to know nothing about workbooks; this holds the other sheets and marks the view read-only.
   , edDocx          :: !(Maybe DocxState)
@@ -1244,6 +1269,11 @@ newEditor size cfg = Editor
   , edFontsReady    = False
   , edVecGfxReady   = False
   , edPager         = Nothing
+  , edDirView       = Nothing
+  , edDirPending    = Nothing
+  , edOpsFromDir    = False
+  , edDirCtxTile    = False
+  , edHomeDir       = Nothing
   , edRtf           = Nothing
   , edSheets        = Nothing
   , edPdf           = Nothing
@@ -1525,6 +1555,34 @@ imageOverlayActive ed =
     -- A vector picture's placement is rasterised on a background job, and
     -- may be slow or refused; until it exists the cells are the picture.
     && (isNothing (activePicVec ed) || edVecGfxReady ed)
+
+-- | The folder view's grid on the active text area.
+dirGrid :: Editor -> DirView -> DV.Grid
+dirGrid ed dv =
+  let lo = computeLayout ed
+  in DV.gridFor dv (loTextTop lo, loTextLeft lo, loTextWidth lo, loTextHeight lo) (edCellPx ed)
+
+-- | Do pixels cover the folder view's pictures this frame? The terminal draws
+-- them, and nothing is over the grid (a menu, a dialog, a context menu, a
+-- picker, a load): then the cells under each picture are blank and the driver
+-- places a picture on every visible tile ('Cmedit.App.dirOverlay'); otherwise
+-- each picture is its one-cell glyph. Mirrored by the driver exactly.
+dirOverlayActive :: Editor -> Bool
+dirOverlayActive ed = case edDirView ed of
+  Nothing -> False
+  Just _ ->
+    let lo = computeLayout ed
+    in edGfxCaps ed
+         -- (sixel is drawn at the cell size, which it must know; kitty
+         -- scales each picture to its cell box)
+         && (edGfxKitty ed || isJust (edCellPx ed))
+         && edFocus ed `elem` [FEdit, FExplorer, FTerm]
+         && not (edSearchMode ed)
+         && not (searchViewActive ed)
+         && isNothing (edDialog ed)
+         && isNothing (edCtxMenu ed)
+         && isNothing (edLoading ed)
+         && loTextWidth lo > 0 && loTextHeight lo > 0
 
 -- | The driver's half of 'imageOverlayActive': is a pixel placement /wanted/
 -- (the terminal can draw pixels and the image is the unobstructed content)?
@@ -1969,6 +2027,14 @@ hintItems ed
       [ inert "\x2191\x2193" "Move", k "\x21b5" "Open" KEnter, k "Ins" "New" (KInsert noMods)
       , k "F2" "Rename" (KFn 2 noMods), k "Del" "Delete" (KDelete noMods), k "." "Hidden" (KChar '.')
       , k "^B" "Editor" (KCtrlChar 'b'), menu ]
+  -- The folder view: its search field, or its grid.
+  | Just dv <- edDirView ed, Just ds <- dvSearch dv, dsFocus ds =
+      [ k "\x21b5" "Open" KEnter, k "\x2193" "Results" (KArrow DDown noMods), k "Esc" "Close" KEsc, menu ]
+  | isJust (edDirView ed) =
+      [ inert "\x2190\x2191\x2192\x2193" "Move", k "\x21b5" "Open" KEnter, k "Bksp" "Up" KBackspace
+      , k "/" "Search" (KChar '/'), k "." "Hidden" (KChar '.')
+      , k "+" "Bigger" (KChar '+'), k "-" "Smaller" (KChar '-'), k "Ins" "New" (KInsert noMods)
+      , k "F2" "Rename" (KFn 2 noMods), k "Del" "Delete" (KDelete noMods), menu ]
   | pageStripOn ed =
       [ k "PgDn" "Scroll" (KPageDown noMods), k "]" "NextPage" (KChar ']'), inert "+-" "Zoom"
       , k "W" "FitPage" (KChar 'w'), k "S" (if selTool then "Zoom" else "Select") (KChar 's') ]
@@ -2146,9 +2212,30 @@ currentLine ed = getLine' (posLine (edCursor ed)) (edBuffer ed)
 -- | A title string for the terminal window.
 windowTitle :: Editor -> String
 windowTitle ed =
-  let name = maybe "untitled" takeFileName (edPath ed)
+  let name = activeDocName ed
       dirty = if edModified ed then "* " else ""
   in dirty ++ name ++ " - CMeDit"
+
+-- | What a document is called in the title, the Window menu and the status
+-- line: its file name, a folder view's folder (with a trailing slash), or
+-- @untitled@.
+activeDocName :: Editor -> String
+activeDocName ed = docNameOf (edPath ed) (edDirView ed)
+
+docName :: Document -> String
+docName d = docNameOf (docPath d) (docDirView d)
+
+docNameOf :: Maybe FilePath -> Maybe DirView -> String
+docNameOf (Just p) _ = takeFileName p
+docNameOf Nothing (Just dv) = dirViewName (dvPath dv)
+docNameOf Nothing Nothing = "untitled"
+
+-- | A folder's name as a document title: @src/@, or @/@ for the root.
+dirViewName :: FilePath -> String
+dirViewName p = case takeFileName (dropTrailingSep p) of
+  "" -> "/"
+  n  -> n ++ "/"
+  where dropTrailingSep q = if length q > 1 && last q == '/' then init q else q
 
 ------------------------------------------------------------------------------
 -- Layout
@@ -2187,7 +2274,7 @@ computeLayout ed =
       -- The image, formatted-RTF and PDF views use the full width: none has
       -- buffer lines to number (a laid-out row number moves with the window
       -- width and means nothing in the file).
-      gutter  = if isJust (edImage ed) || isJust (edRtf ed) || isJust (edPdf ed) then 0
+      gutter  = if isJust (edImage ed) || isJust (edRtf ed) || isJust (edPdf ed) || isJust (edDirView ed) then 0
                 else if edShowLineNumbers ed
                   then max 4 (length (show nLines) + 2)
                   else 0
@@ -2214,7 +2301,7 @@ computeLayout ed =
       wantHBar = cfgScrollBarH (edConfig ed)
                    && not (searchViewActive ed)
                    && (isJust (edCsv ed)
-                       || (isNothing (edImage ed) && isNothing (edRtf ed) && isNothing (edPdf ed)
+                       || (isNothing (edImage ed) && isNothing (edRtf ed) && isNothing (edPdf ed) && isNothing (edDirView ed)
                            && (isJust (edPager ed) || not (edWordWrap ed))))
                    && textH0 - 1 >= 1
       barH    = if wantHBar then 1 else 0
@@ -2295,6 +2382,14 @@ scrollBarInfo ed
                   Nothing -> Nothing
            else case edCsv ed of
              Just v  -> bar (Csv.nRows v) (csvTop v)
+             -- The folder view scrolls by tile rows: one track's worth of
+             -- rows per tile row ('scrollBarTo' maps a click back the same way).
+             Nothing | Just dv <- edDirView ed ->
+               let g = dirGrid ed dv
+                   rowsAll = (DV.dvShownCount dv + DV.grCols g - 1) `div` DV.grCols g
+               in if rowsAll > DV.grRows g
+                    then Just (loCols lo - 1, loTextTop lo, h, max (h + 1) (rowsAll * h `div` max 1 (DV.grRows g)), DV.dvTop dv * h `div` max 1 (DV.grRows g))
+                    else Nothing
              Nothing -> case edRtf ed of
                -- The formatted view scrolls over laid-out rows, which is
                -- exactly what the bar measures here (no wrapped-line proxy
@@ -2539,6 +2634,10 @@ data Effect
   | EffListDir !FilePath   -- ^ List a directory for the browser (driver replies via 'browserLoaded').
   | EffExplorerOpen !FilePath -- ^ Open a directory as the workspace folder (driver replies via 'explorerStart').
   | EffExplorerList !FilePath -- ^ List a directory for the explorer panel (driver replies via 'explorerLoaded').
+  | EffDirViewList !FilePath !Bool
+    -- ^ List a folder for the folder view (driver replies via 'dirViewLoaded');
+    --   the flag asks for the folder to be revealed and selected in the
+    --   explorer too, when it is open and the folder is under its root.
   | EffCreatePath !FilePath   -- ^ Create a file (or, with a trailing @/@, a directory); the driver refreshes the explorer.
   | EffRenamePath !FilePath !FilePath -- ^ Rename/move a file or directory on disk.
   | EffDeletePath !FilePath   -- ^ Delete a file (or a directory recursively).
@@ -3266,7 +3365,7 @@ pushNavIfFar tpath tpos ed
 -- "Linting" switch and rows @nEditingSettings+1 ..@ are one per 'linters'
 -- entry, in table order. A Spec test keeps this constant in step with the spec.
 nEditingSettings :: Int
-nEditingSettings = 20
+nEditingSettings = 21
 
 -- | The 'linters' entry a Settings dialog choice row maps to, if it is a
 -- per-linter row (the master switch and the editing rows return 'Nothing').

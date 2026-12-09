@@ -47,6 +47,9 @@ import RenderCacheSpec (renderCacheSpec)
 import DocModelSpec (docModelSpec)
 import TextShapeSpec (textShapeSpec)
 import XmlNsSpec (xmlNsSpec)
+import IconsSpec (iconsSpec)
+import ThumbSpec (thumbSpec)
+import DirViewSpec (dirViewSpec)
 import DocLayoutSpec (docLayoutSpec)
 import DocxDrawSpec (docxDrawSpec)
 import DocxChartSpec (docxChartSpec)
@@ -9112,7 +9115,7 @@ main = do
 
     -- settingsSpec / applySettingRow position sync (extends the settings tests).
     checkEq "settingsSpec has editing + master + per-linter + terminal rows"
-      (length settingsSpec) (27 + length linters)
+      (length settingsSpec) (28 + length linters)
     check "applySettingRow round-trips every spec row to its default"
       (and [ edConfig (applySettingRow k (ixOf defaultConfig) ed0) == defaultConfig
            | (k, (_, _, _, ixOf, _)) <- zip [0 ..] settingsSpec ])
@@ -9232,16 +9235,16 @@ main = do
 
     -- Master toggle off clears diagnostics everywhere (no future pass will).
     let edDirty = edLR { edDiags = [d0] }                 -- active + zipper both carry diags
-        edMOff  = applySettingRow 20 0 edDirty            -- row 20 = Linting master, 0 = off
+        edMOff  = applySettingRow 21 0 edDirty            -- row 21 = Linting master, 0 = off
     check "master lint off clears active diags" (null (edDiags edMOff))
     check "master lint off clears zipper diags"
       (all (null . docDiags) (edBefore edMOff ++ edAfter edMOff))
-    check "master lint on keeps diags" (edDiags (applySettingRow 20 1 edDirty) == [d0])
+    check "master lint on keeps diags" (edDiags (applySettingRow 21 1 edDirty) == [d0])
 
     -- lintersDetected refreshes an open Settings dialog's per-linter notes.
     let edSettingsNone = openSettings ed0                 -- edLintAvail all Nothing
         edSettingsAv = lintersDetected availAll edSettingsNone
-        ruffRow d = dlgChoices d !! 21                     -- master at 20, ruff (linters!!0) at 21
+        ruffRow d = dlgChoices d !! 22                     -- master at 21, ruff (linters!!0) at 22
     check "settings shows not-installed note before detection"
       (maybe False (\d -> maybe False (T.isInfixOf (T.pack "\x2717")) (chNote (ruffRow d)))
              (edDialog edSettingsNone))
@@ -10455,6 +10458,9 @@ main = do
   docModelSpec check
   textShapeSpec check
   xmlNsSpec check
+  iconsSpec check
+  thumbSpec check
+  dirViewSpec check
   docLayoutSpec check
   docxDrawSpec check
   docxChartSpec check

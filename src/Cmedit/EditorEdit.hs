@@ -53,6 +53,9 @@ import Cmedit.History (pushHist)
 import Cmedit.Pager (PagerDoc(..))
 import qualified Cmedit.Pager as Pg
 import qualified Cmedit.Rtf as Rtf
+import Cmedit.DirView (DirView(..), DirEntry(..))
+import qualified Cmedit.DirView as DV
+import Cmedit.Icons (iconLabel)
 import qualified Cmedit.Xlsx as Xlsx
 import qualified Cmedit.Pdf as Pdf
 import Cmedit.EditorState
@@ -662,6 +665,9 @@ settingsSpec =
   , ( Nothing, "Reload files changed on disk", offOn
     , boolIx cfgAutoReload
     , "Reload an open file with no unsaved edits when it changes on disk; Ctrl+Z undoes the reload." )
+  , ( Nothing, "Folder view", offOn
+    , boolIx cfgFolderView
+    , "Opening a folder also shows it as icons and thumbnails (terminals that draw pixels)." )
   -- Linting rows (row 'nEditingSettings' onward). The master switch first, then
   -- one row per 'linters' entry in table order. Per-linter hints and the
   -- availability notes are filled in by 'mkSettings' from 'edLintAvail'.
@@ -752,6 +758,19 @@ pageStatusFor ed pv = case stripState ed of
           "PDF" -> str
           other -> let (a, _) = T.breakOn "   PDF " (T.pack str) in T.unpack a ++ "   " ++ other ++ " "
 
+-- | The folder view's status: "PNG image · 2.4 MB   5/47   FOLDER ".
+dirViewStatus :: DirView -> String
+dirViewStatus dv =
+  let n = DV.dvShownCount dv
+      what = case DV.dvSelected dv of
+        Just e | DV.deParent e -> "Parent folder"
+               | otherwise -> iconLabel (DV.deKind e)
+                   ++ maybe "" (\s -> " \xb7 " ++ humanSize s) (if DV.deIsDir e then Nothing else DV.deSize e)
+        Nothing -> ""
+      pos = if n == 0 then "" else show (DV.dvSel dv + 1) ++ "/" ++ show n
+      sep a b = if null a || null b then a ++ b else a ++ "   " ++ b
+  in sep (sep what pos) (if DV.dvSearching dv then "SEARCH " else "FOLDER ")
+
 -- | The clickable regions of the status bar's right side.
 data StatusZone = SZGoTo | SZOverwrite | SZEncoding | SZLineEnding | SZDiagnostics
   deriving (Eq, Show)
@@ -777,6 +796,9 @@ statusRightInfo ed = flatten segs
     -- opens Go To Line, which is the one in-file jump the view supports.
     segs = case edPager ed of
       Just pg -> [ zone SZGoTo (Pg.pagerStatus pg) ]
+      -- The folder view has no cursor, encoding or line ending: what the
+      -- selected tile is, and where it is among the tiles.
+      Nothing | Just dv <- edDirView ed -> [ plain (dirViewStatus dv) ]
       -- The PDF view has no cursor, no selection and nothing writable; what
       -- matters is which page you are on, and clicking it opens Go To Page.
       Nothing | pageViewOn ed, Just pv <- edPageView ed -> [ zone SZGoTo (pageStatusFor ed pv) ]

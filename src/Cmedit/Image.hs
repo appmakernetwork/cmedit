@@ -31,6 +31,7 @@ module Cmedit.Image
   , decodeImage
   , decodeJPEG
   , decodeJPEGScaled
+  , decodeJPEGThumb
   , jpegDims
   , jpegStoredDims
   , jpegOrientation
@@ -43,6 +44,7 @@ module Cmedit.Image
   , maxPixels
   , decodeFrames
   , decodePNGParts
+  , pngParts
   , pngParRetry
   , decodeGIFFrames
   , sniffImage
@@ -903,12 +905,20 @@ lzwSlowEmit prefix suffix stack root count sink c outPos = do
 
 decodePNG :: BS.ByteString -> Either String Image
 decodePNG bs = do
-  when' (BS.length bs < 8 || BS.take 8 bs /= pngSig) "not a PNG file"
-  parts <- pngChunks bs 8 Nothing BS.empty BS.empty []
+  parts <- pngParts bs
   -- The chunks are slices of bs, so the second decode reads them again.
   case decodePNGParts True parts of
     Left e | e == pngParRetry -> decodePNGParts False parts
     r -> r
+
+-- | A PNG file's chunks as 'decodePNGParts' takes them: IHDR's fields
+-- (width, height, bit depth, colour type, interlace), PLTE, tRNS and the
+-- non-empty IDAT payloads in order, all slices of the file.
+pngParts :: BS.ByteString
+         -> Either String ((Int,Int,Int,Int,Int), BS.ByteString, BS.ByteString, [BS.ByteString])
+pngParts bs = do
+  when' (BS.length bs < 8 || BS.take 8 bs /= pngSig) "not a PNG file"
+  pngChunks bs 8 Nothing BS.empty BS.empty []
 
 -- | What 'decodePNGParts' answers when its parallel stage was interrupted
 -- and the thunk forced again (see 'parOrderedResumable'): the rows are then
@@ -2295,14 +2305,37 @@ decodeJPEGScaledAs :: Bool -> Int -> BS.ByteString -> Either String Image
 decodeJPEGScaledAs upright den bs = do
   when' (den `notElem` [1, 2, 4, 8]) "unsupported JPEG scale"
   (w, h, comps) <- jpegFrameScaled den bs
+  Right (decodeJpegImage False den (if upright then jpegOrientation bs else 1) (jpegViewMode bs comps) bs w h comps)
+
+-- | 'decodeJPEGScaled' for a thumbnail: the same picture, upright, at
+-- 1/@den@, but a progressive scan whose every component is reconstructed
+-- from its DC term alone (block size 1: luma at 1/8) is not entropy-decoded
+-- at all, since nothing the output reads is in it. At 1/8 that drops a
+-- progressive photo's luma AC scans, most of its decode. A file with a scan
+-- layout that would make the skip unsound skips nothing (see @dcSkip@ in
+-- 'decodeJpegST'). Byte-identical to 'decodeJPEGScaled' on well-formed
+-- files (the whole JPEG corpus, at every scale); on a corrupt one the walk
+-- may resynchronise differently after a skipped scan (it resumes after the
+-- scan's header, not where a reader that overran a marker stopped), so this
+-- is not the display decode. Baseline files have no scan to skip, but
+-- their one streamed scan does not store the AC terms of those components
+-- (@acSkip@ in 'jScanRows'), with the same picture.
+decodeJPEGThumb :: Int -> BS.ByteString -> Either String Image
+decodeJPEGThumb den bs = do
+  when' (den `notElem` [1, 2, 4, 8]) "unsupported JPEG scale"
+  (w, h, comps) <- jpegFrameScaled den bs
+  Right (decodeJpegImage True den (jpegOrientation bs) (jpegViewMode bs comps) bs w h comps)
+
+-- The display colour mode of a frame's components ('decodeJPEGScaledAs').
+jpegViewMode :: BS.ByteString -> [JComp] -> JOut
+jpegViewMode bs comps =
   let (jfif, adobe) = jpegColourMarkers bs
       rgbCoded = not jfif && maybe (map jcId comps == [82, 71, 66]) (== 0) adobe
-      -- libjpeg reads any non-zero Adobe transform on four components as
-      -- YCCK (2 is the only one defined; it warns about the others).
-      mode | length comps == 4 = JView4 (maybe False (/= 0) adobe) (isJust adobe)
-           | length comps == 3 && rgbCoded = JViewRgb
-           | otherwise         = JView
-  Right (decodeJpegImage den (if upright then jpegOrientation bs else 1) mode bs w h comps)
+  -- libjpeg reads any non-zero Adobe transform on four components as
+  -- YCCK (2 is the only one defined; it warns about the others).
+  in if | length comps == 4 -> JView4 (maybe False (/= 0) adobe) (isJust adobe)
+        | length comps == 3 && rgbCoded -> JViewRgb
+        | otherwise -> JView
 
 -- | 'decodeImage''s JPEG decode: full size when the picture is within the
 -- size limits, otherwise the first of 1/2, 1/4 and 1/8 that is, so a photo
@@ -2427,7 +2460,7 @@ decodeJPEGSamples override bs = do
       transform = case adobe of
         Just t  -> t /= 0
         Nothing -> fromMaybe (n == 3 && map jcId comps /= [82, 71, 66]) override
-      img = decodeJpegImage 1 1 (JRaw (transform && n >= 3)) bs w h comps
+      img = decodeJpegImage False 1 1 (JRaw (transform && n >= 3)) bs w h comps
   Right (JpegSamples w h n adobe (imgPix img))
 
 -- The checked frame header: dimensions and components.
@@ -2837,9 +2870,14 @@ data JScan = JScan
 -- @preds@, and leaving them there for the next call: the same contract as
 -- 'decodeJpegST''s @decodeRows@. Every loop is a join point; nothing in it
 -- allocates.
-jScanRows :: forall s. BS.ByteString -> STUArray s Int Int -> STUArray s Int Int -> JScan
+--
+-- @acSkip@ is a bit set of frame components whose AC terms an AC first
+-- scan decodes but does not store (they are still read: the stream must
+-- be walked); 'decodeJPEGThumb' sets it for components reconstructed from
+-- their DC term alone, 0 everywhere else.
+jScanRows :: forall s. BS.ByteString -> Int -> STUArray s Int Int -> STUArray s Int Int -> JScan
           -> Array Int (STUArray s Int Int16) -> Int -> Int -> Int -> ST s ()
-jScanRows bs st preds@(STUArray _ _ npred _)
+jScanRows bs !acSkip st preds@(STUArray _ _ npred _)
           (JScan ss se ah al ri nBlk units rowLast rowScale comp rowMul offs step dcA acA)
           coefA !base !r0 !r1 = do
   pos0 <- unsafeRead st iPos
@@ -2883,6 +2921,7 @@ jScanRows bs st preds@(STUArray _ _ npred _)
         | j >= nBlk = tick row mx pos acc nb eob rst
         | otherwise = do
           let !ci = comp `unsafeAt` j
+              !keepAc = not (testBit acSkip ci)
               !boff = (row - rowBase) * (rowMul `unsafeAt` j) + offs `unsafeAt` j
                       + mx * (step `unsafeAt` j)
               !coef = coefA `unsafeAt` j
@@ -2911,7 +2950,7 @@ jScanRows bs st preds@(STUArray _ _ npred _)
                                       then let !l = en .&. 31
                                            in next p1 (a1 `unsafeShiftL` l) (n1 - l) 0
                                       else do
-                                        wrC16 coef (boff + zigzag `unsafeAt` k')
+                                        when keepAc $ wrC16 coef (boff + zigzag `unsafeAt` k')
                                               ((en `unsafeShiftR` 32) `unsafeShiftL` al)
                                         let !t = (en `unsafeShiftR` 5) .&. 31
                                         acLoop (k' + 1) p1 (a1 `unsafeShiftL` t) (n1 - t)
@@ -2938,7 +2977,7 @@ jScanRows bs st preds@(STUArray _ _ npred _)
                                         if k' > se then next p1 a2 n2 0
                                         else do
                                           let !v = jExtend (fromIntegral (a2 `unsafeShiftR` (64 - s))) s
-                                          wrC16 coef (boff + zigzag `unsafeAt` k') (v `unsafeShiftL` al)
+                                          when keepAc $ wrC16 coef (boff + zigzag `unsafeAt` k') (v `unsafeShiftL` al)
                                           acLoop (k' + 1) p1 (a2 `unsafeShiftL` s) (n2 - s)
                       in acLoop acStart p a n
               dcDone !p !a !n !diff = do
@@ -3072,15 +3111,15 @@ data CoefSrc s = CoefSrc
   , csFetch  :: Int -> ST s ()
   }
 
-decodeJpegImage :: Int -> Int -> JOut -> BS.ByteString -> Int -> Int -> [JComp] -> Image
-decodeJpegImage den orient mode bs w h comps =
+decodeJpegImage :: Bool -> Int -> Int -> JOut -> BS.ByteString -> Int -> Int -> [JComp] -> Image
+decodeJpegImage dcSkip den orient mode bs w h comps =
   -- Not 'buildImage': on the whole-image path the RGBA buffer is allocated
   -- only after the scans, so it is never live alongside the entropy
   -- decoder's garbage; on the streaming path there are no whole-image
   -- coefficient buffers at all (see 'jpegStreamable').
   let ow = scaledDim w den; oh = scaledDim h den
       (iw, ih) = if orient >= 5 && orient <= 8 then (oh, ow) else (ow, oh)
-  in Image iw ih "JPEG" (runSTUArray (decodeJpegST True den orient mode bs w h comps))
+  in Image iw ih "JPEG" (runSTUArray (decodeJpegST True dcSkip den orient mode bs w h comps))
 
 -- The decoder proper. Its own function so that @s@ is in scope for the
 -- local signatures below: without them @mkConv@ is let-generalised over
@@ -3106,9 +3145,14 @@ decodeJpegImage den orient mode bs w h comps =
 -- buffers are the same at every scale; what changes is each component's
 -- block size in its plane ('juDs', from 8 down to 8 / den, chosen by
 -- 'jUpFor'), and so the IDCT kernel, the plane geometry and the upsampling.
-decodeJpegST :: forall s. Bool -> Int -> Int -> JOut -> BS.ByteString -> Int -> Int -> [JComp]
+--
+-- @dcSkip@ ('decodeJPEGThumb' only) leaves out, on the whole-image path,
+-- every AC scan (Ss > 0) all of whose components have block size 1, whose
+-- reconstruction reads the DC term alone: nothing in such a scan reaches
+-- the output.
+decodeJpegST :: forall s. Bool -> Bool -> Int -> Int -> JOut -> BS.ByteString -> Int -> Int -> [JComp]
              -> ST s (STUArray s Int Word8)
-decodeJpegST allowPar den orient mode bs w h comps = do
+decodeJpegST allowPar dcSkip den orient mode bs w h comps = do
     let hmax = maximum (map jcH comps)
         vmax = maximum (map jcV comps)
         mcuW = 8*hmax; mcuH = 8*vmax
@@ -3192,8 +3236,8 @@ decodeJpegST allowPar den orient mode bs w h comps = do
     -- predictors, the EOB run and the restart count carry over between them.
     -- Handles baseline, DC first/refine and AC first/refine; the AC routines
     -- maintain an EOB-run counter.
-    let scanSetup :: Int -> Int -> ST s ([STUArray s Int Int16] -> Int -> Int -> Int -> ST s (), Int)
-        scanSetup seg next = do
+    let scanSetup :: Int -> Int -> Int -> ST s ([STUArray s Int Int16] -> Int -> Int -> Int -> ST s (), Int)
+        scanSetup acSkip seg next = do
           let ns = at bs seg
               -- The spectral band is 0..63; clamped (a no-op for any valid
               -- file) so a corrupt scan header decodes to noise instead of
@@ -3244,7 +3288,7 @@ decodeJpegST allowPar den orient mode bs w h comps = do
                          (ba (\(_,_,_,_,d,_) -> d)) (ba (\(_,_,_,_,_,t) -> t))
               blockComps = case scanPlan of JScan _ _ _ _ _ _ _ _ _ cs _ _ _ _ _ -> U.elems cs
               decodeRows target !base !r0 !r1 =
-                jScanRows bs st preds scanPlan
+                jScanRows bs acSkip st preds scanPlan
                   (A.listArray (0, length blockComps - 1) [ target !! c | c <- blockComps ])
                   base r0 r1
               -- Rows per MCU row: a single-component scan's rows are block
@@ -3431,7 +3475,7 @@ decodeJpegST allowPar den orient mode bs w h comps = do
     let nw = min 4 nwAll
         parallel = allowPar && nw > 1 && den < 8 && mpc >= 16 && ow * oh >= 262144
         -- What an interrupted-and-resumed parallel stage falls back to.
-        restart = decodeJpegST False den orient mode bs w h comps
+        restart = decodeJpegST False dcSkip den orient mode bs w h comps
         -- Bands of 4..8 MCU rows, at least two per worker. Measured at 4
         -- workers, 8 rows were as fast as 16 (the halo rows cost a few per
         -- cent of a 4:2:0 picture's IDCT) and held 17 MB less coefficient
@@ -3452,6 +3496,11 @@ decodeJpegST allowPar den orient mode bs w h comps = do
         noFetch :: Int -> ST s ()
         noFetch _ = pure ()
     scanRef <- newSTRef Nothing
+    -- ('decodeJPEGThumb' only) The components reconstructed from their DC
+    -- term alone, whose AC terms the one streamed scan need not store. Not
+    -- on the whole-image path, where a later refinement scan could read
+    -- them.
+    let dcAcSkip = if dcSkip then foldr (.|.) 0 [ bit ci | (ci, u) <- zip [0 ..] ups, juDs u == 1 ] else 0 :: Int
     if jpegStreamable bs comps
       then do
         -- Streaming: entropy decoding is pulled in one MCU row at a time,
@@ -3462,7 +3511,7 @@ decodeJpegST allowPar den orient mode bs w h comps = do
         img <- newImg
         let rowLens = [ bpr * jcV c * 64 | (c, (bpr,_,_,_)) <- zip comps compInfo ]
         walk $ \seg next -> do
-          r <- scanSetup seg next
+          r <- scanSetup dcAcSkip seg next
           writeSTRef scanRef (Just r)
           pure False
         scanned <- readSTRef scanRef
@@ -3542,9 +3591,25 @@ decodeJpegST allowPar den orient mode bs w h comps = do
         -- can produce one that does not, and then it wraps: different
         -- garbage from what an Int buffer would show, never a crash.
         coefs <- mapM (\(bpr,bpc,_,_) -> newCoefs (bpr*bpc*64)) compInfo
+        -- A scan 'dcSkip' leaves out is still set up (it latches its
+        -- components' quantisation tables like any scan) but not read;
+        -- the walk resumes at the first marker after its header. Sound only
+        -- when no scan that is read touches a skipped coefficient: an AC
+        -- refinement's bit count depends on which coefficients of its band
+        -- are already non-zero, so a scan coding AC terms of a DC-only
+        -- component alongside DC terms (Ss = 0, Se > 0) or alongside
+        -- another component must not run over a skipped history. A file
+        -- with such a scan (none that libjpeg writes) skips nothing.
+        let dcOnly = U.listArray (0, max 0 (ncomp - 1)) [ juDs u == 1 | u <- ups ] :: UArray Int Bool
+            band seg = let hdr = seg + 1 + 2 * at bs seg in (at bs hdr, at bs (hdr + 1))
+            dcOf seg = [ dcOnly U.! ci | (ci, _, _) <- jpegScanComps bs seg comps ]
+            skipSound = and [ ss > 0 && (and dcs || not (or dcs))
+                            | seg <- jpegScanSegs bs, let (ss, se) = band seg
+                            , ss > 0 || se > 0, let dcs = dcOf seg ]
+            unread seg = dcSkip && fst (band seg) > 0 && and (dcOf seg) && skipSound
         walk $ \seg next -> do
-          (rows, _) <- scanSetup seg next
-          rows coefs 0 0 maxBound
+          (rows, _) <- scanSetup 0 seg next
+          unless (unread seg) $ rows coefs 0 0 maxBound
           syncToMarker
           pure True
         img <- newImg
@@ -3567,6 +3632,24 @@ decodeJpegST allowPar den orient mode bs w h comps = do
             run src 0 mpc 0 oh
             pure True
         if completed then pure img else restart
+
+-- The scan headers' segment offsets, in the order 'decodeJpegST''s marker
+-- walk meets them when it resumes after each scan's header (as it does
+-- after a scan 'decodeJPEGThumb' skips). Every step moves forward.
+jpegScanSegs :: BS.ByteString -> [Int]
+jpegScanSegs bs = go 2
+  where
+    n = BS.length bs
+    go p
+      | p + 1 >= n = []
+      | at bs p /= 0xFF = go (p + 1)
+      | m == 0xFF = go (p + 1)
+      | m == 0xD9 = []
+      | m == 0xD8 || (m >= 0xD0 && m <= 0xD7) = go (p + 2)
+      | m == 0xDA = (p + 4) : go (jpegNextMarker bs next)
+      | otherwise = go next
+      where m = at bs (p + 1)
+            next = p + 2 + be16 bs (p + 2)
 
 -- Where a scan's reader leaves the walk ('decodeJpegImage''s
 -- @syncToMarker@): the first marker at or after p that is neither a

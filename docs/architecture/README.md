@@ -14,6 +14,7 @@ lists the modules it documents.
 | File | Covers |
 |---|---|
 | `render-terminal.md` | frame diff, scroll hints, REP, render cache, theme remap, capability probes, OSC 8/22/9 hints, URL opening |
+| `folder-view.md` | graphical folder view: model and geometry, hub keys/menus/search, opening and the DA1 fence, kitty/sixel tile overlay, thumbnails, icons |
 | `ui-chrome.md` | scroll bars, explorer/browser, config & Settings, menus, status bar, hint bar, nav history, editing QoL, themes, About/help/manual, syntax highlighting |
 | `terminal.md` | terminal panel: pty driver, VT emulator, shell integration and command blocks, control socket (`$EDITOR`, `cmd \| cmedit -`), links/errors/filter/rerun coupling, process sampling and Terminal Activity |
 | `csv.md` | CSV table view and its three caches (`csvWidths`/`csvDirty`/`csvNl`) |

@@ -63,6 +63,14 @@ escape sequences and the POSIX `termios` API.
   the **`✕`** button closes the folder (after a confirmation). Ctrl+B toggles
   focus between the panel and the editor. Files show their size when large, and
   ones too big to edit are dimmed.
+- **Folder view** (kitty or sixel terminals): `cmedit DIR` and **File ▸ Open
+  Folder** also open the folder as the first document, a grid of icons and
+  image thumbnails under a breadcrumb path. Click or Enter opens a file or
+  goes into a folder (the explorer follows), Backspace goes up, `/` searches
+  everything under the folder with the Ctrl+P matcher, `+`/`-` zoom, `.`
+  shows hidden files, and a right click gives the explorer's file menu.
+  **View ▸ Folder View** and the explorer's **Open in Folder View** open one
+  on demand; `folder-view = false` turns it off.
 - **Safe file opening**: binary files are detected and refused with a clear
   message instead of being decoded into junk (which used to hang on large
   blobs), files above a size cap are refused up front, and legitimately large
@@ -648,6 +656,10 @@ are in [`docs/architecture/`](docs/architecture/README.md).
 | `Cmedit.DocText` | Reading-view documents flattened to searchable text, each line addressed by page/chapter/paragraph/cell |
 | `Cmedit.Definition` | Go-to-definition: per-language definition shapes + picker dialog model |
 | `Cmedit.QuickOpen` | Ctrl+P go-to-file picker: fuzzy matcher + ranked-list model |
+| `Cmedit.DirView` | The folder view's pure model: listing, selection, tile grid geometry, breadcrumbs, header hit-testing, search over the Ctrl+P matcher |
+| `Cmedit.DirOverlay` | The folder view's pictures (driver state): kitty uploads and per-tile placements, sixel tiles with damage, thumbnail wants and LRU cache |
+| `Cmedit.Icons` | Bundled SVG icon library (folder, parent, one per file family), name → kind classifier, rasterised icons, cell-glyph fallbacks |
+| `Cmedit.Thumb` | Fast thumbnails: JPEG at 1/8 DCT scale (progressive AC scans skipped), first interlace pass of PNG, row/column-sampled BMP/PNM, SVG straight at size |
 | `Cmedit.Regex` | From-scratch linear-time regex engine — Thompson NFA / Pike VM (for regex search) |
 | `Cmedit.Syntax` | Per-language lexers (one token per character) |
 | `Cmedit.Csv` | CSV parse/serialise + spreadsheet table model |

@@ -105,6 +105,10 @@ library
                       Cmedit.Rtf
                       Cmedit.Zip
                       Cmedit.Xml
+                      Cmedit.DirView
+                      Cmedit.DirOverlay
+                      Cmedit.Icons
+                      Cmedit.Thumb
                       Cmedit.Geom
                       Cmedit.Scene
                       Cmedit.RasterGeom
@@ -205,6 +209,9 @@ test-suite cmedit-test
                       DocModelSpec
                       TextShapeSpec
                       XmlNsSpec
+                      IconsSpec
+                      DirViewSpec
+                      ThumbSpec
                       DocxParseSpec
                       DocLayoutSpec
                       DocxDrawSpec

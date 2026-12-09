@@ -49,6 +49,7 @@ data MenuAction
   | MANavBack | MANavFwd       -- ^ Navigation history: go back / forward (Alt+Left / Alt+Right).
   | MAToggleWordWrap | MAToggleLineNumbers | MAToggleWhitespace
   | MAToggleExplorer           -- ^ Show/focus/hide the file-explorer panel.
+  | MAFolderView               -- ^ Open the graphical folder view of the workspace folder (or the active file's folder); pixel terminals only (plan 0047).
   | MAToggleCsv                -- ^ Toggle CSV table view (for .csv files).
   | MAToggleRtf                -- ^ Toggle the formatted RTF view (for .rtf files); shares Alt+T with 'MAToggleCsv', which no file can also be.
   | MATogglePageView            -- ^ Switch a PDF between its page view (the pages as pictures) and its reflow view (Alt+T).
@@ -211,6 +212,8 @@ menuBar =
       , MEItem "&Line Numbers"    "Alt+L" MAToggleLineNumbers
       , MEItem "White&space"      ""      MAToggleWhitespace
       , MEItem "&Explorer"        "Ctrl+B" MAToggleExplorer
+      -- (pruned unless the terminal draws pixels: 'Cmedit.Editor.pruneEntries')
+      , MEItem "Fol&der View"     ""      MAFolderView
       -- (the key shown is the configured @terminal-key@: 'relabelEntry')
       , MEItem "Te&rminal"        "Ctrl+`" MAToggleTerminal
       , MEItem "Terminal Activit&y" "F9"  MATermActivity

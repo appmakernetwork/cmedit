@@ -58,7 +58,7 @@ import System.Directory
   , getModificationTime
   , getXdgDirectory, listDirectory
   , removeDirectoryRecursive, removeFile, renameDirectory, renameFile, renamePath )
-import System.FilePath ((</>), isPathSeparator, makeRelative, splitDirectories, takeDirectory, takeFileName)
+import System.FilePath ((</>), isPathSeparator, makeRelative, splitDirectories, takeDirectory, takeExtension, takeFileName)
 import System.IO
 import System.Process
   ( CreateProcess(..), StdStream(CreatePipe), proc
@@ -119,6 +119,9 @@ import Cmedit.ImageEncode (encodePng, encodeJpeg, defaultJpegQuality)
 import Cmedit.PageStrip (StripGeom(..), Piece(..), TileKey(..), TileBits(..), HlRect(..))
 import qualified Cmedit.PageStrip as St
 import Cmedit.Pager (PagerDoc(..))
+import Cmedit.DirOverlay (DirDrv(..), newDirDrv, ThumbKey, dirThumbWants, dirThumbArrived, dirOverlay, padCentre)
+import Cmedit.DirView (DirEntry(..), Grid(..), dvShown)
+import Cmedit.Thumb (Thumb(..), thumbnailFile)
 import qualified Cmedit.Pager as Pg
 import Cmedit.PageGlyph (PageGlyph)
 import qualified Cmedit.PageGlyph as PG
@@ -272,6 +275,8 @@ runTui cfg cfgWarns files readOnly statsOnExit restoreFlag = do
     imgDecRef <- newIORef Nothing
     reloadRef <- newIORef RIdle
     termDrv <- newTermDrv
+    dirDrv <- newDirDrv
+    dirViewMtimes <- newIORef M.empty
     annoDrv <- EditDrv <$> newIORef pixelMouseOff <*> newIORef False <*> newIORef Nothing
                        <*> newIORef emptyHoverDrv <*> newIORef Nothing <*> newIORef Nothing <*> newIORef Nothing
                        <*> newIORef Nothing <*> newIORef Nothing <*> newIORef (0, []) <*> newIORef Nothing <*> newTVarIO (0, OutDone)
@@ -280,7 +285,7 @@ runTui cfg cfgWarns files readOnly statsOnExit restoreFlag = do
                   lintGen lintFpRef lintAvRef lintRunRef
                   lintLastRef journalDir journalsRef journalFpRef journalWarnRef
                   journalLastRef journalRunRef journalGate stats jobsRef vecDrv imgDecRef reloadRef
-                  annoDrv termDrv
+                  annoDrv termDrv dirDrv dirViewMtimes
     src       <- mkHandleSource stdin
     clickRef  <- newIORef (ClickState 0 (-1) (-1) 0)
     mainTid   <- myThreadId
@@ -346,15 +351,20 @@ buildInitialEditor cfg recents size args readOnly restoreReq = do
   base1 <- case restoreReq of
              Nothing       -> pure base0
              Just explicit -> restoreSession explicit base0
-  base <- loadInitialFiles cfg base1 files readOnly
+  base2 <- loadInitialFiles cfg base1 files readOnly
+  home <- either (const Nothing) Just <$> (try getHomeDirectory :: IO (Either SomeException FilePath))
+  let base = base2 { edHomeDir = home }
   case dirs of
     []       -> pure base
     (d0 : _) -> do
       cpath   <- canonicalizeSafe d0
       entries <- listEntries cpath
       let ed = explorerStart cpath entries base
+          -- The folder view waits for the capability replies: whether the
+          -- terminal draws pixels is not known yet ('dirPendingResolved').
+          ed' = if cfgFolderView cfg then ed { edDirPending = Just cpath } else ed
       -- Keep editing focus when files were also opened; else focus the panel.
-      pure (if null files then ed else ed { edFocus = FEdit })
+      pure (if null files then ed' else ed' { edFocus = FEdit })
 
 -- Load the file arguments (no directories) into the starting editor. The
 -- persisted recents are already installed, so opening a remembered file
@@ -1050,6 +1060,13 @@ data Drv = Drv
       -- ^ Image edit mode's driver state.
   , drvTerm      :: !TermDrv
       -- ^ The terminal panel's ptys and their reader threads ("Cmedit.TermDrv").
+  , drvDir       :: !DirDrv
+      -- ^ The folder view's thumbnails, icon rasters and what it has on the
+      --   terminal ("Cmedit.DirOverlay").
+  , drvDirViewMtimes :: !(IORef (M.Map FilePath UTCTime))
+      -- ^ Each folder view's folder's mtime when last listed, for the
+      --   freshness poll (apart from the explorer's 'drvDirMtimes', which a
+      --   folder showing in both would otherwise fool).
   }
 
 -- | The driver's half of image edit mode (the model is "Cmedit.ImageEdit").
@@ -1258,6 +1275,7 @@ data JobKind = JSearch | JDefs | JQuickOpen | JLoad | JReplace | JJournal
              | JVecGfxPrefetch -- ^ The next page's overlay raster, while the view is idle.
              | JImgDecode  -- ^ A finer decode of a reduced JPEG, for a zoom that needs it.
              | JStripTile !Int -- ^ One band of a page for the PDF fit-width layout (several slots run at once).
+             | JDirThumb !Int  -- ^ A folder view thumbnail (several slots run at once).
              | JPdfGlyphs  -- ^ A PDF page's positioned characters, for the select tool.
              | JReload     -- ^ An automatic reload's read of a file that changed on disk.
              | JImgExport  -- ^ An edited picture flattened and encoded (Save, Save As, Copy Image).
@@ -1521,6 +1539,9 @@ data SearchMsg
       -- ^ A band of the fit-width layout (Nothing: it could not be drawn),
       --   and whether its drawing ran out of budget.
       -- ^ An overlay raster finished, as the RGBA payload to place.
+  | SMDirThumb !ThumbKey !(Maybe BS.ByteString)
+      -- ^ A folder view thumbnail, padded to its box (Nothing: the file has
+      --   none it can show, so its icon stays).
   | SMImgDecoded !ImgWant !(Either String Image)
       -- ^ A finer JPEG decode finished (or why there is none).
   | SMJournal    ![(FilePath, Int)] !Int
@@ -2075,6 +2096,7 @@ eventLoop editorRef prevRef titleRef q drv _src = do
           case res of
             Just (_, notes@(_ : _)) | showing -> modifyIORef' editorRef (setStatus (T.intercalate "; " (map T.pack notes)))
             _ -> pure ()
+      SMDirThumb k res -> dirThumbArrived (drvDir drv) k res
       SMImgDecoded w res -> do
         atomicModifyIORef' (drvImgDecode drv) (\cur -> (if cur == Just w then Nothing else cur, ()))
         modifyIORef' editorRef (imageRedecoded w res)
@@ -2174,6 +2196,7 @@ eventLoop editorRef prevRef titleRef q drv _src = do
       SMDocFailed {}  -> True
       SMDocStale {}   -> True
       SMImgDecoded {} -> True
+      SMDirThumb {}   -> True
       SMFontsReady    -> True
       SMReloaded {}   -> True
       SMImageOut {}   -> True
@@ -2378,6 +2401,14 @@ applyReplyIO drv editorRef rep = do
     -- terminals that did not answer i=31, so non-kitty sessions create zero
     -- shm/temp objects.
     TrKittyGfx True -> probeKittyLocal drv
+    -- DA1 is the fence: every probe that will be answered has been. A folder
+    -- named at startup opens as a folder view now if the terminal draws
+    -- pixels (plan 0047).
+    TrDA1 _ -> do
+      ed <- readIORef editorRef
+      let (ed1, effs) = dirPendingResolved ed
+      ed2 <- performEffects drv effs ed1
+      writeIORef editorRef ed2
     -- Unlink the probe on any i=32 reply (ENOENT is harmless if the terminal
     -- already unlinked it; guards against terminals that reply OK without unlinking).
     TrKittyShm _ -> unlinkPendingProbe drv
@@ -2427,9 +2458,21 @@ pollFs drv editorRef = do
           (edN, seen', hit) <- foldM checkDir (ed1, seen, False) (Br.expandedDirPaths br)
           writeIORef (drvDirMtimes drv) seen'
           pure (edN, hit)
-      writeIORef editorRef ed2
-      pure (flagsChanged || relisted)
+      -- Folder views: re-list a folder whose mtime moved.
+      seenV <- readIORef (drvDirViewMtimes drv)
+      (ed3, seenV', relistedV) <- foldM checkView (ed2, seenV, False) (dirViewPaths ed2)
+      writeIORef (drvDirViewMtimes drv) seenV'
+      writeIORef editorRef ed3
+      pure (flagsChanged || relisted || relistedV)
   where
+    checkView (e, seen, hit) d = do
+      mt <- dirMtimeHiRes d
+      case (mt, M.lookup d seen) of
+        (Just now, Just old) | old /= now -> do
+          entries <- listEntries d
+          pure (dirViewLoaded d entries e, M.insert d now seen, True)
+        (Just now, Nothing) -> pure (e, M.insert d now seen, hit)
+        _ -> pure (e, seen, hit)
     checkDir (e, seen, hit) d = do
       mt <- dirMtimeHiRes d
       case mt of
@@ -2508,9 +2551,13 @@ maybeAutoReload fromPoll drv editorRef = do
 -- Re-list one explorer directory right now (after a create/rename/delete),
 -- keeping the poll's mtime baseline in step.
 refreshExplorerDir :: Drv -> FilePath -> Editor -> IO Editor
-refreshExplorerDir drv dir ed
-  | isNothing (edExplorer ed) = pure ed
-  | otherwise = do
+refreshExplorerDir drv dir ed0 = do
+  -- (a folder view showing the folder is re-listed too)
+  ed <- if dir `elem` dirViewPaths ed0
+          then do entries <- listEntries dir
+                  pure (dirViewLoaded dir entries ed0)
+          else pure ed0
+  if isNothing (edExplorer ed) then pure ed else do
       recordDirMtime drv dir
       entries <- listEntries dir
       pure (explorerLoaded dir entries ed)
@@ -3015,12 +3062,26 @@ perform drv eff ed = let loadQ = drvLoadQ drv in case eff of
     -- A new workspace root may bring node-local linters into scope (or take
     -- some out): re-probe availability against it.
     forkDetectLinters drv False (Just cpath)
-    pure (explorerStart cpath entries ed)
+    let ed1 = explorerStart cpath entries ed
+    -- On a pixel terminal the folder also opens as a folder view (plan 0047).
+    if folderViewAllowed ed1
+      then let (ed2, effs) = openFolderView cpath ed1 in performEffects drv effs ed2
+      else pure ed1
 
   EffExplorerList path -> do
     recordDirMtime drv path
     entries <- listEntries path
     pure (explorerLoaded path entries ed)
+
+  -- The folder view's listing (plan 0047), and the explorer following it to
+  -- the same folder when asked: the folder's ancestors under the workspace
+  -- root are listed and expanded, and it is selected.
+  EffDirViewList path reveal -> do
+    mt <- dirMtimeHiRes path
+    modifyIORef' (drvDirViewMtimes drv) (maybe (M.delete path) (M.insert path) mt)
+    entries <- listEntries path
+    let ed1 = dirViewLoaded path entries ed
+    if reveal then revealDirInExplorer drv path ed1 else pure ed1
 
   -- Explorer file management. Each op runs, then the affected directory is
   -- re-listed immediately (the freshness poll would catch it anyway, but the
@@ -3042,8 +3103,8 @@ perform drv eff ed = let loadQ = drvLoadQ drv in case eff of
       Right () -> do
         cpath <- canonicalizeSafe path
         ed1 <- refreshExplorerDir drv (takeDirectory cpath) ed
-        let ed2 = selectInExplorer cpath
-                    (fileOpDone ("Created " ++ takeFileName path) ed1)
+        let ed2 = selectInDirView cpath (selectInExplorer cpath
+                    (fileOpDone ("Created " ++ takeFileName path) ed1))
         -- A new file opens straight away so you can start typing.
         if isDir then pure ed2 else openPath setLoadedNew imageLoadedNew cpath ed2
 
@@ -3063,9 +3124,9 @@ perform drv eff ed = let loadQ = drvLoadQ drv in case eff of
         ed1 <- refreshExplorerDir drv (takeDirectory old) ed
         ed2 <- if takeDirectory cnew == takeDirectory old
                  then pure ed1 else refreshExplorerDir drv (takeDirectory cnew) ed1
-        pure (selectInExplorer cnew
+        pure (selectInDirView cnew (selectInExplorer cnew
                 (fileOpDone ("Renamed to " ++ takeFileName new)
-                   (renamePaths old cnew ed2)))
+                   (renamePaths old cnew ed2))))
 
   EffDeletePath path -> do
     isDir <- doesDirectoryExist path
@@ -3095,8 +3156,8 @@ perform drv eff ed = let loadQ = drvLoadQ drv in case eff of
       Left e     -> pure (setError (fsOpError e) ed)
       Right dest -> do
         ed1 <- refreshExplorerDir drv (takeDirectory dest) ed
-        pure (selectInExplorer dest
-                (fileOpDone ("Duplicated as " ++ takeFileName dest) ed1))
+        pure (selectInDirView dest (selectInExplorer dest
+                (fileOpDone ("Duplicated as " ++ takeFileName dest) ed1)))
 
   EffSetTitle t -> do
     emit (setTitle t) >> hFlush stdout
@@ -3575,6 +3636,53 @@ startStripTile drv slot k sc = do
         pure (Just (tb { tbZlib = z }, rsExhausted st))
     post (either (const Nothing) id r)
   modifyIORef' (vdrTiles v) (M.insert slot k)
+
+-- | The folder view's thumbnails (plan 0047): keep a few jobs making the
+-- ones the visible tiles (then the next screenful) still lack, cancelling a
+-- job whose tile has scrolled away or whose folder was left. A thumbnail is
+-- made at the tile's picture box, padded to it, and posted as 'SMDirThumb'.
+dirUpkeep :: Drv -> IORef Editor -> IO ()
+dirUpkeep drv editorRef = do
+  ed <- readIORef editorRef
+  let dd = drvDir drv
+  wants <- dirThumbWants dd ed
+  slots <- readIORef (ddInFlight dd)
+  n <- stripSlots
+  -- (a running job stays wanted while its key is still among the tiles)
+  let showing = case edDirView ed of
+        Just dv -> let g = dirGrid ed dv
+                       (cw, ch) = grCellPx g
+                       bw = grIconW g * cw; bh = grIconH g * ch
+                   in [ (dePath e, fromMaybe (-1) (deSize e), bw, bh)
+                      | e <- take (3 * grCols g * grRows g) (drop (dvTop dv * grCols g) (foldr (:) [] (dvShown dv))) ]
+        Nothing -> []
+  forM_ (M.toList slots) $ \(slot, k) -> when (k `notElem` showing) $ do
+    cancelJob drv (JDirThumb slot)
+    modifyIORef' (ddInFlight dd) (M.delete slot)
+  slots' <- readIORef (ddInFlight dd)
+  let free = [ i | i <- [0 .. n - 1], M.notMember i slots' ]
+      -- WebP, JPEG XL and GIF have no reduced decode: a large one costs a
+      -- second and a full-size picture's memory, so one at a time.
+      heavyBusy = any (\(p, _, _, _) -> heavyThumb p) (M.elems slots')
+      pick _ [] = []
+      pick busy (w@((p, _, _, _), _) : ws)
+        | heavyThumb p = if busy then pick busy ws else w : pick True ws
+        | otherwise = w : pick busy ws
+  forM_ (zip free (pick heavyBusy wants)) $ \(slot, (k@(_, _, bw, bh), path)) -> do
+    let post r = atomically (writeTQueue (drvSearchQ drv) (SMDirThumb k r))
+    modifyIORef' (ddInFlight dd) (M.insert slot k)
+    startJob drv (JDirThumb slot) $ guardJob (const (post Nothing)) $ do
+      r <- thumbnailFile bw bh path
+      case r of
+        Right th -> do
+          let bytes = padCentre (thW th) (thH th) bw bh (thRGBA th)
+          _ <- evaluate (BS.length bytes)
+          post (Just bytes)
+        Left _ -> post Nothing
+
+-- | A thumbnail whose decode is a full one (see 'dirUpkeep').
+heavyThumb :: FilePath -> Bool
+heavyThumb p = T.unpack (T.toLower (T.pack (takeExtension p))) `elem` [".webp", ".jxl", ".gif"]
 
 -- | The bitmap image view's half of the upkeep: a finer decode of a reduced
 -- JPEG when the view needs one ('imageRefineWant'), unless that request is
@@ -5919,6 +6027,20 @@ revealInExplorer paths ed = case edExplorer ed of
         th  = explorerTreeHeight ed
     pure ed { edExplorer = Just (Br.scrollInto th br2) }
 
+-- | The folder view moved to @dir@: when the explorer is open and @dir@ is
+-- under its root, list and expand the way down to it (the folder itself
+-- included) and select it. The root itself is no row: nothing to select.
+revealDirInExplorer :: Drv -> FilePath -> Editor -> IO Editor
+revealDirInExplorer _ dir ed = case edExplorer ed of
+  Nothing -> pure ed
+  Just br0 -> do
+    let root = fnPath (brRoot br0)
+        rootPfx = if not (null root) && last root == '/' then root else root ++ "/"
+    if not (rootPfx `isPrefixOf` dir) then pure ed else do
+      br1 <- revealPath root br0 (dir </> "_")
+      let br2 = Br.selectPath dir br1
+      pure ed { edExplorer = Just (Br.scrollInto (explorerTreeHeight ed) br2) }
+
 -- Ensure every ancestor directory of @p@ (under @root@) is loaded and expanded.
 revealPath :: FilePath -> Browser -> FilePath -> IO Browser
 revealPath root br0 p = foldM ensure br0 (ancestorDirs root p)
@@ -6216,6 +6338,7 @@ renderNow drv editorRef prevRef titleRef = do
   tStart <- getMonotonicTime
   vectorUpkeep drv editorRef
   imageUpkeep drv editorRef
+  dirUpkeep drv editorRef
   ed0 <- readIORef editorRef
   annoFontUpkeep drv ed0
   prev <- readIORef prevRef
@@ -6260,6 +6383,11 @@ renderNow drv editorRef prevRef titleRef = do
       wiped = isNothing prev || (isJust overlay0 && not swapOnly)
   stripSixBefore <- soSixBox <$> readIORef (vdrStrip (drvVec drv))
   stripPart <- stripOverlay drv caps ed wiped
+  -- The folder view's tiles (plan 0047); a sixel tile sent again has its
+  -- cells repainted first, like the single picture's.
+  dirBatch <- beginGfxBatch drv
+  (dirPart, dirDmg) <- dirOverlay (drvDir drv) caps ed wiped
+                         (\bs _ _ -> encodeKittyFrame drv dirBatch caps bs ZlibUntried)
   stripSixAfter <- soSixBox <$> readIORef (vdrStrip (drvVec drv))
   -- A sixel picture re-placed over other cells (smaller after a crop or a
   -- zoom, or gone: cells chosen with @a@, a menu over the fit-width
@@ -6271,17 +6399,18 @@ renderNow drv editorRef prevRef titleRef = do
   let damage before after p = case before of
         Just old | after /= Just old -> damageRect old p
         _ -> p
-      applyDmg p = foldr damageRect (damage stripSixBefore stripSixAfter (damage sixBefore sixAfter p)) sixelHoverDmg
+      applyDmg p = foldr damageRect (damage stripSixBefore stripSixAfter (damage sixBefore sixAfter p)) (sixelHoverDmg ++ dirDmg)
       prevDiff = fmap applyDmg prev
   hlPart <- hlOverlay drv caps ed wiped
   draftPart <- editDraftOverlay drv caps ed wiped
   hoverPart <- editHoverOverlay drv caps ed wiped
   pixPart <- pixelMouseUpkeep drv caps ed
   editBaseUpkeep drv ed
-  let overlay = case (overlay0, stripPart, hlPart, draftPart, hoverPart, sixelHoverPart) of
-        (Nothing, Nothing, Nothing, Nothing, Nothing, Nothing) -> Nothing
+  let overlay = case (overlay0, stripPart, hlPart, draftPart, hoverPart, sixelHoverPart, dirPart) of
+        (Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing) -> Nothing
         _ -> Just (fromMaybe mempty overlay0 <> fromMaybe mempty stripPart <> fromMaybe mempty hlPart
-                   <> fromMaybe mempty draftPart <> fromMaybe mempty hoverPart <> fromMaybe mempty sixelHoverPart)
+                   <> fromMaybe mempty draftPart <> fromMaybe mempty hoverPart <> fromMaybe mempty sixelHoverPart
+                   <> fromMaybe mempty dirPart)
       (overlayPart, cursorFix) = case overlay of
         Nothing -> (mempty, mempty)
         Just b  ->

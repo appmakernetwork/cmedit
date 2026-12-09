@@ -33,6 +33,8 @@ module Cmedit.Gfx
   , kittyTransmit
   , kittyPlaceAt
   , kittyDeletePlacements
+  , kittyPlaceCells
+  , kittyDeletePlacement
   , kittyDeleteImage
   , sixelPlace
     -- * Encoders (exposed for tests)
@@ -343,6 +345,20 @@ kittyPlaceAt i p (row, col) (ox, oy) (x, y, w, h) z =
               <> string7 ",w=" <> intDec w <> string7 ",h=" <> intDec h
               <> string7 ",X=" <> intDec ox <> string7 ",Y=" <> intDec oy
               <> string7 ",z=" <> intDec z)
+
+-- | Place (or move) uploaded image @i@ as placement @p@, scaled to fill the
+-- cell box @(cols, rows)@ at cell @(row, col)@; the cursor does not move.
+-- The folder view's tiles: one upload per icon or thumbnail, as many
+-- placements of it as there are tiles showing it.
+kittyPlaceCells :: Int -> Int -> (Int, Int) -> (Int, Int) -> Builder
+kittyPlaceCells i p (row, col) (cols, rows) =
+  moveTo row col
+    <> apc (string7 "Ga=p,q=2,C=1,i=" <> intDec i <> string7 ",p=" <> intDec p
+              <> string7 ",c=" <> intDec cols <> string7 ",r=" <> intDec rows)
+
+-- | Remove placement @p@ of image @i@ only.
+kittyDeletePlacement :: Int -> Int -> Builder
+kittyDeletePlacement i p = apc (string7 "Ga=d,d=i,q=2,i=" <> intDec i <> string7 ",p=" <> intDec p)
 
 -- | Remove image @i@'s placements, keeping its pixels resident.
 kittyDeletePlacements :: Int -> Builder

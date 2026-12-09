@@ -177,6 +177,7 @@ data Config = Config
   , cfgRestoreSession :: !Bool   -- ^ Reopen the last session (folder + files) when started with no arguments; @--restore@ forces it.
   , cfgTheme          :: !ThemeName
   , cfgPagedView      :: !Bool   -- ^ Offer the read-only paged view for files too large to load, instead of refusing them.
+  , cfgFolderView     :: !Bool   -- ^ Opening a folder also shows it as a graphical folder view (icons and thumbnails), where the terminal draws pixels (plan 0047).
   , cfgSvgPicture     :: !Bool   -- ^ @svg-view = picture@: open an SVG as its picture (Alt+T shows the source); @source@ opens the markup.
   , cfgPdfView        :: !PageViewMode -- ^ @pdf-view@: how a PDF opens (Alt+T switches either way).
   , cfgPdfFit         :: !PageFit      -- ^ @pdf-fit@: the page view's layout a PDF opens in (W switches).
@@ -211,6 +212,7 @@ defaultConfig = Config
   , cfgRestoreSession = False   -- opt-in: a bare `cmedit` should stay a blank page
   , cfgTheme          = ThemeAuto   -- follow the terminal background; dark when undetectable
   , cfgPagedView      = True
+  , cfgFolderView     = True
   , cfgSvgPicture     = True
   , cfgPdfView        = PageViewAuto
   , cfgPdfFit         = PageFitPage
@@ -286,6 +288,7 @@ applyKey key val cfg = case key of
     "graphite"       -> Right cfg { cfgTheme = ThemeGraphite }
     _ -> Left "theme expects 'auto', 'dark-terminal', 'light-terminal', 'cherry-blossom', 'flashbang', 'midnight' or 'graphite'"
   "paged-view" -> boolKey (\b -> cfg { cfgPagedView = b })
+  "folder-view" -> boolKey (\b -> cfg { cfgFolderView = b })
   "svg-view" -> case map toLower val of
     "picture" -> Right cfg { cfgSvgPicture = True }
     "source"  -> Right cfg { cfgSvgPicture = False }
@@ -397,6 +400,9 @@ configKeysHelp =
   , "                     lint-shellcheck (each = on|off)."
   , "paged-view = BOOL    Open files too large to edit in a read-only paged"
   , "                     viewer instead of refusing them (default true)."
+  , "folder-view = BOOL   Opening a folder (cmedit DIR, File > Open Folder) also"
+  , "                     shows it as a grid of icons and thumbnails, on a"
+  , "                     terminal that draws pixels (default true)."
   , "svg-view = picture|source"
   , "                     Open .svg files as the picture they draw (default)"
   , "                     or as their markup. Alt+T switches either way; the"
@@ -473,6 +479,7 @@ configFields =
   , ("auto-reload",              renderBool . cfgAutoReload)
   , ("theme",                    renderTheme . cfgTheme)
   , ("paged-view",               renderBool . cfgPagedView)
+  , ("folder-view",              renderBool . cfgFolderView)
   , ("svg-view",                 \c -> if cfgSvgPicture c then "picture" else "source")
   , ("pdf-view",                 \c -> case cfgPdfView c of
                                          PageViewAuto -> "auto"; PageViewPage -> "page"; PageViewReflow -> "reflow")

@@ -4,6 +4,7 @@
 -- occupy a cell plus a continuation sentinel so the diff keeps columns aligned.
 module Cmedit.Render
   ( Screen(..)
+  , splitLabel
   , ScrollHint(..)
   , RenderCache
   , emptyRenderCache
@@ -28,7 +29,7 @@ module Cmedit.Render
   , expandLineCellsDirect
   ) where
 
-import Control.Monad (forM_, when)
+import Control.Monad (forM_, when, unless)
 import Control.Monad.ST (ST, runST)
 import Data.Bits ((.|.))
 import Data.Array (Array, (!), (//), bounds, listArray)
@@ -60,6 +61,9 @@ import qualified Data.Sequence as Seq
 import Cmedit.Csv (CsvView(..))
 import Cmedit.Link (filePathUri, urlSpans, urlSpansIn)
 import Cmedit.Pager (PagerDoc(..))
+import Cmedit.DirView (DirView(..), DirEntry(..), DirSearch(..), Header(..), Crumb(..))
+import qualified Cmedit.DirView as DV
+import Cmedit.Icons (iconCellGlyph)
 import qualified Cmedit.Pager as Pg
 import Cmedit.Rtf (RtfDoc(..), RtfLine(..), RtfFmt(..))
 import qualified Cmedit.Pdf as Pdf
@@ -73,7 +77,7 @@ import qualified Cmedit.QuickOpen as Q
 import Cmedit.Dialog
 import Cmedit.Editor
 import Cmedit.Lint (Diag(..), Severity(..), diagSpans, linName, linterById)
-import System.FilePath (makeRelative, takeExtension)
+import System.FilePath (makeRelative, takeDirectory, takeExtension)
 import Cmedit.Menu
 import Cmedit.Syntax
 import Cmedit.TextBuffer
@@ -966,6 +970,7 @@ renderEditorCore mrc ed = runST $ do
       then maybe (pure ()) (\ss -> drawSearch th ss lo arr) (edSearch ed) >> pure (Nothing, emptyRenderCache)
       else case edImage ed of
         Just idoc -> drawImage ed idoc lo arr >> pure (Nothing, emptyRenderCache)
+        Nothing | Just dv <- edDirView ed -> drawDirView th ed dv lo arr >> pure (Nothing, emptyRenderCache)
         Nothing   -> case edPager ed of
           Just pg -> drawPager th ed pg lo arr >> pure (Nothing, emptyRenderCache)
           -- a DOCX's page view is a mode of its reflow view: drawn instead
@@ -1551,6 +1556,126 @@ drawPager th ed pg lo arr = do
               tabw (edShowWhitespace ed) baseSty (thSelection th) (thWhitespace th)
               Nothing False [] [] (urlLinksIn startCol (startCol + tw + 8) line)
               startCol startDisp subLine
+
+-- | The folder view (plan 0047): the header bar (breadcrumbs, search field,
+-- zoom buttons), a line of counts or search progress, and the grid of tiles.
+-- Each tile's picture box is blank while pixels cover it ('dirOverlayActive':
+-- the driver places the icon or thumbnail there) and otherwise holds the
+-- kind's one-cell glyph on a block of its colour; the label is always cells.
+drawDirView :: Theme -> Editor -> DirView -> Layout -> Surf s -> ST s ()
+drawDirView th ed dv lo arr = do
+  let cols = loCols lo; rows = loRows lo
+      top = loTextTop lo; left = loTextLeft lo; w = loTextWidth lo
+      hd = DV.headerGeom left w
+      g = dirGrid ed dv
+      pixels = dirOverlayActive ed
+      bar = thMenuBar th
+      dim = (thGutter th)
+      crumbs = DV.crumbsFor (edHomeDir ed) (dvPath dv) (hdCrumbW hd)
+      searchFocus = maybe False dsFocus (dvSearch dv)
+  -- Header bar.
+  fillRect arr cols rows top left 1 w bar
+  let lastC = length crumbs - 1
+  forM_ (zip [0 ..] crumbs) $ \(k, c) -> do
+    let col = hdCrumbCol hd + crCol c
+        sty = if k == lastC then bar { styleAttr = attrBold } else bar
+    drawStr arr cols rows top col sty (T.unpack (crLabel c))
+    when (k < lastC) $ drawStr arr cols rows top (col + crW c) bar { styleAttr = attrDim } " \x203a "
+  when (hdSearchW hd > 0) $ do
+    let fsty = if searchFocus then thFieldFocus th else thField th
+        sw = hdSearchW hd
+        q = T.unpack (DV.dvQuery dv)
+        shown | null q && not searchFocus = "/ Search\x2026"
+              | otherwise = "/ " ++ q
+        (_, body) = (0 :: Int, if strCells shown > sw - 1 then lastCellsOf (sw - 1) shown else shown)
+    fillRect arr cols rows top (hdSearchCol hd) 1 sw fsty
+    drawStr arr cols rows top (hdSearchCol hd) (if null q && not searchFocus then fsty { styleAttr = attrDim } else fsty) (takeCells (sw - 1) body)
+  when (hdZoomW hd > 0) $
+    drawStr arr cols rows top (hdZoomCol hd) bar "[-][+]"
+  -- Counts / search progress.
+  let info | isJust (dvSearch dv) = T.unpack (DV.searchHint dv)
+           | not (dvLoaded dv) = "Reading\x2026"
+           | otherwise =
+               let es = [ e | e <- foldr (:) [] (DV.dvShown dv), not (deParent e) ]
+                   nd = length (filter deIsDir es); nf = length es - nd
+                   plural n s = show n ++ " " ++ s ++ (if n == 1 then "" else "s")
+               in plural nd "folder" ++ ", " ++ plural nf "file"
+                    ++ (if dvTruncated dv then "  (only the first " ++ show DV.maxDirEntries ++ " shown)" else "")
+                    ++ (if dvShowHidden dv then "  \x00b7 hidden files shown" else "")
+  drawStr arr cols rows (top + 1) (left + 1) dim (takeCells (max 0 (w - 2)) info)
+  -- Tiles.
+  forM_ (DV.visibleTiles g dv) $ \(i, e, box@(r, c, tw, tileH)) -> do
+    let sel = i == dvSel dv
+        tsty = if sel then thSelection th else thText th
+        (ir, ic, iw, ih) = DV.iconRect g box
+    when sel $ fillRect arr cols rows r c tileH tw tsty
+    unless pixels $ do
+      let (ch, (cr, cg, cb)) = iconCellGlyph (deKind e)
+          bw = max 1 (min iw (iw * 2 `div` 3)); bh = max 1 (min ih (ih * 2 `div` 3))
+          br = ir + (ih - bh) `div` 2; bc = ic + (iw - bw) `div` 2
+          blockSty = Style Black (ColorRGB cr cg cb) attrNone
+      fillRect arr cols rows br bc bh bw blockSty
+      putCell arr cols rows (br + bh `div` 2) (bc + bw `div` 2) (Cell ch (Style BrightWhite (ColorRGB cr cg cb) attrBold))
+    let lw = max 1 (tw - 2)
+        name = T.unpack (deName e)
+        (l1, l2) | DV.dvSearching dv =
+                     let d = takeDirectory (T.unpack (deRel e))
+                     in (ellipsizeEnd lw name, if d == "." then "" else ellipsizeStart lw d)
+                 | otherwise = splitLabel lw name
+        nameSty = if deIsDir e then tsty { styleAttr = attrBold } else tsty
+        l2Sty = if DV.dvSearching dv && not sel then dim else nameSty
+        centre s = c + 1 + (lw - strCells s) `div` 2
+        lr = ir + ih
+    drawStr arr cols rows lr (centre l1) nameSty l1
+    unless (null l2) $ drawStr arr cols rows (lr + 1) (centre l2) l2Sty l2
+  when (dvLoaded dv && DV.dvShownCount dv == 0) $
+    drawStr arr cols rows (DV.grTop g + 1) (left + 2) dim
+      (if DV.dvSearching dv then "No files match" else "This folder is empty")
+
+-- | A file name over two label rows of @w@ cells: whole when it fits, else
+-- broken across the rows, the second ending in the name's last characters
+-- behind an ellipsis so the extension still shows.
+--
+-- The break goes at a word boundary in the second half of the first row
+-- when there is one: after a space, @-@ or @_@, or before a @.@, so
+-- "dist-ghc-test" is "dist-ghc-" over "test", not "dist-ghc-te" over "st".
+splitLabel :: Int -> String -> (String, String)
+splitLabel w s
+  | strCells s <= w = (s, "")
+  | otherwise =
+      let full = takeCells w s
+          n = length full
+          cuts = [ i | (i, c) <- zip [1 ..] full, c `elem` (" -_" :: String) ]
+                 ++ [ i | (i, c) <- zip [0 ..] (full ++ take 1 (drop n s)), c == '.', i > 0 ]
+          good = [ i | i <- cuts, i <= n, 2 * strCells (take i s) >= w ]
+          k = if null good then n else maximum good
+          a = take k s
+          rest = drop k s
+      in (a, if strCells rest <= w then rest else ellipsizeStart w rest)
+
+ellipsizeEnd :: Int -> String -> String
+ellipsizeEnd w s | strCells s <= w = s
+                 | otherwise = takeCells (max 0 (w - 1)) s ++ "\x2026"
+
+ellipsizeStart :: Int -> String -> String
+ellipsizeStart w s | strCells s <= w = s
+                   | otherwise = "\x2026" ++ lastCellsOf (max 0 (w - 1)) s
+
+-- | The last @n@ cells of a string.
+lastCellsOf :: Int -> String -> String
+lastCellsOf n s = reverse (takeCells n (reverse s))
+
+-- | The search field's caret, while the field has the keys.
+dirSearchCursor :: Editor -> Layout -> DirView -> Maybe (Int, Int)
+dirSearchCursor _ lo dv = case dvSearch dv of
+  Just ds | dsFocus ds ->
+    let hd = DV.headerGeom (loTextLeft lo) (loTextWidth lo)
+        q = T.unpack (DV.dvQuery dv)
+        cur = sfCur (qoField (dsQO ds))
+        before = "/ " ++ take cur q
+        x = min (hdSearchW hd - 1) (strCells before)
+    in if hdSearchW hd > 0 then Just (loTextTop lo, hdSearchCol hd + x) else Nothing
+  _ -> Nothing
 
 -- | The formatted RTF view: a word-processor document drawn as text.
 --
@@ -2484,7 +2609,7 @@ drawStatus :: Theme -> Editor -> Layout -> Surf s -> ST s ()
 drawStatus th ed lo arr = do
   let cols = loCols lo; rows = loRows lo; r = loStatusRow lo
   fillRow arr cols rows r (thStatus th)
-  let name = maybe "untitled" id (fmap shortName (edPath ed))
+  let name = maybe (activeDocName ed) shortName (edPath ed)
       modi = if edModified ed then "\9679 " else "  "   -- ●
       -- (a picture that can be edited is not read-only: it saves as PNG
       -- or JPEG)
@@ -3648,6 +3773,8 @@ computeCursor ed lo = case edFocus ed of
   -- through to the text path would blink a cursor over the picture at the
   -- stale buffer's position, so hide it.
   FEdit | isJust (edImage ed) -> Nothing
+  -- The folder view: the search field's caret while it has the keys.
+  FEdit | Just dv <- edDirView ed -> dirSearchCursor ed lo dv
   -- The formatted view is a projection of the buffer (or of a container's
   -- XML), with no position of its own for the *buffer's* cursor to mean:
   -- falling through would park a blinking cursor wherever that cursor happens

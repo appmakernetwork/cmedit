@@ -1,6 +1,6 @@
 # Image view, decoders and the pixel overlay
 
-**Covers:** `src/Cmedit/Image.hs`, `src/Cmedit/Inflate.hs`, `src/Cmedit/Deflate.hs`, `src/Cmedit/Gfx.hs`, `src/Cmedit/ImageEdit.hs`, `src/Cmedit/ImageCrop.hs`, `src/Cmedit/ImageRetouch.hs`, `src/Cmedit/ImageTransform.hs`, `src/Cmedit/ImageEncode.hs`, `docs/plans/bench/pty_imageedit.py`, `docs/plans/bench/pty_hints.py`, `docs/plans/bench/imgbench.sh`, `docs/plans/bench/jpegcheck.sh`, `docs/plans/bench/jpeg_ref.py`, `docs/plans/bench/ImageFuzz.hs`, `docs/plans/bench/Png*Kill.hs`, `docs/plans/bench/pty_png.py`, `docs/plans/bench/pty_jpegview.py`, `docs/plans/bench/inflatedyn_fuzz.sh`
+**Covers:** `src/Cmedit/Image.hs`, `src/Cmedit/Thumb.hs`, `src/Cmedit/Inflate.hs`, `src/Cmedit/Deflate.hs`, `src/Cmedit/Gfx.hs`, `src/Cmedit/ImageEdit.hs`, `src/Cmedit/ImageCrop.hs`, `src/Cmedit/ImageRetouch.hs`, `src/Cmedit/ImageTransform.hs`, `src/Cmedit/ImageEncode.hs`, `docs/plans/bench/pty_imageedit.py`, `docs/plans/bench/pty_hints.py`, `docs/plans/bench/imgbench.sh`, `docs/plans/bench/jpegcheck.sh`, `docs/plans/bench/jpeg_ref.py`, `docs/plans/bench/ImageFuzz.hs`, `docs/plans/bench/Png*Kill.hs`, `docs/plans/bench/pty_png.py`, `docs/plans/bench/pty_jpegview.py`, `docs/plans/bench/inflatedyn_fuzz.sh`
 
 Read-only image view (`edImage`/`docImage`), IO-free decoders in
 `Cmedit.Image` (BMP, Netpbm, GIF, PNG, JPEG, WebP VP8L/VP8+ALPH) over
@@ -308,6 +308,50 @@ and the parallelism rules are in `jxl.md`.
   gives pictures the changed-on-disk marker and Revert.
 - Check: `docs/plans/bench/pty_jpegview.py`. PDF JPEG XObjects still decode
   at full size (phase 2b).
+
+## Thumbnails (`Cmedit.Thumb`, plan 0047)
+- Cold dispatcher over the decoders; reads and decodes the least each format
+  allows, then `reduceImage` (to within 2x) + `scaleRGBA` to fit the box.
+  Straight RGBA. Box sides clamped to `maxThumbBox`; rasters never upscale,
+  SVG fills the box (`rasterVecWith`, quarter budget, no external refs).
+- **JPEG, EXIF thumbnail first** (`exifThumb`): IFD1's embedded JPEG
+  (0x0201/0x0202 in the first `Exif` APP1, every offset inside the segment,
+  <= 512 entries an IFD, its frame <= 1024 a side checked *before* decoding)
+  is used when its picture area matches the main aspect within 2% and the
+  thumbnail is at most 1.25x it per side (bilinear up). Cameras letterbox a
+  4:3 thumbnail of a 3:2 photo: dark (max channel <= 40) bars of the
+  expected total thickness (within 1.5 px) are cropped, anything else
+  refused. Turned by the *main* picture's orientation. From a file only the
+  first 64 KiB (then 256 KiB if the frame header is later) are read.
+- **JPEG, decoded**: coarsest of 1/8, 1/4, 1/2 still >= the thumbnail, through
+  `decodeJPEGThumb` (upright). At 1/8 a baseline file with DRI is cut at RST
+  markers that begin an MCU row into <= 4 self-contained band JPEGs (tables,
+  SOF of the band's height, DRI, SOS, the band's data, EOI) decoded with
+  `parOrderedResumable` and stacked/turned (`jpegBandsDC`): a restart resets
+  predictors and reader, and at 1/8 no upsampling filter crosses rows, so it
+  is byte-identical (Spec checks every orientation). Refuses (decodes whole)
+  on any doubt: progressive, several scans, RST count != intervals, 1 cap,
+  < 2 MP; an interrupted stage falls back to the serial decode. Streamed
+  scans also skip *storing* AC terms of DC-only components (`jScanRows`'s
+  `acSkip` mask, 0 on every other path): 7-14% of a 1/8 decode. With `dcSkip` the whole-image path leaves out
+  AC scans whose components all have block size 1 (luma at 1/8; 4:2:0
+  chroma is ds 2, whose kernel reads AC terms, so it is still read). Sound
+  only file-wide: `jpegScanSegs` pre-walk; any scan coding AC terms of a
+  DC-only component beside DC terms or another component disables it (an
+  AC refinement's bit count depends on earlier AC history). Byte-identical
+  to `decodeJPEGScaled` on the whole corpus; not the display decode, since
+  after a skipped scan the walk resyncs from the header, not where the
+  reader stopped (corrupt files may differ).
+- **PNG**: Adam7 whose pass 1 covers the thumbnail inflates only pass 1's
+  raw bytes (`inflateIntoSegs` stops at the output size) and decodes them as
+  a non-interlaced picture wrapped in a stored zlib stream. From a file the
+  IDATs are a lazy list (`pngFileParts`), never retained for a
+  `pngParRetry` replay (that would pin the file), so pass 1 reads ~1/64 of
+  the data and a full decode's peak is the RGBA only.
+- **BMP (uncompressed) / binary PNM**: no decode; `sampleThumb` reads only
+  sampled rows (seek per row from a file), up to 4x4 points per pixel.
+- Files: `statEntry`, a symlink canonicalised and re-statted, so nothing
+  but a regular file is opened; whole reads capped at `maxThumbFileBytes`.
 
 ## Editing images (`Cmedit.ImageEdit`, `Cmedit.ImageCrop`, `Cmedit.ImageRetouch`, `Cmedit.ImageTransform`)
 - **Gate**: `imageEditable` = a bitmap (`idVec` is `Nothing`: no SVG, no PDF

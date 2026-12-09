@@ -7,7 +7,7 @@ module Cmedit.EditorDoc where
 
 import Data.Char (isAlpha, isAlphaNum, isSpace, isDigit)
 import Data.Foldable (toList)
-import Data.List (findIndex, intercalate, isPrefixOf, isSuffixOf, sortBy, sortOn)
+import Data.List (findIndex, intercalate, nub, isPrefixOf, isSuffixOf, sortBy, sortOn)
 import Data.Ord (Down(..), comparing)
 import Data.Sequence (Seq, (|>))
 import qualified Data.Sequence as Seq
@@ -79,6 +79,8 @@ import Cmedit.History (pushHist)
 import Cmedit.Journal (Journal(..), RecoveryCase(..))
 import qualified Cmedit.Journal as J
 import Cmedit.Pager (PagerDoc(..))
+import Cmedit.DirView (DirView(..), DirEntry(..), DirSearch(..))
+import qualified Cmedit.DirView as DV
 import Cmedit.Rtf (RtfDoc(..))
 import Cmedit.PageGlyph (PageGlyph)
 import Cmedit.Pdf (PdfDoc(..))
@@ -300,7 +302,7 @@ clearViews :: Editor -> Editor
 clearViews ed = ed
   { edCsv = Nothing, edCsvStash = Nothing
   , edImage = Nothing, edSvgStash = Nothing
-  , edPageView = Nothing, edPager = Nothing
+  , edPageView = Nothing, edPager = Nothing, edDirView = Nothing
   , edRtf = Nothing, edSheets = Nothing
   , edPdf = Nothing, edDocx = Nothing
   , edHlCache = Nothing, edDiags = []
@@ -357,7 +359,7 @@ blankReadOnlyDoc path = Document
   , docFinalNewline = True, docReadOnly = True
   , docUndo = Seq.empty, docRedo = Seq.empty, docLastEdit = EKNone, docOverwrite = False
   , docDiscard = False, docCsv = Nothing, docCsvStash = Nothing
-  , docImage = Nothing, docSvgStash = Nothing, docPageView = Nothing, docRtf = Nothing, docSheets = Nothing, docPager = Nothing
+  , docImage = Nothing, docSvgStash = Nothing, docPageView = Nothing, docRtf = Nothing, docSheets = Nothing, docPager = Nothing, docDirView = Nothing
   , docPdf = Nothing, docDocx = Nothing
   , docHlCache = Nothing
   , docDiags = []
@@ -523,6 +525,7 @@ captureDoc ed = Document
     -- next to holding every open PDF's pages.
   , docPageView = fmap dropPageScenes (edPageView ed)
   , docPager = edPager ed
+  , docDirView = edDirView ed
   , docRtf = edRtf ed
   , docSheets = edSheets ed
   , docPdf = edPdf ed
@@ -548,6 +551,7 @@ restoreDoc d ed0 = refreshPdf $ refreshRtf $ refreshImage $ trimDocxModels $ tri
   , edCsvStash = docCsvStash d
   , edImage = docImage d, edSvgStash = docSvgStash d, edPageView = docPageView d
   , edPager = docPager d
+  , edDirView = docDirView d
   , edRtf = docRtf d
   , edSheets = docSheets d
   , edPdf = docPdf d
@@ -577,7 +581,7 @@ fileIndex ed = length (edBefore ed) + 1
 -- True when the active document is an untouched, untitled, empty buffer and is
 -- the only open file.
 isPristine :: Editor -> Bool
-isPristine ed = edPath ed == Nothing && not (edModified ed)
+isPristine ed = edPath ed == Nothing && not (edModified ed) && isNothing (edDirView ed)
              && isEmptyBuffer (edBuffer ed)
              && null (edBefore ed) && null (edAfter ed)
 
@@ -783,6 +787,7 @@ docFromLoad seqNow path lr = Document
   , docCsvStash = Nothing
   , docImage = Nothing, docSvgStash = Nothing, docPageView = Nothing
   , docPager = Nothing
+  , docDirView = Nothing
   , docPdf = Nothing, docDocx = Nothing
   , docSheets = Nothing
   , docHlCache = Nothing
@@ -917,7 +922,7 @@ imageDocSnapshot path epoch dc = Document
   , docUndo = Seq.empty, docRedo = Seq.empty, docLastEdit = EKNone, docOverwrite = False
   , docDiscard = False, docCsv = Nothing, docCsvStash = Nothing
   , docImage = Just (mkImageDoc epoch dc), docSvgStash = Nothing, docPageView = Nothing
-  , docPager = Nothing, docRtf = Nothing, docSheets = Nothing, docPdf = Nothing, docDocx = Nothing
+  , docPager = Nothing, docDirView = Nothing, docRtf = Nothing, docSheets = Nothing, docPdf = Nothing, docDocx = Nothing
   , docHlCache = Nothing
   , docDiags = []
   -- Read-only, so never journalled; and titled, so the id is unused anyway.
@@ -939,12 +944,105 @@ pagerDocSnapshot pg = Document
   , docUndo = Seq.empty, docRedo = Seq.empty, docLastEdit = EKNone, docOverwrite = False
   , docDiscard = False, docCsv = Nothing, docCsvStash = Nothing
   , docImage = Nothing, docSvgStash = Nothing, docPageView = Nothing, docRtf = Nothing, docSheets = Nothing, docPdf = Nothing, docDocx = Nothing
-  , docPager = Just pg
+  , docPager = Just pg, docDirView = Nothing
   , docHlCache = Nothing
   , docDiags = []
   -- Read-only, so never journalled; and titled, so the id is unused anyway.
   , docDocId = 0, docDocSeq = 0, docJournalSeq = 0
   }
+
+------------------------------------------------------------------------------
+-- Folder view (plan 0047): a folder as a grid of icons and thumbnails, shown
+-- as a document. No buffer and no path ('edPath' stays 'Nothing', so nothing
+-- can save it, the freshness poll and the journal pass it by, and
+-- 'isPristine' is false for it); the folder lives in 'dvPath'.
+
+-- | May a folder view open now? Only where the terminal draws pixels, and
+-- unless @folder-view = off@.
+folderViewAllowed :: Editor -> Bool
+folderViewAllowed ed = edGfxCaps ed && cfgFolderView (edConfig ed)
+
+-- | Open the folder view of @path@ (canonical): switch to a folder view
+-- already showing it, else open one as a new document (in place of a
+-- pristine empty buffer). The listing is asked for.
+openFolderView :: FilePath -> Editor -> (Editor, [Effect])
+openFolderView path ed
+  | Just k <- findIndex (\d -> fmap dvPath (docDirView d) == Just path) (allOpenDocs ed) =
+      noEff ((switchToFile k ed) { edFocus = FEdit, edStatus = T.pack ("Folder " ++ path) })
+  | otherwise =
+      let hidden = maybe False brShowHidden (edExplorer ed)
+          base = if isPristine ed then ed else pushActive ed
+      in (installFolderView (DV.newDirView path hidden) base, [EffDirViewList path False])
+
+-- | Put a folder view in front as the active document.
+installFolderView :: DirView -> Editor -> Editor
+installFolderView dv ed = ((blankReadOnly "" ("Folder " ++ dvPath dv) ed)
+  { edPath = Nothing, edDirView = Just dv, edFocus = FEdit })
+
+-- | Add a folder view as the /first/ open document without making it active
+-- (@cmedit DIR FILE@: the files named stay in front).
+addFolderViewFirst :: FilePath -> Editor -> (Editor, [Effect])
+addFolderViewFirst path ed
+  | any (\d -> fmap dvPath (docDirView d) == Just path) (allOpenDocs ed) = noEff ed
+  | isPristine ed = openFolderView path ed
+  | otherwise =
+      let hidden = maybe False brShowHidden (edExplorer ed)
+          d = (blankReadOnlyDoc "") { docPath = Nothing, docDirView = Just (DV.newDirView path hidden) }
+      in (ed { edBefore = d : edBefore ed }, [EffDirViewList path False])
+
+-- | Honour a folder opened before the capability replies were in
+-- ('edDirPending'): called by the driver at the fence. Opens the folder view
+-- when the terminal turned out to draw pixels; drops the request either way.
+dirPendingResolved :: Editor -> (Editor, [Effect])
+dirPendingResolved ed = case edDirPending ed of
+  Nothing -> noEff ed
+  Just p
+    | folderViewAllowed ed ->
+        let -- (startup with no files: the folder view is the document, and
+            -- the keys go to it rather than the panel)
+            (ed1, effs) = addFolderViewFirst p ed { edDirPending = Nothing }
+        in (if isJust (edDirView ed1) then ed1 { edFocus = FEdit } else ed1, effs)
+    | otherwise -> noEff ed { edDirPending = Nothing }
+
+-- | A folder listing landed: fold it into every folder view showing that
+-- folder (the active one and any in the zipper).
+dirViewLoaded :: FilePath -> [Entry] -> Editor -> Editor
+dirViewLoaded path entries ed =
+  let upd dv | dvPath dv == path = DV.dirLoaded path entries dv
+             | otherwise = dv
+      updDoc d = d { docDirView = fmap upd (docDirView d) }
+      ed1 = ed { edDirView = fmap upd (edDirView ed)
+               , edBefore = map updDoc (edBefore ed), edAfter = map updDoc (edAfter ed) }
+  in dirScrollInto ed1
+
+-- | Keep the active folder view's selection on screen.
+dirScrollInto :: Editor -> Editor
+dirScrollInto ed = case edDirView ed of
+  Nothing -> ed
+  Just dv -> ed { edDirView = Just (DV.dvScrollInto (dirGrid ed dv) dv) }
+
+-- | Move the active folder view to another folder (a directory tile, a
+-- breadcrumb, Backspace). @keep@ is the tile to select once it is listed.
+-- The explorer follows when it is open ('EffDirViewList' with reveal).
+dirViewGo :: FilePath -> Maybe FilePath -> Editor -> (Editor, [Effect])
+dirViewGo path keep ed = case edDirView ed of
+  Nothing -> noEff ed
+  Just dv ->
+    ( ed { edDirView = Just (DV.dvGo path keep dv), edStatus = T.pack ("Folder " ++ path) }
+    , [EffDirViewList path (isJust (edExplorer ed))] )
+
+-- | The folder views' folders, for the freshness poll: every open folder
+-- view's, the active one first.
+dirViewPaths :: Editor -> [FilePath]
+dirViewPaths ed = nub ([ dvPath dv | Just dv <- [edDirView ed] ]
+                       ++ [ dvPath dv | d <- edBefore ed ++ edAfter ed, Just dv <- [docDirView d] ])
+
+-- | Re-anchor the active folder view's selection on a path (after a create
+-- or rename made from it).
+selectInDirView :: FilePath -> Editor -> Editor
+selectInDirView p ed = case edDirView ed of
+  Just dv -> dirScrollInto ed { edDirView = Just (DV.dvSelectPath p dv) }
+  Nothing -> ed
 
 -- | Re-scale the active image's cached cell grid if the view size, paint
 -- mode or cell pixel geometry has changed. Cheap (a key comparison) when
@@ -4040,7 +4138,7 @@ switchTo :: Document -> Editor -> Editor
 switchTo d ed = (restoreDoc d ed) { edStatus = T.pack ("File " ++ fileLabel d) }
 
 fileLabel :: Document -> String
-fileLabel d = maybe "untitled" takeFileName (docPath d)
+fileLabel = docName
 
 -- | Whether "Revert" should be offered: the active file has a path on disk and
 -- either has unsaved edits or has changed on disk since we loaded/saved it.
@@ -5042,7 +5140,7 @@ recoveredDoc it = Document
   , docFinalNewline = jFinalNewline j, docReadOnly = jReadOnly j
   , docUndo = Seq.empty, docRedo = Seq.empty, docLastEdit = EKNone
   , docOverwrite = False, docDiscard = False
-  , docCsvStash = Nothing, docImage = Nothing, docSvgStash = Nothing, docPageView = Nothing, docPager = Nothing
+  , docCsvStash = Nothing, docImage = Nothing, docSvgStash = Nothing, docPageView = Nothing, docPager = Nothing, docDirView = Nothing
   , docPdf = Nothing, docDocx = Nothing, docSheets = Nothing, docHlCache = Nothing, docDiags = []
     -- 'Csv.markUnsaved' for exactly the reason 'docSavedBuffer' is empty above,
     -- and it has to be said twice because the table carries its own baseline:
@@ -5272,6 +5370,9 @@ closeQuickOpen ed = ed { edQuickOpen = Nothing, edFocus = contentFocus ed }
 -- recents-first ordering (recently-used and open files under the root lead
 -- while the walk streams in), and re-rank.
 quickOpenSeed :: Int -> FilePath -> Editor -> Editor
+quickOpenSeed gen root ed
+  | Just dv <- edDirView ed, Just ds <- dvSearch dv, qoGen (dsQO ds) == gen =
+      ed { edDirView = Just dv { dvSearch = Just ds { dsQO = (dsQO ds) { qoRoot = root } } } }
 quickOpenSeed gen root ed = case edQuickOpen ed of
   Just qo | qoGen qo == gen ->
     let recents = [ T.pack rel
@@ -5288,12 +5389,15 @@ quickOpenSeed gen root ed = case edQuickOpen ed of
 quickFilesFound :: Int -> [Text] -> Editor -> Editor
 quickFilesFound gen paths ed = case edQuickOpen ed of
   Just qo | qoGen qo == gen -> ed { edQuickOpen = Just (Q.qoAddFiles paths qo) }
+  -- (or the folder view's search, which runs on the same walk)
+  _ | Just dv <- edDirView ed -> dirScrollInto ed { edDirView = Just (DV.dvSearchFiles gen paths dv) }
   _ -> ed
 
 -- | Driver callback: the walk finished.
 quickDone :: Int -> Editor -> Editor
 quickDone gen ed = case edQuickOpen ed of
   Just qo | qoGen qo == gen -> ed { edQuickOpen = Just qo { qoRunning = False } }
+  _ | Just dv <- edDirView ed -> ed { edDirView = Just (DV.dvSearchDone gen dv) }
   _ -> ed
 
 -- | Geometry of the quick-open box: @(top, left, height, width)@. Shared by
