@@ -48,6 +48,8 @@ import qualified Data.Sequence as Seq
 import qualified Data.IntMap.Strict as IM
 import Data.Maybe (catMaybes, fromMaybe, isJust, isNothing, listToMaybe, mapMaybe)
 import Data.Time.Clock (NominalDiffTime, UTCTime, diffUTCTime, getCurrentTime)
+import Data.Time.Calendar (Day)
+import Data.Time.LocalTime (getTimeZone, timeZoneMinutes)
 import qualified Data.Set as Set
 import Data.Word (Word8)
 import Data.Array.Unboxed (UArray)
@@ -130,6 +132,7 @@ import qualified Cmedit.PageStrip as St
 import Cmedit.Pager (PagerDoc(..))
 import Cmedit.DirOverlay (DirDrv(..), newDirDrv, ThumbKey, dirThumbWants, dirThumbArrived, dirOverlay, padCentre, qlCached, qlArrived)
 import Cmedit.DirView (DirEntry(..), Grid(..), dvShown, maxDirEntries)
+import qualified Cmedit.DirView as DV
 import Cmedit.DirNav (DirResolve(..), ResolveFor(..))
 import qualified Cmedit.FileOps as FO
 import qualified Cmedit.FileCopy as FC
@@ -1594,7 +1597,7 @@ data SearchMsg
       -- ^ A band of the fit-width layout (Nothing: it could not be drawn),
       --   and whether its drawing ran out of budget.
       -- ^ An overlay raster finished, as the RGBA payload to place.
-  | SMDirListed !Int !FilePath ![Br.Entry] !(Maybe DiskTime) !(Maybe (Maybe FilePath))
+  | SMDirListed !Int !FilePath ![DV.ListItem] !(Maybe Day) !(Maybe DiskTime) !(Maybe (Maybe FilePath))
   | SMDirListFailed !Int !FilePath !String   -- ^ The folder view's listing failed: why (gone, unreadable).
   | SMDirPeek !Int !FilePath !(Either String [(String, Bool)])
   | SMDirResolved !ResolveFor !Int !DirResolve
@@ -2180,12 +2183,12 @@ eventLoop editorRef prevRef titleRef q drv _src = do
           case res of
             Just (_, notes@(_ : _)) | showing -> modifyIORef' editorRef (setStatus (T.intercalate "; " (map T.pack notes)))
             _ -> pure ()
-      SMDirListed gen path entries mt mRevealExp -> do
+      SMDirListed gen path entries today mt mRevealExp -> do
         (_, genMap) <- readIORef (drvDirListGen drv)
         when (dirListGenCurrent path gen genMap) $ do
           modifyIORef' (drvDirViewMtimes drv) (maybe (M.delete path) (M.insert path) mt)
           ed <- readIORef editorRef
-          let ed1 = dirViewLoaded path entries ed
+          let ed1 = dirViewListed path today entries ed
           ed2 <- if shouldRevealAfterList mRevealExp path ed1
                    then revealInExplorerPath True path ed1
                    else pure ed1
@@ -2691,9 +2694,12 @@ pollFs drv editorRef = do
           (edN, seen', hit) <- foldM checkDir (ed1, seen, False) (Br.expandedDirPaths br)
           writeIORef (drvDirMtimes drv) seen'
           pure (edN, hit)
-      -- Folder views: re-list a folder whose mtime moved.
+      -- Folder views: re-list a folder whose mtime moved; a new local date
+      -- turns today's times in details rows into dates (plan 0049, 4b).
       seenV <- readIORef (drvDirViewMtimes drv)
-      (ed3, seenV', relistedV) <- foldM checkView (ed2, seenV, False) (dirViewPaths ed2)
+      ed2' <- if null (dirViewPaths ed2) then pure ed2
+              else maybe ed2 (`dirViewsToday` ed2) <$> localToday
+      (ed3, seenV', relistedV) <- foldM checkView (ed2', seenV, False) (dirViewPaths ed2')
       writeIORef (drvDirViewMtimes drv) seenV'
       writeIORef editorRef ed3
       pure (flagsChanged || relisted || relistedV)
@@ -2703,8 +2709,8 @@ pollFs drv editorRef = do
       case (mt, M.lookup d seen) of
         (Just now, Just old) | old /= now -> do
           void (bumpDirListGen drv d)
-          entries <- listEntries d
-          pure (dirViewLoaded d entries e, M.insert d now seen, True)
+          (entries, today) <- either (const ([], Nothing)) id <$> listItemsE d
+          pure (dirViewListed d today entries e, M.insert d now seen, True)
         (Just now, Nothing) -> pure (e, M.insert d now seen, hit)
         _ -> pure (e, seen, hit)
     checkDir (e, seen, hit) d = do
@@ -2792,8 +2798,8 @@ refreshExplorerDir drv dir ed0 = do
           then do void (bumpDirListGen drv dir)
                   mt <- dirMtimeHiRes dir
                   modifyIORef' (drvDirViewMtimes drv) (maybe (M.delete dir) (M.insert dir) mt)
-                  entries <- listEntries dir
-                  pure (dirViewLoaded dir entries ed0)
+                  (entries, today) <- either (const ([], Nothing)) id <$> listItemsE dir
+                  pure (dirViewListed dir today entries ed0)
           else pure ed0
   if isNothing (edExplorer ed) then pure ed else do
       recordDirMtime drv dir
@@ -3467,9 +3473,9 @@ perform drv eff ed = case eff of
                         else Nothing
     startJob drv JDirList $ guardJob (const (pure ())) $ do
       mt <- dirMtimeHiRes path
-      res <- listEntriesE path
+      res <- listItemsE path
       atomically $ writeTQueue (drvSearchQ drv) $ case res of
-        Right entries -> SMDirListed gen path entries mt mRevealExp
+        Right (entries, today) -> SMDirListed gen path entries today mt mRevealExp
         Left why -> SMDirListFailed gen path why
     pure ed
 
@@ -6738,6 +6744,42 @@ revealInExplorerPath expandSelf path ed = case edExplorer ed of
       br1 <- revealPath root br0 (if expandSelf then path </> "_" else path)
       let br2 = Br.selectPath path br1
       pure ed { edExplorer = Just (Br.scrollInto (explorerTreeHeight ed) br2) }
+
+-- | The folder view's listing (plan 0049, section 4b): 'listEntriesE' with
+-- each entry's date and its local UTC offset, from one 'listStat' per
+-- entry, and the local date it was read on. The same names, order and cap.
+-- Runs in a job ('JDirList'), and synchronously for the re-lists after file
+-- operations and the freshness poll as before (one stat per entry, down
+-- from the two 'listEntries' takes).
+listItemsE :: FilePath -> IO (Either String ([DV.ListItem], Maybe Day))
+listItemsE dir = do
+  r <- trySync (listDirectory dir)
+  case r of
+    Left e -> do
+      there <- either (const False) id <$> trySync (doesDirectoryExist dir)
+      pure (Left (if there then "Cannot read " ++ dir ++ ": " ++ ioReason e
+                  else "Folder no longer exists: " ++ dir))
+    Right names -> do
+      items <- forM (take (maxDirEntries + 1) (sort names)) $ \n -> do
+        let p = dir </> n
+        st <- listStat p
+        case st of
+          Just (isd, sz, mt) -> do
+            tz <- either (const 0) timeZoneMinutes <$> trySync (getTimeZone mt)
+            let !item = DV.ListItem p isd (if isd then Nothing else Just sz) (Just mt) tz
+            pure item
+          Nothing -> pure (DV.ListItem p False Nothing Nothing 0)
+      today <- localToday
+      pure (Right (items, today))
+
+-- | Today's local date, if the clock and the zone can be read.
+localToday :: IO (Maybe Day)
+localToday = do
+  r <- trySync $ do
+    now <- getCurrentTime
+    tz <- getTimeZone now
+    pure $! DV.localDayOf (timeZoneMinutes tz) now
+  pure (either (const Nothing) Just r)
 
 -- Ensure every ancestor directory of @p@ (under @root@) is loaded and expanded.
 -- Only missing ancestors are listed, and each listing is capped by 'maxDirEntries'.

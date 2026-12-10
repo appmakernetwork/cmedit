@@ -1,9 +1,10 @@
 # 0049: Folder view flow
 
-**Status:** in progress. Section 1 (moving files) and section 3
-(navigation, with its review fixes) and section 4a (Quick Look and
-document thumbnails) are built, and plan 0050 (kitty file
-transfer) is merged beside them: how Esc, the hint bar, the context menus
+**Status:** in progress. Section 1 (moving files), section 3
+(navigation, with its review fixes), section 4a (Quick Look and
+document thumbnails) and section 4b (sorting, details view and totals)
+are built, 4a and 4b merged together ("Sections 4a and 4b together"
+below), and plan 0050 (kitty file transfer) is merged beside them: how Esc, the hint bar, the context menus
 and quitting share the work between a move or copy and a transfer is in
 plan 0050, "Living with plan 0049", and `folder-view.md`, "Esc and quit
 with background work". Later sections add their own parts below. **Kind:** capability, on top of the graphical
@@ -713,3 +714,197 @@ The longest gap fell to 20–26 ms; the page's scene time did not move
 - The picture is unplaced, not cut, when a menu-bar dropdown overlaps
   it.
 - Mini pages are for prose; code keeps its language icon by choice.
+
+## Section 4b: sorting, details view and totals
+
+### Goal
+
+Sort a folder the ways a file manager does, see it as a list with
+columns, and read totals for what is selected. Keyboard and mouse both,
+on kitty, sixel and cell-only terminals, with everything the grid already
+does (selection, multi-select, context menus, drag and drop, cut look,
+explorer sync, history, search) working in the list too.
+
+### What was built
+
+**Sort orders.** Name (natural and case-insensitive: `file2` before
+`file10`, digit runs compared by value at any length), Date modified,
+Size and Type (extension, then name); ascending or descending; Folders
+First (on by default, kept in both directions); `..` always first. The
+order is per folder view (`dvSortBy`, `dvSortDesc`, `dvDirsFirst`); new
+views take `folder-sort`, `folder-sort-descending` and
+`folder-folders-first` (config file and Settings). Reached from View
+(rows only while a folder view is open, the active order marked with
+↑/↓), the empty area's context menu (a flat group, as menus have no
+submenus), Alt+S (next order; `MASortColumn` reinterpreted like the CSV
+view's), Alt+Shift+S (reverse) and the details list's column headers.
+Picking an order starts in its natural direction (newest and largest
+first for dates and sizes); picking it again reverses. A re-sort keeps
+the selection, the marks and the range anchor on their entries (by
+path). Search results keep their relevance order and the status says so.
+
+**Listing.** `App.listItemsE` lists with one `Term.listStat` per entry
+(`stat` following links on POSIX, directory-package calls on Windows):
+folder flag, size and modification time, plus the local UTC offset at
+that time so dates are right across daylight saving. The listing carries
+the local date it was read on (`dvToday`); the freshness poll moves it on
+so today's times turn into dates after midnight. A folder over
+`maxDirEntries` keeps its first entries by name and only then sorts, so a
+re-sort never changes what is listed.
+
+**Details list.** Ctrl+2 (list) and Ctrl+1 (grid), View > Details View /
+Grid View, the empty area's menu and `folder-layout`; per view. It is the
+grid itself with one-row tiles (`grDetails`): a column header row, then
+one row per entry: icon, name (ellipsised in cells, bold for folders),
+Size (right-aligned, blank for folders), Modified (`HH:MM` today,
+`YYYY-MM-DD` otherwise) and Type (the kind's label). The name column is
+flexible; narrow areas drop Type, then Modified, then Size, keeping the
+name at 14 cells or more. In search the columns are Name, Folder (cut
+from its start) and Type. A header click sorts by that column, a second
+click reverses it; the active column is bold with its arrow. On kitty and
+sixel the icons are pictures one row high (the overlay's icon box), a
+cell glyph elsewhere; no thumbnails and no Fine labels in the list. Zoom
+belongs to the grid: in the list it does nothing, the `[-][+]` buttons
+draw dim and the hint bar drops them. Switching keeps the first entry
+that was on screen at the top. All geometry is in `DirView`
+(`detailCols`, `detailColAt`, `detailsHeaderRow`, `detailCell`).
+
+**Status totals.** One entry: its kind, size and modification date and
+time. Several marked: "N selected · 48.2 MB + K folders" (folders are
+counted, never walked). `..` or nothing selected: the folder's counts
+and the bytes of its files. The status bar drops the date when the
+message on the left would otherwise be cut: the longer right-hand zone
+cut "Esc to cancel" off the progress line in `progress_cancel`, and a
+download's new name in `pty_transfer.py download`, until it did. The
+view's own "Folder <path>" note, which only repeats the breadcrumbs, is
+cut as before and the date stays.
+
+### Decisions
+
+- **The list is a `Grid`, not a second view.** Hit-testing, keyboard
+  movement, the scroll bar (both halves), drop targets, auto-scroll,
+  explorer sync, history and the overlay all already work on tiles; a
+  one-column grid of one-row tiles gets them for free and cannot drift
+  from the grid.
+- **A folder's size is blank.** Counting it means reading every
+  subfolder; that is a job, not a column.
+- **Dates are locale-neutral** (`YYYY-MM-DD`, 24-hour times), like the
+  rest of the editor's chrome.
+- **Alt+S cycles, Alt+Shift+S reverses.** Alt+S is already "sort by
+  column" in the CSV view; `Input.otherKey` maps kitty's Alt+Shift+letter
+  to the capital so both encodings arrive as `KAltChar 'S'`.
+- **Truncate by name, then sort**, so what a capped folder shows does not
+  depend on the order.
+
+### Tests
+
+- `test/DirSortSpec.hs` (new, 95 checks): natural order (digit runs,
+  case, totality, long runs); every key, direction and Folders First,
+  `..` first, hidden files; selection, marks and anchor across re-sorts;
+  natural directions, cycling and reversing; details geometry (rows,
+  columns at wide and narrow widths, search columns, header hit-testing
+  including the cells around a column, wide names, ellipsis); hub keys (Ctrl+1/2,
+  arrows, PgDn, Home/End, type-ahead, Shift+Down, Alt+S, Alt+Shift+S, zoom
+  ignored), menus and their labels, header clicks, row click, double
+  click into a folder, Ctrl+click marks, context menus, hint bar, scroll
+  bar, rendering of header and rows, Fine coverage of the arrows; status
+  text (one file, folder, parent, marked files, mixed, folders only, sort
+  status, the date giving way to a long message but not to the
+  folder's own path note); config keys,
+  write-back, Settings rows. `test/Spec.hs`: kitty
+  and legacy Alt+Shift+S, kitty Ctrl+2; Settings row indices moved by
+  four.
+- PTY `pty_folderview.py`: `sort_menu` (kitty: Sort by Size from the
+  empty area's menu, Sort by Date Modified from View, Alt+Shift+S,
+  Alt+S, selection kept), `details` (kitty: Ctrl+2, header with arrow,
+  size/time/date columns, icons placed one row high and no thumbnails,
+  header clicks sort and reverse, Down, Shift+Down totals, a row's context
+  menu, a file row dragged onto a folder row moves it, Ctrl+1 back),
+  `details_sixel` (the same on sixel), `status_totals` (one file, marked
+  totals, folder counts).
+- `dblclick` and `sync` looked for "proj/alpha" in the status message to
+  tell whether the view went into alpha; with a long scratch path and the
+  longer right-hand zone that text is cut, so they read the breadcrumbs
+  (`proj › alpha`) instead.
+
+### Left out / known limitations
+
+- Image dimensions and page counts in the status line: they need a decode
+  or a parse per selection; left for a background job.
+- Ctrl+1 / Ctrl+2 need a terminal that reports them (kitty keyboard
+  protocol or modifyOtherKeys); elsewhere View and the context menu
+  switch the layout.
+- Search hits show no size or date (the workspace walk keeps none).
+- "Today" moves on at the next freshness poll, not exactly at midnight.
+- No per-folder memory of order or layout beyond the open view; new views
+  take the config defaults.
+
+## Sections 4a and 4b together
+
+Built on separate branches and merged; this is what the merge had to
+decide and fix so the two read as one feature.
+
+### Decisions
+
+- **Quick Look over the details list** is the same panel: its geometry
+  never depended on the layout, so over the list it covers the column
+  headers too (a click there is inside the panel and sorts nothing) and
+  the one-row icons are occluded like grid tiles (`dirOccluders`). The
+  arrows step through the grid's own handler, so in the list Up and Down
+  move one row; the footer and the hint bar name `↑↓` there and `←→`
+  over the grid (`qlFooter` takes the layout).
+- **Ctrl+1 / Ctrl+2 and Alt+S / Alt+Shift+S in Quick Look close it and
+  act.** It is the rule every other non-Quick-Look key already followed
+  (F5, Ctrl+A, Delete: "any other key closes it and does what it does in
+  the grid"), so no special case was added; the rule is now written down
+  in `quickLookKey` and tested. The View menu's and the empty area's
+  entries act under an open panel, as any menu over it does.
+- **The preview follows the selected path.** A re-sort keeps the
+  selection by path; `quickLookStep` compares paths; and it now also runs
+  when a listing lands (`dirViewListed`: the freshness poll, re-lists after
+  file operations), which before waited for the next key. It moved from
+  the hub to `EditorDoc` for that.
+- **The status bar stays the view's own** with Quick Look open (the
+  selection's facts, or the marked totals Quick Look keeps); the panel's
+  only message ("Nothing to look at") is short, so the date-truncation
+  rule needed nothing new.
+- **One stat, one date format.** The panel's title shows the listing's
+  date (4b's `deMtime`, `fmtModifiedFull`) until the loader's lands; the
+  loader reads size and date with one `Term.listStat` instead of
+  `statEntry` plus `getModificationTime`, and formats the date the same
+  way; the folder card counts with `listStat` too, so a link to a folder
+  is a folder there as in the listing (hidden files are still counted).
+- **Thumbnails stay the grid's.** 4b's `dirThumbWants` gate already
+  covered 4a's document thumbnails; tests and a PTY scenario now prove
+  that switching to the list leaves no thumbnail or Fine-label placement
+  (kitty) and no pixels outside the icon column (sixel).
+- **Hint row order.** Both sections added hints, and the row is cut from
+  the right: `A+S Sort` and `^2 Details`/`^1 Grid` (with zoom) moved before
+  the clipboard keys so a 120-cell row shows them beside
+  `Space QuickLook`.
+
+### Tests
+
+- `test/QuickLookSpec.hs`, `detailsTests` (27 checks): Space in the list,
+  Down/Up by a row, the panel over the headers and every row, Esc brings
+  the pictures back, a header click under the panel does not sort, Esc
+  order with marks, Ctrl+1 / Ctrl+2 / Alt+S / Alt+Shift+S close and act,
+  menu sorting and layout under the panel keep the file and session, a
+  re-list keeps the preview on its path or follows the selection when the
+  file went, hint and footer arrows, the 120-cell hint row, the status
+  unchanged by the panel, the listing's date in the title; the overlay:
+  no thumbnail wants in the list, the list places only 2x1 `PicIcon`s and
+  deletes every grid placement it does not reuse, Quick Look over the list
+  unplaces every row and closing re-places them (kitty), the grid's boxes
+  and Quick Look's rect are damage (sixel). Header-date and footer checks
+  in `textTests`.
+- `pty_folderview.py`: `quicklook_details` (kitty) and
+  `quicklook_details_sixel`: after the grid's document thumbnails, Ctrl+2
+  leaves only 2x1 placements (sixel: pixels only in the icon column);
+  Space over the list unplaces every row; Down steps through the PDF, the
+  DOCX and text; footer and hints name Up/Down; the status follows;
+  Ctrl+1 and Alt+S close and act; Esc before marks; nothing left at the
+  end.
+- After the merge: 9606 tests at -O1 and at -O0, `make windows-check`
+  clean, all 42 `pty_folderview.py` scenarios, `pty_transfer.py` 10/10,
+  `pty_hints.py` and `pty_term.py` pass.

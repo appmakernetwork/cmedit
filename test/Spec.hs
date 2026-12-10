@@ -52,6 +52,7 @@ import ThumbSpec (thumbSpec)
 import QuickLookSpec (quickLookSpec)
 import DirViewSpec (dirViewSpec)
 import DirNavSpec (dirNavSpec)
+import DirSortSpec (dirSortSpec)
 import FileOpsSpec (fileOpsSpec)
 import FileXferSpec (fileXferSpec)
 import DocLayoutSpec (docLayoutSpec)
@@ -361,6 +362,12 @@ main = do
   -- must map back to the same keys their legacy bytes produced.
   kAltT  <- parseBytes (bytesOf "\ESC[116;3u")       -- Alt+t
   checkEq "alt-t csi-u" kAltT (KAltChar 't')
+  kAltShS <- parseBytes (bytesOf "\ESC[115;4u")       -- Alt+Shift+s (kitty): as legacy ESC S
+  checkEq "alt-shift-s csi-u is the capital" kAltShS (KAltChar 'S')
+  kAltShLegacy <- parseBytes (bytesOf "\ESCS")
+  checkEq "alt-shift-s legacy is the capital" kAltShLegacy (KAltChar 'S')
+  kCtrl2 <- parseBytes (bytesOf "\ESC[50;5u")          -- Ctrl+2 (kitty): the folder view's details list
+  checkEq "ctrl-2 csi-u" kCtrl2 (KCtrlChar '2')
   kCtrlS <- parseBytes (bytesOf "\ESC[115;5u")       -- Ctrl+s
   checkEq "ctrl-s csi-u" kCtrlS (KCtrlChar 's')
   kEscU  <- parseBytes (bytesOf "\ESC[27u")          -- Esc
@@ -9170,7 +9177,7 @@ main = do
 
     -- settingsSpec / applySettingRow position sync (extends the settings tests).
     checkEq "settingsSpec has editing + master + per-linter + terminal rows"
-      (length settingsSpec) (30 + length linters)
+      (length settingsSpec) (34 + length linters)
     check "applySettingRow round-trips every spec row to its default"
       (and [ edConfig (applySettingRow k (ixOf defaultConfig) ed0) == defaultConfig
            | (k, (_, _, _, ixOf, _)) <- zip [0 ..] settingsSpec ])
@@ -9290,16 +9297,16 @@ main = do
 
     -- Master toggle off clears diagnostics everywhere (no future pass will).
     let edDirty = edLR { edDiags = [d0] }                 -- active + zipper both carry diags
-        edMOff  = applySettingRow 23 0 edDirty            -- row 23 = Linting master, 0 = off
+        edMOff  = applySettingRow 27 0 edDirty            -- row 27 = Linting master, 0 = off
     check "master lint off clears active diags" (null (edDiags edMOff))
     check "master lint off clears zipper diags"
       (all (null . docDiags) (edBefore edMOff ++ edAfter edMOff))
-    check "master lint on keeps diags" (edDiags (applySettingRow 23 1 edDirty) == [d0])
+    check "master lint on keeps diags" (edDiags (applySettingRow 27 1 edDirty) == [d0])
 
     -- lintersDetected refreshes an open Settings dialog's per-linter notes.
     let edSettingsNone = openSettings ed0                 -- edLintAvail all Nothing
         edSettingsAv = lintersDetected availAll edSettingsNone
-        ruffRow d = dlgChoices d !! 24                     -- master at 23, ruff (linters!!0) at 24
+        ruffRow d = dlgChoices d !! 28                     -- master at 27, ruff (linters!!0) at 28
     check "settings shows not-installed note before detection"
       (maybe False (\d -> maybe False (T.isInfixOf (T.pack "\x2717")) (chNote (ruffRow d)))
              (edDialog edSettingsNone))
@@ -10519,6 +10526,7 @@ main = do
   dirViewSpec check
   fileOpsSpec check
   dirNavSpec check
+  dirSortSpec check
   fileXferSpec check
   docLayoutSpec check
   docxDrawSpec check

@@ -25,7 +25,7 @@ import Cmedit.Types
 import Cmedit.TextBuffer
 import Cmedit.Width (colToDisplay, displayToCol, strCells, textCells, wrapLine)
 import Cmedit.ConfigFile
-  ( Config(..), ThemeName(..), PageViewMode(..), PageFit(..), PageDrag(..), defaultConfig, RecentEntry(..)
+  ( Config(..), ThemeName(..), PageViewMode(..), PageFit(..), PageDrag(..), FolderSort(..), FolderLayout(..), defaultConfig, RecentEntry(..)
   , maxRecentEntries, maxHistoryEntries, KeySpec(..) )
 import Cmedit.Menu
 import Cmedit.Dialog
@@ -674,6 +674,18 @@ settingsSpec =
   , ( Nothing, "Folder view follows terminal", offOn
     , boolIx cfgFolderFollowTerm
     , "A cd in the terminal panel's shell takes the folder view in front there too." )
+  , ( Nothing, "Folder view layout", ["grid", "details"]
+    , \c -> case cfgFolderLayout c of FolderGrid -> 0; FolderDetails -> 1
+    , "Icons and thumbnails, or a list with sizes and dates (Ctrl+1 / Ctrl+2 switch a view)." )
+  , ( Nothing, "Folder view sort", ["name", "date modified", "size", "type"]
+    , \c -> fromEnum (cfgFolderSort c)
+    , "The order a new folder view lists entries in (Alt+S changes a view's)." )
+  , ( Nothing, "Folder view sort descending", offOn
+    , boolIx cfgFolderSortDesc
+    , "Z to A, newest or largest first." )
+  , ( Nothing, "Folder view folders first", offOn
+    , boolIx cfgFolderDirsFirst
+    , "List folders before files in either direction." )
   -- Linting rows (row 'nEditingSettings' onward). The master switch first, then
   -- one row per 'linters' entry in table order. Per-linter hints and the
   -- availability notes are filled in by 'mkSettings' from 'edLintAvail'.
@@ -764,22 +776,84 @@ pageStatusFor ed pv = case stripState ed of
           "PDF" -> str
           other -> let (a, _) = T.breakOn "   PDF " (T.pack str) in T.unpack a ++ "   " ++ other ++ " "
 
--- | The folder view's status: "PNG image · 2.4 MB   5/47   FOLDER ", or
--- "3 selected   5/47   FOLDER " when multiple tiles are marked.
+-- | The folder view's status: what is selected and where, then FOLDER or
+-- SEARCH. One file: "Image · 2.4 MB · 2025-03-14 09:12   5/47   FOLDER ";
+-- several marked: their totals ('dirTotalsStatus'); the parent tile or
+-- nothing selected: the folder's counts ("3 folders, 12 files · 48.2 MB").
 dirViewStatus :: DirView -> String
-dirViewStatus dv =
+dirViewStatus = dirViewStatusWith True
+
+-- | 'dirViewStatus' as the status bar shows it: without the selected
+-- entry's date when the message on the left (a copy's progress and "Esc
+-- to cancel", a finished download's new name, an error) would otherwise
+-- be cut, because that message is the news. The one exception is the
+-- view's own "Folder <path>" note, which only repeats the breadcrumbs: it
+-- is cut as usual and the date stays. The left part is measured as
+-- 'Render.drawStatus' lays it out (marker, file position, name, @[RO]@).
+dirViewStatusFor :: Editor -> DirView -> String
+dirViewStatusFor ed dv
+  | T.null msg || pathNote || fits full = full
+  | otherwise = dirViewStatusWith False dv
+  where
+    msg = edStatus ed
+    pathNote = case T.stripPrefix "Folder " msg of
+      Just p -> trimSep (T.unpack p) == trimSep (dvPath dv)
+      Nothing -> False
+    trimSep q = let r = reverse (dropWhile (`elem` ("/\\" :: String)) (reverse q)) in if null r then q else r
+    full = dirViewStatusWith True dv
+    cols = snd (edSize ed)
+    nDocs = length (edBefore ed) + 1 + length (edAfter ed)
+    tabs = if nDocs > 1 then 4 + 2 * length (show nDocs) else 0
+    left = 3 + tabs + strCells (activeDocName ed) + 5
+    fits r = textCells msg <= cols - strCells r - 2 - (left + 2)
+
+dirViewStatusWith :: Bool -> DirView -> String
+dirViewStatusWith withDate dv =
   let n = DV.dvShownCount dv
       m = DV.dvMarkCount dv
       what
-        | m > 1 = show m ++ " selected"
+        | m > 1 = dirTotalsStatus dv
         | otherwise = case DV.dvSelected dv of
-            Just e | DV.deParent e -> "Parent folder"
-                   | otherwise -> iconLabel (DV.deKind e)
-                       ++ maybe "" (\s -> " \xb7 " ++ humanSize s) (if DV.deIsDir e then Nothing else DV.deSize e)
-            Nothing -> ""
+            Just e | DV.deParent e -> dirCountsStatus dv
+                   | otherwise -> intercalate " \xb7 " $
+                       [ iconLabel (DV.deKind e) ]
+                       ++ [ humanSize s | not (DV.deIsDir e), Just s <- [DV.deSize e] ]
+                       ++ [ DV.fmtModifiedFull (DV.deTzMin e) t | withDate, Just t <- [DV.deMtime e] ]
+            Nothing -> dirCountsStatus dv
       pos = if n == 0 then "" else show (DV.dvSel dv + 1) ++ "/" ++ show n
       sep a b = if null a || null b then a ++ b else a ++ "   " ++ b
   in sep (sep what pos) (if DV.dvSearching dv then "SEARCH " else "FOLDER ")
+
+-- | The marked entries' totals (plan 0049, section 4b): "3 selected ·
+-- 48.2 MB" (the files' sizes), "5 selected · 48.2 MB + 2 folders" (folders
+-- are counted, not walked), "2 folders selected". Search hits carry no
+-- sizes, so theirs is the count alone.
+dirTotalsStatus :: DirView -> String
+dirTotalsStatus dv =
+  let es = DV.dvMarkedEntries dv
+      nd = length (filter DV.deIsDir es)
+      files = filter (not . DV.deIsDir) es
+      sizes = [ s | e <- files, Just s <- [DV.deSize e] ]
+      bytes = if null sizes then "" else " \xb7 " ++ humanSize (sum sizes)
+      folders = if nd == 0 then "" else (if null bytes then " \xb7 " else " + ") ++ plural nd "folder"
+  in if null files && nd > 0 then plural nd "folder" ++ " selected"
+     else show (length es) ++ " selected" ++ bytes ++ folders
+  where plural k w = show k ++ " " ++ w ++ (if k == 1 then "" else "s")
+
+-- | The folder's counts with nothing (or the parent tile) selected: "3
+-- folders, 12 files · 48.2 MB" (what shows: hidden files only when they
+-- do); a search's hits are counted as matches.
+dirCountsStatus :: DirView -> String
+dirCountsStatus dv
+  | not (dvLoaded dv) = ""
+  | DV.dvSearching dv = let k = DV.dvShownCount dv in show k ++ (if k == 1 then " match" else " matches")
+  | otherwise =
+      let es = [ e | e <- toList (DV.dvShown dv), not (DV.deParent e) ]
+          nd = length (filter DV.deIsDir es)
+          nf = length es - nd
+          bytes = sum [ s | e <- es, not (DV.deIsDir e), Just s <- [DV.deSize e] ]
+          plural k w = show k ++ " " ++ w ++ (if k == 1 then "" else "s")
+      in plural nd "folder" ++ ", " ++ plural nf "file" ++ (if nf > 0 then " \xb7 " ++ humanSize bytes else "")
 
 -- | The clickable regions of the status bar's right side.
 data StatusZone = SZGoTo | SZOverwrite | SZEncoding | SZLineEnding | SZDiagnostics
@@ -808,7 +882,7 @@ statusRightInfo ed = flatten segs
       Just pg -> [ zone SZGoTo (Pg.pagerStatus pg) ]
       -- The folder view has no cursor, encoding or line ending: what the
       -- selected tile is, and where it is among the tiles.
-      Nothing | Just dv <- edDirView ed -> [ plain (dirViewStatus dv) ]
+      Nothing | Just dv <- edDirView ed -> [ plain (dirViewStatusFor ed dv) ]
       -- The PDF view has no cursor, no selection and nothing writable; what
       -- matters is which page you are on, and clicking it opens Go To Page.
       Nothing | pageViewOn ed, Just pv <- edPageView ed -> [ zone SZGoTo (pageStatusFor ed pv) ]

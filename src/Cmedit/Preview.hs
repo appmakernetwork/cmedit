@@ -50,14 +50,14 @@ import Data.Char (toLower)
 import Data.Maybe (listToMaybe)
 import Data.Text (Text)
 import qualified Data.Text as T
-import Data.Time (defaultTimeLocale, formatTime, utcToLocalZonedTime)
+import Data.Time (getTimeZone, timeZoneMinutes)
 import Data.Word (Word8)
 import Foreign.Storable (pokeByteOff)
-import System.Directory (canonicalizePath, getModificationTime, listDirectory)
+import System.Directory (canonicalizePath, listDirectory)
 import System.FilePath (takeExtension, (</>))
 import System.IO (IOMode(ReadMode), hFileSize, withBinaryFile)
 
-import Cmedit.DirView (maxDirEntries)
+import Cmedit.DirView (fmtModifiedFull, maxDirEntries)
 import Cmedit.Epub (containerPath, epubCoverHref, epubOpfPath, epubSpine, epubTitle, firstImageHref)
 import Cmedit.FineFont (miniPageRows, renderMiniPage)
 import Cmedit.Font (Font)
@@ -71,7 +71,7 @@ import Cmedit.QuickLook
 import Cmedit.Scene (Scene(..))
 import Cmedit.Svg (sniffSvg)
 import Cmedit.Syntax (initialState, langForPath, lexLineRuns)
-import Cmedit.Term (EntryStat(..), statEntry)
+import Cmedit.Term (EntryStat(..), listStat, statEntry)
 import Cmedit.Thumb (Thumb(..), thumbnailBytes, thumbnailFile)
 import Cmedit.VecView (imageRGBA, rasterVecWith, vecDims, maxVecRasterPixels)
 import Cmedit.Width (strCells, takeCells)
@@ -344,12 +344,17 @@ pageFacts sc =
 -- synchronous exception (a failure is a 'QBError' the panel shows).
 quickLookLoad :: PreviewEnv -> QLWant -> IO (QLResult, Maybe BS.ByteString)
 quickLookLoad env w = do
-  st <- trySync (statEntry path)
+  -- one stat, as the listing reads it ('listStat', links followed), and
+  -- the date as the status bar and the details list write it
+  st <- trySync (listStat path)
   let size = case st of
-        Right (Just (EntryFile n)) -> Just n
+        Right (Just (False, n, _)) -> Just n
         _ -> Nothing
-  mt <- trySync (getModificationTime path >>= utcToLocalZonedTime)
-  let mtime = either (const Nothing) (Just . T.pack . formatTime defaultTimeLocale "%Y-%m-%d %H:%M") mt
+  mtime <- case st of
+    Right (Just (_, _, t)) -> do
+      tz <- either (const 0) timeZoneMinutes <$> trySync (getTimeZone t)
+      pure (Just (T.pack (fmtModifiedFull tz t)))
+    _ -> pure Nothing
   r <- trySync (body size)
   let (b, facts, pages, px) = case r of
         Right x -> x
@@ -470,16 +475,19 @@ pageBudget :: Int
 pageBudget = 100 * 1000 * 1000
 
 -- | What is directly inside a folder: folders, files, the files' bytes,
--- and whether the count stopped at 'maxDirEntries'.
+-- and whether the count stopped at 'maxDirEntries'. Counted as the folder
+-- view lists it (one 'listStat' per entry, links followed: a link to a
+-- folder is a folder, one that dangles a file of unknown size), so going
+-- in shows the same counts once hidden files are shown (they count here).
 folderSummary :: FilePath -> IO (Int, Int, Integer, Bool)
 folderSummary dir = do
   names <- listDirectory dir
   let cut = length (take (maxDirEntries + 1) names) > maxDirEntries
-  sts <- forM (take maxDirEntries names) (\n -> statEntry (dir </> n))
-  let nd = length [ () | Just EntryDir <- sts ]
-      files = [ s | Just (EntryFile s) <- sts ]
-      nOther = length [ () | Just EntryOther <- sts ]
-  pure (nd, length files + nOther, sum files, cut)
+  sts <- forM (take maxDirEntries names) (\n -> listStat (dir </> n))
+  let nd = length [ () | Just (True, _, _) <- sts ]
+      files = [ s | Just (False, s, _) <- sts ]
+      nDangling = length [ () | Nothing <- sts ]
+  pure (nd, length files + nDangling, sum files, cut)
 
 -- | A sheet's first rows as text: each column as wide as its widest cell
 -- (at most 24 cells), two spaces between, each line cut to @w@.

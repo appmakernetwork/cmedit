@@ -16,9 +16,9 @@ icon or a thumbnail over the file's name. Plan 0047. Pixel terminals only
   so opening a file pushes it into the zipper instead of replacing it.
   Its name is `activeDocName`/`docName` (`src/`), used by the title, the
   status bar and the Window menu.
-- `dvEntries` holds the whole listing (parent tile first, folders before
-  files, case-folded), hidden files included; `dvShown` filters them, or
-  is the search's hits. Listings land via `dirLoaded`, which drops one for
+- `dvEntries` holds the whole listing (parent tile first, then the view's
+  order: see "Sorting, details list and totals"), hidden files included;
+  `dvShown` filters them, or is the search's hits. Listings land via `dirLoaded`, which drops one for
   another folder and keeps the selection by path (a refresh) or on
   `dvKeep` (the folder we came up from). At most `maxDirEntries`.
 - **All geometry is here** (`gridFor`, `tileRect`, `iconRect`, `tileAt`,
@@ -127,6 +127,79 @@ icon or a thumbnail over the file's name. Plan 0047. Pixel terminals only
   same caps), drawn as tiles with the relative folder as the second label
   line. Esc closes; Down/Tab move the keys to the hits.
 
+
+## Sorting, details list and totals (plan 0049 §4b)
+- **Listing data.** The driver lists a folder view with `App.listItemsE`:
+  the same names, order and cap as `listEntriesE`, but one
+  `Term.listStat` per entry (a `stat` following links on POSIX: folder,
+  size, mtime; directory-package calls on Windows) and the entry's local
+  UTC offset at its mtime (`getTimeZone`, so dates are right across
+  daylight saving). `DV.ListItem` carries them; `dirLoadedItems` /
+  `dirViewListed` take them with the local date the listing was read on
+  (`dvToday`). `dirLoaded`/`dirViewLoaded` (triples, no dates) remain for
+  tests and the explorer-shaped callers. `SMDirListed`, the freshness poll
+  and `refreshExplorerDir` all use `listItemsE`; the poll also calls
+  `dirViewsToday` so rows from before midnight turn from times into dates
+  without a re-list. Search hits have no size or date (the walk keeps
+  none).
+- **Order.** Per view: `dvSortBy` (`FolderSort`: name, date, size, type),
+  `dvSortDesc`, `dvDirsFirst`; new views take `folder-sort`,
+  `folder-sort-descending`, `folder-folders-first` (`newDirViewFor`).
+  `sortEntries`: folders-first split (kept in both directions), then the
+  key, then `natCompare` on the case-folded name (ASCII digit runs by
+  value, any length), then the exact name, so the order is total;
+  descending flips all but the split. `..` always first. A truncated
+  folder keeps its first `maxDirEntries` **by name** and only then sorts,
+  so a re-sort never changes what is listed. `dvResort` keeps `dvSel`,
+  the marks (paths) and the range anchor on their entries. Picking an
+  order (`dvSortBy'`: menus, headers) starts it in its natural direction
+  (`sortNaturalDesc`: dates and sizes descending), picking it again
+  reverses; Alt+S (`MASortColumn` reinterpreted in `runActionCore`)
+  cycles (`dvCycleSort`), Alt+Shift+S (`handleAlt 'S'` →
+  `MAFolderSortReverse`) reverses. `Input.otherKey` maps kitty's
+  Alt+Shift+letter to the capital, as legacy ESC S arrives. Search hits
+  keep relevance order; the status says so.
+- **Details list.** `dvLayout` (`FolderLayout`; `folder-layout`; Ctrl+1
+  / Ctrl+2 in the grid and the search field, `MAFolderLayout` in View and
+  the empty area's menu). **It is a `Grid`** (`gridFor`, `grDetails`):
+  one column of one-row tiles as wide as the area, from the row under a
+  column-header row (`detailsHeaderRow`), icon box 2×1 cells
+  (`iconRect`). So `tileAt`, `visibleTiles`, `dvScrollInto`, `dvMove`
+  (Up/Down by row, PgUp/PgDn by `grRows`), the scroll bar (both
+  `scrollBarInfo` and `scrollBarTo` measure grid rows), drop targets,
+  auto-scroll, explorer sync, nav-history `dvTop` and the overlay need no
+  separate path. `dirSetLayout` keeps the first visible entry at the top
+  (`dvTop × cols` re-divided). Columns: `detailCols`/`detailColsFor`
+  (name flexible from cell 4, Size 9, Modified 10, Type 17, two cells
+  apart; narrow rows drop Type, Modified, Size keeping the name ≥ 14;
+  search: Name and Folder share the room, then Type), `detailColAt` (a
+  column owns the gap cell either side: the header click), `colSort`,
+  `detailCell` (the strings; a folder's size is blank: counting would
+  read every subfolder), `fmtModified` (`HH:MM` for today, else
+  `YYYY-MM-DD`; locale-neutral), `ellipsizeCells` (linear, cell-safe).
+  `Render.drawDirDetails` draws header and rows (names bold for folders,
+  other columns dim; selection, drop target and cut looks from
+  `dirTileLook`), the icon cell glyph only where `dirTilePixels` is false.
+  `DirOverlay` places the kind's icon at the 2×1 box; no thumbnails
+  (`dirThumbWants` returns none, `PicThumb` is not used) and no Fine
+  labels (`dirPixelLabel` is false in details). Zoom is the grid's:
+  `dvZoomBy` does nothing in details, the `[-][+]` buttons draw dim and
+  the hint bar drops `+`/`-`. Shift+F10 anchors on the row's name.
+  The hint row puts `A+S Sort` and `^2 Details`/`^1 Grid` (and zoom) after
+  `^A All`, before the clipboard keys, so a 120-cell row shows them beside
+  `Space QuickLook`. Quick Look over the list: see "Quick Look".
+- **Status.** `dirViewStatus`: one entry → kind · size · `YYYY-MM-DD
+  HH:MM`; marks → `dirTotalsStatus` ("N selected · bytes + K folders",
+  folders counted not walked; "K folders selected"; hits: the count);
+  `..` or nothing → `dirCountsStatus` (folders, files, the files' bytes;
+  matches in search). These walk `dvShown` per frame (as the counts line
+  already did); no image dimensions or page counts (not cheaply known).
+  The status bar uses `dirViewStatusFor`: the date is dropped when the
+  message on the left (a copy's progress and "Esc to cancel", a finished
+  download's new name, an error) would otherwise be cut, because
+  `drawStatus` cuts the message, never the right-hand zone. The view's own
+  "Folder <path>" note is the exception: it only repeats the breadcrumbs,
+  so it is cut and the date stays.
 
 ## Navigation (plan 0049 §3; `Cmedit.DirNav`, pure, cold)
 - **History.** A folder move is a `NavStop` with `nsDir = Just NavDir`
@@ -649,6 +722,34 @@ icon or a thumbnail over the file's name. Plan 0047. Pixel terminals only
   Sixel paints it after the tiles and before a menu picture, re-sends it on
   damage, and returns its rect as damage when it goes. A wipe forgets all
   of it like the tiles. Without pixels the body says `[picture W × H]`.
+- **With sorting and the details list** (4a and 4b merged). The panel's
+  geometry does not depend on the layout: over the details list it starts
+  at the column-header row, so the headers are covered (a click there is
+  inside the panel and sorts nothing) and every one-row icon is occluded
+  through `dirOccluders` like a grid tile. The arrows step through the
+  grid's handler, so in the list Up/Down move one row (one entry); the
+  footer (`qlFooter` takes the layout) and the hint bar name `↑↓` over the
+  list and `←→` over the grid. **Keys that change the view close the
+  panel and act** (`quickLookKey`'s catch-all, the same rule as F5,
+  Ctrl+A or Delete): Ctrl+1 / Ctrl+2, Alt+S / Alt+Shift+S. The View
+  menu's and the empty area's sort and layout entries act *under* an
+  open panel (a menu over it leaves it be). Either way the preview is
+  tied to the selected **path**: a re-sort keeps the selection by path,
+  `quickLookStep` compares paths, and it also runs when a listing lands
+  (`dirViewListed`, the freshness poll and file-op re-lists), so a re-list
+  keeps the preview on its file, or moves it to the new selection when the
+  file has gone. The status bar stays the view's own while the panel
+  shows (`dirViewStatusFor`: the selection's kind, size and date, or the
+  marked totals, which Quick Look keeps). The panel's title shows the
+  listing's date (`fmtModifiedFull`, the status bar's format) until the
+  loader's fresh one lands; the loader reads size and date with one
+  `Term.listStat` and its folder card counts with `listStat` too, so a
+  link to a folder counts as a folder there as in the listing.
+  Thumbnails stay the grid's: `dirThumbWants` asks for none in the list
+  (documents included) and `DirOverlay` never places `PicThumb` there, so
+  switching layouts replaces every grid placement (kitty: a slot showing
+  another image is unplaced first, label slots go) and returns every grid
+  box as damage (sixel).
 
 ## Esc and quit with background work (plans 0049 and 0050)
 

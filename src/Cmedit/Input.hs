@@ -437,6 +437,10 @@ otherKey code m
       -- Ctrl+punctuation (e.g. Ctrl+/ for toggle-comment): legacy bytes fold
       -- these into the C0 range, so map the disambiguated form to the same KCtrlChar.
       | hasCtrl m && c >= 0x20 && c <  0x7f      = KCtrlChar (chr c)
+      -- Alt+Shift+letter: legacy terminals send ESC and the capital (the
+      -- folder view's Alt+Shift+S reverses its order); kitty reports the
+      -- lower-case key with Shift in the modifiers.
+      | hasAlt m && hasShift m && c >= 0x61 && c <= 0x7a = KAltChar (chr (c - 0x20))
       | hasAlt  m && c >= 0x20 && c <  0x7f      = KAltChar (chr c)             -- Alt+printable
       -- (bounded: 'chr' throws past the last code point, and a key code is
       -- whatever number the byte stream says it is)

@@ -31,6 +31,7 @@ module Cmedit.Term
     -- * Directory-walk stat
   , EntryStat(..)
   , statEntry
+  , listStat
     -- * File-system calls that may block (safe FFI)
   , RawFile
   , rawOpenRead
@@ -93,7 +94,8 @@ import Foreign.Marshal.Alloc (alloca, allocaBytes)
 import Foreign.Ptr (FunPtr, Ptr, castPtr, nullPtr, plusPtr)
 import Foreign.Storable (peek, peekByteOff)
 import GHC.IO.Exception (IOException(..), IOErrorType(..))
-import System.Directory (doesDirectoryExist, doesFileExist, getFileSize, getTemporaryDirectory, pathIsSymbolicLink, removeFile)
+import System.Directory (doesDirectoryExist, doesFileExist, getFileSize, getModificationTime, getTemporaryDirectory, pathIsSymbolicLink, removeFile)
+import Data.Time.Clock (UTCTime)
 import System.Environment (lookupEnv)
 import System.IO
 import Text.Read (readMaybe)
@@ -317,6 +319,17 @@ data EntryStat = EntryDir | EntryFile !Integer | EntryOther
 -- it is a few queries against the directory package, which is fine — the
 -- walkers are pooled background threads and NTFS metadata is cached.
 -- 'Nothing' means the entry vanished or can't be stat'd.
+-- | What a folder listing needs of one entry (plan 0049, section 4b): is
+-- it a folder, its size, when it was last modified; links followed.
+-- 'Nothing' when it cannot be had. A few directory-package queries here
+-- (one @stat@ on POSIX).
+listStat :: FilePath -> IO (Maybe (Bool, Integer, UTCTime))
+listStat path = handle (\(_ :: SomeException) -> pure Nothing) $ do
+  d <- doesDirectoryExist path
+  sz <- if d then pure 0 else getFileSize path
+  mt <- getModificationTime path
+  pure (Just (d, sz, mt))
+
 statEntry :: FilePath -> IO (Maybe EntryStat)
 statEntry path = handle (\(_ :: SomeException) -> pure Nothing) $ do
   isLink <- pathIsSymbolicLink path
