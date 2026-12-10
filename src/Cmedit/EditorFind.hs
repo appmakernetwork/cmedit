@@ -56,6 +56,9 @@ import qualified Cmedit.Pager as Pg
 import Cmedit.EditorState
 import Cmedit.EditorEdit
 import Cmedit.EditorDoc
+import Cmedit.DirView (DirView(..), DirSearch(..))
+import qualified Cmedit.DirView as DV
+import qualified Cmedit.DirNav as DN
 
 
 -- | The driver calls this with the clipboard contents for a paste request.
@@ -66,6 +69,12 @@ applyPaste txt ed0
                 then (setFieldText 0 "" d0) { dlgPristine = False }   -- paste replaces a seeded term too
                 else d0
       in syncResizeDialog (Just d0) (refreshFindCount ed0 { edDialog = Just (foldl (flip fieldInsert) d (T.unpack txt)) })
+  -- The folder view's path field and search field (Ctrl+V there is a text
+  -- paste, never a paste of files): one line, newlines dropped.
+  | FEdit <- edFocus ed0, Just dv <- edDirView ed0, Just _ <- dvPathField dv =
+      modPathField (DN.pfEdit (insertLine txt)) ed0
+  | FEdit <- edFocus ed0, Just dv <- edDirView ed0, Just ds <- dvSearch dv, dsFocus ds =
+      dirScrollInto ed0 { edDirView = Just (DV.dvSearchEdit (insertLine txt) dv) }
   | Just v <- edCsv ed0 =      -- table mode: paste into the current cell
       if edReadOnly ed0 then ed0 { edStatus = "File is read-only" }
       else let (v', msg) = Csv.pasteClip txt v in (csvMod v' ed0) { edStatus = msg }
@@ -75,6 +84,10 @@ applyPaste txt ed0
       let ed1 = removeSelection (beginEdit EKOther ed0)
           ed2 = insertRaw txt ed1
       in setDesired (afterEdit ed2) { edStatus = "Pasted" }
+
+-- | Insert pasted text into a one-line field, without its line breaks.
+insertLine :: Text -> S.SField -> S.SField
+insertLine txt f = foldl (flip S.fieldInsert) f (filter (\c -> c /= '\n' && c /= '\r') (T.unpack txt))
 
 openFind :: Editor -> Editor
 openFind ed = refreshFindCount (openDialog (mkFind (findSeed ed) (edSearchCase ed) (edSearchWord ed)) ed)

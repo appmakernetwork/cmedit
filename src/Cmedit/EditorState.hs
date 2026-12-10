@@ -1126,6 +1126,23 @@ data Editor = Editor
     -- whose number no longer matches what asked is dropped. Global.
   , edFollowGen     :: !Int
     -- ^ The generation of Follow Terminal Folder's pending check (0: none).
+  , edFollowOn      :: !(Maybe Bool)
+    -- ^ Follow Terminal Folder turned on or off from a menu for this session
+    -- ('Nothing': as @folder-follow-terminal@ says). Kept out of 'edConfig'
+    -- so a Settings save never writes it ('followTermOn').
+  , edFollowAt      :: !(Maybe (Int, FilePath))
+    -- ^ Where the last followed move landed (folder view id, folder): a
+    -- follow from there replaces that stop rather than stacking a new one.
+  , edFollowPending :: !(Maybe FilePath)
+    -- ^ A followed move held while the user is in the middle of something
+    -- in the folder view ('followHeld'); the newest wins, and it lands when
+    -- that is over.
+  , edHostName      :: !String
+    -- ^ This machine's name (set by the driver at startup): an OSC 7
+    -- directory from another host is not followed.
+  , edNavVisit      :: !(Maybe (Bool, FilePath))
+    -- ^ Back ('True') or Forward just asked for this folder's listing: if
+    -- the folder has gone, that stop is skipped ('dirViewListFailed').
   , edOpsFromDir    :: !Bool
     -- ^ The file-management prompts and the context menu showing act on the
     -- folder view's selection rather than the explorer's (set by whichever
@@ -1357,6 +1374,11 @@ newEditor size cfg = Editor
   , edHomeDir       = Nothing
   , edDirPeekGen    = 0
   , edFollowGen     = 0
+  , edFollowOn      = Nothing
+  , edFollowAt      = Nothing
+  , edFollowPending = Nothing
+  , edHostName      = ""
+  , edNavVisit      = Nothing
   , edRtf           = Nothing
   , edSheets        = Nothing
   , edPdf           = Nothing
@@ -2220,7 +2242,7 @@ hintItems ed
           escStops = not hasMarks && isNothing (dvSearch dv) && fileOpStoppable ed
       in [ k "Esc" "Stop" KEsc | escStops ] ++
          [ inert "\x2190\x2191\x2192\x2193" "Move", k "\x21b5" "Open" KEnter, k "Bksp" "Up" KBackspace ]
-         ++ [ k "A+\x2190" "Back" (KArrow DLeft noMods { modAlt = True }) | not (Seq.null (edNavBack ed)) ]
+         ++ [ k "A+\x2190" "Back" (KArrow DLeft noMods { modAlt = True }) | navCanBack ed ]
          ++ [ k "^L" "Path" (KCtrlChar 'l'), k "/" "Search" (KChar '/'), k "^A" "All" (KCtrlChar 'a') ]
          ++ [ k "Esc" "Clear" KEsc | hasMarks ]
          ++ [ k "^X" "Cut" (KCtrlChar 'x'), k "^C" "Copy" (KCtrlChar 'c') ]
@@ -3571,6 +3593,30 @@ sameSpot a b = case (nsDir a, nsDir b) of
   (Just x, Just y) -> ndDoc x == ndDoc y && ndFolder x == ndFolder y
   (Nothing, Nothing) -> a == b
   _ -> False
+
+-- | Can Back (Forward) go anywhere: is a stop on the trail one it would
+-- not skip? (Lights the header's buttons and the Back hint.)
+navCanBack, navCanFwd :: Editor -> Bool
+navCanBack ed = any (`navStopLive` ed) (edNavBack ed)
+navCanFwd ed = any (`navStopLive` ed) (edNavFwd ed)
+
+-- | A stop Back or Forward can still reach: a folder stop while its folder
+-- view is open or one can be opened; an untitled stop only from that
+-- untitled buffer; a file stop always.
+navStopLive :: NavStop -> Editor -> Bool
+navStopLive (NavStop _ _ (Just nd)) ed =
+  (edGfxCaps ed && cfgFolderView (edConfig ed))
+  || (isJust (edDirView ed) && (edDocId ed == ndDoc nd || fmap dvPath (edDirView ed) == Just (ndFolder nd)))
+  || any (\d -> case docDirView d of
+                  Just dv -> docDocId d == ndDoc nd || dvPath dv == ndFolder nd
+                  Nothing -> False) (edBefore ed ++ edAfter ed)
+navStopLive (NavStop Nothing _ _) ed = isNothing (edPath ed) && isNothing (edDirView ed)
+navStopLive _ _ = True
+
+-- | Is Follow Terminal Folder on (a menu's toggle for this session, else
+-- the config)?
+followTermOn :: Editor -> Bool
+followTermOn ed = fromMaybe (cfgFolderFollowTerm (edConfig ed)) (edFollowOn ed)
 
 -- | Push the current location onto the Back trail (dropping the forward
 -- trail, like a browser). A stop at the same place as the newest one

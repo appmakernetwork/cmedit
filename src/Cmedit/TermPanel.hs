@@ -382,6 +382,7 @@ data Terminal = Terminal
     -- signal gives, and when (monotonic). Without shell integration it is
     -- the only word on how the command ended.
   , tmCwdOsc   :: !Bool           -- ^ 'tmCwd' came from the shell (OSC 7), so it follows @cd@ (phase H2).
+  , tmCwdHost  :: !String         -- ^ The host that OSC 7 named for 'tmCwd' (empty: none); Follow Terminal Folder only follows this machine.
   , tmInteg    :: !Bool           -- ^ Its shell loaded the shell integration (marks its commands; phase H2).
   , tmPaused   :: !(Maybe Int)    -- ^ Process group the editor stopped with SIGSTOP, until resumed or gone.
   }
@@ -405,7 +406,7 @@ mkTerminal tid cap shell cwd (rows, cols) = Terminal
   , tmSyncHold = Nothing, tmLastNotify = Nothing
   , tmScroll = 0, tmSel = Nothing, tmStatus = TSStarting
   , tmStats = emptyStats 200, tmBlocks = Seq.empty, tmActivity = False, tmSigAt = Nothing
-  , tmCwdOsc = False, tmInteg = False, tmPaused = Nothing }
+  , tmCwdOsc = False, tmCwdHost = "", tmInteg = False, tmPaused = Nothing }
 
 termAlive :: Terminal -> Bool
 termAlive t = case tmStatus t of

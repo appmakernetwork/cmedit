@@ -797,7 +797,7 @@ termOutputEv now tid bytes ed = case termById tid (edTerm ed) of
        , reverse marks )
   where
     applyEvent t ev = case ev of
-      VtCwd d -> t { tmCwd = d, tmCwdOsc = True, tmStats = statsSetCwd (T.pack d) (tmStats t) }
+      VtCwd h d -> t { tmCwd = d, tmCwdOsc = True, tmCwdHost = h, tmStats = statsSetCwd (T.pack d) (tmStats t) }
       VtClipboard _ -> t   -- OSC 52 is deliberately dropped (plan 0046 §9)
       _ -> t
     -- (a mark that changed nothing, such as a D with no command running,

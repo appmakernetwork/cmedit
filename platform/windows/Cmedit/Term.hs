@@ -36,6 +36,7 @@ module Cmedit.Term
   , setPrivateFileMode
   , pathStat
   , currentUid
+  , hostName
   , mkdirPrivate
   , writeNewPrivate
     -- * Local graphics transfer (kitty t=s / t=t)
@@ -312,6 +313,10 @@ pathStat _ = pure Nothing
 
 currentUid :: IO Int
 currentUid = pure (-1)
+
+-- | This machine's name (@COMPUTERNAME@), or "" when it is not set.
+hostName :: IO String
+hostName = maybe "" id <$> lookupEnv "COMPUTERNAME"
 
 mkdirPrivate :: FilePath -> IO (Either String ())
 mkdirPrivate _ = pure (Left "no private directories on Windows")

@@ -259,8 +259,12 @@ is also in the View menu and is the config key
 follows terminal"). With it on, when the active terminal's shell reports
 a new directory (OSC 7, which the shell integration sends) the active
 folder view goes there, as a history step `Alt+Left` undoes. The path is
-checked by the driver first (a remote shell's path, or a gone directory,
-is ignored); switching terminal tabs does not move the view.
+checked first: a directory on another host (OSC 7 names it), or one that
+has gone, is ignored. While the user is in the middle of something in the
+folder view (a menu, a dialog, a drag, the path field, the search, marked
+tiles) the move waits and lands when that is over; a run of followed
+moves is one step in the history. Switching terminal tabs does not move
+the view. The menu toggle is for the session only.
 
 ### Decisions
 
@@ -334,5 +338,47 @@ is ignored); switching terminal tabs does not move the view.
 - `~user` paths are not expanded; only the user's own `~`.
 - The path-field completion list is cells, not a picture.
 - Nav history is per session, like the rest of the nav history.
+- A followed move held while the user is busy lands after the key that
+  ends the hold; one that ends without a key (a dialog closed by the
+  driver) lands at the next key.
 - Buttons 8 and 9 arrive only from terminals that report them in SGR
   mouse mode; others keep Alt+Left/Right and the header buttons.
+
+### Review fixes
+
+A review found these; all are fixed, with unit tests in `DirNavSpec`
+(33 more checks) and PTY steps where they show on screen.
+
+1. **Ctrl+V in the path field pasted files** (it fell through to the
+   grid's file paste; with a cut clipboard it moved them). The clipboard
+   keys in the path field and the folder view's search field are now the
+   field's text: Ctrl+V pastes text (newlines dropped, through
+   `EffPaste`/`applyPaste`), Ctrl+C/X copy/cut the text, Ctrl+A does
+   nothing. PTY: `path_field` copies a tile and checks that Ctrl+V in the
+   field pastes its path as text and no file appears.
+2. **Follow ignored OSC 7's host**: `file://remote/etc` moved the view to
+   the local `/etc`. `VtCwd` now carries the host; only none, `localhost`
+   or this machine's name (`Term.hostName`) is followed, and the status
+   names the other host. Follows from a followed folder replace that step
+   instead of stacking, so repeated reports cannot evict the Back trail.
+   PTY: `follow_terminal` sends a remote host with a path that exists here.
+3. **A followed move landed under the user** (closing the path field,
+   the search and marks, moving under an open menu or a drag). It is now
+   held while any of those, a dialog or a menu is up, and the newest one
+   lands when they clear.
+4. **Tab lost mixed-case siblings** (`Ab` → `abc`, then only `abc1`). A
+   case-insensitive match carries over to the next Tab (`pfFold`).
+5. **Back/Forward to a deleted folder showed it empty, silently.** A
+   failed listing now says why; a history stop whose folder has gone is
+   skipped with a message and recorded on neither trail.
+6. Picking the current folder in a breadcrumb list, and opening the
+   folder view already in front, no longer re-list or add a step.
+7. Clicking the search box with the path field open left the field
+   owning the keys.
+8. F5/F2/Shift+F10 keep their meanings in both fields; `..` + Tab gives
+   `../`; a failed listing is not cached; editing after Enter cancels it;
+   Back/Forward in place sync the explorer; the menus' Follow toggle is
+   session-only (`edFollowOn`), so a Settings save never writes it; the
+   candidate list and `joinDir` use the platform separator; a listing cut
+   at `maxDirEntries` says so; `[‹]`, `[›]` and the Back hint light only
+   when a stop is reachable.

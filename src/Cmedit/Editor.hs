@@ -81,6 +81,12 @@ module Cmedit.Editor
   , dirPeekLanded
   , dirResolved
   , followTermCwd
+  , followTermOn
+  , followHeld
+  , followPendingStep
+  , dirViewListFailed
+  , navCanBack
+  , navCanFwd
   , openCrumbDrop
   , dirCrumbs
   , childToward
@@ -1858,7 +1864,7 @@ relabelEntry ed e = case e of
   MEItem _ _ MAGoToLine | isJust (edDirView ed) ->
     MEItem "&Go to Folder\x2026" "Ctrl+L" MAGoToLine
   MEItem _ acc MAFollowTerminal ->
-    MEItem (if cfgFolderFollowTerm (edConfig ed) then "Fo&llow Terminal Folder: on" else "Fo&llow Terminal Folder: off") acc MAFollowTerminal
+    MEItem (if followTermOn ed then "Fo&llow Terminal Folder: on" else "Fo&llow Terminal Folder: off") acc MAFollowTerminal
   MEItem _ acc MAGoToLine | Just rd <- edRtf ed, Rtf.rtfSectionCount rd > 0 ->
     MEItem "&Go to Chapter\x2026" acc MAGoToLine
   -- One entry, both directions: from the rendered document it offers the
@@ -2089,8 +2095,8 @@ runActionCore a ed0 =
        MAGoToDef    -> goToDefinition (edCursor ed) ed
        MAGoToLine   -> noEff (openGoTo ed)
        MAGoToBracket -> noEff (gotoBracket ed)
-       MANavBack    -> navBack ed
-       MANavFwd     -> navFwd ed
+       MANavBack    -> navSync (navBack ed)
+       MANavFwd     -> navSync (navFwd ed)
        MAToggleWordWrap    -> noEff (toggleWrap ed)
        MAToggleLineNumbers -> noEff (ensureVisible ed { edShowLineNumbers = not (edShowLineNumbers ed)
                                                       , edStatus = "" })
@@ -2209,7 +2215,8 @@ applySettingRow k v ed = case k of
   -- Takes effect on the next frame: the labels are redrawn either way.
   21 -> upd (\c -> c { cfgFolderFont = on }) ed
   -- Read at the shell's next cd.
-  22 -> upd (\c -> c { cfgFolderFollowTerm = on }) ed
+  -- (a menu's session toggle gives way to what Settings says)
+  22 -> (upd (\c -> c { cfgFolderFollowTerm = on }) ed) { edFollowOn = Nothing }
   23 ->                                                  -- master linting switch
     let ed1 = upd (\c -> c { cfgLint = on }) ed
     -- Off means no future pass will ever clear diagnostics, so drop them
@@ -2349,8 +2356,10 @@ update key ed0 =
   -- is a layout and a key comparison, and it is skipped for everything else.
   let refreshVecView e = if isJust (activePicVec e) then refreshImage (leaveSvgIfRenamed e) else e
       (ed1, effs1) = fmapEd (syncTermTheme . syncTermFocus . enforceAnnoHover . refreshVecView . refreshPdf . refreshRtf) (dispatchKey key ed)
-      (ed', effsF) = syncTermFocusReport ed1
-      effs = effsF ++ effs1
+      (ed2, effsF) = syncTermFocusReport ed1
+      -- a followed move held while the user was busy lands once they are not
+      (ed', effsP) = followPendingStep ed2
+      effs = effsF ++ effs1 ++ effsP
   -- When a menu has just been opened, refresh the active file's stale-on-disk
   -- flag so the File menu can offer Revert if the file changed underneath us —
   -- and, for the File menu specifically, re-read the sessions directory, for the
@@ -4505,6 +4514,23 @@ handleDirViewKey key dv ed
     ext d = putSync (DV.dvSelectRange (dvSel dv + d) dv)
     extTo i = putSync (DV.dvSelectRange i dv)
 
+-- | The folder view's function keys, for its fields too: F5 refreshes, F2
+-- renames the selected tile, Shift+F10 is its context menu.
+dirFnKey :: Key -> (DirView, Editor) -> Maybe (Editor, [Effect])
+dirFnKey key (dv, ed) = case key of
+  KFn 5 _ -> Just (ed, [EffDirViewList (dvPath dv) False])
+  KFn 2 _ -> Just (noEff (opsRenamePrompt (fromDir ed)))
+  KFn 10 m | modShift m -> Just (noEff (dirCtxAtSel dv ed))
+  _ -> Nothing
+
+-- | Back or Forward, then the explorer shows the tile selected (when the
+-- folder view was restored in place; a re-listing reveals it itself).
+navSync :: (Editor, [Effect]) -> (Editor, [Effect])
+navSync (e, effs) = case edDirView e of
+  Just dv | dvLoaded dv, not (any (\case EffDirViewList {} -> True; _ -> False) effs) ->
+    let (e1, effs1) = syncExplorerToDir e in (e1, effs ++ effs1)
+  _ -> (e, effs)
+
 isMouseKey :: Key -> Bool
 isMouseKey (KMouse _) = True
 isMouseKey _ = False
@@ -4598,10 +4624,17 @@ pathFieldKey key pf _dv ed = case key of
   -- Ctrl+L again selects nothing new: the field is already there.
   KCtrlChar 'l'    -> noEff ed
   KCtrlChar 'g'    -> noEff ed
+  -- The clipboard keys are the field's text, never the folder's files.
+  KCtrlChar 'v'    -> (ed, [EffPaste])
+  KCtrlChar 'c'    -> (ed, [EffCopy (T.pack (DN.pfText pf))])
+  KCtrlChar 'x'    -> (modPathField (DN.pfEdit (const (S.mkField ""))) ed, [EffCopy (T.pack (DN.pfText pf))])
+  KCtrlChar 'a'    -> noEff ed
   KCtrlChar _      -> handleEditKey key (closePathField ed)
   KCtrlShiftChar _ -> handleEditKey key (closePathField ed)
   KAltChar _       -> handleEditKey key (closePathField ed)
-  KFn _ _          -> handleEditKey key (closePathField ed)
+  -- F5, F2, Shift+F10 keep their folder-view meanings
+  KFn _ _          -> let ed1 = closePathField ed
+                      in fromMaybe (handleEditKey key ed1) (dirFnKey key =<< fmap (\d -> (d, ed1)) (edDirView ed1))
   _ -> noEff ed
   where
     listing = not (null (pfCands pf))
@@ -4632,11 +4665,17 @@ dirSearchKey key ds dv ed = case key of
   KCtrlChar 'h'   -> edit S.fieldDeleteWordLeft
   KDelete _       -> edit S.fieldDelete
   KChar c         -> edit (S.fieldInsert c)
-  KPaste s        -> edit (\f -> foldl (flip S.fieldInsert) f (filter (/= '\n') (T.unpack s)))
+  KPaste s        -> edit (\f -> foldl (flip S.fieldInsert) f (filter (\c -> c /= '\n' && c /= '\r') (T.unpack s)))
+  -- The clipboard keys are the query's text, never the folder's files.
+  KCtrlChar 'v'   -> (ed, [EffPaste])
+  KCtrlChar 'c'   -> (ed, [EffCopy (DV.dvQuery dv)])
+  KCtrlChar 'x'   -> (dirScrollInto ed { edDirView = Just (DV.dvSearchEdit (const (S.mkField "")) dv) }, [EffCopy (DV.dvQuery dv)])
+  KCtrlChar 'a'   -> noEff ed
   KCtrlChar _      -> handleEditKey key ed
   KCtrlShiftChar _ -> handleEditKey key ed
   KAltChar _       -> handleEditKey key ed
-  KFn _ _          -> handleEditKey key ed
+  -- F5, F2, Shift+F10 keep their folder-view meanings
+  KFn _ _          -> fromMaybe (handleEditKey key ed) (dirFnKey key (dv, ed))
   _ -> noEff ed
   where
     put dv' = noEff (dirScrollInto ed { edDirView = Just dv' })
@@ -4674,7 +4713,8 @@ dirViewMouse me dv ed
       case DV.headerHit hd (if isJust (dvPathField dv) then [] else crumbs) (meCol me) of
         HitBack -> runAction MANavBack ed
         HitForward -> runAction MANavFwd ed
-        HitSearch -> dirSearchOpen dv (closePathField ed)
+        HitSearch -> let ed1 = closePathField ed
+                     in dirSearchOpen (fromMaybe dv (edDirView ed1)) ed1
         HitZoomOut -> put (DV.dvZoomBy (-1) dv)
         HitZoomIn -> put (DV.dvZoomBy 1 dv)
         HitCrumb k | c <- crumbs !! k, crPath c /= dvPath dv ->
@@ -4811,7 +4851,7 @@ dirCtxEntries ed dv onTile
     termItems folderMenu =
       [ CtxSep | tpAvailable (edTerm ed) ] ++
       [ CtxItem "Open Terminal Here" "" CxTermHere | tpAvailable (edTerm ed) ] ++
-      [ CtxItem "Follow Terminal Folder" (if cfgFolderFollowTerm (edConfig ed) then "on" else "off") CxFollowTerm
+      [ CtxItem "Follow Terminal Folder" (if followTermOn ed then "on" else "off") CxFollowTerm
       | folderMenu, tpAvailable (edTerm ed) ]
     copyItems = [ CtxItem "Copy Path" "" CxCopyPath
                 , CtxItem "Copy Relative Path" "" CxCopyRelPath ]
@@ -4859,11 +4899,11 @@ dirFindCopy a ed = case edDirView ed of
 -- on, the folder view follows at once if the shell has said where it is.
 toggleFollowTerm :: Editor -> (Editor, [Effect])
 toggleFollowTerm ed0 =
-  let on = not (cfgFolderFollowTerm (edConfig ed0))
-      ed = ed0 { edConfig = (edConfig ed0) { cfgFolderFollowTerm = on }
+  let on = not (followTermOn ed0)
+      ed = ed0 { edFollowOn = Just on, edFollowPending = Nothing
                , edStatus = if on then "The folder view follows the terminal's folder" else "The folder view no longer follows the terminal" }
   in case activeTerm (edTerm ed) of
-       Just t | on, tmCwdOsc t -> let (e1, effs) = followTermCwd (tmCwd t) ed in (e1 { edStatus = edStatus ed }, effs)
+       Just t | on, tmCwdOsc t -> let (e1, effs) = followTermCwd (tmCwdHost t) (tmCwd t) ed in (e1 { edStatus = edStatus ed }, effs)
        _ -> noEff ed
 
 -- | View > Folder View: the open folder, else the active file's folder.
@@ -4918,7 +4958,9 @@ runDirCtxAction act dv ed0 =
                           Just e | deIsDir e || deParent e -> pasteFileClip (dePath e) ed
                           _ -> pasteFileClip (dvPath dv) ed
        CxCancelFileOp -> fileOpCancel ed
-       CxGoFolder p  -> dirViewGo p Nothing ed
+       CxGoFolder p
+         | p == dvPath dv -> noEff ed     -- (the folder showing: nothing to do)
+         | otherwise -> dirViewGo p Nothing ed
        CxNone        -> noEff ed
        CxTermHere    -> let dir = case sel of
                                     Just e | deIsDir e, not (deParent e) -> dePath e

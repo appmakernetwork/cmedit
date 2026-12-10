@@ -87,7 +87,7 @@ data VtEvent
   = VtReply !BS.ByteString    -- ^ Bytes to write back to the child (DA1, DSR, DECRQM, OSC 10/11, XTVERSION ...).
   | VtBell
   | VtTitle !Text             -- ^ OSC 0 / 2 (bounded).
-  | VtCwd !FilePath           -- ^ OSC 7 @file:\/\/host\/path@, percent-decoded.
+  | VtCwd !String !FilePath   -- ^ OSC 7 @file:\/\/host\/path@: the host (as given, maybe empty) and the path, percent-decoded.
   | VtMark !Int !ShellMark    -- ^ A shell mark at this absolute line (see 'Cmedit.VtScreen.vtFirstAbs').
   | VtNotify !Text !Text      -- ^ OSC 9 body, or OSC 777;notify;title;body: (title, body).
   | VtClipboard !Text         -- ^ OSC 52 write, decoded. Dropped unless the user opted in.

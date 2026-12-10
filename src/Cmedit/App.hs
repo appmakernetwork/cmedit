@@ -370,7 +370,8 @@ buildInitialEditor cfg recents size args readOnly restoreReq = do
              Just explicit -> restoreSession explicit base0
   base2 <- loadInitialFiles cfg base1 files readOnly
   home <- either (const Nothing) Just <$> (try getHomeDirectory :: IO (Either SomeException FilePath))
-  let base = base2 { edHomeDir = home }
+  host <- hostName
+  let base = base2 { edHomeDir = home, edHostName = host }
   case dirs of
     []       -> pure base
     (d0 : _) -> do
@@ -1571,6 +1572,7 @@ data SearchMsg
       --   and whether its drawing ran out of budget.
       -- ^ An overlay raster finished, as the RGBA payload to place.
   | SMDirListed !Int !FilePath ![Br.Entry] !(Maybe DiskTime) !(Maybe (Maybe FilePath))
+  | SMDirListFailed !Int !FilePath !String   -- ^ The folder view's listing failed: why (gone, unreadable).
   | SMDirPeek !Int !FilePath !(Either String [(String, Bool)])
   | SMDirResolved !ResolveFor !Int !DirResolve
       -- ^ An async folder-view listing finished: generation, path, entries,
@@ -2153,6 +2155,14 @@ eventLoop editorRef prevRef titleRef q drv _src = do
                    then revealInExplorerPath True path ed1
                    else pure ed1
           writeIORef editorRef ed2
+      SMDirListFailed gen path why -> do
+        (_, genMap) <- readIORef (drvDirListGen drv)
+        when (dirListGenCurrent path gen genMap) $ do
+          modifyIORef' (drvDirViewMtimes drv) (M.delete path)
+          ed <- readIORef editorRef
+          let (ed', effs) = dirViewListFailed path why ed
+          ed'' <- performEffects drv effs ed'
+          writeIORef editorRef ed''
       SMDirPeek gen dir res -> modifyIORef' editorRef (dirPeekLanded gen dir res)
       SMDirResolved for gen res -> do
         ed <- readIORef editorRef
@@ -2265,6 +2275,7 @@ eventLoop editorRef prevRef titleRef q drv _src = do
       SMDocStale {}   -> True
       SMImgDecoded {} -> True
       SMDirListed {}  -> True
+      SMDirListFailed {} -> True
       SMDirPeek {}    -> True
       SMDirResolved {} -> True
       SMDirThumb {}   -> True
@@ -3308,13 +3319,15 @@ perform drv eff ed = case eff of
                         else Nothing
     startJob drv JDirList $ guardJob (const (pure ())) $ do
       mt <- dirMtimeHiRes path
-      entries <- listEntries path
-      atomically (writeTQueue (drvSearchQ drv) (SMDirListed gen path entries mt mRevealExp))
+      res <- listEntriesE path
+      atomically $ writeTQueue (drvSearchQ drv) $ case res of
+        Right entries -> SMDirListed gen path entries mt mRevealExp
+        Left why -> SMDirListFailed gen path why
     pure ed
 
   -- The folder view's path field and breadcrumb lists (plan 0049, section
   -- 3): a folder's names, listed off the event loop (latest wins; the hub
-  -- drops an answer by generation), at most 'maxDirEntries'.
+  -- drops an answer by generation), at most 'maxDirEntries' names and one more to show the cut.
   EffDirPeek gen dir -> do
     startJob drv JDirPeek $ guardJob (const (pure ())) $ do
       res <- peekListing dir
@@ -6332,7 +6345,8 @@ peekListing dir = do
   case r of
     Left e -> pure (Left ("Cannot read " ++ dir ++ ": " ++ ioReason e))
     Right names -> do
-      ents <- forM (take maxDirEntries (sort names)) $ \n -> do
+      -- (one past the cap, so the hub can say the listing was cut)
+      ents <- forM (take (maxDirEntries + 1) (sort names)) $ \n -> do
         d <- either (const False) id <$> trySync (doesDirectoryExist (dir </> n))
         let !n' = forceStr n
         pure (n', d)
@@ -6400,11 +6414,19 @@ shouldRevealAfterList (Just wantExpSel) path ed =
 -- instead of posting an empty listing, and bounds work to @maxDirEntries + 1@
 -- (enough for 'DirView.dirLoaded' to detect truncation).
 listEntries :: FilePath -> IO [(FilePath, Bool, Maybe Integer)]
-listEntries dir = do
+listEntries dir = either (const []) id <$> listEntriesE dir
+
+-- | 'listEntries', saying why a folder could not be listed (the folder view
+-- reports it, and Back skips a folder that has gone: plan 0049, section 3).
+listEntriesE :: FilePath -> IO (Either String [(FilePath, Bool, Maybe Integer)])
+listEntriesE dir = do
   r <- trySync (listDirectory dir)
   case r of
-    Left _      -> pure []
-    Right names -> forM (take (maxDirEntries + 1) (sort names)) $ \n -> do
+    Left e -> do
+      there <- either (const False) id <$> trySync (doesDirectoryExist dir)
+      pure (Left (if there then "Cannot read " ++ dir ++ ": " ++ ioReason e
+                  else "Folder no longer exists: " ++ dir))
+    Right names -> fmap Right $ forM (take (maxDirEntries + 1) (sort names)) $ \n -> do
       let p = dir </> n
       isd <- doesDirectoryExist p
       sz  <- if isd then pure Nothing else fileSizeSafe p

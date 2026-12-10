@@ -27,11 +27,14 @@ module Cmedit.DirNav
     -- * Completion
   , Completion(..)
   , completeIn
+  , completeFold
   , commonPrefixCI
   , candText
     -- * Enter
   , DirResolve(..)
   , ResolveFor(..)
+    -- * Follow Terminal Folder
+  , isLocalHost
   ) where
 
 import Data.Char (toLower)
@@ -64,6 +67,7 @@ data PathField = PathField
   , pfCandSel :: !Int               -- ^ The highlighted candidate, or -1.
   , pfCandTop :: !Int               -- ^ First visible candidate.
   , pfAmbig   :: !Bool              -- ^ The last Tab left several matches: the next one lists them.
+  , pfFold    :: !Bool              -- ^ Those matches were found ignoring case: the next Tab matches so too.
   , pfNote    :: !Text
   } deriving (Eq, Show)
 
@@ -72,18 +76,18 @@ newPathField :: String -> PathField
 newPathField text = PathField
   { pfField = mkField (T.pack text), pfGen = 0, pfWant = WantNone
   , pfListDir = "", pfList = [], pfCands = [], pfBase = "", pfCandSel = -1, pfCandTop = 0
-  , pfAmbig = False, pfNote = T.empty }
+  , pfAmbig = False, pfFold = False, pfNote = T.empty }
 
 pfText :: PathField -> String
 pfText = T.unpack . sfText . pfField
 
 -- | An edit to the text (a typed character, Backspace, a paste): the
--- candidate list closes, a pending Tab is forgotten, and so is the note.
+-- candidate list closes, a pending Tab or Enter is forgotten (an Enter's
+-- answer would be for text no longer there), and so is the note.
 pfEdit :: (SField -> SField) -> PathField -> PathField
 pfEdit f pf =
   let !fld = f (pfField pf)
-      !want = if pfWant pf == WantTab then WantNone else pfWant pf
-  in pfCloseCands pf { pfField = fld, pfWant = want, pfAmbig = False, pfNote = T.empty }
+  in pfCloseCands pf { pfField = fld, pfWant = WantNone, pfAmbig = False, pfFold = False, pfNote = T.empty }
 
 pfCloseCands :: PathField -> PathField
 pfCloseCands pf = pf { pfCands = [], pfBase = "", pfCandSel = -1, pfCandTop = 0 }
@@ -169,17 +173,26 @@ data Completion
 -- per character, so lengths never change). Dot-files match only when the
 -- view shows hidden files or the fragment itself starts with a dot.
 completeIn :: Bool -> String -> [(String, Bool)] -> Completion
-completeIn showHidden frag entries =
+completeIn showHidden frag entries = fst (completeFold False showHidden frag entries)
+
+-- | 'completeIn', told whether to ignore case from the start (@True@ when
+-- the last Tab's matches were found so: completing @Ab@ to @abc@ must not
+-- narrow the next Tab to the names that start with a lower-case @abc@).
+-- Also says whether the matches it gives were found ignoring case.
+completeFold :: Bool -> Bool -> String -> [(String, Bool)] -> (Completion, Bool)
+completeFold foldFirst showHidden frag entries =
   let visible = [ e | e@(n, _) <- entries
                     , showHidden || take 1 frag == "." || take 1 n /= "." ]
-      exact = [ e | e@(n, _) <- visible, frag `isPrefixOf` n ]
+      exact = if foldFirst then [] else [ e | e@(n, _) <- visible, frag `isPrefixOf` n ]
       fold = map toLower
       ci = [ e | e@(n, _) <- visible, fold frag `isPrefixOf` fold n ]
-      ms = sortOn (\(n, _) -> (fold n, n)) (if null exact then ci else exact)
-  in case ms of
-       [] -> NoMatch
-       [(n, d)] -> Unique n d
-       _ -> Several (commonPrefixCI (null exact) (map fst ms)) ms
+      folded = null exact
+      ms = sortOn (\(n, _) -> (fold n, n)) (if folded then ci else exact)
+      c = case ms of
+        [] -> NoMatch
+        [(n, d)] -> Unique n d
+        _ -> Several (commonPrefixCI folded (map fst ms)) ms
+  in (c, folded)
 
 -- | The longest common prefix of the names (ignoring case when asked, the
 -- characters then being the first name's).
@@ -209,3 +222,18 @@ data DirResolve
 -- the shell's new directory before the folder view follows it.
 data ResolveFor = ForPathField | ForFollow
   deriving (Eq, Show)
+
+------------------------------------------------------------------------------
+-- Follow Terminal Folder
+
+-- | Is the host an OSC 7 report names (@file:\/\/HOST\/path@) this
+-- machine, whose name is @me@? No host, @localhost@, or this machine's name
+-- (ignoring case; a short name matches its fully qualified form, as shells
+-- report either). With @me@ unknown only the first two are.
+isLocalHost :: String -> String -> Bool
+isLocalHost me host =
+  null h || h == "localhost" || (not (null m) && (h == m || short h == short m))
+  where
+    h = map toLower host
+    m = map toLower me
+    short = takeWhile (/= '.')

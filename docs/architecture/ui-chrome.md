@@ -309,6 +309,8 @@ scroll bar follow the rules above.
   `MBBack`/`MBForward`) are Back/Forward wherever the hint bar would take
   the mouse's focus (`FEdit`, `FExplorer`, `FSearch`, `FTerm`); over the
   terminal panel they go to the panel, under a dialog or menu nowhere.
+  `navCanBack`/`navCanFwd` (any stop `navStopLive` would not skip)
+  decide whether the folder view's `[‹][›]` and the Back hint light.
 - `edFindHist`/`edReplHist` persist in `~/.config/cmedit/history`,
   show-escaped so multi-line terms survive; `histRecall` (draft stashed);
   bounded by `pushHist` (`Cmedit.History`, see CLAUDE.md). `dlgPristine`: first

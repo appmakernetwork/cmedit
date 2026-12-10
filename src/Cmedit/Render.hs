@@ -84,7 +84,7 @@ import qualified Cmedit.QuickOpen as Q
 import Cmedit.Dialog
 import Cmedit.Editor
 import Cmedit.Lint (Diag(..), Severity(..), diagSpans, linName, linterById)
-import System.FilePath (makeRelative, takeDirectory, takeExtension)
+import System.FilePath (makeRelative, pathSeparator, takeDirectory, takeExtension)
 import Cmedit.Menu
 import Cmedit.Syntax
 import Cmedit.TextBuffer
@@ -1585,8 +1585,8 @@ drawDirView th ed dv lo arr = do
   -- Back and Forward (plan 0049, section 3): dim when there is nowhere to go.
   when (hdNavW hd > 0) $ do
     let navSty on = if on then bar { styleAttr = attrBold } else bar { styleAttr = attrDim }
-    drawStr arr cols rows top (hdNavCol hd) (navSty (not (Seq.null (edNavBack ed)))) "[\x2039]"
-    drawStr arr cols rows top (hdNavCol hd + 3) (navSty (not (Seq.null (edNavFwd ed)))) "[\x203a]"
+    drawStr arr cols rows top (hdNavCol hd) (navSty (navCanBack ed)) "[\x2039]"
+    drawStr arr cols rows top (hdNavCol hd + 3) (navSty (navCanFwd ed)) "[\x203a]"
   case dvPathField dv of
     -- the typed path in place of the crumbs
     Just pf -> do
@@ -1689,7 +1689,7 @@ drawDirView th ed dv lo arr = do
         case drop k cands of
           ((n, isD) : _) -> do
             let sty = if k == pfCandSel pf then thMenuSel th else thMenuItem th
-                lbl = n ++ [ '/' | isD ]
+                lbl = n ++ [ pathSeparator | isD ]
             fillRect arr cols rows (cr + i) cc 1 cw sty
             drawStr arr cols rows (cr + i) (cc + 1) (if isD then sty { styleAttr = attrBold } else sty)
               (DV.ellipsizeEndBy strCells (max 1 (cw - 2)) lbl)

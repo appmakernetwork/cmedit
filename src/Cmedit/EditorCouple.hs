@@ -105,9 +105,9 @@ termOutputAt now tid bytes ed0 =
       -- Follow Terminal Folder (plan 0049, section 3): a cd in the terminal
       -- showing in the panel takes the folder view in front with it. Only
       -- this direction: the folder view never types into the shell.
-      cwdOf e = fmap (\t -> (tmId t, tmCwd t, tmCwdOsc t)) (activeTerm (edTerm e))
+      cwdOf e = fmap (\t -> (tmId t, tmCwdHost t, tmCwd t, tmCwdOsc t)) (activeTerm (edTerm e))
       (ed3, effs3) = case (cwdOf ed0, cwdOf ed2) of
-        (before, Just (i, cwd, True)) | i == tid, before /= Just (i, cwd, True) -> followTermCwd cwd ed2
+        (before, now@(Just (i, host, cwd, True))) | i == tid, before /= now -> followTermCwd host cwd ed2
         _ -> (ed2, [])
   in (ed3, effs ++ effs2 ++ effs3)
 

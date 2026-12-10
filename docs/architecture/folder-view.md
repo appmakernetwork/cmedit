@@ -145,7 +145,19 @@ icon or a thumbnail over the file's name. Plan 0047. Pixel terminals only
   explorer would flood the trail) and go through `dvGo` directly. Opening
   a file from the view pushes the folder stop like any open, so Back from
   the file comes back. Search state is not part of a stop.
-  `renamePaths` rewrites `ndFolder`/`ndSel` like file stops.
+  `renamePaths` rewrites `ndFolder`/`ndSel` like file stops. The `[‹][›]`
+  buttons and the `A+← Back` hint light only when a stop on the trail is
+  reachable (`navCanBack`/`navCanFwd`, the same `navStopLive` test
+  `navBack` skips by). Back/Forward that restore a view in place sync the
+  explorer (`navSync` → `syncExplorerToDir`); a re-list reveals itself.
+  **A folder gone meanwhile**: the driver's listing (`listEntriesE`)
+  reports why (`SMDirListFailed`: "Folder no longer exists: …" or the
+  read error) and `dirViewListFailed` shows it in the status bar; when
+  Back/Forward just went there (`edNavVisit`, set by `markVisit`) the
+  stop is skipped (`skipDeadStop`: on along the trail, or at its end
+  back where the move started) and the dead folder is recorded on
+  neither trail. Picking the folder showing in a crumb list, or opening
+  the folder view already in front, moves nothing and records nothing.
 - **Mouse buttons 8/9.** `Input.parseMouse` maps SGR 128/129 to
   `MBBack`/`MBForward` (a wheel or drag bit set means neither);
   `VtKeys` re-encodes them for a mouse-tracking child. In `dispatchKey`,
@@ -157,16 +169,29 @@ icon or a thumbnail over the file's name. Plan 0047. Pixel terminals only
   completion state; cleared by `dvGo`). Opened by `MAGoToLine` (Ctrl+L
   or Ctrl+G; relabelled "Go to Folder…") or a click on `HitCrumbBar`;
   prefilled with `abbrevHome` (home as `~`, trailing separator).
-  `pathFieldKey` takes every key first; other Ctrl/Alt/F-keys close the
-  field and fall through. Tab (`pathFieldTab`) splits the text at the
+  `pathFieldKey` takes every key first. **The clipboard keys belong to
+  the field's text, never the folder's files** (the grid's Ctrl+X/C/V are
+  file operations): Ctrl+V is `EffPaste`, which `applyPaste` puts into
+  the field (one line, newlines dropped), Ctrl+C/X copy/cut the text,
+  Ctrl+A does nothing; the search field (`dirSearchKey`) does the same
+  with its query. F-keys keep their folder-view meanings in both fields
+  (`dirFnKey`: F5, F2, Shift+F10; the path field closes first); other
+  Ctrl/Alt keys close the path field and fall through. Tab (`pathFieldTab`) splits the text at the
   last separator (`splitTyped`), expands the folder part (`expandTyped`:
   `~`, `~/x`, absolute, relative to `dvPath`) and needs that folder's
   listing: cached in `pfList`/`pfListDir`, else `EffDirPeek` (job
   `JDirPeek`, latest wins, `edDirPeekGen`; `SMDirPeek` lands in
   `dirPeekLanded`, dropped unless the generation and folder match;
   `pfWant` remembers the Tab that was waiting and replays it; Enter's
-  check, `WantGo`, is never overtaken by a listing).
-  `completeIn`: exact-case prefix matches, else case-insensitive ones;
+  check, `WantGo`, is never overtaken by a listing, but any edit cancels
+  it, so an answer for text no longer there is dropped). A listing that
+  failed is never kept (the next Tab asks again and says why). The
+  driver reads one name past `maxDirEntries` so a cut listing is said
+  (Tab's note, a last inert row in a crumb list).
+  `completeFold` (`completeIn`): exact-case prefix matches, else
+  case-insensitive ones; when a Tab's matches were case-insensitive
+  `pfFold` makes the next Tab match so too (completing `Ab` to `abc` must
+  not narrow the list to the lower-case names); `..` completes to `../`;
   dot-names only when the fragment starts with `.` or hidden files show;
   a unique match completes (a folder gets `/`), several complete the
   common prefix (`commonPrefixCI`) and set `pfAmbig`; the next Tab
@@ -196,15 +221,32 @@ icon or a thumbnail over the file's name. Plan 0047. Pixel terminals only
 - **Terminal coupling.** Open Terminal Here (`CxTermHere`) on a folder
   tile starts a terminal in it, on the empty area in `dvPath`
   (`newTerminalIn`). Follow Terminal Folder (`MAFollowTerminal`, View
-  menu, the empty area's menu, `folder-follow-terminal`, Settings row)
-  flips `cfgFolderFollowTerm` for the session (the config key sets the
-  start). `termOutputAt` compares the active terminal's `(tmId, tmCwd,
-  tmCwdOsc)` before and after the output; only a change of directory
-  reported by OSC 7 in the same, active terminal calls `followTermCwd`
-  (switching tabs does not move the view). The path goes through
-  `EffDirResolve ForFollow` (job `JDirFollow`, generation `edFollowGen`)
-  so a remote shell's path, or one that has gone, is ignored; the move
-  is `dirViewGo` (it pushes history). **One way only**: the view never
+  menu, the empty area's menu, `folder-follow-terminal`, Settings row):
+  `followTermOn` is the menus' session toggle `edFollowOn` if set, else
+  the config. The toggle never touches `edConfig`, so a Settings save
+  does not write it; applying the Settings row clears it.
+  `termOutputAt` compares the active terminal's `(tmId, tmCwdHost,
+  tmCwd, tmCwdOsc)` before and after the output; only a change of
+  directory reported by OSC 7 in the same, active terminal calls
+  `followTermCwd` (switching tabs does not move the view). **The host
+  counts**: `VtCwd` carries OSC 7's host, and `DN.isLocalHost` accepts
+  none, `localhost` or this machine's name (`edHostName`, from
+  `Term.hostName`: uname's nodename, `COMPUTERNAME` on Windows; a short
+  name matches its qualified form); an ssh session's directory is not
+  followed even when the same path exists here, and the status says so.
+  The path then goes through `EffDirResolve ForFollow` (job
+  `JDirFollow`, generation `edFollowGen`) so one that has gone is
+  ignored. **A followed move never lands under the user**: while
+  `followHeld` (a context or bar menu, a dialog, Quick Open, a file drag
+  or mouse selection, the path field, the search, marked tiles) it is
+  kept in `edFollowPending` (newest wins; a later report of this folder,
+  another host or a missing path clears it) and `update` lands it after
+  the first key that ends the hold (`followPendingStep`); turning Follow
+  off or leaving the folder view drops it. `followMove` pushes history
+  like a move, except that **a follow from where the last follow landed
+  (`edFollowAt`) replaces that step**, so a shell or any program
+  printing OSC 7 over and over cannot evict the user's own Back trail.
+  **One way only**: the view never
   drives the shell. Typing `cd` into a shell that may be running an
   editor, a pager or a half-typed command would corrupt whatever it is
   doing, and nothing in the protocol says the prompt is idle; with no

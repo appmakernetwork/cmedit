@@ -452,8 +452,8 @@ eventTests check = do
      && vtTitle (term 3 10 "\ESC]2;one\a\ESC[22;2t\ESC]2;two\a\ESC[23;1t") == "two"
      && evs 3 10 "\ESC[23;0t" == [])
   check "vt: OSC 7 cwd, percent-decoded"
-    (evs 3 10 "\ESC]7;file://host/home/u/My%20Dir\a" == [VtCwd "/home/u/My Dir"]
-     && evs 3 10 "\ESC]7;file://host/caf%C3%A9\a" == [VtCwd "/caf\xe9"]
+    (evs 3 10 "\ESC]7;file://host/home/u/My%20Dir\a" == [VtCwd "host" "/home/u/My Dir"]
+     && evs 3 10 "\ESC]7;file://host/caf%C3%A9\a" == [VtCwd "host" "/caf\xe9"]
      && evs 3 10 "\ESC]7;http://x/y\a" == [])
   let mk s = evs 5 20 ("abc\r\n" ++ s)
   check "vt: OSC 133 marks at the cursor's absolute line"
@@ -940,7 +940,7 @@ reviewFixTests check = do
      && cellLink (cell (term 3 10 "\ESC]8;;http://a\xe9\&b\aX") 0 0) == Just "http://a\xe9\&b")
   check "vt: OSC 7 refuses control characters in the path"
     (all (\p -> evs 3 10 ("\ESC]7;file://h/a" ++ p ++ "b\a") == []) ["%0A", "%7F", "%C2%85", "\t", "\x85"]
-     && evs 3 10 "\ESC]7;file://h/a%C3%A9b\a" == [VtCwd "/a\xe9\&b"])
+     && evs 3 10 "\ESC]7;file://h/a%C3%A9b\a" == [VtCwd "h" "/a\xe9\&b"])
   let tw = term 3 10 "\ESC[?1049hhello\ESC[?1049h"
   check "vt: 1049 set on the alternate screen clears it (xterm)" (all null (rowsOf tw) && vtCursor tw == Just (0, 5))
   check "vt: DECSTBM without parameters does not home on a one-row screen (xterm)" (rowsOf (term 1 10 "abc\ESC[rX") == ["abcX"])

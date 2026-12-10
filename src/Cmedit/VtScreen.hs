@@ -1794,9 +1794,11 @@ oscOp e body bel =
       emit e (VtTitle t)
     -- a path or URI with control characters (raw or percent-encoded) is refused, as in titles
     cwd arg = case BS.stripPrefix "file://" arg of
-      Just rest | not (BS.null p), T.all printableC path -> emit e (VtCwd (forceString (T.unpack path)))
-        where p = BS.dropWhile (/= 0x2f) rest
+      Just rest | not (BS.null p), T.all printableC path, T.all printableC host ->
+                    emit e (VtCwd (forceString (T.unpack host)) (forceString (T.unpack path)))
+        where (h, p) = BS.break (== 0x2f) rest
               path = TE.decodeUtf8Lenient (percentDecode p)
+              host = TE.decodeUtf8Lenient (BS.take 255 h)
       _ -> return ()
     link arg = do
       let uri = BS.drop 1 (BS.dropWhile (/= 0x3b) arg)

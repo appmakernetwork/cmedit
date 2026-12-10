@@ -26,6 +26,7 @@ module Cmedit.Term
   , setPrivateFileMode
   , pathStat
   , currentUid
+  , hostName
   , mkdirPrivate
   , writeNewPrivate
     -- * Local graphics transfer (kitty t=s / t=t)
@@ -89,6 +90,7 @@ import System.Posix.Files
 import System.Posix.IO
   ( fdToHandle, stdInput, stdOutput, openFd, OpenMode(WriteOnly), OpenFileFlags(..), defaultFileFlags )
 import System.Posix.User (getEffectiveUserID)
+import System.Posix.Unistd (SystemID, getSystemID, nodeName)
 import System.Posix.Process (getProcessID)
 import System.Posix.Signals
 import System.Posix.Signals.Exts (windowChange)
@@ -337,6 +339,10 @@ pathStat path = do
 -- | The effective user id.
 currentUid :: IO Int
 currentUid = fromIntegral <$> getEffectiveUserID
+
+-- | This machine's name (uname's nodename), or "" when it cannot be had.
+hostName :: IO String
+hostName = either (const "") nodeName <$> (try getSystemID :: IO (Either SomeException SystemID))
 
 -- | @mkdir(path, 0700)@: a new directory only, made in one step with its
 -- owner's mode (an existing name is a 'Left', never reused), then set to

@@ -65,7 +65,8 @@ Navigation (plan 0049, section 3):
      so Enter goes back in), Alt+Right forward; the header's [‹] and [›] buttons; the mouse's
      buttons 8 and 9; Back from a file opened out of the folder view
      returns to the folder view.
-  path_field: Ctrl+L shows ~/proj/; Tab completes "al" to alpha/ and Enter
+  path_field: Ctrl+V in the field pastes the copied path as text (no file
+     is pasted); Ctrl+L shows ~/proj/; Tab completes "al" to alpha/ and Enter
      goes in; "../rep" Tab gives the common prefix, a second Tab lists both,
      a third picks the first; Enter on a file selects it in its folder
      (nothing opens); a missing path is a message and the field stays; Esc
@@ -79,7 +80,8 @@ Navigation (plan 0049, section 3):
   term_here: Open Terminal Here on a folder tile starts a shell in that
      folder, on the empty area in the folder shown (pwd says so).
   follow_terminal: folder-follow-terminal = on; a cd in the panel's shell
-     (reported with OSC 7) moves the folder view; Alt+Left comes back.
+     (reported with OSC 7) moves the folder view; a missing directory and
+     another host's (existing here) are not followed; Back comes back.
 
 Scenarios that find tiles by their label text run with folder-font =
 terminal; with CMeDit Fine the labels are pictures.
@@ -1486,9 +1488,22 @@ def scenario_path_field():
             with open(os.path.join(d, n), "w") as f:
                 f.write("report %s\n" % n[7])
         s = fo_start(home, d)
+        # Ctrl+C on a tile puts it on the file clipboard (and its path on the
+        # text one); Ctrl+V in the path field must paste that text, not the file
+        n = tile_label(s, "notes.md")
+        click_at(s, n)
+        ie.wait_quiet(s, 0.3)
+        key(s, b"\x03", 0.3)
         key(s, CTRL_L, 0.4)
         check(s.until(lambda: "~/proj/" in header(s), 3), "Ctrl+L did not show ~/proj/: %r" % header(s))
-        s.type("al")
+        key(s, CTRL_U, 0.2)
+        key(s, b"\x16", 0.8)
+        ie.wait_quiet(s, 0.5)
+        check("notes.md" in header(s), "Ctrl+V did not paste the path text into the field: %r" % header(s))
+        check(sorted(os.listdir(d)) == sorted(["alpha", "notes.md", "small.png", "report-a.txt", "report-b.txt"]),
+              "Ctrl+V in the path field pasted files: %r" % sorted(os.listdir(d)))
+        key(s, CTRL_U, 0.2)
+        s.type("~/proj/al")
         key(s, TAB, 0.6)
         check(s.until(lambda: "~/proj/alpha/" in header(s), 5), "Tab did not complete alpha/: %r" % header(s))
         key(s, ENTER, 0.5)
@@ -1742,9 +1757,13 @@ def scenario_follow_terminal():
         s.type("cd alpha && printf '\\033]7;file://localhost%s\\007' \"$PWD\"\r")
         check(s.until(lambda: grid_has(s, "inner.txt") and "alpha" in header(s), 8),
               "the folder view did not follow the cd")
-        s.type("cd /no-such-dir-here 2>/dev/null; printf '\\033]7;file://elsewhere/no-such-dir-here\\007'\r")
+        s.type("cd /no-such-dir-here 2>/dev/null; printf '\\033]7;file://localhost/no-such-dir-here\\007'\r")
         s.pump(1.0)
         check("alpha" in header(s), "followed a directory that is not here")
+        # another host (an ssh session) naming a folder that does exist here
+        s.type("printf '\\033]7;file://some-remote-host.example%s\\007' \"%s\"\r" % ("%s", d))
+        check(s.until(lambda: "some-remote-host" in status(s), 5), "no word about the remote host: %r" % status(s))
+        check("alpha" in header(s) and grid_has(s, "inner.txt"), "followed another host's directory")
         # Back from the followed move (the panel has the keys: the mouse's button 8 over the grid)
         sgr(s, 128, (70, 10)); sgr(s, 128, (70, 10), True)
         check(s.until(lambda: in_proj(s), 5), "Back did not undo the followed move")

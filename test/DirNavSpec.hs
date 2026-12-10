@@ -39,6 +39,7 @@ dirNavSpec check = do
   pathFieldTests check
   crumbDropTests check
   terminalTests check
+  reviewTests check
 
 ------------------------------------------------------------------------------
 -- Fixtures
@@ -161,8 +162,8 @@ pureTests check = do
   check "dirnav: typing closes the list and forgets a pending Tab"
     (let e = pfEdit (const (mkField "x")) pf { pfWant = WantTab, pfAmbig = True, pfNote = "n" }
      in null (pfCands e) && pfWant e == WantNone && not (pfAmbig e) && T.null (pfNote e))
-  check "dirnav: a waiting Enter survives typing (its answer still lands)"
-    (pfWant (pfEdit id pf { pfWant = WantGo }) == WantGo)
+  check "dirnav: typing after Enter cancels it (its answer would be for other text)"
+    (pfWant (pfEdit id pf { pfWant = WantGo }) == WantNone)
   let many = (newPathField "") { pfCands = [ (show i, False) | i <- [1 .. 30 :: Int] ] }
       far = pfSetCand 25 many
   check "dirnav: the list scrolls to the picked candidate"
@@ -577,7 +578,7 @@ terminalTests check = do
   check "dirnav: on a folder tile it starts in that folder"
     ([ d | EffTermSpawn _ _ d _ <- effsTile ] == ["/w/proj/docs"])
   check "dirnav: the Follow Terminal Folder entry toggles it"
-    (let (e, _) = runCtx CxFollowTerm edCtx in cfgFolderFollowTerm (edConfig e))
+    (let (e, _) = runCtx CxFollowTerm edCtx in followTermOn e && not (cfgFolderFollowTerm (edConfig e)))
   check "dirnav: the View menu offers Follow Terminal Folder in the folder view only"
     (any (\e -> case e of MEItem l _ MAFollowTerminal -> l == "Fo&llow Terminal Folder: off"; _ -> False)
          (concatMap (entriesFor withView) [0 .. 6])
@@ -593,7 +594,7 @@ terminalTests check = do
       tids = [ t | EffTermSpawn t _ _ _ <- effsSh ]
       edSh1 = foldl (\e t -> termSpawned t (100 + t) "/bin/sh" "/w/proj" e) edSh tids
       tid = head tids
-      osc p = BS.concat ["\ESC]7;file://host", p, "\a"]
+      osc p = BS.concat ["\ESC]7;file://localhost", p, "\a"]
       (edCd, effsCd) = termOutputAt 1.0 tid (osc "/w/other") edSh1
   check "dirnav: a cd in the terminal asks to check the folder before following"
     (map (\(f, _, p) -> (f, p)) (resolves effsCd) == [(ForFollow, "/w/other")] && edFollowGen edCd /= 0)
@@ -622,5 +623,164 @@ terminalTests check = do
   check "dirnav: turning Follow on follows the shell's folder at once"
     (let e0 = follow False edCd
          (e1, effs) = toggleFollowTerm e0
-     in cfgFolderFollowTerm (edConfig e1) && map (\(f, _, p) -> (f, p)) (resolves effs) == [(ForFollow, "/w/other")]
+     in followTermOn e1 && map (\(f, _, p) -> (f, p)) (resolves effs) == [(ForFollow, "/w/other")]
         && fmap tmCwd (activeTerm (edTerm e1)) == Just "/w/other")
+
+------------------------------------------------------------------------------
+-- Review fixes (plan 0049, section 3)
+
+reviewTests :: (String -> Bool -> IO ()) -> IO ()
+reviewTests check = do
+  let edL = pressE (KCtrlChar 'l') withView
+      onlyPaste effs = case effs of [EffPaste] -> True; _ -> False
+      withClip e = fst (update (KCtrlChar 'c') (selectPath "/w/proj/main.hs" e))
+  -- 1. the clipboard keys in the fields are text, never files
+  let edClip = pressE (KCtrlChar 'l') (withClip withView)
+      (edV, effsV) = update (KCtrlChar 'v') edClip
+  check "dirnav: Ctrl+V in the path field asks for the text clipboard, not a paste of files"
+    (onlyPaste effsV && field edV == Just "~/proj/" && isNothing (edFilePlan edV))
+  check "dirnav: the pasted text goes into the path field, without line breaks"
+    (field (applyPaste "src\nmore" edV) == Just "~/proj/srcmore")
+  check "dirnav: Ctrl+C copies the path field's text; Ctrl+X cuts it; Ctrl+A does nothing"
+    (let (_, effsC) = update (KCtrlChar 'c') edL
+         (eX, effsX) = update (KCtrlChar 'x') edL
+         (eA, effsA) = update (KCtrlChar 'a') edL
+     in [ t | EffCopy t <- effsC ] == ["~/proj/"] && [ t | EffCopy t <- effsX ] == ["~/proj/"]
+        && field eX == Just "" && null effsA && field eA == Just "~/proj/")
+  let edS = pressE (KChar '/') (withClip withView)
+      (edSV, effsSV) = update (KCtrlChar 'v') edS
+  check "dirnav: Ctrl+V in the search field asks for the text clipboard"
+    (onlyPaste effsSV && isNothing (edFilePlan edSV))
+  check "dirnav: the pasted text goes into the search query"
+    (DV.dvQuery (dv0 (applyPaste "mai\n" edSV)) == "mai")
+  check "dirnav: Ctrl+C in the search field copies the query, not paths"
+    (let e = applyPaste "mai" edSV
+         (_, effs) = update (KCtrlChar 'c') e
+     in [ t | EffCopy t <- effs ] == ["mai"])
+  -- 8. F-keys keep their folder-view meanings in the fields
+  check "dirnav: F5 in the path field closes it and refreshes"
+    (let (e, effs) = update (KFn 5 noMods) edL in isNothing (field e) && lists effs == ["/w/proj"])
+  check "dirnav: F5 in the search field refreshes"
+    (let (_, effs) = update (KFn 5 noMods) edS in lists effs == ["/w/proj"])
+  check "dirnav: Shift+F10 in the path field opens the folder's context menu"
+    (isJust (edCtxMenu (pressE (KFn 10 noMods { modShift = True }) edL)))
+  -- 8. .. completes to ../
+  check "dirnav: .. then Tab gives ../"
+    (let e = foldl (flip pressE) edL (replicate 7 KBackspace ++ [KChar '.', KChar '.', KTab]) in field e == Just "../")
+  -- 8. a failed listing is not kept
+  let edT = foldl (flip pressE) edL [KChar 's']
+      (edTab, effsTab) = update KTab edT
+      g = fst (head (peeks effsTab))
+      edFail = dirPeekLanded g "/w/proj" (Left "Cannot read /w/proj: permission denied") edTab
+      (_, effsAgain) = update KTab edFail
+  check "dirnav: a listing that failed is not kept: the next Tab asks again"
+    (pfListDir (pfOf edFail) == "" && map snd (peeks effsAgain) == ["/w/proj"])
+  -- 8. typing after Enter drops the Enter's answer
+  let (edGo, effsGo) = update KEnter (foldl (flip pressE) edL [KChar 'd', KChar 'o', KChar 'c', KChar 's'])
+      (_, rg, _) = head (resolves effsGo)
+      edTyped = pressE (KChar 'x') edGo
+  check "dirnav: Enter's answer is dropped once the text was edited"
+    (let (e, effs) = dirResolved ForPathField rg (ResolvedDir "/w/proj/docs") edTyped
+     in folder e == "/w/proj" && null effs && field e == Just "~/proj/docsx")
+  -- 4. mixed-case names stay together across Tabs
+  let ents = [("abc1", True), ("ABC2", True), ("zed", False)]
+      (c1, f1) = completeFold False False "Ab" ents
+  check "dirnav: a case-blind match carries over to the next Tab (pure)"
+    (c1 == Several "abc" [("abc1", True), ("ABC2", True)] && f1
+     && fst (completeFold f1 False "abc" ents) == Several "abc" [("abc1", True), ("ABC2", True)])
+  let edAb = foldl (flip pressE) edL (replicate 7 KBackspace ++ [KChar 'A', KChar 'b'])
+      (edAb1, effsAb) = update KTab edAb
+      edAb2 = dirPeekLanded (fst (head (peeks effsAb))) "/w/proj" (Right ents) edAb1
+      edAb3 = pressE KTab edAb2
+  check "dirnav: Ab, Tab, Tab lists abc1 and ABC2"
+    (field edAb2 == Just "abc" && map fst (pfCands (pfOf edAb3)) == ["abc1", "ABC2"])
+  -- 7. a click on the search box with the path field open gives it the keys
+  let lo = computeLayout withView
+      hd = hdOf withView
+      edSearch = pressE (KMouse (mouse MBLeft True (loTextTop lo, hdSearchCol hd + 1))) edL
+  check "dirnav: clicking the search box closes the path field and focuses the search"
+    (isNothing (field edSearch) && maybe False DV.dsFocus (dvSearch (dv0 edSearch))
+     && DV.dvQuery (dv0 (pressE (KChar 'q') edSearch)) == "q")
+  -- 6. no pointless moves
+  check "dirnav: picking the folder showing in a breadcrumb list does nothing"
+    (let (e0, effs0) = openCrumbDrop 0 withView
+         e = dirPeekLanded (fst (head (peeks effs0))) "/w" (Right [("proj", True), ("zeta", True)]) e0
+         (e1, effs) = runCtx (CxGoFolder "/w/proj") e
+     in null effs && Seq.null (edNavBack e1) && folder e1 == "/w/proj")
+  check "dirnav: opening the folder view already in front records nothing"
+    (let (e, effs) = openFolderView "/w/proj" withView in Seq.null (edNavBack e) && null (lists effs))
+  -- 5. Back to a folder deleted meanwhile
+  let (eDocs, _) = dirViewGo "/w/proj/docs" Nothing withView
+      eDocs1 = dirViewLoaded "/w/proj/docs" docsListing eDocs
+      (eSrc, _) = dirViewGo "/w/proj/src" Nothing eDocs1
+      eSrc1 = dirViewLoaded "/w/proj/src" [] eSrc
+      (eB, effsB) = navBack eSrc1
+      (eSkip, effsSkip) = dirViewListFailed "/w/proj/docs" "Folder no longer exists: /w/proj/docs" eB
+      stopFolders q = [ ndFolder nd | NavStop _ _ (Just nd) <- foldr (:) [] q ]
+  check "dirnav: Back to a folder asks for its listing and remembers the visit"
+    (lists effsB == ["/w/proj/docs"] && edNavVisit eB == Just (True, "/w/proj/docs"))
+  check "dirnav: a folder gone meanwhile is skipped, with a message, and not recorded"
+    (folder eSkip == "/w/proj" && lists effsSkip == ["/w/proj"]
+     && "no longer exists" `T.isInfixOf` edStatus eSkip
+     && "/w/proj/docs" `notElem` (stopFolders (edNavBack eSkip) ++ stopFolders (edNavFwd eSkip))
+     && stopFolders (edNavFwd eSkip) == ["/w/proj/src"])
+  check "dirnav: at the trail's end a dead stop returns where Back came from"
+    (let (e1, _) = dirViewGo "/w/proj/docs" Nothing withView
+         (e2, _) = navBack (dirViewLoaded "/w/proj/docs" docsListing e1)
+         (e3, effs) = dirViewListFailed "/w/proj" "Folder no longer exists: /w/proj" e2
+     in folder e3 == "/w/proj/docs" && lists effs == ["/w/proj/docs"] && Seq.null (edNavBack e3) && Seq.null (edNavFwd e3))
+  check "dirnav: a listing that fails outside Back says why"
+    (let (e, effs) = dirViewListFailed "/w/proj/src" "Folder no longer exists: /w/proj/src" eSrc
+     in folder e == "/w/proj/src" && null effs && "no longer exists" `T.isInfixOf` edStatus e)
+  -- 8. the Back button and hint light only for a reachable stop
+  let deadOnly = withView { edNavBack = Seq.singleton (NavStop Nothing origin Nothing) }
+  check "dirnav: Back is not offered when no stop on the trail can be reached"
+    (not (navCanBack deadOnly) && navCanBack eDocs
+     && "Back" `notElem` map hintLabel (hintItems deadOnly) && "Back" `elem` map hintLabel (hintItems eDocs))
+  -- 2. the OSC 7 host, and follow replacing follow
+  check "dirnav: local hosts: none, localhost, this machine (short or long)"
+    (isLocalHost "box" "" && isLocalHost "box" "localhost" && isLocalHost "box" "BOX.lan"
+     && isLocalHost "box.lan" "box" && not (isLocalHost "box" "remote.example") && not (isLocalHost "" "box"))
+  let follow e = e { edConfig = (edConfig e) { cfgFolderFollowTerm = True }, edHostName = "box" }
+      (edSh, effsSh) = update (KCtrlChar '`') (follow withView)
+      tid = head [ t | EffTermSpawn t _ _ _ <- effsSh ]
+      edSh1 = termSpawned tid (100 + tid) "/bin/sh" "/w/proj" edSh
+      osc h p = BS.concat ["\ESC]7;file://", h, p, "\a"]
+      (edR, effsR) = termOutputAt 1.0 tid (osc "remote.example" "/etc") edSh1
+  check "dirnav: a cd on another host is not followed, even to a path that exists here"
+    (null (resolves effsR) && folder edR == "/w/proj" && "remote.example" `T.isInfixOf` edStatus edR)
+  check "dirnav: a cd on this host (by name) is followed"
+    (let (_, effs) = termOutputAt 1.0 tid (osc "box" "/w/other") edSh1 in map (\(f, _, p) -> (f, p)) (resolves effs) == [(ForFollow, "/w/other")])
+  let followTo p e = let (e1, effs) = termOutputAt 1.0 tid (osc "" (BS.pack (map (fromIntegral . fromEnum) p))) e
+                         (_, fg, _) = head (resolves effs)
+                     in fst (dirResolved ForFollow fg (ResolvedDir p) e1)
+      edF2 = followTo "/w/b" (followTo "/w/a" edSh1)
+      edF3 = followTo "/w/c" edF2
+  check "dirnav: follows from a followed folder replace that step instead of stacking"
+    (folder edF3 == "/w/c" && Seq.length (edNavBack edF3) == 1
+     && stopFolders (edNavBack edF3) == ["/w/proj"])
+  check "dirnav: Back from a run of followed folders returns where the user was"
+    (folder (fst (navBack edF3)) == "/w/proj")
+  -- 3. held while the user is busy, then landed
+  let (edC, effsC) = termOutputAt 1.0 tid (osc "" "/w/other") edSh1
+      (_, cg, _) = head (resolves effsC)
+      busy = (pressE (KFn 10 noMods { modShift = True }) edC { edFocus = FEdit })
+      (edHeld, effsHeld) = dirResolved ForFollow cg (ResolvedDir "/w/other") busy
+  check "dirnav: a followed move waits while a context menu is open"
+    (folder edHeld == "/w/proj" && null effsHeld && edFollowPending edHeld == Just "/w/other"
+     && isJust (edCtxMenu edHeld))
+  check "dirnav: it lands when the menu closes"
+    (let (e, effs) = update KEsc edHeld
+     in folder e == "/w/other" && lists effs == ["/w/other"] && isNothing (edFollowPending e))
+  let busyField = foldl (flip pressE) (pressE (KCtrlChar 'l') edC { edFocus = FEdit }) [KChar 'x']
+      (edHeldF, _) = dirResolved ForFollow cg (ResolvedDir "/w/other") busyField
+  check "dirnav: a followed move leaves an open path field and its text alone"
+    (folder edHeldF == "/w/proj" && field edHeldF == Just "~/proj/x" && edFollowPending edHeldF == Just "/w/other")
+  check "dirnav: and lands once the field is closed"
+    (let e = pressE KEsc edHeldF in folder e == "/w/other" && isNothing (field e))
+  check "dirnav: a held move is dropped when following is turned off"
+    (let e = fst (toggleFollowTerm edHeldF) in isNothing (edFollowPending e) && folder (pressE KEsc e) == "/w/proj")
+  -- 8. the menu toggle is the session's, not the saved setting
+  check "dirnav: the menu toggle leaves the config (and so a Settings save) alone"
+    (let (e, _) = toggleFollowTerm withView
+     in followTermOn e && not (cfgFolderFollowTerm (edConfig e)) && edFollowOn e == Just True)

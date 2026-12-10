@@ -267,6 +267,10 @@ Typing latency with a 1500-process tree running in the panel: worst case
     (strips C0/DEL/C1 and invisible format controls, caps to
     `maxTabTitleCells` = 28 with `takeCells`); empty titles fall back to
     the shell basename. Never forwarded to the real terminal's title.
+  - *Directory (`VtCwd host path`)*: OSC 7 `file://host/path`,
+    percent-decoded, control characters refused; sets `tmCwd`,
+    `tmCwdOsc` and `tmCwdHost`. Follow Terminal Folder only follows a
+    host that is this machine (`folder-view.md`, "Terminal coupling").
   - *Notifications (`VtNotify`)*: OSC 9 / OSC 777 pass through
     `sanitizeNotify` (controls stripped, 200-char cap) and a per-terminal
     rate limit (`notifyCooldownS` = 1 s, `tmLastNotify`), then follow
