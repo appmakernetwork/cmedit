@@ -23,6 +23,8 @@ module Cmedit.Dialog
   , mkNewPath
   , mkRename
   , mkConfirm
+  , mkXferDownload
+  , mkXferUpload
   , mkAbout
   , mkMessage
   , mkHelp
@@ -85,6 +87,10 @@ data DialogKind
   | DKAnnoColor      -- ^ Image edit mode's custom colour: one hex field (#rgb or #rrggbb).
   | DKImageResize    -- ^ Image edit mode's Resize dialog: width, height, percent, keep-aspect.
   | DKConfirmReplaceAll
+  | DKXferDownload   -- ^ Download to This Computer: the folder there (kitty file transfer, plan 0050).
+  | DKXferUpload     -- ^ Upload Here: the paths there, into a folder here.
+  | DKXferDrop
+  | DKXferQuit         -- ^ Exit while a file transfer runs: Quit (cancelling it) / Cancel.       -- ^ Files dropped on the folder view: Upload / Cancel.
   | DKRecover        -- ^ Startup: journals from a previous session were found (Recover / Discard / Keep for later).
   | DKSessionChanged
     -- ^ Restore: files moved on disk since the session ended (Latest on Disk /
@@ -223,6 +229,25 @@ mkFilterCmd lastCmd what = Dialog DKFilterCmd "Filter Through Command"
 
 mkConfirm :: DialogKind -> Text -> Text -> [Text] -> Dialog
 mkConfirm kind title msg buttons = Dialog kind title [] [] [] buttons 0 msg False
+
+-- | Download to This Computer: where on the terminal's computer, seeded with
+-- the last folder used (selected, so typing replaces it); @what@ names what
+-- goes.
+mkXferDownload :: Text -> Text -> Dialog
+mkXferDownload dest what = Dialog DKXferDownload "Download to This Computer"
+  [field "Save in:" dest] [] [] ["Download", "Cancel"] 0
+  ("Sends " <> what <> " to the computer your terminal runs on.\n"
+   <> "~ is your home there. A name already there gets a -copy name.\n"
+   <> "The terminal asks you to allow the transfer.") True
+
+-- | Upload Here: paths on the terminal's computer, into @into@ here.
+mkXferUpload :: Text -> Dialog
+mkXferUpload into = Dialog DKXferUpload "Upload from This Computer"
+  [field "Paths:" ""] [] [] ["Upload", "Cancel"] 0
+  ("Into " <> into <> "\n"
+   <> "Paths on the computer your terminal runs on (~ is your home there).\n"
+   <> "Separate them with spaces; quote names that have spaces. Folders\n"
+   <> "come with everything in them. The terminal asks you to allow it.") False
 
 mkAbout :: Text -> Dialog
 mkAbout msg = Dialog DKAbout "About CMeDit" [] [] [] ["OK"] 0 msg False

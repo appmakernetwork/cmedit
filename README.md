@@ -71,6 +71,13 @@ escape sequences and the POSIX `termios` API.
   shows hidden files, and a right click gives the explorer's file menu.
   **View ▸ Folder View** and the explorer's **Open in Folder View** open one
   on demand; `folder-view = false` turns it off.
+- **File transfer over the terminal** (kitty 0.30+, its OSC 5113 protocol):
+  **Download to This Computer…** and **Upload Here…** on the folder view's and
+  the explorer's right-click menus copy files and folders between the machine
+  CMeDit runs on and the one kitty runs on, even over ssh; dropping files from
+  the desktop onto the folder view offers to upload them. Streamed in chunks
+  with zlib, never overwriting (`-copy` names), Esc cancels. Not offered on
+  other terminals.
 - **Safe file opening**: binary files are detected and refused with a clear
   message instead of being decoded into junk (which used to hang on large
   blobs), files above a size cap are refused up front, and legitimately large
@@ -658,13 +665,15 @@ are in [`docs/architecture/`](docs/architecture/README.md).
 | `Cmedit.QuickOpen` | Ctrl+P go-to-file picker: fuzzy matcher + ranked-list model |
 | `Cmedit.DirView` | The folder view's pure model: listing, selection, tile grid geometry, breadcrumbs, header hit-testing, search over the Ctrl+P matcher |
 | `Cmedit.DirOverlay` | The folder view's pictures (driver state): kitty uploads and per-tile placements, sixel tiles with damage, thumbnail wants and LRU cache |
+| `Cmedit.FileXfer` | kitty's file transfer protocol (OSC 5113), pure: bounded command codec, unpadded base64, terminal-side path sanitising, dropped-path and path-list parsing, streamed zlib bodies, the hub's transfer state |
+| `Cmedit.XferEngine` | File transfer sessions as a background job: Download to This Computer (scan, name probing, windowed chunked streaming) and Upload Here (listing, safe placement, temporary then rename), cancel, progress |
 | `Cmedit.Icons` | Bundled SVG icon library (folder, parent, one per file family), name → kind classifier, rasterised icons, cell-glyph fallbacks |
 | `Cmedit.Thumb` | Fast thumbnails: JPEG at 1/8 DCT scale (progressive AC scans skipped), first interlace pass of PNG, row/column-sampled BMP/PNM, SVG straight at size |
 | `Cmedit.Regex` | From-scratch linear-time regex engine — Thompson NFA / Pike VM (for regex search) |
 | `Cmedit.Syntax` | Per-language lexers (one token per character) |
 | `Cmedit.Csv` | CSV parse/serialise + spreadsheet table model |
 | `Cmedit.Inflate` | Hand-rolled DEFLATE (RFC 1951), shared by PNG and PDF's compressed streams |
-| `Cmedit.Deflate` | Hand-rolled RFC 1950 zlib + DEFLATE compressor (constant Huffman code, sent as a dynamic block) for kitty `o=z` graphics transport |
+| `Cmedit.Deflate` | Hand-rolled RFC 1950 zlib + DEFLATE compressor (constant Huffman code, sent as a dynamic block) for kitty `o=z` graphics transport, and sync-flushed pieces for streamed file transfer |
 | `Cmedit.Image` | From-scratch BMP/PNM/GIF/PNG/JPEG (baseline+progressive)/WebP (VP8L+VP8) decoders + image→cell scaler |
 | `Cmedit.ImageEncode` | From-scratch PNG and baseline JPEG encoders (RGBA in, file bytes out) for saving and copying pictures |
 | `Cmedit.ImageEdit` | The image view's edit mode: annotation model, crop sessions and snapshots, one undo/redo history, tools, toolbar and crop bar layout, drawing through the rasteriser, flattening for save/copy |

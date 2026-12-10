@@ -50,6 +50,7 @@ import XmlNsSpec (xmlNsSpec)
 import IconsSpec (iconsSpec)
 import ThumbSpec (thumbSpec)
 import DirViewSpec (dirViewSpec)
+import FileXferSpec (fileXferSpec)
 import DocLayoutSpec (docLayoutSpec)
 import DocxDrawSpec (docxDrawSpec)
 import DocxChartSpec (docxChartSpec)
@@ -10497,6 +10498,7 @@ main = do
   iconsSpec check
   thumbSpec check
   dirViewSpec check
+  fileXferSpec check
   docLayoutSpec check
   docxDrawSpec check
   docxChartSpec check

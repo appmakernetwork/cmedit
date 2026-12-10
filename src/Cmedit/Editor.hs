@@ -88,6 +88,15 @@ module Cmedit.Editor
   , docName
   , dirViewDisabledActions
   , handleDirViewKey
+    -- * File transfer over the tty (kitty, plan 0050)
+  , xferAvailable
+  , xferNeedsKitty
+  , setXferCaps
+  , xferStarted
+  , xferStatus
+  , xferDone
+  , xferDropOffer
+  , xferEscCancels
     -- * Formatted RTF view
   , RtfDoc(..)
   , toggleRtf
@@ -629,6 +638,7 @@ import Cmedit.ConfigFile
   , maxRecentEntries, maxHistoryEntries, SessionSummary(..) )
 import Cmedit.Menu
 import Cmedit.Dialog
+import Cmedit.FileXfer (XferUi(..), parsePastePaths, parsePathList, remoteDest, maxDropPaths)
 import Cmedit.Browser (Browser(..), FileNode(..), Entry)
 import qualified Cmedit.Browser as Br
 import Cmedit.Search
@@ -1910,7 +1920,7 @@ runActionCore a ed0 =
      -- them from any view (it opens their files), not only from text.
      else if a `elem` [MANextProblem, MAPrevProblem] && termProblemsAvailable ed
        then problemJump (if a == MANextProblem then 1 else -1) ed
-     else if a == MAExit then termQuitGate ed
+     else if a == MAExit then xferQuitGate ed
      else if edFocus ed == FTerm && a == MACopy then termCopy ed
      else if edFocus ed == FTerm && a == MAPaste then (ed, [EffPaste])
      else if bufferlessImage (edImage ed) && a `elem` pictureActions
@@ -2344,6 +2354,12 @@ dispatchKey (KReply _) ed = noEff ed
 -- The explorer's right-click menu captures everything while it is up.
 dispatchKey key ed
   | Just cm <- edCtxMenu ed = handleCtxMenuKey key cm ed
+-- A transfer over the tty runs in the background (plan 0050): Esc in the
+-- folder view or the explorer cancels it, unless something closer takes the
+-- Esc ('xferEscCancels', which is also when the hint bar offers it; a click
+-- on that hint arrives here through 'hintPressAt').
+dispatchKey KEsc ed
+  | xferEscCancels ed = xferCancel ed
 -- An image edit drag owns the mouse until the button comes up, wherever the
 -- pointer goes (over the toolbar, the explorer, the bars): nothing else may
 -- open, focus or scroll mid-stroke. A fresh left press means the release
@@ -2998,6 +3014,8 @@ cancelDialog ed =
   in case dlgKind <$> edDialog ed of
        -- The explorer's file-management prompts hand focus back to the panel.
        Just k | k `elem` [DKNewPath, DKRename, DKConfirmDelete] -> backToExplorer base
+              | k `elem` [DKXferDownload, DKXferUpload, DKXferDrop] ->
+                  backToExplorer base { edXfer = (edXfer base) { xuTargets = [], xuDrop = [] } }
        -- Esc out of the recovery prompt is "Keep for later": the journals are
        -- untouched (nothing has adopted them), and the offer is dropped so the
        -- buffers it was holding are not retained for the whole session.
@@ -3072,6 +3090,36 @@ dispatchDialog kind btn d ed = case kind of
           in (backToExplorer (closeDialog ed1), [EffDeletePaths ps])
         [] -> noEff (backToExplorer (closeDialog ed))
     | otherwise -> noEff (backToExplorer (cancelDialog ed))
+  DKXferDownload
+    | btn == 0 -> case remoteDest (T.unpack (fieldValue 0 d)) of
+        Left msg -> noEff ed { edStatus = T.pack msg }
+        Right dest ->
+          let x = edXfer ed
+              ed1 = ed { edXfer = x { xuDest = T.copy (fieldValue 0 d), xuTargets = [] } }
+          in if null (xuTargets x) then noEff (backToExplorer (cancelDialog ed1))
+             else (backToExplorer (closeDialog ed1), [EffXferDownload (xuTargets x) dest])
+    | otherwise -> noEff (cancelDialog ed)
+  DKXferUpload
+    | btn == 0 -> case parsePathList (fieldValue 0 d) of
+        Left msg -> noEff ed { edStatus = T.pack msg }
+        Right [] -> noEff ed { edStatus = "Type the paths to upload, such as ~/Pictures/photo.jpg" }
+        Right ps
+          | length ps > maxDropPaths ->
+              noEff ed { edStatus = T.pack ("At most " ++ show maxDropPaths ++ " paths at a time") }
+          | otherwise -> (backToExplorer (closeDialog ed), [EffXferUpload ps (xuInto (edXfer ed))])
+    | otherwise -> noEff (cancelDialog ed)
+  DKXferQuit
+    | btn == 0 ->
+        -- the cancel goes out while the screen is live; the exit then only
+        -- waits briefly for the terminal to acknowledge it (App.xferShutdown)
+        let (ed1, effs1) = xferCancel (closeDialog ed)
+            (ed2, effs2) = termQuitGate ed1
+        in (ed2, effs1 ++ effs2)
+    | otherwise -> noEff (cancelDialog ed)
+  DKXferDrop
+    | btn == 0, ps@(_ : _) <- xuDrop (edXfer ed) ->
+        (backToExplorer (closeDialog ed { edXfer = (edXfer ed) { xuDrop = [] } }), [EffXferUpload ps (xuInto (edXfer ed))])
+    | otherwise -> noEff (cancelDialog ed)
   DKFind
     | btn == 0 -> noEff (doFind (closeDialog (storeSearch d ed)))
     | otherwise -> noEff (cancelDialog ed)
@@ -4071,7 +4119,7 @@ ctxEntriesFor ed n
          , CtxItem "New File or Folder\x2026" "Ins" CxNew
          , CtxItem "Rename\x2026" "F2" CxRename
          , CtxItem "Delete\x2026" "Del" CxDelete
-         , CtxSep ] ++ copyItems
+         , CtxSep ] ++ xferGroup ed True (Just "Upload into Folder\x2026") ++ copyItems
   | otherwise =
       [ CtxItem "Open" "Enter" CxOpen ]
       ++ [ CtxItem "Reload from Disk" "" CxReload | isJust (fileMarkFor ed (fnPath n)) ]
@@ -4080,7 +4128,7 @@ ctxEntriesFor ed n
          , CtxItem "Rename\x2026" "F2" CxRename
          , CtxItem "Duplicate" "" CxDuplicate
          , CtxItem "Delete\x2026" "Del" CxDelete
-         , CtxSep ] ++ copyItems
+         , CtxSep ] ++ xferGroup ed True (Just "Upload Here\x2026") ++ copyItems
   where
     copyItems = [ CtxItem "Copy Path" "" CxCopyPath
                 , CtxItem "Copy Relative Path" "" CxCopyRelPath ]
@@ -4206,6 +4254,9 @@ runCtxAction act ed = case (edExplorer ed, explorerSelectedNode ed) of
       CxCopyPath    -> copied path
       CxCopyRelPath -> copied (maybe path (\r -> makeRelative r path) (explorerRoot ed))
       CxFolderView  -> openFolderView path ed
+      CxDownload    -> noEff (xferDownloadPrompt [(path, fnIsDir n)] ed)
+      CxUpload      -> noEff (maybe ed (\d -> xferUploadPrompt d ed) (explorerTargetDir ed))
+      CxXferCancel  -> xferCancel ed
       _             -> noEff ed
   _ -> noEff ed
 
@@ -4357,6 +4408,7 @@ handleDirViewKey key dv ed
       KCtrlShiftChar _ -> handleEditKey key ed
       KAltChar _       -> handleEditKey key ed
       KFn _ _          -> handleEditKey key ed
+      KPaste t | Just r <- dirDropPaste t dv ed -> r
       _                -> noEff ed
   where
     g = dirGrid ed dv
@@ -4543,7 +4595,7 @@ dirCtxEntries ed dv onTile
       [ CtxItem "Open" "Enter" CxOpen
       , CtxSep
       , CtxItem "Delete\x2026" "Del" CxDelete
-      , CtxSep ] ++ copyItems
+      , CtxSep ] ++ xferGroup ed True Nothing ++ copyItems
   | otherwise = case DV.dvSelected dv of
       Just e | onTile, deParent e -> [ CtxItem "Open" "Enter" CxOpen ]
       Just e | onTile, deIsDir e ->
@@ -4552,7 +4604,7 @@ dirCtxEntries ed dv onTile
           , CtxItem "New File or Folder\x2026" "Ins" CxNew
           , CtxItem "Rename\x2026" "F2" CxRename
           , CtxItem "Delete\x2026" "Del" CxDelete
-          , CtxSep ] ++ copyItems
+          , CtxSep ] ++ xferGroup ed True (Just "Upload into Folder\x2026") ++ copyItems
       Just e | onTile ->
           [ CtxItem "Open" "Enter" CxOpen ]
           ++ [ CtxItem "Reload from Disk" "" CxReload | isJust (fileMarkFor ed (dePath e)) ]
@@ -4561,17 +4613,130 @@ dirCtxEntries ed dv onTile
           ++ [ CtxItem "Rename\x2026" "F2" CxRename
              , CtxItem "Duplicate" "" CxDuplicate
              , CtxItem "Delete\x2026" "Del" CxDelete
-             , CtxSep ] ++ copyItems
+             , CtxSep ] ++ xferGroup ed True Nothing ++ copyItems
       _ ->
           [ CtxItem "New File or Folder\x2026" "Ins" CxNew
           , CtxItem "Refresh" "F5" CxRefresh
           , CtxItem (if dvShowHidden dv then "Hide Hidden Files" else "Show Hidden Files") "." CxToggleHidden
           , CtxItem "Search in Folder\x2026" "/" CxSearchFolder
-          , CtxSep
-          , CtxItem "Copy Path" "" CxCopyPath ]
+          , CtxSep ] ++ xferGroup ed False (Just "Upload Here\x2026") ++
+          [ CtxItem "Copy Path" "" CxCopyPath ]
   where
     copyItems = [ CtxItem "Copy Path" "Ctrl+C" CxCopyPath
                 , CtxItem "Copy Relative Path" "" CxCopyRelPath ]
+
+------------------------------------------------------------------------------
+-- File transfer over the tty (kitty's OSC 5113, plan 0050). The sessions run
+-- in the driver ("Cmedit.XferEngine"); the hub has the menu rows, the
+-- dialogs, Esc, the paste of dropped files and the driver's callbacks.
+
+-- | The terminal speaks kitty's file transfer protocol (the driver mirrors
+-- 'Cmedit.Caps.supportsFileTransfer'; never true on a silent terminal).
+xferAvailable :: Editor -> Bool
+xferAvailable = xuOK . edXfer
+
+setXferCaps :: Bool -> Editor -> Editor
+setXferCaps ok ed
+  | xuOK (edXfer ed) == ok = ed
+  | otherwise = ed { edXfer = (edXfer ed) { xuOK = ok } }
+
+-- | A context menu's transfer rows and the separator after them: nothing
+-- when the terminal cannot transfer, Cancel Transfer while one runs, else
+-- Download (when @down@) and the upload row labelled @up@.
+xferGroup :: Editor -> Bool -> Maybe Text -> [CtxEntry]
+xferGroup ed down up
+  | not (xferAvailable ed) = []
+  | xuBusy (edXfer ed) = [ CtxItem "Cancel Transfer" "Esc" CxXferCancel, CtxSep ]
+  | null rows = []
+  | otherwise = rows ++ [CtxSep]
+  where
+    rows = [ CtxItem "Download to This Computer\x2026" "" CxDownload | down ]
+           ++ [ CtxItem l "" CxUpload | Just l <- [up] ]
+
+-- | Download to This Computer: ask where, for these (path, is a folder).
+xferDownloadPrompt :: [(FilePath, Bool)] -> Editor -> Editor
+xferDownloadPrompt targets ed
+  | not (xferAvailable ed) = ed { edStatus = xferNeedsKitty }
+  | xuBusy (edXfer ed) = ed { edStatus = "A transfer is already running (Esc cancels it)" }
+  | null targets = ed { edStatus = "Nothing selected to download" }
+  | otherwise = openDialog (mkXferDownload (xuDest (edXfer ed)) what)
+                  ed { edXfer = (edXfer ed) { xuTargets = map fst targets } }
+  where
+    what = case targets of
+      [(p, isDir)] -> T.pack (takeFileName p) <> (if isDir then " and everything in it" else "")
+      _ -> let n = length targets
+               nd = length (filter snd targets)
+           in T.pack (show n) <> " items" <> (if nd > 0 then " (folders with everything in them)" else "")
+
+-- | Upload Here: ask for the paths on the terminal's computer.
+xferUploadPrompt :: FilePath -> Editor -> Editor
+xferUploadPrompt into ed
+  | not (xferAvailable ed) = ed { edStatus = xferNeedsKitty }
+  | xuBusy (edXfer ed) = ed { edStatus = "A transfer is already running (Esc cancels it)" }
+  | otherwise = openDialog (mkXferUpload (T.pack into)) ed { edXfer = (edXfer ed) { xuInto = into } }
+
+xferNeedsKitty :: Text
+xferNeedsKitty = "Transfers need kitty 0.30 or later as the terminal"
+
+-- | Exit with a transfer running asks first (like running commands in the
+-- terminal panel do, which are asked about next).
+xferQuitGate :: Editor -> (Editor, [Effect])
+xferQuitGate ed
+  | xuBusy (edXfer ed) && not (xuCancelling (edXfer ed)) =
+      noEff (openDialog (mkConfirm DKXferQuit "File Transfer"
+               "A file transfer is running. Quitting stops it. Quit anyway?" ["Quit", "Cancel"]) ed)
+  | otherwise = termQuitGate ed
+
+-- | Ask the running transfer to stop (Esc, Cancel Transfer). Once asked,
+-- Esc is an ordinary Esc again until the session ends.
+xferCancel :: Editor -> (Editor, [Effect])
+xferCancel ed
+  | not (xuBusy (edXfer ed)) || xuCancelling (edXfer ed) = noEff ed
+  | otherwise = ( ed { edStatus = "Cancelling the transfer\x2026"
+                     , edXfer = (edXfer ed) { xuCancelling = True } }
+                , [EffXferCancel] )
+
+-- | A paste in the folder view that is nothing but absolute paths: what
+-- dropping files from the desktop on the terminal types. With a terminal
+-- that transfers, the driver checks whether they exist here; only if none
+-- does is an upload offered ('xferDropOffer'). Anything else is no drop.
+dirDropPaste :: Text -> DirView -> Editor -> Maybe (Editor, [Effect])
+dirDropPaste t dv ed
+  | not (xferAvailable ed) = Nothing
+  | otherwise = case parsePastePaths t of
+      Nothing -> Nothing
+      Just ps
+        | xuBusy (edXfer ed) -> Just (noEff ed { edStatus = "A transfer is already running (Esc cancels it)" })
+        | otherwise -> Just (ed, [EffXferDropCheck ps (dvPath dv)])
+
+-- | Driver callback: dropped paths that are not on this machine. Asks once.
+xferDropOffer :: [String] -> FilePath -> Editor -> Editor
+xferDropOffer ps into ed
+  | isJust (edDialog ed) || xuBusy (edXfer ed) || null ps = ed
+  | otherwise =
+      let n = length ps
+          names = T.intercalate ", " (map (T.pack . takeFileName . dropWhileEnd' ) (take 3 ps))
+                  <> (if n > 3 then ", \x2026" else "")
+          msg = "Upload " <> T.pack (show n) <> (if n == 1 then " file" else " files") <> " here?\n"
+                <> names <> "\nfrom the computer your terminal runs on, into " <> T.pack into
+          -- closing it returns the keys to the folder view the drop landed on
+          fromDir = edFocus ed == FEdit && isJust (edDirView ed)
+      in setFocus 0 (mkConfirm DKXferDrop "Upload" msg ["Upload", "Cancel"]) `openDialog`
+           ed { edXfer = (edXfer ed) { xuDrop = map (T.unpack . T.copy . T.pack) ps, xuInto = into }
+              , edOpsFromDir = fromDir }
+  where dropWhileEnd' = reverse . dropWhile (== '/') . reverse
+
+-- | Driver callbacks: a session started, progress, the end.
+xferStarted :: Text -> Editor -> Editor
+xferStarted msg ed = ed { edXfer = (edXfer ed) { xuBusy = True, xuCancelling = False }, edStatus = msg }
+
+xferStatus :: Text -> Editor -> Editor
+xferStatus msg ed
+  | xuBusy (edXfer ed) = ed { edStatus = msg }
+  | otherwise = ed
+
+xferDone :: Bool -> Text -> Editor -> Editor
+xferDone _ok msg ed = ed { edXfer = (edXfer ed) { xuBusy = False, xuCancelling = False }, edStatus = msg }
 
 -- | Open the folder view's context menu at a screen cell; @onTile@ says the
 -- press was on the selected tile (else it is the folder's menu).
@@ -4641,6 +4806,9 @@ runDirCtxAction act dv ed0 =
        CxCopyRelPath
          | multi     -> (ed, [EffCopy (T.intercalate "\n" [ T.pack (makeRelative base (dePath e)) | e <- marked ])])
          | otherwise -> copied (makeRelative base target)
+       CxDownload    -> noEff (xferDownloadPrompt (opsDeleteTargets ed) ed)
+       CxUpload      -> noEff (maybe ed (\d -> xferUploadPrompt d ed) (explorerTargetDir ed))
+       CxXferCancel  -> xferCancel ed
        _             -> noEff ed
 
 ------------------------------------------------------------------------------

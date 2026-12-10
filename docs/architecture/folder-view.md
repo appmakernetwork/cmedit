@@ -1,6 +1,6 @@
 # Folder view (icons, thumbnails, breadcrumbs, search)
 
-**Covers:** `src/Cmedit/DirView.hs`, `src/Cmedit/DirOverlay.hs`, `src/Cmedit/Icons.hs`, `src/Cmedit/Thumb.hs`, `test/DirViewSpec.hs`, `test/IconsSpec.hs`, `test/ThumbSpec.hs`, `docs/plans/bench/pty_folderview.py`
+**Covers:** `src/Cmedit/DirView.hs`, `src/Cmedit/DirOverlay.hs`, `src/Cmedit/Icons.hs`, `src/Cmedit/Thumb.hs`, `test/DirViewSpec.hs`, `test/IconsSpec.hs`, `test/ThumbSpec.hs`, `docs/plans/bench/pty_folderview.py`; file transfer: `src/Cmedit/FileXfer.hs`, `src/Cmedit/XferEngine.hs`, `test/FileXferSpec.hs`, `docs/plans/bench/pty_transfer.py`
 
 A folder shown in the text area as a document: a header bar (breadcrumbs,
 search field, zoom buttons), a counts line, and a grid of tiles, each an
@@ -254,3 +254,110 @@ icon or a thumbnail over the file's name. Plan 0047. Pixel terminals only
   `iconKindFor` classifies by name, then extension, case-insensitively.
 - `Cmedit.Thumb` decodes at the smallest scale the format allows (see its
   header for per-format paths and measurements) and never upscales.
+
+## File transfer over the tty (`Cmedit.FileXfer`, `Cmedit.XferEngine`; plan 0050)
+
+kitty's file transfer protocol (OSC 5113, what `kitten transfer` speaks)
+moves files between this machine and the one the terminal runs on, over the
+tty alone (useful over ssh). Protocol terms are the client's: `ac=send` is
+our **Download to This Computer…**, `ac=receive` our **Upload Here…** /
+**Upload into Folder…**.
+
+- **Gating ("probe, reply, fold").** Only an XTVERSION reply of kitty 0.30 or
+  later (`Caps.supportsFileTransfer` on `tcVersion`) turns it on (0.24-0.29
+  have the protocol but reject unpadded base64 and mangle names, so every
+  transfer would fail);
+  `applyReplyIO` mirrors it into `edXfer.xuOK` (`setXferCaps`), and
+  `startXfer` checks it again in the driver. Without it the menu rows and
+  the drop offer do not exist and no OSC 5113 byte is ever written (a silent
+  terminal would print it). tmux passthrough is not attempted (tmux answers
+  XTVERSION as itself, so the rows simply do not appear).
+- **Hub.** `xferGroup` adds the rows (or one **Cancel Transfer** while a
+  session runs) to the folder view's context menu (`dirCtxEntries`: tiles
+  and multi-selection download, a folder tile also uploads into itself, the
+  empty grid uploads here) and the explorer's (`ctxEntriesFor`). Dialogs:
+  `DKXferDownload` (destination there, seeded from `xuDest`, remembered for
+  the session, default `~/Downloads/`, normalised by `remoteDest`),
+  `DKXferUpload` (paths there, `parsePathList`: shell quoting, `~`,
+  `file://`), `DKXferDrop` (the drop offer). Targets are snapshotted in
+  `xuTargets` / `xuInto` / `xuDrop` when the dialog opens.
+  `EditorState.xferEscCancels` gives Esc to a running session only in the
+  folder view (the active document, grid holding the keys: no marks, no
+  search) or the explorer, with no dialog, menu or completion up, and not
+  once cancelling (`xuCancelling`); the hint bar shows `Esc StopTransfer`
+  on exactly that predicate. The Esc clause sits in `dispatchKey` after the
+  context-menu clause, so a click on the hint (`hintPressAt` re-dispatches
+  `KEsc`) cancels too; elsewhere Esc is that place's own. Exit with a
+  session running asks first (`DKXferQuit`, `xferQuitGate` before the
+  terminal panel's gate) and sends the cancel while the screen is live.
+  New effects:
+  `EffXferDownload`, `EffXferUpload`, `EffXferCancel`, `EffXferDropCheck`;
+  callbacks `xferStarted` / `xferStatus` / `xferDone` / `xferDropOffer`.
+- **Drop to upload.** A bracketed paste in the folder view that is nothing
+  but absolute paths (`parsePastePaths`: several lines are first one raw
+  path each, as kitty pastes drops; else quoted, backslash-escaped,
+  `file://` URIs percent-decoded; at most `maxDropPaths`) asks
+  the driver (`EffXferDropCheck`) whether they exist here; only if none
+  does is "Upload N files here?" offered. Paths that exist here are the
+  user's own paste and are left alone.
+- **Replies** are cut out in `Input.parseStringSeq` on the exact prefix
+  `ESC ] 5113 ;` and read in bulk (`parseXferReply`: chunked, BEL or ST,
+  a stall of `xferByteDelayMs` or a payload past `xferReplyMax` becomes a
+  non-empty `KUnknown`, never the EOF sentinel), as `KReply
+  (TrFileTransfer payload)`. While a session is live the reader's source
+  is wrapped in `Input.stretchWaits` (`xferEscWaitMs`, 250 ms): a reply's
+  ESC followed by a stall (ssh) would otherwise read as the Esc key, which
+  cancels, followed by the base64 as typing. The reader thread routes them straight to the
+  session (`routeXferReply` into a bounded `TBQueue`, back-pressure on the
+  reader; dropped when no session is live) instead of the key queue.
+- **Engine** (`XferEngine`, a `JXfer` job): one session at a time, keyed by
+  a fresh id. It never touches the tty: commands go out as `XmOut` on
+  `xdOut`, which the event loop writes between frames (`xferPump`, at most
+  `xferWriteBudget` per pass, so typing stays live); progress as `XmStatus`
+  (4 Hz, "Downloading i/n name · done of total · rate · Esc cancels"); the
+  end as `XmDone`, which re-lists and selects. Status and end carry the
+  session's generation (`xdGen`): a stale end, folded in after a new
+  session started, only re-lists. Esc sets `xdCancel`; the session sends
+  `ac=cancel` and waits (bounded) for CANCELED. A session-level error
+  sends `cancel` without waiting (kitty would hold the session until its
+  own timeout). On exit a live session is cancelled and its output drained
+  for at most `xferShutdownSecs` (2 s).
+- **Download**: scan (top-level links followed; inner links sent as links;
+  specials and non-UTF-8 names skipped and counted; `maxXferEntries`), wait
+  for permission, probe each top-level name there with data-less `file`
+  commands (kitty answers STARTED with the size or -1, EISDIR on a folder,
+  and creates nothing) through the `duplicateName` series (the status says
+  so), then stream; a file is opened before its `file` command goes out, so
+  an unreadable one makes nothing there:
+  folders, links (`path:target`), files in 4096-byte chunks, zlib-streamed
+  (`zFeed`: sync-flushed pieces from `Deflate.deflateSyncPiece`, stored
+  when that is smaller) above 4096 bytes. At most `sendWindow` (512 KiB)
+  of uncompressed data is unacknowledged (kitty's PROGRESS); a file is read
+  a piece at a time, never whole, and no more once kitty reports an error
+  for it. A read error part way ends the file there (the protocol cannot
+  drop one file of a session) and says a partial copy may be left.
+- **Upload**: `receive` with the specs, permission, the listing (ids,
+  parents, types, sizes; `maxXferEntries`), then `planUpload`: top-level
+  names avoid local ones (`freeLocal`, never overwrite), everything below
+  goes by the parent chain with `safeEntryName` (one component, no `..`,
+  separators or controls); what does not place is skipped and counted.
+  Each file arrives in a temporary beside its target, created exclusively
+  (`openBinaryTempFileWithDefaultPermissions`, `.name….cmedit-part`; removed
+  on failure, cancel, exception or kill), and is renamed into place (mtime
+  and the owner-exec bit applied); a dangling symlink counts as a taken
+  name (`pathTaken`). Uncompressed data is checked against the listed
+  size: more than listed cancels the session at once (nothing past the
+  promise reaches the disk), less fails the file. zlib is asked for only
+  up to `maxZipUpload` (the compressed body is buffered, inflated with
+  `inflateDyn` and checked against the size and Adler-32). Listings are
+  capped: `maxXferEntries`, names over 4096 bytes skipped,
+  `maxListingBytes` in all. Any error kitty
+  reports on a file ends its session, so the engine stops there and says
+  how many arrived.
+- **Known limits.** kitty writes downloads in place, so a cancelled download
+  can leave a partial file on that machine. Upload skips symbolic links,
+  copies hard links, does not restore folder mtimes. rsync (delta) mode and
+  tmux passthrough are not implemented. Verified against our emulation of
+  kitty (`pty_transfer.py`, `FileXferSpec`) and, outside the repository,
+  against kitty's own `file_transmission.py` (master and 0.30.0) driven
+  through the same scenarios (plan 0050).

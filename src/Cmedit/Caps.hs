@@ -20,6 +20,7 @@ module Cmedit.Caps
   , isDarkRgb
   , supportsUndercurl
   , supportsKittyAnim
+  , supportsFileTransfer
   , repProbeResult
   ) where
 
@@ -160,6 +161,28 @@ supportsUndercurl v =
 -- placement-swap animation instead, which needs only the static protocol.
 supportsKittyAnim :: String -> Bool
 supportsKittyAnim v = "kitty" `isPrefixOf` map toLower v
+
+-- | Does this XTVERSION reply name a terminal that speaks kitty's file
+-- transfer protocol (OSC 5113) as we speak it? kitty answers
+-- @kitty(0.35.2)@. The protocol arrived in 0.24, but before 0.30.0 (when the
+-- transfer kitten shipped) kitty's decoder rejected unpadded base64 and ran
+-- names through @safe_string@, mangling @~@, spaces and non-ASCII, so every
+-- transfer failed: 0.30.0 is the floor. Nothing else is trusted with it: a terminal
+-- that does not know OSC 5113 would show nothing and never reply, and one
+-- that merely claims kitty in another form is not kitty (plan 0050).
+supportsFileTransfer :: String -> Bool
+supportsFileTransfer v = case stripPrefixCI "kitty(" v of
+  Just rest ->
+    let (maj, r1) = span isDigit rest
+        (mnr, _)  = span isDigit (drop 1 r1)
+    in not (null maj) && take 1 r1 == "." && not (null mnr)
+       && length maj <= 4 && length mnr <= 4
+       && (read maj > (0 :: Int) || read mnr >= (30 :: Int))
+  Nothing -> False
+  where
+    stripPrefixCI pre s
+      | map toLower (take (length pre) s) == pre = Just (drop (length pre) s)
+      | otherwise = Nothing
 
 -- | Interpret a DECXCPR reply as the outcome of 'Cmedit.Ansi.repProbe': the
 -- probe homes the cursor, prints two spaces and asks for two repeats, so on a

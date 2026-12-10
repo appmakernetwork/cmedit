@@ -214,6 +214,12 @@ themes, About/help/manual, and highlighting (`Cmedit.Syntax`).
   ignored Ctrl+PgUp/PgDn although the SVG bar offered `^PgUp`).
 - The image view's `a` hint names the view the key goes to on a pixel
   terminal (`picViewHint`, see `images.md`).
+- While a file transfer runs, the explorer and the folder view show `Esc
+  StopTransfer` exactly when Esc would cancel it (`xferEscCancels`: not
+  with marks or a search to clear first, not once cancelling); the Esc
+  clause is in `dispatchKey`, so the hint is a working button. The
+  context menus swap their transfer rows for **Cancel Transfer**
+  (`folder-view.md`, "File transfer").
 - Check: `test/HintBarSpec.hs`; `docs/plans/bench/pty_hints.py click`,
   `dragown`.
 
