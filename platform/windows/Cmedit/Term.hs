@@ -41,6 +41,11 @@ module Cmedit.Term
   , removeFileSafe
   , removeDirSafe
   , renamePathSafe
+  , renameNoReplaceSafe
+  , FileIdentity
+  , pathIdentity
+    -- * Child processes
+  , killProcessTree
     -- * Private files
   , setPrivateMode
   , setPrivateFileMode
@@ -98,6 +103,7 @@ import System.Directory (doesDirectoryExist, doesFileExist, getFileSize, getTemp
 import System.Environment (lookupEnv)
 import System.IO
 import Text.Read (readMaybe)
+import System.Process (ProcessHandle, terminateProcess)
 
 import Cmedit.TermTypes (PtySignal, PathStat)
 
@@ -140,6 +146,8 @@ foreign import ccall safe "MoveFileExW"
   c_MoveFileExW :: CWString -> CWString -> DWORD -> IO CInt
 foreign import ccall unsafe "GetFullPathNameW"
   c_GetFullPathNameW :: CWString -> DWORD -> CWString -> Ptr CWString -> IO DWORD
+foreign import ccall safe "GetFileInformationByHandle"
+  c_GetFileInformationByHandle :: HANDLE -> Ptr Word8 -> IO CInt
 foreign import ccall safe "GetFileAttributesW"
   c_GetFileAttributesW :: CWString -> IO DWORD
 -- (the RTS keeps a thread's last error across its own switches)
@@ -417,6 +425,50 @@ renamePathSafe from to =
     ok <- c_MoveFileExW f t 1
     when (ok == 0) (winError "renamePath" (Just from))
 
+-- | Rename a file or folder, never replacing (MoveFileExW without
+-- MOVEFILE_REPLACE_EXISTING: a taken name fails with 'AlreadyExists'; a
+-- change of case only of the same file is allowed by Windows itself).
+renameNoReplaceSafe :: FilePath -> FilePath -> IO ()
+renameNoReplaceSafe from to =
+  withLongPath from $ \f -> withLongPath to $ \t -> do
+    ok <- c_MoveFileExW f t 0
+    when (ok == 0) (winError "renamePath" (Just to))
+
+-- | Which file a path names, not following a final reparse point (the
+-- volume serial number and the file index): two paths with the same
+-- identity are the same file.
+data FileIdentity = FileIdentity !Integer !Integer
+  deriving (Eq, Show)
+
+-- | 'Nothing' when nothing is at the path; any other failure is thrown.
+pathIdentity :: FilePath -> IO (Maybe FileIdentity)
+pathIdentity path = withLongPath path $ \p -> do
+  -- no access; share read, write and delete; OPEN_EXISTING;
+  -- FILE_FLAG_BACKUP_SEMANTICS (folders too) | FILE_FLAG_OPEN_REPARSE_POINT
+  h <- c_CreateFileW p 0 7 nullPtr 3 0x02200000 nullPtr
+  if h == invalidHandle
+    then do
+      code <- c_GetLastError
+      if code == 2 || code == 3 then pure Nothing else winErrorCode code "pathIdentity" (Just path)
+    else (`finally'` c_CloseHandle h) $ allocaBytes 52 $ \info -> do
+      ok <- c_GetFileInformationByHandle h info
+      if ok == 0 then winError "pathIdentity" (Just path) else do
+        vol <- peekByteOff info 28 :: IO Word32
+        hi <- peekByteOff info 44 :: IO Word32
+        lo <- peekByteOff info 48 :: IO Word32
+        pure (Just (FileIdentity (toInteger vol) (toInteger hi * 4294967296 + toInteger lo)))
+  where
+    finally' act cleanup = do
+      r <- try act
+      _ <- cleanup
+      either (\e -> throwIO (e :: SomeException)) pure r
+
+-- | Stop a child process. Windows has no process groups to signal: this
+-- ends git itself ('terminateProcess'); a process it started of its own
+-- (none, with the filters and hooks the badges switch off) would live on.
+killProcessTree :: ProcessHandle -> IO ()
+killProcessTree ph = () <$ (try (terminateProcess ph) :: IO (Either SomeException ()))
+
 -- | A path as the wide-character calls take it. Past MAX_PATH a path needs
 -- the extended-length prefix (as "System.Directory" adds it), and a
 -- prefixed path is taken literally: no relative parts, no forward slashes,
@@ -432,7 +484,8 @@ winLongPath p
   | "\\\\?\\" `isPrefixOf` p || "\\\\.\\" `isPrefixOf` p = pure p
   | otherwise = do
       full <- fullPathName p
-      pure $ if utf16Len full < 248 then full else case full of
+      pure $ if "\\\\?\\" `isPrefixOf` full || "\\\\.\\" `isPrefixOf` full || utf16Len full < 248
+        then full else case full of
         (d : ':' : '\\' : _) | isAlpha d -> "\\\\?\\" ++ full
         ('\\' : '\\' : rest) -> "\\\\?\\UNC\\" ++ rest
         _ -> full
@@ -471,7 +524,7 @@ winErrorCode code loc path = ioError (IOError Nothing ty loc msg Nothing path)
       183 -> (AlreadyExists, "already exists")
       123 -> (InvalidArgument, "the name is not valid")
       206 -> (InvalidArgument, "the name is too long")
-      267 -> (InappropriateType, "not a folder")
+      267 -> (InappropriateType, "the folder name is not valid, or it is not a folder")
       _   -> (OtherError, "Windows error " ++ show code)
 
 -- | Restrict a path to its owner. A no-op here: Windows has no POSIX mode

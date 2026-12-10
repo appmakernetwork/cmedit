@@ -28,6 +28,8 @@ module Cmedit.InlineEdit
   , ieSelectAll
   , ieCutSelection
   , ieSetCaret
+  , ieKillToStart
+  , ieKillToEnd
   , cleanPaste
     -- * The edit
   , IETarget(..)
@@ -38,6 +40,11 @@ module Cmedit.InlineEdit
   , ieText
   , ieIsNew
   , ieOldName
+  , ieRestoreOriginal
+  , phantomPath
+  , ieUnchanged
+  , RenameCheck(..)
+  , renameCheck
   , stemEnd
     -- * Names
   , validateName
@@ -171,6 +178,20 @@ ieCutSelection = replaceSel T.empty
 ieSetCaret :: Int -> IEField -> IEField
 ieSetCaret = moveTo False
 
+-- | Ctrl+U: everything before the caret goes (with a selection, the
+-- selection).
+ieKillToStart :: IEField -> IEField
+ieKillToStart f
+  | ieHasSelection f = replaceSel T.empty f
+  | otherwise = replaceSel T.empty f { iefAnchor = 0 }
+
+-- | Ctrl+K: everything after the caret goes (with a selection, the
+-- selection).
+ieKillToEnd :: IEField -> IEField
+ieKillToEnd f
+  | ieHasSelection f = replaceSel T.empty f
+  | otherwise = replaceSel T.empty f { iefAnchor = T.length (iefText f) }
+
 -- | Pasted text for a one-line name: line breaks, tabs and other control
 -- characters dropped.
 cleanPaste :: Text -> Text
@@ -204,6 +225,7 @@ data InlineEdit = InlineEdit
   , ieNote    :: !Text            -- ^ Why the last commit was refused ("" when none).
   , ieBusy    :: !Bool            -- ^ Committed: the driver is carrying it out ('Cmedit.Editor.inlineCommitted' / 'inlineRefused' answer).
   , ieRestore :: !(Maybe FilePath) -- ^ A new item's: the tile selected before it, selected again on cancel.
+  , ieOrig    :: !IEField         -- ^ The field as the edit began (Ctrl+Z; "unchanged" is judged against its text).
   } deriving (Eq, Show)
 
 -- | Rename the item at @path@ (its name is the field): a file's stem is
@@ -212,7 +234,8 @@ newRenameEdit :: Int -> FilePath -> FilePath -> Bool -> InlineEdit
 newRenameEdit doc dir path isDir =
   let name = T.pack (takeFileName path)
       end = if isDir then T.length name else stemEnd name
-  in InlineEdit doc dir (IERename path) path isDir (mkIEField name (0, end)) "" False Nothing
+      f = mkIEField name (0, end)
+  in InlineEdit doc dir (IERename path) path isDir f "" False Nothing f
 
 -- | Name a new file or folder, @name@ suggested (its stem selected), shown
 -- at the placeholder tile @path@.
@@ -220,7 +243,45 @@ newCreateEdit :: Int -> FilePath -> FilePath -> Bool -> Maybe FilePath -> Inline
 newCreateEdit doc dir path isDir restore =
   let name = T.pack (takeFileName path)
       end = if isDir then T.length name else stemEnd name
-  in InlineEdit doc dir IENew path isDir (mkIEField name (0, end)) "" False restore
+      f = mkIEField name (0, end)
+  in InlineEdit doc dir IENew (phantomPath path) isDir f "" False restore f
+
+-- | The placeholder tile's path for a new item at @path@: the path and a
+-- NUL, a name no file can have, so a file of that name appearing in the
+-- folder meanwhile is a tile of its own and nothing (thumbnails, Quick
+-- Look, a re-listing) mistakes the placeholder for it.
+phantomPath :: FilePath -> FilePath
+phantomPath path = path ++ "\0"
+
+-- | Ctrl+Z: the name as it was when the edit began, selected the same way.
+ieRestoreOriginal :: InlineEdit -> InlineEdit
+ieRestoreOriginal ie = ie { ieField = ieOrig ie, ieNote = "" }
+
+-- | Is the name still the one the edit began with? (Compared as the field's
+-- text, so a name the file system holds in bytes that are not UTF-8, shown
+-- with replacement characters, is never "renamed" to that form unchanged.)
+ieUnchanged :: InlineEdit -> Bool
+ieUnchanged ie = iefText (ieField ie) == iefText (ieOrig ie)
+
+-- | What the driver found at a rename's new name.
+data RenameCheck
+  = RenameFree        -- ^ Nothing there: rename (never replacing).
+  | RenameSameFile    -- ^ The same file, its name differing only in case (a case-insensitive file system): rename.
+  | RenameTaken       -- ^ Another file, or the same file under another name (a hard link): refuse.
+  deriving (Eq, Show)
+
+-- | Decide from the two names and their identities (device and inode, or
+-- Windows' volume and file index; 'Nothing' where nothing is). Only the
+-- identity says "the same file": two distinct files whose names differ
+-- only in case (a case-sensitive file system) are two files. The case
+-- comparison is one character at a time ('Data.Char.toLower'), so it never
+-- equates names of different lengths.
+renameCheck :: Eq i => String -> String -> Maybe i -> Maybe i -> RenameCheck
+renameCheck oldName newName oldId newId = case newId of
+  Nothing -> RenameFree
+  Just n
+    | Just n == oldId, map toLower oldName == map toLower newName -> RenameSameFile
+    | otherwise -> RenameTaken
 
 ieText :: InlineEdit -> Text
 ieText = iefText . ieField
@@ -260,14 +321,14 @@ validateName = validateNameFor (os == "mingw32")
 validateNameFor :: Bool -> Text -> Either Text String
 validateNameFor win t
   | T.null t = Left "A name cannot be empty"
-  | T.all isSpace t = Left "A name cannot be only spaces"
+  | win, T.all isSpace t = Left "A name cannot be only spaces"
   | s `elem` [".", ".."] = Left (T.pack ("\x201c" ++ s ++ "\x201d is not a name a file can have"))
   | any isControl s = Left "A name cannot contain control characters"
   | '/' `elem` s = Left "A name cannot contain /"
   | win, Just c <- firstBad = Left (T.pack ("A name cannot contain " ++ [c]))
   | win, last s `elem` (". " :: String) = Left "A name cannot end in a dot or a space"
   | win, reserved = Left (T.pack (s ++ " is a name Windows reserves"))
-  | utf8Len s > maxNameBytes = Left "The name is too long"
+  | (if win then utf16Len s else utf8Len s) > maxNameBytes = Left "The name is too long"
   | otherwise = Right s
   where
     s = T.unpack t
@@ -275,7 +336,9 @@ validateNameFor win t
       (c : _) -> Just c
       [] -> Nothing
     base = map toUpper (takeWhile (/= '.') s)
-    reserved = base `elem` (["CON", "PRN", "AUX", "NUL"] ++ [ p ++ [d] | p <- ["COM", "LPT"], d <- ['1' .. '9'] ])
+    reserved = base `elem` (["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"]
+                            ++ [ p ++ [d] | p <- ["COM", "LPT"], d <- ['1' .. '9'] ++ "\x00b9\x00b2\x00b3" ])
+    utf16Len = sum . map (\c -> if fromEnum c > 0xFFFF then 2 else 1 :: Int)
     utf8Len = sum . map (\c -> let o = fromEnum c
                                 in if o < 0x80 then 1 else if o < 0x800 then 2
                                    else if o < 0x10000 then 3 else 4 :: Int)

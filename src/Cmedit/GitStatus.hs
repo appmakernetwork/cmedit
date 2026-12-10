@@ -1,5 +1,5 @@
 {-# OPTIONS_GHC -fno-spec-constr -fno-liberate-case #-}
-{-# LANGUAGE BangPatterns, ScopedTypeVariables #-}
+{-# LANGUAGE BangPatterns, ScopedTypeVariables, OverloadedStrings #-}
 -- | Git status badges for the folder view (plan 0049, section 5).
 --
 -- The pure part reads @git status --porcelain=v1 -z@ (NUL-separated, so
@@ -25,8 +25,12 @@ module Cmedit.GitStatus
   , badgeLabel
     -- * IO
   , findRepoRoot
+  , findGit
   , gitStatusIn
   , gitArgs
+  , gitSafety
+  , filterOverrides
+  , untrustedFilters
   , maxGitOutput
   , gitTimeoutUs
   ) where
@@ -38,12 +42,19 @@ import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as BS8
 import Data.List (foldl')
 import qualified Data.Map.Strict as M
+import qualified Data.Set as S
+import qualified Data.Text as T
+import qualified Data.Text.Encoding as TE
+import qualified Data.Text.Encoding.Error as TEE
 import qualified GHC.Foreign as GF
 import GHC.IO.Encoding (getFileSystemEncoding)
-import System.Directory (canonicalizePath, doesPathExist)
+import System.Directory (canonicalizePath, doesPathExist, findExecutablesInDirectories)
 import System.Environment (getEnvironment)
 import System.Exit (ExitCode(..))
-import System.FilePath (splitDirectories, takeDirectory, (</>))
+import System.FilePath (getSearchPath, isAbsolute, splitDirectories, takeDirectory, (</>))
+import System.Info (os)
+
+import Cmedit.Term (killProcessTree)
 import System.IO (hClose, hSetBinaryMode, Handle)
 import System.Process
 import System.Timeout (timeout)
@@ -69,7 +80,7 @@ data GitBadge = GitBadge
 data GitMarks = GitMarks
   { gmTiles :: !(M.Map FilePath GitBadge)
   , gmAll   :: !(Maybe GitKind)
-  , gmRoot  :: !FilePath            -- ^ The work tree's top (for the index poll).
+  , gmIndex :: !FilePath            -- ^ The repository's index file (the freshness poll watches its mtime).
   , gmTrunc :: !Bool                -- ^ git said more than 'maxGitOutput': some badges may be missing.
   } deriving (Eq, Show)
 
@@ -140,35 +151,34 @@ relDirIn root dir =
       d = splitDirectories dir
   in if take (length r) d == r then Just (drop (length r) d) else Nothing
 
--- | The badges of one folder's tiles, given its components below the work
--- tree's top and the records with their paths decoded. A record for a
--- tile is its own badge; one deeper inside a folder tile counts toward
--- that folder's aggregate (ignored ones do not); one for a folder that
--- holds the folder shown (an untracked or ignored one) marks every tile.
-gitMarksFor :: [FilePath] -> [(GitKind, FilePath)] -> (M.Map FilePath GitBadge, Maybe GitKind)
-gitMarksFor rel recs = foldl' step (M.empty, Nothing) recs
+-- | The badges of one folder's tiles, given the folder's path below the work
+-- tree's top as git writes it (@a/b/@, or empty for the top itself) and the
+-- records. Works on the raw bytes: only records under the folder are
+-- looked at, only the next path component is kept (a tile's name), so a
+-- status of a hundred thousand paths costs a pass over its bytes and a map
+-- of the folder's tiles, never a decoded string per path. A record for a
+-- tile is its own badge; one deeper inside a folder tile counts toward that
+-- folder's aggregate (ignored ones do not); one for a folder that holds the
+-- folder shown (an untracked or ignored one) marks every tile.
+gitMarksFor :: BS.ByteString -> [(GitKind, BS.ByteString)] -> (M.Map BS.ByteString GitBadge, Maybe GitKind)
+gitMarksFor prefix recs = foldl' step (M.empty, Nothing) recs
   where
-    n = length rel
-    step (!m, !al) (k, p) =
-      let isDirRec = not (null p) && last p == '/'
-          comps = filter (not . null) (splitOn '/' p)
-      in if take n comps == rel && length comps > n
-           then let name = comps !! n
-                    inside = length comps > n + 1
-                in if inside && k == GkIgnored then (m, al)
-                   else (M.insertWith better name (GitBadge k inside) m, al)
-           else if isDirRec && comps == take (length comps) rel && k `elem` [GkUntracked, GkIgnored]
-             then (m, Just (maybe k (max k) al))
-             else (m, al)
+    n = BS.length prefix
+    step (!m, !al) (k, p)
+      | prefix `BS.isPrefixOf` p, BS.length p > n =
+          let rest = BS.drop n p
+              (name, after) = BS.break (== 0x2f) rest
+              inside = BS.length after > 1          -- more than the folder's own trailing '/'
+          in if BS.null name || (inside && k == GkIgnored) then (m, al)
+             else let !name' = BS.copy name
+                  in (M.insertWith better name' (GitBadge k inside) m, al)
+      | BS.isSuffixOf "/" p, p `BS.isPrefixOf` prefix, k == GkUntracked || k == GkIgnored =
+          (m, Just (maybe k (max k) al))
+      | otherwise = (m, al)
     -- a tile's own state wins over what is inside it; else the higher kind
     better new old
       | gbInside new /= gbInside old = if gbInside new then old else new
       | otherwise = if gbKind new >= gbKind old then new else old
-
-splitOn :: Char -> String -> [String]
-splitOn c s = case break (== c) s of
-  (a, _ : rest) -> a : splitOn c rest
-  (a, []) -> [a]
 
 -- | A tile's badge in a folder's marks.
 badgeIn :: GitMarks -> FilePath -> Maybe GitBadge
@@ -200,20 +210,60 @@ badgeLabel (GitBadge k inside) = case (k, inside) of
 
 ------------------------------------------------------------------------------
 -- IO
+--
+-- Trust. The folder view may show any folder: one just downloaded or
+-- unpacked, someone else's. A repository's own configuration (its
+-- @.git/config@, what that includes, a worktree's or a submodule's) can
+-- name commands that @git status@ would run: a clean filter or a long-running
+-- filter process for paths its @.gitattributes@ mark (git re-hashes a file
+-- whose stat data changed, as unpacking changes it), an fsmonitor hook, a
+-- hook run when the index is written, a submodule's own status with its own
+-- filters, a lazy fetch in a partial clone. None of that may run because a
+-- folder was looked at. So the badges' git runs with:
+--
+-- * every filter defined by the repository (any scope but system, global
+--   and the command line, which are the user's own) switched off with empty
+--   @clean@, @smudge@ and @process@ and @required=false@ (git treats an empty
+--   command as none), the names read first with @git config --show-scope@,
+--   which runs nothing; a name @-c@ cannot express (an @=@ or a newline in
+--   it), or more than 'maxFilterNames', and there is no status at all;
+-- * no fsmonitor, no hooks (@core.hooksPath@ pointed nowhere on POSIX; no
+--   index write in any case: @--no-optional-locks@), no submodules
+--   (@--ignore-submodules=all@: no recursion into them), no renames (no
+--   blob reads, so nothing to fetch), no transport (@GIT_ALLOW_PROTOCOL@
+--   naming none, @GIT_NO_LAZY_FETCH@), no implicit bare repositories
+--   (@safe.bareRepository=explicit@), no pager, no prompt;
+-- * the work tree and the repository as git itself sees them
+--   (@rev-parse@), so a stray @.git@ or a @core.worktree@ elsewhere cannot
+--   put the badges on the wrong tiles.
 
 -- | Most output read from one run; past it the run is stopped and the
--- badges read so far are kept.
+-- badges read so far are kept. (Only the folder's own records are kept
+-- from it, as bytes: see 'gitMarksFor'.)
 maxGitOutput :: Int
-maxGitOutput = 8 * 1024 * 1024
+maxGitOutput = 16 * 1024 * 1024
 
 -- | Longest a run may take.
 gitTimeoutUs :: Int
 gitTimeoutUs = 5000000
 
--- | The work tree holding a (canonical) folder: the nearest folder upward
--- with a @.git@ entry (a folder, or a file for a worktree or submodule).
--- Nothing inside a @.git@ folder itself, and nothing outside a work tree:
--- then no process is started at all.
+-- | Most filter names a repository may define for the badges still to run.
+maxFilterNames :: Int
+maxFilterNames = 64
+
+-- | git, from the absolute entries of PATH only: never the current
+-- directory (Windows' own search tries it first) or a relative entry.
+findGit :: IO (Maybe FilePath)
+findGit = do
+  dirs <- filter isAbsolute <$> getSearchPath
+  r <- try (findExecutablesInDirectories dirs "git") :: IO (Either SomeException [FilePath])
+  pure $ case r of
+    Right (g : _) -> Just g
+    _ -> Nothing
+
+-- | Is there a @.git@ entry here or above (a folder, or a file for a
+-- worktree or submodule)? The cheap check before any process: none is
+-- started outside a work tree, or inside a @.git@ folder itself.
 findRepoRoot :: FilePath -> IO (Maybe FilePath)
 findRepoRoot dir
   | ".git" `elem` splitDirectories dir = pure Nothing
@@ -227,42 +277,91 @@ findRepoRoot dir
           else let up = takeDirectory d
                in if up == d then pure Nothing else go (k + 1) up
 
--- | The arguments: no optional locks (a status must never hold the index
--- lock against the user's own git), no file-system monitor (a hook the
--- repository's configuration could name), every path verbatim, NUL-ended,
--- ignored files by their matching pattern, untracked folders whole, and
--- only what is under the folder shown.
+-- | Options every run takes (before the command).
+gitSafety :: [String]
+gitSafety =
+  [ "--no-pager", "--no-optional-locks"
+  , "-c", "core.fsmonitor=false", "-c", "core.quotePath=false"
+  , "-c", "safe.bareRepository=explicit", "-c", "submodule.recurse=false"
+  , "-c", "status.submoduleSummary=false" ]
+  ++ (if isWindows then [] else ["-c", "core.hooksPath=/dev/null"])
+
+-- | The status command (after 'gitSafety' and the filter overrides).
 gitArgs :: [String]
 gitArgs =
-  [ "--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.quotePath=false"
-  , "status", "--porcelain=v1", "-z", "--ignored=matching", "--untracked-files=normal", "--", "." ]
+  [ "status", "--porcelain=v1", "-z", "--ignored=matching", "--untracked-files=normal"
+  , "--ignore-submodules=all", "--no-renames", "--", "." ]
+
+-- | Switch off each named filter.
+filterOverrides :: [String] -> [String]
+filterOverrides names = concat
+  [ ["-c", "filter." ++ n ++ ".clean=", "-c", "filter." ++ n ++ ".smudge="
+    , "-c", "filter." ++ n ++ ".process=", "-c", "filter." ++ n ++ ".required=false"]
+  | n <- names ]
+
+-- | The filter names defined outside the user's own scopes, from
+-- @git config -z --show-scope --get-regexp '^filter\.'@ output (records of
+-- scope, NUL, key, newline, value, NUL), or 'Nothing' when one of them
+-- cannot be switched off with @-c@ or there are too many.
+untrustedFilters :: BS.ByteString -> Maybe [String]
+untrustedFilters out =
+  let fields = BS.split 0 out
+      pairs (sc : kv : rest) = (sc, kv) : pairs rest
+      pairs _ = []
+      names = S.toList (S.fromList
+        [ BS.drop 7 (BS.take (BS.length key - BS.length var - 1) key)
+        | (sc, kv) <- pairs fields
+        , sc `notElem` ["system", "global", "command"]
+        , let key = BS.takeWhile (/= 0x0a) kv
+              var = snd (BS.breakEnd (== 0x2e) key)
+        , "filter." `BS.isPrefixOf` key, BS.length key > 7 + BS.length var ])
+      ok nm = not (BS.null nm) && BS.notElem 0x3d nm && BS.notElem 0x0a nm && BS.notElem 0 nm
+  in if length names > maxFilterNames || not (all ok names) then Nothing
+     else Just (map (map (toEnum . fromIntegral) . BS.unpack) names)
 
 -- | Run git status for folder @dir@ (git at @exe@): its badges, or why
--- there are none. Never throws (a kill passes through, stopping git).
+-- there are none. Never throws (a kill passes through, stopping git and
+-- whatever it started).
 gitStatusIn :: FilePath -> FilePath -> IO GitResult
 gitStatusIn exe dir0 = handle onErr $ do
   dir <- canonicalizePath dir0
   mroot <- findRepoRoot dir
   case mroot of
     Nothing -> pure GitNoRepo
-    Just root -> case relDirIn root dir of
-      Nothing -> pure GitNoRepo
-      Just rel -> do
-        env0 <- getEnvironment
-        let env = [ kv | kv@(k, _) <- env0, k `notElem` ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OPTIONAL_LOCKS"] ]
-                  ++ [("GIT_OPTIONAL_LOCKS", "0"), ("GIT_TERMINAL_PROMPT", "0")]
-        r <- runBounded exe gitArgs dir env
-        case r of
-          Left why -> pure (GitFailed why)
-          Right (out, cut) -> do
-            enc <- getFileSystemEncoding
-            let decode b = BS.useAsCStringLen b (GF.peekCStringLen enc)
-                ents = parsePorcelainZ out
-            recs <- fmap concat $ mapM (\e -> case classifyXY (geX e) (geY e) of
-                                                 Just k -> (\p -> [(k, p)]) <$> decode (gePath e)
-                                                 Nothing -> pure []) ents
-            let (tiles, al) = gitMarksFor rel recs
-            pure (GitOk (GitMarks tiles al root cut))
+    Just _ -> do
+      env <- gitEnv
+      let git args = runBounded exe (gitSafety ++ args) dir env
+      -- where git itself puts the work tree and the repository
+      r1 <- git ["rev-parse", "--show-toplevel", "--absolute-git-dir"]
+      case r1 of
+        Right (out, False, ExitSuccess) | [topB, gdB] <- BS8.lines out -> do
+          top <- canonicalizePath =<< decodeName topB
+          gitDir <- decodeName gdB
+          case relDirIn top dir of
+            Nothing -> pure GitNoRepo
+            Just rel -> do
+              prefix <- BS.concat <$> mapM (\c -> (<> "/") <$> encodeName c) rel
+              -- the repository's filters, read (reading runs nothing)
+              r2 <- git ["config", "-z", "--show-scope", "--includes", "--get-regexp", "^filter\\."]
+              let filters = case r2 of
+                    Right (out2, False, ExitSuccess) -> untrustedFilters out2
+                    Right (_, False, ExitFailure 1) -> Just []      -- none defined
+                    _ -> Nothing
+              case filters of
+                Nothing -> pure (GitFailed "the repository's filters cannot be switched off")
+                Just names -> do
+                  r3 <- git (filterOverrides names ++ gitArgs)
+                  case r3 of
+                    Left why -> pure (GitFailed why)
+                    Right (_, False, ExitFailure c) -> pure (GitFailed ("git exited with " ++ show c))
+                    Right (out3, cut, _) -> do
+                      let recs = [ (k, gePath e) | e <- parsePorcelainZ out3, Just k <- [classifyXY (geX e) (geY e)] ]
+                          (tiles, al) = gitMarksFor prefix recs
+                      named <- mapM (\(b, v) -> (\nm -> (nm, v)) <$> decodeName b) (M.toList tiles)
+                      let !tm = M.fromList named
+                      pure (GitOk (GitMarks tm al (gitDir </> "index") cut))
+        Right _ -> pure GitNoRepo
+        Left why -> pure (GitFailed why)
   where
     -- (a kill is passed on, never turned into an answer)
     onErr :: SomeException -> IO GitResult
@@ -270,15 +369,49 @@ gitStatusIn exe dir0 = handle onErr $ do
       | Just (_ :: SomeAsyncException) <- fromException e = throwIO e
       | otherwise = pure (GitFailed (take 200 (show e)))
 
+-- The environment: the session's repository overrides gone, no prompt,
+-- no transport, no lazy fetch.
+gitEnv :: IO [(String, String)]
+gitEnv = do
+  env0 <- getEnvironment
+  let drop_ = [ "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OPTIONAL_LOCKS"
+              , "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_ALLOW_PROTOCOL"
+              , "GIT_NO_LAZY_FETCH", "GIT_TERMINAL_PROMPT", "GIT_PAGER", "PAGER" ]
+  pure ([ kv | kv@(k, _) <- env0, k `notElem` drop_ ]
+        ++ [ ("GIT_OPTIONAL_LOCKS", "0"), ("GIT_TERMINAL_PROMPT", "0")
+           , ("GIT_ALLOW_PROTOCOL", "cmedit-none"), ("GIT_NO_LAZY_FETCH", "1") ])
+
+isWindows :: Bool
+isWindows = os == "mingw32"
+
+-- | A name as git writes it, to a path: UTF-8 on Windows (git's own
+-- encoding there), the file system's encoding elsewhere (undecodable bytes
+-- kept, as the directory listing keeps them).
+decodeName :: BS.ByteString -> IO FilePath
+decodeName b
+  | isWindows = pure (T.unpack (TE.decodeUtf8With TEE.lenientDecode b))
+  | otherwise = do
+      enc <- getFileSystemEncoding
+      BS.useAsCStringLen b (GF.peekCStringLen enc)
+
+encodeName :: FilePath -> IO BS.ByteString
+encodeName p
+  | isWindows = pure (TE.encodeUtf8 (T.pack p))
+  | otherwise = do
+      enc <- getFileSystemEncoding
+      GF.withCStringLen enc p BS.packCStringLen
+
 -- Run a program and read at most 'maxGitOutput' of its standard output
 -- within 'gitTimeoutUs'; standard error is read and dropped, standard input
--- is empty. A run cut at the cap is stopped and what came is returned
--- (marked); a timeout or a failing exit is an error. A kill of the calling
--- thread stops the program too.
-runBounded :: FilePath -> [String] -> FilePath -> [(String, String)] -> IO (Either String (BS.ByteString, Bool))
+-- is empty. The output, whether it was cut at the cap (the program is then
+-- stopped), and how it exited; a timeout is an error. The program runs in a
+-- process group of its own, and a cap, a timeout or a kill of the calling
+-- thread stops the group ('killProcessTree').
+runBounded :: FilePath -> [String] -> FilePath -> [(String, String)] -> IO (Either String (BS.ByteString, Bool, ExitCode))
 runBounded exe args dir env =
   withCreateProcess (proc exe args) { cwd = Just dir, env = Just env, std_in = NoStream
-                                    , std_out = CreatePipe, std_err = CreatePipe } $ \_ mOut mErr ph ->
+                                    , std_out = CreatePipe, std_err = CreatePipe
+                                    , create_group = True } $ \_ mOut mErr ph ->
     stopOnKill ph $ do
       case mErr of
         Just herr -> void $ forkIO $ handle ignore $ hSetBinaryMode herr True >> drain herr
@@ -289,17 +422,14 @@ runBounded exe args dir env =
           hSetBinaryMode hout True
           res <- timeout gitTimeoutUs $ do
             (out, cut) <- readCapped hout
-            if cut then stop ph >> pure (Right (out, True)) else do
+            if cut then killProcessTree ph >> pure (Right (out, True, ExitFailure 0)) else do
               code <- waitForProcess ph
-              pure $ case code of
-                ExitSuccess -> Right (out, False)
-                ExitFailure n -> Left ("git exited with " ++ show n)
+              pure (Right (out, False, code))
           case res of
             Just r -> pure r
-            Nothing -> stop ph >> pure (Left "git took too long")
+            Nothing -> killProcessTree ph >> pure (Left "git took too long")
   where
-    stopOnKill ph act = act `catch` \e -> stop ph >> throwIO (e :: SomeException)
-    stop ph = void (try (terminateProcess ph) :: IO (Either SomeException ()))
+    stopOnKill ph act = act `catch` \e -> killProcessTree ph >> throwIO (e :: SomeException)
     ignore :: SomeException -> IO ()
     ignore _ = pure ()
     drain h = do

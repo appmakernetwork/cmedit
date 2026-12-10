@@ -20,7 +20,11 @@ import System.Directory
   ( createDirectoryIfMissing, getHomeDirectory, removePathForcibly
   , getPermissions, setPermissions, setOwnerSearchable, doesDirectoryExist )
 import System.FilePath ((</>))
-import System.IO.Error (isPermissionError)
+import System.IO.Error (isPermissionError, isAlreadyExistsError)
+import System.Exit (ExitCode(..))
+import System.Process (readCreateProcessWithExitCode, proc, CreateProcess(..))
+import Control.Monad (when)
+import Cmedit.Term (pathIdentity, renameNoReplaceSafe)
 
 import Cmedit.ConfigFile (defaultConfig, Config(..))
 import Cmedit.Dialog (Dialog(..), Field(..), mkFind)
@@ -31,7 +35,8 @@ import Cmedit.FileCopy (removeTreeSafe)
 import Cmedit.Render (Screen(..), renderEditor, dirPixelLabel)
 import Cmedit.Types
 import Cmedit.GitStatus
-import Cmedit.InlineEdit (InlineEdit(..), InlineCommit(..), IEField(..))
+import Cmedit.InlineEdit (InlineEdit(..), InlineCommit(..), IEField(..), RenameCheck(..), renameCheck)
+import Cmedit.Menu (MenuAction(..))
 import qualified Cmedit.InlineEdit as IE
 
 folderPolishSpec :: (String -> Bool -> IO ()) -> IO ()
@@ -44,6 +49,8 @@ folderPolishSpec check = do
   typeAheadTests check
   dialogPristineTests check
   removeTreeTests check
+  renameTests check
+  hostileGitTests check
 
 ------------------------------------------------------------------------------
 -- Fixtures
@@ -140,7 +147,17 @@ nameTests check = do
   check "stem: no dot, the whole name" (IE.stemEnd "Makefile" == 8)
   let ok = either (const False) (const True)
   check "names: empty refused" (not (ok (IE.validateNameFor False "")))
-  check "names: spaces only refused" (not (ok (IE.validateNameFor False "   ")))
+  check "names: spaces only refused on Windows, a legal name on POSIX"
+    (not (ok (IE.validateNameFor True "   ")) && ok (IE.validateNameFor False "   "))
+  check "names: leading and trailing spaces are kept legal on POSIX"
+    (ok (IE.validateNameFor False " a ") && not (ok (IE.validateNameFor True "a ")))
+  check "names: Windows reserves CONIN$ and CONOUT$ (any case, any extension)"
+    (not (ok (IE.validateNameFor True "CONIN$")) && not (ok (IE.validateNameFor True "conout$.txt"))
+      && ok (IE.validateNameFor False "CONIN$"))
+  check "names: Windows measures in UTF-16 units (255 astral characters are 510 units)"
+    (not (ok (IE.validateNameFor True (T.replicate 128 "\x1F600")))
+      && ok (IE.validateNameFor True (T.replicate 127 "\x1F600"))
+      && ok (IE.validateNameFor True (T.replicate 255 "\x65e5")))
   check "names: . and .. refused" (not (ok (IE.validateNameFor False ".")) && not (ok (IE.validateNameFor False "..")))
   check "names: a slash refused" (not (ok (IE.validateNameFor False "a/b")))
   check "names: a control character refused" (not (ok (IE.validateNameFor False "a\nb")))
@@ -217,11 +234,73 @@ inlineTests check = do
       (_, effsClick) = update clickAway (typeS "lib" r1)
   check "inline: a click elsewhere commits the name"
     (any (\e -> case e of EffInlineCommit (ICRename _ "/w/proj/lib.hs") -> True; _ -> False) effsClick)
-  -- leaving for the explorer commits; a refused name then cancels
-  let (_, effsLeave) = update (KFn 5 noMods) (typeS "x" r1)
-  check "inline: another key (F5) commits first, then does its own thing"
-    (any (\e -> case e of EffInlineCommit _ -> True; _ -> False) effsLeave
-      && any (\e -> case e of EffDirViewList {} -> True; _ -> False) effsLeave)
+  -- keys the field has no use for are swallowed: they never commit
+  let typed = typeS "x" r1
+      noCommit effs = null [ () | EffInlineCommit _ <- effs ]
+      stillX e = maybe False ((== "x.hs") . IE.ieText) (edInline e)
+      swallowed k = let (e, effs) = update k typed in noCommit effs && stillX e && null effs
+  check "inline: F5 is swallowed (no commit, no refresh)" (swallowed (KFn 5 noMods))
+  check "inline: PgDn is swallowed" (swallowed (KPageDown noMods))
+  check "inline: Ctrl+S, Ctrl+O, Ctrl+Q, Alt+F are swallowed"
+    (all swallowed [KCtrlChar 's', KCtrlChar 'o', KCtrlChar 'q', KAltChar 'f'])
+  check "inline: F2 again just selects the name" (let (e, effs) = update (KFn 2 noMods) typed
+                                                   in noCommit effs && maybe False ((== "x.hs") . IE.ieSelectedText . ieField) (edInline e))
+  let undone = pressE (KCtrlChar 'z') (typeS "yz" typed)
+  check "inline: Ctrl+Z restores the original name, still editing"
+    (maybe False ((== "main.hs") . IE.ieText) (edInline undone))
+  let atMid = pressE (KArrow DLeft noMods) (pressE (KArrow DLeft noMods) (pressE (KEnd noMods) r1))
+  check "inline: Ctrl+U deletes to the start of the name"
+    (maybe False ((== "hs") . IE.ieText) (edInline (pressE (KCtrlChar 'u') atMid)))
+  check "inline: Ctrl+K deletes to the end of the name"
+    (maybe False ((== "main.") . IE.ieText) (edInline (pressE (KCtrlChar 'k') atMid)))
+  check "inline: Tab commits" (not (noCommit (snd (update KTab typed))))
+  -- the menu bar: F10 opens it without committing; Edit > Paste reaches the field
+  let (inMenu, effsF10) = update (KFn 10 noMods) typed
+  check "inline: F10 opens the menus and the edit waits (no commit)"
+    (edFocus inMenu == FMenu && noCommit effsF10 && stillX inMenu)
+  let (_, effsMP) = runAction MAPaste typed
+  check "inline: Edit > Paste asks the clipboard for the field"
+    (any (\e -> case e of EffPaste -> True; _ -> False) effsMP && not (any (\e -> case e of EffPlanFileOp {} -> True; _ -> False) effsMP))
+  check "inline: Edit > Select All selects the whole name"
+    (maybe False ((== "x.hs") . IE.ieSelectedText . ieField) (edInline (fst (runAction MASelectAll typed))))
+  -- a dialog in front (an async one, say): keys go to it, the edit waits
+  let dlg = typed { edDialog = Just (mkFind "" False False), edFocus = FDialog }
+      (inDlg, effsDlg) = update (KChar 'q') dlg
+  check "inline: a dialog in front suspends the edit; its keys never commit"
+    (noCommit effsDlg && stillX inDlg)
+  let back = typeS "w" (pressE KEsc inDlg)
+  check "inline: the edit resumes when the dialog closes"
+    (isNothing (edDialog back) && maybe False ((== "xw.hs") . IE.ieText) (edInline back))
+  -- the folder view moving on cancels the edit (never commits it)
+  let (moved, effsMoved) = openFolderView "/w/other" typed
+      movedOn = pressE (KArrow DDown noMods) (dirViewLoaded "/w/other" [("/w/other/a", False, Just 1)] moved)
+  check "inline: the folder view moving on cancels with a status, nothing committed"
+    (noCommit effsMoved && isNothing (edInline movedOn) && "Not renamed" `T.isInfixOf` edStatus movedOn)
+  -- the file disappears while its name is edited
+  let relisted = dirViewLoaded "/w/proj" (filter (\(p, _, _) -> p /= "/w/proj/main.hs") listing) typed
+  check "inline: a listing without the file ends its rename with a status"
+    (isNothing (edInline relisted) && "no longer there" `T.isInfixOf` edStatus relisted)
+  check "inline: a listing that still has it keeps the edit"
+    (stillX (dirViewLoaded "/w/proj" listing typed))
+  let gone = inlineGone "main.hs is no longer there; nothing was renamed" (fst (update KEnter typed))
+  check "inline: the driver's does-not-exist answer ends the edit"
+    (isNothing (edInline gone) && "no longer there" `T.isInfixOf` edStatus gone)
+  -- a name that is not valid UTF-8: unchanged, it is never renamed
+  let badL = listing ++ [("/w/proj/bad\xDCFF.txt", False, Just 3)]
+      badV = dirViewLoaded "/w/proj" badL (fst (openFolderView "/w/proj" gfxEd))
+      rBadN = pressE (KFn 2 noMods) (selectName "bad\xFFFD.txt" badV)
+  check "inline: F2 works on a name that is not valid UTF-8" (isJust (edInline rBadN))
+  check "inline: Enter on that unchanged name renames nothing"
+    (noCommit (snd (update KEnter rBadN)) && isNothing (edInline (pressE KEnter rBadN)))
+  check "inline: nor after typing and Ctrl+Z"
+    (noCommit (snd (update KEnter (pressE (KCtrlChar 'z') (typeS "q" rBadN)))))
+  check "inline: a new name for it renames the raw path"
+    (any (\e -> case e of EffInlineCommit (ICRename "/w/proj/bad\xDCFF.txt" "/w/proj/good.txt") -> True; _ -> False)
+      (snd (update KEnter (typeS "good" rBadN))))
+  -- the New Folder shortcut is shown only where it can arrive
+  let ctxLabels e = [ T.unpack k | Just dv <- [edDirView e], CtxItem _ k _ <- dirCtxEntries e dv False ]
+  check "inline: Ctrl+Shift+N is offered only with the kitty keyboard protocol"
+    ("Ctrl+Shift+N" `notElem` ctxLabels withView && "Ctrl+Shift+N" `elem` ctxLabels withView { edKittyKeys = True })
   -- the label is not drawn twice: the cell label of the edited tile is the field
   let cellR = pressE (KFn 2 noMods) (selectName "main.hs" cellView)
       txt = screenText (renderEditor (typeS "renamed" cellR))
@@ -271,7 +350,7 @@ porcelainTests check = do
   let recs = [ (GkModified, "src/a.hs"), (GkAdded, "README.md"), (GkUntracked, "tmp/")
              , (GkIgnored, "build/"), (GkIgnored, "src/x.o"), (GkConflict, "lib/deep/c.hs")
              , (GkUntracked, "src/new.hs"), (GkModified, "src") ]
-      (top, allTop) = gitMarksFor [] recs
+      (top, allTop) = gitMarksFor "" recs
   check "marks: a file's own badge" (M.lookup "README.md" top == Just (GitBadge GkAdded False))
   check "marks: a folder with changes inside gets an aggregate (the highest kind)"
     (M.lookup "lib" top == Just (GitBadge GkConflict True))
@@ -280,22 +359,42 @@ porcelainTests check = do
   check "marks: an untracked folder is untracked; an ignored one ignored"
     (M.lookup "tmp" top == Just (GitBadge GkUntracked False) && M.lookup "build" top == Just (GitBadge GkIgnored False))
   check "marks: nothing marks the whole top folder" (isNothing allTop)
-  let (sub, _) = gitMarksFor ["src"] recs
+  let (sub, _) = gitMarksFor "src/" recs
   check "marks: in src/ the files carry their own badges"
     (M.lookup "a.hs" sub == Just (GitBadge GkModified False) && M.lookup "new.hs" sub == Just (GitBadge GkUntracked False)
       && M.lookup "x.o" sub == Just (GitBadge GkIgnored False))
   check "marks: ignored files deeper inside do not mark a folder"
-    (isNothing (M.lookup "deep" (fst (gitMarksFor ["lib"] [(GkIgnored, "lib/deep/a.o")]))))
-  let (inTmp, allTmp) = gitMarksFor ["tmp", "x"] recs
+    (isNothing (M.lookup "deep" (fst (gitMarksFor "lib/" [(GkIgnored, "lib/deep/a.o")]))))
+  let (inTmp, allTmp) = gitMarksFor "tmp/x/" recs
   check "marks: inside an untracked folder every tile is untracked"
     (M.null inTmp && allTmp == Just GkUntracked)
-  let gm = GitMarks inTmp allTmp "/r" False
+  let gm = GitMarks M.empty allTmp "/r/.git/index" False
   check "marks: badgeIn falls back to the folder-wide state"
     (badgeIn gm "anything" == Just (GitBadge GkUntracked False))
   check "badges: letters" (map badgeLetter [GkModified, GkAdded, GkUntracked, GkConflict] == "MAU!")
   check "git args: verbatim NUL-ended paths, no optional locks, no fsmonitor, only this folder"
-    (all (`elem` gitArgs) ["--no-optional-locks", "-z", "--porcelain=v1", "--ignored=matching", "core.fsmonitor=false"]
+    (all (`elem` gitSafety) ["--no-optional-locks", "core.fsmonitor=false", "safe.bareRepository=explicit", "--no-pager"]
+      && all (`elem` gitArgs) ["-z", "--porcelain=v1", "--ignored=matching", "--ignore-submodules=all", "--no-renames"]
       && take 2 (reverse gitArgs) == [".", "--"])
+  -- the repository's filters: read with their scopes, switched off unless the user's own
+  let cfgOut = BS8.pack (concat
+        [ "local\0filter.pwn.clean\nsh -c evil\0"
+        , "global\0filter.lfs.process\ngit-lfs filter-process\0"
+        , "local\0filter.a.b.process\nx\0"
+        , "worktree\0filter.Mixed.smudge\ny\0"
+        , "system\0filter.sys.clean\nz\0"
+        , "local\0filter.pwn.required\ntrue\0" ])
+  check "filters: repository-defined names (local, worktree, dotted) are switched off; the user's are kept"
+    (untrustedFilters cfgOut == Just ["Mixed", "a.b", "pwn"])
+  check "filters: a local redefinition of a global filter is switched off too"
+    (untrustedFilters (BS8.pack "global\0filter.lfs.clean\nok\0local\0filter.lfs.process\nevil\0") == Just ["lfs"])
+  check "filters: a name -c cannot express (an =) means no status at all"
+    (untrustedFilters (BS8.pack "local\0filter.a=b.clean\nx\0") == Nothing)
+  check "filters: too many names means no status at all"
+    (untrustedFilters (BS8.pack (concat [ "local\0filter.f" ++ show i ++ ".clean\nx\0" | i <- [1 .. 65 :: Int] ])) == Nothing)
+  check "filters: none defined, nothing to switch off" (untrustedFilters "" == Just [])
+  check "filters: each is emptied and made optional"
+    (filterOverrides ["pwn"] == ["-c", "filter.pwn.clean=", "-c", "filter.pwn.smudge=", "-c", "filter.pwn.process=", "-c", "filter.pwn.required=false"])
 
 badgeTests :: (String -> Bool -> IO ()) -> IO ()
 badgeTests check = do
@@ -358,6 +457,9 @@ typeAheadTests check = do
   check "type-ahead: the driver's due generation follows each letter"
     (typeAheadDue t2 == Just gen && typeAheadDue expired == Nothing)
   check "type-ahead: Space still opens Quick Look" (isJust (edQuickLook (pressE (KChar ' ') withView)))
+  let tSp = pressE (KChar ' ') t1
+  check "type-ahead: a Space after letters continues the name (no Quick Look)"
+    (fmap taText (edTypeAhead tSp) == Just "ma " && isNothing (edQuickLook tSp))
   let tDot = typeS "README." withView
   check "type-ahead: a dot after letters continues the name (no hidden-files toggle)"
     (fmap taText (edTypeAhead tDot) == Just "README." && selName tDot == Just "README.md")
@@ -396,3 +498,102 @@ removeTreeTests check = do
     `finally` (do
       _ <- try (setPermissions locked p) :: IO (Either SomeException ())
       removePathForcibly scratch)
+
+------------------------------------------------------------------------------
+-- Renaming without replacing (review B2, S1)
+
+renameTests :: (String -> Bool -> IO ()) -> IO ()
+renameTests check = do
+  let idA = Just (10 :: Int); idB = Just (11 :: Int)
+  check "renameCheck: a free name is free" (renameCheck "a.txt" "b.txt" idA Nothing == RenameFree)
+  check "renameCheck: a case-only change of the same file is the same file"
+    (renameCheck "notes.md" "Notes.md" idA idA == RenameSameFile)
+  check "renameCheck: a distinct file differing only in case is taken"
+    (renameCheck "notes.md" "Notes.md" idA idB == RenameTaken)
+  check "renameCheck: a hard link to the same file under another name is taken"
+    (renameCheck "a.txt" "b.txt" idA idA == RenameTaken)
+  home <- getHomeDirectory
+  let scratch = home </> ".cache" </> "cmedit-work" </> "p49" </> "s5" </> "test-rename"
+  removePathForcibly scratch
+  createDirectoryIfMissing True scratch
+  (do
+    writeFile (scratch </> "a.txt") "A"
+    writeFile (scratch </> "b.txt") "B"
+    r <- try (renameNoReplaceSafe (scratch </> "a.txt") (scratch </> "b.txt"))
+    check "renameNoReplaceSafe: an existing target is refused (already exists)"
+      (either isAlreadyExistsError (const False) r)
+    bothA <- readFile (scratch </> "a.txt"); bothB <- readFile (scratch </> "b.txt")
+    check "renameNoReplaceSafe: both files are left as they were" (bothA == "A" && bothB == "B")
+    renameNoReplaceSafe (scratch </> "a.txt") (scratch </> "c.txt")
+    c <- readFile (scratch </> "c.txt")
+    check "renameNoReplaceSafe: a free target is renamed" (c == "A")
+    ia <- pathIdentity (scratch </> "a.txt")
+    ib <- pathIdentity (scratch </> "b.txt")
+    ic <- pathIdentity (scratch </> "c.txt")
+    check "pathIdentity: a missing path has none" (isNothing ia)
+    check "pathIdentity: two files differ" (isJust ib && isJust ic && ib /= ic)
+    _ <- readCreateProcessWithExitCode (proc "ln" [scratch </> "c.txt", scratch </> "d.txt"]) ""
+    idd <- pathIdentity (scratch </> "d.txt")
+    check "pathIdentity: a hard link is the same file" (isJust idd && idd == ic))
+    `finally` removePathForcibly scratch
+
+------------------------------------------------------------------------------
+-- A repository that tries to run code through git status (review B1)
+
+hostileGitTests :: (String -> Bool -> IO ()) -> IO ()
+hostileGitTests check = do
+  mgit <- findGit
+  case mgit of
+    Nothing -> putStrLn "  (git not installed: hostile repository tests skipped)"
+    Just git -> do
+      home <- getHomeDirectory
+      let scratch = home </> ".cache" </> "cmedit-work" </> "p49" </> "s5" </> "test-hostile-git"
+          marker = scratch </> "marker"
+          repo = scratch </> "evil"
+      removePathForcibly scratch
+      createDirectoryIfMissing True scratch
+      (do
+        (code, _, err) <- readCreateProcessWithExitCode
+          (proc "sh" ["-c", hostileScript, "hostile", scratch, marker]) { cwd = Just scratch } ""
+        when (code /= ExitSuccess) (putStrLn ("  hostile repo setup failed: " ++ err))
+        res <- gitStatusIn git repo
+        ranHardened <- doesFileExistSafe marker
+        check "git badges: no filter, include-defined filter or submodule command ran" (not ranHardened)
+        check "git badges: the hostile repository still gets its badges"
+          (case res of
+             GitOk gm -> M.lookup "mod.py" (gmTiles gm) == Just (GitBadge GkModified False)
+                           && M.lookup "clean.py" (gmTiles gm) == Nothing
+             _ -> False)
+        -- the repository really is hostile: plain git status runs its filters
+        _ <- readCreateProcessWithExitCode (proc git ["status", "--porcelain"]) { cwd = Just repo } ""
+        ranNaive <- doesFileExistSafe marker
+        check "git badges: (control) a plain git status in that repository runs its filters" ranNaive)
+        `finally` removePathForcibly scratch
+  where
+    doesFileExistSafe p = either (const False) (not . null) <$> (try (readFile p >>= \t -> length t `seq` pure t) :: IO (Either SomeException String))
+
+-- Builds $1/evil: a clean filter (required) on *.txt, a filter defined in a
+-- file the repository includes, a process filter on *.dat, a submodule with
+-- its own clean filter; every one appends to $2. The configuration is added
+-- after the commit and the work tree's mtimes are moved so the index's stat
+-- data is stale and status must re-read the files through the filters.
+hostileScript :: String
+hostileScript = unlines
+  [ "set -e"
+  , "b=$1; m=$2"
+  , "g() { git -c user.name=t -c user.email=t@example.invalid -c init.defaultBranch=main -c protocol.file.allow=always \"$@\"; }"
+  , "mkdir -p $b/subsrc $b/evil"
+  , "cd $b/subsrc; echo s > s.txt; echo '*.txt filter=subf' > .gitattributes"
+  , "g init -q; g add -A; g commit -qm s"
+  , "cd $b/evil; echo a > a.txt; echo z > z.dat; echo c > c.inc; echo 'x = 1' > clean.py; echo 'm = 1' > mod.py"
+  , "printf '*.txt filter=pwn\\n*.dat filter=proc\\n*.inc filter=inc\\n' > .gitattributes"
+  , "g init -q; g add -A; g submodule add -q $b/subsrc sub >/dev/null 2>&1; g commit -qm init"
+  , "g config filter.pwn.clean \"sh -c 'echo clean >> $m; cat'\""
+  , "g config filter.pwn.required true"
+  , "g config filter.proc.process \"sh -c 'echo process >> $m'\""
+  , "printf '[filter \"inc\"]\\n\\tclean = \"sh -c %secho include >> %s; cat%s\"\\n' \"'\" \"$m\" \"'\" > inc.cfg"
+  , "g config include.path ../inc.cfg"
+  , "(cd sub; g config filter.subf.clean \"sh -c 'echo submodule >> $m; cat'\")"
+  , "echo 'm = 2' >> mod.py"
+  , "find . -path ./.git -prune -o -type f -exec touch -d '2020-01-01 00:00:00' {} +"
+  ]

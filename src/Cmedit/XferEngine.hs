@@ -73,7 +73,7 @@ import Cmedit.Deflate (adler32)
 import Cmedit.EditorState (duplicateName, humanSize)
 import Cmedit.FileXfer
 import Cmedit.Inflate (inflateDyn)
-import Cmedit.Term (EntryStat(..), statEntry, pathStat, RawFile, rawOpenRead, rawCreateNew, rawRead, rawWrite, rawClose, removeFileSafe, renamePathSafe)
+import Cmedit.Term (EntryStat(..), statEntry, pathStat, RawFile, rawOpenRead, rawCreateNew, rawRead, rawWrite, rawClose, removeFileSafe, renameNoReplaceSafe)
 import Cmedit.FileCopy (tempName)
 import System.IO.Error (isAlreadyExistsError)
 import Cmedit.TermTypes (PathStat(..))
@@ -969,7 +969,7 @@ receiveAll io sid into dirs files links _nSpecs = do
                            then do taken <- pathTaken p
                                    if taken then freeLocal into (takeFileName p) S.empty else pure p
                            else pure p
-                mv <- try (renamePathSafe tmp final)
+                mv <- try (renameNoReplaceSafe tmp final)
                 case mv of
                   Left (ex :: IOException) -> do
                     removeQuietly tmp

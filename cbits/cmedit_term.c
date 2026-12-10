@@ -23,6 +23,10 @@
 #include <sys/un.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#if defined(__linux__)
+#include <sys/syscall.h>
+#endif
+#include <stdio.h>
 
 #if defined(__linux__) && defined(__GLIBC__) && \
     (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 34))
@@ -704,4 +708,39 @@ int cmedit_open_read(const char *path)
 int cmedit_open_new(const char *path)
 {
     return open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0666);
+}
+
+/*
+ * rename(2) that never replaces: fails with EEXIST when `to` exists, as an
+ * atomic step where the kernel offers one (Linux renameat2 with
+ * RENAME_NOREPLACE, macOS renamex_np with RENAME_EXCL). Where it does not
+ * (an old kernel, or a file system that refuses the flag: EINVAL/ENOSYS/
+ * ENOTSUP), it falls back to an lstat check and a plain rename, which
+ * leaves the short race the atomic call closes. Called through a safe FFI
+ * import: a rename can sleep on a slow disk.
+ */
+int cmedit_rename_noreplace(const char *from, const char *to)
+{
+#if defined(__linux__) && defined(SYS_renameat2)
+    long r = syscall(SYS_renameat2, AT_FDCWD, from, AT_FDCWD, to, 1 /* RENAME_NOREPLACE */);
+    if (r == 0)
+        return 0;
+    if (errno != EINVAL && errno != ENOSYS && errno != ENOTSUP && errno != EOPNOTSUPP)
+        return -1;
+#elif defined(__APPLE__) && defined(RENAME_EXCL)
+    if (renamex_np(from, to, RENAME_EXCL) == 0)
+        return 0;
+    if (errno != EINVAL && errno != ENOTSUP)
+        return -1;
+#endif
+    {
+        struct stat st;
+        if (lstat(to, &st) == 0) {
+            errno = EEXIST;
+            return -1;
+        }
+        if (errno != ENOENT)
+            return -1;
+    }
+    return rename(from, to);
 }

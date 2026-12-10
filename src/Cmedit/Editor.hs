@@ -122,6 +122,7 @@ module Cmedit.Editor
   , inlineNewStart
   , inlineCommitted
   , inlineRefused
+  , inlineGone
   , inlineStep
   , activeInline
   , inlineFieldRect
@@ -4614,7 +4615,9 @@ handleDirViewKey key dv ed
       KEnd _          -> selTo (DV.dvShownCount dv - 1)
       KEnter          -> dirActivate dv ed
       KBackspace      -> dirUp dv ed
-      KChar c | c /= ' ', c /= '/', isJust (activeTypeAhead ed) -> typeAheadKey c dv ed
+      -- while a type-ahead runs, a space (and . + = -) is part of the name;
+      -- on its own, Space is Quick Look
+      KChar c | c /= '/', isJust (activeTypeAhead ed) -> typeAheadKey c dv ed
       KChar '/'       -> dirSearchOpen dv ed
       KCtrlChar 'f'   -> dirSearchOpen dv ed
       KCtrlChar 'a'   -> put (DV.dvSelectAll dv)
@@ -4845,13 +4848,14 @@ inlineCommitWith :: Bool -> Editor -> (Editor, [Effect])
 inlineCommitWith leaving ed = case edInline ed of
   Nothing -> noEff ed
   Just ie | ieBusy ie -> noEff ed
+  Just ie | not (IE.ieIsNew ie), IE.ieUnchanged ie -> noEff ed { edInline = Nothing, edStatus = "" }
   Just ie -> case IE.validateName (IE.ieText ie) of
     Left why
       | leaving -> noEff (inlineCancel ed) { edStatus = (if IE.ieIsNew ie then "Nothing created: " else "Not renamed: ") <> why }
       | otherwise -> noEff (modInline (\i -> i { ieNote = why }) ed) { edStatus = why }
     Right name -> case ieTarget ie of
       IE.IERename old
-        | takeFileName old == name -> noEff ed { edInline = Nothing, edStatus = "" }
+        | IE.ieUnchanged ie -> noEff ed { edInline = Nothing, edStatus = "" }
         | otherwise ->
             let !new = takeDirectory old </> name
             in (modInline (\i -> i { ieBusy = True, ieNote = "" }) ed, [EffInlineCommit (ICRename old new)])
@@ -4880,12 +4884,21 @@ inlineRefused why ed = case edInline ed of
     | otherwise ->
         (inlineCancel ed) { edStatus = (if IE.ieIsNew ie then "Could not create it: " else "Could not rename it: ") <> why }
 
+-- | The edit ends because what it named went away (renamed or deleted by
+-- something else, the folder gone): nothing is renamed, the status says so.
+inlineGone :: Text -> Editor -> Editor
+inlineGone why ed = case edInline ed of
+  Nothing -> ed { edStatus = why }
+  Just _ -> (inlineCancel ed) { edStatus = why }
+
 -- | Keys while a name is edited: typing replaces the selection; the arrows,
 -- Home/End and Ctrl+Left/Right move (Shift extends); Backspace, Delete,
--- Ctrl+W edit; Ctrl+A selects all; Ctrl+C/X/V are the field's text, never
--- files; Enter or Tab commits, Esc cancels. Space is a space and letters
--- are letters (no Quick Look, no type-ahead). Any other key leaves the
--- field: the name is committed first, then the key does what it does.
+-- Ctrl+W/Ctrl+H, Ctrl+U and Ctrl+K edit; Ctrl+A or F2 selects all; Ctrl+Z
+-- puts the name back as it was; Ctrl+C/X/V are the field's text, never
+-- files. Only Enter or Tab (or a click elsewhere in the folder view)
+-- commits, and Esc cancels. F10 opens the menu bar with the edit kept (its
+-- Edit menu works on the field). Every other key does nothing while a name
+-- is being typed: a stray chord never renames a file to half a name.
 inlineKey :: Key -> InlineEdit -> DirView -> Editor -> (Editor, [Effect])
 inlineKey key ie dv ed = case key of
   KMouse me -> inlineMouse me ie dv ed
@@ -4900,7 +4913,10 @@ inlineKey key ie dv ed = case key of
   KDelete _ -> edit IE.ieDelete
   KCtrlChar 'h' -> edit IE.ieDeleteWordLeft
   KCtrlChar 'w' -> edit IE.ieDeleteWordLeft
+  KCtrlChar 'u' -> edit IE.ieKillToStart
+  KCtrlChar 'k' -> edit IE.ieKillToEnd
   KCtrlChar 'a' -> edit IE.ieSelectAll
+  KCtrlChar 'z' -> noEff (modInline IE.ieRestoreOriginal ed) { edStatus = inlineHelp (IE.ieIsNew ie) }
   KCtrlChar 'v' -> (ed, [EffPaste])
   KCtrlChar 'c' -> (ed, [EffCopy copied])
   KCtrlChar 'x' -> (edit' (IE.ieCutSelection . selAllIfNone), [EffCopy copied])
@@ -4911,23 +4927,16 @@ inlineKey key ie dv ed = case key of
   KHome m -> edit (IE.ieMoveHome (modShift m))
   KEnd m -> edit (IE.ieMoveEnd (modShift m))
   KFn 2 _ -> edit IE.ieSelectAll
-  KReply _ -> noEff ed
-  KFocus _ -> noEff ed
-  KResize -> noEff ed
-  KUnknown _ -> noEff ed
-  _ -> leaveWith
+  -- the menu bar: the edit waits ('inlineStep'), and Edit > Cut, Copy,
+  -- Paste and Select All act on the field ('dirFindCopy')
+  KFn 10 m | not (modShift m) -> handleEditKey key ed
+  _ -> noEff ed
   where
     f = ieField ie
     copied = let t = IE.ieSelectedText f in if T.null t then IE.iefText f else t
     selAllIfNone x = if IE.ieHasSelection x then x else IE.ieSelectAll x
     edit' g = modInline (\i -> i { ieField = g (ieField i), ieNote = "" }) ed { edStatus = inlineHelp (IE.ieIsNew ie) }
     edit g = noEff (edit' g)
-    leaveWith =
-      let (ed1, effs1) = inlineCommitWith True ed
-      in case edInline ed1 of
-           Just i | not (ieBusy i) -> (ed1, effs1)
-           _ -> let (ed2, effs2) = handleDirViewKey key (fromMaybe dv (edDirView ed1)) ed1
-                in (ed2, effs1 ++ effs2)
 
 -- | The mouse while a name is edited: a click in the field places the
 -- caret (a double click selects the whole name); a press anywhere else
@@ -4959,10 +4968,13 @@ inlineMouse me ie dv ed
                           | otherwise = go (i + 1) (w + strCells [c]) cs
         go i _ [] = i
 
--- | After every key: an edit whose keys went elsewhere (the explorer, a
--- terminal, a menu, a dialog, another document, another folder) is
--- committed, as a click elsewhere commits it; a placeholder with no edit
--- behind it goes.
+-- | After every key. Nothing ever commits a name but Enter, Tab or a click
+-- in the folder view. While the keys are elsewhere with the same folder
+-- still in front (a menu, a dialog, the explorer, the terminal panel), the
+-- edit waits and takes the keys again when the grid has them back. When
+-- another document or another folder comes to the front, the edit is
+-- cancelled (nothing renamed or created) and the status says so. A
+-- placeholder with no edit behind it goes.
 inlineStep :: Editor -> (Editor, [Effect])
 inlineStep ed = case edInline ed of
   Nothing -> case edDirView ed of
@@ -4970,8 +4982,10 @@ inlineStep ed = case edInline ed of
     _ -> noEff ed
   Just ie
     | ieBusy ie -> noEff ed
-    | Just _ <- activeInline ed, edFocus ed == FEdit, isNothing (edCtxMenu ed), isNothing (edDialog ed) -> noEff ed
-    | otherwise -> inlineCommitWith True ed
+    | Just _ <- activeInline ed -> noEff ed
+    | otherwise ->
+        noEff (inlineCancel ed) { edStatus = if IE.ieIsNew ie then "Nothing was created: the folder view moved on"
+                                             else "Not renamed: the folder view moved on" }
 
 ------------------------------------------------------------------------------
 -- Type-ahead (plan 0049, section 5): letters typed in quick succession go to
@@ -5034,7 +5048,8 @@ clearGitMarks ed =
         , edBefore = map updDoc (edBefore ed), edAfter = map updDoc (edAfter ed) }
 
 -- | The folder whose git status the driver should have: the folder view in
--- front, listed and not searching, while the setting is on.
+-- front, once listed, while the setting is on. A search filtering the tiles
+-- does not change the folder, so the badges (keyed by name) stay valid.
 gitWant :: Editor -> Maybe FilePath
 gitWant ed = do
   guard (cfgFolderGit (edConfig ed))
@@ -5394,8 +5409,11 @@ dirCtxEntries ed dv onTile
     pasteInto = [ CtxItem "Paste into Folder" "" CxFilePasteInto | hasClip ]
     cancelItems = workCancelItems ed
     -- named in place (plan 0049, section 5); a folder tile's own menu keeps
-    -- the dialog, which creates inside that folder
-    newItems = [ CtxItem "New File" "Ins" CxNewFile, CtxItem "New Folder" "Ctrl+Shift+N" CxNewFolder ]
+    -- the dialog, which creates inside that folder. Ctrl+Shift+N reaches
+    -- us apart from Ctrl+N only through the kitty keyboard protocol, so the
+    -- shortcut is shown only when the terminal speaks it.
+    newItems = [ CtxItem "New File" "Ins" CxNewFile
+               , CtxItem "New Folder" (if edKittyKeys ed then "Ctrl+Shift+N" else "") CxNewFolder ]
 
 ------------------------------------------------------------------------------
 -- File transfer over the tty (kitty's OSC 5113, plan 0050). The sessions run
@@ -5523,7 +5541,15 @@ dirCtxAtSel dv ed =
 -- clipboard too), the file clipboard into the folder, and marking all
 -- non-parent tiles (never the hidden buffer).
 dirFindCopy :: MenuAction -> Editor -> (Editor, [Effect])
-dirFindCopy a ed = case edDirView ed of
+dirFindCopy a ed
+  -- a name being edited in place: the Edit menu works on its text
+  | Just (ie, dv) <- activeInline ed, not (ieBusy ie) = case a of
+      MAPaste -> (ed, [EffPaste])
+      MACopy -> inlineKey (KCtrlChar 'c') ie dv ed
+      MACut -> inlineKey (KCtrlChar 'x') ie dv ed
+      MASelectAll -> inlineKey (KCtrlChar 'a') ie dv ed
+      _ -> noEff ed
+  | otherwise = case edDirView ed of
   Just _  | a == MAGoToLine  -> noEff (openPathField ed)
   Just dv | a == MAFind      -> dirSearchOpen dv ed
           | a == MASelectAll -> noEff (dirScrollInto ed { edDirView = Just (DV.dvSelectAll dv) })

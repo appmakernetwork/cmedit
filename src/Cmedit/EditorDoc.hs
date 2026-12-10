@@ -96,6 +96,8 @@ import qualified Cmedit.Pager as Pg
 import qualified Cmedit.DocModel as DM
 import qualified Cmedit.DocLayoutTypes as DL
 import Cmedit.EditorState
+import Cmedit.InlineEdit (InlineEdit(..))
+import qualified Cmedit.InlineEdit as IE
 import Cmedit.EditorEdit
 
 
@@ -1024,7 +1026,21 @@ dirViewLoaded path entries ed =
       updDoc d = d { docDirView = fmap upd (docDirView d) }
       ed1 = ed { edDirView = fmap upd (edDirView ed)
                , edBefore = map updDoc (edBefore ed), edAfter = map updDoc (edAfter ed) }
-  in dirScrollInto ed1
+  in dirScrollInto (inlineVanished path ed1)
+
+-- | A rename in place whose file is not in the new listing of its folder
+-- (something else renamed or deleted it): the edit ends, nothing is
+-- renamed, and the status says why. (A field over a tile that is gone
+-- would be invisible and still take the keys.)
+inlineVanished :: FilePath -> Editor -> Editor
+inlineVanished path ed = case edInline ed of
+  Just ie
+    | not (ieBusy ie), ieDir ie == path, IE.IERename p <- ieTarget ie
+    , Just dv <- edDirView ed, ieDoc ie == edDocId ed, dvPath dv == path, dvLoaded dv
+    , not (any ((== p) . DV.dePath) (dvEntries dv)) ->
+        ed { edInline = Nothing
+           , edStatus = T.pack (takeFileName p ++ " is no longer there; nothing was renamed") }
+  _ -> ed
 
 -- | Keep the active folder view's selection on screen.
 dirScrollInto :: Editor -> Editor
@@ -1365,7 +1381,7 @@ followHeld ed =
   isJust (edCtxMenu ed) || isJust (edDialog ed) || isJust (edQuickOpen ed)
   || edFocus ed == FMenu || edFocus ed == FDialog
   || isJust (edFileDrag ed) || edMouseSelecting ed
-  || isJust (edQuickLook ed)
+  || isJust (edQuickLook ed) || isJust (edInline ed)
   || maybe False (\dv -> isJust (dvPathField dv) || isJust (dvSearch dv) || not (Set.null (dvMarks dv))) (edDirView ed)
 
 -- | Move the folder view in front where the terminal went. A follow from

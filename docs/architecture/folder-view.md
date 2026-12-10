@@ -48,9 +48,10 @@ icon or a thumbnail over the file's name. Plan 0047. Pixel terminals only
   `EffOpen`, the folder view stays behind it); Backspace/Alt+Up go up;
   letters are type-ahead (shown in the counts line, see "Naming in place,
   git badges, type-ahead"); `.` hidden (unless a type-ahead is running,
-  when `.`, `+`, `=` and `-` are part of the name); `+`/`-`/Ctrl+wheel
+  when `.`, `+`, `=`, `-` and Space are part of the name); `+`/`-`/Ctrl+wheel
   zoom; F5 refresh; F2 rename in place, Ins a new file, Ctrl+Shift+N a
-  new folder; `/` or Ctrl+F the search. Only Ctrl/Alt/F-keys fall through
+  new folder (distinct from Ctrl+N only with the kitty keyboard protocol,
+  so the context menu shows the shortcut only when `edKittyKeys`); `/` or Ctrl+F the search. Only Ctrl/Alt/F-keys fall through
   to `handleEditKey`; everything else is swallowed.
 - Read-only twice: `dirViewDisabledActions` is pruned from the menus and
   refused in `runActionCore`. Find and Copy are reinterpreted there
@@ -244,7 +245,8 @@ icon or a thumbnail over the file's name. Plan 0047. Pixel terminals only
   `JDirFollow`, generation `edFollowGen`) so one that has gone is
   ignored. **A followed move never lands under the user**: while
   `followHeld` (a context or bar menu, a dialog, Quick Open, a file drag
-  or mouse selection, the path field, the search, marked tiles) it is
+  or mouse selection, the path field, the search, marked tiles, a name
+  being edited in place) it is
   kept in `edFollowPending` (newest wins; a later report of this folder,
   another host or a missing path clears it) and `update` lands it after
   the first key that ends the hold (`followPendingStep`); turning Follow
@@ -332,9 +334,12 @@ icon or a thumbnail over the file's name. Plan 0047. Pixel terminals only
   the wait.
 - **`FileCopy` invariants.** Never writes under a final name until the item
   is complete: files and whole folders are built under
-  `.name.cmedit-part` and renamed into place with `renameNoReplace` (a
-  check then a rename: not atomic against another program creating the
-  same name in between, see its comment). Working names come from
+  `.name.cmedit-part` and renamed into place with `renameNoReplace`
+  (`Term.renameNoReplaceSafe`: Linux `renameat2(RENAME_NOREPLACE)`, macOS
+  `renamex_np(RENAME_EXCL)`, Windows `MoveFileExW` without
+  `MOVEFILE_REPLACE_EXISTING`, all atomic; where the file system lacks the
+  flag (`EINVAL`/`ENOSYS`/`ENOTSUP`) an `lstat` then `rename`, which another
+  program creating the name in between could still lose to). Working names come from
   `tempName`; one that would pass `maxTempNameBytes` (255, NAME_MAX) is a
   short `.cmedit-part-N` / `.cmedit-old-N` (`isPartName` knows both).
   - **Replace** (`withAside`) renames the existing item to
@@ -376,7 +381,9 @@ icon or a thumbnail over the file's name. Plan 0047. Pixel terminals only
     `rawRead`, `rawWrite`, `rawClose`), `removeFileSafe`, `removeDirSafe`
     (`removeTreeSafe` walks a folder with them; an entry whose `lstat`
     fails for any reason but "gone" stops it with that error, not a later
-    "not empty") and `renamePathSafe` (`defaultEnv`'s `envRename`).
+    "not empty") and `renameNoReplaceSafe` (`defaultEnv`'s `envRename`; a
+    Replace's set-aside and put-back too, so neither can replace what
+    another program put at the name).
     Listings, `lstat`, `chmod` and `utimes` stay on `System.Directory`:
     they cost the same for any file size. `cbits/cmedit_term.c` is built
     with `_FILE_OFFSET_BITS=64`, so a 32-bit build opens files past 2 GB.
@@ -693,25 +700,54 @@ puts the selection back (`ieRestore`).
   the selection; arrows, Home/End, Ctrl+Left/Right (Shift extends), Up/Down
   as Home/End; Backspace, Delete, Ctrl+W/Ctrl+H; Ctrl+A or F2 selects all;
   Ctrl+V asks the clipboard for text (`EffPaste`; `applyPaste` drops
-  control characters), Ctrl+C/X copy the field's text, never files; Space
-  is a space and `/` a character (no Quick Look, no search, no type-ahead).
-  Enter or Tab commits, Esc cancels (the field takes Esc before everything
-  in "Esc and quit"). Any other key commits first and then does its own
-  thing; so does a press outside the field (a double click in it selects
-  the name); `inlineStep`, run after every key in `update`, commits an
-  edit whose keys went elsewhere (the explorer, a menu, a dialog, another
-  document).
-- Commit (`inlineCommitWith`): `validateName` refuses empty or blank names,
-  `.`/`..`, control characters, `/`, more than 255 UTF-8 bytes, and on
-  Windows `\:*?"<>|`, a trailing dot or space and reserved device names;
-  the field stays open with the reason in the counts line (when the keys
-  left, the edit ends with the reason in the status line). The same name
-  again just closes. Otherwise the edit goes busy (`ieBusy`: no second
-  commit) and `EffInlineCommit (ICRename old new | ICCreate path isDir)`
-  goes to the driver: a taken name is refused by an `lstat` (`statEntry`,
-  so a dangling link counts; a change of case only is allowed), the rename
-  is `renamePathSafe` (never replacing), a folder `createDirectory`, a file
-  `rawCreateNew` (`O_EXCL`); success is `inlineCommitted` then the usual
+  control characters), Ctrl+C/X copy the field's text, never files; Ctrl+U
+  and Ctrl+K delete to the start and the end; Ctrl+Z puts the original
+  name back (`ieRestoreOriginal`, still editing); Space is a space and `/`
+  a character (no Quick Look, no search, no type-ahead). **Only Enter,
+  Tab/Shift+Tab and a press outside the field commit** (a double click in
+  it selects the name); Esc cancels (the field takes Esc before everything
+  in "Esc and quit"). Every other key is swallowed: F5, PgUp/PgDn, Ctrl
+  and Alt chords (Ctrl+S, Ctrl+O, Ctrl+Q, …) do nothing while a name is
+  typed, so no shortcut can rename a file as a side effect. F10 is the one
+  exception: it opens the menu bar **without committing**, and Edit ▸
+  Cut/Copy/Paste/Select All act on the field (`dirFindCopy`'s first
+  guard), so the field's hint bar can offer it.
+- Focus elsewhere **suspends**, never commits (`inlineStep`, run after
+  every key in `update`): while the menu bar, a dialog (an asynchronous
+  one included), the explorer or a panel has the keys, the edit waits with
+  its text and comes back when the keys do; if the folder view moves on
+  (another folder, another document in front) the edit is cancelled with
+  "Not renamed: the folder view moved on" / "Nothing was created: …".
+  `followHeld` includes `edInline`, so folder-follow-terminal does not move
+  the view from under an edit.
+- The file going away (`EditorDoc.inlineVanished`, run when a listing of
+  the edited folder lands): a rename whose `iePath` is no longer listed
+  ends with "<name> is no longer there; nothing was renamed"; the driver's
+  does-not-exist answer to a commit (the file or the folder went between
+  the listing and the Enter) ends it the same way (`inlineGone`).
+- Commit (`inlineCommitWith`): an **unchanged field** (`ieUnchanged`: the
+  text compared with the field's own initial text `ieOrig`, not with the
+  path) just closes, before any validation, so a name that is not valid
+  UTF-8 (shown and edited with U+FFFD) is never renamed to its lossy form
+  by F2 and Enter; the commit carries the listed path `iePath` as the old
+  name. `validateName` refuses empty names, `.`/`..`, control characters,
+  `/`, and more than 255 bytes (UTF-8 on POSIX, UTF-16 units on Windows);
+  on Windows also blank names, `\:*?"<>|`, a trailing dot or space and
+  reserved device names (CON, PRN, AUX, NUL, CONIN$, CONOUT$, COM1-9,
+  LPT1-9 and the superscript ¹²³ forms, with any extension). POSIX keeps
+  leading and trailing spaces legal. A refused name keeps the field open
+  with the reason in the counts line. Otherwise the edit goes busy
+  (`ieBusy`: no second commit) and `EffInlineCommit (ICRename old new |
+  ICCreate path isDir)` goes to the driver. A rename compares identities
+  (`Term.pathIdentity`: device and inode, `lstat` so a dangling link
+  counts; Windows the volume serial and file index): `InlineEdit.renameCheck`
+  allows it when the new name is free (then `renameNoReplaceSafe`, atomic
+  where the system can) or names the **same file** differing only in case
+  (a case-insensitive file system; then `renamePathSafe`); anything else at
+  the new name, a distinct `Notes.md` beside `notes.md` or a hard link to
+  the same file under another name, is "that name is taken". A folder is
+  `createDirectory`, a file `rawCreateNew` (`O_EXCL`); success is
+  `inlineCommitted` then the usual
   re-list, select and explorer sync, open documents retargeted
   (`renamePaths`), "Renamed to …"/"Created …"; failure is `inlineRefused`
   with words for the reason ("that name is taken", "permission denied",
@@ -732,19 +768,78 @@ save bumps `gdBump`, and so does the poll when the index's mtime moved (a
 commit or `git add` elsewhere); the key is forgotten while no listed
 folder view is in front or the setting is off, so coming back or turning
 it on asks again. The run is one `JGit` job (latest wins: a
-superseded git is stopped): `findRepoRoot` walks up for `.git` (no process
-at all outside a work tree or inside `.git`), then `git --no-optional-locks
--c core.fsmonitor=false status --porcelain=v1 -z --ignored=matching
---untracked-files=normal -- .` in the folder, with `GIT_DIR` and friends
-removed from the environment, stdin closed, stderr drained, stdout read up
-to `maxGitOutput` (8 MiB, past it git is stopped and what came is kept)
-within `gitTimeoutUs` (5 s). `parsePorcelainZ` reads the NUL-separated
-records (a rename's second path consumed; an unfinished last record
-dropped), paths are decoded with the file-system encoding, and
-`gitMarksFor` maps them (repository-root relative) onto the folder's
-tiles: a tile's own record, else the highest kind inside a folder tile
-(ignored files inside do not count), else, for a folder inside an
-untracked or ignored one, every tile (`gmAll`). `SMGitStatus` carries the
+superseded git is stopped): `findRepoRoot` walks up for `.git` (a folder
+or, for a worktree or submodule, a file; no process at all outside a work
+tree or inside `.git`), then three git runs in the folder, each bounded
+(stdin closed, stderr drained, `gitTimeoutUs` 5 s):
+
+1. `git rev-parse --show-toplevel --absolute-git-dir`: git's own work-tree
+   root (the folder's prefix is computed against it, canonicalised, so a
+   symlinked path or a nested repository cannot misplace the badges) and
+   its git directory, whose `index` the freshness poll watches
+   (`gmIndex`; a linked worktree's or submodule's `.git` file is resolved
+   by git, so their badges refresh too).
+2. `git config -z --show-scope --includes --get-regexp '^filter\.'`: the
+   names of every filter driver configured anywhere (`untrustedFilters`).
+3. `git status --porcelain=v1 -z --ignored=matching
+   --untracked-files=normal --ignore-submodules=all --no-renames -- .`
+   with `gitSafety` and `filterOverrides` before it (below). stdout is read
+   up to `maxGitOutput` (16 MiB; past it git is stopped and what came is
+   kept, `gmTrunc`).
+
+**Trust model.** Opening a folder must never run code the folder
+supplies: a downloaded archive or a cloned repository is untrusted. `git
+status` can run commands from the repository's own configuration (its
+`.git/config`, files it includes, a submodule's config): clean/smudge
+filters and long-running `process` filters (run when the index's stat data
+is stale and git re-reads a file through `.gitattributes`), `core.fsmonitor`,
+hooks (`post-index-change` when status refreshes the index), and a
+submodule's own status run with its own config. Configuration from the
+system, global and command-line scopes is the user's own and trusted; local
+and worktree scope (and anything included from them) is not. Every vector
+is switched off on the command line, which outranks the repository:
+`-c filter.<name>.clean= -c …smudge= -c …process= -c …required=false` for
+every filter name the repository configures (git runs a filter only when
+the command is non-empty; names that cannot be spelled on a command line,
+or more than 64 of them, mean **no status at all**: fail closed);
+`core.fsmonitor=false`; `--no-optional-locks` (and `GIT_OPTIONAL_LOCKS=0`),
+so status never writes the index and no index hook fires; on POSIX also
+`core.hooksPath=/dev/null`; `--ignore-submodules=all`,
+`submodule.recurse=false` and `status.submoduleSummary=false`, so no
+submodule is entered (a submodule's tile gets no badge); `--no-renames`
+(no diff machinery, so no textconv or external diff);
+`safe.bareRepository=explicit`; `--no-pager`; and in the environment
+`GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_COMMON_DIR`,
+`GIT_OBJECT_DIRECTORY`, `GIT_ALTERNATE_OBJECT_DIRECTORIES`, `GIT_PAGER` and
+`PAGER` removed, `GIT_TERMINAL_PROMPT=0`, `GIT_ALLOW_PROTOCOL=cmedit-none`
+and `GIT_NO_LAZY_FETCH=1` (a partial clone never fetches). Reading the
+filter names (`git config --get-regexp`, `rev-parse`) runs nothing, which
+`GIT_TRACE` confirms; a repository owned by another user is refused by
+git's own `safe.directory` check (a `GitFailed`, no badges). The PTY
+scenario `git_hostile` and the unit test in `FolderPolishSpec` build a
+repository with all of these (a required clean filter, a process filter,
+a filter defined in an included file inside the repository, a submodule
+with its own filter) and check that nothing ran while the badges still
+appear, and that plain `git status` there does run them.
+
+The git executable is looked up once (`findGit`) in the absolute
+directories of `PATH` only (on Windows `findExecutable` would search the
+current directory first, which may be the untrusted folder). A timeout,
+the output cap or a superseding request stops git and everything it
+started (`Term.killProcessTree`: git runs in its own process group,
+`SIGTERM` to the group, `SIGKILL` after `killGraceUs`, 0.3 s; Windows has
+no process groups, so only git itself is terminated there and a helper it
+started may outlive it). Output is never decoded whole:
+`parsePorcelainZ` yields `ByteString` paths, `gitMarksFor` keeps only the
+records under the folder's prefix (compared as bytes), folds them strictly
+into one entry per tile (the next path component, `BS.copy`'d), and only
+the tile names are decoded (file-system encoding; UTF-8 on Windows, which
+is what git writes there). Mapping: a tile's own record, else the highest
+kind inside a folder tile (ignored files inside do not count), else, for a
+folder inside an untracked or ignored one, every tile (`gmAll`). A
+repository with 110 000 deleted files (4.7 MB of porcelain) peaks at 81 MB
+RSS with badges on against 65 MB with them off (before: 212 MB measured
+here, 402 MB in the review, the whole output decoded into `String`s). `SMGitStatus` carries the
 request key; an answer for anything but the latest request is dropped, and
 `dvSetGit` keeps it only on a view of that folder (cleared on navigation,
 `dvGoRestore`). Kinds, in priority order: conflict, modified, added
@@ -766,7 +861,9 @@ rep", "(no name starts with that)" when nothing matches). Each letter bumps
 `edTypeAheadGen`; the event loop keeps one timer per generation
 (`typeAheadDue`, `typeAheadUs` = 1 s, kept across wake-ups like the
 animation timers) and `typeAheadExpire gen` clears it only if no newer
-letter came. Any other key ends it first.
+letter came. Any other key ends it first, except Space: while a
+type-ahead runs a space is part of the name ("my f" reaches "my file.txt");
+on its own Space is still Quick Look.
 
 ## Esc and quit with background work (plans 0049 and 0050)
 
@@ -811,6 +908,12 @@ kill is sent from a thread of its own and waited for at most
 `xferKillWaitUs` (0.5 s), since `killThread` blocks while the job is inside
 a safe foreign call (a write the kernel is holding) and the exit must not;
 then `stopFileOp` waits for the run (at most `fileOpStopWaitUs`, 10 s).
+When that 0.5 s runs out in the middle of a receive (a write the kernel
+holds for longer), the process ends with the job's cleanup not run: the
+file being received is left as its hidden `.name.cmedit-part` beside the
+target (never under the final name). The next file operation in that
+folder does not touch it; it is the one thing a quit can leave behind, and
+the folder view's `.` (hidden files) shows it.
 
 ## File transfer over the tty (`Cmedit.FileXfer`, `Cmedit.XferEngine`; plan 0050)
 
@@ -917,7 +1020,8 @@ our **Download to This Computer…**, `ac=receive` our **Upload Here…** /
   create and the cleanup it is handed are masked together, so a kill
   cannot leave the descriptor open or the part behind; the part is
   removed with `removeFileSafe` on failure, cancel, exception or kill, and
-  is renamed into place (`renamePathSafe`) (mtime
+  is renamed into place (`renameNoReplaceSafe`: a name another program
+  took meanwhile fails the file instead of being replaced) (mtime
   and the owner-exec bit applied); a dangling symlink counts as a taken
   name (`pathTaken`). Uncompressed data is checked against the listed
   size: more than listed cancels the session at once (nothing past the

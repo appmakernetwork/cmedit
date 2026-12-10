@@ -68,7 +68,7 @@ import System.Directory
   , removeDirectoryRecursive, removeFile, renameDirectory, renameFile, renamePath )
 import System.FilePath ((</>), isPathSeparator, makeRelative, takeDirectory, takeExtension, takeFileName)
 import System.IO
-import System.IO.Error (isDoesNotExistError, isPermissionError, isAlreadyExistsError, isFullError, mkIOError, alreadyExistsErrorType, ioeGetErrorType, ioeGetErrorString)
+import System.IO.Error (isDoesNotExistError, isPermissionError, isAlreadyExistsError, isFullError, mkIOError, alreadyExistsErrorType, doesNotExistErrorType, ioeGetErrorType, ioeGetErrorString)
 import GHC.IO.Exception (IOErrorType(InvalidArgument, InappropriateType))
 import System.Process
   ( CreateProcess(..), StdStream(CreatePipe), proc
@@ -92,8 +92,8 @@ import Cmedit.Definition (DefReq(..))
 import qualified Cmedit.Definition as D
 import Cmedit.Deflate (zlibCompressFast)
 import Cmedit.Editor
-import Cmedit.GitStatus (GitResult(..), GitMarks(..), gitStatusIn)
-import Cmedit.InlineEdit (InlineCommit(..))
+import Cmedit.GitStatus (GitResult(..), GitMarks(..), gitStatusIn, findGit)
+import Cmedit.InlineEdit (InlineCommit(..), RenameCheck(..), renameCheck)
 import Cmedit.TermTypes (ProcSnapshot, ShellMark(..))
 import Cmedit.Gfx
 import Cmedit.Image (Image, imgW, imgH, imgPix, sniffImage, decodeFrames, decodeJPEGScaled, decodeJPEGStored, jpegDims, jpegStoredDims, jpegFitScale, scaleRGBA, jpegCostHint, decodePNGParts, pngParRetry, decodeImage, reduceImage)
@@ -2249,8 +2249,8 @@ eventLoop editorRef prevRef titleRef q drv _src = do
         when (gdKey gd == Just k) $ do
           case res of
             GitOk gm -> do
-              mt <- gitIndexTime (gmRoot gm)
-              writeIORef (drvGit drv) $! gd { gdIndex = Just (gmRoot gm, mt) }
+              mt <- gitIndexTime (gmIndex gm)
+              writeIORef (drvGit drv) $! gd { gdIndex = Just (gmIndex gm, mt) }
             _ -> writeIORef (drvGit drv) $! gd { gdIndex = Nothing }
           modifyIORef' editorRef (gitLanded dir res)
       SMDirResolved for gen res -> do
@@ -2741,7 +2741,7 @@ gitUpkeep drv editorRef = do
       when (gdKey gd /= Just k) $ do
         exe <- case gdExe gd of
           Just e -> pure e
-          Nothing -> either (const Nothing) id <$> trySync (findExecutable "git")
+          Nothing -> either (const Nothing) id <$> trySync findGit
         writeIORef (drvGit drv) $! gd { gdExe = Just exe, gdKey = Just k }
         case exe of
           Nothing -> pure ()
@@ -2751,7 +2751,7 @@ gitUpkeep drv editorRef = do
 
 -- | The freshness poll's look at the work tree's index (one stat).
 gitPoll :: Drv -> IO ()
-gitPoll drv = do
+gitPoll drv = do  -- (the index file and its last mtime)
   gd <- readIORef (drvGit drv)
   case gdIndex gd of
     Nothing -> pure ()
@@ -2761,7 +2761,7 @@ gitPoll drv = do
         writeIORef (drvGit drv) $! gd { gdIndex = Just (root, mt), gdBump = gdBump gd + 1 }
 
 gitIndexTime :: FilePath -> IO (Maybe UTCTime)
-gitIndexTime root = either (const Nothing) Just <$> trySync (getModificationTime (root </> ".git" </> "index"))
+gitIndexTime index = either (const Nothing) Just <$> trySync (getModificationTime index)
 
 -- | Post a desktop notification (OSC 9) — but only when the terminal is
 -- unfocused; a user watching the screen doesn't need to be pinged.
@@ -3672,12 +3672,24 @@ perform drv eff ed = case eff of
   -- the field open with the reason.
   EffInlineCommit ic -> case ic of
     ICRename old new -> do
-      let caseOnly = old /= new && T.toLower (T.pack old) == T.toLower (T.pack new)
-      taken <- if caseOnly then pure False else isJust <$> statEntry new
-      r <- trySync (if taken then ioError (mkIOError alreadyExistsErrorType "rename" Nothing (Just new))
-                    else renamePathSafe old new)
+      -- Free: renamed with a rename that never replaces. The same file
+      -- under a name differing only in case (a case-insensitive file
+      -- system; device and inode, or Windows' file index, say so): a
+      -- plain rename, nothing else can be there. Anything else is taken,
+      -- including a distinct file whose name differs only in case.
+      r <- trySync $ do
+        oldId <- pathIdentity old
+        newId <- pathIdentity new
+        when (isNothing oldId) $ ioError (mkIOError doesNotExistErrorType "rename" Nothing (Just old))
+        case renameCheck (takeFileName old) (takeFileName new) oldId newId of
+          RenameFree -> renameNoReplaceSafe old new
+          RenameSameFile -> renamePathSafe old new
+          RenameTaken -> ioError (mkIOError alreadyExistsErrorType "rename" Nothing (Just new))
       case r of
-        Left e -> pure (inlineRefused (T.pack (inlineOpError e)) ed)
+        Left e
+          | Just ioe <- fromException e, isDoesNotExistError ioe ->
+              pure (inlineGone (T.pack (takeFileName old ++ " is no longer there; nothing was renamed")) ed)
+          | otherwise -> pure (inlineRefused (T.pack (inlineOpError e)) ed)
         Right () -> do
           cnew <- canonicalizeSafe new
           ed1 <- refreshExplorerDir drv (takeDirectory old) (inlineCommitted ed)
@@ -3693,7 +3705,10 @@ perform drv eff ed = case eff of
         if isDir then createDirectory path
           else bracket (rawCreateNew path) rawClose (\_ -> pure ())
       case r of
-        Left e -> pure (inlineRefused (T.pack (inlineOpError e)) ed)
+        Left e
+          | Just ioe <- fromException e, isDoesNotExistError ioe ->
+              pure (inlineGone "The folder is no longer there; nothing was created" ed)
+          | otherwise -> pure (inlineRefused (T.pack (inlineOpError e)) ed)
         Right () -> do
           cpath <- canonicalizeSafe path
           ed1 <- refreshExplorerDir drv (takeDirectory cpath) (inlineCommitted ed)

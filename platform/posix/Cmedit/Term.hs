@@ -31,6 +31,11 @@ module Cmedit.Term
   , removeFileSafe
   , removeDirSafe
   , renamePathSafe
+  , renameNoReplaceSafe
+  , FileIdentity
+  , pathIdentity
+    -- * Child processes
+  , killProcessTree
     -- * Private files
   , setPrivateMode
   , setPrivateFileMode
@@ -100,7 +105,7 @@ import System.IO.Unsafe (unsafePerformIO)
 import System.Posix.Directory (createDirectory)
 import System.Posix.Files
   ( FileStatus, getSymbolicLinkStatus, isSymbolicLink, isDirectory, isRegularFile
-  , fileSize, setFileMode, fileOwner, fileMode )
+  , fileSize, setFileMode, fileOwner, fileMode, deviceID, fileID )
 import System.Posix.Internals (withFilePath)
 import System.Posix.IO
   ( fdToHandle, stdInput, stdOutput, openFd, OpenMode(WriteOnly), OpenFileFlags(..), defaultFileFlags )
@@ -112,6 +117,9 @@ import System.Posix.Signals.Exts (windowChange)
 import System.Posix.Terminal
 import System.Posix.Types (CSsize(..), Fd(..))
 import Text.Read (readMaybe)
+import System.IO.Error (isDoesNotExistError)
+import System.Process (ProcessHandle, getPid, getProcessExitCode)
+import System.Exit (ExitCode)
 
 import Cmedit.TermTypes (PtySignal(..), PathStat(..))
 
@@ -195,6 +203,9 @@ foreign import ccall safe "rmdir"
 
 foreign import ccall safe "rename"
   c_rename_safe :: CString -> CString -> IO CInt
+
+foreign import ccall safe "cmedit_rename_noreplace"
+  c_rename_noreplace :: CString -> CString -> IO CInt
 
 -- | Opaque saved terminal attributes, restored on teardown.
 newtype SavedTerm = SavedTerm TerminalAttributes
@@ -433,6 +444,51 @@ removeDirSafe path = withFilePath path $ \p ->
 renamePathSafe :: FilePath -> FilePath -> IO ()
 renamePathSafe from to = withFilePath from $ \f -> withFilePath to $ \t ->
   retryPath_ "renamePath" from (c_rename_safe f t)
+
+-- | Rename a file or folder, never replacing: a taken new name fails with
+-- an 'AlreadyExists' error (atomically where the kernel can:
+-- @renameat2(RENAME_NOREPLACE)@ on Linux, @renamex_np(RENAME_EXCL)@ on
+-- macOS; elsewhere an @lstat@ then @rename@). Across file systems it fails
+-- with an 'UnsupportedOperation' error (EXDEV).
+renameNoReplaceSafe :: FilePath -> FilePath -> IO ()
+renameNoReplaceSafe from to = withFilePath from $ \f -> withFilePath to $ \t ->
+  retryPath_ "renamePath" to (c_rename_noreplace f t)
+
+-- | Which file a path names, not following a final symbolic link (device
+-- and inode here; volume serial and file index on Windows): two paths with
+-- the same identity are the same file (a hard link, or one name seen
+-- through a case-insensitive file system).
+data FileIdentity = FileIdentity !Integer !Integer
+  deriving (Eq, Show)
+
+-- | 'Nothing' when nothing is at the path; any other failure is thrown.
+pathIdentity :: FilePath -> IO (Maybe FileIdentity)
+pathIdentity path = do
+  r <- try (getSymbolicLinkStatus path)
+  case r of
+    Right st -> pure (Just (FileIdentity (toInteger (deviceID st)) (toInteger (fileID st))))
+    Left e | isDoesNotExistError e -> pure Nothing
+           | otherwise -> ioError e
+
+-- | Stop a child started with @create_group = True@ and everything it
+-- started: SIGTERM to its process group, a short grace (at most
+-- 'killGraceUs') for it to go, then SIGKILL to the group.
+killProcessTree :: ProcessHandle -> IO ()
+killProcessTree ph = do
+  mpid <- getPid ph
+  case mpid of
+    Nothing -> pure ()      -- already reaped: its group went with it or was never ours
+    Just pid -> do
+      _ <- try (signalProcessGroup sigTERM pid) :: IO (Either SomeException ())
+      let waitGone n = do
+            done <- either (const True) isJust <$> (try (getProcessExitCode ph) :: IO (Either SomeException (Maybe ExitCode)))
+            if done || n <= (0 :: Int) then pure () else threadDelay 20000 >> waitGone (n - 1)
+      waitGone (killGraceUs `div` 20000)
+      _ <- try (signalProcessGroup sigKILL pid) :: IO (Either SomeException ())
+      pure ()
+
+killGraceUs :: Int
+killGraceUs = 300000
 
 -- A call returning -1 with errno: retried on EINTR, else an error naming
 -- the path.

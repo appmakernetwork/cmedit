@@ -32,7 +32,8 @@
 -- * __Nothing that can block holds the whole program.__ Bytes are read and
 --   written, parts and asides renamed, and anything deleted through
 --   "Cmedit.Term"'s safe calls ('RawFile', 'removeFileSafe',
---   'renamePathSafe'), never Handles or "System.Directory": their system
+--   'renameNoReplaceSafe': a rename never replaces what is at the new name,
+--   atomically where the kernel can), never Handles or "System.Directory": their system
 --   calls are unsafe foreign calls, and one sleeping in the kernel (the
 --   unlink of a cancelled multi-gigabyte part, a throttled write) stops
 --   every thread at the next garbage collection. A part is created
@@ -76,7 +77,7 @@ import GHC.IO.Exception (IOErrorType(..), IOException(ioe_description))
 import Cmedit.FileOps
 import Cmedit.Term
   ( EntryStat(..), statEntry, RawFile, rawOpenRead, rawCreateNew, rawRead, rawWrite, rawClose
-  , removeFileSafe, removeDirSafe, renamePathSafe )
+  , removeFileSafe, removeDirSafe, renameNoReplaceSafe )
 
 -- | What a run needs from the driver: the rename to use (a test seam: a
 -- rename that fails as across filesystems exercises the copy fallback),
@@ -92,7 +93,7 @@ data OpEnv = OpEnv
   }
 
 defaultEnv :: OpEnv
-defaultEnv = OpEnv renamePathSafe (pure False) (const (pure ())) (\_ _ -> pure ())
+defaultEnv = OpEnv renameNoReplaceSafe (pure False) (const (pure ())) (\_ _ -> pure ())
 
 -- | Bytes read and written at a time (and the cancellation granularity).
 copyChunkBytes :: Int
@@ -384,7 +385,7 @@ withAside env True dest act = do
   there <- pathTaken dest
   if not there then act else mask $ \restore -> do
     aside <- freeTemp dest "old"
-    renamePathSafe dest aside
+    renameNoReplaceSafe dest aside
     r <- try (restore act)
     case r of
       Left e -> do
@@ -411,7 +412,7 @@ withAside env True dest act = do
     putBack aside = do
       taken <- pathTaken dest
       if taken then pure (Just "kept: the new item had already arrived") else do
-        b <- try (renamePathSafe aside dest)
+        b <- try (renameNoReplaceSafe aside dest)
         pure $ case b of
           Right () -> Nothing
           Left io -> Just ("could not put it back: " ++ ioReason io)
@@ -473,9 +474,11 @@ freeTemp dest tag = go (0 :: Int)
 -- program writing the same new name at that instant can hit it.
 renameNoReplace :: FilePath -> FilePath -> IO ()
 renameNoReplace from to = do
-  t <- pathTaken to
-  when t $ throwIO (StepFail (takeFileName to ++ " already exists"))
-  renamePathSafe from to
+  r <- try (renameNoReplaceSafe from to)
+  case r of
+    Left e | isAlreadyExistsError e -> throwIO (StepFail (takeFileName to ++ " already exists"))
+           | otherwise -> throwIO e
+    Right () -> pure ()
 
 -- Is anything (a broken link included) at this path?
 pathTaken :: FilePath -> IO Bool

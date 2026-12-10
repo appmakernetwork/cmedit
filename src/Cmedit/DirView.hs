@@ -109,6 +109,7 @@ import System.FilePath (takeDirectory, takeFileName, (</>), splitDirectories, jo
 
 import Cmedit.DirNav (PathField(..), pathCandRows)
 import Cmedit.GitStatus (GitMarks, GitBadge, badgeIn)
+import Cmedit.InlineEdit (phantomPath)
 import Cmedit.Icons (IconKind, iconKindFor, iconParentKind)
 import Cmedit.QuickOpen (QuickOpen(..), newQuickOpen, qoAddFiles, qoEditField, qoQuery, qoRemovePaths)
 import Cmedit.Search (SField(..))
@@ -605,8 +606,9 @@ dvRetarget old new dv =
 -- created yet: committing its name creates it), selected, marks cleared.
 dvAddPhantom :: String -> Bool -> DirView -> DirView
 dvAddPhantom name isDir dv =
-  let !p = dvPath dv </> name
-      !ph = DirEntry (T.pack name) p isDir False Nothing (iconKindFor p isDir) (T.pack name)
+  let real = dvPath dv </> name
+      !p = phantomPath real
+      !ph = DirEntry (T.pack name) p isDir False Nothing (iconKindFor real isDir) (T.pack name)
       dv1 = dv { dvPhantom = Just ph, dvMarks = S.empty, dvAnchor = Nothing, dvSeq = dvSeq dv + 1 }
   in maybe dv1 (\i -> dv1 { dvSel = i }) (indexOfPath p dv1)
 

@@ -824,10 +824,11 @@ should-fix items and nits from the merges (below).
 ### Left out / known limitations
 
 - No inline rename in the explorer, and no multi-tile rename.
-- Git: submodules show as their folder's record only; a repository whose
-  status takes over 5 s shows no badges (the run is stopped, and "git took
-  too long" is not surfaced); output past 8 MiB keeps the badges read so
-  far; renames show the new name's state only.
+- Git: submodules get no badge (`--ignore-submodules=all`, see the review
+  fixes below); a repository whose status takes over 5 s shows no badges
+  (the run is stopped, and "git took too long" is not surfaced); output
+  past 16 MiB keeps the badges read so far; renames show as a deletion and
+  an untracked file (`--no-renames`).
 - The type-ahead window (1 s) is fixed, not a setting.
 
 ## Review fixes after the merges
@@ -878,3 +879,116 @@ From the integration review of the merges (sections 1, 3, 4a and plan
   (`passiveEvent`: mouse releases and plain motion, the wheel, focus,
   resize, terminal replies), which covers every pre-filled dialog (test:
   a release and a motion, then a letter, replace the Find term).
+
+## Review fixes after the section 5 review
+
+The final review of section 5 (commit 4eaa47f) found two blockers and a
+set of should-fix items; all are fixed here and supersede what section 5
+above says about them.
+
+- **B1: git badges ran code from the repository.** A plain `git status`
+  in an untrusted repository runs its clean filters (when the index's stat
+  data is stale), its long-running process filters, filters defined in
+  files it includes, and recurses into submodules, running theirs; checked
+  by hand with git 2.47.3 (each wrote to a marker file). The run is now
+  hardened (folder-view.md, "Trust model"): the names of every configured
+  filter are read first (`git config -z --show-scope --includes
+  --get-regexp '^filter\.'`, which runs nothing: `GIT_TRACE` shows no
+  child), and every one from an untrusted scope (local, worktree, or
+  anything they include) is switched off on the command line
+  (`filter.N.clean=`, `.smudge=`, `.process=`, `.required=false`; git
+  runs a driver only when its command is non-empty); names that cannot be
+  written as `-c` keys, or more than 64, mean no status (fail closed).
+  Also `--ignore-submodules=all`, `submodule.recurse=false`,
+  `status.submoduleSummary=false`, `core.fsmonitor=false`,
+  `--no-optional-locks` (no index write, so no `post-index-change` hook),
+  `core.hooksPath=/dev/null` on POSIX, `--no-renames`,
+  `safe.bareRepository=explicit`, `--no-pager`, and an environment
+  without `GIT_DIR`-style overrides and with lazy fetches and transports
+  off. `folder-git` stays on by default: every vector found is
+  neutralised and the remaining case (unexpressible filter names) fails
+  closed. Tests: a `FolderPolishSpec` check builds the hostile repository
+  (required clean filter, process filter, include-defined filter,
+  submodule with its own filter) and checks that `gitStatusIn` ran
+  nothing yet badged `mod.py`, and that plain git there does run them;
+  PTY `git_hostile` does the same through the editor (badges drawn,
+  marker absent; the control ran clean, include, process and submodule).
+- **B2: inline rename replaced a file differing only in case.** The
+  driver now compares identities (`Term.pathIdentity`: device and inode;
+  Windows volume serial and file index via `GetFileInformationByHandle`):
+  a rename goes ahead only when the new name is free or is the same file
+  with a case-only change (`InlineEdit.renameCheck`); a distinct
+  `Notes.md` beside `notes.md` (or a hard link) is "that name is taken".
+  Unit tests for `renameCheck`, `pathIdentity` (missing, distinct, hard
+  link) and `renameNoReplaceSafe`; PTY `inline_case_clash`.
+- **S1: no-replace rename in `Cmedit.Term`.** `renameNoReplaceSafe`:
+  Linux `renameat2(RENAME_NOREPLACE)` (raw syscall), macOS
+  `renamex_np(RENAME_EXCL)`, with an `lstat`-then-`rename` fallback on
+  file systems without the flag; Windows `MoveFileExW` with flags 0. Used
+  for the inline rename of a free name, `FileCopy.renameNoReplace` (every
+  part into place), a Replace's set-aside and put-back, and the transfer's
+  receive.
+- **S2: unhandled keys committed.** Only Enter, Tab/Shift+Tab and a press
+  outside the field commit; every other key the field does not use is
+  swallowed (F5, PgUp/PgDn, Ctrl/Alt chords). Ctrl+Z restores the
+  original name, Ctrl+U/Ctrl+K delete to the start/end. Tests: unit
+  (F5, PgDn, Ctrl+S/O/Q, Alt+F swallowed with no effects; Ctrl+Z, Ctrl+U,
+  Ctrl+K, Tab) and PTY `inline_keys` (Ctrl+Z, F5, PgDn, Ctrl+U, Ctrl+K,
+  Ctrl+S, Ctrl+O and F10 rename nothing, Enter then does).
+- **S3: focus moving committed.** Nothing commits when the keys go
+  elsewhere: the edit is suspended while the menu bar, a dialog (an
+  asynchronous one too) or another panel has the keys and resumes after;
+  only the folder view moving on (another folder or document) cancels it,
+  with a status. F10 opens the menus without committing, and Edit ▸ Cut,
+  Copy, Paste, Select All act on the field, so the hint bar's F10 stays.
+  Tests: unit (F10 → menu focus, no commit; Edit ▸ Paste asks the
+  clipboard; a dialog in front swallows keys without committing and the
+  edit resumes when it closes; moving to another folder cancels).
+- **S4: the renamed file disappearing.** A listing of the folder that no
+  longer has the file ends the edit ("… is no longer there; nothing was
+  renamed", `EditorDoc.inlineVanished`); a does-not-exist answer from the
+  driver does too (`inlineGone`). Unit tests; PTY `inline_vanish` (also a
+  new file's name taken by another program meanwhile: refused, the other
+  file intact).
+- **S5: git output decoded whole.** `gitMarksFor` works on `ByteString`s:
+  records outside the folder's prefix are skipped as bytes, the rest are
+  folded strictly into one entry per tile (the next component, copied),
+  and only tile names are decoded. Cap raised from 8 to 16 MiB (bytes are
+  cheap now; the cap bounds the read, not a decode). Measured with
+  `~/.cache/cmedit-work/p49/review5/mem.py`, a repository of 110 folders
+  × 1000 committed-then-deleted files (4.73 MB of porcelain), folder-font
+  = terminal, kitty replies, VmHWM after 8 s:
+
+  | | folder-git = off | folder-git = on |
+  |---|---|---|
+  | before (4eaa47f) | 63.9 MB | 212.3 MB (the review: 402 MB) |
+  | after | 64.9 MB | 81.2 MB |
+
+  (a clean folder added to the repository got a different picture from
+  the changed ones, so the badges did land.)
+- **S6: a timeout killed only git.** git runs in its own process group
+  (`create_group`); a timeout, the cap or a superseding request calls
+  `Term.killProcessTree`: `SIGTERM` to the group, `SIGKILL` after 0.3 s if
+  git has not exited. Windows has no process groups: only git is
+  terminated there (documented in folder-view.md).
+- **S7: Windows lookup and decoding.** `findGit` searches only the
+  absolute directories of `PATH` (never the current directory, which may
+  be the untrusted folder); output is decoded as UTF-8 on Windows (what
+  git writes), with the file-system encoding elsewhere.
+- **S8: worktrees and submodules never refreshed.** `git rev-parse
+  --show-toplevel --absolute-git-dir` gives git's own root and git
+  directory, so the poll watches the right `index` even when `.git` is a
+  file; the prefix is computed against git's root (fixes the root nit too).
+- **Nits.** An unchanged field never renames (compared with the field's
+  initial text, so `bad\xff.txt` is not renamed to its U+FFFD form; unit
+  and PTY `inline_badname`); `followHeld` includes `edInline`; the
+  leftover `.cmedit-part` when the 0.5 s exit wait expires mid-receive is
+  documented (folder-view.md, "Esc and quit"); `winLongPath`'s device
+  check runs on the normalised path; error 267 reads "the folder name is
+  not valid, or it is not a folder"; `gitWant`'s comment matches the code;
+  the context menu shows Ctrl+Shift+N only when the kitty keyboard
+  protocol is on (the manual says so); Space continues an active
+  type-ahead (on its own it is still Quick Look); names: leading and
+  trailing spaces (and all-space names) are legal on POSIX, CONIN$ and
+  CONOUT$ are reserved on Windows, and the Windows length is counted in
+  UTF-16 units.

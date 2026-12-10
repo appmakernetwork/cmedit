@@ -60,7 +60,9 @@ Moving files (plan 0049, docs/plans/incomplete/0049-folder-view-flow.md):
      way the original is intact and no working file is left.
   slow_unlink: "the freeze". An LD_PRELOAD shim (compiled here; skipped
      without a C compiler) makes unlink(2) and rename(2) of part files sleep
-     3 s, as a slow disk can. Esc on a copy: the editor answers keys at once
+     3 s, as a slow disk can (on Linux a part's rename into place is now
+     the renameat2 system call, which the libc shim does not see; the
+     unlink is what the scenario measures). Esc on a copy: the editor answers keys at once
      while its job removes the part (an unsafe foreign call there stops
      every thread), "Cancelled" follows the removal, and no part file was
      ever truncated (GHC's WriteMode truncates, and ext4 then flushes the
@@ -134,6 +136,29 @@ Polish (plan 0049, section 5):
      is re-sent).
   typeahead: typing "no" selects notes.md and the counts line says
      "Go to: no"; a second later it is back to the counts.
+
+Review fixes after the section 5 review:
+
+  git_hostile: a repository whose own configuration would run commands
+     through `git status` (a required clean filter, a long-running process
+     filter, a filter defined in a file the repository includes, a
+     submodule with its own clean filter; every file's mtime moved so the
+     index is stale and status must re-read through the filters). The
+     folder view shows its badges (mod.py's picture differs from clean.py's)
+     and the marker file the commands would write never appears; afterwards
+     plain `git status` in the same repository does run them (the control).
+  inline_case_clash: notes.md and Notes.md are distinct files (a
+     case-sensitive file system); renaming notes.md to Notes.md is refused
+     ("that name is taken") and both keep their contents.
+  inline_keys: while a name is edited, Ctrl+Z (puts the original back),
+     F5, PgDn, Ctrl+U, Ctrl+K, Ctrl+S and F10 + Esc rename nothing; Enter
+     then renames.
+  inline_vanish: the file is deleted by another program while its name is
+     edited: the edit ends with "no longer there" and nothing is created; a
+     new file's name taken by another program meanwhile is refused and the
+     other file keeps its contents.
+  inline_badname: F2 and Enter on a name that is not valid UTF-8
+     (bad\xff.txt) leave it exactly as it was.
 
 Scenarios that find tiles by their label text run with folder-font =
 terminal; with CMeDit Fine the labels are pictures.
@@ -1852,6 +1877,259 @@ def scenario_git_badges_sixel():
     scenario_git_badges(ie.SIXEL_REPLY, "sixel")
 
 
+def hostile_repo(base, marker):
+    """See git_hostile in the module docstring. Built clean (no filter
+    defined while committing), the hostile configuration added after."""
+    import subprocess
+    g = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "init.defaultBranch=main",
+         "-c", "protocol.file.allow=always"]
+    def run(cwd, *a):
+        subprocess.run(g + list(a), cwd=cwd, check=True, capture_output=True)
+    d = os.path.join(base, "evil")
+    sub_src = os.path.join(base, "subsrc")
+    for p in (d, sub_src):
+        os.makedirs(p)
+    with open(os.path.join(sub_src, "s.txt"), "w") as f:
+        f.write("s\n")
+    with open(os.path.join(sub_src, ".gitattributes"), "w") as f:
+        f.write("*.txt filter=subf\n")
+    run(sub_src, "init", "-q")
+    run(sub_src, "add", "-A")
+    run(sub_src, "commit", "-qm", "s")
+    # z.dat sorts last: a failing process filter stops status where it is
+    for n, t in (("a.txt", "a\n"), ("z.dat", "z\n"), ("c.inc", "c\n"), ("clean.py", "x = 1\n"), ("mod.py", "m = 1\n")):
+        with open(os.path.join(d, n), "w") as f:
+            f.write(t)
+    with open(os.path.join(d, ".gitattributes"), "w") as f:
+        f.write("*.txt filter=pwn\n*.dat filter=proc\n*.inc filter=inc\n")
+    run(d, "init", "-q")
+    run(d, "add", "-A")
+    run(d, "submodule", "add", "-q", sub_src, "sub")
+    run(d, "commit", "-qm", "init")
+    q = marker.replace("'", "")
+    run(d, "config", "filter.pwn.clean", "sh -c 'echo clean >> %s; cat'" % q)
+    run(d, "config", "filter.pwn.required", "true")
+    run(d, "config", "filter.proc.process", "sh -c 'echo process >> %s'" % q)
+    with open(os.path.join(d, "inc.cfg"), "w") as f:
+        # quoted: an unquoted ';' starts a comment in git's config syntax
+        f.write('[filter "inc"]\n\tclean = "sh -c \'echo include >> %s; cat\'"\n' % q)
+    run(d, "config", "include.path", "../inc.cfg")
+    run(os.path.join(d, "sub"), "config", "filter.subf.clean", "sh -c 'echo submodule >> %s; cat'" % q)
+    with open(os.path.join(d, "mod.py"), "a") as f:
+        f.write("m = 2\n")
+    return d
+
+
+def stale_tree(d):
+    """Move every work-tree file's mtime so the index's stat data no
+    longer matches and git status re-reads (and filters) the files."""
+    t = time.time() - 86400 * 400
+    for root, dirs, files in os.walk(d):
+        if ".git" in dirs:
+            dirs.remove(".git")
+        for n in files:
+            if n != ".git":
+                os.utime(os.path.join(root, n), (t, t))
+
+
+def scenario_git_hostile():
+    import subprocess
+    if not shutil.which("git"):
+        print("  SKIP: no git")
+        return
+    os.makedirs(S5, exist_ok=True)
+    home = tempfile.mkdtemp(prefix="git-hostile-", dir=S5)
+    s = None
+    try:
+        marker = os.path.join(home, "marker")
+        d = hostile_repo(home, marker)
+        stale_tree(d)
+        terminal_font(home)
+        s = run_session(home, [d], ie.KITTY_REPLY)
+        check(s.until(lambda: has(s, "mod.py") and has(s, "Search"), 20), "the folder view never showed")
+        names = ["mod.py", "clean.py"]
+        def landed():
+            ids = tile_images(s, names)
+            return len(ids) == 2 and ids["mod.py"] != ids["clean.py"] and ids
+        check(s.until(landed, 10), "the badges never landed: %r" % tile_images(s, names))
+        s.pump(2.0)                                  # a freshness poll or two
+        if os.path.exists(marker):
+            with open(marker) as f:
+                check(False, "the repository ran a command: %r" % f.read())
+        s.close()
+        s = None
+        # the control: plain git runs them (the process filter is fatal, so
+        # the submodule's is shown with it switched off)
+        subprocess.run(["git", "status", "--porcelain"], cwd=d, capture_output=True)
+        ran = open(marker).read().split() if os.path.exists(marker) else []
+        stale_tree(d)
+        subprocess.run(["git", "-c", "filter.proc.process=", "-c", "filter.proc.required=false", "status",
+                        "--porcelain"], cwd=d, capture_output=True)
+        ran2 = open(marker).read().split() if os.path.exists(marker) else []
+        check({"clean", "include", "process"} <= set(ran) and "submodule" in ran2,
+              "the scratch repository is not hostile after all: %r then %r" % (ran, ran2))
+        print("  badges drawn, nothing ran; plain git status ran %s" % sorted(set(ran2)))
+    except Exception:
+        if s:
+            dump(s)
+        raise
+    finally:
+        if s:
+            s.close()
+        shutil.rmtree(home, ignore_errors=True)
+
+
+def scenario_inline_case_clash():
+    home = new_home()
+    s = None
+    try:
+        d = fo_folder(home)
+        with open(os.path.join(d, "Notes.md"), "w") as f:
+            f.write("PRECIOUS\n")
+        if len([n for n in os.listdir(d) if n.lower() == "notes.md"]) < 2:
+            print("  SKIP: a case-insensitive file system")
+            return
+        with open(os.path.join(d, "notes.md")) as f:
+            lower = f.read()
+        s = fo_start(home, d)
+        click_at(s, tile_label(s, "notes.md"))
+        ie.wait_quiet(s, 0.3)
+        key(s, F2, 0.3)
+        key(s, b"\x01", 0.1)                         # Ctrl+A: the whole name
+        s.type("Notes.md")
+        key(s, ENTER, 0.6)
+        check(s.until(lambda: "taken" in status(s) or "taken" in counts_line(s), 3),
+              "renaming onto Notes.md was not refused: %r" % status(s).strip())
+        with open(os.path.join(d, "Notes.md")) as f:
+            up = f.read()
+        with open(os.path.join(d, "notes.md")) as f:
+            low = f.read()
+        check(up == "PRECIOUS\n" and low == lower, "a file lost its contents: %r %r" % (up, low))
+        key(s, ESC, 0.3)
+        print("  refused; both files intact")
+    except Exception:
+        if s:
+            dump(s)
+        raise
+    finally:
+        if s:
+            s.close()
+        shutil.rmtree(home, ignore_errors=True)
+
+
+def scenario_inline_keys():
+    home = new_home()
+    s = None
+    try:
+        d = fo_folder(home)
+        s = fo_start(home, d)
+        before = sorted(os.listdir(d))
+        click_at(s, tile_label(s, "notes.md"))
+        ie.wait_quiet(s, 0.3)
+        key(s, F2, 0.3)
+        check(s.until(lambda: "Enter renames" in status(s), 3), "F2 did not start a rename")
+        s.type("draft")
+        check(s.until(lambda: tile_label(s, "draft.md"), 3), "typing did not reach the field")
+        key(s, b"\x1a", 0.4)                         # Ctrl+Z: the original name again
+        check(s.until(lambda: tile_label(s, "notes.md"), 3), "Ctrl+Z did not put the original back")
+        s.type("half")
+        for label, k in (("F5", b"\x1b[15~"), ("PgDn", b"\x1b[6~"), ("Ctrl+U", b"\x15"),
+                         ("Ctrl+K", b"\x0b"), ("Ctrl+S", b"\x13"), ("Ctrl+O", b"\x0f")):
+            key(s, k, 0.4)
+            check(sorted(os.listdir(d)) == before, "%s renamed something: %r" % (label, sorted(os.listdir(d))))
+            check("Enter renames" in status(s), "%s ended the edit: %r" % (label, status(s).strip()))
+        # F10: the menus, without committing; Esc back to the field
+        key(s, F10, 0.4)
+        check(sorted(os.listdir(d)) == before, "F10 renamed something")
+        key(s, b"\x1b[B", 0.4)                     # Down: the dropdown
+        # (the dropdown's text may be a picture over the grid: look for its frame)
+        check(s.until(lambda: has(s, "\u250c"), 3), "F10 opened no menu")
+        key(s, F10, 0.4)                             # F10 again leaves the menus
+        check(s.until(lambda: not has(s, "\u250c"), 3), "the menu stayed open")
+        check(sorted(os.listdir(d)) == before, "the menu renamed something")
+        key(s, b"\x01", 0.1)
+        s.type("final.md")
+        key(s, ENTER, 0.6)
+        check(s.until(lambda: os.path.exists(os.path.join(d, "final.md")), 5), "Enter did not rename")
+        check(not os.path.exists(os.path.join(d, "notes.md")), "notes.md is still there")
+        print("  Ctrl+Z restored; F5, PgDn, Ctrl+U, Ctrl+K, Ctrl+S, Ctrl+O, F10 renamed nothing; Enter did")
+    except Exception:
+        if s:
+            dump(s)
+        raise
+    finally:
+        if s:
+            s.close()
+        shutil.rmtree(home, ignore_errors=True)
+
+
+def scenario_inline_vanish():
+    home = new_home()
+    s = None
+    try:
+        d = fo_folder(home)
+        s = fo_start(home, d)
+        click_at(s, tile_label(s, "notes.md"))
+        ie.wait_quiet(s, 0.3)
+        key(s, F2, 0.3)
+        s.type("gone")
+        os.remove(os.path.join(d, "notes.md"))
+        check(s.until(lambda: "no longer there" in status(s), 8),
+              "the vanished file's edit did not end: %r" % status(s).strip())
+        check(sorted(os.listdir(d)) == ["alpha", "small.png"], "something was created: %r" % os.listdir(d))
+        # a new file's name taken meanwhile
+        key(s, INS, 0.4)
+        s.type("zed")
+        with open(os.path.join(d, "zed.txt"), "w") as f:
+            f.write("EXT")
+        key(s, ENTER, 0.6)
+        check(s.until(lambda: "taken" in status(s) or "taken" in counts_line(s), 4),
+              "a name taken meanwhile was not refused: %r" % status(s).strip())
+        with open(os.path.join(d, "zed.txt")) as f:
+            check(f.read() == "EXT", "the other program's zed.txt was overwritten")
+        key(s, ESC, 0.4)
+        print("  vanished file: edit ended, nothing created; a taken new name refused, the file intact")
+    except Exception:
+        if s:
+            dump(s)
+        raise
+    finally:
+        if s:
+            s.close()
+        shutil.rmtree(home, ignore_errors=True)
+
+
+def scenario_inline_badname():
+    home = new_home()
+    s = None
+    try:
+        d = os.path.join(home, "proj")
+        os.makedirs(d)
+        with open(os.path.join(os.fsencode(d), b"bad\xff.txt"), "w") as f:
+            f.write("x")
+        terminal_font(home)
+        s = run_session(home, [d], ie.KITTY_REPLY)
+        check(s.until(lambda: has(s, "bad") and has(s, "Search"), 20), "the folder view never showed")
+        ie.wait_quiet(s, 0.6)
+        click_at(s, tile_label(s, "bad�.txt"))
+        ie.wait_quiet(s, 0.3)
+        key(s, F2, 0.4)
+        check(s.until(lambda: "Enter renames" in status(s), 3), "F2 did not start a rename")
+        key(s, ENTER, 0.6)
+        s.pump(0.5)
+        check(sorted(os.listdir(os.fsencode(d))) == [b"bad\xff.txt"],
+              "Enter on the unchanged name renamed it: %r" % os.listdir(os.fsencode(d)))
+        print("  bad\\xff.txt left as it was")
+    except Exception:
+        if s:
+            dump(s)
+        raise
+    finally:
+        if s:
+            s.close()
+        shutil.rmtree(home, ignore_errors=True)
+
+
 def scenario_typeahead():
     home = new_home()
     s = None
@@ -2638,7 +2916,12 @@ def main():
                      ("inline_fine", scenario_inline_fine),
                      ("git_badges", scenario_git_badges),
                      ("git_badges_sixel", scenario_git_badges_sixel),
-                     ("typeahead", scenario_typeahead)]:
+                     ("typeahead", scenario_typeahead),
+                     ("git_hostile", scenario_git_hostile),
+                     ("inline_case_clash", scenario_inline_case_clash),
+                     ("inline_keys", scenario_inline_keys),
+                     ("inline_vanish", scenario_inline_vanish),
+                     ("inline_badname", scenario_inline_badname)]:
         if only and name not in only:
             continue
         print(name)
