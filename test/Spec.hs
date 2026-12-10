@@ -50,6 +50,7 @@ import XmlNsSpec (xmlNsSpec)
 import IconsSpec (iconsSpec)
 import ThumbSpec (thumbSpec)
 import DirViewSpec (dirViewSpec)
+import DirNavSpec (dirNavSpec)
 import FileOpsSpec (fileOpsSpec)
 import DocLayoutSpec (docLayoutSpec)
 import DocxDrawSpec (docxDrawSpec)
@@ -6722,8 +6723,20 @@ main = do
   check "CSI u with an impossible code point is an unknown key"
     (case kHuge of KUnknown (_ : _) -> True; _ -> False)
   kBack <- parseBytes (map (fromIntegral . fromEnum) "\ESC[<128;5;5M")
-  check "mouse button 8 is not a left press"
-    (case kBack of KMouse me -> meButton me == MBNone; _ -> True)
+  check "mouse button 8 is Back, never a left press"
+    (case kBack of KMouse me -> meButton me == MBBack && mePressed me && not (meDrag me); _ -> False)
+  kFwd <- parseBytes (map (fromIntegral . fromEnum) "\ESC[<129;5;5m")
+  check "mouse button 9 is Forward (its release too)"
+    (case kFwd of KMouse me -> meButton me == MBForward && not (mePressed me); _ -> False)
+  kBackDrag <- parseBytes (map (fromIntegral . fromEnum) "\ESC[<160;6;5M")
+  check "motion with button 8 held is nothing"
+    (case kBackDrag of KMouse me -> meButton me == MBNone && meDrag me; _ -> False)
+  kB10 <- parseBytes (map (fromIntegral . fromEnum) "\ESC[<130;5;5M")
+  check "buttons 10 and 11 stay nothing"
+    (case kB10 of KMouse me -> meButton me == MBNone; _ -> False)
+  kLeft <- parseBytes (map (fromIntegral . fromEnum) "\ESC[<0;5;5M")
+  check "a left press still parses as left"
+    (case kLeft of KMouse me -> meButton me == MBLeft; _ -> False)
 
   -- Workspace search: pure matching --------------------------------------------
   checkEq "lineMatches basic" (S.lineMatches True False (T.pack "foo") (T.pack "a foo foo")) [(2,3),(6,3)]
@@ -8208,7 +8221,7 @@ main = do
     let edDocs = (newEditor (24, 80) defaultConfig)
                    { edPath = Just "/w/adir/deep/a.hs"
                    , edRecent = [RecentEntry "/w/adir/deep/a.hs" 3 1, RecentEntry "/w/other" 0 0]
-                   , edNavBack = Seq.fromList [NavStop (Just "/w/adir/deep/a.hs") (Pos 1 0)] }
+                   , edNavBack = Seq.fromList [NavStop (Just "/w/adir/deep/a.hs") (Pos 1 0) Nothing] }
         edRw = renamePaths "/w/adir" "/w/bdir" edDocs
     checkEq "rename rewrites active path" (edPath edRw) (Just "/w/bdir/deep/a.hs")
     checkEq "rename rewrites recents"
@@ -9152,7 +9165,7 @@ main = do
 
     -- settingsSpec / applySettingRow position sync (extends the settings tests).
     checkEq "settingsSpec has editing + master + per-linter + terminal rows"
-      (length settingsSpec) (29 + length linters)
+      (length settingsSpec) (30 + length linters)
     check "applySettingRow round-trips every spec row to its default"
       (and [ edConfig (applySettingRow k (ixOf defaultConfig) ed0) == defaultConfig
            | (k, (_, _, _, ixOf, _)) <- zip [0 ..] settingsSpec ])
@@ -9272,16 +9285,16 @@ main = do
 
     -- Master toggle off clears diagnostics everywhere (no future pass will).
     let edDirty = edLR { edDiags = [d0] }                 -- active + zipper both carry diags
-        edMOff  = applySettingRow 22 0 edDirty            -- row 22 = Linting master, 0 = off
+        edMOff  = applySettingRow 23 0 edDirty            -- row 23 = Linting master, 0 = off
     check "master lint off clears active diags" (null (edDiags edMOff))
     check "master lint off clears zipper diags"
       (all (null . docDiags) (edBefore edMOff ++ edAfter edMOff))
-    check "master lint on keeps diags" (edDiags (applySettingRow 22 1 edDirty) == [d0])
+    check "master lint on keeps diags" (edDiags (applySettingRow 23 1 edDirty) == [d0])
 
     -- lintersDetected refreshes an open Settings dialog's per-linter notes.
     let edSettingsNone = openSettings ed0                 -- edLintAvail all Nothing
         edSettingsAv = lintersDetected availAll edSettingsNone
-        ruffRow d = dlgChoices d !! 23                     -- master at 22, ruff (linters!!0) at 23
+        ruffRow d = dlgChoices d !! 24                     -- master at 23, ruff (linters!!0) at 24
     check "settings shows not-installed note before detection"
       (maybe False (\d -> maybe False (T.isInfixOf (T.pack "\x2717")) (chNote (ruffRow d)))
              (edDialog edSettingsNone))
@@ -10499,6 +10512,7 @@ main = do
   thumbSpec check
   dirViewSpec check
   fileOpsSpec check
+  dirNavSpec check
   docLayoutSpec check
   docxDrawSpec check
   docxChartSpec check

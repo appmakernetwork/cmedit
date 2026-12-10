@@ -238,6 +238,8 @@ mouseButtonCode = \case
   MBWheelDown  -> 65
   MBWheelLeft  -> 66
   MBWheelRight -> 67
+  MBBack       -> 128
+  MBForward    -> 129
 
 mouseModBits :: Mods -> Int
 mouseModBits m =

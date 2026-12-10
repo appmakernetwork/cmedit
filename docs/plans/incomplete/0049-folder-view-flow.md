@@ -1,7 +1,7 @@
 # 0049: Folder view flow
 
-**Status:** in progress. Section 1 (moving files) is built. Later sections
-add their own parts below. **Kind:** capability, on top of the graphical
+**Status:** in progress. Section 1 (moving files) and section 3
+(navigation) are built. Later sections add their own parts below. **Kind:** capability, on top of the graphical
 folder view (plan 0047).
 
 ## Section 1: moving files
@@ -196,3 +196,143 @@ undimmed picture stays cached.
 - No undo and no trash.
 - Progress counts bytes of regular files; a tree of many tiny files shows
   items more than bytes.
+
+## Section 3: navigation
+
+### Goal
+
+Get around folders the way a file manager does: Back and Forward, typing a
+path, jumping sideways from the breadcrumbs, and moving together with the
+terminal panel. Keyboard and mouse both, on kitty, sixel and cell-only
+menus.
+
+### What was built
+
+**Back and Forward.** A folder move is a stop in the editor's one nav
+history (`NavStop` gains `nsDir :: Maybe NavDir`: the view's document id,
+the folder, the selected tile and the top row). `Alt+Left`/`Alt+Right`,
+Find > Go Back/Go Forward, the new `[‹][›]` buttons at the left of the
+header (dim when there is nowhere to go) and the mouse's buttons 8 and 9
+(SGR 128/129, newly parsed as `MBBack`/`MBForward`, and re-encoded for a
+mouse-tracking program in the terminal panel) all walk it. Back restores
+the folder, the selected tile and the scroll; it returns to the same
+folder view if it is open, else to a view of that folder, else opens one.
+Back from a file opened out of the folder view returns to the folder view
+(and Forward to the file). The hint bar shows `A+← Back` while there is
+history.
+
+**Typing a path.** `Ctrl+L` (or `Ctrl+G`, "Go to Folder…" in the Find
+menu and on the folder's context menu, or a click on the empty end of the
+breadcrumbs) turns the breadcrumbs into a field holding the folder, home
+as `~`. `~`, `~/x`, absolute and relative paths (to the folder shown)
+work. `Tab` completes: a unique name completes (a folder gets a
+separator), several complete their common prefix (case-insensitively) and
+say "N matches: Tab again lists them"; the next `Tab` or `Down` opens a
+list under the field (up to 500 names, ten rows, scrolls) that `Tab`/
+`Shift+Tab`/arrows go through, a click picks and a double click goes.
+`Enter` on a folder goes there; on a file it goes to the file's folder and
+selects it, never opens it. A missing path or a permission error is said
+in the field's info line and the status bar and the field stays open;
+`Esc` closes the list, then the field. Listings and Enter's check run as
+a driver job (`JDirPeek`, latest wins, keyed by generation and folder),
+bounded by `maxDirEntries`. Paste goes in (newlines dropped); the field
+is drawn and windowed in cells (`inputWindow`).
+
+**Breadcrumb lists.** Every `›` in the path, and a new trailing one after
+the last crumb, is a button listing the subfolders of the crumb to its
+left: read asynchronously (the same job), at most 16 rows showing and
+scrollable, hidden folders only when the view shows them (but always the
+one on the path), with the next folder on the path highlighted. Click or
+`Enter` goes there; arrows, type-ahead, `Left`/`Right` (to the
+neighbouring separator); `Esc` or a click outside closes. `Alt+Down`
+opens the last separator's list from the keyboard. The list is a
+`CtxMenu` (`cxDrop`), so it is a picture in CMeDit Fine on kitty and
+sixel exactly as the folder view's context menu is, a cell menu
+otherwise, and its occlusion of tiles goes through `dirOccluders`.
+Type-ahead now works in every context menu.
+
+**Terminal coupling.** The folder tile menu offers Open Terminal Here (a
+terminal tab started in that folder); the empty area's menu offers it for
+the folder shown, and the check item Follow Terminal Folder. That toggle
+is also in the View menu and is the config key
+`folder-follow-terminal = on|off` (default off; Settings row "Folder view
+follows terminal"). With it on, when the active terminal's shell reports
+a new directory (OSC 7, which the shell integration sends) the active
+folder view goes there, as a history step `Alt+Left` undoes. The path is
+checked by the driver first (a remote shell's path, or a gone directory,
+is ignored); switching terminal tabs does not move the view.
+
+### Decisions
+
+- **Refreshes never add steps.** A push for the same view and folder
+  replaces the newest entry (`pushNavHere`/`sameSpot`), so F5, re-lists
+  after file operations and re-selecting cannot stack duplicates.
+- **Explorer-sync moves are not history.** The folder view following the
+  explorer's selection mirrors a selection, not a decision to go
+  somewhere; arrowing through the tree would flood the trail. Only the
+  view's own moves (tiles, `..`, crumbs, Backspace, the path field, crumb
+  lists, Follow Terminal) and opening a folder view push.
+- Every folder view has its own document id, so Back can tell two views
+  of different folders apart and return to the very one it left.
+- Search state is not part of a stop; Back shows the folder, not the hits.
+- Mouse buttons 8/9 work wherever the hint bar would act (editing,
+  explorer, search, terminal focus): over the terminal panel they go to
+  the panel (its program may want them); under dialogs and menus they do
+  nothing.
+- Ctrl+L and Ctrl+G are both "Go to Line" elsewhere; in the folder view
+  that action becomes Go to Folder rather than a new key.
+- The completion list under the path field stays a cell list (it is a
+  text field's list, like the editor's completion popup); it is an
+  occluder, so tiles under it drop out as for a cell menu.
+- **Follow Terminal Folder is one-way.** Moving the folder view never
+  types `cd` into the shell: the shell may be running an editor, a pager
+  or a half-typed command, and nothing tells us the prompt is idle, so
+  injected keystrokes could corrupt what the user is doing. One-way also
+  means there is no ping-pong to guard. The menu toggle changes the
+  session's value; the config key and Settings set the saved one.
+
+### Tests
+
+- `test/DirNavSpec.hs` (118 checks): path expansion (`~`, `~/x`,
+  absolute, relative, empty), splitting, `abbrevHome`, completion
+  (unique, folder separator, common prefix case-insensitively, exact case
+  first, dot-names only when asked, wide-character names), the header
+  geometry (nav buttons, crumbs, separators including the trailing one,
+  `headerHit` for every part, narrow headers without buttons),
+  `pathCandBox`, history (folder stops, restore of selection and scroll,
+  no duplicates for refreshes, explorer sync pushes nothing, Back from a
+  file, closed views, renames), mouse 8/9 routing, the path field (keys,
+  Tab with and without a cached listing, stale listings dropped, list
+  cycling and clicks, Enter on a folder, a file and a missing path, Esc),
+  crumb lists (separator clicks, filling, hidden folders, highlight,
+  Left/Right, type-ahead, Esc, generation), and the terminal coupling
+  (menu entries, Open Terminal Here's directory, follow on/off, a folder
+  that is not here, the same directory twice, stale results, turning
+  Follow on follows at once). Spec, `VtKeysSpec` and `DocxViewSpec`
+  gain the mouse parse/encode and Settings row checks.
+- `docs/plans/bench/pty_folderview.py`: `nav_backfwd` (Alt+Left/Right,
+  selection restored, the header buttons, mouse buttons 8 and 9, Back
+  from an opened file), `path_field` (Ctrl+L shows `~/proj/`, Tab
+  completes, common prefix, a second Tab lists, a third picks, Enter on a
+  file selects it without opening, a missing path keeps the field, Esc),
+  `crumb_drop` (kitty: the list uploaded in the menu id range and placed
+  at z=1, no tile unplaced, Enter goes in, Alt+Down and Esc),
+  `crumb_drop_sixel` (one sixel, no cell text under it, Esc re-sends the
+  tiles, no pixels outside the grid, Enter goes in), `crumb_drop_cells`
+  (terminal font: the home folder's list with proj highlighted,
+  type-ahead to a sibling, back), `term_here` (tile menu and empty-area
+  menu start shells in the right folder), `follow_terminal` (a `cd` with
+  OSC 7 moves the view, a path that is not here is ignored, Back undoes).
+
+### Left out / known limitations
+
+- The reverse direction (the terminal following the folder view): see
+  Decisions.
+- Follow Terminal Folder needs the shell to send OSC 7; with
+  `terminal-integration = off` and a shell that does not send it, nothing
+  happens.
+- `~user` paths are not expanded; only the user's own `~`.
+- The path-field completion list is cells, not a picture.
+- Nav history is per session, like the rest of the nav history.
+- Buttons 8 and 9 arrive only from terminals that report them in SGR
+  mouse mode; others keep Alt+Left/Right and the header buttons.

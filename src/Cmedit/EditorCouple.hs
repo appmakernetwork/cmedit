@@ -102,7 +102,14 @@ termOutputAt now tid bytes ed0 =
         MarkDone _ | isJust (cbEnd b) -> let (e, fs) = blockFinished tid b ed in (e, acc ++ fs)
         _ -> (ed, acc)
       (ed2, effs2) = foldl step (ed1, []) marks
-  in (ed2, effs ++ effs2)
+      -- Follow Terminal Folder (plan 0049, section 3): a cd in the terminal
+      -- showing in the panel takes the folder view in front with it. Only
+      -- this direction: the folder view never types into the shell.
+      cwdOf e = fmap (\t -> (tmId t, tmCwd t, tmCwdOsc t)) (activeTerm (edTerm e))
+      (ed3, effs3) = case (cwdOf ed0, cwdOf ed2) of
+        (before, Just (i, cwd, True)) | i == tid, before /= Just (i, cwd, True) -> followTermCwd cwd ed2
+        _ -> (ed2, [])
+  in (ed3, effs ++ effs2 ++ effs3)
 
 -- | A command finished in terminal @tid@. Its output is read for
 -- @file:line:col@ locations when it failed or they say "error" or

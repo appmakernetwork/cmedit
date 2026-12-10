@@ -16,7 +16,7 @@ import Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe, mapMaybe)
 import Data.Char (toLower)
 import Data.Text (Text)
 import qualified Data.Text as T
-import System.FilePath (dropExtension, takeDirectory, takeExtension, takeFileName)
+import System.FilePath (dropExtension, takeDirectory, takeExtension, takeFileName, splitDirectories, joinPath, isPathSeparator, pathSeparator)
 
 import Data.Array (Array)
 import Data.Word (Word8)
@@ -34,7 +34,7 @@ import Cmedit.Browser (Browser(..), FileNode(..), Entry)
 import qualified Cmedit.Browser as Br
 import Cmedit.Search
   ( SearchState(..), SField(..), SearchField(..), SearchReq(..)
-  , FileResult(..), Match(..), SRow(..), HLine(..), FocusItem(..) )
+  , FileResult(..), Match(..), SRow(..), HLine(..), FocusItem(..), mkField )
 import qualified Cmedit.Search as S
 import Cmedit.Definition (DefReq(..), DefItem(..), DefPick(..))
 import qualified Cmedit.Definition as D
@@ -79,8 +79,11 @@ import Cmedit.History (pushHist)
 import Cmedit.Journal (Journal(..), RecoveryCase(..))
 import qualified Cmedit.Journal as J
 import Cmedit.Pager (PagerDoc(..))
-import Cmedit.DirView (DirView(..), DirEntry(..), DirSearch(..))
+import Cmedit.DirView (DirView(..), DirEntry(..), DirSearch(..), Crumb(..))
 import qualified Cmedit.DirView as DV
+import Cmedit.DirNav (PathField(..), PfWant(..), DirResolve(..), ResolveFor(..), Completion(..))
+import qualified Cmedit.DirNav as DN
+import Cmedit.Width (strCells, textCells)
 import Cmedit.Rtf (RtfDoc(..))
 import Cmedit.PageGlyph (PageGlyph)
 import Cmedit.Pdf (PdfDoc(..))
@@ -966,17 +969,21 @@ folderViewAllowed ed = edGfxCaps ed && cfgFolderView (edConfig ed)
 -- already showing it, else open one as a new document (in place of a
 -- pristine empty buffer). The listing is asked for.
 openFolderView :: FilePath -> Editor -> (Editor, [Effect])
-openFolderView path ed
+openFolderView path ed0
   | Just k <- findIndex (\d -> fmap dvPath (docDirView d) == Just path) (allOpenDocs ed) =
       ensureDirViewLoaded ((switchToFile k ed) { edFocus = FEdit, edStatus = T.pack ("Folder " ++ path) })
   | otherwise =
       let hidden = maybe False brShowHidden (edExplorer ed)
           base = if isPristine ed then ed else pushActive ed
       in (installFolderView (DV.newDirView path hidden) base, [EffDirViewList path False])
+  where
+    -- (a jump like any other open: Back returns to where it was made)
+    ed = if isPristine ed0 then ed0 else pushNavHere ed0
 
--- | Put a folder view in front as the active document.
+-- | Put a folder view in front as the active document, with a document
+-- identity of its own (its navigation stops name it: 'NavDir').
 installFolderView :: DirView -> Editor -> Editor
-installFolderView dv ed = ((blankReadOnly "" ("Folder " ++ dvPath dv) ed)
+installFolderView dv ed = ((blankReadOnly "" ("Folder " ++ dvPath dv) (freshDocId ed))
   { edPath = Nothing, edDirView = Just dv, edFocus = FEdit })
 
 -- | Add a folder view as the /first/ open document without making it active
@@ -987,8 +994,9 @@ addFolderViewFirst path ed
   | isPristine ed = openFolderView path ed
   | otherwise =
       let hidden = maybe False brShowHidden (edExplorer ed)
-          d = (blankReadOnlyDoc "") { docPath = Nothing, docDirView = Just (DV.newDirView path hidden) }
-      in (ed { edBefore = d : edBefore ed }, [EffDirViewList path False])
+          d = (blankReadOnlyDoc "") { docPath = Nothing, docDirView = Just (DV.newDirView path hidden)
+                                    , docDocId = edNextDocId ed }
+      in (ed { edBefore = d : edBefore ed, edNextDocId = edNextDocId ed + 1 }, [EffDirViewList path False])
 
 -- | Honour a folder opened before the capability replies were in
 -- ('edDirPending'): called by the driver at the fence. Opens the folder view
@@ -1024,12 +1032,16 @@ dirScrollInto ed = case edDirView ed of
 -- | Move the active folder view to another folder (a directory tile, a
 -- breadcrumb, Backspace). @keep@ is the tile to select once it is listed.
 -- The explorer follows when it is open ('EffDirViewList' with reveal).
+--
+-- Each move is a stop in the navigation history (plan 0049, section 3):
+-- the folder left, its selection and scroll go on the Back trail.
 dirViewGo :: FilePath -> Maybe FilePath -> Editor -> (Editor, [Effect])
-dirViewGo path keep ed = case edDirView ed of
-  Nothing -> noEff ed
+dirViewGo path keep ed0 = case edDirView ed0 of
+  Nothing -> noEff ed0
   Just dv ->
-    ( ed { edDirView = Just (DV.dvGo path keep dv), edStatus = T.pack ("Folder " ++ path) }
-    , [EffDirViewList path (isJust (edExplorer ed))] )
+    let ed = pushNavHere ed0
+    in ( ed { edDirView = Just (DV.dvGo path keep dv), edStatus = T.pack ("Folder " ++ path) }
+       , [EffDirViewList path (isJust (edExplorer ed))] )
 
 -- | The folder views' folders, for the freshness poll: every open folder
 -- view's, the active one first.
@@ -1058,6 +1070,237 @@ ensureDirViewLoaded :: Editor -> (Editor, [Effect])
 ensureDirViewLoaded ed = case edDirView ed of
   Just dv | not (dvLoaded dv) -> (ed, [EffDirViewList (dvPath dv) False])
   _                           -> noEff ed
+
+------------------------------------------------------------------------------
+-- Folder view navigation (plan 0049, section 3): the typed path, the
+-- breadcrumb lists, and Follow Terminal Folder's check. The listings and
+-- checks are driver jobs numbered from 'edDirPeekGen'; an answer whose
+-- number is no longer the one waited for is dropped.
+
+-- | The next peek generation.
+nextPeekGen :: Editor -> (Int, Editor)
+nextPeekGen ed = let !g = edDirPeekGen ed + 1 in (g, ed { edDirPeekGen = g })
+
+-- | Ctrl+L (Go to Folder): the breadcrumbs become a field holding the
+-- folder's path (home as @~@), the caret at its end.
+openPathField :: Editor -> Editor
+openPathField ed = case edDirView ed of
+  Just dv ->
+    let !pf = DN.newPathField (DN.abbrevHome (edHomeDir ed) (dvPath dv))
+        unfocus d = case dvSearch d of
+          Just ds -> d { dvSearch = Just ds { dsFocus = False } }
+          Nothing -> d
+        dv' = (DV.dvClearMarks (unfocus dv)) { dvPathField = Just pf, dvSeq = dvSeq dv + 1 }
+    in ed { edDirView = Just dv', edFocus = FEdit
+          , edStatus = "Type a folder or file: Tab completes, Enter goes there, Esc cancels" }
+  Nothing -> ed
+
+-- | Close the path field (Esc, a click elsewhere).
+closePathField :: Editor -> Editor
+closePathField ed = case edDirView ed of
+  Just dv | isJust (dvPathField dv) -> ed { edDirView = Just dv { dvPathField = Nothing, dvSeq = dvSeq dv + 1 }, edStatus = "" }
+  _ -> ed
+
+-- | Change the open path field.
+modPathField :: (PathField -> PathField) -> Editor -> Editor
+modPathField f ed = case edDirView ed of
+  Just dv | Just pf <- dvPathField dv ->
+    let !pf' = f pf in ed { edDirView = Just dv { dvPathField = Just pf', dvSeq = dvSeq dv + 1 } }
+  _ -> ed
+
+-- | Tab (@d = 1@) or Shift+Tab (@d = -1@) in the path field. With the
+-- candidate list showing it moves through it, putting each in the field.
+-- Otherwise it completes the name being typed against the folder's listing,
+-- asking the driver for that listing first when it is not the one kept:
+-- one match completes fully (a folder with a separator), several complete
+-- their common prefix, and the next Tab lists them.
+pathFieldTab :: Int -> Editor -> (Editor, [Effect])
+pathFieldTab d ed = case edDirView ed of
+  Just dv | Just pf <- dvPathField dv ->
+    if not (null (pfCands pf))
+      then let i | pfCandSel pf < 0 = if d > 0 then 0 else length (pfCands pf) - 1
+                 | otherwise = pfCandSel pf + d
+           in noEff (modPathField (DN.pfSetCand i) ed)
+      else
+        let text = DN.pfText pf
+            folder = DN.typedFolder (edHomeDir ed) (dvPath dv) text
+        in if text == "~"
+             then noEff (modPathField (DN.pfEdit (\_ -> mkField (T.pack ['~', pathSeparator]))) ed)
+           else if pfListDir pf == folder && pfWant pf /= WantGo
+             then noEff (modPathField (applyTab (dvShowHidden dv)) ed)
+           else let (g, ed1) = nextPeekGen ed
+                in ( modPathField (\p -> p { pfGen = g, pfWant = WantTab, pfNote = "Reading the folder\x2026" }) ed1
+                   , [EffDirPeek g folder] )
+  _ -> noEff ed
+
+-- | Complete the field's last name against the listing it holds.
+applyTab :: Bool -> PathField -> PathField
+applyTab hidden pf =
+  let text = DN.pfText pf
+      (base, frag) = DN.splitTyped text
+      setText t p = p { pfField = mkField (T.pack t) }
+      pf0 = pf { pfWant = WantNone }
+      plural n = if n == 1 then "" else "es"
+  in case DN.completeIn hidden frag (pfList pf) of
+       NoMatch
+         | null (pfList pf) -> pf0 { pfNote = "Nothing in this folder", pfAmbig = False }
+         | otherwise -> pf0 { pfNote = T.pack ("No name here starts with \x201c" ++ frag ++ "\x201d"), pfAmbig = False }
+       Unique n isD -> (setText (DN.candText base n isD) pf0) { pfAmbig = False, pfNote = T.empty }
+       Several p ms
+         | p /= frag -> (setText (base ++ p) pf0)
+                          { pfAmbig = True
+                          , pfNote = T.pack (show (length ms) ++ " match" ++ plural (length ms) ++ ": Tab again lists them") }
+         | pfAmbig pf ->
+             let cs = take DN.maxPathCands ms
+                 more = length ms > DN.maxPathCands
+             in pf0 { pfCands = cs, pfBase = base, pfCandSel = -1, pfCandTop = 0, pfAmbig = False
+                    , pfNote = T.pack (show (length ms) ++ " matches" ++ (if more then " (the first " ++ show DN.maxPathCands ++ " listed)" else "")
+                                       ++ ": Tab or \x2193 picks one, Enter goes there") }
+         | otherwise -> pf0 { pfAmbig = True
+                            , pfNote = T.pack (show (length ms) ++ " matches: Tab again lists them") }
+
+-- | Enter in the path field: ask the driver where the text leads (with a
+-- candidate highlighted, the field already holds it).
+pathFieldSubmit :: Editor -> (Editor, [Effect])
+pathFieldSubmit ed = case edDirView ed of
+  Just dv | Just pf <- dvPathField dv ->
+    let text = DN.pfText pf
+    in if all (== ' ') text
+         then noEff (modPathField (\p -> p { pfNote = "Type a folder or file to go to" }) ed)
+         else let (g, ed1) = nextPeekGen ed
+                  target = DN.expandTyped (edHomeDir ed) (dvPath dv) text
+              in ( modPathField (\p -> DN.pfCloseCands p { pfGen = g, pfWant = WantGo, pfNote = "Looking\x2026" }) ed1
+                 , [EffDirResolve ForPathField g target] )
+  _ -> noEff ed
+
+-- | Driver callback: a folder listed for the path field or a breadcrumb list
+-- (@(name, is a folder)@, at most 'DV.maxDirEntries'; 'Left' says why it
+-- could not be read). Dropped unless the generation is the one waited for.
+dirPeekLanded :: Int -> FilePath -> Either String [(String, Bool)] -> Editor -> Editor
+dirPeekLanded gen dir res ed
+  | Just dv <- edDirView ed, Just pf <- dvPathField dv, pfGen pf == gen =
+      let !ents = either (const []) forceEntries res
+          stillThere = DN.typedFolder (edHomeDir ed) (dvPath dv) (DN.pfText pf) == dir
+          pf1 = pf { pfListDir = dir, pfList = ents }
+          pf2 = case res of
+            Left why | pfWant pf == WantTab -> pf1 { pfWant = WantNone, pfNote = T.pack why, pfListDir = "" }
+            _ | pfWant pf == WantTab && stillThere -> applyTab (dvShowHidden dv) pf1
+              | otherwise -> pf1 { pfWant = if pfWant pf == WantTab then WantNone else pfWant pf }
+      in modPathField (const pf2) ed
+  | Just cm <- edCtxMenu ed, Just cd <- cxDrop cm, cdGen cd == gen =
+      ed { edCtxMenu = Just (ctxMenuClampTop ed (fillCrumbDrop ed cd res cm)) }
+  | otherwise = ed
+  where
+    forceEntries es = let !n = foldr (\(nm, d) acc -> length nm `seq` d `seq` acc + 1) (0 :: Int) es in n `seq` es
+
+-- | A breadcrumb list's rows from its folder's listing: the subfolders
+-- (hidden ones as the view shows them, but always the one on the path),
+-- names cut to a readable width, the one on the path highlighted.
+fillCrumbDrop :: Editor -> CrumbDrop -> Either String [(String, Bool)] -> CtxMenu -> CtxMenu
+fillCrumbDrop ed cd res cm =
+  let hidden = maybe False dvShowHidden (edDirView ed)
+      dir = cdDir cd
+      onPath n = Just (joinDir dir n) == cdNext cd
+      label n = T.pack (DV.ellipsizeEndBy strCells 48 n)
+      es = case res of
+        Left why -> [CtxItem (T.pack (DV.ellipsizeEndBy strCells 60 why)) "" CxNone]
+        Right ents ->
+          let ds = sortOn (\n -> (map toLower n, n))
+                     [ n | (n, True) <- ents, hidden || take 1 n /= "." || onPath n ]
+          in if null ds then [CtxItem "No folders inside" "" CxNone]
+             else [ CtxItem (label n) "" (CxGoFolder (joinDir dir n)) | n <- ds ]
+      sel = fromMaybe 0 (findIndex (\e -> case e of CtxItem _ _ (CxGoFolder p) -> Just p == cdNext cd; _ -> False) es)
+  in cm { cxEntries = es, cxSel = sel, cxTop = max 0 (sel - crumbDropRows `div` 2), cxDrop = Just cd { cdGen = 0 } }
+
+-- | @dir@ joined with a name (no doubled separator after a root).
+joinDir :: FilePath -> String -> FilePath
+joinDir dir n
+  | null dir = n
+  | isPathSeparator (last dir) = dir ++ n
+  | otherwise = dir ++ "/" ++ n
+
+-- | The folder one step below @dir@ on the way to @target@, if @target@ is
+-- under it.
+childToward :: FilePath -> FilePath -> Maybe FilePath
+childToward dir target =
+  let ds = splitDirectories dir
+      ts = splitDirectories target
+  in if length ts > length ds && take (length ds) ts == ds
+       then Just (joinPath (take (length ds + 1) ts)) else Nothing
+
+-- | Open the breadcrumb list hanging from the separator after crumb @k@:
+-- the subfolders of that crumb's folder, listed by the driver; until the
+-- listing lands it says it is reading. A context menu opened from the
+-- folder view, so it is drawn as a picture where the context menu is.
+openCrumbDrop :: Int -> Editor -> (Editor, [Effect])
+openCrumbDrop k ed = case edDirView ed of
+  Just dv | k >= 0, k < length crumbs ->
+    let c = crumbs !! k
+        (_, sepCol, _) = DV.crumbSeps crumbs !! k
+        (g, ed1) = nextPeekGen ed
+        cd = CrumbDrop k (crPath c) (childToward (crPath c) (dvPath dv)) g
+        cm = (mkCtxMenu (loTextTop lo) (DV.hdCrumbCol hd + sepCol + 1) [CtxItem "Reading\x2026" "" CxNone]) { cxDrop = Just cd }
+    in ( ed1 { edCtxMenu = Just cm, edOpsFromDir = True, edDirCtxTile = False, edStatus = "" }
+       , [EffDirPeek g (crPath c)] )
+    where
+      lo = computeLayout ed
+      hd = DV.headerGeom (loTextLeft lo) (loTextWidth lo)
+      crumbs = DV.crumbsFor (edHomeDir ed) (dvPath dv) (DV.hdCrumbW hd)
+  _ -> noEff ed
+
+-- | The folder view's breadcrumbs as laid out now.
+dirCrumbs :: Editor -> DirView -> [Crumb]
+dirCrumbs ed dv =
+  let lo = computeLayout ed
+      hd = DV.headerGeom (loTextLeft lo) (loTextWidth lo)
+  in DV.crumbsFor (edHomeDir ed) (dvPath dv) (DV.hdCrumbW hd)
+
+-- | Driver callback: where a typed path (or the terminal's new directory)
+-- leads. The path field goes to a folder, or to a file's folder with the
+-- file selected; a failure stays in the field. Follow Terminal Folder
+-- moves the active folder view, unless something else moved it meanwhile.
+dirResolved :: ResolveFor -> Int -> DirResolve -> Editor -> (Editor, [Effect])
+dirResolved ForPathField gen res ed = case edDirView ed of
+  Just dv | Just pf <- dvPathField dv, pfGen pf == gen, pfWant pf == WantGo ->
+    let ed0 = closePathField ed
+    in case res of
+         ResolveFailed why ->
+           noEff (modPathField (\p -> p { pfWant = WantNone, pfNote = why }) ed) { edStatus = why }
+         ResolvedDir p
+           | p == dvPath dv -> noEff ed0 { edStatus = T.pack ("Already in " ++ p) }
+           | otherwise -> dirViewGo p Nothing ed0
+         ResolvedFile p ->
+           let parent = takeDirectory p
+               needHidden = take 1 (takeFileName p) == "." && not (dvShowHidden dv)
+               withHidden e = if needHidden then e { edDirView = fmap DV.dvToggleHidden (edDirView e) } else e
+           in if parent == dvPath dv
+                then noEff (withHidden ed0 { edStatus = T.pack ("Selected " ++ takeFileName p) }) `seqSel` p
+                else let (e1, effs) = dirViewGo parent (Just p) ed0
+                     in (withHidden e1, effs)
+  _ -> noEff ed
+  where
+    seqSel (e, effs) p = (selectInDirView p e { edDirView = fmap DV.dvClearMarks (edDirView e) }, effs)
+dirResolved ForFollow gen res ed
+  | gen /= edFollowGen ed = noEff ed
+  | otherwise =
+      let ed0 = ed { edFollowGen = 0 }
+      in case (res, edDirView ed0) of
+           (ResolvedDir p, Just dv)
+             | cfgFolderFollowTerm (edConfig ed0), p /= dvPath dv, edFocus ed0 /= FDialog ->
+                 let (e1, effs) = dirViewGo p Nothing ed0
+                 in (e1 { edStatus = T.pack ("Following the terminal: " ++ DN.abbrevHome (edHomeDir ed0) p) }, effs)
+           _ -> noEff ed0
+
+-- | The terminal's shell went to another directory: with Follow Terminal
+-- Folder on and a folder view in front, check it exists here (the shell may
+-- be on another machine) before the view follows ('dirResolved').
+followTermCwd :: FilePath -> Editor -> (Editor, [Effect])
+followTermCwd cwd ed
+  | cfgFolderFollowTerm (edConfig ed), Just dv <- edDirView ed
+  , not (null cwd), cwd /= dvPath dv =
+      let (g, ed1) = nextPeekGen ed
+      in (ed1 { edFollowGen = g }, [EffDirResolve ForFollow g cwd])
+  | otherwise = noEff ed
 
 -- | Prune deleted paths (and any hits under deleted directories) from the
 -- search results of every open folder view (active and in the zipper).
@@ -5374,14 +5617,55 @@ navFwd ed = case Seq.viewl (edNavFwd ed) of
                       , edNavBack = pushHist maxNavStops (currentStop ed) (edNavBack ed) }
 
 stopReachable :: NavStop -> Editor -> Bool
-stopReachable (NavStop Nothing _) ed = isNothing (edPath ed)
+stopReachable (NavStop _ _ (Just nd)) ed = isJust (dirStopDoc nd ed) || folderViewAllowed ed
+stopReachable (NavStop Nothing _ _) ed = isNothing (edPath ed) && isNothing (edDirView ed)
 stopReachable _ _ = True
+
+-- | The open document a folder stop returns to: the very folder view it was
+-- taken in, else one showing its folder.
+dirStopDoc :: NavDir -> Editor -> Maybe Int
+dirStopDoc nd ed =
+  let docs = zip [0 ..] (allOpenDocs ed)
+      isView d = isJust (docDirView d)
+  in case [ k | (k, d) <- docs, isView d, docDocId d == ndDoc nd ] of
+       (k : _) -> Just k
+       [] -> listToMaybe [ k | (k, d) <- docs, fmap dvPath (docDirView d) == Just (ndFolder nd) ]
+
+-- | Go back (or forward) to a folder stop: that folder view (or one showing
+-- the folder, or a new one) in front, at that folder, with the tile that was
+-- selected and the rows that showed. Nothing is recorded.
+gotoDirStop :: NavDir -> Editor -> (Editor, [Effect])
+gotoDirStop nd ed0 =
+  let folder = ndFolder nd
+      front = case dirStopDoc nd ed0 of
+        Just k -> Just ((switchToFile k ed0) { edFocus = if edFocus ed0 == FExplorer then FExplorer else FEdit })
+        Nothing | folderViewAllowed ed0 ->
+          let hidden = maybe False brShowHidden (edExplorer ed0)
+              base = if isPristine ed0 then ed0 else pushActive ed0
+          in Just (installFolderView (DV.newDirView folder hidden) base)
+                | otherwise -> Nothing
+  in case front of
+       Nothing -> noEff ed0 { edStatus = "That folder view is closed" }
+       Just ed -> case edDirView ed of
+         Nothing -> noEff ed
+         Just dv
+           | dvPath dv == folder && dvLoaded dv ->
+               let dv0 = DV.dvClearMarks dv { dvSearch = Nothing, dvPathField = Nothing }
+                   dv1 = maybe dv0 (`DV.dvSelectPath` dv0) (ndSel nd)
+               in noEff (dirScrollInto ed { edDirView = Just dv1 { dvTop = ndTop nd, dvSeq = dvSeq dv1 + 1 }
+                                          , edStatus = T.pack ("Folder " ++ folder) })
+           | otherwise ->
+               ( ed { edDirView = Just (DV.dvGoRestore folder (ndSel nd) (Just (ndTop nd)) dv)
+                    , edStatus = T.pack ("Folder " ++ folder) }
+               , [EffDirViewList folder (isJust (edExplorer ed))] )
 
 -- Navigate to a stop WITHOUT recording history (the stacks were already
 -- adjusted by the caller): titled files ride the same open/switch/pending-jump
--- machinery as a search result; an untitled stop jumps within the buffer.
+-- machinery as a search result; an untitled stop jumps within the buffer; a
+-- folder stop returns to its folder view ('gotoDirStop').
 gotoStop :: NavStop -> Editor -> (Editor, [Effect])
-gotoStop (NavStop mpath pos) ed = case mpath of
+gotoStop (NavStop _ _ (Just nd)) ed = gotoDirStop nd ed
+gotoStop (NavStop mpath pos _) ed = case mpath of
   Just p  -> openMatchRaw p (posLine pos) (posCol pos) 0 ed
   Nothing ->
     let cur = clampPos pos (edBuffer ed)

@@ -66,6 +66,8 @@ import Cmedit.Link (filePathUri, urlSpans, urlSpansIn)
 import Cmedit.Pager (PagerDoc(..))
 import Cmedit.DirView (DirView(..), DirEntry(..), DirSearch(..), Header(..), Crumb(..))
 import qualified Cmedit.DirView as DV
+import Cmedit.DirNav (PathField(..))
+import qualified Cmedit.DirNav as DN
 import qualified Cmedit.FileOps as FO
 import Cmedit.Icons (iconCellGlyph)
 import Cmedit.FineFont (fineFont, fineCovers)
@@ -1580,15 +1582,37 @@ drawDirView th ed dv lo arr = do
       searchFocus = maybe False dsFocus (dvSearch dv)
   -- Header bar.
   fillRect arr cols rows top left 1 w bar
-  let lastC = length crumbs - 1
-  let dropCrumb = dirDropCrumb ed
-  forM_ (zip [0 ..] crumbs) $ \(k, c) -> do
-    let col = hdCrumbCol hd + crCol c
-        sty | dropCrumb == Just k = thFindMatch th     -- a drag's drop target (plan 0049)
-            | k == lastC = bar { styleAttr = attrBold }
-            | otherwise = bar
-    drawStr arr cols rows top col sty (T.unpack (crLabel c))
-    when (k < lastC) $ drawStr arr cols rows top (col + crW c) bar { styleAttr = attrDim } " \x203a "
+  -- Back and Forward (plan 0049, section 3): dim when there is nowhere to go.
+  when (hdNavW hd > 0) $ do
+    let navSty on = if on then bar { styleAttr = attrBold } else bar { styleAttr = attrDim }
+    drawStr arr cols rows top (hdNavCol hd) (navSty (not (Seq.null (edNavBack ed)))) "[\x2039]"
+    drawStr arr cols rows top (hdNavCol hd + 3) (navSty (not (Seq.null (edNavFwd ed)))) "[\x203a]"
+  case dvPathField dv of
+    -- the typed path in place of the crumbs
+    Just pf -> do
+      let fsty = thFieldFocus th
+          fw = hdCrumbW hd + 1
+          txt = DN.pfText pf
+          cur = sfCur (pfField pf)
+          (off, _) = inputWindow fw cur txt
+      fillRect arr cols rows top (hdCrumbCol hd) 1 fw fsty
+      drawStr arr cols rows top (hdCrumbCol hd) fsty (takeCells fw (drop off txt))
+    Nothing -> do
+      let lastC = length crumbs - 1
+          dropCrumb = dirDropCrumb ed
+          -- the separator whose list is open is drawn pressed
+          openSep = case edCtxMenu ed of
+            Just cm | Just cd <- cxDrop cm -> Just (cdSep cd)
+            _ -> Nothing
+      forM_ (zip [0 ..] crumbs) $ \(k, c) -> do
+        let col = hdCrumbCol hd + crCol c
+            sty | dropCrumb == Just k = thFindMatch th     -- a drag's drop target (plan 0049)
+                | k == lastC = bar { styleAttr = attrBold }
+                | otherwise = bar
+        drawStr arr cols rows top col sty (T.unpack (crLabel c))
+      forM_ (DV.crumbSeps crumbs) $ \(k, sc, sw) -> do
+        let ssty = if openSep == Just k then thMenuSel th else bar { styleAttr = attrDim }
+        drawStr arr cols rows top (hdCrumbCol hd + sc) ssty (take sw " \x203a ")
   when (hdSearchW hd > 0) $ do
     let fsty = if searchFocus then thFieldFocus th else thField th
         sw = hdSearchW hd
@@ -1610,7 +1634,12 @@ drawDirView th ed dv lo arr = do
                in plural nd "folder" ++ ", " ++ plural nf "file"
                     ++ (if dvTruncated dv then "  (only the first " ++ show DV.maxDirEntries ++ " shown)" else "")
                     ++ (if dvShowHidden dv then "  \x00b7 hidden files shown" else "")
-  drawStr arr cols rows (top + 1) (left + 1) dim (takeCells (max 0 (w - 2)) info)
+  let info' = case dvPathField dv of
+        Just pf | not (T.null (pfNote pf)) -> T.unpack (pfNote pf)
+                | otherwise -> "Tab completes \x00b7 Enter goes there \x00b7 Esc cancels"
+        Nothing -> info
+  fillRect arr cols rows (top + 1) left 1 w (thText th)
+  drawStr arr cols rows (top + 1) (left + 1) dim (takeCells (max 0 (w - 2)) info')
   -- Tiles.
   forM_ (DV.visibleTiles g dv) $ \(i, e, box@(r, c, tw, tileH)) -> do
     -- selected, a drag's drop target, cut (dimmed): 'dirTileLook', which the
@@ -1649,6 +1678,23 @@ drawDirView th ed dv lo arr = do
   when (dvLoaded dv && DV.dvShownCount dv == 0) $
     drawStr arr cols rows (DV.grTop g + 1) (left + 2) dim
       (if DV.dvSearching dv then "No files match" else "This folder is empty")
+  -- The path field's candidate list, over the tiles (which fall back to
+  -- cells under it: 'dirOccluders').
+  case dvPathField dv of
+    Just pf | not (null (pfCands pf)) -> do
+      let (cr, cc, cw, chh) = pathCandGeom ed dv pf
+          cands = pfCands pf
+      forM_ [0 .. chh - 1] $ \i -> do
+        let k = pfCandTop pf + i
+        case drop k cands of
+          ((n, isD) : _) -> do
+            let sty = if k == pfCandSel pf then thMenuSel th else thMenuItem th
+                lbl = n ++ [ '/' | isD ]
+            fillRect arr cols rows (cr + i) cc 1 cw sty
+            drawStr arr cols rows (cr + i) (cc + 1) (if isD then sty { styleAttr = attrBold } else sty)
+              (DV.ellipsizeEndBy strCells (max 1 (cw - 2)) lbl)
+          [] -> pure ()
+    _ -> pure ()
 
 -- | A file name over two label rows of @w@ cells ('DV.splitLabelBy').
 splitLabel :: Int -> String -> (String, String)
@@ -1669,8 +1715,13 @@ dirPixelLabel ed dv e =
 lastCellsOf :: Int -> String -> String
 lastCellsOf n s = reverse (takeCells n (reverse s))
 
--- | The search field's caret, while the field has the keys.
+-- | The search field's caret, while the field has the keys; the path
+-- field's while it shows.
 dirSearchCursor :: Editor -> Layout -> DirView -> Maybe (Int, Int)
+dirSearchCursor _ lo dv | Just pf <- dvPathField dv =
+  let hd = DV.headerGeom (loTextLeft lo) (loTextWidth lo)
+      (_, cx) = inputWindow (hdCrumbW hd + 1) (sfCur (pfField pf)) (DN.pfText pf)
+  in Just (loTextTop lo, hdCrumbCol hd + cx)
 dirSearchCursor _ lo dv = case dvSearch dv of
   Just ds | dsFocus ds ->
     let hd = DV.headerGeom (loTextLeft lo) (loTextWidth lo)

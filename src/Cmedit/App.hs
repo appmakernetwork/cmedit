@@ -61,12 +61,12 @@ import System.Directory
   ( XdgDirectory(XdgCache)
   , canonicalizePath, copyFile, createDirectoryIfMissing, doesDirectoryExist, doesFileExist, doesPathExist
   , findExecutable, getCurrentDirectory, getFileSize, getHomeDirectory
-  , getModificationTime
+  , getModificationTime, getPermissions, readable, searchable
   , getXdgDirectory, listDirectory, pathIsSymbolicLink
   , removeDirectoryRecursive, removeFile, renameDirectory, renameFile, renamePath )
 import System.FilePath ((</>), isPathSeparator, makeRelative, takeDirectory, takeExtension, takeFileName)
 import System.IO
-import System.IO.Error (isDoesNotExistError)
+import System.IO.Error (isDoesNotExistError, isPermissionError)
 import System.Process
   ( CreateProcess(..), StdStream(CreatePipe), proc
   , terminateProcess, waitForProcess, withCreateProcess )
@@ -128,6 +128,7 @@ import qualified Cmedit.PageStrip as St
 import Cmedit.Pager (PagerDoc(..))
 import Cmedit.DirOverlay (DirDrv(..), newDirDrv, ThumbKey, dirThumbWants, dirThumbArrived, dirOverlay, padCentre)
 import Cmedit.DirView (DirEntry(..), Grid(..), dvShown, maxDirEntries)
+import Cmedit.DirNav (DirResolve(..), ResolveFor(..))
 import qualified Cmedit.FileOps as FO
 import qualified Cmedit.FileCopy as FC
 import Cmedit.FileCopy (DeleteOutcome(..), deleteOnePath)
@@ -1302,6 +1303,8 @@ data JobKind = JSearch | JDefs | JQuickOpen | JLoad | JReplace | JJournal
              | JImgDecode  -- ^ A finer decode of a reduced JPEG, for a zoom that needs it.
              | JStripTile !Int -- ^ One band of a page for the PDF fit-width layout (several slots run at once).
              | JDirList        -- ^ Async folder view directory listing (at most one in flight; latest wins).
+             | JDirPeek        -- ^ The folder view's path field and breadcrumb lists: a listing or Enter's check (latest wins).
+             | JDirFollow      -- ^ Follow Terminal Folder's check of the shell's new directory (latest wins).
              | JDirThumb !Int  -- ^ A folder view thumbnail (several slots run at once).
              | JFileOp         -- ^ A move or copy of files (plan 0049; one at a time, cancelled cooperatively).
              | JPdfGlyphs  -- ^ A PDF page's positioned characters, for the select tool.
@@ -1568,6 +1571,8 @@ data SearchMsg
       --   and whether its drawing ran out of budget.
       -- ^ An overlay raster finished, as the RGBA payload to place.
   | SMDirListed !Int !FilePath ![Br.Entry] !(Maybe DiskTime) !(Maybe (Maybe FilePath))
+  | SMDirPeek !Int !FilePath !(Either String [(String, Bool)])
+  | SMDirResolved !ResolveFor !Int !DirResolve
       -- ^ An async folder-view listing finished: generation, path, entries,
       --   directory mtime, and @Just expSel@ if the folder should be revealed
       --   in the explorer provided the explorer's selection is still @expSel@.
@@ -2148,6 +2153,12 @@ eventLoop editorRef prevRef titleRef q drv _src = do
                    then revealInExplorerPath True path ed1
                    else pure ed1
           writeIORef editorRef ed2
+      SMDirPeek gen dir res -> modifyIORef' editorRef (dirPeekLanded gen dir res)
+      SMDirResolved for gen res -> do
+        ed <- readIORef editorRef
+        let (ed', effs) = dirResolved for gen res ed
+        ed'' <- performEffects drv effs ed'
+        writeIORef editorRef ed''
       SMDirThumb k res -> dirThumbArrived (drvDir drv) k res
       SMFileOpProgress gen p -> modifyIORef' editorRef (fileOpProgress gen p)
       SMFileOpDone gen pl rep -> do
@@ -2254,6 +2265,8 @@ eventLoop editorRef prevRef titleRef q drv _src = do
       SMDocStale {}   -> True
       SMImgDecoded {} -> True
       SMDirListed {}  -> True
+      SMDirPeek {}    -> True
+      SMDirResolved {} -> True
       SMDirThumb {}   -> True
       SMFontsReady    -> True
       SMReloaded {}   -> True
@@ -3297,6 +3310,20 @@ perform drv eff ed = case eff of
       mt <- dirMtimeHiRes path
       entries <- listEntries path
       atomically (writeTQueue (drvSearchQ drv) (SMDirListed gen path entries mt mRevealExp))
+    pure ed
+
+  -- The folder view's path field and breadcrumb lists (plan 0049, section
+  -- 3): a folder's names, listed off the event loop (latest wins; the hub
+  -- drops an answer by generation), at most 'maxDirEntries'.
+  EffDirPeek gen dir -> do
+    startJob drv JDirPeek $ guardJob (const (pure ())) $ do
+      res <- peekListing dir
+      atomically (writeTQueue (drvSearchQ drv) (SMDirPeek gen dir res))
+    pure ed
+  EffDirResolve for gen path -> do
+    startJob drv (if for == ForFollow then JDirFollow else JDirPeek) $ guardJob (const (pure ())) $ do
+      res <- resolveTyped path
+      atomically (writeTQueue (drvSearchQ drv) (SMDirResolved for gen res))
     pure ed
 
   -- Explorer file management. Each op runs, then the affected directory is
@@ -6295,6 +6322,57 @@ drainOpenQueue drv = go
         Just p  -> do
           (ed', isAsync) <- startOpenOne drv p ed
           if isAsync then pure ed' else go ed'
+
+-- | A folder's names and whether each is a folder, for the path field and
+-- the breadcrumb lists: at most 'maxDirEntries' (sorted), forced here so no
+-- lazy listing reaches the event loop; 'Left' says why it cannot be read.
+peekListing :: FilePath -> IO (Either String [(String, Bool)])
+peekListing dir = do
+  r <- trySync (listDirectory dir)
+  case r of
+    Left e -> pure (Left ("Cannot read " ++ dir ++ ": " ++ ioReason e))
+    Right names -> do
+      ents <- forM (take maxDirEntries (sort names)) $ \n -> do
+        d <- either (const False) id <$> trySync (doesDirectoryExist (dir </> n))
+        let !n' = forceStr n
+        pure (n', d)
+      let !k = length ents
+      k `seq` pure (Right ents)
+  where forceStr x = foldr seq () x `seq` x
+
+-- | Where a typed path leads (canonical): a folder that can be opened, a
+-- file (or anything else) that exists, or why not. Read access is asked of
+-- the system ('getPermissions'), not found by listing the folder.
+resolveTyped :: FilePath -> IO DirResolve
+resolveTyped p = do
+  ex <- trySync (doesPathExist p)
+  case ex of
+    Right True -> do
+      c <- canonicalizeSafe p
+      isD <- trySync (doesDirectoryExist c)
+      case isD of
+        Right True -> do
+          perm <- trySync (getPermissions c)
+          pure $ case perm of
+            Right pm | readable pm && searchable pm -> ResolvedDir c
+            Right _ -> ResolveFailed (T.pack ("Cannot open " ++ c ++ ": permission denied"))
+            Left e -> ResolveFailed (T.pack ("Cannot open " ++ c ++ ": " ++ ioReason e))
+        _ -> pure (ResolvedFile c)
+    Right False -> do
+      -- (a folder above it that cannot be searched hides it: say so)
+      let parent = takeDirectory p
+      pperm <- trySync (getPermissions parent)
+      pure $ case pperm of
+        Right pm | not (searchable pm) -> ResolveFailed (T.pack ("Cannot look inside " ++ parent ++ ": permission denied"))
+        _ -> ResolveFailed (T.pack ("No such file or folder: " ++ p))
+    Left e -> pure (ResolveFailed (T.pack ("Cannot open " ++ p ++ ": " ++ ioReason e)))
+
+-- | A short reason for a failed file-system call.
+ioReason :: SomeException -> String
+ioReason e = case fromException e of
+  Just ioe | isPermissionError ioe -> "permission denied"
+           | isDoesNotExistError ioe -> "it does not exist"
+  _ -> takeWhile (/= '\n') (show e)
 
 -- | Bump the monotonic folder-listing generation counter for @path@.
 bumpDirListGen :: Drv -> FilePath -> IO Int

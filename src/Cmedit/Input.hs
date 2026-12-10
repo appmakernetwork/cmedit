@@ -447,9 +447,14 @@ parseMouse body final =
       wheel    = (cb .&. 0x40) /= 0
       base     = cb .&. 0x03
       button
-        -- 128..131 are the extra (back/forward) buttons; without this
-        -- they decode as left/middle/right presses and click things
-        | (cb .&. 0x80) /= 0 = MBNone
+        -- 128..131 are the extra buttons: 8 (back) and 9 (forward) are
+        -- the navigation history's; the other two, and motion with any of
+        -- them held, are nothing (never a left/middle/right press, which
+        -- would click things)
+        | (cb .&. 0x80) /= 0 = if wheel || drag then MBNone else case base of
+            0 -> MBBack
+            1 -> MBForward
+            _ -> MBNone
         | wheel     = case base of        -- SGR 64..67: up, down, wheel-left, wheel-right
             0 -> MBWheelUp
             1 -> MBWheelDown

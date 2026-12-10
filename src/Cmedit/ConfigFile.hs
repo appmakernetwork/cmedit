@@ -178,6 +178,7 @@ data Config = Config
   , cfgTheme          :: !ThemeName
   , cfgPagedView      :: !Bool   -- ^ Offer the read-only paged view for files too large to load, instead of refusing them.
   , cfgFolderView     :: !Bool   -- ^ Opening a folder also shows it as a graphical folder view (icons and thumbnails), where the terminal draws pixels (plan 0047).
+  , cfgFolderFollowTerm :: !Bool -- ^ A @cd@ in the terminal panel's shell moves the folder view in front to that folder (plan 0049, section 3; default off).
   , cfgFolderFont     :: !Bool   -- ^ The folder view sets its labels and context menu in CMeDit Fine, the editor's own reading face, as pictures (True); or in the terminal's font and cell menu.
   , cfgSvgPicture     :: !Bool   -- ^ @svg-view = picture@: open an SVG as its picture (Alt+T shows the source); @source@ opens the markup.
   , cfgPdfView        :: !PageViewMode -- ^ @pdf-view@: how a PDF opens (Alt+T switches either way).
@@ -215,6 +216,7 @@ defaultConfig = Config
   , cfgPagedView      = True
   , cfgFolderView     = True
   , cfgFolderFont     = True
+  , cfgFolderFollowTerm = False
   , cfgSvgPicture     = True
   , cfgPdfView        = PageViewAuto
   , cfgPdfFit         = PageFitPage
@@ -291,6 +293,7 @@ applyKey key val cfg = case key of
     _ -> Left "theme expects 'auto', 'dark-terminal', 'light-terminal', 'cherry-blossom', 'flashbang', 'midnight' or 'graphite'"
   "paged-view" -> boolKey (\b -> cfg { cfgPagedView = b })
   "folder-view" -> boolKey (\b -> cfg { cfgFolderView = b })
+  "folder-follow-terminal" -> boolKey (\b -> cfg { cfgFolderFollowTerm = b })
   "folder-font" -> case map toLower val of
     "fine" -> Right cfg { cfgFolderFont = True }
     "cmedit-fine" -> Right cfg { cfgFolderFont = True }
@@ -414,6 +417,10 @@ configKeysHelp =
   , "                     Set the folder view's file names and context menu in"
   , "                     CMeDit Fine, the editor's own reading face, drawn as"
   , "                     pixels (default), or in the terminal's font and cell menu."
+  , "folder-follow-terminal = BOOL"
+  , "                     When the terminal panel's shell changes directory"
+  , "                     (cd), the folder view in front goes there too"
+  , "                     (default false; View > Follow Terminal Folder)."
   , "svg-view = picture|source"
   , "                     Open .svg files as the picture they draw (default)"
   , "                     or as their markup. Alt+T switches either way; the"
@@ -492,6 +499,7 @@ configFields =
   , ("paged-view",               renderBool . cfgPagedView)
   , ("folder-view",              renderBool . cfgFolderView)
   , ("folder-font",              \c -> if cfgFolderFont c then "fine" else "terminal")
+  , ("folder-follow-terminal",   renderBool . cfgFolderFollowTerm)
   , ("svg-view",                 \c -> if cfgSvgPicture c then "picture" else "source")
   , ("pdf-view",                 \c -> case cfgPdfView c of
                                          PageViewAuto -> "auto"; PageViewPage -> "page"; PageViewReflow -> "reflow")

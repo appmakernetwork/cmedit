@@ -144,6 +144,7 @@ data TermReply
 
 data MouseButton = MBLeft | MBMiddle | MBRight
                  | MBWheelUp | MBWheelDown | MBWheelLeft | MBWheelRight
+                 | MBBack | MBForward   -- ^ The extra buttons 8 and 9 (SGR 128, 129): Go Back / Go Forward.
                  | MBNone
   deriving (Eq, Ord, Show)
 

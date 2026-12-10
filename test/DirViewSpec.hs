@@ -259,7 +259,7 @@ keyTests check = do
   check "mouse: the wheel scrolls (nothing to scroll in a small folder)"
     (fmap dvTop (edDirView wheel) == Just 0)
   let lo = computeLayout withView
-      crumbClick = pressE (KMouse (click MBLeft (loTextTop lo, loTextLeft lo + 1))) withView
+      crumbClick = pressE (KMouse (click MBLeft (loTextTop lo, hdCrumbCol (DV.headerGeom (loTextLeft lo) (loTextWidth lo))))) withView
   check "mouse: a breadcrumb moves the view up, selecting the folder we came from"
     (fmap dvPath (edDirView crumbClick) == Just "/"
      && fmap dvKeep (edDirView crumbClick) == Just (Just "/w"))
@@ -290,7 +290,9 @@ guardTests check = do
      && not (edModified (pressE (KCtrlChar 'v') withView)))
   check "guards: the menus leave out what the view refuses"
     (let acts = [ a | mi <- [0 .. 6], MEItem _ _ a <- entriesFor withView mi ]
-     in all (`notElem` acts) [MASave, MAUndo, MAReplace, MAGoToLine])
+     in all (`notElem` acts) [MASave, MAUndo, MAReplace, MAGoToDef]
+        -- (Go to Line is the folder view's Go to Folder: plan 0049, section 3)
+        && MAGoToLine `elem` acts)
   check "guards: View > Folder View only where pixels can be drawn"
     (let acts ed = [ a | mi <- [0 .. 6], MEItem _ _ a <- entriesFor ed mi ]
      in MAFolderView `elem` acts gfxEd && MAFolderView `notElem` acts (newEditor (40, 120) defaultConfig))

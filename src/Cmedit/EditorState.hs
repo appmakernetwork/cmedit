@@ -66,6 +66,7 @@ import qualified Data.Map.Strict as M
 import qualified Data.IntMap.Strict as IM
 import Cmedit.Pager (PagerDoc(..), pagerStatus)
 import Cmedit.DirView (DirView(..), DirSearch(..))
+import Cmedit.DirNav (PathField(..), DirResolve(..), ResolveFor(..))
 import qualified Cmedit.DirView as DV
 import Cmedit.FileOps (FileClip(..), FileDrag(..), DropTarget(..), DropWhere(..), Plan(..), Progress(..), OpMode(..), Kind(..), copyName)
 import qualified Cmedit.FileOps as FO
@@ -127,10 +128,22 @@ data EditKind = EKNone | EKType | EKDelete | EKMoveLine | EKOther
   deriving (Eq, Show)
 
 -- | One remembered location in the Alt+Left/Right navigation history.
--- 'Nothing' path = an untitled buffer (only revisitable while it is active).
+-- 'Nothing' path = an untitled buffer (only revisitable while it is active),
+-- or, with 'nsDir', a folder view (plan 0049, section 3).
 data NavStop = NavStop
   { nsPath :: !(Maybe FilePath)
   , nsPos  :: !Pos
+  , nsDir  :: !(Maybe NavDir)   -- ^ A folder view's stop: which one, its folder, selection and scroll.
+  } deriving (Eq, Show)
+
+-- | Where a folder view was: the document ('edDocId', so Back returns to that
+-- very view while it is open), the folder, the selected tile and the first
+-- visible tile row. The paths are 'detach'ed copies of what was showing.
+data NavDir = NavDir
+  { ndDoc    :: !Int
+  , ndFolder :: !FilePath
+  , ndSel    :: !(Maybe FilePath)
+  , ndTop    :: !Int
   } deriving (Eq, Show)
 
 -- | The Ctrl+Space word-completion popup: the prefix being completed (kept in
@@ -157,6 +170,10 @@ data CtxAction
   | CxFilePaste                      -- ^ The file clipboard into the folder showing (or the explorer's folder).
   | CxFilePasteInto                  -- ^ The file clipboard into the folder tile / row the menu was opened on.
   | CxCancelFileOp                   -- ^ Stop the running move or copy.
+  | CxGoFolder !FilePath             -- ^ A breadcrumb list's folder: the folder view goes there (plan 0049, section 3).
+  | CxNone                           -- ^ A row that does nothing (a breadcrumb list's "Reading…").
+  | CxTermHere                       -- ^ A new terminal in the folder (the folder view's Open Terminal Here).
+  | CxFollowTerm                     -- ^ Toggle Follow Terminal Folder.
   | CxAction !MenuAction
   | CxSetSource !Pt
   | CxClearSource
@@ -180,7 +197,27 @@ data CtxMenu = CtxMenu
   , cxEntries :: ![CtxEntry]
   , cxSel     :: !Int          -- ^ Highlighted row (always a 'CtxItem').
   , cxTop     :: !Int          -- ^ First visible entry index (for short terminals).
+  , cxDrop    :: !(Maybe CrumbDrop) -- ^ A folder view breadcrumb list rather than a context menu (plan 0049, section 3).
   } deriving (Eq, Show)
+
+-- | A context menu with no entries scrolled and the first highlighted.
+mkCtxMenu :: Int -> Int -> [CtxEntry] -> CtxMenu
+mkCtxMenu row col es = CtxMenu row col es 0 0 Nothing
+
+-- | What a breadcrumb list shows: the separator it hangs from (after crumb
+-- 'cdSep'), the folder whose subfolders it lists, the folder next on the
+-- path showing (highlighted when it arrives), and the generation of the
+-- listing it waits for.
+data CrumbDrop = CrumbDrop
+  { cdSep  :: !Int
+  , cdDir  :: !FilePath
+  , cdNext :: !(Maybe FilePath)
+  , cdGen  :: !Int
+  } deriving (Eq, Show)
+
+-- | Rows a breadcrumb list shows at once (it scrolls beyond).
+crumbDropRows :: Int
+crumbDropRows = 16
 
 -- | Box geometry of a context menu, @(y0, x0, height, innerWidth)@, kept on
 -- screen: it opens below-right of the anchor, flips up / slides left when it
@@ -193,7 +230,11 @@ ctxMenuGeom ed cm =
       labelW = maximum (1 : [ textCells l | CtxItem l _ _ <- es ])
       hintW  = maximum (0 : [ textCells k | CtxItem _ k _ <- es ])
       innerW = labelW + 2 + (if hintW > 0 then hintW + 2 else 0)
-      h  = max 1 (min (length es + 2) rows)
+      -- (a breadcrumb list hangs below the bar, at most 'crumbDropRows' tall)
+      cap = case cxDrop cm of
+              Just _ -> min (crumbDropRows + 2) (max 3 (rows - cxRow cm - 2))
+              Nothing -> rows
+      h  = max 1 (min (length es + 2) (min cap rows))
       x0 = max 0 (min (cxCol cm) (cols - innerW - 2))
       below = cxRow cm + 1
       y0 | below + h <= rows  = below
@@ -1078,6 +1119,13 @@ data Editor = Editor
   , edHomeDir       :: !(Maybe FilePath)
     -- ^ The user's home directory (set by the driver at startup), shown as
     -- @~@ in the folder view's breadcrumbs.
+  , edDirPeekGen    :: !Int
+    -- ^ The newest folder-view peek's generation (plan 0049, section 3):
+    -- the path field's listings and Enter checks, the breadcrumb lists and
+    -- Follow Terminal Folder's checks are numbered from it, and an answer
+    -- whose number no longer matches what asked is dropped. Global.
+  , edFollowGen     :: !Int
+    -- ^ The generation of Follow Terminal Folder's pending check (0: none).
   , edOpsFromDir    :: !Bool
     -- ^ The file-management prompts and the context menu showing act on the
     -- folder view's selection rather than the explorer's (set by whichever
@@ -1307,6 +1355,8 @@ newEditor size cfg = Editor
   , edFileOpGen     = 0
   , edDirCtxTile    = False
   , edHomeDir       = Nothing
+  , edDirPeekGen    = 0
+  , edFollowGen     = 0
   , edRtf           = Nothing
   , edSheets        = Nothing
   , edPdf           = Nothing
@@ -1594,6 +1644,17 @@ dirGrid :: Editor -> DirView -> DV.Grid
 dirGrid ed dv =
   let lo = computeLayout ed
   in DV.gridFor dv (loTextTop lo, loTextLeft lo, loTextWidth lo, loTextHeight lo) (edCellPx ed)
+
+-- | The path field's candidate list box @(row, col, width, height)@ (plan
+-- 0049, section 3): shared by the renderer, the hub's clicks and the tile
+-- occlusion ('Cmedit.Editor.dirOccluders'). Zero height when no list shows.
+pathCandGeom :: Editor -> DirView -> PathField -> (Int, Int, Int, Int)
+pathCandGeom ed _ pf =
+  let lo = computeLayout ed
+      hd = DV.headerGeom (loTextLeft lo) (loTextWidth lo)
+      widths = [ strCells n + (if d then 1 else 0) | (n, d) <- pfCands pf ]
+  in if null (pfCands pf) then (loTextTop lo + 1, DV.hdCrumbCol hd, 0, 0)
+     else DV.pathCandBox hd (loTextTop lo) (loTextHeight lo) widths
 
 -- | Can the folder view draw pixel overlays right now, ignoring any open
 -- context menu?
@@ -2143,7 +2204,11 @@ hintItems ed
       , k "^X" "Cut" (KCtrlChar 'x'), k "^C" "Copy" (KCtrlChar 'c') ]
       ++ [ k "^V" "Paste" (KCtrlChar 'v') | isJust (edFileClip ed) ] ++
       [ k "." "Hidden" (KChar '.'), k "^B" "Editor" (KCtrlChar 'b'), menu ]
-  -- The folder view: its search field, or its grid.
+  -- The folder view: its path field, its search field, or its grid.
+  | Just dv <- edDirView ed, Just pf <- dvPathField dv =
+      [ k "Tab" "Complete" KTab, k "\x21b5" "Go" KEnter ]
+      ++ [ k "\x2193" "List" (KArrow DDown noMods) | null (pfCands pf) ]
+      ++ [ k "Esc" (if null (pfCands pf) then "Cancel" else "CloseList") KEsc, menu ]
   | Just dv <- edDirView ed, Just ds <- dvSearch dv, dsFocus ds =
       [ k "\x21b5" "Open" KEnter, k "\x2193" "Results" (KArrow DDown noMods), k "Esc" "Close" KEsc, menu ]
   | Just dv <- edDirView ed =
@@ -2154,8 +2219,9 @@ hintItems ed
           -- stops a running move or copy ('handleDirViewKey')
           escStops = not hasMarks && isNothing (dvSearch dv) && fileOpStoppable ed
       in [ k "Esc" "Stop" KEsc | escStops ] ++
-         [ inert "\x2190\x2191\x2192\x2193" "Move", k "\x21b5" "Open" KEnter, k "Bksp" "Up" KBackspace
-         , k "/" "Search" (KChar '/'), k "^A" "All" (KCtrlChar 'a') ]
+         [ inert "\x2190\x2191\x2192\x2193" "Move", k "\x21b5" "Open" KEnter, k "Bksp" "Up" KBackspace ]
+         ++ [ k "A+\x2190" "Back" (KArrow DLeft noMods { modAlt = True }) | not (Seq.null (edNavBack ed)) ]
+         ++ [ k "^L" "Path" (KCtrlChar 'l'), k "/" "Search" (KChar '/'), k "^A" "All" (KCtrlChar 'a') ]
          ++ [ k "Esc" "Clear" KEsc | hasMarks ]
          ++ [ k "^X" "Cut" (KCtrlChar 'x'), k "^C" "Copy" (KCtrlChar 'c') ]
          ++ [ k "^V" "Paste" (KCtrlChar 'v') | isJust (edFileClip ed) ]
@@ -2763,6 +2829,13 @@ data Effect
   | EffExplorerReveal !FilePath
     -- ^ Expand ancestors under the explorer root and select a path (without
     --   taking focus), when an ancestor directory is not yet loaded in the tree.
+  | EffDirPeek !Int !FilePath
+    -- ^ List a folder's names for the folder view's path field or a
+    --   breadcrumb list (plan 0049, section 3): the driver replies via
+    --   'dirPeekLanded' with the generation, which drops a stale answer.
+  | EffDirResolve !ResolveFor !Int !FilePath
+    -- ^ Where does this typed path lead (a folder, a file, nothing)? Replied
+    --   via 'dirResolved', by generation.
   | EffDirViewList !FilePath !Bool
     -- ^ List a folder for the folder view (driver replies via 'dirViewLoaded');
     --   the flag asks for the folder to be revealed and selected in the
@@ -3480,13 +3553,44 @@ navFarLines :: Int
 navFarLines = 20
 
 currentStop :: Editor -> NavStop
-currentStop ed = NavStop (edPath ed) (activeCursorPos ed)
+currentStop ed = case edDirView ed of
+  Just dv ->
+    let !folder = forceStr (dvPath dv)
+        !sel = fmap (forceStr . DV.dePath) (DV.dvSelected dv)
+        !nd = NavDir (edDocId ed) folder sel (dvTop dv)
+    in NavStop Nothing origin (Just nd)
+  Nothing -> NavStop (edPath ed) (activeCursorPos ed) Nothing
+  where
+    -- (a copy, so a stop never pins the listing it was taken from)
+    forceStr str = let !c = foldr seq () str in c `seq` str
+
+-- | Two stops at the same place: the same file and line, or the same folder
+-- in the same folder view (wherever its selection was).
+sameSpot :: NavStop -> NavStop -> Bool
+sameSpot a b = case (nsDir a, nsDir b) of
+  (Just x, Just y) -> ndDoc x == ndDoc y && ndFolder x == ndFolder y
+  (Nothing, Nothing) -> a == b
+  _ -> False
+
+-- | Push the current location onto the Back trail (dropping the forward
+-- trail, like a browser). A stop at the same place as the newest one
+-- replaces it, so a folder view's refreshes and re-selections never stack
+-- duplicates.
+pushNavHere :: Editor -> Editor
+pushNavHere ed =
+  let cur = currentStop ed
+      back = case Seq.viewl (edNavBack ed) of
+        s Seq.:< rest | sameSpot s cur -> rest
+        _ -> edNavBack ed
+  in ed { edNavBack = pushHist maxNavStops cur back, edNavFwd = Seq.empty }
 
 -- | Record the current location before jumping to @(tpath, tpos)@ — but only
 -- when the jump is "far" (a different file, or 'navFarLines'+ lines away).
+-- Leaving a folder view is always far: every jump from it goes elsewhere.
 -- Starting a new jump invalidates the forward trail, like a browser.
 pushNavIfFar :: Maybe FilePath -> Pos -> Editor -> Editor
 pushNavIfFar tpath tpos ed
+  | isJust (edDirView ed) = pushNavHere ed
   | not isFar = ed
   | (s Seq.:< _) <- Seq.viewl (edNavBack ed), s == cur = ed { edNavFwd = Seq.empty }
   | otherwise = ed { edNavBack = pushHist maxNavStops cur (edNavBack ed)
@@ -3504,7 +3608,7 @@ pushNavIfFar tpath tpos ed
 -- "Linting" switch and rows @nEditingSettings+1 ..@ are one per 'linters'
 -- entry, in table order. A Spec test keeps this constant in step with the spec.
 nEditingSettings :: Int
-nEditingSettings = 22
+nEditingSettings = 23
 
 -- | The 'linters' entry a Settings dialog choice row maps to, if it is a
 -- per-linter row (the master switch and the editing rows return 'Nothing').

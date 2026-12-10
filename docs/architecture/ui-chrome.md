@@ -228,6 +228,10 @@ themes, About/help/manual, and highlighting (`Cmedit.Syntax`).
   Esc would stop it (`fileOpStoppable`; in the folder view only with no
   marks and no search open, as those take Esc first) they lead with
   `Esc Stop`.
+- The folder view's grid lists `A+← Back` only while there is somewhere
+  to go back to, and `^L Path`; with the path field open the bar is the
+  field's (`Tab Complete`, `↵ Go`, `↓ List` until a list shows, `Esc`
+  Cancel or Close list).
 - The image view's `a` hint names the view the key goes to on a pixel
   terminal (`picViewHint`, see `images.md`).
 - Check: `test/HintBarSpec.hs`; `docs/plans/bench/pty_hints.py click`,
@@ -297,7 +301,14 @@ scroll bar follow the rules above.
   `openMatch`, quick open, recents, explorer/browser opens, MASwitchFile;
   Alt+digits go through the action); same-file under `navFarLines` skip.
   `navBack`/`navFwd` must use `openMatchRaw` (push-free), or the stacks
-  self-corrupt.
+  self-corrupt. A stop is a file position (`nsPath`/`nsPos`) or a folder
+  view's place (`nsDir = Just NavDir`: view id, folder, selected tile,
+  top row; `gotoDirStop`, see `folder-view.md` "Navigation");
+  `pushNavHere` replaces a newest entry for the same spot (`sameSpot`)
+  instead of stacking it. Mouse buttons 8/9 (SGR 128/129 →
+  `MBBack`/`MBForward`) are Back/Forward wherever the hint bar would take
+  the mouse's focus (`FEdit`, `FExplorer`, `FSearch`, `FTerm`); over the
+  terminal panel they go to the panel, under a dialog or menu nowhere.
 - `edFindHist`/`edReplHist` persist in `~/.config/cmedit/history`,
   show-escaped so multi-line terms survive; `histRecall` (draft stashed);
   bounded by `pushHist` (`Cmedit.History`, see CLAUDE.md). `dlgPristine`: first

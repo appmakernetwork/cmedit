@@ -263,7 +263,12 @@ toggleMaximise ed
 
 -- | Start another terminal and show it (focused).
 newTerminal :: Editor -> (Editor, [Effect])
-newTerminal ed0
+newTerminal ed = newTerminalIn (termStartDir ed) ed
+
+-- | Start another terminal whose shell starts in @dir@ and show it (focused):
+-- the folder view's Open Terminal Here (plan 0049, section 3).
+newTerminalIn :: FilePath -> Editor -> (Editor, [Effect])
+newTerminalIn dir ed0
   | not (tpAvailable (edTerm ed0)) = noEff (setStatus termUnavailableMsg ed0)
   | termCount (edTerm ed0) >= maxTerminals =
       noEff (setStatus (T.pack ("At most " ++ show maxTerminals ++ " terminals can be open")) ed0)
@@ -271,7 +276,6 @@ newTerminal ed0
       let ed = if tpVisible (edTerm ed0) then ed0 else relayout (modifyPanel (\p -> p { tpVisible = True }) ed0)
           cfg = edConfig ed
           tid = tpNextId (edTerm ed)
-          dir = termStartDir ed
           grid = fromMaybe (24, 80) (termGridOf (computeLayout ed))
           th = resolvedTheme ed
           t = setTermColors th (mkTerminal tid (cfgTermScrollback cfg) (cfgTermShell cfg) dir grid)
@@ -991,7 +995,7 @@ openTermCtxMenu row col ed =
            ++ [ item "Terminal Activity" (if tpFocused (edTerm ed) then "Shift+F9" else "F9") MATermActivity, CtxSep
               , item "New Terminal" "" MANewTerminal
               , item "Close Terminal" "" MACloseTerminal ]
-  in ed { edCtxMenu = Just (CtxMenu row col es 0 0), edStatus = "", edHoverUrl = Nothing, edOpsFromDir = False }
+  in ed { edCtxMenu = Just (mkCtxMenu row col es), edStatus = "", edHoverUrl = Nothing, edOpsFromDir = False }
 
 -- | Shift+F10 in the panel: the header's menu, under the active tab.
 termCtxAtHeader :: Editor -> Editor

@@ -195,6 +195,10 @@ mouseTests check = do
           , ev MBWheelLeft 3 4 True False noMods, Just "\ESC[<66;4;5M")
         , ("wheel right", mTrack MouseNormal EncSgr
           , ev MBWheelRight 3 4 True False noMods, Just "\ESC[<67;4;5M")
+        , ("back button (8)", mTrack MouseNormal EncSgr
+          , ev MBBack 3 4 True False noMods, Just "\ESC[<128;4;5M")
+        , ("forward button (9)", mTrack MouseNormal EncSgr
+          , ev MBForward 3 4 True False noMods, Just "\ESC[<129;4;5M")
         , ("shift+alt+ctrl left press", mTrack MouseNormal EncSgr
           , ev MBLeft 0 0 True False (modsOf True True True), Just "\ESC[<28;1;1M")
 

@@ -671,6 +671,9 @@ settingsSpec =
   , ( Nothing, "Folder view font", ["terminal", "CMeDit Fine"]
     , boolIx cfgFolderFont
     , "File names in the editor's own reading face, drawn as pixels, or in the terminal's font." )
+  , ( Nothing, "Folder view follows terminal", offOn
+    , boolIx cfgFolderFollowTerm
+    , "A cd in the terminal panel's shell takes the folder view in front there too." )
   -- Linting rows (row 'nEditingSettings' onward). The master switch first, then
   -- one row per 'linters' entry in table order. Per-linter hints and the
   -- availability notes are filled in by 'mkSettings' from 'edLintAvail'.

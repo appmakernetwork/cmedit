@@ -15,6 +15,10 @@ module Cmedit.Editor
   , Focus(..)
   , EditKind(..)
   , NavStop(..)
+  , NavDir(..)
+  , currentStop
+  , sameSpot
+  , pushNavHere
   , UndoState(..)
   , Document(..)
   , newEditor
@@ -70,6 +74,22 @@ module Cmedit.Editor
   , dirPendingResolved
   , dirViewLoaded
   , dirViewGo
+  , openPathField
+  , closePathField
+  , pathFieldTab
+  , pathFieldSubmit
+  , dirPeekLanded
+  , dirResolved
+  , followTermCwd
+  , openCrumbDrop
+  , dirCrumbs
+  , childToward
+  , pathCandGeom
+  , CrumbDrop(..)
+  , mkCtxMenu
+  , navBack
+  , navFwd
+  , toggleFollowTerm
   , dirViewPaths
   , selectInDirView
   , selectPathsInDirView
@@ -630,7 +650,9 @@ import Data.Array (Array)
 import Cmedit.Types
 import Cmedit.History (pushHist)
 import Cmedit.Pager (PagerDoc(..))
-import Cmedit.DirView (DirView(..), DirEntry(..), DirSearch(..), Header(..), Crumb(..))
+import Cmedit.DirView (DirView(..), DirEntry(..), DirSearch(..), Header(..), Crumb(..), HeaderHit(..))
+import Cmedit.DirNav (PathField(..))
+import qualified Cmedit.DirNav as DN
 import qualified Cmedit.DirView as DV
 import Cmedit.FileOps (Plan(..), PlanItem(..), Progress(..), DropTarget(..), DropWhere(..))
 import qualified Cmedit.FileOps as FO
@@ -1539,8 +1561,12 @@ pruneEntries ed = map (coupleRelabel ed . relabelEntry ed)
       | otherwise = es
     -- View > Folder View only where it can show (a pixel terminal).
     dropFolderView es
-      | edGfxCaps ed = es
-      | otherwise = filter (\case MEItem _ _ MAFolderView -> False; _ -> True) es
+      | edGfxCaps ed = dropFollow es
+      | otherwise = dropFollow (filter (\case MEItem _ _ MAFolderView -> False; _ -> True) es)
+    -- Follow Terminal Folder only means something with a folder view in front.
+    dropFollow es
+      | isJust (edDirView ed) = es
+      | otherwise = filter (\case MEItem _ _ MAFollowTerminal -> False; _ -> True) es
     -- A read-only table: nothing that writes a cell ('csvReadOnlyDisabled').
     dropCsvReadOnly es
       | csvReadOnly ed = tidySeps (filter (\case MEItem _ _ a -> a `notElem` csvReadOnlyDisabled; _ -> True) es)
@@ -1687,7 +1713,7 @@ pagerDisabledFind = [MAFind, MAFindNext, MAFindPrev, MAReplace, MAGoToDef, MAGoT
 dirViewDisabledActions :: [MenuAction]
 dirViewDisabledActions =
   [ MASave, MASaveAs, MARevert, MAUndo, MARedo, MADelete
-  , MAFindNext, MAFindPrev, MAReplace, MAGoToLine, MAGoToDef, MAGoToBracket
+  , MAFindNext, MAFindPrev, MAReplace, MAGoToDef, MAGoToBracket
   , MANextProblem, MAPrevProblem, MAToggleWordWrap, MAToggleLineNumbers, MAToggleWhitespace
   , MACycleLineEnding, MAToggleBom ] ++ lineOpActions
 
@@ -1828,6 +1854,11 @@ relabelEntry ed e = case e of
   -- e-book's chapters.
   MEItem _ acc MAGoToLine | isJust (edSheets ed) ->
     MEItem "&Go to Sheet\x2026" acc MAGoToLine
+  -- The folder view's Go To is a typed path (plan 0049, section 3).
+  MEItem _ _ MAGoToLine | isJust (edDirView ed) ->
+    MEItem "&Go to Folder\x2026" "Ctrl+L" MAGoToLine
+  MEItem _ acc MAFollowTerminal ->
+    MEItem (if cfgFolderFollowTerm (edConfig ed) then "Fo&llow Terminal Folder: on" else "Fo&llow Terminal Folder: off") acc MAFollowTerminal
   MEItem _ acc MAGoToLine | Just rd <- edRtf ed, Rtf.rtfSectionCount rd > 0 ->
     MEItem "&Go to Chapter\x2026" acc MAGoToLine
   -- One entry, both directions: from the rendered document it offers the
@@ -1953,7 +1984,7 @@ runActionCore a ed0 =
      -- The folder view: nothing that addresses a buffer or a file's content.
      -- Find is its search field; Cut, Copy and Paste are files (plan 0049);
      -- Select All marks every file and folder (never ".."), never the hidden buffer.
-     else if a `elem` [MAFind, MACut, MACopy, MAPaste, MASelectAll] && isJust (edDirView ed) then dirFindCopy a ed
+     else if a `elem` [MAFind, MACut, MACopy, MAPaste, MASelectAll, MAGoToLine] && isJust (edDirView ed) then dirFindCopy a ed
      else if isJust (edDirView ed) && a `elem` dirViewDisabledActions
        then noEff ed { edStatus = "Not available in the folder view" }
      else if isJust (edPager ed) && a `elem` pagerDisabledFind
@@ -2082,6 +2113,7 @@ runActionCore a ed0 =
        MAPrevProblem     -> problemJump (-1) ed
        MAToggleExplorer -> toggleExplorer ed
        MAFolderView -> folderViewAction ed
+       MAFollowTerminal -> toggleFollowTerm ed
        MASwitchFile k ->
          let target = case drop k (allOpenDocs ed) of
                (d : _) -> pushNavIfFar (docPath d) (docCursorPos d) ed
@@ -2176,7 +2208,9 @@ applySettingRow k v ed = case k of
   20 -> upd (\c -> c { cfgFolderView = on }) ed
   -- Takes effect on the next frame: the labels are redrawn either way.
   21 -> upd (\c -> c { cfgFolderFont = on }) ed
-  22 ->                                                  -- master linting switch
+  -- Read at the shell's next cd.
+  22 -> upd (\c -> c { cfgFolderFollowTerm = on }) ed
+  23 ->                                                  -- master linting switch
     let ed1 = upd (\c -> c { cfgLint = on }) ed
     -- Off means no future pass will ever clear diagnostics, so drop them
     -- everywhere now (active doc and zipper) — squiggles must not outlive
@@ -2185,8 +2219,8 @@ applySettingRow k v ed = case k of
        else ed1 { edDiags = []
                 , edBefore = map (\d -> d { docDiags = [] }) (edBefore ed1)
                 , edAfter  = map (\d -> d { docDiags = [] }) (edAfter ed1) }
-  _ | k >= 23, k - 23 < length linters ->                -- one row per linter
-        let lid = linId (linters !! (k - 23))
+  _ | k >= 24, k - 24 < length linters ->                -- one row per linter
+        let lid = linId (linters !! (k - 24))
             ed1 = upd (\c -> c { cfgLintOn = setLintOn lid on (cfgLintOn c) }) ed
         -- Turning a linter off immediately drops its squiggles on the active
         -- doc; zipper docs refresh on their next lint pass.
@@ -2424,6 +2458,12 @@ dispatchKey key ed
 -- without pressing a hint).
 dispatchKey key ed
   | KMouse me <- key, Just k <- hintPressAt ed me = dispatchKey k ed
+-- The mouse's Back and Forward buttons (8 and 9) are Go Back and Go Forward
+-- wherever the history applies; over the terminal panel they are the
+-- panel's (a program tracking the mouse gets them), and under a dialog or
+-- an open menu they do nothing. Their releases are nothing either.
+dispatchKey key ed
+  | KMouse me <- key, meButton me `elem` [MBBack, MBForward] = navButtonMouse me ed
 -- The terminal panel's keys that work from the document, the search view,
 -- the explorer and the panel alike: the toggle (Ctrl+` by default) and a new
 -- terminal (Ctrl+Shift+`). And the mouse over the panel goes to the panel,
@@ -2507,6 +2547,15 @@ dispatchKey key ed = case edFocus ed of
                 -- the Terminal Activity report's own keys (Enter, r, c, k, K, e)
                 Nothing | Just r <- reportKey key ed -> r
                 Nothing -> handleEditKey key ed
+
+-- | A press of the mouse's Back or Forward button ('dispatchKey').
+navButtonMouse :: MouseEvent -> Editor -> (Editor, [Effect])
+navButtonMouse me ed
+  | edFocus ed `elem` termKeyFoci, not (edMouseSelecting ed), inTermPanel ed me = termMouse me ed
+  | not (mePressed me) || meDrag me = noEff ed
+  | edFocus ed `notElem` [FEdit, FExplorer, FSearch, FTerm] = noEff ed
+  | meButton me == MBBack = runAction MANavBack ed
+  | otherwise = runAction MANavFwd ed
 
 -- | Handle a terminal resize: record the new size and re-clamp scrolling. The
 -- image view re-scales to the new size, and the reflowing views (RTF, PDF)
@@ -4036,12 +4085,14 @@ renamePaths old new ed = ed
   , edBefore = map rewDoc (edBefore ed)
   , edAfter = map rewDoc (edAfter ed)
   , edRecent = [ e { rePath = rew (rePath e) } | e <- edRecent ed ]
-  , edNavBack = fmap (\s -> s { nsPath = fmap rew (nsPath s) }) (edNavBack ed)
-  , edNavFwd  = fmap (\s -> s { nsPath = fmap rew (nsPath s) }) (edNavFwd ed)
+  , edNavBack = fmap rewStop (edNavBack ed)
+  , edNavFwd  = fmap rewStop (edNavFwd ed)
   , edDirView = fmap (DV.dvRetarget old new) (edDirView ed)
   , edFileClip = fmap (FO.clipRename old new) (edFileClip ed)
   }
   where
+    rewStop st = st { nsPath = fmap rew (nsPath st)
+                    , nsDir = fmap (\nd -> nd { ndFolder = rew (ndFolder nd), ndSel = fmap rew (ndSel nd) }) (nsDir st) }
     rew p | p == old = new
           | (old ++ "/") `isPrefixOf` p = new ++ drop (length old) p
           | otherwise = p
@@ -4144,7 +4195,7 @@ ctxEntriesFor ed n
 openCtxMenu :: Int -> Int -> Editor -> Editor
 openCtxMenu row col ed = case explorerSelectedNode ed of
   Nothing -> ed
-  Just n  -> ed { edCtxMenu = Just (CtxMenu row col (ctxEntriesFor ed n) 0 0), edStatus = ""
+  Just n  -> ed { edCtxMenu = Just (mkCtxMenu row col (ctxEntriesFor ed n)), edStatus = ""
                 , edOpsFromDir = False }
 
 -- Shift+F10: anchor the menu on the selected row itself.
@@ -4164,6 +4215,21 @@ handleCtxMenuKey key cm ed = case key of
   KHome _        -> noEff (put (head (items ++ [0])))
   KEnd _         -> noEff (put (last (0 : items)))
   KEnter         -> activate (cxSel cm)
+  -- a breadcrumb list: Left and Right open the next separator's along the
+  -- path (plan 0049, section 3)
+  KArrow DLeft _ | Just cd <- cxDrop cm, cdSep cd > 0 -> openCrumbDrop (cdSep cd - 1) closed
+  KArrow DRight _ | Just cd <- cxDrop cm, Just dv <- edDirView ed
+                  , cdSep cd + 1 < length (dirCrumbs ed dv) -> openCrumbDrop (cdSep cd + 1) closed
+  -- type-ahead: the next row whose label starts with the letter
+  KChar c | not (isSpace c) ->
+    let lc = toLower c
+        order = [ i | k <- [1 .. length es], let i = (cxSel cm + k) `mod` max 1 (length es), i `elem` items ]
+        starts i = case drop i es of
+          (CtxItem l _ _ : _) -> fmap (toLower . fst) (T.uncons l) == Just lc
+          _ -> False
+    in case filter starts order of
+         (i : _) -> noEff (put i)
+         [] -> noEff ed
   KMouse me
     | meButton me == MBWheelUp   -> noEff (scrollBy (-3))
     | meButton me == MBWheelDown -> noEff (scrollBy 3)
@@ -4285,8 +4351,12 @@ rectsOverlap (r1, c1, w1, h1) (r2, c2, w2, h2) =
 -- folder view's own graphical context menu sits above tiles at z=1 (or paints
 -- after sixel tiles) and does not occlude them.
 dirOccluders :: Editor -> [(Int, Int, Int, Int)]
-dirOccluders ed = ctxOcc ++ dropOcc
+dirOccluders ed = ctxOcc ++ dropOcc ++ candOcc
   where
+    -- the path field's candidate list (cells, over the first tile row)
+    candOcc = case edDirView ed of
+      Just dv | Just pf <- dvPathField dv, not (null (pfCands pf)) -> clip (pathCandGeom ed dv pf)
+      _ -> []
     (rows, cols) = edSize ed
     clip (y0, x0, w0, h0) =
       let r0 = max 0 y0; c0 = max 0 x0
@@ -4369,10 +4439,14 @@ syncDirToExplorer ed = case (edDirView ed, explorerSelectedNode ed) of
 
 handleDirViewKey :: Key -> DirView -> Editor -> (Editor, [Effect])
 handleDirViewKey key dv ed
+  | Just pf <- dvPathField dv, not (isMouseKey key) = pathFieldKey key pf dv ed
   | Just ds <- dvSearch dv, dsFocus ds, not (isMouseKey key) = dirSearchKey key ds dv ed
   | otherwise = case key of
       KMouse me -> dirViewMouse me dv ed
       KArrow DUp m    | hasAlt m   -> dirUp dv ed
+      -- Alt+Down: the list of this folder's subfolders (its breadcrumb's
+      -- trailing separator); Left/Right there move along the path.
+      KArrow DDown m  | hasAlt m   -> openCrumbDrop (length (dirCrumbs ed dv) - 1) ed
       KArrow DLeft m  | hasAlt m   -> handleEditKey key ed
       KArrow DRight m | hasAlt m   -> handleEditKey key ed
       KArrow DLeft m  | modShift m -> ext (-1)
@@ -4494,6 +4568,48 @@ dirSearchOpen dv ed = case dvSearch dv of
     in ( ed { edQuickGen = gen, edDirView = Just (DV.dvSearchStart gen dv), edStatus = "" }
        , [EffQuickOpen gen (dvPath dv)] )
 
+-- | Keys while the path field shows (plan 0049, section 3). Typing edits
+-- it; Tab completes (a second Tab lists the matches, more Tabs or the
+-- arrows pick one); Enter goes where it leads; Esc closes the list, then
+-- the field. The arrows move the caret unless the list shows.
+pathFieldKey :: Key -> PathField -> DirView -> Editor -> (Editor, [Effect])
+pathFieldKey key pf _dv ed = case key of
+  KEsc | listing -> put DN.pfCloseCands
+       | otherwise -> noEff (closePathField ed)
+  KEnter -> pathFieldSubmit ed
+  KTab -> pathFieldTab 1 ed
+  KBackTab -> pathFieldTab (-1) ed
+  KArrow DDown _ | listing -> pathFieldTab 1 ed
+                 | otherwise -> pathFieldTab 1 ed { edDirView = fmap ambig (edDirView ed) }
+  KArrow DUp _ | listing -> pathFieldTab (-1) ed
+  KPageDown _ | listing -> pathFieldTab DN.pathCandRows ed
+  KPageUp _ | listing -> pathFieldTab (negate DN.pathCandRows) ed
+  KArrow DLeft _  -> edit S.fieldLeft
+  KArrow DRight _ -> edit S.fieldRight
+  KHome _         -> edit S.fieldHome
+  KEnd _          -> edit S.fieldEnd
+  KBackspace      -> edit S.fieldBackspace
+  KCtrlChar 'h'   -> edit S.fieldDeleteWordLeft
+  KCtrlChar 'w'   -> edit S.fieldDeleteWordLeft
+  KCtrlChar 'u'   -> edit (const (S.mkField ""))
+  KDelete _       -> edit S.fieldDelete
+  KChar c         -> edit (S.fieldInsert c)
+  KPaste t        -> edit (\f -> foldl (flip S.fieldInsert) f (filter (\c -> c /= '\n' && c /= '\r') (T.unpack t)))
+  -- Ctrl+L again selects nothing new: the field is already there.
+  KCtrlChar 'l'    -> noEff ed
+  KCtrlChar 'g'    -> noEff ed
+  KCtrlChar _      -> handleEditKey key (closePathField ed)
+  KCtrlShiftChar _ -> handleEditKey key (closePathField ed)
+  KAltChar _       -> handleEditKey key (closePathField ed)
+  KFn _ _          -> handleEditKey key (closePathField ed)
+  _ -> noEff ed
+  where
+    listing = not (null (pfCands pf))
+    put f = noEff (modPathField f ed)
+    edit f = put (DN.pfEdit f)
+    -- (Down with no list: list the matches at once, as a second Tab would)
+    ambig d = d { dvPathField = fmap (\p -> p { pfAmbig = True }) (dvPathField d) }
+
 -- | Keys while the search field has them. Typing re-ranks the hits; the
 -- arrows and Enter act on the hits, the way the Ctrl+P picker's do.
 dirSearchKey :: Key -> DirSearch -> DirView -> Editor -> (Editor, [Effect])
@@ -4531,22 +4647,45 @@ dirSearchKey key ds dv ed = case key of
 -- | The mouse over the folder view's text area.
 dirViewMouse :: MouseEvent -> DirView -> Editor -> (Editor, [Effect])
 dirViewMouse me dv ed
+  | Just pf <- dvPathField dv, not (null (pfCands pf))
+  , meButton me `elem` [MBWheelUp, MBWheelDown] =
+      let n = length (pfCands pf)
+          vis = min n DN.pathCandRows
+          d = if meButton me == MBWheelUp then -3 else 3
+          top = max 0 (min (n - vis) (pfCandTop pf + d))
+      in noEff (modPathField (\p -> p { pfCandTop = top }) ed)
   | meButton me == MBWheelUp, modCtrl (meMods me)   = put (DV.dvZoomBy 1 dv)
   | meButton me == MBWheelDown, modCtrl (meMods me) = put (DV.dvZoomBy (-1) dv)
   | meButton me == MBWheelUp   = noEff ed { edDirView = Just (DV.dvScrollBy g (-1) dv) }
   | meButton me == MBWheelDown = noEff ed { edDirView = Just (DV.dvScrollBy g 1 dv) }
   | not (mePressed me) || meDrag me = noEff ed
-  -- The header bar: breadcrumbs, the search field, the zoom buttons.
+  -- The path field's candidate list (plan 0049, section 3): a click puts
+  -- the candidate in the field, a double click goes there.
+  | Just pf <- dvPathField dv, not (null (pfCands pf)), Just k <- candAt pf =
+      if meButton me == MBLeft
+        then let ed1 = modPathField (DN.pfSetCand k) ed
+             in if meClicks me >= 2 then pathFieldSubmit ed1
+                else noEff (modPathField (\p -> DN.pfCloseCands p { pfAmbig = False }) ed1)
+        else noEff ed
+  -- The header bar: Back and Forward, the breadcrumbs and their
+  -- separators (each a list of subfolders), the path field in their place
+  -- while it shows, the search field, the zoom buttons.
   | meRow me == loTextTop lo, meButton me == MBLeft =
-      if hdSearchW hd > 0 && meCol me >= hdSearchCol hd && meCol me < hdSearchCol hd + hdSearchW hd
-        then dirSearchOpen dv ed
-      else if hdZoomW hd > 0 && meCol me >= hdZoomCol hd && meCol me < hdZoomCol hd + 3
-        then put (DV.dvZoomBy (-1) dv)
-      else if hdZoomW hd > 0 && meCol me >= hdZoomCol hd + 3 && meCol me < hdZoomCol hd + 6
-        then put (DV.dvZoomBy 1 dv)
-      else case DV.crumbAt crumbs (meCol me - hdCrumbCol hd) of
-        Just c | crPath c /= dvPath dv -> dirViewGo (crPath c) (childOnPath (crPath c)) ed
+      case DV.headerHit hd (if isJust (dvPathField dv) then [] else crumbs) (meCol me) of
+        HitBack -> runAction MANavBack ed
+        HitForward -> runAction MANavFwd ed
+        HitSearch -> dirSearchOpen dv (closePathField ed)
+        HitZoomOut -> put (DV.dvZoomBy (-1) dv)
+        HitZoomIn -> put (DV.dvZoomBy 1 dv)
+        HitCrumb k | c <- crumbs !! k, crPath c /= dvPath dv ->
+          dirViewGo (crPath c) (childOnPath (crPath c)) ed
+        HitSep k -> openCrumbDrop k ed
+        HitCrumbBar | isNothing (dvPathField dv) -> noEff (openPathField ed)
+                    | otherwise -> noEff ed
         _ -> noEff (unsearch ed)
+  -- A press anywhere else closes the path field (and does what it does).
+  | Just _ <- dvPathField dv, meButton me `elem` [MBLeft, MBRight] =
+      dirViewMouse me (dv { dvPathField = Nothing }) (closePathField ed)
   | meRow me < DV.grTop g = noEff (unsearch ed)
   | Just i <- DV.tileAt g (dvTop dv) (DV.dvShownCount dv) (meRow me, meCol me) =
       let dv0 = unfocus dv
@@ -4606,6 +4745,11 @@ dirViewMouse me dv ed
     hd = DV.headerGeom (loTextLeft lo) (loTextWidth lo)
     crumbs = DV.crumbsFor (edHomeDir ed) (dvPath dv) (hdCrumbW hd)
     put dv' = noEff (dirScrollInto ed { edDirView = Just dv' })
+    candAt pf =
+      let (r, c, w, h) = pathCandGeom ed dv pf
+          k = pfCandTop pf + (meRow me - r)
+      in if meRow me >= r && meRow me < r + h && meCol me >= c && meCol me < c + w && k < length (pfCands pf)
+           then Just k else Nothing
     unfocus d = case dvSearch d of
       Just ds -> d { dvSearch = Just ds { dsFocus = False } }
       Nothing -> d
@@ -4640,7 +4784,7 @@ dirCtxEntries ed dv onTile
           , CtxItem "New File or Folder\x2026" "Ins" CxNew
           , CtxItem "Rename\x2026" "F2" CxRename
           , CtxItem "Delete\x2026" "Del" CxDelete
-          , CtxSep ] ++ copyItems
+          , CtxSep ] ++ copyItems ++ termItems False
       Just e | onTile ->
           cancelItems ++
           [ CtxItem "Open" "Enter" CxOpen ]
@@ -4658,9 +4802,17 @@ dirCtxEntries ed dv onTile
           , CtxItem "Refresh" "F5" CxRefresh
           , CtxItem (if dvShowHidden dv then "Hide Hidden Files" else "Show Hidden Files") "." CxToggleHidden
           , CtxItem "Search in Folder\x2026" "/" CxSearchFolder
+          , CtxItem "Go to Folder\x2026" "Ctrl+L" (CxAction MAGoToLine)
           , CtxSep
-          , CtxItem "Copy Path" "" CxCopyPath ]
+          , CtxItem "Copy Path" "" CxCopyPath ] ++ termItems True
   where
+    -- (plan 0049, section 3) a terminal in this folder (or the tile's), and
+    -- the switch that makes the folder view follow the terminal's cd
+    termItems folderMenu =
+      [ CtxSep | tpAvailable (edTerm ed) ] ++
+      [ CtxItem "Open Terminal Here" "" CxTermHere | tpAvailable (edTerm ed) ] ++
+      [ CtxItem "Follow Terminal Folder" (if cfgFolderFollowTerm (edConfig ed) then "on" else "off") CxFollowTerm
+      | folderMenu, tpAvailable (edTerm ed) ]
     copyItems = [ CtxItem "Copy Path" "" CxCopyPath
                 , CtxItem "Copy Relative Path" "" CxCopyRelPath ]
     hasClip = isJust (edFileClip ed)
@@ -4677,7 +4829,7 @@ dirCtxEntries ed dv onTile
 openDirCtxMenu :: Int -> Int -> Bool -> Editor -> Editor
 openDirCtxMenu row col onTile ed = case edDirView ed of
   Nothing -> ed
-  Just dv -> ed { edCtxMenu = Just (CtxMenu row col (dirCtxEntries ed dv onTile) 0 0)
+  Just dv -> ed { edCtxMenu = Just (mkCtxMenu row col (dirCtxEntries ed dv onTile))
                 , edOpsFromDir = True, edDirCtxTile = onTile, edStatus = "" }
 
 -- | Shift+F10: the selected tile's menu, anchored on the tile.
@@ -4694,12 +4846,25 @@ dirCtxAtSel dv ed =
 -- non-parent tiles (never the hidden buffer).
 dirFindCopy :: MenuAction -> Editor -> (Editor, [Effect])
 dirFindCopy a ed = case edDirView ed of
+  Just _  | a == MAGoToLine  -> noEff (openPathField ed)
   Just dv | a == MAFind      -> dirSearchOpen dv ed
           | a == MASelectAll -> noEff (dirScrollInto ed { edDirView = Just (DV.dvSelectAll dv) })
           | a == MACut       -> dirClipKey 'x' dv ed
           | a == MAPaste     -> dirClipKey 'v' dv ed
           | otherwise        -> dirClipKey 'c' dv ed
   Nothing -> noEff ed
+
+-- | Follow Terminal Folder (View menu, the folder's context menu): flip it
+-- for this session (@folder-follow-terminal@ sets where it starts). Turned
+-- on, the folder view follows at once if the shell has said where it is.
+toggleFollowTerm :: Editor -> (Editor, [Effect])
+toggleFollowTerm ed0 =
+  let on = not (cfgFolderFollowTerm (edConfig ed0))
+      ed = ed0 { edConfig = (edConfig ed0) { cfgFolderFollowTerm = on }
+               , edStatus = if on then "The folder view follows the terminal's folder" else "The folder view no longer follows the terminal" }
+  in case activeTerm (edTerm ed) of
+       Just t | on, tmCwdOsc t -> let (e1, effs) = followTermCwd (tmCwd t) ed in (e1 { edStatus = edStatus ed }, effs)
+       _ -> noEff ed
 
 -- | View > Folder View: the open folder, else the active file's folder.
 folderViewAction :: Editor -> (Editor, [Effect])
@@ -4753,6 +4918,13 @@ runDirCtxAction act dv ed0 =
                           Just e | deIsDir e || deParent e -> pasteFileClip (dePath e) ed
                           _ -> pasteFileClip (dvPath dv) ed
        CxCancelFileOp -> fileOpCancel ed
+       CxGoFolder p  -> dirViewGo p Nothing ed
+       CxNone        -> noEff ed
+       CxTermHere    -> let dir = case sel of
+                                    Just e | deIsDir e, not (deParent e) -> dePath e
+                                    _ -> dvPath dv
+                        in newTerminalIn dir ed
+       CxFollowTerm  -> toggleFollowTerm ed
        _             -> noEff ed
 
 ------------------------------------------------------------------------------
@@ -5222,7 +5394,7 @@ openImageCtxMenu row col mpt ed0 =
   let ed = clearAnnoHover (annoCommitText ed0)
       es = imageCtxEntries mpt ed
   in if null es then ed
-     else ed { edCtxMenu = Just (CtxMenu row col es 0 0), edStatus = "", edOpsFromDir = False }
+     else ed { edCtxMenu = Just (mkCtxMenu row col es), edStatus = "", edOpsFromDir = False }
 
 -- | Shift+F10 in image edit mode: open the context menu anchored in the
 -- upper-middle of the picture area.
@@ -5264,7 +5436,7 @@ pasteMenuReady row col clip ed
   | edFocus ed /= FEdit || not (plainTextShowing ed) || edReadOnly ed
     || hasSelection ed || isJust (edCtxMenu ed) = ed
   | T.null clip = ed { edStatus = "Clipboard is empty" }
-  | otherwise = ed { edCtxMenu = Just (CtxMenu row col [CtxItem "Paste" "Ctrl+V" CxPaste] 0 0)
+  | otherwise = ed { edCtxMenu = Just (mkCtxMenu row col [CtxItem "Paste" "Ctrl+V" CxPaste])
                    , edStatus = "", edHoverUrl = Nothing, edOpsFromDir = False }
 
 -- | Open the Cut/Copy/Paste menu over the text selection, anchored at a
@@ -5275,7 +5447,7 @@ openTextCtxMenu row col ed =
   let es = [ CtxItem "Cut" "Ctrl+X" CxCut | not (edReadOnly ed) ]
            ++ [ CtxItem "Copy" "Ctrl+C" CxCopy ]
            ++ [ CtxItem "Paste" "Ctrl+V" CxPaste | not (edReadOnly ed) ]
-  in ed { edCtxMenu = Just (CtxMenu row col es 0 0), edStatus = "", edHoverUrl = Nothing, edOpsFromDir = False }
+  in ed { edCtxMenu = Just (mkCtxMenu row col es), edStatus = "", edHoverUrl = Nothing, edOpsFromDir = False }
 
 -- Shift+F10: anchor the menu at the caret, kept inside the text area when
 -- the caret has scrolled out of view.

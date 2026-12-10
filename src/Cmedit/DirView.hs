@@ -17,6 +17,7 @@ module Cmedit.DirView
   , newDirView
   , dirLoaded
   , dvGo
+  , dvGoRestore
   , maxDirEntries
   , maxDirMultiOpen
     -- * What is showing
@@ -66,10 +67,15 @@ module Cmedit.DirView
     -- * Header bar
   , Header(..)
   , headerGeom
+  , HeaderHit(..)
+  , headerHit
+  , pathCandBox
     -- * Breadcrumbs
   , Crumb(..)
   , crumbsFor
   , crumbAt
+  , crumbSeps
+  , sepAt
     -- * Search
   , dvSearchStart
   , dvSearchSeed
@@ -94,6 +100,7 @@ import Data.Text (Text)
 import qualified Data.Text as T
 import System.FilePath (takeDirectory, takeFileName, (</>), splitDirectories, joinPath, isPathSeparator)
 
+import Cmedit.DirNav (PathField(..), pathCandRows)
 import Cmedit.Icons (IconKind, iconKindFor, iconParentKind)
 import Cmedit.QuickOpen (QuickOpen(..), newQuickOpen, qoAddFiles, qoEditField, qoQuery, qoRemovePaths)
 import Cmedit.Search (SField(..))
@@ -132,6 +139,8 @@ data DirView = DirView
   , dvKeep       :: !(Maybe FilePath)   -- ^ The tile to select when the pending listing lands (the folder we came up from).
   , dvMarks      :: !(Set FilePath)     -- ^ Marked entry paths for multi-select (never contains the parent ".." tile).
   , dvAnchor     :: !(Maybe Int)        -- ^ Anchor tile index for Shift+arrow / Shift+click range selection.
+  , dvKeepTop    :: !(Maybe Int)        -- ^ The tile row to scroll to when the pending listing lands (Back and Forward restore it).
+  , dvPathField  :: !(Maybe PathField)  -- ^ The typed path (Ctrl+L), showing in place of the breadcrumbs (plan 0049, section 3).
   } deriving (Eq, Show)
 
 -- | Most entries one listing keeps: a folder with more shows the first ones
@@ -154,14 +163,21 @@ newDirView :: FilePath -> Bool -> DirView
 newDirView path hidden = DirView
   { dvPath = path, dvEntries = Seq.empty, dvLoaded = False, dvTruncated = False
   , dvSel = 0, dvTop = 0, dvShowHidden = hidden, dvZoom = 2, dvSearch = Nothing, dvSeq = 0
-  , dvKeep = Nothing, dvMarks = S.empty, dvAnchor = Nothing }
+  , dvKeep = Nothing, dvMarks = S.empty, dvAnchor = Nothing, dvKeepTop = Nothing, dvPathField = Nothing }
 
 -- | Move the view to another folder: its listing is asked for by the caller;
 -- until it lands the grid is empty. @keep@ is the tile to select then.
 dvGo :: FilePath -> Maybe FilePath -> DirView -> DirView
-dvGo path keep dv = dv { dvPath = path, dvEntries = Seq.empty, dvLoaded = False, dvTruncated = False
-                       , dvSel = 0, dvTop = 0, dvSearch = Nothing, dvSeq = dvSeq dv + 1, dvKeep = keep
-                       , dvMarks = S.empty, dvAnchor = Nothing }
+dvGo path keep = dvGoRestore path keep Nothing
+
+-- | 'dvGo', also scrolling to tile row @top@ once the listing lands (the
+-- caller keeps the selection on screen): Back and Forward put a folder back
+-- the way it was left. The path field closes.
+dvGoRestore :: FilePath -> Maybe FilePath -> Maybe Int -> DirView -> DirView
+dvGoRestore path keep top dv =
+  dv { dvPath = path, dvEntries = Seq.empty, dvLoaded = False, dvTruncated = False
+     , dvSel = 0, dvTop = 0, dvSearch = Nothing, dvSeq = dvSeq dv + 1, dvKeep = keep
+     , dvMarks = S.empty, dvAnchor = Nothing, dvKeepTop = top, dvPathField = Nothing }
 
 -- | A listing for @path@ arrived: @(path, isDir, size)@ triples. A listing for
 -- another folder (the view moved on) is dropped. The selection stays on the
@@ -179,14 +195,14 @@ dirLoaded path raw dv
           ents = parent ++ [ DirEntry (T.pack n) p d False sz (iconKindFor p d) (T.pack n)
                            | (p, d, sz) <- kept, let n = takeFileName p ]
           !seqEnts = Seq.fromList ents
-          dv1 = dv { dvEntries = seqEnts, dvLoaded = True, dvKeep = Nothing
+          dv1 = dv { dvEntries = seqEnts, dvLoaded = True, dvKeep = Nothing, dvKeepTop = Nothing
                    , dvTruncated = length sorted > maxDirEntries, dvSeq = dvSeq dv + 1 }
           target = case (dvLoaded dv, prevSel) of
                      (True, Just p) -> Just p
                      _              -> dvKeep dv
           dv2 = case target of
-                  Just p | Just i <- indexOfPath p dv1 -> dv1 { dvSel = i }
-                  _ -> dv1 { dvSel = 0, dvTop = 0 }
+                  Just p | Just i <- indexOfPath p dv1 -> dv1 { dvSel = i, dvTop = maybe (dvTop dv1) (max 0) (dvKeepTop dv) }
+                  _ -> dv1 { dvSel = 0, dvTop = maybe 0 (max 0) (dvKeepTop dv) }
       in normalizeMarks dv2
 
 ------------------------------------------------------------------------------
@@ -535,7 +551,9 @@ dvRetarget old new dv =
 -- cells wide.
 
 data Header = Header
-  { hdCrumbCol  :: !Int
+  { hdNavCol    :: !Int     -- ^ The @[‹]@ (Back) button; @[›]@ (Forward) follows it.
+  , hdNavW      :: !Int     -- ^ 0 or 6.
+  , hdCrumbCol  :: !Int     -- ^ The breadcrumbs, or the path field in their place.
   , hdCrumbW    :: !Int
   , hdSearchCol :: !Int     -- ^ The field's first cell (its icon), when it shows.
   , hdSearchW   :: !Int     -- ^ 0: no room for it.
@@ -543,16 +561,64 @@ data Header = Header
   , hdZoomW     :: !Int     -- ^ 0 or 6.
   } deriving (Eq, Show)
 
+-- | The header bar for an area starting at @left@, @w@ cells wide: the
+-- Back/Forward buttons, the breadcrumbs, the search field, the zoom buttons.
+-- Narrow bars drop the zoom buttons first, then the search field, then the
+-- Back/Forward buttons (the keys and the mouse's own buttons still work).
 headerGeom :: Int -> Int -> Header
 headerGeom left w =
   let zoomW = if w >= 40 then 6 else 0
+      navW = if w >= 24 then 6 else 0
       searchW | w >= 30 = max 12 (min 32 (w `div` 3))
               | otherwise = 0
       zoomCol = left + w - zoomW
       searchCol = zoomCol - searchW - (if zoomW > 0 then 1 else 0)
-      crumbCol = left + 1
+      navCol = left + 1
+      crumbCol = navCol + navW + (if navW > 0 then 1 else 0)
       crumbW = max 1 (searchCol - crumbCol - 2)
-  in Header crumbCol crumbW searchCol searchW zoomCol zoomW
+  in Header navCol navW crumbCol crumbW searchCol searchW zoomCol zoomW
+
+-- | What a column of the header bar is: shared by the renderer's highlight
+-- and the hub's clicks.
+data HeaderHit
+  = HitBack | HitForward
+  | HitCrumb !Int            -- ^ Crumb @k@ (a folder to go to).
+  | HitSep !Int              -- ^ The separator after crumb @k@: the list of its subfolders.
+  | HitCrumbBar              -- ^ The breadcrumb bar's empty part (or the path field).
+  | HitSearch
+  | HitZoomOut | HitZoomIn
+  | HitNone
+  deriving (Eq, Show)
+
+-- | Which part of the header bar column @col@ is, given its crumbs (the
+-- path field, while it shows, covers the crumbs: pass none).
+headerHit :: Header -> [Crumb] -> Int -> HeaderHit
+headerHit hd crumbs col
+  | hdNavW hd > 0, col >= hdNavCol hd, col < hdNavCol hd + 3 = HitBack
+  | hdNavW hd > 0, col >= hdNavCol hd + 3, col < hdNavCol hd + 6 = HitForward
+  | hdSearchW hd > 0, col >= hdSearchCol hd, col < hdSearchCol hd + hdSearchW hd = HitSearch
+  | hdZoomW hd > 0, col >= hdZoomCol hd, col < hdZoomCol hd + 3 = HitZoomOut
+  | hdZoomW hd > 0, col >= hdZoomCol hd + 3, col < hdZoomCol hd + 6 = HitZoomIn
+  | col >= hdCrumbCol hd, col < hdCrumbCol hd + hdCrumbW hd + 2 =
+      let x = col - hdCrumbCol hd
+      in case [ k | (k, c) <- zip [0 ..] crumbs, x >= crCol c, x < crCol c + crW c ] of
+           (k : _) -> HitCrumb k
+           [] -> case sepAt crumbs x of
+                   Just k -> HitSep k
+                   Nothing | col < hdCrumbCol hd + hdCrumbW hd -> HitCrumbBar
+                           | otherwise -> HitNone
+  | otherwise = HitNone
+
+-- | The path field's candidate list: @(row, col, width, height)@ under the
+-- header bar at @top@, inside a text area @areaH@ rows tall, for labels of
+-- the given cell widths (a blank cell either side). At most 'pathCandRows'
+-- rows; never wider than the field.
+pathCandBox :: Header -> Int -> Int -> [Int] -> (Int, Int, Int, Int)
+pathCandBox hd top areaH widths =
+  let n = length widths
+      h = max 0 (min (min n pathCandRows) (areaH - 1))
+      w = max 1 (min (hdCrumbW hd) (maximum (8 : widths) + 2))
+  in (top + 1, hdCrumbCol hd, w, h)
 
 ------------------------------------------------------------------------------
 -- Breadcrumbs
@@ -579,7 +645,8 @@ crumbsFor mhome path w =
       label p | all isPathSeparator p = "/"
               | otherwise = T.pack p
       sep = 3                                   -- " › "
-      widthOf ss = sum (map (strCells . T.unpack . fst) ss) + sep * max 0 (length ss - 1)
+      -- (and a trailing " ›": the button listing the folder's subfolders)
+      widthOf ss = sum (map (strCells . T.unpack . fst) ss) + sep * max 0 (length ss - 1) + 2
       fitted = go segs
         where
           go ss | widthOf ss <= w || length ss <= 1 = ss
@@ -608,6 +675,20 @@ crumbsFor mhome path w =
 crumbAt :: [Crumb] -> Int -> Maybe Crumb
 crumbAt cs x = case [ c | c <- cs, x >= crCol c, x < crCol c + crW c ] of
   (c : _) -> Just c
+  [] -> Nothing
+
+-- | The separators, each a button listing the subfolders of the crumb to
+-- its left: @(k, col, width)@ relative to the bar, @ › @ between crumbs
+-- and a trailing @ ›@ after the last one (the folder showing).
+crumbSeps :: [Crumb] -> [(Int, Int, Int)]
+crumbSeps cs =
+  let n = length cs
+  in [ (k, crCol c + crW c, if k == n - 1 then 2 else 3) | (k, c) <- zip [0 ..] cs ]
+
+-- | The separator under a column offset into the bar.
+sepAt :: [Crumb] -> Int -> Maybe Int
+sepAt cs x = case [ k | (k, col, w) <- crumbSeps cs, x >= col, x < col + w ] of
+  (k : _) -> Just k
   [] -> Nothing
 
 ------------------------------------------------------------------------------

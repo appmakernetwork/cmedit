@@ -1,6 +1,6 @@
 # Folder view (icons, thumbnails, breadcrumbs, search)
 
-**Covers:** `src/Cmedit/DirView.hs`, `src/Cmedit/DirOverlay.hs`, `src/Cmedit/Icons.hs`, `src/Cmedit/Thumb.hs`, `test/DirViewSpec.hs`, `test/IconsSpec.hs`, `test/ThumbSpec.hs`, `src/Cmedit/FileOps.hs`, `src/Cmedit/FileCopy.hs`, `test/FileOpsSpec.hs`, `docs/plans/bench/pty_folderview.py`
+**Covers:** `src/Cmedit/DirView.hs`, `src/Cmedit/DirOverlay.hs`, `src/Cmedit/Icons.hs`, `src/Cmedit/Thumb.hs`, `test/DirViewSpec.hs`, `test/IconsSpec.hs`, `test/ThumbSpec.hs`, `src/Cmedit/FileOps.hs`, `src/Cmedit/FileCopy.hs`, `test/FileOpsSpec.hs`, `src/Cmedit/DirNav.hs`, `test/DirNavSpec.hs`, `docs/plans/bench/pty_folderview.py`
 
 A folder shown in the text area as a document: a header bar (breadcrumbs,
 search field, zoom buttons), a counts line, and a grid of tiles, each an
@@ -29,7 +29,14 @@ icon or a thumbnail over the file's name. Plan 0047. Pixel terminals only
   the zoom step's pixels (`zoomSizes`) rounded up to cells at
   `edCellPx` (8x16 assumed when unknown).
 - Breadcrumbs show home as `~` and collapse the middle into a `…` crumb
-  that goes to the deepest folder it hides.
+  that goes to the deepest folder it hides. Header, left to right
+  (`headerGeom`): `[‹][›]` (`hdNavCol`, 6 cells, from 24 cells wide),
+  the crumbs (`hdCrumbCol`), the search field, `[-][+]`. `crumbsFor`
+  budgets each crumb's width *with* a following ` › ` so the separators,
+  including a trailing one after the last crumb, always fit; `crumbSeps`
+  places them and `headerHit` is the one column classifier (back,
+  forward, crumb k, separator k, empty bar, search, zoom) for both the
+  renderer and the hub.
 
 ## Hub
 - `handleDirViewKey` is the `FEdit` handler (before the image view's).
@@ -117,6 +124,91 @@ icon or a thumbnail over the file's name. Plan 0047. Pixel terminals only
   same caps), drawn as tiles with the relative folder as the second label
   line. Esc closes; Down/Tab move the keys to the hits.
 
+
+## Navigation (plan 0049 §3; `Cmedit.DirNav`, pure, cold)
+- **History.** A folder move is a `NavStop` with `nsDir = Just NavDir`
+  (`ndDoc` the view's `docDocId`, the folder, the selected tile's path,
+  `dvTop`). Every folder view gets its own doc id (`freshDocId`;
+  `addFolderViewFirst` bumps `edNextDocId` too), so Back returns to the
+  very view it left; if that view was closed, to another view of the
+  folder; else a new one (`gotoDirStop`, `dirStopDoc`). A loaded view at
+  the folder is restored in place; otherwise `dvGoRestore` re-lists it
+  and `dirLoaded` applies the selection (`dvKeep`) and `dvKeepTop`.
+  `pushNavHere` is the one push: a stop for the *same spot* (`sameSpot`:
+  same doc, same folder) replaces the newest entry, so refreshes, F5,
+  and moving the selection never add steps; `pushNavIfFar` always pushes
+  from a folder view (no line-distance test applies). Pushes happen in
+  `dirViewGo` (every user move: folder tiles, `..`, crumbs, Backspace,
+  the path field, crumb lists, Follow Terminal) and in
+  `openFolderView` (unless the document is pristine). **Explorer-sync
+  moves do not push**: they mirror a selection (arrowing through the
+  explorer would flood the trail) and go through `dvGo` directly. Opening
+  a file from the view pushes the folder stop like any open, so Back from
+  the file comes back. Search state is not part of a stop.
+  `renamePaths` rewrites `ndFolder`/`ndSel` like file stops.
+- **Mouse buttons 8/9.** `Input.parseMouse` maps SGR 128/129 to
+  `MBBack`/`MBForward` (a wheel or drag bit set means neither);
+  `VtKeys` re-encodes them for a mouse-tracking child. In `dispatchKey`,
+  after the hint bar: over the terminal panel they go to the panel; a
+  release or drag does nothing; under a dialog, menu or picker they do
+  nothing; otherwise press = `MANavBack`/`MANavFwd`, so they work in text
+  as well as in the folder view.
+- **Path field.** `dvPathField :: Maybe PathField` (an `SField` plus the
+  completion state; cleared by `dvGo`). Opened by `MAGoToLine` (Ctrl+L
+  or Ctrl+G; relabelled "Go to Folder…") or a click on `HitCrumbBar`;
+  prefilled with `abbrevHome` (home as `~`, trailing separator).
+  `pathFieldKey` takes every key first; other Ctrl/Alt/F-keys close the
+  field and fall through. Tab (`pathFieldTab`) splits the text at the
+  last separator (`splitTyped`), expands the folder part (`expandTyped`:
+  `~`, `~/x`, absolute, relative to `dvPath`) and needs that folder's
+  listing: cached in `pfList`/`pfListDir`, else `EffDirPeek` (job
+  `JDirPeek`, latest wins, `edDirPeekGen`; `SMDirPeek` lands in
+  `dirPeekLanded`, dropped unless the generation and folder match;
+  `pfWant` remembers the Tab that was waiting and replays it; Enter's
+  check, `WantGo`, is never overtaken by a listing).
+  `completeIn`: exact-case prefix matches, else case-insensitive ones;
+  dot-names only when the fragment starts with `.` or hidden files show;
+  a unique match completes (a folder gets `/`), several complete the
+  common prefix (`commonPrefixCI`) and set `pfAmbig`; the next Tab
+  (or Down) lists `pfCands` (at most `maxPathCands`, `pathCandRows`
+  visible, `pathCandGeom`/`pathCandBox` shared by renderer and clicks).
+  Editing closes the list. Enter (`pathFieldSubmit`) sends
+  `EffDirResolve ForPathField` (job `JDirPeek`): the driver's
+  `resolveTyped` canonicalises, then a readable, searchable folder goes
+  there; a file goes to its folder and selects it (in place when it is
+  the folder shown; hidden files turn on for a dot-file), never opens;
+  a missing path or a permission error is `pfNote` + status and the
+  field stays. Listings are capped at `maxDirEntries` and forced in the
+  job. The candidate box is cell-drawn and an occluder (`dirOccluders`).
+- **Crumb lists.** A separator click (`HitSep k`) or Alt+Down (the last
+  crumb's) is `openCrumbDrop`: a `CtxMenu` with `cxDrop = Just
+  CrumbDrop` anchored under the separator, a "Reading…" row and
+  `EffDirPeek` for the crumb's folder; `fillCrumbDrop` puts in its
+  subfolders (`CxGoFolder`; hidden ones per `dvShowHidden`, but the one
+  on the path always), labels cut to 48 cells, the next folder on the
+  path (`cdNext`, `childToward`) selected; errors and empty folders are
+  an inert row. Being a context menu, it is drawn graphically by
+  `FineFont.renderMenu` where pixels and Fine allow and occludes tiles
+  through the same `dirOccluders` path; `ctxMenuGeom` caps it at
+  `crumbDropRows` rows and it scrolls. Left/Right move to the
+  neighbouring separator; letters are type-ahead (in every context
+  menu now).
+- **Terminal coupling.** Open Terminal Here (`CxTermHere`) on a folder
+  tile starts a terminal in it, on the empty area in `dvPath`
+  (`newTerminalIn`). Follow Terminal Folder (`MAFollowTerminal`, View
+  menu, the empty area's menu, `folder-follow-terminal`, Settings row)
+  flips `cfgFolderFollowTerm` for the session (the config key sets the
+  start). `termOutputAt` compares the active terminal's `(tmId, tmCwd,
+  tmCwdOsc)` before and after the output; only a change of directory
+  reported by OSC 7 in the same, active terminal calls `followTermCwd`
+  (switching tabs does not move the view). The path goes through
+  `EffDirResolve ForFollow` (job `JDirFollow`, generation `edFollowGen`)
+  so a remote shell's path, or one that has gone, is ignored; the move
+  is `dirViewGo` (it pushes history). **One way only**: the view never
+  drives the shell. Typing `cd` into a shell that may be running an
+  editor, a pager or a half-typed command would corrupt whatever it is
+  doing, and nothing in the protocol says the prompt is idle; with no
+  move back there is also no ping-pong to break.
 
 ## Moving files (plan 0049: `Cmedit.FileOps` pure, `Cmedit.FileCopy` IO)
 - **Clipboard.** `edFileClip :: Maybe FileClip` is global UI state (not in

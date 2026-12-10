@@ -59,6 +59,28 @@ Moving files (plan 0049, docs/plans/incomplete/0049-folder-view-flow.md):
      Ctrl+Q asks first and Stop and Quit exits; SIGTERM exits too; either
      way the original is intact and no working file is left.
 
+Navigation (plan 0049, section 3):
+
+  nav_backfwd: kitty; into alpha, Alt+Left back (alpha is selected again,
+     so Enter goes back in), Alt+Right forward; the header's [‹] and [›] buttons; the mouse's
+     buttons 8 and 9; Back from a file opened out of the folder view
+     returns to the folder view.
+  path_field: Ctrl+L shows ~/proj/; Tab completes "al" to alpha/ and Enter
+     goes in; "../rep" Tab gives the common prefix, a second Tab lists both,
+     a third picks the first; Enter on a file selects it in its folder
+     (nothing opens); a missing path is a message and the field stays; Esc
+     gives the breadcrumbs back.
+  crumb_drop / crumb_drop_sixel: the separator after "proj" opens the list
+     of its subfolders as a picture (kitty: own id range, z=1, no tile
+     unplaced; sixel: one sixel, no cell text); Enter goes into alpha;
+     Alt+Down opens it from the keyboard and Esc closes it.
+  crumb_drop_cells: folder-font = terminal: the same list as cells, the
+     separator before "proj" lists the home folder with proj highlighted.
+  term_here: Open Terminal Here on a folder tile starts a shell in that
+     folder, on the empty area in the folder shown (pwd says so).
+  follow_terminal: folder-follow-terminal = on; a cd in the panel's shell
+     (reported with OSC 7) moves the folder view; Alt+Left comes back.
+
 Scenarios that find tiles by their label text run with folder-font =
 terminal; with CMeDit Fine the labels are pictures.
 
@@ -1361,6 +1383,386 @@ def scenario_quit_replace():
             shutil.rmtree(home, ignore_errors=True)
 
 
+# ------------------------------------------------ navigation (plan 0049 §3)
+
+ALT_LEFT = b"\x1b[1;3D"
+ALT_RIGHT = b"\x1b[1;3C"
+ALT_DOWN = b"\x1b[1;3B"
+CTRL_L = b"\x0c"
+CTRL_U = b"\x15"
+TAB = b"\t"
+
+
+def header(s):
+    """The folder view's header row (right of the explorer panel)."""
+    return "".join(s.screen.grid[1])
+
+
+def header_cell(s, needle, after=0):
+    """1-based (col, row) of @needle@ in the header row, right of the panel."""
+    x = header(s).find(needle, 28 + after)
+    return (x + 1, 2) if x >= 0 else None
+
+
+def into_alpha(s):
+    a = tile_label(s, "alpha")
+    check(a, "no alpha tile")
+    click_at(s, a)
+    sgr(s, 0, a)
+    sgr(s, 0, a, True)
+    check(s.until(lambda: grid_has(s, "inner.txt"), 5), "did not go into alpha")
+    ie.wait_quiet(s, 0.3)
+
+
+def grid_has(s, needle):
+    """@needle@ in the folder view's grid (right of the explorer panel)."""
+    return any(needle in "".join(r[29:]) for r in s.screen.grid[2:ROWS - 2])
+
+
+def in_proj(s):
+    return grid_has(s, "notes.md") and not grid_has(s, "inner.txt")
+
+
+def scenario_nav_backfwd():
+    """Back and Forward by keys, by the header's buttons, by the mouse's."""
+    home = new_home()
+    s = None
+    try:
+        d = fo_folder(home)
+        s = fo_start(home, d)
+        check(header_cell(s, "[\u2039][\u203a]"), "no [‹][›] buttons in the header: %r" % header(s))
+        into_alpha(s)
+        key(s, ALT_LEFT, 0.4)
+        check(s.until(lambda: in_proj(s), 5), "Alt+Left did not go back to proj")
+        # alpha is selected again: Enter goes back into it
+        key(s, ENTER, 0.4)
+        check(s.until(lambda: grid_has(s, "inner.txt"), 5), "the selection was not restored (Enter did not enter alpha)")
+        key(s, ALT_LEFT, 0.4)
+        check(s.until(lambda: in_proj(s), 5), "Alt+Left (2) did not go back")
+        key(s, ALT_RIGHT, 0.4)
+        check(s.until(lambda: grid_has(s, "inner.txt"), 5), "Alt+Right did not go forward")
+        # the header's buttons
+        b = header_cell(s, "[\u2039]")
+        click_at(s, (b[0] + 1, b[1]))
+        check(s.until(lambda: in_proj(s), 5), "the [‹] button did not go back")
+        f = header_cell(s, "[\u203a]")
+        click_at(s, (f[0] + 1, f[1]))
+        check(s.until(lambda: grid_has(s, "inner.txt"), 5), "the [›] button did not go forward")
+        # the mouse's buttons 8 and 9 (over the grid)
+        sgr(s, 128, (70, 20)); sgr(s, 128, (70, 20), True)
+        check(s.until(lambda: in_proj(s), 5), "mouse button 8 did not go back")
+        sgr(s, 129, (70, 20)); sgr(s, 129, (70, 20), True)
+        check(s.until(lambda: grid_has(s, "inner.txt"), 5), "mouse button 9 did not go forward")
+        sgr(s, 128, (70, 20)); sgr(s, 128, (70, 20), True)
+        check(s.until(lambda: in_proj(s), 5), "mouse button 8 (2) did not go back")
+        # a file opened from the folder view: Back returns to the folder view
+        n = tile_label(s, "notes.md")
+        click_at(s, n)
+        sgr(s, 0, n); sgr(s, 0, n, True)
+        check(s.until(lambda: has(s, "# Notes") and not has(s, "Search"), 5), "notes.md did not open")
+        sgr(s, 128, (70, 20)); sgr(s, 128, (70, 20), True)
+        check(s.until(lambda: has(s, "Search") and tile_label(s, "notes.md"), 5),
+              "Back from the file did not return to the folder view")
+        key(s, ALT_RIGHT, 0.4)
+        check(s.until(lambda: has(s, "# Notes") and not has(s, "Search"), 5), "Forward did not return to the file")
+        print("  keys, header buttons, mouse 8/9 and file -> folder view all went back and forward")
+    except Exception:
+        if s:
+            dump(s)
+        raise
+    finally:
+        if s:
+            s.close()
+        shutil.rmtree(home, ignore_errors=True)
+
+
+def scenario_path_field():
+    """Ctrl+L, Tab completion, Enter on a folder and on a file, a missing path."""
+    home = new_home()
+    s = None
+    try:
+        d = fo_folder(home)
+        for n in ("report-a.txt", "report-b.txt"):
+            with open(os.path.join(d, n), "w") as f:
+                f.write("report %s\n" % n[7])
+        s = fo_start(home, d)
+        key(s, CTRL_L, 0.4)
+        check(s.until(lambda: "~/proj/" in header(s), 3), "Ctrl+L did not show ~/proj/: %r" % header(s))
+        s.type("al")
+        key(s, TAB, 0.6)
+        check(s.until(lambda: "~/proj/alpha/" in header(s), 5), "Tab did not complete alpha/: %r" % header(s))
+        key(s, ENTER, 0.5)
+        check(s.until(lambda: grid_has(s, "inner.txt") and "~/proj/alpha/" not in header(s), 5), "Enter did not go into alpha")
+        # relative to alpha: ../rep → common prefix, list, pick
+        key(s, CTRL_L, 0.3)
+        key(s, CTRL_U, 0.2)
+        s.type("../rep")
+        key(s, TAB, 0.6)
+        check(s.until(lambda: "../report-" in header(s), 5), "Tab did not complete the common prefix: %r" % header(s))
+        check(s.until(lambda: "Tab again" in screen_text(s), 3), "no 'Tab again' note")
+        key(s, TAB, 0.5)
+        grid = lambda: "\n".join("".join(r[29:]) for r in s.screen.grid[2:8])
+        check(s.until(lambda: "report-a.txt" in grid() and "report-b.txt" in grid(), 3),
+              "the second Tab did not list the candidates")
+        key(s, TAB, 0.4)
+        check(s.until(lambda: "../report-a.txt" in header(s), 3), "the third Tab did not pick report-a.txt")
+        key(s, ENTER, 0.6)
+        check(s.until(lambda: in_proj(s) and "report-a" not in header(s), 5), "Enter on a file did not go to its folder")
+        check(not has(s, "report a"), "the file was opened")
+        # the file is selected: Enter now opens it
+        key(s, ENTER, 0.6)
+        check(s.until(lambda: has(s, "report a"), 5), "report-a.txt was not the selected tile")
+        key(s, ALT_LEFT, 0.5)
+        check(s.until(lambda: has(s, "Search"), 5), "did not come back to the folder view")
+        # a missing path: a message, the field stays
+        key(s, CTRL_L, 0.3)
+        key(s, CTRL_U, 0.2)
+        s.type("/no/such/place")
+        key(s, ENTER, 0.6)
+        check(s.until(lambda: "No such file or folder" in screen_text(s), 5), "no message for a missing path")
+        check("/no/such/place" in header(s), "the field closed on a missing path")
+        key(s, ESC, 0.4)
+        check(s.until(lambda: "/no/such" not in header(s) and "proj" in header(s), 3), "Esc did not give the crumbs back")
+        print("  Ctrl+L, Tab (unique, prefix, list, pick), Enter on folder and file, missing path")
+    except Exception:
+        if s:
+            dump(s)
+        raise
+    finally:
+        if s:
+            s.close()
+        shutil.rmtree(home, ignore_errors=True)
+
+
+def proj_sep(s):
+    """The trailing separator after the "proj" crumb (its › cell)."""
+    x = header(s).find("proj", 28)
+    check(x >= 0, "no proj crumb: %r" % header(s))
+    sep = header(s).find("\u203a", x)
+    check(sep >= 0, "no separator after proj: %r" % header(s))
+    return (sep + 1, 2)
+
+
+def scenario_crumb_drop():
+    """kitty, Fine: the separator after proj lists alpha as a picture."""
+    home = new_home()
+    s = None
+    try:
+        d = fo_folder(home)
+        os.makedirs(os.path.join(d, "beta"))
+        s = run_session(home, [d], ie.KITTY_REPLY)
+        check(s.until(lambda: has(s, "Search") and len(places(s)) >= 4, 20), "the folder view never placed tiles")
+        ie.wait_quiet(s, 0.8)
+        mark = len(s.raw)
+        click_at(s, proj_sep(s))
+        check(s.until(lambda: any(int(m.group(2)) == MENU_SLOT and int(m.group(5)) == 1
+                                  for m in PLACE_MENU.finditer(s.raw, mark)), 5),
+              "no graphical breadcrumb list placed")
+        ie.wait_quiet(s, 0.4)
+        ups = [i for i in uploads(s, mark) if MENU_FIRST_ID <= i < MENU_LAST_ID]
+        check(ups, "the list was not uploaded in the menu id range")
+        unpl = [m for m in UNPLACE.finditer(s.raw, mark) if int(m.group(2)) != MENU_SLOT]
+        check(not unpl, "tile placements were deleted under the list: %d" % len(unpl))
+        grid_txt = "\n".join("".join(r[29:]) for r in s.screen.grid[2:ROWS - 2])
+        check("alpha" not in grid_txt and "\u250c" not in grid_txt, "cell list text under the picture")
+        key(s, ENTER, 0.5)
+        check(s.until(lambda: "alpha" in header(s), 5), "Enter did not go into alpha: %r" % header(s))
+        # the keyboard route: Alt+Down, then Esc
+        key(s, ALT_LEFT, 0.5)
+        check(s.until(lambda: "alpha" not in header(s), 5), "Alt+Left did not return")
+        ie.wait_quiet(s, 0.4)
+        mark2 = len(s.raw)
+        key(s, ALT_DOWN, 0.5)
+        check(s.until(lambda: any(int(m.group(2)) == MENU_SLOT for m in PLACE_MENU.finditer(s.raw, mark2)), 5),
+              "Alt+Down did not open the list")
+        ie.wait_quiet(s, 0.3)
+        mark3 = len(s.raw)
+        key(s, ESC, 0.4)
+        check(s.until(lambda: any(int(m.group(2)) == MENU_SLOT for m in UNPLACE.finditer(s.raw, mark3)), 3),
+              "Esc did not take the list away")
+        print("  kitty list: id %d at z=1, no tile unplaced; Enter went into alpha; Alt+Down/Esc" % ups[0])
+    except Exception:
+        if s:
+            dump(s)
+        raise
+    finally:
+        if s:
+            s.close()
+        shutil.rmtree(home, ignore_errors=True)
+
+
+def scenario_crumb_drop_sixel():
+    """sixel, Fine: the list is one sixel and no cell text; Esc repaints."""
+    home = new_home()
+    s = None
+    try:
+        d = fo_folder(home)
+        s = run_session(home, [d], ie.SIXEL_REPLY)
+        check(s.until(lambda: has(s, "Search") and len(SIXEL.findall(s.raw)) >= 4, 20), "no sixel tiles")
+        ie.wait_quiet(s, 0.8)
+        mark = len(s.raw)
+        click_at(s, proj_sep(s))
+        check(s.until(lambda: len(SIXEL.findall(s.raw, mark)) >= 1, 5), "the list sent no sixel")
+        ie.wait_quiet(s, 0.4)
+        grid_txt = "\n".join("".join(r[29:]) for r in s.screen.grid[2:ROWS - 2])
+        check("alpha" not in grid_txt and "\u250c" not in grid_txt, "cell list text under the sixel list")
+        mark2 = len(s.raw)
+        key(s, ESC, 0.4)
+        ie.wait_quiet(s, 0.4)
+        check(len(SIXEL.findall(s.raw, mark2)) >= 1, "Esc did not re-send the tiles under the list")
+        covered, _ = ie.sixel_cells(bytes(s.raw), ROWS, COLS)
+        bad = [c for c in covered if c[0] < 3 or c[0] >= ROWS - 2]
+        check(not bad, "sixel pixels left outside the grid: %r" % sorted(bad)[:6])
+        click_at(s, proj_sep(s))
+        ie.wait_quiet(s, 0.4)
+        key(s, ENTER, 0.5)
+        check(s.until(lambda: "alpha" in header(s), 5), "Enter in the sixel list did not go into alpha")
+        print("  sixel list painted, Esc repainted, Enter went into alpha")
+    except Exception:
+        if s:
+            dump(s)
+        raise
+    finally:
+        if s:
+            s.close()
+        shutil.rmtree(home, ignore_errors=True)
+
+
+def scenario_crumb_drop_cells():
+    """folder-font = terminal: the list is cells; the separator before proj
+    lists the home folder with proj highlighted; Right moves along."""
+    home = new_home()
+    s = None
+    try:
+        d = fo_folder(home)
+        os.makedirs(os.path.join(home, "zeta"))
+        s = fo_start(home, d)
+        x = header(s).find("proj", 28)
+        sep = header(s).rfind("\u203a", 0, x)
+        check(sep > 28, "no separator before proj: %r" % header(s))
+        click_at(s, (sep + 1, 2))
+        check(s.until(lambda: "zeta" in screen_text(s), 5), "the home folder's list did not show zeta")
+        # proj (the next folder on the path) is the highlighted entry
+        key(s, ENTER, 0.5)
+        check(s.until(lambda: "zeta" not in screen_text(s), 3), "Enter did not close the list")
+        check("~ \u203a proj" in header(s) and in_proj(s), "Enter on the highlighted entry left proj: %r" % header(s))
+        click_at(s, (sep + 1, 2))
+        check(s.until(lambda: "zeta" in screen_text(s), 5), "the list did not reopen")
+        key(s, b"z", 0.3)
+        key(s, ENTER, 0.5)
+        check(s.until(lambda: "zeta" in header(s), 5), "type-ahead z + Enter did not go to zeta: %r" % header(s))
+        key(s, ALT_LEFT, 0.5)
+        check(s.until(lambda: "proj" in header(s) and in_proj(s), 5), "Alt+Left did not come back")
+        print("  cell list of ~, highlighted proj, went to a sibling and back")
+    except Exception:
+        if s:
+            dump(s)
+        raise
+    finally:
+        if s:
+            s.close()
+        shutil.rmtree(home, ignore_errors=True)
+
+
+def ctx_empty_grid(s, pos=(COLS - 8, ROWS - 5)):
+    """Right-click the empty part of the grid (bottom right by default)."""
+    sgr(s, 2, pos)
+    sgr(s, 2, pos, True)
+    s.pump(0.3)
+
+
+def scenario_term_here():
+    """Open Terminal Here: on a folder's tile, a shell in that folder; on the
+    empty area, a shell in the folder being shown."""
+    home = new_home()
+    s = None
+    old_shell = os.environ.get("SHELL")
+    try:
+        os.environ["SHELL"] = "/bin/sh"
+        d = fo_folder(home)
+        s = fo_start(home, d)
+        # the alpha tile's menu
+        a = tile_label(s, "alpha")
+        sgr(s, 2, a)
+        sgr(s, 2, a, True)
+        s.pump(0.3)
+        item = find_cell(s, "Open Terminal Here", 2)
+        check(item, "no Open Terminal Here in the folder tile's menu")
+        click_at(s, (item[0] + 2, item[1]))
+        ie.wait_quiet(s, 0.8)
+        s.type("echo \"PWD=$(pwd)=END\"\r")
+        want = "PWD=%s=END" % os.path.realpath(os.path.join(d, "alpha"))
+        check(s.until(lambda: want in screen_text(s), 8), "the tile's shell did not start in alpha")
+        # the empty area's menu (above the panel now): the folder shown (proj)
+        ctx_empty_grid(s, (COLS - 8, 5))
+        item = find_cell(s, "Open Terminal Here", 2)
+        check(item, "no Open Terminal Here in the folder's menu")
+        click_at(s, (item[0] + 2, item[1]))
+        ie.wait_quiet(s, 0.8)
+        s.type("echo \"PWD=$(pwd)=END\"\r")
+        want2 = "PWD=%s=END" % os.path.realpath(d)
+        check(s.until(lambda: want2 in screen_text(s), 8), "the folder's shell did not start in proj")
+        print("  tile: %s; empty area: %s" % (want, want2))
+    except Exception:
+        if s:
+            dump(s)
+        raise
+    finally:
+        if old_shell is None:
+            os.environ.pop("SHELL", None)
+        else:
+            os.environ["SHELL"] = old_shell
+        if s:
+            s.close()
+        shutil.rmtree(home, ignore_errors=True)
+
+
+def scenario_follow_terminal():
+    """folder-follow-terminal = on: a cd in the shell moves the folder view."""
+    home = new_home()
+    s = None
+    old_shell = os.environ.get("SHELL")
+    try:
+        os.environ["SHELL"] = "/bin/sh"
+        d = fo_folder(home)
+        terminal_font(home)
+        with open(os.path.join(home, ".config", "cmedit", "config"), "a") as f:
+            f.write("folder-follow-terminal = on\nterminal-integration = off\n")
+        s = run_session(home, [d], ie.KITTY_REPLY)
+        check(s.until(lambda: has(s, "notes.md") and has(s, "Search"), 20), "the folder view never showed")
+        ie.wait_quiet(s, 0.8)
+        ctx_empty_grid(s)
+        check(s.until(lambda: find_cell(s, "Follow Terminal Folder", 2), 3), "no Follow Terminal Folder entry")
+        check("on" in "".join(s.screen.grid[find_cell(s, "Follow Terminal Folder", 2)[1] - 1]),
+              "the entry does not say it is on")
+        item = find_cell(s, "Open Terminal Here", 2)
+        click_at(s, (item[0] + 2, item[1]))
+        ie.wait_quiet(s, 0.8)
+        # (the shell reports its directory with OSC 7, as shell integration does)
+        s.type("cd alpha && printf '\\033]7;file://localhost%s\\007' \"$PWD\"\r")
+        check(s.until(lambda: grid_has(s, "inner.txt") and "alpha" in header(s), 8),
+              "the folder view did not follow the cd")
+        s.type("cd /no-such-dir-here 2>/dev/null; printf '\\033]7;file://elsewhere/no-such-dir-here\\007'\r")
+        s.pump(1.0)
+        check("alpha" in header(s), "followed a directory that is not here")
+        # Back from the followed move (the panel has the keys: the mouse's button 8 over the grid)
+        sgr(s, 128, (70, 10)); sgr(s, 128, (70, 10), True)
+        check(s.until(lambda: in_proj(s), 5), "Back did not undo the followed move")
+        print("  cd alpha followed, a missing directory ignored, Back undid it")
+    except Exception:
+        if s:
+            dump(s)
+        raise
+    finally:
+        if old_shell is None:
+            os.environ.pop("SHELL", None)
+        else:
+            os.environ["SHELL"] = old_shell
+        if s:
+            s.close()
+        shutil.rmtree(home, ignore_errors=True)
+
+
 def main():
     if not os.path.exists(pj.BINARY):
         print("build ./cmedit first (make)")
@@ -1383,7 +1785,14 @@ def main():
                      ("drag_copy", scenario_drag_copy), ("explorer_paste", scenario_explorer_paste),
                      ("cut_sixel", scenario_cut_sixel),
                      ("progress_cancel", scenario_progress_cancel),
-                     ("quit_replace", scenario_quit_replace)]:
+                     ("quit_replace", scenario_quit_replace),
+                     ("nav_backfwd", scenario_nav_backfwd),
+                     ("path_field", scenario_path_field),
+                     ("crumb_drop", scenario_crumb_drop),
+                     ("crumb_drop_sixel", scenario_crumb_drop_sixel),
+                     ("crumb_drop_cells", scenario_crumb_drop_cells),
+                     ("term_here", scenario_term_here),
+                     ("follow_terminal", scenario_follow_terminal)]:
         if only and name not in only:
             continue
         print(name)
