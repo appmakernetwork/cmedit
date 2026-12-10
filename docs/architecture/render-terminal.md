@@ -41,6 +41,11 @@
   unconditional; corruptible output (REP, SGR colon forms, pixels) needs a
   probe reply or the `supportsUndercurl` whitelist. Never regress a dumb
   terminal.
+- **File transfer (OSC 5113)** is gated on XTVERSION alone (kitty 0.30+,
+  `Caps.supportsFileTransfer`); its replies are the one OSC that `Input`
+  reads in bulk and the reader routes past the key queue; while a session
+  is live the reader's ESC wait is 250 ms (`Input.stretchWaits`)
+  (`folder-view.md`, "File transfer").
 - Bare `ESC ]`/`ESC P`/`ESC _` decode as Alt+]/P/_ if no payload follows
   within the ESC timeout.
 - **SGR-Pixels mouse (1016)** is a corruptible upgrade: a terminal that does

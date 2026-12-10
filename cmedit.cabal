@@ -110,6 +110,8 @@ library
                       Cmedit.DirOverlay
                       Cmedit.FileOps
                       Cmedit.FileCopy
+                      Cmedit.FileXfer
+                      Cmedit.XferEngine
                       Cmedit.Icons
                       Cmedit.Thumb
                       Cmedit.Geom
@@ -218,6 +220,7 @@ test-suite cmedit-test
                       IconsSpec
                       DirViewSpec
                       DirNavSpec
+                      FileXferSpec
                       ThumbSpec
                       DocxParseSpec
                       DocLayoutSpec

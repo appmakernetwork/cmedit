@@ -324,6 +324,11 @@ is ignored); switching terminal tabs does not move the view.
   menu start shells in the right folder), `follow_terminal` (a `cd` with
   OSC 7 moves the view, a path that is not here is ignored, Back undoes).
 
+Plan 0050 (kitty file transfer) was merged after this section; how Esc,
+the hint bar, the context menus and quitting share the work between a
+move or copy and a transfer is in plan 0050, "Living with plan 0049", and
+`folder-view.md`, "Esc and quit with background work".
+
 ### Left out / known limitations
 
 - The reverse direction (the terminal following the folder view): see

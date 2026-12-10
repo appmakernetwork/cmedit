@@ -16,6 +16,8 @@ module Cmedit.Deflate
   ( zlibCompress
   , zlibCompressFast
   , adler32
+  , adler32Update
+  , deflateSyncPiece
   ) where
 
 import Control.Concurrent (yield)
@@ -70,6 +72,46 @@ zlibCompressFast src
   where
     n = BS.length src
 
+-- | One piece of a zlib stream written incrementally (kitty's file transfer,
+-- plan 0050): @src@ as a single /non-final/ DEFLATE block followed by an
+-- empty stored block (a sync flush), so the output ends on a byte boundary
+-- and the next piece, or the caller's final block, follows it directly. No
+-- zlib header or Adler-32: the caller frames the stream
+-- ("Cmedit.FileXfer"). The LZ77 window does not reach back into earlier
+-- pieces. Empty input gives empty output.
+deflateSyncPiece :: BS.ByteString -> BS.ByteString
+deflateSyncPiece src
+  | BS.null src = BS.empty
+  | otherwise =
+      let n = BS.length src
+          cap = n + (n `shiftR` 3) + blockHeaderLen + 40
+          full = unsafeDupablePerformIO $ BI.createAndTrim cap $ \outPtr ->
+                   syncPieceInto src outPtr cap
+      in case BS.uncons (BS.drop 2 full) of
+           -- clear BFINAL, the first bit of the block header
+           Just (b0, rest) -> BS.cons (b0 .&. 0xFE) rest
+           Nothing -> BS.empty
+
+-- The block as 'deflateInto' writes it (behind two scratch bytes where the
+-- zlib header would go), then the 3 zero bits of an empty stored block's
+-- header, the alignment, and its LEN/NLEN.
+syncPieceInto :: BS.ByteString -> Ptr Word8 -> Int -> IO Int
+syncPieceInto !src !outPtr !cap = do
+  pokeByteOff outPtr 0 (0x78 :: Word8)
+  pokeByteOff outPtr 1 (0x01 :: Word8)
+  (finalOut, finalAcc, finalBits, _) <- runLz77 False src (BS.length src) outPtr (cap - 16) 65536
+  let !eobEntry = unsafeAt litCodeTbl 256
+      !eobNb    = fromIntegral (eobEntry `shiftR` 24) :: Int
+      !eobBits  = fromIntegral (eobEntry .&. 0xFFFFFF) :: Word64
+      !acc1     = finalAcc .|. (eobBits `shiftL` finalBits)
+      !nb1      = finalBits + eobNb + 3
+  o1 <- flushTail outPtr finalOut acc1 nb1
+  pokeByteOff outPtr o1       (0x00 :: Word8)
+  pokeByteOff outPtr (o1 + 1) (0x00 :: Word8)
+  pokeByteOff outPtr (o1 + 2) (0xFF :: Word8)
+  pokeByteOff outPtr (o1 + 3) (0xFF :: Word8)
+  pure (o1 + 4)
+
 ------------------------------------------------------------------------------
 -- Adler-32 (RFC 1950 §8.2)
 
@@ -77,6 +119,25 @@ zlibCompressFast src
 -- the 32-bit accumulators never overflow.
 adler32 :: BS.ByteString -> Word32
 adler32 src = go 0 1 0
+  where
+    !n = BS.length src
+    go !i !s1 !s2
+      | i >= n = (s2 `shiftL` 16) .|. s1
+      | otherwise =
+          let !end = min n (i + 5552)
+          in chunk i end s1 s2
+    chunk !i !end !s1 !s2
+      | i >= end = go i (s1 `rem` 65521) (s2 `rem` 65521)
+      | otherwise =
+          let !b   = fromIntegral (BU.unsafeIndex src i) :: Word32
+              !s1' = s1 + b
+              !s2' = s2 + s1'
+          in chunk (i + 1) end s1' s2'
+
+-- | Continue an Adler-32 over more bytes (@adler32 = adler32Update 1@), for a
+-- stream checksummed piece by piece.
+adler32Update :: Word32 -> BS.ByteString -> Word32
+adler32Update a0 src = go 0 (a0 .&. 0xFFFF) (a0 `shiftR` 16)
   where
     !n = BS.length src
     go !i !s1 !s2
