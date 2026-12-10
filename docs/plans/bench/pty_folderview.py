@@ -58,6 +58,14 @@ Moving files (plan 0049, docs/plans/incomplete/0049-folder-view-flow.md):
   quit_replace: in the middle of a Replace (4 GB onto alpha/huge.bin),
      Ctrl+Q asks first and Stop and Quit exits; SIGTERM exits too; either
      way the original is intact and no working file is left.
+  slow_unlink: "the freeze". An LD_PRELOAD shim (compiled here; skipped
+     without a C compiler) makes unlink(2) and rename(2) of part files sleep
+     3 s, as a slow disk can. Esc on a copy: the editor answers keys at once
+     while its job removes the part (an unsafe foreign call there stops
+     every thread), "Cancelled" follows the removal, and no part file was
+     ever truncated (GHC's WriteMode truncates, and ext4 then flushes the
+     whole file on close and makes the unlink wait for it). Quitting during
+     a copy exits once the part is gone.
 
 Navigation (plan 0049, section 3):
 
@@ -1369,7 +1377,7 @@ def scenario_quit_replace():
                 key(s, ENTER, 0.0)
             else:
                 s.kill(_signal.SIGTERM)
-            check(s.wait_exit(15), "the editor did not exit")
+            check(s.wait_exit(5), "the editor did not exit")
             names = sorted(os.listdir(os.path.join(d, "alpha")))
             check(open(orig).read() == "the original\n",
                   "%s: the original is gone (alpha holds %r)" % (how, names))
@@ -1383,6 +1391,174 @@ def scenario_quit_replace():
             if s:
                 s.close()
             shutil.rmtree(home, ignore_errors=True)
+
+
+SLOW_SHIM = r'''
+/* LD_PRELOAD shim for pty_folderview.py slow_unlink: unlink() and rename()
+   of a path containing $CMEDIT_SLOW_MATCH sleep $CMEDIT_SLOW_MS first, as a
+   slow disk can make them; ftruncate() of such a file is logged to
+   $CMEDIT_SLOW_LOG. */
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/types.h>
+#include <time.h>
+#include <unistd.h>
+
+static int matches(const char *p)
+{
+    const char *m = getenv("CMEDIT_SLOW_MATCH");
+    return m && *m && p && strstr(p, m);
+}
+
+static void maybe_sleep(const char *p)
+{
+    if (!matches(p)) return;
+    const char *v = getenv("CMEDIT_SLOW_MS");
+    long ms = v ? atol(v) : 3000;
+    struct timespec ts = { ms / 1000, (ms % 1000) * 1000000L };
+    while (nanosleep(&ts, &ts) == -1 && errno == EINTR) {}
+}
+
+int unlink(const char *p)
+{
+    static int (*real)(const char *);
+    if (!real) real = (int (*)(const char *))dlsym(RTLD_NEXT, "unlink");
+    maybe_sleep(p);
+    return real(p);
+}
+
+int rename(const char *a, const char *b)
+{
+    static int (*real)(const char *, const char *);
+    if (!real) real = (int (*)(const char *, const char *))dlsym(RTLD_NEXT, "rename");
+    maybe_sleep(a);
+    return real(a, b);
+}
+
+int ftruncate(int fd, off_t len)
+{
+    static int (*real)(int, off_t);
+    if (!real) real = (int (*)(int, off_t))dlsym(RTLD_NEXT, "ftruncate");
+    const char *log = getenv("CMEDIT_SLOW_LOG");
+    if (log) {
+        char link[64], path[4096];
+        snprintf(link, sizeof link, "/proc/self/fd/%d", fd);
+        ssize_t n = readlink(link, path, sizeof path - 1);
+        if (n > 0) {
+            path[n] = 0;
+            if (matches(path)) {
+                FILE *f = fopen(log, "a");
+                if (f) { fprintf(f, "ftruncate %s\n", path); fclose(f); }
+            }
+        }
+    }
+    return real(fd, len);
+}
+'''
+
+
+def build_slow_shim():
+    """Compile SLOW_SHIM; None without a C compiler."""
+    import subprocess
+    out_dir = os.path.join(WORK, "slow-shim")
+    os.makedirs(out_dir, exist_ok=True)
+    src = os.path.join(out_dir, "slow_shim.c")
+    lib = os.path.join(out_dir, "slow_shim.so")
+    with open(src, "w") as f:
+        f.write(SLOW_SHIM)
+    for cc in ("cc", "gcc", "clang"):
+        if shutil.which(cc):
+            r = subprocess.run([cc, "-shared", "-fPIC", "-O1", "-o", lib, src, "-ldl"],
+                               capture_output=True, text=True)
+            if r.returncode == 0:
+                return lib
+            print("  shim did not compile: %s" % r.stderr.strip()[:300])
+            return None
+    return None
+
+
+def start_copy_of(s, name):
+    click_at(s, tile_label(s, name))
+    key(s, b"\x03", 0.2)                       # Ctrl+C
+    key(s, b"\x16", 0.05)                      # Ctrl+V: a copy beside it
+    check(s.until(lambda: "of 4.0 GB" in status(s), 5),
+          "the copy shows no progress: %r" % status(s).strip())
+
+
+def scenario_slow_unlink():
+    """See the module docstring: the editor answers while a slow unlink of
+    a cancelled copy's part runs, and parts are never truncated."""
+    shim = build_slow_shim()
+    if shim is None:
+        print("  SKIP: no C compiler for the LD_PRELOAD shim")
+        return
+    home = new_home()
+    s = None
+    log = os.path.join(home, "ftruncate.log")
+    saved = {k: os.environ.get(k) for k in ("LD_PRELOAD", "CMEDIT_SLOW_MATCH", "CMEDIT_SLOW_MS", "CMEDIT_SLOW_LOG")}
+    try:
+        d = fo_folder(home)
+        with open(os.path.join(d, "huge.bin"), "wb") as f:
+            f.truncate(4 * 1024 * 1024 * 1024)    # sparse: reads are cheap
+        base = ["alpha", "notes.md", "small.png", "huge.bin"]
+        os.environ.update({"LD_PRELOAD": shim, "CMEDIT_SLOW_MATCH": ".cmedit-part",
+                           "CMEDIT_SLOW_MS": "3000", "CMEDIT_SLOW_LOG": log})
+        try:
+            s = fo_start(home, d)
+        finally:
+            for k, v in saved.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+        lens = []
+        for round_ in range(2):
+            start_copy_of(s, "huge.bin")
+            t0 = time.monotonic()
+            key(s, ESC, 0.15)                      # cancel: the part's unlink sleeps 3 s
+            s.send(CTRL_L)                         # (after the Esc timeout: not Alt+Ctrl+L)
+            s.type("zq%d" % round_)
+            check(s.until(lambda: ("~/proj/zq%d" % round_) in header(s), 1.5),
+                  "the editor stopped answering while the part was removed (%.2f s): %r"
+                  % (time.monotonic() - t0, header(s)))
+            t_answer = time.monotonic() - t0
+            key(s, ESC, 0.1)                       # the path field's Esc
+            check(s.until(lambda: "Cancelled" in status(s), 10),
+                  "the copy did not cancel: %r" % status(s).strip())
+            t_cancel = time.monotonic() - t0
+            # the shim really slowed the unlink, or this proves nothing
+            check(t_cancel >= 2.5, "the unlink was not slowed (%.2f s): is the shim loaded?" % t_cancel)
+            left = [n for n in os.listdir(d) if n not in base]
+            check(not left, "a cancelled copy left %r" % left)
+            lens.append((t_answer, t_cancel))
+            ie.wait_quiet(s, 0.4)
+        # quitting during a copy: the exit waits for the part's removal
+        start_copy_of(s, "huge.bin")
+        key(s, b"\x11", 0.05)                     # Ctrl+Q
+        check(s.until(lambda: has(s, "Stop and Quit"), 3), "quitting did not ask first")
+        t1 = time.monotonic()
+        key(s, ENTER, 0.0)
+        check(s.wait_exit(10), "the editor did not exit")
+        t_exit = time.monotonic() - t1
+        check(t_exit < 8, "the exit took %.2f s" % t_exit)
+        left = [n for n in os.listdir(d) if n not in base]
+        check(not left, "quitting left %r" % left)
+        trunc = open(log).read() if os.path.exists(log) else ""
+        check(not trunc, "part files were truncated: %r" % trunc[:200])
+        print("  answered %s s after Esc; cancelled %s s after (3 s unlink); exit %.2f s"
+              % ("/".join("%.2f" % a for a, _ in lens), "/".join("%.2f" % c for _, c in lens), t_exit))
+    except Exception:
+        if s:
+            dump(s)
+        raise
+    finally:
+        if s:
+            s.close()
+        shutil.rmtree(home, ignore_errors=True)
 
 
 # ------------------------------------------------ navigation (plan 0049 §3)
@@ -1805,6 +1981,7 @@ def main():
                      ("cut_sixel", scenario_cut_sixel),
                      ("progress_cancel", scenario_progress_cancel),
                      ("quit_replace", scenario_quit_replace),
+                     ("slow_unlink", scenario_slow_unlink),
                      ("nav_backfwd", scenario_nav_backfwd),
                      ("path_field", scenario_path_field),
                      ("crumb_drop", scenario_crumb_drop),

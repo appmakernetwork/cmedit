@@ -105,8 +105,11 @@ icon or a thumbnail over the file's name. Plan 0047. Pixel terminals only
   (e.g. `"Delete 5 items, including 2 folders and everything in them?"`).
   Both `EffDeletePath` and `EffDeletePaths` share `deleteOnePath` /
   `deletePaths`: symlinks (to files, to directories, or broken) are checked
-  via `trySync . pathIsSymbolicLink` and unlinked with `removeFile` without
-  following or recursing; already-missing snapshot paths are skipped and
+  via `trySync . pathIsSymbolicLink` and unlinked with `removeFileSafe`
+  without following or recursing (folders go through `removeTreeSafe`;
+  both are safe calls, see "No unsafe call that can block" below; the
+  delete itself still runs in `perform`, so a huge file holds the event
+  loop, though no other thread, until the kernel is done); already-missing snapshot paths are skipped and
   reported; one failure never stops the rest (`"Deleted N of M; could not
   delete X: reason"` via `setError`); unique parent directories are
   refreshed once via a `Set`; and deleted/missing paths are pruned from
@@ -358,6 +361,36 @@ icon or a thumbnail over the file's name. Plan 0047. Pixel terminals only
     path with the part root (`caseKey`) and refuses to descend into the
     copy being made (a case-insensitive filesystem could otherwise defeat
     `pasteRefusal`'s comparison).
+  - **No unsafe call that can block** (plan 0049, "the freeze"). GHC's
+    Handles open regular files `O_NONBLOCK` and so read, write and close
+    them with *unsafe* foreign calls, and `unix` (under `removeFile`,
+    `removeDirectoryRecursive`, `renamePath`) unlinks, removes and renames
+    with unsafe calls. An unsafe call keeps its capability, so the next GC
+    sync waits for it with every other thread: a cancelled 4 GB copy froze
+    the whole editor for 20-25 s while the kernel finished the part's
+    unlink. `FileCopy` therefore does all of its I/O through
+    `Cmedit.Term`'s safe calls: `RawFile` (`rawOpenRead`, `rawCreateNew`,
+    `rawRead`, `rawWrite`, `rawClose`), `removeFileSafe`, `removeDirSafe`
+    (`removeTreeSafe` walks a folder with them) and `renamePathSafe`
+    (`defaultEnv`'s `envRename`). Listings, `lstat`, `chmod` and `utimes`
+    stay on `System.Directory`: they cost the same for any file size.
+  - **A part is never truncated.** `rawCreateNew` is `O_CREAT|O_EXCL` (a
+    part is ours by construction: a name taken between `freePart` and the
+    create is `PartTaken`, reported and left alone, never removed). GHC's
+    WriteMode `ftruncate`s even a brand-new file, and ext4 marks a
+    truncated file to be flushed on close (`auto_da_alloc`): the close then
+    queued all of a part's dirty pages for writing and the unlink of a
+    cancelled part had to wait for every one. That, not the unsafe call
+    alone, was the length of the freeze. `rawOpenRead` opens
+    `O_NONBLOCK|O_NOFOLLOW` and refuses anything but a regular file (a
+    path swapped for a FIFO cannot block the open). A close error after a
+    successful write fails the item (`withRaw`: a late write error).
+  - Checks: `FileOpsSpec` `safeCallTests`; `pty_folderview.py slow_unlink`
+    runs the editor under an `LD_PRELOAD` shim that makes unlink and rename
+    of part files sleep 3 s and logs any `ftruncate` of one: the editor
+    must answer keys at once, report "Cancelled" after the removal, exit
+    once it is done, and never truncate a part. Reverting either fix fails
+    it.
   A move is `envRename`; `isCrossDevice` (EXDEV / Windows "different disk
   drive") falls back to the strict copy then deletes the source. Symlinks
   are copied as links, non-regular files refused. Each item's failure is an
@@ -652,8 +685,9 @@ our **Download to This Computer…**, `ac=receive` our **Upload Here…** /
   (`zFeed`: sync-flushed pieces from `Deflate.deflateSyncPiece`, stored
   when that is smaller) above 4096 bytes. At most `sendWindow` (512 KiB)
   of uncompressed data is unacknowledged (kitty's PROGRESS); a file is read
-  a piece at a time, never whole, and no more once kitty reports an error
-  for it. A read error part way ends the file there (the protocol cannot
+  a piece at a time (`rawOpenRead`/`rawRead`, safe calls: a read stalled
+  in the kernel holds only the job), never whole, and no more once kitty
+  reports an error for it. A read error part way ends the file there (the protocol cannot
   drop one file of a session) and says a partial copy may be left.
 - **Upload**: `receive` with the specs, permission, the listing (ids,
   parents, types, sizes; `maxXferEntries`), then `planUpload`: top-level
@@ -661,8 +695,9 @@ our **Download to This Computer…**, `ac=receive` our **Upload Here…** /
   goes by the parent chain with `safeEntryName` (one component, no `..`,
   separators or controls); what does not place is skipped and counted.
   Each file arrives in a temporary beside its target, created exclusively
-  (`openBinaryTempFileWithDefaultPermissions`, `.name….cmedit-part`; removed
-  on failure, cancel, exception or kill), and is renamed into place (mtime
+  (`openBinaryTempFileWithDefaultPermissions`, `.name….cmedit-part`, not
+  truncated; removed with `removeFileSafe` on failure, cancel, exception
+  or kill), and is renamed into place (`renamePathSafe`) (mtime
   and the owner-exec bit applied); a dangling symlink counts as a taken
   name (`pathTaken`). Uncompressed data is checked against the listed
   size: more than listed cancels the session at once (nothing past the

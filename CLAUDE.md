@@ -274,6 +274,13 @@ These came from real regressions; `docs/plans/completed/` has the numbers.
 - **Animation timers are kept across loop iterations** (`keepTimer` in
   `eventLoop`); a timer re-created per wake-up never fires under a stream of
   mouse-motion events.
+- **File I/O that can block on big files goes through `Term`'s safe calls**
+  (`RawFile`, `removeFileSafe`, `removeDirSafe`, `renamePathSafe`;
+  `FileCopy.removeTreeSafe`). GHC's `unix`/`directory` unlink, rename and
+  close and every Handle read/write/close are `unsafe` FFI calls: while one
+  sleeps in the kernel the next GC waits and every thread freezes. Never
+  create a temporary with a `WriteMode` Handle (it truncates, so `close`
+  queues the whole file for writeback and a later unlink waits for it).
 - **A path that exists is not necessarily a file.** Pipes and devices get one
   capped read (`isRegularFile`, `classifyBytes`); sniffing would consume the
   stream and `/dev/zero` would read forever.

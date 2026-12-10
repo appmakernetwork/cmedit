@@ -73,7 +73,7 @@ import Cmedit.Deflate (adler32)
 import Cmedit.EditorState (duplicateName, humanSize)
 import Cmedit.FileXfer
 import Cmedit.Inflate (inflateDyn)
-import Cmedit.Term (EntryStat(..), statEntry, pathStat)
+import Cmedit.Term (EntryStat(..), statEntry, pathStat, rawOpenRead, rawRead, rawClose, removeFileSafe, renamePathSafe)
 import Cmedit.TermTypes (PathStat(..))
 
 ------------------------------------------------------------------------------
@@ -577,12 +577,14 @@ streamItems io sid dest names items nFiles total = do
           modifyIORef' fileIx (+ 1)
           writeIORef curName (takeFileName rel)
           -- opened before anything is sent: an unreadable file makes nothing there
-          opened <- trySync (openBinaryFile path ReadMode)
+          -- (safe calls, not a Handle: a read stalled in the kernel must not
+          -- stop the rest of the program; see 'Cmedit.Term.RawFile')
+          opened <- trySync (rawOpenRead path)
           case opened of
             Left e -> do
               modifyIORef' failures (++ [(rel, "could not read it: " ++ ioMsg e)])
               pure (Right ())
-            Right h -> (`finally` hClose h) $ do
+            Right h -> (`finally` (() <$ (try (rawClose h) :: IO (Either IOException ())))) $ do
               register fid rel True
               xioSend io [ (xfc AcFile sid) { xFid = fid, xName = remote rel, xPerm = m, xMtime = t
                                             , xSize = fromIntegral sz, xZip = if zipIt then ZZlib else ZNone } ]
@@ -602,7 +604,7 @@ streamItems io sid dest names items nFiles total = do
               Left a -> pure (Left a)
               Right () | not alive -> pure (Right ())
               Right () -> do
-                got <- trySync (BS.hGetSome h zPieceSize)
+                got <- trySync (rawRead h zPieceSize)
                 case got of
                   Left e -> do
                     xioSend io (chunksOf fid (if zipIt then zFinish zs else BS.empty) True)
@@ -953,7 +955,7 @@ receiveAll io sid into dirs files links _nSpecs = do
                            then do taken <- pathTaken p
                                    if taken then freeLocal into (takeFileName p) S.empty else pure p
                            else pure p
-                mv <- try (renameFile tmp final)
+                mv <- try (renamePathSafe tmp final)
                 case mv of
                   Left (ex :: IOException) -> do
                     removeQuietly tmp
@@ -1013,7 +1015,7 @@ pathTaken p = do
     else either (const False) id <$> (try (pathIsSymbolicLink p) :: IO (Either IOException Bool))
 
 removeQuietly :: FilePath -> IO ()
-removeQuietly p = removeFile p `catch` \(_ :: IOException) -> pure ()
+removeQuietly p = removeFileSafe p `catch` \(_ :: IOException) -> pure ()
 
 applyTimes :: FilePath -> Int -> IO ()
 applyTimes p ns

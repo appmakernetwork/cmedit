@@ -29,8 +29,20 @@
 --   recorded; cancellation is cooperative (checked between steps and every
 --   chunk of a file), so its report is exact.
 --
--- Portable: "System.Directory" plus 'Cmedit.Term.statEntry' (one @lstat@
--- on POSIX), no @unix@ imports.
+-- * __Nothing that can block holds the whole program.__ Bytes are read and
+--   written, parts and asides renamed, and anything deleted through
+--   "Cmedit.Term"'s safe calls ('RawFile', 'removeFileSafe',
+--   'renamePathSafe'), never Handles or "System.Directory": their system
+--   calls are unsafe foreign calls, and one sleeping in the kernel (the
+--   unlink of a cancelled multi-gigabyte part, a throttled write) stops
+--   every thread at the next garbage collection. A part is created
+--   exclusively and never truncated (GHC's WriteMode truncates even a new
+--   file, which on ext4 makes the close queue the whole file for writing
+--   and the unlink of a cancelled part wait for all of it).
+--
+-- Portable: "System.Directory" for listings and metadata, "Cmedit.Term"
+-- for 'statEntry' (one @lstat@ on POSIX) and the safe calls; no @unix@
+-- imports.
 module Cmedit.FileCopy
   ( OpEnv(..)
   , defaultEnv
@@ -43,13 +55,14 @@ module Cmedit.FileCopy
   , isPartName
   , DeleteOutcome(..)
   , deleteOnePath
+  , removeTreeSafe
   , copyChunkBytes
   , tempName
   , maxTempNameBytes
   ) where
 
-import Control.Exception (Exception, SomeException, SomeAsyncException, IOException, fromException, throwIO, try, mask, uninterruptibleMask_)
-import Control.Monad (forM, unless, when)
+import Control.Exception (Exception, SomeException, SomeAsyncException, IOException, fromException, toException, throwIO, try, mask, uninterruptibleMask_)
+import Control.Monad (forM, forM_, unless, when)
 import qualified Data.ByteString as BS
 import Data.Char (toLower)
 import Data.IORef
@@ -57,12 +70,13 @@ import Data.List (isInfixOf, isPrefixOf, isSuffixOf)
 import System.Directory
 import System.Info (os)
 import System.FilePath (takeDirectory, takeFileName, (</>))
-import System.IO (IOMode(..), withBinaryFile)
 import System.IO.Error (ioeGetErrorType, ioeGetErrorString, isDoesNotExistError, isAlreadyExistsError)
-import GHC.IO.Exception (IOErrorType(..))
+import GHC.IO.Exception (IOErrorType(..), IOException(ioe_description))
 
 import Cmedit.FileOps
-import Cmedit.Term (EntryStat(..), statEntry)
+import Cmedit.Term
+  ( EntryStat(..), statEntry, RawFile, rawOpenRead, rawCreateNew, rawRead, rawWrite, rawClose
+  , removeFileSafe, removeDirSafe, renamePathSafe )
 
 -- | What a run needs from the driver: the rename to use (a test seam: a
 -- rename that fails as across filesystems exercises the copy fallback),
@@ -78,7 +92,7 @@ data OpEnv = OpEnv
   }
 
 defaultEnv :: OpEnv
-defaultEnv = OpEnv renamePath (pure False) (const (pure ())) (\_ _ -> pure ())
+defaultEnv = OpEnv renamePathSafe (pure False) (const (pure ())) (\_ _ -> pure ())
 
 -- | Bytes read and written at a time (and the cancellation granularity).
 copyChunkBytes :: Int
@@ -90,6 +104,11 @@ instance Exception Cancelled
 -- A failure inside a step, with the reason to report.
 newtype StepFail = StepFail String deriving Show
 instance Exception StepFail
+
+-- The part name was taken between 'freePart' and the exclusive create: what
+-- is there is not ours, so nothing removes it ('leafCopy').
+data PartTaken = PartTaken deriving Show
+instance Exception PartTaken
 
 ------------------------------------------------------------------------------
 -- The run
@@ -212,7 +231,7 @@ copyItem env prog report strict src dest = do
       pure fails
     Just _ -> do
       part <- freePart dest
-      copyLeaf env prog report src part `onFail` discard env part
+      leafCopy env prog report src part
       renameNoReplace part dest `onFail` discard env part
       pure []
 
@@ -243,7 +262,7 @@ copyDirContents env prog report root src dst = do
           -- inside a part folder: the file still lands under its name only
           -- once it is whole
           part <- freePart d
-          copyLeaf env prog report s part `onFail` discard env part
+          leafCopy env prog report s part
           renameNoReplace part d `onFail` discard env part
           pure []
     case r of
@@ -251,8 +270,20 @@ copyDirContents env prog report root src dst = do
       Left e | Just Cancelled <- fromException e -> throwIO Cancelled
              | otherwise -> pure [(s, reason e)]
 
+-- 'copyLeaf' to a part name, removing the part on any failure or
+-- cancellation, except one it never created ('PartTaken').
+leafCopy :: OpEnv -> IORef Progress -> IO () -> FilePath -> FilePath -> IO ()
+leafCopy env prog report src part = mask $ \restore -> do
+  r <- try (restore (copyLeaf env prog report src part))
+  case r of
+    Left e
+      | Just PartTaken <- fromException e -> throwIO (StepFail "its temporary name was taken meanwhile")
+      | otherwise -> uninterruptibleMask_ (discard env part) >> throwIO (e :: SomeException)
+    Right () -> pure ()
+
 -- A symbolic link (as a link), or a regular file's bytes, mode and mtime,
--- at @part@. Anything else (a pipe, a device) is refused: reading one could
+-- at @part@, which it creates (exclusively: 'PartTaken' if the name is
+-- taken). Anything else (a pipe, a device) is refused: reading one could
 -- block or never end.
 copyLeaf :: OpEnv -> IORef Progress -> IO () -> FilePath -> FilePath -> IO ()
 copyLeaf env prog report src part = do
@@ -261,14 +292,14 @@ copyLeaf env prog report src part = do
     then do
       target <- getSymbolicLinkTarget src
       toDir <- either (const False) id <$> trySync (doesDirectoryExist src)
-      if toDir then createDirectoryLink target part else createFileLink target part
+      exclusive (if toDir then createDirectoryLink target part else createFileLink target part)
     else do
       st <- entryOf src
       case st of
         Just (EntryFile _) -> pure ()
         _ -> throwIO (StepFail "not a regular file")
-      withBinaryFile src ReadMode $ \hi ->
-        withBinaryFile part WriteMode $ \ho -> do
+      withRaw (rawOpenRead src) $ \hi ->
+        withRaw (exclusive (rawCreateNew part)) $ \ho -> do
           -- the mode first, so the bytes are never readable more widely
           -- than the original's (Windows: after, as its read-only
           -- attribute could refuse the writes)
@@ -276,14 +307,31 @@ copyLeaf env prog report src part = do
           let loop = do
                 c <- envCancel env
                 when c $ throwIO Cancelled
-                chunk <- BS.hGetSome hi copyChunkBytes
+                chunk <- rawRead hi copyChunkBytes
                 unless (BS.null chunk) $ do
-                  BS.hPut ho chunk
+                  rawWrite ho chunk
                   modifyIORef' prog (\p -> p { prBytesDone = prBytesDone p + fromIntegral (BS.length chunk) })
                   report
                   loop
           loop
       copyMetaAfter windows src part
+  where
+    exclusive act = act `catchIO` \e -> throwIO (if isAlreadyExistsError e then toException PartTaken else toException e)
+    catchIO :: IO a -> (IOException -> IO a) -> IO a
+    catchIO a h = try a >>= either h pure
+
+-- Open, use, close. A close that fails after the use succeeded fails it
+-- (for a file being written that can be a late write error: a full disk, a
+-- network file system); after a failure the close's own error is dropped.
+withRaw :: IO RawFile -> (RawFile -> IO a) -> IO a
+withRaw open act = mask $ \restore -> do
+  f <- open
+  r <- try (restore (act f))
+  case r of
+    Left e -> do
+      _ <- try (rawClose f) :: IO (Either SomeException ())
+      throwIO (e :: SomeException)
+    Right v -> rawClose f >> pure v
 
 -- Once the contents are written: the mtime, then (folders, and files on
 -- Windows) the mode, all of it ('copyPermissions': owner, group and other
@@ -325,7 +373,7 @@ withAside env True dest act = do
   there <- pathTaken dest
   if not there then act else mask $ \restore -> do
     aside <- freeTemp dest "old"
-    renamePath dest aside
+    renamePathSafe dest aside
     r <- try (restore act)
     case r of
       Left e -> do
@@ -352,7 +400,7 @@ withAside env True dest act = do
     putBack aside = do
       taken <- pathTaken dest
       if taken then pure (Just "kept: the new item had already arrived") else do
-        b <- try (renamePath aside dest)
+        b <- try (renamePathSafe aside dest)
         pure $ case b of
           Right () -> Nothing
           Left io -> Just ("could not put it back: " ++ ioReason io)
@@ -416,7 +464,7 @@ renameNoReplace :: FilePath -> FilePath -> IO ()
 renameNoReplace from to = do
   t <- pathTaken to
   when t $ throwIO (StepFail (takeFileName to ++ " already exists"))
-  renamePath from to
+  renamePathSafe from to
 
 -- Is anything (a broken link included) at this path?
 pathTaken :: FilePath -> IO Bool
@@ -466,6 +514,8 @@ ioReason :: IOException -> String
 ioReason io
   | isDoesNotExistError io = "no longer exists"
   | isAlreadyExistsError io = "already exists"
+  -- ('rawOpenRead' on what turned out not to be a regular file)
+  | ioeGetErrorType io == InappropriateType, not (null (ioe_description io)) = ioe_description io
   | otherwise = let s = ioeGetErrorString io
                 in if null s then show io else s
 
@@ -489,9 +539,10 @@ data DeleteOutcome
   deriving (Eq, Show)
 
 -- | Delete a single path safely: symlinks (to files, to directories, or
--- broken) are unlinked directly with 'removeFile' and never followed or
+-- broken) are unlinked directly with 'removeFileSafe' and never followed or
 -- recursed into; missing paths are reported as 'DelMissing' rather than a
--- generic IO failure; async exceptions pass through.
+-- generic IO failure; async exceptions pass through. Safe calls only
+-- ('removeTreeSafe'): deleting a large file can take the kernel seconds.
 deleteOnePath :: FilePath -> IO DeleteOutcome
 deleteOnePath path = do
   isLink <- trySync (pathIsSymbolicLink path)
@@ -500,7 +551,7 @@ deleteOnePath path = do
       | isNotFound err -> pure DelMissing
       | otherwise      -> pure (DelErr (show err))
     Right True -> do
-      r <- trySync (removeFile path)
+      r <- trySync (removeFileSafe path)
       pure $ case r of
         Right () -> DelOk
         Left err | isNotFound err -> DelMissing
@@ -512,7 +563,7 @@ deleteOnePath path = do
           | isNotFound err -> pure DelMissing
           | otherwise      -> pure (DelErr (show err))
         Right d -> do
-          r <- trySync (if d then removeDirectoryRecursive path else removeFile path)
+          r <- trySync (if d then removeTreeSafe path else removeFileSafe path)
           pure $ case r of
             Right () -> DelOk
             Left err | isNotFound err -> DelMissing
@@ -520,3 +571,23 @@ deleteOnePath path = do
   where
     isNotFound e = maybe False isDoesNotExistError (fromException e)
 
+
+-- | Delete a folder and everything in it with the safe calls (what
+-- 'removeDirectoryRecursive' does, without its unsafe ones). A symbolic
+-- link inside is unlinked as itself, never followed; an entry that
+-- vanishes meanwhile is no failure; the first real failure stops it.
+removeTreeSafe :: FilePath -> IO ()
+removeTreeSafe dir = do
+  names <- listDirectory dir
+  forM_ names $ \n -> do
+    let p = dir </> n
+    st <- entryOf p
+    case st of
+      Nothing -> pure ()
+      Just EntryDir -> removeTreeSafe p
+      Just _ -> do
+        r <- try (removeFileSafe p)
+        case r of
+          Left e | not (isDoesNotExistError e) -> throwIO e
+          _ -> pure ()
+  removeDirSafe dir

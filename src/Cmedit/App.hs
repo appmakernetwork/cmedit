@@ -2855,7 +2855,7 @@ runFileOp drv gen pl = do
         when (now - t0 >= fileOpProgressSecs) $ do
           writeIORef lastPost now
           post (SMFileOpProgress gen p)
-      env = FC.defaultEnv { FC.envRename = renamePath, FC.envCancel = readIORef flag, FC.envProgress = progress }
+      env = FC.defaultEnv { FC.envCancel = readIORef flag, FC.envProgress = progress }
       missing = [ (p, FO.IOFailed "no longer exists") | p <- FO.plMissing pl ]
       finish res cancelled left = post (SMFileOpDone gen pl (FO.OpReport (FO.plMode pl) (FO.plDest pl)
                                                                (res ++ missing) skipped cancelled left))

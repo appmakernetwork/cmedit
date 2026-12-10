@@ -23,13 +23,15 @@ import qualified Data.Text as T
 
 import Control.Concurrent (forkIO, killThread)
 import Control.Concurrent.MVar (MVar, newEmptyMVar, putMVar, takeMVar, tryPutMVar)
-import Control.Exception (SomeException, finally, try)
+import Control.Exception (IOException, SomeException, finally, try)
 import Control.Monad (forM_, when)
 import System.Directory
 import System.FilePath ((</>), takeFileName)
-import System.IO.Error (mkIOError)
+import System.IO.Error (mkIOError, isAlreadyExistsError, isDoesNotExistError)
 import GHC.IO.Exception (IOErrorType(..))
-import System.Posix.Files (fileMode, getFileStatus, setFileMode, intersectFileModes)
+import System.Posix.Files (fileMode, getFileStatus, setFileMode, intersectFileModes, createNamedPipe)
+import System.Posix.Process (getProcessID)
+import GHC.Clock (getMonotonicTime)
 
 import Cmedit.App (planFileOp)
 import Cmedit.Browser (FileNode(..))
@@ -43,7 +45,8 @@ import qualified Cmedit.DirView as DV
 import Cmedit.Editor
 import Cmedit.EditorState (CtxMenu(..), CtxEntry(..), CtxAction(..), Layout(..), computeLayout)
 import Cmedit.EditorDoc (allOpenDocs)
-import Cmedit.FileCopy (OpEnv(..), defaultEnv, runSteps, measureTree, isCrossDevice, isPartName, tempName)
+import Cmedit.FileCopy (OpEnv(..), defaultEnv, runSteps, measureTree, isCrossDevice, isPartName, tempName, removeTreeSafe)
+import Cmedit.Term (rawOpenRead, rawCreateNew, rawRead, rawWrite, rawClose, removeFileSafe, removeDirSafe, renamePathSafe)
 import Cmedit.FileOps
 import Cmedit.Gfx (KittyPayload(..))
 import Cmedit.Menu (MenuEntry(..), MenuAction(..))
@@ -62,6 +65,7 @@ fileOpsSpec check = do
   lookTests check
   overlayTests check
   fsTests check
+  safeCallTests check
 
 ------------------------------------------------------------------------------
 -- Fixtures (the folder of DirViewSpec)
@@ -883,3 +887,108 @@ fsSafetyTests check src dst = do
       ((case resRB of [(_, IOFailed why)] -> "secret.txt" `isInfixOf` why; _ -> False)
        && oldKept && noNew && null leftRB)
   setPermissions (src </> "rbox" </> "secret.txt") (setOwnerWritable True (setOwnerReadable True emptyPermissions))
+
+------------------------------------------------------------------------------
+-- The safe calls behind moves, copies and deletes (plan 0049, "the
+-- freeze"): what they do. That they do not stop the program while the
+-- kernel takes its time is the PTY scenario @slow_unlink@
+-- (pty_folderview.py), which slows unlink(2) and rename(2) under the editor.
+
+safeCallTests :: (String -> Bool -> IO ()) -> IO ()
+safeCallTests check = do
+  home <- getHomeDirectory
+  let root0 = home </> ".cache" </> "cmedit-work" </> "fileops-safe-test"
+  removePathForcibly root0
+  createDirectoryIfMissing True root0
+  root <- canonicalizePath root0
+  (safeCallBody check root) `finally` removePathForcibly root0
+
+safeCallBody :: (String -> Bool -> IO ()) -> FilePath -> IO ()
+safeCallBody check root = do
+  let ioTry :: IO a -> IO (Either IOException a)
+      ioTry = try
+      f = root </> "f.bin"
+      payload = BS.pack (take 300000 (cycle [0 .. 250]))
+  -- write and read back, in chunks
+  w <- rawCreateNew f
+  rawWrite w (BS.take 100000 payload) >> rawWrite w (BS.drop 100000 payload)
+  rawClose w
+  r <- rawOpenRead f
+  let readAll acc = do
+        c <- rawRead r 65536
+        if BS.null c then pure (BS.concat (reverse acc)) else readAll (c : acc)
+  back <- readAll []
+  atEnd <- rawRead r 65536
+  rawClose r
+  check "safe calls: what rawWrite wrote, rawRead reads back; empty at the end"
+    (back == payload && BS.null atEnd)
+  -- rawCreateNew never opens what is there (nor through a link)
+  again <- ioTry (rawCreateNew f)
+  intact <- BS.readFile f
+  createFileLink (root </> "target-not-there") (root </> "dangling")
+  viaLink <- ioTry (rawCreateNew (root </> "dangling"))
+  noTarget <- not <$> doesPathExist (root </> "target-not-there")
+  check "safe calls: rawCreateNew refuses a taken name and leaves the file whole"
+    (either isAlreadyExistsError (const False) again && intact == payload)
+  check "safe calls: rawCreateNew refuses a dangling link's name and creates nothing behind it"
+    (either isAlreadyExistsError (const False) viaLink && noTarget)
+  -- rawOpenRead: only a regular file, and at once (a FIFO's open would
+  -- wait for a writer forever)
+  let fifo = root </> "fifo"
+  createNamedPipe fifo 0o600
+  t0 <- getMonotonicTime
+  rf <- ioTry (rawOpenRead fifo)
+  t1 <- getMonotonicTime
+  check "safe calls: rawOpenRead refuses a FIFO without waiting for a writer"
+    (either (("not a regular file" `isInfixOf`) . show) (const False) rf && t1 - t0 < 2)
+  rd <- ioTry (rawOpenRead root)
+  check "safe calls: rawOpenRead refuses a folder" (either (const True) (const False) rd)
+  createFileLink f (root </> "link-to-f")
+  rl <- ioTry (rawOpenRead (root </> "link-to-f"))
+  check "safe calls: rawOpenRead does not follow a final link" (either (const True) (const False) rl)
+  -- removeFileSafe unlinks a link, never what it points to
+  createDirectoryIfMissing True (root </> "keep")
+  writeFile (root </> "keep" </> "k.txt") "k"
+  createDirectoryLink (root </> "keep") (root </> "dirlink")
+  removeFileSafe (root </> "dirlink")
+  removeFileSafe (root </> "link-to-f")
+  linkGone <- not <$> doesPathExist (root </> "dirlink")
+  kept <- doesFileExist (root </> "keep" </> "k.txt")
+  fStill <- doesFileExist f
+  check "safe calls: removeFileSafe removes links, not their targets" (linkGone && kept && fStill)
+  missing <- ioTry (removeFileSafe (root </> "no-such"))
+  check "safe calls: a missing file is a does-not-exist error" (either isDoesNotExistError (const False) missing)
+  -- removeDirSafe: empty folders only
+  full <- ioTry (removeDirSafe (root </> "keep"))
+  createDirectoryIfMissing True (root </> "empty")
+  removeDirSafe (root </> "empty")
+  emptyGone <- not <$> doesPathExist (root </> "empty")
+  check "safe calls: removeDirSafe removes an empty folder and refuses a full one"
+    (either (const True) (const False) full && emptyGone)
+  -- renamePathSafe: a file and a folder; across file systems an error
+  -- 'isCrossDevice' knows (when the scratch area is a file system of its own)
+  renamePathSafe f (root </> "g.bin")
+  renamePathSafe (root </> "keep") (root </> "kept")
+  moved <- (&&) <$> doesFileExist (root </> "g.bin") <*> doesFileExist (root </> "kept" </> "k.txt")
+  check "safe calls: renamePathSafe renames files and folders" moved
+  pid <- getProcessID
+  let other = "/dev/shm/cmedit-safe-rename-" ++ show pid
+  shm <- doesDirectoryExist "/dev/shm"
+  when shm $ do
+    writeFile other "x"
+    rx <- ioTry (renamePathSafe other (root </> "from-shm"))
+    _ <- ioTry (removeFile other)
+    _ <- ioTry (removeFile (root </> "from-shm"))
+    case rx of
+      Left e -> check "safe calls: a rename across file systems is recognised as one" (isCrossDevice e)
+      Right () -> putStrLn "  (fileops: /dev/shm is on the scratch area's file system; cross-device rename check skipped)"
+  -- removeTreeSafe: everything under it, links unlinked as themselves
+  createDirectoryIfMissing True (root </> "tree" </> "a" </> "b")
+  writeFile (root </> "tree" </> "a" </> "b" </> "deep.txt") "d"
+  writeFile (root </> "tree" </> "top.txt") "t"
+  createDirectoryLink (root </> "kept") (root </> "tree" </> "a" </> "out")
+  createFileLink (root </> "g.bin") (root </> "tree" </> "glink")
+  removeTreeSafe (root </> "tree")
+  treeGone <- not <$> doesPathExist (root </> "tree")
+  outside <- (&&) <$> doesFileExist (root </> "kept" </> "k.txt") <*> doesFileExist (root </> "g.bin")
+  check "safe calls: removeTreeSafe removes a tree and nothing its links point to" (treeGone && outside)

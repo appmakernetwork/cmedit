@@ -386,3 +386,122 @@ A review found these; all are fixed, with unit tests in `DirNavSpec`
    candidate list and `joinDir` use the platform separator; a listing cut
    at `maxDirEntries` says so; `[‹]`, `[›]` and the Back hint light only
    when a stop is reachable.
+
+## The freeze when cancelling a large copy (after the merge with plan 0050)
+
+### Symptom
+
+Cancelling a copy of a multi-gigabyte file (Esc, Cancel Move or Copy, or
+quitting) could freeze the whole editor for 20-25 s: no repaint, no keys,
+the terminal panel stalled. gdb showed one thread in the kernel's
+`unlink()` of the half-written part and every other thread waiting. The
+PTY scenario `work_both` (pty_transfer.py) needed 40 s for the exit and
+`quit_replace` 15 s; here `work_both` exited after 25.9, 0.6, 25.5 and
+25.3 s on four runs.
+
+### Cause: two things together
+
+1. **Unsafe foreign calls.** In the GHC 9.6.6 libraries (checked by
+   disassembling `libHSunix-2.8.4.0` and `libHSdirectory-1.3.8.5`: an
+   unsafe call is a bare `call unlink@plt`, a safe one is bracketed by
+   `suspendThread`/`resumeThread`), `unix`'s `unlink`, `rmdir`, `rename`,
+   `mkdir`, `chmod`, `stat` and `close` are all unsafe; `directory`'s
+   `removeFile`, `removeDirectoryRecursive` and `renamePath` call them.
+   GHC's Handles open even regular files `O_NONBLOCK` (checked:
+   `fdIsNonBlocking` is 1, `/proc/self/fdinfo` flags `0104001`), and for a
+   non-blocking FD `base` reads and writes with *unsafe* calls; `hClose`'s
+   `close` is unsafe too. An unsafe call keeps its capability, so the next
+   GC sync, which needs every capability, waits until the call returns:
+   one thread sleeping in the kernel stops all of them.
+2. **Why the unlink slept.** GHC's `WriteMode` opens with `O_CREAT` and
+   then `ftruncate(fd, 0)`s even a brand-new file. ext4 calls
+   `ext4_truncate` on that (it does even when the size does not change)
+   and marks the inode `DA_ALLOC_CLOSE` (`auto_da_alloc`), so `close()`
+   queues all of the file's dirty pages for writing, and the unlink of the
+   cancelled part must then wait for every page under writeback. Measured
+   with 3 GiB written and not synced: close 0.00 s and unlink 0.29 s
+   without the `ftruncate`, close 1.21 s (Writeback 928 MB) and unlink
+   0.50 s with it on a quiet disk; on this 97 %-full encrypted disk under
+   load the wait reached the 25 s seen. Without the truncate, a cancelled
+   part's dirty pages are simply dropped.
+
+Other calls on these paths were considered and left: `lstat`
+(`statEntry`, `pathIsSymbolicLink`), `chmod` (`copyPermissions`),
+`utimensat`, `mkdir` and `opendir`/`readdir` cost the same whatever the
+file size. Moving a file within a disk is one `rename` that never
+replaces (frees nothing).
+
+### Fix
+
+- `Cmedit.Term` (both platforms, identical exports) gains safe calls:
+  `RawFile` with `rawOpenRead`, `rawCreateNew`, `rawRead`, `rawWrite`,
+  `rawClose`, and `removeFileSafe`, `removeDirSafe`, `renamePathSafe`.
+  POSIX: `foreign import ccall safe` of `read`, `write`, `close`, `unlink`,
+  `rmdir`, `rename`, and two shims in `cbits/cmedit_term.c`
+  (`cmedit_open_read`: `O_RDONLY|O_NONBLOCK|O_NOFOLLOW|O_CLOEXEC`, then
+  `fstat`, refusing anything but a regular file, then clears
+  `O_NONBLOCK`; `cmedit_open_new`: `O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC`,
+  0666 less the umask, no truncate). Windows: kernel32 `CreateFileW`
+  (`OPEN_EXISTING` + `GetFileType` = disk, or `CREATE_NEW`), `ReadFile`,
+  `WriteFile`, `CloseHandle`, `DeleteFileW` (a directory link falls back
+  to `RemoveDirectoryW`), `RemoveDirectoryW`, `MoveFileExW`
+  (`MOVEFILE_REPLACE_EXISTING`, as `renamePath`), long paths with the
+  `\\?\` prefix, Win32 errors mapped to the `IOErrorType`s the callers test
+  (cross-drive is `UnsupportedOperation`, so `isCrossDevice` holds).
+- `FileCopy` copies through `RawFile` (no Handle), creates parts
+  exclusively (a name taken between `freePart` and the create is
+  `PartTaken`: reported, never removed, as it is not ours), checks the
+  close of a written part (`withRaw`: a late write error fails the item),
+  renames with `renamePathSafe` (`defaultEnv`, `withAside`,
+  `renameNoReplace`) and deletes with `removeFileSafe` and the new
+  `removeTreeSafe` (a folder walk with the safe calls; links unlinked as
+  themselves; entries vanishing meanwhile are no failure).
+  `deleteOnePath` (Delete in the folder view and explorer) uses them too.
+- `XferEngine`: downloads read the file with `rawOpenRead`/`rawRead`;
+  uploads rename into place with `renamePathSafe` and remove temporaries
+  with `removeFileSafe`.
+
+### Tests
+
+- `FileOpsSpec.safeCallTests` (12 checks): round trip and EOF; exclusive
+  create refuses a taken name and a dangling link's name (creating nothing
+  behind it); `rawOpenRead` refuses a FIFO at once, a folder and a final
+  link; `removeFileSafe` unlinks file and directory links but not their
+  targets, a missing file is does-not-exist; `removeDirSafe` only empties;
+  `renamePathSafe` for files and folders, and across file systems
+  (`/dev/shm`) an error `isCrossDevice` recognises; `removeTreeSafe`
+  leaves what links point to.
+- PTY `pty_folderview.py slow_unlink`: the editor runs under an
+  `LD_PRELOAD` shim (compiled by the script) that makes `unlink` and
+  `rename` of part files sleep 3 s and logs any `ftruncate` of one. Twice:
+  Esc on a 4 GB copy, then Ctrl+L and typing must show within 1.5 s
+  (0.23 s measured) while "Cancelled" comes after the 3 s removal
+  (3.11 s); then a quit mid-copy exits once the part is gone (3.1 s); no
+  part was ever truncated. Checked both ways: with `deleteOnePath` back on
+  `removeFile` the editor stops answering (FAIL, 1.74 s), and with a
+  WriteMode open of the part the `ftruncate` log fails it.
+- Timeouts loosened for the freeze are back to honest ones: `work_both`
+  exit 40 s → 5 s (measured 0.11 s on three runs) and its hint wait
+  40 s → 5 s, `quit_replace` exit 15 s → 5 s.
+- The flaky "font discovery: the first providerFiles runs the walk"
+  (test/Spec.hs) read the callback's flag right after `providerFiles`
+  returned, but the walk publishes the list before it calls back, so at
+  `-O0` the read could come first. It (and the delayed-thread check next
+  to it) now waits on an MVar the callback fills, bounded at 5 s; the
+  checks are unchanged (the list came from the walk; the callback ran).
+
+### Left out
+
+- `Delete` still runs inside `perform`, on the event loop's thread: with
+  the safe call only that thread waits for a slow unlink (the terminal
+  panel, jobs and the input reader carry on), but the screen does not
+  repaint until it is done. Moving deletes to a background job is a
+  separate change.
+- Uploads (plan 0050) still write through a Handle from
+  `openBinaryTempFileWithDefaultPermissions`: that open does not truncate,
+  and the writes are small and paced by the tty, so they cannot pile up
+  enough dirty data to be throttled. `hClose` there and elsewhere is
+  base's unsafe `close`, which on ext4 without the truncate does not flush;
+  on a network file system a close can flush and block.
+- Durability is unchanged: like `cp`, a copy is not `fsync`ed before its
+  rename into place.

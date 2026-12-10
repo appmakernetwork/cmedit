@@ -1542,10 +1542,13 @@ main = do
   -- neither a killed claimer nor a caller's timeout can cut it short.
   do
     fp1 <- FP.newFontProvider
-    done1 <- newIORef False
-    FP.startDiscoveryWith 60000000 fp1 (pure ["a.ttf"]) (writeIORef done1 True)
+    done1 <- newEmptyMVar
+    FP.startDiscoveryWith 60000000 fp1 (pure ["a.ttf"]) (putMVar done1 ())
     r1 <- FP.providerFiles 1000000 fp1
-    d1 <- readIORef done1
+    -- the walk publishes the list, then calls back: providerFiles may
+    -- return between the two, so the callback is waited for (bounded; the
+    -- delayed thread would only start it after 60 s)
+    d1 <- isJust <$> timeout 5000000 (readMVar done1)
     checkEq "font discovery: the first providerFiles runs the walk" (r1, d1) (Just ["a.ttf"], True)
     fp2 <- FP.newFontProvider
     gate <- newEmptyMVar :: IO (MVar ())
@@ -1563,10 +1566,10 @@ main = do
     n2 <- readIORef walks
     checkEq "font discovery: killing the claimer does not stop the walk" (r2, n2) (Just ["b.ttf"], 1)
     fp3 <- FP.newFontProvider
-    done3 <- newIORef False
-    FP.startDiscoveryWith 10000 fp3 (pure ["c.ttf"]) (writeIORef done3 True)
-    threadDelay 300000
-    d3 <- readIORef done3          -- nobody asked: only the delayed thread can have run it
+    done3 <- newEmptyMVar
+    FP.startDiscoveryWith 10000 fp3 (pure ["c.ttf"]) (putMVar done3 ())
+    -- nobody asks: only the delayed thread can run it
+    d3 <- isJust <$> timeout 5000000 (readMVar done3)
     checkEq "font discovery: the delayed thread runs the walk when nobody asks" d3 True
     fp4 <- FP.newFontProvider
     walks4 <- newIORef (0 :: Int)

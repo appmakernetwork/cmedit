@@ -632,7 +632,7 @@ are in [`docs/architecture/`](docs/architecture/README.md).
 | `Cmedit.Link` | OSC 8 hyperlink targets: URL recognition in text, `file://` URIs, link ids |
 | `Cmedit.ConfigFile` | The `~/.config/cmedit` config file + persisted recent-files list |
 | `Cmedit.Lint` | External-linter catalogue (ruff/flake8/eslint/stylelint/pyright/shellcheck): invocation + output parsing into diagnostics |
-| `Cmedit.Term` | The platform layer (`platform/{posix,windows}`, one module two implementations): raw mode, window size, resize/terminate wiring, walker stat, ptys and the private control-socket directory (POSIX; stubs on Windows) |
+| `Cmedit.Term` | The platform layer (`platform/{posix,windows}`, one module two implementations): raw mode, window size, resize/terminate wiring, walker stat, safe (non-blocking for the runtime) file calls for moves, copies and deletes (`RawFile`, `removeFileSafe`, `renamePathSafe`), ptys and the private control-socket directory (POSIX; stubs on Windows) |
 | `Cmedit.Ansi` | ANSI/VT escape-sequence builders (incl. queries, sync output, scroll regions) |
 | `Cmedit.Caps` | Terminal capability model: probe-reply folding, fingerprints, colour parsing |
 | `Cmedit.Gfx` | Kitty-graphics and sixel encoders (base64, quantiser, RLE) for the pixel image view |

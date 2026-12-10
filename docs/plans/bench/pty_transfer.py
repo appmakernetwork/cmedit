@@ -854,7 +854,7 @@ def scenario_work_both(home):
     check(k.cancels == 0 and "Esc Stop " in hint_row(s), "Esc on the menu stopped something")
     # the first Esc stops the copy, not the transfer
     key(s, ESC, 0.3)
-    check(s.until(lambda: "StopTransfer" in hint_row(s), 40),
+    check(s.until(lambda: "StopTransfer" in hint_row(s), 5),
           "the hint did not move on to the transfer: %r" % hint_row(s).strip())
     check(k.cancels == 0, "the first Esc cancelled the transfer")
     # the second, as a click on the hint, stops the transfer
@@ -877,10 +877,11 @@ def scenario_work_both(home):
     # the transfer's cancel goes out at once, while the screen is live
     check(s.until(lambda: k.cancels == 2, 3), "quitting sent no cancel to the transfer")
     tc = time.monotonic() - t0
-    # the exit waits for the copy to stop; the kernel may hold the unlink of
-    # its partly written temporary for a while on a slow disk (see
-    # quit_replace), hence the long bound
-    check(s.until(lambda: s.reap(), 40), "the editor did not exit")
+    # the exit waits for the copy to stop and remove its part: a moment
+    # (parts are never truncated, so the kernel does not flush them on
+    # close and the unlink has no writeback to wait for; and the unlink is
+    # a safe call: pty_folderview.py slow_unlink)
+    check(s.until(lambda: s.reap(), 5), "the editor did not exit")
     took = time.monotonic() - t0
     left = sorted(set(os.listdir(d)) - set(before))
     check(not left, "quitting left %r" % left)

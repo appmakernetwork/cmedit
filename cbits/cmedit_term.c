@@ -653,3 +653,51 @@ int cmedit_ctl_connect(const char *path, int *out_err)
     *out_err = 0;
     return fd;
 }
+
+/*
+ * File-system calls for moves, copies and deletes that may block for a long
+ * time (plan 0049, "the freeze"): the Haskell side imports these (and
+ * unlink/rmdir/rename/read/write/close) as `safe` calls, so a call that
+ * sleeps in the kernel releases its capability and the rest of the program,
+ * the garbage collector included, carries on.
+ *
+ * Open a regular file for reading. Opened non-blocking so a path swapped
+ * for a FIFO cannot block the open, never through a final symbolic link,
+ * close-on-exec so terminal-panel children do not inherit it. Returns the
+ * fd, -1 with errno set, or -2 when the path is not a regular file.
+ */
+int cmedit_open_read(const char *path)
+{
+    int fd = open(path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) {
+        return -1;
+    }
+    struct stat st;
+    if (fstat(fd, &st) != 0) {
+        int e = errno;
+        close(fd);
+        errno = e;
+        return -1;
+    }
+    if (!S_ISREG(st.st_mode)) {
+        close(fd);
+        return -2;
+    }
+    int fl = fcntl(fd, F_GETFL);
+    if (fl != -1) {
+        (void)fcntl(fd, F_SETFL, fl & ~O_NONBLOCK);
+    }
+    return fd;
+}
+
+/*
+ * Create a new file for writing: never an existing name (O_EXCL, which also
+ * refuses a symbolic link there), mode 0666 less the umask, close-on-exec,
+ * and no truncation. (GHC's WriteMode truncates even a brand-new file, and
+ * on ext4 a truncated file is flushed when closed: close() then queues all
+ * of its dirty pages for writing, and a later unlink waits for every one.)
+ */
+int cmedit_open_new(const char *path)
+{
+    return open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0666);
+}

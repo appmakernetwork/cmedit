@@ -21,6 +21,16 @@ module Cmedit.Term
     -- * Directory-walk stat
   , EntryStat(..)
   , statEntry
+    -- * File-system calls that may block (safe FFI)
+  , RawFile
+  , rawOpenRead
+  , rawCreateNew
+  , rawRead
+  , rawWrite
+  , rawClose
+  , removeFileSafe
+  , removeDirSafe
+  , renamePathSafe
     -- * Private files
   , setPrivateMode
   , setPrivateFileMode
@@ -63,11 +73,14 @@ import Control.Exception (SomeException, bracket, finally, throwTo, try, AsyncEx
 import Control.Monad (unless, void, when)
 import Data.Bits ((.&.), shiftR)
 import qualified Data.ByteString as BS
+import qualified Data.ByteString.Internal as BSI
 import qualified Data.ByteString.Unsafe as BU
 import Data.IORef (IORef, atomicModifyIORef', newIORef)
 import Data.Maybe (isJust)
 import Data.Word (Word8)
-import Foreign.C.Error (Errno(..), errnoToIOError)
+import Foreign.C.Error
+  ( Errno(..), errnoToIOError, eINTR, getErrno, throwErrno, throwErrnoIfMinus1Retry
+  , throwErrnoPath )
 import Foreign.C.String (CString, withCString)
 import Foreign.C.Types (CInt(..), CSize(..))
 import Foreign.Marshal.Alloc (alloca, allocaBytes)
@@ -77,16 +90,18 @@ import Foreign.Ptr (Ptr, castPtr, nullPtr, plusPtr)
 import Foreign.Storable (peek)
 import GHC.Clock (getMonotonicTimeNSec)
 import GHC.Conc.IO (closeFdWith)
+import GHC.IO.Exception (IOErrorType(InappropriateType))
 import Numeric (showHex)
 import System.Directory (findExecutable, removeFile)
 import System.Environment (lookupEnv)
 import System.IO
-import System.IO.Error (eofErrorType, mkIOError)
+import System.IO.Error (eofErrorType, ioeSetErrorString, mkIOError)
 import System.IO.Unsafe (unsafePerformIO)
 import System.Posix.Directory (createDirectory)
 import System.Posix.Files
   ( FileStatus, getSymbolicLinkStatus, isSymbolicLink, isDirectory, isRegularFile
   , fileSize, setFileMode, fileOwner, fileMode )
+import System.Posix.Internals (withFilePath)
 import System.Posix.IO
   ( fdToHandle, stdInput, stdOutput, openFd, OpenMode(WriteOnly), OpenFileFlags(..), defaultFileFlags )
 import System.Posix.User (getEffectiveUserID)
@@ -155,6 +170,31 @@ foreign import ccall unsafe "cmedit_ctl_accept"
 
 foreign import ccall safe "cmedit_ctl_connect"
   c_ctl_connect :: CString -> Ptr CInt -> IO CInt
+
+-- Moves, copies and deletes (plan 0049): all @safe@, see 'RawFile'.
+foreign import ccall safe "cmedit_open_read"
+  c_open_read :: CString -> IO CInt
+
+foreign import ccall safe "cmedit_open_new"
+  c_open_new :: CString -> IO CInt
+
+foreign import ccall safe "read"
+  c_read_safe :: CInt -> Ptr Word8 -> CSize -> IO CSsize
+
+foreign import ccall safe "write"
+  c_write_safe :: CInt -> Ptr Word8 -> CSize -> IO CSsize
+
+foreign import ccall safe "close"
+  c_close_safe :: CInt -> IO CInt
+
+foreign import ccall safe "unlink"
+  c_unlink_safe :: CString -> IO CInt
+
+foreign import ccall safe "rmdir"
+  c_rmdir_safe :: CString -> IO CInt
+
+foreign import ccall safe "rename"
+  c_rename_safe :: CString -> CString -> IO CInt
 
 -- | Opaque saved terminal attributes, restored on teardown.
 newtype SavedTerm = SavedTerm TerminalAttributes
@@ -303,6 +343,105 @@ statEntry path = do
       | isDirectory st    -> Just EntryDir
       | isRegularFile st  -> Just (EntryFile (toInteger (fileSize st)))
       | otherwise         -> Just EntryOther
+
+-- | A file opened by 'rawOpenRead' or 'rawCreateNew' (a file descriptor).
+--
+-- __Why not a Handle, "System.Directory" or "System.Posix".__ Their
+-- system calls are @unsafe@ foreign calls: GHC's Handles open even regular
+-- files @O_NONBLOCK@ and so read, write and close them with unsafe calls,
+-- and @unix@ (under @removeFile@, @removeDirectory@, @renamePath@) unlinks,
+-- removes and renames with unsafe calls. An unsafe call keeps its
+-- capability, so the next garbage collection waits for it, and with it
+-- every thread: the event loop, the terminal panel, the input reader. A
+-- call that sleeps in the kernel (an unlink waiting for gigabytes under
+-- writeback, a write throttled by dirty-page limits, a network file
+-- system) froze the whole editor for as long, 20 to 25 s on a slow disk
+-- when a large copy was cancelled (plan 0049, "the freeze"). These are
+-- @safe@ calls: the caller's thread waits, nothing else does. Background
+-- jobs (moves, copies, deletes, transfers) use them for anything that may
+-- block on a large file.
+newtype RawFile = RawFile CInt
+
+-- | Open a regular file to read. Refuses anything else (a FIFO, a device,
+-- a directory: reading one could block or never end) and a final symbolic
+-- link, without blocking on either.
+rawOpenRead :: FilePath -> IO RawFile
+rawOpenRead path = withFilePath path $ \p -> do
+  let go = do
+        r <- c_open_read p
+        if r == -2
+          then ioError (ioeSetErrorString (mkIOError InappropriateType "rawOpenRead" Nothing (Just path))
+                                          "not a regular file")
+        else if r == -1
+          then do e <- getErrno
+                  if e == eINTR then go else throwErrnoPath "rawOpenRead" path
+        else pure (RawFile r)
+  go
+
+-- | Create a new file to write: fails if anything (a symbolic link
+-- included) has the name already, and never truncates. Mode 0666 less the
+-- umask.
+rawCreateNew :: FilePath -> IO RawFile
+rawCreateNew path = withFilePath path $ \p -> do
+  let go = do
+        r <- c_open_new p
+        if r == -1
+          then do e <- getErrno
+                  if e == eINTR then go else throwErrnoPath "rawCreateNew" path
+          else pure (RawFile r)
+  go
+
+-- | Read at most @n@ bytes; empty at the end of the file.
+rawRead :: RawFile -> Int -> IO BS.ByteString
+rawRead (RawFile fd) n =
+  BSI.createAndTrim (max 0 n) $ \buf ->
+    fromIntegral <$> throwErrnoIfMinus1Retry "rawRead" (c_read_safe fd buf (fromIntegral (max 0 n)))
+
+-- | Write all of the bytes.
+rawWrite :: RawFile -> BS.ByteString -> IO ()
+rawWrite (RawFile fd) bs = BU.unsafeUseAsCStringLen bs $ \(p, len) -> go (castPtr p) len
+  where
+    go :: Ptr Word8 -> Int -> IO ()
+    go _ 0 = pure ()
+    go p k = do
+      w <- fromIntegral <$> throwErrnoIfMinus1Retry "rawWrite" (c_write_safe fd p (fromIntegral k))
+      if w <= 0 then ioError (userError "rawWrite: no progress") else go (p `plusPtr` w) (k - w)
+
+-- | Close the file. An error here can be a write that failed late (a full
+-- disk, a network file system), so a file being written must check it.
+rawClose :: RawFile -> IO ()
+rawClose (RawFile fd) = do
+  r <- c_close_safe fd
+  when (r == -1) $ do
+    e <- getErrno
+    -- (Linux closes the descriptor even then; retrying could close another)
+    unless (e == eINTR) (throwErrno "rawClose")
+
+-- | Delete a file or a symbolic link (never what it points to).
+removeFileSafe :: FilePath -> IO ()
+removeFileSafe path = withFilePath path $ \p ->
+  retryPath_ "removeFile" path (c_unlink_safe p)
+
+-- | Delete an empty folder.
+removeDirSafe :: FilePath -> IO ()
+removeDirSafe path = withFilePath path $ \p ->
+  retryPath_ "removeDirectory" path (c_rmdir_safe p)
+
+-- | Rename a file or folder, as @rename(2)@ (and 'System.Directory.renamePath'):
+-- a file at the new name is replaced; across file systems it fails with
+-- an 'UnsupportedOperation' error (EXDEV).
+renamePathSafe :: FilePath -> FilePath -> IO ()
+renamePathSafe from to = withFilePath from $ \f -> withFilePath to $ \t ->
+  retryPath_ "renamePath" from (c_rename_safe f t)
+
+-- A call returning -1 with errno: retried on EINTR, else an error naming
+-- the path.
+retryPath_ :: String -> FilePath -> IO CInt -> IO ()
+retryPath_ loc path act = do
+  r <- act
+  when (r == -1) $ do
+    e <- getErrno
+    if e == eINTR then retryPath_ loc path act else throwErrnoPath loc path
 
 -- | Restrict a path to its owner (@0700@ / @rwx------@).
 --

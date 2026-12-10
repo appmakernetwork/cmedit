@@ -31,6 +31,16 @@ module Cmedit.Term
     -- * Directory-walk stat
   , EntryStat(..)
   , statEntry
+    -- * File-system calls that may block (safe FFI)
+  , RawFile
+  , rawOpenRead
+  , rawCreateNew
+  , rawRead
+  , rawWrite
+  , rawClose
+  , removeFileSafe
+  , removeDirSafe
+  , renamePathSafe
     -- * Private files
   , setPrivateMode
   , setPrivateFileMode
@@ -72,11 +82,17 @@ import Control.Monad (void, when)
 import Data.Bits ((.&.), (.|.), complement)
 import qualified Data.ByteString as BS
 import Data.Int (Int16)
-import Data.Word (Word32)
+import Data.Word (Word8, Word32)
+import qualified Data.ByteString.Internal as BSI
+import qualified Data.ByteString.Unsafe as BU
+import Data.Char (isAlpha)
+import Data.List (isPrefixOf)
+import Foreign.C.String (CWString, withCWString)
 import Foreign.C.Types (CInt(..))
-import Foreign.Marshal.Alloc (allocaBytes)
-import Foreign.Ptr (FunPtr, Ptr)
-import Foreign.Storable (peekByteOff)
+import Foreign.Marshal.Alloc (alloca, allocaBytes)
+import Foreign.Ptr (FunPtr, Ptr, castPtr, nullPtr, plusPtr)
+import Foreign.Storable (peek, peekByteOff)
+import GHC.IO.Exception (IOException(..), IOErrorType(..))
 import System.Directory (doesDirectoryExist, doesFileExist, getFileSize, getTemporaryDirectory, pathIsSymbolicLink, removeFile)
 import System.Environment (lookupEnv)
 import System.IO
@@ -103,6 +119,29 @@ foreign import ccall unsafe "SetConsoleCP"
   c_SetConsoleCP :: DWORD -> IO CInt
 foreign import ccall unsafe "SetConsoleOutputCP"
   c_SetConsoleOutputCP :: DWORD -> IO CInt
+
+-- Moves, copies and deletes (plan 0049): all @safe@, see 'RawFile'.
+foreign import ccall safe "CreateFileW"
+  c_CreateFileW :: CWString -> DWORD -> DWORD -> Ptr () -> DWORD -> DWORD -> HANDLE -> IO HANDLE
+foreign import ccall safe "ReadFile"
+  c_ReadFile :: HANDLE -> Ptr Word8 -> DWORD -> Ptr DWORD -> Ptr () -> IO CInt
+foreign import ccall safe "WriteFile"
+  c_WriteFile :: HANDLE -> Ptr Word8 -> DWORD -> Ptr DWORD -> Ptr () -> IO CInt
+foreign import ccall safe "CloseHandle"
+  c_CloseHandle :: HANDLE -> IO CInt
+foreign import ccall safe "GetFileType"
+  c_GetFileType :: HANDLE -> IO DWORD
+foreign import ccall safe "DeleteFileW"
+  c_DeleteFileW :: CWString -> IO CInt
+foreign import ccall safe "RemoveDirectoryW"
+  c_RemoveDirectoryW :: CWString -> IO CInt
+foreign import ccall safe "MoveFileExW"
+  c_MoveFileExW :: CWString -> CWString -> DWORD -> IO CInt
+foreign import ccall safe "GetFileAttributesW"
+  c_GetFileAttributesW :: CWString -> IO DWORD
+-- (the RTS keeps a thread's last error across its own switches)
+foreign import ccall unsafe "GetLastError"
+  c_GetLastError :: IO DWORD
 
 -- The console ctrl-event callback runs on an OS thread of the system's
 -- choosing; the threaded RTS (which the build always uses) handles that.
@@ -292,6 +331,121 @@ statEntry path = handle (\(_ :: SomeException) -> pure Nothing) $ do
           if isFile
             then Just . EntryFile <$> getFileSize path
             else pure (Just EntryOther)
+
+-- | A file opened by 'rawOpenRead' or 'rawCreateNew' (a kernel32 handle).
+-- See the POSIX twin for why: "System.Directory"'s and GHC's Handles'
+-- calls into the system can hold the whole runtime while one blocks; these
+-- are @safe@ calls, so only the calling thread waits.
+newtype RawFile = RawFile HANDLE
+
+invalidHandle :: HANDLE
+invalidHandle = nullPtr `plusPtr` (-1)
+
+-- | Open a regular file (a disk file) to read.
+rawOpenRead :: FilePath -> IO RawFile
+rawOpenRead path = withCWString (winLongPath path) $ \p -> do
+  -- GENERIC_READ; share read, write and delete; OPEN_EXISTING;
+  -- FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN
+  h <- c_CreateFileW p 0x80000000 7 nullPtr 3 0x08000080 nullPtr
+  if h == invalidHandle then winError "rawOpenRead" (Just path) else do
+    ty <- c_GetFileType h
+    if ty == 1 then pure (RawFile h) else do  -- FILE_TYPE_DISK
+      _ <- c_CloseHandle h
+      ioError (IOError Nothing InappropriateType "rawOpenRead" "not a regular file" Nothing (Just path))
+
+-- | Create a new file to write; fails if the name is taken.
+rawCreateNew :: FilePath -> IO RawFile
+rawCreateNew path = withCWString (winLongPath path) $ \p -> do
+  -- GENERIC_WRITE; share read; CREATE_NEW; FILE_ATTRIBUTE_NORMAL
+  h <- c_CreateFileW p 0x40000000 1 nullPtr 1 0x80 nullPtr
+  if h == invalidHandle then winError "rawCreateNew" (Just path) else pure (RawFile h)
+
+-- | Read at most @n@ bytes; empty at the end of the file.
+rawRead :: RawFile -> Int -> IO BS.ByteString
+rawRead (RawFile h) n =
+  BSI.createAndTrim (max 0 n) $ \buf -> alloca $ \pn -> do
+    ok <- c_ReadFile h buf (fromIntegral (max 0 n)) pn nullPtr
+    if ok == 0 then winError "rawRead" Nothing else fromIntegral <$> peek pn
+
+-- | Write all of the bytes.
+rawWrite :: RawFile -> BS.ByteString -> IO ()
+rawWrite (RawFile h) bs = BU.unsafeUseAsCStringLen bs $ \(p, len) -> alloca $ \pn ->
+  let go :: Ptr Word8 -> Int -> IO ()
+      go _ 0 = pure ()
+      go q k = do
+        ok <- c_WriteFile h q (fromIntegral (min k 0x40000000)) pn nullPtr
+        if ok == 0 then winError "rawWrite" Nothing else do
+          w <- fromIntegral <$> peek pn
+          if w <= 0 then ioError (userError "rawWrite: no progress") else go (q `plusPtr` w) (k - w)
+  in go (castPtr p) len
+
+-- | Close the file.
+rawClose :: RawFile -> IO ()
+rawClose (RawFile h) = do
+  ok <- c_CloseHandle h
+  when (ok == 0) (winError "rawClose" Nothing)
+
+-- | Delete a file or a symbolic link (a directory link or junction too,
+-- as itself: never what it points to).
+removeFileSafe :: FilePath -> IO ()
+removeFileSafe path = withCWString (winLongPath path) $ \p -> do
+  ok <- c_DeleteFileW p
+  when (ok == 0) $ do
+    code <- c_GetLastError
+    a <- c_GetFileAttributesW p
+    -- FILE_ATTRIBUTE_DIRECTORY and FILE_ATTRIBUTE_REPARSE_POINT
+    if a /= 0xFFFFFFFF && a .&. 0x10 /= 0 && a .&. 0x400 /= 0
+      then do ok2 <- c_RemoveDirectoryW p
+              when (ok2 == 0) (winError "removeFile" (Just path))
+      else winErrorCode code "removeFile" (Just path)
+
+-- | Delete an empty folder.
+removeDirSafe :: FilePath -> IO ()
+removeDirSafe path = withCWString (winLongPath path) $ \p -> do
+  ok <- c_RemoveDirectoryW p
+  when (ok == 0) (winError "removeDirectory" (Just path))
+
+-- | Rename a file or folder, as 'System.Directory.renamePath' does here
+-- (MOVEFILE_REPLACE_EXISTING: a file at the new name is replaced); across
+-- drives it fails with an 'UnsupportedOperation' error.
+renamePathSafe :: FilePath -> FilePath -> IO ()
+renamePathSafe from to =
+  withCWString (winLongPath from) $ \f -> withCWString (winLongPath to) $ \t -> do
+    ok <- c_MoveFileExW f t 1
+    when (ok == 0) (winError "renamePath" (Just from))
+
+-- Past MAX_PATH a path needs the extended-length prefix (as
+-- "System.Directory" adds it).
+winLongPath :: FilePath -> FilePath
+winLongPath p
+  | length p < 248 || "\\\\?\\" `isPrefixOf` p = p
+  | (d : ':' : c : _) <- p, isAlpha d, c `elem` ("\\/" :: String) = "\\\\?\\" ++ map back p
+  | ('\\' : '\\' : rest) <- p = "\\\\?\\UNC\\" ++ map back rest
+  | otherwise = p
+  where back c = if c == '/' then '\\' else c
+
+winError :: String -> Maybe FilePath -> IO a
+winError loc path = c_GetLastError >>= \code -> winErrorCode code loc path
+
+-- A Win32 error as the 'IOException' "System.Directory" would raise (the
+-- types the callers test: does not exist, already exists, cross-device).
+winErrorCode :: DWORD -> String -> Maybe FilePath -> IO a
+winErrorCode code loc path = ioError (IOError Nothing ty loc msg Nothing path)
+  where
+    (ty, msg) = case code of
+      2   -> (NoSuchThing, "does not exist")
+      3   -> (NoSuchThing, "does not exist")
+      5   -> (PermissionDenied, "access denied")
+      17  -> (UnsupportedOperation, "cannot move the file to a different disk drive")
+      32  -> (ResourceBusy, "in use by another program")
+      33  -> (ResourceBusy, "locked by another program")
+      39  -> (ResourceExhausted, "the disk is full")
+      80  -> (AlreadyExists, "already exists")
+      112 -> (ResourceExhausted, "the disk is full")
+      145 -> (UnsatisfiedConstraints, "the folder is not empty")
+      183 -> (AlreadyExists, "already exists")
+      206 -> (InvalidArgument, "the name is too long")
+      _   -> (OtherError, "Windows error " ++ show code)
 
 -- | Restrict a path to its owner. A no-op here: Windows has no POSIX mode
 -- bits, and the equivalent — editing the path's ACL — needs advapi32 and a
