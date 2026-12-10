@@ -1,6 +1,6 @@
 # Renderer, terminal capabilities and ambient hints
 
-**Covers:** `src/Cmedit/Render.hs`, `src/Cmedit/Caps.hs`, `src/Cmedit/Link.hs`, `src/Cmedit/Ansi.hs`, `src/Cmedit/Input.hs`, `src/Cmedit/FontMonoData.hs`, `src/Cmedit/GlyphCache.hs`, `src/Cmedit/TextStrip.hs`, `src/Cmedit/ProseStrip.hs`, `src/Cmedit/ChromeGfx.hs`, `src/Cmedit/TextOverlay.hs`, `src/Cmedit/GuiSurface.hs`, `cbits/cmedit_gui.c`, `test/RenderCacheSpec.hs`, `test/TextOverlaySpec.hs`
+**Covers:** `src/Cmedit/Render.hs`, `src/Cmedit/Caps.hs`, `src/Cmedit/Link.hs`, `src/Cmedit/Ansi.hs`, `src/Cmedit/Input.hs`, `src/Cmedit/FontFineData.hs`, `src/Cmedit/FontFineStylesData.hs`, `src/Cmedit/FontMonoData.hs`, `src/Cmedit/FontMonoStylesData.hs`, `src/Cmedit/GlyphCache.hs`, `src/Cmedit/TextStrip.hs`, `src/Cmedit/ProseStrip.hs`, `src/Cmedit/ChromeGfx.hs`, `src/Cmedit/TextOverlay.hs`, `src/Cmedit/GuiSurface.hs`, `cbits/cmedit_gui.c`, `test/RenderCacheSpec.hs`, `test/TextOverlaySpec.hs`
 
 `Cmedit.Render` builds and diffs frames, `Cmedit.Caps` folds probe replies,
 `Cmedit.Link` supplies OSC 8 targets.
@@ -99,9 +99,10 @@
   `terminal`), `--text-render=kitty`, or live via `View -> Full Graphics Mode`
   (`MAToggleGraphicsMode`, shown only on Kitty terminals with known `edCellPx`
   and pruned elsewhere).
-- Starts immediately on frame 1 using our embedded hand-rolled monospace font
-  `CMeDit Mono` (`Cmedit.FontMonoData`, `monoFont`, `builtinTextFaces`, default
-  `text-font = builtin`). `JTextFont` / `SMTextFont` asynchronously attaches up
+- Starts immediately on frame 1 using our embedded hand-rolled 4-style monospace
+  family `CMeDit Mono` (Regular in `Cmedit.FontMonoData`, plus raw-DEFLATE
+  lazy-unpacked Bold / Italic / Bold Italic in `Cmedit.FontMonoStylesData`,
+  wired into `builtinTextFaces`, default `text-font = builtin`). `JTextFont` / `SMTextFont` asynchronously attaches up
   to `maxFallbackFaces = 4` system fallback faces (CJK/symbols) or loads a
   custom `text-font` family (`--text-font=NAME`, `system`, or family name) via
   `FontProvider`.
@@ -118,7 +119,9 @@
   bold/oblique, 2-cell wide glyphs (`flagWide` + continuation skip), and
   multi-font fallback chains. Uncovered glyphs (e.g. combining marks) fall back
   per-row to terminal cells.
-- `Cmedit.ChromeGfx` renders full-screen UI chrome in `CMeDit Fine` + mini
+- `Cmedit.ChromeGfx` renders full-screen UI chrome in `CMeDit Fine` (Regular +
+  real hinted `CMeDit Fine Bold` via `Cmedit.FontFineStylesData` and lazily
+  initialised `fcBoldMasks` in `FineCache`) + mini
   vector file icons (`Cmedit.Icons`): menu bar, status bar (modified dot +
   zoom/Prose badge), hint bar (keycap pills), explorer sidebar, vertical/horizontal
   scrollbars (reflecting smooth `edScrollPx` and variable-height Prose View
@@ -137,11 +140,12 @@
   narrow cell-rendered occluders with zero re-uploads.
 - `Cmedit.ProseStrip` provides mixed-size proportional prose & Markdown editing
   (plan 0049 Phase 3, `prose-mode = on|off`, `--prose`, `View -> Prose View`),
-  reusing `Cmedit.TextShape` (GPOS/kern shaping over embedded `CMeDit Fine`,
-  `CMeDit Mono`, and up to `maxProseFallbacks = 4` system fallback faces via
-  `proseFaceTableWith`) and `Cmedit.GlyphCache` (`GlyphPhases` 4-phase
-  quarter-pixel masks, bounded to `maxProseCacheSlots = 12` ×
-  `maxProseCacheGlyphs = 256`).
+  reusing `Cmedit.TextShape` (GPOS/kern shaping over all 8 embedded styles of
+  `CMeDit Fine` and `CMeDit Mono` — Regular, Bold, Italic, Bold Italic — plus up
+  to `maxProseFallbacks = 4` system fallback faces via `proseFaceTableWith`,
+  falling back to synthetic bold/oblique only on system fallbacks) and
+  `Cmedit.GlyphCache` (`GlyphPhases` 4-phase quarter-pixel masks, bounded to
+  `maxProseCacheSlots = 16` × `maxProseCacheGlyphs = 256`).
   - `layoutProseLineWith` + `wrapProseLayout` are the single source of truth for
     proportional word-wrap (`ProseVisualRow`, `ProseVisItem`, Up/Down
     `visualStep`, wrapped selection slicing via `proseRowSelection`), unwrapped
@@ -152,7 +156,7 @@
     and wrapped paragraphs.
   - Optional live-preview syntax hiding (`prose-live-preview = on|off`,
     `cfgProseLivePreview`, default `on`) collapses Markdown delimiters (`# `,
-    `> `, `**`/`__`, `*`/`_`, `` ` ``, `~~`, `[`, `](url)`) to zero advance on
+    `> `, `***`/`___`, `**`/`__`, `*`/`_`, `` ` ``, `~~`, `[`, `](url)`) to zero advance on
     non-cursor lines while revealing raw syntax immediately on the cursor line
     and preserving exact click-to-column mapping.
   - `Cmedit.TextOverlay` caches variable-height `ProseStripKey` strips in

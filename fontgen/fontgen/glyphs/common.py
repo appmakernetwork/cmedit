@@ -1,12 +1,14 @@
 """Shared construction constants, derived from params so a retune carries
 through every glyph module. Not a glyph module itself (no @glyph here)."""
 
-from ..params import M, PEN
+from ..params import M, PEN, IS_BOLD
 
-SW = PEN['default'][0] / 2          # half a stem (60)
-HW = PEN['default'][1] / 2          # half a horizontal (34)
-LO, RO = 64, 536                    # outer edges of a full-width letter
-LS, RS = LO + SW, RO - SW           # their stem centre lines (120, 480)
+SW = PEN['default'][0] / 2          # half a stem (56 Regular, 78 Bold)
+HW = PEN['default'][1] / 2          # half a horizontal (32 Regular, 44 Bold)
+# In Bold, expand the outer letter zone slightly (48..552 vs 64..536) so bold
+# stems grow outward instead of crushing inner counters inside the 600 u cell.
+LO, RO = (48, 552) if IS_BOLD else (64, 536)
+LS, RS = LO + SW, RO - SW           # their stem centre lines
 OS = M['overshoot']                 # lowercase overshoot (10)
 COS = 12                            # caps and digits overshoot
 XH, CAP, ASC, DSC = M['xheight'], M['cap'], M['ascender'], M['descender']

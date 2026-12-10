@@ -37,6 +37,9 @@
 --   as terminal text (the terminal's fonts and fallbacks cover far more).
 module Cmedit.FineFont
   ( fineFont
+  , fineBoldFont
+  , fineItalicFont
+  , fineBoldItalicFont
   , fineCovers
   , fineHinted
   , FineCache(..)
@@ -47,6 +50,7 @@ module Cmedit.FineFont
   , placeRunWithWidth
   , collectMissingGids
   , populateMissing
+  , populateMissingBold
   , blitPlaced
   , blitRoundedRect
   , rowBaseline
@@ -87,6 +91,7 @@ import Foreign.Ptr (Ptr, castPtr)
 
 import Cmedit.Font
 import Cmedit.FontFineData (fineTTF)
+import Cmedit.FontFineStylesData (fineBoldTTF, fineItalicTTF, fineBoldItalicTTF)
 import Cmedit.Geom (Affine(..), Path, Pt(..), Rect(..), Seg(..), identityA, rectPath)
 import Cmedit.GlyphCache
   ( GlyphPhases(..), blendRGB, blendSolidPx, blitGlyphMaskClipped, fillRGBA
@@ -97,11 +102,29 @@ import Cmedit.RasterCore (newEnv)
 import Cmedit.Scene
 import Cmedit.VecView (imageRGBA)
 
--- | The face, or 'Nothing' if the embedded file did not parse (it always
--- does; the test suite checks).
+-- | The Regular face, or 'Nothing' if the embedded file did not parse (it
+-- always does; the test suite checks).
 fineFont :: Maybe Font
 fineFont = either (const Nothing) Just (parseFont fineTTF)
 {-# NOINLINE fineFont #-}
+
+-- | Embedded hand-rolled Bold face (@CMeDitFine-Bold.ttf@), inflated and
+-- parsed lazily on first use.
+fineBoldFont :: Maybe Font
+fineBoldFont = either (const Nothing) Just (parseFont fineBoldTTF)
+{-# NOINLINE fineBoldFont #-}
+
+-- | Embedded hand-rolled Italic face (@CMeDitFine-Italic.ttf@), inflated and
+-- parsed lazily on first use.
+fineItalicFont :: Maybe Font
+fineItalicFont = either (const Nothing) Just (parseFont fineItalicTTF)
+{-# NOINLINE fineItalicFont #-}
+
+-- | Embedded hand-rolled Bold Italic face (@CMeDitFine-BoldItalic.ttf@),
+-- inflated and parsed lazily on first use.
+fineBoldItalicFont :: Maybe Font
+fineBoldItalicFont = either (const Nothing) Just (parseFont fineBoldItalicTTF)
+{-# NOINLINE fineBoldItalicFont #-}
 
 -- | Every character of the string has a glyph in Fine.
 fineCovers :: String -> Bool
@@ -120,24 +143,28 @@ fineHinted sx sy = fineFont >>= \f -> glyphHinter f sx sy
 ------------------------------------------------------------------------------
 -- Bounded single-ppem glyph-mask cache
 
--- | Maximum distinct glyphs retained in one 'FineCache' (~130 KiB worst case
--- at HiDPI; covers all 95 printable ASCII characters plus 65 extras).
+-- | Maximum distinct glyphs retained across Regular + Bold in one 'FineCache'
+-- (~195 KiB worst case at HiDPI; covers printable ASCII in both weights).
 maxFineCacheGlyphs :: Int
-maxFineCacheGlyphs = 160
+maxFineCacheGlyphs = 240
 
 -- | Bounded single-ppem cache of rasterised 8-bit glyph coverage masks for
--- CMeDit Fine. Holds only the active pixel size's hinter state (never the
--- intermediate hinted 'Path' lists) and the glyphs actually drawn.
+-- CMeDit Fine (Regular and lazily-initialised Bold). Holds only the active
+-- pixel size's hinter state (never the intermediate hinted 'Path' lists) and
+-- the glyphs actually drawn.
 data FineCache = FineCache
-  { fcPpem   :: !Int
-  , fcScale  :: !Double
-  , fcHinter :: !(Maybe (Int -> Maybe Path))
-  , fcMasks  :: !(IM.IntMap GlyphPhases)
+  { fcPpem       :: !Int
+  , fcScale      :: !Double
+  , fcHinter     :: !(Maybe (Int -> Maybe Path))
+  , fcMasks      :: !(IM.IntMap GlyphPhases)
+  , fcBoldScale  :: !Double
+  , fcBoldHinter :: !(Maybe (Int -> Maybe Path))
+  , fcBoldMasks  :: !(IM.IntMap GlyphPhases)
   }
 
 -- | Number of distinct glyphs currently held in a 'FineCache'.
 fineCacheSize :: FineCache -> Int
-fineCacheSize = IM.size . fcMasks
+fineCacheSize fc = IM.size (fcMasks fc) + IM.size (fcBoldMasks fc)
 
 -- Obtain or rebuild a 'FineCache' for @ppem@ (replacing any previous size).
 cacheForPpem :: Font -> Int -> Maybe FineCache -> FineCache
@@ -145,7 +172,7 @@ cacheForPpem _ !ppem (Just fc) | fcPpem fc == ppem = fc
 cacheForPpem f !ppem _ =
   let !s = fromIntegral ppem / fontUnitsPerEm f
       !mh = glyphHinter f s s
-  in FineCache ppem s mh IM.empty
+  in FineCache ppem s mh IM.empty 0 Nothing IM.empty
 
 -- Strict list of placed glyphs so cmap/kerning/advance are evaluated once per
 -- run rather than repeated across missing-mask check and blitting.
@@ -174,33 +201,60 @@ collectMissingGids masks = step
       | g <= 0 || IM.member g masks = step rest s
       | otherwise = step rest (IS.insert g s)
 
--- Hint each missing GID once, rasterise all 4 quarter-pixel phases using one
--- shared 'Env', and discard the intermediate 'Path' immediately.
+rasterFineBatch :: Font -> Double -> Maybe (Int -> Maybe Path) -> IS.IntSet -> [(Int, GlyphPhases)]
+rasterFineBatch f !s mHint missing = runST $ do
+  env <- newEnv defaultBudget
+  let go [] acc = pure acc
+      go (gid : rest) acc = do
+        let path = case mHint of
+              Just h  -> fromMaybe (glyphPath f gid) (h gid)
+              Nothing -> glyphPath f gid
+        !m0 <- rasterGlyphMaskST env (Affine s 0 0 (-s) 0.00 0) path
+        !m1 <- rasterGlyphMaskST env (Affine s 0 0 (-s) 0.25 0) path
+        !m2 <- rasterGlyphMaskST env (Affine s 0 0 (-s) 0.50 0) path
+        !m3 <- rasterGlyphMaskST env (Affine s 0 0 (-s) 0.75 0) path
+        go rest ((gid, GlyphPhases m0 m1 m2 m3) : acc)
+  go (IS.toList missing) []
+
+-- Hint each missing Regular GID once, rasterise all 4 quarter-pixel phases
+-- using one shared 'Env', and discard the intermediate 'Path' immediately.
 populateMissing :: Font -> FineCache -> IS.IntSet -> FineCache
 populateMissing f fc missing
   | IS.null missing = fc
   | otherwise =
-      let !s = fcScale fc
-          mHint = fcHinter fc
-          !newEntries = runST $ do
-            env <- newEnv defaultBudget
-            let go [] acc = pure acc
-                go (gid : rest) acc = do
-                  let path = case mHint of
-                        Just h  -> fromMaybe (glyphPath f gid) (h gid)
-                        Nothing -> glyphPath f gid
-                  !m0 <- rasterGlyphMaskST env (Affine s 0 0 (-s) 0.00 0) path
-                  !m1 <- rasterGlyphMaskST env (Affine s 0 0 (-s) 0.25 0) path
-                  !m2 <- rasterGlyphMaskST env (Affine s 0 0 (-s) 0.50 0) path
-                  !m3 <- rasterGlyphMaskST env (Affine s 0 0 (-s) 0.75 0) path
-                  go rest ((gid, GlyphPhases m0 m1 m2 m3) : acc)
-            go (IS.toList missing) []
+      let !newEntries = rasterFineBatch f (fcScale fc) (fcHinter fc) missing
           !nNew = IS.size missing
-          base = if IM.size (fcMasks fc) + nNew > maxFineCacheGlyphs
-                   then IM.empty
-                   else fcMasks fc
-          !masks' = foldl' (\m (gid, gp) -> IM.insert gid gp m) base newEntries
-      in fc { fcMasks = masks' }
+          !(baseReg, baseBold) =
+            if IM.size (fcMasks fc) + IM.size (fcBoldMasks fc) + nNew > maxFineCacheGlyphs
+              then if IM.size (fcBoldMasks fc) + nNew <= maxFineCacheGlyphs
+                     then (IM.empty, fcBoldMasks fc)
+                     else (IM.empty, IM.empty)
+              else (fcMasks fc, fcBoldMasks fc)
+          !masks' = foldl' (\m (gid, gp) -> IM.insert gid gp m) baseReg newEntries
+      in fc { fcMasks = masks', fcBoldMasks = baseBold }
+
+-- Lazily initialise the Bold hinter on first bold glyph and rasterise missing
+-- Bold GIDs into 'fcBoldMasks', keeping combined size within 'maxFineCacheGlyphs'.
+populateMissingBold :: Font -> FineCache -> IS.IntSet -> FineCache
+populateMissingBold fb fc missing
+  | IS.null missing = fc
+  | otherwise =
+      let !s = if fcBoldScale fc > 0
+                 then fcBoldScale fc
+                 else fromIntegral (fcPpem fc) / fontUnitsPerEm fb
+          mHint = if fcBoldScale fc > 0
+                    then fcBoldHinter fc
+                    else glyphHinter fb s s
+          !newEntries = rasterFineBatch fb s mHint missing
+          !nNew = IS.size missing
+          !(baseReg, baseBold) =
+            if IM.size (fcMasks fc) + IM.size (fcBoldMasks fc) + nNew > maxFineCacheGlyphs
+              then if IM.size (fcMasks fc) + nNew <= maxFineCacheGlyphs
+                     then (fcMasks fc, IM.empty)
+                     else (IM.empty, IM.empty)
+              else (fcMasks fc, fcBoldMasks fc)
+          !bMasks' = foldl' (\m (gid, gp) -> IM.insert gid gp m) baseBold newEntries
+      in fc { fcBoldScale = s, fcBoldHinter = mHint, fcMasks = baseReg, fcBoldMasks = bMasks' }
 
 ------------------------------------------------------------------------------
 -- Direct RGBA compositing helpers
@@ -397,28 +451,41 @@ labelDrawable ls = isJust fineFont && fitsPixelCap maxLabelPixels (lsW ls) (lsH 
 renderLabelCached :: Maybe FineCache -> LabelSpec -> (Maybe FineCache, Maybe BS.ByteString)
 renderLabelCached mfc ls = case fineFont of
   Just f | fitsPixelCap maxLabelPixels w h ->
-    let !ppem   = lsPpem ls
-        !lh     = fromIntegral (lsLineH ls) :: Double
-        !fc0    = cacheForPpem f ppem mfc
-        !masks0 = fcMasks fc0
-        -- Place each line once (1 cmap/kerning pass) and gather any misses.
-        prep _ !acc [] = ([], acc)
-        prep !i !acc (LabelLine t rgb bold : rest) =
-          let (placed, !runW) = placeRunWithWidth f ppem t
+    let !ppem    = lsPpem ls
+        !lh      = fromIntegral (lsLineH ls) :: Double
+        !fc0     = cacheForPpem f ppem mfc
+        !masks0  = fcMasks fc0
+        !bMasks0 = fcBoldMasks fc0
+        -- Place each line once (using real fineBoldFont when bold) and gather misses.
+        prep _ !accR !accB [] = ([], accR, accB)
+        prep !i !accR !accB (LabelLine t rgb bold : rest) =
+          let (useRealB, lineF) = if bold
+                then case fineBoldFont of
+                       Just fb -> (True, fb)
+                       Nothing -> (False, f)
+                else (False, f)
+              (placed, !runW) = placeRunWithWidth lineF ppem t
               !x0   = fromIntegral (round ((fromIntegral w - runW) / 2 :: Double) :: Int)
               !iy   = round (rowBaseline f ppem (fromIntegral i * lh) lh) :: Int
-              !acc' = collectMissingGids masks0 placed acc
-              (others, !miss) = prep (i + 1) acc' rest
-          in ((x0, iy, rgb, bold, placed) : others, miss)
-        (laid, !missing) = prep (0 :: Int) IS.empty (lsLines ls)
-        !fc1     = populateMissing f fc0 missing
-        !masks1  = fcMasks fc1
+              !accR' = if useRealB then accR else collectMissingGids masks0 placed accR
+              !accB' = if useRealB then collectMissingGids bMasks0 placed accB else accB
+              (others, !missR, !missB) = prep (i + 1) accR' accB' rest
+          in ((x0, iy, rgb, bold, useRealB, placed) : others, missR, missB)
+        (laid, !missR, !missB) = prep (0 :: Int) IS.empty IS.empty (lsLines ls)
+        !fc1     = populateMissing f fc0 missR
+        !fc2     = case fineBoldFont of
+                     Just fb -> populateMissingBold fb fc1 missB
+                     Nothing -> fc1
+        !masks1  = fcMasks fc2
+        !bMasks1 = fcBoldMasks fc2
         !bs      = BI.unsafeCreate (w * h * 4) $ \dst -> do
                      fillRGBA dst w h (lsBg ls)
-                     mapM_ (\(x0, iy, rgb, bold, placed) ->
-                              blitPlaced dst w h 0 0 w h masks1 ppem x0 iy rgb bold placed)
+                     mapM_ (\(x0, iy, rgb, bold, useRealB, placed) ->
+                              if useRealB
+                                then blitPlaced dst w h 0 0 w h bMasks1 ppem x0 iy rgb False placed
+                                else blitPlaced dst w h 0 0 w h masks1  ppem x0 iy rgb bold  placed)
                            laid
-    in (Just fc1, Just bs)
+    in (Just fc2, Just bs)
   _ -> (mfc, Nothing)
   where
     !w = lsW ls

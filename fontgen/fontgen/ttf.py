@@ -6,6 +6,7 @@ glyph's vertical hinting program from hint.py. Every simple glyph sets OVERLAP_S
 (nonzero union) rather than being merged.
 """
 
+import math
 import struct
 import time
 
@@ -158,10 +159,29 @@ def _kern(pairs):
 
 
 def build(glyphs, m, family, style='Regular', version='0.001', fixed_pitch=True, kern=None,
-          hinted=True):
+          hinted=True, italic_angle=0.0):
     """glyphs: list of TTGlyph, glyph 0 must be .notdef. m: metrics dict.
-    kern: [(left name, right name, value)] for a proportional font."""
+    kern: [(left name, right name, value)] for a proportional font.
+    italic_angle: slant in degrees clockwise from vertical (positive, stored negated in post)."""
     upm = m['upm']
+    is_bold = 'Bold' in style
+    is_italic = 'Italic' in style or italic_angle != 0.0
+    weight = 700 if is_bold else m['weight']
+    mac_style = (1 if is_bold else 0) | (2 if is_italic else 0)
+    fs_sel = 0x80  # USE_TYPO_METRICS
+    if is_italic:
+        fs_sel |= 0x01
+    if is_bold:
+        fs_sel |= 0x20
+    if not is_bold and not is_italic:
+        fs_sel |= 0x40
+    if italic_angle != 0.0:
+        caret_rise = 1000
+        caret_run = int(round(1000 * math.tan(math.radians(italic_angle))))
+        post_italic = int(round(-italic_angle * 65536))
+    else:
+        caret_rise, caret_run, post_italic = 1, 0, 0
+
     stack_max = instr_max = 0
     extra = {}
     if hinted:
@@ -191,35 +211,38 @@ def build(glyphs, m, family, style='Regular', version='0.001', fixed_pitch=True,
     head = struct.pack('>IIIIHHqqhhhhHHhhh',
                        0x00010000, int(float(version) * 65536), 0, 0x5F0F3CF5,
                        0x000B, upm, epoch, epoch, xmin, ymin, xmax, ymax,
-                       0, 8, 2, 1, 0)
+                       mac_style, 8, 2, 1, 0)
     hhea = struct.pack('>IhhhHhhhhhhhhhhhH',
                        0x00010000, m['ascent'], m['descent'], 0, adv_max,
-                       min(lsbs), min(rsbs), max(b[2] for b in boxes), 1, 0, 0,
+                       min(lsbs), min(rsbs), max(b[2] for b in boxes),
+                       caret_rise, caret_run, 0,
                        0, 0, 0, 0, 0, len(glyphs))
     hmtx = b''.join(struct.pack('>Hh', g.advance, l) for g, l in zip(glyphs, lsbs))
     maxp = struct.pack('>IHHHHHHHHHHHHHH', 0x00010000, len(glyphs), maxpts, maxcont,
                        0, 0, 1, 0, 0, 0, 0, stack_max, instr_max, 0, 0)
     cmap, codes = _cmap(glyphs)
     bmp = [c for c in codes if c <= 0xFFFF]
+    pan_weight = 8 if is_bold else 5
+    pan_letterform = 9 if is_italic else 0
     if fixed_pitch:
-        panose = bytes([2, 0, 5, 9, 0, 0, 0, 0, 0, 0])   # text/display, monospaced
+        panose = bytes([2, 0, pan_weight, 9, 0, 0, 0, pan_letterform, 0, 0])
         # xAvgCharWidth is the cell even with two-cell emoji, as terminals expect
         avg = m['advance']
     else:
-        panose = bytes([2, 11, 5, 3, 0, 0, 0, 0, 0, 0])  # sans serif, book, modern proportions
+        panose = bytes([2, 11, pan_weight, 3, 0, 0, 0, pan_letterform, 0, 0])
         advs = [g.advance for g in glyphs if g.advance > 0]
         avg = int(round(sum(advs) / len(advs)))
-    os2 = struct.pack('>HhHHHhhhhhhhhhhh', 4, avg, m['weight'], 5, 0,
+    os2 = struct.pack('>HhHHHhhhhhhhhhhh', 4, avg, weight, 5, 0,
                       650, 600, 0, 75, 650, 600, 0, 350, m['hair'], 300, 0)
     os2 += panose
     os2 += struct.pack('>IIII', 0x00000003, 0, 0, 0)   # Basic Latin, Latin-1
     os2 += b'NONE'
-    os2 += struct.pack('>HHHhhhHHII', 0x40 | 0x80, min(bmp), max(bmp),
+    os2 += struct.pack('>HHHhhhHHII', fs_sel, min(bmp), max(bmp),
                        m['ascent'], m['descent'], 0,
                        max(m['ascent'], ymax), max(-m['descent'], -ymin),
                        0x00000001, 0x80000000)  # cp 1252, cp 437
     os2 += struct.pack('>hhHHH', m['xheight'], m['cap'], 0, 32, 1)
-    post = struct.pack('>IIhhIIIII', 0x00030000, 0, m['underline_pos'], m['hair'],
+    post = struct.pack('>IihhIIIII', 0x00030000, post_italic, m['underline_pos'], m['hair'],
                        1 if fixed_pitch else 0, 0, 0, 0, 0)
     psname = (family + '-' + style).replace(' ', '')
     name = _name({0: m.get('copyright', ''), 1: family, 2: style,

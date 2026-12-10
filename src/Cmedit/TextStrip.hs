@@ -5,9 +5,11 @@
 --
 -- Pure/ST core with no driver or terminal protocol dependencies:
 --
--- * 'monoFont' / 'builtinTextFaces' expose CMeDit's embedded hand-rolled
---   monospace font (@CMeDitMono-Regular.ttf@ via "Cmedit.FontMonoData"),
---   available immediately on frame 1 with zero system font scanning.
+-- * 'monoFont', 'monoBoldFont', 'monoItalicFont', 'monoBoldItalicFont' and
+--   'builtinTextFaces' expose CMeDit's embedded hand-rolled monospace family
+--   (@CMeDitMono-{Regular,Bold,Italic,BoldItalic}.ttf@ via
+--   "Cmedit.FontMonoData" / "Cmedit.FontMonoStylesData"), available
+--   immediately on frame 1 with zero system font scanning.
 -- * 'buildRowStripKey' and 'buildRowStripKeySlice' inspect one visual row,
 --   verify that every non-space cell is covered by the primary face or an
 --   optional fallback face ('tfsFallbacks'), resolve attributes (bold,
@@ -27,7 +29,13 @@
 --   around cell-rendered occluders for zero-upload 'kittyPlaceAt' clipping.
 module Cmedit.TextStrip
   ( monoFont
+  , monoBoldFont
+  , monoItalicFont
+  , monoBoldItalicFont
   , builtinFaceKey
+  , builtinBoldFaceKey
+  , builtinItalicFaceKey
+  , builtinBoldItalicFaceKey
   , builtinTextFaces
   , TextFaceSet(..)
   , maxFallbackFaces
@@ -65,6 +73,7 @@ import Foreign.Storable (peekByteOff, pokeByteOff)
 
 import Cmedit.Font (Font, fontAscent, fontDescent, fontUnitsPerEm, glyphAdvance, glyphForChar, parseFont)
 import Cmedit.FontMonoData (monoTTF)
+import Cmedit.FontMonoStylesData (monoBoldTTF, monoItalicTTF, monoBoldItalicTTF)
 import Cmedit.GlyphCache
   ( SingleMaskCache(..), blendRGB, blitMaskOpaque, fillRectRGBA, fitsPixelCap
   , populateSingleMissing, singleCacheFor, singleCacheForOblique, singleCacheSize )
@@ -73,16 +82,37 @@ import Cmedit.Types
   , attrStrike, attrUndercurl, attrUnderline, hasAttr )
 import Cmedit.Width (charWidth)
 
--- | Embedded hand-rolled monospace face (@CMeDitMono-Regular.ttf@), parsed
--- once from read-only binary data.
+-- | Embedded hand-rolled monospace Regular face (@CMeDitMono-Regular.ttf@),
+-- parsed once from read-only binary data.
 monoFont :: Maybe Font
 monoFont = either (const Nothing) Just (parseFont monoTTF)
 {-# NOINLINE monoFont #-}
 
--- | Reserved negative face key for the embedded 'monoFont' (clear of
+-- | Embedded hand-rolled monospace Bold face (@CMeDitMono-Bold.ttf@),
+-- inflated and parsed lazily on first use.
+monoBoldFont :: Maybe Font
+monoBoldFont = either (const Nothing) Just (parseFont monoBoldTTF)
+{-# NOINLINE monoBoldFont #-}
+
+-- | Embedded hand-rolled monospace Italic face (@CMeDitMono-Italic.ttf@),
+-- inflated and parsed lazily on first use.
+monoItalicFont :: Maybe Font
+monoItalicFont = either (const Nothing) Just (parseFont monoItalicTTF)
+{-# NOINLINE monoItalicFont #-}
+
+-- | Embedded hand-rolled monospace Bold Italic face
+-- (@CMeDitMono-BoldItalic.ttf@), inflated and parsed lazily on first use.
+monoBoldItalicFont :: Maybe Font
+monoBoldItalicFont = either (const Nothing) Just (parseFont monoBoldItalicTTF)
+{-# NOINLINE monoBoldItalicFont #-}
+
+-- | Reserved negative face keys for the embedded CMeDit Mono family (clear of
 -- positive 'FontProvider' keys).
-builtinFaceKey :: Int
-builtinFaceKey = -1
+builtinFaceKey, builtinBoldFaceKey, builtinItalicFaceKey, builtinBoldItalicFaceKey :: Int
+builtinFaceKey           = -1
+builtinBoldFaceKey       = -2
+builtinItalicFaceKey     = -3
+builtinBoldItalicFaceKey = -4
 
 -- | Maximum number of fallback faces checked for codepoints absent from the
 -- primary face (e.g. CJK, extra symbols).
@@ -106,11 +136,17 @@ data TextFaceSet = TextFaceSet
   , tfsFallbacks     :: ![(Int, Font)]
   }
 
--- | Default 'TextFaceSet' built solely from CMeDit's embedded 'monoFont'
--- (instant availability, zero system font scan).
+-- | Default 'TextFaceSet' built from CMeDit's embedded 4-style CMeDit Mono
+-- family (Regular, Bold, Italic, Bold Italic; zero system font scan).
 builtinTextFaces :: Maybe TextFaceSet
 builtinTextFaces =
-  (\f -> TextFaceSet builtinFaceKey f Nothing Nothing Nothing Nothing Nothing Nothing []) <$> monoFont
+  (\f -> TextFaceSet
+            builtinFaceKey f
+            (builtinBoldFaceKey <$ monoBoldFont) monoBoldFont
+            (builtinItalicFaceKey <$ monoItalicFont) monoItalicFont
+            (builtinBoldItalicFaceKey <$ monoBoldItalicFont) monoBoldItalicFont
+            [])
+  <$> monoFont
 
 -- | Stable identity tuple of the loaded faces, folded into 'RowStripKey'.
 textFaceIds :: TextFaceSet -> (Int, Int, Int, Int, [Int])

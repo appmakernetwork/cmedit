@@ -28,9 +28,9 @@ import Cmedit.DirOverlay (termRGB)
 import Cmedit.Editor
 import Cmedit.EditorEdit (ensureVisible)
 import Cmedit.Browser (mkBrowser)
-import Cmedit.FineFont (fineFont)
+import Cmedit.FineFont (FineCache(..), LabelLine(..), LabelSpec(..), fineBoldFont, fineBoldItalicFont, fineFont, fineItalicFont, renderLabelCached)
 import Cmedit.FontCore (Font(..))
-import Cmedit.Font (glyphForChar)
+import Cmedit.Font (glyphForChar, glyphPath)
 import Cmedit.Gfx (KittyPayload(..))
 import Cmedit.GlyphCache
   ( fitsPixelCap, maxSingleCacheGlyphs, populateSingleMissing
@@ -42,16 +42,18 @@ import Cmedit.TextOverlay
   , popupFirstId, popupLastId, textFirstId, textLastId, textOverlay )
 import Cmedit.TextStrip
   ( RowStripKey(..), StripCursor(..), TextFaceCache(..), TextFaceSet(..)
-  , TextMetrics(..), buildRowStripKey, builtinTextFaces, emptyTextFaceCache
-  , monoFont, renderRowStrip, subtractIntervals, textFaceCacheGlyphs
-  , textMetrics )
+  , TextMetrics(..), buildRowStripKey, builtinBoldFaceKey, builtinBoldItalicFaceKey
+  , builtinFaceKey, builtinItalicFaceKey, builtinTextFaces, emptyTextFaceCache
+  , monoBoldFont, monoBoldItalicFont, monoFont, monoItalicFont, renderRowStrip
+  , subtractIntervals, textFaceCacheGlyphs, textMetrics )
 import Cmedit.TextBuffer (LoadResult(..), emptyLoadResult, fromText)
 import Cmedit.Types
 import Cmedit.ChromeGfx (ChromeKey(..), ScrollBarSpec(..), buildVScrollSpec)
 import Cmedit.ProseStrip
   ( ProseLayout(..), ProseLineKind(..), ProseMetrics(..), ProsePalette(..), ProseSpan(..)
   , ProseStripKey(..), ProseVisualRow(..), ShapedProseGlyph(..), buildProseStripKey
-  , buildProseStripKeyWith, emptyProseGlyphCache, inFenceAt, isMarkdownPath
+  , buildProseStripKeyWith, emptyProseGlyphCache, fineBoldCacheKey, fineBoldItalicCacheKey
+  , fineCacheKey, fineItalicCacheKey, inFenceAt, isMarkdownPath
   , layoutProseLine, layoutProseLineWith, maxProseCacheGlyphs, maxProseCacheSlots
   , parseProseSpans, proseColToX, proseFaceTableWith, proseGlyphCacheSize
   , proseLineHeight, proseLineKind, proseMetrics, proseVisualColToX
@@ -154,6 +156,36 @@ textOverlaySpec check = do
   check "maxSingleCacheGlyphs is bounded" (maxSingleCacheGlyphs == 256)
   check "CMeDit Mono covers ASCII, box drawing, arrows, and built-in 2-cell emoji"
     (all (\c -> maybe False (> 0) (glyphForChar mf c)) ['A', 'z', '0', '\x2500', '\x2192', '\x1F525', '\x1F642'])
+
+  -- 2b. Embedded hand-rolled Bold, Italic, and Bold Italic variations for both
+  --     CMeDit Fine and CMeDit Mono (DEFLATE-compressed bundles, lazy decode).
+  let allStyleFonts = [fineFont, fineBoldFont, fineItalicFont, fineBoldItalicFont
+                      , monoFont, monoBoldFont, monoItalicFont, monoBoldItalicFont]
+      sampleChars = ['A', 'a', 'f', 'v', 'w', 'y', 'z', '0', '\x00E9', '\x00DF', '\x2500', '\x2192', '\x1F525']
+  check "all 8 embedded Fine + Mono style fonts parse cleanly and cover full glyph set"
+    (all isJust allStyleFonts
+     && all (\mf0 -> let f0 = fromJust mf0
+                      in all (\c -> maybe False (> 0) (glyphForChar f0 c)) sampleChars)
+            allStyleFonts)
+  let wideSample = ("unhmwbpdHMNUWO" :: String)
+      diffOutline fA fB ch = case (glyphForChar fA ch, glyphForChar fB ch) of
+        (Just gA, Just gB) -> glyphPath fA gA /= glyphPath fB gB
+        _                  -> False
+  check "Fine Italic and Fine Bold Italic slant wide proportional glyphs (u, n, h, m, w, H, M, N, U, W, O)"
+    (all (diffOutline (fromJust fineFont) (fromJust fineItalicFont)) wideSample
+     && all (diffOutline (fromJust fineBoldFont) (fromJust fineBoldItalicFont)) wideSample)
+  check "builtinTextFaces wires real Mono Bold, Italic, and BoldItalic faces with distinct keys"
+    (tfsRegKey btfs == builtinFaceKey
+     && tfsBoldKey btfs == Just builtinBoldFaceKey && isJust (tfsBold btfs)
+     && tfsItalicKey btfs == Just builtinItalicFaceKey && isJust (tfsItalic btfs)
+     && tfsBoldItalicKey btfs == Just builtinBoldItalicFaceKey && isJust (tfsBoldItalic btfs))
+  let lsRegLbl  = LabelSpec 160 22 22 15 (Just (20, 20, 20)) [LabelLine "Hamburgefonstiv" (240, 240, 240) False]
+      lsBoldLbl = LabelSpec 160 22 22 15 (Just (20, 20, 20)) [LabelLine "Hamburgefonstiv" (240, 240, 240) True]
+      (mFcReg,  bsRegLbl)  = renderLabelCached Nothing lsRegLbl
+      (mFcBold, bsBoldLbl) = renderLabelCached mFcReg  lsBoldLbl
+  check "FineFont renderLabelCached uses real fineBoldFont and populates fcBoldMasks"
+    (isJust bsRegLbl && isJust bsBoldLbl && bsRegLbl /= bsBoldLbl
+     && maybe False (not . IM.null . fcBoldMasks) mFcBold)
 
   -- 3. TextStrip metrics, keying, coverage, wide glyphs, synthetic bold/italic,
   --    multi-font fallback chains, and subtractIntervals horizontal clipping.
@@ -870,8 +902,27 @@ textOverlaySpec check = do
       ftWithFb = proseFaceTableWith [(42, fbFont)]
       mKeyFb = buildProseStripKeyWith pm palP 1 False True False False 0 (-1) True [42] "Fallback check" Nothing Nothing
       (pgcFb, bsFb) = renderProseStripWith [(42, fbFont)] emptyProseGlyphCache (fromJust mKeyFb)
+  -- 14b. Real Fine Bold, Italic, and Bold Italic routing in Prose View
+  let plStyles = layoutProseLine pm True False "Reg **Bold** *Ital* ***Both***"
+      gsStyles = plGlyphs plStyles
+      glyphAt col = case filter (\g -> spgCol g == col) gsStyles of { (g : _) -> Just g; [] -> Nothing }
+      gReg  = glyphAt 0   -- 'R'
+      gBld  = glyphAt 6   -- 'B' inside **Bold**
+      gItl  = glyphAt 14  -- 'I' inside *Ital*
+      gBoth = glyphAt 23  -- 'B' inside ***Both***
+      plH1Real = layoutProseLine pm True False "# Real Bold Heading"
+      gH1      = case filter (\g -> spgCol g == 2) (plGlyphs plH1Real) of { (g : _) -> Just g; [] -> Nothing }
+  check "ProseStrip routes Regular, Bold, Italic, and Bold Italic to real embedded faces (no synthetic fallbacks)"
+    (fmap spgFaceKey gReg  == Just fineCacheKey
+     && fmap spgFaceKey gBld  == Just fineBoldCacheKey && fmap spgBold gBld == Just False
+     && fmap spgFaceKey gItl  == Just fineItalicCacheKey && fmap spgItalic gItl == Just False
+     && fmap spgFaceKey gBoth == Just fineBoldItalicCacheKey
+     && fmap spgBold gBoth == Just False && fmap spgItalic gBoth == Just False
+     && fmap spgFaceKey gH1 == Just fineBoldCacheKey && fmap spgBold gH1 == Just False
+     && proseXToCol plStyles (proseColToX plStyles 23 + 1.0) == 23)
+
   check "proseFaceTableWith & renderProseStripWith wire fallback faces cleanly"
-    (IM.member 2 (ftFaces ftWithFb)
+    (IM.member 8 (ftFaces ftWithFb)
      && pskFallbackIds (fromJust mKeyFb) == [42]
      && BS.length bsFb == pmStripW pm * nmH * 4
      && proseGlyphCacheSize pgcFb > 0)

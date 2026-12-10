@@ -127,7 +127,9 @@ library
                       Cmedit.FontSys
                       Cmedit.Font
                       Cmedit.FontFineData
+                      Cmedit.FontFineStylesData
                       Cmedit.FontMonoData
+                      Cmedit.FontMonoStylesData
                       Cmedit.FineFont
                       Cmedit.GlyphCache
                       Cmedit.SvgPath

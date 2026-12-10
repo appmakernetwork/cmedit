@@ -18,9 +18,9 @@
 --   even inside mixed-size Markdown headings, inline code pills, wrapped
 --   paragraphs, horizontally scrolled lines, and live-preview syntax hiding.
 -- * __Bounded multi-size glyph cache.__ 'ProseGlyphCache' keeps at most
---   'maxProseCacheSlots' (12) active @(faceKey, ppem, oblique)@ phase tables
---   (covering CMeDit Fine, CMeDit Mono, and up to 'maxProseFallbacks' system
---   fallback faces for CJK/emoji/symbols), each capped at
+--   'maxProseCacheSlots' (16) active @(faceKey, ppem, oblique)@ phase tables
+--   (covering all 4 styles of CMeDit Fine and CMeDit Mono plus up to
+--   'maxProseFallbacks' system fallback faces for CJK/emoji/symbols), each capped at
 --   'maxProseCacheGlyphs' (256) glyphs, cleared wholesale on wipe or leaving
 --   prose mode.
 -- * __Collision-free content-addressed strips.__ 'ProseStripKey' pairs a
@@ -45,6 +45,14 @@ module Cmedit.ProseStrip
   , ProseLayout(..)
   , ProseVisualRow(..)
   , maxProseFallbacks
+  , fineCacheKey
+  , fineBoldCacheKey
+  , fineItalicCacheKey
+  , fineBoldItalicCacheKey
+  , monoCacheKey
+  , monoBoldCacheKey
+  , monoItalicCacheKey
+  , monoBoldItalicCacheKey
   , proseFaceTableWith
   , layoutProseLine
   , layoutProseLineWith
@@ -89,7 +97,7 @@ import System.FilePath (takeExtension)
 
 import Cmedit.DocModel
   ( FontHint(..), RunFonts(..), RunProps(..), defaultRunProps )
-import Cmedit.FineFont (fineFont, rowBaseline)
+import Cmedit.FineFont (fineBoldFont, fineBoldItalicFont, fineFont, fineItalicFont, rowBaseline)
 import Cmedit.Font (glyphPath, Font, fontUnitsPerEm, glyphHinter)
 import Cmedit.Geom (Affine(..))
 import Cmedit.GlyphCache
@@ -101,7 +109,7 @@ import Cmedit.TextBuffer (Buffer, getLine', lineCount)
 import Cmedit.TextShape
   ( DocFace(..), FaceId(..), FaceTable(..), GlyphRun(..), ShapedGlyph(..)
   , mkFaceKey, shapeRun )
-import Cmedit.TextStrip (StripCursor(..), monoFont)
+import Cmedit.TextStrip (StripCursor(..), monoBoldFont, monoBoldItalicFont, monoFont, monoItalicFont)
 
 type RGB8 = (Word8, Word8, Word8)
 
@@ -260,8 +268,8 @@ data ProseSpan = ProseSpan
   { psStart     :: !Int    -- ^ Start character offset in the line.
   , psText      :: !Text   -- ^ Span slice.
   , psMono      :: !Bool   -- ^ Render in CMeDit Mono (inline/block code).
-  , psBold      :: !Bool   -- ^ Bold weight.
-  , psItalic    :: !Bool   -- ^ Synthetic 12° oblique.
+  , psBold      :: !Bool   -- ^ Bold weight (true Bold face, synthetic fallback on system faces).
+  , psItalic    :: !Bool   -- ^ Italic style (true Italic face, synthetic 12° oblique on system faces).
   , psDim       :: !Bool   -- ^ Muted syntax delimiter (@#@, @**@, @`@, @(url)@).
   , psSyntax    :: !Bool   -- ^ Collapsible Markdown delimiter hidden on non-cursor lines when live-preview is on.
   , psAccent    :: !Bool   -- ^ Link / heading accent colour.
@@ -337,6 +345,18 @@ parseInline !baseOff = go baseOff
                      : (mkSpan (off + 1 + nIn) "`") { psMono = True, psDim = True, psSyntax = True, psCodePill = True }
                      : go (off + 2 + nIn) (T.drop 1 after)
                else emitPlain off "`" (T.drop 1 t)
+      -- Bold + Italic: ***...*** or ___...___
+      | T.isPrefixOf "***" t || T.isPrefixOf "___" t =
+          let delim = T.take 3 t
+              rest  = T.drop 3 t
+              (inner, after) = T.breakOn delim rest
+          in if not (T.null inner) && T.isPrefixOf delim after
+               then let !nIn = T.length inner
+                    in (mkSpan off delim) { psDim = True, psSyntax = True }
+                     : (mkSpan (off + 3) inner) { psBold = True, psItalic = True }
+                     : (mkSpan (off + 3 + nIn) delim) { psDim = True, psSyntax = True }
+                     : go (off + 6 + nIn) (T.drop 3 after)
+               else emitPlain off delim rest
       -- Bold: **...** or __...__
       | T.isPrefixOf "**" t || T.isPrefixOf "__" t =
           let delim = T.take 2 t
@@ -399,78 +419,130 @@ parseInline !baseOff = go baseOff
     emitPlain !off !tok !rest = mkSpan off tok : go (off + T.length tok) rest
 
 ------------------------------------------------------------------------------
--- TextShape integration (embedded Fine + Mono + optional system fallbacks)
+-- TextShape integration (embedded 4-style Fine + Mono + system fallbacks)
 
-fineFaceId, monoFaceId :: FaceId
-fineFaceId = FaceId 0
-monoFaceId = FaceId 1
+fineFaceId, monoFaceId, fineBoldFaceId, fineItalicFaceId, fineBoldItalicFaceId
+  , monoBoldFaceId, monoItalicFaceId, monoBoldItalicFaceId :: FaceId
+fineFaceId           = FaceId 0
+monoFaceId           = FaceId 1
+fineBoldFaceId       = FaceId 2
+fineItalicFaceId     = FaceId 3
+fineBoldItalicFaceId = FaceId 4
+monoBoldFaceId       = FaceId 5
+monoItalicFaceId     = FaceId 6
+monoBoldItalicFaceId = FaceId 7
 
--- | Reserved negative cache face keys for embedded CMeDit Fine and Mono
--- (disjoint from positive system font-provider keys).
-fineCacheKey, monoCacheKey :: Int
-fineCacheKey = -2
-monoCacheKey = -1
+fallbackBaseFaceId :: Int
+fallbackBaseFaceId = 8
+
+isRealBoldFace, isRealItalicFace, isEmbeddedMonoFace :: FaceId -> Bool
+isRealBoldFace (FaceId i)     = i == 2 || i == 4 || i == 5 || i == 7
+isRealItalicFace (FaceId i)   = i == 3 || i == 4 || i == 6 || i == 7
+isEmbeddedMonoFace (FaceId i) = i == 1 || i == 5 || i == 6 || i == 7
+
+-- | Reserved negative cache face keys for all 8 embedded CMeDit Fine and
+-- CMeDit Mono style faces (disjoint from positive system font-provider keys).
+monoCacheKey, fineCacheKey, fineBoldCacheKey, fineItalicCacheKey, fineBoldItalicCacheKey
+  , monoBoldCacheKey, monoItalicCacheKey, monoBoldItalicCacheKey :: Int
+monoCacheKey           = -1
+fineCacheKey           = -2
+fineBoldCacheKey       = -3
+fineItalicCacheKey     = -4
+fineBoldItalicCacheKey = -5
+monoBoldCacheKey       = -6
+monoItalicCacheKey     = -7
+monoBoldItalicCacheKey = -8
 
 -- | Maximum system fallback faces consulted for codepoints absent from
 -- CMeDit Fine / CMeDit Mono (CJK, emoji, symbols).
 maxProseFallbacks :: Int
 maxProseFallbacks = 4
 
--- | Build a 'FaceTable' wrapping our embedded @CMeDit Fine@ and @CMeDit Mono@
--- faces plus up to 'maxProseFallbacks' system fallback faces for
--- "Cmedit.TextShape"'s 'shapeRun'.
+-- | Build a 'FaceTable' wrapping our embedded 4-style @CMeDit Fine@ and
+-- @CMeDit Mono@ families plus up to 'maxProseFallbacks' system fallback faces
+-- for "Cmedit.TextShape"'s 'shapeRun'.
 proseFaceTableWith :: [(Int, Font)] -> FaceTable
 proseFaceTableWith fbs0 =
-  let fbs       = take maxProseFallbacks fbs0
-      fineEntry = case fineFont of
-        Just f  -> [(0, DocFace fineFaceId f 0 False False False Nothing 0)]
+  let fbs = take maxProseFallbacks fbs0
+      optFace !idx !b !it mF = case mF of
+        Just f  -> [(idx, DocFace (FaceId idx) f idx b it False Nothing 0)]
         Nothing -> []
-      monoEntry = case monoFont of
-        Just f  -> [(1, DocFace monoFaceId f 1 False False False Nothing 0)]
-        Nothing -> []
+      builtinEntries = concat
+        [ optFace 0 False False fineFont
+        , optFace 1 False False monoFont
+        , optFace 2 True  False fineBoldFont
+        , optFace 3 False True  fineItalicFont
+        , optFace 4 True  True  fineBoldItalicFont
+        , optFace 5 True  False monoBoldFont
+        , optFace 6 False True  monoItalicFont
+        , optFace 7 True  True  monoBoldItalicFont
+        ]
       fbEntries =
         [ (i, DocFace (FaceId i) f i False False False Nothing 0)
-        | (i, (_, f)) <- zip [2 ..] fbs ]
-      facesMap  = IM.fromList (fineEntry ++ monoEntry ++ fbEntries)
-      fbIds     = [ FaceId i | (i, _) <- zip [2 ..] fbs ]
-      fineChain = [ fineFaceId | IM.member 0 facesMap ]
-               ++ [ monoFaceId | IM.member 1 facesMap ]
-               ++ fbIds
-      monoChain = [ monoFaceId | IM.member 1 facesMap ]
-               ++ [ fineFaceId | IM.member 0 facesMap ]
-               ++ fbIds
-      mkKeys fam ch =
-        [ (mkFaceKey fam b i, ch) | b <- [False, True], i <- [False, True] ]
-      chains = M.fromList (mkKeys "cmedit fine" fineChain ++ mkKeys "cmedit mono" monoChain)
+        | (i, (_, f)) <- zip [fallbackBaseFaceId ..] fbs ]
+      facesMap = IM.fromList (builtinEntries ++ fbEntries)
+      present ids = [ fid | fid@(FaceId i) <- ids, IM.member i facesMap ]
+      fbIds     = [ FaceId i | (i, _) <- zip [fallbackBaseFaceId ..] fbs ]
+      fineReg   = present [fineFaceId, monoFaceId] ++ fbIds
+      fineBld   = present [fineBoldFaceId, fineFaceId, monoBoldFaceId, monoFaceId] ++ fbIds
+      fineItl   = present [fineItalicFaceId, fineFaceId, monoItalicFaceId, monoFaceId] ++ fbIds
+      fineBI    = present [fineBoldItalicFaceId, fineBoldFaceId, fineItalicFaceId, fineFaceId, monoBoldItalicFaceId, monoFaceId] ++ fbIds
+      monoReg   = present [monoFaceId, fineFaceId] ++ fbIds
+      monoBld   = present [monoBoldFaceId, monoFaceId, fineBoldFaceId, fineFaceId] ++ fbIds
+      monoItl   = present [monoItalicFaceId, monoFaceId, fineItalicFaceId, fineFaceId] ++ fbIds
+      monoBI    = present [monoBoldItalicFaceId, monoBoldFaceId, monoItalicFaceId, monoFaceId, fineBoldItalicFaceId, fineFaceId] ++ fbIds
+      chains = M.fromList
+        [ (mkFaceKey "cmedit fine" False False, fineReg)
+        , (mkFaceKey "cmedit fine" True  False, fineBld)
+        , (mkFaceKey "cmedit fine" False True,  fineItl)
+        , (mkFaceKey "cmedit fine" True  True,  fineBI)
+        , (mkFaceKey "cmedit mono" False False, monoReg)
+        , (mkFaceKey "cmedit mono" True  False, monoBld)
+        , (mkFaceKey "cmedit mono" False True,  monoItl)
+        , (mkFaceKey "cmedit mono" True  True,  monoBI)
+        ]
   in FaceTable
        { ftFaces      = facesMap
        , ftChains     = chains
-       , ftLastResort = fineChain
+       , ftLastResort = fineReg
        , ftVersion    = 1
        , ftNotes      = []
        }
 
--- | Fast zero-fallback CAF 'FaceTable' (embedded Fine + Mono only).
+-- | Fast zero-fallback CAF 'FaceTable' (embedded Fine + Mono style families).
 proseFaceTable :: FaceTable
 proseFaceTable = proseFaceTableWith []
 {-# NOINLINE proseFaceTable #-}
 
 -- Map a 'FaceId' returned by 'proseFaceTableWith' to its stable cache key.
 faceIdToCacheKey :: [(Int, Font)] -> FaceId -> Int
-faceIdToCacheKey fbs (FaceId i)
-  | i == 0    = fineCacheKey
-  | i == 1    = monoCacheKey
-  | i >= 2    = case drop (i - 2) fbs of
-                  ((fk, _) : _) -> fk
-                  []            -> fineCacheKey
-  | otherwise = fineCacheKey
+faceIdToCacheKey fbs (FaceId i) = case i of
+  0 -> fineCacheKey
+  1 -> monoCacheKey
+  2 -> fineBoldCacheKey
+  3 -> fineItalicCacheKey
+  4 -> fineBoldItalicCacheKey
+  5 -> monoBoldCacheKey
+  6 -> monoItalicCacheKey
+  7 -> monoBoldItalicCacheKey
+  _ | i >= fallbackBaseFaceId ->
+        case drop (i - fallbackBaseFaceId) fbs of
+          ((fk, _) : _) -> fk
+          []            -> fineCacheKey
+    | otherwise -> fineCacheKey
 
 -- Resolve a cache face key back to its 'Font'.
 lookupProseFont :: [(Int, Font)] -> Int -> Maybe Font
 lookupProseFont fbs !fk
-  | fk == fineCacheKey = fineFont
-  | fk == monoCacheKey = monoFont
-  | otherwise          = lookup fk fbs
+  | fk == fineCacheKey           = fineFont
+  | fk == monoCacheKey           = monoFont
+  | fk == fineBoldCacheKey       = fineBoldFont
+  | fk == fineItalicCacheKey     = fineItalicFont
+  | fk == fineBoldItalicCacheKey = fineBoldItalicFont
+  | fk == monoBoldCacheKey       = monoBoldFont
+  | fk == monoItalicCacheKey     = monoItalicFont
+  | fk == monoBoldItalicCacheKey = monoBoldItalicFont
+  | otherwise                    = lookup fk fbs
 
 -- | Build 'RunProps' for 'TextShape.shapeRun' at exact pixel @ppem@:
 -- @rpSizeHp = 2 * ppem@ gives @emSize = 1280 * ppem@ layout units, so
@@ -586,8 +658,11 @@ layoutProseLineWith pm fbs0 !hideSyntax !isMd !inFence !line =
             in (endX, gsRev, closedPills, pillStart)
 
       emitRun sp !pp (!cx0, acc0) gr =
-        let !fk      = faceIdToCacheKey fbs (grFace gr)
-            !runMono = psMono sp || grFace gr == monoFaceId
+        let !fid      = grFace gr
+            !fk       = faceIdToCacheKey fbs fid
+            !runMono  = psMono sp || isEmbeddedMonoFace fid
+            !synthBld = psBold sp && not (isRealBoldFace fid)
+            !synthItl = psItalic sp && not (isRealItalicFace fid)
         in foldl'
              (\(!cx, acc) sg ->
                  let !advPx = max 0 (fromIntegral (sgAdv sg) / (1280.0 :: Double))
@@ -601,8 +676,8 @@ layoutProseLineWith pm fbs0 !hideSyntax !isMd !inFence !line =
                                 , spgFaceKey   = fk
                                 , spgMono      = runMono
                                 , spgPpem      = pp
-                                , spgBold      = psBold sp
-                                , spgItalic    = psItalic sp
+                                , spgBold      = synthBld
+                                , spgItalic    = synthItl
                                 , spgDim       = psDim sp
                                 , spgAccent    = psAccent sp
                                 , spgUnderline = psUnderline sp
@@ -771,7 +846,7 @@ proseVisualXToCol pvr !xPx
 -- | Maximum distinct @(faceKey, ppem, oblique)@ face-size slots retained at
 -- once in 'ProseGlyphCache' (e.g. body, H1–H4, italic, inline code, fallback).
 maxProseCacheSlots :: Int
-maxProseCacheSlots = 12
+maxProseCacheSlots = 16
 
 -- | Maximum glyphs per '(faceKey, ppem, oblique)' slot.
 maxProseCacheGlyphs :: Int

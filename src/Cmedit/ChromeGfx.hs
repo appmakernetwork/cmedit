@@ -75,8 +75,9 @@ import Cmedit.Editor
   , statusRightInfo, textGfxGeom, TextGfxGeom(..), proseMetricsFor, proseLineTotalHeight )
 import Cmedit.FineFont
   ( FineCache(..), MenuRow(..), MenuSpec(..), Placed(..), blendRGB, blitPlaced
-  , blitRoundedRect, cacheForPpem, collectMissingGids, fineCovers, fineFont
-  , labelPpem, maxMenuPixels, placeRunWithWidth, populateMissing, rowBaseline )
+  , blitRoundedRect, cacheForPpem, collectMissingGids, fineBoldFont, fineCovers
+  , fineFont, labelPpem, maxMenuPixels, placeRunWithWidth, populateMissing
+  , populateMissingBold, rowBaseline )
 import Cmedit.GlyphCache
   ( blitRgbaClipped, drawFilledCircleRGBA, drawRoundedRectRGBA, fillRGBA
   , fillRectRGBA, fitsPixelCap )
@@ -786,21 +787,46 @@ renderChromeKey mfc getIcon key = case key of
   CkExpCollapsed s -> renderExplorerCollapsedGfx mfc s
   CkScrollBar s    -> (mfc, Just (renderScrollBarGfx s))
 
--- Helper: prepare FineCache for a list of strings and run a paint action.
-withFineRuns
-  :: Maybe FineCache -> Int -> [String]
-  -> (FineCache -> [Placed] -> BS.ByteString)
+-- Helper: prepare FineCache (Regular + lazily-initialised Bold) for a list of
+-- @(bold, text)@ runs, returning each run's placed glyphs and exact advance width.
+withFineStyledRuns
+  :: Maybe FineCache -> Int -> [(Bool, String)]
+  -> (FineCache -> [(Placed, Double)] -> BS.ByteString)
   -> (Maybe FineCache, Maybe BS.ByteString)
-withFineRuns mfc ppem strs paint = case fineFont of
+withFineStyledRuns mfc ppem runs paint = case fineFont of
   Nothing -> (mfc, Nothing)
   Just f ->
     let !fc0 = cacheForPpem f ppem mfc
-        placedWithW = map (placeRunWithWidth f ppem) strs
-        placed = map fst placedWithW
-        !missing = foldl' (\acc pl -> collectMissingGids (fcMasks fc0) pl acc) IS.empty placed
-        !fc1 = populateMissing f fc0 missing
-        !bs  = paint fc1 placed
-    in (Just fc1, Just bs)
+        placeOne (bold, str) =
+          let (useRealB, runF) = if bold
+                then case fineBoldFont of
+                       Just fb -> (True, fb)
+                       Nothing -> (False, f)
+                else (False, f)
+          in (useRealB, placeRunWithWidth runF ppem str)
+        tagged = map placeOne runs
+        (!missR, !missB) = foldl'
+          (\(!accR, !accB) (useRealB, (pl, _)) ->
+             if useRealB
+               then (accR, collectMissingGids (fcBoldMasks fc0) pl accB)
+               else (collectMissingGids (fcMasks fc0) pl accR, accB))
+          (IS.empty, IS.empty)
+          tagged
+        !fc1 = populateMissing f fc0 missR
+        !fc2 = case fineBoldFont of
+                 Just fb -> populateMissingBold fb fc1 missB
+                 Nothing -> fc1
+        !bs  = paint fc2 (map snd tagged)
+    in (Just fc2, Just bs)
+
+-- Blit a run placed by 'withFineStyledRuns', using real hinted 'fineBoldFont'
+-- masks when @bold@ is True (falling back to synthetic bold if absent).
+blitStyledRun
+  :: Ptr Word8 -> Int -> Int -> Int -> Int -> Int -> Int
+  -> FineCache -> Int -> Double -> Int -> RGB8 -> Bool -> Placed -> IO ()
+blitStyledRun dst !w !h !cx0 !cy0 !cx1 !cy1 fc !ppem !x0 !iy !rgb !bold placed
+  | bold, isJust fineBoldFont = blitPlaced dst w h cx0 cy0 cx1 cy1 (fcBoldMasks fc) ppem x0 iy rgb False placed
+  | otherwise                 = blitPlaced dst w h cx0 cy0 cx1 cy1 (fcMasks fc)     ppem x0 iy rgb bold  placed
 
 renderMenuBarGfx :: Maybe FineCache -> MenuBarSpec -> (Maybe FineCache, Maybe BS.ByteString)
 renderMenuBarGfx mfc s = case fineFont of
@@ -808,28 +834,27 @@ renderMenuBarGfx mfc s = case fineFont of
   Just f ->
     let !w = mbW s; !h = mbH s; !cw = mbCw s; !ppem = mbPpem s
         !baseY = round (rowBaseline f ppem 0 (fromIntegral h)) :: Int
-        strs = map mbsTitle (mbSlots s)
-    in withFineRuns mfc ppem strs $ \fc placed ->
-         let !masks = fcMasks fc
-             items = zip (mbSlots s) placed
+        runs = [ (mbsActive slot, mbsTitle slot) | slot <- mbSlots s ]
+    in withFineStyledRuns mfc ppem runs $ \fc placedW ->
+         let items = zip (mbSlots s) placedW
          in BI.unsafeCreate (w * h * 4) $ \dst -> do
               fillRGBA dst w h (Just (mbBg s))
               fillRectRGBA dst w h 0 (h - 1) w 1 (mbBorder s)
-              forM_ items $ \(slot, pl) -> do
+              forM_ items $ \(slot, (pl, tw)) -> do
                 let !slotX = mbsCol slot * cw
                     !slotW = (length (mbsTitle slot) + 2) * cw
                     !fg    = if mbsActive slot then mbActFg s else mbFg s
-                    !tw    = snd (placeRunWithWidth f ppem (mbsTitle slot))
                     !tx    = fromIntegral slotX + max (fromIntegral cw * 0.5) ((fromIntegral slotW - tw) / 2)
+                    slotF  = if mbsActive slot then fromMaybe f fineBoldFont else f
                 when (mbsActive slot) $
                   blitRoundedRect dst w h 0 0 w h
                     (fromIntegral slotX + 1) 1 (fromIntegral (max 2 (slotW - 2))) (fromIntegral (max 2 (h - 3)))
                     3 (mbActBg s)
-                blitPlaced dst w h slotX 0 (slotX + slotW) h masks ppem tx baseY fg (mbsActive slot) pl
+                blitStyledRun dst w h slotX 0 (slotX + slotW) h fc ppem tx baseY fg (mbsActive slot) pl
                 when (mbShowMnem s) $ case mbsMnemIdx slot of
                   Just mi | mi >= 0 && mi < length (mbsTitle slot) -> do
-                    let !preW = snd (placeRunWithWidth f ppem (take mi (mbsTitle slot)))
-                        !chW  = snd (placeRunWithWidth f ppem (take 1 (drop mi (mbsTitle slot))))
+                    let !preW = snd (placeRunWithWidth slotF ppem (take mi (mbsTitle slot)))
+                        !chW  = snd (placeRunWithWidth slotF ppem (take 1 (drop mi (mbsTitle slot))))
                         !ux   = round (tx + preW) :: Int
                         !uw   = max 2 (round chW :: Int)
                     fillRectRGBA dst w h ux (min (h - 2) (baseY + 2)) uw 1 fg
@@ -841,10 +866,11 @@ renderStatusBarGfx mfc s = case fineFont of
   Just f ->
     let !w = sbW s; !h = sbH s; !cw = sbCw s; !ppem = sbPpem s
         !baseY = round (rowBaseline f ppem 0 (fromIntegral h)) :: Int
-        strs = [sbLeftText s, sbMsgText s, sbRightTxt s]
-    in withFineRuns mfc ppem strs $ \fc placed ->
-         let !masks = fcMasks fc
-             (plL, plM, plR) = case placed of { [a, b, c] -> (a, b, c); _ -> (PNil, PNil, PNil) }
+        runs = [(False, sbLeftText s), (False, sbMsgText s), (False, sbRightTxt s)]
+    in withFineStyledRuns mfc ppem runs $ \fc placedW ->
+         let ((plL, _), (plM, _), (plR, rw)) = case placedW of
+               [a, b, c] -> (a, b, c)
+               _         -> ((PNil, 0), (PNil, 0), (PNil, 0))
              !rightX = sbRightCol s * cw
              !msgX   = sbMsgCol s * cw
              !leftX  = 3 * cw
@@ -856,12 +882,11 @@ renderStatusBarGfx mfc s = case fineFont of
                 drawFilledCircleRGBA dst w h
                   (fromIntegral cw * 1.5) (fromIntegral h * 0.5)
                   (max 2.5 (fromIntegral h * 0.19)) (sbDotCol s)
-              blitPlaced dst w h leftX 0 (max leftX leftClip) h masks ppem (fromIntegral leftX) baseY (sbFg s) False plL
+              blitStyledRun dst w h leftX 0 (max leftX leftClip) h fc ppem (fromIntegral leftX) baseY (sbFg s) False plL
               when (not (null (sbMsgText s)) && msgX < rightX - cw) $
-                blitPlaced dst w h msgX 0 (rightX - cw `div` 2) h masks ppem (fromIntegral msgX) baseY (sbKeyFg s) False plM
-              let !rw = snd (placeRunWithWidth f ppem (sbRightTxt s))
-                  !rx = max (fromIntegral rightX) (fromIntegral w - rw - fromIntegral cw * 0.5)
-              blitPlaced dst w h (max 0 (rightX - cw)) 0 w h masks ppem rx baseY (sbFg s) False plR
+                blitStyledRun dst w h msgX 0 (rightX - cw `div` 2) h fc ppem (fromIntegral msgX) baseY (sbKeyFg s) False plM
+              let !rx = max (fromIntegral rightX) (fromIntegral w - rw - fromIntegral cw * 0.5)
+              blitStyledRun dst w h (max 0 (rightX - cw)) 0 w h fc ppem rx baseY (sbFg s) False plR
 
 renderHintBarGfx :: Maybe FineCache -> HintBarSpec -> (Maybe FineCache, Maybe BS.ByteString)
 renderHintBarGfx mfc s = case fineFont of
@@ -869,28 +894,26 @@ renderHintBarGfx mfc s = case fineFont of
   Just f ->
     let !w = hbW s; !h = hbH s; !cw = hbCw s; !ppem = hbPpem s
         !baseY = round (rowBaseline f ppem 0 (fromIntegral h)) :: Int
-        strs = concatMap (\it -> [hiKey it, hiLabel it]) (hbItems s)
-    in withFineRuns mfc ppem strs $ \fc placed ->
-         let !masks = fcMasks fc
-             pairs [] = []
+        runs = concatMap (\it -> [(True, hiKey it), (False, hiLabel it)]) (hbItems s)
+    in withFineStyledRuns mfc ppem runs $ \fc placedW ->
+         let pairs [] = []
              pairs (a : b : rest) = (a, b) : pairs rest
              pairs _ = []
-             entries = zip (hbItems s) (pairs placed)
+             entries = zip (hbItems s) (pairs placedW)
          in BI.unsafeCreate (w * h * 4) $ \dst -> do
               fillRGBA dst w h (Just (hbBg s))
-              forM_ entries $ \(it, (plK, plL)) -> do
+              forM_ entries $ \(it, ((plK, kwText), (plL, _))) -> do
                 let !kx = hiCol it * cw
                     !kwCells = strCells (hiKey it)
                     !kwPx = max cw (kwCells * cw)
-                    !kwText = snd (placeRunWithWidth f ppem (hiKey it))
                     !ktx = fromIntegral kx + max 1 ((fromIntegral kwPx - kwText) / 2)
                     !lx = (hiCol it + kwCells + 1) * cw
                 when (kx < w) $ do
                   blitRoundedRect dst w h 0 0 w h
                     (fromIntegral kx) 1 (fromIntegral kwPx) (fromIntegral (max 2 (h - 2)))
                     3 (hbKeyBg s)
-                  blitPlaced dst w h kx 0 (min w (kx + kwPx)) h masks ppem ktx baseY (hbKeyFg s) True plK
-                  blitPlaced dst w h lx 0 w h masks ppem (fromIntegral lx) baseY (hbFg s) False plL
+                  blitStyledRun dst w h kx 0 (min w (kx + kwPx)) h fc ppem ktx baseY (hbKeyFg s) True plK
+                  blitStyledRun dst w h lx 0 w h fc ppem (fromIntegral lx) baseY (hbFg s) False plL
 
 renderExplorerHdrGfx
   :: Maybe FineCache -> (IconKind -> Int -> Maybe BS.ByteString) -> ExplorerHdrSpec
@@ -900,10 +923,11 @@ renderExplorerHdrGfx mfc getIcon s = case fineFont of
   Just f ->
     let !w = ehW s; !h = ehH s; !cw = ehCw s; !ppem = ehPpem s
         !baseY = round (rowBaseline f ppem 0 (fromIntegral h)) :: Int
-        strs = [ehTitle s, "\xab", "\x2715"]
-    in withFineRuns mfc ppem strs $ \fc placed ->
-         let !masks = fcMasks fc
-             (plTitle, plColl, plClose) = case placed of { [a, b, c] -> (a, b, c); _ -> (PNil, PNil, PNil) }
+        runs = [(True, ehTitle s), (True, "\xab"), (True, "\x2715")]
+    in withFineStyledRuns mfc ppem runs $ \fc placedW ->
+         let (plTitle, plColl, plClose) = case placedW of
+               [(a, _), (b, _), (c, _)] -> (a, b, c)
+               _                        -> (PNil, PNil, PNil)
              !iconSz = max 8 (h - 4)
              !tx0 = 4 + iconSz + 4
              !collX = ehCollCol s * cw
@@ -913,9 +937,9 @@ renderExplorerHdrGfx mfc getIcon s = case fineFont of
               case getIcon IkFolder iconSz of
                 Just rgba -> blitRgbaClipped dst w h 4 ((h - iconSz) `div` 2) iconSz iconSz rgba
                 Nothing   -> pure ()
-              blitPlaced dst w h tx0 0 (max tx0 (collX - 2)) h masks ppem (fromIntegral tx0) baseY (ehFg s) True plTitle
-              blitPlaced dst w h collX 0 (min w (collX + cw)) h masks ppem (fromIntegral collX) baseY (ehFg s) True plColl
-              blitPlaced dst w h closeX 0 (min w (closeX + cw)) h masks ppem (fromIntegral closeX) baseY (ehFg s) True plClose
+              blitStyledRun dst w h tx0 0 (max tx0 (collX - 2)) h fc ppem (fromIntegral tx0) baseY (ehFg s) True plTitle
+              blitStyledRun dst w h collX 0 (min w (collX + cw)) h fc ppem (fromIntegral collX) baseY (ehFg s) True plColl
+              blitStyledRun dst w h closeX 0 (min w (closeX + cw)) h fc ppem (fromIntegral closeX) baseY (ehFg s) True plClose
               fillRectRGBA dst w h (w - 1) 0 1 h (ehDivCol s)
 
 renderExplorerRowGfx
@@ -926,17 +950,18 @@ renderExplorerRowGfx mfc getIcon s = case fineFont of
   Just f ->
     let !w = erW s; !h = erH s; !cw = erCw s; !ppem = erPpem s
         !baseY = round (rowBaseline f ppem 0 (fromIntegral h)) :: Int
-        strs = [erName s, erSize s]
-    in withFineRuns mfc ppem strs $ \fc placed ->
-         let !masks = fcMasks fc
-             (plName, plSize) = case placed of { [a, b] -> (a, b); _ -> (PNil, PNil) }
+        runs = [(erBold s, erName s), (False, erSize s)]
+    in withFineStyledRuns mfc ppem runs $ \fc placedW ->
+         let ((plName, _), (plSize, sizeRunW)) = case placedW of
+               [a, b] -> (a, b)
+               _      -> ((PNil, 0), (PNil, 0))
              !iconSz = max 8 (h - 4)
              !indPx  = 4 + erIndent s * max 8 (cw + cw `div` 2)
              !triW   = max 6 (cw - 2)
              !iconX  = indPx + triW + 2
              !nameX  = iconX + iconSz + 4
              !badgeSpace = if erBadge s /= 0 then cw + 2 else 4
-             !sizeW  = if null (erSize s) then 0 else ceiling (snd (placeRunWithWidth f ppem (erSize s))) + 6
+             !sizeW  = if null (erSize s) then 0 else ceiling sizeRunW + 6
              !nameClip = max nameX (w - 2 - badgeSpace - sizeW)
          in BI.unsafeCreate (w * h * 4) $ \dst -> do
               fillRGBA dst w h (Just (erBg s))
@@ -953,10 +978,10 @@ renderExplorerRowGfx mfc getIcon s = case fineFont of
               case getIcon (erIcon s) iconSz of
                 Just rgba -> blitRgbaClipped dst w h iconX ((h - iconSz) `div` 2) iconSz iconSz rgba
                 Nothing   -> pure ()
-              blitPlaced dst w h nameX 0 nameClip h masks ppem (fromIntegral nameX) baseY (erFg s) (erBold s) plName
+              blitStyledRun dst w h nameX 0 nameClip h fc ppem (fromIntegral nameX) baseY (erFg s) (erBold s) plName
               when (not (null (erSize s))) $ do
                 let !sx = max nameClip (w - 2 - badgeSpace - sizeW + 4)
-                blitPlaced dst w h sx 0 (w - 2 - badgeSpace) h masks ppem (fromIntegral sx) baseY (erSizeFg s) False plSize
+                blitStyledRun dst w h sx 0 (w - 2 - badgeSpace) h fc ppem (fromIntegral sx) baseY (erSizeFg s) False plSize
               when (erBadge s == 1) $
                 drawFilledCircleRGBA dst w h
                   (fromIntegral (w - 2 - cw `div` 2)) (fromIntegral h * 0.5)
@@ -978,14 +1003,12 @@ renderExplorerCollapsedGfx mfc s = case fineFont of
   Just f ->
     let !w = ecW s; !h = ecH s; !ch = ecCh s; !ppem = ecPpem s
         !baseY = round (rowBaseline f ppem 0 (fromIntegral ch)) :: Int
-    in withFineRuns mfc ppem ["\xbb"] $ \fc placed ->
-         let !masks = fcMasks fc
-             plChv = case placed of { [a] -> a; _ -> PNil }
-             !tw = snd (placeRunWithWidth f ppem "\xbb")
+    in withFineStyledRuns mfc ppem [(True, "\xbb")] $ \fc placedW ->
+         let (plChv, tw) = case placedW of { [a] -> a; _ -> (PNil, 0) }
              !tx = max 1 ((fromIntegral (w - 1) - tw) / 2)
          in BI.unsafeCreate (w * h * 4) $ \dst -> do
               fillRGBA dst w h (Just (ecBg s))
-              blitPlaced dst w h 0 0 (w - 1) ch masks ppem tx baseY (ecFg s) True plChv
+              blitStyledRun dst w h 0 0 (w - 1) ch fc ppem tx baseY (ecFg s) True plChv
               fillRectRGBA dst w h (w - 1) 0 1 h (ecDivCol s)
 
 renderScrollBarGfx :: ScrollBarSpec -> BS.ByteString
@@ -1012,31 +1035,29 @@ renderCompletePopup mfc s = case fineFont of
     let !w = cpW s; !h = cpH s; !ch = cpCh s; !ppem = cpPpem s
         !pn = cpPrefixN s
         splits = [ splitAt pn it | it <- cpItemsTxt s ]
-        strs = concatMap (\(a, b) -> [a, b]) splits
-    in withFineRuns mfc ppem strs $ \fc placed ->
-         let !masks = fcMasks fc
-             pairs [] = []
+        runs = concatMap (\(a, b) -> [(True, a), (False, b)]) splits
+    in withFineStyledRuns mfc ppem runs $ \fc placedW ->
+         let pairs [] = []
              pairs (a : b : rest) = (a, b) : pairs rest
              pairs _ = []
-             rows = zip3 [0 :: Int ..] splits (pairs placed)
+             rows = zip [0 :: Int ..] (pairs placedW)
          in BI.unsafeCreate (w * h * 4) $ \dst -> do
               fillRGBA dst w h Nothing
               -- Rounded opaque card + crisp 1 px border.
               drawRoundedRectRGBA dst w h 0 0 w h 5 (cpBorder s) 255
               drawRoundedRectRGBA dst w h 1 1 (max 1 (w - 2)) (max 1 (h - 2)) 4 (cpCardBg s) 255
-              forM_ rows $ \(i, (pre, _), (plPre, plRest)) -> do
+              forM_ rows $ \(i, ((plPre, preW), (plRest, _))) -> do
                 let !ry = i * ch
                     !isSel = i == cpSelIdx s
                     !fg = if isSel then cpSelFg s else cpTextFg s
                     !baseY = round (rowBaseline f ppem (fromIntegral ry) (fromIntegral ch)) :: Int
                     !tx = fromIntegral (max 4 (cpCw s `div` 2)) :: Double
-                    !preW = snd (placeRunWithWidth f ppem pre)
                 when isSel $
                   blitRoundedRect dst w h 1 1 (w - 1) (h - 1)
                     3 (fromIntegral ry + 1) (fromIntegral (max 2 (w - 6))) (fromIntegral (max 2 (ch - 2)))
                     3 (cpSelBg s)
-                blitPlaced dst w h 2 ry (w - 2) (ry + ch) masks ppem tx baseY fg True plPre
-                blitPlaced dst w h 2 ry (w - 2) (ry + ch) masks ppem (tx + preW) baseY fg False plRest
+                blitStyledRun dst w h 2 ry (w - 2) (ry + ch) fc ppem tx baseY fg True plPre
+                blitStyledRun dst w h 2 ry (w - 2) (ry + ch) fc ppem (tx + preW) baseY fg False plRest
 
 -- Small crisp vector disclosure triangle (right-pointing or down-pointing).
 drawTriangle :: Ptr Word8 -> Int -> Int -> Int -> Int -> Int -> Bool -> RGB8 -> IO ()
