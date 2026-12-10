@@ -1044,6 +1044,14 @@ selectInDirView p ed = case edDirView ed of
   Just dv -> dirScrollInto ed { edDirView = Just (DV.dvSelectPath p dv) }
   Nothing -> ed
 
+-- | Select what a paste or a drop put in @dir@, when the active folder view
+-- shows that folder: one item is the selection, more are marked.
+selectPathsInDirView :: FilePath -> [FilePath] -> Editor -> Editor
+selectPathsInDirView dir ps ed = case edDirView ed of
+  Just dv | dvPath dv == dir, not (null ps) ->
+    dirScrollInto ed { edDirView = Just (DV.dvSelectPaths ps (DV.dvClearMarks dv)) }
+  _ -> ed
+
 -- | If the now-active document is a folder view whose listing was cancelled
 -- before it landed (@dvLoaded == False@), ask the driver to list it again.
 ensureDirViewLoaded :: Editor -> (Editor, [Effect])

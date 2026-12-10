@@ -67,6 +67,8 @@ import qualified Data.IntMap.Strict as IM
 import Cmedit.Pager (PagerDoc(..), pagerStatus)
 import Cmedit.DirView (DirView(..), DirSearch(..))
 import qualified Cmedit.DirView as DV
+import Cmedit.FileOps (FileClip(..), FileDrag(..), DropTarget(..), DropWhere(..), Plan(..), Progress(..), OpMode(..), Kind(..), copyName)
+import qualified Cmedit.FileOps as FO
 import Cmedit.FineFont (fineFont, fineCovers, maxMenuPixels, fitsPixelCap)
 import Cmedit.Rtf (RtfDoc(..))
 import qualified Cmedit.Rtf as Rtf
@@ -151,6 +153,10 @@ data CtxAction
   | CxToggleHidden | CxSearchFolder   -- ^ The folder view's own menu (plan 0047).
   | CxFolderView                      -- ^ The explorer's: show this folder in the folder view.
   | CxCut | CxCopy | CxPaste
+  | CxFileCut | CxFileCopy           -- ^ Files to the file clipboard (plan 0049).
+  | CxFilePaste                      -- ^ The file clipboard into the folder showing (or the explorer's folder).
+  | CxFilePasteInto                  -- ^ The file clipboard into the folder tile / row the menu was opened on.
+  | CxCancelFileOp                   -- ^ Stop the running move or copy.
   | CxAction !MenuAction
   | CxSetSource !Pt
   | CxClearSource
@@ -215,14 +221,16 @@ ctxMenuClampTop ed cm =
 -- @notes.txt@ becomes @notes-copy.txt@, then @notes-copy2.txt@, and so on.
 -- A dotfile (@.env@) has no extension to preserve.
 duplicateName :: Int -> FilePath -> FilePath
-duplicateName n path =
-  let dir  = takeDirectory path
-      name = takeFileName path
-      ext  = takeExtension name
-      (stem, ext') | null ext || ext == name = (name, "")
-                   | otherwise = (take (length name - length ext) name, ext)
-      suffix = "-copy" ++ (if n <= 1 then "" else show n)
-  in dir ++ "/" ++ stem ++ suffix ++ ext'
+duplicateName n path = takeDirectory path ++ "/" ++ copyName n KFile (takeFileName path)
+
+-- | A background move or copy of files (plan 0049): its number, what it
+-- does, how far it has got, and whether Esc has asked it to stop.
+data FileOpRun = FileOpRun
+  { forGen        :: !Int
+  , forMode       :: !OpMode
+  , forProgress   :: !Progress
+  , forCancelling :: !Bool
+  } deriving (Eq, Show)
 
 -- | A single undo checkpoint.
 data UndoState = UndoState
@@ -1074,6 +1082,20 @@ data Editor = Editor
     -- ^ The file-management prompts and the context menu showing act on the
     -- folder view's selection rather than the explorer's (set by whichever
     -- raised them). Global, like 'edCtxMenu'.
+  , edFileClip      :: !(Maybe FileClip)
+    -- ^ The file clipboard (plan 0049): paths cut or copied in the folder
+    -- view or the explorer, pasted by either. Global; cut paths draw dimmed.
+  , edFileDrag      :: !(Maybe FileDrag)
+    -- ^ A left press on a folder-view tile, until its release: a click if it
+    -- does not move, else a drag of files to a folder. Owns the mouse.
+  , edFilePlan      :: !(Maybe (Plan, Bool))
+    -- ^ A paste or drop waiting on the clash dialog ('DKFileClash'): the plan
+    -- with the answers so far, and whether it came from a cut clipboard
+    -- (emptied when the run starts).
+  , edFileOp        :: !(Maybe FileOpRun)
+    -- ^ The move or copy running in the background, while it runs.
+  , edFileOpGen     :: !Int
+    -- ^ The newest run's number; progress and results of any other are stale.
   , edRtf           :: !(Maybe RtfDoc)  -- ^ Formatted RTF view, when the active doc is an @.rtf@ shown as a document rather than as its markup (a fifth view mode; see "Cmedit.Rtf"). Read-only and derived: the buffer stays the document and is the only thing saved.
   , edSheets        :: !(Maybe Workbook) -- ^ Open workbook, when the active doc is an @.xlsx@ (see "Cmedit.Xlsx"). The showing sheet is an ordinary 'edCsv' table view, so the renderer, key handler and scroll bars need to know nothing about workbooks; this holds the other sheets and marks the view read-only.
   , edDocx          :: !(Maybe DocxState)
@@ -1278,6 +1300,11 @@ newEditor size cfg = Editor
   , edDirView       = Nothing
   , edDirPending    = Nothing
   , edOpsFromDir    = False
+  , edFileClip      = Nothing
+  , edFileDrag      = Nothing
+  , edFilePlan      = Nothing
+  , edFileOp        = Nothing
+  , edFileOpGen     = 0
   , edDirCtxTile    = False
   , edHomeDir       = Nothing
   , edRtf           = Nothing
@@ -1634,6 +1661,36 @@ dirPixelCtxMenu = isJust . dirPixelCtxGeom
 -- the tiles without occluding any of them. Mirrored by the driver exactly.
 dirOverlayActive :: Editor -> Bool
 dirOverlayActive = dirPixelsReady
+
+-- | The drop target an active file drag is over (plan 0049), if a drop
+-- there is allowed.
+dragTarget :: Editor -> Maybe DropTarget
+dragTarget ed = case edFileDrag ed of
+  Just fd | fdActive fd -> fdTarget fd
+  _ -> Nothing
+
+-- | The folder-view tile, breadcrumb or explorer row an active drag would
+-- drop on: drawn highlighted (cells, and the pictures' keys).
+dirDropTile, dirDropCrumb, explorerDropRow :: Editor -> Maybe Int
+dirDropTile ed = case dtWhere <$> dragTarget ed of { Just (DropTile i) -> Just i; _ -> Nothing }
+dirDropCrumb ed = case dtWhere <$> dragTarget ed of { Just (DropCrumb i) -> Just i; _ -> Nothing }
+explorerDropRow ed = case dtWhere <$> dragTarget ed of { Just (DropExplorer i) -> Just i; _ -> Nothing }
+
+-- | How a folder-view tile draws: selected, the drop target under a drag,
+-- and cut (dimmed until pasted or the clipboard changes). One answer for
+-- the cells ("Cmedit.Render") and the pictures ("Cmedit.DirOverlay"), and
+-- part of the pictures' keys so kitty re-places and sixel re-sends a tile
+-- whose look changed.
+data TileLook = TileLook
+  { tlSel  :: !Bool
+  , tlDrop :: !Bool
+  , tlCut  :: !Bool
+  } deriving (Eq, Ord, Show)
+
+dirTileLook :: Editor -> DirView -> Int -> DV.DirEntry -> TileLook
+dirTileLook ed dv i e =
+  TileLook (DV.dvTileSelected i e dv) (dirDropTile ed == Just i)
+           (not (DV.deParent e) && FO.clipIsCut (edFileClip ed) (DV.dePath e))
 
 -- | The driver's half of 'imageOverlayActive': is a pixel placement /wanted/
 -- (the terminal can draw pixels and the image is the unobstructed content)?
@@ -2048,6 +2105,11 @@ data Hint = Hint
   , hintPress :: !(Maybe Key)
   } deriving (Eq, Show)
 
+-- | Is a move or copy running that Esc could still stop (not already
+-- stopping)?
+fileOpStoppable :: Editor -> Bool
+fileOpStoppable ed = maybe False (not . forCancelling) (edFileOp ed)
+
 -- | The hint bar's entries for what has the focus and what the active
 -- document shows. The renderer draws them and the mouse presses them, both
 -- through 'hintLayout'.
@@ -2075,9 +2137,12 @@ hintItems ed
       , k "A+X" "Regex" (KAltChar 'x'), k "A+D" "InDocs" (KAltChar 'd'), k "A+H" "Replace" (KAltChar 'h')
       , k "Esc" "Editor" KEsc ]
   | edFocus ed == FExplorer =
+      [ k "Esc" "Stop" KEsc | fileOpStoppable ed ] ++
       [ inert "\x2191\x2193" "Move", k "\x21b5" "Open" KEnter, k "Ins" "New" (KInsert noMods)
-      , k "F2" "Rename" (KFn 2 noMods), k "Del" "Delete" (KDelete noMods), k "." "Hidden" (KChar '.')
-      , k "^B" "Editor" (KCtrlChar 'b'), menu ]
+      , k "F2" "Rename" (KFn 2 noMods), k "Del" "Delete" (KDelete noMods)
+      , k "^X" "Cut" (KCtrlChar 'x'), k "^C" "Copy" (KCtrlChar 'c') ]
+      ++ [ k "^V" "Paste" (KCtrlChar 'v') | isJust (edFileClip ed) ] ++
+      [ k "." "Hidden" (KChar '.'), k "^B" "Editor" (KCtrlChar 'b'), menu ]
   -- The folder view: its search field, or its grid.
   | Just dv <- edDirView ed, Just ds <- dvSearch dv, dsFocus ds =
       [ k "\x21b5" "Open" KEnter, k "\x2193" "Results" (KArrow DDown noMods), k "Esc" "Close" KEsc, menu ]
@@ -2085,9 +2150,15 @@ hintItems ed
       let mc = DV.dvMarkCount dv
           multi = mc > 1
           hasMarks = mc > 0
-      in [ inert "\x2190\x2191\x2192\x2193" "Move", k "\x21b5" "Open" KEnter, k "Bksp" "Up" KBackspace
+          -- Esc clears marks first, closes the search next, and only then
+          -- stops a running move or copy ('handleDirViewKey')
+          escStops = not hasMarks && isNothing (dvSearch dv) && fileOpStoppable ed
+      in [ k "Esc" "Stop" KEsc | escStops ] ++
+         [ inert "\x2190\x2191\x2192\x2193" "Move", k "\x21b5" "Open" KEnter, k "Bksp" "Up" KBackspace
          , k "/" "Search" (KChar '/'), k "^A" "All" (KCtrlChar 'a') ]
          ++ [ k "Esc" "Clear" KEsc | hasMarks ]
+         ++ [ k "^X" "Cut" (KCtrlChar 'x'), k "^C" "Copy" (KCtrlChar 'c') ]
+         ++ [ k "^V" "Paste" (KCtrlChar 'v') | isJust (edFileClip ed) ]
          ++ [ k "." "Hidden" (KChar '.'), k "+" "Bigger" (KChar '+'), k "-" "Smaller" (KChar '-')
             , k "Ins" "New" (KInsert noMods) ]
          ++ [ k "F2" "Rename" (KFn 2 noMods) | not multi ]
@@ -2665,14 +2736,7 @@ shortSize n
 
 -- | Human-readable byte size for messages, e.g. @"52.4 MB"@.
 humanSize :: Integer -> String
-humanSize n
-  | n < 1024            = show n ++ " B"
-  | n < 1024 * 1024     = oneDp 1024 ++ " KB"
-  | n < 1024*1024*1024  = oneDp (1024*1024) ++ " MB"
-  | otherwise           = oneDp (1024*1024*1024) ++ " GB"
-  where oneDp unit = let whole = n `div` unit
-                         tenth = (n * 10 `div` unit) `mod` 10
-                     in show whole ++ "." ++ show tenth
+humanSize = FO.humanSize
 
 ------------------------------------------------------------------------------
 -- Effects
@@ -2708,6 +2772,14 @@ data Effect
   | EffDeletePath !FilePath   -- ^ Delete a file (or a directory recursively).
   | EffDeletePaths ![FilePath] -- ^ Delete multiple files or directories (recursively) and refresh once.
   | EffDuplicatePath !FilePath -- ^ Copy a file beside itself under a free 'duplicateName'.
+  | EffPlanFileOp !OpMode ![FilePath] !FilePath !Bool
+    -- ^ Move or copy these paths into a folder (plan 0049): the driver looks
+    --   at the destination and replies via 'fileOpPlanned' with the plan
+    --   (the flag: it came from a cut clipboard).
+  | EffRunFileOp !Int !Plan
+    -- ^ Carry out an answered plan as background run @n@; progress and the
+    --   result come back through 'fileOpProgress' / 'fileOpFinished'.
+  | EffCancelFileOp !Int  -- ^ Ask run @n@ to stop (cooperatively; its report says what was done).
   | EffStartSearch !SearchReq -- ^ Kick off a background workspace search (driver streams results back).
   | EffFindDefs !DefReq    -- ^ Kick off a background go-to-definition scan (driver streams sites back via 'defFound'/'defDone').
   | EffQuickOpen !Int !FilePath -- ^ Start a quick-open file walk (gen, root); driver replies via 'quickOpenSeed'/'quickFilesFound'/'quickDone'.

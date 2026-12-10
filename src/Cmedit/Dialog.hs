@@ -70,6 +70,9 @@ data DialogKind
   | DKNewPath        -- ^ Explorer: create a file (or folder, with a trailing @/@).
   | DKRename         -- ^ Explorer: rename the selected file/folder.
   | DKConfirmDelete  -- ^ Explorer: delete the selected file/folder.
+  | DKFileClash      -- ^ A paste or drop meets a taken name (plan 0049): Keep Both / Replace / Skip / Cancel.
+  | DKFileOpReport   -- ^ A move or copy ended with failures (plan 0049): OK; focus goes back to the explorer or the folder view.
+  | DKConfirmQuitFileOp -- ^ Exit while a move or copy runs (plan 0049): Stop and Quit / Cancel.
   | DKConfirmQuit
   | DKConfirmQuitAll
   | DKConfirmSaveAll

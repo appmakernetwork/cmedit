@@ -53,6 +53,11 @@ module Cmedit.DirView
   , dvSelectRange
   , dvSelectAll
   , dvClearMarks
+  , dvSelectPaths
+  , dvSelectionPaths
+    -- * Moving files (plan 0049)
+  , dvScrollTop
+  , dvRetarget
     -- * Labels
   , labelLines
   , splitLabelBy
@@ -479,6 +484,50 @@ dvSelectAll dv =
   let shown = dvShown dv
       !marks = S.fromList [ dePath e | e <- toList shown, not (deParent e) ]
   in collapseMarks shown dv { dvMarks = marks, dvAnchor = Nothing, dvSeq = dvSeq dv + 1 }
+
+-- | Select these paths (the items a paste or a drop just put here): one is
+-- the selection; two or more are marked, the selection on the first. Paths
+-- not showing are ignored; none showing leaves the view as it was.
+dvSelectPaths :: [FilePath] -> DirView -> DirView
+dvSelectPaths ps dv =
+  let shown = dvShown dv
+      want = S.fromList ps
+      hits = [ (i, dePath e) | (i, e) <- zip [0 ..] (toList shown), not (deParent e), S.member (dePath e) want ]
+  in case hits of
+       [] -> dv
+       [(i, _)] -> dv { dvSel = i, dvMarks = S.empty, dvAnchor = Nothing, dvSeq = dvSeq dv + 1 }
+       ((i, _) : _) -> let !m = S.fromList (map snd hits)
+                       in dv { dvSel = i, dvMarks = m, dvAnchor = Nothing, dvSeq = dvSeq dv + 1 }
+
+-- | What Cut, Copy and a drag act on: the marked tiles, else the selected
+-- one; never the parent tile.
+dvSelectionPaths :: DirView -> [FilePath]
+dvSelectionPaths dv = case dvMarkedEntries dv of
+  es@(_ : _) -> map dePath es
+  [] -> [ dePath e | Just e <- [dvSelected dv], not (deParent e) ]
+
+------------------------------------------------------------------------------
+-- Moving files (plan 0049)
+
+-- | Scroll by @d@ tile rows without moving the selection (a drag's
+-- auto-scroll: the dragged tile stays selected wherever it scrolls to).
+dvScrollTop :: Grid -> Int -> DirView -> DirView
+dvScrollTop g d dv =
+  let !top = max 0 (min (maxTop g dv) (dvTop dv + d))
+  in if top == dvTop dv then dv else dv { dvTop = top }
+
+-- | The folder (or one above it) was renamed or moved from @old@ to @new@:
+-- the view follows it (its listing is re-read by the caller).
+dvRetarget :: FilePath -> FilePath -> DirView -> DirView
+dvRetarget old new dv =
+  let rew p | p == old = new
+            | let pfx = old ++ "/", pfx `isPrefixOfS` p = new ++ drop (length old) p
+            | otherwise = p
+      isPrefixOfS a b = take (length a) b == a
+      !path' = rew (dvPath dv)
+  in if path' == dvPath dv then dv
+     else let !ents = fmap (\e -> e { dePath = rew (dePath e) }) (dvEntries dv)
+          in dv { dvPath = path', dvEntries = ents, dvMarks = S.map rew (dvMarks dv), dvSeq = dvSeq dv + 1 }
 
 ------------------------------------------------------------------------------
 -- Header bar: breadcrumbs on the left, the search field, the zoom buttons

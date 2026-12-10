@@ -1,6 +1,6 @@
 # Folder view (icons, thumbnails, breadcrumbs, search)
 
-**Covers:** `src/Cmedit/DirView.hs`, `src/Cmedit/DirOverlay.hs`, `src/Cmedit/Icons.hs`, `src/Cmedit/Thumb.hs`, `test/DirViewSpec.hs`, `test/IconsSpec.hs`, `test/ThumbSpec.hs`, `docs/plans/bench/pty_folderview.py`
+**Covers:** `src/Cmedit/DirView.hs`, `src/Cmedit/DirOverlay.hs`, `src/Cmedit/Icons.hs`, `src/Cmedit/Thumb.hs`, `test/DirViewSpec.hs`, `test/IconsSpec.hs`, `test/ThumbSpec.hs`, `src/Cmedit/FileOps.hs`, `src/Cmedit/FileCopy.hs`, `test/FileOpsSpec.hs`, `docs/plans/bench/pty_folderview.py`
 
 A folder shown in the text area as a document: a header bar (breadcrumbs,
 search field, zoom buttons), a counts line, and a grid of tiles, each an
@@ -33,7 +33,8 @@ icon or a thumbnail over the file's name. Plan 0047. Pixel terminals only
 
 ## Hub
 - `handleDirViewKey` is the `FEdit` handler (before the image view's).
-  Arrows/PgUp/PgDn/Home/End move the selection; a click selects; Enter or
+  Arrows/PgUp/PgDn/Home/End move the selection; a click selects (a press
+  on a tile is a pending drag, see "Moving files"); Enter or
   a double click on the selected tile (`meClicks` >= 2, counted by the
   driver on the same cell) activates (a
   folder or the parent tile moves the view, `dirViewGo`; a file is
@@ -115,6 +116,143 @@ icon or a thumbnail over the file's name. Plan 0047. Pixel terminals only
   folder view. The hits are `QuickOpen`'s ranked matches (same matcher,
   same caps), drawn as tiles with the relative folder as the second label
   line. Esc closes; Down/Tab move the keys to the hits.
+
+
+## Moving files (plan 0049: `Cmedit.FileOps` pure, `Cmedit.FileCopy` IO)
+- **Clipboard.** `edFileClip :: Maybe FileClip` is global UI state (not in
+  `Document`): paths plus `ClipCut`/`ClipCopy`. `setFileClip` (Ctrl+X/C,
+  context menus, Edit > Cut/Copy relabelled "Cut Files"/"Copy Files" via
+  `runActionCore` → `dirFindCopy`) also emits `EffCopy` with the paths one
+  per line. Sources: `dvSelectionPaths` (marked set, else the selected
+  non-parent tile) or `explorerSelPaths`. Ctrl+V / Paste / Edit > Paste
+  Files: `pasteFileClip dest`. "Paste into Folder" on a folder tile, the
+  `..` tile or an explorer folder row. Esc in the folder view runs a chain:
+  clear marks, close the search, stop a running move or copy
+  (`fileOpStoppable`: running and not already stopping), call a cut off
+  (`cancelCut`), clear the status. In the explorer Esc stops a run first,
+  then leaves the panel. Nowhere else does Esc touch a run (a document, a
+  terminal, image edit keep their Esc); the hint bar shows `Esc Stop` only
+  where Esc would stop it. `renamePaths` rewrites the
+  clipboard (`clipRename`) and folder views (`dvRetarget`, both `edDirView`
+  and `docDirView` snapshots) along with documents.
+- **Flow.** `startFileOp mode paths dest fromClip` (hub: refuses while a run
+  is active, `pruneNested`, `pasteRefusal`, `alreadyThere`) →
+  `EffPlanFileOp` → driver `planFileOp` (canonical paths, refusal checked
+  again, destination listed, sources stat'ed; synchronous, no file is
+  touched) → `fileOpPlanned`: with `pendingClashes` the `DKFileClash`
+  dialog asks one clash at a time (`clashChoices`, `clashMessage`,
+  `resolveClash` with "do the same for the other N"); `edFilePlan` holds the
+  plan meanwhile; Cancel touches nothing. `clContainsSource` is computed
+  against every source of the batch, so Replace is never offered for an
+  item in the way that holds anything else being moved or copied. When the
+  item in the way is open in the editor (or holds open files) the hub adds
+  `openDocsNote` to the message, saying whether it has unsaved changes. Then `fileOpBegin` →
+  `EffRunFileOp gen plan` (a cut clipboard is cleared here, so a second
+  Ctrl+V cannot repeat it). `finalSteps` turns resolutions into steps; own
+  folder copies are `RKeepBoth` without a clash; batch duplicates get
+  distinct `freeName`s and a Replace never targets a batch-assigned name.
+- **Run.** `App.runFileOp` = one `JFileOp` job (`Cmedit.Jobs`); its cancel
+  flag is `drvFileOpCancel` (gen, `IORef Bool`), set by `EffCancelFileOp`
+  (the Esc chain above, the "Cancel Move or Copy" menu entry, the `Esc
+  Stop` hint), with the job's end signal (`MVar ()`, filled in a `finally`).
+  It posts
+  `SMFileOpProgress gen` (first after `fileOpFirstSecs`, then every
+  `fileOpProgressSecs`) and always `SMFileOpDone gen plan report`; stale
+  generations are dropped. `fileOpSettled`: `renamePaths` for moved items,
+  `pruneDirSearchPaths`, `refreshExplorerDir` for the destination, the
+  source parents and folder views under moved folders,
+  `selectPathsInDirView` (`dvSelectPaths`: one selected, several marked),
+  the explorer selection when it has the keys or no folder view is open,
+  then `fileOpFinished` (`opReportText`: success to the status; a failure
+  is a `DKFileOpReport` box only while the folder view or the explorer has
+  the keys and no dialog or menu is up, else the status line; closing the
+  box returns via `backToExplorer`, `edOpsFromDir` recording which).
+- **Replaced files' documents.** Before `renamePaths`, `replacedDocIds`
+  records the documents at or under each destination a Replace deleted;
+  after it, `settleReplacedDocs`: one with unsaved edits loses its path
+  (an untitled document keeping the edits, so it cannot later write over
+  the new file; the report says so); an unmodified one whose path a moved
+  document now holds is closed (no two documents share a path); any other
+  is left to the disk poll, which auto-reloads it like any file changed on
+  disk.
+- **Quitting.** `MAExit` goes through `fileOpQuitGate` first: while a run
+  is set it asks (`DKConfirmQuitFileOp`, Stop and Quit / Cancel), then the
+  terminals' gate and the unsaved-documents prompts as usual. The run is
+  not stopped by the answer but by the exit: the driver's `finally` (which
+  also runs on SIGTERM/SIGHUP) calls `App.stopFileOp` first, which sets the
+  cancel flag and waits for the job's end signal, at most
+  `fileOpStopWaitUs` (10 s). A Replace in flight thus puts the original
+  back before the process ends; only a delete already under way (the aside
+  after a finished Replace, a source after a cross-device move) can outlast
+  the wait.
+- **`FileCopy` invariants.** Never writes under a final name until the item
+  is complete: files and whole folders are built under
+  `.name.cmedit-part` and renamed into place with `renameNoReplace` (a
+  check then a rename: not atomic against another program creating the
+  same name in between, see its comment). Working names come from
+  `tempName`; one that would pass `maxTempNameBytes` (255, NAME_MAX) is a
+  short `.cmedit-part-N` / `.cmedit-old-N` (`isPartName` knows both).
+  - **Replace** (`withAside`) renames the existing item to
+    `.name.cmedit-old` and deletes it only after the new one landed; any
+    failure, cancel or kill puts it back. The rename aside and the `try` run
+    under `mask`, the put-back under `uninterruptibleMask_`, so a kill in
+    between cannot strand the original. If something is at the name when
+    putting back (a kill right after the rename into place), the original
+    stays aside and is reported.
+  - **Strict copies.** `copyItem env prog report strict`: a Replace copy
+    and a cross-device move are strict, so a folder copy with any failure
+    inside is discarded before its rename into place (and a Replace's aside
+    is put back; a move's source stays). A plain copy is not strict: the
+    folder lands with what could be copied and the report names what could
+    not.
+  - **Modes.** A file's part gets `copyPermissions` from the source as soon
+    as it is opened, before any byte (Windows: after, as its read-only
+    attribute could refuse the writes); folders take theirs after their
+    contents (a read-only one would refuse its own entries); mtimes after
+    the contents. `copyPermissions` keeps group and other bits.
+  - **Nothing left silently.** `onFail` removes a part (handler masked,
+    uninterruptible); a part or aside that cannot be removed or put back
+    goes to `envLeftover`, which `runSteps` collects into
+    `OpReport.orLeftovers`; `opReportText` names each, turning even a
+    success into an error message.
+  - `copyDirContents` compares every subfolder's canonical, case-folded
+    path with the part root (`caseKey`) and refuses to descend into the
+    copy being made (a case-insensitive filesystem could otherwise defeat
+    `pasteRefusal`'s comparison).
+  A move is `envRename`; `isCrossDevice` (EXDEV / Windows "different disk
+  drive") falls back to the strict copy then deletes the source. Symlinks
+  are copied as links, non-regular files refused. Each item's failure is an
+  `ItemOutcome`, never an exception (`trySync`); cancellation is a
+  cooperative flag read between 1 MiB chunks. Portable: `System.Directory`
+  plus `Term.statEntry`. `deleteOnePath` lives here too (App re-exports).
+- **Drag.** `edFileDrag :: Maybe FileDrag`. A left press on a non-parent
+  tile is `beginTileDrag` with the paths it would drag (the marked set if
+  the tile is marked, else the tile) and the deferred click part
+  (`PressSelect` on a marked tile, `PressToggle` for Ctrl+click; plain
+  clicks select at the press). Deferred clicks name their tile by path
+  (`dragEnd` looks it up in `dvShown`; gone after a re-list, the click does
+  nothing), and `fdPress` is the pressed tile: a release on it is a click
+  even if the press jittered a cell. `fileDragMouse` owns every mouse event while
+  a press is pending: motion of ≥ 1 cell makes it active; `dropTargetAt`
+  finds explorer folder rows, header crumbs (incl. `…`) and folder/parent
+  tiles; `dragMotion` keeps a target only when `dropAllowed` (not a dragged
+  item, not under one, not the folder they are in). The release runs
+  `dragRelease` → `EndClick` (deferred click), `EndDrop` (→ `startFileOp`)
+  or `EndCancel` (status says where drops work). Ctrl in the release (or
+  latest motion) copies. Esc cancels; any other key, a fresh press, or
+  buttonless motion (button released outside the terminal) ends the drag
+  first, so it never reaches text selection. The wheel scrolls what is
+  under the pointer during a drag: the explorer (`explorerScrollDrag`, its
+  top only: moving its selection would move the folder view) or the grid. Auto-scroll: `dragScrolling` while the pointer is in the
+  top band or on the grid's last row; the driver arms the kept animation
+  timer (`dragScrollUs`) and `Tick` runs `dragTick`.
+- **Looks.** `dirTileLook` → `TileLook {tlSel, tlDrop, tlCut}`: one answer
+  for `Render` (drop target in `thFindMatch`, cut tiles' glyph block in the
+  theme's gutter colour and a dim label; cut explorer rows dim, the target row highlighted) and
+  `DirOverlay`. It is part of the sixel tile key and of `LabelSpec`, and a
+  cut picture is its own `PicDim` key (kitty alpha × 0.4; sixel blended 60%
+  toward `termRGB` background), so look changes re-place or re-send exactly
+  the affected tiles and the undimmed upload stays cached.
 
 ## Opening
 - `cmedit DIR`: the explorer opens as before; with `folder-view` on, the

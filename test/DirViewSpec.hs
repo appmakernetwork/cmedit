@@ -276,6 +276,11 @@ keyTests check = do
 click :: MouseButton -> (Int, Int) -> MouseEvent
 click b (r, c) = MouseEvent b c r True False noMods 1 Nothing
 
+-- | A whole click: the press and its release at the same cell (what a tile
+-- does with the marks may wait for the release: plan 0049's drags).
+clickFull :: MouseEvent -> Editor -> Editor
+clickFull me = pressE (KMouse me { mePressed = False }) . pressE (KMouse me)
+
 guardTests :: (String -> Bool -> IO ()) -> IO ()
 guardTests check = do
   let refused a = let (ed, effs) = runAction a withView
@@ -285,7 +290,7 @@ guardTests check = do
      && not (edModified (pressE (KCtrlChar 'v') withView)))
   check "guards: the menus leave out what the view refuses"
     (let acts = [ a | mi <- [0 .. 6], MEItem _ _ a <- entriesFor withView mi ]
-     in all (`notElem` acts) [MASave, MAUndo, MAPaste, MAReplace, MAGoToLine])
+     in all (`notElem` acts) [MASave, MAUndo, MAReplace, MAGoToLine])
   check "guards: View > Folder View only where pixels can be drawn"
     (let acts ed = [ a | mi <- [0 .. 6], MEItem _ _ a <- entriesFor ed mi ]
      in MAFolderView `elem` acts gfxEd && MAFolderView `notElem` acts (newEditor (40, 120) defaultConfig))
@@ -804,18 +809,18 @@ multiSelectTests check = do
       marksOf ed = maybe S.empty dvMarks (edDirView ed)
       -- Tiles in withView: 0="..", 1="docs", 2="src", 3="main.hs", 4="photo.JPG", 5="README.md"
       -- Click main.hs (3), then Ctrl+click photo.JPG (4) -> 2 marked.
-      ed1 = pressE (KMouse (click MBLeft (tileCell withView 3))) withView
-      ed2 = pressE (KMouse (clickMod MBLeft ctrlM (tileCell ed1 4))) ed1
+      ed1 = clickFull (click MBLeft (tileCell withView 3)) withView
+      ed2 = clickFull (clickMod MBLeft ctrlM (tileCell ed1 4)) ed1
   check "multiselect: Ctrl+click toggles marks and seeds from prior selection"
     (marksOf ed2 == S.fromList ["/w/proj/main.hs", "/w/proj/photo.JPG"])
   -- Ctrl+click toggling down from 2 marks to 1 collapses marks, focuses the
   -- remaining tile, and resets the range anchor (invariant: 0 or >= 2 marks).
-  let edUnmark = pressE (KMouse (clickMod MBLeft ctrlM (tileCell ed2 3))) ed2
+  let edUnmark = clickFull (clickMod MBLeft ctrlM (tileCell ed2 3)) ed2
   check "multiselect: Ctrl+click toggling down to 1 collapses marks and focuses remaining tile"
     (S.null (marksOf edUnmark) && selName edUnmark == Just "photo.JPG"
      && isNothing (edDirView edUnmark >>= dvAnchor))
   -- Ctrl+click on ".." while marks exist is a complete no-op.
-  let edParent = pressE (KMouse (clickMod MBLeft ctrlM (tileCell ed2 0))) ed2
+  let edParent = clickFull (clickMod MBLeft ctrlM (tileCell ed2 0)) ed2
   check "multiselect: Ctrl+click on '..' while marks exist is a no-op"
     (edDirView edParent == edDirView ed2)
   -- Shift+arrows extend and shrink range from anchor, never including "..".
@@ -829,7 +834,7 @@ multiSelectTests check = do
      && marksOf edSh3 == S.fromList ["/w/proj/main.hs", "/w/proj/photo.JPG"]
      && marksOf edShParent == S.fromList ["/w/proj/docs", "/w/proj/src", "/w/proj/main.hs"])
   -- Shift+click selects contiguous range from anchor.
-  let edShClick = pressE (KMouse (clickMod MBLeft shiftM (tileCell ed1 5))) ed1
+  let edShClick = clickFull (clickMod MBLeft shiftM (tileCell ed1 5)) ed1
   check "multiselect: Shift+click selects range from anchor"
     (marksOf edShClick == S.fromList ["/w/proj/main.hs", "/w/proj/photo.JPG", "/w/proj/README.md"])
   -- Ctrl+A selects all files and folders, excludes "..", never touches hidden buffer.
@@ -853,12 +858,12 @@ multiSelectTests check = do
      && S.null (marksOf edEsc1) && maybe False (isJust . dvSearch) (edDirView edEsc1)
      && maybe False (isNothing . dvSearch) (edDirView edEsc2))
   -- Plain click clears marks and selects one tile.
-  let edPlain = pressE (KMouse (click MBLeft (tileCell ed2 5))) ed2
+  let edPlain = clickFull (click MBLeft (tileCell ed2 5)) ed2
   check "multiselect: plain click resets marks and selects clicked tile"
     (S.null (marksOf edPlain) && selName edPlain == Just "README.md")
   -- Marks survive a re-list when >= 2 remain; when dropping a gone file leaves
   -- only 1 mark it collapses onto that surviving tile.
-  let ed3 = pressE (KMouse (clickMod MBLeft ctrlM (tileCell ed2 5))) ed2 -- main.hs, photo.JPG, README.md
+  let ed3 = clickFull (clickMod MBLeft ctrlM (tileCell ed2 5)) ed2 -- main.hs, photo.JPG, README.md
       listingMinusPhoto = filter (\(p, _, _) -> p /= "/w/proj/photo.JPG") listing
       edRelist3 = dirViewLoaded "/w/proj" (("/w/proj/extra.txt", False, Just 10) : listingMinusPhoto) ed3
       edRelist2 = dirViewLoaded "/w/proj" (("/w/proj/extra.txt", False, Just 10) : listingMinusPhoto) ed2
@@ -891,14 +896,18 @@ multiSelectTests check = do
      && mSpecLbls == Just multiLbls)
   -- Multi Copy Path and Copy Relative Path are newline-separated.
   let (_, effCp) = runAction MACopy ed2
-      edRCpRel = foldl (flip pressE) edRMarked [KArrow DDown noMods, KArrow DDown noMods, KArrow DDown noMods]
+      selAct e = case edCtxMenu e of
+        Just cm | (CtxItem _ _ x : _) <- drop (cxSel cm) (cxEntries cm) -> Just x
+        _ -> Nothing
+      edRCpRel = head ([ e | e <- take 20 (iterate (pressE (KArrow DDown noMods)) edRMarked)
+                           , selAct e == Just CxCopyRelPath ] ++ [edRMarked])
       (_, effCpRel) = press KEnter edRCpRel
   check "multiselect: Copy Path emits newline-separated paths"
     (any (\case EffCopy t -> t == "/w/proj/main.hs\n/w/proj/photo.JPG"; _ -> False) effCp)
   check "multiselect: Copy Relative Path emits newline-separated relative paths"
     (any (\case EffCopy t -> t == "main.hs\nphoto.JPG"; _ -> False) effCpRel)
   -- Multi Open emits EffOpenMany with all marked files and skips marked folders.
-  let edMix = pressE (KMouse (clickMod MBLeft ctrlM (tileCell ed2 1))) ed2 -- docs (dir) + main.hs + photo.JPG
+  let edMix = clickFull (clickMod MBLeft ctrlM (tileCell ed2 1)) ed2 -- docs (dir) + main.hs + photo.JPG
       edRMix = pressE (KMouse (click MBRight (tileCell edMix 3))) edMix
       (_, effOpen) = press KEnter edRMix
       opened = [ ps | EffOpenMany ps <- effOpen ]
@@ -939,8 +948,8 @@ deleteSnapshotTests check = do
         Nothing -> (0, 0)
       clickMod b mods pos = MouseEvent b (snd pos) (fst pos) True False mods 1 Nothing
       ctrlM = noMods { modCtrl = True }
-      edSelMain = pressE (KMouse (clickMod MBLeft noMods (tileCell ed0 3))) ed0
-      edMarked2 = pressE (KMouse (clickMod MBLeft ctrlM (tileCell edSelMain 4))) edSelMain -- main.hs + photo.JPG
+      edSelMain = clickFull (clickMod MBLeft noMods (tileCell ed0 3)) ed0
+      edMarked2 = clickFull (clickMod MBLeft ctrlM (tileCell edSelMain 4)) edSelMain -- main.hs + photo.JPG
       confirm dlgEd = press KEnter (pressE (KArrow DLeft noMods) dlgEd)
   -- Marks change between prompt and confirm: only the snapshot is deleted.
   let edPrompt = pressE (KDelete noMods) edMarked2
@@ -985,11 +994,11 @@ deleteSnapshotTests check = do
     (any (\case EffDeletePath "/w/proj/main.hs" -> True; _ -> False) effExp
      && null (edDeleteTargets edAfterExp))
   -- Confirmation wording for folders (Item 9b).
-  let edSelDir = pressE (KMouse (clickMod MBLeft noMods (tileCell ed0 1))) ed0 -- docs (folder)
+  let edSelDir = clickFull (clickMod MBLeft noMods (tileCell ed0 1)) ed0 -- docs (folder)
       msgSingleDir = maybe "" (T.unpack . dlgMessage) (edDialog (pressE (KDelete noMods) edSelDir))
-      edOneDir = pressE (KMouse (clickMod MBLeft ctrlM (tileCell edSelDir 3))) edSelDir -- docs + main.hs
+      edOneDir = clickFull (clickMod MBLeft ctrlM (tileCell edSelDir 3)) edSelDir -- docs + main.hs
       msgOneDir = maybe "" (T.unpack . dlgMessage) (edDialog (pressE (KDelete noMods) edOneDir))
-      edTwoDirs = pressE (KMouse (clickMod MBLeft ctrlM (tileCell edOneDir 2))) edOneDir -- docs + src + main.hs
+      edTwoDirs = clickFull (clickMod MBLeft ctrlM (tileCell edOneDir 2)) edOneDir -- docs + src + main.hs
       msgTwoDirs = maybe "" (T.unpack . dlgMessage) (edDialog (pressE (KDelete noMods) edTwoDirs))
       msgNoDirs = maybe "" (T.unpack . dlgMessage) (edDialog edPrompt)
   check "delete wording: single folder says 'and everything in it'"
@@ -1088,7 +1097,7 @@ marksInvariantTests check = do
   check "marks invariant: navigating to another folder clears marks"
     (S.null (marksOf edNavUp))
   -- 5. Single-mark collapse on Shift+arrow shrinking back to 1 and Ctrl+A on 1-file folder.
-  let edSelMain = pressE (KMouse (clickMod MBLeft noMods (tileCell ed0 3))) ed0
+  let edSelMain = clickFull (clickMod MBLeft noMods (tileCell ed0 3)) ed0
       edShift2 = pressE (KArrow DRight shiftM) edSelMain -- main.hs, photo.JPG
       edShift1 = pressE (KArrow DLeft shiftM) edShift2   -- back to just main.hs
   check "marks invariant: Shift+arrow shrinking to 1 collapses marks and resets anchor"

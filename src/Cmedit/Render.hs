@@ -66,6 +66,7 @@ import Cmedit.Link (filePathUri, urlSpans, urlSpansIn)
 import Cmedit.Pager (PagerDoc(..))
 import Cmedit.DirView (DirView(..), DirEntry(..), DirSearch(..), Header(..), Crumb(..))
 import qualified Cmedit.DirView as DV
+import qualified Cmedit.FileOps as FO
 import Cmedit.Icons (iconCellGlyph)
 import Cmedit.FineFont (fineFont, fineCovers)
 import qualified Cmedit.Pager as Pg
@@ -1580,9 +1581,12 @@ drawDirView th ed dv lo arr = do
   -- Header bar.
   fillRect arr cols rows top left 1 w bar
   let lastC = length crumbs - 1
+  let dropCrumb = dirDropCrumb ed
   forM_ (zip [0 ..] crumbs) $ \(k, c) -> do
     let col = hdCrumbCol hd + crCol c
-        sty = if k == lastC then bar { styleAttr = attrBold } else bar
+        sty | dropCrumb == Just k = thFindMatch th     -- a drag's drop target (plan 0049)
+            | k == lastC = bar { styleAttr = attrBold }
+            | otherwise = bar
     drawStr arr cols rows top col sty (T.unpack (crLabel c))
     when (k < lastC) $ drawStr arr cols rows top (col + crW c) bar { styleAttr = attrDim } " \x203a "
   when (hdSearchW hd > 0) $ do
@@ -1609,21 +1613,31 @@ drawDirView th ed dv lo arr = do
   drawStr arr cols rows (top + 1) (left + 1) dim (takeCells (max 0 (w - 2)) info)
   -- Tiles.
   forM_ (DV.visibleTiles g dv) $ \(i, e, box@(r, c, tw, tileH)) -> do
-    let sel = DV.dvTileSelected i e dv
+    -- selected, a drag's drop target, cut (dimmed): 'dirTileLook', which the
+    -- pictures follow too (plan 0049)
+    let look = dirTileLook ed dv i e
+        sel = tlSel look
         tilePix = tilePixFor box
-        tsty = if sel then thSelection th else thText th
+        tsty | tlDrop look = thFindMatch th
+             | sel = thSelection th
+             | otherwise = thText th
         (ir, ic, iw, ih) = DV.iconRect g box
-    when sel $ fillRect arr cols rows r c tileH tw tsty
+    when (sel || tlDrop look) $ fillRect arr cols rows r c tileH tw tsty
     unless tilePix $ do
       let (ch, (cr, cg, cb)) = iconCellGlyph (deKind e)
+          -- a cut tile's block takes the theme's dim colour (the gutter's)
+          blockCol = if tlCut look then styleFg dim else ColorRGB cr cg cb
           bw = max 1 (min iw (iw * 2 `div` 3)); bh = max 1 (min ih (ih * 2 `div` 3))
           br = ir + (ih - bh) `div` 2; bc = ic + (iw - bw) `div` 2
-          blockSty = Style Black (ColorRGB cr cg cb) attrNone
+          blockSty = Style Black blockCol attrNone
       fillRect arr cols rows br bc bh bw blockSty
-      putCell arr cols rows (br + bh `div` 2) (bc + bw `div` 2) (Cell ch (Style BrightWhite (ColorRGB cr cg cb) attrBold))
+      putCell arr cols rows (br + bh `div` 2) (bc + bw `div` 2) (Cell ch (Style BrightWhite blockCol attrBold))
     let lw = max 1 (tw - 2)
         (l1, l2) = DV.labelLines strCells lw dv e
-        nameSty = if deIsDir e then tsty { styleAttr = attrBold } else tsty
+        nameSty0 = if deIsDir e then tsty { styleAttr = attrBold } else tsty
+        nameSty | not (tlCut look) = nameSty0
+                | sel || tlDrop look = nameSty0 { styleAttr = attrDim }
+                | otherwise = dim
         l2Sty = if DV.dvSearching dv && not sel then dim else nameSty
         centre s = c + 1 + (lw - strCells s) `div` 2
         lr = ir + ih
@@ -3156,10 +3170,16 @@ drawExplorerPanel th ed lo arr = do
                    | otherwise                = ' '
             nameStr = T.unpack (fnName node) ++ (if isDir then "/" else "")
             tooBig  = not isDir && maybe False (> maxOpenBytes) (fnSize node)
-            selSty | focused   = Style BrightWhite Blue attrNone
+            dropRow = explorerDropRow ed == Just idx   -- a drag's drop target (plan 0049)
+            cut = not (fnParent node) && FO.clipIsCut (edFileClip ed) path
+            selSty | dropRow   = thFindMatch th
+                   | focused   = Style BrightWhite Blue attrNone
                    | otherwise = Style BrightWhite BrightBlack attrNone
-            rowSty = if selected then selSty else thText th
+            rowSty = if selected || dropRow then selSty else thText th
             nameSty
+              | dropRow    = selSty { styleAttr = if isDir then attrBold else attrNone }
+              | cut && selected = selSty { styleAttr = attrDim }
+              | cut        = Style BrightBlack Default attrDim   -- cut: dimmed until pasted
               | selected   = selSty { styleAttr = if isDir || active then attrBold else attrNone }
               | tooBig     = Style BrightBlack Default attrNone   -- too large to edit: dimmed
               | isDir      = Style Blue Default attrBold

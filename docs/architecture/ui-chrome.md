@@ -61,6 +61,17 @@ themes, About/help/manual, and highlighting (`Cmedit.Syntax`).
   (`refreshExplorerDir`) and select the result; `renamePaths` prefix-rewrites
   docs/recents/nav stops. Focus returns via `backToExplorer` (Esc too,
   `cancelDialog`).
+- Cut/Copy/Paste (plan 0049; the machinery is in `folder-view.md`,
+  "Moving files"): Ctrl+X/C/V with `FExplorer` focus (`explorerClipKey`)
+  and the context menu's Cut, Copy, Paste / "Paste into Folder" (and
+  "Cancel Move or Copy" while a run is active) share the global
+  `edFileClip` with the folder view. Paste targets `explorerTargetDir`.
+  Esc in the explorer stops a running move or copy (not one already
+  stopping) before it leaves the panel.
+  Cut rows are drawn dim; a folder row under a folder-view drag is the drop
+  target (`explorerDropRow`, find-match colour). The explorer is a drop
+  target, not a drag source. `renamePaths` also retargets folder views and
+  the file clipboard. `deleteOnePath` now lives in `Cmedit.FileCopy`.
 - Context menu (`edCtxMenu`, right-click or Shift+F10): global UI state, no
   `Focus` of its own. While it is `Just`, `dispatchKey` hands *every* key to
   `handleCtxMenuKey` first. It carries no path: a right-click selects the
@@ -212,6 +223,11 @@ themes, About/help/manual, and highlighting (`Cmedit.Syntax`).
   `PMLAROTN`) are `Nothing`. A clickable hint whose key does nothing in
   its view is a lie the click exposes: fix the handler (the image view
   ignored Ctrl+PgUp/PgDn although the SVG bar offered `^PgUp`).
+- Explorer and folder view list `^X Cut`, `^C Copy` and, only while the
+  file clipboard holds something, `^V Paste`; while a move/copy runs and
+  Esc would stop it (`fileOpStoppable`; in the folder view only with no
+  marks and no search open, as those take Esc first) they lead with
+  `Esc Stop`.
 - The image view's `a` hint names the view the key goes to on a pixel
   terminal (`picViewHint`, see `images.md`).
 - Check: `test/HintBarSpec.hs`; `docs/plans/bench/pty_hints.py click`,

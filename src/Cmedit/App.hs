@@ -25,10 +25,11 @@ module Cmedit.App
   , formatDeleteReport
   , dirListGenCurrent
   , shouldRevealAfterList
+  , planFileOp
   ) where
 
 import Control.Concurrent (ThreadId, forkIO, forkOn, getNumCapabilities, killThread, myThreadId)
-import Control.Concurrent.MVar (MVar, newMVar, modifyMVar, modifyMVar_, readMVar)
+import Control.Concurrent.MVar (MVar, newMVar, newEmptyMVar, modifyMVar, modifyMVar_, readMVar, tryPutMVar)
 import Control.Concurrent.STM
 import GHC.Conc (getNumProcessors, setNumCapabilities)
 import Control.Exception (AsyncException(..), ErrorCall, SomeException, SomeAsyncException, fromException, evaluate, bracket, bracket_, catch, finally, handle, mask_, throwIO, try)
@@ -127,6 +128,9 @@ import qualified Cmedit.PageStrip as St
 import Cmedit.Pager (PagerDoc(..))
 import Cmedit.DirOverlay (DirDrv(..), newDirDrv, ThumbKey, dirThumbWants, dirThumbArrived, dirOverlay, padCentre)
 import Cmedit.DirView (DirEntry(..), Grid(..), dvShown, maxDirEntries)
+import qualified Cmedit.FileOps as FO
+import qualified Cmedit.FileCopy as FC
+import Cmedit.FileCopy (DeleteOutcome(..), deleteOnePath)
 import Cmedit.Thumb (Thumb(..), thumbnailFile)
 import qualified Cmedit.Pager as Pg
 import Cmedit.PageGlyph (PageGlyph)
@@ -285,6 +289,7 @@ runTui cfg cfgWarns files readOnly statsOnExit restoreFlag = do
     dirViewMtimes <- newIORef M.empty
     dirListGenRef <- newIORef (0, M.empty)
     openQueueRef  <- newIORef []
+    fileOpRef     <- newIORef Nothing
     annoDrv <- EditDrv <$> newIORef pixelMouseOff <*> newIORef False <*> newIORef Nothing
                        <*> newIORef emptyHoverDrv <*> newIORef Nothing <*> newIORef Nothing <*> newIORef Nothing
                        <*> newIORef Nothing <*> newIORef Nothing <*> newIORef (0, []) <*> newIORef Nothing <*> newTVarIO (0, OutDone)
@@ -293,7 +298,7 @@ runTui cfg cfgWarns files readOnly statsOnExit restoreFlag = do
                   lintGen lintFpRef lintAvRef lintRunRef
                   lintLastRef journalDir journalsRef journalFpRef journalWarnRef
                   journalLastRef journalRunRef journalGate stats jobsRef vecDrv imgDecRef reloadRef
-                  annoDrv termDrv dirDrv dirViewMtimes dirListGenRef openQueueRef
+                  annoDrv termDrv dirDrv dirViewMtimes dirListGenRef openQueueRef fileOpRef
     src       <- mkHandleSource stdin
     clickRef  <- newIORef (ClickState 0 (-1) (-1) 0)
     mainTid   <- myThreadId
@@ -321,7 +326,10 @@ runTui cfg cfgWarns files readOnly statsOnExit restoreFlag = do
         -- Always record the recents and the session (both with final cursor
         -- positions) and the find/replace history on the way out — including
         -- SIGTERM/SIGHUP.
-        `finally` (do closeAllTerms termDrv
+        `finally` (do -- first: a move or copy in flight stops cleanly (a
+                      -- Replace puts the original back) before the process ends
+                      stopFileOp drv
+                      closeAllTerms termDrv
                       edF <- readIORef editorRef
                       saveRecentFile (recentsForPersist edF)
                       stamp <- persistSession edF
@@ -1081,6 +1089,10 @@ data Drv = Drv
   , drvOpenQueue  :: !(IORef [FilePath])
       -- ^ Remaining paths queued by 'EffOpenMany', opened sequentially as
       --   each previous load settles so async 'JLoad' jobs do not cancel each other.
+  , drvFileOpCancel :: !(IORef (Maybe (Int, IORef Bool, MVar ())))
+      -- ^ The running move or copy (plan 0049): its run number, the flag
+      --   its job polls between steps and chunks ('EffCancelFileOp' sets it),
+      --   and a signal filled when the job has ended ('stopFileOp' waits).
   }
 
 -- | The driver's half of image edit mode (the model is "Cmedit.ImageEdit").
@@ -1291,6 +1303,7 @@ data JobKind = JSearch | JDefs | JQuickOpen | JLoad | JReplace | JJournal
              | JStripTile !Int -- ^ One band of a page for the PDF fit-width layout (several slots run at once).
              | JDirList        -- ^ Async folder view directory listing (at most one in flight; latest wins).
              | JDirThumb !Int  -- ^ A folder view thumbnail (several slots run at once).
+             | JFileOp         -- ^ A move or copy of files (plan 0049; one at a time, cancelled cooperatively).
              | JPdfGlyphs  -- ^ A PDF page's positioned characters, for the select tool.
              | JReload     -- ^ An automatic reload's read of a file that changed on disk.
              | JImgExport  -- ^ An edited picture flattened and encoded (Save, Save As, Copy Image).
@@ -1558,6 +1571,10 @@ data SearchMsg
       -- ^ An async folder-view listing finished: generation, path, entries,
       --   directory mtime, and @Just expSel@ if the folder should be revealed
       --   in the explorer provided the explorer's selection is still @expSel@.
+  | SMFileOpProgress !Int !FO.Progress
+      -- ^ A move or copy's progress (run number; throttled by the job).
+  | SMFileOpDone !Int !FO.Plan !FO.OpReport
+      -- ^ A move or copy finished, was cancelled, or failed item by item.
   | SMDirThumb !ThumbKey !(Maybe BS.ByteString)
       -- ^ A folder view thumbnail, padded to its box (Nothing: the file has
       --   none it can show, so its icon stays).
@@ -1703,9 +1720,12 @@ eventLoop editorRef prevRef titleRef q drv _src = do
       -- Animate only when something is visibly moving: a file load spinner, a
       -- running search whose panel is on screen, or the About-box wordmark
       -- (which ticks faster, and stops re-arming once it has settled).
+      -- A file drag held near the top or the bottom of the folder view's grid
+      -- scrolls it on the same timer (plan 0049).
       mtick <- keepTimer tickRef $
                  if isJust (edLoading ed0) || (searchRunning ed0 && searchViewActive ed0)
                    then Just spinnerDelayUs
+                   else if dragScrolling ed0 then Just dragScrollUs
                    else if aboutAnimating ed0 then Just aboutTickUs else Nothing
       -- A separate timer steps an animated image when the editor drives the
       -- animation (half-block cells or a sixel placement; a kitty terminal
@@ -1792,8 +1812,9 @@ eventLoop editorRef prevRef titleRef q drv _src = do
             -- A lint result for the active file, or fresh availability while the
             -- settings dialog is open, must repaint even when no panel is shown.
             let lintRepaint = any (lintAffectsView ed) msgs
+                fileOpMsg = any isFileOpMsg msgs
             when (searchViewActive ed || edFocus ed == FDefPick || edFocus ed == FQuickOpen
-                    || lintRepaint || ctlWaited) $
+                    || lintRepaint || ctlWaited || fileOpMsg) $
               renderNow drv editorRef prevRef titleRef
             -- Detection completing (SMLintAvail) changes the fingerprint, which
             -- arms the initial lint for a file opened before any keystroke.
@@ -1804,7 +1825,7 @@ eventLoop editorRef prevRef titleRef q drv _src = do
         -- Advance the spinner(s) / About animation one frame.
         Tick -> do
           writeIORef tickRef Nothing
-          modifyIORef' editorRef (tickLoading . searchTick . tickAbout)
+          modifyIORef' editorRef (dragTick . tickLoading . searchTick . tickAbout)
           renderNow drv editorRef prevRef titleRef
           armIdle >>= loop pollT mlint mjour
         -- Advance the animated image one frame ('tickImage' re-checks that
@@ -2128,6 +2149,11 @@ eventLoop editorRef prevRef titleRef q drv _src = do
                    else pure ed1
           writeIORef editorRef ed2
       SMDirThumb k res -> dirThumbArrived (drvDir drv) k res
+      SMFileOpProgress gen p -> modifyIORef' editorRef (fileOpProgress gen p)
+      SMFileOpDone gen pl rep -> do
+        ed <- readIORef editorRef
+        ed' <- fileOpSettled drv gen pl rep ed
+        writeIORef editorRef ed'
       SMImgDecoded w res -> do
         atomicModifyIORef' (drvImgDecode drv) (\cur -> (if cur == Just w then Nothing else cur, ()))
         modifyIORef' editorRef (imageRedecoded w res)
@@ -2607,6 +2633,153 @@ refreshExplorerDir drv dir ed0 = do
       recordDirMtime drv dir
       entries <- listEntries dir
       pure (explorerLoaded dir entries ed)
+
+-- | A drag's auto-scroll: one tile row per tick while it is held at an edge.
+dragScrollUs :: Int
+dragScrollUs = 150000
+
+isFileOpMsg :: SearchMsg -> Bool
+isFileOpMsg m = case m of
+  SMFileOpProgress {} -> True
+  SMFileOpDone {} -> True
+  _ -> False
+
+-- | Look at a paste's destination for 'fileOpPlanned': its names, what
+-- each clashing one is, and each source's kind (links count as files: they
+-- travel as links). The destination is canonicalised, and the refusal of a
+-- folder into itself is checked again on canonical paths, so a link to a
+-- folder inside a source cannot slip one into itself.
+planFileOp :: FO.OpMode -> [FilePath] -> FilePath -> IO (Either String FO.Plan)
+planFileOp mode srcs0 dest0 = do
+  dest <- canonicalizeSafe dest0
+  srcs <- forM srcs0 $ \p -> do
+    d <- canonicalizeSafe (takeDirectory p)
+    pure (d </> takeFileName p)
+  isDir <- either (const False) id <$> trySync (doesDirectoryExist dest)
+  if not isDir then pure (Left (takeFileName dest ++ " is not a folder")) else
+    case FO.pasteRefusal mode srcs dest of
+      Just why -> pure (Left why)
+      Nothing -> do
+        names <- either (const []) id <$> trySync (listDirectory dest)
+        let existing = Set.fromList names
+        kinds <- forM srcs $ \p -> do
+          k <- statKind p
+          pure (p, k)
+        clashKinds <- forM [ n | (p, Just _) <- kinds, let n = takeFileName p, Set.member n existing ] $ \n -> do
+          k <- statKind (dest </> n)
+          pure (n, fromMaybe FO.KFile k)
+        let kindOf n = fromMaybe FO.KFile (lookup n clashKinds)
+        pure (Right (FO.buildPlan mode dest existing kindOf kinds))
+  where
+    statKind p = do
+      l <- trySync (pathIsSymbolicLink p)
+      case l of
+        Right True -> pure (Just FO.KFile)
+        Right False -> do
+          st <- statEntry p
+          pure $ case st of
+            Nothing -> Nothing
+            Just EntryDir -> Just FO.KDir
+            Just _ -> Just FO.KFile
+        Left _ -> pure Nothing
+
+-- | Start an answered plan as background run @gen@: one 'JFileOp' job
+-- (never two: the hub refuses a paste while one runs), progress posted at
+-- most every 'fileOpProgressUs', the result always posted, even when the
+-- job dies, so the status line cannot stay on "Moving…".
+runFileOp :: Drv -> Int -> FO.Plan -> IO ()
+runFileOp drv gen pl = do
+  flag <- newIORef False
+  ended <- newEmptyMVar
+  writeIORef (drvFileOpCancel drv) (Just (gen, flag, ended))
+  lastPost <- newIORef (0 :: Double)
+  let steps = FO.finalSteps pl
+      skipped = FO.plSkipped pl + length [ () | it <- FO.plItems pl, FO.piRes it == FO.RSkip ]
+      post m = atomically (writeTQueue (drvSearchQ drv) m)
+      progress p = do
+        now <- getMonotonicTime
+        t0 <- readIORef lastPost
+        when (now - t0 >= fileOpProgressSecs) $ do
+          writeIORef lastPost now
+          post (SMFileOpProgress gen p)
+      env = FC.defaultEnv { FC.envRename = renamePath, FC.envCancel = readIORef flag, FC.envProgress = progress }
+      missing = [ (p, FO.IOFailed "no longer exists") | p <- FO.plMissing pl ]
+      finish res cancelled left = post (SMFileOpDone gen pl (FO.OpReport (FO.plMode pl) (FO.plDest pl)
+                                                               (res ++ missing) skipped cancelled left))
+  -- the first progress line only after a moment: a small paste never flashes one
+  t <- getMonotonicTime
+  writeIORef lastPost (t - fileOpProgressSecs + fileOpFirstSecs)
+  startJob drv JFileOp $ (do
+    r <- try (FC.runSteps env (FO.plMode pl) steps)
+    case r of
+      Right (res, cancelled, left) -> finish res cancelled left
+      Left e -> do
+        finish [ (FO.stSrc st, FO.IOFailed (takeWhile (/= '\n') (show (e :: SomeException)))) | st <- steps ] False []
+        throwIO e)
+    `finally` tryPutMVar ended ()
+
+-- | On the way out (a quit, SIGTERM, SIGHUP): ask a running move or copy
+-- to stop and wait for it, at most 'fileOpStopWaitUs'. Cancellation is
+-- checked every chunk, so a copy stops within a moment and a Replace in
+-- flight puts the original back; only a delete already under way (the
+-- aside after a finished Replace, a source after a cross-device move) can
+-- outlast the wait.
+stopFileOp :: Drv -> IO ()
+stopFileOp drv = do
+  cur <- readIORef (drvFileOpCancel drv)
+  case cur of
+    Nothing -> pure ()
+    Just (_, flag, ended) -> do
+      writeIORef flag True
+      _ <- timeout fileOpStopWaitUs (readMVar ended)
+      pure ()
+
+fileOpStopWaitUs :: Int
+fileOpStopWaitUs = 10000000
+
+fileOpProgressSecs, fileOpFirstSecs :: Double
+fileOpProgressSecs = 0.1
+fileOpFirstSecs = 0.3
+
+-- | A run finished: folders it touched are re-listed (folder views and the
+-- explorer), open documents and folder views follow what moved (so a save
+-- writes to the new place), search results drop what left, what landed is
+-- selected in a folder view showing the destination, and the hub reports.
+fileOpSettled :: Drv -> Int -> FO.Plan -> FO.OpReport -> Editor -> IO Editor
+fileOpSettled drv gen pl rep ed0
+  | maybe True ((/= gen) . forGen) (edFileOp ed0) = pure ed0
+  | otherwise = do
+      cur <- readIORef (drvFileOpCancel drv)
+      when (fmap (\(g, _, _) -> g) cur == Just gen) $ writeIORef (drvFileOpCancel drv) Nothing
+      let done = [ (src, dst) | (src, FO.IODone dst) <- FO.orResults rep ]
+          moved = if FO.orMode rep == FO.OpMove then done else []
+          dest = FO.plDest pl
+          -- what a Replace deleted: the destinations of replacing items that landed
+          replacing = Set.fromList [ FO.stSrc st | st <- FO.finalSteps pl, FO.stReplace st ]
+          replaced = [ dst | (src, dst) <- done, Set.member src replacing ]
+          -- their open documents, found before the moved ones take paths
+          stale = replacedDocIds replaced ed0
+      -- documents (and folder views) follow what moved; then the replaced
+      -- files' documents are settled (no two documents share a path)
+      let ed1a = foldl' (\e (src, dst) -> renamePaths src dst e) ed0 moved
+          (ed1, untitled) = settleReplacedDocs stale ed1a
+          ed2 = pruneDirSearchPaths (map fst moved) ed1
+          dirs = Set.toList (Set.fromList (dest : map (takeDirectory . fst) moved))
+      ed3 <- foldM (\e d -> refreshExplorerDir drv d e) ed2 dirs
+      -- folder views that now show a moved folder (or one inside it)
+      let movedDirs = [ dst | (_, dst) <- moved ]
+          views = [ p | p <- dirViewPaths ed3, any (`FO.sameOrUnder` p) movedDirs, p `notElem` dirs ]
+      ed4 <- foldM (\e d -> refreshExplorerDir drv d e) ed3 views
+      let landed = map snd done
+          ed5 = selectPathsInDirView dest landed ed4
+          ed6 = case landed of
+                  (p : _) | edFocus ed5 == FExplorer || isNothing (edDirView ed5) -> selectInExplorer p ed5
+                  _ -> ed5
+      let note | untitled == 0 = ""
+               | untitled == 1 = "; the replaced file's unsaved edits are kept in an untitled document"
+               | otherwise = "; the replaced files' unsaved edits are kept in " ++ show untitled ++ " untitled documents"
+          msg = either (Left . (++ note)) (Right . (++ note)) (FO.opReportText rep)
+      pure (fileOpFinished gen msg ed6)
 
 -- How many "-copy" names Duplicate tries before giving up.
 maxDuplicateTries :: Int
@@ -3172,6 +3345,24 @@ perform drv eff ed = case eff of
                    (renamePaths old cnew ed2))))
 
   EffDeletePath path   -> deletePaths drv [path] ed
+
+  -- Moving and copying files (plan 0049). The plan looks at the
+  -- destination (a listing and a stat per clash: cheap, so inline); the run
+  -- is a background job reporting progress and its result over the queue.
+  EffPlanFileOp mode srcs dest fromClip -> do
+    r <- planFileOp mode srcs dest
+    case r of
+      Left why -> pure ed { edStatus = T.pack why }
+      Right pl -> let (ed1, effs) = fileOpPlanned pl fromClip ed in performEffects drv effs ed1
+  EffRunFileOp gen pl -> do
+    runFileOp drv gen pl
+    pure ed
+  EffCancelFileOp gen -> do
+    cur <- readIORef (drvFileOpCancel drv)
+    case cur of
+      Just (g, flag, _) | g == gen -> writeIORef flag True
+      _ -> pure ()
+    pure ed
   EffDeletePaths paths -> deletePaths drv paths ed
 
   -- Duplicate a file beside itself under the first free "-copy" name. Only a
@@ -6034,45 +6225,6 @@ asyncThresholdFor path = do
              , sniffImage bs == Just "JPEG" && (px > jpegAsyncPixels || scans > 1) -> -1
              | isJust (sniffImage bs) || Pdf.sniffPdf bs || Z.zipMagic bs -> imageAsyncBytes
     _ -> asyncThresholdBytes
-
--- | Outcome of deleting one path on disk.
-data DeleteOutcome
-  = DelOk
-  | DelMissing
-  | DelErr !String
-  deriving (Eq, Show)
-
--- | Delete a single path safely: symlinks (to files, to directories, or
--- broken) are unlinked directly with 'removeFile' and never followed or
--- recursed into; missing paths are reported as 'DelMissing' rather than a
--- generic IO failure; async exceptions pass through via 'trySync'.
-deleteOnePath :: FilePath -> IO DeleteOutcome
-deleteOnePath path = do
-  isLink <- trySync (pathIsSymbolicLink path)
-  case isLink of
-    Left err
-      | isNotFound err -> pure DelMissing
-      | otherwise      -> pure (DelErr (fsOpError err))
-    Right True -> do
-      r <- trySync (removeFile path)
-      pure $ case r of
-        Right () -> DelOk
-        Left err | isNotFound err -> DelMissing
-                 | otherwise      -> DelErr (fsOpError err)
-    Right False -> do
-      isDir <- trySync (doesDirectoryExist path)
-      case isDir of
-        Left err
-          | isNotFound err -> pure DelMissing
-          | otherwise      -> pure (DelErr (fsOpError err))
-        Right d -> do
-          r <- trySync (if d then removeDirectoryRecursive path else removeFile path)
-          pure $ case r of
-            Right () -> DelOk
-            Left err | isNotFound err -> DelMissing
-                     | otherwise      -> DelErr (fsOpError err)
-  where
-    isNotFound e = maybe False isDoesNotExistError (fromException e)
 
 -- | Format the outcome of deleting one or more snapshotted paths. Returns
 -- @Right msg@ when all succeeded, or @Left err@ (for 'setError') when any

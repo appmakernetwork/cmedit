@@ -50,6 +50,7 @@ import XmlNsSpec (xmlNsSpec)
 import IconsSpec (iconsSpec)
 import ThumbSpec (thumbSpec)
 import DirViewSpec (dirViewSpec)
+import FileOpsSpec (fileOpsSpec)
 import DocLayoutSpec (docLayoutSpec)
 import DocxDrawSpec (docxDrawSpec)
 import DocxChartSpec (docxChartSpec)
@@ -767,7 +768,7 @@ main = do
         Just cm | (CtxItem _ _ a : _) <- drop (cxSel cm) (cxEntries cm) -> Just a
         _ -> Nothing
       ctxDown e = fst (update (KArrow DDown noMods) e)
-  checkEq "context Down skips the separator" (ctxSelAct (ctxDown edCtx)) (Just CxNew)
+  checkEq "context Down skips the separator" (ctxSelAct (ctxDown edCtx)) (Just CxFileCut)
   checkEq "context Up wraps to the last row"
           (ctxSelAct (fst (update (KArrow DUp noMods) edCtx))) (Just CxCopyRelPath)
   -- Walk to a given action with Down, then Enter.
@@ -10497,6 +10498,7 @@ main = do
   iconsSpec check
   thumbSpec check
   dirViewSpec check
+  fileOpsSpec check
   docLayoutSpec check
   docxDrawSpec check
   docxChartSpec check

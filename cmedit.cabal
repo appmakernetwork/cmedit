@@ -107,6 +107,8 @@ library
                       Cmedit.Xml
                       Cmedit.DirView
                       Cmedit.DirOverlay
+                      Cmedit.FileOps
+                      Cmedit.FileCopy
                       Cmedit.Icons
                       Cmedit.Thumb
                       Cmedit.Geom

@@ -35,6 +35,30 @@ capability replies of pty_imageedit.py) and checks:
      repaints only the menu sixel, and Esc returns damage that re-sends
      the tiles underneath with no pixels left outside the grid.
 
+Moving files (plan 0049, docs/plans/incomplete/0049-folder-view-flow.md):
+
+  cutpaste: kitty; Ctrl+X uploads the tile's faded picture and says "cut";
+     Ctrl+V in alpha moves the file on disk, shows it, says "Moved"; a
+     second Ctrl+V has nothing to paste.
+  copydup: Ctrl+C, Ctrl+V twice in the same folder makes notes-copy.md and
+     notes-copy2.md, the newest selected.
+  clash: a taken name raises the clash dialog; Cancel keeps both files,
+     Replace (second time) replaces; no part or set-aside files remain.
+  drag_tile / drag_sixel: a press-and-drag onto the alpha tile says "Move
+     ... to alpha" (sixel: the target tile is re-sent) and the release moves.
+  drag_crumb: inside alpha, a drag onto the "proj" crumb moves a file up.
+  drag_copy: Esc mid-drag cancels; Ctrl held at the release copies.
+  explorer_paste: a folder-view cut pasted with the explorer's "Paste into
+     Folder", an explorer Ctrl+X pasted in the folder view, and a tile
+     dropped on an explorer folder row.
+  cut_sixel: sixel; cutting and Esc (un-cut) each re-send the tile, and no
+     sixel pixels are left outside the grid.
+  progress_cancel: a 4 GB sparse file copy shows "Copying ... of 4.0 GB —
+     Esc to cancel"; Esc cancels and leaves nothing behind.
+  quit_replace: in the middle of a Replace (4 GB onto alpha/huge.bin),
+     Ctrl+Q asks first and Stop and Quit exits; SIGTERM exits too; either
+     way the original is intact and no working file is left.
+
 Scenarios that find tiles by their label text run with folder-font =
 terminal; with CMeDit Fine the labels are pictures.
 
@@ -882,6 +906,461 @@ def scenario_multiopen_async():
         shutil.rmtree(home, ignore_errors=True)
 
 
+# ------------------------------------------------ moving files (plan 0049)
+
+def fo_folder(home):
+    """proj/ with alpha/ (inner.txt), notes.md and a PNG."""
+    d = os.path.join(home, "proj")
+    os.makedirs(os.path.join(d, "alpha"))
+    with open(os.path.join(d, "alpha", "inner.txt"), "w") as f:
+        f.write("inside\n")
+    with open(os.path.join(d, "notes.md"), "w") as f:
+        f.write("# Notes\n")
+    PILImage.new("RGB", (300, 200), (40, 160, 40)).save(os.path.join(d, "small.png"))
+    return d
+
+
+def fo_start(home, d, reply=None):
+    terminal_font(home)
+    s = run_session(home, [d], reply or ie.KITTY_REPLY)
+    check(s.until(lambda: has(s, "notes.md") and has(s, "Search"), 20),
+          "the folder view never showed")
+    ie.wait_quiet(s, 0.8)
+    return s
+
+
+def status(s):
+    return "".join(s.screen.grid[ROWS - 2])
+
+
+def sgr(s, b, pos, release=False):
+    x, y = pos
+    s.send(b"\x1b[<%d;%d;%d%s" % (b, x, y, b"m" if release else b"M"))
+
+
+def click_at(s, pos, mods=0):
+    sgr(s, 0 + mods, pos)
+    sgr(s, 0 + mods, pos, True)
+    s.pump(0.2)
+
+
+def drag(s, a, b, ctrl_release=False, steps=3):
+    """Press at a, move (button held: SGR 32) in a few steps to b, release
+    there (with the Ctrl bit 16 when asked)."""
+    sgr(s, 0, a)
+    s.pump(0.05)
+    for k in range(1, steps + 1):
+        x = a[0] + (b[0] - a[0]) * k // steps
+        y = a[1] + (b[1] - a[1]) * k // steps
+        sgr(s, 32 + (16 if ctrl_release else 0), (x, y))
+        s.pump(0.05)
+
+
+def release(s, b, ctrl=False):
+    sgr(s, 16 if ctrl else 0, b, True)
+    s.pump(0.3)
+
+
+def grid_crumb(s, name):
+    """The breadcrumb in the folder view's header row (right of the panel)."""
+    row = s.screen.grid[1]
+    line = "".join(row)
+    x = line.find(name, 31)
+    return (x + 2, 2) if x >= 0 else None
+
+
+def scenario_cutpaste():
+    """Ctrl+X on a tile (a faded picture is uploaded for it), into alpha,
+    Ctrl+V: the file moves on disk, the view shows it, the status says so."""
+    home = new_home()
+    s = None
+    try:
+        d = fo_folder(home)
+        s = fo_start(home, d)
+        pos = tile_label(s, "notes.md")
+        check(pos, "no notes.md tile")
+        click_at(s, pos)
+        mark = len(s.raw)
+        key(s, b"\x18", 0.4)                     # Ctrl+X
+        check(s.until(lambda: "cut" in status(s), 3), "no 'cut' status: %r" % status(s).strip())
+        check(s.until(lambda: uploads(s, mark), 3), "the cut tile's faded picture was not uploaded")
+        # into alpha by double click, paste there
+        a = tile_label(s, "alpha")
+        click_at(s, a)
+        sgr(s, 0, a); sgr(s, 0, a, True)
+        check(s.until(lambda: has(s, "inner.txt"), 5), "did not go into alpha")
+        ie.wait_quiet(s, 0.4)
+        key(s, b"\x16", 0.6)                     # Ctrl+V
+        target = os.path.join(d, "alpha", "notes.md")
+        check(s.until(lambda: os.path.exists(target), 5), "notes.md was not moved")
+        check(not os.path.exists(os.path.join(d, "notes.md")), "the source is still there")
+        check(s.until(lambda: tile_label(s, "notes.md"), 5), "the view does not show the moved file")
+        check(s.until(lambda: "Moved" in status(s), 3), "no 'Moved' status: %r" % status(s).strip())
+        # the cut is used up: a second paste has nothing to paste
+        key(s, b"\x16", 0.4)
+        check(s.until(lambda: "Nothing to paste" in status(s), 3), "a cut pasted twice")
+        print("  cut in proj, pasted in alpha: moved, shown, status %r" % status(s).strip()[:50])
+    except Exception:
+        if s:
+            dump(s)
+        raise
+    finally:
+        if s:
+            s.close()
+        shutil.rmtree(home, ignore_errors=True)
+
+
+def scenario_copydup():
+    """Ctrl+C then Ctrl+V in the same folder makes a -copy; again, -copy2."""
+    home = new_home()
+    s = None
+    try:
+        d = fo_folder(home)
+        s = fo_start(home, d)
+        click_at(s, tile_label(s, "notes.md"))
+        key(s, b"\x03", 0.3)                     # Ctrl+C
+        check(s.until(lambda: "copied" in status(s), 3), "no 'copied' status")
+        key(s, b"\x16", 0.6)
+        check(s.until(lambda: os.path.exists(os.path.join(d, "notes-copy.md")), 5), "no notes-copy.md")
+        key(s, b"\x16", 0.6)
+        check(s.until(lambda: os.path.exists(os.path.join(d, "notes-copy2.md")), 5), "a copy is not pasteable twice")
+        check(os.path.exists(os.path.join(d, "notes.md")), "the original went")
+        check(s.until(lambda: tile_label(s, "notes-copy2"), 5), "the view does not show the copy")
+        check(s.until(lambda: "4/6" in status(s), 3), "the new copy is not selected: %r" % status(s).strip())
+        print("  duplicates: notes-copy.md, notes-copy2.md")
+    except Exception:
+        if s:
+            dump(s)
+        raise
+    finally:
+        if s:
+            s.close()
+        shutil.rmtree(home, ignore_errors=True)
+
+
+def scenario_clash():
+    """A paste onto a taken name asks: Keep Both, Replace, Skip, Cancel.
+    Cancel keeps everything; Replace overwrites; the source goes."""
+    home = new_home()
+    s = None
+    try:
+        d = fo_folder(home)
+        with open(os.path.join(d, "alpha", "notes.md"), "w") as f:
+            f.write("old notes\n")
+        s = fo_start(home, d)
+        click_at(s, tile_label(s, "notes.md"))
+        key(s, b"\x18", 0.3)
+        a = tile_label(s, "alpha")
+        click_at(s, a)
+        sgr(s, 0, a); sgr(s, 0, a, True)
+        check(s.until(lambda: has(s, "inner.txt"), 5), "did not go into alpha")
+        ie.wait_quiet(s, 0.4)
+        key(s, b"\x16", 0.5)
+        check(s.until(lambda: has(s, "already exists") and has(s, "Keep Both") and has(s, "Replace"), 5),
+              "no clash dialog")
+        key(s, ESC, 0.4)                          # Cancel
+        check(s.until(lambda: "nothing was moved" in status(s), 3), "Cancel did not say so: %r" % status(s).strip())
+        check(open(os.path.join(d, "alpha", "notes.md")).read() == "old notes\n", "Cancel changed the file")
+        key(s, b"\x16", 0.5)                      # the cut is still there
+        check(s.until(lambda: has(s, "Keep Both"), 5), "no clash dialog the second time")
+        key(s, RIGHT, 0.2)                        # Keep Both -> Replace
+        key(s, ENTER, 0.6)
+        check(s.until(lambda: not os.path.exists(os.path.join(d, "notes.md")), 5), "Replace did not move")
+        check(open(os.path.join(d, "alpha", "notes.md")).read() == "# Notes\n", "Replace did not replace")
+        check(not any(n.startswith(".") for n in os.listdir(os.path.join(d, "alpha"))),
+              "left a part or set-aside file: %r" % os.listdir(os.path.join(d, "alpha")))
+        print("  clash: Cancel kept both, Replace replaced")
+    except Exception:
+        if s:
+            dump(s)
+        raise
+    finally:
+        if s:
+            s.close()
+        shutil.rmtree(home, ignore_errors=True)
+
+
+def scenario_drag_tile(reply=None, label="kitty"):
+    """Drag notes.md onto the alpha tile: the target is highlighted (status
+    says what a drop does) and the drop moves the file."""
+    home = new_home()
+    s = None
+    try:
+        d = fo_folder(home)
+        s = fo_start(home, d, reply)
+        src = tile_label(s, "notes.md")
+        dst = tile_label(s, "alpha")
+        check(src and dst, "tiles not found")
+        mark = len(s.raw)
+        drag(s, src, dst)
+        check(s.until(lambda: "Move" in status(s) and "alpha" in status(s), 3),
+              "no drop status over alpha: %r" % status(s).strip())
+        ie.wait_quiet(s, 0.3)
+        if reply == ie.SIXEL_REPLY:
+            check(SIXEL.search(s.raw, mark), "the drop target's tile was not repainted (sixel)")
+        release(s, dst)
+        target = os.path.join(d, "alpha", "notes.md")
+        check(s.until(lambda: os.path.exists(target), 5), "the drop did not move notes.md")
+        check(s.until(lambda: not tile_label(s, "notes.md"), 5), "notes.md still shows in proj")
+        print("  %s: dragged onto alpha, moved" % label)
+    except Exception:
+        if s:
+            dump(s)
+        raise
+    finally:
+        if s:
+            s.close()
+        shutil.rmtree(home, ignore_errors=True)
+
+
+def scenario_drag_sixel():
+    scenario_drag_tile(ie.SIXEL_REPLY, "sixel")
+
+
+def scenario_drag_crumb():
+    """In alpha, drag inner.txt onto the 'proj' breadcrumb: it moves up."""
+    home = new_home()
+    s = None
+    try:
+        d = fo_folder(home)
+        s = fo_start(home, d)
+        a = tile_label(s, "alpha")
+        click_at(s, a)
+        sgr(s, 0, a); sgr(s, 0, a, True)
+        check(s.until(lambda: tile_label(s, "inner.txt"), 5), "did not go into alpha")
+        ie.wait_quiet(s, 0.5)
+        src = tile_label(s, "inner.txt")
+        crumb = grid_crumb(s, "proj")
+        check(crumb, "no proj crumb in the header: %r" % "".join(s.screen.grid[1]))
+        drag(s, src, crumb)
+        check(s.until(lambda: "Move" in status(s) and "proj" in status(s), 3),
+              "no drop status over the crumb: %r" % status(s).strip())
+        release(s, crumb)
+        check(s.until(lambda: os.path.exists(os.path.join(d, "inner.txt")), 5), "the crumb drop did not move it up")
+        check(not os.path.exists(os.path.join(d, "alpha", "inner.txt")), "the source is still in alpha")
+        print("  dragged onto the proj crumb: moved up")
+    except Exception:
+        if s:
+            dump(s)
+        raise
+    finally:
+        if s:
+            s.close()
+        shutil.rmtree(home, ignore_errors=True)
+
+
+def scenario_drag_copy():
+    """Ctrl held at the release copies; Esc mid-drag cancels."""
+    home = new_home()
+    s = None
+    try:
+        d = fo_folder(home)
+        s = fo_start(home, d)
+        src = tile_label(s, "notes.md")
+        dst = tile_label(s, "alpha")
+        drag(s, src, dst)
+        key(s, ESC, 0.3)
+        check(s.until(lambda: "cancelled" in status(s), 3), "Esc did not cancel the drag")
+        release(s, dst)
+        ie.wait_quiet(s, 0.5)
+        check(not os.path.exists(os.path.join(d, "alpha", "notes.md")), "a cancelled drag moved the file")
+        drag(s, src, dst, ctrl_release=True)
+        check(s.until(lambda: "Copy" in status(s), 3), "no Copy status with Ctrl: %r" % status(s).strip())
+        release(s, dst, ctrl=True)
+        check(s.until(lambda: os.path.exists(os.path.join(d, "alpha", "notes.md")), 5), "Ctrl-drop did not copy")
+        check(os.path.exists(os.path.join(d, "notes.md")), "Ctrl-drop moved instead of copying")
+        print("  Esc cancelled a drag; Ctrl-drop copied")
+    except Exception:
+        if s:
+            dump(s)
+        raise
+    finally:
+        if s:
+            s.close()
+        shutil.rmtree(home, ignore_errors=True)
+
+
+def scenario_explorer_paste():
+    """Cut in the folder view, paste in the explorer (on alpha's row); cut in
+    the explorer, paste in the folder view; drop on an explorer row."""
+    home = new_home()
+    s = None
+    try:
+        d = fo_folder(home)
+        os.makedirs(os.path.join(d, "beta"))
+        s = fo_start(home, d)
+        click_at(s, tile_label(s, "notes.md"))
+        key(s, b"\x18", 0.3)
+        # right-click alpha's row in the explorer: Paste into Folder
+        row = explorer_cell(s, "alpha")
+        check(row, "alpha not in the explorer")
+        s.send(b"\x1b[<2;%d;%dM\x1b[<2;%d;%dm" % (row[0], row[1], row[0], row[1]))
+        check(s.until(lambda: has(s, "Paste into Folder"), 3), "the explorer's menu has no Paste into Folder")
+        pc = find_cell(s, "Paste into Folder")
+        click_at(s, (pc[0] + 1, pc[1]))
+        check(s.until(lambda: os.path.exists(os.path.join(d, "alpha", "notes.md")), 5),
+              "pasting in the explorer did not move the folder view's cut")
+        # explorer: select small.png with the keys, cut, paste in the folder view
+        # the right click left the keys with the explorer
+        for _ in range(8):
+            key(s, b"\x1b[B", 0.1)           # Down to the last row, small.png
+        key(s, b"\x18", 0.3)                 # Ctrl+X in the explorer
+        check(s.until(lambda: "cut" in status(s) and "small.png" in status(s), 3),
+              "Ctrl+X in the explorer did not cut small.png: %r" % status(s).strip())
+        cutname = "small.png"
+        key(s, ESC, 0.2)                     # keys back to the folder view
+        b = tile_label(s, "beta")
+        click_at(s, b)
+        sgr(s, 0, b); sgr(s, 0, b, True)
+        check(s.until(lambda: has(s, "0 folders, 0 files"), 5), "did not go into beta")
+        key(s, b"\x16", 0.6)
+        check(s.until(lambda: os.path.exists(os.path.join(d, "beta", "small.png")), 5),
+              "the explorer's cut did not paste in the folder view (status %r, cut %r)" % (status(s).strip(), cutname))
+        # drag from the folder view onto an explorer folder row
+        key(s, BS, 0.5)                      # back up to proj
+        check(s.until(lambda: tile_label(s, "alpha"), 5), "Backspace did not go up")
+        ie.wait_quiet(s, 0.4)
+        with open(os.path.join(d, "drag.txt"), "w") as f:
+            f.write("x\n")
+        key(s, b"\x1b[15~", 0.6)             # F5 refresh
+        check(s.until(lambda: tile_label(s, "drag.txt"), 5), "drag.txt not listed")
+        src = tile_label(s, "drag.txt")
+        row = explorer_cell(s, "beta")
+        drag(s, src, row)
+        check(s.until(lambda: "beta" in status(s), 3), "no drop status over the explorer row: %r" % status(s).strip())
+        release(s, row)
+        check(s.until(lambda: os.path.exists(os.path.join(d, "beta", "drag.txt")), 5),
+              "the drop on the explorer row did not move drag.txt")
+        print("  folder view -> explorer paste, explorer -> folder view paste, drop on an explorer row")
+    except Exception:
+        if s:
+            dump(s)
+        raise
+    finally:
+        if s:
+            s.close()
+        shutil.rmtree(home, ignore_errors=True)
+
+
+def scenario_cut_sixel():
+    """sixel: cutting a tile re-sends it (faded); Esc calls the cut off and
+    re-sends it again."""
+    home = new_home()
+    s = None
+    try:
+        d = fo_folder(home)
+        s = fo_start(home, d, ie.SIXEL_REPLY)
+        click_at(s, tile_label(s, "small.png"))
+        ie.wait_quiet(s, 0.6)
+        mark = len(s.raw)
+        key(s, b"\x18", 0.4)
+        check(s.until(lambda: SIXEL.search(s.raw, mark), 3), "cutting did not re-send the tile")
+        ie.wait_quiet(s, 0.4)
+        mark2 = len(s.raw)
+        key(s, ESC, 0.4)
+        check(s.until(lambda: "Cut cancelled" in status(s), 3), "Esc did not cancel the cut")
+        check(s.until(lambda: SIXEL.search(s.raw, mark2), 3), "un-cutting did not re-send the tile")
+        covered, _ = ie.sixel_cells(bytes(s.raw), ROWS, COLS)
+        bad = [c for c in covered if c[0] < 3 or c[0] >= ROWS - 2]
+        check(not bad, "sixel pixels outside the grid: %r" % sorted(bad)[:6])
+        print("  sixel: cut and uncut re-sent the tile")
+    except Exception:
+        if s:
+            dump(s)
+        raise
+    finally:
+        if s:
+            s.close()
+        shutil.rmtree(home, ignore_errors=True)
+
+
+def scenario_progress_cancel():
+    """A big copy runs in the background with progress on the status line;
+    the editor keeps answering keys; Esc cancels it and leaves no part file."""
+    home = new_home()
+    s = None
+    try:
+        d = fo_folder(home)
+        with open(os.path.join(d, "huge.bin"), "wb") as f:
+            f.truncate(4 * 1024 * 1024 * 1024)    # sparse: reads are cheap, writes are not
+        s = fo_start(home, d)
+        click_at(s, tile_label(s, "huge.bin"))
+        key(s, b"\x03", 0.2)
+        key(s, b"\x16", 0.1)
+        check(s.until(lambda: "of 4.0 GB" in status(s) and "Esc to cancel" in status(s), 5),
+              "no progress with a byte count on the status line: %r" % status(s).strip())
+        p1 = status(s).strip()
+        key(s, ESC, 0.3)
+        check(s.until(lambda: "Cancelled" in status(s), 10), "Esc did not cancel: %r" % status(s).strip())
+        ie.wait_quiet(s, 0.6)
+        left = [n for n in os.listdir(d) if n not in ("alpha", "notes.md", "small.png", "huge.bin")]
+        check(not left, "a cancelled copy left files: %r" % left)
+        print("  progress %r, then %r" % (p1[12:70], status(s).strip()[12:60]))
+    except Exception:
+        if s:
+            dump(s)
+        raise
+    finally:
+        if s:
+            s.close()
+        shutil.rmtree(home, ignore_errors=True)
+
+
+def scenario_quit_replace():
+    """Quitting in the middle of a Replace puts the original back: copy a
+    4 GB sparse file onto alpha/huge.bin, choose Replace, and while it copies
+    (1) Ctrl+Q asks first, Stop and Quit exits; (2) SIGTERM exits. Either
+    way alpha/huge.bin is the original and no part or set-aside file is
+    left."""
+    import signal as _signal
+    for how in ("ctrl-q", "sigterm"):
+        home = new_home()
+        s = None
+        try:
+            d = fo_folder(home)
+            with open(os.path.join(d, "huge.bin"), "wb") as f:
+                f.truncate(4 * 1024 * 1024 * 1024)
+            orig = os.path.join(d, "alpha", "huge.bin")
+            with open(orig, "w") as f:
+                f.write("the original\n")
+            s = fo_start(home, d)
+            click_at(s, tile_label(s, "huge.bin"))
+            key(s, b"\x03", 0.2)                     # Ctrl+C
+            a = tile_label(s, "alpha")
+            click_at(s, a)
+            sgr(s, 0, a); sgr(s, 0, a, True)
+            check(s.until(lambda: has(s, "inner.txt"), 5), "did not go into alpha")
+            ie.wait_quiet(s, 0.4)
+            key(s, b"\x16", 0.3)                     # Ctrl+V: the clash dialog
+            check(s.until(lambda: has(s, "Keep Both"), 5), "no clash dialog")
+            key(s, RIGHT, 0.1)                        # Keep Both -> Replace
+            key(s, ENTER, 0.05)
+            check(s.until(lambda: "of 4.0 GB" in status(s), 5),
+                  "the Replace shows no progress: %r" % status(s).strip())
+            if how == "ctrl-q":
+                key(s, b"\x11", 0.05)                 # Ctrl+Q
+                check(s.until(lambda: has(s, "Stop and Quit"), 3), "quitting did not ask first")
+                check("of 4.0 GB" in status(s) or "Copying" in screen_text(s),
+                      "the copy ended before the quit (inconclusive)")
+                key(s, ENTER, 0.0)
+            else:
+                s.kill(_signal.SIGTERM)
+            check(s.wait_exit(15), "the editor did not exit")
+            names = sorted(os.listdir(os.path.join(d, "alpha")))
+            check(open(orig).read() == "the original\n",
+                  "%s: the original is gone (alpha holds %r)" % (how, names))
+            check(names == ["huge.bin", "inner.txt"], "%s: alpha holds %r" % (how, names))
+            print("  %s mid-Replace: the original is intact, alpha holds %r" % (how, names))
+        except Exception:
+            if s:
+                dump(s)
+            raise
+        finally:
+            if s:
+                s.close()
+            shutil.rmtree(home, ignore_errors=True)
+
+
 def main():
     if not os.path.exists(pj.BINARY):
         print("build ./cmedit first (make)")
@@ -897,7 +1376,14 @@ def main():
                      ("sync", scenario_sync),
                      ("multiselect", scenario_multiselect),
                      ("multiopen_async", scenario_multiopen_async),
-                     ("reveal", scenario_reveal), ("dblclick", scenario_dblclick)]:
+                     ("reveal", scenario_reveal), ("dblclick", scenario_dblclick),
+                     ("cutpaste", scenario_cutpaste), ("copydup", scenario_copydup),
+                     ("clash", scenario_clash), ("drag_tile", scenario_drag_tile),
+                     ("drag_sixel", scenario_drag_sixel), ("drag_crumb", scenario_drag_crumb),
+                     ("drag_copy", scenario_drag_copy), ("explorer_paste", scenario_explorer_paste),
+                     ("cut_sixel", scenario_cut_sixel),
+                     ("progress_cancel", scenario_progress_cancel),
+                     ("quit_replace", scenario_quit_replace)]:
         if only and name not in only:
             continue
         print(name)

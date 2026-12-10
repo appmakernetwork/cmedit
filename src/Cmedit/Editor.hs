@@ -72,6 +72,7 @@ module Cmedit.Editor
   , dirViewGo
   , dirViewPaths
   , selectInDirView
+  , selectPathsInDirView
   , ensureDirViewLoaded
   , pruneDirSearchPaths
   , DV.maxDirMultiOpen
@@ -88,6 +89,23 @@ module Cmedit.Editor
   , docName
   , dirViewDisabledActions
   , handleDirViewKey
+    -- * Moving and copying files (plan 0049)
+  , FileOpRun(..)
+  , TileLook(..)
+  , dirTileLook
+  , dirDropTile
+  , dirDropCrumb
+  , explorerDropRow
+  , dragTarget
+  , dropTargetAt
+  , fileOpPlanned
+  , fileOpProgress
+  , fileOpFinished
+  , dragScrolling
+  , dragTick
+  , startFileOp
+  , replacedDocIds
+  , settleReplacedDocs
     -- * Formatted RTF view
   , RtfDoc(..)
   , toggleRtf
@@ -605,7 +623,7 @@ import Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe, mapMaybe)
 import Data.Char (toLower)
 import Data.Text (Text)
 import qualified Data.Text as T
-import System.FilePath (makeRelative, takeDirectory, takeExtension, takeFileName)
+import System.FilePath (makeRelative, takeDirectory, takeExtension, takeFileName, (</>))
 
 import Data.Array (Array)
 
@@ -614,6 +632,8 @@ import Cmedit.History (pushHist)
 import Cmedit.Pager (PagerDoc(..))
 import Cmedit.DirView (DirView(..), DirEntry(..), DirSearch(..), Header(..), Crumb(..))
 import qualified Cmedit.DirView as DV
+import Cmedit.FileOps (Plan(..), PlanItem(..), Progress(..), DropTarget(..), DropWhere(..))
+import qualified Cmedit.FileOps as FO
 import qualified Cmedit.Pager as Pg
 import Cmedit.Rtf (RtfDoc(..), RtfOrigin(..))
 import qualified Cmedit.Rtf as Rtf
@@ -1666,7 +1686,7 @@ pagerDisabledFind = [MAFind, MAFindNext, MAFindPrev, MAReplace, MAGoToDef, MAGoT
 -- 'runActionCore').
 dirViewDisabledActions :: [MenuAction]
 dirViewDisabledActions =
-  [ MASave, MASaveAs, MARevert, MAUndo, MARedo, MACut, MAPaste, MADelete
+  [ MASave, MASaveAs, MARevert, MAUndo, MARedo, MADelete
   , MAFindNext, MAFindPrev, MAReplace, MAGoToLine, MAGoToDef, MAGoToBracket
   , MANextProblem, MAPrevProblem, MAToggleWordWrap, MAToggleLineNumbers, MAToggleWhitespace
   , MACycleLineEnding, MAToggleBom ] ++ lineOpActions
@@ -1792,6 +1812,10 @@ relabelEntry ed e = case e of
   MEItem lbl _ MANewTerminal | not (edKittyKeys ed) -> MEItem lbl "" MANewTerminal
   -- A picture's Copy copies the picture (with its annotations).
   MEItem _ acc MACopy | bufferlessImage (edImage ed) -> MEItem "&Copy Image" acc MACopy
+  -- The folder view's Cut, Copy and Paste are files (plan 0049).
+  MEItem _ acc MACut | isJust (edDirView ed) -> MEItem "Cu&t Files" acc MACut
+  MEItem _ acc MACopy | isJust (edDirView ed) -> MEItem "&Copy Files" acc MACopy
+  MEItem _ acc MAPaste | isJust (edDirView ed) -> MEItem "&Paste Files" acc MAPaste
   MEItem _ acc MAEditImage | editingImage ed -> MEItem "Done Ed&iting" acc MAEditImage
   MEItem _ acc MATogglePageView | pageViewOn ed -> MEItem "&Reflow View" acc MATogglePageView
   MEItem _ acc MAPageFit | pageStripOn ed -> MEItem "Fit Pa&ge" acc MAPageFit
@@ -1910,7 +1934,7 @@ runActionCore a ed0 =
      -- them from any view (it opens their files), not only from text.
      else if a `elem` [MANextProblem, MAPrevProblem] && termProblemsAvailable ed
        then problemJump (if a == MANextProblem then 1 else -1) ed
-     else if a == MAExit then termQuitGate ed
+     else if a == MAExit then fileOpQuitGate ed
      else if edFocus ed == FTerm && a == MACopy then termCopy ed
      else if edFocus ed == FTerm && a == MAPaste then (ed, [EffPaste])
      else if bufferlessImage (edImage ed) && a `elem` pictureActions
@@ -1927,9 +1951,9 @@ runActionCore a ed0 =
      else if isJust (activeVec ed) && a `elem` svgPictureDisabled
        then noEff ed { edStatus = svgSourceNote }
      -- The folder view: nothing that addresses a buffer or a file's content.
-     -- Find is its search field; Copy copies the selected tile(s)' path(s);
+     -- Find is its search field; Cut, Copy and Paste are files (plan 0049);
      -- Select All marks every file and folder (never ".."), never the hidden buffer.
-     else if a `elem` [MAFind, MACopy, MASelectAll] && isJust (edDirView ed) then dirFindCopy a ed
+     else if a `elem` [MAFind, MACut, MACopy, MAPaste, MASelectAll] && isJust (edDirView ed) then dirFindCopy a ed
      else if isJust (edDirView ed) && a `elem` dirViewDisabledActions
        then noEff ed { edStatus = "Not available in the folder view" }
      else if isJust (edPager ed) && a `elem` pagerDisabledFind
@@ -2344,6 +2368,10 @@ dispatchKey (KReply _) ed = noEff ed
 -- The explorer's right-click menu captures everything while it is up.
 dispatchKey key ed
   | Just cm <- edCtxMenu ed = handleCtxMenuKey key cm ed
+-- A press on a folder-view tile owns the mouse until its release (a click,
+-- or a drag of files to a folder: plan 0049); Esc cancels the drag.
+dispatchKey key ed
+  | Just fd <- edFileDrag ed = fileDragKey key fd ed
 -- An image edit drag owns the mouse until the button comes up, wherever the
 -- pointer goes (over the toolbar, the explorer, the bars): nothing else may
 -- open, focus or scroll mid-stroke. A fresh left press means the release
@@ -2997,7 +3025,8 @@ cancelDialog ed =
   let base = (clearQuitState (closeDialog ed)) { edPendingClose = False, edStatus = "" }
   in case dlgKind <$> edDialog ed of
        -- The explorer's file-management prompts hand focus back to the panel.
-       Just k | k `elem` [DKNewPath, DKRename, DKConfirmDelete] -> backToExplorer base
+       Just k | k `elem` [DKNewPath, DKRename, DKConfirmDelete, DKFileOpReport] -> backToExplorer base
+       Just DKFileClash -> cancelFileClash ed
        -- Esc out of the recovery prompt is "Keep for later": the journals are
        -- untouched (nothing has adopted them), and the offer is dropped so the
        -- buffers it was holding are not retained for the whole session.
@@ -3062,6 +3091,11 @@ dispatchDialog kind btn d ed = case kind of
     , new /= old
     -> (backToExplorer (closeDialog ed), [EffRenamePath old new])
     | otherwise -> noEff (backToExplorer (cancelDialog ed))
+  DKFileClash -> fileClashAnswer btn d ed
+  DKFileOpReport -> noEff (backToExplorer (closeDialog ed))
+  DKConfirmQuitFileOp
+    | btn == 0 -> fileOpQuit (closeDialog ed)
+    | otherwise -> noEff (cancelDialog ed)
   DKConfirmDelete
     | btn == 0 -> case edDeleteTargets ed of
         [p] ->
@@ -3774,7 +3808,9 @@ handleExplorerKey key ed = case edExplorer ed of
     let th = explorerTreeHeight ed
         upd b = syncDirIfMoved br (Br.scrollInto th b) ed
     in case key of
-         KEsc            -> noEff ed { edFocus = contentFocus ed, edStatus = "" }
+         -- Esc stops a running move or copy first, then leaves the panel
+         KEsc | fileOpStoppable ed -> fileOpCancel ed
+              | otherwise -> noEff ed { edFocus = contentFocus ed, edStatus = "" }
          KArrow DUp _    -> upd (Br.moveSel (-1) br)
          KArrow DDown _  -> upd (Br.moveSel 1 br)
          KPageUp _       -> upd (Br.moveSel (negate th) br)
@@ -3791,6 +3827,9 @@ handleExplorerKey key ed = case edExplorer ed of
          -- Shift+F10: the selected row's context menu, from the keyboard.
          KFn 10 m | modShift m -> noEff (explorerCtxAtSel br ed)
          KDelete _       -> noEff (explorerDeletePrompt ed)
+         -- Files to and from the file clipboard (plan 0049), shared with the
+         -- folder view.
+         KCtrlChar c | c `elem` ("xcv" :: String) -> explorerClipKey c ed
          KChar '.'       -> upd (Br.toggleHidden br)
          KChar c         -> upd (Br.typeAhead c br)
          KMouse me
@@ -3985,9 +4024,12 @@ selectInExplorer path ed = case edExplorer ed of
   Just br -> ed { edExplorer = Just (Br.scrollInto (explorerTreeHeight ed)
                                        (Br.selectPath path br)) }
 
--- | After a rename on disk, rewrite the paths of open documents (and the
--- recents) that pointed at the old name — including everything under a
--- renamed directory.
+-- | After a rename or a move on disk, rewrite the paths of open documents
+-- (and the recents, the navigation history, the file clipboard and folder
+-- views showing the folder or one inside it) that pointed at the old name —
+-- including everything under a renamed directory. A save then writes to the
+-- new place instead of recreating the old one. The caller re-lists folder
+-- views that moved ('dirViewPaths').
 renamePaths :: FilePath -> FilePath -> Editor -> Editor
 renamePaths old new ed = ed
   { edPath = fmap rew (edPath ed)
@@ -3996,12 +4038,14 @@ renamePaths old new ed = ed
   , edRecent = [ e { rePath = rew (rePath e) } | e <- edRecent ed ]
   , edNavBack = fmap (\s -> s { nsPath = fmap rew (nsPath s) }) (edNavBack ed)
   , edNavFwd  = fmap (\s -> s { nsPath = fmap rew (nsPath s) }) (edNavFwd ed)
+  , edDirView = fmap (DV.dvRetarget old new) (edDirView ed)
+  , edFileClip = fmap (FO.clipRename old new) (edFileClip ed)
   }
   where
     rew p | p == old = new
           | (old ++ "/") `isPrefixOf` p = new ++ drop (length old) p
           | otherwise = p
-    rewDoc d = d { docPath = fmap rew (docPath d) }
+    rewDoc d = d { docPath = fmap rew (docPath d), docDirView = fmap (DV.dvRetarget old new) (docDirView d) }
 
 -- Is a mouse event inside the panel's on-screen region (rows of the text area,
 -- columns of the sidebar)?
@@ -4064,17 +4108,23 @@ explorerMouse me ed0 = case edExplorer ed of
 ctxEntriesFor :: Editor -> FileNode -> [CtxEntry]
 ctxEntriesFor ed n
   | fnIsDir n =
+      cancelItems ++
       [ CtxItem (if fnExpanded n then "Collapse" else "Expand") "Enter" CxToggleDir ]
       ++ [ CtxItem "Open in Folder View" "" CxFolderView | folderViewAllowed ed ]
       ++ [ CtxItem "Refresh" "" CxRefresh | fnExpanded n ]
+      ++ [ CtxSep ] ++ clipItems
+      ++ [ CtxItem "Paste into Folder" "Ctrl+V" CxFilePasteInto | hasClip ]
       ++ [ CtxSep
          , CtxItem "New File or Folder\x2026" "Ins" CxNew
          , CtxItem "Rename\x2026" "F2" CxRename
          , CtxItem "Delete\x2026" "Del" CxDelete
          , CtxSep ] ++ copyItems
   | otherwise =
+      cancelItems ++
       [ CtxItem "Open" "Enter" CxOpen ]
       ++ [ CtxItem "Reload from Disk" "" CxReload | isJust (fileMarkFor ed (fnPath n)) ]
+      ++ [ CtxSep ] ++ clipItems
+      ++ [ CtxItem "Paste" "Ctrl+V" CxFilePaste | hasClip ]
       ++ [ CtxSep
          , CtxItem "New File or Folder\x2026" "Ins" CxNew
          , CtxItem "Rename\x2026" "F2" CxRename
@@ -4084,6 +4134,10 @@ ctxEntriesFor ed n
   where
     copyItems = [ CtxItem "Copy Path" "" CxCopyPath
                 , CtxItem "Copy Relative Path" "" CxCopyRelPath ]
+    hasClip = isJust (edFileClip ed)
+    clipItems | fnParent n = []
+              | otherwise = [ CtxItem "Cut" "Ctrl+X" CxFileCut, CtxItem "Copy" "Ctrl+C" CxFileCopy ]
+    cancelItems = [ i | isJust (edFileOp ed), i <- [CtxItem "Cancel Move or Copy" "Esc" CxCancelFileOp, CtxSep] ]
 
 -- | Open the context menu for the explorer's selected entry, anchored at a
 -- screen cell.
@@ -4206,6 +4260,11 @@ runCtxAction act ed = case (edExplorer ed, explorerSelectedNode ed) of
       CxCopyPath    -> copied path
       CxCopyRelPath -> copied (maybe path (\r -> makeRelative r path) (explorerRoot ed))
       CxFolderView  -> openFolderView path ed
+      CxFileCut     -> explorerClipKey 'x' ed
+      CxFileCopy    -> explorerClipKey 'c' ed
+      CxFilePaste   -> explorerClipKey 'v' ed
+      CxFilePasteInto -> explorerClipKey 'v' ed
+      CxCancelFileOp -> fileOpCancel ed
       _             -> noEff ed
   _ -> noEff ed
 
@@ -4348,11 +4407,15 @@ handleDirViewKey key dv ed
       KDelete _       -> noEff (opsDeletePrompt (fromDir ed))
       KInsert _       -> noEff (opsNewPrompt (fromDir ed))
       KFn 10 m | modShift m -> noEff (dirCtxAtSel dv ed)
+      -- Esc: marks first, then the search, then a running move or copy
+      -- (not one already stopping), then a cut
       KEsc | not (Set.null (dvMarks dv)) -> noEff ed { edDirView = Just (DV.dvClearMarks dv), edStatus = "" }
            | isJust (dvSearch dv)        -> put (DV.dvSearchClose dv)
+           | fileOpStoppable ed          -> fileOpCancel ed
+           | Just ed' <- cancelCut ed    -> noEff ed'
            | otherwise                   -> noEff ed { edStatus = "" }
       KChar c         -> putSync (DV.dvClearMarks (DV.dvTypeAhead c dv))
-      KCtrlChar 'c'   -> dirCopyPath dv ed
+      KCtrlChar c | c `elem` ("xcv" :: String) -> dirClipKey c dv ed
       KCtrlChar _      -> handleEditKey key ed
       KCtrlShiftChar _ -> handleEditKey key ed
       KAltChar _       -> handleEditKey key ed
@@ -4487,22 +4550,43 @@ dirViewMouse me dv ed
   | meRow me < DV.grTop g = noEff (unsearch ed)
   | Just i <- DV.tileAt g (dvTop dv) (DV.dvShownCount dv) (meRow me, meCol me) =
       let dv0 = unfocus dv
+          entry = Seq.lookup i (DV.dvShown dv0)
       in case meButton me of
            -- Ctrl+click toggles a mark; Shift+click selects a range from the
            -- anchor; a plain click clears marks and selects one tile; a plain
-           -- double-click on the selected tile opens it.
-           MBLeft | modCtrl (meMods me) ->
+           -- double-click on the selected tile opens it. Every press but a
+           -- double click may also become a drag of files (plan 0049): of the
+           -- marked set when the pressed tile is marked, else of that tile
+           -- (the parent tile is never dragged). What a click does to the
+           -- marks waits for the release when the press could still drag the
+           -- marked set, so the set is there to drag.
+           MBLeft | modCtrl (meMods me), Just e <- entry, not (deParent e) ->
+                    let paths = if DV.dvIsMarked e dv0 then DV.dvSelectionPaths dv0 else [dePath e]
+                    in noEff (beginTileDrag me (dePath e) paths (FO.PressToggle (dePath e)) ed { edDirView = Just dv0 })
+                  | modCtrl (meMods me) ->
                     let dv' = DV.dvToggleMark i dv0
                     in syncExplorerToDir (dirScrollInto ed { edDirView = Just dv' })
                   | modShift (meMods me) ->
                     let dv' = DV.dvSelectRange i dv0
-                    in syncExplorerToDir (dirScrollInto ed { edDirView = Just dv' })
+                        (ed1, effs) = syncExplorerToDir (dirScrollInto ed { edDirView = Just dv' })
+                        paths = case entry of
+                          Just e | DV.dvIsMarked e dv' -> DV.dvSelectionPaths dv'
+                                 | not (deParent e) -> [dePath e]
+                          _ -> []
+                    in case entry of
+                         Just e | not (null paths) -> (beginTileDrag me (dePath e) paths FO.PressNone ed1, effs)
+                         _ -> (ed1, effs)
                   | meClicks me >= 2 && dvSel dv == i ->
                     let dv' = DV.dvClearMarks (DV.dvSetSel i dv0)
                     in dirActivate dv' ed { edDirView = Just dv' }
+                  | Just e <- entry, DV.dvIsMarked e dv0 ->
+                    noEff (beginTileDrag me (dePath e) (DV.dvSelectionPaths dv0) (FO.PressSelect (dePath e)) ed { edDirView = Just dv0 })
                   | otherwise ->
                     let dv' = DV.dvClearMarks (DV.dvSetSel i dv0)
-                    in syncExplorerToDir (dirScrollInto ed { edDirView = Just dv' })
+                        (ed1, effs) = syncExplorerToDir (dirScrollInto ed { edDirView = Just dv' })
+                    in case entry of
+                         Just e | not (deParent e) -> (beginTileDrag me (dePath e) [dePath e] FO.PressNone ed1, effs)
+                         _ -> (ed1, effs)
            -- Right-click on a marked tile keeps the set; on an unmarked tile
            -- replaces the set with that tile.
            MBRight ->
@@ -4540,29 +4624,36 @@ dirViewMouse me dv ed
 dirCtxEntries :: Editor -> DirView -> Bool -> [CtxEntry]
 dirCtxEntries ed dv onTile
   | onTile, DV.dvMarkCount dv > 1 =
+      cancelItems ++
       [ CtxItem "Open" "Enter" CxOpen
-      , CtxSep
-      , CtxItem "Delete\x2026" "Del" CxDelete
+      , CtxSep ] ++ clipItems ++
+      [ CtxItem "Delete\x2026" "Del" CxDelete
       , CtxSep ] ++ copyItems
   | otherwise = case DV.dvSelected dv of
-      Just e | onTile, deParent e -> [ CtxItem "Open" "Enter" CxOpen ]
+      Just e | onTile, deParent e ->
+          cancelItems ++ [ CtxItem "Open" "Enter" CxOpen ] ++ pasteInto
       Just e | onTile, deIsDir e ->
+          cancelItems ++
           [ CtxItem "Open" "Enter" CxOpen
-          , CtxSep
+          , CtxSep ] ++ clipItems ++ pasteInto ++
+          [ CtxSep
           , CtxItem "New File or Folder\x2026" "Ins" CxNew
           , CtxItem "Rename\x2026" "F2" CxRename
           , CtxItem "Delete\x2026" "Del" CxDelete
           , CtxSep ] ++ copyItems
       Just e | onTile ->
+          cancelItems ++
           [ CtxItem "Open" "Enter" CxOpen ]
           ++ [ CtxItem "Reload from Disk" "" CxReload | isJust (fileMarkFor ed (dePath e)) ]
-          ++ [ CtxSep | not (DV.dvSearching dv) ]
+          ++ [ CtxSep ] ++ clipItems ++ pasteHere
+          ++ [ CtxSep ]
           ++ [ CtxItem "New File or Folder\x2026" "Ins" CxNew | not (DV.dvSearching dv) ]
           ++ [ CtxItem "Rename\x2026" "F2" CxRename
              , CtxItem "Duplicate" "" CxDuplicate
              , CtxItem "Delete\x2026" "Del" CxDelete
              , CtxSep ] ++ copyItems
       _ ->
+          cancelItems ++ pasteHere ++ [ CtxSep | hasClip ] ++
           [ CtxItem "New File or Folder\x2026" "Ins" CxNew
           , CtxItem "Refresh" "F5" CxRefresh
           , CtxItem (if dvShowHidden dv then "Hide Hidden Files" else "Show Hidden Files") "." CxToggleHidden
@@ -4570,8 +4661,16 @@ dirCtxEntries ed dv onTile
           , CtxSep
           , CtxItem "Copy Path" "" CxCopyPath ]
   where
-    copyItems = [ CtxItem "Copy Path" "Ctrl+C" CxCopyPath
+    copyItems = [ CtxItem "Copy Path" "" CxCopyPath
                 , CtxItem "Copy Relative Path" "" CxCopyRelPath ]
+    hasClip = isJust (edFileClip ed)
+    -- Cut and Copy put the files on the file clipboard (plan 0049); Paste
+    -- shows only when it holds something.
+    clipItems = [ CtxItem "Cut" "Ctrl+X" CxFileCut
+                , CtxItem "Copy" "Ctrl+C" CxFileCopy ]
+    pasteHere = [ CtxItem "Paste" "Ctrl+V" CxFilePaste | hasClip ]
+    pasteInto = [ CtxItem "Paste into Folder" "" CxFilePasteInto | hasClip ]
+    cancelItems = [ i | isJust (edFileOp ed), i <- [CtxItem "Cancel Move or Copy" "Esc" CxCancelFileOp, CtxSep] ]
 
 -- | Open the folder view's context menu at a screen cell; @onTile@ says the
 -- press was on the selected tile (else it is the folder's menu).
@@ -4589,13 +4688,17 @@ dirCtxAtSel dv ed =
        Just (r, c, w, h) -> openDirCtxMenu (r + h - 2) (c + w `div` 2) True ed
        Nothing -> let lo = computeLayout ed in openDirCtxMenu (loTextTop lo + 2) (loTextLeft lo + 2) False ed
 
--- | Find, Copy and Select All in the folder view: the search field, the
--- selected path(s), and marking all non-parent tiles (never the hidden buffer).
+-- | Find, Cut, Copy, Paste and Select All in the folder view: the search
+-- field, the selected files to the file clipboard (their paths to the text
+-- clipboard too), the file clipboard into the folder, and marking all
+-- non-parent tiles (never the hidden buffer).
 dirFindCopy :: MenuAction -> Editor -> (Editor, [Effect])
 dirFindCopy a ed = case edDirView ed of
   Just dv | a == MAFind      -> dirSearchOpen dv ed
           | a == MASelectAll -> noEff (dirScrollInto ed { edDirView = Just (DV.dvSelectAll dv) })
-          | otherwise        -> dirCopyPath dv ed
+          | a == MACut       -> dirClipKey 'x' dv ed
+          | a == MAPaste     -> dirClipKey 'v' dv ed
+          | otherwise        -> dirClipKey 'c' dv ed
   Nothing -> noEff ed
 
 -- | View > Folder View: the open folder, else the active file's folder.
@@ -4616,6 +4719,8 @@ runDirCtxAction act dv ed0 =
       multi = length marked > 1
       sel = if onTile then DV.dvSelected dv else Nothing
       copied t = (ed, [EffCopy (T.pack t)])
+      tilePaths ms = if multi then map dePath marked
+                     else [ dePath e | Just e <- [ms], not (deParent e) ]
       base = fromMaybe (dvPath dv) (explorerRoot ed)
       target = maybe (dvPath dv) dePath sel
   in case act of
@@ -4641,7 +4746,415 @@ runDirCtxAction act dv ed0 =
        CxCopyRelPath
          | multi     -> (ed, [EffCopy (T.intercalate "\n" [ T.pack (makeRelative base (dePath e)) | e <- marked ])])
          | otherwise -> copied (makeRelative base target)
+       CxFileCut     -> setFileClip FO.ClipCut (tilePaths sel) ed
+       CxFileCopy    -> setFileClip FO.ClipCopy (tilePaths sel) ed
+       CxFilePaste   -> pasteFileClip (dvPath dv) ed
+       CxFilePasteInto -> case sel of
+                          Just e | deIsDir e || deParent e -> pasteFileClip (dePath e) ed
+                          _ -> pasteFileClip (dvPath dv) ed
+       CxCancelFileOp -> fileOpCancel ed
        _             -> noEff ed
+
+------------------------------------------------------------------------------
+-- Moving and copying files (plan 0049): the file clipboard, paste, the clash
+-- dialog, the background run's progress and result, and drag and drop. The
+-- rules are "Cmedit.FileOps"; the IO is "Cmedit.FileCopy", run by the driver.
+
+-- | Cut or Copy files: the clipboard holds them (a cut draws them dimmed
+-- until pasted), and their paths go on the text clipboard too, one per line,
+-- so pasting into a document still gives paths.
+setFileClip :: FO.ClipMode -> [FilePath] -> Editor -> (Editor, [Effect])
+setFileClip mode paths ed = case FO.mkFileClip mode paths of
+  Nothing -> noEff ed { edStatus = "Nothing selected" }
+  Just c ->
+    let n = FO.clipCount c
+        what = case FO.fcPaths c of
+          [p] -> "\x201c" ++ takeFileName p ++ "\x201d"
+          _ -> show n ++ " items"
+        msg = case mode of
+          FO.ClipCut -> what ++ " cut \x2014 Ctrl+V in a folder to move " ++ (if n == 1 then "it" else "them") ++ ", Esc to cancel"
+          FO.ClipCopy -> what ++ " copied \x2014 Ctrl+V in a folder to paste"
+    in ( ed { edFileClip = Just c, edStatus = T.pack msg }
+       , [EffCopy (T.intercalate "\n" (map T.pack (FO.fcPaths c)))] )
+
+-- | Paste the file clipboard into @dest@.
+pasteFileClip :: FilePath -> Editor -> (Editor, [Effect])
+pasteFileClip dest ed = case edFileClip ed of
+  Nothing -> noEff ed { edStatus = "Nothing to paste: cut or copy files first (Ctrl+X, Ctrl+C)" }
+  Just c ->
+    let mode = if FO.fcMode c == FO.ClipCut then FO.OpMove else FO.OpCopy
+    in startFileOp mode (FO.fcPaths c) dest (FO.fcMode c == FO.ClipCut) ed
+
+-- | Move or copy @srcs@ into @dest@ (a paste or a drop): refused when a
+-- folder would go into itself, a no-op when a move finds everything already
+-- there, else the driver looks at the destination ('EffPlanFileOp').
+startFileOp :: FO.OpMode -> [FilePath] -> FilePath -> Bool -> Editor -> (Editor, [Effect])
+startFileOp mode srcs0 dest fromClip ed
+  | isJust (edFileOp ed) = noEff ed { edStatus = "A move or copy is still running (Esc cancels it)" }
+  | null srcs = noEff ed { edStatus = "Nothing to " <> T.pack (map toLower (FO.opVerb mode)) }
+  | Just why <- FO.pasteRefusal mode srcs dest = noEff ed { edStatus = T.pack why }
+  | mode == FO.OpMove, all (FO.alreadyThere dest) srcs =
+      noEff ed { edStatus = T.pack ("Already in \x201c" ++ takeFileName dest ++ "\x201d") }
+  | otherwise = (ed { edStatus = "" }, [EffPlanFileOp mode srcs dest fromClip])
+  where srcs = FO.pruneNested srcs0
+
+-- | The driver looked at the destination: ask about each clash, then run.
+fileOpPlanned :: Plan -> Bool -> Editor -> (Editor, [Effect])
+fileOpPlanned pl fromClip ed
+  | isJust (edFileOp ed) = noEff ed { edStatus = "A move or copy is still running (Esc cancels it)" }
+  | otherwise = case FO.pendingClashes pl of
+      (i : rest) ->
+        let it = plItems pl !! i
+            labels = map resolutionLabel (FO.clashChoices it) ++ ["Cancel"]
+            opts = [ (T.pack ("Do the same for the other " ++ show (length rest)
+                              ++ (if length rest == 1 then " clash" else " clashes")), False)
+                   | not (null rest) ]
+            d = setFocus (length opts)
+                  (Dialog DKFileClash "Name Already Taken" [] opts [] labels 0
+                     (FO.clashMessage pl i <> openDocsNote (FO.plDest pl </> piName it) ed) False)
+        in noEff (openDialog d ed) { edFilePlan = Just (pl, fromClip) }
+      [] -> fileOpBegin pl fromClip ed
+
+-- What the clash dialog adds when the item in the way is open in the
+-- editor (or holds open files): Replace keeps unsaved edits, in an untitled
+-- document ('settleReplacedDocs').
+openDocsNote :: FilePath -> Editor -> Text
+openDocsNote p ed =
+  let ds = [ d | d <- allOpenDocs ed, Just q <- [docPath d], FO.sameOrUnder p q ]
+      dirty = any docModified ds
+  in T.pack $ case ds of
+       [] -> ""
+       [d] | docPath d == Just p ->
+         "\n\x201c" ++ takeFileName p ++ "\x201d is open in the editor"
+         ++ (if dirty then " with unsaved changes: Replace keeps them, in an untitled document." else ".")
+       _ -> "\n" ++ show (length ds) ++ " files in it are open in the editor"
+            ++ (if dirty then ", with unsaved changes: Replace keeps those, in untitled documents." else ".")
+
+-- | Before a run's moves are applied to open documents: the ids of the
+-- documents at or under the paths a Replace deleted.
+replacedDocIds :: [FilePath] -> Editor -> [Int]
+replacedDocIds reps ed =
+  [ docDocId d | d <- allOpenDocs ed, Just p <- [docPath d], any (`FO.sameOrUnder` p) reps ]
+
+-- | After a run's moves were applied: settle the documents of what a Replace
+-- deleted (ids from 'replacedDocIds'), so no stale buffer can later write
+-- over the new file. One with unsaved edits becomes an untitled document
+-- (the edits kept, its path dropped); an unmodified one whose path a moved
+-- document now has is closed (two documents never share a path); any other
+-- is left to the disk poll, which reloads it like any file changed on disk.
+-- Returns how many were made untitled.
+settleReplacedDocs :: [Int] -> Editor -> (Editor, Int)
+settleReplacedDocs ids ed0 = foldl' step (ed0, 0) ids
+  where
+    step (ed, n) i = case [ d | d <- allOpenDocs ed, docDocId d == i ] of
+      (d : _)
+        | docModified d -> (onDoc i (\x -> x { docPath = Nothing }) (\e -> e { edPath = Nothing }) ed, n + 1)
+        | length [ () | x <- allOpenDocs ed, docPath x == docPath d ] > 1 -> (closeDocId i ed, n)
+      _ -> (ed, n)
+    onDoc i f g ed
+      | edDocId ed == i = g ed
+      | otherwise = ed { edBefore = map (\x -> if docDocId x == i then f x else x) (edBefore ed)
+                       , edAfter = map (\x -> if docDocId x == i then f x else x) (edAfter ed) }
+    closeDocId i ed
+      | edDocId ed == i = doClose ed
+      | otherwise = ed { edBefore = filter ((/= i) . docDocId) (edBefore ed)
+                       , edAfter = filter ((/= i) . docDocId) (edAfter ed) }
+
+resolutionLabel :: FO.Resolution -> Text
+resolutionLabel r = case r of
+  FO.RReplace -> "Replace"
+  FO.RKeepBoth -> "Keep Both"
+  FO.RSkip -> "Skip"
+  FO.RNone -> "OK"
+
+-- | A clash dialog's button: answer the clash (and the rest, when asked),
+-- then the next clash or the run.
+fileClashAnswer :: Int -> Dialog -> Editor -> (Editor, [Effect])
+fileClashAnswer btn d ed = case edFilePlan ed of
+  Just (pl, fromClip)
+    | (i : _) <- FO.pendingClashes pl
+    , let choices = FO.clashChoices (plItems pl !! i)
+    , btn >= 0, btn < length choices ->
+        let pl' = FO.resolveClash i (choices !! btn) (optionValue 0 d) pl
+        in fileOpPlanned pl' fromClip (backToExplorer (closeDialog ed { edFilePlan = Nothing }))
+  _ -> noEff (cancelFileClash ed)
+
+-- | Cancel (or Esc) at the clash dialog: nothing is moved or copied, and a
+-- cut clipboard stays.
+cancelFileClash :: Editor -> Editor
+cancelFileClash ed =
+  (backToExplorer (closeDialog ed)) { edFilePlan = Nothing, edStatus = "Paste cancelled: nothing was moved or copied" }
+
+-- | Start the run: the status line shows its progress from here on.
+fileOpBegin :: Plan -> Bool -> Editor -> (Editor, [Effect])
+fileOpBegin pl fromClip ed =
+  let gen = edFileOpGen ed + 1
+      n = length [ () | it <- plItems pl, piRes it /= FO.RSkip ]
+      prog = FO.emptyProgress { prItemsTotal = n }
+      run = FileOpRun gen (plMode pl) prog False
+      -- a cut is used up by its paste (a cancelled clash dialog keeps it)
+      clip' = if fromClip && plMode pl == FO.OpMove then Nothing else edFileClip ed
+  in ( ed { edFileOp = Just run, edFileOpGen = gen, edFileClip = clip'
+          , edStatus = FO.progressText (plMode pl) prog }
+     , [EffRunFileOp gen pl] )
+
+-- | Progress of run @gen@ (stale runs are ignored).
+fileOpProgress :: Int -> Progress -> Editor -> Editor
+fileOpProgress gen p ed = case edFileOp ed of
+  Just r | forGen r == gen ->
+    ed { edFileOp = Just r { forProgress = p }
+       , edStatus = if forCancelling r then "Cancelling\x2026" else FO.progressText (forMode r) p }
+  _ -> ed
+
+-- | Run @gen@ finished (the driver has re-listed the folders, retargeted
+-- open documents and selected what landed): say how it went. A failure is
+-- an error box only while the folder view or the explorer has the keys
+-- (where the paste was made) and nothing else is up; anywhere else (typing
+-- in a document or a terminal, a dialog or menu open) it goes to the status
+-- line, as the run may end long after the paste. Closing the box gives the
+-- keys back to where they were ('DKFileOpReport', 'backToExplorer').
+fileOpFinished :: Int -> Either String String -> Editor -> Editor
+fileOpFinished gen msg ed = case edFileOp ed of
+  Just r | forGen r == gen ->
+    let ed1 = ed { edFileOp = Nothing }
+        inFiles = edFocus ed1 == FExplorer || (edFocus ed1 == FEdit && isJust (edDirView ed1))
+        quiet = isJust (edDialog ed1) || isJust (edCtxMenu ed1) || not inFiles
+    in case msg of
+         Right ok -> ed1 { edStatus = T.pack ok }
+         Left err | quiet || "Cancelled" `isPrefixOf` err -> ed1 { edStatus = T.pack err }
+                  | otherwise ->
+                      let d = (mkMessage "Move or Copy" (T.pack err)) { dlgKind = DKFileOpReport }
+                      in (openDialog d ed1) { edOpsFromDir = edFocus ed1 == FEdit, edStatus = "" }
+  _ -> ed
+
+-- | The quit gate for a running move or copy: ask first (quitting stops
+-- it), then the terminals' gate. The driver's exit waits for the stop
+-- ('App.stopFileOp'), so a Replace in flight puts the original back.
+fileOpQuitGate :: Editor -> (Editor, [Effect])
+fileOpQuitGate ed = case edFileOp ed of
+  Just r ->
+    let verbing = FO.opVerbing (forMode r)
+        msg = verbing ++ " files is still running. Quitting stops it: what is done stays done, "
+              ++ "nothing is left half-copied, and a file being replaced is put back."
+    in noEff (openDialog (mkConfirm DKConfirmQuitFileOp "Move or Copy Running" (T.pack msg)
+                            ["Stop and Quit", "Cancel"]) ed)
+  Nothing -> termQuitGate ed
+
+-- "Stop and Quit": the rest of the quit as usual (unsaved documents,
+-- running terminals). The run is stopped by the exit itself, so one that a
+-- later prompt cancels keeps going.
+fileOpQuit :: Editor -> (Editor, [Effect])
+fileOpQuit = termQuitGate
+
+-- | Esc while a run goes: ask it to stop (its report says what was done).
+fileOpCancel :: Editor -> (Editor, [Effect])
+fileOpCancel ed = case edFileOp ed of
+  Just r | not (forCancelling r) ->
+    (ed { edFileOp = Just r { forCancelling = True }, edStatus = "Cancelling\x2026" }, [EffCancelFileOp (forGen r)])
+  _ -> noEff ed
+
+-- | Ctrl+X / Ctrl+C / Ctrl+V in the folder view.
+dirClipKey :: Char -> DirView -> Editor -> (Editor, [Effect])
+dirClipKey c dv ed = case c of
+  'x' -> setFileClip FO.ClipCut (DV.dvSelectionPaths dv) (fromDir ed)
+  'c' -> case DV.dvSelectionPaths dv of
+           [] -> dirCopyPath dv ed       -- nothing selected: the folder's own path, as before
+           ps -> setFileClip FO.ClipCopy ps (fromDir ed)
+  _ -> pasteFileClip (dvPath dv) (fromDir ed)
+
+-- | The explorer's selected row as a clipboard source (never the parent row).
+explorerSelPaths :: Editor -> [FilePath]
+explorerSelPaths ed = [ fnPath n | Just n <- [explorerSelectedNode ed], not (fnParent n) ]
+
+-- | Ctrl+X / Ctrl+C / Ctrl+V in the explorer: the selected row; a paste goes
+-- into the selected folder, or the selected file's folder.
+explorerClipKey :: Char -> Editor -> (Editor, [Effect])
+explorerClipKey c ed0 =
+  let ed = ed0 { edOpsFromDir = False }
+  in case c of
+       'x' -> setFileClip FO.ClipCut (explorerSelPaths ed) ed
+       'c' -> setFileClip FO.ClipCopy (explorerSelPaths ed) ed
+       _ -> maybe (noEff ed) (`pasteFileClip` ed) (explorerTargetDir ed)
+
+-- | Esc in the folder view with nothing else to clear: a cut is called off.
+cancelCut :: Editor -> Maybe Editor
+cancelCut ed = case edFileClip ed of
+  Just c | FO.fcMode c == FO.ClipCut -> Just ed { edFileClip = Nothing, edStatus = "Cut cancelled" }
+  _ -> Nothing
+
+------------------------------------------------------------------------------
+-- Drag and drop
+
+-- | A left press on the tile @press@ starts a press that a release turns
+-- into a click (@click@: its deferred part) unless the pointer moved off
+-- that tile, when it is a drag of @paths@.
+beginTileDrag :: MouseEvent -> FilePath -> [FilePath] -> FO.PressAction -> Editor -> Editor
+beginTileDrag me press paths click ed =
+  ed { edFileDrag = Just (FO.dragBegin (meRow me, meCol me) (Just press) paths click) }
+
+-- | The mouse while a press on a tile is held (it owns the mouse until the
+-- button comes up, wherever the pointer goes). Every way out clears it.
+fileDragMouse :: MouseEvent -> FO.FileDrag -> Editor -> (Editor, [Effect])
+fileDragMouse me fd ed
+  -- the wheel scrolls what is under the pointer: the explorer (without
+  -- moving its selection, which would move the folder view) or the grid
+  | meButton me `elem` [MBWheelUp, MBWheelDown] =
+      let d = if meButton me == MBWheelUp then -1 else 1
+          scroll = if inExplorerRegion ed me then explorerScrollDrag d else dirScrollDrag d
+      in noEff (dragRetarget (scroll ed) { edFileDrag = Just fd { FO.fdAt = at } })
+  -- the button came up: a click, a drop, or a cancel
+  | not (mePressed me) =
+      dragEnd (FO.dragRelease at ctrl (dropTargetAt ed at) (tilePathAt ed at) fd) ed { edFileDrag = Nothing }
+  -- motion with the button held
+  | meDrag me, meButton me == MBLeft =
+      let fd' = FO.dragMotion at ctrl (dropTargetAt ed at) fd
+      in noEff ed { edFileDrag = Just fd', edStatus = if FO.fdActive fd' then dragStatus fd' else edStatus ed }
+  -- buttonless motion: the release was lost (outside the window)
+  | meDrag me = noEff (dragLost fd ed)
+  -- a fresh press: the release was lost; end the drag and take the press
+  | otherwise = dispatchKey (KMouse me) (dragLost fd ed)
+  where
+    at = (meRow me, meCol me)
+    ctrl = modCtrl (meMods me)
+
+-- A drag whose release never came: a click that never moved still clicks.
+dragLost :: FO.FileDrag -> Editor -> Editor
+dragLost fd ed
+  | FO.fdActive fd = ed { edFileDrag = Nothing, edStatus = "Drag cancelled" }
+  | otherwise = fst (dragEnd (FO.EndClick (FO.fdClick fd)) ed { edFileDrag = Nothing })
+
+-- | Keys while a press is held: Esc cancels the drag; anything else ends it
+-- (as cancelled) and goes on as usual.
+fileDragKey :: Key -> FO.FileDrag -> Editor -> (Editor, [Effect])
+fileDragKey key fd ed = case key of
+  KMouse me -> fileDragMouse me fd ed
+  KEsc -> noEff ed { edFileDrag = Nothing, edStatus = if FO.fdActive fd then "Drag cancelled" else edStatus ed }
+  KResize -> dispatchKey key ed { edFileDrag = Nothing }
+  _ -> dispatchKey key ed { edFileDrag = Nothing, edStatus = if FO.fdActive fd then "Drag cancelled" else edStatus ed }
+
+-- | How a press ended. A deferred click finds its tile by path: if a
+-- re-list took it away meanwhile, the click does nothing.
+dragEnd :: FO.DragEnd -> Editor -> (Editor, [Effect])
+dragEnd end ed = case (end, edDirView ed) of
+  (FO.EndClick FO.PressNone, _) -> noEff ed
+  (FO.EndClick (FO.PressSelect p), Just dv) | Just i <- shownIndex p dv ->
+    syncExplorerToDir (dirScrollInto ed { edDirView = Just (DV.dvClearMarks (DV.dvSetSel i dv)) })
+  (FO.EndClick (FO.PressToggle p), Just dv) | Just i <- shownIndex p dv ->
+    syncExplorerToDir (dirScrollInto ed { edDirView = Just (DV.dvToggleMark i dv) })
+  (FO.EndClick _, _) -> noEff ed
+  (FO.EndDrop mode paths dest, _) -> startFileOp mode paths dest False (fromDir ed)
+  (FO.EndCancel, _) -> noEff ed { edStatus = "Drag cancelled: drop on a folder, the .. tile, a breadcrumb or an explorer folder" }
+
+-- | The status line while dragging: what a drop here would do.
+dragStatus :: FO.FileDrag -> Text
+dragStatus fd =
+  let n = length (FO.fdPaths fd)
+      what = case FO.fdPaths fd of
+        [p] -> "\x201c" ++ takeFileName p ++ "\x201d"
+        _ -> show n ++ " items"
+      mode = if FO.fdCopy fd then FO.OpCopy else FO.OpMove
+  in T.pack $ case FO.fdTarget fd of
+       Just t -> FO.opVerb mode ++ " " ++ what ++ " to \x201c" ++ nameOf (dtPath t) ++ "\x201d"
+                 ++ (if FO.fdCopy fd then "" else " (hold Ctrl to copy)")
+       Nothing -> "Drag " ++ what ++ " onto a folder to " ++ map toLower (FO.opVerb mode)
+                  ++ (if FO.fdCopy fd then "" else " (Ctrl copies)") ++ " \x00b7 Esc cancels"
+  where nameOf p = let n = takeFileName p in if null n then p else n
+
+-- | The folder a drop at a screen cell would go into: a folder tile or the
+-- parent tile, a breadcrumb (the "…" one included), or a folder row of the
+-- explorer. Whether the drop is allowed is 'FO.dropAllowed''s call.
+dropTargetAt :: Editor -> (Int, Int) -> Maybe DropTarget
+dropTargetAt ed (row, col)
+  | Just br <- edExplorer ed, not (edExpCollapsed ed)
+  , row >= loTextTop lo + 1, row < loTextTop lo + loTextHeight lo
+  , col >= 0, col < loContentLeft lo - 1 =
+      let idx = brTop br + (row - (loTextTop lo + 1))
+      in case drop idx (Br.visibleRows br) of
+           ((_, n) : _) | fnIsDir n, idx >= 0, row - (loTextTop lo + 1) < explorerTreeHeight ed ->
+             Just (DropTarget (fnPath n) (DropExplorer idx))
+           _ -> Nothing
+  | Just dv <- edDirView ed, col >= loTextLeft lo, col < loTextLeft lo + loTextWidth lo =
+      let hd = DV.headerGeom (loTextLeft lo) (loTextWidth lo)
+          crumbs = DV.crumbsFor (edHomeDir ed) (dvPath dv) (hdCrumbW hd)
+          g = dirGrid ed dv
+      in if row == loTextTop lo
+           then case [ (k, c) | (k, c) <- zip [0 ..] crumbs
+                              , let x = col - hdCrumbCol hd, x >= crCol c, x < crCol c + crW c ] of
+                  ((k, c) : _) -> Just (DropTarget (crPath c) (DropCrumb k))
+                  [] -> Nothing
+           else case DV.tileAt g (dvTop dv) (DV.dvShownCount dv) (row, col) of
+                  Just i | Just e <- Seq.lookup i (DV.dvShown dv), deIsDir e || deParent e ->
+                    Just (DropTarget (dePath e) (DropTile i))
+                  _ -> Nothing
+  | otherwise = Nothing
+  where lo = computeLayout ed
+
+-- The index in 'dvShown' of the tile for a path (never the parent tile).
+shownIndex :: FilePath -> DirView -> Maybe Int
+shownIndex p dv = Seq.findIndexL (\e -> dePath e == p && not (deParent e)) (DV.dvShown dv)
+
+-- The path of the folder-view tile at a screen cell, if any.
+tilePathAt :: Editor -> (Int, Int) -> Maybe FilePath
+tilePathAt ed (row, col) = case edDirView ed of
+  Just dv | row > loTextTop lo ->
+    let g = dirGrid ed dv
+    in case DV.tileAt g (dvTop dv) (DV.dvShownCount dv) (row, col) of
+         Just i | Just e <- Seq.lookup i (DV.dvShown dv) -> Just (dePath e)
+         _ -> Nothing
+  _ -> Nothing
+  where lo = computeLayout ed
+
+-- Scroll the explorer by @d@ steps of three rows, leaving its selection.
+explorerScrollDrag :: Int -> Editor -> Editor
+explorerScrollDrag d ed = case edExplorer ed of
+  Just br ->
+    let th = explorerTreeHeight ed
+        top = max 0 (min (Br.rowCount br - th) (brTop br + 3 * d))
+    in ed { edExplorer = Just br { brTop = top } }
+  Nothing -> ed
+
+-- Recompute the drop target after the grid moved under a still pointer.
+dragRetarget :: Editor -> Editor
+dragRetarget ed = case edFileDrag ed of
+  Just fd | FO.fdActive fd ->
+    let fd' = FO.dragMotion (FO.fdAt fd) (FO.fdCopy fd) (dropTargetAt ed (FO.fdAt fd)) fd
+    in ed { edFileDrag = Just fd', edStatus = dragStatus fd' }
+  _ -> ed
+
+-- Scroll the folder view's grid by @d@ rows without moving the selection.
+dirScrollDrag :: Int -> Editor -> Editor
+dirScrollDrag d ed = case edDirView ed of
+  Just dv -> ed { edDirView = Just (DV.dvScrollTop (dirGrid ed dv) d dv) }
+  Nothing -> ed
+
+-- | Which way an active drag held near the top or the bottom of the grid
+-- scrolls it (0: it does not). The top band is the counts line and the
+-- first row of cells of the grid; the bottom band the grid's last row of
+-- cells and anything below it in the text area.
+dragScrollDir :: Editor -> Int
+dragScrollDir ed = case (edFileDrag ed, edDirView ed) of
+  (Just fd, Just dv) | FO.fdActive fd ->
+    let lo = computeLayout ed
+        g = dirGrid ed dv
+        (row, col) = FO.fdAt fd
+        bottom = DV.grTop g + DV.grRows g * DV.grTileH g - 1
+        inCols = col >= loTextLeft lo && col < loTextLeft lo + loTextWidth lo
+    in if not inCols then 0
+       else if row > loTextTop lo && row <= DV.grTop g then -1
+       else if row >= bottom && row < loTextTop lo + loTextHeight lo then 1
+       else 0
+  _ -> 0
+
+-- | Is a drag waiting on the auto-scroll timer?
+dragScrolling :: Editor -> Bool
+dragScrolling ed = dragScrollDir ed /= 0
+
+-- | The auto-scroll timer fired: one row, and the target under the pointer
+-- again.
+dragTick :: Editor -> Editor
+dragTick ed = case dragScrollDir ed of
+  0 -> ed
+  d -> dragRetarget (dirScrollDrag d ed)
 
 ------------------------------------------------------------------------------
 -- Image-edit context menu (right-click on the canvas, or Shift+F10)

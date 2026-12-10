@@ -658,6 +658,8 @@ are in [`docs/architecture/`](docs/architecture/README.md).
 | `Cmedit.QuickOpen` | Ctrl+P go-to-file picker: fuzzy matcher + ranked-list model |
 | `Cmedit.DirView` | The folder view's pure model: listing, selection, tile grid geometry, breadcrumbs, header hit-testing, search over the Ctrl+P matcher |
 | `Cmedit.DirOverlay` | The folder view's pictures (driver state): kitty uploads and per-tile placements, sixel tiles with damage, thumbnail wants and LRU cache |
+| `Cmedit.FileOps` | Moving and copying files, pure: the file clipboard, paste/drop rules (never into itself), clash plans and answers, free `-copy` names, progress and report text, the drag state machine |
+| `Cmedit.FileCopy` | Moving and copying files, IO: rename with a copy-then-delete fallback across filesystems, part-name copies renamed into place, links copied as links, Replace set aside until it succeeds, cooperative cancel |
 | `Cmedit.Icons` | Bundled SVG icon library (folder, parent, one per file family), name → kind classifier, rasterised icons, cell-glyph fallbacks |
 | `Cmedit.Thumb` | Fast thumbnails: JPEG at 1/8 DCT scale (progressive AC scans skipped), first interlace pass of PNG, row/column-sampled BMP/PNM, SVG straight at size |
 | `Cmedit.Regex` | From-scratch linear-time regex engine — Thompson NFA / Pike VM (for regex search) |

@@ -56,13 +56,14 @@ import qualified Data.Text as T
 import Data.Maybe (fromMaybe, isJust, isNothing)
 import Foreign.Ptr (plusPtr)
 import Foreign.Marshal.Utils (fillBytes, copyBytes)
+import Foreign.Storable (pokeByteOff)
 
 import Data.Word (Word8)
 
 import Cmedit.Caps (TermCaps(..))
 import Cmedit.DirView (DirView(..), DirEntry(..), Grid(..))
 import qualified Cmedit.DirView as DV
-import Cmedit.Editor (Editor(..), CtxMenu(..), CtxEntry(..), dirGrid, dirOverlayActive, dirTilePixels, dirPixelCtxGeom, rectsOverlap, resolvedTheme)
+import Cmedit.Editor (Editor(..), CtxMenu(..), CtxEntry(..), TileLook(..), dirGrid, dirOverlayActive, dirTilePixels, dirTileLook, dirPixelCtxGeom, rectsOverlap, resolvedTheme)
 import Cmedit.FineFont (LabelSpec(..), LabelLine(..), MenuRow(..), MenuSpec(..), blendRGB, labelPpem, labelWidth, renderLabel, renderMenu)
 import Cmedit.Render (Theme(..), themeFor, isDarkTheme, dirPixelLabel)
 import Cmedit.Types (Color(..), Style(..))
@@ -76,8 +77,12 @@ import Cmedit.VecView (imageRGBA)
 -- box in pixels.
 type ThumbKey = (FilePath, Integer, Int, Int)
 
--- | What a tile shows.
+-- | What a tile shows. 'PicDim' is a cut tile's picture (plan 0049): faded
+-- (kitty, by its alpha) or blended toward the background colour given
+-- (sixel, which has no partial transparency); a picture of its own, so a
+-- tile whose cut state changes is re-placed or re-sent.
 data Pic = PicIcon !IconKind !Int !Int | PicThumb !ThumbKey | PicLabel !LabelSpec
+         | PicDim !(Maybe (Word8, Word8, Word8)) !Pic
   deriving (Eq, Ord, Show)
 
 data DirDrv = DirDrv
@@ -95,8 +100,9 @@ data DirDrv = DirDrv
   , ddPlaced   :: !(IORef (M.Map Int (Int, (Int, Int), (Int, Int))))
     -- ^ Kitty placements on screen, by placement id (the tile's slot):
     --   image id, cell, cell box.
-  , ddSixel    :: !(IORef (M.Map Int (Pic, Bool, (Int, Int, Int, Int))))
-    -- ^ Sixel tiles on screen, by slot: picture, highlighted, cell box.
+  , ddSixel    :: !(IORef (M.Map Int (Pic, TileLook, (Int, Int, Int, Int))))
+    -- ^ Sixel tiles on screen, by slot: picture, how the tile looks
+    --   (selected, drop target, cut: the cells under it), cell box.
   , ddLabels   :: !(IORef (M.Map LabelSpec (Maybe BS.ByteString, Int)))
     -- ^ Label pictures with a use stamp; at most 'maxLabelCache'.
   , ddLayout   :: !(IORef (M.Map (String, String, Bool, Int, Int) (String, String)))
@@ -293,17 +299,20 @@ dirOverlay dd caps ed wiped rectDirty enc = do
       pics <- fmap concat $ forM (zip [1 ..] tiles) $ \(slot, (i, e, box@(_, c, tw, _))) ->
         if not (tilePixFor box) then pure [] else do
           let tk = (dePath e, fromMaybe (-1) (deSize e), bw, bh)
-              sel = DV.dvTileSelected i e dv
+              look = dirTileLook ed dv i e
               icon@(ir, _, _, ih) = DV.iconRect g box
-          pic <- case M.lookup tk thumbs of
+              dimBg = if tcKittyGfx caps then Nothing
+                      else Just (termRGB (isDarkTheme (resolvedTheme ed)) pal termBg False Default)
+          pic0 <- case M.lookup tk thumbs of
             Just (Just _, _) | not (deIsDir e) -> pure (PicThumb tk)
             _ -> pure (PicIcon (deKind e) bw bh)
+          let pic = if tlCut look then PicDim dimBg pic0 else pic0
           bytes <- picBytes dd thumbs pic
           lab <- if not (dirPixelLabel ed dv e) then pure [] else do
-            spec <- labelSpec dd ed dv g (tcKittyGfx caps) pal termBg sel e tw
+            spec <- labelSpec dd ed dv g (tcKittyGfx caps) pal termBg look e tw
             lb <- labelBytes dd spec
-            pure [(slot + labelSlot0, (ir + ih, c, tw, 2), sel, PicLabel spec, lb)]
-          pure ((slot :: Int, icon, sel, pic, bytes) : lab)
+            pure [(slot + labelSlot0, (ir + ih, c, tw, 2), look, PicLabel spec, lb)]
+          pure ((slot :: Int, icon, look, pic, bytes) : lab)
       let mMenu = ctxMenuSpec ed (tcKittyGfx caps) pal termBg
       when (isNothing mMenu) $ writeIORef (ddMenuCache dd) M.empty
       if tcKittyGfx caps
@@ -439,6 +448,7 @@ dirOverlay dd caps ed wiped rectDirty enc = do
                                  | otherwise = y : insertBy' x ys
 
 picDims :: Pic -> (Int, Int)
+picDims (PicDim _ p) = picDims p
 picDims (PicIcon _ w h) = (w, h)
 picDims (PicThumb (_, _, w, h)) = (w, h)
 picDims (PicLabel ls) = (lsW ls, lsH ls)
@@ -453,6 +463,7 @@ nextMenuId dd = atomicModifyIORef' (ddMenuNextId dd) (\n -> (if n + 1 >= menuLas
 -- once per kind and box).
 picBytes :: DirDrv -> M.Map ThumbKey (Maybe BS.ByteString, Int) -> Pic -> IO (Maybe BS.ByteString)
 picBytes _ thumbs (PicThumb k) = pure (M.lookup k thumbs >>= fst)
+picBytes dd thumbs (PicDim bg p) = fmap (dimRGBA bg) <$> picBytes dd thumbs p
 picBytes dd _ (PicLabel ls) = labelBytes dd ls
 picBytes dd _ (PicIcon kind w h) = do
   m <- readIORef (ddIcons dd)
@@ -467,6 +478,30 @@ picBytes dd _ (PicIcon kind w h) = do
       pure r
 
 
+-- | A cut tile's picture: kitty fades it (its alpha at 40%, over the cells);
+-- sixel, whose pixels are either drawn or not, blends its colours 60% of
+-- the way to the background and keeps its alpha.
+dimRGBA :: Maybe (Word8, Word8, Word8) -> BS.ByteString -> BS.ByteString
+dimRGBA mbg src =
+  let n = BS.length src
+  in BI.unsafeCreate n $ \dst ->
+       let go !o
+             | o + 3 >= n = pure ()
+             | otherwise = do
+                 let at k = BU.unsafeIndex src (o + k)
+                     put k v = pokeByte dst (o + k) v
+                 case mbg of
+                   Nothing -> do
+                     put 0 (at 0); put 1 (at 1); put 2 (at 2)
+                     put 3 (fromIntegral ((fromIntegral (at 3) * 2 :: Int) `div` 5))
+                   Just (br, bg, bb) -> do
+                     let mix a b = fromIntegral ((fromIntegral a * 2 + fromIntegral b * 3 :: Int) `div` 5)
+                     put 0 (mix (at 0) br); put 1 (mix (at 1) bg); put 2 (mix (at 2) bb); put 3 (at 3)
+                 go (o + 4)
+       in go 0
+  where
+    pokeByte p k v = pokeByteOff p k (v :: Word8)
+
 ------------------------------------------------------------------------------
 -- Labels
 
@@ -475,14 +510,20 @@ picBytes dd _ (PicIcon kind w h) = do
 -- (the selection's for the selected tile; folders bold; a search hit's
 -- folder dim), the type size for the cell height, and the background.
 labelSpec :: DirDrv -> Editor -> DirView -> Grid -> Bool -> IM.IntMap (Word8, Word8, Word8)
-          -> Maybe (Word8, Word8, Word8) -> Bool -> DirEntry -> Int -> IO LabelSpec
-labelSpec dd ed dv g kitty pal termBg sel e tw = do
+          -> Maybe (Word8, Word8, Word8) -> TileLook -> DirEntry -> Int -> IO LabelSpec
+labelSpec dd ed dv g kitty pal termBg look e tw = do
   let (cw, ch) = grCellPx g
       tn = resolvedTheme ed
       th = themeFor tn
       dark = isDarkTheme tn
-      sty = if sel then thSelection th else thText th
-      fg = termRGB dark pal termBg True (styleFg sty)
+      sel = tlSel look || tlDrop look
+      -- the cells' own colours ('Cmedit.Render.drawDirView'): a drop target,
+      -- the selection, or the text; a cut name faded toward the ground
+      sty | tlDrop look = thFindMatch th
+          | tlSel look = thSelection th
+          | otherwise = thText th
+      fg0 = termRGB dark pal termBg True (styleFg sty)
+      fg = if tlCut look then blendRGB fg0 bg 55 100 else fg0
       bg = termRGB dark pal termBg False (styleBg sty)
       searching = DV.dvSearching dv
       dim = termRGB dark pal termBg True (styleFg (thGutter th))
