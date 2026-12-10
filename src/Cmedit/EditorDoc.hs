@@ -25,7 +25,7 @@ import Cmedit.Types
 import Cmedit.TextBuffer
 import Cmedit.Width (colToDisplay, displayToCol, wrapLine)
 import Cmedit.ConfigFile
-  ( Config(..), ThemeName(..), PageViewMode(..), PageFit(..), PageDrag(..), defaultConfig, RecentEntry(..)
+  ( Config(..), ThemeName(..), PageViewMode(..), PageFit(..), PageDrag(..), FolderSort(..), FolderLayout(..), defaultConfig, RecentEntry(..)
   , maxRecentEntries, maxHistoryEntries, Session(..), SessionFile(..)
   , SessionSummary(..), maxSessionFiles )
 import Cmedit.Menu
@@ -81,6 +81,7 @@ import qualified Cmedit.Journal as J
 import Cmedit.Pager (PagerDoc(..))
 import Cmedit.DirView (DirView(..), DirEntry(..), DirSearch(..), Crumb(..))
 import qualified Cmedit.DirView as DV
+import Data.Time.Calendar (Day)
 import Cmedit.DirNav (PathField(..), PfWant(..), DirResolve(..), ResolveFor(..), Completion(..))
 import qualified Cmedit.DirNav as DN
 import Cmedit.Width (strCells, textCells)
@@ -978,10 +979,19 @@ openFolderView path ed0
   | otherwise =
       let hidden = maybe False brShowHidden (edExplorer ed)
           base = if isPristine ed then ed else pushActive ed
-      in (installFolderView (DV.newDirView path hidden) base, [EffDirViewList path False])
+      in (installFolderView (newDirViewFor ed path hidden) base, [EffDirViewList path False])
   where
     -- (a jump like any other open: Back returns to where it was made)
     ed = if isPristine ed0 then ed0 else pushNavHere ed0
+
+-- | A new folder view of @path@ in the order and layout the config asks
+-- for (@folder-sort@, @folder-sort-descending@, @folder-folders-first@,
+-- @folder-layout@; plan 0049, section 4b). Each view keeps its own after.
+newDirViewFor :: Editor -> FilePath -> Bool -> DirView
+newDirViewFor ed path hidden =
+  let c = edConfig ed
+  in DV.dvApplyPrefs (cfgFolderSort c) (cfgFolderSortDesc c) (cfgFolderDirsFirst c) (cfgFolderLayout c)
+       (DV.newDirView path hidden)
 
 -- | Put a folder view in front as the active document, with a document
 -- identity of its own (its navigation stops name it: 'NavDir').
@@ -997,7 +1007,7 @@ addFolderViewFirst path ed
   | isPristine ed = openFolderView path ed
   | otherwise =
       let hidden = maybe False brShowHidden (edExplorer ed)
-          d = (blankReadOnlyDoc "") { docPath = Nothing, docDirView = Just (DV.newDirView path hidden)
+          d = (blankReadOnlyDoc "") { docPath = Nothing, docDirView = Just (newDirViewFor ed path hidden)
                                     , docDocId = edNextDocId ed }
       in (ed { edBefore = d : edBefore ed, edNextDocId = edNextDocId ed + 1 }, [EffDirViewList path False])
 
@@ -1018,13 +1028,33 @@ dirPendingResolved ed = case edDirPending ed of
 -- | A folder listing landed: fold it into every folder view showing that
 -- folder (the active one and any in the zipper).
 dirViewLoaded :: FilePath -> [Entry] -> Editor -> Editor
-dirViewLoaded path entries ed =
-  let upd dv | dvPath dv == path = DV.dirLoaded path entries dv
+dirViewLoaded path entries =
+  dirViewListed path Nothing [ DV.ListItem p d sz Nothing 0 | (p, d, sz) <- entries ]
+
+-- | 'dirViewLoaded' with the entries' dates and the local date the listing
+-- was read on (the driver's listing, plan 0049 section 4b).
+dirViewListed :: FilePath -> Maybe Day -> [DV.ListItem] -> Editor -> Editor
+dirViewListed path today entries ed =
+  let upd dv | dvPath dv == path = DV.dirLoadedItems path today entries dv
              | otherwise = dv
       updDoc d = d { docDirView = fmap upd (docDirView d) }
       ed1 = ed { edDirView = fmap upd (edDirView ed)
                , edBefore = map updDoc (edBefore ed), edAfter = map updDoc (edAfter ed) }
   in dirScrollInto ed1
+
+-- | The local date moved on (the driver's freshness poll): every folder
+-- view's details rows from before today show their date.
+dirViewsToday :: Day -> Editor -> Editor
+dirViewsToday d ed =
+  let upd = DV.dvSetToday d
+      updDoc doc = case docDirView doc of
+        Just dv | dvToday dv /= Just d -> doc { docDirView = Just (upd dv) }
+        _ -> doc
+  in case edDirView ed of
+       Just dv | dvToday dv /= Just d -> ed { edDirView = Just (upd dv), edBefore = map updDoc (edBefore ed), edAfter = map updDoc (edAfter ed) }
+       _ | any (maybe False ((/= Just d) . dvToday) . docDirView) (edBefore ed ++ edAfter ed) ->
+             ed { edBefore = map updDoc (edBefore ed), edAfter = map updDoc (edAfter ed) }
+         | otherwise -> ed
 
 -- | Keep the active folder view's selection on screen.
 dirScrollInto :: Editor -> Editor
@@ -5741,7 +5771,7 @@ gotoDirStop nd ed0 =
         Nothing | folderViewAllowed ed0 ->
           let hidden = maybe False brShowHidden (edExplorer ed0)
               base = if isPristine ed0 then ed0 else pushActive ed0
-          in Just (installFolderView (DV.newDirView folder hidden) base)
+          in Just (installFolderView (newDirViewFor ed0 folder hidden) base)
                 | otherwise -> Nothing
   in case front of
        Nothing -> noEff ed0 { edStatus = "That folder view is closed" }

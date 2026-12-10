@@ -50,6 +50,11 @@ data MenuAction
   | MAToggleWordWrap | MAToggleLineNumbers | MAToggleWhitespace
   | MAToggleExplorer           -- ^ Show/focus/hide the file-explorer panel.
   | MAFollowTerminal           -- ^ Toggle Follow Terminal Folder: a cd in the terminal panel moves the folder view in front (plan 0049, section 3).
+  | MAFolderLayout             -- ^ Folder view: switch between the grid and the details list (Ctrl+1 / Ctrl+2; plan 0049, section 4b).
+  | MAFolderSortName | MAFolderSortDate | MAFolderSortSize | MAFolderSortType
+                               -- ^ Folder view: sort by name, date modified, size or type; the order in use reverses.
+  | MAFolderSortReverse        -- ^ Folder view: the same order the other way round (Alt+Shift+S).
+  | MAFolderDirsFirst          -- ^ Folder view: folders before files, or mixed in.
   | MAFolderView               -- ^ Open the graphical folder view of the workspace folder (or the active file's folder); pixel terminals only (plan 0047).
   | MAToggleCsv                -- ^ Toggle CSV table view (for .csv files).
   | MAToggleRtf                -- ^ Toggle the formatted RTF view (for .rtf files); shares Alt+T with 'MAToggleCsv', which no file can also be.
@@ -218,6 +223,16 @@ menuBar =
       -- (folder view only; relabelled with its state, "...: on"; it takes
       -- Line Numbers' letter, which the folder view prunes)
       , MEItem "Fo&llow Terminal Folder: off" "" MAFollowTerminal
+      -- (folder view only, plan 0049 section 4b: the layout row says what it
+      -- switches to; the order in use shows its direction as its key hint;
+      -- the letters are ones the folder view's own pruning frees)
+      , MEItem "Deta&ils View"     "Ctrl+2" MAFolderLayout
+      , MEItem "Sort by &Name"     ""      MAFolderSortName
+      , MEItem "Sort by D&ate Modified" "" MAFolderSortDate
+      , MEItem "Sort by Si&ze"     ""      MAFolderSortSize
+      , MEItem "Sort by Ty&pe"     ""      MAFolderSortType
+      , MEItem "Re&verse Order"    "Alt+Shift+S" MAFolderSortReverse
+      , MEItem "Folders &First: on" ""     MAFolderDirsFirst
       -- (the key shown is the configured @terminal-key@: 'relabelEntry')
       , MEItem "Te&rminal"        "Ctrl+`" MAToggleTerminal
       , MEItem "Terminal Activit&y" "F9"  MATermActivity

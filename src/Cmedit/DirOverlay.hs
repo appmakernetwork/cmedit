@@ -192,7 +192,8 @@ boxPx g = let (cw, ch) = grCellPx g in (grIconW g * cw, grIconH g * ch)
 -- the next screenful, that have none yet and are not being made.
 dirThumbWants :: DirDrv -> Editor -> IO [(ThumbKey, FilePath)]
 dirThumbWants dd ed = case edDirView ed of
-  Just dv | edGfxCaps ed -> do
+  -- (the details list shows icons only: plan 0049, section 4b)
+  Just dv | edGfxCaps ed, not (DV.dvDetails dv) -> do
     done <- readIORef (ddThumbs dd)
     flying <- M.elems <$> readIORef (ddInFlight dd)
     let g = dirGrid ed dv
@@ -304,7 +305,7 @@ dirOverlay dd caps ed wiped rectDirty enc = do
               dimBg = if tcKittyGfx caps then Nothing
                       else Just (termRGB (isDarkTheme (resolvedTheme ed)) pal termBg False Default)
           pic0 <- case M.lookup tk thumbs of
-            Just (Just _, _) | not (deIsDir e) -> pure (PicThumb tk)
+            Just (Just _, _) | not (deIsDir e), not (grDetails g) -> pure (PicThumb tk)
             _ -> pure (PicIcon (deKind e) bw bh)
           let pic = if tlCut look then PicDim dimBg pic0 else pic0
           bytes <- picBytes dd thumbs pic

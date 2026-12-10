@@ -27,7 +27,7 @@ import Cmedit.History (pushHist)
 import Cmedit.Width (colToDisplay, displayToCol, textCells, wrapLine, strCells)
 import qualified Cmedit.Zip as Zip
 import Cmedit.ConfigFile
-  ( Config(..), ThemeName(..), PageViewMode(..), PageFit(..), PageDrag(..), defaultConfig, RecentEntry(..)
+  ( Config(..), ThemeName(..), PageViewMode(..), PageFit(..), PageDrag(..), FolderSort(..), FolderLayout(..), defaultConfig, RecentEntry(..)
   , maxRecentEntries, maxHistoryEntries, SessionSummary(..), KeySpec(..) )
 import Cmedit.Menu
 import Cmedit.Dialog
@@ -2257,8 +2257,12 @@ hintItems ed
          ++ [ k "Esc" "Clear" KEsc | hasMarks ]
          ++ [ k "^X" "Cut" (KCtrlChar 'x'), k "^C" "Copy" (KCtrlChar 'c') ]
          ++ [ k "^V" "Paste" (KCtrlChar 'v') | isJust (edFileClip ed) ]
-         ++ [ k "." "Hidden" (KChar '.'), k "+" "Bigger" (KChar '+'), k "-" "Smaller" (KChar '-')
-            , k "Ins" "New" (KInsert noMods) ]
+         ++ [ k "." "Hidden" (KChar '.') ]
+         -- (plan 0049, section 4b: the order, the other layout; zoom is the grid's)
+         ++ [ k "A+S" "Sort" (KAltChar 's') ]
+         ++ (if DV.dvDetails dv then [ k "^1" "Grid" (KCtrlChar '1') ]
+             else [ k "^2" "Details" (KCtrlChar '2'), k "+" "Bigger" (KChar '+'), k "-" "Smaller" (KChar '-') ])
+         ++ [ k "Ins" "New" (KInsert noMods) ]
          ++ [ k "F2" "Rename" (KFn 2 noMods) | not multi ]
          ++ [ k "Del" "Delete" (KDelete noMods), menu ]
   | pageStripOn ed =
@@ -3696,7 +3700,7 @@ pushNavIfFar tpath tpos ed
 -- "Linting" switch and rows @nEditingSettings+1 ..@ are one per 'linters'
 -- entry, in table order. A Spec test keeps this constant in step with the spec.
 nEditingSettings :: Int
-nEditingSettings = 23
+nEditingSettings = 27
 
 -- | The 'linters' entry a Settings dialog choice row maps to, if it is a
 -- per-linter row (the master switch and the editing rows return 'Nothing').

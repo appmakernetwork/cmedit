@@ -91,6 +91,18 @@ Navigation (plan 0049, section 3):
      (reported with OSC 7) moves the folder view; a missing directory and
      another host's (existing here) are not followed; Back comes back.
 
+Sorting, the details list and totals (plan 0049, section 4b):
+
+  sort_menu: kitty; natural name order; the empty area's menu sorts by
+     size, View > Sort by Date Modified by date (newest first), Alt+Shift+S
+     reverses, Alt+S steps on; the selection stays on its file.
+  details / details_sixel: Ctrl+2 shows headers and rows (kitty: icons
+     placed 2x1; sixel: no pixels outside the rows); header clicks sort and
+     reverse; Down, Shift+Down with the marked total; a row's menu; a file
+     dragged onto a folder's row moves; Ctrl+1 back to the grid.
+  status_totals: the parent tile's counts, one file's size and time,
+     Ctrl+A's total with "+ 1 folder".
+
 Scenarios that find tiles by their label text run with folder-font =
 terminal; with CMeDit Fine the labels are pictures.
 
@@ -402,7 +414,9 @@ def scenario_dblclick():
         def status():
             return "".join(s.screen.grid[ROWS - 2])
 
-        inside = lambda: has(s, "proj/alpha")
+        # the breadcrumbs, not the status message: that one is cut short when
+        # the scratch path is long and the totals on the right take the room
+        inside = lambda: has(s, "proj \u203a alpha")
         click()
         check(s.until(lambda: " 2/" in status(), 3),
               "a click did not select alpha: %r" % status().strip())
@@ -808,7 +822,7 @@ def scenario_sync():
         key(s, b"\x1b[A", 0.4) # alpha (folder)
         check(s.until(lambda: " 2/5" in status() and "Folder" in status(), 5),
               "folder view did not follow explorer onto alpha tile 2/5: %r" % status().strip())
-        check(not has(s, "proj/alpha"), "selecting alpha in explorer entered alpha instead of selecting its tile")
+        check(not has(s, "proj \u203a alpha"), "selecting alpha in explorer entered alpha instead of selecting its tile")
         print("  sync: click -> explorer notes.md, explorer Down -> 5/5, explorer alpha -> 2/5")
     except Exception:
         if s:
@@ -1958,6 +1972,238 @@ def scenario_follow_terminal():
         shutil.rmtree(home, ignore_errors=True)
 
 
+# ----------------------------------- sorting, details, totals (plan 0049 §4b)
+
+CTRL1 = b"\x1b[49;5u"
+CTRL2 = b"\x1b[50;5u"
+ALT_S = b"\x1bs"
+ALT_SHIFT_S = b"\x1bS"
+DOWN = b"\x1b[B"
+SHIFT_DOWN = b"\x1b[1;2B"
+
+
+def sort_folder(home):
+    """proj/ with alpha/, and files whose name, size and date orders differ:
+    file2.txt (newest, 10 B), file10.txt (2 KB, oldest), big.bin (300 KB),
+    a.md (40 B); notes.md is 8 B. Sizes show truncated: 300000 B is 292.9 KB."""
+    d = fo_folder(home)
+    os.remove(os.path.join(d, "small.png"))
+    now = time.time()
+    for name, size, age in (("file2.txt", 10, 60), ("file10.txt", 2000, 86400 * 400),
+                            ("big.bin", 300000, 86400 * 30), ("a.md", 40, 86400 * 3)):
+        p = os.path.join(d, name)
+        with open(p, "wb") as f:
+            f.write(b"x" * size)
+        os.utime(p, (now - age, now - age))
+    os.utime(os.path.join(d, "notes.md"), (now - 86400 * 2, now - 86400 * 2))
+    return d
+
+
+def grid_rows(s):
+    """The folder view's text rows (right of the explorer panel)."""
+    return ["".join(r[29:]) for r in s.screen.grid[2:ROWS - 2]]
+
+
+def order_of(s, names):
+    """The names in the order their rows (or tile labels) appear."""
+    pos = {}
+    for y, row in enumerate(grid_rows(s)):
+        for n in names:
+            x = row.find(n)
+            if x >= 0 and n not in pos:
+                pos[n] = (y, x)
+    return [n for n in sorted(pos, key=lambda n: pos[n])]
+
+
+def details_header(s):
+    """1-based (row, line) of the details list's column-header row."""
+    for y, row in enumerate(s.screen.grid):
+        line = "".join(row)
+        if "Name" in line[29:] and "Modified" in line[29:]:
+            return y + 1, line
+    return None
+
+
+def header_col(s, title):
+    hdr = details_header(s)
+    if not hdr:
+        return None
+    y, line = hdr
+    x = line.find(title, 29)
+    return (x + 1, y) if x >= 0 else None
+
+
+def row_of(s, name):
+    """1-based (col, row) of a details row's name (right of the panel)."""
+    for y, row in enumerate(s.screen.grid):
+        x = "".join(row).find(name, 29)
+        if x >= 0 and y >= 3:
+            return (x + 2, y + 1)
+    return None
+
+
+def scenario_sort_menu():
+    """kitty, grid: the empty area's menu sorts by size (largest first), the
+    View menu by date (newest first); Alt+S steps on, Alt+Shift+S reverses;
+    the selection stays on its file; folders stay first."""
+    home = new_home()
+    s = None
+    try:
+        d = sort_folder(home)
+        s = fo_start(home, d)
+        names = ["alpha", "a.md", "big.bin", "file2.txt", "file10.txt", "notes.md"]
+        check(s.until(lambda: order_of(s, names) == names, 5),
+              "not in natural name order: %r" % order_of(s, names))
+        click_at(s, tile_label(s, "file10.txt"))
+        ctx_empty_grid(s)
+        check(s.until(lambda: has(s, "Sort by Size"), 5), "no Sort by rows in the folder's menu")
+        check(has(s, "Details View") and has(s, "Folders First"), "no layout or Folders First row")
+        x, y = find_cell(s, "Sort by Size")
+        click_at(s, (x + 1, y))
+        want = ["alpha", "big.bin", "file10.txt", "a.md", "file2.txt", "notes.md"]
+        check(s.until(lambda: order_of(s, want) == want, 5), "not sorted by size: %r" % order_of(s, want))
+        check(s.until(lambda: "Sorted by size, largest first" in status(s), 3), "no sort status: %r" % status(s).strip())
+        check("file10.txt" in status(s) or "Text file" in status(s), "the selection left file10.txt: %r" % status(s).strip())
+        # View > Sort by Date Modified (F10, View is the fourth menu)
+        key(s, F10, 0.2)
+        for _ in range(3):
+            key(s, RIGHT, 0.1)
+        key(s, DOWN, 0.3)
+        check(s.until(lambda: has(s, "Sort by Date Modified"), 3), "no Sort by rows in View")
+        x, y = find_cell(s, "Sort by Date Modified")
+        click_at(s, (x + 1, y))
+        want = ["alpha", "file2.txt", "notes.md", "a.md", "big.bin", "file10.txt"]
+        check(s.until(lambda: order_of(s, want) == want, 5), "not sorted by date: %r" % order_of(s, want))
+        key(s, ALT_SHIFT_S, 0.4)
+        check(s.until(lambda: order_of(s, want) == ["alpha"] + want[:0:-1], 5),
+              "Alt+Shift+S did not reverse: %r" % order_of(s, want))
+        key(s, ALT_S, 0.4)
+        check(s.until(lambda: "Sorted by size" in status(s), 3), "Alt+S did not step to size: %r" % status(s).strip())
+        print("  menu sort by size and date, Alt+S / Alt+Shift+S")
+    except Exception:
+        if s:
+            dump(s)
+        raise
+    finally:
+        if s:
+            s.close()
+        shutil.rmtree(home, ignore_errors=True)
+
+
+def scenario_details(reply=None, label="kitty"):
+    """Ctrl+2: the details list with column headers and one row per entry
+    (kitty: icons placed one row high, no thumbnails; sixel: icons as small
+    sixels, none outside the list); a header click sorts and a second one
+    reverses; Down moves a row; Shift+Down marks and the status sums them;
+    a row's context menu; a file row dragged onto alpha's row moves it;
+    Ctrl+1 brings the grid back."""
+    home = new_home()
+    s = None
+    try:
+        d = sort_folder(home)
+        PILImage.new("RGB", (300, 200), (40, 160, 40)).save(os.path.join(d, "pic.png"))
+        s = fo_start(home, d, reply)
+        mark = len(s.raw)
+        key(s, CTRL2, 0.5)
+        check(s.until(lambda: details_header(s), 5), "Ctrl+2 showed no details header")
+        check(s.until(lambda: "Name \u2191" in details_header(s)[1], 3), "no arrow on Name: %r" % details_header(s)[1])
+        ie.wait_quiet(s, 0.8)
+        check(s.until(lambda: row_of(s, "big.bin") and "292.9 KB" in screen_text(s), 3), "no size column")
+        check(re.search(r"\d\d:\d\d", screen_text(s)), "no time for today's file")
+        check(re.search(r"20\d\d-\d\d-\d\d", screen_text(s)), "no date for an older file")
+        if reply in (None, ie.KITTY_REPLY):
+            pl = places(s, mark)
+            check(pl and all(m.group(3) == b"2" and m.group(4) == b"1" for m in pl),
+                  "details icons not placed as 2x1 cells: %r" % [m.group(0) for m in pl][:4])
+        else:
+            check(SIXEL.search(s.raw, mark), "no sixel icons in the details list")
+            covered, _ = ie.sixel_cells(bytes(s.raw), ROWS, COLS)
+            hdr_row = details_header(s)[0] - 1
+            bad = [c for c in covered if c[0] <= hdr_row or c[0] >= ROWS - 2]
+            check(not bad, "sixel pixels outside the list rows: %r" % sorted(bad)[:6])
+        # header click: by size, largest first; again: smallest first
+        names = ["alpha", "a.md", "big.bin", "file2.txt", "file10.txt", "notes.md", "pic.png"]
+        hx = header_col(s, "Size")
+        check(hx, "no Size header")
+        click_at(s, hx)
+        check(s.until(lambda: order_of(s, names)[:3] == ["alpha", "big.bin", "file10.txt"], 5),
+              "the Size header did not sort: %r" % order_of(s, names))
+        check(s.until(lambda: "Size \u2193" in details_header(s)[1], 3), "no arrow on Size")
+        click_at(s, header_col(s, "Size"))
+        check(s.until(lambda: order_of(s, names)[:3] == ["alpha", "notes.md", "file2.txt"], 5),
+              "a second click did not reverse: %r" % order_of(s, names))
+        # back to name order, navigate and mark
+        click_at(s, header_col(s, "Name"))
+        check(s.until(lambda: order_of(s, names) == names, 5), "Name header: %r" % order_of(s, names))
+        click_at(s, row_of(s, "a.md"))
+        check(s.until(lambda: "Markdown" in status(s) and "40 B" in status(s), 3),
+              "status for one file: %r" % status(s).strip())
+        key(s, DOWN, 0.3)
+        check(s.until(lambda: "292.9 KB" in status(s), 3), "Down did not move to big.bin: %r" % status(s).strip())
+        key(s, SHIFT_DOWN, 0.3)
+        check(s.until(lambda: "2 selected" in status(s) and "292.9 KB" in status(s), 3),
+              "marked totals: %r" % status(s).strip())
+        key(s, ESC, 0.3)
+        # a row's context menu
+        r = row_of(s, "notes.md")
+        sgr(s, 2, r)
+        sgr(s, 2, r, True)
+        check(s.until(lambda: has(s, "Rename") and has(s, "Duplicate"), 5), "no context menu on a row")
+        key(s, ESC, 0.3)
+        check(s.until(lambda: not has(s, "Duplicate"), 3), "menu did not close")
+        # drag notes.md onto alpha's row
+        drag(s, row_of(s, "notes.md"), row_of(s, "alpha"))
+        check(s.until(lambda: "Move" in status(s) and "alpha" in status(s), 3),
+              "no drop status over alpha's row: %r" % status(s).strip())
+        release(s, row_of(s, "alpha"))
+        check(s.until(lambda: os.path.exists(os.path.join(d, "alpha", "notes.md")), 5),
+              "the drop on a folder row did not move notes.md")
+        check(s.until(lambda: not row_of(s, "notes.md"), 5), "notes.md still listed")
+        # back to the grid
+        key(s, CTRL1, 0.5)
+        check(s.until(lambda: not details_header(s) and tile_label(s, "pic.png"), 5), "Ctrl+1 did not bring the grid back")
+        print("  %s: details headers, sort by click, keys, totals, menu, drop on a row, back" % label)
+    except Exception:
+        if s:
+            dump(s)
+        raise
+    finally:
+        if s:
+            s.close()
+        shutil.rmtree(home, ignore_errors=True)
+
+
+def scenario_details_sixel():
+    scenario_details(ie.SIXEL_REPLY, "sixel")
+
+
+def scenario_status_totals():
+    """The status bar: the parent tile's folder counts, one file's facts,
+    Ctrl+A's total with the folder counted."""
+    home = new_home()
+    s = None
+    try:
+        d = sort_folder(home)
+        s = fo_start(home, d)
+        key(s, b"\x1b[H", 0.3)                   # Home: the parent tile
+        check(s.until(lambda: "1 folder, 5 files" in status(s), 3), "folder counts: %r" % status(s).strip())
+        click_at(s, tile_label(s, "big.bin"))
+        check(s.until(lambda: "292.9 KB" in status(s) and re.search(r"20\d\d-\d\d-\d\d \d\d:\d\d", status(s)), 3),
+              "one file's facts: %r" % status(s).strip())
+        key(s, b"\x01", 0.3)                     # Ctrl+A
+        check(s.until(lambda: "6 selected" in status(s) and "+ 1 folder" in status(s), 3),
+              "totals with a folder: %r" % status(s).strip())
+        print("  status: %r" % status(s).strip()[:60])
+    except Exception:
+        if s:
+            dump(s)
+        raise
+    finally:
+        if s:
+            s.close()
+        shutil.rmtree(home, ignore_errors=True)
+
+
 def main():
     if not os.path.exists(pj.BINARY):
         print("build ./cmedit first (make)")
@@ -1988,7 +2234,11 @@ def main():
                      ("crumb_drop_sixel", scenario_crumb_drop_sixel),
                      ("crumb_drop_cells", scenario_crumb_drop_cells),
                      ("term_here", scenario_term_here),
-                     ("follow_terminal", scenario_follow_terminal)]:
+                     ("follow_terminal", scenario_follow_terminal),
+                     ("sort_menu", scenario_sort_menu),
+                     ("details", scenario_details),
+                     ("details_sixel", scenario_details_sixel),
+                     ("status_totals", scenario_status_totals)]:
         if only and name not in only:
             continue
         print(name)
