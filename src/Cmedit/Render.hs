@@ -27,6 +27,9 @@ module Cmedit.Render
   , isDarkTheme
   , FileKind(..)
   , fileKind
+  , fileKindStyle
+  , renderGfxTextRows
+  , diagStatusMsg
   , expandLineCells   -- exposed for the diagnostics-overlay unit test
   , expandLineCellsFrom
   , expandLineCellsDirect
@@ -1997,6 +2000,152 @@ drawTextAreaWrappedCached prevWrap th ed lo arr = loop (edTop ed) 0 IntMap.empty
       frozenRow <- unsafeFreeze rowArr
       buildWrapRows li baseSty selRange eolFlag overlays diagOver links diagsOnLine
                     nextTxt de rest (si + 1) (remRows - 1) (frozenRow : revAcc)
+
+-- | Render @nRows@ graphical visual rows of width @stripCols@ (with gutter
+-- width @gut@) for Kitty graphical text mode when zoomed or smooth-scrolled
+-- (plan 0049 Phase 2). Returns the 0-based per-row cell arrays and the
+-- graphical cursor @(vrow, stripCol)@ if the cursor sits inside those rows.
+renderGfxTextRows
+  :: Theme -> Editor -> Layout -> Int -> Int -> Int
+  -> ([Array Int Cell], Maybe (Int, Int))
+renderGfxTextRows th ed _lo nRows stripCols gut
+  | nRows <= 0 || stripCols <= 0 = ([], Nothing)
+  | otherwise = runST $ do
+      let buf     = edBuffer ed
+          n       = lineCount buf
+          sel     = getSelection ed
+          tabw    = tabWidthOf ed
+          showWS  = edShowWhitespace ed
+          left    = edLeft ed
+          textOff = max 0 (min stripCols gut)
+          maxColsText = max 0 (stripCols - textOff)
+          mhl     = visibleHighlightCache ed nRows
+          dmap    = visibleDiags ed nRows
+          noDiags = Map.null dmap
+          brs     = bracketPair ed
+          noBrs   = null brs
+          noFind  = isNothing (liveFindTerm ed)
+          remappedBlank = case thRemap th of
+            Nothing -> blankCell
+            Just f  -> blankCell { cellStyle = f (cellStyle blankCell) }
+          mkBlankRow = do
+            rowArr <- newArray (0, stripCols - 1) remappedBlank :: ST s (STArray s Int Cell)
+            unsafeFreeze rowArr
+          finalizeRow rowArr = do
+            case thRemap th of
+              Nothing -> pure ()
+              Just f  -> remapRangeInPlace f remappedBlank rowArr stripCols
+            unsafeFreeze rowArr
+          Pos curL curC = edCursor ed
+          mCur
+            | edFocus ed /= FEdit = Nothing
+            | edWordWrap ed =
+                if curL < edTop ed then Nothing
+                else let vr = visualOffset ed (edTop ed) (Pos curL curC)
+                         segs = lineSegs ed curL
+                         (s0, _) = segs !! segIndexOf segs curC
+                         ln = getLine' curL buf
+                         sc = textOff + (colToDisplay tabw curC ln - colToDisplay tabw s0 ln)
+                     in if vr >= 0 && vr < nRows && sc >= 0 && sc < stripCols
+                          then Just (vr, sc)
+                          else Nothing
+            | otherwise =
+                let vr = curL - edTop ed
+                    d  = colToDisplay tabw curC (getLine' curL buf) - left
+                    sc = textOff + d
+                in if vr >= 0 && vr < nRows && d >= 0 && sc >= 0 && sc < stripCols
+                     then Just (vr, sc)
+                     else Nothing
+      rowsOut <- if edWordWrap ed
+        then do
+          let loopWrap !li !vrow acc
+                | vrow >= nRows = pure (reverse acc)
+                | li >= n = do
+                    b <- mkBlankRow
+                    loopWrap li (vrow + 1) (b : acc)
+                | otherwise = do
+                    let line        = getLine' li buf
+                        segs        = lineSegs ed li
+                        msel        = lineSelInterval sel li (T.length line)
+                        (selRange, eolFlag) = case msel of
+                          Just (s, e, eol) -> (Just (s, e), eol)
+                          Nothing          -> (Nothing, False)
+                        toks        = tokRunsFor mhl li
+                        baseSty     = if null toks then BsConst (thText th) else BsRuns th toks
+                        diagsOnLine = if noDiags then [] else Map.findWithDefault [] li dmap
+                        findOv      = if noFind then [] else [ (s, e, thFindMatch th) | (s, e) <- liveMatchSpans ed line ]
+                        brOv        = if noBrs  then [] else [ (bc, bc + 1, thBracket th) | Pos brl bc <- brs, brl == li ]
+                        overlays    = findOv ++ brOv
+                        diagOver    = if null diagsOnLine then [] else diagOverFor th diagsOnLine line
+                        links       = urlLinksIn 0 (T.length line) line
+                        drawSegs _ _ [] _ !vr a = pure (vr, a)
+                        drawSegs curTxt !ds ((s, e) : rest) !si !vr a
+                          | vr >= nRows = pure (vr, a)
+                          | otherwise = do
+                              let (segTxt, nextTxt) = T.splitAt (e - s) curTxt
+                                  !de     = advanceDisp tabw ds segTxt
+                                  !isLast = null rest
+                              rowArr <- newArray (0, stripCols - 1) blankCell
+                              when (gut > 0 && si == 0) $ do
+                                let numStr = show (li + 1)
+                                    pad    = gut - 1 - length numStr
+                                    gstyle = gutterStyleFor th ed diagsOnLine li
+                                drawAsciiIntoRow rowArr stripCols (max 0 pad) gstyle numStr
+                              let !dEnd = min de (ds + maxColsText)
+                              when (dEnd > ds) $
+                                expandLineCellsInto rowArr textOff ds dEnd
+                                  tabw showWS baseSty (thSelection th) (thWhitespace th)
+                                  selRange False overlays diagOver links s ds curTxt
+                              when (isLast && eolFlag) $ do
+                                let !off = textOff + (de - ds)
+                                when (off >= 0 && off < stripCols) $
+                                  writeArray rowArr off (Cell ' ' (thSelection th))
+                              fr <- finalizeRow rowArr
+                              drawSegs nextTxt de rest (si + 1) (vr + 1) (fr : a)
+                    (vrow', acc') <- drawSegs line 0 segs 0 vrow acc
+                    loopWrap (li + 1) vrow' acc'
+          loopWrap (edTop ed) 0 []
+        else do
+          let dEnd = left + maxColsText
+              loopPlain !row acc
+                | row >= nRows = pure (reverse acc)
+                | otherwise = do
+                    let !bl = edTop ed + row
+                    if bl >= n
+                      then do
+                        b <- mkBlankRow
+                        loopPlain (row + 1) (b : acc)
+                      else do
+                        let line        = getLine' bl buf
+                            toks        = tokRunsFor mhl bl
+                            msel        = lineSelInterval sel bl (T.length line)
+                            brsOnLine   = if noBrs then [] else [ bc | Pos brl bc <- brs, brl == bl ]
+                            diagsOnLine = if noDiags then [] else Map.findWithDefault [] bl dmap
+                        rowArr <- newArray (0, stripCols - 1) blankCell
+                        when (gut > 0) $ do
+                          let numStr = show (bl + 1)
+                              pad    = gut - 1 - length numStr
+                              gstyle = gutterStyleFor th ed diagsOnLine bl
+                          drawAsciiIntoRow rowArr stripCols (max 0 pad) gstyle numStr
+                        when (dEnd > left) $ do
+                          let (selRange, selEOL) = case msel of
+                                Just (s, e, eol) -> (Just (s, e), eol)
+                                Nothing          -> (Nothing, False)
+                              baseSty = if null toks then BsConst (thText th) else BsRuns th toks
+                              (startCol, startDisp) = windowStart tabw left line
+                              findOv = if noFind then [] else [ (s, e, thFindMatch th) | (s, e) <- liveMatchSpans ed line ]
+                              brOv   = if null brsOnLine then [] else [ (bc, bc + 1, thBracket th) | bc <- brsOnLine ]
+                              overlays = findOv ++ brOv
+                              diagOver = if null diagsOnLine then [] else diagOverFor th diagsOnLine line
+                              links = urlLinksIn startCol (startCol + maxColsText + 8) line
+                              subLine = if startCol == 0 then line else T.drop startCol line
+                          expandLineCellsInto rowArr textOff left dEnd
+                            tabw showWS baseSty (thSelection th) (thWhitespace th)
+                            selRange selEOL overlays diagOver links startCol startDisp subLine
+                        fr <- finalizeRow rowArr
+                        loopPlain (row + 1) (fr : acc)
+          loopPlain 0 []
+      pure (rowsOut, mCur)
 
 -- Selection columns for a given buffer line: (startCol, endCol, includesEOL).
 lineSelInterval :: Maybe (Pos, Pos) -> Int -> Int -> Maybe (Int, Int, Bool)

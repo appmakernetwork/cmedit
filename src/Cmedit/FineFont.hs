@@ -1,9 +1,9 @@
 {-# OPTIONS_GHC -fno-spec-constr -fno-liberate-case #-}
 {-# LANGUAGE BangPatterns #-}
 -- | CMeDit Fine, the editor's own reading face (plan 0048), carried in the
--- binary ("Cmedit.FontFineData") and drawn with "Cmedit.Raster": the folder
--- view's labels and graphical context menus are pictures of text set in it
--- ("Cmedit.DirOverlay").
+-- binary ("Cmedit.FontFineData") and drawn with "Cmedit.Raster" /
+-- "Cmedit.GlyphCache": the folder view's labels and graphical context menus
+-- are pictures of text set in it ("Cmedit.DirOverlay").
 --
 -- Decisions that carry weight here:
 --
@@ -14,11 +14,12 @@
 --   cleared on wipe or leaving folder view). A 'FineCache' holds only the
 --   active @ppem@'s TrueType hinter state and a sparse strict 'IM.IntMap'
 --   keyed by GID of the 4 quarter-pixel 8-bit coverage masks actually drawn
---   (matching "Cmedit.Raster", baseline snapped to whole pixels), capped at
---   'maxFineCacheGlyphs' glyphs (~65 KiB for typical ASCII filenames,
---   ~130 KiB worst case). Each unseen glyph is hinted once, all 4 phases are
---   rasterised through a single shared 'RasterCore.Env', and the intermediate
---   'Path' list is discarded immediately.
+--   (shared via "Cmedit.GlyphCache", matching "Cmedit.Raster", baseline
+--   snapped to whole pixels), capped at 'maxFineCacheGlyphs' glyphs (~65 KiB
+--   for typical ASCII filenames, ~130 KiB worst case). Each unseen glyph is
+--   hinted once, all 4 phases are rasterised through a single shared
+--   'RasterCore.Env', and the intermediate 'Path' list is discarded
+--   immediately.
 --
 -- * __Layout is the caller's, measuring is here.__ A label is split and
 --   shortened by "Cmedit.DirView"'s 'Cmedit.DirView.splitLabelBy' with
@@ -38,9 +39,17 @@ module Cmedit.FineFont
   ( fineFont
   , fineCovers
   , fineHinted
-  , FineCache
+  , FineCache(..)
   , maxFineCacheGlyphs
   , fineCacheSize
+  , Placed(..)
+  , cacheForPpem
+  , placeRunWithWidth
+  , collectMissingGids
+  , populateMissing
+  , blitPlaced
+  , blitRoundedRect
+  , rowBaseline
   , labelPpem
   , labelWidth
   , maxLabelPpem
@@ -64,11 +73,7 @@ module Cmedit.FineFont
   ) where
 
 import Control.Monad (when)
-import Control.Monad.ST (ST, runST)
-import Data.Array.Base (unsafeAt, unsafeFreeze)
-import Data.Array.ST (STUArray, newArray)
-import Data.Array.Unboxed (UArray)
-import qualified Data.Array.Unboxed as UA
+import Control.Monad.ST (runST)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Internal as BI
 import qualified Data.ByteString.Unsafe as BU
@@ -77,16 +82,18 @@ import qualified Data.IntSet as IS
 import Data.List (foldl')
 import Data.Maybe (fromMaybe, isJust)
 import Data.Word (Word8)
-import Foreign.Marshal.Utils (copyBytes, fillBytes)
+import Foreign.Marshal.Utils (copyBytes)
 import Foreign.Ptr (Ptr, castPtr)
-import Foreign.Storable (peekByteOff, pokeByteOff)
 
 import Cmedit.Font
 import Cmedit.FontFineData (fineTTF)
-import Cmedit.Geom (Affine(..), Path, Pt(..), Rect(..), Seg(..), identityA, pathBounds, rectPath, transformPath)
+import Cmedit.Geom (Affine(..), Path, Pt(..), Rect(..), Seg(..), identityA, rectPath)
+import Cmedit.GlyphCache
+  ( GlyphPhases(..), blendRGB, blendSolidPx, blitGlyphMaskClipped, fillRGBA
+  , fitsPixelCap, pickPhase, rasterGlyphMaskST, snapQuarterPx )
 import Cmedit.Image (Image(..))
 import Cmedit.Raster (RenderOpts(..), defaultBudget, defaultRenderOpts, renderScene)
-import Cmedit.RasterCore (Env, IBox(..), Sink(SkMask), beginFill, flattenFill, newEnv, rasterFill, rdA, rectToIBox, wrA)
+import Cmedit.RasterCore (newEnv)
 import Cmedit.Scene
 import Cmedit.VecView (imageRGBA)
 
@@ -112,22 +119,6 @@ fineHinted sx sy = fineFont >>= \f -> glyphHinter f sx sy
 
 ------------------------------------------------------------------------------
 -- Bounded single-ppem glyph-mask cache
-
--- | A rasterised glyph's tight 8-bit coverage mask (0..255) at one
--- quarter-pixel horizontal phase with its baseline snapped to whole pixels:
--- @(x, y, w, h, coverage)@.
-data GlyphMask = GlyphMask !Int !Int !Int !Int !(UArray Int Word8)
-
--- | The four quarter-pixel horizontal phases (@0.00, 0.25, 0.50, 0.75@) of
--- one hinted glyph at the active @ppem@.
-data GlyphPhases = GlyphPhases !GlyphMask !GlyphMask !GlyphMask !GlyphMask
-
-emptyMask :: GlyphMask
-emptyMask = GlyphMask 0 0 0 0 (UA.listArray (0, -1) [])
-
--- Maximum pixels in a single cached glyph mask (same ceiling as Raster).
-maxMaskPixels :: Int
-maxMaskPixels = 64 * 64
 
 -- | Maximum distinct glyphs retained in one 'FineCache' (~130 KiB worst case
 -- at HiDPI; covers all 95 printable ASCII characters plus 65 extras).
@@ -156,16 +147,6 @@ cacheForPpem f !ppem _ =
       !mh = glyphHinter f s s
   in FineCache ppem s mh IM.empty
 
--- Snap a horizontal pen coordinate to @(integerPx, phaseIdx)@ with 4
--- quarter-pixel phases (@0..3@ -> 0.00, 0.25, 0.50, 0.75), matching
--- "Cmedit.Raster"'s glyph cache quantisation.
-snapQuarterPx :: Double -> (Int, Int)
-snapQuarterPx !e =
-  let !ix0 = floor e :: Int
-      !px0 = round ((e - fromIntegral ix0) * 4) :: Int
-  in if px0 >= 4 then (ix0 + 1, 0) else (ix0, px0)
-{-# INLINE snapQuarterPx #-}
-
 -- Strict list of placed glyphs so cmap/kerning/advance are evaluated once per
 -- run rather than repeated across missing-mask check and blitting.
 data Placed = PNil | PCons !Int !Double !Placed
@@ -182,46 +163,6 @@ placeRunWithWidth f !ppem = go 0 (-1)
           !nextX = x' + glyphAdvance f g * k
           (rest, !endX) = go nextX g cs
       in (PCons g x' rest, endX)
-
--- Rasterise a path under @dev@ (non-zero fill) to a tight 8-bit coverage mask,
--- reusing the caller's 'Env' so a batch of cache misses allocates one 'Env'.
-rasterGlyphMaskST :: Env s -> Affine -> Path -> ST s GlyphMask
-rasterGlyphMaskST env dev path
-  | null path = pure emptyMask
-  | otherwise = case pathBounds (transformPath dev path) of
-      Nothing -> pure emptyMask
-      Just r@(Rect x0 y0 x1 y1)
-        | not (all ok [x0, y0, x1, y1]) -> pure emptyMask
-        | otherwise ->
-            let IBox gx gy gx1 gy1 = rectToIBox r
-                !gw = gx1 - gx
-                !gh = gy1 - gy
-            in if not (fitsPixelCap maxMaskPixels gw gh)
-                 then pure emptyMask
-                 else do
-                   let !n = gw * gh
-                   fmask <- newArray (0, n - 1) 0 :: ST s (STUArray s Int Float)
-                   beginFill env
-                   fine <- flattenFill env dev (fromIntegral gx) (fromIntegral gy) gw gh path
-                   if not fine
-                     then pure emptyMask
-                     else do
-                       rasterFill env gx gy gw gh NonZero Nothing (SkMask gx gy gw fmask)
-                       bmask <- newArray (0, n - 1) 0 :: ST s (STUArray s Int Word8)
-                       let conv !i
-                             | i >= n = pure ()
-                             | otherwise = do
-                                 !v <- rdA fmask i
-                                 let !b | v <= 0    = 0 :: Word8
-                                        | v >= 1    = 255
-                                        | otherwise = fromIntegral (truncate (v * 255 + 0.5) :: Int)
-                                 wrA bmask i b
-                                 conv (i + 1)
-                       conv 0
-                       frozen <- unsafeFreeze bmask
-                       pure (GlyphMask gx gy gw gh frozen)
-  where
-    ok v = not (isNaN v || isInfinite v) && abs v < 1e6
 
 -- Collect any GIDs from an already-placed run not present in @masks@.
 -- On a warm hit this allocates nothing.
@@ -262,110 +203,7 @@ populateMissing f fc missing
       in fc { fcMasks = masks' }
 
 ------------------------------------------------------------------------------
--- Direct RGBA compositing primitives
-
--- Fill an RGBA buffer with an opaque solid colour (or zero if transparent).
-fillRGBA :: Ptr Word8 -> Int -> Int -> Maybe (Word8, Word8, Word8) -> IO ()
-fillRGBA dst !w !h Nothing = fillBytes dst 0 (w * h * 4)
-fillRGBA dst !w !h (Just (!r, !g, !b)) = go 0
-  where
-    !n = w * h * 4
-    go !o
-      | o >= n = pure ()
-      | otherwise = do
-          pokeByteOff dst o       r
-          pokeByteOff dst (o + 1) g
-          pokeByteOff dst (o + 2) b
-          pokeByteOff dst (o + 3) (255 :: Word8)
-          go (o + 4)
-
--- Composite one 8-bit coverage value of solid @(sr, sg, sb)@ onto pixel
--- byte offset @off@ of a straight-alpha RGBA buffer.
-blendSolidPx :: Ptr Word8 -> Int -> Int -> Int -> Int -> Int -> IO ()
-blendSolidPx dst !off !sr !sg !sb !sa
-  | sa <= 0 = pure ()
-  | sa >= 255 = do
-      pokeByteOff dst off       (fromIntegral sr :: Word8)
-      pokeByteOff dst (off + 1) (fromIntegral sg :: Word8)
-      pokeByteOff dst (off + 2) (fromIntegral sb :: Word8)
-      pokeByteOff dst (off + 3) (255 :: Word8)
-  | otherwise = do
-      da8 <- peekByteOff dst (off + 3) :: IO Word8
-      let !da = fromIntegral da8 :: Int
-      if da == 0
-        then do
-          pokeByteOff dst off       (fromIntegral sr :: Word8)
-          pokeByteOff dst (off + 1) (fromIntegral sg :: Word8)
-          pokeByteOff dst (off + 2) (fromIntegral sb :: Word8)
-          pokeByteOff dst (off + 3) (fromIntegral sa :: Word8)
-        else if da == 255
-          then do
-            dr8 <- peekByteOff dst off       :: IO Word8
-            dg8 <- peekByteOff dst (off + 1) :: IO Word8
-            db8 <- peekByteOff dst (off + 2) :: IO Word8
-            let !ia = 255 - sa
-                !r' = (sr * sa + fromIntegral dr8 * ia + 127) `quot` 255
-                !g' = (sg * sa + fromIntegral dg8 * ia + 127) `quot` 255
-                !b' = (sb * sa + fromIntegral db8 * ia + 127) `quot` 255
-            pokeByteOff dst off       (fromIntegral r' :: Word8)
-            pokeByteOff dst (off + 1) (fromIntegral g' :: Word8)
-            pokeByteOff dst (off + 2) (fromIntegral b' :: Word8)
-          else do
-            dr8 <- peekByteOff dst off       :: IO Word8
-            dg8 <- peekByteOff dst (off + 1) :: IO Word8
-            db8 <- peekByteOff dst (off + 2) :: IO Word8
-            let !dr = fromIntegral dr8 :: Int
-                !dg = fromIntegral dg8 :: Int
-                !db = fromIntegral db8 :: Int
-                !ia = 255 - sa
-            if dr == sr && dg == sg && db == sb
-              then do
-                let !outA = sa + ((da * ia + 127) `quot` 255)
-                pokeByteOff dst (off + 3) (fromIntegral outA :: Word8)
-              else do
-                let !dScale = da * ia
-                    !outA255 = sa * 255 + dScale
-                    !outA = (outA255 + 127) `quot` 255
-                    !half = outA255 `quot` 2
-                    !r' = (sr * sa * 255 + dr * dScale + half) `quot` outA255
-                    !g' = (sg * sa * 255 + dg * dScale + half) `quot` outA255
-                    !b' = (sb * sa * 255 + db * dScale + half) `quot` outA255
-                pokeByteOff dst off       (fromIntegral r' :: Word8)
-                pokeByteOff dst (off + 1) (fromIntegral g' :: Word8)
-                pokeByteOff dst (off + 2) (fromIntegral b' :: Word8)
-                pokeByteOff dst (off + 3) (fromIntegral outA :: Word8)
-{-# INLINE blendSolidPx #-}
-
--- Blit a cached 'GlyphMask' onto @dst@ (@w x h@ RGBA), clipped to
--- @[cx0, cx1) x [cy0, cy1)@, at integer origin @(ix, iy)@ in solid RGB.
-blitGlyphMask :: Ptr Word8 -> Int -> Int -> Int -> Int -> Int -> Int
-              -> GlyphMask -> Int -> Int -> (Word8, Word8, Word8) -> IO ()
-blitGlyphMask dst !w !h !cx0 !cy0 !cx1 !cy1 (GlyphMask !gx !gy !gw !gh cov) !ix !iy (!r8, !g8, !b8)
-  | gw <= 0 || gh <= 0 = pure ()
-  | otherwise = do
-      let !dx0 = ix + gx
-          !dy0 = iy + gy
-          !x0  = max (max 0 cx0) dx0
-          !x1  = min (min w cx1) (dx0 + gw)
-          !y0  = max (max 0 cy0) dy0
-          !y1  = min (min h cy1) (dy0 + gh)
-          !sr  = fromIntegral r8 :: Int
-          !sg  = fromIntegral g8 :: Int
-          !sb  = fromIntegral b8 :: Int
-          rows !y
-            | y >= y1 = pure ()
-            | otherwise = do
-                let !srcRow = (y - dy0) * gw - dx0
-                    !dstRow = y * w
-                    cols !x
-                      | x >= x1 = pure ()
-                      | otherwise = do
-                          let !sa = fromIntegral (unsafeAt cov (srcRow + x)) :: Int
-                          when (sa > 0) $ blendSolidPx dst ((dstRow + x) * 4) sr sg sb sa
-                          cols (x + 1)
-                cols x0
-                rows (y + 1)
-      when (x0 < x1 && y0 < y1) $ rows y0
+-- Direct RGBA compositing helpers
 
 -- Blit an already-placed run of glyphs onto @dst@ from @masks@.
 blitPlaced :: Ptr Word8 -> Int -> Int -> Int -> Int -> Int -> Int
@@ -381,14 +219,10 @@ blitPlaced dst !w !h !cx0 !cy0 !cx1 !cy1 masks !ppem !x0 !iy !rgb !bold placed =
         go (PCons g x rest) = do
           when (g > 0) $
             case IM.lookup g masks of
-              Just (GlyphPhases m0 m1 m2 m3) -> do
+              Just gp -> do
                 let (!ix, !px) = snapQuarterPx (x0 + x + dx)
-                    gm = case px of
-                           0 -> m0
-                           1 -> m1
-                           2 -> m2
-                           _ -> m3
-                blitGlyphMask dst w h cx0 cy0 cx1 cy1 gm ix iy rgb
+                    gm = pickPhase gp px
+                blitGlyphMaskClipped dst w h cx0 cy0 cx1 cy1 gm ix iy rgb
               Nothing -> pure ()
           go rest
 
@@ -526,12 +360,6 @@ rgbColor :: (Word8, Word8, Word8) -> Double -> Color
 rgbColor (r, g, b) a = Color (c8 r) (c8 g) (c8 b) a
   where c8 v = fromIntegral v / 255
 
-blendRGB :: (Word8, Word8, Word8) -> (Word8, Word8, Word8) -> Int -> Int -> (Word8, Word8, Word8)
-blendRGB (r1, g1, b1) (r2, g2, b2) num den =
-  (mix r1 r2, mix g1 g2, mix b1 b2)
-  where
-    mix a b = fromIntegral ((fromIntegral a * (den - num) + fromIntegral b * num + den `div` 2) `div` den :: Int)
-
 -- | A rounded rectangle path (cubic Bézier quarter-circles).
 roundedRectPath :: Double -> Double -> Double -> Double -> Double -> Path
 roundedRectPath x y w h r0 =
@@ -557,10 +385,6 @@ roundedRectPath x y w h r0 =
 -- | Maximum pixel area of a rendered label picture (4 MP).
 maxLabelPixels :: Int
 maxLabelPixels = 4 * 1024 * 1024
-
--- | Overflow-safe pixel-area check: @w > 0 && h > 0 && w * h <= cap@.
-fitsPixelCap :: Int -> Int -> Int -> Bool
-fitsPixelCap cap w h = w > 0 && h > 0 && w <= cap && h <= cap `div` w
 
 -- | Whether 'renderLabel' will succeed for this spec (without allocating
 -- pixels). Used by "Cmedit.DirOverlay" so label RGBA is rendered lazily on

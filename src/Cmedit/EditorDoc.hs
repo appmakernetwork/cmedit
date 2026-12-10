@@ -539,7 +539,7 @@ captureDoc ed = Document
 restoreDoc :: Document -> Editor -> Editor
 restoreDoc d ed0 = refreshPdf $ refreshRtf $ refreshImage $ trimDocxModels $ trimVecScenes $ ensureVisible ed
   { edBuffer = docBuffer d, edSavedBuffer = docSavedBuffer d, edCursor = docCursor d, edSelAnchor = docSelAnchor d
-  , edDesiredCol = docDesiredCol d, edTop = docTop d, edLeft = docLeft d
+  , edDesiredCol = docDesiredCol d, edTop = docTop d, edLeft = docLeft d, edScrollPx = 0
   , edPath = docPath d, edModified = docModified d
   , edDiskMtime = docDiskMtime d, edDiskChanged = docDiskChanged d
   , edLineEnding = docLineEnding d, edSavedEol = docSavedEol d

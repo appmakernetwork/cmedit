@@ -24,13 +24,15 @@ common warnings
 library
     import:           warnings
     hs-source-dirs:   src
-    -- The platform layer: two implementations of Cmedit.Term with identical
-    -- export lists; the OS picks one. Only POSIX needs the C shim and unix.
+    -- The platform layer: two implementations of Cmedit.Term and
+    -- Cmedit.GuiPlatform with identical export lists; the OS picks one.
+    -- Only POSIX needs the C shims and unix.
     if os(windows)
         hs-source-dirs: platform/windows
     else
         hs-source-dirs: platform/posix
         c-sources:      cbits/cmedit_term.c
+                        cbits/cmedit_gui.c
         build-depends:  unix
     if os(linux)
         extra-libraries: rt
@@ -41,6 +43,8 @@ library
                       Cmedit.HelpCard
                       Cmedit.Manual
                       Cmedit.Term
+                      Cmedit.GuiPlatform
+                      Cmedit.GuiSurface
                       Cmedit.Ansi
                       Cmedit.Caps
                       Cmedit.Gfx
@@ -123,7 +127,9 @@ library
                       Cmedit.FontSys
                       Cmedit.Font
                       Cmedit.FontFineData
+                      Cmedit.FontMonoData
                       Cmedit.FineFont
+                      Cmedit.GlyphCache
                       Cmedit.SvgPath
                       Cmedit.SvgCss
                       Cmedit.SvgTree
@@ -139,7 +145,11 @@ library
                       Cmedit.Docx
                       Cmedit.DocModel
                       Cmedit.XmlNs
+                      Cmedit.ChromeGfx
+                      Cmedit.TextOverlay
                       Cmedit.TextShape
+                      Cmedit.TextStrip
+                      Cmedit.ProseStrip
                       Cmedit.DocObject
                       Cmedit.DocLayoutTypes
                       Cmedit.DocLayout
@@ -211,6 +221,7 @@ test-suite cmedit-test
                       RenderCacheSpec
                       DocModelSpec
                       TextShapeSpec
+                      TextOverlaySpec
                       XmlNsSpec
                       IconsSpec
                       DirViewSpec

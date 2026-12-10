@@ -26,6 +26,10 @@ import Cmedit.TextBuffer
 import Cmedit.History (pushHist)
 import Cmedit.Width (colToDisplay, displayToCol, textCells, wrapLine, strCells)
 import qualified Cmedit.Zip as Zip
+import Cmedit.ProseStrip
+  ( ProseLineKind(..), ProseMetrics(..), ProseVisualRow(..), inFenceAt
+  , isMarkdownPath, layoutProseLineWith, proseLineHeight, proseLineKind
+  , proseMetrics, proseVisualXToCol, singleProseVisualRow, wrapProseLayout )
 import Cmedit.ConfigFile
   ( Config(..), ThemeName(..), PageViewMode(..), PageFit(..), PageDrag(..), defaultConfig, RecentEntry(..)
   , maxRecentEntries, maxHistoryEntries, SessionSummary(..), KeySpec(..) )
@@ -1132,6 +1136,8 @@ data Editor = Editor
     -- dialog is answered.
   , edStats         :: !(Maybe Text)     -- ^ Live session counters for the status bar (@debug-stats@). Pre-rendered by the driver so the pure side stays IO-free; 'Nothing' when the key is off.
   , edKittyKeys     :: !Bool
+  , edTextZoom      :: !Int              -- ^ Graphical text zoom step (0 = 100%, range -4..10; plan 0049 Phase 2).
+  , edScrollPx      :: !Int              -- ^ Smooth sub-cell vertical scroll offset in pixels [0..gCh-1] (plan 0049 Phase 2).
     -- ^ The terminal answered the kitty keyboard protocol's query, so keys
     -- such as Ctrl+` and Ctrl+Space arrive apart (mirrored by the driver).
   , edTerm          :: !TermPanel
@@ -1241,6 +1247,8 @@ newEditor size cfg = Editor
   , edSidebarDrag   = False
   , edTerm          = emptyPanel
   , edKittyKeys     = False
+  , edTextZoom      = 0
+  , edScrollPx      = 0
   , edScrollDrag    = False
   , edPanDrag       = Nothing
   , edHScrollDrag   = False
@@ -1586,6 +1594,242 @@ dirPixelsReady ed = case edDirView ed of
          && isNothing (edLoading ed)
          && loTextWidth lo > 0 && loTextHeight lo > 0
 
+-- | Zoom step bounds and human-friendly percentage table for Kitty graphical
+-- text mode (plan 0049 Phase 2). Step 0 is exact 100% (1:1 terminal cell).
+textZoomMin, textZoomMax :: Int
+textZoomMin = -4
+textZoomMax = 10
+
+textZoomPercent :: Int -> Int
+textZoomPercent z =
+  let clamped = max textZoomMin (min textZoomMax z)
+      table = [60, 70, 80, 90, 100, 115, 130, 145, 165, 185, 210, 240, 275, 315, 360]
+  in table !! (clamped - textZoomMin)
+
+-- | Human-readable label for the configured @text-font@ setting.
+textFontLabel :: String -> String
+textFontLabel s = case s of
+  ""        -> "CMeDit Mono"
+  "builtin" -> "CMeDit Mono"
+  "system"  -> "system monospace"
+  other     -> other
+
+-- | Pixel and logical grid geometry for Kitty graphical text mode, decoupling
+-- zoomed text cells @(tggCw, tggCh)@ from the terminal's @(tggCellW, tggCellH)@.
+data TextGfxGeom = TextGfxGeom
+  { tggCellW     :: !Int  -- ^ Terminal cell width in pixels.
+  , tggCellH     :: !Int  -- ^ Terminal cell height in pixels.
+  , tggCw        :: !Int  -- ^ Graphical text cell width in pixels.
+  , tggCh        :: !Int  -- ^ Graphical text cell height in pixels.
+  , tggFullRows  :: !Int  -- ^ Complete graphical rows fitting in the text viewport.
+  , tggDrawRows  :: !Int  -- ^ Graphical rows to draw (including any partial bottom row).
+  , tggStripCols :: !Int  -- ^ Graphical columns across gutter + text area.
+  , tggTextCols  :: !Int  -- ^ Graphical text columns (excluding gutter).
+  , tggVpLeftPx  :: !Int  -- ^ Text viewport left edge in terminal pixels.
+  , tggVpTopPx   :: !Int  -- ^ Text viewport top edge in terminal pixels.
+  , tggVpWPx     :: !Int  -- ^ Text viewport width in terminal pixels.
+  , tggVpHPx     :: !Int  -- ^ Text viewport height in terminal pixels.
+  } deriving (Eq, Show)
+
+-- | Active graphical text geometry when 'textOverlayActive' is True.
+textGfxGeom :: Editor -> Maybe TextGfxGeom
+textGfxGeom ed
+  | not (textOverlayActive ed) = Nothing
+  | otherwise = case edCellPx ed of
+      Nothing -> Nothing
+      Just (cw, ch) | cw > 0 && ch > 0 ->
+        let lo = computeLayout ed
+            stripCols0 = loGutter lo + loTextWidth lo
+            vpLeftPx = loContentLeft lo * cw
+            vpTopPx  = loTextTop lo * ch
+            vpWPx    = stripCols0 * cw
+            vpHPx    = loTextHeight lo * ch
+            z        = edTextZoom ed
+            pct      = textZoomPercent z
+            gCw      = if z == 0 then cw else max 4 (min 64 ((cw * pct + 50) `div` 100))
+            gCh      = if z == 0 then ch else max 8 (min 96 ((ch * pct + 50) `div` 100))
+            spx      = max 0 (min (gCh - 1) (edScrollPx ed))
+            gStripC  = if z == 0 then stripCols0 else max (loGutter lo + 1) ((vpWPx + gCw - 1) `div` gCw)
+            gTextC   = max 1 (gStripC - loGutter lo)
+            gFullR   = if z == 0 then loTextHeight lo else max 1 (vpHPx `div` gCh)
+            gDrawR   = if z == 0 && spx == 0
+                         then loTextHeight lo
+                         else max 1 ((vpHPx + spx + gCh - 1) `div` gCh)
+        in Just TextGfxGeom
+             { tggCellW     = cw
+             , tggCellH     = ch
+             , tggCw        = gCw
+             , tggCh        = gCh
+             , tggFullRows  = gFullR
+             , tggDrawRows  = gDrawR
+             , tggStripCols = gStripC
+             , tggTextCols  = gTextC
+             , tggVpLeftPx  = vpLeftPx
+             , tggVpTopPx   = vpTopPx
+             , tggVpWPx     = vpWPx
+             , tggVpHPx     = vpHPx
+             }
+      _ -> Nothing
+
+-- | Visible text rows for scrolling / cursor clamping: zoomed rows when
+-- graphical text zoom is active, otherwise terminal cell rows.
+textVisHeight :: Editor -> Int
+textVisHeight ed = case textGfxGeom ed of
+  Just g  -> tggFullRows g
+  Nothing -> loTextHeight (computeLayout ed)
+
+-- | Visible text columns for horizontal scroll / word wrap: zoomed columns
+-- when graphical text zoom is active, otherwise terminal cell columns.
+textVisWidth :: Editor -> Int
+textVisWidth ed = case textGfxGeom ed of
+  Just g  -> tggTextCols g
+  Nothing -> loTextWidth (computeLayout ed)
+
+-- | Request SGR-Pixels (mode 1016) mouse reports in graphical text mode while
+-- the text area takes clicks, so zoomed / smooth-scrolled hit-testing is
+-- pixel-exact.
+textPixelMouseWanted :: Editor -> Bool
+textPixelMouseWanted ed =
+  textOverlayActive ed
+    && edFocus ed == FEdit
+    && isNothing (edCtxMenu ed)
+    && isNothing (edComplete ed)
+
+-- | True when mixed-size proportional Prose View (plan 0049 Phase 3) is active.
+proseModeActive :: Editor -> Bool
+proseModeActive ed =
+  textOverlayActive ed && cfgProseMode (edConfig ed)
+
+-- | Active ProseMetrics when proseModeActive is True.
+proseMetricsFor :: Editor -> Maybe ProseMetrics
+proseMetricsFor ed
+  | not (proseModeActive ed) = Nothing
+  | otherwise = case textGfxGeom ed of
+      Nothing -> Nothing
+      Just g  ->
+        let lo = computeLayout ed
+        in Just (proseMetrics (tggCw g) (tggCh g) (loGutter lo) (tggVpWPx g))
+
+-- | One visible strip row in Prose View (either an unwrapped buffer line or one
+-- proportionally soft-wrapped visual row of a buffer line).
+data ProseVisItem = ProseVisItem
+  { pviLine      :: !Int           -- ^ 0-based buffer line index.
+  , pviWrapIdx   :: !Int           -- ^ -1 when unwrapped; 0..k-1 when wrapped.
+  , pviIsLastRow :: !Bool          -- ^ True for unwrapped or last wrapped row of the line.
+  , pviRelY      :: !Int           -- ^ Top pixel relative to viewport top (may be < 0).
+  , pviHeight    :: !Int           -- ^ Strip height in pixels.
+  , pviKind      :: !ProseLineKind
+  , pviInFence   :: !Bool
+  , pviColStart  :: !Int           -- ^ Inclusive start column on this visual row.
+  , pviColEnd    :: !Int           -- ^ Exclusive end column (or line length on last row).
+  } deriving (Eq, Show)
+
+-- | Whether raw Markdown syntax delimiters on line @li@ should collapse to zero
+-- width under live-preview mode (non-cursor lines only when enabled).
+proseHideSyntaxFor :: Editor -> Int -> Bool
+proseHideSyntaxFor ed !li =
+  cfgProseLivePreview (edConfig ed) && li /= posLine (edCursor ed)
+
+-- | Visual rows of buffer line @li@ in Prose View (single row when unwrapped,
+-- proportionally word-wrapped rows when @edWordWrap@ is on).
+proseLineVisualRows :: Editor -> ProseMetrics -> Bool -> Int -> Bool -> [ProseVisualRow]
+proseLineVisualRows ed pm !isMd !li !inF =
+  let ln = getLine' li (edBuffer ed)
+      pl = layoutProseLineWith pm [] (proseHideSyntaxFor ed li) isMd inF ln
+  in if edWordWrap ed
+       then wrapProseLayout pm pl ln
+       else [singleProseVisualRow pl]
+
+-- | Total pixel height of buffer line @li@ in Prose View (including all
+-- proportionally wrapped visual rows when @edWordWrap@ is on).
+proseLineTotalHeight :: Editor -> ProseMetrics -> Bool -> Int -> Bool -> Int
+proseLineTotalHeight ed pm !isMd !li !inF =
+  let ln   = getLine' li (edBuffer ed)
+      kind = proseLineKind isMd inF ln
+      lh   = proseLineHeight pm kind
+  in if edWordWrap ed
+       then lh * max 1 (length (proseLineVisualRows ed pm isMd li inF))
+       else lh
+
+-- | Visible prose strips (unwrapped lines or wrapped visual rows) covering the
+-- viewport vertically starting from @edTop@ shifted up by @edScrollPx@.
+proseViewportItems :: Editor -> ProseMetrics -> [ProseVisItem]
+proseViewportItems ed pm = case textGfxGeom ed of
+  Nothing -> []
+  Just g  ->
+    let buf    = edBuffer ed
+        n      = lineCount buf
+        isMd   = isMarkdownPath (edPath ed)
+        vpH    = tggVpHPx g
+        topL   = max 0 (edTop ed)
+        spx    = max 0 (edScrollPx ed)
+        wrapOn = edWordWrap ed
+        fence0 = isMd && inFenceAt buf topL
+        go !li !y !inF acc
+          | li >= n || y >= vpH = reverse acc
+          | otherwise =
+              let ln   = getLine' li buf
+                  kind = proseLineKind isMd inF ln
+                  lh   = proseLineHeight pm kind
+                  inF' = if kind == PlFenceDelim then not inF else inF
+              in if not wrapOn
+                   then
+                     let item = ProseVisItem li (-1) True y lh kind inF 0 (T.length ln)
+                     in go (li + 1) (y + lh) inF' (item : acc)
+                   else
+                     let vrows = proseLineVisualRows ed pm isMd li inF
+                         nR    = length vrows
+                         emitV !yv [] a = (yv, a)
+                         emitV !yv (vr : vrs) a
+                           | yv >= vpH = (yv, a)
+                           | otherwise =
+                               let !isLast = pvrIndex vr == nR - 1
+                                   !item   = ProseVisItem li (pvrIndex vr) isLast yv lh kind inF
+                                               (pvrColStart vr) (pvrColEnd vr)
+                               in emitV (yv + lh) vrs (item : a)
+                         (!yNext, acc') = emitV y vrows acc
+                     in go (li + 1) yNext inF' acc'
+    in go topL (-spx) fence0 []
+
+-- | Visible buffer lines laid out vertically for Prose View:
+-- @(bufLine, yRelToVpTopPx, heightPx, kind, inFence)@ starting from @edTop@
+-- shifted up by @edScrollPx@ until covering @tggVpHPx@.
+proseViewportRows :: Editor -> ProseMetrics -> [(Int, Int, Int, ProseLineKind, Bool)]
+proseViewportRows ed pm =
+  [ (pviLine r, pviRelY r, pviHeight r, pviKind r, pviInFence r)
+  | r <- proseViewportItems ed pm ]
+
+-- | Pixel-exact mouse hit-testing for mixed-size proportional Prose View:
+-- maps terminal/window pixel coordinates @(pxX, pxY)@ to buffer @Pos@,
+-- accounting for variable line heights, proportional word-wrap, horizontal
+-- scroll, and live-preview syntax hiding.
+proseHitTest :: Editor -> Int -> Int -> Maybe Pos
+proseHitTest ed !pxX !pxY = do
+  g  <- textGfxGeom ed
+  pm <- proseMetricsFor ed
+  let items   = proseViewportItems ed pm
+      relY    = pxY - tggVpTopPx g
+      scrollX = if edWordWrap ed then 0 else max 0 (edLeft ed) * tggCw g
+      relX    = fromIntegral (pxX - tggVpLeftPx g + scrollX) :: Double
+      isMd    = isMarkdownPath (edPath ed)
+      hitItem it =
+        let vrows = proseLineVisualRows ed pm isMd (pviLine it) (pviInFence it)
+            vr = if pviWrapIdx it >= 0
+                   then case drop (pviWrapIdx it) vrows of
+                          (r : _) -> r
+                          []      -> case reverse vrows of
+                                       (rl : _) -> rl
+                                       []       -> head vrows
+                   else head vrows
+        in Just (Pos (pviLine it) (proseVisualXToCol vr relX))
+      pick [] = case reverse items of
+        (it : _) -> hitItem it
+        []       -> Nothing
+      pick (it : rest)
+        | relY < pviRelY it + pviHeight it || null rest = hitItem it
+        | otherwise = pick rest
+  pick items
+
 -- | Cell rectangle @(row, col, wCells, hCells)@ and pixel dimensions
 -- @(wPx, hPx, cw, ch)@ for the folder view's graphical context menu, or
 -- 'Nothing' when the menu should be drawn as a cell menu instead. Only menus
@@ -1634,6 +1878,32 @@ dirPixelCtxMenu = isJust . dirPixelCtxGeom
 -- the tiles without occluding any of them. Mirrored by the driver exactly.
 dirOverlayActive :: Editor -> Bool
 dirOverlayActive = dirPixelsReady
+
+-- | Can the optional Kitty graphical text overlay (plan 0049) paint the
+-- document's text rows this frame? True only when opted in via
+-- @text-render = kitty@ ('cfgTextRender'), the terminal speaks Kitty
+-- graphics with a known cell size, the active view is the plain text editor,
+-- and no full-screen modal covers it. Partial popups (context menus,
+-- menu-bar dropdowns, autocomplete) keep this on and unplace only the rows
+-- they overlap ('Cmedit.Editor.textOccluders').
+textOverlayActive :: Editor -> Bool
+textOverlayActive ed =
+  let lo = computeLayout ed
+  in cfgTextRender (edConfig ed)
+       && edGfxKitty ed
+       && isJust (edCellPx ed)
+       && not (edSearchMode ed)
+       && not (searchViewActive ed)
+       && isNothing (edImage ed)
+       && isNothing (edDirView ed)
+       && isNothing (edPager ed)
+       && isNothing (edRtf ed)
+       && isNothing (edPdf ed)
+       && isNothing (edCsv ed)
+       && edFocus ed `elem` [FEdit, FExplorer, FTerm, FMenu]
+       && isNothing (edDialog ed)
+       && isNothing (edLoading ed)
+       && loTextWidth lo > 0 && loTextHeight lo > 0
 
 -- | The driver's half of 'imageOverlayActive': is a pixel placement /wanted/
 -- (the terminal can draw pixels and the image is the unobstructed content)?

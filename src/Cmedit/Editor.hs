@@ -81,6 +81,29 @@ module Cmedit.Editor
   , dirPixelCtxGeom
   , dirPixelCtxMenu
   , dirOccluders
+  , textOverlayActive
+  , textOccluders
+  , TextGfxGeom(..)
+  , textGfxGeom
+  , textZoomMin
+  , textZoomMax
+  , textZoomPercent
+  , textZoomBy
+  , textZoomReset
+  , scrollTextPx
+  , textVisHeight
+  , textVisWidth
+  , textPixelMouseWanted
+  , ProseVisItem(..)
+  , proseModeActive
+  , proseMetricsFor
+  , proseHideSyntaxFor
+  , proseLineVisualRows
+  , proseLineTotalHeight
+  , proseViewportItems
+  , proseViewportRows
+  , proseHitTest
+  , textFontLabel
   , dirTilePixels
   , rectsOverlap
   , dirCtxEntries
@@ -1508,7 +1531,7 @@ entriesFor ed mi
 -- and the Edit menu's "Delete" unless there is a selection.
 pruneEntries :: Editor -> [MenuEntry] -> [MenuEntry]
 pruneEntries ed = map (coupleRelabel ed . relabelEntry ed)
-                    . dropDirView . dropFolderView
+                    . dropDirView . dropFolderView . dropGraphicsMode . dropProseMode
                     . dropRevert . dropCloseFolder . dropSaveAll . dropImageFind . dropDelete
                     . dropNextProblem . dropLineOps . dropFileProps . dropToggles . dropTV
                     . dropEditImage . dropImageEditActions . dropPictureText . dropTerm . dropCsvReadOnly
@@ -1521,6 +1544,17 @@ pruneEntries ed = map (coupleRelabel ed . relabelEntry ed)
     dropFolderView es
       | edGfxCaps ed = es
       | otherwise = filter (\case MEItem _ _ MAFolderView -> False; _ -> True) es
+    -- View > Full Graphics Mode only on Kitty terminals with known cell pixels.
+    dropGraphicsMode es
+      | edGfxKitty ed && isJust (edCellPx ed) = es
+      | otherwise = filter (\case MEItem _ _ MAToggleGraphicsMode -> False; _ -> True) es
+    -- View > Prose View only on Kitty/GUI plain-text documents.
+    dropProseMode es
+      | edGfxKitty ed && isJust (edCellPx ed)
+          && isNothing (edImage ed) && isNothing (edDirView ed)
+          && isNothing (edPager ed) && isNothing (edRtf ed)
+          && isNothing (edPdf ed) && isNothing (edCsv ed) = es
+      | otherwise = filter (\case MEItem _ _ MAToggleProseMode -> False; _ -> True) es
     -- A read-only table: nothing that writes a cell ('csvReadOnlyDisabled').
     dropCsvReadOnly es
       | csvReadOnly ed = tidySeps (filter (\case MEItem _ _ a -> a `notElem` csvReadOnlyDisabled; _ -> True) es)
@@ -1827,6 +1861,10 @@ relabelEntry ed e = case e of
     MEItem (T.pack ("&UTF-8 BOM: " ++ (if edEncoding ed == Utf8Bom then "on" else "off"))) acc MAToggleBom
   MEItem _ acc MAToggleTheme ->
     MEItem (T.pack ("The&me: " ++ themeLabel (cfgTheme (edConfig ed)) ++ "\x2026")) acc MAToggleTheme
+  MEItem _ acc MAToggleGraphicsMode ->
+    MEItem (T.pack ("Full &Graphics Mode: " ++ (if cfgTextRender (edConfig ed) then "on" else "off"))) acc MAToggleGraphicsMode
+  MEItem _ acc MAToggleProseMode ->
+    MEItem (T.pack ("Prose &View: " ++ (if cfgProseMode (edConfig ed) then "on" else "off"))) acc MAToggleProseMode
   _ -> e
   where inPanel = tpFocused (edTerm ed) && termShowing ed
 
@@ -2058,6 +2096,30 @@ runActionCore a ed0 =
        MAPrevProblem     -> problemJump (-1) ed
        MAToggleExplorer -> toggleExplorer ed
        MAFolderView -> folderViewAction ed
+       MAToggleGraphicsMode ->
+         let on' = not (cfgTextRender (edConfig ed))
+             cfg' = (edConfig ed) { cfgTextRender = on' }
+             ed1 = ed { edConfig = cfg'
+                      , edTextZoom = if on' then edTextZoom ed else 0
+                      , edScrollPx = 0
+                      , edStatus = if on'
+                                     then T.pack ("Full graphics mode: on (" ++ textFontLabel (cfgTextFont cfg') ++ ")")
+                                     else "Full graphics mode: off (terminal cells)"
+                      }
+         in noEff (ensureVisible ed1)
+       MAToggleProseMode ->
+         let on' = not (cfgProseMode (edConfig ed))
+             cfg' = (edConfig ed)
+                      { cfgProseMode  = on'
+                      , cfgTextRender = if on' then True else cfgTextRender (edConfig ed)
+                      }
+             ed1 = ed { edConfig = cfg'
+                      , edScrollPx = 0
+                      , edStatus = if on'
+                                     then "Prose view: on (proportional CMeDit Fine)"
+                                     else "Prose view: off (monospace)"
+                      }
+         in noEff (ensureVisible ed1)
        MASwitchFile k ->
          let target = case drop k (allOpenDocs ed) of
                (d : _) -> pushNavIfFar (docPath d) (docCursorPos d) ed
@@ -2528,6 +2590,10 @@ editKey key ed = case key of
   KCtrlChar '/' -> runAction MAToggleComment ed -- Kitty-protocol Ctrl+/
   KCtrlChar ']' -> runAction MAGoToBracket ed   -- jump to matching bracket
   KCtrlChar ' ' -> noEff (startComplete ed)     -- word completion popup
+  KCtrlChar '=' | textOverlayActive ed -> noEff (textZoomBy 1 ed)
+  KCtrlChar '+' | textOverlayActive ed -> noEff (textZoomBy 1 ed)
+  KCtrlChar '-' | textOverlayActive ed -> noEff (textZoomBy (-1) ed)
+  KCtrlChar '0' | textOverlayActive ed -> noEff (textZoomReset ed)
 
   -- Ctrl+Shift+F/H kept as aliases for terminals that pass them through; the
   -- primary bindings are F4/F6 below (many terminals grab Ctrl+Shift+letter).
@@ -3296,11 +3362,18 @@ hScrollBarTo col ed = case hScrollBarInfo ed of
 
 handleMouse :: MouseEvent -> Editor -> Editor
 handleMouse me ed
+  -- Ctrl+wheel zooms text in Kitty graphical text mode.
+  | meButton me == MBWheelUp, modCtrl (meMods me), textOverlayActive ed   = textZoomBy 1 ed
+  | meButton me == MBWheelDown, modCtrl (meMods me), textOverlayActive ed = textZoomBy (-1) ed
   -- Shift+wheel (and true horizontal wheels) pan sideways; plain wheel scrolls.
   | meButton me == MBWheelUp, hasShift (meMods me)   = scrollCol (-6) ed
   | meButton me == MBWheelDown, hasShift (meMods me) = scrollCol 6 ed
   | meButton me == MBWheelLeft  = scrollCol (-6) ed
   | meButton me == MBWheelRight = scrollCol 6 ed
+  | meButton me == MBWheelUp, Just g <- textGfxGeom ed =
+      scrollTextPx (-(max 4 ((tggCh g * 3) `div` 2))) ed
+  | meButton me == MBWheelDown, Just g <- textGfxGeom ed =
+      scrollTextPx (max 4 ((tggCh g * 3) `div` 2)) ed
   | meButton me == MBWheelUp   = scrollLine (-3) ed
   | meButton me == MBWheelDown = scrollLine 3 ed
   | otherwise =
@@ -3311,8 +3384,17 @@ handleMouse me ed
           -- hand pointer); only touch the record when it actually changes.
           hu = urlAtMouse me ed
           ed' = if hu == edHoverUrl ed then ed else ed { edHoverUrl = hu }
-      in if row >= loTextTop lo && row < loTextTop lo + loTextHeight lo
-                  && col >= loTextLeft lo
+          inTextArea = case textGfxGeom ed' of
+            Just g | edTextZoom ed' /= 0 || edScrollPx ed' /= 0 ->
+              let (pxX, pxY) = fromMaybe
+                    (col * tggCellW g + tggCellW g `div` 2, row * tggCellH g + tggCellH g `div` 2)
+                    (mePx me)
+                  textLeftPx = tggVpLeftPx g + loGutter lo * tggCw g
+              in pxY >= tggVpTopPx g && pxY < tggVpTopPx g + tggVpHPx g
+                   && pxX >= textLeftPx && pxX < tggVpLeftPx g + tggVpWPx g
+            _ -> row >= loTextTop lo && row < loTextTop lo + loTextHeight lo
+                   && col >= loTextLeft lo
+      in if inTextArea
              then mouseText me lo ed'
              -- A drag-select released outside the text (past the bottom onto
              -- the status bar, in the gutter, over the explorer) still ends:
@@ -3325,19 +3407,36 @@ handleMouse me ed
 
 -- The buffer position (and display column) under a mouse event in the text
 -- area — shared by click/drag handling and Ctrl+Click go-to-definition.
+-- In Kitty graphical text mode with zoom or smooth sub-cell scroll, maps
+-- SGR-Pixels coordinates ('mePx') through 'textGfxGeom'.
 mouseBufPos :: MouseEvent -> Layout -> Editor -> (Pos, Int)
 mouseBufPos me lo ed
-  | edWordWrap ed =
-      let vrow = meRow me - loTextTop lo
-          d = max 0 (meCol me - loTextLeft lo)
-          (l, seg) = visualRowToLineSeg ed (edTop ed) vrow
-      in (posInSeg ed l seg d, d)
+  | proseModeActive ed, Just g <- textGfxGeom ed =
+      let (pxX, pxY) = fromMaybe
+            (meCol me * tggCellW g + tggCellW g `div` 2, meRow me * tggCellH g + tggCellH g `div` 2)
+            (mePx me)
+      in case proseHitTest ed pxX pxY of
+           Just p@(Pos _ c) -> (p, c)
+           Nothing          -> (edCursor ed, posCol (edCursor ed))
   | otherwise =
-      let line = edTop ed + (meRow me - loTextTop lo)
-          l = max 0 (min (lineCount (edBuffer ed) - 1) line)
-          d = max 0 (edLeft ed + (meCol me - loTextLeft lo))
-          c = displayToCol (tabWidthOf ed) d (getLine' l (edBuffer ed))
-      in (Pos l c, d)
+  let (vrow, vcol) = case textGfxGeom ed of
+        Just g | edTextZoom ed /= 0 || edScrollPx ed /= 0 || isJust (mePx me) ->
+          let (pxX, pxY) = fromMaybe
+                (meCol me * tggCellW g + tggCellW g `div` 2, meRow me * tggCellH g + tggCellH g `div` 2)
+                (mePx me)
+              textLeftPx = tggVpLeftPx g + loGutter lo * tggCw g
+              vr = max 0 ((pxY - tggVpTopPx g + edScrollPx ed) `div` max 1 (tggCh g))
+              vc = max 0 ((pxX - textLeftPx) `div` max 1 (tggCw g))
+          in (vr, vc)
+        _ -> (meRow me - loTextTop lo, max 0 (meCol me - loTextLeft lo))
+  in if edWordWrap ed
+       then let (l, seg) = visualRowToLineSeg ed (edTop ed) vrow
+            in (posInSeg ed l seg vcol, vcol)
+       else let line = edTop ed + vrow
+                l = max 0 (min (lineCount (edBuffer ed) - 1) line)
+                d = max 0 (edLeft ed + vcol)
+                c = displayToCol (tabWidthOf ed) d (getLine' l (edBuffer ed))
+            in (Pos l c, d)
 
 -- | The http(s) URL under a mouse position in the text area, if any: the
 -- cell maps to a buffer position exactly where a click would land, then the
@@ -4248,6 +4347,34 @@ dirOccluders ed = ctxOcc ++ dropOcc
 -- graphics this frame (rather than falling back to cell glyph + terminal
 -- text)? Shared by "Cmedit.Render" and "Cmedit.DirOverlay" so a tile is never
 -- both blank-for-pixels and unplaced.
+-- | Cell rectangles @(row, col, width, height)@ of partial popups currently
+-- drawn over the plain-text editor (context menu, menu-bar dropdown,
+-- autocomplete popup). "Cmedit.TextOverlay" unplaces strips on rows
+-- overlapping any of these while keeping their images resident in Kitty.
+textOccluders :: Editor -> [(Int, Int, Int, Int)]
+textOccluders ed = ctxOcc ++ dropOcc ++ compOcc
+  where
+    (rows, cols) = edSize ed
+    clip (y0, x0, w0, h0) =
+      let r0 = max 0 y0; c0 = max 0 x0
+          r1 = min rows (y0 + h0); c1 = min cols (x0 + w0)
+      in [ (r0, c0, c1 - c0, r1 - r0) | r1 > r0 && c1 > c0 ]
+    ctxOcc = case edCtxMenu ed of
+      Just cm ->
+        let (y0, x0, h, innerW) = ctxMenuGeom ed cm
+        in clip (y0, x0, innerW + 2, h)
+      Nothing -> []
+    dropOcc
+      | edFocus ed == FMenu && msOpen (edMenu ed) =
+          let (y0, x0, h, innerW) = dropdownGeom ed
+          in clip (y0, x0, innerW + 2, h)
+      | otherwise = []
+    compOcc
+      | edFocus ed == FEdit, Just cp <- edComplete ed =
+          let (y, x, h, w) = completeGeom ed cp
+          in clip (y, x, w, h)
+      | otherwise = []
+
 dirTilePixels :: Editor -> (Int, Int, Int, Int) -> Bool
 dirTilePixels ed =
   let !active = dirOverlayActive ed

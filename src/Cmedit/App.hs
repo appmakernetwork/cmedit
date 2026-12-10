@@ -5,6 +5,7 @@
 -- "Cmedit.Editor"; this module is the thin shell around it.
 module Cmedit.App
   ( run
+  , runGui
   , convertFiles
     -- * Exposed for testing
   , convertPath
@@ -64,6 +65,7 @@ import System.Directory
   , getXdgDirectory, listDirectory, pathIsSymbolicLink
   , removeDirectoryRecursive, removeFile, renameDirectory, renameFile, renamePath )
 import System.FilePath ((</>), isPathSeparator, makeRelative, takeDirectory, takeExtension, takeFileName)
+import System.Exit (exitFailure)
 import System.IO
 import System.IO.Error (isDoesNotExistError)
 import System.Process
@@ -126,6 +128,13 @@ import Cmedit.PageStrip (StripGeom(..), Piece(..), TileKey(..), TileBits(..), Hl
 import qualified Cmedit.PageStrip as St
 import Cmedit.Pager (PagerDoc(..))
 import Cmedit.DirOverlay (DirDrv(..), newDirDrv, ThumbKey, dirThumbWants, dirThumbArrived, dirOverlay, padCentre)
+import Cmedit.TextOverlay (TextDrv(..), newTextDrv, textFontWanted, loadTextFaces, textOverlay)
+import Cmedit.TextStrip (TextFaceSet, builtinTextFaces)
+import Cmedit.GuiPlatform
+  ( GuiBackend(..), GuiRawEvent(..), guiSupported, guiOpen, guiClose
+  , guiGetSize, guiSetTitle, guiPresentRect, guiPollEvent )
+import Cmedit.GuiSurface
+  ( GuiSurfaceState, emptyGuiSurfaceState, renderGuiSurfaceIO, guiEventToKey )
 import Cmedit.DirView (DirEntry(..), Grid(..), dvShown, maxDirEntries)
 import Cmedit.Thumb (Thumb(..), thumbnailFile)
 import qualified Cmedit.Pager as Pg
@@ -282,6 +291,7 @@ runTui cfg cfgWarns files readOnly statsOnExit restoreFlag = do
     reloadRef <- newIORef RIdle
     termDrv <- newTermDrv
     dirDrv <- newDirDrv
+    textDrv <- newTextDrv
     dirViewMtimes <- newIORef M.empty
     dirListGenRef <- newIORef (0, M.empty)
     openQueueRef  <- newIORef []
@@ -293,7 +303,7 @@ runTui cfg cfgWarns files readOnly statsOnExit restoreFlag = do
                   lintGen lintFpRef lintAvRef lintRunRef
                   lintLastRef journalDir journalsRef journalFpRef journalWarnRef
                   journalLastRef journalRunRef journalGate stats jobsRef vecDrv imgDecRef reloadRef
-                  annoDrv termDrv dirDrv dirViewMtimes dirListGenRef openQueueRef
+                  annoDrv termDrv dirDrv textDrv dirViewMtimes dirListGenRef openQueueRef Nothing
     src       <- mkHandleSource stdin
     clickRef  <- newIORef (ClickState 0 (-1) (-1) 0)
     mainTid   <- myThreadId
@@ -338,6 +348,164 @@ runTui cfg cfgWarns files readOnly statsOnExit restoreFlag = do
   -- After the terminal attributes are restored: printed in raw mode the
   -- lines stair-step, since a bare LF no longer returns the carriage.
   when statsOnExit (reportStats drvDone)
+
+-- | Run the editor inside an optional native GUI window (Wayland / X11 / Win32,
+-- plan 0049 Phase 3), sharing 'ProseStrip', 'TextStrip', 'ChromeGfx', and the
+-- full 'App.hs' event loop, effects, jobs, linters, sessions, and journals
+-- directly over an RGBA pixel surface with zero Kitty encoding overhead.
+runGui :: Config -> [String] -> [FilePath] -> Bool -> Bool -> Bool -> IO ()
+runGui cfg cfgWarns files readOnly statsOnExit restoreFlag = do
+  unless guiSupported $ do
+    hPutStrLn stderr "cmedit: --gui is not supported on this platform"
+    exitFailure
+  procs <- getNumProcessors
+  setNumCapabilities (max 1 (min 4 (procs - 1)))
+  mBack <- guiOpen 1080 720 "CMeDit"
+  case mBack of
+    Nothing -> do
+      hPutStrLn stderr "cmedit: --gui could not connect to a Wayland or X11 display"
+      exitFailure
+    Just backend -> do
+      let cellPx@(cw, ch) = (10, 20)
+      drvDone <- bracket (pure backend) (\_ -> guiClose) $ \_ -> do
+        (w0, h0) <- guiGetSize
+        let !winW0 = max 320 w0
+            !winH0 = max 200 h0
+            size = (max 10 (winH0 `div` ch), max 20 (winW0 `div` cw))
+            cfgGui = cfg { cfgTextRender = True }
+        recents <- loadRecentFile
+        (findHist, replHist) <- loadHistoryFile
+        let restoreReq = if restoreFlag then Just True
+                         else if cfgRestoreSession cfgGui && null files then Just False
+                         else Nothing
+        ed0'' <- buildInitialEditor cfgGui recents size files readOnly restoreReq
+        let ed0' = ed0'' { edFindHist = Seq.fromList findHist
+                         , edReplHist = Seq.fromList replHist }
+        let ed0 = case cfgWarns of
+                    (w : _) | edStatus ed0' == "" || T.isPrefixOf "Welcome" (edStatus ed0') ->
+                      setStatus (T.pack ("config: " ++ w
+                                  ++ (case length cfgWarns of
+                                        1 -> ""
+                                        n -> " (+" ++ show (n - 1) ++ " more)"))) ed0'
+                    _ -> ed0'
+        gcSnapshotDirs
+        journalDir <- journalDirPath
+        sessions0 <- listSessions
+        let ed0C = openSessionChangedDialog (sessionsListed sessions0 ed0)
+        ed0J <- if cfgJournal cfgGui then startupJournals journalDir ed0C else pure ed0C
+        let ed0Px = setCellPx cellPx
+                  $ setGfxCaps True False False
+                  $ ed0J { edTerm = (edTerm ed0J) { tpAvailable = ptySupported }
+                         , edKittyKeys = True }
+        editorRef <- newIORef ed0Px
+        prevRef   <- newIORef (Nothing :: Maybe Screen)
+        titleRef  <- newIORef ""
+        q         <- newTQueueIO
+        loadQ     <- newTQueueIO
+        searchQ   <- newTQueueIO
+        searchGen <- newTVarIO 0
+        defGen    <- newTVarIO 0
+        dirMtimes <- newIORef M.empty
+        focused   <- newIORef True
+        recentsRef <- newIORef (map rePath (edRecent ed0))
+        sessionRef <- newIORef (sessionShape ed0Px)
+        _ <- persistSession ed0Px
+        quickGen  <- newTVarIO 0
+        let guiCaps = defaultCaps
+              { tcKittyGfx   = True
+              , tcPixelMouse = True
+              }
+        capsRef   <- newIORef guiCaps
+        pointerRef <- newIORef ("default", Nothing)
+        themeRef  <- newIORef (Nothing :: Maybe ThemeName)
+        gfxRef    <- newIORef (Nothing :: Maybe GfxKey)
+        sixelBoxRef <- newIORef Nothing
+        gfxProbeRef  <- newIORef Nothing
+        gfxProbedRef <- newIORef True
+        gfxTmpRef    <- newIORef (0, 0, Seq.empty)
+        renderCacheRef <- newIORef emptyRenderCache
+        lintGen   <- newTVarIO 0
+        lintFpRef <- newIORef (lintFingerprint ed0Px)
+        lintAvRef <- newIORef (edLintAvail ed0Px)
+        lintRunRef <- newIORef Nothing
+        lintLastRef <- newIORef 0
+        journalsRef <- newIORef Set.empty
+        journalFpRef <- newIORef (journalFingerprint ed0Px)
+        journalWarnRef <- newIORef False
+        journalLastRef <- newIORef 0
+        journalRunRef <- newIORef False
+        journalGate <- newMVar True
+        jobsRef <- newJobTable
+        stats <- newDrvStats
+        vecDrv <- newVecDrv
+        imgDecRef <- newIORef Nothing
+        reloadRef <- newIORef RIdle
+        termDrv <- newTermDrv
+        dirDrv <- newDirDrv
+        textDrv <- newTextDrv
+        dirViewMtimes <- newIORef M.empty
+        dirListGenRef <- newIORef (0, M.empty)
+        openQueueRef  <- newIORef []
+        winPxRef  <- newIORef (winW0, winH0)
+        surfRef   <- newIORef emptyGuiSurfaceState
+        exposeRef <- newIORef False
+        let guiDrv = GuiDrv backend cellPx winPxRef surfRef exposeRef
+        annoDrv <- EditDrv <$> newIORef pixelMouseOff <*> newIORef False <*> newIORef Nothing
+                           <*> newIORef emptyHoverDrv <*> newIORef Nothing <*> newIORef Nothing <*> newIORef Nothing
+                           <*> newIORef Nothing <*> newIORef Nothing <*> newIORef (0, []) <*> newIORef Nothing <*> newTVarIO (0, OutDone)
+        let drv = Drv loadQ searchQ searchGen defGen dirMtimes focused recentsRef sessionRef quickGen
+                      capsRef pointerRef themeRef gfxRef sixelBoxRef gfxProbeRef gfxProbedRef gfxTmpRef renderCacheRef
+                      lintGen lintFpRef lintAvRef lintRunRef
+                      lintLastRef journalDir journalsRef journalFpRef journalWarnRef
+                      journalLastRef journalRunRef journalGate stats jobsRef vecDrv imgDecRef reloadRef
+                      annoDrv termDrv dirDrv textDrv dirViewMtimes dirListGenRef openQueueRef (Just guiDrv)
+        clickRef  <- newIORef (ClickState 0 (-1) (-1) 0)
+        mainTid   <- myThreadId
+        installInterruptHandlers mainTid
+        readerTid <- forkIO $ guiReaderLoop cellPx winPxRef exposeRef clickRef q
+        forkDetectLinters drv False (explorerRoot ed0Px)
+        startFontDiscovery (vdrFonts vecDrv) (atomically (writeTQueue searchQ SMFontsReady))
+        let dummySrc = ByteSource (pure Nothing) (\_ -> pure Nothing) (pure BS.empty) (\_ -> pure ())
+        ((do fillPagerNow drv editorRef
+             renderNow drv editorRef prevRef titleRef
+             eventLoop editorRef prevRef titleRef q drv dummySrc)
+          `finally` (do killThread readerTid
+                        closeAllTerms termDrv
+                        edF <- readIORef editorRef
+                        saveRecentFile (recentsForPersist edF)
+                        stamp <- persistSession edF
+                        saveHistoryFile (toList (edFindHist edF))
+                                        (toList (edReplHist edF))
+                        when (edQuit edF) (writeSnapshots edF stamp)
+                        dropJournalsOnExit drv edF))
+        pure drv
+      when statsOnExit (reportStats drvDone)
+
+guiReaderLoop :: (Int, Int) -> IORef (Int, Int) -> IORef Bool -> IORef ClickState -> TQueue Key -> IO ()
+guiReaderLoop cellPx winPxRef exposeRef clickRef q = go
+  where
+    go = do
+      mev <- guiPollEvent 25
+      case mev of
+        Nothing -> go
+        Just GeClose      -> atomically (writeTQueue q (KUnknown []))
+        Just GeDisconnect -> atomically (writeTQueue q (KUnknown []))
+        Just (GeResize w h) -> do
+          writeIORef winPxRef (max 64 w, max 64 h)
+          writeIORef exposeRef True
+          atomically (writeTQueue q KResize)
+          go
+        Just GeExpose -> do
+          writeIORef exposeRef True
+          atomically (writeTQueue q KResize)
+          go
+        Just ev -> do
+          case guiEventToKey cellPx ev of
+            Just k0 -> do
+              k <- annotateClicks clickRef k0
+              atomically (writeTQueue q k)
+            Nothing -> pure ()
+          go
 
 -- Construct the starting editor. Directory arguments open as the workspace
 -- folder (the explorer panel); file arguments are loaded (the first becomes the
@@ -913,7 +1081,11 @@ reportStats drv = do
       r4 :: [String]
       r4 = [ printf "        %d graphics placements (%s sent, %s)" gfxP (fmtBytes gfxB) gfxMode
            | gfxP > 0 || gfxB > 0 ]
-  mapM_ (hPutStrLn stderr) ([r1, r2, r3] ++ r4)
+      rGui :: [String]
+      rGui = case drvGui drv of
+        Just gd -> ["        native GUI backend: " ++ show (gdBackend gd)]
+        Nothing -> []
+  mapM_ (hPutStrLn stderr) ([r1, r2, r3] ++ r4 ++ rGui)
 
 ------------------------------------------------------------------------------
 -- Terminal screen lifecycle
@@ -1071,6 +1243,9 @@ data Drv = Drv
   , drvDir       :: !DirDrv
       -- ^ The folder view's thumbnails, icon rasters and what it has on the
       --   terminal ("Cmedit.DirOverlay").
+  , drvText      :: !TextDrv
+      -- ^ Optional Kitty graphical text strip cache and placements
+      --   ("Cmedit.TextOverlay", plan 0049).
   , drvDirViewMtimes :: !(IORef (M.Map FilePath UTCTime))
       -- ^ Each folder view's folder's mtime when last listed, for the
       --   freshness poll (apart from the explorer's 'drvDirMtimes', which a
@@ -1081,6 +1256,18 @@ data Drv = Drv
   , drvOpenQueue  :: !(IORef [FilePath])
       -- ^ Remaining paths queued by 'EffOpenMany', opened sequentially as
       --   each previous load settles so async 'JLoad' jobs do not cancel each other.
+  , drvGui        :: !(Maybe GuiDrv)
+      -- ^ Present when running in the optional native GUI window backend
+      --   (@--gui@, plan 0049 Phase 3).
+  }
+
+-- | Native GUI window state owned by 'Drv' in @--gui@ mode.
+data GuiDrv = GuiDrv
+  { gdBackend :: !GuiBackend
+  , gdCellPx  :: !(Int, Int)
+  , gdWinPx   :: !(IORef (Int, Int))
+  , gdSurf    :: !(IORef GuiSurfaceState)
+  , gdExpose  :: !(IORef Bool)
   }
 
 -- | The driver's half of image edit mode (the model is "Cmedit.ImageEdit").
@@ -1298,6 +1485,7 @@ data JobKind = JSearch | JDefs | JQuickOpen | JLoad | JReplace | JJournal
              | JImgRetouch -- ^ A Clone or Heal stroke applied to the picture's base pixels.
              | JImgTransform -- ^ A whole-picture turn, flip, or resize.
              | JAnnoFont   -- ^ The face image edit mode's text is drawn with.
+             | JTextFont   -- ^ The monospace family Kitty graphical text strips draw with.
   deriving (Eq, Ord, Show)
 
 -- | The driver's half of the vector-picture view (plan 0034). Everything here
@@ -1582,6 +1770,7 @@ data SearchMsg
   | SMUndoStep !UndoReq !(Either String BaseImg)
       -- ^ Heavy undo/redo step result ('EffUndoStep'), or why it failed.
   | SMAnnoFont   !(Maybe AnnoFont)
+  | SMTextFont   !(Maybe TextFaceSet)
       -- ^ The face image edit mode's text is drawn with (Nothing: none found).
   | SMReloaded   !FilePath !(Maybe DiskTime) !(Maybe LoadOutcome)
       -- ^ An automatic reload's read finished ('maybeAutoReload'): the mtime
@@ -2182,6 +2371,7 @@ eventLoop editorRef prevRef titleRef q drv _src = do
       SMTransformed tr res -> modifyIORef' editorRef (transformDone tr res)
       SMUndoStep ur res -> modifyIORef' editorRef (undoStepDone ur res)
       SMAnnoFont mf -> modifyIORef' editorRef (annoFontLoaded mf)
+      SMTextFont mf -> writeIORef (tdFaces (drvText drv)) $! mf
       SMReloaded path mt res -> do
         let next = case res of
               Just (OutText _ _) -> RIdle
@@ -2237,6 +2427,7 @@ eventLoop editorRef prevRef titleRef q drv _src = do
       SMTransformed {} -> True
       SMUndoStep {}    -> True
       SMAnnoFont {}    -> True
+      SMTextFont {}    -> True
       _               -> False
 
     -- Re-arm the lint debounce when the fingerprint changed since last time
@@ -2327,10 +2518,17 @@ eventLoop editorRef prevRef titleRef q drv _src = do
     applyBatch (k : ks) = case k of
       KUnknown [] -> pure False              -- EOF: exit
       KResize     -> do
-        sz <- getTerminalSize
-        modifyIORef' editorRef (resize sz)
-        -- Pixel geometry may have changed with the size (or a font change).
-        readIORef editorRef >>= applyTerminalPixels >>= writeIORef editorRef
+        case drvGui drv of
+          Just gd -> do
+            (winW, winH) <- readIORef (gdWinPx gd)
+            let (cw, ch) = gdCellPx gd
+                sz = (max 10 (winH `div` ch), max 20 (winW `div` cw))
+            modifyIORef' editorRef (setCellPx (cw, ch) . resize sz)
+          Nothing -> do
+            sz <- getTerminalSize
+            modifyIORef' editorRef (resize sz)
+            -- Pixel geometry may have changed with the size (or a font change).
+            readIORef editorRef >>= applyTerminalPixels >>= writeIORef editorRef
         writeIORef prevRef Nothing           -- a resize forces a full redraw
         applyBatch ks
       -- Terminal focus tracking: on focus-in, run a freshness pass right away —
@@ -2342,8 +2540,9 @@ eventLoop editorRef prevRef titleRef q drv _src = do
         writeIORef (drvFocused drv) f
         when f $ do
           void (pollFs drv editorRef)
-          emit (queryBg <> queryPalette)
-          hFlush stdout
+          when (isNothing (drvGui drv)) $ do
+            emit (queryBg <> queryPalette)
+            hFlush stdout
         ed <- readIORef editorRef
         let (ed1, effs) = update (KFocus f) ed
         performEffects drv effs ed1 >>= writeIORef editorRef
@@ -2380,7 +2579,7 @@ eventLoop editorRef prevRef titleRef q drv _src = do
            Just me -> do
              let shape = pointerShapeAt me ed2
              writeIORef (drvPointer drv) (shape, me')
-             when (shape /= old) $ emit (setPointerShape shape)   -- flushed with the batch's repaint
+             when (shape /= old && isNothing (drvGui drv)) $ emit (setPointerShape shape)   -- flushed with the batch's repaint
            Nothing -> pure ()
          if edQuit ed2 then pure False else applyBatch ks
 
@@ -2427,6 +2626,7 @@ applyReplyIO drv editorRef rep = do
       modifyIORef' editorRef (setDetectedDark (isDarkRgb r g b))
       -- the folder view's opaque (sixel) labels paint the default background
       writeIORef (ddTermBg (drvDir drv)) $! Just (r, g, b)
+      writeIORef (tdTermBg (drvText drv)) $! Just (r, g, b)
     -- Cell pixel size, directly (XTWINOPS 16) …
     TrCellPx h w | w > 0 && h > 0 ->
       modifyIORef' editorRef (setCellPx (min maxCellPx w, min maxCellPx h))
@@ -2463,7 +2663,7 @@ applyReplyIO drv editorRef rep = do
 notifyUnfocused :: Drv -> String -> IO ()
 notifyUnfocused drv msg = do
   focused <- readIORef (drvFocused drv)
-  unless focused $ do
+  unless (focused || isJust (drvGui drv)) $ do
     emit (notify msg)
     hFlush stdout
 
@@ -2677,7 +2877,7 @@ perform drv eff ed = case eff of
   EffCopy txt -> do
     outcome <- copyToClipboard txt
     case outcome of
-      UseOsc52 -> emit (osc52Copy txt) >> hFlush stdout
+      UseOsc52 -> when (isNothing (drvGui drv)) (emit (osc52Copy txt) >> hFlush stdout)
       _        -> pure ()
     pure (confirmCopyOutcome outcome ed)
 
@@ -3197,11 +3397,13 @@ perform drv eff ed = case eff of
                 (fileOpDone ("Duplicated as " ++ takeFileName dest) ed1)))
 
   EffSetTitle t -> do
-    emit (setTitle t) >> hFlush stdout
+    case drvGui drv of
+      Just _  -> guiSetTitle t
+      Nothing -> emit (setTitle t) >> hFlush stdout
     pure ed
 
   EffBell -> do
-    emit (char7 '\BEL') >> hFlush stdout
+    when (isNothing (drvGui drv)) (emit (char7 '\BEL') >> hFlush stdout)
     pure ed
 
   -- Kick off a workspace search: canonicalise the root, seed the panel with the
@@ -6503,6 +6705,7 @@ renderNow drv editorRef prevRef titleRef = do
   annoFontUpkeep drv ed0
   prev <- readIORef prevRef
   caps <- readIORef (drvCaps drv)
+  textFontUpkeep drv caps ed0
   -- Refresh the highlight-state cache and keep the refreshed editor, so the
   -- lexer states computed for this frame carry over to the next one.
   rc0 <- readIORef (drvRenderCache drv)
@@ -6510,6 +6713,43 @@ renderNow drv editorRef prevRef titleRef = do
       !(scr, !rc1) = renderEditorCached rc0 ed
   writeIORef editorRef ed
   writeIORef (drvRenderCache drv) $! rc1
+  case drvGui drv of
+    Just gd -> do
+      let theme = resolvedTheme ed
+      lastTitle <- readIORef titleRef
+      let title = windowTitle ed
+      when (title /= lastTitle) $ do
+        writeIORef titleRef title
+        guiSetTitle title
+      mFaces0 <- readIORef (tdFaces (drvText drv))
+      let mFaces = case mFaces0 of
+            Just f  -> Just f
+            Nothing -> builtinTextFaces
+      winPx@(winW, winH) <- readIORef (gdWinPx gd)
+      case mFaces of
+        Just faces -> do
+          gs0    <- readIORef (gdSurf gd)
+          expose <- atomicModifyIORef' (gdExpose gd) (\e -> (False, e))
+          (gs1, rgba, mDirty) <- renderGuiSurfaceIO gs0 faces ed scr (themeCursorColor theme) winPx
+          writeIORef (gdSurf gd) $! gs1
+          unless (BS.null rgba) $
+            if expose
+              then void (guiPresentRect rgba winW winH 0 0 winW winH)
+              else case mDirty of
+                     Just (dx, dy, dw, dh) -> void (guiPresentRect rgba winW winH dx dy dw dh)
+                     Nothing               -> pure ()
+        Nothing -> pure ()
+      writeIORef prevRef (Just scr)
+      tEnd <- getMonotonicTime
+      let st = drvStats drv
+          ms = (tEnd - tStart) * 1000
+      modifyIORef' (stFrames st) (+ 1)
+      modifyIORef' (stFrameMs st) (+ ms)
+      modifyIORef' (stFrameMax st) (max ms)
+    Nothing -> renderTuiFrame drv tStart ed scr prev prevRef titleRef caps
+
+renderTuiFrame :: Drv -> Double -> Editor -> Screen -> Maybe Screen -> IORef (Maybe Screen) -> IORef String -> TermCaps -> IO ()
+renderTuiFrame drv tStart ed scr prev prevRef titleRef caps = do
   -- Theme-matched cursor colour (OSC 12), re-emitted only on theme changes.
   lastTheme <- readIORef (drvTheme drv)
   shapePart <- cursorShapePart (drvTerm drv) $
@@ -6567,16 +6807,28 @@ renderNow drv editorRef prevRef titleRef = do
   hoverPart <- editHoverOverlay drv caps ed wiped
   pixPart <- pixelMouseUpkeep drv caps ed
   editBaseUpkeep drv ed
-  let overlay = case (overlay0, stripPart, hlPart, draftPart, hoverPart, sixelHoverPart, dirPart) of
-        (Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing) -> Nothing
+  textBatch <- beginGfxBatch drv
+  (textPart, textActive, textCurCov) <-
+    textOverlay (drvText drv) caps ed scr (themeCursorColor theme) wiped
+      (\bs _ _ -> do
+         pay <- encodeKittyFrame drv textBatch caps bs ZlibUntried
+         recordGfxStat drv (kittyPayloadWireBytes pay) (kittyPayloadMode pay)
+         pure pay)
+  let scrForFrame =
+        if textActive
+          then scr { scrHint   = Nothing
+                   , scrCursor = if textCurCov then Nothing else scrCursor scr }
+          else scr
+      overlay = case (overlay0, stripPart, hlPart, draftPart, hoverPart, sixelHoverPart, dirPart, textPart) of
+        (Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing) -> Nothing
         _ -> Just (fromMaybe mempty overlay0 <> fromMaybe mempty stripPart <> fromMaybe mempty hlPart
                    <> fromMaybe mempty draftPart <> fromMaybe mempty hoverPart <> fromMaybe mempty sixelHoverPart
-                   <> fromMaybe mempty dirPart)
+                   <> fromMaybe mempty dirPart <> fromMaybe mempty textPart)
       (overlayPart, cursorFix) = case overlay of
         Nothing -> (mempty, mempty)
         Just b  ->
           -- Graphics emission moves the terminal cursor; restore the frame's.
-          let cf = case scrCursor scr of
+          let cf = case scrCursor scrForFrame of
                      Just (r, c) -> moveTo r c <> showCursor
                      Nothing     -> hideCursor
           in (b, cf)
@@ -6586,7 +6838,7 @@ renderNow drv editorRef prevRef titleRef = do
           <> pixPart
           <> cursorColorPart
           <> shapePart
-          <> renderFrame (renderCapsOf caps) prevDiff scr
+          <> renderFrame (renderCapsOf caps) prevDiff scrForFrame
           <> titlePart
           <> overlayPart
           <> cursorFix
@@ -6671,6 +6923,23 @@ annoFontUpkeep drv ed = when (annoFontWanted ed) $ do
             _                   -> Nothing
       atomically (writeTQueue (drvSearchQ drv) (SMAnnoFont mf))
 
+-- | Load the system monospace family for optional Kitty graphical text strips
+-- ('textFontWanted') on a background job thread; lands as 'SMTextFont'.
+textFontUpkeep :: Drv -> TermCaps -> Editor -> IO ()
+textFontUpkeep drv caps ed = when (textFontWanted caps ed) $ do
+  let td = drvText drv
+      wantSpec = cfgTextFont (edConfig ed)
+  curSpec <- readIORef (tdFontSpec td)
+  when (curSpec /= Just wantSpec) $ do
+    writeIORef (tdFontSpec td) (Just wantSpec)
+    let fp = vdrFonts (drvVec drv)
+    startJob drv JTextFont $ do
+      r <- trySync (loadTextFaces wantSpec fp)
+      let mf = case r of
+            Right x -> x
+            Left _  -> Nothing
+      atomically (writeTQueue (drvSearchQ drv) (SMTextFont mf))
+
 -- | Pixel-precise pointer reports while image edit mode's canvas takes the
 -- mouse ('editCanvasLive': not while a menu, a dialog or a panel has it),
 -- when the startup probe said the terminal can switch SGR-Pixels (1016) and
@@ -6682,7 +6951,7 @@ annoFontUpkeep drv ed = when (annoFontWanted ed) $ do
 pixelMouseUpkeep :: Drv -> TermCaps -> Editor -> IO Builder
 pixelMouseUpkeep drv caps ed = do
   let ref = adrMouse (drvEdit drv)
-      want = editCanvasLive ed && tcPixelMouse caps && isJust (edCellPx ed)
+      want = (editCanvasLive ed || textPixelMouseWanted ed) && tcPixelMouse caps && isJust (edCellPx ed)
       cell = fromMaybe (0, 0) (edCellPx ed)
       (rows, cols) = edSize ed
   pm <- readIORef ref

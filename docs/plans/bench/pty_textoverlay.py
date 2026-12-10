@@ -1,0 +1,375 @@
+"""PTY verification of optional Kitty Full Graphics Mode (plan 0049 Phases 1 & 2,
+docs/architecture/render-terminal.md).
+
+Drives the real ./cmedit binary over a pseudo-terminal and checks:
+
+  a. kitty_text: `cmedit --text-render=kitty sample.hs` on a kitty terminal
+     starts immediately with embedded CMeDit Mono (zero disk wait), uploads
+     per-row text strips [2100000000..2350000000) at z=0 and full-screen
+     graphical UI chrome [2350000000..2390000000) at z=0/z=1, enables
+     SGR-Pixels (?1016h); typing 1 character uploads only 1 new text strip;
+     smooth sub-cell wheel scrolling emits non-zero Y= offset + vertical y=/h=
+     crop and 0 new text uploads on return; Ctrl+= zooms with status-bar %
+     indicator and Ctrl+0 resets; opening the menu bar (F10 + Down) renders a
+     graphical z=2 dropdown popup [2390000000..2400000000) and Esc dismisses
+     it with 0 uploads.
+  b. view_menu_toggle: `cmedit sample.hs` starts in default terminal mode
+     (0 graphics uploads); View -> Full Graphics Mode toggles it ON live
+     (immediate CMeDit Mono strips + UI chrome + ?1016h); toggling it back OFF
+     via View menu tears down all Kitty images (d=I) and disables ?1016l.
+  c. dumb_fallback: `cmedit --text-render=kitty sample.hs` on a dumb terminal
+     (no capability replies) emits 0 kitty graphics escapes, renders normal
+     cell text, and prunes "Full Graphics Mode" from the View menu.
+"""
+
+import os
+import re
+import shutil
+import sys
+import tempfile
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import pty_svg as ps  # noqa: E402
+import pty_imageedit as ie  # noqa: E402
+
+WORK = os.path.expanduser("~/.cache/cmedit-work")
+TEXT_FIRST_ID   = 2100000000
+TEXT_LAST_ID    = 2350000000
+CHROME_FIRST_ID = 2350000000
+CHROME_LAST_ID  = 2390000000
+POPUP_FIRST_ID  = 2390000000
+POPUP_LAST_ID   = 2400000000
+
+UPLOAD = re.compile(rb"\x1b_Ga=t,f=32,(?:o=z,|t=.,)?q=2,i=(\d+)")
+PLACE_AT = re.compile(
+    rb"\x1b_Ga=p,q=2,C=1,i=(\d+),p=(\d+),x=(\d+),y=(\d+),w=(\d+),h=(\d+),X=(\d+),Y=(\d+),z=(\d+)"
+)
+UNPLACE = re.compile(rb"\x1b_Ga=d,d=i,q=2,i=(\d+),p=(\d+)")
+DELETE_IMG = re.compile(rb"\x1b_Ga=d,d=I,q=2,i=(\d+)")
+
+check = ps.check
+key = ie.key
+ESC = b"\x1b"
+DOWN = b"\x1b[B"
+F10 = b"\x1b[21~"
+ALT_V = b"\x1bv"
+# CSI u sequences for Ctrl+= (codepoint 61, mod 5) and Ctrl+0 (codepoint 48, mod 5)
+CTRL_EQ = b"\x1b[61;5u"
+CTRL_ZERO = b"\x1b[48;5u"
+
+
+def new_home():
+    os.makedirs(WORK, exist_ok=True)
+    return tempfile.mkdtemp(prefix="cmedit-textoverlay-", dir=WORK)
+
+
+def make_sample(home):
+    p = os.path.join(home, "sample.hs")
+    lines = [
+        f"val{i:03d} :: Int -> Int\nval{i:03d} x = x + {i} -- comment line {i}\n\n"
+        for i in range(1, 60)
+    ]
+    with open(p, "w") as f:
+        f.writelines(lines)
+    return p
+
+
+def uploads_in(s, lo, hi, since=0):
+    return [
+        int(m.group(1))
+        for m in UPLOAD.finditer(s.raw, since)
+        if lo <= int(m.group(1)) < hi
+    ]
+
+
+def places_in(s, lo, hi, since=0):
+    return [
+        m
+        for m in PLACE_AT.finditer(s.raw, since)
+        if lo <= int(m.group(1)) < hi
+    ]
+
+
+def deletes_in(s, lo, hi, since=0):
+    return [
+        int(m.group(1))
+        for m in DELETE_IMG.finditer(s.raw, since)
+        if lo <= int(m.group(1)) < hi
+    ]
+
+
+def screen_text(s):
+    return "\n".join("".join(r) for r in s.screen.grid)
+
+
+def scenario_kitty_text():
+    home = new_home()
+    s = None
+    try:
+        p = make_sample(home)
+        s = ie.session(home, ["--text-render=kitty", p], ie.KITTY_REPLY)
+        check(s.until(lambda: "val001" in screen_text(s), 15), "file never appeared")
+        check(
+            s.until(lambda: len(places_in(s, TEXT_FIRST_ID, TEXT_LAST_ID)) >= 10, 15),
+            "kitty text strips never placed (got %d)" % len(places_in(s, TEXT_FIRST_ID, TEXT_LAST_ID)),
+        )
+        ie.wait_quiet(s, 0.8)
+        t_ups0 = uploads_in(s, TEXT_FIRST_ID, TEXT_LAST_ID)
+        c_ups0 = uploads_in(s, CHROME_FIRST_ID, CHROME_LAST_ID)
+        t_pls0 = places_in(s, TEXT_FIRST_ID, TEXT_LAST_ID)
+        c_pls0 = places_in(s, CHROME_FIRST_ID, CHROME_LAST_ID)
+        check(len(t_ups0) > 0, "expected text strip uploads")
+        check(len(c_ups0) >= 3, "expected graphical UI chrome uploads (bars/scrollbars), got %d" % len(c_ups0))
+        check(all(int(m.group(9)) == 0 for m in t_pls0), "expected z=0 on all text strips")
+        check(any(int(m.group(9)) == 1 for m in c_pls0), "expected z=1 on chrome bars")
+        check(b"\x1b[?1016h" in s.raw, "expected SGR-Pixels (?1016h) enabled in Full Graphics Mode")
+
+        # Typing 1 character uploads only 1 new text strip.
+        mark = len(s.raw)
+        key(s, b"Z")
+        check(s.until(lambda: "Zval001" in screen_text(s), 5), "typed char not rendered")
+        ie.wait_quiet(s, 0.5)
+        ups_type = uploads_in(s, TEXT_FIRST_ID, TEXT_LAST_ID, mark)
+        check(len(ups_type) == 1,
+              "typing 1 char should upload 1 text strip, got %d" % len(ups_type))
+
+        # Smooth sub-cell wheel scroll down and back up: emits non-zero Y= offset
+        # and vertical y=/h= crop, and 0 new text uploads on return!
+        # Note: SGR-Pixels (?1016h) is active so mouse coordinates are pixels (100;100).
+        WHEEL_DN = b"\x1b[<65;100;100M"
+        WHEEL_UP = b"\x1b[<64;100;100M"
+        key(s, DOWN)
+        ie.wait_quiet(s, 0.3)
+        mark_dn = len(s.raw)
+        key(s, WHEEL_DN)
+        ie.wait_quiet(s, 0.4)
+        pls_dn = places_in(s, TEXT_FIRST_ID, TEXT_LAST_ID, mark_dn)
+        has_subcell = any(int(m.group(8)) > 0 or int(m.group(4)) > 0 for m in pls_dn)
+        check(has_subcell, "smooth wheel scroll should emit sub-cell Y= offset or y= crop")
+
+        mark_up = len(s.raw)
+        key(s, WHEEL_UP)
+        ie.wait_quiet(s, 0.4)
+        ups_back = uploads_in(s, TEXT_FIRST_ID, TEXT_LAST_ID, mark_up)
+        pls_back = places_in(s, TEXT_FIRST_ID, TEXT_LAST_ID, mark_up)
+        check(len(ups_back) == 0,
+              "smooth scroll back to resident strips should emit 0 text uploads, got %d" % len(ups_back))
+        check(len(pls_back) >= 10,
+              "smooth scroll back should reposition placements, got %d" % len(pls_back))
+
+        # Font zoom via Ctrl+= (115% badge in status bar) and reset via Ctrl+0.
+        key(s, CTRL_EQ)
+        check(s.until(lambda: "115%" in screen_text(s), 5), "Ctrl+= did not zoom to 115%")
+        ie.wait_quiet(s, 0.4)
+        key(s, CTRL_ZERO)
+        check(s.until(lambda: "115%" not in screen_text(s), 5), "Ctrl+0 did not reset zoom")
+        ie.wait_quiet(s, 0.4)
+
+        # Menu bar dropdown renders graphically at z=2; Esc dismisses with 0 uploads!
+        mark_menu = len(s.raw)
+        key(s, F10, 0.2)
+        key(s, DOWN, 0.3)
+        check(
+            s.until(lambda: len(places_in(s, POPUP_FIRST_ID, POPUP_LAST_ID, mark_menu)) > 0, 5),
+            "menu dropdown did not render graphical z=2 popup",
+        )
+        ie.wait_quiet(s, 0.4)
+        pop_pls = places_in(s, POPUP_FIRST_ID, POPUP_LAST_ID, mark_menu)
+        check(all(int(m.group(9)) == 2 for m in pop_pls), "expected z=2 on graphical dropdown popup")
+
+        mark_esc = len(s.raw)
+        key(s, ESC)
+        ie.wait_quiet(s, 0.4)
+        ups_esc = uploads_in(s, TEXT_FIRST_ID, POPUP_LAST_ID, mark_esc)
+        check(len(ups_esc) == 0,
+              "closing graphical dropdown should emit 0 uploads, got %d" % len(ups_esc))
+
+        print(
+            f"  cold_text={len(t_ups0)}, cold_chrome={len(c_ups0)}, "
+            f"type_text={len(ups_type)}, scrollback_text={len(ups_back)}, "
+            f"scrollback_moves={len(pls_back)}, popup_z2={len(pop_pls)}, esc_ups={len(ups_esc)}"
+        )
+    finally:
+        if s is not None:
+            s.close()
+        shutil.rmtree(home, ignore_errors=True)
+
+
+def scenario_view_menu_toggle():
+    home = new_home()
+    s = None
+    try:
+        p = make_sample(home)
+        s = ie.session(home, [p], ie.KITTY_REPLY)
+        check(s.until(lambda: "val001" in screen_text(s), 15), "file never appeared")
+        ie.wait_quiet(s, 0.6)
+        check(len(uploads_in(s, TEXT_FIRST_ID, POPUP_LAST_ID)) == 0,
+              "default terminal mode should emit 0 graphics uploads")
+
+        # Open View menu (Alt+V) -> see "Full Graphics Mode: off" -> press 'g' to turn ON!
+        key(s, ALT_V, 0.2)
+        check(s.until(lambda: "Full Graphics Mode: off" in screen_text(s), 5),
+              "View menu missing 'Full Graphics Mode: off' in Kitty")
+        mark_on = len(s.raw)
+        key(s, b"g")
+        check(
+            s.until(lambda: len(places_in(s, TEXT_FIRST_ID, TEXT_LAST_ID, mark_on)) >= 10, 10),
+            "toggling Full Graphics Mode ON did not place text strips",
+        )
+        ie.wait_quiet(s, 0.5)
+        t_on = uploads_in(s, TEXT_FIRST_ID, TEXT_LAST_ID, mark_on)
+        c_on = uploads_in(s, CHROME_FIRST_ID, CHROME_LAST_ID, mark_on)
+        check(len(t_on) > 0 and len(c_on) >= 3,
+              f"expected text + chrome uploads on live toggle (got text={len(t_on)}, chrome={len(c_on)})")
+        check(b"\x1b[?1016h" in s.raw[mark_on:], "expected ?1016h enabled on toggle ON")
+
+        # Open View menu again -> see "Full Graphics Mode: on" -> press 'g' to turn OFF!
+        mark_before_off = len(s.raw)
+        key(s, ALT_V, 0.2)
+        check(s.until(lambda: "Full Graphics Mode: on" in screen_text(s), 5),
+              "View menu missing 'Full Graphics Mode: on' when enabled")
+        mark_off = len(s.raw)
+        key(s, b"g")
+        check(
+            s.until(lambda: len(deletes_in(s, TEXT_FIRST_ID, POPUP_LAST_ID, mark_off)) > 0, 5),
+            "toggling Full Graphics Mode OFF did not delete Kitty images",
+        )
+        ie.wait_quiet(s, 0.4)
+        dels = deletes_in(s, TEXT_FIRST_ID, POPUP_LAST_ID, mark_off)
+        check(b"\x1b[?1016l" in s.raw[mark_before_off:] and b"\x1b[?1016h" not in s.raw[mark_off:],
+              "expected ?1016l disabled and not re-enabled after toggle OFF")
+        print(f"  live toggle ON: text={len(t_on)}, chrome={len(c_on)}; toggle OFF: freed={len(dels)}")
+    finally:
+        if s is not None:
+            s.close()
+        shutil.rmtree(home, ignore_errors=True)
+
+
+def scenario_dumb_fallback():
+    home = new_home()
+    s = None
+    try:
+        p = make_sample(home)
+        s = ie.session(home, ["--text-render=kitty", p], reply=b"", decrqm=None)
+        check(s.until(lambda: "val001" in screen_text(s), 15), "file never appeared on dumb tty")
+        ie.wait_quiet(s, 0.6)
+        check(len(uploads_in(s, TEXT_FIRST_ID, POPUP_LAST_ID)) == 0
+              and len(places_in(s, TEXT_FIRST_ID, POPUP_LAST_ID)) == 0,
+              "dumb terminal should emit 0 kitty text/chrome escapes")
+        # View menu must prune "Full Graphics Mode" on non-Kitty terminals.
+        key(s, ALT_V, 0.2)
+        check(s.until(lambda: "Word Wrap" in screen_text(s), 5), "View menu did not open on dumb tty")
+        check("Full Graphics Mode" not in screen_text(s) and "Prose View" not in screen_text(s),
+              "View menu should prune 'Full Graphics Mode' and 'Prose View' on dumb terminal")
+        print("  dumb terminal: 0 kitty escapes, View menu pruned Full Graphics Mode & Prose View")
+    finally:
+        if s is not None:
+            s.close()
+        shutil.rmtree(home, ignore_errors=True)
+
+
+
+def make_markdown(home):
+    p = os.path.join(home, "notes.md")
+    lines = [
+        "# Phase Three Prose Heading\n",
+        "## Mixed-Size Section\n",
+        "### Smaller Heading\n",
+        "Proportional **bold**, *italic*, `inline code`, ~~strike~~, and [link](https://example.com).\n",
+        "> Quoted prose paragraph with left accent bar.\n",
+        "- First bullet item\n",
+        "---\n",
+        "```haskell\n",
+        "main :: IO ()\n",
+        "main = putStrLn \"hello\"\n",
+        "```\n",
+    ] + [f"Paragraph line {i:02d} with **emphasis** and `code_{i}`.\n" for i in range(1, 35)]
+    with open(p, "w") as f:
+        f.writelines(lines)
+    return p
+
+
+def scenario_prose_markdown():
+    home = new_home()
+    s = None
+    try:
+        p = make_markdown(home)
+        s = ie.session(home, [p], ie.KITTY_REPLY)
+        check(s.until(lambda: "Phase Three Prose Heading" in screen_text(s), 15),
+              "markdown file never appeared")
+        ie.wait_quiet(s, 0.5)
+
+        # Toggle Prose View ON via View menu (Alt+V -> v): auto-enables Full Graphics Mode!
+        key(s, ALT_V, 0.2)
+        check(s.until(lambda: "Prose View: off" in screen_text(s), 5),
+              "View menu missing 'Prose View: off' in Kitty")
+        mark_on = len(s.raw)
+        key(s, b"v")
+        check(s.until(lambda: "Prose" in screen_text(s), 10),
+              "Prose badge never appeared in status bar")
+        check(
+            s.until(lambda: len(places_in(s, TEXT_FIRST_ID, TEXT_LAST_ID, mark_on)) >= 5, 10),
+            "prose strips never placed",
+        )
+        ie.wait_quiet(s, 0.5)
+        pls = places_in(s, TEXT_FIRST_ID, TEXT_LAST_ID, mark_on)
+        heights = sorted({int(m.group(6)) for m in pls})
+        check(len(heights) >= 3,
+              f"expected mixed-size prose heights (H1 > H2 > Normal), got distinct h={heights}")
+
+        # Smooth scroll down and back up (cursor off line 0 so scroll doesn't pull it):
+        # 0 new uploads on return!
+        WHEEL_DN = b"\x1b[<65;120;120M"
+        WHEEL_UP = b"\x1b[<64;120;120M"
+        key(s, DOWN)
+        ie.wait_quiet(s, 0.3)
+        key(s, WHEEL_DN)
+        ie.wait_quiet(s, 0.4)
+        mark_up = len(s.raw)
+        key(s, WHEEL_UP)
+        ie.wait_quiet(s, 0.4)
+        ups_back = uploads_in(s, TEXT_FIRST_ID, TEXT_LAST_ID, mark_up)
+        check(len(ups_back) == 0,
+              f"prose scrollback should emit 0 new uploads, got {len(ups_back)}")
+
+        # Toggle Prose View OFF via Alt+V -> v -> stays in Full Graphics Mode (monospace)
+        key(s, ALT_V, 0.2)
+        check(s.until(lambda: "Prose View: on" in screen_text(s), 5),
+              "View menu missing 'Prose View: on' when active")
+        key(s, b"v")
+        check(s.until(lambda: "Prose view: off" in screen_text(s), 5),
+              "Prose view did not report off after toggling")
+        print(f"  prose mixed heights={heights}, scrollback_ups={len(ups_back)}")
+    finally:
+        if s is not None:
+            s.close()
+        shutil.rmtree(home, ignore_errors=True)
+
+
+SCENARIOS = [
+    ("kitty_text", scenario_kitty_text),
+    ("view_menu_toggle", scenario_view_menu_toggle),
+    ("prose_markdown", scenario_prose_markdown),
+    ("dumb_fallback", scenario_dumb_fallback),
+]
+
+
+def main():
+    only = set(sys.argv[1:])
+    failed = 0
+    for name, fn in SCENARIOS:
+        if only and name not in only:
+            continue
+        print(name)
+        try:
+            fn()
+            print("  PASS")
+        except Exception as e:
+            print(f"  FAIL: {e}")
+            failed += 1
+    print(f"{failed} failed")
+    sys.exit(1 if failed else 0)
+
+
+if __name__ == "__main__":
+    main()

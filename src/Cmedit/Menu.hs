@@ -50,6 +50,8 @@ data MenuAction
   | MAToggleWordWrap | MAToggleLineNumbers | MAToggleWhitespace
   | MAToggleExplorer           -- ^ Show/focus/hide the file-explorer panel.
   | MAFolderView               -- ^ Open the graphical folder view of the workspace folder (or the active file's folder); pixel terminals only (plan 0047).
+  | MAToggleGraphicsMode       -- ^ Toggle full Kitty graphical text & UI chrome mode; Kitty terminals only (plan 0049).
+  | MAToggleProseMode          -- ^ Toggle mixed-size proportional prose/Markdown mode (plan 0049 Phase 3).
   | MAToggleCsv                -- ^ Toggle CSV table view (for .csv files).
   | MAToggleRtf                -- ^ Toggle the formatted RTF view (for .rtf files); shares Alt+T with 'MAToggleCsv', which no file can also be.
   | MATogglePageView            -- ^ Switch a PDF between its page view (the pages as pictures) and its reflow view (Alt+T).
@@ -214,6 +216,10 @@ menuBar =
       , MEItem "&Explorer"        "Ctrl+B" MAToggleExplorer
       -- (pruned unless the terminal draws pixels: 'Cmedit.Editor.pruneEntries')
       , MEItem "Fol&der View"     ""      MAFolderView
+      -- (pruned unless running on Kitty with known cell pixels; relabelled on/off)
+      , MEItem "Full &Graphics Mode: off" "" MAToggleGraphicsMode
+      -- (pruned outside Kitty/GUI plain-text mode; relabelled on/off)
+      , MEItem "Prose &View: off" "" MAToggleProseMode
       -- (the key shown is the configured @terminal-key@: 'relabelEntry')
       , MEItem "Te&rminal"        "Ctrl+`" MAToggleTerminal
       , MEItem "Terminal Activit&y" "F9"  MATermActivity
