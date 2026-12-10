@@ -208,17 +208,23 @@ icon or a thumbnail over the file's name. Plan 0047. Pixel terminals only
 - Labels in CMeDit Fine (`folder-font = fine`, the default): while
   `dirOverlayActive` holds and Fine covers every character of a name (and
   of its folder in search results; `Render.dirPixelLabel`), the cell label
-  is left blank and the driver places a picture of the two label lines set
-  in hinted Fine (`FineFont.renderLabel`; type size `labelPpem` from the
-  cell height). Lines are split and ellipsised by the same rules as the
-  cell labels (`DirView.labelLines`/`splitLabelBy`, measured in pixels by
-  `labelWidth`); folders are bold (a synthetic second pass). kitty gets a
-  transparent picture over the tile's cells; sixel an opaque one on the
-  terminal's background (`ddTermBg` from the OSC 11 reply and `tcPalette`
-  from OSC 4 replies for ANSI 0..15, else the xterm palette fallback in
-  `termRGB`). The `LabelSpec` is the cache key
-  (`ddLabels`, LRU, `maxLabelCache`); placement ids are the slot plus
-  `labelSlot0`. Names Fine cannot set stay terminal text.
+  is left blank and the driver places a picture of the label set in hinted
+  Fine (`FineFont.renderLabelCached`; type size `labelPpem` from the cell
+  height, 1 cell row tall for single-line names and 2 rows when wrapped).
+  Lines are split and ellipsised by the same rules as the cell labels
+  (`DirView.labelLines`/`splitLabelBy`, measured in pixels by `labelWidth`,
+  layout cached in `ddLayout`); folders are bold (a synthetic second pass).
+  kitty gets a transparent picture over the tile's cells; sixel an opaque
+  one on the terminal's background (`ddTermBg` from the OSC 11 reply and
+  `tcPalette` from OSC 4 replies for ANSI 0..15, else the xterm palette
+  fallback in `termRGB`). Labels are rendered on demand (kitty upload misses
+  and sixel resends only, retaining no host-side label RGBA cache) from a
+  bounded single-ppem glyph-mask cache (`ddFontCache :: IORef (Maybe
+  FineCache)`, capped at `maxFineCacheGlyphs`, replaced on font-size change
+  and cleared on wipe or leaving folder view; intermediate hinted `Path`
+  lists are discarded immediately after rasterising the 4 quarter-pixel
+  8-bit coverage masks). Placement ids are the slot plus `labelSlot0`.
+  Names Fine cannot set stay terminal text.
 - Graphical context menu (`dirPixelCtxGeom`, `dirPixelCtxMenu`,
   `DirOverlay.ctxMenuSpec`, `FineFont.renderMenu`): applies only to context
   menus opened from the folder view (`edOpsFromDir`, while `edFocus /=
@@ -231,12 +237,18 @@ icon or a thumbnail over the file's name. Plan 0047. Pixel terminals only
   (shared by `dirPixelCtxMenu` and `ctxMenuSpec`) and the cell menu draws as
   before. Covers the exact `ctxMenuGeom` cell rectangle so hit-testing,
   keyboard navigation and `CtxMenu` stay unchanged (`Render` suppresses
-  `drawCtxMenu` while `dirPixelCtxMenu` holds). Rendered via `renderScene`
-  in hinted Fine (`labelPpem`) on the `resolvedTheme` palette (resolved with
-  the terminal's OSC 4 ANSI palette in `tcPalette` and OSC 11 background in
-  `ddTermBg`) with rounded corners, a subtle 1px border, soft shadow
-  (`FeDropShadow`), rounded selection accent bar, right-aligned dimmer hints
-  and hairline separators; `MenuSpec` is the pure `Eq`/`Ord` cache key.
+  `drawCtxMenu` while `dirPixelCtxMenu` holds). Rendered in hinted Fine (`labelPpem`) on the `resolvedTheme` palette
+  (resolved with the terminal's OSC 4 ANSI palette in `tcPalette` and OSC 11
+  background in `ddTermBg`) with rounded corners, a subtle 1px border, soft
+  shadow (`FeDropShadow`), rounded selection accent bar, right-aligned dimmer
+  hints and hairline separators: `FineFont.renderMenuBackdrop` draws the
+  hover-invariant card, shadow, separators, scroll arrows and border once via
+  `renderScene` (cached by `MenuBackdropKey` in `ddMenuBackdrop`, cleared on
+  close), and `FineFont.renderMenuOverCached` copies it and composites the
+  active selection pill and glyph masks from `ddFontCache` (no redundant
+  host-side menu bitmap LRU is kept alongside `ddMenuKitty`); `MenuSpec` is
+  the pure
+  `Eq`/`Ord` cache key.
   kitty uploads under `menuFirstId..menuLastId` (`2500000000..2600000000`,
   `maxMenuResident` LRU) and places with `kittyPlaceCellsZ` at `menuSlot`
   (`200000`) on layer `menuZ = 1` above tiles and text, deleting the

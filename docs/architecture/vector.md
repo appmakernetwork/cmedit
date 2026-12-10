@@ -129,6 +129,9 @@ An SVG shows in the image view as a picture derived from its text buffer
   `roMaxLayerBytes` (default ~3 canvases, 16–512 MB; over it a group draws
   without a layer, `rsSkipped`; editor never sets it). Non-finite coords
   skip their command; nothing throws.
+- `RasterFilter` allocates `SourceAlpha` lazily, blurs `FeDropShadow` in a
+  single alpha channel with fused offset/tint/composite, and hoists blur
+  kernels/box radii per axis with scratch-row ping-pong.
 - Bar: `docs/plans/bench/rastercheck.sh` vs resvg.
 
 ## Font parsing (`Cmedit.Font`, `FontCore`/`FontTT`/`FontCFF`/`FontT1`)
