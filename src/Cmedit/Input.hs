@@ -7,6 +7,8 @@
 module Cmedit.Input
   ( ByteSource(..)
   , mkHandleSource
+  , stretchWaits
+  , xferEscWaitMs
   , nextKey
   , PixelMouse(..)
   , pixelMouseOff
@@ -98,6 +100,23 @@ mkHandleSource h = do
         | otherwise  = modifyIORef' ref (bs <>)
   pure (ByteSource next nextTO chunk pushBack)
 
+-- | The source with every short inter-byte wait lengthened to at least
+-- @ms@ while @slow@ says so. A file transfer (plan 0050) streams replies
+-- that start with ESC: over ssh a stall right after one ESC would read as
+-- the Esc key (cancelling the transfer) followed by kilobytes of base64
+-- typed into the document. While a session is live the Esc key is
+-- answered a fraction of a second later instead; the bulk read of a reply
+-- has waits of its own, longer already.
+stretchWaits :: IO Bool -> Int -> ByteSource -> ByteSource
+stretchWaits slow ms src = src
+  { srcNextTimeout = \t -> do
+      s <- slow
+      srcNextTimeout src (if s then max t ms else t) }
+
+-- | The ESC-introducer (and @5113;@ prefix) wait while a transfer is live.
+xferEscWaitMs :: Int
+xferEscWaitMs = 250
+
 -- | Read and decode a single key event. Blocks until at least one byte is
 -- available. Returns 'KUnknown' @[]@ to signal end-of-input.
 nextKey :: ByteSource -> IO Key
@@ -171,8 +190,19 @@ parseStringSeq src intro = do
   mb <- srcNextTimeout src escDelayMs
   case mb of
     Nothing -> pure (KAltChar intro)
+    -- OSC 5113 (kitty file transfer) replies are long and frequent: they
+    -- take a bulk path of their own ('parseXferReply'). Anything else that
+    -- starts with 5 goes on as before.
+    Just 0x35 | intro == ']' -> xferPrefix [0x35] [0x31, 0x31, 0x33, 0x3b]
     Just b0 -> go [b0]
   where
+    xferPrefix acc [] = parseXferReply src >>= \r -> pure (maybe (unknown acc) (KReply . TrFileTransfer) r)
+    xferPrefix acc (want : more) = do
+      mb <- srcNextTimeout src stringSeqDelayMs
+      case mb of
+        Nothing -> pure (unknown acc)
+        Just b | b == want -> xferPrefix (b : acc) more
+               | otherwise -> srcPushBack src (BS.singleton b) >> go acc
     go acc
       | length acc > maxStringSeqBytes = pure (unknown acc)
       | otherwise = do
@@ -216,6 +246,58 @@ parseStringSeq src intro = do
       where unknown' str = KUnknown (0x1b : fromIntegral (fromEnum intro)
                                        : map (fromIntegral . fromEnum) str)
 
+
+-- | The payload of an OSC 5113 reply, @5113;@ already consumed: everything up
+-- to ST (ESC \\) or BEL, read in bulk (a data reply is ~5.5 KB and a transfer
+-- brings hundreds a second, so the byte-at-a-time path would be the
+-- bottleneck). Bounded: a payload past 'xferReplyMax' is read to its end and
+-- dropped ('Nothing'), and a stall of 'xferByteDelayMs' ends it the same way;
+-- an ESC that does not start ST ends it too and is left for the next key.
+parseXferReply :: ByteSource -> IO (Maybe BS.ByteString)
+parseXferReply src = loop [] 0
+  where
+    done acc = Just (BS.copy (BS.concat (reverse acc)))
+    loop acc len = do
+      mb <- srcNextTimeout src xferByteDelayMs
+      case mb of
+        Nothing -> pure Nothing
+        Just b -> do
+          -- put the byte back so the bulk read returns at once
+          srcPushBack src (BS.singleton b)
+          c <- srcChunk src
+          case BS.findIndex (\w -> w == 0x07 || w == 0x1b) c of
+            Nothing -> loop (keep acc len c) (len + BS.length c)
+            Just i -> do
+              let body = BS.take i c
+                  acc' = keep acc len body
+                  len' = len + i
+                  over = len' > xferReplyMax
+              if BS.index c i == 0x07
+                then do srcPushBack src (BS.drop (i + 1) c)
+                        pure (if over then Nothing else done acc')
+                else do
+                  -- ESC: ST only when a backslash follows
+                  nxt <- if i + 1 < BS.length c
+                           then do srcPushBack src (BS.drop (i + 1) c); srcNextTimeout src xferByteDelayMs
+                           else srcNextTimeout src xferByteDelayMs
+                  case nxt of
+                    Just 0x5c -> pure (if over then Nothing else done acc')
+                    Just w    -> srcPushBack src (BS.pack [0x1b, w]) >> pure Nothing
+                    Nothing   -> srcPushBack src (BS.singleton 0x1b) >> pure Nothing
+    -- past the cap the bytes are counted but not kept
+    keep acc len c
+      | len + BS.length c > xferReplyMax = acc
+      | otherwise = c : acc
+
+-- | Longest OSC 5113 payload kept ('Cmedit.FileXfer.maxXfcPayload').
+xferReplyMax :: Int
+xferReplyMax = 65536
+
+-- | Per-wait timeout inside an OSC 5113 payload: long, because over ssh a
+-- reply can arrive in pieces, and the rest of a payload cut short would be
+-- read as typing.
+xferByteDelayMs :: Int
+xferByteDelayMs = 3000
 
 -- Parse a kitty graphics protocol reply payload (after the leading 'G').
 -- Format: @<k=v,k=v,...>;<message>@ where @message@ is @OK@ on success.

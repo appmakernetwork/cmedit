@@ -35,7 +35,7 @@ import GHC.Conc (getNumProcessors, setNumCapabilities)
 import Control.Exception (AsyncException(..), ErrorCall, SomeException, SomeAsyncException, fromException, evaluate, bracket, bracket_, catch, finally, handle, mask_, throwIO, try)
 import Control.Monad (filterM, foldM, forM, forM_, unless, void, when)
 import qualified Data.ByteString as BS
-import Data.ByteString.Builder (Builder, char7, hPutBuilder)
+import Data.ByteString.Builder (Builder, byteString, char7, hPutBuilder)
 import Data.Foldable (toList, foldl')
 import Data.IORef
 import Data.List (dropWhileEnd, isPrefixOf, isSuffixOf, nub, sort, sortOn)
@@ -133,6 +133,7 @@ import qualified Cmedit.FileOps as FO
 import qualified Cmedit.FileCopy as FC
 import Cmedit.FileCopy (DeleteOutcome(..), deleteOnePath)
 import Cmedit.Thumb (Thumb(..), thumbnailFile)
+import Cmedit.XferEngine (XferDrv(..), XferMsg(..), XferResult(..), XferIO, DownloadReq(..), UploadReq(..), newXferDrv, routeXferReply, xferIOFor, newSessionId, runDownload, runUpload)
 import qualified Cmedit.Pager as Pg
 import Cmedit.PageGlyph (PageGlyph)
 import qualified Cmedit.PageGlyph as PG
@@ -291,6 +292,7 @@ runTui cfg cfgWarns files readOnly statsOnExit restoreFlag = do
     dirListGenRef <- newIORef (0, M.empty)
     openQueueRef  <- newIORef []
     fileOpRef     <- newIORef Nothing
+    xferDrv <- newXferDrv
     annoDrv <- EditDrv <$> newIORef pixelMouseOff <*> newIORef False <*> newIORef Nothing
                        <*> newIORef emptyHoverDrv <*> newIORef Nothing <*> newIORef Nothing <*> newIORef Nothing
                        <*> newIORef Nothing <*> newIORef Nothing <*> newIORef (0, []) <*> newIORef Nothing <*> newTVarIO (0, OutDone)
@@ -299,7 +301,7 @@ runTui cfg cfgWarns files readOnly statsOnExit restoreFlag = do
                   lintGen lintFpRef lintAvRef lintRunRef
                   lintLastRef journalDir journalsRef journalFpRef journalWarnRef
                   journalLastRef journalRunRef journalGate stats jobsRef vecDrv imgDecRef reloadRef
-                  annoDrv termDrv dirDrv dirViewMtimes dirListGenRef openQueueRef fileOpRef
+                  annoDrv termDrv dirDrv dirViewMtimes dirListGenRef openQueueRef fileOpRef xferDrv
     src       <- mkHandleSource stdin
     clickRef  <- newIORef (ClickState 0 (-1) (-1) 0)
     mainTid   <- myThreadId
@@ -309,7 +311,7 @@ runTui cfg cfgWarns files readOnly statsOnExit restoreFlag = do
     installInterruptHandlers mainTid
 
     -- Background reader: parse keys and enqueue them.
-    void $ forkIO $ readerLoop src q clickRef (adrMouse annoDrv)
+    void $ forkIO $ readerLoop src q clickRef (adrMouse annoDrv) xferDrv
     -- Probe which external linters are installed (off the main thread; the
     -- result arrives as an SMLintAvail message). The root, when a workspace
     -- folder was opened, lets node-local tools in node_modules/.bin be found.
@@ -323,7 +325,12 @@ runTui cfg cfgWarns files readOnly statsOnExit restoreFlag = do
       (leaveScreen `finally` cleanupGfxLocal drv)
       ((do fillPagerNow drv editorRef      -- a paged file named on the command line
            renderNow drv editorRef prevRef titleRef
-           eventLoop editorRef prevRef titleRef q drv src)
+           -- on the way out, with the screen still live: a move or copy is
+           -- told to stop first so it winds down while a transfer's cancel
+           -- is written and acknowledged (both bounded; 'stopFileOp' then
+           -- waits for the run below)
+           eventLoop editorRef prevRef titleRef q drv src
+             `finally` (signalFileOpStop drv >> xferShutdown drv))
         -- Always record the recents and the session (both with final cursor
         -- positions) and the find/replace history on the way out — including
         -- SIGTERM/SIGHUP.
@@ -965,9 +972,11 @@ data ClickState = ClickState !Double !Int !Int !Int
 doubleClickSecs :: Double
 doubleClickSecs = 0.4
 
-readerLoop :: ByteSource -> TQueue Key -> IORef ClickState -> IORef PixelMouse -> IO ()
-readerLoop src q clickRef pixRef = go
+readerLoop :: ByteSource -> TQueue Key -> IORef ClickState -> IORef PixelMouse -> XferDrv -> IO ()
+readerLoop src0 q clickRef pixRef xd = go
   where
+    -- while a transfer is live its replies' ESC gets longer to be followed
+    src = stretchWaits (readTVarIO (xdLive xd)) xferEscWaitMs src0
     go = do
       -- No parse error may end this thread: it is the only reader, and
       -- without it the editor stays on screen and deaf. (Never the empty
@@ -978,7 +987,11 @@ readerLoop src q clickRef pixRef = go
       -- handler; the pixels ride along in 'mePx' ('pixelMouseStep').
       k1 <- atomicModifyIORef' pixRef (\pm -> pixelMouseStep pm k0)
       k  <- annotateClicks clickRef k1
-      atomically (writeTQueue q k)
+      case k of
+        -- a file transfer reply goes straight to the running transfer (or
+        -- nowhere): hundreds a second, none of them the loop's business
+        KReply (TrFileTransfer p) -> routeXferReply xd p
+        _ -> atomically (writeTQueue q k)
       case k of
         KUnknown [] -> pure ()    -- EOF
         _           -> go
@@ -1095,6 +1108,9 @@ data Drv = Drv
       -- ^ The running move or copy (plan 0049): its run number, the flag
       --   its job polls between steps and chunks ('EffCancelFileOp' sets it),
       --   and a signal filled when the job has ended ('stopFileOp' waits).
+  , drvXfer       :: !XferDrv
+      -- ^ kitty file transfers over the tty (plan 0050): the session's reply
+      --   queue, its output to the loop, its cancel flag.
   }
 
 -- | The driver's half of image edit mode (the model is "Cmedit.ImageEdit").
@@ -1315,6 +1331,7 @@ data JobKind = JSearch | JDefs | JQuickOpen | JLoad | JReplace | JJournal
              | JImgRetouch -- ^ A Clone or Heal stroke applied to the picture's base pixels.
              | JImgTransform -- ^ A whole-picture turn, flip, or resize.
              | JAnnoFont   -- ^ The face image edit mode's text is drawn with.
+             | JXfer       -- ^ A kitty file transfer session (plan 0050; one at a time).
   deriving (Eq, Ord, Show)
 
 -- | The driver's half of the vector-picture view (plan 0034). Everything here
@@ -1617,6 +1634,7 @@ data SearchMsg
 
 -- One thing the loop woke up for.
 data LoopAction = GotKey !Key | GotLoad !LoadOutcome | GotSearch !SearchMsg | GotTerm !TermMsg
+                | GotXfer !XferMsg
                 | Tick | FsTick | ImgTick | LintTick | JournalTick | IdleTick | StatTick | SyncTick
 
 -- Spinner animation interval (µs) while a background file load is in progress.
@@ -1753,6 +1771,7 @@ eventLoop editorRef prevRef titleRef q drv _src = do
         `orElse` (GotSearch <$> readTQueue searchQ)
         `orElse` (GotKey    <$> readTQueue q)
         `orElse` (GotTerm   <$> readTBQueue (tdQueue (drvTerm drv)))
+        `orElse` (GotXfer   <$> readTQueue (xdOut (drvXfer drv)))
         `orElse` (case mtick of
                     Just tv -> readTVar tv >>= check >> pure Tick
                     Nothing -> retry)
@@ -1978,6 +1997,13 @@ eventLoop editorRef prevRef titleRef q drv _src = do
             -- leave the idle collection's timer alone
             else if all isSample msgs then loop pollT mlint mjour midle
             else armIdle >>= loop pollT mlint mjour
+        -- A file transfer's commands and progress (plan 0050). Its bytes go
+        -- out here, between frames, so they never split a frame's sequences;
+        -- at most 'xferWriteBudget' a pass, so keys are read in between.
+        GotXfer m -> do
+          changed <- xferPump drv editorRef m
+          when changed $ renderNow drv editorRef prevRef titleRef
+          if changed then armIdle >>= loop pollT mlint mjour else loop pollT mlint mjour midle
         -- A key: drain everything else already queued and apply the whole batch
         -- before a single repaint (so held keys / fast typing never lag).
         GotKey k -> do
@@ -2471,6 +2497,9 @@ applyReplyIO drv editorRef rep = do
     (pdfCapsArrived . setGfxCaps (tcKittyGfx caps')
                 (maybe False supportsKittyAnim (tcVersion caps'))
                 (tcSixel caps'))
+  -- kitty's file transfer protocol: offered only once XTVERSION named a
+  -- kitty that has it (plan 0050)
+  modifyIORef' editorRef (setXferCaps (maybe False supportsFileTransfer (tcVersion caps')))
   case rep of
     -- theme=auto: dark or light follows the reported background.
     TrBgColor r g b -> do
@@ -2507,6 +2536,106 @@ applyReplyIO drv editorRef rep = do
     -- default key) no longer arrives as Ctrl+Space's NUL.
     TrKittyKeys _ -> modifyIORef' editorRef (\e -> e { edKittyKeys = True })
     _ -> pure ()
+
+------------------------------------------------------------------------------
+-- File transfer over the tty (kitty's OSC 5113, plan 0050)
+
+-- | Start a transfer session as the 'JXfer' job. Refused unless the
+-- terminal named itself a kitty that has the protocol (the hub only offers
+-- it then; this is the driver's own check, so no OSC 5113 byte ever reaches
+-- another terminal) and unless no other session runs.
+startXfer :: Drv -> T.Text -> (XferIO -> String -> IO XferResult) -> Editor -> IO Editor
+startXfer drv verb run ed = do
+  caps <- readIORef (drvCaps drv)
+  let xd = drvXfer drv
+  live <- readTVarIO (xdLive xd)
+  if not (maybe False supportsFileTransfer (tcVersion caps))
+    then pure (setStatus xferNeedsKitty ed)
+    else if live then pure (setStatus "A transfer is already running (Esc cancels it)" ed)
+    else do
+      sid <- newSessionId xd
+      gen <- atomically $ do
+        writeTVar (xdCancel xd) False
+        _ <- flushTBQueue (xdIn xd)
+        writeTVar (xdLive xd) True
+        modifyTVar' (xdGen xd) (+ 1)
+        readTVar (xdGen xd)
+      startJob drv JXfer $ do
+        r <- trySync (run (xferIOFor xd gen) sid)
+        let res = either (\e -> XferResult False (T.pack ("The " ++ T.unpack verb ++ " failed: " ++ takeWhile (/= '\n') (show e))) [] Nothing) id r
+        -- replies stop being queued before the end is posted
+        atomically $ do
+          writeTVar (xdLive xd) False
+          _ <- flushTBQueue (xdIn xd)
+          writeQ (XmDone gen res)
+       `finally` atomically (writeTVar (xdLive xd) False >> void (flushTBQueue (xdIn xd)))
+      pure (xferStarted ("Starting the " <> verb <> "\x2026") ed)
+  where writeQ = writeTQueue (xdOut (drvXfer drv))
+
+-- | Most bytes of transfer output written per loop pass.
+xferWriteBudget :: Int
+xferWriteBudget = 65536
+
+-- | Fold a transfer message, and whatever else is queued up to the write
+-- budget, into the tty and the editor. True when the screen may differ.
+xferPump :: Drv -> IORef Editor -> XferMsg -> IO Bool
+xferPump drv editorRef m0 = go m0 0 False
+  where
+    xd = drvXfer drv
+    go m written changed = do
+      (written', changed') <- case m of
+        XmOut bs -> do
+          emit (byteString bs)
+          hFlush stdout
+          pure (written + BS.length bs, changed)
+        XmStatus g t -> do
+          cur <- readTVarIO (xdGen xd)
+          when (g == cur) $ modifyIORef' editorRef (xferStatus t)
+          pure (written, g == cur)
+        XmDone g res -> do
+          -- the end of a session older than the current one (a new one
+          -- started before it was folded in) refreshes, and says nothing
+          cur <- readTVarIO (xdGen xd)
+          ed0 <- readIORef editorRef
+          ed1 <- foldM (\e d -> refreshExplorerDir drv d e) ed0 (xrRefresh res)
+          if g /= cur then writeIORef editorRef ed1 else do
+            let ed2 = maybe ed1 (\p -> selectInDirView p (selectInExplorer p ed1)) (xrSelect res)
+            writeIORef editorRef (xferDone (xrOk res) (xrMsg res) ed2)
+            notifyUnfocused drv (T.unpack (xrMsg res))
+          pure (written, True)
+      if written' >= xferWriteBudget then pure changed' else do
+        next <- atomically (tryReadTQueue (xdOut xd))
+        maybe (pure changed') (\m' -> go m' written' changed') next
+
+-- | On the way out: a session still running is cancelled, and its output
+-- (the cancel) is written while it waits for kitty's acknowledgement, so no
+-- reply is left to land in the shell after we have gone. Quitting asks
+-- first and sends the cancel while the screen is still live
+-- ('DKXferQuit'), so this is normally over at once; at most
+-- 'xferShutdownSecs'.
+xferShutdownSecs :: Double
+xferShutdownSecs = 2
+
+xferShutdown :: Drv -> IO ()
+xferShutdown drv = do
+  let xd = drvXfer drv
+  live <- readTVarIO (xdLive xd)
+  when live $ do
+    atomically (writeTVar (xdCancel xd) True)
+    t0 <- getMonotonicTime
+    let pump = do
+          now <- getMonotonicTime
+          if now - t0 > xferShutdownSecs then pure () else do
+            tv <- registerDelay 200000
+            m <- atomically $ (Just <$> readTQueue (xdOut xd)) `orElse` (readTVar tv >>= check >> pure Nothing)
+            case m of
+              Just (XmOut bs) -> emit (byteString bs) >> hFlush stdout >> pump
+              Just (XmDone _ _) -> pure ()
+              _ -> do
+                still <- readTVarIO (xdLive xd)
+                if still then pump else pure ()
+    pump `catch` \(_ :: SomeException) -> pure ()
+    cancelJob drv JXfer
 
 -- | Post a desktop notification (OSC 9) — but only when the terminal is
 -- unfocused; a user watching the screen doesn't need to be pinged.
@@ -2757,6 +2886,12 @@ stopFileOp drv = do
       writeIORef flag True
       _ <- timeout fileOpStopWaitUs (readMVar ended)
       pure ()
+
+-- | Ask a running move or copy to stop without waiting (the exit raises
+-- the flag before the transfer shutdown, so the two wind down together).
+signalFileOpStop :: Drv -> IO ()
+signalFileOpStop drv =
+  readIORef (drvFileOpCancel drv) >>= mapM_ (\(_, flag, _) -> writeIORef flag True)
 
 fileOpStopWaitUs :: Int
 fileOpStopWaitUs = 10000000
@@ -3426,6 +3561,19 @@ perform drv eff ed = case eff of
         ed1 <- refreshExplorerDir drv (takeDirectory dest) ed
         pure (selectInDirView dest (selectInExplorer dest
                 (fileOpDone ("Duplicated as " ++ takeFileName dest) ed1)))
+
+  EffXferDownload srcs dest -> startXfer drv "download"
+    (\io sid -> runDownload io sid (DownloadReq srcs dest)) ed
+  EffXferUpload specs into -> startXfer drv "upload"
+    (\io sid -> runUpload io sid (UploadReq specs into)) ed
+  EffXferCancel -> do
+    live <- readTVarIO (xdLive (drvXfer drv))
+    when live $ atomically (writeTVar (xdCancel (drvXfer drv)) True)
+    pure ed
+  -- dropped paths: an upload is offered only when none of them is here
+  EffXferDropCheck ps into -> do
+    here <- mapM (\p -> either (const False) id <$> trySync (doesPathExist p)) ps
+    pure (if or here then ed else xferDropOffer ps into ed)
 
   EffSetTitle t -> do
     emit (setTitle t) >> hFlush stdout

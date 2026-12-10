@@ -45,6 +45,7 @@ module Cmedit.Types
   ) where
 
 import Data.Bits (Bits, (.&.), (.|.))
+import qualified Data.ByteString as BS
 import Data.Text (Text)
 import qualified Data.Text as T
 import Data.Word (Word8)
@@ -140,6 +141,7 @@ data TermReply
   | TrKittyZlib !Bool              -- ^ Kitty zlib compression probe reply (i=33): True when it came back "OK".
   | TrDecrqm !Int !Int             -- ^ DECRPM reply (CSI ? mode ; state $ y) to a DECRQM private-mode query: the mode and its state (0 = not recognised, 1/2 = set/reset, 3/4 = permanently so).
   | TrKittyKeys !Int               -- ^ Kitty keyboard protocol query reply (CSI ? flags u): the terminal speaks it, so Ctrl+` and Ctrl+Space arrive apart.
+  | TrFileTransfer !BS.ByteString  -- ^ A kitty file transfer reply (OSC 5113): the payload after @5113;@ (at most 'Cmedit.FileXfer.maxXfcPayload' bytes). The reader thread hands it to the running transfer, never to the loop (plan 0050).
   deriving (Eq, Show)
 
 data MouseButton = MBLeft | MBMiddle | MBRight

@@ -67,6 +67,7 @@ import qualified Data.IntMap.Strict as IM
 import Cmedit.Pager (PagerDoc(..), pagerStatus)
 import Cmedit.DirView (DirView(..), DirSearch(..))
 import Cmedit.DirNav (PathField(..), DirResolve(..), ResolveFor(..))
+import Cmedit.FileXfer (XferUi(..), xferUi0)
 import qualified Cmedit.DirView as DV
 import Cmedit.FileOps (FileClip(..), FileDrag(..), DropTarget(..), DropWhere(..), Plan(..), Progress(..), OpMode(..), Kind(..), copyName)
 import qualified Cmedit.FileOps as FO
@@ -165,6 +166,7 @@ data CtxAction
   | CxCopyPath | CxCopyRelPath
   | CxToggleHidden | CxSearchFolder   -- ^ The folder view's own menu (plan 0047).
   | CxFolderView                      -- ^ The explorer's: show this folder in the folder view.
+  | CxDownload | CxUpload | CxXferCancel -- ^ kitty file transfer (plan 0050): Download to This Computer, Upload Here, Cancel Transfer.
   | CxCut | CxCopy | CxPaste
   | CxFileCut | CxFileCopy           -- ^ Files to the file clipboard (plan 0049).
   | CxFilePaste                      -- ^ The file clipboard into the folder showing (or the explorer's folder).
@@ -1161,6 +1163,10 @@ data Editor = Editor
     -- ^ The move or copy running in the background, while it runs.
   , edFileOpGen     :: !Int
     -- ^ The newest run's number; progress and results of any other are stale.
+  , edXfer          :: !XferUi
+    -- ^ File transfers over the tty (kitty's OSC 5113, plan 0050): whether
+    -- the terminal speaks it, whether one runs, the dialogs' targets and the
+    -- last download folder. Global.
   , edRtf           :: !(Maybe RtfDoc)  -- ^ Formatted RTF view, when the active doc is an @.rtf@ shown as a document rather than as its markup (a fifth view mode; see "Cmedit.Rtf"). Read-only and derived: the buffer stays the document and is the only thing saved.
   , edSheets        :: !(Maybe Workbook) -- ^ Open workbook, when the active doc is an @.xlsx@ (see "Cmedit.Xlsx"). The showing sheet is an ordinary 'edCsv' table view, so the renderer, key handler and scroll bars need to know nothing about workbooks; this holds the other sheets and marks the view read-only.
   , edDocx          :: !(Maybe DocxState)
@@ -1370,6 +1376,7 @@ newEditor size cfg = Editor
   , edFilePlan      = Nothing
   , edFileOp        = Nothing
   , edFileOpGen     = 0
+  , edXfer          = xferUi0
   , edDirCtxTile    = False
   , edHomeDir       = Nothing
   , edDirPeekGen    = 0
@@ -2220,7 +2227,8 @@ hintItems ed
       , k "A+X" "Regex" (KAltChar 'x'), k "A+D" "InDocs" (KAltChar 'd'), k "A+H" "Replace" (KAltChar 'h')
       , k "Esc" "Editor" KEsc ]
   | edFocus ed == FExplorer =
-      [ k "Esc" "Stop" KEsc | fileOpStoppable ed ] ++
+      [ k "Esc" "Stop" KEsc | fileOpStoppable ed ]
+      ++ [ k "Esc" "StopTransfer" KEsc | xferEscCancels ed ] ++
       [ inert "\x2191\x2193" "Move", k "\x21b5" "Open" KEnter, k "Ins" "New" (KInsert noMods)
       , k "F2" "Rename" (KFn 2 noMods), k "Del" "Delete" (KDelete noMods)
       , k "^X" "Cut" (KCtrlChar 'x'), k "^C" "Copy" (KCtrlChar 'c') ]
@@ -2238,9 +2246,11 @@ hintItems ed
           multi = mc > 1
           hasMarks = mc > 0
           -- Esc clears marks first, closes the search next, and only then
-          -- stops a running move or copy ('handleDirViewKey')
+          -- stops a running move or copy, else a transfer ('xferEscCancels',
+          -- 'handleDirViewKey'): one Esc button at most
           escStops = not hasMarks && isNothing (dvSearch dv) && fileOpStoppable ed
-      in [ k "Esc" "Stop" KEsc | escStops ] ++
+      in [ k "Esc" "Stop" KEsc | escStops ]
+         ++ [ k "Esc" "StopTransfer" KEsc | xferEscCancels ed ] ++
          [ inert "\x2190\x2191\x2192\x2193" "Move", k "\x21b5" "Open" KEnter, k "Bksp" "Up" KBackspace ]
          ++ [ k "A+\x2190" "Back" (KArrow DLeft noMods { modAlt = True }) | navCanBack ed ]
          ++ [ k "^L" "Path" (KCtrlChar 'l'), k "/" "Search" (KChar '/'), k "^A" "All" (KCtrlChar 'a') ]
@@ -2356,6 +2366,28 @@ hintItems ed
     save  = k "^S" "Save" (KCtrlChar 's')
     selTool = maybe False ((== PageDragSelect) . pvDrag) (edPageView ed)
     hasSel = maybe False (isJust . pvSel) (edPageView ed)
+
+-- | Does Esc go to the running transfer (plan 0050)? Only where the hint
+-- bar offers it: the folder view as the active document with its grid
+-- holding the keys (no marks to clear, no search or path field open), or
+-- the explorer; never with a dialog, menu, breadcrumb list or popup up,
+-- during a drag, or while a move or copy that Esc stops first runs
+-- ('fileOpStoppable'; the next Esc then reaches the transfer), and not
+-- again once cancelling. Esc anywhere else (a text document, a dialog) is
+-- that place's own. The one order, in the folder view: marks, search /
+-- path field, the move or copy, the transfer, a cut (folder-view.md).
+xferEscCancels :: Editor -> Bool
+xferEscCancels ed =
+  xuBusy x && not (xuCancelling x) && not (fileOpStoppable ed)
+  && isNothing (edDialog ed) && isNothing (edCtxMenu ed) && isNothing (edComplete ed)
+  && isNothing (edFileDrag ed)
+  && case edFocus ed of
+       FExplorer -> True
+       FEdit -> case edDirView ed of
+         Just dv -> Set.null (dvMarks dv) && isNothing (dvSearch dv) && isNothing (dvPathField dv)
+         Nothing -> False
+       _ -> False
+  where x = edXfer ed
 
 -- | Where the hint bar's entries go on a row @width@ cells wide: from column
 -- 1, the key, a space, the label, then two spaces; measured in cells
@@ -2875,6 +2907,16 @@ data Effect
     -- ^ Carry out an answered plan as background run @n@; progress and the
     --   result come back through 'fileOpProgress' / 'fileOpFinished'.
   | EffCancelFileOp !Int  -- ^ Ask run @n@ to stop (cooperatively; its report says what was done).
+  | EffXferDownload ![FilePath] !String
+    -- ^ Send these files and folders to the terminal's computer, into that
+    --   folder there (kitty file transfer, plan 0050; driver replies via
+    --   'xferStatus' and 'xferDone').
+  | EffXferUpload ![String] !FilePath
+    -- ^ Fetch these paths from the terminal's computer into this folder.
+  | EffXferCancel             -- ^ Cancel the running transfer (Esc).
+  | EffXferDropCheck ![String] !FilePath
+    -- ^ A paste of absolute paths in the folder view: if none exists here,
+    --   offer to upload them into the folder ('xferDropOffer').
   | EffStartSearch !SearchReq -- ^ Kick off a background workspace search (driver streams results back).
   | EffFindDefs !DefReq    -- ^ Kick off a background go-to-definition scan (driver streams sites back via 'defFound'/'defDone').
   | EffQuickOpen !Int !FilePath -- ^ Start a quick-open file walk (gen, root); driver replies via 'quickOpenSeed'/'quickFilesFound'/'quickDone'.

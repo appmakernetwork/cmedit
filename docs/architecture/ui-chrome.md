@@ -67,7 +67,8 @@ themes, About/help/manual, and highlighting (`Cmedit.Syntax`).
   "Cancel Move or Copy" while a run is active) share the global
   `edFileClip` with the folder view. Paste targets `explorerTargetDir`.
   Esc in the explorer stops a running move or copy (not one already
-  stopping) before it leaves the panel.
+  stopping), then a running transfer (plan 0050), before it leaves the
+  panel.
   Cut rows are drawn dim; a folder row under a folder-view drag is the drop
   target (`explorerDropRow`, find-match colour). The explorer is a drop
   target, not a drag source. `renamePaths` also retargets folder views and
@@ -234,6 +235,15 @@ themes, About/help/manual, and highlighting (`Cmedit.Syntax`).
   Cancel or Close list).
 - The image view's `a` hint names the view the key goes to on a pixel
   terminal (`picViewHint`, see `images.md`).
+- While a file transfer runs, the explorer and the folder view show `Esc
+  StopTransfer` exactly when Esc would cancel it (`xferEscCancels`: not
+  with marks, a search or the path field to close first, not while a move
+  or copy that Esc stops first runs, not once cancelling); the Esc clause
+  is in `dispatchKey`, so the hint is a working button. At most one stop
+  button shows, first in the row: `Esc Stop` (the run) or `Esc
+  StopTransfer`. The context menus drop their transfer rows for **Cancel
+  Transfer** at the top, under **Cancel Move or Copy** when both run
+  (`folder-view.md`, "Esc and quit with background work").
 - Check: `test/HintBarSpec.hs`; `docs/plans/bench/pty_hints.py click`,
   `dragown`.
 

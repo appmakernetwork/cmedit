@@ -1,7 +1,11 @@
 # 0049: Folder view flow
 
 **Status:** in progress. Section 1 (moving files) and section 3
-(navigation) are built. Later sections add their own parts below. **Kind:** capability, on top of the graphical
+(navigation, with its review fixes) are built, and plan 0050 (kitty file
+transfer) is merged beside them: how Esc, the hint bar, the context menus
+and quitting share the work between a move or copy and a transfer is in
+plan 0050, "Living with plan 0049", and `folder-view.md`, "Esc and quit
+with background work". Later sections add their own parts below. **Kind:** capability, on top of the graphical
 folder view (plan 0047).
 
 ## Section 1: moving files
