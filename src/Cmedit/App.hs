@@ -26,6 +26,8 @@ module Cmedit.App
   , dirListGenCurrent
   , shouldRevealAfterList
   , planFileOp
+  , previewEnvFor
+  , docPreviewText
   ) where
 
 import Control.Concurrent (ThreadId, forkIO, forkOn, getNumCapabilities, killThread, myThreadId)
@@ -126,13 +128,16 @@ import Cmedit.ImageEncode (encodePng, encodeJpeg, defaultJpegQuality)
 import Cmedit.PageStrip (StripGeom(..), Piece(..), TileKey(..), TileBits(..), HlRect(..))
 import qualified Cmedit.PageStrip as St
 import Cmedit.Pager (PagerDoc(..))
-import Cmedit.DirOverlay (DirDrv(..), newDirDrv, ThumbKey, dirThumbWants, dirThumbArrived, dirOverlay, padCentre)
+import Cmedit.DirOverlay (DirDrv(..), newDirDrv, ThumbKey, dirThumbWants, dirThumbArrived, dirOverlay, padCentre, qlCached, qlArrived)
 import Cmedit.DirView (DirEntry(..), Grid(..), dvShown, maxDirEntries)
 import Cmedit.DirNav (DirResolve(..), ResolveFor(..))
 import qualified Cmedit.FileOps as FO
 import qualified Cmedit.FileCopy as FC
 import Cmedit.FileCopy (DeleteOutcome(..), deleteOnePath)
 import Cmedit.Thumb (Thumb(..), thumbnailFile)
+import Cmedit.Preview (PreviewEnv(..), ArchiveOpener(..), DocPreview(..), docThumbable, heavyDocThumb, docThumbnail, quickLookLoad)
+import Cmedit.QuickLook (QuickLook(..), QLWant(..), QLResult(..))
+import qualified Cmedit.QuickLook as QL
 import Cmedit.XferEngine (XferDrv(..), XferMsg(..), XferResult(..), XferIO, DownloadReq(..), UploadReq(..), newXferDrv, routeXferReply, xferIOFor, newSessionId, runDownload, runUpload)
 import qualified Cmedit.Pager as Pg
 import Cmedit.PageGlyph (PageGlyph)
@@ -1323,6 +1328,7 @@ data JobKind = JSearch | JDefs | JQuickOpen | JLoad | JReplace | JJournal
              | JDirPeek        -- ^ The folder view's path field and breadcrumb lists: a listing or Enter's check (latest wins).
              | JDirFollow      -- ^ Follow Terminal Folder's check of the shell's new directory (latest wins).
              | JDirThumb !Int  -- ^ A folder view thumbnail (several slots run at once).
+             | JQuickLook      -- ^ The folder view's Quick Look preview (plan 0049, section 4a; latest wins).
              | JFileOp         -- ^ A move or copy of files (plan 0049; one at a time, cancelled cooperatively).
              | JPdfGlyphs  -- ^ A PDF page's positioned characters, for the select tool.
              | JReload     -- ^ An automatic reload's read of a file that changed on disk.
@@ -1600,6 +1606,9 @@ data SearchMsg
   | SMFileOpDone !Int !FO.Plan !FO.OpReport
       -- ^ A move or copy finished, was cancelled, or failed item by item.
   | SMDirThumb !ThumbKey !(Maybe BS.ByteString)
+  | SMQuickLook !QLWant !QLResult !(Maybe BS.ByteString)
+      -- ^ A Quick Look preview was made for this request (its picture's
+      --   RGBA when it has one).
       -- ^ A folder view thumbnail, padded to its box (Nothing: the file has
       --   none it can show, so its icon stays).
   | SMImgDecoded !ImgWant !(Either String Image)
@@ -2196,6 +2205,9 @@ eventLoop editorRef prevRef titleRef q drv _src = do
         ed'' <- performEffects drv effs ed'
         writeIORef editorRef ed''
       SMDirThumb k res -> dirThumbArrived (drvDir drv) k res
+      SMQuickLook w r px -> do
+        qlArrived (drvDir drv) w r px
+        modifyIORef' editorRef (quickLookLanded r)
       SMFileOpProgress gen p -> modifyIORef' editorRef (fileOpProgress gen p)
       SMFileOpDone gen pl rep -> do
         ed <- readIORef editorRef
@@ -2305,6 +2317,7 @@ eventLoop editorRef prevRef titleRef q drv _src = do
       SMDirPeek {}    -> True
       SMDirResolved {} -> True
       SMDirThumb {}   -> True
+      SMQuickLook {}  -> True
       SMFontsReady    -> True
       SMReloaded {}   -> True
       SMImageOut {}   -> True
@@ -4080,6 +4093,7 @@ dirUpkeep drv editorRef = do
       -- WebP, JPEG XL and GIF have no reduced decode: a large one costs a
       -- second and a full-size picture's memory, so one at a time.
       heavyBusy = any (\(p, _, _, _) -> heavyThumb p) (M.elems slots')
+      env = previewEnv drv
       pick _ [] = []
       pick busy (w@((p, _, _, _), _) : ws)
         | heavyThumb p = if busy then pick busy ws else w : pick True ws
@@ -4088,7 +4102,9 @@ dirUpkeep drv editorRef = do
     let post r = atomically (writeTQueue (drvSearchQ drv) (SMDirThumb k r))
     modifyIORef' (ddInFlight dd) (M.insert slot k)
     startJob drv (JDirThumb slot) $ guardJob (const (post Nothing)) $ do
-      r <- thumbnailFile bw bh path
+      -- documents (plan 0049, section 4a): a page, a cover, a package's
+      -- preview, a text file's mini page; pictures as before
+      r <- if docThumbable path then docThumbnail env bw bh path else thumbnailFile bw bh path
       case r of
         Right th -> do
           let bytes = padCentre (thW th) (thH th) bw bh (thRGBA th)
@@ -4096,9 +4112,124 @@ dirUpkeep drv editorRef = do
           post (Just bytes)
         Left _ -> post Nothing
 
--- | A thumbnail whose decode is a full one (see 'dirUpkeep').
+-- | A thumbnail whose decode is a full one, or a document page that is
+-- parsed and drawn (see 'dirUpkeep').
 heavyThumb :: FilePath -> Bool
 heavyThumb p = T.unpack (T.toLower (T.pack (takeExtension p))) `elem` [".webp", ".jxl", ".gif"]
+               || heavyDocThumb p
+
+------------------------------------------------------------------------------
+-- Quick Look and document thumbnails (plan 0049, section 4a)
+
+-- | Quick Look's half of the upkeep: when the panel lacks the answer for
+-- what it wants ('quickLookWant'), serve it from the cache or start the
+-- job (the one in flight for something else is cancelled); a job nobody
+-- wants any more is cancelled.
+quickLookUpkeep :: Drv -> IORef Editor -> IO ()
+quickLookUpkeep drv editorRef = do
+  ed <- readIORef editorRef
+  let dd = drvDir drv
+      want = quickLookWant ed
+      have = fmap qrWant (edQuickLook ed >>= qlResult)
+  flight <- readIORef (ddQLFlight dd)
+  case want of
+    Just w | have /= Just w -> do
+      hit <- qlCached dd w
+      case hit of
+        Just (r, _) -> do
+          when (isJust flight) $ do
+            writeIORef (ddQLFlight dd) Nothing
+            cancelJob drv JQuickLook
+          modifyIORef' editorRef (quickLookLanded r)
+        Nothing | flight == Just w -> pure ()
+                | otherwise -> do
+          let post (r, px) = atomically (writeTQueue (drvSearchQ drv) (SMQuickLook w r px))
+              env = previewEnv drv
+          startJob drv JQuickLook $ guardJob (\e -> post (failed w e, Nothing)) $ do
+            res <- quickLookLoad env w
+            post res
+          writeIORef (ddQLFlight dd) $! Just w
+    _ -> when (isJust flight) $ do
+      writeIORef (ddQLFlight dd) Nothing
+      cancelJob drv JQuickLook
+  where
+    failed w e = QLResult w (QL.QBError (T.pack ("Cannot preview: " ++ e))) [] Nothing Nothing Nothing
+
+-- | What the preview loaders borrow from the driver ("Cmedit.Preview").
+previewEnv :: Drv -> PreviewEnv
+previewEnv drv = previewEnvFor (vdrFonts (drvVec drv))
+
+-- | 'previewEnv' over a font provider (the tests make their own).
+previewEnvFor :: FontProvider -> PreviewEnv
+previewEnvFor fp = PreviewEnv
+  { peArchive = ArchiveOpener (\budget path body -> do
+      d <- archiveDir path
+      case d of
+        Left e -> pure (Left e)
+        Right (_, _, es) -> withArchive budget path es (body (map Z.zeName es)))
+  , pePdfFonts = \needs -> do
+      mfiles <- providerFiles 3000000 fp
+      case mfiles of
+        Nothing -> pure []
+        Just files -> do
+          got <- forM needs (\q -> (,) q <$> fontFor fp files q)
+          pure [ (q, f) | (q, Just f) <- got ]
+  , peDocxPage = docxFirstPage fp
+  , peDocText = docPreviewText
+  }
+
+-- | A Word document's first page, laid out and painted as the page view
+-- would (its fonts through the provider, its pictures decoded), for a
+-- thumbnail or Quick Look. Bounded by the page view's own caps.
+docxFirstPage :: FontProvider -> FilePath -> IO (Either String Scene)
+docxFirstPage fp path = do
+  mt <- fileMtimeSync path
+  pm <- readDocxModelIn path mt
+  case pm of
+    Left e -> pure (Left e)
+    Right (dm, fonts, members) -> do
+      (de, _, _, _) <- buildDocEnv fp members dm fonts
+      let env = deEnv de
+          (pl, _) = DLay.layoutPage env dm (DLay.initialPageStart dm)
+      (images, svgs, _) <- decodePageImagesIn path (deMembers de) (DL.pageImages pl)
+      let penv = DL.PaintEnv
+            { DL.peEnv = env
+            , DL.peImage = \r -> M.lookup (DM.imPart r) images
+            , DL.peSvg = \r -> DM.imSvgPart r >>= \p -> M.lookup p svgs
+            , DL.peTotalPages = Nothing
+            , DL.peSectPages = const Nothing }
+          (sc, _) = DPaint.paintPage penv dm pl
+      _ <- measureScene sc
+      pure (Right sc)
+
+-- | What a document's reading view shows, as text for Quick Look: through
+-- 'classifyFileWith', like the workspace search's document text, so the
+-- preview is the view's own text.
+docPreviewText :: FilePath -> IO (Either String DocPreview)
+docPreviewText path = do
+  o <- trySync (classifyFileWith False path)
+  pure $ case o of
+    Left e -> Left (takeWhile (/= '\n') (show e))
+    Right out -> case out of
+      OutDoc _ rd -> paras rd
+      OutDocx _ rd _ _ _ -> paras rd
+      OutPdf _ pd -> Right (DocParas (T.lines (Pdf.pdfPlainText pd)) [])
+      OutBook _ wb -> case Seq.lookup 0 (wbSheets wb) of
+        Nothing -> Left "this workbook has no sheets"
+        Just v ->
+          let nr = min 200 (Csv.nRows v); nc = min 40 (Csv.nCols v)
+              rows = [ [ Csv.cellAt r c v | c <- [0 .. nc - 1] ] | r <- [0 .. nr - 1] ]
+              n = Xlsx.wbCount wb
+              name = fromMaybe T.empty (Seq.lookup 0 (wbNames wb))
+          in Right (DocTable rows ([ "sheet 1 of " <> T.pack (show n) | n > 1 ]
+                                   ++ [ "\x201c" <> name <> "\x201d" | not (T.null name) ]
+                                   ++ [ T.pack (show (Csv.nRows v)) <> " rows" ]))
+      OutText p lr | isRtfPath p -> paras (Rtf.mkRtfDoc 0 (bufLines (lrBuffer lr)))
+      OutError e -> Left e
+      _ -> Left "no reading view for this file"
+  where
+    paras rd = Right (DocParas (take 2000 (T.lines (Rtf.rtfPlainText rd)))
+                               [T.pack (show (Rtf.rtfParCount rd) ++ " paragraphs")])
 
 -- | The bitmap image view's half of the upkeep: a finer decode of a reduced
 -- JPEG when the view needs one ('imageRefineWant'), unless that request is
@@ -6899,6 +7030,7 @@ renderNow drv editorRef prevRef titleRef = do
   vectorUpkeep drv editorRef
   imageUpkeep drv editorRef
   dirUpkeep drv editorRef
+  quickLookUpkeep drv editorRef
   ed0 <- readIORef editorRef
   annoFontUpkeep drv ed0
   prev <- readIORef prevRef

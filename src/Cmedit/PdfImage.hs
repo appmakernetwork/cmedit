@@ -1,4 +1,9 @@
 {-# LANGUAGE BangPatterns #-}
+-- Loops over every pixel of a scan allocate nothing: without yields a
+-- 12-megapixel page image held every other thread up at the next GC for
+-- over 100 ms (the folder view's keys behind a PDF thumbnail, plan 0049
+-- section 4a), and a kill could not land.
+{-# OPTIONS_GHC -fno-omit-yields #-}
 -- | PDF colour spaces and image XObjects (PDF 32000 §8.6, §8.9): everything
 -- needed to turn an @\/Image@ stream or an inline image into pixels, and a
 -- colour operand into sRGB.

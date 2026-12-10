@@ -36,6 +36,9 @@ module Cmedit.FineFont
   , fitsPixelCap
   , blendRGB
   , renderMenu
+    -- * Text thumbnails (plan 0049, section 4a)
+  , renderMiniPage
+  , miniPageRows
   ) where
 
 import qualified Data.ByteString as BS
@@ -223,6 +226,57 @@ renderLabel ls = case fineFont of
   _ -> Nothing
   where
     rectOf l = Rect 0 0 (fromIntegral (lsW l)) (fromIntegral (lsH l))
+
+------------------------------------------------------------------------------
+-- Text thumbnails (plan 0049, section 4a)
+
+-- | Lines a text file's thumbnail sets (the page is divided into this many
+-- rows whatever the box, so every thumbnail of a folder reads alike).
+miniPageRows :: Int
+miniPageRows = 20
+
+-- | A text file's thumbnail: a portrait page (A4's proportions) fitted to
+-- the @w x h@ box and centred in it, page-coloured with a thin border, its
+-- first lines set small in Fine, left-aligned (each cut at the page's
+-- right margin). Straight-alpha RGBA of exactly @w x h@ (transparent
+-- around the page), or 'Nothing' when it cannot be drawn.
+renderMiniPage :: Int -> Int -> [String] -> Maybe BS.ByteString
+renderMiniPage w h ls = case fineFont of
+  Just f | w >= 8, h >= 8, fitsPixelCap maxLabelPixels w h ->
+    let wf = fromIntegral w :: Double
+        hf = fromIntegral h :: Double
+        ph = min hf (wf * sqrt 2)
+        pw = ph / sqrt 2
+        px = fromIntegral (floor ((wf - pw) / 2) :: Int)
+        py = fromIntegral (floor ((hf - ph) / 2) :: Int)
+        margin = max 2 (pw * 0.09)
+        lh = (ph - 2 * margin) / fromIntegral miniPageRows
+        ppem = max 2 (round (lh * 0.9))
+        paper = rgbColor (0xfc, 0xfb, 0xf7) 1
+        edge = rgbColor (0xa8, 0xa8, 0xa4) 1
+        ink = rgbColor (0x3c, 0x3c, 0x3c) 1
+        pageCmd = CFill identityA NonZero (PSolid paper) (rectPath px py pw ph)
+        edgeCmd = CStroke identityA (defaultStroke { ssWidth = 1 }) (PSolid edge)
+                    (rectPath (px + 0.5) (py + 0.5) (max 1 (pw - 1)) (max 1 (ph - 1)))
+        maxW = pw - 2 * margin
+        fitLine s = takeWhileFits (\t -> runWidth f ppem t <= maxW) s
+        lineCmd (i, t) =
+          let by = rowBaseline f ppem (py + margin + fromIntegral i * lh) lh
+          in fineTextCmd f ppem (fromIntegral (round (px + margin) :: Int)) by ink False (fitLine t)
+        textCmds = concatMap lineCmd (zip [0 :: Int ..] (take miniPageRows ls))
+        clip = CClip [ClipShape identityA NonZero (rectPath px py pw ph)] textCmds
+        opts = defaultRenderOpts w h identityA
+        (img, _) = renderScene opts (Scene (Rect 0 0 wf hf) [pageCmd, clip, edgeCmd] [])
+    in if imgW img == w && imgH img == h then Just (imageRGBA img) else Nothing
+  _ -> Nothing
+  where
+    -- the longest prefix that fits (lines are short: a linear walk)
+    takeWhileFits ok s = go 0
+      where
+        n = length s
+        go k | k >= n = s
+             | ok (take (k + 1) s) = go (k + 1)
+             | otherwise = take k s
 
 ------------------------------------------------------------------------------
 -- Graphical context menus

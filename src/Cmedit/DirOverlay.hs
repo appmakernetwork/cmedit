@@ -41,6 +41,14 @@ module Cmedit.DirOverlay
   , menuLastId
   , menuSlot
   , menuZ
+    -- * Quick Look (plan 0049, section 4a)
+  , QLKey
+  , qlCached
+  , qlArrived
+  , qlFirstId
+  , qlLastId
+  , qlSlot
+  , maxQLCacheBytes
   ) where
 
 import Control.Monad (foldM, forM, when)
@@ -63,7 +71,9 @@ import Data.Word (Word8)
 import Cmedit.Caps (TermCaps(..))
 import Cmedit.DirView (DirView(..), DirEntry(..), Grid(..))
 import qualified Cmedit.DirView as DV
-import Cmedit.Editor (Editor(..), CtxMenu(..), CtxEntry(..), TileLook(..), dirGrid, dirOverlayActive, dirTilePixels, dirTileLook, dirPixelCtxGeom, rectsOverlap, resolvedTheme)
+import Cmedit.Editor (Editor(..), CtxMenu(..), CtxEntry(..), TileLook(..), dirGrid, dirOverlayActive, dirTilePixels, dirTileLook, dirPixelCtxGeom, rectsOverlap, resolvedTheme, quickLookPixels, quickLookPicture)
+import Cmedit.QuickLook (QLWant(..), QLResult(..), qlCacheKey)
+import Cmedit.Preview (docThumbable)
 import Cmedit.FineFont (LabelSpec(..), LabelLine(..), MenuRow(..), MenuSpec(..), blendRGB, labelPpem, labelWidth, renderLabel, renderMenu)
 import Cmedit.Render (Theme(..), themeFor, isDarkTheme, dirPixelLabel)
 import Cmedit.Types (Color(..), Style(..))
@@ -123,6 +133,20 @@ data DirDrv = DirDrv
   , ddMenuCache  :: !(IORef (M.Map MenuSpec (Maybe BS.ByteString, Int)))
     -- ^ Rasterised menu pictures while a menu is open (cleared on close).
   , ddMenuNextId :: !(IORef Int)
+  , ddQLCache  :: !(IORef (M.Map QLKey (QLResult, Maybe BS.ByteString, Int)))
+    -- ^ Quick Look's answers with their pictures and a use stamp: the one
+    --   showing and a few before it (stepping back finds them), within
+    --   'maxQLCacheBytes'.
+  , ddQLFlight :: !(IORef (Maybe QLWant))
+    -- ^ The Quick Look job running, if any.
+  , ddQLKitty  :: !(IORef (Maybe ((QLKey, (Int, Int, Int, Int)), Int)))
+    -- ^ The Quick Look picture uploaded on kitty (for this answer and these
+    --   cells: it is padded to them) and its image id.
+  , ddQLPlaced :: !(IORef (Maybe (Int, (Int, Int), (Int, Int))))
+    -- ^ Its placement (id 'qlSlot'): image id, cell, cell box.
+  , ddQLSixel  :: !(IORef (Maybe (QLKey, (Int, Int, Int, Int))))
+    -- ^ The Quick Look picture on screen on sixel, and its cells.
+  , ddQLNextId :: !(IORef Int)
   , ddNextId   :: !(IORef Int)
   , ddClock    :: !(IORef Int)
   }
@@ -133,6 +157,8 @@ newDirDrv = DirDrv <$> newIORef M.empty <*> newIORef M.empty <*> newIORef M.empt
                    <*> newIORef M.empty <*> newIORef M.empty <*> newIORef Nothing
                    <*> newIORef M.empty <*> newIORef Nothing <*> newIORef Nothing
                    <*> newIORef M.empty <*> newIORef menuFirstId
+                   <*> newIORef M.empty <*> newIORef Nothing <*> newIORef Nothing
+                   <*> newIORef Nothing <*> newIORef Nothing <*> newIORef qlFirstId
                    <*> newIORef dirFirstId <*> newIORef 0
 
 -- | Kitty image ids of the folder view: a range of their own, clear of the
@@ -161,6 +187,56 @@ menuSlot = 200000
 
 menuZ :: Int
 menuZ = 1
+
+-- | Kitty image ids of Quick Look's picture (plan 0049, section 4a): a
+-- range of their own, clear of the menu's, the tiles' and the PDF strip's.
+qlFirstId :: Int
+qlFirstId = 2700000000
+
+qlLastId :: Int
+qlLastId = 2800000000
+
+-- | Placement id of Quick Look's picture (clear of tile, label and menu
+-- slots). It sits at z = 0: the tiles under the panel are unplaced, and a
+-- cell menu over it removes it ('Cmedit.Editor.quickLookPixels').
+qlSlot :: Int
+qlSlot = 300000
+
+-- | Bytes of Quick Look pictures kept (the one showing always is).
+maxQLCacheBytes :: Int
+maxQLCacheBytes = 64 * 1024 * 1024
+
+-- | Quick Look's cache key ('Cmedit.QuickLook.qlCacheKey').
+type QLKey = (FilePath, Maybe Integer, Int, Int, (Int, Int), (Int, Int))
+
+-- | A Quick Look answer already made for this request (stepping back to a
+-- file within the session), its use stamp refreshed.
+qlCached :: DirDrv -> QLWant -> IO (Maybe (QLResult, Maybe BS.ByteString))
+qlCached dd w = do
+  m <- readIORef (ddQLCache dd)
+  case M.lookup (qlCacheKey w) m of
+    Nothing -> pure Nothing
+    Just (r, b, _) -> do
+      t <- tick dd
+      writeIORef (ddQLCache dd) $! M.insert (qlCacheKey w) (r, b, t) m
+      pure (Just (r { qrWant = w }, b))
+
+-- | A Quick Look job finished: kept in the cache (the newest always; the
+-- least recently used go first past 'maxQLCacheBytes' or eight answers).
+qlArrived :: DirDrv -> QLWant -> QLResult -> Maybe BS.ByteString -> IO ()
+qlArrived dd w r b = do
+  atomicModifyIORef' (ddQLFlight dd) (\cur -> (if cur == Just w then Nothing else cur, ()))
+  t <- tick dd
+  modifyIORef' (ddQLCache dd) (\m -> trim (M.insert (qlCacheKey w) (r, b, t) m))
+  where
+    size m = sum [ maybe 0 BS.length x | (_, x, _) <- M.elems m ]
+    trim m
+      | M.size m <= 1 = m
+      | M.size m <= 8 && size m <= maxQLCacheBytes = m
+      | otherwise =
+          let (k, _) = foldr1 (\a c -> if stamp a <= stamp c then a else c) (M.toList m)
+          in trim (M.delete k m)
+    stamp (_, (_, _, st)) = st
 
 -- | Context-menu pictures kept uploaded on kitty (hovers cycle a few rows).
 maxMenuResident :: Int
@@ -200,7 +276,7 @@ dirThumbWants dd ed = case edDirView ed of
         per = grCols g * grRows g
         first = dvTop dv * grCols g
         cands = take (2 * per) (drop first (foldr (:) [] (DV.dvShown dv)))
-    pure [ (k, dePath e) | e <- cands, not (deIsDir e), thumbnailable (dePath e)
+    pure [ (k, dePath e) | e <- cands, not (deIsDir e), thumbnailable (dePath e) || docThumbable (dePath e)
                          , let k = (dePath e, fromMaybe (-1) (deSize e), bw, bh)
                          , M.notMember k done, k `notElem` flying ]
   _ -> pure []
@@ -259,13 +335,17 @@ dirOverlay dd caps ed wiped rectDirty enc = do
   mKitty0 <- readIORef (ddMenuKitty dd)
   mPlaced0 <- readIORef (ddMenuPlaced dd)
   mSix0 <- readIORef (ddMenuSixel dd)
+  qlK0 <- readIORef (ddQLKitty dd)
+  qlP0 <- readIORef (ddQLPlaced dd)
+  qlS0 <- readIORef (ddQLSixel dd)
   -- After a wipe the terminal holds no kitty images of ours: forget them (and
   -- free the ids anyway, in case the "wipe" was only a full redraw). Sixel has
   -- no delete-all, so keep the old boxes to return as damage.
-  let preUsed = wiped && (not (M.null kitty0) || not (M.null mKitty0))
+  let preUsed = wiped && (not (M.null kitty0) || not (M.null mKitty0) || isJust qlK0)
       pre = if wiped
               then foldMap (kittyDeleteImage . fst) (M.elems kitty0)
                    <> foldMap (kittyDeleteImage . fst) (M.elems mKitty0)
+                   <> maybe mempty (kittyDeleteImage . snd) qlK0
               else mempty
       kitty = if wiped then M.empty else kitty0
       placed = if wiped then M.empty else placed0
@@ -273,7 +353,11 @@ dirOverlay dd caps ed wiped rectDirty enc = do
       mKitty = if wiped then M.empty else mKitty0
       mPlaced = if wiped then Nothing else mPlaced0
       mSix = if wiped then Nothing else mSix0
+      qlK = if wiped then Nothing else qlK0
+      qlP = if wiped then Nothing else qlP0
+      qlS = if wiped then Nothing else qlS0
       prevSixDmg = [ b | (_, _, b) <- M.elems six0 ] ++ maybe [] (\(_, r) -> [r]) mSix0
+                   ++ maybe [] (\(_, r) -> [r]) qlS0
       wipeSixDmg = if wiped then prevSixDmg else []
   when wiped $ do
     writeIORef (ddKitty dd) M.empty
@@ -283,6 +367,9 @@ dirOverlay dd caps ed wiped rectDirty enc = do
     writeIORef (ddMenuPlaced dd) Nothing
     writeIORef (ddMenuSixel dd) Nothing
     writeIORef (ddMenuCache dd) M.empty
+    writeIORef (ddQLKitty dd) Nothing
+    writeIORef (ddQLPlaced dd) Nothing
+    writeIORef (ddQLSixel dd) Nothing
   case edDirView ed of
     Just dv | dirOverlayActive ed, tcKittyGfx caps || tcSixel caps -> do
       let g = dirGrid ed dv
@@ -315,9 +402,26 @@ dirOverlay dd caps ed wiped rectDirty enc = do
           pure ((slot :: Int, icon, look, pic, bytes) : lab)
       let mMenu = ctxMenuSpec ed (tcKittyGfx caps) pal termBg
       when (isNothing mMenu) $ writeIORef (ddMenuCache dd) M.empty
+      -- Quick Look's picture (plan 0049, section 4a): its bytes padded to
+      -- the cells it covers
+      qlPic <- case quickLookPixels ed of
+        Just (rect@(_, _, wc, hc), (pw, ph), w) -> do
+          m <- readIORef (ddQLCache dd)
+          let (cw, ch) = grCellPx g
+              bw' = wc * cw; bh' = hc * ch
+          pure $ case M.lookup (qlCacheKey w) m of
+            Just (_, Just bytes, _) | BS.length bytes >= pw * ph * 4, bw' > 0, bh' > 0 ->
+              Just ((qlCacheKey w, rect), (bw', bh'), padCentre pw ph bw' bh' bytes)
+            _ -> Nothing
+        Nothing -> pure Nothing
       if tcKittyGfx caps
-        then kittyFrame pre preUsed kitty placed mKitty mPlaced pics mMenu
-        else sixelFrame six mSix wipeSixDmg pics mMenu
+        then do
+          (o, q) <- kittyQL qlK qlP qlPic
+          (out, d) <- kittyFrame pre preUsed kitty placed mKitty mPlaced pics mMenu
+          pure (case (out, q) of
+                  (Nothing, True) -> (Nothing, d)
+                  _ -> (Just (fromMaybe mempty out <> o), d))
+        else sixelFrame six mSix wipeSixDmg pics mMenu qlS qlPic
     _ -> do
       -- Covered, or not showing: kitty placements go (the uploads stay, so
       -- coming back re-places them without a byte of pixels); sixel has no
@@ -328,10 +432,21 @@ dirOverlay dd caps ed wiped rectDirty enc = do
       writeIORef (ddMenuSixel dd) Nothing
       writeIORef (ddMenuPlaced dd) Nothing
       writeIORef (ddMenuCache dd) M.empty
+      writeIORef (ddQLPlaced dd) Nothing
+      writeIORef (ddQLSixel dd) Nothing
+      when (isNothing (edQuickLook ed)) $ writeIORef (ddQLKitty dd) Nothing
       let unplace = foldMap (\(p, (i, _, _)) -> kittyDeletePlacement i p) (M.toList placed)
           mUnplace = maybe mempty (\(i, _, _) -> kittyDeletePlacement i menuSlot) mPlaced
-          out = pre <> unplace <> mUnplace
-          hasOut = preUsed || not (M.null placed) || isJust mPlaced
+          qUnplace = maybe mempty (\(i, _, _) -> kittyDeletePlacement i qlSlot) qlP
+          -- Quick Look closed (Enter opened the file, say): its picture
+          -- is freed, not just unplaced
+          qlGone = isNothing (edQuickLook ed)
+          qFree = case qlK of
+            Just (_, iid) | qlGone -> kittyDeleteImage iid
+            _ -> mempty
+          out = pre <> unplace <> mUnplace <> qUnplace <> qFree
+          hasOut = preUsed || not (M.null placed) || isJust mPlaced || isJust qlP
+                   || (qlGone && isJust qlK)
       pure (if hasOut then Just out else Nothing, prevSixDmg)
   where
     kittyFrame pre preUsed kitty placed mKitty mPlaced pics mMenu = do
@@ -402,7 +517,32 @@ dirOverlay dd caps ed wiped rectDirty enc = do
           pure (mUp <> mDel <> mPl <> mFree, q)
       let out = pre <> ups <> unplace <> moves <> free <> mOut
       pure (if tileQuiet && menuQuiet && not preUsed then Nothing else Just out, [])
-    sixelFrame six mSix wipeSixDmg pics mMenu = do
+    -- Quick Look's picture on kitty: uploaded once per answer and cells,
+    -- placed at z = 0; unplaced while a menu covers it, freed once no
+    -- picture is wanted (Quick Look closed, or showing text).
+    kittyQL qlK qlP qlPic = case qlPic of
+      Nothing -> do
+        writeIORef (ddQLPlaced dd) Nothing
+        let unpl = maybe mempty (\(i, _, _) -> kittyDeletePlacement i qlSlot) qlP
+            gone = isNothing (quickLookPicture ed)
+            freeImg = case qlK of
+              Just (_, iid) | gone -> kittyDeleteImage iid
+              _ -> mempty
+        when gone $ writeIORef (ddQLKitty dd) Nothing
+        pure (unpl <> freeImg, isNothing qlP && (not gone || isNothing qlK))
+      Just (kk@(_, (r, c, wc, hc)), (bw', bh'), bytes) -> do
+        (iid, up, freeOld) <- case qlK of
+          Just (k', iid) | k' == kk -> pure (iid, mempty, mempty)
+          _ -> do
+            iid <- atomicModifyIORef' (ddQLNextId dd) (\n -> (if n + 1 >= qlLastId then qlFirstId else n + 1, n))
+            pay <- enc bytes bw' bh'
+            pure (iid, kittyTransmit iid (bw', bh') pay, maybe mempty (kittyDeleteImage . snd) qlK)
+        writeIORef (ddQLKitty dd) (Just (kk, iid))
+        let want = (iid, (r, c), (wc, hc))
+            pl = if qlP == Just want then mempty else kittyPlaceCells iid qlSlot (r, c) (wc, hc)
+        writeIORef (ddQLPlaced dd) $! Just want
+        pure (up <> freeOld <> pl, qlP == Just want && isJust (fmap snd qlK) && fmap fst qlK == Just kk)
+    sixelFrame six mSix wipeSixDmg pics mMenu qlS qlPic = do
       let want = M.fromList [ (slot, (pic, sel, rect))
                             | (slot, rect, sel, pic, Just _) <- pics ]
           newMenu = fmap (\(r, ms) -> (ms, r)) mMenu
@@ -424,12 +564,27 @@ dirOverlay dd caps ed wiped rectDirty enc = do
                  ++ [ b | (slot, _) <- resend, Just (_, _, b) <- [M.lookup slot six] ]
                  ++ maybe [] (: []) menuClosedOrMoved
                  ++ wipeSixDmg
+          -- Quick Look's picture, after the tiles: sent when it changed,
+          -- when cells under it changed or were repainted; its old cells
+          -- are damage when it moved, changed or went.
+          qlCur = fmap fst3 qlPic
+          qlNeed = case qlCur of
+            Just (_, qr) -> qlS /= qlCur || rectDirty qr || any (rectsOverlap qr) dmg0
+            Nothing -> False
+          qlDmg = case qlS of
+            Just (_, old) | qlS /= qlCur -> [old]
+            _ -> []
+          qlOut = case qlPic of
+            Just ((_, (qr, qc, _, _)), wh, bytes) | qlNeed -> sixelPlace (qr, qc) wh bytes
+            _ -> mempty
+          fst3 (a, _, _) = a
           -- Paint the menu after tiles if it changed, if any damaged tile
           -- underneath it was just repainted, or if any cell inside its box
           -- changed in this frame's diff (e.g. search counts row).
           needMenu = case newMenu of
             Nothing -> False
-            Just (_, mrect) -> mSix /= newMenu || any (rectsOverlap mrect) dmg0 || rectDirty mrect
+            Just (_, mrect) -> mSix /= newMenu || any (rectsOverlap mrect) (dmg0 ++ qlDmg) || rectDirty mrect
+                               || (qlNeed && maybe False (rectsOverlap mrect . snd) qlCur)
       (menuOut, sentMenu, nextMenu, extraDmg) <- case newMenu of
         Nothing -> pure (mempty, False, Nothing, [])
         Just (ms, mr@(r, c, _, _))
@@ -441,7 +596,8 @@ dirOverlay dd caps ed wiped rectDirty enc = do
                 Nothing    -> pure (mempty, False, Nothing, maybe [] (\(_, oldR) -> [oldR]) mSix)
       writeIORef (ddSixel dd) $! want
       writeIORef (ddMenuSixel dd) $! nextMenu
-      pure (if null resend && not sentMenu then Nothing else Just (tilesOut <> menuOut), dmg0 ++ extraDmg)
+      writeIORef (ddQLSixel dd) $! qlCur
+      pure (if null resend && not sentMenu && not qlNeed then Nothing else Just (tilesOut <> qlOut <> menuOut), dmg0 ++ qlDmg ++ extraDmg)
     sortOnSnd = foldr insertBy' []
       where insertBy' x [] = [x]
             insertBy' x (y : ys) | snd (snd x) <= snd (snd y) = x : y : ys

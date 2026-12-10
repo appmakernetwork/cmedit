@@ -66,6 +66,7 @@ import Cmedit.Link (filePathUri, urlSpans, urlSpansIn)
 import Cmedit.Pager (PagerDoc(..))
 import Cmedit.DirView (DirView(..), DirEntry(..), DirSearch(..), Header(..), Crumb(..))
 import qualified Cmedit.DirView as DV
+import qualified Cmedit.QuickLook as QL
 import Cmedit.DirNav (PathField(..))
 import qualified Cmedit.DirNav as DN
 import qualified Cmedit.FileOps as FO
@@ -1695,6 +1696,95 @@ drawDirView th ed dv lo arr = do
               (DV.ellipsizeEndBy strCells (max 1 (cw - 2)) lbl)
           [] -> pure ()
     _ -> pure ()
+  -- Quick Look's panel over the grid (plan 0049, section 4a).
+  case activeQuickLook ed of
+    Just (ql, _) -> drawQuickLook th ed dv ql arr cols rows
+    Nothing -> pure ()
+
+-- | Quick Look (plan 0049, section 4a): a title bar (name, size, date, the
+-- kind's facts, a close button), the body, a footer (position, keys). A
+-- picture's cells are left blank while the driver draws it
+-- ('quickLookPixels'); otherwise they say what it is. Text previews are
+-- cells, highlighted with the theme's token colours.
+drawQuickLook :: Theme -> Editor -> DirView -> QL.QuickLook -> Surf s -> Int -> Int -> ST s ()
+drawQuickLook th ed dv ql arr cols rows = do
+  let g = quickLookGeom ed
+      QL.QLGeom pr pc pw ph (br, bc, bw, bh) = g
+      bar = thMenuBar th
+      dim = thGutter th
+      txt = thText th
+      e = QL.qlEntry ql
+      want = quickLookWant ed
+      shown = quickLookShown ed
+      kind = maybe (QL.qlKindFor (dePath e) (deIsDir e) (deKind e)) QL.qwKind want
+      (name, facts) = QL.qlHeader e kind shown
+      px = DV.grCellPx (dirGrid ed dv)
+      tabw = max 1 (tabWidthOf ed)
+      centreAt r s = let s' = takeCells bw s
+                     in drawStr arr cols rows r (bc + max 0 ((bw - strCells s') `div` 2)) dim s'
+  when (pw > 0 && ph > 0) $ do
+    fillRect arr cols rows pr pc ph pw txt
+    -- title bar
+    fillRect arr cols rows pr pc 1 pw bar
+    let room = max 0 (pw - 6)
+        nm = takeCells room (T.unpack name)
+        rest = takeCells (max 0 (room - strCells nm - 3)) (T.unpack facts)
+    drawStr arr cols rows pr (pc + 1) bar { styleAttr = attrBold } nm
+    unless (null rest) $
+      drawStr arr cols rows pr (pc + 1 + strCells nm) bar { styleAttr = attrDim } ("  " ++ rest)
+    when (pw >= 8) $ drawStr arr cols rows pr (QL.qlCloseCol g) bar "[\x00d7]"
+    -- footer
+    when (ph >= 2) $ do
+      let fr = pr + ph - 1
+          (posT, keysT) = QL.qlFooter (dvSel dv) (DV.dvShownCount dv) kind (QL.qlPagesKnown ql) (QL.qlPage ql)
+          posS = takeCells (max 0 (pw - 2)) (T.unpack posT)
+          keysS = takeCells (max 0 (pw - strCells posS - 5)) (T.unpack keysT)
+      fillRect arr cols rows fr pc 1 pw bar
+      drawStr arr cols rows fr (pc + 1) bar posS
+      drawStr arr cols rows fr (pc + pw - 1 - strCells keysS) bar { styleAttr = attrDim } keysS
+    -- body
+    when (bw > 0 && bh > 0) $ case shown of
+      Nothing -> centreAt (br + bh `div` 2) "Loading\x2026"
+      Just r -> case QL.qrBody r of
+        QL.QBError msg -> do
+          let ls = QL.wrapPreview (max 1 (bw - 4)) (max 1 bh) [msg]
+              top = br + max 0 ((bh - length ls) `div` 2)
+          forM_ (zip [0 ..] ls) $ \(k, l) -> centreAt (top + k) (T.unpack l)
+        QL.QBPicture w h
+          | isJust (quickLookPixels ed) -> pure ()
+          | otherwise -> do
+              let (rr, _, _, rh) = QL.qlPicRect g px (w, h)
+              centreAt (rr + rh `div` 2) ("[picture " ++ show w ++ " \x00d7 " ++ show h ++ "]")
+        QL.QBCard w h ls -> do
+          let ((ir, ic, iw, ih), placed) = QL.qlCardLayout g px (w, h) ls
+          when (iw > 0 && ih > 0 && isNothing (quickLookPixels ed)) $ do
+            let (ch, (cr, cg, cb)) = iconCellGlyph (deKind e)
+                blockSty = Style Black (ColorRGB cr cg cb) attrNone
+            fillRect arr cols rows ir ic ih iw blockSty
+            putCell arr cols rows (ir + ih `div` 2) (ic + iw `div` 2) (Cell ch (Style BrightWhite (ColorRGB cr cg cb) attrBold))
+          forM_ (zip [0 :: Int ..] placed) $ \(k, (rr, cc, t)) ->
+            drawStr arr cols rows rr cc (if k == 0 then txt { styleAttr = attrBold } else txt) (T.unpack t)
+        QL.QBText ls ->
+          forM_ (zip [0 .. bh - 1] ls) $ \(k, QL.QLLine t runs) ->
+            drawStyledW arr cols rows (br + k) bc bw txt (qlStyled tabw (thTokens th) txt runs t)
+
+-- | A preview line's characters with their styles: token runs (counted in
+-- characters) mapped through the theme, tabs expanded to the tab width.
+qlStyled :: Int -> (Tok -> Style) -> Style -> [TokRun] -> Text -> [(Char, Style)]
+qlStyled tabw tokSty base runs t = go 0 (T.unpack t) (expand runs)
+  where
+    expand rs = concat [ replicate n (onBase tok) | TokRun n tok <- rs ]
+    onBase TkText = base
+    onBase tok = let ts = tokSty tok in ts { styleBg = styleBg base, styleFg = if styleFg ts == Default then styleFg base else styleFg ts }
+    go _ [] _ = []
+    go col (c : cs) sts =
+      let (st, sts') = case sts of
+            (x : xs) -> (x, xs)
+            [] -> (base, [])
+      in if c == '\t'
+           then let n = tabw - col `mod` tabw
+                in replicate n (' ', st) ++ go (col + n) cs sts'
+           else (c, st) : go (col + charWidth c) cs sts'
 
 -- | A file name over two label rows of @w@ cells ('DV.splitLabelBy').
 splitLabel :: Int -> String -> (String, String)

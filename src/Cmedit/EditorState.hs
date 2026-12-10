@@ -67,6 +67,8 @@ import qualified Data.IntMap.Strict as IM
 import Cmedit.Pager (PagerDoc(..), pagerStatus)
 import Cmedit.DirView (DirView(..), DirSearch(..))
 import Cmedit.DirNav (PathField(..), DirResolve(..), ResolveFor(..))
+import Cmedit.QuickLook (QuickLook(..), QLWant(..), QLResult(..), QLBody(..), QLGeom(..))
+import qualified Cmedit.QuickLook as QL
 import Cmedit.FileXfer (XferUi(..), xferUi0)
 import qualified Cmedit.DirView as DV
 import Cmedit.FileOps (FileClip(..), FileDrag(..), DropTarget(..), DropWhere(..), Plan(..), Progress(..), OpMode(..), Kind(..), copyName)
@@ -176,6 +178,7 @@ data CtxAction
   | CxNone                           -- ^ A row that does nothing (a breadcrumb list's "Reading…").
   | CxTermHere                       -- ^ A new terminal in the folder (the folder view's Open Terminal Here).
   | CxFollowTerm                     -- ^ Toggle Follow Terminal Folder.
+  | CxQuickLook                      -- ^ Quick Look at the tile (plan 0049, section 4a).
   | CxAction !MenuAction
   | CxSetSource !Pt
   | CxClearSource
@@ -1142,6 +1145,14 @@ data Editor = Editor
   , edHostName      :: !String
     -- ^ This machine's name (set by the driver at startup): an OSC 7
     -- directory from another host is not followed.
+  , edQuickLook     :: !(Maybe QuickLook)
+    -- ^ Quick Look (plan 0049, section 4a): a large preview of the folder
+    -- view's selected tile over its grid. Global (one at a time), tied to
+    -- the folder view it was opened in ('activeQuickLook'); closed by the
+    -- hub when that view stops being in front ('quickLookStep').
+  , edQuickLookGen  :: !Int
+    -- ^ Quick Look sessions opened so far: each Space starts a new one, so
+    -- a file is read again rather than taken from the driver's cache.
   , edNavVisit      :: !(Maybe (Bool, FilePath))
     -- ^ Back ('True') or Forward just asked for this folder's listing: if
     -- the folder has gone, that stop is skipped ('dirViewListFailed').
@@ -1386,6 +1397,8 @@ newEditor size cfg = Editor
   , edFollowPending = Nothing
   , edHostName      = ""
   , edNavVisit      = Nothing
+  , edQuickLook     = Nothing
+  , edQuickLookGen  = 0
   , edRtf           = Nothing
   , edSheets        = Nothing
   , edPdf           = Nothing
@@ -1751,6 +1764,57 @@ dirPixelCtxMenu = isJust . dirPixelCtxGeom
 -- the tiles without occluding any of them. Mirrored by the driver exactly.
 dirOverlayActive :: Editor -> Bool
 dirOverlayActive = dirPixelsReady
+
+-- | The open Quick Look and its folder view, while that view is the active
+-- document (plan 0049, section 4a).
+activeQuickLook :: Editor -> Maybe (QuickLook, DirView)
+activeQuickLook ed = do
+  ql <- edQuickLook ed
+  dv <- edDirView ed
+  guard (qlDoc ql == edDocId ed && qlDir ql == dvPath dv)
+  pure (ql, dv)
+
+-- | The Quick Look panel over the active text area (the grid's rows).
+quickLookGeom :: Editor -> QLGeom
+quickLookGeom ed =
+  let lo = computeLayout ed
+  in QL.qlGeom DV.headerRows (loTextTop lo, loTextLeft lo, loTextWidth lo, loTextHeight lo)
+
+-- | The request the driver works from: what is previewed, the page, and
+-- the body's size. 'Nothing' while no Quick Look shows (or the panel has no
+-- room).
+quickLookWant :: Editor -> Maybe QLWant
+quickLookWant ed = do
+  (ql, dv) <- activeQuickLook ed
+  let g = quickLookGeom ed
+      px = DV.grCellPx (dirGrid ed dv)
+      (_, _, bw, bh) = qgBody g
+      e = qlEntry ql
+  guard (bw > 0 && bh > 0)
+  pure QLWant { qwPath = DV.dePath e, qwKind = QL.qlKindFor (DV.dePath e) (DV.deIsDir e) (DV.deKind e)
+              , qwIkind = DV.deKind e, qwSize = DV.deSize e, qwGen = qlGen ql, qwPage = qlPage ql
+              , qwBoxPx = QL.qlBodyPx g px, qwCells = (bw, bh), qwCellPx = px }
+
+-- | The answer the panel shows now, if the one for the current request (or
+-- one that still fits) is in.
+quickLookShown :: Editor -> Maybe QLResult
+quickLookShown ed = do
+  (ql, _) <- activeQuickLook ed
+  QL.qlShown (quickLookWant ed) ql
+
+-- | The picture in the panel this frame, if its answer has one: the cells
+-- it covers, its pixel size, and the request it was made for (the driver
+-- keys its bytes by it).
+quickLookPicture :: Editor -> Maybe ((Int, Int, Int, Int), (Int, Int), QLWant)
+quickLookPicture ed = do
+  r <- quickLookShown ed
+  (_, dv) <- activeQuickLook ed
+  let g = quickLookGeom ed
+      px = DV.grCellPx (dirGrid ed dv)
+  case qrBody r of
+    QBPicture pw ph | pw > 0, ph > 0 -> pure (QL.qlPicRect g px (pw, ph), (pw, ph), qrWant r)
+    QBCard pw ph ls | pw > 0, ph > 0 -> pure (fst (QL.qlCardLayout g px (pw, ph) ls), (pw, ph), qrWant r)
+    _ -> Nothing
 
 -- | The drop target an active file drag is over (plan 0049), if a drop
 -- there is allowed.
@@ -2235,6 +2299,15 @@ hintItems ed
       ++ [ k "^V" "Paste" (KCtrlChar 'v') | isJust (edFileClip ed) ] ++
       [ k "." "Hidden" (KChar '.'), k "^B" "Editor" (KCtrlChar 'b'), menu ]
   -- The folder view: its path field, its search field, or its grid.
+  -- Quick Look (plan 0049, section 4a): it takes every key while it shows.
+  | Just (ql, _) <- activeQuickLook ed =
+      let pages = QL.qlPagesKnown ql
+      in [ k "Space" "Close" (KChar ' '), k "\x2190" "Prev" (KArrow DLeft noMods), k "\x2192" "Next" (KArrow DRight noMods)
+         , k "\x21b5" "Open" KEnter ]
+         ++ (case pages of
+               Just n | n > 1 -> [ k "PgUp" "PrevPage" (KPageUp noMods), k "PgDn" "NextPage" (KPageDown noMods) ]
+               _ -> [])
+         ++ [ k "Esc" "Close" KEsc, menu ]
   | Just dv <- edDirView ed, Just pf <- dvPathField dv =
       [ k "Tab" "Complete" KTab, k "\x21b5" "Go" KEnter ]
       ++ [ k "\x2193" "List" (KArrow DDown noMods) | null (pfCands pf) ]
@@ -2251,7 +2324,9 @@ hintItems ed
           escStops = not hasMarks && isNothing (dvSearch dv) && fileOpStoppable ed
       in [ k "Esc" "Stop" KEsc | escStops ]
          ++ [ k "Esc" "StopTransfer" KEsc | xferEscCancels ed ] ++
-         [ inert "\x2190\x2191\x2192\x2193" "Move", k "\x21b5" "Open" KEnter, k "Bksp" "Up" KBackspace ]
+         [ inert "\x2190\x2191\x2192\x2193" "Move", k "\x21b5" "Open" KEnter ]
+         ++ [ k "Space" "QuickLook" (KChar ' ') | isJust (DV.dvSelected dv) ]
+         ++ [ k "Bksp" "Up" KBackspace ]
          ++ [ k "A+\x2190" "Back" (KArrow DLeft noMods { modAlt = True }) | navCanBack ed ]
          ++ [ k "^L" "Path" (KCtrlChar 'l'), k "/" "Search" (KChar '/'), k "^A" "All" (KCtrlChar 'a') ]
          ++ [ k "Esc" "Clear" KEsc | hasMarks ]
@@ -2385,6 +2460,7 @@ xferEscCancels ed =
        FExplorer -> True
        FEdit -> case edDirView ed of
          Just dv -> Set.null (dvMarks dv) && isNothing (dvSearch dv) && isNothing (dvPathField dv)
+                    && isNothing (activeQuickLook ed)
          Nothing -> False
        _ -> False
   where x = edXfer ed

@@ -312,8 +312,12 @@ and the parallelism rules are in `jxl.md`.
 ## Thumbnails (`Cmedit.Thumb`, plan 0047)
 - Cold dispatcher over the decoders; reads and decodes the least each format
   allows, then `reduceImage` (to within 2x) + `scaleRGBA` to fit the box.
-  Straight RGBA. Box sides clamped to `maxThumbBox`; rasters never upscale,
-  SVG fills the box (`rasterVecWith`, quarter budget, no external refs).
+  Straight RGBA. Box sides clamped to `maxThumbBox` (4096: Quick Look asks
+  for its panel's size, plan 0049 §4a); rasters never upscale,
+  SVG fills the box (`rasterVecWith`, quarter budget, no external refs,
+  at most `maxVecRasterPixels`). Documents (PDF/DOCX pages, EPUB covers,
+  package previews, text mini pages) are `Cmedit.Preview`'s, see
+  `folder-view.md`.
 - **JPEG, EXIF thumbnail first** (`exifThumb`): IFD1's embedded JPEG
   (0x0201/0x0202 in the first `Exif` APP1, every offset inside the segment,
   <= 512 entries an IFD, its frame <= 1024 a side checked *before* decoding)

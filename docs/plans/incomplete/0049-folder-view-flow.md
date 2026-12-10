@@ -1,7 +1,8 @@
 # 0049: Folder view flow
 
 **Status:** in progress. Section 1 (moving files) and section 3
-(navigation, with its review fixes) are built, and plan 0050 (kitty file
+(navigation, with its review fixes) and section 4a (Quick Look and
+document thumbnails) are built, and plan 0050 (kitty file
 transfer) is merged beside them: how Esc, the hint bar, the context menus
 and quitting share the work between a move or copy and a transfer is in
 plan 0050, "Living with plan 0049", and `folder-view.md`, "Esc and quit
@@ -505,3 +506,210 @@ replaces (frees nothing).
   on a network file system a close can flush and block.
 - Durability is unchanged: like `cp`, a copy is not `fsync`ed before its
   rename into place.
+
+## Section 4a: Quick Look and document thumbnails
+
+### Goal
+
+See what a file is without opening it: a large preview over the grid on
+`Space` (Finder's Quick Look), and thumbnails for documents as well as
+pictures, so a folder of PDFs, Word files, books and notes reads at a
+glance. Keyboard and mouse, kitty and sixel, and nothing a slow file can
+hold up.
+
+### What was built
+
+**Quick Look.** `Space` on the selected tile, **Quick Look** on a tile's
+context menu (after Open) or the hint bar's `Space QuickLook` button opens
+a panel over the whole grid (every row under the header, the text area's
+full width): a title bar with the name, size, modified time and the kind's
+facts ("PDF · 30 pages · 210 × 297 mm", "PNG · 2400 × 1600",
+"3 folders, 12 files · 4.1 MB"), a `[×]` close button, the body, and a
+footer with the position ("3 of 41"), the keys and, for a PDF, "page p of
+N". While it shows: the arrows, Home/End, type-ahead and the wheel step
+the selection and the preview follows (from page 1); `PgUp`/`PgDn` turn a
+PDF's pages; `Enter` or a double click opens the file (closing the
+panel); `Space`, `Esc`, `[×]`, a right click or a press outside close it;
+any other key closes it and does what it does in the grid. It closes on
+its own when the view goes, the folder changes, the path field or search
+takes the keys, the explorer or terminal takes the focus, or nothing is
+selected; a menu or dialog over it leaves it open. `Esc` order: Quick Look
+first, then marks, search, a move or copy, a transfer (the hint bar and
+`xferEscCancels` agree).
+
+What the body shows (`Cmedit.Preview.quickLookLoad`, a `JQuickLook` driver
+job): any picture the image view opens (and SVG) fitted at the body's full
+pixel size (GIF/WebP: the first frame); a PDF's page, PgUp/PgDn re-request
+the next; a DOCX's first page through the page view's own pipeline (else
+its text); an EPUB's cover (else its text); ODT/RTF text and XLSX/ODS's
+first sheet as aligned columns through the reading views
+(`classifyFileWith`); ODP/ODG/PPTX the package's embedded preview; text and
+code the first screenful (the first 64 KiB read), highlighted with the
+editor's lexers when the language is known; a folder a card with its icon,
+counts and the size of what is directly inside; anything else the kind's
+large icon and the facts. Unknown and text-like names sniff their first
+1 KiB, so a PNG called `notes` previews as a picture. "Loading…" until the
+answer; a failure says why in the panel.
+
+**Document thumbnails** (`Cmedit.Preview.docThumbnail`, in the existing
+`JDirThumb` slots, cache and LRU; icon first, swapped when the picture
+lands): a PDF's and a DOCX's first page on white with a thin grey edge
+(both run one at a time, like WebP/JXL/GIF); an EPUB's cover (EPUB 3
+`cover-image`, EPUB 2 `meta name="cover"`, an image item named cover, else
+the first chapter's first local picture); ODT/ODS/ODP/ODG (and templates)
+`Thumbnails/thumbnail.png`, OOXML `docProps/thumbnail.jpeg|jpg|png`; prose
+text files (text, Markdown, licence, log) a mini page: the first 4 KiB,
+20 lines in CMeDit Fine on an A4 card (`FineFont.renderMiniPage`). Code
+files keep their language icons (a page of code at 96 px is grey noise,
+the icon says more). Anything that fails keeps its icon.
+
+**Pixels.** The panel is one of `dirOccluders`, so every tile under it is
+unplaced (kitty) or damaged and repainted (sixel) by the plan 0048
+occlusion code, and comes back on close without a re-upload on kitty.
+Quick Look's picture has its own kitty ids (2700000000..2800000000) and
+placement (300000), is uploaded once per answer and cell rect, unplaced
+when a menu-bar dropdown covers it, and freed (`a=d,d=I`) when the answer
+is text or the panel closes, also when it closes by opening the file (the
+view is gone by the next frame). On sixel it is painted after the tiles
+and its rect is damage when it goes. Without pictures (or under a menu)
+the body says `[picture W × H]`.
+
+**Modules.** `Cmedit.QuickLook` (pure, cold): kinds, the request
+(`QLWant`) and answer (`QLResult`), the model (`qlRetarget`, `qlTurnPage`,
+`qlLanded`, `qlShown`), the panel geometry shared by Render, the hub's
+clicks and the overlay, header/footer text, text decoding and wrapping.
+`Cmedit.Preview` (IO, cold): the loaders and thumbnails, given a
+`PreviewEnv` the driver builds (`App.previewEnvFor`: the archive reader
+and budget, the font provider for a PDF's missing fonts, the DOCX page
+pipeline, the reading views' text). Hub: `edQuickLook`/`edQuickLookGen`,
+`quickLookKey`/`quickLookMouse`/`quickLookStep` (run after every key in
+`update`), `CxQuickLook`. Driver: `quickLookUpkeep` after `dirUpkeep` in
+`renderNow`, `SMQuickLook`, `DirOverlay`'s `ddQLCache` (≤ 8 answers,
+≤ 64 MB).
+
+### Decisions
+
+- **Keyed by request, not by event.** The hub only says what it wants
+  (`quickLookWant`: path, kind, page, body pixels and cells, session); the
+  driver serves it from its cache or starts the job and drops answers for
+  anything else, like `dirUpkeep` and the page views. No new `Effect`: the
+  want is derived state the driver polls each frame, so a resize, a page
+  turn or a step is one code path and a stale answer can never land.
+- **Sessions, not mtimes.** Every `Space` is a new generation; stepping
+  within a session reuses cached answers (back to the previous file is
+  instant), a new session reads again. Cheaper than statting on every
+  frame, and a file edited while its preview is open is re-read by
+  closing and reopening.
+- **The panel covers the grid** rather than floating over part of it:
+  the most pixels for the picture, and one rect to occlude (a partly
+  covered tile would have to be cut).
+- **No menus over the preview from the grid.** A right click closes it
+  (the tile menu would occlude the picture it is about); the menu bar
+  still opens over it and the picture is unplaced while a dropdown
+  overlaps.
+- **DOCX pages are heavy, EPUB covers and package previews light**: a
+  cover or embedded PNG is one member and a scaled decode; a page is a
+  layout.
+- **The thumbnail cap went from 1024 to 4096 px a side** (`maxThumbBox`):
+  Quick Look's pictures come through `thumbnailFile` at the body's size,
+  which on a 4K terminal is ~3800 × 2000. An SVG is rasterised within
+  `maxVecRasterPixels` (4 MP) whatever the box.
+- **No new config key.** Space was unbound in the grid.
+
+### Measurements
+
+Thumbnails at a 120 × 96 box and Quick Look at 1800 × 1000 px
+(`docs/plans/bench/ThumbDocBench.hs`, -O2, system fonts; files are local
+documents, named here only by kind and size; cold run, the warm one within
+10%):
+
+| File | Thumbnail | Quick Look |
+|---|---|---|
+| PDF, 5–140 KB, 1–2 pages | 5–21 ms | 39–124 ms |
+| PDF, 0.5–1.8 MB, 2–26 pages | 11–126 ms | 41–180 ms |
+| PDF, 8 MB, 62 pages | 250 ms | 330 ms |
+| PDF, 13 MB scan (page 1 is a 3044 × 4050 JPEG) | 600 ms | 680 ms |
+| DOCX, 20–280 KB | 22–48 ms | 55–84 ms |
+| ODT with `Thumbnails/thumbnail.png`, 14–100 KB | 0.5–0.7 ms | 1–20 ms (text) |
+| EPUB, 1200 × 1800 JPEG cover (generated) | 4 ms | 41 ms |
+| Markdown, 62 KB (mini page) | 8 ms | 0.4 ms (text) |
+
+In the PTY harness (`quicklook`): `Space` to the picture placed 0.11 s,
+the PDF page 0.12 s, the DOCX page 0.10 s.
+
+**200 PDFs** (`docs/plans/bench/pty_docthumbs_bench.py`: 200 hard links
+to one file, Right pressed 60 times while thumbnails are made, time until
+the status bar's position moves; the harness's floor is 22 ms, measured on
+a folder of 200 files without thumbnails):
+
+| Folder of | Before | After |
+|---|---|---|
+| 1.6 MB PDF | median 22 ms, max 38 | median 22 ms, max 24 |
+| 8 MB PDF | — | median 22 ms, p90 50, max 60 |
+| 13 MB scan | median 166 ms, p90 177, max 185 | median 22 ms, p90 41, max 43 |
+| 13 MB scan, sixel | median 161 ms | median 7 ms, p90 26, max 31 |
+
+The "before" was a GC stall, not CPU: a loop that allocates nothing
+cannot be interrupted, so when the event loop needed a collection it
+waited for the thumbnail job to reach a heap check. A 1 ms ticker thread
+next to the scan's thumbnail saw a 257 ms gap. Two loops held it:
+`Raster.prescaleRGBA`/`prescaleMask` (the 12 MP image reduced to the page
+cap) now yield once per source row (`rowYield`), and `PdfImage` (its
+per-pixel colour conversion and masks) is built with `-fno-omit-yields`.
+The longest gap fell to 20–26 ms; the page's scene time did not move
+(454 → 460 ms). Both also make a kill land promptly in the PDF page view.
+
+### Tests
+
+- `test/QuickLookSpec.hs`: kinds; the model (an answer lands only for the
+  current request, pages turn within what was reported, shown only for the
+  same file/page/session while it fits, retarget keeps the session, the
+  cache key); geometry (panel and body, pixel clamps, a picture centred and
+  never outside the body, degenerate areas, card layout); header, footer,
+  text decoding (NUL, BOM, CR, controls, invalid UTF-8, long lines),
+  wrapping (wide characters), sizes, table lines, hard wrap, mini-page
+  lines and drawing; the hub (Space opens with the body's cells and
+  pixels, Space/Esc close, arrows and wheel step and the preview follows,
+  each Space a new session, Esc closes before the marks and keeps them,
+  Enter opens and closes, click outside / `[×]` close, a click inside
+  keeps it and leaves the grid alone, double click opens, another key
+  closes, PgDn turns and the request follows, stale answers do not show,
+  the context entry and running it, hint buttons in and out of Quick Look
+  and paging hints, `..` previews the parent, the path field closes it);
+  the renderer (title, `[×]`, Loading…, footer, text with wide characters,
+  errors, blank picture cells on a pixel terminal, `[picture …]` without,
+  tiles occluded); the overlay (cached answers, kitty upload and placement
+  once, nothing re-sent on an unchanged frame, the image freed on close and
+  when the view is gone, sixel painted and its rect returned as damage on
+  close); EPUB cover selection (EPUB 3, EPUB 2, by name, a cover page that
+  is not a picture, the first chapter's picture skipping data and remote
+  URIs); package thumbnail members; and the loaders on fixtures written by
+  the test (a text file, a binary `.txt`, a FIFO that must not be read, a
+  two-page PDF, a broken PDF, a DOCX, EPUBs with and without a cover, an
+  ODT with its thumbnail, a truncated archive, a highlighted `.hs`, a PNG,
+  a folder, a vanished file).
+- `docs/plans/bench/pty_folderview.py`: `quicklook` (kitty: picture under
+  its own ids with the tiles unplaced, the title's size, step to a PDF and
+  turn its page, the DOCX page, text frees the picture, Esc re-places the
+  tiles, Esc order with marks, Enter opens and every Quick Look image is
+  freed), `quicklook_sixel` (a large sixel, the text replaces its pixels,
+  after closing every sixel cell on screen belongs to a tile painted after
+  the close, none on the bars), `doc_thumbs` (three page-like thumbnails:
+  the PDF, the DOCX, the text file), `doc_thumbs_sixel` (the document tiles
+  re-sent with their thumbnails, no pixels outside the grid).
+
+### Left out / known limitations
+
+- Animated GIF/WebP preview only their first frame; no video, audio or
+  archive-contents previews (an archive shows its card).
+- PPTX/ODP have no slide renderer: the embedded preview, else a card.
+  A DOCX without a renderable first page falls back to its text.
+- PDF pages with images are decoded at full resolution before the page
+  cap reduces them (that is the PDF page view's pipeline); a scanned PDF's
+  thumbnail costs as much as viewing its first page (0.6 s above). A
+  thumbnail-sized decode (JPEG at 1/8) would make those ~10× cheaper.
+- Within a session a file changed on disk keeps its cached preview
+  (reopen to re-read); thumbnails follow the existing size-keyed cache.
+- The picture is unplaced, not cut, when a menu-bar dropdown overlaps
+  it.
+- Mini pages are for prose; code keeps its language icon by choice.

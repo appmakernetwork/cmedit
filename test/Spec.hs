@@ -49,6 +49,7 @@ import TextShapeSpec (textShapeSpec)
 import XmlNsSpec (xmlNsSpec)
 import IconsSpec (iconsSpec)
 import ThumbSpec (thumbSpec)
+import QuickLookSpec (quickLookSpec)
 import DirViewSpec (dirViewSpec)
 import DirNavSpec (dirNavSpec)
 import FileOpsSpec (fileOpsSpec)
@@ -10514,6 +10515,7 @@ main = do
   xmlNsSpec check
   iconsSpec check
   thumbSpec check
+  quickLookSpec check
   dirViewSpec check
   fileOpsSpec check
   dirNavSpec check

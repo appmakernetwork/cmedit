@@ -1,0 +1,149 @@
+-- | Plan 0049, section 4a: time the folder view's document thumbnails and
+-- Quick Look loads ("Cmedit.Preview") on real files, through the driver's
+-- own environment ('Cmedit.App.previewEnvFor', system fonts discovered as
+-- the editor discovers them).
+--
+--   ThumbDocBench [--box WxH] [--ql WxH] FILE...
+--
+-- Prints one line per file: the thumbnail's time and size (or why there is
+-- none), then the Quick Look load's time and body. Each is run twice and
+-- the second (warm font cache) time is reported after the first.
+--
+-- Build (from the repository root; reuses the `make` objects):
+--   ghc -O2 -threaded --make -isrc -iplatform/posix -outputdir dist-build \
+--     -main-is ThumbDocBench docs/plans/bench/ThumbDocBench.hs \
+--     -o ~/.cache/cmedit-work/thumbdocbench <the Makefile's PKGS_POSIX EXTS>
+module ThumbDocBench (main) where
+
+import Control.Concurrent (forkIO, killThread, threadDelay)
+import Control.Monad (forM_, forever)
+import Data.IORef
+import qualified Data.ByteString as BS
+import GHC.Clock (getMonotonicTime)
+import System.Environment (getArgs)
+import Text.Printf (printf)
+
+import Cmedit.App (previewEnvFor)
+import Cmedit.FontProvider (newFontProvider, startFontDiscovery, providerFiles)
+import Cmedit.Icons (iconKindFor)
+import Cmedit.Preview (docThumbable, docThumbnail, quickLookLoad, sceneFitRGBA)
+import Control.Exception (evaluate)
+import qualified Data.IntMap.Strict as IM
+import qualified Cmedit.PdfObj as PO
+import qualified Cmedit.PdfRender as PR
+import Cmedit.VecView (measureScene)
+import Cmedit.Raster (prescaleRGBA)
+import Data.Array.Unboxed (UArray, listArray, (!))
+import Data.Word (Word8)
+import Cmedit.Image (Image(..), decodeImage)
+import Cmedit.QuickLook
+import Cmedit.Thumb (Thumb(..), thumbnailFile)
+
+main :: IO ()
+main = do
+  args0 <- getArgs
+  case args0 of
+    ("--phases" : fs) -> mapM_ phases fs
+    ["--prescale"] -> do
+      let w = 3044; h = 4050
+          px = listArray (0, w * h * 4 - 1) (cycle [10, 200, 30, 255]) :: UArray Int Word8
+      _ <- evaluate px
+      forM_ [(707, 1000), (67, 96)] $ \(w', h') -> do
+        (t, g, r) <- stalled (evaluate (prescaleRGBA w h px w' h') >>= \a -> evaluate (a ! 0))
+        printf "prescale to %dx%d: %.0f ms (stall %.0f ms) %d\n" w' h' (t * 1000) (g * 1000) r
+    ("--decode" : fs) -> forM_ fs $ \f -> do
+      bs <- BS.readFile f
+      (t, g, r) <- stalled (case decodeImage bs of
+                              Left e -> pure (Left e)
+                              Right im -> evaluate (imgW im) >> pure (Right (imgW im, imgH im)))
+      printf "decode %s: %.0f ms (stall %.0f ms)\n" (show r) (t * 1000) (g * 1000)
+    _ -> mainWith args0
+
+-- | Where a PDF thumbnail's time goes, and the longest stall of a ticker
+-- thread in each phase (a loop with no allocation holds up every thread
+-- at the next GC).
+phases :: FilePath -> IO ()
+phases f = do
+  bs <- BS.readFile f
+  (ta, ga, r) <- stalled (case PO.openPdfFile PO.maxPdfDecoded bs of
+                             Left e -> pure (Left e)
+                             Right (file, _) -> do
+                               _ <- evaluate (IM.size (PO.pfObjs file))
+                               pure (Right file))
+  case r of
+    Left e -> putStrLn ("open: " ++ e)
+    Right file -> do
+      (tb, gb, pages) <- stalled (let ps = PO.collectPages file in evaluate (length ps) >> pure ps)
+      case pages of
+        [] -> putStrLn "no pages"
+        (d : _) -> do
+          let renv = PR.RenderEnv { PR.reFonts = const Nothing, PR.reAnnotations = True }
+          (tc, gc, sc) <- stalled (let (sc, _) = PR.renderPage renv file PO.fuelDefault d in measureScene sc >> pure sc)
+          (td, gd, _) <- stalled (evaluate (fmap (\(w, _, _) -> w) (sceneFitRGBA 25000000 sc 67 96)))
+          printf "open %.0f ms (stall %.0f)  pages %.0f ms (stall %.0f)  scene %.0f ms (stall %.0f)  raster %.0f ms (stall %.0f)\n"
+            (ta * 1000) (ga * 1000) (tb * 1000) (gb * 1000) (tc * 1000) (gc * 1000) (td * 1000) (gd * 1000)
+
+stalled :: IO a -> IO (Double, Double, a)
+stalled act = do
+  gap <- newIORef 0
+  last0 <- getMonotonicTime >>= newIORef
+  ticker <- forkIO $ forever $ do
+    threadDelay 1000
+    now <- getMonotonicTime
+    prev <- readIORef last0
+    writeIORef last0 now
+    modifyIORef' gap (max (now - prev))
+  (t, x) <- timed act
+  killThread ticker
+  g <- readIORef gap
+  pure (t, g, x)
+
+mainWith :: [String] -> IO ()
+mainWith args = do
+  let (box, ql, files) = opts (120, 96) (1800, 1000) args
+  fp <- newFontProvider
+  startFontDiscovery fp (pure ())
+  _ <- providerFiles 30000000 fp
+  let env = previewEnvFor fp
+  forM_ files $ \f -> do
+    gap <- newIORef 0
+    last0 <- getMonotonicTime >>= newIORef
+    ticker <- forkIO $ forever $ do
+      threadDelay 1000
+      now <- getMonotonicTime
+      prev <- readIORef last0
+      writeIORef last0 now
+      modifyIORef' gap (max (now - prev))
+    (t1, r1) <- timed (thumb env box f)
+    killThread ticker
+    g <- readIORef gap
+    printf "%s\tstall\t%.1f ms (longest gap of a 1 ms ticker thread during the thumbnail)\n" f (g * 1000)
+    (t2, _) <- timed (thumb env box f)
+    case r1 of
+      Right th -> printf "%s\tthumb\t%.1f ms\t(warm %.1f ms)\t%dx%d %s\n" f (t1 * 1000) (t2 * 1000) (thW th) (thH th) (thFormat th)
+      Left e -> printf "%s\tthumb\t%.1f ms\tnone: %s\n" f (t1 * 1000) e
+    let w = QLWant f (qlKindFor f False (iconKindFor f False)) (iconKindFor f False) Nothing 1 1 ql (fst ql `div` 10, snd ql `div` 20) (10, 20)
+    (q1, (r, px)) <- timed (quickLookLoad env w)
+    (q2, _) <- timed (quickLookLoad env w { qwGen = 2 })
+    printf "%s\tquicklook\t%.1f ms\t(warm %.1f ms)\t%s %s\n" f (q1 * 1000) (q2 * 1000) (bodyDesc (qrBody r)) (show (qrFacts r))
+    _ <- pure (fmap BS.length px)
+    pure ()
+  where
+    thumb env (bw, bh) f = if docThumbable f then docThumbnail env bw bh f else thumbnailFile bw bh f
+    bodyDesc b = case b of
+      QBPicture w h -> "picture " ++ show w ++ "x" ++ show h
+      QBText ls -> "text " ++ show (length ls) ++ " lines"
+      QBCard {} -> "card"
+      QBError e -> "error " ++ show e
+    opts box ql as = case as of
+      ("--box" : v : rest) -> opts (dims v) ql rest
+      ("--ql" : v : rest) -> opts box (dims v) rest
+      fs -> (box, ql, fs)
+    dims v = let (a, b) = break (== 'x') v in (read a, read (drop 1 b))
+
+timed :: IO a -> IO (Double, a)
+timed act = do
+  t0 <- getMonotonicTime
+  x <- act
+  t1 <- x `seq` getMonotonicTime
+  pure (t1 - t0, x)

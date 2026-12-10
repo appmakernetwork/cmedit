@@ -114,6 +114,8 @@ library
                       Cmedit.XferEngine
                       Cmedit.Icons
                       Cmedit.Thumb
+                      Cmedit.QuickLook
+                      Cmedit.Preview
                       Cmedit.Geom
                       Cmedit.Scene
                       Cmedit.RasterGeom
@@ -222,6 +224,7 @@ test-suite cmedit-test
                       DirNavSpec
                       FileXferSpec
                       ThumbSpec
+                      QuickLookSpec
                       DocxParseSpec
                       DocLayoutSpec
                       DocxDrawSpec

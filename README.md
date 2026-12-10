@@ -672,6 +672,8 @@ are in [`docs/architecture/`](docs/architecture/README.md).
 | `Cmedit.XferEngine` | File transfer sessions as a background job: Download to This Computer (scan, name probing, windowed chunked streaming) and Upload Here (listing, safe placement, temporary then rename), cancel, progress |
 | `Cmedit.Icons` | Bundled SVG icon library (folder, parent, one per file family), name → kind classifier, rasterised icons, cell-glyph fallbacks |
 | `Cmedit.Thumb` | Fast thumbnails: JPEG at 1/8 DCT scale (progressive AC scans skipped), first interlace pass of PNG, row/column-sampled BMP/PNM, SVG straight at size |
+| `Cmedit.QuickLook` | The folder view's Quick Look, pure: kind dispatch, the request and its result, panel geometry, header and footer text, text preview decoding and wrapping |
+| `Cmedit.Preview` | Quick Look loaders and document thumbnails, IO: PDF and DOCX first pages, EPUB covers, ODF/OOXML package thumbnails, text mini pages, folder summaries, all bounded and failing soft |
 | `Cmedit.Regex` | From-scratch linear-time regex engine — Thompson NFA / Pike VM (for regex search) |
 | `Cmedit.Syntax` | Per-language lexers (one token per character) |
 | `Cmedit.Csv` | CSV parse/serialise + spreadsheet table model |

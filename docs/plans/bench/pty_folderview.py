@@ -91,6 +91,27 @@ Navigation (plan 0049, section 3):
      (reported with OSC 7) moves the folder view; a missing directory and
      another host's (existing here) are not followed; Back comes back.
 
+Quick Look and document thumbnails (plan 0049, section 4a):
+
+  quicklook: kitty; Space on big.png uploads a picture under Quick Look's
+     own ids (2700000000..) placed at slot 300000, unplacing the tiles under
+     the panel; the title bar says "2400 × 1600". Right steps to doc.pdf (a
+     new picture, "page 1 of 2"), PgDn turns to page 2, Right to
+     letter.docx (its first page), Right to notes.md (text in cells, the
+     picture freed). Esc closes: the panel goes, the last Quick Look image
+     is freed and the tiles are placed again. With two tiles marked, Esc
+     closes Quick Look first and keeps "2 selected"; the next Esc clears
+     the marks. Enter in Quick Look opens the file.
+  quicklook_sixel: sixel; Space on big.png paints one large sixel in the
+     panel; Right to notes.md shows its text; Esc closes and every sixel
+     cell left on the screen belongs to a tile painted after the close (no
+     stray pixels), none on the bars.
+  doc_thumbs: kitty; doc.pdf, letter.docx and readme.txt get thumbnails
+     (three uploads more than the icon kinds), each page-shaped and mostly
+     paper-white.
+  doc_thumbs_sixel: the same on sixel: the document tiles are re-sent once
+     their thumbnails land and no sixel pixels are outside the grid.
+
 Scenarios that find tiles by their label text run with folder-font =
 terminal; with CMeDit Fine the labels are pictures.
 
@@ -1958,6 +1979,324 @@ def scenario_follow_terminal():
         shutil.rmtree(home, ignore_errors=True)
 
 
+# ------------------------------------------------- Quick Look (plan 0049, 4a)
+
+QL_FIRST_ID = 2700000000
+QL_LAST_ID = 2800000000
+QL_SLOT = 300000
+FREE = re.compile(rb"\x1b_Ga=d,d=I,q=2,i=(\d+)")
+
+
+def pdf_bytes(pages=2):
+    """A small PDF: each page a coloured band and a line of Helvetica."""
+    objs = {1: b"<< /Type /Catalog /Pages 2 0 R >>",
+            3: b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"}
+    kids = []
+    for k in range(pages):
+        pg, ct = 10 + 2 * k, 11 + 2 * k
+        kids.append(b"%d 0 R" % pg)
+        body = (b"0.2 0.3 0.8 rg 60 700 475 80 re f "
+                b"BT /F1 28 Tf 72 600 Td (Page %d of the harness) Tj ET" % (k + 1))
+        objs[pg] = (b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] "
+                    b"/Resources << /Font << /F1 3 0 R >> >> /Contents %d 0 R >>" % ct)
+        objs[ct] = b"<< /Length %d >>\nstream\n" % len(body) + body + b"\nendstream"
+    objs[2] = b"<< /Type /Pages /Kids [" + b" ".join(kids) + b"] /Count %d >>" % pages
+    out = bytearray(b"%PDF-1.4\n")
+    offs = {}
+    for n in sorted(objs):
+        offs[n] = len(out)
+        out += b"%d 0 obj\n" % n + objs[n] + b"\nendobj\n"
+    xref = len(out)
+    top = max(objs) + 1
+    out += b"xref\n0 %d\n0000000000 65535 f \n" % top
+    for n in range(1, top):
+        out += (b"%010d 00000 n \n" % offs[n]) if n in offs else b"0000000000 65535 f \n"
+    out += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (top, xref)
+    return bytes(out)
+
+
+def docx_bytes():
+    import io
+    import zipfile
+    buf = io.BytesIO()
+    w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+    paras = "".join("<w:p><w:r><w:t>Paragraph %d of a letter written for the harness.</w:t></w:r></w:p>" % i
+                    for i in range(1, 12))
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("[Content_Types].xml",
+                   '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+                   '<Default Extension="xml" ContentType="application/xml"/></Types>')
+        z.writestr("_rels/.rels",
+                   '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                   '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/'
+                   'relationships/officeDocument" Target="word/document.xml"/></Relationships>')
+        z.writestr("word/_rels/document.xml.rels",
+                   '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"/>')
+        z.writestr("word/document.xml",
+                   '<w:document xmlns:w="%s"><w:body>%s</w:body></w:document>' % (w, paras))
+    return buf.getvalue()
+
+
+def make_doc_folder(home):
+    """proj: alpha/, big.png, doc.pdf, letter.docx, notes.md, readme.txt,
+    small.png (in that order after ..)."""
+    d = make_folder(home)
+    with open(os.path.join(d, "doc.pdf"), "wb") as f:
+        f.write(pdf_bytes(2))
+    with open(os.path.join(d, "letter.docx"), "wb") as f:
+        f.write(docx_bytes())
+    with open(os.path.join(d, "readme.txt"), "w") as f:
+        f.write("README\n\nThis folder is the Quick Look harness.\n\tIndented line.\n" * 3)
+    return d
+
+
+def ql_uploads(s, since=0):
+    return [i for i in uploads(s, since) if QL_FIRST_ID <= i < QL_LAST_ID]
+
+
+def ql_places(s, since=0):
+    return [m for m in places(s, since) if int(m.group(2)) == QL_SLOT]
+
+
+def status_line(s):
+    return "".join(s.screen.grid[ROWS - 2])
+
+
+def scenario_quicklook():
+    home = new_home()
+    s = None
+    try:
+        d = make_doc_folder(home)
+        s = run_session(home, [d], ie.KITTY_REPLY)
+        check(s.until(lambda: has(s, "Search") and places(s), 20), "the folder view never showed")
+        ie.wait_quiet(s, 1.0)
+        # .. alpha big.png doc.pdf letter.docx notes.md readme.txt small.png
+        key(s, RIGHT, 0.1)
+        key(s, RIGHT, 0.2)
+        mark = len(s.raw)
+        t0 = time.time()
+        key(s, b" ", 0.1)
+        check(s.until(lambda: ql_places(s, mark), 15), "Space did not place a Quick Look picture")
+        t_img = time.time() - t0
+        check(s.until(lambda: has(s, "big.png") and has(s, "2400 × 1600"), 5),
+              "the title bar does not say big.png and its size")
+        check(has(s, "Space Close"), "no footer with the keys")
+        tile_unplaced = {int(m.group(2)) for m in UNPLACE.finditer(s.raw, mark) if int(m.group(2)) < 100000}
+        check(tile_unplaced, "the tiles under the panel were not unplaced")
+        img1 = ql_uploads(s, mark)
+        check(img1, "no upload in Quick Look's id range")
+        # The picture is big: most of the panel.
+        m = ql_places(s, mark)[-1]
+        cols, rows = int(m.group(3)), int(m.group(4))
+        check(cols >= 40 and rows >= 15, "the picture is small: %dx%d cells" % (cols, rows))
+
+        # Step to the PDF and turn its page.
+        mark = len(s.raw)
+        t0 = time.time()
+        key(s, RIGHT, 0.1)
+        check(s.until(lambda: has(s, "doc.pdf") and has(s, "page 1 of 2") and ql_places(s, mark), 15),
+              "Right did not preview doc.pdf's first page")
+        t_pdf = time.time() - t0
+        mark = len(s.raw)
+        key(s, b"\x1b[6~", 0.1)
+        check(s.until(lambda: has(s, "page 2 of 2") and ql_uploads(s, mark), 15), "PgDn did not turn the page")
+        # The Word document's first page.
+        mark = len(s.raw)
+        t0 = time.time()
+        key(s, RIGHT, 0.1)
+        check(s.until(lambda: has(s, "letter.docx") and ql_uploads(s, mark), 20),
+              "Right did not preview letter.docx")
+        t_docx = time.time() - t0
+        # Text: in cells, and the picture is freed.
+        last = ql_uploads(s)[-1]
+        mark = len(s.raw)
+        key(s, RIGHT, 0.1)
+        check(s.until(lambda: has(s, "folder view harness"), 10), "notes.md's text is not shown")
+        check(s.until(lambda: last in [int(x) for x in FREE.findall(s.raw, mark)], 5),
+              "the previous Quick Look picture was not freed for text")
+
+        # Esc closes; the tiles come back, no Quick Look placement stays.
+        mark = len(s.raw)
+        key(s, ESC, 0.3)
+        check(s.until(lambda: not has(s, "Space Close") and places(s, mark), 5),
+              "Esc did not close Quick Look and re-place the tiles")
+        ie.wait_quiet(s, 0.6)
+        check(not ql_places(s, mark), "a Quick Look picture was placed after closing")
+
+        # Esc order with marks: Quick Look first, then the marks.
+        key(s, b"\x1b[1;2C", 0.3)  # Shift+Right
+        check(s.until(lambda: "2 selected" in status_line(s), 5), "Shift+Right did not mark two tiles")
+        mark = len(s.raw)
+        key(s, b" ", 0.1)
+        check(s.until(lambda: has(s, "Space Close"), 5), "Space with marks did not open Quick Look")
+        key(s, ESC, 0.3)
+        check(s.until(lambda: not has(s, "Space Close"), 5), "Esc did not close Quick Look")
+        check("2 selected" in status_line(s), "Esc cleared the marks with Quick Look: %r" % status_line(s).strip())
+        key(s, ESC, 0.3)
+        check(s.until(lambda: "selected" not in status_line(s), 5), "the second Esc did not clear the marks")
+
+        # Enter in Quick Look opens the file.
+        key(s, b" ", 0.1)
+        check(s.until(lambda: has(s, "Space Close"), 5), "Space did not reopen Quick Look")
+        name_row = None
+        key(s, ENTER, 0.5)
+        check(s.until(lambda: not has(s, "Space Close") and not has(s, "Search…"), 10),
+              "Enter in Quick Look did not open the file")
+        ie.wait_quiet(s, 0.5)
+        frees = [int(x) for x in FREE.findall(s.raw)]
+        alive = [i for i in set(ql_uploads(s)) if i not in frees]
+        check(not alive, "Quick Look images never freed: %r" % alive)
+        print("  first picture %.2f s, PDF page %.2f s, DOCX page %.2f s" % (t_img, t_pdf, t_docx))
+    except Exception:
+        if s:
+            dump(s)
+        raise
+    finally:
+        if s:
+            s.close()
+        shutil.rmtree(home, ignore_errors=True)
+
+
+def scenario_quicklook_sixel():
+    home = new_home()
+    s = None
+    try:
+        d = make_doc_folder(home)
+        s = run_session(home, [d], ie.SIXEL_REPLY)
+        check(s.until(lambda: has(s, "Search") and len(SIXEL.findall(s.raw)) >= 5, 20),
+              "the folder view never showed")
+        ie.wait_quiet(s, 1.5)
+        key(s, RIGHT, 0.1)
+        key(s, RIGHT, 0.2)
+        mark = len(s.raw)
+        key(s, b" ", 0.1)
+        check(s.until(lambda: has(s, "2400 × 1600") and SIXEL.search(s.raw, mark), 15),
+              "Space did not paint big.png")
+        ie.wait_quiet(s, 0.6)
+        _, last = ie.sixel_cells(bytes(s.raw), ROWS, COLS)
+        rows = {r for r, _ in last}
+        cols = {c for _, c in last}
+        check(len(rows) >= 15 and len(cols) >= 40, "the Quick Look sixel is small: %dx%d" % (len(cols), len(rows)))
+        # Text replaces the picture: its pixels go.
+        key(s, RIGHT, 0.1)
+        key(s, RIGHT, 0.1)
+        key(s, RIGHT, 0.1)
+        check(s.until(lambda: has(s, "folder view harness"), 15), "notes.md's text is not shown")
+        ie.wait_quiet(s, 0.8)
+        covered, _ = ie.sixel_cells(bytes(s.raw), ROWS, COLS)
+        g = s.screen.grid
+        text_row = next(y for y, row in enumerate(g) if "folder view harness" in "".join(row))
+        check(not [c for c in covered if c[0] == text_row], "picture pixels left under the text preview")
+        # Close: only the tiles painted after the close have pixels.
+        mark = len(s.raw)
+        key(s, ESC, 0.3)
+        check(s.until(lambda: not has(s, "Space Close"), 5), "Esc did not close Quick Look")
+        ie.wait_quiet(s, 1.0)
+        covered, _ = ie.sixel_cells(bytes(s.raw), ROWS, COLS)
+        prefix = bytes(s.raw[:mark])
+        # replay the bytes after the close on their own: what the tiles cover now
+        after, _ = ie.sixel_cells(b"\x1b[H" + bytes(s.raw[mark:]), ROWS, COLS)
+        stray = covered - after
+        check(not stray, "stray sixel pixels after closing: %r" % sorted(stray)[:8])
+        bad = [c for c in covered if c[0] < 3 or c[0] >= ROWS - 2]
+        check(not bad, "sixel pixels on the bars: %r" % sorted(bad)[:6])
+        check(len(SIXEL.findall(s.raw, mark)) >= 5, "the tiles were not painted again after closing")
+    except Exception:
+        if s:
+            dump(s)
+        raise
+    finally:
+        if s:
+            s.close()
+        shutil.rmtree(home, ignore_errors=True)
+
+
+def page_like(img):
+    """A page thumbnail, padded to its tile box: the opaque part is taller
+    than wide and mostly paper-white."""
+    w, h, rgba = img
+    xs, ys = [], []
+    light = opaque = 0
+    for y in range(0, h, 2):
+        for x in range(0, w, 2):
+            i = 4 * (y * w + x)
+            r, g, b, a = rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3]
+            if a > 200:
+                opaque += 1
+                xs.append(x)
+                ys.append(y)
+                if r > 230 and g > 230 and b > 220:
+                    light += 1
+    if not opaque:
+        return False
+    bw, bh = max(xs) - min(xs) + 1, max(ys) - min(ys) + 1
+    return bh > bw and light * 2 > opaque
+
+
+def scenario_doc_thumbs():
+    home = new_home()
+    s = None
+    try:
+        d = os.path.join(home, "docs")
+        os.makedirs(d)
+        with open(os.path.join(d, "doc.pdf"), "wb") as f:
+            f.write(pdf_bytes(2))
+        with open(os.path.join(d, "letter.docx"), "wb") as f:
+            f.write(docx_bytes())
+        with open(os.path.join(d, "readme.txt"), "w") as f:
+            f.write("README\n\nA mini page.\n" * 4)
+        t0 = time.time()
+        s = run_session(home, [d], ie.KITTY_REPLY)
+        check(s.until(lambda: has(s, "Search") and places(s), 20), "the folder view never showed")
+        # .., pdf, docx, txt: four icon kinds, three thumbnails on top
+        check(s.until(lambda: len(set(uploads(s))) >= 7, 20),
+              "document thumbnails never came (uploads: %d)" % len(set(uploads(s))))
+        t_all = time.time() - t0
+        ie.wait_quiet(s, 0.8)
+        pages = [i for i in set(uploads(s)) if (lambda im: im is not None and page_like(im))(decode_kitty_upload(bytes(s.raw), i))]
+        check(len(pages) >= 3, "fewer than three page-like thumbnails: %d" % len(pages))
+        print("  thumbnails in %.2f s from launch (%d uploads)" % (t_all, len(set(uploads(s)))))
+    except Exception:
+        if s:
+            dump(s)
+        raise
+    finally:
+        if s:
+            s.close()
+        shutil.rmtree(home, ignore_errors=True)
+
+
+def scenario_doc_thumbs_sixel():
+    home = new_home()
+    s = None
+    try:
+        d = os.path.join(home, "docs")
+        os.makedirs(d)
+        with open(os.path.join(d, "doc.pdf"), "wb") as f:
+            f.write(pdf_bytes(1))
+        with open(os.path.join(d, "letter.docx"), "wb") as f:
+            f.write(docx_bytes())
+        with open(os.path.join(d, "readme.txt"), "w") as f:
+            f.write("README\n\nA mini page.\n")
+        s = run_session(home, [d], ie.SIXEL_REPLY)
+        check(s.until(lambda: has(s, "Search") and SIXEL.search(s.raw), 20), "the folder view never showed")
+        # each document tile painted at least twice: its icon, then its thumbnail
+        check(s.until(lambda: len(SIXEL.findall(s.raw)) >= 4 + 3, 20),
+              "document tiles were not re-sent with thumbnails (%d sixels)" % len(SIXEL.findall(s.raw)))
+        ie.wait_quiet(s, 1.0)
+        covered, _ = ie.sixel_cells(bytes(s.raw), ROWS, COLS)
+        bad = [c for c in covered if c[0] < 3 or c[0] >= ROWS - 2]
+        check(not bad, "sixel pixels outside the grid: %r" % sorted(bad)[:6])
+    except Exception:
+        if s:
+            dump(s)
+        raise
+    finally:
+        if s:
+            s.close()
+        shutil.rmtree(home, ignore_errors=True)
+
+
 def main():
     if not os.path.exists(pj.BINARY):
         print("build ./cmedit first (make)")
@@ -1988,7 +2327,11 @@ def main():
                      ("crumb_drop_sixel", scenario_crumb_drop_sixel),
                      ("crumb_drop_cells", scenario_crumb_drop_cells),
                      ("term_here", scenario_term_here),
-                     ("follow_terminal", scenario_follow_terminal)]:
+                     ("follow_terminal", scenario_follow_terminal),
+                     ("quicklook", scenario_quicklook),
+                     ("quicklook_sixel", scenario_quicklook_sixel),
+                     ("doc_thumbs", scenario_doc_thumbs),
+                     ("doc_thumbs_sixel", scenario_doc_thumbs_sixel)]:
         if only and name not in only:
             continue
         print(name)

@@ -40,6 +40,9 @@ module Cmedit.Epub
   , epubSpine
   , epubTitle
   , resolveHref
+    -- * The cover (plan 0049, section 4a)
+  , epubCoverHref
+  , firstImageHref
     -- * Chapters
   , htmlPars
   , htmlTitle
@@ -142,6 +145,52 @@ epubSpine base bs =
 -- | The book's title, from the package document's Dublin Core metadata.
 epubTitle :: BS.ByteString -> Text
 epubTitle = firstTitle . parseXmlBytes
+
+-- | The book's cover picture, as an archive member path, from the package
+-- document (@base@ is its directory): the manifest item EPUB 3 marks
+-- @properties="cover-image"@, else the one EPUB 2's
+-- @\<meta name="cover" content="ID"\>@ names, else an image item whose id
+-- or href says @cover@. Only pictures count (an image media type or
+-- extension); 'Nothing' when there is none, for the caller to look in the
+-- first chapter instead ('firstImageHref').
+epubCoverHref :: Text -> BS.ByteString -> Maybe Text
+epubCoverHref base bs =
+  case (byProp ++ byMeta ++ byName) of
+    (h : _) -> Just (resolveHref base h)
+    []      -> Nothing
+  where
+    evs = parseXmlBytes bs
+    items = [ (i, h, T.toLower (maybe "" id (xAttr "media-type" as)), maybe "" id (xAttr "properties" as))
+            | XStart "item" as <- evs
+            , Just i <- [xAttr "id" as], Just h <- [xAttr "href" as], not (T.null h) ]
+    isImage (_, h, mt, _) = "image/" `T.isPrefixOf` mt || isImageHref h
+    byProp = [ h | it@(_, h, _, ps) <- items, "cover-image" `elem` T.words ps, isImage it ]
+    coverIds = [ c | XStart "meta" as <- evs, xAttr "name" as == Just "cover", Just c <- [xAttr "content" as] ]
+    byMeta = [ h | c <- coverIds, it@(i, h, _, _) <- items, i == c, isImage it ]
+    byName = [ h | it@(i, h, _, _) <- items, isImage it
+                 , "cover" `T.isInfixOf` T.toLower i || "cover" `T.isInfixOf` T.toLower h ]
+
+-- | The first picture a chapter shows (@\<img src\>@, or SVG's
+-- @\<image href\>@), resolved against the chapter's own directory; data
+-- URIs and remote pictures are passed over.
+firstImageHref :: Text -> BS.ByteString -> Maybe Text
+firstImageHref chapter bs =
+  case [ src | XStart nm as <- parseXmlBytes bs
+             , src <- case nm of
+                        "img"   -> maybe [] (: []) (xAttr "src" as)
+                        "image" -> maybe [] (: []) (xAttr "href" as)
+                        _       -> []
+             , not (T.null src), local src ] of
+    (h : _) -> Just (resolveHref dir h)
+    []      -> Nothing
+  where
+    dir = T.intercalate "/" (init' (T.splitOn "/" chapter))
+    init' xs = if null xs then [] else init xs
+    local h = not (any (`T.isPrefixOf` T.toLower h) ["data:", "http:", "https:", "//"])
+
+isImageHref :: Text -> Bool
+isImageHref h = any (`T.isSuffixOf` T.toLower (T.takeWhile (/= '#') h))
+                    [".jpg", ".jpeg", ".png", ".gif", ".svg", ".webp", ".bmp"]
 
 -- | Resolve a manifest href against the package document's directory.
 --

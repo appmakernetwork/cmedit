@@ -108,6 +108,15 @@ module Cmedit.Editor
   , dirPixelCtxGeom
   , dirPixelCtxMenu
   , dirOccluders
+  , menuOccluders
+  , quickLookPixels
+  , activeQuickLook
+  , quickLookGeom
+  , quickLookWant
+  , quickLookShown
+  , quickLookPicture
+  , quickLookLanded
+  , quickLookStep
   , dirTilePixels
   , rectsOverlap
   , dirCtxEntries
@@ -667,6 +676,9 @@ import Cmedit.History (pushHist)
 import Cmedit.Pager (PagerDoc(..))
 import Cmedit.DirView (DirView(..), DirEntry(..), DirSearch(..), Header(..), Crumb(..), HeaderHit(..))
 import Cmedit.DirNav (PathField(..))
+import Cmedit.QuickLook (QuickLook(..), QLWant(..), QLResult(..), QLGeom(..))
+import qualified Cmedit.QuickLook as QL
+import Control.Monad (guard)
 import qualified Cmedit.DirNav as DN
 import qualified Cmedit.DirView as DV
 import Cmedit.FileOps (Plan(..), PlanItem(..), Progress(..), DropTarget(..), DropWhere(..))
@@ -2368,7 +2380,7 @@ update key ed0 =
       (ed1, effs1) = fmapEd (syncTermTheme . syncTermFocus . enforceAnnoHover . refreshVecView . refreshPdf . refreshRtf) (dispatchKey key ed)
       (ed2, effsF) = syncTermFocusReport ed1
       -- a followed move held while the user was busy lands once they are not
-      (ed', effsP) = followPendingStep ed2
+      (ed', effsP) = followPendingStep (quickLookStep ed2)
       effs = effsF ++ effs1 ++ effsP
   -- When a menu has just been opened, refresh the active file's stale-on-disk
   -- flag so the File menu can offer Revert if the file changed underneath us —
@@ -4422,7 +4434,18 @@ rectsOverlap (r1, c1, w1, h1) (r2, c2, w2, h2) =
 -- folder view's own graphical context menu sits above tiles at z=1 (or paints
 -- after sixel tiles) and does not occlude them.
 dirOccluders :: Editor -> [(Int, Int, Int, Int)]
-dirOccluders ed = ctxOcc ++ dropOcc ++ candOcc
+dirOccluders ed = menuOccluders ed ++ qlOcc
+  where
+    -- Quick Look's panel covers the grid (plan 0049, section 4a): the tiles
+    -- under it go, like those under a cell menu, and come back on close
+    qlOcc = case activeQuickLook ed of
+      Just _ -> let g = quickLookGeom ed in [ (qgRow g, qgCol g, qgW g, qgH g) | qgW g > 0, qgH g > 0 ]
+      Nothing -> []
+
+-- | 'dirOccluders' without Quick Look's panel: the cell menus over the
+-- screen, which Quick Look's own picture gives way to as well.
+menuOccluders :: Editor -> [(Int, Int, Int, Int)]
+menuOccluders ed = ctxOcc ++ dropOcc ++ candOcc
   where
     -- the path field's candidate list (cells, over the first tile row)
     candOcc = case edDirView ed of
@@ -4510,6 +4533,7 @@ syncDirToExplorer ed = case (edDirView ed, explorerSelectedNode ed) of
 
 handleDirViewKey :: Key -> DirView -> Editor -> (Editor, [Effect])
 handleDirViewKey key dv ed
+  | Just (ql, _) <- activeQuickLook ed = quickLookKey key ql dv ed
   | Just pf <- dvPathField dv, not (isMouseKey key) = pathFieldKey key pf dv ed
   | Just ds <- dvSearch dv, dsFocus ds, not (isMouseKey key) = dirSearchKey key ds dv ed
   | otherwise = case key of
@@ -4559,6 +4583,7 @@ handleDirViewKey key dv ed
            | fileOpStoppable ed          -> fileOpCancel ed
            | Just ed' <- cancelCut ed    -> noEff ed'
            | otherwise                   -> noEff ed { edStatus = "" }
+      KChar ' '       -> quickLookOpen dv ed
       KChar c         -> putSync (DV.dvClearMarks (DV.dvTypeAhead c dv))
       KCtrlChar c | c `elem` ("xcv" :: String) -> dirClipKey c dv ed
       KCtrlChar _      -> handleEditKey key ed
@@ -4576,6 +4601,110 @@ handleDirViewKey key dv ed
     selTo i = putSync (DV.dvClearMarks (DV.dvSetSel i dv))
     ext d = putSync (DV.dvSelectRange (dvSel dv + d) dv)
     extTo i = putSync (DV.dvSelectRange i dv)
+
+------------------------------------------------------------------------------
+-- Quick Look (plan 0049, section 4a). The model and geometry are
+-- "Cmedit.QuickLook"; the driver makes the preview ("Cmedit.Preview") from
+-- 'quickLookWant' and folds it in with 'quickLookLanded'.
+
+-- | Space (or the context menu): Quick Look at the selected tile.
+quickLookOpen :: DirView -> Editor -> (Editor, [Effect])
+quickLookOpen dv ed = case DV.dvSelected dv of
+  Nothing -> noEff ed { edStatus = "Nothing to look at" }
+  Just e ->
+    let !gen = edQuickLookGen ed + 1
+        !ql = QL.newQuickLook (edDocId ed) (dvPath dv) e gen
+    in noEff ed { edQuickLook = Just ql, edQuickLookGen = gen, edStatus = "" }
+
+quickLookClose :: Editor -> Editor
+quickLookClose ed = ed { edQuickLook = Nothing }
+
+-- | Keys while Quick Look shows. Space and Esc close it (it is the nearest
+-- thing, so its Esc comes before marks, the search and stopping work);
+-- the arrows, Home/End and type-ahead step the selection and the preview
+-- follows ('quickLookStep'); PgUp/PgDn turn a PDF's pages; Enter opens the
+-- file (closing the preview). Any other key closes it and does what it
+-- does in the grid.
+quickLookKey :: Key -> QuickLook -> DirView -> Editor -> (Editor, [Effect])
+quickLookKey key ql dv ed = case key of
+  KMouse me -> quickLookMouse me ql dv ed
+  KEsc -> noEff (quickLookClose ed)
+  KChar ' ' -> noEff (quickLookClose ed)
+  KEnter -> dirActivate dv (quickLookClose ed)
+  KArrow _ m | not (hasAlt m), not (modShift m), not (hasCtrl m) -> step
+  KHome m | noMod m -> step
+  KEnd m | noMod m -> step
+  KPageDown m | noMod m -> page 1
+  KPageUp m | noMod m -> page (-1)
+  KChar c | c /= ' ' -> step
+  KReply _ -> noEff ed
+  _ -> handleDirViewKey key dv (quickLookClose ed)
+  where
+    noMod m = not (hasAlt m) && not (modShift m) && not (hasCtrl m)
+    -- the grid's own handling moves the selection; Quick Look follows it
+    step = handleDirViewKey key dv (quickLookClose ed) `withQL` ql
+    page d = case QL.qlTurnPage d ql of
+      Just ql' -> noEff ed { edQuickLook = Just ql' }
+      Nothing -> noEff ed
+    withQL (e, effs) q = (e { edQuickLook = Just q }, effs)
+
+-- | The mouse while Quick Look shows: the wheel steps, a press outside the
+-- panel (or on its close button) closes it, a double click in it opens
+-- the file. Nothing else reaches the grid under it.
+quickLookMouse :: MouseEvent -> QuickLook -> DirView -> Editor -> (Editor, [Effect])
+quickLookMouse me ql dv ed
+  | meButton me == MBWheelUp = stepBy (-1)
+  | meButton me == MBWheelDown = stepBy 1
+  | not (mePressed me) || meDrag me = noEff ed
+  | not inPanel = noEff (quickLookClose ed)
+  | meButton me == MBLeft, meRow me == qgRow g, meCol me >= QL.qlCloseCol g, meCol me < QL.qlCloseCol g + 3 =
+      noEff (quickLookClose ed)
+  | meButton me == MBLeft, meClicks me >= 2 = dirActivate dv (quickLookClose ed)
+  | meButton me == MBRight = noEff (quickLookClose ed)
+  | otherwise = noEff ed
+  where
+    g = quickLookGeom ed
+    inPanel = meRow me >= qgRow g && meRow me < qgRow g + qgH g
+              && meCol me >= qgCol g && meCol me < qgCol g + qgW g
+    stepBy d =
+      let dv' = DV.dvClearMarks (DV.dvMove d dv)
+          (e1, effs) = syncExplorerToDir (dirScrollInto ed { edDirView = Just dv' })
+      in (e1 { edQuickLook = Just ql }, effs)
+
+-- | After every key: Quick Look follows the selection of its folder view
+-- (a new tile is previewed from its first page), and closes when that view
+-- is no longer in front, the folder changed, the keys went elsewhere (the
+-- explorer, the terminal) or nothing is selected. A menu or dialog over it
+-- leaves it be.
+quickLookStep :: Editor -> Editor
+quickLookStep ed = case edQuickLook ed of
+  Nothing -> ed
+  Just ql -> case activeQuickLook ed of
+    Just (_, dv)
+      | edFocus ed `elem` [FEdit, FMenu, FDialog]
+      , isNothing (dvPathField dv)
+      , maybe True (not . dsFocus) (dvSearch dv)
+      , dvLoaded dv
+      , Just e <- DV.dvSelected dv ->
+          if dePath e == dePath (qlEntry ql) && deSize e == deSize (qlEntry ql) then ed
+          else ed { edQuickLook = Just (QL.qlRetarget e ql) }
+    _ -> ed { edQuickLook = Nothing }
+
+-- | Driver callback: the preview for request @w@ was made.
+quickLookLanded :: QLResult -> Editor -> Editor
+quickLookLanded r ed = case edQuickLook ed of
+  Just ql -> let !ql' = QL.qlLanded (quickLookWant ed) r ql in ed { edQuickLook = Just ql' }
+  Nothing -> ed
+
+-- | Quick Look's picture is drawn in pixels this frame: pixels are up and
+-- no cell menu covers it. Shared by "Cmedit.Render" (which leaves its cells
+-- blank) and "Cmedit.DirOverlay" (which places it).
+quickLookPixels :: Editor -> Maybe ((Int, Int, Int, Int), (Int, Int), QLWant)
+quickLookPixels ed = do
+  guard (dirOverlayActive ed)
+  p@(rect, _, _) <- quickLookPicture ed
+  guard (not (any (rectsOverlap rect) (menuOccluders ed)))
+  pure p
 
 -- | The folder view's function keys, for its fields too: F5 refreshes, F2
 -- renames the selected tile, Shift+F10 is its context menu.
@@ -4882,6 +5011,7 @@ dirCtxEntries ed dv onTile
       Just e | onTile, deIsDir e ->
           cancelItems ++
           [ CtxItem "Open" "Enter" CxOpen
+          , CtxItem "Quick Look" "Space" CxQuickLook
           , CtxSep ] ++ clipItems ++ pasteInto ++
           [ CtxSep
           , CtxItem "New File or Folder\x2026" "Ins" CxNew
@@ -4890,7 +5020,8 @@ dirCtxEntries ed dv onTile
           , CtxSep ] ++ xferGroup ed True (Just "Upload into Folder\x2026") ++ copyItems ++ termItems False
       Just e | onTile ->
           cancelItems ++
-          [ CtxItem "Open" "Enter" CxOpen ]
+          [ CtxItem "Open" "Enter" CxOpen
+          , CtxItem "Quick Look" "Space" CxQuickLook ]
           ++ [ CtxItem "Reload from Disk" "" CxReload | isJust (fileMarkFor ed (dePath e)) ]
           ++ [ CtxSep ] ++ clipItems ++ pasteHere
           ++ [ CtxSep ]
@@ -5098,6 +5229,7 @@ runDirCtxAction act dv ed0 =
       target = maybe (dvPath dv) dePath sel
   in case act of
        CxOpen        -> dirActivate dv ed
+       CxQuickLook   -> quickLookOpen dv ed
        CxToggleDir   -> dirActivate dv ed
        CxRefresh     -> (ed, [EffDirViewList (dvPath dv) False])
        CxToggleHidden -> noEff (dirScrollInto ed { edDirView = Just (DV.dvToggleHidden dv) })

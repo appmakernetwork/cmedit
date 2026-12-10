@@ -82,7 +82,7 @@ import Cmedit.Inflate (inflateIntoSegs)
 import Cmedit.Scene (Scene(..))
 import Cmedit.Svg (SvgEnv(..), defaultSvgEnv, parseSvg, sniffSvg)
 import Cmedit.Term (EntryStat(..), statEntry)
-import Cmedit.VecView (imageRGBA, rasterVecWith, vecDims)
+import Cmedit.VecView (imageRGBA, rasterVecWith, vecDims, maxVecRasterPixels)
 
 -- | A thumbnail: @thW x thH@ straight RGBA pixels (@4 * thW * thH@ bytes),
 -- the source picture's size (upright, for a turned JPEG; an SVG's own
@@ -106,10 +106,13 @@ instance Show Thumb where
 maxThumbFileBytes :: Integer
 maxThumbFileBytes = 128 * 1024 * 1024
 
--- | The largest thumbnail side: a larger box is clamped to it. Keeps an
--- SVG raster, and every reduction, small whatever a caller asks for.
+-- | The largest thumbnail side: a larger box is clamped to it. Keeps every
+-- reduction bounded whatever a caller asks for. The folder view's tiles ask
+-- for at most 192 pixels; Quick Look (plan 0049, section 4a) asks for its
+-- panel, at most 'Cmedit.QuickLook.maxQLBoxSide'. An SVG raster is held to
+-- 'VecView.maxVecRasterPixels' besides ('svgThumb').
 maxThumbBox :: Int
-maxThumbBox = 1024
+maxThumbBox = 4096
 
 -- | Worth asking for a thumbnail? A cheap test of the extension, for the
 -- formats this module reads ('thumbnailBytes' itself goes by content).
@@ -799,7 +802,10 @@ svgThumb env bw bh bs = do
   let Rect x0 y0 x1 y1 = scBounds sc
       fin v = if isNaN v || isInfinite v || v <= 0 then 1 else v
       w = fin (x1 - x0); h = fin (y1 - y0)
-      (tw, th) = fitScale True bw bh w h
+      (tw0, th0) = fitScale True bw bh w h
+      -- (a box this large is Quick Look's: held to the rasteriser's cap)
+      k = min 1 (sqrt (fromIntegral maxVecRasterPixels / (fromIntegral tw0 * fromIntegral th0))) :: Double
+      tw = max 1 (floor (fromIntegral tw0 * k)); th = max 1 (floor (fromIntegral th0 * k))
       (vw, vh) = vecDims (w, h)
   case rasterVecWith svgThumbBudget sc (0, 0, vw, vh) tw th of
     Nothing -> Left "SVG could not be drawn"

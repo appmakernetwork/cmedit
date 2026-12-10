@@ -202,7 +202,14 @@ with a page view mode (`edPageView`/`docPageView`, `PageView`) whose pages
   patterns, Type 3, masks), `maxGsDepth`. Early stop keeps what was drawn
   and says why.
 - Images: `Cmedit.PdfImage` (CCITT in `Cmedit.Ccitt`, CMYK JPEG via
-  `Image.decodeJPEG`). Functions: `Cmedit.PdfFunc` (types 0/2/3, bounded
+  `Image.decodeJPEG`), built with `-fno-omit-yields`: its per-pixel loops
+  allocate nothing, and a 12 MP scan otherwise held every thread at the
+  next GC for 100+ ms (keys behind a folder-view thumbnail, plan 0049
+  §4a); `Raster.prescaleRGBA`/`prescaleMask` (the page-cap reduction)
+  yield once per source row for the same reason. The folder view's
+  thumbnails and Quick Look render page k through `Cmedit.Preview`
+  (`pdfPageScene`: the same `PdfObj`/`PdfRender` path and font provider).
+  Functions: `Cmedit.PdfFunc` (types 0/2/3, bounded
   PostScript).
 
 ## Checks

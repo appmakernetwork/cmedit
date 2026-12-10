@@ -1365,6 +1365,7 @@ followHeld ed =
   isJust (edCtxMenu ed) || isJust (edDialog ed) || isJust (edQuickOpen ed)
   || edFocus ed == FMenu || edFocus ed == FDialog
   || isJust (edFileDrag ed) || edMouseSelecting ed
+  || isJust (edQuickLook ed)
   || maybe False (\dv -> isJust (dvPathField dv) || isJust (dvSearch dv) || not (Set.null (dvMarks dv))) (edDirView ed)
 
 -- | Move the folder view in front where the terminal went. A follow from

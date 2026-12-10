@@ -122,7 +122,9 @@ module Cmedit.Raster
   ) where
 
 import Control.Monad (when, unless, forM_, foldM)
+import Control.Concurrent (yield)
 import Control.Monad.ST (ST, runST)
+import Control.Monad.ST.Unsafe (unsafeIOToST)
 import Data.Array.Base (unsafeFreeze, numElements, STUArray(..))
 import Data.Array.ST (newArray, newArray_)
 import Data.Array.Unboxed (UArray)
@@ -1061,6 +1063,7 @@ prescaleRGBA w h px w' h' = runST $ do
                 srcRows !r
                   | r > r1 = return ()
                   | otherwise = do
+                      rowYield
                       reduceRow r
                       addRow (fixed (min (fromIntegral r + 1) yb - max (fromIntegral r) ya))
                       srcRows (r + 1)
@@ -1070,6 +1073,16 @@ prescaleRGBA w h px w' h' = runST $ do
             rowsOut (j + 1)
   rowsOut 0
   unsafeFreeze out
+
+-- A safe point once per source row of a prescale. Its loops allocate
+-- nothing, so without one a 12-megapixel picture (a PDF page's scan) runs
+-- for a few hundred milliseconds without a heap check, and every other
+-- thread waits that long at the next collection: the folder view's keys
+-- stalled behind a document thumbnail (plan 0049, section 4a), and a kill
+-- could not land. One yield per row costs nothing measurable.
+rowYield :: ST s ()
+rowYield = unsafeIOToST yield
+{-# INLINE rowYield #-}
 
 -- A fractional weight as 1/256ths. Edge weights are at most one texel and
 -- a whole span at most the reduction factor, so the sums stay far inside an
@@ -1133,6 +1146,7 @@ prescaleMask w h px w' h' = runST $ do
                 srcRows !r
                   | r > r1 = return ()
                   | otherwise = do
+                      rowYield
                       reduceRow r
                       let wt = min (fromIntegral r + 1) yb - max (fromIntegral r) ya
                           go !c | c >= w' = return ()

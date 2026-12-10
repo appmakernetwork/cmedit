@@ -1,6 +1,6 @@
 # Folder view (icons, thumbnails, breadcrumbs, search)
 
-**Covers:** `src/Cmedit/DirView.hs`, `src/Cmedit/DirOverlay.hs`, `src/Cmedit/Icons.hs`, `src/Cmedit/Thumb.hs`, `test/DirViewSpec.hs`, `test/IconsSpec.hs`, `test/ThumbSpec.hs`, `src/Cmedit/FileOps.hs`, `src/Cmedit/FileCopy.hs`, `test/FileOpsSpec.hs`, `src/Cmedit/DirNav.hs`, `test/DirNavSpec.hs`, `docs/plans/bench/pty_folderview.py`; file transfer: `src/Cmedit/FileXfer.hs`, `src/Cmedit/XferEngine.hs`, `test/FileXferSpec.hs`, `docs/plans/bench/pty_transfer.py`
+**Covers:** `src/Cmedit/DirView.hs`, `src/Cmedit/DirOverlay.hs`, `src/Cmedit/Icons.hs`, `src/Cmedit/Thumb.hs`, `test/DirViewSpec.hs`, `test/IconsSpec.hs`, `test/ThumbSpec.hs`, `src/Cmedit/FileOps.hs`, `src/Cmedit/FileCopy.hs`, `test/FileOpsSpec.hs`, `src/Cmedit/DirNav.hs`, `test/DirNavSpec.hs`, `docs/plans/bench/pty_folderview.py`; Quick Look and document thumbnails: `src/Cmedit/QuickLook.hs`, `src/Cmedit/Preview.hs`, `test/QuickLookSpec.hs`, `docs/plans/bench/pty_docthumbs_bench.py`, `docs/plans/bench/ThumbDocBench.hs`; file transfer: `src/Cmedit/FileXfer.hs`, `src/Cmedit/XferEngine.hs`, `test/FileXferSpec.hs`, `docs/plans/bench/pty_transfer.py`
 
 A folder shown in the text area as a document: a header bar (breadcrumbs,
 search field, zoom buttons), a counts line, and a grid of tiles, each an
@@ -78,7 +78,7 @@ icon or a thumbnail over the file's name. Plan 0047. Pixel terminals only
   no-op), Shift+click / Shift+arrows / Shift+PgUp/PgDn / Shift+Home/End
   (`dvSelectRange`, excluding `..`), Ctrl+A (`dvSelectAll`, excluding `..`,
   intercepted in both `handleDirViewKey` and `runActionCore` → `dirFindCopy`
-  so `MASelectAll` never reaches the hidden buffer), Esc clears marks first
+  so `MASelectAll` never reaches the hidden buffer), Esc (after closing Quick Look) clears marks first
   before closing search or clearing status, plain click clears marks and
   selects one tile. `dvTileSelected` highlights every marked tile (or
   `dvSel` when unmarked) in both `Render` (`thSelection`) and `DirOverlay`
@@ -264,7 +264,7 @@ icon or a thumbnail over the file's name. Plan 0047. Pixel terminals only
   non-parent tile) or `explorerSelPaths`. Ctrl+V / Paste / Edit > Paste
   Files: `pasteFileClip dest`. "Paste into Folder" on a folder tile, the
   `..` tile or an explorer folder row. Esc in the folder view runs a chain:
-  clear marks, close the search (the path field and a breadcrumb list
+  close Quick Look, clear marks, close the search (the path field and a breadcrumb list
   take their own Esc first), stop a running move or copy
   (`fileOpStoppable`: running and not already stopping), stop a running
   transfer (plan 0050, `xferEscCancels`), call a cut off (`cancelCut`),
@@ -564,12 +564,97 @@ icon or a thumbnail over the file's name. Plan 0047. Pixel terminals only
   `iconKindFor` classifies by name, then extension, case-insensitively.
 - `Cmedit.Thumb` decodes at the smallest scale the format allows (see its
   header for per-format paths and measurements) and never upscales.
+  `maxThumbBox` is 4096 per side (Quick Look asks for its panel's size);
+  an SVG is rasterised within `maxVecRasterPixels`.
+- **Document thumbnails** (plan 0049 §4a, `Cmedit.Preview.docThumbnail`):
+  `dirThumbWants` admits `docThumbable` names, and `App.dirUpkeep` calls
+  `docThumbnail (previewEnv drv)` for them instead of `thumbnailFile`, in
+  the same slots, cache and LRU. A PDF's page 1 (`PdfObj` + `PdfRender`
+  with the provider's substitute fonts) and a DOCX's page 1 (the page
+  view's pipeline, `App.docxFirstPage`: layout, pictures, paint) are
+  rasterised to fit the box (`sceneFitRGBA`, 25 M work units), put on white
+  with a 1 px grey edge; both are `heavyDocThumb`, so `heavyThumb` runs them
+  one at a time like WebP/JXL/GIF. An EPUB shows its cover (EPUB 3
+  `cover-image`, EPUB 2 `meta name=cover`, an image item named cover;
+  else the first chapter's first local picture: `Epub.epubCoverHref`,
+  `firstImageHref`), ODF/OOXML packages their own preview
+  (`Thumbnails/thumbnail.png`, `docProps/thumbnail.*`), prose text files
+  (text, Markdown, licence, log; code keeps its language icon) a mini page:
+  the first 4 KiB, `miniPageRows` lines, drawn by `FineFont.renderMiniPage`
+  (A4 card, CMeDit Fine, clipped). Every loader opens only regular files
+  (`onRegular`: a FIFO is never read), stays inside the readers' own caps
+  (`maxPdfBytes`, the 64 MB archive budget, 2 MB first chapter), and
+  returns `Left` for anything else, so the tile keeps its icon.
+- A thumbnail job must not hold the UI up: a loop that allocates nothing
+  stalls every thread at the next GC. Two were found by
+  `pty_docthumbs_bench.py` (200 copies of a scanned PDF: keys took 165 ms):
+  `Raster.prescaleRGBA`/`prescaleMask` now yield once per source row, and
+  `PdfImage` is built with `-fno-omit-yields`. New decode paths reachable
+  from a thumbnail need the same care (measure with the bench's
+  `ThumbDocBench --phases`, which reports the longest stall per phase).
+
+## Quick Look (plan 0049 §4a; `Cmedit.QuickLook` pure, `Cmedit.Preview` IO)
+
+- **State.** `edQuickLook :: Maybe QuickLook` is global UI state tied to
+  the folder view it was opened in (`qlDoc` = that document's id, `qlDir`
+  its folder; `activeQuickLook` checks both). `qlGen` numbers the session
+  (`edQuickLookGen`, bumped by every Space), so reopening reads the file
+  again; stepping keeps the session and resets the page (`qlRetarget`).
+- **Keys** (`quickLookKey`, the first guard of `handleDirViewKey`): Space
+  and Esc close (Esc before marks, search and stopping work; the hint bar
+  and `xferEscCancels` agree); arrows, Home/End and type-ahead go through
+  the grid's own handler with Quick Look closed and then restored, so the
+  preview follows the selection; PgUp/PgDn turn pages once an answer has
+  reported `qrPages`; Enter opens (`dirActivate`) and closes; any other
+  key closes and does what it does in the grid. Mouse (`quickLookMouse`):
+  wheel steps, a press outside the panel, on `[×]` or a right click
+  closes, a double click opens. `quickLookStep` runs after every key in
+  `update`: retarget to the selection, close when the view is not in
+  front, the folder changed, the path field or search has the keys, the
+  focus left (a menu or dialog over it leaves it open) or nothing is
+  selected. Entry points: Space, the tile context menu's **Quick Look**
+  (`CxQuickLook`), the hint bar's `Space QuickLook` button.
+- **Geometry** (`QL.qlGeom`, one function for Render, the hub's clicks and
+  the overlay): every grid row under the header, full text-area width; a
+  title bar (name, then size · modified · facts, `[×]` at `qlCloseCol`),
+  the body with a one-cell margin, a footer (`i of n`, keys, `page p of
+  N`). The panel is in `dirOccluders`, so every tile under it is unplaced
+  (kitty) or damaged and re-sent on close (sixel) by the existing
+  occlusion machinery.
+- **Loading.** The request is `quickLookWant` (`QLWant`: path, kind, page,
+  body in pixels clamped to `maxQLBoxSide`/`maxQLBoxPixels`, cells, cell
+  size, session). The driver's `quickLookUpkeep` (from `renderNow`, after
+  `dirUpkeep`) serves it from `ddQLCache` (≤ 8 answers, ≤ 64 MB, keyed by
+  `qlCacheKey`) or starts the `JQuickLook` job (`quickLookLoad`), cancelling
+  one for another request; the answer comes back as `SMQuickLook` and lands
+  through `quickLookLanded` only if it is for the current request
+  (`qlLanded`); `qlShown` shows it only for the same file, page and session
+  and while its picture fits. Kinds (`qlKindFor`, by name; text-ish and
+  unknown names sniff the first 1 KiB for an image, PDF or SVG): pictures
+  via `thumbnailFile` at the body size (GIF/WebP first frame); PDF page k;
+  DOCX page 1 (else its text); EPUB cover (else text); ODT/RTF text and
+  XLSX/ODS first sheet through `classifyFileWith`'s reading views
+  (`App.docPreviewText`); ODP/ODG/PPTX the package preview; text and code
+  the first `maxQLTextBytes` (64 KiB), highlighted by `Syntax.lexLineRuns`
+  when the language is known, else hard-wrapped; folders a card with the
+  counts and size of what is directly inside (`maxDirEntries` cap); the
+  rest a card with the kind's large icon. Every failure is a `QBError` the
+  panel shows; nothing throws.
+- **Pixels** (`DirOverlay`): kitty uploads the picture once per
+  (answer, cell rect) under ids `qlFirstId`.. (2700000000..2800000000) and
+  places it at slot `qlSlot` (300000), z = 0; a cell menu over it unplaces
+  it (`quickLookPixels` is false while a `menuOccluders` rect overlaps,
+  and Render then names it in cells); a text answer or close frees the
+  image (`a=d,d=I`), also when the view is gone (Enter opened the file).
+  Sixel paints it after the tiles and before a menu picture, re-sends it on
+  damage, and returns its rect as damage when it goes. A wipe forgets all
+  of it like the tiles. Without pixels the body says `[picture W × H]`.
 
 ## Esc and quit with background work (plans 0049 and 0050)
 
 A move or copy (`edFileOp`) and a transfer over the tty (`edXfer`) are
 independent jobs and may run at once. One Esc does one thing, the closest
-first. In the folder view's grid: clear marks → close the search → stop the
+first. In the folder view's grid: close Quick Look → clear marks → close the search → stop the
 move or copy (`fileOpStoppable`) → stop the transfer (`xferEscCancels`,
 false while a stoppable run exists) → call off a cut → clear the status. The
 path field, a breadcrumb list or context menu, a dialog and a tile drag
