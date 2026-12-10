@@ -31,7 +31,7 @@ module Cmedit.App
   ) where
 
 import Control.Concurrent (ThreadId, forkIO, forkOn, getNumCapabilities, killThread, myThreadId)
-import Control.Concurrent.MVar (MVar, newMVar, newEmptyMVar, modifyMVar, modifyMVar_, readMVar, tryPutMVar)
+import Control.Concurrent.MVar (MVar, newMVar, newEmptyMVar, modifyMVar, modifyMVar_, readMVar, tryPutMVar, putMVar, takeMVar)
 import Control.Concurrent.STM
 import GHC.Conc (getNumProcessors, setNumCapabilities)
 import Control.Exception (AsyncException(..), ErrorCall, SomeException, SomeAsyncException, fromException, evaluate, bracket, bracket_, catch, finally, handle, mask_, throwIO, try)
@@ -61,14 +61,15 @@ import Text.Printf (printf)
 import Text.Read (readMaybe)
 import System.Directory
   ( XdgDirectory(XdgCache)
-  , canonicalizePath, copyFile, createDirectoryIfMissing, doesDirectoryExist, doesFileExist, doesPathExist
+  , canonicalizePath, copyFile, createDirectory, createDirectoryIfMissing, doesDirectoryExist, doesFileExist, doesPathExist
   , findExecutable, getCurrentDirectory, getFileSize, getHomeDirectory
   , getModificationTime, getPermissions, readable, searchable
   , getXdgDirectory, listDirectory, pathIsSymbolicLink
   , removeDirectoryRecursive, removeFile, renameDirectory, renameFile, renamePath )
 import System.FilePath ((</>), isPathSeparator, makeRelative, takeDirectory, takeExtension, takeFileName)
 import System.IO
-import System.IO.Error (isDoesNotExistError, isPermissionError)
+import System.IO.Error (isDoesNotExistError, isPermissionError, isAlreadyExistsError, isFullError, mkIOError, alreadyExistsErrorType, ioeGetErrorType, ioeGetErrorString)
+import GHC.IO.Exception (IOErrorType(InvalidArgument, InappropriateType))
 import System.Process
   ( CreateProcess(..), StdStream(CreatePipe), proc
   , terminateProcess, waitForProcess, withCreateProcess )
@@ -91,6 +92,8 @@ import Cmedit.Definition (DefReq(..))
 import qualified Cmedit.Definition as D
 import Cmedit.Deflate (zlibCompressFast)
 import Cmedit.Editor
+import Cmedit.GitStatus (GitResult(..), GitMarks(..), gitStatusIn)
+import Cmedit.InlineEdit (InlineCommit(..))
 import Cmedit.TermTypes (ProcSnapshot, ShellMark(..))
 import Cmedit.Gfx
 import Cmedit.Image (Image, imgW, imgH, imgPix, sniffImage, decodeFrames, decodeJPEGScaled, decodeJPEGStored, jpegDims, jpegStoredDims, jpegFitScale, scaleRGBA, jpegCostHint, decodePNGParts, pngParRetry, decodeImage, reduceImage)
@@ -298,6 +301,7 @@ runTui cfg cfgWarns files readOnly statsOnExit restoreFlag = do
     openQueueRef  <- newIORef []
     fileOpRef     <- newIORef Nothing
     xferDrv <- newXferDrv
+    gitRef <- newIORef (GitDrv Nothing Nothing 0 Nothing)
     annoDrv <- EditDrv <$> newIORef pixelMouseOff <*> newIORef False <*> newIORef Nothing
                        <*> newIORef emptyHoverDrv <*> newIORef Nothing <*> newIORef Nothing <*> newIORef Nothing
                        <*> newIORef Nothing <*> newIORef Nothing <*> newIORef (0, []) <*> newIORef Nothing <*> newTVarIO (0, OutDone)
@@ -306,7 +310,7 @@ runTui cfg cfgWarns files readOnly statsOnExit restoreFlag = do
                   lintGen lintFpRef lintAvRef lintRunRef
                   lintLastRef journalDir journalsRef journalFpRef journalWarnRef
                   journalLastRef journalRunRef journalGate stats jobsRef vecDrv imgDecRef reloadRef
-                  annoDrv termDrv dirDrv dirViewMtimes dirListGenRef openQueueRef fileOpRef xferDrv
+                  annoDrv termDrv dirDrv dirViewMtimes dirListGenRef openQueueRef fileOpRef xferDrv gitRef
     src       <- mkHandleSource stdin
     clickRef  <- newIORef (ClickState 0 (-1) (-1) 0)
     mainTid   <- myThreadId
@@ -1116,6 +1120,20 @@ data Drv = Drv
   , drvXfer       :: !XferDrv
       -- ^ kitty file transfers over the tty (plan 0050): the session's reply
       --   queue, its output to the loop, its cancel flag.
+  , drvGit        :: !(IORef GitDrv)
+      -- ^ The folder view's git status runs (plan 0049, section 5).
+  }
+
+-- | The driver's half of the folder view's git badges: whether git is
+-- installed (looked for once), what was last asked for (the folder, its
+-- listing generation, and 'gdBump'), and the work tree's index, whose
+-- mtime the freshness poll watches (a commit or an add in a terminal
+-- changes it, and nothing in the folder's own mtime says so).
+data GitDrv = GitDrv
+  { gdExe   :: !(Maybe (Maybe FilePath))
+  , gdKey   :: !(Maybe (FilePath, Int, Int))
+  , gdBump  :: !Int
+  , gdIndex :: !(Maybe (FilePath, Maybe UTCTime))
   }
 
 -- | The driver's half of image edit mode (the model is "Cmedit.ImageEdit").
@@ -1338,6 +1356,7 @@ data JobKind = JSearch | JDefs | JQuickOpen | JLoad | JReplace | JJournal
              | JImgTransform -- ^ A whole-picture turn, flip, or resize.
              | JAnnoFont   -- ^ The face image edit mode's text is drawn with.
              | JXfer       -- ^ A kitty file transfer session (plan 0050; one at a time).
+             | JGit        -- ^ The folder view's git status (plan 0049, section 5; latest wins).
   deriving (Eq, Ord, Show)
 
 -- | The driver's half of the vector-picture view (plan 0034). Everything here
@@ -1596,6 +1615,7 @@ data SearchMsg
       -- ^ An overlay raster finished, as the RGBA payload to place.
   | SMDirListed !Int !FilePath ![Br.Entry] !(Maybe DiskTime) !(Maybe (Maybe FilePath))
   | SMDirListFailed !Int !FilePath !String   -- ^ The folder view's listing failed: why (gone, unreadable).
+  | SMGitStatus !(FilePath, Int, Int) !GitResult  -- ^ A folder's git status (the request it answers: 'gdKey').
   | SMDirPeek !Int !FilePath !(Either String [(String, Bool)])
   | SMDirResolved !ResolveFor !Int !DirResolve
       -- ^ An async folder-view listing finished: generation, path, entries,
@@ -1645,6 +1665,7 @@ data SearchMsg
 data LoopAction = GotKey !Key | GotLoad !LoadOutcome | GotSearch !SearchMsg | GotTerm !TermMsg
                 | GotXfer !XferMsg
                 | Tick | FsTick | ImgTick | LintTick | JournalTick | IdleTick | StatTick | SyncTick
+                | TypeAheadTick !Int
 
 -- Spinner animation interval (µs) while a background file load is in progress.
 spinnerDelayUs :: Int
@@ -1719,7 +1740,8 @@ eventLoop editorRef prevRef titleRef q drv _src = do
   idle0  <- armIdle
   tickRef <- newIORef Nothing
   imgRef  <- newIORef Nothing
-  runLoop tickRef imgRef pollT0 Nothing Nothing idle0
+  taRef   <- newIORef Nothing
+  runLoop tickRef imgRef taRef pollT0 Nothing Nothing idle0
   where
     loadQ   = drvLoadQ drv
     searchQ = drvSearchQ drv
@@ -1745,7 +1767,7 @@ eventLoop editorRef prevRef titleRef q drv _src = do
           _ -> do tv <- registerDelay us
                   writeIORef ref (Just (us, tv))
                   pure (Just tv)
-    runLoop tickRef imgRef pollT0' mlint0 mjour0 midle0 = loop pollT0' mlint0 mjour0 midle0
+    runLoop tickRef imgRef taRef pollT0' mlint0 mjour0 midle0 = loop pollT0' mlint0 mjour0 midle0
      where
      loop pollT mlint mjour midle = do
       -- While a file is loading or a search is running, arm a timer so the
@@ -1767,6 +1789,18 @@ eventLoop editorRef prevRef titleRef q drv _src = do
       -- current frame's own delay, and not at all once nothing is animating —
       -- a still image costs nothing, like the settled About box.
       mimg <- keepTimer imgRef (imageTickUs ed0)
+      -- The folder view's type-ahead text clears a second after the last
+      -- letter: one timer per generation of it (each letter is a new one),
+      -- kept across wake-ups like the others.
+      mta <- case typeAheadDue ed0 of
+        Nothing -> writeIORef taRef Nothing >> pure Nothing
+        Just g -> do
+          cur <- readIORef taRef
+          case cur of
+            Just (g', tv) | g' == g -> pure (Just (g, tv))
+            _ -> do tv <- registerDelay typeAheadUs
+                    writeIORef taRef (Just (g, tv))
+                    pure (Just (g, tv))
       -- The terminal panel's process sampler and the Terminal Activity
       -- report's clock: one timer, armed only while a terminal lives or
       -- the report is the active document ("Cmedit.TermDrv").
@@ -1786,6 +1820,9 @@ eventLoop editorRef prevRef titleRef q drv _src = do
                     Nothing -> retry)
         `orElse` (case mimg of
                     Just tv -> readTVar tv >>= check >> pure ImgTick
+                    Nothing -> retry)
+        `orElse` (case mta of
+                    Just (g, tv) -> readTVar tv >>= check >> pure (TypeAheadTick g)
                     Nothing -> retry)
         `orElse` (case mlint of
                     Just tv -> readTVar tv >>= check >> pure LintTick
@@ -1865,6 +1902,11 @@ eventLoop editorRef prevRef titleRef q drv _src = do
           armIdle >>= loop pollT mlint mjour
         -- Advance the animated image one frame ('tickImage' re-checks that
         -- the editor still owns playback before stepping).
+        TypeAheadTick g -> do
+          writeIORef taRef Nothing
+          modifyIORef' editorRef (typeAheadExpire g)
+          renderNow drv editorRef prevRef titleRef
+          armIdle >>= loop pollT mlint mjour
         ImgTick -> do
           writeIORef imgRef Nothing
           modifyIORef' editorRef tickImage
@@ -1899,6 +1941,9 @@ eventLoop editorRef prevRef titleRef q drv _src = do
         FsTick -> do
           sweepExpiredGfxProbe drv
           changed <- pollFs drv editorRef
+          -- a commit or an add in a terminal moves the index: badges again
+          gitPoll drv
+          gitUpkeep drv editorRef
           settling <- maybeAutoReload True drv editorRef
           -- The live counters ride the freshness poll rather than arming a
           -- timer of their own: a 2 s cadence is plenty for a diagnostic, and
@@ -2199,6 +2244,15 @@ eventLoop editorRef prevRef titleRef q drv _src = do
           ed'' <- performEffects drv effs ed'
           writeIORef editorRef ed''
       SMDirPeek gen dir res -> modifyIORef' editorRef (dirPeekLanded gen dir res)
+      SMGitStatus k@(dir, _, _) res -> do
+        gd <- readIORef (drvGit drv)
+        when (gdKey gd == Just k) $ do
+          case res of
+            GitOk gm -> do
+              mt <- gitIndexTime (gmRoot gm)
+              writeIORef (drvGit drv) $! gd { gdIndex = Just (gmRoot gm, mt) }
+            _ -> writeIORef (drvGit drv) $! gd { gdIndex = Nothing }
+          modifyIORef' editorRef (gitLanded dir res)
       SMDirResolved for gen res -> do
         ed <- readIORef editorRef
         let (ed', effs) = dirResolved for gen res ed
@@ -2314,6 +2368,7 @@ eventLoop editorRef prevRef titleRef q drv _src = do
       SMImgDecoded {} -> True
       SMDirListed {}  -> True
       SMDirListFailed {} -> True
+      SMGitStatus {}  -> True
       SMDirPeek {}    -> True
       SMDirResolved {} -> True
       SMDirThumb {}   -> True
@@ -2648,7 +2703,65 @@ xferShutdown drv = do
                 still <- readTVarIO (xdLive xd)
                 if still then pump else pure ()
     pump `catch` \(_ :: SomeException) -> pure ()
-    cancelJob drv JXfer
+    -- The kill itself is bounded too: 'killThread' waits until the job can
+    -- take the exception, and a job inside a safe foreign call (a write
+    -- the kernel is holding) takes it only when the call returns. Killed
+    -- from a thread of its own, the exit waits for it at most
+    -- 'xferKillWaitUs' and goes on; the process ending ends the job.
+    killed <- newEmptyMVar
+    _ <- forkIO (cancelJob drv JXfer `finally` putMVar killed ())
+    _ <- timeout xferKillWaitUs (takeMVar killed)
+    pure ()
+
+-- | How long the exit waits for the transfer job to take its kill.
+xferKillWaitUs :: Int
+xferKillWaitUs = 500000
+
+------------------------------------------------------------------------------
+-- Git status badges (plan 0049, section 5)
+
+-- | Ask for the folder in front's git status when what it was last asked
+-- for is out of date: another folder, a new listing of it (a refresh, a
+-- file operation, the freshness poll), a save, or the index moved. One job
+-- ('JGit', latest wins: a superseded run's git is stopped); nothing at all
+-- when git is not installed. Called each frame; costs a map lookup when
+-- nothing changed.
+gitUpkeep :: Drv -> IORef Editor -> IO ()
+gitUpkeep drv editorRef = do
+  ed <- readIORef editorRef
+  case gitWant ed of
+    -- (forgotten, so coming back, or turning the setting on again, asks anew)
+    Nothing -> do
+      gd <- readIORef (drvGit drv)
+      when (isJust (gdKey gd)) $ writeIORef (drvGit drv) $! gd { gdKey = Nothing }
+    Just dir -> do
+      gd <- readIORef (drvGit drv)
+      (_, genMap) <- readIORef (drvDirListGen drv)
+      let !k = (dir, M.findWithDefault 0 dir genMap, gdBump gd)
+      when (gdKey gd /= Just k) $ do
+        exe <- case gdExe gd of
+          Just e -> pure e
+          Nothing -> either (const Nothing) id <$> trySync (findExecutable "git")
+        writeIORef (drvGit drv) $! gd { gdExe = Just exe, gdKey = Just k }
+        case exe of
+          Nothing -> pure ()
+          Just git -> startJob drv JGit $ guardJob (const (pure ())) $ do
+            res <- gitStatusIn git dir
+            atomically (writeTQueue (drvSearchQ drv) (SMGitStatus k res))
+
+-- | The freshness poll's look at the work tree's index (one stat).
+gitPoll :: Drv -> IO ()
+gitPoll drv = do
+  gd <- readIORef (drvGit drv)
+  case gdIndex gd of
+    Nothing -> pure ()
+    Just (root, mt0) -> do
+      mt <- gitIndexTime root
+      when (mt /= mt0) $
+        writeIORef (drvGit drv) $! gd { gdIndex = Just (root, mt), gdBump = gdBump gd + 1 }
+
+gitIndexTime :: FilePath -> IO (Maybe UTCTime)
+gitIndexTime root = either (const Nothing) Just <$> trySync (getModificationTime (root </> ".git" </> "index"))
 
 -- | Post a desktop notification (OSC 9) — but only when the terminal is
 -- unfocused; a user watching the screen doesn't need to be pinged.
@@ -2964,6 +3077,21 @@ dropTrailingSlash = reverse . dropWhile (== '/') . reverse
 fsOpError :: SomeException -> String
 fsOpError = show
 
+-- | Why an inline rename or creation failed, in words for the status line
+-- and the field's note (the field already shows the name).
+inlineOpError :: SomeException -> String
+inlineOpError e = case fromException e of
+  Just ioe
+    | isAlreadyExistsError ioe -> "that name is taken"
+    | isPermissionError ioe -> "permission denied"
+    | isDoesNotExistError ioe -> "it is no longer there"
+    | isFullError ioe -> "the disk is full"
+    | otherwise -> case ioeGetErrorType ioe of
+        InvalidArgument -> "the file system does not allow that name"
+        InappropriateType -> "the file system does not allow that name"
+        _ -> ioeGetErrorString ioe
+  Nothing -> show e
+
 -- Hi-res mtime for the directory poll: seconds-only granularity would miss a
 -- change landing within the same second the directory was listed.
 -- getModificationTime keeps sub-second precision where the OS provides it.
@@ -3129,6 +3257,8 @@ perform drv eff ed = case eff of
     res <- saveFile path (edEncoding ed') (edLineEnding ed') (edFinalNewline ed') (edBuffer ed')
     case res of
       Right (n, mt) -> do
+        -- (a saved file can change its folder's git badges)
+        modifyIORef' (drvGit drv) (\g -> g { gdBump = gdBump g + 1 })
         let (ed1, effs) = onSaved n mt ed'   -- effs includes EffLintNow
             (ed2, effs2) = rerunOnSave ed1      -- Terminal ▸ Rerun on Save
         performEffects drv (effs ++ effs2) ed2
@@ -3533,6 +3663,42 @@ perform drv eff ed = case eff of
                    (renamePaths old cnew ed2))))
 
   EffDeletePath path   -> deletePaths drv [path] ed
+
+  -- The folder view's inline rename and New File / New Folder (plan 0049,
+  -- section 5). Nothing is created until the name is committed, so a
+  -- cancelled new item leaves nothing to remove. A taken name is refused
+  -- (rename(2) would replace it; the check is an lstat, so a dangling link
+  -- counts as taken), as is anything the file system refuses; the hub keeps
+  -- the field open with the reason.
+  EffInlineCommit ic -> case ic of
+    ICRename old new -> do
+      let caseOnly = old /= new && T.toLower (T.pack old) == T.toLower (T.pack new)
+      taken <- if caseOnly then pure False else isJust <$> statEntry new
+      r <- trySync (if taken then ioError (mkIOError alreadyExistsErrorType "rename" Nothing (Just new))
+                    else renamePathSafe old new)
+      case r of
+        Left e -> pure (inlineRefused (T.pack (inlineOpError e)) ed)
+        Right () -> do
+          cnew <- canonicalizeSafe new
+          ed1 <- refreshExplorerDir drv (takeDirectory old) (inlineCommitted ed)
+          ed2 <- if takeDirectory cnew == takeDirectory old
+                   then pure ed1 else refreshExplorerDir drv (takeDirectory cnew) ed1
+          pure (selectInDirView cnew (selectInExplorer cnew
+                  (fileOpDone ("Renamed to " ++ takeFileName new)
+                     (renamePaths old cnew ed2))))
+    ICCreate path isDir -> do
+      r <- trySync $ do
+        there <- statEntry path
+        when (isJust there) $ ioError (mkIOError alreadyExistsErrorType "create" Nothing (Just path))
+        if isDir then createDirectory path
+          else bracket (rawCreateNew path) rawClose (\_ -> pure ())
+      case r of
+        Left e -> pure (inlineRefused (T.pack (inlineOpError e)) ed)
+        Right () -> do
+          cpath <- canonicalizeSafe path
+          ed1 <- refreshExplorerDir drv (takeDirectory cpath) (inlineCommitted ed)
+          pure (selectInDirView cpath (selectInExplorer cpath
+                  (fileOpDone ("Created " ++ takeFileName path) ed1)))
 
   -- Moving and copying files (plan 0049). The plan looks at the
   -- destination (a listing and a stat per clash: cheap, so inline); the run
@@ -7031,6 +7197,7 @@ renderNow drv editorRef prevRef titleRef = do
   imageUpkeep drv editorRef
   dirUpkeep drv editorRef
   quickLookUpkeep drv editorRef
+  gitUpkeep drv editorRef
   ed0 <- readIORef editorRef
   annoFontUpkeep drv ed0
   prev <- readIORef prevRef

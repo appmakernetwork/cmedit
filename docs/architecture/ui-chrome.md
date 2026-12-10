@@ -324,7 +324,11 @@ scroll bar follow the rules above.
 - `edFindHist`/`edReplHist` persist in `~/.config/cmedit/history`,
   show-escaped so multi-line terms survive; `histRecall` (draft stashed);
   bounded by `pushHist` (`Cmedit.History`, see CLAUDE.md). `dlgPristine`: first
-  key replaces a seeded term; renames deliberately not pristine.
+  key replaces a seeded term; renames deliberately not pristine. Only a key
+  the user pressed ends that window: the dispatch wrapper ignores
+  `passiveEvent`s (mouse releases and plain motion, the wheel, focus,
+  resize, terminal replies), so the release of the click that chose the
+  menu item opening the dialog does not.
 
 ## Themes
 - `Render.themeFor (resolvedTheme ed)` per frame. **Paint with

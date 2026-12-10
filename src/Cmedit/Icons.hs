@@ -26,6 +26,7 @@ module Cmedit.Icons
   , iconSvg
   , iconScene
   , iconImage
+  , badgeImage
   , iconCellGlyph
   , iconLabel
   , iconColor
@@ -608,6 +609,25 @@ iconSvg k = svgTable ! fromEnum k
 -- | The parsed icon (parsed once per session, on first use).
 iconScene :: IconKind -> Maybe Scene
 iconScene k = sceneTable ! fromEnum k
+
+-- | A git status badge (plan 0049, section 5): a disc of @d × d@ pixels in
+-- colour @col@ with a white rim, and a white letter on it ('Nothing' for
+-- a plain disc, a folder's "something inside changed"; @!@ is drawn as a
+-- bar and a dot). 'Nothing' for a size that cannot be drawn.
+badgeImage :: Maybe Char -> RGB -> Int -> Maybe Image
+badgeImage mc col d
+  | d <= 0 || d * d > maxVecRasterPixels = Nothing
+  | otherwise = do
+      sc <- either (const Nothing) Just (parseSvg defaultSvgEnv { seResolve = const Nothing } (BC.pack svg))
+      fst <$> rasterVec sc (0, 0, 64, 64) d d
+  where
+    white = "#FFFFFF"
+    svg = svgDoc "" $ case mc of
+      Nothing -> circle 32 32 20 [("fill", hex col), ("stroke", white), ("stroke-width", "6")]
+      Just '!' -> circle 32 32 28 [("fill", hex col), ("stroke", white), ("stroke-width", "5")]
+                  ++ strokeP white 7 "M32 17L32 35" ++ circle 32 46 4.2 [("fill", white)]
+      Just c -> circle 32 32 28 [("fill", hex col), ("stroke", white), ("stroke-width", "5")]
+                ++ strokeP white 6.5 (strokeText 5 32 32 [c])
 
 -- | The icon rasterised at exactly @w × h@ RGBA pixels on a transparent
 -- background, its aspect ratio kept and the picture centred. 'Nothing' for

@@ -117,6 +117,25 @@ module Cmedit.Editor
   , quickLookPicture
   , quickLookLanded
   , quickLookStep
+    -- * Naming in place, type-ahead, git badges (plan 0049, section 5)
+  , inlineRenameStart
+  , inlineNewStart
+  , inlineCommitted
+  , inlineRefused
+  , inlineStep
+  , activeInline
+  , inlineFieldRect
+  , TypeAhead(..)
+  , activeTypeAhead
+  , typeAheadDue
+  , typeAheadExpire
+  , typeAheadUs
+  , gitLanded
+  , gitWant
+  , gitBadgeOf
+  , clearGitMarks
+  , workEscContext
+  , fileOpEscStops
   , dirTilePixels
   , rectsOverlap
   , dirCtxEntries
@@ -678,6 +697,9 @@ import Cmedit.DirView (DirView(..), DirEntry(..), DirSearch(..), Header(..), Cru
 import Cmedit.DirNav (PathField(..))
 import Cmedit.QuickLook (QuickLook(..), QLWant(..), QLResult(..), QLGeom(..))
 import qualified Cmedit.QuickLook as QL
+import Cmedit.InlineEdit (InlineEdit(..), InlineCommit(..))
+import qualified Cmedit.InlineEdit as IE
+import Cmedit.GitStatus (GitResult(..))
 import Control.Monad (guard)
 import qualified Cmedit.DirNav as DN
 import qualified Cmedit.DirView as DV
@@ -692,7 +714,7 @@ import Cmedit.Pdf (PdfDoc(..))
 import qualified Cmedit.Pdf as Pdf
 import qualified Cmedit.PageStrip as St
 import Cmedit.TextBuffer
-import Cmedit.Width (colToDisplay, displayToCol, inputWindow, takeCells, textCells, wrapLine)
+import Cmedit.Width (colToDisplay, displayToCol, inputWindow, strCells, takeCells, textCells, wrapLine)
 import Cmedit.ConfigFile
   ( Config(..), ThemeName(..), PageViewMode(..), PageFit(..), PageDrag(..), defaultConfig, RecentEntry(..)
   , maxRecentEntries, maxHistoryEntries, SessionSummary(..) )
@@ -2239,7 +2261,10 @@ applySettingRow k v ed = case k of
   -- Read at the shell's next cd.
   -- (a menu's session toggle gives way to what Settings says)
   22 -> (upd (\c -> c { cfgFolderFollowTerm = on }) ed) { edFollowOn = Nothing }
-  23 ->                                                  -- master linting switch
+  -- The driver's next frame starts (or stops asking for) the status.
+  23 -> let ed1 = upd (\c -> c { cfgFolderGit = on }) ed
+        in if on then ed1 else clearGitMarks ed1
+  24 ->                                                  -- master linting switch
     let ed1 = upd (\c -> c { cfgLint = on }) ed
     -- Off means no future pass will ever clear diagnostics, so drop them
     -- everywhere now (active doc and zipper) — squiggles must not outlive
@@ -2248,8 +2273,8 @@ applySettingRow k v ed = case k of
        else ed1 { edDiags = []
                 , edBefore = map (\d -> d { docDiags = [] }) (edBefore ed1)
                 , edAfter  = map (\d -> d { docDiags = [] }) (edAfter ed1) }
-  _ | k >= 24, k - 24 < length linters ->                -- one row per linter
-        let lid = linId (linters !! (k - 24))
+  _ | k >= 25, k - 25 < length linters ->                -- one row per linter
+        let lid = linId (linters !! (k - 25))
             ed1 = upd (\c -> c { cfgLintOn = setLintOn lid on (cfgLintOn c) }) ed
         -- Turning a linter off immediately drops its squiggles on the active
         -- doc; zipper docs refresh on their next lint pass.
@@ -2380,8 +2405,10 @@ update key ed0 =
       (ed1, effs1) = fmapEd (syncTermTheme . syncTermFocus . enforceAnnoHover . refreshVecView . refreshPdf . refreshRtf) (dispatchKey key ed)
       (ed2, effsF) = syncTermFocusReport ed1
       -- a followed move held while the user was busy lands once they are not
-      (ed', effsP) = followPendingStep (quickLookStep ed2)
-      effs = effsF ++ effs1 ++ effsP
+      (ed3, effsP) = followPendingStep (quickLookStep ed2)
+      -- a name edited in place is committed when the keys go elsewhere
+      (ed', effsI) = inlineStep ed3
+      effs = effsF ++ effs1 ++ effsP ++ effsI
   -- When a menu has just been opened, refresh the active file's stale-on-disk
   -- flag so the File menu can offer Revert if the file changed underneath us —
   -- and, for the File menu specifically, re-read the sessions directory, for the
@@ -2537,9 +2564,12 @@ dispatchKey key ed = case edFocus ed of
                     KArrow DDown _ -> ed'
                     _              -> ed' { edHistPos = Nothing }
                   -- The seeded-term "replace on first keystroke" window closes
-                  -- after any key at all.
+                  -- after any key at all, but not after an event nobody
+                  -- pressed: the release of the click that opened the
+                  -- dialog from a menu, the pointer moving, the wheel, a
+                  -- focus change, a resize, a terminal's reply.
                   ed3 = case edDialog ed'' of
-                    Just d' | dlgPristine d' -> ed'' { edDialog = Just d' { dlgPristine = False } }
+                    Just d' | dlgPristine d', not (passiveEvent key) -> ed'' { edDialog = Just d' { dlgPristine = False } }
                     _ -> ed''
               in (syncResizeDialog prevDlg (refreshFindCount ed3), effs)
   FMenu    -> handleMenuKey key ed
@@ -3923,7 +3953,7 @@ handleExplorerKey key ed = case edExplorer ed of
         upd b = syncDirIfMoved br (Br.scrollInto th b) ed
     in case key of
          -- Esc stops a running move or copy first, then leaves the panel
-         KEsc | fileOpStoppable ed -> fileOpCancel ed
+         KEsc | fileOpEscStops ed -> fileOpCancel ed
               | otherwise -> noEff ed { edFocus = contentFocus ed, edStatus = "" }
          KArrow DUp _    -> upd (Br.moveSel (-1) br)
          KArrow DDown _  -> upd (Br.moveSel 1 br)
@@ -4266,8 +4296,11 @@ workCancelItems ed
   | null rows = []
   | otherwise = rows ++ [CtxSep]
   where
-    rows = [ CtxItem "Cancel Move or Copy" "Esc" CxCancelFileOp | isJust (edFileOp ed) ]
-           ++ [ CtxItem "Cancel Transfer" (if fileOpStoppable ed then "" else "Esc") CxXferCancel
+    -- (the menu is open when its rows are chosen: what Esc does once it
+    -- has closed, by the one predicate the hint bar uses)
+    shut = ed { edCtxMenu = Nothing }
+    rows = [ CtxItem "Cancel Move or Copy" (if fileOpEscStops shut then "Esc" else "") CxCancelFileOp | isJust (edFileOp ed) ]
+           ++ [ CtxItem "Cancel Transfer" (if xferEscCancels shut then "Esc" else "") CxXferCancel
               | xferAvailable ed, xuBusy (edXfer ed) ]
 
 -- | Open the context menu for the explorer's selected entry, anchored at a
@@ -4531,8 +4564,25 @@ syncDirToExplorer ed = case (edDirView ed, explorerSelectedNode ed) of
                   , [EffDirViewList parent False] )
   _ -> noEff ed
 
+-- | An event that is not the user doing something to what has the focus:
+-- a mouse release or motion (no button down: a plain move), the wheel, focus
+-- in or out, a resize, a terminal's reply, bytes nobody understood. A
+-- dialog's "the first key replaces the seeded value" stays armed through
+-- these ('dlgPristine').
+passiveEvent :: Key -> Bool
+passiveEvent key = case key of
+  KMouse me -> not (mePressed me) || (meDrag me && meButton me == MBNone)
+               || meButton me `elem` [MBWheelUp, MBWheelDown, MBWheelLeft, MBWheelRight]
+  KFocus _ -> True
+  KResize -> True
+  KReply _ -> True
+  KUnknown _ -> True
+  _ -> False
+
 handleDirViewKey :: Key -> DirView -> Editor -> (Editor, [Effect])
 handleDirViewKey key dv ed
+  | Just (ie, _) <- activeInline ed, not (ieBusy ie) = inlineKey key ie dv ed
+  | endsTypeAhead key, isJust (edTypeAhead ed) = handleDirViewKey key dv ed { edTypeAhead = Nothing }
   | Just (ql, _) <- activeQuickLook ed = quickLookKey key ql dv ed
   | Just pf <- dvPathField dv, not (isMouseKey key) = pathFieldKey key pf dv ed
   | Just ds <- dvSearch dv, dsFocus ds, not (isMouseKey key) = dirSearchKey key ds dv ed
@@ -4564,6 +4614,7 @@ handleDirViewKey key dv ed
       KEnd _          -> selTo (DV.dvShownCount dv - 1)
       KEnter          -> dirActivate dv ed
       KBackspace      -> dirUp dv ed
+      KChar c | c /= ' ', c /= '/', isJust (activeTypeAhead ed) -> typeAheadKey c dv ed
       KChar '/'       -> dirSearchOpen dv ed
       KCtrlChar 'f'   -> dirSearchOpen dv ed
       KCtrlChar 'a'   -> put (DV.dvSelectAll dv)
@@ -4572,19 +4623,20 @@ handleDirViewKey key dv ed
       KChar '='       -> put (DV.dvZoomBy 1 dv)
       KChar '-'       -> put (DV.dvZoomBy (-1) dv)
       KFn 5 _         -> (ed, [EffDirViewList (dvPath dv) False])
-      KFn 2 _         -> noEff (opsRenamePrompt (fromDir ed))
+      KFn 2 _         -> inlineRenameStart (fromDir ed)
       KDelete _       -> noEff (opsDeletePrompt (fromDir ed))
-      KInsert _       -> noEff (opsNewPrompt (fromDir ed))
+      KInsert _       -> inlineNewStart False (fromDir ed)
+      KCtrlShiftChar 'n' -> inlineNewStart True (fromDir ed)
       KFn 10 m | modShift m -> noEff (dirCtxAtSel dv ed)
       -- Esc: marks first, then the search, then a running move or copy
       -- (not one already stopping), then a cut
       KEsc | not (Set.null (dvMarks dv)) -> noEff ed { edDirView = Just (DV.dvClearMarks dv), edStatus = "" }
            | isJust (dvSearch dv)        -> put (DV.dvSearchClose dv)
-           | fileOpStoppable ed          -> fileOpCancel ed
+           | fileOpEscStops ed           -> fileOpCancel ed
            | Just ed' <- cancelCut ed    -> noEff ed'
            | otherwise                   -> noEff ed { edStatus = "" }
       KChar ' '       -> quickLookOpen dv ed
-      KChar c         -> putSync (DV.dvClearMarks (DV.dvTypeAhead c dv))
+      KChar c         -> typeAheadKey c dv ed
       KCtrlChar c | c `elem` ("xcv" :: String) -> dirClipKey c dv ed
       KCtrlChar _      -> handleEditKey key ed
       KCtrlShiftChar _ -> handleEditKey key ed
@@ -4706,12 +4758,296 @@ quickLookPixels ed = do
   guard (not (any (rectsOverlap rect) (menuOccluders ed)))
   pure p
 
+------------------------------------------------------------------------------
+-- Naming in place (plan 0049, section 5). The field model and the name rules
+-- are "Cmedit.InlineEdit"; the driver renames or creates on commit
+-- ('EffInlineCommit') and answers with 'inlineCommitted' or 'inlineRefused'.
+
+-- | What the status line says while a name is edited.
+inlineHelp :: Bool -> Text
+inlineHelp isNew =
+  if isNew then "Type a name \x00b7 Enter creates it \x00b7 Esc cancels (nothing is created)"
+  else "Type a new name \x00b7 Enter renames \x00b7 Esc cancels"
+
+-- What starting an edit closes first: Quick Look, the path field, a
+-- type-ahead, a stale edit of another view.
+closeForInline :: Editor -> Editor
+closeForInline ed =
+  let ed1 = closePathField (quickLookClose ed) { edTypeAhead = Nothing }
+  in case edInline ed1 of
+       Just ie | not (ieBusy ie) -> dropPhantoms Nothing ed1 { edInline = Nothing }
+       _ -> ed1
+
+-- | F2 or Rename…: the selected tile's name becomes a field in its label, a
+-- file's stem selected. A search hit (it lies in another folder) keeps the
+-- dialog; several marked tiles cannot be renamed at once.
+inlineRenameStart :: Editor -> (Editor, [Effect])
+inlineRenameStart ed0 = case edDirView ed of
+  Nothing -> noEff ed
+  Just dv
+    | DV.dvMarkCount dv > 1 -> noEff ed { edStatus = "Select a single item to rename" }
+    | DV.dvSearching dv -> noEff (opsRenamePrompt (fromDir ed))
+    | Just e <- DV.dvSelected dv, not (deParent e), not (DV.dvIsPhantom e dv) ->
+        let !ie = IE.newRenameEdit (edDocId ed) (dvPath dv) (dePath e) (deIsDir e)
+        in noEff (dirScrollInto ed { edInline = Just ie, edStatus = inlineHelp False, edFocus = FEdit })
+    | otherwise -> noEff ed { edStatus = "Nothing selected to rename" }
+  where ed = closeForInline ed0
+
+-- | New File (Ins) or New Folder (Ctrl+Shift+N): a placeholder tile where
+-- the item will land, its suggested name selected in a field. Nothing is
+-- created until the name is committed, so Esc leaves nothing behind.
+inlineNewStart :: Bool -> Editor -> (Editor, [Effect])
+inlineNewStart isDir ed0 = case edDirView ed of
+  Nothing -> noEff ed
+  Just dv0
+    | not (dvLoaded dv0) -> noEff ed { edStatus = "The folder is still being read" }
+    | otherwise ->
+        let dv = DV.dvClearMarks (if isJust (dvSearch dv0) then DV.dvSearchClose dv0 else dv0)
+            names = [ T.unpack (deName e) | e <- toList (dvEntries dv) ]
+            name = IE.defaultNewName isDir names
+            restore = case DV.dvSelected dv of
+              Just e | not (deParent e) -> Just (dePath e)
+              _ -> Nothing
+            !dv' = DV.dvAddPhantom name isDir dv
+            !ie = IE.newCreateEdit (edDocId ed) (dvPath dv) (dvPath dv </> name) isDir restore
+        in noEff (dirScrollInto ed { edDirView = Just dv', edInline = Just ie
+                                   , edStatus = inlineHelp True, edFocus = FEdit })
+  where ed = closeForInline ed0
+
+modInline :: (InlineEdit -> InlineEdit) -> Editor -> Editor
+modInline f ed = case edInline ed of
+  Just ie -> let !ie' = f ie in ed { edInline = Just ie' }
+  Nothing -> ed
+
+-- | Take every placeholder tile away (the active view's and the zipper's),
+-- the selection going back to @restore@ where it was on the placeholder.
+dropPhantoms :: Maybe FilePath -> Editor -> Editor
+dropPhantoms restore ed =
+  let dropDv dv = if isJust (dvPhantom dv) then DV.dvDropPhantom restore dv else dv
+      dropDoc d = case docDirView d of
+        Just dv | isJust (dvPhantom dv) -> d { docDirView = Just (dropDv dv) }
+        _ -> d
+  in ed { edDirView = fmap dropDv (edDirView ed)
+        , edBefore = map dropDoc (edBefore ed), edAfter = map dropDoc (edAfter ed) }
+
+-- | Esc: the edit ends and nothing changes (a new item was never created).
+inlineCancel :: Editor -> Editor
+inlineCancel ed = case edInline ed of
+  Nothing -> ed
+  Just ie -> dirScrollInto (dropPhantoms (ieRestore ie) ed { edInline = Nothing, edStatus = "" })
+
+-- | Enter (or a click elsewhere): commit the name. A name the rules refuse
+-- keeps the field open and says why; the same name again just ends the
+-- edit; otherwise the driver renames or creates ('EffInlineCommit').
+-- @leaving@: the keys went elsewhere, so a refused name ends the edit
+-- (with the reason in the status line) rather than keeping it.
+inlineCommitWith :: Bool -> Editor -> (Editor, [Effect])
+inlineCommitWith leaving ed = case edInline ed of
+  Nothing -> noEff ed
+  Just ie | ieBusy ie -> noEff ed
+  Just ie -> case IE.validateName (IE.ieText ie) of
+    Left why
+      | leaving -> noEff (inlineCancel ed) { edStatus = (if IE.ieIsNew ie then "Nothing created: " else "Not renamed: ") <> why }
+      | otherwise -> noEff (modInline (\i -> i { ieNote = why }) ed) { edStatus = why }
+    Right name -> case ieTarget ie of
+      IE.IERename old
+        | takeFileName old == name -> noEff ed { edInline = Nothing, edStatus = "" }
+        | otherwise ->
+            let !new = takeDirectory old </> name
+            in (modInline (\i -> i { ieBusy = True, ieNote = "" }) ed, [EffInlineCommit (ICRename old new)])
+      IE.IENew ->
+        let !path = ieDir ie </> name
+        in (modInline (\i -> i { ieBusy = True, ieNote = "" }) ed, [EffInlineCommit (ICCreate path (ieIsDir ie))])
+
+inlineCommit :: Editor -> (Editor, [Effect])
+inlineCommit = inlineCommitWith False
+
+-- | Driver callback: the rename or creation was done. The edit ends and the
+-- placeholder goes (the driver re-lists and selects the result).
+inlineCommitted :: Editor -> Editor
+inlineCommitted ed = dropPhantoms Nothing ed { edInline = Nothing }
+
+-- | Driver callback: the rename or creation failed (a name taken, no
+-- permission, a name the file system refuses). The field stays open with
+-- the reason when it is still the one being typed in; an edit the keys
+-- have left ends, and the status says why.
+inlineRefused :: Text -> Editor -> Editor
+inlineRefused why ed = case edInline ed of
+  Nothing -> ed { edStatus = why }
+  Just ie
+    | Just _ <- activeInline ed, edFocus ed == FEdit, isNothing (edCtxMenu ed), isNothing (edDialog ed) ->
+        (modInline (\i -> i { ieBusy = False, ieNote = why }) ed) { edStatus = why }
+    | otherwise ->
+        (inlineCancel ed) { edStatus = (if IE.ieIsNew ie then "Could not create it: " else "Could not rename it: ") <> why }
+
+-- | Keys while a name is edited: typing replaces the selection; the arrows,
+-- Home/End and Ctrl+Left/Right move (Shift extends); Backspace, Delete,
+-- Ctrl+W edit; Ctrl+A selects all; Ctrl+C/X/V are the field's text, never
+-- files; Enter or Tab commits, Esc cancels. Space is a space and letters
+-- are letters (no Quick Look, no type-ahead). Any other key leaves the
+-- field: the name is committed first, then the key does what it does.
+inlineKey :: Key -> InlineEdit -> DirView -> Editor -> (Editor, [Effect])
+inlineKey key ie dv ed = case key of
+  KMouse me -> inlineMouse me ie dv ed
+  KEsc -> noEff (inlineCancel ed)
+  KEnter -> inlineCommit ed
+  KModEnter -> inlineCommit ed
+  KTab -> inlineCommit ed
+  KBackTab -> inlineCommit ed
+  KChar c -> edit (IE.ieInsertText (T.singleton c))
+  KPaste t -> edit (IE.ieInsertText (IE.cleanPaste t))
+  KBackspace -> edit IE.ieBackspace
+  KDelete _ -> edit IE.ieDelete
+  KCtrlChar 'h' -> edit IE.ieDeleteWordLeft
+  KCtrlChar 'w' -> edit IE.ieDeleteWordLeft
+  KCtrlChar 'a' -> edit IE.ieSelectAll
+  KCtrlChar 'v' -> (ed, [EffPaste])
+  KCtrlChar 'c' -> (ed, [EffCopy copied])
+  KCtrlChar 'x' -> (edit' (IE.ieCutSelection . selAllIfNone), [EffCopy copied])
+  KArrow DLeft m | not (hasAlt m) -> edit ((if hasCtrl m then IE.ieWordLeft else IE.ieMoveLeft) (modShift m))
+  KArrow DRight m | not (hasAlt m) -> edit ((if hasCtrl m then IE.ieWordRight else IE.ieMoveRight) (modShift m))
+  KArrow DUp m | not (hasAlt m) -> edit (IE.ieMoveHome (modShift m))
+  KArrow DDown m | not (hasAlt m) -> edit (IE.ieMoveEnd (modShift m))
+  KHome m -> edit (IE.ieMoveHome (modShift m))
+  KEnd m -> edit (IE.ieMoveEnd (modShift m))
+  KFn 2 _ -> edit IE.ieSelectAll
+  KReply _ -> noEff ed
+  KFocus _ -> noEff ed
+  KResize -> noEff ed
+  KUnknown _ -> noEff ed
+  _ -> leaveWith
+  where
+    f = ieField ie
+    copied = let t = IE.ieSelectedText f in if T.null t then IE.iefText f else t
+    selAllIfNone x = if IE.ieHasSelection x then x else IE.ieSelectAll x
+    edit' g = modInline (\i -> i { ieField = g (ieField i), ieNote = "" }) ed { edStatus = inlineHelp (IE.ieIsNew ie) }
+    edit g = noEff (edit' g)
+    leaveWith =
+      let (ed1, effs1) = inlineCommitWith True ed
+      in case edInline ed1 of
+           Just i | not (ieBusy i) -> (ed1, effs1)
+           _ -> let (ed2, effs2) = handleDirViewKey key (fromMaybe dv (edDirView ed1)) ed1
+                in (ed2, effs1 ++ effs2)
+
+-- | The mouse while a name is edited: a click in the field places the
+-- caret (a double click selects the whole name); a press anywhere else
+-- commits the name, as Finder and Explorer do, and then does what it does
+-- (unless the name was refused: the field stays and says why); the wheel
+-- scrolls the grid, the field riding on its tile.
+inlineMouse :: MouseEvent -> InlineEdit -> DirView -> Editor -> (Editor, [Effect])
+inlineMouse me ie dv ed
+  | meButton me `elem` [MBWheelUp, MBWheelDown] = dirViewMouse me dv ed
+  | not (mePressed me) || meDrag me = noEff ed
+  | Just (fr, fc, fw) <- inlineFieldRect ed, meRow me == fr, meCol me >= fc, meCol me < fc + fw, meButton me == MBLeft =
+      if meClicks me >= 2 then noEff (modInline (\i -> i { ieField = IE.ieSelectAll (ieField i) }) ed)
+      else let f = ieField ie
+               s = T.unpack (IE.iefText f)
+               (off, _) = inputWindow fw (IE.iefCur f) s
+               k = off + displayToColS (meCol me - fc) (drop off s)
+           in noEff (modInline (\i -> i { ieField = IE.ieSetCaret k (ieField i) }) ed)
+  | otherwise =
+      let (ed1, effs1) = inlineCommit ed
+      in case edInline ed1 of
+           Just i | not (ieBusy i) -> (ed1, effs1)
+           _ -> let (ed2, effs2) = handleDirViewKey (KMouse me) (fromMaybe dv (edDirView ed1)) ed1
+                in (ed2, effs1 ++ effs2)
+  where
+    -- the character under cell @x@ of a string's cells
+    displayToColS x str = go 0 0 str
+      where
+        go !i !w (c : cs) | w + strCells [c] > x = i
+                          | otherwise = go (i + 1) (w + strCells [c]) cs
+        go i _ [] = i
+
+-- | After every key: an edit whose keys went elsewhere (the explorer, a
+-- terminal, a menu, a dialog, another document, another folder) is
+-- committed, as a click elsewhere commits it; a placeholder with no edit
+-- behind it goes.
+inlineStep :: Editor -> (Editor, [Effect])
+inlineStep ed = case edInline ed of
+  Nothing -> case edDirView ed of
+    Just dv | isJust (dvPhantom dv) -> noEff (dropPhantoms Nothing ed)
+    _ -> noEff ed
+  Just ie
+    | ieBusy ie -> noEff ed
+    | Just _ <- activeInline ed, edFocus ed == FEdit, isNothing (edCtxMenu ed), isNothing (edDialog ed) -> noEff ed
+    | otherwise -> inlineCommitWith True ed
+
+------------------------------------------------------------------------------
+-- Type-ahead (plan 0049, section 5): letters typed in quick succession go to
+-- the first name starting with them; the counts line shows what was typed
+-- until 'typeAheadUs' passes without a key (the driver's kept timer calls
+-- 'typeAheadExpire').
+
+typeAheadKey :: Char -> DirView -> Editor -> (Editor, [Effect])
+typeAheadKey c dv ed =
+  let prev = maybe "" taText (activeTypeAhead ed)
+      typed = T.takeEnd 64 (T.snoc prev c)
+      !gen = edTypeAheadGen ed + 1
+      dv0 = DV.dvClearMarks dv
+      (dv', ok) = case DV.dvTypeAheadText typed dv0 of
+        Just d -> (d, True)
+        Nothing -> (dv0, False)
+      !ta = TypeAhead (edDocId ed) (T.copy typed) ok
+  in syncExplorerToDir (dirScrollInto ed { edDirView = Just dv', edTypeAhead = Just ta, edTypeAheadGen = gen })
+
+-- | The driver's timer for type-ahead generation @gen@ fired: the typed
+-- text is forgotten (and leaves the counts line) unless a newer key came.
+typeAheadExpire :: Int -> Editor -> Editor
+typeAheadExpire gen ed
+  | gen == edTypeAheadGen ed, isJust (edTypeAhead ed) = ed { edTypeAhead = Nothing }
+  | otherwise = ed
+
+-- | Does this key end a type-ahead (anything but a letter, a reply or
+-- pointer motion)?
+endsTypeAhead :: Key -> Bool
+endsTypeAhead k = case k of
+  KChar _ -> False
+  KReply _ -> False
+  KFocus _ -> False
+  KResize -> False
+  KUnknown _ -> False
+  KMouse me -> mePressed me && not (meDrag me)
+  _ -> True
+
+------------------------------------------------------------------------------
+-- Git status badges (plan 0049, section 5): the driver runs @git status@
+-- for the folder in front ("Cmedit.GitStatus") and folds the answer in.
+
+-- | A status for @path@ landed: every folder view showing it takes it.
+gitLanded :: FilePath -> GitResult -> Editor -> Editor
+gitLanded path res ed =
+  let gm = case res of
+        GitOk m -> Just m
+        _ -> Nothing
+      upd dv = DV.dvSetGit path gm dv
+      updDoc d = d { docDirView = fmap upd (docDirView d) }
+  in ed { edDirView = fmap upd (edDirView ed)
+        , edBefore = map updDoc (edBefore ed), edAfter = map updDoc (edAfter ed) }
+
+-- | Forget every view's badges (the setting was turned off).
+clearGitMarks :: Editor -> Editor
+clearGitMarks ed =
+  let upd dv = if isJust (dvGit dv) then dv { dvGit = Nothing, dvSeq = dvSeq dv + 1 } else dv
+      updDoc d = d { docDirView = fmap upd (docDirView d) }
+  in ed { edDirView = fmap upd (edDirView ed)
+        , edBefore = map updDoc (edBefore ed), edAfter = map updDoc (edAfter ed) }
+
+-- | The folder whose git status the driver should have: the folder view in
+-- front, listed and not searching, while the setting is on.
+gitWant :: Editor -> Maybe FilePath
+gitWant ed = do
+  guard (cfgFolderGit (edConfig ed))
+  dv <- edDirView ed
+  guard (dvLoaded dv)
+  pure (dvPath dv)
+
 -- | The folder view's function keys, for its fields too: F5 refreshes, F2
 -- renames the selected tile, Shift+F10 is its context menu.
 dirFnKey :: Key -> (DirView, Editor) -> Maybe (Editor, [Effect])
 dirFnKey key (dv, ed) = case key of
   KFn 5 _ -> Just (ed, [EffDirViewList (dvPath dv) False])
-  KFn 2 _ -> Just (noEff (opsRenamePrompt (fromDir ed)))
+  KFn 2 _ -> Just (inlineRenameStart (fromDir ed))
   KFn 10 m | modShift m -> Just (noEff (dirCtxAtSel dv ed))
   _ -> Nothing
 
@@ -5025,15 +5361,15 @@ dirCtxEntries ed dv onTile
           ++ [ CtxItem "Reload from Disk" "" CxReload | isJust (fileMarkFor ed (dePath e)) ]
           ++ [ CtxSep ] ++ clipItems ++ pasteHere
           ++ [ CtxSep ]
-          ++ [ CtxItem "New File or Folder\x2026" "Ins" CxNew | not (DV.dvSearching dv) ]
+          ++ (if DV.dvSearching dv then [] else newItems)
           ++ [ CtxItem "Rename\x2026" "F2" CxRename
              , CtxItem "Duplicate" "" CxDuplicate
              , CtxItem "Delete\x2026" "Del" CxDelete
              , CtxSep ] ++ xferGroup ed True Nothing ++ copyItems
       _ ->
           cancelItems ++ pasteHere ++ [ CtxSep | hasClip ] ++
-          [ CtxItem "New File or Folder\x2026" "Ins" CxNew
-          , CtxItem "Refresh" "F5" CxRefresh
+          newItems ++
+          [ CtxItem "Refresh" "F5" CxRefresh
           , CtxItem (if dvShowHidden dv then "Hide Hidden Files" else "Show Hidden Files") "." CxToggleHidden
           , CtxItem "Search in Folder\x2026" "/" CxSearchFolder
           , CtxItem "Go to Folder\x2026" "Ctrl+L" (CxAction MAGoToLine)
@@ -5057,6 +5393,9 @@ dirCtxEntries ed dv onTile
     pasteHere = [ CtxItem "Paste" "Ctrl+V" CxFilePaste | hasClip ]
     pasteInto = [ CtxItem "Paste into Folder" "" CxFilePasteInto | hasClip ]
     cancelItems = workCancelItems ed
+    -- named in place (plan 0049, section 5); a folder tile's own menu keeps
+    -- the dialog, which creates inside that folder
+    newItems = [ CtxItem "New File" "Ins" CxNewFile, CtxItem "New Folder" "Ctrl+Shift+N" CxNewFolder ]
 
 ------------------------------------------------------------------------------
 -- File transfer over the tty (kitty's OSC 5113, plan 0050). The sessions run
@@ -5238,7 +5577,9 @@ runDirCtxAction act dv ed0 =
                           Just k  -> runAction MARevert (switchToFile k ed)
                           Nothing -> noEff ed { edStatus = "Not open: nothing to reload" }
        CxNew         -> noEff (opsNewPrompt ed { edDirCtxTile = onTile })
-       CxRename      -> noEff (opsRenamePrompt ed)
+       CxNewFile     -> inlineNewStart False ed
+       CxNewFolder   -> inlineNewStart True ed
+       CxRename      -> inlineRenameStart ed
        CxDelete      -> noEff (opsDeletePrompt ed)
        CxDuplicate
          | multi     -> noEff ed { edStatus = "Select a single file to duplicate" }

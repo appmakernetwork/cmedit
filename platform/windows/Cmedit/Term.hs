@@ -87,7 +87,8 @@ import qualified Data.ByteString.Internal as BSI
 import qualified Data.ByteString.Unsafe as BU
 import Data.Char (isAlpha)
 import Data.List (isPrefixOf)
-import Foreign.C.String (CWString, withCWString)
+import Foreign.C.String (CWString, withCWString, peekCWStringLen)
+import Foreign.Marshal.Array (allocaArray)
 import Foreign.C.Types (CInt(..))
 import Foreign.Marshal.Alloc (alloca, allocaBytes)
 import Foreign.Ptr (FunPtr, Ptr, castPtr, nullPtr, plusPtr)
@@ -137,6 +138,8 @@ foreign import ccall safe "RemoveDirectoryW"
   c_RemoveDirectoryW :: CWString -> IO CInt
 foreign import ccall safe "MoveFileExW"
   c_MoveFileExW :: CWString -> CWString -> DWORD -> IO CInt
+foreign import ccall unsafe "GetFullPathNameW"
+  c_GetFullPathNameW :: CWString -> DWORD -> CWString -> Ptr CWString -> IO DWORD
 foreign import ccall safe "GetFileAttributesW"
   c_GetFileAttributesW :: CWString -> IO DWORD
 -- (the RTS keeps a thread's last error across its own switches)
@@ -343,7 +346,7 @@ invalidHandle = nullPtr `plusPtr` (-1)
 
 -- | Open a regular file (a disk file) to read.
 rawOpenRead :: FilePath -> IO RawFile
-rawOpenRead path = withCWString (winLongPath path) $ \p -> do
+rawOpenRead path = withLongPath path $ \p -> do
   -- GENERIC_READ; share read, write and delete; OPEN_EXISTING;
   -- FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN
   h <- c_CreateFileW p 0x80000000 7 nullPtr 3 0x08000080 nullPtr
@@ -355,7 +358,7 @@ rawOpenRead path = withCWString (winLongPath path) $ \p -> do
 
 -- | Create a new file to write; fails if the name is taken.
 rawCreateNew :: FilePath -> IO RawFile
-rawCreateNew path = withCWString (winLongPath path) $ \p -> do
+rawCreateNew path = withLongPath path $ \p -> do
   -- GENERIC_WRITE; share read; CREATE_NEW; FILE_ATTRIBUTE_NORMAL
   h <- c_CreateFileW p 0x40000000 1 nullPtr 1 0x80 nullPtr
   if h == invalidHandle then winError "rawCreateNew" (Just path) else pure (RawFile h)
@@ -388,7 +391,7 @@ rawClose (RawFile h) = do
 -- | Delete a file or a symbolic link (a directory link or junction too,
 -- as itself: never what it points to).
 removeFileSafe :: FilePath -> IO ()
-removeFileSafe path = withCWString (winLongPath path) $ \p -> do
+removeFileSafe path = withLongPath path $ \p -> do
   ok <- c_DeleteFileW p
   when (ok == 0) $ do
     code <- c_GetLastError
@@ -401,7 +404,7 @@ removeFileSafe path = withCWString (winLongPath path) $ \p -> do
 
 -- | Delete an empty folder.
 removeDirSafe :: FilePath -> IO ()
-removeDirSafe path = withCWString (winLongPath path) $ \p -> do
+removeDirSafe path = withLongPath path $ \p -> do
   ok <- c_RemoveDirectoryW p
   when (ok == 0) (winError "removeDirectory" (Just path))
 
@@ -410,19 +413,41 @@ removeDirSafe path = withCWString (winLongPath path) $ \p -> do
 -- drives it fails with an 'UnsupportedOperation' error.
 renamePathSafe :: FilePath -> FilePath -> IO ()
 renamePathSafe from to =
-  withCWString (winLongPath from) $ \f -> withCWString (winLongPath to) $ \t -> do
+  withLongPath from $ \f -> withLongPath to $ \t -> do
     ok <- c_MoveFileExW f t 1
     when (ok == 0) (winError "renamePath" (Just from))
 
--- Past MAX_PATH a path needs the extended-length prefix (as
--- "System.Directory" adds it).
-winLongPath :: FilePath -> FilePath
+-- | A path as the wide-character calls take it. Past MAX_PATH a path needs
+-- the extended-length prefix (as "System.Directory" adds it), and a
+-- prefixed path is taken literally: no relative parts, no forward slashes,
+-- no @.@ or @..@. So it is made absolute and normal first
+-- ('GetFullPathNameW', the same rules the calls apply to a short path),
+-- and only then prefixed. A path already prefixed (@\\?\@) or naming a
+-- device (@\\.\@) is left as it is.
+withLongPath :: FilePath -> (CWString -> IO a) -> IO a
+withLongPath p act = winLongPath p >>= \lp -> withCWString lp act
+
+winLongPath :: FilePath -> IO FilePath
 winLongPath p
-  | length p < 248 || "\\\\?\\" `isPrefixOf` p = p
-  | (d : ':' : c : _) <- p, isAlpha d, c `elem` ("\\/" :: String) = "\\\\?\\" ++ map back p
-  | ('\\' : '\\' : rest) <- p = "\\\\?\\UNC\\" ++ map back rest
-  | otherwise = p
-  where back c = if c == '/' then '\\' else c
+  | "\\\\?\\" `isPrefixOf` p || "\\\\.\\" `isPrefixOf` p = pure p
+  | otherwise = do
+      full <- fullPathName p
+      pure $ if utf16Len full < 248 then full else case full of
+        (d : ':' : '\\' : _) | isAlpha d -> "\\\\?\\" ++ full
+        ('\\' : '\\' : rest) -> "\\\\?\\UNC\\" ++ rest
+        _ -> full
+  where
+    utf16Len = sum . map (\c -> if fromEnum c > 0xFFFF then 2 else 1 :: Int)
+
+-- | 'GetFullPathNameW': the absolute, normalised form of a path (no file
+-- system access). The path itself when the call fails.
+fullPathName :: FilePath -> IO FilePath
+fullPathName p = withCWString p $ \cp -> do
+  n <- c_GetFullPathNameW cp 0 nullPtr nullPtr
+  if n == 0 then pure p else
+    allocaArray (fromIntegral n + 1) $ \buf -> do
+      m <- c_GetFullPathNameW cp (n + 1) buf nullPtr
+      if m == 0 || m > n then pure p else peekCWStringLen (buf, fromIntegral m)
 
 winError :: String -> Maybe FilePath -> IO a
 winError loc path = c_GetLastError >>= \code -> winErrorCode code loc path
@@ -444,7 +469,9 @@ winErrorCode code loc path = ioError (IOError Nothing ty loc msg Nothing path)
       112 -> (ResourceExhausted, "the disk is full")
       145 -> (UnsatisfiedConstraints, "the folder is not empty")
       183 -> (AlreadyExists, "already exists")
+      123 -> (InvalidArgument, "the name is not valid")
       206 -> (InvalidArgument, "the name is too long")
+      267 -> (InappropriateType, "not a folder")
       _   -> (OtherError, "Windows error " ++ show code)
 
 -- | Restrict a path to its owner. A no-op here: Windows has no POSIX mode

@@ -178,6 +178,7 @@ data Config = Config
   , cfgTheme          :: !ThemeName
   , cfgPagedView      :: !Bool   -- ^ Offer the read-only paged view for files too large to load, instead of refusing them.
   , cfgFolderView     :: !Bool   -- ^ Opening a folder also shows it as a graphical folder view (icons and thumbnails), where the terminal draws pixels (plan 0047).
+  , cfgFolderGit :: !Bool -- ^ Git status badges on the folder view's tiles in a work tree (plan 0049, section 5; default on).
   , cfgFolderFollowTerm :: !Bool -- ^ A @cd@ in the terminal panel's shell moves the folder view in front to that folder (plan 0049, section 3; default off).
   , cfgFolderFont     :: !Bool   -- ^ The folder view sets its labels and context menu in CMeDit Fine, the editor's own reading face, as pictures (True); or in the terminal's font and cell menu.
   , cfgSvgPicture     :: !Bool   -- ^ @svg-view = picture@: open an SVG as its picture (Alt+T shows the source); @source@ opens the markup.
@@ -216,6 +217,7 @@ defaultConfig = Config
   , cfgPagedView      = True
   , cfgFolderView     = True
   , cfgFolderFont     = True
+  , cfgFolderGit = True
   , cfgFolderFollowTerm = False
   , cfgSvgPicture     = True
   , cfgPdfView        = PageViewAuto
@@ -294,6 +296,7 @@ applyKey key val cfg = case key of
   "paged-view" -> boolKey (\b -> cfg { cfgPagedView = b })
   "folder-view" -> boolKey (\b -> cfg { cfgFolderView = b })
   "folder-follow-terminal" -> boolKey (\b -> cfg { cfgFolderFollowTerm = b })
+  "folder-git" -> boolKey (\b -> cfg { cfgFolderGit = b })
   "folder-font" -> case map toLower val of
     "fine" -> Right cfg { cfgFolderFont = True }
     "cmedit-fine" -> Right cfg { cfgFolderFont = True }
@@ -417,6 +420,11 @@ configKeysHelp =
   , "                     Set the folder view's file names and context menu in"
   , "                     CMeDit Fine, the editor's own reading face, drawn as"
   , "                     pixels (default), or in the terminal's font and cell menu."
+  , "folder-git = BOOL     In a git work tree, badge the folder view's tiles with"
+  , "                     their status: modified, staged, untracked, conflicted"
+  , "                     (a dot on a folder with changes inside), ignored ones"
+  , "                     dimmed (default true; runs git status in the"
+  , "                     background)."
   , "folder-follow-terminal = BOOL"
   , "                     When the terminal panel's shell changes directory"
   , "                     (cd) on this machine, the folder view in front goes"
@@ -501,6 +509,7 @@ configFields =
   , ("folder-view",              renderBool . cfgFolderView)
   , ("folder-font",              \c -> if cfgFolderFont c then "fine" else "terminal")
   , ("folder-follow-terminal",   renderBool . cfgFolderFollowTerm)
+  , ("folder-git",               renderBool . cfgFolderGit)
   , ("svg-view",                 \c -> if cfgSvgPicture c then "picture" else "source")
   , ("pdf-view",                 \c -> case cfgPdfView c of
                                          PageViewAuto -> "auto"; PageViewPage -> "page"; PageViewReflow -> "reflow")

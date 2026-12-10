@@ -1,8 +1,10 @@
 # 0049: Folder view flow
 
 **Status:** in progress. Section 1 (moving files) and section 3
-(navigation, with its review fixes) and section 4a (Quick Look and
-document thumbnails) are built, and plan 0050 (kitty file
+(navigation, with its review fixes), section 4a (Quick Look and
+document thumbnails) and section 5 (polish: naming in place, git badges,
+the type-ahead display, and the review fixes after the merges) are built,
+and plan 0050 (kitty file
 transfer) is merged beside them: how Esc, the hint bar, the context menus
 and quitting share the work between a move or copy and a transfer is in
 plan 0050, "Living with plan 0049", and `folder-view.md`, "Esc and quit
@@ -713,3 +715,166 @@ The longest gap fell to 20–26 ms; the page's scene time did not move
 - The picture is unplaced, not cut, when a menu-bar dropdown overlaps
   it.
 - Mini pages are for prose; code keeps its language icon by choice.
+
+## Section 5: polish
+
+### Goal
+
+Three things a file manager is expected to do that the folder view did
+not: rename and name new items in place (not in a dialog), show git status
+on the tiles, and show what type-ahead has gathered. Then the review's
+should-fix items and nits from the merges (below).
+
+### What was built
+
+- **Naming in place** (`Cmedit.InlineEdit`, pure and cold). F2 / Rename…,
+  Ins / New File and Ctrl+Shift+N / New Folder turn the tile's label into
+  a field (`inlineFieldRect`, shared by Render, the mouse and the caret;
+  the picture label of that tile is not placed meanwhile). A file's stem
+  is selected, a folder's whole name; a new item is a placeholder tile in
+  the model (`dvPhantom`, sorted in among its kind) with `untitled.txt` /
+  `New Folder` (numbered when taken), created only when committed, so Esc
+  leaves nothing. The field has a word-wise caret, Shift selections,
+  Ctrl+A, Ctrl+V as text (control characters dropped), Ctrl+C/X of the
+  field's text, Backspace/Delete/Ctrl+W; Enter, Tab, a click outside or
+  any key that leaves commit; Esc cancels, before everything else Esc
+  does. Names are checked (`validateNameFor`: empty, blank, `.`/`..`,
+  control characters, `/`, 255 UTF-8 bytes; on Windows also `\:*?"<>|`, a
+  trailing dot or space, reserved device names), then the driver
+  (`EffInlineCommit`) refuses a taken name by `lstat` (a case-only rename
+  is allowed), renames with `renamePathSafe` or creates with
+  `createDirectory` / `rawCreateNew` (`O_EXCL`). A refusal (rule or
+  driver: "that name is taken", "permission denied", ...) keeps the field
+  open with the reason in the counts line; an edit whose keys went
+  elsewhere ends and the status says why. Success re-lists, selects,
+  reveals in the explorer and retargets open documents (`renamePaths`,
+  so the nav history, the file clipboard's paths and the explorer agree).
+- **Git badges** (`Cmedit.GitStatus`, cold; `folder-git = on|off`, a
+  Settings row). A `JGit` job per request (latest wins) runs `git status
+  --porcelain=v1 -z --ignored=matching` in the folder with no optional
+  locks and no fsmonitor, git's environment overrides removed, output
+  capped at 8 MiB and time at 5 s; nothing runs outside a work tree
+  (`findRepoRoot`) or without git. Requests are keyed by folder, listing
+  generation and a bump counter (saves; the index's mtime moving, seen by
+  the freshness poll), so refreshes, file operations, saves and git
+  commands elsewhere re-run it; stale answers are dropped. Records map onto
+  tiles (`gitMarksFor`): own state, else the highest state inside a folder
+  (ignored inside does not count), else, inside an untracked or ignored
+  folder, every tile. Pictures: a disc with a rim and letter (a dot for a
+  folder's inside) composited at the picture's bottom-right
+  (`Icons.badgeImage`, `PicBadge` in the picture key; kitty uploads one
+  picture per icon and badge, sixel re-sends what changed); cells: a
+  coloured letter in the label row's margin; ignored tiles dimmed.
+  Colours from `resolvedTheme`.
+- **Type-ahead display.** The typed text (`edTypeAhead`, up to 64
+  characters, copied) shows in the counts line as "Go to: …" (with "(no
+  name starts with that)" when nothing matches) and clears a second after
+  the last letter: a kept timer per generation (`typeAheadDue`,
+  `TypeAheadTick`, `typeAheadExpire`), so a stream of other events does
+  not postpone it. While it runs `.`, `+`, `=` and `-` are part of the
+  name; Space stays Quick Look and `/` the search.
+
+### Decisions
+
+- The edit is global state tied to a document and folder (as Quick Look
+  is), not part of `DirView`: one field at a time, and leaving the
+  document or folder commits it (`inlineStep`).
+- The placeholder is part of the model so geometry, hit-testing, the
+  overlay and scrolling need no special case; it is never on disk.
+- Click elsewhere commits (Finder, Explorer); a name the rules refuse at
+  that moment cancels with the reason rather than trapping the keys.
+- A new file is selected, not opened (the explorer's dialog opens it; in a
+  grid of files the next thing is usually another name).
+- The explorer keeps its dialogs for rename and new items (out of scope);
+  a search hit (another folder) renames with the dialog; the folder tile's
+  menu keeps "New File or Folder…" (it creates inside that folder).
+- Git badges are in the picture key rather than a separate placement: one
+  placement per tile, no z-order or occlusion cases, and kitty's upload
+  cache already shares identical pictures.
+- No status-bar git summary: status totals belong to section 4b.
+
+### Tests
+
+- `FolderPolishSpec` (new, 98 checks): the field model (stem, wide
+  names, cut, paste cleaning, word moves), name rules (POSIX and Windows,
+  byte limit counted in UTF-8), suggested names; the hub's state machine
+  (F2 file/folder selection, commit, cancel, unchanged name, refused name,
+  busy until the driver answers, refusal and success callbacks, Ins
+  placeholder and Esc, create on Enter, Ctrl+Shift+N sort position, click
+  elsewhere commits, F5 commits then refreshes, Space types a space, the
+  edited tile's cell and pixel labels, Ctrl+V); porcelain parsing (renames
+  with two paths, spaces, newlines, an unfinished last record),
+  classification, root-relative mapping (subfolder, aggregate, own record
+  winning, ignored inside not counting, whole untracked folder); badges
+  landing, dropped for another folder, off in the settings, drawn in cells;
+  type-ahead (narrowing, display, expiry by generation, no match, ended by
+  another key, Space still Quick Look, a dot continuing a name). `DirViewSpec`'s
+  context-menu checks now expect the inline rename and New File.
+- PTY (`pty_folderview.py`): `inline_rename` and `inline_rename_sixel`
+  (rename, cancel, taken name refused with the field kept, Ins creates
+  only on Enter, Ctrl+Shift+N + Esc creates nothing, the empty grid's New
+  Folder), `inline_fine` (CMeDit Fine labels: the field in cells over the
+  picture label), `git_badges` (kitty: modified, staged, untracked,
+  ignored and a folder with a change inside each get their own picture,
+  two clean files share one; `git add` in another process re-badges within
+  the poll) and `git_badges_sixel` (the tile is re-sent; no stray pixels),
+  `typeahead` ("Go to: no", cleared after the pause, notes.md selected).
+  The scratch repository is under `~/.cache/cmedit-work/p49/s5`.
+
+### Left out / known limitations
+
+- No inline rename in the explorer, and no multi-tile rename.
+- Git: submodules show as their folder's record only; a repository whose
+  status takes over 5 s shows no badges (the run is stopped, and "git took
+  too long" is not surfaced); output past 8 MiB keeps the badges read so
+  far; renames show the new name's state only.
+- The type-ahead window (1 s) is fixed, not a setting.
+
+## Review fixes after the merges
+
+From the integration review of the merges (sections 1, 3, 4a and plan
+0050) and the safe-call rework; each is fixed and, where it can be, tested.
+
+- **"Esc Stop" shown when Esc would not stop.** One predicate now:
+  `workEscContext` (no dialog, context menu, breadcrumb list, completion,
+  file drag; the grid holding the keys with no marks, search, path field,
+  Quick Look or name edit; or the explorer). `fileOpEscStops` (grid and
+  explorer hint rows, the explorer's Esc, the grid's Esc chain) and
+  `xferEscCancels` are built on it, and `workCancelItems` labels a row
+  `Esc` only when that predicate holds for the editor with the menu
+  closed, so never while already stopping or when marks or a search would
+  take the Esc first.
+- **Transfer receive wrote through a Handle.** `XferEngine` now creates the
+  part with `rawCreateNew` (`O_EXCL`, 0666 less the umask, as before) on
+  the first free `FileCopy.tempName`, writes with `rawWrite`, and closes
+  once (a failed close fails the file); create and cleanup are masked
+  together.
+- **Exit not strictly bounded for the transfer job.** `xferShutdown`'s
+  kill runs on a forked thread and the exit waits for it at most
+  `xferKillWaitUs` (0.5 s).
+- **fd leak window in the download's open.** `rawOpenRead` up to its
+  `finally` is masked (the body runs restored).
+- **`leafCopy` could delete a file it did not create.** A `created` flag,
+  set masked with the exclusive create (file or link), gates the discard.
+- **`removeTreeSafe` hid the real error.** An entry whose `lstat` fails
+  for anything but "gone" stops the delete with that error (test:
+  `FolderPolishSpec`, a folder that can be listed but not searched reports
+  a permission error, not "not empty").
+- **Windows long paths.** `withLongPath` normalises with
+  `GetFullPathNameW` (relative parts, `/`, `.`/`..`) before adding
+  `\\?\`; `\\?\` and `\\.\` paths are left alone.
+  `ERROR_INVALID_NAME` (123) and `ERROR_DIRECTORY` (267) map to
+  `InvalidArgument` "the name is not valid" and `InappropriateType` "not a
+  folder". (`make windows-check`; no Windows run.)
+- **32-bit large files.** `cbits/cmedit_term.c` defines
+  `_FILE_OFFSET_BITS 64` before its includes.
+- **Shared slow-unlink shim.** `pty_folderview.py`'s `build_slow_shim`
+  compiles into the scenario's own scratch home.
+- **Flaky "pty: 128 KiB ptyWrite arrives intact".** The shell prints a
+  marker after `stty raw -echo`; the test waits for it (5 s bound) before
+  writing, and still compares every byte.
+- **A pre-filled dialog opened by mouse lost "first key replaces".** The
+  dialog dispatch no longer ends the window on events nobody pressed
+  (`passiveEvent`: mouse releases and plain motion, the wheel, focus,
+  resize, terminal replies), which covers every pre-filled dialog (test:
+  a release and a motion, then a letter, replace the Find term).

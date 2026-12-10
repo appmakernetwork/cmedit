@@ -61,7 +61,7 @@ module Cmedit.FileCopy
   , maxTempNameBytes
   ) where
 
-import Control.Exception (Exception, SomeException, SomeAsyncException, IOException, fromException, toException, throwIO, try, mask, uninterruptibleMask_)
+import Control.Exception (Exception, SomeException, SomeAsyncException, IOException, fromException, toException, throwIO, try, mask, mask_, uninterruptibleMask_)
 import Control.Monad (forM, forM_, unless, when)
 import qualified Data.ByteString as BS
 import Data.Char (toLower)
@@ -271,35 +271,46 @@ copyDirContents env prog report root src dst = do
              | otherwise -> pure [(s, reason e)]
 
 -- 'copyLeaf' to a part name, removing the part on any failure or
--- cancellation, except one it never created ('PartTaken').
+-- cancellation, but only one it created: a failure before the exclusive
+-- create (the source unreadable, not a regular file, the name taken:
+-- 'PartTaken') leaves whatever is under that name alone, as it may be
+-- another program's.
 leafCopy :: OpEnv -> IORef Progress -> IO () -> FilePath -> FilePath -> IO ()
 leafCopy env prog report src part = mask $ \restore -> do
-  r <- try (restore (copyLeaf env prog report src part))
+  created <- newIORef False
+  r <- try (restore (copyLeaf env prog report created src part))
   case r of
     Left e
       | Just PartTaken <- fromException e -> throwIO (StepFail "its temporary name was taken meanwhile")
-      | otherwise -> uninterruptibleMask_ (discard env part) >> throwIO (e :: SomeException)
+      | otherwise -> do
+          made <- readIORef created
+          when made $ uninterruptibleMask_ (discard env part)
+          throwIO (e :: SomeException)
     Right () -> pure ()
 
 -- A symbolic link (as a link), or a regular file's bytes, mode and mtime,
 -- at @part@, which it creates (exclusively: 'PartTaken' if the name is
 -- taken). Anything else (a pipe, a device) is refused: reading one could
 -- block or never end.
-copyLeaf :: OpEnv -> IORef Progress -> IO () -> FilePath -> FilePath -> IO ()
-copyLeaf env prog report src part = do
+-- @created@ is set the moment the part exists (masked with the create, so
+-- a kill cannot fall between them).
+copyLeaf :: OpEnv -> IORef Progress -> IO () -> IORef Bool -> FilePath -> FilePath -> IO ()
+copyLeaf env prog report created src part = do
   link <- pathIsSymbolicLink src
   if link
     then do
       target <- getSymbolicLinkTarget src
       toDir <- either (const False) id <$> trySync (doesDirectoryExist src)
-      exclusive (if toDir then createDirectoryLink target part else createFileLink target part)
+      mask_ $ do
+        exclusive (if toDir then createDirectoryLink target part else createFileLink target part)
+        writeIORef created True
     else do
       st <- entryOf src
       case st of
         Just (EntryFile _) -> pure ()
         _ -> throwIO (StepFail "not a regular file")
       withRaw (rawOpenRead src) $ \hi ->
-        withRaw (exclusive (rawCreateNew part)) $ \ho -> do
+        withRaw (exclusive (rawCreateNew part) <* writeIORef created True) $ \ho -> do
           -- the mode first, so the bytes are never readable more widely
           -- than the original's (Windows: after, as its read-only
           -- attribute could refuse the writes)
@@ -575,7 +586,9 @@ deleteOnePath path = do
 -- | Delete a folder and everything in it with the safe calls (what
 -- 'removeDirectoryRecursive' does, without its unsafe ones). A symbolic
 -- link inside is unlinked as itself, never followed; an entry that
--- vanishes meanwhile is no failure; the first real failure stops it.
+-- vanishes meanwhile is no failure; the first real failure stops it, and
+-- is what is reported (an entry that cannot even be looked at says why,
+-- rather than the folder later being "not empty").
 removeTreeSafe :: FilePath -> IO ()
 removeTreeSafe dir = do
   names <- listDirectory dir
@@ -583,7 +596,12 @@ removeTreeSafe dir = do
     let p = dir </> n
     st <- entryOf p
     case st of
-      Nothing -> pure ()
+      Nothing -> do
+        -- 'statEntry' says Nothing for any failure: ask again for the reason
+        r <- try (pathIsSymbolicLink p)
+        case r of
+          Left e | not (isDoesNotExistError e) -> throwIO e
+          _ -> pure ()
       Just EntryDir -> removeTreeSafe p
       Just _ -> do
         r <- try (removeFileSafe p)

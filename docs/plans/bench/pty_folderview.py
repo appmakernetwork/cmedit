@@ -112,6 +112,29 @@ Quick Look and document thumbnails (plan 0049, section 4a):
   doc_thumbs_sixel: the same on sixel: the document tiles are re-sent once
      their thumbnails land and no sixel pixels are outside the grid.
 
+Polish (plan 0049, section 5):
+
+  inline_rename / inline_rename_sixel: F2 on notes.md puts its name in a
+     field in the label row, the stem selected; typing "readme" and Enter
+     renames it on disk (readme.md, the tile and the status follow); F2,
+     typing and Esc changes nothing; renaming onto small.png is refused
+     ("that name is taken", the field stays, both files untouched); Ins
+     shows a placeholder untitled.txt and Enter creates todo.txt only then;
+     Esc on a new folder (Ctrl+Shift+N) creates nothing; the empty grid's
+     menu New Folder, "build", Enter creates the folder.
+  inline_fine: kitty with CMeDit Fine labels (pictures): F2 draws the
+     field in cells over the label (the name appears as text, which it
+     never is otherwise) and Enter takes it away again.
+  git_badges / git_badges_sixel: a scratch repository (under
+     ~/.cache/cmedit-work/p49/s5): a modified, a staged, an untracked file,
+     a folder with a change inside and an ignored file each get a picture
+     of their own (kitty: image ids differ from a clean file's, two clean
+     files share theirs); `git add` in another program moves the untracked
+     file's badge within the freshness poll (a new picture; sixel: the tile
+     is re-sent).
+  typeahead: typing "no" selects notes.md and the counts line says
+     "Go to: no"; a second later it is back to the counts.
+
 Scenarios that find tiles by their label text run with folder-font =
 terminal; with CMeDit Fine the labels are pictures.
 
@@ -1482,10 +1505,12 @@ int ftruncate(int fd, off_t len)
 '''
 
 
-def build_slow_shim():
-    """Compile SLOW_SHIM; None without a C compiler."""
+def build_slow_shim(out_dir):
+    """Compile SLOW_SHIM into out_dir (the run's own scratch directory, so
+    two runs never overwrite each other's library); None without a C
+    compiler."""
     import subprocess
-    out_dir = os.path.join(WORK, "slow-shim")
+    out_dir = os.path.join(out_dir, "slow-shim")
     os.makedirs(out_dir, exist_ok=True)
     src = os.path.join(out_dir, "slow_shim.c")
     lib = os.path.join(out_dir, "slow_shim.so")
@@ -1513,11 +1538,12 @@ def start_copy_of(s, name):
 def scenario_slow_unlink():
     """See the module docstring: the editor answers while a slow unlink of
     a cancelled copy's part runs, and parts are never truncated."""
-    shim = build_slow_shim()
+    home = new_home()
+    shim = build_slow_shim(home)
     if shim is None:
+        shutil.rmtree(home, ignore_errors=True)
         print("  SKIP: no C compiler for the LD_PRELOAD shim")
         return
-    home = new_home()
     s = None
     log = os.path.join(home, "ftruncate.log")
     saved = {k: os.environ.get(k) for k in ("LD_PRELOAD", "CMEDIT_SLOW_MATCH", "CMEDIT_SLOW_MS", "CMEDIT_SLOW_LOG")}
@@ -1572,6 +1598,281 @@ def scenario_slow_unlink():
         check(not trunc, "part files were truncated: %r" % trunc[:200])
         print("  answered %s s after Esc; cancelled %s s after (3 s unlink); exit %.2f s"
               % ("/".join("%.2f" % a for a, _ in lens), "/".join("%.2f" % c for _, c in lens), t_exit))
+    except Exception:
+        if s:
+            dump(s)
+        raise
+    finally:
+        if s:
+            s.close()
+        shutil.rmtree(home, ignore_errors=True)
+
+
+# ------------------------------------------------ polish (plan 0049 §5)
+
+F2 = b"\x1bOQ"
+INS = b"\x1b[2~"
+CTRL_SHIFT_N = b"\x1b[110;6u"
+S5 = os.path.join(WORK, "p49", "s5")
+
+
+def counts_line(s):
+    """The folder view's counts line (the row under its header)."""
+    return "".join(s.screen.grid[2])
+
+
+def scenario_inline_rename(reply=None, label="kitty"):
+    home = new_home()
+    s = None
+    try:
+        d = fo_folder(home)
+        s = fo_start(home, d, reply)
+        click_at(s, tile_label(s, "notes.md"))
+        ie.wait_quiet(s, 0.3)
+        key(s, F2, 0.3)
+        check(s.until(lambda: "Enter renames" in status(s), 3), "F2 did not start a rename: %r" % status(s).strip())
+        s.type("readme")
+        check(s.until(lambda: tile_label(s, "readme.md"), 3), "typing did not replace the stem in the field")
+        key(s, ENTER, 0.4)
+        check(s.until(lambda: os.path.exists(os.path.join(d, "readme.md")), 5), "Enter did not rename the file")
+        check(not os.path.exists(os.path.join(d, "notes.md")), "notes.md is still there")
+        check(s.until(lambda: "Renamed to readme.md" in status(s), 3), "no 'Renamed' status: %r" % status(s).strip())
+        ie.wait_quiet(s, 0.3)
+        # F2, typing, Esc: nothing changes
+        key(s, F2, 0.3)
+        s.type("zzz")
+        key(s, ESC, 0.4)
+        check(not os.path.exists(os.path.join(d, "zzz.md")) and os.path.exists(os.path.join(d, "readme.md")),
+              "Esc renamed the file")
+        check(s.until(lambda: tile_label(s, "readme.md") and not tile_label(s, "zzz.md"), 3),
+              "Esc did not put the name back")
+        # a taken name is refused and the field stays
+        key(s, F2, 0.3)
+        key(s, b"\x01", 0.1)                      # Ctrl+A: the whole name
+        s.type("small.png")
+        key(s, ENTER, 0.5)
+        check(s.until(lambda: "taken" in counts_line(s) or "taken" in status(s), 3),
+              "a taken name was not refused: %r / %r" % (counts_line(s).strip(), status(s).strip()))
+        check("Enter renames" in status(s) or "taken" in status(s), "the field closed after the refusal")
+        check(os.path.exists(os.path.join(d, "readme.md")) and os.path.getsize(os.path.join(d, "small.png")) > 100,
+              "the refused rename touched a file")
+        key(s, ESC, 0.4)
+        # Ins: a placeholder, created only on Enter
+        key(s, INS, 0.4)
+        check(s.until(lambda: tile_label(s, "untitled.txt"), 3), "Ins showed no placeholder")
+        check(not os.path.exists(os.path.join(d, "untitled.txt")), "the placeholder was created before Enter")
+        s.type("todo")
+        key(s, ENTER, 0.5)
+        check(s.until(lambda: os.path.isfile(os.path.join(d, "todo.txt")), 5), "Enter did not create todo.txt")
+        check(not os.path.exists(os.path.join(d, "untitled.txt")), "untitled.txt was created too")
+        check(s.until(lambda: tile_label(s, "todo.txt"), 3), "the new file has no tile")
+        ie.wait_quiet(s, 0.3)
+        # Ctrl+Shift+N then Esc: nothing created
+        key(s, CTRL_SHIFT_N, 0.4)
+        check(s.until(lambda: tile_label(s, "New Folder"), 3), "Ctrl+Shift+N showed no placeholder")
+        key(s, ESC, 0.4)
+        check(s.until(lambda: not tile_label(s, "New Folder"), 3), "Esc left the placeholder")
+        check(not os.path.exists(os.path.join(d, "New Folder")), "Esc created the folder")
+        # the empty grid's menu: New Folder
+        ctx_empty_grid(s)
+        item = find_cell(s, "New Folder", 2)
+        check(item, "no New Folder in the folder's menu")
+        click_at(s, (item[0] + 2, item[1]))
+        check(s.until(lambda: "Enter creates" in status(s), 3), "New Folder did not start naming")
+        s.type("build")
+        key(s, ENTER, 0.5)
+        check(s.until(lambda: os.path.isdir(os.path.join(d, "build")), 5), "the new folder was not created")
+        check(s.until(lambda: tile_label(s, "build"), 3), "the new folder has no tile")
+        print("  %s: renamed, cancelled, refused a taken name, created todo.txt and build/" % label)
+    except Exception:
+        if s:
+            dump(s)
+        raise
+    finally:
+        if s:
+            s.close()
+        shutil.rmtree(home, ignore_errors=True)
+
+
+def scenario_inline_rename_sixel():
+    scenario_inline_rename(ie.SIXEL_REPLY, "sixel")
+
+
+def scenario_inline_fine():
+    """CMeDit Fine labels are pictures: the field is cells over the label."""
+    home = new_home()
+    s = None
+    try:
+        d = fo_folder(home)
+        s = run_session(home, [d], ie.KITTY_REPLY)
+        check(s.until(lambda: has(s, "Search") and len(places(s)) >= 4, 20), "the folder view never placed tiles")
+        ie.wait_quiet(s, 0.8)
+        grid = lambda: "\n".join("".join(r[29:]) for r in s.screen.grid[3:ROWS - 2])
+        check("notes.md" not in grid(), "labels are cell text, not pictures")
+        # select notes.md by type-ahead, then F2
+        s.type("no")
+        ie.wait_quiet(s, 0.3)
+        key(s, F2, 0.4)
+        check(s.until(lambda: "notes.md" in grid(), 3), "the field did not show the name in cells")
+        s.type("memo")
+        key(s, ENTER, 0.5)
+        check(s.until(lambda: os.path.exists(os.path.join(d, "memo.md")), 5), "Enter did not rename")
+        ie.wait_quiet(s, 0.5)
+        check(s.until(lambda: "memo.md" not in grid(), 3), "the field's cells stayed after the rename")
+        print("  fine labels: field in cells while editing, pictures again after")
+    except Exception:
+        if s:
+            dump(s)
+        raise
+    finally:
+        if s:
+            s.close()
+        shutil.rmtree(home, ignore_errors=True)
+
+
+def git_repo(home):
+    """proj/: a.py modified, b.py staged, c.py untracked, d.py and e.py
+    clean, sub/ with a modified file inside, plain/ clean, x.py ignored."""
+    import subprocess
+    d = os.path.join(home, "proj")
+    os.makedirs(os.path.join(d, "sub"))
+    os.makedirs(os.path.join(d, "plain"))
+    files = {"a.py": "a = 1\n", "d.py": "d = 1\n", "e.py": "e = 1\n",
+             "sub/inner.py": "i = 1\n", "plain/p.py": "p = 1\n", ".gitignore": "x.py\n"}
+    for n, t in files.items():
+        with open(os.path.join(d, n), "w") as f:
+            f.write(t)
+    g = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "init.defaultBranch=main"]
+    def run(*a):
+        subprocess.run(g + list(a), cwd=d, check=True, capture_output=True)
+    run("init", "-q")
+    run("add", ".")
+    run("commit", "-q", "-m", "init")
+    with open(os.path.join(d, "a.py"), "a") as f:
+        f.write("a = 2\n")
+    with open(os.path.join(d, "sub", "inner.py"), "a") as f:
+        f.write("i = 2\n")
+    with open(os.path.join(d, "b.py"), "w") as f:
+        f.write("b = 1\n")
+    run("add", "b.py")
+    with open(os.path.join(d, "c.py"), "w") as f:
+        f.write("c = 1\n")
+    with open(os.path.join(d, "x.py"), "w") as f:
+        f.write("x = 1\n")
+    return d, run
+
+
+def tile_images(s, names, since=0):
+    """The image id last placed for each named tile (found by its label
+    cell: the placement above it whose columns cover it)."""
+    latest = {}
+    for m in CUP_PLACE.finditer(s.raw, since):
+        r, c, iid, pid, cc, rr = (int(m.group(k)) for k in range(1, 7))
+        if iid >= FIRST_ID:
+            latest[(r, c)] = (iid, cc, rr)
+    out = {}
+    for n in names:
+        pos = tile_label(s, n)
+        if not pos:
+            continue
+        x, y = pos
+        best = None
+        for (r, c), (iid, cc, rr) in latest.items():
+            if c <= x - 1 <= c + cc and r < y and r + rr >= y - 3:
+                if best is None or r > best[0]:
+                    best = (r, iid)
+        if best:
+            out[n] = best[1]
+    return out
+
+
+def scenario_git_badges(reply=None, label="kitty"):
+    import subprocess
+    if not shutil.which("git"):
+        print("  SKIP: no git")
+        return
+    os.makedirs(S5, exist_ok=True)
+    home = tempfile.mkdtemp(prefix="git-badges-", dir=S5)
+    s = None
+    try:
+        d, run = git_repo(home)
+        porcelain = subprocess.run(["git", "status", "--porcelain=v1", "--ignored=matching"], cwd=d,
+                                   capture_output=True, text=True).stdout
+        check(" M a.py" in porcelain and "A  b.py" in porcelain and "?? c.py" in porcelain
+              and "!! x.py" in porcelain, "the scratch repository is not as planned: %r" % porcelain)
+        terminal_font(home)
+        s = run_session(home, [d], reply or ie.KITTY_REPLY)
+        check(s.until(lambda: has(s, "d.py") and has(s, "Search"), 20), "the folder view never showed")
+        names = ["a.py", "b.py", "c.py", "d.py", "e.py", "x.py", "sub", "plain"]
+        if reply is None:
+            def landed():
+                ids = tile_images(s, names)
+                return len(ids) == len(names) and ids["a.py"] != ids["d.py"] and ids
+            check(s.until(landed, 10), "the badges never landed: %r" % tile_images(s, names))
+            ie.wait_quiet(s, 0.6)
+            ids = tile_images(s, names)
+            check(ids["d.py"] == ids["e.py"], "two clean files have different pictures: %r" % ids)
+            for n in ("a.py", "b.py", "c.py", "x.py"):
+                check(ids[n] != ids["d.py"], "%s has a clean file's picture (no badge): %r" % (n, ids))
+            check(len({ids["a.py"], ids["b.py"], ids["c.py"], ids["x.py"]}) == 4,
+                  "modified, staged, untracked and ignored share a picture: %r" % ids)
+            check(ids["sub"] != ids["plain"], "the folder with a change inside has a clean folder's picture: %r" % ids)
+            # another program stages c.py: within the poll, its picture changes
+            mark = len(s.raw)
+            run("add", "c.py")
+            check(s.until(lambda: tile_images(s, ["c.py"], mark).get("c.py") not in (None, ids["c.py"]), 8),
+                  "git add elsewhere did not change c.py's badge")
+            after = tile_images(s, ["c.py", "b.py"])
+            check(after["c.py"] == after["b.py"], "staged c.py does not look like staged b.py: %r" % after)
+            print("  kitty: badges as pictures (%d distinct), clean files share theirs; git add re-badged c.py"
+                  % len(set(ids.values())))
+        else:
+            ie.wait_quiet(s, 1.5)
+            n0 = len(SIXEL.findall(s.raw))
+            check(n0 >= len(names), "too few tiles painted: %d" % n0)
+            mark = len(s.raw)
+            run("add", "c.py")
+            check(s.until(lambda: SIXEL.search(s.raw, mark), 8), "git add elsewhere re-sent no tile")
+            ie.wait_quiet(s, 0.6)
+            covered, _ = ie.sixel_cells(bytes(s.raw), ROWS, COLS)
+            bad = [c for c in covered if c[0] < 3 or c[0] >= ROWS - 2]
+            check(not bad, "sixel pixels outside the grid: %r" % sorted(bad)[:6])
+            print("  sixel: %d tiles painted; git add re-sent %d" % (n0, len(SIXEL.findall(s.raw, mark))))
+    except Exception:
+        if s:
+            dump(s)
+        raise
+    finally:
+        if s:
+            s.close()
+        shutil.rmtree(home, ignore_errors=True)
+
+
+def scenario_git_badges_sixel():
+    scenario_git_badges(ie.SIXEL_REPLY, "sixel")
+
+
+def scenario_typeahead():
+    home = new_home()
+    s = None
+    try:
+        d = fo_folder(home)
+        s = fo_start(home, d)
+        before = counts_line(s)
+        check("folder" in before, "no counts line: %r" % before.strip())
+        key(s, b"n", 0.05)
+        key(s, b"o", 0.1)
+        check(s.until(lambda: "Go to: no" in counts_line(s), 2), "the counts line did not show the typed text: %r"
+              % counts_line(s).strip())
+        ie.wait_quiet(s, 0.2)
+        t0 = time.monotonic()
+        check(s.until(lambda: "Go to:" not in counts_line(s), 4), "the typed text never cleared")
+        took = time.monotonic() - t0
+        check("folder" in counts_line(s), "the counts did not come back: %r" % counts_line(s).strip())
+        # the selection went to notes.md: Enter opens it
+        key(s, ENTER, 0.5)
+        check(s.until(lambda: has(s, "# Notes"), 5), "type-ahead did not select notes.md")
+        print("  'Go to: no' shown, cleared after %.2f s more; notes.md selected" % took)
     except Exception:
         if s:
             dump(s)
@@ -2331,7 +2632,13 @@ def main():
                      ("quicklook", scenario_quicklook),
                      ("quicklook_sixel", scenario_quicklook_sixel),
                      ("doc_thumbs", scenario_doc_thumbs),
-                     ("doc_thumbs_sixel", scenario_doc_thumbs_sixel)]:
+                     ("doc_thumbs_sixel", scenario_doc_thumbs_sixel),
+                     ("inline_rename", scenario_inline_rename),
+                     ("inline_rename_sixel", scenario_inline_rename_sixel),
+                     ("inline_fine", scenario_inline_fine),
+                     ("git_badges", scenario_git_badges),
+                     ("git_badges_sixel", scenario_git_badges_sixel),
+                     ("typeahead", scenario_typeahead)]:
         if only and name not in only:
             continue
         print(name)

@@ -665,6 +665,8 @@ are in [`docs/architecture/`](docs/architecture/README.md).
 | `Cmedit.QuickOpen` | Ctrl+P go-to-file picker: fuzzy matcher + ranked-list model |
 | `Cmedit.DirView` | The folder view's pure model: listing, selection, tile grid geometry, breadcrumbs, header hit-testing, search over the Ctrl+P matcher |
 | `Cmedit.DirNav` | The folder view's typed path, pure: the path field, `~` and relative paths, Tab completion (common prefix, candidate list), what Enter found |
+| `Cmedit.InlineEdit` | Naming in place in the folder view, pure: the one-line field (selection, words, paste cleaning), stem selection, name rules per platform, suggested new names, what a commit asks the driver for |
+| `Cmedit.GitStatus` | The folder view's git badges: `git status --porcelain=v1 -z` parsing, mapping records onto a folder's tiles (own state, aggregate inside folders, whole untracked/ignored folders), and the bounded, time-limited run |
 | `Cmedit.DirOverlay` | The folder view's pictures (driver state): kitty uploads and per-tile placements, sixel tiles with damage, thumbnail wants and LRU cache |
 | `Cmedit.FileOps` | Moving and copying files, pure: the file clipboard, paste/drop rules (never into itself), clash plans and answers, free `-copy` names, progress and report text, the drag state machine |
 | `Cmedit.FileCopy` | Moving and copying files, IO: rename with a copy-then-delete fallback across filesystems, part-name copies renamed into place, links copied as links, Replace set aside until it succeeds, cooperative cancel |

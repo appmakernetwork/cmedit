@@ -40,6 +40,8 @@ import Cmedit.QuickOpen (QuickOpen(..))
 import qualified Cmedit.QuickOpen as Q
 import qualified Cmedit.Regex as Rx
 import Cmedit.Csv (CsvView(..))
+import Cmedit.InlineEdit (InlineEdit(..))
+import qualified Cmedit.InlineEdit as IE
 import Cmedit.Pdf (PdfDoc(..))
 import qualified Cmedit.Pdf as Pdf
 import Cmedit.Rtf (RtfDoc(..))
@@ -69,6 +71,10 @@ applyPaste txt ed0
                 then (setFieldText 0 "" d0) { dlgPristine = False }   -- paste replaces a seeded term too
                 else d0
       in syncResizeDialog (Just d0) (refreshFindCount ed0 { edDialog = Just (foldl (flip fieldInsert) d (T.unpack txt)) })
+  -- A folder-view name edited in place (plan 0049, section 5): the text
+  -- replaces the selection, without line breaks or control characters.
+  | FEdit <- edFocus ed0, Just (ie, _) <- activeInline ed0, not (ieBusy ie) =
+      ed0 { edInline = Just ie { ieField = IE.ieInsertText (IE.cleanPaste txt) (ieField ie), ieNote = "" } }
   -- The folder view's path field and search field (Ctrl+V there is a text
   -- paste, never a paste of files): one line, newlines dropped.
   | FEdit <- edFocus ed0, Just dv <- edDirView ed0, Just _ <- dvPathField dv =

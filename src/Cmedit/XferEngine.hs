@@ -49,7 +49,7 @@ module Cmedit.XferEngine
   ) where
 
 import Control.Concurrent.STM
-import Control.Exception (SomeException, IOException, catch, finally, fromException, onException, throwIO, toException, try, SomeAsyncException)
+import Control.Exception (SomeException, IOException, catch, finally, fromException, mask, onException, throwIO, toException, try, SomeAsyncException)
 import Control.Monad (foldM, forM, forM_, unless, when)
 import qualified Data.ByteString as BS
 import Data.Char (isSpace, ord)
@@ -73,7 +73,9 @@ import Cmedit.Deflate (adler32)
 import Cmedit.EditorState (duplicateName, humanSize)
 import Cmedit.FileXfer
 import Cmedit.Inflate (inflateDyn)
-import Cmedit.Term (EntryStat(..), statEntry, pathStat, rawOpenRead, rawRead, rawClose, removeFileSafe, renamePathSafe)
+import Cmedit.Term (EntryStat(..), statEntry, pathStat, RawFile, rawOpenRead, rawCreateNew, rawRead, rawWrite, rawClose, removeFileSafe, renamePathSafe)
+import Cmedit.FileCopy (tempName)
+import System.IO.Error (isAlreadyExistsError)
 import Cmedit.TermTypes (PathStat(..))
 
 ------------------------------------------------------------------------------
@@ -571,20 +573,22 @@ streamItems io sid dest names items nFiles total = do
           xioSend io [ (xfc AcFile sid) { xFid = fid, xFt = FtSymlink, xName = remote rel }
                      , (xfc AcEndData sid) { xFid = fid, xData = encodeUtf8S ("path:" ++ tgt) } ]
           pure (Right ())
-        IFile rel path sz m t -> do
+        IFile rel path sz m t -> mask $ \restore -> do
           let fid = "f" ++ show k
               zipIt = sz > 4096
           modifyIORef' fileIx (+ 1)
           writeIORef curName (takeFileName rel)
           -- opened before anything is sent: an unreadable file makes nothing there
           -- (safe calls, not a Handle: a read stalled in the kernel must not
-          -- stop the rest of the program; see 'Cmedit.Term.RawFile')
+          -- stop the rest of the program; see 'Cmedit.Term.RawFile'). Opened
+          -- masked, so a kill cannot land between the open and the close
+          -- being promised.
           opened <- trySync (rawOpenRead path)
           case opened of
             Left e -> do
               modifyIORef' failures (++ [(rel, "could not read it: " ++ ioMsg e)])
               pure (Right ())
-            Right h -> (`finally` (() <$ (try (rawClose h) :: IO (Either IOException ())))) $ do
+            Right h -> (`finally` (() <$ (try (rawClose h) :: IO (Either IOException ())))) $ restore $ do
               register fid rel True
               xioSend io [ (xfc AcFile sid) { xFid = fid, xName = remote rel, xPerm = m, xMtime = t
                                             , xSize = fromIntegral sz, xZip = if zipIt then ZZlib else ZNone } ]
@@ -862,14 +866,23 @@ receiveAll io sid into dirs files links _nSpecs = do
             zipIt = enSize e > 4096 && enSize e <= maxZipUpload
             listed = fromIntegral (max 0 (enSize e)) :: Integer
         -- the temporary first (created exclusively, so nothing planted under
-        -- a predictable name is followed or reused), then the request
-        opened <- trySync (openBinaryTempFileWithDefaultPermissions (takeDirectory p)
-                             ("." ++ takeFileName p ++ ".cmedit-part"))
-        case opened of
-          Left ex -> do
+        -- a predictable name is followed or reused), then the request.
+        -- Created and handed its cleanup masked: a kill in between would
+        -- leave the descriptor open and the part file behind.
+        mask $ \restore -> do
+         opened <- trySync (createPart p)
+         case opened of
+          Left ex -> restore $ do
             Abort r <- cancelSession io sid (T.pack ("Could not write " ++ takeFileName p ++ ": " ++ ioMsg ex))
             pure (Left (Abort r))
-          Right (tmp, h0) -> (`onException` removeQuietly tmp) $ do
+          Right (tmp, h0) -> do
+           -- closed exactly once, whichever way the file ends: a second
+           -- close could close a descriptor some other thread has opened since
+           closedRef <- newIORef False
+           let closeH = do
+                 already <- atomicModifyIORef' closedRef (\c -> (True, c))
+                 unless already (rawClose h0)
+           (`onException` ((try closeH :: IO (Either IOException ())) >> removeQuietly tmp)) $ restore $ do
             xioSend io [ (xfc AcFile sid) { xFid = fid, xName = enName e, xZip = if zipIt then ZZlib else ZNone } ]
             got <- newIORef (0 :: Integer)
             let progressNow force = do
@@ -878,7 +891,8 @@ receiveAll io sid into dirs files links _nSpecs = do
                   now <- getMonotonicTime
                   progress force (progressText "Uploading" k nFiles (takeFileName p) (d + g) total (now - t0)) io
             progressNow True
-            res0 <- trySync $ (`finally` hClose h0) $ do
+            -- (a failed close is a failed write: the data may not be there)
+            res0 <- trySync $ (<* closeH) $ (`onException` (try closeH :: IO (Either IOException ()))) $ do
               zbuf <- newIORef ([] :: [BS.ByteString], 0 :: Int)
               let h = h0
                   loop = do
@@ -914,7 +928,7 @@ receiveAll io sid into dirs files links _nSpecs = do
                                     if m + BS.length d > maxZipUpload + maxZipUpload `div` 2 + 65536
                                       then pure False
                                       else writeIORef zbuf (d : bs, m + BS.length d) >> pure True
-                                  else BS.hPut h d >> pure True
+                                  else rawWrite h d >> pure True
                                 writeIORef got (g0 + n)
                                 progressNow False
                                 if not room then skipRest "the compressed data was larger than the file"
@@ -924,7 +938,7 @@ receiveAll io sid into dirs files links _nSpecs = do
                                            (bs, _) <- readIORef zbuf
                                            case unzipChecked (BS.concat (reverse bs)) (enSize e) of
                                              Left m -> pure (Left (Right m))
-                                             Right out -> BS.hPut h out >> pure (Right ())
+                                             Right out -> rawWrite h out >> pure (Right ())
                                          else if g0 + n /= listed
                                            then pure (Left (Right ("it arrived incomplete (" ++ humanSize (g0 + n)
                                                                    ++ " of " ++ humanSize listed ++ ")")))
@@ -1013,6 +1027,24 @@ pathTaken p = do
   e <- either (const False) id <$> (try (doesPathExist p) :: IO (Either IOException Bool))
   if e then pure True
     else either (const False) id <$> (try (pathIsSymbolicLink p) :: IO (Either IOException Bool))
+
+-- | A part file to receive @p@ into: created exclusively (@O_EXCL@, mode
+-- 0666 less the umask, as any new file), under the first of the hidden
+-- working names ('tempName') that is free.
+createPart :: FilePath -> IO (FilePath, RawFile)
+createPart p = go 0
+  where
+    go n = do
+      let tmp = tempName p "part" n
+      r <- try (rawCreateNew tmp)
+      case r of
+        Right h -> pure (tmp, h)
+        Left e | isAlreadyExistsError e && n < maxPartTries -> go (n + 1)
+               | otherwise -> throwIO e
+
+-- | How many taken part names 'createPart' steps past before giving up.
+maxPartTries :: Int
+maxPartTries = 100
 
 removeQuietly :: FilePath -> IO ()
 removeQuietly p = removeFileSafe p `catch` \(_ :: IOException) -> pure ()

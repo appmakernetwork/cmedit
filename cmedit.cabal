@@ -106,6 +106,8 @@ library
                       Cmedit.Zip
                       Cmedit.Xml
                       Cmedit.DirView
+                      Cmedit.InlineEdit
+                      Cmedit.GitStatus
                       Cmedit.DirNav
                       Cmedit.DirOverlay
                       Cmedit.FileOps
@@ -221,6 +223,7 @@ test-suite cmedit-test
                       XmlNsSpec
                       IconsSpec
                       DirViewSpec
+                      FolderPolishSpec
                       DirNavSpec
                       FileXferSpec
                       ThumbSpec

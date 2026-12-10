@@ -43,6 +43,7 @@ module Cmedit.DirView
   , dvScrollBy
   , dvSelectPath
   , dvTypeAhead
+  , dvTypeAheadText
   , dvToggleHidden
   , dvZoomBy
     -- * Multi-select
@@ -59,6 +60,12 @@ module Cmedit.DirView
     -- * Moving files (plan 0049)
   , dvScrollTop
   , dvRetarget
+    -- * Inline rename and git badges (plan 0049, section 5)
+  , dvAddPhantom
+  , dvDropPhantom
+  , dvIsPhantom
+  , dvGitBadge
+  , dvSetGit
     -- * Labels
   , labelLines
   , splitLabelBy
@@ -101,6 +108,7 @@ import qualified Data.Text as T
 import System.FilePath (takeDirectory, takeFileName, (</>), splitDirectories, joinPath, isPathSeparator)
 
 import Cmedit.DirNav (PathField(..), pathCandRows)
+import Cmedit.GitStatus (GitMarks, GitBadge, badgeIn)
 import Cmedit.Icons (IconKind, iconKindFor, iconParentKind)
 import Cmedit.QuickOpen (QuickOpen(..), newQuickOpen, qoAddFiles, qoEditField, qoQuery, qoRemovePaths)
 import Cmedit.Search (SField(..))
@@ -141,6 +149,8 @@ data DirView = DirView
   , dvAnchor     :: !(Maybe Int)        -- ^ Anchor tile index for Shift+arrow / Shift+click range selection.
   , dvKeepTop    :: !(Maybe Int)        -- ^ The tile row to scroll to when the pending listing lands (Back and Forward restore it).
   , dvPathField  :: !(Maybe PathField)  -- ^ The typed path (Ctrl+L), showing in place of the breadcrumbs (plan 0049, section 3).
+  , dvPhantom    :: !(Maybe DirEntry)   -- ^ A new file or folder being named in place: a tile for something not created yet (plan 0049, section 5).
+  , dvGit        :: !(Maybe GitMarks)   -- ^ The folder's git status badges, when it is in a work tree (plan 0049, section 5).
   } deriving (Eq, Show)
 
 -- | Most entries one listing keeps: a folder with more shows the first ones
@@ -163,7 +173,8 @@ newDirView :: FilePath -> Bool -> DirView
 newDirView path hidden = DirView
   { dvPath = path, dvEntries = Seq.empty, dvLoaded = False, dvTruncated = False
   , dvSel = 0, dvTop = 0, dvShowHidden = hidden, dvZoom = 2, dvSearch = Nothing, dvSeq = 0
-  , dvKeep = Nothing, dvMarks = S.empty, dvAnchor = Nothing, dvKeepTop = Nothing, dvPathField = Nothing }
+  , dvKeep = Nothing, dvMarks = S.empty, dvAnchor = Nothing, dvKeepTop = Nothing, dvPathField = Nothing
+  , dvPhantom = Nothing, dvGit = Nothing }
 
 -- | Move the view to another folder: its listing is asked for by the caller;
 -- until it lands the grid is empty. @keep@ is the tile to select then.
@@ -177,7 +188,8 @@ dvGoRestore :: FilePath -> Maybe FilePath -> Maybe Int -> DirView -> DirView
 dvGoRestore path keep top dv =
   dv { dvPath = path, dvEntries = Seq.empty, dvLoaded = False, dvTruncated = False
      , dvSel = 0, dvTop = 0, dvSearch = Nothing, dvSeq = dvSeq dv + 1, dvKeep = keep
-     , dvMarks = S.empty, dvAnchor = Nothing, dvKeepTop = top, dvPathField = Nothing }
+     , dvMarks = S.empty, dvAnchor = Nothing, dvKeepTop = top, dvPathField = Nothing
+     , dvPhantom = Nothing, dvGit = if path == dvPath dv then dvGit dv else Nothing }
 
 -- | A listing for @path@ arrived: @(path, isDir, size)@ triples. A listing for
 -- another folder (the view moved on) is dropped. The selection stays on the
@@ -223,8 +235,21 @@ dvShown dv = case dvSearch dv of
     let root = qoRoot (dsQO ds)
     in Seq.fromList [ DirEntry (T.pack (takeFileName r)) p False False Nothing (iconKindFor p False) rel
                     | (_, rel, _) <- qoMatches (dsQO ds), let r = T.unpack rel, let p = root </> r ]
-  _ | dvShowHidden dv -> dvEntries dv
-    | otherwise -> Seq.filter (\e -> deParent e || not ("." `T.isPrefixOf` deName e)) (dvEntries dv)
+  _ -> withPhantom (dvPhantom dv) $
+         if dvShowHidden dv then dvEntries dv
+         else Seq.filter (\e -> deParent e || not ("." `T.isPrefixOf` deName e)) (dvEntries dv)
+
+-- A new item being named sits where it will land: after the parent tile,
+-- folders before files, by name as 'dirLoaded' sorts.
+withPhantom :: Maybe DirEntry -> Seq DirEntry -> Seq DirEntry
+withPhantom Nothing es = es
+withPhantom (Just ph) es =
+  let k = entryKey ph
+      at = fromMaybe (Seq.length es) (Seq.findIndexL (\e -> not (deParent e) && entryKey e > k) es)
+  in Seq.insertAt at ph es
+
+entryKey :: DirEntry -> (Bool, String, String)
+entryKey e = let n = T.unpack (deName e) in (not (deIsDir e), map toLower n, n)
 
 dvShownCount :: DirView -> Int
 dvShownCount = Seq.length . dvShown
@@ -356,6 +381,34 @@ dvTypeAhead c dv =
   in case [ i | i <- order, starts (shown !! i) ] of
        (i : _) | n > 0 -> dv { dvSel = i }
        _ -> dv
+
+-- | Type-ahead with what has been typed so far (plan 0049, section 5): the
+-- first tile, from the selection on (wrapping), whose name starts with it,
+-- ignoring case. The same letter typed again and again steps through the
+-- names starting with it, as one letter does. 'Nothing' when no name
+-- matches (the selection stays).
+dvTypeAheadText :: Text -> DirView -> Maybe DirView
+dvTypeAheadText typed dv
+  | T.null typed = Nothing
+  | n == 0 = Nothing
+  | T.length typed > 1, T.all (== T.head lt) lt =
+      -- "aaa": the third name starting with a, not one starting with "aaa"
+      case pick (T.take 1 lt) [ (dvSel dv + k) `mod` n | k <- [1 .. n] ] of
+        Just i -> Just dv { dvSel = i }
+        Nothing -> Nothing
+  | otherwise =
+      let from = if T.length typed == 1 then 1 else 0
+      in case pick lt [ (dvSel dv + k) `mod` n | k <- [from .. from + n - 1] ] of
+           Just i -> Just dv { dvSel = i }
+           Nothing -> Nothing
+  where
+    shown = dvShown dv
+    n = Seq.length shown
+    lt = T.toLower typed
+    pick pre order = case [ i | i <- order, Just e <- [Seq.lookup i shown], not (deParent e)
+                              , pre `T.isPrefixOf` T.toLower (deName e) ] of
+                       (i : _) -> Just i
+                       [] -> Nothing
 
 dvToggleHidden :: DirView -> DirView
 dvToggleHidden dv =
@@ -544,6 +597,50 @@ dvRetarget old new dv =
   in if path' == dvPath dv then dv
      else let !ents = fmap (\e -> e { dePath = rew (dePath e) }) (dvEntries dv)
           in dv { dvPath = path', dvEntries = ents, dvMarks = S.map rew (dvMarks dv), dvSeq = dvSeq dv + 1 }
+
+------------------------------------------------------------------------------
+-- Inline rename and git badges (plan 0049, section 5)
+
+-- | Show a placeholder tile for a new file or folder named @name@ (not
+-- created yet: committing its name creates it), selected, marks cleared.
+dvAddPhantom :: String -> Bool -> DirView -> DirView
+dvAddPhantom name isDir dv =
+  let !p = dvPath dv </> name
+      !ph = DirEntry (T.pack name) p isDir False Nothing (iconKindFor p isDir) (T.pack name)
+      dv1 = dv { dvPhantom = Just ph, dvMarks = S.empty, dvAnchor = Nothing, dvSeq = dvSeq dv + 1 }
+  in maybe dv1 (\i -> dv1 { dvSel = i }) (indexOfPath p dv1)
+
+-- | Take the placeholder away; the selection stays on the same path when it
+-- is still there, else on @restore@, else where it was.
+dvDropPhantom :: Maybe FilePath -> DirView -> DirView
+dvDropPhantom restore dv = case dvPhantom dv of
+  Nothing -> dv
+  Just ph ->
+    let cur = dePath <$> dvSelected dv
+        dv1 = dv { dvPhantom = Nothing, dvSeq = dvSeq dv + 1 }
+        want = if cur == Just (dePath ph) then restore else cur
+        n = dvShownCount dv1
+    in case want >>= \p -> indexOfPath p dv1 of
+         Just i -> dv1 { dvSel = i }
+         Nothing -> dv1 { dvSel = max 0 (min (n - 1) (dvSel dv1)) }
+
+-- | Is this tile the placeholder of a new item?
+dvIsPhantom :: DirEntry -> DirView -> Bool
+dvIsPhantom e dv = maybe False ((== dePath e) . dePath) (dvPhantom dv)
+
+-- | A tile's git badge: its own state, or what changed inside a folder.
+-- None for the parent tile, a placeholder or a search hit (hits lie in
+-- other folders).
+dvGitBadge :: DirEntry -> DirView -> Maybe GitBadge
+dvGitBadge e dv
+  | deParent e || dvSearching dv || dvIsPhantom e dv = Nothing
+  | otherwise = dvGit dv >>= \gm -> badgeIn gm (takeFileName (dePath e))
+
+-- | A git status landed for @path@: kept when the view still shows it.
+dvSetGit :: FilePath -> Maybe GitMarks -> DirView -> DirView
+dvSetGit path gm dv
+  | path /= dvPath dv || dvGit dv == gm = dv
+  | otherwise = dv { dvGit = gm, dvSeq = dvSeq dv + 1 }
 
 ------------------------------------------------------------------------------
 -- Header bar: breadcrumbs on the left, the search field, the zoom buttons

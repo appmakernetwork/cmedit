@@ -35,6 +35,8 @@ import Cmedit.DirOverlay (DirDrv(..), newDirDrv, dirOverlay, padCentre, ctxMenuS
 import Cmedit.FineFont (LabelLine(..), LabelSpec(..), MenuRow(..), MenuSpec(..), fitsPixelCap, renderLabel, renderMenu)
 import Cmedit.DirView (Grid(..), Crumb(..), Header(..))
 import qualified Cmedit.DirView as DV
+import Cmedit.InlineEdit (InlineEdit(..), InlineCommit(..), ieText)
+import qualified Cmedit.InlineEdit as IE
 import Cmedit.Editor
 import Cmedit.EditorState (CtxMenu(..), CtxEntry(..), CtxAction(..), Layout(..), computeLayout)
 import Cmedit.EditorTerm (openTermCtxMenu)
@@ -335,8 +337,9 @@ ctxTests check = do
   check "ctx: a right-click on a tile offers the explorer's file entries"
     (all (`elem` labels) ["Open", "Rename\x2026", "Duplicate", "Delete\x2026", "Copy Path"])
   let (ed2, _) = runCtxActionFor CxRename ed1
-  check "ctx: Rename prompts for the tile's name"
-    (maybe False (\d -> "main.hs" `T.isInfixOf` T.pack (show d)) (edDialog ed2))
+  check "ctx: Rename edits the tile's name in place, the stem selected"
+    (maybe False (\ie -> ieText ie == "main.hs" && IE.ieSelectedText (ieField ie) == "main") (edInline ed2)
+      && isNothing (edDialog ed2))
   let (ed3, _) = runCtxActionFor CxDelete ed1
       (_, effs3) = update KEnter (pressE (KArrow DLeft noMods) ed3)
   check "ctx: Delete confirms and deletes the tile's file (not the explorer's)"
@@ -346,10 +349,10 @@ ctxTests check = do
       labelsE = maybe [] (\cm -> [ l | CtxItem l _ _ <- cxEntries cm ]) (edCtxMenu empty)
   check "ctx: a right-click on the empty grid offers the folder's own menu"
     ("Refresh" `elem` labelsE && "Show Hidden Files" `elem` labelsE)
-  let (ed4, _) = runCtxActionFor CxNew empty
-      (_, effs4) = update KEnter (foldl (flip pressE) ed4 (map KChar "new.txt"))
-  check "ctx: New in the folder's menu creates in the folder showing"
-    (any (\case EffCreatePath "/w/proj/new.txt" -> True; _ -> False) effs4)
+  let (ed4, _) = runCtxActionFor CxNewFile empty
+      (_, effs4) = update KEnter (foldl (flip pressE) ed4 (map KChar "new"))
+  check "ctx: New File in the folder's menu names it in place and creates it on Enter"
+    (any (\case EffInlineCommit (ICCreate "/w/proj/new.txt" False) -> True; _ -> False) effs4)
   where
     -- Run a context-menu row by selecting it with the keys.
     runCtxActionFor act ed = case edCtxMenu ed of

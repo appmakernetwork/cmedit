@@ -62,7 +62,7 @@ import Data.List (foldl')
 import qualified Data.Map.Strict as M
 import qualified Data.Text as T
 import Data.Maybe (fromMaybe, isJust, isNothing)
-import Foreign.Ptr (plusPtr)
+import Foreign.Ptr (plusPtr, castPtr)
 import Foreign.Marshal.Utils (fillBytes, copyBytes)
 import Foreign.Storable (pokeByteOff)
 
@@ -71,14 +71,15 @@ import Data.Word (Word8)
 import Cmedit.Caps (TermCaps(..))
 import Cmedit.DirView (DirView(..), DirEntry(..), Grid(..))
 import qualified Cmedit.DirView as DV
-import Cmedit.Editor (Editor(..), CtxMenu(..), CtxEntry(..), TileLook(..), dirGrid, dirOverlayActive, dirTilePixels, dirTileLook, dirPixelCtxGeom, rectsOverlap, resolvedTheme, quickLookPixels, quickLookPicture)
+import Cmedit.Editor (Editor(..), CtxMenu(..), CtxEntry(..), TileLook(..), dirGrid, dirOverlayActive, dirTilePixels, dirTileLook, dirPixelCtxGeom, rectsOverlap, resolvedTheme, quickLookPixels, quickLookPicture, gitBadgeOf)
+import Cmedit.GitStatus (GitBadge(..), GitKind(..), badgeLetter)
 import Cmedit.QuickLook (QLWant(..), QLResult(..), qlCacheKey)
 import Cmedit.Preview (docThumbable)
 import Cmedit.FineFont (LabelSpec(..), LabelLine(..), MenuRow(..), MenuSpec(..), blendRGB, labelPpem, labelWidth, renderLabel, renderMenu)
-import Cmedit.Render (Theme(..), themeFor, isDarkTheme, dirPixelLabel)
+import Cmedit.Render (Theme(..), themeFor, isDarkTheme, dirPixelLabel, gitBadgeColor)
 import Cmedit.Types (Color(..), Style(..))
 import Cmedit.Gfx (KittyPayload, kittyTransmit, kittyPlaceCells, kittyPlaceCellsZ, kittyDeletePlacement, kittyDeleteImage, sixelPlace)
-import Cmedit.Icons (IconKind, iconImage)
+import Cmedit.Icons (IconKind, iconImage, badgeImage)
 import Cmedit.Thumb (thumbnailable)
 import Cmedit.VecView (imageRGBA)
 
@@ -93,6 +94,11 @@ type ThumbKey = (FilePath, Integer, Int, Int)
 -- tile whose cut state changes is re-placed or re-sent.
 data Pic = PicIcon !IconKind !Int !Int | PicThumb !ThumbKey | PicLabel !LabelSpec
          | PicDim !(Maybe (Word8, Word8, Word8)) !Pic
+         | PicBadge !(Maybe Char) !(Word8, Word8, Word8) !Pic
+           -- ^ A git status badge in the picture's corner (plan 0049,
+           --   section 5): its letter ('Nothing': the dot of a folder with
+           --   changes inside) and colour. A picture of its own, so a tile
+           --   whose status changes is re-placed (kitty) or re-sent (sixel).
   deriving (Eq, Ord, Show)
 
 data DirDrv = DirDrv
@@ -149,6 +155,8 @@ data DirDrv = DirDrv
   , ddQLNextId :: !(IORef Int)
   , ddNextId   :: !(IORef Int)
   , ddClock    :: !(IORef Int)
+  , ddBadges   :: !(IORef (M.Map (Maybe Char, (Word8, Word8, Word8), Int) (Maybe BS.ByteString)))
+    -- ^ Git badge rasters by letter, colour and size: a handful, never evicted.
   }
 
 newDirDrv :: IO DirDrv
@@ -159,7 +167,7 @@ newDirDrv = DirDrv <$> newIORef M.empty <*> newIORef M.empty <*> newIORef M.empt
                    <*> newIORef M.empty <*> newIORef menuFirstId
                    <*> newIORef M.empty <*> newIORef Nothing <*> newIORef Nothing
                    <*> newIORef Nothing <*> newIORef Nothing <*> newIORef qlFirstId
-                   <*> newIORef dirFirstId <*> newIORef 0
+                   <*> newIORef dirFirstId <*> newIORef 0 <*> newIORef M.empty
 
 -- | Kitty image ids of the folder view: a range of their own, clear of the
 -- single picture (1..) and the PDF strip's bands.
@@ -390,10 +398,18 @@ dirOverlay dd caps ed wiped rectDirty enc = do
               icon@(ir, _, _, ih) = DV.iconRect g box
               dimBg = if tcKittyGfx caps then Nothing
                       else Just (termRGB (isDarkTheme (resolvedTheme ed)) pal termBg False Default)
-          pic0 <- case M.lookup tk thumbs of
+          pic00 <- case M.lookup tk thumbs of
             Just (Just _, _) | not (deIsDir e) -> pure (PicThumb tk)
             _ -> pure (PicIcon (deKind e) bw bh)
-          let pic = if tlCut look then PicDim dimBg pic0 else pic0
+          -- its git badge (an ignored tile is dimmed instead: 'tlCut')
+          let pic0 = case gitBadgeOf ed dv e of
+                Just (GitBadge k inside) | k /= GkIgnored ->
+                  PicBadge (if inside then Nothing else Just (badgeLetter k))
+                           (termRGB (isDarkTheme (resolvedTheme ed)) pal termBg True
+                                    (gitBadgeColor (themeFor (resolvedTheme ed)) k))
+                           pic00
+                _ -> pic00
+              pic = if tlCut look then PicDim dimBg pic0 else pic0
           bytes <- picBytes dd thumbs pic
           lab <- if not (dirPixelLabel ed dv e) then pure [] else do
             spec <- labelSpec dd ed dv g (tcKittyGfx caps) pal termBg look e tw
@@ -605,6 +621,7 @@ dirOverlay dd caps ed wiped rectDirty enc = do
 
 picDims :: Pic -> (Int, Int)
 picDims (PicDim _ p) = picDims p
+picDims (PicBadge _ _ p) = picDims p
 picDims (PicIcon _ w h) = (w, h)
 picDims (PicThumb (_, _, w, h)) = (w, h)
 picDims (PicLabel ls) = (lsW ls, lsH ls)
@@ -620,6 +637,14 @@ nextMenuId dd = atomicModifyIORef' (ddMenuNextId dd) (\n -> (if n + 1 >= menuLas
 picBytes :: DirDrv -> M.Map ThumbKey (Maybe BS.ByteString, Int) -> Pic -> IO (Maybe BS.ByteString)
 picBytes _ thumbs (PicThumb k) = pure (M.lookup k thumbs >>= fst)
 picBytes dd thumbs (PicDim bg p) = fmap (dimRGBA bg) <$> picBytes dd thumbs p
+picBytes dd thumbs (PicBadge mc col p) = do
+  base <- picBytes dd thumbs p
+  let (w, h) = picDims p
+      d = badgeSize w h
+  mb <- badgeBytes dd mc col d
+  pure $ case (base, mb) of
+    (Just b, Just bb) -> Just (overRGBA w h b (w - d - badgeMargin w) (h - d - badgeMargin h) d bb)
+    _ -> base
 picBytes dd _ (PicLabel ls) = labelBytes dd ls
 picBytes dd _ (PicIcon kind w h) = do
   m <- readIORef (ddIcons dd)
@@ -633,6 +658,55 @@ picBytes dd _ (PicIcon kind w h) = do
       modifyIORef' (ddIcons dd) (M.insert (kind, w, h) r)
       pure r
 
+
+-- | A git badge's edge for a @w × h@ picture: about three tenths of its
+-- shorter side, at least 12 pixels.
+badgeSize :: Int -> Int -> Int
+badgeSize w h = max 12 (min (min w h) (min w h * 3 `div` 10))
+
+badgeMargin :: Int -> Int
+badgeMargin n = max 0 (n `div` 32)
+
+-- | A badge's raster, made once per letter, colour and size.
+badgeBytes :: DirDrv -> Maybe Char -> (Word8, Word8, Word8) -> Int -> IO (Maybe BS.ByteString)
+badgeBytes dd mc col d = do
+  m <- readIORef (ddBadges dd)
+  case M.lookup (mc, col, d) m of
+    Just r -> pure r
+    Nothing -> do
+      let r = fmap imageRGBA (badgeImage mc col d)
+      maybe (pure ()) (\b -> BS.length b `seq` pure ()) r
+      modifyIORef' (ddBadges dd) (M.insert (mc, col, d) r)
+      pure r
+
+-- | Lay a @d × d@ RGBA picture over a @w × h@ one at @(x, y)@ ("over":
+-- its alpha blends it in; what falls outside is cut).
+overRGBA :: Int -> Int -> BS.ByteString -> Int -> Int -> Int -> BS.ByteString -> BS.ByteString
+overRGBA w h base x0 y0 d top
+  | BS.length base < w * h * 4 || BS.length top < d * d * 4 = base
+  | otherwise = BI.unsafeCreate (w * h * 4) $ \dst -> do
+      BU.unsafeUseAsCString base $ \src -> copyBytes dst (castPtr' src) (w * h * 4)
+      let go !k
+            | k >= d * d = pure ()
+            | otherwise = do
+                let (ty, tx) = k `divMod` d
+                    x = x0 + tx; y = y0 + ty
+                when (x >= 0 && x < w && y >= 0 && y < h) $ do
+                  let to = k * 4
+                      o = (y * w + x) * 4
+                      a = fromIntegral (BU.unsafeIndex top (to + 3)) :: Int
+                  when (a > 0) $ do
+                    let mix c = let tv = fromIntegral (BU.unsafeIndex top (to + c)) :: Int
+                                    bv = fromIntegral (BU.unsafeIndex base (o + c)) :: Int
+                                in fromIntegral ((tv * a + bv * (255 - a)) `div` 255) :: Word8
+                        ba = fromIntegral (BU.unsafeIndex base (o + 3)) :: Int
+                    pokeByteOff dst o (mix 0)
+                    pokeByteOff dst (o + 1) (mix 1)
+                    pokeByteOff dst (o + 2) (mix 2)
+                    pokeByteOff dst (o + 3) (fromIntegral (a + ba * (255 - a) `div` 255) :: Word8)
+                go (k + 1)
+      go 0
+  where castPtr' = castPtr
 
 -- | A cut tile's picture: kitty fades it (its alpha at 40%, over the cells);
 -- sixel, whose pixels are either drawn or not, blends its colours 60% of

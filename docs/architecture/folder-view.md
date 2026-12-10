@@ -1,6 +1,6 @@
 # Folder view (icons, thumbnails, breadcrumbs, search)
 
-**Covers:** `src/Cmedit/DirView.hs`, `src/Cmedit/DirOverlay.hs`, `src/Cmedit/Icons.hs`, `src/Cmedit/Thumb.hs`, `test/DirViewSpec.hs`, `test/IconsSpec.hs`, `test/ThumbSpec.hs`, `src/Cmedit/FileOps.hs`, `src/Cmedit/FileCopy.hs`, `test/FileOpsSpec.hs`, `src/Cmedit/DirNav.hs`, `test/DirNavSpec.hs`, `docs/plans/bench/pty_folderview.py`; Quick Look and document thumbnails: `src/Cmedit/QuickLook.hs`, `src/Cmedit/Preview.hs`, `test/QuickLookSpec.hs`, `docs/plans/bench/pty_docthumbs_bench.py`, `docs/plans/bench/ThumbDocBench.hs`; file transfer: `src/Cmedit/FileXfer.hs`, `src/Cmedit/XferEngine.hs`, `test/FileXferSpec.hs`, `docs/plans/bench/pty_transfer.py`
+**Covers:** `src/Cmedit/DirView.hs`, `src/Cmedit/DirOverlay.hs`, `src/Cmedit/Icons.hs`, `src/Cmedit/Thumb.hs`, `test/DirViewSpec.hs`, `test/IconsSpec.hs`, `test/ThumbSpec.hs`, `src/Cmedit/FileOps.hs`, `src/Cmedit/FileCopy.hs`, `test/FileOpsSpec.hs`, `src/Cmedit/DirNav.hs`, `test/DirNavSpec.hs`, `docs/plans/bench/pty_folderview.py`; Quick Look and document thumbnails: `src/Cmedit/QuickLook.hs`, `src/Cmedit/Preview.hs`, `test/QuickLookSpec.hs`, `docs/plans/bench/pty_docthumbs_bench.py`, `docs/plans/bench/ThumbDocBench.hs`; file transfer: `src/Cmedit/FileXfer.hs`, `src/Cmedit/XferEngine.hs`, `test/FileXferSpec.hs`, `docs/plans/bench/pty_transfer.py`; naming in place and git badges: `src/Cmedit/InlineEdit.hs`, `src/Cmedit/GitStatus.hs`, `test/FolderPolishSpec.hs`
 
 A folder shown in the text area as a document: a header bar (breadcrumbs,
 search field, zoom buttons), a counts line, and a grid of tiles, each an
@@ -46,9 +46,12 @@ icon or a thumbnail over the file's name. Plan 0047. Pixel terminals only
   driver on the same cell) activates (a
   folder or the parent tile moves the view, `dirViewGo`; a file is
   `EffOpen`, the folder view stays behind it); Backspace/Alt+Up go up;
-  letters are type-ahead; `.` hidden; `+`/`-`/Ctrl+wheel zoom; F5
-  refresh; `/` or Ctrl+F the search. Only Ctrl/Alt/F-keys fall through to
-  `handleEditKey`; everything else is swallowed.
+  letters are type-ahead (shown in the counts line, see "Naming in place,
+  git badges, type-ahead"); `.` hidden (unless a type-ahead is running,
+  when `.`, `+`, `=` and `-` are part of the name); `+`/`-`/Ctrl+wheel
+  zoom; F5 refresh; F2 rename in place, Ins a new file, Ctrl+Shift+N a
+  new folder; `/` or Ctrl+F the search. Only Ctrl/Alt/F-keys fall through
+  to `handleEditKey`; everything else is swallowed.
 - Read-only twice: `dirViewDisabledActions` is pruned from the menus and
   refused in `runActionCore`. Find and Copy are reinterpreted there
   (`dirFindCopy`): the search field, the selected path.
@@ -371,12 +374,23 @@ icon or a thumbnail over the file's name. Plan 0047. Pixel terminals only
     unlink. `FileCopy` therefore does all of its I/O through
     `Cmedit.Term`'s safe calls: `RawFile` (`rawOpenRead`, `rawCreateNew`,
     `rawRead`, `rawWrite`, `rawClose`), `removeFileSafe`, `removeDirSafe`
-    (`removeTreeSafe` walks a folder with them) and `renamePathSafe`
-    (`defaultEnv`'s `envRename`). Listings, `lstat`, `chmod` and `utimes`
-    stay on `System.Directory`: they cost the same for any file size.
+    (`removeTreeSafe` walks a folder with them; an entry whose `lstat`
+    fails for any reason but "gone" stops it with that error, not a later
+    "not empty") and `renamePathSafe` (`defaultEnv`'s `envRename`).
+    Listings, `lstat`, `chmod` and `utimes` stay on `System.Directory`:
+    they cost the same for any file size. `cbits/cmedit_term.c` is built
+    with `_FILE_OFFSET_BITS=64`, so a 32-bit build opens files past 2 GB.
+    On Windows the same calls take a path normalised by `GetFullPathNameW`
+    before the `\\?\` long-path prefix is added (a prefixed path is
+    literal: no relative parts, `/` or `..`); `\\.\` device paths are left
+    alone, and `ERROR_INVALID_NAME`/`ERROR_DIRECTORY` map to
+    `InvalidArgument`/`InappropriateType`.
   - **A part is never truncated.** `rawCreateNew` is `O_CREAT|O_EXCL` (a
     part is ours by construction: a name taken between `freePart` and the
-    create is `PartTaken`, reported and left alone, never removed). GHC's
+    create is `PartTaken`, reported and left alone, never removed;
+    `leafCopy` removes a part only once its `created` flag is set, masked
+    with the create, so a failure before it, such as an unreadable source,
+    removes nothing). GHC's
     WriteMode `ftruncate`s even a brand-new file, and ext4 marks a
     truncated file to be flushed on close (`auto_da_alloc`): the close then
     queued all of a part's dirty pages for writing and the unlink of a
@@ -650,11 +664,116 @@ icon or a thumbnail over the file's name. Plan 0047. Pixel terminals only
   damage, and returns its rect as damage when it goes. A wipe forgets all
   of it like the tiles. Without pixels the body says `[picture W × H]`.
 
+## Naming in place, git badges, type-ahead (plan 0049 §5)
+
+**Naming in place** (`Cmedit.InlineEdit` pure and cold: the field, the name
+rules, the suggested names). F2 or Rename… (folder-view context menu), Ins
+or New File, Ctrl+Shift+N or New Folder (the file tile's and the empty
+grid's menus; a folder tile's menu keeps the "New File or Folder…" dialog,
+which creates inside that folder) turn the tile's label into a one-line
+field. The state is `edInline :: Maybe InlineEdit`, global like Quick Look,
+tied to a document id and folder (`activeInline`): another document or
+folder in front shows no field. A rename selects a file's stem
+(`stemEnd`: before the last dot, unless the dot starts or ends the name), a
+folder's whole name; a new item is a **placeholder tile**
+(`dvPhantom`, inserted into `dvShown` at its sorted place, so render,
+hit-testing and the overlay agree on it) with `untitled.txt` / `New Folder`
+(numbered when taken, ignoring case) and the stem selected. Nothing is
+created until the name is committed, so Esc leaves nothing to remove and
+puts the selection back (`ieRestore`).
+
+- Geometry: `EditorState.inlineFieldRect` (the first label row, inside the
+  tile's margins) is the one rectangle: Render draws the field there
+  (`Width.inputWindow` keeps the caret in view, cells not characters, the
+  selection in the menu-selection style) and skips the tile's cell label;
+  `dirPixelLabel` is false for the edited tile, so the picture label is not
+  placed under it; `inlineMouse` places the caret by the same window; the
+  caret is `computeCursor`'s.
+- Keys (`inlineKey`, the first guard of `handleDirViewKey`): typing replaces
+  the selection; arrows, Home/End, Ctrl+Left/Right (Shift extends), Up/Down
+  as Home/End; Backspace, Delete, Ctrl+W/Ctrl+H; Ctrl+A or F2 selects all;
+  Ctrl+V asks the clipboard for text (`EffPaste`; `applyPaste` drops
+  control characters), Ctrl+C/X copy the field's text, never files; Space
+  is a space and `/` a character (no Quick Look, no search, no type-ahead).
+  Enter or Tab commits, Esc cancels (the field takes Esc before everything
+  in "Esc and quit"). Any other key commits first and then does its own
+  thing; so does a press outside the field (a double click in it selects
+  the name); `inlineStep`, run after every key in `update`, commits an
+  edit whose keys went elsewhere (the explorer, a menu, a dialog, another
+  document).
+- Commit (`inlineCommitWith`): `validateName` refuses empty or blank names,
+  `.`/`..`, control characters, `/`, more than 255 UTF-8 bytes, and on
+  Windows `\:*?"<>|`, a trailing dot or space and reserved device names;
+  the field stays open with the reason in the counts line (when the keys
+  left, the edit ends with the reason in the status line). The same name
+  again just closes. Otherwise the edit goes busy (`ieBusy`: no second
+  commit) and `EffInlineCommit (ICRename old new | ICCreate path isDir)`
+  goes to the driver: a taken name is refused by an `lstat` (`statEntry`,
+  so a dangling link counts; a change of case only is allowed), the rename
+  is `renamePathSafe` (never replacing), a folder `createDirectory`, a file
+  `rawCreateNew` (`O_EXCL`); success is `inlineCommitted` then the usual
+  re-list, select and explorer sync, open documents retargeted
+  (`renamePaths`), "Renamed to …"/"Created …"; failure is `inlineRefused`
+  with words for the reason ("that name is taken", "permission denied",
+  …), the field kept when it is still the one being typed in. A new file is
+  selected, not opened (Enter opens it).
+- Not here: the explorer's rename and new-item prompts stay dialogs; a
+  search hit (in another folder) is renamed with the dialog; several
+  marked tiles cannot be renamed.
+
+**Git badges** (`Cmedit.GitStatus`, cold; config `folder-git`, default on,
+Settings row "Folder view git status"). The driver keeps `drvGit`
+(`GitDrv`): whether git is installed (looked for once), the last request
+key and the work tree's index. `gitUpkeep` (each frame, and after the
+freshness poll) asks for the folder in front (`gitWant`: listed, setting
+on) when the key `(folder, its listing generation, gdBump)` changed: a
+refresh, a file operation or the poll re-listing it moves the generation; a
+save bumps `gdBump`, and so does the poll when the index's mtime moved (a
+commit or `git add` elsewhere); the key is forgotten while no listed
+folder view is in front or the setting is off, so coming back or turning
+it on asks again. The run is one `JGit` job (latest wins: a
+superseded git is stopped): `findRepoRoot` walks up for `.git` (no process
+at all outside a work tree or inside `.git`), then `git --no-optional-locks
+-c core.fsmonitor=false status --porcelain=v1 -z --ignored=matching
+--untracked-files=normal -- .` in the folder, with `GIT_DIR` and friends
+removed from the environment, stdin closed, stderr drained, stdout read up
+to `maxGitOutput` (8 MiB, past it git is stopped and what came is kept)
+within `gitTimeoutUs` (5 s). `parsePorcelainZ` reads the NUL-separated
+records (a rename's second path consumed; an unfinished last record
+dropped), paths are decoded with the file-system encoding, and
+`gitMarksFor` maps them (repository-root relative) onto the folder's
+tiles: a tile's own record, else the highest kind inside a folder tile
+(ignored files inside do not count), else, for a folder inside an
+untracked or ignored one, every tile (`gmAll`). `SMGitStatus` carries the
+request key; an answer for anything but the latest request is dropped, and
+`dvSetGit` keeps it only on a view of that folder (cleared on navigation,
+`dvGoRestore`). Kinds, in priority order: conflict, modified, added
+(staged), untracked, ignored. Drawn: a disc with a white rim and a letter
+(a smaller dot for changes inside a folder) composited into the tile
+picture's bottom-right (`Icons.badgeImage`, `PicBadge` in the picture key,
+so kitty uploads one picture per icon and badge and sixel re-sends a tile
+whose badge changed); with no picture, a coloured letter or `●` in the
+label row's right margin (`Render`). Ignored tiles are dimmed instead
+(`dirTileLook`'s `tlCut`), no badge. Colours follow `resolvedTheme`
+(`Render.gitBadgeColor`: diagnostics error/warning/info, the string colour,
+the gutter).
+
+**Type-ahead.** Letters typed in quick succession go to the first name
+starting with them (`dvTypeAheadText`: case-insensitive, from the
+selection; one letter steps to the next match, the same letter repeated
+cycles). The text is `edTypeAhead` and shows in the counts line ("Go to:
+rep", "(no name starts with that)" when nothing matches). Each letter bumps
+`edTypeAheadGen`; the event loop keeps one timer per generation
+(`typeAheadDue`, `typeAheadUs` = 1 s, kept across wake-ups like the
+animation timers) and `typeAheadExpire gen` clears it only if no newer
+letter came. Any other key ends it first.
+
 ## Esc and quit with background work (plans 0049 and 0050)
 
 A move or copy (`edFileOp`) and a transfer over the tty (`edXfer`) are
 independent jobs and may run at once. One Esc does one thing, the closest
-first. In the folder view's grid: close Quick Look → clear marks → close the search → stop the
+first. In the folder view's grid: cancel a name being edited in place →
+close Quick Look → clear marks → close the search → stop the
 move or copy (`fileOpStoppable`) → stop the transfer (`xferEscCancels`,
 false while a stoppable run exists) → call off a cut → clear the status. The
 path field, a breadcrumb list or context menu, a dialog and a tile drag
@@ -663,12 +782,20 @@ search or path field can end a follow hold: a held Follow Terminal Folder
 move (`edFollowPending`) lands right after that key (`followPendingStep`),
 and the next Esc continues down the same order in the new folder (a run or
 transfer is not tied to the folder shown). In the explorer: the run → the
-transfer → leave the panel. The hint bar shows at most one stop button, the one the
-next Esc presses (`Esc Stop` for the run, `Esc StopTransfer` for the
-transfer, first in the row), and a click on it goes through `dispatchKey`
-like the key. Context menus list **Cancel Move or Copy** and **Cancel
-Transfer** at the top (`workCancelItems`); the transfer's row names `Esc`
-only when Esc would reach it.
+transfer → leave the panel. Whether Esc reaches the run or the transfer is
+one predicate, `EditorState.workEscContext` (no dialog, context menu,
+breadcrumb list, completion or file drag; in the folder view, the grid has
+the keys with no marks, search, path field, Quick Look or name edit; or the
+explorer), and `fileOpEscStops` / `xferEscCancels` build on it. The hint
+bar shows at most one stop button, the one the next Esc presses (`Esc
+Stop` for the run, `Esc StopTransfer` for the transfer, first in the row),
+on exactly those predicates, in the grid's row and the explorer's alike,
+and a click on it goes through `dispatchKey` like the key. Context menus
+list **Cancel Move or Copy** and **Cancel Transfer** at the top
+(`workCancelItems`); each row names `Esc` only when Esc would reach it once
+the menu has closed (the same predicates, asked of the editor without the
+menu), so never while already stopping or while marks or a search would
+take it first.
 
 Quit (`MAExit` → `workQuitGate`): a run, a transfer (not already
 cancelling) or both ask one question (`DKConfirmQuitFileOp` "Move or Copy
@@ -679,8 +806,11 @@ move or copy is stopped by the exit itself, so a quit cancelled by a later
 prompt leaves it running. Teardown (also SIGTERM/SIGHUP): when the event
 loop ends, `signalFileOpStop` raises the run's flag and `xferShutdown`
 cancels the transfer and drains its output for at most
-`xferShutdownSecs` (2 s), so both wind down together; then `stopFileOp`
-waits for the run (at most `fileOpStopWaitUs`, 10 s).
+`xferShutdownSecs` (2 s), so both wind down together; the transfer job's
+kill is sent from a thread of its own and waited for at most
+`xferKillWaitUs` (0.5 s), since `killThread` blocks while the job is inside
+a safe foreign call (a write the kernel is holding) and the exit must not;
+then `stopFileOp` waits for the run (at most `fileOpStopWaitUs`, 10 s).
 
 ## File transfer over the tty (`Cmedit.FileXfer`, `Cmedit.XferEngine`; plan 0050)
 
@@ -780,9 +910,14 @@ our **Download to This Computer…**, `ac=receive` our **Upload Here…** /
   goes by the parent chain with `safeEntryName` (one component, no `..`,
   separators or controls); what does not place is skipped and counted.
   Each file arrives in a temporary beside its target, created exclusively
-  (`openBinaryTempFileWithDefaultPermissions`, `.name….cmedit-part`, not
-  truncated; removed with `removeFileSafe` on failure, cancel, exception
-  or kill), and is renamed into place (`renamePathSafe`) (mtime
+  (`createPart`: `rawCreateNew`, `O_EXCL`, mode 0666 less the umask, on the
+  first free `FileCopy.tempName` (`.name.cmedit-part`, `…part1`, …), never
+  truncated), written with `rawWrite` (safe calls, like the download's
+  reads) and closed exactly once (a failed close fails the file); the
+  create and the cleanup it is handed are masked together, so a kill
+  cannot leave the descriptor open or the part behind; the part is
+  removed with `removeFileSafe` on failure, cancel, exception or kill, and
+  is renamed into place (`renamePathSafe`) (mtime
   and the owner-exec bit applied); a dangling symlink counts as a taken
   name (`pathTaken`). Uncompressed data is checked against the listed
   size: more than listed cancels the session at once (nothing past the

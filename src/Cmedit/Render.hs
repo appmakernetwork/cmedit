@@ -6,6 +6,7 @@ module Cmedit.Render
   ( Screen(..)
   , splitLabel
   , dirPixelLabel
+  , gitBadgeColor
   , ScrollHint(..)
   , RenderCache
   , emptyRenderCache
@@ -71,6 +72,9 @@ import Cmedit.DirNav (PathField(..))
 import qualified Cmedit.DirNav as DN
 import qualified Cmedit.FileOps as FO
 import Cmedit.Icons (iconCellGlyph)
+import Cmedit.GitStatus (GitBadge(..), GitKind(..), badgeLetter)
+import qualified Cmedit.InlineEdit as IE
+import Cmedit.InlineEdit (InlineEdit(..))
 import Cmedit.FineFont (fineFont, fineCovers)
 import qualified Cmedit.Pager as Pg
 import Cmedit.Rtf (RtfDoc(..), RtfLine(..), RtfFmt(..))
@@ -1581,6 +1585,7 @@ drawDirView th ed dv lo arr = do
       dim = (thGutter th)
       crumbs = DV.crumbsFor (edHomeDir ed) (dvPath dv) (hdCrumbW hd)
       searchFocus = maybe False dsFocus (dvSearch dv)
+      editing = fmap (iePath . fst) (activeInline ed)
   -- Header bar.
   fillRect arr cols rows top left 1 w bar
   -- Back and Forward (plan 0049, section 3): dim when there is nowhere to go.
@@ -1638,7 +1643,13 @@ drawDirView th ed dv lo arr = do
   let info' = case dvPathField dv of
         Just pf | not (T.null (pfNote pf)) -> T.unpack (pfNote pf)
                 | otherwise -> "Tab completes \x00b7 Enter goes there \x00b7 Esc cancels"
-        Nothing -> info
+        Nothing -> case (activeInline ed, activeTypeAhead ed) of
+          -- a refused name says why where the eye is (plan 0049, section 5)
+          (Just (ie, _), _) | not (T.null (ieNote ie)) -> T.unpack (ieNote ie)
+          -- what type-ahead has gathered, until it lapses
+          (_, Just ta) -> "Go to: " ++ T.unpack (taText ta)
+                          ++ (if taMatched ta then "" else "  (no name starts with that)")
+          _ -> info
   fillRect arr cols rows (top + 1) left 1 w (thText th)
   drawStr arr cols rows (top + 1) (left + 1) dim (takeCells (max 0 (w - 2)) info')
   -- Tiles.
@@ -1673,9 +1684,35 @@ drawDirView th ed dv lo arr = do
         lr = ir + ih
     -- set in CMeDit Fine by the driver instead ('dirPixelLabel'), unless this
     -- tile is occluded by a cell-mode menu ('dirTilePixels')
-    unless (tilePix && dirPixelLabel ed dv e) $ do
+    unless ((tilePix && dirPixelLabel ed dv e) || editing == Just (dePath e)) $ do
       drawStr arr cols rows lr (centre l1) nameSty l1
       unless (null l2) $ drawStr arr cols rows (lr + 1) (centre l2) l2Sty l2
+    -- its git badge in cells, when its picture is cells too: a coloured
+    -- letter (a dot for changes inside a folder) in the tile's right margin
+    -- on the label row (plan 0049, section 5)
+    case gitBadgeOf ed dv e of
+      Just b | not tilePix, gbKind b /= GkIgnored, tw >= 3 ->
+        putCell arr cols rows lr (c + tw - 1)
+          (Cell (if gbInside b then '\x25cf' else badgeLetter (gbKind b))
+                (Style (gitBadgeColor th (gbKind b)) (styleBg tsty) attrBold))
+      _ -> pure ()
+  -- A name edited in place (plan 0049, section 5): a field over its tile's
+  -- label rows, scrolled in cells so the caret stays in it, the selection
+  -- highlighted; the label's picture is not placed meanwhile
+  -- ('dirPixelLabel').
+  case (activeInline ed, inlineFieldRect ed) of
+    (Just (ie, _), Just (fr, fc, fw)) -> do
+      let f = ieField ie
+          txt = T.unpack (IE.iefText f)
+          (off, _) = inputWindow fw (IE.iefCur f) txt
+          (sa, sb) = IE.ieSelection f
+          fsty = thFieldFocus th
+          ssty = thMenuSel th
+          cells = takeCells fw (drop off txt)
+          styled = [ (ch, if k >= sa && k < sb then ssty else fsty) | (k, ch) <- zip [off ..] cells ]
+      fillRect arr cols rows fr fc 1 fw fsty
+      drawStyledW arr cols rows fr fc fw fsty styled
+    _ -> pure ()
   when (dvLoaded dv && DV.dvShownCount dv == 0) $
     drawStr arr cols rows (DV.grTop g + 1) (left + 2) dim
       (if DV.dvSearching dv then "No files match" else "This folder is empty")
@@ -1798,8 +1835,21 @@ splitLabel = DV.splitLabelBy strCells
 dirPixelLabel :: Editor -> DirView -> DirEntry -> Bool
 dirPixelLabel ed dv e =
   cfgFolderFont (edConfig ed) && dirOverlayActive ed && isJust fineFont
+  -- (a name being edited is a field of cells over the label rows)
+  && maybe True (\(ie, _) -> iePath ie /= dePath e) (activeInline ed)
   && fineCovers (T.unpack (deName e))
   && (not (DV.dvSearching dv) || fineCovers (takeDirectory (T.unpack (deRel e))))
+
+-- | A git badge's colour, from the theme: a conflict as an error, a
+-- modification as a warning, a staged change as strings are coloured, an
+-- untracked file as information (plan 0049, section 5).
+gitBadgeColor :: Theme -> GitKind -> Color
+gitBadgeColor th k = case k of
+  GkConflict -> thDiagErr th
+  GkModified -> thDiagWarn th
+  GkAdded -> let c = styleFg (thTokens th TkString) in if c == Default then Green else c
+  GkUntracked -> thDiagInfo th
+  GkIgnored -> styleFg (thGutter th)
 
 -- | The last @n@ cells of a string.
 lastCellsOf :: Int -> String -> String
@@ -1808,6 +1858,12 @@ lastCellsOf n s = reverse (takeCells n (reverse s))
 -- | The search field's caret, while the field has the keys; the path
 -- field's while it shows.
 dirSearchCursor :: Editor -> Layout -> DirView -> Maybe (Int, Int)
+dirSearchCursor ed _ _ | Just (ie, _) <- activeInline ed =
+  case inlineFieldRect ed of
+    Just (fr, fc, fw) -> let f = ieField ie
+                             (_, cx) = inputWindow fw (IE.iefCur f) (T.unpack (IE.iefText f))
+                         in Just (fr, fc + min (fw - 1) cx)
+    Nothing -> Nothing
 dirSearchCursor _ lo dv | Just pf <- dvPathField dv =
   let hd = DV.headerGeom (loTextLeft lo) (loTextWidth lo)
       (_, cx) = inputWindow (hdCrumbW hd + 1) (sfCur (pfField pf)) (DN.pfText pf)

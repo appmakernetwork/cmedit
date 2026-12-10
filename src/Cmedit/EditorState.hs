@@ -69,6 +69,9 @@ import Cmedit.DirView (DirView(..), DirSearch(..))
 import Cmedit.DirNav (PathField(..), DirResolve(..), ResolveFor(..))
 import Cmedit.QuickLook (QuickLook(..), QLWant(..), QLResult(..), QLBody(..), QLGeom(..))
 import qualified Cmedit.QuickLook as QL
+import Cmedit.InlineEdit (InlineEdit(..), IEField(..), InlineCommit(..))
+import qualified Cmedit.InlineEdit as IE
+import Cmedit.GitStatus (GitResult(..), GitBadge(..), GitKind(..))
 import Cmedit.FileXfer (XferUi(..), xferUi0)
 import qualified Cmedit.DirView as DV
 import Cmedit.FileOps (FileClip(..), FileDrag(..), DropTarget(..), DropWhere(..), Plan(..), Progress(..), OpMode(..), Kind(..), copyName)
@@ -179,6 +182,7 @@ data CtxAction
   | CxTermHere                       -- ^ A new terminal in the folder (the folder view's Open Terminal Here).
   | CxFollowTerm                     -- ^ Toggle Follow Terminal Folder.
   | CxQuickLook                      -- ^ Quick Look at the tile (plan 0049, section 4a).
+  | CxNewFile | CxNewFolder          -- ^ A new file or folder named in place in the folder view (plan 0049, section 5).
   | CxAction !MenuAction
   | CxSetSource !Pt
   | CxClearSource
@@ -1153,6 +1157,19 @@ data Editor = Editor
   , edQuickLookGen  :: !Int
     -- ^ Quick Look sessions opened so far: each Space starts a new one, so
     -- a file is read again rather than taken from the driver's cache.
+  , edInline        :: !(Maybe InlineEdit)
+    -- ^ A folder-view tile's name being edited in place (plan 0049,
+    -- section 5): a rename, or a new file or folder not created until the
+    -- name is committed. Global (one at a time), tied to its folder view
+    -- like Quick Look ('activeInline'); 'Cmedit.Editor.inlineStep' commits
+    -- it when the keys go elsewhere.
+  , edTypeAhead     :: !(Maybe TypeAhead)
+    -- ^ What has been typed into the folder view's type-ahead (plan 0049,
+    -- section 5), shown in its counts line until 'typeAheadUs' passes
+    -- without a key ('typeAheadDue').
+  , edTypeAheadGen  :: !Int
+    -- ^ Bumped by every type-ahead key: the driver's kept timer is armed per
+    -- generation, so each key restarts it and mouse motion does not.
   , edNavVisit      :: !(Maybe (Bool, FilePath))
     -- ^ Back ('True') or Forward just asked for this folder's listing: if
     -- the folder has gone, that stop is skipped ('dirViewListFailed').
@@ -1399,6 +1416,9 @@ newEditor size cfg = Editor
   , edNavVisit      = Nothing
   , edQuickLook     = Nothing
   , edQuickLookGen  = 0
+  , edInline        = Nothing
+  , edTypeAhead     = Nothing
+  , edTypeAheadGen  = 0
   , edRtf           = Nothing
   , edSheets        = Nothing
   , edPdf           = Nothing
@@ -1774,6 +1794,74 @@ activeQuickLook ed = do
   guard (qlDoc ql == edDocId ed && qlDir ql == dvPath dv)
   pure (ql, dv)
 
+-- | The folder view's type-ahead: the text typed so far into which folder
+-- view, and whether a name starts with it.
+data TypeAhead = TypeAhead
+  { taDoc     :: !Int
+  , taText    :: !Text
+  , taMatched :: !Bool
+  } deriving (Eq, Show)
+
+-- | How long the type-ahead text lasts without a key (and shows).
+typeAheadUs :: Int
+typeAheadUs = 1000000
+
+-- | The type-ahead showing in the active folder view.
+activeTypeAhead :: Editor -> Maybe TypeAhead
+activeTypeAhead ed = do
+  ta <- edTypeAhead ed
+  _ <- edDirView ed
+  guard (taDoc ta == edDocId ed)
+  pure ta
+
+-- | The driver's timer for the type-ahead: its generation while one is
+-- live (any folder view), so a new key re-arms it ('Cmedit.App').
+typeAheadDue :: Editor -> Maybe Int
+typeAheadDue ed = edTypeAheadGen ed <$ edTypeAhead ed
+
+-- | The inline name edit of the active folder view (plan 0049, section 5).
+activeInline :: Editor -> Maybe (InlineEdit, DirView)
+activeInline ed = do
+  ie <- edInline ed
+  dv <- edDirView ed
+  guard (ieDoc ie == edDocId ed && ieDir ie == dvPath dv)
+  pure (ie, dv)
+
+-- | The cells of the inline name field: the first label row of its tile,
+-- inside the tile's one-cell margins, when the tile is on screen.
+inlineFieldRect :: Editor -> Maybe (Int, Int, Int)
+inlineFieldRect ed = do
+  (ie, dv) <- activeInline ed
+  let g = dirGrid ed dv
+  i <- Seq.findIndexL ((== iePath ie) . DV.dePath) (DV.dvShown dv)
+  box@(_, c, tw, _) <- DV.tileRect g (dvTop dv) i
+  let (ir, _, _, ih) = DV.iconRect g box
+  pure (ir + ih, c + 1, max 1 (tw - 2))
+
+-- | Is Esc, and the hint bar's stop button, in a place where background
+-- file work may take it (plans 0049 and 0050)? The folder view as the
+-- active document with its grid holding the keys (no Quick Look, marks,
+-- search, path field or name being edited), or the explorer; never with a
+-- dialog, menu, breadcrumb list, completion popup or drag up. One
+-- predicate for the hint rows, the Esc handlers and the context menus'
+-- shortcut labels, so a hint never offers an Esc that something closer
+-- would take.
+workEscContext :: Editor -> Bool
+workEscContext ed =
+  isNothing (edDialog ed) && isNothing (edCtxMenu ed) && isNothing (edComplete ed)
+  && isNothing (edFileDrag ed)
+  && case edFocus ed of
+       FExplorer -> True
+       FEdit -> case edDirView ed of
+         Just dv -> Set.null (dvMarks dv) && isNothing (dvSearch dv) && isNothing (dvPathField dv)
+                    && isNothing (activeQuickLook ed) && isNothing (activeInline ed)
+         Nothing -> False
+       _ -> False
+
+-- | Does Esc stop the running move or copy here ('workEscContext')?
+fileOpEscStops :: Editor -> Bool
+fileOpEscStops ed = fileOpStoppable ed && workEscContext ed
+
 -- | The Quick Look panel over the active text area (the grid's rows).
 quickLookGeom :: Editor -> QLGeom
 quickLookGeom ed =
@@ -1831,7 +1919,8 @@ dirDropCrumb ed = case dtWhere <$> dragTarget ed of { Just (DropCrumb i) -> Just
 explorerDropRow ed = case dtWhere <$> dragTarget ed of { Just (DropExplorer i) -> Just i; _ -> Nothing }
 
 -- | How a folder-view tile draws: selected, the drop target under a drag,
--- and cut (dimmed until pasted or the clipboard changes). One answer for
+-- and cut (dimmed until pasted or the clipboard changes) or ignored by git
+-- (dimmed while it is). One answer for
 -- the cells ("Cmedit.Render") and the pictures ("Cmedit.DirOverlay"), and
 -- part of the pictures' keys so kitty re-places and sixel re-sends a tile
 -- whose look changed.
@@ -1844,7 +1933,14 @@ data TileLook = TileLook
 dirTileLook :: Editor -> DirView -> Int -> DV.DirEntry -> TileLook
 dirTileLook ed dv i e =
   TileLook (DV.dvTileSelected i e dv) (dirDropTile ed == Just i)
-           (not (DV.deParent e) && FO.clipIsCut (edFileClip ed) (DV.dePath e))
+           (not (DV.deParent e) && (FO.clipIsCut (edFileClip ed) (DV.dePath e)
+                                    || fmap gbKind (gitBadgeOf ed dv e) == Just GkIgnored))
+
+-- | A tile's git badge, when the setting shows them (plan 0049, section 5).
+gitBadgeOf :: Editor -> DirView -> DV.DirEntry -> Maybe GitBadge
+gitBadgeOf ed dv e
+  | cfgFolderGit (edConfig ed) = DV.dvGitBadge e dv
+  | otherwise = Nothing
 
 -- | The driver's half of 'imageOverlayActive': is a pixel placement /wanted/
 -- (the terminal can draw pixels and the image is the unobstructed content)?
@@ -2291,7 +2387,7 @@ hintItems ed
       , k "A+X" "Regex" (KAltChar 'x'), k "A+D" "InDocs" (KAltChar 'd'), k "A+H" "Replace" (KAltChar 'h')
       , k "Esc" "Editor" KEsc ]
   | edFocus ed == FExplorer =
-      [ k "Esc" "Stop" KEsc | fileOpStoppable ed ]
+      [ k "Esc" "Stop" KEsc | fileOpEscStops ed ]
       ++ [ k "Esc" "StopTransfer" KEsc | xferEscCancels ed ] ++
       [ inert "\x2191\x2193" "Move", k "\x21b5" "Open" KEnter, k "Ins" "New" (KInsert noMods)
       , k "F2" "Rename" (KFn 2 noMods), k "Del" "Delete" (KDelete noMods)
@@ -2308,6 +2404,10 @@ hintItems ed
                Just n | n > 1 -> [ k "PgUp" "PrevPage" (KPageUp noMods), k "PgDn" "NextPage" (KPageDown noMods) ]
                _ -> [])
          ++ [ k "Esc" "Close" KEsc, menu ]
+  -- A name being edited in place (plan 0049, section 5).
+  | Just (ie, _) <- activeInline ed =
+      [ k "\x21b5" (if IE.ieIsNew ie then "Create" else "Rename") KEnter, k "Esc" "Cancel" KEsc
+      , k "^A" "SelectAll" (KCtrlChar 'a'), k "^V" "Paste" (KCtrlChar 'v'), menu ]
   | Just dv <- edDirView ed, Just pf <- dvPathField dv =
       [ k "Tab" "Complete" KTab, k "\x21b5" "Go" KEnter ]
       ++ [ k "\x2193" "List" (KArrow DDown noMods) | null (pfCands pf) ]
@@ -2319,10 +2419,9 @@ hintItems ed
           multi = mc > 1
           hasMarks = mc > 0
           -- Esc clears marks first, closes the search next, and only then
-          -- stops a running move or copy, else a transfer ('xferEscCancels',
-          -- 'handleDirViewKey'): one Esc button at most
-          escStops = not hasMarks && isNothing (dvSearch dv) && fileOpStoppable ed
-      in [ k "Esc" "Stop" KEsc | escStops ]
+          -- stops a running move or copy, else a transfer ('fileOpEscStops',
+          -- 'xferEscCancels', 'handleDirViewKey'): one Esc button at most
+      in [ k "Esc" "Stop" KEsc | fileOpEscStops ed ]
          ++ [ k "Esc" "StopTransfer" KEsc | xferEscCancels ed ] ++
          [ inert "\x2190\x2191\x2192\x2193" "Move", k "\x21b5" "Open" KEnter ]
          ++ [ k "Space" "QuickLook" (KChar ' ') | isJust (DV.dvSelected dv) ]
@@ -2453,16 +2552,7 @@ hintItems ed
 -- path field, the move or copy, the transfer, a cut (folder-view.md).
 xferEscCancels :: Editor -> Bool
 xferEscCancels ed =
-  xuBusy x && not (xuCancelling x) && not (fileOpStoppable ed)
-  && isNothing (edDialog ed) && isNothing (edCtxMenu ed) && isNothing (edComplete ed)
-  && isNothing (edFileDrag ed)
-  && case edFocus ed of
-       FExplorer -> True
-       FEdit -> case edDirView ed of
-         Just dv -> Set.null (dvMarks dv) && isNothing (dvSearch dv) && isNothing (dvPathField dv)
-                    && isNothing (activeQuickLook ed)
-         Nothing -> False
-       _ -> False
+  xuBusy x && not (xuCancelling x) && not (fileOpStoppable ed) && workEscContext ed
   where x = edXfer ed
 
 -- | Where the hint bar's entries go on a row @width@ cells wide: from column
@@ -2975,6 +3065,7 @@ data Effect
   | EffDeletePath !FilePath   -- ^ Delete a file (or a directory recursively).
   | EffDeletePaths ![FilePath] -- ^ Delete multiple files or directories (recursively) and refresh once.
   | EffDuplicatePath !FilePath -- ^ Copy a file beside itself under a free 'duplicateName'.
+  | EffInlineCommit !InlineCommit -- ^ Rename or create what a folder view's inline name edit says (plan 0049, section 5); the driver answers with 'Cmedit.Editor.inlineCommitted' or 'inlineRefused'.
   | EffPlanFileOp !OpMode ![FilePath] !FilePath !Bool
     -- ^ Move or copy these paths into a folder (plan 0049): the driver looks
     --   at the destination and replies via 'fileOpPlanned' with the plan
@@ -3772,7 +3863,7 @@ pushNavIfFar tpath tpos ed
 -- "Linting" switch and rows @nEditingSettings+1 ..@ are one per 'linters'
 -- entry, in table order. A Spec test keeps this constant in step with the spec.
 nEditingSettings :: Int
-nEditingSettings = 23
+nEditingSettings = 24
 
 -- | The 'linters' entry a Settings dialog choice row maps to, if it is a
 -- per-linter row (the master switch and the editing rows return 'Nothing').

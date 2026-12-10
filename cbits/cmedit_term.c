@@ -5,6 +5,10 @@
  * spawning/control, and Unix domain control sockets.
  */
 #define _GNU_SOURCE
+/* 64-bit file offsets on a 32-bit build too: open() then takes files past
+ * 2 GB (O_LARGEFILE), and read/write never hit EOVERFLOW there. Must come
+ * before the first #include. */
+#define _FILE_OFFSET_BITS 64
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>

@@ -369,17 +369,25 @@ killSignalExitStatusTest check = do
 
 largeWriteRoundTripTest :: (String -> Bool -> IO ()) -> IO ()
 largeWriteRoundTripTest check = do
-  r <- ptySpawn "/bin/sh" ["-c", "stty raw -echo; dd bs=131072 count=1 iflag=fullblock 2>/dev/null"] baseEnv "/tmp" (24, 80)
+  -- The shell says READY once the line discipline is raw and silent; only
+  -- then is the payload written (written earlier, canonical mode would
+  -- echo it and cut it into lines).
+  r <- ptySpawn "/bin/sh" ["-c", "stty raw -echo; printf READY; dd bs=131072 count=1 iflag=fullblock 2>/dev/null"] baseEnv "/tmp" (24, 80)
   case r of
     Left err -> check ("pty: spawn for 128 KiB write failed: " ++ err) False
     Right p -> flip finally (ptyClose p) $ do
       let payload = BS8.replicate 131072 'Z'
-      readerDone <- newEmptyMVar
-      _ <- forkIO $ do
-        bs <- readAllUntilEof p
-        putMVar readerDone bs
-      -- Wait briefly for stty raw -echo to apply before sending 128 KiB.
-      threadDelay 40000
-      ptyWrite p payload
-      mGot <- timeout 3000000 (takeMVar readerDone)
-      check "pty: 128 KiB ptyWrite arrives intact" (mGot == Just payload)
+          marker = BS8.pack "READY"
+      mReady <- readUntilContains 5000000 marker p
+      case mReady of
+        Just acc | marker `BS.isInfixOf` acc -> do
+          -- (anything read past the marker is the start of the echo back)
+          let extra = BS.drop (BS.length marker) (snd (BS.breakSubstring marker acc))
+          readerDone <- newEmptyMVar
+          _ <- forkIO $ do
+            bs <- readAllUntilEof p
+            putMVar readerDone bs
+          ptyWrite p payload
+          mGot <- timeout 5000000 (takeMVar readerDone)
+          check "pty: 128 KiB ptyWrite arrives intact" (fmap (extra <>) mGot == Just payload)
+        _ -> check "pty: 128 KiB ptyWrite arrives intact (the shell never reached raw mode)" False

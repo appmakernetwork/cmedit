@@ -674,6 +674,9 @@ settingsSpec =
   , ( Nothing, "Folder view follows terminal", offOn
     , boolIx cfgFolderFollowTerm
     , "A cd in the terminal panel's shell takes the folder view in front there too." )
+  , ( Nothing, "Folder view git status", offOn
+    , boolIx cfgFolderGit
+    , "Badge tiles in a git work tree: modified, staged, untracked, conflicted; ignored ones dimmed." )
   -- Linting rows (row 'nEditingSettings' onward). The master switch first, then
   -- one row per 'linters' entry in table order. Per-linter hints and the
   -- availability notes are filled in by 'mkSettings' from 'edLintAvail'.
