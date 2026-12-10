@@ -567,9 +567,16 @@ restoreDoc d ed0 = refreshPdf $ refreshRtf $ refreshImage $ trimDocxModels $ tri
   , edDocId = docDocId d, edDocSeq = docDocSeq d, edJournalSeq = docJournalSeq d
   , edFocus = FEdit, edDialog = Nothing, edSearchMode = False
   , edDefPick = Nothing, edQuickOpen = Nothing, edComplete = Nothing
+  , edQuickLook = Nothing
   }
   -- Every switch moves the vector clock on, so the picture captured just
-  -- before this is the most recent one 'trimVecScenes' sees.
+  -- before this is the most recent one 'trimVecScenes' sees. Quick Look
+  -- belongs to the document it was opened over, so any change of the active
+  -- document closes it: here (every switch), 'pushActive' (every install of
+  -- a new document, driver-side loads and the control socket included) and
+  -- 'freshDocId'. 'edDocId' alone cannot tell: a file loaded after
+  -- 'pushActive' keeps the slot's id, so a panel left open would come back
+  -- when its folder view did.
   where ed = ed0 { edVecClock = edVecClock ed0 + 1 }
 
 -- | Record when a picture model was last the active document's.
@@ -1540,7 +1547,7 @@ parkImage idoc
 -- | Move the active document into the zipper, after the others (it is about
 -- to be replaced by a newly opened or new document), parked ('parkDoc').
 pushActive :: Editor -> Editor
-pushActive ed = let !d = parkDoc ed in ed { edBefore = edBefore ed ++ [d] }
+pushActive ed = let !d = parkDoc ed in ed { edBefore = edBefore ed ++ [d], edQuickLook = Nothing }
 
 -- | 'captureDoc' for a document going into the zipper (it stops being the
 -- active one), with its picture parked ('parkImage'). Strict in the parked
@@ -5031,10 +5038,11 @@ doNew ed0 = ensureVisible (clearViews ed)
   where ed = freshDocId ed0
 
 -- | Give the active slot a brand-new document identity, with no journal
--- written for it yet.
+-- written for it yet (and no Quick Look: that was the old document's).
 freshDocId :: Editor -> Editor
 freshDocId ed = ed { edDocId = edNextDocId ed, edNextDocId = edNextDocId ed + 1
-                   , edDocSeq = 0, edJournalSeq = 0 }
+                   , edDocSeq = 0, edJournalSeq = 0
+                   , edQuickLook = Nothing }   -- it belonged to the old one ('restoreDoc')
 
 -- | Open the built-in manual ("Cmedit.Manual") as a read-only Markdown
 -- document -- an ordinary document, so navigation, find, word wrap and the

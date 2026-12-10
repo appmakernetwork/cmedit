@@ -98,7 +98,8 @@ Quick Look and document thumbnails (plan 0049, section 4a):
      the panel; the title bar says "2400 × 1600". Right steps to doc.pdf (a
      new picture, "page 1 of 2"), PgDn turns to page 2, Right to
      letter.docx (its first page), Right to notes.md (text in cells, the
-     picture freed). Esc closes: the panel goes, the last Quick Look image
+     picture freed). F10 takes the keys to the menu bar with the panel
+     kept, and Esc from there leaves it up. Esc closes: the panel goes, the last Quick Look image
      is freed and the tiles are placed again. With two tiles marked, Esc
      closes Quick Look first and keeps "2 selected"; the next Esc clears
      the marks. Enter in Quick Look opens the file.
@@ -2087,6 +2088,8 @@ def status_line(s):
 
 
 def scenario_quicklook():
+    """Space previews (image, PDF page turn, Word, text), F10 visits the
+    menus with the panel kept, Esc closes."""
     home = new_home()
     s = None
     try:
@@ -2138,6 +2141,16 @@ def scenario_quicklook():
         check(s.until(lambda: has(s, "folder view harness"), 10), "notes.md's text is not shown")
         check(s.until(lambda: last in [int(x) for x in FREE.findall(s.raw, mark)], 5),
               "the previous Quick Look picture was not freed for text")
+
+        # F10 opens the menu bar over the panel, which stays; Esc from the
+        # menu leaves it showing (review of section 4).
+        key(s, F10, 0.3)
+        check(has(s, "Space Close") and has(s, "folder view harness"), "F10 closed Quick Look")
+        key(s, DOWN, 0.3)
+        check(s.until(lambda: has(s, "Ctrl+Q"), 3), "F10 then Down did not open the File menu")
+        key(s, ESC, 0.4)
+        check(s.until(lambda: has(s, "Space Close") and has(s, "folder view harness"), 3),
+              "Quick Look did not survive a visit to the menu bar")
 
         # Esc closes; the tiles come back, no Quick Look placement stays.
         mark = len(s.raw)

@@ -18,7 +18,7 @@ import qualified Data.ByteString as BS
 import qualified Data.ByteString.Builder as B
 import qualified Data.ByteString.Char8 as BC
 import qualified Data.ByteString.Lazy as BL
-import Data.IORef (readIORef)
+import Data.IORef (newIORef, readIORef)
 import Data.List (isInfixOf, isPrefixOf)
 import Control.Monad (forM_)
 import Data.Maybe (isJust, isNothing)
@@ -27,7 +27,7 @@ import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 import Data.Word (Word8)
 import Data.Time (UTCTime(..), fromGregorian)
-import Control.Exception (finally)
+import Control.Exception (SomeException, finally, try)
 import System.Directory (createDirectoryIfMissing, removeDirectoryRecursive, getTemporaryDirectory)
 import System.FilePath ((</>))
 import System.Posix.Files (createNamedPipe)
@@ -37,7 +37,7 @@ import System.Timeout (timeout)
 import Cmedit.App (previewEnvFor)
 import Cmedit.Caps (TermCaps(..), defaultCaps)
 import Cmedit.ConfigFile (defaultConfig)
-import Cmedit.DirOverlay (DirDrv(..), newDirDrv, dirOverlay, dirThumbWants, dirThumbArrived, qlArrived, qlCached, qlFirstId)
+import Cmedit.DirOverlay (DirDrv(..), newDirDrv, dirOverlay, dirThumbWants, dirThumbArrived, qlArrived, qlCached, qlFirstId, qlSession, maxThumbCacheEntries)
 import Cmedit.DirView (DirEntry(..))
 import qualified Cmedit.DirView as DV
 import Cmedit.Editor
@@ -55,6 +55,7 @@ import Cmedit.QuickLook
 import Cmedit.Render (Screen(..), renderEditor)
 import Cmedit.Thumb (Thumb(..))
 import Cmedit.Types
+import Cmedit.TextBuffer (LoadResult(..), emptyLoadResult, fromText)
 
 quickLookSpec :: (String -> Bool -> IO ()) -> IO ()
 quickLookSpec check = do
@@ -81,8 +82,10 @@ listing =
   , ("/w/proj/paper.pdf", False, Just 50000)
   ]
 
+-- (a terminal that answered the kitty keyboard query, so Ctrl+1 and Ctrl+2
+-- arrive and their hints and menu labels show)
 gfxEd :: Editor
-gfxEd = setCellPx (10, 20) (setGfxCaps True False False (newEditor (40, 120) defaultConfig))
+gfxEd = (setCellPx (10, 20) (setGfxCaps True False False (newEditor (40, 120) defaultConfig))) { edKittyKeys = True }
 
 withView :: Editor
 withView =
@@ -284,6 +287,28 @@ hubTests check = do
   check "ql hub: each Space starts a new session"
     (let again = presses [space, space] ql1
      in fmap (qlGen . fst) (activeQuickLook again) > fmap (qlGen . fst) (activeQuickLook ql1))
+  -- F10 (and an Alt+letter menu key) opens the menus over the panel,
+  -- which stays (review of section 4); Esc from the menu leaves it showing.
+  let f10 = pressE (KFn 10 noMods) ql1
+  check "ql hub: F10 opens the menu bar and keeps Quick Look"
+    (edFocus f10 == FMenu && isJust (activeQuickLook f10) && qlName f10 == Just "main.hs")
+  check "ql hub: closing the menu again finds the panel still up"
+    (let back = pressE KEsc f10 in edFocus back == FEdit && isJust (activeQuickLook back))
+  check "ql hub: an Alt+letter menu key keeps it too"
+    (let m = pressE (KAltChar 'f') ql1 in edFocus m == FMenu && isJust (activeQuickLook m))
+  check "ql hub: Shift+F10 (the context menu) still closes it"
+    (isNothing (activeQuickLook (pressE (KFn 10 (noMods { modShift = True })) ql1)))
+  -- Any change of the active document closes it, driver-side installs
+  -- included, so it never comes back with its folder view.
+  let loaded = setLoadedNew "/w/other.txt" (emptyLoadResult { lrBuffer = fromText "x" }) ql1
+      back = switchToFile 0 loaded
+  check "ql hub: a document installed by the driver closes Quick Look"
+    (isNothing (edQuickLook loaded))
+  check "ql hub: switching back to the folder view does not bring it back"
+    (isJust (edDirView back) && isNothing (edQuickLook back) && isNothing (activeQuickLook back))
+  check "ql hub: switching documents closes it"
+    (let nw = fst (runAction MANew ql1) in isNothing (edQuickLook nw)
+       && isNothing (edQuickLook (switchToFile 0 (switchToFile 1 (pressE space (switchToFile 0 nw))))))
   -- Esc order: Quick Look before the marks.
   let marked = pressE (KArrow DRight (noMods { modShift = True })) onMain
       marks ed = maybe S.empty dvMarks (edDirView ed)
@@ -433,6 +458,14 @@ overlayTests check = do
   (o5, _) <- dirOverlay dd2 kit offView False (const False) enc
   check "ql overlay: leaving the folder view with Quick Look closed frees its image"
     (maybe False (\(_, i) -> ("a=d,d=I,q=2,i=" ++ show i) `isInfixOf` out o5) k4)
+  -- Failed thumbnails weigh no bytes: the cache is capped by count too.
+  ddf <- newDirDrv
+  forM_ [1 .. maxThumbCacheEntries + 50] $ \i ->
+    dirThumbArrived ddf ("/x/f" ++ show i, 1, 10, 10) Nothing
+  nf <- M.size <$> readIORef (ddThumbs ddf)
+  newest <- M.member ("/x/f" ++ show (maxThumbCacheEntries + 50), 1, 10, 10) <$> readIORef (ddThumbs ddf)
+  check "thumb cache: failures are evicted by count, the oldest first"
+    (nf == maxThumbCacheEntries && newest)
   -- sixel: painted, then its rectangle is damage on close.
   dd3 <- newDirDrv
   qlArrived dd3 w r (Just px)
@@ -517,7 +550,11 @@ pngOf w h =
 
 -- A PDF of n pages, each a filled rectangle (no fonts needed).
 pdfOf :: Int -> BS.ByteString
-pdfOf n = BC.pack (concat
+pdfOf n = pdfWith n "1 0 0 rg 100 100 300 500 re f"
+
+-- | @n@ pages, each drawing @body@.
+pdfWith :: Int -> String -> BS.ByteString
+pdfWith n body = BC.pack (concat
   ([ "%PDF-1.4\n"
    , "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n"
    , "2 0 obj\n<< /Type /Pages /Kids [" ++ unwords [ show (10 + 2 * k) ++ " 0 R" | k <- [0 .. n - 1] ]
@@ -527,7 +564,6 @@ pdfOf n = BC.pack (concat
                , show (11 + 2 * k) ++ " 0 obj\n<< /Length " ++ show (length body) ++ " >>\nstream\n" ++ body ++ "\nendstream\nendobj\n" ]
              | k <- [0 .. n - 1] ]
    ++ [ "trailer\n<< /Root 1 0 R >>\n%%EOF\n" ]))
-  where body = "1 0 0 rg 100 100 300 500 re f"
 
 docxOf :: BS.ByteString
 docxOf = zipOf
@@ -669,6 +705,66 @@ loaderTests check = do
     lmissing <- load (dir </> "gone.txt") QKText IkText
     check "ql load: a file that went away says so, no exception"
       (case lmissing of Just (r, _) | QBError _ <- qrBody r -> True; _ -> False)
+    check "ql load: the error is friendly: no path, no raw exception"
+      (case lmissing of
+         Just (r, _) | QBError m0 <- qrBody r, let m = T.unpack m0 -> not (dir `isInfixOf` m) && not ("openFile" `isInfixOf` m) && not ("gone.txt" `isInfixOf` m)
+         _ -> False)
+    fe <- try (BS.readFile (dir </> "missing" </> "x.bin")) :: IO (Either SomeException BS.ByteString)
+    check "friendlyIOError: names the trouble, never the path"
+      (case fe of
+         Left e -> friendlyIOError e == "the file is no longer there" && not (dir `isInfixOf` friendlyIOError e)
+         Right _ -> False)
+    -- Budgets (review of section 4): a thumbnail, and Quick Look, stop on
+    -- a page past their command, token or byte caps and fall back.
+    many <- write "many.pdf" (pdfWith 2 (concat (replicate 200000 "0 0 1 1 re f ")))
+    tm <- thumb many
+    check "pdf limits: a thumbnail of a page past its command cap keeps the icon" (isLeftR tm)
+    let tiny = thumbPdfLimits { plCmds = 10 }
+    rc <- bounded (pdfPageScene env tiny Nothing many 1)
+    check "pdf limits: a page cut short by the cap is too complex, not half a picture"
+      (case rc of Just (Left m) -> "too complex" `isInfixOf` m; _ -> False)
+    rb <- bounded (pdfPageScene env thumbPdfLimits { plFileBytes = 100 } Nothing pdf 1)
+    check "pdf limits: a file over the byte cap is not read" (case rb of Just (Left _) -> True; _ -> False)
+    lmany <- load many QKPdf IkPdf
+    check "pdf limits: Quick Look of a page past its cap says so"
+      (case lmany of Just (r, Nothing) | QBError m <- qrBody r -> "too complex" `T.isInfixOf` m; _ -> False)
+    rok <- bounded (pdfPageScene env qlPdfLimits Nothing pdf 1)
+    check "pdf limits: an ordinary page is well inside them" (case rok of Just (Right (_, 2)) -> True; _ -> False)
+    -- The parsed document is kept for the session, keyed by path, size and
+    -- session, and let go for another.
+    keep <- newIORef Nothing
+    let kenv = env { pePdfKeep = Just keep }
+    kp <- write "kept.pdf" (pdfOf 2)
+    r1 <- bounded (pdfPageScene kenv qlPdfLimits (Just 7) kp 1)
+    k1 <- fmap fst <$> readIORef keep
+    check "pdf keep: the session's document is kept"
+      (case r1 of Just (Right _) -> k1 == Just (kp, toInteger (BS.length (pdfOf 2)), 7); _ -> False)
+    -- the same size, now unreadable: a page turn in the session does not re-read it
+    _ <- write "kept.pdf" (BS.replicate (BS.length (pdfOf 2)) 32)
+    r2 <- bounded (pdfPageScene kenv qlPdfLimits (Just 7) kp 2)
+    check "pdf keep: a page turn in the session uses the parsed document"
+      (case r2 of Just (Right (_, 2)) -> True; _ -> False)
+    r3 <- bounded (pdfPageScene kenv qlPdfLimits (Just 8) kp 1)
+    k3 <- readIORef keep
+    check "pdf keep: another session reads the file again (and drops the old one)"
+      (case r3 of Just (Left _) -> isNothing k3; _ -> False)
+    -- The driver's session upkeep: answers and the document go with the panel.
+    dd <- newDirDrv
+    let wq g = QLWant pdf QKPdf IkPdf Nothing g 1 (800, 600) (80, 30) (10, 20)
+        res g = QLResult (wq g) (QBPicture 4 4) [] Nothing Nothing Nothing
+    qlArrived dd (wq 3) (res 3) (Just (BS.replicate 64 1))
+    qlArrived dd (wq 4) (res 4) (Just (BS.replicate 64 1))
+    _ <- bounded (pdfPageScene env { pePdfKeep = Just (ddQLPdf dd) } qlPdfLimits (Just 4) pdf 1)
+    qlSession dd (Just 4)
+    c4 <- readIORef (ddQLCache dd)
+    p4 <- readIORef (ddQLPdf dd)
+    check "ql session: the current session's answers and document stay, earlier ones go"
+      (M.size c4 == 1 && isJust p4)
+    qlSession dd Nothing
+    c0 <- readIORef (ddQLCache dd)
+    p0 <- readIORef (ddQLPdf dd)
+    check "ql session: closing the panel empties the cache and drops the document"
+      (M.null c0 && isNothing p0)
 
 ------------------------------------------------------------------------------
 -- Quick Look with sorting and the details list (plan 0049, 4a with 4b)

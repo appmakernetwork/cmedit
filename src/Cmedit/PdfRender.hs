@@ -82,6 +82,7 @@
 module Cmedit.PdfRender
   ( RenderEnv(..)
   , defaultRenderEnv
+  , pageCutShort
   , renderPage
   , renderPagePrint
   , pageFontNeeds
@@ -130,11 +131,21 @@ data RenderEnv = RenderEnv
       -- unreadably): the "Cmedit.FontProvider" answer to one of
       -- 'pageFontNeeds', with its face key.
   , reAnnotations :: Bool    -- ^ Draw annotations (appearance streams, and the few poppler generates).
+  , reMaxCmds     :: !Int
+      -- ^ Drawing commands this render may emit, at most 'maxPageCmds':
+      -- previews ask for far fewer ("Cmedit.Preview", plan 0049), since a
+      -- page's raster cost and memory grow with them.
   }
 
--- | No fonts, annotations shown.
+-- | No fonts, annotations shown, the page's whole command budget.
 defaultRenderEnv :: RenderEnv
-defaultRenderEnv = RenderEnv (const Nothing) True
+defaultRenderEnv = RenderEnv (const Nothing) True maxPageCmds
+
+-- | Did this page stop before its end: its commands ('reMaxCmds',
+-- 'maxPageCmds') or the document's fuel ran out? (The reason is the
+-- scene's last note.)
+pageCutShort :: Scene -> Bool
+pageCutShort sc = any (`elem` [tooComplex, budgetSpent]) (scNotes sc)
 
 maxPageCmds, maxPageGlyphs, maxNest, maxGsDepth, maxPageTris :: Int
 -- | Drawing commands one page may emit.
@@ -316,7 +327,7 @@ emit cmd = do
   s <- get
   let c = rsCtx s
   if cxHidden c > 0 || isJust (rsStop s) then pure () else
-    if rsCmds s >= maxPageCmds
+    if rsCmds s >= min maxPageCmds (reMaxCmds (rsEnv s))
       then stopWith tooComplex
       else do
         let chain = gClip (cxGS c)
@@ -353,8 +364,9 @@ closeN n c = case cxOpen c of
   [] -> c
 
 -- | What a page says when its drawing is cut short by the command cap.
-tooComplex :: String
+tooComplex, budgetSpent :: String
 tooComplex = "drawing truncated: too complex"
+budgetSpent = "page truncated: the document's budget is spent"
 
 -- Build a sub-stream's body, returning it with its /expanded weight/: the
 -- commands it charged, including what its own shared sub-bodies charged.
@@ -374,7 +386,7 @@ chargeReuse :: Int -> R Bool
 chargeReuse w = do
   s <- get
   if isJust (rsStop s) then pure False
-  else if rsCmds s + w > maxPageCmds then stopWith tooComplex >> pure False
+  else if rsCmds s + w > min maxPageCmds (reMaxCmds (rsEnv s)) then stopWith tooComplex >> pure False
   else put s { rsCmds = rsCmds s + w } >> pure True
 
 -- Push a clip level, unless the chain is already as deep as the
@@ -624,7 +636,7 @@ runContent bytes = go (contentTokensInline bytes) [] 0
     go (t : ts) ops !n = do
       s <- get
       if isJust (rsStop s) then pure ()
-      else if fuelSpent (rsFuel s) then stopWith "page truncated: the document's budget is spent"
+      else if fuelSpent (rsFuel s) then stopWith budgetSpent
       else do
         put s { rsFuel = spendTokens 1 (rsFuel s) }
         case t of

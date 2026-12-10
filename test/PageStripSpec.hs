@@ -91,7 +91,7 @@ settle = go (50 :: Int)
     parse w ed = case pdfPageSource doc5 (pwPage w) of
       Nothing -> ed
       Just (f, d) ->
-        let (sc, _) = PR.renderPage (PR.RenderEnv (const Nothing) True) f fuelDefault d
+        let (sc, _) = PR.renderPage PR.defaultRenderEnv f fuelDefault d
         in pdfPageParsed w (1000 + pwPage w) False (Right (sc, sceneSize sc, []))
              (pdfGlyphsArrived w (pdfPageGlyphs f d) ed)
 

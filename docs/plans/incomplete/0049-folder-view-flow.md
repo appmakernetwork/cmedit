@@ -4,7 +4,7 @@
 (navigation, with its review fixes), section 4a (Quick Look and
 document thumbnails) and section 4b (sorting, details view and totals)
 are built, 4a and 4b merged together ("Sections 4a and 4b together"
-below), and plan 0050 (kitty file transfer) is merged beside them: how Esc, the hint bar, the context menus
+below; the final review's fixes are in "Section 4 review fixes"), and plan 0050 (kitty file transfer) is merged beside them: how Esc, the hint bar, the context menus
 and quitting share the work between a move or copy and a transfer is in
 plan 0050, "Living with plan 0049", and `folder-view.md`, "Esc and quit
 with background work". Later sections add their own parts below. **Kind:** capability, on top of the graphical
@@ -655,7 +655,8 @@ cannot be interrupted, so when the event loop needed a collection it
 waited for the thumbnail job to reach a heap check. A 1 ms ticker thread
 next to the scan's thumbnail saw a 257 ms gap. Two loops held it:
 `Raster.prescaleRGBA`/`prescaleMask` (the 12 MP image reduced to the page
-cap) now yield once per source row (`rowYield`), and `PdfImage` (its
+cap) now yield once per source row (`rowYield`; replaced by a
+per-row safe point after review, see "Section 4 review fixes"), and `PdfImage` (its
 per-pixel colour conversion and masks) is built with `-fno-omit-yields`.
 The longest gap fell to 20–26 ms; the page's scene time did not move
 (454 → 460 ms). Both also make a kill land promptly in the PDF page view.
@@ -729,7 +730,7 @@ explorer sync, history, search) working in the list too.
 
 **Sort orders.** Name (natural and case-insensitive: `file2` before
 `file10`, digit runs compared by value at any length), Date modified,
-Size and Type (extension, then name); ascending or descending; Folders
+Size and Type (extension, then name; after review the Type column's kind first, then extension, then name); ascending or descending; Folders
 First (on by default, kept in both directions); `..` always first. The
 order is per folder view (`dvSortBy`, `dvSortDesc`, `dvDirsFirst`); new
 views take `folder-sort`, `folder-sort-descending` and
@@ -908,3 +909,160 @@ decide and fix so the two read as one feature.
 - After the merge: 9606 tests at -O1 and at -O0, `make windows-check`
   clean, all 42 `pty_folderview.py` scenarios, `pty_transfer.py` 10/10,
   `pty_hints.py` and `pty_term.py` pass.
+
+## Section 4 review fixes
+
+The final review of 4a, 4b and their merge found four things worth fixing
+and eleven smaller ones. All are fixed; measurements are on this machine,
+`+RTS -N2 -qm` for the benches.
+
+### Should-fix
+
+**1. `rowYield` starved the prescale under contention.** An explicit
+`yield` per source row hands the rest of the timeslice to whatever else
+runs on the capability. Jobs are pinned (`-qm`, `forkOn`), so beside one
+busy thread on the same capability the loop advanced one row per
+competitor timeslice. The GC-sync problem it fixed only needs a heap
+check per row, not a yield: `Cmedit.RasterPrescale` (new, a hot module at
+full `-O2`; `Raster` re-exports it) calls `rowSafePoint`, a NOINLINE tiny
+allocation, at the start of each source row. That is a safe point for a
+GC sync, a timer context switch and a kill, and it costs nothing
+measurable. Building the module with `-fno-omit-yields` instead was tried
+and rejected: it made the page about 20 % slower alone and 1.5 times
+slower beside a competitor than the safe point.
+
+`ThumbDocBench --contended N [PDF...]` (new) times the prescale
+(3044×4050 → 707×1000) and each PDF's page through the PDF view's path
+(parse, scene, raster at 1200×1700) on capability 0, alone and beside N
+spinning threads `forkOn`'d to capability 0. With one competitor:
+
+| Build | Prescale alone | with 1 | 12 MP scan page alone | with 1 | 24 MP scan page alone | with 1 |
+|---|---|---|---|---|---|---|
+| `yield` per row (before) | 55–80 ms | (6.0 s in review) | 645 ms | 243.7 s | 862 ms | 189.3 s |
+| `-fno-omit-yields` (rejected) | 73–83 ms | 133 ms | 785–801 ms | 1437 ms | 1013–1030 ms | 1910 ms |
+| safe point (chosen) | 54–56 ms | 94 ms | 661–683 ms | 1194–1220 ms | 868–892 ms | 1609–1640 ms |
+
+The safe point costs about twice alone with one competitor, which is the
+fair share. The GC-sync fix is kept: `pty_docthumbs_bench.py`, 200 links
+to the 12 MP scan, keys median 22.3 ms, p90 32.9, max 43.2 (a second run:
+22.2 / 26.3 / 43.8). That is the same as with `rowYield` (22 / 41 / 43),
+and the harness's floor is 22 ms.
+
+**2. PDF thumbnails and Quick Look used the whole document's budget.**
+`Preview.PdfLimits` gives each its own: thumbnails (`thumbPdfLimits`)
+32 MiB of file, 128 MiB decoded, 3 M tokens and 40 000 page commands;
+Quick Look (`qlPdfLimits`) 64 MiB, 192 MiB, 4 M tokens and 150 000
+commands. The PDF view keeps `fuelDefault` and `maxPageCmds` (1 M).
+`PdfRender.RenderEnv` gained `reMaxCmds` (under `maxPageCmds`), with
+`defaultRenderEnv` for every other caller. The new note `budgetSpent` is
+set when fuel runs out, and `pageCutShort` reports either note. A page
+cut short is `Left`: the tile keeps its icon, and Quick Look says "This
+page is too complex for a preview. Enter opens the file." The command cap
+does the real work. An image charges pixels/16 tokens, so a token cap
+tight enough for a page of 400 000 strokes would refuse ordinary scans;
+the first attempt (300 k tokens, 32 MB decoded) did exactly that.
+
+`ThumbDocBench --one thumb|ql FILE` (time, then VmHWM, one process each):
+
+| File | Thumbnail before | after | Quick Look before | after |
+|---|---|---|---|---|
+| 400 000 strokes, 7 MB | 3576 ms, 491 MB | 81 ms, 70 MB (icon) | 7670 ms, 323 MB | 321 ms, 159 MB ("too complex") |
+| 12 MP scan, 4.8 MB | 509 ms, 184 MB | 495 ms, 184 MB | 598 ms, ~199 MB | 590 ms, ~199 MB |
+| 24 MP scan, 9.4 MB | 815 ms, 286 MB | 784 ms, 286 MB | 1002 ms, ~316 MB | 954 ms, ~328 MB |
+
+The review measured 3.6 s per thumbnail (three reached 696 MB VmHWM) and
+a 9.8 s, 980 MB Quick Look for such a file. Eight local documents of
+ordinary kinds (reports, slides, scans) all still get thumbnails, in
+42–539 ms at 55–207 MB.
+
+**3. `ddQLCache` outlived the panel.** `DirOverlay.qlSession`, run by
+`quickLookUpkeep` every frame, empties the cache and drops the kept PDF
+when no panel shows. While one does, it keeps only the current session's
+entries. It is O(1) when nothing is held.
+
+**4. Marked totals were recomputed every frame.** `dvMarkTotals`
+(`MarkTotals`: count, folders, bytes, sized files) is kept with the
+marks. `collapseMarks` and `normalizeMarks` recompute it when marks
+change. `dvSelectRange` and `dvSelectAll` sum the slice they already
+take. Every site that clears the marks resets it, and a re-list
+recomputes it. `dirTotalsStatus` reads it, falling back to a recount
+only if the counts disagree. Review's `rv.py big` (20 000 files, Ctrl+A,
+then Shift+Up): before, 157–159 ms per key; after, median 93 ms, max
+95 ms. The review's baseline for a key with nothing marked was 94 ms.
+Computing the totals once per change takes 9–17 ms at 20 000 marks.
+
+### Nits
+
+- **F10 in Quick Look** opens the menu bar with the panel kept
+  (`keepForMenu`: the grid's handler runs, and if the focus became
+  `FMenu` the panel is restored). An Alt+letter menu key does the same.
+  This matches a click on the menu bar, the manual and `folder-view.md`.
+  Shift+F10's context menu still closes the panel.
+- **Failed thumbnails** (`Nothing`, 0 bytes) are bounded by count as well
+  as bytes: `maxThumbCacheEntries` = 4096, oldest first.
+- **Alt+Shift+letter.** 4b's `Input.otherKey` change makes kitty report
+  Alt+Shift+letter as the capital, as legacy terminals always have (ESC
+  and the capital). The old handlers only matched lower case (menu
+  letters apart), so on a legacy terminal Alt+Shift+Z did nothing, and
+  after 4b it did nothing under kitty either, where it had wrapped. `handleAlt` folds every capital to its letter except
+  the folder view's Alt+Shift+S, and so does the search panel's
+  `handleSearchKey`. Every Alt+Shift+letter now does what Alt+letter
+  does, on every terminal (Alt+Shift+Z wraps, Alt+Shift+F opens File,
+  Alt+Shift+C toggles case in Find in Files). The only exception is
+  Alt+Shift+S, which reverses the folder view's order. Menus over
+  dialogs, CSV and the terminal panel route through `handleAlt` or pass
+  the key on. The terminal panel's child gets ESC and the capital, as
+  from a legacy terminal.
+- **`^1`/`^2` hints and the menus' Ctrl+1/Ctrl+2 labels** show only when
+  `edKittyKeys` is set (`layoutKeyFor`). A legacy terminal sends `1` and
+  NUL for them.
+- **`A+S Sort` is hidden while searching.** Hits keep their relevance
+  order.
+- **Type sort** is the kind's label (`iconLabel`, case-folded), then the
+  extension, then the name, so the Type column reads in groups.
+- **`quickLookLoad`** forces facts, picture and body inside its
+  `trySync`. Errors read as `friendlyIOError` ("the file is no longer
+  there", "permission denied", ...), never a raw exception or a path.
+  The loaders' own messages use it too.
+- **A PDF page turn in Quick Look** no longer re-reads the file. The
+  parsed document stays in `ddQLPdf` (through `PreviewEnv.pePdfKeep`),
+  keyed by path, size and session. Only one is kept; it is dropped for
+  another file or session and on close (`qlSession`).
+- **The range anchor** follows its path across a re-list
+  (`dirLoadedItems`), as it already did across a re-sort.
+- **Quick Look and the active document.** `restoreDoc`, `pushActive` and
+  `freshDocId` clear `edQuickLook`, so any change of the active document
+  closes it, including driver-side installs (async loads, the control
+  socket). `edDocId` alone cannot tell, because a file loaded after
+  `pushActive` keeps the slot's id: the panel came back when its folder
+  view did.
+- **Narrow details rows.** `detailCols` returns no columns below six
+  cells, and every column ends inside the row. `iconRect` clamps the icon
+  inside the row, and `iconFits` keeps a tile too narrow for its picture
+  in cells (`dirTilePixels`).
+
+### Tests
+
+- `test/QuickLookSpec.hs`:
+  - F10 and Alt+F keep the panel, Esc from the menu finds it up, and
+    Shift+F10 still closes it.
+  - A driver-side install closes it, and switching back does not bring it
+    back.
+  - Friendly errors (no path, no exception text).
+  - PDF limits: the command cap, the byte cap, a too-complex page as
+    `Left` for thumbnails and as a message in Quick Look, an ordinary
+    page well inside.
+  - The kept parse is reused within a session and dropped for another.
+  - `qlSession` keeps the current session and empties on close.
+  - The thumbnail cache is capped by count.
+- `test/DirSortSpec.hs`:
+  - Type groups by kind label, then extension, then name.
+  - Totals are maintained through Ctrl+A, ranges, toggles, clearing,
+    re-lists with new sizes or a file gone, and search; the status reads
+    them.
+  - The anchor keeps its path across a re-list.
+  - `^1`/`^2` and the Ctrl+1/2 labels are absent without kitty keys.
+  - `A+S` is hidden in search.
+  - Alt+Shift+Z, Alt+Shift+F and the folder view's Alt+Shift+S.
+  - Narrow details rows and icons stay inside.
+- `pty_folderview.py` `quicklook`: F10 over the panel and Esc back.

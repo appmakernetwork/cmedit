@@ -113,7 +113,7 @@ data PageDrag = PageDragZoom | PageDragSelect
 
 -- | The folder view's sort order (plan 0049, section 4b): by name (natural
 -- order, \"file2\" before \"file10\"), by the date modified, by size, or by
--- type (the extension, then the name).
+-- type (the kind the Type column names, then the extension, then the name).
 data FolderSort = FolderSortName | FolderSortDate | FolderSortSize | FolderSortType
   deriving (Eq, Ord, Show, Enum, Bounded)
 
@@ -466,7 +466,8 @@ configKeysHelp =
   , "folder-sort = name|date|size|type"
   , "                     The order a new folder view lists entries in (default"
   , "                     name, in natural order: file2 before file10). type is"
-  , "                     the extension, then the name. Alt+S, the View menu,"
+  , "                     the kind (the Type column), then the extension, then"
+  , "                     the name. Alt+S, the View menu,"
   , "                     the context menu and the details headers change it."
   , "folder-sort-descending = BOOL"
   , "                     Reverse that order: Z to A, newest or largest first"

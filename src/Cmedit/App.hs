@@ -130,7 +130,7 @@ import Cmedit.ImageEncode (encodePng, encodeJpeg, defaultJpegQuality)
 import Cmedit.PageStrip (StripGeom(..), Piece(..), TileKey(..), TileBits(..), HlRect(..))
 import qualified Cmedit.PageStrip as St
 import Cmedit.Pager (PagerDoc(..))
-import Cmedit.DirOverlay (DirDrv(..), newDirDrv, ThumbKey, dirThumbWants, dirThumbArrived, dirOverlay, padCentre, qlCached, qlArrived)
+import Cmedit.DirOverlay (DirDrv(..), newDirDrv, ThumbKey, dirThumbWants, dirThumbArrived, dirOverlay, padCentre, qlCached, qlArrived, qlSession)
 import Cmedit.DirView (DirEntry(..), Grid(..), dvShown, maxDirEntries)
 import qualified Cmedit.DirView as DV
 import Cmedit.DirNav (DirResolve(..), ResolveFor(..))
@@ -4137,6 +4137,9 @@ quickLookUpkeep drv editorRef = do
   let dd = drvDir drv
       want = quickLookWant ed
       have = fmap qrWant (edQuickLook ed >>= qlResult)
+  -- answers and the parsed PDF live as long as their session (a closed
+  -- panel keeps nothing: up to 64 MB of pictures could not be hit again)
+  qlSession dd (qlGen . fst <$> activeQuickLook ed)
   flight <- readIORef (ddQLFlight dd)
   case want of
     Just w | have /= Just w -> do
@@ -4163,7 +4166,7 @@ quickLookUpkeep drv editorRef = do
 
 -- | What the preview loaders borrow from the driver ("Cmedit.Preview").
 previewEnv :: Drv -> PreviewEnv
-previewEnv drv = previewEnvFor (vdrFonts (drvVec drv))
+previewEnv drv = (previewEnvFor (vdrFonts (drvVec drv))) { pePdfKeep = Just (ddQLPdf (drvDir drv)) }
 
 -- | 'previewEnv' over a font provider (the tests make their own).
 previewEnvFor :: FontProvider -> PreviewEnv
@@ -4182,6 +4185,7 @@ previewEnvFor fp = PreviewEnv
           pure [ (q, f) | (q, Just f) <- got ]
   , peDocxPage = docxFirstPage fp
   , peDocText = docPreviewText
+  , pePdfKeep = Nothing
   }
 
 -- | A Word document's first page, laid out and painted as the page view
@@ -4393,7 +4397,7 @@ startPageParse drv kind marker w ed = case edPdf ed >>= \pd -> Pdf.pdfPageSource
             Just files -> do
               got <- forM needs (\q -> (,) q <$> fontFor (vdrFonts v) files q)
               pure ([ (q, f) | (q, Just f) <- got ], False)
-        let env = PR.RenderEnv { PR.reFonts = \q -> lookup q fonts, PR.reAnnotations = True }
+        let env = PR.defaultRenderEnv { PR.reFonts = \q -> lookup q fonts, PR.reAnnotations = True }
             (sc, _) = PR.renderPage env file fu1 dict
         sz <- measureScene sc
         pure ((sc, sz, scNotes sc), fontless)

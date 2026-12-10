@@ -829,15 +829,16 @@ dirViewStatusWith withDate dv =
 -- are counted, not walked), "2 folders selected". Search hits carry no
 -- sizes, so theirs is the count alone.
 dirTotalsStatus :: DirView -> String
-dirTotalsStatus dv =
-  let es = DV.dvMarkedEntries dv
-      nd = length (filter DV.deIsDir es)
-      files = filter (not . DV.deIsDir) es
-      sizes = [ s | e <- files, Just s <- [DV.deSize e] ]
-      bytes = if null sizes then "" else " \xb7 " ++ humanSize (sum sizes)
-      folders = if nd == 0 then "" else (if null bytes then " \xb7 " else " + ") ++ plural nd "folder"
-  in if null files && nd > 0 then plural nd "folder" ++ " selected"
-     else show (length es) ++ " selected" ++ bytes ++ folders
+dirTotalsStatus dv0 =
+  let -- maintained with the marks ('DV.withTotals'); a view whose marks
+      -- were set some other way (a test) is counted here instead
+      dv = if DV.mtCount (dvMarkTotals dv0) == DV.dvMarkCount dv0 then dv0 else DV.withTotals dv0
+      DV.MarkTotals n nd bytes sized = dvMarkTotals dv
+      nf = n - nd
+      bytesS = if sized == 0 then "" else " \xb7 " ++ humanSize bytes
+      folders = if nd == 0 then "" else (if null bytesS then " \xb7 " else " + ") ++ plural nd "folder"
+  in if nf == 0 && nd > 0 then plural nd "folder" ++ " selected"
+     else show n ++ " selected" ++ bytesS ++ folders
   where plural k w = show k ++ " " ++ w ++ (if k == 1 then "" else "s")
 
 -- | The folder's counts with nothing (or the parent tile) selected: "3

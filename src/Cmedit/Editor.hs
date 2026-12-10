@@ -663,7 +663,7 @@ module Cmedit.Editor
   , validateResizeDimsFor
   ) where
 
-import Data.Char (isAlpha, isAlphaNum, isSpace, isDigit)
+import Data.Char (isAlpha, isAlphaNum, isAsciiUpper, isSpace, isDigit)
 import Data.Foldable (foldl', toList)
 import Data.List (find, findIndex, intercalate, isPrefixOf, isSuffixOf, sortBy)
 import Data.Ord (comparing)
@@ -1897,8 +1897,10 @@ relabelEntry ed e = case e of
     MEItem (if followTermOn ed then "Fo&llow Terminal Folder: on" else "Fo&llow Terminal Folder: off") acc MAFollowTerminal
   -- The folder view's order and layout (plan 0049, section 4b): the layout
   -- row says what it switches to, the order in use its direction.
+  -- (Ctrl+1 / Ctrl+2 reach us only under the kitty keyboard protocol)
   MEItem _ _ MAFolderLayout | Just dv <- edDirView ed, DV.dvDetails dv ->
-    MEItem "&Grid View" "Ctrl+1" MAFolderLayout
+    MEItem "&Grid View" (layoutKey "Ctrl+1") MAFolderLayout
+  MEItem lbl _ MAFolderLayout -> MEItem lbl (layoutKey "Ctrl+2") MAFolderLayout
   MEItem lbl _ a | Just dv <- edDirView ed, Just k <- folderSortOf a ->
     MEItem lbl (sortArrow dv k) a
   MEItem _ acc MAFolderDirsFirst | Just dv <- edDirView ed ->
@@ -1928,6 +1930,13 @@ relabelEntry ed e = case e of
     MEItem (T.pack ("The&me: " ++ themeLabel (cfgTheme (edConfig ed)) ++ "\x2026")) acc MAToggleTheme
   _ -> e
   where inPanel = tpFocused (edTerm ed) && termShowing ed
+        layoutKey k = T.pack (layoutKeyFor ed k)
+
+-- | A layout shortcut's label (plan 0049, section 4b): Ctrl+1 and Ctrl+2
+-- are told from 1 and 2 only under the kitty keyboard protocol, so
+-- elsewhere the menus show none (as for Ctrl+Shift+`).
+layoutKeyFor :: Editor -> String -> String
+layoutKeyFor ed k = if edKittyKeys ed then k else ""
 
 -- The Edit menu's line-operation group (hidden outside the plain-text view).
 lineOpActions :: [MenuAction]
@@ -2766,6 +2775,13 @@ editKey key ed = case key of
   _           -> noEff ed
 
 handleAlt :: Char -> Editor -> (Editor, [Effect])
+-- Alt+Shift+letter arrives as the capital (legacy terminals send ESC and
+-- the capital; 'Input.otherKey' maps kitty's the same way since plan 0049
+-- section 4b). Only the folder view's Alt+Shift+S means something of its
+-- own; every other capital does what its letter does, as kitty's Alt+Shift
+-- combinations did before.
+handleAlt c ed
+  | isAsciiUpper c, not (c == 'S' && isJust (edDirView ed)) = handleAlt (toLower c) ed
 handleAlt c ed = case c of
   'z' -> runAction MAToggleWordWrap ed
   'l' -> runAction MAToggleLineNumbers ed
@@ -4576,7 +4592,11 @@ dirTilePixels :: Editor -> (Int, Int, Int, Int) -> Bool
 dirTilePixels ed =
   let !active = dirOverlayActive ed
       !occ    = if active then dirOccluders ed else []
-  in \tileBox -> active && not (any (rectsOverlap tileBox) occ)
+      -- a tile too narrow for its picture box (a sliver of an area) is cells
+      fits = case edDirView ed of
+        Just dv | active -> DV.iconFits (dirGrid ed dv)
+        _ -> const True
+  in \tileBox -> active && fits tileBox && not (any (rectsOverlap tileBox) occ)
 
 -- | Sync the explorer panel to the folder view's focused tile (without taking
 -- keyboard focus). Expands and selects purely when all ancestors under the
@@ -4732,8 +4752,9 @@ quickLookClose ed = ed { edQuickLook = Nothing }
 -- layout, plan 0049 section 4b) close it and act, the same rule as F5,
 -- Ctrl+A or Delete. (The View menu's and the empty area's entries act
 -- under an open panel, as a menu over it leaves it be; the preview keeps
--- its file, which a re-sort keeps selected.) Over the details list the
--- arrows step one row, one entry.
+-- its file, which a re-sort keeps selected.) A key that opens the menu bar
+-- (F10, an Alt+letter menu key) keeps the panel under the menu, as a click
+-- on the bar does. Over the details list the arrows step one row, one entry.
 quickLookKey :: Key -> QuickLook -> DirView -> Editor -> (Editor, [Effect])
 quickLookKey key ql dv ed = case key of
   KMouse me -> quickLookMouse me ql dv ed
@@ -4747,8 +4768,13 @@ quickLookKey key ql dv ed = case key of
   KPageUp m | noMod m -> page (-1)
   KChar c | c /= ' ' -> step
   KReply _ -> noEff ed
-  _ -> handleDirViewKey key dv (quickLookClose ed)
+  _ -> keepForMenu (handleDirViewKey key dv (quickLookClose ed))
   where
+    -- F10 (or an Alt+letter menu key) opens the menu bar over the panel,
+    -- which stays, as a click on the bar does; everything else closed it.
+    keepForMenu r@(e1, effs)
+      | edFocus e1 == FMenu, edFocus ed /= FMenu = (e1 { edQuickLook = Just ql }, effs)
+      | otherwise = r
     noMod m = not (hasAlt m) && not (modShift m) && not (hasCtrl m)
     -- the grid's own handling moves the selection; Quick Look follows it
     step = handleDirViewKey key dv (quickLookClose ed) `withQL` ql
@@ -5159,8 +5185,8 @@ dirCtxEntries ed dv onTile
     -- (plan 0049, section 4b; no submenus: a flat group, the order in use
     -- showing its direction, picking it again reverses it)
     viewItems =
-      [ if DV.dvDetails dv then CtxItem "Grid View" "Ctrl+1" (CxAction MAFolderLayout)
-                           else CtxItem "Details View" "Ctrl+2" (CxAction MAFolderLayout) ]
+      [ if DV.dvDetails dv then CtxItem "Grid View" (T.pack (layoutKeyFor ed "Ctrl+1")) (CxAction MAFolderLayout)
+                           else CtxItem "Details View" (T.pack (layoutKeyFor ed "Ctrl+2")) (CxAction MAFolderLayout) ]
       ++ [ CtxItem ("Sort by " <> l) (sortArrow dv k) (CxAction a)
          | (l, k, a) <- [ ("Name", FolderSortName, MAFolderSortName), ("Date Modified", FolderSortDate, MAFolderSortDate)
                         , ("Size", FolderSortSize, MAFolderSortSize), ("Type", FolderSortType, MAFolderSortType) ] ]
@@ -5942,6 +5968,9 @@ sidebarDragMove me ed
                             , edExpCollapsed = False }
 
 handleSearchKey :: Key -> Editor -> (Editor, [Effect])
+-- (Alt+Shift+letter arrives as the capital, from kitty as from legacy
+-- terminals: the panel's toggles answer it as before)
+handleSearchKey (KAltChar c) ed | isAsciiUpper c = handleSearchKey (KAltChar (toLower c)) ed
 handleSearchKey key ed = case edSearch ed of
   Nothing -> noEff ed { edFocus = FEdit }
   Just ss ->

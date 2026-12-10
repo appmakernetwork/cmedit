@@ -2337,9 +2337,12 @@ hintItems ed
          -- (plan 0049, section 4b: the order, the other layout; zoom is the
          -- grid's). Before the clipboard keys, which every file manager
          -- shares, so a 120-cell row still shows them next to Space QuickLook.
-         ++ [ k "A+S" "Sort" (KAltChar 's') ]
-         ++ (if DV.dvDetails dv then [ k "^1" "Grid" (KCtrlChar '1') ]
-             else [ k "^2" "Details" (KCtrlChar '2'), k "+" "Bigger" (KChar '+'), k "-" "Smaller" (KChar '-') ])
+         -- (search results keep their relevance order: no Sort there;
+         -- Ctrl+1 / Ctrl+2 only where the terminal can send them, under
+         -- the kitty keyboard protocol: View and the menus switch anywhere)
+         ++ [ k "A+S" "Sort" (KAltChar 's') | not (DV.dvSearching dv) ]
+         ++ (if DV.dvDetails dv then [ k "^1" "Grid" (KCtrlChar '1') | edKittyKeys ed ]
+             else [ k "^2" "Details" (KCtrlChar '2') | edKittyKeys ed ] ++ [ k "+" "Bigger" (KChar '+'), k "-" "Smaller" (KChar '-') ])
          ++ [ k "^X" "Cut" (KCtrlChar 'x'), k "^C" "Copy" (KCtrlChar 'c') ]
          ++ [ k "^V" "Paste" (KCtrlChar 'v') | isJust (edFileClip ed) ]
          ++ [ k "." "Hidden" (KChar '.') ]

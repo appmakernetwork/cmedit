@@ -205,8 +205,10 @@ with a page view mode (`edPageView`/`docPageView`, `PageView`) whose pages
   `Image.decodeJPEG`), built with `-fno-omit-yields`: its per-pixel loops
   allocate nothing, and a 12 MP scan otherwise held every thread at the
   next GC for 100+ ms (keys behind a folder-view thumbnail, plan 0049
-  §4a); `Raster.prescaleRGBA`/`prescaleMask` (the page-cap reduction)
-  yield once per source row for the same reason. The folder view's
+  §4a); `Raster.prescaleRGBA`/`prescaleMask` (the page-cap reduction,
+  in `Cmedit.RasterPrescale`) reach a safe point (an allocation, not a
+  `yield`) once per source row for the same reason; folder-view.md says
+  why never a `yield`. The folder view's
   thumbnails and Quick Look render page k through `Cmedit.Preview`
   (`pdfPageScene`: the same `PdfObj`/`PdfRender` path and font provider).
   Functions: `Cmedit.PdfFunc` (types 0/2/3, bounded

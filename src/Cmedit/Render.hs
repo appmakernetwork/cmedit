@@ -1831,8 +1831,9 @@ drawDirDetails th ed dv g arr cols rows = do
     unless (tilePixFor box) $ do
       let (ch, (cr, cg, cb)) = iconCellGlyph (deKind e)
           blockCol = if cut then styleFg dim else ColorRGB cr cg cb
-      fillRect arr cols rows ir ic 1 iw (Style Black blockCol attrNone)
-      putCell arr cols rows ir ic (Cell ch (Style BrightWhite blockCol attrBold))
+      when (iw > 0) $ do   -- ('DV.iconRect' keeps it inside the row)
+        fillRect arr cols rows ir ic 1 iw (Style Black blockCol attrNone)
+        putCell arr cols rows ir ic (Cell ch (Style BrightWhite blockCol attrBold))
     forM_ dcols $ \(col, x, cw) ->
       drawStr arr cols rows r x (if col == DV.ColName then nameSty else restSty)
         (fitCol col cw (DV.detailCell dv col e))

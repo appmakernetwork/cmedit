@@ -24,11 +24,14 @@ import qualified Cmedit.DirView as DV
 import Cmedit.Editor
 import Cmedit.EditorEdit (dirViewStatus, settingsSpec)
 import Cmedit.EditorState (CtxEntry(..), CtxAction(..), nEditingSettings, hintItems, Hint(..), scrollBarInfo)
-import Cmedit.Menu (MenuEntry(..), MenuAction(..), mnemonicChar)
+import Cmedit.Menu (MenuEntry(..), MenuAction(..), MenuState(..), mnemonicChar)
 import Cmedit.Render (Screen(..), renderEditor, dirPixelLabel)
 import Cmedit.FineFont (fineCovers)
 import Cmedit.Search (SField(..))
 import Cmedit.Types
+
+takeFileName' :: FilePath -> FilePath
+takeFileName' = reverse . takeWhile (/= '/') . reverse
 
 dirSortSpec :: (String -> Bool -> IO ()) -> IO ()
 dirSortSpec check = do
@@ -94,10 +97,19 @@ sortTests check = do
   check "sort: size ascending, folders mixed in count as smallest"
     (names (DV.dvSortWith FolderSortSize False (DV.dvToggleDirsFirst byName))
        == ["..", "Docs", "src", "file2.txt", "file10.txt", "b.md", "a.png"])
-  check "sort: type is the extension, then the name"
-    (names (DV.dvSortWith FolderSortType False byName) == ["..", "Docs", "src", "b.md", "a.png", "file2.txt", "file10.txt"])
+  check "sort: type is the kind (Image, Markdown, Text), then the name"
+    (names (DV.dvSortWith FolderSortType False byName) == ["..", "Docs", "src", "a.png", "b.md", "file2.txt", "file10.txt"])
   check "sort: type descending"
-    (names (DV.dvSortWith FolderSortType True byName) == ["..", "src", "Docs", "file10.txt", "file2.txt", "a.png", "b.md"])
+    (names (DV.dvSortWith FolderSortType True byName) == ["..", "src", "Docs", "file10.txt", "file2.txt", "b.md", "a.png"])
+  -- the Type column's order: the kind's label, then the extension, then the
+  -- name (by extension alone .log would come before .png and .txt, and
+  -- z.jpg would sort after a.png by name)
+  let typed = DV.dirLoadedItems "/w/t" Nothing
+                [ ListItem ("/w/t/" ++ n) False (Just 1) Nothing 0
+                | n <- ["notes.txt", "run.log", "a.png", "z.jpg", "b.jpg", "Makefile"] ]
+                (DV.dvSortWith FolderSortType False (DV.newDirView "/w/t" False))
+  check "sort: type groups by kind label, then extension, then name"
+    (names typed == ["..", "Makefile", "b.jpg", "z.jpg", "a.png", "run.log", "notes.txt"])
   check "sort: a listing lands in the view's order"
     (names (loadedWith (DV.dvSortWith FolderSortSize True)) == names (DV.dvSortWith FolderSortSize True byName))
   check "sort: picking another order starts in its natural direction"
@@ -173,6 +185,15 @@ geometryTests check = do
                     ends = [ c + cw | (_, c, cw) <- cs ]
                 in and (zipWith (\(_, _, _) (e, (_, c', _)) -> e + 2 <= c') cs (zip ends (drop 1 cs)))
                    && (w < 6 || all (<= w) ends)) [6 .. 200])
+  check "details: a sliver of an area has no columns; every column stays inside it"
+    (all (\w -> null (DV.detailCols False 0 w)) [0 .. 5]
+     && all (\(srch, w) -> all (\(_, c, cw) -> c >= 7 && cw >= 1 && c + cw <= 7 + w) (DV.detailCols srch 7 w))
+            [ (srch, w) | srch <- [False, True], w <- [0 .. 60] ])
+  check "details: the icon stays inside a narrow row and has no picture there"
+    (let gn w = DV.gridFor dv (1, 30, w, 30) (Just (10, 20))
+         inside w = let g' = gn w; box = (grTop g', 30, grTileW g', 1); (_, ic, iw, _) = DV.iconRect g' box
+                    in ic >= 30 && ic + iw <= 30 + max 1 w
+     in all inside [1 .. 8] && not (DV.iconFits (gn 2) (grTop (gn 2), 30, 2, 1)) && DV.iconFits (gn 3) (grTop (gn 3), 30, 3, 1))
   check "details: search hits show their folder and type, no size or date"
     ([ c | (c, _, _) <- DV.detailCols True 0 120 ] == [ColName, ColFolder, ColType])
   let cs = DV.detailCols False 0 120
@@ -196,8 +217,10 @@ geometryTests check = do
      && DV.ellipsizeCells 1 "abc" == "\x2026" && DV.ellipsizeCells 0 "abc" == "")
 
 -- An editor on a pixel terminal with a known cell size, the folder view open.
+-- (a terminal that answered the kitty keyboard query, so Ctrl+1 and Ctrl+2
+-- arrive and their hints and menu labels show)
 gfxEd :: Editor
-gfxEd = setCellPx (10, 20) (setGfxCaps True False False (newEditor (40, 120) defaultConfig))
+gfxEd = (setCellPx (10, 20) (setGfxCaps True False False (newEditor (40, 120) defaultConfig))) { edKittyKeys = True }
 
 withView :: Editor
 withView = let (ed1, _) = openFolderView "/w/proj" gfxEd in dirViewListed "/w/proj" (Just (fromGregorian 2026 12 10)) items ed1
@@ -295,6 +318,32 @@ hubTests check = do
   check "menus: Folders First toggles"
     (not (dvDirsFirst (dvOf (fst (runAction MAFolderDirsFirst withView)))))
   check "menus: the layout row switches" (DV.dvDetails (dvOf (fst (runAction MAFolderLayout withView))))
+  -- Ctrl+1 / Ctrl+2 only arrive under the kitty keyboard protocol: without
+  -- it the hints and menu labels leave them out (review of section 4).
+  let legacy = withView { edKittyKeys = False }
+      legacyDet = det { edKittyKeys = False }
+  check "hints: no ^1 / ^2 on a terminal that cannot send them"
+    (let ks e = [ hintKey h | h <- hintItems e ] in "^2" `notElem` ks legacy && "^1" `notElem` ks legacyDet && "A+S" `elem` ks legacy)
+  check "menus: no Ctrl+1 / Ctrl+2 labels on such a terminal"
+    (("Details View", "") `elem` labels (dirCtxEntries legacy (dvOf legacy) False)
+     && [ h | MEItem _ h MAFolderLayout <- viewMenu legacyDet ] == [""])
+  check "hints: A+S Sort hides while searching"
+    (let typed = press (KChar 'a') (press (KChar '/') withView)
+         unfocus v = v { dvSearch = fmap (\d -> d { DV.dsFocus = False }) (dvSearch v) }
+         srch = typed { edDirView = fmap unfocus (edDirView typed) }
+     in DV.dvSearching (dvOf srch) && "A+S" `notElem` [ hintKey h | h <- hintItems srch ])
+  -- Alt+Shift+letter arrives as the capital on every terminal (legacy ESC +
+  -- capital; kitty since 4b): the capital does what the letter does, except
+  -- the folder view's own Alt+Shift+S.
+  let txt = fst (update (KChar 'x') (newEditor (30, 100) defaultConfig))
+      wrapOf = edWordWrap
+  check "keys: Alt+Shift+Z toggles word wrap, as Alt+Z does"
+    (wrapOf (press (KAltChar 'Z') txt) == wrapOf (press (KAltChar 'z') txt) && wrapOf (press (KAltChar 'Z') txt) /= wrapOf txt)
+  check "keys: Alt+Shift+F opens the File menu, as Alt+F does"
+    (let m = press (KAltChar 'F') txt in edFocus m == FMenu && msMenuIx (edMenu m) == msMenuIx (edMenu (press (KAltChar 'f') txt)))
+  check "keys: Alt+Shift+S still reverses in the folder view; Alt+Shift+D is Alt+D"
+    (dvSortDesc (dvOf (press (KAltChar 'S') withView)) /= dvSortDesc (dvOf withView)
+     && edFocus (press (KAltChar 'V') withView) == edFocus (press (KAltChar 'v') withView))
   check "hints: the details list has Sort and Grid, no zoom"
     (let ks = [ hintKey h | h <- hintItems det ] in "A+S" `elem` ks && "^1" `elem` ks && "+" `notElem` ks)
   check "hints: the grid has Details and zoom"
@@ -326,6 +375,36 @@ statusTests check = do
   check "status: folders counted, not walked"
     ("4 selected \xb7 885.7 KB + 2 folders" `isInfixOf` st mixed)
   check "status: only folders" ("2 folders selected" `isInfixOf` st (DV.dvSelectRange 2 (DV.dvSetSel 1 dv)))
+  -- The totals are kept with the marks (review of section 4), never walked
+  -- per frame: every way of marking leaves them equal to a fresh count.
+  let fresh v = DV.dvMarkTotals (DV.withTotals v) == DV.dvMarkTotals v
+      allM = DV.dvSelectAll dv
+      ranged = DV.dvSelectRange 2 (DV.dvSetSel 6 dv)
+      toggled = DV.dvToggleMark 5 (DV.dvToggleMark 3 (DV.dvToggleMark 6 dv))
+      bigger = [ if liPath i == "/w/proj/a.png" then i { liSize = Just 1000 } else i | i <- items ]
+      relisted = DV.dirLoadedItems "/w/proj" Nothing bigger allM
+      gone = DV.dirLoadedItems "/w/proj" Nothing [ i | i <- items, liPath i /= "/w/proj/b.md" ] allM
+  check "totals: kept with the marks (all, a range, toggles, clearing)"
+    (all fresh [allM, ranged, toggled, DV.dvClearMarks allM, DV.dvToggleMark 5 toggled]
+     && DV.mtCount (DV.dvMarkTotals allM) == 6 && DV.mtDirs (DV.dvMarkTotals allM) == 2
+     && DV.mtBytes (DV.dvMarkTotals allM) == 300 + 50 + 7000 + 900000)
+  check "totals: a re-list with new sizes or a file gone updates them"
+    (fresh relisted && DV.mtBytes (DV.dvMarkTotals relisted) == 300 + 50 + 7000 + 1000
+     && fresh gone && DV.mtCount (DV.dvMarkTotals gone) == 5)
+  check "totals: a search clears them with the marks"
+    (DV.dvMarkTotals (DV.dvSearchStart 1 allM) == DV.noMarkTotals)
+  check "totals: the status line reads the kept totals"
+    ("6 selected \xb7 886.0 KB + 2 folders" `isInfixOf` st allM)
+  -- The range anchor is a path across re-lists (as across a re-sort).
+  let anchored = DV.dvSelectRange 4 (DV.dvSetSel 3 dv)      -- anchor on row 3
+      ancPath v = dvAnchor v >>= \a -> fmap dePath (Seq.lookup a (DV.dvShown v))
+      withNew = DV.dirLoadedItems "/w/proj" Nothing (ListItem "/w/proj/0first.txt" False (Just 1) Nothing 0 : items) anchored
+  check "anchor: a re-list that adds an entry before it keeps it on its entry"
+    (isJust (ancPath anchored) && ancPath withNew == ancPath anchored)
+  check "anchor: extending after the re-list runs from the same entry"
+    (let ext = DV.dvSelectRange (dvSel withNew + 1) withNew
+         markedNames = map deName (DV.dvMarkedEntries ext)
+     in fmap (T.pack . takeFileName') (ancPath anchored) `elem` map Just markedNames && length markedNames == 3)
   check "status: still says FOLDER and the position" ("FOLDER" `isInfixOf` st dv && "1/7" `isInfixOf` st dv)
   let onB = withView { edDirView = Just (DV.dvSelectPath "/w/proj/b.md" (dvOf withView)) }
       rightOf e = fst (statusRightInfo e)

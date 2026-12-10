@@ -73,6 +73,17 @@ icon or a thumbnail over the file's name. Plan 0047. Pixel terminals only
      `dvMarks` is cleared, `dvAnchor` is reset, and if one mark remained
      `dvSel` moves to it — so `dvMarks` is either empty or holds `>= 2`
      entries and never disagrees with `dvSel`.
+  3. `dvMarkTotals` (`MarkTotals`: count, folders, bytes, sized files) is
+     the marks' sum, **maintained with them** (`withTotals` in
+     `collapseMarks`/`normalizeMarks`; `dvSelectRange` and `dvSelectAll`
+     sum the range they already cut out, `collapseMarksWith`; every
+     `dvMarks = S.empty` site sets `noMarkTotals`), so the status bar reads
+     it in O(1) per frame. A re-list recomputes it (sizes may have changed).
+     `dirTotalsStatus` falls back to `withTotals` if the count disagrees
+     (tests that set `dvMarks` directly).
+  The range anchor is an index, but it follows its **path** across a
+  re-sort (`dvResort`) and a re-list (`dirLoadedItems` looks the old
+  anchor's path up in the new listing; gone → `Nothing`).
   Gestures: Ctrl+click (`dvToggleMark`, seeding from the prior single
   selection if non-parent; Ctrl+clicking `..` while marks exist is a
   no-op), Shift+click / Shift+arrows / Shift+PgUp/PgDn / Shift+Home/End
@@ -146,7 +157,9 @@ icon or a thumbnail over the file's name. Plan 0047. Pixel terminals only
   `dvSortDesc`, `dvDirsFirst`; new views take `folder-sort`,
   `folder-sort-descending`, `folder-folders-first` (`newDirViewFor`).
   `sortEntries`: folders-first split (kept in both directions), then the
-  key, then `natCompare` on the case-folded name (ASCII digit runs by
+  key (Type is the kind's label from `Icons.iconLabel`, case-folded, then
+  the extension, so the column reads in groups: "Build file", "Image",
+  "Log file"; an extension alone would scatter a kind), then `natCompare` on the case-folded name (ASCII digit runs by
   value, any length), then the exact name, so the order is total;
   descending flips all but the split. `..` always first. A truncated
   folder keeps its first `maxDirEntries` **by name** and only then sorts,
@@ -157,14 +170,19 @@ icon or a thumbnail over the file's name. Plan 0047. Pixel terminals only
   reverses; Alt+S (`MASortColumn` reinterpreted in `runActionCore`)
   cycles (`dvCycleSort`), Alt+Shift+S (`handleAlt 'S'` →
   `MAFolderSortReverse`) reverses. `Input.otherKey` maps kitty's
-  Alt+Shift+letter to the capital, as legacy ESC S arrives. Search hits
-  keep relevance order; the status says so.
+  Alt+Shift+letter to the capital, as legacy ESC S arrives; `handleAlt`
+  and the search panel's `handleSearchKey` fold every other capital to
+  its letter (Alt+Shift+Z is Alt+Z, Alt+Shift+F opens File, Alt+Shift+C
+  toggles case), so only the folder view's Alt+Shift+S means something of
+  its own. Search hits keep relevance order; the status says so and the
+  hint bar drops `A+S Sort`.
 - **Details list.** `dvLayout` (`FolderLayout`; `folder-layout`; Ctrl+1
   / Ctrl+2 in the grid and the search field, `MAFolderLayout` in View and
   the empty area's menu). **It is a `Grid`** (`gridFor`, `grDetails`):
   one column of one-row tiles as wide as the area, from the row under a
   column-header row (`detailsHeaderRow`), icon box 2×1 cells
-  (`iconRect`). So `tileAt`, `visibleTiles`, `dvScrollInto`, `dvMove`
+  (`iconRect`, clamped inside a row narrower than three cells, where
+  `iconFits` is false and `dirTilePixels` leaves the tile in cells). So `tileAt`, `visibleTiles`, `dvScrollInto`, `dvMove`
   (Up/Down by row, PgUp/PgDn by `grRows`), the scroll bar (both
   `scrollBarInfo` and `scrollBarTo` measure grid rows), drop targets,
   auto-scroll, explorer sync, nav-history `dvTop` and the overlay need no
@@ -172,7 +190,8 @@ icon or a thumbnail over the file's name. Plan 0047. Pixel terminals only
   (`dvTop × cols` re-divided). Columns: `detailCols`/`detailColsFor`
   (name flexible from cell 4, Size 9, Modified 10, Type 17, two cells
   apart; narrow rows drop Type, Modified, Size keeping the name ≥ 14;
-  search: Name and Folder share the room, then Type), `detailColAt` (a
+  rows narrower than 6 cells have none; every column ends by
+  `left + w - 1`; search: Name and Folder share the room, then Type), `detailColAt` (a
   column owns the gap cell either side: the header click), `colSort`,
   `detailCell` (the strings; a folder's size is blank: counting would
   read every subfolder), `fmtModified` (`HH:MM` for today, else
@@ -187,13 +206,17 @@ icon or a thumbnail over the file's name. Plan 0047. Pixel terminals only
   the hint bar drops `+`/`-`. Shift+F10 anchors on the row's name.
   The hint row puts `A+S Sort` and `^2 Details`/`^1 Grid` (and zoom) after
   `^A All`, before the clipboard keys, so a 120-cell row shows them beside
-  `Space QuickLook`. Quick Look over the list: see "Quick Look".
+  `Space QuickLook`. **Ctrl+1 / Ctrl+2 only arrive under the kitty
+  keyboard protocol** (legacy Ctrl+1 is `1`, Ctrl+2 NUL), so the `^1`/`^2`
+  hints and the menus' "Ctrl+1"/"Ctrl+2" labels (`layoutKeyFor`) show only
+  when `edKittyKeys` is set; View and the context menu switch anywhere. Quick Look over the list: see "Quick Look".
 - **Status.** `dirViewStatus`: one entry → kind · size · `YYYY-MM-DD
   HH:MM`; marks → `dirTotalsStatus` ("N selected · bytes + K folders",
   folders counted not walked; "K folders selected"; hits: the count);
   `..` or nothing → `dirCountsStatus` (folders, files, the files' bytes;
-  matches in search). These walk `dvShown` per frame (as the counts line
-  already did); no image dimensions or page counts (not cheaply known).
+  matches in search). The marked totals are kept (`dvMarkTotals`, above);
+  the counts line walks `dvShown` per frame as before; no image dimensions
+  or page counts (not cheaply known).
   The status bar uses `dirViewStatusFor`: the date is dropped when the
   message on the left (a copy's progress and "Esc to cancel", a finished
   download's new name, an error) would otherwise be cut, because
@@ -585,7 +608,9 @@ icon or a thumbnail over the file's name. Plan 0047. Pixel terminals only
   (padded to the box by `padCentre`, or `Nothing` for "keep the icon").
   WebP, JPEG XL and GIF (no reduced decode, ~1 s and a full picture's
   memory when large) take one slot at a time (`App.heavyThumb`).
-  `ddThumbs` holds results, failures included, within `maxThumbCacheBytes`.
+  `ddThumbs` holds results, failures included, within `maxThumbCacheBytes`
+  and `maxThumbCacheEntries` (4096; a failure weighs no bytes, so the
+  count is what bounds a big folder of files without thumbnails).
   A file whose size changed gets a new key; one rewritten at the same size
   keeps its old thumbnail until the session ends (accepted).
 - Labels in CMeDit Fine (`folder-font = fine`, the default): while
@@ -658,13 +683,32 @@ icon or a thumbnail over the file's name. Plan 0047. Pixel terminals only
   (`onRegular`: a FIFO is never read), stays inside the readers' own caps
   (`maxPdfBytes`, the 64 MB archive budget, 2 MB first chapter), and
   returns `Left` for anything else, so the tile keeps its icon.
+- **PDF budgets** (`Preview.PdfLimits`, `pdfPageScene`). A thumbnail is
+  not the PDF view: `thumbPdfLimits` reads at most 32 MiB of file, 128 MiB
+  decoded, 3 M tokens and **40 000 page commands** (`PR.reMaxCmds`, under
+  the document's own `maxPageCmds`); Quick Look's `qlPdfLimits` 64 MiB,
+  192 MiB, 4 M tokens, 150 000 commands. A page cut short by either cap
+  (`PR.pageCutShort`: `tooComplex` or `budgetSpent` in `scNotes`) is
+  `Left`: the icon, or the panel's "This page is too complex for a
+  preview. Enter opens the file." — never half a picture. Images charge
+  pixels/16 tokens, so the token cap alone cannot tell a scan from a
+  page of 400 000 strokes; the command cap can (that file took 3.6 s and
+  491 MB as a thumbnail, now 81 ms and 70 MB).
 - A thumbnail job must not hold the UI up: a loop that allocates nothing
   stalls every thread at the next GC. Two were found by
   `pty_docthumbs_bench.py` (200 copies of a scanned PDF: keys took 165 ms):
-  `Raster.prescaleRGBA`/`prescaleMask` now yield once per source row, and
-  `PdfImage` is built with `-fno-omit-yields`. New decode paths reachable
-  from a thumbnail need the same care (measure with the bench's
-  `ThumbDocBench --phases`, which reports the longest stall per phase).
+  `prescaleRGBA`/`prescaleMask` (now `Cmedit.RasterPrescale`) reach a safe
+  point once per source row (`rowSafePoint`: a tiny allocation, so a heap
+  check), and `PdfImage` is built with `-fno-omit-yields`. **Never an
+  explicit `yield` per row**: it hands the whole timeslice over, and with
+  another busy thread on the same capability (jobs are pinned, `-qm`) the
+  loop advances one row per competitor timeslice (a scanned page in the
+  PDF view went from 0.65 s to 244 s beside one competitor). New decode
+  paths reachable from a thumbnail need the same care: measure with
+  `ThumbDocBench --phases` (the longest GC stall per phase, the ticker on
+  another capability) and `--contended N` (the same work beside N busy
+  threads on its capability, which should cost about N+1 times, not
+  more).
 
 ## Quick Look (plan 0049 §4a; `Cmedit.QuickLook` pure, `Cmedit.Preview` IO)
 
@@ -673,13 +717,21 @@ icon or a thumbnail over the file's name. Plan 0047. Pixel terminals only
   its folder; `activeQuickLook` checks both). `qlGen` numbers the session
   (`edQuickLookGen`, bumped by every Space), so reopening reads the file
   again; stepping keeps the session and resets the page (`qlRetarget`).
+  **Any change of the active document closes it** (`restoreDoc`,
+  `pushActive`, `freshDocId`), so driver-side installs (an async load,
+  the control socket) cannot leave a panel to come back with its view:
+  `edDocId` alone cannot tell, as a file loaded after `pushActive` keeps
+  the slot's id.
 - **Keys** (`quickLookKey`, the first guard of `handleDirViewKey`): Space
   and Esc close (Esc before marks, search and stopping work; the hint bar
   and `xferEscCancels` agree); arrows, Home/End and type-ahead go through
   the grid's own handler with Quick Look closed and then restored, so the
   preview follows the selection; PgUp/PgDn turn pages once an answer has
-  reported `qrPages`; Enter opens (`dirActivate`) and closes; any other
-  key closes and does what it does in the grid. Mouse (`quickLookMouse`):
+  reported `qrPages`; Enter opens (`dirActivate`) and closes; a key that
+  opens the menu bar (F10, an Alt+letter menu key) keeps the panel under
+  the menu, as a click on the bar does (`keepForMenu`: the grid's handler
+  ran and the focus became `FMenu`); any other key closes and does what it
+  does in the grid (Shift+F10's context menu included). Mouse (`quickLookMouse`):
   wheel steps, a press outside the panel, on `[×]` or a right click
   closes, a double click opens. `quickLookStep` runs after every key in
   `update`: retarget to the selection, close when the view is not in
@@ -697,14 +749,20 @@ icon or a thumbnail over the file's name. Plan 0047. Pixel terminals only
 - **Loading.** The request is `quickLookWant` (`QLWant`: path, kind, page,
   body in pixels clamped to `maxQLBoxSide`/`maxQLBoxPixels`, cells, cell
   size, session). The driver's `quickLookUpkeep` (from `renderNow`, after
-  `dirUpkeep`) serves it from `ddQLCache` (≤ 8 answers, ≤ 64 MB, keyed by
-  `qlCacheKey`) or starts the `JQuickLook` job (`quickLookLoad`), cancelling
+  `dirUpkeep`) first calls `qlSession` (the session's state goes with it:
+  no panel → `ddQLCache` emptied and the kept PDF dropped; a new session →
+  the earlier ones' entries go), then serves it from `ddQLCache` (≤ 8
+  answers, ≤ 64 MB, keyed by `qlCacheKey`) or starts the `JQuickLook` job (`quickLookLoad`), cancelling
   one for another request; the answer comes back as `SMQuickLook` and lands
   through `quickLookLanded` only if it is for the current request
   (`qlLanded`); `qlShown` shows it only for the same file, page and session
   and while its picture fits. Kinds (`qlKindFor`, by name; text-ish and
   unknown names sniff the first 1 KiB for an image, PDF or SVG): pictures
-  via `thumbnailFile` at the body size (GIF/WebP first frame); PDF page k;
+  via `thumbnailFile` at the body size (GIF/WebP first frame); PDF page k
+  (`qlPdfLimits`; the parsed document is kept in `ddQLPdf` through
+  `pePdfKeep`, keyed by path, size and session, so a page turn does not
+  read and parse the file again; one document, dropped on close or a new
+  session);
   DOCX page 1 (else its text); EPUB cover (else text); ODT/RTF text and
   XLSX/ODS first sheet through `classifyFileWith`'s reading views
   (`App.docPreviewText`); ODP/ODG/PPTX the package preview; text and code
@@ -712,7 +770,10 @@ icon or a thumbnail over the file's name. Plan 0047. Pixel terminals only
   when the language is known, else hard-wrapped; folders a card with the
   counts and size of what is directly inside (`maxDirEntries` cap); the
   rest a card with the kind's large icon. Every failure is a `QBError` the
-  panel shows; nothing throws.
+  panel shows; nothing throws: `quickLookLoad` forces the whole answer
+  inside its `trySync`, and errors read as `friendlyIOError` ("Cannot
+  preview this file: the file is no longer there"), never a raw exception
+  or a path.
 - **Pixels** (`DirOverlay`): kitty uploads the picture once per
   (answer, cell rect) under ids `qlFirstId`.. (2700000000..2800000000) and
   places it at slot `qlSlot` (300000), z = 0; a cell menu over it unplaces
@@ -731,7 +792,8 @@ icon or a thumbnail over the file's name. Plan 0047. Pixel terminals only
   footer (`qlFooter` takes the layout) and the hint bar name `↑↓` over the
   list and `←→` over the grid. **Keys that change the view close the
   panel and act** (`quickLookKey`'s catch-all, the same rule as F5,
-  Ctrl+A or Delete): Ctrl+1 / Ctrl+2, Alt+S / Alt+Shift+S. The View
+  Ctrl+A or Delete): Ctrl+1 / Ctrl+2, Alt+S / Alt+Shift+S. F10 and the
+  menu bar keep it. The View
   menu's and the empty area's sort and layout entries act *under* an
   open panel (a menu over it leaves it be). Either way the preview is
   tied to the selected **path**: a re-sort keeps the selection by path,
