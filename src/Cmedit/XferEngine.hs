@@ -1,5 +1,5 @@
 {-# OPTIONS_GHC -fno-spec-constr -fno-liberate-case #-}
--- | kitty file transfer sessions (OSC 5113, plan 0050), the IO half: a
+-- | kitty file transfer sessions (OSC 5113, plan 0051), the IO half: a
 -- download ("send" in the protocol's words) of files and folders from here
 -- to the computer the terminal runs on, and an upload ("receive") of paths
 -- on that computer into a folder here. "Cmedit.FileXfer" holds the codec.

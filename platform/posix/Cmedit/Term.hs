@@ -183,7 +183,7 @@ foreign import ccall unsafe "cmedit_ctl_accept"
 foreign import ccall safe "cmedit_ctl_connect"
   c_ctl_connect :: CString -> Ptr CInt -> IO CInt
 
--- Moves, copies and deletes (plan 0049): all @safe@, see 'RawFile'.
+-- Moves, copies and deletes (plan 0050): all @safe@, see 'RawFile'.
 foreign import ccall safe "cmedit_open_read"
   c_open_read :: CString -> IO CInt
 
@@ -359,7 +359,7 @@ statEntry path = do
       | isRegularFile st  -> Just (EntryFile (toInteger (fileSize st)))
       | otherwise         -> Just EntryOther
 
--- | What a folder listing needs of one entry (plan 0049, section 4b): is
+-- | What a folder listing needs of one entry (plan 0050, section 4b): is
 -- it a folder, its size, when it was last modified. One @stat@, following
 -- links (a link to a folder lists as a folder, as 'doesDirectoryExist'
 -- says); 'Nothing' when it cannot be had (a dangling link).
@@ -383,7 +383,7 @@ listStat path = do
 -- call that sleeps in the kernel (an unlink waiting for gigabytes under
 -- writeback, a write throttled by dirty-page limits, a network file
 -- system) froze the whole editor for as long, 20 to 25 s on a slow disk
--- when a large copy was cancelled (plan 0049, "the freeze"). These are
+-- when a large copy was cancelled (plan 0050, "the freeze"). These are
 -- @safe@ calls: the caller's thread waits, nothing else does. Background
 -- jobs (moves, copies, deletes, transfers) use them for anything that may
 -- block on a large file.

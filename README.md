@@ -696,7 +696,14 @@ are in [`docs/architecture/`](docs/architecture/README.md).
 | `Cmedit.Svg` (+ `SvgTree`, `SvgCss`, `SvgPath`) | SVG → scene: the element tree, CSS cascade, paths, paint servers, text layout; plus the font/image pre-pass |
 | `Cmedit.Font` (+ `FontTT`, `FontCFF`, `FontT1`, `FontCore`) | TrueType/OpenType/CFF/Type 1 font programs → glyph outlines |
 | `Cmedit.FontHint` | TrueType bytecode interpreter (FreeType v40 grey semantics, y only): hinted outlines at a pixel size |
-| `Cmedit.FineFont` (+ `FontFineData`) | CMeDit Fine, the editor's own reading face embedded in the binary; the folder view's label and context-menu pictures |
+| `Cmedit.FineFont` (+ `FontFineData`, `FontFineStylesData`) | CMeDit Fine, the editor's own reading face embedded in the binary (Regular, and Bold, Italic, Bold Italic unpacked on first use) with a bounded glyph-mask cache; the folder view's label and context-menu pictures |
+| `Cmedit.GlyphCache` | Bounded single-size glyph coverage masks and RGBA blitters shared by `FineFont`, `TextStrip` and `ProseStrip` (plan 0049) |
+| `Cmedit.FontMonoData` (+ `FontMonoStylesData`) | CMeDit Mono embedded (Regular, and Bold, Italic, Bold Italic unpacked on first use): the default face of Full Graphics Mode |
+| `Cmedit.TextStrip` | Full Graphics Mode (plan 0049): a text row → a content-addressed RGBA strip (hinted glyphs, undercurls, the pixel cursor, fallback faces) |
+| `Cmedit.ProseStrip` | Prose View (plan 0049): proportional, mixed-size Markdown lines → strips, with word wrap and hit-testing |
+| `Cmedit.ChromeGfx` | Full Graphics Mode's chrome as pictures in Fine: menu bar, status and hint bars, explorer, scroll bars, and the z = 2 popups |
+| `Cmedit.TextOverlay` | Full Graphics Mode's kitty driver state: strip, chrome and popup uploads and placements, smooth scrolling and zoom |
+| `Cmedit.GuiSurface` (+ `GuiPlatform`, `cbits/cmedit_gui.c`) | The `--gui` window: an incremental RGBA backbuffer composited from strips, chrome and the cell grid, presented over raw Wayland or X11 |
 | `Cmedit.FontSys` | Which installed font file substitutes for a requested family (pure ranking) |
 | `Cmedit.FontProvider` | Driver-side system-font discovery and a bounded on-demand font cache; the SVG `Face` adapter (and the PDF page view's font source) |
 | `Cmedit.VecView` | The vector-picture view model: virtual pixel grid, crop → device matrix, exact-size rasters, render keys |

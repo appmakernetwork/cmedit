@@ -102,7 +102,7 @@ termOutputAt now tid bytes ed0 =
         MarkDone _ | isJust (cbEnd b) -> let (e, fs) = blockFinished tid b ed in (e, acc ++ fs)
         _ -> (ed, acc)
       (ed2, effs2) = foldl step (ed1, []) marks
-      -- Follow Terminal Folder (plan 0049, section 3): a cd in the terminal
+      -- Follow Terminal Folder (plan 0050, section 3): a cd in the terminal
       -- showing in the panel takes the folder view in front with it. Only
       -- this direction: the folder view never types into the shell.
       cwdOf e = fmap (\t -> (tmId t, tmCwdHost t, tmCwd t, tmCwdOsc t)) (activeTerm (edTerm e))

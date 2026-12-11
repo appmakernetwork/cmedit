@@ -664,7 +664,7 @@ int cmedit_ctl_connect(const char *path, int *out_err)
 
 /*
  * File-system calls for moves, copies and deletes that may block for a long
- * time (plan 0049, "the freeze"): the Haskell side imports these (and
+ * time (plan 0050, "the freeze"): the Haskell side imports these (and
  * unlink/rmdir/rename/read/write/close) as `safe` calls, so a call that
  * sleeps in the kernel releases its capability and the rest of the program,
  * the garbage collector included, carries on.

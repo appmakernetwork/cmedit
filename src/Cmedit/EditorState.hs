@@ -26,6 +26,10 @@ import Cmedit.TextBuffer
 import Cmedit.History (pushHist)
 import Cmedit.Width (colToDisplay, displayToCol, textCells, wrapLine, strCells)
 import qualified Cmedit.Zip as Zip
+import Cmedit.ProseStrip
+  ( ProseLineKind(..), ProseMetrics(..), ProseVisualRow(..), inFenceAt
+  , isMarkdownPath, layoutProseLineWith, proseLineHeight, proseLineKind
+  , proseMetrics, proseVisualXToCol, singleProseVisualRow, wrapProseLayout )
 import Cmedit.ConfigFile
   ( Config(..), ThemeName(..), PageViewMode(..), PageFit(..), PageDrag(..), FolderSort(..), FolderLayout(..), defaultConfig, RecentEntry(..)
   , maxRecentEntries, maxHistoryEntries, SessionSummary(..), KeySpec(..) )
@@ -135,7 +139,7 @@ data EditKind = EKNone | EKType | EKDelete | EKMoveLine | EKOther
 
 -- | One remembered location in the Alt+Left/Right navigation history.
 -- 'Nothing' path = an untitled buffer (only revisitable while it is active),
--- or, with 'nsDir', a folder view (plan 0049, section 3).
+-- or, with 'nsDir', a folder view (plan 0050, section 3).
 data NavStop = NavStop
   { nsPath :: !(Maybe FilePath)
   , nsPos  :: !Pos
@@ -171,18 +175,18 @@ data CtxAction
   | CxCopyPath | CxCopyRelPath
   | CxToggleHidden | CxSearchFolder   -- ^ The folder view's own menu (plan 0047).
   | CxFolderView                      -- ^ The explorer's: show this folder in the folder view.
-  | CxDownload | CxUpload | CxXferCancel -- ^ kitty file transfer (plan 0050): Download to This Computer, Upload Here, Cancel Transfer.
+  | CxDownload | CxUpload | CxXferCancel -- ^ kitty file transfer (plan 0051): Download to This Computer, Upload Here, Cancel Transfer.
   | CxCut | CxCopy | CxPaste
-  | CxFileCut | CxFileCopy           -- ^ Files to the file clipboard (plan 0049).
+  | CxFileCut | CxFileCopy           -- ^ Files to the file clipboard (plan 0050).
   | CxFilePaste                      -- ^ The file clipboard into the folder showing (or the explorer's folder).
   | CxFilePasteInto                  -- ^ The file clipboard into the folder tile / row the menu was opened on.
   | CxCancelFileOp                   -- ^ Stop the running move or copy.
-  | CxGoFolder !FilePath             -- ^ A breadcrumb list's folder: the folder view goes there (plan 0049, section 3).
+  | CxGoFolder !FilePath             -- ^ A breadcrumb list's folder: the folder view goes there (plan 0050, section 3).
   | CxNone                           -- ^ A row that does nothing (a breadcrumb list's "Reading…").
   | CxTermHere                       -- ^ A new terminal in the folder (the folder view's Open Terminal Here).
   | CxFollowTerm                     -- ^ Toggle Follow Terminal Folder.
-  | CxQuickLook                      -- ^ Quick Look at the tile (plan 0049, section 4a).
-  | CxNewFile | CxNewFolder          -- ^ A new file or folder named in place in the folder view (plan 0049, section 5).
+  | CxQuickLook                      -- ^ Quick Look at the tile (plan 0050, section 4a).
+  | CxNewFile | CxNewFolder          -- ^ A new file or folder named in place in the folder view (plan 0050, section 5).
   | CxAction !MenuAction
   | CxSetSource !Pt
   | CxClearSource
@@ -206,7 +210,7 @@ data CtxMenu = CtxMenu
   , cxEntries :: ![CtxEntry]
   , cxSel     :: !Int          -- ^ Highlighted row (always a 'CtxItem').
   , cxTop     :: !Int          -- ^ First visible entry index (for short terminals).
-  , cxDrop    :: !(Maybe CrumbDrop) -- ^ A folder view breadcrumb list rather than a context menu (plan 0049, section 3).
+  , cxDrop    :: !(Maybe CrumbDrop) -- ^ A folder view breadcrumb list rather than a context menu (plan 0050, section 3).
   } deriving (Eq, Show)
 
 -- | A context menu with no entries scrolled and the first highlighted.
@@ -273,7 +277,7 @@ ctxMenuClampTop ed cm =
 duplicateName :: Int -> FilePath -> FilePath
 duplicateName n path = takeDirectory path ++ "/" ++ copyName n KFile (takeFileName path)
 
--- | A background move or copy of files (plan 0049): its number, what it
+-- | A background move or copy of files (plan 0050): its number, what it
 -- does, how far it has got, and whether Esc has asked it to stop.
 data FileOpRun = FileOpRun
   { forGen        :: !Int
@@ -1129,7 +1133,7 @@ data Editor = Editor
     -- ^ The user's home directory (set by the driver at startup), shown as
     -- @~@ in the folder view's breadcrumbs.
   , edDirPeekGen    :: !Int
-    -- ^ The newest folder-view peek's generation (plan 0049, section 3):
+    -- ^ The newest folder-view peek's generation (plan 0050, section 3):
     -- the path field's listings and Enter checks, the breadcrumb lists and
     -- Follow Terminal Folder's checks are numbered from it, and an answer
     -- whose number no longer matches what asked is dropped. Global.
@@ -1150,7 +1154,7 @@ data Editor = Editor
     -- ^ This machine's name (set by the driver at startup): an OSC 7
     -- directory from another host is not followed.
   , edQuickLook     :: !(Maybe QuickLook)
-    -- ^ Quick Look (plan 0049, section 4a): a large preview of the folder
+    -- ^ Quick Look (plan 0050, section 4a): a large preview of the folder
     -- view's selected tile over its grid. Global (one at a time), tied to
     -- the folder view it was opened in ('activeQuickLook'); closed by the
     -- hub when that view stops being in front ('quickLookStep').
@@ -1158,13 +1162,13 @@ data Editor = Editor
     -- ^ Quick Look sessions opened so far: each Space starts a new one, so
     -- a file is read again rather than taken from the driver's cache.
   , edInline        :: !(Maybe InlineEdit)
-    -- ^ A folder-view tile's name being edited in place (plan 0049,
+    -- ^ A folder-view tile's name being edited in place (plan 0050,
     -- section 5): a rename, or a new file or folder not created until the
     -- name is committed. Global (one at a time), tied to its folder view
     -- like Quick Look ('activeInline'); 'Cmedit.Editor.inlineStep' commits
     -- it when the keys go elsewhere.
   , edTypeAhead     :: !(Maybe TypeAhead)
-    -- ^ What has been typed into the folder view's type-ahead (plan 0049,
+    -- ^ What has been typed into the folder view's type-ahead (plan 0050,
     -- section 5), shown in its counts line until 'typeAheadUs' passes
     -- without a key ('typeAheadDue').
   , edTypeAheadGen  :: !Int
@@ -1178,7 +1182,7 @@ data Editor = Editor
     -- folder view's selection rather than the explorer's (set by whichever
     -- raised them). Global, like 'edCtxMenu'.
   , edFileClip      :: !(Maybe FileClip)
-    -- ^ The file clipboard (plan 0049): paths cut or copied in the folder
+    -- ^ The file clipboard (plan 0050): paths cut or copied in the folder
     -- view or the explorer, pasted by either. Global; cut paths draw dimmed.
   , edFileDrag      :: !(Maybe FileDrag)
     -- ^ A left press on a folder-view tile, until its release: a click if it
@@ -1192,7 +1196,7 @@ data Editor = Editor
   , edFileOpGen     :: !Int
     -- ^ The newest run's number; progress and results of any other are stale.
   , edXfer          :: !XferUi
-    -- ^ File transfers over the tty (kitty's OSC 5113, plan 0050): whether
+    -- ^ File transfers over the tty (kitty's OSC 5113, plan 0051): whether
     -- the terminal speaks it, whether one runs, the dialogs' targets and the
     -- last download folder. Global.
   , edRtf           :: !(Maybe RtfDoc)  -- ^ Formatted RTF view, when the active doc is an @.rtf@ shown as a document rather than as its markup (a fifth view mode; see "Cmedit.Rtf"). Read-only and derived: the buffer stays the document and is the only thing saved.
@@ -1255,6 +1259,12 @@ data Editor = Editor
   , edKittyKeys     :: !Bool
     -- ^ The terminal answered the kitty keyboard protocol's query, so keys
     -- such as Ctrl+` and Ctrl+Space arrive apart (mirrored by the driver).
+  , edTextZoom      :: !Int              -- ^ Graphical text zoom step (0 = 100%, range -4..10; plan 0049 Phase 2).
+  , edScrollPx      :: !Int              -- ^ Smooth sub-cell vertical scroll offset in pixels [0..gCh-1] (plan 0049 Phase 2).
+  , edGuiWindow     :: !Bool
+    -- ^ Running in the native GUI window (@--gui@), which composites text,
+    -- chrome and the cell grid but none of the terminal-graphics overlays:
+    -- the folder view draws its tiles as cells there ('dirPixelsReady').
   , edTerm          :: !TermPanel
     -- ^ The terminal panel (plan 0046): global UI state like the explorer,
     -- never in 'Document'. The driver owns the pseudo-terminals its
@@ -1362,6 +1372,9 @@ newEditor size cfg = Editor
   , edSidebarDrag   = False
   , edTerm          = emptyPanel
   , edKittyKeys     = False
+  , edTextZoom      = 0
+  , edScrollPx      = 0
+  , edGuiWindow     = False
   , edScrollDrag    = False
   , edPanDrag       = Nothing
   , edHScrollDrag   = False
@@ -1708,7 +1721,7 @@ dirGrid ed dv =
   in DV.gridFor dv (loTextTop lo, loTextLeft lo, loTextWidth lo, loTextHeight lo) (edCellPx ed)
 
 -- | The path field's candidate list box @(row, col, width, height)@ (plan
--- 0049, section 3): shared by the renderer, the hub's clicks and the tile
+-- 0050, section 3): shared by the renderer, the hub's clicks and the tile
 -- occlusion ('Cmedit.Editor.dirOccluders'). Zero height when no list shows.
 pathCandGeom :: Editor -> DirView -> PathField -> (Int, Int, Int, Int)
 pathCandGeom ed _ pf =
@@ -1726,6 +1739,8 @@ dirPixelsReady ed = case edDirView ed of
   Just _ ->
     let lo = computeLayout ed
     in edGfxCaps ed
+         -- (the --gui window has no terminal-graphics overlay: cells there)
+         && not (edGuiWindow ed)
          -- (sixel is drawn at the cell size, which it must know; kitty
          -- scales each picture to its cell box)
          && (edGfxKitty ed || isJust (edCellPx ed))
@@ -1735,6 +1750,242 @@ dirPixelsReady ed = case edDirView ed of
          && isNothing (edDialog ed)
          && isNothing (edLoading ed)
          && loTextWidth lo > 0 && loTextHeight lo > 0
+
+-- | Zoom step bounds and human-friendly percentage table for Kitty graphical
+-- text mode (plan 0049 Phase 2). Step 0 is exact 100% (1:1 terminal cell).
+textZoomMin, textZoomMax :: Int
+textZoomMin = -4
+textZoomMax = 10
+
+textZoomPercent :: Int -> Int
+textZoomPercent z =
+  let clamped = max textZoomMin (min textZoomMax z)
+      table = [60, 70, 80, 90, 100, 115, 130, 145, 165, 185, 210, 240, 275, 315, 360]
+  in table !! (clamped - textZoomMin)
+
+-- | Human-readable label for the configured @text-font@ setting.
+textFontLabel :: String -> String
+textFontLabel s = case s of
+  ""        -> "CMeDit Mono"
+  "builtin" -> "CMeDit Mono"
+  "system"  -> "system monospace"
+  other     -> other
+
+-- | Pixel and logical grid geometry for Kitty graphical text mode, decoupling
+-- zoomed text cells @(tggCw, tggCh)@ from the terminal's @(tggCellW, tggCellH)@.
+data TextGfxGeom = TextGfxGeom
+  { tggCellW     :: !Int  -- ^ Terminal cell width in pixels.
+  , tggCellH     :: !Int  -- ^ Terminal cell height in pixels.
+  , tggCw        :: !Int  -- ^ Graphical text cell width in pixels.
+  , tggCh        :: !Int  -- ^ Graphical text cell height in pixels.
+  , tggFullRows  :: !Int  -- ^ Complete graphical rows fitting in the text viewport.
+  , tggDrawRows  :: !Int  -- ^ Graphical rows to draw (including any partial bottom row).
+  , tggStripCols :: !Int  -- ^ Graphical columns across gutter + text area.
+  , tggTextCols  :: !Int  -- ^ Graphical text columns (excluding gutter).
+  , tggVpLeftPx  :: !Int  -- ^ Text viewport left edge in terminal pixels.
+  , tggVpTopPx   :: !Int  -- ^ Text viewport top edge in terminal pixels.
+  , tggVpWPx     :: !Int  -- ^ Text viewport width in terminal pixels.
+  , tggVpHPx     :: !Int  -- ^ Text viewport height in terminal pixels.
+  } deriving (Eq, Show)
+
+-- | Active graphical text geometry when 'textOverlayActive' is True.
+textGfxGeom :: Editor -> Maybe TextGfxGeom
+textGfxGeom ed
+  | not (textOverlayActive ed) = Nothing
+  | otherwise = case edCellPx ed of
+      Nothing -> Nothing
+      Just (cw, ch) | cw > 0 && ch > 0 ->
+        let lo = computeLayout ed
+            stripCols0 = loGutter lo + loTextWidth lo
+            vpLeftPx = loContentLeft lo * cw
+            vpTopPx  = loTextTop lo * ch
+            vpWPx    = stripCols0 * cw
+            vpHPx    = loTextHeight lo * ch
+            z        = edTextZoom ed
+            pct      = textZoomPercent z
+            gCw      = if z == 0 then cw else max 4 (min 64 ((cw * pct + 50) `div` 100))
+            gCh      = if z == 0 then ch else max 8 (min 96 ((ch * pct + 50) `div` 100))
+            spx      = max 0 (min (gCh - 1) (edScrollPx ed))
+            gStripC  = if z == 0 then stripCols0 else max (loGutter lo + 1) ((vpWPx + gCw - 1) `div` gCw)
+            gTextC   = max 1 (gStripC - loGutter lo)
+            gFullR   = if z == 0 then loTextHeight lo else max 1 (vpHPx `div` gCh)
+            gDrawR   = if z == 0 && spx == 0
+                         then loTextHeight lo
+                         else max 1 ((vpHPx + spx + gCh - 1) `div` gCh)
+        in Just TextGfxGeom
+             { tggCellW     = cw
+             , tggCellH     = ch
+             , tggCw        = gCw
+             , tggCh        = gCh
+             , tggFullRows  = gFullR
+             , tggDrawRows  = gDrawR
+             , tggStripCols = gStripC
+             , tggTextCols  = gTextC
+             , tggVpLeftPx  = vpLeftPx
+             , tggVpTopPx   = vpTopPx
+             , tggVpWPx     = vpWPx
+             , tggVpHPx     = vpHPx
+             }
+      _ -> Nothing
+
+-- | Visible text rows for scrolling / cursor clamping: zoomed rows when
+-- graphical text zoom is active, otherwise terminal cell rows.
+textVisHeight :: Editor -> Int
+textVisHeight ed = case textGfxGeom ed of
+  Just g  -> tggFullRows g
+  Nothing -> loTextHeight (computeLayout ed)
+
+-- | Visible text columns for horizontal scroll / word wrap: zoomed columns
+-- when graphical text zoom is active, otherwise terminal cell columns.
+textVisWidth :: Editor -> Int
+textVisWidth ed = case textGfxGeom ed of
+  Just g  -> tggTextCols g
+  Nothing -> loTextWidth (computeLayout ed)
+
+-- | Request SGR-Pixels (mode 1016) mouse reports in graphical text mode while
+-- the text area takes clicks, so zoomed / smooth-scrolled hit-testing is
+-- pixel-exact.
+textPixelMouseWanted :: Editor -> Bool
+textPixelMouseWanted ed =
+  textOverlayActive ed
+    && edFocus ed == FEdit
+    && isNothing (edCtxMenu ed)
+    && isNothing (edComplete ed)
+
+-- | True when mixed-size proportional Prose View (plan 0049 Phase 3) is active.
+proseModeActive :: Editor -> Bool
+proseModeActive ed =
+  textOverlayActive ed && cfgProseMode (edConfig ed)
+
+-- | Active ProseMetrics when proseModeActive is True.
+proseMetricsFor :: Editor -> Maybe ProseMetrics
+proseMetricsFor ed
+  | not (proseModeActive ed) = Nothing
+  | otherwise = case textGfxGeom ed of
+      Nothing -> Nothing
+      Just g  ->
+        let lo = computeLayout ed
+        in Just (proseMetrics (tggCw g) (tggCh g) (loGutter lo) (tggVpWPx g))
+
+-- | One visible strip row in Prose View (either an unwrapped buffer line or one
+-- proportionally soft-wrapped visual row of a buffer line).
+data ProseVisItem = ProseVisItem
+  { pviLine      :: !Int           -- ^ 0-based buffer line index.
+  , pviWrapIdx   :: !Int           -- ^ -1 when unwrapped; 0..k-1 when wrapped.
+  , pviIsLastRow :: !Bool          -- ^ True for unwrapped or last wrapped row of the line.
+  , pviRelY      :: !Int           -- ^ Top pixel relative to viewport top (may be < 0).
+  , pviHeight    :: !Int           -- ^ Strip height in pixels.
+  , pviKind      :: !ProseLineKind
+  , pviInFence   :: !Bool
+  , pviColStart  :: !Int           -- ^ Inclusive start column on this visual row.
+  , pviColEnd    :: !Int           -- ^ Exclusive end column (or line length on last row).
+  } deriving (Eq, Show)
+
+-- | Whether raw Markdown syntax delimiters on line @li@ should collapse to zero
+-- width under live-preview mode (non-cursor lines only when enabled).
+proseHideSyntaxFor :: Editor -> Int -> Bool
+proseHideSyntaxFor ed !li =
+  cfgProseLivePreview (edConfig ed) && li /= posLine (edCursor ed)
+
+-- | Visual rows of buffer line @li@ in Prose View (single row when unwrapped,
+-- proportionally word-wrapped rows when @edWordWrap@ is on).
+proseLineVisualRows :: Editor -> ProseMetrics -> Bool -> Int -> Bool -> [ProseVisualRow]
+proseLineVisualRows ed pm !isMd !li !inF =
+  let ln = getLine' li (edBuffer ed)
+      pl = layoutProseLineWith pm [] (proseHideSyntaxFor ed li) isMd inF ln
+  in if edWordWrap ed
+       then wrapProseLayout pm pl ln
+       else [singleProseVisualRow pl]
+
+-- | Total pixel height of buffer line @li@ in Prose View (including all
+-- proportionally wrapped visual rows when @edWordWrap@ is on).
+proseLineTotalHeight :: Editor -> ProseMetrics -> Bool -> Int -> Bool -> Int
+proseLineTotalHeight ed pm !isMd !li !inF =
+  let ln   = getLine' li (edBuffer ed)
+      kind = proseLineKind isMd inF ln
+      lh   = proseLineHeight pm kind
+  in if edWordWrap ed
+       then lh * max 1 (length (proseLineVisualRows ed pm isMd li inF))
+       else lh
+
+-- | Visible prose strips (unwrapped lines or wrapped visual rows) covering the
+-- viewport vertically starting from @edTop@ shifted up by @edScrollPx@.
+proseViewportItems :: Editor -> ProseMetrics -> [ProseVisItem]
+proseViewportItems ed pm = case textGfxGeom ed of
+  Nothing -> []
+  Just g  ->
+    let buf    = edBuffer ed
+        n      = lineCount buf
+        isMd   = isMarkdownPath (edPath ed)
+        vpH    = tggVpHPx g
+        topL   = max 0 (edTop ed)
+        spx    = max 0 (edScrollPx ed)
+        wrapOn = edWordWrap ed
+        fence0 = isMd && inFenceAt buf topL
+        go !li !y !inF acc
+          | li >= n || y >= vpH = reverse acc
+          | otherwise =
+              let ln   = getLine' li buf
+                  kind = proseLineKind isMd inF ln
+                  lh   = proseLineHeight pm kind
+                  inF' = if kind == PlFenceDelim then not inF else inF
+              in if not wrapOn
+                   then
+                     let item = ProseVisItem li (-1) True y lh kind inF 0 (T.length ln)
+                     in go (li + 1) (y + lh) inF' (item : acc)
+                   else
+                     let vrows = proseLineVisualRows ed pm isMd li inF
+                         nR    = length vrows
+                         emitV !yv [] a = (yv, a)
+                         emitV !yv (vr : vrs) a
+                           | yv >= vpH = (yv, a)
+                           | otherwise =
+                               let !isLast = pvrIndex vr == nR - 1
+                                   !item   = ProseVisItem li (pvrIndex vr) isLast yv lh kind inF
+                                               (pvrColStart vr) (pvrColEnd vr)
+                               in emitV (yv + lh) vrs (item : a)
+                         (!yNext, acc') = emitV y vrows acc
+                     in go (li + 1) yNext inF' acc'
+    in go topL (-spx) fence0 []
+
+-- | Visible buffer lines laid out vertically for Prose View:
+-- @(bufLine, yRelToVpTopPx, heightPx, kind, inFence)@ starting from @edTop@
+-- shifted up by @edScrollPx@ until covering @tggVpHPx@.
+proseViewportRows :: Editor -> ProseMetrics -> [(Int, Int, Int, ProseLineKind, Bool)]
+proseViewportRows ed pm =
+  [ (pviLine r, pviRelY r, pviHeight r, pviKind r, pviInFence r)
+  | r <- proseViewportItems ed pm ]
+
+-- | Pixel-exact mouse hit-testing for mixed-size proportional Prose View:
+-- maps terminal/window pixel coordinates @(pxX, pxY)@ to buffer @Pos@,
+-- accounting for variable line heights, proportional word-wrap, horizontal
+-- scroll, and live-preview syntax hiding.
+proseHitTest :: Editor -> Int -> Int -> Maybe Pos
+proseHitTest ed !pxX !pxY = do
+  g  <- textGfxGeom ed
+  pm <- proseMetricsFor ed
+  let items   = proseViewportItems ed pm
+      relY    = pxY - tggVpTopPx g
+      scrollX = if edWordWrap ed then 0 else max 0 (edLeft ed) * tggCw g
+      relX    = fromIntegral (pxX - tggVpLeftPx g + scrollX) :: Double
+      isMd    = isMarkdownPath (edPath ed)
+      hitItem it =
+        let vrows = proseLineVisualRows ed pm isMd (pviLine it) (pviInFence it)
+            vr = if pviWrapIdx it >= 0
+                   then case drop (pviWrapIdx it) vrows of
+                          (r : _) -> r
+                          []      -> case reverse vrows of
+                                       (rl : _) -> rl
+                                       []       -> head vrows
+                   else head vrows
+        in Just (Pos (pviLine it) (proseVisualXToCol vr relX))
+      pick [] = case reverse items of
+        (it : _) -> hitItem it
+        []       -> Nothing
+      pick (it : rest)
+        | relY < pviRelY it + pviHeight it || null rest = hitItem it
+        | otherwise = pick rest
+  pick items
 
 -- | Cell rectangle @(row, col, wCells, hCells)@ and pixel dimensions
 -- @(wPx, hPx, cw, ch)@ for the folder view's graphical context menu, or
@@ -1786,7 +2037,7 @@ dirOverlayActive :: Editor -> Bool
 dirOverlayActive = dirPixelsReady
 
 -- | The open Quick Look and its folder view, while that view is the active
--- document (plan 0049, section 4a).
+-- document (plan 0050, section 4a).
 activeQuickLook :: Editor -> Maybe (QuickLook, DirView)
 activeQuickLook ed = do
   ql <- edQuickLook ed
@@ -1819,7 +2070,7 @@ activeTypeAhead ed = do
 typeAheadDue :: Editor -> Maybe Int
 typeAheadDue ed = edTypeAheadGen ed <$ edTypeAhead ed
 
--- | The inline name edit of the active folder view (plan 0049, section 5).
+-- | The inline name edit of the active folder view (plan 0050, section 5).
 activeInline :: Editor -> Maybe (InlineEdit, DirView)
 activeInline ed = do
   ie <- edInline ed
@@ -1838,7 +2089,7 @@ inlineFieldRect ed = do
   box@(r, c, tw, _) <- DV.tileRect g (dvTop dv) i
   let (ir, _, _, ih) = DV.iconRect g box
   if DV.grDetails g
-    -- the details list (plan 0049, sections 4b and 5 together): the Name
+    -- the details list (plan 0050, sections 4b and 5 together): the Name
     -- column of the row, the icon and the other columns left showing
     then pure (case [ (x, cw) | (DV.ColName, x, cw) <- DV.detailColsFor dv g ] of
                  ((x, cw) : _) -> (r, x, max 1 cw)
@@ -1846,7 +2097,7 @@ inlineFieldRect ed = do
     else pure (ir + ih, c + 1, max 1 (tw - 2))
 
 -- | Is Esc, and the hint bar's stop button, in a place where background
--- file work may take it (plans 0049 and 0050)? The folder view as the
+-- file work may take it (plans 0050 and 0051)? The folder view as the
 -- active document with its grid holding the keys (no Quick Look, marks,
 -- search, path field or name being edited), or the explorer; never with a
 -- dialog, menu, breadcrumb list, completion popup or drag up. One
@@ -1911,7 +2162,7 @@ quickLookPicture ed = do
     QBCard pw ph ls | pw > 0, ph > 0 -> pure (fst (QL.qlCardLayout g px (pw, ph) ls), (pw, ph), qrWant r)
     _ -> Nothing
 
--- | The drop target an active file drag is over (plan 0049), if a drop
+-- | The drop target an active file drag is over (plan 0050), if a drop
 -- there is allowed.
 dragTarget :: Editor -> Maybe DropTarget
 dragTarget ed = case edFileDrag ed of
@@ -1943,11 +2194,37 @@ dirTileLook ed dv i e =
            (not (DV.deParent e) && (FO.clipIsCut (edFileClip ed) (DV.dePath e)
                                     || fmap gbKind (gitBadgeOf ed dv e) == Just GkIgnored))
 
--- | A tile's git badge, when the setting shows them (plan 0049, section 5).
+-- | A tile's git badge, when the setting shows them (plan 0050, section 5).
 gitBadgeOf :: Editor -> DirView -> DV.DirEntry -> Maybe GitBadge
 gitBadgeOf ed dv e
   | cfgFolderGit (edConfig ed) = DV.dvGitBadge e dv
   | otherwise = Nothing
+
+-- | Can the optional Kitty graphical text overlay (plan 0049) paint the
+-- document's text rows this frame? True only when opted in via
+-- @text-render = kitty@ ('cfgTextRender'), the terminal speaks Kitty
+-- graphics with a known cell size, the active view is the plain text editor,
+-- and no full-screen modal covers it. Partial popups (context menus,
+-- menu-bar dropdowns, autocomplete) keep this on and unplace only the rows
+-- they overlap ('Cmedit.Editor.textOccluders').
+textOverlayActive :: Editor -> Bool
+textOverlayActive ed =
+  let lo = computeLayout ed
+  in cfgTextRender (edConfig ed)
+       && edGfxKitty ed
+       && isJust (edCellPx ed)
+       && not (edSearchMode ed)
+       && not (searchViewActive ed)
+       && isNothing (edImage ed)
+       && isNothing (edDirView ed)
+       && isNothing (edPager ed)
+       && isNothing (edRtf ed)
+       && isNothing (edPdf ed)
+       && isNothing (edCsv ed)
+       && edFocus ed `elem` [FEdit, FExplorer, FTerm, FMenu]
+       && isNothing (edDialog ed)
+       && isNothing (edLoading ed)
+       && loTextWidth lo > 0 && loTextHeight lo > 0
 
 -- | The driver's half of 'imageOverlayActive': is a pixel placement /wanted/
 -- (the terminal can draw pixels and the image is the unobstructed content)?
@@ -2402,7 +2679,7 @@ hintItems ed
       ++ [ k "^V" "Paste" (KCtrlChar 'v') | isJust (edFileClip ed) ] ++
       [ k "." "Hidden" (KChar '.'), k "^B" "Editor" (KCtrlChar 'b'), menu ]
   -- The folder view: its path field, its search field, or its grid.
-  -- Quick Look (plan 0049, section 4a): it takes every key while it shows.
+  -- Quick Look (plan 0050, section 4a): it takes every key while it shows.
   -- Over the details list (section 4b) the up and down arrows are named:
   -- a row is one entry there.
   | Just (ql, qdv) <- activeQuickLook ed =
@@ -2415,7 +2692,7 @@ hintItems ed
                Just n | n > 1 -> [ k "PgUp" "PrevPage" (KPageUp noMods), k "PgDn" "NextPage" (KPageDown noMods) ]
                _ -> [])
          ++ [ k "Esc" "Close" KEsc, menu ]
-  -- A name being edited in place (plan 0049, section 5).
+  -- A name being edited in place (plan 0050, section 5).
   | Just (ie, _) <- activeInline ed =
       [ k "\x21b5" (if IE.ieIsNew ie then "Create" else "Rename") KEnter, k "Esc" "Cancel" KEsc
       , k "^A" "SelectAll" (KCtrlChar 'a'), k "^V" "Paste" (KCtrlChar 'v'), menu ]
@@ -2440,7 +2717,7 @@ hintItems ed
          ++ [ k "A+\x2190" "Back" (KArrow DLeft noMods { modAlt = True }) | navCanBack ed ]
          ++ [ k "^L" "Path" (KCtrlChar 'l'), k "/" "Search" (KChar '/'), k "^A" "All" (KCtrlChar 'a') ]
          ++ [ k "Esc" "Clear" KEsc | hasMarks ]
-         -- (plan 0049, section 4b: the order, the other layout; zoom is the
+         -- (plan 0050, section 4b: the order, the other layout; zoom is the
          -- grid's). Before the clipboard keys, which every file manager
          -- shares, so a 120-cell row still shows them next to Space QuickLook.
          -- (search results keep their relevance order: no Sort there;
@@ -2564,7 +2841,7 @@ hintItems ed
     selTool = maybe False ((== PageDragSelect) . pvDrag) (edPageView ed)
     hasSel = maybe False (isJust . pvSel) (edPageView ed)
 
--- | Does Esc go to the running transfer (plan 0050)? Only where the hint
+-- | Does Esc go to the running transfer (plan 0051)? Only where the hint
 -- bar offers it: the folder view as the active document with its grid
 -- holding the keys (no marks to clear, no search or path field open), or
 -- the explorer; never with a dialog, menu, breadcrumb list or popup up,
@@ -3074,7 +3351,7 @@ data Effect
     --   taking focus), when an ancestor directory is not yet loaded in the tree.
   | EffDirPeek !Int !FilePath
     -- ^ List a folder's names for the folder view's path field or a
-    --   breadcrumb list (plan 0049, section 3): the driver replies via
+    --   breadcrumb list (plan 0050, section 3): the driver replies via
     --   'dirPeekLanded' with the generation, which drops a stale answer.
   | EffDirResolve !ResolveFor !Int !FilePath
     -- ^ Where does this typed path lead (a folder, a file, nothing)? Replied
@@ -3088,9 +3365,9 @@ data Effect
   | EffDeletePath !FilePath   -- ^ Delete a file (or a directory recursively).
   | EffDeletePaths ![FilePath] -- ^ Delete multiple files or directories (recursively) and refresh once.
   | EffDuplicatePath !FilePath -- ^ Copy a file beside itself under a free 'duplicateName'.
-  | EffInlineCommit !InlineCommit -- ^ Rename or create what a folder view's inline name edit says (plan 0049, section 5); the driver answers with 'Cmedit.Editor.inlineCommitted' or 'inlineRefused'.
+  | EffInlineCommit !InlineCommit -- ^ Rename or create what a folder view's inline name edit says (plan 0050, section 5); the driver answers with 'Cmedit.Editor.inlineCommitted' or 'inlineRefused'.
   | EffPlanFileOp !OpMode ![FilePath] !FilePath !Bool
-    -- ^ Move or copy these paths into a folder (plan 0049): the driver looks
+    -- ^ Move or copy these paths into a folder (plan 0050): the driver looks
     --   at the destination and replies via 'fileOpPlanned' with the plan
     --   (the flag: it came from a cut clipboard).
   | EffRunFileOp !Int !Plan
@@ -3099,7 +3376,7 @@ data Effect
   | EffCancelFileOp !Int  -- ^ Ask run @n@ to stop (cooperatively; its report says what was done).
   | EffXferDownload ![FilePath] !String
     -- ^ Send these files and folders to the terminal's computer, into that
-    --   folder there (kitty file transfer, plan 0050; driver replies via
+    --   folder there (kitty file transfer, plan 0051; driver replies via
     --   'xferStatus' and 'xferDone').
   | EffXferUpload ![String] !FilePath
     -- ^ Fetch these paths from the terminal's computer into this folder.

@@ -1,5 +1,5 @@
 {-# OPTIONS_GHC -fno-spec-constr -fno-liberate-case #-}
--- | Moving and copying files between folders (plan 0049, section 1): the IO
+-- | Moving and copying files between folders (plan 0050, section 1): the IO
 -- half, run by the driver as one background job ('runSteps').
 --
 -- The rules this module keeps:

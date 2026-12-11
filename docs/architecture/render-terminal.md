@@ -1,6 +1,6 @@
 # Renderer, terminal capabilities and ambient hints
 
-**Covers:** `src/Cmedit/Render.hs`, `src/Cmedit/Caps.hs`, `src/Cmedit/Link.hs`, `src/Cmedit/Ansi.hs`, `src/Cmedit/Input.hs`, `test/RenderCacheSpec.hs`
+**Covers:** `src/Cmedit/Render.hs`, `src/Cmedit/Caps.hs`, `src/Cmedit/Link.hs`, `src/Cmedit/Ansi.hs`, `src/Cmedit/Input.hs`, `src/Cmedit/FontFineData.hs`, `src/Cmedit/FontFineStylesData.hs`, `src/Cmedit/FontMonoData.hs`, `src/Cmedit/FontMonoStylesData.hs`, `src/Cmedit/GlyphCache.hs`, `src/Cmedit/TextStrip.hs`, `src/Cmedit/ProseStrip.hs`, `src/Cmedit/ChromeGfx.hs`, `src/Cmedit/TextOverlay.hs`, `src/Cmedit/GuiSurface.hs`, `cbits/cmedit_gui.c`, `test/RenderCacheSpec.hs`, `test/TextOverlaySpec.hs`
 
 `Cmedit.Render` builds and diffs frames, `Cmedit.Caps` folds probe replies,
 `Cmedit.Link` supplies OSC 8 targets.
@@ -98,3 +98,107 @@
   rarely see the terminal's OSC 8 clicks. Hover sets `edHoverUrl` (hand via
   `pointerShapeAt`, status hint over `edStatus`). `urlAtMouse` is the shared
   hit-test (never in CSV/image); any key clears hover in `handleEditKey`.
+
+## Optional Kitty Full Graphics Mode (plan 0049 Phases 1–3)
+- Opt-in via `text-render = kitty` / `graphics` (`cfgTextRender`, default
+  `terminal`), `--text-render=kitty`, or live via `View -> Full Graphics Mode`
+  (`MAToggleGraphicsMode`, shown only on Kitty terminals with known `edCellPx`
+  and pruned elsewhere).
+- Starts immediately on frame 1 using our embedded hand-rolled 4-style monospace
+  family `CMeDit Mono` (Regular in `Cmedit.FontMonoData`, plus raw-DEFLATE
+  lazy-unpacked Bold / Italic / Bold Italic in `Cmedit.FontMonoStylesData`,
+  wired into `builtinTextFaces`, default `text-font = builtin`). `JTextFont` / `SMTextFont` asynchronously attaches up
+  to `maxFallbackFaces = 4` system fallback faces (CJK/symbols) or loads a
+  custom `text-font` family (`--text-font=NAME`, `system`, or family name) via
+  `FontProvider`.
+- `Cmedit.GlyphCache` shares bounded, single-`ppem` glyph coverage mask caches
+  and direct-RGBA / `copyBytes`-accelerated opaque (`blitOpaqueSubRgba`,
+  `fillRGBA`, `fillRectRGBA`) / rounded-rect / circle / alpha-clipped blitters
+  between `FineFont` (4 quarter-pixel phases), `ProseStrip` (4 phases), and
+  `TextStrip` (`SingleMaskCache`, 1 integer-snapped phase with optional 12°
+  synthetic oblique, capped at `maxSingleCacheGlyphs = 256` per style/fallback
+  face).
+- `Cmedit.TextStrip` packs each covered plain-text row into a collision-free
+  `RowStripKey` (64-bit FNV-1a digest + exact 16-byte/cell payload + metrics +
+  face/fallback IDs + optional pixel bar/block cursor), supporting synthetic
+  bold/oblique, 2-cell wide glyphs (`flagWide` + continuation skip), and
+  multi-font fallback chains. Uncovered glyphs (e.g. combining marks) fall back
+  per-row to terminal cells.
+- `Cmedit.ChromeGfx` renders full-screen UI chrome in `CMeDit Fine` (Regular +
+  real hinted `CMeDit Fine Bold` via `Cmedit.FontFineStylesData` and lazily
+  initialised `fcBoldMasks` in `FineCache`) + mini
+  vector file icons (`Cmedit.Icons`): menu bar, status bar (modified dot +
+  zoom/Prose badge), hint bar (keycap pills), explorer sidebar, vertical/horizontal
+  scrollbars (reflecting smooth `edScrollPx` and variable-height Prose View
+  lines), and floating `z = 2` popups (menu-bar dropdowns, context menus,
+  autocomplete cards with cached drop shadow).
+- `Cmedit.TextOverlay` owns three disjoint Kitty ID ranges inside
+  `2100000000..2400000000`: text strips (`2100000000..2350000000`, `z = 0`,
+  LRU cap 256), UI chrome (`2350000000..2390000000`, `z = 0`/`z = 1`, LRU cap
+  128), and floating popups (`2390000000..2400000000`, `z = 2`, LRU cap 16).
+  Zero strip RGBA is retained on the host and all host caches clear on wipe or
+  leaving mode. Supports smooth sub-cell pixel scrolling (`edScrollPx` via
+  `kittyPlaceAt` `(ox, oy)` + top/bottom crop), font zoom (`edTextZoom` via
+  `Ctrl+=`/`Ctrl+-`/`Ctrl+0` & `Ctrl+wheel` + `renderGfxTextRows`), SGR-Pixels
+  (`?1016h`, `textPixelMouseWanted`) mouse hit-testing fenced off under menus
+  and dialogs, and pixel-exact horizontal clipping (`subtractIntervals`) around
+  narrow cell-rendered occluders with zero re-uploads.
+- `Cmedit.ProseStrip` provides mixed-size proportional prose & Markdown editing
+  (plan 0049 Phase 3, `prose-mode = on|off`, `--prose`, `View -> Prose View`),
+  reusing `Cmedit.TextShape` (GPOS/kern shaping over all 8 embedded styles of
+  `CMeDit Fine` and `CMeDit Mono` — Regular, Bold, Italic, Bold Italic — plus up
+  to `maxProseFallbacks = 4` system fallback faces via `proseFaceTableWith`,
+  falling back to synthetic bold/oblique only on system fallbacks) and
+  `Cmedit.GlyphCache` (`GlyphPhases` 4-phase quarter-pixel masks, bounded to
+  `maxProseCacheSlots = 16` × `maxProseCacheGlyphs = 256`).
+  - `layoutProseLineWith` + `wrapProseLayout` are the single source of truth for
+    proportional word-wrap (`ProseVisualRow`, `ProseVisItem`, Up/Down
+    `visualStep`, wrapped selection slicing via `proseRowSelection`), unwrapped
+    horizontal pan (`edLeft` → `pskScrollX`), and `proseHitTest` across H1–H6
+    headings, inline code pills, blockquotes, and fenced code blocks.
+  - Variable-height smooth scrolling (`scrollTextPx`), bounded `ensureVisibleProse`,
+    and `buildVScrollSpec` track true per-line pixel heights across tall headings
+    and wrapped paragraphs.
+  - Optional live-preview syntax hiding (`prose-live-preview = on|off`,
+    `cfgProseLivePreview`, default `on`) collapses Markdown delimiters (`# `,
+    `> `, `***`/`___`, `**`/`__`, `*`/`_`, `` ` ``, `~~`, `[`, `](url)`) to zero advance on
+    non-cursor lines while revealing raw syntax immediately on the cursor line
+    and preserving exact click-to-column mapping.
+  - `Cmedit.TextOverlay` caches variable-height `ProseStripKey` strips in
+    `tdProseKitty` with zero-upload scrollback.
+- `Cmedit.GuiSurface`, `platform/{posix,windows}/Cmedit/GuiPlatform.hs`, and
+  `cbits/cmedit_gui.c` implement the optional 60+ FPS native GUI window backend
+  (`--gui`, `Cmedit.App.runGui`).
+  - `renderGuiSurfaceIO` maintains a persistent mutable `winW × winH × 4` RGBA
+    backbuffer (`gsBackbuf`, capped at `4096 × 2160`) with content-addressed
+    strip/chrome/popup placement diffing, bounded strip/chrome RGBA LRU caches
+    (`maxGuiTextStripCache = 96`, `maxGuiChromeCache = 96`), `copyBytes`
+    (`memcpy`) opaque blitting (`blitOpaqueSubRgba`), underlying-region restore
+    before alpha-blended popups (zero shadow double-blend), and tight dirty
+    rectangles `Maybe (dx, dy, dw, dh)` (`Nothing` skips present).
+  - `cbits/cmedit_gui.c` speaks raw wire protocols directly over Unix sockets
+    with zero external link dependencies (`-lX11`/`-lXext`/`-lwayland-client`
+    not needed): **Wayland** double-buffered `wl_shm` (`wl_buffer.release`
+    tracking, per-buffer missed-damage accumulation, partial `damage_buffer`)
+    and **X11** MIT-SHM (`QueryExtension` → `ShmQueryVersion` → `ShmAttach`
+    verified via `GetInputFocus` sync + `IPC_RMID` → `ShmPutImage`), with
+    automatic fallback to partial-rect chunked ZPixmap `PutImage` on remote X11.
+  - Full `Screen` cell-grid fallback ensures modal dialogs and non-text views
+    work cleanly inside the native window.
+  - **No terminal-graphics overlay runs in the window** (`dirOverlay`, the
+    single-picture overlay and the PDF strip are `renderTuiFrame` only), so
+    views that would place kitty pictures show their cell form there. The
+    folder view does so explicitly: `edGuiWindow` (set by `runGui`) turns
+    `dirPixelsReady` off, so its tiles are icon glyphs with terminal-text
+    labels, no thumbnails are made and Quick Look describes instead of
+    showing (`folder-view.md`, "Beside Full Graphics Mode and `--gui`").
+    Kitty file transfer never starts (no XTVERSION reply). Teardown stops a
+    running move or copy and the git badge job, as in `runTui`.
+- **The folder view (plan 0050) and Full Graphics Mode never draw at once.**
+  `textOverlayActive` requires no `edDirView`; `dirOverlayActive` requires
+  one, so with a folder view in front all chrome is cells and its menus are
+  cell menus or its own z = 1 pictures, never z = 2 popups. The folder
+  view's kitty ids (`2500000000..` menus, `2700000000..` Quick Look,
+  `3000000000..4000000000` tiles and labels) are clear of these ranges. The
+  graphical explorer carries the folder view's drag-and-drop target and cut
+  dimming (`ChromeGfx.buildExplorerSpecs`, mirroring `drawExplorerPanel`).

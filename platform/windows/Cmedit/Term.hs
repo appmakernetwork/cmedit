@@ -129,7 +129,7 @@ foreign import ccall unsafe "SetConsoleCP"
 foreign import ccall unsafe "SetConsoleOutputCP"
   c_SetConsoleOutputCP :: DWORD -> IO CInt
 
--- Moves, copies and deletes (plan 0049): all @safe@, see 'RawFile'.
+-- Moves, copies and deletes (plan 0050): all @safe@, see 'RawFile'.
 foreign import ccall safe "CreateFileW"
   c_CreateFileW :: CWString -> DWORD -> DWORD -> Ptr () -> DWORD -> DWORD -> HANDLE -> IO HANDLE
 foreign import ccall safe "ReadFile"
@@ -330,7 +330,7 @@ data EntryStat = EntryDir | EntryFile !Integer | EntryOther
 -- it is a few queries against the directory package, which is fine — the
 -- walkers are pooled background threads and NTFS metadata is cached.
 -- 'Nothing' means the entry vanished or can't be stat'd.
--- | What a folder listing needs of one entry (plan 0049, section 4b): is
+-- | What a folder listing needs of one entry (plan 0050, section 4b): is
 -- it a folder, its size, when it was last modified; links followed.
 -- 'Nothing' when it cannot be had. A few directory-package queries here
 -- (one @stat@ on POSIX).

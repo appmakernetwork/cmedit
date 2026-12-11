@@ -1,5 +1,5 @@
 {-# LANGUAGE OverloadedStrings #-}
--- | Tests for Quick Look and document thumbnails (plan 0049, section 4a):
+-- | Tests for Quick Look and document thumbnails (plan 0050, section 4a):
 -- the pure model ("Cmedit.QuickLook": kinds, the request and its answer,
 -- geometry, header and footer, text decoding and wrapping), the hub's
 -- keys and mouse (Space, Esc before the marks, stepping, paging, Enter,
@@ -220,7 +220,7 @@ textTests check = do
          (_, r1) = qlFooter False 0 1 QKText Nothing 1
      in l == "3 of 9" && "page 2 of 4" `T.isInfixOf` rr && "Space Close" `T.isInfixOf` rr
         && not ("PgUp" `T.isInfixOf` r1))
-  -- plan 0049, 4a with 4b: the listing's date until the answer lands; the
+  -- plan 0050, 4a with 4b: the listing's date until the answer lands; the
   -- details list names the up and down arrows
   check "ql header: before the answer, the listing's date in the status bar's format"
     (let e' = e { deMtime = Just (UTCTime (fromGregorian 2026 1 2) 11040), deTzMin = 60 }
@@ -767,7 +767,7 @@ loaderTests check = do
       (M.null c0 && isNothing p0)
 
 ------------------------------------------------------------------------------
--- Quick Look with sorting and the details list (plan 0049, 4a with 4b)
+-- Quick Look with sorting and the details list (plan 0050, 4a with 4b)
 
 ctrl :: Char -> Key
 ctrl = KCtrlChar

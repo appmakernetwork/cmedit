@@ -1,5 +1,5 @@
 {-# LANGUAGE LambdaCase, OverloadedStrings #-}
--- | Tests for file transfer over the tty (kitty's OSC 5113, plan 0050): the
+-- | Tests for file transfer over the tty (kitty's OSC 5113, plan 0051): the
 -- codec ("Cmedit.FileXfer"), the reply parser's bulk path ("Cmedit.Input"),
 -- the gating decision ("Cmedit.Caps"), the paste of dropped files, the
 -- streamed zlib body, the hub's menus, dialogs and Esc, and the sessions
@@ -412,7 +412,7 @@ hubTests check = do
   check "xfer hub: Cancel keeps both" (not (edQuit edQ3) && xuBusy (edXfer edQ3))
   workTests check busy (viewEd True)
 
--- | A move or copy (plan 0049) and a transfer running together: one Esc
+-- | A move or copy (plan 0050) and a transfer running together: one Esc
 -- order, one stop button, one quit question.
 workTests :: (String -> Bool -> IO ()) -> Editor -> Editor -> IO ()
 workTests check busy idle = do

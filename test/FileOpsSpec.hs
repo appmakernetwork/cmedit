@@ -1,5 +1,5 @@
 {-# LANGUAGE OverloadedStrings #-}
--- | Tests for moving and copying files between folders (plan 0049, section
+-- | Tests for moving and copying files between folders (plan 0050, section
 -- 1): the pure rules ("Cmedit.FileOps": the clipboard, where a paste may go,
 -- clash plans and answers, free names, the report, the drag state machine),
 -- the hub (Cut / Copy / Paste keys and menus in the folder view and the
@@ -39,6 +39,7 @@ import qualified Cmedit.Browser as Br
 import Cmedit.Caps (TermCaps(..), defaultCaps)
 import Cmedit.ConfigFile (defaultConfig)
 import Cmedit.Dialog (Dialog(..), DialogKind(..))
+import Cmedit.ChromeGfx (ChromeKey(..), ExplorerRowSpec(..), buildExplorerSpecs)
 import Cmedit.DirOverlay (DirDrv(..), newDirDrv, dirOverlay)
 import Cmedit.DirView (Grid(..), Crumb(..), Header(..))
 import qualified Cmedit.DirView as DV
@@ -560,6 +561,18 @@ hubDragTests check = do
   check "drag: an explorer folder row is a drop target"
     (explorerDropRow overRow == Just docsRow
      && planEffs effsRow == [(OpMove, ["/w/proj/main.hs"], "/w/proj/docs", False)])
+  -- the graphical explorer of Full Graphics Mode and --gui (plan 0049)
+  -- draws the drop target and a cut name too (merge with plan 0050)
+  let gfxRows e = M.fromList [ (erName sp, sp) | (_, CkExpRow sp) <- buildExplorerSpecs e (computeLayout e) (10, 20) mempty Nothing ]
+      docsOver = M.lookup "docs/" (gfxRows overRow)
+      docsIdle = M.lookup "docs/" (gfxRows withExp)
+  check "drag: the graphical explorer row shows the drop target as a pill"
+    (maybe False (isJust . erSelPill) docsOver && isJust docsIdle
+     && fmap erSelPill docsOver /= fmap erSelPill docsIdle)
+  let cutExp = withExp { edFileClip = mkFileClip ClipCut ["/w/proj/main.hs"] }
+  check "drag: the graphical explorer fades a cut name"
+    (let a = fmap erFg (M.lookup "main.hs" (gfxRows cutExp)); b = fmap erFg (M.lookup "main.hs" (gfxRows withExp))
+     in isJust a && a /= b)
   -- auto-scroll near the bottom edge of a long grid
   let big = [ ("/b/f" ++ show i, False, Just 1) | i <- [1 .. 300 :: Int] ]
       bigEd = dirViewLoaded "/b" big (fst (openFolderView "/b" gfxEd))
@@ -804,7 +817,7 @@ fsBody check root = do
     (resL == [(dst </> "lnk.bin", IODone (src </> "lnk.bin"))] && isL)
   fsSafetyTests check src dst
 
--- The review's safety fixes (plan 0049): modes, strict Replace, long names,
+-- The review's safety fixes (plan 0050): modes, strict Replace, long names,
 -- kills and cancels mid-Replace.
 fsSafetyTests :: (String -> Bool -> IO ()) -> FilePath -> FilePath -> IO ()
 fsSafetyTests check src dst = do
@@ -889,7 +902,7 @@ fsSafetyTests check src dst = do
   setPermissions (src </> "rbox" </> "secret.txt") (setOwnerWritable True (setOwnerReadable True emptyPermissions))
 
 ------------------------------------------------------------------------------
--- The safe calls behind moves, copies and deletes (plan 0049, "the
+-- The safe calls behind moves, copies and deletes (plan 0050, "the
 -- freeze"): what they do. That they do not stop the program while the
 -- kernel takes its time is the PTY scenario @slow_unlink@
 -- (pty_folderview.py), which slows unlink(2) and rename(2) under the editor.

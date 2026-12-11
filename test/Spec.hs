@@ -56,6 +56,7 @@ import DirNavSpec (dirNavSpec)
 import DirSortSpec (dirSortSpec)
 import FileOpsSpec (fileOpsSpec)
 import FileXferSpec (fileXferSpec)
+import TextOverlaySpec (textOverlaySpec)
 import DocLayoutSpec (docLayoutSpec)
 import DocxDrawSpec (docxDrawSpec)
 import DocxChartSpec (docxChartSpec)
@@ -10530,6 +10531,7 @@ main = do
   dirNavSpec check
   dirSortSpec check
   fileXferSpec check
+  textOverlaySpec check
   docLayoutSpec check
   docxDrawSpec check
   docxChartSpec check

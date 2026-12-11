@@ -2,9 +2,9 @@
 # libraries and no Hackage index (handy on offline machines). A standard
 # `cabal build` also works where the Hackage index cache is present.
 #
-# The platform layer lives in platform/{posix,windows}/Cmedit/Term.hs — two
-# implementations of the same module; each target picks one with -i. Only the
-# POSIX side needs the C shim (cbits) and the unix package.
+# The platform layer lives in platform/{posix,windows}/Cmedit/{Term,GuiPlatform}.hs —
+# two implementations of the same modules; each target picks one with -i. Only
+# the POSIX side needs the C shims (cbits) and the unix package.
 
 GHC      ?= ghc
 OUTDIR   := dist-build
@@ -65,8 +65,9 @@ WARN = -Wall -Wno-unused-imports -Wno-name-shadowing -Wno-unused-do-bind \
        -Wno-type-defaults
 
 SRC = $(wildcard src/Cmedit/*.hs)
-PLATFORM_POSIX   = platform/posix/Cmedit/Term.hs
-PLATFORM_WINDOWS = platform/windows/Cmedit/Term.hs
+PLATFORM_POSIX   = platform/posix/Cmedit/Term.hs platform/posix/Cmedit/GuiPlatform.hs
+PLATFORM_WINDOWS = platform/windows/Cmedit/Term.hs platform/windows/Cmedit/GuiPlatform.hs
+CBITS_POSIX      = cbits/cmedit_term.c cbits/cmedit_gui.c
 
 # Size-optimization flags: drop unused sections at link time (-split-sections +
 # --gc-sections) and strip symbols (-optl-s). Keeps -O2 so runtime speed is
@@ -79,14 +80,14 @@ SMALL = -split-sections -optl-Wl,--gc-sections -optl-s
 
 all: cmedit
 
-cmedit: app/Main.hs $(SRC) $(PLATFORM_POSIX) cbits/cmedit_term.c
-	$(GHC) $(GHCJOBS) --make app/Main.hs -isrc -iplatform/posix cbits/cmedit_term.c -o $@ \
+cmedit: app/Main.hs $(SRC) $(PLATFORM_POSIX) $(CBITS_POSIX)
+	$(GHC) $(GHCJOBS) --make app/Main.hs -isrc -iplatform/posix $(CBITS_POSIX) -o $@ \
 	    -threaded -O2 $(RTSOPTS) -outputdir $(OUTDIR) $(PKGS_POSIX) $(EXTS) $(WARN)
 
 # Smallest self-contained binary. Builds into a separate outputdir so it does
 # not clobber the regular `make` objects.
-small: app/Main.hs $(SRC) $(PLATFORM_POSIX) cbits/cmedit_term.c
-	$(GHC) $(GHCJOBS) --make app/Main.hs -isrc -iplatform/posix cbits/cmedit_term.c -o cmedit \
+small: app/Main.hs $(SRC) $(PLATFORM_POSIX) $(CBITS_POSIX)
+	$(GHC) $(GHCJOBS) --make app/Main.hs -isrc -iplatform/posix $(CBITS_POSIX) -o cmedit \
 	    -threaded -O2 $(RTSOPTS) $(SMALL) -outputdir $(OUTDIR)-small $(PKGS_POSIX) $(EXTS) $(WARN)
 
 # Portable release binary: -optl-static also links the C libraries (libc, gmp,
@@ -107,10 +108,10 @@ STATIC_OUT   = $(OUTDIR)-static
 STATIC_FLAGS = -threaded -O2 $(RTSOPTS) -optl-static -split-sections \
                -optl-Wl,--gc-sections -outputdir $(STATIC_OUT) \
                $(PKGS_POSIX) $(EXTS) $(WARN)
-STATIC_SRCS  = app/Main.hs -isrc -iplatform/posix cbits/cmedit_term.c
+STATIC_SRCS  = app/Main.hs -isrc -iplatform/posix $(CBITS_POSIX)
 LINK_ORDER   = $(STATIC_OUT)/link-order.ld
 
-static: app/Main.hs $(SRC) $(PLATFORM_POSIX) cbits/cmedit_term.c
+static: app/Main.hs $(SRC) $(PLATFORM_POSIX) $(CBITS_POSIX)
 	@mkdir -p $(STATIC_OUT)
 	@rm -f $(LINK_ORDER)
 	@if ld --help 2>/dev/null | grep -q -e --section-ordering-file \
@@ -170,15 +171,15 @@ windows-check: app/Main.hs $(SRC) $(PLATFORM_WINDOWS)
 #                   guards mean the most here. Run it before a release and
 #                   after touching histories, caches, editor state or
 #                   background jobs.
-TEST_SRCS = test/Spec.hs $(wildcard test/*Spec.hs) $(SRC) $(PLATFORM_POSIX) cbits/cmedit_term.c
+TEST_SRCS = test/Spec.hs $(wildcard test/*Spec.hs) $(SRC) $(PLATFORM_POSIX) $(CBITS_POSIX)
 
 cmedit-test: $(TEST_SRCS)
-	$(GHC) $(GHCJOBS) --make test/Spec.hs -isrc -itest -iplatform/posix cbits/cmedit_term.c -o $@ \
+	$(GHC) $(GHCJOBS) --make test/Spec.hs -isrc -itest -iplatform/posix $(CBITS_POSIX) -o $@ \
 	    -threaded -O1 -rtsopts "-with-rtsopts=-T" -outputdir $(TESTDIR) \
 	    $(PKGS_POSIX) $(EXTS) $(WARN)
 
 cmedit-test-o0: $(TEST_SRCS)
-	$(GHC) $(GHCJOBS) --make test/Spec.hs -isrc -itest -iplatform/posix cbits/cmedit_term.c -o $@ \
+	$(GHC) $(GHCJOBS) --make test/Spec.hs -isrc -itest -iplatform/posix $(CBITS_POSIX) -o $@ \
 	    -threaded -O0 -rtsopts "-with-rtsopts=-T" -outputdir $(TESTDIR_FULL) \
 	    $(PKGS_POSIX) $(EXTS) $(WARN)
 
@@ -192,8 +193,8 @@ test-full: cmedit-test-o0 lint-invariants
 # RTS counters on, because it measures memory and cost over time — the opposite
 # of what the -O0 correctness suite needs. Not part of `make test`: it takes
 # tens of seconds, and a slow `make test` is a test people stop running.
-cmedit-soak: soak/Soak.hs $(SRC) $(PLATFORM_POSIX) cbits/cmedit_term.c
-	$(GHC) $(GHCJOBS) --make soak/Soak.hs -isrc -iplatform/posix cbits/cmedit_term.c -o $@ \
+cmedit-soak: soak/Soak.hs $(SRC) $(PLATFORM_POSIX) $(CBITS_POSIX)
+	$(GHC) $(GHCJOBS) --make soak/Soak.hs -isrc -iplatform/posix $(CBITS_POSIX) -o $@ \
 	    -threaded -O2 -rtsopts "-with-rtsopts=-T" -outputdir dist-soak \
 	    $(PKGS_POSIX) $(EXTS) $(WARN)
 

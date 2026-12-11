@@ -1,4 +1,4 @@
--- | Plan 0049, section 4a: time the folder view's document thumbnails and
+-- | Plan 0050, section 4a: time the folder view's document thumbnails and
 -- Quick Look loads ("Cmedit.Preview") on real files, through the driver's
 -- own environment ('Cmedit.App.previewEnvFor', system fonts discovered as
 -- the editor discovers them).

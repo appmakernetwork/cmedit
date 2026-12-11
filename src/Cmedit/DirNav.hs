@@ -1,6 +1,6 @@
 {-# OPTIONS_GHC -fno-spec-constr -fno-liberate-case #-}
 {-# LANGUAGE BangPatterns #-}
--- | The folder view's typed path (plan 0049, section 3): the editable path
+-- | The folder view's typed path (plan 0050, section 3): the editable path
 -- field Ctrl+L puts where the breadcrumbs were, its Tab completion, and the
 -- answer the driver gives when Enter asks where a path leads.
 --

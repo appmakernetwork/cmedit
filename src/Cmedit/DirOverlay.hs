@@ -11,11 +11,13 @@
 -- diff.
 --
 -- A tile's label is a picture too when it is set in CMeDit Fine
--- ('Cmedit.Render.dirPixelLabel', "Cmedit.FineFont"): two rows of the
--- tile's width under the icon, transparent on kitty (the terminal lays it
--- over the cells' own background, the selection's included) and painted
--- on the background colour for sixel, which has no partial transparency.
--- Labels are cached by what they show ('LabelSpec': text, colours, sizes).
+-- ('Cmedit.Render.dirPixelLabel', "Cmedit.FineFont"): one row for single-line
+-- names or two rows when wrapped, transparent on kitty (the terminal lays it
+-- over the cells' own background, the selection's included) and painted on
+-- the background colour for sixel, which has no partial transparency. Labels
+-- are rasterised on demand (on kitty upload misses and sixel resends only)
+-- from the bounded glyph-mask cache 'ddFontCache', so steady-state frames
+-- retain no redundant label RGBA buffers.
 --
 -- On kitty each distinct picture is uploaded once under an id of its own
 -- (an icon once for every tile that shows it), and a tile is a placement of
@@ -42,7 +44,7 @@ module Cmedit.DirOverlay
   , menuLastId
   , menuSlot
   , menuZ
-    -- * Quick Look (plan 0049, section 4a)
+    -- * Quick Look (plan 0050, section 4a)
   , QLKey
   , qlCached
   , qlArrived
@@ -62,7 +64,7 @@ import Data.IORef
 import qualified Data.IntMap.Strict as IM
 import Data.List (foldl')
 import qualified Data.Map.Strict as M
-import qualified Data.Text as T
+import Data.Text as T (unpack)
 import Data.Maybe (fromMaybe, isJust, isNothing)
 import Foreign.Ptr (plusPtr, castPtr)
 import Foreign.Marshal.Utils (fillBytes, copyBytes)
@@ -78,7 +80,7 @@ import Cmedit.GitStatus (GitBadge(..), GitKind(..), badgeLetter)
 import Cmedit.QuickLook (QLWant(..), QLResult(..), qlCacheKey)
 import qualified Cmedit.PdfObj as PO
 import Cmedit.Preview (docThumbable)
-import Cmedit.FineFont (LabelSpec(..), LabelLine(..), MenuRow(..), MenuSpec(..), blendRGB, labelPpem, labelWidth, renderLabel, renderMenu)
+import Cmedit.FineFont (FineCache, LabelSpec(..), LabelLine(..), MenuBackdropKey, MenuRow(..), MenuSpec(..), blendRGB, labelDrawable, labelPpem, labelWidthW, menuBackdropKey, renderLabelCached, renderMenuBackdrop, renderMenuOverCached)
 import Cmedit.Render (Theme(..), themeFor, isDarkTheme, dirPixelLabel, gitBadgeColor)
 import Cmedit.Types (Color(..), Style(..))
 import Cmedit.Gfx (KittyPayload, kittyTransmit, kittyPlaceCells, kittyPlaceCellsZ, kittyDeletePlacement, kittyDeleteImage, sixelPlace)
@@ -91,14 +93,14 @@ import Cmedit.VecView (imageRGBA)
 -- box in pixels.
 type ThumbKey = (FilePath, Integer, Int, Int)
 
--- | What a tile shows. 'PicDim' is a cut tile's picture (plan 0049): faded
+-- | What a tile shows. 'PicDim' is a cut tile's picture (plan 0050): faded
 -- (kitty, by its alpha) or blended toward the background colour given
 -- (sixel, which has no partial transparency); a picture of its own, so a
 -- tile whose cut state changes is re-placed or re-sent.
 data Pic = PicIcon !IconKind !Int !Int | PicThumb !ThumbKey | PicLabel !LabelSpec
          | PicDim !(Maybe (Word8, Word8, Word8)) !Pic
          | PicBadge !(Maybe Char) !(Word8, Word8, Word8) !Pic
-           -- ^ A git status badge in the picture's corner (plan 0049,
+           -- ^ A git status badge in the picture's corner (plan 0050,
            --   section 5): its letter ('Nothing': the dot of a folder with
            --   changes inside) and colour. A picture of its own, so a tile
            --   whose status changes is re-placed (kitty) or re-sent (sixel).
@@ -123,25 +125,27 @@ data DirDrv = DirDrv
   , ddSixel    :: !(IORef (M.Map Int (Pic, TileLook, (Int, Int, Int, Int))))
     -- ^ Sixel tiles on screen, by slot: picture, how the tile looks
     --   (selected, drop target, cut: the cells under it), cell box.
-  , ddLabels   :: !(IORef (M.Map LabelSpec (Maybe BS.ByteString, Int)))
-    -- ^ Label pictures with a use stamp; at most 'maxLabelCache'.
-  , ddLayout   :: !(IORef (M.Map (String, String, Bool, Int, Int) (String, String)))
-    -- ^ Labels' lines by name, folder, search mode, width and size (the
+  , ddFontCache :: !(IORef (Maybe FineCache))
+    -- ^ Bounded single-ppem glyph-mask cache for CMeDit Fine labels and
+    --   menus (~30 KiB active; cleared on wipe or leaving folder view).
+  , ddLayout   :: !(IORef (M.Map (String, String, (Bool, Bool), Int, Int) (String, String)))
+    -- ^ Labels' lines by name, folder, search mode and weight, width and size (the
     --   pixel measure is the costly part of a label); at most
     --   'maxLabelCache'.
   , ddTermBg   :: !(IORef (Maybe (Word8, Word8, Word8)))
     -- ^ The terminal's background (its OSC 11 reply), for sixel labels on
     --   cells of the default colour.
-  , ddMenuKitty  :: !(IORef (M.Map MenuSpec (Int, Int)))
+  , ddMenuKitty    :: !(IORef (M.Map MenuSpec (Int, Int)))
     -- ^ Context-menu pictures uploaded on kitty: image id (in
     --   'menuFirstId'..'menuLastId') and use stamp; at most 'maxMenuResident'.
-  , ddMenuPlaced :: !(IORef (Maybe (Int, (Int, Int), (Int, Int))))
+  , ddMenuPlaced   :: !(IORef (Maybe (Int, (Int, Int), (Int, Int))))
     -- ^ Kitty context-menu placement on screen (placement id 'menuSlot',
     --   layer 'menuZ'): image id, cell, cell box.
-  , ddMenuSixel  :: !(IORef (Maybe (MenuSpec, (Int, Int, Int, Int))))
+  , ddMenuSixel    :: !(IORef (Maybe (MenuSpec, (Int, Int, Int, Int))))
     -- ^ Sixel context menu on screen: spec and cell box @(r, c, w, h)@.
-  , ddMenuCache  :: !(IORef (M.Map MenuSpec (Maybe BS.ByteString, Int)))
-    -- ^ Rasterised menu pictures while a menu is open (cleared on close).
+  , ddMenuBackdrop :: !(IORef (Maybe (MenuBackdropKey, BS.ByteString)))
+    -- ^ Pre-rendered menu card + drop shadow + border while a menu is open
+    --   (cleared on close), so hovering across rows skips re-blurring.
   , ddMenuNextId :: !(IORef Int)
   , ddQLCache  :: !(IORef (M.Map QLKey (QLResult, Maybe BS.ByteString, Int)))
     -- ^ Quick Look's answers with their pictures and a use stamp: the one
@@ -169,9 +173,9 @@ data DirDrv = DirDrv
 newDirDrv :: IO DirDrv
 newDirDrv = DirDrv <$> newIORef M.empty <*> newIORef M.empty <*> newIORef M.empty
                    <*> newIORef M.empty <*> newIORef M.empty <*> newIORef M.empty
-                   <*> newIORef M.empty <*> newIORef M.empty <*> newIORef Nothing
+                   <*> newIORef Nothing <*> newIORef M.empty <*> newIORef Nothing
                    <*> newIORef M.empty <*> newIORef Nothing <*> newIORef Nothing
-                   <*> newIORef M.empty <*> newIORef menuFirstId
+                   <*> newIORef Nothing <*> newIORef menuFirstId
                    <*> newIORef M.empty <*> newIORef Nothing <*> newIORef Nothing
                    <*> newIORef Nothing <*> newIORef Nothing <*> newIORef qlFirstId
                    <*> newIORef Nothing <*> newIORef dirFirstId <*> newIORef 0 <*> newIORef M.empty
@@ -203,7 +207,7 @@ menuSlot = 200000
 menuZ :: Int
 menuZ = 1
 
--- | Kitty image ids of Quick Look's picture (plan 0049, section 4a): a
+-- | Kitty image ids of Quick Look's picture (plan 0050, section 4a): a
 -- range of their own, clear of the menu's, the tiles' and the PDF strip's.
 qlFirstId :: Int
 qlFirstId = 2700000000
@@ -291,7 +295,7 @@ maxThumbCacheEntries = 4096
 maxKittyResident :: Int
 maxKittyResident = 600
 
--- | Label pictures (and label layouts) kept: a few screenfuls.
+-- | Label layout entries kept: a few screenfuls (~60 KiB).
 maxLabelCache :: Int
 maxLabelCache = 600
 
@@ -308,8 +312,8 @@ boxPx g = let (cw, ch) = grCellPx g in (grIconW g * cw, grIconH g * ch)
 -- the next screenful, that have none yet and are not being made.
 dirThumbWants :: DirDrv -> Editor -> IO [(ThumbKey, FilePath)]
 dirThumbWants dd ed = case edDirView ed of
-  -- (the details list shows icons only: plan 0049, section 4b)
-  Just dv | edGfxCaps ed, not (DV.dvDetails dv) -> do
+  -- (the details list shows icons only: plan 0050, section 4b)
+  Just dv | edGfxCaps ed, not (edGuiWindow ed), not (DV.dvDetails dv) -> do
     done <- readIORef (ddThumbs dd)
     flying <- M.elems <$> readIORef (ddInFlight dd)
     let g = dirGrid ed dv
@@ -410,7 +414,8 @@ dirOverlay dd caps ed wiped rectDirty enc = do
     writeIORef (ddMenuKitty dd) M.empty
     writeIORef (ddMenuPlaced dd) Nothing
     writeIORef (ddMenuSixel dd) Nothing
-    writeIORef (ddMenuCache dd) M.empty
+    writeIORef (ddMenuBackdrop dd) Nothing
+    writeIORef (ddFontCache dd) Nothing
     writeIORef (ddQLKitty dd) Nothing
     writeIORef (ddQLPlaced dd) Nothing
     writeIORef (ddQLSixel dd) Nothing
@@ -423,10 +428,11 @@ dirOverlay dd caps ed wiped rectDirty enc = do
           tilePixFor = dirTilePixels ed
       thumbs <- readIORef (ddThumbs dd)
       termBg <- readIORef (ddTermBg dd)
-      -- each unoccluded tile's picture and its bytes, and its label's when it is one;
+      -- each unoccluded tile's picture and its label's when it is one;
       -- tiles intersecting a cell-mode menu ('dirOccluders') fall back to cells in
       -- Render and are omitted here so only their placements are deleted (kitty)
-      -- or damaged/re-sent on uncover (sixel).
+      -- or damaged/re-sent on uncover (sixel). Label pixels are rendered lazily
+      -- on upload misses (kitty) or resends (sixel) only.
       pics <- fmap concat $ forM (zip [1 ..] tiles) $ \(slot, (i, e, box@(_, c, tw, _))) ->
         if not (tilePixFor box) then pure [] else do
           let tk = (dePath e, fromMaybe (-1) (deSize e), bw, bh)
@@ -449,15 +455,15 @@ dirOverlay dd caps ed wiped rectDirty enc = do
                            pic00
                 _ -> pic00
               pic = if tlCut look then PicDim dimBg pic0 else pic0
-          bytes <- picBytes dd thumbs pic
+          okPic <- picAvailable dd thumbs pic
           lab <- if not (dirPixelLabel ed dv e) then pure [] else do
-            spec <- labelSpec dd ed dv g (tcKittyGfx caps) pal termBg look e tw
-            lb <- labelBytes dd spec
-            pure [(slot + labelSlot0, (ir + ih, c, tw, 2), look, PicLabel spec, lb)]
-          pure ((slot :: Int, icon, look, pic, bytes) : lab)
+            (spec, lRows) <- labelSpec dd ed dv g (tcKittyGfx caps) pal termBg look e tw
+            pure [(slot + labelSlot0, (ir + ih, c, tw, lRows), look, PicLabel spec, labelDrawable spec)]
+          pure ((slot :: Int, icon, look, pic, okPic) : lab)
       let mMenu = ctxMenuSpec ed (tcKittyGfx caps) pal termBg
-      when (isNothing mMenu) $ writeIORef (ddMenuCache dd) M.empty
-      -- Quick Look's picture (plan 0049, section 4a): its bytes padded to
+      when (isNothing mMenu) $
+        writeIORef (ddMenuBackdrop dd) Nothing
+      -- Quick Look's picture (plan 0050, section 4a): its bytes padded to
       -- the cells it covers
       qlPic <- case quickLookPixels ed of
         Just (rect@(_, _, wc, hc), (pw, ph), w) -> do
@@ -472,11 +478,11 @@ dirOverlay dd caps ed wiped rectDirty enc = do
       if tcKittyGfx caps
         then do
           (o, q) <- kittyQL qlK qlP qlPic
-          (out, d) <- kittyFrame pre preUsed kitty placed mKitty mPlaced pics mMenu
+          (out, d) <- kittyFrame thumbs pre preUsed kitty placed mKitty mPlaced pics mMenu
           pure (case (out, q) of
                   (Nothing, True) -> (Nothing, d)
                   _ -> (Just (fromMaybe mempty out <> o), d))
-        else sixelFrame six mSix wipeSixDmg pics mMenu qlS qlPic
+        else sixelFrame thumbs six mSix wipeSixDmg pics mMenu qlS qlPic
     _ -> do
       -- Covered, or not showing: kitty placements go (the uploads stay, so
       -- coming back re-places them without a byte of pixels); sixel has no
@@ -486,7 +492,8 @@ dirOverlay dd caps ed wiped rectDirty enc = do
       writeIORef (ddPlaced dd) M.empty
       writeIORef (ddMenuSixel dd) Nothing
       writeIORef (ddMenuPlaced dd) Nothing
-      writeIORef (ddMenuCache dd) M.empty
+      writeIORef (ddMenuBackdrop dd) Nothing
+      writeIORef (ddFontCache dd) Nothing
       writeIORef (ddQLPlaced dd) Nothing
       writeIORef (ddQLSixel dd) Nothing
       when (isNothing (edQuickLook ed)) $ writeIORef (ddQLKitty dd) Nothing
@@ -504,16 +511,21 @@ dirOverlay dd caps ed wiped rectDirty enc = do
                    || (qlGone && isJust qlK)
       pure (if hasOut then Just out else Nothing, prevSixDmg)
   where
-    kittyFrame pre preUsed kitty placed mKitty mPlaced pics mMenu = do
+    kittyFrame thumbs pre preUsed kitty placed mKitty mPlaced pics mMenu = do
       t <- tick dd
-      -- upload what is not on the terminal yet
-      (kitty1, ups) <- foldM (\(m, acc) (_, _, _, pic, mb) -> case (M.lookup pic m, mb) of
-          (Just (iid, _), _) -> pure (M.insert pic (iid, t) m, acc)
-          (Nothing, Just bytes) -> do
-            iid <- nextId dd
-            pay <- enc bytes (fst (picDims pic)) (snd (picDims pic))
-            pure (M.insert pic (iid, t) m, acc <> kittyTransmit iid (picDims pic) pay)
-          (Nothing, Nothing) -> pure (m, acc))
+      -- upload what is not on the terminal yet; labels render only on miss
+      (kitty1, ups) <- foldM (\(m, acc) (_, _, _, pic, ok) -> case M.lookup pic m of
+          Just (iid, _) -> pure (M.insert pic (iid, t) m, acc)
+          Nothing
+            | not ok -> pure (m, acc)
+            | otherwise -> do
+                mb <- picBytes dd thumbs pic
+                case mb of
+                  Nothing -> pure (m, acc)
+                  Just bytes -> do
+                    iid <- nextId dd
+                    pay <- enc bytes (fst (picDims pic)) (snd (picDims pic))
+                    pure (M.insert pic (iid, t) m, acc <> kittyTransmit iid (picDims pic) pay))
         (kitty, mempty) pics
       let want = M.fromList [ (slot, (iid, (ir, ic), (iw, ih)))
                             | (slot, (ir, ic, iw, ih), _, pic, _) <- pics, Just (iid, _) <- [M.lookup pic kitty1] ]
@@ -597,9 +609,9 @@ dirOverlay dd caps ed wiped rectDirty enc = do
             pl = if qlP == Just want then mempty else kittyPlaceCells iid qlSlot (r, c) (wc, hc)
         writeIORef (ddQLPlaced dd) $! Just want
         pure (up <> freeOld <> pl, qlP == Just want && isJust (fmap snd qlK) && fmap fst qlK == Just kk)
-    sixelFrame six mSix wipeSixDmg pics mMenu qlS qlPic = do
+    sixelFrame thumbs six mSix wipeSixDmg pics mMenu qlS qlPic = do
       let want = M.fromList [ (slot, (pic, sel, rect))
-                            | (slot, rect, sel, pic, Just _) <- pics ]
+                            | (slot, rect, sel, pic, True) <- pics ]
           newMenu = fmap (\(r, ms) -> (ms, r)) mMenu
           menuClosedOrMoved = case (mSix, newMenu) of
             (Just (_, oldR), Nothing) -> Just oldR
@@ -612,10 +624,10 @@ dirOverlay dd caps ed wiped rectDirty enc = do
                    , M.lookup slot six /= Just v
                      || maybe False (rectsOverlap rect) menuClosedOrMoved ]
           gone = [ b | (slot, (_, _, b)) <- M.toList six, M.notMember slot want ]
-          bytesOf slot = head ([ b | (s, _, _, _, Just b) <- pics, s == slot ] ++ [BS.empty])
-          tilesOut = mconcat [ sixelPlace (ir, ic) (picDims pic) (bytesOf slot)
-                             | (slot, (pic, _, (ir, ic, _, _))) <- resend ]
-          dmg0 = [ b | (_, (_, _, b)) <- resend ] ++ gone
+      tilesOut <- fmap mconcat $ forM resend $ \(_, (pic, _, (ir, ic, _, _))) -> do
+        mb <- picBytes dd thumbs pic
+        pure (maybe mempty (sixelPlace (ir, ic) (picDims pic)) mb)
+      let dmg0 = [ b | (_, (_, _, b)) <- resend ] ++ gone
                  ++ [ b | (slot, _) <- resend, Just (_, _, b) <- [M.lookup slot six] ]
                  ++ maybe [] (: []) menuClosedOrMoved
                  ++ wipeSixDmg
@@ -671,8 +683,16 @@ nextId dd = atomicModifyIORef' (ddNextId dd) (\n -> (if n + 1 >= dirLastId then 
 nextMenuId :: DirDrv -> IO Int
 nextMenuId dd = atomicModifyIORef' (ddMenuNextId dd) (\n -> (if n + 1 >= menuLastId then menuFirstId else n + 1, n))
 
--- | A picture's box-sized RGBA: a cached thumbnail, or the icon (rasterised
--- once per kind and box).
+-- | Whether a picture can be produced (without rasterising labels eagerly).
+picAvailable :: DirDrv -> M.Map ThumbKey (Maybe BS.ByteString, Int) -> Pic -> IO Bool
+picAvailable _ thumbs (PicThumb k) = pure (isJust (M.lookup k thumbs >>= fst))
+picAvailable _ _ (PicLabel ls) = pure (labelDrawable ls)
+picAvailable dd thumbs p@(PicIcon _ _ _) = isJust <$> picBytes dd thumbs p
+picAvailable dd thumbs (PicDim _ p) = picAvailable dd thumbs p
+picAvailable dd thumbs (PicBadge _ _ p) = picAvailable dd thumbs p
+
+-- | A picture's box-sized RGBA: a cached thumbnail, an icon (rasterised once
+-- per kind and box), or a label rendered on demand from 'ddFontCache'.
 picBytes :: DirDrv -> M.Map ThumbKey (Maybe BS.ByteString, Int) -> Pic -> IO (Maybe BS.ByteString)
 picBytes _ thumbs (PicThumb k) = pure (M.lookup k thumbs >>= fst)
 picBytes dd thumbs (PicDim bg p) = fmap (dimRGBA bg) <$> picBytes dd thumbs p
@@ -684,7 +704,7 @@ picBytes dd thumbs (PicBadge mc col p) = do
   pure $ case (base, mb) of
     (Just b, Just bb) -> Just (overRGBA w h b (w - d - badgeMargin w) (h - d - badgeMargin h) d bb)
     _ -> base
-picBytes dd _ (PicLabel ls) = labelBytes dd ls
+picBytes dd _ (PicLabel ls) = renderLabelIO dd ls
 picBytes dd _ (PicIcon kind w h) = do
   m <- readIORef (ddIcons dd)
   case M.lookup (kind, w, h) m of
@@ -697,6 +717,13 @@ picBytes dd _ (PicIcon kind w h) = do
       modifyIORef' (ddIcons dd) (M.insert (kind, w, h) r)
       pure r
 
+-- Render a label through the driver's bounded single-ppem glyph-mask cache.
+renderLabelIO :: DirDrv -> LabelSpec -> IO (Maybe BS.ByteString)
+renderLabelIO dd ls = do
+  fc <- readIORef (ddFontCache dd)
+  let (fc', mb) = renderLabelCached fc ls
+  writeIORef (ddFontCache dd) $! fc'
+  pure mb
 
 -- | A git badge's edge for a @w × h@ picture: about three tenths of its
 -- shorter side, at least 12 pixels.
@@ -778,8 +805,10 @@ dimRGBA mbg src =
 -- the pixel measure, as the cells are by theirs), colours from the theme
 -- (the selection's for the selected tile; folders bold; a search hit's
 -- folder dim), the type size for the cell height, and the background.
+-- Returns the spec and its height in cell rows (1 for single-line names,
+-- 2 when wrapped), halving RGBA allocation and terminal VRAM for most files.
 labelSpec :: DirDrv -> Editor -> DirView -> Grid -> Bool -> IM.IntMap (Word8, Word8, Word8)
-          -> Maybe (Word8, Word8, Word8) -> TileLook -> DirEntry -> Int -> IO LabelSpec
+          -> Maybe (Word8, Word8, Word8) -> TileLook -> DirEntry -> Int -> IO (LabelSpec, Int)
 labelSpec dd ed dv g kitty pal termBg look e tw = do
   let (cw, ch) = grCellPx g
       tn = resolvedTheme ed
@@ -798,49 +827,24 @@ labelSpec dd ed dv g kitty pal termBg look e tw = do
       dim = termRGB dark pal termBg True (styleFg (thGutter th))
       ppem = labelPpem ch
       wPx = max cw (tw * cw - cw)
-      key = (T.unpack (deName e), T.unpack (deRel e), searching, wPx, ppem)
+      -- (a folder's name is set in Bold: measured in it)
+      key = (T.unpack (deName e), T.unpack (deRel e), (searching, deIsDir e), wPx, ppem)
   lays <- readIORef (ddLayout dd)
   (l1, l2) <- case M.lookup key lays of
     Just r -> pure r
     Nothing -> do
-      let r = DV.labelLines (\s -> ceiling (labelWidth ppem s)) wPx dv e
+      let r = DV.labelLines (\s -> ceiling (labelWidthW (deIsDir e) ppem s)) wPx dv e
       writeIORef (ddLayout dd) $! M.insert key r (if M.size lays >= maxLabelCache then M.empty else lays)
       pure r
   let bold = deIsDir e
       line2 | null l2 = []
             | searching && not sel = [LabelLine l2 dim False]
             | otherwise = [LabelLine l2 fg bold]
-  pure LabelSpec { lsW = tw * cw, lsH = 2 * ch, lsLineH = ch, lsPpem = ppem
-                 , lsBg = if kitty then Nothing else Just bg
-                 , lsLines = LabelLine l1 fg bold : line2 }
-
--- | Look up or rasterise an RGBA picture in a bounded LRU cache.
-lruBytes :: Ord k => DirDrv -> IORef (M.Map k (Maybe BS.ByteString, Int))
-         -> Int -> (k -> Maybe BS.ByteString) -> k -> IO (Maybe BS.ByteString)
-lruBytes dd ref cap render k = do
-  m <- readIORef ref
-  t <- tick dd
-  case M.lookup k m of
-    Just (r, _) -> do
-      writeIORef ref $! M.insert k (r, t) m
-      pure r
-    Nothing -> do
-      let r = render k
-      maybe (pure ()) (\b -> BS.length b `seq` pure ()) r
-      let m' = M.insert k (r, t) m
-          m'' | M.size m' <= cap = m'
-              | otherwise = let cut = M.size m' - cap
-                                old = take cut (map fst (sortOnStamp (M.toList m')))
-                            in foldl' (flip M.delete) m' old
-      writeIORef ref $! m''
-      pure r
-  where
-    sortOnStamp = map snd . M.toAscList . M.fromList . map (\(x, (_, st)) -> (st, (x, st)))
-
--- | A label's RGBA, drawn once and kept ('maxLabelCache', least recently
--- used first out).
-labelBytes :: DirDrv -> LabelSpec -> IO (Maybe BS.ByteString)
-labelBytes dd = lruBytes dd (ddLabels dd) maxLabelCache renderLabel
+      nRows = if null line2 then 1 else 2
+      spec = LabelSpec { lsW = tw * cw, lsH = nRows * ch, lsLineH = ch, lsPpem = ppem
+                       , lsBg = if kitty then Nothing else Just bg
+                       , lsLines = LabelLine l1 fg bold : line2 }
+  pure (spec, nRows)
 
 -- | A terminal colour as RGB, for pixels that must match the cells: direct
 -- colours as they are, the 256-colour cube and greys by xterm's formula,
@@ -925,7 +929,25 @@ ctxMenuSpec ed kitty pal termBg = do
         }
   pure ((y0, x0, wCells, hCells), spec)
 
--- | A context menu's RGBA, cached while the menu is open (cleared on close)
--- so hovering across rows avoids re-rasterising.
+-- | A context menu's RGBA, rendered on demand from the cached card +
+-- drop-shadow backdrop ('ddMenuBackdrop') and 'ddFontCache'. Kitty keeps
+-- recently hovered states uploaded in 'ddMenuKitty', so no second host-side
+-- LRU of full menu bitmaps is retained.
 menuBytes :: DirDrv -> MenuSpec -> IO (Maybe BS.ByteString)
-menuBytes dd = lruBytes dd (ddMenuCache dd) maxMenuResident renderMenu
+menuBytes dd ms = do
+  let bk = menuBackdropKey ms
+  cur <- readIORef (ddMenuBackdrop dd)
+  mb <- case cur of
+    Just (k, bs) | k == bk -> pure (Just bs)
+    _ -> case renderMenuBackdrop ms of
+      Nothing -> pure Nothing
+      Just bs -> do
+        BS.length bs `seq` writeIORef (ddMenuBackdrop dd) (Just (bk, bs))
+        pure (Just bs)
+  case mb of
+    Nothing -> pure Nothing
+    Just bd -> do
+      fc <- readIORef (ddFontCache dd)
+      let (fc', res) = renderMenuOverCached fc ms bd
+      writeIORef (ddFontCache dd) $! fc'
+      pure res

@@ -610,7 +610,7 @@ iconSvg k = svgTable ! fromEnum k
 iconScene :: IconKind -> Maybe Scene
 iconScene k = sceneTable ! fromEnum k
 
--- | A git status badge (plan 0049, section 5): a disc of @d × d@ pixels in
+-- | A git status badge (plan 0050, section 5): a disc of @d × d@ pixels in
 -- colour @col@ with a white rim, and a white letter on it ('Nothing' for
 -- a plain disc, a folder's "something inside changed"; @!@ is drawn as a
 -- bar and a dot). 'Nothing' for a size that cannot be drawn.

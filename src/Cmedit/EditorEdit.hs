@@ -24,6 +24,10 @@ import Data.Array (Array)
 import Cmedit.Types
 import Cmedit.TextBuffer
 import Cmedit.Width (colToDisplay, displayToCol, strCells, textCells, wrapLine)
+import Cmedit.ProseStrip
+  ( ProseMetrics(..), ProseVisualRow(..), inFenceAt, isMarkdownPath
+  , proseLineHeight, proseLineKind, proseVisualColToX, proseVisualRowForCol
+  , proseVisualXToCol )
 import Cmedit.ConfigFile
   ( Config(..), ThemeName(..), PageViewMode(..), PageFit(..), PageDrag(..), FolderSort(..), FolderLayout(..), defaultConfig, RecentEntry(..)
   , maxRecentEntries, maxHistoryEntries, KeySpec(..) )
@@ -85,11 +89,11 @@ clearSel ed = ed { edSelAnchor = Nothing }
 
 ensureVisible :: Editor -> Editor
 ensureVisible ed
+  | Just pm <- proseMetricsFor ed, Just g <- textGfxGeom ed = ensureVisibleProse g pm ed
   | edWordWrap ed = ensureVisibleWrap ed
 ensureVisible ed =
-  let lo = computeLayout ed
-      th = loTextHeight lo
-      tw = loTextWidth lo
+  let th = textVisHeight ed
+      tw = textVisWidth ed
       Pos l c = edCursor ed
       top0 = edTop ed
       top1 | l < top0          = l
@@ -100,7 +104,8 @@ ensureVisible ed =
       left1 | dcol < left0      = dcol
             | dcol >= left0 + tw = dcol - tw + 1
             | otherwise         = left0
-  in ed { edTop = max 0 top1, edLeft = max 0 left1 }
+      spx' = if top1 /= top0 then 0 else edScrollPx ed
+  in ed { edTop = max 0 top1, edLeft = max 0 left1, edScrollPx = spx' }
 
 curDisplayCol :: Editor -> Int
 curDisplayCol ed
@@ -119,7 +124,7 @@ curDisplayCol ed
 -- Wrapped segments (startCol, endCol) of buffer line @li@.
 lineSegs :: Editor -> Int -> [(Int, Int)]
 lineSegs ed li =
-  wrapLine (tabWidthOf ed) (max 1 (loTextWidth (computeLayout ed))) (getLine' li (edBuffer ed))
+  wrapLine (tabWidthOf ed) (max 1 (textVisWidth ed)) (getLine' li (edBuffer ed))
 
 -- Index of the segment containing character column @c@.
 segIndexOf :: [(Int, Int)] -> Int -> Int
@@ -142,6 +147,31 @@ posInSeg ed li (s, e) want =
 
 -- One visual-row step up (dir<0) or down (dir>0).
 visualStep :: Int -> Int -> Editor -> Pos
+visualStep dir want ed
+  | Just pm <- proseMetricsFor ed, Just g <- textGfxGeom ed =
+      let buf   = edBuffer ed
+          isMd  = isMarkdownPath (edPath ed)
+          Pos l c = edCursor ed
+          vrows = proseLineVisualRows ed pm isMd l (isMd && inFenceAt buf l)
+          i     = proseVisualRowForCol vrows c
+          curVr = case drop i vrows of { (r : _) -> r; [] -> head vrows }
+          -- Preserve approximate pixel X from desired column or current visual X
+          wantX = max (pvrOriginX curVr)
+                    (fromIntegral (pmGutterW pm + pmPadX pm + want * max 1 (tggCw g)))
+          pickRow li vr = Pos li (proseVisualXToCol vr wantX)
+      in if dir > 0
+           then if i < length vrows - 1
+                  then pickRow l (vrows !! (i + 1))
+                  else if l < lineCount buf - 1
+                         then let vrs' = proseLineVisualRows ed pm isMd (l + 1) (isMd && inFenceAt buf (l + 1))
+                              in pickRow (l + 1) (head vrs')
+                         else edCursor ed
+           else if i > 0
+                  then pickRow l (vrows !! (i - 1))
+                  else if l > 0
+                         then let vrs' = proseLineVisualRows ed pm isMd (l - 1) (isMd && inFenceAt buf (l - 1))
+                              in pickRow (l - 1) (last vrs')
+                         else edCursor ed
 visualStep dir want ed =
   let buf = edBuffer ed
       Pos l c = edCursor ed
@@ -175,7 +205,7 @@ visualOffset ed top (Pos l c) =
 
 ensureVisibleWrap :: Editor -> Editor
 ensureVisibleWrap ed =
-  let th = loTextHeight (computeLayout ed)
+  let th = textVisHeight ed
       Pos l c = edCursor ed
       t0 = max 0 (min (edTop ed) l)
       -- Smallest top that keeps the cursor within @th@ visual rows, found by
@@ -190,7 +220,59 @@ ensureVisibleWrap ed =
             let h = length (lineSegs ed (t - 1))
             in if acc + h < th then back (t - 1) (acc + h) else t
       tStar = back l (segIndexOf (lineSegs ed l) c)
-  in ed { edTop = max t0 tStar, edLeft = 0 }
+      top' = max t0 tStar
+  in ed { edTop = top', edLeft = 0, edScrollPx = if top' /= edTop ed then 0 else edScrollPx ed }
+
+-- | Variable-height + proportional-wrap + horizontal-scroll visibility for
+-- Prose View (plan 0049 Phase 3). Uses a backward scan bounded by one viewport
+-- height so jumping across large documents stays O(screenful).
+ensureVisibleProse :: TextGfxGeom -> ProseMetrics -> Editor -> Editor
+ensureVisibleProse g pm ed =
+  let buf      = edBuffer ed
+      isMd     = isMarkdownPath (edPath ed)
+      vpH      = max 1 (tggVpHPx g)
+      Pos l c  = edCursor ed
+      top0     = max 0 (edTop ed)
+      spx0     = max 0 (edScrollPx ed)
+      curInF   = isMd && inFenceAt buf l
+      curKind  = proseLineKind isMd curInF (getLine' l buf)
+      curRowH  = proseLineHeight pm curKind
+      curVRows = proseLineVisualRows ed pm isMd l curInF
+      curVrIdx = proseVisualRowForCol curVRows c
+      curRowTop = curVrIdx * curRowH
+      curRowBot = (curVrIdx + 1) * curRowH
+      lineH li = proseLineTotalHeight ed pm isMd li (isMd && inFenceAt buf li)
+      fitsCurrent t acc
+        | t <= top0        = acc - spx0 <= vpH
+        | acc - spx0 > vpH = False
+        | otherwise        = fitsCurrent (t - 1) (acc + lineH (t - 1))
+      back t acc
+        | t <= 0    = (0, max 0 (acc - vpH))
+        | otherwise =
+            let hPrev = lineH (t - 1)
+            in if acc + hPrev <= vpH
+                 then back (t - 1) (acc + hPrev)
+                 else (t, max 0 (acc - vpH))
+      (top1, spx1)
+        | l < top0                       = (l, curRowTop)
+        | l == top0 && curRowTop < spx0  = (top0, curRowTop)
+        | fitsCurrent l curRowBot        = (top0, spx0)
+        | otherwise                      = back l curRowBot
+      left1
+        | edWordWrap ed = 0
+        | otherwise =
+            let gCw     = max 1 (tggCw g)
+                vr      = case curVRows of { (r : _) -> r; [] -> error "ensureVisibleProse: empty" }
+                cxText  = proseVisualColToX vr c - fromIntegral (pmGutterW pm)
+                pad     = fromIntegral (pmPadX pm) :: Double
+                availW  = max (2 * gCw) (pmStripW pm - pmGutterW pm - pmPadX pm)
+                scrollX = edLeft ed * gCw
+            in if cxText < fromIntegral scrollX + pad
+                 then max 0 (floor (cxText - pad) `div` gCw)
+                 else if cxText > fromIntegral (scrollX + availW)
+                   then max 0 ((ceiling cxText - availW + gCw - 1) `div` gCw)
+                   else edLeft ed
+  in ed { edTop = max 0 top1, edLeft = max 0 left1, edScrollPx = max 0 spx1 }
 
 ------------------------------------------------------------------------------
 -- Cursor movement
@@ -835,7 +917,7 @@ dirViewStatusWith withDate dv =
       sep a b = if null a || null b then a ++ b else a ++ "   " ++ b
   in sep (sep what pos) (if DV.dvSearching dv then "SEARCH " else "FOLDER ")
 
--- | The marked entries' totals (plan 0049, section 4b): "3 selected ·
+-- | The marked entries' totals (plan 0050, section 4b): "3 selected ·
 -- 48.2 MB" (the files' sizes), "5 selected · 48.2 MB + 2 folders" (folders
 -- are counted, not walked), "2 folders selected". Search hits carry no
 -- sizes, so theirs is the count alone.
@@ -969,7 +1051,11 @@ statusRightInfo ed = flatten segs
               statsSeg = case edStats ed of
                 Nothing -> []
                 Just t  -> [ plain (T.unpack t ++ "  ") ]
-          in statsSeg ++ diagSeg ++
+              proseSeg = if proseModeActive ed then [ plain "Prose  " ] else []
+              zoomSeg = if textOverlayActive ed && edTextZoom ed /= 0
+                          then [ plain (show (textZoomPercent (edTextZoom ed)) ++ "%  ") ]
+                          else []
+          in statsSeg ++ proseSeg ++ zoomSeg ++ diagSeg ++
           [ zone SZGoTo ("Ln " ++ show (l + 1) ++ ", Col " ++ show (c + 1))
           , plain selInfo, plain "   "
           , zone SZOverwrite ovr, plain "  "
@@ -1073,12 +1159,84 @@ scrollLine :: Int -> Editor -> Editor
 scrollLine delta ed =
   let nLines = lineCount (edBuffer ed)
       top' = max 0 (min (nLines - 1) (edTop ed + delta))
-      th = loTextHeight (computeLayout ed)
+      th = textVisHeight ed
       Pos l c = edCursor ed
       l' | l < top'           = top'
          | l >= top' + th     = top' + th - 1
          | otherwise          = l
-  in ed { edTop = top', edCursor = clampPos (Pos l' c) (edBuffer ed) }
+  in ed { edTop = top', edScrollPx = 0, edCursor = clampPos (Pos l' c) (edBuffer ed) }
+
+-- | Smooth sub-cell vertical scrolling in Kitty graphical text mode (plan 0049
+-- Phase 2). Advances @(edTop, edScrollPx)@ by @deltaPx@ pixels and keeps the
+-- cursor inside the visible range. Falls back to 'scrollLine' when inactive.
+scrollTextPx :: Int -> Editor -> Editor
+scrollTextPx deltaPx ed = case (proseMetricsFor ed, textGfxGeom ed) of
+  (Just pm, Just _) ->
+    let buf    = edBuffer ed
+        nLines = lineCount buf
+        isMd   = isMarkdownPath (edPath ed)
+        lineH li = max 1 (proseLineTotalHeight ed pm isMd li (isMd && inFenceAt buf li))
+        stepDown top spx rem
+          | rem <= 0 = (top, spx)
+          | otherwise =
+              let h = lineH top
+              in if top >= nLines - 1
+                   then (top, min (max 0 (h - pmBaseH pm)) (spx + rem))
+                   else if spx + rem < h
+                     then (top, spx + rem)
+                     else stepDown (top + 1) 0 (spx + rem - h)
+        stepUp top spx rem
+          | rem <= 0   = (top, spx)
+          | rem <= spx = (top, spx - rem)
+          | top <= 0   = (0, 0)
+          | otherwise  =
+              let hPrev = lineH (top - 1)
+              in stepUp (top - 1) hPrev (rem - spx)
+        top0 = max 0 (min (nLines - 1) (edTop ed))
+        spx0 = max 0 (edScrollPx ed)
+        (top', spx')
+          | deltaPx >= 0 = stepDown top0 spx0 deltaPx
+          | otherwise    = stepUp top0 spx0 (-deltaPx)
+        edScrolled = ed { edTop = top', edScrollPx = spx' }
+        visItems = proseViewportItems edScrolled pm
+        lastVis  = case reverse visItems of
+          (it : _) -> pviLine it
+          []       -> top'
+        Pos l c = edCursor ed
+        l' | l < top'    = top'
+           | l > lastVis = lastVis
+           | otherwise   = l
+    in edScrolled { edCursor = clampPos (Pos l' c) buf }
+  (Nothing, Just g) ->
+    let lineH  = max 1 (tggCh g)
+        nLines = lineCount (edBuffer ed)
+        maxPx  = max 0 ((nLines - 1) * lineH)
+        curPx  = edTop ed * lineH + max 0 (min (lineH - 1) (edScrollPx ed))
+        newPx  = max 0 (min maxPx (curPx + deltaPx))
+        (top', spx0) = newPx `divMod` lineH
+        spx'   = if top' >= nLines - 1 then 0 else spx0
+        th     = max 1 (tggFullRows g)
+        Pos l c = edCursor ed
+        l' | l < top'       = top'
+           | l >= top' + th = top' + th - 1
+           | otherwise      = l
+    in ed { edTop = top', edScrollPx = spx', edCursor = clampPos (Pos l' c) (edBuffer ed) }
+  _ -> scrollLine (if deltaPx >= 0 then 3 else -3) ed
+
+-- | Step graphical text zoom by @delta@ (clamped to 'textZoomMin'..'textZoomMax').
+textZoomBy :: Int -> Editor -> Editor
+textZoomBy delta ed =
+  let z' = max textZoomMin (min textZoomMax (edTextZoom ed + delta))
+      ed1 = ed { edTextZoom = z', edScrollPx = 0
+               , edStatus = T.pack ("Text zoom: " ++ show (textZoomPercent z') ++ "%") }
+  in ensureVisible ed1
+
+-- | Reset graphical text zoom back to 100% (1:1 terminal cell size).
+textZoomReset :: Editor -> Editor
+textZoomReset ed =
+  let ed1 = ed { edTextZoom = 0, edScrollPx = 0
+               , edStatus = "Text zoom: 100%" }
+  in ensureVisible ed1
 
 -- | Pan the view horizontally (Shift+wheel / a horizontal wheel), pulling the
 -- cursor along so it stays on screen — the horizontal twin of 'scrollLine'.
@@ -1088,7 +1246,7 @@ scrollCol delta ed
   | edWordWrap ed = ed
   | otherwise =
       let left' = max 0 (edLeft ed + delta)
-          tw = loTextWidth (computeLayout ed)
+          tw = textVisWidth ed
           tabw = tabWidthOf ed
           Pos l c = edCursor ed
           line = getLine' l (edBuffer ed)

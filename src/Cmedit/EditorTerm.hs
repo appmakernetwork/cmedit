@@ -266,7 +266,7 @@ newTerminal :: Editor -> (Editor, [Effect])
 newTerminal ed = newTerminalIn (termStartDir ed) ed
 
 -- | Start another terminal whose shell starts in @dir@ and show it (focused):
--- the folder view's Open Terminal Here (plan 0049, section 3).
+-- the folder view's Open Terminal Here (plan 0050, section 3).
 newTerminalIn :: FilePath -> Editor -> (Editor, [Effect])
 newTerminalIn dir ed0
   | not (tpAvailable (edTerm ed0)) = noEff (setStatus termUnavailableMsg ed0)

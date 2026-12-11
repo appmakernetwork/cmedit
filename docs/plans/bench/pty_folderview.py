@@ -35,7 +35,7 @@ capability replies of pty_imageedit.py) and checks:
      repaints only the menu sixel, and Esc returns damage that re-sends
      the tiles underneath with no pixels left outside the grid.
 
-Moving files (plan 0049, docs/plans/completed/0049-folder-view-flow.md):
+Moving files (plan 0050, docs/plans/completed/0050-folder-view-flow.md):
 
   cutpaste: kitty; Ctrl+X uploads the tile's faded picture and says "cut";
      Ctrl+V in alpha moves the file on disk, shows it, says "Moved"; a
@@ -69,7 +69,7 @@ Moving files (plan 0049, docs/plans/completed/0049-folder-view-flow.md):
      whole file on close and makes the unlink wait for it). Quitting during
      a copy exits once the part is gone.
 
-Navigation (plan 0049, section 3):
+Navigation (plan 0050, section 3):
 
   nav_backfwd: kitty; into alpha, Alt+Left back (alpha is selected again,
      so Enter goes back in), Alt+Right forward; the header's [‹] and [›] buttons; the mouse's
@@ -93,7 +93,7 @@ Navigation (plan 0049, section 3):
      (reported with OSC 7) moves the folder view; a missing directory and
      another host's (existing here) are not followed; Back comes back.
 
-Quick Look and document thumbnails (plan 0049, section 4a):
+Quick Look and document thumbnails (plan 0050, section 4a):
 
   quicklook: kitty; Space on big.png uploads a picture under Quick Look's
      own ids (2700000000..) placed at slot 300000, unplacing the tiles under
@@ -115,7 +115,7 @@ Quick Look and document thumbnails (plan 0049, section 4a):
   doc_thumbs_sixel: the same on sixel: the document tiles are re-sent once
      their thumbnails land and no sixel pixels are outside the grid.
 
-Sorting, the details list and totals (plan 0049, section 4b):
+Sorting, the details list and totals (plan 0050, section 4b):
 
   sort_menu: kitty; natural name order; the empty area's menu sorts by
      size, View > Sort by Date Modified by date (newest first), Alt+Shift+S
@@ -127,7 +127,7 @@ Sorting, the details list and totals (plan 0049, section 4b):
   status_totals: the parent tile's counts, one file's size and time,
      Ctrl+A's total with "+ 1 folder".
 
-Quick Look with the details list (plan 0049, 4a with 4b):
+Quick Look with the details list (plan 0050, 4a with 4b):
 
   quicklook_details / quicklook_details_sixel: after the grid's document
      thumbnails, Ctrl+2 leaves only 2x1 icons (kitty: no thumbnail or label
@@ -137,7 +137,7 @@ Quick Look with the details list (plan 0049, 4a with 4b):
      status follows; Ctrl+1 and Alt+S in Quick Look close it and act; Esc
      closes it before the marks; nothing is left behind at the end.
 
-Polish (plan 0049, section 5):
+Polish (plan 0050, section 5):
 
   inline_rename / inline_rename_sixel: F2 on notes.md puts its name in a
      field in the label row, the stem selected; typing "readme" and Enter
@@ -197,6 +197,10 @@ Review fixes after the section 5 review:
      other file keeps its contents.
   inline_badname: F2 and Enter on a name that is not valid UTF-8
      (bad\xff.txt) leave it exactly as it was.
+  full_graphics: with text-render = kitty (plan 0049), the folder view
+     places only its own pictures (no text strips or graphical chrome);
+     opening notes.md from it unplaces every tile and places text strips;
+     Alt+, back frees the strips and places the tiles again.
 
 Scenarios that find tiles by their label text run with folder-font =
 terminal; with CMeDit Fine the labels are pictures.
@@ -1047,7 +1051,7 @@ def scenario_multiopen_async():
         shutil.rmtree(home, ignore_errors=True)
 
 
-# ------------------------------------------------ moving files (plan 0049)
+# ------------------------------------------------ moving files (plan 0050)
 
 def fo_folder(home):
     """proj/ with alpha/ (inner.txt), notes.md and a PNG."""
@@ -1673,7 +1677,7 @@ def scenario_slow_unlink():
         shutil.rmtree(home, ignore_errors=True)
 
 
-# ------------------------------------------------ polish (plan 0049 §5)
+# ------------------------------------------------ polish (plan 0050 §5)
 
 F2 = b"\x1bOQ"
 INS = b"\x1b[2~"
@@ -2428,7 +2432,7 @@ def scenario_typeahead():
         shutil.rmtree(home, ignore_errors=True)
 
 
-# ------------------------------------------------ navigation (plan 0049 §3)
+# ------------------------------------------------ navigation (plan 0050 §3)
 
 ALT_LEFT = b"\x1b[1;3D"
 ALT_RIGHT = b"\x1b[1;3C"
@@ -2825,7 +2829,7 @@ def scenario_follow_terminal():
         shutil.rmtree(home, ignore_errors=True)
 
 
-# ------------------------------------------------- Quick Look (plan 0049, 4a)
+# ------------------------------------------------- Quick Look (plan 0050, 4a)
 
 QL_FIRST_ID = 2700000000
 QL_LAST_ID = 2800000000
@@ -3155,7 +3159,7 @@ def scenario_doc_thumbs_sixel():
         shutil.rmtree(home, ignore_errors=True)
 
 
-# ----------------------------------- sorting, details, totals (plan 0049 §4b)
+# ----------------------------------- sorting, details, totals (plan 0050 §4b)
 
 CTRL1 = b"\x1b[49;5u"
 CTRL2 = b"\x1b[50;5u"
@@ -3415,7 +3419,7 @@ def kitty_active(raw):
 
 
 def scenario_quicklook_details(reply=None, label="kitty"):
-    """Quick Look over the details list (plan 0049, 4a with 4b). Ctrl+2 after
+    """Quick Look over the details list (plan 0050, 4a with 4b). Ctrl+2 after
     the grid's document thumbnails landed: kitty keeps only 2x1 icon
     placements (no thumbnail or label placement survives), sixel leaves no
     pixels outside the icon column. Space on a row previews it over the
@@ -3537,6 +3541,67 @@ def scenario_quicklook_details_sixel():
     scenario_quicklook_details(ie.SIXEL_REPLY, "sixel")
 
 
+TEXT_UPLOAD = re.compile(rb"\x1b_Ga=t,f=32,(?:o=z,|t=.,)?q=2,i=(\d+)")
+TEXT_PLACE_AT = re.compile(rb"\x1b_Ga=p,q=2,C=1,i=(\d+),p=(\d+),x=\d+,y=\d+,w=\d+,h=\d+,X=\d+,Y=\d+,z=(\d+)")
+TEXT_DELETE_IMG = re.compile(rb"\x1b_Ga=d,d=I,q=2,i=(\d+)")
+TEXT_LO, TEXT_HI = 2100000000, 2400000000
+
+
+def scenario_full_graphics():
+    """Merge of plan 0049 (Full Graphics Mode) with plan 0050: the folder
+    view and the graphical text view never draw at once. With
+    text-render = kitty, the folder view places only its own pictures (no
+    text strips or graphical chrome); opening a file from it removes the
+    tiles and places text strips; coming back removes the strips and
+    places the tiles again."""
+    home = new_home()
+    s = None
+    try:
+        d = make_folder(home)
+        s = run_session(home, ["--text-render=kitty", d], ie.KITTY_REPLY)
+        check(s.until(lambda: has(s, "notes.md") and has(s, "Search"), 20),
+              "the folder view never showed")
+        check(s.until(lambda: places(s), 10), "no kitty placements for the tiles")
+        ie.wait_quiet(s, 1.0)
+        txt = [i for i in (int(m.group(1)) for m in TEXT_UPLOAD.finditer(s.raw)) if TEXT_LO <= i < TEXT_HI]
+        check(not txt and not TEXT_PLACE_AT.search(s.raw),
+              "the folder view drew text strips or graphical chrome: %r" % txt[:8])
+        tiles = {int(m.group(2)) for m in places(s)}
+        # open notes.md from the folder view's search
+        mark = len(s.raw)
+        key(s, b"/", 0.3)
+        s.type("notes")
+        check(s.until(lambda: has(s, "notes.md"), 10), "search never found notes.md")
+        key(s, b"\x1b[B", 0.3)
+        key(s, ENTER, 0.5)
+        check(s.until(lambda: any(TEXT_LO <= int(m.group(1)) < TEXT_HI
+                                  for m in TEXT_PLACE_AT.finditer(s.raw, mark)), 15),
+              "the text view did not place text strips in Full Graphics Mode")
+        ie.wait_quiet(s, 0.8)
+        gone = {int(m.group(2)) for m in UNPLACE.finditer(s.raw, mark) if int(m.group(1)) >= FIRST_ID}
+        check(tiles and tiles <= gone, "tiles left placed under the text view: %r" % sorted(tiles - gone)[:8])
+        # back to the folder view (Window > Previous File)
+        mark2 = len(s.raw)
+        key(s, b"\x1b,", 0.5)
+        check(s.until(lambda: has(s, "Search") and places(s, mark2), 10),
+              "the folder view's tiles were not placed again")
+        ie.wait_quiet(s, 0.8)
+        # leaving the plain-text view frees the strips outright (a=d,d=I)
+        unpl_text = [m for m in UNPLACE.finditer(s.raw, mark2) if TEXT_LO <= int(m.group(1)) < TEXT_HI] \
+            + [m for m in TEXT_DELETE_IMG.finditer(s.raw, mark2) if TEXT_LO <= int(m.group(1)) < TEXT_HI]
+        check(unpl_text, "text strips were not removed when the folder view came back")
+        check(not TEXT_PLACE_AT.search(s.raw, mark2), "text strips placed over the folder view")
+        print("  tiles %d, text unplaced %d" % (len(tiles), len(unpl_text)))
+    except Exception:
+        if s:
+            dump(s)
+        raise
+    finally:
+        if s:
+            s.close()
+        shutil.rmtree(home, ignore_errors=True)
+
+
 def main():
     if not os.path.exists(pj.BINARY):
         print("build ./cmedit first (make)")
@@ -3592,7 +3657,8 @@ def main():
                      ("details_git_inline", scenario_details_git_inline),
                      ("details_git_inline_sixel", scenario_details_git_inline_sixel),
                      ("git_exit", scenario_git_exit),
-                     ("git_dos", scenario_git_dos)]:
+                     ("git_dos", scenario_git_dos),
+                     ("full_graphics", scenario_full_graphics)]:
         if only and name not in only:
             continue
         print(name)

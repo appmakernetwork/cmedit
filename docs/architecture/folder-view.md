@@ -143,7 +143,7 @@ icon or a thumbnail over the file's name. Plan 0047. Pixel terminals only
   line. Esc closes; Down/Tab move the keys to the hits.
 
 
-## Sorting, details list and totals (plan 0049 §4b)
+## Sorting, details list and totals (plan 0050 §4b)
 - **Listing data.** The driver lists a folder view with `App.listItemsE`:
   the same names, order and cap as `listEntriesE`, but one
   `Term.listStat` per entry (a `stat` following links on POSIX: folder,
@@ -230,7 +230,7 @@ keeps `dvSel`,
   "Folder <path>" note is the exception: it only repeats the breadcrumbs,
   so it is cut and the date stays.
 
-## Navigation (plan 0049 §3; `Cmedit.DirNav`, pure, cold)
+## Navigation (plan 0050 §3; `Cmedit.DirNav`, pure, cold)
 - **History.** A folder move is a `NavStop` with `nsDir = Just NavDir`
   (`ndDoc` the view's `docDocId`, the folder, the selected tile's path,
   `dvTop`). Every folder view gets its own doc id (`freshDocId`;
@@ -358,7 +358,7 @@ keeps `dvSel`,
   doing, and nothing in the protocol says the prompt is idle; with no
   move back there is also no ping-pong to break.
 
-## Moving files (plan 0049: `Cmedit.FileOps` pure, `Cmedit.FileCopy` IO)
+## Moving files (plan 0050: `Cmedit.FileOps` pure, `Cmedit.FileCopy` IO)
 - **Clipboard.** `edFileClip :: Maybe FileClip` is global UI state (not in
   `Document`): paths plus `ClipCut`/`ClipCopy`. `setFileClip` (Ctrl+X/C,
   context menus, Edit > Cut/Copy relabelled "Cut Files"/"Copy Files" via
@@ -370,7 +370,7 @@ keeps `dvSel`,
   close Quick Look, clear marks, close the search (the path field and a breadcrumb list
   take their own Esc first), stop a running move or copy
   (`fileOpStoppable`: running and not already stopping), stop a running
-  transfer (plan 0050, `xferEscCancels`), call a cut off (`cancelCut`),
+  transfer (plan 0051, `xferEscCancels`), call a cut off (`cancelCut`),
   clear the status. In the explorer Esc stops a run, then a transfer, then
   leaves the panel. See "Esc and quit with background work" below. Nowhere
   else does Esc touch a run (a document, a terminal, image edit keep their
@@ -467,7 +467,7 @@ keeps `dvSel`,
     path with the part root (`caseKey`) and refuses to descend into the
     copy being made (a case-insensitive filesystem could otherwise defeat
     `pasteRefusal`'s comparison).
-  - **No unsafe call that can block** (plan 0049, "the freeze"). GHC's
+  - **No unsafe call that can block** (plan 0050, "the freeze"). GHC's
     Handles open regular files `O_NONBLOCK` and so read, write and close
     them with *unsafe* foreign calls, and `unix` (under `removeFile`,
     `removeDirectoryRecursive`, `renamePath`) unlinks, removes and renames
@@ -639,17 +639,27 @@ keeps `dvSel`,
 - Labels in CMeDit Fine (`folder-font = fine`, the default): while
   `dirOverlayActive` holds and Fine covers every character of a name (and
   of its folder in search results; `Render.dirPixelLabel`), the cell label
-  is left blank and the driver places a picture of the two label lines set
-  in hinted Fine (`FineFont.renderLabel`; type size `labelPpem` from the
-  cell height). Lines are split and ellipsised by the same rules as the
-  cell labels (`DirView.labelLines`/`splitLabelBy`, measured in pixels by
-  `labelWidth`); folders are bold (a synthetic second pass). kitty gets a
-  transparent picture over the tile's cells; sixel an opaque one on the
-  terminal's background (`ddTermBg` from the OSC 11 reply and `tcPalette`
-  from OSC 4 replies for ANSI 0..15, else the xterm palette fallback in
-  `termRGB`). The `LabelSpec` is the cache key
-  (`ddLabels`, LRU, `maxLabelCache`); placement ids are the slot plus
-  `labelSlot0`. Names Fine cannot set stay terminal text.
+  is left blank and the driver places a picture of the label set in hinted
+  Fine (`FineFont.renderLabelCached`; type size `labelPpem` from the cell
+  height, 1 cell row tall for single-line names and 2 rows when wrapped).
+  Lines are split and ellipsised by the same rules as the cell labels
+  (`DirView.labelLines`/`splitLabelBy`, measured in pixels by `labelWidthW`,
+  layout cached in `ddLayout` by name, folder, search mode and weight);
+  folders are set in the real CMeDit Fine Bold (`fineBoldFont`, masks in
+  the same `FineCache`) and measured in it, so a folder's name breaks and
+  ellipsises by the face that draws it (the synthetic second pass is only a
+  fallback should the Bold face fail to parse).
+  kitty gets a transparent picture over the tile's cells; sixel an opaque
+  one on the terminal's background (`ddTermBg` from the OSC 11 reply and
+  `tcPalette` from OSC 4 replies for ANSI 0..15, else the xterm palette
+  fallback in `termRGB`). Labels are rendered on demand (kitty upload misses
+  and sixel resends only, retaining no host-side label RGBA cache) from a
+  bounded single-ppem glyph-mask cache (`ddFontCache :: IORef (Maybe
+  FineCache)`, capped at `maxFineCacheGlyphs`, replaced on font-size change
+  and cleared on wipe or leaving folder view; intermediate hinted `Path`
+  lists are discarded immediately after rasterising the 4 quarter-pixel
+  8-bit coverage masks). Placement ids are the slot plus `labelSlot0`.
+  Names Fine cannot set stay terminal text.
 - Graphical context menu (`dirPixelCtxGeom`, `dirPixelCtxMenu`,
   `DirOverlay.ctxMenuSpec`, `FineFont.renderMenu`): applies only to context
   menus opened from the folder view (`edOpsFromDir`, while `edFocus /=
@@ -662,12 +672,18 @@ keeps `dvSel`,
   (shared by `dirPixelCtxMenu` and `ctxMenuSpec`) and the cell menu draws as
   before. Covers the exact `ctxMenuGeom` cell rectangle so hit-testing,
   keyboard navigation and `CtxMenu` stay unchanged (`Render` suppresses
-  `drawCtxMenu` while `dirPixelCtxMenu` holds). Rendered via `renderScene`
-  in hinted Fine (`labelPpem`) on the `resolvedTheme` palette (resolved with
-  the terminal's OSC 4 ANSI palette in `tcPalette` and OSC 11 background in
-  `ddTermBg`) with rounded corners, a subtle 1px border, soft shadow
-  (`FeDropShadow`), rounded selection accent bar, right-aligned dimmer hints
-  and hairline separators; `MenuSpec` is the pure `Eq`/`Ord` cache key.
+  `drawCtxMenu` while `dirPixelCtxMenu` holds). Rendered in hinted Fine (`labelPpem`) on the `resolvedTheme` palette
+  (resolved with the terminal's OSC 4 ANSI palette in `tcPalette` and OSC 11
+  background in `ddTermBg`) with rounded corners, a subtle 1px border, soft
+  shadow (`FeDropShadow`), rounded selection accent bar, right-aligned dimmer
+  hints and hairline separators: `FineFont.renderMenuBackdrop` draws the
+  hover-invariant card, shadow, separators, scroll arrows and border once via
+  `renderScene` (cached by `MenuBackdropKey` in `ddMenuBackdrop`, cleared on
+  close), and `FineFont.renderMenuOverCached` copies it and composites the
+  active selection pill and glyph masks from `ddFontCache` (no redundant
+  host-side menu bitmap LRU is kept alongside `ddMenuKitty`); `MenuSpec` is
+  the pure
+  `Eq`/`Ord` cache key.
   kitty uploads under `menuFirstId..menuLastId` (`2500000000..2600000000`,
   `maxMenuResident` LRU) and places with `kittyPlaceCellsZ` at `menuSlot`
   (`200000`) on layer `menuZ = 1` above tiles and text, deleting the
@@ -679,6 +695,57 @@ keeps `dvSel`,
 - Freshness: `pollFs` re-lists every open folder view's folder whose mtime
   moved (`drvDirViewMtimes`, apart from the explorer's map).
 
+## Beside Full Graphics Mode and `--gui` (plan 0049)
+Plan 0049 (main's kitty Full Graphics Mode, Prose View and the native
+`--gui` window) and the folder view never draw at once; this is by design,
+not by accident, so keep it:
+- **Exclusive overlays.** `textOverlayActive` (and so `textGfxGeom`,
+  `textPixelMouseWanted`, the chrome and z = 2 popups of
+  `Cmedit.TextOverlay`) requires `edDirView` to be `Nothing`;
+  `dirOverlayActive` requires it to be `Just`. In a frame where the active
+  document changes, one overlay's output unplaces and the other's places;
+  their kitty id ranges are disjoint (text `2100000000..2350000000`,
+  chrome `2350000000..2390000000`, popups `2390000000..2400000000`; folder
+  menu `2500000000..`, Quick Look `2700000000..`, tiles and labels
+  `3000000000..4000000000`), so a stray delete can never hit the other's
+  pictures. With a folder view in front the menu bar, status bar, hint bar,
+  explorer and scroll bars are therefore **cells** even with Full Graphics
+  Mode on, and menu-bar dropdowns and the explorer's context menu are cell
+  menus that occlude tiles (`dirOccluders`), exactly as without plan 0049.
+  The folder view's own z order is unchanged: tiles, labels, git badges
+  (baked into the tile picture), the details list's icons and Quick Look's
+  picture at z = 0, its graphical context menu and breadcrumb list (a
+  `CtxMenu` with `cxDrop`, opened with `edOpsFromDir`) at `menuZ = 1`; the
+  drop-target highlight is part of the tile's look (`TileLook`), not a
+  layer. Nothing of the folder view uses z = 2, which is the text view's
+  popup layer.
+- **Mouse.** SGR-Pixels (`?1016h`) is asked for only by image edit mode and
+  `textPixelMouseWanted` (false in the folder view); the reader converts
+  pixel reports to cells either way, so the folder view's hit-testing
+  (drag and drop, double click, the header and breadcrumbs) stays in cells
+  and needs no `mePx`. A drag that starts in a text document and ends over
+  the explorer (Full Graphics on) is still cells.
+- **The graphical explorer** (`ChromeGfx.buildExplorerSpecs`, text view in
+  Full Graphics Mode and `--gui`) draws a file drag's drop-target row
+  (`explorerDropRow`, the find-match colours as its pill) and cut names
+  (faded toward the ground), as `Render.drawExplorerPanel` does in cells.
+- **`--gui`.** The window has no terminal-graphics overlay (`dirOverlay`
+  runs only in `renderTuiFrame`), so `edGuiWindow` (set by `App.runGui`)
+  makes `dirPixelsReady` false: the folder view is the cell folder view
+  there (icon glyphs and terminal-text labels, every key, menu and mouse
+  gesture working), `dirThumbWants` asks for no thumbnails, and Quick Look
+  says what a file is instead of showing its picture. File transfer is off
+  (no XTVERSION reply, so `xferAvailable` is false). Pictures in the window
+  would need `GuiSurface` to composite `DirOverlay`'s pictures; not done.
+- **Shared Fine machinery.** Labels and the context menu use main's bounded
+  `FineCache` (`ddFontCache`) and the hover-invariant menu backdrop
+  (`ddMenuBackdrop`); our additions ride on it: `PicDim` (cut or ignored)
+  and `PicBadge` (git) wrap a tile's picture and are rendered only on a
+  kitty upload miss or a sixel resend (`picAvailable` answers without
+  rasterising), a label being renamed in place is not drawn
+  (`dirPixelLabel`), and a one-row label leaves the second label row to the
+  cells (the inline name field sits on the first, `inlineFieldRect`).
+
 ## Icons (`Cmedit.Icons`) and thumbnails (`Cmedit.Thumb`)
 - Icons are our own SVGs (64x64 viewBox, no `<text>`: lettering is paths),
   parsed once per kind and rasterised by `rasterVec` at the box size.
@@ -687,7 +754,7 @@ keeps `dvSel`,
   header for per-format paths and measurements) and never upscales.
   `maxThumbBox` is 4096 per side (Quick Look asks for its panel's size);
   an SVG is rasterised within `maxVecRasterPixels`.
-- **Document thumbnails** (plan 0049 §4a, `Cmedit.Preview.docThumbnail`):
+- **Document thumbnails** (plan 0050 §4a, `Cmedit.Preview.docThumbnail`):
   `dirThumbWants` admits `docThumbable` names, and `App.dirUpkeep` calls
   `docThumbnail (previewEnv drv)` for them instead of `thumbnailFile`, in
   the same slots, cache and LRU. A PDF's page 1 (`PdfObj` + `PdfRender`
@@ -702,7 +769,9 @@ keeps `dvSel`,
   (`Thumbnails/thumbnail.png`, `docProps/thumbnail.*`), prose text files
   (text, Markdown, licence, log; code keeps its language icon) a mini page:
   the first 4 KiB, `miniPageRows` lines, drawn by `FineFont.renderMiniPage`
-  (A4 card, CMeDit Fine, clipped). Every loader opens only regular files
+  (A4 card through `renderScene`, then the lines blitted from hinted Fine
+  glyph masks, `placeRunWithWidth`/`blitPlaced`, clipped inside the page's
+  border; a `FineCache` local to the call, so the job keeps nothing). Every loader opens only regular files
   (`onRegular`: a FIFO is never read), stays inside the readers' own caps
   (`maxPdfBytes`, the 64 MB archive budget, 2 MB first chapter), and
   returns `Left` for anything else, so the tile keeps its icon.
@@ -733,7 +802,7 @@ keeps `dvSel`,
   threads on its capability, which should cost about N+1 times, not
   more).
 
-## Quick Look (plan 0049 §4a; `Cmedit.QuickLook` pure, `Cmedit.Preview` IO)
+## Quick Look (plan 0050 §4a; `Cmedit.QuickLook` pure, `Cmedit.Preview` IO)
 
 - **State.** `edQuickLook :: Maybe QuickLook` is global UI state tied to
   the folder view it was opened in (`qlDoc` = that document's id, `qlDir`
@@ -840,7 +909,7 @@ keeps `dvSel`,
   another image is unplaced first, label slots go) and returns every grid
   box as damage (sixel).
 
-## Naming in place, git badges, type-ahead (plan 0049 §5)
+## Naming in place, git badges, type-ahead (plan 0050 §5)
 
 **Naming in place** (`Cmedit.InlineEdit` pure and cold: the field, the name
 rules, the suggested names). F2 or Rename… (folder-view context menu), Ins
@@ -1123,7 +1192,7 @@ so the marked totals and the thumbnail and Quick Look caches (keyed by
 path) follow it without anything extra. Type-ahead and a new placeholder
 clear the marks and their totals (`dvClearMarks`, `dvAddPhantom`).
 
-## Esc and quit with background work (plans 0049 and 0050)
+## Esc and quit with background work (plans 0050 and 0051)
 
 A move or copy (`edFileOp`) and a transfer over the tty (`edXfer`) are
 independent jobs and may run at once. One Esc does one thing, the closest
@@ -1173,7 +1242,7 @@ target (never under the final name). The next file operation in that
 folder does not touch it; it is the one thing a quit can leave behind, and
 the folder view's `.` (hidden files) shows it.
 
-## File transfer over the tty (`Cmedit.FileXfer`, `Cmedit.XferEngine`; plan 0050)
+## File transfer over the tty (`Cmedit.FileXfer`, `Cmedit.XferEngine`; plan 0051)
 
 kitty's file transfer protocol (OSC 5113, what `kitten transfer` speaks)
 moves files between this machine and the one the terminal runs on, over the
@@ -1296,4 +1365,4 @@ our **Download to This Computer…**, `ac=receive` our **Upload Here…** /
   tmux passthrough are not implemented. Verified against our emulation of
   kitty (`pty_transfer.py`, `FileXferSpec`) and, outside the repository,
   against kitty's own `file_transmission.py` (master and 0.30.0) driven
-  through the same scenarios (plan 0050).
+  through the same scenarios (plan 0051).

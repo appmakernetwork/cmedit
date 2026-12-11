@@ -72,9 +72,9 @@ data DialogKind
   | DKNewPath        -- ^ Explorer: create a file (or folder, with a trailing @/@).
   | DKRename         -- ^ Explorer: rename the selected file/folder.
   | DKConfirmDelete  -- ^ Explorer: delete the selected file/folder.
-  | DKFileClash      -- ^ A paste or drop meets a taken name (plan 0049): Keep Both / Replace / Skip / Cancel.
-  | DKFileOpReport   -- ^ A move or copy ended with failures (plan 0049): OK; focus goes back to the explorer or the folder view.
-  | DKConfirmQuitFileOp -- ^ Exit while a move or copy runs (plan 0049), and a transfer too if one does: Stop and Quit / Cancel.
+  | DKFileClash      -- ^ A paste or drop meets a taken name (plan 0050): Keep Both / Replace / Skip / Cancel.
+  | DKFileOpReport   -- ^ A move or copy ended with failures (plan 0050): OK; focus goes back to the explorer or the folder view.
+  | DKConfirmQuitFileOp -- ^ Exit while a move or copy runs (plan 0050), and a transfer too if one does: Stop and Quit / Cancel.
   | DKConfirmQuit
   | DKConfirmQuitAll
   | DKConfirmSaveAll
@@ -90,7 +90,7 @@ data DialogKind
   | DKAnnoColor      -- ^ Image edit mode's custom colour: one hex field (#rgb or #rrggbb).
   | DKImageResize    -- ^ Image edit mode's Resize dialog: width, height, percent, keep-aspect.
   | DKConfirmReplaceAll
-  | DKXferDownload   -- ^ Download to This Computer: the folder there (kitty file transfer, plan 0050).
+  | DKXferDownload   -- ^ Download to This Computer: the folder there (kitty file transfer, plan 0051).
   | DKXferUpload     -- ^ Upload Here: the paths there, into a folder here.
   | DKXferDrop       -- ^ Files dropped on the folder view: Upload / Cancel.
   | DKXferQuit       -- ^ Exit while a file transfer runs (no move or copy): Quit (cancelling it) / Cancel.

@@ -1,6 +1,6 @@
 {-# OPTIONS_GHC -fno-spec-constr -fno-liberate-case #-}
 {-# LANGUAGE BangPatterns, ScopedTypeVariables, OverloadedStrings #-}
--- | Git status badges for the folder view (plan 0049, section 5).
+-- | Git status badges for the folder view (plan 0050, section 5).
 --
 -- The pure part reads @git status --porcelain=v1 -z@ (NUL-separated, so
 -- names with spaces, quotes or newlines arrive intact) and maps its

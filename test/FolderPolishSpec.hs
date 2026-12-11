@@ -1,5 +1,5 @@
 {-# LANGUAGE OverloadedStrings #-}
--- | Tests for plan 0049 section 5 (folder view polish) and the review fixes
+-- | Tests for plan 0050 section 5 (folder view polish) and the review fixes
 -- that came with it: naming in place ("Cmedit.InlineEdit" and the hub's
 -- state machine), git status badges ("Cmedit.GitStatus": the porcelain
 -- parser, the mapping onto a folder's tiles, the badges drawn), the

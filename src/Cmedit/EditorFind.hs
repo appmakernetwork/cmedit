@@ -71,7 +71,7 @@ applyPaste txt ed0
                 then (setFieldText 0 "" d0) { dlgPristine = False }   -- paste replaces a seeded term too
                 else d0
       in syncResizeDialog (Just d0) (refreshFindCount ed0 { edDialog = Just (foldl (flip fieldInsert) d (T.unpack txt)) })
-  -- A folder-view name edited in place (plan 0049, section 5): the text
+  -- A folder-view name edited in place (plan 0050, section 5): the text
   -- replaces the selection, without line breaks or control characters.
   | FEdit <- edFocus ed0, Just (ie, _) <- activeInline ed0, not (ieBusy ie) =
       ed0 { edInline = Just ie { ieField = IE.ieInsertText (IE.cleanPaste txt) (ieField ie), ieNote = "" } }

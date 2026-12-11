@@ -547,7 +547,7 @@ captureDoc ed = Document
 restoreDoc :: Document -> Editor -> Editor
 restoreDoc d ed0 = refreshPdf $ refreshRtf $ refreshImage $ trimDocxModels $ trimVecScenes $ ensureVisible ed
   { edBuffer = docBuffer d, edSavedBuffer = docSavedBuffer d, edCursor = docCursor d, edSelAnchor = docSelAnchor d
-  , edDesiredCol = docDesiredCol d, edTop = docTop d, edLeft = docLeft d
+  , edDesiredCol = docDesiredCol d, edTop = docTop d, edLeft = docLeft d, edScrollPx = 0
   , edPath = docPath d, edModified = docModified d
   , edDiskMtime = docDiskMtime d, edDiskChanged = docDiskChanged d
   , edLineEnding = docLineEnding d, edSavedEol = docSavedEol d
@@ -997,7 +997,7 @@ openFolderView path ed0
 
 -- | A new folder view of @path@ in the order and layout the config asks
 -- for (@folder-sort@, @folder-sort-descending@, @folder-folders-first@,
--- @folder-layout@; plan 0049, section 4b). Each view keeps its own after.
+-- @folder-layout@; plan 0050, section 4b). Each view keeps its own after.
 newDirViewFor :: Editor -> FilePath -> Bool -> DirView
 newDirViewFor ed path hidden =
   let c = edConfig ed
@@ -1043,7 +1043,7 @@ dirViewLoaded path entries =
   dirViewListed path Nothing [ DV.ListItem p d sz Nothing 0 | (p, d, sz) <- entries ]
 
 -- | 'dirViewLoaded' with the entries' dates and the local date the listing
--- was read on (the driver's listing, plan 0049 section 4b).
+-- was read on (the driver's listing, plan 0050 section 4b).
 dirViewListed :: FilePath -> Maybe Day -> [DV.ListItem] -> Editor -> Editor
 dirViewListed path today entries ed =
   let upd dv | dvPath dv == path = DV.dirLoadedItems path today entries dv
@@ -1112,7 +1112,7 @@ dirScrollInto ed = case edDirView ed of
 -- breadcrumb, Backspace). @keep@ is the tile to select once it is listed.
 -- The explorer follows when it is open ('EffDirViewList' with reveal).
 --
--- Each move is a stop in the navigation history (plan 0049, section 3):
+-- Each move is a stop in the navigation history (plan 0050, section 3):
 -- the folder left, its selection and scroll go on the Back trail.
 dirViewGo :: FilePath -> Maybe FilePath -> Editor -> (Editor, [Effect])
 dirViewGo path keep ed0 = case edDirView ed0 of
@@ -1180,7 +1180,7 @@ ensureDirViewLoaded ed = case edDirView ed of
   _                           -> noEff ed
 
 ------------------------------------------------------------------------------
--- Folder view navigation (plan 0049, section 3): the typed path, the
+-- Folder view navigation (plan 0050, section 3): the typed path, the
 -- breadcrumb lists, and Follow Terminal Folder's check. The listings and
 -- checks are driver jobs numbered from 'edDirPeekGen'; an answer whose
 -- number is no longer the one waited for is dropped.

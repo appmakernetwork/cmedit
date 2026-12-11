@@ -40,7 +40,7 @@ module Cmedit.Epub
   , epubSpine
   , epubTitle
   , resolveHref
-    -- * The cover (plan 0049, section 4a)
+    -- * The cover (plan 0050, section 4a)
   , epubCoverHref
   , firstImageHref
     -- * Chapters

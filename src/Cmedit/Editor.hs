@@ -124,7 +124,7 @@ module Cmedit.Editor
   , quickLookPicture
   , quickLookLanded
   , quickLookStep
-    -- * Naming in place, type-ahead, git badges (plan 0049, section 5)
+    -- * Naming in place, type-ahead, git badges (plan 0050, section 5)
   , inlineRenameStart
   , inlineNewStart
   , inlineCommitted
@@ -144,6 +144,29 @@ module Cmedit.Editor
   , clearGitMarks
   , workEscContext
   , fileOpEscStops
+  , textOverlayActive
+  , textOccluders
+  , TextGfxGeom(..)
+  , textGfxGeom
+  , textZoomMin
+  , textZoomMax
+  , textZoomPercent
+  , textZoomBy
+  , textZoomReset
+  , scrollTextPx
+  , textVisHeight
+  , textVisWidth
+  , textPixelMouseWanted
+  , ProseVisItem(..)
+  , proseModeActive
+  , proseMetricsFor
+  , proseHideSyntaxFor
+  , proseLineVisualRows
+  , proseLineTotalHeight
+  , proseViewportItems
+  , proseViewportRows
+  , proseHitTest
+  , textFontLabel
   , dirTilePixels
   , rectsOverlap
   , dirCtxEntries
@@ -151,7 +174,7 @@ module Cmedit.Editor
   , docName
   , dirViewDisabledActions
   , handleDirViewKey
-    -- * Moving and copying files (plan 0049)
+    -- * Moving and copying files (plan 0050)
   , FileOpRun(..)
   , TileLook(..)
   , dirTileLook
@@ -168,7 +191,7 @@ module Cmedit.Editor
   , startFileOp
   , replacedDocIds
   , settleReplacedDocs
-    -- * File transfer over the tty (kitty, plan 0050)
+    -- * File transfer over the tty (kitty, plan 0051)
   , xferAvailable
   , xferNeedsKitty
   , setXferCaps
@@ -1608,7 +1631,7 @@ entriesFor ed mi
 -- and the Edit menu's "Delete" unless there is a selection.
 pruneEntries :: Editor -> [MenuEntry] -> [MenuEntry]
 pruneEntries ed = map (coupleRelabel ed . relabelEntry ed)
-                    . dropDirView . dropFolderView
+                    . dropDirView . dropFolderView . dropGraphicsMode . dropProseMode
                     . dropRevert . dropCloseFolder . dropSaveAll . dropImageFind . dropDelete
                     . dropNextProblem . dropLineOps . dropFileProps . dropToggles . dropTV
                     . dropEditImage . dropImageEditActions . dropPictureText . dropTerm . dropCsvReadOnly
@@ -1622,10 +1645,21 @@ pruneEntries ed = map (coupleRelabel ed . relabelEntry ed)
       | edGfxCaps ed = dropFollow es
       | otherwise = dropFollow (filter (\case MEItem _ _ MAFolderView -> False; _ -> True) es)
     -- Follow Terminal Folder, and the folder view's order and layout (plan
-    -- 0049, section 4b), only mean something with a folder view in front.
+    -- 0050, section 4b), only mean something with a folder view in front.
     dropFollow es
       | isJust (edDirView ed) = es
       | otherwise = filter (\case MEItem _ _ a -> a /= MAFollowTerminal && a `notElem` folderViewActions; _ -> True) es
+    -- View > Full Graphics Mode only on Kitty terminals with known cell pixels.
+    dropGraphicsMode es
+      | edGfxKitty ed && isJust (edCellPx ed) = es
+      | otherwise = filter (\case MEItem _ _ MAToggleGraphicsMode -> False; _ -> True) es
+    -- View > Prose View only on Kitty/GUI plain-text documents.
+    dropProseMode es
+      | edGfxKitty ed && isJust (edCellPx ed)
+          && isNothing (edImage ed) && isNothing (edDirView ed)
+          && isNothing (edPager ed) && isNothing (edRtf ed)
+          && isNothing (edPdf ed) && isNothing (edCsv ed) = es
+      | otherwise = filter (\case MEItem _ _ MAToggleProseMode -> False; _ -> True) es
     -- A read-only table: nothing that writes a cell ('csvReadOnlyDisabled').
     dropCsvReadOnly es
       | csvReadOnly ed = tidySeps (filter (\case MEItem _ _ a -> a `notElem` csvReadOnlyDisabled; _ -> True) es)
@@ -1897,7 +1931,7 @@ relabelEntry ed e = case e of
   MEItem lbl _ MANewTerminal | not (edKittyKeys ed) -> MEItem lbl "" MANewTerminal
   -- A picture's Copy copies the picture (with its annotations).
   MEItem _ acc MACopy | bufferlessImage (edImage ed) -> MEItem "&Copy Image" acc MACopy
-  -- The folder view's Cut, Copy and Paste are files (plan 0049).
+  -- The folder view's Cut, Copy and Paste are files (plan 0050).
   MEItem _ acc MACut | isJust (edDirView ed) -> MEItem "Cu&t Files" acc MACut
   MEItem _ acc MACopy | isJust (edDirView ed) -> MEItem "&Copy Files" acc MACopy
   MEItem _ acc MAPaste | isJust (edDirView ed) -> MEItem "&Paste Files" acc MAPaste
@@ -1913,12 +1947,12 @@ relabelEntry ed e = case e of
   -- e-book's chapters.
   MEItem _ acc MAGoToLine | isJust (edSheets ed) ->
     MEItem "&Go to Sheet\x2026" acc MAGoToLine
-  -- The folder view's Go To is a typed path (plan 0049, section 3).
+  -- The folder view's Go To is a typed path (plan 0050, section 3).
   MEItem _ _ MAGoToLine | isJust (edDirView ed) ->
     MEItem "&Go to Folder\x2026" "Ctrl+L" MAGoToLine
   MEItem _ acc MAFollowTerminal ->
     MEItem (if followTermOn ed then "Fo&llow Terminal Folder: on" else "Fo&llow Terminal Folder: off") acc MAFollowTerminal
-  -- The folder view's order and layout (plan 0049, section 4b): the layout
+  -- The folder view's order and layout (plan 0050, section 4b): the layout
   -- row says what it switches to, the order in use its direction.
   -- (Ctrl+1 / Ctrl+2 reach us only under the kitty keyboard protocol)
   MEItem _ _ MAFolderLayout | Just dv <- edDirView ed, DV.dvDetails dv ->
@@ -1951,11 +1985,15 @@ relabelEntry ed e = case e of
     MEItem (T.pack ("&UTF-8 BOM: " ++ (if edEncoding ed == Utf8Bom then "on" else "off"))) acc MAToggleBom
   MEItem _ acc MAToggleTheme ->
     MEItem (T.pack ("The&me: " ++ themeLabel (cfgTheme (edConfig ed)) ++ "\x2026")) acc MAToggleTheme
+  MEItem _ acc MAToggleGraphicsMode ->
+    MEItem (T.pack ("Full &Graphics Mode: " ++ (if cfgTextRender (edConfig ed) then "on" else "off"))) acc MAToggleGraphicsMode
+  MEItem _ acc MAToggleProseMode ->
+    MEItem (T.pack ("Prose &View: " ++ (if cfgProseMode (edConfig ed) then "on" else "off"))) acc MAToggleProseMode
   _ -> e
   where inPanel = tpFocused (edTerm ed) && termShowing ed
         layoutKey k = T.pack (layoutKeyFor ed k)
 
--- | A layout shortcut's label (plan 0049, section 4b): Ctrl+1 and Ctrl+2
+-- | A layout shortcut's label (plan 0050, section 4b): Ctrl+1 and Ctrl+2
 -- are told from 1 and 2 only under the kitty keyboard protocol, so
 -- elsewhere the menus show none (as for Ctrl+Shift+`).
 layoutKeyFor :: Editor -> String -> String
@@ -2058,10 +2096,10 @@ runActionCore a ed0 =
      else if isJust (activeVec ed) && a `elem` svgPictureDisabled
        then noEff ed { edStatus = svgSourceNote }
      -- The folder view: nothing that addresses a buffer or a file's content.
-     -- Find is its search field; Cut, Copy and Paste are files (plan 0049);
+     -- Find is its search field; Cut, Copy and Paste are files (plan 0050);
      -- Select All marks every file and folder (never ".."), never the hidden buffer.
      else if a `elem` [MAFind, MACut, MACopy, MAPaste, MASelectAll, MAGoToLine] && isJust (edDirView ed) then dirFindCopy a ed
-     -- Alt+S (Sort by Column) is the folder view's next order (plan 0049, 4b).
+     -- Alt+S (Sort by Column) is the folder view's next order (plan 0050, 4b).
      else if a == MASortColumn && isJust (edDirView ed) then dirSortKey DV.dvCycleSort ed
      else if isJust (edDirView ed) && a `elem` dirViewDisabledActions
        then noEff ed { edStatus = "Not available in the folder view" }
@@ -2201,6 +2239,30 @@ runActionCore a ed0 =
        MAFolderSortDate -> dirSortKey (DV.dvSortBy' FolderSortDate) ed
        MAFolderSortSize -> dirSortKey (DV.dvSortBy' FolderSortSize) ed
        MAFolderSortType -> dirSortKey (DV.dvSortBy' FolderSortType) ed
+       MAToggleGraphicsMode ->
+         let on' = not (cfgTextRender (edConfig ed))
+             cfg' = (edConfig ed) { cfgTextRender = on' }
+             ed1 = ed { edConfig = cfg'
+                      , edTextZoom = if on' then edTextZoom ed else 0
+                      , edScrollPx = 0
+                      , edStatus = if on'
+                                     then T.pack ("Full graphics mode: on (" ++ textFontLabel (cfgTextFont cfg') ++ ")")
+                                     else "Full graphics mode: off (terminal cells)"
+                      }
+         in noEff (ensureVisible ed1)
+       MAToggleProseMode ->
+         let on' = not (cfgProseMode (edConfig ed))
+             cfg' = (edConfig ed)
+                      { cfgProseMode  = on'
+                      , cfgTextRender = if on' then True else cfgTextRender (edConfig ed)
+                      }
+             ed1 = ed { edConfig = cfg'
+                      , edScrollPx = 0
+                      , edStatus = if on'
+                                     then "Prose view: on (proportional CMeDit Fine)"
+                                     else "Prose view: off (monospace)"
+                      }
+         in noEff (ensureVisible ed1)
        MASwitchFile k ->
          let target = case drop k (allOpenDocs ed) of
                (d : _) -> pushNavIfFar (docPath d) (docCursorPos d) ed
@@ -2301,7 +2363,7 @@ applySettingRow k v ed = case k of
   -- The driver's next frame starts (or stops asking for) the status.
   23 -> let ed1 = upd (\c -> c { cfgFolderGit = on }) ed
         in if on then ed1 else clearGitMarks ed1
-  -- The folder view's layout and order (plan 0049, section 4b): read when a
+  -- The folder view's layout and order (plan 0050, section 4b): read when a
   -- folder view opens; views already open keep their own.
   24 -> upd (\c -> c { cfgFolderLayout = if on then FolderDetails else FolderGrid }) ed
   25 -> upd (\c -> c { cfgFolderSort = toEnum (max 0 (min 3 v)) }) ed
@@ -2504,10 +2566,10 @@ dispatchKey (KReply _) ed = noEff ed
 dispatchKey key ed
   | Just cm <- edCtxMenu ed = handleCtxMenuKey key cm ed
 -- A press on a folder-view tile owns the mouse until its release (a click,
--- or a drag of files to a folder: plan 0049); Esc cancels the drag.
+-- or a drag of files to a folder: plan 0050); Esc cancels the drag.
 dispatchKey key ed
   | Just fd <- edFileDrag ed = fileDragKey key fd ed
--- A transfer over the tty runs in the background (plan 0050): Esc in the
+-- A transfer over the tty runs in the background (plan 0051): Esc in the
 -- folder view or the explorer cancels it, unless something closer takes the
 -- Esc ('xferEscCancels': marks, a search or path field, a drag, a move or
 -- copy Esc stops first; it is also when the hint bar offers it, and a click
@@ -2716,6 +2778,10 @@ editKey key ed = case key of
   KCtrlChar '/' -> runAction MAToggleComment ed -- Kitty-protocol Ctrl+/
   KCtrlChar ']' -> runAction MAGoToBracket ed   -- jump to matching bracket
   KCtrlChar ' ' -> noEff (startComplete ed)     -- word completion popup
+  KCtrlChar '=' | textOverlayActive ed -> noEff (textZoomBy 1 ed)
+  KCtrlChar '+' | textOverlayActive ed -> noEff (textZoomBy 1 ed)
+  KCtrlChar '-' | textOverlayActive ed -> noEff (textZoomBy (-1) ed)
+  KCtrlChar '0' | textOverlayActive ed -> noEff (textZoomReset ed)
 
   -- Ctrl+Shift+F/H kept as aliases for terminals that pass them through; the
   -- primary bindings are F4/F6 below (many terminals grab Ctrl+Shift+letter).
@@ -2807,7 +2873,7 @@ editKey key ed = case key of
 
 handleAlt :: Char -> Editor -> (Editor, [Effect])
 -- Alt+Shift+letter arrives as the capital (legacy terminals send ESC and
--- the capital; 'Input.otherKey' maps kitty's the same way since plan 0049
+-- the capital; 'Input.otherKey' maps kitty's the same way since plan 0050
 -- section 4b). Only the folder view's Alt+Shift+S means something of its
 -- own; every other capital does what its letter does, as kitty's Alt+Shift
 -- combinations did before.
@@ -3527,11 +3593,18 @@ hScrollBarTo col ed = case hScrollBarInfo ed of
 
 handleMouse :: MouseEvent -> Editor -> Editor
 handleMouse me ed
+  -- Ctrl+wheel zooms text in Kitty graphical text mode.
+  | meButton me == MBWheelUp, modCtrl (meMods me), textOverlayActive ed   = textZoomBy 1 ed
+  | meButton me == MBWheelDown, modCtrl (meMods me), textOverlayActive ed = textZoomBy (-1) ed
   -- Shift+wheel (and true horizontal wheels) pan sideways; plain wheel scrolls.
   | meButton me == MBWheelUp, hasShift (meMods me)   = scrollCol (-6) ed
   | meButton me == MBWheelDown, hasShift (meMods me) = scrollCol 6 ed
   | meButton me == MBWheelLeft  = scrollCol (-6) ed
   | meButton me == MBWheelRight = scrollCol 6 ed
+  | meButton me == MBWheelUp, Just g <- textGfxGeom ed =
+      scrollTextPx (-(max 4 ((tggCh g * 3) `div` 2))) ed
+  | meButton me == MBWheelDown, Just g <- textGfxGeom ed =
+      scrollTextPx (max 4 ((tggCh g * 3) `div` 2)) ed
   | meButton me == MBWheelUp   = scrollLine (-3) ed
   | meButton me == MBWheelDown = scrollLine 3 ed
   | otherwise =
@@ -3542,8 +3615,17 @@ handleMouse me ed
           -- hand pointer); only touch the record when it actually changes.
           hu = urlAtMouse me ed
           ed' = if hu == edHoverUrl ed then ed else ed { edHoverUrl = hu }
-      in if row >= loTextTop lo && row < loTextTop lo + loTextHeight lo
-                  && col >= loTextLeft lo
+          inTextArea = case textGfxGeom ed' of
+            Just g | edTextZoom ed' /= 0 || edScrollPx ed' /= 0 ->
+              let (pxX, pxY) = fromMaybe
+                    (col * tggCellW g + tggCellW g `div` 2, row * tggCellH g + tggCellH g `div` 2)
+                    (mePx me)
+                  textLeftPx = tggVpLeftPx g + loGutter lo * tggCw g
+              in pxY >= tggVpTopPx g && pxY < tggVpTopPx g + tggVpHPx g
+                   && pxX >= textLeftPx && pxX < tggVpLeftPx g + tggVpWPx g
+            _ -> row >= loTextTop lo && row < loTextTop lo + loTextHeight lo
+                   && col >= loTextLeft lo
+      in if inTextArea
              then mouseText me lo ed'
              -- A drag-select released outside the text (past the bottom onto
              -- the status bar, in the gutter, over the explorer) still ends:
@@ -3556,19 +3638,36 @@ handleMouse me ed
 
 -- The buffer position (and display column) under a mouse event in the text
 -- area — shared by click/drag handling and Ctrl+Click go-to-definition.
+-- In Kitty graphical text mode with zoom or smooth sub-cell scroll, maps
+-- SGR-Pixels coordinates ('mePx') through 'textGfxGeom'.
 mouseBufPos :: MouseEvent -> Layout -> Editor -> (Pos, Int)
 mouseBufPos me lo ed
-  | edWordWrap ed =
-      let vrow = meRow me - loTextTop lo
-          d = max 0 (meCol me - loTextLeft lo)
-          (l, seg) = visualRowToLineSeg ed (edTop ed) vrow
-      in (posInSeg ed l seg d, d)
+  | proseModeActive ed, Just g <- textGfxGeom ed =
+      let (pxX, pxY) = fromMaybe
+            (meCol me * tggCellW g + tggCellW g `div` 2, meRow me * tggCellH g + tggCellH g `div` 2)
+            (mePx me)
+      in case proseHitTest ed pxX pxY of
+           Just p@(Pos _ c) -> (p, c)
+           Nothing          -> (edCursor ed, posCol (edCursor ed))
   | otherwise =
-      let line = edTop ed + (meRow me - loTextTop lo)
-          l = max 0 (min (lineCount (edBuffer ed) - 1) line)
-          d = max 0 (edLeft ed + (meCol me - loTextLeft lo))
-          c = displayToCol (tabWidthOf ed) d (getLine' l (edBuffer ed))
-      in (Pos l c, d)
+  let (vrow, vcol) = case textGfxGeom ed of
+        Just g | edTextZoom ed /= 0 || edScrollPx ed /= 0 || isJust (mePx me) ->
+          let (pxX, pxY) = fromMaybe
+                (meCol me * tggCellW g + tggCellW g `div` 2, meRow me * tggCellH g + tggCellH g `div` 2)
+                (mePx me)
+              textLeftPx = tggVpLeftPx g + loGutter lo * tggCw g
+              vr = max 0 ((pxY - tggVpTopPx g + edScrollPx ed) `div` max 1 (tggCh g))
+              vc = max 0 ((pxX - textLeftPx) `div` max 1 (tggCw g))
+          in (vr, vc)
+        _ -> (meRow me - loTextTop lo, max 0 (meCol me - loTextLeft lo))
+  in if edWordWrap ed
+       then let (l, seg) = visualRowToLineSeg ed (edTop ed) vrow
+            in (posInSeg ed l seg vcol, vcol)
+       else let line = edTop ed + vrow
+                l = max 0 (min (lineCount (edBuffer ed) - 1) line)
+                d = max 0 (edLeft ed + vcol)
+                c = displayToCol (tabWidthOf ed) d (getLine' l (edBuffer ed))
+            in (Pos l c, d)
 
 -- | The http(s) URL under a mouse position in the text area, if any: the
 -- cell maps to a buffer position exactly where a click would land, then the
@@ -4024,7 +4123,7 @@ handleExplorerKey key ed = case edExplorer ed of
          -- Shift+F10: the selected row's context menu, from the keyboard.
          KFn 10 m | modShift m -> noEff (explorerCtxAtSel br ed)
          KDelete _       -> noEff (explorerDeletePrompt ed)
-         -- Files to and from the file clipboard (plan 0049), shared with the
+         -- Files to and from the file clipboard (plan 0050), shared with the
          -- folder view.
          KCtrlChar c | c `elem` ("xcv" :: String) -> explorerClipKey c ed
          KChar '.'       -> upd (Br.toggleHidden br)
@@ -4340,7 +4439,7 @@ ctxEntriesFor ed n
 
 -- | The rows that stop background file work, at the top of the explorer's
 -- and the folder view's menus while it runs, then a separator: Cancel Move
--- or Copy (plan 0049) and Cancel Transfer (plan 0050). Each names Esc only
+-- or Copy (plan 0050) and Cancel Transfer (plan 0051). Each names Esc only
 -- when Esc would stop it: a move or copy goes first, so with both running
 -- the transfer's row has no key until the run is stopping
 -- ('xferEscCancels').
@@ -4382,7 +4481,7 @@ handleCtxMenuKey key cm ed = case key of
   KEnd _         -> noEff (put (last (0 : items)))
   KEnter         -> activate (cxSel cm)
   -- a breadcrumb list: Left and Right open the next separator's along the
-  -- path (plan 0049, section 3)
+  -- path (plan 0050, section 3)
   KArrow DLeft _ | Just cd <- cxDrop cm, cdSep cd > 0 -> openCrumbDrop (cdSep cd - 1) closed
   KArrow DRight _ | Just cd <- cxDrop cm, Just dv <- edDirView ed
                   , cdSep cd + 1 < length (dirCrumbs ed dv) -> openCrumbDrop (cdSep cd + 1) closed
@@ -4510,7 +4609,7 @@ runCtxAction act ed = case (edExplorer ed, explorerSelectedNode ed) of
 -- "Cmedit.EditorDoc" ('openFolderView', 'dirViewGo', 'dirViewLoaded').
 
 ------------------------------------------------------------------------------
--- The folder view's order, layout and totals (plan 0049, section 4b). The
+-- The folder view's order, layout and totals (plan 0050, section 4b). The
 -- order and the columns are "Cmedit.DirView"'s; here are the keys, menus
 -- and status that drive them.
 
@@ -4587,7 +4686,7 @@ rectsOverlap (r1, c1, w1, h1) (r2, c2, w2, h2) =
 dirOccluders :: Editor -> [(Int, Int, Int, Int)]
 dirOccluders ed = menuOccluders ed ++ qlOcc
   where
-    -- Quick Look's panel covers the grid (plan 0049, section 4a): the tiles
+    -- Quick Look's panel covers the grid (plan 0050, section 4a): the tiles
     -- under it go, like those under a cell menu, and come back on close
     qlOcc = case activeQuickLook ed of
       Just _ -> let g = quickLookGeom ed in [ (qgRow g, qgCol g, qgW g, qgH g) | qgW g > 0, qgH g > 0 ]
@@ -4622,6 +4721,34 @@ menuOccluders ed = ctxOcc ++ dropOcc ++ candOcc
 -- graphics this frame (rather than falling back to cell glyph + terminal
 -- text)? Shared by "Cmedit.Render" and "Cmedit.DirOverlay" so a tile is never
 -- both blank-for-pixels and unplaced.
+-- | Cell rectangles @(row, col, width, height)@ of partial popups currently
+-- drawn over the plain-text editor (context menu, menu-bar dropdown,
+-- autocomplete popup). "Cmedit.TextOverlay" unplaces strips on rows
+-- overlapping any of these while keeping their images resident in Kitty.
+textOccluders :: Editor -> [(Int, Int, Int, Int)]
+textOccluders ed = ctxOcc ++ dropOcc ++ compOcc
+  where
+    (rows, cols) = edSize ed
+    clip (y0, x0, w0, h0) =
+      let r0 = max 0 y0; c0 = max 0 x0
+          r1 = min rows (y0 + h0); c1 = min cols (x0 + w0)
+      in [ (r0, c0, c1 - c0, r1 - r0) | r1 > r0 && c1 > c0 ]
+    ctxOcc = case edCtxMenu ed of
+      Just cm ->
+        let (y0, x0, h, innerW) = ctxMenuGeom ed cm
+        in clip (y0, x0, innerW + 2, h)
+      Nothing -> []
+    dropOcc
+      | edFocus ed == FMenu && msOpen (edMenu ed) =
+          let (y0, x0, h, innerW) = dropdownGeom ed
+          in clip (y0, x0, innerW + 2, h)
+      | otherwise = []
+    compOcc
+      | edFocus ed == FEdit, Just cp <- edComplete ed =
+          let (y, x, h, w) = completeGeom ed cp
+          in clip (y, x, w, h)
+      | otherwise = []
+
 dirTilePixels :: Editor -> (Int, Int, Int, Int) -> Bool
 dirTilePixels ed =
   let !active = dirOverlayActive ed
@@ -4764,7 +4891,7 @@ handleDirViewKey key dv ed
       KChar ' '       -> quickLookOpen dv ed
       KChar c         -> typeAheadKey c dv ed
       KCtrlChar c | c `elem` ("xcv" :: String) -> dirClipKey c dv ed
-      -- the grid and the details list (plan 0049, section 4b)
+      -- the grid and the details list (plan 0050, section 4b)
       KCtrlChar '1'    -> dirSetLayout FolderGrid ed
       KCtrlChar '2'    -> dirSetLayout FolderDetails ed
       KCtrlChar _      -> handleEditKey key ed
@@ -4784,7 +4911,7 @@ handleDirViewKey key dv ed
     extTo i = putSync (DV.dvSelectRange i dv)
 
 ------------------------------------------------------------------------------
--- Quick Look (plan 0049, section 4a). The model and geometry are
+-- Quick Look (plan 0050, section 4a). The model and geometry are
 -- "Cmedit.QuickLook"; the driver makes the preview ("Cmedit.Preview") from
 -- 'quickLookWant' and folds it in with 'quickLookLanded'.
 
@@ -4807,7 +4934,7 @@ quickLookClose ed = ed { edQuickLook = Nothing }
 -- follows ('quickLookStep'); PgUp/PgDn turn a PDF's pages; Enter opens the
 -- file (closing the preview). Any other key closes it and does what it
 -- does in the grid: so Alt+S / Alt+Shift+S (sort) and Ctrl+1 / Ctrl+2 (the
--- layout, plan 0049 section 4b) close it and act, the same rule as F5,
+-- layout, plan 0050 section 4b) close it and act, the same rule as F5,
 -- Ctrl+A or Delete. (The View menu's and the empty area's entries act
 -- under an open panel, as a menu over it leaves it be; the preview keeps
 -- its file, which a re-sort keeps selected.) A key that opens the menu bar
@@ -4818,7 +4945,7 @@ quickLookKey key ql dv ed = case key of
   KMouse me -> quickLookMouse me ql dv ed
   KEsc -> noEff (quickLookClose ed)
   -- (a space in the middle of a type-ahead is part of the name, as in the
-  -- grid: plan 0049, sections 4a and 5 together)
+  -- grid: plan 0050, sections 4a and 5 together)
   KChar ' ' | isJust (activeTypeAhead ed) -> step
             | otherwise -> noEff (quickLookClose ed)
   KEnter -> dirActivate dv (quickLookClose ed)
@@ -4884,7 +5011,7 @@ quickLookPixels ed = do
   pure p
 
 ------------------------------------------------------------------------------
--- Naming in place (plan 0049, section 5). The field model and the name rules
+-- Naming in place (plan 0050, section 5). The field model and the name rules
 -- are "Cmedit.InlineEdit"; the driver renames or creates on commit
 -- ('EffInlineCommit') and answers with 'inlineCommitted' or 'inlineRefused'.
 
@@ -5110,7 +5237,7 @@ inlineStep ed = case edInline ed of
                                              else "Not renamed: the folder view moved on" }
 
 ------------------------------------------------------------------------------
--- Type-ahead (plan 0049, section 5): letters typed in quick succession go to
+-- Type-ahead (plan 0050, section 5): letters typed in quick succession go to
 -- the first name starting with them; the counts line shows what was typed
 -- until 'typeAheadUs' passes without a key (the driver's kept timer calls
 -- 'typeAheadExpire').
@@ -5147,7 +5274,7 @@ endsTypeAhead k = case k of
   _ -> True
 
 ------------------------------------------------------------------------------
--- Git status badges (plan 0049, section 5): the driver runs @git status@
+-- Git status badges (plan 0050, section 5): the driver runs @git status@
 -- for the folder in front ("Cmedit.GitStatus") and folds the answer in.
 
 -- | A status for @path@ landed: every folder view showing it takes it.
@@ -5259,7 +5386,7 @@ dirSearchOpen dv ed = case dvSearch dv of
     in ( ed { edQuickGen = gen, edDirView = Just (DV.dvSearchStart gen dv), edStatus = "" }
        , [EffQuickOpen gen (dvPath dv)] )
 
--- | Keys while the path field shows (plan 0049, section 3). Typing edits
+-- | Keys while the path field shows (plan 0050, section 3). Typing edits
 -- it; Tab completes (a second Tab lists the matches, more Tabs or the
 -- arrows pick one); Enter goes where it leads; Esc closes the list, then
 -- the field. The arrows move the caret unless the list shows.
@@ -5365,7 +5492,7 @@ dirViewMouse me dv ed
   | meButton me == MBWheelUp   = noEff ed { edDirView = Just (DV.dvScrollBy g (-1) dv) }
   | meButton me == MBWheelDown = noEff ed { edDirView = Just (DV.dvScrollBy g 1 dv) }
   | not (mePressed me) || meDrag me = noEff ed
-  -- The path field's candidate list (plan 0049, section 3): a click puts
+  -- The path field's candidate list (plan 0050, section 3): a click puts
   -- the candidate in the field, a double click goes there.
   | Just pf <- dvPathField dv, not (null (pfCands pf)), Just k <- candAt pf =
       if meButton me == MBLeft
@@ -5393,7 +5520,7 @@ dirViewMouse me dv ed
   -- A press anywhere else closes the path field (and does what it does).
   | Just _ <- dvPathField dv, meButton me `elem` [MBLeft, MBRight] =
       dirViewMouse me (dv { dvPathField = Nothing }) (closePathField ed)
-  -- The details list's column headers sort (plan 0049, section 4b): another
+  -- The details list's column headers sort (plan 0050, section 4b): another
   -- column in its natural direction, the same one reversed.
   | DV.grDetails g, meRow me == DV.detailsHeaderRow g, meButton me == MBLeft =
       case DV.detailColAt (DV.detailColsFor dv g) (meCol me) >>= DV.colSort of
@@ -5408,7 +5535,7 @@ dirViewMouse me dv ed
            -- Ctrl+click toggles a mark; Shift+click selects a range from the
            -- anchor; a plain click clears marks and selects one tile; a plain
            -- double-click on the selected tile opens it. Every press but a
-           -- double click may also become a drag of files (plan 0049): of the
+           -- double click may also become a drag of files (plan 0050): of the
            -- marked set when the pressed tile is marked, else of that tile
            -- (the parent tile is never dragged). What a click does to the
            -- marks waits for the release when the press could still drag the
@@ -5522,7 +5649,7 @@ dirCtxEntries ed dv onTile
           , CtxSep ] ++ viewItems ++ xferGroup ed False (Just "Upload Here\x2026") ++
           [ CtxItem "Copy Path" "" CxCopyPath ] ++ termItems True
   where
-    -- (plan 0049, section 3) a terminal in this folder (or the tile's), and
+    -- (plan 0050, section 3) a terminal in this folder (or the tile's), and
     -- the switch that makes the folder view follow the terminal's cd
     termItems folderMenu =
       [ CtxSep | tpAvailable (edTerm ed) ] ++
@@ -5532,20 +5659,20 @@ dirCtxEntries ed dv onTile
     copyItems = [ CtxItem "Copy Path" "" CxCopyPath
                 , CtxItem "Copy Relative Path" "" CxCopyRelPath ]
     hasClip = isJust (edFileClip ed)
-    -- Cut and Copy put the files on the file clipboard (plan 0049); Paste
+    -- Cut and Copy put the files on the file clipboard (plan 0050); Paste
     -- shows only when it holds something.
     clipItems = [ CtxItem "Cut" "Ctrl+X" CxFileCut
                 , CtxItem "Copy" "Ctrl+C" CxFileCopy ]
     pasteHere = [ CtxItem "Paste" "Ctrl+V" CxFilePaste | hasClip ]
     pasteInto = [ CtxItem "Paste into Folder" "" CxFilePasteInto | hasClip ]
     cancelItems = workCancelItems ed
-    -- named in place (plan 0049, section 5); a folder tile's own menu keeps
+    -- named in place (plan 0050, section 5); a folder tile's own menu keeps
     -- the dialog, which creates inside that folder. Ctrl+Shift+N reaches
     -- us apart from Ctrl+N only through the kitty keyboard protocol, so the
     -- shortcut is shown only when the terminal speaks it.
     newItems = [ CtxItem "New File" "Ins" CxNewFile
                , CtxItem "New Folder" (if edKittyKeys ed then "Ctrl+Shift+N" else "") CxNewFolder ]
-    -- (plan 0049, section 4b; no submenus: a flat group, the order in use
+    -- (plan 0050, section 4b; no submenus: a flat group, the order in use
     -- showing its direction, picking it again reverses it)
     viewItems =
       [ if DV.dvDetails dv then CtxItem "Grid View" (T.pack (layoutKeyFor ed "Ctrl+1")) (CxAction MAFolderLayout)
@@ -5557,7 +5684,7 @@ dirCtxEntries ed dv onTile
          , CtxSep ]
 
 ------------------------------------------------------------------------------
--- File transfer over the tty (kitty's OSC 5113, plan 0050). The sessions run
+-- File transfer over the tty (kitty's OSC 5113, plan 0051). The sessions run
 -- in the driver ("Cmedit.XferEngine"); the hub has the menu rows, the
 -- dialogs, Esc, the paste of dropped files and the driver's callbacks.
 
@@ -5782,7 +5909,7 @@ runDirCtxAction act dv ed0 =
        _             -> noEff ed
 
 ------------------------------------------------------------------------------
--- Moving and copying files (plan 0049): the file clipboard, paste, the clash
+-- Moving and copying files (plan 0050): the file clipboard, paste, the clash
 -- dialog, the background run's progress and result, and drag and drop. The
 -- rules are "Cmedit.FileOps"; the IO is "Cmedit.FileCopy", run by the driver.
 
@@ -5953,8 +6080,8 @@ fileOpFinished gen msg ed = case edFileOp ed of
                       in (openDialog d ed1) { edOpsFromDir = edFocus ed1 == FEdit, edStatus = "" }
   _ -> ed
 
--- | The quit gate for background file work: a move or copy (plan 0049)
--- and a transfer over the tty (plan 0050, unless already cancelling). One
+-- | The quit gate for background file work: a move or copy (plan 0050)
+-- and a transfer over the tty (plan 0051, unless already cancelling). One
 -- question covers whichever run, or both; then the terminals' gate. The
 -- driver's exit waits for a stopped run ('App.stopFileOp'), so a Replace in
 -- flight puts the original back, and for the transfer's cancel to be

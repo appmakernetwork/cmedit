@@ -19,7 +19,7 @@ module Cmedit.DirView
   , DirSearch(..)
   , newDirView
   , dirLoaded
-    -- * Sorting, details and totals (plan 0049, section 4b)
+    -- * Sorting, details and totals (plan 0050, section 4b)
   , ListItem(..)
   , dirLoadedItems
   , dvApplyPrefs
@@ -88,10 +88,10 @@ module Cmedit.DirView
   , dvClearMarks
   , dvSelectPaths
   , dvSelectionPaths
-    -- * Moving files (plan 0049)
+    -- * Moving files (plan 0050)
   , dvScrollTop
   , dvRetarget
-    -- * Inline rename and git badges (plan 0049, section 5)
+    -- * Inline rename and git badges (plan 0050, section 5)
   , dvAddPhantom
   , dvDropPhantom
   , dvIsPhantom
@@ -199,10 +199,10 @@ data DirView = DirView
   , dvMarks      :: !(Set FilePath)     -- ^ Marked entry paths for multi-select (never contains the parent ".." tile).
   , dvAnchor     :: !(Maybe Int)        -- ^ Anchor tile index for Shift+arrow / Shift+click range selection.
   , dvKeepTop    :: !(Maybe Int)        -- ^ The tile row to scroll to when the pending listing lands (Back and Forward restore it).
-  , dvPathField  :: !(Maybe PathField)  -- ^ The typed path (Ctrl+L), showing in place of the breadcrumbs (plan 0049, section 3).
-  , dvPhantom    :: !(Maybe DirEntry)   -- ^ A new file or folder being named in place: a tile for something not created yet (plan 0049, section 5).
-  , dvGit        :: !(Maybe GitMarks)   -- ^ The folder's git status badges, when it is in a work tree (plan 0049, section 5).
-  , dvSortBy     :: !FolderSort         -- ^ The listing's order (plan 0049, section 4b); search hits keep their relevance order.
+  , dvPathField  :: !(Maybe PathField)  -- ^ The typed path (Ctrl+L), showing in place of the breadcrumbs (plan 0050, section 3).
+  , dvPhantom    :: !(Maybe DirEntry)   -- ^ A new file or folder being named in place: a tile for something not created yet (plan 0050, section 5).
+  , dvGit        :: !(Maybe GitMarks)   -- ^ The folder's git status badges, when it is in a work tree (plan 0050, section 5).
+  , dvSortBy     :: !FolderSort         -- ^ The listing's order (plan 0050, section 4b); search hits keep their relevance order.
   , dvSortDesc   :: !Bool               -- ^ Reversed: Z to A, newest, largest first.
   , dvDirsFirst  :: !Bool               -- ^ Folders before files, in either direction.
   , dvLayout     :: !FolderLayout       -- ^ The grid of tiles or the details list.
@@ -210,7 +210,7 @@ data DirView = DirView
   , dvMarkTotals :: !MarkTotals         -- ^ What the marks add up to, kept with them ('withTotals'): the status bar reads it every frame.
   } deriving (Eq, Show)
 
--- | The marked entries' totals (plan 0049, section 4b), maintained by every
+-- | The marked entries' totals (plan 0050, section 4b), maintained by every
 -- update of the marks or of what is shown ('withTotals', from
 -- 'collapseMarks' and 'normalizeMarks'), never walked per frame: with
 -- 20 000 files marked that walk cost 65 ms a frame.
@@ -294,7 +294,7 @@ dvGoRestore path keep top dv =
 dirLoaded :: FilePath -> [(FilePath, Bool, Maybe Integer)] -> DirView -> DirView
 dirLoaded path raw = dirLoadedItems path Nothing [ ListItem p d sz Nothing 0 | (p, d, sz) <- raw ]
 
--- | 'dirLoaded' with each entry's date (the driver's listing, plan 0049
+-- | 'dirLoaded' with each entry's date (the driver's listing, plan 0050
 -- section 4b) and the local date it was read on. Which entries a folder too
 -- big to show keeps is decided in name order, so a re-sort never changes
 -- what is listed; they are then put in the view's order ('dvSortBy').
@@ -353,7 +353,7 @@ dvShown dv = case dvSearch dv of
 -- A new item being named sits where it will land: after the parent tile,
 -- in the view's order ('sortKey': name, date, size or type, either way
 -- round, folders first or not; by date it is the newest, by size an empty
--- file). Plan 0049, sections 4b and 5 together.
+-- file). Plan 0050, sections 4b and 5 together.
 --
 -- The listing is always in the view's order (listed sorted, 'dvResort'
 -- on a change of order; the hidden-files filter keeps the order), so the
@@ -419,7 +419,7 @@ data Grid = Grid
   , grIconW    :: !Int    -- ^ The picture's box, cells.
   , grIconH    :: !Int
   , grCellPx   :: !(Int, Int)
-  , grDetails  :: !Bool   -- ^ The details list (plan 0049, section 4b): one entry per row, a single column.
+  , grDetails  :: !Bool   -- ^ The details list (plan 0050, section 4b): one entry per row, a single column.
   } deriving (Eq, Show)
 
 -- | The grid for a view in an area, given the cell size in pixels (a guess
@@ -538,7 +538,7 @@ dvTypeAhead c dv =
        (i : _) | n > 0 -> dv { dvSel = i }
        _ -> dv
 
--- | Type-ahead with what has been typed so far (plan 0049, section 5): the
+-- | Type-ahead with what has been typed so far (plan 0050, section 5): the
 -- first tile, from the selection on (wrapping), whose name starts with it,
 -- ignoring case. The same letter typed again and again steps through the
 -- names starting with it, as one letter does. 'Nothing' when no name
@@ -745,7 +745,7 @@ dvSelectionPaths dv = case dvMarkedEntries dv of
   [] -> [ dePath e | Just e <- [dvSelected dv], not (deParent e) ]
 
 ------------------------------------------------------------------------------
--- Moving files (plan 0049)
+-- Moving files (plan 0050)
 
 -- | Scroll by @d@ tile rows without moving the selection (a drag's
 -- auto-scroll: the dragged tile stays selected wherever it scrolls to).
@@ -768,7 +768,7 @@ dvRetarget old new dv =
           in dv { dvPath = path', dvEntries = ents, dvMarks = S.map rew (dvMarks dv), dvSeq = dvSeq dv + 1 }
 
 ------------------------------------------------------------------------------
--- Inline rename and git badges (plan 0049, section 5)
+-- Inline rename and git badges (plan 0050, section 5)
 
 -- | Show a placeholder tile for a new file or folder named @name@ (not
 -- created yet: committing its name creates it), selected, marks cleared.
@@ -1107,7 +1107,7 @@ takeBy m w s = go 1
          | otherwise = go (k + 1)
 
 ------------------------------------------------------------------------------
--- Sorting, the details list and totals (plan 0049, section 4b)
+-- Sorting, the details list and totals (plan 0050, section 4b)
 
 -- | Natural, case-insensitive order: runs of ASCII digits compare by value
 -- ("file2" before "file10", "a01" beside "a1"), everything else by the

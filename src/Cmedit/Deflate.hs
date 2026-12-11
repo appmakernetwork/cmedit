@@ -73,7 +73,7 @@ zlibCompressFast src
     n = BS.length src
 
 -- | One piece of a zlib stream written incrementally (kitty's file transfer,
--- plan 0050): @src@ as a single /non-final/ DEFLATE block followed by an
+-- plan 0051): @src@ as a single /non-final/ DEFLATE block followed by an
 -- empty stored block (a sync flush), so the output ends on a byte boundary
 -- and the next piece, or the caller's final block, follows it directly. No
 -- zlib header or Adler-32: the caller frames the stream

@@ -3,13 +3,14 @@
 module Main (main) where
 
 import Control.Monad (when)
+import Data.List (isPrefixOf)
 import GHC.IO.Encoding (setLocaleEncoding)
 import System.Environment (getArgs, getProgName, lookupEnv)
 import System.Exit (ExitCode(..), exitFailure, exitSuccess, exitWith)
 import System.IO
 import Text.Read (readMaybe)
 
-import Cmedit.App (run, convertFiles)
+import Cmedit.App (run, runGui, convertFiles)
 import Cmedit.CtlClient (runClient)
 import Cmedit.TermCouple (parseClientArgs)
 import Cmedit.ConfigFile (Config(..), loadConfigFile)
@@ -23,6 +24,7 @@ data Options = Options
   , optStats    :: Bool
   , optConvert  :: Bool   -- ^ Force conversion even when stdout is a terminal.
   , optRestore  :: Bool   -- ^ Reopen the last session (folder + files), whatever else is named.
+  , optGui      :: Bool   -- ^ Launch in an optional native Wayland/X11/Win32 window.
   , optSheet    :: Int    -- ^ Which sheet of a workbook to convert (1-based).
   , optHelp     :: Bool
   , optVersion  :: Bool
@@ -37,6 +39,7 @@ baseOptions cfg = Options
   , optStats    = False
   , optConvert  = False
   , optRestore  = False
+  , optGui      = False
   , optSheet    = 1
   , optHelp     = False
   , optVersion  = False
@@ -76,16 +79,20 @@ main = do
       | optHelp opts    -> putStr helpString >> exitSuccess
       | optVersion opts -> putStrLn versionString >> exitSuccess
       | otherwise       -> do
-          -- The editor draws on stdout, so a redirected stdout cannot mean
-          -- "open the editor" — it can only mean "give me the text". No flag
-          -- is needed for `cmedit paper.pdf > paper.txt` to do the obvious
-          -- thing; --convert is for forcing it at a terminal.
-          tty <- hIsTerminalDevice stdout
           let files = reverse (optFiles opts)
-          if optConvert opts || not tty
-            then convert opts files
-            else run (optConfig opts) cfgWarns files
-                     (optReadOnly opts) (optStats opts) (optRestore opts)
+          if optGui opts
+            then runGui (optConfig opts) cfgWarns files
+                        (optReadOnly opts) (optStats opts) (optRestore opts)
+            else do
+              -- The editor draws on stdout, so a redirected stdout cannot mean
+              -- "open the editor" — it can only mean "give me the text". No flag
+              -- is needed for `cmedit paper.pdf > paper.txt` to do the obvious
+              -- thing; --convert is for forcing it at a terminal.
+              tty <- hIsTerminalDevice stdout
+              if optConvert opts || not tty
+                then convert opts files
+                else run (optConfig opts) cfgWarns files
+                         (optReadOnly opts) (optStats opts) (optRestore opts)
 
 -- Command-line conversion: the text on stdout, a line about it on stderr.
 convert :: Options -> [FilePath] -> IO ()
@@ -114,6 +121,15 @@ parseArgs (a : rest) o = case a of
   "--stats-on-exit" -> parseArgs rest o { optStats = True }
   "--convert" -> parseArgs rest o { optConvert = True }
   "--restore" -> parseArgs rest o { optRestore = True }
+  "--gui" -> parseArgs rest o { optGui = True }
+  "--prose" -> parseArgs rest o { optConfig = (optConfig o) { cfgProseMode = True, cfgTextRender = True } }
+  "--no-prose" -> parseArgs rest o { optConfig = (optConfig o) { cfgProseMode = False } }
+  "--text-render=kitty" -> parseArgs rest o { optConfig = (optConfig o) { cfgTextRender = True } }
+  "--text-render=terminal" -> parseArgs rest o { optConfig = (optConfig o) { cfgTextRender = False } }
+  "--text-render" -> takeTextRender rest o
+  "--text-font" -> takeTextFont rest o
+  _ | "--text-font=" `isPrefixOf` a ->
+        takeTextFont (drop 12 a : rest) o
   -- the terminal panel's client options mean nothing to a standalone editor
   -- (which returns when it quits anyway)
   "--wait"  -> parseArgs rest o
@@ -137,3 +153,16 @@ takeTabWidth [] o = o { optError = Just "--tab-width requires an argument" }
 takeTabWidth (n : rest) o = case readMaybe n of
   Just w | w >= 1 && w <= 16 -> parseArgs rest o { optConfig = (optConfig o) { cfgTabWidth = w } }
   _ -> o { optError = Just "--tab-width expects a number between 1 and 16" }
+
+takeTextRender :: [String] -> Options -> Options
+takeTextRender [] o = o { optError = Just "--text-render requires 'kitty' or 'terminal'" }
+takeTextRender (v : rest) o = case v of
+  "kitty"    -> parseArgs rest o { optConfig = (optConfig o) { cfgTextRender = True } }
+  "terminal" -> parseArgs rest o { optConfig = (optConfig o) { cfgTextRender = False } }
+  _          -> o { optError = Just "--text-render expects 'kitty' or 'terminal'" }
+
+takeTextFont :: [String] -> Options -> Options
+takeTextFont [] o = o { optError = Just "--text-font requires a font name ('builtin', 'system', or family)" }
+takeTextFont (v : rest) o
+  | null v    = o { optError = Just "--text-font requires a non-empty font name" }
+  | otherwise = parseArgs rest o { optConfig = (optConfig o) { cfgTextFont = v } }

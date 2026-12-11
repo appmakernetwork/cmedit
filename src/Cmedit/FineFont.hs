@@ -1,65 +1,134 @@
 {-# OPTIONS_GHC -fno-spec-constr -fno-liberate-case #-}
+{-# LANGUAGE BangPatterns #-}
 -- | CMeDit Fine, the editor's own reading face (plan 0048), carried in the
--- binary ("Cmedit.FontFineData") and drawn with "Cmedit.Raster": the folder
--- view's labels are pictures of text set in it ("Cmedit.DirOverlay").
+-- binary ("Cmedit.FontFineData") and drawn with "Cmedit.Raster" /
+-- "Cmedit.GlyphCache": the folder view's labels and graphical context menus
+-- are pictures of text set in it ("Cmedit.DirOverlay").
 --
 -- Decisions that carry weight here:
 --
--- * __Parsed once, hinted once per size.__ 'fineFont' is a top-level value;
---   the hinted outlines for a pixel size are a lazy table per size and per
---   glyph ('fineHinted'), so a screenful of labels runs the font's setup
---   program once and each glyph's program once, however many labels are
---   drawn. Sizes are bounded ('maxLabelPpem'), so the tables are too.
+-- * __Parsed once; bounded, evictable mask cache per active size.__
+--   'fineFont' is a top-level value (~105 KiB). Rather than retaining
+--   unbounded top-level tables of hinted 'Path' lists across every pixel size,
+--   callers thread a 'FineCache' (owned by "Cmedit.DirOverlay"'s 'DirDrv' and
+--   cleared on wipe or leaving folder view). A 'FineCache' holds only the
+--   active @ppem@'s TrueType hinter state and a sparse strict 'IM.IntMap'
+--   keyed by GID of the 4 quarter-pixel 8-bit coverage masks actually drawn
+--   (shared via "Cmedit.GlyphCache", matching "Cmedit.Raster", baseline
+--   snapped to whole pixels), capped at 'maxFineCacheGlyphs' glyphs (~65 KiB
+--   for typical ASCII filenames, ~130 KiB worst case). Each unseen glyph is
+--   hinted once, all 4 phases are rasterised through a single shared
+--   'RasterCore.Env', and the intermediate 'Path' list is discarded
+--   immediately.
 --
 -- * __Layout is the caller's, measuring is here.__ A label is split and
 --   shortened by "Cmedit.DirView"'s 'Cmedit.DirView.splitLabelBy' with
 --   'labelWidth' as the measure, so the rules for where a name breaks are
 --   the same in cells and in pixels.
 --
+-- * __Menu backdrop separated from hover state.__ 'renderMenuBackdrop' draws
+--   the rounded card, soft drop shadow, separators, scroll arrows and 1px
+--   border once; 'renderMenuOverCached' copies that backdrop and composites
+--   the active selection pill and all text runs from 'FineCache', so hovering
+--   across rows never re-blurs the shadow.
+--
 -- * __A label the face cannot set is not drawn here.__ 'fineCovers' says
 --   whether every character has a glyph; the folder view keeps such a name
 --   as terminal text (the terminal's fonts and fallbacks cover far more).
 module Cmedit.FineFont
   ( fineFont
+  , fineBoldFont
+  , fineItalicFont
+  , fineBoldItalicFont
   , fineCovers
   , fineHinted
+  , FineCache(..)
+  , maxFineCacheGlyphs
+  , fineCacheSize
+  , Placed(..)
+  , cacheForPpem
+  , placeRunWithWidth
+  , collectMissingGids
+  , populateMissing
+  , populateMissingBold
+  , blitPlaced
+  , blitRoundedRect
+  , rowBaseline
   , labelPpem
   , labelWidth
+  , labelWidthW
   , maxLabelPpem
   , LabelLine(..)
   , LabelSpec(..)
   , maxLabelPixels
+  , labelDrawable
   , renderLabel
+  , renderLabelCached
   , MenuRow(..)
   , MenuSpec(..)
+  , MenuBackdropKey
+  , menuBackdropKey
+  , renderMenuBackdrop
+  , renderMenuOver
+  , renderMenuOverCached
   , maxMenuPixels
   , fitsPixelCap
   , blendRGB
   , renderMenu
-    -- * Text thumbnails (plan 0049, section 4a)
+    -- * Text thumbnails (plan 0050, section 4a)
   , renderMiniPage
   , miniPageRows
   ) where
 
+import Control.Monad (when)
+import Control.Monad.ST (runST)
 import qualified Data.ByteString as BS
+import qualified Data.ByteString.Internal as BI
+import qualified Data.ByteString.Unsafe as BU
 import qualified Data.IntMap.Strict as IM
-import Data.Array (Array, listArray, (!))
+import qualified Data.IntSet as IS
+import Data.List (foldl')
 import Data.Maybe (fromMaybe, isJust)
 import Data.Word (Word8)
+import Foreign.Marshal.Utils (copyBytes)
+import Foreign.Ptr (Ptr, castPtr)
 
 import Cmedit.Font
 import Cmedit.FontFineData (fineTTF)
-import Cmedit.Geom (Path, Pt(..), Rect(..), Seg(..), composeA, identityA, rectPath, scaleA, translateA)
+import Cmedit.FontFineStylesData (fineBoldTTF, fineItalicTTF, fineBoldItalicTTF)
+import Cmedit.Geom (Affine(..), Path, Pt(..), Rect(..), Seg(..), identityA, rectPath)
+import Cmedit.GlyphCache
+  ( GlyphPhases(..), blendRGB, blendSolidPx, blitGlyphMaskClipped, fillRGBA
+  , fitsPixelCap, pickPhase, rasterGlyphMaskST, snapQuarterPx )
 import Cmedit.Image (Image(..))
-import Cmedit.Raster (RenderOpts(..), defaultRenderOpts, renderScene)
+import Cmedit.Raster (RenderOpts(..), defaultBudget, defaultRenderOpts, renderScene)
+import Cmedit.RasterCore (newEnv)
 import Cmedit.Scene
 import Cmedit.VecView (imageRGBA)
 
--- | The face, or 'Nothing' if the embedded file did not parse (it always
--- does; the test suite checks).
+-- | The Regular face, or 'Nothing' if the embedded file did not parse (it
+-- always does; the test suite checks).
 fineFont :: Maybe Font
 fineFont = either (const Nothing) Just (parseFont fineTTF)
 {-# NOINLINE fineFont #-}
+
+-- | Embedded hand-rolled Bold face (@CMeDitFine-Bold.ttf@), inflated and
+-- parsed lazily on first use.
+fineBoldFont :: Maybe Font
+fineBoldFont = either (const Nothing) Just (parseFont fineBoldTTF)
+{-# NOINLINE fineBoldFont #-}
+
+-- | Embedded hand-rolled Italic face (@CMeDitFine-Italic.ttf@), inflated and
+-- parsed lazily on first use.
+fineItalicFont :: Maybe Font
+fineItalicFont = either (const Nothing) Just (parseFont fineItalicTTF)
+{-# NOINLINE fineItalicFont #-}
+
+-- | Embedded hand-rolled Bold Italic face (@CMeDitFine-BoldItalic.ttf@),
+-- inflated and parsed lazily on first use.
+fineBoldItalicFont :: Maybe Font
+fineBoldItalicFont = either (const Nothing) Just (parseFont fineBoldItalicTTF)
+{-# NOINLINE fineBoldItalicFont #-}
 
 -- | Every character of the string has a glyph in Fine.
 fineCovers :: String -> Bool
@@ -67,34 +136,230 @@ fineCovers s = case fineFont of
   Nothing -> False
   Just f -> all (\c -> c >= ' ' && isJust (glyphForChar f c)) s
 
--- | Label sizes drawn hinted from the per-size tables.
+-- | Maximum pixel size for labels.
 maxLabelPpem :: Int
 maxLabelPpem = 64
 
--- Per size: the hinter, and each glyph's hinted outline, lazily.
-hintTables :: IM.IntMap (Maybe (Array Int (Maybe Path)))
-hintTables = IM.fromList [ (p, table p) | p <- [6 .. maxLabelPpem] ]
-  where
-    table p = do
-      f <- fineFont
-      let s = fromIntegral p / fontUnitsPerEm f
-      h <- glyphHinter f s s
-      pure (listArray (0, fontNumGlyphs f - 1) [ h g | g <- [0 .. fontNumGlyphs f - 1] ])
-{-# NOINLINE hintTables #-}
-
--- | Fine's hinting ('glyphHinter'), through the shared tables at a whole
--- pixel size and directly at any other.
+-- | Fine's hinting ('glyphHinter') at scale @(sx, sy)@.
 fineHinted :: Double -> Double -> Maybe (Int -> Maybe Path)
-fineHinted sx sy = case fineFont of
-  Nothing -> Nothing
-  Just f ->
-    let ppem = sy * fontUnitsPerEm f
-        p = round ppem :: Int
-    in if sx == sy && abs (ppem - fromIntegral p) < 1e-6 && p >= 6 && p <= maxLabelPpem
-         then case IM.lookup p hintTables of
-                Just (Just arr) -> Just (\g -> if g >= 0 && g < fontNumGlyphs f then arr ! g else Nothing)
-                _ -> Nothing
-         else glyphHinter f sx sy
+fineHinted sx sy = fineFont >>= \f -> glyphHinter f sx sy
+
+------------------------------------------------------------------------------
+-- Bounded single-ppem glyph-mask cache
+
+-- | Maximum distinct glyphs retained across Regular + Bold in one 'FineCache'
+-- (~195 KiB worst case at HiDPI; covers printable ASCII in both weights).
+maxFineCacheGlyphs :: Int
+maxFineCacheGlyphs = 240
+
+-- | Bounded single-ppem cache of rasterised 8-bit glyph coverage masks for
+-- CMeDit Fine (Regular and lazily-initialised Bold). Holds only the active
+-- pixel size's hinter state (never the intermediate hinted 'Path' lists) and
+-- the glyphs actually drawn.
+data FineCache = FineCache
+  { fcPpem       :: !Int
+  , fcScale      :: !Double
+  , fcHinter     :: !(Maybe (Int -> Maybe Path))
+  , fcMasks      :: !(IM.IntMap GlyphPhases)
+  , fcBoldScale  :: !Double
+  , fcBoldHinter :: !(Maybe (Int -> Maybe Path))
+  , fcBoldMasks  :: !(IM.IntMap GlyphPhases)
+  }
+
+-- | Number of distinct glyphs currently held in a 'FineCache'.
+fineCacheSize :: FineCache -> Int
+fineCacheSize fc = IM.size (fcMasks fc) + IM.size (fcBoldMasks fc)
+
+-- Obtain or rebuild a 'FineCache' for @ppem@ (replacing any previous size).
+cacheForPpem :: Font -> Int -> Maybe FineCache -> FineCache
+cacheForPpem _ !ppem (Just fc) | fcPpem fc == ppem = fc
+cacheForPpem f !ppem _ =
+  let !s = fromIntegral ppem / fontUnitsPerEm f
+      !mh = glyphHinter f s s
+  in FineCache ppem s mh IM.empty 0 Nothing IM.empty
+
+-- Strict list of placed glyphs so cmap/kerning/advance are evaluated once per
+-- run rather than repeated across missing-mask check and blitting.
+data Placed = PNil | PCons !Int !Double !Placed
+
+placeRunWithWidth :: Font -> Int -> String -> (Placed, Double)
+placeRunWithWidth f !ppem = go 0 (-1)
+  where
+    !k = fromIntegral ppem / fontUnitsPerEm f
+    go !x _ [] = (PNil, x)
+    go !x !prev (c : cs) =
+      let !g = fromMaybe 0 (glyphForChar f c)
+          !kern = if prev < 0 then 0 else glyphKerning f prev g * k
+          !x' = x + kern
+          !nextX = x' + glyphAdvance f g * k
+          (rest, !endX) = go nextX g cs
+      in (PCons g x' rest, endX)
+
+-- Collect any GIDs from an already-placed run not present in @masks@.
+-- On a warm hit this allocates nothing.
+collectMissingGids :: IM.IntMap GlyphPhases -> Placed -> IS.IntSet -> IS.IntSet
+collectMissingGids masks = step
+  where
+    step PNil !s = s
+    step (PCons g _ rest) !s
+      | g <= 0 || IM.member g masks = step rest s
+      | otherwise = step rest (IS.insert g s)
+
+rasterFineBatch :: Font -> Double -> Maybe (Int -> Maybe Path) -> IS.IntSet -> [(Int, GlyphPhases)]
+rasterFineBatch f !s mHint missing = runST $ do
+  env <- newEnv defaultBudget
+  let go [] acc = pure acc
+      go (gid : rest) acc = do
+        let path = case mHint of
+              Just h  -> fromMaybe (glyphPath f gid) (h gid)
+              Nothing -> glyphPath f gid
+        !m0 <- rasterGlyphMaskST env (Affine s 0 0 (-s) 0.00 0) path
+        !m1 <- rasterGlyphMaskST env (Affine s 0 0 (-s) 0.25 0) path
+        !m2 <- rasterGlyphMaskST env (Affine s 0 0 (-s) 0.50 0) path
+        !m3 <- rasterGlyphMaskST env (Affine s 0 0 (-s) 0.75 0) path
+        go rest ((gid, GlyphPhases m0 m1 m2 m3) : acc)
+  go (IS.toList missing) []
+
+-- Hint each missing Regular GID once, rasterise all 4 quarter-pixel phases
+-- using one shared 'Env', and discard the intermediate 'Path' immediately.
+populateMissing :: Font -> FineCache -> IS.IntSet -> FineCache
+populateMissing f fc missing
+  | IS.null missing = fc
+  | otherwise =
+      let !newEntries = rasterFineBatch f (fcScale fc) (fcHinter fc) missing
+          !nNew = IS.size missing
+          !(baseReg, baseBold) =
+            if IM.size (fcMasks fc) + IM.size (fcBoldMasks fc) + nNew > maxFineCacheGlyphs
+              then if IM.size (fcBoldMasks fc) + nNew <= maxFineCacheGlyphs
+                     then (IM.empty, fcBoldMasks fc)
+                     else (IM.empty, IM.empty)
+              else (fcMasks fc, fcBoldMasks fc)
+          !masks' = foldl' (\m (gid, gp) -> IM.insert gid gp m) baseReg newEntries
+      in fc { fcMasks = masks', fcBoldMasks = baseBold }
+
+-- Lazily initialise the Bold hinter on first bold glyph and rasterise missing
+-- Bold GIDs into 'fcBoldMasks', keeping combined size within 'maxFineCacheGlyphs'.
+populateMissingBold :: Font -> FineCache -> IS.IntSet -> FineCache
+populateMissingBold fb fc missing
+  | IS.null missing = fc
+  | otherwise =
+      let !s = if fcBoldScale fc > 0
+                 then fcBoldScale fc
+                 else fromIntegral (fcPpem fc) / fontUnitsPerEm fb
+          mHint = if fcBoldScale fc > 0
+                    then fcBoldHinter fc
+                    else glyphHinter fb s s
+          !newEntries = rasterFineBatch fb s mHint missing
+          !nNew = IS.size missing
+          !(baseReg, baseBold) =
+            if IM.size (fcMasks fc) + IM.size (fcBoldMasks fc) + nNew > maxFineCacheGlyphs
+              then if IM.size (fcMasks fc) + nNew <= maxFineCacheGlyphs
+                     then (fcMasks fc, IM.empty)
+                     else (IM.empty, IM.empty)
+              else (fcMasks fc, fcBoldMasks fc)
+          !bMasks' = foldl' (\m (gid, gp) -> IM.insert gid gp m) baseBold newEntries
+      in fc { fcBoldScale = s, fcBoldHinter = mHint, fcMasks = baseReg, fcBoldMasks = bMasks' }
+
+------------------------------------------------------------------------------
+-- Direct RGBA compositing helpers
+
+-- Blit an already-placed run of glyphs onto @dst@ from @masks@.
+blitPlaced :: Ptr Word8 -> Int -> Int -> Int -> Int -> Int -> Int
+           -> IM.IntMap GlyphPhases -> Int -> Double -> Int
+           -> (Word8, Word8, Word8) -> Bool -> Placed -> IO ()
+blitPlaced dst !w !h !cx0 !cy0 !cx1 !cy1 masks !ppem !x0 !iy !rgb !bold placed = do
+  onePass 0
+  when bold $ onePass (max 0.5 (0.045 * fromIntegral ppem))
+  where
+    onePass !dx = go placed
+      where
+        go PNil = pure ()
+        go (PCons g x rest) = do
+          when (g > 0) $
+            case IM.lookup g masks of
+              Just gp -> do
+                let (!ix, !px) = snapQuarterPx (x0 + x + dx)
+                    gm = pickPhase gp px
+                blitGlyphMaskClipped dst w h cx0 cy0 cx1 cy1 gm ix iy rgb
+              Nothing -> pure ()
+          go rest
+
+-- Blit an anti-aliased solid rounded rectangle directly onto @dst@, clipped
+-- to @[cx0, cx1) x [cy0, cy1)@. Exact area on straight edges and interior,
+-- 8x8 supersampling on the four small corner boxes.
+blitRoundedRect :: Ptr Word8 -> Int -> Int -> Int -> Int -> Int -> Int
+                -> Double -> Double -> Double -> Double -> Double -> (Word8, Word8, Word8) -> IO ()
+blitRoundedRect dst !w !h !cx0 !cy0 !cx1 !cy1 !rx0 !ry0 !rw !rh !r0 (!r8, !g8, !b8) = do
+  let !rx1 = rx0 + rw
+      !ry1 = ry0 + rh
+      !rad = max 0 (min r0 (min (rw * 0.5) (rh * 0.5)))
+      !rad2 = rad * rad
+      !x0 = max (max 0 cx0) (floor rx0)
+      !x1 = min (min w cx1) (ceiling rx1)
+      !y0 = max (max 0 cy0) (floor ry0)
+      !y1 = min (min h cy1) (ceiling ry1)
+      !inX0 = rx0 + rad
+      !inX1 = rx1 - rad
+      !inY0 = ry0 + rad
+      !inY1 = ry1 - rad
+      !sr = fromIntegral r8 :: Int
+      !sg = fromIntegral g8 :: Int
+      !sb = fromIntegral b8 :: Int
+      !flatX0 = ceiling rx0 :: Int
+      !flatX1 = floor rx1 :: Int
+      !flatInX0 = ceiling inX0 :: Int
+      !flatInX1 = floor inX1 :: Int
+      clamp01 v | v <= 0 = 0 :: Double | v >= 1 = 1 | otherwise = v
+      cornerCov !ix !iy =
+        let !fx0 = fromIntegral ix :: Double
+            !fy0 = fromIntegral iy :: Double
+            goY !sy !acc
+              | sy >= 8 = (acc * 255 + 32) `quot` 64
+              | otherwise =
+                  let !py = fy0 + (fromIntegral sy + 0.5) * 0.125
+                      !dy | py < inY0 = inY0 - py
+                          | py > inY1 = py - inY1
+                          | otherwise = 0
+                      !dy2 = dy * dy
+                      goX !sx !a
+                        | sx >= 8 = goY (sy + 1) a
+                        | otherwise =
+                            let !px = fx0 + (fromIntegral sx + 0.5) * 0.125
+                                !dx | px < inX0 = inX0 - px
+                                    | px > inX1 = px - inX1
+                                    | otherwise = 0
+                                !inside = px >= rx0 && px <= rx1 && py >= ry0 && py <= ry1
+                                          && dx * dx + dy2 <= rad2
+                            in goX (sx + 1) (if inside then a + 1 else a)
+                  in goX 0 acc
+        in goY 0 0
+      rows !y
+        | y >= y1 = pure ()
+        | otherwise = do
+            let !yf = fromIntegral y :: Double
+                !yInFlat = yf >= inY0 && yf + 1 <= inY1
+                !ycov = clamp01 (min (yf + 1) ry1 - max yf ry0)
+                !dstRow = y * w
+                cols !x
+                  | x >= x1 = pure ()
+                  | otherwise = do
+                      let !xf = fromIntegral x :: Double
+                          !sa
+                            | yInFlat && x >= flatX0 && x < flatX1 = 255
+                            | not yInFlat && yf >= ry0 && yf + 1 <= ry1 && x >= flatInX0 && x < flatInX1 = 255
+                            | yInFlat || (xf >= inX0 && xf + 1 <= inX1) =
+                                let !xcov = clamp01 (min (xf + 1) rx1 - max xf rx0)
+                                    !cov = xcov * ycov
+                                in if cov <= 0 then 0 else if cov >= 1 then 255 else truncate (cov * 255 + 0.5)
+                            | otherwise = cornerCov x y
+                      when (sa > 0) $ blendSolidPx dst ((dstRow + x) * 4) sr sg sb sa
+                      cols (x + 1)
+            cols x0
+            rows (y + 1)
+  when (x0 < x1 && y0 < y1) $ rows y0
+
+------------------------------------------------------------------------------
+-- Measurement and layout helpers
 
 -- | The pixel size for labels on a terminal cell @ch@ pixels tall: two
 -- lines of text sit in two rows with a little air, as the terminal's own
@@ -108,22 +373,25 @@ labelWidth ppem s = case fineFont of
   Nothing -> 0
   Just f -> runWidth f ppem s
 
--- Glyphs and their pen positions (pixels) along a run, and its width.
-placeRun :: Font -> Int -> String -> [(Int, Double)]
-placeRun f ppem s = go 0 Nothing s
-  where
-    k = fromIntegral ppem / fontUnitsPerEm f
-    go _ _ [] = []
-    go x prev (c : cs) =
-      let g = fromMaybe 0 (glyphForChar f c)
-          kern = maybe 0 (\p -> glyphKerning f p g * k) prev
-          x' = x + kern
-      in (g, x') : go (x' + glyphAdvance f g * k) (Just g) cs
+-- | 'labelWidth' in the weight a label line is set in: Bold is wider, and
+-- 'renderLabelCached' sets a bold line in the real Bold face when it has
+-- one, so a folder's name is laid out by the face that draws it.
+labelWidthW :: Bool -> Int -> String -> Double
+labelWidthW bold ppem s = case (if bold then fineBoldFont else Nothing) of
+  Just fb -> runWidth fb ppem s
+  Nothing -> labelWidth ppem s
 
+-- Total kerned advance width of a string in pixels, without intermediate lists.
 runWidth :: Font -> Int -> String -> Double
-runWidth f ppem s = case reverse (placeRun f ppem s) of
-  [] -> 0
-  ((g, x) : _) -> x + glyphAdvance f g * fromIntegral ppem / fontUnitsPerEm f
+runWidth f !ppem = go 0 (-1)
+  where
+    !k = fromIntegral ppem / fontUnitsPerEm f
+    go !x _ [] = x
+    go !x !prev (c : cs) =
+      let !g = fromMaybe 0 (glyphForChar f c)
+          !kern = if prev < 0 then 0 else glyphKerning f prev g * k
+          !nextX = x + kern + glyphAdvance f g * k
+      in go nextX g cs
 
 -- | One line of a label: its text, colour and weight.
 data LabelLine = LabelLine
@@ -154,27 +422,9 @@ rowBaseline f ppem rowTop rowH =
       desc = fontDescent f
   in rowTop + (rowH - (asc - desc) * pp) / 2 + asc * pp
 
--- | Set a run of text in hinted Fine at @(x0, baseline)@ in @col@, with an
--- optional synthetic-bold second pass. Shared by 'renderLabel' and
--- 'renderMenu'.
-fineTextCmd :: Font -> Int -> Double -> Double -> Color -> Bool -> String -> [Cmd]
-fineTextCmd f ppem x0 by col bold t =
-  let pp = fromIntegral ppem
-      m x = translateA x by `composeA` scaleA pp (-pp) `composeA` fontMatrix f
-      copies = if bold then [0, max 0.5 (0.045 * pp)] else [0]
-      gl = [ GlyphH (m (x0 + x + dx)) gid (glyphPath f gid) (HintBy 1 fineHinted gid)
-           | dx <- copies, (gid, x) <- placeRun f ppem t, gid > 0, not (null (glyphPath f gid)) ]
-  in [ CGlyphs identityA (PSolid col) gl | not (null gl) ]
-
 rgbColor :: (Word8, Word8, Word8) -> Double -> Color
 rgbColor (r, g, b) a = Color (c8 r) (c8 g) (c8 b) a
   where c8 v = fromIntegral v / 255
-
-blendRGB :: (Word8, Word8, Word8) -> (Word8, Word8, Word8) -> Int -> Int -> (Word8, Word8, Word8)
-blendRGB (r1, g1, b1) (r2, g2, b2) num den =
-  (mix r1 r2, mix g1 g2, mix b1 b2)
-  where
-    mix a b = fromIntegral ((fromIntegral a * (den - num) + fromIntegral b * num + den `div` 2) `div` den :: Int)
 
 -- | A rounded rectangle path (cubic Bézier quarter-circles).
 roundedRectPath :: Double -> Double -> Double -> Double -> Double -> Path
@@ -202,33 +452,64 @@ roundedRectPath x y w h r0 =
 maxLabelPixels :: Int
 maxLabelPixels = 4 * 1024 * 1024
 
--- | Overflow-safe pixel-area check: @w > 0 && h > 0 && w * h <= cap@.
-fitsPixelCap :: Int -> Int -> Int -> Bool
-fitsPixelCap cap w h = w > 0 && h > 0 && w <= cap && h <= cap `div` w
+-- | Whether 'renderLabel' will succeed for this spec (without allocating
+-- pixels). Used by "Cmedit.DirOverlay" so label RGBA is rendered lazily on
+-- upload/resend misses only.
+labelDrawable :: LabelSpec -> Bool
+labelDrawable ls = isJust fineFont && fitsPixelCap maxLabelPixels (lsW ls) (lsH ls)
+
+-- | Render a label using and updating a bounded 'FineCache'. Replaces the
+-- cache when @lsPpem ls@ changes so only the active pixel size stays live.
+renderLabelCached :: Maybe FineCache -> LabelSpec -> (Maybe FineCache, Maybe BS.ByteString)
+renderLabelCached mfc ls = case fineFont of
+  Just f | fitsPixelCap maxLabelPixels w h ->
+    let !ppem    = lsPpem ls
+        !lh      = fromIntegral (lsLineH ls) :: Double
+        !fc0     = cacheForPpem f ppem mfc
+        !masks0  = fcMasks fc0
+        !bMasks0 = fcBoldMasks fc0
+        -- Place each line once (using real fineBoldFont when bold) and gather misses.
+        prep _ !accR !accB [] = ([], accR, accB)
+        prep !i !accR !accB (LabelLine t rgb bold : rest) =
+          let (useRealB, lineF) = if bold
+                then case fineBoldFont of
+                       Just fb -> (True, fb)
+                       Nothing -> (False, f)
+                else (False, f)
+              (placed, !runW) = placeRunWithWidth lineF ppem t
+              !x0   = fromIntegral (round ((fromIntegral w - runW) / 2 :: Double) :: Int)
+              !iy   = round (rowBaseline f ppem (fromIntegral i * lh) lh) :: Int
+              !accR' = if useRealB then accR else collectMissingGids masks0 placed accR
+              !accB' = if useRealB then collectMissingGids bMasks0 placed accB else accB
+              (others, !missR, !missB) = prep (i + 1) accR' accB' rest
+          in ((x0, iy, rgb, bold, useRealB, placed) : others, missR, missB)
+        (laid, !missR, !missB) = prep (0 :: Int) IS.empty IS.empty (lsLines ls)
+        !fc1     = populateMissing f fc0 missR
+        !fc2     = case fineBoldFont of
+                     Just fb -> populateMissingBold fb fc1 missB
+                     Nothing -> fc1
+        !masks1  = fcMasks fc2
+        !bMasks1 = fcBoldMasks fc2
+        !bs      = BI.unsafeCreate (w * h * 4) $ \dst -> do
+                     fillRGBA dst w h (lsBg ls)
+                     mapM_ (\(x0, iy, rgb, bold, useRealB, placed) ->
+                              if useRealB
+                                then blitPlaced dst w h 0 0 w h bMasks1 ppem x0 iy rgb False placed
+                                else blitPlaced dst w h 0 0 w h masks1  ppem x0 iy rgb bold  placed)
+                           laid
+    in (Just fc2, Just bs)
+  _ -> (mfc, Nothing)
+  where
+    !w = lsW ls
+    !h = lsH ls
 
 -- | The label as @lsW x lsH@ straight-alpha RGBA, hinted, or 'Nothing'
 -- when it cannot be drawn (no face, an empty or oversized box).
 renderLabel :: LabelSpec -> Maybe BS.ByteString
-renderLabel ls = case fineFont of
-  Just f | fitsPixelCap maxLabelPixels (lsW ls) (lsH ls) ->
-    let ppem = lsPpem ls
-        lh = fromIntegral (lsLineH ls)
-        cmd (i, LabelLine t rgb bold) =
-          let w = runWidth f ppem t
-              x0 = fromIntegral (round ((fromIntegral (lsW ls) - w) / 2 :: Double) :: Int)
-              by = rowBaseline f ppem (fromIntegral i * lh) lh
-          in fineTextCmd f ppem x0 by (rgbColor rgb 1) bold t
-        cmds = concatMap cmd (zip [0 :: Int ..] (lsLines ls))
-        bg = maybe transparent (`rgbColor` 1) (lsBg ls)
-        opts = (defaultRenderOpts (lsW ls) (lsH ls) identityA) { roBackground = bg }
-        (img, _) = renderScene opts (Scene (rectOf ls) cmds [])
-    in if imgW img == lsW ls && imgH img == lsH ls then Just (imageRGBA img) else Nothing
-  _ -> Nothing
-  where
-    rectOf l = Rect 0 0 (fromIntegral (lsW l)) (fromIntegral (lsH l))
+renderLabel ls = snd (renderLabelCached Nothing ls)
 
 ------------------------------------------------------------------------------
--- Text thumbnails (plan 0049, section 4a)
+-- Text thumbnails (plan 0050, section 4a)
 
 -- | Lines a text file's thumbnail sets (the page is divided into this many
 -- rows whatever the box, so every thumbnail of a folder reads alike).
@@ -254,20 +535,31 @@ renderMiniPage w h ls = case fineFont of
         ppem = max 2 (round (lh * 0.9))
         paper = rgbColor (0xfc, 0xfb, 0xf7) 1
         edge = rgbColor (0xa8, 0xa8, 0xa4) 1
-        ink = rgbColor (0x3c, 0x3c, 0x3c) 1
+        ink = (0x3c, 0x3c, 0x3c)
         pageCmd = CFill identityA NonZero (PSolid paper) (rectPath px py pw ph)
         edgeCmd = CStroke identityA (defaultStroke { ssWidth = 1 }) (PSolid edge)
                     (rectPath (px + 0.5) (py + 0.5) (max 1 (pw - 1)) (max 1 (ph - 1)))
         maxW = pw - 2 * margin
         fitLine s = takeWhileFits (\t -> runWidth f ppem t <= maxW) s
-        lineCmd (i, t) =
-          let by = rowBaseline f ppem (py + margin + fromIntegral i * lh) lh
-          in fineTextCmd f ppem (fromIntegral (round (px + margin) :: Int)) by ink False (fitLine t)
-        textCmds = concatMap lineCmd (zip [0 :: Int ..] (take miniPageRows ls))
-        clip = CClip [ClipShape identityA NonZero (rectPath px py pw ph)] textCmds
         opts = defaultRenderOpts w h identityA
-        (img, _) = renderScene opts (Scene (Rect 0 0 wf hf) [pageCmd, clip, edgeCmd] [])
-    in if imgW img == w && imgH img == h then Just (imageRGBA img) else Nothing
+        (img, _) = renderScene opts (Scene (Rect 0 0 wf hf) [pageCmd, edgeCmd] [])
+        -- the text is blitted from hinted glyph masks (the labels' path),
+        -- clipped to the page inside its border
+        !x0 = fromIntegral (round (px + margin) :: Int) :: Double
+        laid = [ (round (rowBaseline f ppem (py + margin + fromIntegral i * lh) lh) :: Int
+                 , fst (placeRunWithWidth f ppem (fitLine t)))
+               | (i, t) <- zip [0 :: Int ..] (take miniPageRows ls) ]
+        !fc0 = cacheForPpem f ppem Nothing
+        !fc1 = populateMissing f fc0 (foldr (\(_, pl) acc -> collectMissingGids (fcMasks fc0) pl acc) IS.empty laid)
+        !cx0 = max 0 (ceiling (px + 1)); !cx1 = min w (floor (px + pw - 1))
+        !cy0 = max 0 (ceiling (py + 1)); !cy1 = min h (floor (py + ph - 1))
+        base = imageRGBA img
+        n = w * h * 4
+    in if imgW img == w && imgH img == h && BS.length base == n
+         then Just (BI.unsafeCreate n $ \dst -> do
+                BU.unsafeUseAsCString base $ \src -> copyBytes dst (castPtr src) n
+                mapM_ (\(iy, pl) -> blitPlaced dst w h cx0 cy0 cx1 cy1 (fcMasks fc1) ppem x0 iy ink False pl) laid)
+         else Nothing
   _ -> Nothing
   where
     -- the longest prefix that fits (lines are short: a linear walk)
@@ -321,36 +613,75 @@ data MenuSpec = MenuSpec
   , msRows       :: ![MenuRow]
   } deriving (Eq, Ord, Show)
 
--- | Render a graphical context menu to @msW x msH@ straight-alpha RGBA,
--- hinted in CMeDit Fine, with rounded corners, a subtle 1px border, soft
--- shadow, rounded highlight pill, right-aligned dimmer shortcut hints and
--- hairline separators. Returns 'Nothing' when the face is unavailable or the
--- dimensions are empty or exceed 'maxMenuPixels'.
-renderMenu :: MenuSpec -> Maybe BS.ByteString
-renderMenu ms = case fineFont of
-  Just f | cw > 0, ch > 0, fitsPixelCap maxMenuPixels w h ->
-    let wf = fromIntegral w :: Double
-        hf = fromIntegral h :: Double
+-- | Everything about a 'MenuSpec' that determines its static card, shadow,
+-- border, separators and scroll arrows — invariant across row hovers.
+data MenuBackdropKey = MenuBackdropKey
+  { mbW          :: !Int
+  , mbH          :: !Int
+  , mbCellW      :: !Int
+  , mbCellH      :: !Int
+  , mbBg         :: !(Maybe (Word8, Word8, Word8))
+  , mbCardBg     :: !(Word8, Word8, Word8)
+  , mbAccelFg    :: !(Word8, Word8, Word8)
+  , mbBorder     :: !(Word8, Word8, Word8)
+  , mbSep        :: !(Word8, Word8, Word8)
+  , mbShadowA    :: !Word8
+  , mbScrollUp   :: !Bool
+  , mbScrollDown :: !Bool
+  , mbSeps       :: ![Int]
+  } deriving (Eq, Ord, Show)
+
+menuBackdropKey :: MenuSpec -> MenuBackdropKey
+menuBackdropKey ms = MenuBackdropKey
+  { mbW          = msW ms
+  , mbH          = msH ms
+  , mbCellW      = msCellW ms
+  , mbCellH      = msCellH ms
+  , mbBg         = msBg ms
+  , mbCardBg     = msCardBg ms
+  , mbAccelFg    = msAccelFg ms
+  , mbBorder     = msBorder ms
+  , mbSep        = msSep ms
+  , mbShadowA    = msShadowA ms
+  , mbScrollUp   = msScrollUp ms
+  , mbScrollDown = msScrollDown ms
+  , mbSeps       = [ j | (j, MenuSep) <- zip [0 :: Int ..] (msRows ms) ]
+  }
+
+-- Card geometry shared by 'renderMenuBackdrop' and 'renderMenuOver'.
+menuCardGeom :: MenuSpec -> (Double, Double, Double, Double, Double, Double)
+menuCardGeom ms =
+  let wf  = fromIntegral (msW ms) :: Double
+      hf  = fromIntegral (msH ms) :: Double
+      cwf = fromIntegral (msCellW ms) :: Double
+      chf = fromIntegral (msCellH ms) :: Double
+      padL   = min (wf * 0.25) (max 3 (cwf * 0.40))
+      padR   = min (wf * 0.25) (max 5 (cwf * 0.65))
+      cardX  = padL
+      cardW  = max 2 (wf - padL - padR)
+      inV    = min (chf * 0.45) (max 4 (chf * 0.42))
+      cardY  = max 2 (min (hf * 0.25) (chf - inV))
+      cardY2 = min (hf - 2) (max (cardY + 2) (hf - chf + inV))
+      cardH  = max 2 (cardY2 - cardY)
+      cardR  = max 4 (min 10 (chf * 0.32))
+  in (cardX, cardY, cardW, cardH, cardY2, cardR)
+
+-- | Render only the hover-invariant backdrop of a graphical context menu:
+-- rounded card, soft drop shadow, hairline separators, scroll triangles and
+-- 1px rounded border. Cached by 'MenuBackdropKey' in "Cmedit.DirOverlay" so
+-- hovering across rows never re-blurs the shadow.
+renderMenuBackdrop :: MenuSpec -> Maybe BS.ByteString
+renderMenuBackdrop ms = case fineFont of
+  Just _ | cw > 0, ch > 0, fitsPixelCap maxMenuPixels w h ->
+    let wf  = fromIntegral w :: Double
+        hf  = fromIntegral h :: Double
         cwf = fromIntegral cw :: Double
         chf = fromIntegral ch :: Double
-        ppem = msPpem ms
-        -- Outer margins leave room for the soft drop shadow (slightly larger
-        -- on the right and bottom) while keeping row j strictly aligned to
-        -- y = (j + 1) * ch .. (j + 2) * ch.
-        padL = min (wf * 0.25) (max 3 (cwf * 0.40))
-        padR = min (wf * 0.25) (max 5 (cwf * 0.65))
-        cardX = padL
-        cardW = max 2 (wf - padL - padR)
-        inV = min (chf * 0.45) (max 4 (chf * 0.42))
-        cardY = max 2 (min (hf * 0.25) (chf - inV))
-        cardY2 = min (hf - 2) (max (cardY + 2) (hf - chf + inV))
-        cardH = max 2 (cardY2 - cardY)
-        cardR = max 4 (min 10 (chf * 0.32))
+        (cardX, cardY, cardW, cardH, cardY2, cardR) = menuCardGeom ms
         cardPath = roundedRectPath cardX cardY cardW cardH cardR
         borderPath = roundedRectPath (cardX + 0.5) (cardY + 0.5)
                        (max 1 (cardW - 1)) (max 1 (cardH - 1)) (max 1 (cardR - 0.5))
         fullRect = Rect 0 0 wf hf
-        -- Soft drop shadow behind the opaque rounded card.
         blur = min 4.0 (max 1.8 (chf * 0.13))
         sdx = blur * 0.40
         sdy = blur * 0.85
@@ -359,39 +690,17 @@ renderMenu ms = case fineFont of
           [ FilterPrim (FeDropShadow blur blur sdx sdy shadowCol) [SourceGraphic] Nothing False 0 ]
         cardCmd = CGroup defaultGroup { goIsolated = True, goFilter = Just shadowFilter }
           [ CFill identityA NonZero (PSolid (rgbColor (msCardBg ms) 1)) cardPath ]
-        -- Interior layout: highlight pills, text runs, hairline separators, scroll triangles.
         pillInset = max 4 (cwf * 0.50)
-        textInset = max 8 (cwf * 1.25)
-        pillR = max 3 (min 6 (chf * 0.20))
-        rowPadV = max 1.0 (chf * 0.06)
-        selHintCol = rgbColor (blendRGB (msSelFg ms) (msSelBg ms) 24 100) 1
-        rowCmds (j, row) =
-          let rowTop = fromIntegral (j + 1) * chf
-          in case row of
-               MenuSep ->
-                 let sy = fromIntegral (floor (rowTop + chf / 2) :: Int) + 0.5
-                     sx1 = cardX + pillInset + 2
-                     sx2 = cardX + cardW - pillInset - 2
-                 in [ CStroke identityA (defaultStroke { ssWidth = 1 }) (PSolid (rgbColor (msSep ms) 1))
-                        [ MoveTo (Pt sx1 sy), LineTo (Pt sx2 sy) ]
-                    | sx2 > sx1 ]
-               MenuItem lbl hint sel ->
-                 let pillPath = roundedRectPath (cardX + pillInset) (rowTop + rowPadV)
-                                  (max 1 (cardW - 2 * pillInset)) (max 1 (chf - 2 * rowPadV)) pillR
-                     pillCmd = [ CFill identityA NonZero (PSolid (rgbColor (msSelBg ms) 1)) pillPath | sel ]
-                     by = rowBaseline f ppem rowTop chf
-                     hintW = if null hint then 0 else runWidth f ppem hint
-                     hintX = fromIntegral (round (cardX + cardW - textInset - hintW) :: Int)
-                     hintCol = if sel then selHintCol else rgbColor (msAccelFg ms) 1
-                     hintCmd = if null hint then [] else fineTextCmd f ppem hintX by hintCol False hint
-                     lblX = fromIntegral (round (cardX + textInset) :: Int)
-                     lblCol = rgbColor (if sel then msSelFg ms else msTextFg ms) 1
-                     lblMaxX = if null hint then cardX + cardW - textInset else hintX - max 6 (cwf * 0.8)
-                     lblRun = fineTextCmd f ppem lblX by lblCol False lbl
-                     lblCmd = if lblMaxX > lblX && not (null lblRun)
-                                then [ CClip [ClipShape identityA NonZero (rectPath cardX rowTop (lblMaxX - cardX) chf)] lblRun ]
-                                else []
-                 in pillCmd ++ lblCmd ++ hintCmd
+        sepCmds =
+          [ CStroke identityA (defaultStroke { ssWidth = 1 }) (PSolid (rgbColor (msSep ms) 1))
+              [ MoveTo (Pt sx1 sy), LineTo (Pt sx2 sy) ]
+          | (j, MenuSep) <- zip [0 :: Int ..] (msRows ms)
+          , let rowTop = fromIntegral (j + 1) * chf
+                sy = fromIntegral (floor (rowTop + chf / 2) :: Int) + 0.5
+                sx1 = cardX + pillInset + 2
+                sx2 = cardX + cardW - pillInset - 2
+          , sx2 > sx1
+          ]
         scrollArrows =
           let cx = cardX + cardW / 2
               tw = max 3 (chf * 0.20)
@@ -402,17 +711,105 @@ renderMenu ms = case fineFont of
               tri yTop yBot = [ MoveTo (Pt cx yTop), LineTo (Pt (cx - tw) yBot), LineTo (Pt (cx + tw) yBot), ClosePath ]
           in [ CFill identityA NonZero col (tri (upY - th / 2) (upY + th / 2)) | msScrollUp ms ]
           ++ [ CFill identityA NonZero col (tri (dnY + th / 2) (dnY - th / 2)) | msScrollDown ms ]
-        interior = concatMap rowCmds (zip [0 :: Int ..] (msRows ms)) ++ scrollArrows
+        interior = sepCmds ++ scrollArrows
         borderCmd = CStroke identityA (defaultStroke { ssWidth = 1, ssJoin = JoinRound })
                       (PSolid (rgbColor (msBorder ms) 1)) borderPath
         bg = maybe transparent (`rgbColor` 1) (msBg ms)
         opts = (defaultRenderOpts w h identityA) { roBackground = bg }
-        (img, _) = renderScene opts (Scene fullRect
-          [ cardCmd
-          , CClip [ClipShape identityA NonZero cardPath] interior
-          , borderCmd
-          ] [])
+        cmds = cardCmd
+             : ([ CClip [ClipShape identityA NonZero cardPath] interior | not (null interior) ]
+             ++ [ borderCmd ])
+        (img, _) = renderScene opts (Scene fullRect cmds [])
     in if imgW img == w && imgH img == h then Just (imageRGBA img) else Nothing
   _ -> Nothing
   where
     w = msW ms; h = msH ms; cw = msCellW ms; ch = msCellH ms
+
+-- Pre-placed row for 'renderMenuOverCached' so cmap/kerning run once per row.
+data LaidRow = LaidRow
+  !Double !Int !Bool
+  !(Word8, Word8, Word8) !Int !Placed
+  !(Word8, Word8, Word8) !Double !Placed
+
+-- | Composite a menu's selection highlight pill and all visible item labels
+-- and shortcut hints onto a pre-rendered 'renderMenuBackdrop' RGBA buffer,
+-- using and updating a bounded 'FineCache'.
+renderMenuOverCached :: Maybe FineCache -> MenuSpec -> BS.ByteString
+                     -> (Maybe FineCache, Maybe BS.ByteString)
+renderMenuOverCached mfc ms backdrop = case fineFont of
+  Just f | cw > 0, ch > 0, fitsPixelCap maxMenuPixels w h, BS.length backdrop == nBytes ->
+    let cwf  = fromIntegral cw :: Double
+        chf  = fromIntegral ch :: Double
+        ppem = msPpem ms
+        (cardX, cardY, cardW, _cardH, cardY2, _cardR) = menuCardGeom ms
+        pillInset = max 4 (cwf * 0.50)
+        textInset = max 8 (cwf * 1.25)
+        pillR     = max 3 (min 6 (chf * 0.20))
+        rowPadV   = max 1.0 (chf * 0.06)
+        selHintRgb = blendRGB (msSelFg ms) (msSelBg ms) 24 100
+        -- Stay strictly inside the 1px rounded card border.
+        !clipX0 = max 0 (ceiling (cardX + 1))
+        !clipX1 = min w (floor (cardX + cardW - 1))
+        !clipY0 = max 0 (ceiling (cardY + 1))
+        !clipY1 = min h (floor (cardY2 - 1))
+        !lblX   = fromIntegral (round (cardX + textInset) :: Int)
+        !fc0    = cacheForPpem f ppem mfc
+        !masks0 = fcMasks fc0
+        prep _ !acc [] = ([], acc)
+        prep !j !acc (MenuSep : rest) = prep (j + 1) acc rest
+        prep !j !acc (MenuItem lbl hint sel : rest) =
+          let !rowTop  = fromIntegral (j + 1) * chf
+              !iy      = round (rowBaseline f ppem rowTop chf) :: Int
+              (hintP, !hintW) = if null hint then (PNil, 0) else placeRunWithWidth f ppem hint
+              !hintX   = fromIntegral (round (cardX + cardW - textInset - hintW) :: Int)
+              !hintRgb = if sel then selHintRgb else msAccelFg ms
+              !lblRgb  = if sel then msSelFg ms else msTextFg ms
+              !lblMaxX = if null hint then cardX + cardW - textInset else hintX - max 6 (cwf * 0.8)
+              (lblP, !lClipX1) = if lblMaxX > lblX && not (null lbl)
+                                   then (fst (placeRunWithWidth f ppem lbl), min clipX1 (round lblMaxX))
+                                   else (PNil, clipX0)
+              !acc1    = collectMissingGids masks0 lblP acc
+              !acc2    = collectMissingGids masks0 hintP acc1
+              (others, !miss) = prep (j + 1) acc2 rest
+          in (LaidRow rowTop iy sel lblRgb lClipX1 lblP hintRgb hintX hintP : others, miss)
+        (laid, !missing) = prep (0 :: Int) IS.empty (msRows ms)
+        !fc1     = populateMissing f fc0 missing
+        !masks1  = fcMasks fc1
+        !bs = BI.unsafeCreate nBytes $ \dst -> do
+                BU.unsafeUseAsCString backdrop $ \src -> copyBytes dst (castPtr src) nBytes
+                let drawRow (LaidRow rowTop iy sel lblRgb lClipX1 lblP hintRgb hintX hintP) = do
+                      when sel $
+                        blitRoundedRect dst w h clipX0 clipY0 clipX1 clipY1
+                          (cardX + pillInset) (rowTop + rowPadV)
+                          (max 1 (cardW - 2 * pillInset)) (max 1 (chf - 2 * rowPadV))
+                          pillR (msSelBg ms)
+                      case lblP of
+                        PNil -> pure ()
+                        _ -> do
+                          let !lClipY0 = max clipY0 (floor rowTop)
+                              !lClipY1 = min clipY1 (ceiling (rowTop + chf))
+                          blitPlaced dst w h clipX0 lClipY0 lClipX1 lClipY1
+                            masks1 ppem lblX iy lblRgb False lblP
+                      case hintP of
+                        PNil -> pure ()
+                        _ -> blitPlaced dst w h clipX0 clipY0 clipX1 clipY1
+                               masks1 ppem hintX iy hintRgb False hintP
+                mapM_ drawRow laid
+    in (Just fc1, Just bs)
+  _ -> (mfc, Nothing)
+  where
+    !w = msW ms; !h = msH ms; !cw = msCellW ms; !ch = msCellH ms
+    !nBytes = w * h * 4
+
+-- | Composite a menu's selection highlight pill and all visible item labels
+-- and shortcut hints onto a pre-rendered 'renderMenuBackdrop' RGBA buffer.
+renderMenuOver :: MenuSpec -> BS.ByteString -> Maybe BS.ByteString
+renderMenuOver ms backdrop = snd (renderMenuOverCached Nothing ms backdrop)
+
+-- | Render a graphical context menu to @msW x msH@ straight-alpha RGBA,
+-- hinted in CMeDit Fine, with rounded corners, a subtle 1px border, soft
+-- shadow, rounded highlight pill, right-aligned dimmer shortcut hints and
+-- hairline separators. Returns 'Nothing' when the face is unavailable or the
+-- dimensions are empty or exceed 'maxMenuPixels'.
+renderMenu :: MenuSpec -> Maybe BS.ByteString
+renderMenu ms = renderMenuBackdrop ms >>= renderMenuOver ms

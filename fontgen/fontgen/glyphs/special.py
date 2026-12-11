@@ -217,9 +217,11 @@ def eth(g):
 @glyph('germandbls', 0x00DF)
 def germandbls(g):
     top = ASC + M['overshoot'] - HW
+    rx = 295 - LS
+    r_x = 295 + rx
     g.chain(line((LS, 0), (LS, 560)),
-            sarc(295, 560, 295 - LS, top - 560, NL, 180, 0),
-            cubic((470, 560), (470, 470), (420, 430), (320, 430)))
+            sarc(295, 560, rx, top - 560, NL, 180, 0),
+            cubic((r_x, 560), (r_x, 470), (420, 430), (320, 430)))
     g.chain(line((290, 430), (320, 430)),
             sarc(320, (430 + XB) / 2, RS - 320, (430 - XB) / 2, NL, 90, -90),
             line((320, XB), (220, XB)))

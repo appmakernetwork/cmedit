@@ -61,13 +61,13 @@ themes, About/help/manual, and highlighting (`Cmedit.Syntax`).
   (`refreshExplorerDir`) and select the result; `renamePaths` prefix-rewrites
   docs/recents/nav stops. Focus returns via `backToExplorer` (Esc too,
   `cancelDialog`).
-- Cut/Copy/Paste (plan 0049; the machinery is in `folder-view.md`,
+- Cut/Copy/Paste (plan 0050; the machinery is in `folder-view.md`,
   "Moving files"): Ctrl+X/C/V with `FExplorer` focus (`explorerClipKey`)
   and the context menu's Cut, Copy, Paste / "Paste into Folder" (and
   "Cancel Move or Copy" while a run is active) share the global
   `edFileClip` with the folder view. Paste targets `explorerTargetDir`.
   Esc in the explorer stops a running move or copy (not one already
-  stopping), then a running transfer (plan 0050), before it leaves the
+  stopping), then a running transfer (plan 0051), before it leaves the
   panel.
   Cut rows are drawn dim; a folder row under a folder-view drag is the drop
   target (`explorerDropRow`, find-match colour). The explorer is a drop
@@ -186,6 +186,18 @@ themes, About/help/manual, and highlighting (`Cmedit.Syntax`).
   `thMenuActive`, Cancel plain, the angle readout at a fixed width. `[RO]` is not shown on an
   imageEditable picture. Custom colour: `DKAnnoColor` (`mkAnnoColor`, a hex
   field; a bad value keeps the dialog open).
+- **The View menu's two families.** The folder view's rows (Follow
+  Terminal Folder, Details/Icons View, the four Sort by rows, Reverse
+  Order, Folders First: `folderViewActions`, plan 0050) show only with a
+  folder view in front (`dropFollow`); plan 0049's Full Graphics Mode
+  (`MAToggleGraphicsMode`, `&G`) shows on kitty with a known cell size
+  (`dropGraphicsMode`) and Prose View (`&V`) only for plain-text documents
+  (`dropProseMode`). So in the folder view Prose View is pruned and
+  Re&verse Order keeps its `v`; Full Graphics Mode stays (a global toggle:
+  it changes text documents, not the folder view, which keeps its own
+  pictures and cell chrome). Neither family adds a Settings row or hint;
+  `nEditingSettings` is unchanged by plan 0049 (its keys are config-file
+  and command-line only).
 - Mnemonics: `&` in titles and items (`F&ind`). `parseMnemonic`,
   `menuTitleDisp`, `menuAccelFor` via `mnemonicChar`. Bar geometry uses the
   display title, never raw `menuTitle`.

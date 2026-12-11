@@ -169,7 +169,7 @@ supportsKittyAnim v = "kitty" `isPrefixOf` map toLower v
 -- names through @safe_string@, mangling @~@, spaces and non-ASCII, so every
 -- transfer failed: 0.30.0 is the floor. Nothing else is trusted with it: a terminal
 -- that does not know OSC 5113 would show nothing and never reply, and one
--- that merely claims kitty in another form is not kitty (plan 0050).
+-- that merely claims kitty in another form is not kitty (plan 0051).
 supportsFileTransfer :: String -> Bool
 supportsFileTransfer v = case stripPrefixCI "kitty(" v of
   Just rest ->

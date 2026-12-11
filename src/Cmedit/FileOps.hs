@@ -1,5 +1,5 @@
 {-# OPTIONS_GHC -fno-spec-constr -fno-liberate-case #-}
--- | Moving and copying files between folders (plan 0049, section 1): the
+-- | Moving and copying files between folders (plan 0050, section 1): the
 -- pure half. The file clipboard (Cut / Copy / Paste of files in the folder
 -- view and the explorer), the rules for where a paste or a drop may go, the
 -- plan a paste becomes once the driver has looked at the destination (which

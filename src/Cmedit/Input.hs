@@ -101,7 +101,7 @@ mkHandleSource h = do
   pure (ByteSource next nextTO chunk pushBack)
 
 -- | The source with every short inter-byte wait lengthened to at least
--- @ms@ while @slow@ says so. A file transfer (plan 0050) streams replies
+-- @ms@ while @slow@ says so. A file transfer (plan 0051) streams replies
 -- that start with ESC: over ssh a stall right after one ESC would read as
 -- the Esc key (cancelling the transfer) followed by kilobytes of base64
 -- typed into the document. While a session is live the Esc key is

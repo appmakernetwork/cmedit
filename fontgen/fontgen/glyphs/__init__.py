@@ -1,47 +1,84 @@
 """Glyph registry. Each module under glyphs/ defines glyphs with @glyph."""
 
 from ..geom import Pen, GlyphError, Chain, stroke_outline, fill_outline, polygon
-from ..params import M, PEN
+from ..params import M, PEN, IS_BOLD
 
 REGISTRY = {}
 VARIANTS = {}          # variant name -> {glyph name: replacement drawing fn}
-_VARIANT = [None]      # the variant being built (None: the monospace font)
+_VARIANT = [None]      # None, a variant name, or a tuple fallback chain ('fine_italic', 'fine')
 VARIANT_PENS = {}      # variant name -> {preset: (stem, hair)}, over PEN
 VARIANT_METRICS = {}   # variant name -> metrics, over M
 
 
+def _variant_chain():
+    v = _VARIANT[0]
+    if v is None:
+        return ()
+    return v if isinstance(v, (tuple, list)) else (v,)
+
+
 def variant():
-    """The variant being built (None for the monospace font)."""
-    return _VARIANT[0]
+    """The primary variant being built (None for the monospace font)."""
+    ch = _variant_chain()
+    return ch[0] if ch else None
+
+
+def is_fine_variant():
+    return 'fine' in _variant_chain()
 
 
 def metrics():
     """The metrics of the variant being built."""
-    return VARIANT_METRICS.get(_VARIANT[0], M)
+    for v in _variant_chain():
+        if v in VARIANT_METRICS:
+            return VARIANT_METRICS[v]
+    return M
 
 
 def pen_preset(name):
     """A PEN preset as the variant being built draws it."""
-    v = VARIANT_PENS.get(_VARIANT[0], {})
-    return v[name] if name in v else PEN[name]
+    for v in _variant_chain():
+        vp = VARIANT_PENS.get(v)
+        if vp and name in vp:
+            return vp[name]
+    return PEN[name]
 
 
 def set_variant(v):
-    """Select a variant for the next build (clears the outline cache)."""
+    """Select a variant (or fallback tuple) for the next build (clears outline cache)."""
     _VARIANT[0] = v
     _BUILT.clear()
+
+
+def _is_fixed_decor(cps, cells):
+    """Box drawing, blocks, geometric shapes and 2-cell emoji keep their
+    exact stroke weights and upright geometry across Bold / Italic."""
+    if cells > 1:
+        return True
+    return any(0x2500 <= cp <= 0x25FF for cp in cps)
 
 
 class G:
     """Drawing context handed to a glyph function."""
 
-    def __init__(self, name, advance=None):
+    def __init__(self, name, advance=None, codepoints=(), cells=1):
         self.name = name
         self.advance = M['advance'] if advance is None else advance
+        self.codepoints = codepoints
+        self.cells = cells
         self.contours = []
         self.base = None       # the glyph this one starts from (accents keep its spacing)
         m = metrics()
         self.pen = Pen(m['stem'], m['hair'])
+
+    def _scale_tuple_pen(self, wv, wh):
+        """When building Bold, scale explicit tuple pens on text/punctuation
+        glyphs proportionally (never box-drawing or 2-cell emoji)."""
+        if not IS_BOLD or _is_fixed_decor(self.codepoints, self.cells):
+            return (wv, wh)
+        if is_fine_variant():
+            return (wv * 1.32, wh * 1.24)
+        return (wv * 1.24, wh * 1.22)
 
     def stroke(self, path, caps=('butt', 'butt'), stem=None, hair=None):
         m = metrics()
@@ -52,11 +89,26 @@ class G:
     def chain(self, *segs, pen='default', caps=('butt', 'butt'), closed=False):
         """One stroke from Segs joined end to end (tangent-continuous).
         pen is a PEN preset name or a (stem, hair) pair."""
-        wv, wh = pen_preset(pen) if isinstance(pen, str) else pen
+        if isinstance(pen, str):
+            wv, wh = pen_preset(pen)
+        else:
+            wv, wh = self._scale_tuple_pen(pen[0], pen[1])
         # Fine cuts its arcs at their extremes so every round top and bottom
         # has an on-curve point for the hinter (Mono and Sans keep theirs)
-        ch = Chain(segs, closed, split_extrema=_VARIANT[0] == 'fine')
-        self.contours += stroke_outline(ch, Pen(wv, wh), caps, self.name)
+        ch = Chain(segs, closed, split_extrema=is_fine_variant())
+        try:
+            self.contours += stroke_outline(ch, Pen(wv, wh), caps, self.name)
+        except GlyphError:
+            if not IS_BOLD:
+                raise
+            # Fallback for very tight micro curves in Bold: ease pen width slightly
+            for scale in (0.90, 0.80, 0.72):
+                try:
+                    self.contours += stroke_outline(ch, Pen(wv * scale, wh * scale), caps, self.name)
+                    return
+                except GlyphError:
+                    continue
+            raise
 
     def fill_chain(self, *segs):
         """A filled shape bounded by Segs (corners allowed: it is not stroked)."""
@@ -132,8 +184,12 @@ def outline_of(name):
         _BUILDING.add(name)
         try:
             cps, fn, cells = REGISTRY[name]
-            fn = VARIANTS.get(_VARIANT[0], {}).get(name, fn)
-            g = G(name, M['advance'] * cells)
+            for v in _variant_chain():
+                vmap = VARIANTS.get(v)
+                if vmap and name in vmap:
+                    fn = vmap[name]
+                    break
+            g = G(name, M['advance'] * cells, codepoints=cps, cells=cells)
             fn(g)
             _BUILT[name] = (g.contours, g.advance, g.base)
         finally:

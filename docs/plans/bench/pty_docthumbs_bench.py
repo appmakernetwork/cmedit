@@ -1,4 +1,4 @@
-"""Plan 0049, section 4a: does the folder view stay responsive while it
+"""Plan 0050, section 4a: does the folder view stay responsive while it
 makes document thumbnails?
 
   python3 docs/plans/bench/pty_docthumbs_bench.py FILE [N] [sixel]

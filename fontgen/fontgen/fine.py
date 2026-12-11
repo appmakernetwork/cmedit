@@ -6,14 +6,16 @@ Fine draws in the same frame as the other fonts (y up, baseline 0, glyphs
 centred on x = 300 so the accent generator's marks land on them); the
 spacing pass moves every glyph to its own side bearings afterwards."""
 
-from .params import M as _MONO, PEN as _PEN
+from .params import M as _MONO, PEN as _PEN, IS_BOLD
 
 FM = dict(_MONO)
 FM.update(
     ascent=980, descent=-250,             # room for a mark over an ascender (968)
     cap=710, xheight=550, ascender=800,   # a pixel over the caps from 10 px (r1)
     descender=-230,                       # 3 px at 11-12 px (215 gave 2)
-    stem=92, hair=78,
+    weight=700 if IS_BOLD else 400,
+    stem=142 if IS_BOLD else 92,
+    hair=108 if IS_BOLD else 78,
     overshoot=11, cap_overshoot=12,
     underline_pos=-110,
     mark_zones=(648, 780, 796, 900, 878, 968, 664),   # accents over x-height, caps, ascenders; t's top
@@ -21,7 +23,9 @@ FM.update(
 
 # straight sides as loose as DejaVu's and Noto's (85-90), rounds 55; l's tail
 # reads as open but needs a stem's clearance
-SPACING = dict(sb=(84, 56, 28), space=300, margin=28,
+SPACING = dict(sb=(78, 52, 26) if IS_BOLD else (84, 56, 28),
+               space=310 if IS_BOLD else 300,
+               margin=28,
                # the white under r's arm and f's hook reads as a gap: pull in
                adjust={'r': (0, -8), 'f': (-6, -24), 'longs': (-6, -24),
                        'l': (0, 26), 'lslash': (0, 26), 'ldot': (0, 26),
@@ -34,16 +38,28 @@ SPACING = dict(sb=(84, 56, 28), space=300, margin=28,
                        'I': (22, 22), 'E': (0, 24), 'F': (0, 12), 'L': (0, 12)})
 
 FPEN = dict(_PEN)
-FPEN.update(
-    default=(92, 78),
-    bowl=(92, 72),          # bowls thin a little at top and bottom
-    diag=(86, 74),          # diagonals read heavier than stems
-    dense=(86, 72),         # m's arches, crowded joins
-    micro=(64, 52),         # @ (c) (r)
-    slab=(92, 70),          # I's serifs, 1's base
-    hair=(70, 60),
-    brace=(84, 70),
-)
+if IS_BOLD:
+    FPEN.update(
+        default=(142, 108),
+        bowl=(140, 98),         # bowls thin at top/bottom so e/a/B/8 eyes stay open
+        diag=(128, 100),        # diagonals read heavier than stems
+        dense=(120, 90),        # m's arches, crowded joins
+        micro=(80, 64),         # @ (c) (r)
+        slab=(136, 94),         # I's serifs, 1's base
+        hair=(96, 78),
+        brace=(118, 90),
+    )
+else:
+    FPEN.update(
+        default=(92, 78),
+        bowl=(92, 72),          # bowls thin a little at top and bottom
+        diag=(86, 74),          # diagonals read heavier than stems
+        dense=(86, 72),         # m's arches, crowded joins
+        micro=(64, 52),         # @ (c) (r)
+        slab=(92, 70),          # I's serifs, 1's base
+        hair=(70, 60),
+        brace=(84, 70),
+    )
 
 SQ = 2.35          # lowercase bowls
 SQC = 2.25         # capitals
@@ -51,23 +67,25 @@ SQD = 2.3          # figures
 SQ_DOT = 2.6       # dots: round, a little squared so they hold a pixel
 
 # --- shared numbers (x about a 300 axis) -----------------------------------
-SW = FPEN['default'][0] / 2          # half a stem (46)
-HW = FPEN['default'][1] / 2          # half a horizontal (39)
+SW = FPEN['default'][0] / 2          # half a stem (46 Regular, 71 Bold)
+HW = FPEN['default'][1] / 2          # half a horizontal (39 Regular, 54 Bold)
 OS = FM['overshoot']                 # 11
 COS = FM['cap_overshoot']            # 12
 XH, CAP, ASC, DSC = FM['xheight'], FM['cap'], FM['ascender'], FM['descender']
-LO, RO = 56, 544                     # n's outer edges (a 488 body: Verdana-wide)
-LS, RS = LO + SW, RO - SW            # n's stem centres (102, 498)
-XT = XH + OS - HW                    # centre line of a lowercase round top (522)
-XB = -OS + HW                        # ... and bottom (28)
-CT = CAP + COS - HW                  # round cap top (683)
-CB = -COS + HW                       # round cap bottom (27)
-FT = CAP - HW                        # flat cap top bar (671)
-FB = HW                              # flat baseline bar (39)
+# In Bold, widen the letter body slightly (34..566 vs 56..544) so bold
+# counters keep generous breathing room (classic bold optical expansion).
+LO, RO = (34, 566) if IS_BOLD else (56, 544)
+LS, RS = LO + SW, RO - SW            # n's stem centres
+XT = XH + OS - HW                    # centre line of a lowercase round top
+XB = -OS + HW                        # ... and bottom
+CT = CAP + COS - HW                  # round cap top
+CB = -COS + HW                       # round cap bottom
+FT = CAP - HW                        # flat cap top bar
+FB = HW                              # flat baseline bar
 MIDY = (XT + XB) / 2                 # centre of a lowercase bowl
-DOT_R = 60                           # i j and punctuation dots (1.3 stems)
-DOT_Y = 712                          # i j dot centre: top at 772, under the ascender
-PUNCT_R = 70                         # . : ; ! ? … dots: 2 px tall from 12 px (r1)
+DOT_R = 72 if IS_BOLD else 60        # i j and punctuation dots
+DOT_Y = 716 if IS_BOLD else 712      # i j dot centre
+PUNCT_R = 82 if IS_BOLD else 70      # . : ; ! ? … dots
 
 
 def _register():

@@ -6,7 +6,7 @@
 -- one a 12-megapixel picture (a scanned PDF page reduced to its page cap)
 -- ran for a few hundred milliseconds without a heap check: every other
 -- thread waited that long at the next collection (the folder view's keys
--- behind a document thumbnail, plan 0049 section 4a) and a kill could not
+-- behind a document thumbnail, plan 0050 section 4a) and a kill could not
 -- land. 'rowSafePoint' allocates a few bytes, so the heap check before it
 -- lets the scheduler in: a pending collection, the timer's context switch,
 -- an asynchronous exception. It does not give the timeslice away: an
@@ -15,7 +15,7 @@
 -- competitor timeslice (4 ms alone, 6 s beside one competitor; a scanned
 -- page in the PDF view 0.65 s alone, 244 s beside one). Building the module
 -- with @-fno-omit-yields@ instead puts a heap check in every inner loop
--- and made that page 20% slower alone (plan 0049, "Section 4 review fixes").
+-- and made that page 20% slower alone (plan 0050, "Section 4 review fixes").
 module Cmedit.RasterPrescale
   ( prescaleRGBA
   , prescaleMask

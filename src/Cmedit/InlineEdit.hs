@@ -1,5 +1,5 @@
 {-# OPTIONS_GHC -fno-spec-constr -fno-liberate-case #-}
--- | Renaming and naming in place in the folder view (plan 0049, section 5):
+-- | Renaming and naming in place in the folder view (plan 0050, section 5):
 -- the tile's label becomes a one-line field. Pure and Editor-independent;
 -- the hub ("Cmedit.Editor") routes keys and clicks here, the renderer draws
 -- the field over the label rows, and the driver carries out the rename or

@@ -111,7 +111,7 @@ data PageFit = PageFitPage | PageFitWidth
 data PageDrag = PageDragZoom | PageDragSelect
   deriving (Eq, Show)
 
--- | The folder view's sort order (plan 0049, section 4b): by name (natural
+-- | The folder view's sort order (plan 0050, section 4b): by name (natural
 -- order, \"file2\" before \"file10\"), by the date modified, by size, or by
 -- type (the kind the Type column names, then the extension, then the name).
 data FolderSort = FolderSortName | FolderSortDate | FolderSortSize | FolderSortType
@@ -191,13 +191,17 @@ data Config = Config
   , cfgTheme          :: !ThemeName
   , cfgPagedView      :: !Bool   -- ^ Offer the read-only paged view for files too large to load, instead of refusing them.
   , cfgFolderView     :: !Bool   -- ^ Opening a folder also shows it as a graphical folder view (icons and thumbnails), where the terminal draws pixels (plan 0047).
-  , cfgFolderGit :: !Bool -- ^ Git status badges on the folder view's tiles in a work tree (plan 0049, section 5; default on).
-  , cfgFolderFollowTerm :: !Bool -- ^ A @cd@ in the terminal panel's shell moves the folder view in front to that folder (plan 0049, section 3; default off).
-  , cfgFolderSort     :: !FolderSort   -- ^ @folder-sort@: the order a new folder view lists its entries in (plan 0049, section 4b).
+  , cfgFolderGit :: !Bool -- ^ Git status badges on the folder view's tiles in a work tree (plan 0050, section 5; default on).
+  , cfgFolderFollowTerm :: !Bool -- ^ A @cd@ in the terminal panel's shell moves the folder view in front to that folder (plan 0050, section 3; default off).
+  , cfgFolderSort     :: !FolderSort   -- ^ @folder-sort@: the order a new folder view lists its entries in (plan 0050, section 4b).
   , cfgFolderSortDesc :: !Bool         -- ^ @folder-sort-descending@: Z to A, newest, largest first.
   , cfgFolderDirsFirst :: !Bool        -- ^ @folder-folders-first@: folders before files whatever the order.
   , cfgFolderLayout   :: !FolderLayout -- ^ @folder-layout@: a new folder view's layout, the grid or the details list.
   , cfgFolderFont     :: !Bool   -- ^ The folder view sets its labels and context menu in CMeDit Fine, the editor's own reading face, as pictures (True); or in the terminal's font and cell menu.
+  , cfgTextRender     :: !Bool   -- ^ Optional Kitty full graphics mode (plan 0049): render text rows and UI chrome graphically on Kitty terminals (True), or standard terminal cells (False, default).
+  , cfgTextFont       :: !String -- ^ Monospace font for Kitty graphical text mode: @"builtin"@ (embedded CMeDit Mono, default), @"system"@ (system monospace), or a system font family name.
+  , cfgProseMode      :: !Bool   -- ^ Rich proportional prose editing mode (plan 0049 Phase 3): render text/Markdown with mixed-size CMeDit Fine + inline CMeDit Mono pills (default False).
+  , cfgProseLivePreview :: !Bool -- ^ Hide raw Markdown syntax delimiters on non-cursor lines in Prose View (default True).
   , cfgSvgPicture     :: !Bool   -- ^ @svg-view = picture@: open an SVG as its picture (Alt+T shows the source); @source@ opens the markup.
   , cfgPdfView        :: !PageViewMode -- ^ @pdf-view@: how a PDF opens (Alt+T switches either way).
   , cfgPdfFit         :: !PageFit      -- ^ @pdf-fit@: the page view's layout a PDF opens in (W switches).
@@ -240,6 +244,10 @@ defaultConfig = Config
   , cfgFolderSortDesc = False
   , cfgFolderDirsFirst = True
   , cfgFolderLayout   = FolderGrid
+  , cfgTextRender     = False
+  , cfgTextFont       = "builtin"
+  , cfgProseMode      = False
+  , cfgProseLivePreview = True
   , cfgSvgPicture     = True
   , cfgPdfView        = PageViewAuto
   , cfgPdfFit         = PageFitPage
@@ -338,6 +346,23 @@ applyKey key val cfg = case key of
     "details" -> Right cfg { cfgFolderLayout = FolderDetails }
     "list" -> Right cfg { cfgFolderLayout = FolderDetails }
     _ -> Left "folder-layout expects 'grid' or 'details'"
+  "text-render" -> case map toLower val of
+    "kitty"    -> Right cfg { cfgTextRender = True }
+    "graphics" -> Right cfg { cfgTextRender = True }
+    "terminal" -> Right cfg { cfgTextRender = False }
+    _          -> Left "text-render expects 'kitty' or 'terminal'"
+  "text-font" ->
+    let v = val
+        lo = map toLower v
+    in if null v
+         then Left "text-font expects 'builtin', 'system', or a font family name"
+         else if lo `elem` ["builtin", "cmedit-mono", "cmedit mono"]
+           then Right cfg { cfgTextFont = "builtin" }
+           else if lo == "system"
+             then Right cfg { cfgTextFont = "system" }
+             else Right cfg { cfgTextFont = v }
+  "prose-mode" -> boolKey (\b -> cfg { cfgProseMode = b })
+  "prose-live-preview" -> boolKey (\b -> cfg { cfgProseLivePreview = b })
   "svg-view" -> case map toLower val of
     "picture" -> Right cfg { cfgSvgPicture = True }
     "source"  -> Right cfg { cfgSvgPicture = False }
@@ -452,6 +477,17 @@ configKeysHelp =
   , "folder-view = BOOL   Opening a folder (cmedit DIR, File > Open Folder) also"
   , "                     shows it as a grid of icons and thumbnails, on a"
   , "                     terminal that draws pixels (default true)."
+  , "text-render = terminal|kitty"
+  , "                     Draw text & UI chrome as Kitty graphics (default"
+  , "                     terminal). View > Full Graphics Mode toggles it."
+  , "text-font = builtin|system|FAMILY"
+  , "                     Monospace font for Kitty graphics mode (default"
+  , "                     builtin CMeDit Mono)."
+  , "prose-mode = on|off  Rich proportional prose & Markdown mode in graphics/GUI"
+  , "                     mode (default off). View > Prose View toggles it."
+  , "prose-live-preview = on|off"
+  , "                     Hide Markdown delimiters on non-cursor lines in Prose View"
+  , "                     (default on; the cursor line always reveals raw syntax)."
   , "folder-font = fine|terminal"
   , "                     Set the folder view's file names and context menu in"
   , "                     CMeDit Fine, the editor's own reading face, drawn as"
@@ -571,6 +607,10 @@ configFields =
                                          FolderSortSize -> "size"; FolderSortType -> "type")
   , ("folder-sort-descending",   renderBool . cfgFolderSortDesc)
   , ("folder-folders-first",     renderBool . cfgFolderDirsFirst)
+  , ("text-render",              \c -> if cfgTextRender c then "kitty" else "terminal")
+  , ("text-font",                T.pack . cfgTextFont)
+  , ("prose-mode",               renderBool . cfgProseMode)
+  , ("prose-live-preview",       renderBool . cfgProseLivePreview)
   , ("svg-view",                 \c -> if cfgSvgPicture c then "picture" else "source")
   , ("pdf-view",                 \c -> case cfgPdfView c of
                                          PageViewAuto -> "auto"; PageViewPage -> "page"; PageViewReflow -> "reflow")

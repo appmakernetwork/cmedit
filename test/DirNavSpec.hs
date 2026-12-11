@@ -1,5 +1,5 @@
 {-# LANGUAGE OverloadedStrings #-}
--- | Tests for the folder view's navigation flow (plan 0049, section 3):
+-- | Tests for the folder view's navigation flow (plan 0050, section 3):
 -- folder stops in the Back/Forward history, the mouse's Back and Forward
 -- buttons, the header's Back/Forward buttons and separators, the typed path
 -- ("Cmedit.DirNav": expansion, completion) and its field in the hub, the
@@ -627,7 +627,7 @@ terminalTests check = do
         && fmap tmCwd (activeTerm (edTerm e1)) == Just "/w/other")
 
 ------------------------------------------------------------------------------
--- Review fixes (plan 0049, section 3)
+-- Review fixes (plan 0050, section 3)
 
 reviewTests :: (String -> Bool -> IO ()) -> IO ()
 reviewTests check = do

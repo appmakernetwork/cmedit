@@ -1,6 +1,6 @@
 {-# LANGUAGE OverloadedStrings #-}
 -- | Tests for the folder view's sort orders, details list and status
--- totals (plan 0049, section 4b): natural order, every key and direction,
+-- totals (plan 0050, section 4b): natural order, every key and direction,
 -- folders first, the selection and marks across a re-sort, the details
 -- geometry (rows, columns at several widths, header hits, wide names), the
 -- keys, menus and header clicks through the hub, the status line and the

@@ -1,4 +1,4 @@
-"""PTY verification of file transfer over the tty (plan 0050, kitty's OSC
+"""PTY verification of file transfer over the tty (plan 0051, kitty's OSC
 5113 file transfer protocol; docs/architecture/folder-view.md, "File
 transfer").
 
@@ -37,7 +37,7 @@ installed here, so everything below is verified against this emulation only.
   drop      a bracketed paste of quoted foreign paths and of a file:// URI
             in the folder view offers "Upload N files here?", Enter uploads
             them; a paste of a path that exists here offers nothing.
-  work_both a transfer and a copy at once (plan 0049): the hint bar shows
+  work_both a transfer and a copy at once (plan 0050): the hint bar shows
             one Esc button, the copy's; the menu lists Cancel Move or Copy
             and Cancel Transfer; Esc stops the copy, then a click on the
             hint (now StopTransfer) the transfer; Ctrl+Q with both running
@@ -820,7 +820,7 @@ def hint_row(s):
 
 
 def start_big_copy(s):
-    """Copy big4.bin (4 GB, sparse) beside itself: a move or copy (plan 0049)
+    """Copy big4.bin (4 GB, sparse) beside itself: a move or copy (plan 0050)
     that runs for seconds, cancelled long before it is written out."""
     fv.click_at(s, fv.tile_label(s, "big4.bin"))
     key(s, b"\x03", 0.15)                       # Ctrl+C
@@ -830,7 +830,7 @@ def start_big_copy(s):
 
 
 def scenario_work_both(home):
-    """A transfer and a move or copy at once (plans 0049 and 0050): Esc and
+    """A transfer and a move or copy at once (plans 0050 and 0051): Esc and
     the hint bar take the copy first, then the transfer; the menu lists both
     cancels; quitting asks once and stops both."""
     d = make_local(home)

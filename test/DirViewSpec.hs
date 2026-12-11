@@ -32,7 +32,7 @@ import Cmedit.Caps (TermCaps(..), defaultCaps)
 import Cmedit.Dialog (Dialog(..), DialogKind(..))
 import Cmedit.ConfigFile (defaultConfig, Config(..), ThemeName(..))
 import Cmedit.DirOverlay (DirDrv(..), newDirDrv, dirOverlay, padCentre, ctxMenuSpec, termRGB)
-import Cmedit.FineFont (LabelLine(..), LabelSpec(..), MenuRow(..), MenuSpec(..), fitsPixelCap, renderLabel, renderMenu)
+import Cmedit.FineFont (LabelLine(..), LabelSpec(..), MenuRow(..), MenuSpec(..), fineCacheSize, fitsPixelCap, labelWidth, labelWidthW, maxFineCacheGlyphs, menuBackdropKey, renderLabel, renderLabelCached, renderMenu, renderMenuBackdrop, renderMenuOver)
 import Cmedit.DirView (Grid(..), Crumb(..), Header(..))
 import qualified Cmedit.DirView as DV
 import Cmedit.InlineEdit (InlineEdit(..), InlineCommit(..), ieText)
@@ -279,7 +279,7 @@ click :: MouseButton -> (Int, Int) -> MouseEvent
 click b (r, c) = MouseEvent b c r True False noMods 1 Nothing
 
 -- | A whole click: the press and its release at the same cell (what a tile
--- does with the marks may wait for the release: plan 0049's drags).
+-- does with the marks may wait for the release: plan 0050's drags).
 clickFull :: MouseEvent -> Editor -> Editor
 clickFull me = pressE (KMouse me { mePressed = False }) . pressE (KMouse me)
 
@@ -293,7 +293,7 @@ guardTests check = do
   check "guards: the menus leave out what the view refuses"
     (let acts = [ a | mi <- [0 .. 6], MEItem _ _ a <- entriesFor withView mi ]
      in all (`notElem` acts) [MASave, MAUndo, MAReplace, MAGoToDef]
-        -- (Go to Line is the folder view's Go to Folder: plan 0049, section 3)
+        -- (Go to Line is the folder view's Go to Folder: plan 0050, section 3)
         && MAGoToLine `elem` acts)
   check "guards: View > Folder View only where pixels can be drawn"
     (let acts ed = [ a | mi <- [0 .. 6], MEItem _ _ a <- entriesFor ed mi ]
@@ -418,6 +418,23 @@ renderTests check = do
      && not (dirOverlayActive qoOpen) && any (`elem` qoTxt) ("\x25b0\x25a0\x25b2" :: String))
   check "render: a sixel terminal with no cell size shows glyphs (it could not place pixels)"
     (not (dirOverlayActive ((withView { edCellPx = Nothing }) { edGfxKitty = False })))
+  -- the --gui window (plan 0049) composites no terminal-graphics overlay:
+  -- the folder view is the cell folder view there (merge with plan 0050)
+  let guiEd = withView { edGuiWindow = True }
+      guiTxt = screenText (renderEditor guiEd)
+      guiDv = maybe (error "view") id (edDirView guiEd)
+  check "gui: the folder view draws as cells (glyphs and text labels), no pixel overlay"
+    (not (dirOverlayActive guiEd)
+     && all (`isInfixOf` guiTxt) ["docs", "main.hs", "README.md"]
+     && any (`elem` guiTxt) ("\x25b0\x25a0\x25b2" :: String)
+     && not (any (dirPixelLabel guiEd guiDv) (foldr (:) [] (DV.dvEntries guiDv)))
+     && all (\(_, _, b) -> not (dirTilePixels guiEd b)) (DV.visibleTiles (dirGrid guiEd guiDv) guiDv))
+  check "gui: Ctrl+F still searches in the cell folder view"
+    (let edS = pressE (KCtrlChar 'f') guiEd
+     in maybe False (isJust . dvSearch) (edDirView edS))
+  check "labels: a folder's name is measured in the Bold face it is set in"
+    (labelWidthW True 16 "Documents" > labelWidthW False 16 "Documents"
+     && labelWidthW False 16 "Documents" == labelWidth 16 "Documents")
   let st = fst (statusRightInfo withView)
   check "status: the folder view shows the tile and FOLDER, not Ln/Col"
     ("FOLDER" `isInfixOf` st && not ("Ln " `isInfixOf` st) && not ("UTF-8" `isInfixOf` st))
@@ -549,8 +566,27 @@ gfxCtxMenuTests check = do
     check "ctx-gfx: sixel dirOverlay is quiet when nothing changed" (isNothing outQuiet)
     (outDirty, _) <- dirOverlay dd sixCaps sixOk False (const True) noEnc
     check "ctx-gfx: sixel dirOverlay re-sends menu when cells under it changed" (isJust outDirty)
+    bdOpen <- readIORef (ddMenuBackdrop dd)
+    fcOpen <- readIORef (ddFontCache dd)
+    check "ctx-gfx: ddMenuBackdrop and ddFontCache populate while folder view/menu are open"
+      (isJust bdOpen && maybe False (\fc -> fineCacheSize fc > 0 && fineCacheSize fc <= maxFineCacheGlyphs) fcOpen)
     let leftView = sixOk { edDirView = Nothing, edCtxMenu = Nothing }
     (outWipe, dmgWipe) <- dirOverlay dd sixCaps leftView True (const False) noEnc
+    bdClosed <- readIORef (ddMenuBackdrop dd)
+    fcClosed <- readIORef (ddFontCache dd)
+    check "ctx-gfx: ddMenuBackdrop and ddFontCache clear on menu close/wipe"
+      (isNothing bdClosed && isNothing fcClosed)
+    let ls13 = LabelSpec 128 16 16 13 Nothing [LabelLine "EditorState.hs" (216,216,216) False]
+        ls19 = LabelSpec 192 24 24 19 Nothing [LabelLine "Makefile" (216,216,216) False]
+        (fc13, b13a) = renderLabelCached Nothing ls13
+        (fc13b, b13b) = renderLabelCached fc13 ls13
+        (fc19, b19) = renderLabelCached fc13b ls19
+    check "fine-cache: renderLabelCached matches renderLabel and replaces cache on ppem change"
+      (b13a == renderLabel ls13 && b13b == b13a && b19 == renderLabel ls19
+       && maybe 0 fineCacheSize fc13 > 0
+       && fmap fineCacheSize fc13b == fmap fineCacheSize fc13
+       && maybe 0 fineCacheSize fc19 > 0
+       && maybe 0 fineCacheSize fc19 < maybe 0 fineCacheSize fc13)
     let mRect = fmap fst (ctxMenuSpec sixOk False IM.empty Nothing)
     check "ctx-gfx: sixel wiped teardown returns Nothing (no cursorFix) and damages old menu + tiles"
       (isNothing outWipe
@@ -564,8 +600,10 @@ gfxCtxMenuTests check = do
         (rect == (y0, x0, innerW + 2, h)
          && msW sp1 == (innerW + 2) * cw && msH sp1 == h * ch
          && isNothing (msBg sp1))
-      check "ctx-gfx: moving highlighted row changes MenuSpec"
-        (sp1 /= sp2 && msRows sp1 /= msRows sp2)
+      check "ctx-gfx: moving highlighted row changes MenuSpec but keeps MenuBackdropKey"
+        (sp1 /= sp2 && msRows sp1 /= msRows sp2
+         && menuBackdropKey sp1 == menuBackdropKey sp2
+         && (renderMenuBackdrop sp1 >>= renderMenuOver sp2) == renderMenu sp2)
       let edLight = edOpen { edConfig = (edConfig edOpen) { cfgTheme = ThemeFlashbang } }
           edDark  = edOpen { edConfig = (edConfig edOpen) { cfgTheme = ThemeMidnight } }
       check "ctx-gfx: theme colours follow resolvedTheme"

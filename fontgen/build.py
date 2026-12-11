@@ -1,26 +1,32 @@
 #!/usr/bin/env python3
-"""Build the font and its specimen sheets.
+"""Build the fonts (Regular, Bold, Italic, Bold Italic) and specimen sheets.
 
-    python3 fontgen/build.py [--out DIR] [--no-sheets]
+    python3 fontgen/build.py [--out DIR] [--no-sheets] [--styles-only]
 
-Writes DIR/<Family>-Regular.ttf, DIR/proof.png (outlines and points),
-DIR/text-dark.png and DIR/text-light.png. DIR defaults to fontgen/out.
+Writes DIR/<Family>-{Regular,Bold,Italic,BoldItalic}.ttf and specimen sheets.
+DIR defaults to fontgen/out.
 """
 
 import argparse
 import importlib
+import math
 import os
 import pkgutil
+import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 from fontgen import glyphs as G                      # noqa: E402
-from fontgen.params import M, FAMILY                 # noqa: E402
+from fontgen.params import M, FAMILY, IS_BOLD        # noqa: E402
 from fontgen import ttf, specimen, spacing           # noqa: E402
 
 SANS = 'CMeDit Sans'      # the proportional variant
+FINE = 'CMeDit Fine'      # the text face for small sizes (docs/fine-brief.md)
+
+FINE_ITALIC_DEG = 9.5
+MONO_ITALIC_DEG = 10.0
 
 SAMPLE = [
     'THE QUICK BROWN FOX JUMPS OVER THE LAZY DOG.',
@@ -70,7 +76,7 @@ def required_codepoints():
     for cp in range(0x20, 0x7F):
         req[cp] = 'ASCII'
     for cp in range(0xA0, 0x100):
-        req.setdefault(cp, 'Latin-1')
+        req[cp] = 'Latin-1'
     for cp in TOP30_EMOJI:
         req.setdefault(cp, 'emoji')
     for kind, cps in EXTRA.items():
@@ -89,6 +95,56 @@ def coverage(glyphs):
     return missing
 
 
+def _is_upright_decor(name, cps):
+    """Box drawing, blocks, geometric shapes and 2-cell emoji stay upright.
+    Checks G.REGISTRY cells (never respaced advance, which exceeds 600 on wide
+    proportional letters in CMeDit Fine)."""
+    reg = G.REGISTRY.get(name)
+    if reg is not None and reg[2] > 1:
+        return True
+    return any(0x2500 <= cp <= 0x25FF for cp in cps)
+
+
+def scale_x_built(built, sx, cx=300.0):
+    """Horizontally condense (or expand) non-decorative glyphs before spacing."""
+    if sx == 1.0:
+        return built
+    out = []
+    for n, cps, cs, adv, base in built:
+        if _is_upright_decor(n, cps):
+            out.append((n, cps, cs, adv, base))
+            continue
+        scs = [[(cx + (x - cx) * sx, y, on) for x, y, on in c] for c in cs]
+        out.append((n, cps, scs, adv, base))
+    return out
+
+
+def shear_glyphs(glyphs, deg, pivot_y):
+    """Apply pure horizontal italic shear AFTER spacing & kerning so parallel
+    italic stems preserve exact horizontal optical gaps at every height y."""
+    if deg == 0.0:
+        return glyphs
+    k = math.tan(math.radians(deg))
+    out = []
+    for g in glyphs:
+        if _is_upright_decor(g.name, g.codepoints):
+            out.append(g)
+            continue
+        scs = [[(x + (y - pivot_y) * k, y, on) for x, y, on in c] for c in g.contours]
+        out.append(ttf.TTGlyph(g.name, g.codepoints, ttf.round_contours(scs), g.advance))
+    return out
+
+
+def style_name(bold, italic):
+    if bold and italic:
+        return 'Bold Italic'
+    if bold:
+        return 'Bold'
+    if italic:
+        return 'Italic'
+    return 'Regular'
+
+
 def kerned_set(built):
     """Names kerned in the Sans: letters (ASCII, Latin-1; the legacy kern table holds at most 10920 pairs)
     and the punctuation that sits beside them."""
@@ -105,6 +161,36 @@ def kerned_set(built):
             if cat == 'Ll':
                 lower.append(name)
     return names, lower
+
+
+def build_mono(a, italic=False):
+    """CMeDit Mono (Regular, Bold, Italic, or Bold Italic)."""
+    sty = style_name(IS_BOLD, italic)
+    deg = MONO_ITALIC_DEG if italic else 0.0
+    if italic:
+        G.set_variant(('mono_italic',))
+    else:
+        G.set_variant(None)
+    try:
+        built = G.build_all(keep_going=a.keep_going)
+    finally:
+        G.set_variant(None)
+    built.sort(key=lambda t: (t[0] != '.notdef', min(t[1]) if t[1] else -1))
+    if italic:
+        # Gently condense upright shapes before slanting so italic tops/descenders
+        # stay balanced inside the 600-unit monospace cell.
+        built = scale_x_built(built, 0.94, cx=300.0)
+    glyphs = [ttf.TTGlyph(n, cps, ttf.round_contours(cs), adv) for n, cps, cs, adv, _ in built]
+    if italic:
+        glyphs = shear_glyphs(glyphs, deg, pivot_y=M['xheight'] / 2.0)
+    data = ttf.build(glyphs, M, FAMILY, style=sty, fixed_pitch=True,
+                     hinted=not a.no_hint, italic_angle=deg)
+    fname = FAMILY.replace(' ', '') + '-' + sty.replace(' ', '') + '.ttf'
+    path = os.path.join(a.out, fname)
+    with open(path, 'wb') as f:
+        f.write(data)
+    print('%s: %d glyphs, %d bytes' % (path, len(glyphs), len(data)))
+    return path, glyphs
 
 
 def build_sans(a):
@@ -126,9 +212,6 @@ def build_sans(a):
         f.write(data)
     print('%s: %d glyphs, %d kerning pairs, %d bytes' % (path, len(glyphs), len(kern), len(data)))
     return path
-
-
-FINE = 'CMeDit Fine'       # the text face for small sizes (docs/fine-brief.md)
 
 
 def fine_kern_policy(kern, built):
@@ -165,22 +248,32 @@ def fine_kern_policy(kern, built):
     return out
 
 
-def build_fine(a):
+def build_fine(a, italic=False):
     """The reading face: Fine's own drawings over the shared ones, spaced
     looser than the Sans, kerned, hinted to Fine's zones."""
     from fontgen.fine import FM, SPACING
+    sty = style_name(IS_BOLD, italic)
+    deg = FINE_ITALIC_DEG if italic else 0.0
     stray = sorted(set(G.VARIANTS.get('fine', {})) - set(G.REGISTRY))
     if stray:
         raise SystemExit('fine drawings for glyphs nobody registered: %s' % ' '.join(stray))
-    G.set_variant('fine')
+    G.set_variant(('fine_italic', 'fine') if italic else 'fine')
     try:
         built = G.build_all(keep_going=a.keep_going)
     finally:
         G.set_variant(None)
     built.sort(key=lambda t: (t[0] != '.notdef', min(t[1]) if t[1] else -1))
+    if italic:
+        built = scale_x_built(built, 0.96, cx=300.0)
     built = [(n, cps, ttf.round_contours(cs), adv, base) for n, cps, cs, adv, base in built]
+    adj = dict(SPACING['adjust'])
+    if italic:
+        # Descending italic f overhangs both sides naturally along the slant axis
+        adj['f'] = (-14, -28)
+        adj['a'] = (0, -8)
+        adj['dotlessi'] = (0, -8)
     spacing.configure(FM, SPACING['sb'], SPACING['space'], SPACING['margin'],
-                      spikes=True, adjust=SPACING['adjust'])
+                      spikes=True, adjust=adj)
     try:
         built = spacing.respace(built, lambda n: G.REGISTRY[n][2])
         glyphs = [ttf.TTGlyph(n, cps, ttf.round_contours(cs), adv) for n, cps, cs, adv, _ in built]
@@ -189,8 +282,12 @@ def build_fine(a):
         kern = fine_kern_policy(kern, built)
     finally:
         spacing.configure()
-    data = ttf.build(glyphs, FM, FINE, fixed_pitch=False, kern=kern, hinted=not a.no_hint)
-    path = os.path.join(a.out, FINE.replace(' ', '') + '-Regular.ttf')
+    if italic:
+        glyphs = shear_glyphs(glyphs, deg, pivot_y=FM['xheight'] / 2.0)
+    data = ttf.build(glyphs, FM, FINE, style=sty, fixed_pitch=False, kern=kern,
+                     hinted=not a.no_hint, italic_angle=deg)
+    fname = FINE.replace(' ', '') + '-' + sty.replace(' ', '') + '.ttf'
+    path = os.path.join(a.out, fname)
     with open(path, 'wb') as f:
         f.write(data)
     print('%s: %d glyphs, %d kerning pairs, %d bytes' % (path, len(glyphs), len(kern), len(data)))
@@ -230,6 +327,45 @@ def fine_sheets(out, path):
                     os.path.join(out, 'fine-light.png'), path)
 
 
+def styles_sheet(out, family, paths, prefix, fg, bg):
+    """Render Regular, Bold, Italic, and Bold Italic side-by-side at 12..32 px."""
+    from xml.sax.saxutils import escape
+    styles = [
+        ('Regular',     'normal', 'normal'),
+        ('Bold',        'bold',   'normal'),
+        ('Italic',      'normal', 'italic'),
+        ('Bold Italic', 'bold',   'italic'),
+    ]
+    sizes = [12, 14, 16, 20, 28]
+    line1 = 'The quick brown fox jumps over a lazy dog — file, affair, café, 0123456789'
+    line2 = 'minimum illicit Il1| O0o aefgvwy @#%&=+->{a}  AVATAR To We fi fl'
+    y = 24
+    elems = []
+    for sz in sizes:
+        for label, fw, fs in styles:
+            y += sz * 1.32
+            txt = '%2dpx %-11s  %s' % (sz, label, line1 if sz <= 20 else line2)
+            elems.append(
+                '<text x="16" y="%.1f" font-family="%s" font-size="%d" font-weight="%s" '
+                'font-style="%s" fill="%s" xml:space="preserve">%s</text>'
+                % (y, family, sz, fw, fs, fg, escape(txt))
+            )
+        y += 10
+    svg = ('<svg xmlns="http://www.w3.org/2000/svg" width="1500" height="%d">'
+           '<rect width="100%%" height="100%%" fill="%s"/>%s</svg>'
+           % (int(y + 24), bg, '\n'.join(elems)))
+    png = os.path.join(out, prefix + '.png')
+    tmp = png[:-4] + '.svg'
+    with open(tmp, 'w', encoding='utf-8') as f:
+        f.write(svg)
+    cmd = ['resvg', '--skip-system-fonts']
+    for p in paths:
+        cmd += ['--use-font-file', p]
+    cmd += [tmp, png]
+    subprocess.run(cmd, check=True)
+    return png
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--out', default=os.path.join(HERE, 'out'))
@@ -238,6 +374,9 @@ def main():
     ap.add_argument('--keep-going', action='store_true',
                     help='report and leave out glyphs or modules that fail (parallel work)')
     ap.add_argument('--fine-only', action='store_true', help='build CMeDit Fine alone (iteration)')
+    ap.add_argument('--styles-only', action='store_true',
+                    help='build Regular/Bold/Italic/BoldItalic for Fine and Mono and style sheets')
+    ap.add_argument('--weight-worker', action='store_true', help=argparse.SUPPRESS)
     ap.add_argument('--skip', action='append', default=[], metavar='MODULE',
                     help='leave out a glyph module (e.g. one being drawn elsewhere)')
     a = ap.parse_args()
@@ -253,21 +392,56 @@ def main():
                     raise
                 print('  SKIPPED module %s: %s: %s' % (mod, type(e).__name__, e))
 
-    if a.fine_only:
-        fine_path = build_fine(a)
-        if not a.no_sheets:
-            fine_sheets(a.out, fine_path)
+    if a.weight_worker:
+        # Invoked in a clean Python process with CMEDIT_FONT_WEIGHT=bold so all
+        # module-level SW/HW/LS/RS/XT/XB constants reflect the Bold pens.
+        if not a.fine_only:
+            build_mono(a, italic=False)
+            build_mono(a, italic=True)
+        build_fine(a, italic=False)
+        build_fine(a, italic=True)
         return
-    built = G.build_all(keep_going=a.keep_going)
-    built.sort(key=lambda t: (t[0] != '.notdef', min(t[1]) if t[1] else -1))
-    glyphs = [ttf.TTGlyph(n, cps, ttf.round_contours(cs), adv) for n, cps, cs, adv, _ in built]
-    data = ttf.build(glyphs, M, FAMILY, hinted=not a.no_hint)
-    path = os.path.join(a.out, FAMILY.replace(' ', '') + '-Regular.ttf')
-    with open(path, 'wb') as f:
-        f.write(data)
-    print('%s: %d glyphs, %d bytes' % (path, len(glyphs), len(data)))
-    sans_path = build_sans(a)
-    fine_path = build_fine(a)
+
+    if a.fine_only:
+        fine_reg = build_fine(a, italic=False)
+        fine_it = build_fine(a, italic=True)
+        env = dict(os.environ, CMEDIT_FONT_WEIGHT='bold')
+        wcmd = [sys.executable, os.path.abspath(__file__), '--out', a.out, '--fine-only', '--weight-worker']
+        if a.no_hint:
+            wcmd.append('--no-hint')
+        if a.keep_going:
+            wcmd.append('--keep-going')
+        subprocess.run(wcmd, env=env, check=True)
+        if not a.no_sheets:
+            fine_sheets(a.out, fine_reg)
+            fine_paths = [
+                fine_reg,
+                os.path.join(a.out, 'CMeDitFine-Bold.ttf'),
+                fine_it,
+                os.path.join(a.out, 'CMeDitFine-BoldItalic.ttf'),
+            ]
+            styles_sheet(a.out, FINE, fine_paths, 'fine-styles-dark', '#d4d4d4', '#16181e')
+            styles_sheet(a.out, FINE, fine_paths, 'fine-styles-light', '#1a1a1a', '#fbfbf8')
+        return
+
+    mono_reg, glyphs = build_mono(a, italic=False)
+    mono_it, _ = build_mono(a, italic=True)
+    if not a.styles_only:
+        sans_path = build_sans(a)
+    fine_reg = build_fine(a, italic=False)
+    fine_it = build_fine(a, italic=True)
+
+    # Build Bold & Bold Italic in a clean process with Bold pen/zone constants
+    env = dict(os.environ, CMEDIT_FONT_WEIGHT='bold')
+    wcmd = [sys.executable, os.path.abspath(__file__), '--out', a.out, '--weight-worker']
+    if a.no_hint:
+        wcmd.append('--no-hint')
+    if a.keep_going:
+        wcmd.append('--keep-going')
+    for sk in a.skip:
+        wcmd += ['--skip', sk]
+    subprocess.run(wcmd, env=env, check=True)
+
     missing = coverage(glyphs)
     if missing:
         for kind, cps in missing.items():
@@ -277,20 +451,40 @@ def main():
               'Romanian, top-30 emoji, dashes, spaces, symbols')
     if a.no_sheets:
         return
+
+    fine_paths = [
+        fine_reg,
+        os.path.join(a.out, 'CMeDitFine-Bold.ttf'),
+        fine_it,
+        os.path.join(a.out, 'CMeDitFine-BoldItalic.ttf'),
+    ]
+    mono_paths = [
+        mono_reg,
+        os.path.join(a.out, 'CMeDitMono-Bold.ttf'),
+        mono_it,
+        os.path.join(a.out, 'CMeDitMono-BoldItalic.ttf'),
+    ]
+    styles_sheet(a.out, FINE, fine_paths, 'fine-styles-dark', '#d4d4d4', '#16181e')
+    styles_sheet(a.out, FINE, fine_paths, 'fine-styles-light', '#1a1a1a', '#fbfbf8')
+    styles_sheet(a.out, FAMILY, mono_paths, 'mono-styles-dark', '#d4d4d4', '#16181e')
+    styles_sheet(a.out, FAMILY, mono_paths, 'mono-styles-light', '#1a1a1a', '#fbfbf8')
+    if a.styles_only:
+        print('style sheets in', a.out)
+        return
+
     sans_sheets(a.out, sans_path)
-    fine_sheets(a.out, fine_path)
-    specimen.render(specimen.proof_svg(glyphs, M), os.path.join(a.out, 'proof.png'), path, system_fonts=True)
+    fine_sheets(a.out, fine_reg)
+    specimen.render(specimen.proof_svg(glyphs, M), os.path.join(a.out, 'proof.png'), mono_reg, system_fonts=True)
     sizes = [12, 14, 16, 20, 24, 32, 48, 96]
     specimen.render(specimen.text_svg(FAMILY, SAMPLE, sizes, '#c0c0c0', '#000000'),
-                    os.path.join(a.out, 'text-dark.png'), path)
+                    os.path.join(a.out, 'text-dark.png'), mono_reg)
     specimen.render(specimen.text_svg(FAMILY, SAMPLE, sizes, '#1a1a1a', '#fbfbf8'),
-                    os.path.join(a.out, 'text-light.png'), path)
+                    os.path.join(a.out, 'text-light.png'), mono_reg)
     # the same text in a familiar terminal font, for scale and colour
     cmp = specimen.text_svg(COMPARE_WITH, SAMPLE, [16, 24, 48], '#c0c0c0', '#000000')
     ours = specimen.text_svg(FAMILY, SAMPLE, [16, 24, 48], '#c0c0c0', '#000000')
-    specimen.render(cmp, os.path.join(a.out, 'compare-ref.png'), path, system_fonts=True)
-    specimen.render(ours, os.path.join(a.out, 'compare-ours.png'), path)
-    import subprocess
+    specimen.render(cmp, os.path.join(a.out, 'compare-ref.png'), mono_reg, system_fonts=True)
+    specimen.render(ours, os.path.join(a.out, 'compare-ours.png'), mono_reg)
     subprocess.run(['convert', os.path.join(a.out, 'compare-ours.png'),
                     os.path.join(a.out, 'compare-ref.png'), '-append',
                     os.path.join(a.out, 'compare.png')], check=True)

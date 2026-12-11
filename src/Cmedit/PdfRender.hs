@@ -133,7 +133,7 @@ data RenderEnv = RenderEnv
   , reAnnotations :: Bool    -- ^ Draw annotations (appearance streams, and the few poppler generates).
   , reMaxCmds     :: !Int
       -- ^ Drawing commands this render may emit, at most 'maxPageCmds':
-      -- previews ask for far fewer ("Cmedit.Preview", plan 0049), since a
+      -- previews ask for far fewer ("Cmedit.Preview", plan 0050), since a
       -- page's raster cost and memory grow with them.
   }
 

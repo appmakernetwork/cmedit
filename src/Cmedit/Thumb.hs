@@ -108,7 +108,7 @@ maxThumbFileBytes = 128 * 1024 * 1024
 
 -- | The largest thumbnail side: a larger box is clamped to it. Keeps every
 -- reduction bounded whatever a caller asks for. The folder view's tiles ask
--- for at most 192 pixels; Quick Look (plan 0049, section 4a) asks for its
+-- for at most 192 pixels; Quick Look (plan 0050, section 4a) asks for its
 -- panel, at most 'Cmedit.QuickLook.maxQLBoxSide'. An SVG raster is held to
 -- 'VecView.maxVecRasterPixels' besides ('svgThumb').
 maxThumbBox :: Int

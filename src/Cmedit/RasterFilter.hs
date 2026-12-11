@@ -86,8 +86,15 @@ runFilter env m fb@(IBox fx0 fy0 fx1 fy1) region prims src = do
   let w = fx1 - fx0; h = fy1 - fy0; n = w * h
       srcBuf = lyPix src
       newBuf = newArray (0, max 1 (4 * n) - 1) 0 :: ST s (Buf s)
-  alphaRef <- newBuf
-  forM_ [0 .. n - 1] $ \i -> rdA srcBuf (4 * i + 3) >>= wrA alphaRef (4 * i + 3)
+      needAlpha = any ((SourceAlpha `elem`) . fpIns) prims
+  alphaRef <- if needAlpha
+    then do
+      ab <- newBuf
+      let copyA !i | i >= n = return ()
+                   | otherwise = rdA srcBuf (4 * i + 3) >>= wrA ab (4 * i + 3) >> copyA (i + 1)
+      copyA 0
+      return ab
+    else return srcBuf
   let sourceG = (srcBuf, False)
       sourceA = (alphaRef, False)
       resolve prev results inp = case inp of
@@ -138,37 +145,95 @@ runFilter env m fb@(IBox fx0 fy0 fx1 fy1) region prims src = do
           FeBlend bm -> do
             a <- inSp in1
             b <- inSp in2
-            forM_ [0 .. n - 1] $ \i -> do
-              let j = 4 * i
-              sr <- rdA a j; sg <- rdA a (j + 1); sb <- rdA a (j + 2); sa <- rdA a (j + 3)
-              dr <- rdA b j; dg <- rdA b (j + 1); db <- rdA b (j + 2); da <- rdA b (j + 3)
-              let C4 r g bb aa = blendOver bm sr sg sb sa dr dg db da
-              wrA out j r; wrA out (j + 1) g; wrA out (j + 2) bb; wrA out (j + 3) aa
+            let go !i | i >= n = return ()
+                      | otherwise = do
+                          let j = 4 * i
+                          sr <- rdA a j; sg <- rdA a (j + 1); sb <- rdA a (j + 2); sa <- rdA a (j + 3)
+                          dr <- rdA b j; dg <- rdA b (j + 1); db <- rdA b (j + 2); da <- rdA b (j + 3)
+                          let C4 r g bb aa = blendOver bm sr sg sb sa dr dg db da
+                          wrA out j r; wrA out (j + 1) g; wrA out (j + 2) bb; wrA out (j + 3) aa
+                          go (i + 1)
+            go 0
           FeDropShadow sx sy dx dy (Color r g bl a) -> do
             b <- inSp in1
-            sh <- newBuf
-            forM_ [0 .. n - 1] $ \i -> rdA b (4 * i + 3) >>= wrA sh (4 * i + 3)
+            -- Blur only the alpha channel (1 float/px instead of 4), then fuse
+            -- tint, offset and source-over compositing in a single pass.
+            aBuf <- newArray (0, max 1 n - 1) 0 :: ST s (Buf s)
+            let loadA !i | i >= n = return ()
+                         | otherwise = rdA b (4 * i + 3) >>= wrA aBuf i >> loadA (i + 1)
+            loadA 0
             let (kx, ky) = axisScales m
-            blurBuffer sh w h (max 0 sx * kx) (max 0 sy * ky)
+            blurAlpha aBuf w h (max 0 sx * kx) (max 0 sy * ky)
             let conv v = if lin then toLinear v else v
-                a' = realToFrac (clamp01 a) :: Float
-                fr = realToFrac (conv (clamp01 r)); fg = realToFrac (conv (clamp01 g)); fbl = realToFrac (conv (clamp01 bl))
-            forM_ [0 .. n - 1] $ \i -> do
-              al <- rdA sh (4 * i + 3)
-              let k = al * a'
-              wrA sh (4 * i) (fr * k); wrA sh (4 * i + 1) (fg * k)
-              wrA sh (4 * i + 2) (fbl * k); wrA sh (4 * i + 3) k
-            let (ox, oy) = deviceOffset m dx dy
-            shiftBuf sh out w h ox oy
-            overInto b out n
-        clearOutside out w fb sub
+                !a'  = realToFrac (clamp01 a) :: Float
+                !fr  = realToFrac (conv (clamp01 r)) :: Float
+                !fg  = realToFrac (conv (clamp01 g)) :: Float
+                !fbl = realToFrac (conv (clamp01 bl)) :: Float
+                !(ox, oy) = deviceOffset m dx dy
+                !xSh0 = max 0 (min w ox)
+                !xSh1 = max xSh0 (min w (w + ox))
+                copySpan !dstRow !x !xEnd
+                  | x >= xEnd = return ()
+                  | otherwise = do
+                      let !j = 4 * (dstRow + x)
+                      !sa <- rdA b (j + 3)
+                      when (sa > 0) $ do
+                        rdA b j       >>= wrA out j
+                        rdA b (j + 1) >>= wrA out (j + 1)
+                        rdA b (j + 2) >>= wrA out (j + 2)
+                        wrA out (j + 3) sa
+                      copySpan dstRow (x + 1) xEnd
+                shadowSpan !srcRow !dstRow !x
+                  | x >= xSh1 = return ()
+                  | otherwise = do
+                      let !j = 4 * (dstRow + x)
+                      !sa <- rdA b (j + 3)
+                      if sa >= 1
+                        then do
+                          rdA b j       >>= wrA out j
+                          rdA b (j + 1) >>= wrA out (j + 1)
+                          rdA b (j + 2) >>= wrA out (j + 2)
+                          wrA out (j + 3) sa
+                        else do
+                          !al <- rdA aBuf (srcRow + (x - ox))
+                          let !k = al * a'
+                          if sa > 0
+                            then do
+                              !sr <- rdA b j; !sg <- rdA b (j + 1); !sb <- rdA b (j + 2)
+                              let !ia = 1 - sa
+                                  !ki = k * ia
+                              wrA out j       (sr + fr * ki)
+                              wrA out (j + 1) (sg + fg * ki)
+                              wrA out (j + 2) (sb + fbl * ki)
+                              wrA out (j + 3) (sa + ki)
+                            else when (k > 0) $ do
+                              wrA out j       (fr * k)
+                              wrA out (j + 1) (fg * k)
+                              wrA out (j + 2) (fbl * k)
+                              wrA out (j + 3) k
+                      shadowSpan srcRow dstRow (x + 1)
+                rows !y
+                  | y >= h = return ()
+                  | otherwise = do
+                      let !sy' = y - oy
+                          !dstRow = y * w
+                      if sy' >= 0 && sy' < h
+                        then do
+                          copySpan dstRow 0 xSh0
+                          shadowSpan (sy' * w) dstRow xSh0
+                          copySpan dstRow xSh1 w
+                        else copySpan dstRow 0 w
+                      rows (y + 1)
+            rows 0
+        when (sub /= fb) $ clearOutside out w fb sub
         let r = (out, lin)
         return (r, M.insert (fpResult prim) r results)
   (final, _) <- foldM step (sourceG, M.empty) prims
   res <- toSpace env n False (fst final) (snd final)
   -- Keep the result inside the filter region.
   out <- if res == srcBuf then do b <- newBuf; copyBuf res b n; return b else return res
-  clearOutside out w fb (iboxIntersect fb region)
+  let clipR = iboxIntersect fb region
+  when (clipR /= fb) $ clearOutside out w fb clipR
   return (Layer fx0 fy0 w h out Nothing Nothing)
   where
     clamp01 :: Double -> Double
@@ -188,14 +253,17 @@ toSpace _ n want b have
   | otherwise = do
       out <- newArray (0, max 1 (4 * n) - 1) 0
       let f = if want then toLinear else fromLinear
-      forM_ [0 .. n - 1] $ \i -> do
-        let j = 4 * i
-        a <- rdA b (j + 3)
-        if a <= 0 then return () else do
-          r <- rdA b j; g <- rdA b (j + 1); bl <- rdA b (j + 2)
-          let cv v = realToFrac (f (realToFrac (min 1 (v / a)))) * a
-          wrA out j (cv r); wrA out (j + 1) (cv g); wrA out (j + 2) (cv bl)
-          wrA out (j + 3) a
+          go !i | i >= n = return ()
+                | otherwise = do
+                    let j = 4 * i
+                    a <- rdA b (j + 3)
+                    when (a > 0) $ do
+                      r <- rdA b j; g <- rdA b (j + 1); bl <- rdA b (j + 2)
+                      let cv v = realToFrac (f (realToFrac (min 1 (v / a)))) * a
+                      wrA out j (cv r); wrA out (j + 1) (cv g); wrA out (j + 2) (cv bl)
+                      wrA out (j + 3) a
+                    go (i + 1)
+      go 0
       return out
 
 toLinear :: Double -> Double
@@ -210,16 +278,25 @@ fromLinear c | c <= 0.0031308 = c * 12.92
 clearOutside :: Buf s -> Int -> IBox -> IBox -> ST s ()
 clearOutside b w (IBox fx0 fy0 fx1 fy1) (IBox sx0 sy0 sx1 sy1) = do
   let h = fy1 - fy0
-  forM_ [0 .. h - 1] $ \r -> do
-    let y = fy0 + r
-        inside = y >= sy0 && y < sy1
-        base = r * w
-        zeroR lo hi = forM_ [lo .. hi - 1] $ \c -> do
-          let j = 4 * (base + c)
-          wrA b j 0; wrA b (j + 1) 0; wrA b (j + 2) 0; wrA b (j + 3) 0
-    if not inside then zeroR 0 w else do
-      zeroR 0 (max 0 (min w (sx0 - fx0)))
-      zeroR (max 0 (min w (sx1 - fx0))) w
+      zeroR !base !lo !hi = go lo
+        where
+          go !c | c >= hi = return ()
+                | otherwise = do
+                    let j = 4 * (base + c)
+                    wrA b j 0; wrA b (j + 1) 0; wrA b (j + 2) 0; wrA b (j + 3) 0
+                    go (c + 1)
+      rows !r
+        | r >= h = return ()
+        | otherwise = do
+            let y = fy0 + r
+                base = r * w
+            if y < sy0 || y >= sy1
+              then zeroR base 0 w
+              else do
+                zeroR base 0 (max 0 (min w (sx0 - fx0)))
+                zeroR base (max 0 (min w (sx1 - fx0))) w
+            rows (r + 1)
+  rows 0
   where _ = fx1
 
 fillBox :: Buf s -> Int -> IBox -> IBox -> Float -> Float -> Float -> Float -> ST s ()
@@ -230,16 +307,28 @@ fillBox b w (IBox fx0 fy0 _ _) (IBox sx0 sy0 sx1 sy1) r g bl a =
 
 -- Integer shift: out(x, y) = in(x - dx, y - dy).
 shiftBuf :: Buf s -> Buf s -> Int -> Int -> Int -> Int -> ST s ()
-shiftBuf a out w h dx dy =
-  forM_ [0 .. h - 1] $ \y -> do
-    let sy = y - dy
-    when (sy >= 0 && sy < h) $
-      forM_ [max 0 dx .. min w (w + dx) - 1] $ \x -> do
-        let s = 4 * (sy * w + (x - dx)); d = 4 * (y * w + x)
-        rdA a s >>= wrA out d
-        rdA a (s + 1) >>= wrA out (d + 1)
-        rdA a (s + 2) >>= wrA out (d + 2)
-        rdA a (s + 3) >>= wrA out (d + 3)
+shiftBuf a out w h dx dy = rows 0
+  where
+    !x0 = max 0 dx
+    !x1 = min w (w + dx)
+    rows !y
+      | y >= h = return ()
+      | otherwise = do
+          let !sy = y - dy
+          when (sy >= 0 && sy < h && x0 < x1) $ do
+            let !sRow = sy * w - dx
+                !dRow = y * w
+                cols !x
+                  | x >= x1 = return ()
+                  | otherwise = do
+                      let !s = 4 * (sRow + x); !d = 4 * (dRow + x)
+                      rdA a s >>= wrA out d
+                      rdA a (s + 1) >>= wrA out (d + 1)
+                      rdA a (s + 2) >>= wrA out (d + 2)
+                      rdA a (s + 3) >>= wrA out (d + 3)
+                      cols (x + 1)
+            cols x0
+          rows (y + 1)
 
 colorMatrix :: Buf s -> Buf s -> Int -> [Float] -> ST s ()
 colorMatrix a out n ms = do
@@ -250,18 +339,21 @@ colorMatrix a out n ms = do
       m10 = mm 10; m11 = mm 11; m12 = mm 12; m13 = mm 13; m14 = mm 14
       m15 = mm 15; m16 = mm 16; m17 = mm 17; m18 = mm 18; m19 = mm 19
       cl v = if v < 0 then 0 else if v > 1 then 1 else v
-  forM_ [0 .. n - 1] $ \i -> do
-    let j = 4 * i
-    pa <- rdA a (j + 3)
-    pr <- rdA a j; pg <- rdA a (j + 1); pb <- rdA a (j + 2)
-    let ua = if pa > 0 then 1 / pa else 0
-        r = cl (pr * ua); g = cl (pg * ua); b = cl (pb * ua); al = pa
-        r' = cl (m0 * r + m1 * g + m2 * b + m3 * al + m4)
-        g' = cl (m5 * r + m6 * g + m7 * b + m8 * al + m9)
-        b' = cl (m10 * r + m11 * g + m12 * b + m13 * al + m14)
-        a' = cl (m15 * r + m16 * g + m17 * b + m18 * al + m19)
-    wrA out j (r' * a'); wrA out (j + 1) (g' * a')
-    wrA out (j + 2) (b' * a'); wrA out (j + 3) a'
+      go !i | i >= n = return ()
+            | otherwise = do
+                let j = 4 * i
+                pa <- rdA a (j + 3)
+                pr <- rdA a j; pg <- rdA a (j + 1); pb <- rdA a (j + 2)
+                let ua = if pa > 0 then 1 / pa else 0
+                    r = cl (pr * ua); g = cl (pg * ua); b = cl (pb * ua); al = pa
+                    r' = cl (m0 * r + m1 * g + m2 * b + m3 * al + m4)
+                    g' = cl (m5 * r + m6 * g + m7 * b + m8 * al + m9)
+                    b' = cl (m10 * r + m11 * g + m12 * b + m13 * al + m14)
+                    a' = cl (m15 * r + m16 * g + m17 * b + m18 * al + m19)
+                wrA out j (r' * a'); wrA out (j + 1) (g' * a')
+                wrA out (j + 2) (b' * a'); wrA out (j + 3) a'
+                go (i + 1)
+  go 0
 
 composite :: CompOp -> Buf s -> Buf s -> Buf s -> Int -> ST s ()
 composite op a b out n =
@@ -291,35 +383,78 @@ composite op a b out n =
       _ -> return ()
 
 overInto :: Buf s -> Buf s -> Int -> ST s ()
-overInto a out n =
-  forM_ [0 .. n - 1] $ \i -> do
-    let j = 4 * i
-    sa <- rdA a (j + 3)
-    when (sa > 0) $ do
-      let ia = 1 - sa
-      forM_ [0 .. 3] $ \k -> do
-        s <- rdA a (j + k)
-        d <- rdA out (j + k)
-        wrA out (j + k) (s + d * ia)
+overInto a out n = go 0
+  where
+    go !i | i >= n = return ()
+          | otherwise = do
+              let j = 4 * i
+              sa <- rdA a (j + 3)
+              when (sa > 0) $ do
+                let !ia = 1 - sa
+                s0 <- rdA a j;       d0 <- rdA out j;       wrA out j       (s0 + d0 * ia)
+                s1 <- rdA a (j + 1); d1 <- rdA out (j + 1); wrA out (j + 1) (s1 + d1 * ia)
+                s2 <- rdA a (j + 2); d2 <- rdA out (j + 2); wrA out (j + 2) (s2 + d2 * ia)
+                d3 <- rdA out (j + 3);                      wrA out (j + 3) (sa + d3 * ia)
+              go (i + 1)
+
+------------------------------------------------------------------------------
+-- Separable Gaussian blur (4-channel RGBA and 1-channel alpha)
 
 -- | Gaussian blur in place (premultiplied RGBA, @w × h@) with device
 -- standard deviations; a zero deviation leaves that axis alone.
 blurBuffer :: Buf s -> Int -> Int -> Double -> Double -> ST s ()
 blurBuffer b w h sx sy = do
   let longest = max w h
-  tmp <- newArray (0, 4 * (longest + 2) - 1) 0 :: ST s (Buf s)
-  let rows !y | y >= h = return ()
-              | otherwise = blurLine b tmp (4 * y * w) 4 w sx >> rows (y + 1)
-      cols !x | x >= w = return ()
-              | otherwise = blurLine b tmp (4 * x) (4 * w) h sy >> cols (x + 1)
-  when (sx > 0 && w > 1) $ rows 0
-  when (sy > 0 && h > 1) $ cols 0
+  tmp1 <- newArray (0, max 1 (4 * longest) - 1) 0 :: ST s (Buf s)
+  tmp2 <- newArray (0, max 1 (4 * longest) - 1) 0 :: ST s (Buf s)
+  when (sx > 0 && w > 1) $
+    if sx > 2
+      then let rs = filter (> 0) (boxRadii sx)
+               rows !y | y >= h = return ()
+                       | otherwise = boxLine4 b tmp1 tmp2 (4 * y * w) 4 w rs >> rows (y + 1)
+           in when (not (null rs)) $ rows 0
+      else let !ker = gaussKernel sx
+               rows !y | y >= h = return ()
+                       | otherwise = gaussPass4 b tmp1 (4 * y * w) 4 w ker >> rows (y + 1)
+           in rows 0
+  when (sy > 0 && h > 1) $
+    if sy > 2
+      then let rs = filter (> 0) (boxRadii sy)
+               cols !x | x >= w = return ()
+                       | otherwise = boxLine4 b tmp1 tmp2 (4 * x) (4 * w) h rs >> cols (x + 1)
+           in when (not (null rs)) $ cols 0
+      else let !ker = gaussKernel sy
+               cols !x | x >= w = return ()
+                       | otherwise = gaussPass4 b tmp1 (4 * x) (4 * w) h ker >> cols (x + 1)
+           in cols 0
 
--- One line (start offset, stride between pixels, length) blurred in place.
-blurLine :: Buf s -> Buf s -> Int -> Int -> Int -> Double -> ST s ()
-blurLine b tmp off stride len sigma
-  | sigma > 2 = mapM_ (boxPass b tmp off stride len) (boxRadii sigma)
-  | otherwise = gaussPass b tmp off stride len (gaussKernel sigma)
+-- | Gaussian blur in place over a single-channel (@w × h@) float buffer
+-- (used by 'FeDropShadow', where only alpha is non-zero).
+blurAlpha :: Buf s -> Int -> Int -> Double -> Double -> ST s ()
+blurAlpha b w h sx sy = do
+  let longest = max w h
+  tmp1 <- newArray (0, max 1 longest - 1) 0 :: ST s (Buf s)
+  tmp2 <- newArray (0, max 1 longest - 1) 0 :: ST s (Buf s)
+  when (sx > 0 && w > 1) $
+    if sx > 2
+      then let rs = filter (> 0) (boxRadii sx)
+               rows !y | y >= h = return ()
+                       | otherwise = boxLine1 b tmp1 tmp2 (y * w) 1 w rs >> rows (y + 1)
+           in when (not (null rs)) $ rows 0
+      else let !ker = gaussKernel sx
+               rows !y | y >= h = return ()
+                       | otherwise = gaussPass1 b tmp1 (y * w) 1 w ker >> rows (y + 1)
+           in rows 0
+  when (sy > 0 && h > 1) $
+    if sy > 2
+      then let rs = filter (> 0) (boxRadii sy)
+               cols !x | x >= w = return ()
+                       | otherwise = boxLine1 b tmp1 tmp2 x w h rs >> cols (x + 1)
+           in when (not (null rs)) $ cols 0
+      else let !ker = gaussKernel sy
+               cols !x | x >= w = return ()
+                       | otherwise = gaussPass1 b tmp1 x w h ker >> cols (x + 1)
+           in cols 0
 
 -- The radii of three centred boxes whose successive convolution stands in
 -- for a Gaussian of deviation sigma (Kovesi 2010). A box of odd width w
@@ -351,45 +486,130 @@ boxRadii sigma =
       k = if abs kIdeal < 10 then round kIdeal else 0 :: Int
   in [ w `div` 2 | w <- replicate (max 0 (min 3 k)) lo ++ replicate (3 - max 0 (min 3 k)) hi ]
 
--- Copy one line out to the scratch row (4 floats per pixel).
-loadLine :: Buf s -> Buf s -> Int -> Int -> Int -> ST s ()
-loadLine b tmp off stride len = go 0
+-- Copy one 4-channel line out to a contiguous scratch row.
+loadLine4 :: Buf s -> Buf s -> Int -> Int -> Int -> ST s ()
+loadLine4 b tmp !off !stride !len = go 0
   where
     go !i | i >= len = return ()
           | otherwise = do
-              let s = off + i * stride; d = 4 * i
+              let !s = off + i * stride; !d = 4 * i
               rdA b s >>= wrA tmp d
               rdA b (s + 1) >>= wrA tmp (d + 1)
               rdA b (s + 2) >>= wrA tmp (d + 2)
               rdA b (s + 3) >>= wrA tmp (d + 3)
               go (i + 1)
 
--- A running-sum box blur of radius r, zero outside the line.
-boxPass :: Buf s -> Buf s -> Int -> Int -> Int -> Int -> ST s ()
-boxPass b tmp off stride len r
-  | r <= 0 = return ()
-  | otherwise = do
-      loadLine b tmp off stride len
-      let inv = 1 / fromIntegral (2 * r + 1) :: Float
-          at !k !i = if i < 0 || i >= len then return 0 else rdA tmp (4 * i + k)
-          chan !k
-            | k >= 4 = return ()
-            | otherwise = do
-                -- Only the part of the window inside the line contributes,
-                -- so a radius longer than the line costs the line.
-                let initSum !i !acc | i > min (len - 1) r = return acc
-                                    | otherwise = do v <- rdA tmp (4 * i + k); initSum (i + 1) (acc + v)
-                s0 <- initSum 0 0
-                let go !i !s
-                      | i >= len = return ()
-                      | otherwise = do
-                          wrA b (off + i * stride + k) (s * inv)
-                          a <- at k (i + r + 1)
-                          d <- at k (i - r)
-                          go (i + 1) (s + a - d)
-                go 0 s0
-                chan (k + 1)
-      chan 0
+-- Copy one 1-channel line out to a contiguous scratch row.
+loadLine1 :: Buf s -> Buf s -> Int -> Int -> Int -> ST s ()
+loadLine1 b tmp !off !stride !len = go 0
+  where
+    go !i | i >= len = return ()
+          | otherwise = rdA b (off + i * stride) >>= wrA tmp i >> go (i + 1)
+
+-- Run a list of box-blur radii over one 4-channel line, ping-ponging between
+-- contiguous scratch rows so strided column memory is touched only twice.
+boxLine4 :: Buf s -> Buf s -> Buf s -> Int -> Int -> Int -> [Int] -> ST s ()
+boxLine4 b tmp1 tmp2 !off !stride !len rs = do
+  loadLine4 b tmp1 off stride len
+  go tmp1 tmp2 rs
+  where
+    go _ _ [] = return ()
+    go src _ [r] = box1D4 src b off stride len r
+    go src dst (r : rest) = box1D4 src dst 0 4 len r >> go dst src rest
+
+-- One 4-channel running-sum box pass from contiguous @src@ into strided @dst@.
+box1D4 :: Buf s -> Buf s -> Int -> Int -> Int -> Int -> ST s ()
+box1D4 src dst !off !stride !len !r = do
+  let !inv = 1 / fromIntegral (2 * r + 1) :: Float
+      !initEnd = min (len - 1) r
+      initSum !i !sr !sg !sb !sa
+        | i > initEnd = goLeft 0 sr sg sb sa
+        | otherwise = do
+            let !j = 4 * i
+            !v0 <- rdA src j; !v1 <- rdA src (j + 1); !v2 <- rdA src (j + 2); !v3 <- rdA src (j + 3)
+            initSum (i + 1) (sr + v0) (sg + v1) (sb + v2) (sa + v3)
+      !leftEnd = min len r
+      !midEnd  = len - r - 1
+      -- Phase 1: 0 <= i < min len r (i - r < 0, nothing subtracted)
+      goLeft !i !sr !sg !sb !sa
+        | i >= leftEnd = goMid i sr sg sb sa
+        | otherwise = do
+            let !o = off + i * stride
+            wrA dst o (sr * inv); wrA dst (o + 1) (sg * inv)
+            wrA dst (o + 2) (sb * inv); wrA dst (o + 3) (sa * inv)
+            let !ia = i + r + 1
+            if ia < len
+              then do
+                let !ja = 4 * ia
+                !a0 <- rdA src ja; !a1 <- rdA src (ja + 1); !a2 <- rdA src (ja + 2); !a3 <- rdA src (ja + 3)
+                goLeft (i + 1) (sr + a0) (sg + a1) (sb + a2) (sa + a3)
+              else goLeft (i + 1) sr sg sb sa
+      -- Phase 2: r <= i < len - r - 1 (branchless interior)
+      goMid !i !sr !sg !sb !sa
+        | i >= midEnd = goRight i sr sg sb sa
+        | otherwise = do
+            let !o = off + i * stride
+            wrA dst o (sr * inv); wrA dst (o + 1) (sg * inv)
+            wrA dst (o + 2) (sb * inv); wrA dst (o + 3) (sa * inv)
+            let !ja = 4 * (i + r + 1); !jd = 4 * (i - r)
+            !a0 <- rdA src ja; !a1 <- rdA src (ja + 1); !a2 <- rdA src (ja + 2); !a3 <- rdA src (ja + 3)
+            !d0 <- rdA src jd; !d1 <- rdA src (jd + 1); !d2 <- rdA src (jd + 2); !d3 <- rdA src (jd + 3)
+            goMid (i + 1) (sr + a0 - d0) (sg + a1 - d1) (sb + a2 - d2) (sa + a3 - d3)
+      -- Phase 3: max r (len - r - 1) <= i < len (i + r + 1 >= len, nothing added)
+      goRight !i !sr !sg !sb !sa
+        | i >= len = return ()
+        | otherwise = do
+            let !o = off + i * stride
+            wrA dst o (sr * inv); wrA dst (o + 1) (sg * inv)
+            wrA dst (o + 2) (sb * inv); wrA dst (o + 3) (sa * inv)
+            let !jd = 4 * (i - r)
+            !d0 <- rdA src jd; !d1 <- rdA src (jd + 1); !d2 <- rdA src (jd + 2); !d3 <- rdA src (jd + 3)
+            goRight (i + 1) (sr - d0) (sg - d1) (sb - d2) (sa - d3)
+  initSum 0 0 0 0 0
+
+-- Run a list of box-blur radii over one 1-channel line, ping-ponging between
+-- contiguous scratch rows.
+boxLine1 :: Buf s -> Buf s -> Buf s -> Int -> Int -> Int -> [Int] -> ST s ()
+boxLine1 b tmp1 tmp2 !off !stride !len rs = do
+  loadLine1 b tmp1 off stride len
+  go tmp1 tmp2 rs
+  where
+    go _ _ [] = return ()
+    go src _ [r] = box1D1 src b off stride len r
+    go src dst (r : rest) = box1D1 src dst 0 1 len r >> go dst src rest
+
+-- One 1-channel running-sum box pass from contiguous @src@ into strided @dst@.
+box1D1 :: Buf s -> Buf s -> Int -> Int -> Int -> Int -> ST s ()
+box1D1 src dst !off !stride !len !r = do
+  let !inv = 1 / fromIntegral (2 * r + 1) :: Float
+      !initEnd = min (len - 1) r
+      initSum !i !s
+        | i > initEnd = goLeft 0 s
+        | otherwise = do !v <- rdA src i; initSum (i + 1) (s + v)
+      !leftEnd = min len r
+      !midEnd  = len - r - 1
+      goLeft !i !s
+        | i >= leftEnd = goMid i s
+        | otherwise = do
+            wrA dst (off + i * stride) (s * inv)
+            let !ia = i + r + 1
+            if ia < len
+              then do !a <- rdA src ia; goLeft (i + 1) (s + a)
+              else goLeft (i + 1) s
+      goMid !i !s
+        | i >= midEnd = goRight i s
+        | otherwise = do
+            wrA dst (off + i * stride) (s * inv)
+            !a <- rdA src (i + r + 1)
+            !d <- rdA src (i - r)
+            goMid (i + 1) (s + a - d)
+      goRight !i !s
+        | i >= len = return ()
+        | otherwise = do
+            wrA dst (off + i * stride) (s * inv)
+            !d <- rdA src (i - r)
+            goRight (i + 1) (s - d)
+  initSum 0 0
 
 -- Normalised Gaussian weights, radius ceil(3σ).
 gaussKernel :: Double -> UArray Int Float
@@ -399,28 +619,46 @@ gaussKernel sigma =
       tot = sum ws
   in listArray (0, 2 * r) (map (\v -> realToFrac (v / tot)) ws)
 
-gaussPass :: Buf s -> Buf s -> Int -> Int -> Int -> UArray Int Float -> ST s ()
-gaussPass b tmp off stride len ker = do
-  loadLine b tmp off stride len
-  let r = (numElements ker - 1) `div` 2
+gaussPass4 :: Buf s -> Buf s -> Int -> Int -> Int -> UArray Int Float -> ST s ()
+gaussPass4 b tmp !off !stride !len ker = do
+  loadLine4 b tmp off stride len
+  let !r = (numElements ker - 1) `div` 2
       px !i
         | i >= len = return ()
         | otherwise = do
-            let lo = max (-r) (-i); hi = min r (len - 1 - i)
+            let !lo = max (-r) (-i); !hi = min r (len - 1 - i)
                 acc !d !sr !sg !sb !sa
                   | d > hi = do
-                      let o = off + i * stride
+                      let !o = off + i * stride
                       wrA b o sr
                       wrA b (o + 1) sg
                       wrA b (o + 2) sb
                       wrA b (o + 3) sa
                   | otherwise = do
-                      let wt = atA ker (d + r); j = 4 * (i + d)
-                      vr <- rdA tmp j
-                      vg <- rdA tmp (j + 1)
-                      vb <- rdA tmp (j + 2)
-                      va <- rdA tmp (j + 3)
+                      let !wt = atA ker (d + r); !j = 4 * (i + d)
+                      !vr <- rdA tmp j
+                      !vg <- rdA tmp (j + 1)
+                      !vb <- rdA tmp (j + 2)
+                      !va <- rdA tmp (j + 3)
                       acc (d + 1) (sr + vr * wt) (sg + vg * wt) (sb + vb * wt) (sa + va * wt)
             acc lo 0 0 0 0
+            px (i + 1)
+  px 0
+
+gaussPass1 :: Buf s -> Buf s -> Int -> Int -> Int -> UArray Int Float -> ST s ()
+gaussPass1 b tmp !off !stride !len ker = do
+  loadLine1 b tmp off stride len
+  let !r = (numElements ker - 1) `div` 2
+      px !i
+        | i >= len = return ()
+        | otherwise = do
+            let !lo = max (-r) (-i); !hi = min r (len - 1 - i)
+                acc !d !sa
+                  | d > hi = wrA b (off + i * stride) sa
+                  | otherwise = do
+                      let !wt = atA ker (d + r)
+                      !va <- rdA tmp (i + d)
+                      acc (d + 1) (sa + va * wt)
+            acc lo 0
             px (i + 1)
   px 0

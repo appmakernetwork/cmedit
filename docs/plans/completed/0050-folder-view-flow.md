@@ -1,4 +1,4 @@
-# 0049: Folder view flow
+# 0050: Folder view flow
 
 **Status:** ✅ done (2026-12-11). Section 1 (moving files), section 3
 (navigation, with its review fixes), section 4a (Quick Look and
@@ -8,12 +8,16 @@ are built and reviewed; 4a and 4b were merged together ("Sections 4a and
 4b together", with their review fixes in "Section 4 review fixes"),
 section 5 beside them ("Review fixes after the merges", "Review fixes
 after the section 5 review"), and the two lines into one ("Sections 4
-and 5 together"). Plan 0050 (kitty file transfer) is merged beside them: how Esc, the hint bar, the context menus
+and 5 together"). Plan 0051 (kitty file transfer) is merged beside them: how Esc, the hint bar, the context menus
 and quitting share the work between a move or copy and a transfer is in
-plan 0050, "Living with plan 0049", and `folder-view.md`, "Esc and quit
+plan 0051, "Living with plan 0050", and `folder-view.md`, "Esc and quit
 with background work". The final release review's fixes are in "Final
-release review fixes". **Kind:** capability, on top of the graphical
-folder view (plan 0047).
+release review fixes". Merged with main after main's plan 0049 (kitty
+Full Graphics Mode, Prose View, `--gui`) landed there first: this plan
+was renumbered from 0049 to 0050 and the transfer plan from 0050 to 0051
+(old commit messages keep the old numbers); see "Merge with main's plan
+0049". **Kind:** capability, on top of the graphical folder view (plan
+0047).
 
 ## Section 1: moving files
 
@@ -394,7 +398,7 @@ A review found these; all are fixed, with unit tests in `DirNavSpec`
    at `maxDirEntries` says so; `[‹]`, `[›]` and the Back hint light only
    when a stop is reachable.
 
-## The freeze when cancelling a large copy (after the merge with plan 0050)
+## The freeze when cancelling a large copy (after the merge with plan 0051)
 
 ### Symptom
 
@@ -504,7 +508,7 @@ replaces (frees nothing).
   panel, jobs and the input reader carry on), but the screen does not
   repaint until it is done. Moving deletes to a background job is a
   separate change.
-- Uploads (plan 0050) still write through a Handle from
+- Uploads (plan 0051) still write through a Handle from
   `openBinaryTempFileWithDefaultPermissions`: that open does not truncate,
   and the writes are small and paced by the tty, so they cannot pile up
   enough dirty data to be throttled. `hClose` there and elsewhere is
@@ -1190,7 +1194,7 @@ should-fix items and nits from the merges (below).
 ## Review fixes after the merges
 
 From the integration review of the merges (sections 1, 3, 4a and plan
-0050) and the safe-call rework; each is fixed and, where it can be, tested.
+0051) and the safe-call rework; each is fixed and, where it can be, tested.
 
 - **"Esc Stop" shown when Esc would not stop.** One predicate now:
   `workEscContext` (no dialog, context menu, breadcrumb list, completion,
@@ -1469,7 +1473,7 @@ found one blocker and some smaller items; all are fixed.
 - **Docs.** README no longer says `RasterPrescale` is built with
   `-fno-omit-yields`; `FileOpsSpec` is in `cmedit.cabal`'s test modules;
   the manual's key card has F2, Ins and Ctrl+Shift+N, and its Esc order
-  starts with the name box and the type-ahead; plans 0049 and 0050 moved
+  starts with the name box and the type-ahead; plans 0050 and 0051 moved
   to `completed/`.
 - **Small behaviours.** Esc during a type-ahead only ends it (Quick Look
   stays open under one); `core.fsmonitor=` (empty) instead of `false`, safe
@@ -1496,3 +1500,60 @@ before it started never fills its done signal); and the teardown steps are
 chained with `finally`, so a failure in one cannot skip the git kill.
 Accepted: a hostile `.gitattributes` can route files through a filter the
 user configured globally (e.g. `lfs`), which is the user's own command.
+
+## Merge with main's plan 0049
+
+`p49/folder-flow` forked from main at 8ec875b; main then gained the
+drop-shadow and bounded `FineCache` work (3c6bbd8), Full Graphics Mode,
+Prose View and the `--gui` window (f0a3534, its plan 0049) and the Bold,
+Italic and Bold Italic faces (2d13bae). Merged into this branch so main
+can fast-forward. Decisions:
+
+- **Numbers.** main's 0049 came first, so this plan became 0050 and the
+  transfer plan 0051 (`git mv`, every reference in docs, comments, tests
+  and PTY scripts that meant ours; main's references kept). The index gains
+  a row for main's 0049 (incomplete).
+- **Pictures.** `DirOverlay` takes main's lazy model whole: no host label
+  or menu bitmap caches (`ddLabels`, `ddMenuCache` and `lruBytes` are
+  gone), labels and menus drawn from `ddFontCache` on a kitty upload miss
+  or sixel resend, one-row labels for one-line names, and the cached menu
+  backdrop. Our wrappers ride on it: `picAvailable` answers for `PicDim`
+  (cut, ignored) and `PicBadge` (git) through the picture they wrap, so a
+  cut or badged tile is no longer re-dimmed or re-badged every frame;
+  `labelSpec` keeps our `TileLook` (selection, drop target, cut) and
+  returns main's row count. Quick Look's picture and its id range are
+  unchanged.
+- **Bold.** Folder labels use main's real CMeDit Fine Bold (it was already
+  in `renderLabelCached`) and are now laid out in it too
+  (`FineFont.labelWidthW`, the layout cache keyed by weight), so a bold
+  name no longer overruns a width measured in Regular. `renderMiniPage`
+  (main removed the `fineTextCmd` it used) draws the page with
+  `renderScene` and blits the lines from hinted masks.
+- **Full Graphics Mode.** It and the folder view never draw at once
+  (`textOverlayActive` needs no `edDirView`, `dirOverlayActive` needs one),
+  their kitty id ranges are disjoint, SGR-Pixels is never asked for in the
+  folder view, and nothing of ours uses z = 2. So with a folder view in
+  front the chrome is cells and menus are cell menus or our z = 1 pictures,
+  as before. main's graphical explorer (`ChromeGfx.buildExplorerSpecs`)
+  now draws a drag's drop-target row and cut names like the cell explorer.
+  PTY `full_graphics` checks the hand-over both ways.
+- **`--gui`.** The window composites no terminal-graphics overlay, so a new
+  `edGuiWindow` flag (set by `runGui`) turns `dirPixelsReady` off: the
+  folder view is the cell folder view there (glyph icons, text labels, no
+  thumbnail jobs, Quick Look describing instead of showing), which works
+  and cannot leave blank tiles; file transfer stays off (no XTVERSION).
+  `runGui` builds the driver with our file-op, transfer and git state and
+  stops a move or copy and the git job on exit as `runTui` does. Not run
+  in a real window here (no display); covered by unit tests on the render.
+- **Config and Settings.** main's four keys (`text-render`, `text-font`,
+  `prose-mode`, `prose-live-preview`) have no Settings rows, so no row moved
+  and `nEditingSettings` stays 28. **View menu:** Full Graphics Mode (`&G`)
+  stays in the folder view's View menu (a global toggle), Prose View (`&V`)
+  is pruned there, so Re&verse Order keeps its letter. Hint bar and Esc
+  order are untouched by main.
+- **Version** stays 0.17.0 (main is at 0.16.0).
+
+Checks after the merge: 9961 tests at -O1 and -O0, `windows-check`
+clean, the release binary links; PTY results are in the merge commit's
+message and the report.
+

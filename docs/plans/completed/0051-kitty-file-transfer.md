@@ -1,14 +1,18 @@
-# 0050: File transfer over the terminal (kitty's OSC 5113)
+# 0051: File transfer over the terminal (kitty's OSC 5113)
 
 **Status:** ✅ done (2026-12-11; implemented 2026-12-10 and reviewed with
-plan 0049's release review). kitty itself is not
+plan 0050's release review). kitty itself is not
 installed on the development machine, so the transfer has not run in a real
 kitty window. It has been verified against our own emulation of the terminal
 side, and (outside the repository) against kitty's own
 `kitty/file_transmission.py` from master and 0.30.0, driven through the same
 PTY scenarios (see "Verified against what"). A run in a real kitty window
 over ssh is still worth doing when one is to hand; nothing in the
-emulation suggests it will differ. **Kind:** capability.
+emulation suggests it will differ. Renumbered from 0050 to 0051 when the
+branch was merged with main, whose plan 0049 (Full Graphics Mode, `--gui`)
+came first (plan 0050, "Merge with main's plan 0049"); old commit messages
+keep the old numbers. Transfer never starts in the `--gui` window (no
+XTVERSION reply there). **Kind:** capability.
 
 ## Goal
 
@@ -189,9 +193,9 @@ tested with a simulated 100-120 ms stall, `esc_stall` and `FileXferSpec`).
   there (the protocol has no per-file cancel); the status says so.
 - Upload progress counts compressed bytes for compressed files.
 
-## Living with plan 0049 (moves, copies, navigation)
+## Living with plan 0050 (moves, copies, navigation)
 
-Plan 0050 was built beside plan 0049 sections 1 and 3 and merged after
+Plan 0051 was built beside plan 0050 sections 1 and 3 and merged after
 them. A transfer and a move or copy are separate jobs and may run at once,
 so the two share one set of rules (`folder-view.md`, "Esc and quit with
 background work"):
@@ -217,7 +221,7 @@ background work"):
 - **Paste.** The drop offer only sees a bracketed paste reaching the grid:
   the path field (Ctrl+L) and a focused search field take pastes as text,
   and Ctrl+V is never a `KPaste` (the grid's is the file clipboard's
-  paste; in the two fields it pastes the text clipboard as text, plan 0049
+  paste; in the two fields it pastes the text clipboard as text, plan 0050
   section 3's review fix).
 
 ## Tests

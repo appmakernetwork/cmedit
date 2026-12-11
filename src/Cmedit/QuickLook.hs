@@ -1,5 +1,5 @@
 {-# OPTIONS_GHC -fno-spec-constr -fno-liberate-case #-}
--- | Quick Look in the folder view (plan 0049, section 4a): Space on a tile
+-- | Quick Look in the folder view (plan 0050, section 4a): Space on a tile
 -- shows a large preview of it over the grid without opening it.
 --
 -- Pure and Editor-independent, like "Cmedit.DirView": the model (what is
@@ -324,7 +324,7 @@ qlHeader e k mr =
       parts = filter (not . T.null)
                 ( [ fmtBytes s | Just s <- [size], not (deIsDir e) ]
                   ++ [ t | Just t <- [date] ] ++ facts )
-      -- the loader's fresh date, else the listing's (plan 0049, section 4b:
+      -- the loader's fresh date, else the listing's (plan 0050, section 4b:
       -- the same format as the status bar and the details list) until it lands
       date = case mr >>= qrMTime of
         Just t -> Just t
@@ -332,7 +332,7 @@ qlHeader e k mr =
   in (deName e, T.intercalate " \x00b7 " parts)
 
 -- | The footer: the position among the tiles, and the keys. Over the
--- details list (@list@, plan 0049 section 4b) the up and down arrows are
+-- details list (@list@, plan 0050 section 4b) the up and down arrows are
 -- the ones named: they step one entry there, as left and right do.
 qlFooter :: Bool -> Int -> Int -> QLKind -> Maybe Int -> Int -> (Text, Text)
 qlFooter list i n _ pages page =

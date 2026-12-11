@@ -2,7 +2,7 @@
 -- | kitty's file transfer protocol (OSC 5113, the protocol @kitten transfer@
 -- speaks), the pure half: commands and their escape-code encoding, status
 -- replies, the paths that cross the tty, the paste of dropped files, and a
--- streamed zlib body for compressed sends. Plan 0050.
+-- streamed zlib body for compressed sends. Plan 0051.
 --
 -- The protocol's words are the /client's/: we are the client (the program
 -- in the terminal), the terminal is the other end. A @send@ session sends

@@ -28,6 +28,9 @@ module Cmedit.Render
   , isDarkTheme
   , FileKind(..)
   , fileKind
+  , fileKindStyle
+  , renderGfxTextRows
+  , diagStatusMsg
   , expandLineCells   -- exposed for the diagnostics-overlay unit test
   , expandLineCellsFrom
   , expandLineCellsDirect
@@ -1588,7 +1591,7 @@ drawDirView th ed dv lo arr = do
       editing = fmap (iePath . fst) (activeInline ed)
   -- Header bar.
   fillRect arr cols rows top left 1 w bar
-  -- Back and Forward (plan 0049, section 3): dim when there is nowhere to go.
+  -- Back and Forward (plan 0050, section 3): dim when there is nowhere to go.
   when (hdNavW hd > 0) $ do
     let navSty on = if on then bar { styleAttr = attrBold } else bar { styleAttr = attrDim }
     drawStr arr cols rows top (hdNavCol hd) (navSty (navCanBack ed)) "[\x2039]"
@@ -1612,7 +1615,7 @@ drawDirView th ed dv lo arr = do
             _ -> Nothing
       forM_ (zip [0 ..] crumbs) $ \(k, c) -> do
         let col = hdCrumbCol hd + crCol c
-            sty | dropCrumb == Just k = thFindMatch th     -- a drag's drop target (plan 0049)
+            sty | dropCrumb == Just k = thFindMatch th     -- a drag's drop target (plan 0050)
                 | k == lastC = bar { styleAttr = attrBold }
                 | otherwise = bar
         drawStr arr cols rows top col sty (T.unpack (crLabel c))
@@ -1645,7 +1648,7 @@ drawDirView th ed dv lo arr = do
         Just pf | not (T.null (pfNote pf)) -> T.unpack (pfNote pf)
                 | otherwise -> "Tab completes \x00b7 Enter goes there \x00b7 Esc cancels"
         Nothing -> case (activeInline ed, activeTypeAhead ed) of
-          -- a refused name says why where the eye is (plan 0049, section 5)
+          -- a refused name says why where the eye is (plan 0050, section 5)
           (Just (ie, _), _) | not (T.null (ieNote ie)) -> T.unpack (ieNote ie)
           -- what type-ahead has gathered, until it lapses
           (_, Just ta) -> "Go to: " ++ T.unpack (taText ta)
@@ -1653,11 +1656,11 @@ drawDirView th ed dv lo arr = do
           _ -> info
   fillRect arr cols rows (top + 1) left 1 w (thText th)
   drawStr arr cols rows (top + 1) (left + 1) dim (takeCells (max 0 (w - 2)) info')
-  -- The details list (plan 0049, section 4b), or the tiles.
+  -- The details list (plan 0050, section 4b), or the tiles.
   when (DV.grDetails g) $ drawDirDetails th ed dv g arr cols rows
   unless (DV.grDetails g) $ forM_ (DV.visibleTiles g dv) $ \(i, e, box@(r, c, tw, tileH)) -> do
     -- selected, a drag's drop target, cut (dimmed): 'dirTileLook', which the
-    -- pictures follow too (plan 0049)
+    -- pictures follow too (plan 0050)
     let look = dirTileLook ed dv i e
         sel = tlSel look
         tilePix = tilePixFor box
@@ -1691,14 +1694,14 @@ drawDirView th ed dv lo arr = do
       unless (null l2) $ drawStr arr cols rows (lr + 1) (centre l2) l2Sty l2
     -- its git badge in cells, when its picture is cells too: a coloured
     -- letter (a dot for changes inside a folder) in the tile's right margin
-    -- on the label row (plan 0049, section 5)
+    -- on the label row (plan 0050, section 5)
     case gitBadgeOf ed dv e of
       Just b | not tilePix, gbKind b /= GkIgnored, tw >= 3 ->
         putCell arr cols rows lr (c + tw - 1)
           (Cell (if gbInside b then '\x25cf' else badgeLetter (gbKind b))
                 (Style (gitBadgeColor th (gbKind b)) (styleBg tsty) attrBold))
       _ -> pure ()
-  -- A name edited in place (plan 0049, section 5): a field over its tile's
+  -- A name edited in place (plan 0050, section 5): a field over its tile's
   -- label rows, scrolled in cells so the caret stays in it, the selection
   -- highlighted; the label's picture is not placed meanwhile
   -- ('dirPixelLabel').
@@ -1735,12 +1738,12 @@ drawDirView th ed dv lo arr = do
               (DV.ellipsizeEndBy strCells (max 1 (cw - 2)) lbl)
           [] -> pure ()
     _ -> pure ()
-  -- Quick Look's panel over the grid (plan 0049, section 4a).
+  -- Quick Look's panel over the grid (plan 0050, section 4a).
   case activeQuickLook ed of
     Just (ql, _) -> drawQuickLook th ed dv ql arr cols rows
     Nothing -> pure ()
 
--- | Quick Look (plan 0049, section 4a): a title bar (name, size, date, the
+-- | Quick Look (plan 0050, section 4a): a title bar (name, size, date, the
 -- kind's facts, a close button), the body, a footer (position, keys). A
 -- picture's cells are left blank while the driver draws it
 -- ('quickLookPixels'); otherwise they say what it is. Text previews are
@@ -1825,7 +1828,7 @@ qlStyled tabw tokSty base runs t = go 0 (T.unpack t) (expand runs)
                 in replicate n (' ', st) ++ go (col + n) cs sts'
            else (c, st) : go (col + charWidth c) cs sts'
 
--- | The folder view's details list (plan 0049, section 4b): a row of
+-- | The folder view's details list (plan 0050, section 4b): a row of
 -- column headers (the order in use bold with its arrow; a click sorts), then
 -- one row per entry: the icon (a picture placed by the driver over the two
 -- blank cells while pixels show, else the kind's glyph on its colour), the
@@ -1874,7 +1877,7 @@ drawDirDetails th ed dv g arr cols rows = do
     forM_ dcols $ \(col, x, cw) ->
       drawStr arr cols rows r x (if col == DV.ColName then nameSty else restSty)
         (fitCol col cw (DV.detailCell dv col e))
-    -- its git badge (plan 0049, sections 4b and 5 together): the coloured
+    -- its git badge (plan 0050, sections 4b and 5 together): the coloured
     -- letter (a dot for changes inside a folder) in the blank cell between
     -- the icon and the name, on every terminal; the 2x1 icon picture is too
     -- small to carry one ('DirOverlay' leaves it out of the list's pictures)
@@ -1905,7 +1908,7 @@ dirPixelLabel ed dv e =
 
 -- | A git badge's colour, from the theme: a conflict as an error, a
 -- modification as a warning, a staged change as strings are coloured, an
--- untracked file as information (plan 0049, section 5).
+-- untracked file as information (plan 0050, section 5).
 gitBadgeColor :: Theme -> GitKind -> Color
 gitBadgeColor th k = case k of
   GkConflict -> thDiagErr th
@@ -2271,6 +2274,152 @@ drawTextAreaWrappedCached prevWrap th ed lo arr = loop (edTop ed) 0 IntMap.empty
       frozenRow <- unsafeFreeze rowArr
       buildWrapRows li baseSty selRange eolFlag overlays diagOver links diagsOnLine
                     nextTxt de rest (si + 1) (remRows - 1) (frozenRow : revAcc)
+
+-- | Render @nRows@ graphical visual rows of width @stripCols@ (with gutter
+-- width @gut@) for Kitty graphical text mode when zoomed or smooth-scrolled
+-- (plan 0049 Phase 2). Returns the 0-based per-row cell arrays and the
+-- graphical cursor @(vrow, stripCol)@ if the cursor sits inside those rows.
+renderGfxTextRows
+  :: Theme -> Editor -> Layout -> Int -> Int -> Int
+  -> ([Array Int Cell], Maybe (Int, Int))
+renderGfxTextRows th ed _lo nRows stripCols gut
+  | nRows <= 0 || stripCols <= 0 = ([], Nothing)
+  | otherwise = runST $ do
+      let buf     = edBuffer ed
+          n       = lineCount buf
+          sel     = getSelection ed
+          tabw    = tabWidthOf ed
+          showWS  = edShowWhitespace ed
+          left    = edLeft ed
+          textOff = max 0 (min stripCols gut)
+          maxColsText = max 0 (stripCols - textOff)
+          mhl     = visibleHighlightCache ed nRows
+          dmap    = visibleDiags ed nRows
+          noDiags = Map.null dmap
+          brs     = bracketPair ed
+          noBrs   = null brs
+          noFind  = isNothing (liveFindTerm ed)
+          remappedBlank = case thRemap th of
+            Nothing -> blankCell
+            Just f  -> blankCell { cellStyle = f (cellStyle blankCell) }
+          mkBlankRow = do
+            rowArr <- newArray (0, stripCols - 1) remappedBlank :: ST s (STArray s Int Cell)
+            unsafeFreeze rowArr
+          finalizeRow rowArr = do
+            case thRemap th of
+              Nothing -> pure ()
+              Just f  -> remapRangeInPlace f remappedBlank rowArr stripCols
+            unsafeFreeze rowArr
+          Pos curL curC = edCursor ed
+          mCur
+            | edFocus ed /= FEdit = Nothing
+            | edWordWrap ed =
+                if curL < edTop ed then Nothing
+                else let vr = visualOffset ed (edTop ed) (Pos curL curC)
+                         segs = lineSegs ed curL
+                         (s0, _) = segs !! segIndexOf segs curC
+                         ln = getLine' curL buf
+                         sc = textOff + (colToDisplay tabw curC ln - colToDisplay tabw s0 ln)
+                     in if vr >= 0 && vr < nRows && sc >= 0 && sc < stripCols
+                          then Just (vr, sc)
+                          else Nothing
+            | otherwise =
+                let vr = curL - edTop ed
+                    d  = colToDisplay tabw curC (getLine' curL buf) - left
+                    sc = textOff + d
+                in if vr >= 0 && vr < nRows && d >= 0 && sc >= 0 && sc < stripCols
+                     then Just (vr, sc)
+                     else Nothing
+      rowsOut <- if edWordWrap ed
+        then do
+          let loopWrap !li !vrow acc
+                | vrow >= nRows = pure (reverse acc)
+                | li >= n = do
+                    b <- mkBlankRow
+                    loopWrap li (vrow + 1) (b : acc)
+                | otherwise = do
+                    let line        = getLine' li buf
+                        segs        = lineSegs ed li
+                        msel        = lineSelInterval sel li (T.length line)
+                        (selRange, eolFlag) = case msel of
+                          Just (s, e, eol) -> (Just (s, e), eol)
+                          Nothing          -> (Nothing, False)
+                        toks        = tokRunsFor mhl li
+                        baseSty     = if null toks then BsConst (thText th) else BsRuns th toks
+                        diagsOnLine = if noDiags then [] else Map.findWithDefault [] li dmap
+                        findOv      = if noFind then [] else [ (s, e, thFindMatch th) | (s, e) <- liveMatchSpans ed line ]
+                        brOv        = if noBrs  then [] else [ (bc, bc + 1, thBracket th) | Pos brl bc <- brs, brl == li ]
+                        overlays    = findOv ++ brOv
+                        diagOver    = if null diagsOnLine then [] else diagOverFor th diagsOnLine line
+                        links       = urlLinksIn 0 (T.length line) line
+                        drawSegs _ _ [] _ !vr a = pure (vr, a)
+                        drawSegs curTxt !ds ((s, e) : rest) !si !vr a
+                          | vr >= nRows = pure (vr, a)
+                          | otherwise = do
+                              let (segTxt, nextTxt) = T.splitAt (e - s) curTxt
+                                  !de     = advanceDisp tabw ds segTxt
+                                  !isLast = null rest
+                              rowArr <- newArray (0, stripCols - 1) blankCell
+                              when (gut > 0 && si == 0) $ do
+                                let numStr = show (li + 1)
+                                    pad    = gut - 1 - length numStr
+                                    gstyle = gutterStyleFor th ed diagsOnLine li
+                                drawAsciiIntoRow rowArr stripCols (max 0 pad) gstyle numStr
+                              let !dEnd = min de (ds + maxColsText)
+                              when (dEnd > ds) $
+                                expandLineCellsInto rowArr textOff ds dEnd
+                                  tabw showWS baseSty (thSelection th) (thWhitespace th)
+                                  selRange False overlays diagOver links s ds curTxt
+                              when (isLast && eolFlag) $ do
+                                let !off = textOff + (de - ds)
+                                when (off >= 0 && off < stripCols) $
+                                  writeArray rowArr off (Cell ' ' (thSelection th))
+                              fr <- finalizeRow rowArr
+                              drawSegs nextTxt de rest (si + 1) (vr + 1) (fr : a)
+                    (vrow', acc') <- drawSegs line 0 segs 0 vrow acc
+                    loopWrap (li + 1) vrow' acc'
+          loopWrap (edTop ed) 0 []
+        else do
+          let dEnd = left + maxColsText
+              loopPlain !row acc
+                | row >= nRows = pure (reverse acc)
+                | otherwise = do
+                    let !bl = edTop ed + row
+                    if bl >= n
+                      then do
+                        b <- mkBlankRow
+                        loopPlain (row + 1) (b : acc)
+                      else do
+                        let line        = getLine' bl buf
+                            toks        = tokRunsFor mhl bl
+                            msel        = lineSelInterval sel bl (T.length line)
+                            brsOnLine   = if noBrs then [] else [ bc | Pos brl bc <- brs, brl == bl ]
+                            diagsOnLine = if noDiags then [] else Map.findWithDefault [] bl dmap
+                        rowArr <- newArray (0, stripCols - 1) blankCell
+                        when (gut > 0) $ do
+                          let numStr = show (bl + 1)
+                              pad    = gut - 1 - length numStr
+                              gstyle = gutterStyleFor th ed diagsOnLine bl
+                          drawAsciiIntoRow rowArr stripCols (max 0 pad) gstyle numStr
+                        when (dEnd > left) $ do
+                          let (selRange, selEOL) = case msel of
+                                Just (s, e, eol) -> (Just (s, e), eol)
+                                Nothing          -> (Nothing, False)
+                              baseSty = if null toks then BsConst (thText th) else BsRuns th toks
+                              (startCol, startDisp) = windowStart tabw left line
+                              findOv = if noFind then [] else [ (s, e, thFindMatch th) | (s, e) <- liveMatchSpans ed line ]
+                              brOv   = if null brsOnLine then [] else [ (bc, bc + 1, thBracket th) | bc <- brsOnLine ]
+                              overlays = findOv ++ brOv
+                              diagOver = if null diagsOnLine then [] else diagOverFor th diagsOnLine line
+                              links = urlLinksIn startCol (startCol + maxColsText + 8) line
+                              subLine = if startCol == 0 then line else T.drop startCol line
+                          expandLineCellsInto rowArr textOff left dEnd
+                            tabw showWS baseSty (thSelection th) (thWhitespace th)
+                            selRange selEOL overlays diagOver links startCol startDisp subLine
+                        fr <- finalizeRow rowArr
+                        loopPlain (row + 1) (fr : acc)
+          loopPlain 0 []
+      pure (rowsOut, mCur)
 
 -- Selection columns for a given buffer line: (startCol, endCol, includesEOL).
 lineSelInterval :: Maybe (Pos, Pos) -> Int -> Int -> Maybe (Int, Int, Bool)
@@ -3430,7 +3579,7 @@ drawExplorerPanel th ed lo arr = do
                    | otherwise                = ' '
             nameStr = T.unpack (fnName node) ++ (if isDir then "/" else "")
             tooBig  = not isDir && maybe False (> maxOpenBytes) (fnSize node)
-            dropRow = explorerDropRow ed == Just idx   -- a drag's drop target (plan 0049)
+            dropRow = explorerDropRow ed == Just idx   -- a drag's drop target (plan 0050)
             cut = not (fnParent node) && FO.clipIsCut (edFileClip ed) path
             selSty | dropRow   = thFindMatch th
                    | focused   = Style BrightWhite Blue attrNone

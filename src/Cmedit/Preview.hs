@@ -1,6 +1,6 @@
 {-# OPTIONS_GHC -fno-spec-constr -fno-liberate-case #-}
 {-# LANGUAGE RankNTypes #-}
--- | Pictures and previews of documents (plan 0049, section 4a): the
+-- | Pictures and previews of documents (plan 0050, section 4a): the
 -- folder view's thumbnails of PDFs, Word documents, e-books, OpenDocument
 -- and Office packages and text files, and what Quick Look shows for every
 -- kind of file.
