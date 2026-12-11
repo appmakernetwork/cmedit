@@ -985,13 +985,17 @@ is stale and git re-reads a file through `.gitattributes`), `core.fsmonitor`,
 hooks (`post-index-change` when status refreshes the index), and a
 submodule's own status run with its own config. Configuration from the
 system, global and command-line scopes is the user's own and trusted; local
-and worktree scope (and anything included from them) is not. Every vector
+and worktree scope (and anything included from them) is not (so a
+repository's `.gitattributes` can still route files through a filter the
+user configured globally, such as `lfs`: that is the user's own command,
+accepted). Every vector
 is switched off on the command line, which outranks the repository:
 `-c filter.<name>.clean= -c …smudge= -c …process= -c …required=false` for
 every filter name the repository configures (git runs a filter only when
-the command is non-empty). A name is passed only when every byte is
-printable ASCII other than `=`: an argument is re-encoded on its way to
-git (the locale encoding on POSIX, UTF-16 on Windows), so `é` arrived as
+the command is non-empty). A name is passed only when every byte is an
+ASCII letter, digit or one of `._+@/-`: an argument is re-encoded on its
+way to git (the locale encoding on POSIX, UTF-16 and CreateProcess quoting
+on Windows), so `é` arrived as
 `C3 83 C2 A9` and the override named another filter while the real one
 ran (the final review reproduced it with `é`, `漢` and `x\xff\xfe`). Any
 other byte, or more than 64 names, means **no status at all**: fail

@@ -1481,3 +1481,18 @@ found one blocker and some smaller items; all are fixed.
   acts on); a case-only rename between two hard links of one file (where
   rename(2) succeeds and does nothing) is refused as taken (unit test and
   PTY `inline_case_clash`).
+
+## Last review pass (7868a38)
+
+A focused Fable check of the final fixes found no blocker and no way to
+make the badge job run a repository's command (48 hostile repositories,
+each with a plain-git control; shell quoting of the `sh` wrapper sound).
+Its low findings were fixed afterwards: filter names are narrowed further
+to ASCII letters, digits and `._+@/-` (quotes, backslashes, spaces and
+wildcards could be re-quoted by Windows' CreateProcess, never run there);
+a status run that outlasts the timeout on a cold cache is retried once;
+the exit's git wait is skipped when no git job is running (a job killed
+before it started never fills its done signal); and the teardown steps are
+chained with `finally`, so a failure in one cannot skip the git kill.
+Accepted: a hostile `.gitattributes` can route files through a filter the
+user configured globally (e.g. `lfs`), which is the user's own command.

@@ -323,13 +323,14 @@ filterOverrides names = concat
 -- scope, NUL, key, newline, value, NUL), or 'Nothing' when one of them
 -- cannot be switched off with @-c@ or there are too many.
 --
--- A name is passed back only when every byte is printable ASCII other
--- than @=@: those bytes reach git unchanged on every platform (an argument
--- is re-encoded in the locale encoding on POSIX and through UTF-16 on
--- Windows, so a non-ASCII name could arrive as other bytes and the
+-- A name is passed back only when every byte is an ASCII letter, digit or
+-- one of @._+\@/-@: those bytes reach git unchanged on every platform (an
+-- argument is re-encoded in the locale encoding on POSIX and goes through
+-- UTF-16 and CreateProcess quoting on Windows, so a non-ASCII name, or one
+-- with quotes, backslashes or wildcards, could arrive as other bytes and the
 -- override would name a different filter while the real one ran). Any
 -- other byte, valid UTF-8 or not, fails closed: no status for that
--- repository.
+-- repository. Real filter names (@lfs@, @git-crypt@) are unaffected.
 untrustedFilters :: BS.ByteString -> Maybe [String]
 untrustedFilters out =
   let fields = BS.split 0 out
@@ -342,7 +343,9 @@ untrustedFilters out =
         , let key = BS.takeWhile (/= 0x0a) kv
               var = snd (BS.breakEnd (== 0x2e) key)
         , "filter." `BS.isPrefixOf` key, BS.length key > 7 + BS.length var ])
-      ok nm = not (BS.null nm) && BS.all (\b -> b >= 0x20 && b <= 0x7e && b /= 0x3d) nm
+      ok nm = not (BS.null nm) && BS.all safeByte nm
+      safeByte b = (b >= 0x30 && b <= 0x39) || (b >= 0x41 && b <= 0x5a) || (b >= 0x61 && b <= 0x7a)
+                   || b `elem` [0x2e, 0x5f, 0x2b, 0x40, 0x2f, 0x2d]   -- . _ + @ / -
   in if length names > maxFilterNames || not (all ok names) then Nothing
      else Just (map BS8.unpack names)
 
@@ -382,7 +385,12 @@ gitStatusIn exe dir0 = handle onErr $ do
               case filters of
                 Nothing -> pure (GitFailed "the repository's filters cannot be switched off")
                 Just names -> do
-                  r3 <- git (filterOverrides names ++ gitArgs)
+                  -- a cold cache can make a big repository's first status
+                  -- outlast the timeout; the second run is warm, so retry once
+                  let status = git (filterOverrides names ++ gitArgs)
+                  r3 <- status >>= \r -> case r of
+                    Left why | why == tooLongMsg -> status
+                    _ -> pure r
                   case r3 of
                     Left why -> pure (GitFailed why)
                     Right (_, False, ExitFailure c) -> pure (GitFailed ("git exited with " ++ show c))
@@ -467,7 +475,7 @@ runBounded exe args dir env =
               pure (Right (out, False, code))
           case res of
             Just r -> pure r
-            Nothing -> killProcessTree ph >> pure (Left "git took too long")
+            Nothing -> killProcessTree ph >> pure (Left tooLongMsg)
   where
     stopOnKill ph act = act `catch` \e -> killProcessTree ph >> throwIO (e :: SomeException)
     ignore :: SomeException -> IO ()
@@ -475,6 +483,10 @@ runBounded exe args dir env =
     drain h = do
       b <- BS.hGetSome h 65536
       if BS.null b then hClose h else drain h
+
+-- | What a run that outlasted 'gitTimeoutUs' reports.
+tooLongMsg :: String
+tooLongMsg = "git took too long"
 
 -- Read until end of file or the cap.
 readCapped :: Handle -> IO (BS.ByteString, Bool)

@@ -423,8 +423,10 @@ porcelainTests check = do
     (untrustedFilters (local (BS.pack [0x78, 0xff, 0xfe])) == Nothing)
   check "filters: a tab or DEL in a name fails closed"
     (untrustedFilters (local "a\tb") == Nothing && untrustedFilters (local "a\x7f") == Nothing)
-  check "filters: printable ASCII passes as it is (spaces, quotes, backslash)"
-    (untrustedFilters (local "a b'\"\\c") == Just ["a b'\"\\c"])
+  check "filters: quotes, backslashes, spaces or wildcards in a name fail closed (Windows argv quoting)"
+    (all (\nm -> untrustedFilters (local nm) == Nothing) ["a\"b", "a\\b", "a b", "a*b", "a?b", "a'b", "$(x)"])
+  check "filters: ordinary names (lfs, git-crypt, a.b, x_y+z@v/w) pass"
+    (untrustedFilters (BS.concat (map local ["lfs", "git-crypt", "a.b", "x_y+z@v/w"])) == Just ["a.b", "git-crypt", "lfs", "x_y+z@v/w"])
   check "filters: each is emptied and made optional"
     (filterOverrides ["pwn"] == ["-c", "filter.pwn.clean=", "-c", "filter.pwn.smudge=", "-c", "filter.pwn.process=", "-c", "filter.pwn.required=false"])
 

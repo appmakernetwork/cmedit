@@ -101,7 +101,7 @@ import Cmedit.Gfx
 import Cmedit.Image (Image, imgW, imgH, imgPix, sniffImage, decodeFrames, decodeJPEGScaled, decodeJPEGStored, jpegDims, jpegStoredDims, jpegFitScale, scaleRGBA, jpegCostHint, decodePNGParts, pngParRetry, decodeImage, reduceImage)
 import System.IO.Unsafe (unsafeInterleaveIO)
 import Data.Bits (shiftL, (.|.))
-import Cmedit.Jobs (JobTable, newJobTable, startJobIn, cancelJobIn, forkBackground)
+import Cmedit.Jobs (JobTable, newJobTable, startJobIn, cancelJobIn, runningJob, forkBackground)
 import Cmedit.JxlPar (workerCap)
 import Cmedit.FontProvider (FontProvider, newFontProvider, startFontDiscovery, providerFiles, facesForQueries, fontFor, fontForClass, allocFaceKey)
 import Cmedit.Font (Font, parseFont, fontFamily, fontBold, fontWeight, fontItalic, fontItalicAngle, fontNumGlyphs, glyphForChar)
@@ -342,7 +342,7 @@ runTui cfg cfgWarns files readOnly statsOnExit restoreFlag = do
            -- is written and acknowledged (both bounded; 'stopFileOp' then
            -- waits for the run below)
            eventLoop editorRef prevRef titleRef q drv src
-             `finally` (signalFileOpStop drv >> xferShutdown drv >> gitShutdown drv))
+             `finally` (signalFileOpStop drv `finally` (xferShutdown drv `finally` gitShutdown drv)))
         -- Always record the recents and the session (both with final cursor
         -- positions) and the find/replace history on the way out — including
         -- SIGTERM/SIGHUP.
@@ -2735,9 +2735,13 @@ gitShutdown drv = do
   case gdDone gd of
     Nothing -> pure ()
     Just done -> do
-      _ <- forkIO (cancelJob drv JGit)
-      _ <- timeout gitKillWaitUs (readMVar done)
-      pure ()
+      -- (a job already gone, or killed before it started and so never
+      -- filling 'done', has no git left to wait for)
+      running <- runningJob (drvJobs drv) JGit
+      when running $ do
+        _ <- forkIO (cancelJob drv JGit)
+        _ <- timeout gitKillWaitUs (readMVar done)
+        pure ()
 
 -- | How long the exit waits for a git run to be stopped (longer than the
 -- TERM-to-KILL grace, so a git that ignores TERM is killed before the exit).
