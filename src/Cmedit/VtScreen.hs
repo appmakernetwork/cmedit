@@ -699,7 +699,19 @@ data Env s = Env
   , eEv   :: !(STRef s [VtEvent])
   , eCap  :: !Int
   , eBs   :: !BS.ByteString
+  , eScr  :: !(STRef s ScrollPend)
+      -- ^ Region scrolls not yet applied to the placements ('imgScroll').
   }
+
+-- | Consecutive scrolls of one region, summed: (alternate screen, the
+-- anchor of row 0 then, top, bottom, rows moved, and the lowest and
+-- highest the running total reached). Applied when anything next reads
+-- the store ('getStore', 'flushScroll'), so a flood of line feeds or
+-- SU/SD in a scroll region costs one pass over the placements, not one
+-- per line. The sum is exact: a placement outside the region never moves;
+-- one with a row in it moves with every step and goes at the first step
+-- that leaves none of its rows there, which the extremes tell.
+data ScrollPend = NoScroll | ScrollPend !Bool !Int !Int !Int !Int !Int !Int
 
 thawGrid :: Grid -> ST s (MG s)
 thawGrid g = do
@@ -757,8 +769,24 @@ reply e = emit e . VtReply . BC.pack
 -- Pictures: the store's upkeep as the screen changes
 
 getStore :: Env s -> ST s ImgStore
-getStore e = cImg <$> getCold e
+getStore e = flushScroll e >> cImg <$> getCold e
 {-# INLINE getStore #-}
+
+-- | The store as it is, region scrolls not yet applied: only for questions
+-- a scroll cannot change the answer to from no to yes (are there any
+-- placements, any sixel ones).
+peekStore :: Env s -> ST s ImgStore
+peekStore e = cImg <$> getCold e
+
+-- | Apply the pending region scrolls ('ScrollPend') to the placements.
+flushScroll :: Env s -> ST s ()
+flushScroll e = do
+  pend <- readSTRef (eScr e)
+  case pend of
+    NoScroll -> return ()
+    ScrollPend alt base top bot d lo hi -> do
+      writeSTRef (eScr e) NoScroll
+      modCold e (\c -> c { cImg = mapPlaces (scrollPlace alt base top bot d lo hi) (cImg c) })
 
 putStore :: Env s -> ImgStore -> ST s ()
 putStore e st = modCold e (\c -> c { cImg = st })
@@ -777,7 +805,8 @@ anchorOf e r = do
 -- there loses them (a kitty placement is a layer of its own and stays).
 sixErase :: Env s -> Int -> Int -> Int -> ST s ()
 sixErase e r a b = do
-  st <- getStore e
+  raw <- peekStore e
+  st <- if isSixels raw > 0 && a < b then getStore e else return raw
   when (isSixels st > 0 && a < b) $ do
     (alt, line) <- anchorOf e r
     let hit pl = vpSixel pl && vpAlt pl == alt && line >= vpLine pl && line < vpLine pl + vpRows pl
@@ -791,22 +820,36 @@ sixErase e r a b = do
       putStore e $! mapPlaces (\pl -> if hit pl then eraseIn pl else Just pl) st
 
 -- | Rows [top, bot] of the active screen moved by d rows (negative: up)
--- without the scrollback taking any: placements whose top is there move
--- with them, and go when they leave the region.
+-- without the scrollback taking any: placements with a row there move
+-- with them (kitty's rule: any row in the region, not just the top), and
+-- go when none of their rows is left in it. Deferred and summed while the
+-- scrolls keep to one region and direction ('ScrollPend').
 imgScroll :: Env s -> Int -> Int -> Int -> ST s ()
 imgScroll e top bot d = do
-  st <- getStore e
-  unless (null (isPlaces st)) $ do
+  st <- peekStore e
+  unless (null (isPlaces st) || d == 0) $ do
     (alt, base) <- anchorOf e 0
-    let move pl
-          | vpAlt pl /= alt = Just pl
-          | otherwise =
-              let r = vpLine pl - base
-                  r' = r + d
-              in if r < top || r > bot then Just pl
-                 else if r' + vpRows pl <= top || r' > bot then Nothing
-                 else Just pl { vpLine = vpLine pl + d }
-    putStore e $! mapPlaces move st
+    pend <- readSTRef (eScr e)
+    case pend of
+      ScrollPend a b t bo d0 lo hi
+        | a == alt, b == base, t == top, bo == bot ->
+            let d1 = d0 + d
+            in writeSTRef (eScr e) $! ScrollPend a b t bo d1 (min lo d1) (max hi d1)
+      _ -> do
+        flushScroll e
+        writeSTRef (eScr e) $! ScrollPend alt base top bot d d d
+
+-- | One placement after rows [top, bot] (screen rows over anchor @base@)
+-- of the alternate (or primary) screen moved by steps adding up to @d@,
+-- whose running total went as low as @lo@ and as high as @hi@.
+scrollPlace :: Bool -> Int -> Int -> Int -> Int -> Int -> Int -> VtPlace -> Maybe VtPlace
+scrollPlace alt base top bot d lo hi pl
+  | vpAlt pl /= alt = Just pl
+  | r > bot || r + vpRows pl <= top = Just pl
+  | r + lo + vpRows pl <= top || r + hi > bot = Nothing
+  | otherwise = Just pl { vpLine = vpLine pl + d }
+  where
+    r = vpLine pl - base
 
 -- | Placements on the active screen whose rows meet [r0, r1) go (ED 2, a
 -- screen cleared by 1049).
@@ -941,11 +984,13 @@ feed bs s
       cref <- newSTRef (vsCold s)
       sref <- newSTRef (vsSb s)
       eref <- newSTRef []
-      let e = Env regs gref cref sref eref (vsCap s) bs
+      scr <- newSTRef NoScroll
+      let e = Env regs gref cref sref eref (vsCap s) bs scr
           loop !i p = case vtStep p bs i of
             Done p' -> return p'
             Step op p' j -> exec e op >> loop j p'
       p <- loop 0 (vsParser s)
+      flushScroll e
       imgPrune e
       regs' <- freeze regs
       g <- grid e >>= freezeGrid
@@ -1592,6 +1637,7 @@ switchScreen :: Env s -> Bool -> ST s ()
 switchScreen e toAlt = do
   fl <- rd e rFLAGS
   when ((fl .&. fAlt /= 0) /= toAlt) $ do
+    flushScroll e
     g <- grid e >>= freezeGrid
     c <- getCold e
     mg' <- thawGrid (cOther c)
@@ -2145,10 +2191,13 @@ kittyCmd e cell k0 = do
           at r c pl = vpAlt pl == alt && r >= vpLine pl - base && r < vpLine pl - base + vpRows pl
                       && c >= vpCol pl && c < vpCol pl + vpCols pl
           pidOk pl = kP k <= 0 || vpPid pl == kP k
-          byNum = maybe [] (\i -> [viKey i]) (imageByNum (kN k) st)
+          -- id and number 0 name nothing (sixel and id-less pictures have
+          -- id 0, pictures sent without a number have number 0)
+          byNum = if kN k <= 0 then [] else maybe [] (\i -> [viKey i]) (imageByNum (kN k) st)
           (sel, also) = case toLowerC d of
             'a' -> (onScreen, [])
-            'i' -> (\pl -> kidOf pl == kI k && pidOk pl, maybe [] (\i -> [viKey i]) (imageByKid (kI k) st))
+            'i' | kI k <= 0 -> (const False, [])
+                | otherwise -> (\pl -> kidOf pl == kI k && pidOk pl, maybe [] (\i -> [viKey i]) (imageByKid (kI k) st))
             'n' -> (\pl -> vpImg pl `elem` byNum && pidOk pl, byNum)
             'c' -> (at cy cx, [])
             'p' -> (at (kY k - 1) (kX k - 1), [])
@@ -2156,8 +2205,8 @@ kittyCmd e cell k0 = do
             'x' -> (\pl -> vpAlt pl == alt && kX k - 1 >= vpCol pl && kX k - 1 < vpCol pl + vpCols pl, [])
             'y' -> (\pl -> vpAlt pl == alt && kY k - 1 >= vpLine pl - base && kY k - 1 < vpLine pl - base + vpRows pl, [])
             'z' -> (\pl -> vpZ pl == kZ k, [])
-            'r' -> (\pl -> kidOf pl >= kX k && kidOf pl <= kY k
-                   , [ viKey i | i <- IM.elems (isImgs st), viKid i >= kX k, viKid i <= kY k ])
+            'r' -> (\pl -> kidOf pl > 0 && kidOf pl >= kX k && kidOf pl <= kY k
+                   , [ viKey i | i <- IM.elems (isImgs st), viKid i > 0, viKid i >= kX k, viKid i <= kY k ])
             _ -> (const False, [])
           -- upper case frees the pictures left with no placement: for i, n
           -- and r the ones it names, otherwise every one (as kitty does,

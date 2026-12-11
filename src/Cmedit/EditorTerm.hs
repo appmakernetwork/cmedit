@@ -688,9 +688,14 @@ termChildDrag me ed = case tpChildPress tp of
     | meButton me `elem` wheel -> Right (ed, [])
     | mePressed me && not (meDrag me) -> Left clear
     | Just t <- activeTerm tp, tmId t == tid, termAlive t, Just (rows, cols) <- termGridOf lo ->
-        let ev = gridPx ed (loPanelTop lo + 1, loTermGutter lo)
-                   me { meRow = clamp (rows - 1) (meRow me - loPanelTop lo - 1)
-                      , meCol = clamp (cols - 1) (meCol me - loTermGutter lo) }
+        let ev0 = gridPx ed (loPanelTop lo + 1, loTermGutter lo)
+                    me { meRow = clamp (rows - 1) (meRow me - loPanelTop lo - 1)
+                       , meCol = clamp (cols - 1) (meCol me - loTermGutter lo) }
+            -- pixels clamped to the grid as the cell is
+            ev = case (mePx ev0, edCellPx ed) of
+              (Just (x, y), Just (cw, ch)) ->
+                ev0 { mePx = Just (min (cols * cw - 1) x, min (rows * ch - 1) y) }
+              _ -> ev0
             released = not (mePressed me)
             ed1 = if released then clear else ed
         in Right (ed1, [ EffTermWrite tid bs | Just bs <- [encodeMouse (vtModes (tmScreen t)) ev] ])

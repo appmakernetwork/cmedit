@@ -315,10 +315,22 @@ Typing latency with a 1500-process tree running in the panel: worst case
     also frees kitty pictures sent without an id). Placements on the
     primary screen are anchored to absolute lines (they scroll into the
     scrollback with their text and go with it); on the alternate screen
-    to screen rows; region scrolls move both. Kitty: `t`, `T`, `p`, `d`
+    to screen rows; region scrolls move both. **A region scroll moves
+    every placement with a row in the region** (kitty's rule, not just
+    its top row) and drops it when none is left there. **Region scrolls
+    are deferred** (`ScrollPend` in the feed's `Env`): consecutive scrolls
+    of one region are summed with the running total's extremes, which
+    decide drops exactly, and applied when anything next reads the store
+    (`getStore` flushes; `peekStore` is for the no-placements and
+    no-sixels questions only) or at the end of the feed. Without it a
+    flood of line feeds or SU/SD rebuilt the placement list per line
+    (1024 tall placements: 19 s per MiB; now about 0.1 s, as with none).
+    Kitty: `t`, `T`, `p`, `d`
     (every selector; upper case frees every picture left without a
     placement, except `I`/`N`/`R`, which free what they name, as kitty's
-    `filter_refs`), `q`; formats 24, 32 and 100 (PNG through
+    `filter_refs`; id 0 and number 0 name nothing, so `d=i` without an
+    id or a range from 0 never takes sixel or id-less pictures), `q`
+    (`z` clamped to 32 bits, as it reaches the real terminal); formats 24, 32 and 100 (PNG through
     `Cmedit.Image`), `o=z`; ids, numbers (`I`), placement ids, source
     rectangles, cell offsets, `c`/`r`, `C`, `z`; quiet levels.
     **Transmission is direct only (`t=d`)**: a file, temporary file or
@@ -361,7 +373,9 @@ Typing latency with a 1500-process tree running in the panel: worst case
     size. While the panel's program wants it (`termWantsPixels`) the
     driver switches the real terminal to pixel reports too
     (`pixelMouseUpkeep`), and `gridPx` gives the child pixels from the
-    grid's corner (the cell's centre when the real terminal sent cells).
+    grid's corner (the cell's centre when the real terminal sent cells);
+    a drag still owed to the child (`termChildDrag`) is clamped to the
+    grid in pixels as in cells.
     OSC 22 (pointer shape: 1–32 of letters, digits, `-`, `_`; `vtPointerShape`)
     is set on the real terminal while the mouse is over the grid
     (`termPointerAt`, from `pointerShapeAt`). OSC 12 sets, and `?`

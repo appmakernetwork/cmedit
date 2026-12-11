@@ -10,7 +10,7 @@ what a terminal would be asked and draw pictures:
      the cell size (CSI 6;16;8t). In the panel a program reads DA1 (sixel
      attribute 4 is offered), a kitty query (a=q answers OK), CSI 16t
      (the cell, 16x8) and CSI 14t (the grid in pixels); a 40x32 kitty
-     picture (a=T) shows as an upload (a=t) with an id from 2100000000
+     picture (a=T) shows as an upload (a=t) with an id in [2800000000, 3000000000) (App.termGfxFirstId..termGfxLastId)
      and a placement (a=p) of it; with the menu bar open (F10) the
      placement goes and the picture shows as half-blocks, and comes back
      on Escape; `clear` takes the placement away (a=d).
@@ -235,7 +235,7 @@ def scenario_kitty():
         check(run(s, "python3 kimg.py", "KIMG_DONE"), "kitty picture program did not finish")
         s.pump(0.5)
         after = apcs(bytes(s.raw[mark:]))
-        ups = [a for a in after if a.get("a") == "t" and int(a.get("i", "0")) >= 2100000000]
+        ups = [a for a in after if a.get("a") == "t" and 2800000000 <= int(a.get("i", "0")) < 3000000000]
         if check(ups, "no upload of the panel's picture: %r" % after[:6]):
             iid = ups[0]["i"]
             check(ups[0].get("s") == "40" and ups[0].get("v") == "32", "upload size: %r" % ups[0])

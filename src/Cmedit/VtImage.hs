@@ -321,6 +321,8 @@ parseKCmd body =
       _ -> Nothing
     digits = BC.foldl' (\a c -> min 4294967295 (a * 10 + fromEnum c - 48)) 0
     int v = maybe 0 id (num v)
+    -- kitty's z is a signed 32-bit layer; it reaches the real terminal
+    int32 = max (-2147483648) . min 2147483647
     chr v = maybe '\0' fst (BC.uncons v)
     setKey k key v = case key of
       'a' -> k { kA = chr v }; 'q' -> k { kQ = int v }; 'f' -> k { kF = int v }
@@ -329,7 +331,7 @@ parseKCmd body =
       'p' -> k { kP = int v }; 'm' -> k { kM = int v }; 'x' -> k { kX = int v }
       'y' -> k { kY = int v }; 'w' -> k { kW = int v }; 'h' -> k { kH = int v }
       'X' -> k { kOX = int v }; 'Y' -> k { kOY = int v }; 'c' -> k { kC = int v }
-      'r' -> k { kR = int v }; 'C' -> k { kCur = int v }; 'z' -> k { kZ = int v }
+      'r' -> k { kR = int v }; 'C' -> k { kCur = int v }; 'z' -> k { kZ = int32 (int v) }
       'd' -> k { kD = chr v }; 'U' -> k { kU = int v }
       _ -> k
 

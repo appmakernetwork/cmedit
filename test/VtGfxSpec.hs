@@ -44,6 +44,7 @@ vtGfxSpec check = do
   pieceTests check
   hostileTests check
   idRangeTests check
+  reviewFixTests check
 
 -- | The panel's kitty image ids share the real terminal with every other
 -- overlay's: the ranges must not meet (strip pictures 100 000 up to
@@ -58,6 +59,112 @@ idRangeTests check = do
   check "terminal panel kitty ids clear of every other overlay's range" disjoint
   check "kitty id ranges are non-empty and fit 32 bits"
     (all (\(a, b) -> a > 0 && a < b && b <= 4294967295) ranges)
+
+-- | Fixes from the merge review (plan 0052).
+reviewFixTests :: (String -> Bool -> IO ()) -> IO ()
+reviewFixTests check = do
+  -- a 4-column, 6-row kitty picture at row 2 of the alternate screen,
+  -- then line feeds at the bottom: it keeps scrolling after its top row
+  -- leaves the screen, and goes when its last row does
+  let px6 = b64 (solid 40 120 (255, 0, 0, 255))
+      alt6 = feedS ("\ESC[?1049h\ESC[3;1H" <> kitty "a=T,f=32,s=40,v=120,i=21,C=1" px6 <> "\ESC[10;1H") gterm
+      lfs n = BS.concat (replicate n "\n")
+      rowsOf sc = [ r | (r, _) <- placesOf sc ]
+  check "vtgfx: alt placement starts at row 2" (rowsOf alt6 == [2])
+  check "vtgfx: alt placement keeps scrolling past the top (3 LFs: row -1)"
+    (rowsOf (feedS (lfs 3) alt6) == [-1])
+  check "vtgfx: alt placement keeps scrolling (7 LFs: row -5)"
+    (rowsOf (feedS (lfs 7) alt6) == [-5])
+  check "vtgfx: alt placement goes with its last row (8 LFs)"
+    (null (rowsOf (feedS (lfs 8) alt6)))
+  -- a DECSTBM region on the primary screen (rows 2-9, 1-based)
+  let reg4 = feedS ("\ESC[2;9r\ESC[3;1H" <> kitty "a=T,f=32,s=40,v=80,i=22,C=1" (b64 (solid 40 80 (0, 0, 255, 255)))
+                    <> "\ESC[9;1H") gterm
+  check "vtgfx: region placement at row 2" (rowsOf reg4 == [2])
+  check "vtgfx: region placement moves while any row is in the region (2 LFs: row 0)"
+    (rowsOf (feedS (lfs 2) reg4) == [0])
+  check "vtgfx: region placement goes when no row is left in it (5 LFs)"
+    (null (rowsOf (feedS (lfs 5) reg4)))
+  -- deferred scrolls give what one scroll at a time gives: the same
+  -- stream fed whole and a byte at a time (every feed applies its
+  -- scrolls at its end), with SU/SD, regions and screens mixed in
+  let pics = BS.concat [ "\ESC[" <> BC.pack (show r) <> ";" <> BC.pack (show c) <> "H"
+                         <> kitty ("a=T,f=32,s=10,v=" ++ show (20 * h) ++ ",C=1") (b64 (solid 10 (20 * h) (1, 2, 3, 255)))
+                       | (r, c, h) <- [(2, 1, 1), (4, 5, 3), (6, 9, 2), (9, 13, 5), (1, 17, 9)] ]
+      script = BS.concat
+        [ pics, "\ESC[3;8r\ESC[8;1H", lfs 3, "\ESC[2T", lfs 2, "\ESC[r\ESC[10;1H", lfs 2
+        , "\ESC[?1049h", pics, "\ESC[10;1H", lfs 4, "\ESC[4;7r\ESC[3S\ESC[1T\ESC[7;1H", lfs 6
+        , "\ESC[?1049l\ESC[2;6r\ESC[6;1H", lfs 3, "\ESC[1T", lfs 9 ]
+      whole = feedS script gterm
+      bytewise = foldl' (\sc b -> feedS (BS.singleton b) sc) gterm (BS.unpack script)
+      shape sc = [ (o, r, vpLine pl, vpRows pl, vpCol pl, vpAlt pl)
+                 | o <- [0, 5, 20], (r, pl) <- vtViewPlaces sc o ]
+  check "vtgfx: deferred region scrolls equal scrolling one line at a time"
+    (shape whole == shape bytewise && not (null (shape whole)))
+  -- the same over seeded random scripts: scrolls both ways (SU/SD, LF at
+  -- the bottom, RI at the top), region and screen changes, new pictures,
+  -- text, erases
+  let lcg x = (x * 1103515245 + 12345) `mod` 2147483648
+      gen :: Int -> Int -> [BS.ByteString]
+      gen _ 0 = []
+      gen x n =
+        let x1 = lcg x; x2 = lcg x1; x3 = lcg x2
+            a = x1 `div` 65536; b = x2 `div` 65536; c = x3 `div` 65536
+            num v = BC.pack (show v)
+            op = case a `mod` 12 of
+              0 -> "\ESC[" <> num (1 + b `mod` 3) <> "S"
+              1 -> "\ESC[" <> num (1 + b `mod` 3) <> "T"
+              2 -> "\ESC[10;1H" <> lfs (1 + b `mod` 4)
+              3 -> "\ESC[1;1H\ESCM"
+              4 -> let t = 1 + b `mod` 5 in "\ESC[" <> num t <> ";" <> num (t + 2 + c `mod` 5) <> "r"
+              5 -> "\ESC[r"
+              6 -> if b `mod` 4 == 0 then "\ESC[?1049h" else if b `mod` 4 == 1 then "\ESC[?1049l" else "\ESC[3;1H\n\n"
+              7 -> "\ESC[" <> num (1 + b `mod` 10) <> ";" <> num (1 + c `mod` 30) <> "H"
+                   <> kitty ("a=T,f=32,s=10,v=" ++ show (20 * (1 + c `mod` 12)) ++ ",C=1") (b64 (solid 10 (20 * (1 + c `mod` 12)) (5, 6, 7, 255)))
+              8 -> "\ESC[" <> num (1 + b `mod` 10) <> ";1Hxyz"
+              9 -> "\ESC[" <> num (1 + b `mod` 10) <> ";1H" <> sixelOf 10 40 (solid 10 40 (0, 9, 0, 255))
+              10 -> "\ESC[" <> num (1 + b `mod` 10) <> ";1H\ESC[K"
+              _ -> "\ESC[" <> num (1 + b `mod` 10) <> ";1H" <> lfs (1 + c `mod` 3)
+        in op : gen x3 (n - 1)
+      agree seed =
+        let sc = BS.concat (gen seed 150)
+            w = feedS sc gterm
+            bw = foldl' (\st ch -> feedS ch st) gterm (BS.groupBy (\_ _ -> False) sc)
+        in shape w == shape bw
+  check "vtgfx: deferred scrolls equal one at a time over 12 random scripts"
+    (all agree [1 .. 12])
+  -- a placement that leaves the region is gone even if the next scroll in
+  -- the same feed would bring its rows back (the running total's extremes)
+  let pic r h = "\ESC[" <> BC.pack (show r) <> ";1H"
+                <> kitty ("a=T,f=32,s=10,v=" ++ show (20 * h) ++ ",C=1") (b64 (solid 10 (20 * h) (7, 7, 7, 255)))
+      altWith r h = feedS ("\ESC[?1049h" <> pic r h) gterm
+      both sc0 b = let one = feedS b sc0
+                       each = foldl' (\st ch -> feedS ch st) sc0 (BS.groupBy (\_ _ -> False) b)
+                   in (rowsOf one, rowsOf each)
+  check "vtgfx: up then down: a 1-row picture at the top is gone"
+    (both (altWith 1 1) "\ESC[S\ESC[T" == ([], []))
+  check "vtgfx: down then up: a 1-row picture at the bottom is gone"
+    (both (altWith 10 1) "\ESC[T\ESC[S" == ([], []))
+  check "vtgfx: up 2 then down 2: a 3-row picture that kept a row comes back to row 0"
+    (both (altWith 1 3) "\ESC[2S\ESC[2T" == ([0], [0]))
+  check "vtgfx: down 1 then up 1 in a region: a picture that kept a row in it returns"
+    (both (feedS ("\ESC[3;8r" <> pic 7 2) gterm) "\ESC[T\ESC[S" == ([6], [6]))
+  check "vtgfx: down 2 then up 2 in a region: a picture pushed out is gone"
+    (both (feedS ("\ESC[3;8r" <> pic 7 2) gterm) "\ESC[2T\ESC[2S" == ([], []))
+  -- the layer reaches the real terminal: clamped to kitty's 32 bits
+  let zHi = feedS (kitty "a=T,f=32,s=20,v=40,i=23,C=1,z=4294967295" (b64 (solid 20 40 (9, 9, 9, 255)))) gterm
+      zLo = feedS (kitty "a=T,f=32,s=20,v=40,i=24,C=1,z=-4294967295" (b64 (solid 20 40 (9, 9, 9, 255)))) gterm
+  check "vtgfx: z clamped to int32" (map (vpZ . snd) (placesOf zHi) == [2147483647]
+                                      && map (vpZ . snd) (placesOf zLo) == [-2147483648])
+  -- deletes naming id 0 or number 0 touch nothing (sixel and id-less
+  -- pictures have id 0)
+  let sx = feedS (sixelOf 20 40 (solid 20 40 (0, 255, 0, 255))) gterm
+  check "vtgfx: the sixel is placed" (length (placesOf sx) == 1)
+  check "vtgfx: a=d,d=i with no id keeps a sixel" (length (placesOf (feedS (kitty "a=d,d=i" "") sx)) == 1)
+  check "vtgfx: a=d,d=I with no id keeps a sixel" (length (placesOf (feedS (kitty "a=d,d=I" "") sx)) == 1)
+  check "vtgfx: a=d,d=r from 0 keeps a sixel" (length (placesOf (feedS (kitty "a=d,d=r,x=0,y=5" "") sx)) == 1)
+  check "vtgfx: a=d,d=n with no number keeps a sixel" (length (placesOf (feedS (kitty "a=d,d=n" "") sx)) == 1)
+  check "vtgfx: a=d,d=a still deletes it" (null (placesOf (feedS (kitty "a=d,d=a" "") sx)))
 
 ------------------------------------------------------------------------------
 -- Helpers
