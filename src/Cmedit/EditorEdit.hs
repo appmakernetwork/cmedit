@@ -812,7 +812,11 @@ dirViewStatusFor ed dv
 
 dirViewStatusWith :: Bool -> DirView -> String
 dirViewStatusWith withDate dv =
-  let n = DV.dvShownCount dv
+  let -- (a placeholder for a new item is not counted: it is not there yet)
+      ph = case dvPhantom dv of
+        Just p | not (DV.dvSearching dv) -> DV.indexOfPath (dePath p) dv
+        _ -> Nothing
+      n = DV.dvShownCount dv - maybe 0 (const 1) ph
       m = DV.dvMarkCount dv
       what
         | m > 1 = dirTotalsStatus dv
@@ -823,7 +827,11 @@ dirViewStatusWith withDate dv =
                        ++ [ humanSize s | not (DV.deIsDir e), Just s <- [DV.deSize e] ]
                        ++ [ DV.fmtModifiedFull (DV.deTzMin e) t | withDate, Just t <- [DV.deMtime e] ]
             Nothing -> dirCountsStatus dv
-      pos = if n == 0 then "" else show (DV.dvSel dv + 1) ++ "/" ++ show n
+      pos = case ph of
+        _ | n == 0 -> ""
+        Just i | i == dvSel dv -> ""
+               | i < dvSel dv -> show (dvSel dv) ++ "/" ++ show n
+        _ -> show (DV.dvSel dv + 1) ++ "/" ++ show n
       sep a b = if null a || null b then a ++ b else a ++ "   " ++ b
   in sep (sep what pos) (if DV.dvSearching dv then "SEARCH " else "FOLDER ")
 
@@ -852,7 +860,7 @@ dirCountsStatus dv
   | not (dvLoaded dv) = ""
   | DV.dvSearching dv = let k = DV.dvShownCount dv in show k ++ (if k == 1 then " match" else " matches")
   | otherwise =
-      let es = [ e | e <- toList (DV.dvShown dv), not (DV.deParent e) ]
+      let es = [ e | e <- toList (DV.dvShown dv), not (DV.deParent e), not (DV.dvIsPhantom e dv) ]
           nd = length (filter DV.deIsDir es)
           nf = length es - nd
           bytes = sum [ s | e <- es, not (DV.deIsDir e), Just s <- [DV.deSize e] ]

@@ -35,7 +35,7 @@ capability replies of pty_imageedit.py) and checks:
      repaints only the menu sixel, and Esc returns damage that re-sends
      the tiles underneath with no pixels left outside the grid.
 
-Moving files (plan 0049, docs/plans/incomplete/0049-folder-view-flow.md):
+Moving files (plan 0049, docs/plans/completed/0049-folder-view-flow.md):
 
   cutpaste: kitty; Ctrl+X uploads the tile's faded picture and says "cut";
      Ctrl+V in alpha moves the file on disk, shows it, says "Moved"; a
@@ -178,9 +178,16 @@ Review fixes after the section 5 review:
      folder view shows its badges (mod.py's picture differs from clean.py's)
      and the marker file the commands would write never appears; afterwards
      plain `git status` in the same repository does run them (the control).
+     Then repositories whose filter is named e-acute, CJK or raw bytes
+     (x\xff\xfe): nothing runs (no badges), plain git runs each.
+  git_exit: a repository including a FIFO blocks git; Ctrl+Q exits at once
+     and no git process is left.
+  git_dos: core.attributesFile = /dev/zero; git dies under the address
+     space cap (well under 1.1 GB, gone within 3 s) and keys are answered.
   inline_case_clash: notes.md and Notes.md are distinct files (a
      case-sensitive file system); renaming notes.md to Notes.md is refused
-     ("that name is taken") and both keep their contents.
+     ("that name is taken") and both keep their contents; so is a case-only
+     rename between two hard links of one file (small.png, SMALL.png).
   inline_keys: while a name is edited, Ctrl+Z (puts the original back),
      F5, PgDn, Ctrl+U, Ctrl+K, Ctrl+S and F10 + Esc rename nothing; Enter
      then renames.
@@ -2038,6 +2045,129 @@ def stale_tree(d):
                 os.utime(os.path.join(root, n), (t, t))
 
 
+def named_repo(r, name, marker):
+    """A repository whose *.txt filter has a name given as bytes, defined in
+    .git/config after the commit; a.txt's mtime moved (stale index)."""
+    import subprocess
+    os.makedirs(r)
+    with open(os.path.join(r, ".gitattributes"), "wb") as f:
+        f.write(b"*.txt filter=" + name + b"\n")
+    for n, t in (("a.txt", "a\n"), ("clean.py", "x = 1\n"), ("mod.py", "m = 1\n")):
+        with open(os.path.join(r, n), "w") as f:
+            f.write(t)
+    g = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "init.defaultBranch=main"]
+    for a in (["init", "-q"], ["add", "-A"], ["commit", "-qm", "init"]):
+        subprocess.run(g + a, cwd=r, check=True, capture_output=True)
+    with open(os.path.join(r, ".git", "config"), "ab") as f:
+        f.write(b'[filter "' + name + b'"]\n\tclean = "sh -c \'echo ran >> ' + marker.encode() + b'; cat\'"\n')
+    with open(os.path.join(r, "mod.py"), "a") as f:
+        f.write("m = 2\n")
+    stale_tree(r)
+
+
+def git_children(repo):
+    """Processes running in @repo@ whose command line is a git badge run
+    (the hardened options), with their resident size in kB."""
+    out = []
+    for pid in os.listdir("/proc"):
+        if not pid.isdigit():
+            continue
+        try:
+            cmd = open("/proc/%s/cmdline" % pid, "rb").read()
+            if b"--no-optional-locks" not in cmd or b"core.packedGitLimit" not in cmd:
+                continue
+            if os.readlink("/proc/%s/cwd" % pid) != repo:
+                continue
+            rss = 0
+            for line in open("/proc/%s/status" % pid):
+                if line.startswith("VmRSS"):
+                    rss = int(line.split()[1])
+            out.append((int(pid), rss))
+        except OSError:
+            continue
+    return out
+
+
+def scenario_git_exit():
+    """A repository whose configuration includes a FIFO: git blocks reading
+    it. Quitting stops git (its process group) before the editor exits."""
+    import subprocess
+    if not shutil.which("git"):
+        print("  SKIP: no git")
+        return
+    os.makedirs(S5, exist_ok=True)
+    home = tempfile.mkdtemp(prefix="git-exit-", dir=S5)
+    s = None
+    try:
+        d = os.path.join(home, "proj")
+        named_repo(d, b"plain", os.path.join(home, "marker"))
+        fifo = os.path.join(home, "fifo")
+        os.mkfifo(fifo)
+        subprocess.run(["git", "config", "include.path", fifo], cwd=d, check=True)
+        terminal_font(home)
+        s = run_session(home, [d], ie.KITTY_REPLY)
+        check(s.until(lambda: has(s, "mod.py") and has(s, "Search"), 20), "the folder view never showed")
+        check(s.until(lambda: git_children(d), 5), "no git run started (blocked on the FIFO)")
+        t0 = time.time()
+        s.send(b"\x11")                                 # Ctrl+Q
+        while not s.reaped and time.time() - t0 < 10:
+            s.pump(0.05)
+        took = time.time() - t0
+        check(s.reaped, "the editor did not exit")
+        left = git_children(d)
+        check(not left, "git outlived the editor: %r" % left)
+        check(took < 3, "quitting took %.2f s" % took)
+        print("  quit in %.2f s; no git left behind" % took)
+    except Exception:
+        if s:
+            dump(s)
+        raise
+    finally:
+        if s:
+            s.close()
+        shutil.rmtree(home, ignore_errors=True)
+
+
+def scenario_git_dos():
+    """core.attributesFile = /dev/zero in the repository's config: git
+    would allocate gigabytes until its timeout; capped, it dies quickly,
+    never past the cap, and the editor answers keys meanwhile."""
+    import subprocess
+    if not shutil.which("git"):
+        print("  SKIP: no git")
+        return
+    os.makedirs(S5, exist_ok=True)
+    home = tempfile.mkdtemp(prefix="git-dos-", dir=S5)
+    s = None
+    try:
+        d = os.path.join(home, "proj")
+        named_repo(d, b"plain", os.path.join(home, "marker"))
+        subprocess.run(["git", "config", "core.attributesFile", "/dev/zero"], cwd=d, check=True)
+        terminal_font(home)
+        s = run_session(home, [d], ie.KITTY_REPLY)
+        check(s.until(lambda: has(s, "mod.py") and has(s, "Search"), 20), "the folder view never showed")
+        peak, t0, seen = 0, time.time(), False
+        while time.time() - t0 < 3:
+            for _, rss in git_children(d):
+                seen = True
+                peak = max(peak, rss)
+            s.pump(0.02)
+        check(peak < 1100 * 1024, "git reached %d MB" % (peak // 1024))
+        check(not git_children(d), "git still runs after 3 s")
+        s.type("cl")
+        check(s.until(lambda: "Go to: cl" in counts_line(s), 3), "the editor did not answer keys")
+        print("  git peaked at %d MB%s and was gone within 3 s; keys answered"
+              % (peak // 1024, "" if seen else " (too short-lived to sample)"))
+    except Exception:
+        if s:
+            dump(s)
+        raise
+    finally:
+        if s:
+            s.close()
+        shutil.rmtree(home, ignore_errors=True)
+
+
 def scenario_git_hostile():
     import subprocess
     if not shutil.which("git"):
@@ -2075,6 +2205,23 @@ def scenario_git_hostile():
         check({"clean", "include", "process"} <= set(ran) and "submodule" in ran2,
               "the scratch repository is not hostile after all: %r then %r" % (ran, ran2))
         print("  badges drawn, nothing ran; plain git status ran %s" % sorted(set(ran2)))
+        # filter names that would reach git as other bytes (the locale
+        # re-encodes an argument): no status at all, and nothing runs
+        for label, nm in (("e-acute", "\u00e9".encode()), ("CJK", "\u6f22".encode()), ("raw bytes", b"x\xff\xfe")):
+            r = os.path.join(home, "named-" + label.replace(" ", ""))
+            mk = os.path.join(home, "marker-" + label.replace(" ", ""))
+            named_repo(r, nm, mk)
+            s = run_session(home, [r], ie.KITTY_REPLY)
+            check(s.until(lambda: has(s, "mod.py") and has(s, "Search"), 20), "the folder view never showed (%s)" % label)
+            s.pump(3.0)
+            ran_n = os.path.exists(mk)
+            s.close()
+            s = None
+            check(not ran_n, "a filter named in %s ran" % label)
+            stale_tree(r)
+            subprocess.run(["git", "status", "--porcelain"], cwd=r, capture_output=True)
+            check(os.path.exists(mk), "(control) plain git did not run the filter named in %s" % label)
+        print("  filters named in e-acute, CJK and raw bytes: nothing ran (plain git ran each)")
     except Exception:
         if s:
             dump(s)
@@ -2112,7 +2259,21 @@ def scenario_inline_case_clash():
             low = f.read()
         check(up == "PRECIOUS\n" and low == lower, "a file lost its contents: %r %r" % (up, low))
         key(s, ESC, 0.3)
-        print("  refused; both files intact")
+        # two hard links of one file whose names differ only in case:
+        # rename(2) between them would do nothing and succeed
+        os.link(os.path.join(d, "small.png"), os.path.join(d, "SMALL.png"))
+        key(s, b"\x1b[15~", 0.8)                      # F5: list SMALL.png
+        click_at(s, tile_label(s, "small.png"))
+        ie.wait_quiet(s, 0.3)
+        key(s, F2, 0.3)
+        key(s, b"\x01", 0.1)
+        s.type("SMALL.png")
+        key(s, ENTER, 0.6)
+        check(s.until(lambda: "taken" in status(s) or "taken" in counts_line(s), 3),
+              "a case-only rename onto a hard link was not refused: %r" % status(s).strip())
+        check({"small.png", "SMALL.png"} <= set(os.listdir(d)), "a link went: %r" % os.listdir(d))
+        key(s, ESC, 0.3)
+        print("  refused; both files intact; a case-only rename between two hard links refused too")
     except Exception:
         if s:
             dump(s)
@@ -3429,7 +3590,9 @@ def main():
                      ("inline_vanish", scenario_inline_vanish),
                      ("inline_badname", scenario_inline_badname),
                      ("details_git_inline", scenario_details_git_inline),
-                     ("details_git_inline_sixel", scenario_details_git_inline_sixel)]:
+                     ("details_git_inline_sixel", scenario_details_git_inline_sixel),
+                     ("git_exit", scenario_git_exit),
+                     ("git_dos", scenario_git_dos)]:
         if only and name not in only:
             continue
         print(name)

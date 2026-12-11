@@ -276,11 +276,17 @@ data RenameCheck
 -- only in case (a case-sensitive file system) are two files. The case
 -- comparison is one character at a time ('Data.Char.toLower'), so it never
 -- equates names of different lengths.
-renameCheck :: Eq i => String -> String -> Maybe i -> Maybe i -> RenameCheck
-renameCheck oldName newName oldId newId = case newId of
+--
+-- @newListed@: the folder's listing has an entry spelled exactly as the new
+-- name. Then the same identity is a second hard link whose name differs
+-- only in case (a case-sensitive file system), not the same entry seen
+-- through a case-insensitive one: rename(2) between two links of one file
+-- does nothing and succeeds, so it is refused as taken.
+renameCheck :: Eq i => String -> String -> Maybe i -> Maybe i -> Bool -> RenameCheck
+renameCheck oldName newName oldId newId newListed = case newId of
   Nothing -> RenameFree
   Just n
-    | Just n == oldId, map toLower oldName == map toLower newName -> RenameSameFile
+    | Just n == oldId, map toLower oldName == map toLower newName, not newListed -> RenameSameFile
     | otherwise -> RenameTaken
 
 ieText :: InlineEdit -> Text

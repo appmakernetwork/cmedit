@@ -95,6 +95,7 @@ module Cmedit.DirView
   , dvAddPhantom
   , dvDropPhantom
   , dvIsPhantom
+  , indexOfPath
   , dvGitBadge
   , dvSetGit
     -- * Labels
@@ -353,13 +354,31 @@ dvShown dv = case dvSearch dv of
 -- in the view's order ('sortKey': name, date, size or type, either way
 -- round, folders first or not; by date it is the newest, by size an empty
 -- file). Plan 0049, sections 4b and 5 together.
+--
+-- The listing is always in the view's order (listed sorted, 'dvResort'
+-- on a change of order; the hidden-files filter keeps the order), so the
+-- place is a binary search: O(log n) sort keys per 'dvShown', not one per
+-- entry (in a 20 000-entry folder the linear scan doubled a keystroke's
+-- cost). It is not stored: nothing has to keep it right across re-listings,
+-- a new order or hidden files shown. The placeholder keeps that place while
+-- its name is typed; the item it becomes lands where its real name sorts.
 withPhantom :: DirView -> Maybe DirEntry -> Seq DirEntry -> Seq DirEntry
 withPhantom _ Nothing es = es
-withPhantom dv (Just ph) es =
-  let k = sortKey dv True ph
-      at = fromMaybe (Seq.length es)
-             (Seq.findIndexL (\e -> not (deParent e) && keyCompare dv (sortKey dv False e) k == GT) es)
-  in Seq.insertAt at ph es
+withPhantom dv (Just ph) es = Seq.insertAt (phantomAt dv ph es) ph es
+
+-- | The first index past the parent tile whose entry sorts after @ph@.
+phantomAt :: DirView -> DirEntry -> Seq DirEntry -> Int
+phantomAt dv ph es = go lo0 (Seq.length es)
+  where
+    !k = sortKey dv True ph
+    lo0 = case Seq.lookup 0 es of
+      Just e | deParent e -> 1
+      _ -> 0
+    after i = keyCompare dv (sortKey dv False (Seq.index es i)) k == GT
+    go lo hi
+      | lo >= hi = lo
+      | otherwise = let mid = (lo + hi) `div` 2
+                    in if after mid then go lo mid else go (mid + 1) hi
 
 dvShownCount :: DirView -> Int
 dvShownCount = Seq.length . dvShown
@@ -367,8 +386,16 @@ dvShownCount = Seq.length . dvShown
 dvSelected :: DirView -> Maybe DirEntry
 dvSelected dv = Seq.lookup (dvSel dv) (dvShown dv)
 
+-- | Where a path's tile is. The selection is looked at first: the tile
+-- asked about is usually the selected one (the name being edited, a new
+-- item's placeholder), and a scan compares whole paths, which in a 20 000
+-- entry folder made a keystroke twice as dear when the tile was last.
 indexOfPath :: FilePath -> DirView -> Maybe Int
-indexOfPath p dv = Seq.findIndexL ((== p) . dePath) (dvShown dv)
+indexOfPath p dv =
+  let sh = dvShown dv
+  in case Seq.lookup (dvSel dv) sh of
+       Just e | dePath e == p -> Just (dvSel dv)
+       _ -> Seq.findIndexL ((== p) . dePath) sh
 
 ------------------------------------------------------------------------------
 -- Geometry

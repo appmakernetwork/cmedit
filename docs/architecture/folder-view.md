@@ -785,7 +785,11 @@ keeps `dvSel`,
   (`qlPdfLimits`; the parsed document is kept in `ddQLPdf` through
   `pePdfKeep`, keyed by path, size and session, so a page turn does not
   read and parse the file again; one document, dropped on close or a new
-  session);
+  session; `qlSession` runs again right after a cancelled job is killed,
+  so a job that kept its document between the first check and the kill
+  cannot leave it behind a closed panel. Only Quick Look's jobs get
+  `pePdfKeep`: thumbnail jobs run with `previewEnvFor` (no keep), so they
+  neither use Quick Look's document nor clear it from their thread);
   DOCX page 1 (else its text); EPUB cover (else text); ODT/RTF text and
   XLSX/ODS first sheet through `classifyFileWith`'s reading views
   (`App.docPreviewText`); ODP/ODG/PPTX the package preview; text and code
@@ -853,10 +857,21 @@ hit-testing and the overlay agree on it; the place is the view's order,
 `DirView.sortKey`/`keyCompare`, the same comparison `sortEntries` uses:
 by name, date, size or type, either way round, folders first or not, the
 placeholder counting as the newest entry and, for a file, an empty one,
-so it sits where the item lands once created) with `untitled.txt` / `New Folder`
+so it sits where `untitled.txt` would land) with `untitled.txt` / `New Folder`
 (numbered when taken, ignoring case) and the stem selected. Nothing is
 created until the name is committed, so Esc leaves nothing to remove and
-puts the selection back (`ieRestore`).
+puts the selection back (`ieRestore`). The placeholder keeps its place
+while the name is typed (a tile moving under the caret would be worse);
+the item it becomes lands, selected and scrolled to, where its real name
+sorts. Its place is a binary search over the listing, which is always in
+the view's order (`phantomAt`; O(log n) sort keys per `dvShown`, nothing
+stored to keep right across re-listings, a new order or hidden files
+shown), and `indexOfPath` looks at the selection before scanning, so the
+field's rectangle is found at once (with the placeholder last in a 20 000
+entry folder the scan of whole paths had doubled a keystroke: 120 → 62 ms,
+the same as a rename). The placeholder is not counted: the counts line and
+the status's "n/m" count real tiles only, and the placeholder itself shows
+no position.
 
 - Geometry: `EditorState.inlineFieldRect` (the first label row, inside the
   tile's margins; in the details list the row's Name column, the icon,
@@ -915,7 +930,11 @@ puts the selection back (`ieRestore`).
   where the system can) or names the **same file** differing only in case
   (a case-insensitive file system; then `renamePathSafe`); anything else at
   the new name, a distinct `Notes.md` beside `notes.md` or a hard link to
-  the same file under another name, is "that name is taken". A folder is
+  the same file under another name, is "that name is taken". So is a
+  case-only rename between **two hard links** of one file (a
+  case-sensitive file system: the folder's listing has the new spelling as
+  an entry of its own, `renameCheck`'s last argument), where rename(2)
+  would succeed and change nothing. A folder is
   `createDirectory`, a file `rawCreateNew` (`O_EXCL`); success is
   `inlineCommitted` then the usual
   re-list, select and explorer sync, open documents retargeted
@@ -970,9 +989,16 @@ and worktree scope (and anything included from them) is not. Every vector
 is switched off on the command line, which outranks the repository:
 `-c filter.<name>.clean= -c …smudge= -c …process= -c …required=false` for
 every filter name the repository configures (git runs a filter only when
-the command is non-empty; names that cannot be spelled on a command line,
-or more than 64 of them, mean **no status at all**: fail closed);
-`core.fsmonitor=false`; `--no-optional-locks` (and `GIT_OPTIONAL_LOCKS=0`),
+the command is non-empty). A name is passed only when every byte is
+printable ASCII other than `=`: an argument is re-encoded on its way to
+git (the locale encoding on POSIX, UTF-16 on Windows), so `é` arrived as
+`C3 83 C2 A9` and the override named another filter while the real one
+ran (the final review reproduced it with `é`, `漢` and `x\xff\xfe`). Any
+other byte, or more than 64 names, means **no status at all**: fail
+closed. `core.fsmonitor=` (empty, not `false`: before git 2.36 the value
+was a hook path, which `false` would name; empty means none in every
+version; checked on 2.47 against an fsmonitor hook set through an
+include); `--no-optional-locks` (and `GIT_OPTIONAL_LOCKS=0`),
 so status never writes the index and no index hook fires; on POSIX also
 `core.hooksPath=/dev/null`; `--ignore-submodules=all`,
 `submodule.recurse=false` and `status.submoduleSummary=false`, so no
@@ -990,7 +1016,45 @@ scenario `git_hostile` and the unit test in `FolderPolishSpec` build a
 repository with all of these (a required clean filter, a process filter,
 a filter defined in an included file inside the repository, a submodule
 with its own filter) and check that nothing ran while the badges still
-appear, and that plain `git status` there does run them.
+appear, and that plain `git status` there does run them; and repositories
+whose filter is named `é`, `漢` or the raw bytes `x\xff\xfe` (no badges,
+nothing ran; plain git runs each).
+
+**Accepted limitation: the read-then-run race.** The filter names are read
+by one git run and switched off in the next. Someone who can write to the
+repository's `.git/config` between the two could add a filter the second
+run does not know about. That needs write access to the repository while
+it is open; git's `safe.directory` already refuses a repository owned by
+another user, so the writer would be the user (or a program running as
+the user), which can run code anyway. Not defended.
+
+**Bounded resources.** A repository can make git read an endless file as
+configuration, attributes or a ref (`core.attributesFile = /dev/zero`, a
+`.git/info/attributes` or `commondir` symlinked to it, an include of a
+FIFO); git then allocated about 3 GB a second (4.5 GB in 1.5 s) until the
+timeout, or blocked. On POSIX git runs through `sh -c 'ulimit -v N; exec
+"$0" "$@"'` (`capScript`; `sh` from the absolute PATH entries like git; a
+shell whose `ulimit` fails runs git uncapped) with `gitAddressSpaceKiB`
+(1 GiB) of address space, `MALLOC_ARENA_MAX=2` (glibc's per-thread arenas
+reserve 64 MiB each, and git's preload uses up to 20 threads: uncapped
+arenas made a 15 000-file repository fail under the cap, with two it runs
+at 125 MB resident) and small pack windows (`core.packedGitWindowSize=32m`,
+`core.packedGitLimit=256m`). The `/dev/zero` attributes file now dies in
+0.1 s at about 0.4 GB (PTY `git_dos`). `-c core.attributesFile=` would
+also stop that one vector (git accepts the empty value), but it would
+drop the user's own global attributes file, which may define line-ending
+or filter attributes the status depends on, so it is not used: the cap
+covers every vector of this kind. Windows has no `ulimit`: there git is
+bounded by the 5 s timeout and the output cap only (a Job Object memory
+limit would be the equivalent; not done).
+
+**At exit** (`gitShutdown`, in the event loop's `finally` beside
+`xferShutdown`): a run still going (git blocked on a FIFO include) is
+killed (`cancelJob JGit` from a thread of its own; the job's handler
+stops git's process group) and the exit waits for the job's end at most
+`gitKillWaitUs` (0.6 s, past the TERM-to-KILL grace). `gdDone` is the
+latest run's "ended" signal. PTY `git_exit` quits while git is blocked and
+finds no git left.
 
 The git executable is looked up once (`findGit`) in the absolute
 directories of `PATH` only (on Windows `findExecutable` would search the
@@ -1034,7 +1098,8 @@ rep", "(no name starts with that)" when nothing matches). Each letter bumps
 `edTypeAheadGen`; the event loop keeps one timer per generation
 (`typeAheadDue`, `typeAheadUs` = 1 s, kept across wake-ups like the
 animation timers) and `typeAheadExpire gen` clears it only if no newer
-letter came. Any other key ends it first, except Space: while a
+letter came. Esc only ends it (one Esc does one thing; Quick Look stays
+open under a type-ahead). Any other key ends it first, except Space: while a
 type-ahead runs a space is part of the name ("my f" reaches "my file.txt");
 on its own Space is still Quick Look. Over Quick Look the same holds
 (`quickLookKey`): letters step the preview by type-ahead, a Space while one
@@ -1059,7 +1124,7 @@ clear the marks and their totals (`dvClearMarks`, `dvAddPhantom`).
 A move or copy (`edFileOp`) and a transfer over the tty (`edXfer`) are
 independent jobs and may run at once. One Esc does one thing, the closest
 first. In the folder view's grid: cancel a name being edited in place →
-close Quick Look → clear marks → close the search → stop the
+end a type-ahead → close Quick Look → clear marks → close the search → stop the
 move or copy (`fileOpStoppable`) → stop the transfer (`xferEscCancels`,
 false while a stoppable run exists) → call off a cut → clear the status. The
 path field, a breadcrumb list or context menu, a dialog and a tile drag

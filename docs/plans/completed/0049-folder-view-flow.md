@@ -1,6 +1,6 @@
 # 0049: Folder view flow
 
-**Status:** in progress. Section 1 (moving files), section 3
+**Status:** ✅ done (2026-12-11). Section 1 (moving files), section 3
 (navigation, with its review fixes), section 4a (Quick Look and
 document thumbnails), section 4b (sorting, details view and totals) and
 section 5 (polish: naming in place, git badges, the type-ahead display)
@@ -11,7 +11,8 @@ after the section 5 review"), and the two lines into one ("Sections 4
 and 5 together"). Plan 0050 (kitty file transfer) is merged beside them: how Esc, the hint bar, the context menus
 and quitting share the work between a move or copy and a transfer is in
 plan 0050, "Living with plan 0049", and `folder-view.md`, "Esc and quit
-with background work". Later sections add their own parts below. **Kind:** capability, on top of the graphical
+with background work". The final release review's fixes are in "Final
+release review fixes". **Kind:** capability, on top of the graphical
 folder view (plan 0047).
 
 ## Section 1: moving files
@@ -1410,3 +1411,73 @@ Verification of the merge: 9804 tests at -O1 and at -O0, `make
 windows-check` clean; all 55 `pty_folderview.py` scenarios pass (twice,
 the big-disk ones under the lock), all 10 `pty_transfer.py` scenarios,
 `pty_hints.py` (6) and `pty_term.py` (10).
+
+## Final release review fixes
+
+The release review of the whole branch (598b2e2, sections 4 and 5 merged)
+found one blocker and some smaller items; all are fixed.
+
+- **Blocker: a non-ASCII filter name bypassed the override.**
+  `untrustedFilters` turned the name's bytes into `Char`s one per byte and
+  the process library re-encoded them in the locale's encoding, so `é`
+  reached git as `C3 83 C2 A9`: the `-c filter.<name>.clean=` override
+  named a different filter and the real one ran (reproduced with `é`, `漢`
+  and `x\xff\xfe`). Now a name is passed only when every byte is printable
+  ASCII other than `=`; any other byte means no status for that repository
+  (fail closed). Unit tests (`untrustedFilters` on `é`, `漢`, raw bytes,
+  tab and DEL; printable ASCII with spaces, quotes and a backslash kept as
+  is; and `gitStatusIn` on a real repository per name: nothing ran, no
+  badges, plain git ran the filter) and PTY `git_hostile` (the same three
+  names through the editor). The reviewer's 29-case adversarial harness
+  (`adv.py`: filter names, fsmonitor via include, hooks, worktree config,
+  gitfile, linked worktree, submodules, misc command keys, partial clone,
+  embedded bare repository, FIFO and `/dev/zero` includes) ran nothing in
+  the editor in any case.
+- **Quitting left git running.** A repository whose `include.path` is a
+  FIFO blocks git; the editor exited and git stayed. `gitShutdown` (exit
+  `finally`, beside `xferShutdown`) kills the `JGit` job, whose handler
+  stops git's process group, and waits for it at most 0.6 s. PTY
+  `git_exit`: quit in 0.03 s, no git left.
+- **Repository config could make git allocate GBs.** `core.attributesFile
+  = /dev/zero` (or `.git/info/attributes`, a ref, `commondir` linked to
+  it) made git allocate about 3 GB/s until the timeout. On POSIX git now
+  runs under `ulimit -v` (1 GiB) through `sh` (found like git, in absolute
+  PATH entries), with `MALLOC_ARENA_MAX=2` and small pack windows; the
+  case dies in 0.1 s at about 0.4 GB (PTY `git_dos`). Without the arena
+  limit, a 15 000-file repository (Flutter's, 364 MB of packs) failed
+  under a 1 GiB cap ("mmap failed": 20 preload threads × 64 MiB arenas);
+  with it, status runs at 125 MB resident. `-c core.attributesFile=`
+  works but would drop the user's own global attributes, so it is not
+  used. Windows: no cap (timeout and output cap only), documented.
+- **Thumbnail jobs shared Quick Look's kept PDF** and cleared it on a miss
+  from their own thread: they now run with `previewEnvFor` (no
+  `pePdfKeep`).
+- **A cancelled Quick Look job could keep its PDF after the panel
+  closed**: `qlSession` runs again after the cancel.
+- **The placeholder was counted** ("6 files", "8/8" with 5 files): the
+  counts line and the status position count real tiles only; the
+  placeholder shows no position.
+- **The placeholder made a keystroke twice as dear in a big folder** (20
+  000 entries: 120 ms against 62 for a rename). The cost was not the sort
+  keys but `inlineFieldRect`'s scan of whole paths to a placeholder that
+  sorts last; `indexOfPath` now looks at the selection first, and the
+  insertion place is a binary search over the (always sorted) listing
+  instead of a scan. Now 62 ms, the same as a rename (the reviewer's
+  `perf.py`). The place is not stored (nothing to keep right across
+  re-listings and order changes); the placeholder stays put while the name
+  is typed, and the new item lands where its real name sorts (documented).
+- **Docs.** README no longer says `RasterPrescale` is built with
+  `-fno-omit-yields`; `FileOpsSpec` is in `cmedit.cabal`'s test modules;
+  the manual's key card has F2, Ins and Ctrl+Shift+N, and its Esc order
+  starts with the name box and the type-ahead; plans 0049 and 0050 moved
+  to `completed/`.
+- **Small behaviours.** Esc during a type-ahead only ends it (Quick Look
+  stays open under one); `core.fsmonitor=` (empty) instead of `false`, safe
+  before git 2.36 (checked on 2.47 against an fsmonitor hook from an
+  include); the filter-read/status race with local write access is an
+  accepted limitation (folder-view.md); without the kitty keyboard
+  protocol the hint bar has a mouse button for the other layout (`☰
+  Details`, `⊞ Grid`; a click presses Ctrl+2/Ctrl+1, which the grid
+  acts on); a case-only rename between two hard links of one file (where
+  rename(2) succeeds and does nothing) is refused as taken (unit test and
+  PTY `inline_case_clash`).

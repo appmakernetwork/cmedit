@@ -304,7 +304,7 @@ runTui cfg cfgWarns files readOnly statsOnExit restoreFlag = do
     openQueueRef  <- newIORef []
     fileOpRef     <- newIORef Nothing
     xferDrv <- newXferDrv
-    gitRef <- newIORef (GitDrv Nothing Nothing 0 Nothing)
+    gitRef <- newIORef (GitDrv Nothing Nothing 0 Nothing Nothing)
     annoDrv <- EditDrv <$> newIORef pixelMouseOff <*> newIORef False <*> newIORef Nothing
                        <*> newIORef emptyHoverDrv <*> newIORef Nothing <*> newIORef Nothing <*> newIORef Nothing
                        <*> newIORef Nothing <*> newIORef Nothing <*> newIORef (0, []) <*> newIORef Nothing <*> newTVarIO (0, OutDone)
@@ -342,7 +342,7 @@ runTui cfg cfgWarns files readOnly statsOnExit restoreFlag = do
            -- is written and acknowledged (both bounded; 'stopFileOp' then
            -- waits for the run below)
            eventLoop editorRef prevRef titleRef q drv src
-             `finally` (signalFileOpStop drv >> xferShutdown drv))
+             `finally` (signalFileOpStop drv >> xferShutdown drv >> gitShutdown drv))
         -- Always record the recents and the session (both with final cursor
         -- positions) and the find/replace history on the way out — including
         -- SIGTERM/SIGHUP.
@@ -1137,6 +1137,9 @@ data GitDrv = GitDrv
   , gdKey   :: !(Maybe (FilePath, Int, Int))
   , gdBump  :: !Int
   , gdIndex :: !(Maybe (FilePath, Maybe UTCTime))
+  , gdDone  :: !(Maybe (MVar ()))
+      -- ^ Filled when the latest run's job has ended, its git stopped
+      --   included ('gitShutdown' waits for it at exit).
   }
 
 -- | The driver's half of image edit mode (the model is "Cmedit.ImageEdit").
@@ -2720,6 +2723,27 @@ xferShutdown drv = do
 xferKillWaitUs :: Int
 xferKillWaitUs = 500000
 
+-- | At exit, stop a git status run still going (a repository whose
+-- configuration includes a FIFO blocks git until its timeout): the job is
+-- killed, which stops git's process group ('Term.killProcessTree': TERM,
+-- then KILL after 0.3 s), and the exit waits for that at most
+-- 'gitKillWaitUs'. The kill is sent from a thread of its own, like the
+-- transfer's, so the exit never waits on it longer.
+gitShutdown :: Drv -> IO ()
+gitShutdown drv = do
+  gd <- readIORef (drvGit drv)
+  case gdDone gd of
+    Nothing -> pure ()
+    Just done -> do
+      _ <- forkIO (cancelJob drv JGit)
+      _ <- timeout gitKillWaitUs (readMVar done)
+      pure ()
+
+-- | How long the exit waits for a git run to be stopped (longer than the
+-- TERM-to-KILL grace, so a git that ignores TERM is killed before the exit).
+gitKillWaitUs :: Int
+gitKillWaitUs = 600000
+
 ------------------------------------------------------------------------------
 -- Git status badges (plan 0049, section 5)
 
@@ -2748,9 +2772,12 @@ gitUpkeep drv editorRef = do
         writeIORef (drvGit drv) $! gd { gdExe = Just exe, gdKey = Just k }
         case exe of
           Nothing -> pure ()
-          Just git -> startJob drv JGit $ guardJob (const (pure ())) $ do
-            res <- gitStatusIn git dir
-            atomically (writeTQueue (drvSearchQ drv) (SMGitStatus k res))
+          Just git -> do
+            done <- newEmptyMVar
+            modifyIORef' (drvGit drv) (\g -> g { gdDone = Just done })
+            startJob drv JGit $ (`finally` putMVar done ()) $ guardJob (const (pure ())) $ do
+              res <- gitStatusIn git dir
+              atomically (writeTQueue (drvSearchQ drv) (SMGitStatus k res))
 
 -- | The freshness poll's look at the work tree's index (one stat).
 gitPoll :: Drv -> IO ()
@@ -3687,7 +3714,13 @@ perform drv eff ed = case eff of
         oldId <- pathIdentity old
         newId <- pathIdentity new
         when (isNothing oldId) $ ioError (mkIOError doesNotExistErrorType "rename" Nothing (Just old))
-        case renameCheck (takeFileName old) (takeFileName new) oldId newId of
+        -- (the same identity: is the new spelling an entry of its own, a
+        -- second hard link, or the old entry through a case-insensitive
+        -- file system?)
+        listed <- if isJust newId && newId == oldId
+                    then elem (takeFileName new) <$> listDirectory (takeDirectory new)
+                    else pure False
+        case renameCheck (takeFileName old) (takeFileName new) oldId newId listed of
           RenameFree -> renameNoReplaceSafe old new
           RenameSameFile -> renamePathSafe old new
           RenameTaken -> ioError (mkIOError alreadyExistsErrorType "rename" Nothing (Just new))
@@ -4280,7 +4313,9 @@ dirUpkeep drv editorRef = do
       -- WebP, JPEG XL and GIF have no reduced decode: a large one costs a
       -- second and a full-size picture's memory, so one at a time.
       heavyBusy = any (\(p, _, _, _) -> heavyThumb p) (M.elems slots')
-      env = previewEnv drv
+      -- (not 'previewEnv': the parsed PDF Quick Look keeps is its own, and
+      -- a thumbnail job must neither use it nor clear it from its thread)
+      env = previewEnvFor (vdrFonts (drvVec drv))
       pick _ [] = []
       pick busy (w@((p, _, _, _), _) : ws)
         | heavyThumb p = if busy then pick busy ws else w : pick True ws
@@ -4342,6 +4377,9 @@ quickLookUpkeep drv editorRef = do
     _ -> when (isJust flight) $ do
       writeIORef (ddQLFlight dd) Nothing
       cancelJob drv JQuickLook
+      -- the job may have kept its parsed PDF between the session check
+      -- above and the kill; it is dead now, so this check is the last word
+      qlSession dd (qlGen . fst <$> activeQuickLook ed)
   where
     failed w e = QLResult w (QL.QBError (T.pack ("Cannot preview: " ++ e))) [] Nothing Nothing Nothing
 

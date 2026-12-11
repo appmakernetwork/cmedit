@@ -1834,7 +1834,7 @@ inlineFieldRect :: Editor -> Maybe (Int, Int, Int)
 inlineFieldRect ed = do
   (ie, dv) <- activeInline ed
   let g = dirGrid ed dv
-  i <- Seq.findIndexL ((== iePath ie) . DV.dePath) (DV.dvShown dv)
+  i <- DV.indexOfPath (iePath ie) dv
   box@(r, c, tw, _) <- DV.tileRect g (dvTop dv) i
   let (ir, _, _, ih) = DV.iconRect g box
   if DV.grDetails g
@@ -2447,8 +2447,11 @@ hintItems ed
          -- Ctrl+1 / Ctrl+2 only where the terminal can send them, under
          -- the kitty keyboard protocol: View and the menus switch anywhere)
          ++ [ k "A+S" "Sort" (KAltChar 's') | not (DV.dvSearching dv) ]
-         ++ (if DV.dvDetails dv then [ k "^1" "Grid" (KCtrlChar '1') | edKittyKeys ed ]
-             else [ k "^2" "Details" (KCtrlChar '2') | edKittyKeys ed ] ++ [ k "+" "Bigger" (KChar '+'), k "-" "Smaller" (KChar '-') ])
+         -- (without that protocol the same switch is a button for the
+         -- mouse, a picture for a key: a click presses the key all the same)
+         ++ (if DV.dvDetails dv then [ k (if edKittyKeys ed then "^1" else "\x229e") "Grid" (KCtrlChar '1') ]
+             else [ k (if edKittyKeys ed then "^2" else "\x2630") "Details" (KCtrlChar '2') ]
+                  ++ [ k "+" "Bigger" (KChar '+'), k "-" "Smaller" (KChar '-') ])
          ++ [ k "^X" "Cut" (KCtrlChar 'x'), k "^C" "Copy" (KCtrlChar 'c') ]
          ++ [ k "^V" "Paste" (KCtrlChar 'v') | isJust (edFileClip ed) ]
          ++ [ k "." "Hidden" (KChar '.') ]

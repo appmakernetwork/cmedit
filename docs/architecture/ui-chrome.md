@@ -235,11 +235,15 @@ themes, About/help/manual, and highlighting (`Cmedit.Syntax`).
   Cancel or Close list). It also lists `A+S Sort` (not over search
   results, which keep their relevance order) and the layout it would
   switch to (`^2 Details` in the grid, `^1 Grid` in the details list)
-  only under the kitty keyboard protocol (`edKittyKeys`): a legacy
-  terminal sends `1` for Ctrl+1 and NUL for Ctrl+2, so the button would
-  be a key the user cannot type (the menus' "Ctrl+1"/"Ctrl+2" labels
-  follow, as New Terminal's does); `+ Bigger`/`- Smaller` only in the
-  grid, as zoom does nothing in the list.
+  under the kitty keyboard protocol (`edKittyKeys`). A legacy terminal
+  sends `1` for Ctrl+1 and NUL for Ctrl+2, so there the key text would
+  name a key the user cannot type: the entry stays, as a button for the
+  mouse, with a picture for its key text (`☰ Details`, `⊞ Grid`; both
+  one cell, East Asian width neutral) and the same `KCtrlChar` press,
+  which the grid's handler acts on however it arrives (the menus'
+  "Ctrl+1"/"Ctrl+2" labels are still dropped, as New Terminal's is);
+  `+ Bigger`/`- Smaller` only in the grid, as zoom does nothing in the
+  list.
 - The image view's `a` hint names the view the key goes to on a pixel
   terminal (`picViewHint`, see `images.md`).
 - While a file transfer runs, the explorer and the folder view show `Esc

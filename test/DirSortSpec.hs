@@ -324,6 +324,16 @@ hubTests check = do
       legacyDet = det { edKittyKeys = False }
   check "hints: no ^1 / ^2 on a terminal that cannot send them"
     (let ks e = [ hintKey h | h <- hintItems e ] in "^2" `notElem` ks legacy && "^1" `notElem` ks legacyDet && "A+S" `elem` ks legacy)
+  -- there the switch is a button for the mouse whose key still works
+  let hintPressFor e lbl = [ p | h <- hintItems e, hintLabel h == lbl, Just p <- [hintPress h] ]
+  check "hints: without the protocol, a Details button whose press switches to details"
+    (case hintPressFor legacy "Details" of
+       [p] -> DV.dvDetails (dvOf (fst (update p legacy)))
+       _ -> False)
+  check "hints: and a Grid button in details whose press switches back"
+    (case hintPressFor legacyDet "Grid" of
+       [p] -> not (DV.dvDetails (dvOf (fst (update p legacyDet))))
+       _ -> False)
   check "menus: no Ctrl+1 / Ctrl+2 labels on such a terminal"
     (("Details View", "") `elem` labels (dirCtxEntries legacy (dvOf legacy) False)
      && [ h | MEItem _ h MAFolderLayout <- viewMenu legacyDet ] == [""])

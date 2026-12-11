@@ -1635,7 +1635,7 @@ drawDirView th ed dv lo arr = do
   let info | isJust (dvSearch dv) = T.unpack (DV.searchHint dv)
            | not (dvLoaded dv) = "Reading\x2026"
            | otherwise =
-               let es = [ e | e <- foldr (:) [] (DV.dvShown dv), not (deParent e) ]
+               let es = [ e | e <- foldr (:) [] (DV.dvShown dv), not (deParent e), not (DV.dvIsPhantom e dv) ]
                    nd = length (filter deIsDir es); nf = length es - nd
                    plural n s = show n ++ " " ++ s ++ (if n == 1 then "" else "s")
                in plural nd "folder" ++ ", " ++ plural nf "file"

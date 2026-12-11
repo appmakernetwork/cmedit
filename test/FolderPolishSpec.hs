@@ -12,6 +12,8 @@ module FolderPolishSpec (folderPolishSpec) where
 import Control.Exception (SomeException, try, finally)
 import qualified Data.Array as A
 import qualified Data.ByteString.Char8 as BS8
+import qualified Data.ByteString as BS
+import qualified Data.Text.Encoding as TE
 import Data.List (isInfixOf)
 import qualified Data.Map.Strict as M
 import Data.Maybe (isJust, isNothing)
@@ -31,6 +33,7 @@ import Cmedit.Dialog (Dialog(..), Field(..), mkFind)
 import qualified Cmedit.DirView as DV
 import Cmedit.Editor
 import Cmedit.EditorState (Layout(..), computeLayout, Hint(..), hintItems, TileLook(..), dirTileLook)
+import Cmedit.EditorEdit (dirViewStatus)
 import Cmedit.FileCopy (removeTreeSafe)
 import Cmedit.Render (Screen(..), renderEditor, dirPixelLabel)
 import Cmedit.Types
@@ -220,6 +223,20 @@ inlineTests check = do
   check "inline: Ins shows a placeholder untitled.txt, selected, its stem selected"
     ("untitled.txt" `elem` names rNew && selName rNew == Just "untitled.txt"
       && maybe False (\ie -> IE.ieSelectedText (ieField ie) == "untitled") (edInline rNew))
+  let newTxt = screenText (renderEditor rNew)
+      newStatus = maybe "" dirViewStatus (edDirView rNew)
+  check "inline: the placeholder is not counted (2 folders, 4 files; no 8/8 position)"
+    ("2 folders, 4 files" `isInfixOf` newTxt && not ("/8" `isInfixOf` newStatus) && not ("/7" `isInfixOf` newStatus))
+  check "inline: real tiles count 7 around the placeholder (the second tile is 2/7)"
+    (maybe False (\dv -> "2/7" `isInfixOf` dirViewStatus dv { dvSel = 1 }) (edDirView rNew))
+  -- by date, newest first, the placeholder (the newest) leads the files:
+  -- the tile after it has the placeholder's own number
+  let rNewDate = pressE (KInsert noMods) (fst (runAction MAFolderSortDate onMain))
+  check "inline: a tile after the placeholder counts it out"
+    (maybe False (\dv -> case DV.indexOfPath (maybe "" dePath (dvPhantom dv)) dv of
+                          Just i | i + 1 < DV.dvShownCount dv ->
+                            (show (i + 1) ++ "/7") `isInfixOf` dirViewStatus dv { dvSel = i + 1 }
+                          _ -> False) (edDirView rNewDate))
   let rNewEsc = pressE KEsc rNew
   check "inline: Esc on a new file leaves nothing: the placeholder goes, the selection returns"
     ("untitled.txt" `notElem` names rNewEsc && selName rNewEsc == Just "main.hs")
@@ -377,7 +394,7 @@ porcelainTests check = do
     (badgeIn gm "anything" == Just (GitBadge GkUntracked False))
   check "badges: letters" (map badgeLetter [GkModified, GkAdded, GkUntracked, GkConflict] == "MAU!")
   check "git args: verbatim NUL-ended paths, no optional locks, no fsmonitor, only this folder"
-    (all (`elem` gitSafety) ["--no-optional-locks", "core.fsmonitor=false", "safe.bareRepository=explicit", "--no-pager"]
+    (all (`elem` gitSafety) ["--no-optional-locks", "core.fsmonitor=", "safe.bareRepository=explicit", "--no-pager"]
       && all (`elem` gitArgs) ["-z", "--porcelain=v1", "--ignored=matching", "--ignore-submodules=all", "--no-renames"]
       && take 2 (reverse gitArgs) == [".", "--"])
   -- the repository's filters: read with their scopes, switched off unless the user's own
@@ -397,6 +414,17 @@ porcelainTests check = do
   check "filters: too many names means no status at all"
     (untrustedFilters (BS8.pack (concat [ "local\0filter.f" ++ show i ++ ".clean\nx\0" | i <- [1 .. 65 :: Int] ])) == Nothing)
   check "filters: none defined, nothing to switch off" (untrustedFilters "" == Just [])
+  -- names that would not reach git byte for byte: no status at all
+  let local nm = BS.concat ["local\0filter.", nm, ".clean\nx\0"]
+  check "filters: a non-ASCII name (\233 in UTF-8) fails closed"
+    (untrustedFilters (local (TE.encodeUtf8 "\233")) == Nothing)
+  check "filters: a CJK name fails closed" (untrustedFilters (local (TE.encodeUtf8 "\x6f22")) == Nothing)
+  check "filters: a name with raw bytes (x\\xff\\xfe) fails closed"
+    (untrustedFilters (local (BS.pack [0x78, 0xff, 0xfe])) == Nothing)
+  check "filters: a tab or DEL in a name fails closed"
+    (untrustedFilters (local "a\tb") == Nothing && untrustedFilters (local "a\x7f") == Nothing)
+  check "filters: printable ASCII passes as it is (spaces, quotes, backslash)"
+    (untrustedFilters (local "a b'\"\\c") == Just ["a b'\"\\c"])
   check "filters: each is emptied and made optional"
     (filterOverrides ["pwn"] == ["-c", "filter.pwn.clean=", "-c", "filter.pwn.smudge=", "-c", "filter.pwn.process=", "-c", "filter.pwn.required=false"])
 
@@ -461,6 +489,13 @@ typeAheadTests check = do
   check "type-ahead: the driver's due generation follows each letter"
     (typeAheadDue t2 == Just gen && typeAheadDue expired == Nothing)
   check "type-ahead: Space still opens Quick Look" (isJust (edQuickLook (pressE (KChar ' ') withView)))
+  let (tEsc, effsEsc) = update KEsc t1
+  check "type-ahead: Esc only ends it (selection kept, nothing else done)"
+    (isNothing (edTypeAhead tEsc) && selName tEsc == Just "main.hs" && null effsEsc)
+  let qlTyped = typeS "ma" (pressE (KChar ' ') withView)
+      qlEsc = pressE KEsc qlTyped
+  check "type-ahead: in Quick Look, the first Esc ends the type-ahead and keeps the panel"
+    (isJust (edTypeAhead qlTyped) && isNothing (edTypeAhead qlEsc) && isJust (edQuickLook qlEsc))
   let tSp = pressE (KChar ' ') t1
   check "type-ahead: a Space after letters continues the name (no Quick Look)"
     (fmap taText (edTypeAhead tSp) == Just "ma " && isNothing (edQuickLook tSp))
@@ -509,13 +544,15 @@ removeTreeTests check = do
 renameTests :: (String -> Bool -> IO ()) -> IO ()
 renameTests check = do
   let idA = Just (10 :: Int); idB = Just (11 :: Int)
-  check "renameCheck: a free name is free" (renameCheck "a.txt" "b.txt" idA Nothing == RenameFree)
+  check "renameCheck: a free name is free" (renameCheck "a.txt" "b.txt" idA Nothing False == RenameFree)
   check "renameCheck: a case-only change of the same file is the same file"
-    (renameCheck "notes.md" "Notes.md" idA idA == RenameSameFile)
+    (renameCheck "notes.md" "Notes.md" idA idA False == RenameSameFile)
   check "renameCheck: a distinct file differing only in case is taken"
-    (renameCheck "notes.md" "Notes.md" idA idB == RenameTaken)
+    (renameCheck "notes.md" "Notes.md" idA idB True == RenameTaken)
   check "renameCheck: a hard link to the same file under another name is taken"
-    (renameCheck "a.txt" "b.txt" idA idA == RenameTaken)
+    (renameCheck "a.txt" "b.txt" idA idA True == RenameTaken)
+  check "renameCheck: two hard links whose names differ only in case are taken (rename(2) would do nothing)"
+    (renameCheck "notes.md" "Notes.md" idA idA True == RenameTaken)
   home <- getHomeDirectory
   let scratch = home </> ".cache" </> "cmedit-work" </> "p49" </> "s5" </> "test-rename"
   removePathForcibly scratch
@@ -571,9 +608,32 @@ hostileGitTests check = do
         -- the repository really is hostile: plain git status runs its filters
         _ <- readCreateProcessWithExitCode (proc git ["status", "--porcelain"]) { cwd = Just repo } ""
         ranNaive <- doesFileExistSafe marker
-        check "git badges: (control) a plain git status in that repository runs its filters" ranNaive)
+        check "git badges: (control) a plain git status in that repository runs its filters" ranNaive
+        -- filter names git would receive as other bytes: no status at all
+        let named = [ ("UTF-8 e-acute", TE.encodeUtf8 "\233"), ("CJK", TE.encodeUtf8 "\x6f22")
+                    , ("raw bytes", BS.pack [0x78, 0xff, 0xfe]) ]
+        mapM_ (\(i, (label, nm)) -> do
+          let r = scratch </> ("named" ++ show (i :: Int))
+              mk = scratch </> ("marker" ++ show i)
+          createDirectoryIfMissing True r
+          BS.writeFile (r </> ".gitattributes") (BS.concat ["*.txt filter=", nm, "\n"])
+          writeFile (r </> "a.txt") "a\n"
+          writeFile (r </> "mod.py") "m = 1\n"
+          _ <- readCreateProcessWithExitCode (proc "sh" ["-c", namedScript]) { cwd = Just r } ""
+          BS.appendFile (r </> ".git" </> "config") (BS.concat
+            [ "[filter \"", nm, "\"]\n\tclean = \"sh -c 'echo ran >> ", BS8.pack mk, "; cat'\"\n" ])
+          _ <- readCreateProcessWithExitCode (proc "sh" ["-c", "echo 'm = 2' >> mod.py; touch -d '2020-01-01 00:00:00' a.txt"]) { cwd = Just r } ""
+          resN <- gitStatusIn git r
+          ranN <- doesFileExistSafe mk
+          check ("git badges: a filter named in " ++ label ++ " never runs; no badges for that repository")
+            (not ranN && case resN of GitOk _ -> False; _ -> True)
+          _ <- readCreateProcessWithExitCode (proc git ["status", "--porcelain"]) { cwd = Just r } ""
+          ranCtl <- doesFileExistSafe mk
+          check ("git badges: (control) plain git runs the filter named in " ++ label) ranCtl)
+          (zip [1 ..] named))
         `finally` removePathForcibly scratch
   where
+    namedScript = "git init -q && git -c user.name=t -c user.email=t@example.invalid add -A && git -c user.name=t -c user.email=t@example.invalid commit -qm i"
     doesFileExistSafe p = either (const False) (not . null) <$> (try (readFile p >>= \t -> length t `seq` pure t) :: IO (Either SomeException String))
 
 -- Builds $1/evil: a clean filter (required) on *.txt, a filter defined in a

@@ -251,12 +251,27 @@ gitTimeoutUs = 5000000
 maxFilterNames :: Int
 maxFilterNames = 64
 
+-- | Most address space a git run may have, in KiB (POSIX; 'runBounded').
+-- A repository can make git read an endless file as configuration,
+-- attributes or a ref (@core.attributesFile = /dev/zero@, a symlinked
+-- @.git/info/attributes@ or @commondir@), and git then allocates several
+-- GB a second until the timeout; capped, it dies within a fraction of a
+-- second. 1 GiB covers a large repository's status with room to spare
+-- (15 000 files: 125 MB resident) once glibc's per-thread arenas, which
+-- reserve 64 MiB of address space each for git's 20 preload threads, are
+-- limited ('gitEnv').
+gitAddressSpaceKiB :: Int
+gitAddressSpaceKiB = 1024 * 1024
+
 -- | git, from the absolute entries of PATH only: never the current
 -- directory (Windows' own search tries it first) or a relative entry.
 findGit :: IO (Maybe FilePath)
-findGit = do
+findGit = findInPath "git"
+
+findInPath :: String -> IO (Maybe FilePath)
+findInPath name = do
   dirs <- filter isAbsolute <$> getSearchPath
-  r <- try (findExecutablesInDirectories dirs "git") :: IO (Either SomeException [FilePath])
+  r <- try (findExecutablesInDirectories dirs name) :: IO (Either SomeException [FilePath])
   pure $ case r of
     Right (g : _) -> Just g
     _ -> Nothing
@@ -281,9 +296,13 @@ findRepoRoot dir
 gitSafety :: [String]
 gitSafety =
   [ "--no-pager", "--no-optional-locks"
-  , "-c", "core.fsmonitor=false", "-c", "core.quotePath=false"
+  -- (empty rather than "false": before git 2.36 core.fsmonitor was a hook
+  -- path, which "false" would name; empty means none in every version)
+  , "-c", "core.fsmonitor=", "-c", "core.quotePath=false"
   , "-c", "safe.bareRepository=explicit", "-c", "submodule.recurse=false"
-  , "-c", "status.submoduleSummary=false" ]
+  , "-c", "status.submoduleSummary=false"
+  -- pack windows small, so a big pack fits under the address-space cap
+  , "-c", "core.packedGitWindowSize=32m", "-c", "core.packedGitLimit=256m" ]
   ++ (if isWindows then [] else ["-c", "core.hooksPath=/dev/null"])
 
 -- | The status command (after 'gitSafety' and the filter overrides).
@@ -303,6 +322,14 @@ filterOverrides names = concat
 -- @git config -z --show-scope --get-regexp '^filter\.'@ output (records of
 -- scope, NUL, key, newline, value, NUL), or 'Nothing' when one of them
 -- cannot be switched off with @-c@ or there are too many.
+--
+-- A name is passed back only when every byte is printable ASCII other
+-- than @=@: those bytes reach git unchanged on every platform (an argument
+-- is re-encoded in the locale encoding on POSIX and through UTF-16 on
+-- Windows, so a non-ASCII name could arrive as other bytes and the
+-- override would name a different filter while the real one ran). Any
+-- other byte, valid UTF-8 or not, fails closed: no status for that
+-- repository.
 untrustedFilters :: BS.ByteString -> Maybe [String]
 untrustedFilters out =
   let fields = BS.split 0 out
@@ -315,9 +342,9 @@ untrustedFilters out =
         , let key = BS.takeWhile (/= 0x0a) kv
               var = snd (BS.breakEnd (== 0x2e) key)
         , "filter." `BS.isPrefixOf` key, BS.length key > 7 + BS.length var ])
-      ok nm = not (BS.null nm) && BS.notElem 0x3d nm && BS.notElem 0x0a nm && BS.notElem 0 nm
+      ok nm = not (BS.null nm) && BS.all (\b -> b >= 0x20 && b <= 0x7e && b /= 0x3d) nm
   in if length names > maxFilterNames || not (all ok names) then Nothing
-     else Just (map (map (toEnum . fromIntegral) . BS.unpack) names)
+     else Just (map BS8.unpack names)
 
 -- | Run git status for folder @dir@ (git at @exe@): its badges, or why
 -- there are none. Never throws (a kill passes through, stopping git and
@@ -330,7 +357,12 @@ gitStatusIn exe dir0 = handle onErr $ do
     Nothing -> pure GitNoRepo
     Just _ -> do
       env <- gitEnv
-      let git args = runBounded exe (gitSafety ++ args) dir env
+      -- POSIX: through sh, to cap git's address space first (no sh on
+      -- PATH: git uncapped, still bounded by the timeout)
+      msh <- if isWindows then pure Nothing else findInPath "sh"
+      let git args = case msh of
+            Just sh -> runBounded sh (["-c", capScript, exe] ++ gitSafety ++ args) dir env
+            Nothing -> runBounded exe (gitSafety ++ args) dir env
       -- where git itself puts the work tree and the repository
       r1 <- git ["rev-parse", "--show-toplevel", "--absolute-git-dir"]
       case r1 of
@@ -369,17 +401,25 @@ gitStatusIn exe dir0 = handle onErr $ do
       | Just (_ :: SomeAsyncException) <- fromException e = throwIO e
       | otherwise = pure (GitFailed (take 200 (show e)))
 
+-- The shell's part: cap the address space (ulimit -v, KiB), then become
+-- git ($0) with its arguments. A shell whose ulimit fails runs git
+-- uncapped rather than not at all.
+capScript :: String
+capScript = "ulimit -v " ++ show gitAddressSpaceKiB ++ " 2>/dev/null; exec \"$0\" \"$@\""
+
 -- The environment: the session's repository overrides gone, no prompt,
--- no transport, no lazy fetch.
+-- no transport, no lazy fetch; on POSIX at most two malloc arenas, so the
+-- address-space cap is spent on data, not on reservations.
 gitEnv :: IO [(String, String)]
 gitEnv = do
   env0 <- getEnvironment
   let drop_ = [ "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OPTIONAL_LOCKS"
               , "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_ALLOW_PROTOCOL"
-              , "GIT_NO_LAZY_FETCH", "GIT_TERMINAL_PROMPT", "GIT_PAGER", "PAGER" ]
+              , "GIT_NO_LAZY_FETCH", "GIT_TERMINAL_PROMPT", "GIT_PAGER", "PAGER", "MALLOC_ARENA_MAX" ]
   pure ([ kv | kv@(k, _) <- env0, k `notElem` drop_ ]
         ++ [ ("GIT_OPTIONAL_LOCKS", "0"), ("GIT_TERMINAL_PROMPT", "0")
-           , ("GIT_ALLOW_PROTOCOL", "cmedit-none"), ("GIT_NO_LAZY_FETCH", "1") ])
+           , ("GIT_ALLOW_PROTOCOL", "cmedit-none"), ("GIT_NO_LAZY_FETCH", "1") ]
+        ++ [ ("MALLOC_ARENA_MAX", "2") | not isWindows ])
 
 isWindows :: Bool
 isWindows = os == "mingw32"

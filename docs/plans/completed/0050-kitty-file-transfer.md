@@ -1,12 +1,14 @@
 # 0050: File transfer over the terminal (kitty's OSC 5113)
 
-**Status:** implemented (2026-12-10) and reviewed. kitty itself is not
+**Status:** ✅ done (2026-12-11; implemented 2026-12-10 and reviewed with
+plan 0049's release review). kitty itself is not
 installed on the development machine, so the transfer has not run in a real
 kitty window. It has been verified against our own emulation of the terminal
 side, and (outside the repository) against kitty's own
 `kitty/file_transmission.py` from master and 0.30.0, driven through the same
-PTY scenarios (see "Verified against what"). Kept in `incomplete/` until it
-has been tried in a real kitty window over ssh. **Kind:** capability.
+PTY scenarios (see "Verified against what"). A run in a real kitty window
+over ssh is still worth doing when one is to hand; nothing in the
+emulation suggests it will differ. **Kind:** capability.
 
 ## Goal
 

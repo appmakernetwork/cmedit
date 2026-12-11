@@ -4704,6 +4704,8 @@ passiveEvent key = case key of
 handleDirViewKey :: Key -> DirView -> Editor -> (Editor, [Effect])
 handleDirViewKey key dv ed
   | Just (ie, _) <- activeInline ed, not (ieBusy ie) = inlineKey key ie dv ed
+  -- one Esc does one thing: while a type-ahead shows, Esc only ends it
+  | KEsc <- key, isJust (activeTypeAhead ed) = noEff ed { edTypeAhead = Nothing }
   | endsTypeAhead key, isJust (edTypeAhead ed) = handleDirViewKey key dv ed { edTypeAhead = Nothing }
   | Just (ql, _) <- activeQuickLook ed = quickLookKey key ql dv ed
   | Just pf <- dvPathField dv, not (isMouseKey key) = pathFieldKey key pf dv ed

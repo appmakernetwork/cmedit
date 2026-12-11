@@ -225,6 +225,7 @@ test-suite cmedit-test
                       IconsSpec
                       DirViewSpec
                       FolderPolishSpec
+                      FileOpsSpec
                       DirNavSpec
                       DirSortSpec
                       FileXferSpec
