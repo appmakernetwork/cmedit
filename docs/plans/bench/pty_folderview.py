@@ -1609,6 +1609,14 @@ def start_copy_of(s, name):
 def scenario_slow_unlink():
     """See the module docstring: the editor answers while a slow unlink of
     a cancelled copy's part runs, and parts are never truncated."""
+    # an LD_PRELOAD shim cannot reach a statically linked binary (what
+    # `make static` / `make deb` leave in ./cmedit): the unlink would not be
+    # slowed and the scenario would prove nothing, so say so instead
+    import subprocess
+    ld = subprocess.run(["ldd", pj.BINARY], capture_output=True, text=True)
+    if ld.returncode != 0 or "not a dynamic executable" in (ld.stdout + ld.stderr):
+        print("  SKIP: ./cmedit is statically linked (LD_PRELOAD cannot slow it); run `make` first")
+        return
     home = new_home()
     shim = build_slow_shim(home)
     if shim is None:
