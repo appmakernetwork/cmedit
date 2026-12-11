@@ -39,8 +39,17 @@ module Cmedit.Preview
   , tableLines
   , hardWrap
   , pageFacts
+    -- * PDF limits
+  , PdfLimits(..)
+  , PdfKey
+  , thumbPdfLimits
+  , qlPdfLimits
+  , pdfPageScene
+  , friendlyIOError
   ) where
 
+import Data.IORef (IORef, readIORef, writeIORef)
+import System.IO.Error (isAlreadyInUseError, isDoesNotExistError, isEOFError, isFullError, isPermissionError)
 import Control.Exception (SomeAsyncException, SomeException, evaluate, fromException, throwIO, try)
 import Control.Monad (forM)
 import qualified Data.ByteString as BS
@@ -50,14 +59,14 @@ import Data.Char (toLower)
 import Data.Maybe (listToMaybe)
 import Data.Text (Text)
 import qualified Data.Text as T
-import Data.Time (defaultTimeLocale, formatTime, utcToLocalZonedTime)
+import Data.Time (getTimeZone, timeZoneMinutes)
 import Data.Word (Word8)
 import Foreign.Storable (pokeByteOff)
-import System.Directory (canonicalizePath, getModificationTime, listDirectory)
+import System.Directory (canonicalizePath, listDirectory)
 import System.FilePath (takeExtension, (</>))
 import System.IO (IOMode(ReadMode), hFileSize, withBinaryFile)
 
-import Cmedit.DirView (maxDirEntries)
+import Cmedit.DirView (fmtModifiedFull, maxDirEntries)
 import Cmedit.Epub (containerPath, epubCoverHref, epubOpfPath, epubSpine, epubTitle, firstImageHref)
 import Cmedit.FineFont (miniPageRows, renderMiniPage)
 import Cmedit.Font (Font)
@@ -71,7 +80,7 @@ import Cmedit.QuickLook
 import Cmedit.Scene (Scene(..))
 import Cmedit.Svg (sniffSvg)
 import Cmedit.Syntax (initialState, langForPath, lexLineRuns)
-import Cmedit.Term (EntryStat(..), statEntry)
+import Cmedit.Term (EntryStat(..), listStat, statEntry)
 import Cmedit.Thumb (Thumb(..), thumbnailBytes, thumbnailFile)
 import Cmedit.VecView (imageRGBA, rasterVecWith, vecDims, maxVecRasterPixels)
 import Cmedit.Width (strCells, takeCells)
@@ -87,7 +96,39 @@ data PreviewEnv = PreviewEnv
     -- ^ A Word document's first page, laid out and painted.
   , peDocText  :: FilePath -> IO (Either String DocPreview)
     -- ^ What the reading view of a document shows, as text.
+  , pePdfKeep  :: Maybe (IORef (Maybe (PdfKey, (PO.PdfFile, Int))))
+    -- ^ Quick Look's parsed PDF, kept for its session so turning a page
+    -- does not read and parse the file again ('quickLookLoad'); one
+    -- document at most, emptied by the driver when the panel closes.
   }
+
+-- | Which parsed PDF 'pePdfKeep' holds: the path, its size, the session.
+type PdfKey = (FilePath, Integer, Int)
+
+-- | What reading a PDF's page may cost. The whole-document budget
+-- ('PO.fuelDefault', files up to 'PO.maxPdfBytes') is the page view's,
+-- where the user asked for the file; a thumbnail is one of hundreds made
+-- unasked, and Quick Look a glance.
+data PdfLimits = PdfLimits
+  { plFileBytes :: !Int   -- ^ Larger files are not read.
+  , plDecoded   :: !Int   -- ^ Bytes the streams may decode to.
+  , plTokens    :: !Int   -- ^ Content-stream tokens interpreted (an image charges its pixels / 16).
+  , plCmds      :: !Int   -- ^ Drawing commands the page may emit ('PR.reMaxCmds').
+  }
+
+-- | A thumbnail's: a page of prose draws a few thousand commands, a dense
+-- drawing tens of thousands; past these the tile keeps its icon. A 6.8 MB
+-- one-page PDF of 400 000 strokes cost 3.6 s and 490 MB per thumbnail with
+-- the document budget. Bytes and tokens still admit a scanned page (a
+-- 36 MP scan decodes to 108 MB and charges 2.25 M tokens).
+thumbPdfLimits :: PdfLimits
+thumbPdfLimits = PdfLimits (32 * 1024 * 1024) (128 * 1024 * 1024) 3000000 40000
+
+-- | Quick Look's: a page well beyond any ordinary one, and a file half the
+-- page view's size; past these the panel says so (Enter opens the file in
+-- the page view, which has the whole budget).
+qlPdfLimits :: PdfLimits
+qlPdfLimits = PdfLimits (64 * 1024 * 1024) (192 * 1024 * 1024) 4000000 150000
 
 -- | Open an archive (a byte budget for everything read from it) and hand
 -- the body its member names and a reader.
@@ -140,7 +181,7 @@ heavyDocThumb p = thumbKindOf p `elem` [Just TPdf, Just TDocx]
 docThumbnail :: PreviewEnv -> Int -> Int -> FilePath -> IO (Either String Thumb)
 docThumbnail env bw bh path = guarded $ case thumbKindOf path of
   Just TPdf -> do
-    r <- pdfPageScene env path 1
+    r <- pdfPageScene env thumbPdfLimits Nothing path 1
     pure (r >>= \(sc, _) -> pageThumb "PDF" sc)
   Just TDocx -> do
     r <- onRegular path (peDocxPage env)
@@ -262,25 +303,55 @@ joinE = either Left id
 ------------------------------------------------------------------------------
 -- Pages
 
--- | Page @k@ (1-based) of a PDF as a scene, and the number of pages.
-pdfPageScene :: PreviewEnv -> FilePath -> Int -> IO (Either String (Scene, Int))
-pdfPageScene env path k = do
-  m <- readRegular path (toInteger PO.maxPdfBytes)
-  case m of
+-- | Page @k@ (1-based) of a PDF as a scene, and the number of pages,
+-- within the limits: a file over them is not read, and a page that runs
+-- out of fuel is a 'Left' (a partial page would look finished). With a
+-- session key, the parsed document is taken from and left in
+-- 'pePdfKeep', so the next page of the same file in the same session is
+-- not parsed again.
+pdfPageScene :: PreviewEnv -> PdfLimits -> Maybe Int -> FilePath -> Int -> IO (Either String (Scene, Int))
+pdfPageScene env lim session path k = do
+  st <- regularFile path
+  case st of
     Left e -> pure (Left e)
-    Right bs -> case PO.openPdfFile PO.maxPdfDecoded bs of
-      Left e -> pure (Left e)
-      Right (file, _) -> do
-        let pages = PO.collectPages file
-            n = length pages
-        case drop (k - 1) pages of
-          [] -> pure (Left (if n == 0 then "this PDF has no pages" else "no such page"))
-          (d : _) -> do
-            let (needs, fu1) = PR.pageFontNeeds file PO.fuelDefault d
-            fonts <- if null needs then pure [] else pePdfFonts env needs
-            let renv = PR.RenderEnv { PR.reFonts = \q -> lookup q fonts, PR.reAnnotations = True }
-                (sc, _) = PR.renderPage renv file fu1 d
-            pure (Right (sc, n))
+    Right (_, size) -> do
+      let key = fmap (\g -> (path, size, g)) session
+      kept <- case (key, pePdfKeep env) of
+        (Just kk, Just ref) -> do
+          v <- readIORef ref
+          pure (case v of
+                  Just (k', fl) | k' == kk -> Just fl
+                  _ -> Nothing)
+        _ -> pure Nothing
+      opened <- case kept of
+        Just fl -> pure (Right fl)
+        Nothing -> do
+          -- (a new document: let the previous one go before reading)
+          maybe (pure ()) (\ref -> writeIORef ref Nothing) (pePdfKeep env)
+          m <- readRegular path (toInteger (plFileBytes lim))
+          pure (m >>= PO.openPdfFile (plDecoded lim))
+      case opened of
+        Left e -> pure (Left e)
+        Right fl@(file, left) -> do
+          case (key, pePdfKeep env) of
+            (Just kk, Just ref) -> writeIORef ref (Just (kk, fl))
+            _ -> pure ()
+          let pages = PO.collectPages file
+              n = length pages
+              fuel = PO.fuel0 left (plTokens lim)
+          case drop (k - 1) pages of
+            [] -> pure (Left (if n == 0 then "this PDF has no pages" else "no such page"))
+            (d : _) -> do
+              let (needs, fu1) = PR.pageFontNeeds file fuel d
+              fonts <- if null needs then pure [] else pePdfFonts env needs
+              let renv = PR.defaultRenderEnv { PR.reFonts = \q -> lookup q fonts, PR.reMaxCmds = plCmds lim }
+                  (sc, _) = PR.renderPage renv file fu1 d
+              _ <- evaluate (length (scCmds sc))
+              pure (if PR.pageCutShort sc then Left pageTooComplex else Right (sc, n))
+
+-- | Why a page that ran out of its preview budget has no picture.
+pageTooComplex :: String
+pageTooComplex = "this page is too complex for a preview"
 
 -- | A scene drawn to fit @bw x bh@ (aspect kept, enlarged as needed; at most
 -- 'maxVecRasterPixels'), with a work budget: its size and straight RGBA.
@@ -344,24 +415,32 @@ pageFacts sc =
 -- synchronous exception (a failure is a 'QBError' the panel shows).
 quickLookLoad :: PreviewEnv -> QLWant -> IO (QLResult, Maybe BS.ByteString)
 quickLookLoad env w = do
-  st <- trySync (statEntry path)
+  -- one stat, as the listing reads it ('listStat', links followed), and
+  -- the date as the status bar and the details list write it
+  st <- trySync (listStat path)
   let size = case st of
-        Right (Just (EntryFile n)) -> Just n
+        Right (Just (False, n, _)) -> Just n
         _ -> Nothing
-  mt <- trySync (getModificationTime path >>= utcToLocalZonedTime)
-  let mtime = either (const Nothing) (Just . T.pack . formatTime defaultTimeLocale "%Y-%m-%d %H:%M") mt
-  r <- trySync (body size)
+  mtime <- case st of
+    Right (Just (_, _, t)) -> do
+      tz <- either (const 0) timeZoneMinutes <$> trySync (getTimeZone t)
+      pure (Just (T.pack (fmtModifiedFull tz t)))
+    _ -> pure Nothing
+  -- made and fully evaluated inside the guard: a failure while forcing
+  -- the answer is the panel's message, never the job's exception
+  r <- trySync $ do
+    x@(b, facts, _, px) <- body size
+    _ <- evaluate (sum (map T.length facts) + maybe 0 BS.length px)
+    _ <- evaluate (forceBody b)
+    pure x
   let (b, facts, pages, px) = case r of
         Right x -> x
-        Left e -> (QBError (T.pack (firstLine (show e))), [], Nothing, Nothing)
-  _ <- evaluate (length facts + maybe 0 BS.length px)
-  _ <- evaluate (forceBody b)
+        Left e -> (QBError (T.pack ("Cannot preview this file: " ++ friendlyIOError e)), [], Nothing, Nothing)
   pure (QLResult w b facts mtime size pages, px)
   where
     path = qwPath w
     (bwPx, bhPx) = qwBoxPx w
     (cellsW, cellsH) = qwCells w
-    firstLine = takeWhile (/= '\n')
     body size = case qwKind w of
       QKFolder -> folderBody
       QKImage -> imageBody
@@ -406,9 +485,11 @@ quickLookLoad env w = do
                          , [T.pack (thFormat th), dims (thSrcW th) (thSrcH th)], Nothing, Just (thRGBA th) )
         Left e -> pure (QBError ("Cannot show this picture: " <> T.pack e), [], Nothing, Nothing)
     pdfBody = do
-      r <- pdfPageScene env path (qwPage w)
+      r <- pdfPageScene env qlPdfLimits (Just (qwGen w)) path (qwPage w)
       case r of
-        Left e -> pure (QBError ("Cannot show this PDF: " <> T.pack e), ["PDF"], Nothing, Nothing)
+        Left e | e == pageTooComplex ->
+                   pure (QBError "This page is too complex for a preview. Enter opens the file.", ["PDF"], Nothing, Nothing)
+               | otherwise -> pure (QBError ("Cannot show this PDF: " <> T.pack e), ["PDF"], Nothing, Nothing)
         Right (sc, n) -> case sceneFitRGBA pageBudget sc bwPx bhPx of
           Nothing -> pure (QBError "The page could not be drawn", ["PDF", plural n "page"], Just n, Nothing)
           Just (pw, ph, px) ->
@@ -442,7 +523,7 @@ quickLookLoad env w = do
     folderBody = do
       r <- trySync (folderSummary path)
       case r of
-        Left e -> card ["Cannot read this folder", T.pack (firstLine (show e))] Nothing
+        Left e -> card ["Cannot read this folder", T.pack (friendlyIOError e)] Nothing
         Right (nd, nf, bytes, cut) -> do
           let counts = plural nd "folder" <> ", " <> plural nf "file" <> (if cut then " (at least)" else "")
               total = fmtBytes bytes <> " in the files directly inside"
@@ -470,16 +551,19 @@ pageBudget :: Int
 pageBudget = 100 * 1000 * 1000
 
 -- | What is directly inside a folder: folders, files, the files' bytes,
--- and whether the count stopped at 'maxDirEntries'.
+-- and whether the count stopped at 'maxDirEntries'. Counted as the folder
+-- view lists it (one 'listStat' per entry, links followed: a link to a
+-- folder is a folder, one that dangles a file of unknown size), so going
+-- in shows the same counts once hidden files are shown (they count here).
 folderSummary :: FilePath -> IO (Int, Int, Integer, Bool)
 folderSummary dir = do
   names <- listDirectory dir
   let cut = length (take (maxDirEntries + 1) names) > maxDirEntries
-  sts <- forM (take maxDirEntries names) (\n -> statEntry (dir </> n))
-  let nd = length [ () | Just EntryDir <- sts ]
-      files = [ s | Just (EntryFile s) <- sts ]
-      nOther = length [ () | Just EntryOther <- sts ]
-  pure (nd, length files + nOther, sum files, cut)
+  sts <- forM (take maxDirEntries names) (\n -> listStat (dir </> n))
+  let nd = length [ () | Just (True, _, _) <- sts ]
+      files = [ s | Just (False, s, _) <- sts ]
+      nDangling = length [ () | Nothing <- sts ]
+  pure (nd, length files + nDangling, sum files, cut)
 
 -- | A sheet's first rows as text: each column as wide as its widest cell
 -- (at most 24 cells), two spaces between, each line cut to @w@.
@@ -532,7 +616,7 @@ readHeadRegular path n = do
     case t of
       Left e -> pure (Left e)
       Right (p, _) -> Right <$> withBinaryFile p ReadMode (\h -> BS.hGet h n)
-  pure (either (Left . takeWhile (/= '\n') . show) id r)
+  pure (either (Left . friendlyIOError) id r)
 
 -- | A whole regular file of at most @cap@ bytes.
 readRegular :: FilePath -> Integer -> IO (Either String BS.ByteString)
@@ -545,7 +629,7 @@ readRegular path cap = do
         n <- hFileSize h
         if n > cap then pure (Left "too large to preview")
         else Right <$> BS.hGet h (fromIntegral n)
-  pure (either (Left . takeWhile (/= '\n') . show) id r)
+  pure (either (Left . friendlyIOError) id r)
 
 -- | Run, and fully evaluate, a thumbnail: a synchronous exception is a
 -- 'Left'; asynchronous ones propagate.
@@ -554,7 +638,20 @@ guarded act = do
   r <- trySync (act >>= \x -> case x of
                   Right t -> evaluate (BS.length (thRGBA t) + thW t + thSrcW t + length (thFormat t)) >> pure x
                   Left e -> evaluate (length e) >> pure x)
-  pure (either (Left . takeWhile (/= '\n') . show) id r)
+  pure (either (Left . friendlyIOError) id r)
+
+-- | What went wrong, said for the panel: the kind of failure, never the
+-- exception's text (which names the full path and the system call).
+friendlyIOError :: SomeException -> String
+friendlyIOError e = case fromException e of
+  Just ioe
+    | isDoesNotExistError ioe -> "the file is no longer there"
+    | isPermissionError ioe -> "permission denied"
+    | isAlreadyInUseError ioe -> "the file is in use"
+    | isFullError ioe -> "the disk is full"
+    | isEOFError ioe -> "the file ended early"
+    | otherwise -> "it could not be read"
+  Nothing -> "it could not be read"
 
 trySync :: IO a -> IO (Either SomeException a)
 trySync act = do

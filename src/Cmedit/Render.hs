@@ -1628,8 +1628,9 @@ drawDirView th ed dv lo arr = do
         (_, body) = (0 :: Int, if strCells shown > sw - 1 then lastCellsOf (sw - 1) shown else shown)
     fillRect arr cols rows top (hdSearchCol hd) 1 sw fsty
     drawStr arr cols rows top (hdSearchCol hd) (if null q && not searchFocus then fsty { styleAttr = attrDim } else fsty) (takeCells (sw - 1) body)
+  -- (zoom is the grid's: dim over the details list)
   when (hdZoomW hd > 0) $
-    drawStr arr cols rows top (hdZoomCol hd) bar "[-][+]"
+    drawStr arr cols rows top (hdZoomCol hd) (if DV.dvDetails dv then bar { styleAttr = attrDim } else bar) "[-][+]"
   -- Counts / search progress.
   let info | isJust (dvSearch dv) = T.unpack (DV.searchHint dv)
            | not (dvLoaded dv) = "Reading\x2026"
@@ -1652,8 +1653,9 @@ drawDirView th ed dv lo arr = do
           _ -> info
   fillRect arr cols rows (top + 1) left 1 w (thText th)
   drawStr arr cols rows (top + 1) (left + 1) dim (takeCells (max 0 (w - 2)) info')
-  -- Tiles.
-  forM_ (DV.visibleTiles g dv) $ \(i, e, box@(r, c, tw, tileH)) -> do
+  -- The details list (plan 0049, section 4b), or the tiles.
+  when (DV.grDetails g) $ drawDirDetails th ed dv g arr cols rows
+  unless (DV.grDetails g) $ forM_ (DV.visibleTiles g dv) $ \(i, e, box@(r, c, tw, tileH)) -> do
     -- selected, a drag's drop target, cut (dimmed): 'dirTileLook', which the
     -- pictures follow too (plan 0049)
     let look = dirTileLook ed dv i e
@@ -1773,7 +1775,7 @@ drawQuickLook th ed dv ql arr cols rows = do
     -- footer
     when (ph >= 2) $ do
       let fr = pr + ph - 1
-          (posT, keysT) = QL.qlFooter (dvSel dv) (DV.dvShownCount dv) kind (QL.qlPagesKnown ql) (QL.qlPage ql)
+          (posT, keysT) = QL.qlFooter (DV.dvDetails dv) (dvSel dv) (DV.dvShownCount dv) kind (QL.qlPagesKnown ql) (QL.qlPage ql)
           posS = takeCells (max 0 (pw - 2)) (T.unpack posT)
           keysS = takeCells (max 0 (pw - strCells posS - 5)) (T.unpack keysT)
       fillRect arr cols rows fr pc 1 pw bar
@@ -1823,6 +1825,66 @@ qlStyled tabw tokSty base runs t = go 0 (T.unpack t) (expand runs)
                 in replicate n (' ', st) ++ go (col + n) cs sts'
            else (c, st) : go (col + charWidth c) cs sts'
 
+-- | The folder view's details list (plan 0049, section 4b): a row of
+-- column headers (the order in use bold with its arrow; a click sorts), then
+-- one row per entry: the icon (a picture placed by the driver over the two
+-- blank cells while pixels show, else the kind's glyph on its colour), the
+-- name (bold for a folder), and the size, date and type, dimmer. Columns and
+-- rows come from "Cmedit.DirView" ('DV.detailColsFor', the details 'Grid'),
+-- as the clicks' do. Every string is cut in cells.
+drawDirDetails :: Theme -> Editor -> DirView -> DV.Grid -> Surf s -> Int -> Int -> ST s ()
+drawDirDetails th ed dv g arr cols rows = do
+  let dcols = DV.detailColsFor dv g
+      hr = DV.detailsHeaderRow g
+      left = DV.grLeft g
+      w = DV.grTileW g
+      dim = thGutter th
+      tilePixFor = dirTilePixels ed
+      fitCol c cw str
+        | c == DV.ColSize = let t = DV.ellipsizeCells cw str in replicate (cw - strCells t) ' ' ++ t
+        | c == DV.ColFolder, strCells str > cw = if cw <= 1 then takeCells cw "\x2026" else "\x2026" ++ lastCellsOf (cw - 1) str
+        | otherwise = DV.ellipsizeCells cw str
+  fillRect arr cols rows hr left 1 w (thText th)
+  forM_ dcols $ \(c, x, cw) -> do
+    let active = DV.colSort c == Just (dvSortBy dv) && not (DV.dvSearching dv)
+        title = DV.colTitle c ++ (if not active then "" else if dvSortDesc dv then " \x2193" else " \x2191")
+    drawStr arr cols rows hr x (if active then dim { styleAttr = attrBold } else dim) (fitCol c cw title)
+  forM_ (DV.visibleTiles g dv) $ \(i, e, box@(r, c, tw, _)) -> do
+    let look = dirTileLook ed dv i e
+        sel = tlSel look
+        hot = sel || tlDrop look
+        rsty | tlDrop look = thFindMatch th
+             | sel = thSelection th
+             | otherwise = thText th
+        cut = tlCut look
+        nameSty0 = if deIsDir e then rsty { styleAttr = attrBold } else rsty
+        nameSty | not cut = nameSty0
+                | hot = nameSty0 { styleAttr = attrDim }
+                | otherwise = dim
+        restSty | hot = if cut then rsty { styleAttr = attrDim } else rsty
+                | otherwise = dim
+        (ir, ic, iw, _) = DV.iconRect g box
+    when hot $ fillRect arr cols rows r c 1 tw rsty
+    unless (tilePixFor box) $ do
+      let (ch, (cr, cg, cb)) = iconCellGlyph (deKind e)
+          blockCol = if cut then styleFg dim else ColorRGB cr cg cb
+      when (iw > 0) $ do   -- ('DV.iconRect' keeps it inside the row)
+        fillRect arr cols rows ir ic 1 iw (Style Black blockCol attrNone)
+        putCell arr cols rows ir ic (Cell ch (Style BrightWhite blockCol attrBold))
+    forM_ dcols $ \(col, x, cw) ->
+      drawStr arr cols rows r x (if col == DV.ColName then nameSty else restSty)
+        (fitCol col cw (DV.detailCell dv col e))
+    -- its git badge (plan 0049, sections 4b and 5 together): the coloured
+    -- letter (a dot for changes inside a folder) in the blank cell between
+    -- the icon and the name, on every terminal; the 2x1 icon picture is too
+    -- small to carry one ('DirOverlay' leaves it out of the list's pictures)
+    case gitBadgeOf ed dv e of
+      Just b | gbKind b /= GkIgnored, tw >= 6 ->
+        putCell arr cols rows r (c + 3)
+          (Cell (if gbInside b then '\x25cf' else badgeLetter (gbKind b))
+                (Style (gitBadgeColor th (gbKind b)) (styleBg rsty) attrBold))
+      _ -> pure ()
+
 -- | A file name over two label rows of @w@ cells ('DV.splitLabelBy').
 splitLabel :: Int -> String -> (String, String)
 splitLabel = DV.splitLabelBy strCells
@@ -1837,6 +1899,7 @@ dirPixelLabel ed dv e =
   cfgFolderFont (edConfig ed) && dirOverlayActive ed && isJust fineFont
   -- (a name being edited is a field of cells over the label rows)
   && maybe True (\(ie, _) -> iePath ie /= dePath e) (activeInline ed)
+  && not (DV.dvDetails dv)        -- (the details list's names are terminal text)
   && fineCovers (T.unpack (deName e))
   && (not (DV.dvSearching dv) || fineCovers (takeDirectory (T.unpack (deRel e))))
 

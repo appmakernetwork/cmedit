@@ -30,10 +30,13 @@ import Cmedit.ConfigFile (defaultConfig, Config(..))
 import Cmedit.Dialog (Dialog(..), Field(..), mkFind)
 import qualified Cmedit.DirView as DV
 import Cmedit.Editor
-import Cmedit.EditorState (Layout(..), computeLayout)
+import Cmedit.EditorState (Layout(..), computeLayout, Hint(..), hintItems, TileLook(..), dirTileLook)
 import Cmedit.FileCopy (removeTreeSafe)
 import Cmedit.Render (Screen(..), renderEditor, dirPixelLabel)
 import Cmedit.Types
+import Cmedit.ConfigFile (FolderSort(..), FolderLayout(..))
+import Cmedit.DirView (DetailCol(..), Grid(..), ListItem(..))
+import Data.Time (UTCTime(..), fromGregorian)
 import Cmedit.GitStatus
 import Cmedit.InlineEdit (InlineEdit(..), InlineCommit(..), IEField(..), RenameCheck(..), renameCheck)
 import Cmedit.Menu (MenuAction(..))
@@ -51,6 +54,7 @@ folderPolishSpec check = do
   removeTreeTests check
   renameTests check
   hostileGitTests check
+  withSection4Tests check
 
 ------------------------------------------------------------------------------
 -- Fixtures
@@ -597,3 +601,119 @@ hostileScript = unlines
   , "echo 'm = 2' >> mod.py"
   , "find . -path ./.git -prune -o -type f -exec touch -d '2020-01-01 00:00:00' {} +"
   ]
+
+------------------------------------------------------------------------------
+-- Sections 4 (Quick Look, sorting, the details list) and 5 together
+
+withSection4Tests :: (String -> Bool -> IO ()) -> IO ()
+withSection4Tests check = do
+  -- a dated listing, as the driver reads it, so every order means something
+  let t d = Just (UTCTime (fromGregorian 2026 12 d) 36000)
+      items = [ ListItem "/w/proj/src" True Nothing (t 3) 0
+              , ListItem "/w/proj/docs" True Nothing (t 8) 0
+              , ListItem "/w/proj/README.md" False (Just 120) (t 9) 0
+              , ListItem "/w/proj/main.hs" False (Just 4000) (t 5) 0
+              , ListItem "/w/proj/zeta.txt" False (Just 10) (t 2) 0
+              , ListItem "/w/proj/photo.JPG" False (Just 900000) (t 7) 0 ]
+      dated = let (ed1, _) = openFolderView "/w/proj" gfxEd
+              in dirViewListed "/w/proj" (Just (fromGregorian 2026 12 10)) items ed1
+      setOrder k desc df e = e { edDirView = fmap (\dv -> (if df then id else DV.dvToggleDirsFirst) (DV.dvSortWith k desc dv)) (edDirView e) }
+      dvOf e = maybe (error "no view") id (edDirView e)
+      -- where the item lands once created: newest, empty (a file) or
+      -- size-less (a folder), listed with the rest
+      landed isDir name e =
+        let it = ListItem ("/w/proj/" ++ name) isDir (if isDir then Nothing else Just 0) (t 10) 0
+        in names (dirViewListed "/w/proj" Nothing (it : items) e)
+      placed isDir e =
+        let ph = pressE (if isDir then KCtrlShiftChar 'n' else KInsert noMods) e
+            nm = if isDir then "New Folder" else "untitled.txt"
+        in names ph == landed isDir nm e && selName ph == Just nm
+      orders = [ (k, d, df) | k <- [FolderSortName, FolderSortDate, FolderSortSize, FolderSortType]
+                            , d <- [False, True], df <- [True, False] ]
+  check "4+5: a new file's placeholder sits where the file will land, in every order"
+    (and [ placed False (setOrder k d df dated) | (k, d, df) <- orders ])
+  check "4+5: a new folder's placeholder too"
+    (and [ placed True (setOrder k d df dated) | (k, d, df) <- orders ])
+  check "4+5: by date, newest first, the placeholder is at the top"
+    (take 2 (names (pressE (KInsert noMods) (setOrder FolderSortDate True False dated))) == ["..", "untitled.txt"])
+  -- a re-sort and a re-list while it shows keep it selected, in its place
+  let ph = pressE (KInsert noMods) dated
+      resorted = ph { edDirView = fmap (DV.dvSortWith FolderSortSize False) (edDirView ph) }
+      relisted = dirViewListed "/w/proj" Nothing items ph
+  check "4+5: a re-sort under the placeholder moves it and keeps the field on it"
+    (selName resorted == Just "untitled.txt" && isJust (inlineFieldRect resorted)
+     && names resorted == landed False "untitled.txt" resorted { edDirView = fmap (\v -> v { DV.dvPhantom = Nothing }) (edDirView resorted) })
+  check "4+5: a re-list keeps the placeholder and the edit"
+    ("untitled.txt" `elem` names relisted && selName relisted == Just "untitled.txt" && isJust (edInline relisted))
+  -- naming in place in the details list
+  let det = pressE (KCtrlChar '2') (selectName "main.hs" dated)
+      g = dirGrid det (dvOf det)
+      rowOf e n = head [ r | (_, x, (r, _, _, _)) <- DV.visibleTiles (dirGrid e (dvOf e)) (dvOf e), T.unpack (deName x) == n ]
+      nameCol e = head [ (x, cw) | (ColName, x, cw) <- DV.detailColsFor (dvOf e) (dirGrid e (dvOf e)) ]
+      r2 = pressE (KFn 2 noMods) det
+  check "4+5: in the details list the field is the row's Name column"
+    (grDetails g && inlineFieldRect r2 == Just (rowOf r2 "main.hs", fst (nameCol r2), snd (nameCol r2)))
+  let scr = renderEditor (typeS "app" r2)
+      rowText = [ cellCharAt scr (rowOf r2 "main.hs") c | c <- [0 .. scrW scr - 1] ]
+  check "4+5: the field draws on the row, the other columns still showing"
+    ("app.hs" `isInfixOf` rowText && "Haskell" `isInfixOf` rowText)
+  let (_, effsD) = update KEnter (typeS "app" r2)
+  check "4+5: Enter renames from the details list"
+    (any (\e -> case e of EffInlineCommit (ICRename "/w/proj/main.hs" "/w/proj/app.hs") -> True; _ -> False) effsD)
+  let nd = pressE (KInsert noMods) det
+  check "4+5: Ins in the details list: the placeholder row with the field on it"
+    (selName nd == Just "untitled.txt" && fmap (\(r, _, _) -> r) (inlineFieldRect nd) == Just (rowOf nd "untitled.txt"))
+  -- keys that change the view are ignored while a name is typed
+  let typed = typeS "x" r2
+      same e = dvSortBy (dvOf e) == dvSortBy (dvOf typed) && DV.dvDetails (dvOf e) && maybe False ((== "x.hs") . IE.ieText) (edInline e)
+  check "4+5: Alt+S, Alt+Shift+S, Ctrl+1 and Ctrl+2 do nothing while a name is typed"
+    (and [ same e && null effs | k <- [KAltChar 's', KAltChar 'S', KCtrlChar '1', KCtrlChar '2']
+                               , let (e, effs) = update k typed ])
+  -- Quick Look and the edit
+  let ql = pressE (KChar ' ') (selectName "main.hs" dated)
+      qlF2 = pressE (KFn 2 noMods) ql
+  check "4+5: F2 over Quick Look closes it and starts the edit"
+    (isNothing (activeQuickLook qlF2) && isJust (edInline qlF2))
+  check "4+5: Space in the field is a space, never Quick Look"
+    (let e = pressE (KChar ' ') qlF2 in isNothing (edQuickLook e) && maybe False ((== " .hs") . IE.ieText) (edInline e))
+  check "4+5: Esc ends the edit first, and nothing else"
+    (let e = pressE KEsc qlF2 in isNothing (edInline e) && selName e == Just "main.hs")
+  let qlTa = typeS "ma" ql
+  check "4+5: in Quick Look a Space continues a type-ahead, alone it closes the panel"
+    (isJust (activeQuickLook (pressE (KChar ' ') qlTa))
+     && fmap taText (edTypeAhead (pressE (KChar ' ') qlTa)) == Just "ma "
+     && isNothing (activeQuickLook (pressE (KChar ' ') ql)))
+  -- git badges in the details list
+  let gm = GitMarks (M.fromList [ ("main.hs", GitBadge GkModified False), ("src", GitBadge GkAdded True)
+                                , ("photo.JPG", GitBadge GkIgnored False) ]) Nothing "/w" False
+      gDet = gitLanded "/w/proj" (GitOk gm) det
+      badgeCell e n = let (r, c, _, _) = head [ b | (_, x', b) <- DV.visibleTiles (dirGrid e (dvOf e)) (dvOf e), T.unpack (deName x') == n ]
+                      in cellCharAt (renderEditor e) r (c + 3)
+      plainDet = gitLanded "/w/proj" (GitOk gm) (pressE (KCtrlChar '2') plainView)
+  check "4+5: details rows carry the badge letter beside the icon (pixels and cells alike)"
+    (badgeCell gDet "main.hs" == 'M' && badgeCell gDet "src" == '\x25cf' && badgeCell gDet "README.md" == ' '
+     && badgeCell plainDet "main.hs" == 'M')
+  let lookOf e n = let (i, x, _) = head [ v | v@(_, x', _) <- DV.visibleTiles (dirGrid e (dvOf e)) (dvOf e), T.unpack (deName x') == n ]
+                   in dirTileLook e (dvOf e) i x
+  check "4+5: an ignored row is dimmed like a cut one; cut and ignored together stay dimmed"
+    (tlCut (lookOf gDet "photo.JPG") && not (tlCut (lookOf gDet "main.hs"))
+     && tlCut (lookOf (pressE (KCtrlChar 'x') (selectName "photo.JPG" gDet)) "photo.JPG"))
+  -- type-ahead, the counts line and the totals
+  let marked = pressE (KCtrlChar 'a') dated
+      ta = typeS "ma" marked
+  check "4+5: type-ahead clears the marks and their totals; the counts line shows it"
+    (DV.dvMarkCount (dvOf ta) == 0 && DV.dvMarkTotals (dvOf ta) == DV.noMarkTotals
+     && "Go to: ma" `isInfixOf` screenText (renderEditor ta))
+  check "4+5: a placeholder clears the marks and their totals"
+    (let e = pressE (KInsert noMods) marked in DV.dvMarkCount (dvOf e) == 0 && DV.dvMarkTotals (dvOf e) == DV.noMarkTotals)
+  -- a rename lands as a re-list: the totals follow the new listing
+  let allM = pressE (KCtrlChar 'a') dated
+      renamed = dirViewListed "/w/proj" Nothing
+                  [ if liPath i == "/w/proj/main.hs" then i { liPath = "/w/proj/app.hs" } else i | i <- items ] allM
+      fresh v = DV.dvMarkTotals (DV.withTotals v) == DV.dvMarkTotals v
+  check "4+5: marked totals stay right across a rename's re-list"
+    (fresh (dvOf renamed) && DV.mtCount (DV.dvMarkTotals (dvOf renamed)) == DV.dvMarkCount (dvOf renamed))
+  -- hints: the field's own, never Sort, the layout keys or QuickLook
+  let hk e = [ hintKey h | h <- hintItems e ]
+  check "4+5: the field's hint row has no Sort, layout or Quick Look buttons"
+    (all (`notElem` hk r2) ["A+S", "^1", "^2", "Space"] && "\x21b5" `elem` hk r2)

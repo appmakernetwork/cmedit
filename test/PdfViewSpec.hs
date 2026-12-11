@@ -86,7 +86,7 @@ drive sid ed = case pdfPageWant ed of
   Just w -> case edPdf ed >>= \pd -> pdfPageSource pd (pwPage w) of
     Nothing -> ed
     Just (f, d) ->
-      let (sc, _) = PR.renderPage (PR.RenderEnv (const Nothing) True) f fuelDefault d
+      let (sc, _) = PR.renderPage PR.defaultRenderEnv f fuelDefault d
       in pdfPageParsed w sid False (okScene sc) ed
 
 -- A parse result as the job posts it, measured (here, sharing-blind).
@@ -95,7 +95,7 @@ okScene sc = Right (sc, sceneSize sc, [])
 
 pageScene :: Int -> Scene
 pageScene n = case pdfPageSource doc5 n of
-  Just (f, d) -> fst (PR.renderPage (PR.RenderEnv (const Nothing) True) f fuelDefault d)
+  Just (f, d) -> fst (PR.renderPage PR.defaultRenderEnv f fuelDefault d)
   Nothing -> error "no page"
 
 ------------------------------------------------------------------------------

@@ -13,9 +13,39 @@
 module Cmedit.DirView
   ( DirEntry(..)
   , DirView(..)
+  , MarkTotals(..)
+  , noMarkTotals
+  , withTotals
   , DirSearch(..)
   , newDirView
   , dirLoaded
+    -- * Sorting, details and totals (plan 0049, section 4b)
+  , ListItem(..)
+  , dirLoadedItems
+  , dvApplyPrefs
+  , naturalCompare
+  , sortNaturalDesc
+  , dvSortWith
+  , dvSortBy'
+  , dvCycleSort
+  , dvReverseSort
+  , dvToggleDirsFirst
+  , dvSetToday
+  , dvSetLayout
+  , dvDetails
+  , sortName
+  , DetailCol(..)
+  , detailCols
+  , detailColsFor
+  , detailColAt
+  , colSort
+  , colTitle
+  , detailCell
+  , detailsHeaderRow
+  , fmtModified
+  , fmtModifiedFull
+  , localDayOf
+  , ellipsizeCells
   , dvGo
   , dvGoRestore
   , maxDirEntries
@@ -31,6 +61,7 @@ module Cmedit.DirView
   , gridFor
   , tileRect
   , iconRect
+  , iconFits
   , tileAt
   , visibleTiles
   , headerRows
@@ -94,8 +125,8 @@ module Cmedit.DirView
   , searchHint
   ) where
 
-import Data.Char (toLower)
-import Data.List (sortBy)
+import Data.Char (isDigit, toLower)
+import Data.List (foldl', sortBy)
 import Data.Ord (comparing)
 import Data.Maybe (fromMaybe, isNothing)
 import Data.Sequence (Seq)
@@ -105,15 +136,21 @@ import qualified Data.Set as S
 import Data.Foldable (toList)
 import Data.Text (Text)
 import qualified Data.Text as T
-import System.FilePath (takeDirectory, takeFileName, (</>), splitDirectories, joinPath, isPathSeparator)
+import System.FilePath (takeDirectory, takeExtension, takeFileName, (</>), splitDirectories, joinPath, isPathSeparator)
+import Data.Time.Calendar (Day)
+import Data.Time.Clock (UTCTime)
+import Data.Time.Format (defaultTimeLocale, formatTime)
+import Data.Time.LocalTime (LocalTime(..), minutesToTimeZone, utcToLocalTime)
 
+import Cmedit.ConfigFile (FolderLayout(..), FolderSort(..))
 import Cmedit.DirNav (PathField(..), pathCandRows)
 import Cmedit.GitStatus (GitMarks, GitBadge, badgeIn)
 import Cmedit.InlineEdit (phantomPath)
-import Cmedit.Icons (IconKind, iconKindFor, iconParentKind)
+import Cmedit.FileOps (humanSize)
+import Cmedit.Icons (IconKind, iconKindFor, iconLabel, iconParentKind)
 import Cmedit.QuickOpen (QuickOpen(..), newQuickOpen, qoAddFiles, qoEditField, qoQuery, qoRemovePaths)
 import Cmedit.Search (SField(..))
-import Cmedit.Width (strCells)
+import Cmedit.Width (strCells, takeCells)
 
 -- | One tile: a directory entry, the synthetic parent entry, or a search hit.
 data DirEntry = DirEntry
@@ -124,6 +161,18 @@ data DirEntry = DirEntry
   , deSize   :: !(Maybe Integer)
   , deKind   :: !IconKind
   , deRel    :: !Text           -- ^ A search hit's path relative to the folder (shown in the status line); the name otherwise.
+  , deMtime  :: !(Maybe UTCTime) -- ^ When it was last modified, if the listing could say (never for a search hit or the parent tile).
+  , deTzMin  :: !Int            -- ^ The local UTC offset at that time, in minutes (so a date shows as it was there, across daylight saving).
+  } deriving (Eq, Show)
+
+-- | One entry of a folder listing as the driver reads it (one @stat@, links
+-- followed): what the tiles, the details rows and the sort orders need.
+data ListItem = ListItem
+  { liPath  :: !FilePath
+  , liDir   :: !Bool
+  , liSize  :: !(Maybe Integer)
+  , liMtime :: !(Maybe UTCTime)
+  , liTzMin :: !Int
   } deriving (Eq, Show)
 
 -- | The search field and the fuzzy picker behind it. The picker is the
@@ -152,7 +201,44 @@ data DirView = DirView
   , dvPathField  :: !(Maybe PathField)  -- ^ The typed path (Ctrl+L), showing in place of the breadcrumbs (plan 0049, section 3).
   , dvPhantom    :: !(Maybe DirEntry)   -- ^ A new file or folder being named in place: a tile for something not created yet (plan 0049, section 5).
   , dvGit        :: !(Maybe GitMarks)   -- ^ The folder's git status badges, when it is in a work tree (plan 0049, section 5).
+  , dvSortBy     :: !FolderSort         -- ^ The listing's order (plan 0049, section 4b); search hits keep their relevance order.
+  , dvSortDesc   :: !Bool               -- ^ Reversed: Z to A, newest, largest first.
+  , dvDirsFirst  :: !Bool               -- ^ Folders before files, in either direction.
+  , dvLayout     :: !FolderLayout       -- ^ The grid of tiles or the details list.
+  , dvToday      :: !(Maybe Day)        -- ^ The local date when last listed (or polled): a details row from today shows its time, an older one its date.
+  , dvMarkTotals :: !MarkTotals         -- ^ What the marks add up to, kept with them ('withTotals'): the status bar reads it every frame.
   } deriving (Eq, Show)
+
+-- | The marked entries' totals (plan 0049, section 4b), maintained by every
+-- update of the marks or of what is shown ('withTotals', from
+-- 'collapseMarks' and 'normalizeMarks'), never walked per frame: with
+-- 20 000 files marked that walk cost 65 ms a frame.
+data MarkTotals = MarkTotals
+  { mtCount :: !Int       -- ^ Marked entries (equal to the marks' size).
+  , mtDirs  :: !Int       -- ^ Of them, folders.
+  , mtBytes :: !Integer   -- ^ The files' sizes, where known.
+  , mtSized :: !Int       -- ^ Files whose size is known (search hits have none).
+  } deriving (Eq, Show)
+
+noMarkTotals :: MarkTotals
+noMarkTotals = MarkTotals 0 0 0 0
+
+-- | Recompute 'dvMarkTotals' for the current marks and entries: O(shown)
+-- with marks, O(1) without.
+withTotals :: DirView -> DirView
+withTotals dv
+  | S.null (dvMarks dv) = if dvMarkTotals dv == noMarkTotals then dv else dv { dvMarkTotals = noMarkTotals }
+  | otherwise =
+      let !t = totalsOf (dvMarkedEntries dv) in dv { dvMarkTotals = t }
+
+-- | The totals of these (marked) entries, in one pass.
+totalsOf :: [DirEntry] -> MarkTotals
+totalsOf = foldl' add noMarkTotals
+  where
+    add (MarkTotals n d b k) e
+      | deIsDir e = MarkTotals (n + 1) (d + 1) b k
+      | Just z <- deSize e = MarkTotals (n + 1) d (b + z) (k + 1)
+      | otherwise = MarkTotals (n + 1) d b k
 
 -- | Most entries one listing keeps: a folder with more shows the first ones
 -- (sorted) and says so.
@@ -175,7 +261,15 @@ newDirView path hidden = DirView
   { dvPath = path, dvEntries = Seq.empty, dvLoaded = False, dvTruncated = False
   , dvSel = 0, dvTop = 0, dvShowHidden = hidden, dvZoom = 2, dvSearch = Nothing, dvSeq = 0
   , dvKeep = Nothing, dvMarks = S.empty, dvAnchor = Nothing, dvKeepTop = Nothing, dvPathField = Nothing
-  , dvPhantom = Nothing, dvGit = Nothing }
+  , dvPhantom = Nothing, dvGit = Nothing
+  , dvSortBy = FolderSortName, dvSortDesc = False, dvDirsFirst = True, dvLayout = FolderGrid, dvToday = Nothing
+  , dvMarkTotals = noMarkTotals }
+
+-- | A new view's order and layout (from the config: @folder-sort@,
+-- @folder-sort-descending@, @folder-folders-first@, @folder-layout@).
+dvApplyPrefs :: FolderSort -> Bool -> Bool -> FolderLayout -> DirView -> DirView
+dvApplyPrefs k desc dirsFirst lay dv =
+  dvResort dv dv { dvSortBy = k, dvSortDesc = desc, dvDirsFirst = dirsFirst, dvLayout = lay }
 
 -- | Move the view to another folder: its listing is asked for by the caller;
 -- until it lands the grid is empty. @keep@ is the tile to select then.
@@ -189,7 +283,7 @@ dvGoRestore :: FilePath -> Maybe FilePath -> Maybe Int -> DirView -> DirView
 dvGoRestore path keep top dv =
   dv { dvPath = path, dvEntries = Seq.empty, dvLoaded = False, dvTruncated = False
      , dvSel = 0, dvTop = 0, dvSearch = Nothing, dvSeq = dvSeq dv + 1, dvKeep = keep
-     , dvMarks = S.empty, dvAnchor = Nothing, dvKeepTop = top, dvPathField = Nothing
+     , dvMarks = S.empty, dvMarkTotals = noMarkTotals, dvAnchor = Nothing, dvKeepTop = top, dvPathField = Nothing
      , dvPhantom = Nothing, dvGit = if path == dvPath dv then dvGit dv else Nothing }
 
 -- | A listing for @path@ arrived: @(path, isDir, size)@ triples. A listing for
@@ -197,26 +291,41 @@ dvGoRestore path keep top dv =
 -- same path when it is still there (a refresh), else on 'dvKeep' when given
 -- (coming back up from a child folder), else the first tile.
 dirLoaded :: FilePath -> [(FilePath, Bool, Maybe Integer)] -> DirView -> DirView
-dirLoaded path raw dv
+dirLoaded path raw = dirLoadedItems path Nothing [ ListItem p d sz Nothing 0 | (p, d, sz) <- raw ]
+
+-- | 'dirLoaded' with each entry's date (the driver's listing, plan 0049
+-- section 4b) and the local date it was read on. Which entries a folder too
+-- big to show keeps is decided in name order, so a re-sort never changes
+-- what is listed; they are then put in the view's order ('dvSortBy').
+dirLoadedItems :: FilePath -> Maybe Day -> [ListItem] -> DirView -> DirView
+dirLoadedItems path today raw dv
   | path /= dvPath dv = dv
   | otherwise =
       let prevSel = dePath <$> dvSelected dv
-          sorted = sortBy (comparing (\(p, d, _) -> (not d, map toLower (takeFileName p), takeFileName p))) raw
+          -- the range anchor stays on its entry, like the selection (an
+          -- index would land on whatever moved into its place)
+          prevAnc = dvAnchor dv >>= \a -> dePath <$> Seq.lookup a (dvShown dv)
+          sorted = sortBy (comparing (\li -> let n = takeFileName (liPath li) in (not (liDir li), map toLower n, n))) raw
           kept = take maxDirEntries sorted
-          parent = [ DirEntry ".." up True True Nothing iconParentKind ".."
+          parent = [ DirEntry ".." up True True Nothing iconParentKind ".." Nothing 0
                    | let up = takeDirectory path, up /= path ]
-          ents = parent ++ [ DirEntry (T.pack n) p d False sz (iconKindFor p d) (T.pack n)
-                           | (p, d, sz) <- kept, let n = takeFileName p ]
+          ents = parent ++ sortEntries dv
+                   [ DirEntry (T.pack n) p d False sz (iconKindFor p d) (T.pack n) mt tz
+                   | ListItem p d sz mt tz <- kept, let n = takeFileName p ]
           !seqEnts = Seq.fromList ents
+          !today' = maybe (dvToday dv) Just today
           dv1 = dv { dvEntries = seqEnts, dvLoaded = True, dvKeep = Nothing, dvKeepTop = Nothing
-                   , dvTruncated = length sorted > maxDirEntries, dvSeq = dvSeq dv + 1 }
+                   , dvTruncated = length sorted > maxDirEntries, dvSeq = dvSeq dv + 1, dvToday = today' }
           target = case (dvLoaded dv, prevSel) of
                      (True, Just p) -> Just p
                      _              -> dvKeep dv
           dv2 = case target of
                   Just p | Just i <- indexOfPath p dv1 -> dv1 { dvSel = i, dvTop = maybe (dvTop dv1) (max 0) (dvKeepTop dv) }
                   _ -> dv1 { dvSel = 0, dvTop = maybe 0 (max 0) (dvKeepTop dv) }
-      in normalizeMarks dv2
+          dv3 = case dvAnchor dv of
+                  Nothing -> dv2
+                  Just _ -> dv2 { dvAnchor = prevAnc >>= (`indexOfPath` dv2) }
+      in normalizeMarks dv3
 
 ------------------------------------------------------------------------------
 -- What is showing
@@ -234,23 +343,23 @@ dvShown :: DirView -> Seq DirEntry
 dvShown dv = case dvSearch dv of
   Just ds | dvSearching dv ->
     let root = qoRoot (dsQO ds)
-    in Seq.fromList [ DirEntry (T.pack (takeFileName r)) p False False Nothing (iconKindFor p False) rel
+    in Seq.fromList [ DirEntry (T.pack (takeFileName r)) p False False Nothing (iconKindFor p False) rel Nothing 0
                     | (_, rel, _) <- qoMatches (dsQO ds), let r = T.unpack rel, let p = root </> r ]
-  _ -> withPhantom (dvPhantom dv) $
+  _ -> withPhantom dv (dvPhantom dv) $
          if dvShowHidden dv then dvEntries dv
          else Seq.filter (\e -> deParent e || not ("." `T.isPrefixOf` deName e)) (dvEntries dv)
 
 -- A new item being named sits where it will land: after the parent tile,
--- folders before files, by name as 'dirLoaded' sorts.
-withPhantom :: Maybe DirEntry -> Seq DirEntry -> Seq DirEntry
-withPhantom Nothing es = es
-withPhantom (Just ph) es =
-  let k = entryKey ph
-      at = fromMaybe (Seq.length es) (Seq.findIndexL (\e -> not (deParent e) && entryKey e > k) es)
+-- in the view's order ('sortKey': name, date, size or type, either way
+-- round, folders first or not; by date it is the newest, by size an empty
+-- file). Plan 0049, sections 4b and 5 together.
+withPhantom :: DirView -> Maybe DirEntry -> Seq DirEntry -> Seq DirEntry
+withPhantom _ Nothing es = es
+withPhantom dv (Just ph) es =
+  let k = sortKey dv True ph
+      at = fromMaybe (Seq.length es)
+             (Seq.findIndexL (\e -> not (deParent e) && keyCompare dv (sortKey dv False e) k == GT) es)
   in Seq.insertAt at ph es
-
-entryKey :: DirEntry -> (Bool, String, String)
-entryKey e = let n = T.unpack (deName e) in (not (deIsDir e), map toLower n, n)
 
 dvShownCount :: DirView -> Int
 dvShownCount = Seq.length . dvShown
@@ -283,12 +392,22 @@ data Grid = Grid
   , grIconW    :: !Int    -- ^ The picture's box, cells.
   , grIconH    :: !Int
   , grCellPx   :: !(Int, Int)
+  , grDetails  :: !Bool   -- ^ The details list (plan 0049, section 4b): one entry per row, a single column.
   } deriving (Eq, Show)
 
 -- | The grid for a view in an area, given the cell size in pixels (a guess
 -- of 8x16 when the terminal did not say).
+--
+-- The details list is the same 'Grid' with one column of one-row "tiles" as
+-- wide as the area, under a row of column headers ('detailsHeaderRow'), so
+-- selection, scrolling, the scroll bar, hit-testing, drops and the overlay
+-- all work on it unchanged. Its picture box is two cells by one (the icon).
 gridFor :: DirView -> (Int, Int, Int, Int) -> Maybe (Int, Int) -> Grid
-gridFor dv (top, left, w, h) mpx =
+gridFor dv (top, left, w, h) mpx
+  | dvLayout dv == FolderDetails =
+      let (cw, ch) = maybe (8, 16) (\(a, b) -> (max 1 a, max 1 b)) mpx
+      in Grid (top + headerRows + 1) left 1 (max 1 (h - headerRows - 1)) (max 1 w) 1 2 1 (cw, ch) True
+  | otherwise =
   let (cw, ch) = maybe (8, 16) (\(a, b) -> (max 1 a, max 1 b)) mpx
       px = iconPxFor dv
       iw = max 2 ((px + cw - 1) `div` cw)
@@ -299,7 +418,7 @@ gridFor dv (top, left, w, h) mpx =
       tw = max 1 (w `div` cols)
       gTop = top + headerRows
       rows = max 1 ((h - headerRows) `div` th)
-  in Grid gTop left cols rows tw th iw ih (cw, ch)
+  in Grid gTop left cols rows tw th iw ih (cw, ch) False
 
 -- | The cell box of tile @i@ (row, col, width, height), when it is on screen.
 tileRect :: Grid -> Int -> Int -> Maybe (Int, Int, Int, Int)
@@ -313,7 +432,16 @@ tileRect g top i
 
 -- | The picture's cell box inside a tile box.
 iconRect :: Grid -> (Int, Int, Int, Int) -> (Int, Int, Int, Int)
-iconRect g (r, c, w, _) = (r + 1, c + (w - grIconW g) `div` 2, grIconW g, grIconH g)
+iconRect g (r, c, w, _)
+  | grDetails g = (r, c + 1, max 0 (min (grIconW g) (w - 1)), grIconH g)
+  | otherwise = (r + 1, c + (w - grIconW g) `div` 2, grIconW g, grIconH g)
+
+-- | Does a tile's picture box fit inside the tile? Not in a sliver of an
+-- area narrower than the box: that tile shows its glyph, clipped.
+iconFits :: Grid -> (Int, Int, Int, Int) -> Bool
+iconFits g (_, _, w, _)
+  | grDetails g = w >= grIconW g + 1
+  | otherwise = w >= grIconW g
 
 -- | Which tile index a screen cell falls on, if any.
 tileAt :: Grid -> Int -> Int -> (Int, Int) -> Maybe Int
@@ -420,8 +548,12 @@ dvToggleHidden dv =
               Nothing -> dv0 { dvSel = 0, dvTop = 0 }
   in normalizeMarks dv1
 
+-- | Zoom the grid's pictures (the details list has one size: zoom does
+-- nothing there).
 dvZoomBy :: Int -> DirView -> DirView
-dvZoomBy d dv =
+dvZoomBy d dv
+  | dvLayout dv == FolderDetails = dv
+  | otherwise =
   let z = max 0 (min (length zoomSizes - 1) (dvZoom dv + d))
   in if z == dvZoom dv then dv else dv { dvZoom = z, dvSeq = dvSeq dv + 1 }
 
@@ -446,7 +578,17 @@ clampAnchor n (Just a)
 -- mark when one existed). Precondition: @dvMarks@ is already a subset of
 -- non-parent paths in @dvShown@.
 collapseMarks :: Seq DirEntry -> DirView -> DirView
-collapseMarks shown dv = case S.size (dvMarks dv) of
+collapseMarks shown dv = withTotals (collapseOnly shown dv)
+
+-- | 'collapseMarks' when the caller already knows the marked entries
+-- (a range, Ctrl+A): their totals without looking each one up again.
+collapseMarksWith :: [DirEntry] -> Seq DirEntry -> DirView -> DirView
+collapseMarksWith es shown dv =
+  let dv' = collapseOnly shown dv
+  in if S.size (dvMarks dv') >= 2 then dv' { dvMarkTotals = totalsOf es } else withTotals dv'
+
+collapseOnly :: Seq DirEntry -> DirView -> DirView
+collapseOnly shown dv = case S.size (dvMarks dv) of
   0 -> if isNothing (dvAnchor dv) then dv else dv { dvAnchor = Nothing }
   1 -> let !p = S.findMin (dvMarks dv)
            !n = Seq.length shown
@@ -462,7 +604,7 @@ collapseMarks shown dv = case S.size (dvMarks dv) of
 normalizeMarks :: DirView -> DirView
 normalizeMarks dv
   | S.null (dvMarks dv) =
-      if isNothing (dvAnchor dv) then dv else dv { dvAnchor = Nothing }
+      withTotals (if isNothing (dvAnchor dv) then dv else dv { dvAnchor = Nothing })
   | otherwise =
       let shown = dvShown dv
           vis = S.fromList [ dePath e | e <- toList shown, not (deParent e) ]
@@ -498,7 +640,7 @@ dvMarkCount = S.size . dvMarks
 dvClearMarks :: DirView -> DirView
 dvClearMarks dv
   | S.null (dvMarks dv) && isNothing (dvAnchor dv) = dv
-  | otherwise = dv { dvMarks = S.empty, dvAnchor = Nothing, dvSeq = dvSeq dv + 1 }
+  | otherwise = dv { dvMarks = S.empty, dvMarkTotals = noMarkTotals, dvAnchor = Nothing, dvSeq = dvSeq dv + 1 }
 
 -- | Ctrl+click on tile @i@: toggle its mark (the ".." parent tile is never
 -- marked, and Ctrl+clicking ".." while marks exist is a no-op). If no marks
@@ -540,11 +682,9 @@ dvSelectRange i dv =
            !anc = max 0 (min (n - 1) (fromMaybe (dvSel dv) (dvAnchor dv)))
            !lo = min anc target
            !hi = max anc target
-           !marks = S.fromList [ dePath e
-                               | k <- [lo .. hi]
-                               , Just e <- [Seq.lookup k shown]
-                               , not (deParent e) ]
-       in collapseMarks shown
+           es = [ e | e <- toList (Seq.take (hi - lo + 1) (Seq.drop lo shown)), not (deParent e) ]
+           !marks = S.fromList (map dePath es)
+       in collapseMarksWith es shown
             dv { dvSel = target, dvAnchor = Just anc, dvMarks = marks, dvSeq = dvSeq dv + 1 }
 
 -- | Ctrl+A: mark every visible file and folder, never the ".." parent tile.
@@ -552,8 +692,9 @@ dvSelectRange i dv =
 dvSelectAll :: DirView -> DirView
 dvSelectAll dv =
   let shown = dvShown dv
-      !marks = S.fromList [ dePath e | e <- toList shown, not (deParent e) ]
-  in collapseMarks shown dv { dvMarks = marks, dvAnchor = Nothing, dvSeq = dvSeq dv + 1 }
+      es = [ e | e <- toList shown, not (deParent e) ]
+      !marks = S.fromList (map dePath es)
+  in collapseMarksWith es shown dv { dvMarks = marks, dvAnchor = Nothing, dvSeq = dvSeq dv + 1 }
 
 -- | Select these paths (the items a paste or a drop just put here): one is
 -- the selection; two or more are marked, the selection on the first. Paths
@@ -565,9 +706,9 @@ dvSelectPaths ps dv =
       hits = [ (i, dePath e) | (i, e) <- zip [0 ..] (toList shown), not (deParent e), S.member (dePath e) want ]
   in case hits of
        [] -> dv
-       [(i, _)] -> dv { dvSel = i, dvMarks = S.empty, dvAnchor = Nothing, dvSeq = dvSeq dv + 1 }
+       [(i, _)] -> dv { dvSel = i, dvMarks = S.empty, dvMarkTotals = noMarkTotals, dvAnchor = Nothing, dvSeq = dvSeq dv + 1 }
        ((i, _) : _) -> let !m = S.fromList (map snd hits)
-                       in dv { dvSel = i, dvMarks = m, dvAnchor = Nothing, dvSeq = dvSeq dv + 1 }
+                       in withTotals dv { dvSel = i, dvMarks = m, dvAnchor = Nothing, dvSeq = dvSeq dv + 1 }
 
 -- | What Cut, Copy and a drag act on: the marked tiles, else the selected
 -- one; never the parent tile.
@@ -608,8 +749,8 @@ dvAddPhantom :: String -> Bool -> DirView -> DirView
 dvAddPhantom name isDir dv =
   let real = dvPath dv </> name
       !p = phantomPath real
-      !ph = DirEntry (T.pack name) p isDir False Nothing (iconKindFor real isDir) (T.pack name)
-      dv1 = dv { dvPhantom = Just ph, dvMarks = S.empty, dvAnchor = Nothing, dvSeq = dvSeq dv + 1 }
+      !ph = DirEntry (T.pack name) p isDir False Nothing (iconKindFor real isDir) (T.pack name) Nothing 0
+      dv1 = dv { dvPhantom = Just ph, dvMarks = S.empty, dvMarkTotals = noMarkTotals, dvAnchor = Nothing, dvSeq = dvSeq dv + 1 }
   in maybe dv1 (\i -> dv1 { dvSel = i }) (indexOfPath p dv1)
 
 -- | Take the placeholder away; the selection stays on the same path when it
@@ -798,7 +939,7 @@ sepAt cs x = case [ k | (k, col, w) <- crumbSeps cs, x >= col, x < col + w ] of
 dvSearchStart :: Int -> DirView -> DirView
 dvSearchStart gen dv =
   let !ds' = DirSearch (newQuickOpen gen (dvPath dv) [] []) True
-  in dv { dvSearch = Just ds', dvMarks = S.empty, dvAnchor = Nothing, dvSeq = dvSeq dv + 1 }
+  in dv { dvSearch = Just ds', dvMarks = S.empty, dvMarkTotals = noMarkTotals, dvAnchor = Nothing, dvSeq = dvSeq dv + 1 }
 
 -- | Seed the search walk's canonical root for generation @gen@.
 dvSearchSeed :: Int -> FilePath -> DirView -> DirView
@@ -819,7 +960,7 @@ dvSearchEdit f dv = case dvSearch dv of
         !qo' = qoEditField (strip . f) (dsQO ds)
         !ds' = ds { dsQO = qo' }
     in dv { dvSearch = Just ds'
-          , dvSel = 0, dvTop = 0, dvMarks = S.empty, dvAnchor = Nothing, dvSeq = dvSeq dv + 1 }
+          , dvSel = 0, dvTop = 0, dvMarks = S.empty, dvMarkTotals = noMarkTotals, dvAnchor = Nothing, dvSeq = dvSeq dv + 1 }
 
 -- | A batch of walked files for the search with generation @gen@.
 dvSearchFiles :: Int -> [Text] -> DirView -> DirView
@@ -847,7 +988,7 @@ dvSearchDone gen dv = case dvSearch dv of
 dvSearchClose :: DirView -> DirView
 dvSearchClose dv = case dvSearch dv of
   Nothing -> dv
-  Just _ -> dv { dvSearch = Nothing, dvSel = 0, dvTop = 0, dvMarks = S.empty, dvAnchor = Nothing, dvSeq = dvSeq dv + 1 }
+  Just _ -> dv { dvSearch = Nothing, dvSel = 0, dvTop = 0, dvMarks = S.empty, dvMarkTotals = noMarkTotals, dvAnchor = Nothing, dvSeq = dvSeq dv + 1 }
 
 -- | Prune deleted paths (and any files under deleted directories) from active
 -- search results, keeping selection valid and marks normalized.
@@ -937,3 +1078,245 @@ takeBy m w s = go 1
     n = length s
     go k | k > n || m (take k s) > w = take (k - 1) s
          | otherwise = go (k + 1)
+
+------------------------------------------------------------------------------
+-- Sorting, the details list and totals (plan 0049, section 4b)
+
+-- | Natural, case-insensitive order: runs of ASCII digits compare by value
+-- ("file2" before "file10", "a01" beside "a1"), everything else by the
+-- lower-cased character; names equal that way fall back to the exact
+-- characters, so the order is total.
+naturalCompare :: Text -> Text -> Ordering
+naturalCompare a b = natCompare (lowerS a) (lowerS b) <> compare a b
+
+lowerS :: Text -> String
+lowerS = map toLower . T.unpack
+
+natCompare :: String -> String -> Ordering
+natCompare [] [] = EQ
+natCompare [] _ = LT
+natCompare _ [] = GT
+natCompare xs@(a : as) ys@(b : bs)
+  | isDigit a && isDigit b =
+      let (da, ra) = span isDigit xs
+          (db, rb) = span isDigit ys
+          za = dropWhile (== '0') da
+          zb = dropWhile (== '0') db
+      in compare (length za) (length zb) <> compare za zb <> natCompare ra rb
+  | otherwise = compare a b <> natCompare as bs
+
+-- | The direction an order starts in when it is picked: names and types A
+-- to Z, dates newest first, sizes largest first. Picking it again reverses.
+sortNaturalDesc :: FolderSort -> Bool
+sortNaturalDesc k = k == FolderSortDate || k == FolderSortSize
+
+-- | An order's name, for the status line and the menus.
+sortName :: FolderSort -> String
+sortName k = case k of
+  FolderSortName -> "name"
+  FolderSortDate -> "date modified"
+  FolderSortSize -> "size"
+  FolderSortType -> "type"
+
+-- The primary key of one order (the name always breaks ties).
+-- (A date's 'Bool' is the placeholder of a new item, which is newer than
+-- anything listed: it lands where the file will once created.)
+data Prim = PNone | PTime !Bool !(Maybe UTCTime) | PSize !Integer | PType !String !String
+  deriving (Eq, Ord)
+
+-- | The listing's entries (never the parent tile) in the view's order:
+-- folders first when asked (in either direction), then the order's key,
+-- then the natural name, then the exact name. Descending reverses all but
+-- the folders-first split.
+sortEntries :: DirView -> [DirEntry] -> [DirEntry]
+sortEntries dv es =
+  let keyed = [ (sortKey dv False e, e) | e <- es ]
+  in [ e | (_, e) <- sortBy (\(a, _) (b, _) -> keyCompare dv a b) keyed ]
+
+-- | An entry's place in the view's order ('sortEntries'); @new@ for the
+-- placeholder of an item being named ('withPhantom').
+type SortKey = (Int, (Prim, String, Text))
+
+sortKey :: DirView -> Bool -> DirEntry -> SortKey
+sortKey dv new e = (grp, (prim, lowerS (deName e), deName e))
+  where
+    grp = if dvDirsFirst dv && not (deIsDir e) then 1 else 0
+    prim = case dvSortBy dv of
+      FolderSortName -> PNone
+      FolderSortDate -> PTime new (deMtime e)
+      FolderSortSize -> PSize (if deIsDir e then -1 else fromMaybe 0 (deSize e))
+      -- the Type column's label first, so rows of one kind are together
+      -- (".jpg" and ".jpeg" are both "Image"), then the extension
+      FolderSortType -> PType (map toLower (iconLabel (deKind e)))
+                              (if deIsDir e then "" else map toLower (takeExtension (T.unpack (deName e))))
+
+keyCompare :: DirView -> SortKey -> SortKey -> Ordering
+keyCompare dv (ga, ra) (gb, rb) = compare ga gb <> (if dvSortDesc dv then rest rb ra else rest ra rb)
+  where rest (pa, la, na) (pb, lb, nb) = compare pa pb <> natCompare la lb <> compare na nb
+
+-- | Put the listing in the view's order again, keeping the selection, the
+-- marks and the range anchor on the same entries (by path). Search hits are
+-- not touched: they keep their relevance order.
+--
+-- @old@ is the view before its order changed: what was selected is read
+-- from what it showed (a placeholder of a new item sits by the view's
+-- order, so the new order would put it, and the index, somewhere else).
+dvResort :: DirView -> DirView -> DirView
+dvResort old dv =
+  let shown0 = dvShown old
+      prevSel = dePath <$> Seq.lookup (dvSel dv) shown0
+      prevAnc = dvAnchor dv >>= \a -> dePath <$> Seq.lookup a shown0
+      (par, rest) = Seq.spanl deParent (dvEntries dv)
+      !ents = par Seq.>< Seq.fromList (sortEntries dv (toList rest))
+      dv1 = dv { dvEntries = ents, dvSeq = dvSeq dv + 1 }
+      !sel' = fromMaybe (dvSel dv1) (prevSel >>= (`indexOfPath` dv1))
+      !anc' = prevAnc >>= (`indexOfPath` dv1)
+  in normalizeMarks dv1 { dvSel = sel', dvAnchor = if isNothing (dvAnchor dv) then Nothing else anc' }
+
+-- | Sort by @k@, descending or not.
+dvSortWith :: FolderSort -> Bool -> DirView -> DirView
+dvSortWith k desc dv
+  | k == dvSortBy dv && desc == dvSortDesc dv = dv
+  | otherwise = dvResort dv dv { dvSortBy = k, dvSortDesc = desc }
+
+-- | Pick an order (a menu row, a column header): another order starts in
+-- its natural direction ('sortNaturalDesc'); the one in use reverses.
+dvSortBy' :: FolderSort -> DirView -> DirView
+dvSortBy' k dv
+  | k == dvSortBy dv = dvSortWith k (not (dvSortDesc dv)) dv
+  | otherwise = dvSortWith k (sortNaturalDesc k) dv
+
+-- | Alt+S: the next order (name, date, size, type, name, ...), in its
+-- natural direction.
+dvCycleSort :: DirView -> DirView
+dvCycleSort dv =
+  let k = if dvSortBy dv == maxBound then minBound else succ (dvSortBy dv)
+  in dvSortWith k (sortNaturalDesc k) dv
+
+-- | Alt+Shift+S: the same order the other way round.
+dvReverseSort :: DirView -> DirView
+dvReverseSort dv = dvSortWith (dvSortBy dv) (not (dvSortDesc dv)) dv
+
+dvToggleDirsFirst :: DirView -> DirView
+dvToggleDirsFirst dv = dvResort dv dv { dvDirsFirst = not (dvDirsFirst dv) }
+
+-- | The local date moved on (the driver's poll): rows from what is now
+-- yesterday show their date rather than their time.
+dvSetToday :: Day -> DirView -> DirView
+dvSetToday d dv
+  | dvToday dv == Just d = dv
+  | otherwise = dv { dvToday = Just d, dvSeq = dvSeq dv + 1 }
+
+-- | The grid or the details list. The caller keeps the first visible entry
+-- on screen (the rows mean something else in each).
+dvSetLayout :: FolderLayout -> DirView -> DirView
+dvSetLayout l dv
+  | l == dvLayout dv = dv
+  | otherwise = dv { dvLayout = l, dvSeq = dvSeq dv + 1 }
+
+dvDetails :: DirView -> Bool
+dvDetails dv = dvLayout dv == FolderDetails
+
+-- | A column of the details list.
+data DetailCol = ColName | ColFolder | ColSize | ColDate | ColType
+  deriving (Eq, Show)
+
+-- | The details list's columns for rows @w@ cells wide from @left@:
+-- @(column, first cell, width)@. The icon takes cells 1 and 2, the name
+-- starts at cell 4 and takes what the others leave; two blank cells part
+-- the columns, one is left at the right. Narrow rows drop Type, then
+-- Modified, then Size, keeping the name at least 14 cells; rows narrower
+-- than six cells have no columns at all. Search hits
+-- show the folder they are in (sharing the name's room) and their type:
+-- the walk does not read sizes or dates.
+detailCols :: Bool -> Int -> Int -> [(DetailCol, Int, Int)]
+detailCols searching left w
+  -- too narrow for a name after the icon: no columns (every column stays
+  -- inside @left .. left + w - 1@; the widest ends at @left + w - 2@)
+  | w < 6 = []
+  | otherwise =
+  let room = w - 5
+      fixedOrder = if searching then [(ColType, 17)] else [(ColSize, 9), (ColDate, 10), (ColType, 17)]
+      minFlex = if searching then 24 else 14
+      used cs = sum [ cw + 2 | (_, cw) <- cs ]
+      keep = case [ take k fixedOrder | k <- [length fixedOrder, length fixedOrder - 1 .. 0]
+                                      , room - used (take k fixedOrder) >= minFlex ] of
+               (cs : _) -> cs
+               [] -> []
+      flex = max 1 (room - used keep)
+      flexCols
+        | searching && flex >= 24 = let nw = (flex * 3) `div` 5 in [(ColName, nw), (ColFolder, flex - nw - 2)]
+        | otherwise = [(ColName, flex)]
+      place _ [] = []
+      place c ((k, cw) : more) = (k, c, cw) : place (c + cw + 2) more
+  in place (left + 4) (flexCols ++ keep)
+
+-- | The columns of a view's details list on its grid (the renderer's and
+-- the header clicks').
+detailColsFor :: DirView -> Grid -> [(DetailCol, Int, Int)]
+detailColsFor dv g = detailCols (dvSearching dv) (grLeft g) (grTileW g)
+
+-- | The column under screen column @col@ (a header click): a column owns
+-- the blank cell either side of it.
+detailColAt :: [(DetailCol, Int, Int)] -> Int -> Maybe DetailCol
+detailColAt cols col = case [ k | (k, c, w) <- cols, col >= c - 1, col <= c + w ] of
+  (k : _) -> Just k
+  [] -> Nothing
+
+-- | The order a column's header sorts by (the folder column: none).
+colSort :: DetailCol -> Maybe FolderSort
+colSort c = case c of
+  ColName -> Just FolderSortName
+  ColFolder -> Nothing
+  ColSize -> Just FolderSortSize
+  ColDate -> Just FolderSortDate
+  ColType -> Just FolderSortType
+
+colTitle :: DetailCol -> String
+colTitle c = case c of
+  ColName -> "Name"
+  ColFolder -> "Folder"
+  ColSize -> "Size"
+  ColDate -> "Modified"
+  ColType -> "Type"
+
+-- | The screen row of the details list's column headers.
+detailsHeaderRow :: Grid -> Int
+detailsHeaderRow g = grTop g - 1
+
+-- | What a details row shows in a column (not yet fitted to it). A folder's
+-- size is blank: counting its entries would read every subfolder.
+detailCell :: DirView -> DetailCol -> DirEntry -> String
+detailCell dv c e = case c of
+  ColName -> T.unpack (deName e)
+  ColFolder -> let d = takeDirectory (T.unpack (deRel e)) in if d == "." then "" else d
+  ColSize | deIsDir e || deParent e -> ""
+          | otherwise -> maybe "" humanSize (deSize e)
+  ColDate -> maybe "" (fmtModified (dvToday dv) (deTzMin e)) (deMtime e)
+  ColType | deParent e -> ""
+          | otherwise -> iconLabel (deKind e)
+
+-- | A modification time in a details row, locale-neutral and compact: the
+-- time (@14:05@) when it is from today, else the date (@2025-03-14@).
+fmtModified :: Maybe Day -> Int -> UTCTime -> String
+fmtModified today tz t =
+  let lt = utcToLocalTime (minutesToTimeZone tz) t
+  in if Just (localDay lt) == today
+       then formatTime defaultTimeLocale "%H:%M" lt
+       else formatTime defaultTimeLocale "%Y-%m-%d" lt
+
+-- | The full time for the status line: @2025-03-14 09:12@.
+fmtModifiedFull :: Int -> UTCTime -> String
+fmtModifiedFull tz t = formatTime defaultTimeLocale "%Y-%m-%d %H:%M" (utcToLocalTime (minutesToTimeZone tz) t)
+
+-- | The local date of a time, at a UTC offset in minutes.
+localDayOf :: Int -> UTCTime -> Day
+localDayOf tz t = localDay (utcToLocalTime (minutesToTimeZone tz) t)
+
+-- | The string cut to @w@ cells with an ellipsis when it is longer (wide
+-- characters are never split; linear, unlike 'ellipsizeEndBy').
+ellipsizeCells :: Int -> String -> String
+ellipsizeCells w s
+  | strCells s <= w = s
+  | w <= 0 = ""
+  | otherwise = takeCells (w - 1) s ++ "\x2026"

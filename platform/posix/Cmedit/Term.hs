@@ -21,6 +21,7 @@ module Cmedit.Term
     -- * Directory-walk stat
   , EntryStat(..)
   , statEntry
+  , listStat
     -- * File-system calls that may block (safe FFI)
   , RawFile
   , rawOpenRead
@@ -98,6 +99,8 @@ import GHC.Conc.IO (closeFdWith)
 import GHC.IO.Exception (IOErrorType(InappropriateType))
 import Numeric (showHex)
 import System.Directory (findExecutable, removeFile)
+import Data.Time.Clock (UTCTime)
+import Data.Time.Clock.POSIX (posixSecondsToUTCTime)
 import System.Environment (lookupEnv)
 import System.IO
 import System.IO.Error (eofErrorType, ioeSetErrorString, mkIOError)
@@ -105,7 +108,8 @@ import System.IO.Unsafe (unsafePerformIO)
 import System.Posix.Directory (createDirectory)
 import System.Posix.Files
   ( FileStatus, getSymbolicLinkStatus, isSymbolicLink, isDirectory, isRegularFile
-  , fileSize, setFileMode, fileOwner, fileMode, deviceID, fileID )
+  , fileSize, setFileMode, fileOwner, fileMode, deviceID, fileID
+  , getFileStatus, modificationTimeHiRes )
 import System.Posix.Internals (withFilePath)
 import System.Posix.IO
   ( fdToHandle, stdInput, stdOutput, openFd, OpenMode(WriteOnly), OpenFileFlags(..), defaultFileFlags )
@@ -354,6 +358,18 @@ statEntry path = do
       | isDirectory st    -> Just EntryDir
       | isRegularFile st  -> Just (EntryFile (toInteger (fileSize st)))
       | otherwise         -> Just EntryOther
+
+-- | What a folder listing needs of one entry (plan 0049, section 4b): is
+-- it a folder, its size, when it was last modified. One @stat@, following
+-- links (a link to a folder lists as a folder, as 'doesDirectoryExist'
+-- says); 'Nothing' when it cannot be had (a dangling link).
+listStat :: FilePath -> IO (Maybe (Bool, Integer, UTCTime))
+listStat path = do
+  r <- try (getFileStatus path) :: IO (Either SomeException FileStatus)
+  pure $ case r of
+    Left _ -> Nothing
+    Right st -> Just ( isDirectory st, toInteger (fileSize st)
+                     , posixSecondsToUTCTime (modificationTimeHiRes st) )
 
 -- | A file opened by 'rawOpenRead' or 'rawCreateNew' (a file descriptor).
 --

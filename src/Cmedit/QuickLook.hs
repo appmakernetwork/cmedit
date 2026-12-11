@@ -59,7 +59,7 @@ import qualified Data.Text.Encoding as TE
 import qualified Data.Text.Encoding.Error as TE
 import System.FilePath (takeExtension)
 
-import Cmedit.DirView (DirEntry(..))
+import Cmedit.DirView (DirEntry(..), fmtModifiedFull)
 import Cmedit.Icons (IconKind(..), iconLabel)
 import Cmedit.Syntax (TokRun(..))
 import Cmedit.Width (strCells, takeCells)
@@ -323,17 +323,24 @@ qlHeader e k mr =
       facts = maybe [qlKindName k (deKind e)] qrFacts mr
       parts = filter (not . T.null)
                 ( [ fmtBytes s | Just s <- [size], not (deIsDir e) ]
-                  ++ [ t | Just t <- [mr >>= qrMTime] ] ++ facts )
+                  ++ [ t | Just t <- [date] ] ++ facts )
+      -- the loader's fresh date, else the listing's (plan 0049, section 4b:
+      -- the same format as the status bar and the details list) until it lands
+      date = case mr >>= qrMTime of
+        Just t -> Just t
+        Nothing -> T.pack . fmtModifiedFull (deTzMin e) <$> deMtime e
   in (deName e, T.intercalate " \x00b7 " parts)
 
--- | The footer: the position among the tiles, and the keys.
-qlFooter :: Int -> Int -> QLKind -> Maybe Int -> Int -> (Text, Text)
-qlFooter i n _ pages page =
+-- | The footer: the position among the tiles, and the keys. Over the
+-- details list (@list@, plan 0049 section 4b) the up and down arrows are
+-- the ones named: they step one entry there, as left and right do.
+qlFooter :: Bool -> Int -> Int -> QLKind -> Maybe Int -> Int -> (Text, Text)
+qlFooter list i n _ pages page =
   let pos = if n > 0 then T.pack (show (i + 1) ++ " of " ++ show n) else ""
       paging = case pages of
         Just p | p > 1 -> ["PgUp/PgDn page " <> T.pack (show page) <> " of " <> T.pack (show p)]
         _ -> []
-  in (pos, T.intercalate "  \x00b7  " (paging ++ ["\x2190\x2192 Previous/Next", "\x21b5 Open", "Space Close"]))
+  in (pos, T.intercalate "  \x00b7  " (paging ++ [(if list then "\x2191\x2193" else "\x2190\x2192") <> " Previous/Next", "\x21b5 Open", "Space Close"]))
 
 -- | A text file's first lines from its first bytes (at most @n@ lines, each
 -- at most 'maxQLLineChars' characters): 'Nothing' when the bytes look

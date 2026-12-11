@@ -36,6 +36,7 @@ module Cmedit.DirOverlay
   , termRGB
   , padCentre
   , maxThumbCacheBytes
+  , maxThumbCacheEntries
   , maxKittyResident
   , menuFirstId
   , menuLastId
@@ -45,6 +46,7 @@ module Cmedit.DirOverlay
   , QLKey
   , qlCached
   , qlArrived
+  , qlSession
   , qlFirstId
   , qlLastId
   , qlSlot
@@ -74,6 +76,7 @@ import qualified Cmedit.DirView as DV
 import Cmedit.Editor (Editor(..), CtxMenu(..), CtxEntry(..), TileLook(..), dirGrid, dirOverlayActive, dirTilePixels, dirTileLook, dirPixelCtxGeom, rectsOverlap, resolvedTheme, quickLookPixels, quickLookPicture, gitBadgeOf)
 import Cmedit.GitStatus (GitBadge(..), GitKind(..), badgeLetter)
 import Cmedit.QuickLook (QLWant(..), QLResult(..), qlCacheKey)
+import qualified Cmedit.PdfObj as PO
 import Cmedit.Preview (docThumbable)
 import Cmedit.FineFont (LabelSpec(..), LabelLine(..), MenuRow(..), MenuSpec(..), blendRGB, labelPpem, labelWidth, renderLabel, renderMenu)
 import Cmedit.Render (Theme(..), themeFor, isDarkTheme, dirPixelLabel, gitBadgeColor)
@@ -104,7 +107,8 @@ data Pic = PicIcon !IconKind !Int !Int | PicThumb !ThumbKey | PicLabel !LabelSpe
 data DirDrv = DirDrv
   { ddThumbs   :: !(IORef (M.Map ThumbKey (Maybe BS.ByteString, Int)))
     -- ^ Finished thumbnails (box-sized RGBA, or 'Nothing': the file has none
-    --   and shows its icon), with a use stamp; at most 'maxThumbCacheBytes'.
+    --   and shows its icon), with a use stamp; at most 'maxThumbCacheBytes'
+    --   and 'maxThumbCacheEntries'.
   , ddIcons    :: !(IORef (M.Map (IconKind, Int, Int) (Maybe BS.ByteString)))
     -- ^ Icon rasters by kind and box. A few dozen kinds times the zoom steps
     --   in use: small, and never evicted.
@@ -153,6 +157,9 @@ data DirDrv = DirDrv
   , ddQLSixel  :: !(IORef (Maybe (QLKey, (Int, Int, Int, Int))))
     -- ^ The Quick Look picture on screen on sixel, and its cells.
   , ddQLNextId :: !(IORef Int)
+  , ddQLPdf    :: !(IORef (Maybe ((FilePath, Integer, Int), (PO.PdfFile, Int))))
+    -- ^ Quick Look's parsed PDF for its session ("Cmedit.Preview"'s
+    --   'pePdfKeep'), so turning a page does not parse the file again.
   , ddNextId   :: !(IORef Int)
   , ddClock    :: !(IORef Int)
   , ddBadges   :: !(IORef (M.Map (Maybe Char, (Word8, Word8, Word8), Int) (Maybe BS.ByteString)))
@@ -167,7 +174,7 @@ newDirDrv = DirDrv <$> newIORef M.empty <*> newIORef M.empty <*> newIORef M.empt
                    <*> newIORef M.empty <*> newIORef menuFirstId
                    <*> newIORef M.empty <*> newIORef Nothing <*> newIORef Nothing
                    <*> newIORef Nothing <*> newIORef Nothing <*> newIORef qlFirstId
-                   <*> newIORef dirFirstId <*> newIORef 0 <*> newIORef M.empty
+                   <*> newIORef Nothing <*> newIORef dirFirstId <*> newIORef 0 <*> newIORef M.empty
 
 -- | Kitty image ids of the folder view: a range of their own, clear of the
 -- single picture (1..) and the PDF strip's bands.
@@ -229,6 +236,26 @@ qlCached dd w = do
       writeIORef (ddQLCache dd) $! M.insert (qlCacheKey w) (r, b, t) m
       pure (Just (r { qrWant = w }, b))
 
+-- | Quick Look's session state goes when its session does: with no panel
+-- ('Nothing') every cached answer and the parsed PDF are dropped (their
+-- keys carry the session, so nothing could hit them again); for session
+-- @g@, the answers and the document of earlier sessions. Run by the
+-- driver every frame ('App.quickLookUpkeep'); O(1) when nothing is held.
+qlSession :: DirDrv -> Maybe Int -> IO ()
+qlSession dd mg = do
+  m <- readIORef (ddQLCache dd)
+  pdfK <- fmap fst <$> readIORef (ddQLPdf dd)
+  let stale = case mg of
+        Nothing -> not (M.null m)
+        Just g -> any (\(_, _, g', _, _, _) -> g' /= g) (M.keys m)
+  when stale $ writeIORef (ddQLCache dd) $! case mg of
+    Nothing -> M.empty
+    Just g -> M.filterWithKey (\(_, _, g', _, _, _) _ -> g' == g) m
+  case (pdfK, mg) of
+    (Just (_, _, g'), Just g) | g' == g -> pure ()
+    (Just _, _) -> writeIORef (ddQLPdf dd) Nothing
+    (Nothing, _) -> pure ()
+
 -- | A Quick Look job finished: kept in the cache (the newest always; the
 -- least recently used go first past 'maxQLCacheBytes' or eight answers).
 qlArrived :: DirDrv -> QLWant -> QLResult -> Maybe BS.ByteString -> IO ()
@@ -255,6 +282,11 @@ maxMenuResident = 16
 maxThumbCacheBytes :: Int
 maxThumbCacheBytes = 48 * 1024 * 1024
 
+-- | Entries of 'ddThumbs' kept, failures included (a few screenfuls at the
+-- smallest zoom many times over).
+maxThumbCacheEntries :: Int
+maxThumbCacheEntries = 4096
+
 -- | Pictures left uploaded on a kitty terminal (its memory, not ours).
 maxKittyResident :: Int
 maxKittyResident = 600
@@ -276,7 +308,8 @@ boxPx g = let (cw, ch) = grCellPx g in (grIconW g * cw, grIconH g * ch)
 -- the next screenful, that have none yet and are not being made.
 dirThumbWants :: DirDrv -> Editor -> IO [(ThumbKey, FilePath)]
 dirThumbWants dd ed = case edDirView ed of
-  Just dv | edGfxCaps ed -> do
+  -- (the details list shows icons only: plan 0049, section 4b)
+  Just dv | edGfxCaps ed, not (DV.dvDetails dv) -> do
     done <- readIORef (ddThumbs dd)
     flying <- M.elems <$> readIORef (ddInFlight dd)
     let g = dirGrid ed dv
@@ -296,8 +329,11 @@ dirThumbArrived dd k res = do
   t <- tick dd
   modifyIORef' (ddThumbs dd) (evictBytes . M.insert k (res, t))
   where
+    -- by bytes, and by count: a failed thumbnail ('Nothing') weighs no
+    -- bytes, so a folder of files without one would otherwise grow forever
     evictBytes m
-      | sum [ maybe 0 BS.length b | (b, _) <- M.elems m ] <= maxThumbCacheBytes = m
+      | M.size m <= maxThumbCacheEntries
+      , sum [ maybe 0 BS.length b | (b, _) <- M.elems m ] <= maxThumbCacheBytes = m
       | otherwise = case M.toList m of
           [] -> m
           kvs -> let (oldK, _) = foldr1 (\a b -> if snd (snd a) <= snd (snd b) then a else b) kvs
@@ -399,11 +435,14 @@ dirOverlay dd caps ed wiped rectDirty enc = do
               dimBg = if tcKittyGfx caps then Nothing
                       else Just (termRGB (isDarkTheme (resolvedTheme ed)) pal termBg False Default)
           pic00 <- case M.lookup tk thumbs of
-            Just (Just _, _) | not (deIsDir e) -> pure (PicThumb tk)
+            Just (Just _, _) | not (deIsDir e), not (grDetails g) -> pure (PicThumb tk)
             _ -> pure (PicIcon (deKind e) bw bh)
-          -- its git badge (an ignored tile is dimmed instead: 'tlCut')
+          -- its git badge (an ignored tile is dimmed instead: 'tlCut'); the
+          -- details list's 2x1 icon is too small for one, so its badge is a
+          -- letter in the cell beside the icon there, as on a cell terminal
+          -- ('Render.drawDirDetails')
           let pic0 = case gitBadgeOf ed dv e of
-                Just (GitBadge k inside) | k /= GkIgnored ->
+                Just (GitBadge k inside) | k /= GkIgnored, not (grDetails g) ->
                   PicBadge (if inside then Nothing else Just (badgeLetter k))
                            (termRGB (isDarkTheme (resolvedTheme ed)) pal termBg True
                                     (gitBadgeColor (themeFor (resolvedTheme ed)) k))

@@ -73,6 +73,13 @@ module Cmedit.Editor
   , addFolderViewFirst
   , dirPendingResolved
   , dirViewLoaded
+  , dirViewListed
+  , dirViewsToday
+  , newDirViewFor
+  , dirSortStatus
+  , dirSetLayout
+  , dirSortKey
+  , dirTotalsStatus
   , dirViewGo
   , openPathField
   , closePathField
@@ -676,7 +683,7 @@ module Cmedit.Editor
   , validateResizeDimsFor
   ) where
 
-import Data.Char (isAlpha, isAlphaNum, isSpace, isDigit)
+import Data.Char (isAlpha, isAlphaNum, isAsciiUpper, isSpace, isDigit)
 import Data.Foldable (foldl', toList)
 import Data.List (find, findIndex, intercalate, isPrefixOf, isSuffixOf, sortBy)
 import Data.Ord (comparing)
@@ -717,7 +724,7 @@ import qualified Cmedit.PageStrip as St
 import Cmedit.TextBuffer
 import Cmedit.Width (colToDisplay, displayToCol, inputWindow, strCells, takeCells, textCells, wrapLine)
 import Cmedit.ConfigFile
-  ( Config(..), ThemeName(..), PageViewMode(..), PageFit(..), PageDrag(..), defaultConfig, RecentEntry(..)
+  ( Config(..), ThemeName(..), PageViewMode(..), PageFit(..), PageDrag(..), FolderSort(..), FolderLayout(..), defaultConfig, RecentEntry(..)
   , maxRecentEntries, maxHistoryEntries, SessionSummary(..) )
 import Cmedit.Menu
 import Cmedit.Dialog
@@ -1614,10 +1621,11 @@ pruneEntries ed = map (coupleRelabel ed . relabelEntry ed)
     dropFolderView es
       | edGfxCaps ed = dropFollow es
       | otherwise = dropFollow (filter (\case MEItem _ _ MAFolderView -> False; _ -> True) es)
-    -- Follow Terminal Folder only means something with a folder view in front.
+    -- Follow Terminal Folder, and the folder view's order and layout (plan
+    -- 0049, section 4b), only mean something with a folder view in front.
     dropFollow es
       | isJust (edDirView ed) = es
-      | otherwise = filter (\case MEItem _ _ MAFollowTerminal -> False; _ -> True) es
+      | otherwise = filter (\case MEItem _ _ a -> a /= MAFollowTerminal && a `notElem` folderViewActions; _ -> True) es
     -- A read-only table: nothing that writes a cell ('csvReadOnlyDisabled').
     dropCsvReadOnly es
       | csvReadOnly ed = tidySeps (filter (\case MEItem _ _ a -> a `notElem` csvReadOnlyDisabled; _ -> True) es)
@@ -1910,6 +1918,16 @@ relabelEntry ed e = case e of
     MEItem "&Go to Folder\x2026" "Ctrl+L" MAGoToLine
   MEItem _ acc MAFollowTerminal ->
     MEItem (if followTermOn ed then "Fo&llow Terminal Folder: on" else "Fo&llow Terminal Folder: off") acc MAFollowTerminal
+  -- The folder view's order and layout (plan 0049, section 4b): the layout
+  -- row says what it switches to, the order in use its direction.
+  -- (Ctrl+1 / Ctrl+2 reach us only under the kitty keyboard protocol)
+  MEItem _ _ MAFolderLayout | Just dv <- edDirView ed, DV.dvDetails dv ->
+    MEItem "&Grid View" (layoutKey "Ctrl+1") MAFolderLayout
+  MEItem lbl _ MAFolderLayout -> MEItem lbl (layoutKey "Ctrl+2") MAFolderLayout
+  MEItem lbl _ a | Just dv <- edDirView ed, Just k <- folderSortOf a ->
+    MEItem lbl (sortArrow dv k) a
+  MEItem _ acc MAFolderDirsFirst | Just dv <- edDirView ed ->
+    MEItem (if dvDirsFirst dv then "Folders &First: on" else "Folders &First: off") acc MAFolderDirsFirst
   MEItem _ acc MAGoToLine | Just rd <- edRtf ed, Rtf.rtfSectionCount rd > 0 ->
     MEItem "&Go to Chapter\x2026" acc MAGoToLine
   -- One entry, both directions: from the rendered document it offers the
@@ -1935,6 +1953,13 @@ relabelEntry ed e = case e of
     MEItem (T.pack ("The&me: " ++ themeLabel (cfgTheme (edConfig ed)) ++ "\x2026")) acc MAToggleTheme
   _ -> e
   where inPanel = tpFocused (edTerm ed) && termShowing ed
+        layoutKey k = T.pack (layoutKeyFor ed k)
+
+-- | A layout shortcut's label (plan 0049, section 4b): Ctrl+1 and Ctrl+2
+-- are told from 1 and 2 only under the kitty keyboard protocol, so
+-- elsewhere the menus show none (as for Ctrl+Shift+`).
+layoutKeyFor :: Editor -> String -> String
+layoutKeyFor ed k = if edKittyKeys ed then k else ""
 
 -- The Edit menu's line-operation group (hidden outside the plain-text view).
 lineOpActions :: [MenuAction]
@@ -2036,6 +2061,8 @@ runActionCore a ed0 =
      -- Find is its search field; Cut, Copy and Paste are files (plan 0049);
      -- Select All marks every file and folder (never ".."), never the hidden buffer.
      else if a `elem` [MAFind, MACut, MACopy, MAPaste, MASelectAll, MAGoToLine] && isJust (edDirView ed) then dirFindCopy a ed
+     -- Alt+S (Sort by Column) is the folder view's next order (plan 0049, 4b).
+     else if a == MASortColumn && isJust (edDirView ed) then dirSortKey DV.dvCycleSort ed
      else if isJust (edDirView ed) && a `elem` dirViewDisabledActions
        then noEff ed { edStatus = "Not available in the folder view" }
      else if isJust (edPager ed) && a `elem` pagerDisabledFind
@@ -2165,6 +2192,15 @@ runActionCore a ed0 =
        MAToggleExplorer -> toggleExplorer ed
        MAFolderView -> folderViewAction ed
        MAFollowTerminal -> toggleFollowTerm ed
+       MAFolderLayout -> case edDirView ed of
+         Just dv -> dirSetLayout (if DV.dvDetails dv then FolderGrid else FolderDetails) ed
+         Nothing -> noEff ed { edStatus = "Not a folder view" }
+       MAFolderSortReverse -> dirSortKey DV.dvReverseSort ed
+       MAFolderDirsFirst -> dirSortKey DV.dvToggleDirsFirst ed
+       MAFolderSortName -> dirSortKey (DV.dvSortBy' FolderSortName) ed
+       MAFolderSortDate -> dirSortKey (DV.dvSortBy' FolderSortDate) ed
+       MAFolderSortSize -> dirSortKey (DV.dvSortBy' FolderSortSize) ed
+       MAFolderSortType -> dirSortKey (DV.dvSortBy' FolderSortType) ed
        MASwitchFile k ->
          let target = case drop k (allOpenDocs ed) of
                (d : _) -> pushNavIfFar (docPath d) (docCursorPos d) ed
@@ -2265,7 +2301,13 @@ applySettingRow k v ed = case k of
   -- The driver's next frame starts (or stops asking for) the status.
   23 -> let ed1 = upd (\c -> c { cfgFolderGit = on }) ed
         in if on then ed1 else clearGitMarks ed1
-  24 ->                                                  -- master linting switch
+  -- The folder view's layout and order (plan 0049, section 4b): read when a
+  -- folder view opens; views already open keep their own.
+  24 -> upd (\c -> c { cfgFolderLayout = if on then FolderDetails else FolderGrid }) ed
+  25 -> upd (\c -> c { cfgFolderSort = toEnum (max 0 (min 3 v)) }) ed
+  26 -> upd (\c -> c { cfgFolderSortDesc = on }) ed
+  27 -> upd (\c -> c { cfgFolderDirsFirst = on }) ed
+  _ | k == nEditingSettings ->                           -- master linting switch
     let ed1 = upd (\c -> c { cfgLint = on }) ed
     -- Off means no future pass will ever clear diagnostics, so drop them
     -- everywhere now (active doc and zipper) — squiggles must not outlive
@@ -2274,8 +2316,8 @@ applySettingRow k v ed = case k of
        else ed1 { edDiags = []
                 , edBefore = map (\d -> d { docDiags = [] }) (edBefore ed1)
                 , edAfter  = map (\d -> d { docDiags = [] }) (edAfter ed1) }
-  _ | k >= 25, k - 25 < length linters ->                -- one row per linter
-        let lid = linId (linters !! (k - 25))
+  _ | k > nEditingSettings, k - nEditingSettings - 1 < length linters ->  -- one row per linter
+        let lid = linId (linters !! (k - nEditingSettings - 1))
             ed1 = upd (\c -> c { cfgLintOn = setLintOn lid on (cfgLintOn c) }) ed
         -- Turning a linter off immediately drops its squiggles on the active
         -- doc; zipper docs refresh on their next lint pass.
@@ -2764,6 +2806,13 @@ editKey key ed = case key of
   _           -> noEff ed
 
 handleAlt :: Char -> Editor -> (Editor, [Effect])
+-- Alt+Shift+letter arrives as the capital (legacy terminals send ESC and
+-- the capital; 'Input.otherKey' maps kitty's the same way since plan 0049
+-- section 4b). Only the folder view's Alt+Shift+S means something of its
+-- own; every other capital does what its letter does, as kitty's Alt+Shift
+-- combinations did before.
+handleAlt c ed
+  | isAsciiUpper c, not (c == 'S' && isJust (edDirView ed)) = handleAlt (toLower c) ed
 handleAlt c ed = case c of
   'z' -> runAction MAToggleWordWrap ed
   'l' -> runAction MAToggleLineNumbers ed
@@ -2781,6 +2830,9 @@ handleAlt c ed = case c of
       | isSvgFile ed -> runAction MAToggleSvg ed
       | otherwise    -> runAction MAToggleCsv ed
   's' -> runAction MASortColumn ed
+  -- (the folder view's order the other way round; legacy terminals send
+  -- Alt+Shift+S as ESC S, and 'Input.otherKey' maps kitty's the same way)
+  'S' | isJust (edDirView ed) -> runAction MAFolderSortReverse ed
   'j' -> runAction MAJoinLines ed
   '.' -> ensureDirViewLoaded (nextFile ed)
   ',' -> ensureDirViewLoaded (prevFile ed)
@@ -4457,6 +4509,71 @@ runCtxAction act ed = case (edExplorer ed, explorerSelectedNode ed) of
 -- model and its geometry are "Cmedit.DirView"; the document lifecycle is in
 -- "Cmedit.EditorDoc" ('openFolderView', 'dirViewGo', 'dirViewLoaded').
 
+------------------------------------------------------------------------------
+-- The folder view's order, layout and totals (plan 0049, section 4b). The
+-- order and the columns are "Cmedit.DirView"'s; here are the keys, menus
+-- and status that drive them.
+
+-- | The View menu's folder-view rows (pruned elsewhere).
+folderViewActions :: [MenuAction]
+folderViewActions =
+  [ MAFolderLayout, MAFolderSortName, MAFolderSortDate, MAFolderSortSize, MAFolderSortType
+  , MAFolderSortReverse, MAFolderDirsFirst ]
+
+-- | The order a Sort by row picks.
+folderSortOf :: MenuAction -> Maybe FolderSort
+folderSortOf a = case a of
+  MAFolderSortName -> Just FolderSortName
+  MAFolderSortDate -> Just FolderSortDate
+  MAFolderSortSize -> Just FolderSortSize
+  MAFolderSortType -> Just FolderSortType
+  _ -> Nothing
+
+-- | A Sort by row's key hint: the direction of the order in use, nothing
+-- on the others.
+sortArrow :: DirView -> FolderSort -> Text
+sortArrow dv k
+  | dvSortBy dv /= k = ""
+  | dvSortDesc dv = "\x2193"
+  | otherwise = "\x2191"
+
+-- | Change the active folder view's order (a menu row, Alt+S, a column
+-- header) and say what it is now. The selection and the marks stay on
+-- their entries; the selection stays on screen.
+dirSortKey :: (DirView -> DirView) -> Editor -> (Editor, [Effect])
+dirSortKey f ed = case edDirView ed of
+  Nothing -> noEff ed { edStatus = "Not a folder view" }
+  Just dv -> let dv' = f dv
+             in noEff (dirScrollInto ed { edDirView = Just dv', edStatus = T.pack (dirSortStatus dv') })
+
+-- | "Sorted by date modified, newest first (folders first)".
+dirSortStatus :: DirView -> String
+dirSortStatus dv =
+  let dirWord = case (dvSortBy dv, dvSortDesc dv) of
+        (FolderSortDate, d) -> if d then "newest first" else "oldest first"
+        (FolderSortSize, d) -> if d then "largest first" else "smallest first"
+        (_, d) -> if d then "Z to A" else "A to Z"
+      extra | DV.dvSearching dv = " (search results keep their relevance order)"
+            | dvDirsFirst dv = " (folders first)"
+            | otherwise = ""
+  in "Sorted by " ++ DV.sortName (dvSortBy dv) ++ ", " ++ dirWord ++ extra
+
+-- | Switch the active folder view to the grid or the details list (Ctrl+1,
+-- Ctrl+2, the menus), keeping the first entry that showed at the top and
+-- the selection on screen.
+dirSetLayout :: FolderLayout -> Editor -> (Editor, [Effect])
+dirSetLayout l ed = case edDirView ed of
+  Nothing -> noEff ed { edStatus = "Not a folder view" }
+  Just dv
+    | dvLayout dv == l -> noEff ed
+    | otherwise ->
+        let first = dvTop dv * DV.grCols (dirGrid ed dv)
+            dv1 = DV.dvSetLayout l dv
+            dv2 = dv1 { dvTop = first `div` max 1 (DV.grCols (dirGrid ed dv1)) }
+        in noEff (dirScrollInto ed { edDirView = Just dv2
+                                   , edStatus = if l == FolderDetails then "Details view (Ctrl+1 for the grid)"
+                                                else "Grid view (Ctrl+2 for details)" })
+
 -- | Do two @(row, col, width, height)@ cell rectangles overlap?
 rectsOverlap :: (Int, Int, Int, Int) -> (Int, Int, Int, Int) -> Bool
 rectsOverlap (r1, c1, w1, h1) (r2, c2, w2, h2) =
@@ -4509,7 +4626,11 @@ dirTilePixels :: Editor -> (Int, Int, Int, Int) -> Bool
 dirTilePixels ed =
   let !active = dirOverlayActive ed
       !occ    = if active then dirOccluders ed else []
-  in \tileBox -> active && not (any (rectsOverlap tileBox) occ)
+      -- a tile too narrow for its picture box (a sliver of an area) is cells
+      fits = case edDirView ed of
+        Just dv | active -> DV.iconFits (dirGrid ed dv)
+        _ -> const True
+  in \tileBox -> active && fits tileBox && not (any (rectsOverlap tileBox) occ)
 
 -- | Sync the explorer panel to the folder view's focused tile (without taking
 -- keyboard focus). Expands and selects purely when all ancestors under the
@@ -4641,6 +4762,9 @@ handleDirViewKey key dv ed
       KChar ' '       -> quickLookOpen dv ed
       KChar c         -> typeAheadKey c dv ed
       KCtrlChar c | c `elem` ("xcv" :: String) -> dirClipKey c dv ed
+      -- the grid and the details list (plan 0049, section 4b)
+      KCtrlChar '1'    -> dirSetLayout FolderGrid ed
+      KCtrlChar '2'    -> dirSetLayout FolderDetails ed
       KCtrlChar _      -> handleEditKey key ed
       KCtrlShiftChar _ -> handleEditKey key ed
       KAltChar _       -> handleEditKey key ed
@@ -4674,17 +4798,27 @@ quickLookOpen dv ed = case DV.dvSelected dv of
 quickLookClose :: Editor -> Editor
 quickLookClose ed = ed { edQuickLook = Nothing }
 
--- | Keys while Quick Look shows. Space and Esc close it (it is the nearest
+-- | Keys while Quick Look shows. Space (unless a type-ahead is running,
+-- which it continues) and Esc close it (it is the nearest
 -- thing, so its Esc comes before marks, the search and stopping work);
 -- the arrows, Home/End and type-ahead step the selection and the preview
 -- follows ('quickLookStep'); PgUp/PgDn turn a PDF's pages; Enter opens the
 -- file (closing the preview). Any other key closes it and does what it
--- does in the grid.
+-- does in the grid: so Alt+S / Alt+Shift+S (sort) and Ctrl+1 / Ctrl+2 (the
+-- layout, plan 0049 section 4b) close it and act, the same rule as F5,
+-- Ctrl+A or Delete. (The View menu's and the empty area's entries act
+-- under an open panel, as a menu over it leaves it be; the preview keeps
+-- its file, which a re-sort keeps selected.) A key that opens the menu bar
+-- (F10, an Alt+letter menu key) keeps the panel under the menu, as a click
+-- on the bar does. Over the details list the arrows step one row, one entry.
 quickLookKey :: Key -> QuickLook -> DirView -> Editor -> (Editor, [Effect])
 quickLookKey key ql dv ed = case key of
   KMouse me -> quickLookMouse me ql dv ed
   KEsc -> noEff (quickLookClose ed)
-  KChar ' ' -> noEff (quickLookClose ed)
+  -- (a space in the middle of a type-ahead is part of the name, as in the
+  -- grid: plan 0049, sections 4a and 5 together)
+  KChar ' ' | isJust (activeTypeAhead ed) -> step
+            | otherwise -> noEff (quickLookClose ed)
   KEnter -> dirActivate dv (quickLookClose ed)
   KArrow _ m | not (hasAlt m), not (modShift m), not (hasCtrl m) -> step
   KHome m | noMod m -> step
@@ -4693,8 +4827,13 @@ quickLookKey key ql dv ed = case key of
   KPageUp m | noMod m -> page (-1)
   KChar c | c /= ' ' -> step
   KReply _ -> noEff ed
-  _ -> handleDirViewKey key dv (quickLookClose ed)
+  _ -> keepForMenu (handleDirViewKey key dv (quickLookClose ed))
   where
+    -- F10 (or an Alt+letter menu key) opens the menu bar over the panel,
+    -- which stays, as a click on the bar does; everything else closed it.
+    keepForMenu r@(e1, effs)
+      | edFocus e1 == FMenu, edFocus ed /= FMenu = (e1 { edQuickLook = Just ql }, effs)
+      | otherwise = r
     noMod m = not (hasAlt m) && not (modShift m) && not (hasCtrl m)
     -- the grid's own handling moves the selection; Quick Look follows it
     step = handleDirViewKey key dv (quickLookClose ed) `withQL` ql
@@ -4725,25 +4864,6 @@ quickLookMouse me ql dv ed
       let dv' = DV.dvClearMarks (DV.dvMove d dv)
           (e1, effs) = syncExplorerToDir (dirScrollInto ed { edDirView = Just dv' })
       in (e1 { edQuickLook = Just ql }, effs)
-
--- | After every key: Quick Look follows the selection of its folder view
--- (a new tile is previewed from its first page), and closes when that view
--- is no longer in front, the folder changed, the keys went elsewhere (the
--- explorer, the terminal) or nothing is selected. A menu or dialog over it
--- leaves it be.
-quickLookStep :: Editor -> Editor
-quickLookStep ed = case edQuickLook ed of
-  Nothing -> ed
-  Just ql -> case activeQuickLook ed of
-    Just (_, dv)
-      | edFocus ed `elem` [FEdit, FMenu, FDialog]
-      , isNothing (dvPathField dv)
-      , maybe True (not . dsFocus) (dvSearch dv)
-      , dvLoaded dv
-      , Just e <- DV.dvSelected dv ->
-          if dePath e == dePath (qlEntry ql) && deSize e == deSize (qlEntry ql) then ed
-          else ed { edQuickLook = Just (QL.qlRetarget e ql) }
-    _ -> ed { edQuickLook = Nothing }
 
 -- | Driver callback: the preview for request @w@ was made.
 quickLookLanded :: QLResult -> Editor -> Editor
@@ -5214,6 +5334,8 @@ dirSearchKey key ds dv ed = case key of
   KCtrlChar 'c'   -> (ed, [EffCopy (DV.dvQuery dv)])
   KCtrlChar 'x'   -> (dirScrollInto ed { edDirView = Just (DV.dvSearchEdit (const (S.mkField "")) dv) }, [EffCopy (DV.dvQuery dv)])
   KCtrlChar 'a'   -> noEff ed
+  KCtrlChar '1'   -> dirSetLayout FolderGrid ed
+  KCtrlChar '2'   -> dirSetLayout FolderDetails ed
   KCtrlChar _      -> handleEditKey key ed
   KCtrlShiftChar _ -> handleEditKey key ed
   KAltChar _       -> handleEditKey key ed
@@ -5269,6 +5391,13 @@ dirViewMouse me dv ed
   -- A press anywhere else closes the path field (and does what it does).
   | Just _ <- dvPathField dv, meButton me `elem` [MBLeft, MBRight] =
       dirViewMouse me (dv { dvPathField = Nothing }) (closePathField ed)
+  -- The details list's column headers sort (plan 0049, section 4b): another
+  -- column in its natural direction, the same one reversed.
+  | DV.grDetails g, meRow me == DV.detailsHeaderRow g, meButton me == MBLeft =
+      case DV.detailColAt (DV.detailColsFor dv g) (meCol me) >>= DV.colSort of
+        Just k | DV.dvSearching dv -> noEff (unsearch ed) { edStatus = "Search results keep their relevance order" }
+               | otherwise -> dirSortKey (DV.dvSortBy' k) (unsearch ed)
+        Nothing -> noEff (unsearch ed)
   | meRow me < DV.grTop g = noEff (unsearch ed)
   | Just i <- DV.tileAt g (dvTop dv) (DV.dvShownCount dv) (meRow me, meCol me) =
       let dv0 = unfocus dv
@@ -5388,7 +5517,7 @@ dirCtxEntries ed dv onTile
           , CtxItem (if dvShowHidden dv then "Hide Hidden Files" else "Show Hidden Files") "." CxToggleHidden
           , CtxItem "Search in Folder\x2026" "/" CxSearchFolder
           , CtxItem "Go to Folder\x2026" "Ctrl+L" (CxAction MAGoToLine)
-          , CtxSep ] ++ xferGroup ed False (Just "Upload Here\x2026") ++
+          , CtxSep ] ++ viewItems ++ xferGroup ed False (Just "Upload Here\x2026") ++
           [ CtxItem "Copy Path" "" CxCopyPath ] ++ termItems True
   where
     -- (plan 0049, section 3) a terminal in this folder (or the tile's), and
@@ -5414,6 +5543,16 @@ dirCtxEntries ed dv onTile
     -- shortcut is shown only when the terminal speaks it.
     newItems = [ CtxItem "New File" "Ins" CxNewFile
                , CtxItem "New Folder" (if edKittyKeys ed then "Ctrl+Shift+N" else "") CxNewFolder ]
+    -- (plan 0049, section 4b; no submenus: a flat group, the order in use
+    -- showing its direction, picking it again reverses it)
+    viewItems =
+      [ if DV.dvDetails dv then CtxItem "Grid View" (T.pack (layoutKeyFor ed "Ctrl+1")) (CxAction MAFolderLayout)
+                           else CtxItem "Details View" (T.pack (layoutKeyFor ed "Ctrl+2")) (CxAction MAFolderLayout) ]
+      ++ [ CtxItem ("Sort by " <> l) (sortArrow dv k) (CxAction a)
+         | (l, k, a) <- [ ("Name", FolderSortName, MAFolderSortName), ("Date Modified", FolderSortDate, MAFolderSortDate)
+                        , ("Size", FolderSortSize, MAFolderSortSize), ("Type", FolderSortType, MAFolderSortType) ] ]
+      ++ [ CtxItem "Folders First" (if dvDirsFirst dv then "on" else "off") (CxAction MAFolderDirsFirst)
+         , CtxSep ]
 
 ------------------------------------------------------------------------------
 -- File transfer over the tty (kitty's OSC 5113, plan 0050). The sessions run
@@ -5533,6 +5672,7 @@ dirCtxAtSel :: DirView -> Editor -> Editor
 dirCtxAtSel dv ed =
   let g = dirGrid ed dv
   in case DV.tileRect g (dvTop dv) (dvSel dv) of
+       Just (r, c, _, _) | DV.grDetails g -> openDirCtxMenu r (c + 6) True ed
        Just (r, c, w, h) -> openDirCtxMenu (r + h - 2) (c + w `div` 2) True ed
        Nothing -> let lo = computeLayout ed in openDirCtxMenu (loTextTop lo + 2) (loTextLeft lo + 2) False ed
 
@@ -6199,6 +6339,9 @@ sidebarDragMove me ed
                             , edExpCollapsed = False }
 
 handleSearchKey :: Key -> Editor -> (Editor, [Effect])
+-- (Alt+Shift+letter arrives as the capital, from kitty as from legacy
+-- terminals: the panel's toggles answer it as before)
+handleSearchKey (KAltChar c) ed | isAsciiUpper c = handleSearchKey (KAltChar (toLower c)) ed
 handleSearchKey key ed = case edSearch ed of
   Nothing -> noEff ed { edFocus = FEdit }
   Just ss ->

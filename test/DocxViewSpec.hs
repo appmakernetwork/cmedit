@@ -155,7 +155,7 @@ configTests check = do
     (cfgDocxView (edConfig (applySettingRow 18 1 e0)) == PageViewPage
      && cfgDocxView (edConfig (applySettingRow 18 0 e0)) == PageViewAuto
      && cfgDocxView (edConfig (applySettingRow 18 2 e0)) == PageViewReflow)
-  check "the lint rows moved past it, folder view, folder font, follow terminal and git status (nEditingSettings is 24)" (nEditingSettings == 24)
+  check "the lint rows moved past it, folder view, folder font, follow terminal, git status and the folder order rows (nEditingSettings is 28)" (nEditingSettings == 28)
   check "the Settings row 20 sets folder-view"
     (not (cfgFolderView (edConfig (applySettingRow 20 0 e0))) && cfgFolderView (edConfig (applySettingRow 20 1 e0)))
   check "the Settings row 21 sets folder-font (terminal, CMeDit Fine)"
@@ -166,8 +166,8 @@ configTests check = do
   check "the Settings row 23 sets folder-git (on by default)"
     (cfgFolderGit (edConfig e0) && not (cfgFolderGit (edConfig (applySettingRow 23 0 e0)))
      && cfgFolderGit (edConfig (applySettingRow 23 1 e0)))
-  check "the Settings row 24 is the linting master"
-    (not (cfgLint (edConfig (applySettingRow 24 0 e0))) && cfgLint (edConfig (applySettingRow 24 1 e0)))
+  check "the Settings row 28 is the linting master"
+    (not (cfgLint (edConfig (applySettingRow 28 0 e0))) && cfgLint (edConfig (applySettingRow 28 1 e0)))
 
 installTests :: (String -> Bool -> IO ()) -> IO ()
 installTests check = do

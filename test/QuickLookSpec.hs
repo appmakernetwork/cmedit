@@ -18,14 +18,16 @@ import qualified Data.ByteString as BS
 import qualified Data.ByteString.Builder as B
 import qualified Data.ByteString.Char8 as BC
 import qualified Data.ByteString.Lazy as BL
-import Data.IORef (readIORef)
-import Data.List (isInfixOf)
+import Data.IORef (newIORef, readIORef)
+import Data.List (isInfixOf, isPrefixOf)
+import Control.Monad (forM_)
 import Data.Maybe (isJust, isNothing)
 import qualified Data.Set as S
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 import Data.Word (Word8)
-import Control.Exception (finally)
+import Data.Time (UTCTime(..), fromGregorian)
+import Control.Exception (SomeException, finally, try)
 import System.Directory (createDirectoryIfMissing, removeDirectoryRecursive, getTemporaryDirectory)
 import System.FilePath ((</>))
 import System.Posix.Files (createNamedPipe)
@@ -35,11 +37,13 @@ import System.Timeout (timeout)
 import Cmedit.App (previewEnvFor)
 import Cmedit.Caps (TermCaps(..), defaultCaps)
 import Cmedit.ConfigFile (defaultConfig)
-import Cmedit.DirOverlay (DirDrv(..), newDirDrv, dirOverlay, qlArrived, qlCached, qlFirstId)
+import Cmedit.DirOverlay (DirDrv(..), newDirDrv, dirOverlay, dirThumbWants, dirThumbArrived, qlArrived, qlCached, qlFirstId, qlSession, maxThumbCacheEntries)
 import Cmedit.DirView (DirEntry(..))
 import qualified Cmedit.DirView as DV
 import Cmedit.Editor
 import Cmedit.EditorState (CtxMenu(..), CtxEntry(..), CtxAction(..), Hint(..), hintItems)
+import Cmedit.Menu (MenuAction(..))
+import qualified Data.Map.Strict as M
 import Cmedit.Epub (epubCoverHref, firstImageHref)
 import Cmedit.FineFont (renderMiniPage, miniPageRows)
 import qualified Cmedit.FontProvider as FP
@@ -51,6 +55,7 @@ import Cmedit.QuickLook
 import Cmedit.Render (Screen(..), renderEditor)
 import Cmedit.Thumb (Thumb(..))
 import Cmedit.Types
+import Cmedit.TextBuffer (LoadResult(..), emptyLoadResult, fromText)
 
 quickLookSpec :: (String -> Bool -> IO ()) -> IO ()
 quickLookSpec check = do
@@ -63,6 +68,7 @@ quickLookSpec check = do
   overlayTests check
   lookupTests check
   loaderTests check
+  detailsTests check
 
 ------------------------------------------------------------------------------
 -- Fixtures
@@ -76,8 +82,10 @@ listing =
   , ("/w/proj/paper.pdf", False, Just 50000)
   ]
 
+-- (a terminal that answered the kitty keyboard query, so Ctrl+1 and Ctrl+2
+-- arrive and their hints and menu labels show)
 gfxEd :: Editor
-gfxEd = setCellPx (10, 20) (setGfxCaps True False False (newEditor (40, 120) defaultConfig))
+gfxEd = (setCellPx (10, 20) (setGfxCaps True False False (newEditor (40, 120) defaultConfig))) { edKittyKeys = True }
 
 withView :: Editor
 withView =
@@ -110,7 +118,7 @@ click :: MouseButton -> (Int, Int) -> MouseEvent
 click b (r, c) = MouseEvent b c r True False noMods 1 Nothing
 
 entry :: FilePath -> Bool -> Maybe Integer -> IconKind -> DirEntry
-entry p d s k = DirEntry (T.pack (reverse (takeWhile (/= '/') (reverse p)))) p d False s k (T.pack p)
+entry p d s k = DirEntry (T.pack (reverse (takeWhile (/= '/') (reverse p)))) p d False s k (T.pack p) Nothing 0
 
 ------------------------------------------------------------------------------
 -- Kinds
@@ -208,10 +216,20 @@ textTests check = do
   check "ql header: a folder has no size"
     (snd (qlHeader (entry "/w/src" True Nothing IkFolder) QKFolder Nothing) == "Folder")
   check "ql footer: position, paging only with pages, the keys"
-    (let (l, rr) = qlFooter 2 9 QKPdf (Just 4) 2
-         (_, r1) = qlFooter 0 1 QKText Nothing 1
+    (let (l, rr) = qlFooter False 2 9 QKPdf (Just 4) 2
+         (_, r1) = qlFooter False 0 1 QKText Nothing 1
      in l == "3 of 9" && "page 2 of 4" `T.isInfixOf` rr && "Space Close" `T.isInfixOf` rr
         && not ("PgUp" `T.isInfixOf` r1))
+  -- plan 0049, 4a with 4b: the listing's date until the answer lands; the
+  -- details list names the up and down arrows
+  check "ql header: before the answer, the listing's date in the status bar's format"
+    (let e' = e { deMtime = Just (UTCTime (fromGregorian 2026 1 2) 11040), deTzMin = 60 }
+     in snd (qlHeader e' QKImage Nothing) == "2.0 KB \x00b7 2026-01-02 04:04 \x00b7 Image"
+        && snd (qlHeader e' QKImage (Just r)) == "2.0 KB \x00b7 2026-01-02 03:04 \x00b7 JPEG \x00b7 4000 \x00d7 3000")
+  check "ql footer: the grid names left/right, the details list up/down"
+    (let (_, g) = qlFooter False 0 3 QKText Nothing 1
+         (_, d) = qlFooter True 0 3 QKText Nothing 1
+     in "\x2190\x2192 Previous/Next" `T.isInfixOf` g && "\x2191\x2193 Previous/Next" `T.isInfixOf` d)
   check "ql text: a NUL means binary"
     (isNothing (textPreviewLines 10 "ab\0cd"))
   check "ql text: BOM and CR go, controls show as U+FFFD, tabs stay, lines are capped"
@@ -269,6 +287,28 @@ hubTests check = do
   check "ql hub: each Space starts a new session"
     (let again = presses [space, space] ql1
      in fmap (qlGen . fst) (activeQuickLook again) > fmap (qlGen . fst) (activeQuickLook ql1))
+  -- F10 (and an Alt+letter menu key) opens the menus over the panel,
+  -- which stays (review of section 4); Esc from the menu leaves it showing.
+  let f10 = pressE (KFn 10 noMods) ql1
+  check "ql hub: F10 opens the menu bar and keeps Quick Look"
+    (edFocus f10 == FMenu && isJust (activeQuickLook f10) && qlName f10 == Just "main.hs")
+  check "ql hub: closing the menu again finds the panel still up"
+    (let back = pressE KEsc f10 in edFocus back == FEdit && isJust (activeQuickLook back))
+  check "ql hub: an Alt+letter menu key keeps it too"
+    (let m = pressE (KAltChar 'f') ql1 in edFocus m == FMenu && isJust (activeQuickLook m))
+  check "ql hub: Shift+F10 (the context menu) still closes it"
+    (isNothing (activeQuickLook (pressE (KFn 10 (noMods { modShift = True })) ql1)))
+  -- Any change of the active document closes it, driver-side installs
+  -- included, so it never comes back with its folder view.
+  let loaded = setLoadedNew "/w/other.txt" (emptyLoadResult { lrBuffer = fromText "x" }) ql1
+      back = switchToFile 0 loaded
+  check "ql hub: a document installed by the driver closes Quick Look"
+    (isNothing (edQuickLook loaded))
+  check "ql hub: switching back to the folder view does not bring it back"
+    (isJust (edDirView back) && isNothing (edQuickLook back) && isNothing (activeQuickLook back))
+  check "ql hub: switching documents closes it"
+    (let nw = fst (runAction MANew ql1) in isNothing (edQuickLook nw)
+       && isNothing (edQuickLook (switchToFile 0 (switchToFile 1 (pressE space (switchToFile 0 nw))))))
   -- Esc order: Quick Look before the marks.
   let marked = pressE (KArrow DRight (noMods { modShift = True })) onMain
       marks ed = maybe S.empty dvMarks (edDirView ed)
@@ -418,6 +458,14 @@ overlayTests check = do
   (o5, _) <- dirOverlay dd2 kit offView False (const False) enc
   check "ql overlay: leaving the folder view with Quick Look closed frees its image"
     (maybe False (\(_, i) -> ("a=d,d=I,q=2,i=" ++ show i) `isInfixOf` out o5) k4)
+  -- Failed thumbnails weigh no bytes: the cache is capped by count too.
+  ddf <- newDirDrv
+  forM_ [1 .. maxThumbCacheEntries + 50] $ \i ->
+    dirThumbArrived ddf ("/x/f" ++ show i, 1, 10, 10) Nothing
+  nf <- M.size <$> readIORef (ddThumbs ddf)
+  newest <- M.member ("/x/f" ++ show (maxThumbCacheEntries + 50), 1, 10, 10) <$> readIORef (ddThumbs ddf)
+  check "thumb cache: failures are evicted by count, the oldest first"
+    (nf == maxThumbCacheEntries && newest)
   -- sixel: painted, then its rectangle is damage on close.
   dd3 <- newDirDrv
   qlArrived dd3 w r (Just px)
@@ -502,7 +550,11 @@ pngOf w h =
 
 -- A PDF of n pages, each a filled rectangle (no fonts needed).
 pdfOf :: Int -> BS.ByteString
-pdfOf n = BC.pack (concat
+pdfOf n = pdfWith n "1 0 0 rg 100 100 300 500 re f"
+
+-- | @n@ pages, each drawing @body@.
+pdfWith :: Int -> String -> BS.ByteString
+pdfWith n body = BC.pack (concat
   ([ "%PDF-1.4\n"
    , "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n"
    , "2 0 obj\n<< /Type /Pages /Kids [" ++ unwords [ show (10 + 2 * k) ++ " 0 R" | k <- [0 .. n - 1] ]
@@ -512,7 +564,6 @@ pdfOf n = BC.pack (concat
                , show (11 + 2 * k) ++ " 0 obj\n<< /Length " ++ show (length body) ++ " >>\nstream\n" ++ body ++ "\nendstream\nendobj\n" ]
              | k <- [0 .. n - 1] ]
    ++ [ "trailer\n<< /Root 1 0 R >>\n%%EOF\n" ]))
-  where body = "1 0 0 rg 100 100 300 500 re f"
 
 docxOf :: BS.ByteString
 docxOf = zipOf
@@ -654,3 +705,238 @@ loaderTests check = do
     lmissing <- load (dir </> "gone.txt") QKText IkText
     check "ql load: a file that went away says so, no exception"
       (case lmissing of Just (r, _) | QBError _ <- qrBody r -> True; _ -> False)
+    check "ql load: the error is friendly: no path, no raw exception"
+      (case lmissing of
+         Just (r, _) | QBError m0 <- qrBody r, let m = T.unpack m0 -> not (dir `isInfixOf` m) && not ("openFile" `isInfixOf` m) && not ("gone.txt" `isInfixOf` m)
+         _ -> False)
+    fe <- try (BS.readFile (dir </> "missing" </> "x.bin")) :: IO (Either SomeException BS.ByteString)
+    check "friendlyIOError: names the trouble, never the path"
+      (case fe of
+         Left e -> friendlyIOError e == "the file is no longer there" && not (dir `isInfixOf` friendlyIOError e)
+         Right _ -> False)
+    -- Budgets (review of section 4): a thumbnail, and Quick Look, stop on
+    -- a page past their command, token or byte caps and fall back.
+    many <- write "many.pdf" (pdfWith 2 (concat (replicate 200000 "0 0 1 1 re f ")))
+    tm <- thumb many
+    check "pdf limits: a thumbnail of a page past its command cap keeps the icon" (isLeftR tm)
+    let tiny = thumbPdfLimits { plCmds = 10 }
+    rc <- bounded (pdfPageScene env tiny Nothing many 1)
+    check "pdf limits: a page cut short by the cap is too complex, not half a picture"
+      (case rc of Just (Left m) -> "too complex" `isInfixOf` m; _ -> False)
+    rb <- bounded (pdfPageScene env thumbPdfLimits { plFileBytes = 100 } Nothing pdf 1)
+    check "pdf limits: a file over the byte cap is not read" (case rb of Just (Left _) -> True; _ -> False)
+    lmany <- load many QKPdf IkPdf
+    check "pdf limits: Quick Look of a page past its cap says so"
+      (case lmany of Just (r, Nothing) | QBError m <- qrBody r -> "too complex" `T.isInfixOf` m; _ -> False)
+    rok <- bounded (pdfPageScene env qlPdfLimits Nothing pdf 1)
+    check "pdf limits: an ordinary page is well inside them" (case rok of Just (Right (_, 2)) -> True; _ -> False)
+    -- The parsed document is kept for the session, keyed by path, size and
+    -- session, and let go for another.
+    keep <- newIORef Nothing
+    let kenv = env { pePdfKeep = Just keep }
+    kp <- write "kept.pdf" (pdfOf 2)
+    r1 <- bounded (pdfPageScene kenv qlPdfLimits (Just 7) kp 1)
+    k1 <- fmap fst <$> readIORef keep
+    check "pdf keep: the session's document is kept"
+      (case r1 of Just (Right _) -> k1 == Just (kp, toInteger (BS.length (pdfOf 2)), 7); _ -> False)
+    -- the same size, now unreadable: a page turn in the session does not re-read it
+    _ <- write "kept.pdf" (BS.replicate (BS.length (pdfOf 2)) 32)
+    r2 <- bounded (pdfPageScene kenv qlPdfLimits (Just 7) kp 2)
+    check "pdf keep: a page turn in the session uses the parsed document"
+      (case r2 of Just (Right (_, 2)) -> True; _ -> False)
+    r3 <- bounded (pdfPageScene kenv qlPdfLimits (Just 8) kp 1)
+    k3 <- readIORef keep
+    check "pdf keep: another session reads the file again (and drops the old one)"
+      (case r3 of Just (Left _) -> isNothing k3; _ -> False)
+    -- The driver's session upkeep: answers and the document go with the panel.
+    dd <- newDirDrv
+    let wq g = QLWant pdf QKPdf IkPdf Nothing g 1 (800, 600) (80, 30) (10, 20)
+        res g = QLResult (wq g) (QBPicture 4 4) [] Nothing Nothing Nothing
+    qlArrived dd (wq 3) (res 3) (Just (BS.replicate 64 1))
+    qlArrived dd (wq 4) (res 4) (Just (BS.replicate 64 1))
+    _ <- bounded (pdfPageScene env { pePdfKeep = Just (ddQLPdf dd) } qlPdfLimits (Just 4) pdf 1)
+    qlSession dd (Just 4)
+    c4 <- readIORef (ddQLCache dd)
+    p4 <- readIORef (ddQLPdf dd)
+    check "ql session: the current session's answers and document stay, earlier ones go"
+      (M.size c4 == 1 && isJust p4)
+    qlSession dd Nothing
+    c0 <- readIORef (ddQLCache dd)
+    p0 <- readIORef (ddQLPdf dd)
+    check "ql session: closing the panel empties the cache and drops the document"
+      (M.null c0 && isNothing p0)
+
+------------------------------------------------------------------------------
+-- Quick Look with sorting and the details list (plan 0049, 4a with 4b)
+
+ctrl :: Char -> Key
+ctrl = KCtrlChar
+
+-- The listing with dates, as the driver reads it.
+datedView :: Editor
+datedView =
+  let (ed1, _) = openFolderView "/w/proj" gfxEd
+      t d = Just (UTCTime (fromGregorian 2026 12 d) 36000)
+      items = [ DV.ListItem p d sz (t (fromIntegral (5 + length p `mod` 4))) 0 | (p, d, sz) <- listing ]
+  in dirViewListed "/w/proj" (Just (fromGregorian 2026 12 10)) items ed1
+
+detailsTests :: (String -> Bool -> IO ()) -> IO ()
+detailsTests check = do
+  -- (the order is natural and case-insensitive: .., src, main.hs,
+  -- paper.pdf, photo.JPG, README.md)
+  let det = pressE (ctrl '2') (selectByName "main.hs" datedView)
+      dvOf ed = maybe (error "no view") id (edDirView ed)
+      isDet ed = maybe False DV.dvDetails (edDirView ed)
+      ql1 = pressE space det
+  check "ql details: Ctrl+2, then Space previews the selected row"
+    (isDet det && qlName ql1 == Just "main.hs" && isJust (quickLookWant ql1))
+  let down = pressE (KArrow DDown noMods) ql1
+      up = pressE (KArrow DUp noMods) down
+  check "ql details: Down and Up step one row and the preview follows"
+    (isJust (activeQuickLook down) && qlName down == selName down
+     && fmap dvSel (edDirView down) == fmap ((+ 1) . dvSel) (edDirView ql1)
+     && qlName down == Just "paper.pdf" && qlName up == Just "main.hs")
+  check "ql details: the panel covers the column headers and every row"
+    (let g = quickLookGeom ql1
+         gr = dirGrid ql1 (dvOf ql1)
+     in qgRow g <= DV.detailsHeaderRow gr
+        && all (\(_, _, box) -> not (dirTilePixels ql1 box)) (DV.visibleTiles gr (dvOf ql1)))
+  check "ql details: Esc closes it and the rows are pictures again, still a list"
+    (let c = pressE KEsc ql1; gr = dirGrid c (dvOf c)
+     in isNothing (activeQuickLook c) && isDet c
+        && all (\(_, _, box) -> dirTilePixels c box) (DV.visibleTiles gr (dvOf c)))
+  check "ql details: a click on a column header under the panel does not sort"
+    (let gr = dirGrid ql1 (dvOf ql1)
+         hr = DV.detailsHeaderRow gr
+         c = pressE (KMouse (click MBLeft (hr, DV.grLeft gr + 30))) ql1
+     in fmap dvSortBy (edDirView c) == fmap dvSortBy (edDirView ql1))
+  -- Esc order in the list: Quick Look, then the marks.
+  let marked = pressE (KArrow DDown (noMods { modShift = True })) det
+      qlm = pressE space marked
+      e1 = pressE KEsc qlm
+  check "ql details: Esc closes Quick Look before the marks"
+    (dvMarkCount' marked == 2 && isNothing (activeQuickLook e1) && dvMarkCount' e1 == 2
+     && dvMarkCount' (pressE KEsc e1) == 0)
+  -- The keys that change the view close the panel and act.
+  let g1 = pressE (ctrl '1') ql1
+      ql2 = pressE space (selectByName "main.hs" datedView)
+      d2 = pressE (ctrl '2') ql2
+      sorted = pressE (KAltChar 's') ql2
+      rev = pressE (KAltChar 'S') ql2
+  check "ql keys: Ctrl+1 closes Quick Look and shows the grid"
+    (isNothing (edQuickLook g1) && not (isDet g1))
+  check "ql keys: Ctrl+2 closes Quick Look and shows the list"
+    (isJust (activeQuickLook ql2) && isNothing (edQuickLook d2) && isDet d2)
+  check "ql keys: Alt+S closes Quick Look and sorts, keeping the selection"
+    (isNothing (edQuickLook sorted) && fmap dvSortBy (edDirView sorted) /= fmap dvSortBy (edDirView ql2)
+     && selName sorted == Just "main.hs")
+  check "ql keys: Alt+Shift+S closes Quick Look and reverses"
+    (isNothing (edQuickLook rev) && fmap dvSortDesc (edDirView rev) /= fmap dvSortDesc (edDirView ql2)
+     && selName rev == Just "main.hs")
+  -- A menu acts under the panel; the preview follows the path, not the index.
+  let bySize = fst (runAction MAFolderSortSize ql2)
+  check "ql menus: sorting from the menu leaves Quick Look on the same file"
+    (isJust (activeQuickLook bySize) && qlName bySize == Just "main.hs" && selName bySize == Just "main.hs"
+     && fmap dvSel (edDirView bySize) /= fmap dvSel (edDirView ql2)
+     && fmap qlGen (fst <$> activeQuickLook bySize) == fmap qlGen (fst <$> activeQuickLook ql2))
+  let toList' = fst (runAction MAFolderLayout ql2)
+  check "ql menus: the layout from the menu switches under the panel"
+    (isDet toList' && qlName toList' == Just "main.hs")
+  -- A re-list while it shows (the freshness poll, a finished copy).
+  let relisted = dirViewListed "/w/proj" Nothing
+                   (DV.ListItem "/w/proj/aaa.txt" False (Just 1) Nothing 0
+                    : [ DV.ListItem p d sz Nothing 0 | (p, d, sz) <- listing ]) ql2
+      gone = dirViewListed "/w/proj" Nothing
+               [ DV.ListItem p d sz Nothing 0 | (p, d, sz) <- listing, p /= "/w/proj/main.hs" ] ql2
+  check "ql re-list: a new entry before it keeps the preview on its file"
+    (qlName relisted == Just "main.hs" && selName relisted == Just "main.hs"
+     && fmap dvSel (edDirView relisted) /= fmap dvSel (edDirView ql2))
+  check "ql re-list: when its file has gone the preview follows the selection"
+    (isJust (activeQuickLook gone) && qlName gone == selName gone && qlName gone /= Just "main.hs")
+  -- Hints.
+  let hintsOf ed = [ (hintKey h, hintLabel h) | h <- hintItems ed ]
+      shownAt w ed = [ (hintKey h, hintLabel h) | (_, _, h) <- hintLayout w (hintItems ed) ]
+  check "ql hints: the details list names Up and Down, the grid Left and Right"
+    (("\x2191", "Prev") `elem` hintsOf ql1 && ("\x2193", "Next") `elem` hintsOf ql1
+     && ("\x2190", "Prev") `elem` hintsOf ql2 && ("\x2192", "Next") `elem` hintsOf ql2)
+  check "ql hints: a 120-cell row shows Space QuickLook with A+S Sort and ^2 Details"
+    (all (`elem` shownAt 120 datedView) [("Space", "QuickLook"), ("A+S", "Sort"), ("^2", "Details")]
+     && all (`elem` shownAt 120 det) [("Space", "QuickLook"), ("A+S", "Sort"), ("^1", "Grid")])
+  check "ql footer: over the list it names the up and down arrows"
+    (let cols = snd (edSize ql1); g = quickLookGeom ql1; fr = qgRow g + qgH g - 1
+         row = [ cellChar (scrCells (renderEditor ql1) A.! (fr * cols + c)) | c <- [0 .. cols - 1] ]
+     in "\x2191\x2193 Previous/Next" `isInfixOf` row)
+  -- The status bar is the view's own while it shows (the file's facts).
+  check "ql status: the right-hand side is the same with Quick Look open"
+    (fst (statusRightInfo ql1) == fst (statusRightInfo det)
+     && "2026-12" `isInfixOf` fst (statusRightInfo ql1))
+  check "ql header: the listing's date before the answer"
+    ("2026-12-" `isInfixOf` T.unpack (snd (qlHeader (qlEntry (maybe (error "ql") fst (activeQuickLook ql1)))
+                                                     QKText Nothing)))
+  -- Pixels: no thumbnails in the list; switching leaves nothing behind.
+  let kit = defaultCaps { tcKittyGfx = True }
+      six = defaultCaps { tcSixel = True }
+      enc _ _ _ = pure (KpRaw BS.empty)
+      out = maybe "" (BC.unpack . BL.toStrict . B.toLazyByteString)
+      grid0 = selectByName "README.md" datedView
+  dd <- newDirDrv
+  wantsG <- dirThumbWants dd grid0
+  wantsD <- dirThumbWants dd det
+  check "ql pixels: the grid asks for document thumbnails, the list for none"
+    (any ((== "/w/proj/paper.pdf") . snd) wantsG && any ((== "/w/proj/README.md") . snd) wantsG && null wantsD)
+  forM_ wantsG $ \(k@(_, _, bw, bh), _) -> dirThumbArrived dd k (Just (BS.replicate (bw * bh * 4) 255))
+  _ <- dirOverlay dd kit grid0 False (const False) enc
+  placed0 <- readIORef (ddPlaced dd)
+  kit0 <- readIORef (ddKitty dd)
+  (oD, _) <- dirOverlay dd kit det False (const False) enc
+  placedD <- readIORef (ddPlaced dd)
+  kitD <- readIORef (ddKitty dd)
+  let picOf m iid = [ show pic | (pic, (i, _)) <- M.toList m, i == iid ]
+  let idsD = [ iid | (iid, _, _) <- M.elems placedD ]
+      idsG = [ iid | (iid, _, _) <- M.elems placed0 ]
+      stale = [ (slot, iid) | (slot, (iid, _, _)) <- M.toList placed0
+                            , maybe True (\(ni, _, _) -> ni /= iid) (M.lookup slot placedD) ]
+  check "ql pixels (kitty): the list places only one-row icons"
+    (not (M.null placedD) && all (\(_, _, wh) -> wh == (2, 1)) (M.elems placedD) && length idsG > length idsD)
+  check "ql pixels (kitty): the grid shows document thumbnails, the list only icons"
+    (any (any ("PicThumb" `isInfixOf`) . picOf kit0) idsG
+     && all (all ("PicIcon" `isPrefixOf`) . picOf kitD) idsD)
+  check "ql pixels (kitty): every grid placement the list does not reuse is deleted"
+    (not (null stale) && all (\(slot, iid) -> ("a=d,d=i,q=2,i=" ++ show iid ++ ",p=" ++ show slot) `isInfixOf` out oD) stale)
+  -- Quick Look over the list on kitty: the rows are unplaced, the picture placed.
+  let wq = maybe (error "no request") id (quickLookWant ql1)
+      rq = QLResult wq (QBPicture 40 20) [] Nothing Nothing Nothing
+      qlPic = quickLookLanded rq ql1
+  qlArrived dd wq rq (Just (BS.replicate (40 * 20 * 4) 200))
+  (oQ, _) <- dirOverlay dd kit qlPic False (const False) enc
+  placedQ <- readIORef (ddPlaced dd)
+  qk <- readIORef (ddQLKitty dd)
+  check "ql pixels (kitty): over the list the rows are unplaced and the preview placed"
+    (M.null placedQ && isJust qk
+     && all (\(slot, (iid, _, _)) -> ("a=d,d=i,q=2,i=" ++ show iid ++ ",p=" ++ show slot) `isInfixOf` out oQ) (M.toList placedD))
+  (oC, _) <- dirOverlay dd kit (pressE KEsc qlPic) False (const False) enc
+  placedC <- readIORef (ddPlaced dd)
+  check "ql pixels (kitty): closing frees the preview and places the one-row icons again"
+    (maybe False (\(_, i) -> ("a=d,d=I,q=2,i=" ++ show i) `isInfixOf` out oC) qk
+     && M.keys placedC == M.keys placedD && all (\(_, _, wh) -> wh == (2, 1)) (M.elems placedC))
+  -- sixel: the grid's boxes are damage when the list replaces them, and
+  -- Quick Look's rect when it closes over the list.
+  ds <- newDirDrv
+  forM_ wantsG $ \(k@(_, _, bw, bh), _) -> dirThumbArrived ds k (Just (BS.replicate (bw * bh * 4) 255))
+  _ <- dirOverlay ds six grid0 False (const False) enc
+  sixG <- readIORef (ddSixel ds)
+  (_, dmgD) <- dirOverlay ds six det False (const False) enc
+  sixD <- readIORef (ddSixel ds)
+  check "ql pixels (sixel): every grid box is damage when the list comes"
+    (not (M.null sixG) && all (\(_, _, b) -> b `elem` dmgD) (M.elems sixG)
+     && all (\(_, _, (_, _, w, h)) -> (w, h) == (2, 1)) (M.elems sixD))
+  qlArrived ds wq rq (Just (BS.replicate (40 * 20 * 4) 200))
+  (_, dmgQ) <- dirOverlay ds six qlPic False (const False) enc
+  sq <- readIORef (ddQLSixel ds)
+  (_, dmgC) <- dirOverlay ds six (pressE KEsc qlPic) False (const False) enc
+  sixC <- readIORef (ddSixel ds)
+  check "ql pixels (sixel): over the list the rows go as damage, closing returns the preview's rect"
+    (all (\(_, _, b) -> b `elem` dmgQ) (M.elems sixD)
+     && maybe False (\(_, r) -> r `elem` dmgC) sq && M.keys sixC == M.keys sixD)
+  where
+    dvMarkCount' ed = maybe 0 (S.size . dvMarks) (edDirView ed)

@@ -16,9 +16,9 @@ icon or a thumbnail over the file's name. Plan 0047. Pixel terminals only
   so opening a file pushes it into the zipper instead of replacing it.
   Its name is `activeDocName`/`docName` (`src/`), used by the title, the
   status bar and the Window menu.
-- `dvEntries` holds the whole listing (parent tile first, folders before
-  files, case-folded), hidden files included; `dvShown` filters them, or
-  is the search's hits. Listings land via `dirLoaded`, which drops one for
+- `dvEntries` holds the whole listing (parent tile first, then the view's
+  order: see "Sorting, details list and totals"), hidden files included;
+  `dvShown` filters them, or is the search's hits. Listings land via `dirLoaded`, which drops one for
   another folder and keeps the selection by path (a refresh) or on
   `dvKeep` (the folder we came up from). At most `maxDirEntries`.
 - **All geometry is here** (`gridFor`, `tileRect`, `iconRect`, `tileAt`,
@@ -77,6 +77,17 @@ icon or a thumbnail over the file's name. Plan 0047. Pixel terminals only
      `dvMarks` is cleared, `dvAnchor` is reset, and if one mark remained
      `dvSel` moves to it — so `dvMarks` is either empty or holds `>= 2`
      entries and never disagrees with `dvSel`.
+  3. `dvMarkTotals` (`MarkTotals`: count, folders, bytes, sized files) is
+     the marks' sum, **maintained with them** (`withTotals` in
+     `collapseMarks`/`normalizeMarks`; `dvSelectRange` and `dvSelectAll`
+     sum the range they already cut out, `collapseMarksWith`; every
+     `dvMarks = S.empty` site sets `noMarkTotals`), so the status bar reads
+     it in O(1) per frame. A re-list recomputes it (sizes may have changed).
+     `dirTotalsStatus` falls back to `withTotals` if the count disagrees
+     (tests that set `dvMarks` directly).
+  The range anchor is an index, but it follows its **path** across a
+  re-sort (`dvResort`) and a re-list (`dirLoadedItems` looks the old
+  anchor's path up in the new listing; gone → `Nothing`).
   Gestures: Ctrl+click (`dvToggleMark`, seeding from the prior single
   selection if non-parent; Ctrl+clicking `..` while marks exist is a
   no-op), Shift+click / Shift+arrows / Shift+PgUp/PgDn / Shift+Home/End
@@ -131,6 +142,93 @@ icon or a thumbnail over the file's name. Plan 0047. Pixel terminals only
   same caps), drawn as tiles with the relative folder as the second label
   line. Esc closes; Down/Tab move the keys to the hits.
 
+
+## Sorting, details list and totals (plan 0049 §4b)
+- **Listing data.** The driver lists a folder view with `App.listItemsE`:
+  the same names, order and cap as `listEntriesE`, but one
+  `Term.listStat` per entry (a `stat` following links on POSIX: folder,
+  size, mtime; directory-package calls on Windows) and the entry's local
+  UTC offset at its mtime (`getTimeZone`, so dates are right across
+  daylight saving). `DV.ListItem` carries them; `dirLoadedItems` /
+  `dirViewListed` take them with the local date the listing was read on
+  (`dvToday`). `dirLoaded`/`dirViewLoaded` (triples, no dates) remain for
+  tests and the explorer-shaped callers. `SMDirListed`, the freshness poll
+  and `refreshExplorerDir` all use `listItemsE`; the poll also calls
+  `dirViewsToday` so rows from before midnight turn from times into dates
+  without a re-list. Search hits have no size or date (the walk keeps
+  none).
+- **Order.** Per view: `dvSortBy` (`FolderSort`: name, date, size, type),
+  `dvSortDesc`, `dvDirsFirst`; new views take `folder-sort`,
+  `folder-sort-descending`, `folder-folders-first` (`newDirViewFor`).
+  `sortEntries`: folders-first split (kept in both directions), then the
+  key (Type is the kind's label from `Icons.iconLabel`, case-folded, then
+  the extension, so the column reads in groups: "Build file", "Image",
+  "Log file"; an extension alone would scatter a kind), then `natCompare` on the case-folded name (ASCII digit runs by
+  value, any length), then the exact name, so the order is total;
+  descending flips all but the split. `..` always first. A truncated
+  folder keeps its first `maxDirEntries` **by name** and only then sorts,
+  so a re-sort never changes what is listed. `dvResort` (given the view
+before the change, as the placeholder of a new item moves with the order)
+keeps `dvSel`,
+  the marks (paths) and the range anchor on their entries. Picking an
+  order (`dvSortBy'`: menus, headers) starts it in its natural direction
+  (`sortNaturalDesc`: dates and sizes descending), picking it again
+  reverses; Alt+S (`MASortColumn` reinterpreted in `runActionCore`)
+  cycles (`dvCycleSort`), Alt+Shift+S (`handleAlt 'S'` →
+  `MAFolderSortReverse`) reverses. `Input.otherKey` maps kitty's
+  Alt+Shift+letter to the capital, as legacy ESC S arrives; `handleAlt`
+  and the search panel's `handleSearchKey` fold every other capital to
+  its letter (Alt+Shift+Z is Alt+Z, Alt+Shift+F opens File, Alt+Shift+C
+  toggles case), so only the folder view's Alt+Shift+S means something of
+  its own. Search hits keep relevance order; the status says so and the
+  hint bar drops `A+S Sort`.
+- **Details list.** `dvLayout` (`FolderLayout`; `folder-layout`; Ctrl+1
+  / Ctrl+2 in the grid and the search field, `MAFolderLayout` in View and
+  the empty area's menu). **It is a `Grid`** (`gridFor`, `grDetails`):
+  one column of one-row tiles as wide as the area, from the row under a
+  column-header row (`detailsHeaderRow`), icon box 2×1 cells
+  (`iconRect`, clamped inside a row narrower than three cells, where
+  `iconFits` is false and `dirTilePixels` leaves the tile in cells). So `tileAt`, `visibleTiles`, `dvScrollInto`, `dvMove`
+  (Up/Down by row, PgUp/PgDn by `grRows`), the scroll bar (both
+  `scrollBarInfo` and `scrollBarTo` measure grid rows), drop targets,
+  auto-scroll, explorer sync, nav-history `dvTop` and the overlay need no
+  separate path. `dirSetLayout` keeps the first visible entry at the top
+  (`dvTop × cols` re-divided). Columns: `detailCols`/`detailColsFor`
+  (name flexible from cell 4, Size 9, Modified 10, Type 17, two cells
+  apart; narrow rows drop Type, Modified, Size keeping the name ≥ 14;
+  rows narrower than 6 cells have none; every column ends by
+  `left + w - 1`; search: Name and Folder share the room, then Type), `detailColAt` (a
+  column owns the gap cell either side: the header click), `colSort`,
+  `detailCell` (the strings; a folder's size is blank: counting would
+  read every subfolder), `fmtModified` (`HH:MM` for today, else
+  `YYYY-MM-DD`; locale-neutral), `ellipsizeCells` (linear, cell-safe).
+  `Render.drawDirDetails` draws header and rows (names bold for folders,
+  other columns dim; selection, drop target and cut looks from
+  `dirTileLook`), the icon cell glyph only where `dirTilePixels` is false.
+  `DirOverlay` places the kind's icon at the 2×1 box; no thumbnails
+  (`dirThumbWants` returns none, `PicThumb` is not used) and no Fine
+  labels (`dirPixelLabel` is false in details). Zoom is the grid's:
+  `dvZoomBy` does nothing in details, the `[-][+]` buttons draw dim and
+  the hint bar drops `+`/`-`. Shift+F10 anchors on the row's name.
+  The hint row puts `A+S Sort` and `^2 Details`/`^1 Grid` (and zoom) after
+  `^A All`, before the clipboard keys, so a 120-cell row shows them beside
+  `Space QuickLook`. **Ctrl+1 / Ctrl+2 only arrive under the kitty
+  keyboard protocol** (legacy Ctrl+1 is `1`, Ctrl+2 NUL), so the `^1`/`^2`
+  hints and the menus' "Ctrl+1"/"Ctrl+2" labels (`layoutKeyFor`) show only
+  when `edKittyKeys` is set; View and the context menu switch anywhere. Quick Look over the list: see "Quick Look".
+- **Status.** `dirViewStatus`: one entry → kind · size · `YYYY-MM-DD
+  HH:MM`; marks → `dirTotalsStatus` ("N selected · bytes + K folders",
+  folders counted not walked; "K folders selected"; hits: the count);
+  `..` or nothing → `dirCountsStatus` (folders, files, the files' bytes;
+  matches in search). The marked totals are kept (`dvMarkTotals`, above);
+  the counts line walks `dvShown` per frame as before; no image dimensions
+  or page counts (not cheaply known).
+  The status bar uses `dirViewStatusFor`: the date is dropped when the
+  message on the left (a copy's progress and "Esc to cancel", a finished
+  download's new name, an error) would otherwise be cut, because
+  `drawStatus` cuts the message, never the right-hand zone. The view's own
+  "Folder <path>" note is the exception: it only repeats the breadcrumbs,
+  so it is cut and the date stays.
 
 ## Navigation (plan 0049 §3; `Cmedit.DirNav`, pure, cold)
 - **History.** A folder move is a `NavStop` with `nsDir = Just NavDir`
@@ -533,7 +631,9 @@ icon or a thumbnail over the file's name. Plan 0047. Pixel terminals only
   (padded to the box by `padCentre`, or `Nothing` for "keep the icon").
   WebP, JPEG XL and GIF (no reduced decode, ~1 s and a full picture's
   memory when large) take one slot at a time (`App.heavyThumb`).
-  `ddThumbs` holds results, failures included, within `maxThumbCacheBytes`.
+  `ddThumbs` holds results, failures included, within `maxThumbCacheBytes`
+  and `maxThumbCacheEntries` (4096; a failure weighs no bytes, so the
+  count is what bounds a big folder of files without thumbnails).
   A file whose size changed gets a new key; one rewritten at the same size
   keeps its old thumbnail until the session ends (accepted).
 - Labels in CMeDit Fine (`folder-font = fine`, the default): while
@@ -606,13 +706,32 @@ icon or a thumbnail over the file's name. Plan 0047. Pixel terminals only
   (`onRegular`: a FIFO is never read), stays inside the readers' own caps
   (`maxPdfBytes`, the 64 MB archive budget, 2 MB first chapter), and
   returns `Left` for anything else, so the tile keeps its icon.
+- **PDF budgets** (`Preview.PdfLimits`, `pdfPageScene`). A thumbnail is
+  not the PDF view: `thumbPdfLimits` reads at most 32 MiB of file, 128 MiB
+  decoded, 3 M tokens and **40 000 page commands** (`PR.reMaxCmds`, under
+  the document's own `maxPageCmds`); Quick Look's `qlPdfLimits` 64 MiB,
+  192 MiB, 4 M tokens, 150 000 commands. A page cut short by either cap
+  (`PR.pageCutShort`: `tooComplex` or `budgetSpent` in `scNotes`) is
+  `Left`: the icon, or the panel's "This page is too complex for a
+  preview. Enter opens the file." — never half a picture. Images charge
+  pixels/16 tokens, so the token cap alone cannot tell a scan from a
+  page of 400 000 strokes; the command cap can (that file took 3.6 s and
+  491 MB as a thumbnail, now 81 ms and 70 MB).
 - A thumbnail job must not hold the UI up: a loop that allocates nothing
   stalls every thread at the next GC. Two were found by
   `pty_docthumbs_bench.py` (200 copies of a scanned PDF: keys took 165 ms):
-  `Raster.prescaleRGBA`/`prescaleMask` now yield once per source row, and
-  `PdfImage` is built with `-fno-omit-yields`. New decode paths reachable
-  from a thumbnail need the same care (measure with the bench's
-  `ThumbDocBench --phases`, which reports the longest stall per phase).
+  `prescaleRGBA`/`prescaleMask` (now `Cmedit.RasterPrescale`) reach a safe
+  point once per source row (`rowSafePoint`: a tiny allocation, so a heap
+  check), and `PdfImage` is built with `-fno-omit-yields`. **Never an
+  explicit `yield` per row**: it hands the whole timeslice over, and with
+  another busy thread on the same capability (jobs are pinned, `-qm`) the
+  loop advances one row per competitor timeslice (a scanned page in the
+  PDF view went from 0.65 s to 244 s beside one competitor). New decode
+  paths reachable from a thumbnail need the same care: measure with
+  `ThumbDocBench --phases` (the longest GC stall per phase, the ticker on
+  another capability) and `--contended N` (the same work beside N busy
+  threads on its capability, which should cost about N+1 times, not
+  more).
 
 ## Quick Look (plan 0049 §4a; `Cmedit.QuickLook` pure, `Cmedit.Preview` IO)
 
@@ -621,13 +740,21 @@ icon or a thumbnail over the file's name. Plan 0047. Pixel terminals only
   its folder; `activeQuickLook` checks both). `qlGen` numbers the session
   (`edQuickLookGen`, bumped by every Space), so reopening reads the file
   again; stepping keeps the session and resets the page (`qlRetarget`).
+  **Any change of the active document closes it** (`restoreDoc`,
+  `pushActive`, `freshDocId`), so driver-side installs (an async load,
+  the control socket) cannot leave a panel to come back with its view:
+  `edDocId` alone cannot tell, as a file loaded after `pushActive` keeps
+  the slot's id.
 - **Keys** (`quickLookKey`, the first guard of `handleDirViewKey`): Space
   and Esc close (Esc before marks, search and stopping work; the hint bar
   and `xferEscCancels` agree); arrows, Home/End and type-ahead go through
   the grid's own handler with Quick Look closed and then restored, so the
   preview follows the selection; PgUp/PgDn turn pages once an answer has
-  reported `qrPages`; Enter opens (`dirActivate`) and closes; any other
-  key closes and does what it does in the grid. Mouse (`quickLookMouse`):
+  reported `qrPages`; Enter opens (`dirActivate`) and closes; a key that
+  opens the menu bar (F10, an Alt+letter menu key) keeps the panel under
+  the menu, as a click on the bar does (`keepForMenu`: the grid's handler
+  ran and the focus became `FMenu`); any other key closes and does what it
+  does in the grid (Shift+F10's context menu included). Mouse (`quickLookMouse`):
   wheel steps, a press outside the panel, on `[×]` or a right click
   closes, a double click opens. `quickLookStep` runs after every key in
   `update`: retarget to the selection, close when the view is not in
@@ -645,14 +772,20 @@ icon or a thumbnail over the file's name. Plan 0047. Pixel terminals only
 - **Loading.** The request is `quickLookWant` (`QLWant`: path, kind, page,
   body in pixels clamped to `maxQLBoxSide`/`maxQLBoxPixels`, cells, cell
   size, session). The driver's `quickLookUpkeep` (from `renderNow`, after
-  `dirUpkeep`) serves it from `ddQLCache` (≤ 8 answers, ≤ 64 MB, keyed by
-  `qlCacheKey`) or starts the `JQuickLook` job (`quickLookLoad`), cancelling
+  `dirUpkeep`) first calls `qlSession` (the session's state goes with it:
+  no panel → `ddQLCache` emptied and the kept PDF dropped; a new session →
+  the earlier ones' entries go), then serves it from `ddQLCache` (≤ 8
+  answers, ≤ 64 MB, keyed by `qlCacheKey`) or starts the `JQuickLook` job (`quickLookLoad`), cancelling
   one for another request; the answer comes back as `SMQuickLook` and lands
   through `quickLookLanded` only if it is for the current request
   (`qlLanded`); `qlShown` shows it only for the same file, page and session
   and while its picture fits. Kinds (`qlKindFor`, by name; text-ish and
   unknown names sniff the first 1 KiB for an image, PDF or SVG): pictures
-  via `thumbnailFile` at the body size (GIF/WebP first frame); PDF page k;
+  via `thumbnailFile` at the body size (GIF/WebP first frame); PDF page k
+  (`qlPdfLimits`; the parsed document is kept in `ddQLPdf` through
+  `pePdfKeep`, keyed by path, size and session, so a page turn does not
+  read and parse the file again; one document, dropped on close or a new
+  session);
   DOCX page 1 (else its text); EPUB cover (else text); ODT/RTF text and
   XLSX/ODS first sheet through `classifyFileWith`'s reading views
   (`App.docPreviewText`); ODP/ODG/PPTX the package preview; text and code
@@ -660,7 +793,10 @@ icon or a thumbnail over the file's name. Plan 0047. Pixel terminals only
   when the language is known, else hard-wrapped; folders a card with the
   counts and size of what is directly inside (`maxDirEntries` cap); the
   rest a card with the kind's large icon. Every failure is a `QBError` the
-  panel shows; nothing throws.
+  panel shows; nothing throws: `quickLookLoad` forces the whole answer
+  inside its `trySync`, and errors read as `friendlyIOError` ("Cannot
+  preview this file: the file is no longer there"), never a raw exception
+  or a path.
 - **Pixels** (`DirOverlay`): kitty uploads the picture once per
   (answer, cell rect) under ids `qlFirstId`.. (2700000000..2800000000) and
   places it at slot `qlSlot` (300000), z = 0; a cell menu over it unplaces
@@ -670,6 +806,35 @@ icon or a thumbnail over the file's name. Plan 0047. Pixel terminals only
   Sixel paints it after the tiles and before a menu picture, re-sends it on
   damage, and returns its rect as damage when it goes. A wipe forgets all
   of it like the tiles. Without pixels the body says `[picture W × H]`.
+- **With sorting and the details list** (4a and 4b merged). The panel's
+  geometry does not depend on the layout: over the details list it starts
+  at the column-header row, so the headers are covered (a click there is
+  inside the panel and sorts nothing) and every one-row icon is occluded
+  through `dirOccluders` like a grid tile. The arrows step through the
+  grid's handler, so in the list Up/Down move one row (one entry); the
+  footer (`qlFooter` takes the layout) and the hint bar name `↑↓` over the
+  list and `←→` over the grid. **Keys that change the view close the
+  panel and act** (`quickLookKey`'s catch-all, the same rule as F5,
+  Ctrl+A or Delete): Ctrl+1 / Ctrl+2, Alt+S / Alt+Shift+S. F10 and the
+  menu bar keep it. The View
+  menu's and the empty area's sort and layout entries act *under* an
+  open panel (a menu over it leaves it be). Either way the preview is
+  tied to the selected **path**: a re-sort keeps the selection by path,
+  `quickLookStep` compares paths, and it also runs when a listing lands
+  (`dirViewListed`, the freshness poll and file-op re-lists), so a re-list
+  keeps the preview on its file, or moves it to the new selection when the
+  file has gone. The status bar stays the view's own while the panel
+  shows (`dirViewStatusFor`: the selection's kind, size and date, or the
+  marked totals, which Quick Look keeps). The panel's title shows the
+  listing's date (`fmtModifiedFull`, the status bar's format) until the
+  loader's fresh one lands; the loader reads size and date with one
+  `Term.listStat` and its folder card counts with `listStat` too, so a
+  link to a folder counts as a folder there as in the listing.
+  Thumbnails stay the grid's: `dirThumbWants` asks for none in the list
+  (documents included) and `DirOverlay` never places `PicThumb` there, so
+  switching layouts replaces every grid placement (kitty: a slot showing
+  another image is unplaced first, label slots go) and returns every grid
+  box as damage (sixel).
 
 ## Naming in place, git badges, type-ahead (plan 0049 §5)
 
@@ -684,13 +849,18 @@ folder in front shows no field. A rename selects a file's stem
 (`stemEnd`: before the last dot, unless the dot starts or ends the name), a
 folder's whole name; a new item is a **placeholder tile**
 (`dvPhantom`, inserted into `dvShown` at its sorted place, so render,
-hit-testing and the overlay agree on it) with `untitled.txt` / `New Folder`
+hit-testing and the overlay agree on it; the place is the view's order,
+`DirView.sortKey`/`keyCompare`, the same comparison `sortEntries` uses:
+by name, date, size or type, either way round, folders first or not, the
+placeholder counting as the newest entry and, for a file, an empty one,
+so it sits where the item lands once created) with `untitled.txt` / `New Folder`
 (numbered when taken, ignoring case) and the stem selected. Nothing is
 created until the name is committed, so Esc leaves nothing to remove and
 puts the selection back (`ieRestore`).
 
 - Geometry: `EditorState.inlineFieldRect` (the first label row, inside the
-  tile's margins) is the one rectangle: Render draws the field there
+  tile's margins; in the details list the row's Name column, the icon,
+  badge and other columns left showing) is the one rectangle: Render draws the field there
   (`Width.inputWindow` keeps the caret in view, cells not characters, the
   selection in the menu-selection style) and skips the tile's cell label;
   `dirPixelLabel` is false for the edited tile, so the picture label is not
@@ -848,7 +1018,10 @@ request key; an answer for anything but the latest request is dropped, and
 picture's bottom-right (`Icons.badgeImage`, `PicBadge` in the picture key,
 so kitty uploads one picture per icon and badge and sixel re-sends a tile
 whose badge changed); with no picture, a coloured letter or `●` in the
-label row's right margin (`Render`). Ignored tiles are dimmed instead
+label row's right margin (`Render`). In the details list the 2×1 icon is
+too small for a disc: the badge is the coloured letter in the blank cell
+between the icon and the name (`drawDirDetails`), on every terminal, and
+`DirOverlay` leaves `PicBadge` out of the list's pictures. Ignored tiles are dimmed instead
 (`dirTileLook`'s `tlCut`), no badge. Colours follow `resolvedTheme`
 (`Render.gitBadgeColor`: diagnostics error/warning/info, the string colour,
 the gutter).
@@ -863,7 +1036,23 @@ rep", "(no name starts with that)" when nothing matches). Each letter bumps
 animation timers) and `typeAheadExpire gen` clears it only if no newer
 letter came. Any other key ends it first, except Space: while a
 type-ahead runs a space is part of the name ("my f" reaches "my file.txt");
-on its own Space is still Quick Look.
+on its own Space is still Quick Look. Over Quick Look the same holds
+(`quickLookKey`): letters step the preview by type-ahead, a Space while one
+runs continues it, and a Space on its own closes the panel.
+
+**With sorting, the details list and Quick Look** (sections 4 and 5
+together). Starting an edit closes Quick Look (`closeForInline`), so the
+two never show at once; the field takes Esc, Space and every key before
+Quick Look would. Keys that change the view (Alt+S, Alt+Shift+S, Ctrl+1,
+Ctrl+2) are swallowed while a name is typed, like every key the field has
+no use for; the View menu's sort and layout rows act under the suspended
+edit, and the field follows its tile (by path) to the new place, row or
+layout. A re-sort reads the selection and anchor from the view as it was
+(`dvResort old new`), because the placeholder moves with the order. A
+re-list keeps the placeholder and the edit; a rename lands as a re-list,
+so the marked totals and the thumbnail and Quick Look caches (keyed by
+path) follow it without anything extra. Type-ahead and a new placeholder
+clear the marks and their totals (`dvClearMarks`, `dvAddPhantom`).
 
 ## Esc and quit with background work (plans 0049 and 0050)
 

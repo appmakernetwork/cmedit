@@ -25,7 +25,7 @@ import Cmedit.Types
 import Cmedit.TextBuffer
 import Cmedit.Width (colToDisplay, displayToCol, wrapLine)
 import Cmedit.ConfigFile
-  ( Config(..), ThemeName(..), PageViewMode(..), PageFit(..), PageDrag(..), defaultConfig, RecentEntry(..)
+  ( Config(..), ThemeName(..), PageViewMode(..), PageFit(..), PageDrag(..), FolderSort(..), FolderLayout(..), defaultConfig, RecentEntry(..)
   , maxRecentEntries, maxHistoryEntries, Session(..), SessionFile(..)
   , SessionSummary(..), maxSessionFiles )
 import Cmedit.Menu
@@ -81,8 +81,11 @@ import qualified Cmedit.Journal as J
 import Cmedit.Pager (PagerDoc(..))
 import Cmedit.DirView (DirView(..), DirEntry(..), DirSearch(..), Crumb(..))
 import qualified Cmedit.DirView as DV
+import Data.Time.Calendar (Day)
 import Cmedit.DirNav (PathField(..), PfWant(..), DirResolve(..), ResolveFor(..), Completion(..))
 import qualified Cmedit.DirNav as DN
+import qualified Cmedit.QuickLook as QL
+import Cmedit.QuickLook (QuickLook(..))
 import Cmedit.Width (strCells, textCells)
 import Cmedit.Rtf (RtfDoc(..))
 import Cmedit.PageGlyph (PageGlyph)
@@ -566,9 +569,16 @@ restoreDoc d ed0 = refreshPdf $ refreshRtf $ refreshImage $ trimDocxModels $ tri
   , edDocId = docDocId d, edDocSeq = docDocSeq d, edJournalSeq = docJournalSeq d
   , edFocus = FEdit, edDialog = Nothing, edSearchMode = False
   , edDefPick = Nothing, edQuickOpen = Nothing, edComplete = Nothing
+  , edQuickLook = Nothing
   }
   -- Every switch moves the vector clock on, so the picture captured just
-  -- before this is the most recent one 'trimVecScenes' sees.
+  -- before this is the most recent one 'trimVecScenes' sees. Quick Look
+  -- belongs to the document it was opened over, so any change of the active
+  -- document closes it: here (every switch), 'pushActive' (every install of
+  -- a new document, driver-side loads and the control socket included) and
+  -- 'freshDocId'. 'edDocId' alone cannot tell: a file loaded after
+  -- 'pushActive' keeps the slot's id, so a panel left open would come back
+  -- when its folder view did.
   where ed = ed0 { edVecClock = edVecClock ed0 + 1 }
 
 -- | Record when a picture model was last the active document's.
@@ -980,10 +990,19 @@ openFolderView path ed0
   | otherwise =
       let hidden = maybe False brShowHidden (edExplorer ed)
           base = if isPristine ed then ed else pushActive ed
-      in (installFolderView (DV.newDirView path hidden) base, [EffDirViewList path False])
+      in (installFolderView (newDirViewFor ed path hidden) base, [EffDirViewList path False])
   where
     -- (a jump like any other open: Back returns to where it was made)
     ed = if isPristine ed0 then ed0 else pushNavHere ed0
+
+-- | A new folder view of @path@ in the order and layout the config asks
+-- for (@folder-sort@, @folder-sort-descending@, @folder-folders-first@,
+-- @folder-layout@; plan 0049, section 4b). Each view keeps its own after.
+newDirViewFor :: Editor -> FilePath -> Bool -> DirView
+newDirViewFor ed path hidden =
+  let c = edConfig ed
+  in DV.dvApplyPrefs (cfgFolderSort c) (cfgFolderSortDesc c) (cfgFolderDirsFirst c) (cfgFolderLayout c)
+       (DV.newDirView path hidden)
 
 -- | Put a folder view in front as the active document, with a document
 -- identity of its own (its navigation stops name it: 'NavDir').
@@ -999,7 +1018,7 @@ addFolderViewFirst path ed
   | isPristine ed = openFolderView path ed
   | otherwise =
       let hidden = maybe False brShowHidden (edExplorer ed)
-          d = (blankReadOnlyDoc "") { docPath = Nothing, docDirView = Just (DV.newDirView path hidden)
+          d = (blankReadOnlyDoc "") { docPath = Nothing, docDirView = Just (newDirViewFor ed path hidden)
                                     , docDocId = edNextDocId ed }
       in (ed { edBefore = d : edBefore ed, edNextDocId = edNextDocId ed + 1 }, [EffDirViewList path False])
 
@@ -1020,13 +1039,19 @@ dirPendingResolved ed = case edDirPending ed of
 -- | A folder listing landed: fold it into every folder view showing that
 -- folder (the active one and any in the zipper).
 dirViewLoaded :: FilePath -> [Entry] -> Editor -> Editor
-dirViewLoaded path entries ed =
-  let upd dv | dvPath dv == path = DV.dirLoaded path entries dv
+dirViewLoaded path entries =
+  dirViewListed path Nothing [ DV.ListItem p d sz Nothing 0 | (p, d, sz) <- entries ]
+
+-- | 'dirViewLoaded' with the entries' dates and the local date the listing
+-- was read on (the driver's listing, plan 0049 section 4b).
+dirViewListed :: FilePath -> Maybe Day -> [DV.ListItem] -> Editor -> Editor
+dirViewListed path today entries ed =
+  let upd dv | dvPath dv == path = DV.dirLoadedItems path today entries dv
              | otherwise = dv
       updDoc d = d { docDirView = fmap upd (docDirView d) }
       ed1 = ed { edDirView = fmap upd (edDirView ed)
                , edBefore = map updDoc (edBefore ed), edAfter = map updDoc (edAfter ed) }
-  in dirScrollInto (inlineVanished path ed1)
+  in quickLookStep (dirScrollInto (inlineVanished path ed1))
 
 -- | A rename in place whose file is not in the new listing of its folder
 -- (something else renamed or deleted it): the edit ends, nothing is
@@ -1041,6 +1066,41 @@ inlineVanished path ed = case edInline ed of
         ed { edInline = Nothing
            , edStatus = T.pack (takeFileName p ++ " is no longer there; nothing was renamed") }
   _ -> ed
+
+-- | After every key: Quick Look follows the selection of its folder view
+-- (a new tile is previewed from its first page), and closes when that view
+-- is no longer in front, the folder changed, the keys went elsewhere (the
+-- explorer, the terminal) or nothing is selected. A menu or dialog over it
+-- leaves it be. Also run when a listing lands ('dirViewListed'): a
+-- re-list keeps the selection by path, so the preview keeps its file, and
+-- when that file has gone it moves to whatever is selected now.
+quickLookStep :: Editor -> Editor
+quickLookStep ed = case edQuickLook ed of
+  Nothing -> ed
+  Just ql -> case activeQuickLook ed of
+    Just (_, dv)
+      | edFocus ed `elem` [FEdit, FMenu, FDialog]
+      , isNothing (dvPathField dv)
+      , maybe True (not . dsFocus) (dvSearch dv)
+      , dvLoaded dv
+      , Just e <- DV.dvSelected dv ->
+          if dePath e == dePath (qlEntry ql) && deSize e == deSize (qlEntry ql) then ed
+          else ed { edQuickLook = Just (QL.qlRetarget e ql) }
+    _ -> ed { edQuickLook = Nothing }
+
+-- | The local date moved on (the driver's freshness poll): every folder
+-- view's details rows from before today show their date.
+dirViewsToday :: Day -> Editor -> Editor
+dirViewsToday d ed =
+  let upd = DV.dvSetToday d
+      updDoc doc = case docDirView doc of
+        Just dv | dvToday dv /= Just d -> doc { docDirView = Just (upd dv) }
+        _ -> doc
+  in case edDirView ed of
+       Just dv | dvToday dv /= Just d -> ed { edDirView = Just (upd dv), edBefore = map updDoc (edBefore ed), edAfter = map updDoc (edAfter ed) }
+       _ | any (maybe False ((/= Just d) . dvToday) . docDirView) (edBefore ed ++ edAfter ed) ->
+             ed { edBefore = map updDoc (edBefore ed), edAfter = map updDoc (edAfter ed) }
+         | otherwise -> ed
 
 -- | Keep the active folder view's selection on screen.
 dirScrollInto :: Editor -> Editor
@@ -1503,7 +1563,7 @@ parkImage idoc
 -- | Move the active document into the zipper, after the others (it is about
 -- to be replaced by a newly opened or new document), parked ('parkDoc').
 pushActive :: Editor -> Editor
-pushActive ed = let !d = parkDoc ed in ed { edBefore = edBefore ed ++ [d] }
+pushActive ed = let !d = parkDoc ed in ed { edBefore = edBefore ed ++ [d], edQuickLook = Nothing }
 
 -- | 'captureDoc' for a document going into the zipper (it stops being the
 -- active one), with its picture parked ('parkImage'). Strict in the parked
@@ -4994,10 +5054,11 @@ doNew ed0 = ensureVisible (clearViews ed)
   where ed = freshDocId ed0
 
 -- | Give the active slot a brand-new document identity, with no journal
--- written for it yet.
+-- written for it yet (and no Quick Look: that was the old document's).
 freshDocId :: Editor -> Editor
 freshDocId ed = ed { edDocId = edNextDocId ed, edNextDocId = edNextDocId ed + 1
-                   , edDocSeq = 0, edJournalSeq = 0 }
+                   , edDocSeq = 0, edJournalSeq = 0
+                   , edQuickLook = Nothing }   -- it belonged to the old one ('restoreDoc')
 
 -- | Open the built-in manual ("Cmedit.Manual") as a read-only Markdown
 -- document -- an ordinary document, so navigation, find, word wrap and the
@@ -5758,7 +5819,7 @@ gotoDirStop nd ed0 =
         Nothing | folderViewAllowed ed0 ->
           let hidden = maybe False brShowHidden (edExplorer ed0)
               base = if isPristine ed0 then ed0 else pushActive ed0
-          in Just (installFolderView (DV.newDirView folder hidden) base)
+          in Just (installFolderView (newDirViewFor ed0 folder hidden) base)
                 | otherwise -> Nothing
   in case front of
        Nothing -> noEff ed0 { edStatus = "That folder view is closed" }

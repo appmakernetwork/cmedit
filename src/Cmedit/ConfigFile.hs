@@ -19,6 +19,8 @@ module Cmedit.ConfigFile
   , PageViewMode(..)
   , PageFit(..)
   , PageDrag(..)
+  , FolderSort(..)
+  , FolderLayout(..)
   , KeySpec(..)
   , parseKeySpec
   , renderKeySpec
@@ -109,6 +111,17 @@ data PageFit = PageFitPage | PageFitWidth
 data PageDrag = PageDragZoom | PageDragSelect
   deriving (Eq, Show)
 
+-- | The folder view's sort order (plan 0049, section 4b): by name (natural
+-- order, \"file2\" before \"file10\"), by the date modified, by size, or by
+-- type (the kind the Type column names, then the extension, then the name).
+data FolderSort = FolderSortName | FolderSortDate | FolderSortSize | FolderSortType
+  deriving (Eq, Ord, Show, Enum, Bounded)
+
+-- | The folder view's layout: a grid of icons and thumbnails, or a details
+-- list (one row per entry with its size, date and type).
+data FolderLayout = FolderGrid | FolderDetails
+  deriving (Eq, Show)
+
 -- | A key named in the config file (@terminal-key@): Ctrl, Ctrl+Shift or
 -- Alt with a character (letters lower-case), or a function key with or
 -- without Shift. Matched against decoded keys by "Cmedit.TermPanel".
@@ -180,6 +193,10 @@ data Config = Config
   , cfgFolderView     :: !Bool   -- ^ Opening a folder also shows it as a graphical folder view (icons and thumbnails), where the terminal draws pixels (plan 0047).
   , cfgFolderGit :: !Bool -- ^ Git status badges on the folder view's tiles in a work tree (plan 0049, section 5; default on).
   , cfgFolderFollowTerm :: !Bool -- ^ A @cd@ in the terminal panel's shell moves the folder view in front to that folder (plan 0049, section 3; default off).
+  , cfgFolderSort     :: !FolderSort   -- ^ @folder-sort@: the order a new folder view lists its entries in (plan 0049, section 4b).
+  , cfgFolderSortDesc :: !Bool         -- ^ @folder-sort-descending@: Z to A, newest, largest first.
+  , cfgFolderDirsFirst :: !Bool        -- ^ @folder-folders-first@: folders before files whatever the order.
+  , cfgFolderLayout   :: !FolderLayout -- ^ @folder-layout@: a new folder view's layout, the grid or the details list.
   , cfgFolderFont     :: !Bool   -- ^ The folder view sets its labels and context menu in CMeDit Fine, the editor's own reading face, as pictures (True); or in the terminal's font and cell menu.
   , cfgSvgPicture     :: !Bool   -- ^ @svg-view = picture@: open an SVG as its picture (Alt+T shows the source); @source@ opens the markup.
   , cfgPdfView        :: !PageViewMode -- ^ @pdf-view@: how a PDF opens (Alt+T switches either way).
@@ -219,6 +236,10 @@ defaultConfig = Config
   , cfgFolderFont     = True
   , cfgFolderGit = True
   , cfgFolderFollowTerm = False
+  , cfgFolderSort     = FolderSortName
+  , cfgFolderSortDesc = False
+  , cfgFolderDirsFirst = True
+  , cfgFolderLayout   = FolderGrid
   , cfgSvgPicture     = True
   , cfgPdfView        = PageViewAuto
   , cfgPdfFit         = PageFitPage
@@ -302,6 +323,21 @@ applyKey key val cfg = case key of
     "cmedit-fine" -> Right cfg { cfgFolderFont = True }
     "terminal" -> Right cfg { cfgFolderFont = False }
     _ -> Left "folder-font expects 'fine' or 'terminal'"
+  "folder-sort" -> case map toLower val of
+    "name" -> Right cfg { cfgFolderSort = FolderSortName }
+    "date" -> Right cfg { cfgFolderSort = FolderSortDate }
+    "modified" -> Right cfg { cfgFolderSort = FolderSortDate }
+    "size" -> Right cfg { cfgFolderSort = FolderSortSize }
+    "type" -> Right cfg { cfgFolderSort = FolderSortType }
+    _ -> Left "folder-sort expects 'name', 'date', 'size' or 'type'"
+  "folder-sort-descending" -> boolKey (\b -> cfg { cfgFolderSortDesc = b })
+  "folder-folders-first" -> boolKey (\b -> cfg { cfgFolderDirsFirst = b })
+  "folder-layout" -> case map toLower val of
+    "grid" -> Right cfg { cfgFolderLayout = FolderGrid }
+    "icons" -> Right cfg { cfgFolderLayout = FolderGrid }
+    "details" -> Right cfg { cfgFolderLayout = FolderDetails }
+    "list" -> Right cfg { cfgFolderLayout = FolderDetails }
+    _ -> Left "folder-layout expects 'grid' or 'details'"
   "svg-view" -> case map toLower val of
     "picture" -> Right cfg { cfgSvgPicture = True }
     "source"  -> Right cfg { cfgSvgPicture = False }
@@ -432,6 +468,23 @@ configKeysHelp =
   , "                     (cd) on this machine, the folder view in front goes"
   , "                     there too (default false; View > Follow Terminal"
   , "                     Folder switches it for the session)."
+  , "folder-layout = grid|details"
+  , "                     How a new folder view shows a folder: a grid of icons"
+  , "                     and thumbnails (default) or a details list with each"
+  , "                     entry's size, date modified and type (Ctrl+1 and"
+  , "                     Ctrl+2, or View, switch a folder view)."
+  , "folder-sort = name|date|size|type"
+  , "                     The order a new folder view lists entries in (default"
+  , "                     name, in natural order: file2 before file10). type is"
+  , "                     the kind (the Type column), then the extension, then"
+  , "                     the name. Alt+S, the View menu,"
+  , "                     the context menu and the details headers change it."
+  , "folder-sort-descending = BOOL"
+  , "                     Reverse that order: Z to A, newest or largest first"
+  , "                     (default false)."
+  , "folder-folders-first = BOOL"
+  , "                     List folders before files in either direction"
+  , "                     (default true)."
   , "svg-view = picture|source"
   , "                     Open .svg files as the picture they draw (default)"
   , "                     or as their markup. Alt+T switches either way; the"
@@ -512,6 +565,12 @@ configFields =
   , ("folder-font",              \c -> if cfgFolderFont c then "fine" else "terminal")
   , ("folder-follow-terminal",   renderBool . cfgFolderFollowTerm)
   , ("folder-git",               renderBool . cfgFolderGit)
+  , ("folder-layout",            \c -> case cfgFolderLayout c of FolderGrid -> "grid"; FolderDetails -> "details")
+  , ("folder-sort",              \c -> case cfgFolderSort c of
+                                         FolderSortName -> "name"; FolderSortDate -> "date"
+                                         FolderSortSize -> "size"; FolderSortType -> "type")
+  , ("folder-sort-descending",   renderBool . cfgFolderSortDesc)
+  , ("folder-folders-first",     renderBool . cfgFolderDirsFirst)
   , ("svg-view",                 \c -> if cfgSvgPicture c then "picture" else "source")
   , ("pdf-view",                 \c -> case cfgPdfView c of
                                          PageViewAuto -> "auto"; PageViewPage -> "page"; PageViewReflow -> "reflow")

@@ -100,7 +100,8 @@ Quick Look and document thumbnails (plan 0049, section 4a):
      the panel; the title bar says "2400 × 1600". Right steps to doc.pdf (a
      new picture, "page 1 of 2"), PgDn turns to page 2, Right to
      letter.docx (its first page), Right to notes.md (text in cells, the
-     picture freed). Esc closes: the panel goes, the last Quick Look image
+     picture freed). F10 takes the keys to the menu bar with the panel
+     kept, and Esc from there leaves it up. Esc closes: the panel goes, the last Quick Look image
      is freed and the tiles are placed again. With two tiles marked, Esc
      closes Quick Look first and keeps "2 selected"; the next Esc clears
      the marks. Enter in Quick Look opens the file.
@@ -113,6 +114,28 @@ Quick Look and document thumbnails (plan 0049, section 4a):
      paper-white.
   doc_thumbs_sixel: the same on sixel: the document tiles are re-sent once
      their thumbnails land and no sixel pixels are outside the grid.
+
+Sorting, the details list and totals (plan 0049, section 4b):
+
+  sort_menu: kitty; natural name order; the empty area's menu sorts by
+     size, View > Sort by Date Modified by date (newest first), Alt+Shift+S
+     reverses, Alt+S steps on; the selection stays on its file.
+  details / details_sixel: Ctrl+2 shows headers and rows (kitty: icons
+     placed 2x1; sixel: no pixels outside the rows); header clicks sort and
+     reverse; Down, Shift+Down with the marked total; a row's menu; a file
+     dragged onto a folder's row moves; Ctrl+1 back to the grid.
+  status_totals: the parent tile's counts, one file's size and time,
+     Ctrl+A's total with "+ 1 folder".
+
+Quick Look with the details list (plan 0049, 4a with 4b):
+
+  quicklook_details / quicklook_details_sixel: after the grid's document
+     thumbnails, Ctrl+2 leaves only 2x1 icons (kitty: no thumbnail or label
+     placement survives; sixel: no pixels outside the icon column); Space
+     previews a row over the whole list (kitty: every row unplaced), Down
+     steps a row (PDF, DOCX, text), footer and hints name Up/Down, the
+     status follows; Ctrl+1 and Alt+S in Quick Look close it and act; Esc
+     closes it before the marks; nothing is left behind at the end.
 
 Polish (plan 0049, section 5):
 
@@ -134,6 +157,14 @@ Polish (plan 0049, section 5):
      files share theirs); `git add` in another program moves the untracked
      file's badge within the freshness poll (a new picture; sixel: the tile
      is re-sent).
+  details_git_inline / details_git_inline_sixel (sections 4 and 5
+     together): the scratch repository in the details list (Ctrl+2): each
+     row's badge is a coloured letter in the cell before its name (M a.py,
+     A b.py, U c.py, a dot on sub, nothing on clean d.py or ignored x.py),
+     kitty places only 2x1 icons and sixel paints nothing outside the rows;
+     a click on d.py's row, F2, "renamed", Enter renames it on disk and the
+     new row gets the untracked badge once git has run again; Ins shows the
+     untitled.txt placeholder row and Esc takes it away, nothing created.
   typeahead: typing "no" selects notes.md and the counts line says
      "Go to: no"; a second later it is back to the counts.
 
@@ -471,7 +502,9 @@ def scenario_dblclick():
         def status():
             return "".join(s.screen.grid[ROWS - 2])
 
-        inside = lambda: has(s, "proj/alpha")
+        # the breadcrumbs, not the status message: that one is cut short when
+        # the scratch path is long and the totals on the right take the room
+        inside = lambda: has(s, "proj \u203a alpha")
         click()
         check(s.until(lambda: " 2/" in status(), 3),
               "a click did not select alpha: %r" % status().strip())
@@ -877,7 +910,7 @@ def scenario_sync():
         key(s, b"\x1b[A", 0.4) # alpha (folder)
         check(s.until(lambda: " 2/5" in status() and "Folder" in status(), 5),
               "folder view did not follow explorer onto alpha tile 2/5: %r" % status().strip())
-        check(not has(s, "proj/alpha"), "selecting alpha in explorer entered alpha instead of selecting its tile")
+        check(not has(s, "proj \u203a alpha"), "selecting alpha in explorer entered alpha instead of selecting its tile")
         print("  sync: click -> explorer notes.md, explorer Down -> 5/5, explorer alpha -> 2/5")
     except Exception:
         if s:
@@ -1873,6 +1906,79 @@ def scenario_git_badges(reply=None, label="kitty"):
         shutil.rmtree(home, ignore_errors=True)
 
 
+def badge_before(s, name):
+    """The cell left of a details row's name (where its git badge goes)."""
+    for row in s.screen.grid:
+        line = "".join(row)
+        x = line.find(name, 29)
+        if x > 0:
+            return line[x - 1]
+    return None
+
+
+def scenario_details_git_inline(reply=None, label="kitty"):
+    import subprocess
+    if not shutil.which("git"):
+        print("  SKIP: no git")
+        return
+    os.makedirs(S5, exist_ok=True)
+    home = tempfile.mkdtemp(prefix="git-details-", dir=S5)
+    s = None
+    try:
+        d, run = git_repo(home)
+        terminal_font(home)
+        s = run_session(home, [d], reply or ie.KITTY_REPLY)
+        check(s.until(lambda: has(s, "d.py") and has(s, "Search"), 20), "the folder view never showed")
+        ie.wait_quiet(s, 0.8)
+        mark = len(s.raw)
+        key(s, CTRL2, 0.5)
+        check(s.until(lambda: details_header(s), 5), "Ctrl+2 showed no details header")
+        want = {"a.py": "M", "b.py": "A", "c.py": "U", "sub": "\u25cf", "d.py": " ", "x.py": " "}
+        check(s.until(lambda: all(badge_before(s, n) == b for n, b in want.items()), 10),
+              "details badges: %r" % {n: badge_before(s, n) for n in want})
+        ie.wait_quiet(s, 0.6)
+        if reply is None:
+            pl = places(s, mark)
+            check(pl and all(m.group(3) == b"2" and m.group(4) == b"1" for m in pl),
+                  "details icons not placed as 2x1 cells: %r" % [m.group(0) for m in pl][:4])
+        else:
+            covered, _ = ie.sixel_cells(bytes(s.raw), ROWS, COLS)
+            hdr_row = details_header(s)[0] - 1
+            bad = [c for c in covered if c[0] <= hdr_row or c[0] >= ROWS - 2]
+            check(not bad, "sixel pixels outside the list rows: %r" % sorted(bad)[:6])
+        # rename d.py in place, in its row
+        click_at(s, row_of(s, "d.py"))
+        key(s, F2, 0.4)
+        check(s.until(lambda: has(s, "Rename") and has(s, "Cancel"), 3), "F2 did not start a name field")
+        for ch in "renamed":
+            key(s, ch.encode(), 0.03)
+        check(s.until(lambda: row_of(s, "renamed.py"), 3), "the typed name is not in the row")
+        key(s, ENTER, 0.5)
+        check(s.until(lambda: os.path.exists(os.path.join(d, "renamed.py"))
+                      and not os.path.exists(os.path.join(d, "d.py")), 5), "d.py was not renamed")
+        check(s.until(lambda: badge_before(s, "renamed.py") == "U", 10),
+              "the renamed row has no untracked badge: %r" % badge_before(s, "renamed.py"))
+        # a new file's placeholder row, then Esc
+        key(s, INS, 0.4)
+        check(s.until(lambda: row_of(s, "untitled.txt"), 3), "Ins showed no placeholder row")
+        key(s, ESC, 0.4)
+        check(s.until(lambda: not row_of(s, "untitled.txt"), 3), "Esc left the placeholder row")
+        check(not os.path.exists(os.path.join(d, "untitled.txt")), "Esc created untitled.txt")
+        print("  %s: badges beside the names, a rename in its row re-badged, placeholder row and Esc" % label)
+    except Exception:
+        if s:
+            dump(s)
+        raise
+    finally:
+        if s:
+            s.close()
+        shutil.rmtree(home, ignore_errors=True)
+
+
+def scenario_details_git_inline_sixel():
+    scenario_details_git_inline(ie.SIXEL_REPLY, "sixel")
+
+
 def scenario_git_badges_sixel():
     scenario_git_badges(ie.SIXEL_REPLY, "sixel")
 
@@ -2642,6 +2748,8 @@ def status_line(s):
 
 
 def scenario_quicklook():
+    """Space previews (image, PDF page turn, Word, text), F10 visits the
+    menus with the panel kept, Esc closes."""
     home = new_home()
     s = None
     try:
@@ -2693,6 +2801,16 @@ def scenario_quicklook():
         check(s.until(lambda: has(s, "folder view harness"), 10), "notes.md's text is not shown")
         check(s.until(lambda: last in [int(x) for x in FREE.findall(s.raw, mark)], 5),
               "the previous Quick Look picture was not freed for text")
+
+        # F10 opens the menu bar over the panel, which stays; Esc from the
+        # menu leaves it showing (review of section 4).
+        key(s, F10, 0.3)
+        check(has(s, "Space Close") and has(s, "folder view harness"), "F10 closed Quick Look")
+        key(s, DOWN, 0.3)
+        check(s.until(lambda: has(s, "Ctrl+Q"), 3), "F10 then Down did not open the File menu")
+        key(s, ESC, 0.4)
+        check(s.until(lambda: has(s, "Space Close") and has(s, "folder view harness"), 3),
+              "Quick Look did not survive a visit to the menu bar")
 
         # Esc closes; the tiles come back, no Quick Look placement stays.
         mark = len(s.raw)
@@ -2876,6 +2994,388 @@ def scenario_doc_thumbs_sixel():
         shutil.rmtree(home, ignore_errors=True)
 
 
+# ----------------------------------- sorting, details, totals (plan 0049 §4b)
+
+CTRL1 = b"\x1b[49;5u"
+CTRL2 = b"\x1b[50;5u"
+ALT_S = b"\x1bs"
+ALT_SHIFT_S = b"\x1bS"
+DOWN = b"\x1b[B"
+SHIFT_DOWN = b"\x1b[1;2B"
+
+
+def sort_folder(home):
+    """proj/ with alpha/, and files whose name, size and date orders differ:
+    file2.txt (newest, 10 B), file10.txt (2 KB, oldest), big.bin (300 KB),
+    a.md (40 B); notes.md is 8 B. Sizes show truncated: 300000 B is 292.9 KB."""
+    d = fo_folder(home)
+    os.remove(os.path.join(d, "small.png"))
+    now = time.time()
+    for name, size, age in (("file2.txt", 10, 60), ("file10.txt", 2000, 86400 * 400),
+                            ("big.bin", 300000, 86400 * 30), ("a.md", 40, 86400 * 3)):
+        p = os.path.join(d, name)
+        with open(p, "wb") as f:
+            f.write(b"x" * size)
+        os.utime(p, (now - age, now - age))
+    os.utime(os.path.join(d, "notes.md"), (now - 86400 * 2, now - 86400 * 2))
+    return d
+
+
+def grid_rows(s):
+    """The folder view's text rows (right of the explorer panel)."""
+    return ["".join(r[29:]) for r in s.screen.grid[2:ROWS - 2]]
+
+
+def order_of(s, names):
+    """The names in the order their rows (or tile labels) appear."""
+    pos = {}
+    for y, row in enumerate(grid_rows(s)):
+        for n in names:
+            x = row.find(n)
+            if x >= 0 and n not in pos:
+                pos[n] = (y, x)
+    return [n for n in sorted(pos, key=lambda n: pos[n])]
+
+
+def details_header(s):
+    """1-based (row, line) of the details list's column-header row."""
+    for y, row in enumerate(s.screen.grid):
+        line = "".join(row)
+        if "Name" in line[29:] and "Modified" in line[29:]:
+            return y + 1, line
+    return None
+
+
+def header_col(s, title):
+    hdr = details_header(s)
+    if not hdr:
+        return None
+    y, line = hdr
+    x = line.find(title, 29)
+    return (x + 1, y) if x >= 0 else None
+
+
+def row_of(s, name):
+    """1-based (col, row) of a details row's name (right of the panel)."""
+    for y, row in enumerate(s.screen.grid):
+        x = "".join(row).find(name, 29)
+        if x >= 0 and y >= 3:
+            return (x + 2, y + 1)
+    return None
+
+
+def scenario_sort_menu():
+    """kitty, grid: the empty area's menu sorts by size (largest first), the
+    View menu by date (newest first); Alt+S steps on, Alt+Shift+S reverses;
+    the selection stays on its file; folders stay first."""
+    home = new_home()
+    s = None
+    try:
+        d = sort_folder(home)
+        s = fo_start(home, d)
+        names = ["alpha", "a.md", "big.bin", "file2.txt", "file10.txt", "notes.md"]
+        check(s.until(lambda: order_of(s, names) == names, 5),
+              "not in natural name order: %r" % order_of(s, names))
+        click_at(s, tile_label(s, "file10.txt"))
+        ctx_empty_grid(s)
+        check(s.until(lambda: has(s, "Sort by Size"), 5), "no Sort by rows in the folder's menu")
+        check(has(s, "Details View") and has(s, "Folders First"), "no layout or Folders First row")
+        x, y = find_cell(s, "Sort by Size")
+        click_at(s, (x + 1, y))
+        want = ["alpha", "big.bin", "file10.txt", "a.md", "file2.txt", "notes.md"]
+        check(s.until(lambda: order_of(s, want) == want, 5), "not sorted by size: %r" % order_of(s, want))
+        check(s.until(lambda: "Sorted by size, largest first" in status(s), 3), "no sort status: %r" % status(s).strip())
+        check("file10.txt" in status(s) or "Text file" in status(s), "the selection left file10.txt: %r" % status(s).strip())
+        # View > Sort by Date Modified (F10, View is the fourth menu)
+        key(s, F10, 0.2)
+        for _ in range(3):
+            key(s, RIGHT, 0.1)
+        key(s, DOWN, 0.3)
+        check(s.until(lambda: has(s, "Sort by Date Modified"), 3), "no Sort by rows in View")
+        x, y = find_cell(s, "Sort by Date Modified")
+        click_at(s, (x + 1, y))
+        want = ["alpha", "file2.txt", "notes.md", "a.md", "big.bin", "file10.txt"]
+        check(s.until(lambda: order_of(s, want) == want, 5), "not sorted by date: %r" % order_of(s, want))
+        key(s, ALT_SHIFT_S, 0.4)
+        check(s.until(lambda: order_of(s, want) == ["alpha"] + want[:0:-1], 5),
+              "Alt+Shift+S did not reverse: %r" % order_of(s, want))
+        key(s, ALT_S, 0.4)
+        check(s.until(lambda: "Sorted by size" in status(s), 3), "Alt+S did not step to size: %r" % status(s).strip())
+        print("  menu sort by size and date, Alt+S / Alt+Shift+S")
+    except Exception:
+        if s:
+            dump(s)
+        raise
+    finally:
+        if s:
+            s.close()
+        shutil.rmtree(home, ignore_errors=True)
+
+
+def scenario_details(reply=None, label="kitty"):
+    """Ctrl+2: the details list with column headers and one row per entry
+    (kitty: icons placed one row high, no thumbnails; sixel: icons as small
+    sixels, none outside the list); a header click sorts and a second one
+    reverses; Down moves a row; Shift+Down marks and the status sums them;
+    a row's context menu; a file row dragged onto alpha's row moves it;
+    Ctrl+1 brings the grid back."""
+    home = new_home()
+    s = None
+    try:
+        d = sort_folder(home)
+        PILImage.new("RGB", (300, 200), (40, 160, 40)).save(os.path.join(d, "pic.png"))
+        s = fo_start(home, d, reply)
+        mark = len(s.raw)
+        key(s, CTRL2, 0.5)
+        check(s.until(lambda: details_header(s), 5), "Ctrl+2 showed no details header")
+        check(s.until(lambda: "Name \u2191" in details_header(s)[1], 3), "no arrow on Name: %r" % details_header(s)[1])
+        ie.wait_quiet(s, 0.8)
+        check(s.until(lambda: row_of(s, "big.bin") and "292.9 KB" in screen_text(s), 3), "no size column")
+        check(re.search(r"\d\d:\d\d", screen_text(s)), "no time for today's file")
+        check(re.search(r"20\d\d-\d\d-\d\d", screen_text(s)), "no date for an older file")
+        if reply in (None, ie.KITTY_REPLY):
+            pl = places(s, mark)
+            check(pl and all(m.group(3) == b"2" and m.group(4) == b"1" for m in pl),
+                  "details icons not placed as 2x1 cells: %r" % [m.group(0) for m in pl][:4])
+        else:
+            check(SIXEL.search(s.raw, mark), "no sixel icons in the details list")
+            covered, _ = ie.sixel_cells(bytes(s.raw), ROWS, COLS)
+            hdr_row = details_header(s)[0] - 1
+            bad = [c for c in covered if c[0] <= hdr_row or c[0] >= ROWS - 2]
+            check(not bad, "sixel pixels outside the list rows: %r" % sorted(bad)[:6])
+        # header click: by size, largest first; again: smallest first
+        names = ["alpha", "a.md", "big.bin", "file2.txt", "file10.txt", "notes.md", "pic.png"]
+        hx = header_col(s, "Size")
+        check(hx, "no Size header")
+        click_at(s, hx)
+        check(s.until(lambda: order_of(s, names)[:3] == ["alpha", "big.bin", "file10.txt"], 5),
+              "the Size header did not sort: %r" % order_of(s, names))
+        check(s.until(lambda: "Size \u2193" in details_header(s)[1], 3), "no arrow on Size")
+        click_at(s, header_col(s, "Size"))
+        check(s.until(lambda: order_of(s, names)[:3] == ["alpha", "notes.md", "file2.txt"], 5),
+              "a second click did not reverse: %r" % order_of(s, names))
+        # back to name order, navigate and mark
+        click_at(s, header_col(s, "Name"))
+        check(s.until(lambda: order_of(s, names) == names, 5), "Name header: %r" % order_of(s, names))
+        click_at(s, row_of(s, "a.md"))
+        check(s.until(lambda: "Markdown" in status(s) and "40 B" in status(s), 3),
+              "status for one file: %r" % status(s).strip())
+        key(s, DOWN, 0.3)
+        check(s.until(lambda: "292.9 KB" in status(s), 3), "Down did not move to big.bin: %r" % status(s).strip())
+        key(s, SHIFT_DOWN, 0.3)
+        check(s.until(lambda: "2 selected" in status(s) and "292.9 KB" in status(s), 3),
+              "marked totals: %r" % status(s).strip())
+        key(s, ESC, 0.3)
+        # a row's context menu
+        r = row_of(s, "notes.md")
+        sgr(s, 2, r)
+        sgr(s, 2, r, True)
+        check(s.until(lambda: has(s, "Rename") and has(s, "Duplicate"), 5), "no context menu on a row")
+        key(s, ESC, 0.3)
+        check(s.until(lambda: not has(s, "Duplicate"), 3), "menu did not close")
+        # drag notes.md onto alpha's row
+        drag(s, row_of(s, "notes.md"), row_of(s, "alpha"))
+        check(s.until(lambda: "Move" in status(s) and "alpha" in status(s), 3),
+              "no drop status over alpha's row: %r" % status(s).strip())
+        release(s, row_of(s, "alpha"))
+        check(s.until(lambda: os.path.exists(os.path.join(d, "alpha", "notes.md")), 5),
+              "the drop on a folder row did not move notes.md")
+        check(s.until(lambda: not row_of(s, "notes.md"), 5), "notes.md still listed")
+        # back to the grid
+        key(s, CTRL1, 0.5)
+        check(s.until(lambda: not details_header(s) and tile_label(s, "pic.png"), 5), "Ctrl+1 did not bring the grid back")
+        print("  %s: details headers, sort by click, keys, totals, menu, drop on a row, back" % label)
+    except Exception:
+        if s:
+            dump(s)
+        raise
+    finally:
+        if s:
+            s.close()
+        shutil.rmtree(home, ignore_errors=True)
+
+
+def scenario_details_sixel():
+    scenario_details(ie.SIXEL_REPLY, "sixel")
+
+
+def scenario_status_totals():
+    """The status bar: the parent tile's folder counts, one file's facts,
+    Ctrl+A's total with the folder counted."""
+    home = new_home()
+    s = None
+    try:
+        d = sort_folder(home)
+        s = fo_start(home, d)
+        key(s, b"\x1b[H", 0.3)                   # Home: the parent tile
+        check(s.until(lambda: "1 folder, 5 files" in status(s), 3), "folder counts: %r" % status(s).strip())
+        click_at(s, tile_label(s, "big.bin"))
+        check(s.until(lambda: "292.9 KB" in status(s) and re.search(r"20\d\d-\d\d-\d\d \d\d:\d\d", status(s)), 3),
+              "one file's facts: %r" % status(s).strip())
+        key(s, b"\x01", 0.3)                     # Ctrl+A
+        check(s.until(lambda: "6 selected" in status(s) and "+ 1 folder" in status(s), 3),
+              "totals with a folder: %r" % status(s).strip())
+        print("  status: %r" % status(s).strip()[:60])
+    except Exception:
+        if s:
+            dump(s)
+        raise
+    finally:
+        if s:
+            s.close()
+        shutil.rmtree(home, ignore_errors=True)
+
+
+# ------------------------------- Quick Look over the details list (4a + 4b)
+
+KITTY_APC = re.compile(rb"\x1b_G([^\x1b;]*)(?:;[^\x1b]*)?\x1b\\")
+
+
+def kitty_active(raw):
+    """Replay the kitty graphics commands: the placements left on the
+    screen, {(image, placement): (cols, rows)}. Places add, a placement
+    delete or an image delete (d=I, d=i without p) removes, d=A clears."""
+    act = {}
+    for m in KITTY_APC.finditer(raw):
+        kv = dict(x.split(b"=", 1) for x in m.group(1).split(b",") if b"=" in x)
+        a = kv.get(b"a")
+        if a == b"p":
+            act[(int(kv[b"i"]), int(kv.get(b"p", b"0")))] = (int(kv.get(b"c", b"0")), int(kv.get(b"r", b"0")))
+        elif a == b"d":
+            d = kv.get(b"d", b"a")
+            if d in (b"A", b"a"):
+                act.clear()
+            elif d in (b"i", b"I"):
+                i = int(kv[b"i"])
+                p = kv.get(b"p")
+                for k in [k for k in act if k[0] == i and (p is None or k[1] == int(p))]:
+                    del act[k]
+    return act
+
+
+def scenario_quicklook_details(reply=None, label="kitty"):
+    """Quick Look over the details list (plan 0049, 4a with 4b). Ctrl+2 after
+    the grid's document thumbnails landed: kitty keeps only 2x1 icon
+    placements (no thumbnail or label placement survives), sixel leaves no
+    pixels outside the icon column. Space on a row previews it over the
+    whole list (kitty: every row unplaced); Down steps a row (the PDF's
+    page, the DOCX page, text); the footer and hint bar name the up and
+    down arrows; the status keeps the selection's facts. Ctrl+1 in Quick
+    Look closes it and shows the grid; Alt+S closes it and sorts; Esc closes
+    it before the marks; at the end no Quick Look picture is left and the
+    rows are 2x1 icons again (sixel: no stray pixels)."""
+    home = new_home()
+    s = None
+    kitty = reply in (None, ie.KITTY_REPLY)
+    try:
+        d = make_doc_folder(home)
+        # labels in CMeDit Fine (pictures), so their placements must go too
+        s = run_session(home, [d], reply or ie.KITTY_REPLY)
+        check(s.until(lambda: has(s, "Search") and (places(s) if kitty else SIXEL.search(s.raw)), 20),
+              "the folder view never showed")
+        # the grid's document thumbnails first (three page-like pictures)
+        ie.wait_quiet(s, 2.0)
+        if kitty:
+            big = [v for v in kitty_active(bytes(s.raw)).values() if v != (2, 1)]
+            check(len(big) >= 8, "the grid has too few tile and label placements: %r" % big)
+
+        def check_list_pixels(what):
+            if kitty:
+                act = kitty_active(bytes(s.raw))
+                tiles = {k: v for k, v in act.items() if k[1] != QL_SLOT}
+                check(tiles and all(v == (2, 1) for v in tiles.values()),
+                      "%s: placements other than 2x1 icons remain: %r" % (what, sorted(set(tiles.values()))))
+                check(len(tiles) <= ROWS, "%s: %d placements" % (what, len(tiles)))
+                check(not [k for k in act if k[1] == QL_SLOT], "%s: a Quick Look placement remains" % what)
+            else:
+                covered, _ = ie.sixel_cells(bytes(s.raw), ROWS, COLS)
+                hdr_row = details_header(s)[0] - 1
+                cols = {c for _, c in covered}
+                check(covered and len(cols) <= 2, "%s: sixel pixels outside the icon column: %r"
+                      % (what, sorted(cols)[:8]))
+                bad = [c for c in covered if c[0] <= hdr_row or c[0] >= ROWS - 2]
+                check(not bad, "%s: sixel pixels outside the rows: %r" % (what, sorted(bad)[:6]))
+
+        key(s, CTRL2, 0.5)
+        check(s.until(lambda: details_header(s), 5), "Ctrl+2 showed no details header")
+        ie.wait_quiet(s, 1.0)
+        check_list_pixels("after Ctrl+2")
+        # .. alpha big.png doc.pdf letter.docx notes.md readme.txt small.png
+        key(s, b"\x1b[H", 0.2)
+        key(s, DOWN, 0.1)
+        key(s, DOWN, 0.3)
+        check(s.until(lambda: "Image" in status(s), 3), "big.png not selected: %r" % status(s).strip())
+        mark = len(s.raw)
+        key(s, b" ", 0.1)
+        check(s.until(lambda: has(s, "Space Close") and has(s, "2400 × 1600"), 10),
+              "Space in the list did not open Quick Look on big.png")
+        check(not details_header(s), "the column headers show through the panel")
+        check(has(s, "↑↓ Previous/Next"), "the footer does not name Up/Down")
+        check(has(s, "↓ Next"), "the hint bar does not name Down")
+        check("Image" in status(s) and "FOLDER" in status(s), "status in Quick Look: %r" % status(s).strip())
+        if kitty:
+            check(s.until(lambda: ql_places(s, mark), 15), "no Quick Look picture placed")
+            ie.wait_quiet(s, 0.5)
+            act = kitty_active(bytes(s.raw))
+            check(not [k for k in act if k[1] != QL_SLOT], "rows stay placed under the panel: %r" % list(act)[:4])
+        else:
+            check(s.until(lambda: len(SIXEL.findall(s.raw, mark)) >= 1, 15), "no Quick Look sixel")
+        # Down steps one row: the PDF, its page; the DOCX; text
+        key(s, DOWN, 0.2)
+        check(s.until(lambda: has(s, "doc.pdf") and has(s, "page 1 of 2"), 15), "Down did not preview doc.pdf")
+        key(s, DOWN, 0.2)
+        check(s.until(lambda: has(s, "letter.docx") and has(s, "5 of 8"), 15),
+              "Down did not preview letter.docx")
+        key(s, DOWN, 0.2)
+        check(s.until(lambda: has(s, "folder view harness"), 10), "Down did not show notes.md's text")
+        check(s.until(lambda: "Markdown" in status(s), 3), "status did not follow: %r" % status(s).strip())
+        # Ctrl+1 closes it and shows the grid
+        key(s, CTRL1, 0.5)
+        check(s.until(lambda: not has(s, "Space Close") and not details_header(s), 5),
+              "Ctrl+1 in Quick Look did not close it and show the grid")
+        if kitty:
+            check(s.until(lambda: any(v != (2, 1) for k, v in kitty_active(bytes(s.raw)).items() if k[1] != QL_SLOT), 5),
+                  "the grid's tiles were not placed again")
+        key(s, CTRL2, 0.5)
+        check(s.until(lambda: details_header(s), 5), "Ctrl+2 did not bring the list back")
+        # Alt+S closes it and sorts
+        key(s, b" ", 0.2)
+        check(s.until(lambda: has(s, "Space Close"), 5), "Space did not reopen Quick Look")
+        key(s, ALT_S, 0.4)
+        check(s.until(lambda: not has(s, "Space Close") and "Sorted by" in status(s), 5),
+              "Alt+S in Quick Look did not close it and sort: %r" % status(s).strip())
+        check(s.until(lambda: "Markdown" in status(s), 3), "the sort lost the selection: %r" % status(s).strip())
+        # Esc order: Quick Look, then the marks (Shift+Up: by date notes.md is last)
+        key(s, b"\x1b[1;2A", 0.3)
+        check(s.until(lambda: "2 selected" in status(s), 5), "Shift+Up did not mark two rows")
+        key(s, b" ", 0.2)
+        check(s.until(lambda: has(s, "Space Close"), 5), "Space with marks did not open Quick Look")
+        key(s, ESC, 0.3)
+        check(s.until(lambda: not has(s, "Space Close") and details_header(s), 5), "Esc did not close Quick Look")
+        check("2 selected" in status(s), "Esc cleared the marks first: %r" % status(s).strip())
+        key(s, ESC, 0.3)
+        check(s.until(lambda: "selected" not in status(s), 5), "the second Esc did not clear the marks")
+        ie.wait_quiet(s, 1.0)
+        check_list_pixels("after closing")
+        if kitty:
+            frees = {int(x) for x in FREE.findall(s.raw)}
+            alive = [i for i in set(ql_uploads(s)) if i not in frees]
+            check(not alive, "Quick Look images never freed: %r" % alive)
+        print("  %s: thumbnails gone in the list, Quick Look over the rows, Down steps, Ctrl+1 / Alt+S close and act, Esc order" % label)
+    except Exception:
+        if s:
+            dump(s)
+        raise
+    finally:
+        if s:
+            s.close()
+        shutil.rmtree(home, ignore_errors=True)
+
+
+def scenario_quicklook_details_sixel():
+    scenario_quicklook_details(ie.SIXEL_REPLY, "sixel")
+
+
 def main():
     if not os.path.exists(pj.BINARY):
         print("build ./cmedit first (make)")
@@ -2911,6 +3411,12 @@ def main():
                      ("quicklook_sixel", scenario_quicklook_sixel),
                      ("doc_thumbs", scenario_doc_thumbs),
                      ("doc_thumbs_sixel", scenario_doc_thumbs_sixel),
+                     ("sort_menu", scenario_sort_menu),
+                     ("details", scenario_details),
+                     ("details_sixel", scenario_details_sixel),
+                     ("status_totals", scenario_status_totals),
+                     ("quicklook_details", scenario_quicklook_details),
+                     ("quicklook_details_sixel", scenario_quicklook_details_sixel),
                      ("inline_rename", scenario_inline_rename),
                      ("inline_rename_sixel", scenario_inline_rename_sixel),
                      ("inline_fine", scenario_inline_fine),
@@ -2921,7 +3427,9 @@ def main():
                      ("inline_case_clash", scenario_inline_case_clash),
                      ("inline_keys", scenario_inline_keys),
                      ("inline_vanish", scenario_inline_vanish),
-                     ("inline_badname", scenario_inline_badname)]:
+                     ("inline_badname", scenario_inline_badname),
+                     ("details_git_inline", scenario_details_git_inline),
+                     ("details_git_inline_sixel", scenario_details_git_inline_sixel)]:
         if only and name not in only:
             continue
         print(name)

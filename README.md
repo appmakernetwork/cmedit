@@ -692,7 +692,7 @@ are in [`docs/architecture/`](docs/architecture/README.md).
 | `Cmedit.JxlModular` / `JxlVarDct` | JPEG XL modular mode (MA trees, weighted predictor, RCT/palette/squeeze); DCT family, dequantisation, gaborish, EPF, HF coefficients |
 | `Cmedit.JxlPar` | The decoder's one parallel primitive: ordered, deterministic, cancellation-safe worker jobs (`parOrdered`) |
 | `Cmedit.Geom` / `Cmedit.Scene` | Plane geometry and the vector display list shared by the rasteriser and its front-ends |
-| `Cmedit.Raster` (+ `RasterCore`, `RasterGeom`, `RasterFilter`) | From-scratch anti-aliased vector rasteriser: scene → RGBA at any size and crop |
+| `Cmedit.Raster` (+ `RasterCore`, `RasterGeom`, `RasterFilter`, `RasterPrescale`) | From-scratch anti-aliased vector rasteriser: scene → RGBA at any size and crop (`RasterPrescale`: the streaming image reduction, built with `-fno-omit-yields`) |
 | `Cmedit.Svg` (+ `SvgTree`, `SvgCss`, `SvgPath`) | SVG → scene: the element tree, CSS cascade, paths, paint servers, text layout; plus the font/image pre-pass |
 | `Cmedit.Font` (+ `FontTT`, `FontCFF`, `FontT1`, `FontCore`) | TrueType/OpenType/CFF/Type 1 font programs → glyph outlines |
 | `Cmedit.FontHint` | TrueType bytecode interpreter (FreeType v40 grey semantics, y only): hinted outlines at a pixel size |

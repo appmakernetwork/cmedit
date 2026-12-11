@@ -122,6 +122,7 @@ library
                       Cmedit.Scene
                       Cmedit.RasterGeom
                       Cmedit.RasterCore
+                      Cmedit.RasterPrescale
                       Cmedit.RasterFilter
                       Cmedit.Raster
                       Cmedit.FontCore
@@ -225,6 +226,7 @@ test-suite cmedit-test
                       DirViewSpec
                       FolderPolishSpec
                       DirNavSpec
+                      DirSortSpec
                       FileXferSpec
                       ThumbSpec
                       QuickLookSpec
