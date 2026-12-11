@@ -1059,11 +1059,14 @@ the third:
    cold disk cache can make a big repository's first status outlast 5 s
    and the second run is warm; but only when git runs capped through `sh`
    (POSIX; on Windows, or with no `sh`, git is uncapped and a second run
-   would double how long a runaway may take), and only for the session's
-   first status of that repository root (`GitDrv.gdRoots`, answered by
-   `firstGitStatus`, at most 256 roots remembered), so a repository whose
-   warm status always outlasts the timeout pays one timeout per trigger,
-   not two.
+   would double how long a runaway may take; "capped" means `sh` was
+   found, so a shell whose `ulimit` fails still gets the retry, bounded by
+   the timeout), and only once per repository root per session
+   (`GitDrv.gdRoots`, answered by `firstGitStatus`, at most 256 roots
+   remembered). The root's retry is claimed only when a run has actually
+   timed out, so a run killed by a newer request never spends it, and a
+   repository whose warm status always outlasts the timeout pays one
+   timeout per trigger after its first.
 
 So one request takes at most about 20 s of git (four runs of 5 s, each
 stopped within 0.3 s more) the first time a repository is asked about on

@@ -400,12 +400,15 @@ gitStatusWith firstFor exe dir0 = handle onErr $ do
                 Just names -> do
                   -- a cold cache can make a big repository's first status
                   -- outlast the timeout; the second run is warm, so retry
-                  -- once: the session's first status of this repository
-                  -- only, and only capped (see 'gitStatusWith')
+                  -- once per repository per session, and only capped (see
+                  -- 'gitStatusWith'). The root's one retry is claimed only
+                  -- when a run has actually timed out, so a run killed by a
+                  -- newer request (or one that finished) never spends it.
                   let status = git (filterOverrides names ++ gitArgs)
-                  first <- firstFor top
                   r3 <- status >>= \r -> case r of
-                    Left why | why == tooLongMsg, first, isJust msh -> status
+                    Left why | why == tooLongMsg, isJust msh -> do
+                      first <- firstFor top
+                      if first then status else pure r
                     _ -> pure r
                   case r3 of
                     Left why -> pure (GitFailed why)

@@ -114,6 +114,20 @@ base64Tests check = do
   check "xfer b64: padding is accepted" (b64Decode "QQ==" == Just "A" && b64Decode "QUI=" == Just "AB")
   check "xfer b64: bad bytes and a dangling sextet are rejected"
     (isNothing (b64Decode "QQ$=") && isNothing (b64Decode "Q") && isNothing (b64Decode "QUJDR"))
+  check "xfer b64: a bad byte in each position of a full group is rejected"
+    (all (\i -> isNothing (b64Decode (BS.concat ["QUJD", BS.take i "QUJD", "$", BS.drop (i + 1) "QUJD"]))) [0 .. 3])
+  check "xfer b64: a bad byte in a two-character tail is rejected"
+    (isNothing (b64Decode "QUJDQ$") && isNothing (b64Decode "QUJD$Q"))
+  check "xfer b64: NUL, high bytes, whitespace and newlines are rejected"
+    (all (isNothing . b64Decode) ["QU\0D", BS.pack [0x51, 0x55, 0x80, 0x44], "QU JD", "QUJD\nQUJD", "QUJD\r\n"])
+  check "xfer b64: an interior = is rejected" (isNothing (b64Decode "QQ=Q") && isNothing (b64Decode "QQ==QUJD"))
+  check "xfer b64: non-zero trailing bits are accepted and dropped"
+    (b64Decode "QR" == Just "A" && b64Decode "QUJ" == Just "AB")
+  check "xfer b64: empty input is empty" (b64Decode "" == Just "")
+  check "xfer b64: padding alone decodes to nothing (as before, and as Python's base64)"
+    (b64Decode "====" == Just "" && b64Decode "==" == Just "")
+  check "xfer b64: a multi-group round trip of every byte value"
+    (let big = BS.pack (concat (replicate 16 [0 .. 255])) in b64Decode (b64Encode big) == Just big)
 
 ------------------------------------------------------------------------------
 -- Paths

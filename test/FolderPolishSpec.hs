@@ -604,8 +604,8 @@ hostileGitTests check = do
         res <- gitStatusWith (\root -> modifyIORef asked (root :) >> pure True) git repo
         askedRoots <- readIORef asked
         canonRepo <- canonicalizePath repo
-        check "git badges: the retry gate is asked once, about the repository's root"
-          (askedRoots == [canonRepo])
+        check "git badges: a status that did not time out never claims the root's retry"
+          (askedRoots == [] && not (null canonRepo))
         ranHardened <- doesFileExistSafe marker
         check "git badges: no filter, include-defined filter or submodule command ran" (not ranHardened)
         check "git badges: the hostile repository still gets its badges"
