@@ -28,9 +28,9 @@ module Cmedit.Render
   , expandLineCellsDirect
   ) where
 
-import Control.Monad (forM_, when)
+import Control.Monad (forM_, unless, when)
 import Control.Monad.ST (ST, runST)
-import Data.Bits ((.|.))
+import Data.Bits ((.|.), shiftR)
 import Data.Array (Array, (!), (//), bounds, listArray)
 import Data.Array.Base (unsafeAt, unsafeWrite)
 import Data.Array.MArray (newArray, readArray, writeArray)
@@ -79,7 +79,9 @@ import Cmedit.Syntax
 import Cmedit.TextBuffer
 import Cmedit.Types
 import Cmedit.TermTypes (VtModes(..))
-import Cmedit.VtScreen (vtSize, vtViewCells, vtCursor, vtModes)
+import Cmedit.VtScreen (vtSize, vtViewCells, vtCursor, vtModes, vtViewPlaces, vtImage)
+import Cmedit.VtImage (VtPlace(..), drawnPlaces, halfBlockAt)
+import qualified Data.IntSet as IntSet
 import Cmedit.Image (Image(..), ImgMode(..), renderImage)
 import Cmedit.Geom (Rect(..))
 import Cmedit.ImageEdit (AnnoDoc(..), AnnoPrefs(..), Draft(..), Rgb(..), TbItem(..), contrastOn, toolbarLayout, cropBarOf)
@@ -2898,6 +2900,25 @@ drawTermPanel th ed lo arr = do
           ((g, f) : _) -> Cell g (Style (case f of Just True -> Red; Just False -> Green; Nothing -> Yellow)
                                         (styleBg (thText th)) attrBold)
           [] -> blank
+      -- Pictures its programs showed (sixel, kitty graphics) as half-block
+      -- cells, unless the real terminal draws their pixels over the grid
+      -- ('termGfxActive'; the driver's 'termGfxOverlay').
+      unless (termGfxActive ed) $ forM_ (drawnPlaces (gRows, gCols) (vtViewPlaces scr off)) $ \(vt, pl) ->
+        forM_ (vtImage scr (vpImg pl)) $ \img ->
+        forM_ [max 0 (negate vt) .. min (vpRows pl) (gRows - vt) - 1] $ \j ->
+          forM_ [0 .. min (vpCols pl) (gCols - vpCol pl) - 1] $ \i ->
+            when (IntSet.notMember (j * vpCols pl + i) (vpErased pl)) $ do
+              let (tc, bc) = halfBlockAt img pl i j
+                  ix = (top + 1 + vt + j) * cols + vpCol pl + i + gut
+              cell <- readArray arr ix
+              -- a picture placed below the text (z < 0) leaves the text be
+              let under = vpZ pl < 0 && cellChar cell /= ' '
+                  bg0 = styleBg (cellStyle cell)
+                  st f b = Style f b attrNone
+              unless (under || (tc < 0 && bc < 0)) $ writeArray arr ix $
+                if | tc < 0 -> Cell '\x2584' (st (rgbOf bc) bg0)
+                   | bc < 0 -> Cell '\x2580' (st (rgbOf tc) bg0)
+                   | otherwise -> Cell '\x2580' (st (rgbOf tc) (rgbOf bc))
       -- The cursor of a terminal that does not have the keys: a dim block.
       case vtCursor scr of
         Just (cr, cc) | not focused, termAlive t, vmCursorVisible (vtModes scr)
@@ -2920,6 +2941,10 @@ drawTermPanel th ed lo arr = do
     (Nothing, Just (gRows, _)) ->
       forM_ [0 .. gRows - 1] $ \r -> fillRow arr cols rows (top + 1 + r) (thText th)
     _ -> pure ()
+
+-- | A half-block colour ('halfBlockAt', @0xRRGGBB@) as a cell colour.
+rgbOf :: Int -> Color
+rgbOf v = ColorRGB (fromIntegral (v `shiftR` 16)) (fromIntegral (v `shiftR` 8)) (fromIntegral v)
 
 drawExplorer :: Theme -> Editor -> Layout -> Surf s -> ST s ()
 drawExplorer th ed lo arr

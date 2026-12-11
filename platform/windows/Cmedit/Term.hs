@@ -361,8 +361,8 @@ ptyRead _ = pure BS.empty
 ptyWrite :: Pty -> BS.ByteString -> IO ()
 ptyWrite _ _ = pure ()
 
-ptyResize :: Pty -> (Int, Int) -> IO ()
-ptyResize _ _ = pure ()
+ptyResize :: Pty -> (Int, Int) -> (Int, Int) -> IO ()
+ptyResize _ _ _ = pure ()
 
 ptyPid :: Pty -> Int
 ptyPid Pty = 0

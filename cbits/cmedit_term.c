@@ -358,12 +358,16 @@ ssize_t cmedit_pty_write(int master_fd, const unsigned char *buf, size_t len)
     return -1;
 }
 
-int cmedit_pty_resize(int master_fd, int rows, int cols)
+int cmedit_pty_resize(int master_fd, int rows, int cols, int xpx, int ypx)
 {
     struct winsize ws;
     memset(&ws, 0, sizeof(ws));
     ws.ws_row = clamp_dim(rows);
     ws.ws_col = clamp_dim(cols);
+    /* the grid in pixels when the real terminal said (programs that draw
+       pictures size them from it); 0 when unknown */
+    ws.ws_xpixel = (xpx > 0 && xpx <= 65535) ? xpx : 0;
+    ws.ws_ypixel = (ypx > 0 && ypx <= 65535) ? ypx : 0;
     return ioctl(master_fd, TIOCSWINSZ, &ws);
 }
 

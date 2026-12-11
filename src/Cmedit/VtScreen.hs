@@ -24,9 +24,10 @@
 -- output fed in 64 KiB chunks.
 --
 -- Bounds: rows and columns 1..1000, scrollback by the cap given to
--- 'newVtScreen', 8 combining marks per cell, a kitty keyboard stack of 16,
--- a title stack of 10, REP up to one screenful; the parser's own caps are
--- in "Cmedit.Vt".
+-- 'newVtScreen', 8 combining marks per cell, a kitty keyboard stack of 16
+-- (flags masked to 'kittyFlagsHonoured', so the @CSI ? u@ reply claims only
+-- what "Cmedit.VtKeys" does), a title stack of 10, REP up to one
+-- screenful; the parser's own caps are in "Cmedit.Vt".
 module Cmedit.VtScreen
   ( VtScreen
   , newVtScreen
@@ -48,6 +49,13 @@ module Cmedit.VtScreen
   , vtAllText
   , vtSetColors
   , vtSetNonce
+  , vtSetHost
+  , vtHost
+  , vtPointerShape
+  , vtCursorColor
+  , vtViewPlaces
+  , vtImage
+  , vtHasPlaces
   , vtScreenText
   , vtScrollbackCap
   ) where
@@ -76,8 +84,6 @@ import Data.Text (Text)
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 import Data.Word (Word8)
-import Foreign.Ptr (Ptr)
-import Foreign.Storable (pokeByteOff)
 import GHC.Base (unsafeChr)
 import GHC.Arr (STArray (..), freezeSTArray, thawSTArray, unsafeFreezeSTArray)
 import GHC.Exts (ByteArray#, Int (I#), MutableByteArray#, copyMutableArray#, copyMutableByteArray#,
@@ -86,9 +92,14 @@ import GHC.Exts (ByteArray#, Int (I#), MutableByteArray#, copyMutableArray#, cop
                  word8ToWord#, wordToWord8#, writeWord8Array#)
 import GHC.ST (ST (..))
 
+import qualified Data.IntSet as IS
+
+import Cmedit.Caps (parseOscColor)
+import Cmedit.Sixel (SixelImage(..), SixelOpts(..), decodeSixel)
 import Cmedit.TermTypes
 import Cmedit.Types
 import Cmedit.Vt
+import Cmedit.VtImage
 import Cmedit.Width (charWidth, isInvisibleFormat)
 
 ------------------------------------------------------------------------------
@@ -154,6 +165,12 @@ data Cold = Cold
   , cCmdOk       :: !Bool          -- and whether it carried 'cNonce'
   , cNonce       :: !BS.ByteString -- the shell integration's nonce ('vtSetNonce'); empty: none
   , cTabs        :: !(UArray Int Bool)
+  , cHost        :: !VtHost        -- the real terminal ('vtSetHost')
+  , cImg         :: !ImgStore      -- pictures and their placements ("Cmedit.VtImage")
+  , cSixDM       :: !Bool          -- DECSDM (?80): sixels at the top left, no scrolling
+  , cSixRight    :: !Bool          -- ?8452: the cursor ends right of a sixel picture
+  , cPointer     :: !Text          -- OSC 22 pointer shape (sanitized); empty: the default
+  , cCurCol      :: !(Maybe RGB)   -- OSC 12 cursor colour; Nothing: the default
   }
 
 -- | The emulator: screen contents, modes, scrollback and the parser state.
@@ -209,7 +226,9 @@ initCold rows cols = Cold
   , cKitty = [], cKittyO = 0, cKittyOS = []
   , cFg = RGB 255 255 255, cBg = RGB 0 0 0, cLink = Nothing, cCmd = Nothing
   , cCmdOk = False, cNonce = BS.empty
-  , cTabs = defaultTabs cols }
+  , cTabs = defaultTabs cols
+  , cHost = defaultVtHost, cImg = emptyStore, cSixDM = False, cSixRight = False
+  , cPointer = T.empty, cCurCol = Nothing }
 
 clampDim :: Int -> Int
 clampDim = max 1 . min 1000
@@ -281,6 +300,50 @@ vtSetColors (fr, fg, fb) (br, bgc, bb) s =
 -- is never reported. Empty: no line is authenticated.
 vtSetNonce :: BS.ByteString -> VtScreen -> VtScreen
 vtSetNonce n s = s { vsCold = (vsCold s) { cNonce = BS.copy n } }
+
+-- | What the editor knows about the real terminal ('VtHost'). Turning
+-- graphics off drops the pictures.
+vtSetHost :: VtHost -> VtScreen -> VtScreen
+vtSetHost h s =
+  let c = vsCold s
+      img = if vhGraphics h then cImg c else emptyStore
+  in s { vsCold = c { cHost = h, cImg = img } }
+
+vtHost :: VtScreen -> VtHost
+vtHost = cHost . vsCold
+
+-- | The mouse pointer shape the program asked for (OSC 22); empty: none.
+vtPointerShape :: VtScreen -> Text
+vtPointerShape = cPointer . vsCold
+
+-- | The cursor colour the program set (OSC 12), if any.
+vtCursorColor :: VtScreen -> Maybe (Word8, Word8, Word8)
+vtCursorColor s = case cCurCol (vsCold s) of
+  Just (RGB r g b) -> Just (r, g, b)
+  Nothing -> Nothing
+
+vtHasPlaces :: VtScreen -> Bool
+vtHasPlaces s = not (null (isPlaces (cImg (vsCold s))))
+
+-- | The placements in the view scrolled @offset@ lines back (as
+-- 'vtViewCells'), oldest first, each with the view row of its top (which
+-- may be above the view).
+vtViewPlaces :: VtScreen -> Int -> [(Int, VtPlace)]
+vtViewPlaces s offset
+  | null pls = []
+  | vtAltActive s = [ (vpLine pl, pl) | pl <- pls, vpAlt pl, vpLine pl < rows, vpLine pl + vpRows pl > 0 ]
+  | otherwise =
+      let sbl = Seq.length (vsSb s)
+          k = max 0 (min sbl offset)
+          base = reg s rFIRST + sbl - k
+      in [ (t, pl) | pl <- pls, not (vpAlt pl), let t = vpLine pl - base, t < rows, t + vpRows pl > 0 ]
+  where
+    pls = reverse (isPlaces (cImg (vsCold s)))
+    rows = reg s rROWS
+
+-- | A placement's picture.
+vtImage :: VtScreen -> Int -> Maybe VtImg
+vtImage s key = IM.lookup key (isImgs (cImg (vsCold s)))
 
 primaryGrid :: VtScreen -> Grid
 primaryGrid s = if vtAltActive s then cOther (vsCold s) else vsGrid s
@@ -690,6 +753,80 @@ emit e ev = modifySTRef' (eEv e) $ \evs -> case (ev, evs) of
 reply :: Env s -> String -> ST s ()
 reply e = emit e . VtReply . BC.pack
 
+------------------------------------------------------------------------------
+-- Pictures: the store's upkeep as the screen changes
+
+getStore :: Env s -> ST s ImgStore
+getStore e = cImg <$> getCold e
+{-# INLINE getStore #-}
+
+putStore :: Env s -> ImgStore -> ST s ()
+putStore e st = modCold e (\c -> c { cImg = st })
+
+-- | Whether the active screen is the alternate one, and the anchor
+-- ('vpLine') of its screen row r.
+anchorOf :: Env s -> Int -> ST s (Bool, Int)
+anchorOf e r = do
+  fl <- rd e rFLAGS
+  if fl .&. fAlt /= 0 then return (True, r) else do
+    first <- rd e rFIRST
+    sbl <- Seq.length <$> readSTRef (eSb e)
+    return (False, first + sbl + r)
+
+-- | Cells [a, b) of screen row r were written or erased: a sixel picture
+-- there loses them (a kitty placement is a layer of its own and stays).
+sixErase :: Env s -> Int -> Int -> Int -> ST s ()
+sixErase e r a b = do
+  st <- getStore e
+  when (isSixels st > 0 && a < b) $ do
+    (alt, line) <- anchorOf e r
+    let hit pl = vpSixel pl && vpAlt pl == alt && line >= vpLine pl && line < vpLine pl + vpRows pl
+                 && a < vpCol pl + vpCols pl && b > vpCol pl
+        eraseIn pl =
+          let j = line - vpLine pl
+              cs = [ max a (vpCol pl) - vpCol pl .. min b (vpCol pl + vpCols pl) - 1 - vpCol pl ]
+              er = foldl' (\acc i -> IS.insert (j * vpCols pl + i) acc) (vpErased pl) cs
+          in if IS.size er >= vpCols pl * vpRows pl then Nothing else Just pl { vpErased = er }
+    when (any hit (isPlaces st)) $
+      putStore e $! mapPlaces (\pl -> if hit pl then eraseIn pl else Just pl) st
+
+-- | Rows [top, bot] of the active screen moved by d rows (negative: up)
+-- without the scrollback taking any: placements whose top is there move
+-- with them, and go when they leave the region.
+imgScroll :: Env s -> Int -> Int -> Int -> ST s ()
+imgScroll e top bot d = do
+  st <- getStore e
+  unless (null (isPlaces st)) $ do
+    (alt, base) <- anchorOf e 0
+    let move pl
+          | vpAlt pl /= alt = Just pl
+          | otherwise =
+              let r = vpLine pl - base
+                  r' = r + d
+              in if r < top || r > bot then Just pl
+                 else if r' + vpRows pl <= top || r' > bot then Nothing
+                 else Just pl { vpLine = vpLine pl + d }
+    putStore e $! mapPlaces move st
+
+-- | Placements on the active screen whose rows meet [r0, r1) go (ED 2, a
+-- screen cleared by 1049).
+imgClearRows :: Env s -> Int -> Int -> ST s ()
+imgClearRows e r0 r1 = do
+  st <- getStore e
+  unless (null (isPlaces st)) $ do
+    (alt, base) <- anchorOf e 0
+    let meets pl = vpAlt pl == alt && vpLine pl - base < r1 && vpLine pl - base + vpRows pl > r0
+    when (any meets (isPlaces st)) $ putStore e $! deletePlaces meets False [] st
+
+-- | After a feed: placements the scrollback has dropped go.
+imgPrune :: Env s -> ST s ()
+imgPrune e = do
+  st <- getStore e
+  unless (null (isPlaces st)) $ do
+    first <- rd e rFIRST
+    let stale pl = not (vpAlt pl) && vpLine pl + vpRows pl <= first
+    when (any stale (isPlaces st)) $ putStore e $! deletePlaces stale False [] st
+
 -- | The row, writable: copied on the first write in this 'feed'.
 wrow :: MG s -> Int -> Int -> ST s (STUArray s Int Int)
 wrow mg r cols = do
@@ -725,6 +862,7 @@ blankRow :: Env s -> Int -> ST s ()
 blankRow e r = do
   mg <- grid e
   cols <- rd e rCOLS
+  sixErase e r 0 cols
   w1 <- blankW1 e
   o <- unsafeRead (mOwn mg) r
   if o /= 0 then unsafeRead (mRows mg) r >>= \row -> fillRow row cols w1
@@ -808,6 +946,7 @@ feed bs s
             Done p' -> return p'
             Step op p' j -> exec e op >> loop j p'
       p <- loop 0 (vsParser s)
+      imgPrune e
       regs' <- freeze regs
       g <- grid e >>= freezeGrid
       cold <- readSTRef cref
@@ -825,6 +964,8 @@ exec e op = case op of
   OpEsc it f -> wr e rLAST (-1) >> escape e it f
   OpCsi m it f ps -> csiOp e m it f ps >> wr e rLAST (-1)   -- REP does not chain
   OpOsc body bel -> wr e rLAST (-1) >> oscOp e body bel
+  OpDcs body -> wr e rLAST (-1) >> dcsOp e body
+  OpApc body -> wr e rLAST (-1) >> apcOp e body
 
 decActive :: Int -> Bool
 decActive cs = if cs .&. 4 == 0 then cs .&. 1 /= 0 else cs .&. 2 /= 0
@@ -868,6 +1009,7 @@ fastRun e total chAt = go 0 >> when (total > 0) (wr e rLAST (chAt (total - 1)))
           let n = min left room
           fixBounds mg cy row cols cx (cx + n)
           clearExtras mg cy cx (cx + n)
+          sixErase e cy cx (cx + n)
           put n
           let cx' = cx + n
           if cx' >= cols then atMargin e mg cy cols
@@ -877,6 +1019,7 @@ fastRun e total chAt = go 0 >> when (total > 0) (wr e rLAST (chAt (total - 1)))
           -- No autowrap: everything past the margin lands in the last column.
           fixBounds mg cy row cols cx cols
           clearExtras mg cy cx cols
+          sixErase e cy cx cols
           put (room - 1)
           unsafeWrite row (2 * (cols - 1)) (chAt (total - 1) .|. p0)
           unsafeWrite row (2 * (cols - 1) + 1) p1
@@ -949,6 +1092,7 @@ placeOne e cp w = do
   row <- wrow mg cy cols
   fixBounds mg cy row cols cx (cx + w)
   clearExtras mg cy cx (cx + w)
+  sixErase e cy cx (cx + w)
   p0 <- rd e rPEN0
   p1 <- rd e rPEN1
   unsafeWrite row (2 * cx) (cp .|. p0)
@@ -981,6 +1125,7 @@ placeRun e cp w m = do
   row <- wrow mg cy cols
   fixBounds mg cy row cols cx (cx + nCells)
   clearExtras mg cy cx (cx + nCells)
+  sixErase e cy cx (cx + nCells)
   p0 <- rd e rPEN0
   p1 <- rd e rPEN1
   let put j = when (j < m) $ do
@@ -1113,8 +1258,9 @@ scrollUp e allowSb top bot n0 = do
     rows <- rd e rROWS
     cols <- rd e rCOLS
     fl <- rd e rFLAGS
-    when (allowSb && fl .&. fAlt == 0 && top == 0 && bot == rows - 1) $
-      forM_ [0 .. n - 1] $ \r -> pushRow e mg cols r
+    let pushed = allowSb && fl .&. fAlt == 0 && top == 0 && bot == rows - 1
+    if pushed then forM_ [0 .. n - 1] $ \r -> pushRow e mg cols r
+    else imgScroll e top bot (negate n)
     out <- takeOut mg [top .. top + n - 1]
     when (bot - n >= top) $ shiftRows mg (top + n) top (bot - n - top + 1)
     w1 <- blankW1 e
@@ -1124,6 +1270,7 @@ scrollDown :: Env s -> Int -> Int -> Int -> ST s ()
 scrollDown e top bot n0 = do
   let n = min n0 (bot - top + 1)
   when (n > 0) $ do
+    imgScroll e top bot n
     mg <- grid e
     cols <- rd e rCOLS
     out <- takeOut mg [bot - n + 1 .. bot]
@@ -1166,6 +1313,7 @@ eraseCells :: Env s -> Int -> Int -> Int -> ST s ()
 eraseCells e r a b = when (a < b) $ do
   mg <- grid e
   cols <- rd e rCOLS
+  sixErase e r (max 0 a) (min cols b)
   w1 <- blankW1 e
   if a <= 0 && b >= cols
   then do wf <- unsafeRead (mWrap mg) r
@@ -1185,6 +1333,7 @@ insertCells e r cx n0 = do
   cols <- rd e rCOLS
   let n = min n0 (cols - cx)
   when (n > 0) $ do
+    sixErase e r cx cols
     mg <- grid e
     row <- wrow mg r cols
     w1 <- blankW1 e
@@ -1212,6 +1361,7 @@ deleteCells e r cx n0 = do
   cols <- rd e rCOLS
   let n = min n0 (cols - cx)
   when (n > 0) $ do
+    sixErase e r cx cols
     mg <- grid e
     row <- wrow mg r cols
     w1 <- blankW1 e
@@ -1242,10 +1392,14 @@ eraseDisplay e mode = do
     1 -> do forM_ [0 .. cy - 1] (blankRow e)
             eraseCells e cy 0 (min cols (cx + 1))
             wr e rWRAP 0
-    2 -> forM_ [0 .. rows - 1] (blankRow e) >> wr e rWRAP 0
+    2 -> forM_ [0 .. rows - 1] (blankRow e) >> wr e rWRAP 0 >> imgClearRows e 0 rows
     3 -> do sb <- readSTRef (eSb e)
             rd e rFIRST >>= wr e rFIRST . (+ Seq.length sb)
             writeSTRef (eSb e) Seq.empty
+            (_, base) <- anchorOf e 0
+            st <- getStore e
+            let gone pl = not (vpAlt pl) && vpLine pl < base
+            when (any gone (isPlaces st)) $ putStore e $! deletePlaces gone False [] st
     _ -> return ()
 
 eraseLine :: Env s -> Int -> ST s ()
@@ -1393,7 +1547,7 @@ escape e it f
       0x63 -> fullReset e                            -- c RIS
       0x3d -> modModes e (\m -> m { vmAppKeypad = True })   -- = DECKPAM
       0x3e -> modModes e (\m -> m { vmAppKeypad = False })  -- > DECKPNM
-      0x5a -> reply e da1                            -- Z DECID
+      0x5a -> da1 e                                  -- Z DECID
       _ -> return ()
   | it == 0x23 && f == 0x38 = alignmentTest e        -- # 8 DECALN
   | it == 0x28 = designate 1                         -- ( G0
@@ -1404,8 +1558,17 @@ escape e it f
       cs <- rd e rCSET
       wr e rCSET (if f == 0x30 then cs .|. bit else cs .&. complement bit)
 
-da1 :: String
-da1 = "\ESC[?62;22c"
+-- | DA1: a VT220 with ANSI colour, and sixel graphics (4) when the real
+-- terminal can show pictures.
+da1 :: Env s -> ST s ()
+da1 e = do
+  c <- getCold e
+  reply e (if gfxCell c /= Nothing then "\ESC[?62;4;22c" else "\ESC[?62;22c")
+
+-- | The cell size in pixels when the panel takes pictures: the real terminal
+-- draws pixels and said how big a cell is.
+gfxCell :: Cold -> Maybe (Int, Int)
+gfxCell c = if vhGraphics (cHost c) then vhCellPx (cHost c) else Nothing
 
 alignmentTest :: Env s -> ST s ()
 alignmentTest e = do
@@ -1436,7 +1599,9 @@ switchScreen e toAlt = do
     let m = cModes c
     writeSTRef (eCold e) $! c
       { cOther = g, cKitty = cKittyOS c, cKittyO = vmKittyFlags m, cKittyOS = cKitty c
-      , cModes = m { vmKittyFlags = cKittyO c, vmAltScreen = toAlt } }
+      , cModes = m { vmKittyFlags = cKittyO c, vmAltScreen = toAlt }
+      , cImg = if toAlt || not (any vpAlt (isPlaces (cImg c))) then cImg c
+               else deletePlaces vpAlt False [] (cImg c) }
     wr e rFLAGS (if toAlt then fl .|. fAlt else fl .&. complement fAlt)
 
 clearScreen :: Env s -> ST s ()
@@ -1444,6 +1609,7 @@ clearScreen e = do
   rows <- rd e rROWS
   forM_ [0 .. rows - 1] (blankRow e)
   wr e rWRAP 0
+  imgClearRows e 0 rows
 
 fullReset :: Env s -> ST s ()
 fullReset e = do
@@ -1453,7 +1619,8 @@ fullReset e = do
   forM_ [(rCX, 0), (rCY, 0), (rWRAP, 0), (rPEN0, 0), (rPEN1, 0), (rTOP, 0), (rBOT, rows - 1)
         , (rFLAGS, fAutowrap), (rCSET, 0), (rLAST, -1)] $ \(k, v) -> wr e k v
   clearScreen e
-  modCold e $ \c -> (initCold rows cols) { cTitle = cTitle c, cFg = cFg c, cBg = cBg c, cNonce = cNonce c }
+  modCold e $ \c -> (initCold rows cols) { cTitle = cTitle c, cFg = cFg c, cBg = cBg c, cNonce = cNonce c
+                                          , cHost = cHost c }
 
 softReset :: Env s -> ST s ()
 softReset e = do
@@ -1485,6 +1652,7 @@ csiOp e m it f ps
       0x4b -> eraseLine e p0                              -- K DECSEL
       0x75 -> do k <- vmKittyFlags . cModes <$> getCold e -- u kitty query
                  reply e ("\ESC[?" ++ show k ++ "u")
+      0x53 -> xtsmgraphics                                -- S XTSMGRAPHICS
       _ -> return ()
   | m == 0x3f && it == 0x24 && f == 0x70 = do             -- ? $ p DECRQM
       st <- privateMode e p0
@@ -1493,7 +1661,7 @@ csiOp e m it f ps
       0x63 -> when (p0 == 0) $ reply e "\ESC[>1;10;0c"   -- c DA2
       0x71 -> when (p0 == 0) $ reply e "\ESCP>|cmedit(0046)\ESC\\"  -- q XTVERSION
       0x75 -> do                                          -- u kitty push
-        let flags = p0 .&. 31
+        let flags = p0 .&. kittyFlagsHonoured
         modCold e $ \c -> c { cKitty = pushCapped 16 (vmKittyFlags (cModes c)) (cKitty c)
                             , cModes = (cModes c) { vmKittyFlags = flags } }
       _ -> return ()
@@ -1504,7 +1672,7 @@ csiOp e m it f ps
         in c { cKitty = rest, cModes = (cModes c) { vmKittyFlags = cur } }
   | m == 0x3d && it == 0 && f == 0x75 =                   -- = u kitty set
       modModes e $ \md ->
-        let fl = p0 .&. 31
+        let fl = p0 .&. kittyFlagsHonoured
             cur = vmKittyFlags md
         in md { vmKittyFlags = case paramAt 1 1 ps of
                                  2 -> cur .|. fl
@@ -1528,6 +1696,21 @@ csiOp e m it f ps
   where
     p0 = paramAt 0 0 ps
     n1 = paramAt 0 1 ps
+    -- colour registers (1) and the largest sixel (2), read (1, 4) or
+    -- reset/set (2, 3: kept as they are); silent without pictures
+    xtsmgraphics = do
+      c <- getCold e
+      rows <- rd e rROWS
+      cols <- rd e rCOLS
+      let pa = paramAt 1 0 ps
+      case gfxCell c of
+        Nothing -> return ()
+        Just (cw, ch)
+          | pa < 1 || pa > 4 -> reply e ("\ESC[?" ++ show p0 ++ ";2;0S")
+          | p0 == 1 -> reply e "\ESC[?1;0;1024S"
+          | p0 == 2 -> reply e ("\ESC[?2;0;" ++ show (min 4096 (cols * cw)) ++ ";"
+                                ++ show (min 4096 (rows * ch)) ++ "S")
+          | otherwise -> reply e ("\ESC[?" ++ show p0 ++ ";1;0S")
     cpr = do
       cy <- rd e rCY
       cx <- rd e rCX
@@ -1561,7 +1744,7 @@ csiOp e m it f ps
       0x60 -> cursorCol e (n1 - 1)                                   -- ` HPA
       0x61 -> rd e rCX >>= \cx -> cursorCol e (cx + n1)              -- a HPR
       0x62 -> repeatLast                                             -- b REP
-      0x63 -> when (p0 == 0) $ reply e da1                           -- c DA1
+      0x63 -> when (p0 == 0) $ da1 e                                 -- c DA1
       0x64 -> do fl <- rd e rFLAGS; cx <- rd e rCX                   -- d VPA
                  if fl .&. fOrigin /= 0 then cursorTo e n1 (cx + 1) else setCursor e (n1 - 1) cx
       0x65 -> do cy <- rd e rCY; cx <- rd e rCX; fl <- rd e rFLAGS   -- e VPR: only origin mode keeps it in the region
@@ -1627,6 +1810,15 @@ csiOp e m it f ps
     winops = case p0 of
       18 -> do rows <- rd e rROWS; cols <- rd e rCOLS
                reply e ("\ESC[8;" ++ show rows ++ ";" ++ show cols ++ "t")
+      -- the text area and a cell in pixels, when the real terminal said
+      14 -> do c <- getCold e; rows <- rd e rROWS; cols <- rd e rCOLS
+               case vhCellPx (cHost c) of
+                 Just (cw, ch) -> reply e ("\ESC[4;" ++ show (rows * ch) ++ ";" ++ show (cols * cw) ++ "t")
+                 Nothing -> return ()
+      16 -> do c <- getCold e
+               case vhCellPx (cHost c) of
+                 Just (cw, ch) -> reply e ("\ESC[6;" ++ show ch ++ ";" ++ show cw ++ "t")
+                 Nothing -> return ()
       22 | titleOnly -> modCold e $ \c -> c { cTitles = pushCapped 10 (cTitle c) (cTitles c) }
       23 | titleOnly -> do
         c <- getCold e
@@ -1660,7 +1852,12 @@ privateMode e k = do
     1005 -> setReset (vmMouseEnc md == EncUtf8)
     1006 -> setReset (vmMouseEnc md == EncSgr)
     1015 -> setReset (vmMouseEnc md == EncUrxvt)
-    1016 -> setReset (vmMouseEnc md == EncSgrPixels)
+    1016 | vhCellPx (cHost c) == Nothing -> 0
+         | otherwise -> setReset (vmMouseEnc md == EncSgrPixels)
+    80 | gfxCell c == Nothing -> 0
+       | otherwise -> setReset (cSixDM c)
+    8452 | gfxCell c == Nothing -> 0
+         | otherwise -> setReset (cSixRight c)
     47 -> setReset alt
     1047 -> setReset alt
     1049 -> setReset alt
@@ -1684,7 +1881,10 @@ decset e on (Param k _) = case k of
   1005 -> enc EncUtf8
   1006 -> enc EncSgr
   1015 -> enc EncUrxvt
-  1016 -> enc EncSgrPixels
+  1016 -> do c <- getCold e   -- pixels only when the cell size is known
+             when (not on || vhCellPx (cHost c) /= Nothing) (enc EncSgrPixels)
+  80 -> modCold e (\c -> c { cSixDM = on })
+  8452 -> modCold e (\c -> c { cSixRight = on })
   47 -> switchScreen e on
   1047 -> if on then switchScreen e True
           else do alt <- (/= 0) . (.&. fAlt) <$> rd e rFLAGS
@@ -1769,6 +1969,205 @@ sgr ps0 a0 b0 = go ps0 a0 b0
     rgb r g bl = (3 `shiftL` 24) .|. ((r .&. 255) `shiftL` 16) .|. ((g .&. 255) `shiftL` 8) .|. (bl .&. 255)
 
 ------------------------------------------------------------------------------
+-- DCS: sixel pictures, DECRQSS
+
+dcsOp :: Env s -> BS.ByteString -> ST s ()
+dcsOp e body =
+  let (hdr, rest) = BS.span (\b -> b >= 0x30 && b <= 0x3f) body
+      (inter, rest2) = BS.span (\b -> b >= 0x20 && b <= 0x2f) rest
+      params = [ maybe 0 fst (BC.readInt f) | f <- BC.split ';' hdr ]
+  in case BS.uncons rest2 of
+       Just (0x71, dat)
+         | BS.null inter && BC.all (\c -> isDigit c || c == ';') hdr -> sixel params dat
+         | inter == "$" -> decrqss dat
+       _ -> return ()
+  where
+    sixel ps dat = do
+      c <- getCold e
+      case gfxCell c of
+        Nothing -> return ()   -- a terminal without sixel ignores it
+        Just cell -> do
+          let RGB br bg' bb = cBg c
+              transparent = case drop 1 ps of (1 : _) -> True; _ -> False
+          case decodeSixel (SixelOpts transparent (br, bg', bb) maxImgPixels) dat of
+            Left _ -> return ()
+            Right sx -> placeSixel cell (cSixDM c) (cSixRight c) sx
+    placeSixel cell dm right sx = do
+      st <- getStore e
+      let (img, st1) = addImage 0 0 (sxW sx) (sxH sx) (sxRGBA sx) st
+      case placeBox (PlaceSpec (sxW sx) (sxH sx) (0, 0, 0, 0) (0, 0) (0, 0) cell) of
+        Nothing -> return ()
+        Just (src, off, (pc, pr), scaled) -> do
+          cy <- rd e rCY
+          cx <- rd e rCX
+          let (row, col) = if dm then (0, 0) else (cy, cx)
+          (alt, line) <- anchorOf e row
+          putStore e $! addPlacement (newPlace img alt line col src off (pc, pr) scaled cell 0 True) st1
+          -- As xterm: the picture scrolls the screen as it goes down, and
+          -- the cursor ends below it at the left margin (or right of it on
+          -- its last row with ?8452); with DECSDM nothing moves.
+          unless dm $ do
+            forM_ [2 .. pr] $ \_ -> index e
+            cols <- rd e rCOLS
+            if right
+              then if cx + pc >= cols then wr e rCX (cols - 1) >> wr e rWRAP 1
+                   else wr e rCX (cx + pc) >> wr e rWRAP 0
+              else wr e rCX 0 >> index e
+    decrqss dat = do
+      c <- getCold e
+      top <- rd e rTOP
+      bot <- rd e rBOT
+      p0 <- rd e rPEN0
+      p1 <- rd e rPEN1
+      let ok v = reply e ("\ESCP1$r" ++ v ++ "\ESC\\")
+          shape = case (cShape c, cBlink c) of
+            (CursorBlock, True) -> 1; (CursorBlock, False) -> 2
+            (CursorUnderline, True) -> 3; (CursorUnderline, False) -> 4
+            (CursorBar, True) -> 5; (CursorBar, False) -> 6 :: Int
+      case BC.unpack dat of
+        "r" -> ok (show (top + 1) ++ ";" ++ show (bot + 1) ++ "r")
+        " q" -> ok (show shape ++ " q")
+        "\"p" -> ok "62;1\"p"
+        "m" | p0 .&. complement cpMask == 0 && p1 == 0 -> ok "0m"
+        _ -> reply e "\ESCP0$r\ESC\\"
+
+-- | A new placement of a picture at a cell of the active screen.
+newPlace :: VtImg -> Bool -> Int -> Int -> (Int, Int, Int, Int) -> (Int, Int) -> (Int, Int)
+         -> Bool -> (Int, Int) -> Int -> Bool -> VtPlace
+newPlace img alt line col src off (pc, pr) scaled cell pid six =
+  VtPlace { vpKey = 0, vpImg = viKey img, vpPid = pid, vpAlt = alt, vpLine = line, vpCol = col
+          , vpCols = pc, vpRows = pr, vpSrc = src, vpOff = off, vpScaled = scaled, vpCell = cell
+          , vpZ = 0, vpSixel = six, vpErased = IS.empty }
+
+------------------------------------------------------------------------------
+-- APC: the kitty graphics protocol
+
+apcOp :: Env s -> BS.ByteString -> ST s ()
+apcOp e body = case BS.uncons body of
+  Just (0x47, rest) -> do
+    c <- getCold e
+    case gfxCell c of
+      Nothing -> return ()   -- a terminal without the protocol ignores it
+      Just cell -> mapM_ (kittyCmd e cell) (parseKCmd rest)
+  _ -> return ()
+
+kittyCmd :: Env s -> (Int, Int) -> KCmd -> ST s ()
+kittyCmd e cell k0 = do
+  st <- getStore e
+  case isPending st of
+    -- a chunk of a transfer in progress: only m (and the payload) count.
+    -- Each chunk is decoded as it comes, so the work is spread over the
+    -- transfer ('Gather' keeps the pieces).
+    Just (Pending k1 pcs n err) -> do
+      let n' = n + BS.length (kPay k0)
+          (pcs', err') = case err of
+            Just _ -> (pcs, err)
+            Nothing -> case chunk k1 (kPay k0) of
+              Left why -> (emptyGather, Just why)
+              Right raw -> (gatherAdd raw pcs, Nothing)
+      if | n' > maxTransferBytes -> do
+             putStore e st { isPending = Nothing }
+             answer k1 0 "EFBIG:transfer too large"
+         | kM k0 == 1 -> putStore e $! st { isPending = Just (Pending k1 pcs' n' err') }
+         | otherwise -> do
+             putStore e st { isPending = Nothing }
+             finish k1 (maybe (decodeRaw k1 (gatherAll pcs')) Left err')
+    Nothing
+      | kM k0 == 1 && kA k0 `elem` ("tTq" :: String) ->
+          let k1 = k0 { kPay = BS.empty }
+              n = BS.length (kPay k0)
+              p | n > maxTransferBytes = Pending k1 emptyGather n (Just "EFBIG:transfer too large")
+                | otherwise = case chunk k0 (kPay k0) of
+                    Left why -> Pending k1 emptyGather n (Just why)
+                    Right raw -> Pending k1 (gatherAdd raw emptyGather) n Nothing
+          in putStore e $! st { isPending = Just p }
+      | otherwise -> finish k0 (decodePayload k0 (kPay k0))
+  where
+    answer k kid msg = mapM_ (emit e . VtReply) (kittyReply k kid msg)
+    -- one chunk's base64, decoded (a fresh buffer); only direct
+    -- transmission carries pixels
+    chunk k pay
+      | kT k /= 'd' = Left "EINVAL:unsupported transmission medium"
+      | otherwise = maybe (Left "EINVAL:bad base64 data") Right (base64Decode pay)
+    -- @res@ (the picture, decoded) is only looked at by the actions that
+    -- carry one
+    finish k res = case kA k of
+      'q' -> answer k 0 (either id (const "OK") res)
+      't' -> transmit k res False
+      'T' -> transmit k res True
+      'p' -> do
+        st <- getStore e
+        let found | kI k > 0 = imageByKid (kI k) st
+                  | kN k > 0 = imageByNum (kN k) st
+                  | otherwise = Nothing
+        case found of
+          Nothing -> answer k 0 "ENOENT:image not found"
+          Just img -> place k img
+      'd' -> delete k
+      _ -> answer k 0 "EINVAL:unsupported action"
+    transmit k res display
+      | kU k /= 0 = answer k 0 "EINVAL:unicode placeholders are not supported"
+      | otherwise = case res of
+          Left err -> answer k 0 err
+          Right (w, h, px) -> do
+            st <- getStore e
+            let (img, st1) = addImage (kI k) (kN k) w h px st
+            putStore e st1
+            if display then place k img else answer k (viKid img) "OK"
+    place k img = case placeBox (PlaceSpec (viW img) (viH img) (kX k, kY k, kW k, kH k)
+                                           (kOX k, kOY k) (kC k, kR k) cell) of
+      Nothing -> answer k (viKid img) "EINVAL:empty source rectangle"
+      Just (src, off, (pc, pr), scaled) -> do
+        cy <- rd e rCY
+        cx <- rd e rCX
+        (alt, line) <- anchorOf e cy
+        st <- getStore e
+        let pl = (newPlace img alt line cx src off (pc, pr) scaled cell (max 0 (kP k)) False) { vpZ = kZ k }
+        putStore e $! addPlacement pl st
+        answer k (viKid img) "OK"
+        -- the cursor moves past the picture: down to its last row (scrolling
+        -- as needed) and right of it, unless C=1
+        unless (kCur k == 1) $ do
+          forM_ [2 .. pr] $ \_ -> index e
+          cols <- rd e rCOLS
+          if cx + pc >= cols then wr e rCX (cols - 1) >> wr e rWRAP 1
+          else wr e rCX (cx + pc) >> wr e rWRAP 0
+    delete k = do
+      st <- getStore e
+      rows <- rd e rROWS
+      cy <- rd e rCY
+      cx <- rd e rCX
+      (alt, base) <- anchorOf e 0
+      let d = kD k
+          free = d >= 'A' && d <= 'Z'
+          kidOf pl = maybe 0 viKid (IM.lookup (vpImg pl) (isImgs st))
+          onScreen pl = vpAlt pl == alt && vpLine pl - base < rows && vpLine pl - base + vpRows pl > 0
+          at r c pl = vpAlt pl == alt && r >= vpLine pl - base && r < vpLine pl - base + vpRows pl
+                      && c >= vpCol pl && c < vpCol pl + vpCols pl
+          pidOk pl = kP k <= 0 || vpPid pl == kP k
+          byNum = maybe [] (\i -> [viKey i]) (imageByNum (kN k) st)
+          (sel, also) = case toLowerC d of
+            'a' -> (onScreen, [])
+            'i' -> (\pl -> kidOf pl == kI k && pidOk pl, maybe [] (\i -> [viKey i]) (imageByKid (kI k) st))
+            'n' -> (\pl -> vpImg pl `elem` byNum && pidOk pl, byNum)
+            'c' -> (at cy cx, [])
+            'p' -> (at (kY k - 1) (kX k - 1), [])
+            'q' -> (\pl -> at (kY k - 1) (kX k - 1) pl && vpZ pl == kZ k, [])
+            'x' -> (\pl -> vpAlt pl == alt && kX k - 1 >= vpCol pl && kX k - 1 < vpCol pl + vpCols pl, [])
+            'y' -> (\pl -> vpAlt pl == alt && kY k - 1 >= vpLine pl - base && kY k - 1 < vpLine pl - base + vpRows pl, [])
+            'z' -> (\pl -> vpZ pl == kZ k, [])
+            'r' -> (\pl -> kidOf pl >= kX k && kidOf pl <= kY k
+                   , [ viKey i | i <- IM.elems (isImgs st), viKid i >= kX k, viKid i <= kY k ])
+            _ -> (const False, [])
+          -- upper case frees the pictures left with no placement: for i, n
+          -- and r the ones it names, otherwise every one (as kitty does,
+          -- so `clear` and then d=A gives the memory back)
+          freeing | toLowerC d `elem` ("inr" :: String) = also
+                  | otherwise = IM.keys (isImgs st)
+      putStore e $! deletePlaces sel free (if free then freeing else []) st
+    toLowerC ch = if ch >= 'A' && ch <= 'Z' then toEnum (fromEnum ch + 32) else ch
+
+------------------------------------------------------------------------------
 -- OSC
 
 oscOp :: Env s -> BS.ByteString -> Bool -> ST s ()
@@ -1782,7 +2181,9 @@ oscOp e body bel =
        Just 8 -> link arg
        Just 9 -> notify9 arg
        Just n | n >= 10 && n <= 12 -> colours n arg
+       Just 22 -> pointer arg
        Just 52 -> clipboard arg
+       Just 112 -> modCold e (\c -> c { cCurCol = Nothing })
        Just 133 -> mark arg
        Just 633 -> mark arg
        Just 777 -> notify777 arg
@@ -1823,8 +2224,21 @@ oscOp e body bel =
       let fields = zip [n ..] (BC.split ';' arg)
           spec (RGB r g b) = "rgb:" ++ hex4 r ++ "/" ++ hex4 g ++ "/" ++ hex4 b
           end = if bel then "\a" else "\ESC\\"
-      forM_ fields $ \(k, f) -> when (f == "?" && k <= 12) $
-        reply e ("\ESC]" ++ show k ++ ";" ++ spec (if k == 11 then cBg c else cFg c) ++ end)
+          cur = maybe (cFg c) id (cCurCol c)
+      forM_ fields $ \(k, f) ->
+        if | f == "?" && k <= 12 ->
+               reply e ("\ESC]" ++ show k ++ ";" ++ spec (case k of 11 -> cBg c; 12 -> cur; _ -> cFg c) ++ end)
+           -- the cursor colour (fg and bg stay the theme's)
+           | k == 12, Just (r, g, b) <- parseOscColor (BC.unpack (BS.take 64 f)) ->
+               modCold e (\c' -> c' { cCurCol = Just (RGB r g b) })
+           | otherwise -> return ()
+    -- OSC 22: a pointer shape name (letters, digits, - and _, as the CSS and
+    -- X cursor names are); anything else, or empty, is the default
+    pointer arg =
+      let ok = not (BS.null arg) && BS.length arg <= 32
+               && BC.all (\ch -> ch == '-' || ch == '_' || (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || isDigit ch) arg
+      in unless (arg == "?__current__") $
+           modCold e (\c -> c { cPointer = if ok then T.pack (BC.unpack arg) else T.empty })
     clipboard arg = do
       let dat = BS.drop 1 (BS.dropWhile (/= 0x3b) arg)
       unless (dat == "?") $ case base64Decode dat of
@@ -1907,41 +2321,6 @@ unescape633 = BS.pack . go . BS.unpack
     go (c : rest) = c : go rest
     go [] = []
 
--- | Standard base64, padding ignored wherever it is; Nothing for any other
--- byte or a dangling sixth bit group. Two scans to check and size, then one
--- pass into the result: no intermediate lists (OSC 52 may carry 1 MiB).
-base64Decode :: BS.ByteString -> Maybe BS.ByteString
-base64Decode src
-  | BS.any (\c -> c /= 0x3d && b64Val c < 0) src = Nothing
-  | n `rem` 4 == 1 = Nothing
-  | otherwise = Just (BI.unsafeCreate outLen (\p -> fill p 0 0 0 0))
-  where
-    len = BS.length src
-    n = len - BS.count 0x3d src
-    outLen = n * 3 `quot` 4
-    fill :: Ptr Word8 -> Int -> Int -> Int -> Int -> IO ()
-    fill !p !i !acc !bits !o
-      | o >= outLen || i >= len = return ()
-      | otherwise =
-          let c = BU.unsafeIndex src i
-          in if c == 0x3d then fill p (i + 1) acc bits o
-             else let acc' = (acc `shiftL` 6) .|. b64Val c
-                      bits' = bits + 6
-                  in if bits' >= 8
-                       then do let sh = bits' - 8
-                               pokeByteOff p o (fromIntegral (acc' `shiftR` sh) :: Word8)
-                               fill p (i + 1) (acc' .&. ((1 `shiftL` sh) - 1)) sh (o + 1)
-                       else fill p (i + 1) acc' bits' o
-
-b64Val :: Word8 -> Int
-b64Val c
-  | c >= 0x41 && c <= 0x5a = fromIntegral c - 0x41
-  | c >= 0x61 && c <= 0x7a = fromIntegral c - 0x47
-  | c >= 0x30 && c <= 0x39 = fromIntegral c + 4
-  | c == 0x2b = 62
-  | c == 0x2f = 63
-  | otherwise = -1
-
 ------------------------------------------------------------------------------
 -- Resize
 
@@ -1990,7 +2369,13 @@ resizeVt r c s
           cold' = cold { cOther = if alt then mainG' else altG'
                        , cSaveMain = clampS (cSaveMain cold)
                        , cSaveAlt = clampS (cSaveAlt cold)
-                       , cTabs = defaultTabs cols }
+                       , cTabs = defaultTabs cols
+                       -- alternate-screen placements move with its rows
+                       , cImg = if kAlt == 0 then cImg cold
+                                else mapPlaces (\pl -> if not (vpAlt pl) then Just pl
+                                                       else let l = vpLine pl - kAlt
+                                                            in if l + vpRows pl <= 0 then Nothing
+                                                               else Just pl { vpLine = l }) (cImg cold) }
           regs' = vsRegs s U.// [ (rCX, min (cols - 1) cx), (rCY, max 0 (min (rows - 1) cy'))
                                 , (rWRAP, 0), (rTOP, 0), (rBOT, rows - 1), (rROWS, rows), (rCOLS, cols)
                                 , (rFIRST, first1) ]

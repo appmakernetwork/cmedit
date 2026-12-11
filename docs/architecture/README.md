@@ -15,7 +15,7 @@ lists the modules it documents.
 |---|---|
 | `render-terminal.md` | frame diff, scroll hints, REP, render cache, theme remap, capability probes, OSC 8/22/9 hints, URL opening |
 | `ui-chrome.md` | scroll bars, explorer/browser, config & Settings, menus, status bar, hint bar, nav history, editing QoL, themes, About/help/manual, syntax highlighting |
-| `terminal.md` | terminal panel: pty driver, VT emulator, shell integration and command blocks, control socket (`$EDITOR`, `cmd \| cmedit -`), links/errors/filter/rerun coupling, process sampling and Terminal Activity |
+| `terminal.md` | terminal panel: pty driver, VT emulator (with kitty/sixel pictures, host queries, pixel mouse), shell integration and command blocks, control socket (`$EDITOR`, `cmd \| cmedit -`), links/errors/filter/rerun coupling, process sampling and Terminal Activity |
 | `csv.md` | CSV table view and its three caches (`csvWidths`/`csvDirty`/`csvNl`) |
 | `images.md` | image view (pixels / ASCII / colour), PNG/JPEG/GIF/WebP decoders, kitty/sixel overlay, animation |
 | `jxl.md` | JPEG XL decoder **and the parallelism rules every decoder follows** |

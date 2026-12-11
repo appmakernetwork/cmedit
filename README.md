@@ -637,6 +637,8 @@ are in [`docs/architecture/`](docs/architecture/README.md).
 | `Cmedit.TermTypes` | Leaf types shared by the emulator, the sampler, the statistics and the hub |
 | `Cmedit.Vt` / `Cmedit.VtScreen` | The terminal emulator: a chunk-safe byte parser and the screen model (grid, modes, alternate screen, scroll regions, scrollback), following xterm |
 | `Cmedit.VtKeys` | Keys, mouse, bracketed paste and focus reports encoded for the child as its modes ask |
+| `Cmedit.VtImage` | Pictures in the terminal emulator: the store, kitty graphics commands and payloads, and the geometry that turns a placement into half-block cells and pixel pieces |
+| `Cmedit.Sixel` | Sixel decoder (VT340 palette, HLS/RGB registers, raster attributes), bounded and total |
 | `Cmedit.ProcStat` | Linux `/proc` process-tree sampling (memory, CPU, I/O, threads), bounded per process |
 | `Cmedit.TermStats` / `Cmedit.TermReport` | What ran in each terminal (command boundaries from shell marks, memory and CPU from samples) and the live Terminal Activity document built from it |
 | `Cmedit.EditorCouple` | The terminal panel's coupling in the hub: finished commands, control-socket requests, errors → problems, Send/Filter, Rerun on Save, output as a document |

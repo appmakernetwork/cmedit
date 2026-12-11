@@ -5,7 +5,10 @@
 Read-only image view (`edImage`/`docImage`), IO-free decoders in
 `Cmedit.Image` (BMP, Netpbm, GIF, PNG, JPEG, WebP VP8L/VP8+ALPH) over
 `Cmedit.Inflate`, and the kitty/sixel pixel overlay in `Cmedit.Gfx`. JPEG XL
-and the parallelism rules are in `jxl.md`.
+and the parallelism rules are in `jxl.md`. The terminal panel's pictures
+(its own store, `Cmedit.VtImage`/`Cmedit.Sixel`, and `App.termGfxOverlay`,
+kitty ids from 2 100 000 000) are in `terminal.md`; they reuse `Gfx`'s
+encoders and `Image.decodeImage`.
 
 ## View model
 - Shares no CSV machinery and bypasses the line buffer, except an SVG

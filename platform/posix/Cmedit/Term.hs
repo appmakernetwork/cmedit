@@ -122,7 +122,7 @@ foreign import ccall unsafe "cmedit_pty_write"
   c_pty_write :: CInt -> Ptr Word8 -> CSize -> IO CSsize
 
 foreign import ccall unsafe "cmedit_pty_resize"
-  c_pty_resize :: CInt -> CInt -> CInt -> IO CInt
+  c_pty_resize :: CInt -> CInt -> CInt -> CInt -> CInt -> IO CInt
 
 foreign import ccall unsafe "cmedit_pty_foreground"
   c_pty_foreground :: CInt -> IO CInt
@@ -534,12 +534,14 @@ ptyWrite p bs
                 Left _   -> pure ()
                 Right () -> go off
 
--- | Update the PTY window size (@TIOCSWINSZ@), sending SIGWINCH to the
--- foreground process group.
-ptyResize :: Pty -> (Int, Int) -> IO ()
-ptyResize p (rows, cols) = withMVar (ptyFdVar p) $ \case
+-- | Update the PTY window size (@TIOCSWINSZ@): (rows, cols) and the same
+-- in pixels ((0, 0) when unknown), sending SIGWINCH to the foreground
+-- process group.
+ptyResize :: Pty -> (Int, Int) -> (Int, Int) -> IO ()
+ptyResize p (rows, cols) (xpx, ypx) = withMVar (ptyFdVar p) $ \case
   Nothing       -> pure ()
-  Just (Fd cfd) -> void (c_pty_resize cfd (fromIntegral rows) (fromIntegral cols))
+  Just (Fd cfd) -> void (c_pty_resize cfd (fromIntegral rows) (fromIntegral cols)
+                                          (fromIntegral xpx) (fromIntegral ypx))
 
 -- | PID of the shell (session leader) spawned inside the PTY.
 ptyPid :: Pty -> Int

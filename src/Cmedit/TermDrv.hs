@@ -602,8 +602,8 @@ outTake n q = case viewl (oqChunks q) of
 outWritten :: Int -> OutQ -> OutQ
 outWritten k q = q { oqBytes = max 0 (oqBytes q - k) }
 
-resizeTerm :: TermDrv -> Int -> (Int, Int) -> IO ()
-resizeTerm td tid sz = withPty td tid (`ptyResize` sz)
+resizeTerm :: TermDrv -> Int -> (Int, Int) -> (Int, Int) -> IO ()
+resizeTerm td tid sz px = withPty td tid (\p -> ptyResize p sz px)
 
 -- | What 'signalTerm' did: whether the terminal's paused-group record
 -- changed (@Just mp@ updates 'tmPaused'; @Nothing@ leaves it alone) and an

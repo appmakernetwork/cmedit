@@ -9,15 +9,16 @@
 -- same thing).
 --
 -- Malformed UTF-8 becomes U+FFFD with the W3C "maximal subpart" rule.
--- Decoded C1 code points (U+0080..U+009F) act as C1 controls. DCS, SOS, PM
--- and APC strings are swallowed without being stored. OSC strings are
--- collected up to 'maxOscBytes' (1 MiB, 'maxOsc52Bytes', for OSC 52) and
--- dropped whole when longer. Strings end at BEL (OSC only), ESC, CAN, SUB or
--- the UTF-8 form of C1 ST (C2 9C, which a valid stream cannot contain
--- otherwise). CSI keeps at most 'maxParams' parameters, each clamped to
+-- Decoded C1 code points (U+0080..U+009F) act as C1 controls. SOS and PM
+-- strings are swallowed without being stored. OSC strings are collected up
+-- to 'maxOscBytes' (1 MiB, 'maxOsc52Bytes', for OSC 52), DCS and APC
+-- strings (sixel pictures, kitty graphics commands, DECRQSS / XTGETTCAP
+-- queries) up to 'maxGfxStrBytes', and any of them is dropped whole when
+-- longer. Strings end at BEL (OSC only), ESC, CAN, SUB or the UTF-8 form of
+-- C1 ST (C2 9C, which a valid stream cannot contain otherwise). CSI keeps at most 'maxParams' parameters, each clamped to
 -- 65535, and 16 colon sub-parameters per parameter.
 --
--- An OSC string cut by the end of a chunk keeps copies of its pieces, never
+-- A string cut by the end of a chunk keeps copies of its pieces, never
 -- slices of the chunk, and the pieces are merged as they arrive (each at
 -- least twice the size of the next newer one), so a string fed a byte at a
 -- time is O(log n) pieces and O(n log n) copying.
@@ -32,6 +33,7 @@ module Cmedit.Vt
   , maxParams
   , maxOscBytes
   , maxOsc52Bytes
+  , maxGfxStrBytes
   ) where
 
 import qualified Data.ByteString as BS
@@ -58,6 +60,11 @@ data VtOp
     -- ^ CSI: private marker (@?@ @>@ @<@ @=@, or 0), intermediates (packed), final byte, parameters.
   | OpOsc !BS.ByteString !Bool
     -- ^ OSC content without its terminator (a copy), and True when BEL ended it rather than ST.
+  | OpDcs !BS.ByteString
+    -- ^ DCS content after @ESC P@ without its terminator (a copy): parameters,
+    -- intermediates and final byte, then the data string.
+  | OpApc !BS.ByteString
+    -- ^ APC content after @ESC _@ without its terminator (a copy).
   deriving (Eq, Show)
 
 -- | The result of one 'vtStep': an operation, the state after it and the
@@ -76,11 +83,12 @@ data VtParser
     -- marker, intermediates, current number, current group (reversed),
     -- finished params (reversed), param count, sub-param count, any param
     -- byte seen, ignore
-  | POsc ![BS.ByteString] {-# UNPACK #-} !Int {-# UNPACK #-} !Int !Bool
-    -- pieces (reversed, copies), length, kind (0 unknown yet, 1 OSC 52, 2
-    -- other, 3 too long), the chunk ended on a C2 that may start C1 ST
+  | POsc {-# UNPACK #-} !Int ![BS.ByteString] {-# UNPACK #-} !Int {-# UNPACK #-} !Int !Bool
+    -- string type (0 OSC, 1 DCS, 2 APC), pieces (reversed, copies), length,
+    -- kind (0 unknown yet, 1 OSC 52, 2 other, 3 too long), the chunk ended
+    -- on a C2 that may start C1 ST
   | PStr !Bool
-    -- inside DCS / SOS / PM / APC: everything up to ESC (or C1 ST) is
+    -- inside SOS / PM: everything up to ESC (or C1 ST) is
     -- swallowed; the chunk ended on a C2
   deriving (Eq, Show)
 
@@ -99,6 +107,12 @@ maxOscBytes = 65536
 maxOsc52Bytes :: Int
 maxOsc52Bytes = 1048576
 
+-- | The longest DCS or APC string kept: a sixel picture arrives whole in one
+-- DCS (a full-screen photo is a few MiB); kitty graphics commands come in
+-- chunks of 4 KiB but a client may send one large command.
+maxGfxStrBytes :: Int
+maxGfxStrBytes = 32 * 1048576
+
 -- | Parameter @k@ (0-based); @d@ when absent or 0.
 paramAt :: Int -> Int -> [Param] -> Int
 paramAt k d ps = case drop k ps of
@@ -114,7 +128,7 @@ vtStep p0 bs i0 = case p0 of
   PUtf8 acc need lo hi    -> utf8 acc need lo hi i0
   PEsc it                 -> esc it i0
   PCsi m it cur grp ps n ns anyp ign -> csi m it cur grp ps n ns anyp ign i0
-  POsc pcs len kind c2    -> osc pcs len kind c2 i0
+  POsc sk pcs len kind c2 -> osc sk pcs len kind c2 i0
   PStr c2                 -> str c2 i0
   where
     !len0 = BS.length bs
@@ -169,11 +183,11 @@ vtStep p0 bs i0 = case p0 of
 
     c1 !c !j = case c of
       0x9b -> csi 0 0 0 [] [] 0 0 False False j
-      0x9d -> osc [] 0 0 False j
-      0x90 -> str False j
+      0x9d -> osc 0 [] 0 0 False j
+      0x90 -> osc 1 [] 0 2 False j
       0x98 -> str False j
       0x9e -> str False j
-      0x9f -> str False j
+      0x9f -> osc 2 [] 0 2 False j
       0x9c -> ground j
       _    -> Step (OpCtl c) PGround j
 
@@ -188,8 +202,10 @@ vtStep p0 bs i0 = case p0 of
              | b == 0x7f -> esc it (i + 1)
              | b >= 0x80 -> ground i
              | it == 0 && b == 0x5b -> csi 0 0 0 [] [] 0 0 False False (i + 1)   -- [
-             | it == 0 && b == 0x5d -> osc [] 0 0 False (i + 1)                  -- ]
-             | it == 0 && (b == 0x50 || b == 0x58 || b == 0x5e || b == 0x5f) -> str False (i + 1)  -- P X ^ _
+             | it == 0 && b == 0x5d -> osc 0 [] 0 0 False (i + 1)                -- ]
+             | it == 0 && b == 0x50 -> osc 1 [] 0 2 False (i + 1)                -- P DCS
+             | it == 0 && b == 0x5f -> osc 2 [] 0 2 False (i + 1)                -- _ APC
+             | it == 0 && (b == 0x58 || b == 0x5e) -> str False (i + 1)          -- X ^
              | it < 0 -> ground (i + 1)
              | otherwise -> Step (OpEsc it (w b)) PGround (i + 1)
 
@@ -229,35 +245,37 @@ vtStep p0 bs i0 = case p0 of
       (v : subs) -> Param v subs
       []         -> Param 0 []
 
-    osc pcs !len !kind !c2 !i
-      | c2 = if | i >= len0 -> Done (POsc pcs len kind True)
-                | at i == 0x9c -> finishOsc pcs kind False PGround (i + 1)
-                | otherwise -> let (pcs', len', kind') = addPiece pcs len kind c2Piece
-                               in osc pcs' len' kind' False i
-      | i >= len0 = Done (POsc pcs len kind False)
+    -- OSC, DCS and APC strings (sk 0, 1, 2) share this state; only an
+    -- OSC ends at BEL.
+    osc !sk pcs !len !kind !c2 !i
+      | c2 = if | i >= len0 -> Done (POsc sk pcs len kind True)
+                | at i == 0x9c -> finishOsc sk pcs kind False PGround (i + 1)
+                | otherwise -> let (pcs', len', kind') = addPiece sk pcs len kind c2Piece
+                               in osc sk pcs' len' kind' False i
+      | i >= len0 = Done (POsc sk pcs len kind False)
       | otherwise =
-          let j = oscEnd i
+          let j = oscEnd (sk == 0) i
               piece = BU.unsafeTake (j - i) (BU.unsafeDrop i bs)
-              (pcs', _, kind') = addPiece pcs len kind piece
+              (pcs', _, kind') = addPiece sk pcs len kind piece
               -- the chunk ends inside the string: keep a copy, not the chunk
               held c2' = let !copied = BS.copy piece
-                             (kp, kl, kk) = addPiece pcs len kind copied
-                         in Done (POsc (compact kp) kl kk c2')
+                             (kp, kl, kk) = addPiece sk pcs len kind copied
+                         in Done (POsc sk (compact kp) kl kk c2')
           in if j >= len0 then held False
              else let b = at j in
-                  if | b == 0x07 -> finishOsc pcs' kind' True PGround (j + 1)
-                     | b == 0x1b -> finishOsc pcs' kind' False (PEsc 0) (j + 1)
+                  if | b == 0x07 -> finishOsc sk pcs' kind' True PGround (j + 1)
+                     | b == 0x1b -> finishOsc sk pcs' kind' False (PEsc 0) (j + 1)
                      | b == 0xc2 -> if j + 1 >= len0 then held True
-                                    else finishOsc pcs' kind' False PGround (j + 2)   -- C1 ST
+                                    else finishOsc sk pcs' kind' False PGround (j + 2)   -- C1 ST
                      | otherwise -> ground (j + 1)   -- CAN / SUB abort
 
-    -- up to BEL, ESC, CAN, SUB, C1 ST (C2 9C) or a C2 that ends the chunk
-    oscEnd !j
-      | j < len0, let b = at j, b /= 0x07, b /= 0x1b, b /= 0x18, b /= 0x1a
-      , b /= 0xc2 || (j + 1 < len0 && at (j + 1) /= 0x9c) = oscEnd (j + 1)
+    -- up to BEL (OSC only), ESC, CAN, SUB, C1 ST (C2 9C) or a C2 that ends the chunk
+    oscEnd !belEnds !j
+      | j < len0, let b = at j, b /= 0x07 || not belEnds, b /= 0x1b, b /= 0x18, b /= 0x1a
+      , b /= 0xc2 || (j + 1 < len0 && at (j + 1) /= 0x9c) = oscEnd belEnds (j + 1)
       | otherwise = j
 
-    addPiece pcs len kind piece
+    addPiece sk pcs len kind piece
       | BS.null piece || kind == 3 = (pcs, len, kind)
       | otherwise =
           let len' = len + BS.length piece
@@ -265,12 +283,20 @@ vtStep p0 bs i0 = case p0 of
               kind' | kind /= 0 || len' < 3 = kind
                     | BS.take 3 (BS.concat (reverse pcs')) == "52;" = 1
                     | otherwise = 2
-              cap = if kind' == 1 then maxOsc52Bytes else maxOscBytes
+              cap | sk /= 0 = maxGfxStrBytes
+                  | kind' == 1 = maxOsc52Bytes
+                  | otherwise = maxOscBytes
           in if len' > cap then ([], 0, 3) else (pcs', len', kind')
 
-    finishOsc pcs kind bel next j
+    finishOsc sk pcs kind bel next j
       | kind == 3 = continueIn next j
-      | otherwise = Step (OpOsc (BS.copy (BS.concat (reverse pcs))) bel) next j
+      | otherwise =
+          let !body = BS.copy (BS.concat (reverse pcs))
+              op = case sk of
+                0 -> OpOsc body bel
+                1 -> OpDcs body
+                _ -> OpApc body
+          in Step op next j
 
     continueIn next j = case next of
       PEsc it -> esc it j

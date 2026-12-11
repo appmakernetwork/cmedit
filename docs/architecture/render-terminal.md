@@ -49,7 +49,8 @@
 - **It is on only while image edit mode's canvas takes the mouse**
   (`editCanvasLive`: focus on the picture, no dialog, menu, context menu,
   palette or loading; `App.pixelMouseUpkeep`, which also needs the cell
-  size). Menus, dialogs and panels get plain cell reports from the terminal,
+  size), or while the terminal panel's program asked for ?1016
+  (`EditorTerm.termWantsPixels`; see `terminal.md`). Menus, dialogs and panels get plain cell reports from the terminal,
   and per-pixel motion never floods them. Exit sends `?1016l` too
   (`disableMouse`).
 - **Every report is converted in the reader** (`Input.pixelMouseStep` over
