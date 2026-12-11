@@ -1535,7 +1535,8 @@ can fast-forward. Decisions:
   folder view, and nothing of ours uses z = 2. So with a folder view in
   front the chrome is cells and menus are cell menus or our z = 1 pictures,
   as before. main's graphical explorer (`ChromeGfx.buildExplorerSpecs`)
-  now draws a drag's drop-target row and cut names like the cell explorer.
+  now fades cut names like the cell explorer. (It also gained a
+  drop-target pill, which the follow-up below found unreachable.)
   PTY `full_graphics` checks the hand-over both ways.
 - **`--gui`.** The window composites no terminal-graphics overlay, so a new
   `edGuiWindow` flag (set by `runGui`) turns `dirPixelsReady` off: the
@@ -1557,3 +1558,36 @@ Checks after the merge: 9961 tests at -O1 and -O0, `windows-check`
 clean, the release binary links; PTY results are in the merge commit's
 message and the report.
 
+
+## After the merge: review and real-kitty follow-up
+
+- **Git retry.** The cold-cache retry of a timed-out status now runs only
+  when git runs capped through `sh` (never on Windows or without `sh`,
+  where a second uncapped run would double how long a runaway git may
+  take) and only for the session's first status of that repository root
+  (`gitStatusWith`, `GitDrv.gdRoots`/`firstGitStatus`, at most 256 roots
+  remembered), so a repository whose warm status always outlasts 5 s pays
+  one timeout per trigger. One request is therefore at most about 20 s of
+  git the first time (four runs of 5 s) and 15 s after; at exit git costs
+  at most `gitKillWaitUs` (0.6 s), and nothing when no git job is running
+  (`folder-view.md`, "Git status badges").
+- **Graphical explorer.** Its drop-target pill is unreachable (a file drag
+  starts only on a folder-view tile, and while the folder view is in front
+  the explorer is cells); the code stays, as one comparison when no drag is
+  active that keeps the two explorers from diverging. Its cut fading is
+  reachable (a cut survives switching to a text file). The docs no longer
+  claim the pill.
+- **`full_graphics`** now runs with a terminal that answers DECRQM 1016:
+  the text view switches SGR-Pixels on, the folder view never does, and
+  coming back to it sends `?1016l` and a DECRQM fence.
+- **`cmedit --gui DIR`** starts on the (cell) folder view: `runGui`
+  resolves `edDirPending` with `dirPendingResolved` before the first frame,
+  as `runTui` does at its DA1 fence.
+- **About** reads the version from `Help.versionNumber`, the same source as
+  `--version` (it said 0.5.0); `RELEASING.md` names both places to bump.
+- **Drop offer** says "Upload N items here?": a dropped path may be a
+  folder, and what each names on kitty's side is not known before the
+  session lists it.
+- Transfer speed, the late Esc during uploads and the real-kitty results
+  are in plan 0051 ("Speed and stopping an upload", "Verified against
+  what").

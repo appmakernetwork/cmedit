@@ -370,6 +370,12 @@ fenceTests check = do
     (isJust (edDirView edA) && isNothing (edDirPending edA) && not (null effsA))
   check "fence: a terminal without pixels just drops the request"
     (isNothing (edDirView edB) && isNothing (edDirPending edB) && null effsB)
+  -- --gui resolves the request at startup with the window's capabilities
+  -- (App.runGui: setGfxCaps True, edGuiWindow), so `cmedit --gui DIR`
+  -- starts on the (cell) folder view
+  let (edG, effsG) = dirPendingResolved ((setGfxCaps True False False pending) { edGuiWindow = True })
+  check "fence: --gui DIR opens the folder view (drawn in cells there)"
+    (isJust (edDirView edG) && not (null effsG) && not (dirOverlayActive edG))
   let off = (setGfxCaps True False False pending) { edConfig = defaultConfig { cfgFolderView = False } }
   check "fence: folder-view = off keeps it closed"
     (isNothing (edDirView (fst (dirPendingResolved off))))

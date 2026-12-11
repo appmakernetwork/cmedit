@@ -200,5 +200,6 @@
   cell menus or its own z = 1 pictures, never z = 2 popups. The folder
   view's kitty ids (`2500000000..` menus, `2700000000..` Quick Look,
   `3000000000..4000000000` tiles and labels) are clear of these ranges. The
-  graphical explorer carries the folder view's drag-and-drop target and cut
-  dimming (`ChromeGfx.buildExplorerSpecs`, mirroring `drawExplorerPanel`).
+  graphical explorer fades cut names as `drawExplorerPanel` does
+  (`ChromeGfx.buildExplorerSpecs`); its drop-target pill is unreachable,
+  since a file drag starts only in the folder view (`folder-view.md`).

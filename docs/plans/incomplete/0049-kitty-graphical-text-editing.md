@@ -80,4 +80,5 @@ Cell-aligned monospace graphical text strips, opt-in via `text-render = kitty` (
   pictures. Under `--gui` the folder view draws as cells (`edGuiWindow`
   turns `dirPixelsReady` off), since the window composites no
   terminal-graphics overlay. The graphical explorer mirrors the cell
-  explorer's drag-and-drop target and cut dimming.
+  explorer's cut dimming (its drop-target pill is unreachable: a file drag
+  starts only in the folder view, whose explorer is cells).

@@ -86,6 +86,7 @@ import Cmedit.Types
 import Cmedit.Link (filePathUri, urlSpans, linkIdOf)
 import Cmedit.About (aboutCanvasH, aboutTotalFrames, aboutFrameCells)
 import Cmedit.HelpCard (helpCanvasH, helpCanvasMinW, helpFrameCells)
+import Cmedit.Help (versionNumber, versionString)
 import Cmedit.Manual (manualPath)
 import Cmedit.TextBuffer
 import Cmedit.Width
@@ -7626,8 +7627,12 @@ main = do
       (edAboutTick edEnd == aboutTotalFrames && not (aboutAnimating edEnd))
     -- The About text reserves the blank canvas rows the overlay draws on.
     case edDialog edAb of
-      Just dab -> check "aboutText reserves the canvas rows"
-                    (all T.null (take aboutCanvasH (T.splitOn (T.pack "\n") (dlgMessage dab))))
+      Just dab -> do
+        check "aboutText reserves the canvas rows"
+          (all T.null (take aboutCanvasH (T.splitOn (T.pack "\n") (dlgMessage dab))))
+        check "About shows the version --version prints (one source)"
+          (T.pack ("version " ++ versionNumber) `T.isInfixOf` dlgMessage dab
+           && versionString == "CMeDit " ++ versionNumber)
       Nothing  -> check "openAbout opens a dialog" False
 
   -- Keyboard help card & the manual ---------------------------------------------

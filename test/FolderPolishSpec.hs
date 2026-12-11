@@ -20,12 +20,13 @@ import Data.Maybe (isJust, isNothing)
 import qualified Data.Text as T
 import System.Directory
   ( createDirectoryIfMissing, getHomeDirectory, removePathForcibly
-  , getPermissions, setPermissions, setOwnerSearchable, doesDirectoryExist )
+  , getPermissions, setPermissions, setOwnerSearchable, doesDirectoryExist, canonicalizePath )
 import System.FilePath ((</>))
 import System.IO.Error (isPermissionError, isAlreadyExistsError)
 import System.Exit (ExitCode(..))
 import System.Process (readCreateProcessWithExitCode, proc, CreateProcess(..))
 import Control.Monad (when)
+import Data.IORef (newIORef, modifyIORef, readIORef)
 import Cmedit.Term (pathIdentity, renameNoReplaceSafe)
 
 import Cmedit.ConfigFile (defaultConfig, Config(..))
@@ -599,7 +600,12 @@ hostileGitTests check = do
         (code, _, err) <- readCreateProcessWithExitCode
           (proc "sh" ["-c", hostileScript, "hostile", scratch, marker]) { cwd = Just scratch } ""
         when (code /= ExitSuccess) (putStrLn ("  hostile repo setup failed: " ++ err))
-        res <- gitStatusIn git repo
+        asked <- newIORef []
+        res <- gitStatusWith (\root -> modifyIORef asked (root :) >> pure True) git repo
+        askedRoots <- readIORef asked
+        canonRepo <- canonicalizePath repo
+        check "git badges: the retry gate is asked once, about the repository's root"
+          (askedRoots == [canonRepo])
         ranHardened <- doesFileExistSafe marker
         check "git badges: no filter, include-defined filter or submodule command ran" (not ranHardened)
         check "git badges: the hostile repository still gets its badges"

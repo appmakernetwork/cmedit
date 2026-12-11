@@ -262,7 +262,9 @@ themes, About/help/manual, and highlighting (`Cmedit.Syntax`).
   StopTransfer` exactly when Esc would cancel it (`xferEscCancels`: not
   with marks, a search or the path field to close first, not while a move
   or copy that Esc stops first runs, not once cancelling); the Esc clause
-  is in `dispatchKey`, so the hint is a working button. At most one stop
+  is in `dispatchKey`, so the hint is a working button. During an upload
+  it reads `Esc StopAfterFile` (`xferStopLabel`): kitty queues the file's
+  data ahead of the key, so the stop lands after that file. At most one stop
   button shows, first in the row: `Esc Stop` (the run) or `Esc
   StopTransfer`. The context menus drop their transfer rows for **Cancel
   Transfer** at the top, under **Cancel Move or Copy** when both run

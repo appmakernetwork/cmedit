@@ -383,6 +383,10 @@ hubTests check = do
   check "xfer hub: the drop offer is a confirmation that uploads"
     (fmap dlgKind (edDialog offered) == Just DKXferDrop
      && any (\case EffXferUpload ["/Users/me/a.png"] "/w/proj" -> True; _ -> False) effsO)
+  let offer2 = xferDropOffer ["/Users/me/a.png", "/Users/me/Photos"] "/w/proj" (viewEd True)
+      msgOf e = maybe "" dlgMessage (edDialog e)
+  check "xfer hub: the drop offer counts items (a dropped path may be a folder)"
+    ("Upload 2 items here?" `T.isPrefixOf` msgOf offer2 && "Upload 1 item here?" `T.isPrefixOf` msgOf offered)
   let (edC, effsC) = update KEsc offered
   check "xfer hub: Esc on the offer uploads nothing" (null effsC && null (xuDrop (edXfer edC)))
   -- the hint is a button: a click on it is Esc through dispatchKey
@@ -397,6 +401,14 @@ hubTests check = do
       check "xfer hub: once cancelling, Esc is Esc again (and the hint is gone)"
         (not (any isCancel effsH2) && "StopTransfer" `notElem` map hintLabel (hintItems edH))
     [] -> check "xfer hub: the StopTransfer hint shows while a transfer runs" False
+  -- an upload's stop lands after the file arriving now: the hint says so
+  let upBusy = xferStartedAs True "Starting" (viewEd True)
+      (_, effsUp) = update KEsc upBusy
+  check "xfer hub: during an upload the hint is StopAfterFile, and Esc still cancels"
+    ("StopAfterFile" `elem` map hintLabel (hintItems upBusy) && "StopTransfer" `notElem` map hintLabel (hintItems upBusy)
+     && any isCancel effsUp)
+  check "xfer hub: the upload flag ends with the session"
+    (not (xuUpload (edXfer (xferDone True "done" upBusy))))
   -- Esc in a text document is the document's
   let textBusy = xferStarted "Starting" (setXferCaps True (newEditor (40, 120) defaultConfig))
       (_, effsTxt) = update KEsc textBusy

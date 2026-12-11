@@ -2,13 +2,19 @@
 -- | Command-line help and version text shown by @--help@ / @--version@.
 module Cmedit.Help
   ( versionString
+  , versionNumber
   , helpString
   ) where
 
 import Cmedit.ConfigFile (configKeysHelp)
 
+-- | The one place the version lives in the program (the About box reads it
+-- too); bump it together with @version:@ in @cmedit.cabal@.
+versionNumber :: String
+versionNumber = "0.17.0"
+
 versionString :: String
-versionString = "CMeDit 0.17.0"
+versionString = "CMeDit " ++ versionNumber
 
 helpString :: String
 helpString = unlines $

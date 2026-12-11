@@ -196,10 +196,12 @@ module Cmedit.Editor
   , xferNeedsKitty
   , setXferCaps
   , xferStarted
+  , xferStartedAs
   , xferStatus
   , xferDone
   , xferDropOffer
   , xferEscCancels
+  , xferStopLabel
     -- * Formatted RTF view
   , RtfDoc(..)
   , toggleRtf
@@ -5767,7 +5769,9 @@ xferDropOffer ps into ed
       let n = length ps
           names = T.intercalate ", " (map (T.pack . takeFileName . dropWhileEnd' ) (take 3 ps))
                   <> (if n > 3 then ", \x2026" else "")
-          msg = "Upload " <> T.pack (show n) <> (if n == 1 then " file" else " files") <> " here?\n"
+          -- ("items": what a path names on the terminal's side, file or
+          -- folder, is not known before the transfer asks about it)
+          msg = "Upload " <> T.pack (show n) <> (if n == 1 then " item" else " items") <> " here?\n"
                 <> names <> "\nfrom the computer your terminal runs on, into " <> T.pack into
           -- closing it returns the keys to the folder view the drop landed on
           fromDir = edFocus ed == FEdit && isJust (edDirView ed)
@@ -5778,7 +5782,12 @@ xferDropOffer ps into ed
 
 -- | Driver callbacks: a session started, progress, the end.
 xferStarted :: Text -> Editor -> Editor
-xferStarted msg ed = ed { edXfer = (edXfer ed) { xuBusy = True, xuCancelling = False }, edStatus = msg }
+xferStarted = xferStartedAs False
+
+-- | 'xferStarted', saying whether the session is an upload ('xuUpload').
+xferStartedAs :: Bool -> Text -> Editor -> Editor
+xferStartedAs up msg ed =
+  ed { edXfer = (edXfer ed) { xuBusy = True, xuCancelling = False, xuUpload = up }, edStatus = msg }
 
 xferStatus :: Text -> Editor -> Editor
 xferStatus msg ed
@@ -5786,7 +5795,7 @@ xferStatus msg ed
   | otherwise = ed
 
 xferDone :: Bool -> Text -> Editor -> Editor
-xferDone _ok msg ed = ed { edXfer = (edXfer ed) { xuBusy = False, xuCancelling = False }, edStatus = msg }
+xferDone _ok msg ed = ed { edXfer = (edXfer ed) { xuBusy = False, xuCancelling = False, xuUpload = False }, edStatus = msg }
 
 -- | Open the folder view's context menu at a screen cell; @onTile@ says the
 -- press was on the selected tile (else it is the folder's menu).

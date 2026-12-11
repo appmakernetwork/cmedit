@@ -96,7 +96,7 @@ import Cmedit.Definition (DefReq(..))
 import qualified Cmedit.Definition as D
 import Cmedit.Deflate (zlibCompressFast)
 import Cmedit.Editor
-import Cmedit.GitStatus (GitResult(..), GitMarks(..), gitStatusIn, findGit)
+import Cmedit.GitStatus (GitResult(..), GitMarks(..), gitStatusWith, findGit)
 import Cmedit.InlineEdit (InlineCommit(..), RenameCheck(..), renameCheck)
 import Cmedit.TermTypes (ProcSnapshot, ShellMark(..))
 import Cmedit.Gfx
@@ -314,7 +314,7 @@ runTui cfg cfgWarns files readOnly statsOnExit restoreFlag = do
     openQueueRef  <- newIORef []
     fileOpRef     <- newIORef Nothing
     xferDrv <- newXferDrv
-    gitRef <- newIORef (GitDrv Nothing Nothing 0 Nothing Nothing)
+    gitRef <- newIORef =<< newGitDrv
     annoDrv <- EditDrv <$> newIORef pixelMouseOff <*> newIORef False <*> newIORef Nothing
                        <*> newIORef emptyHoverDrv <*> newIORef Nothing <*> newIORef Nothing <*> newIORef Nothing
                        <*> newIORef Nothing <*> newIORef Nothing <*> newIORef (0, []) <*> newIORef Nothing <*> newTVarIO (0, OutDone)
@@ -476,7 +476,7 @@ runGui cfg cfgWarns files readOnly statsOnExit restoreFlag = do
         openQueueRef  <- newIORef []
         fileOpRef     <- newIORef Nothing
         xferDrv <- newXferDrv
-        gitRef <- newIORef (GitDrv Nothing Nothing 0 Nothing Nothing)
+        gitRef <- newIORef =<< newGitDrv
         winPxRef  <- newIORef (winW0, winH0)
         surfRef   <- newIORef emptyGuiSurfaceState
         exposeRef <- newIORef False
@@ -497,7 +497,14 @@ runGui cfg cfgWarns files readOnly statsOnExit restoreFlag = do
         forkDetectLinters drv False (explorerRoot ed0Px)
         startFontDiscovery (vdrFonts vecDrv) (atomically (writeTQueue searchQ SMFontsReady))
         let dummySrc = ByteSource (pure Nothing) (\_ -> pure Nothing) (pure BS.empty) (\_ -> pure ())
-        ((do fillPagerNow drv editorRef
+        ((do -- A folder named at startup opens as a folder view, as at
+             -- runTui's DA1 fence; the window's capabilities are known
+             -- up front (the cell folder view there: 'edGuiWindow').
+             do ed <- readIORef editorRef
+                let (ed1, effs) = dirPendingResolved ed
+                ed2 <- performEffects drv effs ed1
+                writeIORef editorRef ed2
+             fillPagerNow drv editorRef
              renderNow drv editorRef prevRef titleRef
              -- as 'runTui': a move or copy is told to stop and the git
              -- badge job's process is killed on the way out (no transfer
@@ -1326,7 +1333,25 @@ data GitDrv = GitDrv
   , gdDone  :: !(Maybe (MVar ()))
       -- ^ Filled when the latest run's job has ended, its git stopped
       --   included ('gitShutdown' waits for it at exit).
+  , gdRoots :: !(IORef (Set.Set FilePath))
+      -- ^ The repository roots this session has already run a status of
+      --   (written by the jobs, so its own ref): only a root's first
+      --   status may be retried after a timeout ('gitStatusWith').
   }
+
+newGitDrv :: IO GitDrv
+newGitDrv = GitDrv Nothing Nothing 0 Nothing Nothing <$> newIORef Set.empty
+
+-- | True the first time a repository root is asked about, remembering it.
+-- (At most 'maxGitRoots' are remembered; past that it starts over, which
+-- at worst allows one more retry per root.)
+firstGitStatus :: IORef (Set.Set FilePath) -> FilePath -> IO Bool
+firstGitStatus ref root = atomicModifyIORef' ref $ \seen ->
+  if Set.member root seen then (seen, False)
+  else (Set.insert root (if Set.size seen >= maxGitRoots then Set.empty else seen), True)
+
+maxGitRoots :: Int
+maxGitRoots = 256
 
 -- | Native GUI window state owned by 'Drv' in @--gui@ mode.
 data GuiDrv = GuiDrv
@@ -2851,7 +2876,7 @@ startXfer drv verb run ed = do
           _ <- flushTBQueue (xdIn xd)
           writeQ (XmDone gen res)
        `finally` atomically (writeTVar (xdLive xd) False >> void (flushTBQueue (xdIn xd)))
-      pure (xferStarted ("Starting the " <> verb <> "\x2026") ed)
+      pure (xferStartedAs (verb == "upload") ("Starting the " <> verb <> "\x2026") ed)
   where writeQ = writeTQueue (xdOut (drvXfer drv))
 
 -- | Most bytes of transfer output written per loop pass.
@@ -2988,7 +3013,7 @@ gitUpkeep drv editorRef = do
             done <- newEmptyMVar
             modifyIORef' (drvGit drv) (\g -> g { gdDone = Just done })
             startJob drv JGit $ (`finally` putMVar done ()) $ guardJob (const (pure ())) $ do
-              res <- gitStatusIn git dir
+              res <- gitStatusWith (firstGitStatus (gdRoots gd)) git dir
               atomically (writeTQueue (drvSearchQ drv) (SMGitStatus k res))
 
 -- | The freshness poll's look at the work tree's index (one stat).

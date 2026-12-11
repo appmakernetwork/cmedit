@@ -66,6 +66,7 @@ import qualified Data.Text.Encoding.Error as TEE
 import Data.Word (Word8, Word32)
 import Foreign.Ptr (Ptr)
 import Foreign.Storable (pokeByteOff)
+import System.IO.Unsafe (unsafeDupablePerformIO)
 
 import Cmedit.Deflate (adler32Update, deflateSyncPiece)
 import Cmedit.Gfx (base64Strict)
@@ -241,35 +242,59 @@ b64Encode :: BS.ByteString -> BS.ByteString
 b64Encode = BS.dropWhileEnd (== 0x3d) . base64Strict
 
 -- | Standard base64, padded or not; Nothing on any other byte or a dangling
--- bit group.
+-- bit group. Four characters to three bytes at a time through a table: it
+-- is the hot loop of an upload (every data reply is ~5.5 KB of it), and the
+-- bit-at-a-time version held the session to about 57 MB/s of payload.
 b64Decode :: BS.ByteString -> Maybe BS.ByteString
 b64Decode src0
-  | BS.any (\ch -> val ch < 0) src = Nothing
   | n `rem` 4 == 1 = Nothing
-  | otherwise = Just (BI.unsafeCreate outLen (\ptr -> fill ptr 0 0 0 0))
+  | otherwise =
+      let (out, ok) = unsafeDupablePerformIO (BI.createUptoN' outLen (\ptr -> go ptr 0 0))
+      in if ok then Just out else Nothing
   where
     src = BS.dropWhileEnd (== 0x3d) src0
     n = BS.length src
     outLen = n * 3 `quot` 4
-    fill :: Ptr Word8 -> Int -> Int -> Int -> Int -> IO ()
-    fill ptr i acc bits o
-      | o >= outLen || i >= n = pure ()
-      | otherwise =
-          let acc' = (acc `shiftL` 6) .|. val (BU.unsafeIndex src i)
-              bits' = bits + 6
-          in if bits' >= 8
-               then do let sh = bits' - 8
-                       pokeByteOff ptr o (fromIntegral (acc' `shiftR` sh) :: Word8)
-                       fill ptr (i + 1) (acc' .&. ((1 `shiftL` sh) - 1)) sh (o + 1)
-               else fill ptr (i + 1) acc' bits' o
-    val :: Word8 -> Int
+    -- 0..63, or 0xff for a byte outside the alphabet
+    t :: Int -> Int
+    t i = fromIntegral (BU.unsafeIndex b64Table (fromIntegral (BU.unsafeIndex src i)))
+    go :: Ptr Word8 -> Int -> Int -> IO (Int, Bool)
+    go !ptr !i !o
+      | n - i >= 4 = do
+          let a = t i; b = t (i + 1); c = t (i + 2); d = t (i + 3)
+          if (a .|. b .|. c .|. d) .&. 0x80 /= 0 then pure (o, False) else do
+            let w = (a `shiftL` 18) .|. (b `shiftL` 12) .|. (c `shiftL` 6) .|. d
+            pokeByteOff ptr o (fromIntegral (w `shiftR` 16) :: Word8)
+            pokeByteOff ptr (o + 1) (fromIntegral (w `shiftR` 8) :: Word8)
+            pokeByteOff ptr (o + 2) (fromIntegral w :: Word8)
+            go ptr (i + 4) (o + 3)
+      | n - i == 3 = do
+          let a = t i; b = t (i + 1); c = t (i + 2)
+          if (a .|. b .|. c) .&. 0x80 /= 0 then pure (o, False) else do
+            let w = (a `shiftL` 18) .|. (b `shiftL` 12) .|. (c `shiftL` 6)
+            pokeByteOff ptr o (fromIntegral (w `shiftR` 16) :: Word8)
+            pokeByteOff ptr (o + 1) (fromIntegral (w `shiftR` 8) :: Word8)
+            pure (o + 2, True)
+      | n - i == 2 = do
+          let a = t i; b = t (i + 1)
+          if (a .|. b) .&. 0x80 /= 0 then pure (o, False) else do
+            pokeByteOff ptr o (fromIntegral (((a `shiftL` 18) .|. (b `shiftL` 12)) `shiftR` 16) :: Word8)
+            pure (o + 1, True)
+      | otherwise = pure (o, True)
+
+-- | The decoding table: each byte's six bits, 0xff outside the alphabet.
+b64Table :: BS.ByteString
+b64Table = BS.pack [ val ch | ch <- [0 .. 255] ]
+  where
+    val :: Word8 -> Word8
     val ch
-      | ch >= 0x41 && ch <= 0x5a = fromIntegral ch - 0x41
-      | ch >= 0x61 && ch <= 0x7a = fromIntegral ch - 0x47
-      | ch >= 0x30 && ch <= 0x39 = fromIntegral ch + 4
+      | ch >= 0x41 && ch <= 0x5a = ch - 0x41
+      | ch >= 0x61 && ch <= 0x7a = ch - 0x47
+      | ch >= 0x30 && ch <= 0x39 = ch + 4
       | ch == 0x2b = 62
       | ch == 0x2f = 63
-      | otherwise = -1
+      | otherwise = 0xff
+{-# NOINLINE b64Table #-}
 
 ------------------------------------------------------------------------------
 -- Paths
@@ -446,7 +471,9 @@ data XferUi = XferUi
   , xuInto    :: !FilePath    -- ^ Where the open Upload or drop dialog will receive.
   , xuDrop    :: ![String]    -- ^ The dropped paths the open drop dialog offers to upload.
   , xuCancelling :: !Bool     -- ^ Cancel was asked for and the session has not ended yet: Esc is Esc again.
+  , xuUpload  :: !Bool        -- ^ The running transfer is an upload: a stop lands only after the file
+                              --   arriving now (kitty queues its data ahead of keys), so the hint says so.
   } deriving (Eq, Show)
 
 xferUi0 :: XferUi
-xferUi0 = XferUi False False "~/Downloads/" [] "" [] False
+xferUi0 = XferUi False False "~/Downloads/" [] "" [] False False

@@ -22,7 +22,8 @@ sudo apt install fakeroot rpm     # dpkg-deb is already there; rpm provides rpmb
 ## Steps
 
 1. Bump `version:` in `cmedit.cabal` (the scripts read it from there) and
-   commit as `Version X.Y.Z`.
+   `versionNumber` in `src/Cmedit/Help.hs` (`--version` and the About box
+   read it), and commit as `Version X.Y.Z`.
 2. Run the full suite, which builds the tests at `-O0` (`make test` uses
    `-O1`), and check it prints `failed 0`:
 

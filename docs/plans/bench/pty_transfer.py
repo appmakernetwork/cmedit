@@ -8,8 +8,14 @@ of pty_imageedit.py and pty_folderview.py). The fake terminal answers
 XTVERSION as kitty 0.35.2 and plays kitty's side of the protocol, from
 https://sw.kovidgoyal.net/kitty/file-transfer-protocol/ and kitty's
 file_transmission.py as the plan records it: a scratch "computer" of its own
-(REMOTE below) stands for the machine the terminal runs on. kitty is not
-installed here, so everything below is verified against this emulation only.
+(REMOTE below) stands for the machine the terminal runs on. Its replies
+follow what real kitty 0.51.1 sent in the plan's real-kitty run: STARTED and
+OK name the terminal's absolute path (n=) and OK its size, sz is left out
+for a file that does not exist there, a symbolic link's OK carries the
+length of its data, listings number entries from 0 (st=) with pr= the
+parent's number, no ft= for regular files and a folder's own size, EISDIR
+names the folder, and a cancel mid-download is answered CANCELED, a late
+PROGRESS and CANCELED again.
 
   download  a file whose name is taken there (lands as notes-copy.md, the old
             one untouched), a 3 MB file (checksum), then a folder tree with a
@@ -24,8 +30,9 @@ installed here, so everything below is verified against this emulation only.
             Upload Here; a folder: Download, Upload into Folder).
   cancel_download  Esc while the terminal holds back its acknowledgements:
             the editor sends cancel, says "cancelled", never sends finish.
-  cancel_upload    Esc while the terminal holds back data: cancel sent, no
-            file and no temporary left in the folder.
+  cancel_upload    Esc while the terminal holds back data: the status and the
+            hint (StopAfterFile) say the stop lands after this file; cancel
+            sent, no file and no temporary left in the folder.
   silent    no XTVERSION (kitty graphics only), a non-kitty XTVERSION, kitty
             0.23 and 0.29 (before 0.30 kitty's decoder rejects what we send), and no
             replies at all: no transfer rows in the context menu, a paste of
@@ -35,7 +42,7 @@ installed here, so everything below is verified against this emulation only.
   esc_stall six replies arrive as a lone ESC, 120 ms of silence, then the
             rest (a slow link): no cancel, nothing typed, the file arrives.
   drop      a bracketed paste of quoted foreign paths and of a file:// URI
-            in the folder view offers "Upload N files here?", Enter uploads
+            in the folder view offers "Upload N items here?", Enter uploads
             them; a paste of a path that exists here offers nothing.
   work_both a transfer and a copy at once (plan 0050): the hint bar shows
             one Esc button, the copy's; the menu lists Cancel Move or Copy
@@ -256,6 +263,7 @@ class Kitty:
         # drops it, and a cancel drops it without a reply. A refused
         # session is gone: what follows for its id is ignored.
         if ac in ("send", "receive"):
+            self.counter = 0
             self.sess = {"kind": ac, "id": sid, "files": {}, "accepted": False,
                          "n": int(c.get("sz", b"0")), "specs": [], "listed": False}
             self.deferred.append((time.monotonic() + self.confirm_delay, lambda: self.confirm(sid)))
@@ -267,6 +275,11 @@ class Kitty:
                         f["fh"].close()       # kitty leaves what it wrote
                 if self.sess["accepted"]:
                     self.status(sid, "CANCELED")
+                    if self.sess["kind"] == "send" and self.sess.get("last_fid"):
+                        # seen from kitty 0.51.1 after a cancel mid-download:
+                        # CANCELED, a late PROGRESS, CANCELED again
+                        self.status(sid, "PROGRESS", self.sess["last_fid"], sz=self.sess.get("last_sz", 0))
+                        self.status(sid, "CANCELED")
                 self.sess = None
         elif ac == "finish":
             self.finishes += 1
@@ -303,17 +316,19 @@ class Kitty:
             ft = c.get("ft", b"regular").decode()
             if ft == "directory":
                 os.makedirs(path, exist_ok=True)
-                self.status(sid, "OK", fid, n=path)
+                self.status(sid, "OK", fid, n=self.virt(path))
                 return
             if os.path.isdir(path) and ft == "regular":
-                self.status(sid, "EISDIR:Cannot replace the existing directory", fid)
+                self.status(sid, "EISDIR:Cannot replace the existing directory %s with a file"
+                            % self.virt(path), fid)
                 return
             exists = os.path.lexists(path)
             files[fid] = {"path": path, "ft": ft, "zip": c.get("zip") == b"zlib",
                           "z": zlib.decompressobj(), "fh": None, "written": 0, "buf": b"",
                           "mod": int(c.get("mod", b"-1")), "prm": int(c.get("prm", b"-1"))}
             if ft == "regular":
-                self.status(sid, "STARTED", fid, n=path, sz=os.path.getsize(path) if exists else -1)
+                # (kitty 0.51.1: n= its absolute path; sz= left out for a new file)
+                self.status(sid, "STARTED", fid, n=self.virt(path), sz=os.path.getsize(path) if exists else -1)
         elif ac in ("data", "end_data"):
             f = files.get(fid)
             if f is None:
@@ -327,7 +342,8 @@ class Kitty:
                     if tgt.startswith(b"path:"):
                         os.makedirs(os.path.dirname(f["path"]), exist_ok=True)
                         os.symlink(tgt[5:].decode(), f["path"])
-                    self.status(sid, "OK", fid)
+                    # kitty reports the link's data length as its size
+                    self.status(sid, "OK", fid, n=self.virt(f["path"]), sz=len(tgt))
                     del files[fid]
                 return
             if f["fh"] is None:
@@ -344,21 +360,28 @@ class Kitty:
                     os.chmod(f["path"], f["prm"] & 0o7777)
                 if f["mod"] >= 0:
                     os.utime(f["path"], ns=(f["mod"], f["mod"]))
-                self.status(sid, "OK", fid, sz=f["written"])
+                self.status(sid, "OK", fid, n=self.virt(f["path"]), sz=f["written"])
                 del files[fid]
-            elif self.hold_acks_after is None or f["written"] <= self.hold_acks_after:
-                self.status(sid, "PROGRESS", fid, sz=f["written"])
+            else:
+                self.sess["last_fid"], self.sess["last_sz"] = fid, f["written"]
+                if self.hold_acks_after is None or f["written"] <= self.hold_acks_after:
+                    self.status(sid, "PROGRESS", fid, sz=f["written"])
 
     def entry(self, sid, spec, real, ft, parent=""):
+        idx = str(self.counter)           # kitty numbers a listing from 0
         self.counter += 1
         st = os.lstat(real)
-        kv = {"fid": spec, "status": str(self.counter), "n": self.virt(real), "ft": ft,
-              "sz": st.st_size if ft == "regular" else 0, "mod": st.st_mtime_ns,
-              "prm": stat.S_IMODE(st.st_mode)}
+        # as kitty 0.51.1 lists: fid the spec's id, st the entry's index, pr
+        # its parent's index, ft left out for a regular file, a folder's
+        # size its st_size (4096 here)
+        kv = {"fid": spec, "status": idx, "n": self.virt(real),
+              "sz": st.st_size, "mod": st.st_mtime_ns, "prm": stat.S_IMODE(st.st_mode)}
+        if ft != "regular":
+            kv["ft"] = ft
         if parent:
             kv["pr"] = parent
         self.reply(ac="file", id=sid, **kv)
-        return str(self.counter)
+        return idx
 
     def on_receive(self, c, sid):
         sess = self.sess
@@ -687,6 +710,9 @@ def scenario_cancel_upload(home):
     key(s, ENTER, 0.3)
     wait_status(s, "Uploading 1/1")
     ie.wait_quiet(s, 0.5)
+    # an upload's stop waits for the data kitty queued ahead of it: said so
+    check("Esc stops" in status(s), "the status does not say how a stop lands: %r" % status(s).strip())
+    check("StopAfterFile" in "".join(s.screen.grid[ROWS - 1]), "no Esc StopAfterFile hint during an upload")
     key(s, ESC, 0.3)
     wait_status(s, "cancelled")
     check("cancel" in acs(k) and "finish" not in acs(k), "no cancel, or a finish: %r" % acs(k)[-3:])
@@ -707,7 +733,7 @@ def silent_case(home, version, graphics, label):
         key(s, ESC, 0.3)
         s.send(b"\x1b[200~'/Users/me/Pictures/a.png'\x1b[201~")
         s.pump(0.8)
-        check(not fv.has(s, "Upload 1 file"), "%s: a drop was offered" % label)
+        check(not fv.has(s, "Upload 1 item"), "%s: a drop was offered" % label)
     else:
         check(s.until(lambda: fv.has(s, "notes.md"), 20), "%s: the explorer never listed the folder" % label)
         s.send(b"\x1b[200~'/Users/me/Pictures/a.png'\x1b[201~")
@@ -741,11 +767,11 @@ def scenario_drop(home):
     # a path that exists here: left alone
     s.send(b"\x1b[200~'" + os.path.join(d, "notes.md").encode() + b"'\x1b[201~")
     s.pump(0.8)
-    check(not fv.has(s, "Upload 1 file"), "a local path was offered for upload")
+    check(not fv.has(s, "Upload 1 item"), "a local path was offered for upload")
     check(not k.cmds, "commands for a local path: %r" % acs(k))
     # quoted foreign paths
     s.send(b"\x1b[200~'/Users/me/Pictures/drop me.png' /Users/me/Pictures/b.txt\x1b[201~")
-    check(s.until(lambda: fv.has(s, "Upload 2 files"), 5), "no upload offer for two dropped files")
+    check(s.until(lambda: fv.has(s, "Upload 2 items"), 5), "no upload offer for two dropped files")
     key(s, ENTER, 0.3)
     wait_status(s, "Uploaded", 30)
     for n in ("drop me.png", "b.txt"):
@@ -753,7 +779,7 @@ def scenario_drop(home):
         check(os.path.isfile(p) and sha(p) == sha(os.path.join(pics, n)), "%s differs or is missing" % n)
     # a file:// URI, percent-encoded
     s.send(b"\x1b[200~file:///Users/me/Pictures/drop%20me.png\x1b[201~")
-    check(s.until(lambda: fv.has(s, "Upload 1 file"), 5), "no upload offer for a file:// URI")
+    check(s.until(lambda: fv.has(s, "Upload 1 item"), 5), "no upload offer for a file:// URI")
     key(s, ENTER, 0.3)
     check(s.until(lambda: os.path.isfile(os.path.join(d, "drop me-copy.png")), 30), "the second drop did not land beside the first")
     return s

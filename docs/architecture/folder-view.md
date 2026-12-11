@@ -723,18 +723,27 @@ not by accident, so keep it:
   `textPixelMouseWanted` (false in the folder view); the reader converts
   pixel reports to cells either way, so the folder view's hit-testing
   (drag and drop, double click, the header and breadcrumbs) stays in cells
-  and needs no `mePx`. A drag that starts in a text document and ends over
-  the explorer (Full Graphics on) is still cells.
+  and needs no `mePx`.
 - **The graphical explorer** (`ChromeGfx.buildExplorerSpecs`, text view in
-  Full Graphics Mode and `--gui`) draws a file drag's drop-target row
-  (`explorerDropRow`, the find-match colours as its pill) and cut names
-  (faded toward the ground), as `Render.drawExplorerPanel` does in cells.
+  Full Graphics Mode and `--gui`) fades cut names toward the ground, as
+  `Render.drawExplorerPanel` does in cells: a cut made in the folder view
+  is still on the clipboard when a text file comes to the front. It also
+  has a drop-target pill (`explorerDropRow`, the find-match colours), but
+  that is unreachable today: a file drag starts only on a folder-view tile
+  (`beginTileDrag`), and while the folder view is in front the explorer is
+  drawn in cells. It is kept because it costs one comparison when no drag
+  is active and keeps the two explorers from diverging if a drag ever
+  starts elsewhere (unit test only).
 - **`--gui`.** The window has no terminal-graphics overlay (`dirOverlay`
   runs only in `renderTuiFrame`), so `edGuiWindow` (set by `App.runGui`)
   makes `dirPixelsReady` false: the folder view is the cell folder view
   there (icon glyphs and terminal-text labels, every key, menu and mouse
   gesture working), `dirThumbWants` asks for no thumbnails, and Quick Look
-  says what a file is instead of showing its picture. File transfer is off
+  says what a file is instead of showing its picture. A folder named at
+  startup (`cmedit --gui DIR`, `edDirPending`) is resolved by `runGui`
+  before the first frame with the same `dirPendingResolved` the terminal
+  runs at its DA1 fence (the window's capabilities are known up front:
+  `setGfxCaps True`), so it starts on the folder view. File transfer is off
   (no XTVERSION reply, so `xferAvailable` is false). Pictures in the window
   would need `GuiSurface` to composite `DirOverlay`'s pictures; not done.
 - **Shared Fine machinery.** Labels and the context menu use main's bounded
@@ -1029,7 +1038,9 @@ it on asks again. The run is one `JGit` job (latest wins: a
 superseded git is stopped): `findRepoRoot` walks up for `.git` (a folder
 or, for a worktree or submodule, a file; no process at all outside a work
 tree or inside `.git`), then three git runs in the folder, each bounded
-(stdin closed, stderr drained, `gitTimeoutUs` 5 s):
+(stdin closed, stderr drained, `gitTimeoutUs` 5 s; a run that times out is
+stopped with the 0.3 s TERM-to-KILL grace below), and at most one retry of
+the third:
 
 1. `git rev-parse --show-toplevel --absolute-git-dir`: git's own work-tree
    root (the folder's prefix is computed against it, canonicalised, so a
@@ -1044,6 +1055,21 @@ tree or inside `.git`), then three git runs in the folder, each bounded
    with `gitSafety` and `filterOverrides` before it (below). stdout is read
    up to `maxGitOutput` (16 MiB; past it git is stopped and what came is
    kept, `gmTrunc`).
+4. A status that timed out is run once more (`gitStatusWith`), because a
+   cold disk cache can make a big repository's first status outlast 5 s
+   and the second run is warm; but only when git runs capped through `sh`
+   (POSIX; on Windows, or with no `sh`, git is uncapped and a second run
+   would double how long a runaway may take), and only for the session's
+   first status of that repository root (`GitDrv.gdRoots`, answered by
+   `firstGitStatus`, at most 256 roots remembered), so a repository whose
+   warm status always outlasts the timeout pays one timeout per trigger,
+   not two.
+
+So one request takes at most about 20 s of git (four runs of 5 s, each
+stopped within 0.3 s more) the first time a repository is asked about on
+POSIX, and about 15 s (three runs) every other time and on Windows; the
+folder view stays usable meanwhile, since the job runs off the event loop
+and a newer request stops it.
 
 **Trust model.** Opening a folder must never run code the folder
 supplies: a downloaded archive or a cloned repository is untrusted. `git
@@ -1121,12 +1147,16 @@ covers every vector of this kind. Windows has no `ulimit`: there git is
 bounded by the 5 s timeout and the output cap only (a Job Object memory
 limit would be the equivalent; not done).
 
-**At exit** (`gitShutdown`, in the event loop's `finally` beside
-`xferShutdown`): a run still going (git blocked on a FIFO include) is
-killed (`cancelJob JGit` from a thread of its own; the job's handler
-stops git's process group) and the exit waits for the job's end at most
-`gitKillWaitUs` (0.6 s, past the TERM-to-KILL grace). `gdDone` is the
-latest run's "ended" signal. PTY `git_exit` quits while git is blocked and
+**At exit** (`gitShutdown`, chained with `finally` after
+`signalFileOpStop` and `xferShutdown` in the event loop's `finally`, so one
+step failing cannot skip the git kill): when no `JGit` job is running
+(`runningJob`: none started, the last one finished, or one killed before it
+began and so never filling `gdDone`) the exit does not wait at all; a run
+still going (git blocked on a FIFO include) is killed (`cancelJob JGit`
+from a thread of its own; the job's handler stops git's process group) and
+the exit waits for the job's end at most `gitKillWaitUs` (0.6 s, past the
+TERM-to-KILL grace), so git costs a quit at most 0.6 s however many of the
+runs above were left. `gdDone` is the latest run's "ended" signal. PTY `git_exit` quits while git is blocked and
 finds no git left.
 
 The git executable is looked up once (`findGit`) in the absolute
@@ -1212,7 +1242,8 @@ breadcrumb list, completion or file drag; in the folder view, the grid has
 the keys with no marks, search, path field, Quick Look or name edit; or the
 explorer), and `fileOpEscStops` / `xferEscCancels` build on it. The hint
 bar shows at most one stop button, the one the next Esc presses (`Esc
-Stop` for the run, `Esc StopTransfer` for the transfer, first in the row),
+Stop` for the run, `Esc StopTransfer` for the transfer, `Esc StopAfterFile`
+during an upload, first in the row),
 on exactly those predicates, in the grid's row and the explorer's alike,
 and a click on it goes through `dispatchKey` like the key. Context menus
 list **Cancel Move or Copy** and **Cancel Transfer** at the top
@@ -1276,7 +1307,8 @@ our **Download to This Computer…**, `ac=receive` our **Upload Here…** /
   search, no path field) or the explorer, with no dialog, menu, breadcrumb
   list, completion or drag up, no move or copy that Esc would stop first,
   and not once cancelling (`xuCancelling`); the hint bar shows `Esc
-  StopTransfer` on exactly that predicate. The Esc clause sits in
+  StopTransfer` on exactly that predicate (`Esc StopAfterFile` during an
+  upload, `xferStopLabel` on `xuUpload`: see "Stopping an upload" below). The Esc clause sits in
   `dispatchKey` after the context-menu and file-drag clauses, so a click on
   the hint (`hintPressAt` re-dispatches `KEsc`) cancels too; elsewhere Esc
   is that place's own. Exit with a session running asks first
@@ -1289,7 +1321,7 @@ our **Download to This Computer…**, `ac=receive` our **Upload Here…** /
   path each, as kitty pastes drops; else quoted, backslash-escaped,
   `file://` URIs percent-decoded; at most `maxDropPaths`) asks
   the driver (`EffXferDropCheck`) whether they exist here; only if none
-  does is "Upload N files here?" offered. Paths that exist here are the
+  does is "Upload N items here?" offered. Paths that exist here are the
   user's own paste and are left alone. Only the grid's own keys see it:
   the path field (`pathFieldKey`) and a focused search field
   (`dirSearchKey`) take a paste as text before `handleDirViewKey`'s grid
@@ -1311,7 +1343,8 @@ our **Download to This Computer…**, `ac=receive` our **Upload Here…** /
   a fresh id. It never touches the tty: commands go out as `XmOut` on
   `xdOut`, which the event loop writes between frames (`xferPump`, at most
   `xferWriteBudget` per pass, so typing stays live); progress as `XmStatus`
-  (4 Hz, "Downloading i/n name · done of total · rate · Esc cancels"); the
+  (4 Hz, "Downloading i/n name · done of total · rate · Esc cancels";
+  an upload's ends "Esc stops after this file"); the
   end as `XmDone`, which re-lists and selects. Status and end carry the
   session's generation (`xdGen`): a stale end, folded in after a new
   session started, only re-lists. Esc sets `xdCancel`; the session sends
@@ -1359,10 +1392,45 @@ our **Download to This Computer…**, `ac=receive` our **Upload Here…** /
   `maxListingBytes` in all. Any error kitty
   reports on a file ends its session, so the engine stops there and says
   how many arrived.
+- **Stopping an upload.** The protocol has no flow control for a receive
+  session: kitty answers a `file` request by writing the whole file's data
+  into its write buffer for the pty (`child-monitor.c`, up to
+  `write_buf_limit`, 100 MB), as fast as it can read the file, and a key or
+  click the user makes afterwards is queued behind that data. So the Esc
+  (or the StopAfterFile click) reaches the editor only once the data ahead
+  of it has been read, which in practice is the rest of the file arriving
+  now (measured with kitty 0.51.1: an Esc pressed 20 MB into a 200 MB
+  upload arrived after its last byte, locally and over ssh). Nothing in
+  the protocol lets it in sooner: a receive-side `file` request has no
+  offset or length (only `fid`, `n`, `zip`, `tt`), and rsync mode (`tt`)
+  sends deltas against a signature of the whole file, so a large file
+  cannot be fetched as several requests a cancel could fall between. Once
+  read, the stop is immediate: the cancel goes out at once (the editor's
+  output is not queued behind anything) and kitty drops the session, a
+  next file already asked for included. The editor makes
+  the wait as short as it can by reading fast (below) and says so: the
+  hint is `Esc StopAfterFile` and the progress line "Esc stops after
+  this file" while an upload runs (`xuUpload`, set by
+  `xferStartedAs`). Downloads are unaffected: there the editor is the one
+  sending, so its keys are not queued behind anything.
+- **Speed.** The upload's hot loop is the base64 decoding of each data
+  reply (`FileXfer.b64Decode`: four characters to three bytes through a
+  256-byte table); the bit-at-a-time version held a session to about
+  57 MB/s of payload and the editor to about 30 MB/s end to end. Measured
+  with `docs/plans/bench/xfer_rate.py` (100 MB, a terminal that writes as
+  fast as the pty takes it): 31 MB/s before, 158 MB/s after on a direct
+  pty; 25 MB/s before, 42 MB/s after through ssh to 127.0.0.1 (ssh's own
+  ceiling). With kitty 0.51.1 locally a 200 MB upload went from 12.2 to
+  about 100 MB/s, so an Esc waits about 2 s instead of 17. Over ssh kitty
+  itself is the limit, about 3 MB/s before and after: with ssh as its
+  child it fills its 100 MB write buffer and then spends 65-80% of a core
+  (the editor 6%, ssh 6%) moving it, so a stop during a big upload over
+  ssh can take a minute (plan 0051, "Speed and stopping an upload").
 - **Known limits.** kitty writes downloads in place, so a cancelled download
   can leave a partial file on that machine. Upload skips symbolic links,
   copies hard links, does not restore folder mtimes. rsync (delta) mode and
-  tmux passthrough are not implemented. Verified against our emulation of
-  kitty (`pty_transfer.py`, `FileXferSpec`) and, outside the repository,
-  against kitty's own `file_transmission.py` (master and 0.30.0) driven
-  through the same scenarios (plan 0051).
+  tmux passthrough are not implemented. Verified with real kitty 0.51.1,
+  locally and over ssh (plan 0051, "Verified against what"), against our
+  emulation of kitty (`pty_transfer.py`, `FileXferSpec`), and, outside the
+  repository, against kitty's own `file_transmission.py` (master and
+  0.30.0) driven through the same scenarios.

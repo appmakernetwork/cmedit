@@ -200,7 +200,9 @@ Review fixes after the section 5 review:
   full_graphics: with text-render = kitty (plan 0049), the folder view
      places only its own pictures (no text strips or graphical chrome);
      opening notes.md from it unplaces every tile and places text strips;
-     Alt+, back frees the strips and places the tiles again.
+     Alt+, back frees the strips and places the tiles again. The terminal
+     answers DECRQM 1016: the text view switches SGR-Pixels on, the folder
+     view never does, and coming back sends ?1016l with a DECRQM fence.
 
 Scenarios that find tiles by their label text run with folder-font =
 terminal; with CMeDit Fine the labels are pictures.
@@ -3553,16 +3555,21 @@ def scenario_full_graphics():
     text-render = kitty, the folder view places only its own pictures (no
     text strips or graphical chrome); opening a file from it removes the
     tiles and places text strips; coming back removes the strips and
-    places the tiles again."""
+    places the tiles again. The terminal answers DECRQM for 1016 as one
+    that knows SGR-Pixels: the text view switches it on (?1016h), the
+    folder view never does, and coming back to it switches it off
+    (?1016l) with a DECRQM fence after it."""
     home = new_home()
     s = None
     try:
         d = make_folder(home)
-        s = run_session(home, ["--text-render=kitty", d], ie.KITTY_REPLY)
+        s = ie.session(home, ["--text-render=kitty", d], ie.KITTY_REPLY, decrqm="track")
         check(s.until(lambda: has(s, "notes.md") and has(s, "Search"), 20),
               "the folder view never showed")
         check(s.until(lambda: places(s), 10), "no kitty placements for the tiles")
         ie.wait_quiet(s, 1.0)
+        check(s.px_answers, "the startup DECRQM for 1016 was never sent (or answered)")
+        check(b"\x1b[?1016h" not in s.raw, "the folder view asked for SGR-Pixels")
         txt = [i for i in (int(m.group(1)) for m in TEXT_UPLOAD.finditer(s.raw)) if TEXT_LO <= i < TEXT_HI]
         check(not txt and not TEXT_PLACE_AT.search(s.raw),
               "the folder view drew text strips or graphical chrome: %r" % txt[:8])
@@ -3578,6 +3585,8 @@ def scenario_full_graphics():
                                   for m in TEXT_PLACE_AT.finditer(s.raw, mark)), 15),
               "the text view did not place text strips in Full Graphics Mode")
         ie.wait_quiet(s, 0.8)
+        check(s.until(lambda: ie.pixel_live(s), 5),
+              "the text view did not switch SGR-Pixels on (answers %r)" % s.px_answers)
         gone = {int(m.group(2)) for m in UNPLACE.finditer(s.raw, mark) if int(m.group(1)) >= FIRST_ID}
         check(tiles and tiles <= gone, "tiles left placed under the text view: %r" % sorted(tiles - gone)[:8])
         # back to the folder view (Window > Previous File)
@@ -3591,7 +3600,12 @@ def scenario_full_graphics():
             + [m for m in TEXT_DELETE_IMG.finditer(s.raw, mark2) if TEXT_LO <= int(m.group(1)) < TEXT_HI]
         check(unpl_text, "text strips were not removed when the folder view came back")
         check(not TEXT_PLACE_AT.search(s.raw, mark2), "text strips placed over the folder view")
-        print("  tiles %d, text unplaced %d" % (len(tiles), len(unpl_text)))
+        off = s.raw.find(b"\x1b[?1016l", mark2)
+        check(off >= 0, "SGR-Pixels was not switched off when the folder view came back")
+        check(b"\x1b[?1016$p" in s.raw[off:], "no DECRQM fence after ?1016l")
+        check(s.until(lambda: s.px_answers[-1] == 2, 5), "the terminal still reports pixels")
+        check(b"\x1b[?1016h" not in s.raw[off:], "SGR-Pixels switched on again over the folder view")
+        print("  tiles %d, text unplaced %d, 1016 answers %r" % (len(tiles), len(unpl_text), s.px_answers))
     except Exception:
         if s:
             dump(s)

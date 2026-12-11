@@ -49,6 +49,7 @@ import qualified Cmedit.Regex as Rx
 import Cmedit.Csv (CsvView(..))
 import qualified Cmedit.Csv as Csv
 import Cmedit.About (aboutCanvasH, aboutCanvasMinW, aboutTotalFrames)
+import Cmedit.Help (versionNumber)
 import Cmedit.HelpCard (helpCanvasMinW, helpDialogText)
 import Cmedit.Clipboard (CopyOutcome(..), ImageCopyOutcome(..))
 import Cmedit.Image (Image(..), ImgMode(..), renderImage, renderImagePlaced, viewFit, jpegFitScale, scaleRGBA)
@@ -2672,7 +2673,7 @@ hintItems ed
       , k "Esc" "Editor" KEsc ]
   | edFocus ed == FExplorer =
       [ k "Esc" "Stop" KEsc | fileOpEscStops ed ]
-      ++ [ k "Esc" "StopTransfer" KEsc | xferEscCancels ed ] ++
+      ++ [ k "Esc" (xferStopLabel ed) KEsc | xferEscCancels ed ] ++
       [ inert "\x2191\x2193" "Move", k "\x21b5" "Open" KEnter, k "Ins" "New" (KInsert noMods)
       , k "F2" "Rename" (KFn 2 noMods), k "Del" "Delete" (KDelete noMods)
       , k "^X" "Cut" (KCtrlChar 'x'), k "^C" "Copy" (KCtrlChar 'c') ]
@@ -2710,7 +2711,7 @@ hintItems ed
           -- stops a running move or copy, else a transfer ('fileOpEscStops',
           -- 'xferEscCancels', 'handleDirViewKey'): one Esc button at most
       in [ k "Esc" "Stop" KEsc | fileOpEscStops ed ]
-         ++ [ k "Esc" "StopTransfer" KEsc | xferEscCancels ed ] ++
+         ++ [ k "Esc" (xferStopLabel ed) KEsc | xferEscCancels ed ] ++
          [ inert "\x2190\x2191\x2192\x2193" "Move", k "\x21b5" "Open" KEnter ]
          ++ [ k "Space" "QuickLook" (KChar ' ') | isJust (DV.dvSelected dv) ]
          ++ [ k "Bksp" "Up" KBackspace ]
@@ -2854,6 +2855,14 @@ xferEscCancels :: Editor -> Bool
 xferEscCancels ed =
   xuBusy x && not (xuCancelling x) && not (fileOpStoppable ed) && workEscContext ed
   where x = edXfer ed
+
+-- | The hint for that Esc. An upload's stop lands only once the file
+-- arriving now is in: the protocol has no flow control, so kitty queues
+-- the file's data (up to 100 MB of it) ahead of the key or click, and the
+-- editor reads the Esc only after that data (plan 0051, "Speed and
+-- stopping"). A download's stop is read at once.
+xferStopLabel :: Editor -> String
+xferStopLabel ed = if xuUpload (edXfer ed) then "StopAfterFile" else "StopTransfer"
 
 -- | Where the hint bar's entries go on a row @width@ cells wide: from column
 -- 1, the key, a space, the label, then two spaces; measured in cells
@@ -3973,8 +3982,9 @@ aboutText = T.intercalate "\n" $
   ]
   where center t = T.replicate (max 0 ((51 - T.length t) `div` 2)) " " <> t
 
+-- (from "Cmedit.Help", the same source as @--version@)
 versionText :: Text
-versionText = "0.5.0"
+versionText = T.pack versionNumber
 
 ------------------------------------------------------------------------------
 -- Search

@@ -27,6 +27,7 @@ module Cmedit.GitStatus
   , findRepoRoot
   , findGit
   , gitStatusIn
+  , gitStatusWith
   , gitArgs
   , gitSafety
   , filterOverrides
@@ -42,6 +43,7 @@ import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as BS8
 import Data.List (foldl')
 import qualified Data.Map.Strict as M
+import Data.Maybe (isJust)
 import qualified Data.Set as S
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
@@ -353,7 +355,18 @@ untrustedFilters out =
 -- there are none. Never throws (a kill passes through, stopping git and
 -- whatever it started).
 gitStatusIn :: FilePath -> FilePath -> IO GitResult
-gitStatusIn exe dir0 = handle onErr $ do
+gitStatusIn = gitStatusWith (\_ -> pure True)
+
+-- | 'gitStatusIn', told by @firstFor root@ whether this is the session's
+-- first status of the repository at @root@ (it answers once with 'True' per
+-- root, remembering the root). Only that first run, and only with the
+-- address space capped (POSIX, through @sh@), is retried after timing out:
+-- the retry is for a cold disk cache, and a repository whose warm status
+-- always outlasts 'gitTimeoutUs' must not cost two timeouts on every
+-- trigger; uncapped (Windows, or no @sh@) a second run would double the
+-- time a runaway git may take.
+gitStatusWith :: (FilePath -> IO Bool) -> FilePath -> FilePath -> IO GitResult
+gitStatusWith firstFor exe dir0 = handle onErr $ do
   dir <- canonicalizePath dir0
   mroot <- findRepoRoot dir
   case mroot of
@@ -386,10 +399,13 @@ gitStatusIn exe dir0 = handle onErr $ do
                 Nothing -> pure (GitFailed "the repository's filters cannot be switched off")
                 Just names -> do
                   -- a cold cache can make a big repository's first status
-                  -- outlast the timeout; the second run is warm, so retry once
+                  -- outlast the timeout; the second run is warm, so retry
+                  -- once: the session's first status of this repository
+                  -- only, and only capped (see 'gitStatusWith')
                   let status = git (filterOverrides names ++ gitArgs)
+                  first <- firstFor top
                   r3 <- status >>= \r -> case r of
-                    Left why | why == tooLongMsg -> status
+                    Left why | why == tooLongMsg, first, isJust msh -> status
                     _ -> pure r
                   case r3 of
                     Left why -> pure (GitFailed why)

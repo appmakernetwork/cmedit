@@ -1,14 +1,13 @@
 # 0051: File transfer over the terminal (kitty's OSC 5113)
 
 **Status:** ✅ done (2026-12-11; implemented 2026-12-10 and reviewed with
-plan 0050's release review). kitty itself is not
-installed on the development machine, so the transfer has not run in a real
-kitty window. It has been verified against our own emulation of the terminal
-side, and (outside the repository) against kitty's own
-`kitty/file_transmission.py` from master and 0.30.0, driven through the same
-PTY scenarios (see "Verified against what"). A run in a real kitty window
-over ssh is still worth doing when one is to hand; nothing in the
-emulation suggests it will differ. Renumbered from 0050 to 0051 when the
+plan 0050's release review). Verified in real kitty 0.51.1 windows, locally
+and over ssh to a private sshd on 127.0.0.1 (see "Verified against what"),
+as well as against our own emulation of the terminal side and (outside the
+repository) kitty's own `kitty/file_transmission.py` from master and
+0.30.0. The real run found two things the emulation could not: an upload's
+Esc arrives only after the file's data, and uploads were slow; both are in
+"Speed and stopping an upload". Renumbered from 0050 to 0051 when the
 branch was merged with main, whose plan 0049 (Full Graphics Mode, `--gui`)
 came first (plan 0050, "Merge with main's plan 0049"); old commit messages
 keep the old numbers. Transfer never starts in the `--gui` window (no
@@ -105,8 +104,11 @@ rest goes by its parent chain with `safeEntryName` (one component: no
 folders, symbolic links, repeats and names over 4096 bytes are skipped and
 counted; a listing past 10 000 entries or 8 MiB of names ends the session.
 Each file is written to a temporary beside its target, created exclusively
-(`openBinaryTempFileWithDefaultPermissions`, never a predictable name opened
-without `O_EXCL`; removed on failure, cancel, exception or kill), then
+(`createPart`: `Term.rawCreateNew`, `O_EXCL`, mode 0666 less the umask,
+never truncating, on the first free hidden name of `FileCopy.tempName`,
+`.name.cmedit-part`, `.name.cmedit-part1`, …, the same working names as a
+move or copy uses, so nothing planted under a predictable name is followed
+or reused; removed on failure, cancel, exception or kill), then
 renamed into place (a top-level name taken meanwhile, a dangling symlink
 included, moves on to the next free one), mtime and owner-exec applied.
 Uncompressed data is counted against the listed size: one byte more than
@@ -121,7 +123,11 @@ only after success.
 
 **Cancel.** Esc or Cancel Transfer sets the session's cancel flag; the
 session sends `cancel` and waits up to 5 s for CANCELED (1 s before
-permission, when kitty sends none). Esc cancels only in the folder view (the
+permission, when kitty sends none). During an upload the Esc itself is late:
+it reaches the editor only behind the data of the file arriving now (see
+"Speed and stopping an upload"), so the hint reads `Esc StopAfterFile` and
+the progress line "Esc stops after this file" (`xuUpload`,
+`xferStopLabel`). Esc cancels only in the folder view (the
 active document, its grid holding the keys: no marks, no search) or the
 explorer, with no dialog, menu or completion up, which is exactly when the
 hint bar shows `Esc StopTransfer`; once cancelling, Esc is Esc again. The
@@ -141,7 +147,7 @@ absolute paths only (several lines are first read as one raw path each,
 which is how kitty pastes dropped files, so quotes in a name survive; else
 quoted, escaped, `file://` percent-decoded; at most 100, 64 KiB) goes to
 the driver, which checks them with
-`doesPathExist`; only when none exists here is "Upload N files here?"
+`doesPathExist`; only when none exists here is "Upload N items here?"
 offered. A path that exists here is an ordinary paste and is left alone.
 
 ## Verified against what
@@ -175,11 +181,103 @@ kitty is not installed here. Three terminals have played kitty's side:
      dropped absolute paths on the real filesystem, where "the other
      computer" and this one are the same machine.
 
-**Still verified only against emulations** (no real kitty window): kitty's
-permission prompt and its timing; what real desktops and terminals paste
-when files are dropped (we accept raw paths one per line, quoted or escaped
-paths, `file://` URIs); behaviour over a real ssh link (the ESC-stall fix is
-tested with a simulated 100-120 ms stall, `esc_stall` and `FileXferSpec`).
+4. **Real kitty 0.51.1** (2026-12-11, the release binary from GitHub, a
+   private config and its own remote-control socket, nothing else on the
+   desktop touched), in two runs. The tester's run (logs in
+   `~/.cache/cmedit-work/p49/kitty/logs`, not in the repository): locally,
+   downloads with a name clash on kitty's side (`notes-copy.md`,
+   `big2m-copy.bin`), a tree with an empty file, a symbolic link, a folder
+   with a space and a non-ASCII name; the name probe creating nothing
+   (STARTED for a free name, EISDIR for a folder); uploads of files and a
+   tree; refusal (EPERM) twice; cancel of a download and of an upload; a
+   drop pasted by kitty (two paths, one a folder) offered and uploaded, a
+   path that exists here offered nothing. Over ssh (a private sshd on
+   127.0.0.1, throwaway keys, `ssh -F none`): the same download tree,
+   uploads, a dropped path, cancel of a download and of a 200 MB upload.
+   Every file arrived byte-exact and no temporary was left. The follow-up
+   run (`docs/plans/bench/xfer_rate.py` for the numbers, kitty driven
+   through its socket only) measured speed and stopping, below.
+
+   Where real kitty differed from the emulation (the emulation now does the
+   same, and the editor already coped with each):
+   - after a cancel mid-download kitty answered CANCELED, then a late
+     PROGRESS for the file, then CANCELED again (the engine takes the first
+     CANCELED; what follows has no live session and is dropped);
+   - STARTED and OK carry `n=`, the absolute path on kitty's machine, and
+     OK the size written (`sz=`);
+   - STARTED leaves `sz` out for a file that does not exist there (the
+     emulation already did; -1 is never sent);
+   - a symbolic link's OK has `sz=` the length of its data (`sz=10` for
+     `path:a.txt`);
+   - a listing numbers entries from 0 in `st=`, gives the parent's number in
+     `pr=`, carries the spec's id as `fid=`, leaves `ft=` out for a regular
+     file, and gives a folder its own size (`sz=4096`); EISDIR's message
+     names the folder.
+
+**Still verified only against emulations:** what a real desktop drag
+pastes (kitty's own paste of dropped files, raw paths one per line, was
+tested; we also accept quoted or escaped paths and `file://` URIs); kitty
+0.30.0 in a real window (its code ran in the reviewer's harness); the
+ESC-stall fix is tested with a simulated 100-120 ms stall (`esc_stall`,
+`FileXferSpec`), since loopback ssh never stalled that long.
+
+## Speed and stopping an upload
+
+**Stopping.** The protocol has no flow control in a receive session. kitty
+(`file_transmission.py`, `pump_send_chunks`) writes a requested file's data
+into its write buffer for the pty until the buffer refuses
+(`child-monitor.c`: `write_buf_limit`, 100 MB), retrying every 50 ms, so
+everything typed or clicked after the request is queued behind up to
+100 MB of data. In the tester's run an Esc pressed early in a 200 MB upload
+reached the editor right after the file's `end_data`: about 7 s late
+locally and about 64 s over ssh. Measured again with kitty 0.51.1 (Esc sent
+through kitty's socket 20 MB into a 200 MB upload): it arrived after the
+last byte every time, 16.8 s after the key with the old editor and 2.0 s
+with the new one locally; over ssh the file completed before the Esc was
+read, before and after. Doing better than that is not possible within the
+protocol: a receive-side `file` request has no offset or length (only
+`fid`, `n`, `zip`, `tt`; checked against the spec and 0.51.1's code), and
+rsync mode (`tt=rsync`) sends deltas against a signature of the whole file,
+so a large file cannot be fetched as several requests that a cancel could
+fall between. Once read, the stop is immediate (the editor's output is not
+queued: the cancel goes out at once and kitty drops the session, a next
+file already asked for included). So the UI says what will happen: `Esc
+StopAfterFile` on the hint bar and "Esc stops after this file" in the
+progress line while an upload runs; downloads keep `Esc StopTransfer`,
+since there the editor is the one sending.
+
+**Speed.** The tester measured uploads at 16-20 MB/s locally and about
+2.4-3 MB/s over ssh, against about 35 MB/s for downloads over the same
+link. Measured here (200 MB, kitty 0.51.1; and `xfer_rate.py`, 100 MB, a
+terminal written in Python that writes as fast as the pty takes it, so the
+editor is the limit):
+
+| path | before | after |
+|---|---|---|
+| `xfer_rate.py`, direct pty | 31 MB/s (editor CPU 4.3 s) | 158 MB/s (editor CPU 1.1 s) |
+| `xfer_rate.py`, ssh to 127.0.0.1 | 25 MB/s | 42 MB/s |
+| kitty 0.51.1, local | 12.2 MB/s | 100-105 MB/s |
+| kitty 0.51.1, ssh to 127.0.0.1 | 2.8 MB/s | 2.8-3.1 MB/s |
+
+The editor's cost was the base64 decoding of each data reply: a
+bit-at-a-time loop that decoded about 57 MB/s of payload on one core (a
+micro-benchmark of `decodeXfc` on 5.5 KB replies). `b64Decode` now goes
+four characters to three bytes through a 256-byte table (458 MB/s in the
+same benchmark). The other suspects were measured and are not it: the
+250 ms Esc stretch only lengthens a wait that the next byte ends at once;
+the reply parser runs at 344 MB/s; reads are 4 KiB because the pty hands
+out at most that much per read whatever is asked.
+
+Over ssh the limit is kitty's, before and after: during the upload kitty's
+process used 65-80% of a core with about 165 MB resident (its write buffer
+full at 100 MB), against 6% for the editor and 6% for ssh. With ssh as its
+child, kitty reads the file faster than ssh drains the pty, fills the
+buffer to its limit, and from then on each append compacts the pending
+data (`ensure_write_buf_space`'s `memmove`) under the lock the writing
+thread needs. The same editor behind the same sshd reaches 42 MB/s when
+the terminal keeps only a little queued (`xfer_rate.py --ssh`), so nothing
+on the editor's side would raise it; it is worth reporting to kitty.
+Downloads are not affected (the editor sends, with a 512 KiB window).
 
 ## Limits (documented, not planned)
 
@@ -192,6 +290,8 @@ tested with a simulated 100-120 ms stall, `esc_stall` and `FileXferSpec`).
 - A download whose source cannot be read part way leaves a partial file
   there (the protocol has no per-file cancel); the status says so.
 - Upload progress counts compressed bytes for compressed files.
+- An upload stops only after the file arriving now (above); over ssh,
+  kitty sends uploads at a few MB/s.
 
 ## Living with plan 0050 (moves, copies, navigation)
 
@@ -250,12 +350,15 @@ background work"):
   work_both (a transfer and a 4 GB copy at once: one Esc button, both
   cancel rows, Esc stops the copy then a hint click the transfer, Ctrl+Q
   asks once and exits promptly leaving nothing behind).
+- `docs/plans/bench/xfer_rate.py`: upload throughput (and, with
+  `--esc-at`, how late an Esc queued behind the data is read), directly on
+  a pty or through ssh to a private sshd on 127.0.0.1 (`--ssh`; throwaway
+  keys, `-F none`, nothing in `~/.ssh` used). Not a pass/fail check.
 - `FileXferSpec` `workTests`: the same with a run and a transfer in the
   model (Esc order in the grid and the explorer, the path field first, a
   paste into the path field is no drop, the menu rows, one quit question).
 
 ## Before moving to `completed/`
 
-In a real kitty window (0.30.0 and current), locally and over ssh: download
-and upload a tree, a clash on each side, refuse, cancel both ways, a drop
-from the desktop; confirm the name probe creates nothing there.
+Done in kitty 0.51.1, locally and over ssh (above). Not done: kitty 0.30.0
+in a real window, and a drop dragged from a real desktop file manager.

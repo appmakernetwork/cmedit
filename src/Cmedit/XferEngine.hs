@@ -288,8 +288,12 @@ progressText verb i n name done total secs =
   T.pack $ verb ++ " " ++ show i ++ "/" ++ show n ++ " " ++ clip name
         ++ " \x00b7 " ++ humanSize done ++ " of " ++ humanSize total
         ++ (if secs > 0.5 && done > 0 then " \x00b7 " ++ humanSize (round (fromIntegral done / secs)) ++ "/s" else "")
-        ++ " \x00b7 Esc cancels"
+        ++ stop
   where clip s = if length s > 40 then take 39 s ++ "\x2026" else s
+        -- an upload's Esc is read only after the data kitty has queued
+        -- ahead of it, the rest of this file at most ('xferStopLabel')
+        stop | verb == "Uploading" = " \x00b7 Esc stops after this file"
+             | otherwise = " \x00b7 Esc cancels"
 
 ------------------------------------------------------------------------------
 -- Download: here -> the terminal's computer (a "send" session)

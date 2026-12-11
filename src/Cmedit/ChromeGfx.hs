@@ -457,9 +457,17 @@ buildExplorerSpecs ed lo (cw, ch) pal termBg
                         active = maybe False fmActive fmk
                         tooBig = not isDir && maybe False (> maxOpenBytes) (fnSize node)
                         nameStr = T.unpack (fnName node) ++ (if isDir then "/" else "")
-                        -- a file drag's drop target, and a cut name (plan
-                        -- 0050), as the cell explorer draws them
-                        -- ('Cmedit.Render.drawExplorerPanel')
+                        -- a cut name (plan 0050), as the cell explorer
+                        -- draws it ('Cmedit.Render.drawExplorerPanel'):
+                        -- reachable, a cut made in the folder view stays
+                        -- on the clipboard when a text file comes to the
+                        -- front. The drop-target pill is not reachable
+                        -- today (a file drag starts only on a folder-view
+                        -- tile, and with the folder view in front this
+                        -- explorer is drawn in cells); it costs one
+                        -- comparison with no drag and keeps the two
+                        -- explorers from diverging should a drag ever
+                        -- start elsewhere.
                         dropRow = explorerDropRow ed == Just idx
                         cut     = not (fnParent node) && FO.clipIsCut (edFileClip ed) path
                         (dropFg, dropBg) = resolveThemeStyle th res (thFindMatch th)
