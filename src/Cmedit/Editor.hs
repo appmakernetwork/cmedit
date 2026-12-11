@@ -3695,6 +3695,8 @@ pointerShapeAt me ed
   -- A load, or a picture write or crop holding input: "wait" everywhere,
   -- before any of the shapes below says what a press would do.
   | isJust (edLoading ed) || isJust (edImageBusy ed) = pointerShapeFor ed (meRow me) (meCol me)
+  -- Over the terminal's grid, the shape its program asked for (OSC 22).
+  | edFocus ed `elem` [FEdit, FTerm], Just shape <- termPointerAt me ed = shape
   | edFocus ed == FEdit, isJust (urlAtMouse me ed) = "pointer"
   -- Over a picture that can be dragged around, holding Ctrl (or the middle
   -- button) turns the pointer into the hand that will grab it.

@@ -126,10 +126,14 @@ sizeResizeTest check = do
       ptyWrite p "stty size\n"
       m1 <- readUntilContains 2000000 "30 100" p
       check "pty: initial stty size is 30 100" (maybe False ("30 100" `BS.isInfixOf`) m1)
-      ptyResize p (42, 132)
+      ptyResize p (42, 132) (1320, 840)
       ptyWrite p "stty size\n"
       m2 <- readUntilContains 2000000 "42 132" p
       check "pty: resized stty size is 42 132" (maybe False ("42 132" `BS.isInfixOf`) m2)
+      -- the pixel size rides along (programs that draw pictures read it)
+      ptyWrite p "python3 -c 'import fcntl,termios,struct;print(\"px=%d,%d\" % struct.unpack(\"HHHH\",fcntl.ioctl(0,termios.TIOCGWINSZ,bytes(8)))[2:])' 2>/dev/null || echo px=none\n"
+      m3 <- readUntilContains 4000000 "px=1320,840" p
+      check "pty: resized pixel size is 1320 x 840" (maybe False ("px=1320,840" `BS.isInfixOf`) m3)
 
 ttyDeviceTest :: (String -> Bool -> IO ()) -> IO ()
 ttyDeviceTest check = do

@@ -40,6 +40,8 @@ module Cmedit.DirOverlay
   , maxThumbCacheBytes
   , maxThumbCacheEntries
   , maxKittyResident
+  , dirFirstId
+  , dirLastId
   , menuFirstId
   , menuLastId
   , menuSlot

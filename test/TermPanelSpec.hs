@@ -30,7 +30,7 @@ import Cmedit.Manual (manualText)
 import Cmedit.Menu (MenuAction(..), MenuEntry(..), Menu(..), MenuState(..), menuBar, mnemonicItemIn)
 import Cmedit.TextBuffer (fromText, bufferToText, LineEnding(..))
 import Cmedit.Render (Screen(..), Theme(..), renderEditor, themeFor)
-import Cmedit.TermTypes (VtEvent(..))
+import Cmedit.TermTypes (VtEvent(..), VtHost(..))
 import Cmedit.TextBuffer (lineCount)
 import Cmedit.Types
 import qualified Cmedit.VtScreen as Vt
@@ -43,6 +43,7 @@ termPanelSpec check = do
   keyTests check
   mouseTests check
   renderTests check
+  guiHostTests check
   vtWireTests check
   uiFixTests check
   menuBarTests check
@@ -748,3 +749,20 @@ menuBarTests check = do
   let noPty = base { edTerm = (edTerm base) { tpAvailable = False } }
   check "menubar: without ptys the Terminal menu stays for the host split"
     (menuShown noPty termIx && MAOpenTerminal `notElem` fileActs noPty)
+
+-- | The panel offers pictures to its programs only where the real terminal
+-- draws them; the native window (--gui) reports kitty pixels for its own
+-- chrome but never composites a panel picture, so it must not offer them.
+guiHostTests :: (String -> Bool -> IO ()) -> IO ()
+guiHostTests check = do
+  let gfx = setCellPx (10, 20) (setGfxCaps True False False base)
+      hostOf e = [ Vt.vtHost (tmScreen t) | t <- termList (edTerm e) ]
+      synced e = fst (termSyncHost e)
+      tty = synced (opened gfx "$ ")
+      gui = synced (opened (gfx { edGuiWindow = True }) "$ ")
+  check "panel offers pictures on a kitty terminal"
+    (termGfxActive tty && all vhGraphics (hostOf tty) && not (null (hostOf tty)))
+  check "panel never offers pictures in the --gui window"
+    (not (termGfxActive gui) && not (any vhGraphics (hostOf gui)) && not (null (hostOf gui)))
+  check "the --gui window still tells the panel its cell size"
+    (all ((== Just (10, 20)) . vhCellPx) (hostOf gui))

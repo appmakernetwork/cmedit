@@ -13,6 +13,7 @@ import Cmedit.VtKeys
 vtKeysSpec :: (String -> Bool -> IO ()) -> IO ()
 vtKeysSpec check = do
   keyTests check
+  kittyTests check
   mouseTests check
   pasteTests check
   focusTests check
@@ -159,6 +160,114 @@ keyTests check = do
         , ("KUnknown -> Nothing", m0, KUnknown [0x1b, 0x5b], Nothing)
         ]
   mapM_ (\(lbl, ms, k, want) -> check ("vtkeys: " ++ lbl) (encodeKey ms k == want)) cases
+
+-- | Kitty keyboard flags 1, 2, 4, 8, 16 and their combinations: byte-exact.
+kittyTests :: (String -> Bool -> IO ()) -> IO ()
+kittyTests check = do
+  let k f = m0 { vmKittyFlags = f }
+      kApp f = mApp { vmKittyFlags = f }
+      cases :: [(String, VtModes, Key, Maybe BS.ByteString)]
+      cases =
+        [ -- Flag 1: text stays text; every ambiguous key becomes CSI u
+          ("1: plain a stays text", k 1, KChar 'a', Just "a")
+        , ("1: shifted A stays text", k 1, KChar 'A', Just "A")
+        , ("1: ! stays text", k 1, KChar '!', Just "!")
+        , ("1: utf8 stays text", k 1, KChar '\xe9', Just "\xc3\xa9")
+        , ("1: enter stays CR", k 1, KEnter, Just "\r")
+        , ("1: tab stays HT", k 1, KTab, Just "\t")
+        , ("1: backspace stays DEL", k 1, KBackspace, Just "\x7f")
+        , ("1: ctrl-a", k 1, KCtrlChar 'a', Just "\ESC[97;5u")
+        , ("1: ctrl-c (no SIGINT byte)", k 1, KCtrlChar 'c', Just "\ESC[99;5u")
+        , ("1: ctrl-A folds to a", k 1, KCtrlChar 'A', Just "\ESC[97;5u")
+        , ("1: ctrl-space", k 1, KCtrlChar ' ', Just "\ESC[32;5u")
+        , ("1: ctrl-[ is not Esc", k 1, KCtrlChar '[', Just "\ESC[91;5u")
+        , ("1: ctrl-\\", k 1, KCtrlChar '\\', Just "\ESC[92;5u")
+        , ("1: ctrl-/", k 1, KCtrlChar '/', Just "\ESC[47;5u")
+        , ("1: ctrl-2", k 1, KCtrlChar '2', Just "\ESC[50;5u")
+        , ("1: ctrl-shift-`", k 1, KCtrlShiftChar '`', Just "\ESC[96;6u")
+        , ("1: alt-a", k 1, KAltChar 'a', Just "\ESC[97;3u")
+        , ("1: alt-A is alt+shift+a", k 1, KAltChar 'A', Just "\ESC[97;4u")
+        , ("1: alt-.", k 1, KAltChar '.', Just "\ESC[46;3u")
+        , ("1: alt-e-acute", k 1, KAltChar '\xe9', Just "\ESC[233;3u")
+        , ("1: alt-backspace", k 1, KAltChar '\DEL', Just "\ESC[127;3u")
+        , ("1: ESC + C0 is ctrl+alt", k 1, KAltChar '\x1c', Just "\ESC[92;7u")
+        , ("1: shift-tab", k 1, KBackTab, Just "\ESC[9;2u")
+        , ("1: mod-enter", k 1, KModEnter, Just "\ESC[13;2u")
+        , ("1: esc", k 1, KEsc, Just "\ESC[27u")
+        , ("1: up ignores DECCKM", kApp 1, KArrow DUp noMods, Just "\ESC[A")
+        , ("1: home ignores DECCKM", kApp 1, KHome noMods, Just "\ESC[H")
+        , ("1: ctrl-left", k 1, KArrow DLeft ctrlOnly, Just "\ESC[1;5D")
+        , ("1: end shift", k 1, KEnd shiftOnly, Just "\ESC[1;2F")
+        , ("1: delete", k 1, KDelete noMods, Just "\ESC[3~")
+        , ("1: pageup ctrl", k 1, KPageUp ctrlOnly, Just "\ESC[5;5~")
+        , ("1: F1 is CSI P", k 1, KFn 1 noMods, Just "\ESC[P")
+        , ("1: F2 shift", k 1, KFn 2 shiftOnly, Just "\ESC[1;2Q")
+        , ("1: F3 is CSI 13~", k 1, KFn 3 noMods, Just "\ESC[13~")
+        , ("1: F3 ctrl is CSI 13;5~", k 1, KFn 3 ctrlOnly, Just "\ESC[13;5~")
+        , ("1: F4", k 1, KFn 4 noMods, Just "\ESC[S")
+        , ("1: F5 unchanged", k 1, KFn 5 noMods, Just "\ESC[15~")
+        , ("1: F12 alt", k 1, KFn 12 (modsOf False True False), Just "\ESC[24;3~")
+        , ("1: F13 private code", k 1, KFn 13 noMods, Just "\ESC[57376u")
+        , ("1: F35 ctrl", k 1, KFn 35 ctrlOnly, Just "\ESC[57398;5u")
+        , ("1: F36 none", k 1, KFn 36 noMods, Nothing)
+        , ("1: paste unchanged", k 1, KPaste "x\ny", Just "x\ry")
+
+          -- Flag 2 alone: presses are legacy bytes (no event field)
+        , ("2: ctrl-a legacy", k 2, KCtrlChar 'a', Just "\x01")
+        , ("2: up app cursor legacy", kApp 2, KArrow DUp noMods, Just "\ESCOA")
+        , ("2: F1 legacy", k 2, KFn 1 noMods, Just "\ESCOP")
+        , ("1|2: ctrl-a press has no event type", k 3, KCtrlChar 'a', Just "\ESC[97;5u")
+
+          -- Flag 4 alone does nothing; with 1 it adds shifted keys
+        , ("4: ctrl-shift-f legacy", k 4, KCtrlShiftChar 'f', Just "\x06")
+        , ("1|4: ctrl-shift-f", k 5, KCtrlShiftChar 'f', Just "\ESC[102:70;6u")
+        , ("1|4: alt-A", k 5, KAltChar 'A', Just "\ESC[97:65;4u")
+        , ("1|4: alt-a has no alternate", k 5, KAltChar 'a', Just "\ESC[97;3u")
+        , ("1|4: ctrl-shift-` has no alternate", k 5, KCtrlShiftChar '`', Just "\ESC[96;6u")
+        , ("1|4: A stays text", k 5, KChar 'A', Just "A")
+
+          -- Flag 8: every key an escape code
+        , ("8: a", k 8, KChar 'a', Just "\ESC[97u")
+        , ("1|8: a", k 9, KChar 'a', Just "\ESC[97u")
+        , ("1|8: A is shift+a", k 9, KChar 'A', Just "\ESC[97;2u")
+        , ("1|8: !", k 9, KChar '!', Just "\ESC[33u")
+        , ("1|8: space", k 9, KChar ' ', Just "\ESC[32u")
+        , ("1|8: e-acute", k 9, KChar '\xe9', Just "\ESC[233u")
+        , ("1|8: E-acute is shift+e-acute", k 9, KChar '\xc9', Just "\ESC[233;2u")
+        , ("1|8: emoji", k 9, KChar '\x1f389', Just "\ESC[127881u")
+        , ("1|8: enter", k 9, KEnter, Just "\ESC[13u")
+        , ("1|8: enter under LNM", (k 9) { vmNewline = True }, KEnter, Just "\ESC[13u")
+        , ("1|8: tab", k 9, KTab, Just "\ESC[9u")
+        , ("1|8: backspace", k 9, KBackspace, Just "\ESC[127u")
+        , ("1|8: esc", k 9, KEsc, Just "\ESC[27u")
+        , ("1|8: ctrl-a", k 9, KCtrlChar 'a', Just "\ESC[97;5u")
+        , ("8: esc (implies disambiguate)", k 8, KEsc, Just "\ESC[27u")
+        , ("8: up app cursor", kApp 8, KArrow DUp noMods, Just "\ESC[A")
+
+          -- Flag 16 adds the text, only to keys that type it, only under 8
+        , ("1|16: a stays text", k 17, KChar 'a', Just "a")
+        , ("1|8|16: a", k 25, KChar 'a', Just "\ESC[97;;97u")
+        , ("1|8|16: A", k 25, KChar 'A', Just "\ESC[97;2;65u")
+        , ("1|8|16: e-acute", k 25, KChar '\xe9', Just "\ESC[233;;233u")
+        , ("1|8|16: ctrl-a has no text", k 25, KCtrlChar 'a', Just "\ESC[97;5u")
+        , ("1|8|16: alt-a has no text", k 25, KAltChar 'a', Just "\ESC[97;3u")
+        , ("1|8|16: enter has no text", k 25, KEnter, Just "\ESC[13u")
+
+          -- All flags
+        , ("31: a", k 31, KChar 'a', Just "\ESC[97;;97u")
+        , ("31: A", k 31, KChar 'A', Just "\ESC[97:65;2;65u")
+        , ("31: !", k 31, KChar '!', Just "\ESC[33;;33u")
+        , ("31: ctrl-shift-f", k 31, KCtrlShiftChar 'f', Just "\ESC[102:70;6u")
+        , ("31: alt-A", k 31, KAltChar 'A', Just "\ESC[97:65;4u")
+        , ("31: shift-tab", k 31, KBackTab, Just "\ESC[9;2u")
+        , ("31: right ctrl+shift", k 31, KArrow DRight (modsOf True False True), Just "\ESC[1;6C")
+        , ("31: F3", k 31, KFn 3 noMods, Just "\ESC[13~")
+        , ("31: insert", k 31, KInsert noMods, Just "\ESC[2~")
+        , ("31: mouse unchanged", (k 31) { vmMouse = MouseNormal, vmMouseEnc = EncSgr }
+          , KMouse (MouseEvent MBLeft 0 0 True False noMods 1 Nothing), Just "\ESC[<0;1;1M")
+        , ("31: resize", k 31, KResize, Nothing)
+        ]
+  mapM_ (\(lbl, ms, key, want) -> check ("vtkeys kitty: " ++ lbl) (encodeKey ms key == want)) cases
 
 mouseTests :: (String -> Bool -> IO ()) -> IO ()
 mouseTests check = do

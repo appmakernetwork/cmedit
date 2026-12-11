@@ -609,9 +609,70 @@ termMouse me ed
     press b = mePressed me && not (meDrag me) && meButton me == b
     gut = loTermGutter lo
     gridRow = meRow me - loPanelTop lo - 1
-    gridEvent e = e { meRow = meRow e - loPanelTop lo - 1, meCol = max 0 (meCol e - gut) }
+    gridEvent e = gridPx ed (loPanelTop lo + 1, gut) e { meRow = meRow e - loPanelTop lo - 1, meCol = max 0 (meCol e - gut) }
     gridPoint t = (viewLine t (clampRow (meRow me - loPanelTop lo - 1)), max 0 (meCol me - gut))
     clampRow r = max 0 (min (loPanelH lo - 2) r)
+
+-- | The real terminal draws the pictures in the panel in pixels: it can,
+-- the cell size is known (pictures are placed by pixel), and nothing is
+-- drawn over the panel that the pixels would cover (a menu, a dialog, a
+-- popup). Otherwise the renderer shows them as half-block cells.
+-- | Whether the panel offers pictures to its programs: the real terminal
+-- draws kitty or sixel pixels. Never in the native window (@--gui@): its
+-- compositor draws text and chrome only, so a picture a program sent would
+-- be accepted and never shown.
+termHostGraphics :: Editor -> Bool
+termHostGraphics ed = edGfxCaps ed && not (edGuiWindow ed)
+
+termGfxActive :: Editor -> Bool
+termGfxActive ed =
+  termHostGraphics ed && isJust (edCellPx ed) && tpVisible (edTerm ed)
+    && edFocus ed `elem` [FEdit, FExplorer, FTerm]
+    && not (edSearchMode ed)
+    && isNothing (edDialog ed)
+    && isNothing (edCtxMenu ed)
+    && isNothing (edLoading ed)
+    && (isNothing (edComplete ed) || edFocus ed /= FEdit)
+
+-- | The pointer shape the program in the panel asked for (OSC 22), when
+-- the pointer is over the grid.
+termPointerAt :: MouseEvent -> Editor -> Maybe String
+termPointerAt me ed
+  | not (tpVisible (edTerm ed)) = Nothing
+  | otherwise = do
+      (rows, cols) <- termGridOf lo
+      t <- activeTerm (edTerm ed)
+      let r = meRow me - loPanelTop lo - 1
+          c = meCol me - loTermGutter lo
+          shape = vtPointerShape (tmScreen t)
+      if r >= 0 && r < rows && c >= 0 && c < cols && not (T.null shape)
+        then Just (T.unpack shape) else Nothing
+  where lo = computeLayout ed
+
+-- | The terminal showing in the panel has a program that wants mouse
+-- reports in pixels (?1016): the driver then asks the real terminal for
+-- pixels too, so the reports are exact rather than cell centres.
+termWantsPixels :: Editor -> Bool
+termWantsPixels ed
+  | not (tpVisible (edTerm ed)) = False
+  | otherwise = case activeTerm (edTerm ed) of
+      Just t | termAlive t ->
+        let m = vtModes (tmScreen t)
+        in vmMouseEnc m == EncSgrPixels && vmMouse m /= MouseOff
+      _ -> False
+
+-- | The pixel position an SGR-Pixels report (?1016) gives the child, for
+-- an event already moved to the grid's cells: the real terminal's pixels
+-- less the grid's origin when it reported them, else the middle of the
+-- cell. Without a known cell size the emulator never takes ?1016.
+gridPx :: Editor -> (Int, Int) -> MouseEvent -> MouseEvent
+gridPx ed (top, left) me = case edCellPx ed of
+  Nothing -> me { mePx = Nothing }
+  Just (cw, ch) ->
+    let px = case mePx me of
+          Just (x, y) -> (max 0 (x - left * cw), max 0 (y - top * ch))
+          Nothing -> (meCol me * cw + cw `div` 2, max 0 (meRow me) * ch + ch `div` 2)
+    in me { mePx = Just px }
 
 -- | A mouse event while the child is owed the release of a press it was
 -- sent ('tpChildPress'): drags and the release go to it with the pointer
@@ -627,8 +688,9 @@ termChildDrag me ed = case tpChildPress tp of
     | meButton me `elem` wheel -> Right (ed, [])
     | mePressed me && not (meDrag me) -> Left clear
     | Just t <- activeTerm tp, tmId t == tid, termAlive t, Just (rows, cols) <- termGridOf lo ->
-        let ev = me { meRow = clamp (rows - 1) (meRow me - loPanelTop lo - 1)
-                    , meCol = clamp (cols - 1) (meCol me - loTermGutter lo) }
+        let ev = gridPx ed (loPanelTop lo + 1, loTermGutter lo)
+                   me { meRow = clamp (rows - 1) (meRow me - loPanelTop lo - 1)
+                      , meCol = clamp (cols - 1) (meCol me - loTermGutter lo) }
             released = not (mePressed me)
             ed1 = if released then clear else ed
         in Right (ed1, [ EffTermWrite tid bs | Just bs <- [encodeMouse (vtModes (tmScreen t)) ev] ])
@@ -756,7 +818,8 @@ termSpawnFailed tid why ed =
 
 -- | Output from a terminal's child: feed the emulator; its replies go back
 -- to the child, a bell rings once per batch, the rest is dropped here
--- (plan 0046 §9: nothing the child sends reaches the real terminal).
+-- (plan 0046 §9: none of the child's bytes reach the real terminal; its
+-- pictures, cursor colour and pointer shape are re-made by the driver).
 termOutput :: Int -> BS.ByteString -> Editor -> (Editor, [Effect])
 termOutput tid bytes ed = let (e, effs, _) = termOutputEv 0 tid bytes ed in (e, effs)
 
@@ -825,7 +888,29 @@ termExited tid status ed = case termById tid (edTerm ed) of
 -- layout gives the panel, and the driver resizes each pty that changed.
 -- Hidden, the terminals keep their last size.
 termSyncSize :: Editor -> (Editor, [Effect])
-termSyncSize ed = case termGridOf (computeLayout ed) of
+termSyncSize ed0 =
+  let (ed, hostEffs) = termSyncHost ed0
+      (ed', effs) = termSyncGrid ed
+  in (ed', hostEffs ++ effs)
+
+-- | What the real terminal can do, pushed into every emulator
+-- ('vtSetHost'): its cell size and whether it draws pixels. A new cell
+-- size is also a new pixel size for each pty ('EffTermResize' carries the
+-- grid; the driver adds the pixels).
+termSyncHost :: Editor -> (Editor, [Effect])
+termSyncHost ed =
+  let host = VtHost { vhCellPx = edCellPx ed, vhGraphics = termHostGraphics ed }
+      ts = termList (edTerm ed)
+      stale = [ t | t <- ts, vtHost (tmScreen t) /= host ]
+      setH t = t { tmScreen = vtSetHost host (tmScreen t)
+                 , tmSyncHold = fmap (\h -> h { shScreen = vtSetHost host (shScreen h) }) (tmSyncHold t) }
+      pxChanged t = vhCellPx (vtHost (tmScreen t)) /= vhCellPx host
+  in if null stale then noEff ed
+     else ( modifyPanel (mapTerms (\t -> if vtHost (tmScreen t) == host then t else setH t)) ed
+          , [ EffTermResize (tmId t) (vtSize (tmScreen t)) | t <- stale, termAlive t, pxChanged t ] )
+
+termSyncGrid :: Editor -> (Editor, [Effect])
+termSyncGrid ed = case termGridOf (computeLayout ed) of
   Just (rows, cols) | tpVisible (edTerm ed), termCount (edTerm ed) > 0 ->
     let stale = [ t | t <- termList (edTerm ed), gridSize t /= (rows, cols) ]
         fix t | gridSize t == (rows, cols) = t

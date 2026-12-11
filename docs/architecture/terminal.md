@@ -1,6 +1,6 @@
 # Terminal panel: emulator, driver, coupling, process analytics
 
-**Covers:** `src/Cmedit/TermPanel.hs`, `src/Cmedit/EditorTerm.hs`, `src/Cmedit/EditorCouple.hs`, `src/Cmedit/TermCouple.hs`, `src/Cmedit/TermDrv.hs`, `src/Cmedit/TermTypes.hs`, `src/Cmedit/Vt.hs`, `src/Cmedit/VtScreen.hs`, `src/Cmedit/VtKeys.hs`, `src/Cmedit/TermStats.hs`, `src/Cmedit/TermReport.hs`, `src/Cmedit/ShellInteg.hs`, `src/Cmedit/CtlProto.hs`, `src/Cmedit/CtlClient.hs`, `src/Cmedit/ProcStat.hs`, the pty and control-socket parts of `platform/*/Cmedit/Term.hs` and `cbits/cmedit_term.c`
+**Covers:** `src/Cmedit/TermPanel.hs`, `src/Cmedit/EditorTerm.hs`, `src/Cmedit/EditorCouple.hs`, `src/Cmedit/TermCouple.hs`, `src/Cmedit/TermDrv.hs`, `src/Cmedit/TermTypes.hs`, `src/Cmedit/Vt.hs`, `src/Cmedit/VtScreen.hs`, `src/Cmedit/VtKeys.hs`, `src/Cmedit/VtImage.hs`, `src/Cmedit/Sixel.hs`, `src/Cmedit/TermStats.hs`, `src/Cmedit/TermReport.hs`, `src/Cmedit/ShellInteg.hs`, `src/Cmedit/CtlProto.hs`, `src/Cmedit/CtlClient.hs`, `src/Cmedit/ProcStat.hs`, the pty and control-socket parts of `platform/*/Cmedit/Term.hs` and `cbits/cmedit_term.c`
 
 A panel of terminals under the document (plan
 [`0046`](../plans/completed/0046-integrated-terminal-panel.md); the frozen
@@ -263,6 +263,122 @@ Typing latency with a 1500-process tree running in the panel: worst case
     focused (old tab out, new tab in); `termWindowFocus` forwards `KFocus`
     in/out while `FTerm` holds focus (`App` routes both `KFocus True` and
     `KFocus False` through `update` and `performEffects`).
+  - *Kitty keyboard protocol for the child*: `VtScreen` keeps the
+    per-screen flag stack (`CSI > u` / `< u` / `= u`, `CSI ? u` query →
+    `vmKittyFlags`), masked to `TermTypes.kittyFlagsHonoured` (29), and
+    `VtKeys.encodeKey` follows the flags (`kittyKey`, `kittySeq`). The
+    editor asks the outer terminal for flag 1 only, so it sees **presses
+    only**: no repeats, releases or lone modifier keys. Hence flag 2
+    (event types) is masked out and never claimed in the query reply (a
+    child relying on releases would see keys stuck down); every report is
+    a press, whose event type the protocol omits. Flag 1 (or 8, which
+    implies it): Esc, every Ctrl/Alt/Ctrl+Shift key, Alt+Backspace,
+    Shift+Tab and modified Enter as `CSI code;mods u`; functional keys in
+    the spec's CSI forms (DECCKM ignored, F1/F2/F4 `CSI P/Q/S`, F3
+    `CSI 13 ~`, F13–F35 `CSI 57376+ u`); plain and shifted text and bare
+    Enter/Tab/Backspace stay legacy. Flag 8 makes those escape codes too
+    (`CSI 97u`, `CSI 13u`). Flag 4 adds `:shifted` for Shift+letter only;
+    flag 16 (with 8) adds the typed text for keys without Ctrl/Alt
+    (`CSI 97;;97u`). A `KChar` carries no Shift: an upper-case letter
+    that round-trips through `toLower`/`toUpper` is Shift+its lower case,
+    anything else is its own key code with no alternates (the user's
+    layout is unknown); `KModEnter` is reported as Shift+Enter. Flags 0
+    are byte-identical to the legacy encoder.
+  - *The host (`VtHost`, `vtSetHost`)*: what the real terminal can do,
+    pushed into every emulator once per batch (`EditorTerm.termSyncHost`,
+    first half of `termSyncSize`): the cell size in pixels (`edCellPx`)
+    and whether it draws pixels (`termHostGraphics`: `edGfxCaps`, the
+    kitty probe or sixel in DA1, and never in the `--gui` window, whose
+    compositor draws no panel pictures, as the folder view's
+    `dirPixelsReady`). **Pictures are offered only when both hold** (`gfxCell`): DA1
+    then says `?62;4;22c` (else `?62;22c`), the kitty protocol answers,
+    DECRQM 80/8452 report 2 (else 0), XTSMGRAPHICS answers (1024
+    registers, the grid's pixels capped at 4096); a terminal that cannot
+    show them ignores the sequences, as it would. CSI 14t / 16t answer
+    whenever the cell size is known; the pty's winsize carries pixels
+    too (`ptyResize` takes them; `EffTermResize` adds `cols * cw`,
+    `rows * ch`), and a new cell size re-sends it. Turning graphics off
+    empties the store.
+  - *Strings*: `Vt` collects DCS (`OpDcs`) and APC (`OpApc`) through the
+    OSC state (`POsc`'s first field: 0 OSC, 1 DCS, 2 APC); only an OSC
+    ends at BEL; both are capped at `maxGfxStrBytes` (32 MiB), past which
+    the string is dropped whole. SOS and PM are still swallowed. DCS
+    carries sixel (`q` final) and DECRQSS (`$q`: `r`, ` q`, `"p`, `m`).
+  - *Pictures (`Cmedit.VtImage`, `Cmedit.Sixel`)*: the store
+    (`ImgStore`, in the emulator's `Cold`) keeps pictures (`VtImg`, RGBA)
+    and placements (`VtPlace`) separately. **A kitty placement is a layer**:
+    text written over it leaves it; a delete, ED 2 (on screen), ED 3 (in
+    the scrollback), RIS or leaving the alternate screen removes it. **A
+    sixel picture is in the cells**: text or an erase over one of its
+    cells removes that cell of it (`vpErased`), and a picture whose cells
+    are all gone, or that no placement shows, is freed (`gcSixel`, which
+    also frees kitty pictures sent without an id). Placements on the
+    primary screen are anchored to absolute lines (they scroll into the
+    scrollback with their text and go with it); on the alternate screen
+    to screen rows; region scrolls move both. Kitty: `t`, `T`, `p`, `d`
+    (every selector; upper case frees every picture left without a
+    placement, except `I`/`N`/`R`, which free what they name, as kitty's
+    `filter_refs`), `q`; formats 24, 32 and 100 (PNG through
+    `Cmedit.Image`), `o=z`; ids, numbers (`I`), placement ids, source
+    rectangles, cell offsets, `c`/`r`, `C`, `z`; quiet levels.
+    **Transmission is direct only (`t=d`)**: a file, temporary file or
+    shared-memory name would let the child make the editor read any path
+    (cmedit's own `i=32` probe gets EINVAL). Animation frames and Unicode
+    placeholders get EINVAL. A chunked transfer decodes each chunk's
+    base64 as it arrives (kitty's rule; clients may pad every chunk),
+    gathers the bytes into 1 MiB blocks (`Gather`: thousands of 3 KiB
+    pinned pieces would cost a third more, and merging pairs as they
+    came took a 64 MiB picture to 800 MB), and answers at the end; a bad
+    chunk swallows the rest and becomes the answer. Sixel: `Sixel.decodeSixel` (VT340
+    palette, HLS/RGB registers, raster attributes, P2=1 transparent,
+    else the panel's background), cursor below the picture at the left
+    margin (right of its last row with ?8452; nothing moves with DECSDM,
+    which draws at the top left). Bounds: one picture `maxImgPixels`
+    (4096²), the store `maxStoreBytes` (96 MiB) and `maxImages` (1024;
+    the oldest go first, with their placements), `maxPlacements` (1024),
+    a transfer `maxTransferBytes`, a box 1000×1000 cells.
+  - *Showing them*: the real terminal draws them only while nothing
+    covers the panel (`termGfxActive`: graphics caps, a cell size, no
+    menu, dialog, context menu, search, load or completion popup); then
+    `App.termGfxOverlay` puts them up. On kitty each picture is uploaded
+    once (ids `termGfxFirstId`..`termGfxLastId`, 2 800 000 000 to
+    3 000 000 000, between Quick Look's and the folder tiles' ranges and
+    clear of the text overlay's; `VtGfxSpec` checks every range is
+    disjoint) and its pieces in view are placements (`a=p`, native size or
+    stretched with `c`/`r`) re-sent only when they change; a picture the
+    panel's terminal has dropped is freed there. On sixel the pieces are
+    cropped and scaled (`cropScale`) and repainted when anything about
+    them or the cells under them changed, the old boxes repainted first
+    (the damage it returns). `placePieces` clips a placement to the grid.
+    Otherwise `Render.drawTermPanel` draws them as half-blocks
+    (`halfBlockAt`, worked out per visible cell at most nine samples a
+    half; a stretched cell takes the one pixel it falls on), never kept
+    in the placement (a 1000×1000 box times 1024 placements). **Both
+    draw only `drawnPlaces`**: the newest placements in view until their
+    cells add up to twice the grid; without it a program's thousand
+    full-screen placements cost every frame a thousand pictures.
+  - *Pixels and hints*: SGR-Pixels (?1016) is taken only with a cell
+    size. While the panel's program wants it (`termWantsPixels`) the
+    driver switches the real terminal to pixel reports too
+    (`pixelMouseUpkeep`), and `gridPx` gives the child pixels from the
+    grid's corner (the cell's centre when the real terminal sent cells).
+    OSC 22 (pointer shape: 1–32 of letters, digits, `-`, `_`; `vtPointerShape`)
+    is set on the real terminal while the mouse is over the grid
+    (`termPointerAt`, from `pointerShapeAt`). OSC 12 sets, and `?`
+    queries, the cursor colour (`vtCursorColor`; OSC 112 resets); the
+    driver emits it (re-formatted as `rgb:`) while the panel has the keys
+    and the theme's otherwise (`drvTheme` holds the colour last sent).
+    XTVERSION answers `cmedit`, which `Caps.supportsUndercurl` lists, so
+    a nested cmedit draws curly underlines.
+  - *Cost (measured at -O2)*: feeding is on the event loop. A 1920×1080
+    RGBA picture takes about 70 ms spread over its chunks, 18 ms of it in
+    the last (assembling and placing); 4096² about 600 ms, 150 ms in the
+    last; a 1920×1080 PNG 140 ms (70 ms decoding at the end); a
+    1920×1080 sixel string 60 ms at its end. A 4096² picture raises peak
+    RSS to about 450 MB (the transfer and its GC overhead) and it settles
+    at about (F+1)×live; deleting the picture gives it back at the idle
+    collection (80 MB). `App.recordGfxStat` forces the mode string it
+    keeps: a thunk there kept the last picture's pixels alive.
   - *Titles (`VtTitle`)*: OSC 0/2 updates `tmTitle` via `sanitizeTitle`
     (strips C0/DEL/C1 and invisible format controls, caps to
     `maxTabTitleCells` = 28 with `takeCells`); empty titles fall back to
@@ -425,7 +541,10 @@ Typing latency with a 1500-process tree running in the panel: worst case
   Anyone able to connect is already the user (0700 directory, 0600
   socket, unguessable name). The child's OSC 52, title and OSC 8 targets
   are **never forwarded** to the real terminal: `drawTermPanel` strips
-  `cellLink`, so the frame never carries the child's links.
+  `cellLink`, so the frame never carries the child's links. What does
+  reach it is re-made by the editor, never the child's bytes: pictures
+  (decoded, then uploaded or encoded by the driver), the cursor colour
+  (parsed to RGB) and the pointer shape (a checked name).
 - **Links in output.** `termLinkAt`: an OSC 8 `cellLink` first (a
   `file:` target is percent-decoded as bytes, then lenient UTF-8, and
   refused if it decodes to a control character), else text candidates
@@ -494,6 +613,9 @@ Typing latency with a 1500-process tree running in the panel: worst case
   `fish_right_prompt`) fills the line after the cursor, so there the rerun
   is skipped: the safe direction.
 - Check: `test/TermPanelSpec.hs`, `test/TermActivitySpec.hs`,
-  `test/TermCoupleSpec.hs`; `docs/plans/bench/pty_term.py` (scenarios
+  `test/TermCoupleSpec.hs`, `test/VtGfxSpec.hs` (pictures, host queries,
+  hints, hostile input) and `test/SixelSpec.hs` (the decoder, against an
+  ImageMagick fixture); `docs/plans/bench/pty_term_gfx.py` (kitty,
+  sixel and silent hosts, hints, pixel mouse); `docs/plans/bench/pty_term.py` (scenarios
   `activity`, `headermenu`, `vtwire` among them) and `pty_term_couple.py`
   (`flood`: 100 stalled 16 MiB claims; `forged`: a `cat` of forged marks).

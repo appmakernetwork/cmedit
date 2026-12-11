@@ -6,6 +6,8 @@
 module Cmedit.App
   ( run
   , runGui
+  , termGfxFirstId
+  , termGfxLastId
   , convertFiles
     -- * Exposed for testing
   , convertPath
@@ -187,7 +189,9 @@ import qualified Cmedit.Zip as Z
 import qualified Cmedit.QuickOpen as Q
 import Cmedit.Term
 import Cmedit.TermDrv
-import Cmedit.VtScreen (vtCursorShape)
+import Cmedit.VtScreen (vtCursorColor, vtCursorShape, vtImage, vtViewPlaces)
+import Cmedit.VtImage (GfxPiece(..), VtImg(..), VtPlace(..), cropScale, drawnPlaces, placePieces)
+import qualified Data.Array as A
 import Cmedit.TextBuffer
 import Cmedit.Types
 
@@ -283,7 +287,7 @@ runTui cfg cfgWarns files readOnly statsOnExit restoreFlag = do
     quickGen  <- newTVarIO 0
     capsRef   <- newIORef defaultCaps
     pointerRef <- newIORef ("default", Nothing)
-    themeRef  <- newIORef (Nothing :: Maybe ThemeName)
+    themeRef  <- newIORef (Nothing :: Maybe (Word8, Word8, Word8))
     gfxRef    <- newIORef (Nothing :: Maybe GfxKey)
     sixelBoxRef <- newIORef Nothing
     gfxProbeRef  <- newIORef Nothing
@@ -315,6 +319,7 @@ runTui cfg cfgWarns files readOnly statsOnExit restoreFlag = do
     fileOpRef     <- newIORef Nothing
     xferDrv <- newXferDrv
     gitRef <- newIORef =<< newGitDrv
+    termGfxRef <- newIORef emptyTermGfxOut
     annoDrv <- EditDrv <$> newIORef pixelMouseOff <*> newIORef False <*> newIORef Nothing
                        <*> newIORef emptyHoverDrv <*> newIORef Nothing <*> newIORef Nothing <*> newIORef Nothing
                        <*> newIORef Nothing <*> newIORef Nothing <*> newIORef (0, []) <*> newIORef Nothing <*> newTVarIO (0, OutDone)
@@ -323,7 +328,7 @@ runTui cfg cfgWarns files readOnly statsOnExit restoreFlag = do
                   lintGen lintFpRef lintAvRef lintRunRef
                   lintLastRef journalDir journalsRef journalFpRef journalWarnRef
                   journalLastRef journalRunRef journalGate stats jobsRef vecDrv imgDecRef reloadRef
-                  annoDrv termDrv dirDrv textDrv dirViewMtimes dirListGenRef openQueueRef fileOpRef xferDrv gitRef Nothing
+                  annoDrv termDrv dirDrv textDrv dirViewMtimes dirListGenRef openQueueRef fileOpRef xferDrv gitRef Nothing termGfxRef
     src       <- mkHandleSource stdin
     clickRef  <- newIORef (ClickState 0 (-1) (-1) 0)
     mainTid   <- myThreadId
@@ -445,7 +450,8 @@ runGui cfg cfgWarns files readOnly statsOnExit restoreFlag = do
               }
         capsRef   <- newIORef guiCaps
         pointerRef <- newIORef ("default", Nothing)
-        themeRef  <- newIORef (Nothing :: Maybe ThemeName)
+        themeRef  <- newIORef (Nothing :: Maybe (Word8, Word8, Word8))
+        termGfxRef <- newIORef emptyTermGfxOut
         gfxRef    <- newIORef (Nothing :: Maybe GfxKey)
         sixelBoxRef <- newIORef Nothing
         gfxProbeRef  <- newIORef Nothing
@@ -489,7 +495,7 @@ runGui cfg cfgWarns files readOnly statsOnExit restoreFlag = do
                       lintGen lintFpRef lintAvRef lintRunRef
                       lintLastRef journalDir journalsRef journalFpRef journalWarnRef
                       journalLastRef journalRunRef journalGate stats jobsRef vecDrv imgDecRef reloadRef
-                      annoDrv termDrv dirDrv textDrv dirViewMtimes dirListGenRef openQueueRef fileOpRef xferDrv gitRef (Just guiDrv)
+                      annoDrv termDrv dirDrv textDrv dirViewMtimes dirListGenRef openQueueRef fileOpRef xferDrv gitRef (Just guiDrv) termGfxRef
         clickRef  <- newIORef (ClickState 0 (-1) (-1) 0)
         mainTid   <- myThreadId
         installInterruptHandlers mainTid
@@ -1228,7 +1234,7 @@ data Drv = Drv
       -- ^ The last OSC 22 pointer shape emitted (hover hint), and the last
       --   mouse event, so a key that changes what a drag would do (S, W, a
       --   zoom) re-shapes the pointer where it already is.
-  , drvTheme     :: !(IORef (Maybe ThemeName)) -- ^ The theme whose cursor colour (OSC 12) is current.
+  , drvTheme     :: !(IORef (Maybe (Word8, Word8, Word8))) -- ^ The cursor colour (OSC 12) last set: the theme's, or the one the terminal panel's program asked for while the panel has the keys.
   , drvGfx       :: !(IORef (Maybe GfxKey))    -- ^ The pixel-image placement currently on screen, if any.
   , drvSixelBox  :: !(IORef (Maybe (Int, Int, Int, Int)))
       -- ^ The cells (top, left, width, height) the single-picture sixel
@@ -1318,6 +1324,8 @@ data Drv = Drv
   , drvGui        :: !(Maybe GuiDrv)
       -- ^ Present when running in the optional native GUI window backend
       --   (@--gui@, plan 0049 Phase 3).
+  , drvTermGfx   :: !(IORef TermGfxOut)
+      -- ^ The terminal panel's pictures as they are on the real terminal ('termGfxOverlay').
   }
 
 -- | The driver's half of the folder view's git badges: whether git is
@@ -3448,7 +3456,10 @@ perform drv eff ed = case eff of
       Just waiting -> setStatus (T.pack ("Terminal input dropped: the program has not read the "
                                          ++ showMiB waiting ++ " sent before")) ed
     where showMiB n = show ((n + 512 * 1024) `div` (1024 * 1024)) ++ " MiB"
-  EffTermResize tid sz -> ed <$ resizeTerm (drvTerm drv) tid sz
+  EffTermResize tid sz@(rows, cols) ->
+    -- with the pixels when the real terminal said how big a cell is
+    let px = maybe (0, 0) (\(cw, ch) -> (cols * cw, rows * ch)) (edCellPx ed)
+    in ed <$ resizeTerm (drvTerm drv) tid sz px
   EffTermSignal tid sig -> do
     out <- signalTerm (drvTerm drv) tid sig
     let ed1 = maybe ed (\mp -> termPaused tid mp ed) (soPaused out)
@@ -7585,15 +7596,19 @@ renderNow drv editorRef prevRef titleRef = do
 
 renderTuiFrame :: Drv -> Double -> Editor -> Screen -> Maybe Screen -> IORef (Maybe Screen) -> IORef String -> TermCaps -> IO ()
 renderTuiFrame drv tStart ed scr prev prevRef titleRef caps = do
-  -- Theme-matched cursor colour (OSC 12), re-emitted only on theme changes.
-  lastTheme <- readIORef (drvTheme drv)
+  -- Theme-matched cursor colour (OSC 12), or the terminal panel program's
+  -- while the panel has the keys; re-emitted only when it changes.
+  lastCol <- readIORef (drvTheme drv)
   shapePart <- cursorShapePart (drvTerm drv) $
     if edFocus ed == FTerm then vtCursorShape . displayScreen <$> activeTerm (edTerm ed) else Nothing
   let theme = resolvedTheme ed
+      wantCol = case activeTerm (edTerm ed) of
+        Just t | edFocus ed == FTerm, Just c <- vtCursorColor (displayScreen t) -> c
+        _ -> themeCursorColor theme
       cursorColorPart
-        | lastTheme == Just theme = mempty
-        | otherwise               = setCursorColor (themeCursorColor theme)
-  writeIORef (drvTheme drv) (Just theme)
+        | lastCol == Just wantCol = mempty
+        | otherwise               = setCursorColor wantCol
+  writeIORef (drvTheme drv) (Just wantCol)
   -- Update the window title only when it changes.
   lastTitle <- readIORef titleRef
   let title = windowTitle ed
@@ -7632,10 +7647,12 @@ renderTuiFrame drv tStart ed scr prev prevRef titleRef caps = do
   -- frames, so the diff is told they are unknown. They are repainted, then
   -- the new placement (later in this frame) goes over its own cells.
   (sixelHoverPart, sixelHoverDmg) <- sixelHoverOverlay drv caps ed wiped
+  -- The terminal panel's pictures, over its grid.
+  (termGfxPart, termGfxDmg) <- termGfxOverlay drv caps ed prev scr wiped
   let damage before after p = case before of
         Just old | after /= Just old -> damageRect old p
         _ -> p
-      applyDmg p = foldr damageRect (damage stripSixBefore stripSixAfter (damage sixBefore sixAfter p)) (sixelHoverDmg ++ dirDmg)
+      applyDmg p = foldr damageRect (damage stripSixBefore stripSixAfter (damage sixBefore sixAfter p)) (sixelHoverDmg ++ dirDmg ++ termGfxDmg)
       prevDiff = fmap applyDmg prev
   hlPart <- hlOverlay drv caps ed wiped
   draftPart <- editDraftOverlay drv caps ed wiped
@@ -7654,11 +7671,11 @@ renderTuiFrame drv tStart ed scr prev prevRef titleRef caps = do
           then scr { scrHint   = Nothing
                    , scrCursor = if textCurCov then Nothing else scrCursor scr }
           else scr
-      overlay = case (overlay0, stripPart, hlPart, draftPart, hoverPart, sixelHoverPart, dirPart, textPart) of
-        (Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing) -> Nothing
+      overlay = case (overlay0, stripPart, hlPart, draftPart, hoverPart, sixelHoverPart, dirPart, textPart, termGfxPart) of
+        (Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing) -> Nothing
         _ -> Just (fromMaybe mempty overlay0 <> fromMaybe mempty stripPart <> fromMaybe mempty hlPart
                    <> fromMaybe mempty draftPart <> fromMaybe mempty hoverPart <> fromMaybe mempty sixelHoverPart
-                   <> fromMaybe mempty dirPart <> fromMaybe mempty textPart)
+                   <> fromMaybe mempty dirPart <> fromMaybe mempty textPart <> fromMaybe mempty termGfxPart)
       (overlayPart, cursorFix) = case overlay of
         Nothing -> (mempty, mempty)
         Just b  ->
@@ -7777,7 +7794,8 @@ textFontUpkeep drv caps ed = when (textFontWanted caps ed) $ do
 
 -- | Pixel-precise pointer reports while image edit mode's canvas takes the
 -- mouse ('editCanvasLive': not while a menu, a dialog or a panel has it),
--- when the startup probe said the terminal can switch SGR-Pixels (1016) and
+-- or while the terminal panel's program asked for SGR-Pixels reports
+-- ('termWantsPixels'), when the startup probe said the terminal can switch SGR-Pixels (1016) and
 -- the cell size is known (the reader divides by it). Returns what to emit
 -- with this frame: the switch, then a DECRQM for 1016 whose reply is the
 -- reader's cue to read reports the new way ('pixelMouseStep'), so reports
@@ -7786,7 +7804,7 @@ textFontUpkeep drv caps ed = when (textFontWanted caps ed) $ do
 pixelMouseUpkeep :: Drv -> TermCaps -> Editor -> IO Builder
 pixelMouseUpkeep drv caps ed = do
   let ref = adrMouse (drvEdit drv)
-      want = (editCanvasLive ed || textPixelMouseWanted ed) && tcPixelMouse caps && isJust (edCellPx ed)
+      want = (editCanvasLive ed || textPixelMouseWanted ed || termWantsPixels ed) && tcPixelMouse caps && isJust (edCellPx ed)
       cell = fromMaybe (0, 0) (edCellPx ed)
       (rows, cols) = edSize ed
   pm <- readIORef ref
@@ -8649,6 +8667,116 @@ stripOverlay drv caps ed wiped = do
             pure (Just (pre <> foldMap kittyDeletePlacements (M.keys (soPlaced so))))
       | otherwise -> teardown
 
+------------------------------------------------------------------------------
+-- The terminal panel's pictures
+
+-- | What of the terminal panel's pictures is on the real terminal.
+data TermGfxOut = TermGfxOut
+  { tgUp     :: !(M.Map (Int, Int) Int)
+    -- ^ (terminal id, picture key) to the kitty image id it was uploaded as.
+  , tgPlaced :: !(M.Map (Int, Int) (Int, Int, GfxPiece, Int))
+    -- ^ (kitty image id, placement id) to what is placed there: screen row,
+    --   column, the piece, its layer.
+  , tgNext   :: !Int
+  , tgSix    :: ![((Int, Int, Int, Int), (Int, Int, GfxPiece))]
+    -- ^ The sixel pieces painted: their cells (top, left, width, height) and
+    --   identity (terminal id, picture key, piece).
+  }
+
+emptyTermGfxOut :: TermGfxOut
+emptyTermGfxOut = TermGfxOut M.empty M.empty termGfxFirstId []
+
+-- | Kitty image ids for the panel's pictures, @[termGfxFirstId,
+-- termGfxLastId)@: clear of every other range (the fit-width strip's ends
+-- at 2 000 000 000; text strips, chrome and popups 2 100 000 000 to
+-- 2 400 000 000; folder menus 2 500 000 000 to 2 600 000 000, Quick Look
+-- 2 700 000 000 to 2 800 000 000, folder tiles 3 000 000 000 to
+-- 4 000 000 000). Allocation wraps within the range.
+termGfxFirstId, termGfxLastId :: Int
+termGfxFirstId = 2800000000
+termGfxLastId  = 3000000000
+
+-- | The pieces of the panel's pictures in view, at screen cells:
+-- (terminal id, picture, screen row, screen column, piece, layer). Empty
+-- unless the real terminal draws them ('termGfxActive').
+termGfxWanted :: Editor -> [(Int, VtImg, Int, Int, GfxPiece, Int)]
+termGfxWanted ed
+  | not (termGfxActive ed) = []
+  | otherwise = case (activeTerm (edTerm ed), termGridOf lo, edCellPx ed) of
+      (Just t, Just (gRows, gCols), Just cell) ->
+        let scr = displayScreen t
+            top = loPanelTop lo + 1
+            gut = loTermGutter lo
+        in [ (tmId t, img, top + gpRow pc, gut + gpCol pc, pc, vpZ pl)
+           | (vt, pl) <- drawnPlaces (gRows, gCols) (vtViewPlaces scr (displayScroll t))
+           , Just img <- [vtImage scr (vpImg pl)]
+           , pc <- placePieces cell (gRows, gCols) vt pl ]
+      _ -> []
+  where lo = computeLayout ed
+
+-- | The panel's pictures on the real terminal. On kitty each picture is
+-- uploaded once and its pieces are placements that move as the panel
+-- scrolls (pictures whose terminal dropped them are freed). On sixel the
+-- pieces are painted whenever anything about them or the cells under them
+-- changed, the cells of the old ones repainted first (the damage returned).
+-- @wiped@: a full redraw or another overlay's delete-all took ours away.
+termGfxOverlay :: Drv -> TermCaps -> Editor -> Maybe Screen -> Screen -> Bool
+               -> IO (Maybe Builder, [(Int, Int, Int, Int)])
+termGfxOverlay drv caps ed prev scr wiped = do
+  tg0 <- readIORef (drvTermGfx drv)
+  let want = termGfxWanted ed
+      pre = if wiped then foldMap kittyDeleteImage (M.elems (tgUp tg0)) else mempty
+      tg = if wiped then tg0 { tgUp = M.empty, tgPlaced = M.empty, tgSix = [] } else tg0
+      cell = fromMaybe (1, 1) (edCellPx ed)
+  if | tcKittyGfx caps -> do
+         (up, next, ups) <- foldM (\(m, n, acc) (tid, img, _, _, _, _) -> case M.lookup (tid, viKey img) m of
+             Just _ -> pure (m, n, acc)
+             Nothing -> do
+               batchId <- beginGfxBatch drv
+               pay <- encodeKittyFrame drv batchId caps (viRGBA img) ZlibUntried
+               recordGfxStat drv (kittyPayloadWireBytes pay) (kittyPayloadMode pay)
+               let n' = if n + 1 >= termGfxLastId then termGfxFirstId else n + 1
+               pure (M.insert (tid, viKey img) n m, n', acc <> kittyTransmit n (viW img, viH img) pay))
+           (tgUp tg, tgNext tg, mempty) want
+         -- placement ids: 1, 2 ... per picture, in view order
+         let numbered = snd (foldl' (\(cnt, acc) (tid, img, r, c, pc, z) ->
+                          let k = (tid, viKey img)
+                              p = M.findWithDefault 0 k cnt + 1
+                          in (M.insert k p cnt, (k, p, (r, c, pc, z)) : acc)) (M.empty, []) want)
+             desired = M.fromList [ ((kid, p), v) | (k, p, v) <- numbered, Just kid <- [M.lookup k up] ]
+             places = mconcat
+               [ if gpNative pc then kittyPlaceAt kid p (r, c) (gpOff pc) (gpSrc pc) z
+                 else kittyPlaceCellsCrop kid p (r, c) (gpCols pc, gpRows pc) (gpSrc pc) z
+               | ((kid, p), v@(r, c, pc, z)) <- M.toList desired, M.lookup (kid, p) (tgPlaced tg) /= Just v ]
+             unplace = mconcat [ kittyDeletePlacement kid p | (kid, p) <- M.keys (tgPlaced tg), M.notMember (kid, p) desired ]
+             -- a picture its terminal no longer has is freed here too
+             alive (tid, key) = case [ t | t <- termList (edTerm ed), tmId t == tid ] of
+               (t : _) -> isJust (vtImage (tmScreen t) key) || isJust (vtImage (displayScreen t) key)
+               [] -> False
+             (keep, gone) = M.partitionWithKey (\k _ -> alive k) up
+             frees = foldMap kittyDeleteImage (M.elems gone)
+             quiet = not wiped && M.null gone && M.size up == M.size (tgUp tg) && desired == tgPlaced tg
+         writeIORef (drvTermGfx drv) $! tg { tgUp = keep, tgPlaced = desired, tgNext = next, tgSix = [] }
+         pure (if quiet then Nothing else Just (pre <> ups <> unplace <> places <> frees), [])
+     | tcSixel caps -> do
+         let cur = [ ((r, c, gpCols pc, gpRows pc), (tid, viKey img, pc)) | (tid, img, r, c, pc, _) <- want ]
+             touched (r, c, w, h) = case prev of
+               Nothing -> True
+               Just p | scrW p /= scrW scr || scrH p /= scrH scr -> True
+                      | otherwise -> or [ scrCells p A.! i /= scrCells scr A.! i
+                                        | rr <- [max 0 r .. min (scrH scr) (r + h) - 1]
+                                        , cc <- [max 0 c .. min (scrW scr) (c + w) - 1]
+                                        , let i = rr * scrW scr + cc ]
+             same = not wiped && map snd cur == map snd (tgSix tg) && not (any (touched . fst) cur)
+         if same then pure (Nothing, []) else do
+           let (cw, ch) = cell
+               out = mconcat [ sixelPlace (r, c) (gpCols pc * cw, gpRows pc * ch) (cropScale img pc cell)
+                             | (tid, img, r, c, pc, _) <- want, let _ = tid ]
+           unless (null want) $ recordGfxStat drv (fromIntegral (sum [ gpCols pc * gpRows pc * cw * ch * 4 | (_, _, _, _, pc, _) <- want ])) "sixel"
+           writeIORef (drvTermGfx drv) $! tg { tgSix = cur }
+           pure (if null want && null (tgSix tg) then Nothing else Just out, map fst (tgSix tg))
+     | otherwise -> pure (Nothing, [])
+
 -- Is a pixel placement wanted right now, and under what identity?
 wantGfx :: TermCaps -> Editor -> Maybe GfxKey
 wantGfx caps ed = do
@@ -8995,7 +9123,9 @@ recordGfxStat drv nBytes mode = do
   let st = drvStats drv
   modifyIORef' (stGfxPlaces st) (+ 1)
   modifyIORef' (stGfxBytes st) (+ nBytes)
-  writeIORef (stGfxMode st) mode
+  -- forced whole: the mode is worked out from the payload, and a thunk
+  -- left here kept the last picture's pixels until the stats were read
+  foldr seq () mode `seq` writeIORef (stGfxMode st) mode
 
 -- | Prepare one RGBA frame for kitty transmission according to negotiated
 -- capabilities: local shm/temp (t=s / t=t) first, then RFC 1950 zlib (o=z)

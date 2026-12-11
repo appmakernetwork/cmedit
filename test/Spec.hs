@@ -40,7 +40,9 @@ import TermPanelSpec (termPanelSpec)
 import TermActivitySpec (termActivitySpec)
 import PtySpec (ptySpec)
 import VtKeysSpec (vtKeysSpec)
+import SixelSpec (sixelSpec)
 import VtSpec (vtSpec)
+import VtGfxSpec (vtGfxSpec)
 import TermStatsSpec (termStatsSpec)
 import TermCoupleSpec (termCoupleSpec)
 import RenderCacheSpec (renderCacheSpec)
@@ -10520,7 +10522,9 @@ main = do
   termActivitySpec check
   ptySpec check
   vtKeysSpec check
+  sixelSpec check
   vtSpec check
+  vtGfxSpec check
   termStatsSpec check
   termCoupleSpec check
   renderCacheSpec check

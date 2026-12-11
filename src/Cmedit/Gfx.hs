@@ -35,6 +35,7 @@ module Cmedit.Gfx
   , kittyDeletePlacements
   , kittyPlaceCells
   , kittyPlaceCellsZ
+  , kittyPlaceCellsCrop
   , kittyDeletePlacement
   , kittyDeleteImage
   , sixelPlace
@@ -366,7 +367,19 @@ kittyPlaceCellsZ i p (row, col) (cols, rows) z =
               <> string7 ",c=" <> intDec cols <> string7 ",r=" <> intDec rows
               <> string7 ",z=" <> intDec z)
 
--- | Remove placement @p@ of image @i@ only.
+-- | Like 'kittyPlaceAt', the source rectangle @(x, y, w, h)@ stretched over
+-- a box of @cols x rows@ cells on layer @z@ (the terminal panel's pictures,
+-- cropped to the visible rows).
+kittyPlaceCellsCrop :: Int -> Int -> (Int, Int) -> (Int, Int) -> (Int, Int, Int, Int) -> Int -> Builder
+kittyPlaceCellsCrop i p (row, col) (cols, rows) (x, y, w, h) z =
+  moveTo row col
+    <> apc (string7 "Ga=p,q=2,C=1,i=" <> intDec i <> string7 ",p=" <> intDec p
+              <> string7 ",x=" <> intDec x <> string7 ",y=" <> intDec y
+              <> string7 ",w=" <> intDec w <> string7 ",h=" <> intDec h
+              <> string7 ",c=" <> intDec cols <> string7 ",r=" <> intDec rows
+              <> string7 ",z=" <> intDec z)
+
+-- | Remove placement @p@ of image @i@.
 kittyDeletePlacement :: Int -> Int -> Builder
 kittyDeletePlacement i p = apc (string7 "Ga=d,d=i,q=2,i=" <> intDec i <> string7 ",p=" <> intDec p)
 

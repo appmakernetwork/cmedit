@@ -150,7 +150,8 @@ supportsUndercurl :: String -> Bool
 supportsUndercurl v =
   let lv = map toLower v
   in any (`isInfixOf` lv)
-       ["kitty", "wezterm", "ghostty", "foot", "iterm2", "contour", "vte", "alacritty"]
+       ["kitty", "wezterm", "ghostty", "foot", "iterm2", "contour", "vte", "alacritty"
+       , "cmedit"]   -- the terminal panel's own emulator (it parses 4:3 and 58)
 
 -- | Does this XTVERSION string belong to a terminal known to implement the
 -- kitty graphics *animation* actions (@a=f@ frame upload, @a=a@ run/loop)?

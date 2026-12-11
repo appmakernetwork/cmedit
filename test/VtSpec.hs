@@ -344,7 +344,7 @@ modeTests check = do
      && vmMouse (md "\ESC[?1003h\ESC[?1003l") == MouseOff && vmMouse (md "\ESC[?1000;1006h") == MouseNormal)
   check "vt: mouse encodings"
     (vmMouseEnc (md "\ESC[?1006h") == EncSgr && vmMouseEnc (md "\ESC[?1005h") == EncUtf8
-     && vmMouseEnc (md "\ESC[?1015h") == EncUrxvt && vmMouseEnc (md "\ESC[?1016h") == EncSgrPixels
+     && vmMouseEnc (md "\ESC[?1015h") == EncUrxvt && vmMouseEnc (md "\ESC[?1016h") == EncDefault
      && vmMouseEnc (md "\ESC[?1006h\ESC[?1006l") == EncDefault)
   check "vt: focus, bracketed paste, DECCKM, keypad"
     (vmFocusEvents (md "\ESC[?1004h") && vmBracketedPaste (md "\ESC[?2004h") && vmAppCursor (md "\ESC[?1h")
@@ -356,11 +356,15 @@ modeTests check = do
      && vtCursorShape (term 3 10 "\ESC[4 q") == (CursorUnderline, False) && vtCursorShape (term 3 10 "\ESC[0 q") == (CursorBlock, True))
   let kf = vmKittyFlags . md
   check "vt: kitty keyboard push / pop"
-    (kf "\ESC[>1u" == 1 && kf "\ESC[>1u\ESC[>3u" == 3 && kf "\ESC[>1u\ESC[>3u\ESC[<u" == 1
-     && kf "\ESC[>1u\ESC[>3u\ESC[<2u" == 0 && kf "\ESC[<5u" == 0)
+    (kf "\ESC[>1u" == 1 && kf "\ESC[>1u\ESC[>5u" == 5 && kf "\ESC[>1u\ESC[>5u\ESC[<u" == 1
+     && kf "\ESC[>1u\ESC[>5u\ESC[<2u" == 0 && kf "\ESC[<5u" == 0)
   check "vt: kitty keyboard set modes"
-    (kf "\ESC[=5;1u" == 5 && kf "\ESC[=5u\ESC[=2;2u" == 7 && kf "\ESC[=7u\ESC[=1;3u" == 6)
+    (kf "\ESC[=5;1u" == 5 && kf "\ESC[=5u\ESC[=8;2u" == 13 && kf "\ESC[=13u\ESC[=1;3u" == 12)
   check "vt: kitty keyboard query" (replies (evs 3 10 "\ESC[>5u\ESC[?u") == ["\ESC[?5u"])
+  -- flag 2 (event types) is never honoured: only presses reach the child
+  check "vt: kitty keyboard flag 2 is masked"
+    (kf "\ESC[>31u" == 29 && kf "\ESC[>3u" == 1 && kf "\ESC[=2u" == 0 && kf "\ESC[=1u\ESC[=7;2u" == 5
+     && replies (evs 3 10 "\ESC[>31u\ESC[?u") == ["\ESC[?29u"])
   check "vt: kitty keyboard stacks are per screen"
     (kf "\ESC[>1u\ESC[?1049h" == 0 && kf "\ESC[>1u\ESC[?1049h\ESC[>4u" == 4
      && kf "\ESC[>1u\ESC[?1049h\ESC[>4u\ESC[?1049l" == 1)

@@ -10,9 +10,13 @@ module Cmedit.TermTypes
   ( -- * Modes the child program sets
     VtModes(..)
   , defaultVtModes
+  , kittyFlagsHonoured
   , MouseTrack(..)
   , MouseEnc(..)
   , CursorShape(..)
+    -- * What the editor knows about the real terminal
+  , VtHost(..)
+  , defaultVtHost
     -- * Events the emulator reports
   , VtEvent(..)
   , ShellMark(..)
@@ -65,6 +69,29 @@ defaultVtModes = VtModes
   , vmMouse = MouseOff, vmMouseEnc = EncDefault, vmFocusEvents = False
   , vmKittyFlags = 0, vmAltScreen = False, vmCursorVisible = True
   , vmNewline = False }
+
+-- | What the editor knows about the real terminal, pushed into every
+-- emulator ('Cmedit.VtScreen.vtSetHost'): the cell size in pixels (so
+-- @CSI 14 t@ / @CSI 16 t@ and SGR-Pixels mouse reports can be answered) and
+-- whether the real terminal draws pixels (kitty graphics or sixel), in which
+-- case the panel offers both protocols to its programs and shows their
+-- pictures through whichever the real terminal has.
+data VtHost = VtHost
+  { vhCellPx    :: !(Maybe (Int, Int))   -- ^ (width, height) of a cell in pixels, when the real terminal said.
+  , vhGraphics  :: !Bool                 -- ^ The real terminal draws pixels.
+  } deriving (Eq, Show)
+
+defaultVtHost :: VtHost
+defaultVtHost = VtHost Nothing False
+
+-- | The kitty keyboard flags the key encoder ("Cmedit.VtKeys") honours:
+-- 1 (disambiguate), 4 (alternate keys), 8 (all keys as escape codes) and 16
+-- (associated text). Flag 2 (event types) is masked out wherever the child
+-- sets flags, so a @CSI ? u@ query never claims it: the editor sees only key
+-- presses (it asks the outer terminal for flag 1 alone), so it could never
+-- send the repeat and release events a program enabling flag 2 waits for.
+kittyFlagsHonoured :: Int
+kittyFlagsHonoured = 29
 
 -- | Shell-integration marks (OSC 133; OSC 633 is VS Code's dialect and maps
 -- to the same marks).
