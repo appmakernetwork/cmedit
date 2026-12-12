@@ -325,6 +325,7 @@ impl Editor {
                 }
             }
             Kind::Find | Kind::Replace => self.search_submit(d, button),
+            Kind::ReplaceFiles => return self.stage(None, true),
             Kind::SaveAll => return self.save_all(false),
             Kind::QuitAll if button == 0 => return self.save_all(true),
             Kind::QuitAll => return vec![Effect::Quit],

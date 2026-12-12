@@ -2,6 +2,7 @@
 //! draining each available input batch, and restore the terminal on every exit.
 mod journal;
 mod poll;
+mod search;
 mod store;
 use crate::{
     buffer::Pos,
@@ -76,6 +77,7 @@ pub struct Jobs {
     store: store::Store,
     file: crate::jobs::Worker<(crate::browser::Operation, io::Result<PathBuf>)>,
     walk: crate::jobs::Worker<Vec<PathBuf>>,
+    search: crate::jobs::Worker<search::Event>,
     save: crate::jobs::Worker<crate::editor::SaveResults>,
 }
 
@@ -84,6 +86,19 @@ pub fn apply(e: &mut Editor, effects: Vec<Effect>, jobs: &mut Jobs) -> bool {
     while let Some(effect) = pending.pop_front() {
         match effect {
             Effect::Quit => return true,
+            Effect::Search(q) => search::start(e, q, &mut jobs.search),
+            Effect::Stage(which) => search::replace(e, which, &mut jobs.search),
+            Effect::Jump(path, pos, len) => {
+                load(e, &path);
+                if e.doc().path.as_ref() == Some(&path) {
+                    let d = e.doc_mut();
+                    d.goto_text(pos);
+                    if d.table.is_none() {
+                        d.select(pos, Pos::new(pos.line, pos.col + len))
+                    }
+                    e.ensure_visible();
+                }
+            }
             Effect::Recover(i) => jobs.journals.resolve(e, i),
             Effect::Restore(path) => {
                 if let Some(session) = store::read_session(&path) {
@@ -219,7 +234,11 @@ pub fn run(config: Config, paths: &[(PathBuf, usize)], stats: bool) -> io::Resul
         }
         let mut timeout = if decoder.waiting() {
             25
-        } else if jobs.walk.running() || jobs.file.running() || jobs.save.running() {
+        } else if jobs.walk.running()
+            || jobs.file.running()
+            || jobs.save.running()
+            || jobs.search.running()
+        {
             10
         } else {
             100
@@ -269,6 +288,13 @@ pub fn run(config: Config, paths: &[(PathBuf, usize)], stats: bool) -> io::Resul
                 e.status = msg;
                 repaint = true;
             }
+        }
+        for _ in 0..64 {
+            let Some(msg) = jobs.search.receive() else {
+                break;
+            };
+            search::receive(&mut e, msg);
+            repaint |= e.panel.visible || !e.panel.running;
         }
         if let Some(result) = jobs.save.receive() {
             let effects = e.batch_done(result);

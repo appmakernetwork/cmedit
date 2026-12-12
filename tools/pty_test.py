@@ -264,6 +264,23 @@ class EditorTest(unittest.TestCase):
         self.exit()
         self.assertEqual(path.read_bytes(),b"name,age\nBen,23")
 
+    def test_workspace_regex_stages_without_writing(self):
+        self.file.write_text("X12 abc\n")
+        other=self.home/"other.txt"
+        other.write_text("X34 z\n")
+        self.start(self.file)
+        self.send(b"\x1bOSX(\\d+)\x1bx","2 results in 2 files")
+        self.send(b"\x1b[17~ID-$1\x1br","Replaced 2 occurrences")
+        self.expect("ID-12 abc")
+        self.assertEqual(self.file.read_text(),"X12 abc\n")
+        self.assertEqual(other.read_text(),"X34 z\n")
+        self.send(b"\x1b2","ID-34 z")
+        self.send(b"\x10>save all\r","Save 2 files")
+        self.send(ENTER,"Saved 2 files")
+        self.exit()
+        self.assertEqual(self.file.read_text(),"ID-12 abc\n")
+        self.assertEqual(other.read_text(),"ID-34 z\n")
+
     def test_readonly_and_controls(self):
         self.file.write_bytes(b"a\x1b[2Jb\x01")
         s=self.start("--readonly",self.file)

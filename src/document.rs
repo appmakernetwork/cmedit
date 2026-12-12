@@ -764,3 +764,15 @@ impl Document {
         self.last = Edit::None;
     }
 }
+
+impl Document {
+    pub fn install_edit(&mut self, buffer: Buffer) {
+        self.begin(Edit::Other);
+        self.buffer = buffer;
+        self.cursor = self.buffer.clamp(self.cursor);
+        self.anchor = None;
+        if self.table.take().is_some() {
+            let _ = self.open_table();
+        }
+    }
+}

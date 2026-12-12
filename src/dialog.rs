@@ -21,6 +21,7 @@ pub enum Kind {
     GoTo,
     Find,
     Replace,
+    ReplaceFiles,
     Unsaved,
     Overwrite(PathBuf, Option<Stamp>),
     Message,

@@ -1,6 +1,7 @@
 //! Pure composition, shared geometry, and differential terminal output.
 mod highlight;
 mod screen;
+mod search;
 mod table;
 mod tree;
 use crate::{
@@ -24,7 +25,9 @@ fn draw_cached(e: &Editor, s: &mut Screen, cache: &mut Highlight) {
         return;
     }
     chrome(e, l, s);
-    if let Some(t) = &e.doc().table {
+    if e.panel.visible {
+        search::draw(e, l, s)
+    } else if let Some(t) = &e.doc().table {
         *cache = Highlight::default();
         table::draw(e, l, s, t)
     } else {

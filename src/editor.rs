@@ -18,6 +18,7 @@ mod navigation;
 mod picker;
 mod table;
 mod tree;
+mod workspace;
 pub use crate::browser::FileAction;
 pub use find::Search;
 use lifecycle::After;
@@ -39,6 +40,9 @@ pub enum Effect {
     Copy,
     Paste,
     Quit,
+    Jump(PathBuf, crate::buffer::Pos, usize),
+    Search(crate::search_panel::Query),
+    Stage(Option<usize>),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -77,6 +81,7 @@ pub struct Editor {
     navigation: navigation::Navigation,
     pub last_active: usize,
     pub search: Search,
+    pub panel: crate::search_panel::Panel,
     after: After,
 }
 
@@ -104,6 +109,7 @@ impl Editor {
             navigation: Default::default(),
             last_active: 0,
             search: Search::default(),
+            panel: Default::default(),
             after: After::Stay,
             clipboard: String::new(),
         }
@@ -123,7 +129,8 @@ impl Editor {
         } else {
             0
         };
-        let hbar = cfg.horizontal_bar && (table || !cfg.wrap) && self.rows >= 5;
+        let hbar =
+            !self.panel.visible && cfg.horizontal_bar && (table || !cfg.wrap) && self.rows >= 5;
         let height = self.rows.saturating_sub(3 + usize::from(hbar)).max(1);
         let width = self
             .cols
@@ -186,6 +193,9 @@ impl Editor {
         }
         if self.menu.is_some() {
             return self.menu_key(key);
+        }
+        if let Some(effects) = self.workspace_key(&key) {
+            return effects;
         }
         if let Some(effects) = self.tree_dispatch(&key) {
             return effects;
