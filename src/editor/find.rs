@@ -160,3 +160,57 @@ impl Editor {
         }
     }
 }
+
+impl Editor {
+    /// Prefer movement within multiline fields to recalling search terms.
+    pub(super) fn recall(&mut self, key: &crate::input::Key) -> bool {
+        use crate::input::{Key, Nav};
+        let Some(d) = &mut self.dialog else {
+            return false;
+        };
+        if !matches!(d.kind, Kind::Find | Kind::Replace) || d.focus >= d.fields.len() {
+            return false;
+        }
+        let field = &mut d.fields[d.focus];
+        let history = if d.focus == 0 {
+            &self.search.find_history
+        } else {
+            &self.search.replace_history
+        };
+        let (line, _) = field.line_col();
+        let selected = match key {
+            Key::Nav(Nav::Up, _) if line == 0 && !history.is_empty() => {
+                let state = self
+                    .search
+                    .recall
+                    .get_or_insert_with(|| (0, field.text.clone()));
+                state.0 = (state.0 + 1).min(history.len());
+                Some(history[state.0 - 1].clone())
+            }
+            Key::Nav(Nav::Down, _)
+                if line + 1 == field.text.split('\n').count() && self.search.recall.is_some() =>
+            {
+                let (n, s) = self.search.recall.take().unwrap();
+                if n <= 1 {
+                    Some(s)
+                } else {
+                    self.search.recall = Some((n - 1, s));
+                    history.get(n - 2).cloned()
+                }
+            }
+            _ => {
+                self.search.recall = None;
+                None
+            }
+        };
+        if let Some(s) = selected {
+            field.cursor = s.chars().count();
+            field.text = s;
+            field.pristine = false;
+            self.refresh_count();
+            true
+        } else {
+            false
+        }
+    }
+}

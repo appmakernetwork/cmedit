@@ -55,6 +55,9 @@ fn draw_cached(e: &Editor, s: &mut Screen, cache: &mut Highlight) {
     if let Some(m) = &e.menu {
         draw_menu(s, m)
     }
+    if let Some(p) = &e.picker {
+        draw_picker(s, p)
+    }
     if let Some(d) = &e.dialog {
         dialog(s, d)
     }
@@ -401,4 +404,46 @@ fn draw_menu(s: &mut Screen, m: &crate::menu::Menu) {
             );
         }
     }
+}
+
+fn draw_picker(s: &mut Screen, p: &crate::picker::Picker) {
+    let (r, first) = p.rect(s.rows, s.cols);
+    s.cursor = None;
+    if r.h < 5 || r.w < 6 {
+        return;
+    }
+    s.panel(r, p.title());
+    let x = r.x + 2;
+    let w = r.w - 4;
+    s.fill(r.y + 1, x, w, ' ', Style::Input);
+    let (off, col) = width::input_window(&p.field.text, p.field.cursor, w);
+    s.clip(
+        r.y + 1,
+        x,
+        w,
+        &p.field.text[crate::buffer::byte_at(&p.field.text, off)..],
+        Style::Input,
+    );
+    s.cursor = Some((r.y + 1, x + col));
+    for (j, &(_, i)) in p.ranked.iter().enumerate().skip(first).take(r.h - 4) {
+        let entry = &p.choices()[i];
+        let style = if p.selected == j {
+            Style::Focus
+        } else {
+            Style::Panel
+        };
+        let y = r.y + 2 + j - first;
+        let hint = width::cells(&entry.hint);
+        s.fill(y, x, w, ' ', style);
+        s.clip(y, x, w.saturating_sub(hint + 1), &entry.label, style);
+        if hint < w {
+            s.string(y, x + w - hint, &entry.hint, style)
+        }
+    }
+    let status = format!(
+        "{} results{}   ↑↓ move   ↵ select   Esc cancel",
+        p.total,
+        if p.walking { " · searching…" } else { "" }
+    );
+    s.clip(r.y + r.h - 2, x, w, &status, Style::Border);
 }

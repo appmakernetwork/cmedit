@@ -52,11 +52,20 @@ pub fn load(e: &mut Editor, path: &Path) {
     }
 }
 
-pub fn apply(e: &mut Editor, effects: Vec<Effect>) -> bool {
+#[derive(Default)]
+pub struct Jobs {
+    walk: crate::jobs::Worker<Vec<PathBuf>>,
+}
+
+pub fn apply(e: &mut Editor, effects: Vec<Effect>, jobs: &mut Jobs) -> bool {
     let mut pending = VecDeque::from(effects);
     while let Some(effect) = pending.pop_front() {
         match effect {
             Effect::Quit => return true,
+            Effect::Walk(root) => jobs
+                .walk
+                .start(move |stop, tx| crate::workspace::collect(root, stop, tx)),
+            Effect::CancelWalk => jobs.walk.cancel(),
             Effect::Open(path) => load(e, &path),
             Effect::Reload(path) => match file::open(&path, e.config.readonly) {
                 Ok(d) if d.stamp.is_some() => {
@@ -107,7 +116,9 @@ pub fn apply(e: &mut Editor, effects: Vec<Effect>) -> bool {
 }
 
 pub fn run(config: Config, paths: &[(PathBuf, usize)], stats: bool) -> io::Result<()> {
+    let mut jobs = Jobs::default();
     let mut e = Editor::new(24, 80, config);
+    e.root = env::current_dir()?;
     for (path, line) in paths {
         load(&mut e, path);
         if *line > 0 {
@@ -137,7 +148,13 @@ pub fn run(config: Config, paths: &[(PathBuf, usize)], stats: bool) -> io::Resul
             bytes += frame.len() as u64;
             repaint = false;
         }
-        let mut timeout = if decoder.waiting() { 25 } else { 100 };
+        let mut timeout = if decoder.waiting() {
+            25
+        } else if jobs.walk.running() {
+            10
+        } else {
+            100
+        };
         // Keep batches finite even with a writer continuously feeding input.
         for _ in 0..16 {
             let events = match term.read(&mut data, timeout)? {
@@ -165,12 +182,29 @@ pub fn run(config: Config, paths: &[(PathBuf, usize)], stats: bool) -> io::Resul
                     renderer.invalidate();
                 }
                 let effects = e.update(key);
-                if apply(&mut e, effects) {
+                if apply(&mut e, effects, &mut jobs) {
                     break 'driver;
                 }
                 repaint = true;
             }
             timeout = 0;
+        }
+        if jobs.walk.running() {
+            for _ in 0..8 {
+                let Some(paths) = jobs.walk.receive() else {
+                    break;
+                };
+                if let Some(p) = e.picker.as_mut() {
+                    p.add_files(paths);
+                    repaint = true;
+                }
+            }
+            if !jobs.walk.running()
+                && let Some(p) = e.picker.as_mut()
+            {
+                p.walking = false;
+                repaint = true;
+            }
         }
         let (rows, cols) = term.size();
         if (rows, cols) != (e.rows, e.cols) {

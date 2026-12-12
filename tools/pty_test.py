@@ -175,6 +175,35 @@ class EditorTest(unittest.TestCase):
         self.send(b"\x1bOP", "Keyboard Help")
         self.exit(ENTER+QUIT)
 
+    def test_file_picker_command_palette_and_navigation(self):
+        self.file.write_text("active file")
+        folder=self.home/"sources"
+        folder.mkdir()
+        (folder/"Editor.rs").write_text("fn main() {}")
+        (self.home/"target").mkdir()
+        (self.home/"target"/"Editor.rs").write_text("ignored file")
+        s=self.start(self.file)
+        self.send(b"\x10edi","sources/Editor.rs")
+        self.assertNotIn("target/Editor.rs",s.screen.text())
+        self.send(ENTER,"fn main() {}")
+        self.send(b"\x1b[1;3D","[1/2] note.txt")
+        self.send(b"\x1b[1;3C","[2/2] Editor.rs")
+        self.send(b"\x10>line numbers","View: Line Numbers")
+        self.send(ENTER,"  1 fn main() {}")
+        self.send(b"\x1b[9;5u","Switch Documents")
+        self.send(b"note\r","[1/2] note.txt")
+        self.exit()
+
+    def test_complete_narrow_and_comment(self):
+        path=self.home/"script.py"
+        path.write_text("banana band bandit\nba")
+        self.start(path)
+        self.send(CTRL_END+b"\0","bandit")
+        self.send(b"nd\t\x1f","# bandit")
+        self.send(SAVE,"Saved")
+        self.exit()
+        self.assertEqual(path.read_text(),"banana band bandit\n# bandit")
+
     def test_readonly_and_controls(self):
         self.file.write_bytes(b"a\x1b[2Jb\x01")
         s=self.start("--readonly",self.file)

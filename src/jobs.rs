@@ -1,0 +1,133 @@
+//! One running task and at most one pending replacement per worker. Dropping
+//! the receiver interrupts a full result channel. Replacing a pending job
+//! releases its captured inputs immediately.
+use std::sync::{
+    Arc, Condvar, Mutex,
+    atomic::{AtomicBool, Ordering},
+    mpsc::{self, Receiver, SyncSender, TryRecvError},
+};
+use std::thread::{self, JoinHandle};
+
+#[derive(Clone)]
+pub struct Cancellation(Arc<AtomicBool>);
+impl Cancellation {
+    pub fn stopped(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+}
+
+type Task = Box<dyn FnOnce() + Send>;
+#[derive(Default)]
+struct Slot {
+    task: Option<Task>,
+    closed: bool,
+}
+
+pub struct Worker<T> {
+    slot: Arc<(Mutex<Slot>, Condvar)>,
+    handle: Option<JoinHandle<()>>,
+    result: Option<Receiver<T>>,
+    stop: Option<Cancellation>,
+}
+impl<T> Default for Worker<T> {
+    fn default() -> Self {
+        Self {
+            slot: Default::default(),
+            handle: None,
+            result: None,
+            stop: None,
+        }
+    }
+}
+impl<T> Worker<T> {
+    pub fn cancel(&mut self) {
+        if let Some(c) = self.stop.take() {
+            c.0.store(true, Ordering::Release)
+        }
+        self.result = None;
+        self.slot.0.lock().unwrap().task = None;
+    }
+    pub fn running(&self) -> bool {
+        self.result.is_some()
+    }
+    pub fn receive(&mut self) -> Option<T> {
+        match self.result.as_ref()?.try_recv() {
+            Ok(value) => Some(value),
+            Err(TryRecvError::Empty) => None,
+            Err(TryRecvError::Disconnected) => {
+                self.result = None;
+                self.stop = None;
+                None
+            }
+        }
+    }
+}
+
+impl<T: Send + 'static> Worker<T> {
+    pub fn start(&mut self, job: impl FnOnce(Cancellation, SyncSender<T>) + Send + 'static) {
+        self.cancel();
+        if self.handle.is_none() {
+            let shared = self.slot.clone();
+            self.handle = Some(thread::spawn(move || {
+                let (lock, ready) = &*shared;
+                loop {
+                    let mut slot = lock.lock().unwrap();
+                    while !slot.closed && slot.task.is_none() {
+                        slot = ready.wait(slot).unwrap()
+                    }
+                    if slot.closed {
+                        break;
+                    }
+                    let run = slot.task.take().unwrap();
+                    drop(slot);
+                    run();
+                }
+            }));
+        }
+        let (tx, rx) = mpsc::sync_channel(4);
+        self.result = Some(rx);
+        let stop = Cancellation(Arc::new(AtomicBool::new(false)));
+        self.stop = Some(stop.clone());
+        self.slot.0.lock().unwrap().task = Some(Box::new(move || job(stop, tx)));
+        self.slot.1.notify_one();
+    }
+}
+
+impl<T> Drop for Worker<T> {
+    fn drop(&mut self) {
+        self.cancel();
+        self.slot.0.lock().unwrap().closed = true;
+        self.slot.1.notify_one();
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn replacing_a_blocked_producer_drops_its_queue() {
+        let mut worker = Worker::default();
+        let (tx, rx) = mpsc::channel();
+        worker.start(move |_, send| {
+            for _ in 0..4 {
+                send.send(1).unwrap()
+            }
+            tx.send(()).unwrap();
+            assert!(send.send(1).is_err());
+        });
+        rx.recv_timeout(std::time::Duration::from_secs(2)).unwrap();
+        worker.start(|_, send| send.send(2).unwrap());
+        assert_eq!(
+            worker
+                .result
+                .as_ref()
+                .unwrap()
+                .recv_timeout(std::time::Duration::from_secs(2))
+                .unwrap(),
+            2
+        );
+    }
+}

@@ -68,6 +68,7 @@ pub fn base_items(index: usize) -> Vec<Item> {
         0 => vec![
             k("&New", "Ctrl+N", Ctrl('n')),
             k("&Open…", "Ctrl+O", Ctrl('o')),
+            k("Go to F&ile…", "Ctrl+P", Ctrl('p')),
             k("&Save", "Ctrl+S", Ctrl('s')),
             k("Save &As…", "Ctrl+Shift+S", CtrlShift('s')),
             a("Save A&ll", "", SaveAll),
@@ -110,6 +111,12 @@ pub fn base_items(index: usize) -> Vec<Item> {
             k("&Replace…", "Ctrl+R", Ctrl('r')),
             k("&Go to Line…", "Ctrl+G", Ctrl('g')),
             k("Go to &Bracket", "Ctrl+]", Ctrl(']')),
+            k("Go Bac&k", "Alt+←", crate::input::Key::Nav(Nav::Left, alt)),
+            k(
+                "Go For&ward",
+                "Alt+→",
+                crate::input::Key::Nav(Nav::Right, alt),
+            ),
         ],
         3 => vec![
             k("&Word Wrap", "Alt+Z", Alt('z')),
@@ -122,10 +129,12 @@ pub fn base_items(index: usize) -> Vec<Item> {
             a("&UTF-8 BOM", "", Bom),
         ],
         4 => vec![
+            k("&Switch Documents…", "Ctrl+Tab", crate::input::Key::CtrlTab),
             k("&Next File", "Alt+.", Alt('.')),
             k("&Previous File", "Alt+,", Alt(',')),
         ],
         _ => vec![
+            k("&Command Palette…", "Ctrl+Shift+P", CtrlShift('p')),
             k("&Keyboard Help", "F1", Function(1, normal)),
             a("&About CMeDit", "", About),
         ],

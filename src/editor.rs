@@ -12,6 +12,8 @@ pub use code::Completion;
 mod lifecycle;
 mod menus;
 mod mouse;
+mod navigation;
+mod picker;
 pub use find::Search;
 use lifecycle::After;
 
@@ -19,6 +21,8 @@ use lifecycle::After;
 pub enum Effect {
     Open(PathBuf),
     Reload(PathBuf),
+    Walk(PathBuf),
+    CancelWalk,
     Save(PathBuf, Option<Stamp>),
     Copy,
     Paste,
@@ -39,6 +43,9 @@ pub struct Layout {
 
 pub struct Editor {
     pub docs: Vec<Document>,
+    pub root: PathBuf,
+    pub recents: std::collections::VecDeque<PathBuf>,
+    pub picker: Option<crate::picker::Picker>,
     pub active: usize,
     pub config: Config,
     pub rows: usize,
@@ -49,6 +56,7 @@ pub struct Editor {
     pub menu: Option<crate::menu::Menu>,
     pub completion: Option<Completion>,
     drag: mouse::Drag,
+    navigation: navigation::Navigation,
     pub last_active: usize,
     pub search: Search,
     after: After,
@@ -58,6 +66,9 @@ impl Editor {
     pub fn new(rows: usize, cols: usize, config: Config) -> Self {
         Self {
             docs: vec![Document::default()],
+            root: PathBuf::from("."),
+            recents: Default::default(),
+            picker: None,
             active: 0,
             rows,
             cols,
@@ -67,6 +78,7 @@ impl Editor {
             menu: None,
             completion: None,
             drag: Default::default(),
+            navigation: Default::default(),
             last_active: 0,
             search: Search::default(),
             after: After::Stay,
@@ -122,6 +134,9 @@ impl Editor {
         if matches!(key, Key::Reply(_) | Key::Focus(_) | Key::Unknown) {
             return vec![];
         }
+        if self.picker.is_some() {
+            return self.picker_key(key);
+        }
         if self.completion.is_some() {
             return self.completion_key(key);
         }
@@ -134,11 +149,29 @@ impl Editor {
         if self.menu.is_some() {
             return self.menu_key(key);
         }
+        if self.navigation_key(&key) {
+            return vec![];
+        }
+        if let Key::Nav(n @ (Nav::Home | Nav::End), m) = key
+            && m.ctrl
+        {
+            let line = if n == Nav::Home {
+                0
+            } else {
+                self.doc().buffer.lines() - 1
+            };
+            if line.abs_diff(self.doc().cursor.line) > 5 {
+                self.push_navigation()
+            }
+        }
         if let Key::Mouse(m) = key {
             return self.mouse(m);
         }
         if self.menu_shortcuts(&key) {
             return vec![];
+        }
+        if matches!(key, Key::Ctrl('p') | Key::CtrlShift('p') | Key::CtrlTab) {
+            return self.start_picker(key == Key::CtrlShift('p'), key == Key::CtrlTab);
         }
         if let Some(effects) = self.file_key(&key) {
             return effects;

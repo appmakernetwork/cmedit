@@ -21,12 +21,21 @@ impl Editor {
         if i >= self.docs.len() || i == self.active {
             return;
         }
+        self.push_navigation();
         self.last_active = self.active;
         self.active = i;
         self.ensure_visible();
         self.status.clear();
     }
+    fn remember_file(&mut self, path: &std::path::Path) {
+        self.recents.retain(|p| p != path);
+        self.recents.truncate(49);
+        self.recents.push_front(path.into());
+    }
     pub fn loaded(&mut self, doc: Document) {
+        if let Some(path) = &doc.path {
+            self.remember_file(path)
+        }
         if let Some(path) = &doc.path
             && let Some(i) = self.docs.iter().position(|d| d.path.as_ref() == Some(path))
         {
@@ -45,6 +54,7 @@ impl Editor {
         {
             self.docs[0] = doc;
         } else {
+            self.push_navigation();
             self.last_active = self.active;
             self.active = self.docs.len();
             self.docs.push(doc);
@@ -52,6 +62,7 @@ impl Editor {
         self.ensure_visible();
     }
     fn close_active(&mut self) {
+        self.navigation.removed(self.active);
         self.docs.remove(self.active);
         if self.docs.is_empty() {
             self.docs.push(Document::default())
@@ -107,6 +118,7 @@ impl Editor {
         ));
     }
     pub fn saved(&mut self, path: PathBuf, stamp: Stamp) -> Vec<Effect> {
+        self.remember_file(&path);
         self.status = format!("Saved {} bytes", stamp.len);
         let doc = self.doc_mut();
         doc.path = Some(path);
@@ -193,6 +205,9 @@ impl Editor {
         Some(vec![])
     }
     pub(super) fn dialog_key(&mut self, key: Key) -> Vec<Effect> {
+        if self.recall(&key) {
+            return vec![];
+        }
         let d = self.dialog.as_mut().unwrap();
         match d.update(&key) {
             Result::Stay => {
@@ -247,6 +262,7 @@ impl Editor {
                 if let Ok(n) = d.value(0).trim().parse::<usize>()
                     && n > 0
                 {
+                    self.push_navigation();
                     self.doc_mut().move_to(Pos::start(n - 1), false);
                     self.doc_mut().desired = 0;
                     self.ensure_visible();
