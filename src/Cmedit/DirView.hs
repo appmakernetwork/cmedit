@@ -186,6 +186,7 @@ data DirSearch = DirSearch
 
 data DirView = DirView
   { dvPath       :: !FilePath           -- ^ The folder (canonical).
+  , dvVisible    :: !(Seq DirEntry)     -- ^ Same order with dotfiles filtered once per listing change.
   , dvEntries    :: !(Seq DirEntry)     -- ^ The listing, parent tile first, folders before files; hidden entries included.
   , dvLoaded     :: !Bool               -- ^ A listing has arrived for 'dvPath'.
   , dvTruncated  :: !Bool               -- ^ The folder held more than 'maxDirEntries'.
@@ -259,7 +260,7 @@ iconPxFor dv = zoomSizes !! max 0 (min (length zoomSizes - 1) (dvZoom dv))
 
 newDirView :: FilePath -> Bool -> DirView
 newDirView path hidden = DirView
-  { dvPath = path, dvEntries = Seq.empty, dvLoaded = False, dvTruncated = False
+  { dvPath = path, dvEntries = Seq.empty, dvVisible = Seq.empty, dvLoaded = False, dvTruncated = False
   , dvSel = 0, dvTop = 0, dvShowHidden = hidden, dvZoom = 2, dvSearch = Nothing, dvSeq = 0
   , dvKeep = Nothing, dvMarks = S.empty, dvAnchor = Nothing, dvKeepTop = Nothing, dvPathField = Nothing
   , dvPhantom = Nothing, dvGit = Nothing
@@ -282,7 +283,7 @@ dvGo path keep = dvGoRestore path keep Nothing
 -- the way it was left. The path field closes.
 dvGoRestore :: FilePath -> Maybe FilePath -> Maybe Int -> DirView -> DirView
 dvGoRestore path keep top dv =
-  dv { dvPath = path, dvEntries = Seq.empty, dvLoaded = False, dvTruncated = False
+  dv { dvPath = path, dvEntries = Seq.empty, dvVisible = Seq.empty, dvLoaded = False, dvTruncated = False
      , dvSel = 0, dvTop = 0, dvSearch = Nothing, dvSeq = dvSeq dv + 1, dvKeep = keep
      , dvMarks = S.empty, dvMarkTotals = noMarkTotals, dvAnchor = Nothing, dvKeepTop = top, dvPathField = Nothing
      , dvPhantom = Nothing, dvGit = if path == dvPath dv then dvGit dv else Nothing }
@@ -315,7 +316,7 @@ dirLoadedItems path today raw dv
                    | ListItem p d sz mt tz <- kept, let n = takeFileName p ]
           !seqEnts = Seq.fromList ents
           !today' = maybe (dvToday dv) Just today
-          dv1 = dv { dvEntries = seqEnts, dvLoaded = True, dvKeep = Nothing, dvKeepTop = Nothing
+          dv1 = dv { dvEntries = seqEnts, dvVisible = visibleEntries seqEnts, dvLoaded = True, dvKeep = Nothing, dvKeepTop = Nothing
                    , dvTruncated = length sorted > maxDirEntries, dvSeq = dvSeq dv + 1, dvToday = today' }
           target = case (dvLoaded dv, prevSel) of
                      (True, Just p) -> Just p
@@ -348,7 +349,10 @@ dvShown dv = case dvSearch dv of
                     | (_, rel, _) <- qoMatches (dsQO ds), let r = T.unpack rel, let p = root </> r ]
   _ -> withPhantom dv (dvPhantom dv) $
          if dvShowHidden dv then dvEntries dv
-         else Seq.filter (\e -> deParent e || not ("." `T.isPrefixOf` deName e)) (dvEntries dv)
+         else dvVisible dv
+
+visibleEntries :: Seq DirEntry -> Seq DirEntry
+visibleEntries = Seq.filter (\e -> deParent e || not ("." `T.isPrefixOf` deName e))
 
 -- A new item being named sits where it will land: after the parent tile,
 -- in the view's order ('sortKey': name, date, size or type, either way
@@ -765,7 +769,7 @@ dvRetarget old new dv =
       !path' = rew (dvPath dv)
   in if path' == dvPath dv then dv
      else let !ents = fmap (\e -> e { dePath = rew (dePath e) }) (dvEntries dv)
-          in dv { dvPath = path', dvEntries = ents, dvMarks = S.map rew (dvMarks dv), dvSeq = dvSeq dv + 1 }
+          in dv { dvPath = path', dvEntries = ents, dvVisible = visibleEntries ents, dvMarks = S.map rew (dvMarks dv), dvSeq = dvSeq dv + 1 }
 
 ------------------------------------------------------------------------------
 -- Inline rename and git badges (plan 0050, section 5)
@@ -1202,7 +1206,7 @@ dvResort old dv =
       prevAnc = dvAnchor dv >>= \a -> dePath <$> Seq.lookup a shown0
       (par, rest) = Seq.spanl deParent (dvEntries dv)
       !ents = par Seq.>< Seq.fromList (sortEntries dv (toList rest))
-      dv1 = dv { dvEntries = ents, dvSeq = dvSeq dv + 1 }
+      dv1 = dv { dvEntries = ents, dvVisible = visibleEntries ents, dvSeq = dvSeq dv + 1 }
       !sel' = fromMaybe (dvSel dv1) (prevSel >>= (`indexOfPath` dv1))
       !anc' = prevAnc >>= (`indexOfPath` dv1)
   in normalizeMarks dv1 { dvSel = sel', dvAnchor = if isNothing (dvAnchor dv) then Nothing else anc' }

@@ -30,7 +30,10 @@ module Cmedit.QuickOpen
   , fuzzyMatch
   ) where
 
-import Data.Char (isUpper, toLower)
+import Data.Char (isUpper, toLower, ord)
+import Data.Bits ((.&.), (.|.))
+import qualified Data.ByteString as BS
+import qualified Data.Text.Encoding as TE
 import Data.List (findIndex, foldl', isPrefixOf, sortBy)
 import Data.Ord (comparing, Down(..))
 import Data.Sequence (Seq, (|>))
@@ -57,10 +60,24 @@ type Ranked = (Int, Text, [Int])
 
 -- Cache the two character offsets used for every query. Never retain a
 -- slice of another path or a previous picker generation here.
-data Candidate = Candidate !Text !Int !Int deriving (Eq, Show)
+data Candidate = Candidate !Text !Int !Int !BS.ByteString deriving (Eq, Show)
 
 prepare :: Text -> Candidate
-prepare p = Candidate p (T.length p) (T.length (fst (T.breakOnEnd "/" p)))
+prepare p = Candidate p len (T.length (fst (T.breakOnEnd "/" p))) bytes
+  where
+    len = T.length p
+    -- One byte per ASCII character for short paths, at most 12.8 MB
+    -- across the entire walk. Keep Unicode offsets in character space.
+    -- High bit marks a word boundary, low bits contain the lowercase
+    -- character. The matching loop never has to decode the path again.
+    upper c = c >= 65 && c <= 90
+    encode prev c =
+      let lower = if upper c then c+32 else c
+          boundary = prev == 47 || prev == 95 || prev == 45 || prev == 46 || prev == 32
+                     || (upper c && not (upper prev))
+      in (c, if boundary then lower .|. 128 else lower)
+    bytes | len <= 256 && T.all (< '\128') p = snd (BS.mapAccumL encode 47 (TE.encodeUtf8 p))
+          | otherwise = BS.empty
 
 data QuickOpen = QuickOpen
   { qoGen     :: !Int              -- ^ Supersede id for the background walk.
@@ -166,7 +183,7 @@ qoRemovePaths deleted qo =
       isGone rel =
         let p = root </> T.unpack rel
         in Set.member p delSet || any (`isPrefixOf` p) delPfxs
-      !files' = Seq.filter (\(Candidate p _ _) -> not (isGone p)) (qoFiles qo)
+      !files' = Seq.filter (\(Candidate p _ _ _) -> not (isGone p)) (qoFiles qo)
       !recent' = filter (not . isGone) (qoRecent qo)
   in if Seq.length files' == Seq.length (qoFiles qo) && length recent' == length (qoRecent qo)
        then qo
@@ -202,7 +219,7 @@ qoRescore input
                      , qoTotal = length scored }
   | T.null q =
       let recentSet = Set.fromList (qoRecent qo)
-          rest = [ (0, p, []) | Candidate p _ _ <- toList (qoFiles qo), not (Set.member p recentSet) ]
+          rest = [ (0, p, []) | Candidate p _ _ _ <- toList (qoFiles qo), not (Set.member p recentSet) ]
           ranked = recentRanked (qoRecent qo) ++ sortBy (comparing rankOrd) rest
       in clampSel qo { qoMatches = take maxQuickResults ranked
                      , qoTotal = length (qoRecent qo) + length rest }
@@ -216,10 +233,10 @@ scoreFiles :: Seq Candidate -> QuickOpen -> QuickOpen
 scoreFiles xs qo =
   let !term = qoQuery qo
       query = map toLower (T.unpack term)
-      step (!n, !best, !subset) x@(Candidate p len base) =
-        case matchScore query p base of
-          Nothing -> (n, best, subset)
-          Just s ->
+      step (!n, !best, !subset) x@(Candidate p len base bytes) =
+        let !s = if BS.null bytes then maybe minBound id (matchScore query p base)
+                 else asciiScore query bytes base
+        in if s == minBound then (n,best,subset) else
             let key = (Down s, len, p)
                 winners | Set.size best < maxQuickResults = Set.insert key best
                         | key < Set.findMax best = Set.insert key (Set.deleteMax best)
@@ -264,7 +281,7 @@ fuzzyMatch :: Text -> Text -> Maybe (Int, [Int])
 fuzzyMatch q0 path
   | T.null q0 = Just (0, [])
   | otherwise = do
-      let Candidate _ _ base = prepare path
+      let base = T.length (fst (T.breakOnEnd "/" path))
           q = map toLower (T.unpack q0)
       (score,start) <- bestStart q path base
       pure (score, positions start (T.drop start path) q)
@@ -277,6 +294,28 @@ fuzzyMatch q0 path
 
 matchScore :: String -> Text -> Int -> Maybe Int
 matchScore q p base = fst <$> bestStart q p base
+
+-- The same two greedy alignments as bestStart. ASCII needs neither
+-- Unicode case tables nor a newly sliced Text per character.
+asciiScore :: String -> BS.ByteString -> Int -> Int
+asciiScore query bytes base =
+  let scan start = go start query (-1) (-2) 0 0
+      go !_ [] !first !_ !score !gap =
+        let !value = score - min 40 gap
+        in if first >= base then value else max value (scan base)
+      go !i q@(x:xs) !first !lastHit !score !gap
+        | i >= BS.length bytes = minBound
+        | c .&. 127 /= ord x = go (i+1) q first lastHit score gap
+        | otherwise =
+            let boundary = c >= 128
+                bonus = (if i == lastHit+1 then 8 else 0) + (if boundary then 12 else 0)
+                      + (if first < 0 && i >= base then 24 else 0)
+                      + (if first < 0 && i == base then 8 else 0)
+            in go (i+1) xs (if first < 0 then i else first) i (score+10+bonus)
+                 (if first < 0 then 0 else gap+i-lastHit-1)
+        where
+          c = fromIntegral (BS.index bytes i) :: Int
+  in scan 0
 
 -- Fuse greedy matching and scoring. Each skipped character between hits
 -- contributes to the same capped spread penalty as the position-list score.

@@ -519,6 +519,10 @@ copy :: Editor -> (Editor, [Effect])
 -- buffer to select in), and copying out of it is most of the reason it can
 -- select at all. Detached like every other clipboard value: the slice would
 -- otherwise pin the whole laid-out page it came from.
+copy ed | Just pg <- edPager ed =
+  case Pg.pagerSelection pg of
+    Just t -> let !txt = detach t in (ed { edClipboard = txt, edStatus = "Copied" }, [EffCopy txt])
+    Nothing -> noEff ed { edStatus = "Select up to 128 lines within the loaded window" }
 copy ed | Just pd <- edPdf ed =
   case Pdf.pdfSelection pd of
     Nothing -> (ed { edStatus = "Nothing selected \x2014 drag over the text to select it" }, [])
@@ -598,30 +602,6 @@ applySaveFixups ed0 = ensureNl (trimStep ed0)
       | cfgEnsureFinalNl cfg && plainDoc && not (edFinalNewline ed) =
           ed { edFinalNewline = True }
       | otherwise = ed
-
--- | The Save All variant: fix up the active document and every modified,
--- writable plain-text document in the zipper (those are the ones a Save All
--- writes), each with its own undo checkpoint.
-applySaveFixupsAll :: Editor -> Editor
-applySaveFixupsAll ed0 =
-  let ed1 = applySaveFixups ed0
-      cfg = edConfig ed0
-      fixDoc d
-        | not (docModified d) || isJust (docCsv d) || bufferlessImage (docImage d) || docReadOnly d = d
-        | otherwise =
-            let d1 = case trimTrailingWs (docBuffer d) of
-                       Just b' | cfgTrimTrailingWs cfg ->
-                         d { docBuffer = b'
-                           , docCursor = clampPos (docCursor d) b'
-                           , docSelAnchor = fmap (`clampPos` b') (docSelAnchor d)
-                           , docUndo = pushHist maxUndo
-                               (UndoState (docBuffer d) (docCursor d) (docSelAnchor d) False) (docUndo d)
-                           , docRedo = Seq.empty, docLastEdit = EKNone }
-                       _ -> d
-            in if cfgEnsureFinalNl cfg && not (docFinalNewline d1)
-                 then d1 { docFinalNewline = True }
-                 else d1
-  in ed1 { edBefore = map fixDoc (edBefore ed1), edAfter = map fixDoc (edAfter ed1) }
 
 ------------------------------------------------------------------------------
 -- File properties (line ending / BOM) and the interactive status bar

@@ -6,6 +6,21 @@ Two read-only views: the pager for files over `maxOpenBytes`
 (`Cmedit.Pager`, `edPager`/`docPager`) and the formatted RTF view
 (`Cmedit.Rtf`, `edRtf`/`docRtf`), a one-way projection of an `.rtf` buffer.
 
+## Reader positions and bookmarks
+
+The reader controls are described in `Commands` and enabled by
+`EditorState.readerCommands`. `EditorReader.readerAction` checks availability
+again when invoked. The normal document zipper still owns rendered content.
+`Reading.Place` stores only scalar coordinates. Paragraphs and PDF text use
+a source unit and line offset. The page strip uses a page and fractions
+of page width. Picture crops apply only to matching source dimensions.
+`resumeReading` consumes a stored position once. Explicit search jumps
+clear it for that path. History and bookmarks share `seekReading`.
+
+`ReadingFile` loads a bounded file beside the config and replaces it
+through a temporary file on clean exit. It is independent of journal and
+session files. Neither document contents nor rendered selections are stored.
+
 ## Pager (huge files)
 - Memory must stay independent of file size (~30–44 MB for 281 MB).
 - **Sparse index**: a byte offset per `pagerStride` (1000) lines, one
@@ -22,6 +37,8 @@ Two read-only views: the pager for files over `maxOpenBytes`
   except **Go To Line**, which is the point.
 - Highlighting lexes each visible line from `initialState` (the true state
   would mean reading from the top).
+- Selection is a line anchor plus the cursor. A copy uses only the
+  decoded window and refuses an incomplete range or more than 128 lines.
 - Config `paged-view = off` disables it.
 
 ## RTF view: derived, never serialised

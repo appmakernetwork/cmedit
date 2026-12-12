@@ -56,6 +56,14 @@ library
                       Cmedit.EditorState
                       Cmedit.EditorEdit
                       Cmedit.EditorDoc
+                      Cmedit.EditorReader
+                      Cmedit.Commands
+                      Cmedit.ReadingFile
+                      Cmedit.Reading
+                      Cmedit.WorkspaceJobs
+                      Cmedit.EditorSave
+                      Cmedit.EditorCapabilities
+                      Cmedit.EditorPicker
                       Cmedit.EditorFind
                       Cmedit.EditorTerm
                       Cmedit.EditorCouple

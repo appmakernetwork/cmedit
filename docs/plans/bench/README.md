@@ -14,6 +14,31 @@ ghc --make docs/plans/bench/Bench.hs -isrc -iplatform/posix cbits/cmedit_term.c 
     -XScopedTypeVariables -XMultiWayIf -XRecordWildCards -XNamedFieldPuns -w
 ```
 
+## Release scorecard
+
+Run on an otherwise idle machine with Python 3 and Pillow. Use the same
+hardware, compiler and build flags for comparisons. The editor and the
+benchmark executable are built with the project's Makefile settings.
+
+```sh
+make -f docs/plans/bench/scorecard.mk scorecard
+cp dist-scorecard/results.json /tmp/cmedit-baseline.json
+# After changing revisions or making an optimisation
+make -f docs/plans/bench/scorecard.mk scorecard BASELINE=/tmp/cmedit-baseline.json
+```
+
+For existing binaries use `python3 docs/plans/bench/scorecard.py --binary
+./cmedit --bench /tmp/bench --output /tmp/current.json`. Pass
+`--compare /tmp/cmedit-baseline.json` for the change in each metric.
+Open `dist-scorecard/results.report.md` for the summary. The JSON records
+both executable hashes, platform and measurements.
+Timing is diagnostic. First launch is a fresh process with a clean HOME
+and no forced operating-system cache eviction. PDF revisit measures the
+return to a parked reflowed page. Folder latency ends on the first status
+update, without an extra terminal quiet period. The harness also measures
+seven startups, five Quick Open samples per query, terminal output during
+search, eight 1 MiB saves, document switches and Linux RSS where available.
+
 Modes:
 
 | Command | What it measures | Used by |

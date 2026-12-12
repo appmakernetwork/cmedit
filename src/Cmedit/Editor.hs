@@ -100,7 +100,7 @@ module Cmedit.Editor
   , pathCandGeom
   , CrumbDrop(..)
   , mkCtxMenu
-  , navBack
+  , navBack, resumeReading, readingPlace, rememberReading, seekReading
   , navFwd
   , toggleFollowTerm
   , dirViewPaths
@@ -497,7 +497,7 @@ module Cmedit.Editor
   , searchSeed
   , searchFileFound
   , searchProgress
-  , searchDone
+  , searchDone, searchFailed
   , searchTick
   , searchOpenDocs
   , replaceDone
@@ -526,7 +526,7 @@ module Cmedit.Editor
     -- * Quick open (Ctrl+P)
   , quickOpenSeed
   , quickFilesFound
-  , quickDone, finishQuick, reconcileWalk
+  , quickDone, finishQuick, quickFailed, reconcileWalk
   , quickOpenGeom
   , quickOpenViewH
     -- * Word completion (Ctrl+Space)
@@ -615,7 +615,6 @@ module Cmedit.Editor
   , assignSessionMnemonics
   , sessionsListed
   , applySaveFixups
-  , applySaveFixupsAll
   , tabWidthOf
   , windowTitle
   , lineSegs
@@ -724,6 +723,7 @@ import System.FilePath (makeRelative, takeDirectory, takeExtension, takeFileName
 import Data.Array (Array)
 
 import Cmedit.Types
+import qualified Cmedit.Reading as Reading
 import Cmedit.History (pushHist)
 import Cmedit.Pager (PagerDoc(..))
 import Cmedit.DirView (DirView(..), DirEntry(..), DirSearch(..), Header(..), Crumb(..), HeaderHit(..))
@@ -752,6 +752,7 @@ import Cmedit.ConfigFile
   ( Config(..), ThemeName(..), PageViewMode(..), PageFit(..), PageDrag(..), FolderSort(..), FolderLayout(..), defaultConfig, RecentEntry(..)
   , maxRecentEntries, maxHistoryEntries, SessionSummary(..) )
 import Cmedit.Menu
+import qualified Cmedit.Commands as Cmd
 import Cmedit.Dialog
 import Cmedit.FileXfer (XferUi(..), parsePastePaths, parsePathList, remoteDest, maxDropPaths)
 import Cmedit.Browser (Browser(..), FileNode(..), Entry)
@@ -786,6 +787,10 @@ import Cmedit.CtlProto (CtlReq)
 import Cmedit.EditorState
 import Cmedit.EditorEdit
 import Cmedit.EditorDoc
+import Cmedit.EditorCapabilities
+import Cmedit.EditorPicker
+import Cmedit.EditorReader (readerAction)
+import Cmedit.EditorSave (saveConflict)
 import Cmedit.EditorFind
 import Cmedit.EditorTerm
 import Cmedit.EditorCouple
@@ -808,6 +813,13 @@ handleImageKey key idoc ed = case key of
   KChar c | not isVec, c == 'e' || c == 'E' -> toggleImageEdit ed
   -- a: pixels, ASCII, colour (just the two cell styles without pixels)
   KChar c | c == 'a' || c == 'A' -> noEff (cyclePicView ed)
+  KChar '=' -> runAction MAZoomIn ed
+  KChar 'W' -> runAction MAImageWidth ed
+  KArrow dir m | m == noMods, isJust (idCrop idoc) -> noEff (case dir of
+    DLeft -> pdfPan (-0.1) 0 ed
+    DRight -> pdfPan 0.1 0 ed
+    DUp -> pdfPan 0 (-0.1) ed
+    DDown -> pdfPan 0 0.1 ed)
   KMouse me   -> noEff (handleImageMouse me idoc ed)
   -- Esc: zoom back out to the whole image if zoomed in, else normal Esc.
   KEsc | isJust (idCrop idoc) -> noEff (refreshImage (zoomFull ed))
@@ -1206,6 +1218,14 @@ pictureActions =
 -- lines when the viewport has moved outside the window currently in memory.
 handlePagerKey :: Key -> PagerDoc -> Editor -> (Editor, [Effect])
 handlePagerKey key pg ed = case key of
+  KArrow DUp m | hasShift m -> extend (-1)
+  KArrow DDown m | hasShift m -> extend 1
+  KPageUp m | hasShift m -> extend (-h)
+  KPageDown m | hasShift m -> extend h
+  KEsc | isJust (pgAnchor pg) -> go pg { pgAnchor = Nothing }
+  KChar ' ' -> move h
+  KChar ']' -> move h
+  KChar '[' -> move (-h)
   KArrow DDown _   -> move 1
   KArrow DUp _     -> move (-1)
   KArrow DRight _  -> scrollH 8
@@ -1218,10 +1238,12 @@ handlePagerKey key pg ed = case key of
   KMouse me
     | meButton me == MBWheelDown -> go (Pg.pagerScroll h 3 pg)
     | meButton me == MBWheelUp   -> go (Pg.pagerScroll h (-3) pg)
-    | mePressed me && not (meDrag me) && meButton me == MBLeft ->
+    | mePressed me && meButton me == MBLeft ->
         let lo = computeLayout ed
             row = meRow me - loTextTop lo
-        in if row >= 0 && row < h then go (Pg.pagerMoveTo h (pgTop pg + row) pg)
+        in if row >= 0 && row < h then if hasShift (meMods me) || meDrag me
+                                  then extend (pgTop pg + row - pgCursor pg)
+                                  else go (Pg.pagerMoveTo h (pgTop pg + row) pg)
                                   else withPagerFill (noEff ed)
     | otherwise -> withPagerFill (noEff ed)
   -- Editing is impossible here; say so once rather than appearing to work.
@@ -1236,6 +1258,10 @@ handlePagerKey key pg ed = case key of
     h = max 1 (pagerHeight ed)
     go pg' = withPagerFill (noEff ed { edPager = Just pg' })
     move d = go (Pg.pagerMoveBy h d pg)
+    extend d =
+      let anchor = fromMaybe (pgCursor pg) (pgAnchor pg)
+          target = max (anchor-127) (min (anchor+127) (pgCursor pg+d))
+      in go (Pg.pagerMoveTo h target pg) { pgAnchor = Just anchor }
     scrollH d = go pg { pgLeft = max 0 (pgLeft pg + d) }
     readOnlyNote =
       withPagerFill (noEff ed { edStatus = "File is too large to edit \x2014 read-only paged view" })
@@ -1265,6 +1291,7 @@ handleRtfKey key rd ed = case key of
   KArrow DRight _ -> noEff ed
   KPageDown m | hasShift m -> extend (pageMove h)
   KPageUp m   | hasShift m -> extend (pageMove (-h))
+  KChar ' '       -> scroll h
   KPageDown _     -> scroll h
   KPageUp _       -> scroll (-h)
   KHome m | hasShift m, hasCtrl m -> extend Rtf.rtfCaretTop
@@ -1364,6 +1391,7 @@ handlePdfKey key pd ed = case key of
   KArrow DRight _ -> noEff ed
   KPageDown m | hasShift m -> extend (pageMove h)
   KPageUp m   | hasShift m -> extend (pageMove (-h))
+  KChar ' '       -> scroll h
   KPageDown _     -> scroll h
   KPageUp _       -> scroll (-h)
   KHome m | hasShift m, hasCtrl m -> extend Pdf.pdfCaretTop
@@ -1626,13 +1654,15 @@ entriesFor ed mi
   | isFileMenu mi   = assignSessionMnemonics
                         (addRecentEntries ed
                           (addSessionEntries ed (pruneEntries ed (entriesOf mi))))
-  | otherwise       = pruneEntries ed (entriesOf mi) ++ results
+  | otherwise       = pruneEntries ed (entriesOf mi) ++ results ++ readers
+
   where
+    readers | any (\case MEItem _ _ MAPageFit -> True; _ -> False) (entriesOf mi)
+            , cs@(_:_) <- readerCommands ed = MESep : map Cmd.entry cs
+            | otherwise = []
     results | any (\case MEItem _ _ MAFindInFiles -> True; _ -> False) (entriesOf mi)
             , Just ss <- edSearch ed, ssTotal ss > 0 =
-                [ MEItem "Return to Results" "F7" MAReturnResults
-                , MEItem "Next Result" "F11" MANextResult
-                , MEItem "Previous Result" "Shift+F11" MAPrevResult ]
+                map Cmd.entry Cmd.results
             | otherwise = []
 
 -- Hide context-dependent items: the File menu's "Revert" unless the active file
@@ -1777,150 +1807,6 @@ dropTextToggles es = dropTrailingSep (filter (not . isTextToggle) es)
       (MESep : rest) -> reverse rest
       _              -> xs
 
--- The in-file find actions that don't apply to a read-only image (there's no
--- text to search or line to jump to). Workspace Find/Replace in Files still do.
-imageDisabledFind :: [MenuAction]
-imageDisabledFind = [MAFind, MAFindNext, MAFindPrev, MAReplace, MAGoToLine, MAGoToDef, MAGoToBracket, MANextProblem, MAPrevProblem]
-
--- | Actions refused in an SVG's picture view, on top of 'imageDisabledFind':
--- they would edit the buffer under the picture through a cursor and a
--- selection it does not show.
-svgPictureDisabled :: [MenuAction]
-svgPictureDisabled = [MACut, MAPaste, MADelete, MASelectAll, MACopy, MACycleLineEnding, MAToggleBom]
-
-svgSourceNote :: T.Text
-svgSourceNote = "Picture view \x2014 Alt+T edits the SVG source"
-
--- | The same, for the paged read-only view — except 'MAGoToLine', which is
--- exactly what a viewer of a multi-gigabyte log is for. In-file *search* needs
--- a streaming matcher over the file rather than a buffer scan; until that
--- exists it is honestly absent rather than quietly broken.
-pagerDisabledFind :: [MenuAction]
-pagerDisabledFind = [MAFind, MAFindNext, MAFindPrev, MAReplace, MAGoToDef, MAGoToBracket, MANextProblem, MAPrevProblem]
-
--- | Actions that make no sense in the PDF reading view.
---
--- Note what is /not/ here. Find, Find Next/Previous, Copy and Select All all
--- work: the view has its own selection over the laid-out text and its own
--- matcher over the same lines (`pdfFindWith`), because looking something up
--- and pasting the answer elsewhere is most of what a PDF gets opened for.
--- Go To is reinterpreted as \"go to page\" (see 'gotoLine'). What is left out
--- is everything that would have to *write*: there is no buffer under this
--- view, so Cut, Paste, Delete and Replace have nothing to act on. Go to
--- Definition and the diagnostics jump want a source file, and bracket
--- matching wants the file's own text rather than a reflow of it.
--- | Actions with nothing to act on in the folder view: it has no buffer, no
--- text and no file of its own (Find and Copy are reinterpreted instead; see
--- 'runActionCore').
-dirViewDisabledActions :: [MenuAction]
-dirViewDisabledActions =
-  [ MASave, MASaveAs, MARevert, MAUndo, MARedo, MADelete
-  , MAFindNext, MAFindPrev, MAReplace, MAGoToDef, MAGoToBracket
-  , MANextProblem, MAPrevProblem, MAToggleWordWrap, MAToggleLineNumbers, MAToggleWhitespace
-  , MACycleLineEnding, MAToggleBom ] ++ lineOpActions
-
-pdfDisabledActions :: [MenuAction]
-pdfDisabledActions =
-  [ MAReplace, MAGoToDef, MAGoToBracket, MANextProblem, MAPrevProblem
-  , MACut, MAPaste, MADelete
-  -- Undo and Redo stay for the RTF view, whose buffer is live and whose
-  -- edits are real; here there is no buffer for them to move at all.
-  , MAUndo, MARedo ]
-
--- | Actions that make no sense while the formatted RTF view is showing.
---
--- Everything here addresses the /buffer/ — the markup — through a cursor and
--- selection the formatted view does not have: a find would highlight a match
--- in text that is not on screen, and a paste would edit the markup invisibly.
--- The buffer is still the document and Save still writes it; the way to reach
--- it is Alt+T. (Undo and Redo are deliberately absent: they act on the buffer
--- and the view re-derives from it, so their effect is visible and coherent.)
-rtfDisabledActions :: [MenuAction]
-rtfDisabledActions =
-  -- Find is deliberately NOT here, though it was until the workspace search
-  -- learned to look inside documents. It searches the laid-out text the view
-  -- is showing ('rtfFindWith'), the way the PDF view's has always done, and
-  -- the hit becomes the selection — which is what makes finding and copying
-  -- out of a read-only document compose. Replace stays: there is no
-  -- serialiser back to any of these formats.
-  [ MAReplace, MAGoToLine, MAGoToDef
-  , MAGoToBracket, MANextProblem, MAPrevProblem
-  -- Copy and Select All are deliberately absent: the view has its own
-  -- selection over the laid-out text ('handleRtfMouse'), and copying out of a
-  -- document you are reading is most of what that selection is for.
-  , MACut, MAPaste, MADelete ]
-
--- | Swap a container between its rendered reading view and its archive
--- listing (Alt+T, View \x25b8 Archive Contents).
---
--- A round trip through the driver rather than a pure toggle, because both
--- views are read from the file and neither is derived from the other: the
--- listing comes from the central directory, the document from a decompressed
--- member. That also means the driver re-sniffs, so a container that has been
--- replaced on disk since it was opened lands wherever it now belongs — and a
--- document view that can no longer be built falls back to the listing by the
--- ordinary rule rather than by a special case here.
-archiveViewFlow :: Editor -> (Editor, [Effect])
-archiveViewFlow ed = case edPath ed of
-  Just p | containerViewActive ed ->
-             (ed { edStatus = "Reading the archive\x2026" }, [EffContainerView p True])
-         | containerListing ed ->
-             (ed { edStatus = "Reading the document\x2026" }, [EffContainerView p False])
-  _ -> noEff ed { edStatus = "This file has no archive view" }
-
--- | Actions refused in the table view of a read-only document (a read-only
--- file, the table @cmd | cmedit -@ shows): everything that would change a
--- cell or the table's order. Copy, Find and Go To work.
-csvReadOnlyDisabled :: [MenuAction]
-csvReadOnlyDisabled =
-  [ MACut, MAPaste, MADelete, MAUndo, MARedo, MAReplace, MASortColumn ]
-
--- | Is a read-only document showing in the table view (a workbook has its
--- own, stricter, list)?
-csvReadOnly :: Editor -> Bool
-csvReadOnly ed = isJust (edCsv ed) && edReadOnly ed && isNothing (edSheets ed)
-
--- | Actions refused in a ZIP-container reading view (DOCX, EPUB, XLSX).
---
--- The two halves have the same cause. Everything that /writes/ is out because
--- there is no buffer under the view and no serialiser back to the format —
--- for the formatted half that is Cut\/Paste\/Delete\/Undo\/Redo (already
--- covered by 'rtfDisabledActions'), and for a workbook it is additionally the
--- grid actions, which would rearrange a table nothing can save. Save, Save All
--- and Revert are out for the same reason a PDF's are.
---
--- What is /not/ here matters as much: Copy, Find and Go To all work in the
--- workbook grid, and Find and Go To in the formatted view where the document
--- has chapters to go to ('goToUnitOK').
-containerDisabledActions :: [MenuAction]
-containerDisabledActions =
-  [ MASave, MASaveAll, MARevert
-  , MACut, MAPaste, MADelete, MAUndo, MARedo
-  , MAReplace, MASortColumn, MAToggleCsv
-  , MAGoToDef, MAGoToBracket, MANextProblem, MAPrevProblem ]
-
--- Why a container view refused, in its own terms.
-containerRefusal :: Editor -> String
-containerRefusal ed
-  | isJust (edSheets ed) =
-      "A workbook is open read-only \x2014 cmedit reads .xlsx but cannot write one"
-  | isJust (edDocx ed) =
-      "This document is open read-only \x2014 Alt+T shows its pages, View \x25b8 Archive Contents the archive"
-  | otherwise =
-      "This document is open read-only \x2014 Alt+T shows the archive it came from"
-
--- | Is this the Go To action in a view that /does/ have units to go to — an
--- e-book's chapters, a workbook's sheets?
---
--- Go To is in 'rtfDisabledActions' because a laid-out row number means nothing
--- in a reflowed document. That reasoning stops applying the moment the
--- document has chapters, which is exactly the reinterpretation
--- 'Cmedit.EditorDoc.gotoLine' makes.
-goToUnitOK :: MenuAction -> Editor -> Bool
-goToUnitOK MAGoToLine ed =
-  isJust (edSheets ed) || docxPageOn ed || maybe False ((> 0) . Rtf.rtfSectionCount) (edRtf ed)
-goToUnitOK _ _ = False
-
 -- Rewrite value-carrying menu labels to show the document's current setting.
 relabelEntry :: Editor -> MenuEntry -> MenuEntry
 relabelEntry ed e = case e of
@@ -2009,10 +1895,6 @@ layoutKeyFor :: Editor -> String -> String
 layoutKeyFor ed k = if edKittyKeys ed then k else ""
 
 -- The Edit menu's line-operation group (hidden outside the plain-text view).
-lineOpActions :: [MenuAction]
-lineOpActions = [ MADuplicateLine, MAMoveLineUp, MAMoveLineDown, MADeleteLine
-                , MAJoinLines, MAToggleComment ]
-
 -- Drop leading, trailing and consecutive separators (after entries were removed).
 tidySeps :: [MenuEntry] -> [MenuEntry]
 tidySeps es = reverse (dropWhile isSep (reverse (collapse (dropWhile isSep es))))
@@ -2047,8 +1929,7 @@ windowEntries :: Editor -> [MenuEntry]
 windowEntries ed =
   [ MEItem (T.pack (mark k ++ show (k + 1) ++ " " ++ dirty m ++ lbl)) "" (MASwitchFile k)
   | (k, (lbl, m)) <- zip [0 ..] (openDocInfo ed) ] ++
-  [ MEItem "Switch Documents…" "Ctrl+Tab" MASwitcher
-  , MEItem "Last Document" "Alt+0" MALastFile ]
+  map Cmd.entry Cmd.windows
   where
     active = length (edBefore ed)
     mark k = if k == active then "\x2713 " else "  "    -- active file
@@ -2187,6 +2068,13 @@ runActionCore a ed0 =
        MATermRerun -> coupleAction a ed
        MAFilterSelection -> coupleAction a ed
        MAOpen       -> openBrowser ed
+       MAToggleMark -> readerAction a ed
+       MANextMark   -> readerAction a ed
+       MAPrevMark   -> readerAction a ed
+       MAZoomIn     -> readerAction a ed
+       MAZoomOut    -> readerAction a ed
+       MAZoomReset  -> readerAction a ed
+       MAImageWidth -> readerAction a ed
        MAQuickOpen  -> openQuickOpen picker
        MAPalette    -> openPalette picker
        MASwitcher   -> openSwitcher picker
@@ -2487,6 +2375,7 @@ update key ed
 -- While a file is loading in the background, swallow input so nothing races the
 -- load (the driver applies the result and clears the flag). Resize/EOF are
 -- handled by the driver before reaching here, so they still work.
+update _ ed | edQuitting ed, isJust (edSaving ed) = noEff ed
 update KEsc ed | isJust (edLoading ed) = (ed, [EffCancelOpenQueue])
 update _ ed | isJust (edLoading ed) = noEff ed
 -- Likewise while a picture is being written (Save, Save As, Copy Image): the
@@ -2544,7 +2433,9 @@ update key ed0 =
                                           , isFileMenu (msMenuIx (edMenu ed')) ]
       result | menuOpened = ed' { edPickerOrigin = edFocus ed }
              | otherwise = ed'
-  in (result, effs ++ opened)
+  in if isJust (edSaving ed) && any saveConflict effs
+       then noEff ed { edStatus = "Wait for Save All to finish" }
+       else (result, effs ++ opened)
   where fmapEd f (e, es) = (f e, es)
 
 -- | Record that the terminal reports buttonless mouse motion (?1003). Until
@@ -2675,14 +2566,13 @@ dispatchKey key ed
   | edFocus ed `elem` [FEdit,FSearch,FExplorer], isNothing (edComplete ed), isNothing (edQuickLook ed)
   , isNothing (edInline ed), not (editDragging ed) =
       case key of
-        KCtrlTab -> runAction MASwitcher ed
+        _ | Just act <- Cmd.lookupKey key Cmd.windows -> runAction act ed
+          | Just act <- Cmd.lookupKey key Cmd.results -> runAction act ed
+          | edFocus ed == FEdit, Just act <- Cmd.lookupKey key (readerCommands ed) -> runAction act ed
         KCtrlShiftChar 'p' -> runAction MAPalette ed
         KAltChar '.' -> cycleWindow 1 ed
         KAltChar ',' -> cycleWindow (-1) ed
         KAltChar c | c >= '1' && c <= '9' -> handleAlt c ed
-        KAltChar '0' -> runAction MALastFile ed
-        KFn 7 m | m == noMods -> runAction MAReturnResults ed
-        KFn 11 m | not (hasAlt m || hasCtrl m) -> runAction (if hasShift m then MAPrevResult else MANextResult) ed
         KArrow DLeft m | hasAlt m && not (hasShift m) -> runAction MANavBack ed
         KArrow DRight m | hasAlt m && not (hasShift m) -> runAction MANavFwd ed
         KPageUp m | hasCtrl m -> runAction MAPrevFile ed
@@ -4376,6 +4266,7 @@ renamePaths old new ed = ed
   , edBefore = map rewDoc (edBefore ed)
   , edAfter = map rewDoc (edAfter ed)
   , edRecent = [ e { rePath = rew (rePath e) } | e <- edRecent ed ]
+  , edReading = Reading.renamePaths rew (edReading ed)
   , edWindowTrail = fmap (\(p,i) -> (fmap rew p,i)) (edWindowTrail ed)
   , edNavBack = fmap rewStop (edNavBack ed)
   , edNavFwd  = fmap rewStop (edNavFwd ed)
@@ -6678,7 +6569,9 @@ activateResult ed ss = case S.selectedRow ss of
         -- A document match is addressed by unit, not by line: open the reading
         -- view at that page/chapter/sheet and let it find the term there.
         (m : _) | Just (unit, _) <- mUnit m ->
-                    openDocMatch (frPath fr) unit (S.searchActiveTerm ss) ed
+                    let earlier = sum [length (mCols hit) | hit <- take mi (frMatches fr)
+                                      , fmap fst (mUnit hit) == Just unit]
+                    in openDocMatch (frPath fr) unit (S.searchActiveTerm ss) ed { edPendingOrdinal = earlier }
         (m : _) -> let (c, len) = case mCols m of ((c0, l0) : _) -> (c0, l0); [] -> (0, 0)
                    in openMatch (frPath fr) (mLine m) c len ed
         _ -> noEff ed

@@ -1561,7 +1561,7 @@ drawPager th ed pg lo arr = do
               -- The cursor line is reverse-highlighted: with no editable
               -- cursor to place, the line itself is the position indicator.
               baseSty
-                | bl == pgCursor pg = BsConst (thSelection th)
+                | (a,b) <- Pg.pagerRange pg, bl >= a && bl <= b = BsConst (thSelection th)
                 | null toks         = BsConst (thText th)
                 | otherwise         = BsRuns th toks
               (startCol, startDisp) = windowStart tabw left line
@@ -3048,6 +3048,7 @@ drawStatus th ed lo arr = do
       -- diagnostic under the cursor ("<tool>: <code>: <msg>", code omitted when
       -- empty), then the ordinary transient status message.
       status = case edHoverUrl ed of
+        _ | Just (done,total) <- edSaving ed -> "Saving " ++ show done ++ "/" ++ show total ++ " files…"
         _ | Just b <- edImageBusy ed -> T.unpack (ibNote b)
         Just u  -> "Ctrl+Click to open " ++ T.unpack u
         Nothing -> case diagUnderCursor ed of

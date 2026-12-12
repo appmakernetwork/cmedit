@@ -99,6 +99,8 @@ helpString = unlines $
   , "             Alt+Left / Alt+Right back/forward"
   , "    Move     arrows, Home/End, PageUp/PageDown"
   , "             Ctrl+Left/Right by word    Ctrl+Home/End document ends"
+  , "    Readers  F2 toggle bookmark   Shift+F2 next   Ctrl+F2 previous"
+  , "             + / - zoom   0 reset   W fit width (pictures and pages)"
   , "    Windows  Alt+. / Alt+, next/previous file   Alt+1..9 file N"
   , "             Alt+0 last document   Ctrl+Tab switch by name (if supported)"
   , "             Window menu (Alt+W) lists all open files"

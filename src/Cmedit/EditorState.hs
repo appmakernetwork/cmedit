@@ -22,6 +22,7 @@ import System.FilePath (takeDirectory, takeExtension, takeFileName)
 import Data.Array (Array)
 
 import Cmedit.Types
+import qualified Cmedit.Reading as Reading
 import Cmedit.TextBuffer
 import Cmedit.History (pushHist)
 import Cmedit.Width (colToDisplay, displayToCol, textCells, wrapLine, strCells)
@@ -34,6 +35,7 @@ import Cmedit.ConfigFile
   ( Config(..), ThemeName(..), PageViewMode(..), PageFit(..), PageDrag(..), FolderSort(..), FolderLayout(..), defaultConfig, RecentEntry(..)
   , maxRecentEntries, maxHistoryEntries, SessionSummary(..), KeySpec(..) )
 import Cmedit.Menu
+import qualified Cmedit.Commands as Cmd
 import Cmedit.Dialog
 import Cmedit.Browser (Browser(..), FileNode(..), Entry)
 import qualified Cmedit.Browser as Br
@@ -144,7 +146,7 @@ data NavContext = NavContext !Int !Int !Int !Int !(Maybe Pos) !NavSurface
   deriving (Eq, Show)
 
 data NavSurface = NavText | NavTable !Int !Int !Int !Int !(Maybe (Int,Int))
-                | NavReader | NavResults !Int !Int !Int | NavExplorer !FilePath | NavTerminal
+                | NavReader !(Maybe Reading.Place) | NavResults !Int !Int !Int | NavExplorer !FilePath | NavTerminal
   deriving (Eq, Show)
 
 -- | One remembered location in the Alt+Left/Right navigation history.
@@ -1049,6 +1051,7 @@ data Editor = Editor
   , edSearchCase    :: !Bool
   , edSearchWord    :: !Bool
   , edQuit          :: !Bool
+  , edSaving        :: !(Maybe (Int, Int)) -- ^ Single in-flight Save All, completed / total.
   , edQuitting      :: !Bool   -- ^ A multi-file quit-save sequence is in progress.
   , edDiscard       :: !Bool   -- ^ Active file marked "don't save" during quit.
   , edPendingClose  :: !Bool
@@ -1088,6 +1091,7 @@ data Editor = Editor
     -- ^ Exact target path(s) snapshotted when 'DKConfirmDelete' opened, so
     -- confirmation deletes only what the dialog named (cleared on close/cancel).
   , edPendingJump   :: !(Maybe (FilePath, Int, Int, Int)) -- ^ After opening a search result: (path, line, col, len) to move the cursor to once loaded.
+  , edPendingOrdinal :: !Int -- ^ Earlier matches in the same source unit.
   , edPendingDoc    :: !(Maybe (FilePath, Int, Text))
     -- ^ After opening a workspace-search result that was found /inside a
     -- document/: @(path, unit, term)@ to land on once loaded. Separate from
@@ -1100,6 +1104,7 @@ data Editor = Editor
   , edPickerOrigin  :: !Focus
   , edQuickOpen     :: !(Maybe QuickOpen) -- ^ The Ctrl+P go-to-file picker, when open.
   , edQuickGen      :: !Int             -- ^ Monotonic id of the newest quick-open walk.
+  , edReading       :: !Reading.Library
   , edNavBack       :: !(Seq NavStop)   -- ^ Locations to go back to (Alt+Left), most recent first (bounded by 'pushHist').
   , edNavFwd        :: !(Seq NavStop)   -- ^ Locations undone by Go Back (Alt+Right re-visits them).
   , edFindHist      :: !(Seq Text)      -- ^ Previous search terms, newest first (Up in the Find field recalls them).
@@ -1363,6 +1368,7 @@ newEditor size cfg = Editor
   , edSearchCase    = False
   , edSearchWord    = False
   , edQuit          = False
+  , edSaving        = Nothing
   , edQuitting      = False
   , edDiscard       = False
   , edPendingClose  = False
@@ -1400,12 +1406,13 @@ newEditor size cfg = Editor
   , edSaveAsTarget  = Nothing
   , edDeleteTargets = []
   , edPendingJump   = Nothing
-  , edPendingDoc    = Nothing
+  , edPendingOrdinal = 0, edPendingDoc    = Nothing
   , edDefPick       = Nothing
   , edDefGen        = 0
   , edWindowTrail   = Seq.empty, edPickerOrigin = FEdit
   , edQuickOpen     = Nothing
   , edQuickGen      = 0
+  , edReading       = Reading.empty
   , edNavBack       = Seq.empty
   , edNavFwd        = Seq.empty
   , edFindHist      = Seq.empty
@@ -2663,7 +2670,12 @@ fileOpStoppable ed = maybe False (not . forCancelling) (edFileOp ed)
 -- through 'hintLayout'.
 hintItems :: Editor -> [Hint]
 hintItems ed =
-  let items = surfaceHints ed
+  let items = case (edFocus ed, readerCommands ed, surfaceHints ed) of
+        (FEdit, cs@(_:_), hs@(first:more)) ->
+          let marks = [Hint (Cmd.shortcut c) (Cmd.hint c) (Just (Cmd.key c)) | c <- cs
+                      , Cmd.action c `elem` [MAToggleMark,MANextMark]]
+          in if isJust (edImage ed) then hs ++ marks else first : marks ++ more
+        (_,_,hs) -> hs
   in case edSearch ed of
        Just ss | edFocus ed == FEdit, ssTotal ss > 0, isNothing (edQuickLook ed)
                , isNothing (edInline ed) ->
@@ -2758,6 +2770,9 @@ surfaceHints ed
          ++ [ k "Ins" "New" (KInsert noMods) ]
          ++ [ k "F2" "Rename" (KFn 2 noMods) | not multi ]
          ++ [ k "Del" "Delete" (KDelete noMods), menu ]
+  | isJust (edPager ed) =
+      [ k "^G" "GoToLine" (KCtrlChar 'g'), inert "Shift+Up/Down" "Select"
+      , k "^C" "Copy" (KCtrlChar 'c'), close, menu ]
   | pageStripOn ed =
       [ k "PgDn" "Scroll" (KPageDown noMods), k "]" "NextPage" (KChar ']'), inert "+-" "Zoom"
       , k "W" "FitPage" (KChar 'w'), k "S" (if selTool then "Zoom" else "Select") (KChar 's') ]
@@ -2828,9 +2843,9 @@ surfaceHints ed
         [ k "E" "Edit" (KChar 'e') | imageEditable ed ] ++
         [ k "a" (picViewHint ed idoc) (KChar 'a'), k "^C" "CopyImage" (KCtrlChar 'c') ] ++
         [ save | edModified ed ] ++
-        [ open, close, quit, menu ]
+        [ open, close, quit, menu, inert "+-" "Zoom", k "0" "Fit" (KChar '0') ]
       Just idoc ->
-        [ k "a" (picViewHint ed idoc) (KChar 'a'), open, close
+        [ k "a" (picViewHint ed idoc) (KChar 'a'), inert "+-" "Zoom", k "0" "Fit" (KChar '0'), open, close
         , k "^PgUp" "PrevFile" (KPageUp noMods { modCtrl = True }), quit, menu ]
       Nothing -> case edCsv ed of
         -- a read-only table (a read-only file, the table @cmd | cmedit -@
@@ -3415,6 +3430,7 @@ data Effect
   | EffXferDropCheck ![String] !FilePath
     -- ^ A paste of absolute paths in the folder view: if none exists here,
     --   offer to upload them into the folder ('xferDropOffer').
+  | EffStopSearch !Int
   | EffStartSearch !SearchReq -- ^ Kick off a background workspace search (driver streams results back).
   | EffFindDefs !DefReq    -- ^ Kick off a background go-to-definition scan (driver streams sites back via 'defFound'/'defDone').
   | EffStopQuick
@@ -4123,6 +4139,51 @@ maxNavStops = 100
 navFarLines :: Int
 navFarLines = 20
 
+readerCommands :: Editor -> [Cmd.Command]
+readerCommands ed
+  | editingImage ed || isJust (edDirView ed) = []
+  | otherwise = marks ++ zoom
+  where
+    reader = isJust (edPager ed) || isJust (edImage ed) || isJust (edPdf ed) || isJust (edRtf ed)
+    marks | reader, Just path <- edPath ed, not (isPseudoPath path) = Cmd.marks
+          | otherwise = []
+    zoom | isJust (edImage ed) = Cmd.zoom ++ [Cmd.width]
+         | pageViewOn ed = Cmd.zoom
+         | otherwise = []
+
+-- Locations use source units and a small offset inside the unit. Searching
+-- paragraph starts is logarithmic even on book-length documents.
+readingPlace :: Editor -> Maybe Reading.Place
+readingPlace ed
+  | pageViewOn ed, Just pv <- edPageView ed =
+      Just $! if pageStripOn ed
+        then Reading.Strip (pvAnchor pv) (fixed (pvOff pv)) (fixed (pvZoom pv)) (fixed (pvPanX pv))
+        else Reading.Page (pvPage pv)
+  | Just pd <- edPdf ed =
+      let page = Pdf.pdfCurrentPage pd
+      in Just $! Reading.PdfText page (pdTop pd - Pdf.pdfPageLine page pd)
+  | Just rd <- edRtf ed, Just (_,_,_,starts) <- rdCache rd =
+      let top = rdTop rd
+          findPar !lo !hi
+            | lo + 1 >= hi = lo
+            | otherwise = let mid = (lo+hi) `div` 2 in
+                if Seq.index starts mid <= top then findPar mid hi else findPar lo mid
+          i = findPar 0 (Seq.length starts)
+      in Just $! Reading.Paragraph (i+1) (top - fromMaybe 0 (Seq.lookup i starts))
+  | Just pg <- edPager ed = Just $! Reading.LogLine (pgCursor pg) (pgTop pg) (pgLeft pg)
+  | Just im <- edImage ed =
+      let (w,h) = imageDims im
+          (x,y,a,b) = imageCrop im
+      in Just $! Reading.Picture w h x y a b
+  | otherwise = Nothing
+  where fixed x = round (x * 1000000)
+
+rememberReading :: Editor -> Editor
+rememberReading ed
+  | Just p <- edPath ed, not (isPseudoPath p), Just loc <- readingPlace ed =
+      ed { edReading = Reading.remember p loc (edReading ed) }
+  | otherwise = ed
+
 currentStop :: Editor -> NavStop
 currentStop ed = case edDirView ed of
   Just dv ->
@@ -4141,7 +4202,7 @@ currentStop ed = case edDirView ed of
       | Just v <- edCsv ed, isNothing (edSheets ed) =
           NavTable (Csv.csvCurRow v) (Csv.csvCurCol v) (Csv.csvTop v) (Csv.csvLeft v) (Csv.csvSelAnchor v)
       | isJust (edImage ed) || isJust (edPdf ed) || isJust (edRtf ed)
-        || isJust (edPager ed) || isJust (edSheets ed) = NavReader
+        || isJust (edPager ed) || isJust (edSheets ed) = let !loc = readingPlace ed in NavReader loc
       | otherwise = NavText
     -- (a copy, so a stop never pins the listing it was taken from)
     forceStr str = let !c = foldr seq () str in c `seq` str

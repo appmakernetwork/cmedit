@@ -301,11 +301,16 @@ clickTests check = do
     (inertSame "Tool" editing && apTool (edAnnoPrefs (fst (clickHint "Tool" editing))) == apTool (edAnnoPrefs editing))
   check "click: [] Size does nothing" (inertSame "Size" editing && apSize (edAnnoPrefs (fst (clickHint "Size" editing))) == apSize (edAnnoPrefs editing))
   -- A blank part of the row presses nothing either.
-  let lo = computeLayout kittyEd
-      blank = loCols lo - 1
+  let wide = kittyEd { edSize = (24,160) }
+      wideLo = computeLayout wide
+      blank = loCols wideLo - 1
+      lo = computeLayout kittyEd
+  check "click: a wide reader bar offers a working bookmark button"
+    (edStatus (fst (clickHint "Mark" wide)) == "Bookmark added")
   check "click: the empty end of the row presses nothing"
-    (isNothing (hintPressAt kittyEd (MouseEvent MBLeft blank (loHintRow lo) True False noMods 1 Nothing))
-       && fingerprint (feed kittyEd [pressAt (loHintRow lo) blank, releaseAt (loHintRow lo) blank]) == fingerprint kittyEd)
+    (last (hintRow wide) == ' '
+       && isNothing (hintPressAt wide (MouseEvent MBLeft blank (loHintRow wideLo) True False noMods 1 Nothing))
+       && fingerprint (feed wide [pressAt (loHintRow wideLo) blank, releaseAt (loHintRow wideLo) blank]) == fingerprint wide)
   check "click: a right press or a release presses nothing"
     (isNothing (hintPressAt kittyEd (MouseEvent MBRight (hintCol kittyEd "Close") (loHintRow lo) True False noMods 1 Nothing))
        && isNothing (hintPressAt kittyEd (MouseEvent MBLeft (hintCol kittyEd "Close") (loHintRow lo) False False noMods 1 Nothing)))

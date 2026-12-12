@@ -98,6 +98,9 @@ import Cmedit.Definition (DefReq(..))
 import qualified Cmedit.Definition as D
 import Cmedit.Deflate (zlibCompressFast)
 import Cmedit.Editor
+import Cmedit.ReadingFile
+import Cmedit.WorkspaceJobs
+import Cmedit.EditorSave (Written, finishBatch)
 import Cmedit.GitStatus (GitResult(..), GitMarks(..), gitStatusWith, findGit)
 import Cmedit.InlineEdit (InlineCommit(..), RenameCheck(..), renameCheck)
 import Cmedit.TermTypes (ProcSnapshot, ShellMark(..))
@@ -194,6 +197,7 @@ import Cmedit.VtImage (GfxPiece(..), VtImg(..), VtPlace(..), cropScale, drawnPla
 import qualified Data.Array as A
 import Cmedit.TextBuffer
 import Cmedit.Types
+import qualified Cmedit.Reading as Reading
 
 -- | Run the editor: open any named files, then loop until the user quits.
 -- @cfgWarns@ are problems found in the user's config file, surfaced on the
@@ -343,15 +347,13 @@ runTui cfg cfgWarns files readOnly statsOnExit restoreFlag = do
     -- result arrives as an SMLintAvail message). The root, when a workspace
     -- folder was opened, lets node-local tools in node_modules/.bin be found.
     forkDetectLinters drv False (explorerRoot ed0Px)
-    -- Find the installed fonts (SVG text, later PDF pages) off the main
-    -- thread; a parse that needs them waits for this, never the UI.
-    startFontDiscovery (vdrFonts vecDrv) (atomically (writeTQueue searchQ SMFontsReady))
-
     bracket_
       (enterScreen ed0)
       (leaveScreen `finally` cleanupGfxLocal drv)
       ((do fillPagerNow drv editorRef      -- a paged file named on the command line
            renderNow drv editorRef prevRef titleRef
+           -- Discovery competes with the first frame for IO and CPU.
+           startFontDiscovery (vdrFonts vecDrv) (atomically (writeTQueue searchQ SMFontsReady))
            -- on the way out, with the screen still live: a move or copy is
            -- told to stop first so it winds down while a transfer's cancel
            -- is written and acknowledged (both bounded; 'stopFileOp' then
@@ -367,6 +369,7 @@ runTui cfg cfgWarns files readOnly statsOnExit restoreFlag = do
                       closeAllTerms termDrv
                       edF <- readIORef editorRef
                       saveRecentFile (recentsForPersist edF)
+                      saveReading (edReading (rememberReading edF))
                       stamp <- persistSession edF
                       saveHistoryFile (toList (edFindHist edF))
                                       (toList (edReplHist edF))
@@ -522,6 +525,7 @@ runGui cfg cfgWarns files readOnly statsOnExit restoreFlag = do
                         closeAllTerms termDrv
                         edF <- readIORef editorRef
                         saveRecentFile (recentsForPersist edF)
+                        saveReading (edReading (rememberReading edF))
                         stamp <- persistSession edF
                         saveHistoryFile (toList (edFindHist edF))
                                         (toList (edReplHist edF))
@@ -568,11 +572,12 @@ guiReaderLoop cellPx winPxRef exposeRef clickRef q = go
 buildInitialEditor :: Config -> [RecentEntry] -> (Int, Int) -> [FilePath] -> Bool
                    -> Maybe Bool -> IO Editor
 buildInitialEditor cfg recents size args readOnly restoreReq = do
+  library <- loadReading
   tagged <- mapM (\a -> (,) a <$> doesDirectoryExist a) args
   let dirs  = [ a | (a, True)  <- tagged ]
       files = [ a | (a, False) <- tagged ]
       base0 = (newEditor size cfg) { edStatus = "Welcome to CMeDit \x2014 press F1 for help"
-                                   , edRecent = recents }
+                                   , edRecent = recents, edReading = library }
   base1 <- case restoreReq of
              Nothing       -> pure base0
              Just explicit -> restoreSession explicit base0
@@ -1566,7 +1571,7 @@ bump f drv = modifyIORef' (f (drvStats drv)) (+ 1)
 
 -- | Kinds of background work the driver supervises. At most one of each runs;
 -- the input reader and the main loop are deliberately not in this list.
-data JobKind = JSearch | JDefs | JQuickOpen | JLoad | JReplace | JJournal
+data JobKind = JSaveAll | JSearch | JDefs | JQuickOpen | JLoad | JReplace | JJournal
              | JSvgParse   -- ^ An SVG document → scene (with its font and image loads).
              | JVecCells   -- ^ A vector picture's cell-resolution raster.
              | JVecGfx     -- ^ A vector picture's pixel-overlay raster.
@@ -1806,6 +1811,9 @@ coalesceHover []       = []
 -- A message from a background search/replace worker to the main loop.
 data SearchMsg
   = SMFile     !Int !FileResult   -- ^ gen, one file's disk matches.
+  | SMSaveProgress !Int
+  | SMSaveDone ![Written] !(Maybe String)
+  | SMSearchError !Int !String
   | SMProgress !Int !Int          -- ^ gen, files scanned so far.
   | SMDone     !Int !Bool         -- ^ gen, whether the global cap was hit.
   | SMReplaceDone !Int            -- ^ total occurrences replaced (open + on-disk).
@@ -1815,6 +1823,7 @@ data SearchMsg
   | SMDefFile  !Int !FileResult   -- ^ def-gen, one file's definition sites.
   | SMDefDone  !Int               -- ^ def-gen, the definition scan finished.
   | SMQuickFiles !Int ![FilePath] -- ^ quick-gen, a batch of workspace-relative file paths.
+  | SMQuickError !Int !String
   | SMQuickDone  !Int !Bool             -- ^ quick-gen, the quick-open walk finished.
   | SMLint       !Int !FilePath ![Diag]  -- ^ lint-gen, one file's diagnostics (empty list clears old squiggles).
   | SMLintAvail  !LintAvail       -- ^ detected linter availability (from the startup / on-demand probe).
@@ -2391,6 +2400,14 @@ eventLoop editorRef prevRef titleRef q drv _src = do
         modifyIORef' editorRef (\e -> foldl (\acc tid -> termPaused tid Nothing acc) e gone)
 
     handleSearchMsg msg = case msg of
+      SMSaveProgress n -> modifyIORef' editorRef (\e -> e { edSaving = fmap (\(_,total) -> (n,total)) (edSaving e) })
+      SMSaveDone written failure -> do
+        e <- readIORef editorRef
+        let (saved, effects) = finishBatch written failure e
+            (next, more) = if null written then (saved, []) else rerunOnSave saved
+        unless (null written) $ modifyIORef' (drvGit drv) (\g -> g { gdBump = gdBump g + 1 })
+        performEffects drv (effects ++ more) next >>= writeIORef editorRef
+      SMSearchError gen err -> modifyIORef' editorRef (searchFailed gen err)
       SMFile gen fr     -> modifyIORef' editorRef (searchFileFound gen fr)
       SMProgress gen n  -> modifyIORef' editorRef (searchProgress gen n)
       SMDone gen trunc  -> do
@@ -2404,6 +2421,7 @@ eventLoop editorRef prevRef titleRef q drv _src = do
       SMDefFile gen fr  -> modifyIORef' editorRef (defFound gen fr)
       SMDefDone gen     -> modifyIORef' editorRef (defDone gen)
       SMQuickFiles gen ps -> modifyIORef' editorRef (quickFilesFound gen (map T.pack ps))
+      SMQuickError gen err -> modifyIORef' editorRef (quickFailed gen err)
       SMQuickDone gen capped -> modifyIORef' editorRef (finishQuick gen capped)
       -- Staged Replace All: apply the replacement to each file that was read,
       -- then reveal the now-dirty documents in the explorer.
@@ -3204,6 +3222,8 @@ dragScrollUs = 150000
 
 isFileOpMsg :: SearchMsg -> Bool
 isFileOpMsg m = case m of
+  SMSaveProgress {} -> True
+  SMSaveDone {} -> True
   SMFileOpProgress {} -> True
   SMFileOpDone {} -> True
   _ -> False
@@ -4073,17 +4093,28 @@ perform drv eff ed = case eff of
     when (isNothing (drvGui drv)) (emit (char7 '\BEL') >> hFlush stdout)
     pure ed
 
-  -- Kick off a workspace search: canonicalise the root, seed the panel with the
-  -- open documents' in-memory matches (so unsaved edits are searched too), then
-  -- fork the disk walker which streams the rest back over the search queue.
+  -- One supervised job streams open buffers first, then the tree.
+  -- Both phases use the same generation and cancellation boundary.
+  EffStopSearch gen -> do
+    atomically (writeTVar (drvSearchGen drv) gen)
+    cancelJob drv JSearch
+    pure ed
   EffStartSearch req -> do
     canonRoot <- canonicalizeSafe (sqRoot req)
     let req' = req { sqRoot = canonRoot }
-        seed = searchOpenDocs canonRoot req' ed
-        ed1  = searchSeed (sqGen req) canonRoot seed ed
-    atomically (writeTVar (drvSearchGen drv) (sqGen req))
-    startJob drv JSearch (runWalker (drvSearchQ drv) (drvSearchGen drv) req')
-    pure ed1
+        gen = sqGen req
+        q = drvSearchQ drv
+        alive = (gen ==) <$> readTVarIO (drvSearchGen drv)
+        post msg = atomically (writeTQueue q msg)
+    atomically (writeTVar (drvSearchGen drv) gen)
+    startJob drv JSearch $ do
+      outcome <- trySync $ do
+        capped <- streamOpen alive (post . SMFile gen) (searchOpenDocs canonRoot req' ed)
+        if capped then post (SMDone gen True) else runWalker q (drvSearchGen drv) req'
+      case outcome of
+        Left err -> post (SMSearchError gen (show err))
+        Right () -> pure ()
+    pure (searchSeed gen canonRoot [] ed)
 
   -- Start a quick-open walk: canonicalise the root, seed the recents-first
   -- ordering, then stream the tree's files back in batches.
@@ -4094,7 +4125,12 @@ perform drv eff ed = case eff of
   EffQuickOpen gen root -> do
     canonRoot <- canonicalizeSafe root
     atomically (writeTVar (drvQuickGen drv) gen)
-    startJob drv JQuickOpen (runQuickWalker (drvSearchQ drv) (drvQuickGen drv) gen canonRoot)
+    let post msg = atomically (writeTQueue (drvSearchQ drv) msg)
+    startJob drv JQuickOpen $ do
+      r <- trySync (runQuickWalker (post . SMQuickFiles gen) (post . SMQuickDone gen) (drvQuickGen drv) gen canonRoot)
+      case r of
+        Left err -> post (SMQuickError gen (show err))
+        Right () -> pure ()
     pure (quickOpenSeed gen canonRoot ed)
 
   -- Kick off a background go-to-definition scan (the pure layer has already
@@ -4135,17 +4171,17 @@ perform drv eff ed = case eff of
     pure (beginLoading "Replace All" ed)
 
   -- Save every open document that has unsaved changes (File ▸ Save All).
+  EffSaveAll | isJust (edSaving ed) || isJust (edFileOp ed) ->
+    pure (setError "Wait for the current file operation to finish" ed)
   EffSaveAll -> do
-    let edFixed = applySaveFixupsAll ed
-    results <- forM (modifiedDocsToSave edFixed) $ \(p, enc, le, fin, buf) -> do
-      r <- saveFile p enc le fin buf
-      pure (p, fmap (\(_, mt) -> (mt, buf)) r)
-    let ok = [ (p, snap) | (p, Right snap) <- results ]
-        (edSaved, effs) = savedBuffers ok edFixed
-        (edRerun, effs2) = if null ok then (edSaved, []) else rerunOnSave edSaved
-    case [ (p, err) | (p, Left err) <- results ] of
-      (p, err) : _ -> pure (setError ("Could not save " ++ p ++ ": " ++ err) edRerun)
-      [] -> performEffects drv (effs ++ effs2) edRerun   -- effs includes EffLintNow
+    let !total = length (saveAllDocs ed)
+        post msg = atomically (writeTQueue (drvSearchQ drv) msg)
+    startJob drv JSaveAll $ do
+      result <- trySync (writeBatch (post . SMSaveProgress) ed)
+      case result of
+        Right (written, err) -> post (SMSaveDone written err)
+        Left err -> post (SMSaveDone [] (Just (show err)))
+    pure ed { edSaving = Just (0,total) }
 
   -- Write the user config file (from the Settings dialog), preserving the
   -- user's comments/layout. Any IO failure (e.g. a read-only config dir) turns
@@ -4567,7 +4603,7 @@ dirUpkeep drv editorRef = do
                        (cw, ch) = grCellPx g
                        bw = grIconW g * cw; bh = grIconH g * ch
                    in [ (dePath e, fromMaybe (-1) (deSize e), bw, bh)
-                      | e <- take (3 * grCols g * grRows g) (drop (dvTop dv * grCols g) (foldr (:) [] (dvShown dv))) ]
+                      | e <- foldr (:) [] (Seq.take (3 * grCols g * grRows g) (Seq.drop (dvTop dv * grCols g) (dvShown dv))) ]
         Nothing -> []
   forM_ (M.toList slots) $ \(slot, k) -> when (k `notElem` showing) $ do
     cancelJob drv (JDirThumb slot)
@@ -5541,16 +5577,6 @@ vecGfxTarget caps ed = do
       fit@(_, _, _, _, pxW, pxH) = gfxFitVector (gkKind key) cellPx (gkGeom key) (cw, ch)
   pure (key, VecKey (vdSceneId vd) (gkCrop key) pxW pxH, sc, fit)
 
--- | 'try' for the work a job does, letting asynchronous exceptions through:
--- a job killed by a newer one must die, not post a failure for a request
--- nobody is waiting on.
-trySync :: IO a -> IO (Either SomeException a)
-trySync act = do
-  r <- try act
-  case r of
-    Left e | Just (_ :: SomeAsyncException) <- fromException e -> throwIO e
-    _ -> pure r
-
 -- | Parse an SVG off the event-loop thread: the pure pre-pass lists the
 -- fonts and external images the document needs, they are loaded (fonts
 -- through the provider's bounded cache, waiting up to 3 s for the startup
@@ -6111,6 +6137,7 @@ isRegularFile path = do
 -- resize.
 fillPagerNow :: Drv -> IORef Editor -> IO ()
 fillPagerNow _drv ref = do
+  modifyIORef' ref resumeReading
   ed <- readIORef ref
   case pagerFillRequest ed of
     Nothing -> pure ()
@@ -7342,47 +7369,6 @@ runDefWalker q genRef req = runScan ScanSpec
   }
   where gen = dfGen req
 
--- | The quick-open walk: enumerate every regular file under the root (the
--- same pruning as the search walker — dot/heavy dirs, symlinks — but no file
--- reads at all), streaming workspace-relative paths in batches so the picker
--- fills as the walk runs. Bails when a newer walk supersedes it, and stops at
--- 'Q.maxQuickFiles'.
-runQuickWalker :: TQueue SearchMsg -> TVar Int -> Int -> FilePath -> IO ()
-runQuickWalker q genRef gen root = do
-  batchRef <- newIORef ([] :: [FilePath], 0 :: Int)
-  countRef <- newIORef (0 :: Int)
-  let alive = (gen ==) <$> readTVarIO genRef
-      flush = do
-        (b, _) <- atomicModifyIORef' batchRef (\s -> (([], 0), s))
-        unless (null b) $ do
-          ok <- alive
-          when ok $ atomically (writeTQueue q (SMQuickFiles gen (reverse b)))
-      push rel = do
-        modifyIORef' countRef (+ 1)
-        n <- atomicModifyIORef' batchRef (\(b, k) -> ((rel : b, k + 1), k + 1))
-        when (n >= 400) flush
-      walk dir = do
-        ok <- alive
-        cnt <- readIORef countRef
-        when (ok && cnt < Q.maxQuickFiles) $ do
-          names <- listDirNames dir
-          forM_ names $ \name -> do
-            keep <- alive
-            c <- readIORef countRef
-            when (keep && c < Q.maxQuickFiles) $ do
-              let path = dir </> name
-              mst <- statEntry path
-              case mst of
-                Nothing              -> pure ()
-                Just EntryOther      -> pure ()   -- symlinks and specials: skip
-                Just EntryDir        -> unless (S.dirPruned [] name) (walk path)
-                Just (EntryFile _)   -> push (makeRelative root path)
-  walk root
-  flush
-  ok <- alive
-  count <- readIORef countRef
-  when ok $ atomically (writeTQueue q (SMQuickDone gen (count >= Q.maxQuickFiles)))
-
 -- | What a tree scan needs: where to walk, what to skip, how to match a file's
 -- lines (per path, so the definition scan can pick a matcher by language), and
 -- where results go. Emission callbacks are only invoked while 'scAlive'.
@@ -7545,18 +7531,13 @@ runScan spec = do
     trunc <- readIORef truncRef
     scDone spec n trunc
 
--- Directory entry names, sorted; unreadable directories yield nothing.
-listDirNames :: FilePath -> IO [FilePath]
-listDirNames dir = do
-  r <- try (listDirectory dir) :: IO (Either SomeException [FilePath])
-  pure (either (const []) sort r)
-
 ------------------------------------------------------------------------------
 -- Rendering
 
 renderNow :: Drv -> IORef Editor -> IORef (Maybe Screen) -> IORef String -> IO ()
 renderNow drv editorRef prevRef titleRef = do
   tStart <- getMonotonicTime
+  modifyIORef' editorRef resumeReading
   vectorUpkeep drv editorRef
   imageUpkeep drv editorRef
   dirUpkeep drv editorRef

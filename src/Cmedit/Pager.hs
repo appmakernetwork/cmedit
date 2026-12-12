@@ -27,7 +27,7 @@ module Cmedit.Pager
   , pagerStride
   , maxPagerLine
     -- * Reading the view
-  , pagerLine
+  , pagerLine, pagerRange, pagerSelection
   , pagerHasLine
   , pagerNeedsFill
   , pagerFilled
@@ -92,6 +92,7 @@ data PagerDoc = PagerDoc
   , pgEol     :: !LineEnding
   , pgEnc     :: !Encoding
   , pgTop     :: !Int                -- ^ First visible line (0-based).
+  , pgAnchor  :: !(Maybe Int)        -- ^ Line selection, bounded to the decoded window.
   , pgCursor  :: !Int                -- ^ Cursor line; the view has no column.
   , pgLeft    :: !Int                -- ^ Horizontal scroll, in display columns.
   , pgWinFrom :: !Int                -- ^ First line held in 'pgWindow'.
@@ -108,7 +109,7 @@ mkPagerDoc path size nLines offsets eol enc = PagerDoc
   , pgEol = eol
   , pgEnc = enc
   , pgTop = 0
-  , pgCursor = 0
+  , pgAnchor = Nothing, pgCursor = 0
   , pgLeft = 0
   , pgWinFrom = 0
   , pgWindow = Seq.empty
@@ -127,6 +128,19 @@ pagerLine :: PagerDoc -> Int -> Maybe Text
 pagerLine pg n
   | n < pgWinFrom pg = Nothing
   | otherwise        = Seq.lookup (n - pgWinFrom pg) (pgWindow pg)
+
+pagerRange :: PagerDoc -> (Int,Int)
+pagerRange pg =
+  let cur = pgCursor pg
+      anchor = maybe cur id (pgAnchor pg)
+  in (min cur anchor,max cur anchor)
+
+-- Never pull additional pages into memory just to service a copy.
+pagerSelection :: PagerDoc -> Maybe Text
+pagerSelection pg =
+  let (lo,hi) = pagerRange pg
+  in if hi-lo >= 128 then Nothing
+     else T.intercalate "\n" <$> mapM (pagerLine pg) [lo..hi]
 
 pagerHasLine :: PagerDoc -> Int -> Bool
 pagerHasLine pg n = maybe False (const True) (pagerLine pg n)
@@ -166,11 +180,11 @@ pagerScroll :: Int -> Int -> PagerDoc -> PagerDoc
 pagerScroll height delta pg =
   let top' = max 0 (min (max 0 (pgLineCount pg - 1)) (pgTop pg + delta))
       cur' = max top' (min (top' + max 1 height - 1) (pgCursor pg))
-  in pg { pgTop = top', pgCursor = clampLine pg cur' }
+  in pg { pgTop = top', pgAnchor = Nothing, pgCursor = clampLine pg cur' }
 
 -- | Move the cursor to a line, scrolling to keep it visible.
 pagerMoveTo :: Int -> Int -> PagerDoc -> PagerDoc
-pagerMoveTo height n pg = pagerEnsureVisible height pg { pgCursor = clampLine pg n }
+pagerMoveTo height n pg = pagerEnsureVisible height pg { pgAnchor = Nothing, pgCursor = clampLine pg n }
 
 pagerMoveBy :: Int -> Int -> PagerDoc -> PagerDoc
 pagerMoveBy height d pg = pagerMoveTo height (pgCursor pg + d) pg

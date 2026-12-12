@@ -94,6 +94,9 @@ import Cmedit.TextBuffer
 import Cmedit.Width
 import Cmedit.Input
 import Cmedit.Editor
+import qualified Cmedit.EditorSave as Save
+import qualified Cmedit.Reading as Reading
+import qualified Cmedit.EditorDoc as ED
 import Cmedit.ConfigFile
   ( parseConfigText, updateConfigText, RecentEntry(..), parseRecentText
   , renderRecentText, parseHistoryText, renderHistoryText
@@ -2972,6 +2975,22 @@ main = do
       (fmap Pdf.pdfCurrentPage (edPdf edNext)) (Just 2)
     checkEq "pdf [ turns back in the editor"
       (fmap Pdf.pdfCurrentPage (edPdf edBack)) (Just 1)
+    let marked = feed edNext [KFn 2 noMods]
+        returned = feed marked [KHome noMods, KFn 2 shiftOnly]
+        stored = Reading.decode (Reading.encode (edReading (rememberReading marked)))
+        resumed = resumeReading edPdfDoc { edReading = stored }
+    checkEq "bookmark returns to the same PDF position" (readingPlace returned) (readingPlace edNext)
+    checkEq "reading file restores the PDF on first visit" (readingPlace resumed) (readingPlace edNext)
+    checkEq "restoring a position is one-shot"
+      (readingPlace (resumeReading (feed resumed [KHome noMods]))) (readingPlace edPdfDoc)
+    check "toggling the same bookmark removes it"
+      (Seq.null (Reading.bookmarks (edReading (feed marked [KFn 2 noMods]))))
+    check "reader history and bookmarks are structurally bounded"
+      (let insert lib n = fst (Reading.toggle (show n) (Reading.Page n) (Reading.remember (show n) (Reading.Page n) lib))
+           lib = foldl' insert Reading.empty [1..400]
+       in Seq.length (Reading.positions lib) == 100 && Seq.length (Reading.bookmarks lib) == 256)
+    check "malformed or negative reading coordinates are ignored"
+      (Reading.decode (T.pack "CMeDit reading 1\nPEntry \"file\" (Page (-1))\nBbroken") == Reading.empty)
     -- Go To is worded and read as pages here, not lines.
     let edGoTo = fst (update (KCtrlChar 'g') edPdfDoc)
     checkEq "pdf Ctrl+G opens Go to Page"
@@ -6336,6 +6355,15 @@ main = do
   check "huge csv: typing at the end sets modified" (edModified edHE1)
   check "huge csv: undo clears modified exactly" (not (edModified edHE2))
 
+  let window = Pg.pagerFilled 0 (Seq.fromList (map T.pack ["first","second","third"]))
+                 (Pg.mkPagerDoc "/w/read.log" 100 3 [0] LF Utf8)
+      view = ED.pagerLoaded window ed0
+      range = fst (update (KArrow DDown shiftOnly) view)
+      copied = fst (update (KCtrlChar 'c') range)
+  checkEq "Shift+Down selects and copies two loaded log lines" (edClipboard copied) (T.pack "first\nsecond")
+  check "pager selection never copies an incomplete window"
+    (Pg.pagerSelection window { pgAnchor = Just 5 } == Nothing)
+  check "Esc clears pager selection" (maybe False ((== Nothing) . pgAnchor) (edPager (fst (update KEsc range))))
   -- CSV row rendering with wide (2-cell) glyphs -------------------------------
   -- Regression for cali_gyms.csv row 17 (Description "\x2728The Portal\x2728…"):
   -- the CSV row draw path was string-indexed, so a wide-glyph char consumed
@@ -6970,6 +6998,11 @@ main = do
   let changed = fst (update (KChar 's') edDoneS)
   check "changing a query blocks replacement of old paths"
     (maybe False S.staleResults (edSearch changed) && null (snd (runReplaceAll changed)))
+  let cancelledSearch = edGot { edSearch = fmap (\ss -> ss { ssFind = S.mkField T.empty }) (edSearch edGot) }
+      (stopped, stops) = update KEnter cancelledSearch
+  check "clearing a running search stops the worker and rejects its late hits"
+    (any (\case EffStopSearch n -> n > gen1; _ -> False) stops &&
+      maybe False (Seq.null . ssResults) (edSearch (searchFileFound gen1 fr1 stopped)))
   check "streaming results cannot be replaced mid-walk" (null (snd (runReplaceAll edGot)))
   check "editing only replacement text keeps results valid"
     (maybe False (\ss -> not (S.staleResults ss { ssReplace = S.mkField (T.pack "new") })) (edSearch edDoneS))
@@ -7155,6 +7188,23 @@ main = do
   check "successful Save All resets the grid baseline and undo dirties it"
     (not (edModified back) && fmap isModified (edCsv back) == Just False
       && edModified (fst (update (KCtrlChar 'z') back)))
+  let pending = edited { edSaving = Just (0,1) }
+      later = fst (update (KChar 'Y') pending)
+      ack = Save.Written "/proj/u.csv" (Save.revision (ED.captureDoc edited)) (Just (mt 100))
+              (fromText (T.pack "X,b\nc,d")) False True
+      finished = fst (Save.finishBatch [ack] Nothing later)
+      parkedLater = fst (update (KCtrlChar 'n') later)
+      finishedLater = switchToFile 0 (fst (Save.finishBatch [ack] Nothing parkedLater))
+  check "background Save All leaves edits made after dispatch dirty"
+    (edModified finished && fmap currentCellText (edCsv finished) == Just (T.pack "Y")
+      && edSaving finished == Nothing)
+  check "late completion preserves newer edits in a parked table"
+    (edModified finishedLater && fmap currentCellText (edCsv finishedLater) == Just (T.pack "Y"))
+  check "second save cannot overtake a background write"
+    (null (snd (update (KCtrlChar 's') pending)))
+  check "failure during bulk quit leaves dirty files open"
+    (let e = fst (Save.finishBatch [] (Just "test failure") pending { edQuitting = True })
+     in not (edQuit e || edQuitting e) && edModified e && isJust' (edDialog e))
   check "a clean .csv in the table view is not modified"
         (not (edModified edCleanTab) && fmap isModified (edCsv edCleanTab) == Just False)
 
@@ -8126,7 +8176,12 @@ main = do
     -- Save All fixes background documents too (with their own undo step).
     let dirtyDoc = edD { edPath = Just "/tmp/a.txt", edModified = True }
         edMulti = (fst (update (KCtrlChar 'n') dirtyDoc)) { edConfig = cfgOn }
-        edAllFixed = applySaveFixupsAll edMulti
+        plan d = let (buf,trimmed,final) = Save.prepare cfgOn d
+                 in Save.Written "/tmp/a.txt" (Save.revision d) Nothing buf trimmed final
+        edAllFixed = fst (Save.finishBatch (map plan (edBefore edMulti)) Nothing
+                       edMulti { edSaving = Just (0,1) })
+    check "background trim is an undoable edit"
+      (not (null (edBefore edAllFixed)) && all (not . Seq.null . docUndo) (edBefore edAllFixed))
     check "save-all trims zipper docs"
       (all (\d -> all (\ln -> T.stripEnd ln == ln)
                       [ getLine' i (docBuffer d) | i <- [0 .. lineCount (docBuffer d) - 1] ])
@@ -8173,6 +8228,14 @@ main = do
         narrow = query "a499" (query "a" many)
     check "prefix narrowing includes candidates outside the first 256"
       (qoTotal narrow == 1 && qoTotal (query "a" narrow) == 500)
+    let mixed = map T.pack ["path/Editor.hs","src/EditorEdit.hs","editor/Stuff","Σ/Editor.hs","a_bCd","a.B-c","A/B/a-b"]
+        allFiles = Q.qoAddFiles mixed (Q.newQuickOpen 1 "/" [] [])
+    forM_ ["edi","ed","e","a","ab","Σ","B","no"] $ \q -> do
+      let term = T.pack q
+          scored = Q.qoMatches (Q.qoEditField (const (S.mkField term)) allFiles)
+          ref = [ (s,p,ps) | p <- mixed, Just (s,ps) <- [Q.fuzzyMatch term p] ]
+      check ("cached scores and highlights match the reference " ++ q)
+        (length scored == length ref && all (\x -> x `elem` scored) ref)
     -- Editor wiring: Ctrl+P opens the picker and requests the walk; Enter
     -- opens the selection through EffOpen.
     let edW = (newEditor (24, 80) defaultConfig) { edPath = Just "/w/x.txt" }
@@ -9602,6 +9665,12 @@ main = do
     -- Landing on a workspace hit: go to the unit, then find the term there.
     let edLand = applyPendingDoc
                    edD { edPendingDoc = Just ("/tmp/f.docx", 3, T.pack "beta") }
+    let repeated = Rtf.mkRtfDocFrom (RtfFromContainer (T.pack "DOCX")) Seq.empty T.empty
+                     (Seq.singleton (mkPar "beta and beta"))
+        secondHit = applyPendingDoc (containerDocLoaded "/tmp/repeat.docx" repeated edD)
+                      { edPendingDoc = Just ("/tmp/repeat.docx",1,T.pack "beta"), edPendingOrdinal = 1 }
+    checkEq "workspace landing selects the later occurrence in a unit"
+      (fmap (posCol . fst) (edRtf secondHit >>= Rtf.rtfSelection)) (Just 9)
     checkEq "landing clears the pending jump" (edPendingDoc edLand) Nothing
     checkEq "landing selects the term in that paragraph"
       (maybe T.empty Rtf.rtfSelText (edRtf edLand)) (T.pack "beta")

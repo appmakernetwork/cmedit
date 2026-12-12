@@ -76,12 +76,149 @@ def bulk(s, home):
         assert (home / f"item{i}.txt").read_bytes() == b"Xitem%d\n" % i
 
 
+def wait_page(s, page):
+    # A single frame may span several reads and show multiple pages.
+    # Require both the top row and the page counter on the same screen.
+    def landed(text):
+        rows = text.splitlines()
+        return (len(rows) >= 3 and f"This is page {page} of" in rows[1]
+                and f"Page {page} of" in rows[-2] and "PDF" in rows[-2])
+    wait(s, landed)
+
+
 def readers(s, home):
-    send(s, b"\x1b2", "This is page 1")
-    send(s, b"]", "This is page 2")
+    s.send(b"\x1b2")
+    wait_page(s, 1)
+    s.send(b"]")
+    wait_page(s, 2)
     send(s, b"\x1b3", "[3/3] note.txt")
-    send(s, BACK, "This is page 2")
+    s.send(BACK)
+    wait_page(s, 2)
     send(s, FORWARD, "[3/3] note.txt")
+
+
+def reader_restart():
+    """Round trip a bookmark and a separate last position across processes."""
+    from pty_pdf import make_pdf
+    with tempfile.TemporaryDirectory() as home:
+        Path(home, "book.pdf").write_bytes(make_pdf(5))
+        for attempt in range(2):
+            s = pj.Session(home, ["book.pdf"])
+            try:
+                if attempt == 0:
+                    wait_page(s, 1)
+                    s.send(b"]")
+                    wait_page(s, 2)
+                    send(s, b"\x1bOQ", "Bookmark added")
+                    s.send(b"]")
+                    wait_page(s, 3)
+                else:
+                    wait_page(s, 3)
+                    s.send(b"\x1b[1;2Q")
+                    wait_page(s, 2)
+                    s.send(BACK)
+                    wait_page(s, 3)
+                s.send(b"\x11")
+                assert s.wait_exit() and s.status == 0
+            finally:
+                s.close()
+    print("passed reader restart")
+
+
+def other_readers():
+    """A bookmark survives a restart independently of the last scroll."""
+    from pty_docx import write_docx
+    from PIL import Image
+    import zipfile
+
+    with tempfile.TemporaryDirectory() as h:
+        root = Path(h)
+        lines = ["Line %04d" % i for i in range(150)]
+        write_docx(root / "book.docx", lines)
+        (root / "book.rtf").write_text(r"{\rtf1\ansi " + r"\par ".join(lines) + "}")
+        with zipfile.ZipFile(root / "book.epub", "w") as book:
+            book.writestr("mimetype", "application/epub+zip")
+            book.writestr("META-INF/container.xml",
+                          '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>')
+            book.writestr("book.opf", '<package><manifest><item id="ch" href="c.xhtml" '
+                          'media-type="application/xhtml+xml"/></manifest>'
+                          '<spine><itemref idref="ch"/></spine></package>')
+            book.writestr("c.xhtml", "<html><body>" + "".join(f"<p>{line}</p>" for line in lines)
+                          + "</body></html>")
+        for name in ["book.rtf", "book.docx", "book.epub"]:
+            for attempt in range(2):
+                s = pj.Session(h, [name])
+                try:
+                    if attempt == 0:
+                        wait(s, lambda t: "Line 0000" in t and "Ln 1 of" in t)
+                        send(s, b"\x1b[6~", "Ln 38 of")
+                        send(s, b"\x1bOQ", "Bookmark added")
+                        send(s, b"\x1b[6~", "Ln 75 of")
+                    else:
+                        wait(s, lambda t: "Ln 75 of" in t)
+                        send(s, b"\x1b[1;2Q", "Ln 38 of")
+                    s.send(b"\x11")
+                    assert s.wait_exit() and s.status == 0
+                finally:
+                    s.close()
+
+        Image.new("RGB", (200, 600), "red").save(root / "tall.png")
+        for attempt in range(2):
+            s = pj.Session(h, ["tall.png"])
+            try:
+                wait(s, lambda t: "IMAGE/colour" in t)
+                if attempt == 0:
+                    send(s, b"w", "▀" * 90)
+                    send(s, b"\x1bOQ", "Bookmark added")
+                    s.send(b"0")
+                    wait(s, lambda t: "▀" * 90 not in t)
+                else:
+                    send(s, b"\x1b[1;2Q", "▀" * 90)
+                    s.send(b"0")
+                    wait(s, lambda t: "▀" * 90 not in t)
+                s.send(b"\x11")
+                assert s.wait_exit() and s.status == 0
+            finally:
+                s.close()
+    print("passed RTF, DOCX, EPUB and image bookmarks")
+
+
+def paged_restart():
+    """Generate a 101 MiB text file in 1 MiB chunks, only in benchmark mode."""
+    with tempfile.TemporaryDirectory() as h:
+        block = (b"entry " + b"x" * 1017 + b"\n") * 1024
+        with Path(h, "large.log").open("wb") as f:
+            for _ in range(101):
+                f.write(block)
+        for attempt in range(2):
+            s = pj.Session(h, ["large.log"])
+            try:
+                wait(s, lambda t: "PAGED" in t)
+                if attempt == 0:
+                    send(s, b"\x1b[1;2B", "Ln 2 of")
+                    send(s, b"\x1bOQ", "Bookmark added")
+                    send(s, b"\x1b[1;5F", "Ln 103424 of")
+                else:
+                    wait(s, lambda t: "Ln 103424 of" in t)
+                    send(s, b"\x1b[1;2Q", "Ln 2 of")
+                s.send(b"\x11")
+                assert s.wait_exit() and s.status == 0
+            finally:
+                s.close()
+    print("passed paged restart")
+
+
+def save_race(s, home):
+    """Queue a newer edit in the same input batch as Save All confirmation."""
+    send(s, b"X", "Xbravo")
+    send(s, b"\x1b2Y", "Ysecond")
+    send(s, b"\x10>save all\r", "Save 2 files")
+    send(s, b"\rZ", "YZsecond")
+    wait(s, lambda text: "Newer edits" in text)
+    assert (home / "two.txt").read_bytes() == b"Ysecond\n"
+    s.send(b"\x13")
+    wait(s, lambda t: "Newer edits" not in t and "Saved " in t)
+    assert (home / "two.txt").read_bytes() == b"YZsecond\n"
 
 
 def folder():
@@ -104,9 +241,11 @@ def save_bench(s, home):
     send(s, b"\x10>save all\r", "Save 8 files")
     start = monotonic()
     send(s, b"\r", "Saved 8 files")
-    print("save eight 1 MiB documents %.2f ms" % ((monotonic() - start) * 1000))
+    elapsed = (monotonic() - start) * 1000
+    print("save eight 1 MiB documents %.2f ms" % elapsed)
     for i in range(1, 9):
         assert (home / f"item{i}.txt").read_bytes() == b"Xitem%d\n" % i + b"body0123456789!\n" * 65536
+    return {"save_8_mib_ms": elapsed}
 
 
 def terminal_search():
@@ -123,12 +262,14 @@ def terminal_search():
             s.send(term.TOGGLE)
             start = monotonic()
             send(s, F4 + b"needle\r", "500 results in 1 file")
-            print("search during terminal output %.2f ms" % ((monotonic() - start) * 1000))
+            elapsed = (monotonic() - start) * 1000
+            print("search during terminal output %.2f ms" % elapsed)
             wait(s, lambda t: "tick-79" in t and "500 results" in t)
             s.send(b"\x1b")
             wait(s, lambda t: "SEARCH" not in t)
             s.send(b"\x11")
             assert s.wait_exit()
+            return {"terminal_search_ms": elapsed}
         finally:
             s.close()
 
@@ -140,6 +281,7 @@ def bench(s, home):
             return next(x for x in status.read_text().splitlines() if x.startswith("VmRSS"))
         return "RSS unavailable"
 
+    metrics = {}
     print("initial", rss())
     for _ in range(20):
         send(s, b"\x10", "Go to File")
@@ -156,8 +298,14 @@ def bench(s, home):
             wait(s, lambda t: old not in t.splitlines()[-2] and "/100]" in t.splitlines()[-2])
             samples.append((monotonic() - start) * 1000)
         samples.sort()
+        prefix = "cycle" if name.startswith("cycle") else "last"
+        for key, index in [("p50", count//2), ("p95", count*95//100), ("max", -1)]:
+            metrics[f"{prefix}_{key}_ms"] = samples[index]
         print(name, "p50 %.2f p95 %.2f max %.2f ms" %
               (samples[count//2], samples[count*95//100], samples[-1]), rss())
+    if rss().startswith("VmRSS"):
+        metrics["switch_rss_kib"] = int(rss().split()[1])
+    return metrics
 
 
 def run(scenario, files):
@@ -168,10 +316,11 @@ def run(scenario, files):
         s = pj.Session(h, list(files))
         try:
             wait(s, lambda t: f"[1/{len(files)}]" in t)
-            scenario(s, home)
+            metrics = scenario(s, home)
         finally:
             s.close()
         print("passed", scenario.__name__)
+        return metrics
 
 
 if __name__ == "__main__":
@@ -184,9 +333,13 @@ if __name__ == "__main__":
                **{f"item{i}.txt": b"item%d\n" % i for i in range(2, 10)}})
     from pty_pdf import make_pdf
     run(readers, {"a.csv": b"x,y\n1,2\n", "book.pdf": make_pdf(4), "note.txt": b"body\n"})
+    reader_restart()
+    other_readers()
+    run(save_race, {"one.txt": b"bravo\n", "two.txt": b"second\n"})
     folder()
     print("passed folder")
     if args.bench:
+        paged_restart()
         terminal_search()
         run(save_bench, {f"item{i}.txt": b"item%d\n" % i + b"body0123456789!\n" * 65536
                          for i in range(1, 9)})

@@ -1,6 +1,6 @@
 {-# OPTIONS_GHC -fno-spec-constr -fno-liberate-case #-}
 -- | Document lifecycle: loading, the open-files zipper, view modes
--- (CSV table / image), recents, navigation history, quick open and
+-- (CSV table / image), recents, navigation history and
 -- the save/close/quit flows.
 module Cmedit.EditorDoc where
 
@@ -22,6 +22,7 @@ import Data.Array (Array)
 import Data.Word (Word8)
 
 import Cmedit.Types
+import qualified Cmedit.Reading as Reading
 import Cmedit.TextBuffer
 import Cmedit.Width (colToDisplay, displayToCol, wrapLine)
 import Cmedit.ConfigFile
@@ -589,7 +590,7 @@ windowKey !path !ident = (path, if isJust path then 0 else ident)
 rememberWindow :: Editor -> Editor
 rememberWindow ed =
   let !key = windowKey (edPath ed) (edDocId ed)
-  in ed { edWindowTrail = pushHist maxNavStops key (Seq.filter (/= key) (edWindowTrail ed)) }
+  in (rememberReading ed) { edWindowTrail = pushHist maxNavStops key (Seq.filter (/= key) (edWindowTrail ed)) }
 
 -- | Record when a picture model was last the active document's.
 stampVecUse :: Int -> ImageDoc -> ImageDoc
@@ -705,7 +706,7 @@ noteDiskMtimes stats ed =
 -- (pictures, PDF, DOCX, workbooks, the pager) keep the Revert route.
 autoReloadWant :: Editor -> Maybe FilePath
 autoReloadWant ed = case edPath ed of
-  Just p | cfgAutoReload (edConfig ed), edDiskChanged ed, not (edModified ed)
+  Just p | isNothing (edSaving ed), cfgAutoReload (edConfig ed), edDiskChanged ed, not (edModified ed)
          , isNothing (edLoading ed), reloadableView -> Just p
   _ -> Nothing
   where
@@ -5003,6 +5004,7 @@ quitBulkThreshold = 8
 -- unsaved files one prompt at a time; but for a large batch (> the threshold),
 -- ask once whether to save them all or discard them all.
 quit :: Editor -> (Editor, [Effect])
+quit ed | isJust (edSaving ed) = noEff ed { edStatus = "Save All still running" }
 quit ed0 =
   let ed = clearQuitState ed0   -- start from a clean slate (no stale "discard" marks)
       nUnsaved = length (filter docUnsaved (allOpenDocs ed))
@@ -5091,6 +5093,7 @@ openManual ed0 = case findOpenIndex manualPath ed of
     manualStatus = "Manual \x2014 Ctrl+F searches it, Ctrl+W closes it"
 
 closeFlow :: Editor -> Editor
+closeFlow ed | isJust (edSaving ed) = ed { edStatus = "Save All still running" }
 closeFlow ed
   | edModified ed = openDialog (mkConfirm DKConfirmClose "Unsaved Changes"
                       (T.pack ("Save changes to " ++ maybe "untitled" takeFileName (edPath ed) ++ "?"))
@@ -5111,7 +5114,7 @@ doClose ed0 = case edAfter ed of
     -- A pseudo-path (the manual, the Terminal Activity report) is not a
     -- real file; keep it out of the recents.
     ed = case edPath ed0 of
-      Just p | not (isPseudoPath p) -> recordRecent p (activeCursorPos ed0) ed0
+      Just p | not (isPseudoPath p) -> recordRecent p (activeCursorPos ed0) (rememberReading ed0)
       _ -> ed0
 
 -- | What Save As means in a view that has no buffer: a suggested filename and
@@ -5292,7 +5295,7 @@ openMatch path line col len ed =
 -- The history-free version, used by Alt+Left/Right themselves.
 openMatchRaw :: FilePath -> Int -> Int -> Int -> Editor -> (Editor, [Effect])
 openMatchRaw path line col len ed =
-  let ed0 = ed { edPendingJump = Just (path, line, col, len), edSearchMode = False }
+  let ed0 = ed { edReading = Reading.forgetPending path (edReading ed), edPendingJump = Just (path, line, col, len), edSearchMode = False }
   in case findOpenIndex path ed0 of
        Just k  -> noEff (applyPendingJump (switchToFile k ed0))
        Nothing -> (ed0 { edFocus = FEdit }, [EffOpen path])
@@ -5318,16 +5321,16 @@ savedAll saved ed = savedBuffers
 -- Reuse exactly the snapshot sent to the writer, including a parked grid.
 savedBuffers :: [(FilePath, (Maybe DiskTime, Buffer))] -> Editor -> (Editor, [Effect])
 savedBuffers saved ed =
-  let saveMap = saved
+  let saveMap = M.fromList saved
       applyDoc d = case docPath d of
-        Just p | Just (mt, buf) <- lookup p saveMap
+        Just p | Just (mt, buf) <- M.lookup p saveMap
                -> d { docModified = False, docBuffer = buf, docSavedBuffer = buf
                     , docCsv = fmap Csv.markSaved (docCsv d)
                     , docSavedEol = docLineEnding d, docSavedEnc = docEncoding d
                     , docDiskMtime = mt, docDiskChanged = False, docLastEdit = EKNone }
         _ -> d
       activeSaved = case edPath ed of
-        Just p | Just mt <- lookup p saveMap -> Just mt
+        Just p | Just mt <- M.lookup p saveMap -> Just mt
         _ -> Nothing
       ed1 = ed { edBefore = map applyDoc (edBefore ed)
                , edAfter  = map applyDoc (edAfter ed) }
@@ -5783,6 +5786,54 @@ afterSessionChanged ed = openRecoverDialog (edRecover ed) ed { edSessionChanged 
 snapshotRequests :: Editor -> [(FilePath, Journal)]
 snapshotRequests ed = mapMaybe snapshotOf (allOpenDocs ed)
 
+-- Loaded positions are consumed once. Explicit search targets take
+-- priority, and revisiting an open document uses its own live viewport.
+resumeReading :: Editor -> Editor
+resumeReading ed
+  | Just path <- edPath ed, let lib = edReading ed
+  , Just place <- M.lookup path (Reading.pending lib)
+  , isJust (readingPlace ed) =
+      let e = ed { edReading = Reading.forgetPending path lib }
+      in seekReading place e
+  | otherwise = ed
+
+seekReading :: Reading.Place -> Editor -> Editor
+seekReading place ed = case place of
+  Reading.LogLine line top left | Just pg <- edPager ed ->
+    let pg' = Pg.pagerMoveTo (pagerHeight ed) line pg { pgTop = min top (max 0 (pgLineCount pg - 1))
+                                                     , pgLeft = min left 65536 }
+    in ed { edPager = Just pg' }
+  Reading.Picture w h x y a b | Just im <- edImage ed, imageDims im == (w,h)
+    , a > 0, b > 0, x+a <= w, y+b <= h ->
+      let crop = if (a,b) == (w,h) then Nothing else Just (x,y,a,b)
+      in refreshImage ed { edImage = Just im { idCrop = crop } }
+  Reading.Page n | isJust (edPageView ed) ->
+    let e = if pageViewOn ed then ed else enterPageView True ed
+    in pdfGoToPageIn n (if pageStripOn e then togglePageFit e else e)
+  Reading.Strip n offset zoom pan | isJust (edPageView ed) ->
+    let e = if pageViewOn ed then ed else enterPageView True ed
+        e1 = pdfGoToPageIn n (if pageStripOn e then e else togglePageFit e)
+        set pv = pv { pvAnchor = max 1 (min n (pvPages pv)), pvOff = unfix offset
+                    , pvZoom = max stripZoomMin (min stripZoomMax (unfix zoom))
+                    , pvPanX = min 1 (unfix pan), pvSel = Nothing }
+    in stripSync e1 { edPageView = fmap set (edPageView e1) }
+  Reading.PdfText n off | Just pd <- edPdf flow ->
+    let p = max 1 (min n (Pdf.pdfPageCount pd))
+        start = Pdf.pdfPageLine p pd
+        end = if p < Pdf.pdfPageCount pd then Pdf.pdfPageLine (p+1) pd else Pdf.pdfLineCount pd
+        row = max start (min (end-1) (start+off))
+        next = Pdf.pdfClamp (pdfHeight flow) (Pdf.pdfSetCaret (Pos row 0) pd) { pdTop = row }
+    in flow { edPdf = Just next }
+  Reading.Paragraph n off | Just rd <- edRtf flow ->
+    let (start,end) = Rtf.rtfParLineRange n rd
+        row = max start (min (end-1) (start+off))
+        next = Rtf.rtfClamp (rtfHeight flow) (Rtf.rtfSetCaret (Pos row 0) rd) { rdTop = row }
+    in flow { edRtf = Just next }
+  _ -> ed
+  where
+    unfix x = fromIntegral x / 1000000
+    flow = refreshRtf (refreshPdf (if pageViewOn ed then togglePageView ed else ed))
+
 -- | Alt+Left: go back to the previous location (pushing the current one onto
 -- the forward trail). Skip untitled buffers that have since closed.
 navBack :: Editor -> (Editor, [Effect])
@@ -5887,9 +5938,14 @@ gotoStop stop ed
             Nothing | Just i <- target ->
               let front = (switchToFile i ed) { edSearchMode = False, edFocus = FEdit }
               in case surface of
-                   NavReader -> noEff front -- parked reader owns page, zoom and reflow coordinates
+                   NavReader loc -> noEff (maybe front (\x -> seekReading x front) loc)
                    NavTable {} | rev == edDocSeq front, isJust (edCsv front) -> noEff front
                    _ -> gotoFileStop stop front
+            Nothing | NavReader (Just loc) <- surface, Just path <- nsPath stop ->
+              let lib = edReading ed
+                  queued = M.insert path loc (M.take 99 (Reading.pending lib))
+              in (ed { edReading = lib { Reading.pending = queued }
+                     , edFocus = FEdit, edSearchMode = False }, [EffOpen path])
             _ -> gotoFileStop stop ed
       in case visit of (e,[]) -> noEff (restore e)
                        other -> other
@@ -5904,82 +5960,6 @@ gotoFileStop (NavStop mpath pos _ _) ed = case mpath of
         line = getLine' (posLine cur) (edBuffer ed)
     in noEff (ensureVisible ed { edCursor = cur, edSelAnchor = Nothing
                                , edDesiredCol = colToDisplay (tabWidthOf ed) (posCol cur) line })
-
-closeQuickOpen :: Editor -> Editor
-closeQuickOpen ed = ed { edQuickOpen = Nothing, edFocus = target }
-  where target = case edPickerOrigin ed of
-          FExplorer | isJust (edExplorer ed) -> FExplorer
-          FTerm | termShowing ed -> FTerm
-          _ -> contentFocus ed
-
--- | Driver callback: the root has been canonicalised — install it, seed the
--- recents-first ordering (recently-used and open files under the root lead
--- while the walk streams in), and re-rank.
-quickOpenSeed :: Int -> FilePath -> Editor -> Editor
-quickOpenSeed gen root ed
-  | Just dv <- edDirView ed, Just ds <- dvSearch dv, qoGen (dsQO ds) == gen =
-      ed { edDirView = Just (DV.dvSearchSeed gen root dv) }
-quickOpenSeed gen root ed = case edQuickOpen ed of
-  Just qo | qoGen qo == gen ->
-    let recents = [ T.pack rel
-                  | p <- map rePath (edRecent ed) ++ openPathsList ed
-                  , edPath ed /= Just p    -- you're already looking at the active file
-                  , Just rel <- [relativeTo root p] ]
-        dedup [] = []
-        dedup (x : xs) = x : dedup (filter (/= x) xs)
-    in ed { edQuickOpen = Just (Q.qoRescore qo { qoRoot = root
-                                               , qoRecent = take 20 (dedup recents) }) }
-  _ -> ed
-
--- The picker and the folder share one walker. A parked folder cannot
--- consume batches, so restart an interrupted query under a fresh generation.
-reconcileWalk :: Int -> Editor -> (Editor, [Effect])
-reconcileWalk running ed
-  | Just qo <- edQuickOpen ed, qoRunning qo = noEff ed
-  | Just dv <- edDirView ed, Just ds <- dvSearch dv, qoRunning (dsQO ds) =
-      if qoGen (dsQO ds) == running then noEff ed else
-        let gen = max running (edQuickGen ed) + 1
-            fresh = Q.newQuickOpen gen (dvPath dv) [] []
-            query = Q.qoEditField (const (qoField (dsQO ds))) fresh
-            next = (DV.dvSearchStart gen dv) { dvSearch = Just ds { dsQO = query }, dvSel = 0, dvTop = 0 }
-        in (ed { edDirView = Just next, edQuickGen = gen }, [EffQuickOpen gen (dvPath dv)])
-  | running /= 0 = (ed, [EffStopQuick])
-  | otherwise = noEff ed
-
--- | Driver callback: a batch of discovered files (workspace-relative paths).
-quickFilesFound :: Int -> [Text] -> Editor -> Editor
-quickFilesFound gen paths ed = case edQuickOpen ed of
-  Just qo | qoGen qo == gen -> ed { edQuickOpen = Just (Q.qoAddFiles paths qo) }
-  -- (or the folder view's search, which runs on the same walk)
-  _ | Just dv <- edDirView ed -> dirScrollInto ed { edDirView = Just (DV.dvSearchFiles gen paths dv) }
-  _ -> ed
-
--- | Driver callback: the walk finished.
-quickDone :: Int -> Editor -> Editor
-quickDone gen = finishQuick gen False
-
-finishQuick :: Int -> Bool -> Editor -> Editor
-finishQuick gen capped ed = case edQuickOpen ed of
-  Just qo | qoGen qo == gen -> ed { edQuickOpen = Just qo { qoRunning = False, qoTrunc = capped || qoTrunc qo } }
-  _ | Just dv <- edDirView ed -> ed { edDirView = Just (DV.dvSearchFinish gen capped dv) }
-  _ -> ed
-
--- | Geometry of the quick-open box: @(top, left, height, width)@. Shared by
--- the renderer and mouse hit-testing. Rows: border/title, the query input,
--- 'quickOpenViewH' list rows, a footer, and the bottom border.
-quickOpenGeom :: Editor -> (Int, Int, Int, Int)
-quickOpenGeom ed =
-  let (rows, cols) = edSize ed
-      n  = maybe 0 (length . qoMatches) (edQuickOpen ed)
-      w  = max 40 (min 76 (cols - 4))
-      vh = max 1 (min (max 1 n) (max 3 (rows - 9)))
-      h  = vh + 4
-      x  = max 0 ((cols - w) `div` 2)
-      y  = max 1 ((rows - h) `div` 3)   -- sit high like a palette, not centred
-  in (y, x, h, w)
-
-quickOpenViewH :: Editor -> Int
-quickOpenViewH ed = let (_, _, h, _) = quickOpenGeom ed in max 1 (h - 4)
 
 ------------------------------------------------------------------------------
 -- CSV table mode

@@ -30,9 +30,10 @@ Pure data and matching live in `Cmedit.Search`, `DocText`, `Definition`,
   and no match is dropped to a budget. Matchers run per line: keep cheap.
 
 ## Search IO
-- `runSearch` → `EffStartSearch` with a monotonic gen. The driver seeds open
-  docs synchronously (`searchOpenDocs`, so unsaved edits count), then forks
-  `App.runWalker`: `SMFile`/`SMProgress`/`SMDone` over `searchQ` into
+- `runSearch` emits `EffStartSearch` with a monotonic generation.
+  One supervised worker forces the open-buffer matches with
+  `WorkspaceJobs.streamOpen`, then walks disk with `App.runWalker`.
+  Both phases send `SMFile`, `SMProgress` and `SMDone` over `searchQ` into
   `searchFileFound`/`searchProgress`/`searchDone`. A `TVar Int` gen
   supersedes; stale updates are dropped by gen.
 - Skips: dot-dirs, default-exclude dirs, symlinks, over
@@ -78,8 +79,9 @@ Pure data and matching live in `Cmedit.Search`, `DocText`, `Definition`,
   `edPendingJump`: it addresses a view): relayout, go to the unit, seed the
   caret at the unit's first line (`rtfSectionLine`/`rtfParLineRange`/
   `pdfPageLine`, **not** `rdTop`, which `rtfClamp`/`pdfClamp` pull back),
-  then run the view's in-file find. Hence `rtfFindWith` mirrors
-  `pdfFindWith`, and `MAFind` is not in `rtfDisabledActions`.
+  then resolve `edPendingOrdinal` within that unit using the workspace
+  matcher. If rewrapping split a hit across lines, stay on its unit
+  instead of selecting a match in another chapter or page.
 - **Replace can never reach a document.** `Search.replaceablePaths` is the
   single funnel; `runReplaceFile` guards separately. `docResultCount` feeds
   the skip note in the confirm prompt and in `stageReplaceDone` (no dialog
@@ -105,6 +107,10 @@ Pure data and matching live in `Cmedit.Search`, `DocText`, `Definition`,
 ## Quick Open (`Cmedit.QuickOpen`, `edQuickOpen`/`FQuickOpen`)
 - Ctrl+P over `guessRoot`. `fuzzyMatch`: case-insensitive subsequence,
   from path start AND anchored at basename; boundary/run/basename bonuses.
+- For ASCII paths up to 256 bytes, `prepare` encodes the lowercase
+  character and its boundary flag in one byte. Longer paths and Unicode
+  use the character matcher. Highlight positions always come from the
+  character matcher. The extra payload is bounded by the 50,000-file cap.
 - `qoFiles` caches each path's length and basename offset. Nonempty
   queries retain 256 ranking keys and defer highlighting until display.
   A prefix extension can reuse the complete set of matching candidates

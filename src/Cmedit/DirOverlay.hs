@@ -62,6 +62,7 @@ import Data.ByteString.Builder (Builder)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Internal as BI
 import qualified Data.ByteString.Unsafe as BU
+import qualified Data.Sequence as Seq
 import Data.IORef
 import qualified Data.IntMap.Strict as IM
 import Data.List (foldl')
@@ -322,7 +323,7 @@ dirThumbWants dd ed = case edDirView ed of
         (bw, bh) = boxPx g
         per = grCols g * grRows g
         first = dvTop dv * grCols g
-        cands = take (2 * per) (drop first (foldr (:) [] (DV.dvShown dv)))
+        cands = foldr (:) [] (Seq.take (2 * per) (Seq.drop first (DV.dvShown dv)))
     pure [ (k, dePath e) | e <- cands, not (deIsDir e), thumbnailable (dePath e) || docThumbable (dePath e)
                          , let k = (dePath e, fromMaybe (-1) (deSize e), bw, bh)
                          , M.notMember k done, k `notElem` flying ]

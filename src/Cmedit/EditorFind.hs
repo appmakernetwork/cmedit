@@ -12,7 +12,7 @@ import Data.Ord (comparing)
 import Data.Sequence (Seq, (|>))
 import qualified Data.Sequence as Seq
 import qualified Data.Set as Set
-import Data.Maybe (fromMaybe, isJust, isNothing, mapMaybe)
+import Data.Maybe (listToMaybe, fromMaybe, isJust, isNothing, mapMaybe)
 import Data.Char (toLower)
 import Data.Text (Text)
 import qualified Data.Text as T
@@ -21,6 +21,7 @@ import System.FilePath (takeDirectory, takeExtension, takeFileName)
 import Data.Array (Array)
 
 import Cmedit.Types
+import qualified Cmedit.Reading as Reading
 import Cmedit.TextBuffer
 import Cmedit.Width (colToDisplay, displayToCol, wrapLine)
 import Cmedit.ConfigFile
@@ -446,11 +447,8 @@ pdfOrdinalMsg a ms
 -- of the terminal width, so a stored (line, column) would point somewhere else
 -- in a wider window. What was stored instead is the unit — the page, chapter,
 -- paragraph or sheet — which is intrinsic to the document, plus the term. So
--- landing is two steps: go to the unit, then run the view's /own/ in-file find
--- from the top of it. The second step is what puts the highlight exactly on the
--- match, and it is also why a term the layout happened to break across a line
--- lands on the unit rather than on the word — the same bargain the view's Find
--- has always made, and much better than not opening it at all.
+-- go to the unit, then resolve the matching occurrence within that unit.
+-- A term broken across lines can leave only the unit as a safe destination.
 --
 -- The relayout is not optional: the caches these units are resolved through are
 -- built lazily, and a jump that arrives before the first one (a background load
@@ -461,15 +459,29 @@ applyPendingDoc ed = case edPendingDoc ed of
     -- A search hit is shown (and selectable) in the reflow view, so a PDF
     -- showing its page view goes to its reflow view first.
     let edP = if pageViewOn ed then togglePageView ed else ed
-        ed0 = edP { edPendingDoc = Nothing, edSearchTerm = detach term
+        ed0 = edP { edPendingDoc = Nothing, edPendingOrdinal = 0, edSearchTerm = detach term
                   , edSearchMode = False, edFocus = FEdit }
         h   = max 1 (rtfHeight ed0)
+        -- Resolve the ordinal within this unit only. A match lost to
+        -- rewrapping must never jump to a different chapter or page.
+        locate start end lineAt = do
+          let regex = maybe False ssRegex (edSearch ed)
+          matcher <- either (const Nothing) Just
+                       (S.compileMatcher (edSearchCase ed) (edSearchWord ed) regex term)
+          listToMaybe $ drop (edPendingOrdinal ed)
+            [(Pos row col,Pos row (col+len)) | row <- [start..end-1]
+              , (col,len) <- S.matcherLine matcher (lineAt row)]
     in if | Just _ <- edPdf ed0 ->
               let edR = refreshPdf ed0
               in case edPdf edR of
                    Just pd -> let pd1 = Pdf.pdfGoToPage h unit pd
                                   pd2 = Pdf.pdfSetCaret (Pos (Pdf.pdfPageLine unit pd1) 0) pd1
-                              in pdfFindWith True True edR pd2
+                                  end | unit < Pdf.pdfPageCount pd = Pdf.pdfPageLine (unit+1) pd
+                                      | otherwise = Pdf.pdfLineCount pd
+                                  target = locate (Pdf.pdfPageLine unit pd) end (Pdf.pdfLineText pd)
+                              in edR { edPdf = Just (case target of
+                                     Just (a,b) -> Pdf.pdfScrollToCaret h (Pdf.pdfSelectRange a b pd2)
+                                     Nothing -> pd2) }
                    Nothing -> edR
           | Just _ <- edRtf ed0 ->
               let edR = refreshRtf ed0
@@ -485,7 +497,12 @@ applyPendingDoc ed = case edPendingDoc ed of
                          ln | secs      = Rtf.rtfSectionLine unit rd1
                             | otherwise = fst (Rtf.rtfParLineRange unit rd1)
                          rd2 = Rtf.rtfSetCaret (Pos ln 0) rd1
-                     in rtfFindWith True True edR rd2
+                         end | not secs = snd (Rtf.rtfParLineRange unit rd1)
+                             | unit < Rtf.rtfSectionCount rd1 = Rtf.rtfSectionLine (unit+1) rd1
+                             | otherwise = Rtf.rtfLineCount rd1
+                     in edR { edRtf = Just (case locate ln end (Rtf.rtfLineTextAt rd1) of
+                            Just (a,b) -> Rtf.rtfScrollToCaret h (Rtf.rtfSelectRange a b rd2)
+                            Nothing -> rd2) }
                    Nothing -> edR
           -- A workbook's unit is the sheet; the cell is found by the grid's own
           -- search from the top-left, which is what puts the cursor on it.
@@ -505,7 +522,7 @@ applyPendingDoc ed = case edPendingDoc ed of
 openDocMatch :: FilePath -> Int -> Text -> Editor -> (Editor, [Effect])
 openDocMatch path unit term ed =
   let ed0 = (pushNavIfFar (Just path) (Pos 0 0) ed)
-              { edPendingDoc = Just (path, unit, detach term), edSearchMode = False }
+              { edReading = Reading.forgetPending path (edReading ed), edPendingDoc = Just (path, unit, detach term), edSearchMode = False }
   in case findOpenIndex path ed0 of
        Just k  -> noEff (applyPendingDoc (switchToFile k ed0))
        Nothing -> (ed0 { edFocus = FEdit }, [EffOpen path])
@@ -843,17 +860,22 @@ buildSearchReq gen ss ed = SearchReq
   , sqSkip = openPathsList ed, sqDocs = ssDocs ss }
 
 -- | Start a search from the current panel state (Enter, or an option toggle).
+invalidSearch :: Editor -> SearchState -> Text -> (Editor,[Effect])
+invalidSearch ed ss msg =
+  let gen = ssGen ss + 1
+      stopped = ss { ssResults = Seq.empty, ssTotal = 0, ssRunning = False
+                   , ssGen = gen, ssSnapshot = Nothing, ssSearched = True, ssMessage = msg }
+  in (ed { edSearch = Just stopped }, [EffStopSearch gen | ssRunning ss])
+
 runSearch :: Editor -> (Editor, [Effect])
 runSearch ed = case edSearch ed of
   Nothing -> noEff ed
   Just ss
     | T.null (sfText (ssFind ss)) ->
-        noEff ed { edSearch = Just ss { ssResults = Seq.empty, ssTotal = 0, ssRunning = False
-                                      , ssGen = ssGen ss + 1, ssSnapshot = Nothing, ssSearched = True, ssMessage = "Type a search term" } }
+        invalidSearch ed ss "Type a search term"
     -- Reject a bad regular expression up front (don't start the walk).
     | ssRegex ss, Left err <- Rx.compile (not (ssCase ss)) (sfText (ssFind ss)) ->
-        noEff ed { edSearch = Just ss { ssResults = Seq.empty, ssTotal = 0, ssRunning = False
-                                      , ssGen = ssGen ss + 1, ssSnapshot = Nothing, ssSearched = True, ssMessage = T.pack ("Invalid regex: " ++ err) } }
+        invalidSearch ed ss (T.pack ("Invalid regex: " ++ err))
     | otherwise ->
         let gen = ssGen ss + 1
             ss1 = ss { ssSnapshot = (Just $! S.searchSignature ss), ssGen = gen, ssRunning = True, ssResults = Seq.empty, ssTotal = 0, ssScanned = 0
@@ -927,6 +949,13 @@ searchDone gen trunc ed = case edSearch ed of
   _ -> ed
 
 -- | Advance the search spinner one frame (driver tick).
+searchFailed :: Int -> String -> Editor -> Editor
+searchFailed gen err ed = case edSearch ed of
+  Just ss | ssGen ss == gen -> ed { edSearch = Just ss
+    { ssRunning = False, ssResults = Seq.empty, ssTotal = 0, ssTruncated = True
+    , ssMessage = "Search failed: " <> T.pack (take 200 err) } }
+  _ -> ed
+
 searchTick :: Editor -> Editor
 searchTick ed = case edSearch ed of
   Just ss | ssRunning ss -> ed { edSearch = Just ss { ssSpin = ssSpin ss + 1 } }

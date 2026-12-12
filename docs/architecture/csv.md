@@ -14,6 +14,12 @@
   each document. `savedBuffers` installs the exact snapshot written
   and calls `Csv.markSaved` only for successful writes. Parking a grid
   finishes its cell edit without serialising the table.
+- `WorkspaceJobs.writeBatch` forces each snapshot in a single worker.
+  `EditorSave.finishBatch` checks the document revision, encoding, line
+  ending, final newline and table mode before installing the saved grid.
+  When a newer grid exists, its cells and undo remain live. It uses
+  `markUnsaved` until the next save so that an undo to an obsolete baseline
+  cannot mark a different disk version clean.
 - Build the grid from the buffer's *lines* (`mkCsvLines`/`csvParseLines`),
   never `mkCsvView (bufferToText …)` (clipboard/tests only): re-joining kept
   a second copy of the file alive. `csvParse` is a `T.split (== '\n')` in

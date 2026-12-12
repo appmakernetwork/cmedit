@@ -36,6 +36,12 @@ def main():
     src = os.path.abspath(sys.argv[1])
     n = int(sys.argv[2]) if len(sys.argv) > 2 else 200
     reply = ie.SIXEL_REPLY if "sixel" in sys.argv[3:] else ie.KITTY_REPLY
+    measure(src, n, reply)
+    return 0
+
+
+def measure(src, n, reply=ie.KITTY_REPLY):
+    os.makedirs(fv.WORK, exist_ok=True)
     home = tempfile.mkdtemp(prefix="cmedit-docthumbs-", dir=fv.WORK)
     s = None
     try:
@@ -50,8 +56,7 @@ def main():
                 shutil.copyfile(src, dst)
         s = fv.run_session(home, [d], reply)
         if not s.until(lambda: position(s) is not None, 20):
-            print("the folder view never showed")
-            return 1
+            raise RuntimeError("the folder view never showed")
         s.pump(0.3)
         lat = []
         for _ in range(60):
@@ -59,16 +64,20 @@ def main():
             t0 = time.monotonic()
             s.send(b"\x1b[C")
             while time.monotonic() - t0 < 5:
-                s.pump(0.003)
+                # Read one chunk. A timed pump waits another 20 ms for quiet.
+                s.pump()
                 if position(s) != before:
                     break
+            if position(s) == before:
+                raise RuntimeError("selection failed to move")
             lat.append((time.monotonic() - t0) * 1000)
             s.pump(0.08)
         ups = len(set(fv.uploads(s))) if reply is ie.KITTY_REPLY else len(fv.SIXEL.findall(s.raw))
         lat.sort()
         print("keys: %d, latency ms: median %.1f, p90 %.1f, max %.1f; pictures sent so far: %d"
               % (len(lat), statistics.median(lat), lat[int(len(lat) * 0.9) - 1], lat[-1], ups))
-        return 0
+        return {"folder_p50_ms": statistics.median(lat), "folder_p95_ms": lat[56],
+                "folder_max_ms": lat[-1]}
     finally:
         if s:
             s.close()

@@ -90,6 +90,10 @@ escape sequences and the POSIX `termios` API.
   where supported) filters open documents in recent-use order. Quitting
   with a few unsaved files prompts for each; with a large batch (more than 8) it
   asks once — **Save All**, **Discard All**, or **Cancel**.
+- **Background Save All** writes the current versions of eligible text files
+  and CSV tables while you continue editing. The status bar shows progress.
+  Edits made during the write stay unsaved. Wait for the batch to finish
+  before closing, renaming or saving again.
 - **CSV table mode**: `.csv`/`.tsv` files open in a navigable spreadsheet grid
   (column letters, row numbers, cell editing, multi-line cells, insert/delete
   rows & columns, and undo — with the header row frozen while you scroll, since
@@ -118,6 +122,12 @@ escape sequences and the POSIX `termios` API.
   thing and **Esc** clears. The formatted view is
   read-only by design: it is a projection of the buffer and is never written
   back, so the parts of a document it does not model cannot be lost on save.
+- **Reader bookmarks** work in PDFs, formatted documents, e-books,
+  pictures and paged logs. Press F2 to add or remove a mark, Shift+F2 for
+  the next mark and Ctrl+F2 for the previous one. These commands are also
+  in View. Alt+Left takes you back. A normal exit keeps the last 100
+  reading positions and 256 bookmarks in `reading` beside the config file.
+  An explicit search destination takes precedence over the saved position.
 - **PDF reading view**: opening a `.pdf` (detected by magic bytes, so the
   extension does not matter) shows the *document* — the text, reflowed to the
   window, with headings and bold/italic runs picked out — rather than refusing
@@ -159,7 +169,9 @@ escape sequences and the POSIX `termios` API.
   resident. One streaming pass indexes a byte offset every thousand lines, and
   only a window of lines around the viewport is ever decoded, so scrolling,
   Ctrl+Home/End and **Go To Line** (jump straight to line 2 000 000 of a log)
-  are all instant. Syntax highlighting still applies per visible line. Turn it
+  are all instant. Select lines by dragging or with Shift+Up/Down.
+  Ctrl+C copies the current line or up to 128 selected lines from the
+  decoded window. Syntax highlighting still applies per visible line. Turn it
   off with `paged-view = off` to get the old refusal back.
 - **SVG pictures**: an `.svg` / `.svgz` opens as the picture it draws, in the
   image view (fit, wheel and drag zoom, half-block or ASCII cells, kitty/sixel
@@ -587,6 +599,8 @@ Run `cmedit --help` for the full key map and the list of config-file keys
 | Word wrap / Line numbers | Alt+Z / Alt+L |
 | Table view (CSV) / formatted view (RTF) / page view (PDF, DOCX) / archive contents (XLSX, EPUB) | Alt+T |
 | Previous / next page (PDF, DOCX page view), chapter (EPUB), sheet (XLSX) | `[` / `]` |
+| Add or remove bookmark / next / previous | F2 / Shift+F2 / Ctrl+F2, or View |
+| Zoom in / out, reset, fit width on pictures and rendered pages | + / - / 0 / W |
 | Select / copy in a reading view (PDF, RTF, DOCX, EPUB) | drag, double/triple-click, Shift+arrows / Ctrl+C |
 | Export a sheet as CSV / a reading view as text | Ctrl+Shift+S |
 | Sort CSV column (table view) | Alt+S |
@@ -648,7 +662,11 @@ are in [`docs/architecture/`](docs/architecture/README.md).
 | `Cmedit.TextBuffer` | `Seq Text` buffer, edits, movement, file I/O |
 | `Cmedit.EditorState` | The editor model: state records, effects, layout, small queries |
 | `Cmedit.EditorEdit` | Core editing: movement, undo, primitives, line ops, file properties |
-| `Cmedit.EditorDoc` | Document lifecycle: zipper, view modes, recents, nav history, quick open |
+| `Cmedit.EditorDoc` | Document lifecycle, zipper, view modes, recents and navigation history |
+| `Cmedit.Commands` / `Cmedit.EditorCapabilities` | Shared command bindings and view restrictions |
+| `Cmedit.EditorPicker` | Quick Open and folder search ownership, focus and geometry |
+| `Cmedit.EditorReader` / `Cmedit.Reading` / `Cmedit.ReadingFile` | Reader actions, bounded bookmarks and position storage |
+| `Cmedit.EditorSave` / `Cmedit.WorkspaceJobs` | Save revisions, batch completion, file walks and worker IO |
 | `Cmedit.EditorFind` | Find/replace engine, live match feedback, workspace search model |
 | `Cmedit.Editor` | The dispatch hub: `update`, key/mouse handlers, menus (re-exports the rest) |
 | `Cmedit.Menu` / `Cmedit.Dialog` | Menu and dialog data + pure helpers |
