@@ -25,10 +25,13 @@ import Data.Word (Word8)
 
 import Cmedit.Caps (TermCaps(..), defaultCaps)
 import Cmedit.ConfigFile (Config(..), defaultConfig, parseConfigText, updateConfigText)
-import Cmedit.DirOverlay (termRGB)
+import Cmedit.DirOverlay (termRGB, newDirDrv, dirThumbWants, dirThumbArrived)
 import qualified Cmedit.DirView as DV
 import Cmedit.Image (Image(..))
 import Cmedit.Editor
+import qualified Cmedit.Dialog as D
+import qualified Cmedit.Definition as Def
+import qualified Cmedit.DirNav as Nav
 import Cmedit.EditorEdit (ensureVisible)
 import Cmedit.Browser (mkBrowser)
 import Cmedit.FineFont (FineCache(..), LabelLine(..), LabelSpec(..), fineBoldFont, fineBoldItalicFont, fineFont, fineItalicFont, renderLabelCached)
@@ -51,7 +54,7 @@ import Cmedit.TextStrip
   , subtractIntervals, textFaceCacheGlyphs, textMetrics )
 import Cmedit.TextBuffer (LoadResult(..), emptyLoadResult, fromText)
 import Cmedit.Types
-import Cmedit.ChromeGfx (ChromeKey(..), ScrollBarSpec(..), buildVScrollSpec, withPixelMenu)
+import Cmedit.ChromeGfx (ChromeKey(..), ScrollBarSpec(..), buildVScrollSpec, withPixelMenu, modalFrame, buildPanelSpecs, renderModal)
 import Cmedit.ProseStrip
   ( ProseLayout(..), ProseLineKind(..), ProseMetrics(..), ProsePalette(..), ProseSpan(..)
   , ProseStripKey(..), ProseVisualRow(..), ShapedProseGlyph(..), buildProseStripKey
@@ -66,7 +69,7 @@ import Cmedit.TextShape (FaceTable(..))
 import Cmedit.GuiPlatform (GuiRawEvent(..))
 import Cmedit.GuiSurface
   ( GuiSurfaceState(..), emptyGuiSurfaceState, guiEventToKey, invalidateGuiSurface
-  , renderGuiSurface, renderGuiSurfaceIO )
+  , renderGuiSurface, renderGuiSurfaceIO, renderGuiWithRaster )
 import Cmedit.TextOverlay (prosePaletteFor, proseRowSelection, proseDiagnostics)
 import Cmedit.Lint (Diag(..), Severity(..), LinterId(..))
 
@@ -171,6 +174,10 @@ textOverlaySpec check = do
      && all (\mf0 -> let f0 = fromJust mf0
                       in all (\c -> maybe False (> 0) (glyphForChar f0 c)) sampleChars)
             allStyleFonts)
+  let controls = "⇅∕⊞⌕□▦▪▰▴▸▾◆◩☰⚠⚡✕✦❏⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏" :: String
+  check "all embedded faces draw the editor's controls and every spinner frame"
+    (all (\f -> all (\c -> maybe False (> 0) (glyphForChar f c)) controls)
+         (map fromJust allStyleFonts))
   let wideSample = ("unhmwbpdHMNUWO" :: String)
       diffOutline fA fB ch = case (glyphForChar fA ch, glyphForChar fB ch) of
         (Just gA, Just gB) -> glyphPath fA gA /= glyphPath fB gB
@@ -809,9 +816,10 @@ textOverlaySpec check = do
 
   let (edGuiDlg, _) = update (KCtrlChar 'f') edGuiMono
       scrGuiDlg = renderEditor edGuiDlg
-      (_, rgbaGuiDlg) = renderGuiSurface gs3 facesGui edGuiDlg scrGuiDlg (232, 232, 232) guiSz
-  check "renderGuiSurface (dialog / Screen fallback) composites exact W*H*4 opaque RGBA"
-    (BS.length rgbaGuiDlg == guiW * guiH * 4 && allOpaque rgbaGuiDlg && rgbaGuiDlg /= rgbaGuiMono)
+      (dlgSurface, rgbaGuiDlg) = renderGuiSurface gs3 facesGui edGuiDlg scrGuiDlg (232, 232, 232) guiSz
+  check "renderGuiSurface (graphical dialog) composites exact W*H*4 opaque RGBA"
+    (BS.length rgbaGuiDlg == guiW * guiH * 4 && allOpaque rgbaGuiDlg && rgbaGuiDlg /= rgbaGuiMono
+      && isJust (gsPrevPopup dlgSurface) && not (M.null (gsPrevChrome dlgSurface)))
 
   let guiPhoto = (resize (20,64) photo) { edGuiWindow = True }
       guiFrame gs e = renderGuiSurface gs facesGui e (renderEditor e) (232,232,232) guiSz
@@ -825,6 +833,107 @@ textOverlaySpec check = do
       && isJust (gsPrevPopup gsEdit) && editing /= pixels && restored == pixels)
   (_,_,stablePhoto) <- renderGuiSurfaceIO gsPhoto facesGui guiPhoto (renderEditor guiPhoto) (232,232,232) guiSz
   check "GUI: unchanged image needs no repaint" (isNothing stablePhoto)
+
+  -- Overlays keep the document renderer alive, including when the
+  -- old cell-only behaviour would have switched Prose View off.
+  let browser = startBrowser "/tmp" [("/tmp/Design",True,Nothing),("/tmp/test.py",False,Just 4)]
+                  (fst (runAction MAOpenFolder edGuiProse))
+      message = setError "sample.mkv: too large to open (829.6 MB, limit 100.0 MB)" edGuiProse
+      dialogOf e = let (_,_,m) = modalFrame (Just facesGui) e (renderEditor e) in m
+      movedBrowser = fst (update (KArrow DDown noMods) browser)
+      asBox (y,x,h,w) = (y,x,w,h)
+  check "graphical browser matches hit testing and changes with selection"
+    (fmap fst (dialogOf browser) == Just (asBox (browserBox browser))
+      && dialogOf browser /= dialogOf movedBrowser)
+  check "graphical dialogs: error, find, replace, settings and help, with explicit fallback"
+    (all (isJust . dialogOf) [message, edGuiDlg, fst (runAction MAReplace edGuiMono),
+                              fst (runAction MASettings edGuiMono), fst (runAction MAHelp edGuiMono)]
+      && isNothing (dialogOf message { edGfxKitty = False })
+      && isNothing (dialogOf message { edCellPx = Nothing })
+      && isNothing (dialogOf message { edConfig = defaultConfig }))
+  let screenRows e = buildPanelSpecs facesGui e (renderEditor e) (10,20) IM.empty Nothing
+      workspace = fst (runAction MAReplaceInFiles edGuiMono)
+      confirm = workspace { edFocus = FDialog, edDialog = Just (D.mkConfirm D.DKConfirmReplaceAll
+                            "Replace in Files" "Replace across 30 files?" ["Replace All","Cancel"]) }
+      (backSearch,_,overlay) = modalFrame (Just facesGui) confirm (renderEditor confirm)
+      loading = beginLoading "sample.csv" edGuiProse
+      oddName = setError "file-🪐.png" edGuiMono
+      defs = edGuiMono { edFocus = FDefPick, edDefPick = Just (Def.DefPick 1 "foo" "/tmp"
+                   [Def.DefItem "/tmp/file.hs" 1 1 3 "foo = 1"] 0 0 False) }
+      settings = fst (runAction MASettings edGuiMono)
+      press k = fst . update k
+      expanded = press (KArrow DDown noMods {modAlt=True}) settings
+      moved = press (KArrow DDown noMods) expanded
+      picked = press KEnter moved
+      choice e = D.chIx . head . D.dlgChoices <$> edDialog e
+  check "graphical search: header and result rows with a confirmation above the search, never document text"
+    (chromeOverlayActive workspace && not (textOverlayActive workspace)
+      && length (screenRows workspace) == loTextHeight (computeLayout workspace)
+      && screenRows workspace /= screenRows (press (KChar 'z') workspace)
+      && isJust overlay && edFocus backSearch == FSearch && edSearchMode backSearch)
+  (_,_,searchActive,coveredSearch) <- runOv capsK workspace True
+  (repeatSearch,_,_,_) <- runOv capsK workspace False
+  check "Kitty graphical search owns the caret and repeats without uploads"
+    (searchActive && coveredSearch && isNothing repeatSearch)
+  check "loading animates and non-Fine filenames keep graphical cards"
+    (isJust (dialogOf loading) && dialogOf loading /= dialogOf (tickLoading loading)
+      && all (isJust . dialogOf) [oddName,defs,fst (runAction MAAbout edGuiMono),fst (runAction MAQuickOpen edGuiMono)])
+  let substitute = mf { fnForChar = \c -> fnForChar mf (if c == '🪐' then 'Z' else c) }
+      altFaces = tfsNoFb { tfsFallbacks = [(77,substitute)] }
+      pixels fs = do
+        let (_,_,cardSpec) = modalFrame (Just fs) oddName (renderEditor oddName)
+        (_,spec) <- cardSpec
+        snd (renderModal fs Nothing spec)
+  check "dialog labels use an available fallback glyph instead of a missing-character marker"
+    (isJust (pixels tfsNoFb) && isJust (pixels altFaces) && pixels tfsNoFb /= pixels altFaces)
+  check "settings dropdown: browse without applying, Escape dismisses just the list, Enter applies"
+    (isJust (edChoiceDrop expanded) && dialogOf expanded /= dialogOf moved
+      && choice settings == choice moved && choice settings /= choice picked
+      && isNothing (edChoiceDrop picked) && dialogOf (press KEsc moved) == dialogOf settings)
+  case (edDialog expanded,edChoiceDrop expanded) of
+    (Just d,Just ix) | Just (y,x,_,_,start) <- choiceDropdown expanded d ix -> do
+      let click = KMouse (MouseEvent MBLeft (x+2) y True False noMods 1 Nothing)
+          viaMouse = press click expanded
+      check "graphical settings: click selects the visible value"
+        (choice viaMouse == Just start && isNothing (edChoiceDrop viaMouse))
+    _ -> check "graphical settings: visible dropdown geometry" False
+  (_,_,_,_) <- runOv capsK edGuiProse True
+  (_,card,active,_) <- runOv capsK message False
+  retained <- readIORef (tdPlaced td)
+  (repeatCard,_,_,_) <- runOv capsK message False
+  _ <- runOv capsK edGuiProse False
+  popped <- readIORef (tdPopupPlaced td)
+  check "Kitty: error card above proportional rows, quiet on repeat and gone on close"
+    (active && countSub ",z=6" card == 1 && not (M.null retained)
+      && isNothing repeatCard && isNothing popped)
+
+  let entries = [("/tmp/Design",True,Nothing),("/tmp/test.png",False,Just 500)]
+      grid = dirViewLoaded "/tmp" entries (fst (openFolderView "/tmp" edGuiMono { edGuiWindow = True }))
+      drawDir driver state e = renderGuiWithRaster (Just driver) Nothing state facesGui
+                                  (modalFrame (Just facesGui) e (renderEditor e)) (232,232,232) guiSz
+      candidates i = grid { edDirView = fmap (\dv -> dv { DV.dvPathField = Just
+                ((Nav.newPathField "/tmp/") { Nav.pfCands = [("Design",True),("test.png",False)], Nav.pfCandSel = i }) }) (edDirView grid) }
+  check "graphical path completions track selection and disappear with the field"
+    (length (screenRows (candidates 0)) == 2 && screenRows (candidates 0) /= screenRows (candidates 1)
+      && null (screenRows grid))
+  driver <- newDirDrv
+  wants <- dirThumbWants driver grid
+  (gsGrid,gridPixels,_) <- drawDir driver emptyGuiSurfaceState grid
+  check "GUI: native folder requests thumbnails and paints visible icons and labels"
+    (not (M.null (gsFolder gsGrid)) && not (null wants))
+  case wants of
+    ((thumb@(_,_,w,h),_):_) -> do
+      let !before = BS.copy gridPixels
+      dirThumbArrived driver thumb (Just (BS.replicate (w*h*4) 255))
+      (gsThumb,thumbPixels,damage) <- drawDir driver gsGrid grid
+      let !after = BS.copy thumbPixels
+      (gsQuiet,_,stable) <- drawDir driver gsThumb grid
+      (gsCard,_,_) <- drawDir driver gsQuiet (setError "Error opening file" grid)
+      (_,closed,_) <- drawDir driver gsCard grid
+      check "GUI: thumbnail arrival invalidates backing cells once, dialog dismissal restores them"
+        (isJust damage && before /= after && isNothing stable && isJust (gsPrevPopup gsCard)
+          && after == closed)
+    [] -> pure ()
 
   -- guiEventToKey translation checks
   check "guiEventToKey maps special keys, modifiers, mouse pixels, wheel, and focus"

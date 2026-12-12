@@ -42,7 +42,7 @@ import Control.Applicative ((<|>))
 import Control.Monad (filterM, foldM, forM, forM_, unless, void, when)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Lazy as BL
-import Cmedit.ChromeGfx (renderTools, withPixelMenu)
+import Cmedit.ChromeGfx (renderTools, withPixelMenu, modalFrame)
 import Data.ByteString.Builder (Builder, toLazyByteString, byteString, char7, hPutBuilder)
 import Data.Foldable (toList, foldl')
 import Data.IORef
@@ -144,7 +144,7 @@ import Cmedit.PageStrip (StripGeom(..), Piece(..), TileKey(..), TileBits(..), Hl
 import qualified Cmedit.PageStrip as St
 import Cmedit.Pager (PagerDoc(..))
 import Cmedit.DirOverlay (DirDrv(..), newDirDrv, ThumbKey, dirThumbWants, dirThumbArrived, dirOverlay, padCentre, qlCached, qlArrived, qlSession)
-import Cmedit.TextOverlay (TextDrv(..), newTextDrv, textFontWanted, loadTextFaces, textOverlay)
+import Cmedit.TextOverlay (TextDrv(..), newTextDrv, textFontWanted, loadTextFaces, textOverlayFrame)
 import Cmedit.TextStrip (TextFaceSet(..), builtinTextFaces)
 import Cmedit.FineFont (fineFont, fineBoldFont, fineItalicFont, fineBoldItalicFont)
 import Cmedit.GuiPlatform
@@ -512,7 +512,7 @@ runGui cfg cfgWarns files readOnly statsOnExit restoreFlag = do
         let dummySrc = ByteSource (pure Nothing) (\_ -> pure Nothing) (pure BS.empty) (\_ -> pure ())
         ((do -- A folder named at startup opens as a folder view, as at
              -- runTui's DA1 fence; the window's capabilities are known
-             -- up front (the cell folder view there: 'edGuiWindow').
+             -- up front, including native folder pixels.
              do ed <- readIORef editorRef
                 let (ed1, effs) = dirPendingResolved ed
                 ed2 <- performEffects drv effs ed1
@@ -7661,8 +7661,9 @@ renderNow drv editorRef prevRef titleRef = do
         Just faces -> do
           gs0    <- readIORef (gdSurf gd)
           expose <- atomicModifyIORef' (gdExpose gd) (\e -> (False, e))
-          raster <- nativePageRaster drv caps ed
-          (gs1, rgba, mDirty) <- renderGuiWithRaster raster gs0 faces ed scr (themeCursorColor theme) winPx
+          let frame@(back,_,_) = modalFrame (Just faces) ed scr
+          raster <- nativePageRaster drv caps back
+          (gs1, rgba, mDirty) <- renderGuiWithRaster (Just (drvDir drv)) raster gs0 faces frame (themeCursorColor theme) winPx
           writeIORef (gdSurf gd) $! gs1
           unless (BS.null rgba) $
             if expose
@@ -7709,7 +7710,9 @@ nativePageRaster drv caps ed
   where (cw,ch) = overlayCellPx ed
 
 renderTuiFrame :: Drv -> Double -> Editor -> Screen -> Maybe Screen -> IORef (Maybe Screen) -> IORef String -> TermCaps -> IO ()
-renderTuiFrame drv tStart ed scr prev prevRef titleRef caps = do
+renderTuiFrame drv tStart inputEd inputScr prev prevRef titleRef caps = do
+  loadedFaces <- readIORef (tdFaces (drvText drv))
+  let frame@(ed,scr,_) = modalFrame (loadedFaces <|> builtinTextFaces) inputEd inputScr
   -- Theme-matched cursor colour (OSC 12), or the terminal panel program's
   -- while the panel has the keys; re-emitted only when it changes.
   lastCol <- readIORef (drvTheme drv)
@@ -7761,7 +7764,7 @@ renderTuiFrame drv tStart ed scr prev prevRef titleRef caps = do
   -- frames, so the diff is told they are unknown. They are repainted, then
   -- the new placement (later in this frame) goes over its own cells.
   (sixelHoverPart, sixelHoverDmg, touchedTools) <- sixelHoverOverlay drv caps ed wiped
-  (toolsPart, toolsDmg) <- toolsOverlay drv caps ed wiped touchedTools
+  (toolsPart, toolsDmg) <- toolsOverlay drv caps inputEd wiped touchedTools
   restorePart <- restoreTools drv ed wiped toolsDmg
   -- The terminal panel's pictures, over its grid.
   (termGfxPart, termGfxDmg) <- termGfxOverlay drv caps ed prev scr wiped
@@ -7773,11 +7776,11 @@ renderTuiFrame drv tStart ed scr prev prevRef titleRef caps = do
   hlPart <- hlOverlay drv caps ed wiped
   draftPart <- editDraftOverlay drv caps ed wiped
   hoverPart <- editHoverOverlay drv caps ed wiped
-  pixPart <- pixelMouseUpkeep drv caps ed
+  pixPart <- pixelMouseUpkeep drv caps inputEd
   editBaseUpkeep drv ed
   textBatch <- beginGfxBatch drv
   (textPart, textActive, textCurCov) <-
-    textOverlay (drvText drv) caps ed scr (themeCursorColor theme) wiped
+    textOverlayFrame (drvText drv) caps frame (themeCursorColor theme) wiped
       (\bs _ _ -> do
          pay <- encodeKittyFrame drv textBatch caps bs ZlibUntried
          recordGfxStat drv (kittyPayloadWireBytes pay) (kittyPayloadMode pay)

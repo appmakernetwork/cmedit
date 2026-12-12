@@ -304,6 +304,16 @@ def scenario_folder_chrome():
               "no folder context menu")
         check(not places_in(s, POPUP_FIRST_ID, POPUP_LAST_ID, mark), "duplicate context menu")
         check(not places_in(s, TEXT_FIRST_ID, TEXT_LAST_ID, mark), "text strips covered the tiles")
+        key(s, ESC)
+        key(s, b"\x0c")
+        key(s, b"\t")
+        ie.wait_quiet(s)
+        mark = len(s.raw)
+        key(s, b"\t")
+        check(s.until(lambda: len(places_in(s, CHROME_FIRST_ID, CHROME_LAST_ID, mark)) >= 4, 5),
+              "no graphical Ctrl+L path suggestions")
+        key(s, b"\t")
+        check(s.until(lambda: "~/proj/alpha/" in fv.header(s), 5), "Tab failed to select a path")
     finally:
         if s is not None:
             s.close()
@@ -402,6 +412,96 @@ def make_markdown(home):
     with open(p, "w") as f:
         f.writelines(lines)
     return p
+
+
+def scenario_modal_cards():
+    """Open dialogs over Prose View without tearing down its rendered rows."""
+    home = new_home()
+    s = None
+    try:
+        path = make_markdown(home)
+        with open(os.path.join(home, "aaa.bin"), "wb") as f:
+            f.write(b"binary\0content")
+        s = ie.session(home, ["--prose", path], ie.KITTY_REPLY)
+        check(s.until(lambda: len(places_in(s, TEXT_FIRST_ID, TEXT_LAST_ID)) >= 5, 15),
+              "no graphical document")
+        ie.wait_quiet(s)
+
+        def card(label, *keys):
+            mark = len(s.raw)
+            for k in keys:
+                key(s, k, .2)
+            def cards():
+                return [m for m in places_in(s, POPUP_FIRST_ID, POPUP_LAST_ID, mark)
+                        if int(m.group(9)) == 6]
+            check(s.until(cards, 6), label + " has no graphical card")
+            ie.wait_quiet(s, .2)
+            check(not deletes_in(s, TEXT_FIRST_ID, CHROME_FIRST_ID, mark),
+                  label + " tore down the document")
+            return int(cards()[-1].group(1))
+
+        def dismiss(iid):
+            mark = len(s.raw)
+            key(s, ESC)
+            check(s.until(lambda: any(int(m.group(1)) == iid
+                                      for m in UNPLACE.finditer(s.raw, mark)), 5),
+                  "dialog remained on screen after Esc")
+            ie.wait_quiet(s, .2)
+
+        card("Open Folder", b"\x1bf", b"f")
+        dismiss(card("browser selection", DOWN))
+        card("Find", b"\x06")
+        dismiss(card("typing in Find", b"x"))
+        for label,keys in [("Replace", [b"\x12"]), ("Settings", [b"\x1bf", b"t"]),
+                           ("Go to Line", [b"\x07"]), ("Quick Open", [b"\x10"]),
+                           ("Keyboard Help", [b"\x1bOP"])]:
+            dismiss(card(label, *keys))
+        card("Settings", b"\x1bf", b"t")
+        card("Settings values", b"\x1b[1;3B")
+        card("Settings highlight", DOWN)
+        dismiss(card("return to Settings", ESC))
+        card("Open File", b"\x0f")
+        card("select binary", DOWN)
+        dismiss(card("error opening binary", ie.ENTER))
+        check("Prose" in ie.status_row(s), "closing the error lost Prose View")
+    finally:
+        if s is not None:
+            s.close()
+        shutil.rmtree(home, ignore_errors=True)
+
+
+def scenario_workspace_graphics():
+    """Workspace search uses cached graphical rows, including the field caret."""
+    home = new_home()
+    s = None
+    try:
+        path = make_markdown(home)
+        s = ie.session(home, ["--prose", path], ie.KITTY_REPLY)
+        check(s.until(lambda: places_in(s, TEXT_FIRST_ID, TEXT_LAST_ID), 15), "no document")
+        ie.wait_quiet(s)
+        mark = len(s.raw)
+        key(s, b"\x1bOS")
+        check(s.until(lambda: "SEARCH" in screen_text(s), 5), "search did not open")
+        ie.wait_quiet(s)
+        rows = places_in(s, CHROME_FIRST_ID, CHROME_LAST_ID, mark)
+        check(len(rows) > 10, "search body has no graphical rows")
+        mark = len(s.raw)
+        key(s, b"hello")
+        ie.wait_quiet(s)
+        check(0 < len(uploads_in(s, CHROME_FIRST_ID, CHROME_LAST_ID, mark)) < len(rows),
+              "field edit failed to reuse search rows")
+        mark = len(s.raw)
+        key(s, ie.ENTER)
+        check(s.until(lambda: "1 result in 1 file" in screen_text(s), 8), "no search results")
+        check(places_in(s, CHROME_FIRST_ID, CHROME_LAST_ID, mark), "no graphical results")
+        mark = len(s.raw)
+        key(s, ESC)
+        check(s.until(lambda: places_in(s, TEXT_FIRST_ID, TEXT_LAST_ID, mark), 6),
+              "search did not restore the document")
+    finally:
+        if s is not None:
+            s.close()
+        shutil.rmtree(home, ignore_errors=True)
 
 
 def scenario_prose_lint():
@@ -516,6 +616,8 @@ SCENARIOS = [
     ("view_menu_toggle", scenario_view_menu_toggle),
     ("prose_markdown", scenario_prose_markdown),
     ("prose_lint", scenario_prose_lint),
+    ("modal_cards", scenario_modal_cards),
+    ("workspace_graphics", scenario_workspace_graphics),
     ("dumb_fallback", scenario_dumb_fallback),
 ]
 

@@ -19,7 +19,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 from fontgen import glyphs as G                      # noqa: E402
-from fontgen.params import M, FAMILY, IS_BOLD        # noqa: E402
+from fontgen.params import M, FAMILY, IS_BOLD, UI_SYMBOLS        # noqa: E402
 from fontgen import ttf, specimen, spacing           # noqa: E402
 
 SANS = 'CMeDit Sans'      # the proportional variant
@@ -51,6 +51,7 @@ TOP30_EMOJI = [0x1F602, 0x2764, 0x1F923, 0x1F44D, 0x1F62D, 0x1F64F, 0x1F618, 0x1
 
 # beyond the DOS screen: what text and an editor's file browser commonly show
 EXTRA = {
+    'editor controls': sorted(UI_SYMBOLS),
     'Windows-1252': [0x20AC, 0x2030, 0x2039, 0x203A, 0x2122, 0x2020, 0x2021],
     'Latin Extended-A': list(range(0x0100, 0x0180)),
     'Romanian': [0x0218, 0x0219, 0x021A, 0x021B],
@@ -102,7 +103,7 @@ def _is_upright_decor(name, cps):
     reg = G.REGISTRY.get(name)
     if reg is not None and reg[2] > 1:
         return True
-    return any(0x2500 <= cp <= 0x25FF for cp in cps)
+    return any(0x2500 <= cp <= 0x25FF or cp in UI_SYMBOLS for cp in cps)
 
 
 def scale_x_built(built, sx, cx=300.0):

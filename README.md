@@ -204,7 +204,11 @@ escape sequences and the POSIX `termios` API.
   PDF pages, formatted documents, tables and large-file previews. Enable it
   from **View ▸ Full Graphics Mode** on a Kitty graphics terminal with
   known cell dimensions. The native window enables it by default. Pictures
-  keep their own zoom controls and supported menus open over the pixels.
+  keep their own zoom controls. The native folder view shows file icons,
+  thumbnails and Quick Look previews. Both the native window and Kitty
+  Full Graphics Mode draw graphical workspace search results, folder path
+  suggestions, loading indicators and dialogs. Opening a dialog keeps the
+  current view visible underneath.
 - **Editing pictures**: on a terminal that shows pictures in pixels
   (kitty graphics or sixel), press **`e`** on a picture (or **Edit ▸ Edit
   Image**) for a toolbar of pen, highlighter marker, line, arrow, box, oval,
@@ -510,8 +514,11 @@ escape sequences and the POSIX `termios` API.
   option — tab width, indent style, auto-indent, theme, word wrap, line
   numbers, whitespace markers, the save-time cleanups, the CSV header
   freeze, the crash-recovery journal and session restore — as arrow-key value pickers grouped by topic, with a one-line hint
-  for the highlighted row. Changes apply **live** behind the dialog; Save
-  writes them back to `~/.config/cmedit/config` surgically (your comments and
+  for the highlighted row. In Full Graphics Mode, click an on/off switch
+  to toggle it. Click a value or press **Alt+Down** to open its list.
+  Use the arrow keys to browse, Enter to choose or Esc to close the list.
+  Left and Right still cycle values directly. Changes apply **live**
+  behind the dialog. Save writes them back to `~/.config/cmedit/config` surgically (your comments and
   unknown lines survive), and Cancel/Esc reverts everything. The same file can
   be edited by hand (`key = value` lines; command-line flags override it, and
   a bad line is reported on the status bar rather than ignored). The File menu lists recently-opened files, and re-opening one —

@@ -420,7 +420,7 @@ module Cmedit.Editor
   , fieldRowIndex
   , fieldLineWidth
   , fieldVisH
-  , choiceCols
+  , choiceCols, choiceDropdown, choiceControlCols
   , choiceLabelColW
   , choiceValueColW
   , choiceIndent
@@ -3237,7 +3237,33 @@ cycleFocusedChoice dir d ed = case focusedChoice d of
 handleDialogKey :: Key -> Editor -> (Editor, [Effect])
 handleDialogKey key ed = case edDialog ed of
   Nothing -> noEff (ed { edFocus = FEdit })
+  Just d | Just ix <- edChoiceDrop ed, Just ci <- focusedChoice d
+         , Just (y,x,h,w,start) <- choiceDropdown ed d ix ->
+    let count = length (chValues (dlgChoices d !! ci))
+        move i = noEff ed { edChoiceDrop = Just (i `mod` count) }
+        closed = ed { edChoiceDrop = Nothing }
+        pick i = noEff (choiceChanged ci (setChoiceIx ci i d) closed)
+    in case key of
+      KEsc -> noEff closed
+      KEnter -> pick ix
+      KChar ' ' -> pick ix
+      KArrow DDown _ -> move (ix+1)
+      KArrow DUp _ -> move (ix-1)
+      KHome _ -> move 0
+      KEnd _ -> move (count-1)
+      KMouse me | mePressed me, meButton me == MBWheelDown -> move (ix+1)
+                | mePressed me, meButton me == MBWheelUp -> move (ix-1)
+                | mePressed me, meButton me == MBLeft, not (meDrag me) ->
+                    if meRow me >= y && meRow me < y+h && meCol me >= x && meCol me < x+w
+                      then pick (start+meRow me-y) else noEff closed
+                | otherwise -> noEff ed
+      _ | passiveEvent key -> noEff ed
+        | otherwise -> handleDialogKey key closed
+  Just _ | isJust (edChoiceDrop ed) -> handleDialogKey key ed { edChoiceDrop = Nothing }
   Just d  -> case key of
+    KArrow DDown m | modAlt m, Just ci <- focusedChoice d
+                   , let ix = chIx (dlgChoices d !! ci), isJust (choiceDropdown ed d ix) ->
+                       noEff ed { edChoiceDrop = Just ix }
     KEsc | dlgKind d == DKSettings -> noEff (cancelSettings ed)
          | otherwise                 -> noEff (cancelDialog ed)
     KTab        -> noEff ed { edDialog = Just (focusNext d) }
@@ -3328,14 +3354,21 @@ handleDialogMouse me ed = case edDialog ed of
 -- the same shared 'choiceCols' geometry the renderer draws with — cycle the
 -- value backward on '\x2039' (or left of the value) and forward on the value or
 -- '\x203a'. A click on the label just focuses. Cycles route through
--- 'choiceChanged'.
+-- 'choiceChanged'. In graphical Settings the value opens its list, while
+-- the arrows and on/off switches still cycle immediately.
 clickChoice :: Int -> Int -> Int -> Dialog -> Editor -> Editor
 clickChoice ci innerX clickCol d ed =
   let base   = length (dlgFields d) + length (dlgOptions d)
       focused = setFocus (base + ci) d
-      (open, valStart, close) = choiceCols d (dlgChoices d !! ci)
+      (open, valStart, close) =
+        let (_,_,h,w) = dialogGeom ed d (computeLayout ed)
+            cols = if graphicalChoices ed w h then choiceControlCols w else choiceCols
+        in cols d (dlgChoices d !! ci)
       rel = clickCol - innerX
-  in if rel >= open && rel < valStart
+      ix = chIx (dlgChoices d !! ci)
+  in if rel >= valStart && rel < close && isJust (choiceDropdown ed focused ix)
+       then ed { edDialog = Just focused, edChoiceDrop = Just ix }
+       else if rel >= open && rel < valStart
        then choiceChanged ci (cycleChoice ci (-1) focused) ed   -- \x2039 / left of value
        else if rel >= valStart && rel <= close
        then choiceChanged ci (cycleChoice ci 1 focused) ed      -- value / \x203a

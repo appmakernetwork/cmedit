@@ -10,7 +10,7 @@ module Cmedit.Render
   , ScrollHint(..)
   , RenderCache
   , emptyRenderCache
-  , renderEditor
+  , renderEditor, fieldValueWidth
   , renderEditorCached
   , renderFrame
   , damageRect

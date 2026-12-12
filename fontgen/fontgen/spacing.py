@@ -23,7 +23,7 @@ MIN_CLEAR, and pairs under KERN_MIN are dropped.
 import bisect
 import unicodedata
 
-from .params import M
+from .params import UI_SYMBOLS, M
 
 SB_STEM, SB_ROUND, SB_OPEN = 58, 44, 22
 SPACE = 236
@@ -39,7 +39,7 @@ POWER = 3.0               # soft-minimum exponent
 GAP_CAP = 400
 
 TABULAR = set('0123456789\u2012')               # and the figure dash: a figure wide
-KEEP = lambda cp: 0x2500 <= cp <= 0x25FF        # box drawing, blocks, geometric shapes
+KEEP = lambda cp: 0x2500 <= cp <= 0x25FF or cp in UI_SYMBOLS        # box drawing, blocks, geometric shapes
 # blank glyphs other than the word space: an advance as a fraction of the
 # em, or the advance of another character (figure, punctuation space)
 BLANK = {0x2002: 0.5, 0x2003: 1.0, 0x2007: '0', 0x2008: '.',

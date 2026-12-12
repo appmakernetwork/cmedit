@@ -372,10 +372,10 @@ fenceTests check = do
     (isNothing (edDirView edB) && isNothing (edDirPending edB) && null effsB)
   -- --gui resolves the request at startup with the window's capabilities
   -- (App.runGui: setGfxCaps True, edGuiWindow), so `cmedit --gui DIR`
-  -- starts on the (cell) folder view
-  let (edG, effsG) = dirPendingResolved ((setGfxCaps True False False pending) { edGuiWindow = True })
-  check "fence: --gui DIR opens the folder view (drawn in cells there)"
-    (isJust (edDirView edG) && not (null effsG) && not (dirOverlayActive edG))
+  -- starts on the graphical folder view
+  let (edG, effsG) = dirPendingResolved ((setGfxCaps True False False pending) { edGuiWindow = True, edConfig = defaultConfig { cfgTextRender = True } })
+  check "fence: --gui DIR opens the folder view"
+    (isJust (edDirView edG) && not (null effsG) && dirOverlayActive edG)
   let off = (setGfxCaps True False False pending) { edConfig = defaultConfig { cfgFolderView = False } }
   check "fence: folder-view = off keeps it closed"
     (isNothing (edDirView (fst (dirPendingResolved off))))
@@ -424,18 +424,15 @@ renderTests check = do
      && not (dirOverlayActive qoOpen) && any (`elem` qoTxt) ("\x25b0\x25a0\x25b2" :: String))
   check "render: a sixel terminal with no cell size shows glyphs (it could not place pixels)"
     (not (dirOverlayActive ((withView { edCellPx = Nothing }) { edGfxKitty = False })))
-  -- the --gui window (plan 0049) composites no terminal-graphics overlay:
-  -- the folder view is the cell folder view there (merge with plan 0050)
-  let guiEd = withView { edGuiWindow = True }
-      guiTxt = screenText (renderEditor guiEd)
+  let guiEd = withView { edGuiWindow = True, edConfig = (edConfig withView) { cfgTextRender = True } }
       guiDv = maybe (error "view") id (edDirView guiEd)
-  check "gui: the folder view draws as cells (glyphs and text labels), no pixel overlay"
-    (not (dirOverlayActive guiEd)
-     && all (`isInfixOf` guiTxt) ["docs", "main.hs", "README.md"]
-     && any (`elem` guiTxt) ("\x25b0\x25a0\x25b2" :: String)
-     && not (any (dirPixelLabel guiEd guiDv) (foldr (:) [] (DV.dvEntries guiDv)))
-     && all (\(_, _, b) -> not (dirTilePixels guiEd b)) (DV.visibleTiles (dirGrid guiEd guiDv) guiDv))
-  check "gui: Ctrl+F still searches in the cell folder view"
+      guiCells = guiEd { edConfig = (edConfig guiEd) { cfgTextRender = False } }
+  check "gui: graphics mode uses the folder overlay and Fine labels, cells remain available"
+    (dirOverlayActive guiEd && not (dirOverlayActive guiCells)
+     && any (dirPixelLabel guiEd guiDv) (foldr (:) [] (DV.dvEntries guiDv))
+     && any (\(_, _, b) -> dirTilePixels guiEd b) (DV.visibleTiles (dirGrid guiEd guiDv) guiDv)
+     && "main.hs" `isInfixOf` screenText (renderEditor guiCells))
+  check "gui: Ctrl+F still searches in the graphical folder view"
     (let edS = pressE (KCtrlChar 'f') guiEd
      in maybe False (isJust . dvSearch) (edDirView edS))
   check "labels: a folder's name is measured in the Bold face it is set in"

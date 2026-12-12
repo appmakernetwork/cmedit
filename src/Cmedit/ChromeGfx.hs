@@ -23,7 +23,7 @@
 --   with bold matched prefix and selection pill)
 module Cmedit.ChromeGfx
   ( maxChromePixels
-  , renderTools, withPixelMenu
+  , renderTools, withPixelMenu, Modal, ModalSpec, modalFrame, renderModal
     -- * Specs (content-addressed cache keys)
   , ChromeKey(..)
   , MenuBarSlot(..)
@@ -41,7 +41,7 @@ module Cmedit.ChromeGfx
   , buildMenuBarSpec
   , buildStatusBarSpec
   , buildHintBarSpec
-  , buildExplorerSpecs
+  , buildExplorerSpecs, buildPanelSpecs
   , buildVScrollSpec
   , buildHScrollSpec
   , buildDropdownMenuSpec
@@ -52,12 +52,26 @@ module Cmedit.ChromeGfx
   , renderCompletePopup
   ) where
 
-import Control.Monad (forM_, when)
+import Control.Monad (forM_, when, guard)
+import qualified Data.Array as A
+import qualified Data.Map.Strict as M
+import qualified Cmedit.Search as S
+import qualified Cmedit.QuickOpen as Q
+import qualified Cmedit.Definition as Def
+import Cmedit.DirView (DirView(..))
+import Cmedit.DirNav (PathField(..))
+import Cmedit.HelpCard (helpRuns, helpCanvasH)
+import Cmedit.About (aboutCanvasH, aboutFrameCells)
+import Cmedit.ConfigFile (cfgTextRender)
+import Cmedit.Dialog (Dialog(..), DialogKind(..), Field(..), Choice(..), focusedChoice, focusedButton)
+import Cmedit.Font (glyphForChar, glyphAdvance, fontUnitsPerEm)
+import Cmedit.TextStrip (textFaceIds, maxFallbackFaces, TextFaceSet(..), RowStripKey(..), StripCursor(..), buildRowStripKey, buildSurfaceRowStripKey, builtinTextFaces, emptyTextFaceCache, textMetrics, renderRowStrip)
+import Cmedit.VecView (imageRGBA)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Internal as BI
 import qualified Data.IntMap.Strict as IM
 import qualified Data.IntSet as IS
-import Data.List (elemIndex, foldl')
+import Data.List (elemIndex, foldl', mapAccumL, nub)
 import Data.Maybe (fromMaybe, isJust, isNothing)
 import qualified Data.Text as T
 import Data.Word (Word8)
@@ -70,6 +84,8 @@ import Cmedit.Image (scaleRGBA)
 import Cmedit.DirOverlay (termRGB)
 import Cmedit.Editor
   ( Complete(..), CtxEntry(..), CtxMenu(..), Editor(..), FileMark(..), Focus(..)
+  , searchRegion, searchFieldValueCol, SearchCtl(..), pathCandGeom
+  , DRow(..), dialogGeom, dialogRows, dialogScroll, choiceControlCols, choiceDropdown, browserBox, quickOpenGeom, defPickGeom
   , Hint(..), Layout(..), activeDocName, completeGeom, computeLayout, ctxMenuGeom
   , activePicture, pageStripOn, chromeOverlayActive, imageEditable, dropdownGeom, entriesFor, explorerCloseCol, explorerDropRow
   , explorerCollapseCol, explorerRootName, explorerTreeHeight, fileCount
@@ -83,17 +99,18 @@ import Cmedit.FineFont
   , fineFont, labelPpem, maxMenuPixels, placeRunWithWidth, populateMissing
   , populateMissingBold, rowBaseline )
 import Cmedit.GlyphCache
-  ( blitRgbaClipped, drawFilledCircleRGBA, drawRoundedRectRGBA, fillRGBA
+  ( SingleMaskCache(..), singleCacheFor, populateSingleMissing, blitGlyphMaskClipped
+  , blitRgbaClipped, drawFilledCircleRGBA, drawRoundedRectRGBA, fillRGBA
   , fillRectRGBA, fitsPixelCap )
 import Cmedit.ImageEdit (TextControl(..), LetterAlign(..), textControlActive, AnnoPrefs(..), Rgb(..), TbItem(..), paletteRects, paletteWidth, colourHSV, spectrumColour, slotColour, Tool(..), ColourSlot(..))
-import Cmedit.Icons (IconKind(..), iconKindFor)
+import Cmedit.Icons (IconKind(..), iconKindFor, iconImage)
 import Cmedit.Menu (Menu(..), MenuEntry(..), MenuState(..), parseMnemonic)
-import Cmedit.Render (FileKind(..), Theme(..), statusMessage, fileKind, fileKindStyle, isDarkTheme, themeFor)
+import Cmedit.Render (FileKind(..), Theme(..), Screen(..), renderEditor, fieldValueWidth, statusMessage, fileKind, fileKindStyle, isDarkTheme, themeFor)
 import Cmedit.TextBuffer (lineCount)
 import Cmedit.ProseStrip (ProseMetrics(..), ProseLineKind(..), isMarkdownPath, proseLineHeight, proseLineKind)
 import Cmedit.TextBuffer (getLine')
-import Cmedit.Types (Color(..), Style(..), attrBold, attrNone)
-import Cmedit.Width (strCells, takeCells)
+import Cmedit.Types (Color(..), Style(..), Cell(..), attrBold, attrNone)
+import Cmedit.Width (strCells, textCells, takeCells)
 
 -- | Maximum pixel area for any single chrome strip/bar (1 MP).
 maxChromePixels :: Int
@@ -237,6 +254,7 @@ data ChromeKey
   | CkExpRow !ExplorerRowSpec
   | CkExpEmpty !ExplorerEmptySpec
   | CkExpCollapsed !ExplorerCollapsedSpec
+  | CkPanel !ModalSpec
   | CkScrollBar !ScrollBarSpec
   deriving (Eq, Ord, Show)
 
@@ -807,11 +825,12 @@ buildCompleteSpec ed (cw, ch) pal termBg
 -- | Render any 'ChromeKey' into RGBA bytes, updating 'FineCache' and using
 -- the caller's mini-icon lookup for explorer file icons.
 renderChromeKey
-  :: Maybe FineCache
+  :: TextFaceSet -> Maybe FineCache
   -> (IconKind -> Int -> Maybe BS.ByteString)
   -> ChromeKey
   -> (Maybe FineCache, Maybe BS.ByteString)
-renderChromeKey mfc getIcon key = case key of
+renderChromeKey faces mfc getIcon key = case key of
+  CkPanel s        -> renderModal faces mfc s
   CkMenuBar s      -> renderMenuBarGfx mfc s
   CkStatusBar s    -> renderStatusBarGfx mfc s
   CkHintBar s      -> renderHintBarGfx mfc s
@@ -1059,6 +1078,441 @@ renderScrollBarGfx s =
                   !th  = max 3 (h - 2 * pad)
                   !rad = max 1 (th `div` 2)
               in drawRoundedRectRGBA dst w h (scThumbStart s) pad (scThumbLen s) th rad (scThumbCol s) 255
+
+-- The same card description feeds the native surface and Kitty. Its key
+-- contains only visible content, never the editor, browser or screen.
+data CardPart
+  = CardText !Int !Int !Int !Bool !Bool !RGB8 !T.Text
+  | CardBox !Int !Int !Int !RGB8
+  | CardIcon !Int !Int !IconKind
+  | CardField !Int !Int !RowStripKey
+  | CardBase !RGB8
+  | CardRule !RGB8
+  | CardPill !Int !Int !Int !RGB8
+  | CardDot !Int !Int !Char !RGB8
+  | CardMarks !Int ![Int]
+  | CardFonts !(Int,Int,Int,Int,[Int])
+  | CardBadge !Char !RGB8
+  | CardSpinner !Int !Int !Int !RGB8
+  | CardSwitch !Int !Int !Bool !RGB8
+  | CardCheck !Int !Bool !RGB8
+  | CardArrow !Int !Int !Bool !RGB8
+  deriving (Eq,Ord)
+
+data ModalSpec = ModalSpec !Int !Int !Int !Int !RGB8 !RGB8 ![CardPart]
+  deriving (Eq,Ord)
+
+instance Show ModalSpec where
+  show (ModalSpec w h _ _ _ _ _) = "Modal " ++ show (w,h)
+
+type Modal = ((Int,Int,Int,Int),ModalSpec)
+
+-- Search and path completions share the chrome row cache. Reuse the laid-out
+-- screen for horizontally scrolled fields, match spans and wide characters.
+buildPanelSpecs :: TextFaceSet -> Editor -> Screen -> (Int,Int) -> IM.IntMap RGB8 -> Maybe RGB8
+                -> [((Int,Int,Int,Int),ChromeKey)]
+buildPanelSpecs faces ed scr (cw,ch) pal termBg
+  | edSearchMode ed, edFocus ed == FMenu || isJust (edCtxMenu ed) =
+      let back = ed { edFocus = FSearch, edCtxMenu = Nothing }
+      in buildPanelSpecs faces back ((renderEditor back) { scrCursor = Nothing }) (cw,ch) pal termBg
+  | edSearchMode ed, Just ss <- edSearch ed =
+      let (top,left,h,w) = searchRegion (computeLayout ed)
+          headers = S.headerLines ss
+          mk r header =
+            let line = top+r
+                at = slice line left w
+                mono c n =
+                  let cur = case scrCursor scr of
+                        Just (y,x) | y == line && x >= left+c && x < left+c+n ->
+                          Just (StripCursor (x-left-c) fg True)
+                        _ -> Nothing
+                  in [CardField 0 c key | Just key <- [buildSurfaceRowStripKey faces
+                        (textMetrics (tfsReg faces) cw ch) res (scrCells scr) (scrW scr) line (left+c) n cur]]
+                control (c,t,ctl) =
+                  let on = case ctl of
+                        CtlCase -> S.ssCase ss
+                        CtlWord -> S.ssWord ss
+                        CtlRegex -> S.ssRegex ss
+                        CtlDocs -> S.ssDocs ss
+                        CtlReplToggle -> S.ssShowReplace ss
+                        CtlReplaceAll -> S.focusedReplaceAll ss
+                      txt = T.pack (init (tail t))
+                  in [CardPill 0 c (length t) (if on then accent else soft),
+                      CardText 0 c (length t) True True (if on then sel else fg) txt]
+                field f name =
+                  let (n,buttons) = fieldValueWidth ss 0 w f
+                      c = searchFieldValueCol
+                  in if c+n > w || any (\(col,txt,_) -> col < c+n || col+length txt > w) buttons
+                     then mono 0 w
+                     else CardText 0 1 (c-1) True False fg name : mono c n ++ concatMap control buttons
+                parts = case header of
+                  Just S.HLScope -> [CardBase soft,CardText 0 3 (w-3) True False fg (T.stripEnd (T.drop 3 at))]
+                     ++ [if S.ssRunning ss then CardSpinner 0 1 (S.ssSpin ss `mod` 8) fg
+                         else CardText 0 1 2 True True fg "⌕"]
+                  Just S.HLFind -> field S.SFFind "Find"
+                  Just S.HLReplace -> field S.SFReplace "Replace"
+                  Just S.HLInclude -> field S.SFInclude "Files"
+                  Just S.HLExclude -> field S.SFExclude "Exclude"
+                  Just S.HLSummary -> [CardText 0 1 (w-1) False False fg (T.strip at)]
+                  Just S.HLDivider -> [CardRule soft]
+                  Nothing | T.null (T.strip at) -> []
+                          | let marker = scrCells scr A.! (line*scrW scr+left+1)
+                          , cellChar marker `elem` ['▸','▾'] ->
+                              let colour = res False (styleBg (cellStyle marker))
+                              in [CardBase colour,CardArrow 0 1 (cellChar marker == '▾')
+                                    (res True (styleFg (cellStyle marker)))] ++ mono 3 (w-3)
+                          | otherwise -> mono 0 w
+            in panel line left w bg parts
+      in [mk r hdr | (r,hdr) <- zip [0..h-1] (map Just headers ++ repeat Nothing)
+                   , valid (top+r) left w]
+  | Just dv <- edDirView ed, Just pf <- dvPathField dv, not (null (pfCands pf))
+  , edFocus ed == FEdit, isNothing (edCtxMenu ed) =
+      let (y,x,w,h) = pathCandGeom ed dv pf
+          item i (_,dir) =
+            let on = pfCandTop pf+i == pfCandSel pf
+                name = T.stripEnd (slice (y+i) (x+1) (w-1))
+                ink = if on then sel else fg
+            in panel (y+i) x w (if on then accent else soft)
+               ([CardArrow 0 0 False ink | dir] ++ [CardText 0 1 (w-1) dir False ink name])
+      in [item i entry | (i,entry) <- zip [0..h-1] (drop (pfCandTop pf) (pfCands pf)), valid (y+i) x w]
+  | otherwise = []
+  where
+    tn = resolvedTheme ed
+    res = termRGB (isDarkTheme tn) pal termBg
+    th = themeFor tn
+    (fg,bg) = resolveThemeStyle th res (thText th)
+    (sel,accent) = resolveThemeStyle th res (thButtonFocus th)
+    soft = blendRGB bg fg 14 100
+    valid r c n = r >= 0 && r < scrH scr && c >= 0 && n >= 4 && c+n <= scrW scr
+               && fitsPixelCap maxChromePixels (n*cw) ch
+    slice r c n = T.pack [a | i <- [c..c+n-1], let a = cellChar (scrCells scr A.! (r*scrW scr+i)), a /= '\0']
+    panel r c n colour parts = ((r,c,n,1),CkPanel (ModalSpec (n*cw) ch cw ch colour colour
+                                 (CardBase colour:CardFonts (textFaceIds faces):parts)))
+
+-- Only the rendering copy loses modal focus. The real editor continues to
+-- own input, focus restoration, scrolling and the terminal mouse protocol.
+modalFrame :: Maybe TextFaceSet -> Editor -> Screen -> (Editor, Screen, Maybe Modal)
+modalFrame fonts ed scr = case fonts >>= modalSpec ed scr of
+  Just modal ->
+    let back = ed { edFocus = if edSearchMode ed then FSearch else FEdit, edDialog = Nothing, edBrowser = Nothing
+                  , edQuickOpen = Nothing, edDefPick = Nothing, edComplete = Nothing
+                  , edCtxMenu = Nothing, edLoading = Nothing }
+    in if chromeOverlayActive back
+         then (back,(renderEditor back) { scrCursor = Nothing, scrHint = Nothing },Just modal)
+         else (ed,scr,Nothing)
+  Nothing -> (ed,scr,Nothing)
+
+modalSpec :: Editor -> Screen -> TextFaceSet -> Maybe Modal
+modalSpec ed scr faces = do
+  guard (cfgTextRender (edConfig ed) && edGfxKitty ed)
+  (cw,ch) <- edCellPx ed
+  case edLoading ed of
+    Just (name,tick) -> do
+      let w = min (scrW scr-2) (max 24 (strCells (takeCells (scrW scr) name)+15))
+          h = 3
+          theme = themeFor (resolvedTheme ed)
+          res = termRGB (isDarkTheme (resolvedTheme ed)) IM.empty Nothing
+          (fg,bg) = resolveThemeStyle theme res (thDialog theme)
+          border = blendRGB bg fg 30 100
+          parts = [CardFonts (textFaceIds faces),CardSpinner 1 1 (tick `mod` 8) fg,CardText 1 4 (w-5) True False fg
+                    ("Loading " <> T.pack (takeCells (w-14) name) <> "…")]
+      guard (cw >= 4 && ch >= 8 && w >= 16 && scrH scr >= h && fitsPixelCap maxMenuPixels (w*cw) (h*ch))
+      pure (((scrH scr-h) `div` 2,(scrW scr-w) `div` 2,w,h), ModalSpec (w*cw) (h*ch) cw ch bg border parts)
+    Nothing -> dialogSpec faces ed scr cw ch
+
+dialogSpec :: TextFaceSet -> Editor -> Screen -> Int -> Int -> Maybe Modal
+dialogSpec faces ed scr cw ch = do
+  let lo = computeLayout ed
+  (y,x,h,w) <- case edFocus ed of
+    FDialog -> (\d -> dialogGeom ed d lo) <$> edDialog ed
+    FBrowser -> Just (browserBox ed)
+    FQuickOpen | isJust (edQuickOpen ed) -> Just (quickOpenGeom ed)
+    FDefPick | isJust (edDefPick ed) -> Just (defPickGeom ed)
+    _ -> Nothing
+  guard (isNothing (edLoading ed) && isNothing (edCtxMenu ed)
+         && cw >= 4 && ch >= 8 && w >= 6 && h >= 3 && x >= 0 && y >= 0
+         && x+w <= scrW scr && y+h <= scrH scr
+         && fitsPixelCap maxMenuPixels (w*cw) (h*ch))
+  let tn = resolvedTheme ed
+      th = themeFor tn
+      res = termRGB (isDarkTheme tn) IM.empty Nothing
+      (fg,bg) = resolveThemeStyle th res (thDialog th)
+      (sel,accent) = resolveThemeStyle th res (thButtonFocus th)
+      border = blendRGB bg fg 28 100
+      muted = blendRGB fg bg 26 100
+      soft = blendRGB bg fg 12 100
+      cell r c = scrCells scr A.! ((y+r)*scrW scr+x+c)
+      slice r c n = T.pack [a | i <- [c..min (w-2) (c+n-1)], let a = cellChar (cell r i), a /= '\0']
+      label r c n bold centered col t =
+        CardText r c (min n (w-1-c)) bold centered col (T.copy (T.strip t))
+      title = case edDialog ed of
+        Just d -> dlgTitle d
+        _ -> T.dropAround (\c -> c == '─' || c == ' ' || c == '═') (slice 0 1 (w-2))
+      badge = case edDialog ed of
+        Just d | title == "Error" || dlgKind d == DKFileOpReport -> [CardBadge 'x' (197,48,51)]
+               | dlgKind d `elem` [DKConfirmDelete,DKFileClash,DKConfirmOverwrite,DKConfirmRevert,
+                     DKConfirmImageSave,DKConfirmQuitFileOp,DKXferQuit,DKConfirmReplaceAll,
+                     DKConfirmQuit,DKConfirmQuitAll,DKConfirmClose,DKConfirmKillTerm] ->
+                   [CardBadge '!' (171,84,0)]
+               | dlgKind d `elem` [DKMessage,DKXferDrop,DKRecover,DKSessionChanged,DKConfirmSaveAll,
+                     DKConfirmCloseFolder,DKXferDownload,DKXferUpload,DKConfirmCloseTerm,DKConfirmQuitTerm] ->
+                   [CardBadge 'i' (30,77,143)]
+        _ -> []
+      header = [CardBox 0 0 w accent,label 0 3 (w-6) True True sel title] ++ badge
+      footer = [label (h-2) 2 (w-4) False False muted (slice (h-2) 2 (w-4))]
+      help = [(rr+1,cc+2,t,heading,key) | (rr,cc,t,heading,key) <- helpRuns (w-4)]
+      art = M.fromList (aboutFrameCells (w-4) (edAboutTick ed))
+      mono r c n = do
+        let cursor = case scrCursor scr of
+              Just (cr,cc) | cr == y+r && cc >= x+c && cc < x+c+n ->
+                Just (StripCursor (cc-x-c) (res True (styleFg (cellStyle (cell r (cc-x))))) True)
+              _ -> Nothing
+        k <- buildSurfaceRowStripKey faces (textMetrics (tfsReg faces) cw ch) res
+               (scrCells scr) (scrW scr) (y+r) (x+c) n cursor
+        pure [CardField r c k]
+      selected r on = [CardBox r 1 (w-2) accent | on]
+      dialogRow d scroll (r,dr) = case dr of
+        DRMsg t | dlgKind d == DKAbout ->
+          if r+scroll <= aboutCanvasH
+            then pure [CardDot r (c+2) a (res True (styleFg sty))
+                      | ((rr,c),Cell a sty) <- M.toList art, rr == r+scroll-1, a /= ' ']
+            else pure [label r 2 (w-4) ("version" `T.isPrefixOf` T.strip t) True fg t]
+        DRMsg t | dlgKind d == DKHelp ->
+          if r+scroll <= helpCanvasH
+            then pure (concat
+                 [ [CardPill r c n soft | key || heading] ++
+                   [label r c n (heading || key) key fg txt]
+                 | (rr,c,txt,heading,key) <- help, rr == r+scroll,
+                   let n = min (w-c-1) (textCells txt+1), n > 0 ])
+            else pure [label r 2 (w-4) False True muted t]
+        DRButtons buttons ->
+          let total = sum [T.length b+4 | (_,b) <- buttons] + length buttons-1
+              start = 2 + max 0 ((w-4-total) `div` 2)
+              button c (i,b) =
+                let n = T.length b+4
+                    on = focusedButton d == Just i
+                in (c+n+1,[CardBox r c n (if on then accent else soft),
+                            label r c n True True (if on then sel else fg) b])
+          in pure (concat (snd (mapAccumL button start buttons)))
+        DRField i li _ -> do
+          let name = fLabel (dlgFields d !! i)
+              c = 3 + textCells name
+          guard (c < w-2)
+          field <- mono r c (w-2-c)
+          pure ([label r 2 (c-2) False False fg name | li == 0] ++ field)
+        DROption i ->
+          let (t,on) = dlgOptions d !! i
+              focus = dlgFocus d == length (dlgFields d)+i
+              ink = if focus then sel else fg
+          in pure (selected r focus ++ [CardCheck r on ink,label r 6 (w-8) False False ink t])
+        DRChoice i ->
+          let choice = dlgChoices d !! i
+              (open,_,close) = choiceControlCols w d choice
+              focus = dlgFocus d == length (dlgFields d)+length (dlgOptions d)+i
+              ink = if focus then sel else fg
+              value = case drop (chIx choice) (chValues choice) of
+                v:_ -> v
+                [] -> ""
+              control | chValues choice == ["off","on"] =
+                          [CardSwitch r (close-1) (chIx choice == 1)
+                            (if focus then sel else if chIx choice == 1 then accent else muted)]
+                      | otherwise =
+                          [ CardPill r (open+3) (close-open-1) (if focus then blendRGB accent sel 18 100 else soft)
+                          , label r (open+2) 1 True True ink "‹"
+                          , label r (open+3) (close-open-1) True True ink value
+                          , label r (close+2) 1 True True ink "›" ]
+          in pure (selected r focus ++ [label r 4 (open-2) False False ink (chLabel choice)] ++ control)
+        DRBlank -> pure []
+        DRHeader t -> pure [CardPill r 1 (w-2) soft,label r 2 (w-4) True False fg t]
+        DRNote _ -> pure [label r 4 (w-6) False False muted (slice r 2 (w-4))]
+        DRMsg _ -> pure [label r 2 (w-4) False False fg (slice r 2 (w-4))]
+      browser br =
+        let entries = take (h-4) (drop (brTop br) (Br.visibleRows br))
+            item (r,(depth,node)) =
+              let c = 2+depth*2
+                  on = brSelected br == brTop br+r-2
+                  icon = if fnParent node then IkFolderUp else iconKindFor (fnPath node) (fnIsDir node)
+              in selected r on ++
+                 [CardArrow r (c-1) (fnExpanded node) (if on then sel else muted)
+                   | fnIsDir node, not (fnParent node), c+2 < w-1] ++
+                 [CardIcon r c icon | c+2 < w-1] ++
+                 [label r (c+2) (w-4-c) (fnIsDir node) False (if on then sel else fg)
+                    (slice r (c+2) (w-4-c)) | c+2 < w-2]
+        in [label 1 2 (w-4) True False fg (slice 1 2 (w-4))]
+           ++ concatMap item (zip [2..] entries)
+           ++ [label (h-2) 2 (w-4) False False muted (slice (h-2) 2 (w-4))]
+  parts <- case (edFocus ed,edDialog ed,edBrowser ed) of
+    (FBrowser,_,Just br) -> pure (browser br)
+    (FQuickOpen,_,_) -> do
+      q <- edQuickOpen ed
+      field <- mono 1 4 (w-6)
+      let item (r,(_,path,ps)) =
+            let on = Q.qoSel q == Q.qoTop q+r-2
+                txt = T.copy (T.take (w-5) path)
+                prefix | Q.qoCommandMode q = label r 2 2 True True muted "›"
+                       | otherwise = CardIcon r 2 (iconKindFor (T.unpack txt) False)
+            in selected r on ++ [prefix,label r 4 (w-5) False False (if on then sel else fg) txt,
+                                 CardMarks r (takeWhile (<w-5) ps)]
+          items = take (h-4) (drop (Q.qoTop q) (Q.qoMatches q))
+      pure ([CardPill 1 1 (w-2) soft,label 1 2 2 True True fg "›"] ++ field ++
+            (if null items then [label 2 2 (w-4) False False muted (slice 2 2 (w-4))]
+             else concatMap item (zip [2..] items)) ++ footer)
+    (FDefPick,_,_) -> do
+      dp <- edDefPick ed
+      let pw = min 44 (max 16 ((w-2)*2 `div` 5))
+          item (r,it) =
+            let on = Def.dpSel dp == Def.dpTop dp+r-1
+                c = pw+5
+            in selected r on ++ [CardIcon r 1 (iconKindFor (Def.diPath it) False),
+                label r 3 pw True False (if on then sel else fg) (slice r 2 pw)] ++
+                [label r c (w-c-1) False False (if on then sel else muted) (slice r c (w-c-1)) | c < w-1]
+          items = take (h-3) (drop (Def.dpTop dp) (Def.dpItems dp))
+      pure ((if null items then [label 1 2 (w-4) False False muted (slice 1 2 (w-4))]
+             else concatMap item (zip [1..] items)) ++ footer)
+    (FDialog,Just d,_) ->
+      let rs = dialogRows d
+          scroll = dialogScroll (h-2) d
+          visible = take (h-2) (drop scroll rs)
+      in do
+        let dropdown = do
+              ix <- edChoiceDrop ed
+              box <- choiceDropdown ed d ix
+              pure (ix,box)
+            item rd@(r,_) = case dropdown of
+              Just (ix,(dy,_,n,_,start)) |
+                        let off = y+r-dy, off >= 0 && off < n,
+                        Just ci <- focusedChoice d ->
+                let choice = dlgChoices d !! ci
+                    i = start+off
+                    on = i == ix
+                    ink = if on then sel else fg
+                    value = chValues choice !! i
+                in pure $ [CardBox r 1 (w-2) (if on then accent else soft),
+                         label r 2 3 True True ink (if chIx choice == i then "•" else ""),
+                         label r 5 (w-7) on False ink value] ++
+                         [label r (w-3) 2 True True ink "▲" | off == 0 && start > 0] ++
+                         [label r (w-3) 2 True True ink "▼" | off == n-1 && i+1 < length (chValues choice)]
+              _ -> dialogRow d scroll rd
+        body <- concat <$> mapM item (zip [1..] visible)
+        pure (body ++ [label 1 (w-2) 1 True True muted "▲" | scroll > 0]
+                   ++ [label (h-1) (w-2) 1 True True muted "▼" | scroll+h-2 < length rs])
+    _ -> Nothing
+  let allParts = CardFonts (textFaceIds faces) : header ++ parts
+      valid (CardText _ c n _ _ _ _) = n >= 0 && c >= 0 && c+n <= w
+      valid (CardBox _ c n _) = c >= 0 && c+n <= w
+      valid _ = True
+  guard (all valid allParts)
+  pure ((y,x,w,h), ModalSpec (w*cw) (h*ch) cw ch bg border allParts)
+
+renderModal :: TextFaceSet -> Maybe FineCache -> ModalSpec -> (Maybe FineCache,Maybe BS.ByteString)
+renderModal faces cache (ModalSpec w h cw ch bg border parts) = case fineFont of
+  Just face ->
+    let ppem = labelPpem ch
+        -- Shape supported text in Fine. For a missing glyph reserve a space,
+        -- then adjust subsequent positions by the fallback face's advance.
+        labels = [(b,T.unpack t) | CardText _ _ _ b _ _ t <- parts]
+        missing = IS.fromList [fromEnum a | (_,txt) <- labels, a <- txt, not (fineCovers [a])]
+        chain = (tfsRegKey faces,tfsReg faces) : take maxFallbackFaces (tfsFallbacks faces)
+        fallback = IM.unions (map masks chain)
+        masks (fk,f) =
+          let gids = IM.fromList [(i,g) | i <- IS.toList missing, Just g <- [glyphForChar f (toEnum i)], g > 0]
+              sc = populateSingleMissing f (singleCacheFor fk f ppem Nothing) (IS.fromList (IM.elems gids))
+          in IM.mapMaybe (\g -> (glyphAdvance f g * fromIntegral ppem / fontUnitsPerEm f,) <$> IM.lookup g (smcMasks sc)) gids
+        safe a | IS.notMember (fromEnum a) missing = a
+               | IM.member (fromEnum a) fallback = ' '
+               | otherwise = '?'
+        texts = [(b,map safe txt) | (b,txt) <- labels]
+        adjust txt (run,width)
+          | IS.null missing = (run,width,[])
+          | otherwise = shift 0 txt run
+          where
+            shift delta (a:as) (PCons gid u rest) =
+              let v = case rest of PNil -> width; PCons _ next _ -> next
+                  ix = fromEnum a
+                  extra = IM.lookup ix fallback
+                  delta' = maybe delta (\(advance,_) -> delta + advance - (v-u)) extra
+                  (tailRun,end,others) = shift delta' as rest
+                  draws = case extra of Just (_,mask) -> (u+delta,mask):others; _ -> others
+              in (PCons gid (u+delta) tailRun,end,draws)
+            shift delta _ _ = (PNil,width+delta,[])
+        marks = IM.fromList [(r,IS.fromList ps) | CardMarks r ps <- parts]
+        sz = min (ch-2) (2*cw-1)
+        icons = M.fromList [(ik,imageRGBA <$> iconImage ik sz sz) | ik <- nub [k | CardIcon _ _ k <- parts]]
+        drawFields _ _ [] = pure ()
+        drawFields dst fc ((r,c,k):rest) = do
+          let (!fc',!rgba) = renderRowStrip faces (textMetrics (tfsReg faces) cw ch) fc k
+          blitRgbaClipped dst w h (c*cw) (r*ch) (rskCols k*cw) ch rgba
+          drawFields dst fc' rest
+    in withFineStyledRuns cache ppem texts $ \fc runs -> BI.unsafeCreate (4*w*h) $ \dst -> do
+      fillRGBA dst w h Nothing
+      drawRoundedRectRGBA dst w h 0 0 w h 8 border 255
+      drawRoundedRectRGBA dst w h 1 1 (w-2) (h-2) 7 bg 255
+      forM_ parts $ \part -> case part of
+        CardBase colour -> fillRectRGBA dst w h 0 0 w h colour
+        CardRule colour -> fillRectRGBA dst w h 0 (h `div` 2) w 1 colour
+        CardPill r c n colour ->
+          drawRoundedRectRGBA dst w h (c*cw) (r*ch+1) (n*cw) (ch-2) 4 colour 255
+        CardDot r c a colour ->
+          let dy = if a == '▄' then ch `div` 2 else 0
+              dh = if a == '█' then ch else ch `div` 2
+          in drawRoundedRectRGBA dst w h (c*cw) (r*ch+dy) cw dh 2 colour 255
+        CardBadge symbol colour -> do
+          let cx = 2*cw; cy = ch `div` 2; radius = min cw (cy-1)
+              dot u v = drawFilledCircleRGBA dst w h (fromIntegral u) (fromIntegral v) 1 (255,255,255)
+              d = max 1 (radius `div` 2)
+          drawFilledCircleRGBA dst w h (fromIntegral cx) (fromIntegral cy) (fromIntegral radius) colour
+          if symbol == 'x' then forM_ [-d..d] $ \i -> dot (cx+i) (cy+i) >> dot (cx-i) (cy+i)
+          else do
+            let sign = if symbol == '!' then 1 else -1
+            forM_ [-d..d-3] $ \i -> dot cx (cy+sign*i)
+            dot cx (cy+sign*d)
+        CardSpinner r c tick colour -> forM_ [0..7::Int] $ \i -> do
+          let angle = fromIntegral (i+tick) * pi/4
+              radius = min (fromIntegral cw * 0.73) (fromIntegral ch * 0.34)
+          drawFilledCircleRGBA dst w h (fromIntegral ((c+1)*cw)+radius*cos angle)
+            (fromIntegral (r*ch)+fromIntegral ch/2+radius*sin angle) (max 1 (radius/4))
+            (blendRGB bg colour (20+10*i) 100)
+        CardSwitch r c on ink -> do
+          let height = min (ch-4) (2*cw)
+              width = 4*cw
+              x = c*cw; y = r*ch+(ch-height) `div` 2
+          drawRoundedRectRGBA dst w h x y width height (height `div` 2) ink 255
+          drawFilledCircleRGBA dst w h (fromIntegral (x + if on then width-height `div` 2 else height `div` 2))
+            (fromIntegral (y+height `div` 2)) (max 1 (fromIntegral height/2-2)) bg
+        CardBox 0 _ _ colour -> do
+          drawRoundedRectRGBA dst w h 1 1 (w-2) (ch+2) 7 colour 255
+          fillRectRGBA dst w h 1 (ch `div` 2) (w-2) (ch - ch `div` 2) colour
+        CardBox r c n colour ->
+          drawRoundedRectRGBA dst w h (c*cw) (r*ch+1) (n*cw) (ch-2) 4 colour 255
+        CardCheck r on ink -> do
+          let side = max 6 (min (ch-6) (2*cw))
+              x = 3*cw; y = r*ch + (ch-side) `div` 2
+          drawRoundedRectRGBA dst w h x y side side 3 ink 255
+          drawRoundedRectRGBA dst w h (x+2) (y+2) (side-4) (side-4) 2 (if on then ink else bg) 255
+        CardArrow r c down ink ->
+          drawTriangle dst w h (c*cw+cw `div` 2) (r*ch+ch `div` 2) (max 2 (cw `div` 3)) down ink
+        CardIcon r c ik | Just (Just bytes) <- M.lookup ik icons ->
+          blitRgbaClipped dst w h (c*cw) (r*ch+(ch-sz) `div` 2) sz sz bytes
+        _ -> pure ()
+      drawFields dst emptyTextFaceCache [(r,c,k) | CardField r c k <- parts]
+      forM_ (zip [(r,c,n,b,center,col) | CardText r c n b center col _ <- parts] (zipWith (adjust . snd) labels runs)) $
+        \((r,c,n,b,center,col),(placed,adv,extras)) -> do
+          let x0 = c*cw; y0 = r*ch
+              x = fromIntegral x0 + if center then max 0 ((fromIntegral (n*cw)-adv)/2) else 0
+              base = round (rowBaseline face ppem (fromIntegral y0) (fromIntegral ch))
+          blitStyledRun dst w h x0 y0 (x0+n*cw) (y0+ch) fc ppem x base col b placed
+          forM_ extras $ \(u,mask) ->
+            blitGlyphMaskClipped dst w h x0 y0 (x0+n*cw) (y0+ch) mask (round (x+u)) base col
+          forM_ (IM.lookup r marks) $ \indices -> do
+            let underline _ PNil = pure ()
+                underline i (PCons _ u rest) = do
+                  let v = case rest of PNil -> adv; PCons _ next _ -> next
+                      a = round (x+u); z = min (x0+n*cw) (round (x+v))
+                  when (IS.member i indices && z > a) $
+                    fillRectRGBA dst w h a (y0+ch-3) (z-a) 1 col
+                  underline (i+1) rest
+            underline 0 placed
+  _ -> (cache,Nothing)
 
 -- | Render a sleek rounded autocomplete popup card at @z = 2@ with bold
 -- matched prefix and rounded selection pill.

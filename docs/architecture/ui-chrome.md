@@ -138,7 +138,12 @@ themes, About/help/manual, and highlighting (`Cmedit.Syntax`).
 - Generic choice rows (`Dialog.Choice`: label, values, index, section
   header, hint). Focus: fields → options → choices → buttons. Enter does
   *not* confirm on a choice. Every change goes through `choiceChanged`;
-  renderer and mouse share `choiceCols`.
+  renderer and mouse share `choiceCols` and its narrow graphical variant
+  `choiceControlCols`. In Full Graphics Mode on/off choices are switches.
+  Clicking a multi-value label's value or pressing Alt+Down opens a list.
+  `edChoiceDrop` stores only the highlighted index. `choiceDropdown` supplies
+  the visible range and hit box. Esc discards the highlight, while Enter
+  or a click applies the selected value through `choiceChanged`.
 - `EditorEdit.settingsSpec` is the **single source of truth** for row k;
   `Editor.applySettingRow` interprets the same indices, updating config AND
   live mirrors (wrap, line numbers, whitespace, CSV freeze).

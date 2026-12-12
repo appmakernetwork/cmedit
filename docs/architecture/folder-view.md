@@ -592,7 +592,8 @@ keeps `dvSel`,
 - `dirOverlayActive` (EditorState, equal to `dirPixelsReady`) mirrors the
   driver: pixels, no whole-grid modal overlay (dialogs, Open browser, Quick
   Open, definition picker, workspace search, or loading modal), and on
-  sixel a known cell size. Cell-mode menus over the grid — the explorer's,
+  sixel a known cell size. Graphical dialogs use a rendering copy without
+  the modal so the folder stays visible beneath it. Cell-mode menus over the grid — the explorer's,
   terminal panel's, and text context menus, a cell-fallback folder-view
   context menu, and open menu-bar dropdowns (`FMenu && msOpen`) — keep
   `dirOverlayActive` on and use **per-tile partial occlusion**:
@@ -702,18 +703,12 @@ dropdowns. `dirPixelCtxMenu` prevents a second context menu from covering
 the folder menu. Text row strips and zoom stay off, and mouse coordinates
 remain in cells.
 
-- **`--gui`.** The window has no terminal-graphics overlay (`dirOverlay`
-  runs only in `renderTuiFrame`), so `edGuiWindow` (set by `App.runGui`)
-  makes `dirPixelsReady` false: the folder view is the cell folder view
-  there (icon glyphs and terminal-text labels, every key, menu and mouse
-  gesture working), `dirThumbWants` asks for no thumbnails, and Quick Look
-  says what a file is instead of showing its picture. A folder named at
-  startup (`cmedit --gui DIR`, `edDirPending`) is resolved by `runGui`
-  before the first frame with the same `dirPendingResolved` the terminal
-  runs at its DA1 fence (the window's capabilities are known up front:
-  `setGfxCaps True`), so it starts on the folder view. File transfer is off
-  (no XTVERSION reply, so `xferAvailable` is false). Pictures in the window
-  would need `GuiSurface` to composite `DirOverlay`'s pictures; not done.
+- **`--gui`.** `nativeFolder` uses the same visible pictures
+  as the terminal. `GuiSurface` caches the visible rasters, invalidates rows
+  covered by changed or removed pictures and composites the affected strips
+  below popups. Turning off Full Graphics Mode in the window restores cell
+  tiles and disables thumbnail jobs. Kitty file transfer remains terminal-only.
+  A folder named at startup is resolved by `runGui` before the first frame.
 - **Shared Fine machinery.** Labels and the context menu use main's bounded
   `FineCache` (`ddFontCache`) and the hover-invariant menu backdrop
   (`ddMenuBackdrop`); our additions ride on it: `PicDim` (cut or ignored)

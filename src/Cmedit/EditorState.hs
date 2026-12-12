@@ -1049,6 +1049,7 @@ data Editor = Editor
   , edFocus         :: !Focus
   , edMenu          :: !MenuState
   , edDialog        :: !(Maybe Dialog)
+  , edChoiceDrop    :: !(Maybe Int) -- highlighted value in the open Settings list
   , edConfig        :: !Config
   , edClipboard     :: !Text               -- internal mirror / paste fallback
   , edSearchTerm    :: !Text
@@ -1291,7 +1292,7 @@ data Editor = Editor
   , edGuiWindow     :: !Bool
     -- ^ Running in the native GUI window (@--gui@), which composites text,
     -- chrome and the cell grid but none of the terminal-graphics overlays:
-    -- the folder view draws its tiles as cells there ('dirPixelsReady').
+    -- the native compositor draws folder tiles directly from RGBA.
   , edTerm          :: !TermPanel
     -- ^ The terminal panel (plan 0046): global UI state like the explorer,
     -- never in 'Document'. The driver owns the pseudo-terminals its
@@ -1370,6 +1371,7 @@ newEditor size cfg = Editor
   , edFocus         = FEdit
   , edMenu          = closedMenu
   , edDialog        = Nothing
+  , edChoiceDrop    = Nothing
   , edConfig        = cfg
   , edClipboard     = ""
   , edSearchTerm    = ""
@@ -1773,8 +1775,7 @@ dirPixelsReady ed = case edDirView ed of
   Just _ ->
     let lo = computeLayout ed
     in edGfxCaps ed
-         -- (the --gui window has no terminal-graphics overlay: cells there)
-         && not (edGuiWindow ed)
+         && (not (edGuiWindow ed) || cfgTextRender (edConfig ed))
          -- (sixel is drawn at the cell size, which it must know; kitty
          -- scales each picture to its cell box)
          && (edGfxKitty ed || isJust (edCellPx ed))
@@ -2242,14 +2243,14 @@ chromeOverlayActive ed =
   let lo = computeLayout ed
   in cfgTextRender (edConfig ed) && edGfxKitty ed
        && maybe False (\(cw,ch) -> cw > 0 && ch > 0) (edCellPx ed)
-       && not (edSearchMode ed || searchViewActive ed)
-       && edFocus ed `elem` [FEdit, FExplorer, FTerm, FMenu]
+       && (not (edSearchMode ed) || searchViewActive ed)
+       && edFocus ed `elem` [FEdit, FExplorer, FTerm, FMenu, FSearch]
        && isNothing (edDialog ed) && isNothing (edLoading ed)
        && loTextWidth lo > 0 && loTextHeight lo > 0
 
 -- Only plain text gets row strips, prose, zoom and pixel text hit testing.
 textOverlayActive :: Editor -> Bool
-textOverlayActive ed = chromeOverlayActive ed
+textOverlayActive ed = chromeOverlayActive ed && not (edSearchMode ed)
   && isNothing (edImage ed) && isNothing (edDirView ed)
   && isNothing (edPager ed) && isNothing (edRtf ed)
   && isNothing (edPdf ed) && isNothing (edCsv ed)
@@ -3850,7 +3851,7 @@ openDialog d ed =
         Just idoc | isNothing (idVec idoc), isJust (adHover (idAnno idoc)) ->
           Just idoc { idAnno = annoTouchHover (idAnno idoc) { adHover = Nothing } }
         other -> other
-  in ed { edDialog = Just d, edFocus = FDialog, edMenu = closedMenu, edImage = img' }
+  in ed { edDialog = Just d, edChoiceDrop = Nothing, edFocus = FDialog, edMenu = closedMenu, edImage = img' }
 
 -- Closing a menu returns to the editor (menu actions operate on the document),
 -- leaving the search view if it was showing behind the dropdown.
@@ -3861,7 +3862,7 @@ leaveMenu ed = ed { edFocus = if termWantsFocus ed then FTerm else FEdit, edMenu
 -- dialog was raised over it (e.g. the Replace All confirmation), the terminal
 -- panel when it was raised from there, else the editor.
 closeDialog :: Editor -> Editor
-closeDialog ed = ed { edDialog = Nothing
+closeDialog ed = ed { edDialog = Nothing, edChoiceDrop = Nothing
                     , edDeleteTargets = []
                     , edFocus = if edSearchMode ed then FSearch
                                 else if termWantsFocus ed then FTerm else FEdit }
@@ -4029,6 +4030,40 @@ choiceLabelColW d = maximum (0 : map (T.length . chLabel) (dlgChoices d))
 choiceValueColW :: Dialog -> Int
 choiceValueColW d =
   maximum (0 : [ T.length v | c <- dlgChoices d, v <- chValues c ])
+
+-- Absolute row, left, height, width and first item, shared with mouse input.
+-- The list covers rows inside Settings so opening it never changes scroll.
+choiceDropdown :: Editor -> Dialog -> Int -> Maybe (Int,Int,Int,Int,Int)
+choiceDropdown ed d ix = do
+  guard (dlgKind d == DKSettings)
+  ci <- focusedChoice d
+  choice <- case drop ci (dlgChoices d) of c:_ -> Just c; _ -> Nothing
+  let vals = chValues choice
+      (y,x,h,w) = dialogGeom ed d (computeLayout ed)
+      row = fst (focusSpan d (dialogRows d)) - dialogScroll (h-2) d
+      below = h-3-row
+      n = minimum [8,length vals,max row below]
+      start = max 0 (min (length vals-n) (ix - n `div` 2))
+  guard (vals /= ["off","on"] && ix >= 0 && ix < length vals && n >= 1
+         && graphicalChoices ed w h)
+  pure (y+1+row+(if below >= n then 1 else -n),x+1,n,w-2,start)
+
+graphicalChoices :: Editor -> Int -> Int -> Bool
+graphicalChoices ed w h = case edCellPx ed of
+  Just (cw,ch) -> cfgTextRender (edConfig ed) && edGfxKitty ed
+    && cw >= 4 && ch >= 8 && w >= 16 && h >= 4 && fitsPixelCap maxMenuPixels (cw*w) (ch*h)
+  Nothing -> False
+
+-- On narrow graphical cards keep the clickable controls inside the box.
+choiceControlCols :: Int -> Dialog -> Choice -> (Int,Int,Int)
+choiceControlCols w d c
+  | w >= 16 =
+      let end = min close (w-5)
+          start = max 3 (end-(close-open))
+      in (start,start+2,end)
+  | otherwise = cols
+  where
+    cols@(open,_,close) = choiceCols d c
 
 -- Column offsets of one choice row's value token, relative to the dialog
 -- body's inner-left (the renderer's origin), shared with mouse hit-testing:

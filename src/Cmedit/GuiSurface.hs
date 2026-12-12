@@ -27,9 +27,9 @@
 --   (when Prose View is on: mixed-size headings, proportional word-wrap,
 --   horizontal pan, live-preview syntax hiding, fallback faces) or 'TextStrip'
 --   (monospace + zoom + smooth scroll) plus 'ChromeGfx' UI chrome and floating
---   @z = 2@ popups. Any non-text view or modal dialog (Settings, Find/Replace,
---   Quick Open, Search, CSV, Help, Terminal Panel) composites the full
---   'Screen' cell grid through 'TextStrip'.
+--   popups. Folder tiles and previews, workspace search rows and modal
+--   cards use dedicated graphical layers. Other views retain the full
+--   'Screen' grid as a backing surface.
 module Cmedit.GuiSurface
   ( GuiSurfaceState(..)
   , emptyGuiSurfaceState
@@ -57,8 +57,8 @@ import Foreign.ForeignPtr (ForeignPtr, withForeignPtr)
 import System.IO.Unsafe (unsafePerformIO)
 
 import Cmedit.ChromeGfx
-  ( ChromeKey(..), CompletePopupSpec(..), ExplorerHdrSpec(..), ExplorerRowSpec(..)
-  , buildCompleteSpec, buildDropdownMenuSpec, buildExplorerSpecs
+  ( Modal, ModalSpec, modalFrame, renderModal, ChromeKey(..), CompletePopupSpec(..), ExplorerHdrSpec(..), ExplorerRowSpec(..)
+  , buildCompleteSpec, buildDropdownMenuSpec, buildExplorerSpecs, buildPanelSpecs
   , buildHScrollSpec, buildHintBarSpec, buildMenuBarSpec, buildStatusBarSpec
   , buildTextCtxMenuSpec, buildVScrollSpec, renderChromeKey
   , renderCompletePopup, renderTools )
@@ -67,7 +67,7 @@ import Cmedit.PageStrip (Piece, TileKey, HlRect)
 import Cmedit.ImageEdit
   ( AnnoPrefs, AnnoDoc(..), displayItems, annoItemsKey, annosCmds, compositeBS
   , hasDraftLayerFor, hoverLayerCmdGroups, cropView, fontOf, renderLayers, staticDraftLayerCmds, textCaretCmds )
-import Cmedit.DirOverlay (termRGB)
+import Cmedit.DirOverlay (DirDrv, FolderPixels, nativeFolder, newDirDrv, ctxMenuSpec, termRGB)
 import Cmedit.Editor
   ( Editor(..), Focus(..), Layout(..), ProseVisItem(..), TextGfxGeom(..)
   , ImageDoc(..), chromeOverlayActive, imageOverlayActive, pictureSample, pictureBox
@@ -88,7 +88,7 @@ import Cmedit.TextBuffer (getLine')
 import Cmedit.TextOverlay (prosePaletteFor, proseRowSelection, proseDiagnostics)
 import Cmedit.TextStrip
   ( RowStripKey(..), StripCursor(..), TextFaceCache, TextFaceSet(..)
-  , buildRowStripKey, buildRowStripKeySlice, emptyTextFaceCache
+  , buildSurfaceRowStripKey, buildRowStripKeySlice, emptyTextFaceCache
   , renderRowStrip, textMetrics )
 import Cmedit.Types
   ( Dir(..), Key(..), Mods(..), MouseButton(..), MouseEvent(..), Pos(..), Style(..) )
@@ -181,6 +181,7 @@ data GuiTextKey
 data GuiPopupKey
   = GpkMenu     !MenuSpec
   | GpkComplete !CompletePopupSpec
+  | GpkModal !ModalSpec
   | GpkTools !Int !Int !AnnoPrefs
   deriving (Eq)
 
@@ -198,6 +199,7 @@ data GuiSurfaceState = GuiSurfaceState
   , gsPrevMode     :: !Int
   , gsPrevText     :: !(M.Map GuiRect (GuiTextKey, Int, Int, Int))
   , gsPrevChrome   :: !(M.Map GuiRect ChromeKey)
+  , gsFolder       :: !FolderPixels
   , gsPicture      :: !(Maybe GuiRaster)
   , gsCaption      :: !(Maybe Caption)
   , gsPrevPopup    :: !(Maybe (GuiRect, GuiPopupKey))
@@ -218,6 +220,7 @@ emptyGuiSurfaceState = GuiSurfaceState
   , gsPrevMode     = -1
   , gsPrevText     = M.empty
   , gsPrevChrome   = M.empty
+  , gsFolder       = M.empty
   , gsPicture      = Nothing
   , gsCaption      = Nothing
   , gsPrevPopup    = Nothing
@@ -234,6 +237,7 @@ invalidateGuiSurface gs = gs
   , gsPrevMode   = -1
   , gsPrevText   = M.empty
   , gsPrevChrome = M.empty
+  , gsFolder     = M.empty
   , gsPicture    = Nothing
   , gsCaption    = Nothing
   , gsPrevPopup  = Nothing
@@ -322,16 +326,21 @@ renderGuiSurfaceIO
   -> (Word8, Word8, Word8)   -- ^ Cursor RGB colour.
   -> (Int, Int)              -- ^ Window size @(winW, winH)@ in pixels.
   -> IO (GuiSurfaceState, BS.ByteString, Maybe (Int, Int, Int, Int))
-renderGuiSurfaceIO = renderGuiWithRaster Nothing
+renderGuiSurfaceIO gs faces ed scr = renderGuiWithRaster Nothing Nothing gs faces (modalFrame (Just faces) ed scr)
 
 -- Vector and page rasters come from the driver's existing background jobs.
-renderGuiWithRaster :: Maybe GuiRaster -> GuiSurfaceState -> TextFaceSet -> Editor -> Screen
+renderGuiWithRaster :: Maybe DirDrv -> Maybe GuiRaster -> GuiSurfaceState -> TextFaceSet -> (Editor,Screen,Maybe Modal)
                     -> (Word8, Word8, Word8) -> (Int, Int)
                     -> IO (GuiSurfaceState, BS.ByteString, Maybe GuiRect)
-renderGuiWithRaster supplied gs0 faces ed scr curRgb (!winW, !winH)
+renderGuiWithRaster mDir supplied gs0 faces (ed,scr,modal) curRgb (!winW, !winH)
   | not (fitsPixelCap maxGuiSurfacePixels winW winH) =
       pure (gs0, BS.empty, Nothing)
   | otherwise = do
+      folder <- case edDirView ed of
+        Nothing -> pure M.empty
+        Just _ -> do
+          dd <- maybe newDirDrv pure mDir
+          nativeFolder dd ed (gsFolder gs0)
       let tn       = resolvedTheme ed
           th       = themeFor tn
           dark     = isDarkTheme tn
@@ -381,7 +390,7 @@ renderGuiWithRaster supplied gs0 faces ed scr curRgb (!winW, !winH)
                          isMd    = isMarkdownPath (edPath ed)
                          mSel    = getSelection ed
                          Pos curL curC = edCursor ed
-                         showCur = edFocus ed == FEdit
+                         showCur = not (isJust modal) && edFocus ed == FEdit
                          scrollX = if edWordWrap ed then 0 else max 0 (edLeft ed) * gCw
                          vitems  = proseViewportItems ed pm
                          decorate = proseDiagnostics ed th resolveC vitems
@@ -422,7 +431,7 @@ renderGuiWithRaster supplied gs0 faces ed scr curRgb (!winW, !winH)
                                visBot  = min vpH (relY + gCh)
                                visH    = visBot - visTop
                                bw      = min stripWPx vpW
-                               mC = case mGfxCur of
+                               mC = case if isJust modal then Nothing else mGfxCur of
                                  Just (cr, cc) | cr == k && cc >= 0 && cc < stripCols ->
                                    Just (StripCursor cc curRgb isBar)
                                  _ -> Nothing
@@ -443,7 +452,7 @@ renderGuiWithRaster supplied gs0 faces ed scr curRgb (!winW, !winH)
                         bh = min ch (winH - r * ch)
                     in if bw <= 0 || bh <= 0
                          then Nothing
-                         else case buildRowStripKey faces fullTm resolveC (scrCells scr) scrCols r 0 scrCols mC of
+                         else case buildSurfaceRowStripKey faces fullTm resolveC (scrCells scr) scrCols r 0 scrCols mC of
                                 Nothing  -> Nothing
                                 Just key -> Just ((0, r * ch, bw, bh), (GtkMono key, 0, 0, sw))
               in (0, fullTm, catMaybes (map mkEntry [0 .. scrRows - 1]))
@@ -458,6 +467,7 @@ renderGuiWithRaster supplied gs0 faces ed scr curRgb (!winW, !winH)
                    , buildHScrollSpec ed lo (cw, ch) pal termBg
                    ]
                  ++ buildExplorerSpecs ed lo (cw, ch) pal termBg
+                 ++ buildPanelSpecs faces ed scr (cw,ch) pal termBg
             else []
           curChromeEntries =
             [ ((c0 * cw, r0 * ch, wC * cw, hC * ch), ck)
@@ -465,12 +475,17 @@ renderGuiWithRaster supplied gs0 faces ed scr curRgb (!winW, !winH)
             , wC > 0 && hC > 0 ]
 
           -- 3. Build floating z = 2 popup key & destination rect (NO rasterisation yet!).
-          curPopupEntry = if isJust (toolsBox ed) || not (chromeOverlayActive ed)
+          curPopupEntry = case modal of
+            Just ((r,c,w,h),spec) -> Just ((c*cw,r*ch,w*cw,h*ch),GpkModal spec)
+            Nothing -> normalPopup
+          normalPopup = if isJust (toolsBox ed) || not (chromeOverlayActive ed)
             then do
               (r,c,w,h) <- toolsBox ed
               pure ((c*cw,r*ch,w*cw,h*ch), GpkTools w h (edAnnoPrefs ed))
             else
-              let mCtx  = buildTextCtxMenuSpec ed (cw, ch) pal termBg
+              let mCtx = case ctxMenuSpec ed True pal termBg of
+                    Just spec -> Just spec
+                    Nothing -> buildTextCtxMenuSpec ed (cw, ch) pal termBg
                   mDrop = buildDropdownMenuSpec ed (cw, ch) pal termBg
                   mComp = buildCompleteSpec ed (cw, ch) pal termBg
               in case mCtx of
@@ -528,7 +543,14 @@ renderGuiWithRaster supplied gs0 faces ed scr curRgb (!winW, !winH)
           vacatedPopup  = case (fullRepaint, popupChanged, prevPopup) of
                             (False, True, Just (r, _)) -> [r]
                             _                          -> []
-          exposed0      = pictureDamage ++ captionDamage ++ vacatedPopup ++ vacatedText ++ vacatedChrome
+          -- A thumbnail can arrive without changing a single backing cell.
+          -- Always restore those rows before alpha-blending their tiles.
+          folderDamage =
+            [ (c*cw,r*ch,w*cw,h*ch)
+            | not fullRepaint
+            , (a,b) <- [(folder,gsFolder gs0),(gsFolder gs0,folder)]
+            , (box@(r,c,w,h),(k,_)) <- M.toList a, fmap fst (M.lookup box b) /= Just k ]
+          exposed0      = folderDamage ++ pictureDamage ++ captionDamage ++ vacatedPopup ++ vacatedText ++ vacatedChrome
 
           -- First pass: find changed text & chrome rects (excluding popup restore).
           changedText0   = [ r | (r, sl) <- curTextEntries,   fullRepaint || M.lookup r prevTextMap   /= Just sl || any (rectsIntersect r) exposed0 ]
@@ -601,7 +623,7 @@ renderGuiWithRaster supplied gs0 faces ed scr curRgb (!winW, !winH)
                      Just (_, rgba) ->
                        (mfc, M.insert ck (tick', rgba) clru, tick', (r, rgba) : acc)
                      Nothing ->
-                       let (!mfc', mRgba) = renderChromeKey mfc getIcon ck
+                       let (!mfc', mRgba) = renderChromeKey faces mfc getIcon ck
                        in case mRgba of
                             Nothing   -> (mfc', clru, tick', acc)
                             Just rgba -> (mfc', M.insert ck (tick', rgba) clru, tick', (r, rgba) : acc)
@@ -612,6 +634,9 @@ renderGuiWithRaster supplied gs0 faces ed scr curRgb (!winW, !winH)
               chromeDraws = reverse chromeDrawsRev
 
               (!fine2, !bd1, popupDraw) = case (needsPopupPaint, curPopupEntry) of
+                (True, Just (pRect, GpkModal spec)) ->
+                  let (!mfc', mRgba) = renderModal faces fine1 spec
+                  in (mfc', gsMenuBackdrop gs0, fmap (pRect,) mRgba)
                 (True, Just (pRect, GpkMenu ms)) ->
                   renderMenuPop fine1 (gsMenuBackdrop gs0) pRect ms
                 (True, Just (pRect, GpkTools cols rows prefs)) ->
@@ -639,6 +664,15 @@ renderGuiWithRaster supplied gs0 faces ed scr curRgb (!winW, !winH)
                       bh = min (y+h) (ry+rh) - v
                   when (bw > 0 && bh > 0) $
                     blitOpaqueSubRgba dst winW winH u v (u-x) (v-y) bw bh w rgba
+            -- The grid uses full-width cell strips. Blend only the rows
+            -- actually restored, never over a previous translucent label.
+            let rowsPainted = IM.fromList [(y,()) | (_,y,_,_) <- paintedTextRects]
+            forM_ (M.toList folder) $ \((r,c,w,h),(_,bytes)) -> do
+              let pitch = w*cw*ch*4
+              forM_ [0..h-1] $ \i -> do
+                let y = (r+i)*ch
+                when (fullRepaint || IM.member y rowsPainted) $
+                  blitRgbaClipped dst winW winH (c*cw) y (w*cw) ch (BS.drop (pitch*i) bytes)
             forM_ chromeDraws $ \((dx, dy, wPx, hPx), rgba) ->
               blitOpaqueSubRgba dst winW winH dx dy 0 0 wPx hPx wPx rgba
             when repaintCaption $
@@ -671,6 +705,7 @@ renderGuiWithRaster supplied gs0 faces ed scr curRgb (!winW, !winH)
                 , gsPrevMode     = curMode
                 , gsPrevText     = curTextMap
                 , gsPrevChrome   = curChromeMap
+                , gsFolder       = folder
                 , gsPicture      = picture
                 , gsCaption      = caption
                 , gsPrevPopup    = curPopupEntry

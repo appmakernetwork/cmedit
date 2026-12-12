@@ -49,7 +49,7 @@ module Cmedit.TextStrip
   , textFaceCacheGlyphs
   , StripCursor(..)
   , RowStripKey(..)
-  , buildRowStripKey
+  , buildRowStripKey, buildSurfaceRowStripKey
   , buildRowStripKeySlice
   , renderRowStrip, drawUndercurl
   , subtractIntervals
@@ -338,7 +338,7 @@ buildRowStripKey
   -> Maybe RowStripKey
 buildRowStripKey tfs tm resolveCol cells scrCols row col0 stripCols mCur
   | row < 0 || col0 < 0 || col0 + stripCols > scrCols = Nothing
-  | otherwise = buildRowStripKeyAt tfs tm resolveCol cells (row * scrCols + col0) stripCols mCur
+  | otherwise = buildRowStripKeyAt False tfs tm resolveCol cells (row * scrCols + col0) stripCols mCur
 
 -- | Build a content-addressed 'RowStripKey' from a standalone 0-based row
 -- slice @cells@ of length @>= stripCols@ (used for zoomed or smooth-scrolled
@@ -352,10 +352,27 @@ buildRowStripKeySlice
   -> Maybe StripCursor
   -> Maybe RowStripKey
 buildRowStripKeySlice tfs tm resolveCol cells stripCols mCur =
-  buildRowStripKeyAt tfs tm resolveCol cells 0 stripCols mCur
+  buildRowStripKeyAt False tfs tm resolveCol cells 0 stripCols mCur
+
+-- A standalone surface has no terminal text behind it. Keep the rest of
+-- the row visible if one symbol has no face. Preserve the original cell
+-- widths and use the normal fallback fonts before substituting a glyph.
+buildSurfaceRowStripKey :: TextFaceSet -> TextMetrics -> (Bool -> Color -> (Word8,Word8,Word8))
+                        -> Array Int Cell -> Int -> Int -> Int -> Int -> Maybe StripCursor
+                        -> Maybe RowStripKey
+buildSurfaceRowStripKey tfs tm res cells cols row x n cur
+  | row < 0 || x < 0 || x+n > cols = Nothing
+  | otherwise = buildRowStripKeyAt True tfs tm res cells (row*cols+x) n cur
+
+surfaceFallback :: Char -> Char
+surfaceFallback c = case c of
+  '│' -> '|'; '─' -> '-'; '▸' -> '>'; '▾' -> 'v'; '‹' -> '<'; '›' -> '>'
+  '▲' -> '^'; '▼' -> 'v'; '×' -> 'x'; '…' -> '.'; '↵' -> '<'
+  '█' -> '#'; '▀' -> '"'; '▄' -> '_'
+  _ -> '?'
 
 buildRowStripKeyAt
-  :: TextFaceSet
+  :: Bool -> TextFaceSet
   -> TextMetrics
   -> (Bool -> Color -> (Word8, Word8, Word8))
   -> Array Int Cell
@@ -363,11 +380,11 @@ buildRowStripKeyAt
   -> Int          -- ^ Number of columns in the strip.
   -> Maybe StripCursor
   -> Maybe RowStripKey
-buildRowStripKeyAt tfs tm resolveCol cells base stripCols mCur
+buildRowStripKeyAt surface tfs tm resolveCol cells base stripCols mCur
   | stripCols <= 0 || cw <= 0 || ch <= 0 = Nothing
   | not (fitsPixelCap maxRowStripPixels (stripCols * cw) ch) = Nothing
   | base < lo || base + stripCols - 1 > hi = Nothing
-  | not covered = Nothing
+  | not surface && not covered = Nothing
   | otherwise =
       let !packed = BI.unsafeCreate (stripCols * cellStride) $ \dst ->
             let writeCol !i
@@ -385,7 +402,9 @@ buildRowStripKeyAt tfs tm resolveCol cells base stripCols mCur
                             | ch0 == ' ' || ch0 == '\0' = (0 :: Word32, 0 :: Word8, 0 :: Word8, False, False)
                             | otherwise = case resolveGlyph tfs bold ital ch0 of
                                 Just (g, sl, fb, sb) -> (fromIntegral g, sl, fb, sb, charWidth ch0 == 2)
-                                Nothing              -> (0, 0, 0, False, False)
+                                Nothing | surface, Just (g,sl,fb,sb) <- resolveGlyph tfs bold ital (surfaceFallback ch0) ->
+                                  (fromIntegral g, sl, fb, sb, charWidth ch0 == 2)
+                                Nothing -> (0, 0, 0, False, False)
                           !fg0  = resolveCol True (styleFg st)
                           !bg0  = resolveCol False (styleBg st)
                           (!fg1, !bg1) = if rev then (bg0, fg0) else (fg0, bg0)

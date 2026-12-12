@@ -60,3 +60,7 @@ else:
 BOX_MID = 275          # (ascent + descent) / 2
 
 FAMILY = 'CMeDit Mono'     # working name
+
+# UI icons retain their cell spacing and upright axes across styles.
+SPINNER = '⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏'
+UI_SYMBOLS = frozenset(map(ord, '⇅∕⊞⌕□▦▪▰▴▸▾◆◩☰⚠⚡✕✦❏' + SPINNER))

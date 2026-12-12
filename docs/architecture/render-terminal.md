@@ -137,6 +137,7 @@
   `2100000000..2400000000`: text strips (`2100000000..2350000000`, `z = 0`,
   LRU cap 256), UI chrome (`2350000000..2390000000`, `z = 0`/`z = 1`, LRU cap
   128), and floating popups (`2390000000..2400000000`, `z = 2`, LRU cap 16).
+  Modal cards use the same popup range at `z = 6` and trim the cache to two entries.
   Zero strip RGBA is retained on the host and all host caches clear on wipe or
   leaving mode. Supports smooth sub-cell pixel scrolling (`edScrollPx` via
   `kittyPlaceAt` `(ox, oy)` + top/bottom crop), font zoom (`edTextZoom` via
@@ -195,13 +196,24 @@
     size. SVG and page views reuse the background vector and page jobs.
     `gsPicture` caches one opaque viewport raster, bounded by
     `maxGuiSurfacePixels`. Dirty rows restore the corresponding pixels
-    before drawing transient edits and the floating palette. The
-    folder view still uses cell tiles. Here, `edGuiWindow` (set by `runGui`) turns
-    `dirPixelsReady` off, so its tiles are icon glyphs with terminal-text
-    labels, no thumbnails are made and Quick Look describes instead of
-    showing (`folder-view.md`, "Beside Full Graphics Mode and `--gui`").
+    before drawing transient edits and the floating palette. The native
+    folder view reuses the terminal's tile, label and Quick Look rasters
+    through `DirOverlay.nativeFolder` (see `folder-view.md`).
     Kitty file transfer never starts (no XTVERSION reply). Teardown stops a
     running move or copy and the git badge job, as in `runTui`.
+- **Graphical dialogs**. In Full Graphics Mode, `ChromeGfx.modalFrame`
+  uses the original cell layout for dialog controls, the file browser,
+  Quick Open and definition choices. It renders the background without
+  the modal and places the dialog above it in Kitty and the native window.
+  Loading uses a small animated card. Input still uses the original editor
+  state. Unsupported layouts and oversized cards retain the cell screen.
+  A missing Fine glyph in a card label uses the active text face and its
+  fallback chain. Font identities participate in the cache key.
+- **Workspace search and path completion**. `buildPanelSpecs` builds
+  per-row chrome keys for the visible search region and folder path list.
+  The original screen provides field clipping, cursor positions and styled
+  result matches. Opening a confirmation keeps search as the background
+  and suppresses its caret. Search never enables document text strips.
 - **Shared graphical controls**. `chromeOverlayActive` gates bars,
   explorer, scrollbars and graphical popups across document types.
   `textOverlayActive` additionally requires a plain-text document, keeping

@@ -26,12 +26,26 @@ Output in `fontgen/out/` (not tracked):
 | `sans-dark.png`, `sans-light.png` | the same for CMeDit Sans, with kerning test lines |
 | `fine-dark.png`, `fine-light.png` | CMeDit Fine at 11–48 px: text, confusable letters, kerning, symbols |
 
-CMeDit Fine is embedded in the editor. After rebuilding it, regenerate the
-Haskell module that carries it:
+CMeDit Fine and Mono are embedded in the editor. Both families share
+the editor symbols `⇅ ∕ ⊞ ⌕ □ ▦ ▪ ▰ ▴ ▸ ▾ ◆ ◩ ☰ ⚠ ⚡ ✕ ✦ ❏` and the ten
+spinner frames `⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏`. The controls stay upright in italic
+styles. Each spinner frame has the same advance and dot positions.
 
-```sh
-python3 fontgen/embed_hs.py fontgen/out/CMeDitFine-Regular.ttf \
-    src/Cmedit/FontFineData.hs Cmedit.FontFineData fineTTF
+After changing a shared glyph, rebuild and embed all eight faces from
+the repository root with Bash.
+
+```bash
+python3 fontgen/build.py --no-sheets
+for family in Fine Mono; do
+    prefix=${family,,}
+    python3 fontgen/embed_hs.py "fontgen/out/CMeDit$family-Regular.ttf" \
+        "src/Cmedit/Font${family}Data.hs" "Cmedit.Font${family}Data" "${prefix}TTF"
+    python3 fontgen/embed_hs.py --deflate-bundle "src/Cmedit/Font${family}StylesData.hs" \
+        "Cmedit.Font${family}StylesData" \
+        "${prefix}BoldTTF=fontgen/out/CMeDit$family-Bold.ttf" \
+        "${prefix}ItalicTTF=fontgen/out/CMeDit$family-Italic.ttf" \
+        "${prefix}BoldItalicTTF=fontgen/out/CMeDit$family-BoldItalic.ttf"
+done
 ```
 
 ## Layout
@@ -44,6 +58,7 @@ python3 fontgen/embed_hs.py fontgen/out/CMeDitFine-Regular.ttf \
 | `fontgen/specimen.py` | proof and text sheets |
 | `fontgen/hint.py` | TrueType hinting, vertical only: zones, horizontal stems, overshoot |
 | `fontgen/spacing.py` | the Sans: side bearings by side shape, kerning by profile interaction |
+| `fontgen/glyphs/widgets.py` | Editor controls, status symbols and progress spinner |
 | `fontgen/glyphs/prop.py` | the Sans' own drawings (`variant='prop'`): slabless i j l I J, wider m w M W |
 | `fontgen/glyphs/*.py` | glyph definitions, registered with `@glyph(name, codepoint...)` |
 | `fontgen/fine.py` | CMeDit Fine's metrics, pens, spacing and shared numbers |

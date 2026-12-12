@@ -46,7 +46,7 @@ module Cmedit.TextOverlay
   , loadTextFaces
   , prosePaletteFor
   , proseRowSelection, proseDiagnostics
-  , textOverlay
+  , textOverlay, textOverlayFrame
   ) where
 
 import Control.Monad (foldM)
@@ -64,8 +64,8 @@ import Data.Word (Word8)
 
 import Cmedit.Caps (TermCaps(..))
 import Cmedit.ChromeGfx
-  ( ChromeKey(..), CompletePopupSpec(..), ExplorerHdrSpec(..), ExplorerRowSpec(..), buildCompleteSpec
-  , buildDropdownMenuSpec, buildExplorerSpecs, buildHScrollSpec
+  ( Modal, ModalSpec, modalFrame, renderModal, ChromeKey(..), CompletePopupSpec(..), ExplorerHdrSpec(..), ExplorerRowSpec(..), buildCompleteSpec
+  , buildDropdownMenuSpec, buildExplorerSpecs, buildPanelSpecs, buildHScrollSpec
   , buildHintBarSpec, buildMenuBarSpec, buildStatusBarSpec
   , buildTextCtxMenuSpec, buildVScrollSpec, renderChromeKey
   , renderCompletePopup )
@@ -146,7 +146,8 @@ data Placement = Placement
 data PopupKey
   = PkMenu !MenuSpec
   | PkComplete !CompletePopupSpec
-  deriving (Eq, Ord, Show)
+  | PkModal !ModalSpec
+  deriving (Eq, Ord)
 
 data TextDrv = TextDrv
   { tdFaces        :: !(IORef (Maybe TextFaceSet))
@@ -209,7 +210,7 @@ newTextDrv =
 -- | Should the driver kick off (or re-run) the background font lookup now?
 textFontWanted :: TermCaps -> Editor -> Bool
 textFontWanted caps ed =
-  cfgTextRender (edConfig ed) && tcKittyGfx caps && textOverlayActive ed
+  cfgTextRender (edConfig ed) && tcKittyGfx caps && (chromeOverlayActive ed || edGuiWindow ed || isJust (edDialog ed) || isJust (edBrowser ed))
 
 -- | Discover and parse the configured monospace font family (or keep our
 -- embedded 'CMeDit Mono' as primary when @fontSpec@ is @"builtin"@) plus up
@@ -304,7 +305,14 @@ textOverlay
   -> Bool                    -- ^ Screen wiped (full redraw or delete-all just ran).
   -> (BS.ByteString -> Int -> Int -> IO KittyPayload)
   -> IO (Maybe Builder, Bool, Bool)
-textOverlay td caps ed scr curRgb wiped enc = do
+textOverlay td caps ed scr rgb wiped enc = do
+  loaded <- readIORef (tdFaces td)
+  textOverlayFrame td caps (modalFrame (maybe builtinTextFaces Just loaded) ed scr) rgb wiped enc
+
+textOverlayFrame :: TextDrv -> TermCaps -> (Editor,Screen,Maybe Modal) -> (Word8,Word8,Word8)
+                 -> Bool -> (BS.ByteString -> Int -> Int -> IO KittyPayload)
+                 -> IO (Maybe Builder,Bool,Bool)
+textOverlayFrame td caps (ed,scr,modal) curRgb wiped enc = do
   kitty0        <- readIORef (tdKitty td)
   proseKitty0   <- readIORef (tdProseKitty td)
   placed0       <- readIORef (tdPlaced td)
@@ -360,7 +368,10 @@ textOverlay td caps ed scr curRgb wiped enc = do
           mDropGfx  = buildDropdownMenuSpec ed (cw, ch) pal termBg
           mCompGfx  = buildCompleteSpec ed (cw, ch) pal termBg
           activePopup :: Maybe ((Int, Int, Int, Int), PopupKey)
-          activePopup = case mCtxGfx of
+          activePopup = case modal of
+            Just (box,spec) -> Just (box,PkModal spec)
+            Nothing -> normalPopup
+          normalPopup = case mCtxGfx of
             Just (box, ms) -> Just (box, PkMenu ms)
             Nothing -> case mDropGfx of
               Just (box, ms) -> Just (box, PkMenu ms)
@@ -388,7 +399,7 @@ textOverlay td caps ed scr curRgb wiped enc = do
                 isMd   = isMarkdownPath (edPath ed)
                 mSel   = getSelection ed
                 Pos curL curC = edCursor ed
-                showCur = edFocus ed == FEdit
+                showCur = isNothing modal && edFocus ed == FEdit
                 fbs    = take maxProseFallbacks (tfsFallbacks faces)
                 fbIds  = map fst fbs
                 scrollX = if edWordWrap ed then 0 else max 0 (edLeft ed) * gCw
@@ -501,7 +512,7 @@ textOverlay td caps ed scr curRgb wiped enc = do
                   else
                     let (gfxRows, mGfxCur) = renderGfxTextRows th ed lo (tggDrawRows g) stripCols (loGutter lo)
                         mk (k, rArr) =
-                          let mCur = case mGfxCur of
+                          let mCur = case if isJust modal then Nothing else mGfxCur of
                                 Just (cr, cc) | cr == k && cc >= 0 && cc < stripCols ->
                                   Just (StripCursor cc curRgb isBar)
                                 _ -> Nothing
@@ -590,6 +601,7 @@ textOverlay td caps ed scr curRgb wiped enc = do
           sideSpecs =
             [ (box, ck, chromeZ)
             | (box, ck) <- buildExplorerSpecs ed lo (cw, ch) pal termBg
+                           ++ buildPanelSpecs faces ed scr (cw,ch) pal termBg
                            ++ catMaybes
                                 [ buildVScrollSpec ed lo (cw, ch) pal termBg
                                 , buildHScrollSpec ed lo (cw, ch) pal termBg ] ]
@@ -608,7 +620,7 @@ textOverlay td caps ed scr curRgb wiped enc = do
               Just (iid, _) ->
                 pure (M.insert ck (iid, t) km, accB, (iid, pl) : accPl)
               Nothing -> do
-                mRgba <- renderChromeIO td ck
+                mRgba <- renderChromeIO faces td ck
                 case mRgba of
                   Nothing -> pure (km, accB, accPl)
                   Just rgba -> do
@@ -647,12 +659,12 @@ textOverlay td caps ed scr curRgb wiped enc = do
           t <- tick td
           let wPx = pwC * cw
               hPx = phC * ch
-              pl  = Placement pr pc 0 0 0 0 wPx hPx popupZ
+              pl  = Placement pr pc 0 0 0 0 wPx hPx (if isJust modal then 6 else popupZ)
           case M.lookup pk popupKitty of
             Just (iid, _) ->
               pure (M.insert pk (iid, t) popupKitty, mempty, Just (iid, pl))
             Nothing -> do
-              mRgba <- renderPopupIO td pk
+              mRgba <- renderPopupIO faces td pk
               case mRgba of
                 Nothing -> pure (popupKitty, mempty, Nothing)
                 Just rgba -> do
@@ -669,7 +681,10 @@ textOverlay td caps ed scr curRgb wiped enc = do
             Just (iid, pl) | popupPlaced /= Just (iid, pl) -> emitPlace iid 1 pl
             _ -> mempty
           usedPopupIids = maybe IS.empty (IS.singleton . fst) popupPlacedNow
-          (popupKitty2, evictedPopup) = evictKitty maxPopupKittyResident usedPopupIids popupKitty1
+          -- A settings/browser card can fill most of the window. Retain
+          -- at most two popup images while navigating these larger cards.
+          limit = if isJust modal then 2 else maxPopupKittyResident
+          (popupKitty2, evictedPopup) = evictKitty limit usedPopupIids popupKitty1
           popupFree = foldMap kittyDeleteImage evictedPopup
 
       let out = pre
@@ -695,7 +710,7 @@ textOverlay td caps ed scr curRgb wiped enc = do
       writeIORef (tdChromePlaced td) $! chromePlacedNow
       writeIORef (tdPopupKitty td)   $! popupKitty2
       writeIORef (tdPopupPlaced td)  $! popupPlacedNow
-      pure (if quiet then Nothing else Just out, anyActive, cursorCovered)
+      pure (if quiet then Nothing else Just out, anyActive, cursorCovered || isJust modal || (edFocus ed == FSearch && isJust (scrCursor scr)))
 
     _ | enabled && edGfxKitty ed && isJust (edCellPx ed) -> do
           -- Temporarily covered by a modal (dialog, QuickOpen, etc.): unplace
@@ -772,8 +787,8 @@ emitPlace iid pid pl =
     (plSrcX pl, plSrcY pl, plSrcW pl, plSrcH pl) (plZ pl)
 
 -- Render one ChromeKey using tdFineCache and a lazy mini-icon cache in tdIcons.
-renderChromeIO :: TextDrv -> ChromeKey -> IO (Maybe BS.ByteString)
-renderChromeIO td ck = do
+renderChromeIO :: TextFaceSet -> TextDrv -> ChromeKey -> IO (Maybe BS.ByteString)
+renderChromeIO faces td ck = do
   icons0 <- readIORef (tdIcons td)
   let neededIcon = case ck of
         CkExpHdr s -> Just (IkFolder, max 8 (ehH s - 4))
@@ -788,14 +803,19 @@ renderChromeIO td ck = do
     _ -> pure icons0
   fc0 <- readIORef (tdFineCache td)
   let getIcon ik sz = fromMaybe Nothing (M.lookup (ik, sz) icons1)
-      (fc1, mbs) = renderChromeKey fc0 getIcon ck
+      (fc1, mbs) = renderChromeKey faces fc0 getIcon ck
   writeIORef (tdFineCache td) $! fc1
   pure mbs
 
 -- Render one floating PopupKey (z = 2), reusing tdMenuBackdrop for menus so
 -- hovering across menu items skips drop-shadow re-blurring.
-renderPopupIO :: TextDrv -> PopupKey -> IO (Maybe BS.ByteString)
-renderPopupIO td pk = case pk of
+renderPopupIO :: TextFaceSet -> TextDrv -> PopupKey -> IO (Maybe BS.ByteString)
+renderPopupIO faces td pk = case pk of
+  PkModal spec -> do
+    fc <- readIORef (tdFineCache td)
+    let (fc1,mbs) = renderModal faces fc spec
+    writeIORef (tdFineCache td) $! fc1
+    pure mbs
   PkComplete cs -> do
     fc0 <- readIORef (tdFineCache td)
     let (fc1, mbs) = renderCompletePopup fc0 cs

@@ -14,7 +14,7 @@ module Cmedit.HelpCard
   ( helpCanvasH
   , helpCanvasMinW
   , helpDialogText
-  , helpFrameCells
+  , helpRuns, helpFrameCells
   ) where
 
 import Data.Text (Text)
@@ -136,6 +136,16 @@ helpDialogText = T.intercalate "\n" (replicate helpCanvasH "" ++ [footer])
   where
     footer = T.replicate (max 0 ((helpCanvasMinW - T.length msg) `div` 2)) " " <> msg
     msg    = "Full guide: the Manual button, or Help \x25b8 Manual"
+
+-- Keep graphical keycaps aligned with the same two columns as the cell card.
+helpRuns :: Int -> [(Int, Int, Text, Bool, Bool)]
+helpRuns w =
+  let ox = max 0 ((w - helpCanvasMinW) `div` 2)
+      place x0 sections =
+        [ (r,x0+dx,txt,sty == hdrSty,sty == keySty)
+        | (r,runs) <- zip [0..] (colRuns sections), Run dx sty txt <- runs
+        , sty /= ruleSty, x0+dx < w ]
+  in place ox leftSections ++ place (ox + colWidth leftSections + colGap) rightSections
 
 -- | The card as positioned styled cells, centred in a body of width @w@
 -- (cells that would not fit are clipped rather than escaping the box).

@@ -33,7 +33,7 @@ module Cmedit.DirOverlay
   , ThumbKey
   , dirThumbWants
   , dirThumbArrived
-  , dirOverlay
+  , dirOverlay, nativeFolder, FolderPixels
   , ctxMenuSpec
   , termRGB
   , padCentre
@@ -75,7 +75,8 @@ import Foreign.Storable (pokeByteOff)
 
 import Data.Word (Word8)
 
-import Cmedit.Caps (TermCaps(..))
+import Cmedit.Caps (TermCaps(..), defaultCaps)
+import Cmedit.ConfigFile (cfgTextRender)
 import Cmedit.DirView (DirView(..), DirEntry(..), Grid(..))
 import qualified Cmedit.DirView as DV
 import Cmedit.Editor (Editor(..), CtxMenu(..), CtxEntry(..), TileLook(..), dirGrid, dirOverlayActive, dirTilePixels, dirTileLook, dirPixelCtxGeom, rectsOverlap, resolvedTheme, quickLookPixels, quickLookPicture, gitBadgeOf)
@@ -316,7 +317,7 @@ boxPx g = let (cw, ch) = grCellPx g in (grIconW g * cw, grIconH g * ch)
 dirThumbWants :: DirDrv -> Editor -> IO [(ThumbKey, FilePath)]
 dirThumbWants dd ed = case edDirView ed of
   -- (the details list shows icons only: plan 0050, section 4b)
-  Just dv | edGfxCaps ed, not (edGuiWindow ed), not (DV.dvDetails dv) -> do
+  Just dv | edGfxCaps ed, not (edGuiWindow ed) || cfgTextRender (edConfig ed), not (DV.dvDetails dv) -> do
     done <- readIORef (ddThumbs dd)
     flying <- M.elems <$> readIORef (ddInFlight dd)
     let g = dirGrid ed dv
@@ -368,6 +369,92 @@ padCentre w h bw bh src
                      copyBytes (dst `plusPtr` ((y * bw + x0) * 4))
                                (sp `plusPtr` ((sy * w + (x0 - ox)) * 4)) n)
                 [0 .. bh - 1]
+
+type CellBox = (Int,Int,Int,Int)
+type ThumbMap = M.Map ThumbKey (Maybe BS.ByteString,Int)
+type TilePicture = (Int,CellBox,TileLook,Pic,Bool)
+type QuickPicture = ((QLKey,CellBox),(Int,Int),BS.ByteString)
+
+-- One source of tile geometry, thumbnail selection, badges, label layout
+-- and Quick Look across the terminal and native compositors.
+folderPictures :: DirDrv -> TermCaps -> Editor -> DirView
+               -> IO (ThumbMap,[TilePicture],Maybe (CellBox,MenuSpec),Maybe QuickPicture)
+folderPictures dd caps ed dv = do
+  let g = dirGrid ed dv
+      (bw, bh) = boxPx g
+      tiles = DV.visibleTiles g dv
+      pal = tcPalette caps
+      tilePixFor = dirTilePixels ed
+  thumbs <- readIORef (ddThumbs dd)
+  termBg <- readIORef (ddTermBg dd)
+  -- each unoccluded tile's picture and its label's when it is one;
+  -- tiles intersecting a cell-mode menu ('dirOccluders') fall back to cells in
+  -- Render and are omitted here so only their placements are deleted (kitty)
+  -- or damaged/re-sent on uncover (sixel). Label pixels are rendered lazily
+  -- on upload misses (kitty) or resends (sixel) only.
+  pics <- fmap concat $ forM (zip [1 ..] tiles) $ \(slot, (i, e, box@(_, c, tw, _))) ->
+    if not (tilePixFor box) then pure [] else do
+      let tk = (dePath e, fromMaybe (-1) (deSize e), bw, bh)
+          look = dirTileLook ed dv i e
+          icon@(ir, _, _, ih) = DV.iconRect g box
+          dimBg = if tcKittyGfx caps then Nothing
+                  else Just (termRGB (isDarkTheme (resolvedTheme ed)) pal termBg False Default)
+      pic00 <- case M.lookup tk thumbs of
+        Just (Just _, _) | not (deIsDir e), not (grDetails g) -> pure (PicThumb tk)
+        _ -> pure (PicIcon (deKind e) bw bh)
+      -- its git badge (an ignored tile is dimmed instead: 'tlCut'); the
+      -- details list's 2x1 icon is too small for one, so its badge is a
+      -- letter in the cell beside the icon there, as on a cell terminal
+      -- ('Render.drawDirDetails')
+      let pic0 = case gitBadgeOf ed dv e of
+            Just (GitBadge k inside) | k /= GkIgnored, not (grDetails g) ->
+              PicBadge (if inside then Nothing else Just (badgeLetter k))
+                       (termRGB (isDarkTheme (resolvedTheme ed)) pal termBg True
+                                (gitBadgeColor (themeFor (resolvedTheme ed)) k))
+                       pic00
+            _ -> pic00
+          pic = if tlCut look then PicDim dimBg pic0 else pic0
+      okPic <- picAvailable dd thumbs pic
+      lab <- if not (dirPixelLabel ed dv e) then pure [] else do
+        (spec, lRows) <- labelSpec dd ed dv g (tcKittyGfx caps) pal termBg look e tw
+        pure [(slot + labelSlot0, (ir + ih, c, tw, lRows), look, PicLabel spec, labelDrawable spec)]
+      pure ((slot :: Int, icon, look, pic, okPic) : lab)
+  let mMenu = ctxMenuSpec ed (tcKittyGfx caps) pal termBg
+  when (isNothing mMenu) $
+    writeIORef (ddMenuBackdrop dd) Nothing
+  -- Quick Look's picture (plan 0050, section 4a): its bytes padded to
+  -- the cells it covers
+  qlPic <- case quickLookPixels ed of
+    Just (rect@(_, _, wc, hc), (pw, ph), w) -> do
+      m <- readIORef (ddQLCache dd)
+      let (cw, ch) = grCellPx g
+          bw' = wc * cw; bh' = hc * ch
+      pure $ case M.lookup (qlCacheKey w) m of
+        Just (_, Just bytes, _) | BS.length bytes >= pw * ph * 4, bw' > 0, bh' > 0 ->
+          Just ((qlCacheKey w, rect), (bw', bh'), padCentre pw ph bw' bh' bytes)
+        _ -> Nothing
+    Nothing -> pure Nothing
+  pure (thumbs,pics,mMenu,qlPic)
+
+-- Only the visible boxes retain pixels. Reuse the same icons and label
+-- masks as Kitty, without encoding them for transport.
+type FolderPixels = M.Map CellBox (Either Pic QLKey,BS.ByteString)
+
+nativeFolder :: DirDrv -> Editor -> FolderPixels -> IO FolderPixels
+nativeFolder dd ed old = case edDirView ed of
+  Just dv | dirOverlayActive ed -> do
+    (thumbs,pics,_,ql) <- folderPictures dd defaultCaps { tcKittyGfx = True } ed dv
+    let add m (box,key,load) = do
+          bytes <- case M.lookup box old of
+            Just (prev,bs) | prev == key -> pure (Just bs)
+            _ -> load
+          case bytes of
+            Just !bs -> pure $! M.insert box (key,bs) m
+            Nothing -> pure m
+        tiles = [(box,Left pic,picBytes dd thumbs pic) | (_,box,_,pic,True) <- pics]
+        preview = [(box,Right key,pure (Just bs)) | Just ((key,box),_,bs) <- [ql]]
+    foldM add M.empty (tiles ++ preview)
+  _ -> pure M.empty
 
 -- | This frame's folder-view pixels. @rectDirty@ reports whether any cell
 -- inside a rectangle changed in this frame's diff (for sixel menus); @enc@
@@ -424,60 +511,7 @@ dirOverlay dd caps ed wiped rectDirty enc = do
     writeIORef (ddQLSixel dd) Nothing
   case edDirView ed of
     Just dv | dirOverlayActive ed, tcKittyGfx caps || tcSixel caps -> do
-      let g = dirGrid ed dv
-          (bw, bh) = boxPx g
-          tiles = DV.visibleTiles g dv
-          pal = tcPalette caps
-          tilePixFor = dirTilePixels ed
-      thumbs <- readIORef (ddThumbs dd)
-      termBg <- readIORef (ddTermBg dd)
-      -- each unoccluded tile's picture and its label's when it is one;
-      -- tiles intersecting a cell-mode menu ('dirOccluders') fall back to cells in
-      -- Render and are omitted here so only their placements are deleted (kitty)
-      -- or damaged/re-sent on uncover (sixel). Label pixels are rendered lazily
-      -- on upload misses (kitty) or resends (sixel) only.
-      pics <- fmap concat $ forM (zip [1 ..] tiles) $ \(slot, (i, e, box@(_, c, tw, _))) ->
-        if not (tilePixFor box) then pure [] else do
-          let tk = (dePath e, fromMaybe (-1) (deSize e), bw, bh)
-              look = dirTileLook ed dv i e
-              icon@(ir, _, _, ih) = DV.iconRect g box
-              dimBg = if tcKittyGfx caps then Nothing
-                      else Just (termRGB (isDarkTheme (resolvedTheme ed)) pal termBg False Default)
-          pic00 <- case M.lookup tk thumbs of
-            Just (Just _, _) | not (deIsDir e), not (grDetails g) -> pure (PicThumb tk)
-            _ -> pure (PicIcon (deKind e) bw bh)
-          -- its git badge (an ignored tile is dimmed instead: 'tlCut'); the
-          -- details list's 2x1 icon is too small for one, so its badge is a
-          -- letter in the cell beside the icon there, as on a cell terminal
-          -- ('Render.drawDirDetails')
-          let pic0 = case gitBadgeOf ed dv e of
-                Just (GitBadge k inside) | k /= GkIgnored, not (grDetails g) ->
-                  PicBadge (if inside then Nothing else Just (badgeLetter k))
-                           (termRGB (isDarkTheme (resolvedTheme ed)) pal termBg True
-                                    (gitBadgeColor (themeFor (resolvedTheme ed)) k))
-                           pic00
-                _ -> pic00
-              pic = if tlCut look then PicDim dimBg pic0 else pic0
-          okPic <- picAvailable dd thumbs pic
-          lab <- if not (dirPixelLabel ed dv e) then pure [] else do
-            (spec, lRows) <- labelSpec dd ed dv g (tcKittyGfx caps) pal termBg look e tw
-            pure [(slot + labelSlot0, (ir + ih, c, tw, lRows), look, PicLabel spec, labelDrawable spec)]
-          pure ((slot :: Int, icon, look, pic, okPic) : lab)
-      let mMenu = ctxMenuSpec ed (tcKittyGfx caps) pal termBg
-      when (isNothing mMenu) $
-        writeIORef (ddMenuBackdrop dd) Nothing
-      -- Quick Look's picture (plan 0050, section 4a): its bytes padded to
-      -- the cells it covers
-      qlPic <- case quickLookPixels ed of
-        Just (rect@(_, _, wc, hc), (pw, ph), w) -> do
-          m <- readIORef (ddQLCache dd)
-          let (cw, ch) = grCellPx g
-              bw' = wc * cw; bh' = hc * ch
-          pure $ case M.lookup (qlCacheKey w) m of
-            Just (_, Just bytes, _) | BS.length bytes >= pw * ph * 4, bw' > 0, bh' > 0 ->
-              Just ((qlCacheKey w, rect), (bw', bh'), padCentre pw ph bw' bh' bytes)
-            _ -> Nothing
-        Nothing -> pure Nothing
+      (thumbs,pics,mMenu,qlPic) <- folderPictures dd caps ed dv
       if tcKittyGfx caps
         then do
           (o, q) <- kittyQL qlK qlP qlPic
