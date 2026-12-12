@@ -50,3 +50,59 @@ impl Drop for Terminal {
         let _ = out.flush();
     }
 }
+
+#[cfg(unix)]
+mod clipboard;
+#[cfg(windows)]
+#[path = "clipboard_windows.rs"]
+mod clipboard;
+
+pub fn paste() -> Option<String> {
+    clipboard::run(None)
+}
+
+pub fn copy(text: &str) {
+    if clipboard::run(Some(text)).is_none() && text.len() <= 64 * 1024 {
+        let mut out = io::stdout().lock();
+        let _ = out
+            .write_all(osc52(text).as_bytes())
+            .and_then(|()| out.flush());
+    }
+}
+
+fn osc52(text: &str) -> String {
+    const CHARS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut s = String::with_capacity(8 + text.len().div_ceil(3) * 4);
+    s.push_str("\x1b]52;c;");
+    for part in text.as_bytes().chunks(3) {
+        let mut n = 0u32;
+        for i in 0..3 {
+            n = (n << 8) | part.get(i).copied().unwrap_or(0) as u32;
+        }
+        for i in 0..4 {
+            s.push(if i > part.len() {
+                '='
+            } else {
+                CHARS[((n >> (18 - 6 * i)) & 63) as usize] as char
+            });
+        }
+    }
+    s.push('\x07');
+    s
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn clipboard_escape_is_bounded_to_base64() {
+        for (text, encoded) in [
+            ("f", "Zg=="),
+            ("fo", "Zm8="),
+            ("foo", "Zm9v"),
+            ("\x1b\x07", "Gwc="),
+            ("界", "55WM"),
+        ] {
+            assert_eq!(osc52(text), format!("\x1b]52;c;{encoded}\x07"))
+        }
+    }
+}

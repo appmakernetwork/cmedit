@@ -74,3 +74,9 @@ int cm_read(unsigned char *bytes, int len, int timeout_ms) {
     if (n < 0 && errno == EINTR) return 0;
     return n == 0 ? -2 : (int)n;
 }
+
+#include <fcntl.h>
+int cm_nonblocking(int fd) {
+    int flags = fcntl(fd, F_GETFL);
+    return flags < 0 ? -1 : fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+}

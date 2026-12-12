@@ -102,6 +102,43 @@ class EditorTest(unittest.TestCase):
         self.exit(b"test.txt"+ENTER+QUIT)
         self.assertEqual((self.home/"test.txt").read_text(),"abc\n")
 
+    def test_system_clipboard_isolated_helpers(self):
+        programs=self.home/"bin"
+        programs.mkdir()
+        target=self.home/"scratch-clipboard"
+        copy=programs/"wl-copy"
+        copy.write_text('#!/bin/sh\n/bin/cat > "$HOME/scratch-clipboard"\n')
+        paste=programs/"wl-paste"
+        paste.write_text('#!/bin/sh\n[ "$1" = "--no-newline" ] || exit 2\n/bin/cat "$HOME/scratch-clipboard"\n')
+        for p in [copy,paste]:
+            p.chmod(0o700)
+        self.file.write_text("λ 你好")
+        self.s=s=Session(str(self.home),[self.file.name],extra_env={
+            "WAYLAND_DISPLAY":"isolated","PATH":str(programs)})
+        self.addCleanup(s.close)
+        self.expect("λ 你好")
+        self.send(ALL+COPY,"Copied")
+        self.assertEqual(target.read_text(),"λ 你好")
+        target.write_text("pasted from helper")
+        self.send(PASTE, "pasted from helper")
+        self.send(SAVE,"Saved")
+        self.exit()
+        self.assertEqual(self.file.read_text(),"pasted from helper")
+
+    def test_clipboard_timeout_keeps_internal_copy(self):
+        paste=self.home/"wl-paste"
+        paste.write_text('#!/bin/sh\nexec /bin/sleep 15\n')
+        paste.chmod(0o700)
+        self.file.write_text("XY")
+        self.s=s=Session(str(self.home),[self.file.name],extra_env={
+            "WAYLAND_DISPLAY":"isolated","PATH":str(self.home)})
+        self.addCleanup(s.close)
+        self.expect("XY")
+        self.send(ALL+COPY,"Copied")
+        self.assertIn(b"\x1b]52;c;WFk=\x07",s.received)
+        self.send(END+PASTE,"XYXY")
+        self.exit(SAVE+QUIT)
+
     def test_signal_restores_terminal(self):
         s=self.start()
         os.kill(s.pid, signal.SIGTERM)

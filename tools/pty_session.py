@@ -243,7 +243,7 @@ class Screen:
 # One editor process under a PTY, with a throwaway HOME.
 
 class Session:
-    def __init__(self, home, args=(), rows=ROWS, cols=COLS):
+    def __init__(self, home, args=(), rows=ROWS, cols=COLS, extra_env=None):
         env = dict(os.environ)
         env["HOME"] = home
         env["XDG_CACHE_HOME"] = os.path.join(home, ".cache")
@@ -255,6 +255,7 @@ class Session:
         env.pop("WAYLAND_DISPLAY", None)
         env.pop("CMEDIT_SOCKET", None)
         env.pop("XDG_RUNTIME_DIR", None)
+        env.update(extra_env or {})
         self.screen = Screen(rows, cols)
         self.received = bytearray()
         self.reaped = False

@@ -212,8 +212,11 @@ pub fn apply(e: &mut Editor, effects: Vec<Effect>, jobs: &mut Jobs) -> bool {
                     Err(SaveError::Io(err)) => e.error(format!("Save failed: {err}")),
                 }
             }
-            Effect::Copy => {}
+            Effect::Copy => crate::platform::copy(&e.clipboard),
             Effect::Paste => {
+                if let Some(text) = crate::platform::paste() {
+                    e.clipboard = text
+                }
                 if e.clipboard.is_empty() {
                     e.status = "Clipboard is empty".into()
                 } else {
