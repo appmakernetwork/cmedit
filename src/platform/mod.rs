@@ -140,3 +140,12 @@ mod rename_tests {
         std::fs::remove_dir(dir).unwrap();
     }
 }
+
+#[cfg(unix)]
+pub(crate) fn copy_link(source: &std::path::Path, target: &std::path::Path) -> io::Result<()> {
+    std::os::unix::fs::symlink(std::fs::read_link(source)?, target)
+}
+#[cfg(windows)]
+pub(crate) fn copy_link(_: &std::path::Path, _: &std::path::Path) -> io::Result<()> {
+    Err(io::ErrorKind::Unsupported.into())
+}

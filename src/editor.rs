@@ -38,6 +38,8 @@ pub use tree::Explorer;
 pub enum Effect {
     Open(PathBuf),
     CancelLoad,
+    CancelFiles,
+    KeepBoth(Vec<crate::browser::Operation>, usize, PathBuf),
     Reload(PathBuf),
     Walk(PathBuf),
     CancelWalk,
@@ -102,6 +104,7 @@ pub struct Editor {
     pub light_background: bool,
     pub caps: crate::caps::Caps,
     pub saving: Option<bool>,
+    pub file_work: bool,
     pub loading: Option<(String, usize)>,
     pub rows: usize,
     pub cols: usize,
@@ -140,6 +143,7 @@ impl Editor {
             light_background: false,
             caps: Default::default(),
             saving: None,
+            file_work: false,
             loading: None,
             status: "Welcome to CMeDit — press F1 for help".into(),
             dialog: None,
@@ -291,6 +295,15 @@ impl Editor {
         }
         if self.menu.is_some() {
             return self.menu_key(key);
+        }
+        if self.file_work
+            && !self.terminal.focused
+            && self.explorer.modal.is_none()
+            && (self.explorer.focused || self.doc().folder.is_some())
+            && (key == Key::Esc
+                || matches!(&key,Key::Mouse(m) if m.pressed && m.y+1==self.rows && m.x<12))
+        {
+            return vec![Effect::CancelFiles];
         }
         if self.explorer.modal.is_none()
             && let Some(effects) = self.terminal_key(&key)
@@ -586,7 +599,19 @@ pub fn hint_positions(
     e: &Editor,
 ) -> impl Iterator<Item = (usize, &'static str, &'static str)> + use<> {
     let mut x = 1;
-    let hints = if let Some(img) = &e.doc().image {
+    let hints = if e.file_work {
+        [
+            ("Esc", "Stop"),
+            ("^O", "Open"),
+            ("^P", "Files"),
+            ("^S", "Save"),
+            ("^Z", "Undo"),
+            ("^C", "Copy"),
+            ("^V", "Paste"),
+            ("^Q", "Quit"),
+            ("F10", "Menu"),
+        ]
+    } else if let Some(img) = &e.doc().image {
         let pixels = e.image_protocol().is_some();
         let next = match img.mode.next(pixels) {
             crate::formats::image::Mode::Ascii => "ASCII",

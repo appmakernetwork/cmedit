@@ -245,6 +245,7 @@ impl Editor {
             Action::Switch(i) => self.switch(i),
             Action::Restore(path) => return vec![Effect::Restore(path)],
             Action::Recent(path) => return vec![Effect::Open(path)],
+            Action::StopFiles => return vec![Effect::CancelFiles],
             Action::Filter => self.ask_filter(),
             Action::SaveAll => {
                 let n = self

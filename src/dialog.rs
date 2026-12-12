@@ -23,6 +23,7 @@ pub enum Kind {
     RenamePath(PathBuf),
     DeletePath(PathBuf),
     DeleteItems(Vec<PathBuf>),
+    FileClash(Vec<crate::browser::Operation>, usize, Option<Stamp>),
     FolderLocation,
     GoTo,
     Find,

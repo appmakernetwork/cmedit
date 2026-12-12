@@ -13,6 +13,7 @@ pub enum Action {
     File(crate::browser::FileAction),
     SaveAll,
     Filter,
+    StopFiles,
     Revert,
     Whitespace,
     Freeze,

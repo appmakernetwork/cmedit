@@ -265,6 +265,11 @@ impl Editor {
                 vec![]
             }
             Result::Cancel => {
+                if matches!(d.kind, Kind::FileClash(..)) {
+                    self.status = "Cancelled — nothing was moved or copied".into();
+                    self.dialog = None;
+                    return vec![];
+                }
                 if d.kind == Kind::Changed {
                     self.snapshots.clear();
                 }
@@ -323,6 +328,21 @@ impl Editor {
         match d.kind {
             Kind::TerminalQuit => return vec![Effect::QuitConfirmed],
             Kind::TerminalClose(id) => return self.close_terminal(id),
+            Kind::FileClash(mut ops, i, stamp) => {
+                use crate::browser::Operation::*;
+                let moving = matches!(ops[i], Move(..));
+                if let Copy(src, dest) | Move(src, dest) = &ops[i] {
+                    if button == 1
+                        && let Some(expected) = stamp
+                    {
+                        ops[i] = Replace(src.clone(), dest.clone(), expected, moving);
+                    } else {
+                        let dest = dest.clone();
+                        return vec![Effect::KeepBoth(ops, i, dest)];
+                    }
+                }
+                return vec![Effect::FileBatch(ops)];
+            }
             Kind::DeleteItems(paths) => {
                 return vec![Effect::FileBatch(
                     paths

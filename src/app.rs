@@ -94,6 +94,10 @@ fn list(e: &mut Editor, target: crate::browser::Target, path: PathBuf, reset: bo
     }
 }
 
+enum FileEvent {
+    Progress(u64, u64),
+    Done(Vec<FileResult>, bool),
+}
 type FileResult = (crate::browser::Operation, io::Result<PathBuf>);
 #[derive(Default)]
 pub struct Jobs {
@@ -104,7 +108,7 @@ pub struct Jobs {
     loader: loader::Loader,
     link: crate::jobs::Worker<Result<(), String>>,
     store: store::Store,
-    file: crate::jobs::Worker<Vec<FileResult>>,
+    file: crate::jobs::Worker<FileEvent>,
     thumbs: folder::Thumbs,
     walk: crate::jobs::Worker<Vec<PathBuf>>,
     definitions: crate::jobs::Worker<Vec<crate::picker::Entry>>,
@@ -117,6 +121,14 @@ pub fn apply(e: &mut Editor, effects: Vec<Effect>, jobs: &mut Jobs) -> bool {
     let mut pending = VecDeque::from(effects);
     while let Some(effect) = pending.pop_front() {
         match effect {
+            Effect::Quit if e.file_work => {
+                e.dialog = Some(crate::dialog::Dialog::new(
+                    crate::dialog::Kind::TerminalQuit,
+                    "Copying Files",
+                    "Quitting stops the move or copy in progress.",
+                    &["Stop and Quit", "Cancel"],
+                ))
+            }
             Effect::Quit if jobs.shells.busy() => {
                 e.dialog = Some(crate::dialog::Dialog::new(
                     crate::dialog::Kind::TerminalQuit,
@@ -185,22 +197,86 @@ pub fn apply(e: &mut Editor, effects: Vec<Effect>, jobs: &mut Jobs) -> bool {
             Effect::Preview(path) => folder::preview(e, path),
             Effect::Folder(path, visit) => folder::open(e, path, visit),
             Effect::FileOp(op) => pending.push_front(Effect::FileBatch(vec![op])),
+            Effect::KeepBoth(mut ops, i, path) => match crate::file_ops::available_copy(&path) {
+                Ok(dest) => {
+                    if let crate::browser::Operation::Copy(_, p)
+                    | crate::browser::Operation::Move(_, p) = &mut ops[i]
+                    {
+                        *p = dest
+                    }
+                    pending.push_front(Effect::FileBatch(ops))
+                }
+                Err(err) => e.error(err.to_string()),
+            },
+            Effect::CancelFiles => {
+                jobs.file.request_stop();
+                e.status = "Cancelling…".into()
+            }
             Effect::FileBatch(ops) => {
                 if jobs.file.running() {
                     e.status = "A file operation is already running".into();
                     continue;
                 }
+                use crate::browser::Operation::{Copy, Move};
+                let collision = ops.iter().enumerate().find_map(|(i, op)| {
+                    if let Copy(p, d) | Move(p, d) = op
+                        && (d.exists() || d.is_symlink())
+                    {
+                        let can_replace = !d.is_symlink()
+                            && p.is_file()
+                            && !p.is_symlink()
+                            && !e.docs.iter().any(|open| open.path.as_ref() == Some(d));
+                        let stamp = if can_replace {
+                            file::stamp(d).ok().flatten()
+                        } else {
+                            None
+                        };
+                        Some((
+                            i,
+                            d.file_name()
+                                .unwrap_or_default()
+                                .to_string_lossy()
+                                .into_owned(),
+                            stamp,
+                        ))
+                    } else {
+                        None
+                    }
+                });
+                if let Some((i, name, stamp)) = collision {
+                    let buttons: &[&str] = if stamp.is_some() {
+                        &["Keep Both", "Replace", "Cancel"]
+                    } else {
+                        &["Keep Both", "Cancel"]
+                    };
+                    e.dialog = Some(crate::dialog::Dialog::new(
+                        crate::dialog::Kind::FileClash(ops, i, stamp),
+                        "File already exists",
+                        &format!("{name} already exists in the destination."),
+                        buttons,
+                    ));
+                    continue;
+                }
                 e.status = "Working…".into();
+                e.file_work = true;
                 jobs.file.start(move |stop, tx| {
+                    let mut last = None::<std::time::Instant>;
                     let mut results = vec![];
                     for op in ops {
                         if stop.stopped() {
                             break;
                         }
-                        let result = crate::file_ops::perform(&op, &stop);
+                        let result = crate::file_ops::perform(&op, &stop, |done, total| {
+                            if total > 1024 * 1024
+                                && last.is_none_or(|then| then.elapsed().as_millis() >= 75)
+                            {
+                                let _ = tx.try_send(FileEvent::Progress(done, total));
+                                last = Some(std::time::Instant::now())
+                            }
+                        });
                         results.push((op, result));
                     }
-                    let _ = tx.send(results);
+                    let _ = tx.send(FileEvent::Done(results, stop.stopped()));
                 });
             }
             Effect::Open(path) => jobs.loader.open(e, path, Destination::File(0)),
@@ -450,7 +526,18 @@ pub fn run(config: Config, paths: &[(PathBuf, usize)], stats: bool) -> io::Resul
         if e.saving.is_none() && e.loading.is_none() {
             repaint |= polling.tick(&mut e);
         }
-        if let Some(results) = jobs.file.receive() {
+        let event = jobs.file.receive();
+        if let Some(FileEvent::Progress(done, total)) = event {
+            e.status = format!(
+                "Copying {} of {}   Esc to cancel",
+                crate::file_ops::describe_bytes(done),
+                crate::file_ops::describe_bytes(total)
+            );
+            repaint = true
+        }
+        if let Some(FileEvent::Done(results, cancelled)) = event {
+            e.file_work = false;
+            jobs.file.cancel();
             let mut refresh = vec![];
             let mut last = None;
             let mut error = None;
@@ -504,7 +591,9 @@ pub fn run(config: Config, paths: &[(PathBuf, usize)], stats: bool) -> io::Resul
                     e.ensure_visible()
                 }
             }
-            if let Some(err) = error {
+            if cancelled {
+                e.status = "Cancelled".into()
+            } else if let Some(err) = error {
                 if verb == "Deleted" && err.kind() == io::ErrorKind::NotFound {
                     e.error(format!(
                         "Deleted {done} of {total} — a file no longer exists"
@@ -562,6 +651,7 @@ pub fn run(config: Config, paths: &[(PathBuf, usize)], stats: bool) -> io::Resul
             repaint = true;
         }
     }
+    drop(jobs.file);
     drop(jobs.shells);
     jobs.journals.finish(&e, clean);
     let _ = jobs.store.persist(&e, true);

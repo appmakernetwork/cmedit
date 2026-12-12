@@ -297,7 +297,7 @@ impl Editor {
         {
             add("Reload from Disk", "", Reload)
         }
-        if !node.entry.dir {
+        if !node.parent {
             add("Cu&t", "Ctrl+X", Cut);
             add("&Copy", "Ctrl+C", Copy);
             add("D&uplicate", "", Duplicate);
@@ -324,6 +324,12 @@ impl Editor {
                 "",
                 Action::Folder(crate::folder::Action::View),
             ))
+        }
+        if self.file_work {
+            items.insert(
+                0,
+                Item::new("Cancel Move or Copy", "Esc", Action::StopFiles),
+            )
         }
         self.menu = Some(Menu::popup(items, x, y));
     }
@@ -456,7 +462,9 @@ impl Editor {
             }
         };
         match op {
-            Operation::Move(old, _) | Operation::Rename(old, _) => {
+            Operation::Move(old, _)
+            | Operation::Rename(old, _)
+            | Operation::Replace(old, _, _, true) => {
                 add_dir(&old);
                 let update = |p: &mut PathBuf| {
                     if let Ok(relative) = p.strip_prefix(&old) {

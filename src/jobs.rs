@@ -40,6 +40,12 @@ impl<T> Default for Worker<T> {
     }
 }
 impl<T> Worker<T> {
+    /// Ask a running job to stop while retaining its cleanup acknowledgement.
+    pub fn request_stop(&self) {
+        if let Some(stop) = &self.stop {
+            stop.0.store(true, Ordering::Release)
+        }
+    }
     pub fn cancel(&mut self) {
         if let Some(c) = self.stop.take() {
             c.0.store(true, Ordering::Release)

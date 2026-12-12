@@ -58,6 +58,7 @@ pub enum Operation {
     Duplicate(PathBuf),
     Copy(PathBuf, PathBuf),
     Move(PathBuf, PathBuf),
+    Replace(PathBuf, PathBuf, crate::document::Stamp, bool),
 }
 
 impl Tree {

@@ -330,6 +330,14 @@ impl Editor {
             Key::Ctrl('v') => Paste,
             Key::Ctrl('d') => Duplicate,
             Key::Function(2, _) => Rename,
+            Key::Function(10, m) if m.shift => {
+                let (x, y) = g
+                    .rect(f.top, f.selected)
+                    .map(|r| (r.x, r.y))
+                    .unwrap_or((g.x, g.y));
+                self.folder_menu(x, y, false);
+                return Some(vec![]);
+            }
             Key::Function(5, _) => Refresh,
             Key::Char('/') => Search,
             Key::Char('.') => Hidden,
@@ -411,6 +419,12 @@ impl Editor {
                 Details,
             );
             add("Refresh", "F5", Refresh)
+        }
+        if self.file_work {
+            items.insert(
+                0,
+                Item::new("Cancel Move or Copy", "Esc", MenuAction::StopFiles),
+            )
         }
         self.menu = Some(Menu::popup(items, x, y))
     }
