@@ -1,4 +1,4 @@
-//! Pixel overlays for read-only images. The cell model remains complete on
+//! Pixel overlays for images. The cell model remains complete on
 //! its own. Hide an overlay when a pop-up needs to cover part of its area.
 use crate::{
     caps::Protocol,
@@ -6,10 +6,16 @@ use crate::{
     formats::image::{Image, Mode},
 };
 use std::fmt::Write;
+mod sprites;
+mod tools;
+pub(super) use sprites::Sprites;
+pub(super) use tools::Tools;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Placement {
     protocol: Protocol,
     doc: u64,
+    generation: u64,
+    overlay: u64,
     x: usize,
     y: usize,
     w: usize,
@@ -48,6 +54,13 @@ impl Placement {
         Some(Self {
             protocol,
             doc: e.doc().id,
+            generation: e.doc().picture.as_ref().map_or(0, |p| p.generation),
+            overlay: e
+                .doc()
+                .picture
+                .as_ref()
+                .filter(|_| protocol == Protocol::Sixel)
+                .map_or(0, |p| p.overlay),
             x: l.left + (cw - w) / 2,
             y: l.top + (ch - h) / 2,
             w,
@@ -72,7 +85,87 @@ impl Placement {
         let sy = axis(y, self.pan_y, self.cell_h, self.full_h, img.height);
         img.pixels[sy * img.width + sx]
     }
-    pub(super) fn draw(self, img: &Image, out: &mut String) {
+    /// Only composite visible pixels. Even a zoomed-in drawing on a 16 MP
+    /// photograph is bounded by the size of the viewport.
+    fn composite(self, img: &Image, p: &crate::picture::Picture, draft: bool) -> Image {
+        use crate::picture::{Point, paint::Canvas};
+        let (w, h) = (self.w * self.cell_w, self.h * self.cell_h);
+        let pixels = if draft {
+            vec![[0; 4]; w * h]
+        } else {
+            (0..h)
+                .flat_map(|y| (0..w).map(move |x| self.pixel(img, x, y)))
+                .collect()
+        };
+        let mut surface = Image {
+            width: w,
+            height: h,
+            pixels,
+            mode: Mode::Auto,
+            kind: "Preview",
+            zoom: 0,
+            x: 0,
+            y: 0,
+        };
+        let mut c = Canvas::new(&mut surface);
+        c.view(
+            Point::new(
+                (self.full_w * self.cell_w) as f32 / img.width as f32,
+                (self.full_h * self.cell_h) as f32 / img.height as f32,
+            ),
+            Point::new(
+                (self.pan_x * self.cell_w) as f32,
+                (self.pan_y * self.cell_h) as f32,
+            ),
+        );
+        if !draft {
+            for (i, s) in p.layers.iter().enumerate() {
+                if Some(i) != p.replacing {
+                    c.shape(s, None)
+                }
+            }
+        }
+        if (draft || !self.kitty())
+            && let Some(s) = p.draft.as_ref()
+        {
+            if p.cropping {
+                c.crop_frame(crate::picture::Frame::new(img, s, p.angle))
+            } else {
+                c.shape(s, None)
+            }
+        }
+        surface
+    }
+    pub(super) fn preview(self, img: &Image, p: &crate::picture::Picture, out: &mut String) {
+        let surface = self.composite(img, p, true);
+        super::tiles::upload(out, 99970, &surface);
+        let _ = write!(
+            out,
+            "\x1b7\x1b[{};{}H\x1b_Ga=p,q=2,C=1,i=99970,p=1,c={},r={},z=2\x1b\\\x1b8",
+            self.y + 1,
+            self.x + 1,
+            self.w,
+            self.h
+        );
+    }
+    pub(super) fn draw(self, img: &Image, p: Option<&crate::picture::Picture>, out: &mut String) {
+        if let Some(p) = p
+            && (!p.layers.is_empty() || !self.kitty() && p.draft.is_some())
+        {
+            let surface = self.composite(img, p, false);
+            Self {
+                pan_x: 0,
+                pan_y: 0,
+                full_w: self.w,
+                full_h: self.h,
+                ..self
+            }
+            .draw_base(&surface, out);
+        } else {
+            self.draw_base(img, out)
+        }
+    }
+    fn draw_base(self, img: &Image, out: &mut String) {
         let _ = write!(out, "\x1b7\x1b[{};{}H", self.y + 1, self.x + 1);
         let (w, h) = (self.w * self.cell_w, self.h * self.cell_h);
         match self.protocol {
@@ -116,6 +209,8 @@ impl Placement {
         let p = Self {
             protocol: Protocol::Sixel,
             doc: 0,
+            generation: 0,
+            overlay: 0,
             x: r.x,
             y: r.y,
             w: r.w,
@@ -138,6 +233,9 @@ impl Placement {
             for dy in 0..6.min(h - y) {
                 for x in 0..w {
                     let [r, g, b, a] = self.pixel(img, x, y + dy);
+                    if a == 0 {
+                        continue;
+                    }
                     let level = |v: u8| {
                         ((v as usize * a as usize + 52 * (255 - a as usize) + 10837) / 21675).min(3)
                     };

@@ -6,6 +6,7 @@ const UNICODE: u32 = 13;
 const LIMIT: usize = 32 * 1024 * 1024;
 #[link(name = "user32")]
 unsafe extern "system" {
+    fn RegisterClipboardFormatW(name: *const u16) -> u32;
     fn OpenClipboard(owner: Handle) -> i32;
     fn CloseClipboard() -> i32;
     fn GetClipboardData(format: u32) -> Handle;
@@ -30,6 +31,33 @@ impl Drop for Open {
         }
     }
 }
+pub(super) fn copy_png(data: &[u8]) -> bool {
+    // SAFETY: the format name is NUL terminated, the movable block is at
+    // least data.len() bytes, and a successful handoff transfers ownership.
+    unsafe {
+        let format = RegisterClipboardFormatW([80, 78, 71, 0].as_ptr());
+        let owner = GetConsoleWindow();
+        if format == 0 || owner.is_null() || data.is_empty() || OpenClipboard(owner) == 0 {
+            return false;
+        }
+        let _guard = Open;
+        let h = GlobalAlloc(2, data.len());
+        if h.is_null() {
+            return false;
+        }
+        let dest = GlobalLock(h).cast::<u8>();
+        if !dest.is_null() {
+            dest.copy_from_nonoverlapping(data.as_ptr(), data.len());
+            GlobalUnlock(h);
+            if EmptyClipboard() != 0 && !SetClipboardData(format, h).is_null() {
+                return true;
+            }
+        }
+        GlobalFree(h);
+        false
+    }
+}
+
 pub(super) fn run(input: Option<&str>) -> Option<String> {
     // SAFETY: Open owns exclusive clipboard access in this scope. Handles,
     // allocation sizes and lock results are checked before copying.

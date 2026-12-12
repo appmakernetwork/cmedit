@@ -8,6 +8,7 @@ use crate::{
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
     Key(Key),
+    Picture(crate::picture::Action),
     Terminal(crate::terminal::Action),
     Folder(crate::folder::Action),
     File(crate::browser::FileAction),

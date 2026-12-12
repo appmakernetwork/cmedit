@@ -203,7 +203,7 @@ impl Tiles {
         self.last = pictures
     }
 }
-fn upload(out: &mut String, id: u32, img: &Image) {
+pub(super) fn upload(out: &mut String, id: u32, img: &Image) {
     let _ = write!(
         out,
         "\x1b_Ga=t,f=32,q=2,i={id},s={},v={},",

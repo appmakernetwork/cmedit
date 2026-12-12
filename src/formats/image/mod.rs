@@ -72,19 +72,29 @@ impl Image {
         }
     }
     pub fn restore(&mut self, p: Place) {
-        self.zoom = ((p.unit % 32) as i8 - 4).min(8);
+        self.zoom = ((p.unit % 32) as i8 - 4).min(27);
         self.x = (p.unit / 32).min(1 << 25);
         self.y = p.line.min(1 << 25);
     }
     pub fn fit(&mut self, zoom: i8) {
-        self.zoom = zoom.clamp(-4, 8);
+        self.zoom = zoom.clamp(-4, 27);
         self.x = 0;
         self.y = 0;
     }
     pub fn geometry(&self, w: usize, h: usize) -> Geometry {
-        self.pixel_geometry(w, h, 1, 2)
+        self.geometry_with(w, h, 1, 2, false)
     }
     pub fn pixel_geometry(&self, w: usize, h: usize, cell_w: usize, cell_h: usize) -> Geometry {
+        self.geometry_with(w, h, cell_w, cell_h, true)
+    }
+    fn geometry_with(
+        &self,
+        w: usize,
+        h: usize,
+        cell_w: usize,
+        cell_h: usize,
+        cap: bool,
+    ) -> Geometry {
         let cell_w = cell_w.max(1) as f64;
         let cell_h = cell_h.max(1) as f64;
         let sx = w as f64 * cell_w / self.width as f64;
@@ -99,7 +109,8 @@ impl Image {
             } else {
                 self.zoom
             };
-            sx.min(sy) * 2f64.powi(level as i32)
+            let fit = sx.min(sy).min(if cap { 1. } else { f64::INFINITY });
+            (fit * 1.25f64.powi(level as i32)).min((w as f64 * cell_w / 4.).max(fit))
         };
         let width = ((scale * self.width as f64 / cell_w).round() as usize).max(1);
         let height = ((scale * self.height as f64 / cell_h).round() as usize).max(1);

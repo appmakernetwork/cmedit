@@ -56,6 +56,9 @@ fn arrived(e: &mut Editor, path: &Path, target: Target) {
     if e.doc().path.as_deref() != Some(path) {
         return;
     }
+    // A directory argument also opens the explorer. A later graphics
+    // reply must not displace a file explicitly requested alongside it.
+    e.explorer.offer = None;
     match target {
         Target::File(0) => return,
         Target::File(n) => e.doc_mut().goto_text(Pos::start(n - 1)),
@@ -136,6 +139,10 @@ impl Loader {
             return;
         }
         if std::mem::take(&mut self.select_first) {
+            if e.docs.iter().any(|d| d.path.is_some()) {
+                e.explorer.offer = None;
+                e.explorer.focused = false;
+            }
             e.switch(0)
         }
     }

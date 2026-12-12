@@ -22,6 +22,7 @@ pub mod menu;
 pub mod pager;
 pub mod persistence;
 pub mod picker;
+pub mod picture;
 pub mod platform;
 pub mod regex;
 pub mod render;

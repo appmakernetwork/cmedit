@@ -133,7 +133,8 @@ pub struct Document {
     pub buffer: Buffer,
     pub folder: Option<Box<crate::folder::Folder>>,
     pub table: Option<crate::csv::Table>,
-    pub image: Option<crate::formats::image::Image>,
+    pub picture: Option<Box<crate::picture::Picture>>,
+    pub image: Option<std::sync::Arc<crate::formats::image::Image>>,
     pub pager: Option<crate::pager::Pager>,
     pub reader: Option<crate::formats::Reader>,
     pub cursor: Pos,
@@ -180,6 +181,7 @@ impl Document {
             folder: None,
             table: None,
             image: None,
+            picture: None,
             pager: None,
             reader: None,
             buffer,
@@ -206,7 +208,10 @@ impl Document {
         )
     }
     pub fn modified(&self) -> bool {
-        self.recovered || self.format != self.saved_format || self.buffer != self.saved
+        self.picture.as_ref().is_some_and(|p| p.modified())
+            || self.recovered
+            || self.format != self.saved_format
+            || self.buffer != self.saved
     }
     pub fn mark_saved(&mut self) {
         self.recovered = false;

@@ -75,6 +75,22 @@ fn draw_cached(e: &Editor, s: &mut Screen, cache: &mut Highlight) {
         draw_text(e, l, s, cache)
     }
     tree::panel(s, e, l);
+    if l.top == 2
+        && !e.panel.visible
+        && e.terminal.activity.is_none()
+        && let Some(p) = e.doc().picture.as_deref()
+    {
+        s.fill(1, l.left, l.cols.saturating_sub(l.left), ' ', Style::Menu);
+        for (x, name, action) in e.picture_bar() {
+            let active = matches!(action,crate::picture::Action::Pick(t) if t==p.tool);
+            s.string(
+                1,
+                x,
+                &name,
+                if active { Style::Selected } else { Style::Menu },
+            )
+        }
+    }
     terminal::draw(e, l, s);
     if let Some(t) = &e.explorer.modal {
         tree::modal(s, t)
@@ -344,7 +360,11 @@ fn chrome(e: &Editor, l: Layout, s: &mut Screen) {
         if d.modified() { '●' } else { ' ' },
         tabs,
         d.name(),
-        if d.readonly { " [RO]" } else { "" }
+        if d.readonly && (d.image.is_none() || e.image_protocol().is_none() || e.config.readonly) {
+            " [RO]"
+        } else {
+            ""
+        }
     );
     let right = e.status_right();
     let rx = l.cols.saturating_sub(width::cells(&right));
@@ -455,16 +475,19 @@ pub struct Renderer {
     highlight: Highlight,
     valid: bool,
     motion: bool,
+    pointer: Option<&'static str>,
+    pixel_requested: bool,
+    sprites: graphics::Sprites,
+    tools: Option<graphics::Tools>,
+    draft: Option<u64>,
     tiles: tiles::Tiles,
     placement: Option<graphics::Placement>,
     out: String,
 }
 impl Renderer {
     pub fn teardown(&self) -> &'static str {
-        if self.tiles.kitty() {
+        if self.tiles.kitty() || self.placement.is_some_and(graphics::Placement::kitty) {
             graphics::DELETE
-        } else if self.placement.is_some_and(graphics::Placement::kitty) {
-            "\x1b_Ga=d,d=I,i=1,q=2\x1b\\"
         } else {
             ""
         }
@@ -475,7 +498,9 @@ impl Renderer {
     pub fn frame(&mut self, editor: &Editor) -> &str {
         draw_cached(editor, &mut self.screen, &mut self.highlight);
         let next = graphics::Placement::active(editor);
-        let changed = !self.valid || next != self.placement;
+        let tools = graphics::Tools::active(editor, next);
+        let changed =
+            !self.valid || next != self.placement || self.tools.is_some_and(|t| t.clear(tools));
         if changed && self.placement.is_some() {
             self.valid = false;
         }
@@ -495,7 +520,7 @@ impl Renderer {
                 self.out.push_str(graphics::DELETE)
             }
             if let (Some(p), Some(img)) = (next, &editor.doc().image) {
-                p.draw(img, &mut self.out)
+                p.draw(img, editor.doc().picture.as_deref(), &mut self.out)
             }
             self.out.push_str(END);
         }
@@ -505,8 +530,69 @@ impl Renderer {
                 .draw(editor, pictures, &mut self.out, !self.valid);
             self.out.push_str("\x1b[?2026l")
         }
-        if self.motion != editor.terminal.visible {
-            self.motion = editor.terminal.visible;
+        self.sprites.update(editor, next, changed, &mut self.out);
+        let draft = editor.doc().picture.as_deref().filter(|p| {
+            p.draft.is_some()
+                && p.text.as_ref().is_none_or(|f| !f.text.is_empty())
+                && next.is_some_and(graphics::Placement::kitty)
+        });
+        let overlay = draft.map(|p| p.overlay);
+        if (changed || self.draft != overlay) && (overlay.is_some() || self.draft.is_some()) {
+            self.out.truncate(self.out.len() - "\x1b[?2026l".len());
+            if self.draft.is_some() && !changed {
+                self.out.push_str("\x1b_Ga=d,d=I,i=99970,q=2\x1b\\")
+            }
+            if let (Some(placement), Some(img), Some(p)) = (next, &editor.doc().image, draft) {
+                placement.preview(img, p, &mut self.out)
+            }
+            self.draft = overlay;
+            self.out.push_str("\x1b[?2026l")
+        }
+        if changed || self.tools != tools {
+            self.out.truncate(self.out.len() - "\x1b[?2026l".len());
+            if let Some(t) = tools {
+                t.draw(editor, self.tools, changed, &mut self.out)
+            } else if self.tools.is_some() && !changed {
+                self.out.push_str("\x1b_Ga=d,d=I,q=2,i=99998\x1b\\")
+            }
+            self.tools = tools;
+            self.out.push_str("\x1b[?2026l")
+        }
+        // Reports already queued before the DECRQM reply still have the old
+        // units. Only Caps::receive changes the coordinate decoder.
+        let edit = editor.editing_picture() && next.is_some() && !editor.terminal.focused;
+        let pointer = editor
+            .doc()
+            .picture
+            .as_ref()
+            .filter(|_| edit)
+            .map(|p| p.pointer_shape)
+            .filter(|s| *s != "default");
+        let pointer = if editor.hint_hover {
+            Some("pointer")
+        } else {
+            pointer
+        };
+        if self.pointer != pointer {
+            self.pointer = pointer;
+            self.out.push_str("\x1b]22;");
+            self.out.push_str(pointer.unwrap_or("default"));
+            self.out.push('\x07');
+        }
+        let pixels = edit && editor.caps.pixel_mode.is_some();
+        if pixels != self.pixel_requested {
+            self.pixel_requested = pixels;
+            self.out.push_str(if pixels {
+                "\x1b[?1016h\x1b[?1016$p"
+            } else {
+                "\x1b[?1016l\x1b[?1016$p"
+            })
+        }
+        let motion = editor.terminal.visible
+            || edit
+            || editor.doc().image.is_some() && editor.caps.pixels().is_some();
+        if self.motion != motion {
+            self.motion = motion;
             self.out.push_str(if self.motion {
                 "\x1b[?1003h"
             } else {
@@ -534,6 +620,12 @@ fn draw_menu(s: &mut Screen, m: &crate::menu::Menu) {
     s.panel(r, "");
     if r.w < 5 || r.h < 3 {
         return;
+    }
+    if first > 0 {
+        s.put(r.y, r.x + r.w - 3, '▲', Style::Border)
+    }
+    if first + r.h - 2 < m.items.len() {
+        s.put(r.y + r.h - 1, r.x + r.w - 3, '▼', Style::Border)
     }
     for (i, item) in m.items.iter().enumerate().skip(first).take(r.h - 2) {
         let y = r.y + 1 + i - first;

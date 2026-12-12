@@ -74,7 +74,7 @@ impl Document {
     }
     pub fn set_place(&mut self, place: Place) {
         if let Some(img) = &mut self.image {
-            img.restore(place);
+            std::sync::Arc::make_mut(img).restore(place);
             return;
         }
         if self

@@ -3,7 +3,7 @@ REFERENCE ?= ../cmedit
 export REFERENCE
 export CARGO_NET_OFFLINE := true
 
-.PHONY: pty-transfer pty-folders pty-terminal all run check test test-full windows-check fmt lint clean inventory
+.PHONY: pty-picture picture-memory pty-transfer pty-folders pty-terminal all run check test test-full windows-check fmt lint clean inventory
 all:
 	$(CARGO) build --release --bin cmedit-rs
 	cp target/release/cmedit-rs target/cmedit-rs.new
@@ -53,6 +53,13 @@ parity: oracle
 	python3 tools/parity.py
 
 .PHONY: pty
+pty-picture: all
+	python3 tools/pty_picture.py
+
+picture-memory: all
+	python3 tools/pty_picture.py cropmem retouchmem
+	python3 tools/pty_picture.py --reference cropmem retouchmem
+
 pty-transfer: all
 	python3 tools/pty_transfer.py
 
@@ -98,7 +105,7 @@ parity-csv: oracle
 	$(CARGO) build --release --example csv_trace
 	python3 tools/csv_parity.py
 
-verify: pty-transfer pty-folders pty-terminal lint windows-check test-full pty formats images parity parity-csv parity-vt parity-lint upstream soak soak-long
+verify: pty-picture pty-transfer pty-folders pty-terminal lint windows-check test-full pty formats images parity parity-csv parity-vt parity-lint upstream soak soak-long
 
 .PHONY: benchmarks
 benchmarks: all

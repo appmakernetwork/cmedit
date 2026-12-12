@@ -21,6 +21,7 @@ mod mouse;
 mod navigation;
 mod pager;
 mod picker;
+mod picture;
 mod problems;
 mod reader;
 pub use problems::{Issues, covering};
@@ -62,6 +63,9 @@ pub enum Effect {
     CloseFolder,
     Recover(usize),
     Restore(PathBuf),
+    PictureOut(Option<(PathBuf, Option<Stamp>)>),
+    CancelPicture,
+    Raster(crate::picture::Work),
     Save(PathBuf, Option<Stamp>),
     Batch(Vec<SaveTask>),
     SaveSettings,
@@ -110,6 +114,13 @@ pub struct Editor {
     pub saving: Option<bool>,
     pub transfer: crate::transfer::Ui,
     pub file_work: bool,
+    pub picture_busy: bool,
+    pub focused: bool,
+    pub hint_hover: bool,
+    pub caret_visible: bool,
+    raster: Option<crate::picture::Work>,
+    after_raster: Option<Key>,
+    raw_pixel: Option<(usize, usize)>,
     pub loading: Option<(String, usize)>,
     pub rows: usize,
     pub cols: usize,
@@ -150,6 +161,13 @@ impl Editor {
             saving: None,
             transfer: Default::default(),
             file_work: false,
+            picture_busy: false,
+            focused: true,
+            hint_hover: false,
+            caret_visible: true,
+            raster: None,
+            after_raster: None,
+            raw_pixel: None,
             loading: None,
             status: "Welcome to CMeDit — press F1 for help".into(),
             dialog: None,
@@ -199,7 +217,9 @@ impl Editor {
         let terminal_top = self
             .rows
             .saturating_sub(2 + self.terminal.rows(self.rows, cfg.terminal_height));
-        let height = terminal_top.saturating_sub(1 + usize::from(hbar)).max(1);
+        let top =
+            1 + usize::from(self.editing_picture() && !self.floating_tools() && self.rows >= 5);
+        let height = terminal_top.saturating_sub(top + usize::from(hbar)).max(1);
         let width = self
             .cols
             .saturating_sub(sidebar + gutter + usize::from(cfg.vertical_bar))
@@ -207,7 +227,7 @@ impl Editor {
         Layout {
             rows: self.rows,
             cols: self.cols,
-            top: 1,
+            top,
             terminal_top,
             left: sidebar + gutter,
             sidebar,
@@ -241,7 +261,25 @@ impl Editor {
         self.layout_terminal();
     }
 
-    pub fn update(&mut self, key: Key) -> Vec<Effect> {
+    pub fn update(&mut self, mut key: Key) -> Vec<Effect> {
+        self.raw_pixel = None;
+        if let Key::Mouse(m) = &mut key
+            && self.caps.pixel_mode == Some(true)
+            && let Some((cw, ch)) = self.caps.cell_size()
+        {
+            self.raw_pixel = Some((m.x, m.y));
+            m.x /= cw;
+            m.y /= ch;
+        }
+        if let Key::Mouse(m) = key {
+            self.hint_hover = m.y + 1 == self.rows
+                && self.menu.is_none()
+                && self.dialog.is_none()
+                && hint_positions(self)
+                    .any(|(x, key, label)| (x..x + key.len() + 1 + label.len()).contains(&m.x));
+        } else if !matches!(key, Key::Reply(_)) {
+            self.hint_hover = false
+        }
         if let Key::Reply(reply) = &key {
             self.caps.receive(reply);
             if self.terminal.visible {
@@ -261,10 +299,18 @@ impl Editor {
             return self.offer_folder();
         }
         if let Key::Focus(on) = key {
+            self.focused = on;
+            self.caret_visible = on;
+            if !on && let Some(p) = self.doc_mut().picture.as_mut() {
+                p.hover = None
+            }
             return self.child_focus(on);
         }
         if matches!(key, Key::Reply(_) | Key::Unknown) {
             return vec![];
+        }
+        if self.picture_busy {
+            return self.busy_picture(key);
         }
         if self.loading.is_some() {
             if key == Key::Esc {
@@ -301,6 +347,15 @@ impl Editor {
         }
         if self.menu.is_some() {
             return self.menu_key(key);
+        }
+        if self
+            .doc()
+            .picture
+            .as_ref()
+            .is_some_and(|p| p.dragging || p.panel.drag.is_some())
+            && let Key::Mouse(m) = key
+        {
+            return self.picture_mouse(m).unwrap_or_default();
         }
         if self.file_work
             && !self.terminal.focused
@@ -645,6 +700,32 @@ pub fn hint_positions(
             ("^Q", "Quit"),
             ("F10", "Menu"),
         ]
+    } else if e.editing_picture() {
+        let p = e.doc().picture.as_ref().unwrap();
+        [
+            (
+                if p.text.is_some() || p.cropping {
+                    "Enter"
+                } else {
+                    "E"
+                },
+                if p.text.is_some() {
+                    "Place"
+                } else if p.cropping {
+                    "Apply"
+                } else {
+                    "Done"
+                },
+            ),
+            ("^S", "Save"),
+            ("^Z", "Undo"),
+            ("^Y", "Redo"),
+            ("Tab", "Tools"),
+            ("^C", "Copy"),
+            ("0", "Fit"),
+            ("^Q", "Quit"),
+            ("F10", "Menu"),
+        ]
     } else if let Some(img) = &e.doc().image {
         let pixels = e.image_protocol().is_some();
         let next = match img.mode.next(pixels) {
@@ -654,7 +735,11 @@ pub fn hint_positions(
         };
         [
             ("a", next),
-            ("w", "Width"),
+            if pixels && !e.config.readonly {
+                ("E", "Edit")
+            } else {
+                ("w", "Width")
+            },
             ("0", "Fit"),
             ("+", "Zoom In"),
             ("-", "Zoom Out"),

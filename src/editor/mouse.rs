@@ -109,6 +109,12 @@ impl Editor {
                 {
                     return self.update(if key == "F10" {
                         Key::Function(10, Default::default())
+                    } else if key == "Tab" {
+                        Key::Tab
+                    } else if key == "Esc" {
+                        Key::Esc
+                    } else if key == "Enter" {
+                        Key::Enter
                     } else if key.len() == 1 {
                         Key::Char(key.as_bytes()[0] as char)
                     } else {

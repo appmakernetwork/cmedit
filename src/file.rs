@@ -213,9 +213,22 @@ pub fn save(d: &Document, path: &Path, expected: Option<Stamp>) -> Result<Stamp,
     file.sync_all()?;
     let result = stamp_of(&file.metadata()?)?;
     drop(file);
-    let actual = stamp(path)?;
+    publish(pending, path, expected)?;
+    Ok(result)
+}
+/// The final check and publication are shared by text and picture workers.
+pub(crate) fn publish(
+    pending: Pending,
+    path: &Path,
+    expected: Option<Stamp>,
+) -> Result<(), SaveError> {
+    let m = metadata(path)?;
+    let actual = m.as_ref().map(stamp_of).transpose()?;
     if actual != expected {
         return Err(SaveError::Conflict(actual));
+    }
+    if m.is_some_and(|m| m.permissions().readonly()) {
+        return Err(io::Error::other("File is read-only").into());
     }
     if expected.is_none() {
         // Do not clobber a new file created between the stamp check and commit.
@@ -227,7 +240,7 @@ pub fn save(d: &Document, path: &Path, expected: Option<Stamp>) -> Result<Stamp,
     if let Some(parent) = path.parent() {
         File::open(parent)?.sync_all()?;
     }
-    Ok(result)
+    Ok(())
 }
 
 /// Rich formats must be classified by signature before the generic binary
@@ -263,7 +276,7 @@ pub(crate) fn open_checked(
         match image::read(&bytes) {
             Ok(img) => {
                 let mut d = Document::default();
-                d.image = Some(img);
+                d.image = Some(img.into());
                 d.readonly = true;
                 d.path = Some(path);
                 d.stamp = Some(stamp_of(&m)?);

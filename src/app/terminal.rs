@@ -396,7 +396,8 @@ impl Shells {
                 }
                 repaint = true
             }
-            if e.saving.is_none()
+            if !e.picture_busy
+                && e.saving.is_none()
                 && e.loading.is_none()
                 && let Some((i, req)) = server.receive()
             {

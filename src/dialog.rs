@@ -11,6 +11,10 @@ use std::path::PathBuf;
 pub enum Kind {
     Open,
     SaveAs,
+    PictureSaveAs,
+    PictureReplace(PathBuf, Option<Stamp>),
+    PictureResize,
+    PictureColor,
     SaveAll,
     QuitAll,
     TerminalQuit,

@@ -206,6 +206,40 @@ impl Editor {
                         | Action::Bom
                 )
         });
+        if self.doc().image.is_some() {
+            use crate::picture::Action as P;
+            let editable = self.image_protocol().is_some() && !self.config.readonly;
+            if index == 1 {
+                let mut actions =
+                    vec![Item::new("&Copy Image", "Ctrl+C", Action::Picture(P::Copy))];
+                if editable {
+                    actions.push(if self.editing_picture() {
+                        Item::new("&Done Editing", "Esc", Action::Picture(P::Done))
+                    } else {
+                        Item::new("&Edit Image", "E", Action::Picture(P::Edit))
+                    });
+                    actions.push(Item::new("&Undo", "Ctrl+Z", Action::Picture(P::Undo)));
+                    actions.push(Item::new("&Redo", "Ctrl+Y", Action::Picture(P::Redo)));
+                }
+                return actions;
+            }
+            if index == 0 {
+                items.insert(
+                    1,
+                    Item::new(
+                        "Save Picture &As…",
+                        "Ctrl+Shift+S",
+                        Action::Picture(P::SaveAs),
+                    ),
+                );
+                if editable {
+                    items.insert(
+                        1,
+                        Item::new("&Save Picture", "Ctrl+S", Action::Picture(P::Save)),
+                    )
+                }
+            }
+        }
         items
     }
 
@@ -238,6 +272,7 @@ impl Editor {
         self.terminal.focused = false;
         self.terminal.activity = None;
         match action {
+            Action::Picture(a) => return self.picture_action(a),
             Action::Terminal(_) => unreachable!(),
             Action::Key(k) => return self.update(k),
             Action::Folder(a) => return self.folder_action(a),
@@ -374,6 +409,15 @@ impl Editor {
                 } else if let Some(it) = m.items.iter().find(|it| it.mnemonic == Some(c)) {
                     return self.action(it.action.clone());
                 }
+            }
+            Key::Mouse(mouse)
+                if mouse.pressed && matches!(mouse.button, Button::WheelUp | Button::WheelDown) =>
+            {
+                m.selected = if mouse.button == Button::WheelDown {
+                    (m.selected + 3).min(n - 1)
+                } else {
+                    m.selected.saturating_sub(3)
+                };
             }
             Key::Mouse(mouse) if mouse.pressed && !mouse.drag => {
                 if mouse.button == Button::Left {

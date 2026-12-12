@@ -8,6 +8,7 @@ mod journal;
 mod lint;
 mod loader;
 use loader::Target as Destination;
+mod picture;
 mod poll;
 mod problems;
 mod search;
@@ -107,6 +108,8 @@ pub struct Jobs {
     scans: problems::Scans,
     lint: lint::Lint,
     loader: loader::Loader,
+    picture: crate::jobs::Worker<picture::Result>,
+    raster: crate::jobs::Worker<Result<crate::picture::Product, &'static str>>,
     link: crate::jobs::Worker<Result<(), String>>,
     store: store::Store,
     file: crate::jobs::Worker<FileEvent>,
@@ -123,6 +126,30 @@ pub fn apply(e: &mut Editor, effects: Vec<Effect>, jobs: &mut Jobs) -> bool {
     let mut pending = VecDeque::from(effects);
     while let Some(effect) = pending.pop_front() {
         match effect {
+            Effect::PictureOut(path) => {
+                if let Err(err) = picture::start(e, path, &mut jobs.picture) {
+                    e.error(format!("Picture: {err}"))
+                }
+            }
+            Effect::Raster(work) => {
+                if let Some(plan) = e.raster_plan(work) {
+                    jobs.raster.start(move |stop, tx| {
+                        let result = plan.run(|| stop.stopped());
+                        if !stop.stopped() {
+                            let _ = tx.send(result);
+                        }
+                    })
+                } else {
+                    e.cancel_raster()
+                }
+            }
+            Effect::CancelPicture => {
+                jobs.raster.cancel();
+                e.cancel_raster();
+                jobs.picture.cancel();
+                e.picture_busy = false;
+                e.error("Cancelled".into())
+            }
             Effect::DropOffer(paths, dir) => {
                 if paths.iter().all(|p| !Path::new(p).exists()) {
                     e.offer_upload(paths, dir)
@@ -393,6 +420,8 @@ pub fn apply(e: &mut Editor, effects: Vec<Effect>, jobs: &mut Jobs) -> bool {
 pub fn run(config: Config, paths: &[(PathBuf, usize)], stats: bool) -> io::Result<()> {
     let mut jobs = Jobs::default();
     let mut polling = poll::Poll::default();
+    let mut blink = std::time::Instant::now();
+    let mut typing = None;
     let restore = config.restore && paths.is_empty();
     let mut e = Editor::new(24, 80, config);
     e.root = env::current_dir()?;
@@ -450,6 +479,8 @@ pub fn run(config: Config, paths: &[(PathBuf, usize)], stats: bool) -> io::Resul
             || jobs.filter.running()
             || jobs.scans.running()
             || jobs.lint.running()
+            || jobs.picture.running()
+            || jobs.raster.running()
             || jobs.save.running()
             || jobs.search.running()
         {
@@ -563,7 +594,24 @@ pub fn run(config: Config, paths: &[(PathBuf, usize)], stats: bool) -> io::Resul
             }
             repaint = true;
         }
-        if e.saving.is_none() && e.loading.is_none() {
+        if let Some(result) = jobs.raster.receive() {
+            let effects = e.raster_done(result);
+            if apply(&mut e, effects, &mut jobs) {
+                clean = true;
+                break 'driver;
+            }
+            repaint = true
+        }
+        if let Some(result) = jobs.picture.receive() {
+            e.picture_busy = false;
+            let effects = picture::finish(&mut e, result);
+            if apply(&mut e, effects, &mut jobs) {
+                clean = true;
+                break 'driver;
+            }
+            repaint = true;
+        }
+        if !e.picture_busy && e.saving.is_none() && e.loading.is_none() {
             repaint |= polling.tick(&mut e);
         }
         let event = jobs.file.receive();
@@ -684,6 +732,21 @@ pub fn run(config: Config, paths: &[(PathBuf, usize)], stats: bool) -> io::Resul
         }
         if e.loading.is_none() {
             repaint |= jobs.lint.tick(&mut e);
+        }
+        let caret = e
+            .doc()
+            .picture
+            .as_ref()
+            .filter(|p| p.text.is_some() && e.focused && e.dialog.is_none() && e.menu.is_none())
+            .map(|p| (e.doc().id, p.overlay));
+        if caret != typing {
+            typing = caret;
+            blink = std::time::Instant::now();
+            e.caret_visible = e.focused
+        } else if typing.is_some() && blink.elapsed() >= std::time::Duration::from_millis(520) {
+            e.caret_visible = !e.caret_visible;
+            blink = std::time::Instant::now();
+            repaint = true
         }
         let (rows, cols) = term.size();
         if (rows, cols) != (e.rows, e.cols) {

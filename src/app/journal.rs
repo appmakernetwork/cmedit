@@ -272,7 +272,10 @@ impl Journals {
     pub fn tick(&mut self, e: &Editor) -> io::Result<()> {
         let now = Instant::now();
         self.owned.retain(|id, lease| {
-            let keep = e.config.journal && e.docs.iter().any(|d| d.id == *id && d.modified());
+            let keep = e.config.journal
+                && e.docs
+                    .iter()
+                    .any(|d| d.id == *id && d.image.is_none() && d.modified());
             if !keep {
                 let _ = fs::remove_file(&lease.path);
             }
@@ -291,7 +294,7 @@ impl Journals {
             lease.saved = Some(item.revision);
         }
         for d in &e.docs {
-            if !d.modified() {
+            if d.image.is_some() || !d.modified() {
                 continue;
             }
             if !self.owned.contains_key(&d.id) {
@@ -337,7 +340,7 @@ impl Journals {
             // HUP or TERM: preserve the edits that have not reached the
             // background timer yet, without touching a real document path.
             for d in &e.docs {
-                if !d.modified() {
+                if d.image.is_some() || !d.modified() {
                     continue;
                 }
                 if !self.owned.contains_key(&d.id) {

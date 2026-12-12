@@ -1,0 +1,599 @@
+//! Full-resolution image editing. Vector drawings remain individually
+//! addressable. Retouches keep pixel patches and turns store an inverse.
+//! A save changes the saved state ID without collapsing the undo history.
+mod font;
+pub mod paint;
+pub mod palette;
+mod transform;
+use crate::{dialog::Field, formats::image::Image};
+use std::{collections::VecDeque, sync::Arc};
+pub use transform::{Frame, Plan, Product, Turn, Work};
+pub type Pixel = [u8; 4];
+#[derive(Default, Clone, Copy, Debug, PartialEq)]
+pub struct Point {
+    pub x: f32,
+    pub y: f32,
+}
+impl Point {
+    pub fn new(x: f32, y: f32) -> Self {
+        Self { x, y }
+    }
+    pub fn distance(self, q: Self) -> f32 {
+        (self.x - q.x).hypot(self.y - q.y)
+    }
+    pub fn lerp(self, b: Self, t: f32) -> Self {
+        Self::new(self.x + (b.x - self.x) * t, self.y + (b.y - self.y) * t)
+    }
+    pub fn segment(self, a: Self, b: Self) -> f32 {
+        let (dx, dy) = (b.x - a.x, b.y - a.y);
+        let t = ((self.x - a.x) * dx + (self.y - a.y) * dy) / (dx * dx + dy * dy).max(1e-9);
+        self.distance(a.lerp(b, t.clamp(0., 1.)))
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum Tool {
+    #[default]
+    Pen,
+    Marker,
+    Line,
+    Arrow,
+    Rect,
+    Oval,
+    Text,
+    Number,
+    Select,
+    Erase,
+    Crop,
+    Blur,
+    Pixelate,
+    Clone,
+    Heal,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Action {
+    Edit,
+    Done,
+    Pick(Tool),
+    Turn(Turn),
+    Resize,
+    Undo,
+    Redo,
+    Source,
+    ClearSource,
+    Sample,
+    Color,
+    Size(i8),
+    Fill,
+    Apply,
+    Cancel,
+    Copy,
+    Save,
+    SaveAs,
+    Delete,
+    Duplicate,
+    Swap,
+    Bold,
+    Italic,
+    Mono,
+    Kern,
+    Palette,
+    Fold,
+    Slot(bool),
+    Hue,
+    Shade,
+    Swatch(Pixel),
+    Handle,
+    Caption,
+    Family(u8),
+    Align(u8),
+    Outline(u8),
+    Stroke(i8),
+    Spacing(i8),
+    TextSize(i8),
+    ResetText,
+}
+pub const TOOLS: &[(Tool, char, &str)] = &[
+    (Tool::Pen, 'p', "Pen"),
+    (Tool::Marker, 'm', "Mark"),
+    (Tool::Line, 'l', "Line"),
+    (Tool::Arrow, 'a', "Arrow"),
+    (Tool::Rect, 'r', "Rect"),
+    (Tool::Oval, 'o', "Oval"),
+    (Tool::Text, 't', "Text"),
+    (Tool::Number, 'n', "Num"),
+    (Tool::Select, 'v', "Select"),
+    (Tool::Erase, 'd', "Erase"),
+    (Tool::Blur, 'b', "Blur"),
+    (Tool::Pixelate, 'i', "Pixel"),
+    (Tool::Clone, 's', "Clone"),
+    (Tool::Heal, 'h', "Heal"),
+    (Tool::Crop, 'x', "Crop"),
+];
+impl Tool {
+    pub fn name(self) -> &'static str {
+        if self == Self::Pixelate {
+            return "Pixelate";
+        }
+        TOOLS.iter().find(|t| t.0 == self).unwrap().2
+    }
+    pub fn key(c: char) -> Option<Self> {
+        TOOLS
+            .iter()
+            .find(|t| t.1 == c.to_ascii_lowercase())
+            .map(|t| t.0)
+    }
+    pub fn retouch(self) -> bool {
+        matches!(self, Self::Clone | Self::Heal | Self::Blur | Self::Pixelate)
+    }
+}
+#[derive(Debug, Clone, Copy)]
+pub struct Style {
+    pub color: Pixel,
+    pub width: f32,
+    pub size: f32,
+    pub fill: bool,
+    pub bold: bool,
+    pub italic: bool,
+    pub kern: bool,
+    pub mono: bool,
+    pub sans: bool,
+    pub align: u8,
+    pub outline: u8,
+    pub stroke: i8,
+    pub spacing: i16,
+}
+impl Default for Style {
+    fn default() -> Self {
+        Self {
+            color: [230, 40, 47, 255],
+            width: 3.,
+            size: 22.,
+            fill: false,
+            bold: false,
+            italic: false,
+            kern: true,
+            mono: false,
+            sans: false,
+            align: 0,
+            outline: 0,
+            stroke: 5,
+            spacing: 0,
+        }
+    }
+}
+impl Style {
+    pub fn hex(&self) -> String {
+        let [r, g, b, _] = self.color;
+        format!("#{r:02x}{g:02x}{b:02x}")
+    }
+}
+#[derive(Debug, Clone)]
+pub struct Shape {
+    pub tool: Tool,
+    pub style: Style,
+    pub points: Vec<Point>,
+    pub text: String,
+}
+impl Shape {
+    pub fn new(tool: Tool, style: Style, p: Point) -> Self {
+        Self {
+            tool,
+            style,
+            points: vec![p],
+            text: String::new(),
+        }
+    }
+    pub fn text_width(&self, line: &str, size: f32) -> f32 {
+        let f = font::Font::face(self.style.mono, self.style.sans);
+        let mut prev = None;
+        line.chars()
+            .map(|c| {
+                let (k, w) = f.advance(prev, c, size, self.style.kern);
+                prev = Some(c);
+                k + w + size * self.style.spacing as f32 / 100.
+            })
+            .sum::<f32>()
+            .max(0.)
+    }
+    pub fn align_offset(&self, line: &str, size: f32) -> f32 {
+        if self.style.align == 0 {
+            0.
+        } else {
+            self.text_width(line, size) * self.style.align as f32 * 0.5
+        }
+    }
+    pub fn caret(&self, mut index: usize) -> Point {
+        let mut q = self.a();
+        for line in self.text.split('\n') {
+            let n = line.chars().count();
+            if index <= n {
+                let prefix = &line[..crate::buffer::byte_at(line, index)];
+                q.x += self.text_width(prefix, self.style.size)
+                    - self.align_offset(line, self.style.size);
+                return q;
+            }
+            q.y += self.style.size * 1.18;
+            index -= n + 1;
+        }
+        q
+    }
+    pub fn a(&self) -> Point {
+        self.points[0]
+    }
+    pub fn b(&self) -> Point {
+        *self.points.last().unwrap()
+    }
+    pub fn extend(&mut self, p: Point) {
+        if self.b() == p {
+            return;
+        }
+        if self.points.len() > 1
+            && !matches!(
+                self.tool,
+                Tool::Pen | Tool::Marker | Tool::Clone | Tool::Heal
+            )
+        {
+            self.points[1] = p
+        } else if self.points.len() < 16384 {
+            self.points.push(p)
+        }
+    }
+    pub fn translate(&mut self, x: f32, y: f32) {
+        for p in &mut self.points {
+            p.x += x;
+            p.y += y
+        }
+    }
+    pub fn bounds(&self) -> (Point, Point) {
+        let a = self.a();
+        match self.tool {
+            Tool::Text => {
+                let w = self
+                    .text
+                    .split('\n')
+                    .map(|s| self.text_width(s, self.style.size))
+                    .fold(0f32, f32::max);
+                let x = a.x - w * self.style.align as f32 * 0.5;
+                (
+                    Point::new(x, a.y),
+                    Point::new(
+                        x + w,
+                        a.y + self.text.split('\n').count() as f32 * self.style.size * 1.18,
+                    ),
+                )
+            }
+            Tool::Number => {
+                let r = self.style.size * 0.62;
+                (Point::new(a.x - r, a.y - r), Point::new(a.x + r, a.y + r))
+            }
+            _ => self.points.iter().fold((a, a), |(lo, hi), p| {
+                (
+                    Point::new(lo.x.min(p.x), lo.y.min(p.y)),
+                    Point::new(hi.x.max(p.x), hi.y.max(p.y)),
+                )
+            }),
+        }
+    }
+    pub fn hit(&self, p: Point) -> bool {
+        let r = self.style.width * 0.5 + 4.;
+        let (a, b) = self.bounds();
+        if p.x < a.x - r || p.x > b.x + r || p.y < a.y - r || p.y > b.y + r {
+            return false;
+        }
+        match self.tool {
+            Tool::Rect if !self.style.fill => [p.x - a.x, b.x - p.x, p.y - a.y, b.y - p.y]
+                .iter()
+                .any(|v| v.abs() <= r),
+            Tool::Pen | Tool::Marker | Tool::Line | Tool::Arrow => {
+                self.a().distance(p) <= r
+                    || self.points.windows(2).any(|w| p.segment(w[0], w[1]) <= r)
+            }
+            Tool::Oval => {
+                let center = a.lerp(b, 0.5);
+                let (x, y) = ((b.x - center.x).max(1.), (b.y - center.y).max(1.));
+                let f = ((p.x - center.x) / x).hypot((p.y - center.y) / y);
+                (self.style.fill && f <= 1.) || (f - 1.).abs() * x.min(y) <= r
+            }
+            _ => true,
+        }
+    }
+}
+#[derive(Debug)]
+pub struct Patch {
+    pub x: usize,
+    pub y: usize,
+    pub width: usize,
+    pub data: Vec<Pixel>,
+}
+#[derive(Debug)]
+enum Change {
+    Draw,
+    Snapshot(Image),
+    Pixels(Patch),
+    Turn(Turn),
+}
+#[derive(Debug)]
+struct Step {
+    name: &'static str,
+    state: u64,
+    change: Change,
+    layers: Vec<Arc<Shape>>,
+}
+impl Step {
+    fn bytes(&self) -> usize {
+        self.layers.capacity() * std::mem::size_of::<Arc<Shape>>()
+            + match &self.change {
+                Change::Pixels(p) => p.data.len() * 4,
+                Change::Snapshot(_) => 0,
+                _ => 0,
+            }
+    }
+}
+#[derive(Debug)]
+pub struct Picture {
+    pub editing: bool,
+    pub tool: Tool,
+    pub style: Style,
+    pub secondary: Pixel,
+    pub draft: Option<Shape>,
+    pub text: Option<Field>,
+    pub selected: Option<usize>,
+    pub replacing: Option<usize>,
+    pub moving: Option<Point>,
+    pub source: Option<Point>,
+    pub pointer: Option<Point>,
+    pub hover: Option<Point>,
+    pub source_offset: Option<Point>,
+    pub previous_tool: Tool,
+    pub layers: Vec<Arc<Shape>>,
+    pub strokes: VecDeque<Shape>,
+    pub generation: u64,
+    pub overlay: u64,
+    pub state: u64,
+    saved: u64,
+    counter: u64,
+    pub written: bool,
+    pub angle: i16,
+    pub rotating: Option<(Point, i16)>,
+    pub pointer_shape: &'static str,
+    pub radius: usize,
+    pub brush: usize,
+    pub source_pick: bool,
+    pub cropping: bool,
+    pub dragging: bool,
+    pub palette: bool,
+    pub panel: palette::Panel,
+    pub number: u32,
+    history: VecDeque<Step>,
+    future: Vec<Step>,
+    retained: usize,
+    snapshots: usize,
+}
+impl Default for Picture {
+    fn default() -> Self {
+        Self {
+            editing: false,
+            tool: Tool::Pen,
+            style: Style::default(),
+            secondary: [255; 4],
+            draft: None,
+            text: None,
+            selected: None,
+            replacing: None,
+            moving: None,
+            source: None,
+            pointer: None,
+            hover: None,
+            source_offset: None,
+            previous_tool: Tool::Pen,
+            layers: vec![],
+            strokes: VecDeque::new(),
+            generation: 0,
+            overlay: 0,
+            state: 0,
+            saved: 0,
+            counter: 0,
+            written: false,
+            angle: 0,
+            rotating: None,
+            pointer_shape: "default",
+            radius: 8,
+            brush: 3,
+            source_pick: false,
+            cropping: false,
+            dragging: false,
+            palette: true,
+            panel: Default::default(),
+            number: 1,
+            history: VecDeque::new(),
+            future: vec![],
+            retained: 0,
+            snapshots: 0,
+        }
+    }
+}
+impl Picture {
+    pub fn modified(&self) -> bool {
+        self.state != self.saved
+            || self.cropping && self.draft.is_some()
+            || self.text.as_ref().is_some_and(|t| !t.text.is_empty())
+    }
+    pub fn saved(&mut self) {
+        self.saved = self.state;
+        self.written = true
+    }
+    pub fn depth(&self) -> (usize, usize) {
+        (self.history.len(), self.future.len())
+    }
+    fn record(&mut self, name: &'static str, change: Change) {
+        let step = Step {
+            name,
+            state: self.state,
+            change,
+            layers: self.layers.clone(),
+        };
+        self.future.clear();
+        self.retained += step.bytes();
+        self.snapshots += usize::from(matches!(step.change, Change::Snapshot(_)));
+        self.history.push_back(step);
+        while self.history.len() > 1
+            && (self.retained > 64 * 1024 * 1024 || self.snapshots > 3 || self.history.len() > 2500)
+        {
+            let step = self.history.pop_front().unwrap();
+            self.retained -= step.bytes();
+            self.snapshots -= usize::from(matches!(step.change, Change::Snapshot(_)))
+        }
+        self.counter += 1;
+        self.state = self.counter;
+        self.generation += 1;
+    }
+    pub fn undo(&mut self, img: &mut Image, redo: bool) -> String {
+        self.undo_prepared(img, redo, None)
+    }
+    fn undo_prepared(&mut self, img: &mut Image, redo: bool, prepared: Option<Image>) -> String {
+        self.cancel();
+        self.selected = None;
+        self.panel.revision += 1;
+        let Some(mut step) = (if redo {
+            self.future.pop()
+        } else {
+            self.history.pop_back()
+        }) else {
+            return if redo {
+                "Nothing to redo"
+            } else {
+                "Nothing to undo"
+            }
+            .into();
+        };
+        if !redo {
+            self.retained -= step.bytes();
+            self.snapshots -= usize::from(matches!(step.change, Change::Snapshot(_)))
+        }
+        std::mem::swap(&mut step.layers, &mut self.layers);
+        std::mem::swap(&mut step.state, &mut self.state);
+        match &mut step.change {
+            Change::Snapshot(old) => std::mem::swap(old, img),
+            Change::Pixels(p) => {
+                for (y, line) in p.data.chunks_mut(p.width).enumerate() {
+                    let start = (p.y + y) * img.width + p.x;
+                    img.pixels[start..start + p.width].swap_with_slice(line)
+                }
+            }
+            Change::Turn(t) => {
+                *img = prepared.unwrap_or_else(|| turn(img, *t));
+                *t = t.inverse()
+            }
+            Change::Draw => {}
+        }
+        let name = step.name;
+        if redo {
+            self.retained += step.bytes();
+            self.snapshots += usize::from(matches!(step.change, Change::Snapshot(_)));
+            self.history.push_back(step)
+        } else {
+            self.future.push(step)
+        }
+        self.generation += 1;
+        format!("{name} {}", if redo { "redone" } else { "undone" })
+    }
+    pub fn cancel(&mut self) {
+        self.text = None;
+        self.draft = None;
+        self.cropping = false;
+        self.angle = 0;
+        self.rotating = None;
+        self.pointer_shape = "default";
+        self.source_pick = false;
+        self.moving = None;
+        self.dragging = false;
+        if self.replacing.take().is_some() {
+            self.generation += 1
+        }
+        self.overlay += 1;
+    }
+    pub fn pick(&mut self, t: Tool) -> String {
+        self.place_text();
+        self.cancel();
+        self.selected = None;
+        self.hover = None;
+        if t == Tool::Crop {
+            self.previous_tool = self.tool
+        }
+        self.tool = t;
+        if t == Tool::Crop {
+            self.cropping = true;
+            return "Crop: drag a frame or drag outside a corner to turn".into();
+        }
+        if t == Tool::Heal && self.source.is_none() {
+            return "Heal: auto — drag over a spot".into();
+        }
+        if t == Tool::Clone && self.source.is_none() {
+            return "Clone — Alt+click sets the source".into();
+        }
+        format!("{} — drag to draw", t.name())
+    }
+    pub fn place_text(&mut self) {
+        if let Some(field) = self.text.take()
+            && let Some(mut draft) = self.draft.take()
+        {
+            draft.text = field.text;
+            self.place(draft)
+        }
+    }
+    pub fn place(&mut self, shape: Shape) {
+        if shape.tool == Tool::Text && shape.text.is_empty() {
+            self.cancel();
+            return;
+        }
+        if let Some(i) = self.replacing.take().filter(|&i| i < self.layers.len()) {
+            self.record("Change drawing", Change::Draw);
+            self.layers[i] = Arc::new(shape);
+        } else if self.layers.len() < 1024 {
+            self.record(shape.tool.name(), Change::Draw);
+            self.layers.push(Arc::new(shape))
+        }
+        self.cancel()
+    }
+    pub fn hit(&self, p: Point) -> Option<usize> {
+        self.layers.iter().rposition(|s| s.hit(p))
+    }
+    pub fn delete(&mut self, i: usize) {
+        if i < self.layers.len() {
+            self.record("Remove drawing", Change::Draw);
+            self.layers.remove(i);
+            self.selected = None;
+            self.cancel()
+        }
+    }
+    pub fn change_selected(&mut self, action: Action) {
+        if let Some(i) = self.selected
+            && let Some(s) = self.layers.get(i)
+        {
+            let mut shape = (**s).clone();
+            if action == Action::Duplicate {
+                shape.translate(12., 12.);
+                self.place(shape);
+                self.selected = self.layers.len().checked_sub(1);
+                return;
+            }
+            if action == Action::Delete {
+                self.delete(i);
+                return;
+            }
+            shape.style = self.style;
+            self.replacing = Some(i);
+            self.place(shape);
+        }
+    }
+    pub fn flattened(&self, img: &Image) -> Image {
+        let mut out = img.clone();
+        let mut canvas = paint::Canvas::new(&mut out);
+        for s in &self.layers {
+            canvas.shape(s, None)
+        }
+        out
+    }
+}
+use transform::turn;

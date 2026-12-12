@@ -75,6 +75,8 @@ def graphics():
         pty_hints.WORK=scratch
         pty_hints.scenario_kitty()
         pty_hints.scenario_sixel()
+        pty_hints.scenario_click()
+        pty_hints.scenario_dragown()
     print("passed Kitty and sixel image mode changes")
 
 tests = {"graphics":graphics, "readers":reader_cases, "pager":workflows.paged_restart, "search":search_cases, "batch":batch, "context": pty_ctxmenu.main, "reload": reload_cases, "journal": pty_journal.main, "session": upstream_session.main, "workspace": pty_workspace.main}

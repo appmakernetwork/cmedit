@@ -28,7 +28,7 @@ impl Editor {
         self.ensure_visible();
         self.status.clear();
     }
-    fn remember_file(&mut self, path: &std::path::Path) {
+    pub(super) fn remember_file(&mut self, path: &std::path::Path) {
         self.recents.retain(|p| p != path);
         self.recents.truncate(49);
         self.recents.push_front(path.into());
@@ -107,7 +107,10 @@ impl Editor {
         ));
     }
     pub fn request_save(&mut self, as_copy: bool) -> Vec<Effect> {
-        if self.doc().folder.is_some() || self.doc().image.is_some() || self.doc().pager.is_some() {
+        if self.doc().image.is_some() {
+            return self.save_picture(as_copy);
+        }
+        if self.doc().folder.is_some() || self.doc().pager.is_some() {
             self.status = "This view cannot be saved as text".into();
             return vec![];
         }
@@ -261,6 +264,9 @@ impl Editor {
         let d = self.dialog.as_mut().unwrap();
         match d.update(&key) {
             Result::Stay => {
+                if d.kind == Kind::PictureResize {
+                    self.sync_picture_size();
+                }
                 self.refresh_count();
                 vec![]
             }
@@ -367,6 +373,12 @@ impl Editor {
             Kind::TerminalFind => self.terminal_find(d.value(0), false),
             Kind::Unsaved if button == 1 => return self.resume(),
             Kind::Unsaved => return self.request_save(false),
+            Kind::PictureSaveAs | Kind::PictureResize | Kind::PictureColor => {
+                return self.submit_picture(d);
+            }
+            Kind::PictureReplace(path, stamp) => {
+                return vec![Effect::PictureOut(Some((path, stamp)))];
+            }
             Kind::Overwrite(path, stamp) => return self.save_to(path, stamp),
             Kind::SaveAs | Kind::Open => {
                 let value = d.value(0);

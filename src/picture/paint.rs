@@ -1,0 +1,269 @@
+//! Anti-aliased drawing in device space with source-over compositing.
+use super::{Point, Shape, Tool, font::Font};
+use crate::formats::image::Image;
+type Pixel = [u8; 4];
+
+pub struct Canvas<'a> {
+    pub w: usize,
+    pub h: usize,
+    pixels: &'a mut [Pixel],
+    scale: Point,
+    translation: Point,
+}
+impl<'a> Canvas<'a> {
+    pub fn new(img: &'a mut Image) -> Self {
+        Self {
+            w: img.width,
+            h: img.height,
+            pixels: &mut img.pixels,
+            scale: Point::new(1., 1.),
+            translation: Point::default(),
+        }
+    }
+    pub fn view(&mut self, scale: Point, offset: Point) {
+        self.scale = scale;
+        self.translation = offset
+    }
+    fn project(&self, p: Point) -> Point {
+        Point::new(
+            p.x * self.scale.x - self.translation.x,
+            p.y * self.scale.y - self.translation.y,
+        )
+    }
+    pub fn dot(&mut self, x: i32, y: i32, color: Pixel, coverage: f32) {
+        if x < 0 || y < 0 || x as usize >= self.w || y as usize >= self.h {
+            return;
+        }
+        let dest = &mut self.pixels[y as usize * self.w + x as usize];
+        let a = (color[3] as f32 * coverage.clamp(0., 1.)).round() as u32;
+        if a == 0 {
+            return;
+        }
+        if a == 255 {
+            *dest = color;
+            return;
+        }
+        let b = (255 - a) * dest[3] as u32;
+        let total = 255 * a + b;
+        for j in 0..3 {
+            dest[j] = ((color[j] as u32 * 255 * a + dest[j] as u32 * b + total / 2) / total) as u8
+        }
+        dest[3] = ((total + 127) / 255) as u8
+    }
+    fn scan(&mut self, a: Point, b: Point, margin: f32, color: Pixel, sdf: impl Fn(Point) -> f32) {
+        let (x, y) = (
+            (a.x.min(b.x) - margin).floor().max(0.) as usize,
+            (a.y.min(b.y) - margin).floor().max(0.) as usize,
+        );
+        let (right, bottom) = (
+            (a.x.max(b.x) + margin).ceil() as usize,
+            (a.y.max(b.y) + margin).ceil() as usize,
+        );
+        for yy in y..bottom.min(self.h) {
+            for xx in x..right.min(self.w) {
+                let v = 0.5 - sdf(Point::new(xx as f32 + 0.5, yy as f32 + 0.5));
+                if v > 0. {
+                    self.dot(xx as i32, yy as i32, color, v)
+                }
+            }
+        }
+    }
+    fn line(&mut self, a: Point, b: Point, r: f32, color: Pixel) {
+        // Keep thin diagonal lines proportional to length rather than area.
+        let len = a.distance(b);
+        let parts = (len / (r * 4.).max(24.)).ceil().clamp(1., 4096.) as usize;
+        for i in 0..parts {
+            let p = a.lerp(b, i as f32 / parts as f32);
+            let q = a.lerp(b, (i + 1) as f32 / parts as f32);
+            self.scan(p, q, r + 1., color, |t| t.segment(p, q) - r)
+        }
+    }
+    fn label(&mut self, s: &Shape, origin: Point, caret: Option<usize>) {
+        let font = Font::face(s.style.mono, s.style.sans);
+        let size = (s.style.size * self.scale.y).clamp(2., 1024.);
+        let mut index = 0;
+        let color = s.style.color;
+        let mut y = origin.y + size * 0.83;
+        for text in s.text.split('\n') {
+            let mut x = origin.x - s.align_offset(text, size);
+            let mut prev = None;
+            for c in text.chars() {
+                let (kern, advance) = font.advance(prev, c, size, s.style.kern);
+                x += kern;
+                if Some(index) == caret {
+                    self.line(
+                        Point::new(x, y - size * 0.8),
+                        Point::new(x, y + size * 0.18),
+                        1.,
+                        color,
+                    )
+                }
+                if x + size * 2. > 0.
+                    && x - size < self.w as f32
+                    && y + size > 0.
+                    && y - size < self.h as f32
+                {
+                    if s.style.outline > 0 {
+                        let dark = s.style.outline == 2
+                            || s.style.outline == 1
+                                && (color[0] as usize + 2 * color[1] as usize + color[2] as usize)
+                                    > 512;
+                        let ink = if dark { [0, 0, 0, 255] } else { [255; 4] };
+                        let offset = (size * s.style.stroke as f32 / 100.).clamp(0.5, 18.);
+                        for (dx, dy) in [(1., 0.), (-1., 0.), (0., 1.), (0., -1.)] {
+                            font.glyph(
+                                self,
+                                Point::new(x + dx * offset, y + dy * offset),
+                                c,
+                                size,
+                                s.style.italic,
+                                ink,
+                            );
+                        }
+                    }
+                    font.glyph(self, Point::new(x, y), c, size, s.style.italic, color);
+                    if s.style.bold {
+                        font.glyph(
+                            self,
+                            Point::new(x + (size * 0.045).max(1.), y),
+                            c,
+                            size,
+                            s.style.italic,
+                            color,
+                        )
+                    }
+                }
+                x += advance + size * s.style.spacing as f32 / 100.;
+                index += 1;
+                prev = Some(c)
+            }
+            if Some(index) == caret {
+                self.line(
+                    Point::new(x, y - size * 0.8),
+                    Point::new(x, y + size * 0.18),
+                    1.,
+                    color,
+                )
+            }
+            index += 1;
+            y += size * 1.18;
+        }
+    }
+    pub fn crop_frame(&mut self, frame: super::Frame) {
+        // Shade only the discarded area. Use the inverse of precisely the
+        // transform applied to the full-resolution image on acceptance.
+        let (w, h) = (frame.w as f32 / 2., frame.h as f32 / 2.);
+        for y in 0..self.h {
+            for x in 0..self.w {
+                let q = frame.local(Point::new(
+                    (x as f32 + 0.5 + self.translation.x) / self.scale.x,
+                    (y as f32 + 0.5 + self.translation.y) / self.scale.y,
+                ));
+                let dx = (w - q.x.abs()) * self.scale.x;
+                let dy = (h - q.y.abs()) * self.scale.y;
+                if dx.min(dy) < 0. {
+                    self.dot(x as i32, y as i32, [10, 12, 23, 152], 1.)
+                } else if dx.min(dy) < 1.5 {
+                    self.dot(x as i32, y as i32, [255; 4], 1.)
+                } else if dx.min(dy) < 2.5 {
+                    self.dot(x as i32, y as i32, [20, 24, 35, 200], 1.)
+                } else if ((q.x.abs() - w / 3.).abs() * self.scale.x)
+                    .min((q.y.abs() - h / 3.).abs() * self.scale.y)
+                    < 0.55
+                {
+                    self.dot(x as i32, y as i32, [147, 160, 177, 176], 1.)
+                }
+            }
+        }
+        for x in [-1., 1.] {
+            for y in [-1., 1.] {
+                let q = self.project(frame.corner(x, y));
+                self.line(q, q, 4., [20, 25, 33, 255]);
+                self.line(q, q, 3., [255, 255, 255, 255]);
+            }
+        }
+    }
+    pub fn shape(&mut self, s: &Shape, caret: Option<usize>) {
+        use Tool::*;
+        let a = self.project(s.a());
+        let b = self.project(s.b());
+        let r = (s.style.width * self.scale.y * 0.5).clamp(0.5, 512.);
+        let mut color = s.style.color;
+        match s.tool {
+            Clone | Heal => {
+                let radius = (s.style.width * self.scale.y * 0.5).max(1.);
+                let tint = if s.tool == Heal {
+                    [0, 213, 194, 114]
+                } else {
+                    [74, 162, 252, 128]
+                };
+                self.line(a, a, radius, tint);
+                for pair in s.points.windows(2) {
+                    self.line(self.project(pair[0]), self.project(pair[1]), radius, tint)
+                }
+            }
+            Pen | Marker => {
+                if s.tool == Marker {
+                    color[3] = 90
+                }
+                let r = if s.tool == Marker { r * 4. } else { r };
+                if s.points.len() < 2 {
+                    self.line(a, a, r, color)
+                }
+                for pair in s.points.windows(2) {
+                    self.line(self.project(pair[0]), self.project(pair[1]), r, color)
+                }
+            }
+            Line | Arrow => {
+                self.line(a, b, r, color);
+                if s.tool == Arrow {
+                    let d = (b.y - a.y).atan2(b.x - a.x);
+                    let head = (r * 8.).max(10.).min(a.distance(b) * 0.6);
+                    for angle in [d + 0.52, d - 0.52] {
+                        self.line(
+                            b,
+                            Point::new(b.x - angle.cos() * head, b.y - angle.sin() * head),
+                            r,
+                            color,
+                        )
+                    }
+                }
+            }
+            Rect | Crop | Blur | Pixelate | Select | Oval => {
+                let mid = a.lerp(b, 0.5);
+                let (w, h) = ((b.x - a.x).abs() * 0.5, (b.y - a.y).abs() * 0.5);
+                let filled = s.style.fill && matches!(s.tool, Rect | Oval);
+                let edge = if matches!(s.tool, Rect | Oval) { r } else { 1. };
+                self.scan(a, b, edge + 1., color, |p| {
+                    let (x, y) = ((p.x - mid.x).abs(), (p.y - mid.y).abs());
+                    let distance = if s.tool == Oval {
+                        let (rx, ry) = (w.max(0.5), h.max(0.5));
+                        let f = ((x / rx).powi(2) + (y / ry).powi(2)).sqrt();
+                        let grad = ((x / (rx * rx)).powi(2) + (y / (ry * ry)).powi(2)).sqrt();
+                        (f - 1.) * f / grad.max(1e-5)
+                    } else {
+                        (x - w).max(y - h)
+                    };
+                    (if filled { distance } else { distance.abs() }) - edge
+                })
+            }
+            Number => {
+                let radius = (s.style.size * 0.60 * self.scale.y).max(4.);
+                self.scan(a, a, radius + 1., color, |p| p.distance(a) - radius);
+                let mut label = s.clone();
+                label.style.size = radius * 1.2 / self.scale.y;
+                label.style.color = [255, 255, 255, 255];
+                self.label(
+                    &label,
+                    Point::new(
+                        a.x - radius * 0.35 * s.text.len() as f32,
+                        a.y - radius * 0.61,
+                    ),
+                    None,
+                )
+            }
+            Text => self.label(s, a, caret),
+            Erase => {}
+        }
+    }
+}

@@ -7,6 +7,7 @@ pub enum Protocol {
 }
 #[derive(Clone, Copy, Default, Debug)]
 pub struct Caps {
+    pub pixel_mode: Option<bool>,
     kitty: bool,
     transfer: bool,
     sixel: bool,
@@ -17,6 +18,12 @@ impl Caps {
         let s = reply.trim_end_matches(['\x1b', '\\', '\x07']);
         if let Some(v) = s.strip_prefix("P>|") {
             self.transfer = crate::transfer::supported(v)
+        }
+        match s {
+            "[?1016;1$y" => self.pixel_mode = Some(true),
+            "[?1016;2$y" => self.pixel_mode = Some(false),
+            "[?1016;0$y" | "[?1016;3$y" | "[?1016;4$y" => self.pixel_mode = None,
+            _ => {}
         }
         if s == "_Gi=31;OK" {
             self.kitty = true

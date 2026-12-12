@@ -30,7 +30,7 @@ fn done(deadline: Instant) -> io::Result<()> {
         Ok(())
     }
 }
-fn transfer(child: &mut Child, input: Option<&str>, deadline: Instant) -> io::Result<String> {
+fn transfer(child: &mut Child, input: Option<&[u8]>, deadline: Instant) -> io::Result<String> {
     let mut data = Vec::new();
     let pause = || std::thread::sleep(Duration::from_millis(1));
     if let Some(s) = input {
@@ -39,7 +39,7 @@ fn transfer(child: &mut Child, input: Option<&str>, deadline: Instant) -> io::Re
             .take()
             .ok_or_else(|| io::Error::other("No input pipe"))?;
         nonblocking(&pipe)?;
-        let mut rest = s.as_bytes();
+        let mut rest = s;
         while !rest.is_empty() {
             done(deadline)?;
             match pipe.write(rest) {
@@ -114,7 +114,32 @@ pub(super) fn run(input: Option<&str>) -> Option<String> {
     if cfg!(target_os = "macos") {
         candidates.push((if copy { "pbcopy" } else { "pbpaste" }, &[]));
     }
-    let deadline = Instant::now() + Duration::from_millis(500);
+    run_helpers(
+        input.map(str::as_bytes),
+        candidates,
+        Duration::from_millis(500),
+    )
+}
+pub(super) fn copy_png(bytes: &[u8]) -> bool {
+    let mut candidates: Vec<(&str, &[&str])> = vec![];
+    if env::var_os("WAYLAND_DISPLAY").is_some() {
+        candidates.push(("wl-copy", &["--type", "image/png"]))
+    }
+    if env::var_os("DISPLAY").is_some() {
+        candidates.push((
+            "xclip",
+            &["-selection", "clipboard", "-t", "image/png", "-i"],
+        ))
+    }
+    run_helpers(Some(bytes), candidates, Duration::from_secs(5)).is_some()
+}
+fn run_helpers(
+    input: Option<&[u8]>,
+    candidates: Vec<(&str, &[&str])>,
+    timeout: Duration,
+) -> Option<String> {
+    let copy = input.is_some();
+    let deadline = Instant::now() + timeout;
     for (name, args) in candidates {
         let Some(exe) = env::split_paths(&env::var_os("PATH")?)
             .filter(|p| p.is_absolute())

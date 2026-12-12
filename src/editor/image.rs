@@ -10,10 +10,13 @@ impl Editor {
         (width <= 4096 && height <= 4096 && width * height <= 2_097_152).then_some((p, w, h))
     }
     pub(super) fn image_key(&mut self, key: &Key) -> Option<Vec<Effect>> {
+        if let Some(effects) = self.picture_key(key) {
+            return Some(effects);
+        }
         let l = self.layout();
         let protocol = self.image_protocol();
         let pixels = protocol.is_some();
-        let img = self.doc_mut().image.as_mut()?;
+        let img = std::sync::Arc::make_mut(self.doc_mut().image.as_mut()?);
         let (w, h) = (l.view.width, l.view.height);
         let g = match (protocol, img.mode) {
             (Some((_, cw, ch)), crate::formats::image::Mode::Auto) => {
