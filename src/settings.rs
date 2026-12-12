@@ -207,6 +207,13 @@ pub const ROWS: &[Row] = &[
         "Allow running node_modules/.bin tools in trusted workspaces.",
         lint_local
     ),
+    Row {
+        key: "text-render",
+        label: "Text rendering",
+        help: "Use graphical text on Kitty terminals with known cell size.",
+        choices: &["terminal", "kitty"],
+        index: |c| usize::from(c.graphics),
+    },
 ];
 
 /// Preserve comment text, blank lines, spacing, unknown keys and line endings.

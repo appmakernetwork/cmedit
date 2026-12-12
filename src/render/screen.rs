@@ -72,7 +72,7 @@ impl Style {
 pub struct Cell {
     pub ch: char,
     pub style: Style,
-    marks: Option<Box<str>>,
+    pub(super) marks: Option<Box<str>>,
     link: u16,
 }
 

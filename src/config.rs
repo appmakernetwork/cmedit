@@ -18,6 +18,7 @@ pub struct Config {
     pub paged: bool,
     pub restore: bool,
     pub folder_view: bool,
+    pub graphics: bool,
     pub lint: bool,
     pub lint_tools: [bool; 6],
     pub lint_local: bool,
@@ -49,6 +50,7 @@ impl Default for Config {
             paged: true,
             restore: false,
             folder_view: true,
+            graphics: false,
             lint: true,
             lint_tools: [true, true, true, true, false, true],
             lint_local: false,
@@ -101,6 +103,13 @@ impl Config {
             "restore-session" => self.restore = boolean()?,
             "auto-reload" => self.auto_reload = boolean()?,
             "folder-view" => self.folder_view = boolean()?,
+            "text-render" => {
+                self.graphics = match value.as_str() {
+                    "kitty" | "graphics" => true,
+                    "terminal" => false,
+                    _ => return Err(err()),
+                }
+            }
             "folder-font" if value == "terminal" => {}
             "lint" => self.lint = boolean()?,
             "lint-local" => self.lint_local = boolean()?,

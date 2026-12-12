@@ -118,6 +118,32 @@ impl Theme {
     pub(super) fn paints_background(self) -> bool {
         self.palette().is_some()
     }
+    pub(super) fn rgb(self, style: Style) -> (Rgb, Rgb) {
+        let fallback = if self == Self::Light {
+            &FLASH
+        } else {
+            &MIDNIGHT
+        };
+        Self::colors(self.palette().unwrap_or(fallback), style)
+    }
+    fn colors(p: &Palette, style: Style) -> (Rgb, Rgb) {
+        use Style::*;
+        match style {
+            Menu | Status => (p.text, p.bar),
+            Panel => (p.text, p.panel),
+            Border | Hot => (p.accent, p.panel),
+            Error => (p.error, p.panel),
+            Selected | Input => (p.text, p.selection),
+            Bracket | Focus | Notice => (p.on_focus, p.focus),
+            ActiveNumber | Key | Operator => (p.accent, p.base),
+            Comment | Gutter | Marker | Scroll | Hint => (p.muted, p.base),
+            Keyword => (p.keyword, p.base),
+            Number => (p.number, p.base),
+            Type => (p.ty, p.base),
+            String => (p.string, p.base),
+            _ => (p.text, p.base),
+        }
+    }
     pub(super) fn emit(self, style: Style, out: &mut std::string::String) {
         if let Style::Issue(_) = style {
             let _ = write!(out, "\x1b[{}m", style.sgr());
@@ -133,21 +159,7 @@ impl Theme {
             return;
         }
         if let Some(p) = self.palette() {
-            let (fg, bg) = match style {
-                Menu | Status => (p.text, p.bar),
-                Panel => (p.text, p.panel),
-                Border | Hot => (p.accent, p.panel),
-                Error => (p.error, p.panel),
-                Selected | Input => (p.text, p.selection),
-                Bracket | Focus | Notice => (p.on_focus, p.focus),
-                ActiveNumber | Key | Operator => (p.accent, p.base),
-                Comment | Gutter | Marker | Scroll | Hint => (p.muted, p.base),
-                Keyword => (p.keyword, p.base),
-                Number => (p.number, p.base),
-                Type => (p.ty, p.base),
-                String => (p.string, p.base),
-                _ => (p.text, p.base),
-            };
+            let (fg, bg) = Self::colors(p, style);
             let [r, g, b] = fg;
             let [x, y, z] = bg;
             let _ = write!(out, "\x1b[0;38;2;{r};{g};{b};48;2;{x};{y};{z}");

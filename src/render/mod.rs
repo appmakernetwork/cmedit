@@ -8,6 +8,7 @@ mod pdf;
 mod screen;
 mod search;
 mod settings;
+mod strips;
 mod table;
 mod terminal;
 mod theme;
@@ -366,7 +367,7 @@ fn draw_text(e: &Editor, l: Layout, s: &mut Screen, cache: &mut Highlight) {
     }
     if l.hbar {
         s.fill(
-            l.top + v.height,
+            l.terminal_top.saturating_sub(1),
             l.left,
             l.cols.saturating_sub(l.left),
             '─',
@@ -374,7 +375,13 @@ fn draw_text(e: &Editor, l: Layout, s: &mut Screen, cache: &mut Highlight) {
         );
         if widest > v.width {
             let (pos, len) = thumb(v.width, widest, d.left);
-            s.fill(l.top + v.height, l.left + pos, len, '█', Style::Scroll);
+            s.fill(
+                l.terminal_top.saturating_sub(1),
+                l.left + pos,
+                len,
+                '█',
+                Style::Scroll,
+            );
         }
     }
 }
@@ -404,7 +411,10 @@ fn chrome(e: &Editor, l: Layout, s: &mut Screen) {
             ""
         }
     );
-    let right = e.status_right();
+    let mut right = e.status_right();
+    if e.strip_metrics().is_some() && e.text_zoom != 100 {
+        right = format!("{}%   {right}", e.text_zoom)
+    }
     let rx = l.cols.saturating_sub(width::cells(&right));
     s.clip(status_y, 0, rx, &left, Style::Status);
     if let Some(path) = d.path.as_ref()
@@ -530,13 +540,17 @@ pub struct Renderer {
     sprites: graphics::Sprites,
     tools: Option<graphics::Tools>,
     draft: Option<u64>,
+    strips: strips::Strips,
     tiles: tiles::Tiles,
     placement: Option<graphics::Placement>,
     out: String,
 }
 impl Renderer {
     pub fn teardown(&self) -> &'static str {
-        if self.tiles.kitty() || self.placement.is_some_and(graphics::Placement::kitty) {
+        if self.strips.active()
+            || self.tiles.kitty()
+            || self.placement.is_some_and(graphics::Placement::kitty)
+        {
             graphics::DELETE
         } else {
             ""
@@ -608,9 +622,26 @@ impl Renderer {
             self.tools = tools;
             self.out.push_str("\x1b[?2026l")
         }
+        self.strips.render(
+            editor,
+            &self.screen,
+            !self.valid || changed && self.placement.is_some_and(graphics::Placement::kitty),
+            &mut self.out,
+        );
         // Reports already queued before the DECRQM reply still have the old
         // units. Only Caps::receive changes the coordinate decoder.
-        let edit = editor.editing_picture() && next.is_some() && !editor.terminal.focused;
+        let edit = editor.editing_picture()
+            && next.is_some()
+            && !editor.terminal.focused
+            && editor.menu.is_none();
+        let text_pixels = editor.strip_metrics().is_some()
+            && editor.menu.is_none()
+            && editor.dialog.is_none()
+            && editor.picker.is_none()
+            && editor.settings.is_none()
+            && editor.explorer.modal.is_none()
+            && !editor.terminal.focused
+            && editor.loading.is_none();
         let pointer = editor
             .doc()
             .picture
@@ -629,7 +660,7 @@ impl Renderer {
             self.out.push_str(pointer.unwrap_or("default"));
             self.out.push('\x07');
         }
-        let pixels = edit && editor.caps.pixel_mode.is_some();
+        let pixels = (edit || text_pixels) && editor.caps.pixel_mode.is_some();
         if pixels != self.pixel_requested {
             self.pixel_requested = pixels;
             self.out.push_str(if pixels {

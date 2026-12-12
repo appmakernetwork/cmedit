@@ -19,6 +19,7 @@ Usage: cmedit-rs [OPTIONS] [+LINE] [FILE ...]
       --no-line-numbers      Hide line numbers
       --no-auto-indent       Do not copy indentation on Enter
       --wrap                 Start with word wrap on
+      --text-render MODE     terminal (default) or kitty for graphical rows
       --readonly             Open read-only
       --restore              Reopen the previous session
       --no-journal           Disable recovery files and recovery prompts
@@ -80,6 +81,16 @@ fn run() -> Result<(), String> {
                 "--no-line-numbers" => cfg.numbers = false,
                 "--no-auto-indent" => cfg.auto_indent = false,
                 "--wrap" => cfg.wrap = true,
+                "--text-render" => cfg.set(
+                    "text-render",
+                    &args
+                        .next()
+                        .ok_or("Expected terminal or kitty")?
+                        .to_string_lossy(),
+                )?,
+                _ if s.starts_with("--text-render=") => {
+                    cfg.set("text-render", &s["--text-render=".len()..])?
+                }
                 "--readonly" => cfg.readonly = true,
                 "--restore" => cfg.restore = true,
                 "--no-journal" => cfg.journal = false,

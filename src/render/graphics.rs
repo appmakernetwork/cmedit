@@ -36,7 +36,7 @@ impl Placement {
         }
         let (protocol, cell_w, cell_h) = e.image_protocol()?;
         if img.mode != Mode::Auto
-            || e.menu.is_some()
+            || e.menu.is_some() && !e.graphics()
             || e.dialog.is_some()
             || e.settings.is_some()
             || e.picker.is_some()

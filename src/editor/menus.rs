@@ -28,6 +28,14 @@ impl Editor {
             return self.terminal_items(false);
         }
         let mut items = menu::base_items(index);
+        if index == 3 && self.can_graphics() {
+            let state = if self.config.graphics { "on" } else { "off" };
+            items.push(Item::new(
+                &format!("Full &Graphics Mode: {state}"),
+                "",
+                Action::Graphics,
+            ))
+        }
         if index == 3 && self.caps.pixels().is_some() {
             use crate::folder::{Action as F, Order};
             items.insert(0, Item::new("&Folder View", "", Action::Folder(F::View)));
@@ -272,6 +280,14 @@ impl Editor {
         self.terminal.focused = false;
         self.terminal.activity = None;
         match action {
+            Action::Graphics => {
+                if self.can_graphics() {
+                    let mut cfg = self.config.clone();
+                    cfg.graphics = !cfg.graphics;
+                    self.apply_view(cfg);
+                    self.doc_mut().scroll_px = 0;
+                }
+            }
             Action::Picture(a) => return self.picture_action(a),
             Action::Terminal(_) => unreachable!(),
             Action::Key(k) => return self.update(k),

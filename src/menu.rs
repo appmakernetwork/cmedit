@@ -12,6 +12,7 @@ pub enum Action {
     Terminal(crate::terminal::Action),
     Folder(crate::folder::Action),
     File(crate::browser::FileAction),
+    Graphics,
     SaveAll,
     Filter,
     StopFiles,

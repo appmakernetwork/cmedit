@@ -121,3 +121,45 @@ fn hyperlink_targets_survive_wide_glyphs_and_are_closed_before_next_frame() {
     let changed = r.frame(&e);
     assert!(changed.contains("https://test/%E7%95%8C"));
 }
+
+#[test]
+fn optional_graphics_uses_resident_rows_and_falls_back_on_silent_terminals() {
+    let mut e = editor("line one\nline two\nline three");
+    e.config.set("text-render", "graphics").unwrap();
+    assert!(e.config.graphics);
+    let mut r = Renderer::default();
+    assert!(!r.frame(&e).contains("\x1b_G"));
+    e.caps.receive("_Gi=31;OK");
+    assert!(!e.can_graphics());
+    e.caps.receive("[6;16;8t");
+    let first = r.frame(&e);
+    assert!(first.contains("\x1b_Ga=t,f=32,q=2,i=210"));
+    assert!(!r.frame(&e).contains("\x1b_G"));
+    e.update(Key::Char('Q'));
+    assert_eq!(r.frame(&e).matches("\x1b_Ga=t,f=32,q=2,i=210").count(), 1);
+    let v = e.layout().view;
+    e.update(Key::Ctrl('='));
+    assert!(e.layout().view.width < v.width && e.layout().view.height < v.height);
+    e.update(Key::Ctrl('0'));
+    assert_eq!(e.layout().view.width, v.width);
+    e.config.set("text-render", "terminal").unwrap();
+    assert!(r.frame(&e).contains("\x1b_Ga=d,d=I,q=2,i=210"));
+    assert!(!r.frame(&e).contains("\x1b_G"));
+    assert!(e.config.set("text-render", "invalid").is_err())
+}
+#[test]
+fn unsupported_glyph_rows_stay_native() {
+    let mut e = editor("👑e\u{301}");
+    e.config.graphics = true;
+    e.caps.receive("_Gi=31;OK");
+    e.caps.receive("[6;16;8t");
+    let mut r = Renderer::default();
+    let frame = r.frame(&e);
+    assert!(frame.contains("👑e\u{301}"));
+    assert!(
+        !frame
+            .split("\x1b_Ga=p,q=2,C=1,i=210")
+            .skip(1)
+            .any(|line| line.split("\x1b\\").next().unwrap().contains(",p=2,"))
+    )
+}

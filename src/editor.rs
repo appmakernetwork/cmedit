@@ -14,6 +14,7 @@ mod find;
 mod folder;
 pub use code::Completion;
 pub use filter::Filter;
+mod graphics;
 mod image;
 mod lifecycle;
 mod menus;
@@ -117,6 +118,7 @@ pub struct Editor {
     pub picture_busy: bool,
     pub focused: bool,
     pub hint_hover: bool,
+    pub text_zoom: usize,
     pub hover_url: Option<String>,
     pub caret_visible: bool,
     raster: Option<crate::picture::Work>,
@@ -165,6 +167,7 @@ impl Editor {
             picture_busy: false,
             focused: true,
             hint_hover: false,
+            text_zoom: 100,
             hover_url: None,
             caret_visible: true,
             raster: None,
@@ -226,6 +229,11 @@ impl Editor {
             .cols
             .saturating_sub(sidebar + gutter + usize::from(cfg.vertical_bar))
             .max(1);
+        let (width, height) = if let Some((cw, ch, tw, th)) = self.strip_metrics() {
+            ((width * cw / tw).max(1), (height * ch / th).max(1))
+        } else {
+            (width, height)
+        };
         Layout {
             rows: self.rows,
             cols: self.cols,
@@ -424,6 +432,9 @@ impl Editor {
                 tree.reveal(&entry.path)
             }
             return effects;
+        }
+        if self.graphics_key(&mut key) {
+            return vec![];
         }
         if let Some(effects) = self.problem_key(&key) {
             return effects;

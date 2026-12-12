@@ -1,7 +1,7 @@
 //! Full-resolution image editing. Vector drawings remain individually
 //! addressable. Retouches keep pixel patches and turns store an inverse.
 //! A save changes the saved state ID without collapsing the undo history.
-mod font;
+pub(crate) mod font;
 pub mod paint;
 pub mod palette;
 mod transform;

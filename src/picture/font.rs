@@ -4,7 +4,7 @@
 use super::{Point, paint::Canvas};
 type Edge = (Point, Point);
 
-pub(super) struct Font {
+pub(crate) struct Font {
     glyf: &'static [u8],
     loca: &'static [u8],
     hmtx: &'static [u8],
@@ -61,7 +61,7 @@ impl Font {
             wide: u(head, 50) != 0,
         }
     }
-    fn id(&self, c: char) -> usize {
+    pub(crate) fn id(&self, c: char) -> usize {
         let code = c as usize;
         if code > 65535 {
             return 0;
