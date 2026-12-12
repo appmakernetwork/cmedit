@@ -73,15 +73,16 @@ the reference-dependent commands. Linux is the tested host.
 
 | Command | Evidence |
 | --- | --- |
-| `make lint windows-check test-full` | Formatting, Clippy with warnings denied, Windows cross-target type check, then 67 Rust tests in debug and release. |
+| `make lint windows-check test-full` | Formatting, Clippy with warnings denied, Windows cross-target type check, then 68 Rust tests in debug and release. |
 | `make pty` | 31 editor tests using a real pseudo-terminal. Includes signals, terminal restoration, screen reconstruction, mouse, clipboard stubs, config, recovery, concurrent instances, undo, workspace changes and a giant wrapped line. |
 | `make formats images` | Eight file and conversion workflows, plus 76 lossless raster and 88 JPEG comparisons with Pillow and 28 rejected truncated inputs. |
 | `make parity` | Builds [the Haskell driver](../../tools/Oracle.hs) against the reference sources, then replays identical raw key sessions through the two input decoders and pure editors. |
-| `python3 tools/parity.py 5000` | 800,143 state comparisons across 5,008 sessions, using seed `0xc0ed17`. Checks buffer text, cursor, selection, modified and overwrite flags, both history depths and preferred display column. |
+| `python3 tools/parity.py 5000` | 800,143 state comparisons across 5,008 sessions, using seed `0xc0ed17`. Checks buffer text, cursor, selection, modified and overwrite flags, both history depths, internal clipboard and preferred display column. |
+| `python3 tools/parity.py 1000 --clipboard` | Additional whole-line and selection cut, copy, undo and redo sessions. IO effects are excluded. The PTY tests exercise the system helpers. |
 | `make parity-csv` then `python3 tools/csv_parity.py 10000` | Cross-checks every field, ragged record, row height and column width in 10,032 inputs. Uses generated CSV, TSV, pipe and semicolon files plus parser edge cases. |
 | `make upstream` | Imports selected original PTY assertions. [The adapter](../../tools/upstream.py) redirects the executable and disposable configuration paths. Coverage includes menus, reload, journals, session restore, bulk saves, tables, search, paging, document bookmarks, PDF and Kitty/sixel mode changes. |
 | `make soak soak-long` | 60,000 and 600,000 scripted operations. Compares first and last quarter memory and operation costs under the original growth thresholds. |
-| `make verify` | The standard Rust checks, standard-size differential tests, upstream PTY subset and both soak lengths. The larger replay commands above are extra. |
+| `make verify` | The standard Rust checks, standard-size differential tests, upstream PTY subset and both soak lengths. Run `make parity-extended` for all larger replay sets. |
 
 The Haskell test binary in the reference checkout reported **10,396 passed,
 zero failed** at both `-O1` and `-O0` in a disposable copy. Its optional DOCX corpus was

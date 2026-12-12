@@ -96,3 +96,9 @@ benchmarks: all
 	python3 tools/compare.py --runs 9 --keys 60
 	python3 tools/table_bench.py --runs 5
 	python3 tools/report.py
+
+.PHONY: parity-extended
+parity-extended: parity parity-csv
+	python3 tools/parity.py 5000
+	python3 tools/parity.py 1000 --clipboard
+	python3 tools/csv_parity.py 10000

@@ -57,6 +57,12 @@ protocol.
 | Show the explorer, wrap, show numbers | Ctrl+B, Alt+Z, Alt+L |
 | Settings | File → Settings or Ctrl+, |
 
+**Whole-line cut.** Ctrl+X and Ctrl+K copy a whole line if nothing is selected.
+CMeDit 0.17.0 has an unusual last-line case that the port preserves. On the
+last line of a multiline file, the text stays in place and the cursor moves
+to column one. Use Ctrl+Shift+K to delete that line, or select the text
+before cutting.
+
 **Files.** Ctrl+O opens the browser. Ctrl+L in the browser accepts a path.
 Type to move to a matching name, use arrows to expand folders and press
 `.` to toggle hidden entries. In the explorer, F2 renames, Insert creates

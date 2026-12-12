@@ -50,6 +50,10 @@ sessions.extend([
     list("cat category cat") + ["\x1b[1;5H"] + list("\x06cat\t\t \r") + ["\x1bOR","\x1b[1;2R"],
     list("İstanbul foo bar") + list("\x12foo\tX\t\t\t\r\x1a"),
 ])
+if "--clipboard" in sys.argv:
+    sys.argv.remove("--clipboard")
+    alphabet=alphabet+["\x03","\x18","\x0b"]*3
+    sessions.extend([list("a\rb\x18\x1a\x19"),list("hi\rthere")+["\x1b[1;5H","\x0b","\x1a","\x19"]])
 requested=int(sys.argv[1]) if len(sys.argv)>1 else 100
 assert requested>=0
 count=len(sessions)+requested

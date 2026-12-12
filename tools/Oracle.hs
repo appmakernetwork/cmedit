@@ -40,7 +40,7 @@ step ed line = do
       nums = [l,c] ++ anchor ++ [fromEnum (edModified e), fromEnum (edOverwrite e),
              length (edUndo e),length (edRedo e),edDesiredCol e]
       encode = intercalate "," . map (show . ord) . T.unpack
-  putStrLn $ unwords (map show nums) ++ "|" ++ encode (bufferToText LF False (edBuffer e))
+  putStrLn $ unwords (map show nums) ++ "|" ++ encode (bufferToText LF False (edBuffer e)) ++ "|" ++ encode (edClipboard e)
   pure e
 
 main :: IO ()

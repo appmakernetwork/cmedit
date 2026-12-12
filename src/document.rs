@@ -652,7 +652,15 @@ impl Document {
         }
         let l = self.cursor.line;
         self.begin(Edit::Other);
-        let (a, b) = self.buffer.line_range(Pos::start(l));
+        // Cmedit.EditorEdit.cut asks for [line 0, next-line 0). On the
+        // final line of a multi-line document the reference clamps both
+        // endpoints to the start of that line. Keep this observable quirk.
+        let a = Pos::start(l);
+        let b = if self.buffer.lines() == 1 {
+            self.buffer.end()
+        } else {
+            self.buffer.clamp(Pos::start(l + 1))
+        };
         self.cursor = self.buffer.replace(a, b, "");
         self.anchor = None;
     }

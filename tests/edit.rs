@@ -143,3 +143,18 @@ fn blocked_line_moves_retain_the_target_column() {
     type_keys(&mut e, "\x1b[B\x1bj\x1b[A");
     assert_eq!(e.doc().cursor, Pos::new(0, 6));
 }
+
+#[test]
+fn reference_whole_line_cut_endpoints_and_clipboard() {
+    let mut e = editor();
+    type_keys(&mut e, "a\rb\x18");
+    assert_eq!(e.clipboard, "b\n");
+    assert_eq!(e.doc().buffer.text(), "a\nb");
+    assert_eq!(e.doc().cursor, Pos::start(1));
+    type_keys(&mut e, "\x1b[A\x0b");
+    assert_eq!(e.clipboard, "a\n");
+    assert_eq!(e.doc().buffer.text(), "b");
+    type_keys(&mut e, "\x18");
+    assert!(e.doc().buffer.is_empty());
+    assert_eq!(e.clipboard, "b\n");
+}

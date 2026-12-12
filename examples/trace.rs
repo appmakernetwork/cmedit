@@ -44,6 +44,13 @@ fn main() -> io::Result<()> {
             }
             write!(out, "{}", ch as u32)?;
         }
+        write!(out, "|")?;
+        for (i, ch) in e.clipboard.chars().enumerate() {
+            if i > 0 {
+                write!(out, ",")?
+            }
+            write!(out, "{}", ch as u32)?;
+        }
         writeln!(out)?;
     }
     Ok(())
