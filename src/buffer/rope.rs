@@ -50,60 +50,98 @@ fn simple(text: &str) -> bool {
         .all(|b| (b' '..=b'~').contains(&b) || b == b'\n')
 }
 
-fn index(text: &str, breaks: &mut Vec<u16>) -> Size {
+fn index(text: &str, breaks: &mut Vec<u16>) -> (Size, bool) {
     debug_assert!(text.len() <= LEAF);
     breaks.clear();
-    breaks.extend(
-        text.bytes()
-            .enumerate()
-            .filter_map(|(i, b)| (b == b'\n').then_some(i as u16)),
-    );
-    Size {
+    let mut plain = true;
+    for (i, b) in text.bytes().enumerate() {
+        if !(b' '..=b'~').contains(&b) {
+            if b == b'\n' {
+                breaks.push(i as u16)
+            } else {
+                plain = false
+            }
+        }
+    }
+    let size = Size {
         bytes: text.len(),
-        chars: text.chars().count(),
+        chars: if plain {
+            text.len()
+        } else {
+            text.chars().count()
+        },
         breaks: breaks.len(),
+    };
+    (size, plain)
+}
+
+fn balanced(nodes: &[Rope]) -> Rope {
+    if nodes.len() == 1 {
+        return nodes[0].clone();
+    }
+    let (a, b) = nodes.split_at(nodes.len() / 2);
+    Rope::branch(balanced(a), balanced(b))
+}
+
+// Leave at most one leaf pending. This makes the leaf boundaries independent
+// of the filesystem's read sizes, including for a split multi-byte character.
+fn full_leaves<'a>(mut text: &'a str, leaves: &mut Vec<Rope>) -> &'a str {
+    while text.len() > LEAF {
+        let end = text.floor_char_boundary(LEAF);
+        let cut = text[..end]
+            .rfind('\n')
+            .map(|n| n + 1)
+            .filter(|&n| n >= LEAF / 2)
+            .unwrap_or(end);
+        leaves.push(Rope::leaf(&text[..cut]));
+        text = &text[cut..];
+    }
+    text
+}
+#[derive(Default)]
+pub(super) struct Builder {
+    leaves: Vec<Rope>,
+    pending: String,
+}
+impl Builder {
+    pub(super) fn push(&mut self, s: &str) {
+        self.pending.push_str(s);
+        let remaining = full_leaves(&self.pending, &mut self.leaves).len();
+        self.pending.drain(..self.pending.len() - remaining);
+    }
+    pub(super) fn finish(mut self) -> (Rope, bool) {
+        let final_newline = self.pending.ends_with('\n');
+        if final_newline {
+            self.pending.pop();
+        }
+        if !self.pending.is_empty() || self.leaves.is_empty() {
+            self.leaves.push(Rope::leaf(&self.pending))
+        }
+        (balanced(&self.leaves), final_newline)
     }
 }
 
 impl Rope {
     fn leaf(text: &str) -> Self {
         let mut breaks = Vec::new();
-        let size = index(text, &mut breaks);
+        let (size, simple) = index(text, &mut breaks);
         Self(Arc::new(Node {
             size,
             height: 1,
-            simple: simple(text),
+            simple,
             content: Content::Leaf(text.into(), breaks),
         }))
     }
 
-    pub fn new(mut text: &str) -> Self {
+    pub fn new(text: &str) -> Self {
         if text.len() <= LEAF {
             return Self::leaf(text);
         }
-        // Prefer whole lines so the common line() path can borrow a slice.
         let mut leaves = Vec::with_capacity(text.len() / LEAF + 1);
-        while text.len() > LEAF {
-            let end = text.floor_char_boundary(LEAF);
-            let cut = text[..end]
-                .rfind('\n')
-                .map(|n| n + 1)
-                .filter(|&n| n >= LEAF / 2)
-                .unwrap_or(end);
-            leaves.push(Self::leaf(&text[..cut]));
-            text = &text[cut..];
-        }
-        leaves.push(Self::leaf(text));
-        fn balanced(nodes: &[Rope]) -> Rope {
-            if nodes.len() == 1 {
-                return nodes[0].clone();
-            }
-            let (a, b) = nodes.split_at(nodes.len() / 2);
-            Rope::branch(balanced(a), balanced(b))
-        }
+        let last = full_leaves(text, &mut leaves);
+        leaves.push(Self::leaf(last));
         balanced(&leaves)
     }
-
     pub fn simple(&self) -> bool {
         self.0.simple
     }
@@ -225,8 +263,7 @@ impl Rope {
                     node.simple &= simple(text);
                 } else {
                     s.replace_range(lo..hi, text);
-                    node.size = index(s, breaks);
-                    node.simple = simple(s);
+                    (node.size, node.simple) = index(s, breaks);
                 }
             }
             Content::Branch(a, b) => {
@@ -390,7 +427,7 @@ impl Rope {
         match &self.0.content {
             Content::Leaf(s, bs) => {
                 let mut breaks = Vec::new();
-                assert_eq!(self.size(), index(s, &mut breaks));
+                assert_eq!((self.size(), self.simple()), index(s, &mut breaks));
                 assert_eq!(bs, &breaks);
                 assert_eq!(self.0.height, 1);
                 assert_eq!(self.simple(), simple(s));

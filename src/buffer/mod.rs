@@ -78,6 +78,18 @@ pub fn is_word(c: char) -> bool {
     c == '_' || c.is_alphanumeric()
 }
 
+#[derive(Default)]
+pub(crate) struct Builder(rope::Builder);
+impl Builder {
+    pub(crate) fn push(&mut self, normalized: &str) {
+        self.0.push(normalized)
+    }
+    pub(crate) fn finish(self) -> (Buffer, bool) {
+        let (root, newline) = self.0.finish();
+        (Buffer(root, Default::default()), newline)
+    }
+}
+
 impl Buffer {
     /// Internal text retains every newline. Use from_file for disk content.
     pub fn new(text: &str) -> Self {

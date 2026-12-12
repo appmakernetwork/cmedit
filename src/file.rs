@@ -1,4 +1,5 @@
 //! UTF-8 file IO, with explicit disk-change checks and atomic replacement.
+mod stream;
 use crate::{
     buffer::Buffer,
     document::{Document, Eol, Format, Stamp},
@@ -74,14 +75,17 @@ pub fn open(path: &Path, readonly: bool) -> io::Result<Document> {
         if m.len() > MAX_OPEN {
             return Err(io::Error::other("File exceeds 100 MiB editing limit"));
         }
-        let mut bytes = Vec::with_capacity(m.len() as usize);
-        File::open(&path)?
-            .take(MAX_OPEN + 1)
-            .read_to_end(&mut bytes)?;
-        if bytes.len() as u64 > MAX_OPEN {
-            return Err(io::Error::other("File grew past editing limit"));
-        }
-        let mut doc = decode(&bytes)?;
+        let file = File::open(&path)?;
+        let mut doc = if m.len() < 128 * 1024 {
+            let mut bytes = Vec::with_capacity(m.len() as usize);
+            file.take(MAX_OPEN + 1).read_to_end(&mut bytes)?;
+            if bytes.len() as u64 > MAX_OPEN {
+                return Err(io::Error::other("File grew past editing limit"));
+            }
+            decode(&bytes)?
+        } else {
+            stream::read(file)?
+        };
         doc.readonly = m.permissions().readonly();
         doc.stamp = Some(stamp_of(&m)?);
         if stamp(&path)? != doc.stamp {
