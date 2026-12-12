@@ -135,7 +135,7 @@ class Formats(unittest.TestCase):
         s.send(b"\x11")
         self.assertTrue(s.wait_exit(2))
 
-    def test_image_is_read_only(self):
+    def test_cell_image_is_read_only_and_export_can_be_cancelled(self):
         from PIL import Image
         p=self.home/"photo.bin"
         Image.new("RGB",(41,201),"#8050ab").save(p,"JPEG",progressive=True)
@@ -148,6 +148,11 @@ class Formats(unittest.TestCase):
         self.assertTrue(s.wait_screen("Width",2))
         s.send(b"\x1b[6~\x1b[1;2F\x13\x1b[115;6u\x1b[200~abcdef\x1b[201~")
         self.assertTrue(s.wait_screen("Read-only image",2))
+        self.assertTrue(s.wait_screen("Save Picture As",2))
+        self.assertFalse(s.screen.has("Edit Image"))
+        s.send(b"\x1b")
+        self.assertTrue(s.until(lambda:not s.screen.has("Save Picture As"),2))
+        self.assertEqual(list(self.home.glob("*.png")),[])
         s.send(b"\x11")
         self.assertTrue(s.wait_exit() and s.status==0)
         self.assertEqual(p.read_bytes(),original)
