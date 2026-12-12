@@ -20,10 +20,13 @@ Alt+↑/↓  Move lines         Alt+L     Line numbers
 Alt+Z    Wrap               F2        Toggle bookmark
 F12      Go to Definition   Alt+←/→   Jump back/forward
 Ctrl+,   Settings           Ctrl+P    Quick open
-F10      Menu bar           Esc       Cancel";
+Ctrl+`   Terminal           Ctrl+Shift+`  New terminal\nF10      Menu bar           Esc       Cancel";
 
 impl Editor {
     pub fn menu_items(&self, index: usize) -> Vec<Item> {
+        if index == 6 {
+            return self.terminal_items(false);
+        }
         let mut items = menu::base_items(index);
         match index {
             0 if self.explorer.panel.is_some() => items.insert(
@@ -196,7 +199,22 @@ impl Editor {
 
     pub fn action(&mut self, action: Action) -> Vec<Effect> {
         self.menu = None;
+        if let Action::Terminal(a) = action {
+            return self.terminal_action(a);
+        }
+        if self.terminal.focused
+            && let Action::Key(Key::Ctrl(c @ ('c' | 'v'))) = action
+        {
+            return self.terminal_action(if c == 'c' {
+                crate::terminal::Action::Copy
+            } else {
+                crate::terminal::Action::Paste
+            });
+        }
+        self.terminal.focused = false;
+        self.terminal.activity = None;
         match action {
+            Action::Terminal(_) => unreachable!(),
             Action::Key(k) => return self.update(k),
             Action::File(a) => return self.file_action(a),
             Action::Switch(i) => self.switch(i),
@@ -288,7 +306,7 @@ impl Editor {
             }
             Key::Nav(nav @ (Nav::Left | Nav::Right), _) => {
                 if let Some(i) = m.bar {
-                    let len = menu::TITLES.len();
+                    let len = self.menu_count();
                     self.open_menu(
                         (i + if nav == Nav::Right { 1 } else { len - 1 }) % len,
                         m.open,
@@ -319,7 +337,7 @@ impl Editor {
             Key::Char(c) => {
                 let c = c.to_ascii_lowercase();
                 if !m.open {
-                    if let Some(i) = menu::ACCELS.find(c) {
+                    if let Some(i) = menu::ACCELS.find(c).filter(|&i| i < self.menu_count()) {
                         self.open_menu(i, true);
                         return vec![];
                     }
@@ -330,7 +348,7 @@ impl Editor {
             Key::Mouse(mouse) if mouse.pressed && !mouse.drag => {
                 if mouse.button == Button::Left {
                     if mouse.y == 0
-                        && let Some(i) = menu::at(mouse.x)
+                        && let Some(i) = menu::at(mouse.x).filter(|&i| i < self.menu_count())
                     {
                         if !m.open || m.bar != Some(i) {
                             self.open_menu(i, true)
@@ -364,7 +382,7 @@ impl Editor {
                 self.layout().top + self.doc().cursor.line.saturating_sub(self.doc().top.line),
             ),
             Key::Function(10, _) => self.open_menu(0, false),
-            Key::Alt(c) if menu::ACCELS.contains(c.to_ascii_lowercase()) => {
+            Key::Alt(c) if menu::ACCELS[..self.menu_count()].contains(c.to_ascii_lowercase()) => {
                 self.open_menu(menu::ACCELS.find(c.to_ascii_lowercase()).unwrap(), true)
             }
             Key::Function(2, m) => self.bookmark(m.shift, m.ctrl),

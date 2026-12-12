@@ -24,6 +24,7 @@ pub enum Style {
     Bracket,
     Marker,
     Error,
+    Terminal(crate::vt::Paint),
     Rich(crate::formats::Emphasis),
     Pixels(u8, u8),
     Keyword,
@@ -37,7 +38,7 @@ pub enum Style {
 impl Style {
     pub(super) fn sgr(self) -> &'static str {
         match self {
-            Self::Text | Self::Pixels(_, _) | Self::Rich(_) => "0",
+            Self::Terminal(_) | Self::Text | Self::Pixels(_, _) | Self::Rich(_) => "0",
             Self::Menu => "0;30;47",
             Self::Hot => "0;1;34;47",
             Self::Focus => "0;1;97;44",

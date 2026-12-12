@@ -95,3 +95,82 @@ int cm_rename_new(const char *from, const char *to) {
     return -1;
 #endif
 }
+
+/* Pseudo-terminal support. The master belongs to the driver and is always
+ * nonblocking. The slave becomes the interactive program's controlling tty. */
+#include <stdlib.h>
+#include <string.h>
+int cm_pty_size(int master, int rows, int cols, int cw, int ch) {
+    struct winsize w = {0};
+    w.ws_row = (unsigned short)rows;
+    w.ws_col = (unsigned short)cols;
+    w.ws_xpixel = (unsigned short)(cw * cols > 65535 ? 0 : cw * cols);
+    w.ws_ypixel = (unsigned short)(ch * rows > 65535 ? 0 : ch * rows);
+    return ioctl(master, TIOCSWINSZ, &w);
+}
+int cm_pty_open(int *slave) {
+    int master = posix_openpt(O_RDWR | O_NOCTTY | O_CLOEXEC | O_NONBLOCK);
+    if (master < 0) return -1;
+    if (grantpt(master) || unlockpt(master)) goto fail;
+#ifdef __linux__
+    char path[256];
+    int err = ptsname_r(master, path, sizeof path);
+    if (err) { errno = err; goto fail; }
+#else
+    const char *path = ptsname(master);
+    if (path == NULL) goto fail;
+#endif
+    *slave = open(path, O_RDWR | O_NOCTTY | O_CLOEXEC);
+    if (*slave < 0) goto fail;
+    if (installed && tcsetattr(*slave, TCSANOW, &original) < 0) {
+        close(*slave);
+        goto fail;
+    }
+    return master;
+fail: {
+    int saved = errno;
+    close(master);
+    errno = saved;
+    return -1;
+    }
+}
+/* Only async-signal-safe operations are used between fork and exec. */
+int cm_pty_session(void) {
+    if (setsid() < 0 || ioctl(STDIN_FILENO, TIOCSCTTY, 0) < 0) return -1;
+    struct sigaction a = {0};
+    a.sa_handler = SIG_DFL;
+    sigemptyset(&a.sa_mask);
+    const int reset[] = {SIGHUP,SIGINT,SIGQUIT,SIGTERM,SIGTSTP,SIGTTIN,SIGTTOU,SIGPIPE};
+    for (unsigned i=0; i<sizeof reset/sizeof reset[0]; i++)
+        if (sigaction(reset[i], &a, NULL) < 0) return -1;
+    return sigprocmask(SIG_SETMASK, &a.sa_mask, NULL);
+}
+int cm_pty_fg(int fd) {return tcgetpgrp(fd);}
+/* A cached group is eligible only while its leader belongs to this shell
+ * session. A live foreground pipeline may already have lost its leader. */
+int cm_pty_signal(int master, int shell, int group, int action) {
+    const int values[] = {SIGINT,SIGTERM,SIGKILL,SIGSTOP,SIGCONT,SIGHUP};
+    if (action < 0 || action >= (int)(sizeof values / sizeof values[0])
+        || group <= 1 || shell <= 1 || group == getpgrp()
+        || (group == shell && action != 0 && action != 5 && action != 2)) {
+        errno = EINVAL; return -1;
+    }
+    if (group != tcgetpgrp(master) && getsid(group) != shell) {
+        errno = ESRCH; return -1;
+    }
+    return kill(-group, values[action]);
+}
+/* Return 1 for terminal input (including signals), 2 for child readiness,
+ * or 0 only after an actual timeout. */
+int cm_pty_wait(const int *masters, const int *writing, int n, int timeout_ms) {
+    struct pollfd streams[10];
+    if (n < 0 || n > 9) {errno=EINVAL;return -1;}
+    streams[0] = (struct pollfd){STDIN_FILENO,POLLIN,0};
+    for (int i=0; i<n; i++)
+        streams[i+1]=(struct pollfd){masters[i],POLLIN | (writing[i]?POLLOUT:0),0};
+    if (stopping) return 1;
+    int ready=poll(streams, (nfds_t)n+1, timeout_ms);
+    if (stopping || (ready<0 && errno==EINTR)) return 1;
+    if (ready<=0) return ready;
+    return streams[0].revents ? 1 : 2;
+}

@@ -1,0 +1,169 @@
+use cmedit_rs::{
+    config::Config,
+    editor::{Editor, Effect},
+    input::{Button, Key, Mods, Mouse, Nav},
+    menu,
+    render::{self, Screen},
+    terminal::{Action, MAX_TABS, Request},
+};
+
+const TOGGLE: Key = Key::Ctrl('`');
+const NEW: Key = Key::CtrlShift('`');
+fn editor() -> Editor {
+    let mut e = Editor::new(30, 100, Config::default());
+    assert_eq!(e.menu_count(), 6);
+    assert_eq!(e.update(TOGGLE), vec![Effect::Terminal(Request::Spawn(1))]);
+    assert_eq!(e.menu_count(), 7);
+    e
+}
+fn action(e: &mut Editor, a: Action) -> Vec<Effect> {
+    e.action(menu::Action::Terminal(a))
+}
+fn mouse(x: usize, y: usize, pressed: bool, drag: bool) -> Key {
+    Key::Mouse(Mouse {
+        x,
+        y,
+        button: Button::Left,
+        pressed,
+        drag,
+        mods: Mods::default(),
+        clicks: 1,
+    })
+}
+#[test]
+fn panel_keeps_keys_and_geometry_separate() {
+    let mut e = editor();
+    let top = e.layout().terminal_top;
+    let doc = e.layout().view;
+    assert_eq!(top, 20);
+    assert_eq!(doc.height + 2, top);
+    let t = e.terminal.tab_mut().unwrap();
+    assert_eq!((t.vt.rows(), t.vt.cols()), (7, 99));
+    t.feed(b"\x1b[?2004h\x1b[?1004h");
+    for (key, expected) in [
+        (Key::Ctrl('q'), "\x11"),
+        (Key::Paste("x\x1by".into()), "\x1b[200~xy\x1b[201~"),
+        (Key::Focus(false), "\x1b[O"),
+        (TOGGLE, "\x1b[O"),
+    ] {
+        assert_eq!(
+            e.update(key),
+            vec![Effect::Terminal(Request::Write(1, expected.into()))]
+        )
+    }
+    e.update(Key::Char('a'));
+    assert_eq!(e.doc().buffer.line(0), "a");
+    e.update(TOGGLE);
+    e.update(mouse(35, top, true, false));
+    e.update(mouse(35, top - 4, true, true));
+    e.update(mouse(35, top - 4, false, false));
+    assert_eq!(e.layout().terminal_top, top - 4);
+    assert_eq!(e.terminal.tab().unwrap().vt.rows(), 11);
+    action(&mut e, Action::Maximize);
+    assert_eq!(e.layout().terminal_top, 4);
+    e.resize(6, 18);
+    assert_eq!(e.layout().view.height, 2);
+    assert!(!e.terminal.focused);
+    e.resize(32, 80);
+    assert_eq!(e.terminal.tab().unwrap().vt.cols(), 79);
+    action(&mut e, Action::Hide);
+    assert_eq!(e.layout().view.height, 28);
+    assert!(e.terminal.tab().is_some())
+}
+#[test]
+fn terminal_scrollback_selection_and_search() {
+    let mut e = editor();
+    let t = e.terminal.tab_mut().unwrap();
+    for n in 0..25 {
+        t.feed(format!("line-{n}\r\n").as_bytes());
+    }
+    e.update(Key::Nav(
+        Nav::Home,
+        Mods {
+            shift: true,
+            ..Default::default()
+        },
+    ));
+    let t = e.terminal.tab_mut().unwrap();
+    let top = t.top();
+    assert_eq!(t.vt.line(top).unwrap().0, "line-0");
+    t.feed(b"later\r\n");
+    assert_eq!(t.top(), top);
+    let y = e.layout().terminal_top + 1;
+    e.update(mouse(0, y, true, false));
+    e.update(mouse(5, y, true, true));
+    e.update(mouse(5, y, false, false));
+    assert_eq!(e.update(Key::Ctrl('c')), vec![Effect::Copy]);
+    assert_eq!(e.clipboard, "line-0");
+    assert_eq!(
+        e.update(Key::Ctrl('c')),
+        vec![Effect::Terminal(Request::Write(1, vec![3]))]
+    );
+    action(&mut e, Action::Find);
+    e.update(Key::Paste("line-12".into()));
+    e.update(Key::Enter);
+    let t = e.terminal.tab().unwrap();
+    assert_eq!(t.selected().as_deref(), Some("line-12"));
+    action(&mut e, Action::OpenSelection);
+    assert_eq!(e.doc().buffer.line(0), "line-12");
+    assert!(!e.terminal.focused);
+    action(&mut e, Action::Clear);
+    assert_eq!(e.terminal.tab().unwrap().vt.history_len(), 0)
+}
+#[test]
+fn tabs_are_bounded_and_close_does_not_reuse_ids() {
+    let mut e = editor();
+    for i in 1..MAX_TABS {
+        assert_eq!(
+            e.update(NEW),
+            vec![Effect::Terminal(Request::Spawn(1 + i as u64))]
+        )
+    }
+    assert!(e.update(NEW).is_empty());
+    assert_eq!(e.terminal.tabs.len(), MAX_TABS);
+    action(&mut e, Action::Select(0));
+    e.terminal.tab_mut().unwrap().exit = Some(42);
+    assert_eq!(
+        e.update(Key::Enter),
+        vec![
+            Effect::Terminal(Request::Close(1)),
+            Effect::Terminal(Request::Spawn(MAX_TABS as u64 + 1))
+        ]
+    );
+    for _ in 0..MAX_TABS {
+        action(&mut e, Action::Close);
+    }
+    assert!(!e.terminal.focused && !e.terminal.visible);
+    assert_eq!(e.menu_count(), 6);
+}
+#[test]
+fn terminal_display_is_clipped_and_escapes_never_escape() {
+    let mut e = editor();
+    e.terminal
+        .tab_mut()
+        .unwrap()
+        .feed("\x1b]52;c;unsafe\x07\x1b[31m你e\u{301}\x1b[0m".as_bytes());
+    let mut s = Screen::default();
+    render::draw(&e, &mut s);
+    assert_eq!(s.cursor, Some((21, 3)));
+    let mut out = String::new();
+    s.emit(None, &mut out);
+    assert!(!out.contains("unsafe"));
+    assert!(out.contains("你e\u{301}"));
+    for rows in 1..20 {
+        for cols in 1..26 {
+            e.resize(rows, cols);
+            render::draw(&e, &mut s);
+        }
+    }
+}
+#[test]
+fn shell_settings_preserve_path_case_and_obey_limits() {
+    let mut cfg = Config::default();
+    assert!(cfg.apply("terminal-shell = /Users/Ben/Shell\nterminal-scrollback=100\nterminal-height=0.45\nterminal-notify-after=0").is_empty());
+    assert_eq!(cfg.terminal_shell, "/Users/Ben/Shell");
+    assert_eq!(cfg.terminal_height, 45);
+    assert_eq!(cfg.terminal_scrollback, 100);
+    assert_eq!(cfg.terminal_notify_after, 0);
+    assert_eq!(cfg.apply("terminal-height=9%\nterminal-height=NaN\nterminal-scrollback=100001\nterminal-notify-after=-1").len(),4);
+}

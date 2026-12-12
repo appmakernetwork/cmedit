@@ -6,6 +6,7 @@ mod poll;
 mod search;
 mod settings;
 mod store;
+mod terminal;
 use crate::{
     buffer::Pos,
     config::Config,
@@ -81,6 +82,7 @@ fn list(e: &mut Editor, target: crate::browser::Target, path: PathBuf, reset: bo
 #[derive(Default)]
 pub struct Jobs {
     journals: journal::Journals,
+    shells: terminal::Shells,
     store: store::Store,
     file: crate::jobs::Worker<(crate::browser::Operation, io::Result<PathBuf>)>,
     walk: crate::jobs::Worker<Vec<PathBuf>>,
@@ -93,7 +95,16 @@ pub fn apply(e: &mut Editor, effects: Vec<Effect>, jobs: &mut Jobs) -> bool {
     let mut pending = VecDeque::from(effects);
     while let Some(effect) = pending.pop_front() {
         match effect {
-            Effect::Quit => return true,
+            Effect::Quit if jobs.shells.busy() => {
+                e.dialog = Some(crate::dialog::Dialog::new(
+                    crate::dialog::Kind::TerminalQuit,
+                    "Running Commands",
+                    "A terminal is running a command. Quit anyway?",
+                    &["Quit", "Cancel"],
+                ));
+            }
+            Effect::Quit | Effect::QuitConfirmed => return true,
+            Effect::Terminal(req) => jobs.shells.apply(e, req),
             Effect::SaveSettings => {
                 if let Some(st) = &e.settings {
                     let result = settings::write(&st.draft)
@@ -305,7 +316,13 @@ pub fn run(config: Config, paths: &[(PathBuf, usize)], stats: bool) -> io::Resul
         };
         // Keep batches finite even with a writer continuously feeding input.
         for _ in 0..16 {
-            let events = match term.read(&mut data, timeout)? {
+            let events = match crate::platform::pty::wait(
+                &mut term,
+                &mut data,
+                timeout,
+                jobs.shells.streams(),
+            )? {
+                Input::Child => break,
                 Input::Eof => break 'driver,
                 Input::Timeout if timeout > 0 && decoder.waiting() => decoder.feed(&[], true),
                 Input::Timeout => break,
@@ -354,6 +371,7 @@ pub fn run(config: Config, paths: &[(PathBuf, usize)], stats: bool) -> io::Resul
         if repaint {
             let _ = jobs.store.persist(&e, false);
         }
+        repaint |= jobs.shells.pump(&mut e);
         if let Err(err) = jobs.journals.tick(&e) {
             let msg = format!("Journal error: {err}");
             if e.status != msg {
@@ -433,6 +451,7 @@ pub fn run(config: Config, paths: &[(PathBuf, usize)], stats: bool) -> io::Resul
             repaint = true;
         }
     }
+    drop(jobs.shells);
     jobs.journals.finish(&e, clean);
     let _ = jobs.store.persist(&e, true);
     let _ = output.write_all(renderer.teardown().as_bytes());

@@ -310,6 +310,9 @@ impl Editor {
             return vec![];
         }
         match d.kind {
+            Kind::TerminalQuit => return vec![Effect::QuitConfirmed],
+            Kind::TerminalClose(id) => return self.close_terminal(id),
+            Kind::TerminalFind => self.terminal_find(d.value(0), false),
             Kind::Unsaved if button == 1 => return self.resume(),
             Kind::Unsaved => return self.request_save(false),
             Kind::Overwrite(path, stamp) => return self.save_to(path, stamp),

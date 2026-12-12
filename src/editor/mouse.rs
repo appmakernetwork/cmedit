@@ -98,7 +98,7 @@ impl Editor {
         }
         if !m.drag && m.button == Button::Left {
             if m.y == 0 {
-                if let Some(i) = menu::at(m.x) {
+                if let Some(i) = menu::at(m.x).filter(|&i| i < self.menu_count()) {
                     self.open_menu(i, true)
                 }
                 return vec![];

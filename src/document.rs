@@ -128,6 +128,7 @@ pub struct Document {
     recovered: bool,
     pub from_snapshot: bool,
     pub path: Option<PathBuf>,
+    pub label: Option<String>,
     pub stamp: Option<Stamp>,
     pub buffer: Buffer,
     pub table: Option<crate::csv::Table>,
@@ -172,6 +173,7 @@ impl Document {
             recovered: false,
             from_snapshot: false,
             path: None,
+            label: None,
             stamp: None,
             saved: buffer.clone(),
             table: None,
@@ -196,10 +198,10 @@ impl Document {
         }
     }
     pub fn name(&self) -> String {
-        self.path
-            .as_ref()
-            .and_then(|p| p.file_name())
-            .map_or_else(|| "untitled".into(), |s| s.to_string_lossy().into_owned())
+        self.path.as_ref().and_then(|p| p.file_name()).map_or_else(
+            || self.label.clone().unwrap_or_else(|| "untitled".into()),
+            |s| s.to_string_lossy().into_owned(),
+        )
     }
     pub fn modified(&self) -> bool {
         self.recovered || self.format != self.saved_format || self.buffer != self.saved
@@ -773,6 +775,7 @@ impl Document {
         let sep = self
             .path
             .as_deref()
+            .or_else(|| self.label.as_deref().map(std::path::Path::new))
             .and_then(crate::csv::delimiter)
             .ok_or("Table view requires a CSV or TSV file")?;
         let mut table = crate::csv::Table::build(&self.buffer, sep)?;

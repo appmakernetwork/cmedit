@@ -21,6 +21,7 @@ mod picker;
 mod reader;
 mod settings;
 mod table;
+mod terminal;
 mod tree;
 mod workspace;
 pub use crate::browser::FileAction;
@@ -52,6 +53,8 @@ pub enum Effect {
     Copy,
     Paste,
     Quit,
+    QuitConfirmed,
+    Terminal(crate::terminal::Request),
     Jump(PathBuf, crate::buffer::Pos, usize),
     Search(crate::search_panel::Query),
     Stage(Option<usize>),
@@ -62,6 +65,7 @@ pub struct Layout {
     pub rows: usize,
     pub cols: usize,
     pub top: usize,
+    pub terminal_top: usize,
     pub left: usize,
     pub gutter: usize,
     pub sidebar: usize,
@@ -96,6 +100,7 @@ pub struct Editor {
     navigation: navigation::Navigation,
     pub last_active: usize,
     pub search: Search,
+    pub terminal: crate::terminal::Panel,
     pub panel: crate::search_panel::Panel,
     after: After,
 }
@@ -127,6 +132,7 @@ impl Editor {
             navigation: Default::default(),
             last_active: 0,
             search: Search::default(),
+            terminal: Default::default(),
             panel: Default::default(),
             after: After::Stay,
             clipboard: String::new(),
@@ -158,7 +164,10 @@ impl Editor {
             && cfg.horizontal_bar
             && (pager.is_some() || table || !cfg.wrap)
             && self.rows >= 5;
-        let height = self.rows.saturating_sub(3 + usize::from(hbar)).max(1);
+        let terminal_top = self
+            .rows
+            .saturating_sub(2 + self.terminal.rows(self.rows, cfg.terminal_height));
+        let height = terminal_top.saturating_sub(1 + usize::from(hbar)).max(1);
         let width = self
             .cols
             .saturating_sub(sidebar + gutter + usize::from(cfg.vertical_bar))
@@ -167,6 +176,7 @@ impl Editor {
             rows: self.rows,
             cols: self.cols,
             top: 1,
+            terminal_top,
             left: sidebar + gutter,
             sidebar,
             gutter,
@@ -192,19 +202,25 @@ impl Editor {
     pub fn resize(&mut self, rows: usize, cols: usize) {
         self.rows = rows;
         self.cols = cols;
-        self.ensure_visible();
+        self.layout_terminal();
     }
 
     pub fn update(&mut self, key: Key) -> Vec<Effect> {
         if let Key::Reply(reply) = &key {
-            self.caps.receive(reply)
+            self.caps.receive(reply);
+            if self.terminal.visible {
+                self.layout_terminal()
+            }
         }
         if let Key::Reply(reply) = &key
             && let Some(light) = settings::background(reply)
         {
             self.light_background = light;
         }
-        if matches!(key, Key::Reply(_) | Key::Focus(_) | Key::Unknown) {
+        if let Key::Focus(on) = key {
+            return self.child_focus(on);
+        }
+        if matches!(key, Key::Reply(_) | Key::Unknown) {
             return vec![];
         }
         if self.saving == Some(true)
@@ -231,6 +247,11 @@ impl Editor {
         }
         if self.menu.is_some() {
             return self.menu_key(key);
+        }
+        if self.explorer.modal.is_none()
+            && let Some(effects) = self.terminal_key(&key)
+        {
+            return effects;
         }
         if key == Key::Ctrl(',') {
             return self.settings_key(key);

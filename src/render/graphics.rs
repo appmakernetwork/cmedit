@@ -25,6 +25,9 @@ pub(super) const DELETE: &str = "\x1b_Ga=d,d=A,q=2\x1b\\";
 impl Placement {
     pub(super) fn active(e: &Editor) -> Option<Self> {
         let img = e.doc().image.as_ref()?;
+        if e.terminal.activity.is_some() {
+            return None;
+        }
         let (protocol, cell_w, cell_h) = e.image_protocol()?;
         if img.mode != Mode::Auto
             || e.menu.is_some()

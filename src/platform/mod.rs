@@ -2,6 +2,11 @@
 #[cfg(unix)]
 mod posix;
 #[cfg(unix)]
+pub mod pty;
+#[cfg(windows)]
+#[path = "pty_windows.rs"]
+pub mod pty;
+#[cfg(unix)]
 use posix as os;
 #[cfg(windows)]
 mod windows;
@@ -11,6 +16,7 @@ use windows as os;
 use std::io::{self, Write};
 
 pub enum Input {
+    Child,
     Eof,
     Timeout,
     Bytes(usize),

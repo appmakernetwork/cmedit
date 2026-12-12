@@ -8,6 +8,7 @@ use crate::{
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
     Key(Key),
+    Terminal(crate::terminal::Action),
     File(crate::browser::FileAction),
     SaveAll,
     Revert,
@@ -76,6 +77,11 @@ pub fn base_items(index: usize) -> Vec<Item> {
                 "Open &Folder…",
                 "",
                 File(crate::browser::FileAction::OpenFolder),
+            ),
+            a(
+                "Open Terminal &Panel",
+                "Ctrl+`",
+                Terminal(crate::terminal::Action::Toggle),
             ),
             k("Go to F&ile…", "Ctrl+P", Ctrl('p')),
             k("&Save", "Ctrl+S", Ctrl('s')),
@@ -157,8 +163,8 @@ pub fn base_items(index: usize) -> Vec<Item> {
     }
 }
 
-pub const TITLES: [&str; 6] = ["File", "Edit", "Find", "View", "Window", "Help"];
-pub const ACCELS: &str = "feivwh";
+pub const TITLES: [&str; 7] = ["File", "Edit", "Find", "View", "Window", "Help", "Terminal"];
+pub const ACCELS: &str = "feivwhr";
 
 pub fn positions() -> impl Iterator<Item = (usize, &'static str)> {
     let mut x = 2;

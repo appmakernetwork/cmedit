@@ -31,6 +31,9 @@ impl Caps {
             self.cell = Some((w, h))
         }
     }
+    pub fn cell_size(self) -> Option<(usize, usize)> {
+        self.cell
+    }
     pub fn pixels(self) -> Option<(Protocol, usize, usize)> {
         let (w, h) = self.cell?;
         let p = if self.kitty {

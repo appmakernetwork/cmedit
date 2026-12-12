@@ -1,0 +1,609 @@
+//! Panel gestures, terminal selection and dispatch. The driver owns PTY
+//! descriptors. A tab ID is never reused, even after a failed spawn.
+use super::{Editor, Effect, thumb};
+use crate::{
+    buffer::Buffer,
+    dialog::{Dialog, Kind},
+    document::Document,
+    input::{Button, Key, Mouse, Nav},
+    menu::{Action as MenuAction, Item, Menu},
+    terminal::{Action, Drag, MAX_TABS, Request, Signal},
+    vt::Vt,
+    width,
+};
+
+fn request(r: Request) -> Vec<Effect> {
+    vec![Effect::Terminal(r)]
+}
+
+impl Editor {
+    pub fn menu_count(&self) -> usize {
+        6 + usize::from(!self.terminal.tabs.is_empty())
+    }
+
+    pub(super) fn layout_terminal(&mut self) {
+        if self.terminal.visible {
+            let h = self.terminal.rows(self.rows, self.config.terminal_height);
+            self.terminal.resize(
+                h,
+                self.cols,
+                self.caps.cell_size(),
+                self.config.terminal_scrollback,
+            );
+        }
+        self.ensure_visible()
+    }
+    pub(super) fn child_focus(&self, on: bool) -> Vec<Effect> {
+        if self.terminal.focused
+            && let Some(t) = self.terminal.tab()
+            && t.vt.modes.focus
+            && t.exit.is_none()
+        {
+            return request(Request::Write(
+                t.id,
+                if on { b"\x1b[I" } else { b"\x1b[O" }.to_vec(),
+            ));
+        }
+        vec![]
+    }
+    fn focus_terminal(&mut self) {
+        self.explorer.focused = false;
+        self.terminal.visible = true;
+        self.terminal.focused = true;
+        if let Some(t) = self.terminal.tab_mut() {
+            t.attention = false
+        }
+    }
+    pub(super) fn close_terminal(&mut self, id: u64) -> Vec<Effect> {
+        self.terminal.remove(id);
+        self.layout_terminal();
+        request(Request::Close(id))
+    }
+    pub(super) fn terminal_items(&self, header: bool) -> Vec<Item> {
+        use Action::*;
+        let mut items = Vec::new();
+        let mut add = |label: &str, hint: &str, a| {
+            items.push(Item::new(label, hint, MenuAction::Terminal(a)))
+        };
+        let Some(t) = self.terminal.tab() else {
+            return items;
+        };
+        if !header {
+            add(
+                if self.terminal.focused {
+                    "Focus &Editor"
+                } else {
+                    "Focus &Terminal"
+                },
+                "Ctrl+`",
+                Toggle,
+            );
+            if t.selection.is_some() {
+                add("&Open Selection as Document", "", OpenSelection);
+                add("&Copy Selection", "Ctrl+C", Copy);
+            }
+            add("Open Out&put as Document", "", OpenOutput);
+            add("Select A&ll", "", SelectAll);
+            if t.exit.is_none() {
+                add("Paste from Clip&board", "", Paste)
+            }
+            add("&Find in Terminal…", "", Find);
+            if !t.search.is_empty() {
+                add("Find Ne&xt", "", Next);
+                add("Find Pre&vious", "", Previous);
+            }
+        }
+        if t.exit.is_none() {
+            use crate::terminal::Signal::*;
+            add("&Interrupt (SIGINT)", "", Signal(Interrupt));
+            if t.job.is_some() && !t.paused {
+                add("Terminate (SIGTERM)", "", Signal(Terminate));
+                add("&Kill (SIGKILL)", "", Signal(Kill));
+                add("Pause (SIGSTOP)", "", Signal(Pause));
+            }
+            if t.paused {
+                add("&Resume (SIGCONT)", "", Signal(Resume))
+            }
+        } else {
+            add("&Restart Terminal", "Enter", Restart)
+        }
+        add("Terminal &Activity", "Shift+F9", Activity);
+        if self.terminal.tabs.len() < MAX_TABS {
+            add("&New Terminal", "Ctrl+Shift+`", New)
+        }
+        if self.terminal.visible {
+            add(
+                if self.terminal.maximized {
+                    "Un&maximize Panel"
+                } else {
+                    "&Maximize Panel"
+                },
+                "",
+                Maximize,
+            );
+            add("&Hide Panel", "", Hide);
+        }
+        add("Clear Scrollback", "", Clear);
+        add("Clo&se Terminal", "", Close);
+        if self.terminal.tabs.len() > 1 {
+            for (i, t) in self.terminal.tabs.iter().enumerate() {
+                add(&format!("&{}  {}", i + 1, t.shell), "", Select(i))
+            }
+        }
+        items
+    }
+    pub(super) fn terminal_action(&mut self, a: Action) -> Vec<Effect> {
+        use Action::*;
+        let p = &mut self.terminal;
+        p.drag = Drag::None;
+        match a {
+            Toggle if p.focused => {
+                let effects = self.child_focus(false);
+                self.terminal.focused = false;
+                return effects;
+            }
+            Toggle if !p.tabs.is_empty() => {
+                self.focus_terminal();
+                self.layout_terminal();
+                return self.child_focus(true);
+            }
+            New | Toggle => {
+                if p.tabs.len() >= MAX_TABS {
+                    self.status = "Maximum of nine terminals".into();
+                    return vec![];
+                }
+                if self.rows < 9 || self.cols < 8 {
+                    self.status = "Enlarge the window for a terminal".into();
+                    return vec![];
+                }
+                p.visible = true;
+                let mut vt = Vt::new(
+                    p.rows(self.rows, self.config.terminal_height) - 1,
+                    self.cols - 1,
+                    self.config.terminal_scrollback,
+                );
+                vt.cell_size = self.caps.cell_size();
+                let cwd = p
+                    .tab()
+                    .map(|t| t.cwd.clone())
+                    .unwrap_or_else(|| self.root.clone());
+                let id = p.add(cwd, vt);
+                self.focus_terminal();
+                self.layout_terminal();
+                self.status.clear();
+                return request(Request::Spawn(id));
+            }
+            Hide => {
+                let effects = self.child_focus(false);
+                self.terminal.visible = false;
+                self.terminal.focused = false;
+                self.layout_terminal();
+                return effects;
+            }
+            Maximize => {
+                p.maximized = !p.maximized;
+                self.layout_terminal()
+            }
+            Select(i) if i < p.tabs.len() => {
+                let mut effects = self.child_focus(false);
+                self.terminal.active = i;
+                self.focus_terminal();
+                self.layout_terminal();
+                effects.extend(self.child_focus(true));
+                return effects;
+            }
+            _ => {
+                let Some(t) = p.tab_mut() else { return vec![] };
+                let id = t.id;
+                match a {
+                    Close if t.job.is_some() || t.paused => {
+                        self.dialog = Some(Dialog::new(
+                            Kind::TerminalClose(id),
+                            "Running Command",
+                            "This terminal is running a command. Close it?",
+                            &["Close", "Cancel"],
+                        ))
+                    }
+                    Close => return self.close_terminal(id),
+                    Restart if t.exit.is_some() => {
+                        let cwd = t.cwd.clone();
+                        let mut effects = self.close_terminal(id);
+                        effects.extend(self.terminal_action(New));
+                        if let Some(t) = self.terminal.tab_mut() {
+                            t.cwd = cwd
+                        }
+                        return effects;
+                    }
+                    Signal(sig) if t.exit.is_none() => return request(Request::Signal(id, sig)),
+                    Activity => {
+                        p.focused = false;
+                        p.activity = Some(0);
+                        self.explorer.focused = false
+                    }
+                    Copy => {
+                        if let Some(s) = t.selected() {
+                            t.selection = None;
+                            self.clipboard = s;
+                            self.status = "Copied".into();
+                            return vec![Effect::Copy];
+                        }
+                        self.status = "Nothing is selected in the terminal".into()
+                    }
+                    Paste if t.exit.is_none() => {
+                        self.focus_terminal();
+                        self.layout_terminal();
+                        return vec![Effect::Paste];
+                    }
+                    Clear => {
+                        t.vt.set_limit(0);
+                        t.vt.set_limit(self.config.terminal_scrollback);
+                        t.offset = 0;
+                        t.selection = None
+                    }
+                    SelectAll => {
+                        t.selection = Some((
+                            (t.vt.live_top() - t.vt.max_scroll(), 0),
+                            (t.vt.live_top() + t.vt.rows() - 1, t.vt.cols() - 1),
+                        ))
+                    }
+                    OpenSelection | OpenOutput => {
+                        let text = if a == OpenSelection {
+                            t.selected().unwrap_or_default()
+                        } else {
+                            t.vt.all_text()
+                        };
+                        p.focused = false;
+                        self.panel.visible = false;
+                        self.explorer.focused = false;
+                        self.loaded(Document::new(Buffer::new(&text), Default::default()));
+                        self.status = "Terminal output".into()
+                    }
+                    Find => {
+                        self.dialog = Some(
+                            Dialog::new(
+                                Kind::TerminalFind,
+                                "Find in Terminal",
+                                "",
+                                &["Find", "Cancel"],
+                            )
+                            .field("Find:", &t.search),
+                        )
+                    }
+                    Next | Previous => {
+                        let s = t.search.clone();
+                        self.terminal_find(&s, a == Previous)
+                    }
+                    _ => {}
+                }
+            }
+        }
+        vec![]
+    }
+
+    pub(super) fn terminal_find(&mut self, needle: &str, back: bool) {
+        let Some(t) = self.terminal.tab_mut() else {
+            return;
+        };
+        if needle.is_empty() {
+            return;
+        }
+        let vt = &t.vt;
+        let first = vt.live_top() - vt.max_scroll();
+        let n = vt.max_scroll() + vt.rows();
+        let old = t.selection.filter(|_| needle == t.search);
+        let start = old
+            .map_or(t.top(), |(a, _)| a.0)
+            .saturating_sub(first)
+            .min(n - 1);
+        t.search = needle.to_owned();
+        let mut found = None;
+        for i in 0..=n {
+            let y = first
+                + if back {
+                    (start + n - i) % n
+                } else {
+                    (start + i) % n
+                };
+            let Some((line, _)) = vt.line(y) else {
+                continue;
+            };
+            for (byte, s) in line.match_indices(needle) {
+                let x = width::cells(&line[..byte]);
+                if i == 0
+                    && let Some((a, _)) = old
+                    && if back { x >= a.1 } else { x <= a.1 }
+                {
+                    continue;
+                }
+                found = Some(((y, x), (y, x + width::cells(s).saturating_sub(1))));
+                if !back {
+                    break;
+                }
+            }
+            if found.is_some() {
+                break;
+            }
+        }
+        if let Some((a, b)) = found {
+            t.selection = Some((a, b));
+            t.offset = (vt.live_top() + vt.rows() / 2)
+                .saturating_sub(a.0)
+                .min(vt.max_scroll());
+            self.status = "Found in terminal".into();
+            self.focus_terminal();
+            self.layout_terminal()
+        } else {
+            self.status = "Text not found in terminal".into()
+        }
+    }
+
+    pub(super) fn terminal_key(&mut self, key: &Key) -> Option<Vec<Effect>> {
+        use Action::*;
+        match key {
+            Key::Ctrl('`') => return Some(self.terminal_action(Toggle)),
+            Key::Ctrl(' ') if self.terminal.visible => return Some(self.terminal_action(Toggle)),
+            Key::CtrlShift('`') => return Some(self.terminal_action(New)),
+            Key::Mouse(m) => return self.terminal_mouse(*m),
+            Key::Function(9, m)
+                if (m.shift || !self.terminal.focused) && self.terminal.tab().is_some() =>
+            {
+                return Some(self.terminal_action(Activity));
+            }
+            _ => {}
+        }
+        if !self.terminal.focused && self.terminal.activity.is_some() {
+            return self.activity_key(key);
+        }
+        if !self.terminal.focused {
+            return None;
+        }
+        let p = &mut self.terminal;
+        let n = p.tabs.len();
+        let t = p.tab_mut()?;
+        let page = t.vt.rows().saturating_sub(1).max(1) as isize;
+        match key {
+            Key::Function(10, m) if m.shift => {
+                let y = self.layout().terminal_top;
+                self.menu = Some(Menu::popup(self.terminal_items(true), 0, y))
+            }
+            Key::Function(10, _) if !t.vt.alternate() => self.open_menu(0, false),
+            Key::Nav(nav @ (Nav::PageUp | Nav::PageDown | Nav::Home | Nav::End), m)
+                if m.shift && !m.alt && !m.ctrl =>
+            {
+                t.scroll(match nav {
+                    Nav::PageUp => page,
+                    Nav::PageDown => -page,
+                    Nav::Home => isize::MAX,
+                    _ => isize::MIN,
+                })
+            }
+            Key::Nav(nav @ (Nav::PageUp | Nav::PageDown), m) if m.ctrl && !m.shift && n > 1 => {
+                let i = (p.active + if *nav == Nav::PageDown { 1 } else { n - 1 }) % n;
+                return Some(self.terminal_action(Select(i)));
+            }
+            Key::Ctrl('c') if t.selection.is_some() => return Some(self.terminal_action(Copy)),
+            Key::Enter if t.exit.is_some() => return Some(self.terminal_action(Restart)),
+            Key::Ctrl('d' | 'w') if t.exit.is_some() => return Some(self.terminal_action(Close)),
+            _ if t.exit.is_none() => {
+                let bytes = t.vt.encode(key);
+                if !bytes.is_empty() {
+                    t.offset = 0;
+                    t.selection = None;
+                    return Some(request(Request::Write(t.id, bytes)));
+                }
+            }
+            _ => {}
+        }
+        Some(vec![])
+    }
+}
+
+impl Editor {
+    fn terminal_mouse(&mut self, mut m: Mouse) -> Option<Vec<Effect>> {
+        use Action::*;
+        if !self.terminal.visible {
+            return None;
+        }
+        let h = self.terminal.rows(self.rows, self.config.terminal_height);
+        if h < 2 || self.cols < 2 {
+            return None;
+        }
+        let top = self.rows - 2 - h;
+        let grid = top + 1;
+        let drag = self.terminal.drag;
+        if !m.pressed {
+            self.terminal.drag = Drag::None
+        }
+        let x = m.x.min(self.cols - 2);
+        let y = m.y.saturating_sub(grid).min(h - 2);
+        let p = &mut self.terminal;
+        let t = p.tab_mut()?;
+        let point = (t.top() + y, x);
+        match drag {
+            Drag::Resize => {
+                p.height = Some(self.rows.saturating_sub(2 + m.y).clamp(3, self.rows - 6));
+                p.maximized = false;
+                self.layout_terminal();
+                return Some(vec![]);
+            }
+            Drag::Child => {
+                m.x = x;
+                m.y = y;
+                return Some(request(Request::Write(t.id, t.vt.mouse(m))));
+            }
+            Drag::Selection(anchor) => {
+                if m.y < grid {
+                    t.scroll(1)
+                } else if m.y > grid + h - 2 {
+                    t.scroll(-1)
+                }
+                let target = (t.top() + y, x);
+                if anchor != target || t.selection.is_some() {
+                    t.selection = Some((anchor.min(target), anchor.max(target)))
+                }
+                return Some(vec![]);
+            }
+            Drag::Scroll(grab) => {
+                let max = t.vt.max_scroll();
+                let (_, len) = thumb(h - 1, h - 1 + max, max.saturating_sub(t.offset));
+                let range = (h - 1 - len).max(1);
+                t.offset = max - (y.saturating_sub(grab).min(range) * max + range / 2) / range;
+                return Some(vec![]);
+            }
+            Drag::None => {}
+        }
+        if !(top..self.rows - 2).contains(&m.y) {
+            if m.pressed && !m.drag && m.y != 0 && matches!(m.button, Button::Left | Button::Right)
+            {
+                p.focused = false
+            }
+            if p.activity.is_some() {
+                return self.activity_key(&Key::Mouse(m));
+            }
+            return None;
+        }
+        if m.y == top {
+            if m.pressed && !m.drag {
+                match m.button {
+                    Button::Right => {
+                        self.menu = Some(Menu::popup(self.terminal_items(true), m.x, top))
+                    }
+                    Button::Left => {
+                        if let Some((_, _, a)) = p
+                            .header(self.cols)
+                            .into_iter()
+                            .find(|(x, s, _)| (*x..*x + width::cells(s)).contains(&m.x))
+                        {
+                            return Some(self.terminal_action(a));
+                        }
+                        if m.clicks >= 2 {
+                            return Some(self.terminal_action(Maximize));
+                        }
+                        p.drag = Drag::Resize
+                    }
+                    _ => {}
+                }
+            }
+            return Some(vec![]);
+        }
+        if m.x >= self.cols - 1 && m.button == Button::Left && m.pressed {
+            let max = t.vt.max_scroll();
+            let (pos, len) = thumb(h - 1, h - 1 + max, max.saturating_sub(t.offset));
+            if (pos..pos + len).contains(&y) {
+                p.drag = Drag::Scroll(y - pos)
+            } else {
+                t.scroll(if y < pos {
+                    h as isize - 1
+                } else {
+                    1 - h as isize
+                })
+            }
+            return Some(vec![]);
+        }
+        if t.vt.modes.mouse != 0
+            && !m.mods.shift
+            && t.exit.is_none()
+            && t.offset == 0
+            && m.x < self.cols - 1
+        {
+            m.x = x;
+            m.y = y;
+            let bytes = t.vt.mouse(m);
+            let id = t.id;
+            if m.pressed
+                && !m.drag
+                && matches!(m.button, Button::Left | Button::Middle | Button::Right)
+            {
+                p.drag = Drag::Child;
+                self.focus_terminal()
+            }
+            return Some(request(Request::Write(id, bytes)));
+        }
+        if m.pressed && !m.drag {
+            match m.button {
+                Button::WheelUp => t.scroll(3),
+                Button::WheelDown => t.scroll(-3),
+                Button::Left => {
+                    if m.clicks >= 3 {
+                        t.selection = Some(((point.0, 0), (point.0, t.vt.cols() - 1)))
+                    } else if m.clicks == 2 {
+                        t.select_word(point)
+                    } else {
+                        t.selection = None;
+                        p.drag = Drag::Selection(point)
+                    }
+                    self.focus_terminal()
+                }
+                Button::Right if t.selection.is_some() => return Some(self.terminal_action(Copy)),
+                Button::Right => {
+                    self.menu = Some(Menu::popup(self.terminal_items(false), m.x, m.y))
+                }
+                Button::Middle => return Some(self.terminal_action(Paste)),
+                _ => {}
+            }
+        }
+        Some(vec![])
+    }
+}
+
+impl Editor {
+    fn activity_key(&mut self, key: &Key) -> Option<Vec<Effect>> {
+        let l = self.layout();
+        let p = &mut self.terminal;
+        let selected = p.activity?;
+        let t = p.tab()?;
+        let last = t.runs().count().saturating_sub(1);
+        let mut row = selected.min(last);
+        let height = l.view.height.saturating_sub(2).max(1);
+        match key {
+            Key::Esc => {
+                p.activity = None;
+                return Some(vec![]);
+            }
+            Key::Mouse(m) if m.y == 0 || m.y >= l.terminal_top => return None,
+            Key::Mouse(m) if m.pressed => match m.button {
+                Button::Left if m.y >= 3 => {
+                    row = (row.saturating_sub(height - 1) + m.y - 3).min(last)
+                }
+                Button::WheelUp => row = row.saturating_sub(3),
+                Button::WheelDown => row = (row + 3).min(last),
+                _ => {}
+            },
+            Key::Nav(Nav::Up, _) => row = row.saturating_sub(1),
+            Key::Nav(Nav::Down, _) => row = (row + 1).min(last),
+            Key::Nav(Nav::Home, _) => row = 0,
+            Key::Nav(Nav::End, _) => row = last,
+            Key::Nav(Nav::PageUp, _) => row = row.saturating_sub(height),
+            Key::Nav(Nav::PageDown, _) => row = (row + height).min(last),
+            Key::Char('e') => {
+                let mut doc = Document::new(Buffer::new(&t.export()), Default::default());
+                doc.label = Some("terminal-activity.csv".into());
+                let _ = doc.open_table();
+                p.activity = None;
+                self.panel.visible = false;
+                self.loaded(doc);
+                return Some(vec![]);
+            }
+            Key::Char('k' | 'K') if row == 0 && t.job.is_some() => {
+                return Some(
+                    self.terminal_action(Action::Signal(if *key == Key::Char('k') {
+                        Signal::Interrupt
+                    } else {
+                        Signal::Terminate
+                    })),
+                );
+            }
+            Key::Char('c') => {
+                if let Some(run) = t.runs().nth(row) {
+                    self.clipboard = run.name.clone();
+                    return Some(vec![Effect::Copy]);
+                }
+            }
+            Key::Enter => return Some(self.terminal_action(Action::Toggle)),
+            Key::Ctrl('q') | Key::Function(10, _) | Key::Alt(_) => return None,
+            _ => {}
+        }
+        p.activity = Some(row);
+        Some(vec![])
+    }
+}

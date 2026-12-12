@@ -119,6 +119,10 @@ impl Theme {
         self.palette().is_some()
     }
     pub(super) fn emit(self, style: Style, out: &mut std::string::String) {
+        if let Style::Terminal(p) = style {
+            p.sgr(out);
+            return;
+        }
         use Style::*;
         if let Pixels(top, bottom) = style {
             let _ = write!(out, "\x1b[0;38;5;{top};48;5;{bottom}m");

@@ -17,6 +17,10 @@ pub struct Config {
     pub freeze: bool,
     pub paged: bool,
     pub restore: bool,
+    pub terminal_height: usize,
+    pub terminal_shell: String,
+    pub terminal_scrollback: usize,
+    pub terminal_notify_after: usize,
     pub theme: String,
 }
 
@@ -39,6 +43,10 @@ impl Default for Config {
             freeze: true,
             paged: true,
             restore: false,
+            terminal_height: 30,
+            terminal_shell: String::new(),
+            terminal_scrollback: 10_000,
+            terminal_notify_after: 10,
             theme: "auto".into(),
         }
     }
@@ -46,7 +54,8 @@ impl Default for Config {
 
 impl Config {
     pub fn set(&mut self, name: &str, value: &str) -> Result<(), String> {
-        let value = value.trim().to_ascii_lowercase();
+        let raw = value.trim();
+        let value = raw.to_ascii_lowercase();
         let err = || format!("Invalid {name} value '{value}'");
         let boolean = || match value.as_str() {
             "1" | "on" | "yes" | "true" => Ok(true),
@@ -81,6 +90,34 @@ impl Config {
             "journal" => self.journal = boolean()?,
             "restore-session" => self.restore = boolean()?,
             "auto-reload" => self.auto_reload = boolean()?,
+            "terminal-shell" if !raw.contains(char::is_control) => {
+                self.terminal_shell = raw.to_owned()
+            }
+            "terminal-height" => {
+                let v = if let Some(s) = value.strip_suffix('%') {
+                    s.parse::<f64>().map_err(|_| err())? / 100.
+                } else {
+                    value.parse().map_err(|_| err())?
+                };
+                if !(0.1..=0.9).contains(&v) {
+                    return Err(err());
+                }
+                self.terminal_height = (100. * v).round() as usize;
+            }
+            "terminal-scrollback" => {
+                self.terminal_scrollback = value
+                    .parse()
+                    .ok()
+                    .filter(|n| (100..=100_000).contains(n))
+                    .ok_or_else(err)?
+            }
+            "terminal-notify-after" => {
+                self.terminal_notify_after = value
+                    .parse()
+                    .ok()
+                    .filter(|n| *n <= 86_400)
+                    .ok_or_else(err)?
+            }
             "theme" => match value.as_str() {
                 "auto" | "light-terminal" | "dark-terminal" | "midnight" | "graphite"
                 | "flashbang" | "cherry-blossom" => self.theme = value,

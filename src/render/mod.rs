@@ -8,6 +8,7 @@ mod screen;
 mod search;
 mod settings;
 mod table;
+mod terminal;
 mod theme;
 mod tree;
 use crate::{
@@ -32,7 +33,9 @@ fn draw_cached(e: &Editor, s: &mut Screen, cache: &mut Highlight) {
         return;
     }
     chrome(e, l, s);
-    if e.panel.visible {
+    if let Some(selected) = e.terminal.activity {
+        terminal::activity(e, l, s, selected)
+    } else if e.panel.visible {
         search::draw(e, l, s)
     } else if let Some(img) = &e.doc().image {
         *cache = Highlight::default();
@@ -54,6 +57,7 @@ fn draw_cached(e: &Editor, s: &mut Screen, cache: &mut Highlight) {
         draw_text(e, l, s, cache)
     }
     tree::panel(s, e, l);
+    terminal::draw(e, l, s);
     if let Some(t) = &e.explorer.modal {
         tree::modal(s, t)
     }
@@ -301,7 +305,7 @@ fn draw_text(e: &Editor, l: Layout, s: &mut Screen, cache: &mut Highlight) {
 fn chrome(e: &Editor, l: Layout, s: &mut Screen) {
     let d = e.doc();
     s.fill(0, 0, l.cols, ' ', Style::Menu);
-    for (x, name) in menu_positions() {
+    for (x, name) in menu_positions().take(e.menu_count()) {
         s.string(0, x, name, Style::Menu);
         s.put(0, x, name.chars().next().unwrap(), Style::Hot);
     }
