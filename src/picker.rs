@@ -67,6 +67,12 @@ pub fn fuzzy(query: &str, path: &str) -> Option<i64> {
 #[derive(Clone, Debug)]
 pub enum Choice {
     File(PathBuf),
+    Definition(
+        PathBuf,
+        crate::buffer::Pos,
+        usize,
+        crate::search_panel::Version,
+    ),
     Command(Action),
 }
 
@@ -83,6 +89,7 @@ pub struct Picker {
     pub root: PathBuf,
     pub switching: bool,
     pub walking: bool,
+    pub definition: Option<String>,
     pub entries: Vec<Entry>,
     pub commands: Vec<Entry>,
     pub selected: usize,
@@ -101,10 +108,12 @@ impl Picker {
         }
     }
     pub fn command_mode(&self) -> bool {
-        !self.switching && self.field.text.starts_with('>')
+        self.definition.is_none() && !self.switching && self.field.text.starts_with('>')
     }
     pub fn title(&self) -> &'static str {
-        if self.command_mode() {
+        if self.definition.is_some() {
+            "Go to Definition"
+        } else if self.command_mode() {
             "Command Palette"
         } else if self.switching {
             "Switch Documents"
@@ -145,6 +154,14 @@ impl Picker {
         if !self.command_mode() {
             self.score(start)
         }
+    }
+    pub fn add_definitions(&mut self, extra: Vec<Entry>) {
+        if self.definition.is_none() {
+            return;
+        }
+        let start = self.entries.len();
+        self.entries.extend(extra);
+        self.score(start);
     }
     pub fn rerank(&mut self) {
         self.ranked.clear();

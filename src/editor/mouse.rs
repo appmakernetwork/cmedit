@@ -201,6 +201,9 @@ impl Editor {
         let rel = m.y.saturating_sub(l.top).min(v.height - 1);
         let row = d.step_row(d.top, rel as isize, v);
         let p = d.pos_in_row(row, m.x.saturating_sub(l.left).min(v.width - 1), v);
+        if m.button == Button::Left && m.mods.ctrl && !m.drag && m.x >= l.left {
+            return self.definition(p);
+        }
         if m.button == Button::Right {
             if d.selection().is_some_and(|(a, b)| p >= a && p < b)
                 || (p == d.cursor && d.selection().is_none())

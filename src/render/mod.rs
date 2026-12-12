@@ -471,7 +471,11 @@ fn draw_picker(s: &mut Screen, p: &crate::picker::Picker) {
     if r.h < 5 || r.w < 6 {
         return;
     }
-    s.panel(r, p.title());
+    if let Some(name) = &p.definition {
+        s.panel(r, &format!("Go to Definition — {name}"))
+    } else {
+        s.panel(r, p.title());
+    }
     let x = r.x + 2;
     let w = r.w - 4;
     s.fill(r.y + 1, x, w, ' ', Style::Input);

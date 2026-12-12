@@ -36,7 +36,7 @@ pub(super) struct Staged {
     count: usize,
 }
 
-fn inputs(e: &Editor) -> Vec<(PathBuf, Version, Buffer)> {
+pub(super) fn inputs(e: &Editor) -> Vec<(PathBuf, Version, Buffer)> {
     e.docs
         .iter()
         .filter_map(|d| {
@@ -49,7 +49,7 @@ fn inputs(e: &Editor) -> Vec<(PathBuf, Version, Buffer)> {
         .collect()
 }
 
-fn load_for_search(path: &Path) -> Option<(Buffer, Version)> {
+pub(super) fn load_for_search(path: &Path) -> Option<(Buffer, Version)> {
     if let Some(ext) = path.extension().and_then(|e| e.to_str())
         && matches!(
             ext.to_ascii_lowercase().as_str(),

@@ -18,6 +18,7 @@ Ctrl+G   Go to line         Ctrl+]    Match bracket
 Ctrl+D   Duplicate line     Alt+J     Join lines
 Alt+↑/↓  Move lines         Alt+L     Line numbers
 Alt+Z    Wrap               F2        Toggle bookmark
+F12      Go to Definition   Alt+←/→   Jump back/forward
 Ctrl+,   Settings           Ctrl+P    Quick open
 F10      Menu bar           Esc       Cancel";
 
@@ -117,6 +118,13 @@ impl Editor {
                 item.mnemonic = char::from_digit(i as u32 + 1, 10);
                 items.push(item)
             }
+        }
+        if self.doc().table.is_some()
+            || self.doc().reader.is_some()
+            || self.doc().pager.is_some()
+            || self.doc().image.is_some()
+        {
+            items.retain(|i| !matches!(i.action, Action::Key(Key::Function(12, _))));
         }
         if self.doc().reader.is_some() || self.doc().is_rtf() {
             if index == 3 {

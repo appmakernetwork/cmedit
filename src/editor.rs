@@ -34,6 +34,13 @@ pub enum Effect {
     Reload(PathBuf),
     Walk(PathBuf),
     CancelWalk,
+    Definitions(String, PathBuf),
+    DefinitionJump(
+        PathBuf,
+        crate::buffer::Pos,
+        usize,
+        crate::search_panel::Version,
+    ),
     List(crate::browser::Target, PathBuf, bool),
     FileOp(crate::browser::Operation),
     CloseFolder,
@@ -228,6 +235,9 @@ impl Editor {
         }
         if let Some(effects) = self.tree_dispatch(&key) {
             return effects;
+        }
+        if matches!(key, Key::Function(12, _)) {
+            return self.definition(self.doc().cursor);
         }
         if self.navigation_key(&key) {
             return vec![];

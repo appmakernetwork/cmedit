@@ -1,5 +1,6 @@
 //! IO shell. Interpret effects synchronously between keys, repaint once after
 //! draining each available input batch, and restore the terminal on every exit.
+mod definitions;
 mod journal;
 mod poll;
 mod search;
@@ -83,6 +84,7 @@ pub struct Jobs {
     store: store::Store,
     file: crate::jobs::Worker<(crate::browser::Operation, io::Result<PathBuf>)>,
     walk: crate::jobs::Worker<Vec<PathBuf>>,
+    definitions: crate::jobs::Worker<Vec<crate::picker::Entry>>,
     search: crate::jobs::Worker<search::Event>,
     save: crate::jobs::Worker<crate::editor::SaveResults>,
 }
@@ -123,7 +125,20 @@ pub fn apply(e: &mut Editor, effects: Vec<Effect>, jobs: &mut Jobs) -> bool {
             Effect::Walk(root) => jobs
                 .walk
                 .start(move |stop, tx| crate::workspace::collect(root, stop, tx)),
-            Effect::CancelWalk => jobs.walk.cancel(),
+            Effect::CancelWalk => {
+                jobs.walk.cancel();
+                jobs.definitions.cancel()
+            }
+            Effect::Definitions(name, root) => {
+                definitions::start(e, name, root, &mut jobs.definitions)
+            }
+            Effect::DefinitionJump(path, pos, len, version) => {
+                if definitions::current(e, &path, version) {
+                    pending.push_back(Effect::Jump(path, pos, len))
+                } else {
+                    e.status = "Definition changed — press F12 to search again".into()
+                }
+            }
             Effect::List(target, path, reset) => list(e, target, path, reset),
             Effect::CloseFolder => {
                 e.explorer = Default::default();
@@ -279,6 +294,7 @@ pub fn run(config: Config, paths: &[(PathBuf, usize)], stats: bool) -> io::Resul
         let mut timeout = if decoder.waiting() {
             25
         } else if jobs.walk.running()
+            || jobs.definitions.running()
             || jobs.file.running()
             || jobs.save.running()
             || jobs.search.running()
@@ -375,6 +391,24 @@ pub fn run(config: Config, paths: &[(PathBuf, usize)], stats: bool) -> io::Resul
                 Err(err) => e.error(format!("File operation failed: {err}")),
             }
             repaint = true
+        }
+        if jobs.definitions.running() {
+            for _ in 0..8 {
+                let Some(entries) = jobs.definitions.receive() else {
+                    break;
+                };
+                if let Some(p) = e.picker.as_mut() {
+                    p.add_definitions(entries);
+                    repaint = true;
+                }
+            }
+            if !jobs.definitions.running()
+                && let Some(p) = e.picker.as_mut()
+                && p.definition.is_some()
+            {
+                p.walking = false;
+                repaint = true
+            }
         }
         if jobs.walk.running() {
             for _ in 0..8 {

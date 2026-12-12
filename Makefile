@@ -37,6 +37,7 @@ clean:
 
 inventory:
 	python3 tools/inventory.py
+	python3 tools/definitions.py
 
 .PHONY: oracle parity
 oracle:

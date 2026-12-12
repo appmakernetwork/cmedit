@@ -117,11 +117,53 @@ impl Editor {
             effects.push(Effect::CancelWalk);
             match entry.choice.clone() {
                 Choice::File(path) => effects.push(Effect::Open(path)),
+                Choice::Definition(path, pos, len, version) => {
+                    self.push_navigation();
+                    effects.push(Effect::DefinitionJump(path, pos, len, version))
+                }
                 Choice::Command(action) => effects.extend(self.action(action)),
             }
             return effects;
         }
         self.picker = Some(picker);
         effects
+    }
+}
+
+impl Editor {
+    pub(super) fn definition(&mut self, p: crate::buffer::Pos) -> Vec<Effect> {
+        let doc = self.doc();
+        if doc.image.is_some() || doc.table.is_some() || doc.reader.is_some() || doc.pager.is_some()
+        {
+            self.status = "Go to Definition works in text files".into();
+            return vec![];
+        }
+        let (a, b) = doc.buffer.word_range(p);
+        let word = doc.buffer.range(a, b);
+        if word.len() > 512
+            || word
+                .chars()
+                .next()
+                .is_none_or(|c| c != '_' && !c.is_alphabetic())
+        {
+            self.status = "No identifier here to look up".into();
+            return vec![];
+        }
+        let name = word.into_owned();
+        let root = if self.explorer.panel.is_some() {
+            self.root.clone()
+        } else {
+            doc.path
+                .as_deref()
+                .filter(|p| !p.starts_with(&self.root))
+                .and_then(|p| p.parent())
+                .map_or_else(|| self.root.clone(), Into::into)
+        };
+        let mut picker = Picker::new(root.clone(), false, vec![]);
+        picker.definition = Some(name.clone());
+        picker.walking = true;
+        self.picker = Some(picker);
+        self.status.clear();
+        vec![Effect::Definitions(name, root)]
     }
 }

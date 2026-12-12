@@ -139,6 +139,35 @@ class EditorTest(unittest.TestCase):
         self.send(END+PASTE,"XYXY")
         self.exit(SAVE+QUIT)
 
+    def test_definition_walk_and_return(self):
+        p=self.home/"util.py"
+        p.write_text("def helper(x):\n    return x\n\nhelper(1)\n")
+        sql=self.home/"func.sql"
+        sql.write_text("-- SQL\nCREATE FUNCTION helper()\n")
+        self.start("+4",p)
+        self.send(b"\x1b[24~","Go to Definition")
+        self.expect("util.py:1")
+        self.expect("func.sql:2")
+        self.expect("2 results")
+        self.send(DOWN+ENTER,"CREATE FUNCTION helper()")
+        self.send(b"\x1b[1;3D","helper(1)")
+        self.expect("Ln 4")
+        self.send(click(2,4,16),"Go to Definition")
+        self.expect("2 results")
+        self.send(ESC)
+        self.assertTrue(self.s.until(lambda: not self.s.screen.has("Go to Definition"),2))
+        self.exit()
+
+    def test_unsaved_definition_supersedes_disk(self):
+        p=self.home/"new.rs"
+        p.write_text("fn old() {}\nnew();\n")
+        self.start(p)
+        self.send(SHIFT_END+b"fn new() {}"+DOWN+HOME+b"\x1b[24~","Go to Definition")
+        self.expect("new.rs:1")
+        self.send(ENTER,"Ln 1")
+        self.exit(QUIT+b"\t\r")
+        self.assertIn("fn old",p.read_text())
+
     def test_signal_restores_terminal(self):
         s=self.start()
         os.kill(s.pid, signal.SIGTERM)
