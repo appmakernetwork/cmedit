@@ -57,16 +57,30 @@ pub fn delimiter(path: &Path) -> Option<char> {
 }
 
 pub fn unquote(s: &str) -> Cow<'_, str> {
-    if let Some(body) = s.strip_prefix('"') {
-        let inner = body.strip_suffix('"').unwrap_or(body);
-        if inner.contains("\"\"") {
-            Cow::Owned(inner.replace("\"\"", "\""))
-        } else {
-            Cow::Borrowed(inner)
-        }
-    } else {
-        Cow::Borrowed(s)
+    let Some(body) = s.strip_prefix('"') else {
+        return Cow::Borrowed(s);
+    };
+    let Some((first, mut tail)) = body.split_once('"') else {
+        return Cow::Borrowed(body);
+    };
+    if tail.is_empty() {
+        return Cow::Borrowed(first);
     }
+    // Doubled quotes escape a literal quote until the first unmatched
+    // closing quote. Any trailing text after that is a plain field suffix.
+    let mut out = String::with_capacity(body.len());
+    out.push_str(first);
+    while let Some(rest) = tail.strip_prefix('"') {
+        out.push('"');
+        let Some((value, remaining)) = rest.split_once('"') else {
+            tail = rest;
+            break;
+        };
+        out.push_str(value);
+        tail = remaining;
+    }
+    out.push_str(tail);
+    Cow::Owned(out)
 }
 
 pub fn quote(s: &str, sep: char) -> Cow<'_, str> {

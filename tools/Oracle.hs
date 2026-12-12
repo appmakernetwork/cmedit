@@ -9,7 +9,10 @@ import Control.Monad (foldM, void)
 import qualified Data.ByteString as BS
 import qualified Data.Text as T
 import Data.IORef
-import Data.Char (ord)
+import Data.Char (ord, chr)
+import qualified Cmedit.Csv as C
+import Data.Foldable (toList)
+import System.Environment (getArgs)
 import Data.List (intercalate)
 import Data.Word (Word8)
 
@@ -41,4 +44,22 @@ step ed line = do
   pure e
 
 main :: IO ()
-main = getContents >>= void . foldM step initial . lines
+main = do
+  args <- getArgs
+  input <- getContents
+  case args of
+    ["csv"] -> mapM_ (putStrLn . csv) (lines input)
+    _ -> void (foldM step initial (lines input))
+
+-- All fields and dimensions, including ragged records. LF, CR and CRLF are
+-- normalized just as they are for the text buffer on file load.
+csv :: String -> String
+csv wire = case map (chr . read) (words wire) of
+  [] -> ""
+  delim:source ->
+    let body = T.replace "\r" "\n" (T.replace "\r\n" "\n" (T.pack source))
+        view = C.mkCsvView delim body
+        field = intercalate "," . map (show . ord) . T.unpack
+        row r v = show (C.rowLineCount view r) ++ ":" ++ intercalate ";" (map field (C.rowToList v))
+    in intercalate "," (map show (C.columnWidths view)) ++ "|" ++
+       intercalate "|" (zipWith row [0..] (toList (C.csvRows view)))

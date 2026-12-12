@@ -83,3 +83,10 @@ soak:
 
 soak-long:
 	$(CARGO) run --release --example soak -- 600000
+
+.PHONY: parity-csv verify
+parity-csv: oracle
+	$(CARGO) build --release --example csv_trace
+	python3 tools/csv_parity.py
+
+verify: lint windows-check test-full pty formats images parity parity-csv upstream soak soak-long

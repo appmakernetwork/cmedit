@@ -219,3 +219,18 @@ fn unclosed_last_field_cannot_swallow_an_inserted_record() {
     t.structure(&mut b, Structure::Row(true)).unwrap();
     assert_eq!(b.text(), "a,b\nc,complete\n,");
 }
+
+#[test]
+fn stray_suffixes_after_quotes_use_reference_order() {
+    for (src, want) in [
+        (r#""stray"tail"#, "straytail"),
+        (r#""a"""x"#, "a\"x"),
+        (r#""a"""#, "a\""),
+        (r#""a"x""z"#, "ax\"\"z"),
+    ] {
+        let b = Buffer::new(src);
+        let t = Table::build(&b, ',').unwrap();
+        assert_eq!(t.value(&b, Cell::default()), want);
+        assert_eq!(t.widths[0], want.len().max(3));
+    }
+}
