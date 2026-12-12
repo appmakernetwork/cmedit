@@ -1,0 +1,83 @@
+"""Validate the saved paired samples and print their Markdown results table."""
+from pathlib import Path
+import argparse
+import hashlib
+import json
+import math
+import statistics
+import csv
+import subprocess
+import sys
+import tempfile
+
+from compare import BINS, REF, workloads
+
+METRICS=["open_ms","open_rss_mib","type_p50_ms","type_p95_ms","save_ms","peak_rss_mib"]
+LABELS=["Small text, 2,640 B","JavaScript, 282,010 B","Wide JS, 240,090 B","1 MiB text",
+        "8 MiB log","32 MiB CSV, last cell"]
+
+def validate(item,runs):
+    for lang in BINS:
+        values=item["samples"][lang]
+        assert len(values)==runs and runs>0,(lang,len(values),runs)
+        median=item["medians"][lang]
+        assert all(set(x)==set(median) for x in values)
+        for key,reported in median.items():
+            series=[v[key] for v in values]
+            assert all(math.isfinite(x) and x>0 for x in series),(key,series)
+            assert round(statistics.median(series),4)==reported,(key,reported,series)
+        for run in values:
+            assert run["peak_rss_mib"]>=run["open_rss_mib"]
+            for prefix in ("type","first","last"):
+                if prefix+"_p50_ms" in run:
+                    assert run[prefix+"_p50_ms"]<=run[prefix+"_p95_ms"]
+    return item["medians"]
+
+def pair(row,key,digits):
+    return " / ".join(f"{row[name][key]:.{digits}f}" for name in ["Rust","Haskell"])
+
+def check(root,binaries=False):
+    t=json.loads((root/"compare.json").read_text())
+    tab=json.loads((root/"table-bench.json").read_text())
+    assert t["platform"]==tab["platform"] and t["binaries"]==tab["binaries"]
+    if binaries:
+        for lang,path in BINS.items():
+            assert hashlib.sha256(path.read_bytes()).hexdigest()==t["binaries"][lang]["binary_sha256"],lang
+        with tempfile.TemporaryDirectory(prefix="cmedit-check-csv-") as tmp:
+            fixture=Path(tmp)/"table.csv"
+            subprocess.run([sys.executable,str(REF/"docs/plans/bench/gen_csv.py"),
+                            str(fixture),str(32*1024*1024)],check=True,stdout=subprocess.DEVNULL)
+            assert fixture.stat().st_size==tab["bytes"]
+            assert hashlib.sha256(fixture.read_bytes()).hexdigest()==tab["fixture_sha256"]
+            with fixture.open(newline="") as inp:
+                assert sum(1 for _ in csv.reader(inp))==tab["rows"]
+    items=[]
+    for filename,body in workloads():
+        item=t["workloads"][filename]
+        assert item["bytes"]==len(body)
+        assert hashlib.sha256(body).hexdigest()==item["fixture_sha256"]
+        items.append(validate(item,t["runs"]))
+    items.append(validate(tab,tab["runs"]))
+    assert len(items)==len(LABELS)
+    cells=[]
+    for i,(label,row) in enumerate(zip(LABELS,items)):
+        measures=[k.replace("type","last") if i==len(LABELS)-1 else k for k in METRICS]
+        cells.append("| "+" | ".join([label]+[pair(row,k,3 if "_p" in k else 2) for k in measures])+" |")
+    reductions=[(1-s["Rust"]["open_rss_mib"]/s["Haskell"]["open_rss_mib"])*100 for s in items]
+    return cells,items,reductions
+
+if __name__=="__main__":
+    parser=argparse.ArgumentParser()
+    parser.add_argument("directory",type=Path,nargs="?",default=Path("target"))
+    parser.add_argument("--binaries",action="store_true",help="also validate binary hashes and regenerate the reference CSV fixture")
+    parser.add_argument("--faster",action="store_true",help="require lower median Rust measurements on every metric")
+    opts=parser.parse_args()
+    lines,rows,gains=check(opts.directory,opts.binaries)
+    print(*lines,sep="\n")
+    print(f"\nOpen RSS reduction {min(gains):.1f}% to {max(gains):.1f}%")
+    print("First CSV cell p50",pair(rows[-1],"first_p50_ms",3),"ms, p95",pair(rows[-1],"first_p95_ms",3),"ms")
+    slower=[(name,key) for name,row in zip(LABELS,rows) for key in row["Rust"]
+            if row["Rust"][key]>=row["Haskell"][key]]
+    if slower:
+        print("Rust was not lower for",slower)
+        if opts.faster:raise SystemExit(1)

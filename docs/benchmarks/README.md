@@ -19,15 +19,15 @@ Memory is the process resident set in MiB. Peak covers startup through save.
 
 | Workload | Open | Memory at open | Typing p50 | Typing p95 | Save | Peak memory |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Small text, 2,640 B | 1.72 / 8.12 | 3.26 / 39.77 | 0.042 / 0.174 | 0.061 / 0.262 | 0.10 / 0.30 | 3.44 / 42.46 |
-| JavaScript, 282,010 B | 2.35 / 11.87 | 3.55 / 42.00 | 0.061 / 0.199 | 0.098 / 0.300 | 0.19 / 0.60 | 3.78 / 44.07 |
-| Wide JS, 240,090 B | 4.22 / 27.80 | 3.89 / 46.63 | 0.103 / 0.199 | 0.143 / 0.321 | 0.23 / 0.42 | 4.09 / 48.67 |
-| 1 MiB text | 3.85 / 15.14 | 4.28 / 43.38 | 0.083 / 0.177 | 0.123 / 0.289 | 0.42 / 0.86 | 4.75 / 46.21 |
-| 8 MiB log | 17.13 / 53.37 | 11.84 / 57.22 | 0.085 / 0.178 | 0.151 / 0.288 | 2.82 / 4.75 | 19.36 / 59.32 |
-| 32 MiB CSV, last cell | 269.33 / 793.09 | 67.48 / 238.29 | 0.304 / 0.841 | 0.517 / 1.055 | 12.40 / 413.11 | 69.30 / 393.40 |
+| Small text, 2,640 B | 1.69 / 8.00 | 3.21 / 39.80 | 0.043 / 0.176 | 0.064 / 0.281 | 0.09 / 0.31 | 3.37 / 42.44 |
+| JavaScript, 282,010 B | 2.32 / 11.78 | 3.52 / 41.99 | 0.062 / 0.198 | 0.076 / 0.286 | 0.19 / 0.58 | 3.77 / 44.08 |
+| Wide JS, 240,090 B | 4.21 / 27.45 | 3.88 / 46.64 | 0.104 / 0.203 | 0.151 / 0.296 | 0.23 / 0.42 | 4.10 / 48.70 |
+| 1 MiB text | 3.84 / 15.01 | 4.30 / 43.42 | 0.084 / 0.182 | 0.094 / 0.302 | 0.42 / 0.86 | 4.70 / 46.20 |
+| 8 MiB log | 17.44 / 52.98 | 11.84 / 57.21 | 0.085 / 0.179 | 0.148 / 0.292 | 2.86 / 4.86 | 19.22 / 59.32 |
+| 32 MiB CSV, last cell | 271.13 / 791.88 | 67.40 / 238.23 | 0.178 / 0.874 | 0.455 / 1.068 | 12.10 / 415.39 | 69.23 / 393.40 |
 
-The first editable CSV cell took 0.221 / 1.778 ms at p50 and
-0.335 / 2.290 ms at p95. The [CSV run file](table-bench.json) includes
+The first editable CSV cell took 0.212 / 1.851 ms at p50 and
+0.335 / 2.283 ms at p95. The [CSV run file](table-bench.json) includes
 both endpoints. The Rust implementation can stream the current rope with
 unchanged field spelling. The reference serialises the table differently.
 The CSV save comparison checks record equivalence, so its large time
@@ -106,3 +106,12 @@ make soak-long
 The benchmark target writes `target/compare.json`, `target/table-bench.json`
 and `target/comparison.html`. It leaves these recorded results unchanged.
 The last two commands require the separately built reference soak executable.
+
+After a benchmark run, `python3 tools/check_benchmarks.py target --binaries`
+recomputes medians, checks sample counts and verifies the hashes of both
+executables and all six fixtures. This includes regenerating the reference
+CSV and checking its logical row count.
+Add `--faster` to require strictly lower Rust medians across all measured
+metrics, including the individual text latency percentiles. This is optional
+because timing outliers depend on the host. To inspect the checked-in samples
+on another machine, run `python3 tools/check_benchmarks.py docs/benchmarks`.
