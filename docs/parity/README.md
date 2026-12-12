@@ -111,7 +111,7 @@ The extended replay counts sum to **1,000,404 comparisons**. This includes
 960,304 editor states, 10,032 table inputs, 10,050 VT traces, 10,007
 diagnostic samples and 10,011 path and URL inputs. Many states come from
 successive keys in one session. They have a different scope from unit tests.
-The [CLI check](../../tools/pty_test.py) also drives a positive REP response,
+The [PTY check](../../tools/pty_test.py) also drives a positive REP response,
 a regional scroll in both directions and a URL click against an isolated
 opener. This checks the actual output stream on a Linux pseudo-terminal.
 

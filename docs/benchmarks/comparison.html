@@ -16,7 +16,9 @@ i{display:inline-block;width:10px;height:10px;background:var(--rust);border-radi
 nav{gap:4px;flex-wrap:wrap}
 button{font:inherit;font-size:12px;font-weight:500;cursor:pointer;padding:5px 9px;border:1px solid var(--divider);background:transparent;color:inherit;border-radius:var(--radius,5px)}
 button[aria-pressed=true]{background:var(--secondary,#e6f0f5);color:var(--secondary-foreground,#142936);border-color:var(--rust)}
-h2{font-size:16px;margin:13px 0 6px}
+h2{font-size:16px;margin:0}
+.controls{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin:14px 0 8px}
+.controls label{display:flex;align-items:center;font-size:12px;gap:4px;cursor:pointer}
 section{display:grid;grid-template-columns:98px minmax(0,1fr);align-items:center;padding:9px 0;border-top:1px solid var(--divider)}
 section strong{font-size:13px;font-weight:550}
 .line{gap:8px;font:12px var(--font-mono,monospace);font-variant-numeric:tabular-nums;margin:2px 0;min-height:16px}
@@ -31,12 +33,13 @@ small{display:block;font-size:12px;line-height:1.5;color:var(--quiet);margin-top
 <body>
 <main>
 <header><div class="legend"><span><i></i>Rust</span><span><i class="hs"></i>Haskell</span></div><nav aria-label="Measurement"></nav></header>
-<h2></h2>
+<div class="controls"><h2></h2><label><input type="checkbox" id="relative">Scale each pair separately</label></div>
 <div id="bars" aria-live="polite"></div>
 <small id="notes"></small>
 </main>
 <script>
-const rows=[["Small text",[[3.2148,39.7969],[1.688,7.9995],[0.0428,0.1765],[0.0637,0.281],[0.094,0.3054],[3.3672,42.4375]]],["JavaScript",[[3.5156,41.9883],[2.3223,11.7832],[0.0618,0.1976],[0.0757,0.2863],[0.1936,0.5813],[3.7656,44.0781]]],["Wide JS",[[3.8828,46.6445],[4.2063,27.4502],[0.1039,0.2031],[0.1511,0.2964],[0.2287,0.4203],[4.0977,48.7031]]],["1 MiB text",[[4.3008,43.418],[3.8415,15.0081],[0.0839,0.1821],[0.094,0.3022],[0.4217,0.8622],[4.6953,46.1992]]],["8 MiB log",[[11.8398,57.2148],[17.4424,52.9775],[0.085,0.1791],[0.1479,0.2921],[2.8645,4.8646],[19.2188,59.3164]]],["32 MiB CSV",[[67.4023,238.2344],[271.1316,791.8778],[0.1777,0.8742],[0.4551,1.0679],[12.0998,415.3898],[69.2305,393.3984]]]];
+const rows=[["Small text",[[4.5664,39.7461],[2.2198,9.6041],[0.0546,0.1933],[0.0797,0.3282],[0.1282,0.3615],[4.8867,42.543]]],["JavaScript",[[4.9375,42.0],[2.4807,13.4375],[0.0725,0.2162],[0.109,0.3334],[0.2856,0.6801],[5.3828,44.0586]]],["Wide JS",[[5.2695,46.6953],[4.5368,29.9121],[0.1318,0.2285],[0.1957,0.3756],[0.3578,0.4839],[5.7539,48.7227]]],["1 MiB text",[[5.6289,43.3633],[3.4978,16.2],[0.1043,0.1881],[0.1346,0.3173],[0.5408,0.9833],[6.0586,46.1406]]],["8 MiB log",[[13.5977,57.1875],[17.3571,56.2336],[0.1058,0.1901],[0.1624,0.3033],[3.1375,5.2958],[13.7695,59.2891]]],["32 MiB CSV",[[69.4766,238.2148],[285.4187,878.2231],[0.1203,0.9141],[0.2269,1.4155],[14.1059,450.6463],[69.625,393.3477]]]];
+const images=[["Crop + redo",[21.0,86.2]],["20 heals",[16.6,82.8]],["Resize",[20.5,84.4]],["Undo",[20.5,97.7]]];
 const metrics=[
   ["Memory","Resident memory after opening (MiB)"],
   ["Open","Time to first usable frame (ms)"],
@@ -45,19 +48,26 @@ const metrics=[
   ["Save","Time to save confirmation (ms)"],
   ["Peak","Peak resident memory through save (MiB)"]
 ];
+if(images.length)metrics.push(["Pictures","Picture editing · peak resident memory (MiB)"]);
 const nav=document.querySelector("nav");
+let active=0;
+const relative=document.querySelector("#relative");
+relative.onchange=()=>show(active);
 function show(i){
+  active=i;
   Array.from(nav.children).forEach((b,j)=>b.setAttribute("aria-pressed",i===j));
   document.querySelector("h2").textContent=metrics[i][1];
-  const max=Math.max(...rows.flatMap(r=>r[1][i]));
+  const data=i===6 ? images : rows.map(([name,values])=>[name,values[i]]);
+  const peak=Math.max(...data.flatMap(r=>r[1]));
   const graph=document.getElementById("bars");
   graph.replaceChildren();
-  for(const [name,values] of rows){
+  for(const [name,values] of data){
+    const max=relative.checked ? Math.max(...values) : peak;
     const group=document.createElement("section");
     const title=document.createElement("strong");
     title.textContent=name;
     const pair=document.createElement("div");
-    for(const [j,v] of values[i].entries()){
+    for(const [j,v] of values.entries()){
       const line=document.createElement("div");
       line.className="line";
       const rail=document.createElement("span");
@@ -74,7 +84,7 @@ function show(i){
     group.append(title,pair);
     graph.append(group);
   }
-  document.querySelector("#notes").textContent="Lower is better. Medians of 9 paired runs per text workload and 5 for CSV in a 120 × 40 Linux PTY."+
+  document.querySelector("#notes").textContent=i===6 ? "One run per editor on the same 1280 × 1014 JPEG. The crop session is separate. The other rows are cumulative peaks in a second session with twenty heals, a 50% resize and undo." : "Lower is better. Medians of 9 paired runs per text workload and 5 for CSV in a 120 × 40 Linux PTY."+
     ((i===2||i===3)?" CSV uses the final cell. Each text run has 60 keys and each CSV cell has 25.":"");
 }
 metrics.forEach(([name,label],i)=>{
