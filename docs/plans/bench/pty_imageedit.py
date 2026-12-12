@@ -967,7 +967,7 @@ def scenario_palette():
                     check(upload in opened and place in opened, "no kitty tools layer")
                 else:
                     box = sixel_box(opened)
-                    check((box.w, box.h) == (160, 160), "wrong sixel palette size")
+                    check((box.w, box.h) == (80, 352), "wrong sixel palette size")
                 moved = send(mouse(0, 5, 3) + mouse(32, 44, 14) + mouse(0, 44, 14, True))
                 if kitty:
                     check(place in moved and upload not in moved and not PLACE.search(moved),
@@ -977,7 +977,25 @@ def scenario_palette():
                     check((box.x, box.y) == (40*8, 14*16), "wrong sixel drag offset")
                 picked = send(mouse(0, 42, 15) + mouse(0, 42, 15, True))
                 check((upload in picked if kitty else SIXEL.search(picked)), "tool did not repaint")
-                closed = send(mouse(0, 58, 14) + mouse(0, 58, 14, True))
+                expanded = send(mouse(0, 45, 30) + mouse(0, 45, 30, True))
+                check((b"s=304,v=352" in expanded if kitty else sixel_box(expanded).w == 304),
+                      "secondary colour did not expand the palette")
+                # Drag in the saturation/value field and the hue strip.
+                # The picker must retain capture even outside its bounds.
+                for row in (18, 22):
+                    send(mouse(0, 57, row))
+                    preview = send(mouse(32, 66, row))
+                    check((upload in preview if kitty else SIXEL.search(preview)),
+                          "colour drag did not preview")
+                    send(mouse(0, 80, row, True))
+                send(mouse(0, 57, 33) + mouse(0, 57, 33, True))
+                swapped = send(b"w")
+                check((upload in swapped if kitty else SIXEL.search(swapped)), "swap did not repaint")
+                send(mouse(0, 48, 30) + mouse(0, 48, 30, True))
+                folded = send(mouse(0, 76, 14) + mouse(0, 76, 14, True))
+                check((b"s=80,v=352" in folded if kitty else sixel_box(folded).w == 80),
+                      "picker close button should only fold the colour card")
+                closed = send(mouse(0, 48, 14) + mouse(0, 48, 14, True))
                 if kitty:
                     check(b"Ga=d,d=I,q=2,i=99998" in closed, "palette did not close")
                 else:
@@ -990,6 +1008,57 @@ def scenario_palette():
                 s.close()
         finally:
             shutil.rmtree(home, ignore_errors=True)
+
+
+def scenario_workshop():
+    """Move and erase a shape, then check two filters in the exported PNG."""
+    home = new_home()
+    try:
+        pic = os.path.join(home, "pattern.png")
+        make_pattern(pic)
+        original = load_rgb(pic)[1]
+        s = session(home, [pic], KITTY_REPLY)
+        try:
+            check(s.until(lambda: PLACE.search(bytes(s.raw)) is not None, 15), "no picture")
+            wait_quiet(s)
+            enter_edit(s)
+            box = kitty_box(bytes(s.raw))
+
+            def gesture(tool, start, end):
+                key(s, tool)
+                a, b = box.at(*start), box.at(*end)
+                drag(s, a, b, steps=3)
+                release(s, b)
+                wait_quiet(s, 0.3)
+
+            key(s, b"f")
+            gesture(b"r", (.1, .1), (.2, .3))
+            gesture(b"v", (.15, .2), (.35, .2))
+            check("Duplicate" in s.screen.text(), "move did not retain the selected annotation")
+            key(s, b"d")
+            click(s, box.at(.35, .2))
+            check(wait_status(s, "erased"), "eraser missed the moved annotation")
+            key(s, CTRL_Z)
+            key(s, CTRL_Y)
+            gesture(b"b", (.5, .2), (.65, .6))
+            check(wait_status(s, "Blur applied"), "blur job failed: " + status_row(s))
+            gesture(b"i", (.7, .2), (.9, .6))
+            check(wait_status(s, "Pixelate applied"), "pixelate job failed: " + status_row(s))
+            key(s, b"\t")
+            out = os.path.join(home, "workshop.png")
+            save_as(s, out)
+            check(wait_file(out), "no exported PNG")
+            wait_quiet(s)
+            result = load_rgb(out)[1]
+            check(result.crop((0, 0, 225, 240)).tobytes() == original.crop((0, 0, 225, 240)).tobytes(),
+                  "erased drawing, selection or palette leaked into the export")
+            for rect in [(250, 70, 290, 120), (350, 70, 410, 120)]:
+                check(result.crop(rect).tobytes() != original.crop(rect).tobytes(), "filter missing in export")
+            check(result.getpixel((337, 49)) == result.getpixel((338, 50)), "pixel block is not uniform")
+        finally:
+            s.close()
+    finally:
+        shutil.rmtree(home, ignore_errors=True)
 
 
 def scenario_sixel():
@@ -2419,7 +2488,7 @@ def blemish_left(im, cx, cy, rad):
 
 
 def scenario_bigheal():
-    """Heal at the largest brush (100 px diameter = 50 px radius) on a big
+    """Heal at the largest brush (250 px diameter = 125 px radius) on a big
     picture shown small: a single click clears a 35 px blemish cleanly with
     no ring, and a long diagonal drag stops growing at the heal area cap with
     a plain-language warning, keeping the stroke so far, which then lands."""
@@ -2436,10 +2505,11 @@ def scenario_bigheal():
             box = kitty_box(bytes(s.raw))
             key(s, b"h")
             check(wait_status(s, "Heal: auto"), "H did not pick Heal: auto: %r" % status_row(s))
-            for _ in range(24):
+            # Step beyond the last rung to verify clamping at the current maximum.
+            for _ in range(32):
                 key(s, b"]", 0.03)
-            check(wait_status(s, "Size 100 px"), "did not reach Size 100 px: %r" % status_row(s))
-            # One click on the blemish with the 100 px (50 px radius) brush.
+            check(wait_status(s, "Size 250 px"), "did not reach Size 250 px: %r" % status_row(s))
+            # One click on the blemish with the 250 px (125 px radius) brush.
             click(s, box.at(1000 / W, 1000 / H))
             check(wait_status(s, "Heal applied", 30), "a big-brush click did not heal: %r" % status_row(s))
             check("Could not" not in status_row(s), "the heal failed: %r" % status_row(s))
@@ -2469,7 +2539,7 @@ def scenario_bigheal():
                         for y in range(950, 1051, 2) for x in range(950, 1051, 2)
                         if (x - 1000) ** 2 + (y - 1000) ** 2 <= 45 ** 2)
             check(worst <= 8, "the heal left a ring: %d levels off the clean picture" % worst)
-            print("  one click with the 100 px heal brush cleared a 35 px blemish; a long drag was capped and kept")
+            print("  one click with the 250 px heal brush cleared a 35 px blemish; a long drag was capped and kept")
             keep(out)
             quit_unsaved(s)
         finally:
@@ -3291,6 +3361,7 @@ def scenario_wheelbrush():
 
 
 SCENARIOS = [("kitty", "kitty: draw, type, undo/redo, save PNG and JPEG, copy", scenario_kitty),
+             ("workshop", "kitty: move, erase and export blur and pixelate", scenario_workshop),
              ("palette", "kitty and sixel: move, pick and dismiss the floating tools", scenario_palette),
              ("replace", "Ctrl+S Replace in place; Save As over a file asks", scenario_replace),
              ("sixel", "sixel: cell-precision drags, burnt-in draft", scenario_sixel),

@@ -57,7 +57,7 @@ import qualified Data.ByteString as BS
 import qualified Data.ByteString.Internal as BI
 import qualified Data.IntMap.Strict as IM
 import qualified Data.IntSet as IS
-import Data.List (foldl')
+import Data.List (elemIndex, foldl')
 import Data.Maybe (fromMaybe, isJust, isNothing)
 import qualified Data.Text as T
 import Data.Word (Word8)
@@ -65,7 +65,8 @@ import Foreign.Ptr (Ptr)
 
 import Cmedit.Browser (Browser(..), FileNode(..))
 import qualified Cmedit.Browser as Br
-import Cmedit.ConfigFile (ThemeName)
+import Cmedit.Workshop (workshopAtlas)
+import Cmedit.Image (scaleRGBA)
 import Cmedit.DirOverlay (termRGB)
 import Cmedit.Editor
   ( Complete(..), CtxEntry(..), CtxMenu(..), Editor(..), FileMark(..), Focus(..)
@@ -84,7 +85,7 @@ import Cmedit.FineFont
 import Cmedit.GlyphCache
   ( blitRgbaClipped, drawFilledCircleRGBA, drawRoundedRectRGBA, fillRGBA
   , fillRectRGBA, fitsPixelCap )
-import Cmedit.ImageEdit (AnnoPrefs(..), Rgb(..), TbItem(..), paletteRows, paletteWidth, paletteHeight, contrastOn)
+import Cmedit.ImageEdit (AnnoPrefs(..), Rgb(..), TbItem(..), paletteRects, paletteWidth, colourHSV, spectrumColour, slotColour, Tool(..), ColourSlot(..))
 import Cmedit.Icons (IconKind(..), iconKindFor)
 import Cmedit.Menu (Menu(..), MenuEntry(..), MenuState(..), parseMnemonic)
 import Cmedit.Render (FileKind(..), Theme(..), diagStatusMsg, fileKind, fileKindStyle, isDarkTheme, themeFor)
@@ -1099,40 +1100,120 @@ drawDiamond dst !w !h !cx !cy !r col =
     let !span = max 0 (r - abs dy)
     in fillRectRGBA dst w h (cx - span) (cy + dy) (2 * span + 1) 1 col) [-r .. r]
 
--- | Opaque, so the same panel can sit over a photo on kitty and sixel.
--- All labels and swatches are clipped to their actual mouse targets.
-renderTools :: ThemeName -> Int -> Int -> AnnoPrefs -> Maybe BS.ByteString
-renderTools tn cw ch p = do
+-- Workshop artwork is a single, bundled 6 by 3 Blender atlas.
+-- The transparent gutter lets the canvas show between the two cards.
+renderTools :: Int -> Int -> Int -> Int -> AnnoPrefs -> Maybe BS.ByteString
+renderTools cols rows cw ch p = do
   f <- fineFont
-  let w = cw * paletteWidth
-      h = ch * paletteHeight
+  atlas <- workshopAtlas
+  let w = cw * cols
+      h = ch * rows
+      rail = paletteWidth*cw
+      gap = cw
+      unit = max 1 (ch `div` 8)
       ppem = min (labelPpem ch) (cw * 2)
-      base = round (rowBaseline f ppem 0 (fromIntegral ch))
-      th = themeFor tn
-      colours = resolveThemeStyle th (termRGB (isDarkTheme tn) IM.empty Nothing)
-      (ink,bg0) = colours (thMenuBar th)
-      (onInk,accent) = colours (thMenuActive th)
-      border = blendRGB bg0 ink 32 100
-      headerBg = blendRGB bg0 ink 14 100
+      ink = (236,242,255)
+      muted = (184,204,229)
+      edge = (93,112,139)
+      dark = (14,24,42)
+      navy = (25,34,54)
+      accent = (98,197,255)
       rgb (Rgb r g b) = (r,g,b)
-      swatch c = (rgb c, rgb (contrastOn c), if apColor p == c then "*" else "")
-      style it label = case it of
-        TbSwatch c -> swatch c
-        TbCustom | Just c <- apCustom p -> let (bg,fg,mark) = swatch c in (bg,fg,"#" ++ mark)
-        TbSep -> (headerBg,ink,label)
-        _ | it == TbTool (apTool p) || (it == TbFill && apFill p) -> (accent,onInk,label)
-          | otherwise -> (bg0,ink,label)
-      header = [(0,paletteWidth-3,TbSep,"Tools"),(paletteWidth-3,3,TbSep,"x")]
-      cells = [(x*cw,y*ch,n*cw,style it label) | (y,row) <- zip [0..] (header : paletteRows p)
-                                              , (x,n,it,label) <- row]
-      runs = [(y == 0,txt) | (_,y,_,(_,_,txt)) <- cells]
+      icons = map TbTool [TPen .. THeal] ++ [TbFill,TbCrop,TbUndo,TbRedo]
+              ++ map TbTool [TMove .. TPixelate]
+      cells = reverse (paletteRects cols rows cw ch p)
+      bold y it = y == 0 || it == TbSize
+      runs = [(bold y it,txt) | (_,y,_,_,it,txt) <- cells]
+      current = slotColour p
+      (hue,sat,val) = colourHSV current
   if cw <= 0 || ch <= 0 || not (fitsPixelCap maxChromePixels w h) then Nothing else
     snd $ withFineStyledRuns Nothing ppem runs $ \fc placed ->
       BI.unsafeCreate (w*h*4) $ \dst -> do
-        fillRGBA dst w h (Just border)
-        forM_ (zip cells placed) $ \((x,y,width,(bg,fg,_)),(pl,tw)) -> do
-          fillRectRGBA dst w h (x+1) (y+1) (width-2) (ch-2) bg
-          let tx = fromIntegral x + (fromIntegral width - tw) / 2
-          blitStyledRun dst w h x y (x+width) (y+ch) fc ppem tx (y+base) fg (y == 0) pl
-        -- Grip lines on the draggable part of the title bar.
-        forM_ [-2,1] $ \dy -> fillRectRGBA dst w h cw (ch `div` 2 + dy) (3*cw) 1 ink
+        let box x y bw bh r c = drawRoundedRectRGBA dst w h x y bw bh r c 255
+            card x width bg = do
+              box x 0 width h (5*unit) edge
+              box (x+1) 1 (width-2) (h-2) (5*unit-1) bg
+            circle x y r = drawFilledCircleRGBA dst w h (fromIntegral x) (fromIntegral y) (fromIntegral r)
+            -- Round-ended detail strokes for the controls.
+            line x y dx dy thick col =
+              let steps = max 1 (max (abs dx) (abs dy))
+              in forM_ [0..steps] $ \i ->
+                   circle (x + i*dx `div` steps) (y + i*dy `div` steps) thick col
+        fillRGBA dst w h Nothing
+        card 0 rail dark
+        when (cols > paletteWidth) (card (rail+gap) (w-rail-gap) navy)
+        forM_ (zip cells placed) $ \((x,y,bw,bh,it,_),(pl,tw)) -> do
+          let cx = x+bw `div` 2
+              cy = y+bh `div` 2
+              rad = max 1 (min bw bh `div` 5)
+              inset n = box (x+n) (y+n) (bw-2*n) (bh-2*n) (max 1 (rad-n `div` 2))
+              textAt tx colour =
+                let base = y + round (rowBaseline f ppem 0 (fromIntegral bh))
+                in blitStyledRun dst w h x y (x+bw) (y+bh) fc ppem tx base colour (bold y it) pl
+              close = do
+                let d = max 2 (ch `div` 5)
+                line (cx-d) (cy-d) (2*d) (2*d) 1 ink
+                line (cx-d) (cy+d) (2*d) (-2*d) 1 ink
+              well selected colour = do
+                inset 1 (if selected then accent else edge)
+                when selected (inset (1+unit) dark)
+                inset (if selected then 2+unit else 2) (rgb colour)
+          case elemIndex it icons of
+            Just i -> do
+              let active = it == TbTool (apTool p) || (it == TbFill && apFill p)
+                  side = max 1 (min 48 (min bw bh * 4 `div` 5))
+                  rgba = scaleRGBA atlas (48*(i `mod` 6),48*(i `div` 6),48,48) side side
+                  pad = if x == 0 then 2*unit else 1
+                  tile n = box (x+pad+n) (y+1+n) (bw-2*unit-1-2*n) (bh-2-2*n) rad
+              when active (tile 0 accent)
+              tile (if active then unit else 0) (if active then (33,62,99) else navy)
+              blitRgbaClipped dst w h (x+pad+(bw-2*unit-1-side) `div` 2) (cy-side `div` 2) side side rgba
+            Nothing -> case it of
+              TbDone -> close
+              TbPickerClose -> close
+              TbSep | x == 0 ->
+                forM_ [0..4] $ \i -> forM_ [-1,1] $ \d ->
+                  circle (cw+i*cw*3 `div` 4) (cy+unit*d) 1 muted
+              TbSep -> textAt (fromIntegral x) (if y == 0 then ink else muted)
+              TbHex -> do
+                box x (y+1) (bw-unit) (bh-2) rad edge
+                box (x+1) (y+2) (bw-unit-2) (bh-4) rad dark
+                textAt (fromIntegral (x+cw)) ink
+              TbSample -> do
+                inset 1 (39,57,86)
+                let d = max 2 (min bw bh `div` 5)
+                line (cx-d) (cy+d) (2*d) (-2*d) 3 ink
+                line (cx-d) (cy+d) (2*d) (-2*d) 1 dark
+                line cx (cy-d) d d 1 ink
+                circle (cx-d-2) (cy+d+2) 1 ink
+              TbSlot slot -> well (Just slot == apPicker p) (if slot == Primary then apColor p else apSecondary p)
+              TbSwatch c -> well (c == current) c
+              TbSwap -> do
+                box (x-unit) (y+unit) (bw-unit) (bh-2*unit) rad (39,57,86)
+                forM_ [-1,1] $ \d -> do
+                  let mid = cx-unit
+                      row = cy-d*max 2 (bh `div` 8)
+                      r = max 2 (bw `div` 4)
+                  line (mid-r) row (2*r) 0 1 ink
+                  line (mid+d*r) row (-d*unit*2) (-d*unit*2) 1 ink
+              _ | it == TbHue || it == TbField -> do
+                let slider = it == TbHue
+                    band = if slider then max 2 (bh `div` 3) else bh
+                    top = cy-band `div` 2
+                    corner = min (band `div` 2) (3*unit)
+                    fraction i n = fromIntegral i / fromIntegral (max 1 (n-1))
+                    ring = max 3 (min (cw-1) (3*unit))
+                    markX = x + round ((if slider then hue else sat)*fromIntegral (bw-1))
+                    markY = if slider then cy else y + round ((1-val)*fromIntegral (bh-1))
+                forM_ [0..band-1] $ \j -> do
+                  let dy = max 0 (corner-1-min j (band-1-j))
+                      cut = corner - floor (sqrt (fromIntegral (corner*corner-dy*dy) :: Double))
+                  forM_ [cut..bw-cut-1] $ \i ->
+                    fillRectRGBA dst w h (x+i) (top+j) 1 1
+                      (rgb (spectrumColour it current (fraction i bw) (fraction j band)))
+                circle markX markY (ring+1) dark
+                circle markX markY ring ink
+                circle markX markY (ring-2) (rgb (if slider then spectrumColour TbHue current hue 0 else current))
+              _ -> do
+                when (it == TbSizeUp) (box (2*unit) y (rail-4*unit) bh 4 navy)
+                textAt (fromIntegral cx - tw/2) ink

@@ -1382,7 +1382,7 @@ data GuiDrv = GuiDrv
 -- the two small sixel rectangles. The image/export buffers never see it.
 data ToolsLayer = ToolsLayer
   { tlBox :: !(Int,Int,Int,Int)
-  , tlKey :: !(Bool,Int,Int,ThemeName,AnnoPrefs)
+  , tlKey :: !(Bool,Int,Int,Int,Int,AnnoPrefs)
   , tlBytes :: !BS.ByteString
   }
 
@@ -1403,13 +1403,12 @@ toolsOverlay drv caps ed wiped hoverChanged = do
       let w = cols*cw
           h = rows*ch
           prefs = edAnnoPrefs ed
-          !tn = resolvedTheme ed
-          key = (kitty,cw,ch,tn,prefs)
+          key = (kitty,cw,ch,cols,rows,prefs)
           same = fmap tlKey old == Just key
           bytes = case old of
             Just t | same -> Just (tlBytes t)
             _ -> do
-              rgba <- renderTools tn cw ch prefs
+              rgba <- renderTools cols rows cw ch prefs
               pure $ if kitty then rgba else BL.toStrict (toLazyByteString (sixelEncode w h rgba))
       case bytes of
         Nothing -> clear
@@ -7964,6 +7963,7 @@ putPendingPatchIO drv ep fp pat = do
 -- runs and the queue waits.
 freezeRetouchPreviewIO :: Drv -> Maybe AnnoFont -> ImageDoc -> Brush -> [Pt] -> RetouchOp -> IO ()
 freezeRetouchPreviewIO drv mf idoc br pts op = case op of
+  OpFilter{} -> pure ()
   OpSpot -> pure ()
   OpClone off -> go off
   OpHeal  off -> go off
@@ -8114,7 +8114,7 @@ livePreviewTilesIO :: Drv -> Maybe AnnoFont -> ImageDoc -> (Int, Int, Int, Int) 
 livePreviewTilesIO drv mf idoc crop boxW boxH ed = do
   let pend = [ (br, pts, op, off)
              | (br, pts, op) <- pendingRetouchList ed
-             , Just off <- [case op of { OpClone o -> Just o; OpHeal o -> Just o; OpSpot -> Nothing }] ]
+             , Just off <- [case op of { OpClone o -> Just o; OpHeal o -> Just o; _ -> Nothing }] ]
       aKey = annoItemsKey ad
       hasFont = isJust mf
       pkey = ( idEpoch idoc, den, crop, boxW, boxH, aKey, hasFont
@@ -8126,7 +8126,7 @@ livePreviewTilesIO drv mf idoc crop boxW boxH ed = do
         Just d@DRetouch{} -> case drROp d of
           OpClone off -> Just (d, off)
           OpHeal  off -> Just (d, off)
-          OpSpot      -> Nothing
+          _           -> Nothing
         _ -> Nothing
   if null pend && isNothing draftOff
     then do

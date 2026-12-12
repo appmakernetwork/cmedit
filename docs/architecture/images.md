@@ -374,8 +374,9 @@ encoders and `Image.decodeImage`.
   zipper with the picture (no `captureDoc` field). Annotations are vector
   objects in **full-resolution source pixels** (`Pt`) over the base pixels.
   All edits share one linear undo/redo history (`adUndo`/`adRedo :: EditHist`,
-  `Seq EditStep` with strict fields) of four step kinds: `StepAnno` (vector
-  annotation), `StepRetouch` (before/after `[Patch]` over the tiles the
+  `Seq EditStep` with strict fields) of five step kinds: `StepAnno` (vector
+  annotation), `StepChange` (replace or remove a drawing at its original
+  index), `StepRetouch` (before/after `[Patch]` over the tiles the
   stroke changed, the annotations baked into the base with their former
   indices (`Seq (Int, Anno)`), plus an optional multi-frame GIF backup on
   the first pixel edit), `StepBase`
@@ -386,11 +387,13 @@ encoders and `Image.decodeImage`.
   Each committed state carries a monotonic `adStateId` (0 for the opened
   file); `adSaved` (`savedKey` = `(adStateId, annotation ids)`) tracks the
   saved point across every step kind (`annoDirty` drives `edModified` and
-  counts a pending crop frame), `annoItemsKey` is the overlay's key, and
+  counts a pending crop frame). `annoItemsKey` pairs the length with
+  `adStateId` so moving an interior item invalidates the overlay even
+  when the top item stays put, and
   `adGen` bumps on every visible change (draft and retouch source pin
   included). Memory is bounded by `maxAnnotations`, `maxTextChars`,
   `maxCropSnaps` (3 full-image snapshots), `maxRetouchBytes` (64 MiB of
-  before/after patches), and `maxEditSteps` (2500), with oldest steps
+  before/after patches and estimated moved path storage), and `maxEditSteps` (2500), with oldest steps
   evicted (never evicting the newly pushed step itself) and
   `adHistoryTrimmed` explaining why undo stops (naming all three limits).
 - **Pinning** (`annoPinned`: mode on, items, redo or crop snapshots, or
@@ -497,13 +500,36 @@ encoders and `Image.decodeImage`.
   `wiped` full-picture re-place with unchanged cell bounds) so `P2=1`
   transparency never leaves ghost brush pixels on transparent pictures.
 - **Floating tools**. Tab toggles a session-wide palette. `toolsBox`
-  clamps its viewport-relative position. `paletteRows` supplies both hit
-  targets and the raster drawn by `ChromeGfx.renderTools`. The title bar
+  clamps its viewport-relative position. `paletteRects` converts `paletteCells`
+  into the pixel rectangles used for hit testing and rasterisation by
+  `ChromeGfx.renderTools`. The primary well overlaps the secondary well
+  and takes precedence where the two meet. The title bar
   captures the mouse until release, and Esc restores the original position.
   Buttons share `toolbarItemClick`. Kitty moves image 99998 above the brush
   sprites. Sixel restores the old rectangle from `adrSixelScreen` and
   repaints the cached panel after overlapping hover patches. The native
   window uses its popup compositor. None of these layers enter an export.
+  The 10-column toolbar opens a second card for editing a colour. Together
+  they occupy 30 to 38 columns, including a transparent gutter. The layout uses
+  22 rows where available and 12 otherwise. The cache key includes these
+  dimensions. `imageSwatches` samples a 16×16 grid of base pixels on opening
+  the picker. The seven swatches are chosen for frequency and colour
+  separation. The eyedropper samples the composited pixel. During hue
+  or field drags, `PickToolColour` holds the original preferences so
+  Esc can cancel and only release updates history or a drawing. The last
+  eight chosen colours live in a bounded sequence. To regenerate the embedded
+  48 px Workshop tiles, run `blender --factory-startup -b -P artwork/workshop.py`
+  with DejaVu Sans Bold installed. Normal builds use the embedded PNG.
+- **Drawing selection**. `selectAt` checks paint in a small pointer neighbourhood
+  in reverse stacking order. `adSelected` caches the index and bounds. The
+  drag preview moves only the outline. Release transforms the selected
+  drawing once. A new history step or undo/redo invalidates the old selection.
+- **Area filters**. A Blur or Pixelate drag submits an `OpFilter` through
+  the existing cancellable retouch job. The bounds are clipped to the image
+  without a brush fringe. `filterPatch` computes two separable passes with
+  alpha-weighted colour sums in linear time in the selected area. Pixelate
+  anchors its blocks at the top-left corner. Both reuse the retouch area
+  cap, overlapping annotation handling and patch undo.
 - **Toolbar**: `loToolRow` (one row under the menu bar, only while
   editing with room) pushes `loTextTop` down; `toolbarLayout`/`toolbarHit`
   are one pure layout for drawing and clicks (measured in cells), degrading

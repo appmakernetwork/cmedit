@@ -56,9 +56,9 @@ import Cmedit.HelpCard (helpCanvasMinW, helpDialogText)
 import Cmedit.Clipboard (CopyOutcome(..), ImageCopyOutcome(..))
 import Cmedit.Image (Image(..), ImgMode(..), renderImage, renderImagePlaced, viewFit, jpegFitScale, scaleRGBA)
 import Cmedit.ImageEdit
-  ( AnnoDoc(..), AnnoPrefs(..), FontState(..), Draft(..), SaveFmt(..), Tool(..), BaseImg(..), CropDraft(..)
+  ( AnnoDoc(..), AnnoPrefs(..), TbItem, FontState(..), Draft(..), SaveFmt(..), Tool(..), BaseImg(..), CropDraft(..)
   , emptyAnnoDoc, defaultAnnoPrefs, annoTouchHover, annoPinned, annoBaseFixed, annoVisible, annosCmds, cropView
-  , renderLayers, compositeBS, fontOf, paletteWidth, paletteHeight, toolbarHit, cropBarOf, cropDragging )
+  , renderLayers, compositeBS, fontOf, paletteSize, paletteWidth, paletteHeight, toolbarHit, cropBarOf, cropDragging )
 import Cmedit.ImageCrop (Frame(..))
 import Cmedit.ImageEdit (StepLabel(..), RetouchSrc(..), UndoWork(..))
 import Cmedit.ImageRetouch (Brush(..), RetouchOp(..))
@@ -1018,6 +1018,11 @@ isSvgPath p = map toLower (takeExtension p) `elem` [".svg", ".svgz"]
 isSvgFile :: Editor -> Bool
 isSvgFile ed = maybe False isSvgPath (edPath ed)
 
+data ToolsDrag
+  = MoveTools !(Int,Int) !(Int,Int) -- Grab offset and original position.
+  | PickToolColour !TbItem !AnnoPrefs -- Field or hue strip and pre-drag preferences.
+  deriving (Eq,Show)
+
 data Editor = Editor
   { edBuffer        :: !Buffer
   , edSavedBuffer   :: !Buffer          -- ^ Buffer content as last saved/loaded; the modified flag tracks divergence from it.
@@ -1233,7 +1238,7 @@ data Editor = Editor
   , edGfxKittyAnim  :: !Bool             -- ^ The terminal also implements kitty's animation actions (whitelisted real kitty), so it loops an uploaded animation itself. Without this, kitty-protocol animations are stepped by the editor's tick as cheap placement swaps.
   , edToolsVisible  :: !Bool
   , edToolsPos      :: !(Int, Int) -- ^ Preferred row and column relative to the image viewport.
-  , edToolsDrag     :: !(Maybe ((Int, Int), (Int, Int))) -- ^ Grab offset and original position.
+  , edToolsDrag     :: !(Maybe ToolsDrag)
   , edAnnoPrefs     :: !AnnoPrefs        -- ^ Image edit mode's tool, colour and size (global, like a paint program's: they carry from picture to picture).
   , edAnnoFont      :: !FontState        -- ^ The face text annotations draw with: looked for by a driver job the first time image edit mode shows ('annoFontWanted'), installed by 'annoFontLoaded'.
   , edImageBusy     :: !(Maybe ImageBusy) -- ^ A picture write ('EffImageOut') is running: its request number and what the status bar says meanwhile. Input is held (Esc asks to cancel) until the driver's result for /that/ request ('imageOutDone' / 'imageCopied') or its confirmed cancel ('imageOutCancelled') clears it, so the document it writes cannot change under it.
@@ -2344,15 +2349,16 @@ editCanvasLive ed = editingImage ed && edFocus ed == FEdit
 -- Bound the raster even for unreasonable terminal cell-size reports.
 toolsBox :: Editor -> Maybe (Int, Int, Int, Int)
 toolsBox ed
-  | edToolsVisible ed, editCanvasLive ed, not (cropping ed), imageOverlayWanted ed
-  , Just (cw,ch) <- edCellPx ed, cw > 0, ch > 0, cw <= 64, ch <= 80
+  | edToolsVisible ed, not (apSampling (edAnnoPrefs ed)), editCanvasLive ed, not (cropping ed), imageOverlayWanted ed
+  , Just (cw,ch) <- edCellPx ed, cw > 0, ch > 0, cw <= 64, ch <= 80, cw*ch*pw*ph <= 1048576
   , loTextWidth lo >= paletteWidth, loTextHeight lo >= paletteHeight =
-      Just (loTextTop lo + min (max 0 r) (loTextHeight lo - paletteHeight),
-            loTextLeft lo + min (max 0 c) (loTextWidth lo - paletteWidth),
-            paletteWidth, paletteHeight)
+      Just (loTextTop lo + min (max 0 r) (loTextHeight lo - ph),
+            loTextLeft lo + min (max 0 c) (loTextWidth lo - pw),
+            pw, ph)
   | otherwise = Nothing
   where
     lo = computeLayout ed
+    (pw,ph) = paletteSize (loTextWidth lo) (loTextHeight lo) (edAnnoPrefs ed)
     (r,c) = edToolsPos ed
 
 toolsAt :: Editor -> Int -> Int -> Maybe (Int, Int)
@@ -2572,7 +2578,8 @@ pointerShapeFor ed row col
   | isJust (edCtxMenu ed)    = "default"
   | edFocus ed `elem` [FDialog, FBrowser, FDefPick, FQuickOpen, FMenu] = "default"
   | edShowMenu ed   && row == loMenuRow lo   = "pointer"
-  | isJust (edToolsDrag ed) = "grabbing"
+  | Just PickToolColour{} <- edToolsDrag ed = "crosshair"
+  | Just MoveTools{} <- edToolsDrag ed = "grabbing"
   | Just (0,x) <- toolsAt ed row col, x < paletteWidth - 3 = "grab"
   | isJust (toolsAt ed row col) = "pointer"
   -- image edit mode's toolbar: a hand over its buttons
@@ -2851,8 +2858,17 @@ surfaceHints ed
           Just DText{} ->
             [ k "\x21b5" "Place" KEnter, k "S+\x21b5" "NewLine" KModEnter, k "Bksp" "Erase" KBackspace
             , k "Esc" "Cancel" KEsc ]
+          _ | apSampling p -> [inert "click" "Pick colour", k "Esc" "Cancel" KEsc]
           _ | adPickSrc ad ->
             [ inert "click" "Set source", k "Esc" "Cancel" KEsc ]
+          _ | isJust (adSelected ad) ->
+            [ inert "drag" "Move",toolsK,k "J" "Duplicate" (KChar 'j'),k "Del" "Delete" (KDelete noMods)
+            , inert "wheel" "Resize", k "W" "Swap" (KChar 'w'),undoK,save,doneK ]
+          _ | apTool p `elem` [TMove,TEraser,TBlur,TPixelate] ->
+            [ inert (if apTool p == TEraser then "click" else "drag") (case apTool p of
+                TMove -> "Move"; TEraser -> "Erase"; TBlur -> "Blur"; _ -> "Pixelate")
+            , toolsK, k "V" "Move" (KChar 'v'),k "D" "Erase" (KChar 'd'),k "B" "Blur" (KChar 'b')
+            , k "I" "Pixelate" (KChar 'i'),undoK,save,doneK ]
           _ | apTool p == TClone ->
             if hasSrc
               then [ inert "drag" "Clone", toolsK, pickK, k "Bksp" "Clear" KBackspace

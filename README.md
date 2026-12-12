@@ -213,8 +213,29 @@ escape sequences and the POSIX `termios` API.
   history, Esc when done. Press **Tab** or click **Tab Tools** to show or
   hide the floating tool palette. Drag its title bar to move it, press Esc
   during a drag to put it back, or click the × to close it. The palette
-  remembers its position for the session and hides while cropping. **`x`
-  crops**: drag a frame (or its edges and corners), turn it with `[` `]`
+  remembers its position for the session and hides while cropping.
+
+  The **Workshop palette** has two columns of icons. Click either colour to
+  open its colour card. Drag in the colour field or along the hue strip.
+  Release to keep the colour or press Esc during the drag to cancel.
+  You can also click a swatch, the hex value or the eyedropper. The front
+  swatch is the drawing colour. Click the card’s × to close just the picker.
+  Press **W** or click the swap arrows to exchange the colours. On short
+  screens the controls shrink to one row each. On narrow screens clicking a
+  swatch opens the hex dialog directly.
+
+  - **V** selects a drawing. Drag to move it, use the wheel or **[ ]** to
+    resize, choose a colour to recolour it, **J** to duplicate, **Delete**
+    to remove, or **Esc** to deselect. Click the stroke of an outlined shape.
+  - **D** erases the topmost drawing you click. This works on drawings
+    still editable in the session. Reopening a saved image loads flat pixels.
+  - **B** blurs a rectangle and **I** pixelates it. Set the radius or block
+    size with **[ ]**, then drag over the area. Filters merge drawings they
+    touch into the image. **Ctrl+Z** restores the pixels and drawings together.
+    Blur and pixelation are visual effects. Use an opaque cover for sensitive
+    information and verify the exported file before sharing.
+
+  **`x` crops**: drag a frame (or its edges and corners), turn it with `[` `]`
   (1°) and `{` `}` (0.1°) up to 45° to straighten a horizon — the frame
   shrinks to stay inside the picture — and Enter cuts it out, smoothly
   resampled when turned and pixel-exact when not; a crop is one undo step

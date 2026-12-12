@@ -108,7 +108,7 @@ module Cmedit.ImageEdit
   , annoVisible
   , annoItemsKey
   , savedKey
-  , annoCommit
+  , annoCommit, selectAt, changeSelected, moveAnno
   , annoUndo
   , annoRedo
   , annoMarkSaved
@@ -245,7 +245,8 @@ module Cmedit.ImageEdit
   , writableSource
     -- * Toolbar
   , TbItem(..)
-  , paletteRows, paletteWidth, paletteHeight
+  , paletteCells, paletteRects, colourHSV, paletteSize, paletteWidth, paletteHeight, ColourSlot(..)
+  , chooseColour, slotColour, imageSwatches, spectrumColour, resizeAnno
   , TbCell
   , CropBar(..)
   , cropBarOf
@@ -268,7 +269,7 @@ import Data.Char (isHexDigit, digitToInt, toLower, toUpper)
 import Data.Foldable (toList)
 import qualified Data.IntMap.Strict as IM
 import qualified Data.IntSet as IS
-import Data.List (findIndex, foldl', partition)
+import Data.List (sortOn, findIndex, foldl', partition)
 import Data.Maybe (fromMaybe, isJust, isNothing, mapMaybe)
 import Data.Sequence (Seq)
 import qualified Data.Sequence as Seq
@@ -287,7 +288,7 @@ import Cmedit.Image (Image(..), maxPixels, scaleRGBA)
 import Cmedit.ImageCrop
 import Cmedit.ImageRetouch
   ( Brush(..), RetouchOp(..), Patch(..), maxBrushRadius, maxHealBrushRadius, maxStrokePoints
-  , checkStrokeBox, strokeBoxFits, retouchReadWriteRect, sourceOffset, sourcePointForOffset, sourcePointAt
+  , checkFilterBox, checkStrokeBox, strokeBoxFits, retouchReadWriteRect, sourceOffset, sourcePointForOffset, sourcePointAt
   , applyRetouch, applyRetouchAfterWith, retouchRegions, clonePreview, extractPatch, applyPatch, applyPatches
   , applyPatchInPlace, patchEmpty )
 import Cmedit.ImageTransform (Turn(..), TransformOp(..), inverseTurn, applyTurn, transformCost, transformSyncCostMax)
@@ -311,6 +312,7 @@ data Tool
   | TCounter   -- ^ A numbered badge: 1, 2, 3, ... in click order.
   | TClone     -- ^ Clone stamp: copies base pixels from an aligned source.
   | THeal      -- ^ Healing brush: seamless Poisson clone from source, or auto spot heal.
+  | TMove | TEraser | TBlur | TPixelate
   deriving (Eq, Show, Enum, Bounded)
 
 allTools :: [Tool]
@@ -323,6 +325,7 @@ toolKey t = case t of
   TPen -> 'p'; TMarker -> 'm'; TLine -> 'l'; TArrow -> 'a'
   TRect -> 'r'; TEllipse -> 'o'; TText -> 't'; TCounter -> 'n'
   TClone -> 's'; THeal -> 'h'
+  TMove -> 'v'; TEraser -> 'd'; TBlur -> 'b'; TPixelate -> 'i'
 
 toolForKey :: Char -> Maybe Tool
 toolForKey c = lookup (toLower c) [ (toolKey t, t) | t <- allTools ]
@@ -332,6 +335,7 @@ toolName t = case t of
   TPen -> "Pen"; TMarker -> "Marker"; TLine -> "Line"; TArrow -> "Arrow"
   TRect -> "Rect"; TEllipse -> "Oval"; TText -> "Text"; TCounter -> "Num"
   TClone -> "Clone"; THeal -> "Heal"
+  TMove -> "Move"; TEraser -> "Eraser"; TBlur -> "Blur"; TPixelate -> "Pixelate"
 
 -- | Full human-readable tool name for undo/redo labels and status messages
 -- (keeps compact @"Num"@ in the toolbar).
@@ -341,7 +345,7 @@ toolFullName t        = toolName t
 
 -- | Does the tool draw by dragging (as opposed to a click: text, badges)?
 toolDrags :: Tool -> Bool
-toolDrags t = t `notElem` [TText, TCounter]
+toolDrags t = t `notElem` [TText, TCounter, TEraser]
 
 -- | Is this a pixel-retouching tool (Clone or Heal, acting on the presented picture)?
 toolIsRetouch :: Tool -> Bool
@@ -410,10 +414,17 @@ toColor (Rgb r g b) a = Color (fromIntegral r / 255) (fromIntegral g / 255) (fro
 ------------------------------------------------------------------------------
 -- Preferences
 
--- | The current tool, colour and size: global, like a paint program's
--- (they carry from one picture to the next), so not per document.
+data ColourSlot = Primary | Secondary deriving (Eq, Show)
+
+-- | Tools and colour preferences carry from one picture to the next.
+
 data AnnoPrefs = AnnoPrefs
   { apTool   :: !Tool
+  , apSecondary :: !Rgb
+  , apPicker :: !(Maybe ColourSlot)
+  , apSampling :: !Bool
+  , apRecent :: !(Seq Rgb)
+  , apSamples :: !(Seq Rgb)
   , apColor  :: !Rgb
   , apSize   :: !Int          -- ^ 'minSize' .. 'maxSize'.
   , apFill   :: !Bool         -- ^ Rect and Oval draw filled.
@@ -421,7 +432,10 @@ data AnnoPrefs = AnnoPrefs
   } deriving (Eq, Show)
 
 defaultAnnoPrefs :: AnnoPrefs
-defaultAnnoPrefs = AnnoPrefs TArrow (head palette) 3 False Nothing
+defaultAnnoPrefs = AnnoPrefs
+  { apTool = TArrow, apColor = head palette, apSecondary = Rgb 76 208 255
+  , apPicker = Nothing, apSampling = False, apRecent = Seq.empty, apSamples = Seq.empty
+  , apSize = 3, apFill = False, apCustom = Nothing }
 
 minSize, maxSize :: Int
 minSize = 1
@@ -468,7 +482,7 @@ cycleColor d p =
 
 -- | Make a colour current; one not in the palette becomes the custom swatch.
 pickColor :: Rgb -> AnnoPrefs -> AnnoPrefs
-pickColor c p = p { apColor = c, apCustom = if c `elem` palette then apCustom p else Just c }
+pickColor c p = rememberColour c p { apColor = c, apCustom = if c `elem` palette then apCustom p else Just c }
 
 -- Sizes are measured directly in /full-resolution picture pixels/ (raw image
 -- pixels), independent of zoom and of reduced-scale JPEG decode: a size-10
@@ -712,6 +726,7 @@ turnName = \case
 --   holds zero pixel memory and undoes via 'inverseTurn'.
 data StepKind
   = StepAnno !Anno
+  | StepChange !Int !Anno !(Maybe Anno)
   | StepRetouch ![Patch] ![Patch] !(Seq (Int, Anno)) !(Maybe ([(Image, Int)], Int))
   | StepBase !BaseImg !(Seq Anno)
   | StepTurn !Turn !(Maybe ([(Image, Int)], Int))
@@ -761,6 +776,12 @@ patchBytes p = max 0 (pW p) * max 0 (pH p) * 4
 
 stepBytes :: EditStep -> Int
 stepBytes st = case esKind st of
+  -- Transformed freehand strokes own new point lists. Charge an estimate
+  -- against the existing byte budget as well as the structural step cap.
+  StepChange _ a _ -> case anShape a of
+    SPen ps -> 48 * length ps
+    SMarker ps -> 48 * length ps
+    _ -> 0
   StepRetouch bs as _ _ -> sum (map patchBytes bs) + sum (map patchBytes as)
   _                   -> 0
 
@@ -818,6 +839,7 @@ retouchSyncPixelsMax = 1000000
 -- | A picture's edits: per document, carried in its 'ImageDoc'.
 data AnnoDoc = AnnoDoc
   { adOn             :: !Bool          -- ^ Image edit mode is showing for this picture.
+  , adSelected       :: !(Maybe (Int,(Int,Int,Int,Int)))
   , adItems          :: !(Seq Anno)    -- ^ Painted in order over the base, first at the bottom.
   , adUndo           :: !EditHist      -- ^ Applied edits, most recent first.
   , adRedo           :: !EditHist      -- ^ Undone edits, most recent first.
@@ -856,6 +878,7 @@ data AnnoDoc = AnnoDoc
 emptyAnnoDoc :: AnnoDoc
 emptyAnnoDoc = AnnoDoc
   { adOn = False
+  , adSelected = Nothing
   , adItems = Seq.empty
   , adUndo = emptyEditHist
   , adRedo = emptyEditHist
@@ -903,13 +926,10 @@ annoBaseFixed ad = adWritten ad || adBaseTouched ad
 annoVisible :: AnnoDoc -> Bool
 annoVisible ad = not (Seq.null (adItems ad)) || hasDraftLayer ad
 
--- | Identifies the committed list (ids are never reused; annotations are only
--- appended/popped at the end or baked as a prefix from the front, which always
--- changes 'Seq.length').
+-- Moving or restyling an interior item changes neither length nor tail id.
+-- History state ids are unique across branches and stable during drafts.
 annoItemsKey :: AnnoDoc -> (Int, Int)
-annoItemsKey ad = case Seq.viewr (adItems ad) of
-  _ Seq.:> a -> (Seq.length (adItems ad), anId a)
-  Seq.EmptyR -> (0, -1)
+annoItemsKey ad = (Seq.length (adItems ad), adStateId ad)
 
 -- | Most annotations one picture may hold (each is drawn on every frame
 -- that shows it).
@@ -955,7 +975,8 @@ recordStepFlag lbl kind ad =
       !st = EditStep s0 s1 lbl kind
       !(u', dropped) = pushEditHist st (adUndo ad)
   in ( annoTouch ad
-         { adUndo = u'
+         { adSelected = Nothing
+         , adUndo = u'
          , adRedo = emptyEditHist
          , adStateId = s1
          , adNextId = s1 + 1
@@ -977,7 +998,8 @@ annoCommit sh col w ad
           !st = EditStep (adStateId ad) aid (LblAnno (shapeTool sh)) (StepAnno a)
           !(u', dropped) = pushEditHist st (adUndo ad)
       in Just (annoTouch ad
-                 { adItems = adItems ad Seq.|> a
+                 { adSelected = Nothing
+                 , adItems = adItems ad Seq.|> a
                  , adUndo = u'
                  , adRedo = emptyEditHist
                  , adStateId = aid
@@ -985,6 +1007,79 @@ annoCommit sh col w ad
                  , adHistoryTrimmed = adHistoryTrimmed ad || dropped
                  , adDraft = Nothing
                  })
+
+-- The index and cached bounds are valid only until the next history change.
+-- Test the actual painted pixels, topmost first, so an empty box interior
+-- doesn't prevent selecting something underneath it.
+selectAt :: Maybe AnnoFont -> (Int,Int) -> Double -> Pt -> AnnoDoc -> AnnoDoc
+selectAt mf (w,h) scale (Pt x y) ad = annoTouch ad { adSelected = findHit (Seq.length (adItems ad)-1) }
+  where
+    tol = max 1 (min 16 (ceiling (3 / max 0.01 scale)))
+    probe = (floor x - tol, floor y - tol, 2*tol+1, 2*tol+1)
+    findHit i = case Seq.lookup i (adItems ad) of
+      Nothing -> Nothing
+      Just a
+        | Just box <- annoDeviceBox mf identityA w h a
+        , Just r <- interBox probe box
+        , either (const False) id (cmdsPaintInRect identityA (annoCmds mf a) r) -> Just (i,box)
+        | otherwise -> findHit (i-1)
+
+-- Keep a delta at the original z-order, not a full annotation snapshot.
+changeSelected :: Maybe AnnoFont -> (Int,Int) -> Tool -> (Anno -> Maybe Anno) -> AnnoDoc -> AnnoDoc
+changeSelected mf (w,h) tool f ad = case adSelected ad of
+  Just (i,_) | Just old <- Seq.lookup i (adItems ad) ->
+    let !new = f old
+        !box = new >>= annoDeviceBox mf identityA w h
+        items = case new of
+          Nothing -> Seq.deleteAt i (adItems ad)
+          Just a -> Seq.adjust' (const a) i (adItems ad)
+    in if new == Just old || (isJust new && isNothing box)
+         then annoTouch ad { adDraft = Nothing }
+         else (recordStep (LblAnno tool) (StepChange i old new) ad)
+                { adItems = items, adSelected = fmap (i,) box }
+  _ -> annoTouch ad { adDraft = Nothing }
+
+-- Force transformed paths once so repeated moves cannot retain lazy maps.
+moveAnno :: Pt -> Anno -> Anno
+moveAnno delta = transformAnno (ptAdd delta)
+
+resizeAnno :: Bool -> (Int,Int,Int,Int) -> Anno -> Anno
+resizeAnno grow (x,y,w,h) a =
+  let center = Pt (fromIntegral x + fromIntegral w/2) (fromIntegral y + fromIntegral h/2)
+      factor = if grow then 1.1 else 1/1.1
+      width = anWidth a * factor
+      shift p = ptAdd center (ptScale factor (ptSub p center))
+  in if width < 0.5 || width > 4096 then a
+     else transformAnno shift a { anWidth = width }
+
+transformAnno :: (Pt -> Pt) -> Anno -> Anno
+transformAnno shift a =
+  let points ps = let qs = map shift ps in foldl' (\() q -> q `seq` ()) () qs `seq` qs
+  in a { anShape = case anShape a of
+       SPen ps -> SPen (points ps)
+       SMarker ps -> SMarker (points ps)
+       SLine p q -> SLine (shift p) (shift q)
+       SArrow p q -> SArrow (shift p) (shift q)
+       SRect p q fill -> SRect (shift p) (shift q) fill
+       SEllipse p q fill -> SEllipse (shift p) (shift q) fill
+       SText p txt -> SText (shift p) txt
+       SCounter p n -> SCounter (shift p) n }
+
+-- Two contrasting strokes remain legible on light and dark photographs.
+selectionCmds :: Double -> AnnoDoc -> [Cmd]
+selectionCmds scale ad
+  | not (adOn ad) || isJust (adCrop ad) = []
+  | Just DDrag{drTool=t,drFrom=a,drTo=b} <- adDraft ad, t == TBlur || t == TPixelate = outline a b
+  | Just (_, (x,y,w,h)) <- adSelected ad =
+      let delta = case adDraft ad of
+            Just DDrag{drTool=TMove,drFrom=a,drTo=b} -> ptSub b a
+            _ -> Pt 0 0
+      in outline (ptAdd delta (Pt (fromIntegral x) (fromIntegral y)))
+                 (ptAdd delta (Pt (fromIntegral (x+w)) (fromIntegral (y+h))))
+  | otherwise = []
+  where
+    outline a b = concat [annoCmds Nothing (Anno (-1) (SRect a b False) c (n / max 0.001 scale))
+                         | (c,n) <- [(Rgb 12 22 40,3),(Rgb 118 214 255,1.5)]]
 
 -- | Take the baked annotations (each with its index before the stroke,
 -- ascending) out of @items@, verifying each id defensively.
@@ -1124,7 +1219,8 @@ editUndo cur ad = case Seq.viewl (ehSteps (adUndo ad)) of
         finish mBase items' redoStep clearSrc =
           let !(r', _) = pushEditHist redoStep (adRedo ad)
               !ad' = annoTouch ad
-                       { adItems = items'
+                       { adSelected = Nothing
+                       , adItems = items'
                        , adUndo = u'
                        , adRedo = r'
                        , adStateId = s0
@@ -1136,6 +1232,11 @@ editUndo cur ad = case Seq.viewl (ehSteps (adUndo ad)) of
                        }
           in Right (UndoOutcome ad' mBase lbl)
     in Just $ case kind of
+         StepChange i old new ->
+           let items = case new of
+                 Nothing -> Seq.insertAt i old (adItems ad)
+                 Just _ -> Seq.adjust' (const old) i (adItems ad)
+           in finish Nothing items st False
          StepAnno _ -> case Seq.viewr (adItems ad) of
            rest Seq.:> _ -> finish Nothing rest st False
            Seq.EmptyR    -> Left "annotation history out of sync"
@@ -1158,7 +1259,8 @@ editRedo cur ad = case Seq.viewl (ehSteps (adRedo ad)) of
         finish mBase items' undoStep clearSrc =
           let !(u', dropped) = pushEditHist undoStep (adUndo ad)
               !ad' = annoTouch ad
-                       { adItems = items'
+                       { adSelected = Nothing
+                       , adItems = items'
                        , adUndo = u'
                        , adRedo = r'
                        , adStateId = s1
@@ -1171,6 +1273,11 @@ editRedo cur ad = case Seq.viewl (ehSteps (adRedo ad)) of
                        }
           in Right (UndoOutcome ad' mBase lbl)
     in Just $ case kind of
+         StepChange i _ new ->
+           let items = case new of
+                 Nothing -> Seq.deleteAt i (adItems ad)
+                 Just a -> Seq.adjust' (const a) i (adItems ad)
+           in finish Nothing items st False
          StepAnno a
            | Seq.length (adItems ad) >= maxAnnotations ->
                Left ("A picture holds at most " ++ show maxAnnotations ++ " annotations")
@@ -1231,7 +1338,8 @@ finishUndoWithBase True newBase ad = case Seq.viewl (ehSteps (adUndo ad)) of
           StepRetouch _ _ baked _ -> restoreBaked baked (adItems ad)
           _                       -> adItems ad
         !ad' = annoTouch ad
-                 { adItems = items'
+                 { adSelected = Nothing
+                 , adItems = items'
                  , adUndo = u'
                  , adRedo = r'
                  , adStateId = s0
@@ -1255,7 +1363,8 @@ finishUndoWithBase False newBase ad = case Seq.viewl (ehSteps (adRedo ad)) of
                !(u', dropped) = pushEditHist st (adUndo ad)
                !clearSrc = case kind of { StepTurn {} -> True; _ -> False }
                !ad' = annoTouch ad
-                        { adItems = items'
+                        { adSelected = Nothing
+                       , adItems = items'
                         , adUndo = u'
                         , adRedo = r'
                         , adStateId = s1
@@ -1648,7 +1757,7 @@ cropCmds scale cd =
 -- | Is a layer of work in progress drawn over the picture (a drag, a
 -- message being typed, a crop frame)?
 hasDraftLayer :: AnnoDoc -> Bool
-hasDraftLayer ad = maybe False (const True) (adDraft ad) || maybe False (const True) (adCrop ad)
+hasDraftLayer ad = isJust (adSelected ad) || maybe False (const True) (adDraft ad) || maybe False (const True) (adCrop ad)
 
 -- | Should a brush footprint outline be shown at the hovered picture point?
 hasHoverBrush :: AnnoPrefs -> AnnoDoc -> Bool
@@ -1696,7 +1805,7 @@ hoverPreviewSpec p den msrc ad
 -- or stationary retouch source pin when idle).
 staticDraftLayerCmds :: Maybe AnnoFont -> AnnoPrefs -> Double -> Maybe RetouchSrc -> AnnoDoc -> [Cmd]
 staticDraftLayerCmds mf p scale msrc ad =
-  maybe [] (draftCmds mf p) (adDraft ad)
+  selectionCmds scale ad ++ maybe [] (draftCmds mf p) (adDraft ad)
   ++ [ c | Nothing <- [adDraft ad], Nothing <- [adCrop ad], adOn ad, toolIsRetouch (apTool p)
          , Just (SrcPoint s) <- [msrc], c <- sourceCrosshairCmds scale s ]
   ++ maybe [] (cropCmds scale) (adCrop ad)
@@ -1740,6 +1849,7 @@ retouchPreviewTilesWith mf baseImg den0 crop boxW boxH ad = case adDraft ad of
   Just d@DRetouch{} -> case drROp d of
     OpClone off -> retouchStrokePreviewTiles presented den0 crop boxW boxH (Brush (drRRadius d) retouchHardness) (reverse (drRPts d)) off
     OpHeal  off -> retouchStrokePreviewTiles presented den0 crop boxW boxH (Brush (drRRadius d) retouchHardness) (reverse (drRPts d)) off
+    OpFilter{}  -> []
     OpSpot      -> []
   _ -> []
   where
@@ -2072,6 +2182,7 @@ applyRetouchOnPresented mf baseImg den0 items br0 pts0 op0 = do
       !scOp = case op0 of
         OpClone (dx, dy) -> OpClone (dx / denD, dy / denD)
         OpHeal  (dx, dy) -> OpHeal  (dx / denD, dy / denD)
+        OpFilter pix n   -> OpFilter pix (max 1 (n `div` den))
         OpSpot           -> OpSpot
       !br  = Brush (max 1.0 (brRadius br0 / denD)) (brHardness br0)
       !pts = map scPt pts0
@@ -2098,7 +2209,9 @@ applyRetouchOnPresented mf baseImg den0 items br0 pts0 op0 = do
                     go (min mnX x) (min mnY y) (max mxX x) (max mxY y) qs
               ptsBbox [] = (0, 0, 0, 0)
           -- The stroke's own cap first (the same Left as applyRetouch).
-          checkStrokeBox isHeal br (iw, ih) (ptsBbox pts)
+          case scOp of
+            OpFilter{} -> checkFilterBox wBox
+            _ -> checkStrokeBox isHeal br (iw, ih) (ptsBbox pts)
           let itemsL = toList items
               -- each drawing's box, a pixel wider for glyph phase
               info = [ (i, a, annoDeviceBox mf view iw ih a >>= growBox 1)
@@ -2168,10 +2281,12 @@ applyRetouchOnPresented mf baseImg den0 items br0 pts0 op0 = do
                     Right (bs, as)
               Right (RetouchApplied bs as finalImg (Seq.fromList [ (i, a) | (i, a, _) <- baked ]) cands)
   where
-    interBox (ax, ay, aw, ah) (bx, by, bw, bh) =
-      let !x0 = max ax bx; !y0 = max ay by
-          !x1 = min (ax + aw) (bx + bw); !y1 = min (ay + ah) (by + bh)
-      in if x1 > x0 && y1 > y0 then Just (x0, y0, x1 - x0, y1 - y0) else Nothing
+
+interBox :: (Int,Int,Int,Int) -> (Int,Int,Int,Int) -> Maybe (Int,Int,Int,Int)
+interBox (ax, ay, aw, ah) (bx, by, bw, bh) =
+  let !x0 = max ax bx; !y0 = max ay by
+      !x1 = min (ax + aw) (bx + bw); !y1 = min (ay + ah) (by + bh)
+  in if x1 > x0 && y1 > y0 then Just (x0, y0, x1 - x0, y1 - y0) else Nothing
 
 bsToImage :: Int -> Int -> BS.ByteString -> Image
 bsToImage w h bs =
@@ -2740,6 +2855,8 @@ writableSource f = f == "PNG" || f == "JPEG"
 -- | One clickable (or not) piece of the image edit toolbar.
 data TbItem
   = TbTool !Tool
+  | TbField | TbHue
+  | TbSlot !ColourSlot | TbSwap | TbHex | TbSample | TbPickerClose
   | TbCrop     -- ^ Start a crop (@x@).
   | TbFill
   | TbSwatch !Rgb
@@ -2771,20 +2888,143 @@ data TbItem
 tbInert :: TbItem -> Bool
 tbInert it = it `elem` [TbSep, TbSize, TbAngle, TbCropSize, TbCropLabel]
 
--- Floating palette body, one row below its drag handle. Drawing and
--- picking share the same column spans, including the custom colour well.
-paletteWidth, paletteHeight :: Int
-paletteWidth = 20
-paletteHeight = 10
+-- Cell rectangles shared by the compositor and hit testing. On a short
+-- terminal every control remains available in the single-row variant.
+paletteWidth, paletteHeight, pickerWidth :: Int
+paletteWidth = 10
+paletteHeight = 12
+pickerWidth = 28
 
-paletteRows :: AnnoPrefs -> [[(Int, Int, TbItem, String)]]
-paletteRows p =
-  [ [(0,10,TbTool a,T.unpack (toolFullName a)), (10,10,TbTool b,T.unpack (toolFullName b))]
-  | (a,b) <- [(TPen,TMarker),(TLine,TArrow),(TRect,TEllipse),(TText,TCounter),(TClone,THeal)] ] ++
-  [ [(0,4,TbSizeDown,"-"), (4,12,TbSize,"Size " ++ show (apSize p)), (16,4,TbSizeUp,"+")]
-  , [(2*i,2,TbSwatch c,"") | (i,c) <- zip [0..] palette] ++ [(16,4,TbCustom,"#")]
-  , [(0,10,TbFill,"Fill"), (10,10,TbCrop,"Crop")]
-  , [(0,10,TbUndo,"Undo"), (10,10,TbRedo,"Redo")] ]
+paletteSize :: Int -> Int -> AnnoPrefs -> (Int,Int)
+paletteSize cols rows p =
+  (if isJust (apPicker p) && cols >= 30 then min cols (paletteWidth + pickerWidth) else paletteWidth,
+   if rows >= 22 then 22 else paletteHeight)
+
+slotColour :: AnnoPrefs -> Rgb
+slotColour p | apPicker p == Just Secondary = apSecondary p
+             | otherwise = apColor p
+
+chooseColour :: Rgb -> AnnoPrefs -> AnnoPrefs
+chooseColour c p
+  | apPicker p == Just Secondary = rememberColour c p { apSecondary = c }
+  | otherwise = pickColor c p
+
+rememberColour :: Rgb -> AnnoPrefs -> AnnoPrefs
+rememberColour c p =
+  let !recent = Seq.take 8 (c Seq.<| Seq.filter (/= c) (apRecent p))
+  in p { apRecent = recent }
+
+-- Inspect at most 256 pixels once when opening the picker. Bin nearby
+-- colours together and retain only seven strict RGB values, never the image.
+imageSwatches :: Image -> Seq Rgb
+imageSwatches (Image w h _ pixels)
+  | w <= 0 || h <= 0 || bounds pixels /= (0,w*h*4-1) = Seq.empty
+  | otherwise =
+  let add bins (x,y) =
+        let k = 4 * ((y*h `div` 16)*w + x*w `div` 16)
+            !c@(Rgb r g b) = Rgb (unsafeAt pixels k) (unsafeAt pixels (k+1)) (unsafeAt pixels (k+2))
+            key = sum [fromIntegral (v `div` 32) * n | (v,n) <- [(r,64),(g,8),(b,1)]]
+        in if unsafeAt pixels (k+3) == 0 then bins
+           else IM.insertWith (\_ (n,col) -> let !m = n+1 in (m,col)) key (1::Int,c) bins
+      counts = foldl' add IM.empty [(x,y) | x <- [0..15], y <- [0..15]]
+      -- Prefer frequent colours, then reward distance from previous
+      -- choices so a mostly blue sky can still offer a yellow star.
+      distance (Rgb r g b) (Rgb x y z) =
+        let sq a d = let v = fromIntegral a - fromIntegral d :: Double in v*v
+        in sq r x + sq g y + sq b z
+      choose 0 _ = []
+      choose _ [] = []
+      choose n candidates =
+        let score (freq,dist,_) = dist * sqrt (fromIntegral freq)
+            (_,_,best) = foldl1 (\a b -> if score a >= score b then a else b) candidates
+            rest = [(freq,min dist (distance c best),c) | (freq,dist,c) <- candidates, c /= best]
+        in best : choose (n-1) rest
+      brightness (Rgb r g b) = sum (map fromIntegral [r,g,b]) :: Int
+      colours = choose (7::Int) [(freq,200000,c) | (freq,c) <- IM.elems counts]
+  in Seq.fromList (sortOn brightness colours)
+
+-- Normalised hue, saturation and value for the two selection rings.
+colourHSV :: Rgb -> (Double,Double,Double)
+colourHSV (Rgb r g b) =
+  let (a,d,e) = (fromIntegral r,fromIntegral g,fromIntegral b) :: (Double,Double,Double)
+      hi = max a (max d e)
+      lo = min a (min d e)
+      hue | hi == lo = 0
+          | a == hi = (d-e)/(hi-lo)
+          | d == hi = 2+(e-a)/(hi-lo)
+          | otherwise = 4+(a-d)/(hi-lo)
+  in ((if hue < 0 then hue+6 else hue)/6, if hi == 0 then 0 else (hi-lo)/hi, hi/255)
+
+spectrumColour :: TbItem -> Rgb -> Double -> Double -> Rgb
+spectrumColour item c u v =
+  let (hue,_,_) = colourHSV c
+      (h,sat,val) = if item == TbHue then (6*u,1,1) else (6*hue,u,1-v)
+      channel n = let z = n+h
+                      k = z-6*fromIntegral (floor (z/6) :: Int)
+                  in round (255*val*(1-sat*max 0 (min 1 (min k (4-k)))))
+  in Rgb (channel 5) (channel 3) (channel 1)
+
+paletteCells :: Int -> Int -> AnnoPrefs -> [(Int,Int,Int,Int,TbItem,String)]
+paletteCells cols rows p =
+  let dy = if rows == paletteHeight then 1 else 2
+      pair row a b = [(0,row,5,dy,a,""),(5,row,5,dy,b,"")]
+      y = 1+7*dy
+      base = [(0,0,7,1,TbSep,""),(7,0,3,1,TbDone,"x")]
+          ++ concat [pair (1+i*dy) (TbTool a) (TbTool b) | (i,(a,b)) <- zip [0..]
+              [(TPen,TMarker),(TLine,TArrow),(TRect,TEllipse),(TText,TCounter),(TClone,THeal),
+               (TMove,TEraser),(TBlur,TPixelate)]]
+          ++ [(0,y,3,1,TbSizeDown,"-"),(3,y,4,1,TbSize,show (apSize p)),(7,y,3,1,TbSizeUp,"+"),
+              (0,y+1,4,dy,TbSlot Primary,""),(4,y+1,3,dy,TbSlot Secondary,""),(7,y+1,3,dy,TbSwap,"")]
+          ++ pair (y+1+dy) TbFill TbCrop ++ pair (y+1+2*dy) TbUndo TbRedo
+      -- The detached colour card leaves one column between it and the
+      -- tools, then one column of padding either side of its contents.
+      left = paletteWidth + 2
+      width = cols-left-1
+      title i txt = (left,i,width,1,TbSep,txt)
+      chips i cs = [(left+j*width `div` n,i,(j+1)*width `div` n-j*width `div` n,dy,TbSwatch c,"")
+                   | let n = length cs, (j,c) <- zip [0..] cs]
+      c0@(Rgb r g b) = slotColour p
+      tint n = let mix v = fromIntegral (((100-abs n)*fromIntegral v + max 0 n*255) `div` (100::Int))
+               in Rgb (mix r) (mix g) (mix b)
+      shades = map tint [85,50,0,-35,-65] ++ [Rgb (255-r) (255-g) (255-b),contrastOn c0]
+      recent = take 7 (toList (apRecent p) ++ filter (`notElem` apRecent p) palette)
+      fieldH = if dy == 2 then 6 else 3
+      hueY = dy+fieldH
+      hexY = hueY+dy
+      first = hexY+dy
+      group i label cs =
+        let row = first+i*(dy+1)
+        in title row label : chips (row+1) cs
+      heading = if apPicker p == Just Secondary then "Secondary colour" else "Primary colour"
+      extra = [(left,0,width-3,dy,TbSep,heading),(cols-4,0,4,dy,TbPickerClose,""),
+               (left,dy,width,fieldH,TbField,""),(left,hueY,width,dy,TbHue,""),
+               (left,hexY,width-5,dy,TbHex,map toUpper (T.unpack (rgbHex c0))),
+               (cols-6,hexY,5,dy,TbSample,"")]
+           ++ group 0 "From this image" (toList (apSamples p))
+           ++ group 1 "Shades & contrast" shades
+           ++ group 2 "Recent & quick colours" recent
+  in base ++ if cols > paletteWidth then extra else []
+
+-- Absolute pixels within the overlay, frontmost first. The primary well
+-- overlaps the secondary, and the colour chips divide the row evenly
+-- even when the column count isn't a multiple of seven.
+paletteRects :: Int -> Int -> Int -> Int -> AnnoPrefs -> [(Int,Int,Int,Int,TbItem,String)]
+paletteRects cols rows cw ch p = map place cells
+  where
+    cells = paletteCells cols rows p
+    place (c,r,n,m,it,label) =
+      let x = c*cw; y = r*ch; w = n*cw; h = m*ch
+          side = min (4*cw) (max 1 (h*4 `div` 5))
+          rect = case it of
+            TbSlot Primary -> (cw `div` 2,y,side,side)
+            TbSlot Secondary -> (6*cw-side,y+h-side,side,side)
+            TbSwatch _ ->
+              let xs = [a | (a,b,_,_,TbSwatch _,_) <- cells, b == r]
+                  edge j = 12*cw + j*((cols-13)*cw) `div` length xs
+                  i = length (filter (<c) xs)
+              in (edge i,y,edge (i+1)-edge i,h)
+            _ -> (x,y,w,h)
+      in case rect of (a,b,d,e) -> (a,b,d,e,it,label)
 
 -- | A laid-out item: column (from the bar's left), width in cells, item,
 -- label, and the index of the label's mnemonic letter, if it has one.
@@ -2849,7 +3089,7 @@ mainBar :: AnnoPrefs -> Int -> Int -> [TbCell]
 mainBar p width lvl =
   let longTools = lvl == 0
       mnOf lbl k = findIndex ((== k) . toLower) lbl
-      drawTools = [ t | t <- allTools, not (toolIsRetouch t) ]
+      drawTools = [TPen .. TCounter]
       retTools  = [ t | t <- allTools, toolIsRetouch t ]
       fmtGroup ts trailLast =
         let n = length ts

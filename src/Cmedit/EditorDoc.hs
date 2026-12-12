@@ -51,7 +51,7 @@ import Cmedit.Image (Image(..), ImgMode(..), maxDim, maxPixels, renderImage, ren
 import Cmedit.ImageEdit
   ( AnnoDoc(..), AnnoPrefs(..), AnnoFont, FontState(..), Draft(..), Shape(..), Anno(..), Tool(..), SaveFmt(..)
   , BaseImg(..), CropDraft(..), RetouchSrc(..), StepLabel(..), UndoOutcome(..), UndoWork(..)
-  , annoTouch, annoTouchHover, annoPinned, annoBaseFixed, annoEdited, annoCommit, annoMarkSaved, annoDirty, annoItemsKey
+  , changeSelected, selectAt, moveAnno, annoTouch, annoTouchHover, annoPinned, annoBaseFixed, annoEdited, annoCommit, annoMarkSaved, annoDirty, annoItemsKey
   , savedKey, nextCounter, editUndo, editRedo, editUndoNeedsJob, editRedoNeedsJob, finishUndoWithBase
   , canRedo, cropCommitted, resizeCommitted, turnCommitted, turnCommittedFrames
   , RetouchApplied(..), retouchCommittedBakedFlag, applyPatchToBase, stepLabelText, turnName
@@ -63,9 +63,9 @@ import Cmedit.ImageEdit
   , dragStep, dragStepRetouch, finishDrag, toolWidth, maxAnnotations, maxTextChars, saveFmtForPath, saveFmtName
   , annoNeedsFont )
 import Cmedit.ImageCrop (Frame(..), cropOutSize, showDeci)
-import Cmedit.ImageRetouch (Brush(..), Patch(..), patchEmpty, maxHealPixels, maxRetouchPixels)
+import Cmedit.ImageRetouch (RegionFilter(..), RetouchOp(..), Brush(..), Patch(..), patchEmpty, maxHealPixels, maxRetouchPixels)
 import Cmedit.ImageTransform (Turn(..), TransformOp(..), fitAspect, scalePercent, maxUpscaleFactor, maxDownscaleFactor)
-import Cmedit.Geom (Rect(..), Pt(..), rectW, rectH)
+import Cmedit.Geom (ptSub, Rect(..), Pt(..), rectW, rectH)
 import Cmedit.PageStrip (StripGeom(..), Piece(..), TileKey(..), TileBits(..), HlRect(..))
 import qualified Cmedit.PageStrip as St
 import qualified Data.Map.Strict as M
@@ -1844,7 +1844,7 @@ toggleImageEdit ed = case activeAnno ed of
 leaveImageEdit :: Editor -> Editor
 leaveImageEdit ed0 = case activeAnno ed of
   Just ad | adOn ad ->
-    let ed1 = refreshImage (modAnno (\a -> annoTouch a { adOn = False, adDraft = Nothing, adCrop = Nothing, adPickSrc = False, adHover = Nothing }) ed)
+    let ed1 = refreshImage (modAnno (\a -> annoTouch a { adOn = False, adSelected = Nothing, adDraft = Nothing, adCrop = Nothing, adPickSrc = False, adHover = Nothing }) ed)
     in ed1 { edStatus = if annoEdited ad
                           then "Edits kept \x2014 Ctrl+S saves the picture, Ctrl+C copies it, E edits more"
                           else "" }
@@ -1887,7 +1887,8 @@ setAnnoPrefs p ed =
              | otherwise = (a1, False)
            a3 = if hoverChanged then annoTouchHover a2 else a2
            touch = isJust (adDraft a3) || (retouchSwitched && isJust (retouchSourcePin a3))
-       in if touch then annoTouch a3 else a3)
+       in if toolChanged && isJust (adSelected a3) then annoTouch a3 { adSelected = Nothing }
+          else if touch then annoTouch a3 else a3)
      ed { edAnnoPrefs = p }
 
 -- | Set the Clone/Heal sample source at @pt@ (full-resolution source pixels).
@@ -1951,6 +1952,20 @@ annoPress pt scale snap ed0 = case (edImage ed, activeAnno ed) of
         in if edHoverSeen ed1 && toolHasBrush (apTool (edAnnoPrefs ed1))
              then setAnnoHover pt ed1
              else ed1
+    | apTool p == TMove || apTool p == TEraser ->
+        let mf = fontOf (edAnnoFont ed)
+            dims = imageDims idoc
+            chosen = selectAt mf dims scale pt ad
+            put a = modAnno (const a) ed
+        in case adSelected chosen of
+          Nothing -> (put chosen) { edStatus = "Click a drawing to select it" }
+          Just _ | apTool p == TEraser ->
+            (put (changeSelected mf dims TEraser (const Nothing) chosen)) { edStatus = "Drawing erased" }
+          Just (i,_) ->
+            let colour = anColor (Seq.index (adItems chosen) i)
+            in (put chosen { adDraft = Just (DDrag TMove pt pt [] 0 scale False) })
+                 { edAnnoPrefs = p { apColor = colour }
+                 , edStatus = "Drag to move, colour to restyle, J duplicates, Delete removes" }
     | toolIsRetouch (apTool p) ->
         if refineComing idoc
           then ed { edStatus = "The full-size picture is still being read \x2014 try again in a moment" }
@@ -2003,6 +2018,19 @@ annoDragTo pt snap ed = case (edImage ed, activeAnno ed) of
 -- an in-flight retouch job.
 annoRelease :: Pt -> Bool -> Editor -> (Editor, [Effect])
 annoRelease pt snap ed = case (edImage ed, activeAnno ed) of
+  (Just idoc, Just ad) | Just DDrag{drTool=t, drFrom=a@(Pt x y)} <- adDraft ad
+                      , t == TBlur || t == TPixelate ->
+    let Pt x1 y1 = pt
+        clean = annoCancelDraft ed
+        n = apSize (edAnnoPrefs ed)
+        mode = if t == TPixelate then Pixelate else BoxBlur
+        req = edImageReq ed + 1
+        lbl = LblAnno t
+        rr = RetouchReq req (idEpoch idoc) (Brush 1 1) [a,pt] (OpFilter mode n) lbl (adSrc ad)
+    in if refineComing idoc then noEff clean { edStatus = "Wait for the full-size image" }
+       else if abs (x1-x) < 1 || abs (y1-y) < 1 then noEff clean { edStatus = "Drag a rectangle to filter" }
+       else (clean { edImageBusy = Just (ImageBusy req (retouchBusyNote lbl 0))
+                   , edImageReq = req, edRetouchBusy = Just rr }, [EffRetouchImage rr])
   (_, Just ad) | Just d@DDrag{} <- adDraft ad -> noEff (finishDraft (dragStep pt snap d) ed)
   (Just idoc, Just ad) | Just d@DRetouch{} <- adDraft ad ->
     let !(d', _) = dragStepRetouch (imgW (idImage idoc), imgH (idImage idoc)) (idDen idoc) pt d
@@ -2011,7 +2039,10 @@ annoRelease pt snap ed = case (edImage ed, activeAnno ed) of
 
 retouchBusyNote :: StepLabel -> Int -> Text
 retouchBusyNote lbl nQueued =
-  let verb = if lbl == LblClone then "Cloning\x2026" else "Healing\x2026"
+  let verb = case lbl of
+        LblClone -> "Cloning\x2026"
+        LblHeal -> "Healing\x2026"
+        _ -> "Applying " <> stepLabelText lbl <> "\x2026"
       qTxt = if nQueued > 0 then " (" <> T.pack (show nQueued) <> " queued)" else ""
   in verb <> qTxt <> " Esc cancels"
 
@@ -2097,7 +2128,7 @@ retouchResult rr res ed0
   in case (res, edImage ed) of
        (Left err, _) ->
          noEff ed { edRetouchQueue = Seq.empty
-                  , edStatus = T.pack ("Could not " ++ (if rtLabel rr == LblClone then "clone" else "heal") ++ ": " ++ err) }
+                  , edStatus = T.pack ("Could not " ++ T.unpack (T.toLower (stepLabelText (rtLabel rr))) ++ ": " ++ err) }
        (Right (RetouchApplied beforeP afterP patchedImg baked _), Just idoc)
          | isNothing (idVec idoc), idEpoch idoc == rtEpoch rr ->
          if all patchEmpty afterP && Seq.null baked
@@ -2158,6 +2189,9 @@ annoCommitText ed = case activeAnno ed >>= adDraft of
   _              -> ed
 
 finishDraft :: Draft -> Editor -> Editor
+finishDraft DDrag{drTool=TMove,drFrom=a,drTo=b} ed
+  | a == b = annoCancelDraft ed
+  | otherwise = editSelected TMove (Just . moveAnno (ptSub b a)) ed
 finishDraft d ed =
   let p = edAnnoPrefs ed
       tool = case d of
@@ -2168,6 +2202,24 @@ finishDraft d ed =
   in case finishDrag p d of
        Just sh -> commitShape sh (toolWidth p tool) ed1
        Nothing -> ed1
+
+editSelected :: Tool -> (Anno -> Maybe Anno) -> Editor -> Editor
+editSelected tool f ed = case edImage ed of
+  Just idoc -> modAnno (changeSelected (fontOf (edAnnoFont ed)) (imageDims idoc) tool f) ed
+  _ -> ed
+
+duplicateSelected :: Editor -> Editor
+duplicateSelected ed = case activeAnno ed of
+  Just ad | Just (i,(x,y,w,h)) <- adSelected ad, Just a <- Seq.lookup i (adItems ad)
+          , Just idoc <- edImage ed ->
+    let (iw,ih) = imageDims idoc
+        offset pos size limit = fromIntegral (if pos+size+8 <= limit then 8 else negate (min 8 pos))
+        delta = Pt (offset x w iw) (offset y h ih)
+        copy = moveAnno delta a
+    in case annoCommit (anShape copy) (anColor a) (anWidth a) ad of
+      Just ad' -> modAnno (const ad') ed
+      Nothing -> ed { edStatus = "Annotation limit reached" }
+  _ -> ed
 
 commitShape :: Shape -> Double -> Editor -> Editor
 commitShape sh w ed = case activeAnno ed of
@@ -2190,7 +2242,9 @@ commitShape sh w ed = case activeAnno ed of
 editSettle :: Editor -> Editor
 editSettle ed0 =
   let ed1 = clearAnnoHover (annoCommitText ed0)
-      ed = modAnno (\a -> if adPickSrc a then annoTouch a { adPickSrc = False } else a) ed1
+      ed = modAnno (\a -> if adPickSrc a || isJust (adSelected a)
+                             then annoTouch a { adPickSrc = False, adSelected = Nothing }
+                             else a) ed1
   in case activeAnno ed of
        Just ad | Just DDrag{} <- adDraft ad    -> annoCancelDraft ed
                | Just DRetouch{} <- adDraft ad -> annoCancelDraft ed
@@ -2264,7 +2318,7 @@ annoRedoAct ed = case edImage ed of
 applyUndoOutcome :: Bool -> ImageDoc -> AnnoDoc -> Maybe BaseImg -> StepLabel -> Editor -> Editor
 applyUndoOutcome isUndo idoc ad' mb lbl ed =
   let keepZoom = case mb of
-        Just b  -> biFull b == idFull idoc && lbl `elem` [LblClone, LblHeal]
+        Just b  -> biFull b == idFull idoc && lbl `elem` [LblClone, LblHeal, LblAnno TBlur, LblAnno TPixelate]
         Nothing -> True
       ed1 = case mb of
         Nothing -> installEdit ad' Nothing ed
@@ -2529,7 +2583,7 @@ cropHint =
 cropBegin :: Editor -> Editor
 cropBegin ed0 = case edImage ed of
   Just idoc | isNothing (idVec idoc), editingImage ed, isNothing (adCrop (idAnno idoc)) ->
-    (modAnno (\a -> annoTouch a { adCrop = Just (cropStart (imageDims idoc)), adDraft = Nothing, adPickSrc = False, adHover = Nothing }) ed)
+    (modAnno (\a -> annoTouch a { adSelected = Nothing, adCrop = Just (cropStart (imageDims idoc)), adDraft = Nothing, adPickSrc = False, adHover = Nothing }) ed)
       { edStatus = cropHint }
   _ -> ed
   where ed = annoCommitText ed0

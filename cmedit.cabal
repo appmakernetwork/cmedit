@@ -16,6 +16,7 @@ category:           Editor
 build-type:         Simple
 extra-source-files: README.md
                     LICENSE
+                    artwork/workshop.py
 
 common warnings
     ghc-options: -Wall -Wno-unused-imports -Wno-name-shadowing
@@ -168,6 +169,7 @@ library
                       Cmedit.DocModel
                       Cmedit.XmlNs
                       Cmedit.ChromeGfx
+                      Cmedit.Workshop
                       Cmedit.TextOverlay
                       Cmedit.TextShape
                       Cmedit.TextStrip

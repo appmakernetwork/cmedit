@@ -61,7 +61,6 @@ import Cmedit.ChromeGfx
   , buildHScrollSpec, buildHintBarSpec, buildMenuBarSpec, buildStatusBarSpec
   , buildTextCtxMenuSpec, buildVScrollSpec, renderChromeKey
   , renderCompletePopup, renderTools )
-import Cmedit.ConfigFile (ThemeName)
 import Cmedit.ImageEdit (AnnoPrefs)
 import Cmedit.DirOverlay (termRGB)
 import Cmedit.Editor
@@ -112,7 +111,7 @@ data GuiTextKey
 data GuiPopupKey
   = GpkMenu     !MenuSpec
   | GpkComplete !CompletePopupSpec
-  | GpkTools !ThemeName !AnnoPrefs
+  | GpkTools !Int !Int !AnnoPrefs
   deriving (Eq)
 
 -- | Bounded host-side glyph/chrome/backdrop caches plus persistent RGBA
@@ -386,7 +385,7 @@ renderGuiSurfaceIO gs0 faces ed scr curRgb (!winW, !winH)
           curPopupEntry = if not (textOverlayActive ed)
             then do
               (r,c,w,h) <- toolsBox ed
-              pure ((c*cw,r*ch,w*cw,h*ch), GpkTools tn (edAnnoPrefs ed))
+              pure ((c*cw,r*ch,w*cw,h*ch), GpkTools w h (edAnnoPrefs ed))
             else
               let mCtx  = buildTextCtxMenuSpec ed (cw, ch) pal termBg
                   mDrop = buildDropdownMenuSpec ed (cw, ch) pal termBg
@@ -506,8 +505,8 @@ renderGuiSurfaceIO gs0 faces ed scr curRgb (!winW, !winH)
               (!fine2, !bd1, popupDraw) = case (needsPopupPaint, curPopupEntry) of
                 (True, Just (pRect, GpkMenu ms)) ->
                   renderMenuPop fine1 (gsMenuBackdrop gs0) pRect ms
-                (True, Just (pRect, GpkTools theme prefs)) ->
-                  (fine1, gsMenuBackdrop gs0, fmap (pRect,) (renderTools theme cw ch prefs))
+                (True, Just (pRect, GpkTools cols rows prefs)) ->
+                  (fine1, gsMenuBackdrop gs0, fmap (pRect,) (renderTools cols rows cw ch prefs))
                 (True, Just (pRect, GpkComplete cs)) ->
                   let (!mfc', mRgba) = renderCompletePopup fine1 cs
                   in (mfc', gsMenuBackdrop gs0, fmap (\bs -> (pRect, bs)) mRgba)

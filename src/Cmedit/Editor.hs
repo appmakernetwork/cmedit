@@ -772,8 +772,10 @@ import qualified Cmedit.Csv as Csv
 import Cmedit.About (aboutCanvasH, aboutCanvasMinW, aboutTotalFrames)
 import Cmedit.Clipboard (CopyOutcome(..))
 import Cmedit.ImageEdit
-  ( AnnoDoc(..), AnnoPrefs(..), Draft(..), Tool(..), TbItem(..), CropDraft(..), RetouchSrc(..), RetouchApplied(..)
-  , toolForKey, toolIsRetouch, toolHasBrush, paletteRows, paletteWidth, palette, pickColor, cycleColor
+  ( Anno(..), AnnoDoc(..), AnnoPrefs(..), Draft(..), Tool(..), TbItem(..), CropDraft(..), RetouchSrc(..), RetouchApplied(..)
+  , toolForKey, toolIsRetouch, toolHasBrush, toolName, toolKey, palette, pickColor, cycleColor
+  , paletteRects, paletteWidth, ColourSlot(..), chooseColour, slotColour, colourHSV, spectrumColour
+  , resizeAnno, imageSwatches, sampleCompositedRgb, fontOf
   , CropDrag(..), stepSize, colorName, rgbHex, parseHexColor, toolbarHit, maxTextChars, cropKey, cropBarOf
   , cropGrab, cropHandleTol, cropPending, annoTouch, annoTouchHover, canUndo, canRedo, nextUndoLabel, nextRedoLabel )
 import Cmedit.ImageCrop (Handle(..))
@@ -897,13 +899,19 @@ handleImageEditKey key idoc ed = case adDraft (idAnno idoc) of
     _ -> noEff ed
   _ -> case key of
     KMouse me -> handleImageEditMouse me idoc ed
+    KEsc | apSampling p -> noEff (setAnnoPrefs p { apSampling = False } ed)
+    KEsc | isJust (apPicker p), not (editDragging ed) -> noEff (closeColours ed)
+    KChar c | toLower c == 'w' -> noEff (swapColours ed)
+    KDelete _ | selected -> noEff (editSelected TEraser (const Nothing) ed)
+    KChar 'j' | selected -> noEff (duplicateSelected ed)
+    KEsc | selected -> noEff (modAnno (\a -> annoTouch a { adSelected = Nothing, adDraft = Nothing }) ed)
     KTab | not (editDragging ed) ->
-      let e = clearAnnoHover ed { edToolsVisible = not (edToolsVisible ed) }
+      let e = closeColours (clearAnnoHover ed) { edToolsVisible = not (edToolsVisible ed) }
       in if edToolsVisible e && isNothing (toolsBox e)
            then noEff ed { edStatus = "Tools need a larger image viewport" }
            else noEff e
     KChar c | toLower c == cropKey -> noEff (cropBegin ed)
-    KChar c | Just t <- toolForKey c -> pickTool t
+    KChar c | Just t <- toolForKey c -> toolbarItemClick (TbTool t) (closeColours ed)
     KChar 'g' -> noEff (armPickSource ed)
     KChar 'G' -> noEff (armPickSource ed)
     KBackspace
@@ -912,10 +920,10 @@ handleImageEditKey key idoc ed = case adDraft (idAnno idoc) of
       | otherwise -> noEff ed
     KChar 'f' -> toggleFill
     KChar 'F' -> toggleFill
-    KChar 'c' -> colour (cycleColor 1 p)
-    KChar 'C' -> colour (cycleColor (-1) p)
-    KChar d | d >= '1' && d <= '8' -> colour (pickColor (palette !! (fromEnum d - fromEnum '1')) p)
-    KChar '9' | Just c <- apCustom p -> colour (pickColor c p)
+    KChar 'c' -> colour (apColor (cycleColor 1 p { apColor = slotColour p }))
+    KChar 'C' -> colour (apColor (cycleColor (-1) p { apColor = slotColour p }))
+    KChar d | d >= '1' && d <= '8' -> colour (palette !! (fromEnum d - fromEnum '1'))
+    KChar '9' | Just c <- apCustom p -> colour c
     KChar '#' -> noEff (openAnnoColor ed)
     KChar '[' -> size (-1)
     KChar ']' -> size 1
@@ -937,14 +945,9 @@ handleImageEditKey key idoc ed = case adDraft (idAnno idoc) of
     _ -> noEff ed
   where
     p = edAnnoPrefs ed
-    pickTool t =
-      let ed1 = setAnnoPrefs p { apTool = t } ed
-          ed2 = if not (toolIsRetouch t) && adPickSrc (idAnno idoc)
-                  then modAnno (\a -> annoTouch a { adPickSrc = False }) ed1
-                  else ed1
-      in noEff ed2 { edStatus = toolHelp (adSrc (idAnno idoc)) t }
+    selected = isJust (adSelected (idAnno idoc)) && not (editDragging ed)
     toggleFill = noEff (annoRestyle (fillToggled p) ed)
-    colour p' = noEff (annoRestyle p' ed)
+    colour c = noEff (annoRestyle (chooseColour c p) ed)
     size d = noEff (annoStepSize d ed)
 
 -- | What a paste adds to a message being typed: at most @room@ characters,
@@ -963,6 +966,9 @@ messageChar c = c >= ' ' && c /= '\DEL' && not (c >= '\x80' && c < '\xa0')
 -- | Step the brush/stroke size along the accelerating ladder ('stepSize') and
 -- show the size in picture pixels on the status bar (even when clamped).
 annoStepSize :: Int -> Editor -> Editor
+annoStepSize d ed
+  | Just (_,box) <- activeAnno ed >>= adSelected =
+      (editSelected TMove (Just . resizeAnno (d>0) box) ed) { edStatus = "Resized drawing" }
 annoStepSize d ed =
   let p' = stepSize d (edAnnoPrefs ed)
   in (setAnnoPrefs p' ed) { edStatus = T.pack ("Size " ++ show (apSize p') ++ " px") }
@@ -975,8 +981,13 @@ annoRestyle p' ed =
       msg | apFill p' /= apFill p = if apFill p' then "Boxes and ovals are filled"
                                                  else "Boxes and ovals are outlined"
           | apSize p' /= apSize p = T.pack ("Size " ++ show (apSize p') ++ " px")
+          | apSecondary p /= apSecondary p', apColor p == apColor p' = "Secondary: " <> colorName (apSecondary p')
           | otherwise             = "Colour: " <> colorName (apColor p')
-  in (setAnnoPrefs p' ed) { edStatus = msg }
+      e = setAnnoPrefs p' ed
+      e' | apColor p /= apColor p', isJust (activeAnno ed >>= adSelected) =
+             editSelected TMove (\a -> Just a { anColor = apColor p' }) e
+         | otherwise = e
+  in e' { edStatus = msg }
 
 fillToggled :: AnnoPrefs -> AnnoPrefs
 fillToggled p = p { apFill = not (apFill p) }
@@ -984,6 +995,10 @@ fillToggled p = p { apFill = not (apFill p) }
 -- | What a tool does, for the status line when it is picked.
 toolHelp :: Maybe RetouchSrc -> Tool -> Text
 toolHelp msrc t = case t of
+  TMove -> "Move: drag a drawing, J duplicates, Delete removes"
+  TEraser -> "Eraser: click a drawing to remove it"
+  TBlur -> "Blur: drag a rectangle, [ ] adjusts radius"
+  TPixelate -> "Pixelate: drag a rectangle, [ ] adjusts block size"
   TPen     -> "Pen \x2014 drag to draw freehand"
   TMarker  -> "Marker \x2014 drag across what to highlight"
   TLine    -> "Line \x2014 drag from end to end; Ctrl or Shift keeps it to 45\x00B0"
@@ -1001,7 +1016,34 @@ toolHelp msrc t = case t of
 
 -- | The custom-colour dialog, seeded with the current colour.
 openAnnoColor :: Editor -> Editor
-openAnnoColor ed = openDialog (mkAnnoColor (rgbHex (apColor (edAnnoPrefs ed)))) ed
+openAnnoColor ed = openDialog (mkAnnoColor (rgbHex (slotColour (edAnnoPrefs ed)))) ed
+
+closeColours :: Editor -> Editor
+closeColours ed = ed { edAnnoPrefs = (edAnnoPrefs ed) { apPicker = Nothing, apSampling = False, apSamples = Seq.empty } }
+
+swapColours :: Editor -> Editor
+swapColours ed =
+  let p = edAnnoPrefs ed
+  in annoRestyle (pickColor (apSecondary p) p { apSecondary = apColor p }) ed
+
+paletteClick :: TbItem -> Editor -> (Editor,[Effect])
+paletteClick it ed = case it of
+  TbSlot slot | apPicker p == Just slot -> noEff (closeColours ed)
+              | Just doc <- edImage ed ->
+                  let !cs = imageSwatches (idImage doc)
+                      e = ed { edAnnoPrefs = p { apPicker = Just slot, apSamples = cs } }
+                  in case toolsBox e of
+                    Just (_,_,w,_) | w > paletteWidth -> noEff e
+                    _ -> noEff (openAnnoColor e)
+  TbSwap -> noEff (swapColours ed)
+  TbPickerClose -> noEff (closeColours ed)
+  TbHex -> noEff (openAnnoColor ed)
+  TbSample -> noEff ed { edAnnoPrefs = p { apSampling = True }, edStatus = "Click the picture to sample a colour, Esc cancels" }
+  TbSwatch c -> noEff (annoRestyle (chooseColour c p) ed)
+  TbSep -> noEff ed
+  TbSize -> noEff ed
+  _ -> toolbarItemClick it (closeColours ed)
+  where p = edAnnoPrefs ed
 
 -- | The mouse in image edit mode: the toolbar row, the wheel (plain wheel
 -- adjusts brush/stroke size, Ctrl+wheel zooms anchored at the pointer; in crop
@@ -1020,6 +1062,10 @@ handleImageEditMouse me idoc ed
       if meButton me == MBLeft then noEff (dragTo ed) else releaseAt ed
   | dragging, not (mePressed me) = releaseAt ed
   | dragging = noEff ed      -- another button pressed mid-drag
+  | apSampling (edAnnoPrefs ed), pressL, onPicture, inArea =
+      let c = sampleCompositedRgb (fontOf (edAnnoFont ed)) (idImage idoc) (idDen idoc) (toList (adItems ad)) pt
+      in noEff (annoRestyle (chooseColour c (edAnnoPrefs ed) { apSampling = False }) ed)
+  | apSampling (edAnnoPrefs ed) = noEff ed
   | Just tr <- loToolRow lo, meRow me == tr =
       let ed' = clearAnnoHover ed
       in if pressL then toolbarClick (meCol me - loTextLeft lo) ed'
@@ -1065,7 +1111,8 @@ handleImageEditMouse me idoc ed
                          else ed1
              in noEff ed2
         else noEff (clearAnnoHover ed)
-  | pressL = if inArea && onPicture then noEff (annoPress pt scale snap ed) else noEff (clearAnnoHover ed)
+  | pressL, inArea, onPicture = noEff (annoPress pt scale snap (closeColours ed))
+  | pressL = noEff (clearAnnoHover ed)
   -- Pointer motion with no button held: preview the brush footprint on brush tools.
   | hoverMotion =
       if inArea && onPicture && not croppingNow && not (adPickSrc ad) && toolHasBrush (apTool (edAnnoPrefs ed))
@@ -1140,7 +1187,7 @@ handleRetouchBusyMouse me idoc ed
 toolbarClick :: Int -> Editor -> (Editor, [Effect])
 toolbarClick x ed = case toolbarHit (loTextWidth (computeLayout ed)) p (activeAnno ed >>= cropBarOf) x of
   Nothing -> noEff ed
-  Just it -> toolbarItemClick it ed
+  Just it -> toolbarItemClick it (closeColours ed)
   where p = edAnnoPrefs ed
 
 toolbarItemClick :: TbItem -> Editor -> (Editor, [Effect])
@@ -2395,6 +2442,7 @@ update k ed0 | isJust (edImageBusy ed0) =
   in case k of
     KEsc         -> imageOutCancel ed
     KFocus False -> noEff (clearAnnoHover ed)
+    KMouse me | not (editDragging ed), isJust (toolsAt ed (meRow me) (meCol me)) -> noEff ed
     KMouse me | isRetouchBusy ed, editCanvasLive ed, toolIsRetouch (apTool (edAnnoPrefs ed))
               , Just idoc <- edImage ed, isNothing (idVec idoc)
               , not (meButton me `elem` [MBWheelUp, MBWheelDown, MBRight]) ->
@@ -2441,8 +2489,10 @@ update key ed0 =
       opened     = [ EffStatFile p | menuOpened, Just p <- [edPath ed'] ]
                      ++ [ EffListSessions | menuOpened
                                           , isFileMenu (msMenuIx (edMenu ed')) ]
-      result | menuOpened = ed' { edPickerOrigin = edFocus ed }
-             | otherwise = ed'
+      next = if menuOpened then ed' { edPickerOrigin = edFocus ed } else ed'
+      result | isJust (apPicker (edAnnoPrefs next))
+             , not (editingImage next) || cropping next || edPath ed /= edPath next = closeColours next
+             | otherwise = next
   in if isJust (edSaving ed) && any saveConflict effs
        then noEff ed { edStatus = "Wait for Save All to finish" }
        else (result, effs ++ opened)
@@ -2476,18 +2526,64 @@ enforceAnnoHover ed = case activeAnno ed of
     -> clearAnnoHover ed
   _ -> ed
 
+-- Resolve SGR pixel reports and ordinary cell-centre clicks identically
+-- for both the initial press and subsequent motion outside the card.
+toolPointer :: Editor -> MouseEvent -> Int -> Int -> (Int,Int)
+toolPointer ed me r c =
+  let (cw,ch) = cellPxKey ed
+  in case mePx me of
+       Just (a,b) -> (a-c*cw,b-r*ch)
+       Nothing -> ((meCol me-c)*cw+cw `div` 2,(meRow me-r)*ch+ch `div` 2)
+
+-- Preview the colour in the wells and picker. Only release enters a recent
+-- colour or recolours an annotation, so one gesture has one undo step.
+colourDrag :: Bool -> MouseEvent -> TbItem -> AnnoPrefs -> Editor -> (Editor,[Effect])
+colourDrag preview me it original ed
+  | Just (r,c,cols,rows) <- toolsBox ed
+  , let (cw,ch) = cellPxKey ed
+  , (x,y,w,h,_,_) : _ <- [z | z@(_,_,_,_,key,_) <- paletteRects cols rows cw ch original, key == it] =
+      let (px,py) = toolPointer ed me r c
+          frac i n = max 0 (min 1 (fromIntegral i / fromIntegral (max 1 (n-1))))
+          u = frac (px-x) w
+          v = frac (py-y) h
+          chosen = slotColour original
+          colour = case it of
+            TbHue ->
+              let (_,s,b) = colourHSV chosen
+                  hue = spectrumColour TbHue chosen u 0
+              in if s == 0 || b == 0 then hue else spectrumColour TbField hue s (1-b)
+            _ -> spectrumColour TbField chosen u v
+          prefs = chooseColour colour original
+      in if preview
+           then noEff ed { edAnnoPrefs = prefs { apRecent = apRecent original }
+                         , edToolsDrag = Just (PickToolColour it original) }
+           else noEff (annoRestyle prefs (stopToolDrag ed))
+  | otherwise = noEff (stopToolDrag ed)
+
+stopToolDrag :: Editor -> Editor
+stopToolDrag ed = case edToolsDrag ed of
+  Just (PickToolColour _ p) -> ed { edToolsDrag = Nothing, edAnnoPrefs = p }
+  _ -> ed { edToolsDrag = Nothing }
+
 dispatchKey :: Key -> Editor -> (Editor, [Effect])
 -- Terminal focus reports are the driver's cue to refresh disk state; focus-out
 -- also clears any hovered image-edit brush outline so it does not stay frozen
 -- while the terminal is unfocused, without disturbing focus/menus/dialogs.
-dispatchKey (KFocus False) ed = termWindowFocus False (clearAnnoHover ed) { edToolsDrag = Nothing }
+dispatchKey (KFocus False) ed = termWindowFocus False (clearAnnoHover (stopToolDrag ed))
 dispatchKey (KFocus True)  ed = termWindowFocus True ed
 -- Terminal query replies are likewise consumed by the driver; if one slips
 -- through to the pure model it means nothing here.
 dispatchKey (KReply _) ed = noEff ed
 -- A grabbed title bar owns motion even over the hint bar or explorer.
 dispatchKey key ed
-  | Just ((dy,dx),origin) <- edToolsDrag ed =
+  | Just (PickToolColour it original) <- edToolsDrag ed = case key of
+      KEsc -> noEff (stopToolDrag ed)
+      KMouse me
+        | meButton me `elem` [MBWheelUp,MBWheelDown] -> noEff ed
+        | mePressed me && not (meDrag me) -> dispatchKey key (stopToolDrag ed)
+        | otherwise -> colourDrag (meDrag me && meButton me == MBLeft) me it original ed
+      _ -> dispatchKey key (stopToolDrag ed)
+  | Just (MoveTools (dy,dx) origin) <- edToolsDrag ed =
       let stop = ed { edToolsDrag = Nothing }
           lo = computeLayout ed
       in case key of
@@ -2556,10 +2652,19 @@ dispatchKey key ed
       let e = clearAnnoHover ed
           click = meButton me == MBLeft && mePressed me && not (meDrag me)
       in if isJust (edImageBusy ed) then noEff e else case () of
-        _ | click && y == 0 && x >= paletteWidth - 3 -> noEff e { edToolsVisible = False }
-          | click && y == 0 -> noEff e { edToolsDrag = Just ((y,x),edToolsPos e) }
-          | click, row : _ <- drop (y-1) (paletteRows (edAnnoPrefs e))
-          , it : _ <- [i | (c,w,i,_) <- row, x >= c, x < c+w] -> toolbarItemClick it e
+        _ | click && y == 0 && x < paletteWidth - 3 -> noEff e { edToolsDrag = Just (MoveTools (y,x) (edToolsPos e)) }
+          | click && y == 0 && x < paletteWidth -> noEff (closeColours e) { edToolsVisible = False }
+          | Just (r0,c0,cols,rows) <- toolsBox e
+          , click || meButton me == MBNone
+          , let (cw,ch) = cellPxKey e
+                (px,py) = toolPointer e me r0 c0
+          , (_,_,_,_,it,_) : _ <- [z | z@(cx,ry,n,m,_,_) <- paletteRects cols rows cw ch (edAnnoPrefs e),
+                                      px >= cx, px < cx+n, py >= ry, py < ry+m] ->
+              case it of
+                TbTool t | not click -> noEff e { edStatus = toolName t <> " (" <> T.singleton (toolKey t) <> ")" }
+                _ | not click -> noEff e
+                  | it == TbHue || it == TbField -> colourDrag True me it (edAnnoPrefs e) e
+                  | otherwise -> paletteClick it e
           | meButton me == MBWheelUp -> noEff (annoStepSize 1 e)
           | meButton me == MBWheelDown -> noEff (annoStepSize (-1) e)
           | otherwise -> noEff e
@@ -3377,7 +3482,7 @@ dispatchDialog kind btn d ed = case kind of
     _ -> noEff (cancelDialog ed)
   DKAnnoColor
     | btn == 0 -> case parseHexColor (fieldValue 0 d) of
-        Just c  -> noEff (annoRestyle (pickColor c (edAnnoPrefs ed)) (closeDialog ed))
+        Just c  -> noEff (annoRestyle (chooseColour c (edAnnoPrefs ed)) (closeDialog ed))
         Nothing -> noEff ed { edStatus = "Not a colour \x2014 type #rgb or #rrggbb, e.g. #ff8800" }
     | otherwise -> noEff (cancelDialog ed)
   DKImageResize

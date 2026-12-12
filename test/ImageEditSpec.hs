@@ -58,7 +58,7 @@ import qualified Cmedit.Browser as Br
 import Cmedit.EditorState (Decoded(..), Document(..), pointerShapeFor, imageRefineWant, imageDims)
 import Cmedit.ImageCrop
 import Cmedit.Raster (cmdsOverlapInRect)
-import Cmedit.ImageRetouch (Brush(..), Patch(..), RetouchOp(..), applyRetouch, applyPatch, applyPatches, extractPatch, maxHealBrushRadius, maxBrushRadius)
+import Cmedit.ImageRetouch (RegionFilter(..), Brush(..), Patch(..), RetouchOp(..), applyRetouch, applyPatch, applyPatches, extractPatch, maxHealBrushRadius, maxBrushRadius)
 import qualified Cmedit.ImageTransform as IT
 import Cmedit.EditorEdit (statusRightInfo)
 import Cmedit.EditorState (CtxMenu(..), CtxEntry(..), CtxAction(..), Hint(..), hintItems, hintLayout, imageOverlayWanted, ctxMenuGeom)
@@ -79,11 +79,46 @@ imageEditSpec check = do
   case toolsBox opened of
     Nothing -> check "palette: Tab opens tools" False
     Just (r,c,w,h) -> do
-      let picked = feed opened [down (r+1) c, down (r+7) (c+3), down (r+8) c]
+      let picked = feed opened [down (r+1) c, down (r+9) c, down (r+11) (c+17), down (r+10) c]
+          secondary = feed opened [down (r+9) (c+5),down (r+11) (c+17)]
+          swapped = feed secondary [KChar 'w']
+          back = feed swapped [down (r+9) (c+8)]
           grabbed = feed picked [down r (c+4), move (r+3) (c+9)]
           moved = feed grabbed [up (r+3) (c+9)]
           corner = feed grabbed [move 40 100, up 40 100]
           lo = computeLayout corner
+      check "palette: secondary colour, keyboard swap and button swap"
+        (apSecondary (edAnnoPrefs secondary) == palette !! 1
+         && apColor (edAnnoPrefs swapped) == palette !! 1
+         && apColor (edAnnoPrefs back) == head palette && isNothing (adDraft (anno back)))
+      let primary = feed opened [down (r+9) (c+1)]
+          dismissed = feed primary [down r (c+36)]
+          colourField = feed primary [down (r+2) (c+20)]
+          scrub = feed colourField [move (r+3) (c+33)]
+          done = feed scrub [up (r+3) (c+33)]
+      check "palette: colour drag previews, cancels or commits one recent colour"
+        (edAnnoPrefs (feed scrub [KEsc]) == edAnnoPrefs primary
+         && apRecent (edAnnoPrefs scrub) == apRecent (edAnnoPrefs primary)
+         && apColor (edAnnoPrefs done) == apColor (edAnnoPrefs scrub)
+         && Seq.length (apRecent (edAnnoPrefs done)) == 1 && isNothing (edToolsDrag done))
+      check "palette: separate picker closes independently and field changes the chosen colour"
+        (toolsBox dismissed == toolsBox opened && isNothing (apPicker (edAnnoPrefs dismissed))
+          && apColor (edAnnoPrefs colourField) /= apColor (edAnnoPrefs opened)
+          && apSecondary (edAnnoPrefs colourField) == apSecondary (edAnnoPrefs opened))
+      check "palette: picker fits the available width and keeps both headers"
+        (paletteSize 80 24 (edAnnoPrefs primary) == (38,22)
+         && paletteSize 33 16 (edAnnoPrefs primary) == (33,12)
+         && paletteSize 28 16 (edAnnoPrefs primary) == (10,12))
+      let keyed = feed secondary [KChar '5']
+      check "palette: numeric colour keys edit the active slot without painting"
+        (apColor (edAnnoPrefs keyed) == head palette && apSecondary (edAnnoPrefs keyed) == palette !! 4
+         && isNothing (adDraft (anno keyed)) && not (edModified keyed))
+      let sample = feed opened [down (r+9) (c+5),down (r+5) (c+34)]
+          sampled = feed sample [press sample 50 50,release sample 50 50]
+      check "palette: eyedropper steps aside and updates just the secondary slot"
+        (isNothing (toolsBox sample) && apSampling (edAnnoPrefs sample)
+          && apSecondary (edAnnoPrefs sampled) == Rgb 255 255 255 && isJust (toolsBox sampled)
+          && not (edModified sampled))
       check "palette: shares tools, swatches and fill without drawing"
         (apTool (edAnnoPrefs picked) == TPen && apColor (edAnnoPrefs picked) == palette !! 1
           && apFill (edAnnoPrefs picked) && isNothing (adDraft (anno picked)))
@@ -106,6 +141,54 @@ imageEditSpec check = do
               (_, restored) = frame gs2 closed
           check "palette: GUI repaints the panel and restores the covered picture on close"
             (first /= afterMove && afterMove /= restored && restored == snd (frame emptyGuiSurfaceState closed))
+  let start = drag (20,20) (60,60) (feed editingEd [KChar 'r',KChar 'f'])
+      two = drag (100,20) (130,60) start
+      movedBox = drag (30,30) (40,35) (feed two [KChar 'v'])
+      erased = feed movedBox [KChar 'd',press movedBox 40 40,release movedBox 40 40]
+      undo = flip feed [KCtrlChar 'z']
+      redo = flip feed [KCtrlChar 'y']
+  check "select: interior edit invalidates cache, leaves the other drawing on top"
+    (annoItemsKey (anno movedBox) /= annoItemsKey (anno two)
+     && case (items movedBox,items two) of
+          ([a,b],[a0,b0]) -> a == moveAnno (Pt 10 5) a0 && b == b0
+          _ -> False)
+  check "select: changes can be undone, redone, duplicated, recoloured and deleted"
+    (items (undo movedBox) == items two && items (redo (undo movedBox)) == items movedBox
+     && anWidth (head (items (feed movedBox [KChar ']']))) > anWidth (head (items movedBox))
+     && length (items (feed movedBox [KChar 'j'])) == 3
+     && anColor (head (items (feed movedBox [KChar '2']))) == palette !! 1
+     && items (feed movedBox [KDelete noMods]) == drop 1 (items two))
+  check "eraser: delete one annotation and restore its original order"
+    (length (items erased) == 1 && items (undo erased) == items movedBox && items (redo (undo erased)) == items erased)
+  let img = gradient 80 60
+      base = mkKittyEdit img
+      region k e = runRetouch (feedEffs e [KChar k,press e 10 10,release e 40 40])
+      imageOf e = maybe img idImage (edImage e)
+  mapM_ (\k -> do
+    let e = region k base
+        out = imageOf e
+    check ("region: clipped edit and exact patch undo/redo " ++ [k])
+      (edModified e && pixAt out 10 10 /= pixAt img 10 10 && pixAt out 9 10 == pixAt img 9 10
+       && pixAt out 41 39 == pixAt img 41 39
+       && imgPix (imageOf (undo e)) == imgPix img && imgPix (imageOf (redo (undo e))) == imgPix out)
+    let marked = drag (15,15) (35,35) (feed base [KChar 'r',KChar 'f'])
+        filtered = region k marked
+    check ("region: operates on presented ink and restores it " ++ [k])
+      (null (items filtered) && items (undo filtered) == items marked)) ("bi" :: String)
+  let transparent = Image 2 1 "PNG" (listArray (0,7) [255,0,0,0,0,0,255,255])
+      patchFilter mode = applyRetouch transparent (Brush 1 1) [Pt 2 1,Pt (-5) (-5)] (OpFilter mode 3)
+  check "filters: reversed clipped rectangle averages without transparent red fringes"
+    (all (\mode -> case patchFilter mode of
+             Right (_,Patch 0 0 2 1 pixels) -> pixels == listArray (0,7) [0,0,255,128,0,0,255,128]
+             _ -> False) [Pixelate,BoxBlur])
+  let pix = imageOf (region 'i' base)
+  check "pixelate: blocks restart at the selection origin" (pixAt pix 10 10 == pixAt pix 12 12 && pixAt pix 13 10 /= pixAt pix 10 10)
+  check "palette: every tool is reachable, with no overlapping hit targets"
+    (and [all (\t -> any (\(_,_,_,_,it,_) -> it == TbTool t) cells) allTools
+          && all (\(x,y,w,h,_,_) -> x >= 0 && y >= 0 && x+w <= cols && y+h <= rows) cells
+          && and [length [() | (x,y,w,h,_,_) <- cells,c>=x,c<x+w,r>=y,r<y+h] <= 1
+                 | r <- [0..rows-1], c <- [0..cols-1]]
+         | cols <- [10,30,38], rows <- [12,22], let cells = paletteCells cols rows defaultAnnoPrefs])
   flattenTests check
   modeTests check
   drawTests check
@@ -309,8 +392,8 @@ toolbarTests check = do
      && any (\(_, _, it, l, _) -> it == TbTool TArrow && "Arrow" `isInfixOf` l)
             (toolbarLayout 119 pMaxCustom Nothing))
   let narrow = toolbarLayout 60 p Nothing
-  check "anno: a narrow bar keeps every tool"
-    (all (\t -> any (\(_, _, it, _, _) -> it == TbTool t) narrow) allTools)
+  check "anno: a narrow bar keeps the original toolbar tools"
+    (all (\t -> any (\(_, _, it, _, _) -> it == TbTool t) narrow) [TPen .. THeal])
   check "anno: the hit test agrees with the layout"
     (and [ toolbarHit 160 p Nothing c == Just it | (c, _, it, _, _) <- wide, it /= TbSep, it /= TbSize ])
   check "anno: separators are not buttons"
@@ -1556,9 +1639,9 @@ cropToolbarTests check = do
       main80 = toolbarLayout 79 p Nothing
   check "crop: the spelt-out bar, Crop included, fits 120 columns"
     (fitsIn 119 main120 && "Crop" `isInfixOf` labelOf TbCrop main120
-     && all (\t -> T.unpack (toolName t) `isInfixOf` labelOf (TbTool t) main120) allTools)
+     && all (\t -> T.unpack (toolName t) `isInfixOf` labelOf (TbTool t) main120) [TPen .. THeal])
   check "crop: ... with every action" (all (`has` main120) [TbUndo, TbRedo, TbCopy, TbSave, TbDone])
-  check "crop: an 80-column bar keeps every tool and Crop" (fitsIn 79 main80 && all (`has` main80) (TbCrop : map TbTool allTools))
+  check "crop: an 80-column bar keeps every tool and Crop" (fitsIn 79 main80 && all (`has` main80) (TbCrop : map TbTool [TPen .. THeal]))
   check "crop: Crop's letter is X there" (labelOf TbCrop main80 == " X ")
   let cb d = Just (CropBar d (1234, 567))
       bar120 = toolbarLayout 119 p (cb 0)

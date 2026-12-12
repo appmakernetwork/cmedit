@@ -55,7 +55,7 @@
 module Cmedit.ImageRetouch
   ( -- * Types
     Brush(..)
-  , RetouchOp(..)
+  , RetouchOp(..), RegionFilter(..), checkFilterBox
   , Mask(..)
   , Patch(..)
     -- * Named limits
@@ -135,6 +135,8 @@ data Brush = Brush
   , brHardness :: !Double
   } deriving (Eq, Show)
 
+data RegionFilter = BoxBlur | Pixelate deriving (Eq, Show)
+
 -- | Retouch operation. For 'OpClone' and 'OpHeal', @opOffset = (dx, dy)@ means
 -- each destination pixel @(x, y)@ samples @(x + dx, y + dy)@ in the original
 -- image.
@@ -142,6 +144,7 @@ data RetouchOp
   = OpClone { opOffset :: !(Double, Double) }
   | OpHeal  { opOffset :: !(Double, Double) }
   | OpSpot
+  | OpFilter !RegionFilter !Int -- ^ Rectangle between endpoints, size in source pixels.
   deriving (Eq, Show)
 
 -- | Stroke coverage mask over a clipped bounding box in source pixels.
@@ -275,6 +278,7 @@ sourcePointForOffset (dx, dy) (Pt x y) = Pt (x + dx) (y + dy)
 sourcePointAt :: RetouchOp -> Pt -> Maybe Pt
 sourcePointAt (OpClone off) p = Just (sourcePointForOffset off p)
 sourcePointAt (OpHeal off)  p = Just (sourcePointForOffset off p)
+sourcePointAt OpFilter{}    _ = Nothing
 sourcePointAt OpSpot        _ = Nothing
 {-# INLINE sourcePointAt #-}
 
@@ -497,9 +501,10 @@ retouchReadWriteRect dims@(iw, ih) br pts op = do
   case op of
     OpClone off -> validateOffset off
     OpHeal  off -> validateOffset off
+    OpFilter{}  -> Right ()
     OpSpot      -> Right ()
   bbox <- validatePath pts
-  case clippedMaskBox br dims bbox of
+  case operationBox op br dims bbox of
     Nothing -> Right Nothing
     Just (mx, my, mw, mh) ->
       let !mx1 = mx + mw - 1
@@ -530,6 +535,7 @@ retouchReadWriteRect dims@(iw, ih) br pts op = do
                  !bx1 = min (iw - 1) (mx + mw)
                  !by1 = min (ih - 1) (my + mh)
              in unionBox (bx0, by0, bx1, by1) (shiftedBox bx0 by0 bx1 by1 off)
+           OpFilter{} -> (mx,my,mw,mh)
            OpSpot ->
              let !rx0 = max 0 (mx - spotRingWidth)
                  !ry0 = max 0 (my - spotRingWidth)
@@ -600,9 +606,10 @@ retouchRegions dims@(iw, ih) br pts op = do
   case op of
     OpClone off -> validateOffset off
     OpHeal  off -> validateOffset off
+    OpFilter{}  -> Right ()
     OpSpot      -> Right ()
   bbox <- validatePath pts
-  case clippedMaskBox br dims bbox of
+  case operationBox op br dims bbox of
     Nothing -> Right Nothing
     Just wBox@(mx, my, mw, mh) ->
       let readsList = case op of
@@ -617,6 +624,7 @@ retouchRegions dims@(iw, ih) br pts op = do
                   !dBox = (bx0, by0, bx1 - bx0 + 1, by1 - by0 + 1)
                   !sBox = shiftedBoxRect dims dBox off
               in if sBox == dBox then [dBox] else [dBox, sBox]
+            OpFilter{} -> [wBox]
             OpSpot -> [spotSearchBox dims wBox]
       in Right (Just (wBox, readsList))
 
@@ -1743,9 +1751,10 @@ applyRetouch img@(Image iw ih _ _) br pts op = do
   case op of
     OpClone off -> validateOffset off
     OpHeal off  -> validateOffset off
+    OpFilter{}  -> Right ()
     OpSpot      -> Right ()
   bbox <- validatePath pts
-  case clippedMaskBox br (iw, ih) bbox of
+  case operationBox op br (iw, ih) bbox of
     Nothing -> Right (emptyPatch, emptyPatch)
     Just box@(mx, my, mw, mh) -> do
       !after <- computeRetouchAfter img br pts op box
@@ -1762,9 +1771,10 @@ applyRetouchAfter img@(Image iw ih _ _) br pts op = do
   case op of
     OpClone off -> validateOffset off
     OpHeal off  -> validateOffset off
+    OpFilter{}  -> Right ()
     OpSpot      -> Right ()
   bbox <- validatePath pts
-  case clippedMaskBox br (iw, ih) bbox of
+  case operationBox op br (iw, ih) bbox of
     Nothing  -> Right emptyPatch
     Just box -> computeRetouchAfter img br pts op box
 
@@ -1781,11 +1791,16 @@ applyRetouchAfterWith dims@(iw, ih) readRect br pts op = do
   case op of
     OpClone off -> validateOffset off
     OpHeal off  -> validateOffset off
+    OpFilter{}  -> Right ()
     OpSpot      -> Right ()
   bbox <- validatePath pts
-  case clippedMaskBox br dims bbox of
+  case operationBox op br dims bbox of
     Nothing -> Right emptyPatch
     Just box -> case op of
+      OpFilter pix n -> do
+        checkFilterBox box
+        sv <- readRect box >>= validateSubView dims box
+        Right $! filterPatch pix n sv box
       OpClone off -> do
         checkRetouchBox box
         let !sBox = shiftedBoxRect dims box off
@@ -1809,8 +1824,68 @@ applyRetouchAfterWith dims@(iw, ih) readRect br pts op = do
                          (findSpotOffsetSub iw ih sv mask)
         healUncheckedSub iw ih sv sv mask mOff bx0 by0 bw bh
 
+-- A rectangular filter has no brush fringe. Clip before allocating or
+-- asking the presented-image reader for a composite.
+operationBox :: RetouchOp -> Brush -> (Int, Int) -> (Double,Double,Double,Double)
+             -> Maybe (Int,Int,Int,Int)
+operationBox OpFilter{} _ (w,h) (l,t,r,b)
+  | x < x1 && y < y1 = Just (x,y,x1-x,y1-y)
+  | otherwise = Nothing
+  where
+    x = floorClampI 0 w l
+    y = floorClampI 0 h t
+    x1 = ceiling (max 0 (min (fromIntegral w) r))
+    y1 = ceiling (max 0 (min (fromIntegral h) b))
+operationBox _ br dims box = clippedMaskBox br dims box
+
+checkFilterBox :: (Int,Int,Int,Int) -> Either String ()
+checkFilterBox box = case checkRetouchBox box of
+  Left _ -> Left "Select a smaller rectangle (maximum 4 megapixels)"
+  Right () -> Right ()
+
+-- Two separable passes, O(area) even at the largest radius. Average in
+-- premultiplied space to keep hidden colours out of transparent edges.
+filterPatch :: RegionFilter -> Int -> SubView -> (Int,Int,Int,Int) -> Patch
+filterPatch mode size sv@(SubView _ _ stride _ src) (x,y,w,h) =
+  let pixelate = mode == Pixelate
+      !radius = max 1 (min 250 size)
+      !block = max 2 radius
+      pass :: Bool -> UArray Int Word8 -> Int -> Int -> UArray Int Word8
+      pass horizontal source offset pitch = runST $ do
+        dst <- newArray_ (0,w*h*4-1) :: ST s (STUArray s Int Word8)
+        let (linesN,len) = if horizontal then (h,w) else (w,h)
+        loopI 0 linesN $ \line -> do
+          let idx row j = if horizontal then line*row+j else j*row+line
+              sample j k = fromIntegral (unsafeAt source (offset+4*idx pitch j+k)) :: Int
+              go !j !lo !hi !red !green !blue !alpha
+                | j == len = pure ()
+                | lo < left = add lo (-1) (lo+1) hi
+                | hi < right = add hi 1 lo (hi+1)
+                | otherwise = do
+                    let dest = 4*idx w j
+                        avg n d = fromIntegral ((n+d `div` 2) `div` max 1 d)
+                    unsafeWrite dst dest (avg red alpha)
+                    unsafeWrite dst (dest+1) (avg green alpha)
+                    unsafeWrite dst (dest+2) (avg blue alpha)
+                    unsafeWrite dst (dest+3) (avg alpha (hi-lo))
+                    go (j+1) lo hi red green blue alpha
+                where
+                  left = if pixelate then j - j `mod` block else max 0 (j-radius)
+                  right = min len (if pixelate then left+block else j+radius+1)
+                  add i sign l r =
+                    let a = sign * sample i 3
+                    in go j l r (red+a*sample i 0) (green+a*sample i 1)
+                         (blue+a*sample i 2) (alpha+a)
+          go 0 0 0 0 0 0 0
+        unsafeFreeze dst
+      !tmp = pass True src (subIdx sv x y) stride
+  in Patch x y w h (pass False tmp 0 w)
+
 computeRetouchAfter :: Image -> Brush -> [Pt] -> RetouchOp -> (Int, Int, Int, Int) -> Either String Patch
 computeRetouchAfter img@(Image iw ih _ _) br pts op box = case op of
+  OpFilter pix n -> do
+    checkFilterBox box
+    Right $! filterPatch pix n (SubView 0 0 iw ih (imgPix img)) box
   OpClone off -> do
     checkRetouchBox box
     let !mask = strokeMaskBox br pts box
