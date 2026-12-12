@@ -1,0 +1,119 @@
+"""Generate a stand-alone, offline benchmark viewer from the paired runs."""
+from pathlib import Path
+import json
+import sys
+
+root=Path(sys.argv[1]) if len(sys.argv)>1 else Path("target")
+text=json.loads((root/"compare.json").read_text())
+table=json.loads((root/"table-bench.json").read_text())
+assert text["binaries"]==table["binaries"]
+assert text["platform"]==table["platform"]
+labels={
+    "small.txt":"Small text",
+    "source.js":"JavaScript",
+    "wide.js":"Wide JS",
+    "large.txt":"1 MiB text",
+    "eight-mib.log":"8 MiB log",
+    "table":"32 MiB CSV",
+}
+rows=[]
+for name,item in [*text["workloads"].items(),("table",table)]:
+    data=item["medians"]
+    keys=["open_rss_mib","open_ms","type_p50_ms","type_p95_ms","save_ms","peak_rss_mib"]
+    if name=="table":
+        keys[2:4]=["last_p50_ms","last_p95_ms"]
+    rows.append([labels[name],[[data["Rust"][k],data["Haskell"][k]] for k in keys]])
+
+template=r'''<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CMeDit benchmark comparison</title>
+<style>
+:root{--rust:var(--chart-1,#087e82);--hs:var(--chart-3,#ac5c2d);--ink:var(--foreground,#202d3c);--quiet:var(--muted-foreground,#52647a);--divider:var(--border,#d6dee6)}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0;color:var(--ink);font:14px/1.43 var(--font-sans,system-ui,sans-serif)}
+main{max-width:810px;margin:auto}
+header,nav,.legend,.line{display:flex;align-items:center}
+header{justify-content:space-between;flex-wrap:wrap;gap:8px}
+.legend{font-weight:600;gap:15px}
+i{display:inline-block;width:10px;height:10px;background:var(--rust);border-radius:2px;margin-right:5px}
+.hs{background:var(--hs)}
+nav{gap:4px;flex-wrap:wrap}
+button{font:inherit;font-size:12px;font-weight:500;cursor:pointer;padding:5px 9px;border:1px solid var(--divider);background:transparent;color:inherit;border-radius:var(--radius,5px)}
+button[aria-pressed=true]{background:var(--secondary,#e6f0f5);color:var(--secondary-foreground,#142936);border-color:var(--rust)}
+h2{font-size:16px;margin:13px 0 6px}
+section{display:grid;grid-template-columns:98px minmax(0,1fr);align-items:center;padding:9px 0;border-top:1px solid var(--divider)}
+section strong{font-size:13px;font-weight:550}
+.line{gap:8px;font:12px var(--font-mono,monospace);font-variant-numeric:tabular-nums;margin:2px 0;min-height:16px}
+.line span{flex:1;display:block}
+.line b{display:block;height:11px;border-radius:0 2px 2px 0;min-width:1px}
+.line output{width:72px;text-align:right}
+.rust{background:var(--rust)}
+small{display:block;font-size:12px;line-height:1.5;color:var(--quiet);margin-top:6px}
+@media(max-width:500px){header{display:block}nav{margin-top:8px}section{grid-template-columns:88px minmax(0,1fr)}.line output{width:61px}button{padding:4px 6px}}
+</style>
+</head>
+<body>
+<main>
+<header><div class="legend"><span><i></i>Rust</span><span><i class="hs"></i>Haskell</span></div><nav aria-label="Measurement"></nav></header>
+<h2></h2>
+<div id="bars" aria-live="polite"></div>
+<small id="notes"></small>
+</main>
+<script>
+const rows=__DATA__;
+const metrics=[
+  ["Memory","Resident memory after opening (MiB)"],
+  ["Open","Time to first usable frame (ms)"],
+  ["Typing","Median key-to-frame latency (ms)"],
+  ["Tail","95th percentile key-to-frame latency (ms)"],
+  ["Save","Time to save confirmation (ms)"],
+  ["Peak","Peak resident memory through save (MiB)"]
+];
+const nav=document.querySelector("nav");
+function show(i){
+  Array.from(nav.children).forEach((b,j)=>b.setAttribute("aria-pressed",i===j));
+  document.querySelector("h2").textContent=metrics[i][1];
+  const max=Math.max(...rows.flatMap(r=>r[1][i]));
+  const graph=document.getElementById("bars");
+  graph.replaceChildren();
+  for(const [name,values] of rows){
+    const group=document.createElement("section");
+    const title=document.createElement("strong");
+    title.textContent=name;
+    const pair=document.createElement("div");
+    for(const [j,v] of values[i].entries()){
+      const line=document.createElement("div");
+      line.className="line";
+      const rail=document.createElement("span");
+      const bar=document.createElement("b");
+      bar.className=j===0?"rust":"hs";
+      bar.style.width=(100*v/max)+"%";
+      rail.append(bar);
+      const amount=document.createElement("output");
+      amount.textContent=v.toFixed(i===2||i===3?4:2);
+      line.setAttribute("aria-label",name+" "+(j===0?"Rust":"Haskell")+" "+v);
+      line.append(rail,amount);
+      pair.append(line);
+    }
+    group.append(title,pair);
+    graph.append(group);
+  }
+  document.querySelector("#notes").textContent="Lower is better. Medians of __TEXT_RUNS__ paired runs per text workload and __CSV_RUNS__ for CSV in a 120 × 40 Linux PTY."+
+    ((i===2||i===3)?" CSV uses the final cell. Each text run has __KEYS__ keys and each CSV cell has 25.":"");
+}
+metrics.forEach(([name,label],i)=>{
+  const b=document.createElement("button");
+  b.type="button";b.textContent=name;b.title=label;
+  b.addEventListener("click",()=>show(i));nav.append(b);
+});
+show(0);
+</script>
+</body>
+</html>
+'''
+template=template.replace("__DATA__",json.dumps(rows,separators=(",",":")))
+template=template.replace("__TEXT_RUNS__",str(text["runs"])).replace("__CSV_RUNS__",str(table["runs"]))
+template=template.replace("__KEYS__",str(text["keys_per_run"]))
+(root/"comparison.html").write_text(template)

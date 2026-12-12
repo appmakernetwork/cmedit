@@ -84,7 +84,7 @@ the reference-dependent commands. Linux is the tested host.
 | `make verify` | The standard Rust checks, standard-size differential tests, upstream PTY subset and both soak lengths. The larger replay commands above are extra. |
 
 The Haskell test binary in the reference checkout reported **10,396 passed,
-zero failed** at `-O1` in a disposable copy. Its optional DOCX corpus was
+zero failed** at both `-O1` and `-O0` in a disposable copy. Its optional DOCX corpus was
 unavailable. This count belongs to Haskell. Rust has no claim to all those
 assertions. The replay tests compare specified fields and selected workflows.
 They do not check every effect, screen cell, input protocol, format or menu

@@ -90,3 +90,9 @@ parity-csv: oracle
 	python3 tools/csv_parity.py
 
 verify: lint windows-check test-full pty formats images parity parity-csv upstream soak soak-long
+
+.PHONY: benchmarks
+benchmarks: all
+	python3 tools/compare.py --runs 9 --keys 60
+	python3 tools/table_bench.py --runs 5
+	python3 tools/report.py
