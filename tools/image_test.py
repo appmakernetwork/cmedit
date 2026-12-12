@@ -67,3 +67,22 @@ for fmt in ["PNG","BMP","GIF","PPM"]:
         p=subprocess.run([decoder],input=b[:end],capture_output=True,timeout=5)
         assert p.returncode==1 and b"panicked" not in p.stderr, (fmt,end,p.stderr)
 print("28 truncated inputs refused")
+
+from PIL import ImageOps
+count=0
+for size in [(1,1),(2,9),(3,17),(7,8),(13,5),(16,16),(17,19),(137,109)]:
+    rgb=Image.frombytes("RGB",size,rng.randbytes(size[0]*size[1]*3))
+    for mode,sub in [("L",0),("RGB",0),("RGB",1),("RGB",2),("CMYK",0)]:
+        for progressive in [True,False]:
+            data=encoded(rgb.convert(mode),"JPEG",subsampling=sub,progressive=progressive,quality=87)
+            check(data,("JPEG",size,mode,sub,progressive))
+            count+=1
+for angle in range(1,9):
+    exif=Image.Exif()
+    exif[274]=angle
+    data=encoded(rgb,"JPEG",exif=exif,restart_marker_blocks=3)
+    got=decode(data)
+    expected=ImageOps.exif_transpose(Image.open(BytesIO(data))).convert("RGBA")
+    assert expected.size==got.size and expected.tobytes()==got.tobytes(),angle
+    count+=1
+print(f"{count} JPEG RGBA comparisons passed")

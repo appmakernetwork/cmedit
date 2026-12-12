@@ -2,6 +2,7 @@
 //! straight alpha. No filename, process, terminal or filesystem access here.
 use crate::document::Place;
 mod gif;
+mod jpeg;
 mod png;
 pub const MAX_FILE: usize = 64 * 1024 * 1024;
 const MAX_PIXELS: usize = 16 * 1024 * 1024;
@@ -86,6 +87,7 @@ fn area(w: usize, h: usize) -> Result<usize> {
 }
 pub fn recognized(bytes: &[u8]) -> bool {
     bytes.starts_with(png::MAGIC)
+        || bytes.starts_with(&[255, 216, 255])
         || bytes.starts_with(b"GIF87a")
         || bytes.starts_with(b"GIF89a")
         || (bytes.starts_with(b"BM") && bytes.len() >= 18 && bytes[6..10] == [0; 4])
@@ -95,7 +97,9 @@ pub fn read(bytes: &[u8]) -> Result<Image> {
     if bytes.len() > MAX_FILE {
         return Err("Image exceeds 64 MiB");
     }
-    if bytes.starts_with(png::MAGIC) {
+    if bytes.starts_with(&[255, 216, 255]) {
+        jpeg::read(bytes)
+    } else if bytes.starts_with(png::MAGIC) {
         png::read(bytes)
     } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
         gif::read(bytes)

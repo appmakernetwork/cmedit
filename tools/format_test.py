@@ -111,6 +111,26 @@ class Formats(unittest.TestCase):
         self.assertNotEqual(result.returncode,0)
         self.assertIn(b"Encrypted PDF",result.stderr)
 
+    def test_image_is_read_only(self):
+        from PIL import Image
+        p=self.home/"photo.bin"
+        Image.new("RGB",(41,201),"#8050ab").save(p,"JPEG",progressive=True)
+        original=p.read_bytes()
+        s=Session(str(self.home),[p.name])
+        self.addCleanup(s.close)
+        self.assertTrue(s.wait_screen("41×201 JPEG",2))
+        self.assertTrue(s.screen.has("▀"))
+        s.send(b"w")
+        self.assertTrue(s.wait_screen("Width",2))
+        s.send(b"\x1b[6~\x1b[1;2F\x13\x1b[115;6u\x1b[200~abcdef\x1b[201~")
+        self.assertTrue(s.wait_screen("Read-only image",2))
+        s.send(b"\x11")
+        self.assertTrue(s.wait_exit() and s.status==0)
+        self.assertEqual(p.read_bytes(),original)
+        proc=subprocess.run([BINARY,"--convert",str(p)],capture_output=True)
+        self.assertNotEqual(proc.returncode,0)
+        self.assertEqual(proc.stdout,b"")
+
     def test_rtf_toggle_and_preserve(self):
         rtf=self.home/"doc.rtf"
         rtf.write_text(r"{\rtf1\ansi \b Hello\b0  World\par }")
