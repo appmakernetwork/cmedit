@@ -1,5 +1,6 @@
 //! IO shell. Interpret effects synchronously between keys, repaint once after
 //! draining each available input batch, and restore the terminal on every exit.
+mod poll;
 use crate::{
     buffer::Pos,
     config::Config,
@@ -150,6 +151,7 @@ pub fn apply(e: &mut Editor, effects: Vec<Effect>, jobs: &mut Jobs) -> bool {
 
 pub fn run(config: Config, paths: &[(PathBuf, usize)], stats: bool) -> io::Result<()> {
     let mut jobs = Jobs::default();
+    let mut polling = poll::Poll::default();
     let mut e = Editor::new(24, 80, config);
     e.root = env::current_dir()?;
     for (path, line) in paths {
@@ -213,6 +215,7 @@ pub fn run(config: Config, paths: &[(PathBuf, usize)], stats: bool) -> io::Resul
                 }
                 if key == Key::Focus(true) {
                     renderer.invalidate();
+                    polling.focus();
                 }
                 let effects = e.update(key);
                 if apply(&mut e, effects, &mut jobs) {
@@ -222,6 +225,7 @@ pub fn run(config: Config, paths: &[(PathBuf, usize)], stats: bool) -> io::Resul
             }
             timeout = 0;
         }
+        repaint |= polling.tick(&mut e);
         if let Some((op, result)) = jobs.file.receive() {
             match result {
                 Ok(path) => {

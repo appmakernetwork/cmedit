@@ -116,3 +116,19 @@ fn reference_completions() {
     type_keys(&mut e, "\t");
     assert_eq!(e.doc().buffer.line(1), "bandit");
 }
+
+#[test]
+fn one_whole_file_reload_checkpoint() {
+    let mut d = cmedit_rs::file::decode(b"first\n").unwrap();
+    for n in 0..30 {
+        let new = cmedit_rs::file::decode(format!("version {n}\r\n").as_bytes()).unwrap();
+        d.reload(new);
+        assert_eq!(d.history_depths(), (1, 0));
+        assert!(d.undo(false));
+        assert!(d.modified());
+        assert!(d.undo(true));
+        assert!(!d.modified());
+    }
+    d.reload(cmedit_rs::file::decode(b"version 29\r\n").unwrap());
+    assert_eq!(d.history_depths(), (1, 0));
+}

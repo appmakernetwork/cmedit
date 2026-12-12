@@ -70,6 +70,7 @@ pub struct Stamp {
 
 #[derive(Clone)]
 struct Snapshot {
+    reload: Option<Format>,
     buffer: Buffer,
     cursor: Pos,
     anchor: Option<Pos>,
@@ -176,6 +177,7 @@ impl Document {
     }
     fn snapshot(&self) -> Snapshot {
         Snapshot {
+            reload: None,
             buffer: self.buffer.clone(),
             cursor: self.cursor,
             anchor: self.anchor,
@@ -197,7 +199,11 @@ impl Document {
             self.undo.pop_back()
         };
         let Some(s) = change else { return false };
-        let now = self.snapshot();
+        let mut now = self.snapshot();
+        if let Some(format) = s.reload {
+            now.reload = Some(self.format);
+            self.format = format;
+        }
         push(if redo { &mut self.undo } else { &mut self.redo }, now);
         self.buffer = s.buffer;
         self.cursor = self.buffer.clamp(s.cursor);
@@ -628,13 +634,29 @@ impl Document {
 
 impl Document {
     pub fn reload(&mut self, d: Document) {
-        self.begin(Edit::Other);
-        self.buffer = d.buffer;
-        self.format = d.format;
         self.readonly = d.readonly;
         self.stamp = d.stamp;
+        if self.buffer == d.buffer && self.format == d.format {
+            self.mark_saved();
+            return;
+        }
+        let follow =
+            self.cursor.line + 1 == self.buffer.lines() && d.buffer.lines() > self.buffer.lines();
+        // A whole-file reload shares no storage with its predecessor. Keep
+        // one such boundary, along with any more recent ordinary edits.
+        if let Some(i) = self.undo.iter().rposition(|s| s.reload.is_some()) {
+            self.undo.drain(..=i);
+        }
+        self.begin(Edit::Other);
+        self.undo.back_mut().unwrap().reload = Some(self.format);
+        self.buffer = d.buffer;
+        self.format = d.format;
         self.mark_saved();
-        self.cursor = self.buffer.clamp(self.cursor);
+        self.cursor = if follow {
+            self.buffer.end()
+        } else {
+            self.buffer.clamp(self.cursor)
+        };
         self.anchor = None;
     }
 }

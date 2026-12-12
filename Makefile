@@ -54,3 +54,7 @@ parity: oracle
 .PHONY: pty
 pty: all
 	python3 tools/pty_test.py
+
+.PHONY: upstream
+upstream: all
+	python3 tools/upstream.py
