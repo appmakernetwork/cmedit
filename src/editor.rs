@@ -6,7 +6,9 @@ use crate::{
 };
 use crate::{dialog::Dialog, document::Stamp};
 use std::path::PathBuf;
+mod find;
 mod lifecycle;
+pub use find::Search;
 use lifecycle::After;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -40,6 +42,7 @@ pub struct Editor {
     pub clipboard: String,
     pub dialog: Option<Dialog>,
     pub last_active: usize,
+    pub search: Search,
     after: After,
 }
 
@@ -54,6 +57,7 @@ impl Editor {
             status: "Welcome to CMeDit — press F1 for help".into(),
             dialog: None,
             last_active: 0,
+            search: Search::default(),
             after: After::Stay,
             clipboard: String::new(),
         }
@@ -117,6 +121,14 @@ impl Editor {
         let mut follow = true;
         self.status.clear();
         match key {
+            Key::Ctrl('f' | 'r') => {
+                self.open_find(key == Key::Ctrl('r'));
+                return effects;
+            }
+            Key::Function(3, m) => {
+                self.find(m.shift, false);
+                return effects;
+            }
             Key::Esc => doc.anchor = None,
             Key::Ctrl('a') => doc.select_all(),
             Key::Ctrl('c') => {
@@ -290,8 +302,7 @@ impl Editor {
         let d = self.doc();
         let p = d.cursor;
         let sel = match d.selection() {
-            Some((a, b)) if a.line == b.line => format!("  Sel {}", b.col - a.col),
-            Some((a, b)) => format!("  Sel {} lines", b.line + 1 - a.line),
+            Some((a, b)) => format!("  Sel {}", d.buffer.offset(b) - d.buffer.offset(a)),
             _ => String::new(),
         };
         format!(
@@ -299,7 +310,7 @@ impl Editor {
             p.line + 1,
             p.col + 1,
             if d.overwrite { "OVR" } else { "INS" },
-            if d.format.bom { "UTF-8 BOM" } else { "UTF-8" },
+            if d.format.bom { "UTF-8-BOM" } else { "UTF-8" },
             d.format.eol.name()
         )
     }

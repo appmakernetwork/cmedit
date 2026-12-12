@@ -106,6 +106,27 @@ class EditorTest(unittest.TestCase):
         self.assertEqual(other.read_bytes(),b"copy me\n")
         self.assertEqual(self.file.read_text(),"copy me\nmore")
 
+    def test_find_and_replace_all(self):
+        self.file.write_text("cat category cat\ncat")
+        self.start(self.file)
+        self.send(b"\x06cat", "4 matches")
+        self.send(b"\t\t ", "3 matches")
+        self.send(ENTER, "Match 1 of 3")
+        self.send(b"\x1bOR", "Match 2 of 3")
+        self.send(b"\x12", "Replace All")
+        self.send(b"\tfox\t\t\t\r", "Replaced 4 matches")
+        self.expect("fox foxegory fox")
+        self.send(UNDO, "cat category cat")
+        self.exit()
+
+    def test_multiline_replace(self):
+        self.file.write_bytes(b"AB\nCD\nAB\nCD")
+        self.start(self.file)
+        self.send(b"\x12AB\x1b[13;2uCD\tZ\t\t\t\r","Replaced 2 matches")
+        self.send(SAVE,"Saved")
+        self.exit()
+        self.assertEqual(self.file.read_bytes(),b"Z\nZ")
+
     def test_readonly_and_controls(self):
         self.file.write_bytes(b"a\x1b[2Jb\x01")
         s=self.start("--readonly",self.file)

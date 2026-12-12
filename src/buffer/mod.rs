@@ -320,3 +320,28 @@ impl Buffer {
 
 #[cfg(test)]
 mod tests;
+
+impl Buffer {
+    /// Character offsets include the implicit newline between adjacent lines.
+    pub fn offset(&self, p: Pos) -> usize {
+        let p = self.clamp(p);
+        self.0.line_start(p.line).chars + p.col
+    }
+    pub fn pos(&self, offset: usize) -> Pos {
+        let off = offset.min(self.0.size().chars);
+        let mut lo = 0;
+        let mut hi = self.lines();
+        while lo + 1 < hi {
+            let mid = (lo + hi) / 2;
+            if self.0.line_start(mid).chars <= off {
+                lo = mid
+            } else {
+                hi = mid
+            }
+        }
+        Pos::new(lo, off - self.0.line_start(lo).chars)
+    }
+    pub fn stream(&self) -> impl Iterator<Item = char> {
+        self.chunks().flat_map(str::chars)
+    }
+}

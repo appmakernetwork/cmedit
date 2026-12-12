@@ -44,6 +44,12 @@ def check(sessions):
 sessions = [list("hi\rworld\x1a\x19"), list("abc\rdef")+["\x1b[1;2H","\x7f","\x1a"],
             list("\t hi\rthere")+["\x1b[1;6H","\t","\x1b[Z","\x1a"],
             list("a(b)c") + ["\x1b[D", "\x1d"]]
+sessions.extend([
+    list("xxAB\rCDyy\rAB\rCD") + ["\x1b[1;5H", "\x06", "A", "B", "\x1b[13;2u", "C", "D", "\r"],
+    list("AB\rCD\rAB\rCD") + ["\x12", "A", "B", "\x1b[13;2u", "C", "D"] + list("\tZ\t\t\t\r\x1a\x19"),
+    list("cat category cat") + ["\x1b[1;5H"] + list("\x06cat\t\t \r") + ["\x1bOR","\x1b[1;2R"],
+    list("İstanbul foo bar") + list("\x12foo\tX\t\t\t\r\x1a"),
+])
 for _ in range(int(sys.argv[1]) if len(sys.argv)>1 else 100):
     sessions.append([rng.choice(alphabet) for _ in range(160)])
 check(sessions)

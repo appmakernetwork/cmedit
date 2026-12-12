@@ -12,6 +12,8 @@ pub enum Kind {
     Open,
     SaveAs,
     GoTo,
+    Find,
+    Replace,
     Unsaved,
     Overwrite(PathBuf, Option<Stamp>),
     Message,

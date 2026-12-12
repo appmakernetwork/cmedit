@@ -9,4 +9,5 @@ pub mod file;
 pub mod input;
 pub mod platform;
 pub mod render;
+pub mod search;
 pub mod width;

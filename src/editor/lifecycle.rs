@@ -195,7 +195,10 @@ impl Editor {
     pub(super) fn dialog_key(&mut self, key: Key) -> Vec<Effect> {
         let d = self.dialog.as_mut().unwrap();
         match d.update(&key) {
-            Result::Stay => vec![],
+            Result::Stay => {
+                self.refresh_count();
+                vec![]
+            }
             Result::Cancel => {
                 self.dialog = None;
                 self.after = After::Stay;
@@ -252,6 +255,7 @@ impl Editor {
                     self.dialog = Some(d);
                 }
             }
+            Kind::Find | Kind::Replace => self.search_submit(d, button),
             Kind::Message => {}
         }
         vec![]

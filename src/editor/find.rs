@@ -1,0 +1,162 @@
+use super::Editor;
+use crate::{
+    buffer::Buffer,
+    dialog::{Dialog, Kind},
+    document::Edit,
+    search::{COUNT_CAP, LIVE_LIMIT, Pattern},
+};
+use std::collections::VecDeque;
+
+#[derive(Default)]
+pub struct Search {
+    pub term: String,
+    pub replacement: String,
+    pub case: bool,
+    pub word: bool,
+    pub find_history: VecDeque<String>,
+    pub replace_history: VecDeque<String>,
+    pub recall: Option<(usize, String)>,
+}
+
+fn remember(history: &mut VecDeque<String>, s: &str) {
+    // Do not let one huge selection turn into long-lived input history.
+    if s.is_empty() || s.len() > 65536 {
+        return;
+    }
+    history.retain(|x| x != s);
+    history.truncate(49);
+    history.push_front(s.into());
+}
+
+impl Editor {
+    pub fn open_find(&mut self, replace: bool) {
+        let doc = self.doc();
+        let term = doc.selection().map_or_else(
+            || self.search.term.clone(),
+            |(a, b)| doc.buffer.range(a, b).into_owned(),
+        );
+        self.search.recall = None;
+        let d = if replace {
+            Dialog::new(
+                Kind::Replace,
+                "Replace",
+                "",
+                &["Replace", "Replace All", "Close"],
+            )
+            .field("Find:", &term)
+            .field("Replace:", &self.search.replacement)
+            .check("Match case", self.search.case)
+        } else {
+            Dialog::new(Kind::Find, "Find", "", &["Find", "Close"])
+                .field("Find:", &term)
+                .check("Match case", self.search.case)
+                .check("Whole word", self.search.word)
+        };
+        self.dialog = Some(d);
+        self.refresh_count();
+    }
+
+    pub(super) fn refresh_count(&mut self) {
+        let Some(d) = self.dialog.as_mut() else {
+            return;
+        };
+        if !matches!(d.kind, Kind::Find | Kind::Replace) {
+            return;
+        }
+        let text = d.value(0);
+        let buf = &self.docs[self.active].buffer;
+        if text.is_empty() || text.contains('\n') || buf.chars() > LIVE_LIMIT || text.len() > 65536
+        {
+            d.note.clear();
+            return;
+        }
+        let pattern = Pattern::new(text, d.checks[0].1, d.checks.get(1).is_some_and(|c| c.1));
+        let n = pattern
+            .indices(buf.stream(), true)
+            .take(COUNT_CAP + 1)
+            .count();
+        d.note = match n {
+            0 => "No matches".into(),
+            1 => "1 match".into(),
+            n if n > COUNT_CAP => format!("{COUNT_CAP}+ matches"),
+            _ => format!("{n} matches"),
+        }
+    }
+
+    pub(super) fn search_submit(&mut self, d: Dialog, button: usize) {
+        let replace = d.kind == Kind::Replace;
+        self.search.term = d.value(0).into();
+        self.search.case = d.checks[0].1;
+        self.search.word = d.checks.get(1).is_some_and(|c| c.1);
+        remember(&mut self.search.find_history, &self.search.term);
+        if replace {
+            self.search.replacement = d.value(1).into();
+            remember(&mut self.search.replace_history, &self.search.replacement);
+            if self.doc().readonly {
+                self.status = "File is read-only".into();
+                return;
+            }
+            let pat = Pattern::new(&self.search.term, self.search.case, self.search.word);
+            if button == 1 {
+                self.replace_all(&pat);
+                return;
+            }
+            let doc = &mut self.docs[self.active];
+            if let Some((a, b)) = doc.selection()
+                && pat.matches(&doc.buffer.range(a, b))
+            {
+                doc.insert(&self.search.replacement, Edit::Other)
+            }
+        }
+        self.find(false, true)
+    }
+
+    pub fn find(&mut self, backward: bool, inclusive: bool) {
+        if !inclusive && self.search.term.is_empty() {
+            self.open_find(false);
+            return;
+        }
+        if self.search.term.len() > 1024 * 1024 {
+            self.status = "Find term exceeds 1 MiB".into();
+            return;
+        }
+        let pat = Pattern::new(&self.search.term, self.search.case, self.search.word);
+        let v = self.layout().view;
+        let d = self.doc_mut();
+        let start = if inclusive || backward {
+            d.cursor
+        } else {
+            d.buffer.right(d.cursor)
+        };
+        if let Some(hit) = pat.find(&d.buffer, start, backward) {
+            d.select(hit.a, hit.b);
+            d.update_desired(v);
+            d.ensure_visible(v);
+            self.status = hit
+                .ordinal
+                .map_or_else(String::new, |(i, n)| format!("Match {i} of {n}"));
+        } else {
+            self.status = format!("Not found: {}", self.search.term.replace('\n', "↵"))
+        }
+    }
+
+    fn replace_all(&mut self, pat: &Pattern) {
+        let doc = &mut self.docs[self.active];
+        match pat.replace_all(&doc.buffer, &self.search.replacement) {
+            Err(msg) => self.status = msg.into(),
+            Ok(None) => self.status = format!("No matches for “{}”", self.search.term),
+            Ok(Some(r)) => {
+                doc.begin(Edit::Other);
+                doc.buffer = Buffer::new(&r.text);
+                doc.cursor = doc.buffer.pos(r.end);
+                doc.anchor = None;
+                self.status = if r.count == 1 {
+                    "Replaced 1 match".into()
+                } else {
+                    format!("Replaced {} matches", r.count)
+                };
+                self.ensure_visible();
+            }
+        }
+    }
+}
