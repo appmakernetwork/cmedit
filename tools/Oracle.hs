@@ -12,6 +12,7 @@ import Data.IORef
 import Data.Char (ord, chr)
 import qualified Cmedit.Csv as C
 import qualified Cmedit.Lint as L
+import qualified Cmedit.Link as Link
 import qualified Cmedit.TermCouple as K
 import qualified Cmedit.VtScreen as V
 import qualified Cmedit.TermTypes as M
@@ -53,6 +54,7 @@ main = do
   input <- getContents
   case args of
     ["csv"] -> mapM_ (putStrLn . csv) (lines input)
+    ["links"] -> mapM_ (putStrLn . linkRecords) (lines input)
     ["lint"] -> mapM_ (putStrLn . lint) (lines input)
     ["vt"] -> mapM_ (putStrLn . terminal) (lines input)
     _ -> void (foldM step initial (lines input))
@@ -99,3 +101,13 @@ lint wire = case map read (words wire) of
        else [entry "" (L.dgLine d) (L.dgCol d) (L.dgSev d) (L.dgCode d) (L.dgMsg d) | d <- L.parseLintOutput (lints !! tool) "" msg]
   _ -> ""
 
+
+-- Check both paths and URLs, including Unicode scalar offsets, percent
+-- encoding and the ID used to group links in separate OSC 8 spans.
+linkRecords :: String -> String
+linkRecords line =
+  let raw = map (chr . read) (words line)
+      target uri = Link.linkIdOf uri ++ ":" ++ T.unpack uri
+      path = maybe "" target (Link.filePathUri raw)
+      spanText (a,b,u) = show a ++ ":" ++ show b ++ ":" ++ target u
+  in intercalate "|" (path : map spanText (Link.urlSpans (T.pack raw)))

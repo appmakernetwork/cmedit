@@ -108,7 +108,7 @@ parity-csv: oracle
 	$(CARGO) build --release --example csv_trace
 	python3 tools/csv_parity.py
 
-verify: pty-picture pty-strips pty-transfer pty-folders pty-terminal lint windows-check test-full pty formats images parity parity-csv parity-vt parity-lint upstream soak soak-long
+verify: pty-picture pty-strips pty-transfer pty-folders pty-terminal lint windows-check test-full pty formats images parity parity-csv parity-vt parity-lint parity-links upstream soak soak-long
 
 .PHONY: benchmarks
 benchmarks: all
@@ -116,13 +116,19 @@ benchmarks: all
 	python3 tools/table_bench.py --runs 5
 	python3 tools/report.py
 
+.PHONY: parity-links
+parity-links: oracle
+	$(CARGO) build --release --example link_trace
+	python3 tools/link_parity.py
+
 .PHONY: parity-extended
-parity-extended: parity parity-csv parity-vt parity-lint
+parity-extended: parity parity-csv parity-vt parity-lint parity-links
 	python3 tools/parity.py 5000
 	python3 tools/parity.py 1000 --clipboard
 	python3 tools/csv_parity.py 10000
 	python3 tools/vt_parity.py 10000
 	python3 tools/lint_parity.py 10000
+	python3 tools/link_parity.py 10000
 
 .PHONY: parity-vt
 parity-vt: oracle
