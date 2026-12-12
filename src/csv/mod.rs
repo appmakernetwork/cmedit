@@ -1,0 +1,420 @@
+//! CSV records are indexed directly over the persistent text rope. Every edit
+//! updates the rope and the affected record together, so saving, journalling,
+//! workspace search and switching views always see the same bytes.
+//!
+//! Each field uses four index bytes (24-bit end byte and clamped cell width).
+//! A Fenwick tree maps records to physical lines even after inserting quoted
+//! newlines. Width histograms let the widest cell shrink without a grid scan.
+mod edit;
+pub use edit::Structure;
+mod layout;
+use crate::{
+    buffer::{Buffer, Pos},
+    dialog::Field,
+    width,
+};
+pub use layout::{Column, VisibleRow};
+use std::{borrow::Cow, collections::BTreeMap, path::Path};
+
+pub const MAX_FIELDS: usize = 4096;
+const MAX_RECORD: usize = (1 << 24) - 1;
+const MAX_ROWS: usize = 1_000_000;
+const MAX_CELLS: usize = 12_000_000;
+type Result<T> = std::result::Result<T, &'static str>;
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Cell {
+    pub row: usize,
+    pub col: usize,
+}
+impl Cell {
+    pub fn new(row: usize, col: usize) -> Self {
+        Self { row, col }
+    }
+    pub fn name(self) -> String {
+        format!("{}{}", column_name(self.col), self.row + 1)
+    }
+}
+
+pub fn column_name(mut n: usize) -> String {
+    let mut v = Vec::new();
+    loop {
+        v.push((b'A' + (n % 26) as u8) as char);
+        if n < 26 {
+            break;
+        }
+        n = n / 26 - 1;
+    }
+    v.into_iter().rev().collect()
+}
+
+pub fn delimiter(path: &Path) -> Option<char> {
+    match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+        "csv" => Some(','),
+        "tsv" => Some('\t'),
+        _ => None,
+    }
+}
+
+pub fn unquote(s: &str) -> Cow<'_, str> {
+    if let Some(body) = s.strip_prefix('"') {
+        let inner = body.strip_suffix('"').unwrap_or(body);
+        if inner.contains("\"\"") {
+            Cow::Owned(inner.replace("\"\"", "\""))
+        } else {
+            Cow::Borrowed(inner)
+        }
+    } else {
+        Cow::Borrowed(s)
+    }
+}
+
+pub fn quote(s: &str, sep: char) -> Cow<'_, str> {
+    if s.contains([sep, '\r', '\n', '"']) {
+        Cow::Owned(format!("\"{}\"", s.replace('"', "\"\"")))
+    } else {
+        Cow::Borrowed(s)
+    }
+}
+
+#[derive(Debug)]
+struct Record {
+    fields: Vec<u32>,
+    lines: usize,
+    height: usize,
+}
+
+impl Record {
+    fn field(&mut self, s: &str, lo: usize, hi: usize) -> Result<()> {
+        if self.fields.len() >= MAX_FIELDS {
+            return Err("Too many columns for table view");
+        }
+        let raw = &s[lo..hi];
+        let val = unquote(raw);
+        let mut w = 0;
+        if val.is_ascii() && !val.contains('\n') {
+            w = val.len()
+        } else {
+            let mut lines = 0;
+            for line in val.split('\n') {
+                lines += 1;
+                w = w.max(width::cells(line))
+            }
+            self.height = self.height.max(lines);
+        }
+        self.fields
+            .push(hi as u32 | ((w.clamp(3, 32) as u32) << 24));
+        Ok(())
+    }
+    fn parse(s: &str, sep: char, lines: usize) -> Result<Self> {
+        if s.len() > MAX_RECORD {
+            return Err("Record exceeds 16 MiB table limit");
+        }
+        let mut rec = Self {
+            fields: vec![],
+            height: 1,
+            lines,
+        };
+        let mut start = 0;
+        let mut quoted = false;
+        let mut bytes = s.bytes().enumerate().peekable();
+        while let Some((i, b)) = bytes.next() {
+            if b == b'"' && (quoted || i == start) {
+                if quoted && bytes.next_if(|&(_, v)| v == b'"').is_some() {
+                    continue;
+                }
+                quoted = !quoted;
+            } else if b == sep as u8 && !quoted {
+                rec.field(s, start, i)?;
+                start = i + 1;
+            }
+        }
+        rec.field(s, start, s.len())?;
+        Ok(rec)
+    }
+
+    fn end(&self, col: usize) -> usize {
+        (self.fields[col] as usize) & MAX_RECORD
+    }
+    fn width(&self, col: usize) -> usize {
+        (self.fields[col] >> 24) as usize
+    }
+    fn bounds(&self, col: usize) -> (usize, usize) {
+        if col >= self.fields.len() {
+            let n = self.end(self.fields.len() - 1);
+            return (n, n);
+        }
+        let start = if col == 0 { 0 } else { self.end(col - 1) + 1 };
+        (start, self.end(col))
+    }
+}
+
+#[derive(Debug)]
+pub struct Editing {
+    pub field: Field,
+    pub changed: bool,
+}
+
+#[derive(Debug)]
+pub struct Table {
+    pub sep: char,
+    pub current: Cell,
+    pub anchor: Option<Cell>,
+    pub edit: Option<Editing>,
+    pub top: usize,
+    pub left: usize,
+    pub widths: Vec<usize>,
+    pub user_widths: BTreeMap<usize, usize>,
+    pub user_heights: BTreeMap<usize, usize>,
+    pub dragging: Option<(usize, usize)>,
+    records: Vec<Record>,
+    line_index: Vec<usize>,
+    counts: Vec<[u32; 33]>,
+    cells: usize,
+}
+
+impl Table {
+    pub fn build(buf: &Buffer, sep: char) -> Result<Self> {
+        if !matches!(sep, ',' | '\t' | ';' | '|') {
+            return Err("Unsupported table delimiter");
+        }
+        let mut t = Self {
+            sep,
+            current: Cell::default(),
+            anchor: None,
+            edit: None,
+            top: 0,
+            left: 0,
+            widths: vec![],
+            user_widths: BTreeMap::new(),
+            user_heights: BTreeMap::new(),
+            dragging: None,
+            records: vec![],
+            line_index: vec![],
+            counts: vec![],
+            cells: 0,
+        };
+        let mut i = 0;
+        while i < buf.lines() {
+            if t.records.len() >= MAX_ROWS {
+                return Err("Too many records for table view");
+            }
+            let first = i;
+            let mut open = false;
+            let mut bytes = 0;
+            loop {
+                if buf.len(i) > MAX_RECORD {
+                    return Err("Record exceeds 16 MiB table limit");
+                }
+                let s = buf.line(i);
+                bytes += s.len();
+                if bytes > MAX_RECORD {
+                    return Err("Record exceeds 16 MiB table limit");
+                }
+                if s.contains('"') {
+                    let mut start = !open;
+                    let mut chars = s.bytes().peekable();
+                    while let Some(c) = chars.next() {
+                        if c == b'"' && (start || open) {
+                            if open && chars.next_if_eq(&b'"').is_some() {
+                                continue;
+                            }
+                            open = !open;
+                        }
+                        start = c == sep as u8 && !open;
+                    }
+                }
+                i += 1;
+                if !open || i == buf.lines() {
+                    break;
+                }
+            }
+            let s = buf.range(Pos::start(first), buf.eol(i - 1));
+            let record = Record::parse(&s, sep, i - first)?;
+            t.cells += record.fields.len();
+            if t.cells > MAX_CELLS {
+                return Err("Too many cells for table view");
+            }
+            t.counts
+                .resize(t.counts.len().max(record.fields.len()), [0; 33]);
+            for (col, hist) in t.counts.iter_mut().enumerate().take(record.fields.len()) {
+                hist[record.width(col)] += 1
+            }
+            t.records.push(record);
+        }
+        t.widths = t
+            .counts
+            .iter()
+            .map(|hist| hist.iter().rposition(|&v| v > 0).unwrap_or(3))
+            .collect();
+        t.line_index = t.records.iter().map(|r| r.lines).collect();
+        for i in 0..t.line_index.len() {
+            let parent = i | (i + 1);
+            if parent < t.line_index.len() {
+                t.line_index[parent] += t.line_index[i]
+            }
+        }
+        Ok(t)
+    }
+
+    pub fn rows(&self) -> usize {
+        self.records.len()
+    }
+    pub fn cols(&self) -> usize {
+        self.widths.len()
+    }
+    pub fn row_len(&self, row: usize) -> usize {
+        self.records[row].fields.len()
+    }
+    pub fn first_line(&self, mut row: usize) -> usize {
+        let mut n = 0;
+        while row > 0 {
+            n += self.line_index[row - 1];
+            row &= row - 1;
+        }
+        n
+    }
+    pub fn row_text<'a>(&self, buf: &'a Buffer, row: usize) -> Cow<'a, str> {
+        let first = self.first_line(row);
+        buf.range(
+            Pos::start(first),
+            buf.eol(first + self.records[row].lines - 1),
+        )
+    }
+    pub fn raw<'a>(&self, record: &'a str, cell: Cell) -> &'a str {
+        let (a, b) = self.records[cell.row].bounds(cell.col);
+        &record[a..b]
+    }
+    pub fn value(&self, buf: &Buffer, cell: Cell) -> String {
+        unquote(self.raw(&self.row_text(buf, cell.row), cell)).into_owned()
+    }
+    pub fn text_position(&self, buf: &Buffer) -> Pos {
+        let Cell { row, col } = self.current;
+        let start = self.first_line(row);
+        if col == 0 {
+            return Pos::start(start);
+        }
+        let text = self.row_text(buf, row);
+        let prefix = &text[..self.records[row].bounds(col).0];
+        Pos::new(
+            start + prefix.matches('\n').count(),
+            prefix.rsplit('\n').next().unwrap().chars().count(),
+        )
+    }
+    pub fn goto_text(&mut self, buf: &Buffer, p: Pos) {
+        let p = buf.clamp(p);
+        let mut a = 0;
+        let mut b = self.rows();
+        while b > a + 1 {
+            let mid = (a + b) / 2;
+            if self.first_line(mid) <= p.line {
+                a = mid
+            } else {
+                b = mid
+            }
+        }
+        let off = buf.range(Pos::start(self.first_line(a)), p).len();
+        let fields = &self.records[a].fields;
+        let col = fields
+            .partition_point(|&field| ((field as usize) & MAX_RECORD) < off)
+            .min(fields.len() - 1);
+        self.current = Cell::new(a, col);
+        self.anchor = None;
+        self.edit = None;
+    }
+    pub fn rect(&self) -> (Cell, Cell) {
+        let p = self.current;
+        let q = self.anchor.unwrap_or(p);
+        (
+            Cell::new(p.row.min(q.row), p.col.min(q.col)),
+            Cell::new(p.row.max(q.row), p.col.max(q.col)),
+        )
+    }
+    pub fn copy(&self, b: &Buffer) -> String {
+        let (a, z) = self.rect();
+        if a == z {
+            return self.value(b, a);
+        }
+        let mut out = String::new();
+        for row in a.row..=z.row {
+            if row > a.row {
+                out.push('\n')
+            }
+            let text = self.row_text(b, row);
+            for col in a.col..=z.col {
+                if col > a.col {
+                    out.push(self.sep)
+                }
+                out.push_str(self.raw(&text, Cell::new(row, col)))
+            }
+        }
+        out
+    }
+    fn update_record(&mut self, row: usize, record: Record) {
+        let prev = std::mem::replace(&mut self.records[row], record);
+        let new = &self.records[row];
+        self.cells = self.cells - prev.fields.len() + new.fields.len();
+        self.counts
+            .resize(self.counts.len().max(new.fields.len()), [0; 33]);
+        self.widths.resize(self.counts.len(), 3);
+        for col in 0..prev.fields.len().max(new.fields.len()) {
+            let hist = &mut self.counts[col];
+            if col < prev.fields.len() {
+                hist[prev.width(col)] -= 1
+            }
+            if col < new.fields.len() {
+                hist[new.width(col)] += 1
+            }
+            self.widths[col] = hist.iter().rposition(|&n| n > 0).unwrap_or(3);
+        }
+        while self.counts.len() > 1 && self.counts.last().unwrap().iter().all(|&x| x == 0) {
+            self.counts.pop();
+            self.widths.pop();
+        }
+        if prev.lines != new.lines {
+            let mut i = row;
+            while i < self.line_index.len() {
+                self.line_index[i] = self.line_index[i] - prev.lines + new.lines;
+                i |= i + 1;
+            }
+        }
+    }
+
+    pub fn reindex(&mut self, buf: &Buffer, row: usize) -> Result<()> {
+        let start = self.first_line(row);
+        let lines = buf.lines() + self.records[row].lines - self.first_line(self.rows());
+        let text = buf.range(Pos::start(start), buf.eol(start + lines - 1));
+        self.update_record(row, Record::parse(&text, self.sep, lines)?);
+        Ok(())
+    }
+    pub fn set(&mut self, buf: &mut Buffer, cell: Cell, value: &str) -> Result<()> {
+        let Cell { row, col } = cell;
+        if row >= self.rows() || col >= MAX_FIELDS {
+            return Err("Cell outside table");
+        }
+        let text = self.row_text(buf, row);
+        let (a, b) = self.records[row].bounds(col);
+        let mut updated = String::with_capacity(text.len() + value.len());
+        updated.push_str(&text[..a]);
+        if col >= self.row_len(row) {
+            updated.extend(std::iter::repeat_n(self.sep, col + 1 - self.row_len(row)))
+        }
+        updated.push_str(&quote(value, self.sep));
+        updated.push_str(&text[b..]);
+        if updated.len() > MAX_RECORD {
+            return Err("Record exceeds 16 MiB table limit");
+        }
+        let rec = Record::parse(&updated, self.sep, updated.matches('\n').count() + 1)?;
+        if self.cells - self.row_len(row) + rec.fields.len() > MAX_CELLS {
+            return Err("Too many cells for table view");
+        }
+        let line = self.first_line(row);
+        buf.replace(
+            Pos::start(line),
+            buf.eol(line + self.records[row].lines - 1),
+            &updated,
+        );
+        self.update_record(row, rec);
+        Ok(())
+    }
+}

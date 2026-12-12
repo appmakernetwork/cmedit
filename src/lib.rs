@@ -3,6 +3,7 @@ pub mod app;
 pub mod browser;
 pub mod buffer;
 pub mod config;
+pub mod csv;
 pub mod dialog;
 pub mod document;
 pub mod editor;

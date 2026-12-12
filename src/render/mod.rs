@@ -1,6 +1,7 @@
 //! Pure composition, shared geometry, and differential terminal output.
 mod highlight;
 mod screen;
+mod table;
 mod tree;
 use crate::{
     buffer::Pos,
@@ -22,8 +23,13 @@ fn draw_cached(e: &Editor, s: &mut Screen, cache: &mut Highlight) {
         s.string(0, 0, "Resize terminal", Style::Notice);
         return;
     }
-    draw_text(e, l, s, cache);
     chrome(e, l, s);
+    if let Some(t) = &e.doc().table {
+        *cache = Highlight::default();
+        table::draw(e, l, s, t)
+    } else {
+        draw_text(e, l, s, cache)
+    }
     tree::panel(s, e, l);
     if let Some(t) = &e.explorer.modal {
         tree::modal(s, t)

@@ -14,6 +14,7 @@ mod menus;
 mod mouse;
 mod navigation;
 mod picker;
+mod table;
 mod tree;
 pub use crate::browser::FileAction;
 pub use find::Search;
@@ -111,12 +112,13 @@ impl Editor {
     pub fn layout(&self) -> Layout {
         let cfg = &self.config;
         let sidebar = self.sidebar();
-        let gutter = if cfg.numbers {
+        let table = self.doc().table.is_some();
+        let gutter = if cfg.numbers && !table {
             (self.doc().buffer.lines().ilog10() as usize + 3).max(4)
         } else {
             0
         };
-        let hbar = cfg.horizontal_bar && !cfg.wrap && self.rows >= 5;
+        let hbar = cfg.horizontal_bar && (table || !cfg.wrap) && self.rows >= 5;
         let height = self.rows.saturating_sub(3 + usize::from(hbar)).max(1);
         let width = self
             .cols
@@ -133,7 +135,7 @@ impl Editor {
                 width,
                 height,
                 tab: cfg.tab_width,
-                wrap: cfg.wrap,
+                wrap: cfg.wrap && !table,
             },
             hbar,
             vbar: cfg.vertical_bar,
@@ -141,7 +143,12 @@ impl Editor {
     }
     pub fn ensure_visible(&mut self) {
         let v = self.layout().view;
-        self.doc_mut().ensure_visible(v)
+        let freeze = self.config.freeze;
+        if let Some(t) = self.doc_mut().table.as_mut() {
+            t.ensure_visible(v.width, v.height, freeze)
+        } else {
+            self.doc_mut().ensure_visible(v)
+        }
     }
     pub fn resize(&mut self, rows: usize, cols: usize) {
         self.rows = rows;
@@ -171,8 +178,25 @@ impl Editor {
         if let Some(effects) = self.tree_dispatch(&key) {
             return effects;
         }
+        if let Key::Alt('t' | 'T') = key {
+            let d = self.doc_mut();
+            self.status = if let Some(t) = d.table.take() {
+                d.cursor = t.text_position(&d.buffer);
+                "Plain-text mode".into()
+            } else {
+                d.open_table()
+                    .map_or_else(String::from, |_| "Table mode".into())
+            };
+            self.ensure_visible();
+            return vec![];
+        }
         if self.navigation_key(&key) {
             return vec![];
+        }
+        if self.doc().table.is_some()
+            && let Some(effects) = self.table_key(&key)
+        {
+            return effects;
         }
         if let Key::Nav(n @ (Nav::Home | Nav::End), m) = key
             && m.ctrl
@@ -386,6 +410,26 @@ pub fn hint_positions() -> impl Iterator<Item = (usize, &'static str, &'static s
 impl Editor {
     pub fn status_right(&self) -> String {
         let d = self.doc();
+        if let Some(t) = &d.table {
+            let (a, b) = t.rect();
+            let cell = if a == b {
+                format!("Cell {}", t.current.name())
+            } else {
+                format!(
+                    "{}:{}  {}×{} sel",
+                    a.name(),
+                    b.name(),
+                    b.row - a.row + 1,
+                    b.col - a.col + 1
+                )
+            };
+            return format!(
+                "{cell}   {} rows x {} cols   TABLE  {} ",
+                t.rows(),
+                t.cols(),
+                d.format.eol.name()
+            );
+        }
         let p = d.cursor;
         let sel = match d.selection() {
             Some((a, b)) => format!("  Sel {}", d.buffer.offset(b) - d.buffer.offset(a)),

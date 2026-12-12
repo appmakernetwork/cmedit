@@ -179,7 +179,7 @@ impl Store {
             if !was_open {
                 let v = e.layout().view;
                 let d = e.doc_mut();
-                d.move_to(f.cursor, false);
+                d.goto_text(f.cursor);
                 d.update_desired(v);
                 d.ensure_visible(v);
             }

@@ -97,6 +97,46 @@ impl Editor {
                 return;
             }
             let pat = Pattern::new(&self.search.term, self.search.case, self.search.word);
+            if self.doc().table.is_some() {
+                let doc = &mut self.docs[self.active];
+                if button == 1 {
+                    doc.begin(Edit::Other);
+                    let table = doc.table.as_mut().unwrap();
+                    self.status =
+                        match table.replace_all(&mut doc.buffer, &pat, &self.search.replacement) {
+                            Ok(n) => {
+                                format!("Replaced {n} match{}", if n == 1 { "" } else { "es" })
+                            }
+                            Err(msg) => msg.into(),
+                        };
+                    doc.cursor = table.text_position(&doc.buffer);
+                    self.ensure_visible();
+                } else {
+                    let t = doc.table.as_ref().unwrap();
+                    let cell = t.current;
+                    let val = t.value(&doc.buffer, cell);
+                    let hit = pat.indices(val.chars(), true).next().is_some();
+                    if hit
+                        && let Some(r) = pat
+                            .replace_all(&Buffer::new(&val), &self.search.replacement)
+                            .ok()
+                            .flatten()
+                    {
+                        doc.table_checkpoint(cell, true);
+                        if let Err(msg) =
+                            doc.table
+                                .as_mut()
+                                .unwrap()
+                                .set(&mut doc.buffer, cell, &r.text)
+                        {
+                            self.status = msg.into();
+                            return;
+                        }
+                    }
+                    self.find(false, !hit)
+                }
+                return;
+            }
             if button == 1 {
                 self.replace_all(&pat);
                 return;
@@ -123,6 +163,16 @@ impl Editor {
         let pat = Pattern::new(&self.search.term, self.search.case, self.search.word);
         let v = self.layout().view;
         let d = self.doc_mut();
+        if let Some(table) = d.table.as_mut() {
+            if table.find(&d.buffer, &pat, backward, inclusive) {
+                d.cursor = table.text_position(&d.buffer);
+                self.status = format!("Found in {}", table.current.name());
+                self.ensure_visible();
+            } else {
+                self.status = format!("Not found: {}", self.search.term)
+            }
+            return;
+        }
         let start = if inclusive || backward {
             d.cursor
         } else {

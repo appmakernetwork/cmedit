@@ -12,6 +12,7 @@ pub enum Action {
     SaveAll,
     Revert,
     Whitespace,
+    Freeze,
     Eol,
     Bom,
     About,

@@ -233,6 +233,37 @@ class EditorTest(unittest.TestCase):
         self.send(DOWN+ENTER,"opened through browser")
         self.exit()
 
+    def start_table(self,contents,readonly=False):
+        path=self.home/"data.csv"
+        path.write_bytes(contents)
+        args=(["--readonly"] if readonly else [])+[str(path)]
+        self.s=s=Session(str(self.home),args,24,110)
+        self.addCleanup(s.close)
+        self.expect("Cell A1")
+        return path
+
+    def test_csv_live_save_undo_toggle_and_sort(self):
+        path=self.start_table(b"name,age\nSam,23\nBen,9\n")
+        self.send(DOWN+b"Jane"+SAVE,"Saved")
+        self.assertEqual(path.read_bytes(),b"name,age\nJane,23\nBen,9\n")
+        self.send(ENTER+b"\x1b[C\x1bs","Sorted by B ascending")
+        self.send(UNDO+b"\x1bt","Jane,23")
+        self.send(b"\x1bt","TABLE")
+        self.exit()
+
+    def test_csv_multiline_quotes_and_find(self):
+        path=self.start_table(b'name,age\r\n"ab,cd",5\r\n')
+        self.send(b"\x06cd\r","Found in A2")
+        self.send(ENTER+b"\x1b[13;2u"+b'next"'+ENTER+SAVE,"Saved")
+        self.exit()
+        self.assertEqual(path.read_bytes(),b'name,age\r\n"ab,cd\r\nnext""",5\r\n')
+
+    def test_csv_readonly(self):
+        path=self.start_table(b"name,age\nBen,23",True)
+        self.send(DOWN+b"X"+ENTER+b"\x1bs"+CUT+SAVE,"read-only")
+        self.exit()
+        self.assertEqual(path.read_bytes(),b"name,age\nBen,23")
+
     def test_readonly_and_controls(self):
         self.file.write_bytes(b"a\x1b[2Jb\x01")
         s=self.start("--readonly",self.file)

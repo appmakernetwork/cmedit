@@ -63,6 +63,35 @@ impl Editor {
             }
             _ => {}
         }
+        if index == 3
+            && self
+                .doc()
+                .path
+                .as_deref()
+                .and_then(crate::csv::delimiter)
+                .is_some()
+        {
+            items.insert(0, Item::key("&Table View (CSV)", "Alt+T", Key::Alt('t')));
+            if self.doc().table.is_some() {
+                items.insert(1, Item::new("&Freeze Header Row", "", Action::Freeze));
+                if !self.doc().readonly {
+                    items.insert(2, Item::key("S&ort by Column", "Alt+S", Key::Alt('s')));
+                }
+            }
+        }
+        if self.doc().table.is_some() {
+            items.retain(|i| {
+                !matches!(
+                    i.action,
+                    Action::Key(
+                        Key::Ctrl('d' | '/' | ' ')
+                            | Key::CtrlShift('k')
+                            | Key::Alt('j' | 'l' | 'z')
+                            | Key::Function(2, _)
+                    ) | Action::Whitespace
+                )
+            });
+        }
         if index == 0 {
             let mut used: Vec<_> = items.iter().filter_map(|i| i.mnemonic).collect();
             for (path, label) in &self.sessions {
@@ -159,6 +188,10 @@ impl Editor {
                 } else {
                     self.status = "Nothing to revert".into()
                 }
+            }
+            Action::Freeze => {
+                self.config.freeze = !self.config.freeze;
+                self.ensure_visible()
             }
             Action::Whitespace => self.config.whitespace = !self.config.whitespace,
             Action::Eol | Action::Bom if self.doc().readonly => {

@@ -171,7 +171,7 @@ pub fn run(config: Config, paths: &[(PathBuf, usize)], stats: bool) -> io::Resul
     for (path, line) in paths {
         load(&mut e, path);
         if *line > 0 {
-            e.doc_mut().move_to(Pos::start(line - 1), false)
+            e.doc_mut().goto_text(Pos::start(line - 1))
         }
     }
     if paths.len() > 1 {

@@ -14,6 +14,7 @@ pub struct Config {
     pub readonly: bool,
     pub auto_reload: bool,
     pub journal: bool,
+    pub freeze: bool,
     pub restore: bool,
     pub theme: String,
 }
@@ -34,6 +35,7 @@ impl Default for Config {
             readonly: false,
             auto_reload: true,
             journal: true,
+            freeze: true,
             restore: false,
             theme: "auto".into(),
         }
@@ -72,6 +74,7 @@ impl Config {
             "scrollbar-horizontal" => self.horizontal_bar = boolean()?,
             "trim-trailing-whitespace" => self.trim = boolean()?,
             "final-newline" => self.final_newline = boolean()?,
+            "freeze-header" => self.freeze = boolean()?,
             "journal" => self.journal = boolean()?,
             "restore-session" => self.restore = boolean()?,
             "auto-reload" => self.auto_reload = boolean()?,

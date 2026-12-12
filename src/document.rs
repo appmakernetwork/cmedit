@@ -71,6 +71,8 @@ pub struct Stamp {
 #[derive(Clone)]
 struct Snapshot {
     reload: Option<Format>,
+    cell_row: Option<usize>,
+    cell: Option<crate::csv::Cell>,
     buffer: Buffer,
     cursor: Pos,
     anchor: Option<Pos>,
@@ -107,6 +109,7 @@ pub struct Document {
     pub path: Option<PathBuf>,
     pub stamp: Option<Stamp>,
     pub buffer: Buffer,
+    pub table: Option<crate::csv::Table>,
     pub cursor: Pos,
     pub anchor: Option<Pos>,
     pub desired: usize,
@@ -147,6 +150,7 @@ impl Document {
             path: None,
             stamp: None,
             saved: buffer.clone(),
+            table: None,
             buffer,
             cursor: Pos::ZERO,
             anchor: None,
@@ -186,6 +190,8 @@ impl Document {
     fn snapshot(&self) -> Snapshot {
         Snapshot {
             reload: None,
+            cell_row: None,
+            cell: self.table.as_ref().map(|t| t.current),
             buffer: self.buffer.clone(),
             cursor: self.cursor,
             anchor: self.anchor,
@@ -208,6 +214,7 @@ impl Document {
         };
         let Some(s) = change else { return false };
         let mut now = self.snapshot();
+        now.cell_row = s.cell_row;
         if let Some(format) = s.reload {
             now.reload = Some(self.format);
             self.format = format;
@@ -216,6 +223,24 @@ impl Document {
         self.buffer = s.buffer;
         self.cursor = self.buffer.clamp(s.cursor);
         self.anchor = s.anchor;
+        if let Some(mut t) = self.table.take() {
+            if let Some(row) = s.cell_row
+                && row < t.rows()
+                && t.reindex(&self.buffer, row).is_ok()
+            {
+                t.goto_text(&self.buffer, self.cursor);
+                self.table = Some(t);
+            } else {
+                let _ = self.open_table();
+            }
+            if let Some(table) = &mut self.table {
+                if let Some(cell) = s.cell {
+                    table.current = cell;
+                    table.clamp();
+                }
+                self.cursor = table.text_position(&self.buffer);
+            }
+        }
         self.last = Edit::None;
         self.revision += 1;
         true
@@ -621,6 +646,9 @@ impl Document {
     }
 
     pub fn fixup(&mut self, cfg: &Config) {
+        if self.table.is_some() {
+            return;
+        }
         if cfg.final_newline {
             self.format.final_newline = true
         }
@@ -672,6 +700,9 @@ impl Document {
             self.buffer.clamp(self.cursor)
         };
         self.anchor = None;
+        if self.table.take().is_some() {
+            let _ = self.open_table();
+        }
     }
 }
 
@@ -682,6 +713,43 @@ impl Document {
         self.cursor = self.buffer.clamp(j.cursor);
         self.anchor = None;
         self.format = j.format;
+        if self.table.take().is_some() {
+            let _ = self.open_table();
+        }
         self.recovered = self.buffer == self.saved && self.format == self.saved_format;
+    }
+}
+
+impl Document {
+    pub fn open_table(&mut self) -> Result<(), &'static str> {
+        let sep = self
+            .path
+            .as_deref()
+            .and_then(crate::csv::delimiter)
+            .ok_or("Table view requires a CSV or TSV file")?;
+        let mut table = crate::csv::Table::build(&self.buffer, sep)?;
+        table.goto_text(&self.buffer, self.cursor);
+        self.cursor = table.text_position(&self.buffer);
+        self.anchor = None;
+        self.table = Some(table);
+        Ok(())
+    }
+    pub fn goto_text(&mut self, p: Pos) {
+        self.move_to(p, false);
+        if let Some(t) = self.table.as_mut() {
+            t.goto_text(&self.buffer, self.cursor);
+            self.cursor = t.text_position(&self.buffer);
+        }
+    }
+    pub fn table_checkpoint(&mut self, cell: crate::csv::Cell, single_row: bool) {
+        self.begin(Edit::Other);
+        let saved = self.undo.back_mut().unwrap();
+        saved.cell = Some(cell);
+        saved.cell_row = single_row.then_some(cell.row);
+    }
+    pub fn cancel_checkpoint(&mut self) {
+        if self.undo(false) {
+            self.redo.clear()
+        }
     }
 }

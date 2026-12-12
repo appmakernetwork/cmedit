@@ -74,7 +74,7 @@ impl Editor {
             self.active = stop.index;
             let v = self.layout().view;
             let d = self.doc_mut();
-            d.move_to(stop.pos, false);
+            d.goto_text(stop.pos);
             d.update_desired(v);
             d.ensure_visible(v);
             self.status.clear();

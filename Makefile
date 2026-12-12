@@ -62,3 +62,7 @@ upstream: all
 .PHONY: compare
 compare: all
 	python3 tools/compare.py
+
+.PHONY: bench-table
+bench-table: all
+	python3 tools/table_bench.py

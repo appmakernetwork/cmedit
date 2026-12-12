@@ -21,6 +21,9 @@ impl Editor {
         if i >= self.docs.len() || i == self.active {
             return;
         }
+        if let Some(t) = self.doc_mut().table.as_mut() {
+            t.edit = None;
+        }
         self.push_navigation();
         self.last_active = self.active;
         self.active = i;
@@ -52,6 +55,15 @@ impl Editor {
             Some(p) => format!("New file: {}", p.display()),
             None => String::new(),
         };
+        if doc
+            .path
+            .as_deref()
+            .and_then(crate::csv::delimiter)
+            .is_some()
+            && let Err(msg) = doc.open_table()
+        {
+            self.status = format!("{msg} — opened as text");
+        }
         if self.docs.len() == 1
             && self.doc().path.is_none()
             && !self.doc().modified()
@@ -310,7 +322,7 @@ impl Editor {
                     && n > 0
                 {
                     self.push_navigation();
-                    self.doc_mut().move_to(Pos::start(n - 1), false);
+                    self.doc_mut().goto_text(Pos::start(n - 1));
                     self.doc_mut().desired = 0;
                     self.ensure_visible();
                 } else {
