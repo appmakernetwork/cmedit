@@ -1472,7 +1472,7 @@ newEditor size cfg = Editor
   , edGfxCaps       = False
   , edGfxKitty      = False
   , edGfxKittyAnim  = False
-  , edToolsVisible  = False
+  , edToolsVisible  = True
   , edToolsPos      = (1, 1)
   , edToolsDrag     = Nothing
   , edAnnoPrefs     = defaultAnnoPrefs
@@ -2345,20 +2345,53 @@ editCanvasLive :: Editor -> Bool
 editCanvasLive ed = editingImage ed && edFocus ed == FEdit
   && isNothing (edDialog ed) && isNothing (edCtxMenu ed) && isNothing (edLoading ed)
 
+-- Only a live image message needs a blink timer. Typing, moving the
+-- insertion point and formatting all start a fresh visible interval.
+imageCaretKey :: Editor -> Maybe (Int,Int)
+imageCaretKey ed
+  | Just doc <- edImage ed, let ad = idAnno doc, Just DText{} <- adDraft ad
+  , editCanvasLive ed, imageOverlayWanted ed, isNothing (edImageBusy ed) =
+      let !ep = idEpoch doc; !g = adGen ad in Just (ep,g)
+  | otherwise = Nothing
+
+-- The blink only affects the transient overlay. In particular it must
+-- leave the draft generation, cached picture and undo history unchanged.
+setImageCaretHidden :: Bool -> Editor -> Editor
+setImageCaretHidden hidden ed
+  | Just doc <- edImage ed, let ad = idAnno doc, Just DText{} <- adDraft ad
+  , hidden /= adCaretHidden ad =
+      ed { edImage = Just doc { idAnno = annoTouchHover ad { adCaretHidden = hidden } } }
+  | otherwise = ed
+
+tickImageCaret :: (Int,Int) -> Editor -> Editor
+tickImageCaret token ed
+  | imageCaretKey ed == Just token, Just doc <- edImage ed =
+      setImageCaretHidden (not (adCaretHidden (idAnno doc))) ed
+  | otherwise = ed
+
+-- Measure against the full canvas before reserving a toolbar row. Temporary
+-- occlusion (dialogs, sampling) must not move the image under the pointer.
+floatingToolsSize :: Editor -> Int -> Int -> Maybe (Int, Int)
+floatingToolsSize ed cols rows
+  | edToolsVisible ed, edGfxCaps ed, not (cropping ed)
+  , cols >= paletteWidth, rows >= paletteHeight
+  , Just (cw,ch) <- edCellPx ed, cw > 0, ch > 0, cw <= 64, ch <= 80
+  , cw*ch*pw*ph <= 1048576 = Just (pw,ph)
+  | otherwise = Nothing
+  where (pw,ph) = paletteSize cols rows (edAnnoPrefs ed)
+
 -- Keep the entire handle reachable after resizing or opening a sidebar.
--- Bound the raster even for unreasonable terminal cell-size reports.
 toolsBox :: Editor -> Maybe (Int, Int, Int, Int)
 toolsBox ed
-  | edToolsVisible ed, not (apSampling (edAnnoPrefs ed)), editCanvasLive ed, not (cropping ed), imageOverlayWanted ed
-  , Just (cw,ch) <- edCellPx ed, cw > 0, ch > 0, cw <= 64, ch <= 80, cw*ch*pw*ph <= 1048576
-  , loTextWidth lo >= paletteWidth, loTextHeight lo >= paletteHeight =
+  | editCanvasLive ed, not (apSampling (edAnnoPrefs ed)), imageOverlayWanted ed
+  , isNothing (loToolRow lo)
+  , Just (pw,ph) <- floatingToolsSize ed (loTextWidth lo) (loTextHeight lo) =
       Just (loTextTop lo + min (max 0 r) (loTextHeight lo - ph),
             loTextLeft lo + min (max 0 c) (loTextWidth lo - pw),
             pw, ph)
   | otherwise = Nothing
   where
     lo = computeLayout ed
-    (pw,ph) = paletteSize (loTextWidth lo) (loTextHeight lo) (edAnnoPrefs ed)
     (r,c) = edToolsPos ed
 
 toolsAt :: Editor -> Int -> Int -> Maybe (Int, Int)
@@ -3091,7 +3124,9 @@ computeLayout ed =
       panelH  = panelRows (cfgTermHeight (edConfig ed)) availH (edTerm ed)
       -- Image edit mode's toolbar takes the first row of the picture's area,
       -- only while it shows: the picture fits what is left.
-      toolH   = if editingImage ed && not (searchViewActive ed) && availH - panelH >= 2 then 1 else 0
+      toolH   = if editingImage ed && not (searchViewActive ed) && availH - panelH >= 2
+                   && isNothing (floatingToolsSize ed textW (availH - panelH))
+                  then 1 else 0
       textTop = menuH + toolH
       textH0  = availH - panelH - toolH
       -- Reserve one row directly above the status bar for the horizontal

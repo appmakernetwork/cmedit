@@ -1983,7 +1983,7 @@ annoPress pt scale snap ed0 = case (edImage ed, activeAnno ed) of
         TCounter -> withFont "numbers" $
           commitShape (SCounter pt (nextCounter ad)) (toolWidth p TCounter) ed
         TText -> withFont "text" $
-          (modAnno (\a -> clearHoverA (annoTouch a { adDraft = Just (DText pt T.empty scale) })) ed)
+          (modAnno (\a -> clearHoverA (annoTouch a { adSelected = Nothing, adDraft = Just (DText pt T.empty scale) })) ed)
             { edStatus = "Type the message \x2014 Enter places it, Shift+Enter starts a new line, Esc cancels" }
         t -> modAnno (\a -> clearHoverA (annoTouch a { adDraft = Just (DDrag t pt pt [pt] 1 scale snap) })) ed
   _ -> ed

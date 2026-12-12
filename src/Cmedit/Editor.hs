@@ -371,7 +371,7 @@ module Cmedit.Editor
   , imageCrop
   , imageAnim
   , imageKittyAnim
-  , imageTickUs
+  , imageTickUs, imageCaretKey, tickImageCaret
   , tickImage
     -- * Terminal-reported appearance (driver callbacks)
   , resolvedTheme
@@ -772,7 +772,8 @@ import qualified Cmedit.Csv as Csv
 import Cmedit.About (aboutCanvasH, aboutCanvasMinW, aboutTotalFrames)
 import Cmedit.Clipboard (CopyOutcome(..))
 import Cmedit.ImageEdit
-  ( Anno(..), AnnoDoc(..), AnnoPrefs(..), Draft(..), Tool(..), TbItem(..), CropDraft(..), RetouchSrc(..), RetouchApplied(..)
+  ( Anno(..), Shape(..), AnnoDoc(..), AnnoPrefs(..), Draft(..), Tool(..), TbItem(..), CropDraft(..), RetouchSrc(..), RetouchApplied(..)
+  , applyTextControl, textPx, setSize, textSizeFactor
   , toolForKey, toolIsRetouch, toolHasBrush, toolName, toolKey, palette, pickColor, cycleColor
   , paletteRects, paletteWidth, ColourSlot(..), chooseColour, slotColour, colourHSV, spectrumColour
   , resizeAnno, imageSwatches, sampleCompositedRgb, fontOf
@@ -900,18 +901,18 @@ handleImageEditKey key idoc ed = case adDraft (idAnno idoc) of
   _ -> case key of
     KMouse me -> handleImageEditMouse me idoc ed
     KEsc | apSampling p -> noEff (setAnnoPrefs p { apSampling = False } ed)
-    KEsc | isJust (apPicker p), not (editDragging ed) -> noEff (closeColours ed)
+    KEsc | isJust (apPicker p) || apTextOpen p, not (editDragging ed) -> noEff (closeToolCard ed)
     KChar c | toLower c == 'w' -> noEff (swapColours ed)
     KDelete _ | selected -> noEff (editSelected TEraser (const Nothing) ed)
     KChar 'j' | selected -> noEff (duplicateSelected ed)
     KEsc | selected -> noEff (modAnno (\a -> annoTouch a { adSelected = Nothing, adDraft = Nothing }) ed)
     KTab | not (editDragging ed) ->
-      let e = closeColours (clearAnnoHover ed) { edToolsVisible = not (edToolsVisible ed) }
+      let e = closeToolCard (clearAnnoHover ed) { edToolsVisible = isNothing (toolsBox ed) }
       in if edToolsVisible e && isNothing (toolsBox e)
            then noEff ed { edStatus = "Tools need a larger image viewport" }
            else noEff e
     KChar c | toLower c == cropKey -> noEff (cropBegin ed)
-    KChar c | Just t <- toolForKey c -> toolbarItemClick (TbTool t) (closeColours ed)
+    KChar c | Just t <- toolForKey c -> toolbarItemClick (TbTool t) (closeToolCard ed)
     KChar 'g' -> noEff (armPickSource ed)
     KChar 'G' -> noEff (armPickSource ed)
     KBackspace
@@ -967,6 +968,7 @@ messageChar c = c >= ' ' && c /= '\DEL' && not (c >= '\x80' && c < '\xa0')
 -- show the size in picture pixels on the status bar (even when clamped).
 annoStepSize :: Int -> Editor -> Editor
 annoStepSize d ed
+  | apTool (edAnnoPrefs ed) == TText = applyLetters (stepSize d (edAnnoPrefs ed)) ed
   | Just (_,box) <- activeAnno ed >>= adSelected =
       (editSelected TMove (Just . resizeAnno (d>0) box) ed) { edStatus = "Resized drawing" }
 annoStepSize d ed =
@@ -1005,7 +1007,7 @@ toolHelp msrc t = case t of
   TArrow   -> "Arrow \x2014 drag from the tail to the point; Ctrl or Shift keeps it to 45\x00B0"
   TRect    -> "Box \x2014 drag from corner to corner; F fills it, Ctrl or Shift makes a square"
   TEllipse -> "Oval \x2014 drag across its box; F fills it, Ctrl or Shift makes a circle"
-  TText    -> "Text \x2014 click where the message goes, then type"
+  TText    -> "Text \x2014 click to type, click T again for text properties"
   TCounter -> "Number \x2014 each click places the next number"
   TClone   -> case msrc of
     Just _  -> "Clone (source set) \x2014 drag to stamp; Alt+click or G moves source, Backspace clears"
@@ -1018,31 +1020,75 @@ toolHelp msrc t = case t of
 openAnnoColor :: Editor -> Editor
 openAnnoColor ed = openDialog (mkAnnoColor (rgbHex (slotColour (edAnnoPrefs ed)))) ed
 
-closeColours :: Editor -> Editor
-closeColours ed = ed { edAnnoPrefs = (edAnnoPrefs ed) { apPicker = Nothing, apSampling = False, apSamples = Seq.empty } }
+closeToolCard :: Editor -> Editor
+closeToolCard ed = ed { edAnnoPrefs = (edAnnoPrefs ed) { apTextOpen = False, apPicker = Nothing, apSampling = False, apSamples = Seq.empty } }
 
 swapColours :: Editor -> Editor
 swapColours ed =
   let p = edAnnoPrefs ed
   in annoRestyle (pickColor (apSecondary p) p { apSecondary = apColor p }) ed
 
+-- The palette T is also a disclosure button. Unlike choosing a different
+-- tool, opening or closing its controls must never place a pending label.
+toggleTextPanel :: Editor -> Editor
+toggleTextPanel ed
+  | apTextOpen p = closeToolCard ed
+  | otherwise =
+      let e = (closeToolCard ed) { edToolsVisible = True }
+          opened = e { edAnnoPrefs = (edAnnoPrefs e) { apTextOpen = True } }
+      in case toolsBox opened of
+        Just (_,_,w,_) | w > paletteWidth -> opened
+        _ -> ed { edStatus = "Text properties need a 30-column image viewport" }
+  where p = edAnnoPrefs ed
+
+-- Text selected with Move can be restyled without retyping it. The shape
+-- carries the saved style, independent of the session's next text label.
+selectedText :: Editor -> Maybe Anno
+selectedText ed = do
+  ad <- activeAnno ed
+  (i,_) <- adSelected ad
+  a <- Seq.lookup i (adItems ad)
+  case anShape a of
+    SText{} -> Just a
+    _ -> Nothing
+
+applyLetters :: AnnoPrefs -> Editor -> Editor
+applyLetters p ed =
+  let old = edAnnoPrefs ed
+      restyle a = case anShape a of
+        SText at txt _ ->
+          let w = if apSize p == apSize old then anWidth a else textPx (apSize p)
+          in Just a { anShape = SText at txt (apLetters p), anWidth = w }
+        _ -> Just a
+      e = setAnnoPrefs p ed
+  in if isJust (selectedText ed) then editSelected TText restyle e else e
+
 paletteClick :: TbItem -> Editor -> (Editor,[Effect])
 paletteClick it ed = case it of
-  TbSlot slot | apPicker p == Just slot -> noEff (closeColours ed)
+  TbTool TText | apTool p == TText -> noEff (toggleTextPanel ed)
+               | Just a <- selectedText ed, SText _ _ style <- anShape a ->
+                   let prefs = (setSize (round (anWidth a / textSizeFactor)) p)
+                                   { apTool = TText, apLetters = style, apColor = anColor a }
+                   in noEff (toggleTextPanel ed { edAnnoPrefs = prefs })
+  TbText control -> noEff (applyLetters p { apLetters = applyTextControl control (apLetters p) } ed)
+  TbTextSize d -> noEff (annoStepSize d ed)
+  TbSizeDown -> noEff (annoStepSize (-1) ed)
+  TbSizeUp -> noEff (annoStepSize 1 ed)
+  TbSlot slot | apPicker p == Just slot -> noEff (closeToolCard ed)
               | Just doc <- edImage ed ->
                   let !cs = imageSwatches (idImage doc)
-                      e = ed { edAnnoPrefs = p { apPicker = Just slot, apSamples = cs } }
+                      e = ed { edAnnoPrefs = p { apTextOpen = False, apPicker = Just slot, apSamples = cs } }
                   in case toolsBox e of
                     Just (_,_,w,_) | w > paletteWidth -> noEff e
                     _ -> noEff (openAnnoColor e)
   TbSwap -> noEff (swapColours ed)
-  TbPickerClose -> noEff (closeColours ed)
+  TbPickerClose -> noEff (closeToolCard ed)
   TbHex -> noEff (openAnnoColor ed)
   TbSample -> noEff ed { edAnnoPrefs = p { apSampling = True }, edStatus = "Click the picture to sample a colour, Esc cancels" }
   TbSwatch c -> noEff (annoRestyle (chooseColour c p) ed)
   TbSep -> noEff ed
   TbSize -> noEff ed
-  _ -> toolbarItemClick it (closeColours ed)
+  _ -> toolbarItemClick it (closeToolCard ed)
   where p = edAnnoPrefs ed
 
 -- | The mouse in image edit mode: the toolbar row, the wheel (plain wheel
@@ -1111,7 +1157,7 @@ handleImageEditMouse me idoc ed
                          else ed1
              in noEff ed2
         else noEff (clearAnnoHover ed)
-  | pressL, inArea, onPicture = noEff (annoPress pt scale snap (closeColours ed))
+  | pressL, inArea, onPicture = noEff (annoPress pt scale snap (if apTextOpen (edAnnoPrefs ed) then ed else closeToolCard ed))
   | pressL = noEff (clearAnnoHover ed)
   -- Pointer motion with no button held: preview the brush footprint on brush tools.
   | hoverMotion =
@@ -1187,7 +1233,8 @@ handleRetouchBusyMouse me idoc ed
 toolbarClick :: Int -> Editor -> (Editor, [Effect])
 toolbarClick x ed = case toolbarHit (loTextWidth (computeLayout ed)) p (activeAnno ed >>= cropBarOf) x of
   Nothing -> noEff ed
-  Just it -> toolbarItemClick it (closeColours ed)
+  Just (TbTool TText) -> paletteClick (TbTool TText) ed
+  Just it -> toolbarItemClick it (closeToolCard ed)
   where p = edAnnoPrefs ed
 
 toolbarItemClick :: TbItem -> Editor -> (Editor, [Effect])
@@ -2490,8 +2537,8 @@ update key ed0 =
                      ++ [ EffListSessions | menuOpened
                                           , isFileMenu (msMenuIx (edMenu ed')) ]
       next = if menuOpened then ed' { edPickerOrigin = edFocus ed } else ed'
-      result | isJust (apPicker (edAnnoPrefs next))
-             , not (editingImage next) || cropping next || edPath ed /= edPath next = closeColours next
+      result | isJust (apPicker (edAnnoPrefs next)) || apTextOpen (edAnnoPrefs next)
+             , not (editingImage next) || cropping next || edPath ed /= edPath next = closeToolCard next
              | otherwise = next
   in if isJust (edSaving ed) && any saveConflict effs
        then noEff ed { edStatus = "Wait for Save All to finish" }
@@ -2569,8 +2616,8 @@ dispatchKey :: Key -> Editor -> (Editor, [Effect])
 -- Terminal focus reports are the driver's cue to refresh disk state; focus-out
 -- also clears any hovered image-edit brush outline so it does not stay frozen
 -- while the terminal is unfocused, without disturbing focus/menus/dialogs.
-dispatchKey (KFocus False) ed = termWindowFocus False (clearAnnoHover (stopToolDrag ed))
-dispatchKey (KFocus True)  ed = termWindowFocus True ed
+dispatchKey (KFocus False) ed = termWindowFocus False (setImageCaretHidden True (clearAnnoHover (stopToolDrag ed)))
+dispatchKey (KFocus True)  ed = termWindowFocus True (setImageCaretHidden False ed)
 -- Terminal query replies are likewise consumed by the driver; if one slips
 -- through to the pure model it means nothing here.
 dispatchKey (KReply _) ed = noEff ed
@@ -2653,7 +2700,7 @@ dispatchKey key ed
           click = meButton me == MBLeft && mePressed me && not (meDrag me)
       in if isJust (edImageBusy ed) then noEff e else case () of
         _ | click && y == 0 && x < paletteWidth - 3 -> noEff e { edToolsDrag = Just (MoveTools (y,x) (edToolsPos e)) }
-          | click && y == 0 && x < paletteWidth -> noEff (closeColours e) { edToolsVisible = False }
+          | click && y == 0 && x < paletteWidth -> noEff (closeToolCard e) { edToolsVisible = False }
           | Just (r0,c0,cols,rows) <- toolsBox e
           , click || meButton me == MBNone
           , let (cw,ch) = cellPxKey e
@@ -2661,6 +2708,7 @@ dispatchKey key ed
           , (_,_,_,_,it,_) : _ <- [z | z@(cx,ry,n,m,_,_) <- paletteRects cols rows cw ch (edAnnoPrefs e),
                                       px >= cx, px < cx+n, py >= ry, py < ry+m] ->
               case it of
+                TbTool TText | not click, apTool (edAnnoPrefs e) == TText -> noEff e { edStatus = "Click T to toggle text properties" }
                 TbTool t | not click -> noEff e { edStatus = toolName t <> " (" <> T.singleton (toolKey t) <> ")" }
                 _ | not click -> noEff e
                   | it == TbHue || it == TbField -> colourDrag True me it (edAnnoPrefs e) e

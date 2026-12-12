@@ -425,12 +425,31 @@ encoders and `Image.decodeImage`.
   ones 1007 → 962 ms, 100 → 8.4 → 8.7 s, 500 refused after 5.0 → 5.4 s
   (256 K bands with a budget each ran them for 52 s instead); VmHWM
   393 → 234 MB.
-- **Text and number badges** need a face (`annoNeedsFont`: a badge's digits
-  are glyphs): `annoFontUpkeep` runs `JAnnoFont` once, the first time the
-  mode shows (bold sans-serif via the SVG font provider, 10 s budget), into
-  `edAnnoFont` (`FontUnknown`/`FontReady`/`FontMissing`). Both tools say so
-  while it loads or when none exists, and place nothing; a write of such
-  annotations without a face is refused.
+- **Text and number badges**. `annoFontUpkeep` starts `JAnnoFont` once on
+  entering image edit mode. The existing font provider resolves system
+  sans and serif with a 10 s discovery budget. It also assigns distinct
+  raster keys to the bundled Fine and Mono faces. `AnnoFaces` holds at most
+  four variants each (regular, bold, italic and bold italic). Fine is the
+  fallback when no matching system face is available. Badges always use
+  the default style. A write containing text still requires a ready face.
+- **Text properties**. A second click on the selected T toggles the side
+  card without settling the draft. The card shares the colour picker’s
+  geometry and close button. `apLetters` styles the live draft and
+  `SText` captures the style at commit. Choosing T with a text annotation
+  selected loads its properties. Each change goes through `StepChange`.
+  The caret, draft and committed glyphs use `layoutText`. It measures
+  each line with optional GPOS or legacy kerning and explicit tracking,
+  then positions glyphs relative to the click. Justification expands
+  spaces on non-final lines. Outline width and tracking are percentages
+  of em size, so zoom and resizing preserve their proportions.
+- **Image text caret**. A 600 ms timer runs only for a focused text
+  draft. The picture epoch and draft generation fence it. Edits restore
+  the visible phase and restart the interval. A blink changes only the
+  transient overlay generation, leaving the message and history intact.
+  Kitty reuses the uploaded caret tiles by toggling their placements.
+  Sixel restores a cell-aligned patch from the pre-hover screen, which
+  includes the letters. The GUI caches separate text and caret tiles
+  underneath the tools. Neither the caret nor its blink phase is exported.
 - **Drafts are settled in one place** (`editSettle`: a message being typed
   is placed, a drag dropped) wherever the picture could be saved, closed or
   left: at the top of `runAction` (every menu, palette, shortcut and toolbar
@@ -499,8 +518,12 @@ encoders and `Image.decodeImage`.
   hover boxes (`shAbsBoxes`) whenever they are discarded (including a
   `wiped` full-picture re-place with unchanged cell bounds) so `P2=1`
   transparency never leaves ghost brush pixels on transparent pictures.
-- **Floating tools**. Tab toggles a session-wide palette. `toolsBox`
-  clamps its viewport-relative position. `paletteRects` converts `paletteCells`
+- **Floating tools**. Image editing defaults to the floating palette. Tab
+  switches between the palette and the text toolbar for the session.
+  `computeLayout` tests `floatingToolsSize` against the full image area
+  before reserving a toolbar row. This lets the palette fit at exactly
+  12 rows and keeps the image stationary during sampling and dialogs.
+  `toolsBox` clamps its viewport-relative position. `paletteRects` converts `paletteCells`
   into the pixel rectangles used for hit testing and rasterisation by
   `ChromeGfx.renderTools`. The primary well overlaps the secondary well
   and takes precedence where the two meet. The title bar
@@ -530,8 +553,9 @@ encoders and `Image.decodeImage`.
   alpha-weighted colour sums in linear time in the selected area. Pixelate
   anchors its blocks at the top-left corner. Both reuse the retouch area
   cap, overlapping annotation handling and patch undo.
-- **Toolbar**: `loToolRow` (one row under the menu bar, only while
-  editing with room) pushes `loTextTop` down; `toolbarLayout`/`toolbarHit`
+- **Toolbar**. `loToolRow` reserves a row under the menu bar when the
+  palette is closed, cannot fit, or gives way to the crop controls.
+  It pushes `loTextTop` down. `toolbarLayout`/`toolbarHit`
   are one pure layout for drawing and clicks (measured in cells), degrading
   from spelt-out names (fits 120 columns) to letters to fewer actions. It is
   painted across the whole row, like the menu bar (over the explorer panel,

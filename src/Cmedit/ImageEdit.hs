@@ -74,6 +74,8 @@ module Cmedit.ImageEdit
   , contrastOn
     -- * Preferences (tool, colour, size)
   , AnnoPrefs(..)
+  , LetterStyle(..), LetterFamily(..), LetterAlign(..), LetterOutline(..)
+  , TextControl(..), applyTextControl, textControlActive, defaultLetterStyle
   , defaultAnnoPrefs
   , minSize
   , maxSize
@@ -200,7 +202,7 @@ module Cmedit.ImageEdit
   , hasHoverBrush
   , hasDraftLayerFor
   , hoverPreviewSpec
-  , staticDraftLayerCmds
+  , staticDraftLayerCmds, textCaretCmds
   , hoverLayerCmdGroups
   , draftLayerCmdsWith
   , draftLayerCmds
@@ -282,7 +284,7 @@ import Foreign.Storable (peekByteOff, pokeByteOff)
 import Numeric (showHex)
 import System.FilePath (takeExtension)
 
-import Cmedit.Font (Font, fontMatrix, fontAscent, fontDescent, fontLineGap, glyphAdvance, glyphForChar, glyphPath, glyphHinter)
+import Cmedit.Font (Font, fontMatrix, fontAscent, fontDescent, fontLineGap, glyphAdvance, glyphKerning, glyphGposKerning, glyphForChar, glyphPath, glyphHinter)
 import Cmedit.Geom
 import Cmedit.Image (Image(..), maxPixels, scaleRGBA)
 import Cmedit.ImageCrop
@@ -414,6 +416,56 @@ toColor (Rgb r g b) a = Color (fromIntegral r / 255) (fromIntegral g / 255) (fro
 ------------------------------------------------------------------------------
 -- Preferences
 
+data LetterFamily = SystemSans | SystemSerif | EditorFine | EditorMono
+  deriving (Eq, Show)
+data LetterAlign = AlignLeft | AlignCentre | AlignRight | AlignJustify
+  deriving (Eq, Show)
+data LetterOutline = OutlineAuto | OutlineOff | OutlineBlack | OutlineWhite
+  deriving (Eq, Show)
+
+-- Style is stored with each drawing. It contains no font objects or paths.
+data LetterStyle = LetterStyle
+  { lsFamily   :: !LetterFamily
+  , lsBold     :: !Bool
+  , lsItalic   :: !Bool
+  , lsAlign    :: !LetterAlign
+  , lsOutline  :: !LetterOutline
+  , lsStroke   :: !Int -- percent of em
+  , lsKern     :: !Bool
+  , lsTracking :: !Int -- percent of em between letters
+  } deriving (Eq, Show)
+
+defaultLetterStyle :: LetterStyle
+defaultLetterStyle = LetterStyle SystemSans True False AlignLeft OutlineAuto 10 True 0
+
+data TextControl = SetFamily !LetterFamily | ToggleBold | ToggleItalic
+                 | SetAlign !LetterAlign | SetOutline !LetterOutline | StrokeStep !Int
+                 | ToggleKern | TrackingStep !Int | ResetLetters
+  deriving (Eq, Show)
+
+applyTextControl :: TextControl -> LetterStyle -> LetterStyle
+applyTextControl control st = case control of
+  SetFamily family -> st { lsFamily = family }
+  ToggleBold -> st { lsBold = not (lsBold st) }
+  ToggleItalic -> st { lsItalic = not (lsItalic st) }
+  SetAlign a -> st { lsAlign = a }
+  SetOutline o -> st { lsOutline = o }
+  StrokeStep d -> st { lsStroke = max 2 (min 30 (lsStroke st+d))
+                     , lsOutline = if lsOutline st == OutlineOff then OutlineAuto else lsOutline st }
+  ToggleKern -> st { lsKern = not (lsKern st) }
+  TrackingStep d -> st { lsTracking = max (-10) (min 50 (lsTracking st+d)) }
+  ResetLetters -> defaultLetterStyle
+
+textControlActive :: LetterStyle -> TextControl -> Bool
+textControlActive st control = case control of
+  SetFamily family -> family == lsFamily st
+  ToggleBold -> lsBold st
+  ToggleItalic -> lsItalic st
+  SetAlign a -> a == lsAlign st
+  SetOutline o -> o == lsOutline st
+  ToggleKern -> lsKern st
+  _ -> False
+
 data ColourSlot = Primary | Secondary deriving (Eq, Show)
 
 -- | Tools and colour preferences carry from one picture to the next.
@@ -421,6 +473,8 @@ data ColourSlot = Primary | Secondary deriving (Eq, Show)
 data AnnoPrefs = AnnoPrefs
   { apTool   :: !Tool
   , apSecondary :: !Rgb
+  , apTextOpen :: !Bool
+  , apLetters :: !LetterStyle
   , apPicker :: !(Maybe ColourSlot)
   , apSampling :: !Bool
   , apRecent :: !(Seq Rgb)
@@ -434,6 +488,7 @@ data AnnoPrefs = AnnoPrefs
 defaultAnnoPrefs :: AnnoPrefs
 defaultAnnoPrefs = AnnoPrefs
   { apTool = TArrow, apColor = head palette, apSecondary = Rgb 76 208 255
+  , apTextOpen = False, apLetters = defaultLetterStyle
   , apPicker = Nothing, apSampling = False, apRecent = Seq.empty, apSamples = Seq.empty
   , apSize = 3, apFill = False, apCustom = Nothing }
 
@@ -572,7 +627,7 @@ data Shape
   | SArrow !Pt !Pt            -- ^ Tail, then the point the head touches.
   | SRect !Pt !Pt !Bool       -- ^ Opposite corners; filled?
   | SEllipse !Pt !Pt !Bool    -- ^ The bounding box's corners; filled?
-  | SText !Pt !Text           -- ^ Top-left of the first line; lines split on @\\n@.
+  | SText !Pt !Text !LetterStyle -- ^ Alignment anchor of the first line; lines split on @\\n@.
   | SCounter !Pt !Int         -- ^ Centre, number.
   deriving (Eq, Show)
 
@@ -848,6 +903,7 @@ data AnnoDoc = AnnoDoc
     -- committed annotations' ids.
   , adStateId        :: !Int           -- ^ Monotonic state id (0: freshly decoded picture).
   , adNextId         :: !Int           -- ^ Next unique annotation / state id (never reused).
+  , adCaretHidden    :: !Bool          -- ^ Blink phase only. Never part of the committed drawing.
   , adGen            :: !Int           -- ^ Bumped by every visible change (the overlay's key).
   , adDraft          :: !(Maybe Draft)
   , adWritten        :: !Bool
@@ -885,6 +941,7 @@ emptyAnnoDoc = AnnoDoc
   , adSaved = (0, Seq.empty)
   , adStateId = 0
   , adNextId = 1
+  , adCaretHidden = False
   , adGen = 0
   , adDraft = Nothing
   , adWritten = False
@@ -945,7 +1002,7 @@ maxTextChars :: Int
 maxTextChars = 2000
 
 annoTouch :: AnnoDoc -> AnnoDoc
-annoTouch ad = ad { adGen = adGen ad + 1 }
+annoTouch ad = ad { adGen = adGen ad + 1, adCaretHidden = False }
 
 annoTouchHover :: AnnoDoc -> AnnoDoc
 annoTouchHover ad = ad { adHoverGen = adHoverGen ad + 1 }
@@ -1062,7 +1119,7 @@ transformAnno shift a =
        SArrow p q -> SArrow (shift p) (shift q)
        SRect p q fill -> SRect (shift p) (shift q) fill
        SEllipse p q fill -> SEllipse (shift p) (shift q) fill
-       SText p txt -> SText (shift p) txt
+       SText p txt st -> SText (shift p) txt st
        SCounter p n -> SCounter (shift p) n }
 
 -- Two contrasting strokes remain legible on light and dark photographs.
@@ -1482,7 +1539,7 @@ finishDrag p d = case d of
          TRect   | devW >= 2 && devH >= 2 -> Just (SRect a b (apFill p))
          TEllipse | devW >= 2 && devH >= 2 -> Just (SEllipse a b (apFill p))
          _ -> Nothing
-  DText { drText = t } | not (T.null (T.strip t)) -> Just (SText (drAt d) t)
+  DText { drText = t } | not (T.null (T.strip t)) -> Just (SText (drAt d) t (apLetters p))
   _ -> Nothing
 
 -- | The draft as an annotation, for drawing it while it is in progress (a
@@ -1502,7 +1559,7 @@ draftAnno p d = case d of
           TEllipse -> Just (SEllipse (drFrom d) b (apFill p))
           _ -> Nothing
     in fmap (\s -> Anno (-1) s (apColor p) w) sh
-  DText {} -> Just (Anno (-1) (SText (drAt d) (drText d)) (apColor p) (toolWidth p TText))
+  DText {} -> Just (Anno (-1) (SText (drAt d) (drText d) (apLetters p)) (apColor p) (toolWidth p TText))
   DRetouch {} -> Nothing
 
 ------------------------------------------------------------------------------
@@ -1805,7 +1862,7 @@ hoverPreviewSpec p den msrc ad
 -- or stationary retouch source pin when idle).
 staticDraftLayerCmds :: Maybe AnnoFont -> AnnoPrefs -> Double -> Maybe RetouchSrc -> AnnoDoc -> [Cmd]
 staticDraftLayerCmds mf p scale msrc ad =
-  selectionCmds scale ad ++ maybe [] (draftCmds mf p) (adDraft ad)
+  selectionCmds scale ad ++ maybe [] (draftBodyCmds mf p) (adDraft ad)
   ++ [ c | Nothing <- [adDraft ad], Nothing <- [adCrop ad], adOn ad, toolIsRetouch (apTool p)
          , Just (SrcPoint s) <- [msrc], c <- sourceCrosshairCmds scale s ]
   ++ maybe [] (cropCmds scale) (adCrop ad)
@@ -1827,6 +1884,7 @@ hoverLayerCmdGroups p den scale msrc ad =
 draftLayerCmdsWith :: Maybe AnnoFont -> AnnoPrefs -> Int -> Double -> Maybe RetouchSrc -> AnnoDoc -> [Cmd]
 draftLayerCmdsWith mf p den scale msrc ad =
   staticDraftLayerCmds mf p scale msrc ad
+  ++ (if adCaretHidden ad then [] else textCaretCmds mf p scale ad)
   ++ concat (hoverLayerCmdGroups p den scale msrc ad)
 
 -- | That layer's commands, at @scale@ terminal pixels per source pixel.
@@ -1972,16 +2030,16 @@ rectDeviceBox view w h (Rect rx0 ry0 rx1 ry1)
 -- baking past) them are caught and refused.
 annoDeviceBox :: Maybe AnnoFont -> Affine -> Int -> Int -> Anno -> Maybe (Int, Int, Int, Int)
 annoDeviceBox mf view w h a = case (mf, anShape a) of
-  (Nothing, SText (Pt x0 y0) txt)
+  (Nothing, SText (Pt x0 y0) txt st)
     | T.null txt -> Nothing
     | otherwise ->
         let !sz = if isNaN (anWidth a) || anWidth a <= 0 then 1 else anWidth a
             ls = T.splitOn "\n" txt
             !nLines = max 1 (length ls)
             !maxCols = maximum (0 : map T.length ls)
-            !rx0 = x0 - 0.5 * sz
+            !rx0 = x0 - (if lsAlign st == AlignLeft then 0.5 else fromIntegral maxCols * 2 + 0.5) * sz
             !ry0 = y0 - 0.5 * sz
-            !rx1 = x0 + (fromIntegral maxCols * 1.5 + 0.5) * sz
+            !rx1 = x0 + (fromIntegral maxCols * 2 + 0.5) * sz
             !ry1 = y0 + (fromIntegral nLines * 1.6 + 0.5) * sz
         in rectDeviceBox view w h (Rect rx0 ry0 rx1 ry1)
   (Nothing, SCounter (Pt cx cy) n) ->
@@ -2306,8 +2364,10 @@ bsToImage w h bs =
 -- | The face text annotations are drawn with, and the provider's key for it
 -- (which keeps glyph-cache keys unique).
 data AnnoFont = AnnoFont !Int Font
+              | AnnoFaces !Int Font ![((LetterFamily,Bool,Bool),(Int,Font))]
 
 instance Show AnnoFont where
+  show (AnnoFaces k _ _) = "AnnoFaces " ++ show k
   show (AnnoFont k _) = "AnnoFont " ++ show k
 
 -- | Whether the text face has been looked for (the driver loads it on a
@@ -2350,15 +2410,27 @@ annoCmds mf (Anno _ sh col w0) =
       let p = ellipsePath a b
       in if fill then [ CFill identityA NonZero (solid col 1) p ]
          else [ CStroke identityA (pen w) (solid col 1) p ]
-    SText p t -> case mf of
-      Just f -> textCmds f w p t col
+    SText p t st -> case mf of
+      Just f -> textCmds f st w p t col
       Nothing -> []
     SCounter c n -> badgeCmds mf c n col w
 
 -- | A drag in progress: annotations, text caret, or retouch brush outline /
 -- spot-heal mask / moving source crosshair.
 draftCmds :: Maybe AnnoFont -> AnnoPrefs -> Draft -> [Cmd]
-draftCmds mf p d = case d of
+draftCmds mf p d = draftBodyCmds mf p d ++ case d of
+  DText at t scale -> caretCmds mf (apLetters p) (toolWidth p TText) at t (apColor p) scale
+  _ -> []
+
+-- The driver places this separately from the lettering, so a phase change
+-- never invalidates the draft or burns the insertion bar into the picture.
+textCaretCmds :: Maybe AnnoFont -> AnnoPrefs -> Double -> AnnoDoc -> [Cmd]
+textCaretCmds mf p scale ad = case adDraft ad of
+  Just (DText at t _) -> caretCmds mf (apLetters p) (toolWidth p TText) at t (apColor p) scale
+  _ -> []
+
+draftBodyCmds :: Maybe AnnoFont -> AnnoPrefs -> Draft -> [Cmd]
+draftBodyCmds mf p d = case d of
   DRetouch {} ->
     let !sc = drRScale d
         !spotMask = case drROp d of
@@ -2369,11 +2441,7 @@ draftCmds mf p d = case d of
     in spotMask ++ brushOutline ++ crosshair
   _ -> case draftAnno p d of
     Nothing -> []
-    Just a -> annoCmds mf a ++ caret
-  where
-    caret = case d of
-      DText at t _ -> caretCmds mf (toolWidth p TText) at t (apColor p) (drScale d)
-      _ -> []
+    Just a -> annoCmds mf a
 
 -- High-contrast circle outline at the active retouch brush position.
 brushOutlineCmds :: Double -> Pt -> Double -> [Cmd]
@@ -2510,9 +2578,18 @@ data TextLay = TextLay
   , tlEnd    :: !Pt       -- ^ Where the next character would go (top of its line).
   }
 
-layoutText :: AnnoFont -> Double -> Pt -> Text -> TextLay
-layoutText (AnnoFont key f) size (Pt x0 y0) txt =
-  let Affine fa _ _ _ _ _ = fontMatrix f
+-- Keep the original single-face constructor usable by portable callers.
+-- A session resolves at most four families times four styles, once.
+faceFor :: AnnoFont -> LetterStyle -> (Int,Font)
+faceFor (AnnoFont key f) _ = (key,f)
+faceFor (AnnoFaces key f faces) st =
+  let style family = (family,lsBold st,lsItalic st)
+  in fromMaybe (fromMaybe (key,f) (lookup (style EditorFine) faces)) (lookup (style (lsFamily st)) faces)
+
+layoutText :: AnnoFont -> LetterStyle -> Double -> Pt -> Text -> TextLay
+layoutText fonts st size (Pt x0 y0) txt =
+  let (key,f) = faceFor fonts st
+      Affine fa _ _ _ _ _ = fontMatrix f
       asc0 = fontAscent f; desc0 = fontDescent f
       asc = if asc0 > 0.3 && asc0 < 2 then asc0 else 0.8
       desc = if desc0 < 0 && desc0 > -1 then desc0 else -0.2
@@ -2520,40 +2597,63 @@ layoutText (AnnoFont key f) size (Pt x0 y0) txt =
       lineH = size * max 1.1 (asc - desc + gap)
       glyphM x bl = translateA x bl `composeA` scaleA size (-size) `composeA` fontMatrix f
       gkey g = ((key + 1) `shiftL` 17) .|. (g .&. 0x1ffff)
-      oneLine i ln =
-        let bl = y0 + fromIntegral i * lineH + asc * size
-            step (x, acc) c =
+      tracking = size * fromIntegral (lsTracking st) / 100
+      pair prev g
+        | not (lsKern st) = 0
+        | otherwise =
+            let gp = glyphGposKerning f prev g
+                delta = (if gp == 0 then glyphKerning f prev g else gp) * fa * size
+            in if abs delta <= size then delta else 0
+      -- Measure once. Tracking goes between glyphs, never after the last.
+      measure ln =
+        let step (!x,!prev,!spaces,acc) c =
               let ch = if c == '\t' then ' ' else c
-                  g = fromMaybe 0 (glyphForChar f ch)
+                  !g = fromMaybe 0 (glyphForChar f ch)
                   adv = glyphAdvance f g * fa * size
                   adv' = if isNaN adv || adv < 0 || adv > size * 4 then size * 0.5 else adv
-                  gl = GlyphH (glyphM x bl) (gkey g) (glyphPath f g)
-                              (if g > 0 then HintBy (gkey 0) (glyphHinter f) g else NoHint)
-              in (x + adv', gl : acc)
-            (xEnd, gs) = T.foldl' step (x0, []) ln
-        in (xEnd, reverse gs)
-      ls = T.splitOn "\n" txt
-      laid = zipWith oneLine [0 :: Int ..] ls
-      nLines = length ls
-      lastX = case reverse laid of ((x, _) : _) -> x; [] -> x0
+                  !left = if prev < 0 then x else x + tracking + pair prev g
+              in (left + adv',g,if ch == ' ' then spaces+1 else spaces,(left,g,spaces) : acc)
+            (width,_,n,gs) = T.foldl' step (0,-1,0::Int,[]) ln
+        in (width,n,reverse gs)
+      lines' = map measure (T.splitOn "\n" txt)
+      longest = maximum (0 : [w | (w,_,_) <- lines'])
+      lastLine = length lines' - 1
+      place i (width,n,gs) =
+        let bl = y0 + fromIntegral i * lineH + asc * size
+            start = x0 - case lsAlign st of
+              AlignCentre -> width / 2
+              AlignRight -> width
+              _ -> 0
+            space | lsAlign st == AlignJustify && i < lastLine && n > 0 =
+                      (longest-width) / fromIntegral n
+                  | otherwise = 0
+            glyph (x,g,before) =
+              GlyphH (glyphM (start+x+space*fromIntegral before) bl) (gkey g) (glyphPath f g)
+                     (if g > 0 then HintBy (gkey 0) (glyphHinter f) g else NoHint)
+        in (start+width,map glyph gs)
+      laid = zipWith place [0..] lines'
+      lastX = case reverse laid of ((x,_) : _) -> x; [] -> x0
   in TextLay (concatMap snd laid) lineH (asc * size)
-             (Pt lastX (y0 + fromIntegral (max 0 (nLines - 1)) * lineH))
+             (Pt lastX (y0 + fromIntegral (max 0 lastLine) * lineH))
 
-textCmds :: AnnoFont -> Double -> Pt -> Text -> Rgb -> [Cmd]
-textCmds f size at txt col =
-  let lay = layoutText f size at txt
-      gs = tlGlyphs lay
+textCmds :: AnnoFont -> LetterStyle -> Double -> Pt -> Text -> Rgb -> [Cmd]
+textCmds f st size at txt col =
+  let gs = tlGlyphs (layoutText f st size at txt)
       outline = concat [ transformPath m p | Glyph m _ p <- gs ]
-      halo = contrastOn col
+      (halo,opacity) = case lsOutline st of
+        OutlineBlack -> (Rgb 0 0 0,1)
+        OutlineWhite -> (Rgb 255 255 255,1)
+        _ -> (contrastOn col,0.55)
+      width = size * fromIntegral (lsStroke st) / 100
   in if null gs then [] else
-       [ CStroke identityA (StrokeStyle (size * 0.1) CapRound JoinRound 4 [] 0 False) (solid halo 0.55) outline
-       | not (null outline) ]
+       [ CStroke identityA (StrokeStyle width CapRound JoinRound 4 [] 0 False) (solid halo opacity) outline
+       | lsOutline st /= OutlineOff, not (null outline) ]
        ++ [ CGlyphs identityA (solid col 1) gs ]
 
-caretCmds :: Maybe AnnoFont -> Double -> Pt -> Text -> Rgb -> Double -> [Cmd]
-caretCmds mf size at txt col scale =
+caretCmds :: Maybe AnnoFont -> LetterStyle -> Double -> Pt -> Text -> Rgb -> Double -> [Cmd]
+caretCmds mf st size at txt col scale =
   let (Pt cx cy, h) = case mf of
-        Just f -> let lay = layoutText f size at txt in (tlEnd lay, tlLineH lay)
+        Just f -> let lay = layoutText f st size at txt in (tlEnd lay, tlLineH lay)
         Nothing -> (at, size * 1.2)
       cw = max (1.5 / max 1e-6 scale) (size * 0.07)
   in [ CFill identityA NonZero (solid col 1) (rectPath (cx + cw * 0.5) cy cw h)
@@ -2570,12 +2670,12 @@ badgeCmds mf c@(Pt cx cy) n col r =
       numCmds = case mf of
         Nothing -> []
         Just f ->
-          let lay0 = layoutText f size (Pt 0 0) label
+          let lay0 = layoutText f defaultLetterStyle size (Pt 0 0) label
               Pt w _ = tlEnd lay0
               asc = tlAsc lay0
               -- centre the digits' box (ascent of a figure ≈ 0.72 em)
               top = cy - (0.72 * size) / 2 - (asc - 0.72 * size)
-              lay = layoutText f size (Pt (cx - w / 2) top) label
+              lay = layoutText f defaultLetterStyle size (Pt (cx - w / 2) top) label
           in [ CGlyphs identityA (solid ink 1) (tlGlyphs lay) ]
   in disc ++ numCmds
 
@@ -2855,6 +2955,7 @@ writableSource f = f == "PNG" || f == "JPEG"
 -- | One clickable (or not) piece of the image edit toolbar.
 data TbItem
   = TbTool !Tool
+  | TbText !TextControl | TbTextSize !Int
   | TbField | TbHue
   | TbSlot !ColourSlot | TbSwap | TbHex | TbSample | TbPickerClose
   | TbCrop     -- ^ Start a crop (@x@).
@@ -2897,7 +2998,7 @@ pickerWidth = 28
 
 paletteSize :: Int -> Int -> AnnoPrefs -> (Int,Int)
 paletteSize cols rows p =
-  (if isJust (apPicker p) && cols >= 30 then min cols (paletteWidth + pickerWidth) else paletteWidth,
+  (if (apTextOpen p || isJust (apPicker p)) && cols >= 30 then min cols (paletteWidth + pickerWidth) else paletteWidth,
    if rows >= 22 then 22 else paletteHeight)
 
 slotColour :: AnnoPrefs -> Rgb
@@ -3003,7 +3104,35 @@ paletteCells cols rows p =
            ++ group 0 "From this image" (toList (apSamples p))
            ++ group 1 "Shades & contrast" shades
            ++ group 2 "Recent & quick colours" recent
-  in base ++ if cols > paletteWidth then extra else []
+      -- Two one-row captions and ten button rows fit both heights.
+      letters = apLetters p
+      controls row choices =
+        [(left+j*width `div` n,row,(j+1)*width `div` n-j*width `div` n,dy,it,txt)
+        | let n = length choices, (j,(it,txt)) <- zip [0..] choices]
+      buttons row = controls row . map (\(cmd,txt) -> (TbText cmd,txt))
+      stepper row item txt =
+        [(left,row,4,dy,item (-1),"-"),(left+4,row,width-8,dy,TbSep,txt),
+         (cols-5,row,4,dy,item 1,"+")]
+      fontY = dy+1
+      outlineY = fontY+5*dy+1
+      tracking = lsTracking letters
+      textCells =
+        [(left,0,width-3,dy,TbSep,"Text properties"),(cols-4,0,4,dy,TbPickerClose,""),
+         title dy "Font family"]
+        ++ buttons fontY [(SetFamily SystemSans,"Sans"),(SetFamily SystemSerif,"Serif")]
+        ++ buttons (fontY+dy) [(SetFamily EditorFine,"Fine"),(SetFamily EditorMono,"Mono")]
+        ++ buttons (fontY+2*dy) [(ToggleBold,"Bold"),(ToggleItalic,"Italic")]
+        ++ stepper (fontY+3*dy) TbTextSize ("Size " ++ show (round (textPx (apSize p)) :: Int) ++ " px")
+        ++ buttons (fontY+4*dy) [(SetAlign a,"") | a <- [AlignLeft,AlignCentre,AlignRight,AlignJustify]]
+        ++ [title (outlineY-1) "Outline"]
+        ++ buttons outlineY [(SetOutline o,label) | (o,label) <-
+              [(OutlineOff,"Off"),(OutlineAuto,"Auto"),(OutlineBlack,"Black"),(OutlineWhite,"White")]]
+        ++ stepper (outlineY+dy) (TbText . StrokeStep . (*2)) ("Width " ++ show (lsStroke letters) ++ "%")
+        ++ stepper (outlineY+2*dy) (TbText . TrackingStep . (*2))
+             ("Spacing " ++ (if tracking > 0 then "+" else "") ++ show tracking ++ "%")
+        ++ buttons (outlineY+3*dy) [(ToggleKern,"Kerning"),(ResetLetters,"Reset")]
+  in base ++ if cols <= paletteWidth then [] else if apTextOpen p then textCells else extra
+
 
 -- Absolute pixels within the overlay, frontmost first. The primary well
 -- overlaps the secondary, and the colour chips divide the row evenly

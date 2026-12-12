@@ -210,10 +210,12 @@ escape sequences and the POSIX `termios` API.
   terminal reports pixels), right-click (or `Shift+F10`) for a context menu
   with Rotate 90°/180°, Flip Horizontal/Vertical and **Resize…** (Lanczos-3 /
   Mitchell with aspect lock), Ctrl+Z / Ctrl+Y across one unified undo/redo
-  history, Esc when done. Press **Tab** or click **Tab Tools** to show or
-  hide the floating tool palette. Drag its title bar to move it, press Esc
-  during a drag to put it back, or click the × to close it. The palette
-  remembers its position for the session and hides while cropping.
+  history, Esc when done. Image editing opens with the floating Workshop
+  palette. Press **Tab** or click **Tab Tools** to switch between the palette
+  and the text toolbar. Clicking **×** on the palette returns to the toolbar.
+  Drag the palette by its title bar or press Esc during a drag to put it back.
+  CMeDit remembers your choice and position for the session. Small windows
+  use the text toolbar when the palette won’t fit. Crop has its own toolbar.
 
   The **Workshop palette** has two columns of icons. Click either colour to
   open its colour card. Drag in the colour field or along the hue strip.
@@ -224,6 +226,16 @@ escape sequences and the POSIX `termios` API.
   screens the controls shrink to one row each. On narrow screens clicking a
   swatch opens the hex dialog directly.
 
+  - **T** selects Text. Click the **T** button again for **Text properties**.
+    Click **T** once more or the card’s **×** to fold it away, even while
+    typing. Choose Sans, Serif, CMeDit Fine or CMeDit Mono, bold and italic,
+    size, alignment, outline colour and width. **Kerning** uses the font’s
+    letter pairs. **Spacing** adjusts all gaps in percent of the font size.
+    The click anchors left, centred or right-aligned lines. Justify spreads
+    words to the longest line’s width, leaving the final line aligned left.
+    The insertion bar blinks while you type and stays out of the saved image.
+    Use **Shift+Enter** for a new line and **Enter** to place the label.
+    To restyle a placed label, select it with **V**, then click **T**.
   - **V** selects a drawing. Drag to move it, use the wheel or **[ ]** to
     resize, choose a colour to recolour it, **J** to duplicate, **Delete**
     to remove, or **Esc** to deselect. Click the stroke of an outlined shape.

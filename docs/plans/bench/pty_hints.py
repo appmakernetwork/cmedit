@@ -318,12 +318,12 @@ def scenario_click():
             print("  hover: pointer/default; click \"a ASCII\": ASCII, image deleted")
             # E Edit (back to pixels), E Done
             click(s, hint_cell(s, "E Edit"))
-            check(s.until(lambda: ie.toolbar_up(s), 5), "clicking E Edit did not show the toolbar")
+            check(s.until(lambda: "E Done" in hint_row(s), 5), "clicking E Edit did not enter edit mode")
             check(s.until(lambda: PLACE.search(bytes(s.raw[mark:])) is not None, 10), "the mode did not bring the pixels back")
             ie.wait_quiet(s)
             done = hint_cell(s, "E Done")
             click(s, done)
-            check(s.until(lambda: not ie.toolbar_up(s), 5), "clicking E Done did not leave the mode")
+            check(s.until(lambda: "E Edit" in hint_row(s), 5), "clicking E Done did not leave the mode")
             print("  click \"E Edit\": the mode, in pixels; \"E Done\" leaves it")
             # F10 Menu (the menu bar takes the focus: the pixels give way to
             # the colour cells, as under any menu); then a click on the bar
@@ -362,7 +362,7 @@ def scenario_dragown():
             check(s.until(lambda: PLACE.search(bytes(s.raw)) is not None, 15), "the picture was never placed")
             ie.wait_quiet(s)
             ie.key(s, b"e")
-            check(s.until(lambda: ie.toolbar_up(s), 5), "E did not show the toolbar")
+            check(s.until(lambda: "E Done" in hint_row(s), 5), "E did not enter edit mode")
             ie.wait_quiet(s)
             ie.key(s, b"r")
             box = ie.kitty_box(bytes(s.raw))
@@ -379,7 +379,7 @@ def scenario_dragown():
             check(s.until(lambda: PLACE.search(bytes(s.raw[mark:])) is not None, 10),
                   "the release over the bar drew nothing")
             ie.wait_quiet(s)
-            check(ie.toolbar_up(s), "a drag released over E Done left the mode")
+            check("E Done" in hint_row(s), "a drag released over E Done left the mode")
             check("Undo" in hint_row(s), "the bar changed: %r" % hint_row(s))
             # one annotation to take back, and only one
             ie.key(s, b"\x1a")

@@ -676,10 +676,18 @@ def menu_text(s):
 
 # ---------------------------------------------------------------- scenarios
 
+def use_text_toolbar(s):
+    # Most scenarios exercise specific toolbar clicks. The choice persists
+    # when leaving and re-entering image edit mode in the same session.
+    if not toolbar_up(s):
+        key(s, TAB)
+    check(s.until(lambda: toolbar_up(s), 5), "no text toolbar after Tab")
+
+
 def enter_edit(s, kitty=True, names=True):
     mark = len(s.raw)
     key(s, b"e")
-    check(s.until(lambda: toolbar_up(s), 5), "E did not show the toolbar")
+    use_text_toolbar(s)
     if names:
         check("Rect" in toolbar_row(s), "the toolbar has no tool names at 120 columns")
     check(wait_status(s, "Edit: drag to draw"), "no edit hint in the status bar")
@@ -931,6 +939,151 @@ def scenario_replace():
         shutil.rmtree(home, ignore_errors=True)
 
 
+def scenario_caret():
+    """The text caret blinks independently of its draft and the picture."""
+    for kitty in (True, False):
+        home = new_home()
+        try:
+            pic = os.path.join(home, "caret.png")
+            make_picture(pic)
+            s = session(home, [pic], KITTY_REPLY if kitty else SIXEL_REPLY,
+                        decrqm="track" if kitty else None)
+            try:
+                probe = PLACE if kitty else SIXEL
+                check(s.until(lambda: probe.search(bytes(s.raw)) is not None, 15), "no picture")
+                wait_quiet(s)
+                enter_edit(s, kitty=kitty)
+                box = (kitty_box if kitty else sixel_box)(bytes(s.raw))
+                key(s, b"t")
+                s.text_at = (box.at if kitty else box.cell)(0.3, 0.4)
+                click(s, s.text_at)
+                check(wait_font(s), "no annotation font")
+
+                def idle():
+                    mark = len(s.raw)
+                    s.pump(1.42)
+                    return bytes(s.raw[mark:])
+
+                def changes(raw):
+                    return (b"i=9997" in raw if kitty else SIXEL.search(raw) is not None)
+
+                def check_blinks(index):
+                    raw = idle()
+                    if kitty:
+                        check(b"Ga=d,d=i,q=2,i=%d" % index in raw and
+                              b"Ga=p,q=2,C=1,i=%d," % index in raw, "missing caret hide/show")
+                        check(not PLACE.search(raw) and not DRAFT_UPLOAD.search(raw),
+                              "blink re-uploaded pixels")
+                        if index == 99971:
+                            check(b"i=99970" not in raw, "blink disturbed the letters")
+                    else:
+                        patches = list(SIXEL_RUN.finditer(raw))
+                        check(len(patches) >= 2, "no sixel blink cycle")
+                        check(patches[0].group(1) != patches[1].group(1), "identical sixel phases")
+                        for patch in patches:
+                            area = sixel_box(raw[:patch.end()])
+                            check(area.w <= 3*CELL[0] and area.h <= 4*CELL[1],
+                                  "blink repainted more than the caret patch")
+
+                check_blinks(99970)  # empty message
+                key(s, b"I")
+                check_blinks(99971)  # one text tile followed by one caret tile
+                key(s, b"\x1b[O")
+                check(not changes(idle()), "caret continued on focus loss")
+                mark = len(s.raw)
+                key(s, b"\x1b[I")
+                check(changes(bytes(s.raw[mark:])), "focus did not restore the caret")
+                key(s, ENTER)
+                wait_quiet(s, 0.2)
+                check(not changes(idle()), "caret survived Enter")
+                click(s, s.text_at)
+                s.pump(0.15)
+                key(s, ESC)
+                wait_quiet(s, 0.2)
+                check(not changes(idle()), "caret survived Esc")
+            finally:
+                s.close()
+        finally:
+            shutil.rmtree(home, ignore_errors=True)
+
+
+def scenario_text_controls():
+    """Toggle the text card during entry, restyle a placed label and save."""
+    for kitty in (True, False):
+        home = new_home()
+        try:
+            pic = os.path.join(home, "text.png")
+            make_picture(pic)
+            s = session(home, [pic], KITTY_REPLY if kitty else SIXEL_REPLY,
+                        decrqm="track" if kitty else None)
+            try:
+                probe = PLACE if kitty else SIXEL
+                check(s.until(lambda: probe.search(bytes(s.raw)) is not None, 15), "no picture")
+                wait_quiet(s)
+                box = (kitty_box if kitty else sixel_box)(bytes(s.raw))
+                key(s, b"e")
+                check(wait_status(s, "Edit: drag to draw"), "no edit hint")
+
+                def button(col, row, width=None):
+                    mark = len(s.raw)
+                    pt = ((1+col)*8+4, (2+row)*16+8) if kitty else (col+2, row+3)
+                    click(s, pt)
+                    wait_quiet(s, 0.15)
+                    if width:
+                        out = bytes(s.raw[mark:])
+                        # A small caret patch can follow the panel in the same frame.
+                        check((b"i=99998" in out and (b"s=%d,v=352" % width) in out
+                               if kitty else any(m.group(1).startswith(b'"1;1;%d;352' % width)
+                                                 for m in SIXEL_RUN.finditer(out))),
+                              "text panel width should be %d" % width)
+
+                button(2, 7, 80)
+                button(2, 7, 304)
+                s.text_at = (box.at if kitty else box.cell)(0.77, 0.5)
+                click(s, s.text_at)
+                check(wait_font(s), "no annotation font")
+                s.type("AV")
+                wait_quiet(s, 0.15)
+                button(2, 7, 80)
+                button(2, 7, 304)
+                button(29, 5)   # Mono
+                button(29, 7)   # Italic
+                button(27, 11)  # Right align
+                button(14, 14)  # No outline
+                button(35, 18)  # Increase spacing
+                button(36, 0, 80)
+                check("Place" in s.screen.text(), "text card committed the draft early")
+                s.type("t")
+                key(s, ENTER)
+                wait_quiet(s)
+                out = os.path.join(home, "label.png")
+                save_as(s, out)
+                check(wait_file(out), "no exported text")
+                wait_quiet(s)
+                _, im = load_rgb(out)
+                x, y = int(.77*PIC_W), int(.5*PIC_H)
+                check(red_count(im, x-70, y-10, x+6, y+45) > 45, "missing right-aligned label")
+                check(red_count(im, x+9, 0, PIC_W, PIC_H) == 0, "label extended past its anchor")
+                if kitty:
+                    ink = [(i, j) for j in range(y, y+35) for i in range(x-65, x) if is_red(im.getpixel((i,j)))]
+                    key(s, b"v")
+                    click(s, box.at(ink[0][0]/PIC_W, ink[0][1]/PIC_H))
+                    check(wait_status(s, "Drag to move"), "could not select placed label")
+                    button(2, 7, 304)
+                    button(15, 3)  # Change to sans
+                    button(21, 11)  # Centre
+                    key(s, CTRL_Z)
+                    key(s, CTRL_Z)
+                    restored = os.path.join(home, "restored.png")
+                    save_as(s, restored)
+                    check(wait_file(restored) and load_rgb(restored)[1].tobytes() == im.tobytes(),
+                          "undo did not restore the original text style")
+            finally:
+                s.close()
+        finally:
+            shutil.rmtree(home, ignore_errors=True)
+
+
 def scenario_palette():
     """A title drag crosses the photo, with no stroke or full-size re-upload."""
     for kitty in (True, False):
@@ -944,7 +1097,16 @@ def scenario_palette():
                 probe = PLACE if kitty else SIXEL
                 check(s.until(lambda: probe.search(bytes(s.raw)) is not None, 15), "no picture")
                 wait_quiet(s)
-                enter_edit(s, kitty=kitty)
+                mark = len(s.raw)
+                key(s, b"e")
+                check(wait_status(s, "Edit: drag to draw"), "no edit hint")
+                wait_quiet(s)
+                check(not toolbar_up(s) and "Rect" not in toolbar_row(s),
+                      "text toolbar appeared alongside default palette")
+                check((b"i=99998" in s.raw[mark:] if kitty else sixel_box(bytes(s.raw[mark:])).w == 80),
+                      "E did not open the palette")
+                use_text_toolbar(s)
+                wait_quiet(s)
                 before = sixel_cells(bytes(s.raw))[0] if not kitty else None
 
                 def send(data):
@@ -962,13 +1124,14 @@ def scenario_palette():
 
                 upload = b"Ga=t,f=32,q=2,i=99998"
                 place = b"Ga=p,q=2,C=1,i=99998"
-                opened = send(b"\t")
+                opened = send(TAB)
+                check(not toolbar_up(s), "Tab left both toolbars visible")
                 if kitty:
                     check(upload in opened and place in opened, "no kitty tools layer")
                 else:
                     box = sixel_box(opened)
                     check((box.w, box.h) == (80, 352), "wrong sixel palette size")
-                moved = send(mouse(0, 5, 3) + mouse(32, 44, 14) + mouse(0, 44, 14, True))
+                moved = send(mouse(0, 5, 2) + mouse(32, 44, 14) + mouse(0, 44, 14, True))
                 if kitty:
                     check(place in moved and upload not in moved and not PLACE.search(moved),
                           "moving the palette should only move its placement")
@@ -996,8 +1159,12 @@ def scenario_palette():
                 check((b"s=80,v=352" in folded if kitty else sixel_box(folded).w == 80),
                       "picker close button should only fold the colour card")
                 closed = send(mouse(0, 48, 14) + mouse(0, 48, 14, True))
+                check(toolbar_up(s), "closing the palette did not restore the text toolbar")
                 if kitty:
-                    check(b"Ga=d,d=I,q=2,i=99998" in closed, "palette did not close")
+                    # Restoring the toolbar can reposition the whole image,
+                    # which removes all Kitty layers in one command.
+                    check((b"Ga=d,d=I,q=2,i=99998" in closed or b"Ga=d,d=A" in closed)
+                          and place not in closed, "palette did not close")
                 else:
                     check(SIXEL.search(closed) and sixel_cells(bytes(s.raw))[0] == before,
                           "old sixel panel was not restored")
@@ -1169,7 +1336,7 @@ def scenario_fence():
             # E: ?1016h and its query go out; the terminal has not answered.
             mark = len(s.raw)
             key(s, b"e")
-            check(s.until(lambda: toolbar_up(s), 5), "E did not show the toolbar")
+            use_text_toolbar(s)
             check(s.until(lambda: PIXEL_ON in s.raw[mark:] and s.px_pending > 0, 5),
                   "1016 went on without a DECRQM fence")
             wait_quiet(s)
@@ -2690,7 +2857,7 @@ def scenario_shortmenu():
             check(s.until(lambda: PLACE.search(bytes(s.raw)) is not None, 15), "no kitty placement")
             wait_quiet(s)
             key(s, b"e")
-            check(s.until(lambda: "Done" in "".join(s.screen.grid[1]), 5), "E did not show the toolbar")
+            use_text_toolbar(s)
             wait_quiet(s)
             box = kitty_box(bytes(s.raw))
             right_click(s, box.at(0.5, 0.5))
@@ -2860,7 +3027,7 @@ def scenario_hover():
                   "no kitty placement")
             wait_quiet(s)
             key(s, b"e")
-            check(s.until(lambda: toolbar_up(s), 5), "E did not show the toolbar")
+            use_text_toolbar(s)
             wait_quiet(s)
             box = kitty_box(bytes(s.raw))
 
@@ -3015,7 +3182,7 @@ def scenario_hoverzoom():
                   "no kitty placement")
             wait_quiet(s)
             key(s, b"e")
-            check(s.until(lambda: toolbar_up(s), 5), "E did not show the toolbar")
+            use_text_toolbar(s)
             wait_quiet(s)
             box = kitty_box(bytes(s.raw))
             key(s, b"h")
@@ -3362,6 +3529,8 @@ def scenario_wheelbrush():
 
 SCENARIOS = [("kitty", "kitty: draw, type, undo/redo, save PNG and JPEG, copy", scenario_kitty),
              ("workshop", "kitty: move, erase and export blur and pixelate", scenario_workshop),
+             ("caret", "kitty and sixel: blink only the live image text caret", scenario_caret),
+             ("textcard", "kitty and sixel: type, format, restyle, undo and export text", scenario_text_controls),
              ("palette", "kitty and sixel: move, pick and dismiss the floating tools", scenario_palette),
              ("replace", "Ctrl+S Replace in place; Save As over a file asks", scenario_replace),
              ("sixel", "sixel: cell-precision drags, burnt-in draft", scenario_sixel),

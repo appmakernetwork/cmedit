@@ -61,10 +61,13 @@ import Cmedit.ChromeGfx
   , buildHScrollSpec, buildHintBarSpec, buildMenuBarSpec, buildStatusBarSpec
   , buildTextCtxMenuSpec, buildVScrollSpec, renderChromeKey
   , renderCompletePopup, renderTools )
-import Cmedit.ImageEdit (AnnoPrefs)
+import Cmedit.Image (imgW, imgH)
+import Cmedit.ImageEdit
+  ( AnnoPrefs, adCaretHidden, cropView, fontOf, renderLayers, staticDraftLayerCmds, textCaretCmds )
 import Cmedit.DirOverlay (termRGB)
 import Cmedit.Editor
   ( Editor(..), Focus(..), Layout(..), ProseVisItem(..), TextGfxGeom(..)
+  , ImageDoc(..), imageCaretKey, pictureBox
   , computeLayout, getSelection, proseHideSyntaxFor, proseMetricsFor
   , proseViewportItems, resolvedTheme, textGfxGeom, textOverlayActive, toolsBox )
 import Cmedit.FineFont
@@ -103,6 +106,39 @@ maxGuiChromeCache = 96
 
 type GuiRect = (Int, Int, Int, Int)  -- (x, y, w, h)
 
+-- The native image view normally uses the cached cell picture. Keep the
+-- live message and caret in two pixel layers above it, below the tools.
+-- Only the current draft's clipped tiles are retained across blink frames.
+data CaptionTile = CaptionTile !GuiRect !BS.ByteString
+data Caption = Caption !((Int,Int),GuiRect,GuiRect) !Bool ![CaptionTile] ![CaptionTile]
+
+captionTiles :: Maybe Caption -> [CaptionTile]
+captionTiles Nothing = []
+captionTiles (Just (Caption _ hidden body caret)) = if hidden then body else body ++ caret
+
+imageCaption :: Editor -> Maybe Caption -> Maybe Caption
+imageCaption ed old = do
+  token <- imageCaretKey ed
+  doc <- edImage ed
+  let ((bx,by,bw,bh),crop@(_,_,srcW,_)) = pictureBox ed doc
+      (x,y,w,h) = (round bx,round by,round bw,round bh)
+      key = (token,(x,y,w,h),crop)
+      ad = idAnno doc
+      hidden = adCaretHidden ad
+      font = fontOf (edAnnoFont ed)
+      p = edAnnoPrefs ed
+      scale = bw / fromIntegral (max 1 srcW)
+      tiles cmds = [CaptionTile (x+dx,y+dy,imgW im,imgH im) (imageRGBA im)
+                   | (dx,dy,im) <- fst (renderLayers (cropView crop w h) w h cmds)]
+  case old of
+    Just (Caption prev _ body caret) | key == prev -> Just (Caption key hidden body caret)
+    _ | fitsPixelCap maxGuiSurfacePixels w h ->
+          let body = tiles (staticDraftLayerCmds font p scale Nothing ad)
+              caret = tiles (textCaretCmds font p scale ad)
+              forceTiles = foldl' (\() t -> t `seq` ()) ()
+          in forceTiles body `seq` forceTiles caret `seq` Just (Caption key hidden body caret)
+      | otherwise -> Nothing
+
 data GuiTextKey
   = GtkMono  !RowStripKey
   | GtkProse !ProseStripKey
@@ -128,6 +164,7 @@ data GuiSurfaceState = GuiSurfaceState
   , gsPrevMode     :: !Int
   , gsPrevText     :: !(M.Map GuiRect (GuiTextKey, Int, Int, Int))
   , gsPrevChrome   :: !(M.Map GuiRect ChromeKey)
+  , gsCaption      :: !(Maybe Caption)
   , gsPrevPopup    :: !(Maybe (GuiRect, GuiPopupKey))
   , gsTextLru      :: !(M.Map GuiTextKey (Int, Int, BS.ByteString))  -- (stamp, srcW, rgba)
   , gsChromeLru    :: !(M.Map ChromeKey (Int, BS.ByteString))        -- (stamp, rgba)
@@ -146,6 +183,7 @@ emptyGuiSurfaceState = GuiSurfaceState
   , gsPrevMode     = -1
   , gsPrevText     = M.empty
   , gsPrevChrome   = M.empty
+  , gsCaption      = Nothing
   , gsPrevPopup    = Nothing
   , gsTextLru      = M.empty
   , gsChromeLru    = M.empty
@@ -160,6 +198,7 @@ invalidateGuiSurface gs = gs
   , gsPrevMode   = -1
   , gsPrevText   = M.empty
   , gsPrevChrome = M.empty
+  , gsCaption    = Nothing
   , gsPrevPopup  = Nothing
   }
 
@@ -412,6 +451,17 @@ renderGuiSurfaceIO gs0 faces ed scr curRgb (!winW, !winH)
           !prevChromeMap = gsPrevChrome gs0
           !prevPopup    = gsPrevPopup gs0
           !popupChanged = prevPopup /= curPopupEntry
+          previous = gsCaption gs0
+          caption = imageCaption ed previous
+          -- Alpha-blend once, after restoring all covered strips. Also
+          -- handle an exposed popup or changed background under the text.
+          repaintCaption = case (previous,caption) of
+            (Nothing,Nothing) -> False
+            (Just (Caption k v _ _),Just (Caption k' v' _ _)) ->
+              fullRepaint || k /= k' || v /= v' || popupChanged || curTextMap /= prevTextMap
+            _ -> True
+          captionDamage = [rect | layer <- [previous,caption], repaintCaption, not fullRepaint,
+                                  CaptionTile rect _ <- captionTiles layer]
 
           -- Rectangles where previously painted content disappeared or moved.
           vacatedText   = if fullRepaint then [] else [ r | r <- M.keys prevTextMap,   not (M.member r curTextMap) ]
@@ -419,7 +469,7 @@ renderGuiSurfaceIO gs0 faces ed scr curRgb (!winW, !winH)
           vacatedPopup  = case (fullRepaint, popupChanged, prevPopup) of
                             (False, True, Just (r, _)) -> [r]
                             _                          -> []
-          exposed0      = vacatedPopup ++ vacatedText ++ vacatedChrome
+          exposed0      = captionDamage ++ vacatedPopup ++ vacatedText ++ vacatedChrome
 
           -- First pass: find changed text & chrome rects (excluding popup restore).
           changedText0   = [ r | (r, sl) <- curTextEntries,   fullRepaint || M.lookup r prevTextMap   /= Just sl || any (rectsIntersect r) exposed0 ]
@@ -462,7 +512,7 @@ renderGuiSurfaceIO gs0 faces ed scr curRgb (!winW, !winH)
       if not fullRepaint && null restoreRects && null textToPaint && null chromeToPaint && not needsPopupPaint
         then
           let !frame = BI.fromForeignPtr0 fp (winW * winH * 4)
-          in pure (gs0 { gsBackbuf = Just (winW, winH, fp) }, frame, Nothing)
+          in pure (gs0 { gsBackbuf = Just (winW, winH, fp), gsCaption = caption }, frame, Nothing)
         else do
           -- 5. Resolve/rasterise ONLY the strips, chrome pieces, and popup to paint.
           let resolveText (!fc, !pc, !tlru, !tick, acc) (r, (tk, sx, sy, srcW)) =
@@ -522,6 +572,9 @@ renderGuiSurfaceIO gs0 faces ed scr curRgb (!winW, !winH)
               blitOpaqueSubRgba dst winW winH dx dy sx sy bw bh sw rgba
             forM_ chromeDraws $ \((dx, dy, wPx, hPx), rgba) ->
               blitOpaqueSubRgba dst winW winH dx dy 0 0 wPx hPx wPx rgba
+            when repaintCaption $
+              forM_ (captionTiles caption) $ \(CaptionTile (dx,dy,tw,th) rgba) ->
+                blitRgbaClipped dst winW winH dx dy tw th rgba
             case popupDraw of
               Just ((dx, dy, wPx, hPx), rgba) ->
                 blitRgbaClipped dst winW winH dx dy wPx hPx rgba
@@ -549,6 +602,7 @@ renderGuiSurfaceIO gs0 faces ed scr curRgb (!winW, !winH)
                 , gsPrevMode     = curMode
                 , gsPrevText     = curTextMap
                 , gsPrevChrome   = curChromeMap
+                , gsCaption      = caption
                 , gsPrevPopup    = curPopupEntry
                 , gsTextLru      = tlru1
                 , gsChromeLru    = clru1

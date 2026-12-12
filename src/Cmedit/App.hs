@@ -38,6 +38,7 @@ import Control.Concurrent.MVar (MVar, newMVar, newEmptyMVar, modifyMVar, modifyM
 import Control.Concurrent.STM
 import GHC.Conc (getNumProcessors, setNumCapabilities)
 import Control.Exception (AsyncException(..), ErrorCall, SomeException, SomeAsyncException, fromException, evaluate, bracket, bracket_, catch, finally, handle, mask_, throwIO, try)
+import Control.Applicative ((<|>))
 import Control.Monad (filterM, foldM, forM, forM_, unless, void, when)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Lazy as BL
@@ -123,10 +124,10 @@ import Cmedit.SvgTree (decodeSvgBytes)
 import Cmedit.VecView (VecDoc(..), VecKey(..), SceneSize, rasterVec, rasterNoteList, measureScene, imageRGBA, keepPreviousPlacement, vecBudget, vecDims, vecTruncatedText)
 import Cmedit.Geom (Rect(..), Pt(..), scaleA, translateA, composeA)
 import Cmedit.ImageEdit
-  ( AnnoDoc(..), AnnoPrefs(..), AnnoFont(..), Anno(..), Shape(..), Draft(..), BaseImg(..), UndoWork(..), SaveFmt(..)
+  ( AnnoDoc(..), AnnoPrefs(..), AnnoFont(..), LetterFamily(..), Anno(..), Shape(..), Draft(..), BaseImg(..), UndoWork(..), SaveFmt(..)
   , RetouchApplied(..), emptyAnnoDoc, annoPinned, annoItemsKey, retouchHardness, retouchSyncPixelsMax, toolIsRetouch, retouchSourcePin
   , annosCmds, cropView, renderLayers, compositeBS, flattenOnto, fontOf, annoNeedsFont
-  , hasDraftLayer, hasDraftLayerFor, hasHoverBrush, hoverPreviewSpec, staticDraftLayerCmds, hoverLayerCmdGroups
+  , hasDraftLayer, hasDraftLayerFor, hasHoverBrush, hoverPreviewSpec, staticDraftLayerCmds, textCaretCmds, hoverLayerCmdGroups
   , draftLayerCmds, brushOutlineCmds, brushSpriteImage, crosshairSpriteImage, clipHoverPlace
   , cropRGBA, rgbaHasTransparent, hoverCellBoxes, mergeCellBoxes
   , retouchStrokePreviewTiles, retouchPatchPreviewTiles, pendingRetouchCmds
@@ -144,7 +145,8 @@ import qualified Cmedit.PageStrip as St
 import Cmedit.Pager (PagerDoc(..))
 import Cmedit.DirOverlay (DirDrv(..), newDirDrv, ThumbKey, dirThumbWants, dirThumbArrived, dirOverlay, padCentre, qlCached, qlArrived, qlSession)
 import Cmedit.TextOverlay (TextDrv(..), newTextDrv, textFontWanted, loadTextFaces, textOverlay)
-import Cmedit.TextStrip (TextFaceSet, builtinTextFaces)
+import Cmedit.TextStrip (TextFaceSet(..), builtinTextFaces)
+import Cmedit.FineFont (fineFont, fineBoldFont, fineItalicFont, fineBoldItalicFont)
 import Cmedit.GuiPlatform
   ( GuiBackend(..), GuiRawEvent(..), guiSupported, guiOpen, guiClose
   , guiGetSize, guiSetTitle, guiPresentRect, guiPollEvent )
@@ -1453,10 +1455,10 @@ data EditDrv = EditDrv
       --   replies and turns pixel reports into cells ('pixelMouseStep').
   , adrFontAsked :: !(IORef Bool)
       -- ^ The text face has been looked for ('annoFontUpkeep'; once a session).
-  , adrDraft :: !(IORef (Maybe (Int, Int, Int)))
+  , adrDraft :: !(IORef (Maybe DraftLayer))
       -- ^ Kitty: the drawing in progress on screen, as a layer of its own
       --   over the picture ('editDraftOverlay'): the picture's epoch, the
-      --   annotation state's generation it shows, and its tile count.
+      --   annotation generation, tile count and resident caret placements.
   , adrHover :: !(IORef HoverDrv)
       -- ^ Kitty: cached resident brush-outline and source-crosshair sprites
       --   and their current placements ('editHoverOverlay'), so hover motion
@@ -1980,7 +1982,7 @@ data SearchMsg
 data LoopAction = GotKey !Key | GotLoad !LoadOutcome | GotSearch !SearchMsg | GotTerm !TermMsg
                 | GotXfer !XferMsg
                 | Tick | FsTick | ImgTick | LintTick | JournalTick | IdleTick | StatTick | SyncTick
-                | TypeAheadTick !Int
+                | TypeAheadTick !Int | CaretTick !(Int,Int)
 
 -- Spinner animation interval (µs) while a background file load is in progress.
 spinnerDelayUs :: Int
@@ -2055,8 +2057,9 @@ eventLoop editorRef prevRef titleRef q drv _src = do
   idle0  <- armIdle
   tickRef <- newIORef Nothing
   imgRef  <- newIORef Nothing
+  caretRef <- newIORef Nothing
   taRef   <- newIORef Nothing
-  runLoop tickRef imgRef taRef pollT0 Nothing Nothing idle0
+  runLoop tickRef imgRef caretRef taRef pollT0 Nothing Nothing idle0
   where
     loadQ   = drvLoadQ drv
     searchQ = drvSearchQ drv
@@ -2067,7 +2070,7 @@ eventLoop editorRef prevRef titleRef q drv _src = do
     -- 'mlint' (the lint debounce, armed when the lint fingerprint changes),
     -- 'mjour' (the crash-recovery journal write-behind, armed the same way)
     -- and 'midle' (the idle collection, disarmed once it has fired).
-    -- The two animation timers live in refs, not in the loop's arguments,
+    -- The animation timers live in refs, not in the loop's arguments,
     -- and are *kept* across iterations: a timer re-created on every wake-up
     -- never fires while events arrive faster than its delay, and with mouse
     -- motion reporting on, moving the pointer over an animated image (or
@@ -2082,7 +2085,20 @@ eventLoop editorRef prevRef titleRef q drv _src = do
           _ -> do tv <- registerDelay us
                   writeIORef ref (Just (us, tv))
                   pure (Just tv)
-    runLoop tickRef imgRef taRef pollT0' mlint0 mjour0 midle0 = loop pollT0' mlint0 mjour0 midle0
+    -- A changed generation restarts the interval. Mouse motion and other
+    -- unrelated wake-ups reuse the existing timer.
+    generationTimer ref delay token = case token of
+      Nothing -> writeIORef ref Nothing >> pure Nothing
+      Just g -> do
+        cur <- readIORef ref
+        case cur of
+          Just (g',_) | g' == g -> pure cur
+          _ -> do
+            tv <- registerDelay delay
+            let armed = Just (g,tv)
+            writeIORef ref armed
+            pure armed
+    runLoop tickRef imgRef caretRef taRef pollT0' mlint0 mjour0 midle0 = loop pollT0' mlint0 mjour0 midle0
      where
      loop pollT mlint mjour midle = do
       -- While a file is loading or a search is running, arm a timer so the
@@ -2114,15 +2130,9 @@ eventLoop editorRef prevRef titleRef q drv _src = do
       -- The folder view's type-ahead text clears a second after the last
       -- letter: one timer per generation of it (each letter is a new one),
       -- kept across wake-ups like the others.
-      mta <- case typeAheadDue ed0 of
-        Nothing -> writeIORef taRef Nothing >> pure Nothing
-        Just g -> do
-          cur <- readIORef taRef
-          case cur of
-            Just (g', tv) | g' == g -> pure (Just (g, tv))
-            _ -> do tv <- registerDelay typeAheadUs
-                    writeIORef taRef (Just (g, tv))
-                    pure (Just (g, tv))
+      mta <- generationTimer taRef typeAheadUs (typeAheadDue ed0)
+      focused <- readIORef (drvFocused drv)
+      mcaret <- generationTimer caretRef 600000 (if focused then imageCaretKey ed0 else Nothing)
       -- The terminal panel's process sampler and the Terminal Activity
       -- report's clock: one timer, armed only while a terminal lives or
       -- the report is the active document ("Cmedit.TermDrv").
@@ -2142,6 +2152,9 @@ eventLoop editorRef prevRef titleRef q drv _src = do
                     Nothing -> retry)
         `orElse` (case mimg of
                     Just tv -> readTVar tv >>= check >> pure ImgTick
+                    Nothing -> retry)
+        `orElse` (case mcaret of
+                    Just (g,tv) -> readTVar tv >>= check >> pure (CaretTick g)
                     Nothing -> retry)
         `orElse` (case mta of
                     Just (g, tv) -> readTVar tv >>= check >> pure (TypeAheadTick g)
@@ -2222,13 +2235,18 @@ eventLoop editorRef prevRef titleRef q drv _src = do
           modifyIORef' editorRef (dragTick . tickLoading . searchTick . tickAbout)
           renderNow drv editorRef prevRef titleRef
           armIdle >>= loop pollT mlint mjour
-        -- Advance the animated image one frame ('tickImage' re-checks that
-        -- the editor still owns playback before stepping).
+        -- A blink does not count as user activity or delay idle collection.
+        CaretTick g -> do
+          writeIORef caretRef Nothing
+          modifyIORef' editorRef (tickImageCaret g)
+          renderNow drv editorRef prevRef titleRef
+          loop pollT mlint mjour midle
         TypeAheadTick g -> do
           writeIORef taRef Nothing
           modifyIORef' editorRef (typeAheadExpire g)
           renderNow drv editorRef prevRef titleRef
           armIdle >>= loop pollT mlint mjour
+        -- Advance only if the editor still owns playback.
         ImgTick -> do
           writeIORef imgRef Nothing
           modifyIORef' editorRef tickImage
@@ -7830,17 +7848,34 @@ annoFontUpkeep drv ed = when (annoFontWanted ed) $ do
   unless asked $ do
     writeIORef ref True
     let fp = vdrFonts (drvVec drv)
-        req = (FS.fontRequest "sans-serif") { FS.frBold = True }
     startJob drv JAnnoFont $ do
-      r <- trySync $ do
-        mfiles <- providerFiles 10000000 fp
-        case mfiles of
-          Just files -> fontFor fp files req
-          Nothing    -> pure Nothing
-      let mf = case r of
-            Right (Just (k, f)) -> Just (AnnoFont k f)
-            _                   -> Nothing
+      -- Resolve a bounded set once. Keep the actual faces alive for every
+      -- document so exporting mixed styles never depends on the current tool.
+      let styles = [(False,False),(True,False),(False,True),(True,True)]
+          bundled family fs = [(family,b,i,f) | ((b,i),Just f) <- zip styles fs]
+          fine = bundled EditorFine [fineFont,fineBoldFont,fineItalicFont,fineBoldItalicFont]
+          mono = case builtinTextFaces of
+            Nothing -> []
+            Just fs -> bundled EditorMono [Just (tfsReg fs),tfsBold fs,tfsItalic fs,tfsBoldItalic fs]
+      embedded <- fmap catMaybes $ forM (fine ++ mono) $ \(family,b,i,f) -> do
+        k <- allocFaceKey fp
+        pure $! fmap (\key -> ((family,b,i),(key,f))) k
+      result <- trySync $ do
+        files <- fromMaybe [] <$> providerFiles 10000000 fp
+        fmap catMaybes $ forM [(family,b,i) | family <- [SystemSans,SystemSerif], (b,i) <- styles] $
+          \style@(family,b,i) -> do
+            let serif = family == SystemSerif
+                req = (FS.fontRequest (if serif then "serif" else "sans-serif"))
+                        { FS.frBold = b, FS.frItalic = i, FS.frSerif = serif }
+            face <- fontFor fp files req
+            pure ((style,) <$> face)
+      let faces = either (const []) id result ++ embedded
+          mf = do
+            (k,f) <- lookup (SystemSans,True,False) faces <|> lookup (EditorFine,True,False) faces
+                     <|> listToMaybe (map snd faces)
+            pure (AnnoFaces k f faces)
       atomically (writeTQueue (drvSearchQ drv) (SMAnnoFont mf))
+
 
 -- | Load the system monospace family for optional Kitty graphical text strips
 -- ('textFontWanted') on a background job thread; lands as 'SMTextFont'.
@@ -8222,13 +8257,21 @@ livePreviewTilesIO drv mf idoc crop boxW boxH ed = do
 -- re-sends only that and never the picture under it. Re-drawn when the
 -- annotation state's generation moves; gone with the draft. Sixel burns the
 -- draft into its payload instead ('placeGfxIO').
+data DraftLayer = DraftLayer !Int !Int !Int !Bool ![CaretTile]
+-- Strict placement metadata only. No terminal payload or picture retained.
+data CaretTile = CaretTile !Int !Int !Int !Int !Int
+
+showCaretTile :: (Int,Int) -> CaretTile -> Builder
+showCaretTile (cw,ch) (CaretTile i x y w h) =
+  kittyPlaceAt i 1 (y `div` ch,x `div` cw) (x `mod` cw,y `mod` ch) (0,0,w,h) 3
+
 editDraftOverlay :: Drv -> TermCaps -> Editor -> Bool -> IO (Maybe Builder)
 editDraftOverlay drv caps ed wiped = do
   let ref = adrDraft (drvEdit drv)
   prev0 <- readIORef ref
   let prev = if wiped then Nothing else prev0   -- a delete-all took it already
       clearPrev = case prev of
-        Just (_, _, n) -> foldMap (kittyDeleteImage . draftImgId) [0 .. n - 1]
+        Just (DraftLayer _ _ n _ _) -> foldMap (kittyDeleteImage . draftImgId) [0 .. n - 1]
         Nothing        -> mempty
       want = case edImage ed of
         Just idoc | tcKittyGfx caps, isJust (edCellPx ed), imageOverlayWanted ed
@@ -8243,7 +8286,12 @@ editDraftOverlay drv caps ed wiped = do
       writeIORef (adrPresented (drvEdit drv)) Nothing
       pure (if isJust prev then Just clearPrev else Nothing)
     Just idoc
-      | Just (ep, g, _) <- prev, ep == idEpoch idoc, g == adGen (idAnno idoc) -> pure Nothing
+      | Just (DraftLayer ep g n wasUp tiles) <- prev
+      , ep == idEpoch idoc, g == adGen (idAnno idoc) ->
+          if wasUp == caretUp || null tiles then pure Nothing else do
+            writeIORef ref (Just (DraftLayer ep g n caretUp tiles))
+            pure $ Just $ if caretUp then foldMap (showCaretTile (overlayCellPx ed)) tiles
+                          else foldMap (\(CaretTile i _ _ _ _) -> kittyDeletePlacements i) tiles
       | otherwise -> do
           let (cw, ch) = overlayCellPx ed
               ((bx, by, bw, bh), crop@(cx, cy, cwd, chd)) = pictureBox ed idoc
@@ -8265,8 +8313,23 @@ editDraftOverlay drv caps ed wiped = do
             pure (kittyTransmit (draftImgId i) (imgW img, imgH img) pay
                   <> kittyPlaceAt (draftImgId i) 1 (ay `div` ch, ax `div` cw) (ax `mod` cw, ay `mod` ch)
                                   (0, 0, imgW img, imgH img) z)
-          writeIORef ref (Just (idEpoch idoc, adGen (idAnno idoc), length layered))
-          pure (Just (clearPrev <> mconcat parts))
+          let caret = textCaretCmds font (edAnnoPrefs ed) scale (idAnno idoc)
+              (tiles,_) = renderLayers view boxW boxH caret
+          entries <- forM (zip [length layered ..] tiles) $ \(i,(x,y,img)) -> do
+            let !tile = CaretTile (draftImgId i) (x0+x) (y0+y) (imgW img) (imgH img)
+            pay <- encodeKittyFrame drv batchId caps (imageRGBA img) ZlibUntried
+            pure (tile, kittyTransmit (draftImgId i) (imgW img,imgH img) pay
+                  <> if caretUp then showCaretTile (cw,ch) tile else mempty)
+          let placements = foldr (\(tile,_) rest -> tile : rest) [] entries
+              !n = length layered + length placements
+              !layer = DraftLayer (idEpoch idoc) (adGen (idAnno idoc)) n caretUp placements
+          writeIORef ref (Just layer)
+          pure (Just (clearPrev <> mconcat parts <> foldMap snd entries))
+  where
+    caretUp = imageCaretVisible ed
+
+imageCaretVisible :: Editor -> Bool
+imageCaretVisible ed = isJust (imageCaretKey ed) && maybe False (not . adCaretHidden . idAnno) (edImage ed)
 
 -- | Idle brush footprint outline and source crosshair on kitty: uploads the
 -- circle and crosshair sprites once per radius and re-places them on hover
@@ -8426,7 +8489,7 @@ sixelHoverOverlay drv caps ed wiped = do
       | tcSixel caps, not (tcKittyGfx caps), isJust (edCellPx ed), imageOverlayWanted ed
       , gkKind key == GfxSixel, isNothing (idVec idoc) -> do
           let ad = idAnno idoc
-              needHover = hasHoverBrush (edAnnoPrefs ed) ad
+              needHover = hasHoverBrush (edAnnoPrefs ed) ad || imageCaretVisible ed
           if not needHover && isNothing prev
             then writeIORef hoverRef Nothing >> pure (Nothing, wipeDmg, False)
             else do
@@ -8458,6 +8521,8 @@ sixelHoverOverlay drv caps ed wiped = do
                   scY  = fromIntegral pxH / fromIntegral (max 1 gch)
                   scale = (scX + scY) / 2
                   newGroups = hoverLayerCmdGroups (edAnnoPrefs ed) (idDen idoc) scale (effectiveRetouchSrc ed) ad
+                           ++ [textCaretCmds (fontOf (edAnnoFont ed)) (edAnnoPrefs ed) scale ad
+                              | imageCaretVisible ed]
                   -- Only resend the panel when a brush patch paints over it.
                   touchesTools boxes = case toolsBox ed of
                     Nothing -> False

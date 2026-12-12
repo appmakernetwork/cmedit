@@ -47,7 +47,8 @@ import Cmedit.TextStrip (builtinTextFaces)
 import Cmedit.EditorDoc (modAnno, parkImage, pushActive, annoCancelDraft, annoPress)
 import Cmedit.EditorState
   ( ImageDoc(..), Decoded(..), Effect(..), Layout(..), computeLayout, fullDecode, imageAnim )
-import Cmedit.Geom (Pt(..), identityA, scaleA)
+import Cmedit.Scene (Cmd(..), Glyph(..))
+import Cmedit.Geom (Affine(..), Pt(..), identityA, scaleA)
 import Cmedit.Image (Image(..), maxPixels, decodeImage)
 import Cmedit.ImageEncode (encodePng)
 import Cmedit.Input (ByteSource(..), nextKey, PixelMouse(..), pixelMouseOff, pixelMouseStep)
@@ -71,13 +72,26 @@ imageEditSpec check = do
   modelTests check
   geometryTests check
   toolbarTests check
-  let opened = feed editingEd [KTab]
+  textPanelTests check
+  caretTests check
+  let opened = feed (pictureEd "/tmp/anno.png" "PNG") [KChar 'e']
+      fallback e = isNothing (toolsBox e) && isJust (loToolRow (computeLayout e))
+      exact = opened { edSize = (paletteHeight + 3, 80) }
+      short = exact { edSize = (paletteHeight + 2, 80) }
       mouse b d y x = KMouse (MouseEvent MBLeft x y b d noMods 1 Nothing)
       down = mouse True False
       move = mouse True True
       up = mouse False False
+  check "palette: default replaces the text row and gives its space to the canvas"
+    (isJust (toolsBox opened) && isNothing (loToolRow (computeLayout opened))
+      && loTextHeight (computeLayout opened) == loTextHeight (computeLayout editingEd) + 1
+      && fallback (feed opened [KTab]) && isJust (toolsBox (feed opened [KTab,KTab])))
+  check "palette: fit includes the reclaimed row, with fallback for crop and small or unsafe cells"
+    (isJust (toolsBox exact) && fallback short && fallback (feed opened [KChar 'x'])
+      && fallback opened { edCellPx = Just (65,80) }
+      && isJust (toolsBox (feed opened [KChar 'x',KEsc])))
   case toolsBox opened of
-    Nothing -> check "palette: Tab opens tools" False
+    Nothing -> check "palette: E opens tools" False
     Just (r,c,w,h) -> do
       let picked = feed opened [down (r+1) c, down (r+9) c, down (r+11) (c+17), down (r+10) c]
           secondary = feed opened [down (r+9) (c+5),down (r+11) (c+17)]
@@ -129,7 +143,7 @@ imageEditSpec check = do
           && isNothing (edToolsDrag corner) && isNothing (adDraft (anno corner)))
       let closed = feed moved [down (r+3) (c+5+w-1)]
       check "palette: close, reopen and temporarily hide on crop or resize"
-        (isNothing (toolsBox closed) && toolsBox (feed closed [KTab]) == toolsBox moved
+        (fallback closed && toolsBox (feed closed [KTab]) == toolsBox moved
           && isNothing (toolsBox (feed moved [KChar 'x'])) && isNothing (toolsBox moved { edSize = (8,16) }))
       case builtinTextFaces of
         Nothing -> check "palette: built-in GUI faces available" False
@@ -273,7 +287,8 @@ drag (x0, y0) (x1, y1) ed =
   in feed e3 [release e3 x1 y1]
 
 editingEd :: Editor
-editingEd = feed (pictureEd "/tmp/anno.png" "PNG") [KChar 'e']
+-- Exercise the text toolbar explicitly in the legacy click and geometry tests.
+editingEd = feed (pictureEd "/tmp/anno.png" "PNG") [KChar 'e', KTab]
 
 -- A face to draw text and numbers with (FontSpec's synthetic TrueType).
 withFont :: Editor -> Editor
@@ -367,6 +382,118 @@ geometryTests check = do
 
 ------------------------------------------------------------------------------
 -- Toolbar
+
+caretTests :: (String -> Bool -> IO ()) -> IO ()
+caretTests check = do
+  let initial = feed (withFont editingEd) [KChar 't']
+      empty = feed initial [press initial 40 30]
+      typed = feed empty [KChar 'A']
+      blink e = maybe e (\k -> tickImageCaret k e) (imageCaretKey e)
+      off = blink typed
+      on = blink off
+      more = feed off [KChar 'B']
+      visible = not . adCaretHidden . anno
+      cmds e = draftLayerCmds (fontOf (edAnnoFont e)) (edAnnoPrefs e) 1 (anno e)
+      focusOut = feed typed [KFocus False]
+  check "image caret: starts visible even before the first letter"
+    (isNothing (imageCaretKey initial) && isJust (imageCaretKey empty)
+      && visible empty && not (null (cmds empty)) && null (cmds (blink empty)))
+  check "image caret: blink changes only the transient layer, leaving the message visible"
+    (not (visible off) && visible on && not (null (cmds off))
+      && length (cmds typed) == length (cmds off) + 2
+      && adGen (anno off) == adGen (anno typed)
+      && savedKey (anno off) == savedKey (anno typed) && not (edModified off))
+  check "image caret: typing and focus restore it, stale ticks do nothing"
+    (visible more && not (visible focusOut) && visible (feed focusOut [KFocus True])
+      && imageCaretKey more /= imageCaretKey typed
+      && maybe False (\k -> visible (tickImageCaret k more)) (imageCaretKey typed))
+  check "image caret: no timer behind a dialog, after cancel or on placed text"
+    (isNothing (imageCaretKey (feed typed [KFn 10 noMods]))
+      && isNothing (imageCaretKey (feed typed [KEsc]))
+      && isNothing (imageCaretKey (feed off [KEnter]))
+      && items (feed off [KEnter]) == items (feed typed [KEnter]))
+  case builtinTextFaces of
+    Nothing -> check "image caret: GUI fonts" False
+    Just faces -> do
+      let frame gs e = let gui = e { edGuiWindow = True }
+                       in renderGuiSurface gs faces gui (renderEditor gui) (255,255,255) (800,480)
+          (gs1,a) = frame emptyGuiSurfaceState typed
+          (gs2,b) = frame gs1 off
+          (gs3,c) = frame gs2 on
+          cancelled = feed on [KEsc]
+          (_,d) = frame gs3 cancelled
+      check "image caret: GUI blink restores pixels exactly, cancellation leaves no draft"
+        (a /= b && a == c && b == snd (frame emptyGuiSurfaceState off)
+          && d == snd (frame emptyGuiSurfaceState cancelled))
+
+-- Exercise the real floating controls, including toggling during entry.
+textPanelTests :: (String -> Bool -> IO ()) -> IO ()
+textPanelTests check = do
+  let click it ed = case toolsBox ed of
+        Nothing -> error "missing floating toolbar"
+        Just (r,c,w,h) -> case [(x,y) | (x,y,_,_,item,_) <- paletteCells w h (edAnnoPrefs ed), item == it] of
+          (x,y):_ -> feed ed [KMouse (MouseEvent MBLeft (c+x) (r+y) down False noMods 1 Nothing)
+                            | down <- [True,False]]
+          _ -> error ("missing control " ++ show it)
+      textButton = click (TbTool TText)
+      ctl = click . TbText
+      initial = feed (withFont editingEd) [KTab]
+      chosen = textButton initial
+      card = textButton chosen
+      open = apTextOpen . edAnnoPrefs
+      draft = feed card [press card 140 30,KChar 'A',KChar 'V',KChar 't']
+      folded = textButton draft
+      closed = click TbPickerClose draft
+      styled = foldl (flip ctl) draft [SetFamily EditorMono,ToggleBold,ToggleItalic,SetAlign AlignRight,
+                                       SetOutline OutlineWhite,StrokeStep 2,ToggleKern,TrackingStep 2]
+      st = apLetters (edAnnoPrefs styled)
+      placed = feed styled [KEnter]
+      styles e = [ls | Anno _ (SText _ _ ls) _ _ <- items e]
+  check "text card: first click selects, second expands, third collapses"
+    (apTool (edAnnoPrefs chosen) == TText && not (open chosen) && open card
+      && not (open (textButton card)) && toolsBox (textButton card) == toolsBox chosen)
+  check "text card: toggles, X and formatting preserve live text including the letter t"
+    (all (\e -> null (items e) && fmap drText (adDraft (anno e)) == Just "AVt") [draft,folded,closed,styled]
+     && open draft && not (open folded || open closed) && open (textButton closed))
+  check "text card: style is captured on commit and restored by undo/redo"
+    (st == LetterStyle EditorMono False True AlignRight OutlineWhite 12 False 2
+      && styles placed == [st] && styles (ctl ResetLetters placed) == [st]
+      && styles (feed placed [KCtrlChar 'z',KCtrlChar 'y']) == [st])
+  check "text card: colour picker replaces text card, another tool closes it"
+    (let colours = click (TbSlot Secondary) styled
+     in not (open colours) && isJust (apPicker (edAnnoPrefs colours))
+        && open (textButton colours) && not (open (click (TbTool TPen) card)))
+  check "text card: controls fit the compact and tall variants"
+    (and [all (\(x,y,w,h,_,_) -> x >= 0 && y >= 0 && x+w <= cols && y+h <= rows) cells
+          && and [length [() | (x,y,w,h,_,_) <- cells,c>=x,c<x+w,r>=y,r<y+h] <= 1
+                 | r <- [0..rows-1], c <- [0..cols-1]]
+         | cols <- [30,38], rows <- [12,22], let cells = paletteCells cols rows (edAnnoPrefs card)])
+  let font = fontOf (edAnnoFont initial)
+      cmds style txt = annoCmds font (Anno 1 (SText (Pt 90 20) txt style) (Rgb 10 20 30) 20)
+      xs style txt = [x | CGlyphs _ _ gs <- cmds style txt, GlyphH (Affine _ _ _ _ x _) _ _ _ <- gs]
+      plain = defaultLetterStyle { lsKern = False }
+      positions a = xs plain { lsAlign = a } "AA"
+  check "text card: outline can be removed independently of fill"
+    (length (cmds plain "A") == 2 && length (cmds plain { lsOutline = OutlineOff } "A") == 1)
+  check "text card: centre and right are anchored at the click"
+    (head (positions AlignRight) < head (positions AlignCentre) && head (positions AlignCentre) < 90)
+  -- The fixture has a -50-unit A/B pair at 1000 units per em.
+  check "text card: pair kerning changes AB by one pixel at 20 px, leaving BA alone"
+    (case (xs plain "AB", xs defaultLetterStyle "AB") of
+       ([a,b],[c,d]) -> a == c && abs (b-d-1) < 1e-6 && xs plain "BA" == xs defaultLetterStyle "BA"
+       _ -> False)
+  check "text card: 10% letter spacing adds 2px at 20px, not before the first letter"
+    (case (xs plain "AA", xs plain { lsTracking = 10 } "AA") of
+      ([a,b],[c,d]) -> a == c && abs (d-b-2) < 1e-6
+      _ -> False)
+  check "text card: justification expands word spaces except on the last line"
+    (let text = "A A\nAAAAAA\nA A"
+         left = xs plain text
+         full = xs plain { lsAlign = AlignJustify } text
+     in full !! 2 > left !! 2 && last full == last left)
+  check "text card: spacing and stroke widths clamp"
+    (lsTracking (applyTextControl (TrackingStep 100) plain) == 50
+      && lsStroke (applyTextControl (StrokeStep (-100)) plain) == 2)
 
 toolbarTests :: (String -> Bool -> IO ()) -> IO ()
 toolbarTests check = do
@@ -539,7 +666,7 @@ drawTests check = do
     (fmap drText (adDraft (anno edTy1)) == Just "Hi\ny")
   check "anno: letters type rather than pick tools" (apTool (edAnnoPrefs edTy1) == TText)
   let edTy2 = feed edTy1 [KEnter]
-  check "anno: Enter places it" ([ t | Anno _ (SText _ t) _ _ <- items edTy2 ] == ["Hi\ny"])
+  check "anno: Enter places it" ([ t | Anno _ (SText _ t _) _ _ <- items edTy2 ] == ["Hi\ny"])
   check "anno: Esc drops a message"
     (null (items (feed edTy1 [KEsc])) && editingImage (feed edTy1 [KEsc]))
   check "anno: Ctrl+Z drops a message being typed" (null (items (feed edTy1 [KCtrlChar 'z'])))
@@ -893,7 +1020,7 @@ draftActionTests :: (String -> Bool -> IO ()) -> IO ()
 draftActionTests check = do
   let typing = modAnno (\a -> a { adDraft = Just (DText (Pt 5 5) "" 1) }) (feed (withFont editingEd) [KChar 't'])
       typed = feed typing (map KChar "Hi")
-      texts e = [ t | Anno _ (SText _ t) _ _ <- items e ]
+      texts e = [ t | Anno _ (SText _ t _) _ _ <- items e ]
   let (saved, _) = runAction MASave typed
   check "draft: File > Save places the message first" (texts saved == ["Hi"])
   check "draft: ... and saves it (the Replace prompt)" (fmap dlgKind (edDialog saved) == Just DKConfirmImageSave)
@@ -908,7 +1035,7 @@ draftActionTests check = do
   check "draft: Undo drops it instead" (null (items undone) && isNothing (adDraft (anno undone)))
   -- the picture put aside (another file opened, a switch)
   let parkedDoc = last (edBefore (pushActive typed))
-      hasHi d = maybe False (any (\a -> case anShape a of SText _ "Hi" -> True; _ -> False) . adItems . idAnno) (docImage d)
+      hasHi d = maybe False (any (\a -> case anShape a of SText _ "Hi" _ -> True; _ -> False) . adItems . idAnno) (docImage d)
   check "draft: a picture put aside keeps its message, as an unsaved change"
     (docModified parkedDoc && hasHi parkedDoc)
   let ed1 = feed editingEd [KChar 'r']
@@ -2719,7 +2846,7 @@ retouchPresentedTests check = do
     (not (edModified edSaved) && edModified edAfterBake && not (edModified edAfterUndo) && edModified edAfterRedo)
 
   -- 5. Missing font guard: only refuses when an annotation in the baked prefix needs the font
-  let adText = commitMany [(SText (Pt 30 24) "AB", Rgb 220 30 30, 14)] emptyAnnoDoc
+  let adText = commitMany [(SText (Pt 30 24) "AB" defaultLetterStyle, Rgb 220 30 30, 14)] emptyAnnoDoc
       adBadge = commitMany [(SCounter (Pt 60 44) 7, Rgb 220 30 30, 8)] emptyAnnoDoc
       -- Intersecting text/badge without font -> refused in applyRetouchOnPresented & editor flow
       resTextHitNoFont = applyRetouchOnPresented Nothing base80 1 (adItems adText) brS [Pt 34 26] OpSpot
@@ -2734,12 +2861,12 @@ retouchPresentedTests check = do
       -- Z-order: text far from the stroke and not overlapping the rect is never
       -- baked, below or above it: both succeed, baking only the SRect.
       adTextBelowRect = commitMany
-                          [ (SText (Pt 50 40) "HI", Rgb 220 30 30, 10)
+                          [ (SText (Pt 50 40) "HI" defaultLetterStyle, Rgb 220 30 30, 10)
                           , (SRect (Pt 4 4) (Pt 14 14) True, Rgb 30 60 220, 2) ]
                           emptyAnnoDoc
       adRectBelowText = commitMany
                           [ (SRect (Pt 4 4) (Pt 14 14) True, Rgb 30 60 220, 2)
-                          , (SText (Pt 50 40) "HI", Rgb 220 30 30, 10) ]
+                          , (SText (Pt 50 40) "HI" defaultLetterStyle, Rgb 220 30 30, 10) ]
                           emptyAnnoDoc
       resBelowHit = applyRetouchOnPresented Nothing base80 1 (adItems adTextBelowRect) (Brush 3.0 0.55) [Pt 9 9] (OpClone (12, 0))
       resAboveHit = applyRetouchOnPresented Nothing base80 1 (adItems adRectBelowText) (Brush 3.0 0.55) [Pt 9 9] (OpClone (12, 0))
@@ -2983,7 +3110,7 @@ retouchPresentedTests check = do
 
   -- 10. Reduced decode scale (idDen = 2) with a text annotation (both with loaded font and without)
   let mTestFont = case parseFont ttFont of { Right f -> Just (AnnoFont 0 f); Left _ -> Nothing }
-      adHalfText = commitMany [(SText (Pt 24 20) "AB", Rgb 220 30 30, 16)] emptyAnnoDoc
+      adHalfText = commitMany [(SText (Pt 24 20) "AB" defaultLetterStyle, Rgb 220 30 30, 16)] emptyAnnoDoc
       fullPHalfText = flattenAll mTestFont baseHalf 2 (adItems adHalfText)
       resHalfText = applyRetouchOnPresented mTestFont baseHalf 2 (adItems adHalfText) (Brush 8.0 0.55) [Pt 32 28] (OpClone (-24, 0))
       oracleHalfText = do
@@ -3200,7 +3327,7 @@ hoverBrushTests check = do
         KMouse me -> KMouse me { meButton = MBNone, mePressed = False, meDrag = True }
         _         -> error "expected KMouse"
       cellHover r c = KMouse (MouseEvent MBNone c r False True noMods 1 Nothing)
-      edEdit = feed viewEd [KChar 'e', KChar 'h']
+      edEdit = feed viewEd [KChar 'e', KTab, KChar 'h']
       gen0 = adGen (anno edEdit)
       hgen0 = adHoverGen (anno edEdit)
       key0 = annoItemsKey (anno edEdit)
@@ -3545,7 +3672,7 @@ brushSizeAndWheelTests check = do
 
   -- 4. Wheel vs Ctrl+wheel dispatch (edit mode, toolbar, crop mode, outside edit mode)
   let edView = pictureEd "/tmp/wheel.png" "PNG"
-      edEdit = feed edView [KChar 'e', KChar 'p']
+      edEdit = feed edView [KChar 'e', KTab, KChar 'p']
       ((px0, py0, pw, ph), _) = pictureBox edEdit (maybe (error "no img") id (edImage edEdit))
       wc = floor ((px0 + pw / 2) / 10)
       wr = floor ((py0 + ph / 2) / 20)

@@ -85,7 +85,7 @@ import Cmedit.FineFont
 import Cmedit.GlyphCache
   ( blitRgbaClipped, drawFilledCircleRGBA, drawRoundedRectRGBA, fillRGBA
   , fillRectRGBA, fitsPixelCap )
-import Cmedit.ImageEdit (AnnoPrefs(..), Rgb(..), TbItem(..), paletteRects, paletteWidth, colourHSV, spectrumColour, slotColour, Tool(..), ColourSlot(..))
+import Cmedit.ImageEdit (TextControl(..), LetterAlign(..), textControlActive, AnnoPrefs(..), Rgb(..), TbItem(..), paletteRects, paletteWidth, colourHSV, spectrumColour, slotColour, Tool(..), ColourSlot(..))
 import Cmedit.Icons (IconKind(..), iconKindFor)
 import Cmedit.Menu (Menu(..), MenuEntry(..), MenuState(..), parseMnemonic)
 import Cmedit.Render (FileKind(..), Theme(..), diagStatusMsg, fileKind, fileKindStyle, isDarkTheme, themeFor)
@@ -1122,7 +1122,7 @@ renderTools cols rows cw ch p = do
       icons = map TbTool [TPen .. THeal] ++ [TbFill,TbCrop,TbUndo,TbRedo]
               ++ map TbTool [TMove .. TPixelate]
       cells = reverse (paletteRects cols rows cw ch p)
-      bold y it = y == 0 || it == TbSize
+      bold y it = y == 0 || it == TbSize || it == TbText ToggleBold
       runs = [(bold y it,txt) | (_,y,_,_,it,txt) <- cells]
       current = slotColour p
       (hue,sat,val) = colourHSV current
@@ -1169,6 +1169,26 @@ renderTools cols rows cw ch p = do
               tile (if active then unit else 0) (if active then (33,62,99) else navy)
               blitRgbaClipped dst w h (x+pad+(bw-2*unit-1-side) `div` 2) (cy-side `div` 2) side side rgba
             Nothing -> case it of
+              TbText control -> do
+                let selected = textControlActive (apLetters p) control
+                when selected (inset 1 accent)
+                inset (if selected then 1+unit else 1) (if selected then (33,62,99) else dark)
+                case control of
+                  SetAlign alignment -> do
+                    let full = min (bw-8) (max 8 bh)
+                        short = full*2 `div` 3
+                        bar i = if even i || alignment == AlignJustify then full else short
+                        start n = case alignment of
+                          AlignRight -> cx + full `div` 2 - n
+                          AlignCentre -> cx - n `div` 2
+                          _ -> cx - full `div` 2
+                    forM_ [0..3] $ \i ->
+                      fillRectRGBA dst w h (start (bar i)) (cy+(2*i-3)*unit) (bar i) unit ink
+                  _ -> textAt (fromIntegral cx-tw/2) ink
+              TbTextSize _ -> do
+                inset 1 dark
+                textAt (fromIntegral cx-tw/2) ink
+              TbSep | apTextOpen p && x > 12*cw -> textAt (fromIntegral cx-tw/2) ink
               TbDone -> close
               TbPickerClose -> close
               TbSep | x == 0 ->
