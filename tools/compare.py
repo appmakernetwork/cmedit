@@ -87,9 +87,11 @@ def workloads():
     yield "source.js", b"BENCHMARK\n"+(b"const color = 'green'; // a short line of code\n"*6000)
     yield "wide.js", b"BENCHMARK\n"+((b"const k = obj.prop || 0; "*120+b"\n")*80)
     yield "large.txt", b"BENCHMARK\n"+(b"ABCDEFG "*15+b"0123456\n")*(8*1024)
+    yield "eight-mib.log", b"BENCHMARK\n"+(b"ABCDEFG "*15+b"0123456\n")*(64*1024)
 
 def describe(path):
-    return {"binary_sha256":hashlib.sha256(path.read_bytes()).hexdigest(),
+    return {"version":subprocess.check_output([path,"--version"],text=True).strip(),
+            "binary_sha256":hashlib.sha256(path.read_bytes()).hexdigest(),
             "commit":subprocess.check_output(["git","-C",path.parent,"rev-parse","HEAD"],text=True).strip(),
             "size":path.stat().st_size}
 
@@ -114,7 +116,8 @@ def main():
             median={key:round(statistics.median(row[key] for row in rows),4) for key in rows[0]}
             print(name, median,flush=True)
             medians[name]=median
-        results["workloads"][filename]={"bytes":len(body),"medians":medians,"samples":records}
+        results["workloads"][filename]={"bytes":len(body),"fixture_sha256":hashlib.sha256(body).hexdigest(),
+                                       "medians":medians,"samples":records}
         args.output.write_text(json.dumps(results,indent=2)+"\n")
 
 if __name__=="__main__":

@@ -1,5 +1,8 @@
 """Exercise shared first/last-cell workflows on the upstream CSV fixture."""
+import argparse
 import csv
+import hashlib
+import platform
 import itertools
 import json
 from pathlib import Path
@@ -8,7 +11,7 @@ import statistics
 import subprocess
 import tempfile
 import time
-from compare import BINS, REF, measure_key, until_frame, rss
+from compare import BINS, REF, measure_key, until_frame, rss, describe
 import pty_session as pty
 
 def measure(exe, template):
@@ -45,12 +48,34 @@ def measure(exe, template):
         finally:
             s.close()
 
-if __name__=="__main__":
+def main():
+    parser=argparse.ArgumentParser()
+    parser.add_argument("--runs",type=int,default=5)
+    parser.add_argument("--output",type=Path,default=Path("target/table-bench.json"))
+    args=parser.parse_args()
+    assert args.runs>0
     with tempfile.TemporaryDirectory() as tmp:
         template=Path(tmp)/"big.csv"
         subprocess.run(["python3",str(REF/"docs/plans/bench/gen_csv.py"),str(template),str(32*1024*1024)],check=True)
-        values={}
-        for name in ("Rust","Haskell"):
-            values[name]=measure(BINS[name],template)
-            print(name,values[name],flush=True)
-        Path("target/table-bench.json").write_text(json.dumps(values,indent=2)+"\n")
+        with template.open(newline="") as inp:
+            rows=sum(1 for _ in csv.reader(inp))
+        results={"platform":platform.platform(),"runs":args.runs,"keys_per_cell":25,
+                 "binaries":{k:describe(v) for k,v in BINS.items()},
+                 "bytes":template.stat().st_size,"rows":rows,
+                 "fixture_sha256":hashlib.sha256(template.read_bytes()).hexdigest()}
+        records={name:[] for name in BINS}
+        for run in range(args.runs):
+            for name in list(BINS)[::1 if run%2==0 else -1]:
+                row=measure(BINS[name],template)
+                records[name].append(row)
+                print(run+1,name,round(row["open_ms"],2),"ms",flush=True)
+        results["medians"]={}
+        for name,values in records.items():
+            medians={k:round(statistics.median(v[k] for v in values),4) for k in values[0]}
+            results["medians"][name]=medians
+            print(name,medians,flush=True)
+        results["samples"]=records
+        args.output.write_text(json.dumps(results,indent=2)+"\n")
+
+if __name__=="__main__":
+    main()
