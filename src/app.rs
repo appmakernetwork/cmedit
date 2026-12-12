@@ -1,5 +1,6 @@
 //! IO shell. Interpret effects synchronously between keys, repaint once after
 //! draining each available input batch, and restore the terminal on every exit.
+mod control;
 mod definitions;
 mod journal;
 mod poll;
@@ -302,7 +303,9 @@ pub fn run(config: Config, paths: &[(PathBuf, usize)], stats: bool) -> io::Resul
             bytes += frame.len() as u64;
             repaint = false;
         }
-        let mut timeout = if decoder.waiting() {
+        let mut timeout = if jobs.shells.pending() && e.saving.is_none() {
+            1
+        } else if decoder.waiting() {
             25
         } else if jobs.walk.running()
             || jobs.definitions.running()

@@ -42,7 +42,7 @@ impl Editor {
             }
         }
     }
-    fn apply_view(&mut self, cfg: Config) {
+    pub(super) fn apply_view(&mut self, cfg: Config) {
         let reflow = cfg.wrap != self.config.wrap
             || cfg.tab_width != self.config.tab_width
             || cfg.numbers != self.config.numbers

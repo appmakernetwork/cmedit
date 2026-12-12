@@ -367,3 +367,21 @@ impl Editor {
         vec![]
     }
 }
+
+impl Editor {
+    pub fn dismiss_for_open(&mut self) {
+        if let Some(settings) = self.settings.take() {
+            self.apply_view(settings.original)
+        }
+        self.dialog = None;
+        self.menu = None;
+        self.picker = None;
+        self.completion = None;
+        self.explorer.modal = None;
+        self.panel.visible = false;
+        self.terminal.focused = false;
+        self.terminal.activity = None;
+        self.explorer.focused = false;
+        self.after = After::Stay;
+    }
+}

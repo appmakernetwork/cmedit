@@ -324,3 +324,23 @@ impl Tab {
         out
     }
 }
+
+impl Tab {
+    pub fn pipe_title(&self) -> String {
+        // Shells without command marks may have echoed the pipeline.
+        let line = self.vt.live_top() + self.vt.cursor().unwrap_or_default().0;
+        for y in (line.saturating_sub(3)..=line).rev() {
+            if let Some((s, _)) = self.vt.line(y)
+                && let Some((before, after)) = s.rsplit_once('|')
+                && after.trim_start().starts_with("cmedit")
+            {
+                return before
+                    .rsplit_once("$ ")
+                    .map_or(before, |(_, s)| s)
+                    .trim()
+                    .into();
+            }
+        }
+        "stdin".into()
+    }
+}

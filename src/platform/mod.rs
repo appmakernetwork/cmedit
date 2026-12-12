@@ -1,5 +1,10 @@
 //! Terminal lifetime and OS interaction. The driver owns the only instance.
 #[cfg(unix)]
+pub mod control;
+#[cfg(windows)]
+#[path = "control_windows.rs"]
+pub mod control;
+#[cfg(unix)]
 mod posix;
 #[cfg(unix)]
 pub mod pty;

@@ -2,7 +2,7 @@
 //! poll masters alongside stdin. A child blocked on output cannot stop input.
 use crate::{
     editor::Editor,
-    platform::pty::Pty,
+    platform::{control::Server, pty::Pty},
     terminal::{Request, Run, Signal, Tab},
     vt::Event,
 };
@@ -20,7 +20,10 @@ const BATCH: usize = 128 * 1024;
 const SYNC: Duration = Duration::from_millis(150);
 const SAMPLE: Duration = Duration::from_millis(200);
 #[derive(Default)]
-pub(super) struct Shells(BTreeMap<u64, Live>);
+pub(super) struct Shells {
+    live: BTreeMap<u64, Live>,
+    server: Option<Server>,
+}
 type Size = (usize, usize, Option<(usize, usize)>);
 struct Live {
     pty: Pty,
@@ -67,7 +70,7 @@ fn memory(pid: u32) -> u64 {
     0
 }
 impl Live {
-    fn spawn(t: &mut Tab, program: &str) -> io::Result<Self> {
+    fn spawn(t: &mut Tab, program: &str, server: Option<&Server>) -> io::Result<Self> {
         let program = if program.is_empty() {
             env::var_os("SHELL")
                 .map(PathBuf::from)
@@ -86,6 +89,8 @@ impl Live {
             "COLUMNS",
             "LINES",
             "CMEDIT_SOCKET",
+            "CMEDIT_NONCE",
+            "CMEDIT_SHELL_LOGIN",
             "WINDOWID",
             "TERM_PROGRAM",
             "TERM_PROGRAM_VERSION",
@@ -93,6 +98,9 @@ impl Live {
             "KITTY_PID",
         ] {
             cmd.env_remove(name);
+        }
+        if let Some(server) = server {
+            server.configure(&mut cmd)
         }
         let pty = Pty::spawn(cmd, h, w, cell)?;
         t.shell = program
@@ -258,10 +266,10 @@ impl Live {
 }
 impl Shells {
     pub fn streams(&self) -> impl Iterator<Item = (&Pty, bool)> {
-        self.0.values().map(|l| (&l.pty, !l.pending.is_empty()))
+        self.live.values().map(|l| (&l.pty, !l.pending.is_empty()))
     }
     pub fn busy(&self) -> bool {
-        self.0.values().any(|l| l.pty.job().is_some())
+        self.live.values().any(|l| l.pty.job().is_some())
     }
     pub fn apply(&mut self, e: &mut Editor, r: Request) {
         match r {
@@ -269,9 +277,15 @@ impl Shells {
                 let Some(t) = e.terminal.by_id(id) else {
                     return;
                 };
-                match Live::spawn(t, &e.config.terminal_shell) {
+                if self.server.is_none() {
+                    match Server::open(super::store::cache_dir()) {
+                        Ok(server) => self.server = Some(server),
+                        Err(err) => e.status = format!("No control socket: {err}"),
+                    }
+                }
+                match Live::spawn(t, &e.config.terminal_shell, self.server.as_ref()) {
                     Ok(live) => {
-                        self.0.insert(id, live);
+                        self.live.insert(id, live);
                     }
                     Err(err) => {
                         t.exit = Some(127);
@@ -280,17 +294,19 @@ impl Shells {
                 }
             }
             Request::Close(id) => {
-                self.0.remove(&id);
+                self.live.remove(&id);
             }
             Request::Write(id, bytes) => {
-                if let Some(l) = self.0.get_mut(&id)
+                if let Some(l) = self.live.get_mut(&id)
                     && !l.enqueue(&bytes)
                 {
                     e.status = "Terminal input queue full".into()
                 }
             }
             Request::Signal(id, s) => {
-                let Some(l) = self.0.get_mut(&id) else { return };
+                let Some(l) = self.live.get_mut(&id) else {
+                    return;
+                };
                 let Some(t) = e.terminal.by_id(id) else {
                     return;
                 };
@@ -315,15 +331,43 @@ impl Shells {
             }
         }
     }
+    pub fn pending(&self) -> bool {
+        self.server.as_ref().is_some_and(Server::pending)
+    }
     pub fn pump(&mut self, e: &mut Editor) -> bool {
-        if self.0.is_empty() {
-            return false;
-        }
         let mut repaint = false;
+        if e.terminal.tabs.is_empty() {
+            self.server = None
+        }
+        if let Some(server) = self.server.as_mut() {
+            if server.sweep(|id| e.docs.iter().any(|d| d.id == id)) {
+                if e.terminal.visible
+                    && e.dialog.is_none()
+                    && e.picker.is_none()
+                    && e.settings.is_none()
+                {
+                    e.terminal.focused = true;
+                    e.terminal.activity = None;
+                    e.explorer.focused = false;
+                    e.panel.visible = false;
+                }
+                repaint = true
+            }
+            if e.saving.is_none()
+                && let Some((i, req)) = server.receive()
+            {
+                let result = super::control::open(e, req);
+                server.respond(i, result);
+                repaint = true
+            }
+        }
+        if self.live.is_empty() {
+            return repaint;
+        }
         let p = &mut e.terminal;
         let active = p.tab().map(|t| t.id);
         let status = &mut e.status;
-        self.0.retain(|&id, l| {
+        self.live.retain(|&id, l| {
             let shown = (p.visible || p.activity.is_some()) && Some(id) == active;
             let focused = shown && p.focused;
             let Some(t) = p.by_id(id) else { return false };

@@ -22,6 +22,18 @@ def home():
     (config/"cmedit-rs").symlink_to("cmedit",target_is_directory=True)
     return str(path)
 
+start_session=term.session
+
+def mapped_session(home):
+    # Allow the restart scenario to create its own permissive cache first.
+    cache=Path(home)/".cache"
+    if (cache/"cmedit").is_dir():
+        (cache/"cmedit").rename(cache/"cmedit-rs")
+        (cache/"cmedit").symlink_to("cmedit-rs",target_is_directory=True)
+    return start_session(home)
+
+term.session=mapped_session
+
 term.new_home=home
 
 def teardown():
@@ -56,9 +68,11 @@ if __name__=="__main__":
     cases=dict(term.SCENARIOS)
     cases["teardown"]=teardown
     cases["search"]=workflows.terminal_search
-    del cases["restart"]
+    import pty_term_couple as couple
+    for name in ["editor","pipe","socket","flood"]:
+        cases[name]=dict(couple.SCENARIOS)[name]
     with tempfile.TemporaryDirectory() as root:
-        term.WORK=root
+        term.WORK=couple.WORK=root
         for name in sys.argv[1:] or cases:
             print(f"PTY terminal {name}",flush=True)
             cases[name]()

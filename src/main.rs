@@ -24,6 +24,8 @@ Usage: cmedit-rs [OPTIONS] [+LINE] [FILE ...]
       --no-journal           Disable recovery files and recovery prompts
       --convert              Print document text to stdout
       --sheet N              Export workbook sheet N as CSV (default 1)
+      --nested               Start a separate editor inside the panel
+  -w, --wait                 In the panel, wait for the file tab to close
       --stats-on-exit        Report frame count and terminal bytes
       --                     Treat remaining arguments as paths
 
@@ -31,11 +33,15 @@ Ctrl+S Save   Ctrl+Shift+S Save As   Ctrl+O Open   Ctrl+N New
 Ctrl+Z Undo   Ctrl+Y Redo   Ctrl+X/C/V Cut/Copy/Paste   Ctrl+A Select all
 Ctrl+G Go to line   Alt+L Line numbers   Alt+Z Wrap   Ctrl+D Duplicate
 Alt+Up/Down Move lines   Alt+J Join   Ctrl+Shift+K Delete lines
+Ctrl+` Terminal   Ctrl+Shift+` New terminal   Shift+F9 Terminal activity
 Alt+, / Alt+. Switch file   Ctrl+W Close   Ctrl+Q Quit
 
 Settings are read from $XDG_CONFIG_HOME/cmedit-rs/config or ~/.config/cmedit-rs/config.";
 
 fn run() -> Result<(), String> {
+    if cmedit_rs::platform::control::client()? {
+        return Ok(());
+    }
     let mut cfg = Config::default();
     match app::read_config() {
         Ok(s) => {
@@ -86,6 +92,7 @@ fn run() -> Result<(), String> {
                         .filter(|&i| i > 0)
                         .ok_or("Expected a positive sheet number")?
                 }
+                "--nested" | "--wait" | "-w" => {}
                 "--" => flags = false,
                 _ if s.starts_with('-') => return Err(format!("Unknown option {s}. Try --help.")),
                 _ if s.starts_with('+') && s[1..].parse::<usize>().is_ok() => {

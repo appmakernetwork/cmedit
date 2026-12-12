@@ -4,6 +4,7 @@ pub mod browser;
 pub mod buffer;
 pub mod caps;
 pub mod config;
+pub mod control;
 pub mod csv;
 pub mod definition;
 pub mod dialog;
