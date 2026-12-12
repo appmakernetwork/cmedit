@@ -9,8 +9,10 @@ use std::path::PathBuf;
 mod batch;
 mod code;
 pub use batch::{SaveResults, SaveTask};
+mod filter;
 mod find;
 pub use code::Completion;
+pub use filter::Filter;
 mod image;
 mod lifecycle;
 mod menus;
@@ -50,6 +52,7 @@ pub enum Effect {
     Save(PathBuf, Option<Stamp>),
     Batch(Vec<SaveTask>),
     SaveSettings,
+    Filter(Filter),
     Copy,
     Paste,
     Quit,
@@ -100,6 +103,7 @@ pub struct Editor {
     navigation: navigation::Navigation,
     pub last_active: usize,
     pub search: Search,
+    pub filters: filter::Filters,
     pub terminal: crate::terminal::Panel,
     pub panel: crate::search_panel::Panel,
     after: After,
@@ -132,6 +136,7 @@ impl Editor {
             navigation: Default::default(),
             last_active: 0,
             search: Search::default(),
+            filters: Default::default(),
             terminal: Default::default(),
             panel: Default::default(),
             after: After::Stay,

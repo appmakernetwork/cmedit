@@ -158,3 +158,47 @@ fn reference_whole_line_cut_endpoints_and_clipboard() {
     assert!(e.doc().buffer.is_empty());
     assert_eq!(e.clipboard, "b\n");
 }
+
+fn filter_task(e: &mut Editor) -> cmedit_rs::editor::Filter {
+    e.action(cmedit_rs::menu::Action::Filter);
+    e.update(Key::Paste("sort".into()));
+    let Some(Effect::Filter(task)) = e.update(Key::Enter).pop() else {
+        panic!("filter did not start")
+    };
+    task
+}
+#[test]
+fn filtered_selection_is_one_edit_and_respects_final_newline() {
+    let mut e = editor();
+    type_keys(&mut e, "雪one");
+    e.doc_mut().select(Pos::new(0, 1), Pos::new(0, 4));
+    let task = filter_task(&mut e);
+    assert!(!task.newline);
+    e.filter_done(task, Ok("ONE\r\n".into()));
+    assert_eq!(e.doc().buffer.text(), "雪ONE");
+    assert_eq!(e.doc().clipboard_text(), "ONE");
+    e.update(Key::Ctrl('z'));
+    assert_eq!(e.doc().buffer.text(), "雪one")
+}
+#[test]
+fn stale_filter_answers_never_replace_another_version_or_view() {
+    let mut e = editor();
+    type_keys(&mut e, "base");
+    let task = filter_task(&mut e);
+    type_keys(&mut e, "!");
+    e.filter_done(task, Ok("changed".into()));
+    assert_eq!(e.doc().buffer.text(), "base!");
+    let task = filter_task(&mut e);
+    e.update(Key::Ctrl('n'));
+    e.filter_done(task, Ok("changed".into()));
+    assert!(e.doc().buffer.is_empty());
+    let task = filter_task(&mut e);
+    e.doc_mut().readonly = true;
+    e.filter_done(task, Ok("changed".into()));
+    assert!(e.doc().buffer.is_empty());
+    assert!(
+        !e.menu_items(1)
+            .iter()
+            .any(|i| i.action == cmedit_rs::menu::Action::Filter)
+    )
+}

@@ -97,6 +97,13 @@ impl Editor {
                 )
             });
         }
+        if index == 1 && self.can_filter() {
+            items.push(Item::new(
+                "Filter Selection Through Command…",
+                "",
+                Action::Filter,
+            ))
+        }
         if index == 0 {
             let mut used: Vec<_> = items.iter().filter_map(|i| i.mnemonic).collect();
             for (path, label) in &self.sessions {
@@ -220,6 +227,7 @@ impl Editor {
             Action::Switch(i) => self.switch(i),
             Action::Restore(path) => return vec![Effect::Restore(path)],
             Action::Recent(path) => return vec![Effect::Open(path)],
+            Action::Filter => self.ask_filter(),
             Action::SaveAll => {
                 let n = self
                     .docs

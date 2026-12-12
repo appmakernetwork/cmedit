@@ -11,6 +11,7 @@ pub enum Action {
     Terminal(crate::terminal::Action),
     File(crate::browser::FileAction),
     SaveAll,
+    Filter,
     Revert,
     Whitespace,
     Freeze,

@@ -16,6 +16,7 @@ pub enum Kind {
     TerminalQuit,
     TerminalClose(u64),
     TerminalFind,
+    Filter,
     Revert,
     CloseFolder,
     NewPath(PathBuf),

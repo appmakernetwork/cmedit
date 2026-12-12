@@ -12,7 +12,7 @@ const LIMIT: usize = 32 * 1024 * 1024;
 unsafe extern "C" {
     fn cm_nonblocking(fd: i32) -> i32;
 }
-fn nonblocking(file: &impl AsRawFd) -> io::Result<()> {
+pub(super) fn nonblocking(file: &impl AsRawFd) -> io::Result<()> {
     // SAFETY: the borrowed descriptor stays open for the whole call.
     if unsafe { cm_nonblocking(file.as_raw_fd()) } < 0 {
         Err(io::Error::last_os_error())

@@ -2,6 +2,7 @@
 //! draining each available input batch, and restore the terminal on every exit.
 mod control;
 mod definitions;
+mod filter;
 mod journal;
 mod poll;
 mod search;
@@ -89,6 +90,7 @@ pub struct Jobs {
     walk: crate::jobs::Worker<Vec<PathBuf>>,
     definitions: crate::jobs::Worker<Vec<crate::picker::Entry>>,
     search: crate::jobs::Worker<search::Event>,
+    filter: crate::jobs::Worker<(crate::editor::Filter, Result<String, String>)>,
     save: crate::jobs::Worker<crate::editor::SaveResults>,
 }
 
@@ -106,6 +108,12 @@ pub fn apply(e: &mut Editor, effects: Vec<Effect>, jobs: &mut Jobs) -> bool {
             }
             Effect::Quit | Effect::QuitConfirmed => return true,
             Effect::Terminal(req) => jobs.shells.apply(e, req),
+            Effect::Filter(task) => jobs.filter.start(move |stop, tx| {
+                let result = filter::run(&task, &stop);
+                if !stop.stopped() {
+                    let _ = tx.send((task, result));
+                }
+            }),
             Effect::SaveSettings => {
                 if let Some(st) = &e.settings {
                     let result = settings::write(&st.draft)
@@ -310,6 +318,7 @@ pub fn run(config: Config, paths: &[(PathBuf, usize)], stats: bool) -> io::Resul
         } else if jobs.walk.running()
             || jobs.definitions.running()
             || jobs.file.running()
+            || jobs.filter.running()
             || jobs.save.running()
             || jobs.search.running()
         {
@@ -388,6 +397,10 @@ pub fn run(config: Config, paths: &[(PathBuf, usize)], stats: bool) -> io::Resul
             };
             search::receive(&mut e, msg);
             repaint |= e.panel.visible || !e.panel.running;
+        }
+        if let Some((task, result)) = jobs.filter.receive() {
+            e.filter_done(task, result);
+            repaint = true
         }
         if let Some(result) = jobs.save.receive() {
             let effects = e.batch_done(result);
