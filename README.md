@@ -235,7 +235,13 @@ escape sequences and the POSIX `termios` API.
     words to the longest line’s width, leaving the final line aligned left.
     The insertion bar blinks while you type and stays out of the saved image.
     Use **Shift+Enter** for a new line and **Enter** to place the label.
-    To restyle a placed label, select it with **V**, then click **T**.
+    Use the **arrow keys** to move through the text and **Home** or **End**
+    to reach either end of a line. With **T** active, **Ctrl+click** a label
+    to edit it at the clicked position. **Enter** applies the change, **Esc**
+    cancels it, and **Ctrl+Z** undoes a placed change in one step. Clearing
+    the label and pressing **Enter** removes it. Only text still editable in
+    the session can be reopened. To restyle a placed label without typing,
+    select it with **V**, then click **T**.
   - **V** selects a drawing. Drag to move it, use the wheel or **[ ]** to
     resize, choose a colour to recolour it, **J** to duplicate, **Delete**
     to remove, or **Esc** to deselect. Click the stroke of an outlined shape.

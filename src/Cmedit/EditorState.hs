@@ -57,7 +57,7 @@ import Cmedit.Clipboard (CopyOutcome(..), ImageCopyOutcome(..))
 import Cmedit.Image (Image(..), ImgMode(..), renderImage, renderImagePlaced, viewFit, jpegFitScale, scaleRGBA)
 import Cmedit.ImageEdit
   ( AnnoDoc(..), AnnoPrefs(..), TbItem, FontState(..), Draft(..), SaveFmt(..), Tool(..), BaseImg(..), CropDraft(..)
-  , emptyAnnoDoc, defaultAnnoPrefs, annoTouchHover, annoPinned, annoBaseFixed, annoVisible, annosCmds, cropView
+  , displayItems, emptyAnnoDoc, defaultAnnoPrefs, annoTouchHover, annoPinned, annoBaseFixed, annoVisible, annosCmds, cropView
   , renderLayers, compositeBS, fontOf, paletteSize, paletteWidth, paletteHeight, toolbarHit, cropBarOf, cropDragging )
 import Cmedit.ImageCrop (Frame(..))
 import Cmedit.ImageEdit (StepLabel(..), RetouchSrc(..), UndoWork(..))
@@ -528,7 +528,7 @@ renderPicture ed idoc cols rows =
       placed@(ow, oh, _, _) = viewFit (cellAspect ed) (imageFitCap ed idoc) cols rows (max 1 cw) (max 1 ch)
       (img, dcrop) = pictureSample idoc crop
       ad = idAnno idoc
-      annos = toList (adItems ad)
+      annos = toList (displayItems ad)
   in if isNothing (idVec idoc) && not (null annos)
        -- Annotations ride on the cell picture too (it is what shows under a
        -- menu or a dialog on a pixel terminal): the crop is scaled to the
@@ -2890,7 +2890,7 @@ surfaceHints ed
         in case adDraft ad of
           Just DText{} ->
             [ k "\x21b5" "Place" KEnter, k "S+\x21b5" "NewLine" KModEnter, k "Bksp" "Erase" KBackspace
-            , k "Esc" "Cancel" KEsc ]
+            , k "Esc" "Cancel" KEsc, inert "Arrows" "Move caret" ]
           _ | apSampling p -> [inert "click" "Pick colour", k "Esc" "Cancel" KEsc]
           _ | adPickSrc ad ->
             [ inert "click" "Set source", k "Esc" "Cancel" KEsc ]
@@ -2902,6 +2902,8 @@ surfaceHints ed
                 TMove -> "Move"; TEraser -> "Erase"; TBlur -> "Blur"; _ -> "Pixelate")
             , toolsK, k "V" "Move" (KChar 'v'),k "D" "Erase" (KChar 'd'),k "B" "Blur" (KChar 'b')
             , k "I" "Pixelate" (KChar 'i'),undoK,save,doneK ]
+          _ | apTool p == TText ->
+            [ inert "click" "Type", inert "^click" "Edit text", toolsK, undoK, save, doneK ]
           _ | apTool p == TClone ->
             if hasSrc
               then [ inert "drag" "Clone", toolsK, pickK, k "Bksp" "Clear" KBackspace

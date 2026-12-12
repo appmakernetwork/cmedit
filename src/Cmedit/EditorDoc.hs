@@ -51,7 +51,7 @@ import Cmedit.Image (Image(..), ImgMode(..), maxDim, maxPixels, renderImage, ren
 import Cmedit.ImageEdit
   ( AnnoDoc(..), AnnoPrefs(..), AnnoFont, FontState(..), Draft(..), Shape(..), Anno(..), Tool(..), SaveFmt(..)
   , BaseImg(..), CropDraft(..), RetouchSrc(..), StepLabel(..), UndoOutcome(..), UndoWork(..)
-  , changeSelected, selectAt, moveAnno, annoTouch, annoTouchHover, annoPinned, annoBaseFixed, annoEdited, annoCommit, annoMarkSaved, annoDirty, annoItemsKey
+  , changeSelected, textHit, textStop, draftAnno, replaceText, setSize, textSizeFactor, selectAt, moveAnno, annoTouch, annoTouchHover, annoPinned, annoBaseFixed, annoEdited, annoCommit, annoMarkSaved, annoDirty, annoItemsKey
   , savedKey, nextCounter, editUndo, editRedo, editUndoNeedsJob, editRedoNeedsJob, finishUndoWithBase
   , canRedo, cropCommitted, resizeCommitted, turnCommitted, turnCommittedFrames
   , RetouchApplied(..), retouchCommittedBakedFlag, applyPatchToBase, stepLabelText, turnName
@@ -60,7 +60,7 @@ import Cmedit.ImageEdit
   , pickColor, colorName, rgbHex, fontOf
   , cropStart, cropEffective, cropPending, cropRotate, cropReset, cropPressWith, cropDragWith, cropReleaseWith
   , cropEndDrag, cropTurning, cropMove, cropHandleTol
-  , dragStep, dragStepRetouch, finishDrag, toolWidth, maxAnnotations, maxTextChars, saveFmtForPath, saveFmtName
+  , dragStep, dragStepRetouch, finishDrag, toolWidth, maxAnnotations, saveFmtForPath, saveFmtName
   , annoNeedsFont )
 import Cmedit.ImageCrop (Frame(..), cropOutSize, showDeci)
 import Cmedit.ImageRetouch (RegionFilter(..), RetouchOp(..), Brush(..), Patch(..), patchEmpty, maxHealPixels, maxRetouchPixels)
@@ -1983,7 +1983,7 @@ annoPress pt scale snap ed0 = case (edImage ed, activeAnno ed) of
         TCounter -> withFont "numbers" $
           commitShape (SCounter pt (nextCounter ad)) (toolWidth p TCounter) ed
         TText -> withFont "text" $
-          (modAnno (\a -> clearHoverA (annoTouch a { adSelected = Nothing, adDraft = Just (DText pt T.empty scale) })) ed)
+          (modAnno (\a -> clearHoverA (annoTouch a { adSelected = Nothing, adDraft = Just (DText pt T.empty 0 Nothing Nothing scale) })) ed)
             { edStatus = "Type the message \x2014 Enter places it, Shift+Enter starts a new line, Esc cancels" }
         t -> modAnno (\a -> clearHoverA (annoTouch a { adDraft = Just (DDrag t pt pt [pt] 1 scale snap) })) ed
   _ -> ed
@@ -2192,6 +2192,9 @@ finishDraft :: Draft -> Editor -> Editor
 finishDraft DDrag{drTool=TMove,drFrom=a,drTo=b} ed
   | a == b = annoCancelDraft ed
   | otherwise = editSelected TMove (Just . moveAnno (ptSub b a)) ed
+finishDraft d@DText{drOriginal=Just _} ed
+  | Just doc <- edImage ed =
+      modAnno (replaceText (fontOf (edAnnoFont ed)) (imageDims doc) (edAnnoPrefs ed) d) ed
 finishDraft d ed =
   let p = edAnnoPrefs ed
       tool = case d of
@@ -2257,13 +2260,25 @@ annoCancelDraft = modAnno (\a ->
   let a1 = clearHoverA a
   in if isJust (adDraft a1) then annoTouch a1 { adDraft = Nothing } else a1)
 
--- | Edit the message being typed (capped at 'maxTextChars').
-annoEditText :: (Text -> Text) -> Editor -> Editor
-annoEditText f ed = case activeAnno ed >>= adDraft of
-  Just d@DText{} ->
-    let !t = T.take maxTextChars (f (drText d))
-    in modAnno (\a -> annoTouch a { adDraft = Just d { drText = t } }) ed
-  _ -> ed
+-- Ctrl-click edits an annotation in its original slot. Missing a label
+-- leaves any draft untouched, including its caret and formatting.
+annoReopenText :: Pt -> Double -> Editor -> Editor
+annoReopenText pt scale ed0
+  | Just f <- fontOf (edAnnoFont ed0), Just d@DText{} <- activeAnno ed0 >>= adDraft
+  , Just a <- draftAnno (edAnnoPrefs ed0) d, Just pos <- textStop f scale pt a =
+      modAnno (\ad -> annoTouch ad { adDraft = Just d { drCursor = pos, drGoalX = Nothing } }) ed0
+  | Just f <- fontOf (edAnnoFont ed0), Just ad <- activeAnno ed
+  , Just (i,a,pos) <- textHit f scale pt ad
+  , SText at txt style <- anShape a =
+      let prefs = (setSize (round (anWidth a / textSizeFactor)) (edAnnoPrefs ed))
+                    { apLetters = style, apColor = anColor a, apPicker = Nothing }
+          !n = apSize prefs
+          !w = anWidth a
+          !draft = DText at txt pos Nothing (Just (i,n,w)) scale
+      in (modAnno (\d -> clearHoverA (annoTouch d { adSelected = Nothing, adDraft = Just draft })) ed)
+           { edAnnoPrefs = prefs, edStatus = "Edit text — Enter applies changes, Esc cancels" }
+  | otherwise = ed0 { edStatus = "Ctrl+click an editable text label" }
+  where ed = annoCommitText ed0
 
 -- | Ctrl+Z on a picture: drop a crop frame, pick-source mode, or a draft,
 -- else take back the most recent step in the linear edit history. Heavy pixel

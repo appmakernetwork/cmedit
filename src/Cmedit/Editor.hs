@@ -773,7 +773,7 @@ import Cmedit.About (aboutCanvasH, aboutCanvasMinW, aboutTotalFrames)
 import Cmedit.Clipboard (CopyOutcome(..))
 import Cmedit.ImageEdit
   ( Anno(..), Shape(..), AnnoDoc(..), AnnoPrefs(..), Draft(..), Tool(..), TbItem(..), CropDraft(..), RetouchSrc(..), RetouchApplied(..)
-  , applyTextControl, textPx, setSize, textSizeFactor
+  , moveTextLine, applyTextControl, textPx, setSize, textSizeFactor
   , toolForKey, toolIsRetouch, toolHasBrush, toolName, toolKey, palette, pickColor, cycleColor
   , paletteRects, paletteWidth, ColourSlot(..), chooseColour, slotColour, colourHSV, spectrumColour
   , resizeAnno, imageSwatches, sampleCompositedRgb, fontOf
@@ -851,19 +851,38 @@ handleImageKey key idoc ed = case key of
 -- actions in 'runAction'.
 handleImageEditKey :: Key -> ImageDoc -> Editor -> (Editor, [Effect])
 handleImageEditKey key idoc ed = case adDraft (idAnno idoc) of
-  Just DText{} -> case key of
-    KChar c | messageChar c -> noEff (annoEditText (`T.snoc` c) ed)
+  Just d@DText{} -> let
+    txt = drText d
+    pos = drCursor d
+    (before,after) = T.splitAt pos txt
+    updateDraft new = noEff (modAnno (\a -> annoTouch a { adDraft = Just new }) ed)
+    put t i = updateDraft d { drText = t, drCursor = i, drGoalX = Nothing }
+    move i = put txt (max 0 (min (T.length txt) i))
+    vertical delta = case fontOf (edAnnoFont ed) of
+      Just f -> updateDraft (moveTextLine f (edAnnoPrefs ed) delta d)
+      Nothing -> noEff ed
+    insert t = let chunk = pasteForMessage (maxTextChars - T.length txt) t
+               in put (before <> chunk <> after) (pos + T.length chunk)
+    in case key of
+    KChar c | messageChar c -> insert (T.singleton c)
             | otherwise     -> noEff ed
-    KModEnter     -> noEff (annoEditText (`T.snoc` '\n') ed)
-    KCtrlChar 'j' -> noEff (annoEditText (`T.snoc` '\n') ed)
+    KModEnter     -> insert "\n"
+    KCtrlChar 'j' -> insert "\n"
     KEnter        -> noEff ((annoCommitDraft ed) { edStatus = "" })
-    KBackspace    -> noEff (annoEditText (\t -> if T.null t then t else T.init t) ed)
+    KBackspace    -> put (T.dropEnd 1 before <> after) (max 0 (pos-1))
+    KDelete _     -> put (before <> T.drop 1 after) pos
     KEsc          -> noEff ((annoCancelDraft ed) { edStatus = "" })
     KCtrlChar 'z' -> noEff ((annoCancelDraft ed) { edStatus = "" })
-    KPaste t      -> noEff (annoEditText (\cur -> cur <> pasteForMessage (maxTextChars - T.length cur) t) ed)
+    KPaste t      -> insert t
     KMouse me     -> handleImageEditMouse me idoc ed
     KTab          -> noEff ed
-    KArrow _ m | not (hasAlt m) -> noEff ed
+    KArrow dir m | not (hasAlt m) -> case dir of
+      DLeft -> move (pos-1)
+      DRight -> move (pos+1)
+      DUp -> vertical (-1)
+      DDown -> vertical 1
+    KHome m -> move (if hasCtrl m then 0 else T.length (fst (T.breakOnEnd "\n" before)))
+    KEnd m -> move (if hasCtrl m then T.length txt else pos + T.length (T.takeWhile (/= '\n') after))
     -- Anything else places the message first, then does what it does.
     _ -> let ed1 = annoCommitText ed
          in case edImage ed1 of
@@ -1007,7 +1026,7 @@ toolHelp msrc t = case t of
   TArrow   -> "Arrow \x2014 drag from the tail to the point; Ctrl or Shift keeps it to 45\x00B0"
   TRect    -> "Box \x2014 drag from corner to corner; F fills it, Ctrl or Shift makes a square"
   TEllipse -> "Oval \x2014 drag across its box; F fills it, Ctrl or Shift makes a circle"
-  TText    -> "Text \x2014 click to type, click T again for text properties"
+  TText    -> "Text \x2014 click to type, Ctrl+click to edit, click T again for properties"
   TCounter -> "Number \x2014 each click places the next number"
   TClone   -> case msrc of
     Just _  -> "Clone (source set) \x2014 drag to stamp; Alt+click or G moves source, Backspace clears"
@@ -1157,6 +1176,8 @@ handleImageEditMouse me idoc ed
                          else ed1
              in noEff ed2
         else noEff (clearAnnoHover ed)
+  | pressL, inArea, onPicture, modCtrl (meMods me), apTool (edAnnoPrefs ed) == TText =
+      noEff (annoReopenText pt scale ed)
   | pressL, inArea, onPicture = noEff (annoPress pt scale snap (if apTextOpen (edAnnoPrefs ed) then ed else closeToolCard ed))
   | pressL = noEff (clearAnnoHover ed)
   -- Pointer motion with no button held: preview the brush footprint on brush tools.

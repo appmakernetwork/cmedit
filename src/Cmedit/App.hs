@@ -125,7 +125,7 @@ import Cmedit.VecView (VecDoc(..), VecKey(..), SceneSize, rasterVec, rasterNoteL
 import Cmedit.Geom (Rect(..), Pt(..), scaleA, translateA, composeA)
 import Cmedit.ImageEdit
   ( AnnoDoc(..), AnnoPrefs(..), AnnoFont(..), LetterFamily(..), Anno(..), Shape(..), Draft(..), BaseImg(..), UndoWork(..), SaveFmt(..)
-  , RetouchApplied(..), emptyAnnoDoc, annoPinned, annoItemsKey, retouchHardness, retouchSyncPixelsMax, toolIsRetouch, retouchSourcePin
+  , RetouchApplied(..), emptyAnnoDoc, annoPinned, displayItems, annoItemsKey, retouchHardness, retouchSyncPixelsMax, toolIsRetouch, retouchSourcePin
   , annosCmds, cropView, renderLayers, compositeBS, flattenOnto, fontOf, annoNeedsFont
   , hasDraftLayer, hasDraftLayerFor, hasHoverBrush, hoverPreviewSpec, staticDraftLayerCmds, textCaretCmds, hoverLayerCmdGroups
   , draftLayerCmds, brushOutlineCmds, brushSpriteImage, crosshairSpriteImage, clipHoverPlace
@@ -8506,7 +8506,7 @@ sixelHoverOverlay drv caps ed wiped = do
                       (top, left, tw, th) = gkGeom key
                       allowUpscale = isJust (idCrop idoc) || gkPx key == (0, 0)
                       (r0, c0, _, _, pxW0, pxH0) = gfxFit cellPx (top, left, tw, th) (gcw, gch) allowUpscale
-                      annos = toList (adItems ad)
+                      annos = toList (displayItems ad)
                       font = fontOf (edAnnoFont ed)
                       base0 = scaleRGBA img dcrop pxW0 pxH0
                       base1 = if null annos then base0
@@ -8942,7 +8942,7 @@ wantGfx caps ed = do
               , gkHl = if kind == GfxSixel then pictureHighlights caps ed else []
               , gkAnno = case idVec idoc of
                   Nothing -> let (n, l) = annoItemsKey (idAnno idoc)
-                             in (n, l, n > 0 && isJust (fontOf (edAnnoFont ed)))
+                             in (n, l, n /= 0 && isJust (fontOf (edAnnoFont ed)))
                   Just _  -> (0, -1, False)
               , gkDraft = case idVec idoc of
                   Nothing | kind == GfxSixel, hasStaticSixelOverlay ed (idAnno idoc) -> adGen (idAnno idoc)
@@ -9036,7 +9036,7 @@ placeGfxIO drv caps ed key prevFrame = case edImage ed of
         -- Annotations are drawn at the size they are shown at, so a picture
         -- carrying them is sent at the fitted size, not shrunk to its decode.
         ad = if isNothing (idVec idoc) then idAnno idoc else emptyAnnoDoc
-        annos = toList (adItems ad)
+        annos = toList (displayItems ad)
         font = fontOf (edAnnoFont ed)
         (pxW, pxH)
           | gkKind key == GfxKitty, shrink < 1, null annos =

@@ -442,6 +442,15 @@ encoders and `Image.decodeImage`.
   then positions glyphs relative to the click. Justification expands
   spaces on non-final lines. Outline width and tracking are percentages
   of em size, so zoom and resizing preserve their proportions.
+- **Editing a label**. Each line of `layoutText` provides insertion positions,
+  including its end. `drCursor` counts characters across newlines. Vertical
+  moves retain the preferred pixel x through shorter lines. Ctrl-click in
+  Text uses the nearest position on the clicked line of the topmost label.
+  `drOriginal` records the index and exact size of the label. `displayItems`
+  omits that slot while its draft is visible. A negative first component of
+  `annoItemsKey` identifies the omitted slot and keeps the background stable
+  across keystrokes. Esc drops the draft, while Enter uses one `StepChange`
+  at the original index. An empty replacement deletes the label.
 - **Image text caret**. A 600 ms timer runs only for a focused text
   draft. The picture epoch and draft generation fence it. Edits restore
   the visible phase and restart the interval. A blink changes only the

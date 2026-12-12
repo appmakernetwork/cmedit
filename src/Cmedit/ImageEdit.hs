@@ -100,7 +100,7 @@ module Cmedit.ImageEdit
   , RetouchSrc(..)
   , retouchOpFor
   , retouchSourcePin
-  , Draft(..)
+  , Draft(..), displayItems, textHit, textStop, moveTextLine, replaceText
   , AnnoDoc(..)
   , emptyAnnoDoc
   , annoDirty
@@ -271,7 +271,7 @@ import Data.Char (isHexDigit, digitToInt, toLower, toUpper)
 import Data.Foldable (toList)
 import qualified Data.IntMap.Strict as IM
 import qualified Data.IntSet as IS
-import Data.List (sortOn, findIndex, foldl', partition)
+import Data.List (sortOn, findIndex, foldl', foldl1', partition)
 import Data.Maybe (fromMaybe, isJust, isNothing, mapMaybe)
 import Data.Sequence (Seq)
 import qualified Data.Sequence as Seq
@@ -699,6 +699,9 @@ data Draft
   | DText
       { drAt    :: !Pt
       , drText  :: !Text
+      , drCursor :: !Int   -- Character offset, including line breaks.
+      , drGoalX :: !(Maybe Double) -- Preferred x across consecutive vertical moves.
+      , drOriginal :: !(Maybe (Int,Int,Double)) -- Index, size setting and exact resized width.
       , drScale :: !Double
       }
   | DRetouch
@@ -986,7 +989,19 @@ annoVisible ad = not (Seq.null (adItems ad)) || hasDraftLayer ad
 -- Moving or restyling an interior item changes neither length nor tail id.
 -- History state ids are unique across branches and stable during drafts.
 annoItemsKey :: AnnoDoc -> (Int, Int)
-annoItemsKey ad = (Seq.length (adItems ad), adStateId ad)
+annoItemsKey ad = (maybe (Seq.length (adItems ad)) (\i -> -1-i) (editingIndex ad), adStateId ad)
+
+-- Negative keys distinguish the hidden slot without invalidating the base
+-- for every keystroke. The original stays intact until a single StepChange.
+editingIndex :: AnnoDoc -> Maybe Int
+editingIndex ad = case adDraft ad of
+  Just DText { drOriginal = Just (i,_,_) } -> Just i
+  _ -> Nothing
+
+displayItems :: AnnoDoc -> Seq Anno
+displayItems ad = case editingIndex ad of
+  Just i -> Seq.deleteAt i (adItems ad)
+  Nothing -> adItems ad
 
 -- | Most annotations one picture may hold (each is drawn on every frame
 -- that shows it).
@@ -1083,8 +1098,13 @@ selectAt mf (w,h) scale (Pt x y) ad = annoTouch ad { adSelected = findHit (Seq.l
 
 -- Keep a delta at the original z-order, not a full annotation snapshot.
 changeSelected :: Maybe AnnoFont -> (Int,Int) -> Tool -> (Anno -> Maybe Anno) -> AnnoDoc -> AnnoDoc
-changeSelected mf (w,h) tool f ad = case adSelected ad of
-  Just (i,_) | Just old <- Seq.lookup i (adItems ad) ->
+changeSelected mf dims tool f ad = case adSelected ad of
+  Just (i,_) -> changeAt mf dims tool i f ad
+  Nothing -> annoTouch ad { adDraft = Nothing }
+
+changeAt :: Maybe AnnoFont -> (Int,Int) -> Tool -> Int -> (Anno -> Maybe Anno) -> AnnoDoc -> AnnoDoc
+changeAt mf (w,h) tool i f ad = case Seq.lookup i (adItems ad) of
+  Just old ->
     let !new = f old
         !box = new >>= annoDeviceBox mf identityA w h
         items = case new of
@@ -1095,6 +1115,17 @@ changeSelected mf (w,h) tool f ad = case adSelected ad of
          else (recordStep (LblAnno tool) (StepChange i old new) ad)
                 { adItems = items, adSelected = fmap (i,) box }
   _ -> annoTouch ad { adDraft = Nothing }
+
+-- Moving/resizing can leave a fractional font size outside the size ladder.
+draftTextWidth :: AnnoPrefs -> Draft -> Double
+draftTextWidth p DText { drOriginal = Just (_,n,w) } | n == apSize p = w
+draftTextWidth p _ = toolWidth p TText
+
+replaceText :: Maybe AnnoFont -> (Int,Int) -> AnnoPrefs -> Draft -> AnnoDoc -> AnnoDoc
+replaceText mf dims p d@DText{drOriginal=Just (i,_,_)} ad =
+  let replace old = (\sh -> old { anShape = sh, anColor = apColor p, anWidth = draftTextWidth p d }) <$> finishDrag p d
+  in (changeAt mf dims TText i replace ad) { adSelected = Nothing }
+replaceText _ _ _ _ ad = ad
 
 -- Force transformed paths once so repeated moves cannot retain lazy maps.
 moveAnno :: Pt -> Anno -> Anno
@@ -1559,7 +1590,7 @@ draftAnno p d = case d of
           TEllipse -> Just (SEllipse (drFrom d) b (apFill p))
           _ -> Nothing
     in fmap (\s -> Anno (-1) s (apColor p) w) sh
-  DText {} -> Just (Anno (-1) (SText (drAt d) (drText d) (apLetters p)) (apColor p) (toolWidth p TText))
+  DText {} -> Just (Anno (-1) (SText (drAt d) (drText d) (apLetters p)) (apColor p) (draftTextWidth p d))
   DRetouch {} -> Nothing
 
 ------------------------------------------------------------------------------
@@ -2419,14 +2450,14 @@ annoCmds mf (Anno _ sh col w0) =
 -- spot-heal mask / moving source crosshair.
 draftCmds :: Maybe AnnoFont -> AnnoPrefs -> Draft -> [Cmd]
 draftCmds mf p d = draftBodyCmds mf p d ++ case d of
-  DText at t scale -> caretCmds mf (apLetters p) (toolWidth p TText) at t (apColor p) scale
+  DText{} -> caretCmds mf p d (drScale d)
   _ -> []
 
 -- The driver places this separately from the lettering, so a phase change
 -- never invalidates the draft or burns the insertion bar into the picture.
 textCaretCmds :: Maybe AnnoFont -> AnnoPrefs -> Double -> AnnoDoc -> [Cmd]
 textCaretCmds mf p scale ad = case adDraft ad of
-  Just (DText at t _) -> caretCmds mf (apLetters p) (toolWidth p TText) at t (apColor p) scale
+  Just d@DText{} -> caretCmds mf p d scale
   _ -> []
 
 draftBodyCmds :: Maybe AnnoFont -> AnnoPrefs -> Draft -> [Cmd]
@@ -2575,6 +2606,7 @@ data TextLay = TextLay
   { tlGlyphs :: [Glyph]
   , tlLineH  :: !Double
   , tlAsc    :: !Double
+  , tlStops  :: [[Double]] -- One x per insertion point, including each line end.
   , tlEnd    :: !Pt       -- ^ Where the next character would go (top of its line).
   }
 
@@ -2627,13 +2659,15 @@ layoutText fonts st size (Pt x0 y0) txt =
             space | lsAlign st == AlignJustify && i < lastLine && n > 0 =
                       (longest-width) / fromIntegral n
                   | otherwise = 0
+            offset x before = start+x+space*fromIntegral before
+            stops = [offset x before | (x,_,before) <- gs] ++ [offset width n]
             glyph (x,g,before) =
-              GlyphH (glyphM (start+x+space*fromIntegral before) bl) (gkey g) (glyphPath f g)
+              GlyphH (glyphM (offset x before) bl) (gkey g) (glyphPath f g)
                      (if g > 0 then HintBy (gkey 0) (glyphHinter f) g else NoHint)
-        in (start+width,map glyph gs)
+        in (stops,map glyph gs)
       laid = zipWith place [0..] lines'
-      lastX = case reverse laid of ((x,_) : _) -> x; [] -> x0
-  in TextLay (concatMap snd laid) lineH (asc * size)
+      lastX = last (fst (last laid))
+  in TextLay (concatMap snd laid) lineH (asc * size) (map fst laid)
              (Pt lastX (y0 + fromIntegral (max 0 lastLine) * lineH))
 
 textCmds :: AnnoFont -> LetterStyle -> Double -> Pt -> Text -> Rgb -> [Cmd]
@@ -2650,10 +2684,66 @@ textCmds f st size at txt col =
        | lsOutline st /= OutlineOff, not (null outline) ]
        ++ [ CGlyphs identityA (solid col 1) gs ]
 
-caretCmds :: Maybe AnnoFont -> LetterStyle -> Double -> Pt -> Text -> Rgb -> Double -> [Cmd]
-caretCmds mf st size at txt col scale =
-  let (Pt cx cy, h) = case mf of
-        Just f -> let lay = layoutText f st size at txt in (tlEnd lay, tlLineH lay)
+-- splitOn always gives at least one line, even for an empty draft. Each
+-- line's final stop accounts for the newline in the global character offset.
+cursorPosition :: TextLay -> Int -> (Int,Double)
+cursorPosition lay = go 0 (tlStops lay)
+  where
+    go row (xs:rest) n
+      | n < length xs || null rest = (row, xs !! min (length xs-1) (max 0 n))
+      | otherwise = go (row+1) rest (n-length xs)
+    go _ [] _ = (0,0)
+
+nearestStop :: TextLay -> Int -> Double -> Int
+nearestStop lay row x =
+  let (above,linesFromRow) = splitAt row (tlStops lay)
+      line = head linesFromRow
+      nearer best@(_,a) next@(_,b) = if abs (b-x) < abs (a-x) then next else best
+  in sum (map length above) + fst (foldl1' nearer (zip [0..] line))
+
+moveTextLine :: AnnoFont -> AnnoPrefs -> Int -> Draft -> Draft
+moveTextLine f p delta d@DText{} =
+  let lay = layoutText f (apLetters p) (draftTextWidth p d) (drAt d) (drText d)
+      (row,x) = cursorPosition lay (drCursor d)
+      !goal = fromMaybe x (drGoalX d)
+      target = row + delta
+  in if target < 0 || target >= length (tlStops lay) then d
+     else d { drCursor = nearestStop lay target goal, drGoalX = Just goal }
+moveTextLine _ _ _ d = d
+
+-- Include whitespace between glyphs. Test the topmost editable label first.
+textHit :: AnnoFont -> Double -> Pt -> AnnoDoc -> Maybe (Int,Anno,Int)
+textHit f scale pt ad = go (adItems ad)
+  where
+    go items = case Seq.viewr items of
+      Seq.EmptyR -> Nothing
+      rest Seq.:> a
+        | Just pos <- textStop f scale pt a ->
+            let !i = Seq.length rest in Just (i,a,pos)
+        | otherwise -> go rest
+
+textStop :: AnnoFont -> Double -> Pt -> Anno -> Maybe Int
+textStop f scale (Pt x y) a
+  | SText at@(Pt _ top) txt st <- anShape a
+  , y >= top - tol
+  , let lay = layoutText f st (anWidth a) at txt
+        rows = tlStops lay
+        row = max 0 (min (length rows-1) (floor ((y-top) / tlLineH lay)))
+        xs = rows !! row
+  , y <= top + fromIntegral (length rows) * tlLineH lay + tol
+  , x >= minimum xs - tol, x <= maximum xs + tol = Just (nearestStop lay row x)
+  | otherwise = Nothing
+  where tol = min 16 (3 / max 0.01 scale)
+
+caretCmds :: Maybe AnnoFont -> AnnoPrefs -> Draft -> Double -> [Cmd]
+caretCmds mf p d scale =
+  let col = apColor p
+      size = draftTextWidth p d
+      at@(Pt _ top) = drAt d
+      (Pt cx cy, h) = case mf of
+        Just f -> let lay = layoutText f (apLetters p) size at (drText d)
+                      (row,x) = cursorPosition lay (drCursor d)
+                  in (Pt x (top + fromIntegral row * tlLineH lay), tlLineH lay)
         Nothing -> (at, size * 1.2)
       cw = max (1.5 / max 1e-6 scale) (size * 0.07)
   in [ CFill identityA NonZero (solid col 1) (rectPath (cx + cw * 0.5) cy cw h)

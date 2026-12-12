@@ -1007,6 +1007,64 @@ def scenario_caret():
             shutil.rmtree(home, ignore_errors=True)
 
 
+def scenario_retype():
+    """Compare an edited label with a fresh one, including after undo."""
+    for kitty in (True, False):
+        home = new_home()
+        try:
+            pic = os.path.join(home, "retype.png")
+            make_picture(pic)
+            s = session(home, [pic], KITTY_REPLY if kitty else SIXEL_REPLY,
+                        decrqm="track" if kitty else None)
+            try:
+                probe = PLACE if kitty else SIXEL
+                check(s.until(lambda: probe.search(bytes(s.raw)) is not None, 15), "no picture")
+                wait_quiet(s)
+                box = (kitty_box if kitty else sixel_box)(bytes(s.raw))
+                key(s, b"e")
+                key(s, b"t")
+                point = box.at if kitty else box.cell
+                s.text_at = point(.4, .4)
+
+                def place(text):
+                    click(s, s.text_at)
+                    check(wait_font(s), "no annotation font")
+                    s.type(text)
+                    key(s, ENTER)
+                    wait_quiet(s, .2)
+
+                def export(name):
+                    path = os.path.join(home, name + ".png")
+                    save_as(s, path)
+                    check(wait_file(path), "no " + name + " export")
+                    wait_quiet(s, .2)
+                    return load_rgb(path)[1].tobytes()
+
+                place("ABA")
+                expected = export("expected")
+                key(s, CTRL_Z)
+                place("AWWA")
+                original = export("original")
+                check(expected != original, "test labels did not differ")
+                for cancel in (True, False):
+                    where = point(.425, .44)
+                    key(s, mouse(16, *where) + mouse(16, *where, release=True))
+                    check(wait_status(s, "Edit text"), "Ctrl-click did not reopen text")
+                    # From the end of AWWA, remove the two Ws and insert B.
+                    for k in (b"\x1b[F", b"\x1b[D", b"\x7f", b"\x1b[D", b"\x1b[3~", b"B"):
+                        key(s, k, .08)
+                    key(s, ESC if cancel else ENTER)
+                    if cancel:
+                        check(export("cancelled") == original, "Esc changed the label")
+                check(export("edited") == expected, "text correction left different pixels")
+                key(s, CTRL_Z)
+                check(export("undo") == original, "one undo did not restore the original")
+            finally:
+                s.close()
+        finally:
+            shutil.rmtree(home, ignore_errors=True)
+
+
 def scenario_text_controls():
     """Toggle the text card during entry, restyle a placed label and save."""
     for kitty in (True, False):
@@ -3530,6 +3588,7 @@ def scenario_wheelbrush():
 SCENARIOS = [("kitty", "kitty: draw, type, undo/redo, save PNG and JPEG, copy", scenario_kitty),
              ("workshop", "kitty: move, erase and export blur and pixelate", scenario_workshop),
              ("caret", "kitty and sixel: blink only the live image text caret", scenario_caret),
+             ("retype", "kitty and sixel: Ctrl-click to correct text in place", scenario_retype),
              ("textcard", "kitty and sixel: type, format, restyle, undo and export text", scenario_text_controls),
              ("palette", "kitty and sixel: move, pick and dismiss the floating tools", scenario_palette),
              ("replace", "Ctrl+S Replace in place; Save As over a file asks", scenario_replace),

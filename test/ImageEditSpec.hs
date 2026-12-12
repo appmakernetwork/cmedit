@@ -74,6 +74,7 @@ imageEditSpec check = do
   toolbarTests check
   textPanelTests check
   caretTests check
+  labelEditTests check
   let opened = feed (pictureEd "/tmp/anno.png" "PNG") [KChar 'e']
       fallback e = isNothing (toolsBox e) && isJust (loToolRow (computeLayout e))
       exact = opened { edSize = (paletteHeight + 3, 80) }
@@ -347,7 +348,7 @@ geometryTests check = do
       d0 = DDrag TLine (Pt 0 0) (Pt 1 0) [] 0 1 False
   check "anno: a click with the line tool draws nothing" (isNothing (finishDrag p d0))
   check "anno: a real drag is a line" (finishDrag p d0 { drTo = Pt 20 0 } == Just (SLine (Pt 0 0) (Pt 20 0)))
-  check "anno: blank text is not placed" (isNothing (finishDrag p (DText (Pt 0 0) "  " 1)))
+  check "anno: blank text is not placed" (isNothing (finishDrag p (DText (Pt 0 0) "  " 2 Nothing Nothing 1)))
   -- freehand collects points half a screen pixel apart
   let pen0 = DDrag TPen (Pt 0 0) (Pt 0 0) [Pt 0 0] 1 2 False
       pen1 = dragStep (Pt 0.1 0) False pen0
@@ -382,6 +383,56 @@ geometryTests check = do
 
 ------------------------------------------------------------------------------
 -- Toolbar
+
+labelEditTests :: (String -> Bool -> IO ()) -> IO ()
+labelEditTests check = do
+  let start = feed (withFont editingEd) [KChar 't']
+      empty = feed start [press start 40 25]
+      arrow dir = KArrow dir noMods
+      draft e = fmap (\d -> (drText d,drCursor d)) (adDraft (anno e))
+      edited = feed empty [KPaste "AβCD",arrow DLeft,arrow DLeft,KBackspace,KChar 'B',
+                            KDelete noMods,KPaste "C"]
+      multi = feed empty [KPaste "AAA\nA\nAAA",arrow DLeft]
+      up = feed multi [arrow DUp]
+      cap = feed empty [KPaste "AB",arrow DLeft,KPaste (T.replicate maxTextChars "x")]
+  check "label: insert, paste, backspace and delete operate at the caret"
+    (draft edited == Just ("ABCD",3) && draft (feed edited [arrow DRight,KChar '!']) == Just ("ABCD!",5)
+      && draft cap == Just ("A" <> T.replicate (maxTextChars-2) "x" <> "B",maxTextChars-1))
+  check "label: vertical movement preserves preferred x through short lines"
+    (draft up == Just ("AAA\nA\nAAA",5)
+      && draft (feed up [arrow DUp]) == Just ("AAA\nA\nAAA",2)
+      && draft (feed up [arrow DDown]) == draft multi)
+  check "label: line boundaries, splitting and joining"
+    (draft (feed multi [KHome noMods,KBackspace]) == Just ("AAA\nAAAA",5)
+      && draft (feed up [KEnd noMods,arrow DRight,KModEnter]) == Just ("AAA\nA\n\nAAA",7)
+      && draft (feed empty [arrow DLeft,KBackspace,KDelete noMods]) == Just ("",0))
+  let style = defaultLetterStyle { lsAlign = AlignRight, lsBold = True }
+      prefs = (edAnnoPrefs start) { apLetters = style, apColor = Rgb 20 50 90 }
+      first = feed start { edAnnoPrefs = prefs } [press start 90 25,KPaste "AB",KEnter]
+      both = feed first [press first 170 25,KPaste "AA",KEnter]
+      ctrl e x = feed e [KMouse (at e x 30 down False) { meMods = noMods { modCtrl = True } }
+                        | down <- [True,False]]
+      reopened = ctrl both { edAnnoPrefs = edAnnoPrefs start } 90
+      changed = feed reopened [arrow DLeft,KChar 'A']
+      applied = feed changed [KEnter]
+      undo = feed applied [KCtrlChar 'z']
+      removed = feed reopened [KBackspace,KBackspace,KEnter]
+  check "label: Ctrl-click restores style, selects nearest stop and hides only the original"
+    (draft reopened == Just ("AB",2) && edAnnoPrefs reopened == prefs
+      && items reopened == items both && toList (displayItems (anno reopened)) == drop 1 (items both)
+      && annoItemsKey (anno changed) == annoItemsKey (anno reopened)
+      && annoItemsKey (anno changed) /= annoItemsKey (anno both))
+  check "label: miss, reposition, cancel and unchanged Enter preserve history"
+    (draft (ctrl changed 8) == draft changed && draft (ctrl changed 90) == Just ("AAB",3)
+      && all (\e -> items e == items both && savedKey (anno e) == savedKey (anno both))
+           [feed (ctrl changed 90) [KEsc],feed reopened [KEnter]])
+  check "label: single undoable replacement keeps identity, colour and stacking order"
+    (case items both of
+       [a@Anno{anShape=SText pt _ st},b] ->
+         items applied == [a { anShape = SText pt "AAB" st },b]
+         && items undo == items both && items (feed undo [KCtrlChar 'y']) == items applied
+         && items removed == [b] && items (feed removed [KCtrlChar 'z']) == items both
+       _ -> False)
 
 caretTests :: (String -> Bool -> IO ()) -> IO ()
 caretTests check = do
@@ -660,7 +711,7 @@ drawTests check = do
       edT1 = feed edT [press edT 10 10]
   check "anno: no font, no text tool" (isNothing (adDraft (anno edT1)) && "font" `T.isInfixOf` edStatus edT1)
   -- typing (a message in progress, as a click with a face would start it)
-  let edTy = modAnno (\a -> a { adDraft = Just (DText (Pt 5 5) "" 1) }) (feed editingEd [KChar 't'])
+  let edTy = modAnno (\a -> a { adDraft = Just (DText (Pt 5 5) "" 0 Nothing Nothing 1) }) (feed editingEd [KChar 't'])
       edTy1 = feed edTy (map KChar "Hi" ++ [KModEnter, KChar 'x', KBackspace, KChar 'y'])
   check "anno: typing builds the message"
     (fmap drText (adDraft (anno edTy1)) == Just "Hi\ny")
@@ -1018,7 +1069,7 @@ pendingTests check = do
 
 draftActionTests :: (String -> Bool -> IO ()) -> IO ()
 draftActionTests check = do
-  let typing = modAnno (\a -> a { adDraft = Just (DText (Pt 5 5) "" 1) }) (feed (withFont editingEd) [KChar 't'])
+  let typing = modAnno (\a -> a { adDraft = Just (DText (Pt 5 5) "" 0 Nothing Nothing 1) }) (feed (withFont editingEd) [KChar 't'])
       typed = feed typing (map KChar "Hi")
       texts e = [ t | Anno _ (SText _ t _) _ _ <- items e ]
   let (saved, _) = runAction MASave typed
