@@ -1,0 +1,5 @@
+/target/
+/cmedit-rs
+/cmedit-rs.exe
+__pycache__/
+*.pyc

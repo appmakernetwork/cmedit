@@ -1,0 +1,47 @@
+CARGO ?= cargo
+REFERENCE ?= ../cmedit
+export REFERENCE
+export CARGO_NET_OFFLINE := true
+
+.PHONY: all run check test test-full windows-check fmt lint clean inventory
+all:
+	$(CARGO) build --release --bin cmedit-rs
+	cp target/release/cmedit-rs ./cmedit-rs
+
+run: all
+	./cmedit-rs
+
+check:
+	$(CARGO) check --all-targets
+
+test:
+	$(CARGO) test
+
+test-full: test
+	$(CARGO) test --release
+
+windows-check:
+	$(CARGO) check --target x86_64-pc-windows-gnu --all-targets
+
+fmt:
+	$(CARGO) fmt
+
+lint:
+	$(CARGO) fmt --check
+	$(CARGO) clippy --all-targets -- -D warnings
+
+clean:
+	$(CARGO) clean
+	rm -f cmedit-rs
+
+inventory:
+	python3 tools/inventory.py
+
+.PHONY: oracle parity
+oracle:
+	mkdir -p target/oracle
+	ghc --make -O0 -j4 -threaded -outputdir target/oracle -o target/hs-oracle \
+		-i$(REFERENCE)/src -i$(REFERENCE)/platform/posix \
+		-XLambdaCase -XOverloadedStrings -XBangPatterns -XTupleSections \
+		-XScopedTypeVariables -XMultiWayIf -XRecordWildCards -XNamedFieldPuns \
+		tools/Oracle.hs $(REFERENCE)/cbits/cmedit_term.c $(REFERENCE)/cbits/cmedit_gui.c -lrt

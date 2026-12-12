@@ -1,0 +1,322 @@
+//! Non-empty logical lines, with zero-based character positions. The optional
+//! final file terminator belongs to the document's file format, not its text.
+mod rope;
+use rope::Rope;
+use std::borrow::Cow;
+
+#[derive(Clone, Copy, Debug, Default, Ord, PartialOrd, Eq, PartialEq)]
+pub struct Pos {
+    pub line: usize,
+    pub col: usize,
+}
+
+impl Pos {
+    pub const ZERO: Self = Self::new(0, 0);
+    pub const fn new(line: usize, col: usize) -> Self {
+        Self { line, col }
+    }
+    pub const fn start(line: usize) -> Self {
+        Self::new(line, 0)
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Buffer(Rope);
+
+impl Default for Buffer {
+    fn default() -> Self {
+        Self::new("")
+    }
+}
+
+impl PartialEq for Buffer {
+    fn eq(&self, rhs: &Self) -> bool {
+        self.0.same(&rhs.0)
+    }
+}
+impl Eq for Buffer {}
+
+pub fn normalize(s: &str) -> Cow<'_, str> {
+    if !s.contains('\r') {
+        return Cow::Borrowed(s);
+    }
+    let mut out = String::with_capacity(s.len());
+    let mut iter = s.split('\r');
+    out.push_str(iter.next().unwrap());
+    for piece in iter {
+        out.push('\n');
+        out.push_str(piece.strip_prefix('\n').unwrap_or(piece));
+    }
+    Cow::Owned(out)
+}
+
+pub fn byte_at(s: &str, col: usize) -> usize {
+    if col >= s.len() {
+        return s.len();
+    }
+    s.char_indices().nth(col).map_or(s.len(), |(i, _)| i)
+}
+
+fn class(c: char) -> u8 {
+    if c.is_whitespace() {
+        0
+    } else if is_word(c) {
+        1
+    } else {
+        2
+    }
+}
+pub fn is_word(c: char) -> bool {
+    c == '_' || c.is_alphanumeric()
+}
+
+impl Buffer {
+    /// Internal text retains every newline. Use from_file for disk content.
+    pub fn new(text: &str) -> Self {
+        Self(Rope::new(&normalize(text)))
+    }
+    pub fn from_file(text: &str) -> (Self, bool) {
+        let text = normalize(text);
+        match text.strip_suffix('\n') {
+            Some(body) => (Self(Rope::new(body)), true),
+            None => (Self(Rope::new(&text)), false),
+        }
+    }
+
+    pub fn lines(&self) -> usize {
+        self.0.size().breaks + 1
+    }
+    pub fn chars(&self) -> usize {
+        self.0.size().chars - self.0.size().breaks
+    }
+    pub fn bytes(&self) -> usize {
+        self.0.size().bytes
+    }
+    pub fn is_empty(&self) -> bool {
+        self.bytes() == 0
+    }
+    pub fn text(&self) -> Cow<'_, str> {
+        self.0.range(0, self.bytes())
+    }
+    pub fn chunks(&self) -> impl Iterator<Item = &str> {
+        self.0.slices(0, self.bytes())
+    }
+
+    fn line_bounds(&self, i: usize) -> (usize, usize) {
+        let start = self.0.line_start(i).bytes;
+        let end = if i < self.0.size().breaks {
+            self.0.line_start(i + 1).bytes - 1
+        } else {
+            self.bytes()
+        };
+        (start, end)
+    }
+
+    pub fn line(&self, i: usize) -> Cow<'_, str> {
+        let (start, end) = self.line_bounds(i);
+        self.0.range(start, end)
+    }
+
+    pub fn len(&self, i: usize) -> usize {
+        let start = self.0.line_start(i).chars;
+        let end = if i < self.0.size().breaks {
+            self.0.line_start(i + 1).chars - 1
+        } else {
+            self.0.size().chars
+        };
+        end - start
+    }
+
+    pub fn end(&self) -> Pos {
+        self.eol(self.lines() - 1)
+    }
+    pub fn eol(&self, i: usize) -> Pos {
+        Pos::new(i, self.len(i))
+    }
+    pub fn clamp(&self, p: Pos) -> Pos {
+        let i = p.line.min(self.lines() - 1);
+        Pos::new(i, p.col.min(self.len(i)))
+    }
+    fn byte(&self, p: Pos) -> usize {
+        let start = self.0.line_start(p.line);
+        if p.col == 0 {
+            start.bytes
+        } else {
+            self.0.char_byte(start.chars + p.col)
+        }
+    }
+
+    pub fn chars_from(&self, p: Pos) -> impl Iterator<Item = char> {
+        let p = self.clamp(p);
+        self.0
+            .slices(self.byte(p), self.line_bounds(p.line).1)
+            .flat_map(str::chars)
+    }
+
+    pub fn range(&self, a: Pos, b: Pos) -> Cow<'_, str> {
+        let a = self.byte(self.clamp(a));
+        let b = self.byte(self.clamp(b));
+        self.0.range(a.min(b), a.max(b))
+    }
+
+    /// Atomically replace an ordered or reversed range. Return the insertion end.
+    pub fn replace(&mut self, a: Pos, b: Pos, text: &str) -> Pos {
+        let a = self.clamp(a);
+        let b = self.clamp(b);
+        let start = a.min(b);
+        let end = a.max(b);
+        let text = normalize(text);
+        self.0.replace(self.byte(start), self.byte(end), &text);
+        if let Some((_, last)) = text.rsplit_once('\n') {
+            let count = text.as_bytes().iter().filter(|&&b| b == b'\n').count();
+            Pos::new(start.line + count, last.chars().count())
+        } else {
+            Pos::new(start.line, start.col + text.chars().count())
+        }
+    }
+
+    pub fn left(&self, p: Pos) -> Pos {
+        let p = self.clamp(p);
+        if p.col > 0 {
+            Pos::new(p.line, p.col - 1)
+        } else if p.line > 0 {
+            self.eol(p.line - 1)
+        } else {
+            Pos::ZERO
+        }
+    }
+    pub fn right(&self, p: Pos) -> Pos {
+        let p = self.clamp(p);
+        if p.col < self.len(p.line) {
+            Pos::new(p.line, p.col + 1)
+        } else if p.line + 1 < self.lines() {
+            Pos::start(p.line + 1)
+        } else {
+            p
+        }
+    }
+
+    pub fn word_left(&self, p: Pos) -> Pos {
+        let p = self.clamp(p);
+        if p.col == 0 {
+            return self.left(p);
+        }
+        let pre = self.range(Pos::start(p.line), p);
+        let mut it = pre.chars().rev().peekable();
+        let mut col = p.col;
+        while it.next_if(|c| c.is_whitespace()).is_some() {
+            col -= 1
+        }
+        if let Some(&first) = it.peek() {
+            let kind = class(first);
+            col -= it.take_while(|&c| class(c) == kind).count();
+        }
+        Pos::new(p.line, col)
+    }
+
+    pub fn word_right(&self, p: Pos) -> Pos {
+        let p = self.clamp(p);
+        let mut it = self.chars_from(p).peekable();
+        let Some(&first) = it.peek() else {
+            return self.right(p);
+        };
+        let mut col = p.col;
+        let kind = class(first);
+        while it.next_if(|&c| class(c) == kind).is_some() {
+            col += 1
+        }
+        col += it.take_while(|c| c.is_whitespace()).count();
+        Pos::new(p.line, col)
+    }
+
+    pub fn word_range(&self, p: Pos) -> (Pos, Pos) {
+        let p = self.clamp(p);
+        let line = self.line(p.line);
+        let (before, after) = line.split_at(byte_at(&line, p.col));
+        let Some(c) = after.chars().next().or_else(|| before.chars().next_back()) else {
+            return (p, p);
+        };
+        let kind = class(c);
+        let start = p.col
+            - before
+                .chars()
+                .rev()
+                .take_while(|&c| class(c) == kind)
+                .count();
+        let end = p.col + after.chars().take_while(|&c| class(c) == kind).count();
+        (Pos::new(p.line, start), Pos::new(p.line, end))
+    }
+
+    pub fn line_range(&self, p: Pos) -> (Pos, Pos) {
+        let l = p.line.min(self.lines() - 1);
+        (
+            Pos::start(l),
+            if l + 1 < self.lines() {
+                Pos::start(l + 1)
+            } else {
+                self.end()
+            },
+        )
+    }
+
+    pub fn brackets(&self, p: Pos) -> Option<(Pos, Pos)> {
+        const LIMIT: usize = 200_000;
+        const PAIRS: &str = "()[]{}";
+        let p = self.clamp(p);
+        if self.len(p.line) > LIMIT {
+            return None;
+        }
+        let (pos, k) = [p, Pos::new(p.line, p.col.saturating_sub(1))]
+            .into_iter()
+            .find_map(|q| Some((q, PAIRS.find(self.chars_from(q).next()?)?)))?;
+        let open = PAIRS.as_bytes()[k] as char;
+        let close = PAIRS.as_bytes()[k ^ 1] as char;
+        let forward = k % 2 == 0;
+        let mut depth = 1;
+        let mut budget = LIMIT;
+        let mut i = pos.line;
+        loop {
+            let lo = if forward && i == pos.line {
+                pos.col + 1
+            } else {
+                0
+            };
+            let hi = if !forward && i == pos.line {
+                pos.col
+            } else {
+                self.len(i)
+            };
+            let n = (hi - lo).min(budget);
+            let start = if forward { lo } else { hi - n };
+            let text = self.range(Pos::new(i, start), Pos::new(i, start + n));
+            let mut it = text.chars();
+            for j in 0..n {
+                let c = if forward { it.next()? } else { it.next_back()? };
+                if c == open {
+                    depth += 1
+                }
+                if c == close {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some((pos, Pos::new(i, if forward { lo + j } else { hi - j - 1 })));
+                    }
+                }
+            }
+            if budget <= n + 1 {
+                return None;
+            }
+            budget -= n + 1;
+            if forward {
+                i += 1;
+                if i >= self.lines() {
+                    return None;
+                }
+            } else {
+                i = i.checked_sub(1)?
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;
