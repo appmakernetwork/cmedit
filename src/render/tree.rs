@@ -68,6 +68,20 @@ pub(super) fn panel(s: &mut Screen, e: &Editor, l: Layout) {
         },
         e.explorer.focused,
     );
+    for (j, row) in tree
+        .rows
+        .iter()
+        .skip(tree.top)
+        .take(l.view.height - 1)
+        .enumerate()
+    {
+        if e.docs
+            .iter()
+            .any(|d| d.from_snapshot && d.path.as_ref() == Some(&row.entry.path))
+        {
+            s.put(l.top + j + 1, 1, '◆', Style::Key)
+        }
+    }
     if e.explorer.focused {
         s.cursor = None;
         s.fill(l.rows - 1, 0, l.cols, ' ', Style::Hint);

@@ -73,6 +73,7 @@ fn list(e: &mut Editor, target: crate::browser::Target, path: PathBuf, reset: bo
 #[derive(Default)]
 pub struct Jobs {
     journals: journal::Journals,
+    store: store::Store,
     file: crate::jobs::Worker<(crate::browser::Operation, io::Result<PathBuf>)>,
     walk: crate::jobs::Worker<Vec<PathBuf>>,
 }
@@ -83,6 +84,13 @@ pub fn apply(e: &mut Editor, effects: Vec<Effect>, jobs: &mut Jobs) -> bool {
         match effect {
             Effect::Quit => return true,
             Effect::Recover(i) => jobs.journals.resolve(e, i),
+            Effect::Restore(path) => {
+                if let Some(session) = store::read_session(&path) {
+                    jobs.store.restore(e, session)
+                } else {
+                    e.error("Session is no longer available".into())
+                }
+            }
             Effect::Walk(root) => jobs
                 .walk
                 .start(move |stop, tx| crate::workspace::collect(root, stop, tx)),
@@ -156,11 +164,10 @@ pub fn apply(e: &mut Editor, effects: Vec<Effect>, jobs: &mut Jobs) -> bool {
 pub fn run(config: Config, paths: &[(PathBuf, usize)], stats: bool) -> io::Result<()> {
     let mut jobs = Jobs::default();
     let mut polling = poll::Poll::default();
-    let mut store = store::Store::default();
     let restore = config.restore && paths.is_empty();
     let mut e = Editor::new(24, 80, config);
     e.root = env::current_dir()?;
-    store.start(&mut e, restore);
+    jobs.store.start(&mut e, restore);
     for (path, line) in paths {
         load(&mut e, path);
         if *line > 0 {
@@ -172,7 +179,7 @@ pub fn run(config: Config, paths: &[(PathBuf, usize)], stats: bool) -> io::Resul
     }
     jobs.journals.scan(&mut e);
     let mut term = Terminal::enter()?;
-    let _ = store.persist(&e, false);
+    let _ = jobs.store.persist(&e, false);
     let mut clean = false;
     let (rows, cols) = term.size();
     e.resize(rows, cols);
@@ -237,7 +244,7 @@ pub fn run(config: Config, paths: &[(PathBuf, usize)], stats: bool) -> io::Resul
             timeout = 0;
         }
         if repaint {
-            let _ = store.persist(&e, false);
+            let _ = jobs.store.persist(&e, false);
         }
         if let Err(err) = jobs.journals.tick(&e) {
             let msg = format!("Journal error: {err}");
@@ -284,7 +291,7 @@ pub fn run(config: Config, paths: &[(PathBuf, usize)], stats: bool) -> io::Resul
         }
     }
     jobs.journals.finish(&e, clean);
-    let _ = store.persist(&e, true);
+    let _ = jobs.store.persist(&e, true);
     drop(output);
     drop(term);
     if stats {

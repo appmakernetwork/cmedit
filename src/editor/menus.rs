@@ -63,6 +63,31 @@ impl Editor {
             }
             _ => {}
         }
+        if index == 0 {
+            let mut used: Vec<_> = items.iter().filter_map(|i| i.mnemonic).collect();
+            for (path, label) in &self.sessions {
+                let mut item = Item::new("", "", Action::Restore(path.clone()));
+                item.label = label.clone();
+                item.mnemonic = label
+                    .chars()
+                    .map(|c| c.to_ascii_lowercase())
+                    .find(|c| c.is_ascii_alphabetic() && !used.contains(c));
+                if let Some(c) = item.mnemonic {
+                    used.push(c)
+                }
+                items.push(item)
+            }
+            for (i, path) in self.recents.iter().take(9).enumerate() {
+                let mut item = Item::new("", "", Action::Recent(path.clone()));
+                item.label = format!(
+                    "{} {}",
+                    i + 1,
+                    path.file_name().unwrap_or_default().to_string_lossy()
+                );
+                item.mnemonic = char::from_digit(i as u32 + 1, 10);
+                items.push(item)
+            }
+        }
         items.retain(|i| {
             !self.doc().readonly
                 || !matches!(
@@ -97,6 +122,8 @@ impl Editor {
             Action::Key(k) => return self.update(k),
             Action::File(a) => return self.file_action(a),
             Action::Switch(i) => self.switch(i),
+            Action::Restore(path) => return vec![Effect::Restore(path)],
+            Action::Recent(path) => return vec![Effect::Open(path)],
             Action::SaveAll => {
                 let n = self
                     .docs

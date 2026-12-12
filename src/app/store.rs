@@ -70,7 +70,7 @@ fn session_path(config: &Path, workspace: Option<&Path>) -> PathBuf {
     }
 }
 
-fn read_session(p: &Path) -> Option<Session> {
+pub(super) fn read_session(p: &Path) -> Option<Session> {
     Session::parse(&read_limited(p, 1024 * 1024).ok()?)
 }
 
@@ -97,6 +97,7 @@ pub fn sessions(config: &Path) -> Vec<(PathBuf, Session)> {
 #[derive(Default)]
 pub struct Store {
     last: Option<Session>,
+    active_id: Option<u64>,
 }
 
 impl Store {
@@ -123,6 +124,19 @@ impl Store {
                 }
             }
         }
+        e.sessions = sessions(&config)
+            .into_iter()
+            .filter_map(|(file, s)| {
+                let folder = s.folder?;
+                let name = folder.file_name()?.to_string_lossy();
+                let n = s.files.len();
+                Some((
+                    file,
+                    format!("{name} ({n} file{})", if n == 1 { "" } else { "s" }),
+                ))
+            })
+            .take(8)
+            .collect();
         if !restore {
             return;
         }
@@ -176,6 +190,7 @@ impl Store {
         if let Some(i) = active {
             e.switch(i)
         }
+        changed_files(e, &session);
         e.status = if opened == session.files.len() {
             format!("Session restored{origin}")
         } else {
@@ -196,7 +211,7 @@ impl Store {
                 .iter()
                 .filter_map(|d| d.path.as_ref())
                 .take(50))
-            && e.doc().path.as_ref() == last.files.get(last.active).map(|f| &f.path)
+            && self.active_id == Some(e.doc().id)
         {
             return Ok(());
         }
@@ -238,6 +253,10 @@ impl Store {
                 }
             }
         }
+        if exit {
+            write_snapshots(e, &session)?
+        }
+        self.active_id = Some(e.doc().id);
         self.last = Some(session);
         if exit {
             let recent = e
@@ -268,5 +287,107 @@ impl Store {
             }
         }
         Ok(())
+    }
+}
+
+const SNAPSHOT_LIMIT: usize = 4 * 1024 * 1024;
+
+fn snapshot_dir(session: &Session) -> Option<PathBuf> {
+    let key = session
+        .folder
+        .as_deref()
+        .map_or_else(|| "no-folder".into(), path_key);
+    Some(cache_dir()?.join("snapshots").join(key))
+}
+
+fn write_snapshots(e: &Editor, session: &Session) -> io::Result<()> {
+    let Some(dir) = snapshot_dir(session) else {
+        return Ok(());
+    };
+    if !e.config.journal || session.files.is_empty() {
+        return Ok(());
+    }
+    private_dir(&dir)?;
+    let stamp = dir.join("stamp");
+    // A stamp is a commit marker, written only once every copy is ready.
+    // A crash anywhere in this operation cannot make old bytes look current.
+    if stamp.try_exists()? {
+        fs::remove_file(&stamp)?
+    }
+    for entry in dir.read_dir()?.flatten() {
+        let p = entry.path();
+        if p.extension().is_some_and(|s| s == "cmj") && p.is_file() {
+            fs::remove_file(p)?
+        }
+    }
+    for d in e.docs.iter().filter(|d| d.path.is_some()).take(50) {
+        if d.modified() || d.readonly || d.buffer.bytes() > SNAPSHOT_LIMIT || d.stamp.is_none() {
+            continue;
+        }
+        let data = crate::persistence::Journal::capture(d);
+        let path = dir.join(persistence::journal_name(d.path.as_deref(), d.id));
+        let mut bytes = data.header().into_bytes();
+        for part in data.buffer.chunks() {
+            bytes.extend_from_slice(part.as_bytes());
+        }
+        atomic(&path, &bytes)?;
+    }
+    atomic(&stamp, session.closed.to_string().as_bytes())
+}
+
+fn changed_files(e: &mut Editor, session: &Session) {
+    use crate::{
+        dialog::{Dialog, Kind},
+        persistence::Journal,
+    };
+    e.snapshots.clear();
+    let dir = snapshot_dir(session).filter(|dir| {
+        e.config.journal
+            && session.closed > 0
+            && read_limited(&dir.join("stamp"), 128)
+                .ok()
+                .and_then(|s| s.trim().parse().ok())
+                == Some(session.closed)
+    });
+    let mut names = Vec::new();
+    let mut budget = 64 * 1024 * 1024;
+    for f in &session.files {
+        let Some(d) = e.docs.iter().find(|d| d.path.as_ref() == Some(&f.path)) else {
+            continue;
+        };
+        if f.mtime.is_none() || d.stamp.map(|s| picos(s.modified)) == f.mtime || d.modified() {
+            continue;
+        }
+        let name = f.path.file_name().unwrap_or_default().to_string_lossy();
+        let copy = dir.as_ref().and_then(|root| {
+            if d.readonly {
+                return None;
+            }
+            let path = root.join(persistence::journal_name(Some(&f.path), 0));
+            let s = read_limited(&path, ((SNAPSHOT_LIMIT + 65536) as u64).min(budget)).ok()?;
+            budget -= s.len() as u64;
+            let journal = Journal::parse(&s)?;
+            (journal.path.as_ref() == Some(&f.path) && journal.mtime == f.mtime).then_some(journal)
+        });
+        if let Some(copy) = copy {
+            e.snapshots.push(copy);
+            names.push(format!("◆ {name}"))
+        } else {
+            names.push(format!("◆ {name} — no saved copy from that session"))
+        }
+    }
+    if !names.is_empty() {
+        let buttons: &[&str] = if e.snapshots.is_empty() {
+            &["OK"]
+        } else {
+            &["Latest on Disk", "As You Left Them"]
+        };
+        names.truncate(8);
+        e.dialog = Some(Dialog::new(
+            Kind::Changed,
+            "Files Changed Since This Session",
+            &names.join("\n"),
+            buttons,
+        ));
     }
 }

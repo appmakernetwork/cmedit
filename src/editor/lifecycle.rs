@@ -228,6 +228,9 @@ impl Editor {
                 vec![]
             }
             Result::Cancel => {
+                if d.kind == Kind::Changed {
+                    self.snapshots.clear();
+                }
                 if d.kind == Kind::Recovery {
                     self.dialog = None;
                     return vec![Effect::Recover(2)];
@@ -249,6 +252,30 @@ impl Editor {
         let Some(mut d) = self.dialog.take() else {
             return vec![];
         };
+        if d.kind == Kind::Changed {
+            if button == 1 {
+                let mut count = 0;
+                for snapshot in std::mem::take(&mut self.snapshots) {
+                    if let Some(doc) = self
+                        .docs
+                        .iter_mut()
+                        .find(|doc| doc.path == snapshot.path && !doc.modified() && !doc.readonly)
+                    {
+                        doc.recover(snapshot);
+                        doc.from_snapshot = true;
+                        count += 1;
+                    }
+                }
+                self.ensure_visible();
+                self.status = format!(
+                    "Restored {count} file{} as the session left them — unsaved, nothing has been written to disk",
+                    if count == 1 { "" } else { "s" }
+                );
+            } else {
+                self.snapshots.clear()
+            }
+            return vec![];
+        }
         if d.kind == Kind::Recovery {
             return vec![Effect::Recover(button)];
         }
@@ -303,7 +330,7 @@ impl Editor {
             Kind::DeletePath(p) => {
                 return vec![Effect::FileOp(crate::browser::Operation::Delete(p))];
             }
-            Kind::Recovery | Kind::Message => {}
+            Kind::Recovery | Kind::Changed | Kind::Message => {}
         }
         vec![]
     }

@@ -24,6 +24,7 @@ pub enum Kind {
     Overwrite(PathBuf, Option<Stamp>),
     Message,
     Recovery,
+    Changed,
 }
 
 #[derive(Debug, Default, Clone)]

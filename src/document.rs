@@ -103,6 +103,7 @@ pub struct Viewport {
 pub struct Document {
     pub id: u64,
     recovered: bool,
+    pub from_snapshot: bool,
     pub path: Option<PathBuf>,
     pub stamp: Option<Stamp>,
     pub buffer: Buffer,
@@ -142,6 +143,7 @@ impl Document {
         Self {
             id: 1,
             recovered: false,
+            from_snapshot: false,
             path: None,
             stamp: None,
             saved: buffer.clone(),
@@ -173,6 +175,7 @@ impl Document {
     }
     pub fn mark_saved(&mut self) {
         self.recovered = false;
+        self.from_snapshot = false;
         self.saved = self.buffer.clone();
         self.saved_format = self.format;
         self.last = Edit::None;

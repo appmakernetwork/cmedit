@@ -16,6 +16,8 @@ pub enum Action {
     Bom,
     About,
     Switch(usize),
+    Restore(std::path::PathBuf),
+    Recent(std::path::PathBuf),
 }
 
 #[derive(Debug, Clone)]
