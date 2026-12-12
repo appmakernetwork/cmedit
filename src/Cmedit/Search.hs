@@ -27,6 +27,7 @@ module Cmedit.Search
     -- * Panel state
   , SearchState(..)
   , newSearchState
+  , searchSignature, staleResults
   , searchActiveTerm
     -- * Matching (also used by the IO walker)
   , lineMatches
@@ -245,6 +246,16 @@ fileMatchCount = sum . map matchCount . frMatches
 
 -- | The whole search view: input fields, toggles, the streamed results, and the
 -- cursor/scroll of the results list. Held in 'Cmedit.Editor.edSearch'.
+data SearchSignature = SearchSignature !FilePath !Text !Text !Text !Bool !Bool !Bool !Bool
+  deriving (Eq, Show)
+
+searchSignature :: SearchState -> SearchSignature
+searchSignature ss = SearchSignature (ssRoot ss) (sfText (ssFind ss)) (sfText (ssInclude ss))
+                        (sfText (ssExclude ss)) (ssCase ss) (ssWord ss) (ssRegex ss) (ssDocs ss)
+
+staleResults :: SearchState -> Bool
+staleResults ss = maybe False (/= searchSignature ss) (ssSnapshot ss)
+
 data SearchState = SearchState
   { ssFind        :: !SField
   , ssReplace     :: !SField
@@ -267,6 +278,7 @@ data SearchState = SearchState
   , ssTruncated   :: !Bool       -- ^ the global match cap was hit.
   , ssMessage     :: !Text       -- ^ status / "no results" note.
   , ssRoot        :: !FilePath    -- ^ directory being searched.
+  , ssSnapshot    :: !(Maybe SearchSignature)
   , ssSearched    :: !Bool       -- ^ a search has been run at least once this session.
   } deriving (Show)
 
@@ -276,7 +288,7 @@ newSearchState root = SearchState
   , ssCase = False, ssWord = False, ssRegex = False, ssDocs = False, ssShowReplace = False
   , ssResults = Seq.empty, ssCursor = 0, ssTop = 0, ssLeft = 0
   , ssRunning = False, ssTotal = 0, ssGen = 0, ssSpin = 0, ssScanned = 0
-  , ssTruncated = False, ssMessage = "", ssRoot = root, ssSearched = False }
+  , ssTruncated = False, ssMessage = "", ssRoot = root, ssSnapshot = Nothing, ssSearched = False }
 
 -- | The find term with surrounding structure stripped (currently just as typed).
 searchActiveTerm :: SearchState -> Text

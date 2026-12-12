@@ -138,12 +138,22 @@ data FileMark = FileMark
 data EditKind = EKNone | EKType | EKDelete | EKMoveLine | EKOther
   deriving (Eq, Show)
 
+-- View coordinates only. Never retain a document, result list, layout
+-- or grid in the trail. Restore selections only on the same revision.
+data NavContext = NavContext !Int !Int !Int !Int !(Maybe Pos) !NavSurface
+  deriving (Eq, Show)
+
+data NavSurface = NavText | NavTable !Int !Int !Int !Int !(Maybe (Int,Int))
+                | NavReader | NavResults !Int !Int !Int | NavExplorer !FilePath | NavTerminal
+  deriving (Eq, Show)
+
 -- | One remembered location in the Alt+Left/Right navigation history.
--- 'Nothing' path = an untitled buffer (only revisitable while it is active),
+-- 'Nothing' path = an untitled buffer (revisitable while open),
 -- or, with 'nsDir', a folder view (plan 0050, section 3).
 data NavStop = NavStop
   { nsPath :: !(Maybe FilePath)
   , nsPos  :: !Pos
+  , nsContext :: !(Maybe NavContext)
   , nsDir  :: !(Maybe NavDir)   -- ^ A folder view's stop: which one, its folder, selection and scroll.
   } deriving (Eq, Show)
 
@@ -1086,6 +1096,8 @@ data Editor = Editor
     -- there, since these views have no stable line numbers to store.
   , edDefPick       :: !(Maybe DefPick) -- ^ The go-to-definition picker dialog, when open.
   , edDefGen        :: !Int             -- ^ Monotonic id of the newest definition scan (stale results are dropped).
+  , edWindowTrail   :: !(Seq (Maybe FilePath, Int)) -- recent window identities, no buffers
+  , edPickerOrigin  :: !Focus
   , edQuickOpen     :: !(Maybe QuickOpen) -- ^ The Ctrl+P go-to-file picker, when open.
   , edQuickGen      :: !Int             -- ^ Monotonic id of the newest quick-open walk.
   , edNavBack       :: !(Seq NavStop)   -- ^ Locations to go back to (Alt+Left), most recent first (bounded by 'pushHist').
@@ -1391,6 +1403,7 @@ newEditor size cfg = Editor
   , edPendingDoc    = Nothing
   , edDefPick       = Nothing
   , edDefGen        = 0
+  , edWindowTrail   = Seq.empty, edPickerOrigin = FEdit
   , edQuickOpen     = Nothing
   , edQuickGen      = 0
   , edNavBack       = Seq.empty
@@ -2649,7 +2662,16 @@ fileOpStoppable ed = maybe False (not . forCancelling) (edFileOp ed)
 -- document shows. The renderer draws them and the mouse presses them, both
 -- through 'hintLayout'.
 hintItems :: Editor -> [Hint]
-hintItems ed
+hintItems ed =
+  let items = surfaceHints ed
+  in case edSearch ed of
+       Just ss | edFocus ed == FEdit, ssTotal ss > 0, isNothing (edQuickLook ed)
+               , isNothing (edInline ed) ->
+         Hint "F7" ("Results(" ++ show (ssTotal ss) ++ ")") (Just (KFn 7 noMods)) : items
+       _ -> items
+
+surfaceHints :: Editor -> [Hint]
+surfaceHints ed
   -- The terminal panel: what the editor keeps for itself while the child
   -- has the keyboard (everything else is the child's).
   | edFocus ed == FTerm =
@@ -2820,7 +2842,7 @@ hintItems ed
           , k "^S+S" "SaveAs" (KCtrlShiftChar 's'), k "A+T" "Text" (KAltChar 't'), close, menu ]
         Just _ ->
           [ k "Enter" "Edit" KEnter, k "Tab" "Next" KTab, inert "A+\x2191\x2193" "Row"
-          , inert "A+\x2190\x2192" "Col", k "^Del" "DelRow" (KDelete noMods { modCtrl = True })
+          , inert "A+S+\x2190\x2192" "Col", k "^Del" "DelRow" (KDelete noMods { modCtrl = True })
           , k "A+Bksp" "DelCol" (KAltChar '\DEL'), save, k "A+T" "Text" (KAltChar 't') ]
         Nothing | reportActive ed ->
           -- the keys of the Terminal Activity report ('Cmedit.EditorTerm.reportKey')
@@ -3395,6 +3417,7 @@ data Effect
     --   offer to upload them into the folder ('xferDropOffer').
   | EffStartSearch !SearchReq -- ^ Kick off a background workspace search (driver streams results back).
   | EffFindDefs !DefReq    -- ^ Kick off a background go-to-definition scan (driver streams sites back via 'defFound'/'defDone').
+  | EffStopQuick
   | EffQuickOpen !Int !FilePath -- ^ Start a quick-open file walk (gen, root); driver replies via 'quickOpenSeed'/'quickFilesFound'/'quickDone'.
   | EffReplaceOnDisk !ReplaceReq -- ^ Rewrite closed files on disk for a large Replace All (driver replies via 'replaceDone').
   | EffStageReplace !ReplaceReq -- ^ Open the closed files, apply the replacement in-buffer (unsaved), reveal them (driver replies via 'stageReplaceDone').
@@ -4063,7 +4086,14 @@ relativeTo root p =
      else if root == p then Just (takeFileName p) else Nothing
 
 docText :: Document -> Text
-docText = bufferToText LF False . docBuffer
+docText = bufferToText LF False . currentBuffer
+
+-- Only at an explicit snapshot boundary. Parked tables also own their
+-- contents, while workbook sheets must never replace the original file.
+currentBuffer :: Document -> Buffer
+currentBuffer d = case docCsv d of
+  Just v | isNothing (docSheets d) -> fromText (Csv.csvToText v)
+  _ -> docBuffer d
 
 isPlainDoc :: Document -> Bool
 -- Note an RTF document counts as plain whichever view it is showing: unlike
@@ -4099,13 +4129,24 @@ currentStop ed = case edDirView ed of
     let !folder = forceStr (dvPath dv)
         !sel = fmap (forceStr . DV.dePath) (DV.dvSelected dv)
         !nd = NavDir (edDocId ed) folder sel (dvTop dv)
-    in NavStop Nothing origin (Just nd)
-  Nothing -> NavStop (edPath ed) (activeCursorPos ed) Nothing
+    in NavStop Nothing origin context (Just nd)
+  Nothing -> NavStop (edPath ed) (activeCursorPos ed) context Nothing
   where
+    context = let !ctx = NavContext (edDocId ed) (edDocSeq ed) (edTop ed) (edLeft ed) (edSelAnchor ed) surface
+              in Just ctx
+    surface
+      | searchViewActive ed, Just ss <- edSearch ed = NavResults (ssGen ss) (ssCursor ss) (ssTop ss)
+      | edFocus ed == FExplorer, Just n <- edExplorer ed >>= Br.selectedNode = NavExplorer (fnPath n)
+      | edFocus ed == FTerm = NavTerminal
+      | Just v <- edCsv ed, isNothing (edSheets ed) =
+          NavTable (Csv.csvCurRow v) (Csv.csvCurCol v) (Csv.csvTop v) (Csv.csvLeft v) (Csv.csvSelAnchor v)
+      | isJust (edImage ed) || isJust (edPdf ed) || isJust (edRtf ed)
+        || isJust (edPager ed) || isJust (edSheets ed) = NavReader
+      | otherwise = NavText
     -- (a copy, so a stop never pins the listing it was taken from)
     forceStr str = let !c = foldr seq () str in c `seq` str
 
--- | Two stops at the same place: the same file and line, or the same folder
+-- | Two stops at the same place: the same document position, or the same folder
 -- in the same folder view (wherever its selection was).
 sameSpot :: NavStop -> NavStop -> Bool
 sameSpot a b = case (nsDir a, nsDir b) of
@@ -4123,13 +4164,17 @@ navCanFwd ed = any (`navStopLive` ed) (edNavFwd ed)
 -- view is open or one can be opened; an untitled stop only from that
 -- untitled buffer; a file stop always.
 navStopLive :: NavStop -> Editor -> Bool
-navStopLive (NavStop _ _ (Just nd)) ed =
+navStopLive (NavStop _ _ _ (Just nd)) ed =
   (edGfxCaps ed && cfgFolderView (edConfig ed))
   || (isJust (edDirView ed) && (edDocId ed == ndDoc nd || fmap dvPath (edDirView ed) == Just (ndFolder nd)))
   || any (\d -> case docDirView d of
                   Just dv -> docDocId d == ndDoc nd || dvPath dv == ndFolder nd
                   Nothing -> False) (edBefore ed ++ edAfter ed)
-navStopLive (NavStop Nothing _ _) ed = isNothing (edPath ed) && isNothing (edDirView ed)
+navStopLive (NavStop Nothing _ (Just (NavContext ident _ _ _ _ _)) _) ed =
+  (edPath ed == Nothing && isNothing (edDirView ed) && edDocId ed == ident)
+    || any (\d -> docPath d == Nothing && isNothing (docDirView d) && docDocId d == ident)
+           (edBefore ed ++ edAfter ed)
+navStopLive (NavStop Nothing _ _ _) ed = isNothing (edPath ed) && isNothing (edDirView ed)
 navStopLive _ _ = True
 
 -- | Is Follow Terminal Folder on (a menu's toggle for this session, else
@@ -4155,7 +4200,7 @@ pushNavHere ed =
 -- Starting a new jump invalidates the forward trail, like a browser.
 pushNavIfFar :: Maybe FilePath -> Pos -> Editor -> Editor
 pushNavIfFar tpath tpos ed
-  | isJust (edDirView ed) = pushNavHere ed
+  | isJust (edDirView ed) || searchViewActive ed = pushNavHere ed
   | not isFar = ed
   | (s Seq.:< _) <- Seq.viewl (edNavBack ed), s == cur = ed { edNavFwd = Seq.empty }
   | otherwise = ed { edNavBack = pushHist maxNavStops cur (edNavBack ed)
@@ -4372,9 +4417,7 @@ journalableDoc d =
 -- are exempt there and excluded here, for the same reason: an @.xlsx@ has no
 -- buffer and no serialiser back to its own format.
 journalTextOf :: Document -> Text
-journalTextOf d = case docCsv d of
-  Just v | isNothing (docSheets d) -> J.bufferJournalText (fromText (Csv.csvToText v))
-  _                                -> J.bufferJournalText (docBuffer d)
+journalTextOf = J.bufferJournalText . currentBuffer
 
 -- | The journal file /name/ for a document. The directory is the driver's.
 journalKeyOf :: Document -> FilePath

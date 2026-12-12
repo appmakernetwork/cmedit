@@ -64,14 +64,14 @@ step r ed = case r `mod` 20 of
   8  -> fst (update (KArrow DUp noMods) ed)
   9  -> fst (update (KCtrlChar 'a') ed)          -- select all
   10 -> fst (update (KCtrlChar 'c') ed)          -- copy (clipboard retention)
-  11 -> fst (update (KEnd (Mods False True False)) ed)   -- Ctrl+End: a far jump
-  12 -> fst (update (KHome (Mods False True False)) ed)  -- Ctrl+Home: another
-  13 -> fst (update (KChar 'q') ed)
+  11 -> fst (update (KEnd ctrlOnly) ed)   -- Ctrl+End: a far jump
+  12 -> fst (update (KHome ctrlOnly) ed)  -- Ctrl+Home: another
+  13 -> fst (update (KAltChar '.') ed)
+  18 -> fst (update KEnter (fst (update KCtrlTab ed)))
   14 -> fst (update (KCtrlChar 'v') ed)          -- paste from the internal mirror
   15 -> resize (24 + (r `mod` 20), 80 + (r `mod` 60)) ed
   16 -> fst (update (KCtrlChar 'd') ed)          -- duplicate line
   17 -> fst (update (KArrow DRight (Mods False False True)) ed)
-  18 -> fst (update (KChar 'z') ed)
   _  -> fst (update (KChar 'x') ed)
 
 -- | Seed a session: a document with a bit of everything, plus a couple of

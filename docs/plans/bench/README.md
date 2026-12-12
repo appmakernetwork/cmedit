@@ -33,6 +33,8 @@ Modes:
 | `bench csvlive FILE lines\|text` | live heap + RSS of one CSV open path | 0026, 0031 |
 | `bench paste` | bracketed-paste parser throughput (in-memory `ByteSource`) | 0017 |
 | `bench image FILE` | image decode + `scaleRGBA` cost | 0018 |
+| `bench quick` | Quick Open ranking and visible highlights over 50,000 paths | workflow audit |
+| `python3 docs/plans/bench/pty_workflows.py --bench` | Save All, stale replacement, folder search interruption, 100-document switching latency and RSS | workflow audit |
 | `bench search FILE` | literal vs regex matcher throughput | 0019 |
 | `bench explorer` | explorer panel cost vs expanded-entry count | index ("checked and healthy") |
 | `bench gfx FILE` | kitty/sixel placement encoder cost and payload size | 0018 |

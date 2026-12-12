@@ -1103,6 +1103,14 @@ marksInvariantTests check = do
       edS2 = pressE (KArrow DDown noMods) (pressE (KChar 's') edS1)
       edSMarked = pressE (KCtrlChar 'a') edS2
       edSReload = dirViewLoaded "/w/proj" listing edSMarked
+  let selectedPath e = DV.dePath <$> (edDirView e >>= DV.dvSelected)
+      moreHits = quickFilesFound gen ["s"] edS2
+      (resumed, restart) = reconcileWalk (gen+1) edS2 { edQuickGen = gen+1 }
+  check "folder search follows the selected hit when better matches arrive"
+    (selectedPath moreHits == selectedPath edS2 && selectedPath edS2 /= Nothing)
+  check "interrupted search restarts once with the same query"
+    (edQuickGen resumed == gen+2 && fmap DV.dvQuery (edDirView resumed) == Just "s"
+      && length restart == 1 && null (snd (reconcileWalk (gen+2) resumed)))
   check "marks invariant: dirLoaded in search mode keeps subdirectory search marks"
     (marksOf edSReload == S.fromList ["/w/proj/sub/one.hs", "/w/proj/sub/two.hs", "/w/proj/sub/three.hs"]
      && maybe 0 DV.dvMarkCount (edDirView edSReload) == 3)

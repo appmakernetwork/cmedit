@@ -85,7 +85,9 @@ escape sequences and the POSIX `termios` API.
   UI never freezes.
 - **Multiple open files ("windows")**: pass several on the command line, open
   more with Ctrl+O, or start new buffers with Ctrl+N (each in its own window).
-  Switch with the **Window** menu (Alt+W), Alt+1…9, or Alt+. / Alt+, . Quitting
+  Switch with the **Window** menu (Alt+W), Alt+1…9, or Alt+. / Alt+, . Alt+0
+  returns to the previous document. Window ▸ Switch Documents (Ctrl+Tab
+  where supported) filters open documents in recent-use order. Quitting
   with a few unsaved files prompts for each; with a large batch (more than 8) it
   asks once — **Save All**, **Discard All**, or **Cancel**.
 - **CSV table mode**: `.csv`/`.tsv` files open in a navigable spreadsheet grid
@@ -99,7 +101,9 @@ escape sequences and the POSIX `termios` API.
   quoting, preserving the file's line ending. **Alt+S sorts by the current
   column** — numeric-aware, case-insensitive for text, empties last; press it
   again to flip descending. The frozen header row stays pinned, the cursor
-  follows its row, and one undo restores the previous order.
+  follows its row, and one undo restores the previous order. Alt+Up/Down
+  inserts rows and Alt+Shift+Left/Right inserts columns. Alt+Left/Right
+  navigates history.
 - **Formatted view for RTF**: `.rtf` files open as the document rather than as
   `{\rtf1\ansi...`. Bold, italic, underline, strike-through and text colour map
   onto the terminal's own attributes; paragraphs wrap to the window with their
@@ -577,6 +581,8 @@ Run `cmedit --help` for the full key map and the list of config-file keys
 | Search toggles (in the panel) | Alt+C case, Alt+W word, Alt+X regex, Alt+R replace-all |
 | Go to line (page in a PDF, chapter in an e-book, sheet in a workbook) / Go to bracket | Ctrl+G / Ctrl+] |
 | Go back / forward (history) | Alt+← / Alt+→ |
+| Resume workspace results | F7, then F11 / Shift+F11 for next / previous visible matching line |
+| Switch by name / last document | Ctrl+Tab (where supported) or Window ▸ Switch Documents / Alt+0 |
 | Switch open files | Alt+. / Alt+, , Alt+1…9, or the Window menu (Alt+W) |
 | Word wrap / Line numbers | Alt+Z / Alt+L |
 | Table view (CSV) / formatted view (RTF) / page view (PDF, DOCX) / archive contents (XLSX, EPUB) | Alt+T |

@@ -579,7 +579,17 @@ restoreDoc d ed0 = refreshPdf $ refreshRtf $ refreshImage $ trimDocxModels $ tri
   -- 'freshDocId'. 'edDocId' alone cannot tell: a file loaded after
   -- 'pushActive' keeps the slot's id, so a panel left open would come back
   -- when its folder view did.
-  where ed = ed0 { edVecClock = edVecClock ed0 + 1 }
+  where ed = (rememberWindow ed0) { edVecClock = edVecClock ed0 + 1 }
+
+-- A file keeps its identity by path. Untitled buffers and folders have
+-- session-local IDs. A trail entry never holds a document or editor.
+windowKey :: Maybe FilePath -> Int -> (Maybe FilePath, Int)
+windowKey !path !ident = (path, if isJust path then 0 else ident)
+
+rememberWindow :: Editor -> Editor
+rememberWindow ed =
+  let !key = windowKey (edPath ed) (edDocId ed)
+  in ed { edWindowTrail = pushHist maxNavStops key (Seq.filter (/= key) (edWindowTrail ed)) }
 
 -- | Record when a picture model was last the active document's.
 stampVecUse :: Int -> ImageDoc -> ImageDoc
@@ -1563,7 +1573,7 @@ parkImage idoc
 -- | Move the active document into the zipper, after the others (it is about
 -- to be replaced by a newly opened or new document), parked ('parkDoc').
 pushActive :: Editor -> Editor
-pushActive ed = let !d = parkDoc ed in ed { edBefore = edBefore ed ++ [d], edQuickLook = Nothing }
+pushActive ed = let !d = parkDoc ed in (rememberWindow ed) { edBefore = edBefore ed ++ [d], edQuickLook = Nothing }
 
 -- | 'captureDoc' for a document going into the zipper (it stops being the
 -- active one), with its picture parked ('parkImage'). Strict in the parked
@@ -1574,7 +1584,11 @@ pushActive ed = let !d = parkDoc ed in ed { edBefore = edBefore ed ++ [d], edQui
 -- being typed is placed (it counts as an unsaved change from then on), a
 -- drag is dropped.
 parkDoc :: Editor -> Document
-parkDoc = parkDocument . captureDoc . editSettle
+parkDoc ed =
+  let d = captureDoc (editSettle ed)
+  in case docCsv d of
+       Just v | Csv.isEditing v -> parkDocument d { docCsv = Just $! Csv.commitEdit v }
+       _ -> parkDocument d
 
 -- | 'parkImage' on a document's picture, strictly (see 'parkDoc'). A no-op
 -- on one already parked, so it is safe on anything taken from the zipper.
@@ -5247,6 +5261,12 @@ openPathsList = mapMaybe docPath . allOpenDocs
 -- pending action so it also works after an async (large-file) load completes.
 applyPendingJump :: Editor -> Editor
 applyPendingJump ed0 = case edPendingJump ed of
+  Just (p, l, c, _) | edPath ed == Just p, Just v <- edCsv ed, isNothing (edSheets ed) ->
+    let (r, col) = Csv.textPosCell v l c
+    in csvPut (Csv.setCursor r col (Csv.clearSel (Csv.commitEdit v)))
+         ed { edPendingJump = Nothing, edFocus = FEdit }
+  Just (p, _, _, _) | edPath ed == Just p, isJust (edImage ed) || isJust (edPdf ed) ->
+    ed { edPendingJump = Nothing }
   Just (p, l, c, len) | edPath ed == Just p, isNothing (edImage ed), isNothing (edPdf ed) ->
     let buf = edBuffer ed
         a = clampPos (Pos l c) buf
@@ -5282,28 +5302,27 @@ modifiedDocPaths :: Editor -> [FilePath]
 modifiedDocPaths ed =
   [ p | d <- allOpenDocs ed, docModified d, Just p <- [docPath d] ]
 
--- | Save parameters for every modified, titled document (for Save All). The
--- active doc is CSV-synced first so a table's edits are written correctly.
+-- | Save parameters for every eligible document, including parked tables.
 modifiedDocsToSave :: Editor -> [(FilePath, Encoding, LineEnding, Bool, Buffer)]
-modifiedDocsToSave ed0 =
-  let ed = syncCsvToBuffer ed0
-      -- Never a read-only document: an archive listing is one, under the
-      -- archive's own path, and writing it would replace the archive with
-      -- its table of contents.
-      fromDoc d = [ (p, docEncoding d, docLineEnding d, docFinalNewline d, docBuffer d)
-                  | docModified d, not (docReadOnly d), Just p <- [docPath d], not (isPseudoPath p) ]
-      active = [ (p, edEncoding ed, edLineEnding ed, edFinalNewline ed, edBuffer ed)
-               | edModified ed, not (edReadOnly ed), Just p <- [edPath ed], not (isPseudoPath p) ]
-  in concatMap fromDoc (edBefore ed) ++ active ++ concatMap fromDoc (edAfter ed)
+modifiedDocsToSave ed =
+  [ (p, docEncoding d, docLineEnding d, docFinalNewline d, currentBuffer d)
+  | d <- saveAllDocs ed, Just p <- [docPath d] ]
 
 -- | Driver callback: mark the given (path, new-mtime) documents saved after a
 -- Save All, and report how many were written.
 savedAll :: [(FilePath, Maybe DiskTime)] -> Editor -> (Editor, [Effect])
-savedAll saved ed =
+savedAll saved ed = savedBuffers
+  [ (p, (mt, buf)) | (p, mt) <- saved
+                   , (q, _, _, _, buf) <- modifiedDocsToSave ed, p == q ] ed
+
+-- Reuse exactly the snapshot sent to the writer, including a parked grid.
+savedBuffers :: [(FilePath, (Maybe DiskTime, Buffer))] -> Editor -> (Editor, [Effect])
+savedBuffers saved ed =
   let saveMap = saved
       applyDoc d = case docPath d of
-        Just p | Just mt <- lookup p saveMap
-               -> d { docModified = False, docSavedBuffer = docBuffer d
+        Just p | Just (mt, buf) <- lookup p saveMap
+               -> d { docModified = False, docBuffer = buf, docSavedBuffer = buf
+                    , docCsv = fmap Csv.markSaved (docCsv d)
                     , docSavedEol = docLineEnding d, docSavedEnc = docEncoding d
                     , docDiskMtime = mt, docDiskChanged = False, docLastEdit = EKNone }
         _ -> d
@@ -5314,7 +5333,8 @@ savedAll saved ed =
                , edAfter  = map applyDoc (edAfter ed) }
       n = length saved
       ed2 = case activeSaved of
-        Just mt -> ed1 { edModified = False, edSavedBuffer = edBuffer ed1
+        Just (mt, buf) -> ed1 { edModified = False, edBuffer = buf, edSavedBuffer = buf
+                       , edCsv = fmap Csv.markSaved (edCsv ed1)
                        , edSavedEol = edLineEnding ed1, edSavedEnc = edEncoding ed1
                        , edDiskMtime = mt, edDiskChanged = False, edLastEdit = EKNone
                        , edStatus = T.pack ("Saved " ++ show n ++ " file" ++ plural n) }
@@ -5764,8 +5784,7 @@ snapshotRequests :: Editor -> [(FilePath, Journal)]
 snapshotRequests ed = mapMaybe snapshotOf (allOpenDocs ed)
 
 -- | Alt+Left: go back to the previous location (pushing the current one onto
--- the forward trail). Stops in untitled buffers are only reachable while that
--- buffer is still active; dead ones are dropped.
+-- the forward trail). Skip untitled buffers that have since closed.
 navBack :: Editor -> (Editor, [Effect])
 navBack ed = case Seq.viewl (edNavBack ed) of
   Seq.EmptyL -> noEff ed { edStatus = "No earlier location" }
@@ -5826,6 +5845,8 @@ gotoDirStop nd ed0 =
        Just ed -> case edDirView ed of
          Nothing -> noEff ed
          Just dv
+           | dvPath dv == folder && dvLoaded dv && isNothing (edDirView ed0)
+             && edDocId ed == ndDoc nd -> noEff ed
            | dvPath dv == folder && dvLoaded dv ->
                let dv0 = DV.dvClearMarks dv { dvSearch = Nothing, dvPathField = Nothing }
                    dv1 = maybe dv0 (`DV.dvSelectPath` dv0) (ndSel nd)
@@ -5841,8 +5862,42 @@ gotoDirStop nd ed0 =
 -- machinery as a search result; an untitled stop jumps within the buffer; a
 -- folder stop returns to its folder view ('gotoDirStop').
 gotoStop :: NavStop -> Editor -> (Editor, [Effect])
-gotoStop (NavStop _ _ (Just nd)) ed = gotoDirStop nd ed
-gotoStop (NavStop mpath pos _) ed = case mpath of
+gotoStop stop ed
+  | Just (NavContext ident rev top left anchor surface) <- nsContext stop =
+      let target = case nsPath stop of
+            Just p -> findOpenIndex p ed
+            Nothing -> findIndex (\d -> docDocId d == ident && isNothing (docPath d)) (allOpenDocs ed)
+          restore e = case surface of
+            NavResults gen cursor scroll | Just ss <- edSearch e, gen == ssGen ss ->
+              e { edFocus = FSearch, edSearchMode = True
+                , edSearch = Just (S.clampCursor ss { ssCursor = cursor, ssTop = scroll }) }
+            NavExplorer path | Just br <- edExplorer e ->
+              e { edExplorer = Just (Br.scrollInto (explorerTreeHeight e) (Br.selectPath path br))
+                , edExpCollapsed = False, edFocus = FExplorer }
+            NavTerminal | termShowing e -> e { edFocus = FTerm }
+            NavTable r c t l sel | Just v <- edCsv e, rev == edDocSeq e ->
+              csvPut (Csv.setCursor r c v) { Csv.csvTop = t, Csv.csvLeft = l, Csv.csvSelAnchor = sel } e
+            NavText | rev == edDocSeq e, isNothing (edCsv e), isNothing (edImage e) ->
+              ensureVisible e { edCursor = clampPos (nsPos stop) (edBuffer e)
+                              , edSelAnchor = fmap (\p -> clampPos p (edBuffer e)) anchor
+                              , edTop = top, edLeft = left }
+            _ -> e
+          visit = case nsDir stop of
+            Just nd -> gotoDirStop nd ed
+            Nothing | Just i <- target ->
+              let front = (switchToFile i ed) { edSearchMode = False, edFocus = FEdit }
+              in case surface of
+                   NavReader -> noEff front -- parked reader owns page, zoom and reflow coordinates
+                   NavTable {} | rev == edDocSeq front, isJust (edCsv front) -> noEff front
+                   _ -> gotoFileStop stop front
+            _ -> gotoFileStop stop ed
+      in case visit of (e,[]) -> noEff (restore e)
+                       other -> other
+  | Just nd <- nsDir stop = gotoDirStop nd ed
+  | otherwise = gotoFileStop stop ed
+
+gotoFileStop :: NavStop -> Editor -> (Editor,[Effect])
+gotoFileStop (NavStop mpath pos _ _) ed = case mpath of
   Just p  -> openMatchRaw p (posLine pos) (posCol pos) 0 ed
   Nothing ->
     let cur = clampPos pos (edBuffer ed)
@@ -5851,7 +5906,11 @@ gotoStop (NavStop mpath pos _) ed = case mpath of
                                , edDesiredCol = colToDisplay (tabWidthOf ed) (posCol cur) line })
 
 closeQuickOpen :: Editor -> Editor
-closeQuickOpen ed = ed { edQuickOpen = Nothing, edFocus = contentFocus ed }
+closeQuickOpen ed = ed { edQuickOpen = Nothing, edFocus = target }
+  where target = case edPickerOrigin ed of
+          FExplorer | isJust (edExplorer ed) -> FExplorer
+          FTerm | termShowing ed -> FTerm
+          _ -> contentFocus ed
 
 -- | Driver callback: the root has been canonicalised — install it, seed the
 -- recents-first ordering (recently-used and open files under the root lead
@@ -5872,6 +5931,21 @@ quickOpenSeed gen root ed = case edQuickOpen ed of
                                                , qoRecent = take 20 (dedup recents) }) }
   _ -> ed
 
+-- The picker and the folder share one walker. A parked folder cannot
+-- consume batches, so restart an interrupted query under a fresh generation.
+reconcileWalk :: Int -> Editor -> (Editor, [Effect])
+reconcileWalk running ed
+  | Just qo <- edQuickOpen ed, qoRunning qo = noEff ed
+  | Just dv <- edDirView ed, Just ds <- dvSearch dv, qoRunning (dsQO ds) =
+      if qoGen (dsQO ds) == running then noEff ed else
+        let gen = max running (edQuickGen ed) + 1
+            fresh = Q.newQuickOpen gen (dvPath dv) [] []
+            query = Q.qoEditField (const (qoField (dsQO ds))) fresh
+            next = (DV.dvSearchStart gen dv) { dvSearch = Just ds { dsQO = query }, dvSel = 0, dvTop = 0 }
+        in (ed { edDirView = Just next, edQuickGen = gen }, [EffQuickOpen gen (dvPath dv)])
+  | running /= 0 = (ed, [EffStopQuick])
+  | otherwise = noEff ed
+
 -- | Driver callback: a batch of discovered files (workspace-relative paths).
 quickFilesFound :: Int -> [Text] -> Editor -> Editor
 quickFilesFound gen paths ed = case edQuickOpen ed of
@@ -5882,9 +5956,12 @@ quickFilesFound gen paths ed = case edQuickOpen ed of
 
 -- | Driver callback: the walk finished.
 quickDone :: Int -> Editor -> Editor
-quickDone gen ed = case edQuickOpen ed of
-  Just qo | qoGen qo == gen -> ed { edQuickOpen = Just qo { qoRunning = False } }
-  _ | Just dv <- edDirView ed -> ed { edDirView = Just (DV.dvSearchDone gen dv) }
+quickDone gen = finishQuick gen False
+
+finishQuick :: Int -> Bool -> Editor -> Editor
+finishQuick gen capped ed = case edQuickOpen ed of
+  Just qo | qoGen qo == gen -> ed { edQuickOpen = Just qo { qoRunning = False, qoTrunc = capped || qoTrunc qo } }
+  _ | Just dv <- edDirView ed -> ed { edDirView = Just (DV.dvSearchFinish gen capped dv) }
   _ -> ed
 
 -- | Geometry of the quick-open box: @(top, left, height, width)@. Shared by

@@ -49,6 +49,7 @@ legacyKey modes = \case
   KFn n mods         -> encodeFn n mods
   KEnter             -> Just (if vmNewline modes then "\r\n" else "\r")
   KModEnter          -> Just "\r"
+  KCtrlTab           -> Just "\t"
   KTab               -> Just "\t"
   KBackTab           -> Just "\ESC[Z"
   KBackspace         -> Just (BS.singleton 0x7f)
@@ -125,6 +126,7 @@ kittyKey fl key
         | otherwise     -> Just (textKey c mAlt)
       KEnter | allKeys     -> Just (KkFunc 13 'u' 0)
       KModEnter            -> Just (KkFunc 13 'u' mShift)
+      KCtrlTab             -> Just (KkFunc 9 'u' mCtrl)
       KTab | allKeys       -> Just (KkFunc 9 'u' 0)
       KBackTab             -> Just (KkFunc 9 'u' mShift)
       KBackspace | allKeys -> Just (KkFunc 127 'u' 0)

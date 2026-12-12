@@ -30,8 +30,8 @@ module Cmedit.QuickOpen
   , fuzzyMatch
   ) where
 
-import Data.Char (isUpper)
-import Data.List (foldl', isPrefixOf, sortBy)
+import Data.Char (isUpper, toLower)
+import Data.List (findIndex, foldl', isPrefixOf, sortBy)
 import Data.Ord (comparing, Down(..))
 import Data.Sequence (Seq, (|>))
 import qualified Data.Sequence as Seq
@@ -55,11 +55,21 @@ maxQuickResults = 256
 -- A ranked entry: score, path, matched char positions (for highlighting).
 type Ranked = (Int, Text, [Int])
 
+-- Cache the two character offsets used for every query. Never retain a
+-- slice of another path or a previous picker generation here.
+data Candidate = Candidate !Text !Int !Int deriving (Eq, Show)
+
+prepare :: Text -> Candidate
+prepare p = Candidate p (T.length p) (T.length (fst (T.breakOnEnd "/" p)))
+
 data QuickOpen = QuickOpen
   { qoGen     :: !Int              -- ^ Supersede id for the background walk.
   , qoRoot    :: !FilePath         -- ^ Workspace root the paths are relative to.
   , qoField   :: !SField           -- ^ The query input.
-  , qoFiles   :: !(Seq Text)       -- ^ Discovered files (workspace-relative), walk order.
+  , qoFiles   :: !(Seq Candidate)       -- ^ Discovered files (workspace-relative), walk order.
+  , qoNarrow  :: !(Maybe (Seq Candidate)) -- all matches, only for selective queries
+  , qoWindows :: !Bool -- an in-memory open-document picker
+  , qoPinned  :: !Bool -- a deliberate selection follows the path across batches
   , qoRecent  :: ![Text]           -- ^ Recently-used files (relative), best-first — lead when the query is empty.
   , qoCommands :: ![(Text, MenuAction)] -- ^ Every menu command (label, action) — searched when the query starts with @>@.
   , qoTrunc   :: !Bool             -- ^ The walk hit 'maxQuickFiles'.
@@ -73,13 +83,13 @@ data QuickOpen = QuickOpen
 newQuickOpen :: Int -> FilePath -> [Text] -> [(Text, MenuAction)] -> QuickOpen
 newQuickOpen gen root recent commands = qoRescore QuickOpen
   { qoGen = gen, qoRoot = root, qoField = mkField ""
-  , qoFiles = Seq.empty, qoRecent = recent, qoCommands = commands
+  , qoFiles = Seq.empty, qoNarrow = Nothing, qoPinned = False, qoWindows = False, qoRecent = recent, qoCommands = commands
   , qoTrunc = False, qoRunning = True
   , qoMatches = [], qoTotal = 0, qoSel = 0, qoTop = 0 }
 
 -- | Is the picker in command-palette mode (query starts with @>@)?
 qoCommandMode :: QuickOpen -> Bool
-qoCommandMode = T.isPrefixOf ">" . qoQuery
+qoCommandMode qo = qoWindows qo || ">" `T.isPrefixOf` qoQuery qo
 
 -- | The action of the selected row, when in command-palette mode.
 qoPickedCommand :: QuickOpen -> Maybe MenuAction
@@ -111,7 +121,7 @@ qoAddFiles new qo
   -- commands and must not be disturbed.
   | qoCommandMode qo =
       let room = maxQuickFiles - Seq.length (qoFiles qo)
-      in qo { qoFiles = foldl' (|>) (qoFiles qo) (take room new)
+      in qo { qoFiles = appendPaths qo (take room new)
             , qoTrunc = qoTrunc qo || length new > room }
 qoAddFiles new qo =
   let room = maxQuickFiles - Seq.length (qoFiles qo)
@@ -123,10 +133,18 @@ qoAddFiles new qo =
         | otherwise = [ (s, p, ps) | p <- add, Just (s, ps) <- [fuzzyMatch q p] ]
       sortedNew = sortBy (comparing rankOrd) scoredNew
       merged = take maxQuickResults (mergeOn rankOrd (qoMatches qo) sortedNew)
-  in clampSel qo { qoFiles = foldl' (|>) (qoFiles qo) add
+      selected = case drop (qoSel qo) (qoMatches qo) of
+        (_,path,_):_ | qoPinned qo -> findIndex (\(_,p,_) -> p == path) merged
+        _ -> Nothing
+      i = maybe (qoSel qo) id selected
+  in clampSel qo { qoSel = i, qoTop = max 0 (qoTop qo + i - qoSel qo)
+                 , qoNarrow = Nothing, qoFiles = appendPaths qo add
                  , qoTrunc = qoTrunc qo || length new > room
                  , qoMatches = merged
                  , qoTotal = qoTotal qo + length scoredNew }
+
+appendPaths :: QuickOpen -> [Text] -> Seq Candidate
+appendPaths qo = foldl' (\xs p -> let !x = prepare p in xs |> x) (qoFiles qo)
 
 mergeOn :: Ord k => (a -> k) -> [a] -> [a] -> [a]
 mergeOn key = go
@@ -148,7 +166,7 @@ qoRemovePaths deleted qo =
       isGone rel =
         let p = root </> T.unpack rel
         in Set.member p delSet || any (`isPrefixOf` p) delPfxs
-      !files' = Seq.filter (not . isGone) (qoFiles qo)
+      !files' = Seq.filter (\(Candidate p _ _) -> not (isGone p)) (qoFiles qo)
       !recent' = filter (not . isGone) (qoRecent qo)
   in if Seq.length files' == Seq.length (qoFiles qo) && length recent' == length (qoRecent qo)
        then qo
@@ -157,16 +175,21 @@ qoRemovePaths deleted qo =
 -- | Apply an edit to the query field, then re-rank from scratch (resetting
 -- the selection to the best match).
 qoEditField :: (SField -> SField) -> QuickOpen -> QuickOpen
-qoEditField f qo = qoRescore qo { qoField = f (qoField qo), qoSel = 0, qoTop = 0 }
+qoEditField f qo =
+  let field = f (qoField qo)
+      next = qo { qoField = field, qoSel = 0, qoTop = 0, qoPinned = False }
+  in case qoNarrow qo of
+       Just xs | not (qoCommandMode next), qoQuery qo `T.isPrefixOf` sfText field -> scoreFiles xs next
+       _ -> qoRescore next
 
 -- | Recompute the ranked matches for the current query over everything known.
 -- Empty query: recents lead, then all files (shortest path first). Otherwise
 -- every file is fuzzy-scored and the best 'maxQuickResults' kept.
 qoRescore :: QuickOpen -> QuickOpen
-qoRescore qo
+qoRescore input
   -- Command palette: fuzzy-rank the menu commands ('>' alone lists them all
   -- in menu order).
-  | Just cq0 <- T.stripPrefix ">" q =
+  | Just cq0 <- if qoWindows qo then Just q else T.stripPrefix ">" q =
       let cq = T.strip cq0
           scored
             | T.null cq = [ (0, lbl, []) | (lbl, _) <- qoCommands qo ]
@@ -179,17 +202,36 @@ qoRescore qo
                      , qoTotal = length scored }
   | T.null q =
       let recentSet = Set.fromList (qoRecent qo)
-          rest = [ (0, p, []) | p <- toList (qoFiles qo), not (Set.member p recentSet) ]
+          rest = [ (0, p, []) | Candidate p _ _ <- toList (qoFiles qo), not (Set.member p recentSet) ]
           ranked = recentRanked (qoRecent qo) ++ sortBy (comparing rankOrd) rest
       in clampSel qo { qoMatches = take maxQuickResults ranked
                      , qoTotal = length (qoRecent qo) + length rest }
-  | otherwise =
-      let scored = [ (s, p, ps)
-                   | p <- toList (qoFiles qo)
-                   , Just (s, ps) <- [fuzzyMatch q p] ]
-      in clampSel qo { qoMatches = take maxQuickResults (sortBy (comparing rankOrd) scored)
-                     , qoTotal = length scored }
-  where q = qoQuery qo
+  | otherwise = scoreFiles (qoFiles qo) qo
+  where qo = input { qoNarrow = Nothing }
+        q = qoQuery qo
+
+-- Keep at most 256 ranking keys. Defer position lists until a row wins.
+-- Retain a narrowing set only while small, never a chain of past queries.
+scoreFiles :: Seq Candidate -> QuickOpen -> QuickOpen
+scoreFiles xs qo =
+  let !term = qoQuery qo
+      query = map toLower (T.unpack term)
+      step (!n, !best, !subset) x@(Candidate p len base) =
+        case matchScore query p base of
+          Nothing -> (n, best, subset)
+          Just s ->
+            let key = (Down s, len, p)
+                winners | Set.size best < maxQuickResults = Set.insert key best
+                        | key < Set.findMax best = Set.insert key (Set.deleteMax best)
+                        | otherwise = best
+                kept | n >= 4096 = Nothing
+                     | otherwise = case subset of
+                         Nothing -> Nothing
+                         Just ys -> Just $! ys |> x
+            in (n+1, winners, kept)
+      (!count, !top, !small) = foldl' step (0, Set.empty, Just Seq.empty) xs
+      rows = [ (s,p,maybe [] snd (fuzzyMatch term p)) | (Down s,_,p) <- Set.toAscList top ]
+  in clampSel qo { qoTotal = count, qoMatches = rows, qoNarrow = small }
 
 clampSel :: QuickOpen -> QuickOpen
 clampSel qo =
@@ -208,7 +250,7 @@ qoSelTo i vh qo =
           | sel >= qoTop qo + vh = sel - vh + 1
           | otherwise            = qoTop qo
       maxTop = max 0 (n - vh)
-  in qo { qoSel = sel, qoTop = max 0 (min maxTop top) }
+  in qo { qoPinned = True, qoSel = sel, qoTop = max 0 (min maxTop top) }
 
 ------------------------------------------------------------------------------
 -- Fuzzy matching
@@ -221,42 +263,43 @@ qoSelTo i vh qo =
 fuzzyMatch :: Text -> Text -> Maybe (Int, [Int])
 fuzzyMatch q0 path
   | T.null q0 = Just (0, [])
-  | otherwise = case candidates of
-      [] -> Nothing
-      xs -> Just (foldr1 (\a b -> if fst a >= fst b then a else b) xs)
+  | otherwise = do
+      let Candidate _ _ base = prepare path
+          q = map toLower (T.unpack q0)
+      (score,start) <- bestStart q path base
+      pure (score, positions start (T.drop start path) q)
   where
-    q = T.toLower q0
-    lpath = T.toLower path
-    n = T.length path
-    baseStart = case T.findIndex (== '/') (T.reverse path) of
-      Just k  -> n - k
-      Nothing -> 0
-    candidates =
-      [ (scorePositions ps, ps) | Just ps <- [greedyFrom 0] ] ++
-      [ (scorePositions ps, ps) | baseStart > 0, Just ps <- [greedyFrom baseStart] ]
-    -- Leftmost greedy subsequence match, scanning from @start@.
-    greedyFrom start = go start (T.unpack (T.drop start lpath)) (T.unpack q) []
-      where
-        go _ _ [] acc = Just (reverse acc)
-        go _ [] _ _ = Nothing
-        go i (c : cs) qq@(x : xs) acc
-          | c == x    = go (i + 1) cs xs (i : acc)
-          | otherwise = go (i + 1) cs qq acc
-    -- Boundary = path start, after a separator, or a camelCase hump.
-    boundary i
-      | i <= 0 = True
-      | otherwise =
-          let prev = T.index path (i - 1)
-              cur  = T.index path i
-          in prev `elem` ("/_-. " :: String) || (isUpper cur && not (isUpper prev))
-    scorePositions ps =
-      let consec = length [ () | (a, b) <- zip ps (drop 1 ps), b == a + 1 ]
-          bounds = length (filter boundary ps)
-          inBase = if not (null ps) && all (>= baseStart) ps then 24 else 0
-          spread = case ps of
-            (p1 : _) -> last ps - p1 - (length ps - 1)
-            []       -> 0
-          startBonus = case ps of
-            (p1 : _) | p1 == baseStart -> 8   -- query starts where the filename starts
-            _ -> 0
-      in 10 * length ps + 8 * consec + 12 * bounds + inBase + startBonus - min 40 spread
+    positions _ _ [] = []
+    positions !i rest query@(x:xs) = case T.uncons rest of
+      Nothing -> []
+      Just (c,cs) | toLower c == x -> i : positions (i+1) cs xs
+                  | otherwise -> positions (i+1) cs query
+
+matchScore :: String -> Text -> Int -> Maybe Int
+matchScore q p base = fst <$> bestStart q p base
+
+-- Fuse greedy matching and scoring. Each skipped character between hits
+-- contributes to the same capped spread penalty as the position-list score.
+bestStart :: String -> Text -> Int -> Maybe (Int,Int)
+bestStart q path base = do
+  (total, first) <- scan 0 path
+  let normal = (total,0)
+  if first >= base then pure normal else case scan base (T.drop base path) of
+    Just (s,_) | s > total -> pure (s,base)
+    _ -> pure normal
+  where
+    scan start txt = go start '/' txt q (-1) (-2) 0 0
+    go !_ !_ !_ [] !first !_ !score !gap = Just (score - min 40 gap,first)
+    go !i !prev !txt query@(x:xs) !first !lastHit !score !gap =
+      case T.uncons txt of
+        Nothing -> Nothing
+        Just (c,cs)
+          | toLower c /= x -> go (i+1) c cs query first lastHit score gap
+          | otherwise ->
+              let boundary = prev == '/' || prev == '_' || prev == '-' || prev == '.' || prev == ' '
+                              || (isUpper c && not (isUpper prev))
+                  bonus = (if i == lastHit+1 then 8 else 0) + (if boundary then 12 else 0)
+                        + (if first < 0 && i >= base then 24 else 0)
+                        + (if first < 0 && i == base then 8 else 0)
+              in go (i+1) c cs xs (if first < 0 then i else first) i (score+10+bonus)
+                   (if first < 0 then 0 else gap+i-lastHit-1)

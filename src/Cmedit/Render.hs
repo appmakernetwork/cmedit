@@ -3326,7 +3326,7 @@ drawQuickOpen th ed qo arr = do
       innerW = w - 2
   fillRect arr cols rows y x h w (thDialog th)
   drawBox th arr cols rows y x h w (thDialog th)
-  let title = if Q.qoCommandMode qo then " Command Palette " else " Go to File "
+  let title = if qoWindows qo then " Switch Documents " else if Q.qoCommandMode qo then " Command Palette " else " Go to File "
       tx = x + max 1 ((w - length title) `div` 2)
   drawStr arr cols rows y tx (thDialogTitle th) title
   -- Query input: "> query", scrolled so the cursor stays visible.
@@ -3351,11 +3351,12 @@ drawQuickOpen th ed qo arr = do
   -- Footer: match count / walk progress + key hints.
   let n = qoTotal qo
       cmdMode = Q.qoCommandMode qo
-      state | cmdMode      = show n ++ " command" ++ (if n == 1 then "" else "s") ++ "  "
+      state | qoWindows qo = show n ++ " documents  "
+            | cmdMode      = show n ++ " command" ++ (if n == 1 then "" else "s") ++ "  "
             | qoRunning qo = "scanning\x2026  "
-            | qoTrunc qo   = show n ++ "+ files  "
+            | qoTrunc qo   = show n ++ " matches (first 50,000 files)  "
             | otherwise    = show n ++ " match" ++ (if n == 1 then "" else "es") ++ "  "
-      hint = " " ++ state ++ (if cmdMode then "\x21b5 run " else "\x21b5 open ")
+      hint = " " ++ state ++ (if cmdMode && not (qoWindows qo) then "\x21b5 run " else "\x21b5 open ")
                ++ "  \x2191\x2193 move   Esc cancel "
   drawStr arr cols rows (y + h - 2) (x + 1) dimSty
     (take innerW (hint ++ repeat ' '))
@@ -3700,7 +3701,8 @@ drawSearchHeader th ss arr cols rows r left w hl = case hl of
   HLInclude -> drawSearchField th ss arr cols rows r left w SFInclude "Files"
   HLExclude -> drawSearchField th ss arr cols rows r left w SFExclude "Excl"
   HLSummary -> do
-    let msg | ssRunning ss = T.unpack (ssMessage ss) ++ "searching\x2026 (" ++ show (ssScanned ss) ++ " scanned)"
+    let msg | S.staleResults ss = "Search changed — press Enter in Find to refresh before replacing"
+            | ssRunning ss = T.unpack (ssMessage ss) ++ "searching\x2026 (" ++ show (ssScanned ss) ++ " scanned)"
             | T.null (ssMessage ss) && not (ssSearched ss) = "Enter a term and press Enter"
             | otherwise    = T.unpack (ssMessage ss)
         sty = Style BrightBlack Default attrNone

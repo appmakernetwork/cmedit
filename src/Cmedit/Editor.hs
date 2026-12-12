@@ -506,7 +506,7 @@ module Cmedit.Editor
   , modifiedDocPaths
   , modifiedDocsToSave
   , saveAll
-  , savedAll
+  , savedAll, savedBuffers
   , applyPendingJump
   , applyPendingDoc
   , openDocMatch
@@ -526,7 +526,7 @@ module Cmedit.Editor
     -- * Quick open (Ctrl+P)
   , quickOpenSeed
   , quickFilesFound
-  , quickDone
+  , quickDone, finishQuick, reconcileWalk
   , quickOpenGeom
   , quickOpenViewH
     -- * Word completion (Ctrl+Space)
@@ -1626,7 +1626,14 @@ entriesFor ed mi
   | isFileMenu mi   = assignSessionMnemonics
                         (addRecentEntries ed
                           (addSessionEntries ed (pruneEntries ed (entriesOf mi))))
-  | otherwise       = pruneEntries ed (entriesOf mi)
+  | otherwise       = pruneEntries ed (entriesOf mi) ++ results
+  where
+    results | any (\case MEItem _ _ MAFindInFiles -> True; _ -> False) (entriesOf mi)
+            , Just ss <- edSearch ed, ssTotal ss > 0 =
+                [ MEItem "Return to Results" "F7" MAReturnResults
+                , MEItem "Next Result" "F11" MANextResult
+                , MEItem "Previous Result" "Shift+F11" MAPrevResult ]
+            | otherwise = []
 
 -- Hide context-dependent items: the File menu's "Revert" unless the active file
 -- can be reverted, the View menu's "Table View" unless the active file is a CSV,
@@ -2039,7 +2046,9 @@ viewModeActions =
 windowEntries :: Editor -> [MenuEntry]
 windowEntries ed =
   [ MEItem (T.pack (mark k ++ show (k + 1) ++ " " ++ dirty m ++ lbl)) "" (MASwitchFile k)
-  | (k, (lbl, m)) <- zip [0 ..] (openDocInfo ed) ]
+  | (k, (lbl, m)) <- zip [0 ..] (openDocInfo ed) ] ++
+  [ MEItem "Switch Documents…" "Ctrl+Tab" MASwitcher
+  , MEItem "Last Document" "Alt+0" MALastFile ]
   where
     active = length (edBefore ed)
     mark k = if k == active then "\x2713 " else "  "    -- active file
@@ -2075,6 +2084,9 @@ runActionCore a ed0 =
       -- document, so the keys go back to it.
       ed = if edFocus ed1 == FTerm && a `notElem` (termActions ++ termKeepActions)
              then ed1 { edFocus = docFocus ed1 } else ed1
+      originFocus = if edFocus ed0 == FMenu then edPickerOrigin ed0 else edFocus ed0
+      navOrigin = ed { edFocus = originFocus, edSearchMode = edSearchMode ed0 }
+      picker = ed { edPickerOrigin = originFocus, edSearchMode = edSearchMode ed0 }
   in if a `elem` coupleActions then coupleAction a ed
      else if a `elem` termActions then termAction a ed
      -- With errors read from terminal output, Next/Previous Problem walks
@@ -2175,8 +2187,15 @@ runActionCore a ed0 =
        MATermRerun -> coupleAction a ed
        MAFilterSelection -> coupleAction a ed
        MAOpen       -> openBrowser ed
-       MAQuickOpen  -> openQuickOpen ed
-       MAPalette    -> openPalette ed
+       MAQuickOpen  -> openQuickOpen picker
+       MAPalette    -> openPalette picker
+       MASwitcher   -> openSwitcher picker
+       MALastFile   -> case lastWindow ed of
+         Just i -> runAction (MASwitchFile i) navOrigin
+         Nothing -> noEff ed { edStatus = "No other open files" }
+       MAReturnResults -> resumeResults ed
+       MANextResult -> stepResult True ed
+       MAPrevResult -> stepResult False ed
        MAOpenFolder -> openBrowserWith True ed
        MACloseFolder -> closeFolderFlow ed
        MASave       -> save ed
@@ -2207,8 +2226,8 @@ runActionCore a ed0 =
        MAGoToDef    -> goToDefinition (edCursor ed) ed
        MAGoToLine   -> noEff (openGoTo ed)
        MAGoToBracket -> noEff (gotoBracket ed)
-       MANavBack    -> navSync (navBack ed)
-       MANavFwd     -> navSync (navFwd ed)
+       MANavBack    -> navSync (navBack navOrigin)
+       MANavFwd     -> navSync (navFwd navOrigin)
        MAToggleWordWrap    -> noEff (toggleWrap ed)
        MAToggleLineNumbers -> noEff (ensureVisible ed { edShowLineNumbers = not (edShowLineNumbers ed)
                                                       , edStatus = "" })
@@ -2265,11 +2284,10 @@ runActionCore a ed0 =
                                      else "Prose view: off (monospace)"
                       }
          in noEff (ensureVisible ed1)
-       MASwitchFile k ->
-         let target = case drop k (allOpenDocs ed) of
-               (d : _) -> pushNavIfFar (docPath d) (docCursorPos d) ed
-               []      -> ed
-         in ensureDirViewLoaded (switchToFile k target)
+       MASwitchFile k
+         | k >= 0, k < fileCount ed, k /= fileIndex ed - 1 ->
+             ensureDirViewLoaded (switchToFile k (pushNavHere navOrigin))
+         | otherwise -> noEff ed
        MARecentFile k -> case drop k (recentMenuPaths ed) of
                            (p : _) -> (pushNavIfFar (Just p) origin ed, [EffOpen p])
                            []      -> noEff ed
@@ -2278,8 +2296,8 @@ runActionCore a ed0 =
        MARestoreSession k -> case drop k (sessionMenuList ed) of
                                (s : _) -> (ed, [EffRestoreSession (sumFile s)])
                                []      -> noEff ed
-       MANextFile   -> ensureDirViewLoaded (nextFile ed)
-       MAPrevFile   -> ensureDirViewLoaded (prevFile ed)
+       MANextFile   -> cycleWindow 1 navOrigin
+       MAPrevFile   -> cycleWindow (-1) navOrigin
        MAAbout      -> noEff (openAbout ed)
        MAHelp       -> noEff (openHelp ed)
        MAManual     -> noEff (openManual ed)
@@ -2524,7 +2542,9 @@ update key ed0 =
       opened     = [ EffStatFile p | menuOpened, Just p <- [edPath ed'] ]
                      ++ [ EffListSessions | menuOpened
                                           , isFileMenu (msMenuIx (edMenu ed')) ]
-  in (ed', effs ++ opened)
+      result | menuOpened = ed' { edPickerOrigin = edFocus ed }
+             | otherwise = ed'
+  in (result, effs ++ opened)
   where fmapEd f (e, es) = (f e, es)
 
 -- | Record that the terminal reports buttonless mouse motion (?1003). Until
@@ -2651,7 +2671,27 @@ dispatchKey key ed
   -- too short for it: a click on one of its rows is the popup's)
   | KMouse me <- key, edFocus ed `elem` termKeyFoci, not (edMouseSelecting ed)
   , inTermPanel ed me, not (overCompletePopup me ed) = termMouse me ed
-dispatchKey key ed = case edFocus ed of
+dispatchKey key ed
+  | edFocus ed `elem` [FEdit,FSearch,FExplorer], isNothing (edComplete ed), isNothing (edQuickLook ed)
+  , isNothing (edInline ed), not (editDragging ed) =
+      case key of
+        KCtrlTab -> runAction MASwitcher ed
+        KCtrlShiftChar 'p' -> runAction MAPalette ed
+        KAltChar '.' -> cycleWindow 1 ed
+        KAltChar ',' -> cycleWindow (-1) ed
+        KAltChar c | c >= '1' && c <= '9' -> handleAlt c ed
+        KAltChar '0' -> runAction MALastFile ed
+        KFn 7 m | m == noMods -> runAction MAReturnResults ed
+        KFn 11 m | not (hasAlt m || hasCtrl m) -> runAction (if hasShift m then MAPrevResult else MANextResult) ed
+        KArrow DLeft m | hasAlt m && not (hasShift m) -> runAction MANavBack ed
+        KArrow DRight m | hasAlt m && not (hasShift m) -> runAction MANavFwd ed
+        KPageUp m | hasCtrl m -> runAction MAPrevFile ed
+        KPageDown m | hasCtrl m -> runAction MANextFile ed
+        _ -> dispatchFocused key ed
+  | otherwise = dispatchFocused key ed
+
+dispatchFocused :: Key -> Editor -> (Editor, [Effect])
+dispatchFocused key ed = case edFocus ed of
   -- The terminal panel: the menu bar stays reachable (F10, and the mouse),
   -- a press elsewhere hands the keys back to whatever it lands on, the
   -- wheel scrolls what is under the pointer and leaves the keys here, and
@@ -2831,9 +2871,9 @@ editKey key ed = case key of
                                   (pushNavIfFar (edPath ed) (docEnd (edBuffer ed)) ed))
           | otherwise -> noEff (moveHoriz (hasShift m) (\e -> lineEnd (edCursor e) (edBuffer e)) ed)
 
-  KPageUp   m | hasCtrl m -> ensureDirViewLoaded (prevFile ed)
+  KPageUp   m | hasCtrl m -> runAction MAPrevFile ed
               | otherwise -> noEff (moveVert (hasShift m) (negate (pageSize ed)) ed)
-  KPageDown m | hasCtrl m -> ensureDirViewLoaded (nextFile ed)
+  KPageDown m | hasCtrl m -> runAction MANextFile ed
               | otherwise -> noEff (moveVert (hasShift m) (pageSize ed) ed)
 
   KDelete m | hasCtrl m -> noEff (deleteWordRight ed)      -- Ctrl+Delete: delete word forward
@@ -2902,8 +2942,8 @@ handleAlt c ed = case c of
   -- Alt+Shift+S as ESC S, and 'Input.otherKey' maps kitty's the same way)
   'S' | isJust (edDirView ed) -> runAction MAFolderSortReverse ed
   'j' -> runAction MAJoinLines ed
-  '.' -> ensureDirViewLoaded (nextFile ed)
-  ',' -> ensureDirViewLoaded (prevFile ed)
+  '.' -> runAction MANextFile ed
+  ',' -> runAction MAPrevFile ed
   '\DEL' -> noEff (deleteWordLeft ed)
   -- Route through the menu action so the switch lands in the navigation history.
   d | d >= '1' && d <= '9' -> runAction (MASwitchFile (fromEnum d - fromEnum '1')) ed
@@ -2986,14 +3026,14 @@ enterMenu ed = ed { edFocus = FMenu
 handleMenuKey :: Key -> Editor -> (Editor, [Effect])
 handleMenuKey key ed =
   let ms = edMenu ed in case key of
-    KEsc            -> noEff (leaveMenu ed)
+    KEsc            -> noEff (closeQuickOpen ed { edMenu = closedMenu })
     KArrow DLeft _  -> noEff (menuLeft ed)
     KArrow DRight _ -> noEff (menuRight ed)
     KArrow DUp _    -> noEff (menuUp ed)
     KArrow DDown _  -> noEff (menuDown ed)
     KHome _         -> noEff ed { edMenu = ms { msItemIx = firstSelectable (entriesFor ed (msMenuIx ms)), msOpen = True } }
     KEnter          -> menuActivate ed
-    KFn 10 _        -> noEff (leaveMenu ed)
+    KFn 10 _        -> handleMenuKey KEsc ed
     KMouse me       -> handleMenuMouse me ed
     KAltChar c      -> handleAlt c ed
     -- Keyboard shortcuts shown in the menus keep working while a menu is open.
@@ -4336,13 +4376,16 @@ renamePaths old new ed = ed
   , edBefore = map rewDoc (edBefore ed)
   , edAfter = map rewDoc (edAfter ed)
   , edRecent = [ e { rePath = rew (rePath e) } | e <- edRecent ed ]
+  , edWindowTrail = fmap (\(p,i) -> (fmap rew p,i)) (edWindowTrail ed)
   , edNavBack = fmap rewStop (edNavBack ed)
   , edNavFwd  = fmap rewStop (edNavFwd ed)
   , edDirView = fmap (DV.dvRetarget old new) (edDirView ed)
   , edFileClip = fmap (FO.clipRename old new) (edFileClip ed)
   }
   where
-    rewStop st = st { nsPath = fmap rew (nsPath st)
+    rewContext (NavContext ident rev t l a (NavExplorer p)) = NavContext ident rev t l a (NavExplorer (rew p))
+    rewContext ctx = ctx
+    rewStop st = st { nsContext = fmap rewContext (nsContext st), nsPath = fmap rew (nsPath st)
                     , nsDir = fmap (\nd -> nd { ndFolder = rew (ndFolder nd), ndSel = fmap rew (ndSel nd) }) (nsDir st) }
     rew p | p == old = new
           | (old ++ "/") `isPrefixOf` p = new ++ drop (length old) p
@@ -6599,9 +6642,35 @@ moveToRow r ss = case findIndex (== r) (S.resultRows ss) of
   Just k  -> S.setCursorResultRow k ss
   Nothing -> ss
 
+-- Return to the retained list without re-seeding Find from a selection.
+resumeResults :: Editor -> (Editor, [Effect])
+resumeResults ed = case edSearch ed of
+  Just ss | ssTotal ss > 0 ->
+    noEff ed { edFocus = FSearch, edSearchMode = True, edStatus = ""
+             , edSearch = Just (S.scrollInto (searchResultsHeight ss ed) ss) }
+  _ -> openSearchPanel False ed
+
+-- Walk the visible match rows (respect collapsed groups), wrapping once.
+stepResult :: Bool -> Editor -> (Editor, [Effect])
+stepResult forward ed = case edSearch ed of
+  Just ss | S.staleResults ss -> resumeResults ed
+  Just ss ->
+    let hits = [i | (i, SRMatch _ _) <- zip [0..] (S.resultRows ss)]
+        ordered = if forward then hits else reverse hits
+        after i = maybe True (\k -> if forward then i > k else i < k) (S.cursorRowInResults ss)
+    in case filter after ordered ++ ordered of
+         [] -> noEff ed { edStatus = "No visible workspace matches" }
+         i:_ -> searchActivate ed (S.scrollInto (searchResultsHeight ss ed) (S.setCursorResultRow i ss))
+  _ -> resumeResults ed
+
 -- Enter/Space on a result row: toggle a file, or open a match.
 searchActivate :: Editor -> SearchState -> (Editor, [Effect])
-searchActivate ed ss = case S.selectedRow ss of
+searchActivate original ss
+  | S.staleResults ss = resumeResults original
+  | otherwise = activateResult (original { edSearch = Just ss }) ss
+
+activateResult :: Editor -> SearchState -> (Editor, [Effect])
+activateResult ed ss = case S.selectedRow ss of
   Just (SRFile fi) -> noEff ed { edSearch = Just (S.clampCursor (S.toggleFileCollapsed fi ss)) }
   Just (SRMatch fi mi) ->
     case Seq.lookup fi (ssResults ss) of
@@ -6988,7 +7057,8 @@ handleCsvNav key v ed = case key of
   KCtrlChar 'x' -> (csvMod (Csv.clearSelCells v) ed, [EffCopy (Csv.copyText v)])
   KCtrlChar 'v' -> (csvPut v ed, [EffPaste])
   -- Shift+nav grows a rectangular selection; plain/ctrl nav collapses it.
-  KArrow d m | hasAlt m  -> noEff (csvStruct d (Csv.clearSel v) ed)
+  KArrow d m | hasAlt m, d `elem` [DLeft,DRight], not (hasShift m) -> handleEditKey key ed
+             | hasAlt m  -> noEff (csvStruct d (Csv.clearSel v) ed)
              | hasCtrl m -> noEff (nav m (csvJump d))
              | otherwise -> noEff (nav m (Csv.moveCursor d))
   KTab          -> noEff (csvPut (Csv.clearSel (Csv.nextCellTab False v)) ed)
@@ -7168,6 +7238,49 @@ csvColAtX v gut x =
 ------------------------------------------------------------------------------
 -- Quick open (Ctrl+P / File ▸ Go to File…)
 
+cycleWindow :: Int -> Editor -> (Editor, [Effect])
+cycleWindow delta ed
+  | fileCount ed <= 1 = noEff ed { edStatus = "No other open files" }
+  | otherwise = runAction (MASwitchFile ((fileIndex ed - 1 + delta) `mod` fileCount ed)) ed
+
+-- The direct toggle normally needs just one lookup. Avoid building
+-- labels and sorting every other document to retrieve a single index.
+lastWindow :: Editor -> Maybe Int
+lastWindow ed =
+  let docs = otherWindows ed
+      lookupKey key = fst <$> find (\(_,d) -> windowKey (docPath d) (docDocId d) == key) docs
+  in case mapMaybe lookupKey (toList (edWindowTrail ed)) of
+       i:_ -> Just i
+       [] -> fst <$> listToMaybe docs
+
+otherWindows :: Editor -> [(Int,Document)]
+otherWindows ed =
+  let !active = fileIndex ed - 1
+  in [(i,d) | (i,d) <- zip [0..] (allOpenDocs ed), i /= active]
+
+switchRows :: Editor -> [(Text, MenuAction)]
+switchRows ed =
+  let trail = toList (edWindowTrail ed)
+      order (_,d) = fromMaybe maxNavStops (findIndex (== windowKey (docPath d) (docDocId d)) trail)
+      docs = otherWindows ed
+      icon d | isJust (docDirView d) = "▸ "
+             | isJust (docCsv d) = "▦ "
+             | isJust (docImage d) = "◩ "
+             | isJust (docPdf d) || isJust (docRtf d) = "¶ "
+             | otherwise = "≡ "
+      parent d = maybe (maybe "" (takeDirectory . dvPath) (docDirView d)) takeDirectory (docPath d)
+      label i d = T.pack ((if docModified d then "● " else "  ") ++ icon d ++ docName d
+                      ++ "  " ++ parent d ++ "  #" ++ show (i+1))
+  in [(label i d, MASwitchFile i) | (i,d) <- sortBy (comparing order) docs]
+
+openSwitcher :: Editor -> (Editor, [Effect])
+openSwitcher ed = case switchRows ed of
+  [] -> noEff ed { edStatus = "No other open files" }
+  rows ->
+    let qo = Q.newQuickOpen (-2) "" [] rows
+    in noEff ed { edQuickOpen = Just (Q.qoRescore qo { qoWindows = True, qoRunning = False })
+                , edFocus = FQuickOpen, edMenu = closedMenu, edStatus = "" }
+
 -- | Open (or toggle away) the fuzzy go-to-file picker over the workspace.
 openQuickOpen :: Editor -> (Editor, [Effect])
 openQuickOpen ed
@@ -7175,7 +7288,7 @@ openQuickOpen ed
   | otherwise =
       let gen = edQuickGen ed + 1
           root = guessRoot ed
-      in ( (leaveMenu ed) { edQuickGen = gen
+      in ( ed { edQuickGen = gen
                           , edQuickOpen = Just (Q.newQuickOpen gen root [] (paletteCommands ed))
                           , edFocus = FQuickOpen, edMenu = closedMenu, edStatus = "" }
          , [EffQuickOpen gen root] )
@@ -7184,9 +7297,9 @@ openQuickOpen ed
 -- @>@ prefix, so it starts in command mode.
 openPalette :: Editor -> (Editor, [Effect])
 openPalette ed =
-  let (ed1, effs) = openQuickOpen ed
-  in ( ed1 { edQuickOpen = fmap (Q.qoEditField (S.fieldInsert '>')) (edQuickOpen ed1) }
-     , effs )
+  let qo = Q.newQuickOpen (-1) (guessRoot ed) [] (paletteCommands ed)
+  in noEff ed { edQuickOpen = Just (Q.qoEditField (S.fieldInsert '>') qo { qoRunning = False })
+              , edFocus = FQuickOpen, edMenu = closedMenu, edStatus = "" }
 
 -- | Every command reachable from the menus, as searchable palette rows:
 -- "Menu: Item (accel)". Built from 'entriesFor', so context pruning and the
@@ -7223,8 +7336,15 @@ handleQuickOpenKey key ed = case edQuickOpen ed of
   Just qo ->
     let vh = quickOpenViewH ed
         put q = noEff ed { edQuickOpen = Just q }
-        edit f = put (Q.qoEditField f qo)
+        edit f =
+          let next = Q.qoEditField f qo
+              gen = edQuickGen ed + 1
+          in if qoGen qo == -1 && not (Q.qoCommandMode next)
+             then (ed { edQuickGen = gen, edQuickOpen = Just next { qoRunning = True, qoGen = gen } }
+                  , [EffQuickOpen gen (qoRoot qo)])
+             else put next
     in case key of
+      KCtrlTab | qoWindows qo -> put (Q.qoSelTo ((qoSel qo + 1) `mod` max 1 (length (qoMatches qo))) vh qo)
       KEsc            -> noEff (closeQuickOpen ed)
       KCtrlChar 'p'   -> noEff (closeQuickOpen ed)          -- Ctrl+P toggles
       KEnter          -> quickOpenPick qo ed

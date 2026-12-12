@@ -112,6 +112,7 @@ data Key
   | KEnter
   | KModEnter            -- ^ Enter with a modifier (Ctrl/Shift/Alt): a newline, and a literal newline inside a CSV cell.
   | KTab
+  | KCtrlTab             -- ^ Distinct only with modified-key reporting.
   | KBackTab              -- ^ Shift+Tab.
   | KBackspace
   | KEsc

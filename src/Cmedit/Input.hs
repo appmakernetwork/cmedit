@@ -420,6 +420,7 @@ otherKey code m
     modified = hasShift m || hasCtrl m || hasAlt m
     go c
       | c == 13 || c == 10                       = if modified then KModEnter else KEnter
+      | c == 9 && hasCtrl m && not (hasShift m || hasAlt m) = KCtrlTab
       | c == 9                                   = if hasShift m then KBackTab else KTab
       | c == 27                                  = KEsc
       | c == 8 || c == 127                       = if hasAlt m then KAltChar '\DEL' else KBackspace

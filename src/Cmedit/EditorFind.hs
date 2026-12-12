@@ -849,14 +849,14 @@ runSearch ed = case edSearch ed of
   Just ss
     | T.null (sfText (ssFind ss)) ->
         noEff ed { edSearch = Just ss { ssResults = Seq.empty, ssTotal = 0, ssRunning = False
-                                      , ssSearched = True, ssMessage = "Type a search term" } }
+                                      , ssGen = ssGen ss + 1, ssSnapshot = Nothing, ssSearched = True, ssMessage = "Type a search term" } }
     -- Reject a bad regular expression up front (don't start the walk).
     | ssRegex ss, Left err <- Rx.compile (not (ssCase ss)) (sfText (ssFind ss)) ->
         noEff ed { edSearch = Just ss { ssResults = Seq.empty, ssTotal = 0, ssRunning = False
-                                      , ssSearched = True, ssMessage = T.pack ("Invalid regex: " ++ err) } }
+                                      , ssGen = ssGen ss + 1, ssSnapshot = Nothing, ssSearched = True, ssMessage = T.pack ("Invalid regex: " ++ err) } }
     | otherwise ->
         let gen = ssGen ss + 1
-            ss1 = ss { ssGen = gen, ssRunning = True, ssResults = Seq.empty, ssTotal = 0, ssScanned = 0
+            ss1 = ss { ssSnapshot = (Just $! S.searchSignature ss), ssGen = gen, ssRunning = True, ssResults = Seq.empty, ssTotal = 0, ssScanned = 0
                      , ssTruncated = False, ssMessage = "", ssSearched = True
                      , ssTop = 0, ssCursor = 0, ssSpin = 0, ssLeft = 0 }
             req = buildSearchReq gen ss1 ed
@@ -875,7 +875,7 @@ searchOpenDocs root req ed =
     Left _  -> []
     Right m ->
       [ S.plainResult p ms False trunc
-      | d <- allOpenDocs (syncCsvToBuffer ed)
+      | d <- allOpenDocs ed
       , Just p <- [docPath d]
       , Just rel <- [relativeTo root p]
       , S.pathIncluded (sqInclude req) (sqExclude req) rel
@@ -886,7 +886,7 @@ searchOpenDocs root req ed =
 searchSeed :: Int -> FilePath -> [FileResult] -> Editor -> Editor
 searchSeed gen root results ed = case edSearch ed of
   Just ss | ssGen ss == gen ->
-    ed { edSearch = Just (S.clampCursor ss { ssRoot = root
+    ed { edSearch = Just (S.clampCursor ss { ssRoot = root, ssSnapshot = (Just $! S.searchSignature ss { ssRoot = root })
                                            , ssResults = Seq.fromList (sortBy (comparing frPath) results)
                                            , ssTotal = sum (map S.fileMatchCount results) }) }
   _ -> ed
@@ -948,6 +948,7 @@ replaceConfirmThreshold = 10
 -- A large sweep (more than 'replaceConfirmThreshold' files) asks first.
 runReplaceAll :: Editor -> (Editor, [Effect])
 runReplaceAll ed = case edSearch ed of
+  Just ss | S.staleResults ss || ssRunning ss -> noEff ed { edStatus = "Finish a fresh search before replacing" }
   Nothing -> noEff ed
   Just ss
     | null (S.replaceablePaths ss) ->
@@ -990,6 +991,7 @@ pluralIs n one many = if n == 1 then one else many
 -- than all at once — the terminal analogue of VS Code's per-file replace.
 runReplaceFile :: Editor -> (Editor, [Effect])
 runReplaceFile ed = case edSearch ed of
+  Just ss | S.staleResults ss || ssRunning ss -> noEff ed { edStatus = "Finish a fresh search before replacing" }
   Just ss -> case selectedResultResult ss of
     Just fr | not (S.replaceable fr) ->
       noEff ed { edSearch = Just ss { ssMessage =
@@ -1017,6 +1019,7 @@ maxStageReplaceFiles = 50
 
 doReplace :: [FilePath] -> Editor -> (Editor, [Effect])
 doReplace paths ed = case edSearch ed of
+  Just ss | S.staleResults ss || ssRunning ss -> noEff ed { edStatus = "Finish a fresh search before replacing" }
   Nothing -> noEff ed
   Just ss
     | T.null (sfText (ssFind ss)) -> noEff ed

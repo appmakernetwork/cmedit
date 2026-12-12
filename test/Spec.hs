@@ -6967,6 +6967,24 @@ main = do
         (maybe True (\ss -> length (ssResults ss) == 1)
           (edSearch (searchFileFound (gen1 - 1) fr1 edDoneS)))
 
+  let changed = fst (update (KChar 's') edDoneS)
+  check "changing a query blocks replacement of old paths"
+    (maybe False S.staleResults (edSearch changed) && null (snd (runReplaceAll changed)))
+  check "streaming results cannot be replaced mid-walk" (null (snd (runReplaceAll edGot)))
+  check "editing only replacement text keeps results valid"
+    (maybe False (\ss -> not (S.staleResults ss { ssReplace = S.mkField (T.pack "new") })) (edSearch edDoneS))
+
+  let panelPicker = fst (update (KCtrlChar 'p') edDoneS)
+      panelBack = fst (update KEsc panelPicker)
+  check "Escape from Quick Open restores the search panel"
+    (edFocus panelBack == FSearch && searchViewActive panelBack)
+  let onLine = edDoneS { edSearch = fmap (S.setCursorResultRow 1) (edSearch edDoneS) }
+      returned = fst (update (KFn 7 noMods) (fst (update KEsc onLine)))
+  check "F7 returns to the selected result"
+    (edFocus returned == FSearch && (edSearch returned >>= S.cursorRowInResults) == Just 1)
+  check "F11 wraps to the visible match"
+    (any (\case EffOpen "/proj/b.hs" -> True; _ -> False) (snd (update (KFn 11 noMods) returned)))
+
   -- Navigating results and opening a match jumps into the file.
   let edResults = edDoneS
       -- row 1 = the match under the file header (row 0 = the file header itself)
@@ -7124,6 +7142,19 @@ main = do
   let edCleanCsv = setLoaded "/proj/u.csv"
                      (LoadResult (fromText (T.pack "a,b\nc,d")) LF Utf8 True False Nothing) ed0
       edCleanTab = fst (update (KCtrlChar 'z') edCleanCsv)
+  let edited = foldl (\e k -> fst (update k e)) edCleanTab [KChar 'X', KEnter]
+      parked = fst (update (KCtrlChar 'n') edited)
+      (written, _) = savedAll [("/proj/u.csv", Just (mt 100))] parked
+      back = switchToFile 0 written
+  checkEq "parked CSV serialises the current grid"
+    [ getLine' 0 buf | (_,_,_,_,buf) <- modifiedDocsToSave parked ] [T.pack "X,b"]
+  check "workspace search uses the same parked grid"
+    (case startReq of
+      req:_ -> map frPath (searchOpenDocs "/proj" req { S.sqTerm = T.pack "X" } parked) == ["/proj/u.csv"]
+      _ -> False)
+  check "successful Save All resets the grid baseline and undo dirties it"
+    (not (edModified back) && fmap isModified (edCsv back) == Just False
+      && edModified (fst (update (KCtrlChar 'z') back)))
   check "a clean .csv in the table view is not modified"
         (not (edModified edCleanTab) && fmap isModified (edCsv edCleanTab) == Just False)
 
@@ -8132,6 +8163,16 @@ main = do
       (T.pack "docs/editing.md" `elem` [ p | (_, p, _) <- qoMatches qo3 ])
     checkEq "total counts all matches" (qoTotal qo3) 2   -- Editor.hs + editing.md
 
+    let paths = map T.pack ["long.txt","longer.txt"]
+        pinned = Q.qoSelTo 1 10 (Q.qoAddFiles paths (Q.newQuickOpen 1 "/" [] []))
+        shifted = Q.qoAddFiles [T.pack "x"] pinned
+    checkEq "streamed picker ranking preserves the selected path"
+      (take 1 [p | (_,p,_) <- drop (qoSel shifted) (qoMatches shifted)]) [last paths]
+    let query s = Q.qoEditField (const (S.mkField (T.pack s)))
+        many = Q.qoAddFiles [T.pack ("a" ++ show i) | i <- [1..500::Int]] (Q.newQuickOpen 1 "/" [] [])
+        narrow = query "a499" (query "a" many)
+    check "prefix narrowing includes candidates outside the first 256"
+      (qoTotal narrow == 1 && qoTotal (query "a" narrow) == 500)
     -- Editor wiring: Ctrl+P opens the picker and requests the walk; Enter
     -- opens the selection through EffOpen.
     let edW = (newEditor (24, 80) defaultConfig) { edPath = Just "/w/x.txt" }
@@ -8140,7 +8181,12 @@ main = do
     check "Ctrl+P requests the walk"
       (any (\case EffQuickOpen _ _ -> True; _ -> False) effsP)
     let gen = maybe 0 qoGen (edQuickOpen edP)
-        edSeeded = quickFilesFound gen (map T.pack ["a.txt", "b/c.hs"]) (quickOpenSeed gen "/w" edP)
+    check "closed picker cancels the running walk" (case snd (reconcileWalk gen edW) of
+      [EffStopQuick] -> True
+      _ -> False)
+    check "a capped picker reports truncation"
+      (maybe False qoTrunc (edQuickOpen (finishQuick gen True edP)))
+    let edSeeded = quickFilesFound gen (map T.pack ["a.txt", "b/c.hs"]) (quickOpenSeed gen "/w" edP)
         (edPicked, effs2) = update KEnter edSeeded
     check "Enter opens the top match"
       (any (\case EffOpen p -> p == "/w/a.txt"; _ -> False) effs2)
@@ -8186,6 +8232,21 @@ main = do
     let (edBack2, _) = update altL edSw
     checkEq "Alt+Left returns across files" (edPath edBack2) (Just "/w/other.txt")
 
+    let selected = edTwo { edSelAnchor = Just origin, edCursor = Pos 0 2 }
+        cycleBack = key altL (key (KAltChar '.') selected)
+    check "cycling and Back restore the selection"
+      (edPath cycleBack == edPath selected && edSelAnchor cycleBack == Just origin && edCursor cycleBack == Pos 0 2)
+    checkEq "last document follows the switch" (edPath (key (KAltChar '0') edSw)) (edPath edTwo)
+    let (picker, actions) = update KCtrlTab edSw
+    check "switcher needs no filesystem walk" (null actions && maybe False qoWindows (edQuickOpen picker))
+    checkEq "switcher Enter opens most recent" (edPath (key KEnter picker)) (edPath edTwo)
+    let grid = setLoadedNew "/w/test.csv" (loadFromBytes False Nothing (TE.encodeUtf8 (T.pack "a,b\nc,d"))) edTwo
+        placed = key (KArrow DDown noMods) grid
+        returnedGrid = key altL (key (KAltChar '1') placed)
+    check "Back restores the parked CSV cell" (fmap csvCurRow (edCsv returnedGrid) == Just 1)
+    check "Alt+Left cannot modify a table" (not (edModified (key altL grid)))
+    check "Alt+Shift+Left inserts a column" (edModified (key (KArrow DLeft (Mods True True False)) grid))
+
   -- Explorer file management ---------------------------------------------------------
   do
     let key k e = fst (update k e)
@@ -8194,6 +8255,10 @@ main = do
         ents = [("/w/adir", True, Nothing), ("/w/file.txt", False, Just 3)]
         edX = explorerStart "/w" ents (newEditor (24, 80) defaultConfig)
 
+    checkEq "Escape from the menu restores explorer focus"
+      (edFocus (key KEsc (key (KFn 10 noMods) edX))) FExplorer
+    checkEq "Escape from Quick Open restores explorer focus"
+      (edFocus (key KEsc (key (KCtrlChar 'p') edX))) FExplorer
     -- Insert on a selected directory prompts for a new entry inside it.
     let edNew = key (KInsert noMods) edX
     checkEq "new prompt opens" (dlgKind <$> edDialog edNew) (Just DKNewPath)
@@ -8242,7 +8307,7 @@ main = do
     let edDocs = (newEditor (24, 80) defaultConfig)
                    { edPath = Just "/w/adir/deep/a.hs"
                    , edRecent = [RecentEntry "/w/adir/deep/a.hs" 3 1, RecentEntry "/w/other" 0 0]
-                   , edNavBack = Seq.fromList [NavStop (Just "/w/adir/deep/a.hs") (Pos 1 0) Nothing] }
+                   , edNavBack = Seq.fromList [NavStop (Just "/w/adir/deep/a.hs") (Pos 1 0) Nothing Nothing] }
         edRw = renamePaths "/w/adir" "/w/bdir" edDocs
     checkEq "rename rewrites active path" (edPath edRw) (Just "/w/bdir/deep/a.hs")
     checkEq "rename rewrites recents"
@@ -8989,7 +9054,10 @@ main = do
     check "Enter runs the command" (edWordWrap edRun)
     check "palette closes after running" (edQuickOpen edRun == Nothing)
     -- Ctrl+Shift+P opens straight into command mode.
-    let (edCsp, _) = update (KCtrlShiftChar 'p') edP0
+    let (edCsp, commandEffects) = update (KCtrlShiftChar 'p') edP0
+    check "command palette does not walk" (null commandEffects)
+    check "switching to file mode starts the walk"
+      (any (\case EffQuickOpen {} -> True; _ -> False) (snd (update KBackspace edCsp)))
     check "Ctrl+Shift+P preseeds '>'"
       (maybe False Q.qoCommandMode (edQuickOpen edCsp))
     -- Deleting the '>' drops back to file mode.

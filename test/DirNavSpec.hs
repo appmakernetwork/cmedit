@@ -323,12 +323,12 @@ historyTests check = do
      in fmap (fmap ndFolder . nsDir) (Seq.lookup 0 (edNavBack e)) == Just (Just "/w/proj2")
         && fmap (fmap ndSel . nsDir) (Seq.lookup 0 (edNavBack e)) == Just (Just (Just "/w/proj2/main.hs")))
   check "dirnav: an untitled stop is not reached from a folder view"
-    (let e = withView { edNavBack = Seq.fromList [NavStop Nothing (Pos 3 0) Nothing] }
+    (let e = withView { edNavBack = Seq.fromList [NavStop Nothing (Pos 3 0) Nothing Nothing] }
          (e', _) = navBack e
      in edStatus e' == "No earlier location" && isJust (edDirView e'))
   check "dirnav: a folder stop's paths are its own (not views of the listing)"
     (case Seq.lookup 0 (edNavBack edIn) of
-       Just (NavStop Nothing _ (Just nd)) -> ndFolder nd == "/w/proj"
+       Just (NavStop Nothing _ _ (Just nd)) -> ndFolder nd == "/w/proj"
        _ -> False)
 
 ------------------------------------------------------------------------------
@@ -716,7 +716,7 @@ reviewTests check = do
       eSrc1 = dirViewLoaded "/w/proj/src" [] eSrc
       (eB, effsB) = navBack eSrc1
       (eSkip, effsSkip) = dirViewListFailed "/w/proj/docs" "Folder no longer exists: /w/proj/docs" eB
-      stopFolders q = [ ndFolder nd | NavStop _ _ (Just nd) <- foldr (:) [] q ]
+      stopFolders q = [ ndFolder nd | NavStop _ _ _ (Just nd) <- foldr (:) [] q ]
   check "dirnav: Back to a folder asks for its listing and remembers the visit"
     (lists effsB == ["/w/proj/docs"] && edNavVisit eB == Just (True, "/w/proj/docs"))
   check "dirnav: a folder gone meanwhile is skipped, with a message, and not recorded"
@@ -733,7 +733,7 @@ reviewTests check = do
     (let (e, effs) = dirViewListFailed "/w/proj/src" "Folder no longer exists: /w/proj/src" eSrc
      in folder e == "/w/proj/src" && null effs && "no longer exists" `T.isInfixOf` edStatus e)
   -- 8. the Back button and hint light only for a reachable stop
-  let deadOnly = withView { edNavBack = Seq.singleton (NavStop Nothing origin Nothing) }
+  let deadOnly = withView { edNavBack = Seq.singleton (NavStop Nothing origin Nothing Nothing) }
   check "dirnav: Back is not offered when no stop on the trail can be reached"
     (not (navCanBack deadOnly) && navCanBack eDocs
      && "Back" `notElem` map hintLabel (hintItems deadOnly) && "Back" `elem` map hintLabel (hintItems eDocs))

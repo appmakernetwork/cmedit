@@ -10,6 +10,10 @@
   on save (in `App`, before `saveFile`) and on toggling to text. The table
   has its own undo. New save paths go through `EffSaveTo` (already syncs);
   never read `edBuffer` directly for a CSV doc.
+- Save All, workspace search and recovery use `currentBuffer` for
+  each document. `savedBuffers` installs the exact snapshot written
+  and calls `Csv.markSaved` only for successful writes. Parking a grid
+  finishes its cell edit without serialising the table.
 - Build the grid from the buffer's *lines* (`mkCsvLines`/`csvParseLines`),
   never `mkCsvView (bufferToText …)` (clipboard/tests only): re-joining kept
   a second copy of the file alive. `csvParse` is a `T.split (== '\n')` in
@@ -20,7 +24,7 @@
   documents, Open Output, a read-only file) is read-only twice:
   `handleCsvKey` routes it to `handleCsvReadOnly`, which swallows every
   key that would write a cell (typing, Enter, Backspace/Delete, paste,
-  F2, Ctrl+X/V/Z/Y, Alt+arrows, Alt+Backspace) with "File is read-only"
+  F2, Ctrl+X/V/Z/Y, Alt+Up/Down, Alt+Shift+Left/Right, Alt+Backspace) with "File is read-only"
   and cancels a cell edit a double click opened; `csvReadOnlyDisabled`
   is pruned from the menus (`pruneEntries`) and refused in `runAction`.
   Its hint bar is its own set (`hintItems`: move, Tab, copy, find, Save

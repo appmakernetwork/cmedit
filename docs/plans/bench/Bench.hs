@@ -24,6 +24,7 @@ import Cmedit.ConfigFile (Config(..), defaultConfig, ThemeName(..))
 import qualified Data.ByteString as BS
 import qualified Cmedit.Csv as Csv
 import qualified Cmedit.Search as S
+import qualified Cmedit.QuickOpen as Q
 import qualified Cmedit.Browser as Br
 import qualified Cmedit.Gfx as Gfx
 import Cmedit.Input (ByteSource(..), nextKey)
@@ -792,6 +793,21 @@ benchImage path = do
       let im2 = Img.scaleRGBA img (0, 0, Img.imgW img, Img.imgH img) 800 600
       BS.length im2 `seq` pure ()
 
+-- Rank from the same full corpus each time. Force the visible highlights
+-- separately from the walk so a faster result never means deferred work.
+benchQuick :: IO ()
+benchQuick = do
+  let paths = [ T.pack ("src/component" ++ show (i `mod` 97) ++ "/EditorPanel" ++ show i ++ ".hs")
+              | i <- [1..Q.maxQuickFiles] ]
+      picker = Q.qoAddFiles paths (Q.newQuickOpen 1 "/" [] [])
+  print (Q.qoTotal picker)
+  forM_ ["e","ed","edi","edit","editor","zz"] $ \q -> do
+    performMajorGC
+    timed q $ do
+      let result = Q.qoEditField (const (S.mkField (T.pack q))) picker
+          visible = sum [length ps | (_,_,ps) <- take 20 (Q.qoMatches result)]
+      (visible + Q.qoTotal result) `seq` pure ()
+
 -- Search: literal vs regex matching throughput over a big text.
 benchSearch :: FilePath -> IO ()
 benchSearch path = do
@@ -879,6 +895,7 @@ main = do
     ["csvlive", f, how] -> benchCsvLive f how
     ["paste"]   -> benchPastes >> benchKeys 200000
     ["image", f] -> benchImage f
+    ["quick"] -> benchQuick
     ["search", f] -> benchSearch f
     ["explorer"] -> benchExplorer
     ["gfx", f]  -> benchGfx f

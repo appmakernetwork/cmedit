@@ -191,6 +191,7 @@ kittyTests check = do
         , ("1: alt-e-acute", k 1, KAltChar '\xe9', Just "\ESC[233;3u")
         , ("1: alt-backspace", k 1, KAltChar '\DEL', Just "\ESC[127;3u")
         , ("1: ESC + C0 is ctrl+alt", k 1, KAltChar '\x1c', Just "\ESC[92;7u")
+        , ("1: ctrl-tab", k 1, KCtrlTab, Just "\ESC[9;5u")
         , ("1: shift-tab", k 1, KBackTab, Just "\ESC[9;2u")
         , ("1: mod-enter", k 1, KModEnter, Just "\ESC[13;2u")
         , ("1: esc", k 1, KEsc, Just "\ESC[27u")

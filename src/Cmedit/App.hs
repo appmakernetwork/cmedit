@@ -1815,7 +1815,7 @@ data SearchMsg
   | SMDefFile  !Int !FileResult   -- ^ def-gen, one file's definition sites.
   | SMDefDone  !Int               -- ^ def-gen, the definition scan finished.
   | SMQuickFiles !Int ![FilePath] -- ^ quick-gen, a batch of workspace-relative file paths.
-  | SMQuickDone  !Int             -- ^ quick-gen, the quick-open walk finished.
+  | SMQuickDone  !Int !Bool             -- ^ quick-gen, the quick-open walk finished.
   | SMLint       !Int !FilePath ![Diag]  -- ^ lint-gen, one file's diagnostics (empty list clears old squiggles).
   | SMLintAvail  !LintAvail       -- ^ detected linter availability (from the startup / on-demand probe).
   | SMSvgParsed  !SvgWant !Int !Bool !(Either String (Scene, SceneSize, [String]))
@@ -2008,7 +2008,14 @@ eventLoop editorRef prevRef titleRef q drv _src = do
      loop pollT mlint mjour midle = do
       -- While a file is loading or a search is running, arm a timer so the
       -- spinner animates; otherwise block purely on input / load / search results.
-      ed0 <- readIORef editorRef
+      beforeWalk <- readIORef editorRef
+      owner <- readTVarIO (drvQuickGen drv)
+      ed0 <- case reconcileWalk owner beforeWalk of
+        (_, []) -> pure beforeWalk
+        (next, effects) -> do
+          ready <- performEffects drv effects next
+          writeIORef editorRef ready
+          pure ready
       -- Animate only when something is visibly moving: a file load spinner, a
       -- running search whose panel is on screen, or the About-box wordmark
       -- (which ticks faster, and stops re-arming once it has settled).
@@ -2397,7 +2404,7 @@ eventLoop editorRef prevRef titleRef q drv _src = do
       SMDefFile gen fr  -> modifyIORef' editorRef (defFound gen fr)
       SMDefDone gen     -> modifyIORef' editorRef (defDone gen)
       SMQuickFiles gen ps -> modifyIORef' editorRef (quickFilesFound gen (map T.pack ps))
-      SMQuickDone gen   -> modifyIORef' editorRef (quickDone gen)
+      SMQuickDone gen capped -> modifyIORef' editorRef (finishQuick gen capped)
       -- Staged Replace All: apply the replacement to each file that was read,
       -- then reveal the now-dirty documents in the explorer.
       SMStaged req loaded -> do
@@ -4080,6 +4087,10 @@ perform drv eff ed = case eff of
 
   -- Start a quick-open walk: canonicalise the root, seed the recents-first
   -- ordering, then stream the tree's files back in batches.
+  EffStopQuick -> do
+    atomically (writeTVar (drvQuickGen drv) 0)
+    cancelJob drv JQuickOpen
+    pure ed
   EffQuickOpen gen root -> do
     canonRoot <- canonicalizeSafe root
     atomically (writeTVar (drvQuickGen drv) gen)
@@ -4128,10 +4139,13 @@ perform drv eff ed = case eff of
     let edFixed = applySaveFixupsAll ed
     results <- forM (modifiedDocsToSave edFixed) $ \(p, enc, le, fin, buf) -> do
       r <- saveFile p enc le fin buf
-      pure (p, either (const Nothing) snd r)   -- (path, Just mtime) on success, Nothing on error
-    let (edSaved, effs) = savedAll [ (p, mt) | (p, mt) <- results, isJust mt ] edFixed
-        (edRerun, effs2) = if any (isJust . snd) results then rerunOnSave edSaved else (edSaved, [])
-    performEffects drv (effs ++ effs2) edRerun   -- effs includes EffLintNow
+      pure (p, fmap (\(_, mt) -> (mt, buf)) r)
+    let ok = [ (p, snap) | (p, Right snap) <- results ]
+        (edSaved, effs) = savedBuffers ok edFixed
+        (edRerun, effs2) = if null ok then (edSaved, []) else rerunOnSave edSaved
+    case [ (p, err) | (p, Left err) <- results ] of
+      (p, err) : _ -> pure (setError ("Could not save " ++ p ++ ": " ++ err) edRerun)
+      [] -> performEffects drv (effs ++ effs2) edRerun   -- effs includes EffLintNow
 
   -- Write the user config file (from the Settings dialog), preserving the
   -- user's comments/layout. Any IO failure (e.g. a read-only config dir) turns
@@ -7366,7 +7380,8 @@ runQuickWalker q genRef gen root = do
   walk root
   flush
   ok <- alive
-  when ok $ atomically (writeTQueue q (SMQuickDone gen))
+  count <- readIORef countRef
+  when ok $ atomically (writeTQueue q (SMQuickDone gen (count >= Q.maxQuickFiles)))
 
 -- | What a tree scan needs: where to walk, what to skip, how to match a file's
 -- lines (per path, so the definition scan can pick a matcher by language), and

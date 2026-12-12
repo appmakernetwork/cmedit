@@ -12,7 +12,13 @@ Pure data and matching live in `Cmedit.Search`, `DocText`, `Definition`,
   dialogs render over it and return to `FSearch`; keys gated on
   `edFocus == FSearch`. Offset by `loContentLeft`.
 - `edSearch :: Maybe SearchState` is **global**, not per-document, and
-  survives hide/show.
+  survives hide/show. F7 restores the selected row. F11 and Shift+F11
+  walk visible matches, skipping collapsed groups and wrapping once.
+- `ssSnapshot` captures the root, query, include/exclude fields and flags
+  that produced the rows. The replacement field is independent. All replace
+  paths, including confirmation, reject running or mismatched searches.
+  Open-document search and Save All both use `currentBuffer` for parked
+  CSV tables. Only successful writes establish a new saved grid.
 - `Cmedit.Search` = fields, options, result tree (`FileResult`/`Match`, one
   `Match` per line), globs (`pathIncluded`/`dirPruned`, also the walker's
   pruning), row layout (`headerLines`/`resultRows`/`focusItems`) shared by
@@ -99,13 +105,21 @@ Pure data and matching live in `Cmedit.Search`, `DocText`, `Definition`,
 ## Quick Open (`Cmedit.QuickOpen`, `edQuickOpen`/`FQuickOpen`)
 - Ctrl+P over `guessRoot`. `fuzzyMatch`: case-insensitive subsequence,
   from path start AND anchored at basename; boundary/run/basename bonuses.
-- Full re-rank of `qoFiles` only on a query edit (`qoEditField` →
-  `qoRescore`); streamed batches are scored alone and merged
-  (`qoAddFiles`), so a big walk never re-scores everything per batch.
+- `qoFiles` caches each path's length and basename offset. Nonempty
+  queries retain 256 ranking keys and defer highlighting until display.
+  A prefix extension can reuse the complete set of matching candidates
+  when there are at most 4096. A streamed batch invalidates that subset.
+  Batch merging follows the selected path after deliberate movement.
+- Ctrl+Tab and the command palette start without a walk. The former
+  lists open documents from `edWindowTrail`, a bounded history of
+  identities. Removing the command prefix starts file discovery.
+  Only the active picker or folder consumes the single walker.
+  `reconcileWalk` cancels unused jobs and restarts a displaced folder
+  query with a fresh generation when the user returns.
 - `EffQuickOpen` → `App.runQuickWalker` (search's pruning, no reads,
   ~400-path batches over `searchQ`, gen `drvQuickGen`) → `quickOpenSeed`
   (canonical root, recents first, active file excluded) /
-  `quickFilesFound` / `quickDone`.
+  `quickFilesFound` / `finishQuick` (including the file cap).
 - `quickOpenGeom` shared by `Render.drawQuickOpen` and hit-testing. Enter
   goes via `EffOpen` (open files switch; recents cursor-restore applies).
 - Activating a document (`setLoaded`/`restoreDoc`/`doNew`/`imageLoaded`)

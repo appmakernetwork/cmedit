@@ -120,7 +120,7 @@ module Cmedit.DirView
   , dvSearchSeed
   , dvSearchEdit
   , dvSearchFiles
-  , dvSearchDone
+  , dvSearchDone, dvSearchFinish
   , dvSearchClose
   , dvSearchPrune
   , searchHint
@@ -1000,14 +1000,21 @@ dvSearchFiles gen paths dv = case dvSearch dv of
          else let dv1 = dv { dvSearch = Just ds', dvSeq = dvSeq dv + 1 }
                   !n = dvShownCount dv1
                   !sel' = if dsFocus ds then 0 else max 0 (min (max 0 (n - 1)) (dvSel dv))
-              in normalizeMarks dv1 { dvSel = sel' }
+                  pinned = case dvSelected dv of
+                    Just e | not (dsFocus ds) -> dvSelectPath (dePath e) fallback
+                    _ -> fallback
+                  fallback = dv1 { dvSel = sel' }
+              in normalizeMarks pinned
   _ -> dv
 
 -- | The walk for generation @gen@ finished (with its canonical root).
 dvSearchDone :: Int -> DirView -> DirView
-dvSearchDone gen dv = case dvSearch dv of
+dvSearchDone gen = dvSearchFinish gen False
+
+dvSearchFinish :: Int -> Bool -> DirView -> DirView
+dvSearchFinish gen capped dv = case dvSearch dv of
   Just ds | qoGen (dsQO ds) == gen ->
-    let !qo' = (dsQO ds) { qoRunning = False }
+    let !qo' = (dsQO ds) { qoRunning = False, qoTrunc = capped || qoTrunc (dsQO ds) }
         !ds' = ds { dsQO = qo' }
     in dv { dvSearch = Just ds' }
   _ -> dv

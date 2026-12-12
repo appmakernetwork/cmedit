@@ -583,7 +583,7 @@ guiEventToKey (cw, ch) = \case
          0x110001 -> Just (if sh || al || ct then KModEnter else KEnter)
          0x110002 -> Just KEsc
          0x110003 -> Just (if ct then KCtrlChar 'h' else KBackspace)
-         0x110004 -> Just (if sh then KBackTab else KTab)
+         0x110004 -> Just (if sh then KBackTab else if ct && not al then KCtrlTab else KTab)
          0x110005 -> Just (KArrow DUp mods)
          0x110006 -> Just (KArrow DDown mods)
          0x110007 -> Just (KArrow DLeft mods)
