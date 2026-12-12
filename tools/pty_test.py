@@ -221,6 +221,28 @@ class EditorTest(unittest.TestCase):
         self.exit()
         self.assertEqual(canary.read_text(),"preserve")
 
+    def test_mixed_document_save_and_restore(self):
+        sheet=self.home/"items.csv"
+        self.file.write_bytes(b"\xef\xbb\xbfTesting the editor\r\nsecond line\r\n")
+        sheet.write_text("Name,Qty\nPencil,12\n")
+        self.start("--line-numbers",self.file.name,sheet.name,rows=40,cols=120)
+        self.expect("Testing the editor")
+        self.send(END+" — 完了".encode()+SAVE,"Saved")
+        self.send(b"\x1b.","Cell A1")
+        self.send(DOWN+b"\x1b[C17"+SAVE,"Saved")
+        self.exit()
+        self.assertEqual(self.file.read_bytes(),
+                         b"\xef\xbb\xbfTesting the editor"+" — 完了".encode()+b"\r\nsecond line\r\n")
+        self.assertEqual(sheet.read_text(),"Name,Qty\nPencil,17\n")
+        # A restored table has a table-specific hint bar.
+        self.s=Session(str(self.home),["--restore"],40,120)
+        self.addCleanup(self.s.close)
+        self.expect("Pencil")
+        self.expect("17")
+        self.send(b"\x1b,","Testing the editor — 完了")
+        self.exit()
+        self.assertFalse(list((self.home/".cache/cmedit-rs/journal").glob("*.cmj")))
+
     def test_signal_restores_terminal(self):
         s=self.start()
         os.kill(s.pid, signal.SIGTERM)
