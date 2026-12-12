@@ -135,6 +135,9 @@ fn draw_text(e: &Editor, l: Layout, s: &mut Screen, cache: &mut Highlight) {
         }
         let (start, mut x) = if !v.wrap && d.buffer.simple() {
             (offset.min(end), offset.min(end))
+        } else if !v.wrap && offset >= 1024 && end >= 1024 {
+            let col = d.column(i, offset, v.tab).saturating_sub(1);
+            (col, d.display(Pos::new(i, col), v.tab))
         } else {
             (start, if v.wrap { offset } else { 0 })
         };

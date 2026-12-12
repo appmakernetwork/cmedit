@@ -168,6 +168,18 @@ class EditorTest(unittest.TestCase):
         self.exit(QUIT+b"\t\r")
         self.assertIn("fn old",p.read_text())
 
+    def test_giant_wrapped_unicode_line(self):
+        body=("abcdefghijk\t中 λ   "*120000)+"FINAL"
+        self.file.write_text(body)
+        self.start("--wrap","--no-journal",self.file)
+        self.expect("abcdefghijk")
+        self.send(CTRL_END, "FINAL")
+        self.send(b"xy"+SAVE,"Saved")
+        self.assertEqual(self.file.read_text(),body+"xy")
+        self.send(b"\x1b[1;5H","Col 1 ")
+        self.expect("abcdefghijk")
+        self.exit()
+
     def test_signal_restores_terminal(self):
         s=self.start()
         os.kill(s.pid, signal.SIGTERM)

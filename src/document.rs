@@ -1,9 +1,8 @@
 //! Everything that belongs to one open text document, including its viewport.
 use crate::{
-    buffer::{Buffer, Pos},
+    buffer::{Buffer, Pos, WrapQuery},
     config::Config,
     input::{Mods, Nav},
-    width,
 };
 use std::{
     collections::{BTreeSet, VecDeque},
@@ -305,35 +304,16 @@ impl Document {
         self.last = Edit::None;
     }
     pub fn display(&self, p: Pos, tab: usize) -> usize {
-        if self.buffer.simple() {
-            return p.col.min(self.buffer.len(p.line));
-        }
-        self.buffer
-            .chars_from(Pos::start(p.line))
-            .take(p.col)
-            .fold(0, |d, c| d + width::advance(tab, d, c))
+        self.buffer.display(p, tab)
     }
     pub fn column(&self, line: usize, target: usize, tab: usize) -> usize {
-        if self.buffer.simple() {
-            return target.min(self.buffer.len(line));
-        }
-        let mut d = 0;
-        self.buffer
-            .chars_from(Pos::start(line))
-            .take_while(|&c| {
-                d += width::advance(tab, d, c);
-                d <= target
-            })
-            .count()
-    }
-    pub fn segments(&self, line: usize, v: Viewport) -> Vec<(usize, usize)> {
-        width::wrap(&self.buffer.line(line), v.width, v.tab)
+        self.buffer.column(line, target, tab)
     }
     pub fn row_at(&self, p: Pos, v: Viewport) -> Row {
         let segment = if v.wrap {
-            let segs = self.segments(p.line, v);
-            segs.partition_point(|&(_, end)| end <= p.col)
-                .min(segs.len() - 1)
+            self.buffer
+                .wrapped(p.line, v.tab, v.width, WrapQuery::Column(p.col))
+                .index
         } else {
             0
         };
@@ -346,8 +326,10 @@ impl Document {
         if !v.wrap {
             return (0, self.buffer.len(r.line));
         }
-        let segs = self.segments(r.line, v);
-        segs[r.segment.min(segs.len() - 1)]
+        let span = self
+            .buffer
+            .wrapped(r.line, v.tab, v.width, WrapQuery::Row(r.segment));
+        (span.start, span.end)
     }
     pub fn step_row(&self, r: Row, delta: isize, v: Viewport) -> Row {
         if !v.wrap {
@@ -366,11 +348,11 @@ impl Document {
                     row.segment -= 1
                 } else if row.line > 0 {
                     row.line -= 1;
-                    row.segment = self.segments(row.line, v).len() - 1
+                    row.segment = self.row_at(self.buffer.eol(row.line), v).segment
                 } else {
                     break;
                 }
-            } else if row.segment + 1 < self.segments(row.line, v).len() {
+            } else if self.row_bounds(row, v).1 < self.buffer.len(row.line) {
                 row.segment += 1
             } else if row.line + 1 < self.buffer.lines() {
                 row.line += 1;
@@ -385,7 +367,9 @@ impl Document {
         if !v.wrap {
             return self.left;
         }
-        self.display(Pos::new(r.line, self.row_bounds(r, v).0), v.tab)
+        self.buffer
+            .wrapped(r.line, v.tab, v.width, WrapQuery::Row(r.segment))
+            .x
     }
     pub fn pos_in_row(&self, r: Row, x: usize, v: Viewport) -> Pos {
         let (a, b) = self.row_bounds(r, v);
@@ -433,9 +417,14 @@ impl Document {
                 self.top = row
             } else {
                 self.top.segment = self
-                    .top
-                    .segment
-                    .min(self.segments(self.top.line, v).len() - 1);
+                    .buffer
+                    .wrapped(
+                        self.top.line,
+                        v.tab,
+                        v.width,
+                        WrapQuery::Row(self.top.segment),
+                    )
+                    .index;
                 if self.top.line + v.height <= row.line
                     || self.step_row(self.top, v.height as isize - 1, v) < row
                 {

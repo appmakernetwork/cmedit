@@ -1,6 +1,8 @@
 //! Non-empty logical lines, with zero-based character positions. The optional
 //! final file terminator belongs to the document's file format, not its text.
+mod geometry;
 mod rope;
+pub(crate) use geometry::Query as WrapQuery;
 use rope::Rope;
 use std::borrow::Cow;
 
@@ -20,8 +22,14 @@ impl Pos {
     }
 }
 
-#[derive(Clone, Debug)]
-pub struct Buffer(Rope);
+#[derive(Debug)]
+pub struct Buffer(Rope, std::sync::Mutex<Option<Box<geometry::Cache>>>);
+
+impl Clone for Buffer {
+    fn clone(&self) -> Self {
+        Self(self.0.clone(), Default::default())
+    }
+}
 
 impl Default for Buffer {
     fn default() -> Self {
@@ -73,13 +81,13 @@ pub fn is_word(c: char) -> bool {
 impl Buffer {
     /// Internal text retains every newline. Use from_file for disk content.
     pub fn new(text: &str) -> Self {
-        Self(Rope::new(&normalize(text)))
+        Self(Rope::new(&normalize(text)), Default::default())
     }
     pub fn from_file(text: &str) -> (Self, bool) {
         let text = normalize(text);
         match text.strip_suffix('\n') {
-            Some(body) => (Self(Rope::new(body)), true),
-            None => (Self(Rope::new(&text)), false),
+            Some(body) => (Self(Rope::new(body), Default::default()), true),
+            None => (Self(Rope::new(&text), Default::default()), false),
         }
     }
 
@@ -166,6 +174,7 @@ impl Buffer {
         let start = a.min(b);
         let end = a.max(b);
         let text = normalize(text);
+        geometry::Cache::changed(self.1.get_mut().unwrap(), start);
         self.0.replace(self.byte(start), self.byte(end), &text);
         if let Some((_, last)) = text.rsplit_once('\n') {
             let count = text.as_bytes().iter().filter(|&&b| b == b'\n').count();
