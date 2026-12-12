@@ -496,6 +496,14 @@ encoders and `Image.decodeImage`.
   hover boxes (`shAbsBoxes`) whenever they are discarded (including a
   `wiped` full-picture re-place with unchanged cell bounds) so `P2=1`
   transparency never leaves ghost brush pixels on transparent pictures.
+- **Floating tools**. Tab toggles a session-wide palette. `toolsBox`
+  clamps its viewport-relative position. `paletteRows` supplies both hit
+  targets and the raster drawn by `ChromeGfx.renderTools`. The title bar
+  captures the mouse until release, and Esc restores the original position.
+  Buttons share `toolbarItemClick`. Kitty moves image 99998 above the brush
+  sprites. Sixel restores the old rectangle from `adrSixelScreen` and
+  repaints the cached panel after overlapping hover patches. The native
+  window uses its popup compositor. None of these layers enter an export.
 - **Toolbar**: `loToolRow` (one row under the menu bar, only while
   editing with room) pushes `loTextTop` down; `toolbarLayout`/`toolbarHit`
   are one pure layout for drawing and clicks (measured in cells), degrading

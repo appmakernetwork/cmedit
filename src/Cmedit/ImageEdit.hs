@@ -245,6 +245,7 @@ module Cmedit.ImageEdit
   , writableSource
     -- * Toolbar
   , TbItem(..)
+  , paletteRows, paletteWidth, paletteHeight
   , TbCell
   , CropBar(..)
   , cropBarOf
@@ -2769,6 +2770,21 @@ data TbItem
 -- | Not buttons: the toolbar's readouts and separators.
 tbInert :: TbItem -> Bool
 tbInert it = it `elem` [TbSep, TbSize, TbAngle, TbCropSize, TbCropLabel]
+
+-- Floating palette body, one row below its drag handle. Drawing and
+-- picking share the same column spans, including the custom colour well.
+paletteWidth, paletteHeight :: Int
+paletteWidth = 20
+paletteHeight = 10
+
+paletteRows :: AnnoPrefs -> [[(Int, Int, TbItem, String)]]
+paletteRows p =
+  [ [(0,10,TbTool a,T.unpack (toolFullName a)), (10,10,TbTool b,T.unpack (toolFullName b))]
+  | (a,b) <- [(TPen,TMarker),(TLine,TArrow),(TRect,TEllipse),(TText,TCounter),(TClone,THeal)] ] ++
+  [ [(0,4,TbSizeDown,"-"), (4,12,TbSize,"Size " ++ show (apSize p)), (16,4,TbSizeUp,"+")]
+  , [(2*i,2,TbSwatch c,"") | (i,c) <- zip [0..] palette] ++ [(16,4,TbCustom,"#")]
+  , [(0,10,TbFill,"Fill"), (10,10,TbCrop,"Crop")]
+  , [(0,10,TbUndo,"Undo"), (10,10,TbRedo,"Redo")] ]
 
 -- | A laid-out item: column (from the bar's left), width in cells, item,
 -- label, and the index of the label's mnemonic letter, if it has one.

@@ -23,6 +23,7 @@
 --   with bold matched prefix and selection pill)
 module Cmedit.ChromeGfx
   ( maxChromePixels
+  , renderTools
     -- * Specs (content-addressed cache keys)
   , ChromeKey(..)
   , MenuBarSlot(..)
@@ -64,6 +65,7 @@ import Foreign.Ptr (Ptr)
 
 import Cmedit.Browser (Browser(..), FileNode(..))
 import qualified Cmedit.Browser as Br
+import Cmedit.ConfigFile (ThemeName)
 import Cmedit.DirOverlay (termRGB)
 import Cmedit.Editor
   ( Complete(..), CtxEntry(..), CtxMenu(..), Editor(..), FileMark(..), Focus(..)
@@ -82,6 +84,7 @@ import Cmedit.FineFont
 import Cmedit.GlyphCache
   ( blitRgbaClipped, drawFilledCircleRGBA, drawRoundedRectRGBA, fillRGBA
   , fillRectRGBA, fitsPixelCap )
+import Cmedit.ImageEdit (AnnoPrefs(..), Rgb(..), TbItem(..), paletteRows, paletteWidth, paletteHeight, contrastOn)
 import Cmedit.Icons (IconKind(..), iconKindFor)
 import Cmedit.Menu (Menu(..), MenuEntry(..), MenuState(..), parseMnemonic)
 import Cmedit.Render (FileKind(..), Theme(..), diagStatusMsg, fileKind, fileKindStyle, isDarkTheme, themeFor)
@@ -1095,3 +1098,41 @@ drawDiamond dst !w !h !cx !cy !r col =
   mapM_ (\dy ->
     let !span = max 0 (r - abs dy)
     in fillRectRGBA dst w h (cx - span) (cy + dy) (2 * span + 1) 1 col) [-r .. r]
+
+-- | Opaque, so the same panel can sit over a photo on kitty and sixel.
+-- All labels and swatches are clipped to their actual mouse targets.
+renderTools :: ThemeName -> Int -> Int -> AnnoPrefs -> Maybe BS.ByteString
+renderTools tn cw ch p = do
+  f <- fineFont
+  let w = cw * paletteWidth
+      h = ch * paletteHeight
+      ppem = min (labelPpem ch) (cw * 2)
+      base = round (rowBaseline f ppem 0 (fromIntegral ch))
+      th = themeFor tn
+      colours = resolveThemeStyle th (termRGB (isDarkTheme tn) IM.empty Nothing)
+      (ink,bg0) = colours (thMenuBar th)
+      (onInk,accent) = colours (thMenuActive th)
+      border = blendRGB bg0 ink 32 100
+      headerBg = blendRGB bg0 ink 14 100
+      rgb (Rgb r g b) = (r,g,b)
+      swatch c = (rgb c, rgb (contrastOn c), if apColor p == c then "*" else "")
+      style it label = case it of
+        TbSwatch c -> swatch c
+        TbCustom | Just c <- apCustom p -> let (bg,fg,mark) = swatch c in (bg,fg,"#" ++ mark)
+        TbSep -> (headerBg,ink,label)
+        _ | it == TbTool (apTool p) || (it == TbFill && apFill p) -> (accent,onInk,label)
+          | otherwise -> (bg0,ink,label)
+      header = [(0,paletteWidth-3,TbSep,"Tools"),(paletteWidth-3,3,TbSep,"x")]
+      cells = [(x*cw,y*ch,n*cw,style it label) | (y,row) <- zip [0..] (header : paletteRows p)
+                                              , (x,n,it,label) <- row]
+      runs = [(y == 0,txt) | (_,y,_,(_,_,txt)) <- cells]
+  if cw <= 0 || ch <= 0 || not (fitsPixelCap maxChromePixels w h) then Nothing else
+    snd $ withFineStyledRuns Nothing ppem runs $ \fc placed ->
+      BI.unsafeCreate (w*h*4) $ \dst -> do
+        fillRGBA dst w h (Just border)
+        forM_ (zip cells placed) $ \((x,y,width,(bg,fg,_)),(pl,tw)) -> do
+          fillRectRGBA dst w h (x+1) (y+1) (width-2) (ch-2) bg
+          let tx = fromIntegral x + (fromIntegral width - tw) / 2
+          blitStyledRun dst w h x y (x+width) (y+ch) fc ppem tx (y+base) fg (y == 0) pl
+        -- Grip lines on the draggable part of the title bar.
+        forM_ [-2,1] $ \dy -> fillRectRGBA dst w h cw (ch `div` 2 + dy) (3*cw) 1 ink

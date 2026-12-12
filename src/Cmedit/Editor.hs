@@ -672,6 +672,7 @@ module Cmedit.Editor
   , imageOutCancelled
   , imageOutCancelLate
   , editCanvasLive
+  , toolsBox
   , editDragging
   , editSettle
   , saveAllDocs
@@ -772,7 +773,7 @@ import Cmedit.About (aboutCanvasH, aboutCanvasMinW, aboutTotalFrames)
 import Cmedit.Clipboard (CopyOutcome(..))
 import Cmedit.ImageEdit
   ( AnnoDoc(..), AnnoPrefs(..), Draft(..), Tool(..), TbItem(..), CropDraft(..), RetouchSrc(..), RetouchApplied(..)
-  , toolForKey, toolIsRetouch, toolHasBrush, palette, pickColor, cycleColor
+  , toolForKey, toolIsRetouch, toolHasBrush, paletteRows, paletteWidth, palette, pickColor, cycleColor
   , CropDrag(..), stepSize, colorName, rgbHex, parseHexColor, toolbarHit, maxTextChars, cropKey, cropBarOf
   , cropGrab, cropHandleTol, cropPending, annoTouch, annoTouchHover, canUndo, canRedo, nextUndoLabel, nextRedoLabel )
 import Cmedit.ImageCrop (Handle(..))
@@ -896,6 +897,11 @@ handleImageEditKey key idoc ed = case adDraft (idAnno idoc) of
     _ -> noEff ed
   _ -> case key of
     KMouse me -> handleImageEditMouse me idoc ed
+    KTab | not (editDragging ed) ->
+      let e = clearAnnoHover ed { edToolsVisible = not (edToolsVisible ed) }
+      in if edToolsVisible e && isNothing (toolsBox e)
+           then noEff ed { edStatus = "Tools need a larger image viewport" }
+           else noEff e
     KChar c | toLower c == cropKey -> noEff (cropBegin ed)
     KChar c | Just t <- toolForKey c -> pickTool t
     KChar 'g' -> noEff (armPickSource ed)
@@ -1134,7 +1140,11 @@ handleRetouchBusyMouse me idoc ed
 toolbarClick :: Int -> Editor -> (Editor, [Effect])
 toolbarClick x ed = case toolbarHit (loTextWidth (computeLayout ed)) p (activeAnno ed >>= cropBarOf) x of
   Nothing -> noEff ed
-  Just it -> case it of
+  Just it -> toolbarItemClick it ed
+  where p = edAnnoPrefs ed
+
+toolbarItemClick :: TbItem -> Editor -> (Editor, [Effect])
+toolbarItemClick it ed = case it of
     TbTool t   ->
       let ed2 = setAnnoPrefs p { apTool = t } ed1
           ed3 = if not (toolIsRetouch t) && maybe False adPickSrc (activeAnno ed2)
@@ -2470,11 +2480,29 @@ dispatchKey :: Key -> Editor -> (Editor, [Effect])
 -- Terminal focus reports are the driver's cue to refresh disk state; focus-out
 -- also clears any hovered image-edit brush outline so it does not stay frozen
 -- while the terminal is unfocused, without disturbing focus/menus/dialogs.
-dispatchKey (KFocus False) ed = termWindowFocus False (clearAnnoHover ed)
+dispatchKey (KFocus False) ed = termWindowFocus False (clearAnnoHover ed) { edToolsDrag = Nothing }
 dispatchKey (KFocus True)  ed = termWindowFocus True ed
 -- Terminal query replies are likewise consumed by the driver; if one slips
 -- through to the pure model it means nothing here.
 dispatchKey (KReply _) ed = noEff ed
+-- A grabbed title bar owns motion even over the hint bar or explorer.
+dispatchKey key ed
+  | Just ((dy,dx),origin) <- edToolsDrag ed =
+      let stop = ed { edToolsDrag = Nothing }
+          lo = computeLayout ed
+      in case key of
+        KEsc -> noEff stop { edToolsPos = origin }
+        KMouse me | mePressed me && not (meDrag me) && meButton me == MBLeft -> dispatchKey key stop
+                  | meButton me `elem` [MBWheelUp, MBWheelDown] -> noEff ed
+                  | otherwise ->
+                      let pos = (meRow me - loTextTop lo - dy, meCol me - loTextLeft lo - dx)
+                          moved = ed { edToolsPos = pos }
+                      in case toolsBox moved of
+                        Just (r,c,_,_) -> noEff moved
+                          { edToolsPos = (r - loTextTop lo,c - loTextLeft lo)
+                          , edToolsDrag = if meDrag me && meButton me == MBLeft then edToolsDrag ed else Nothing }
+                        Nothing -> noEff stop
+        _ -> dispatchKey key stop
 -- The explorer's right-click menu captures everything while it is up.
 dispatchKey key ed
   | Just cm <- edCtxMenu ed = handleCtxMenuKey key cm ed
@@ -2523,6 +2551,18 @@ dispatchKey key ed
   -- A pan drag over a picture owns the mouse until it ends, wherever the
   -- pointer goes (like the scroll-bar drag).
   | KMouse me <- key, Just at <- edPanDrag ed = noEff (panDragMove me at ed)
+  | KMouse me <- key, not (edScrollDrag ed || edHScrollDrag ed)
+  , Just (y,x) <- toolsAt ed (meRow me) (meCol me) =
+      let e = clearAnnoHover ed
+          click = meButton me == MBLeft && mePressed me && not (meDrag me)
+      in if isJust (edImageBusy ed) then noEff e else case () of
+        _ | click && y == 0 && x >= paletteWidth - 3 -> noEff e { edToolsVisible = False }
+          | click && y == 0 -> noEff e { edToolsDrag = Just ((y,x),edToolsPos e) }
+          | click, row : _ <- drop (y-1) (paletteRows (edAnnoPrefs e))
+          , it : _ <- [i | (c,w,i,_) <- row, x >= c, x < c+w] -> toolbarItemClick it e
+          | meButton me == MBWheelUp -> noEff (annoStepSize 1 e)
+          | meButton me == MBWheelDown -> noEff (annoStepSize (-1) e)
+          | otherwise -> noEff e
   | KMouse me <- key, edFocus ed == FEdit, panStarts me ed = noEff (beginPan me ed)
   | KMouse me <- key, edScrollDrag ed = noEff (scrollDragMove me ed)
 -- A horizontal scrollbar-thumb drag swallows mouse events until release too.

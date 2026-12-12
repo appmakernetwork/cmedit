@@ -58,7 +58,7 @@ import Cmedit.Image (Image(..), ImgMode(..), renderImage, renderImagePlaced, vie
 import Cmedit.ImageEdit
   ( AnnoDoc(..), AnnoPrefs(..), FontState(..), Draft(..), SaveFmt(..), Tool(..), BaseImg(..), CropDraft(..)
   , emptyAnnoDoc, defaultAnnoPrefs, annoTouchHover, annoPinned, annoBaseFixed, annoVisible, annosCmds, cropView
-  , renderLayers, compositeBS, fontOf, toolbarHit, cropBarOf, cropDragging )
+  , renderLayers, compositeBS, fontOf, paletteWidth, paletteHeight, toolbarHit, cropBarOf, cropDragging )
 import Cmedit.ImageCrop (Frame(..))
 import Cmedit.ImageEdit (StepLabel(..), RetouchSrc(..), UndoWork(..))
 import Cmedit.ImageRetouch (Brush(..), RetouchOp(..))
@@ -1231,6 +1231,9 @@ data Editor = Editor
   , edGfxCaps       :: !Bool             -- ^ The terminal supports a pixel-graphics protocol (kitty or sixel); the driver mirrors 'Cmedit.Caps.TermCaps' here so the renderer can suppress the half-block picture under a real placement.
   , edGfxKitty      :: !Bool             -- ^ Specifically the kitty graphics protocol (placements; animation may still be client-driven — see 'edGfxKittyAnim').
   , edGfxKittyAnim  :: !Bool             -- ^ The terminal also implements kitty's animation actions (whitelisted real kitty), so it loops an uploaded animation itself. Without this, kitty-protocol animations are stepped by the editor's tick as cheap placement swaps.
+  , edToolsVisible  :: !Bool
+  , edToolsPos      :: !(Int, Int) -- ^ Preferred row and column relative to the image viewport.
+  , edToolsDrag     :: !(Maybe ((Int, Int), (Int, Int))) -- ^ Grab offset and original position.
   , edAnnoPrefs     :: !AnnoPrefs        -- ^ Image edit mode's tool, colour and size (global, like a paint program's: they carry from picture to picture).
   , edAnnoFont      :: !FontState        -- ^ The face text annotations draw with: looked for by a driver job the first time image edit mode shows ('annoFontWanted'), installed by 'annoFontLoaded'.
   , edImageBusy     :: !(Maybe ImageBusy) -- ^ A picture write ('EffImageOut') is running: its request number and what the status bar says meanwhile. Input is held (Esc asks to cancel) until the driver's result for /that/ request ('imageOutDone' / 'imageCopied') or its confirmed cancel ('imageOutCancelled') clears it, so the document it writes cannot change under it.
@@ -1464,6 +1467,9 @@ newEditor size cfg = Editor
   , edGfxCaps       = False
   , edGfxKitty      = False
   , edGfxKittyAnim  = False
+  , edToolsVisible  = False
+  , edToolsPos      = (1, 1)
+  , edToolsDrag     = Nothing
   , edAnnoPrefs     = defaultAnnoPrefs
   , edAnnoFont      = FontUnknown
   , edImageBusy     = Nothing
@@ -2334,6 +2340,26 @@ editCanvasLive :: Editor -> Bool
 editCanvasLive ed = editingImage ed && edFocus ed == FEdit
   && isNothing (edDialog ed) && isNothing (edCtxMenu ed) && isNothing (edLoading ed)
 
+-- Keep the entire handle reachable after resizing or opening a sidebar.
+-- Bound the raster even for unreasonable terminal cell-size reports.
+toolsBox :: Editor -> Maybe (Int, Int, Int, Int)
+toolsBox ed
+  | edToolsVisible ed, editCanvasLive ed, not (cropping ed), imageOverlayWanted ed
+  , Just (cw,ch) <- edCellPx ed, cw > 0, ch > 0, cw <= 64, ch <= 80
+  , loTextWidth lo >= paletteWidth, loTextHeight lo >= paletteHeight =
+      Just (loTextTop lo + min (max 0 r) (loTextHeight lo - paletteHeight),
+            loTextLeft lo + min (max 0 c) (loTextWidth lo - paletteWidth),
+            paletteWidth, paletteHeight)
+  | otherwise = Nothing
+  where
+    lo = computeLayout ed
+    (r,c) = edToolsPos ed
+
+toolsAt :: Editor -> Int -> Int -> Maybe (Int, Int)
+toolsAt ed row col
+  | Just (r,c,w,h) <- toolsBox ed, row >= r, col >= c, row < r+h, col < c+w = Just (row-r,col-c)
+  | otherwise = Nothing
+
 -- | A drag is drawing on the picture, or moving, sizing or drawing the crop
 -- frame (the button is down): it owns every mouse event until the button
 -- comes up ('Cmedit.Editor.dispatchKey').
@@ -2546,6 +2572,9 @@ pointerShapeFor ed row col
   | isJust (edCtxMenu ed)    = "default"
   | edFocus ed `elem` [FDialog, FBrowser, FDefPick, FQuickOpen, FMenu] = "default"
   | edShowMenu ed   && row == loMenuRow lo   = "pointer"
+  | isJust (edToolsDrag ed) = "grabbing"
+  | Just (0,x) <- toolsAt ed row col, x < paletteWidth - 3 = "grab"
+  | isJust (toolsAt ed row col) = "pointer"
   -- image edit mode's toolbar: a hand over its buttons
   | Just tr <- loToolRow lo, row == tr       =
       if isJust (toolbarHit (loTextWidth lo) (edAnnoPrefs ed) (activeAnno ed >>= cropBarOf) (col - loTextLeft lo)) then "pointer" else "default"
@@ -2816,6 +2845,7 @@ surfaceHints ed
             ctxKey = k "S+F10" "Menu" (KFn 10 noMods { modShift = True })
             undoK  = k "^Z" "Undo" (KCtrlChar 'z')
             doneK  = k "E" "Done" (KChar 'e')
+            toolsK = k "Tab" "Tools" KTab
             pickK  = k "G" "Source" (KChar 'g')
         in case adDraft ad of
           Just DText{} ->
@@ -2825,20 +2855,20 @@ surfaceHints ed
             [ inert "click" "Set source", k "Esc" "Cancel" KEsc ]
           _ | apTool p == TClone ->
             if hasSrc
-              then [ inert "drag" "Clone", pickK, k "Bksp" "Clear" KBackspace
+              then [ inert "drag" "Clone", toolsK, pickK, k "Bksp" "Clear" KBackspace
                    , inert "wheel" "Size", inert "^wheel" "Zoom", undoK, ctxKey, save, doneK ]
-              else [ inert "A+click" "Set source", pickK, inert "wheel" "Size", inert "^wheel" "Zoom"
+              else [ inert "A+click" "Set source", toolsK, pickK, inert "wheel" "Size", inert "^wheel" "Zoom"
                    , undoK, ctxKey, save, doneK ]
           _ | apTool p == THeal ->
             if hasSrc
-              then [ inert "drag" "Heal: from source", pickK, k "Bksp" "Auto" KBackspace
+              then [ inert "drag" "Heal: from source", toolsK, pickK, k "Bksp" "Auto" KBackspace
                    , inert "wheel" "Size", inert "^wheel" "Zoom", undoK, save, doneK ]
-              else [ inert "drag" "Heal: auto", inert "A+click" "Sample", pickK
+              else [ inert "drag" "Heal: auto", toolsK, inert "A+click" "Sample", pickK
                    , inert "wheel" "Size", inert "^wheel" "Zoom", undoK, save, doneK ]
           _ ->
-            [ inert "drag" "Draw", inert "PMLAROTNSH" "Tool", k "X" "Crop" (KChar 'x'), k "C" "Colour" (KChar 'c')
+            [ inert "drag" "Draw", toolsK, inert "PMLAROTNSH" "Tool", k "X" "Crop" (KChar 'x'), k "C" "Colour" (KChar 'c')
             , inert "wheel" "Size", inert "^wheel" "Zoom", k "F" "Fill" (KChar 'f'), undoK
-            , k "^C" "Copy" (KCtrlChar 'c'), save, doneK ]
+            , save, doneK, k "^C" "Copy" (KCtrlChar 'c') ]
       Just idoc | isNothing (idVec idoc) ->
         [ k "E" "Edit" (KChar 'e') | imageEditable ed ] ++
         [ k "a" (picViewHint ed idoc) (KChar 'a'), k "^C" "CopyImage" (KCtrlChar 'c') ] ++
@@ -2944,7 +2974,7 @@ hintsTakeMouse ed =
     && isNothing (edLoading ed) && isNothing (edImageBusy ed)
     && not (edMouseSelecting ed || edSidebarDrag ed || edScrollDrag ed || edHScrollDrag ed)
     && isNothing (edPanDrag ed) && isNothing (edCsvColDrag ed) && isNothing (edCsvRowDrag ed)
-    && not (editDragging ed)
+    && isNothing (edToolsDrag ed) && not (editDragging ed)
     && maybe True (isNothing . idDrag) (activePicture ed)
     && maybe True (isNothing . pvBox) (edPageView ed)
 

@@ -40,7 +40,9 @@ import GHC.Conc (getNumProcessors, setNumCapabilities)
 import Control.Exception (AsyncException(..), ErrorCall, SomeException, SomeAsyncException, fromException, evaluate, bracket, bracket_, catch, finally, handle, mask_, throwIO, try)
 import Control.Monad (filterM, foldM, forM, forM_, unless, void, when)
 import qualified Data.ByteString as BS
-import Data.ByteString.Builder (Builder, byteString, char7, hPutBuilder)
+import qualified Data.ByteString.Lazy as BL
+import Cmedit.ChromeGfx (renderTools)
+import Data.ByteString.Builder (Builder, toLazyByteString, byteString, char7, hPutBuilder)
 import Data.Foldable (toList, foldl')
 import Data.IORef
 import Data.List (dropWhileEnd, isPrefixOf, isSuffixOf, nub, sort, sortOn)
@@ -326,7 +328,7 @@ runTui cfg cfgWarns files readOnly statsOnExit restoreFlag = do
     termGfxRef <- newIORef emptyTermGfxOut
     annoDrv <- EditDrv <$> newIORef pixelMouseOff <*> newIORef False <*> newIORef Nothing
                        <*> newIORef emptyHoverDrv <*> newIORef Nothing <*> newIORef Nothing <*> newIORef Nothing
-                       <*> newIORef Nothing <*> newIORef Nothing <*> newIORef (0, []) <*> newIORef Nothing <*> newTVarIO (0, OutDone)
+                       <*> newIORef Nothing <*> newIORef Nothing <*> newIORef (0, []) <*> newIORef Nothing <*> newIORef Nothing <*> newTVarIO (0, OutDone)
     let drv = Drv loadQ searchQ searchGen defGen dirMtimes focused recentsRef sessionRef quickGen
                   capsRef pointerRef themeRef gfxRef sixelBoxRef gfxProbeRef gfxProbedRef gfxTmpRef renderCacheRef
                   lintGen lintFpRef lintAvRef lintRunRef
@@ -492,7 +494,7 @@ runGui cfg cfgWarns files readOnly statsOnExit restoreFlag = do
         let guiDrv = GuiDrv backend cellPx winPxRef surfRef exposeRef
         annoDrv <- EditDrv <$> newIORef pixelMouseOff <*> newIORef False <*> newIORef Nothing
                            <*> newIORef emptyHoverDrv <*> newIORef Nothing <*> newIORef Nothing <*> newIORef Nothing
-                           <*> newIORef Nothing <*> newIORef Nothing <*> newIORef (0, []) <*> newIORef Nothing <*> newTVarIO (0, OutDone)
+                           <*> newIORef Nothing <*> newIORef Nothing <*> newIORef (0, []) <*> newIORef Nothing <*> newIORef Nothing <*> newTVarIO (0, OutDone)
         let drv = Drv loadQ searchQ searchGen defGen dirMtimes focused recentsRef sessionRef quickGen
                       capsRef pointerRef themeRef gfxRef sixelBoxRef gfxProbeRef gfxProbedRef gfxTmpRef renderCacheRef
                       lintGen lintFpRef lintAvRef lintRunRef
@@ -1375,6 +1377,74 @@ data GuiDrv = GuiDrv
   , gdExpose  :: !(IORef Bool)
   }
 
+-- The tools float above both the draft and brush sprites. Cache one raster
+-- (encoded on sixel) so moving only changes the kitty placement or repaints
+-- the two small sixel rectangles. The image/export buffers never see it.
+data ToolsLayer = ToolsLayer
+  { tlBox :: !(Int,Int,Int,Int)
+  , tlKey :: !(Bool,Int,Int,ThemeName,AnnoPrefs)
+  , tlBytes :: !BS.ByteString
+  }
+
+toolsOverlay :: Drv -> TermCaps -> Editor -> Bool -> Bool
+             -> IO (Maybe Builder, [(Int,Int,Int,Int)])
+toolsOverlay drv caps ed wiped hoverChanged = do
+  let ref = adrTools (drvEdit drv)
+      iid = 99998
+      kitty = tcKittyGfx caps
+      box = toolsBox ed
+  old <- readIORef ref
+  let moved = fmap tlBox old /= box
+      damage = [tlBox t | Just t <- [old], not kitty, moved || wiped]
+      remove = if kitty && isJust old && not wiped then Just (kittyDeleteImage iid) else Nothing
+      clear = writeIORef ref Nothing >> pure (remove,damage)
+  case (box,edCellPx ed) of
+    (Just rect@(r,c,cols,rows),Just (cw,ch)) -> do
+      let w = cols*cw
+          h = rows*ch
+          prefs = edAnnoPrefs ed
+          !tn = resolvedTheme ed
+          key = (kitty,cw,ch,tn,prefs)
+          same = fmap tlKey old == Just key
+          bytes = case old of
+            Just t | same -> Just (tlBytes t)
+            _ -> do
+              rgba <- renderTools tn cw ch prefs
+              pure $ if kitty then rgba else BL.toStrict (toLazyByteString (sixelEncode w h rgba))
+      case bytes of
+        Nothing -> clear
+        Just bs -> do
+          writeIORef ref $! Just $! ToolsLayer rect key bs
+          if same && not moved && not wiped && (kitty || not hoverChanged)
+            then pure (Nothing,[])
+            else if kitty then do
+              up <- if same && not wiped then pure (kittyDeletePlacements iid) else do
+                batch <- beginGfxBatch drv
+                pay <- encodeKittyFrame drv batch caps bs ZlibUntried
+                pure (fromMaybe mempty remove <> kittyTransmit iid (w,h) pay)
+              pure (Just (up <> kittyPlaceCellsCrop iid 1 (r,c) (cols,rows) (0,0,w,h) 4),[])
+            else pure (Just (moveTo r c <> byteString bs),damage)
+    _ -> clear
+
+-- Repaint only the intersection with the picture. damageRect takes care of
+-- the margins and of transparent pixels. A new base already covers this area.
+restoreTools :: Drv -> Editor -> Bool -> [(Int,Int,Int,Int)] -> IO (Maybe Builder)
+restoreTools drv ed False [(r,c,w,h)] = do
+  screen <- readIORef (adrSixelScreen (drvEdit drv))
+  pure $ case screen of
+    Nothing -> Nothing
+    Just sc ->
+      let (cw,ch) = overlayCellPx ed
+          left = max c (sscCol sc)
+          top = max r (sscRow sc)
+          x = (left - sscCol sc)*cw
+          y = (top - sscRow sc)*ch
+          pw = min (sscW sc - x) ((c+w-left)*cw)
+          ph = min (sscH sc - y) ((r+h-top)*ch)
+      in if pw <= 0 || ph <= 0 then Nothing else
+           Just $ sixelPlace (top,left) (pw,ph) (cropRGBA (sscW sc) (sscH sc) (sscRgba sc) x y pw ph)
+restoreTools _ _ _ _ = pure Nothing
+
 -- | The driver's half of image edit mode (the model is "Cmedit.ImageEdit").
 data EditDrv = EditDrv
   { adrMouse :: !(IORef PixelMouse)
@@ -1425,6 +1495,7 @@ data EditDrv = EditDrv
       --   picture. Re-keyed, not rebuilt, when a stroke lands
       --   ('rekeyPresentedIO'); dropped when no Clone/Heal drag or pending
       --   stroke needs it, or edit mode ends.
+  , adrTools :: !(IORef (Maybe ToolsLayer))
   , adrOut :: !(TVar (Int, OutPhase))
       -- ^ The latest picture write ('EffImageOut'): its request number and
       --   how far it got. The gate between Esc and the write: the job
@@ -7642,13 +7713,15 @@ renderTuiFrame drv tStart ed scr prev prevRef titleRef caps = do
   -- cells over them are written, and those cells may be blank in both
   -- frames, so the diff is told they are unknown. They are repainted, then
   -- the new placement (later in this frame) goes over its own cells.
-  (sixelHoverPart, sixelHoverDmg) <- sixelHoverOverlay drv caps ed wiped
+  (sixelHoverPart, sixelHoverDmg, touchedTools) <- sixelHoverOverlay drv caps ed wiped
+  (toolsPart, toolsDmg) <- toolsOverlay drv caps ed wiped touchedTools
+  restorePart <- restoreTools drv ed wiped toolsDmg
   -- The terminal panel's pictures, over its grid.
   (termGfxPart, termGfxDmg) <- termGfxOverlay drv caps ed prev scr wiped
   let damage before after p = case before of
         Just old | after /= Just old -> damageRect old p
         _ -> p
-      applyDmg p = foldr damageRect (damage stripSixBefore stripSixAfter (damage sixBefore sixAfter p)) (sixelHoverDmg ++ dirDmg ++ termGfxDmg)
+      applyDmg p = foldr damageRect (damage stripSixBefore stripSixAfter (damage sixBefore sixAfter p)) (toolsDmg ++ sixelHoverDmg ++ dirDmg ++ termGfxDmg)
       prevDiff = fmap applyDmg prev
   hlPart <- hlOverlay drv caps ed wiped
   draftPart <- editDraftOverlay drv caps ed wiped
@@ -7667,11 +7740,10 @@ renderTuiFrame drv tStart ed scr prev prevRef titleRef caps = do
           then scr { scrHint   = Nothing
                    , scrCursor = if textCurCov then Nothing else scrCursor scr }
           else scr
-      overlay = case (overlay0, stripPart, hlPart, draftPart, hoverPart, sixelHoverPart, dirPart, textPart, termGfxPart) of
-        (Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing) -> Nothing
-        _ -> Just (fromMaybe mempty overlay0 <> fromMaybe mempty stripPart <> fromMaybe mempty hlPart
-                   <> fromMaybe mempty draftPart <> fromMaybe mempty hoverPart <> fromMaybe mempty sixelHoverPart
-                   <> fromMaybe mempty dirPart <> fromMaybe mempty textPart <> fromMaybe mempty termGfxPart)
+      overlay = case catMaybes [overlay0,stripPart,hlPart,draftPart,hoverPart,restorePart,
+                               sixelHoverPart,dirPart,textPart,termGfxPart,toolsPart] of
+        [] -> Nothing
+        parts -> Just (mconcat parts)
       (overlayPart, cursorFix) = case overlay of
         Nothing -> (mempty, mempty)
         Just b  ->
@@ -8341,7 +8413,7 @@ editHoverOverlay drv caps ed wiped = do
 -- blanking via 'damageRect' before the sixel payload is emitted (including
 -- previously painted hover boxes whenever they are discarded, so P2=1
 -- transparency never leaves ghost brush pixels on transparent areas).
-sixelHoverOverlay :: Drv -> TermCaps -> Editor -> Bool -> IO (Maybe Builder, [(Int, Int, Int, Int)])
+sixelHoverOverlay :: Drv -> TermCaps -> Editor -> Bool -> IO (Maybe Builder, [(Int, Int, Int, Int)], Bool)
 sixelHoverOverlay drv caps ed wiped = do
   let hoverRef  = adrSixelHover (drvEdit drv)
       screenRef = adrSixelScreen (drvEdit drv)
@@ -8356,7 +8428,7 @@ sixelHoverOverlay drv caps ed wiped = do
           let ad = idAnno idoc
               needHover = hasHoverBrush (edAnnoPrefs ed) ad
           if not needHover && isNothing prev
-            then writeIORef hoverRef Nothing >> pure (Nothing, wipeDmg)
+            then writeIORef hoverRef Nothing >> pure (Nothing, wipeDmg, False)
             else do
               let (cw, ch) = overlayCellPx ed
                   (_, _, gcw, gch) = gkCrop key
@@ -8386,6 +8458,11 @@ sixelHoverOverlay drv caps ed wiped = do
                   scY  = fromIntegral pxH / fromIntegral (max 1 gch)
                   scale = (scX + scY) / 2
                   newGroups = hoverLayerCmdGroups (edAnnoPrefs ed) (idDen idoc) scale (effectiveRetouchSrc ed) ad
+                  -- Only resend the panel when a brush patch paints over it.
+                  touchesTools boxes = case toolsBox ed of
+                    Nothing -> False
+                    Just (r,c,w,h) -> any (\(dy,dx,bw,bh) ->
+                      col+dx < c+w && col+dx+bw > c && row+dy < r+h && row+dy+bh > r) boxes
                   emitBox groups (dr, dc, dCols, dRows) =
                     let x0 = dc * cw; y0 = dr * ch
                         subW = min pxW ((dc + dCols) * cw) - x0
@@ -8401,25 +8478,25 @@ sixelHoverOverlay drv caps ed wiped = do
                            in (sixelPlace (row + dr, col + dc) (subW, subH) patch, dmg)
               if null newGroups
                 then case prev of
-                  Nothing -> writeIORef hoverRef Nothing >> pure (Nothing, wipeDmg)
+                  Nothing -> writeIORef hoverRef Nothing >> pure (Nothing, wipeDmg, False)
                   Just st -> do
                     let outs = map (emitBox []) (shBoxes st)
                         extraDmg = if shOrigin st /= (row, col) then shAbsBoxes st else []
                     writeIORef hoverRef Nothing
-                    pure (if null outs then Nothing else Just (foldMap fst outs), wipeDmg ++ extraDmg ++ concatMap snd outs)
+                    pure (if null outs then Nothing else Just (foldMap fst outs), wipeDmg ++ extraDmg ++ concatMap snd outs, touchesTools (shBoxes st))
                 else case prev of
                   Just st | shEpoch st == idEpoch idoc, shGen st == adGen ad, shHoverGen st == adHoverGen ad ->
-                    pure (Nothing, [])
+                    pure (Nothing, [], False)
                   _ -> do
                     let newBoxes   = hoverCellBoxes view (cw, ch) (pxW, pxH) newGroups
                         oldBoxes   = maybe [] shBoxes prev
                         dirtyBoxes = mergeCellBoxes (oldBoxes ++ newBoxes)
                         outs       = map (emitBox newGroups) dirtyBoxes
                     writeIORef hoverRef (Just (SixelHoverState (idEpoch idoc) (adGen ad) (adHoverGen ad) (row, col) newBoxes))
-                    pure (if null dirtyBoxes then Nothing else Just (foldMap fst outs), wipeDmg ++ concatMap snd outs)
+                    pure (if null dirtyBoxes then Nothing else Just (foldMap fst outs), wipeDmg ++ concatMap snd outs, touchesTools dirtyBoxes)
     _ -> do
       when (isJust prev0) (writeIORef hoverRef Nothing)
-      pure (Nothing, maybe [] shAbsBoxes prev0)
+      pure (Nothing, maybe [] shAbsBoxes prev0, False)
 
 -- | The cell pixel size the overlay geometry uses (8×16 when unknown).
 overlayCellPx :: Editor -> (Int, Int)

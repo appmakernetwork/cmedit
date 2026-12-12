@@ -210,7 +210,10 @@ escape sequences and the POSIX `termios` API.
   terminal reports pixels), right-click (or `Shift+F10`) for a context menu
   with Rotate 90°/180°, Flip Horizontal/Vertical and **Resize…** (Lanczos-3 /
   Mitchell with aspect lock), Ctrl+Z / Ctrl+Y across one unified undo/redo
-  history, Esc when done. **`x`
+  history, Esc when done. Press **Tab** or click **Tab Tools** to show or
+  hide the floating tool palette. Drag its title bar to move it, press Esc
+  during a drag to put it back, or click the × to close it. The palette
+  remembers its position for the session and hides while cropping. **`x`
   crops**: drag a frame (or its edges and corners), turn it with `[` `]`
   (1°) and `{` `}` (0.1°) up to 45° to straighten a horizon — the frame
   shrinks to stay inside the picture — and Enter cuts it out, smoothly

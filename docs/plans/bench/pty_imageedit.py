@@ -931,6 +931,67 @@ def scenario_replace():
         shutil.rmtree(home, ignore_errors=True)
 
 
+def scenario_palette():
+    """A title drag crosses the photo, with no stroke or full-size re-upload."""
+    for kitty in (True, False):
+        home = new_home()
+        try:
+            pic = os.path.join(home, "pic.png")
+            make_picture(pic)
+            s = session(home, [pic], KITTY_REPLY if kitty else SIXEL_REPLY,
+                        decrqm="track" if kitty else None)
+            try:
+                probe = PLACE if kitty else SIXEL
+                check(s.until(lambda: probe.search(bytes(s.raw)) is not None, 15), "no picture")
+                wait_quiet(s)
+                enter_edit(s, kitty=kitty)
+                before = sixel_cells(bytes(s.raw))[0] if not kitty else None
+
+                def send(data):
+                    mark = len(s.raw)
+                    key(s, data)
+                    wait_quiet(s, 0.15)
+                    return bytes(s.raw[mark:])
+
+                def mouse(code, col, row, release=False):
+                    if kitty:
+                        col, row = col * CELL[0] + 4, row * CELL[1] + 8
+                    else:
+                        col, row = col + 1, row + 1
+                    return sgr_mouse(code, col, row, release)
+
+                upload = b"Ga=t,f=32,q=2,i=99998"
+                place = b"Ga=p,q=2,C=1,i=99998"
+                opened = send(b"\t")
+                if kitty:
+                    check(upload in opened and place in opened, "no kitty tools layer")
+                else:
+                    box = sixel_box(opened)
+                    check((box.w, box.h) == (160, 160), "wrong sixel palette size")
+                moved = send(mouse(0, 5, 3) + mouse(32, 44, 14) + mouse(0, 44, 14, True))
+                if kitty:
+                    check(place in moved and upload not in moved and not PLACE.search(moved),
+                          "moving the palette should only move its placement")
+                else:
+                    box = sixel_box(moved)
+                    check((box.x, box.y) == (40*8, 14*16), "wrong sixel drag offset")
+                picked = send(mouse(0, 42, 15) + mouse(0, 42, 15, True))
+                check((upload in picked if kitty else SIXEL.search(picked)), "tool did not repaint")
+                closed = send(mouse(0, 58, 14) + mouse(0, 58, 14, True))
+                if kitty:
+                    check(b"Ga=d,d=I,q=2,i=99998" in closed, "palette did not close")
+                else:
+                    check(SIXEL.search(closed) and sixel_cells(bytes(s.raw))[0] == before,
+                          "old sixel panel was not restored")
+                key(s, b"e")
+                key(s, CTRL_Q)
+                check(s.wait_exit(5), "palette left an unintended edit")
+            finally:
+                s.close()
+        finally:
+            shutil.rmtree(home, ignore_errors=True)
+
+
 def scenario_sixel():
     home = new_home()
     try:
@@ -3230,6 +3291,7 @@ def scenario_wheelbrush():
 
 
 SCENARIOS = [("kitty", "kitty: draw, type, undo/redo, save PNG and JPEG, copy", scenario_kitty),
+             ("palette", "kitty and sixel: move, pick and dismiss the floating tools", scenario_palette),
              ("replace", "Ctrl+S Replace in place; Save As over a file asks", scenario_replace),
              ("sixel", "sixel: cell-precision drags, burnt-in draft", scenario_sixel),
              ("dumb", "dumb terminal: no image edit mode, no menu entry", scenario_dumb),

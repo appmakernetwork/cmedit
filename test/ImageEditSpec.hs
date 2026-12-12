@@ -42,6 +42,8 @@ import Cmedit.ConfigFile (defaultConfig)
 import Cmedit.Dialog (Dialog(..), DialogKind(..), Field(..), fieldValue, focusedButton)
 import Cmedit.Clipboard (ImageCopyOutcome(..))
 import Cmedit.Editor
+import Cmedit.GuiSurface (emptyGuiSurfaceState, renderGuiSurface)
+import Cmedit.TextStrip (builtinTextFaces)
 import Cmedit.EditorDoc (modAnno, parkImage, pushActive, annoCancelDraft, annoPress)
 import Cmedit.EditorState
   ( ImageDoc(..), Decoded(..), Effect(..), Layout(..), computeLayout, fullDecode, imageAnim )
@@ -69,6 +71,41 @@ imageEditSpec check = do
   modelTests check
   geometryTests check
   toolbarTests check
+  let opened = feed editingEd [KTab]
+      mouse b d y x = KMouse (MouseEvent MBLeft x y b d noMods 1 Nothing)
+      down = mouse True False
+      move = mouse True True
+      up = mouse False False
+  case toolsBox opened of
+    Nothing -> check "palette: Tab opens tools" False
+    Just (r,c,w,h) -> do
+      let picked = feed opened [down (r+1) c, down (r+7) (c+3), down (r+8) c]
+          grabbed = feed picked [down r (c+4), move (r+3) (c+9)]
+          moved = feed grabbed [up (r+3) (c+9)]
+          corner = feed grabbed [move 40 100, up 40 100]
+          lo = computeLayout corner
+      check "palette: shares tools, swatches and fill without drawing"
+        (apTool (edAnnoPrefs picked) == TPen && apColor (edAnnoPrefs picked) == palette !! 1
+          && apFill (edAnnoPrefs picked) && isNothing (adDraft (anno picked)))
+      check "palette: drag preserves grab offset, Esc restores origin"
+        (toolsBox moved == Just (r+3,c+5,w,h) && toolsBox (feed grabbed [KEsc]) == toolsBox opened)
+      check "palette: release outside clamps to canvas and ends capture"
+        (toolsBox corner == Just (loTextTop lo + loTextHeight lo - h,loTextLeft lo + loTextWidth lo - w,w,h)
+          && isNothing (edToolsDrag corner) && isNothing (adDraft (anno corner)))
+      let closed = feed moved [down (r+3) (c+5+w-1)]
+      check "palette: close, reopen and temporarily hide on crop or resize"
+        (isNothing (toolsBox closed) && toolsBox (feed closed [KTab]) == toolsBox moved
+          && isNothing (toolsBox (feed moved [KChar 'x'])) && isNothing (toolsBox moved { edSize = (8,16) }))
+      case builtinTextFaces of
+        Nothing -> check "palette: built-in GUI faces available" False
+        Just faces -> do
+          let frame gs e = let gui = e { edGuiWindow = True }
+                           in renderGuiSurface gs faces gui (renderEditor gui) (255,255,255) (800,480)
+              (gs1, first) = frame emptyGuiSurfaceState opened
+              (gs2, afterMove) = frame gs1 moved
+              (_, restored) = frame gs2 closed
+          check "palette: GUI repaints the panel and restores the covered picture on close"
+            (first /= afterMove && afterMove /= restored && restored == snd (frame emptyGuiSurfaceState closed))
   flattenTests check
   modeTests check
   drawTests check

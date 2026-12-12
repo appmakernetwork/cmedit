@@ -60,12 +60,14 @@ import Cmedit.ChromeGfx
   , buildCompleteSpec, buildDropdownMenuSpec, buildExplorerSpecs
   , buildHScrollSpec, buildHintBarSpec, buildMenuBarSpec, buildStatusBarSpec
   , buildTextCtxMenuSpec, buildVScrollSpec, renderChromeKey
-  , renderCompletePopup )
+  , renderCompletePopup, renderTools )
+import Cmedit.ConfigFile (ThemeName)
+import Cmedit.ImageEdit (AnnoPrefs)
 import Cmedit.DirOverlay (termRGB)
 import Cmedit.Editor
   ( Editor(..), Focus(..), Layout(..), ProseVisItem(..), TextGfxGeom(..)
   , computeLayout, getSelection, proseHideSyntaxFor, proseMetricsFor
-  , proseViewportItems, resolvedTheme, textGfxGeom, textOverlayActive )
+  , proseViewportItems, resolvedTheme, textGfxGeom, textOverlayActive, toolsBox )
 import Cmedit.FineFont
   ( FineCache, MenuBackdropKey, MenuSpec(..), menuBackdropKey
   , renderMenuBackdrop, renderMenuOverCached )
@@ -110,6 +112,7 @@ data GuiTextKey
 data GuiPopupKey
   = GpkMenu     !MenuSpec
   | GpkComplete !CompletePopupSpec
+  | GpkTools !ThemeName !AnnoPrefs
   deriving (Eq)
 
 -- | Bounded host-side glyph/chrome/backdrop caches plus persistent RGBA
@@ -381,7 +384,9 @@ renderGuiSurfaceIO gs0 faces ed scr curRgb (!winW, !winH)
 
           -- 3. Build floating z = 2 popup key & destination rect (NO rasterisation yet!).
           curPopupEntry = if not (textOverlayActive ed)
-            then Nothing
+            then do
+              (r,c,w,h) <- toolsBox ed
+              pure ((c*cw,r*ch,w*cw,h*ch), GpkTools tn (edAnnoPrefs ed))
             else
               let mCtx  = buildTextCtxMenuSpec ed (cw, ch) pal termBg
                   mDrop = buildDropdownMenuSpec ed (cw, ch) pal termBg
@@ -501,6 +506,8 @@ renderGuiSurfaceIO gs0 faces ed scr curRgb (!winW, !winH)
               (!fine2, !bd1, popupDraw) = case (needsPopupPaint, curPopupEntry) of
                 (True, Just (pRect, GpkMenu ms)) ->
                   renderMenuPop fine1 (gsMenuBackdrop gs0) pRect ms
+                (True, Just (pRect, GpkTools theme prefs)) ->
+                  (fine1, gsMenuBackdrop gs0, fmap (pRect,) (renderTools theme cw ch prefs))
                 (True, Just (pRect, GpkComplete cs)) ->
                   let (!mfc', mRgba) = renderCompletePopup fine1 cs
                   in (mfc', gsMenuBackdrop gs0, fmap (\bs -> (pRect, bs)) mRgba)
