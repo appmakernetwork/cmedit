@@ -1,0 +1,150 @@
+{
+  "platform": "Linux-6.12.74+deb13+1-amd64-x86_64-with-glibc2.41",
+  "runs": 5,
+  "keys_per_cell": 25,
+  "binaries": {
+    "Haskell": {
+      "version": "CMeDit 0.17.0",
+      "binary_sha256": "3bdc3c429f96a50110a45bc4782b4a2842c697000df9b049cb9a55d55447008a",
+      "commit": "378ba671a7032baa7d661cb39b9fa7edcf20835c",
+      "size": 74098888
+    },
+    "Rust": {
+      "version": "CMeDit Rust 0.1.0",
+      "binary_sha256": "e31e4ff90283c5d15804275febb8e9dc5291ce433dc9df14e428bbca133ddc97",
+      "commit": "b1fcba06a5c4c7ce3eeb939541821267bdef6d40",
+      "size": 2381440
+    }
+  },
+  "bytes": 33554579,
+  "rows": 223209,
+  "fixture_sha256": "7512620a01c8da8569e3bd87d21fd030d8e4bdb6b441c5d8e5b789ce261a83ae",
+  "medians": {
+    "Haskell": {
+      "open_ms": 793.0933,
+      "open_rss_mib": 238.2852,
+      "first_p50_ms": 1.7778,
+      "first_p95_ms": 2.2903,
+      "last_p50_ms": 0.8413,
+      "last_p95_ms": 1.0551,
+      "save_ms": 413.1073,
+      "peak_rss_mib": 393.4023
+    },
+    "Rust": {
+      "open_ms": 269.329,
+      "open_rss_mib": 67.4844,
+      "first_p50_ms": 0.2214,
+      "first_p95_ms": 0.3348,
+      "last_p50_ms": 0.3042,
+      "last_p95_ms": 0.5172,
+      "save_ms": 12.4034,
+      "peak_rss_mib": 69.3047
+    }
+  },
+  "samples": {
+    "Haskell": [
+      {
+        "open_ms": 787.74736,
+        "open_rss_mib": 238.3359375,
+        "first_p50_ms": 1.898541,
+        "first_p95_ms": 2.508232,
+        "last_p50_ms": 0.826242,
+        "last_p95_ms": 1.055095,
+        "save_ms": 413.737544,
+        "peak_rss_mib": 393.42578125
+      },
+      {
+        "open_ms": 812.389414,
+        "open_rss_mib": 238.2890625,
+        "first_p50_ms": 1.814715,
+        "first_p95_ms": 2.29033,
+        "last_p50_ms": 0.884771,
+        "last_p95_ms": 1.023619,
+        "save_ms": 413.137326,
+        "peak_rss_mib": 393.38671875
+      },
+      {
+        "open_ms": 811.272496,
+        "open_rss_mib": 238.265625,
+        "first_p50_ms": 1.703438,
+        "first_p95_ms": 2.226258,
+        "last_p50_ms": 0.915154,
+        "last_p95_ms": 1.471211,
+        "save_ms": 413.107319,
+        "peak_rss_mib": 393.40234375
+      },
+      {
+        "open_ms": 786.593706,
+        "open_rss_mib": 238.2578125,
+        "first_p50_ms": 1.757521,
+        "first_p95_ms": 2.190508,
+        "last_p50_ms": 0.802919,
+        "last_p95_ms": 0.998729,
+        "save_ms": 404.193923,
+        "peak_rss_mib": 393.40234375
+      },
+      {
+        "open_ms": 793.093297,
+        "open_rss_mib": 238.28515625,
+        "first_p50_ms": 1.777847,
+        "first_p95_ms": 2.3807,
+        "last_p50_ms": 0.841315,
+        "last_p95_ms": 1.058165,
+        "save_ms": 412.172934,
+        "peak_rss_mib": 393.41796875
+      }
+    ],
+    "Rust": [
+      {
+        "open_ms": 273.346329,
+        "open_rss_mib": 67.38671875,
+        "first_p50_ms": 0.203981,
+        "first_p95_ms": 0.293374,
+        "last_p50_ms": 0.322333,
+        "last_p95_ms": 0.555845,
+        "save_ms": 12.549231,
+        "peak_rss_mib": 69.3046875
+      },
+      {
+        "open_ms": 268.192658,
+        "open_rss_mib": 68.39453125,
+        "first_p50_ms": 0.243349,
+        "first_p95_ms": 0.34939,
+        "last_p50_ms": 0.304186,
+        "last_p95_ms": 0.517217,
+        "save_ms": 11.781956,
+        "peak_rss_mib": 69.15625
+      },
+      {
+        "open_ms": 268.130988,
+        "open_rss_mib": 68.21875,
+        "first_p50_ms": 0.190519,
+        "first_p95_ms": 0.334836,
+        "last_p50_ms": 0.319712,
+        "last_p95_ms": 0.480531,
+        "save_ms": 12.403393,
+        "peak_rss_mib": 69.29296875
+      },
+      {
+        "open_ms": 278.274648,
+        "open_rss_mib": 66.93359375,
+        "first_p50_ms": 0.221416,
+        "first_p95_ms": 0.333242,
+        "last_p50_ms": 0.211236,
+        "last_p95_ms": 0.519744,
+        "save_ms": 12.142881,
+        "peak_rss_mib": 69.3671875
+      },
+      {
+        "open_ms": 269.328956,
+        "open_rss_mib": 67.484375,
+        "first_p50_ms": 0.276521,
+        "first_p95_ms": 0.339078,
+        "last_p50_ms": 0.137585,
+        "last_p95_ms": 0.189432,
+        "save_ms": 12.797437,
+        "peak_rss_mib": 69.33984375
+      }
+    ]
+  }
+}
