@@ -21,6 +21,7 @@ pub mod regex;
 pub mod render;
 pub mod search;
 pub mod search_panel;
+pub mod settings;
 pub mod syntax;
 pub mod width;
 pub mod workspace;

@@ -18,6 +18,7 @@ Ctrl+G   Go to line         Ctrl+]    Match bracket
 Ctrl+D   Duplicate line     Alt+J     Join lines
 Alt+↑/↓  Move lines         Alt+L     Line numbers
 Alt+Z    Wrap               F2        Toggle bookmark
+Ctrl+,   Settings           Ctrl+P    Quick open
 F10      Menu bar           Esc       Cancel";
 
 impl Editor {

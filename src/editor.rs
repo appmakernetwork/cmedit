@@ -19,6 +19,7 @@ mod navigation;
 mod pager;
 mod picker;
 mod reader;
+mod settings;
 mod table;
 mod tree;
 mod workspace;
@@ -40,6 +41,7 @@ pub enum Effect {
     Restore(PathBuf),
     Save(PathBuf, Option<Stamp>),
     Batch(Vec<SaveTask>),
+    SaveSettings,
     Copy,
     Paste,
     Quit,
@@ -72,6 +74,8 @@ pub struct Editor {
     pub picker: Option<crate::picker::Picker>,
     pub active: usize,
     pub config: Config,
+    pub settings: Option<crate::settings::Settings>,
+    pub light_background: bool,
     pub saving: Option<bool>,
     pub rows: usize,
     pub cols: usize,
@@ -103,6 +107,8 @@ impl Editor {
             rows,
             cols,
             config,
+            settings: None,
+            light_background: false,
             saving: None,
             status: "Welcome to CMeDit — press F1 for help".into(),
             dialog: None,
@@ -181,6 +187,11 @@ impl Editor {
     }
 
     pub fn update(&mut self, key: Key) -> Vec<Effect> {
+        if let Key::Reply(reply) = &key
+            && let Some(light) = settings::background(reply)
+        {
+            self.light_background = light;
+        }
         if matches!(key, Key::Reply(_) | Key::Focus(_) | Key::Unknown) {
             return vec![];
         }
@@ -190,6 +201,9 @@ impl Editor {
         {
             self.status = "Save All still running".into();
             return vec![];
+        }
+        if self.settings.is_some() {
+            return self.settings_key(key);
         }
         if self.picker.is_some() {
             return self.picker_key(key);
@@ -205,6 +219,9 @@ impl Editor {
         }
         if self.menu.is_some() {
             return self.menu_key(key);
+        }
+        if key == Key::Ctrl(',') {
+            return self.settings_key(key);
         }
         if let Some(effects) = self.workspace_key(&key) {
             return effects;

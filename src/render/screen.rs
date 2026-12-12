@@ -35,14 +35,9 @@ pub enum Style {
 }
 
 impl Style {
-    fn sgr(self) -> &'static str {
+    pub(super) fn sgr(self) -> &'static str {
         match self {
-            Self::Text | Self::Pixels(_, _) => "0",
-            Self::Rich(e) if e.bold && e.italic => "0;1;3",
-            Self::Rich(e) if e.bold => "0;1",
-            Self::Rich(e) if e.italic => "0;3",
-            Self::Rich(e) if e.underline => "0;4",
-            Self::Rich(_) => "0;9",
+            Self::Text | Self::Pixels(_, _) | Self::Rich(_) => "0",
             Self::Menu => "0;30;47",
             Self::Hot => "0;1;34;47",
             Self::Focus => "0;1;97;44",
@@ -92,6 +87,7 @@ pub struct Screen {
     pub cells: Vec<Cell>,
     pub cursor: Option<(usize, usize)>,
     pub overwrite: bool,
+    pub(super) theme: super::theme::Theme,
 }
 
 impl Screen {
@@ -210,7 +206,8 @@ impl Screen {
     }
 
     pub fn emit(&self, previous: Option<&Self>, out: &mut String) {
-        let previous = previous.filter(|s| self.cols == s.cols && self.rows == s.rows);
+        let previous = previous
+            .filter(|s| self.cols == s.cols && self.rows == s.rows && self.theme == s.theme);
         out.clear();
         out.push_str("\x1b[?2026h\x1b[?25l");
         if previous.is_none() {
@@ -221,7 +218,12 @@ impl Screen {
             let range = y * self.cols..(y + 1) * self.cols;
             let row = &self.cells[range.clone()];
             let old = previous.map(|p| &p.cells[range]);
-            let same = |x: usize| old.map_or_else(|| row[x] == Cell::default(), |r| r[x] == row[x]);
+            let same = |x: usize| {
+                old.map_or_else(
+                    || !self.theme.paints_background() && row[x] == Cell::default(),
+                    |r| r[x] == row[x],
+                )
+            };
             let mut x = 0;
             while x < self.cols {
                 if same(x) {
@@ -236,11 +238,7 @@ impl Screen {
                     let cell = &row[x];
                     if cell.ch != '\0' {
                         if current != Some(cell.style) {
-                            if let Style::Pixels(top, bottom) = cell.style {
-                                let _ = write!(out, "\x1b[0;38;5;{top};48;5;{bottom}m");
-                            } else {
-                                let _ = write!(out, "\x1b[{}m", cell.style.sgr());
-                            }
+                            self.theme.emit(cell.style, out);
                             current = Some(cell.style);
                         }
                         out.push(cell.ch);

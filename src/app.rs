@@ -3,6 +3,7 @@
 mod journal;
 mod poll;
 mod search;
+mod settings;
 mod store;
 use crate::{
     buffer::Pos,
@@ -13,6 +14,7 @@ use crate::{
     platform::{Input, Terminal},
     render::Renderer,
 };
+pub use settings::read as read_config;
 use std::{
     collections::VecDeque,
     env,
@@ -90,6 +92,13 @@ pub fn apply(e: &mut Editor, effects: Vec<Effect>, jobs: &mut Jobs) -> bool {
     while let Some(effect) = pending.pop_front() {
         match effect {
             Effect::Quit => return true,
+            Effect::SaveSettings => {
+                if let Some(st) = &e.settings {
+                    let result = settings::write(&st.draft)
+                        .map_err(|e| format!("Could not save settings: {e}"));
+                    e.settings_saved(result)
+                }
+            }
             Effect::Search(q) => search::start(e, q, &mut jobs.search),
             Effect::Stage(which) => search::replace(e, which, &mut jobs.search),
             Effect::Jump(path, pos, len) => {

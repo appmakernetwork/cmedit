@@ -1,6 +1,6 @@
 use cmedit_rs::{app, config::Config, file};
 use std::{
-    env, fs,
+    env,
     io::{self, IsTerminal, Write},
     path::PathBuf,
     process::ExitCode,
@@ -14,6 +14,7 @@ Usage: cmedit-rs [OPTIONS] [+LINE] [FILE ...]
   -v, --version              Show the Rust port version
   -t, --tab-width N          Tab width in cells (1–16, default 4)
       --tabs / --spaces      Insert tabs (default) or spaces
+      --theme NAME           Set the colour theme (default auto)
       --line-numbers         Show line numbers
       --no-line-numbers      Hide line numbers
       --no-auto-indent       Do not copy indentation on Enter
@@ -36,12 +37,13 @@ Settings are read from $XDG_CONFIG_HOME/cmedit-rs/config or ~/.config/cmedit-rs/
 
 fn run() -> Result<(), String> {
     let mut cfg = Config::default();
-    if let Some(path) = app::config_path()
-        && let Ok(s) = fs::read_to_string(&path)
-    {
-        for msg in cfg.apply(&s) {
-            eprintln!("{}: {msg}", path.display())
+    match app::read_config() {
+        Ok(s) => {
+            for msg in cfg.apply(&s) {
+                eprintln!("config: {msg}")
+            }
         }
+        Err(err) => eprintln!("Cannot read settings: {err}"),
     }
     let mut args = env::args_os().skip(1);
     let mut paths = Vec::new();
@@ -61,6 +63,10 @@ fn run() -> Result<(), String> {
                 "-t" | "--tab-width" => cfg.set(
                     "tab-width",
                     &args.next().ok_or("Expected a tab width")?.to_string_lossy(),
+                )?,
+                "--theme" => cfg.set(
+                    "theme",
+                    &args.next().ok_or("Expected a theme")?.to_string_lossy(),
                 )?,
                 "--tabs" => cfg.spaces = false,
                 "--spaces" => cfg.spaces = true,

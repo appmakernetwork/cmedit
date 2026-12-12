@@ -5,7 +5,9 @@ mod pager;
 mod pdf;
 mod screen;
 mod search;
+mod settings;
 mod table;
+mod theme;
 mod tree;
 use crate::{
     buffer::Pos,
@@ -23,6 +25,7 @@ pub fn draw(e: &Editor, s: &mut Screen) {
 fn draw_cached(e: &Editor, s: &mut Screen, cache: &mut Highlight) {
     let l = e.layout();
     s.reset(l.rows, l.cols);
+    s.theme = theme::Theme::resolve(&e.config.theme, e.light_background);
     if l.rows < 4 || l.cols < 8 {
         s.string(0, 0, "Resize terminal", Style::Notice);
         return;
@@ -88,6 +91,9 @@ fn draw_cached(e: &Editor, s: &mut Screen, cache: &mut Highlight) {
     }
     if let Some(d) = &e.dialog {
         dialog(s, d)
+    }
+    if let Some(st) = &e.settings {
+        settings::draw(s, st)
     }
 }
 

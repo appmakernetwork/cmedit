@@ -65,6 +65,43 @@ class EditorTest(unittest.TestCase):
         self.assertEqual(self.file.read_bytes(), b"Xone\ntwo\nthree\n")
         self.assertTrue(termios.tcgetattr(s.fd)[3] & termios.ICANON)
 
+    def test_live_settings_and_comments(self):
+        self.file.write_text("Hello\nMore\n")
+        cfg=self.home/".config/cmedit-rs/config"
+        cfg.parent.mkdir(parents=True)
+        cfg.write_text("# keep this\nline-numbers = off  # side\ncustom-key = keep\n")
+        s=self.start(self.file)
+        settings=b"\x1b[44;5u"
+        right=b"\x1b[C"
+        self.send(settings, "Tab width")
+        self.send(DOWN*5+right, "  1 Hello")
+        self.send(ESC)
+        self.assertTrue(s.until(lambda: not s.screen.has("Settings") and not s.screen.has("  1 Hello"),2))
+        self.assertIn("line-numbers = off",cfg.read_text())
+        self.send(settings+DOWN*3+b"\x1b[1;3B","cherry-blossom")
+        self.send(DOWN*3+ENTER, "midnight")
+        self.assertTrue(s.until(lambda: b"48;2;13;16;33m" in s.received,2))
+        self.send(DOWN*2+right+SAVE,"Settings saved")
+        self.expect("  1 Hello")
+        self.exit()
+        self.assertIn("line-numbers = on  # side",cfg.read_text())
+        self.assertIn("custom-key = keep",cfg.read_text())
+        self.assertIn("theme = midnight",cfg.read_text())
+        self.start(self.file)
+        self.expect("  1 Hello")
+        self.assertIn(b"48;2;13;16;33m",self.s.received)
+        self.exit()
+
+    def test_auto_theme_reply(self):
+        s=self.start()
+        self.assertIn(b"\x1b]11;?",s.received)
+        count=len(s.received)
+        self.send(b"\x1b]11;rgb:ffff/ffff/ffff\x1b\\")
+        self.assertTrue(s.until(lambda: b"\x1b[0;1;34m" in s.received[count:],2))
+        self.send(b"abc"+SAVE, "Save As")
+        self.exit(b"test.txt"+ENTER+QUIT)
+        self.assertEqual((self.home/"test.txt").read_text(),"abc\n")
+
     def test_signal_restores_terminal(self):
         s=self.start()
         os.kill(s.pid, signal.SIGTERM)

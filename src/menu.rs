@@ -83,6 +83,7 @@ pub fn base_items(index: usize) -> Vec<Item> {
             a("Save A&ll", "", SaveAll),
             a("Re&vert", "", Revert),
             k("&Close File", "Ctrl+W", Ctrl('w')),
+            k("Se&ttings…", "Ctrl+,", Ctrl(',')),
             k("E&xit", "Ctrl+Q", Ctrl('q')),
         ],
         1 => vec![

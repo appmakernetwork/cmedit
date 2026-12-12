@@ -1,0 +1,386 @@
+//! The same rows drive config writing, keyboard choices, hit testing, and
+//! display. File-related settings are staged until Save, so previewing a
+//! change to recovery never unlinks an active journal.
+use crate::{
+    config::Config,
+    dialog::Rect,
+    input::{Button, Key, Nav},
+};
+
+pub struct Row {
+    pub key: &'static str,
+    pub label: &'static str,
+    pub help: &'static str,
+    pub choices: &'static [&'static str],
+    index: fn(&Config) -> usize,
+}
+impl Row {
+    pub fn current(&self, cfg: &Config) -> usize {
+        (self.index)(cfg).min(self.choices.len() - 1)
+    }
+    pub fn value(&self, cfg: &Config) -> &'static str {
+        self.choices[self.current(cfg)]
+    }
+}
+const BOOL: &[&str] = &["off", "on"];
+pub const THEMES: &[&str] = &[
+    "auto",
+    "dark-terminal",
+    "light-terminal",
+    "midnight",
+    "graphite",
+    "flashbang",
+    "cherry-blossom",
+];
+const TABS: &[&str] = &[
+    "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16",
+];
+macro_rules! toggle {
+    ($key:literal,$label:literal,$help:literal,$field:ident) => {
+        Row {
+            key: $key,
+            label: $label,
+            help: $help,
+            choices: BOOL,
+            index: |c| usize::from(c.$field),
+        }
+    };
+}
+pub const ROWS: &[Row] = &[
+    Row {
+        key: "tab-width",
+        label: "Tab width",
+        help: "Columns per tab stop, from 1 to 16.",
+        choices: TABS,
+        index: |c| c.tab_width.saturating_sub(1),
+    },
+    Row {
+        key: "indent",
+        label: "Indent with",
+        help: "Choose what the Tab key inserts.",
+        choices: &["tabs", "spaces"],
+        index: |c| usize::from(c.spaces),
+    },
+    toggle!(
+        "auto-indent",
+        "Auto-indent",
+        "Copy the previous line's indentation on Enter.",
+        auto_indent
+    ),
+    Row {
+        key: "theme",
+        label: "Theme",
+        help: "Auto follows a terminal that reports its background.",
+        choices: THEMES,
+        index: |c| THEMES.iter().position(|&v| v == c.theme).unwrap_or(0),
+    },
+    toggle!(
+        "word-wrap",
+        "Word wrap",
+        "Wrap long lines to the available width. Alt+Z also toggles it.",
+        wrap
+    ),
+    toggle!(
+        "line-numbers",
+        "Line numbers",
+        "Show a line-number gutter at the left edge. Alt+L toggles it.",
+        numbers
+    ),
+    toggle!(
+        "whitespace",
+        "Whitespace markers",
+        "Show spaces and tabs in the text view.",
+        whitespace
+    ),
+    toggle!(
+        "scrollbar-vertical",
+        "Vertical scroll bar",
+        "Show a draggable bar along the right edge.",
+        vertical_bar
+    ),
+    toggle!(
+        "scrollbar-horizontal",
+        "Horizontal scroll bar",
+        "Show a bar below unwrapped text and tables.",
+        horizontal_bar
+    ),
+    toggle!(
+        "trim-trailing-whitespace",
+        "Trim trailing whitespace",
+        "Strip spaces and tabs at the end of each line on save.",
+        trim
+    ),
+    toggle!(
+        "final-newline",
+        "Final newline",
+        "Ensure saved files end in a newline.",
+        final_newline
+    ),
+    toggle!(
+        "freeze-header",
+        "Freeze CSV header",
+        "Pin the first record while scrolling through a table.",
+        freeze
+    ),
+    toggle!(
+        "journal",
+        "Crash-recovery journal",
+        "Store unsaved text and session snapshots in the local cache.",
+        journal
+    ),
+    toggle!(
+        "restore-session",
+        "Restore session on start",
+        "Reopen the previous session when started with no files.",
+        restore
+    ),
+    toggle!(
+        "auto-reload",
+        "Auto-reload",
+        "Reload clean text buffers after a change on disk.",
+        auto_reload
+    ),
+    toggle!(
+        "paged-view",
+        "Large-file paging",
+        "Use a read-only window for files over 100 MiB.",
+        paged
+    ),
+];
+
+/// Preserve comment text, blank lines, spacing, unknown keys and line endings.
+/// Rewrite repeated keys consistently so that the last mention still wins.
+pub fn rewrite(text: &str, cfg: &Config) -> String {
+    let mut out = String::new();
+    let mut seen = [false; ROWS.len()];
+    let eol = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    for line in text.split_inclusive('\n') {
+        let before = line
+            .trim_end_matches(['\r', '\n'])
+            .split('#')
+            .next()
+            .unwrap();
+        if let Some((key, value)) = before.split_once('=')
+            && let Some(i) = ROWS.iter().position(|r| r.key == key.trim())
+        {
+            seen[i] = true;
+            let start = before.len() - value.trim_start().len();
+            let end = before.trim_end().len().max(start);
+            out.push_str(&line[..start]);
+            out.push_str(ROWS[i].value(cfg));
+            out.push_str(&line[end..]);
+        } else {
+            out.push_str(line)
+        }
+    }
+    if !out.is_empty() && !out.ends_with('\n') {
+        out.push_str(eol)
+    }
+    for (row, seen) in ROWS.iter().zip(seen) {
+        if !seen {
+            out.push_str(row.key);
+            out.push_str(" = ");
+            out.push_str(row.value(cfg));
+            out.push_str(eol)
+        }
+    }
+    out
+}
+
+pub struct Settings {
+    pub original: Config,
+    pub draft: Config,
+    pub selected: usize,
+    pub button: Option<usize>,
+    pub popup: Option<usize>,
+    pub error: String,
+}
+pub enum Decision {
+    Preview,
+    Save,
+    Cancel,
+}
+pub struct Geometry {
+    pub area: Rect,
+    pub first: usize,
+    pub count: usize,
+    pub value_x: usize,
+    pub buttons: usize,
+}
+impl Settings {
+    pub fn new(cfg: &Config) -> Self {
+        Self {
+            original: cfg.clone(),
+            draft: cfg.clone(),
+            selected: 0,
+            button: None,
+            popup: None,
+            error: String::new(),
+        }
+    }
+    pub fn layout(&self, rows: usize, cols: usize) -> Geometry {
+        let area = Rect::centered(rows, cols, ROWS.len() + 6, 68);
+        let count = area.h.saturating_sub(6).clamp(1, ROWS.len());
+        let first = self
+            .selected
+            .saturating_sub(count / 2)
+            .min(ROWS.len() - count);
+        Geometry {
+            area,
+            first,
+            count,
+            value_x: area.x + area.w.saturating_sub(23).max(area.w / 2),
+            buttons: area.x + area.w.saturating_sub(20) / 2,
+        }
+    }
+    pub fn popup_rect(&self, rows: usize, cols: usize) -> (Rect, usize) {
+        let h = ROWS[self.selected].choices.len();
+        let area = Rect::centered(rows, cols, h + 2, 24);
+        let n = area.h.saturating_sub(2).clamp(1, h);
+        (
+            area,
+            self.popup.unwrap_or(0).saturating_sub(n / 2).min(h - n),
+        )
+    }
+    fn choose(&mut self, i: usize) {
+        let r = &ROWS[self.selected];
+        let _ = self.draft.set(r.key, r.choices[i]);
+        self.error.clear()
+    }
+    pub fn update(&mut self, key: Key, rows: usize, cols: usize) -> Decision {
+        use Decision::*;
+        let r = &ROWS[self.selected];
+        let n = r.choices.len();
+        let current = r.current(&self.draft);
+        if let Some(i) = self.popup {
+            match key {
+                Key::Esc => self.popup = None,
+                Key::Enter | Key::Char(' ') => {
+                    self.choose(i);
+                    self.popup = None;
+                }
+                Key::Nav(Nav::Up | Nav::Left, _) => self.popup = Some((i + n - 1) % n),
+                Key::Nav(Nav::Down | Nav::Right, _) => self.popup = Some((i + 1) % n),
+                Key::Nav(Nav::Home, _) => self.popup = Some(0),
+                Key::Nav(Nav::End, _) => self.popup = Some(n - 1),
+                Key::Mouse(m) if m.pressed && m.button == Button::Left => {
+                    let (a, first) = self.popup_rect(rows, cols);
+                    if a.contains(m.x, m.y) && m.y > a.y && m.y + 1 < a.y + a.h {
+                        self.choose(first + m.y - a.y - 1);
+                    }
+                    self.popup = None;
+                }
+                _ => {}
+            }
+            return Preview;
+        }
+        let g = self.layout(rows, cols);
+        let a = g.area;
+        match key {
+            Key::Ctrl('s') | Key::Alt('s') => return Save,
+            Key::Esc | Key::Alt('c') => return Cancel,
+            Key::Enter if self.button == Some(1) => return Cancel,
+            Key::Enter => return Save,
+            Key::Tab | Key::BackTab => {
+                let i =
+                    (self.button.map_or(0, |i| i + 1) + if key == Key::Tab { 1 } else { 2 }) % 3;
+                self.button = i.checked_sub(1)
+            }
+            Key::Nav(Nav::Down, m) if m.alt => {
+                self.button = None;
+                self.popup = Some(current)
+            }
+            Key::Nav(Nav::Down, _) => {
+                self.button = None;
+                self.selected = (self.selected + 1) % ROWS.len()
+            }
+            Key::Nav(Nav::Up, _) => {
+                self.button = None;
+                self.selected = (self.selected + ROWS.len() - 1) % ROWS.len()
+            }
+            Key::Nav(Nav::PageDown, _) => {
+                self.button = None;
+                self.selected = (self.selected + g.count).min(ROWS.len() - 1)
+            }
+            Key::Nav(Nav::PageUp, _) => {
+                self.button = None;
+                self.selected = self.selected.saturating_sub(g.count)
+            }
+            Key::Nav(Nav::Home, _) => {
+                self.button = None;
+                self.selected = 0
+            }
+            Key::Nav(Nav::End, _) => {
+                self.button = None;
+                self.selected = ROWS.len() - 1
+            }
+            Key::Nav(Nav::Left | Nav::Right, _) if self.button.is_some() => {
+                self.button = self.button.map(|v| 1 - v)
+            }
+            Key::Nav(Nav::Left, _) => self.choose((current + n - 1) % n),
+            Key::Nav(Nav::Right, _) | Key::Char(' ') => self.choose((current + 1) % n),
+            Key::Mouse(m) if m.pressed && !m.drag && a.contains(m.x, m.y) => {
+                self.button = None;
+                match m.button {
+                    Button::WheelUp => self.selected = self.selected.saturating_sub(1),
+                    Button::WheelDown => self.selected = (self.selected + 1).min(ROWS.len() - 1),
+                    Button::Left if m.y + 2 == a.y + a.h => {
+                        if (g.buttons..g.buttons + 8).contains(&m.x) {
+                            return Save;
+                        }
+                        if (g.buttons + 10..g.buttons + 20).contains(&m.x) {
+                            return Cancel;
+                        }
+                    }
+                    Button::Left if (a.y + 2..a.y + 2 + g.count).contains(&m.y) => {
+                        self.selected = g.first + m.y - a.y - 2;
+                        let r = &ROWS[self.selected];
+                        let i = r.current(&self.draft);
+                        if m.x >= g.value_x {
+                            if r.choices.len() == 2 {
+                                self.choose(1 - i)
+                            } else {
+                                self.popup = Some(i)
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+        Preview
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn every_choice_round_trips() {
+        for r in ROWS {
+            for value in r.choices {
+                let mut c = Config::default();
+                c.set(r.key, value).unwrap();
+                assert_eq!(r.value(&c), *value);
+                let mut d = Config::default();
+                let s = rewrite("", &c);
+                assert!(d.apply(&s).is_empty());
+                assert_eq!(c, d);
+                assert_eq!(rewrite(&s, &d), s);
+            }
+        }
+    }
+    #[test]
+    fn preserve_surroundings() {
+        let c = Config::default();
+        let s = rewrite(
+            "# Notes\r\n   theme  =  midnight  # hi\r\nunknown = xyz\r\ntheme=\r\n",
+            &c,
+        );
+        assert!(
+            s.starts_with("# Notes\r\n   theme  =  auto  # hi\r\nunknown = xyz\r\ntheme=auto\r\n")
+        );
+        assert!(!s.replace("\r\n", "").contains('\n'));
+    }
+}
