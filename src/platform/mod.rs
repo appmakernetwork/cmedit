@@ -106,3 +106,34 @@ mod tests {
         }
     }
 }
+
+pub(crate) use os::rename_new;
+
+#[cfg(test)]
+mod rename_tests {
+    use super::*;
+    #[test]
+    fn no_replace_even_for_files_and_directories() {
+        let dir =
+            std::env::temp_dir().join(format!("cmedit-rs-test-rename-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let a = dir.join("one");
+        let b = dir.join("two");
+        std::fs::write(&a, "from").unwrap();
+        std::fs::write(&b, "to").unwrap();
+        assert!(rename_new(&a, &b).is_err());
+        assert_eq!(std::fs::read_to_string(&b).unwrap(), "to");
+        std::fs::remove_file(&b).unwrap();
+        rename_new(&a, &b).unwrap();
+        assert_eq!(std::fs::read_to_string(&b).unwrap(), "from");
+        std::fs::remove_file(&b).unwrap();
+        std::fs::create_dir(&a).unwrap();
+        std::fs::create_dir(&b).unwrap();
+        assert!(rename_new(&a, &b).is_err());
+        assert!(a.is_dir() && b.is_dir());
+        std::fs::remove_dir(&b).unwrap();
+        rename_new(&a, &b).unwrap();
+        std::fs::remove_dir(&b).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
+}

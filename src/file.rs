@@ -140,7 +140,12 @@ impl Drop for Pending {
 }
 
 pub(crate) fn temporary(path: &Path) -> io::Result<(Pending, File)> {
-    for i in 0..100 {
+    // Distinct names across workers also prevent the Drop after a successful
+    // rename from unlinking a simultaneous writer's new temporary file.
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    for _ in 0..100 {
+        let i = NEXT.fetch_add(1, Ordering::Relaxed);
         let temp = path.with_file_name(format!(".cmedit-rs-{}-{i}.tmp", std::process::id()));
         let mut options = OpenOptions::new();
         options.create_new(true).write(true);
@@ -158,6 +163,17 @@ pub(crate) fn temporary(path: &Path) -> io::Result<(Pending, File)> {
     Err(io::Error::other("Cannot create a unique temporary file"))
 }
 
+pub(crate) fn copy_mode(file: &File, source: &fs::Metadata) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        file.set_permissions(fs::Permissions::from_mode(
+            source.permissions().mode() & 0o777,
+        ))
+    }
+    #[cfg(not(unix))]
+    file.set_permissions(source.permissions())
+}
 /// Write in the destination directory. Recheck the disk stamp after flushing
 /// so a concurrent save does not silently overwrite a changed document.
 pub fn save(d: &Document, path: &Path, expected: Option<Stamp>) -> Result<Stamp, SaveError> {
@@ -172,7 +188,7 @@ pub fn save(d: &Document, path: &Path, expected: Option<Stamp>) -> Result<Stamp,
     let (pending, file) = temporary(path)?;
     encode(d, BufWriter::with_capacity(64 * 1024, &file))?;
     if let Some(m) = m {
-        file.set_permissions(m.permissions())?
+        copy_mode(&file, &m)?
     }
     file.sync_all()?;
     let result = stamp_of(&file.metadata()?)?;

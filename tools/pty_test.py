@@ -180,6 +180,47 @@ class EditorTest(unittest.TestCase):
         self.expect("abcdefghijk")
         self.exit()
 
+    def test_journal_lock_lifecycle(self):
+        self.file.write_text("original\n")
+        s=self.start(self.file)
+        self.send(b"one","oneoriginal")
+        journal=self.home/".cache/cmedit-rs/journal"
+        self.assertEqual(len(list(journal.glob("*.lock"))),1)
+        other=Session(str(self.home),[self.file.name])
+        self.addCleanup(other.close)
+        self.assertTrue(other.wait_screen("original",2))
+        other.send(b"two")
+        self.assertTrue(other.wait_screen("twooriginal",2))
+        self.assertEqual(len(list(journal.glob("*.lock"))),2)
+        other.send(QUIT+b"\t\r")
+        self.assertTrue(other.wait_exit())
+        self.assertEqual(len(list(journal.glob("*.lock"))),1)
+        os.kill(s.pid,signal.SIGTERM)
+        self.assertTrue(s.wait_exit())
+        self.assertFalse(list(journal.glob("*.lock")))
+        self.assertEqual(len(list(journal.glob("*.cmj"))),1)
+        for i in range(600):
+            (journal/f"stale-{i}.lock").touch()
+        self.start(self.file)
+        self.expect("Unsaved Changes Recovered")
+        self.send(ENTER,"oneoriginal")
+        self.exit(SAVE+QUIT)
+        self.assertFalse(list(journal.glob("*.cmj")))
+        self.assertEqual(self.file.read_text(),"oneoriginal\n")
+
+    def test_snapshot_path_cannot_delete_through_link(self):
+        self.file.write_text("actual\n")
+        snaps=self.home/".cache/cmedit-rs/snapshots"
+        snaps.mkdir(parents=True)
+        unrelated=self.home/"unrelated"
+        unrelated.mkdir()
+        canary=unrelated/"note.cmj"
+        canary.write_text("preserve")
+        (snaps/"no-folder").symlink_to(unrelated,target_is_directory=True)
+        self.start(self.file)
+        self.exit()
+        self.assertEqual(canary.read_text(),"preserve")
+
     def test_signal_restores_terminal(self):
         s=self.start()
         os.kill(s.pid, signal.SIGTERM)

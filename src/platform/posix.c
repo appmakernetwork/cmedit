@@ -1,4 +1,5 @@
 /* POSIX ABI boundary. Keep platform-specific termios and signal layouts here. */
+#define _GNU_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #include <errno.h>
 #include <poll.h>
@@ -79,4 +80,18 @@ int cm_read(unsigned char *bytes, int len, int timeout_ms) {
 int cm_nonblocking(int fd) {
     int flags = fcntl(fd, F_GETFL);
     return flags < 0 ? -1 : fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+}
+
+#include <stdio.h>
+/* The destination must still be absent at the instant a move commits. */
+int cm_rename_new(const char *from, const char *to) {
+#if defined(__linux__) && defined(RENAME_NOREPLACE)
+    return renameat2(AT_FDCWD, from, AT_FDCWD, to, RENAME_NOREPLACE);
+#elif defined(__APPLE__) && defined(RENAME_EXCL)
+    return renamex_np(from, to, RENAME_EXCL);
+#else
+    (void)from; (void)to;
+    errno = ENOTSUP;
+    return -1;
+#endif
 }

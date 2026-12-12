@@ -130,3 +130,27 @@ impl Drop for Raw {
         }
     }
 }
+
+pub(crate) fn rename_new(from: &std::path::Path, to: &std::path::Path) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn MoveFileW(from: *const u16, to: *const u16) -> i32;
+    }
+    let path = |p: &std::path::Path| -> io::Result<Vec<u16>> {
+        let mut s: Vec<_> = p.as_os_str().encode_wide().collect();
+        if s.contains(&0) {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        s.push(0);
+        Ok(s)
+    };
+    let a = path(from)?;
+    let b = path(to)?;
+    // SAFETY: both buffers contain terminated paths and remain alive for the call.
+    if unsafe { MoveFileW(a.as_ptr(), b.as_ptr()) } == 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
+}

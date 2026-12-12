@@ -54,3 +54,21 @@ impl Drop for Raw {
         ACTIVE.store(false, Ordering::Release);
     }
 }
+
+pub(crate) fn rename_new(from: &std::path::Path, to: &std::path::Path) -> io::Result<()> {
+    use std::{
+        ffi::{CString, c_char},
+        os::unix::ffi::OsStrExt,
+    };
+    unsafe extern "C" {
+        fn cm_rename_new(from: *const c_char, to: *const c_char) -> c_int;
+    }
+    let a = CString::new(from.as_os_str().as_bytes())?;
+    let b = CString::new(to.as_os_str().as_bytes())?;
+    // SAFETY: both names are terminated strings, borrowed only for this call.
+    if unsafe { cm_rename_new(a.as_ptr(), b.as_ptr()) } < 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
+}

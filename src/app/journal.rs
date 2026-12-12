@@ -18,20 +18,51 @@ use std::{
     time::{Duration, Instant},
 };
 
-fn lock(path: &Path) -> io::Result<File> {
+struct Lock {
+    path: PathBuf,
+    _handle: File,
+}
+impl Drop for Lock {
+    fn drop(&mut self) {
+        // Unlink while still holding the handle. A contender that opened
+        // this inode earlier verifies the link immediately after locking.
+        let _ = fs::remove_file(&self.path);
+    }
+}
+fn lock(path: &Path) -> io::Result<Lock> {
+    let sidecar = path.with_extension("lock");
+    if sidecar.is_symlink() {
+        return Err(io::Error::other("Invalid journal lock"));
+    }
     let f = OpenOptions::new()
         .read(true)
         .write(true)
         .create(true)
         .truncate(false)
-        .open(path.with_extension("lock"))?;
+        .open(&sidecar)?;
     f.try_lock()?;
-    Ok(f)
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let held = f.metadata()?;
+        let named = sidecar.symlink_metadata()?;
+        if !held.is_file()
+            || held.nlink() != 1
+            || held.ino() != named.ino()
+            || held.dev() != named.dev()
+        {
+            return Err(io::Error::other("Stale journal lock"));
+        }
+    }
+    Ok(Lock {
+        path: sidecar,
+        _handle: f,
+    })
 }
 
 struct Lease {
     path: PathBuf,
-    _lock: File,
+    _lock: Lock,
     saved: Option<(u64, Format)>,
     due: Instant,
     generation: u64,
@@ -85,9 +116,16 @@ impl Journals {
         let Some(dir) = &self.dir else { return };
         let Ok(entries) = dir.read_dir() else { return };
         let mut budget = 128 * 1024 * 1024;
-        for entry in entries.take(512).flatten() {
+        for entry in entries
+            .flatten()
+            .filter(|e| e.path().extension().is_some_and(|s| s == "cmj"))
+            .take(512)
+        {
+            if self.offers.len() >= 50 || budget == 0 {
+                break;
+            }
             let path = entry.path();
-            if self.offers.len() >= 50 || !path.extension().is_some_and(|s| s == "cmj") {
+            if !entry.file_type().is_ok_and(|t| t.is_file()) {
                 continue;
             }
             let Ok(handle) = lock(&path) else { continue };
@@ -125,6 +163,7 @@ impl Journals {
             })
             .collect::<Vec<_>>()
             .join("\n");
+        e.snapshots.clear();
         e.dialog = Some(Dialog::new(
             Kind::Recovery,
             "Unsaved Changes Recovered",
@@ -240,6 +279,7 @@ impl Journals {
             keep
         });
         if !e.config.journal {
+            self.writer.cancel();
             return Ok(());
         }
         if let Some(item) = self.writer.receive()

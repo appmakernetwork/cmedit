@@ -43,7 +43,12 @@ pub fn atomic(path: &Path, data: &[u8]) -> io::Result<()> {
     file.write_all(data)?;
     file.sync_all()?;
     drop(file);
-    fs::rename(&tmp.0, path)
+    fs::rename(&tmp.0, path)?;
+    #[cfg(unix)]
+    if let Some(parent) = path.parent() {
+        fs::File::open(parent)?.sync_all()?
+    }
+    Ok(())
 }
 
 pub fn read_limited(path: &Path, max: u64) -> io::Result<String> {
@@ -308,6 +313,9 @@ fn write_snapshots(e: &Editor, session: &Session) -> io::Result<()> {
     if !e.config.journal || session.files.is_empty() {
         return Ok(());
     }
+    if dir.is_symlink() || dir.parent().is_some_and(Path::is_symlink) {
+        return Err(io::Error::other("Snapshot directory is a symlink"));
+    }
     private_dir(&dir)?;
     let stamp = dir.join("stamp");
     // A stamp is a commit marker, written only once every copy is ready.
@@ -317,7 +325,7 @@ fn write_snapshots(e: &Editor, session: &Session) -> io::Result<()> {
     }
     for entry in dir.read_dir()?.flatten() {
         let p = entry.path();
-        if p.extension().is_some_and(|s| s == "cmj") && p.is_file() {
+        if p.extension().is_some_and(|s| s == "cmj") && entry.file_type()?.is_file() {
             fs::remove_file(p)?
         }
     }

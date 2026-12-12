@@ -66,7 +66,7 @@ pub fn perform(op: &Operation, cancel: &Cancellation) -> io::Result<PathBuf> {
             if dest.try_exists()? || dest.is_symlink() {
                 return Err(io::Error::other("Destination exists"));
             }
-            fs::rename(src, dest)?;
+            crate::platform::rename_new(src, dest)?;
             Ok(dest.clone())
         }
         Operation::Duplicate(src) | Operation::Copy(src, _) => {
@@ -97,7 +97,7 @@ pub fn perform(op: &Operation, cancel: &Cancellation) -> io::Result<PathBuf> {
             {
                 return Err(io::Error::other("Source changed while copying"));
             }
-            out.set_permissions(original.permissions())?;
+            crate::file::copy_mode(&out, &original)?;
             out.sync_all()?;
             drop(out);
             fs::hard_link(&pending.0, &dest)?;
