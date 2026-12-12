@@ -1234,6 +1234,7 @@ data Editor = Editor
   , edDetectedDark  :: !(Maybe Bool)    -- ^ OSC 11 verdict: the terminal background is dark (drives @theme = auto@; Nothing until the terminal answers).
   , edCellPx        :: !(Maybe (Int, Int)) -- ^ One character cell's (width, height) in pixels, when the terminal reported it (image aspect ratio).
   , edGfxCaps       :: !Bool             -- ^ The terminal supports a pixel-graphics protocol (kitty or sixel); the driver mirrors 'Cmedit.Caps.TermCaps' here so the renderer can suppress the half-block picture under a real placement.
+  , edPixelMenu     :: !Bool             -- ^ Render-only: a graphical menu covers the picture this frame.
   , edGfxKitty      :: !Bool             -- ^ Specifically the kitty graphics protocol (placements; animation may still be client-driven — see 'edGfxKittyAnim').
   , edGfxKittyAnim  :: !Bool             -- ^ The terminal also implements kitty's animation actions (whitelisted real kitty), so it loops an uploaded animation itself. Without this, kitty-protocol animations are stepped by the editor's tick as cheap placement swaps.
   , edToolsVisible  :: !Bool
@@ -1470,6 +1471,7 @@ newEditor size cfg = Editor
   , edDetectedDark  = Nothing
   , edCellPx        = Nothing
   , edGfxCaps       = False
+  , edPixelMenu     = False
   , edGfxKitty      = False
   , edGfxKittyAnim  = False
   , edToolsVisible  = True
@@ -2232,31 +2234,25 @@ gitBadgeOf ed dv e
   | cfgFolderGit (edConfig ed) = DV.dvGitBadge e dv
   | otherwise = Nothing
 
--- | Can the optional Kitty graphical text overlay (plan 0049) paint the
--- document's text rows this frame? True only when opted in via
--- @text-render = kitty@ ('cfgTextRender'), the terminal speaks Kitty
--- graphics with a known cell size, the active view is the plain text editor,
--- and no full-screen modal covers it. Partial popups (context menus,
--- menu-bar dropdowns, autocomplete) keep this on and unplace only the rows
--- they overlap ('Cmedit.Editor.textOccluders').
-textOverlayActive :: Editor -> Bool
-textOverlayActive ed =
+-- Shared controls are independent of the renderer that owns the viewport.
+-- Full-screen modals keep their cell fallback. Partial menus have their
+-- own overlay or occlude just the pieces underneath.
+chromeOverlayActive :: Editor -> Bool
+chromeOverlayActive ed =
   let lo = computeLayout ed
-  in cfgTextRender (edConfig ed)
-       && edGfxKitty ed
-       && isJust (edCellPx ed)
-       && not (edSearchMode ed)
-       && not (searchViewActive ed)
-       && isNothing (edImage ed)
-       && isNothing (edDirView ed)
-       && isNothing (edPager ed)
-       && isNothing (edRtf ed)
-       && isNothing (edPdf ed)
-       && isNothing (edCsv ed)
+  in cfgTextRender (edConfig ed) && edGfxKitty ed
+       && maybe False (\(cw,ch) -> cw > 0 && ch > 0) (edCellPx ed)
+       && not (edSearchMode ed || searchViewActive ed)
        && edFocus ed `elem` [FEdit, FExplorer, FTerm, FMenu]
-       && isNothing (edDialog ed)
-       && isNothing (edLoading ed)
+       && isNothing (edDialog ed) && isNothing (edLoading ed)
        && loTextWidth lo > 0 && loTextHeight lo > 0
+
+-- Only plain text gets row strips, prose, zoom and pixel text hit testing.
+textOverlayActive :: Editor -> Bool
+textOverlayActive ed = chromeOverlayActive ed
+  && isNothing (edImage ed) && isNothing (edDirView ed)
+  && isNothing (edPager ed) && isNothing (edRtf ed)
+  && isNothing (edPdf ed) && isNothing (edCsv ed)
 
 -- | The driver's half of 'imageOverlayActive': is a pixel placement /wanted/
 -- (the terminal can draw pixels and the image is the unobstructed content)?
@@ -2270,10 +2266,9 @@ imageOverlayWanted ed = case activePicture ed of
     in edGfxCaps ed
          -- (ASCII or colour cells chosen with @a@: the cells are the picture)
          && picPixels idoc
-         && (edFocus ed == FEdit || edFocus ed == FExplorer)
+         && (edPixelMenu ed || (edFocus ed == FEdit || edFocus ed == FExplorer) && isNothing (edCtxMenu ed))
          && not (edSearchMode ed)
          && isNothing (edDialog ed)
-         && isNothing (edCtxMenu ed)
          && isNothing (edLoading ed)
          -- A drag-to-zoom no longer drops the pixels for the blocky cells:
          -- its rubber band is drawn over them (a layer of its own on kitty,
@@ -2300,7 +2295,7 @@ stripOverlayActive ed =
        -- the layout stays in device pixels ('stripPixel') when @a@ picks a
        -- cell style: its cells are sampled from the bands, as under a menu
        && maybe True (picPixels . pvPic) (edPageView ed)
-       && (edFocus ed == FEdit || edFocus ed == FExplorer)
+       && (edPixelMenu ed || (edFocus ed == FEdit || edFocus ed == FExplorer) && isNothing (edCtxMenu ed))
        && not (edSearchMode ed)
        && isNothing (edDialog ed)
        && isNothing (edLoading ed)

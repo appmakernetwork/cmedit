@@ -109,7 +109,7 @@ import Cmedit.TextBuffer (Buffer, getLine', lineCount)
 import Cmedit.TextShape
   ( DocFace(..), FaceId(..), FaceTable(..), GlyphRun(..), ShapedGlyph(..)
   , mkFaceKey, shapeRun )
-import Cmedit.TextStrip (StripCursor(..), monoBoldFont, monoBoldItalicFont, monoFont, monoItalicFont)
+import Cmedit.TextStrip (StripCursor(..), drawUndercurl, monoBoldFont, monoBoldItalicFont, monoFont, monoItalicFont)
 
 type RGB8 = (Word8, Word8, Word8)
 
@@ -961,6 +961,7 @@ data ProseStripKey = ProseStripKey
   , pskMetrics     :: !ProseMetrics
   , pskPalette     :: !ProsePalette
   , pskSel         :: !(Maybe (Int, Int, Bool))
+  , pskDiagnostics :: !(IM.IntMap (Maybe RGB8)) -- Colour changes at absolute character columns.
   , pskCursor      :: !(Maybe StripCursor)
   } deriving (Eq, Ord, Show)
 
@@ -1058,6 +1059,7 @@ buildProseStripKeyWith pm pal !lineNum !isCurLine !isMd !inFence !hideSyntax !sc
            , pskMetrics     = pm
            , pskPalette     = pal
            , pskSel         = mSel
+           , pskDiagnostics = IM.empty
            , pskCursor      = mCur
            }
   where
@@ -1219,7 +1221,27 @@ renderProseStripWith fbs0 pgc0 key =
                 !sy  = max 0 (baseY - (spgPpem g * 3) `div` 10)
             when (sx1 > sx0) $
               fillRectRGBA dst w h sx0 sy (sx1 - sx0) stroke fg
-        -- 9. Pixel-exact cursor at proseVisualColToX - shiftX.
+        -- 9. Use the same shaped advances as hit testing, including partial
+        -- ligatures. One pitch keeps the wave continuous across narrow/wide
+        -- glyphs. Only visible glyphs participate, even on a long line.
+        let marks = pskDiagnostics key
+            pitch = max 6 (plPpem pl * 3 `div` 5)
+            uy = min (h - 3) (baseY + max 2 (plPpem pl `div` 7))
+        when (not (IM.null marks)) $ forM_ visGlyphs $ \g -> do
+          let start = spgCol g
+              end = start + spgChars g
+              edge c = round (spgX g - shiftX + spgAdv g * fromIntegral (c-start)
+                              / fromIntegral (spgChars g))
+              paint c = when (c < end) $ do
+                let next = maybe end (min end . fst) (IM.lookupGT c marks)
+                    x0 = max clipL (edge c)
+                    x1 = min clipR (edge next)
+                case IM.lookupLE c marks of
+                  Just (_,Just rgb) | x1 > x0 -> drawUndercurl dst w h x0 (x1-x0) pitch uy stroke rgb
+                  _ -> pure ()
+                paint next
+          paint start
+        -- 10. Pixel-exact cursor at proseVisualColToX - shiftX.
         case pskCursor key of
           Just (StripCursor cCol curRgb isBar) -> do
             let !cx0 = round (proseVisualColToX pvr cCol - shiftX) :: Int

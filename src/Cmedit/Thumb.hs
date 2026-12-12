@@ -41,7 +41,7 @@ module Cmedit.Thumb
   , thumbnailFile
   , thumbnailFileWith
   , thumbnailable
-  , thumbFit
+  , thumbFit, resizeRGBA
   , maxThumbFileBytes
   , maxThumbBox
     -- * Exposed for the tests

@@ -696,44 +696,12 @@ keeps `dvSel`,
   moved (`drvDirViewMtimes`, apart from the explorer's map).
 
 ## Beside Full Graphics Mode and `--gui` (plan 0049)
-Plan 0049 (main's kitty Full Graphics Mode, Prose View and the native
-`--gui` window) and the folder view never draw at once; this is by design,
-not by accident, so keep it:
-- **Exclusive overlays.** `textOverlayActive` (and so `textGfxGeom`,
-  `textPixelMouseWanted`, the chrome and z = 2 popups of
-  `Cmedit.TextOverlay`) requires `edDirView` to be `Nothing`;
-  `dirOverlayActive` requires it to be `Just`. In a frame where the active
-  document changes, one overlay's output unplaces and the other's places;
-  their kitty id ranges are disjoint (text `2100000000..2350000000`,
-  chrome `2350000000..2390000000`, popups `2390000000..2400000000`; folder
-  menu `2500000000..`, Quick Look `2700000000..`, tiles and labels
-  `3000000000..4000000000`), so a stray delete can never hit the other's
-  pictures. With a folder view in front the menu bar, status bar, hint bar,
-  explorer and scroll bars are therefore **cells** even with Full Graphics
-  Mode on, and menu-bar dropdowns and the explorer's context menu are cell
-  menus that occlude tiles (`dirOccluders`), exactly as without plan 0049.
-  The folder view's own z order is unchanged: tiles, labels, git badges
-  (baked into the tile picture), the details list's icons and Quick Look's
-  picture at z = 0, its graphical context menu and breadcrumb list (a
-  `CtxMenu` with `cxDrop`, opened with `edOpsFromDir`) at `menuZ = 1`; the
-  drop-target highlight is part of the tile's look (`TileLook`), not a
-  layer. Nothing of the folder view uses z = 2, which is the text view's
-  popup layer.
-- **Mouse.** SGR-Pixels (`?1016h`) is asked for only by image edit mode and
-  `textPixelMouseWanted` (false in the folder view); the reader converts
-  pixel reports to cells either way, so the folder view's hit-testing
-  (drag and drop, double click, the header and breadcrumbs) stays in cells
-  and needs no `mePx`.
-- **The graphical explorer** (`ChromeGfx.buildExplorerSpecs`, text view in
-  Full Graphics Mode and `--gui`) fades cut names toward the ground, as
-  `Render.drawExplorerPanel` does in cells: a cut made in the folder view
-  is still on the clipboard when a text file comes to the front. It also
-  has a drop-target pill (`explorerDropRow`, the find-match colours), but
-  that is unreachable today: a file drag starts only on a folder-view tile
-  (`beginTileDrag`), and while the folder view is in front the explorer is
-  drawn in cells. It is kept because it costs one comparison when no drag
-  is active and keeps the two explorers from diverging if a drag ever
-  starts elsewhere (unit test only).
+The folder view owns its tiles, labels, Quick Look and graphical context
+menu. Full Graphics Mode adds shared bars, explorer, scrollbars and
+dropdowns. `dirPixelCtxMenu` prevents a second context menu from covering
+the folder menu. Text row strips and zoom stay off, and mouse coordinates
+remain in cells.
+
 - **`--gui`.** The window has no terminal-graphics overlay (`dirOverlay`
   runs only in `renderTuiFrame`), so `edGuiWindow` (set by `App.runGui`)
   makes `dirPixelsReady` false: the folder view is the cell folder view

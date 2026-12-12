@@ -199,6 +199,12 @@ escape sequences and the POSIX `termios` API.
   lossy VarDCT, ANS entropy coding, the weighted predictor, every DCT size,
   the restoration filters, patches, splines, noise and layered frames — and
   Netpbm) is written from first principles using only GHC boot libraries.
+- **Full Graphics Mode** keeps the menu, status and hint bars, explorer
+  and scrollbars graphical when you switch between text, pictures, folders,
+  PDF pages, formatted documents, tables and large-file previews. Enable it
+  from **View ▸ Full Graphics Mode** on a Kitty graphics terminal with
+  known cell dimensions. The native window enables it by default. Pictures
+  keep their own zoom controls and supported menus open over the pixels.
 - **Editing pictures**: on a terminal that shows pictures in pixels
   (kitty graphics or sixel), press **`e`** on a picture (or **Edit ▸ Edit
   Image**) for a toolbar of pen, highlighter marker, line, arrow, box, oval,
@@ -413,6 +419,8 @@ escape sequences and the POSIX `termios` API.
   squiggly underlines (curly where supported), tinted line numbers, and an
   "nE mW" count on the status bar (click to jump); resting the cursor on one
   shows its message. **F8** (or Find ▸ Next Problem) cycles through them.
+  Prose View also shows these underlines and line-number colours, including
+  on wrapped code and in the native window.
   File ▸ Settings has a **Linting** section with a master switch and a row
   per linter showing install status and, if missing, the install command.
 - **The terminal panel works with your documents**: with bash, zsh or fish

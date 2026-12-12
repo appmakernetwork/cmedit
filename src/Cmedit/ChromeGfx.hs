@@ -23,7 +23,7 @@
 --   with bold matched prefix and selection pill)
 module Cmedit.ChromeGfx
   ( maxChromePixels
-  , renderTools
+  , renderTools, withPixelMenu
     -- * Specs (content-addressed cache keys)
   , ChromeKey(..)
   , MenuBarSlot(..)
@@ -71,7 +71,7 @@ import Cmedit.DirOverlay (termRGB)
 import Cmedit.Editor
   ( Complete(..), CtxEntry(..), CtxMenu(..), Editor(..), FileMark(..), Focus(..)
   , Hint(..), Layout(..), activeDocName, completeGeom, computeLayout, ctxMenuGeom
-  , diagUnderCursor, dropdownGeom, entriesFor, explorerCloseCol, explorerDropRow
+  , activePicture, pageStripOn, chromeOverlayActive, imageEditable, dropdownGeom, entriesFor, explorerCloseCol, explorerDropRow
   , explorerCollapseCol, explorerRootName, explorerTreeHeight, fileCount
   , fileIndex, fileMarkFor, hScrollBarInfo, hintItems, hintLayout, maxOpenBytes
   , menuBarSlots, resolvedTheme, scrollBarInfo, shortSize, sizeLabelThreshold
@@ -88,7 +88,7 @@ import Cmedit.GlyphCache
 import Cmedit.ImageEdit (TextControl(..), LetterAlign(..), textControlActive, AnnoPrefs(..), Rgb(..), TbItem(..), paletteRects, paletteWidth, colourHSV, spectrumColour, slotColour, Tool(..), ColourSlot(..))
 import Cmedit.Icons (IconKind(..), iconKindFor)
 import Cmedit.Menu (Menu(..), MenuEntry(..), MenuState(..), parseMnemonic)
-import Cmedit.Render (FileKind(..), Theme(..), diagStatusMsg, fileKind, fileKindStyle, isDarkTheme, themeFor)
+import Cmedit.Render (FileKind(..), Theme(..), statusMessage, fileKind, fileKindStyle, isDarkTheme, themeFor)
 import Cmedit.TextBuffer (lineCount)
 import Cmedit.ProseStrip (ProseMetrics(..), ProseLineKind(..), isMarkdownPath, proseLineHeight, proseLineKind)
 import Cmedit.TextBuffer (getLine')
@@ -322,7 +322,7 @@ buildStatusBarSpec ed lo (cw, ch) pal termBg
           (keyFg, _)   = resolveThemeStyle th res (thStatusKey th)
           border       = blendRGB bg fg 18 100
           name = maybe (activeDocName ed) shortBasename (edPath ed)
-          ro   = if edReadOnly ed then " [RO]" else ""
+          ro   = if edReadOnly ed && not (imageEditable ed) then " [RO]" else ""
           tabs = if fileCount ed > 1
                    then "[" ++ show (fileIndex ed) ++ "/" ++ show (fileCount ed) ++ "] "
                    else ""
@@ -330,11 +330,7 @@ buildStatusBarSpec ed lo (cw, ch) pal termBg
           leftCells = 3 + strCells leftTxt -- " ● " or "   "
           rightTxt = fst (statusRightInfo ed)
           rightCol = max 0 (cols - strCells rightTxt)
-          rawStatus = case edHoverUrl ed of
-            Just u  -> "Ctrl+Click to open " ++ T.unpack u
-            Nothing -> case diagUnderCursor ed of
-              Just d  -> diagStatusMsg d
-              Nothing -> T.unpack (edStatus ed)
+          rawStatus = statusMessage ed
           msgStart = leftCells + 2
           room = max 0 (cols - strCells rightTxt - 2 - msgStart)
           shownMsg
@@ -633,6 +629,20 @@ buildHScrollSpec ed _lo (cw, ch) pal termBg = do
 
 ------------------------------------------------------------------------------
 -- Floating graphical popups (z = 2)
+
+-- Only keep a picture under a menu when the same spec builder that
+-- supplies the popup accepts its size and every label. Colours do not
+-- affect eligibility. This flag lives on the rendering copy only.
+withPixelMenu :: Editor -> Editor
+withPixelMenu ed
+  | edFocus ed /= FMenu && isNothing (edCtxMenu ed) = ed
+  | Just px <- edCellPx ed, chromeOverlayActive ed
+  , isJust (activePicture ed) || pageStripOn ed =
+      let covered = case edCtxMenu ed of
+            Just _ -> isJust (buildTextCtxMenuSpec ed px IM.empty Nothing)
+            Nothing -> not (msOpen (edMenu ed)) || isJust (buildDropdownMenuSpec ed px IM.empty Nothing)
+      in ed { edPixelMenu = covered }
+  | otherwise = ed
 
 -- | Build a 'MenuSpec' for the open menu-bar dropdown, sharing 'FineFont's
 -- rounded-card + cached drop-shadow renderer.

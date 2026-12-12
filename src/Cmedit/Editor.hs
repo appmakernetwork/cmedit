@@ -144,7 +144,7 @@ module Cmedit.Editor
   , clearGitMarks
   , workEscContext
   , fileOpEscStops
-  , textOverlayActive
+  , chromeOverlayActive, textOverlayActive
   , textOccluders
   , TextGfxGeom(..)
   , textGfxGeom

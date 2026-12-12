@@ -51,7 +51,7 @@ module Cmedit.TextStrip
   , RowStripKey(..)
   , buildRowStripKey
   , buildRowStripKeySlice
-  , renderRowStrip
+  , renderRowStrip, drawUndercurl
   , subtractIntervals
   ) where
 
@@ -625,7 +625,7 @@ renderRowStrip tfs tm tfc0 key =
                     when (decor .&. flagUnderline /= 0) $
                       fillRectRGBA dst w ch x0 ulY cellW stroke ulRgb
                     when (decor .&. flagUndercurl /= 0) $
-                      drawUndercurl dst w ch x0 cellW ulY stroke ulRgb
+                      drawUndercurl dst w ch x0 cellW cellW ulY stroke ulRgb
                     when (decor .&. flagStrike /= 0) $ do
                       let !fgRgb = ( BU.unsafeIndex packed (off + 4)
                                    , BU.unsafeIndex packed (off + 5)
@@ -661,9 +661,9 @@ renderRowStrip tfs tm tfc0 key =
   in (tfc1, rgba)
 
 -- Anti-aliased continuous sine-wave undercurl across pixel span [x0 .. x0 + cw).
-drawUndercurl :: Ptr Word8 -> Int -> Int -> Int -> Int -> Int -> Int -> (Word8, Word8, Word8) -> IO ()
-drawUndercurl dst !w !h !x0 !cw !ulY !stroke (!r8, !g8, !b8) =
-  let !period = max 6.0 (fromIntegral cw * 0.75 :: Double)
+drawUndercurl :: Ptr Word8 -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> (Word8, Word8, Word8) -> IO ()
+drawUndercurl dst !w !h !x0 !cw !pitch !ulY !stroke (!r8, !g8, !b8) =
+  let !period = max 6.0 (fromIntegral pitch * 0.75 :: Double)
       !omega  = (2 * pi) / period
       !amp    = max 1.0 (min 2.0 (fromIntegral h * 0.075 :: Double))
       !halfW  = max 0.55 (fromIntegral stroke * 0.55 :: Double)

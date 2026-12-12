@@ -38,7 +38,7 @@ module Cmedit.GuiSurface
   , maxGuiTextStripCache
   , maxGuiChromeCache
   , renderGuiSurface
-  , renderGuiSurfaceIO
+  , renderGuiSurfaceIO, renderGuiWithRaster, GuiRaster(..), RasterKey(..)
   , guiEventToKey
   ) where
 
@@ -47,10 +47,11 @@ import Data.Bits ((.&.))
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Internal as BI
 import Data.Char (chr, toLower)
+import Data.Foldable (toList)
 import Data.List (foldl', sortOn)
 import qualified Data.IntMap.Strict as IM
 import qualified Data.Map.Strict as M
-import Data.Maybe (catMaybes, fromMaybe)
+import Data.Maybe (catMaybes, fromMaybe, isJust)
 import Data.Word (Word8)
 import Foreign.ForeignPtr (ForeignPtr, withForeignPtr)
 import System.IO.Unsafe (unsafePerformIO)
@@ -61,13 +62,15 @@ import Cmedit.ChromeGfx
   , buildHScrollSpec, buildHintBarSpec, buildMenuBarSpec, buildStatusBarSpec
   , buildTextCtxMenuSpec, buildVScrollSpec, renderChromeKey
   , renderCompletePopup, renderTools )
-import Cmedit.Image (imgW, imgH)
+import Cmedit.Image (imgW, imgH, scaleRGBA)
+import Cmedit.PageStrip (Piece, TileKey, HlRect)
 import Cmedit.ImageEdit
-  ( AnnoPrefs, adCaretHidden, cropView, fontOf, renderLayers, staticDraftLayerCmds, textCaretCmds )
+  ( AnnoPrefs, AnnoDoc(..), displayItems, annoItemsKey, annosCmds, compositeBS
+  , hasDraftLayerFor, hoverLayerCmdGroups, cropView, fontOf, renderLayers, staticDraftLayerCmds, textCaretCmds )
 import Cmedit.DirOverlay (termRGB)
 import Cmedit.Editor
   ( Editor(..), Focus(..), Layout(..), ProseVisItem(..), TextGfxGeom(..)
-  , ImageDoc(..), imageCaretKey, pictureBox
+  , ImageDoc(..), chromeOverlayActive, imageOverlayActive, pictureSample, pictureBox
   , computeLayout, getSelection, proseHideSyntaxFor, proseMetricsFor
   , proseViewportItems, resolvedTheme, textGfxGeom, textOverlayActive, toolsBox )
 import Cmedit.FineFont
@@ -82,14 +85,14 @@ import Cmedit.ProseStrip
   , emptyProseGlyphCache, isMarkdownPath, maxProseFallbacks, renderProseStripWith )
 import Cmedit.Render (Screen(..), Theme(..), isDarkTheme, renderGfxTextRows, themeFor)
 import Cmedit.TextBuffer (getLine')
-import Cmedit.TextOverlay (prosePaletteFor, proseRowSelection)
+import Cmedit.TextOverlay (prosePaletteFor, proseRowSelection, proseDiagnostics)
 import Cmedit.TextStrip
   ( RowStripKey(..), StripCursor(..), TextFaceCache, TextFaceSet(..)
   , buildRowStripKey, buildRowStripKeySlice, emptyTextFaceCache
   , renderRowStrip, textMetrics )
 import Cmedit.Types
   ( Dir(..), Key(..), Mods(..), MouseButton(..), MouseEvent(..), Pos(..), Style(..) )
-import Cmedit.VecView (imageRGBA)
+import Cmedit.VecView (VecKey, imageRGBA)
 
 -- | Safety cap on a single native GUI framebuffer (up to 4K 4096 × 2160).
 maxGuiSurfacePixels :: Int
@@ -106,11 +109,38 @@ maxGuiChromeCache = 96
 
 type GuiRect = (Int, Int, Int, Int)  -- (x, y, w, h)
 
--- The native image view normally uses the cached cell picture. Keep the
--- live message and caret in two pixel layers above it, below the tools.
--- Only the current draft's clipped tiles are retained across blink frames.
+-- Keep one viewport-sized, opaque backing picture. The source bytes are
+-- lazy so a warm frame never rescales or walks the picture. Only the
+-- detached cache key and composited bytes survive the frame.
+data RasterKey
+  = Bitmap !Int !Int !Int !GuiRect !(Int,Int) !Bool
+  | Vector !VecKey ![HlRect]
+  | Pages !Int !Int ![Piece] ![TileKey] ![HlRect]
+  deriving (Eq)
+
+data GuiRaster = GuiRaster !RasterKey !GuiRect BS.ByteString
+
+rasterId :: GuiRaster -> (RasterKey,GuiRect)
+rasterId (GuiRaster k r _) = (k,r)
+
+bitmapRaster :: Editor -> Maybe GuiRaster
+bitmapRaster ed = do
+  doc <- edImage ed
+  if not (imageOverlayActive ed) || isJust (idVec doc) then Nothing else do
+    let ((bx,by,bw,bh),crop) = pictureBox ed doc
+        rect@(_,_,w,h) = (round bx,round by,round bw,round bh)
+        ad = idAnno doc
+        font = fontOf (edAnnoFont ed)
+        key = Bitmap (idEpoch doc) (idDen doc) (idFrame doc) crop (annoItemsKey ad) (isJust font)
+        (img,sample) = pictureSample doc crop
+        base = scaleRGBA img sample w h
+        items = toList (displayItems ad)
+        tiles = fst (renderLayers (cropView crop w h) w h (annosCmds font items))
+    pure (GuiRaster key rect (if null items then base else compositeBS w h base tiles))
+
+-- Rasterise the live drawing above the cached picture and below the tools.
 data CaptionTile = CaptionTile !GuiRect !BS.ByteString
-data Caption = Caption !((Int,Int),GuiRect,GuiRect) !Bool ![CaptionTile] ![CaptionTile]
+data Caption = Caption !((Int,Int,Int),GuiRect,GuiRect) !Bool ![CaptionTile] ![CaptionTile]
 
 captionTiles :: Maybe Caption -> [CaptionTile]
 captionTiles Nothing = []
@@ -118,8 +148,11 @@ captionTiles (Just (Caption _ hidden body caret)) = if hidden then body else bod
 
 imageCaption :: Editor -> Maybe Caption -> Maybe Caption
 imageCaption ed old = do
-  token <- imageCaretKey ed
   doc <- edImage ed
+  let draft = idAnno doc
+  if imageOverlayActive ed && adOn draft && hasDraftLayerFor (edAnnoPrefs ed) draft
+    then Just () else Nothing
+  let token = (idEpoch doc, adGen draft, if isJust (adDraft draft) then 0 else adHoverGen draft)
   let ((bx,by,bw,bh),crop@(_,_,srcW,_)) = pictureBox ed doc
       (x,y,w,h) = (round bx,round by,round bw,round bh)
       key = (token,(x,y,w,h),crop)
@@ -133,7 +166,8 @@ imageCaption ed old = do
   case old of
     Just (Caption prev _ body caret) | key == prev -> Just (Caption key hidden body caret)
     _ | fitsPixelCap maxGuiSurfacePixels w h ->
-          let body = tiles (staticDraftLayerCmds font p scale Nothing ad)
+          let body = tiles (staticDraftLayerCmds font p scale (adSrc ad) ad)
+                     ++ concatMap tiles (hoverLayerCmdGroups p (idDen doc) scale (adSrc ad) ad)
               caret = tiles (textCaretCmds font p scale ad)
               forceTiles = foldl' (\() t -> t `seq` ()) ()
           in forceTiles body `seq` forceTiles caret `seq` Just (Caption key hidden body caret)
@@ -164,6 +198,7 @@ data GuiSurfaceState = GuiSurfaceState
   , gsPrevMode     :: !Int
   , gsPrevText     :: !(M.Map GuiRect (GuiTextKey, Int, Int, Int))
   , gsPrevChrome   :: !(M.Map GuiRect ChromeKey)
+  , gsPicture      :: !(Maybe GuiRaster)
   , gsCaption      :: !(Maybe Caption)
   , gsPrevPopup    :: !(Maybe (GuiRect, GuiPopupKey))
   , gsTextLru      :: !(M.Map GuiTextKey (Int, Int, BS.ByteString))  -- (stamp, srcW, rgba)
@@ -183,6 +218,7 @@ emptyGuiSurfaceState = GuiSurfaceState
   , gsPrevMode     = -1
   , gsPrevText     = M.empty
   , gsPrevChrome   = M.empty
+  , gsPicture      = Nothing
   , gsCaption      = Nothing
   , gsPrevPopup    = Nothing
   , gsTextLru      = M.empty
@@ -198,6 +234,7 @@ invalidateGuiSurface gs = gs
   , gsPrevMode   = -1
   , gsPrevText   = M.empty
   , gsPrevChrome = M.empty
+  , gsPicture    = Nothing
   , gsCaption    = Nothing
   , gsPrevPopup  = Nothing
   }
@@ -285,7 +322,13 @@ renderGuiSurfaceIO
   -> (Word8, Word8, Word8)   -- ^ Cursor RGB colour.
   -> (Int, Int)              -- ^ Window size @(winW, winH)@ in pixels.
   -> IO (GuiSurfaceState, BS.ByteString, Maybe (Int, Int, Int, Int))
-renderGuiSurfaceIO gs0 faces ed scr curRgb (!winW, !winH)
+renderGuiSurfaceIO = renderGuiWithRaster Nothing
+
+-- Vector and page rasters come from the driver's existing background jobs.
+renderGuiWithRaster :: Maybe GuiRaster -> GuiSurfaceState -> TextFaceSet -> Editor -> Screen
+                    -> (Word8, Word8, Word8) -> (Int, Int)
+                    -> IO (GuiSurfaceState, BS.ByteString, Maybe GuiRect)
+renderGuiWithRaster supplied gs0 faces ed scr curRgb (!winW, !winH)
   | not (fitsPixelCap maxGuiSurfacePixels winW winH) =
       pure (gs0, BS.empty, Nothing)
   | otherwise = do
@@ -341,6 +384,7 @@ renderGuiSurfaceIO gs0 faces ed scr curRgb (!winW, !winH)
                          showCur = edFocus ed == FEdit
                          scrollX = if edWordWrap ed then 0 else max 0 (edLeft ed) * gCw
                          vitems  = proseViewportItems ed pm
+                         decorate = proseDiagnostics ed th resolveC vitems
                          mkEntry it =
                            let li      = pviLine it
                                ln      = getLine' li buf
@@ -364,7 +408,7 @@ renderGuiSurfaceIO gs0 faces ed scr curRgb (!winW, !winH)
                                            hideSyn scrollX (pviWrapIdx it) (pviIsLastRow it) fbIds
                                            ln (proseRowSelection mSel it) mC of
                                        Nothing -> Nothing
-                                       Just k  -> Just ((vpLeft, vpTop + visTop, bw, visH), (GtkProse k, 0, clipTop, pmStripW pm))
+                                       Just k  -> Just ((vpLeft, vpTop + visTop, bw, visH), (GtkProse (decorate it k), 0, clipTop, pmStripW pm))
                      in (2, fullTm, catMaybes (map mkEntry vitems))
                    Nothing ->
                      let tm = textMetrics (tfsReg faces) gCw gCh
@@ -405,7 +449,7 @@ renderGuiSurfaceIO gs0 faces ed scr curRgb (!winW, !winH)
               in (0, fullTm, catMaybes (map mkEntry [0 .. scrRows - 1]))
 
           -- 2. Build chrome keys & destination rects (NO rasterisation yet!).
-          chromeSpecs = if textOverlayActive ed
+          chromeSpecs = if chromeOverlayActive ed
             then catMaybes
                    [ buildMenuBarSpec ed lo (cw, ch) pal termBg
                    , buildStatusBarSpec ed lo (cw, ch) pal termBg
@@ -421,7 +465,7 @@ renderGuiSurfaceIO gs0 faces ed scr curRgb (!winW, !winH)
             , wC > 0 && hC > 0 ]
 
           -- 3. Build floating z = 2 popup key & destination rect (NO rasterisation yet!).
-          curPopupEntry = if not (textOverlayActive ed)
+          curPopupEntry = if isJust (toolsBox ed) || not (chromeOverlayActive ed)
             then do
               (r,c,w,h) <- toolsBox ed
               pure ((c*cw,r*ch,w*cw,h*ch), GpkTools w h (edAnnoPrefs ed))
@@ -444,7 +488,22 @@ renderGuiSurfaceIO gs0 faces ed scr curRgb (!winW, !winH)
           newFp <- BI.mallocByteString (winW * winH * 4)
           pure (newFp, True)
 
-      let !fullRepaint = resized || gsBackBg gs0 /= Just bgCol || gsPrevMode gs0 /= curMode
+      let source = case supplied of
+            Just raster -> Just raster
+            Nothing -> bitmapRaster ed
+          prevPic = gsPicture gs0
+      picture <- case source of
+        Just (GuiRaster key rect@(_,_,w,h) rgba)
+          | fmap rasterId prevPic == Just (key,rect), gsBackBg gs0 == Just bgCol -> pure prevPic
+          | fitsPixelCap maxGuiSurfacePixels w h -> do
+              opaque <- BI.create (4*w*h) $ \dst -> do
+                fillRGBA dst w h (Just bgCol)
+                blitRgbaClipped dst w h 0 0 w h rgba
+              pure (Just (GuiRaster key rect opaque))
+        _ -> pure Nothing
+      let pictureChanged = fmap rasterId picture /= fmap rasterId prevPic
+          pictureDamage = [r | pictureChanged, Just (GuiRaster _ r _) <- [prevPic,picture]]
+          !fullRepaint = resized || gsBackBg gs0 /= Just bgCol || gsPrevMode gs0 /= curMode
           !curTextMap   = M.fromList curTextEntries
           !curChromeMap = M.fromList curChromeEntries
           !prevTextMap  = gsPrevText gs0
@@ -458,7 +517,7 @@ renderGuiSurfaceIO gs0 faces ed scr curRgb (!winW, !winH)
           repaintCaption = case (previous,caption) of
             (Nothing,Nothing) -> False
             (Just (Caption k v _ _),Just (Caption k' v' _ _)) ->
-              fullRepaint || k /= k' || v /= v' || popupChanged || curTextMap /= prevTextMap
+              fullRepaint || pictureChanged || k /= k' || v /= v' || popupChanged || curTextMap /= prevTextMap
             _ -> True
           captionDamage = [rect | layer <- [previous,caption], repaintCaption, not fullRepaint,
                                   CaptionTile rect _ <- captionTiles layer]
@@ -469,7 +528,7 @@ renderGuiSurfaceIO gs0 faces ed scr curRgb (!winW, !winH)
           vacatedPopup  = case (fullRepaint, popupChanged, prevPopup) of
                             (False, True, Just (r, _)) -> [r]
                             _                          -> []
-          exposed0      = captionDamage ++ vacatedPopup ++ vacatedText ++ vacatedChrome
+          exposed0      = pictureDamage ++ captionDamage ++ vacatedPopup ++ vacatedText ++ vacatedChrome
 
           -- First pass: find changed text & chrome rects (excluding popup restore).
           changedText0   = [ r | (r, sl) <- curTextEntries,   fullRepaint || M.lookup r prevTextMap   /= Just sl || any (rectsIntersect r) exposed0 ]
@@ -570,6 +629,16 @@ renderGuiSurfaceIO gs0 faces ed scr curRgb (!winW, !winH)
                      fillRectRGBA dst winW winH rx ry rw rh bgCol
             forM_ textDraws $ \((dx, dy, bw, bh), sx, sy, sw, rgba) ->
               blitOpaqueSubRgba dst winW winH dx dy sx sy bw bh sw rgba
+            -- Restore only the part overwritten by dirty rows (including
+            -- a cursor blink) or exposed by a popup moving out of the way.
+            forM_ picture $ \(GuiRaster _ rect@(x,y,w,h) rgba) ->
+              forM_ (if fullRepaint || pictureChanged then [rect] else paintedTextRects ++ restoreRects) $
+                \(rx,ry,rw,rh) -> do
+                  let u = max x rx; v = max y ry
+                      bw = min (x+w) (rx+rw) - u
+                      bh = min (y+h) (ry+rh) - v
+                  when (bw > 0 && bh > 0) $
+                    blitOpaqueSubRgba dst winW winH u v (u-x) (v-y) bw bh w rgba
             forM_ chromeDraws $ \((dx, dy, wPx, hPx), rgba) ->
               blitOpaqueSubRgba dst winW winH dx dy 0 0 wPx hPx wPx rgba
             when repaintCaption $
@@ -602,6 +671,7 @@ renderGuiSurfaceIO gs0 faces ed scr curRgb (!winW, !winH)
                 , gsPrevMode     = curMode
                 , gsPrevText     = curTextMap
                 , gsPrevChrome   = curChromeMap
+                , gsPicture      = picture
                 , gsCaption      = caption
                 , gsPrevPopup    = curPopupEntry
                 , gsTextLru      = tlru1

@@ -9,6 +9,7 @@
 module TextOverlaySpec (textOverlaySpec) where
 
 import qualified Data.Array as A
+import qualified Data.Array.Unboxed as UA
 import Data.Bits ((.|.))
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Builder as B
@@ -25,6 +26,8 @@ import Data.Word (Word8)
 import Cmedit.Caps (TermCaps(..), defaultCaps)
 import Cmedit.ConfigFile (Config(..), defaultConfig, parseConfigText, updateConfigText)
 import Cmedit.DirOverlay (termRGB)
+import qualified Cmedit.DirView as DV
+import Cmedit.Image (Image(..))
 import Cmedit.Editor
 import Cmedit.EditorEdit (ensureVisible)
 import Cmedit.Browser (mkBrowser)
@@ -48,7 +51,7 @@ import Cmedit.TextStrip
   , subtractIntervals, textFaceCacheGlyphs, textMetrics )
 import Cmedit.TextBuffer (LoadResult(..), emptyLoadResult, fromText)
 import Cmedit.Types
-import Cmedit.ChromeGfx (ChromeKey(..), ScrollBarSpec(..), buildVScrollSpec)
+import Cmedit.ChromeGfx (ChromeKey(..), ScrollBarSpec(..), buildVScrollSpec, withPixelMenu)
 import Cmedit.ProseStrip
   ( ProseLayout(..), ProseLineKind(..), ProseMetrics(..), ProsePalette(..), ProseSpan(..)
   , ProseStripKey(..), ProseVisualRow(..), ShapedProseGlyph(..), buildProseStripKey
@@ -64,7 +67,8 @@ import Cmedit.GuiPlatform (GuiRawEvent(..))
 import Cmedit.GuiSurface
   ( GuiSurfaceState(..), emptyGuiSurfaceState, guiEventToKey, invalidateGuiSurface
   , renderGuiSurface, renderGuiSurfaceIO )
-import Cmedit.TextOverlay (prosePaletteFor, proseRowSelection)
+import Cmedit.TextOverlay (prosePaletteFor, proseRowSelection, proseDiagnostics)
+import Cmedit.Lint (Diag(..), Severity(..), LinterId(..))
 
 -- Count non-overlapping occurrences of needle in haystack.
 countSub :: BS.ByteString -> BS.ByteString -> Int
@@ -486,6 +490,34 @@ textOverlaySpec check = do
   check "explorer sidebar renders graphical chrome strips"
     (isJust mbExp && actExp && cCountExp > cCount1)
 
+  -- Switch from a warm text frame. A specialised renderer owns the content
+  -- and the surrounding bars stay graphical, even after a graphics wipe.
+  let pixel = [21,142,199,255]
+      bitmap = Image 200 100 "PNG" (UA.listArray (0,200*100*4-1) (cycle pixel))
+      photo = imageLoaded "/tmp/picture.png" (fullDecode [(bitmap,0)]) (resize (24,100) edBase0)
+      photoMenu = withPixelMenu (fst (update (KAltChar 'f') photo))
+      folder = edBase0 { edDirView = Just (DV.newDirView "/tmp" False) }
+  (_,_,photoOn,photoCursor) <- runOv capsK photo False
+  photoStrips <- readIORef (tdPlaced td)
+  photoChrome <- readIORef (tdChromePlaced td)
+  (idlePhoto,_,_,_) <- runOv capsK photo False
+  check "Full Graphics: image keeps bars but owns its pixels, cursor and zoom"
+    (photoOn && not photoCursor && M.null photoStrips && M.size photoChrome >= 3
+      && imageOverlayActive photo && isNothing (textGfxGeom photo) && isNothing idlePhoto)
+  (_,_,_,_) <- runOv capsK photoMenu False
+  photoPop <- readIORef (tdPopupPlaced td)
+  check "Full Graphics: supported dropdown keeps the original image in place"
+    (isJust photoPop && imageOverlayActive photoMenu && isNothing (toolsBox photoMenu))
+  (_,_,folderOn,_) <- runOv capsK folder True
+  folderStrips <- readIORef (tdPlaced td)
+  folderChrome <- readIORef (tdChromePlaced td)
+  check "Full Graphics: folder view gets shared chrome after a wipe without text strips"
+    (folderOn && M.null folderStrips && not (M.null folderChrome) && not (textOverlayActive folder))
+  (_,_,backOn,_) <- runOv capsK edBase False
+  backStrips <- readIORef (tdPlaced td)
+  check "Full Graphics: returning from folder view restores text strips"
+    (backOn && not (M.null backStrips))
+
   -- Leaving / disabling text-render frees ALL Kitty images (text + chrome + popup)
   -- and clears all host caches.
   (mbOff, bsOff, actOff, curOff) <- runOv capsK edOff False
@@ -694,6 +726,51 @@ textOverlaySpec check = do
   check "leaving Prose View frees tdProseKitty and clears tdProseCache"
     (not actPOff && pkOff == 0 && pgOff == 0)
 
+  -- A late lint reply changes an already cached proportional row without
+  -- changing its text, selection, layout or cursor.
+  let pyPath = "/tmp/example.py"
+      pyLine = "Wi = missing_name + 1"
+      py = lintersDetected [(LRuff,Just ("/usr/bin/ruff",""))] $
+           setLoaded pyPath (emptyLoadResult { lrBuffer = fromText ("# sample\n" <> pyLine) })
+             (resize (20,64) edMdToggled)
+      issue col sev = Diag 1 col sev "F821" "Undefined name" LRuff
+      bad = lintResults pyPath [issue 5 SevError] py
+      cleared = lintResults pyPath [] bad
+      markedKeys = filter (not . IM.null . pskDiagnostics) . M.keys <$> readIORef (tdProseKitty tdProse)
+  check "Prose View still requests Python linting and reports the diagnostic"
+    (proseModeActive py && isJust (lintRequest False py) && diagCounts bad == (1,0))
+  _ <- runProseOv py True
+  keysBefore <- readIORef (tdProseKitty tdProse)
+  _ <- runProseOv bad False
+  keysAfter <- readIORef (tdProseKitty tdProse)
+  marked <- markedKeys
+  (unchanged,_,_,_) <- runProseOv bad False
+  _ <- runProseOv cleared False
+  keysCleared <- readIORef (tdProseKitty tdProse)
+  check "Prose lint: one changed Kitty strip, stable repeats and zero new strips to clear"
+    (M.size keysAfter == M.size keysBefore + 1 && M.size keysCleared == M.size keysAfter
+     && isNothing unchanged && case marked of
+       [k] -> pskText k == pyLine && IM.keys (pskDiagnostics k) == [5,17]
+       _ -> False)
+  let lineItem = head [it | it <- proseViewportItems py (fromJust (proseMetricsFor py)), pviLine it == 1]
+      key0 = fromJust (buildProseStripKey pm palP 2 False False False pyLine Nothing Nothing)
+      decorated e it = proseDiagnostics e (themeFor (resolvedTheme e)) (termRGB True IM.empty Nothing) [lineItem,it] it key0
+      errorKey = decorated bad lineItem
+      warnKey = decorated (lintResults pyPath [issue 5 SevWarning] py) lineItem
+      overlap = decorated (lintResults pyPath [issue 5 SevWarning,issue 8 SevError] py) lineItem
+      colourAt k c = IM.lookupLE c (pskDiagnostics k) >>= snd
+      rgb k = snd (renderProseStrip emptyProseGlyphCache k)
+      bare k = k { pskPalette = palP }
+  check "Prose lint: severity controls squiggle and gutter, error wins overlaps"
+    (rgb (bare errorKey) /= rgb key0 && rgb (bare errorKey) /= rgb (bare warnKey)
+      && ppGutterFg (pskPalette errorKey) /= ppGutterFg (pskPalette warnKey)
+      && colourAt overlap 6 == colourAt warnKey 6 && colourAt overlap 9 == colourAt errorKey 9
+      && isNothing (colourAt overlap 17))
+  check "Prose lint: diagnostic clips to wrapped rows and scrolls off the left edge"
+    (isNothing (colourAt (decorated bad lineItem { pviColEnd = 5 }) 4)
+      && isJust (colourAt (decorated bad lineItem { pviColStart = 9 }) 9)
+      && rgb (bare errorKey) { pskScrollX = 500 } == rgb key0 { pskScrollX = 500 })
+
   -- 8. Native GUI Window surface compositor (GuiSurface) & event translation
   let facesGui = fromJust builtinTextFaces
       guiSz@(guiW, guiH) = (640, 400)
@@ -703,6 +780,16 @@ textOverlaySpec check = do
   check "renderGuiSurface (monospace) composites exact W*H*4 opaque RGBA with visible content"
     (BS.length rgbaGuiMono == guiW * guiH * 4
      && allOpaque rgbaGuiMono && hasInk (0, 0, 0) rgbaGuiMono)
+
+  let guiPy state e = renderGuiSurface state facesGui e (renderEditor e) (232,232,232) guiSz
+      (pyState,pyFrame) = guiPy emptyGuiSurfaceState py
+      (badState,badFrame) = guiPy pyState bad
+      (_,cleanFrame) = guiPy badState cleared
+      (_,pyY,pyH,_,_) = head [row | row@(li,_,_,_,_) <- proseViewportRows py (fromJust (proseMetricsFor py)), li == 1]
+      codePixels frame = BS.concat [BS.take (4*(guiW-60)) (BS.drop (4*(y*guiW+60)) frame)
+                                   | y <- [20+pyY .. 20+pyY+pyH-1]]
+  check "GUI prose lint: delayed results change the code pixels and clearing restores the original"
+    (codePixels pyFrame /= codePixels badFrame && cleanFrame == pyFrame)
 
   let edGuiProse = setCellPx (10, 20) (resize (20, 64) edMdToggled)
       scrGuiProse = renderEditor edGuiProse
@@ -725,6 +812,19 @@ textOverlaySpec check = do
       (_, rgbaGuiDlg) = renderGuiSurface gs3 facesGui edGuiDlg scrGuiDlg (232, 232, 232) guiSz
   check "renderGuiSurface (dialog / Screen fallback) composites exact W*H*4 opaque RGBA"
     (BS.length rgbaGuiDlg == guiW * guiH * 4 && allOpaque rgbaGuiDlg && rgbaGuiDlg /= rgbaGuiMono)
+
+  let guiPhoto = (resize (20,64) photo) { edGuiWindow = True }
+      guiFrame gs e = renderGuiSurface gs facesGui e (renderEditor e) (232,232,232) guiSz
+      (gsPhoto, pixels) = guiFrame emptyGuiSurfaceState guiPhoto
+      (gsEdit, editing) = guiFrame gsPhoto (fst (update (KChar 'e') guiPhoto))
+      (_, restored) = guiFrame gsEdit guiPhoto
+      ((px,py,pw,ph),_) = pictureBox guiPhoto (fromJust (edImage guiPhoto))
+      middle = 4 * (floor (py+ph/2) * guiW + floor (px+pw/2))
+  check "GUI: actual bitmap pixels, graphical bars, palette and clean restoration"
+    (BS.take 4 (BS.drop middle pixels) == BS.pack pixel && M.size (gsPrevChrome gsPhoto) >= 3
+      && isJust (gsPrevPopup gsEdit) && editing /= pixels && restored == pixels)
+  (_,_,stablePhoto) <- renderGuiSurfaceIO gsPhoto facesGui guiPhoto (renderEditor guiPhoto) (232,232,232) guiSz
+  check "GUI: unchanged image needs no repaint" (isNothing stablePhoto)
 
   -- guiEventToKey translation checks
   check "guiEventToKey maps special keys, modifiers, mouse pixels, wheel, and focus"

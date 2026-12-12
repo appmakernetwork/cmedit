@@ -30,7 +30,7 @@ module Cmedit.Render
   , fileKind
   , fileKindStyle
   , renderGfxTextRows
-  , diagStatusMsg
+  , diagStatusMsg, statusMessage, visibleDiags, diagOverFor, gutterStyleFor
   , expandLineCells   -- exposed for the diagnostics-overlay unit test
   , expandLineCellsFrom
   , expandLineCellsDirect
@@ -3020,6 +3020,21 @@ drawEditToolbar th ed lo r arr = do
 ------------------------------------------------------------------------------
 -- Status bar
 
+statusMessage :: Editor -> String
+-- The link-hover hint temporarily overlays the message slot while the
+-- pointer is on a URL (hovering is the *current* action; any status
+-- message is older news and comes back when the pointer moves off).
+-- Priority: a URL hover (the current action) tops everything, then a
+-- diagnostic under the cursor ("<tool>: <code>: <msg>", code omitted when
+-- empty), then the ordinary transient status message.
+statusMessage ed = case edHoverUrl ed of
+  _ | Just (done,total) <- edSaving ed -> "Saving " ++ show done ++ "/" ++ show total ++ " files…"
+  _ | Just b <- edImageBusy ed -> T.unpack (ibNote b)
+  Just u  -> "Ctrl+Click to open " ++ T.unpack u
+  Nothing -> case diagUnderCursor ed of
+    Just d  -> diagStatusMsg d
+    Nothing -> T.unpack (edStatus ed)
+
 drawStatus :: Theme -> Editor -> Layout -> Surf s -> ST s ()
 drawStatus th ed lo arr = do
   let cols = loCols lo; rows = loRows lo; r = loStatusRow lo
@@ -3041,19 +3056,7 @@ drawStatus th ed lo arr = do
       -- The right side (and its clickable zones) comes from the shared
       -- builder in Cmedit.Editor so mouse hit-testing can never disagree.
       right = fst (statusRightInfo ed)
-      -- The link-hover hint temporarily overlays the message slot while the
-      -- pointer is on a URL (hovering is the *current* action; any status
-      -- message is older news and comes back when the pointer moves off).
-      -- Priority: a URL hover (the current action) tops everything, then a
-      -- diagnostic under the cursor ("<tool>: <code>: <msg>", code omitted when
-      -- empty), then the ordinary transient status message.
-      status = case edHoverUrl ed of
-        _ | Just (done,total) <- edSaving ed -> "Saving " ++ show done ++ "/" ++ show total ++ " files…"
-        _ | Just b <- edImageBusy ed -> T.unpack (ibNote b)
-        Just u  -> "Ctrl+Click to open " ++ T.unpack u
-        Nothing -> case diagUnderCursor ed of
-          Just d  -> diagStatusMsg d
-          Nothing -> T.unpack (edStatus ed)
+      status = statusMessage ed
   drawStr arr cols rows r 0 (thStatus th) prefix
   drawStrL arr cols rows r (strCells prefix) (thStatus th) nameLink name
   drawStr arr cols rows r (strCells prefix + strCells name) (thStatus th) ro

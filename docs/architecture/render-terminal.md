@@ -166,7 +166,12 @@
     non-cursor lines while revealing raw syntax immediately on the cursor line
     and preserving exact click-to-column mapping.
   - `Cmedit.TextOverlay` caches variable-height `ProseStripKey` strips in
-    `tdProseKitty` with zero-upload scrollback.
+    `tdProseKitty` with zero-upload scrollback. Kitty and the native window
+    share `proseDiagnostics`, which groups visible diagnostics, applies the
+    cell renderer’s severity and gutter rules, and clips each span to its
+    visual row. Strip keys include colour changes indexed by source column.
+    The renderer uses shaped glyph advances for squiggles, so the same span
+    follows proportional text, ligatures and horizontal scrolling.
 - `Cmedit.GuiSurface`, `platform/{posix,windows}/Cmedit/GuiPlatform.hs`, and
   `cbits/cmedit_gui.c` implement the optional 60+ FPS native GUI window backend
   (`--gui`, `Cmedit.App.runGui`).
@@ -186,21 +191,22 @@
     automatic fallback to partial-rect chunked ZPixmap `PutImage` on remote X11.
   - Full `Screen` cell-grid fallback ensures modal dialogs and non-text views
     work cleanly inside the native window.
-  - **No terminal-graphics overlay runs in the window** (`dirOverlay`, the
-    single-picture overlay and the PDF strip are `renderTuiFrame` only), so
-    views that would place kitty pictures show their cell form there. The
-    folder view does so explicitly: `edGuiWindow` (set by `runGui`) turns
+  - The window composites bitmaps and editable annotations at the canvas
+    size. SVG and page views reuse the background vector and page jobs.
+    `gsPicture` caches one opaque viewport raster, bounded by
+    `maxGuiSurfacePixels`. Dirty rows restore the corresponding pixels
+    before drawing transient edits and the floating palette. The
+    folder view still uses cell tiles. Here, `edGuiWindow` (set by `runGui`) turns
     `dirPixelsReady` off, so its tiles are icon glyphs with terminal-text
     labels, no thumbnails are made and Quick Look describes instead of
     showing (`folder-view.md`, "Beside Full Graphics Mode and `--gui`").
     Kitty file transfer never starts (no XTVERSION reply). Teardown stops a
     running move or copy and the git badge job, as in `runTui`.
-- **The folder view (plan 0050) and Full Graphics Mode never draw at once.**
-  `textOverlayActive` requires no `edDirView`; `dirOverlayActive` requires
-  one, so with a folder view in front all chrome is cells and its menus are
-  cell menus or its own z = 1 pictures, never z = 2 popups. The folder
-  view's kitty ids (`2500000000..` menus, `2700000000..` Quick Look,
-  `3000000000..4000000000` tiles and labels) are clear of these ranges. The
-  graphical explorer fades cut names as `drawExplorerPanel` does
-  (`ChromeGfx.buildExplorerSpecs`); its drop-target pill is unreachable,
-  since a file drag starts only in the folder view (`folder-view.md`).
+- **Shared graphical controls**. `chromeOverlayActive` gates bars,
+  explorer, scrollbars and graphical popups across document types.
+  `textOverlayActive` additionally requires a plain-text document, keeping
+  row strips, prose, zoom and text mouse handling out of specialist views.
+  `withPixelMenu` marks only the transient rendering copy of the editor
+  when a graphical menu can cover a picture. Unsupported menus keep the
+  cell fallback. Folder tiles, Quick Look and the folder context menu
+  keep their own Kitty IDs. `dirPixelCtxMenu` prevents a duplicate popup.

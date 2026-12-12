@@ -42,7 +42,7 @@ import Control.Applicative ((<|>))
 import Control.Monad (filterM, foldM, forM, forM_, unless, void, when)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Lazy as BL
-import Cmedit.ChromeGfx (renderTools)
+import Cmedit.ChromeGfx (renderTools, withPixelMenu)
 import Data.ByteString.Builder (Builder, toLazyByteString, byteString, char7, hPutBuilder)
 import Data.Foldable (toList, foldl')
 import Data.IORef
@@ -151,14 +151,14 @@ import Cmedit.GuiPlatform
   ( GuiBackend(..), GuiRawEvent(..), guiSupported, guiOpen, guiClose
   , guiGetSize, guiSetTitle, guiPresentRect, guiPollEvent )
 import Cmedit.GuiSurface
-  ( GuiSurfaceState, emptyGuiSurfaceState, renderGuiSurfaceIO, guiEventToKey )
+  ( GuiSurfaceState, emptyGuiSurfaceState, renderGuiWithRaster, GuiRaster(..), RasterKey(..), guiEventToKey )
 import Cmedit.DirView (DirEntry(..), Grid(..), dvShown, maxDirEntries)
 import qualified Cmedit.DirView as DV
 import Cmedit.DirNav (DirResolve(..), ResolveFor(..))
 import qualified Cmedit.FileOps as FO
 import qualified Cmedit.FileCopy as FC
 import Cmedit.FileCopy (DeleteOutcome(..), deleteOnePath)
-import Cmedit.Thumb (Thumb(..), thumbnailFile)
+import Cmedit.Thumb (Thumb(..), thumbnailFile, resizeRGBA)
 import Cmedit.Preview (PreviewEnv(..), ArchiveOpener(..), DocPreview(..), docThumbable, heavyDocThumb, docThumbnail, quickLookLoad)
 import Cmedit.QuickLook (QuickLook(..), QLWant(..), QLResult(..))
 import qualified Cmedit.QuickLook as QL
@@ -4559,7 +4559,7 @@ vectorUpkeep drv editorRef = do
   -- is what lets the renderer keep the cell picture until it is.
   pendG <- readIORef (vdrGfxReq v)
   cache <- readIORef (vdrGfx v)
-  ready <- case vecGfxTarget caps ed of
+  ready <- case vecGfxTarget caps (withPixelMenu ed) of
     Just (_, vk, sc, _) -> case lookup vk cache of
       Just r -> pure (isJust r)
       Nothing -> do
@@ -7639,9 +7639,10 @@ renderNow drv editorRef prevRef titleRef = do
   -- Refresh the highlight-state cache and keep the refreshed editor, so the
   -- lexer states computed for this frame carry over to the next one.
   rc0 <- readIORef (drvRenderCache drv)
-  let ed = refreshHighlight ed0
+  let highlighted = refreshHighlight ed0
+      ed = withPixelMenu highlighted
       !(scr, !rc1) = renderEditorCached rc0 ed
-  writeIORef editorRef ed
+  writeIORef editorRef highlighted
   writeIORef (drvRenderCache drv) $! rc1
   case drvGui drv of
     Just gd -> do
@@ -7660,7 +7661,8 @@ renderNow drv editorRef prevRef titleRef = do
         Just faces -> do
           gs0    <- readIORef (gdSurf gd)
           expose <- atomicModifyIORef' (gdExpose gd) (\e -> (False, e))
-          (gs1, rgba, mDirty) <- renderGuiSurfaceIO gs0 faces ed scr (themeCursorColor theme) winPx
+          raster <- nativePageRaster drv caps ed
+          (gs1, rgba, mDirty) <- renderGuiWithRaster raster gs0 faces ed scr (themeCursorColor theme) winPx
           writeIORef (gdSurf gd) $! gs1
           unless (BS.null rgba) $
             if expose
@@ -7677,6 +7679,34 @@ renderNow drv editorRef prevRef titleRef = do
       modifyIORef' (stFrameMs st) (+ ms)
       modifyIORef' (stFrameMax st) (max ms)
     Nothing -> renderTuiFrame drv tStart ed scr prev prevRef titleRef caps
+
+-- The window shares the asynchronous page and SVG raster jobs. Supply
+-- viewport pixels lazily so the compositor can reuse its last frame.
+nativePageRaster :: Drv -> TermCaps -> Editor -> IO (Maybe GuiRaster)
+nativePageRaster drv caps ed
+  | stripOverlayActive ed, Just (_,pv,g,a,pan) <- stripState ed =
+      let lo = computeLayout ed
+          pieces = St.visiblePieces g a
+          keysOf k = [ key | pc <- pieces, pcPage pc == k
+                           , key <- St.tilesFor g pan False (stripSceneOf pv) pc 0 (sgViewH g) ]
+          present = [ k | pc <- pieces, k <- keysOf (pcPage pc), M.member k (pvTiles pv) ]
+          hls = stripHighlights ed
+          key = Pages (St.colWidth g) pan pieces present hls
+          rect = (loTextLeft lo*cw,loTextTop lo*ch,sgViewW g,sgViewH g)
+          pixels = St.composeView g pan pieces (flip M.lookup (pvTiles pv)) keysOf hls Nothing
+      in pure (Just (GuiRaster key rect pixels))
+  | edVecGfxReady ed, Just (_,vk,_,(row,col,cols,rows,pw,ph)) <- vecGfxTarget caps ed = do
+      cache <- readIORef (vdrGfx (drvVec drv))
+      pure $ do
+        Just vr <- lookup vk cache
+        let w = cols*cw; h = rows*ch
+            hls = pictureHighlights caps ed
+            pixels | (pw,ph) == (w,h) = vrRaw vr
+                   | otherwise = resizeRGBA (vrRaw vr) pw ph w h
+        pure (GuiRaster (Vector vk hls) (col*cw,row*ch,w,h)
+                (burnHighlights ed (row,col) (w,h) hls pixels))
+  | otherwise = pure Nothing
+  where (cw,ch) = overlayCellPx ed
 
 renderTuiFrame :: Drv -> Double -> Editor -> Screen -> Maybe Screen -> IORef (Maybe Screen) -> IORef String -> TermCaps -> IO ()
 renderTuiFrame drv tStart ed scr prev prevRef titleRef caps = do
@@ -8274,7 +8304,7 @@ editDraftOverlay drv caps ed wiped = do
         Just (DraftLayer _ _ n _ _) -> foldMap (kittyDeleteImage . draftImgId) [0 .. n - 1]
         Nothing        -> mempty
       want = case edImage ed of
-        Just idoc | tcKittyGfx caps, isJust (edCellPx ed), imageOverlayWanted ed
+        Just idoc | tcKittyGfx caps, isJust (edCellPx ed), imageOverlayWanted ed, not (edPixelMenu ed)
                   , isNothing (idVec idoc), hasActiveDraftOverlay ed (idAnno idoc) -> Just idoc
         _ -> Nothing
   case want of
@@ -8352,7 +8382,7 @@ editHoverOverlay drv caps ed wiped = do
                    <> (if hdCrossUp hd0 then kittyDeleteImage hoverCrossImgId else mempty)
               else mempty
       want = case edImage ed of
-        Just idoc | tcKittyGfx caps, isJust (edCellPx ed), imageOverlayWanted ed
+        Just idoc | tcKittyGfx caps, isJust (edCellPx ed), imageOverlayWanted ed, not (edPixelMenu ed)
                   , isNothing (idVec idoc) ->
           let ((bx, by, bw, bh), (cx, cy, cwd, chd)) = pictureBox ed idoc
               scX = bw / fromIntegral (max 1 cwd)

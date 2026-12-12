@@ -195,6 +195,121 @@ def scenario_kitty_text():
         shutil.rmtree(home, ignore_errors=True)
 
 
+def scenario_image_chrome():
+    """Full Graphics can be enabled while a picture is already open."""
+    home = new_home()
+    s = None
+    try:
+        path = os.path.join(home, "photo.png")
+        ie.make_picture(path)
+        s = ie.session(home, [path], ie.KITTY_REPLY)
+        check(s.until(lambda: ie.PLACE.search(s.raw), 15), "no bitmap")
+        ie.wait_quiet(s)
+        key(s, ALT_V)
+        mark = len(s.raw)
+        key(s, b"g")
+        ie.wait_quiet(s)
+        check(ie.PLACE.search(s.raw, mark), "no picture after toggle")
+        check(len(places_in(s, CHROME_FIRST_ID, CHROME_LAST_ID, mark)) >= 3,
+              "missing graphical bars on image")
+        check(not places_in(s, TEXT_FIRST_ID, TEXT_LAST_ID, mark),
+              "text strips covered the image")
+        mark = len(s.raw)
+        key(s, b"\x1bf")
+        check(s.until(lambda: places_in(s, POPUP_FIRST_ID, POPUP_LAST_ID, mark), 5),
+              "no graphical File menu")
+        key(s, ESC)
+        ie.wait_quiet(s)
+        check(b"Ga=d,d=A" not in s.raw[mark:] and not ie.PLACE.search(s.raw, mark),
+              "opening a dropdown removed or retransmitted the picture")
+        mark = len(s.raw)
+        key(s, b"e")
+        check(s.until(lambda: b"i=99998" in s.raw[mark:], 5), "no floating tools")
+        check(places_in(s, CHROME_FIRST_ID, CHROME_LAST_ID, mark), "no edit-mode chrome")
+        ie.wait_quiet(s)
+        box = ie.kitty_box(bytes(s.raw))
+        mark = len(s.raw)
+        ie.right_click(s, box.at(.5, .5))
+        check(s.until(lambda: places_in(s, POPUP_FIRST_ID, POPUP_LAST_ID, mark), 5),
+              "no graphical image context menu")
+        key(s, ESC)
+        ie.wait_quiet(s)
+        check(b"Ga=d,d=A" not in s.raw[mark:] and not ie.PLACE.search(s.raw, mark),
+              "context menu disrupted the picture")
+        key(s, b"e")
+        key(s, ALT_V)
+        mark = len(s.raw)
+        key(s, b"g")
+        ie.wait_quiet(s)
+        check(deletes_in(s, CHROME_FIRST_ID, CHROME_LAST_ID, mark),
+              "disabling graphics left the bars up")
+    finally:
+        if s is not None:
+            s.close()
+        shutil.rmtree(home, ignore_errors=True)
+
+
+def scenario_document_chrome():
+    """PDF bands and SVG pictures remain visible alongside graphical bars."""
+    import pty_hints as hints
+    for kind in ("pdf", "svg"):
+        s = None
+        if kind == "pdf":
+            home, path = hints.pdf_home()
+        else:
+            home = new_home()
+            path = os.path.join(home, "picture.svg")
+            with open(path, "w") as f:
+                f.write('<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80">'
+                        '<rect width="100" height="50" fill="red"/></svg>')
+        try:
+            s = ie.session(home, ["--text-render=kitty", path], ie.KITTY_REPLY)
+            check(s.until(lambda: (places_in(s, 100000, 2000000000) if kind == "pdf"
+                                   else ie.PLACE.search(s.raw)), 20), "no " + kind + " pixels")
+            ie.wait_quiet(s)
+            check(len(places_in(s, CHROME_FIRST_ID, CHROME_LAST_ID)) >= 2,
+                  "no graphical bars on " + kind)
+            mark = len(s.raw)
+            key(s, ALT_V)
+            check(s.until(lambda: places_in(s, POPUP_FIRST_ID, POPUP_LAST_ID, mark), 5),
+                  "no graphical View menu on " + kind)
+            check(not places_in(s, TEXT_FIRST_ID, TEXT_LAST_ID, mark),
+                  "text strips appeared on " + kind)
+        finally:
+            if s is not None:
+                s.close()
+            shutil.rmtree(home, ignore_errors=True)
+
+
+def scenario_folder_chrome():
+    """The folder renderer still owns its tiles and its context menu."""
+    import pty_folderview as fv
+    home = new_home()
+    s = None
+    try:
+        folder = fv.make_folder(home)
+        s = ie.session(home, ["--text-render=kitty", folder], ie.KITTY_REPLY)
+        check(s.until(lambda: any(int(m.group(3)) >= fv.FIRST_ID
+                                  for m in fv.CUP_PLACE.finditer(s.raw)), 15), "no folder tiles")
+        ie.wait_quiet(s)
+        check(places_in(s, CHROME_FIRST_ID, CHROME_LAST_ID), "no folder chrome")
+        tile = next(m for m in fv.CUP_PLACE.finditer(s.raw)
+                    if int(m.group(3)) >= fv.FIRST_ID and 2 <= int(m.group(4)) < 100000)
+        x, y = int(tile.group(2)) + 1, int(tile.group(1)) + 1
+        mark = len(s.raw)
+        key(s, ie.mouse(2, x, y) + ie.mouse(2, x, y, release=True))
+        check(s.until(lambda: any(fv.MENU_FIRST_ID <= int(m.group(1)) < fv.MENU_LAST_ID
+                                  and int(m.group(2)) == fv.MENU_SLOT
+                                  for m in fv.PLACE_MENU.finditer(s.raw, mark)), 5),
+              "no folder context menu")
+        check(not places_in(s, POPUP_FIRST_ID, POPUP_LAST_ID, mark), "duplicate context menu")
+        check(not places_in(s, TEXT_FIRST_ID, TEXT_LAST_ID, mark), "text strips covered the tiles")
+    finally:
+        if s is not None:
+            s.close()
+        shutil.rmtree(home, ignore_errors=True)
+
+
 def scenario_view_menu_toggle():
     home = new_home()
     s = None
@@ -289,6 +404,53 @@ def make_markdown(home):
     return p
 
 
+def scenario_prose_lint():
+    """An asynchronous result must update the code row, not just the status."""
+    from pty_folderview import decode_kitty_upload
+    home = new_home()
+    s = None
+    old_path = os.environ["PATH"]
+    try:
+        path = os.path.join(home, "sample.py")
+        with open(path, "w") as f:
+            f.write("\nprint(missing_name)\n")
+        # Keep this test runnable without installing Python development tools.
+        if not shutil.which("ruff"):
+            tool = os.path.join(home, "ruff")
+            with open(tool, "w") as f:
+                f.write("#!/bin/sh\nif ! grep -q '^missing_name =' ; then\n"
+                        "  echo 'sample.py:2:7: F821 Undefined name missing_name'\nfi\n")
+            os.chmod(tool, 0o700)
+            os.environ["PATH"] = home + os.pathsep + old_path
+        s = ie.session(home, ["--prose", path], ie.KITTY_REPLY)
+        check(s.until(lambda: "ruff:" in ie.status_row(s), 12), "no lint results in Prose View")
+        ie.wait_quiet(s, .3)
+        check("Prose" in ie.status_row(s), "test did not enter Prose View")
+        marked = []
+        for iid in uploads_in(s, TEXT_FIRST_ID, TEXT_LAST_ID):
+            row = decode_kitty_upload(bytes(s.raw), iid)
+            if row is None:
+                continue
+            w, h, data = row
+            # Yellow wave inside the code, past the tinted gutter.
+            ink = [(x, y) for y in range(h//2, h) for x in range(50, min(180, w))
+                   for j in [4*(y*w+x)] if min(data[j], data[j+1]) > data[j+2]+40]
+            if len(ink) > 25 and len({y for _,y in ink}) >= 2:
+                marked.append(iid)
+        check(marked, "warning count appeared without a squiggle in the code")
+        mark = len(s.raw)
+        s.type("missing_name = 42")
+        check(s.until(lambda: "ruff:" not in ie.status_row(s), 12), "unsaved fix did not clear lint")
+        ie.wait_quiet(s, .3)
+        check(any(int(m.group(1)) in marked for m in UNPLACE.finditer(s.raw, mark)),
+              "fixed code still has the marked row placed")
+    finally:
+        os.environ["PATH"] = old_path
+        if s is not None:
+            s.close()
+        shutil.rmtree(home, ignore_errors=True)
+
+
 def scenario_prose_markdown():
     home = new_home()
     s = None
@@ -347,9 +509,13 @@ def scenario_prose_markdown():
 
 
 SCENARIOS = [
+    ("image_chrome", scenario_image_chrome),
+    ("document_chrome", scenario_document_chrome),
+    ("folder_chrome", scenario_folder_chrome),
     ("kitty_text", scenario_kitty_text),
     ("view_menu_toggle", scenario_view_menu_toggle),
     ("prose_markdown", scenario_prose_markdown),
+    ("prose_lint", scenario_prose_lint),
     ("dumb_fallback", scenario_dumb_fallback),
 ]
 

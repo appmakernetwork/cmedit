@@ -45,7 +45,7 @@ module Cmedit.TextOverlay
   , textFontWanted
   , loadTextFaces
   , prosePaletteFor
-  , proseRowSelection
+  , proseRowSelection, proseDiagnostics
   , textOverlay
   ) where
 
@@ -75,7 +75,7 @@ import Cmedit.Editor
   ( Editor(..), Focus(..), Layout(..), ProseVisItem(..), TextGfxGeom(..), completeGeom
   , computeLayout, ctxMenuGeom, dropdownGeom, getSelection, proseHideSyntaxFor
   , proseMetricsFor, proseViewportItems, resolvedTheme, textGfxGeom
-  , textOverlayActive )
+  , chromeOverlayActive, dirPixelCtxMenu, textOverlayActive )
 import Cmedit.FineFont
   ( FineCache, MenuBackdropKey, MenuSpec(..), menuBackdropKey
   , renderMenuBackdrop, renderMenuOverCached )
@@ -89,7 +89,7 @@ import Cmedit.ProseStrip
   ( ProseGlyphCache, ProseMetrics(..), ProsePalette(..), ProseStripKey(..)
   , buildProseStripKeyWith, emptyProseGlyphCache, isMarkdownPath
   , maxProseFallbacks, renderProseStripWith )
-import Cmedit.Render (Screen(..), Theme(..), isDarkTheme, renderGfxTextRows, themeFor)
+import Cmedit.Render (Screen(..), Theme(..), visibleDiags, diagOverFor, gutterStyleFor, isDarkTheme, renderGfxTextRows, themeFor)
 import Cmedit.Syntax (Tok(..))
 import Cmedit.TextBuffer (getLine')
 import Cmedit.Types (Color(..), Pos(..), Style(..))
@@ -331,27 +331,18 @@ textOverlay td caps ed scr curRgb wiped enc = do
   let mFaces = case mFaces0 of
         Just f  -> Just f
         Nothing -> builtinTextFaces
-      plainTextView =
-        cfgTextRender (edConfig ed)
-          && tcKittyGfx caps
-          && isNothing (edImage ed)
-          && isNothing (edDirView ed)
-          && isNothing (edPager ed)
-          && isNothing (edRtf ed)
-          && isNothing (edPdf ed)
-          && isNothing (edCsv ed)
-  case (mFaces, textGfxGeom ed) of
-    (Just faces, Just g) | tcKittyGfx caps -> do
+      enabled = cfgTextRender (edConfig ed) && tcKittyGfx caps
+  case (mFaces, edCellPx ed) of
+    (Just faces, Just (cw,ch)) | tcKittyGfx caps, chromeOverlayActive ed -> do
       termBg <- readIORef (tdTermBg td)
       let lo       = computeLayout ed
-          cw       = tggCellW g
-          ch       = tggCellH g
-          gCw      = tggCw g
-          gCh      = tggCh g
-          vpLeftPx = tggVpLeftPx g
-          vpTopPx  = tggVpTopPx g
-          vpWPx    = tggVpWPx g
-          vpHPx    = tggVpHPx g
+          geom     = textGfxGeom ed
+          gCw      = maybe cw tggCw geom
+          gCh      = maybe ch tggCh geom
+          vpLeftPx = maybe 0 tggVpLeftPx geom
+          vpTopPx  = maybe 0 tggVpTopPx geom
+          vpWPx    = maybe 0 tggVpWPx geom
+          vpHPx    = maybe 0 tggVpHPx geom
           spx      = max 0 (min (gCh - 1) (edScrollPx ed))
           tn       = resolvedTheme ed
           th       = themeFor tn
@@ -365,7 +356,7 @@ textOverlay td caps ed scr curRgb wiped enc = do
       --    paints over text strips with alpha drop shadow and does NOT need to
       --    clip the text rows underneath. Any popup that falls back to cells
       --    becomes a cell occluder for horizontal source-rect clipping.
-      let mCtxGfx   = buildTextCtxMenuSpec ed (cw, ch) pal termBg
+      let mCtxGfx   = if dirPixelCtxMenu ed then Nothing else buildTextCtxMenuSpec ed (cw, ch) pal termBg
           mDropGfx  = buildDropdownMenuSpec ed (cw, ch) pal termBg
           mCompGfx  = buildCompleteSpec ed (cw, ch) pal termBg
           activePopup :: Maybe ((Int, Int, Int, Int), PopupKey)
@@ -376,7 +367,7 @@ textOverlay td caps ed scr curRgb wiped enc = do
               Nothing -> case mCompGfx of
                 Just (box, cs) -> Just (box, PkComplete cs)
                 Nothing        -> Nothing
-          cellOcc = cellOccluders ed (isJust mCtxGfx) (isJust mDropGfx) (isJust mCompGfx)
+          cellOcc = cellOccluders ed (dirPixelCtxMenu ed || isJust mCtxGfx) (isJust mDropGfx) (isJust mCompGfx)
 
       -- 2. Text row strips: either mixed-size proportional Prose View (Phase 3)
       --    or monospace row strips (fast Screen path at 100% zoom & 0 scrollPx;
@@ -384,8 +375,14 @@ textOverlay td caps ed scr curRgb wiped enc = do
       fc0 <- readIORef (tdFontCache td)
       pc0 <- readIORef (tdProseCache td)
       (kitty1, proseKitty1, fc1, pc1, textUps, textPlList, cursorCovered, evictedText, textFree) <-
-        case proseMetricsFor ed of
-          Just pm -> do
+        case (geom, proseMetricsFor ed) of
+          (Nothing, _) -> do
+            -- A picture, table or reader owns the viewport. Retire any
+            -- previous text strips without touching its graphics IDs.
+            let ids = map fst (M.elems kitty) ++ map fst (M.elems proseKitty)
+            pure (M.empty, M.empty, emptyTextFaceCache, emptyProseGlyphCache,
+                  mempty, [], False, ids, foldMap kittyDeleteImage ids)
+          (_, Just pm) -> do
             let ppal   = prosePaletteFor th resolveC
                 buf    = edBuffer ed
                 isMd   = isMarkdownPath (edPath ed)
@@ -396,6 +393,7 @@ textOverlay td caps ed scr curRgb wiped enc = do
                 fbIds  = map fst fbs
                 scrollX = if edWordWrap ed then 0 else max 0 (edLeft ed) * gCw
                 vitems = proseViewportItems ed pm
+                decorate = proseDiagnostics ed th resolveC vitems
                 mkProse it =
                   let li   = pviLine it
                       ln   = getLine' li buf
@@ -410,7 +408,7 @@ textOverlay td caps ed scr curRgb wiped enc = do
                             hideSyn scrollX (pviWrapIdx it) (pviIsLastRow it) fbIds
                             ln (proseRowSelection mSel it) mC of
                        Nothing -> Nothing
-                       Just k  -> Just (pviRelY it, pviHeight it, k, isJust mC)
+                       Just k  -> Just (pviRelY it, pviHeight it, decorate it k, isJust mC)
                 docEntries = [ e | it <- vitems, Just e <- [mkProse it] ]
                 lastEnd = case reverse vitems of
                   (it : _) -> pviRelY it + pviHeight it
@@ -479,7 +477,7 @@ textOverlay td caps ed scr curRgb wiped enc = do
                 (pk2, evP) = evictKitty maxTextKittyResident usedP pk1
                 freeP = foldMap kittyDeleteImage evP
             pure (kitty, pk2, fc0, pc1', upsP, plListP, curCov, evP, freeP)
-          Nothing -> do
+          (Just g, Nothing) -> do
             let zoomedOrSmooth = edTextZoom ed /= 0 || spx /= 0 || not (null cellOcc)
                 stripCols = tggStripCols g
                 stripWPx  = stripCols * gCw
@@ -595,7 +593,9 @@ textOverlay td caps ed scr curRgb wiped enc = do
                            ++ catMaybes
                                 [ buildVScrollSpec ed lo (cw, ch) pal termBg
                                 , buildHScrollSpec ed lo (cw, ch) pal termBg ] ]
-          desiredChrome = barSpecs ++ sideSpecs
+          covered (r,c,w,h) = any (\(y,x,bw,bh) ->
+            r < y+bh && y < r+h && c < x+bw && x < c+w) cellOcc
+          desiredChrome = [spec | spec@(box,_,_) <- barSpecs ++ sideSpecs, not (covered box)]
 
       -- Upload chrome misses on demand (sharing tdFineCache & tdIcons).
       (chromeKitty1, chromeUps, chromePlListRev) <- foldM
@@ -697,7 +697,7 @@ textOverlay td caps ed scr curRgb wiped enc = do
       writeIORef (tdPopupPlaced td)  $! popupPlacedNow
       pure (if quiet then Nothing else Just out, anyActive, cursorCovered)
 
-    _ | plainTextView -> do
+    _ | enabled && edGfxKitty ed && isJust (edCellPx ed) -> do
           -- Temporarily covered by a modal (dialog, QuickOpen, etc.): unplace
           -- active rows/chrome/popups while keeping images resident for
           -- zero-upload restore.
@@ -845,6 +845,39 @@ evictKitty cap used m
           gone  = take dropN cands
           m'    = foldl' (\acc (k, _) -> M.delete k acc) m gone
       in (m', map (fst . snd) gone)
+
+-- Group once per viewport and resolve each marked buffer line once, even
+-- when it wraps. Store only clipped columns and colours in the strip cache.
+proseDiagnostics :: Editor -> Theme -> (Bool -> Color -> (Word8,Word8,Word8))
+                 -> [ProseVisItem] -> ProseVisItem -> ProseStripKey -> ProseStripKey
+proseDiagnostics ed th resolveC rows = decorate
+  where
+    byLine = M.mapWithKey prepare (visibleDiags ed (length rows))
+    prepare li ds =
+      let spans = diagOverFor th ds (getLine' li (edBuffer ed))
+          gutter = resolveC True (styleFg (gutterStyleFor th ed ds li))
+      in (gutter, foldr overlay IM.empty spans)
+    -- diagOverFor puts errors first. Insert those last, restoring the
+    -- previous colour at the exclusive end of each span.
+    overlay (a,b,col) old
+      | a >= b = old
+      | otherwise =
+          let !rgb = resolveC True col
+              after = IM.lookupLE b old >>= snd
+          in IM.insert a (Just rgb) (IM.insert b after
+               (IM.union (fst (IM.split a old)) (snd (IM.split b old))))
+    decorate it key = case M.lookup (pviLine it) byLine of
+      Nothing -> key
+      Just (gutter,marks) ->
+        let start = pviColStart it
+            end = pviColEnd it
+            inside = fst (IM.split end (snd (IM.split start marks)))
+            slice = case IM.lookupLE start marks of
+              Just (_,Just rgb) | start < end -> IM.insert start (Just rgb) inside
+              _ -> inside
+            pal = pskPalette key
+        in key { pskDiagnostics = slice
+               , pskPalette = if pskLineNum key > 0 then pal { ppGutterFg = gutter } else pal }
 
 -- | Compute the selection highlight slice @(startCol, endCol, extendToRightEdge)@
 -- for one 'ProseVisItem' (unwrapped line or wrapped visual row).
