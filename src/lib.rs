@@ -16,6 +16,7 @@ pub mod file_ops;
 pub mod formats;
 pub mod input;
 pub mod jobs;
+pub mod lint;
 pub mod menu;
 pub mod pager;
 pub mod persistence;

@@ -11,6 +11,8 @@ import qualified Data.Text as T
 import Data.IORef
 import Data.Char (ord, chr)
 import qualified Cmedit.Csv as C
+import qualified Cmedit.Lint as L
+import qualified Cmedit.TermCouple as K
 import qualified Cmedit.VtScreen as V
 import qualified Cmedit.TermTypes as M
 import Data.Foldable (toList)
@@ -51,6 +53,7 @@ main = do
   input <- getContents
   case args of
     ["csv"] -> mapM_ (putStrLn . csv) (lines input)
+    ["lint"] -> mapM_ (putStrLn . lint) (lines input)
     ["vt"] -> mapM_ (putStrLn . terminal) (lines input)
     _ -> void (foldM step initial (lines input))
 
@@ -80,3 +83,19 @@ terminal wire = case map read (words wire) of
         replies = BS.unpack (BS.concat [ b | M.VtReply b <- events ])
     in unwords (map show state) ++ "|" ++ intercalate "," (map (show . ord) (T.unpack output)) ++ "|" ++ intercalate "," (map show replies)
   _ -> ""
+
+lint :: String -> String
+lint wire = case map read (words wire) of
+  tool:source ->
+    let msg = T.pack (map chr source)
+        levels L.SevError = "0"
+        levels L.SevWarning = "1"
+        levels L.SevInfo = "2"
+        enc = intercalate "," . map (show . ord)
+        entry path l c level code s = intercalate ":" [enc path,show l,show c,levels level,enc (T.unpack code),enc (T.unpack s)]
+        lints = [L.LRuff, L.LFlake8, L.LEslint, L.LStylelint, L.LPyright, L.LShellcheck]
+    in intercalate "|" $ if tool == 6
+       then [entry (K.tePath d) (K.teLine d) (K.teCol d) (K.teSev d) "" (K.teMsg d) | d <- K.parseErrors msg]
+       else [entry "" (L.dgLine d) (L.dgCol d) (L.dgSev d) (L.dgCode d) (L.dgMsg d) | d <- L.parseLintOutput (lints !! tool) "" msg]
+  _ -> ""
+
