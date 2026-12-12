@@ -6,7 +6,9 @@ use crate::{
 };
 use crate::{dialog::Dialog, document::Stamp};
 use std::path::PathBuf;
+mod batch;
 mod code;
+pub use batch::{SaveResults, SaveTask};
 mod find;
 pub use code::Completion;
 mod lifecycle;
@@ -33,6 +35,7 @@ pub enum Effect {
     Recover(usize),
     Restore(PathBuf),
     Save(PathBuf, Option<Stamp>),
+    Batch(Vec<SaveTask>),
     Copy,
     Paste,
     Quit,
@@ -62,6 +65,7 @@ pub struct Editor {
     pub picker: Option<crate::picker::Picker>,
     pub active: usize,
     pub config: Config,
+    pub saving: Option<bool>,
     pub rows: usize,
     pub cols: usize,
     pub status: String,
@@ -91,6 +95,7 @@ impl Editor {
             rows,
             cols,
             config,
+            saving: None,
             status: "Welcome to CMeDit — press F1 for help".into(),
             dialog: None,
             menu: None,
@@ -158,6 +163,13 @@ impl Editor {
 
     pub fn update(&mut self, key: Key) -> Vec<Effect> {
         if matches!(key, Key::Reply(_) | Key::Focus(_) | Key::Unknown) {
+            return vec![];
+        }
+        if self.saving == Some(true)
+            || self.saving.is_some()
+                && matches!(key, Key::Ctrl('q' | 's' | 'w') | Key::CtrlShift('s'))
+        {
+            self.status = "Save All still running".into();
             return vec![];
         }
         if self.picker.is_some() {

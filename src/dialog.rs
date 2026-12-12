@@ -12,6 +12,7 @@ pub enum Kind {
     Open,
     SaveAs,
     SaveAll,
+    QuitAll,
     Revert,
     CloseFolder,
     NewPath(PathBuf),

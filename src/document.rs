@@ -753,3 +753,14 @@ impl Document {
         }
     }
 }
+
+impl Document {
+    pub fn saved_snapshot(&mut self, buffer: Buffer, format: Format, stamp: Stamp) {
+        self.saved = buffer;
+        self.saved_format = format;
+        self.stamp = Some(stamp);
+        self.recovered = false;
+        self.from_snapshot = false;
+        self.last = Edit::None;
+    }
+}

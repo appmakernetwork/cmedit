@@ -1,0 +1,91 @@
+//! Save All captures cheap immutable roots. A completed write updates only
+//! the saved baseline, never replaces a newer live buffer or cell edit.
+use super::{After, Editor, Effect};
+use crate::{
+    buffer::Buffer,
+    document::{Format, Stamp},
+};
+use std::path::PathBuf;
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct SaveTask {
+    pub id: u64,
+    pub path: PathBuf,
+    pub baseline: Option<Stamp>,
+    pub format: Format,
+    pub buffer: Buffer,
+}
+
+pub type SaveResults = Vec<(SaveTask, Result<Stamp, String>)>;
+
+impl Editor {
+    pub fn save_all(&mut self, quit: bool) -> Vec<Effect> {
+        if self.saving.is_some() {
+            self.status = "Save All still running".into();
+            return vec![];
+        }
+        let mut tasks = Vec::new();
+        for d in &mut self.docs {
+            if !d.modified() || d.readonly || d.path.is_none() {
+                continue;
+            }
+            d.fixup(&self.config);
+            tasks.push(SaveTask {
+                id: d.id,
+                path: d.path.clone().unwrap(),
+                baseline: d.stamp,
+                format: d.format,
+                buffer: d.buffer.clone(),
+            });
+        }
+        if tasks.is_empty() {
+            if quit {
+                self.after = After::Quit(0);
+                return self.resume();
+            }
+            self.status = "No named files with unsaved changes".into();
+            return vec![];
+        }
+        self.status = format!("Saving {} files…", tasks.len());
+        self.saving = Some(quit);
+        vec![Effect::Batch(tasks)]
+    }
+
+    pub fn batch_done(&mut self, results: SaveResults) -> Vec<Effect> {
+        let quit = self.saving.take() == Some(true);
+        let (mut saved, mut newer, mut error) = (0, false, None);
+        for (task, result) in results {
+            match result {
+                Ok(stamp) => {
+                    saved += 1;
+                    if let Some(d) = self
+                        .docs
+                        .iter_mut()
+                        .find(|d| d.id == task.id && d.path.as_ref() == Some(&task.path))
+                    {
+                        d.saved_snapshot(task.buffer, task.format, stamp);
+                        newer |= d.modified();
+                    }
+                }
+                Err(msg) => {
+                    if error.is_none() {
+                        error = Some(format!("{}: {msg}", task.path.display()))
+                    }
+                }
+            }
+        }
+        self.status = format!("Saved {saved} file{}", if saved == 1 { "" } else { "s" });
+        if let Some(err) = error {
+            self.status = format!("Save failed: {err}");
+            return vec![];
+        }
+        if newer {
+            self.status.push_str(" — Newer edits are still unsaved")
+        }
+        if quit && !newer {
+            self.after = After::Quit(0);
+            return self.resume();
+        }
+        vec![]
+    }
+}

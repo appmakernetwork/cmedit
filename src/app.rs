@@ -76,6 +76,7 @@ pub struct Jobs {
     store: store::Store,
     file: crate::jobs::Worker<(crate::browser::Operation, io::Result<PathBuf>)>,
     walk: crate::jobs::Worker<Vec<PathBuf>>,
+    save: crate::jobs::Worker<crate::editor::SaveResults>,
 }
 
 pub fn apply(e: &mut Editor, effects: Vec<Effect>, jobs: &mut Jobs) -> bool {
@@ -122,6 +123,22 @@ pub fn apply(e: &mut Editor, effects: Vec<Effect>, jobs: &mut Jobs) -> bool {
                 Ok(_) => e.error("File no longer exists".into()),
                 Err(err) => e.error(format!("Reload failed: {err}")),
             },
+            Effect::Batch(tasks) => jobs.save.start(move |stop, tx| {
+                let mut results = Vec::new();
+                for task in tasks {
+                    if stop.stopped() {
+                        return;
+                    }
+                    let d = crate::document::Document::new(task.buffer.clone(), task.format);
+                    let result =
+                        file::save(&d, &task.path, task.baseline).map_err(|err| match err {
+                            SaveError::Conflict(_) => "Changed on disk, use Save to review".into(),
+                            SaveError::Io(err) => err.to_string(),
+                        });
+                    results.push((task, result));
+                }
+                let _ = tx.send(results);
+            }),
             Effect::Save(path, expected) => {
                 let path = match file::canonical(&expand(&path)) {
                     Ok(p) => p,
@@ -202,7 +219,7 @@ pub fn run(config: Config, paths: &[(PathBuf, usize)], stats: bool) -> io::Resul
         }
         let mut timeout = if decoder.waiting() {
             25
-        } else if jobs.walk.running() || jobs.file.running() {
+        } else if jobs.walk.running() || jobs.file.running() || jobs.save.running() {
             10
         } else {
             100
@@ -253,7 +270,17 @@ pub fn run(config: Config, paths: &[(PathBuf, usize)], stats: bool) -> io::Resul
                 repaint = true;
             }
         }
-        repaint |= polling.tick(&mut e);
+        if let Some(result) = jobs.save.receive() {
+            let effects = e.batch_done(result);
+            if apply(&mut e, effects, &mut jobs) {
+                clean = true;
+                break 'driver;
+            }
+            repaint = true;
+        }
+        if e.saving.is_none() {
+            repaint |= polling.tick(&mut e);
+        }
         if let Some((op, result)) = jobs.file.receive() {
             match result {
                 Ok(path) => {

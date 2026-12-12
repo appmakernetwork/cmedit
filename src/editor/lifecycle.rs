@@ -13,7 +13,6 @@ pub(super) enum After {
     Stay,
     Close,
     Quit(usize),
-    SaveAll(usize),
 }
 
 impl Editor {
@@ -149,7 +148,7 @@ impl Editor {
         self.status = s;
         self.after = After::Stay;
     }
-    fn resume(&mut self) -> Vec<Effect> {
+    pub(super) fn resume(&mut self) -> Vec<Effect> {
         match std::mem::take(&mut self.after) {
             After::Stay => {}
             After::Close => self.close_active(),
@@ -162,23 +161,8 @@ impl Editor {
                     return vec![Effect::Quit];
                 }
             }
-            After::SaveAll(start) => {
-                if let Some(i) = (start..self.docs.len()).find(|&i| {
-                    let d = &self.docs[i];
-                    d.modified() && !d.readonly && d.path.is_some()
-                }) {
-                    self.switch(i);
-                    self.after = After::SaveAll(i + 1);
-                    return self.request_save(false);
-                }
-                self.status = "Save All complete".into();
-            }
         }
         vec![]
-    }
-    pub fn save_all(&mut self) -> Vec<Effect> {
-        self.after = After::SaveAll(0);
-        self.resume()
     }
     pub(super) fn file_key(&mut self, key: &Key) -> Option<Vec<Effect>> {
         let n = self.docs.len();
@@ -211,6 +195,16 @@ impl Editor {
                 }
             }
             Key::Ctrl('q') => {
+                let count = self.docs.iter().filter(|d| d.modified()).count();
+                if count > 8 {
+                    self.dialog = Some(Dialog::new(
+                        Kind::QuitAll,
+                        "Unsaved Changes",
+                        &format!("{count} files have unsaved changes."),
+                        &["Save All", "Discard All", "Cancel"],
+                    ));
+                    return Some(vec![]);
+                }
                 self.after = After::Quit(0);
                 return Some(self.resume());
             }
@@ -331,7 +325,9 @@ impl Editor {
                 }
             }
             Kind::Find | Kind::Replace => self.search_submit(d, button),
-            Kind::SaveAll => return self.save_all(),
+            Kind::SaveAll => return self.save_all(false),
+            Kind::QuitAll if button == 0 => return self.save_all(true),
+            Kind::QuitAll => return vec![Effect::Quit],
             Kind::Revert => {
                 if let Some(p) = self.doc().path.clone() {
                     return vec![Effect::Reload(p)];

@@ -19,6 +19,7 @@ pty_journal.BINARY = str(Path("cmedit-rs").resolve())
 
 import pty_session as upstream_session
 import pty_workspace
+import pty_workflows as workflows
 # Import the checkout's pty_session.py ahead of the local PTY helper.
 assert Path(upstream_session.__file__).resolve().parent == ref/"docs/plans/bench"
 
@@ -49,7 +50,14 @@ def reload_cases():
         (root / "cmedit-rs").symlink_to("cmedit", target_is_directory=True)
         return pty_autoreload.run_off(home)
 
-tests = {"context": pty_ctxmenu.main, "reload": reload_cases, "journal": pty_journal.main, "session": upstream_session.main, "workspace": pty_workspace.main}
+def batch():
+    workflows.run(workflows.bulk, {"a.csv": b"name,age\nBen,23\n",
+                  **{f"item{i}.txt": b"item%d\n" % i for i in range(2,10)}})
+    workflows.run(workflows.save_race, {"one.txt":b"bravo\n", "two.txt":b"second\n"})
+    workflows.run(workflows.save_bench,
+                  {f"item{i}.txt":b"item%d\n"%i+b"body0123456789!\n"*65536 for i in range(1,9)})
+
+tests = {"batch":batch, "context": pty_ctxmenu.main, "reload": reload_cases, "journal": pty_journal.main, "session": upstream_session.main, "workspace": pty_workspace.main}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or tests:
