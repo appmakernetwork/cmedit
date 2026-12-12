@@ -34,7 +34,7 @@ pub enum Input {
 
 pub struct Terminal(os::Raw);
 
-const ENTER:&[u8]=b"\x1b[?1049h\x1b[?7l\x1b[?25l\x1b[?1002h\x1b[?1006h\x1b[?1004h\x1b[?2004h\x1b[>1u\x1b]11;?\x1b\\\x1b_Gi=31,a=q,t=d,f=24,s=1,v=1;AAAA\x1b\\\x1b[16t\x1b[?1016$p\x1b[>0q\x1b[c\x1b[2J\x1b[H";
+const ENTER:&[u8]=b"\x1b[?1049h\x1b[?7l\x1b[?25l\x1b[?1002h\x1b[?1006h\x1b[?1004h\x1b[?2004h\x1b[>1u\x1b]11;?\x1b\\\x1b_Gi=31,a=q,t=d,f=24,s=1,v=1;AAAA\x1b\\\x1b[16t\x1b[?1016$p\x1b[>0q\x1b[H  \x1b[2b\x1b[?6n\x1b[c\x1b[2J\x1b[H";
 const LEAVE:&[u8]=b"\x1b[?2026l\x1b[<u\x1b[?2004l\x1b[?1004l\x1b[?1016l\x1b]22;default\x07\x1b[?1006l\x1b[?1003l\x1b[?1002l\x1b[0m\x1b[0 q\x1b[?7h\x1b[?25h\x1b[?1049l";
 
 impl Terminal {

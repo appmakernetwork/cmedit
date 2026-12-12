@@ -31,7 +31,16 @@ fn rows(s: &mut Screen, tree: &Tree, region: crate::dialog::Rect, focused: bool)
         } else {
             format!("  {}", row.entry.name())
         };
-        s.clip(y + j, x + indent, w.saturating_sub(indent), &icon, style)
+        s.clip(y + j, x + indent, w.saturating_sub(indent), &icon, style);
+        if let Some(uri) = crate::link::file_uri(&row.entry.path) {
+            let id = s.register(uri);
+            s.link_cells(
+                y + j,
+                x + indent,
+                width::cells(&icon).min(w.saturating_sub(indent)),
+                id,
+            )
+        }
     }
 }
 

@@ -73,6 +73,7 @@ pub struct Cell {
     pub ch: char,
     pub style: Style,
     marks: Option<Box<str>>,
+    link: u16,
 }
 
 impl Default for Cell {
@@ -81,6 +82,7 @@ impl Default for Cell {
             ch: ' ',
             style: Style::Text,
             marks: None,
+            link: 0,
         }
     }
 }
@@ -94,6 +96,34 @@ pub struct Screen {
     pub overwrite: bool,
     pub shape: Option<u8>,
     pub(super) theme: super::theme::Theme,
+    pub(super) rep: bool,
+    pub(super) can_scroll: bool,
+    pub(super) scroll: Option<Scroll>,
+    links: Vec<String>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Scroll {
+    pub top: usize,
+    pub height: usize,
+    pub pos: usize,
+    pub doc: u64,
+    pub left: usize,
+    pub width: usize,
+}
+#[derive(Clone, Copy)]
+struct Shift {
+    top: usize,
+    end: usize,
+    delta: isize,
+}
+impl Shift {
+    fn source(self, y: usize) -> Option<usize> {
+        if !(self.top..self.end).contains(&y) {
+            return Some(y);
+        }
+        y.checked_add_signed(self.delta)
+            .filter(|i| (self.top..self.end).contains(i))
+    }
 }
 
 impl Screen {
@@ -105,6 +135,10 @@ impl Screen {
         self.cursor = None;
         self.overwrite = false;
         self.shape = None;
+        self.rep = false;
+        self.can_scroll = false;
+        self.scroll = None;
+        self.links.clear();
     }
     pub fn put(&mut self, y: usize, x: usize, c: char, style: Style) {
         if x >= self.cols || y >= self.rows {
@@ -124,6 +158,7 @@ impl Screen {
             ch: c,
             style,
             marks: None,
+            link: 0,
         };
     }
     pub fn wide(&mut self, y: usize, x: usize, c: char, style: Style) {
@@ -212,6 +247,80 @@ impl Screen {
             .collect()
     }
 
+    pub(super) fn register(&mut self, uri: String) -> u16 {
+        if self.links.len() >= u16::MAX as usize {
+            return 0;
+        }
+        self.links.push(uri);
+        self.links.len() as u16
+    }
+    pub(super) fn link_cells(&mut self, y: usize, x: usize, count: usize, id: u16) {
+        if y >= self.rows || x >= self.cols {
+            return;
+        }
+        let start = y * self.cols + x;
+        for c in &mut self.cells[start..start + count.min(self.cols - x)] {
+            c.link = id
+        }
+    }
+    pub fn target(&self, y: usize, x: usize) -> Option<&str> {
+        if y >= self.rows || x >= self.cols {
+            return None;
+        }
+        let id = self.cells[y * self.cols + x].link;
+        self.uri(id)
+    }
+    fn uri(&self, id: u16) -> Option<&str> {
+        self.links
+            .get((id as usize).checked_sub(1)?)
+            .map(String::as_str)
+    }
+    fn same(&self, cell: &Cell, p: &Screen, other: &Cell) -> bool {
+        cell == other && (cell.link == 0 || self.uri(cell.link) == p.uri(other.link))
+    }
+    fn row(&self, y: usize) -> &[Cell] {
+        &self.cells[y * self.cols..(y + 1) * self.cols]
+    }
+    /// A scroll hint only proposes a shift. Verify the savings against real
+    /// cells, then diff against the post-scroll state including exposed rows.
+    fn shift(&self, previous: &Screen) -> Option<Shift> {
+        if !self.can_scroll {
+            return None;
+        }
+        let now = self.scroll?;
+        let old = previous.scroll?;
+        if now.pos == old.pos
+            || old
+                != (Scroll {
+                    pos: old.pos,
+                    ..now
+                })
+            || now.height < 2
+            || now.top + now.height > self.rows
+            || now.pos.abs_diff(old.pos) >= now.height
+        {
+            return None;
+        }
+        let op = Shift {
+            top: now.top,
+            end: now.top + now.height,
+            delta: now.pos as isize - old.pos as isize,
+        };
+        let (mut plain, mut moved) = (0usize, 0usize);
+        let blank = Cell::default();
+        for y in op.top..op.end {
+            let row = self.row(y);
+            let before = previous.row(y);
+            let predicted = op.source(y).map(|n| previous.row(n));
+            for (x, cell) in row.iter().enumerate() {
+                plain += usize::from(!self.same(cell, previous, &before[x]));
+                moved +=
+                    usize::from(!self.same(cell, previous, predicted.map_or(&blank, |r| &r[x])));
+            }
+        }
+        (moved + 24 < plain).then_some(op)
+    }
+
     pub fn emit(&self, previous: Option<&Self>, out: &mut String) {
         let previous = previous
             .filter(|s| self.cols == s.cols && self.rows == s.rows && self.theme == s.theme);
@@ -220,15 +329,30 @@ impl Screen {
         if previous.is_none() {
             out.push_str("\x1b[0m\x1b[2J")
         }
+        let shift = previous.and_then(|old| self.shift(old));
+        if let Some(op) = shift {
+            let direction = if op.delta > 0 { 'S' } else { 'T' };
+            let _ = write!(
+                out,
+                "\x1b[0m\x1b[{};{}r\x1b[{}{direction}\x1b[r",
+                op.top + 1,
+                op.end,
+                op.delta.unsigned_abs()
+            );
+        }
         let mut current = None;
+        let mut link = 0;
         for y in 0..self.rows {
-            let range = y * self.cols..(y + 1) * self.cols;
-            let row = &self.cells[range.clone()];
-            let old = previous.map(|p| &p.cells[range]);
+            let row = self.row(y);
+            let old = previous.and_then(|p| {
+                shift
+                    .map_or(Some(y), |op| op.source(y))
+                    .map(|i| (p, p.row(i)))
+            });
             let same = |x: usize| {
                 old.map_or_else(
                     || !self.theme.paints_background() && row[x] == Cell::default(),
-                    |r| r[x] == row[x],
+                    |(p, r)| self.same(&row[x], p, &r[x]),
                 )
             };
             let mut x = 0;
@@ -244,6 +368,16 @@ impl Screen {
                 loop {
                     let cell = &row[x];
                     if cell.ch != '\0' {
+                        if cell.link != link {
+                            if link != 0 {
+                                out.push_str("\x1b]8;;\x1b\\")
+                            }
+                            link = cell.link;
+                            if let Some(uri) = self.uri(link) {
+                                let _ =
+                                    write!(out, "\x1b]8;id={:x};{uri}\x1b\\", crate::link::id(uri));
+                            }
+                        }
                         if current != Some(cell.style) {
                             self.theme.emit(cell.style, out);
                             current = Some(cell.style);
@@ -251,6 +385,17 @@ impl Screen {
                         out.push(cell.ch);
                         if let Some(s) = &cell.marks {
                             out.push_str(s)
+                        } else if self.rep && (' '..='~').contains(&cell.ch) {
+                            let start = x;
+                            while x + 1 < self.cols && row[x + 1] == *cell && !same(x + 1) {
+                                x += 1
+                            }
+                            let repeat = x - start;
+                            if repeat >= 3 {
+                                let _ = write!(out, "\x1b[{repeat}b");
+                            } else {
+                                out.extend(std::iter::repeat_n(cell.ch, repeat))
+                            }
                         }
                     }
                     x += 1;
@@ -261,6 +406,9 @@ impl Screen {
                     }
                 }
             }
+        }
+        if link != 0 {
+            out.push_str("\x1b]8;;\x1b\\")
         }
         out.push_str("\x1b[0m");
         if let Some((y, x)) = self.cursor

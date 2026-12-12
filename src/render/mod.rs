@@ -29,6 +29,8 @@ pub fn draw(e: &Editor, s: &mut Screen) {
 fn draw_cached(e: &Editor, s: &mut Screen, cache: &mut Highlight) {
     let l = e.layout();
     s.reset(l.rows, l.cols);
+    s.rep = e.caps.rep;
+    s.can_scroll = e.caps.scroll;
     s.theme = theme::Theme::resolve(&e.config.theme, e.light_background);
     if l.rows < 4 || l.cols < 8 {
         s.string(0, 0, "Resize terminal", Style::Notice);
@@ -142,6 +144,22 @@ fn draw_text(e: &Editor, l: Layout, s: &mut Screen, cache: &mut Highlight) {
     let d = e.doc();
     let v = l.view;
     let mut row = d.top;
+    if !v.wrap
+        && e.dialog.is_none()
+        && e.menu.is_none()
+        && e.settings.is_none()
+        && e.picker.is_none()
+        && e.explorer.modal.is_none()
+    {
+        s.scroll = Some(screen::Scroll {
+            top: l.top,
+            height: v.height,
+            pos: d.top.line,
+            doc: d.id,
+            left: d.left,
+            width: v.width,
+        })
+    }
     let mut widest = 0;
     let selection = d.selection();
     let brackets = d.buffer.brackets(d.cursor);
@@ -187,6 +205,10 @@ fn draw_text(e: &Editor, l: Layout, s: &mut Screen, cache: &mut Highlight) {
         };
         let max = offset + v.width;
         let mut finished = true;
+        let mut links = crate::link::window(&d.buffer, i, start, end.min(start + v.width + 128))
+            .into_iter()
+            .peekable();
+        let mut active_link = None;
         let mut tokens = cache.line(&d.buffer, i);
         let mut spans = d
             .reader
@@ -268,6 +290,22 @@ fn draw_text(e: &Editor, l: Layout, s: &mut Screen, cache: &mut Highlight) {
                     s.put(y, screen_x, ' ', style)
                 } else {
                     s.put(y, screen_x, c, style)
+                }
+                if let Some((to, _)) = active_link
+                    && p.col >= to
+                {
+                    active_link = None
+                }
+                if active_link.is_none() {
+                    while let Some(link) = links.next_if(|u| u.start <= p.col) {
+                        if link.end > p.col {
+                            active_link = Some((link.end, s.register(link.uri)));
+                            break;
+                        }
+                    }
+                }
+                if let Some((_, index)) = active_link {
+                    s.link_cells(y, screen_x, a, index)
                 }
             }
             x += a;
@@ -369,6 +407,14 @@ fn chrome(e: &Editor, l: Layout, s: &mut Screen) {
     let right = e.status_right();
     let rx = l.cols.saturating_sub(width::cells(&right));
     s.clip(status_y, 0, rx, &left, Style::Status);
+    if let Some(path) = d.path.as_ref()
+        && let Some(uri) = crate::link::file_uri(path)
+    {
+        let first = 3 + tabs.len();
+        let n = width::cells(&d.name()).min(rx.saturating_sub(first));
+        let id = s.register(uri);
+        s.link_cells(status_y, first, n, id)
+    }
     let start = width::cells(&left) + 2;
     let room = rx.saturating_sub(start + 2);
     let problem = if e.terminal.focused || e.terminal.activity.is_some() {
@@ -376,7 +422,11 @@ fn chrome(e: &Editor, l: Layout, s: &mut Screen) {
     } else {
         e.issues.at(d.cursor).map(|d| d.describe())
     };
-    let message = problem.as_deref().unwrap_or(&e.status);
+    let message = e
+        .hover_url
+        .as_deref()
+        .or(problem.as_deref())
+        .unwrap_or(&e.status);
     if room > 1 && width::cells(message) > room {
         let shown = width::take_cells(message, room - 1);
         s.string(status_y, start, shown, Style::Notice);
@@ -568,7 +618,7 @@ impl Renderer {
             .filter(|_| edit)
             .map(|p| p.pointer_shape)
             .filter(|s| *s != "default");
-        let pointer = if editor.hint_hover {
+        let pointer = if editor.hint_hover || editor.hover_url.is_some() {
             Some("pointer")
         } else {
             pointer
@@ -588,7 +638,8 @@ impl Renderer {
                 "\x1b[?1016l\x1b[?1016$p"
             })
         }
-        let motion = editor.terminal.visible
+        let motion = editor.caps.scroll
+            || editor.terminal.visible
             || edit
             || editor.doc().image.is_some() && editor.caps.pixels().is_some();
         if self.motion != motion {

@@ -75,6 +75,30 @@ impl Editor {
     pub(super) fn mouse(&mut self, m: Mouse) -> Vec<Effect> {
         let l = self.layout();
         let v = l.view;
+        if (m.button == Button::None
+            || m.pressed
+                && !m.drag
+                && (m.button == Button::Right || m.button == Button::Left && m.mods.ctrl))
+            && (l.left..l.left + v.width).contains(&m.x)
+            && (l.top..l.top + v.height).contains(&m.y)
+        {
+            let d = self.doc();
+            if d.image.is_none() && d.table.is_none() && d.folder.is_none() && d.pager.is_none() {
+                let row = d.step_row(d.top, (m.y - l.top) as isize, v);
+                let pos = d.pos_in_row(row, m.x - l.left, v);
+                if (v.wrap || row.line == d.top.line + m.y - l.top)
+                    && let Some(u) = crate::link::window(&d.buffer, pos.line, pos.col, pos.col + 1)
+                        .into_iter()
+                        .next()
+                {
+                    if m.button == Button::None {
+                        self.hover_url = Some(u.uri);
+                        return vec![];
+                    }
+                    return vec![Effect::OpenLink(u.uri)];
+                }
+            }
+        }
         if !m.pressed {
             self.drag = Drag::None;
             return vec![];

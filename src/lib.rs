@@ -17,6 +17,7 @@ pub mod folder;
 pub mod formats;
 pub mod input;
 pub mod jobs;
+pub mod link;
 pub mod lint;
 pub mod menu;
 pub mod pager;

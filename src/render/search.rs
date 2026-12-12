@@ -103,6 +103,10 @@ pub fn draw(e: &Editor, l: Layout, s: &mut Screen) {
                 );
                 let style = if selected { Style::Focus } else { Style::Type };
                 s.clip(y, x, w.saturating_sub(8), &name, style);
+                if let Some(uri) = crate::link::file_uri(&f.path) {
+                    let id = s.register(uri);
+                    s.link_cells(y, x, width::cells(&name).min(w.saturating_sub(8)), id)
+                }
                 s.string(
                     y,
                     l.cols.saturating_sub(7),

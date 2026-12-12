@@ -117,6 +117,7 @@ pub struct Editor {
     pub picture_busy: bool,
     pub focused: bool,
     pub hint_hover: bool,
+    pub hover_url: Option<String>,
     pub caret_visible: bool,
     raster: Option<crate::picture::Work>,
     after_raster: Option<Key>,
@@ -164,6 +165,7 @@ impl Editor {
             picture_busy: false,
             focused: true,
             hint_hover: false,
+            hover_url: None,
             caret_visible: true,
             raster: None,
             after_raster: None,
@@ -262,6 +264,9 @@ impl Editor {
     }
 
     pub fn update(&mut self, mut key: Key) -> Vec<Effect> {
+        if !matches!(key, Key::Reply(_)) {
+            self.hover_url = None
+        }
         self.raw_pixel = None;
         if let Key::Mouse(m) = &mut key
             && self.caps.pixel_mode == Some(true)

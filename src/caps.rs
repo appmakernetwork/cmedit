@@ -8,6 +8,8 @@ pub enum Protocol {
 #[derive(Clone, Copy, Default, Debug)]
 pub struct Caps {
     pub pixel_mode: Option<bool>,
+    pub rep: bool,
+    pub scroll: bool,
     kitty: bool,
     transfer: bool,
     sixel: bool,
@@ -19,6 +21,13 @@ impl Caps {
         if let Some(v) = s.strip_prefix("P>|") {
             self.transfer = crate::transfer::supported(v)
         }
+        if let Some(cpr) = s.strip_prefix("[?1;").and_then(|s| s.strip_suffix('R')) {
+            match cpr.split(';').next() {
+                Some("5") => self.rep = true,
+                Some("3") => self.rep = false,
+                _ => {}
+            }
+        }
         match s {
             "[?1016;1$y" => self.pixel_mode = Some(true),
             "[?1016;2$y" => self.pixel_mode = Some(false),
@@ -29,6 +38,10 @@ impl Caps {
             self.kitty = true
         }
         if let Some(args) = s.strip_prefix("[?").and_then(|s| s.strip_suffix('c')) {
+            self.scroll |= matches!(
+                args.split(';').next(),
+                Some("1" | "6" | "62" | "63" | "64" | "65")
+            );
             self.sixel |= args.split(';').skip(1).any(|a| a == "4")
         }
         if let Some((h, w)) = s

@@ -553,6 +553,33 @@ else:
         self.assertEqual(self.file.read_bytes(),b"a\x1b[2Jb\x01")
         self.assertNotIn(b"a\x1b[2Jb",s.received)
 
+    def test_negotiated_repeat_scroll_links_and_click(self):
+        url="https://example.test/café"
+        self.file.write_text("See "+url+".\n"+"".join(
+            f"row-{i:03d} {chr(65+i%26)*64}\n" for i in range(100)))
+        helper=self.home/"xdg-open"
+        helper.write_text("#!/bin/sh\nprintf '%s' \"$1\" > clicked\n")
+        helper.chmod(0o700)
+        self.s=s=Session(str(self.home),[str(self.file)],24,100,
+                         extra_env={"PATH":str(self.home)+":/usr/bin:/bin"})
+        self.addCleanup(s.close)
+        self.expect("row-001 "+"B"*64)
+        self.assertIn(b"\x1b[2b\x1b[?6n",s.received)
+        self.assertNotIn(b"\x1b[63b",s.received)
+        self.assertIn(b";https://example.test/caf%C3%A9\x1b\\",s.received)
+        self.send(click(16,1,16))
+        self.assertTrue(s.until(lambda: (self.home/"clicked").exists() and (self.home/"clicked").stat().st_size>0,3))
+        self.assertEqual((self.home/"clicked").read_text(),"https://example.test/caf%C3%A9")
+        # Positive DECXCPR and DA1 replies followed by a scroll.
+        mark=len(s.received)
+        self.send(b"\x1b[?1;5;1R\x1b[?62;22c"+mouse(13,3,65))
+        self.assertTrue(s.until(lambda:b"\x1b[3S" in s.received[mark:],3),s.screen.text())
+        self.assertIn(b"\x1b[63b",s.received[mark:])
+        self.assertIn("row-002 "+"C"*64,"".join(s.screen.grid[1]))
+        self.send(mouse(13,3,64),"See "+url+".")
+        self.assertIn(b"\x1b[3T",s.received[mark:])
+        self.exit()
+
     def test_resize_wrap_and_scroll(self):
         self.file.write_text("".join(f"row {n:02} "+("x"*80)+"\n" for n in range(80)))
         s=self.start(self.file)
