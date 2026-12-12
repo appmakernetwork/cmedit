@@ -245,6 +245,9 @@ impl Editor {
             Action::Switch(i) => self.switch(i),
             Action::Restore(path) => return vec![Effect::Restore(path)],
             Action::Recent(path) => return vec![Effect::Open(path)],
+            Action::StopTransfer => return vec![Effect::CancelTransfer],
+            Action::Download(paths) => self.transfer_dialog(Kind::Download(paths)),
+            Action::Upload(here) => self.transfer_dialog(Kind::Upload(here)),
             Action::StopFiles => return vec![Effect::CancelFiles],
             Action::Filter => self.ask_filter(),
             Action::SaveAll => {

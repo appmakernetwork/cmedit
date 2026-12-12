@@ -91,6 +91,9 @@ pub struct Decoder {
 }
 
 impl Decoder {
+    pub fn transfer_prefix(&self) -> bool {
+        self.pending.starts_with(b"\x1b]5113;")
+    }
     pub fn waiting(&self) -> bool {
         !self.pending.is_empty() && self.paste.is_none()
     }
@@ -140,10 +143,15 @@ impl Decoder {
                 self.paste = Some(Vec::new());
                 continue;
             }
-            if b.len() > 8192
+            let limit = if b.starts_with(b"\x1b]5113;") {
+                crate::transfer::MAX_PAYLOAD + 9
+            } else {
+                8192
+            };
+            if b.len() > limit
                 && b[0] == 27
                 && matches!(b[1], b']' | b'P' | b'_')
-                && string_end(&b[2..8192]).is_none()
+                && string_end(&b[2..limit]).is_none()
             {
                 self.discarding = true;
                 pos += 2;

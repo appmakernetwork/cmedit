@@ -27,6 +27,7 @@ pub use problems::{Issues, covering};
 mod settings;
 mod table;
 mod terminal;
+mod transfer;
 mod tree;
 mod workspace;
 pub use crate::browser::FileAction;
@@ -39,6 +40,9 @@ pub enum Effect {
     Open(PathBuf),
     CancelLoad,
     CancelFiles,
+    CancelTransfer,
+    Transfer(crate::transfer::Task),
+    DropOffer(Vec<String>, PathBuf),
     KeepBoth(Vec<crate::browser::Operation>, usize, PathBuf),
     Reload(PathBuf),
     Walk(PathBuf),
@@ -104,6 +108,7 @@ pub struct Editor {
     pub light_background: bool,
     pub caps: crate::caps::Caps,
     pub saving: Option<bool>,
+    pub transfer: crate::transfer::Ui,
     pub file_work: bool,
     pub loading: Option<(String, usize)>,
     pub rows: usize,
@@ -143,6 +148,7 @@ impl Editor {
             light_background: false,
             caps: Default::default(),
             saving: None,
+            transfer: Default::default(),
             file_work: false,
             loading: None,
             status: "Welcome to CMeDit — press F1 for help".into(),
@@ -304,6 +310,15 @@ impl Editor {
                 || matches!(&key,Key::Mouse(m) if m.pressed && m.y+1==self.rows && m.x<12))
         {
             return vec![Effect::CancelFiles];
+        }
+        if self.transfer.active.is_some()
+            && !self.terminal.focused
+            && self.explorer.modal.is_none()
+            && (self.explorer.focused || self.doc().folder.is_some())
+            && (key == Key::Esc
+                || matches!(&key,Key::Mouse(m) if m.pressed && m.y+1==self.rows && m.x<21))
+        {
+            return vec![Effect::CancelTransfer];
         }
         if self.explorer.modal.is_none()
             && let Some(effects) = self.terminal_key(&key)
@@ -599,7 +614,26 @@ pub fn hint_positions(
     e: &Editor,
 ) -> impl Iterator<Item = (usize, &'static str, &'static str)> + use<> {
     let mut x = 1;
-    let hints = if e.file_work {
+    let hints = if let Some(upload) = e.transfer.active.filter(|_| !e.file_work) {
+        [
+            (
+                "Esc",
+                if upload {
+                    "StopAfterFile"
+                } else {
+                    "StopTransfer"
+                },
+            ),
+            ("^O", "Open"),
+            ("^P", "Files"),
+            ("^S", "Save"),
+            ("^Z", "Undo"),
+            ("^C", "Copy"),
+            ("^V", "Paste"),
+            ("^Q", "Quit"),
+            ("F10", "Menu"),
+        ]
+    } else if e.file_work {
         [
             ("Esc", "Stop"),
             ("^O", "Open"),

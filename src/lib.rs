@@ -30,6 +30,7 @@ pub mod search_panel;
 pub mod settings;
 pub mod syntax;
 pub mod terminal;
+pub mod transfer;
 pub mod vt;
 pub mod width;
 pub mod workspace;

@@ -339,6 +339,11 @@ impl Editor {
                 return Some(vec![]);
             }
             Key::Function(5, _) => Refresh,
+            Key::Paste(s) if self.caps.transfer() && self.transfer.active.is_none() => {
+                return Some(crate::transfer::dropped(s).map_or_else(Vec::new, |paths| {
+                    vec![Effect::DropOffer(paths, f.dir.clone())]
+                }));
+            }
             Key::Char('/') => Search,
             Key::Char('.') => Hidden,
             Key::Char('+' | '=') => Zoom(1),
@@ -420,6 +425,13 @@ impl Editor {
             );
             add("Refresh", "F5", Refresh)
         }
+        let onto = !empty && f.active().is_some_and(Entry::dir);
+        self.transfer_menu(
+            &mut items,
+            if empty { vec![] } else { f.paths() },
+            if onto { f.active_path() } else { f.dir.clone() },
+            onto,
+        );
         if self.file_work {
             items.insert(
                 0,

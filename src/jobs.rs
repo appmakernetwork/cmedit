@@ -8,7 +8,7 @@ use std::sync::{
 };
 use std::thread::{self, JoinHandle};
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct Cancellation(Arc<AtomicBool>);
 impl Cancellation {
     pub fn stopped(&self) -> bool {

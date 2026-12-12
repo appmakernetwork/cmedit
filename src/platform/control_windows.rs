@@ -23,3 +23,6 @@ impl Server {
     }
     pub fn respond(&mut self, _: usize, _: Result<Option<u64>, String>) {}
 }
+pub fn random(_: usize) -> io::Result<String> {
+    Err(io::ErrorKind::Unsupported.into())
+}

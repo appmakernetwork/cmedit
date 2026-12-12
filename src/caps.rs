@@ -8,12 +8,16 @@ pub enum Protocol {
 #[derive(Clone, Copy, Default, Debug)]
 pub struct Caps {
     kitty: bool,
+    transfer: bool,
     sixel: bool,
     cell: Option<(usize, usize)>,
 }
 impl Caps {
     pub fn receive(&mut self, reply: &str) {
         let s = reply.trim_end_matches(['\x1b', '\\', '\x07']);
+        if let Some(v) = s.strip_prefix("P>|") {
+            self.transfer = crate::transfer::supported(v)
+        }
         if s == "_Gi=31;OK" {
             self.kitty = true
         }
@@ -30,6 +34,9 @@ impl Caps {
         {
             self.cell = Some((w, h))
         }
+    }
+    pub fn transfer(self) -> bool {
+        self.transfer && cfg!(unix)
     }
     pub fn cell_size(self) -> Option<(usize, usize)> {
         self.cell

@@ -34,7 +34,7 @@ pub enum Input {
 
 pub struct Terminal(os::Raw);
 
-const ENTER:&[u8]=b"\x1b[?1049h\x1b[?7l\x1b[?25l\x1b[?1002h\x1b[?1006h\x1b[?1004h\x1b[?2004h\x1b[>1u\x1b]11;?\x1b\\\x1b_Gi=31,a=q,t=d,f=24,s=1,v=1;AAAA\x1b\\\x1b[16t\x1b[c\x1b[2J\x1b[H";
+const ENTER:&[u8]=b"\x1b[?1049h\x1b[?7l\x1b[?25l\x1b[?1002h\x1b[?1006h\x1b[?1004h\x1b[?2004h\x1b[>1u\x1b]11;?\x1b\\\x1b_Gi=31,a=q,t=d,f=24,s=1,v=1;AAAA\x1b\\\x1b[16t\x1b[>0q\x1b[c\x1b[2J\x1b[H";
 const LEAVE:&[u8]=b"\x1b[?2026l\x1b[<u\x1b[?2004l\x1b[?1004l\x1b[?1006l\x1b[?1003l\x1b[?1002l\x1b[0m\x1b[0 q\x1b[?7h\x1b[?25h\x1b[?1049l";
 
 impl Terminal {
@@ -148,4 +148,28 @@ pub(crate) fn copy_link(source: &std::path::Path, target: &std::path::Path) -> i
 #[cfg(windows)]
 pub(crate) fn copy_link(_: &std::path::Path, _: &std::path::Path) -> io::Result<()> {
     Err(io::ErrorKind::Unsupported.into())
+}
+
+pub(crate) fn transfer_mode(meta: &std::fs::Metadata) -> u64 {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        u64::from(meta.permissions().mode() & 0o777)
+    }
+    #[cfg(windows)]
+    {
+        if meta.is_dir() { 0o755 } else { 0o644 }
+    }
+}
+pub(crate) fn upload_mode(file: &std::fs::File, mode: Option<u64>) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if mode.is_some_and(|m| m & 0o100 != 0) {
+            file.set_permissions(std::fs::Permissions::from_mode(0o700))?;
+        }
+    }
+    #[cfg(windows)]
+    let _ = (file, mode);
+    Ok(())
 }

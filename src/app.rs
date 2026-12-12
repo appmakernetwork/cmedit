@@ -14,6 +14,7 @@ mod search;
 mod settings;
 mod store;
 mod terminal;
+mod transfer;
 use crate::{
     config::Config,
     editor::{Editor, Effect},
@@ -109,6 +110,7 @@ pub struct Jobs {
     link: crate::jobs::Worker<Result<(), String>>,
     store: store::Store,
     file: crate::jobs::Worker<FileEvent>,
+    transfer: transfer::Driver,
     thumbs: folder::Thumbs,
     walk: crate::jobs::Worker<Vec<PathBuf>>,
     definitions: crate::jobs::Worker<Vec<crate::picker::Entry>>,
@@ -121,6 +123,25 @@ pub fn apply(e: &mut Editor, effects: Vec<Effect>, jobs: &mut Jobs) -> bool {
     let mut pending = VecDeque::from(effects);
     while let Some(effect) = pending.pop_front() {
         match effect {
+            Effect::DropOffer(paths, dir) => {
+                if paths.iter().all(|p| !Path::new(p).exists()) {
+                    e.offer_upload(paths, dir)
+                }
+            }
+            Effect::Transfer(task) => jobs.transfer.start(e, task),
+            Effect::CancelTransfer => jobs.transfer.cancel(),
+            Effect::Quit if jobs.transfer.busy() => {
+                e.dialog = Some(crate::dialog::Dialog::new(
+                    crate::dialog::Kind::TerminalQuit,
+                    "File transfer in progress",
+                    if e.file_work {
+                        "Quitting stops both the transfer and the move or copy."
+                    } else {
+                        "Quitting stops it before it finishes."
+                    },
+                    &["Stop and Quit", "Cancel"],
+                ))
+            }
             Effect::Quit if e.file_work => {
                 e.dialog = Some(crate::dialog::Dialog::new(
                     crate::dialog::Kind::TerminalQuit,
@@ -412,13 +433,19 @@ pub fn run(config: Config, paths: &[(PathBuf, usize)], stats: bool) -> io::Resul
             bytes += frame.len() as u64;
             repaint = false;
         }
-        let mut timeout = if e.loading.is_some() || jobs.shells.pending() && e.saving.is_none() {
+        let mut timeout = if decoder.waiting() && jobs.transfer.busy() {
+            if decoder.transfer_prefix() { 3000 } else { 250 }
+        } else if jobs.transfer.fast()
+            || e.loading.is_some()
+            || jobs.shells.pending() && e.saving.is_none()
+        {
             1
         } else if decoder.waiting() {
             25
         } else if jobs.walk.running()
             || jobs.definitions.running()
             || jobs.file.running()
+            || jobs.transfer.busy()
             || jobs.thumbs.running()
             || jobs.filter.running()
             || jobs.scans.running()
@@ -432,6 +459,9 @@ pub fn run(config: Config, paths: &[(PathBuf, usize)], stats: bool) -> io::Resul
         };
         // Keep batches finite even with a writer continuously feeding input.
         for _ in 0..16 {
+            if jobs.transfer.backpressure() {
+                break;
+            }
             let events = match crate::platform::pty::wait(
                 &mut term,
                 &mut data,
@@ -445,6 +475,12 @@ pub fn run(config: Config, paths: &[(PathBuf, usize)], stats: bool) -> io::Resul
                 Input::Bytes(n) => decoder.feed(&data[..n], false),
             };
             for mut key in events {
+                if let Key::Reply(s) = &key
+                    && s.starts_with("]5113;")
+                {
+                    jobs.transfer.reply(s);
+                    continue;
+                }
                 if let Key::Mouse(m) = &key
                     && matches!(
                         m.button,
@@ -489,6 +525,10 @@ pub fn run(config: Config, paths: &[(PathBuf, usize)], stats: bool) -> io::Resul
             let _ = jobs.store.persist(&e, false);
         }
         repaint |= jobs.shells.pump(&mut e);
+        repaint |= jobs.transfer.pump(&mut e, &mut output)?;
+        if jobs.transfer.backpressure() {
+            std::thread::yield_now()
+        }
         repaint |= jobs.scans.pump(&mut e);
         if let Some(Err(msg)) = jobs.link.receive() {
             e.status = msg;
@@ -651,6 +691,7 @@ pub fn run(config: Config, paths: &[(PathBuf, usize)], stats: bool) -> io::Resul
             repaint = true;
         }
     }
+    jobs.transfer.shutdown(&mut output);
     drop(jobs.file);
     drop(jobs.shells);
     jobs.journals.finish(&e, clean);

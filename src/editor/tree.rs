@@ -325,6 +325,14 @@ impl Editor {
                 Action::Folder(crate::folder::Action::View),
             ))
         }
+        if let Some(tree) = self.explorer.panel.as_ref() {
+            self.transfer_menu(
+                &mut items,
+                vec![node.entry.path.clone()],
+                tree.directory(),
+                node.entry.dir,
+            )
+        }
         if self.file_work {
             items.insert(
                 0,
