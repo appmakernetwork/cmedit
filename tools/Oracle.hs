@@ -35,7 +35,7 @@ step ed line = do
           Just (Pos y x) | (y,x) /= (l,c) -> [y,x]
           _ -> [-1,-1]
       nums = [l,c] ++ anchor ++ [fromEnum (edModified e), fromEnum (edOverwrite e),
-             length (edUndo e),length (edRedo e)]
+             length (edUndo e),length (edRedo e),edDesiredCol e]
       encode = intercalate "," . map (show . ord) . T.unpack
   putStrLn $ unwords (map show nums) ++ "|" ++ encode (bufferToText LF False (edBuffer e))
   pure e

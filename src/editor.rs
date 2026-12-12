@@ -433,16 +433,18 @@ impl Editor {
                 desired = true;
             }
             Key::Alt('j' | 'J') | Key::Ctrl('j') => {
+                let revision = doc.revision;
                 doc.join_lines();
-                desired = true;
+                desired = revision != doc.revision;
             }
             Key::Nav(nav @ (Nav::Up | Nav::Down), m) if m.alt => {
+                let revision = doc.revision;
                 if m.shift {
                     doc.duplicate(nav == Nav::Down)
                 } else {
                     doc.move_lines(nav == Nav::Down)
                 }
-                desired = true;
+                desired = revision != doc.revision;
             }
             _ => {}
         }

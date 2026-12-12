@@ -132,3 +132,14 @@ fn one_whole_file_reload_checkpoint() {
     d.reload(cmedit_rs::file::decode(b"version 29\r\n").unwrap());
     assert_eq!(d.history_depths(), (1, 0));
 }
+
+#[test]
+fn blocked_line_moves_retain_the_target_column() {
+    let mut e = editor();
+    type_keys(&mut e, "abcdef\rx\x1b[A\x1b[F\x01\x1b[1;3A\x1b[1;2A");
+    assert_eq!(e.doc().desired, 6);
+    assert_eq!(e.doc().cursor, Pos::new(0, 6));
+    assert_eq!(e.doc().selection(), Some((Pos::ZERO, Pos::new(0, 6))));
+    type_keys(&mut e, "\x1b[B\x1bj\x1b[A");
+    assert_eq!(e.doc().cursor, Pos::new(0, 6));
+}

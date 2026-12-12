@@ -31,11 +31,12 @@ fn main() -> io::Result<()> {
         let (u, r) = doc.history_depths();
         write!(
             out,
-            "{} {} {l} {c} {} {} {u} {r}|",
+            "{} {} {l} {c} {} {} {u} {r} {}|",
             p.line,
             p.col,
             doc.modified() as u8,
-            doc.overwrite as u8
+            doc.overwrite as u8,
+            doc.desired
         )?;
         for (i, ch) in doc.buffer.text().chars().enumerate() {
             if i > 0 {

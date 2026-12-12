@@ -21,7 +21,7 @@ def wire(seq):
 def trace(binary, data):
     return subprocess.run([binary], input=data, check=True, stdout=subprocess.PIPE).stdout.splitlines()
 
-def check(sessions):
+def check(sessions,offset):
     data = b"\n".join(map(wire, sessions))
     hs = trace("target/hs-oracle", data)
     rs = trace("target/release/examples/trace", data)
@@ -31,7 +31,7 @@ def check(sessions):
         for j, key in enumerate(seq):
             if hs[i] != rs[i]:
                 Path("target/divergence.keys").write_bytes(wire(seq[:j+1]))
-                print(f"Mismatch at key {i+1}: {key!r}. Replay target/divergence.keys")
+                print(f"Mismatch at key {i+1+offset}: {key!r}. Replay target/divergence.keys")
                 print("Last keys", repr(seq[max(0,j-14):j+1]))
                 if j > 0:
                     print("Before ", hs[i-1][:250])
@@ -39,7 +39,7 @@ def check(sessions):
                 print("Rust   ", rs[i][:250])
                 sys.exit(1)
             i += 1
-    print(f"Matched {i:,} state transitions in {len(sessions)} sessions, seed {SEED:#x}")
+    return i
 
 sessions = [list("hi\rworld\x1a\x19"), list("abc\rdef")+["\x1b[1;2H","\x7f","\x1a"],
             list("\t hi\rthere")+["\x1b[1;6H","\t","\x1b[Z","\x1a"],
@@ -50,6 +50,15 @@ sessions.extend([
     list("cat category cat") + ["\x1b[1;5H"] + list("\x06cat\t\t \r") + ["\x1bOR","\x1b[1;2R"],
     list("İstanbul foo bar") + list("\x12foo\tX\t\t\t\r\x1a"),
 ])
-for _ in range(int(sys.argv[1]) if len(sys.argv)>1 else 100):
+requested=int(sys.argv[1]) if len(sys.argv)>1 else 100
+assert requested>=0
+count=len(sessions)+requested
+offset=0
+for _ in range(requested):
     sessions.append([rng.choice(alphabet) for _ in range(160)])
-check(sessions)
+    if len(sessions)==256:
+        offset+=check(sessions,offset)
+        sessions=[]
+if sessions:
+    offset+=check(sessions,offset)
+print(f"Matched {offset:,} state transitions in {count:,} sessions, seed {SEED:#x}")
