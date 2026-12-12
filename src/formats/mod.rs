@@ -1,4 +1,5 @@
 //! Bounded readers for documents that cannot be opened as plain UTF-8.
+pub mod image;
 pub mod inflate;
 pub mod pdf;
 pub mod rtf;

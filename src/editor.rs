@@ -11,6 +11,7 @@ mod code;
 pub use batch::{SaveResults, SaveTask};
 mod find;
 pub use code::Completion;
+mod image;
 mod lifecycle;
 mod menus;
 mod mouse;
@@ -127,7 +128,7 @@ impl Editor {
         let sidebar = self.sidebar();
         let table = self.doc().table.is_some();
         let pager = self.doc().pager.as_ref();
-        let reading = self.doc().reader.is_some() && !table;
+        let reading = (self.doc().reader.is_some() || self.doc().image.is_some()) && !table;
         let gutter = if cfg.numbers && !table && !reading {
             (pager
                 .map_or_else(|| self.doc().buffer.lines(), |p| p.total)
@@ -213,6 +214,11 @@ impl Editor {
         }
         if self.navigation_key(&key) {
             return vec![];
+        }
+        if self.doc().image.is_some()
+            && let Some(effects) = self.image_key(&key)
+        {
+            return effects;
         }
         if let Some(effects) = self.reader_key(&key) {
             return effects;
@@ -455,6 +461,18 @@ pub fn hint_positions() -> impl Iterator<Item = (usize, &'static str, &'static s
 impl Editor {
     pub fn status_right(&self) -> String {
         let d = self.doc();
+        if let Some(img) = &d.image {
+            let mode = match img.zoom {
+                0 => "Fit",
+                1 => "Width",
+                2 => "1:1",
+                _ => "Zoom",
+            };
+            return format!(
+                "{}×{} {}   {mode}   IMAGE/colour ",
+                img.width, img.height, img.kind
+            );
+        }
         if let Some(r) = &d.reader {
             if r.thumbnail {
                 return format!("Page {}/{}   PDF thumbnail ", r.current + 1, r.parts.len());

@@ -58,7 +58,7 @@ pub fn load(e: &mut Editor, path: &Path) {
     let result = file::open_view(&path, e.config.readonly, e.config.paged);
     match result {
         Ok(mut d) => {
-            if d.pager.is_some() || d.reader.is_some() {
+            if d.pager.is_some() || d.reader.is_some() || d.image.is_some() {
                 store::load_position(&mut d)
             }
             e.explorer.focused = false;
@@ -133,7 +133,11 @@ pub fn apply(e: &mut Editor, effects: Vec<Effect>, jobs: &mut Jobs) -> bool {
                 });
             }
             Effect::Open(path) => load(e, &path),
-            Effect::Reload(_) if e.doc().pager.is_some() || e.doc().reader.is_some() => {
+            Effect::Reload(_)
+                if e.doc().pager.is_some()
+                    || e.doc().reader.is_some()
+                    || e.doc().image.is_some() =>
+            {
                 e.error("Paged view is read-only".into())
             }
             Effect::Reload(path) => match file::open(&path, e.config.readonly) {
@@ -161,6 +165,9 @@ pub fn apply(e: &mut Editor, effects: Vec<Effect>, jobs: &mut Jobs) -> bool {
                 }
                 let _ = tx.send(results);
             }),
+            Effect::Save(_, _) if e.doc().image.is_some() || e.doc().pager.is_some() => {
+                e.error("Cannot export this view as text".into())
+            }
             Effect::Save(path, expected) => {
                 let path = match file::canonical(&expand(&path)) {
                     Ok(p) => p,

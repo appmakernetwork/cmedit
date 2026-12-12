@@ -10,6 +10,7 @@ struct Stop {
     index: usize,
     pos: Pos,
     unit: Option<usize>,
+    image: Option<crate::document::Place>,
 }
 
 #[derive(Default)]
@@ -49,6 +50,7 @@ impl Editor {
         Stop {
             index: self.active,
             pos: self.doc().cursor,
+            image: self.doc().image.as_ref().map(|img| img.place()),
             unit: self.doc().reader.as_ref().map(|r| r.current),
         }
     }
@@ -76,6 +78,9 @@ impl Editor {
             self.active = stop.index;
             let v = self.layout().view;
             let d = self.doc_mut();
+            if let Some(place) = stop.image {
+                d.set_place(place)
+            }
             if let Some(i) = stop.unit {
                 d.set_part(i)
             }

@@ -1,0 +1,78 @@
+//! Half-block fallback for a terminal with no graphics protocols. Work is
+//! bounded by the viewport even when the entire source fits into a few cells.
+use super::{Screen, Style};
+use crate::{editor::Layout, formats::image::Image};
+
+fn index([r, g, b]: [u32; 3]) -> u8 {
+    let gray = (r * 3 + g * 6 + b) / 10;
+    if r.max(g).max(b) - r.min(g).min(b) < 10 {
+        return match gray {
+            0..=4 => 16,
+            244.. => 231,
+            _ => 232 + ((gray - 3) / 10).min(23) as u8,
+        };
+    }
+    let channel = |x| match x {
+        0..=47 => 0,
+        48..=114 => 1,
+        115..=154 => 2,
+        155..=194 => 3,
+        195..=234 => 4,
+        _ => 5,
+    };
+    16 + 36 * channel(r) + 6 * channel(g) + channel(b)
+}
+fn sample(img: &Image, x: usize, y: usize, w: usize, h: usize) -> u8 {
+    let (nx, ny) = (img.width.div_ceil(w).min(4), img.height.div_ceil(h).min(4));
+    let bg = if (x / 4 + y / 4).is_multiple_of(2) {
+        50
+    } else {
+        65
+    };
+    let mut total = [0u32; 3];
+    for j in 0..ny {
+        let sy = ((2 * (y * ny + j) + 1) * img.height) / (2 * h * ny);
+        for i in 0..nx {
+            let sx = ((2 * (x * nx + i) + 1) * img.width) / (2 * w * nx);
+            let rgb = img.pixels[sy * img.width + sx];
+            let a = rgb[3] as u32;
+            for k in 0..3 {
+                total[k] += a * rgb[k] as u32 + (255 - a) * bg;
+            }
+        }
+    }
+    index(total.map(|c| c / (255 * (nx * ny) as u32)))
+}
+pub fn draw(s: &mut Screen, l: Layout, img: &Image) {
+    let (w, h) = (l.view.width, l.view.height);
+    let g = img.geometry(w, h);
+    let (ox, oy) = (
+        l.left + w.saturating_sub(g.width) / 2,
+        l.top + h.saturating_sub(g.height) / 2,
+    );
+    for y in 0..g.height.min(h) {
+        for x in 0..g.width.min(w) {
+            let pixel = |row| {
+                sample(
+                    img,
+                    x + g.left,
+                    (y + g.top) * 2 + row,
+                    g.width,
+                    g.height * 2,
+                )
+            };
+            s.put(oy + y, ox + x, '▀', Style::Pixels(pixel(0), pixel(1)));
+        }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn palette() {
+        assert_eq!(index([255, 0, 0]), 196);
+        assert_eq!(index([0, 0, 255]), 21);
+        assert_eq!(index([255, 255, 255]), 231);
+        assert_eq!(index([0, 0, 0]), 16);
+    }
+}

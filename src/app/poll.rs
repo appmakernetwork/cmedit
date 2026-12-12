@@ -86,7 +86,8 @@ impl Poll {
         let observed = (path.clone(), actual);
         let stable = self.changed.as_ref() == Some(&observed);
         self.changed = Some(observed);
-        if d.reader.is_some()
+        if d.image.is_some()
+            || d.reader.is_some()
             || d.pager.is_some()
             || d.modified()
             || !e.config.auto_reload

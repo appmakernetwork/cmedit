@@ -64,12 +64,19 @@ impl Document {
             .and_then(|r| r.kind.unit())
     }
     pub fn reading_position(&self) -> Place {
+        if let Some(img) = &self.image {
+            return img.place();
+        }
         Place {
             unit: self.reader.as_ref().map_or(0, |r| r.current),
             line: self.cursor.line,
         }
     }
     pub fn set_place(&mut self, place: Place) {
+        if let Some(img) = &mut self.image {
+            img.restore(place);
+            return;
+        }
         if self
             .reader
             .as_ref()

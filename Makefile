@@ -70,3 +70,8 @@ bench-table: all
 .PHONY: formats
 formats: all
 	python3 tools/format_test.py
+
+.PHONY: images
+images:
+	$(CARGO) build --release --example raster
+	python3 tools/image_test.py

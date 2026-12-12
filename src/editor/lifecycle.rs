@@ -53,7 +53,8 @@ impl Editor {
             Some(p) => format!("New file: {}", p.display()),
             None => String::new(),
         };
-        if doc.reader.is_none()
+        if doc.image.is_none()
+            && doc.reader.is_none()
             && doc.pager.is_none()
             && doc
                 .path
@@ -99,6 +100,10 @@ impl Editor {
         ));
     }
     pub fn request_save(&mut self, as_copy: bool) -> Vec<Effect> {
+        if self.doc().image.is_some() || self.doc().pager.is_some() {
+            self.status = "This view cannot be saved as text".into();
+            return vec![];
+        }
         if !as_copy && self.doc().readonly {
             self.error("File is read-only — Save As (Ctrl+Shift+S) to write a copy".into());
             return vec![];

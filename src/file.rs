@@ -207,6 +207,34 @@ pub fn open_view(path: &Path, readonly: bool, paged: bool) -> io::Result<Documen
     let n = input.read(&mut head)?;
     let signature = &head[..n];
     input.rewind()?;
+    if crate::formats::image::recognized(signature) {
+        use crate::formats::image;
+        if m.len() > image::MAX_FILE as u64 {
+            return Err(io::Error::other("Image exceeds 64 MiB"));
+        }
+        let mut bytes = vec![];
+        (&mut input)
+            .take(image::MAX_FILE as u64 + 1)
+            .read_to_end(&mut bytes)?;
+        match image::read(&bytes) {
+            Ok(img) => {
+                let mut d = Document::default();
+                d.image = Some(img);
+                d.readonly = true;
+                d.path = Some(path);
+                d.stamp = Some(stamp_of(&m)?);
+                return Ok(d);
+            }
+            Err(_)
+                if signature.starts_with(b"P")
+                    && !bytes.contains(&0)
+                    && std::str::from_utf8(&bytes).is_ok() =>
+            {
+                input.rewind()?;
+            }
+            Err(err) => return Err(io::Error::other(err)),
+        }
+    }
     let reader = if signature.starts_with(b"PK\x03\x04") || signature.starts_with(b"PK\x05\x06") {
         Some(crate::formats::office::open(input).map_err(io::Error::other)?)
     } else if signature.windows(5).any(|s| s == b"%PDF-") {

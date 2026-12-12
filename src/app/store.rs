@@ -428,7 +428,7 @@ fn save_positions(e: &Editor, config: &Path) -> io::Result<()> {
     for d in e
         .docs
         .iter()
-        .filter(|d| d.pager.is_some() || d.reader.is_some())
+        .filter(|d| d.pager.is_some() || d.reader.is_some() || d.image.is_some())
         .take(200)
     {
         let Some(p) = &d.path else { continue };

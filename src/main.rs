@@ -103,6 +103,9 @@ fn run() -> Result<(), String> {
         for (path, _) in paths {
             let mut d = file::open_view(&path, true, false)
                 .map_err(|e| format!("{}: {e}", path.display()))?;
+            if d.image.is_some() {
+                return Err(format!("{}: images have no text to export", path.display()));
+            }
             if let Some(r) = d.reader.as_mut() {
                 if r.sheet() {
                     if sheet > r.parts.len() {

@@ -1,0 +1,270 @@
+//! Bounded image readers. A raster owns pixels in row-major order, with
+//! straight alpha. No filename, process, terminal or filesystem access here.
+use crate::document::Place;
+mod gif;
+mod png;
+pub const MAX_FILE: usize = 64 * 1024 * 1024;
+const MAX_PIXELS: usize = 16 * 1024 * 1024;
+type Result<T> = std::result::Result<T, &'static str>;
+type Pixel = [u8; 4];
+#[derive(Debug)]
+pub struct Image {
+    pub width: usize,
+    pub height: usize,
+    pub pixels: Vec<Pixel>,
+    pub kind: &'static str,
+    pub zoom: i8,
+    pub x: usize,
+    pub y: usize,
+}
+#[derive(Debug)]
+pub struct Geometry {
+    pub width: usize,
+    pub height: usize,
+    pub left: usize,
+    pub top: usize,
+}
+impl Image {
+    fn new(width: usize, height: usize, kind: &'static str) -> Result<Self> {
+        let n = area(width, height)?;
+        Ok(Self {
+            width,
+            height,
+            pixels: vec![[0; 4]; n],
+            kind,
+            zoom: 0,
+            x: 0,
+            y: 0,
+        })
+    }
+    pub fn place(&self) -> Place {
+        Place {
+            unit: (self.zoom + 4) as usize + self.x.min(3124) * 32,
+            line: self.y,
+        }
+    }
+    pub fn restore(&mut self, p: Place) {
+        self.zoom = ((p.unit % 32) as i8 - 4).min(8);
+        self.x = (p.unit / 32).min(1 << 25);
+        self.y = p.line.min(1 << 25);
+    }
+    pub fn fit(&mut self, zoom: i8) {
+        self.zoom = zoom.clamp(-4, 8);
+        self.x = 0;
+        self.y = 0;
+    }
+    pub fn geometry(&self, w: usize, h: usize) -> Geometry {
+        let sx = w as f64 / self.width as f64;
+        let sy = 2. * h as f64 / self.height as f64;
+        let scale = if self.zoom == 1 {
+            sx
+        } else if self.zoom == 2 {
+            1.
+        } else {
+            let level = if self.zoom >= 3 {
+                self.zoom - 2
+            } else {
+                self.zoom
+            };
+            sx.min(sy) * 2f64.powi(level as i32)
+        };
+        let width = ((scale * self.width as f64).round() as usize).max(1);
+        let height = ((scale * self.height as f64 * 0.5).round() as usize).max(1);
+        Geometry {
+            width,
+            height,
+            left: self.x.min(width.saturating_sub(w)),
+            top: self.y.min(height.saturating_sub(h)),
+        }
+    }
+}
+fn area(w: usize, h: usize) -> Result<usize> {
+    if w == 0 || h == 0 || w > 65536 || h > 65536 || w > MAX_PIXELS / h {
+        return Err("Image exceeds dimension or pixel limit");
+    }
+    Ok(w * h)
+}
+pub fn recognized(bytes: &[u8]) -> bool {
+    bytes.starts_with(png::MAGIC)
+        || bytes.starts_with(b"GIF87a")
+        || bytes.starts_with(b"GIF89a")
+        || (bytes.starts_with(b"BM") && bytes.len() >= 18 && bytes[6..10] == [0; 4])
+        || matches!(bytes, [b'P', b'1'..=b'6', b' ' | b'\n' | b'\t' | b'\r', ..])
+}
+pub fn read(bytes: &[u8]) -> Result<Image> {
+    if bytes.len() > MAX_FILE {
+        return Err("Image exceeds 64 MiB");
+    }
+    if bytes.starts_with(png::MAGIC) {
+        png::read(bytes)
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        gif::read(bytes)
+    } else if bytes.starts_with(b"BM") {
+        bmp(bytes)
+    } else if recognized(bytes) {
+        pnm(bytes)
+    } else {
+        Err("Unknown image type")
+    }
+}
+
+fn bmp(data: &[u8]) -> Result<Image> {
+    if data.len() < 54 {
+        return Err("Incomplete BMP");
+    }
+    let u32at = |n: usize| u32::from_le_bytes(data[n..n + 4].try_into().unwrap());
+    let offset = u32at(10) as usize;
+    let size = u32at(14) as usize;
+    let w = u32at(18) as usize;
+    let rows = u32at(22) as i32;
+    let h = rows.unsigned_abs() as usize;
+    area(w, h)?;
+    if size < 40
+        || offset < 54
+        || size > offset - 14
+        || data[26..28] != [1, 0]
+        || u32at(30) != 0
+        || !matches!(&data[28..30], [8 | 24 | 32, 0])
+    {
+        return Err("Unsupported BMP encoding");
+    }
+    let channels = data[28] as usize / 8;
+    let stride = (w * channels).next_multiple_of(4);
+    let bytes = data
+        .get(offset..)
+        .and_then(|s| s.get(..stride * h))
+        .ok_or("Truncated BMP")?;
+    let palette = &data[14 + size..offset];
+    let mut img = Image::new(w, h, "BMP")?;
+    for (y, row) in bytes.chunks_exact(stride).enumerate() {
+        let y = if rows < 0 { y } else { h - 1 - y };
+        for (x, p) in row.chunks_exact(channels).take(w).enumerate() {
+            let p = if channels == 1 {
+                let i = 4 * p[0] as usize;
+                palette.get(i..i + 4).ok_or("Invalid BMP palette index")?
+            } else {
+                p
+            };
+            img.pixels[y * w + x] = [p[2], p[1], p[0], 255];
+        }
+    }
+    Ok(img)
+}
+
+fn number(data: &mut &[u8]) -> Result<usize> {
+    while let Some(c) = data.first() {
+        if *c == b'#' {
+            *data = &data[data
+                .iter()
+                .position(|c| *c == b'\n')
+                .ok_or("Incomplete PNM comment")?..];
+        } else if c.is_ascii_whitespace() {
+            *data = &data[1..];
+        } else {
+            break;
+        }
+    }
+    let mut n = 0;
+    let mut len = 0;
+    for b in data.iter().take_while(|c| c.is_ascii_digit()) {
+        if len >= 8 {
+            return Err("Oversize PNM number");
+        }
+        n = n * 10 + (b - b'0') as usize;
+        len += 1;
+    }
+    if len == 0 {
+        return Err("Expected PNM number");
+    }
+    *data = &data[len..];
+    Ok(n)
+}
+
+fn pnm(data: &[u8]) -> Result<Image> {
+    let code = data[1] - b'0';
+    let mut src = &data[2..];
+    let w = number(&mut src)?;
+    let h = number(&mut src)?;
+    let bitmap = matches!(code, 1 | 4);
+    let rgb = matches!(code, 3 | 6);
+    let max = if bitmap { 1 } else { number(&mut src)? };
+    if !(1..=65535).contains(&max) || src.first().is_none_or(|c| !c.is_ascii_whitespace()) {
+        return Err("Invalid PNM header");
+    }
+    src = if src.starts_with(b"\r\n") {
+        &src[2..]
+    } else {
+        &src[1..]
+    };
+    let n = area(w, h)?;
+    let min_len = if code == 4 {
+        w.div_ceil(8) * h
+    } else {
+        n * (if rgb { 3 } else { 1 })
+    };
+    if src.len() < min_len {
+        return Err("Truncated PNM");
+    }
+    let mut img = Image::new(w, h, "PNM")?;
+    if code == 4 {
+        for (y, row) in src.chunks_exact(w.div_ceil(8)).take(h).enumerate() {
+            for x in 0..w {
+                let c = if row[x / 8] & (128 >> (x % 8)) == 0 {
+                    255
+                } else {
+                    0
+                };
+                img.pixels[y * w + x] = [c, c, c, 255]
+            }
+        }
+        return Ok(img);
+    }
+    let mut sample = || -> Result<u8> {
+        let v = if code < 4 {
+            number(&mut src)?
+        } else if max > 255 {
+            let (b, tail) = src.split_at_checked(2).ok_or("Incomplete PNM")?;
+            src = tail;
+            u16::from_be_bytes([b[0], b[1]]) as usize
+        } else {
+            let (b, tail) = src.split_first().ok_or("Incomplete PNM")?;
+            src = tail;
+            *b as usize
+        };
+        if v > max {
+            return Err("PNM sample out of range");
+        }
+        Ok(if bitmap {
+            ((1 - v) * 255) as u8
+        } else {
+            ((v * 255 + max / 2) / max) as u8
+        })
+    };
+    for p in &mut img.pixels {
+        let r = sample()?;
+        *p = if rgb {
+            [r, sample()?, sample()?, 255]
+        } else {
+            [r, r, r, 255]
+        };
+    }
+    Ok(img)
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn ascii_and_binary_pnm() {
+        let a = read(b"P3\n# test\n2 1 15\n15 0 0   0 8 0").unwrap();
+        assert_eq!(a.pixels, [[255, 0, 0, 255], [0, 136, 0, 255]]);
+        assert_eq!(
+            read(b"P4\n2 1\n\x80").unwrap().pixels,
+            [[0, 0, 0, 255], [255; 4]]
+        );
+        assert_eq!(
+            read(b"P5\n1 1\n65535\n\x80\x00").unwrap().pixels,
+            [[128, 128, 128, 255]]
+        );
+        assert!(read(b"P6\n99999 99999\n255\n").is_err());
+    }
+}

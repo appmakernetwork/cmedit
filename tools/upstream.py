@@ -65,6 +65,7 @@ def search_cases():
 def reader_cases():
     workflows.run(workflows.readers,{"a.csv":b"x,y\n1,2\n","book.pdf":pty_pdf.make_pdf(4),"note.txt":b"body\n"})
     workflows.reader_restart()
+    workflows.other_readers()
     pty_pdf.scenario_portable()
     pty_pdf.scenario_no_exec()
 

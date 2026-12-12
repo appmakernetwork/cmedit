@@ -128,7 +128,22 @@ impl Editor {
                 items.retain(|item| !matches!(item.action, Action::Revert));
             }
         }
-        if self.doc().pager.is_some() {
+        if self.doc().image.is_some() {
+            items.retain(|i| {
+                !matches!(
+                    i.action,
+                    Action::Key(Key::Ctrl('g' | 'c' | ' ') | Key::Alt('l')) | Action::Whitespace
+                )
+            });
+            if index == 3 {
+                items.insert(0, Item::key("Fit &Width", "W", Key::Char('w')));
+                items.insert(1, Item::key("&Fit Image", "0", Key::Char('0')));
+                items.insert(2, Item::key("&Actual Size", "1", Key::Char('1')));
+                items.insert(3, Item::key("Zoom &In", "+", Key::Char('+')));
+                items.insert(4, Item::key("Zoom &Out", "-", Key::Char('-')));
+            }
+        }
+        if self.doc().pager.is_some() || self.doc().image.is_some() {
             items.retain(|i| {
                 !matches!(
                     i.action,
@@ -198,7 +213,7 @@ impl Editor {
                     ))
                 }
             }
-            Action::Revert if self.doc().pager.is_some() => {
+            Action::Revert if self.doc().pager.is_some() || self.doc().image.is_some() => {
                 self.status = "Paged view is read-only".into()
             }
             Action::Revert => {

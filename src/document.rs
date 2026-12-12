@@ -127,6 +127,7 @@ pub struct Document {
     pub stamp: Option<Stamp>,
     pub buffer: Buffer,
     pub table: Option<crate::csv::Table>,
+    pub image: Option<crate::formats::image::Image>,
     pub pager: Option<crate::pager::Pager>,
     pub reader: Option<crate::formats::Reader>,
     pub cursor: Pos,
@@ -170,6 +171,7 @@ impl Document {
             stamp: None,
             saved: buffer.clone(),
             table: None,
+            image: None,
             pager: None,
             reader: None,
             buffer,
@@ -682,7 +684,11 @@ impl Document {
     }
 
     pub fn fixup(&mut self, cfg: &Config) {
-        if self.table.is_some() || self.reader.is_some() || self.pager.is_some() {
+        if self.table.is_some()
+            || self.image.is_some()
+            || self.reader.is_some()
+            || self.pager.is_some()
+        {
             return;
         }
         if cfg.final_newline {
