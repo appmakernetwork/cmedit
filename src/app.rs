@@ -5,6 +5,7 @@ mod definitions;
 mod filter;
 mod journal;
 mod poll;
+mod problems;
 mod search;
 mod settings;
 mod store;
@@ -85,6 +86,8 @@ fn list(e: &mut Editor, target: crate::browser::Target, path: PathBuf, reset: bo
 pub struct Jobs {
     journals: journal::Journals,
     shells: terminal::Shells,
+    scans: problems::Scans,
+    link: crate::jobs::Worker<Result<(), String>>,
     store: store::Store,
     file: crate::jobs::Worker<(crate::browser::Operation, io::Result<PathBuf>)>,
     walk: crate::jobs::Worker<Vec<PathBuf>>,
@@ -108,6 +111,13 @@ pub fn apply(e: &mut Editor, effects: Vec<Effect>, jobs: &mut Jobs) -> bool {
             }
             Effect::Quit | Effect::QuitConfirmed => return true,
             Effect::Terminal(req) => jobs.shells.apply(e, req),
+            Effect::Problem(path, pos) => problems::jump(e, path, pos),
+            Effect::OpenLink(url) => problems::open_url(url, &mut jobs.link),
+            Effect::ScanErrors => {
+                if let Some(t) = e.terminal.tab_mut() {
+                    jobs.scans.start(t, true)
+                }
+            }
             Effect::Filter(task) => jobs.filter.start(move |stop, tx| {
                 let result = filter::run(&task, &stop);
                 if !stop.stopped() {
@@ -296,6 +306,7 @@ pub fn run(config: Config, paths: &[(PathBuf, usize)], stats: bool) -> io::Resul
     let mut output = io::stdout().lock();
     'driver: loop {
         if repaint {
+            e.sync_issues();
             let height = e.layout().view.height;
             let doc = e.doc_mut();
             if let (Some(pg), Some(path)) = (&mut doc.pager, &doc.path)
@@ -319,6 +330,7 @@ pub fn run(config: Config, paths: &[(PathBuf, usize)], stats: bool) -> io::Resul
             || jobs.definitions.running()
             || jobs.file.running()
             || jobs.filter.running()
+            || jobs.scans.running()
             || jobs.save.running()
             || jobs.search.running()
         {
@@ -384,6 +396,11 @@ pub fn run(config: Config, paths: &[(PathBuf, usize)], stats: bool) -> io::Resul
             let _ = jobs.store.persist(&e, false);
         }
         repaint |= jobs.shells.pump(&mut e);
+        repaint |= jobs.scans.pump(&mut e);
+        if let Some(Err(msg)) = jobs.link.receive() {
+            e.status = msg;
+            repaint = true
+        }
         if let Err(err) = jobs.journals.tick(&e) {
             let msg = format!("Journal error: {err}");
             if e.status != msg {

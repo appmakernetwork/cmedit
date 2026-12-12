@@ -119,6 +119,10 @@ impl Theme {
         self.palette().is_some()
     }
     pub(super) fn emit(self, style: Style, out: &mut std::string::String) {
+        if let Style::Issue(_) = style {
+            let _ = write!(out, "\x1b[{}m", style.sgr());
+            return;
+        }
         if let Style::Terminal(p) = style {
             p.sgr(out);
             return;

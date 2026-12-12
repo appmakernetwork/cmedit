@@ -131,6 +131,8 @@ pub fn base_items(index: usize) -> Vec<Item> {
             k("Show Results", "F7", Function(7, normal)),
             k("Next Result", "F11", Function(11, normal)),
             k("&Go to Line…", "Ctrl+G", Ctrl('g')),
+            k("Next Problem", "F8", Function(8, normal)),
+            k("Previous Problem", "Shift+F8", Function(8, shift)),
             k("Go to &Definition", "F12", Function(12, normal)),
             k("Go to &Bracket", "Ctrl+]", Ctrl(']')),
             k("Go Bac&k", "Alt+←", crate::input::Key::Nav(Nav::Left, alt)),

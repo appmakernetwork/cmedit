@@ -11,6 +11,7 @@ pub struct Blocks {
     pending: Option<(String, bool)>,
     pub rows: VecDeque<Block>,
     pub finished: u64,
+    pub reported: u64,
     pub jump: Option<usize>,
     pub rerunning: bool,
 }

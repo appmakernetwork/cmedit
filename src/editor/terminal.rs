@@ -83,6 +83,10 @@ impl Editor {
                 add("&Copy Selection", "Ctrl+C", Copy);
             }
             add("Open Out&put as Document", "", OpenOutput);
+            add("Errors from Output", "", Errors);
+            if t.exit.is_none() && self.doc().selection().is_some() {
+                add("Send Selection to Terminal", "", Send)
+            }
             add("Select A&ll", "", SelectAll);
             if t.blocks.gutter() != 0 {
                 add(
@@ -159,6 +163,22 @@ impl Editor {
                 self.focus_terminal();
                 self.layout_terminal();
                 return self.child_focus(true);
+            }
+            Errors => return vec![Effect::ScanErrors],
+            Send => {
+                if let Some((a, b)) = self.doc().selection()
+                    && self.doc().table.is_none()
+                {
+                    let text = self.doc().buffer.range(a, b).into_owned();
+                    if let Some(t) = self.terminal.tab()
+                        && t.exit.is_none()
+                    {
+                        let req = Request::Write(t.id, t.vt.paste(&text));
+                        self.focus_terminal();
+                        self.layout_terminal();
+                        return request(req);
+                    }
+                }
             }
             New | Toggle => {
                 if p.tabs.len() >= MAX_TABS {
@@ -519,6 +539,34 @@ impl Editor {
                 }
             }
             return Some(vec![]);
+        }
+        if m.x >= gutter
+            && m.x < self.cols - 1
+            && t.vt.modes.mouse == 0
+            && (m.button == Button::None
+                || m.mods.ctrl && m.button == Button::Left && m.pressed && !m.drag)
+        {
+            if let Some(link) = t.link(point) {
+                if m.button == Button::None {
+                    self.status = format!("Ctrl+Click to open {}", link.label());
+                    return Some(vec![]);
+                }
+                let effect = match link {
+                    crate::terminal::Link::Url(s) => Effect::OpenLink(s),
+                    crate::terminal::Link::File(path, pos) => {
+                        let file = if path.starts_with("~/") {
+                            path.into()
+                        } else {
+                            t.cwd.join(path)
+                        };
+                        Effect::Problem(file, pos)
+                    }
+                };
+                return Some(vec![effect]);
+            }
+            if self.status.starts_with("Ctrl+Click to open ") {
+                self.status.clear()
+            }
         }
         if m.x < gutter && !t.vt.alternate() {
             if let Some(b) = t.blocks.rows.iter().find(|b| b.prompt == point.0) {

@@ -124,9 +124,12 @@ fn draw_text(e: &Editor, l: Layout, s: &mut Screen, cache: &mut Highlight) {
             break;
         }
         let (start, end) = d.row_bounds(row, v);
+        let issues = e.issues.at_line(i);
         let offset = d.row_x(row, v);
         if l.gutter > 0 && row.segment == 0 {
-            let style = if i == d.cursor.line {
+            let style = if let Some(level) = issues.iter().map(|d| d.severity).min() {
+                Style::Issue(level)
+            } else if i == d.cursor.line {
                 Style::ActiveNumber
             } else {
                 Style::Gutter
@@ -186,6 +189,8 @@ fn draw_text(e: &Editor, l: Layout, s: &mut Screen, cache: &mut Highlight) {
             }
             let style = if selection.is_some_and(|(a, b)| p >= a && p < b) {
                 Style::Selected
+            } else if let Some(level) = crate::editor::covering(issues, p.col) {
+                Style::Issue(level)
             } else if brackets.is_some_and(|(a, b)| p == a || p == b) {
                 Style::Bracket
             } else if let Some(span) = spans.first()
@@ -328,12 +333,18 @@ fn chrome(e: &Editor, l: Layout, s: &mut Screen) {
     s.clip(status_y, 0, rx, &left, Style::Status);
     let start = width::cells(&left) + 2;
     let room = rx.saturating_sub(start + 2);
-    if room > 1 && width::cells(&e.status) > room {
-        let shown = width::take_cells(&e.status, room - 1);
+    let problem = if e.terminal.focused || e.terminal.activity.is_some() {
+        None
+    } else {
+        e.issues.at(d.cursor).map(|d| d.describe())
+    };
+    let message = problem.as_deref().unwrap_or(&e.status);
+    if room > 1 && width::cells(message) > room {
+        let shown = width::take_cells(message, room - 1);
         s.string(status_y, start, shown, Style::Notice);
         s.put(status_y, start + width::cells(shown), '…', Style::Notice);
     } else {
-        s.clip(status_y, start, room, &e.status, Style::Notice);
+        s.clip(status_y, start, room, message, Style::Notice);
     }
     s.string(status_y, rx, &right, Style::Status);
     for (x, key, label) in hint_positions(e) {
@@ -425,6 +436,7 @@ pub struct Renderer {
     previous: Screen,
     highlight: Highlight,
     valid: bool,
+    motion: bool,
     placement: Option<graphics::Placement>,
     out: String,
 }
@@ -461,6 +473,14 @@ impl Renderer {
                 p.draw(img, &mut self.out)
             }
             self.out.push_str(END);
+        }
+        if self.motion != editor.terminal.visible {
+            self.motion = editor.terminal.visible;
+            self.out.push_str(if self.motion {
+                "\x1b[?1003h"
+            } else {
+                "\x1b[?1003l\x1b[?1002h"
+            })
         }
         self.placement = next;
         std::mem::swap(&mut self.screen, &mut self.previous);

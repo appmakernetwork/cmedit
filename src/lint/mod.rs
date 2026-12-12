@@ -89,6 +89,7 @@ impl Diagnostic {
         let start = self.pos.col.min(n - 1);
         let len = b
             .chars_from(Pos::new(self.pos.line, start))
+            .take(4096)
             .take_while(|c| c.is_alphanumeric() || *c == '_')
             .count()
             .max(1);

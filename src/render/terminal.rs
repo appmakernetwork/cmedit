@@ -112,6 +112,7 @@ pub(super) fn draw(e: &Editor, l: Layout, s: &mut Screen) {
         }
     }
     if p.focused {
+        s.shape = Some(v.shape.min(6));
         s.cursor = v
             .cursor()
             .filter(|(row, x)| *row < h && *x < l.cols - 1 && t.offset == 0 && t.exit.is_none())

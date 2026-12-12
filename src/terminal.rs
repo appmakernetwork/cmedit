@@ -11,11 +11,13 @@ pub enum Signal {
 }
 
 mod blocks;
+mod links;
 use crate::{
     vt::{Event, Vt},
     width,
 };
 pub use blocks::{Block, Blocks};
+pub use links::Link;
 use std::path::PathBuf;
 
 pub const MAX_TABS: usize = 9;
@@ -49,6 +51,8 @@ pub enum Action {
     SelectAll,
     OpenSelection,
     OpenOutput,
+    Errors,
+    Send,
     Clear,
     Find,
     Next,

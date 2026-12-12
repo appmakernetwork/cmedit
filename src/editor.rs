@@ -20,7 +20,9 @@ mod mouse;
 mod navigation;
 mod pager;
 mod picker;
+mod problems;
 mod reader;
+pub use problems::{Issues, covering};
 mod settings;
 mod table;
 mod terminal;
@@ -53,6 +55,9 @@ pub enum Effect {
     Batch(Vec<SaveTask>),
     SaveSettings,
     Filter(Filter),
+    Problem(PathBuf, crate::buffer::Pos),
+    OpenLink(String),
+    ScanErrors,
     Copy,
     Paste,
     Quit,
@@ -103,6 +108,7 @@ pub struct Editor {
     navigation: navigation::Navigation,
     pub last_active: usize,
     pub search: Search,
+    pub issues: Issues,
     pub filters: filter::Filters,
     pub terminal: crate::terminal::Panel,
     pub panel: crate::search_panel::Panel,
@@ -136,6 +142,7 @@ impl Editor {
             navigation: Default::default(),
             last_active: 0,
             search: Search::default(),
+            issues: Default::default(),
             filters: Default::default(),
             terminal: Default::default(),
             panel: Default::default(),
@@ -265,6 +272,9 @@ impl Editor {
             return effects;
         }
         if let Some(effects) = self.tree_dispatch(&key) {
+            return effects;
+        }
+        if let Some(effects) = self.problem_key(&key) {
             return effects;
         }
         if matches!(key, Key::Function(12, _)) {
@@ -614,7 +624,8 @@ impl Editor {
             _ => String::new(),
         };
         format!(
-            "Ln {}, Col {}{sel}   {}  {}  {} ",
+            "{}Ln {}, Col {}{sel}   {}  {}  {} ",
+            self.issues.badge,
             p.line + 1,
             p.col + 1,
             if d.overwrite { "OVR" } else { "INS" },

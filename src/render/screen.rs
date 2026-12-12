@@ -24,6 +24,7 @@ pub enum Style {
     Bracket,
     Marker,
     Error,
+    Issue(crate::lint::Severity),
     Terminal(crate::vt::Paint),
     Rich(crate::formats::Emphasis),
     Pixels(u8, u8),
@@ -39,6 +40,9 @@ impl Style {
     pub(super) fn sgr(self) -> &'static str {
         match self {
             Self::Terminal(_) | Self::Text | Self::Pixels(_, _) | Self::Rich(_) => "0",
+            Self::Issue(crate::lint::Severity::Error) => "0;4;91",
+            Self::Issue(crate::lint::Severity::Warning) => "0;4;93",
+            Self::Issue(crate::lint::Severity::Info) => "0;4;96",
             Self::Menu => "0;30;47",
             Self::Hot => "0;1;34;47",
             Self::Focus => "0;1;97;44",
@@ -88,6 +92,7 @@ pub struct Screen {
     pub cells: Vec<Cell>,
     pub cursor: Option<(usize, usize)>,
     pub overwrite: bool,
+    pub shape: Option<u8>,
     pub(super) theme: super::theme::Theme,
 }
 
@@ -99,6 +104,7 @@ impl Screen {
         self.cells.fill(Cell::default());
         self.cursor = None;
         self.overwrite = false;
+        self.shape = None;
     }
     pub fn put(&mut self, y: usize, x: usize, c: char, style: Style) {
         if x >= self.cols || y >= self.rows {
@@ -261,7 +267,7 @@ impl Screen {
             && y < self.rows
             && x < self.cols
         {
-            let shape = if self.overwrite { 2 } else { 6 };
+            let shape = self.shape.unwrap_or(if self.overwrite { 2 } else { 6 });
             let _ = write!(out, "\x1b[{};{}H\x1b[{shape} q\x1b[?25h", y + 1, x + 1);
         }
         out.push_str("\x1b[?2026l");
