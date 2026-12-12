@@ -22,6 +22,8 @@ pub enum Kind {
     NewPath(PathBuf),
     RenamePath(PathBuf),
     DeletePath(PathBuf),
+    DeleteItems(Vec<PathBuf>),
+    FolderLocation,
     GoTo,
     Find,
     Replace,
@@ -234,7 +236,7 @@ impl Dialog {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Rect {
     pub y: usize,
     pub x: usize,

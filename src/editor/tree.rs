@@ -15,6 +15,8 @@ pub struct Explorer {
     pub collapsed: bool,
     pub width: usize,
     dragging: bool,
+    pub offer: Option<PathBuf>,
+    pub files: Vec<PathBuf>,
     pub clip: Option<(PathBuf, bool)>,
 }
 
@@ -51,6 +53,7 @@ impl Editor {
                     "Folder: {}",
                     path.file_name().unwrap_or_default().to_string_lossy()
                 );
+                self.explorer.offer = Some(path.clone());
                 self.root = path;
                 self.explorer.focused = true;
                 self.explorer.collapsed = false;
@@ -300,13 +303,28 @@ impl Editor {
             add("D&uplicate", "", Duplicate);
         }
         if self.explorer.clip.is_some() {
-            add("&Paste", "Ctrl+V", Paste)
+            add(
+                if node.entry.dir {
+                    "&Paste into Folder"
+                } else {
+                    "&Paste"
+                },
+                "Ctrl+V",
+                Paste,
+            )
         }
         add("&New…", "Ins", New);
         add("&Rename…", "F2", Rename);
         add("&Delete…", "Del", Delete);
         add("Copy Path", "", CopyPath);
         add("Copy Relative Path", "", Relative);
+        if node.entry.dir && self.caps.pixels().is_some() {
+            items.push(Item::new(
+                "Open in Folder View",
+                "",
+                Action::Folder(crate::folder::Action::View),
+            ))
+        }
         self.menu = Some(Menu::popup(items, x, y));
     }
 
@@ -383,31 +401,20 @@ impl Editor {
                 self.status = "Copied path".into();
                 return vec![Effect::Copy];
             }
-            Copy | Cut if !node.entry.dir => {
+            Copy | Cut => {
+                self.explorer.files = vec![path.clone()];
                 self.explorer.clip = Some((path, action == Cut));
-                self.status = if action == Cut {
-                    "Cut file"
-                } else {
-                    "Copied file"
-                }
-                .into()
+                self.status = format!("{name} {}", if action == Cut { "cut" } else { "copied" })
             }
             Paste => {
-                if let Some((src, moving)) = self.explorer.clip.take() {
+                if let Some((src, moving)) = self.explorer.clip.clone() {
                     let dir = tree.directory();
-                    let Some(filename) = src.file_name() else {
-                        return vec![];
-                    };
-                    let dest = dir.join(filename);
-                    if moving {
-                        return vec![Effect::FileOp(Operation::Move(src, dest))];
-                    }
-                    self.explorer.clip = Some((src.clone(), false));
-                    return vec![Effect::FileOp(if src == dest {
-                        Operation::Duplicate(src)
+                    let paths = if self.explorer.files.is_empty() {
+                        vec![src]
                     } else {
-                        Operation::Copy(src, dest)
-                    })];
+                        self.explorer.files.clone()
+                    };
+                    return self.place_files(paths, dir, moving);
                 }
             }
             _ => {}

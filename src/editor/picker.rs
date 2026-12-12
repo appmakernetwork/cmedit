@@ -20,7 +20,11 @@ impl Editor {
         items
     }
     pub fn start_picker(&mut self, commands: bool, switching: bool) -> Vec<Effect> {
-        let root = self.root.clone();
+        let root = self
+            .doc()
+            .folder
+            .as_ref()
+            .map_or_else(|| self.root.clone(), |f| f.dir.clone());
         let mut picker = Picker::new(root.clone(), switching, self.commands());
         if switching {
             for (i, d) in self.docs.iter().enumerate() {

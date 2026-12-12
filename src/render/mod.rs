@@ -1,4 +1,5 @@
 //! Pure composition, shared geometry, and differential terminal output.
+mod folder;
 mod graphics;
 mod highlight;
 mod image;
@@ -10,6 +11,7 @@ mod settings;
 mod table;
 mod terminal;
 mod theme;
+mod tiles;
 mod tree;
 use crate::{
     buffer::Pos,
@@ -51,6 +53,8 @@ fn draw_cached(e: &Editor, s: &mut Screen, cache: &mut Highlight) {
         terminal::activity(e, l, s, selected)
     } else if e.panel.visible {
         search::draw(e, l, s)
+    } else if let Some(f) = &e.doc().folder {
+        folder::draw(e, l, s, f)
     } else if let Some(img) = &e.doc().image {
         *cache = Highlight::default();
         if graphics::Placement::active(e).is_none() {
@@ -451,12 +455,15 @@ pub struct Renderer {
     highlight: Highlight,
     valid: bool,
     motion: bool,
+    tiles: tiles::Tiles,
     placement: Option<graphics::Placement>,
     out: String,
 }
 impl Renderer {
     pub fn teardown(&self) -> &'static str {
-        if self.placement.is_some_and(graphics::Placement::kitty) {
+        if self.tiles.kitty() {
+            graphics::DELETE
+        } else if self.placement.is_some_and(graphics::Placement::kitty) {
             "\x1b_Ga=d,d=I,i=1,q=2\x1b\\"
         } else {
             ""
@@ -475,6 +482,10 @@ impl Renderer {
         if self.out.capacity() > 512 * 1024 {
             self.out = String::new()
         }
+        let pictures = self.tiles.plan(editor);
+        if self.tiles.clear_required(&pictures) {
+            self.valid = false
+        }
         self.screen
             .emit(self.valid.then_some(&self.previous), &mut self.out);
         if changed && (self.placement.is_some() || next.is_some()) {
@@ -487,6 +498,12 @@ impl Renderer {
                 p.draw(img, &mut self.out)
             }
             self.out.push_str(END);
+        }
+        if !pictures.is_empty() || !self.tiles.is_empty() {
+            self.out.truncate(self.out.len() - "\x1b[?2026l".len());
+            self.tiles
+                .draw(editor, pictures, &mut self.out, !self.valid);
+            self.out.push_str("\x1b[?2026l")
         }
         if self.motion != editor.terminal.visible {
             self.motion = editor.terminal.visible;

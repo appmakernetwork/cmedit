@@ -3,6 +3,7 @@
 mod control;
 mod definitions;
 mod filter;
+mod folder;
 mod journal;
 mod lint;
 mod loader;
@@ -79,11 +80,21 @@ pub fn load(e: &mut Editor, path: &Path) {
 
 fn list(e: &mut Editor, target: crate::browser::Target, path: PathBuf, reset: bool) {
     match crate::file_ops::listing(&path) {
-        Ok(entries) => e.listed(target, path, entries, reset),
+        Ok(entries) => {
+            e.listed(target, path, entries, reset);
+            if reset && target == crate::browser::Target::Explorer {
+                for action in e.offer_folder() {
+                    if let Effect::Folder(path, visit) = action {
+                        folder::open(e, path, visit)
+                    }
+                }
+            }
+        }
         Err(err) => e.error(format!("{}: {err}", path.display())),
     }
 }
 
+type FileResult = (crate::browser::Operation, io::Result<PathBuf>);
 #[derive(Default)]
 pub struct Jobs {
     journals: journal::Journals,
@@ -93,7 +104,8 @@ pub struct Jobs {
     loader: loader::Loader,
     link: crate::jobs::Worker<Result<(), String>>,
     store: store::Store,
-    file: crate::jobs::Worker<(crate::browser::Operation, io::Result<PathBuf>)>,
+    file: crate::jobs::Worker<Vec<FileResult>>,
+    thumbs: folder::Thumbs,
     walk: crate::jobs::Worker<Vec<PathBuf>>,
     definitions: crate::jobs::Worker<Vec<crate::picker::Entry>>,
     search: crate::jobs::Worker<search::Event>,
@@ -170,15 +182,25 @@ pub fn apply(e: &mut Editor, effects: Vec<Effect>, jobs: &mut Jobs) -> bool {
                 e.root = env::current_dir().unwrap_or_else(|_| ".".into());
                 e.ensure_visible()
             }
-            Effect::FileOp(op) => {
+            Effect::Preview(path) => folder::preview(e, path),
+            Effect::Folder(path, visit) => folder::open(e, path, visit),
+            Effect::FileOp(op) => pending.push_front(Effect::FileBatch(vec![op])),
+            Effect::FileBatch(ops) => {
                 if jobs.file.running() {
                     e.status = "A file operation is already running".into();
                     continue;
                 }
                 e.status = "Working…".into();
                 jobs.file.start(move |stop, tx| {
-                    let result = crate::file_ops::perform(&op, &stop);
-                    let _ = tx.send((op, result));
+                    let mut results = vec![];
+                    for op in ops {
+                        if stop.stopped() {
+                            break;
+                        }
+                        let result = crate::file_ops::perform(&op, &stop);
+                        results.push((op, result));
+                    }
+                    let _ = tx.send(results);
                 });
             }
             Effect::Open(path) => jobs.loader.open(e, path, Destination::File(0)),
@@ -321,6 +343,7 @@ pub fn run(config: Config, paths: &[(PathBuf, usize)], stats: bool) -> io::Resul
         } else if jobs.walk.running()
             || jobs.definitions.running()
             || jobs.file.running()
+            || jobs.thumbs.running()
             || jobs.filter.running()
             || jobs.scans.running()
             || jobs.lint.running()
@@ -427,19 +450,74 @@ pub fn run(config: Config, paths: &[(PathBuf, usize)], stats: bool) -> io::Resul
         if e.saving.is_none() && e.loading.is_none() {
             repaint |= polling.tick(&mut e);
         }
-        if let Some((op, result)) = jobs.file.receive() {
-            match result {
-                Ok(path) => {
-                    let effects = e.file_op_done(op, path.clone());
-                    apply(&mut e, effects, &mut jobs);
-                    if let Some(t) = &mut e.explorer.panel {
-                        t.reveal(&path);
+        if let Some(results) = jobs.file.receive() {
+            let mut refresh = vec![];
+            let mut last = None;
+            let mut error = None;
+            let total = results.len();
+            let mut done = 0;
+            let mut verb = "Updated";
+            for (op, result) in results {
+                use crate::browser::Operation;
+                verb = match op {
+                    Operation::Move(..) => "Moved",
+                    Operation::Copy(..) | Operation::Duplicate(_) => "Copied",
+                    Operation::Delete(_) => "Deleted",
+                    Operation::Rename(..) => "Renamed",
+                    _ => "Created",
+                };
+                match result {
+                    Ok(path) => {
+                        done += 1;
+                        if matches!(op, Operation::Move(..))
+                            && e.explorer.clip.as_ref().is_some_and(|(_, cut)| *cut)
+                        {
+                            e.explorer.clip = None;
+                            e.explorer.files.clear()
+                        }
+                        for effect in e.file_op_done(op, path.clone()) {
+                            if !refresh.contains(&effect) {
+                                refresh.push(effect)
+                            }
+                        }
+                        last = Some(path)
                     }
+                    Err(err) => error = Some(err),
                 }
-                Err(err) => e.error(format!("File operation failed: {err}")),
             }
-            repaint = true
+            apply(&mut e, refresh, &mut jobs);
+            if let Some(path) = &last
+                && let Some(t) = &mut e.explorer.panel
+            {
+                t.reveal(path)
+            }
+            if let Some(f) = e.doc().folder.as_ref() {
+                let dir = f.dir.clone();
+                let focused = e.explorer.focused;
+                folder::open(&mut e, dir, crate::folder::Visit::Refresh);
+                e.explorer.focused = focused;
+                if let Some(path) = &last
+                    && let Some(f) = e.doc_mut().folder.as_mut()
+                    && path.exists()
+                {
+                    f.reveal(path);
+                    e.ensure_visible()
+                }
+            }
+            if let Some(err) = error {
+                if verb == "Deleted" && err.kind() == io::ErrorKind::NotFound {
+                    e.error(format!(
+                        "Deleted {done} of {total} — a file no longer exists"
+                    ))
+                } else {
+                    e.error(format!("File operation failed: {err}"))
+                }
+            } else if e.doc().folder.is_some() {
+                e.status = format!("{verb} {done} item(s)")
+            }
+            repaint = true;
         }
+        repaint |= jobs.thumbs.tick(&mut e);
         if jobs.definitions.running() {
             for _ in 0..8 {
                 let Some(entries) = jobs.definitions.receive() else {

@@ -30,6 +30,9 @@ fn push(q: &mut VecDeque<Stop>, stop: Stop) {
 }
 
 impl Navigation {
+    pub fn can_forward(&self) -> bool {
+        !self.forward.is_empty()
+    }
     pub fn removed(&mut self, i: usize) {
         for queue in [&mut self.back, &mut self.forward] {
             queue.retain_mut(|stop| {

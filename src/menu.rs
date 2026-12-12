@@ -9,6 +9,7 @@ use crate::{
 pub enum Action {
     Key(Key),
     Terminal(crate::terminal::Action),
+    Folder(crate::folder::Action),
     File(crate::browser::FileAction),
     SaveAll,
     Filter,

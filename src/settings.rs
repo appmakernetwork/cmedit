@@ -158,6 +158,12 @@ pub const ROWS: &[Row] = &[
         paged
     ),
     toggle!(
+        "folder-view",
+        "Folder View",
+        "Show a file grid on terminals that support pixel images.",
+        folder_view
+    ),
+    toggle!(
         "terminal-integration",
         "Shell integration",
         "Show command marks and exit status in new Bash, Zsh and fish terminals.",

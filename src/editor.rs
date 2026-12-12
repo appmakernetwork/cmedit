@@ -11,6 +11,7 @@ mod code;
 pub use batch::{SaveResults, SaveTask};
 mod filter;
 mod find;
+mod folder;
 pub use code::Completion;
 pub use filter::Filter;
 mod image;
@@ -48,6 +49,9 @@ pub enum Effect {
         crate::search_panel::Version,
     ),
     List(crate::browser::Target, PathBuf, bool),
+    FileBatch(Vec<crate::browser::Operation>),
+    Folder(PathBuf, crate::folder::Visit),
+    Preview(PathBuf),
     FileOp(crate::browser::Operation),
     CloseFolder,
     Recover(usize),
@@ -164,7 +168,10 @@ impl Editor {
         let sidebar = self.sidebar();
         let table = self.doc().table.is_some();
         let pager = self.doc().pager.as_ref();
-        let reading = (self.doc().reader.is_some() || self.doc().image.is_some()) && !table;
+        let reading = (self.doc().folder.is_some()
+            || self.doc().reader.is_some()
+            || self.doc().image.is_some())
+            && !table;
         let gutter = if cfg.numbers && !table && !reading {
             (pager
                 .map_or_else(|| self.doc().buffer.lines(), |p| p.total)
@@ -206,6 +213,10 @@ impl Editor {
         }
     }
     pub fn ensure_visible(&mut self) {
+        if let Some(g) = self.grid() {
+            self.doc_mut().folder.as_mut().unwrap().ensure(g);
+            return;
+        }
         let v = self.layout().view;
         let freeze = self.config.freeze;
         if let Some(t) = self.doc_mut().table.as_mut() {
@@ -231,6 +242,13 @@ impl Editor {
             && let Some(light) = settings::background(reply)
         {
             self.light_background = light;
+        }
+        if matches!(key, Key::Reply(_))
+            && self.explorer.offer.is_some()
+            && self.loading.is_none()
+            && self.dialog.is_none()
+        {
+            return self.offer_folder();
         }
         if let Key::Focus(on) = key {
             return self.child_focus(on);
@@ -285,7 +303,38 @@ impl Editor {
         if let Some(effects) = self.workspace_key(&key) {
             return effects;
         }
+        if matches!(key, Key::Mouse(_))
+            && self.doc().folder.as_ref().is_some_and(|f| f.drag.is_some())
+            && let Some(effects) = self.folder_key(&key)
+        {
+            return effects;
+        }
         if let Some(effects) = self.tree_dispatch(&key) {
+            if self.explorer.focused
+                && self.doc().folder.is_some()
+                && matches!(key, Key::Nav(_, _) | Key::Mouse(_))
+                && let Some(node) = self.explorer.panel.as_ref().and_then(|tree| tree.node())
+            {
+                let path = node.entry.path.clone();
+                if let Some(f) = self.doc_mut().folder.as_mut()
+                    && path.parent() == Some(&f.dir)
+                {
+                    f.reveal(&path);
+                    self.ensure_visible()
+                }
+            }
+            return effects;
+        }
+        if self.doc().folder.is_some()
+            && let Some(effects) = self.folder_key(&key)
+        {
+            if let Some(f) = self.docs[self.active].folder.as_ref()
+                && let Some(entry) = f.active()
+                && entry.kind != crate::folder::Kind::Parent
+                && let Some(tree) = self.explorer.panel.as_mut()
+            {
+                tree.reveal(&entry.path)
+            }
             return effects;
         }
         if let Some(effects) = self.problem_key(&key) {
@@ -568,6 +617,19 @@ pub fn hint_positions(
 impl Editor {
     pub fn status_right(&self) -> String {
         let d = self.doc();
+        if let Some(f) = &d.folder {
+            let count = if f.marks.is_empty() {
+                String::new()
+            } else {
+                format!("{} selected   ", f.marks.len())
+            };
+            return format!(
+                "{count} {}/{}   {}   Folder ",
+                (f.selected + 1).min(f.entries.len()),
+                f.entries.len(),
+                f.order.label()
+            );
+        }
         if let Some(img) = &d.image {
             let mode = match img.zoom {
                 0 => "Fit",

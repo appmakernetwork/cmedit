@@ -31,11 +31,7 @@ fn available_copy(path: &Path) -> io::Result<PathBuf> {
         .map(|s| format!(".{}", s.to_string_lossy()))
         .unwrap_or_default();
     for i in 1..=1000 {
-        let suffix = if i == 1 {
-            String::new()
-        } else {
-            format!("-{i}")
-        };
+        let suffix = if i == 1 { String::new() } else { i.to_string() };
         let next = path.with_file_name(format!("{stem}-copy{suffix}{ext}"));
         if !next.try_exists()? && !next.is_symlink() {
             return Ok(next);

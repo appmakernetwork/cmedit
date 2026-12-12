@@ -13,6 +13,7 @@ pub mod editor;
 mod encoding;
 pub mod file;
 pub mod file_ops;
+pub mod folder;
 pub mod formats;
 pub mod input;
 pub mod jobs;

@@ -1,0 +1,537 @@
+//! Folder document interaction. Filesystem access stays in App.
+use super::{Editor, Effect};
+use crate::{
+    browser::Operation,
+    dialog::{Dialog, Kind},
+    document::Document,
+    folder::{Action, Entry, Folder, Grid, Kind as FileKind, Order, Visit},
+    input::{Button, Key, Mouse, Nav},
+    menu::{Action as MenuAction, Item, Menu},
+    width,
+};
+use std::path::PathBuf;
+
+impl Editor {
+    pub fn grid(&self) -> Option<Grid> {
+        self.doc()
+            .folder
+            .as_ref()
+            .map(|v| v.grid(self.layout(), self.caps.cell_size()))
+    }
+    pub fn folder_ready(&mut self, dir: PathBuf, entries: Vec<Entry>, visit: Visit) {
+        if visit == Visit::Open {
+            let mut d = Document::default();
+            d.readonly = true;
+            d.folder = Some(Box::new(Folder::new(dir.clone())));
+            self.loaded(d);
+        }
+        let d = self.doc_mut();
+        let Some(f) = d.folder.as_mut() else { return };
+        d.label = Some(
+            dir.file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned(),
+        );
+        f.install(dir.clone(), entries, visit);
+        let h = self.layout().view.height.saturating_sub(1);
+        if let Some(tree) = self.explorer.panel.as_mut() {
+            tree.reveal(&dir);
+            tree.scroll(h.max(1))
+        }
+        self.explorer.focused = false;
+        self.ensure_visible();
+        self.status.clear()
+    }
+    pub(crate) fn offer_folder(&mut self) -> Vec<Effect> {
+        if self.caps.pixels().is_some()
+            && self.config.folder_view
+            && let Some(path) = self.explorer.offer.take()
+        {
+            return vec![Effect::Folder(path, Visit::Open)];
+        }
+        vec![]
+    }
+    fn visit_folder(&self, path: PathBuf) -> Vec<Effect> {
+        vec![Effect::Folder(path, Visit::Push)]
+    }
+    pub(super) fn folder_action(&mut self, action: Action) -> Vec<Effect> {
+        use Action::*;
+        if action == Forward && self.navigation.can_forward() {
+            self.navigate_history(false);
+            return vec![];
+        }
+        if action == View {
+            let path = if let Some(t) = &self.explorer.panel
+                && self.explorer.focused
+            {
+                t.directory()
+            } else if let Some(f) = &self.doc().folder {
+                f.dir.clone()
+            } else {
+                self.doc()
+                    .path
+                    .as_ref()
+                    .and_then(|p| p.parent())
+                    .map_or_else(|| self.root.clone(), PathBuf::from)
+            };
+            return vec![Effect::Folder(path, Visit::Open)];
+        }
+        let Some(f) = self.docs[self.active].folder.as_mut() else {
+            return vec![];
+        };
+        let path = f.active_path();
+        let entry = f.active();
+        let parent = entry.is_none_or(|e| e.kind == FileKind::Parent);
+        let dir = f.dir.clone();
+        let clip = f.paths();
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        match action {
+            Open if entry.is_some_and(Entry::dir) => return self.visit_folder(path),
+            Open if !parent => return clip.into_iter().map(Effect::Open).collect(),
+            Parent => {
+                if let Some(up) = dir.parent() {
+                    return self.visit_folder(up.into());
+                }
+            }
+            Back | Forward => {
+                let (list, mode) = if action == Back {
+                    (&f.back, Visit::Back)
+                } else {
+                    (&f.forward, Visit::Forward)
+                };
+                if let Some((p, _)) = list.front() {
+                    return vec![Effect::Folder(p.clone(), mode)];
+                }
+                self.navigate_history(action == Back)
+            }
+            Refresh => return vec![Effect::Folder(dir, Visit::Refresh)],
+            New(folder) => {
+                self.dialog = Some(
+                    Dialog::new(
+                        Kind::NewPath(dir),
+                        if folder { "New Folder" } else { "New File" },
+                        "",
+                        &["Create", "Cancel"],
+                    )
+                    .field("Name:", if folder { "New Folder/" } else { "" }),
+                )
+            }
+            Rename if !parent => {
+                self.dialog = Some(
+                    Dialog::new(
+                        Kind::RenamePath(path.clone()),
+                        "Rename",
+                        "",
+                        &["Rename", "Cancel"],
+                    )
+                    .field("Name:", &name),
+                )
+            }
+            Delete if !clip.is_empty() => {
+                let mut dialog = Dialog::new(
+                    Kind::DeleteItems(clip.clone()),
+                    "Delete",
+                    &if clip.len() > 1 {
+                        format!(
+                            "Delete {} items?\n{}",
+                            clip.len(),
+                            clip.iter()
+                                .take(6)
+                                .filter_map(|p| p.file_name())
+                                .map(|n| n.to_string_lossy())
+                                .collect::<Vec<_>>()
+                                .join("\n")
+                        )
+                    } else {
+                        format!("Delete {name}?")
+                    },
+                    &["Delete", "Cancel"],
+                );
+                dialog.focus = 1;
+                self.dialog = Some(dialog)
+            }
+            Copy(cut) if !clip.is_empty() => {
+                self.explorer.clip = Some((clip[0].clone(), cut));
+                self.explorer.files = clip;
+                self.status = format!(
+                    "{} {}",
+                    if self.explorer.files.len() == 1 {
+                        name.into_owned()
+                    } else {
+                        format!("{} items", self.explorer.files.len())
+                    },
+                    if cut { "cut" } else { "copied" }
+                );
+            }
+            Paste => {
+                if let Some((src, cut)) = self.explorer.clip.clone() {
+                    let files = if self.explorer.files.is_empty() {
+                        vec![src]
+                    } else {
+                        self.explorer.files.clone()
+                    };
+                    return self.place_files(files, dir, cut);
+                } else {
+                    self.status = "Nothing to paste".into()
+                }
+            }
+            Duplicate if !parent => return vec![Effect::FileOp(Operation::Duplicate(path))],
+            Path(relative) => {
+                self.clipboard = clip
+                    .iter()
+                    .map(|s| {
+                        if relative {
+                            s.strip_prefix(&self.root).unwrap_or(s)
+                        } else {
+                            s
+                        }
+                    })
+                    .map(|s| s.to_string_lossy())
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                self.status = "Path copied".into();
+                return vec![Effect::Copy];
+            }
+            Terminal => {
+                let cwd = if !f.empty_menu && entry.is_some_and(Entry::dir) {
+                    path
+                } else {
+                    dir
+                };
+                let effects = self.terminal_action(crate::terminal::Action::New);
+                if !effects.is_empty()
+                    && let Some(t) = self.terminal.tab_mut()
+                {
+                    t.cwd = cwd
+                }
+                return effects;
+            }
+            Search => return self.start_picker(false, false),
+            Location => {
+                self.dialog = Some(
+                    Dialog::new(Kind::FolderLocation, "Go to Folder", "", &["Go", "Cancel"])
+                        .field("Path:", &format!("{}/", dir.display())),
+                )
+            }
+            Details => f.details = !f.details,
+            Hidden => {
+                f.hidden = !f.hidden;
+                return vec![Effect::Folder(dir, Visit::Refresh)];
+            }
+            Sort(order) => {
+                f.order = order;
+                f.reverse = false;
+                f.sort()
+            }
+            Reverse => {
+                f.reverse = !f.reverse;
+                f.sort()
+            }
+            Zoom(delta) => f.zoom = f.zoom.saturating_add_signed(delta as isize).min(4),
+            Look if !parent => return vec![Effect::Preview(path)],
+            _ => {}
+        }
+        self.ensure_visible();
+        vec![]
+    }
+    pub(super) fn place_files(
+        &mut self,
+        files: Vec<PathBuf>,
+        dir: PathBuf,
+        cut: bool,
+    ) -> Vec<Effect> {
+        let mut ops = vec![];
+        for src in files {
+            let Some(name) = src.file_name() else {
+                continue;
+            };
+            let dest = dir.join(name);
+            if cut && src == dest {
+                continue;
+            }
+            ops.push(if cut {
+                Operation::Move(src, dest)
+            } else if src == dest {
+                Operation::Duplicate(src)
+            } else {
+                Operation::Copy(src, dest)
+            })
+        }
+        if ops.is_empty() {
+            return vec![];
+        }
+        vec![Effect::FileBatch(ops)]
+    }
+    pub(super) fn folder_key(&mut self, key: &Key) -> Option<Vec<Effect>> {
+        use Action::*;
+        let g = self.grid()?;
+        if self.explorer.focused {
+            return None;
+        }
+        let f = self.docs[self.active].folder.as_mut()?;
+        if !matches!(key,Key::Char(c) if c.is_alphanumeric()) {
+            f.typeahead.clear()
+        }
+        let action = match key {
+            Key::Mouse(m) if m.y == 0 || m.y + 2 >= self.rows => return Some(self.mouse(*m)),
+            Key::Mouse(m) => return Some(self.folder_mouse(*m, g)),
+            Key::Nav(Nav::Left, m) if m.alt => Back,
+            Key::Nav(Nav::Right, m) if m.alt => Forward,
+            Key::Nav(Nav::Up, m) if m.alt => Parent,
+            Key::Nav(Nav::Insert, _) => New(false),
+            Key::Nav(Nav::Delete, _) => Delete,
+            Key::Nav(nav, m) => {
+                let n = f.entries.len();
+                let page = g.rows * g.cols;
+                let i = match nav {
+                    Nav::Up => f.selected.saturating_sub(g.cols),
+                    Nav::Down => f.selected + g.cols,
+                    Nav::Left => f.selected.saturating_sub(1),
+                    Nav::Right => f.selected + 1,
+                    Nav::Home => 0,
+                    Nav::End => n,
+                    Nav::PageUp => f.selected.saturating_sub(page),
+                    Nav::PageDown => f.selected + page,
+                    _ => f.selected,
+                };
+                f.select(i.min(n.saturating_sub(1)), m.shift, false);
+                f.ensure(g);
+                return Some(vec![]);
+            }
+            Key::Ctrl('a') => {
+                f.marks = f
+                    .entries
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, e)| e.kind != FileKind::Parent)
+                    .map(|(i, _)| i)
+                    .collect();
+                return Some(vec![]);
+            }
+            Key::Esc => {
+                f.marks.clear();
+                if f.drag.take().is_some() {
+                    self.status = "Drag cancelled".into()
+                } else if self.explorer.clip.as_ref().is_some_and(|(_, cut)| *cut) {
+                    self.explorer.clip = None;
+                    self.explorer.files.clear();
+                    self.status = "Cut cancelled".into()
+                } else {
+                    self.status.clear()
+                }
+                return Some(vec![]);
+            }
+            Key::Enter => Open,
+            Key::Backspace => Parent,
+            Key::Ctrl('l') => Location,
+            Key::Ctrl('x') => Copy(true),
+            Key::Ctrl('c') => Copy(false),
+            Key::Ctrl('v') => Paste,
+            Key::Ctrl('d') => Duplicate,
+            Key::Function(2, _) => Rename,
+            Key::Function(5, _) => Refresh,
+            Key::Char('/') => Search,
+            Key::Char('.') => Hidden,
+            Key::Char('+' | '=') => Zoom(1),
+            Key::Char('-') => Zoom(-1),
+            Key::Char(' ') => Look,
+            Key::Alt('s') => Sort(Order::Size),
+            Key::Alt('S') => Reverse,
+            Key::Char(c) if c.is_alphanumeric() => {
+                if f.typeahead.len() < 64 {
+                    f.typeahead.extend(c.to_lowercase())
+                }
+                let find = |s: &str| {
+                    f.entries
+                        .iter()
+                        .position(|e| e.name.to_lowercase().starts_with(s))
+                };
+                if let Some(i) = find(&f.typeahead) {
+                    f.select(i, false, false);
+                    f.ensure(g)
+                } else {
+                    f.typeahead = c.to_lowercase().collect();
+                    if let Some(i) = find(&f.typeahead) {
+                        f.select(i, false, false);
+                        f.ensure(g)
+                    }
+                }
+                return Some(vec![]);
+            }
+            Key::Ctrl('n' | 'q' | 'w' | 'o' | 'p' | 'b')
+            | Key::CtrlShift('p')
+            | Key::CtrlTab
+            | Key::Alt(_)
+            | Key::Function(1 | 10, _) => return None,
+            _ => return Some(vec![]),
+        };
+        Some(self.folder_action(action))
+    }
+}
+
+impl Editor {
+    fn folder_menu(&mut self, x: usize, y: usize, empty: bool) {
+        use Action::*;
+        let f = self.doc().folder.as_ref().unwrap();
+        let mut items = Vec::new();
+        let mut add = |label, hint, a| items.push(Item::new(label, hint, MenuAction::Folder(a)));
+        if !empty {
+            add("&Open", "Enter", Open);
+            add("&Quick Look", "Space", Look);
+            add("Cu&t", "Ctrl+X", Copy(true));
+            add("&Copy", "Ctrl+C", Copy(false));
+            if f.marks.len() <= 1 {
+                add("&Rename…", "F2", Rename);
+                add("D&uplicate", "Ctrl+D", Duplicate)
+            }
+            add("&Delete…", "Del", Delete);
+            add("Copy &Path", "", Path(false));
+            add("Copy Relative Path", "", Path(true));
+        }
+        if self.explorer.clip.is_some() {
+            add("Paste", "Ctrl+V", Paste)
+        }
+        add("&New File…", "Ins", New(false));
+        add("New &Folder…", "", New(true));
+        add("Open Terminal &Here", "", Terminal);
+        if empty {
+            add("Sort by Name", "", Sort(Order::Name));
+            add("Sort by Size", "", Sort(Order::Size));
+            add("Sort by Date Modified", "", Sort(Order::Date));
+            add("Sort by Type", "", Sort(Order::Type));
+            add("Reverse Order", "Alt+Shift+S", Reverse);
+            add(
+                if f.details {
+                    "Icon View"
+                } else {
+                    "Details View"
+                },
+                "",
+                Details,
+            );
+            add("Refresh", "F5", Refresh)
+        }
+        self.menu = Some(Menu::popup(items, x, y))
+    }
+    fn folder_mouse(&mut self, m: Mouse, g: Grid) -> Vec<Effect> {
+        use Action::*;
+        let l = self.layout();
+        let Some(f) = self.docs[self.active].folder.as_mut() else {
+            return vec![];
+        };
+        let hit = g.at(f.top, f.entries.len(), m.x, m.y);
+        let crumb = if m.x < l.sidebar && m.y >= 2 {
+            self.explorer
+                .panel
+                .as_ref()
+                .and_then(|tree| tree.rows.get(tree.top + m.y - 2))
+                .filter(|n| n.entry.dir)
+                .map(|n| n.entry.path.clone())
+        } else if m.y == 1 {
+            f.crumbs(l)
+                .into_iter()
+                .find(|(x, label, _)| (*x..*x + width::cells(label) + 2).contains(&m.x))
+                .map(|(_, _, p)| p)
+        } else {
+            None
+        };
+        if !m.pressed {
+            if let Some((i, Some(_), copy)) = f.drag.take() {
+                let destination = crumb.or_else(|| {
+                    hit.filter(|&j| j != i && f.entries[j].dir())
+                        .map(|j| f.entries[j].path.clone())
+                });
+                if let Some(dest) = destination {
+                    let paths = f.paths();
+                    return self.place_files(paths, dest, !copy && !m.mods.ctrl);
+                }
+            }
+            return vec![];
+        }
+        if m.drag {
+            if let Some((_, active, copy)) = f.drag.as_mut() {
+                *active = Some(hit.unwrap_or(usize::MAX));
+                *copy |= m.mods.ctrl;
+                let dest = crumb.or_else(|| {
+                    hit.filter(|&i| f.entries[i].dir())
+                        .map(|i| f.entries[i].path.clone())
+                });
+                self.status = dest.map_or_else(String::new, |p| {
+                    format!(
+                        "{} to {}",
+                        if *copy { "Copy" } else { "Move" },
+                        p.file_name().unwrap_or_default().to_string_lossy()
+                    )
+                })
+            }
+            return vec![];
+        }
+        match m.button {
+            Button::Back => return self.folder_action(Back),
+            Button::Forward => return self.folder_action(Forward),
+            Button::WheelUp | Button::WheelDown => {
+                if m.mods.ctrl {
+                    return self.folder_action(Zoom(if m.button == Button::WheelUp {
+                        1
+                    } else {
+                        -1
+                    }));
+                }
+                let max = f.entries.len().div_ceil(g.cols).saturating_sub(g.rows);
+                f.top = if m.button == Button::WheelUp {
+                    f.top.saturating_sub(1)
+                } else {
+                    (f.top + 1).min(max)
+                }
+            }
+            Button::Left if m.y == 1 => {
+                if m.x < l.left + 4 {
+                    return self.folder_action(Back);
+                }
+                if m.x < l.left + 8 {
+                    return self.folder_action(Forward);
+                }
+                if m.x + 12 >= l.cols {
+                    return self.folder_action(Search);
+                }
+                if let Some(dir) = crumb {
+                    return self.visit_folder(dir);
+                }
+                return self.folder_action(Location);
+            }
+            Button::Right => {
+                let empty = hit.is_none_or(|i| f.entries[i].kind == FileKind::Parent);
+                if let Some(i) = hit
+                    && !empty
+                {
+                    if !f.marks.contains(&i) {
+                        f.marks.clear()
+                    }
+                    f.selected = i
+                } else {
+                    f.marks.clear()
+                }
+                f.empty_menu = empty;
+                self.folder_menu(m.x, m.y, empty)
+            }
+            Button::Left => {
+                if let Some(i) = hit {
+                    if !f.marks.contains(&i) || m.mods.shift || m.mods.ctrl {
+                        f.select(i, m.mods.shift, m.mods.ctrl)
+                    } else {
+                        f.selected = i
+                    }
+                    if m.clicks == 2 && !m.mods.ctrl && !m.mods.shift {
+                        return self.folder_action(Open);
+                    }
+                    f.drag = Some((i, None, false))
+                } else {
+                    f.marks.clear()
+                }
+            }
+            _ => {}
+        }
+        vec![]
+    }
+}

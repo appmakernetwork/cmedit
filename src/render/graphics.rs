@@ -106,6 +106,29 @@ impl Placement {
         }
         out.push_str("\x1b8")
     }
+    pub(super) fn tile(
+        img: &Image,
+        r: crate::dialog::Rect,
+        cw: usize,
+        ch: usize,
+        out: &mut String,
+    ) {
+        let p = Self {
+            protocol: Protocol::Sixel,
+            doc: 0,
+            x: r.x,
+            y: r.y,
+            w: r.w,
+            h: r.h,
+            cell_w: cw,
+            cell_h: ch,
+            pan_x: 0,
+            pan_y: 0,
+            full_w: r.w,
+            full_h: r.h,
+        };
+        p.sixel(img, out, r.w * cw, r.h * ch)
+    }
     fn sixel(self, img: &Image, out: &mut String, w: usize, h: usize) {
         let _ = write!(out, "\x1bP0;1;0q\"1;1;{w};{h}");
         let mut planes = vec![0u8; w * 64];

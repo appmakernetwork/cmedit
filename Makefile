@@ -3,7 +3,7 @@ REFERENCE ?= ../cmedit
 export REFERENCE
 export CARGO_NET_OFFLINE := true
 
-.PHONY: pty-terminal all run check test test-full windows-check fmt lint clean inventory
+.PHONY: pty-folders pty-terminal all run check test test-full windows-check fmt lint clean inventory
 all:
 	$(CARGO) build --release --bin cmedit-rs
 	cp target/release/cmedit-rs target/cmedit-rs.new
@@ -53,6 +53,9 @@ parity: oracle
 	python3 tools/parity.py
 
 .PHONY: pty
+pty-folders: all
+	python3 tools/pty_folder.py
+
 pty-terminal: all
 	python3 tools/pty_terminal.py
 
@@ -92,7 +95,7 @@ parity-csv: oracle
 	$(CARGO) build --release --example csv_trace
 	python3 tools/csv_parity.py
 
-verify: pty-terminal lint windows-check test-full pty formats images parity parity-csv parity-vt parity-lint upstream soak soak-long
+verify: pty-folders pty-terminal lint windows-check test-full pty formats images parity parity-csv parity-vt parity-lint upstream soak soak-long
 
 .PHONY: benchmarks
 benchmarks: all

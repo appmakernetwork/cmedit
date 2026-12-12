@@ -28,6 +28,23 @@ impl Editor {
             return self.terminal_items(false);
         }
         let mut items = menu::base_items(index);
+        if index == 3 && self.caps.pixels().is_some() {
+            use crate::folder::{Action as F, Order};
+            items.insert(0, Item::new("&Folder View", "", Action::Folder(F::View)));
+            if self.doc().folder.is_some() {
+                for (label, a) in [
+                    ("Details View", F::Details),
+                    ("Sort by Name", F::Sort(Order::Name)),
+                    ("Sort by Size", F::Sort(Order::Size)),
+                    ("Sort by Date Modified", F::Sort(Order::Date)),
+                    ("Sort by Type", F::Sort(Order::Type)),
+                    ("Reverse Order", F::Reverse),
+                    ("Show Hidden Files", F::Hidden),
+                ] {
+                    items.push(Item::new(label, "", Action::Folder(a)))
+                }
+            }
+        }
         match index {
             0 if self.explorer.panel.is_some() => items.insert(
                 items.len() - 1,
@@ -223,6 +240,7 @@ impl Editor {
         match action {
             Action::Terminal(_) => unreachable!(),
             Action::Key(k) => return self.update(k),
+            Action::Folder(a) => return self.folder_action(a),
             Action::File(a) => return self.file_action(a),
             Action::Switch(i) => self.switch(i),
             Action::Restore(path) => return vec![Effect::Restore(path)],

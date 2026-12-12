@@ -71,6 +71,8 @@ impl Editor {
             self.status = format!("{msg} — opened as text");
         }
         if self.docs.len() == 1
+            && self.doc().folder.is_none()
+            && self.doc().label.is_none()
             && self.doc().path.is_none()
             && !self.doc().modified()
             && self.doc().buffer.is_empty()
@@ -105,7 +107,7 @@ impl Editor {
         ));
     }
     pub fn request_save(&mut self, as_copy: bool) -> Vec<Effect> {
-        if self.doc().image.is_some() || self.doc().pager.is_some() {
+        if self.doc().folder.is_some() || self.doc().image.is_some() || self.doc().pager.is_some() {
             self.status = "This view cannot be saved as text".into();
             return vec![];
         }
@@ -321,6 +323,23 @@ impl Editor {
         match d.kind {
             Kind::TerminalQuit => return vec![Effect::QuitConfirmed],
             Kind::TerminalClose(id) => return self.close_terminal(id),
+            Kind::DeleteItems(paths) => {
+                return vec![Effect::FileBatch(
+                    paths
+                        .into_iter()
+                        .map(crate::browser::Operation::Delete)
+                        .collect(),
+                )];
+            }
+            Kind::FolderLocation => {
+                let path = PathBuf::from(d.value(0));
+                let target = if path.is_absolute() || path.starts_with("~") {
+                    path
+                } else {
+                    self.doc().folder.as_ref().unwrap().dir.join(path)
+                };
+                return vec![Effect::Folder(target, crate::folder::Visit::Push)];
+            }
             Kind::Filter => return self.start_filter(d.value(0)),
             Kind::TerminalFind => self.terminal_find(d.value(0), false),
             Kind::Unsaved if button == 1 => return self.resume(),

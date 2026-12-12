@@ -17,6 +17,7 @@ pub struct Config {
     pub freeze: bool,
     pub paged: bool,
     pub restore: bool,
+    pub folder_view: bool,
     pub lint: bool,
     pub lint_tools: [bool; 6],
     pub lint_local: bool,
@@ -47,6 +48,7 @@ impl Default for Config {
             freeze: true,
             paged: true,
             restore: false,
+            folder_view: true,
             lint: true,
             lint_tools: [true, true, true, true, false, true],
             lint_local: false,
@@ -98,6 +100,8 @@ impl Config {
             "journal" => self.journal = boolean()?,
             "restore-session" => self.restore = boolean()?,
             "auto-reload" => self.auto_reload = boolean()?,
+            "folder-view" => self.folder_view = boolean()?,
+            "folder-font" if value == "terminal" => {}
             "lint" => self.lint = boolean()?,
             "lint-local" => self.lint_local = boolean()?,
             key if key.starts_with("lint-") => {
