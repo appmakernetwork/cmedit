@@ -8,12 +8,15 @@ use crate::{dialog::Dialog, document::Stamp};
 use std::path::PathBuf;
 mod find;
 mod lifecycle;
+mod menus;
+mod mouse;
 pub use find::Search;
 use lifecycle::After;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Effect {
     Open(PathBuf),
+    Reload(PathBuf),
     Save(PathBuf, Option<Stamp>),
     Copy,
     Paste,
@@ -41,6 +44,8 @@ pub struct Editor {
     pub status: String,
     pub clipboard: String,
     pub dialog: Option<Dialog>,
+    pub menu: Option<crate::menu::Menu>,
+    drag: mouse::Drag,
     pub last_active: usize,
     pub search: Search,
     after: After,
@@ -56,6 +61,8 @@ impl Editor {
             config,
             status: "Welcome to CMeDit — press F1 for help".into(),
             dialog: None,
+            menu: None,
+            drag: Default::default(),
             last_active: 0,
             search: Search::default(),
             after: After::Stay,
@@ -109,7 +116,19 @@ impl Editor {
 
     pub fn update(&mut self, key: Key) -> Vec<Effect> {
         if self.dialog.is_some() {
+            if let Key::Mouse(m) = key {
+                return self.dialog_mouse(m);
+            }
             return self.dialog_key(key);
+        }
+        if self.menu.is_some() {
+            return self.menu_key(key);
+        }
+        if let Key::Mouse(m) = key {
+            return self.mouse(m);
+        }
+        if self.menu_shortcuts(&key) {
+            return vec![];
         }
         if let Some(effects) = self.file_key(&key) {
             return effects;
@@ -267,7 +286,7 @@ pub fn thumb(track: usize, total: usize, offset: usize) -> (usize, usize) {
     (pos, len)
 }
 
-pub const MENUS: [&str; 6] = ["File", "Edit", "Find", "View", "Window", "Help"];
+pub use crate::menu::positions as menu_positions;
 pub const HINTS: [(&str, &str); 9] = [
     ("^S", "Save"),
     ("^O", "Open"),
@@ -280,14 +299,6 @@ pub const HINTS: [(&str, &str); 9] = [
     ("F10", "Menu"),
 ];
 
-pub fn menu_positions() -> impl Iterator<Item = (usize, &'static str)> {
-    let mut x = 2;
-    MENUS.iter().map(move |&s| {
-        let start = x;
-        x += s.len() + 3;
-        (start, s)
-    })
-}
 pub fn hint_positions() -> impl Iterator<Item = (usize, &'static str, &'static str)> {
     let mut x = 1;
     HINTS.iter().map(move |&(key, s)| {

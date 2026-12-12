@@ -1,0 +1,305 @@
+use super::{Editor, Effect};
+use crate::{
+    dialog::{Dialog, Kind},
+    document::Eol,
+    input::{Button, Key, Nav},
+    menu::{self, Action, Item, Menu},
+};
+
+const HELP: &str = "Ctrl+N   New document       Ctrl+O    Open file
+Ctrl+S   Save               Ctrl+Q    Quit
+Ctrl+W   Close              Alt+,/.   Switch document
+Ctrl+Z   Undo               Ctrl+Y    Redo
+Ctrl+X   Cut                Ctrl+C/V  Copy / Paste
+Ctrl+A   Select all         Shift+↔   Select text
+Ctrl+F   Find               Ctrl+R    Replace
+F3       Find next          Shift+F3  Find previous
+Ctrl+G   Go to line         Ctrl+]    Match bracket
+Ctrl+D   Duplicate line     Alt+J     Join lines
+Alt+↑/↓  Move lines         Alt+L     Line numbers
+Alt+Z    Wrap               F2        Toggle bookmark
+F10      Menu bar           Esc       Cancel";
+
+impl Editor {
+    pub fn menu_items(&self, index: usize) -> Vec<Item> {
+        let mut items = menu::base_items(index);
+        match index {
+            3 => {
+                let d = self.doc();
+                for item in &mut items {
+                    match item.action {
+                        Action::Eol => item.label.push_str(&format!(": {}", d.format.eol.name())),
+                        Action::Bom => {
+                            item.label
+                                .push_str(if d.format.bom { ": on" } else { ": off" })
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            4 => {
+                for (i, d) in self.docs.iter().enumerate() {
+                    let mut item = Item::new("", "", Action::Switch(i));
+                    item.label = format!(
+                        "{} {}{}",
+                        if i == self.active { "✓" } else { " " },
+                        d.name(),
+                        if d.modified() { " ●" } else { "" }
+                    );
+                    if i < 9 {
+                        item.hint = format!("Alt+{}", i + 1);
+                        item.mnemonic = char::from_digit(i as u32 + 1, 10)
+                    }
+                    items.push(item)
+                }
+            }
+            _ => {}
+        }
+        items.retain(|i| {
+            !self.doc().readonly
+                || !matches!(
+                    i.action,
+                    Action::Key(
+                        Key::Ctrl('x' | 'v' | 's' | 'z' | 'y' | 'd' | 'r')
+                            | Key::CtrlShift('k')
+                            | Key::Alt('j')
+                            | Key::Nav(_, _)
+                    ) | Action::Eol
+                        | Action::Bom
+                )
+        });
+        items
+    }
+
+    pub(super) fn open_menu(&mut self, index: usize, open: bool) {
+        let (x, _) = menu::positions().nth(index).unwrap();
+        self.menu = Some(Menu {
+            bar: Some(index),
+            open,
+            items: self.menu_items(index),
+            selected: 0,
+            x: x - 1,
+            y: 1,
+        });
+    }
+
+    pub fn action(&mut self, action: Action) -> Vec<Effect> {
+        self.menu = None;
+        match action {
+            Action::Key(k) => return self.update(k),
+            Action::Switch(i) => self.switch(i),
+            Action::SaveAll => {
+                let n = self
+                    .docs
+                    .iter()
+                    .filter(|d| d.modified() && d.path.is_some() && !d.readonly)
+                    .count();
+                if n == 0 {
+                    self.status = "No named files with unsaved changes".into()
+                } else {
+                    self.dialog = Some(Dialog::new(
+                        Kind::SaveAll,
+                        "Save All",
+                        &format!(
+                            "Save {n} file{} with unsaved changes?",
+                            if n > 1 { "s" } else { "" }
+                        ),
+                        &["Save All", "Cancel"],
+                    ))
+                }
+            }
+            Action::Revert => {
+                if let Some(path) = self.doc().path.clone() {
+                    if self.doc().modified() {
+                        self.dialog = Some(Dialog::new(
+                            Kind::Revert,
+                            "Revert",
+                            &format!("Discard unsaved changes and reload {}?", self.doc().name()),
+                            &["Revert", "Cancel"],
+                        ));
+                    } else {
+                        return vec![Effect::Reload(path)];
+                    }
+                } else {
+                    self.status = "Nothing to revert".into()
+                }
+            }
+            Action::Whitespace => self.config.whitespace = !self.config.whitespace,
+            Action::Eol | Action::Bom if self.doc().readonly => {
+                self.status = "File is read-only".into()
+            }
+            Action::Eol => {
+                let eol = &mut self.doc_mut().format.eol;
+                *eol = if *eol == Eol::Lf { Eol::CrLf } else { Eol::Lf };
+                self.status = format!("Line endings: {} (written on save)", eol.name());
+            }
+            Action::Bom => {
+                self.doc_mut().format.bom = !self.doc().format.bom;
+                self.status = if self.doc().format.bom {
+                    "UTF-8 BOM will be written on save"
+                } else {
+                    "UTF-8 BOM will be removed on save"
+                }
+                .into()
+            }
+            Action::About => {
+                self.dialog = Some(Dialog::new(
+                    Kind::Message,
+                    "About CMeDit",
+                    "CMeDit Rust 0.1.0\nModeless terminal editor\nGPL-3.0-only",
+                    &["Close"],
+                ))
+            }
+        }
+        vec![]
+    }
+
+    pub(super) fn menu_key(&mut self, key: Key) -> Vec<Effect> {
+        let mut m = self.menu.take().unwrap();
+        let n = m.items.len();
+        if n == 0 {
+            return vec![];
+        }
+        match key {
+            Key::Esc | Key::Function(10, _) => return vec![],
+            Key::Ctrl(_) | Key::CtrlShift(_) | Key::Function(_, _) | Key::Alt(_) => {
+                return self.update(key);
+            }
+            Key::Nav(nav @ (Nav::Left | Nav::Right), _) => {
+                if let Some(i) = m.bar {
+                    let len = menu::TITLES.len();
+                    self.open_menu(
+                        (i + if nav == Nav::Right { 1 } else { len - 1 }) % len,
+                        m.open,
+                    );
+                    return vec![];
+                }
+            }
+            Key::Nav(Nav::Home, _) => {
+                m.open = true;
+                m.selected = 0
+            }
+            Key::Nav(Nav::End, _) => {
+                m.open = true;
+                m.selected = n - 1
+            }
+            Key::Nav(Nav::Up, _) | Key::BackTab => {
+                m.open = true;
+                m.selected = (m.selected + n - 1) % n
+            }
+            Key::Nav(Nav::Down, _) | Key::Tab => {
+                if m.open {
+                    m.selected = (m.selected + 1) % n
+                }
+                m.open = true
+            }
+            Key::Enter if !m.open => m.open = true,
+            Key::Enter => return self.action(m.items[m.selected].action.clone()),
+            Key::Char(c) => {
+                let c = c.to_ascii_lowercase();
+                if !m.open {
+                    if let Some(i) = menu::ACCELS.find(c) {
+                        self.open_menu(i, true);
+                        return vec![];
+                    }
+                } else if let Some(it) = m.items.iter().find(|it| it.mnemonic == Some(c)) {
+                    return self.action(it.action.clone());
+                }
+            }
+            Key::Mouse(mouse) if mouse.pressed && !mouse.drag => {
+                if mouse.button == Button::Left {
+                    if mouse.y == 0
+                        && let Some(i) = menu::at(mouse.x)
+                    {
+                        if !m.open || m.bar != Some(i) {
+                            self.open_menu(i, true)
+                        }
+                        return vec![];
+                    }
+                    if let Some(i) = m.hit(self.rows, self.cols, mouse.x, mouse.y) {
+                        return self.action(m.items[i].action.clone());
+                    }
+                }
+                return vec![];
+            }
+            _ => {}
+        }
+        self.menu = Some(m);
+        vec![]
+    }
+
+    pub(super) fn menu_shortcuts(&mut self, key: &Key) -> bool {
+        match key {
+            Key::Function(1, _) => {
+                self.dialog = Some(Dialog::new(
+                    Kind::Message,
+                    "Keyboard Help",
+                    HELP,
+                    &["Close"],
+                ))
+            }
+            Key::Function(10, m) if m.shift && self.doc().selection().is_some() => self.text_menu(
+                self.layout().left + self.doc().desired,
+                self.layout().top + self.doc().cursor.line.saturating_sub(self.doc().top.line),
+            ),
+            Key::Function(10, _) => self.open_menu(0, false),
+            Key::Alt(c) if menu::ACCELS.contains(c.to_ascii_lowercase()) => {
+                self.open_menu(menu::ACCELS.find(c.to_ascii_lowercase()).unwrap(), true)
+            }
+            Key::Function(2, m) => self.bookmark(m.shift, m.ctrl),
+            _ => return false,
+        }
+        true
+    }
+
+    pub(super) fn text_menu(&mut self, x: usize, y: usize) {
+        let selected = self.doc().selection().is_some();
+        let mut items = Vec::new();
+        if selected && !self.doc().readonly {
+            items.push(Item::key("Cu&t", "Ctrl+X", Key::Ctrl('x')))
+        }
+        if selected {
+            items.push(Item::key("&Copy", "Ctrl+C", Key::Ctrl('c')))
+        }
+        if !self.doc().readonly {
+            items.push(Item::key("&Paste", "Ctrl+V", Key::Ctrl('v')))
+        }
+        if !items.is_empty() {
+            self.menu = Some(Menu::popup(items, x, y))
+        }
+    }
+}
+
+impl Editor {
+    pub fn bookmark(&mut self, next: bool, prev: bool) {
+        let v = self.layout().view;
+        let d = self.doc_mut();
+        let line = d.cursor.line;
+        if next || prev {
+            let target = if prev {
+                d.bookmarks
+                    .range(..line)
+                    .next_back()
+                    .or_else(|| d.bookmarks.last())
+            } else {
+                d.bookmarks
+                    .range(line + 1..)
+                    .next()
+                    .or_else(|| d.bookmarks.first())
+            };
+            if let Some(&line) = target {
+                d.move_to(crate::buffer::Pos::start(line), false);
+                d.desired = 0;
+                d.ensure_visible(v);
+                self.status = format!("Bookmark at line {}", line + 1);
+            } else {
+                self.status = "No bookmarks".into()
+            }
+        } else if d.bookmarks.remove(&line) {
+            self.status = format!("Bookmark removed at line {}", line + 1);
+        } else {
+            d.bookmarks.insert(line);
+            self.status = format!("Bookmark added at line {}", line + 1);
+        }
+    }
+}

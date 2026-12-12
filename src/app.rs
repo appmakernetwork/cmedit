@@ -58,6 +58,15 @@ pub fn apply(e: &mut Editor, effects: Vec<Effect>) -> bool {
         match effect {
             Effect::Quit => return true,
             Effect::Open(path) => load(e, &path),
+            Effect::Reload(path) => match file::open(&path, e.config.readonly) {
+                Ok(d) if d.stamp.is_some() => {
+                    e.doc_mut().reload(d);
+                    e.ensure_visible();
+                    e.status = "Reloaded from disk".into()
+                }
+                Ok(_) => e.error("File no longer exists".into()),
+                Err(err) => e.error(format!("Reload failed: {err}")),
+            },
             Effect::Save(path, expected) => {
                 let path = match file::canonical(&expand(&path)) {
                     Ok(p) => p,
@@ -115,6 +124,7 @@ pub fn run(config: Config, paths: &[(PathBuf, usize)], stats: bool) -> io::Resul
     let mut renderer = Renderer::default();
     let mut data = [0u8; 32768];
     let mut repaint = true;
+    let mut last_click: Option<(usize, usize, std::time::Instant, u8)> = None;
     let mut frames = 0u64;
     let mut bytes = 0u64;
     let mut output = io::stdout().lock();
@@ -136,7 +146,21 @@ pub fn run(config: Config, paths: &[(PathBuf, usize)], stats: bool) -> io::Resul
                 Input::Timeout => break,
                 Input::Bytes(n) => decoder.feed(&data[..n], false),
             };
-            for key in events {
+            for mut key in events {
+                if let Key::Mouse(m) = &mut key
+                    && m.pressed
+                    && !m.drag
+                    && m.button == crate::input::Button::Left
+                {
+                    let now = std::time::Instant::now();
+                    if let Some((x, y, then, n)) = last_click
+                        && (x, y) == (m.x, m.y)
+                        && now.duration_since(then).as_millis() <= 400
+                    {
+                        m.clicks = n % 3 + 1;
+                    }
+                    last_click = Some((m.x, m.y, now, m.clicks));
+                }
                 if key == Key::Focus(true) {
                     renderer.invalidate();
                 }

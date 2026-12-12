@@ -7,6 +7,7 @@ pub mod document;
 pub mod editor;
 pub mod file;
 pub mod input;
+pub mod menu;
 pub mod platform;
 pub mod render;
 pub mod search;

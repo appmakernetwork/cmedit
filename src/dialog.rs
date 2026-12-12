@@ -11,6 +11,8 @@ use std::path::PathBuf;
 pub enum Kind {
     Open,
     SaveAs,
+    SaveAll,
+    Revert,
     GoTo,
     Find,
     Replace,

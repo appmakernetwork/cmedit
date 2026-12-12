@@ -256,6 +256,12 @@ impl Editor {
                 }
             }
             Kind::Find | Kind::Replace => self.search_submit(d, button),
+            Kind::SaveAll => return self.save_all(),
+            Kind::Revert => {
+                if let Some(p) = self.doc().path.clone() {
+                    return vec![Effect::Reload(p)];
+                }
+            }
             Kind::Message => {}
         }
         vec![]

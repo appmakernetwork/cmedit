@@ -53,6 +53,7 @@ pub struct Mouse {
     pub pressed: bool,
     pub drag: bool,
     pub mods: Mods,
+    pub clicks: u8,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -325,6 +326,7 @@ fn csi(s: &str, final_byte: u8) -> Key {
                 pressed: final_byte == b'M',
                 drag: n & 32 != 0,
                 mods: Mods::from_bits(n >> 2),
+                clicks: 1,
             })
         }
         _ => Key::Unknown,

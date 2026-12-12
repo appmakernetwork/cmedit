@@ -17,6 +17,9 @@ pub fn draw(e: &Editor, s: &mut Screen) {
     }
     draw_text(e, l, s);
     chrome(e, l, s);
+    if let Some(m) = &e.menu {
+        draw_menu(s, m)
+    }
     if let Some(d) = &e.dialog {
         dialog(s, d)
     }
@@ -315,5 +318,39 @@ impl Renderer {
         std::mem::swap(&mut self.screen, &mut self.previous);
         self.valid = true;
         &self.out
+    }
+}
+
+fn draw_menu(s: &mut Screen, m: &crate::menu::Menu) {
+    s.cursor = None;
+    if let Some(index) = m.bar {
+        let (x, title) = crate::menu::positions().nth(index).unwrap();
+        s.fill(0, x - 1, title.len() + 2, ' ', Style::Focus);
+        s.string(0, x, title, Style::Focus);
+    }
+    if !m.open {
+        return;
+    }
+    let (r, first) = m.rect(s.rows, s.cols);
+    s.panel(r, "");
+    if r.w < 5 || r.h < 3 {
+        return;
+    }
+    for (i, item) in m.items.iter().enumerate().skip(first).take(r.h - 2) {
+        let y = r.y + 1 + i - first;
+        let selected = i == m.selected;
+        let style = if selected { Style::Focus } else { Style::Panel };
+        s.fill(y, r.x + 1, r.w - 2, ' ', style);
+        let w = width::cells(&item.hint);
+        let room = r.w.saturating_sub(w + 5);
+        s.clip(y, r.x + 2, room, &item.label, style);
+        if w + 4 < r.w {
+            s.string(
+                y,
+                r.x + r.w - 2 - w,
+                &item.hint,
+                if selected { style } else { Style::Border },
+            );
+        }
     }
 }

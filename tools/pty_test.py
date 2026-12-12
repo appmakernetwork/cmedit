@@ -17,6 +17,13 @@ END, HOME, DOWN, UP = b"\x1b[F", b"\x1b[H", b"\x1b[B", b"\x1b[A"
 SHIFT_END, CTRL_END = b"\x1b[1;2F", b"\x1b[1;5F"
 
 
+def mouse(x, y, button=0, pressed=True):
+    return f"\x1b[<{button};{x+1};{y+1}{'M' if pressed else 'm'}".encode()
+
+def click(x, y, button=0):
+    return mouse(x,y,button)+mouse(x,y,button,False)
+
+
 class EditorTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -126,6 +133,47 @@ class EditorTest(unittest.TestCase):
         self.send(SAVE,"Saved")
         self.exit()
         self.assertEqual(self.file.read_bytes(),b"Z\nZ")
+
+    def test_mouse_selection_context_menu_and_clipboard(self):
+        self.file.write_text("alpha beta\nnext")
+        s=self.start(self.file)
+        self.send(mouse(0,1)+mouse(5,1,32)+mouse(5,1,0,False), "Sel 5")
+        self.send(click(2,1,2),"Ctrl+X")
+        line=next((i,row) for i,row in enumerate(s.screen.text().splitlines()) if "Ctrl+X" in row)
+        self.send(click(line[1].index("Cut"),line[0]), "Cut")
+        self.assertTrue(s.until(lambda: "alpha" not in s.screen.text(),2))
+        self.send(PASTE,"alpha beta")
+        self.exit()
+
+    def test_menu_and_dialog_click(self):
+        self.file.write_text("first\nsecond\nthird")
+        s=self.start(self.file)
+        self.send(click(3,0), "Save All")
+        self.send(b"x")
+        self.assertTrue(s.wait_exit(2))
+
+    def test_geometry_and_status_click(self):
+        self.file.write_text("a界\tbcd\nsecond")
+        s=self.start("--line-numbers",self.file)
+        self.send(click(8,1), "Ln 1, Col 4")
+        self.send(click(99-1,22), "CRLF")
+        self.send(b"\x07", "Go to Line")
+        self.send(b"2")
+        rows=s.screen.text().splitlines()
+        y=next(i for i,row in enumerate(rows) if "Cancel" in row)
+        self.send(click(rows[y].index("Go"),y), "Ln 2, Col 1")
+        self.send(SAVE, "Saved")
+        self.exit()
+        self.assertEqual(self.file.read_bytes(),"a界\tbcd\r\nsecond".encode())
+
+    def test_menu_shortcuts_and_bookmarks(self):
+        self.file.write_text("one\ntwo\nthree")
+        self.start(self.file)
+        self.send(b"\x1bvl", "  1 one")
+        self.send(b"\x1bOQ", "Bookmark added")
+        self.send(DOWN+DOWN+b"\x1b[1;2Q", "Bookmark at line 1")
+        self.send(b"\x1bOP", "Keyboard Help")
+        self.exit(ENTER+QUIT)
 
     def test_readonly_and_controls(self):
         self.file.write_bytes(b"a\x1b[2Jb\x01")

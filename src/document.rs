@@ -625,3 +625,16 @@ impl Document {
         self.anchor = self.anchor.map(|p| self.buffer.clamp(p));
     }
 }
+
+impl Document {
+    pub fn reload(&mut self, d: Document) {
+        self.begin(Edit::Other);
+        self.buffer = d.buffer;
+        self.format = d.format;
+        self.readonly = d.readonly;
+        self.stamp = d.stamp;
+        self.mark_saved();
+        self.cursor = self.buffer.clamp(self.cursor);
+        self.anchor = None;
+    }
+}
