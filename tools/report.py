@@ -2,6 +2,7 @@
 from pathlib import Path
 import json
 import sys
+from picture_memory import peak_rows
 
 root=Path(sys.argv[1]) if len(sys.argv)>1 else Path("target")
 text=json.loads((root/"compare.json").read_text())
@@ -16,6 +17,7 @@ labels={
     "eight-mib.log":"8 MiB log",
     "table":"32 MiB CSV",
 }
+images=peak_rows(root/"image-memory.log",text["binaries"])
 rows=[]
 for name,item in [*text["workloads"].items(),("table",table)]:
     data=item["medians"]
@@ -42,7 +44,9 @@ i{display:inline-block;width:10px;height:10px;background:var(--rust);border-radi
 nav{gap:4px;flex-wrap:wrap}
 button{font:inherit;font-size:12px;font-weight:500;cursor:pointer;padding:5px 9px;border:1px solid var(--divider);background:transparent;color:inherit;border-radius:var(--radius,5px)}
 button[aria-pressed=true]{background:var(--secondary,#e6f0f5);color:var(--secondary-foreground,#142936);border-color:var(--rust)}
-h2{font-size:16px;margin:13px 0 6px}
+h2{font-size:16px;margin:0}
+.controls{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin:14px 0 8px}
+.controls label{display:flex;align-items:center;font-size:12px;gap:4px;cursor:pointer}
 section{display:grid;grid-template-columns:98px minmax(0,1fr);align-items:center;padding:9px 0;border-top:1px solid var(--divider)}
 section strong{font-size:13px;font-weight:550}
 .line{gap:8px;font:12px var(--font-mono,monospace);font-variant-numeric:tabular-nums;margin:2px 0;min-height:16px}
@@ -57,12 +61,13 @@ small{display:block;font-size:12px;line-height:1.5;color:var(--quiet);margin-top
 <body>
 <main>
 <header><div class="legend"><span><i></i>Rust</span><span><i class="hs"></i>Haskell</span></div><nav aria-label="Measurement"></nav></header>
-<h2></h2>
+<div class="controls"><h2></h2><label><input type="checkbox" id="relative">Scale each pair separately</label></div>
 <div id="bars" aria-live="polite"></div>
 <small id="notes"></small>
 </main>
 <script>
 const rows=__DATA__;
+const images=__IMAGES__;
 const metrics=[
   ["Memory","Resident memory after opening (MiB)"],
   ["Open","Time to first usable frame (ms)"],
@@ -71,19 +76,26 @@ const metrics=[
   ["Save","Time to save confirmation (ms)"],
   ["Peak","Peak resident memory through save (MiB)"]
 ];
+if(images.length)metrics.push(["Pictures","Picture editing · peak resident memory (MiB)"]);
 const nav=document.querySelector("nav");
+let active=0;
+const relative=document.querySelector("#relative");
+relative.onchange=()=>show(active);
 function show(i){
+  active=i;
   Array.from(nav.children).forEach((b,j)=>b.setAttribute("aria-pressed",i===j));
   document.querySelector("h2").textContent=metrics[i][1];
-  const max=Math.max(...rows.flatMap(r=>r[1][i]));
+  const data=i===6 ? images : rows.map(([name,values])=>[name,values[i]]);
+  const peak=Math.max(...data.flatMap(r=>r[1]));
   const graph=document.getElementById("bars");
   graph.replaceChildren();
-  for(const [name,values] of rows){
+  for(const [name,values] of data){
+    const max=relative.checked ? Math.max(...values) : peak;
     const group=document.createElement("section");
     const title=document.createElement("strong");
     title.textContent=name;
     const pair=document.createElement("div");
-    for(const [j,v] of values[i].entries()){
+    for(const [j,v] of values.entries()){
       const line=document.createElement("div");
       line.className="line";
       const rail=document.createElement("span");
@@ -100,7 +112,7 @@ function show(i){
     group.append(title,pair);
     graph.append(group);
   }
-  document.querySelector("#notes").textContent="Lower is better. Medians of __TEXT_RUNS__ paired runs per text workload and __CSV_RUNS__ for CSV in a 120 × 40 Linux PTY."+
+  document.querySelector("#notes").textContent=i===6 ? "One run per editor on the same 1280 × 1014 JPEG. The crop session is separate. The other rows are cumulative peaks in a second session with twenty heals, a 50% resize and undo." : "Lower is better. Medians of __TEXT_RUNS__ paired runs per text workload and __CSV_RUNS__ for CSV in a 120 × 40 Linux PTY."+
     ((i===2||i===3)?" CSV uses the final cell. Each text run has __KEYS__ keys and each CSV cell has 25.":"");
 }
 metrics.forEach(([name,label],i)=>{
@@ -113,6 +125,7 @@ show(0);
 </body>
 </html>
 '''
+template=template.replace("__IMAGES__",json.dumps(images,separators=(",",":")))
 template=template.replace("__DATA__",json.dumps(rows,separators=(",",":")))
 template=template.replace("__TEXT_RUNS__",str(text["runs"])).replace("__CSV_RUNS__",str(table["runs"]))
 template=template.replace("__KEYS__",str(text["keys_per_run"]))

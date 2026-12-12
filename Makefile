@@ -60,8 +60,7 @@ pty-picture: all
 	python3 tools/pty_picture.py
 
 picture-memory: all
-	python3 tools/pty_picture.py cropmem retouchmem
-	python3 tools/pty_picture.py --reference cropmem retouchmem
+	python3 tools/picture_memory.py
 
 pty-transfer: all
 	python3 tools/pty_transfer.py
