@@ -94,19 +94,6 @@ impl Scans {
         false
     }
 }
-pub fn jump(e: &mut Editor, path: PathBuf, pos: crate::buffer::Pos) {
-    let path = super::expand(&path);
-    if let Ok(p) = path.canonicalize()
-        && p.is_file()
-    {
-        super::load(e, &p);
-        if e.doc().path.as_ref() == Some(&p) {
-            e.go_problem(pos)
-        }
-    } else {
-        e.status = format!("File not found: {}", path.display())
-    }
-}
 pub fn open_url(url: String, worker: &mut Worker<Result<(), String>>) {
     if !matches!(
         crate::terminal::Link::parse(&url),

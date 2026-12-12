@@ -110,6 +110,34 @@ else:
         self.assertFalse((self.home/"started").exists())
         self.exit()
 
+    def test_cancel_startup_index_and_open_replacement(self):
+        # A sparse file keeps the pager busy without allocating a huge fixture.
+        big=self.home/"index.log"
+        with big.open("wb") as out:
+            out.write(b"line\n"*2000)
+            out.truncate(1024**3)
+        self.file.write_text("replacement\n")
+        self.s=s=Session(str(self.home),[str(big)],24,110)
+        self.expect("Loading index.log")
+        self.send(ESC,"Open cancelled")
+        self.send(b"\x0f\x0cnote.txt\r","replacement")
+        s.pump(.4)
+        self.assertFalse(s.screen.has("PAGED"))
+        self.send(b"a"+SAVE,"Saved")
+        self.exit()
+        self.assertEqual(self.file.read_text(),"areplacement\n")
+
+    def test_queued_startup_preserves_order_and_targets(self):
+        other=self.home/"other.txt"
+        self.file.write_bytes(b"a\nb\ntarget\n"+b"text row 12345\n"*175000)
+        other.write_text("other document\n")
+        s=self.start("+3",self.file,other)
+        self.expect("Ln 3, Col 1")
+        self.expect("[1/2] note.txt")
+        self.send(b"\x1b.","other document")
+        self.expect("[2/2] other.txt")
+        self.exit()
+
     def test_save_discard_and_restore_terminal(self):
         self.file.write_bytes(b"one\ntwo\nthree\n")
         s=self.start("--line-numbers", self.file)

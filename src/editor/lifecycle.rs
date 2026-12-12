@@ -38,7 +38,10 @@ impl Editor {
         self.next_id += 1;
         self.docs.push(doc)
     }
-    pub fn loaded(&mut self, mut doc: Document) {
+    pub fn loaded(&mut self, doc: Document) {
+        self.install(doc, true)
+    }
+    pub(crate) fn install(&mut self, mut doc: Document, try_table: bool) {
         if let Some(path) = &doc.path {
             self.remember_file(path)
         }
@@ -53,7 +56,9 @@ impl Editor {
             Some(p) => format!("New file: {}", p.display()),
             None => String::new(),
         };
-        if doc.image.is_none()
+        if try_table
+            && doc.table.is_none()
+            && doc.image.is_none()
             && doc.reader.is_none()
             && doc.pager.is_none()
             && doc

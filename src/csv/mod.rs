@@ -192,6 +192,9 @@ pub struct Table {
 
 impl Table {
     pub fn build(buf: &Buffer, sep: char) -> Result<Self> {
+        Self::build_checked(buf, sep, || false)
+    }
+    pub(crate) fn build_checked(buf: &Buffer, sep: char, stop: impl Fn() -> bool) -> Result<Self> {
         if !matches!(sep, ',' | '\t' | ';' | '|') {
             return Err("Unsupported table delimiter");
         }
@@ -220,6 +223,9 @@ impl Table {
             let mut open = false;
             let mut bytes = 0;
             loop {
+                if i.is_multiple_of(512) && stop() {
+                    return Err("Table indexing cancelled");
+                }
                 if buf.len(i) > MAX_RECORD {
                     return Err("Record exceeds 16 MiB table limit");
                 }

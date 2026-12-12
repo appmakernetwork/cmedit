@@ -397,6 +397,7 @@ impl Shells {
                 repaint = true
             }
             if e.saving.is_none()
+                && e.loading.is_none()
                 && let Some((i, req)) = server.receive()
             {
                 let result = super::control::open(e, req);

@@ -70,12 +70,28 @@ pub fn decode(bytes: &[u8]) -> io::Result<Document> {
 }
 
 pub fn open(path: &Path, readonly: bool) -> io::Result<Document> {
+    open_text(path, readonly, None)
+}
+pub(crate) struct Checked<'a, R>(pub R, pub Option<&'a crate::jobs::Cancellation>);
+impl<R: Read> Read for Checked<'_, R> {
+    fn read(&mut self, data: &mut [u8]) -> io::Result<usize> {
+        if self.1.is_some_and(crate::jobs::Cancellation::stopped) {
+            return Err(io::Error::other("Opening cancelled"));
+        }
+        self.0.read(data)
+    }
+}
+fn open_text(
+    path: &Path,
+    readonly: bool,
+    stop: Option<&crate::jobs::Cancellation>,
+) -> io::Result<Document> {
     let path = canonical(path)?;
     let mut doc = if let Some(m) = metadata(&path)? {
         if m.len() > MAX_OPEN {
             return Err(io::Error::other("File exceeds 100 MiB editing limit"));
         }
-        let file = File::open(&path)?;
+        let file = Checked(File::open(&path)?, stop);
         let mut doc = if m.len() < 128 * 1024 {
             let mut bytes = Vec::with_capacity(m.len() as usize);
             file.take(MAX_OPEN + 1).read_to_end(&mut bytes)?;
@@ -217,6 +233,14 @@ pub fn save(d: &Document, path: &Path, expected: Option<Stamp>) -> Result<Stamp,
 /// Rich formats must be classified by signature before the generic binary
 /// refusal or large-file path. ZIP central directory reads are size-independent.
 pub fn open_view(path: &Path, readonly: bool, paged: bool) -> io::Result<Document> {
+    open_checked(path, readonly, paged, None)
+}
+pub(crate) fn open_checked(
+    path: &Path,
+    readonly: bool,
+    paged: bool,
+    stop: Option<&crate::jobs::Cancellation>,
+) -> io::Result<Document> {
     use std::io::Seek;
     let path = canonical(path)?;
     let Some(m) = metadata(&path)? else {
@@ -233,7 +257,7 @@ pub fn open_view(path: &Path, readonly: bool, paged: bool) -> io::Result<Documen
             return Err(io::Error::other("Image exceeds 64 MiB"));
         }
         let mut bytes = vec![];
-        (&mut input)
+        Checked(&mut input, stop)
             .take(image::MAX_FILE as u64 + 1)
             .read_to_end(&mut bytes)?;
         match image::read(&bytes) {
@@ -262,7 +286,7 @@ pub fn open_view(path: &Path, readonly: bool, paged: bool) -> io::Result<Documen
         if m.len() > crate::formats::pdf::MAX_FILE as u64 {
             return Err(io::Error::other("PDF exceeds 128 MiB"));
         }
-        input
+        Checked(input, stop)
             .take(crate::formats::pdf::MAX_FILE as u64 + 1)
             .read_to_end(&mut bytes)?;
         Some(crate::formats::pdf::read(&bytes).map_err(io::Error::other)?)
@@ -276,9 +300,9 @@ pub fn open_view(path: &Path, readonly: bool, paged: bool) -> io::Result<Documen
         return Ok(d);
     }
     if paged && m.len() > MAX_OPEN {
-        return crate::pager::Pager::open(&path);
+        return crate::pager::Pager::open_checked(&path, stop);
     }
-    let mut d = open(&path, readonly)?;
+    let mut d = open_text(&path, readonly, stop)?;
     if d.is_rtf() && signature.starts_with(b"{\\rtf") {
         let _ = d.show_rtf();
     }

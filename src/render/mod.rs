@@ -33,6 +33,20 @@ fn draw_cached(e: &Editor, s: &mut Screen, cache: &mut Highlight) {
         return;
     }
     chrome(e, l, s);
+    if let Some((name, frame)) = &e.loading {
+        s.fill(l.rows - 1, 0, l.cols, ' ', Style::Hint);
+        s.string(l.rows - 1, 1, "Esc Cancel", Style::Key);
+        s.fill(l.rows - 2, 0, l.cols, ' ', Style::Status);
+        let spinner = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'][frame % 10];
+        s.clip(
+            l.rows - 2,
+            0,
+            l.cols,
+            &format!(" {spinner} Loading {name}…"),
+            Style::Status,
+        );
+        return;
+    }
     if let Some(selected) = e.terminal.activity {
         terminal::activity(e, l, s, selected)
     } else if e.panel.visible {

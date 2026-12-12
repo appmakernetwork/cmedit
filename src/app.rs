@@ -5,6 +5,8 @@ mod definitions;
 mod filter;
 mod journal;
 mod lint;
+mod loader;
+use loader::Target as Destination;
 mod poll;
 mod problems;
 mod search;
@@ -12,7 +14,6 @@ mod settings;
 mod store;
 mod terminal;
 use crate::{
-    buffer::Pos,
     config::Config,
     editor::{Editor, Effect},
     file::{self, SaveError},
@@ -89,6 +90,7 @@ pub struct Jobs {
     shells: terminal::Shells,
     scans: problems::Scans,
     lint: lint::Lint,
+    loader: loader::Loader,
     link: crate::jobs::Worker<Result<(), String>>,
     store: store::Store,
     file: crate::jobs::Worker<(crate::browser::Operation, io::Result<PathBuf>)>,
@@ -113,7 +115,7 @@ pub fn apply(e: &mut Editor, effects: Vec<Effect>, jobs: &mut Jobs) -> bool {
             }
             Effect::Quit | Effect::QuitConfirmed => return true,
             Effect::Terminal(req) => jobs.shells.apply(e, req),
-            Effect::Problem(path, pos) => problems::jump(e, path, pos),
+            Effect::Problem(path, pos) => jobs.loader.open(e, path, Destination::Problem(pos)),
             Effect::OpenLink(url) => problems::open_url(url, &mut jobs.link),
             Effect::ScanErrors => {
                 if let Some(t) = e.terminal.tab_mut() {
@@ -135,17 +137,8 @@ pub fn apply(e: &mut Editor, effects: Vec<Effect>, jobs: &mut Jobs) -> bool {
             }
             Effect::Search(q) => search::start(e, q, &mut jobs.search),
             Effect::Stage(which) => search::replace(e, which, &mut jobs.search),
-            Effect::Jump(path, pos, len) => {
-                load(e, &path);
-                if e.doc().path.as_ref() == Some(&path) {
-                    let d = e.doc_mut();
-                    d.goto_text(pos);
-                    if d.table.is_none() {
-                        d.select(pos, Pos::new(pos.line, pos.col + len))
-                    }
-                    e.ensure_visible();
-                }
-            }
+            Effect::Jump(path, pos, len) => jobs.loader.open(e, path, Destination::Match(pos, len)),
+            Effect::CancelLoad => jobs.loader.cancel(e),
             Effect::Recover(i) => jobs.journals.resolve(e, i),
             Effect::Restore(path) => {
                 if let Some(session) = store::read_session(&path) {
@@ -188,7 +181,7 @@ pub fn apply(e: &mut Editor, effects: Vec<Effect>, jobs: &mut Jobs) -> bool {
                     let _ = tx.send((op, result));
                 });
             }
-            Effect::Open(path) => load(e, &path),
+            Effect::Open(path) => jobs.loader.open(e, path, Destination::File(0)),
             Effect::Reload(_)
                 if e.doc().pager.is_some()
                     || e.doc().reader.is_some()
@@ -285,18 +278,12 @@ pub fn run(config: Config, paths: &[(PathBuf, usize)], stats: bool) -> io::Resul
     let mut e = Editor::new(24, 80, config);
     e.root = env::current_dir()?;
     jobs.store.start(&mut e, restore);
-    for (path, line) in paths {
-        load(&mut e, path);
-        if *line > 0 {
-            e.doc_mut().goto_text(Pos::start(line - 1))
-        }
-    }
-    if paths.len() > 1 {
-        e.switch(0)
-    }
+    jobs.loader.paths(&mut e, paths);
     jobs.journals.scan(&mut e);
     let mut term = Terminal::enter()?;
-    let _ = jobs.store.persist(&e, false);
+    if e.loading.is_none() {
+        let _ = jobs.store.persist(&e, false);
+    }
     let mut clean = false;
     let (rows, cols) = term.size();
     e.resize(rows, cols);
@@ -327,7 +314,7 @@ pub fn run(config: Config, paths: &[(PathBuf, usize)], stats: bool) -> io::Resul
             bytes += frame.len() as u64;
             repaint = false;
         }
-        let mut timeout = if jobs.shells.pending() && e.saving.is_none() {
+        let mut timeout = if e.loading.is_some() || jobs.shells.pending() && e.saving.is_none() {
             1
         } else if decoder.waiting() {
             25
@@ -398,7 +385,8 @@ pub fn run(config: Config, paths: &[(PathBuf, usize)], stats: bool) -> io::Resul
             }
             timeout = 0;
         }
-        if repaint {
+        repaint |= jobs.loader.tick(&mut e);
+        if repaint && e.loading.is_none() {
             let _ = jobs.store.persist(&e, false);
         }
         repaint |= jobs.shells.pump(&mut e);
@@ -436,7 +424,7 @@ pub fn run(config: Config, paths: &[(PathBuf, usize)], stats: bool) -> io::Resul
             }
             repaint = true;
         }
-        if e.saving.is_none() {
+        if e.saving.is_none() && e.loading.is_none() {
             repaint |= polling.tick(&mut e);
         }
         if let Some((op, result)) = jobs.file.receive() {
@@ -487,7 +475,9 @@ pub fn run(config: Config, paths: &[(PathBuf, usize)], stats: bool) -> io::Resul
                 repaint = true;
             }
         }
-        repaint |= jobs.lint.tick(&mut e);
+        if e.loading.is_none() {
+            repaint |= jobs.lint.tick(&mut e);
+        }
         let (rows, cols) = term.size();
         if (rows, cols) != (e.rows, e.cols) {
             e.resize(rows, cols);

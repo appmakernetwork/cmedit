@@ -36,6 +36,7 @@ pub use tree::Explorer;
 #[derive(Debug, PartialEq, Eq)]
 pub enum Effect {
     Open(PathBuf),
+    CancelLoad,
     Reload(PathBuf),
     Walk(PathBuf),
     CancelWalk,
@@ -97,6 +98,7 @@ pub struct Editor {
     pub light_background: bool,
     pub caps: crate::caps::Caps,
     pub saving: Option<bool>,
+    pub loading: Option<(String, usize)>,
     pub rows: usize,
     pub cols: usize,
     pub status: String,
@@ -134,6 +136,7 @@ impl Editor {
             light_background: false,
             caps: Default::default(),
             saving: None,
+            loading: None,
             status: "Welcome to CMeDit — press F1 for help".into(),
             dialog: None,
             menu: None,
@@ -233,6 +236,17 @@ impl Editor {
             return self.child_focus(on);
         }
         if matches!(key, Key::Reply(_) | Key::Unknown) {
+            return vec![];
+        }
+        if self.loading.is_some() {
+            if key == Key::Esc {
+                return vec![Effect::CancelLoad];
+            }
+            if key == Key::Ctrl('q') && self.dialog.is_none() {
+                let mut effects = vec![Effect::CancelLoad];
+                effects.extend(self.file_key(&key).unwrap_or_default());
+                return effects;
+            }
             return vec![];
         }
         if self.saving == Some(true)

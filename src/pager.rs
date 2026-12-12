@@ -24,7 +24,13 @@ pub struct Pager {
 
 impl Pager {
     pub fn open(path: &Path) -> io::Result<Document> {
-        let mut f = File::open(path)?;
+        Self::open_checked(path, None)
+    }
+    pub(crate) fn open_checked(
+        path: &Path,
+        stop: Option<&crate::jobs::Cancellation>,
+    ) -> io::Result<Document> {
+        let mut f = crate::file::Checked(File::open(path)?, stop);
         let stamp = crate::file::stamp(path)?;
         let pager = Self::index(&mut f)?;
         if stamp != crate::file::stamp(path)? {
