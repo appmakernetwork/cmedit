@@ -42,18 +42,34 @@ pub fn load(e: &mut Editor, path: &Path) {
             return;
         }
     };
+    if path.is_dir() {
+        list(e, crate::browser::Target::Explorer, path, true);
+        return;
+    }
     if let Some(i) = e.docs.iter().position(|d| d.path.as_ref() == Some(&path)) {
+        e.explorer.focused = false;
         e.switch(i);
         return;
     }
     match file::open(&path, e.config.readonly) {
-        Ok(d) => e.loaded(d),
+        Ok(d) => {
+            e.explorer.focused = false;
+            e.loaded(d)
+        }
+        Err(err) => e.error(format!("{}: {err}", path.display())),
+    }
+}
+
+fn list(e: &mut Editor, target: crate::browser::Target, path: PathBuf, reset: bool) {
+    match crate::file_ops::listing(&path) {
+        Ok(entries) => e.listed(target, path, entries, reset),
         Err(err) => e.error(format!("{}: {err}", path.display())),
     }
 }
 
 #[derive(Default)]
 pub struct Jobs {
+    file: crate::jobs::Worker<(crate::browser::Operation, io::Result<PathBuf>)>,
     walk: crate::jobs::Worker<Vec<PathBuf>>,
 }
 
@@ -66,6 +82,23 @@ pub fn apply(e: &mut Editor, effects: Vec<Effect>, jobs: &mut Jobs) -> bool {
                 .walk
                 .start(move |stop, tx| crate::workspace::collect(root, stop, tx)),
             Effect::CancelWalk => jobs.walk.cancel(),
+            Effect::List(target, path, reset) => list(e, target, path, reset),
+            Effect::CloseFolder => {
+                e.explorer = Default::default();
+                e.root = env::current_dir().unwrap_or_else(|_| ".".into());
+                e.ensure_visible()
+            }
+            Effect::FileOp(op) => {
+                if jobs.file.running() {
+                    e.status = "A file operation is already running".into();
+                    continue;
+                }
+                e.status = "Working…".into();
+                jobs.file.start(move |stop, tx| {
+                    let result = crate::file_ops::perform(&op, &stop);
+                    let _ = tx.send((op, result));
+                });
+            }
             Effect::Open(path) => load(e, &path),
             Effect::Reload(path) => match file::open(&path, e.config.readonly) {
                 Ok(d) if d.stamp.is_some() => {
@@ -150,7 +183,7 @@ pub fn run(config: Config, paths: &[(PathBuf, usize)], stats: bool) -> io::Resul
         }
         let mut timeout = if decoder.waiting() {
             25
-        } else if jobs.walk.running() {
+        } else if jobs.walk.running() || jobs.file.running() {
             10
         } else {
             100
@@ -188,6 +221,19 @@ pub fn run(config: Config, paths: &[(PathBuf, usize)], stats: bool) -> io::Resul
                 repaint = true;
             }
             timeout = 0;
+        }
+        if let Some((op, result)) = jobs.file.receive() {
+            match result {
+                Ok(path) => {
+                    let effects = e.file_op_done(op, path.clone());
+                    apply(&mut e, effects, &mut jobs);
+                    if let Some(t) = &mut e.explorer.panel {
+                        t.reveal(&path);
+                    }
+                }
+                Err(err) => e.error(format!("File operation failed: {err}")),
+            }
+            repaint = true
         }
         if jobs.walk.running() {
             for _ in 0..8 {

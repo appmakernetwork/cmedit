@@ -132,14 +132,14 @@ impl From<io::Error> for SaveError {
     }
 }
 
-struct Pending(PathBuf);
+pub(crate) struct Pending(pub PathBuf);
 impl Drop for Pending {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.0);
     }
 }
 
-fn temporary(path: &Path) -> io::Result<(Pending, File)> {
+pub(crate) fn temporary(path: &Path) -> io::Result<(Pending, File)> {
     for i in 0..100 {
         let temp = path.with_file_name(format!(".cmedit-rs-{}-{i}.tmp", std::process::id()));
         let mut options = OpenOptions::new();

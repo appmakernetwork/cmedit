@@ -34,7 +34,7 @@ class EditorTest(unittest.TestCase):
     def start(self, *args, rows=24, cols=100):
         self.s = s = Session(str(self.home), [str(p) for p in args], rows, cols)
         self.addCleanup(s.close)
-        self.expect("Quit")
+        self.expect("Editor" if any(Path(a).is_dir() for a in args) else "Quit")
         return s
 
     def expect(self, text):
@@ -203,6 +203,35 @@ class EditorTest(unittest.TestCase):
         self.send(SAVE,"Saved")
         self.exit()
         self.assertEqual(path.read_text(),"banana band bandit\n# bandit")
+
+    def test_explorer_tree_and_create(self):
+        folder=self.home/"ws"
+        sub=folder/"lib"
+        sub.mkdir(parents=True)
+        (sub/"file.txt").write_bytes(b"inside")
+        (folder/"aaa.txt").write_bytes(b"outside")
+        s=self.start(folder)
+        self.expect("lib/")
+        self.send(b"\x1b[C","file.txt")
+        self.send(DOWN+ENTER,"inside")
+        self.send(b"\x02\x1b[2~","New File or Folder")
+        self.send(b"created.txt\r","created.txt")
+        self.assertTrue(s.until(lambda:(sub/"created.txt").is_file(),2))
+        self.send(b"\x1bOQ","Rename")
+        self.send(b"other.txt\r","other.txt")
+        self.assertTrue(s.until(lambda:(sub/"other.txt").is_file(),2))
+        self.send(b"\x1b[3~","cannot be undone")
+        self.send(ENTER)
+        self.assertTrue(s.until(lambda: "cannot be undone" not in s.screen.text(),2))
+        self.assertTrue((sub/"other.txt").is_file())
+        self.exit()
+
+    def test_modal_browser(self):
+        self.file.write_text("opened through browser")
+        self.start()
+        self.send(b"\x0f","Open File")
+        self.send(DOWN+ENTER,"opened through browser")
+        self.exit()
 
     def test_readonly_and_controls(self):
         self.file.write_bytes(b"a\x1b[2Jb\x01")

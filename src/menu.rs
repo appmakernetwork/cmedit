@@ -8,6 +8,7 @@ use crate::{
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
     Key(Key),
+    File(crate::browser::FileAction),
     SaveAll,
     Revert,
     Whitespace,
@@ -68,6 +69,11 @@ pub fn base_items(index: usize) -> Vec<Item> {
         0 => vec![
             k("&New", "Ctrl+N", Ctrl('n')),
             k("&Open…", "Ctrl+O", Ctrl('o')),
+            a(
+                "Open &Folder…",
+                "",
+                File(crate::browser::FileAction::OpenFolder),
+            ),
             k("Go to F&ile…", "Ctrl+P", Ctrl('p')),
             k("&Save", "Ctrl+S", Ctrl('s')),
             k("Save &As…", "Ctrl+Shift+S", CtrlShift('s')),
@@ -120,6 +126,7 @@ pub fn base_items(index: usize) -> Vec<Item> {
         ],
         3 => vec![
             k("&Word Wrap", "Alt+Z", Alt('z')),
+            k("&Explorer", "Ctrl+B", Ctrl('b')),
             k("&Line Numbers", "Alt+L", Alt('l')),
             a("White&space", "", Whitespace),
             k("Toggle &Bookmark", "F2", Function(2, normal)),

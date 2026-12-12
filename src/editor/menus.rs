@@ -24,6 +24,14 @@ impl Editor {
     pub fn menu_items(&self, index: usize) -> Vec<Item> {
         let mut items = menu::base_items(index);
         match index {
+            0 if self.explorer.panel.is_some() => items.insert(
+                items.len() - 1,
+                Item::new(
+                    "Close Fol&der",
+                    "",
+                    Action::File(super::FileAction::CloseFolder),
+                ),
+            ),
             3 => {
                 let d = self.doc();
                 for item in &mut items {
@@ -87,6 +95,7 @@ impl Editor {
         self.menu = None;
         match action {
             Action::Key(k) => return self.update(k),
+            Action::File(a) => return self.file_action(a),
             Action::Switch(i) => self.switch(i),
             Action::SaveAll => {
                 let n = self

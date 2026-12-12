@@ -14,8 +14,11 @@ mod menus;
 mod mouse;
 mod navigation;
 mod picker;
+mod tree;
+pub use crate::browser::FileAction;
 pub use find::Search;
 use lifecycle::After;
+pub use tree::Explorer;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Effect {
@@ -23,6 +26,9 @@ pub enum Effect {
     Reload(PathBuf),
     Walk(PathBuf),
     CancelWalk,
+    List(crate::browser::Target, PathBuf, bool),
+    FileOp(crate::browser::Operation),
+    CloseFolder,
     Save(PathBuf, Option<Stamp>),
     Copy,
     Paste,
@@ -36,6 +42,7 @@ pub struct Layout {
     pub top: usize,
     pub left: usize,
     pub gutter: usize,
+    pub sidebar: usize,
     pub view: Viewport,
     pub hbar: bool,
     pub vbar: bool,
@@ -44,6 +51,7 @@ pub struct Layout {
 pub struct Editor {
     pub docs: Vec<Document>,
     pub root: PathBuf,
+    pub explorer: Explorer,
     pub recents: std::collections::VecDeque<PathBuf>,
     pub picker: Option<crate::picker::Picker>,
     pub active: usize,
@@ -67,6 +75,7 @@ impl Editor {
         Self {
             docs: vec![Document::default()],
             root: PathBuf::from("."),
+            explorer: Default::default(),
             recents: Default::default(),
             picker: None,
             active: 0,
@@ -93,6 +102,7 @@ impl Editor {
     }
     pub fn layout(&self) -> Layout {
         let cfg = &self.config;
+        let sidebar = self.sidebar();
         let gutter = if cfg.numbers {
             (self.doc().buffer.lines().ilog10() as usize + 3).max(4)
         } else {
@@ -102,13 +112,14 @@ impl Editor {
         let height = self.rows.saturating_sub(3 + usize::from(hbar)).max(1);
         let width = self
             .cols
-            .saturating_sub(gutter + usize::from(cfg.vertical_bar))
+            .saturating_sub(sidebar + gutter + usize::from(cfg.vertical_bar))
             .max(1);
         Layout {
             rows: self.rows,
             cols: self.cols,
             top: 1,
-            left: gutter,
+            left: sidebar + gutter,
+            sidebar,
             gutter,
             view: Viewport {
                 width,
@@ -148,6 +159,9 @@ impl Editor {
         }
         if self.menu.is_some() {
             return self.menu_key(key);
+        }
+        if let Some(effects) = self.tree_dispatch(&key) {
+            return effects;
         }
         if self.navigation_key(&key) {
             return vec![];

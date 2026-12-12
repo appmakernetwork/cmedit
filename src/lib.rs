@@ -1,11 +1,13 @@
 //! Deterministic editing and terminal layout. IO is handled by the application.
 pub mod app;
+pub mod browser;
 pub mod buffer;
 pub mod config;
 pub mod dialog;
 pub mod document;
 pub mod editor;
 pub mod file;
+pub mod file_ops;
 pub mod input;
 pub mod jobs;
 pub mod menu;

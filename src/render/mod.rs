@@ -1,6 +1,7 @@
 //! Pure composition, shared geometry, and differential terminal output.
 mod highlight;
 mod screen;
+mod tree;
 use crate::{
     buffer::Pos,
     dialog::Dialog,
@@ -23,6 +24,10 @@ fn draw_cached(e: &Editor, s: &mut Screen, cache: &mut Highlight) {
     }
     draw_text(e, l, s, cache);
     chrome(e, l, s);
+    tree::panel(s, e, l);
+    if let Some(t) = &e.explorer.modal {
+        tree::modal(s, t)
+    }
     if let Some(cp) = &e.completion
         && let Some((cy, cx)) = s.cursor
     {
@@ -91,9 +96,9 @@ fn draw_text(e: &Editor, l: Layout, s: &mut Screen, cache: &mut Highlight) {
                 Style::Gutter
             };
             let label = format!("{:>w$} ", i + 1, w = l.gutter - 1);
-            s.string(y, 0, &label, style);
+            s.string(y, l.sidebar, &label, style);
             if d.bookmarks.contains(&i) {
-                s.put(y, 0, '◆', Style::Key)
+                s.put(y, l.sidebar, '◆', Style::Key)
             }
         }
         let mut x = if v.wrap { offset } else { 0 };

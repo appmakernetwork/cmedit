@@ -170,10 +170,17 @@ impl Editor {
                 self.switch(n);
             }
             Key::Ctrl('o') => {
-                self.dialog = Some(
-                    Dialog::new(Kind::Open, "Open File", "", &["Open", "Cancel"])
-                        .field("Path:", ""),
-                )
+                let folder = self
+                    .doc()
+                    .path
+                    .as_deref()
+                    .and_then(std::path::Path::parent)
+                    .unwrap_or(&self.root);
+                return Some(vec![Effect::List(
+                    crate::browser::Target::Open,
+                    folder.into(),
+                    true,
+                )]);
             }
             Key::Ctrl('s') => return Some(self.request_save(false)),
             Key::CtrlShift('s') => return Some(self.request_save(true)),
@@ -277,6 +284,11 @@ impl Editor {
                 if let Some(p) = self.doc().path.clone() {
                     return vec![Effect::Reload(p)];
                 }
+            }
+            Kind::CloseFolder => return vec![Effect::CloseFolder],
+            Kind::NewPath(_) | Kind::RenamePath(_) => return self.file_prompt(d),
+            Kind::DeletePath(p) => {
+                return vec![Effect::FileOp(crate::browser::Operation::Delete(p))];
             }
             Kind::Message => {}
         }

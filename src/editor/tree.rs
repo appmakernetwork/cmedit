@@ -1,0 +1,486 @@
+use super::{Editor, Effect};
+use crate::{
+    browser::{Entry, Operation, Target, Tree},
+    dialog::{Dialog, Kind},
+    input::{Button, Key, Mouse, Nav},
+    menu::{Action, Item, Menu},
+};
+use std::path::{Path, PathBuf};
+
+#[derive(Default)]
+pub struct Explorer {
+    pub panel: Option<Tree>,
+    pub modal: Option<Tree>,
+    pub focused: bool,
+    pub collapsed: bool,
+    pub width: usize,
+    dragging: bool,
+    pub clip: Option<(PathBuf, bool)>,
+}
+
+use crate::browser::FileAction;
+impl Editor {
+    pub fn sidebar(&self) -> usize {
+        if self.explorer.panel.is_none() || self.cols < 10 {
+            return 0;
+        }
+        if self.explorer.collapsed {
+            return 1;
+        }
+        let w = if self.explorer.width == 0 {
+            30
+        } else {
+            self.explorer.width
+        };
+        w.max(12).min(self.cols.saturating_sub(8))
+    }
+    pub fn listed(&mut self, target: Target, path: PathBuf, entries: Vec<Entry>, reset: bool) {
+        let tree = if target == Target::Explorer {
+            &mut self.explorer.panel
+        } else {
+            &mut self.explorer.modal
+        };
+        if let Some(t) = tree
+            && !reset
+        {
+            t.merge(path, entries);
+        } else {
+            *tree = Some(Tree::new(path.clone(), target, entries));
+            if target == Target::Explorer {
+                self.status = format!(
+                    "Folder: {}",
+                    path.file_name().unwrap_or_default().to_string_lossy()
+                );
+                self.root = path;
+                self.explorer.focused = true;
+                self.explorer.collapsed = false;
+                self.ensure_visible();
+            }
+        }
+    }
+    pub(super) fn tree_dispatch(&mut self, key: &Key) -> Option<Vec<Effect>> {
+        let modal = self.explorer.modal.is_some();
+        if !modal {
+            if *key == Key::Ctrl('b') {
+                if self.explorer.panel.is_none() {
+                    return Some(vec![Effect::List(
+                        Target::Explorer,
+                        self.root.clone(),
+                        true,
+                    )]);
+                }
+                self.explorer.focused = !self.explorer.focused || self.explorer.collapsed;
+                self.explorer.collapsed = false;
+                self.ensure_visible();
+                return Some(vec![]);
+            }
+            if let Key::Mouse(m) = key {
+                if self.explorer.dragging {
+                    if !m.pressed {
+                        self.explorer.dragging = false
+                    } else if m.drag {
+                        self.explorer.width = (m.x + 1).clamp(12, self.cols.max(12));
+                        self.ensure_visible()
+                    }
+                    return Some(vec![]);
+                }
+                let l = self.layout();
+                if m.x < l.sidebar && (l.top..l.top + l.view.height).contains(&m.y) {
+                    return Some(self.panel_mouse(*m));
+                }
+                if m.pressed && !m.drag {
+                    self.explorer.focused = false
+                }
+                return None;
+            }
+            if !self.explorer.focused {
+                return None;
+            }
+            if matches!(key, Key::Ctrl('n') | Key::Nav(Nav::Insert, _)) {
+                return Some(self.file_action(FileAction::New));
+            }
+            if matches!(key, Key::Nav(Nav::Delete, _)) {
+                return Some(self.file_action(FileAction::Delete));
+            }
+            if matches!(key, Key::Function(2, _)) {
+                return Some(self.file_action(FileAction::Rename));
+            }
+            if let Key::Ctrl(c @ ('x' | 'c' | 'v')) = key {
+                return Some(self.file_action(match c {
+                    'x' => FileAction::Cut,
+                    'c' => FileAction::Copy,
+                    _ => FileAction::Paste,
+                }));
+            }
+            if let Key::Function(10, m) = key
+                && m.shift
+            {
+                self.tree_context(2, 2);
+                return Some(vec![]);
+            }
+            if matches!(
+                key,
+                Key::Ctrl(_) | Key::CtrlShift(_) | Key::Function(_, _) | Key::Alt(_) | Key::CtrlTab
+            ) {
+                return None;
+            }
+        }
+        if *key == Key::Esc {
+            if modal {
+                self.explorer.modal = None
+            } else {
+                self.explorer.focused = false
+            }
+            self.status.clear();
+            return Some(vec![]);
+        }
+        if modal && matches!(key, Key::Ctrl('l') | Key::Char('/' | '~') | Key::Paste(_)) {
+            let value = match key {
+                Key::Char(c) => c.to_string(),
+                Key::Paste(s) => s.clone(),
+                _ => String::new(),
+            };
+            self.explorer.modal = None;
+            let mut dialog = Dialog::new(Kind::Open, "Open File", "", &["Open", "Cancel"])
+                .field("Path:", &value);
+            dialog.fields[0].pristine = false;
+            self.dialog = Some(dialog);
+            return Some(vec![]);
+        }
+        let r = Tree::rect(self.rows, self.cols);
+        let h = if modal {
+            r.h.saturating_sub(4)
+        } else {
+            self.layout().view.height.saturating_sub(1)
+        }
+        .max(1);
+        let tree = if modal {
+            self.explorer.modal.as_mut()
+        } else {
+            self.explorer.panel.as_mut()
+        }?;
+        let target = tree.target;
+        match key {
+            Key::Nav(Nav::Up, _) => tree.step(-1, h),
+            Key::Nav(Nav::Down, _) => tree.step(1, h),
+            Key::Nav(Nav::PageUp, _) => tree.step(-(h as isize), h),
+            Key::Nav(Nav::PageDown, _) => tree.step(h as isize, h),
+            Key::Nav(Nav::Home, _) => tree.selected = 0,
+            Key::Nav(Nav::End, _) => tree.selected = tree.rows.len().saturating_sub(1),
+            Key::Char('.') => tree.toggle_hidden(),
+            Key::Char(c) => tree.type_ahead(*c),
+            Key::Mouse(m) if modal && m.pressed && !m.drag => {
+                if !r.contains(m.x, m.y) {
+                    self.explorer.modal = None;
+                    return Some(vec![]);
+                }
+                match m.button {
+                    Button::WheelDown => tree.step(3, h),
+                    Button::WheelUp => tree.step(-3, h),
+                    Button::Left if m.y >= r.y + 2 && m.y < r.y + 2 + h => {
+                        let i = tree.top + m.y - r.y - 2;
+                        if i < tree.rows.len() {
+                            tree.selected = i;
+                            return self.tree_dispatch(&Key::Enter);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Key::Nav(Nav::Left, _) | Key::Backspace => {
+                if modal && tree.node().is_none_or(|n| n.depth == 0 && !n.expanded) {
+                    if let Some(parent) = tree.root.parent() {
+                        return Some(vec![Effect::List(target, parent.into(), true)]);
+                    }
+                } else {
+                    tree.collapse()
+                }
+            }
+            Key::Nav(Nav::Right, _) | Key::Enter => {
+                let Some(node) = tree.node().cloned() else {
+                    return Some(vec![]);
+                };
+                let path = node.entry.path;
+                if node.parent {
+                    return Some(vec![Effect::List(target, path, true)]);
+                }
+                if !node.entry.dir {
+                    if *key == Key::Enter && target != Target::Folder {
+                        self.explorer.modal = None;
+                        return Some(vec![Effect::Open(path)]);
+                    }
+                } else if target == Target::Folder && *key == Key::Enter {
+                    self.explorer.modal = None;
+                    return Some(vec![Effect::List(Target::Explorer, path, true)]);
+                } else if node.expanded {
+                    if *key == Key::Enter {
+                        tree.collapse()
+                    } else if tree
+                        .rows
+                        .get(tree.selected + 1)
+                        .is_some_and(|n| n.depth > node.depth)
+                    {
+                        tree.step(1, h)
+                    }
+                } else if tree.expand(path.clone()) {
+                    return Some(vec![Effect::List(target, path, false)]);
+                } else {
+                    self.status = "Folder expansion limit reached".into()
+                }
+            }
+            _ => {}
+        }
+        tree.scroll(h);
+        Some(vec![])
+    }
+
+    fn panel_mouse(&mut self, m: Mouse) -> Vec<Effect> {
+        if !m.pressed || m.drag {
+            return vec![];
+        }
+        let l = self.layout();
+        if self.explorer.collapsed {
+            self.explorer.collapsed = false;
+            self.explorer.focused = true;
+            self.ensure_visible();
+            return vec![];
+        }
+        if m.x + 1 == l.sidebar {
+            self.explorer.dragging = true;
+            return vec![];
+        }
+        self.explorer.focused = true;
+        if m.y == l.top {
+            if m.x + 2 == l.sidebar {
+                return self.file_action(FileAction::CloseFolder);
+            }
+            if m.x + 4 >= l.sidebar {
+                self.explorer.collapsed = true;
+                self.explorer.focused = false;
+                self.ensure_visible()
+            }
+            return vec![];
+        }
+        let t = self.explorer.panel.as_mut().unwrap();
+        let h = l.view.height.saturating_sub(1).max(1);
+        if matches!(m.button, Button::WheelUp | Button::WheelDown) {
+            t.step(if m.button == Button::WheelDown { 3 } else { -3 }, h);
+            return vec![];
+        }
+        let i = t.top + m.y - l.top - 1;
+        if i < t.rows.len() {
+            t.selected = i;
+            if m.button == Button::Right {
+                self.tree_context(m.x, m.y)
+            } else if m.button == Button::Left {
+                return self.tree_dispatch(&Key::Enter).unwrap_or_default();
+            }
+        }
+        vec![]
+    }
+
+    fn tree_context(&mut self, x: usize, y: usize) {
+        use FileAction::*;
+        let Some(node) = self.explorer.panel.as_ref().and_then(Tree::node) else {
+            return;
+        };
+        let mut items = vec![];
+        let mut add = |label, hint, a| items.push(Item::new(label, hint, Action::File(a)));
+        add("&Open", "Enter", Open);
+        if self
+            .docs
+            .iter()
+            .any(|d| d.path.as_ref() == Some(&node.entry.path))
+        {
+            add("Reload from Disk", "", Reload)
+        }
+        if !node.entry.dir {
+            add("Cu&t", "Ctrl+X", Cut);
+            add("&Copy", "Ctrl+C", Copy);
+            add("D&uplicate", "", Duplicate);
+        }
+        if self.explorer.clip.is_some() {
+            add("&Paste", "Ctrl+V", Paste)
+        }
+        add("&New…", "Ins", New);
+        add("&Rename…", "F2", Rename);
+        add("&Delete…", "Del", Delete);
+        add("Copy Path", "", CopyPath);
+        add("Copy Relative Path", "", Relative);
+        self.menu = Some(Menu::popup(items, x, y));
+    }
+
+    pub(super) fn file_action(&mut self, action: FileAction) -> Vec<Effect> {
+        use FileAction::*;
+        if action == OpenFolder {
+            return vec![Effect::List(Target::Folder, self.root.clone(), true)];
+        }
+        if action == CloseFolder {
+            self.dialog = Some(Dialog::new(
+                Kind::CloseFolder,
+                "Close Folder",
+                "Close this folder in the explorer?",
+                &["Close", "Cancel"],
+            ));
+            return vec![];
+        }
+        let Some(tree) = self.explorer.panel.as_ref() else {
+            return vec![];
+        };
+        if action == New {
+            self.dialog = Some(
+                Dialog::new(
+                    Kind::NewPath(tree.directory()),
+                    "New File or Folder",
+                    "End the name with / for a folder.",
+                    &["Create", "Cancel"],
+                )
+                .field("Name:", ""),
+            );
+            return vec![];
+        }
+        let Some(node) = tree.node() else {
+            return vec![];
+        };
+        let name = node.entry.name();
+        let path = node.entry.path.clone();
+        match action {
+            Open => return self.tree_dispatch(&Key::Enter).unwrap_or_default(),
+            Reload => {
+                if let Some(i) = self
+                    .docs
+                    .iter()
+                    .position(|d| d.path.as_ref() == Some(&path))
+                {
+                    self.switch(i);
+                    return self.action(Action::Revert);
+                }
+            }
+            Rename => {
+                self.dialog = Some(
+                    Dialog::new(Kind::RenamePath(path), "Rename", "", &["Rename", "Cancel"])
+                        .field("Name:", &name),
+                )
+            }
+            Delete => {
+                let mut d = Dialog::new(
+                    Kind::DeletePath(path),
+                    "Delete",
+                    &format!("Delete {name}? This cannot be undone."),
+                    &["Delete", "Cancel"],
+                );
+                d.focus = 1;
+                self.dialog = Some(d)
+            }
+            Duplicate => return vec![Effect::FileOp(Operation::Duplicate(path))],
+            CopyPath | Relative => {
+                let p = if action == Relative {
+                    path.strip_prefix(&tree.root).unwrap_or(&path)
+                } else {
+                    &path
+                };
+                self.clipboard = p.to_string_lossy().into_owned();
+                self.status = "Copied path".into();
+                return vec![Effect::Copy];
+            }
+            Copy | Cut if !node.entry.dir => {
+                self.explorer.clip = Some((path, action == Cut));
+                self.status = if action == Cut {
+                    "Cut file"
+                } else {
+                    "Copied file"
+                }
+                .into()
+            }
+            Paste => {
+                if let Some((src, moving)) = self.explorer.clip.take() {
+                    let dir = tree.directory();
+                    let Some(filename) = src.file_name() else {
+                        return vec![];
+                    };
+                    let dest = dir.join(filename);
+                    if moving {
+                        return vec![Effect::FileOp(Operation::Move(src, dest))];
+                    }
+                    self.explorer.clip = Some((src.clone(), false));
+                    return vec![Effect::FileOp(if src == dest {
+                        Operation::Duplicate(src)
+                    } else {
+                        Operation::Copy(src, dest)
+                    })];
+                }
+            }
+            _ => {}
+        }
+        vec![]
+    }
+
+    pub(super) fn file_prompt(&mut self, mut d: Dialog) -> Vec<Effect> {
+        let name = d.value(0);
+        let folder = name.ends_with('/');
+        let name = name.strip_suffix('/').unwrap_or(name);
+        let p = Path::new(name);
+        if p.file_name() != Some(name.as_ref())
+            || name.is_empty()
+            || name.contains(['\0', '\n', '\r'])
+        {
+            d.note = "Enter a single file or folder name".into();
+            self.dialog = Some(d);
+            return vec![];
+        }
+        let op = match &d.kind {
+            Kind::NewPath(parent) => Operation::New(parent.join(name), folder),
+            Kind::RenamePath(path) => Operation::Rename(path.clone(), path.with_file_name(name)),
+            _ => return vec![],
+        };
+        vec![Effect::FileOp(op)]
+    }
+}
+
+impl Editor {
+    pub fn file_op_done(&mut self, op: Operation, path: PathBuf) -> Vec<Effect> {
+        let mut refresh = vec![];
+        let mut add_dir = |p: &Path| {
+            if let Some(parent) = p.parent() {
+                let list = Effect::List(Target::Explorer, parent.into(), false);
+                if !refresh.contains(&list) {
+                    refresh.push(list)
+                }
+            }
+        };
+        match op {
+            Operation::Move(old, _) | Operation::Rename(old, _) => {
+                add_dir(&old);
+                let update = |p: &mut PathBuf| {
+                    if let Ok(relative) = p.strip_prefix(&old) {
+                        *p = if relative.as_os_str().is_empty() {
+                            path.clone()
+                        } else {
+                            path.join(relative)
+                        };
+                    }
+                };
+                for d in &mut self.docs {
+                    if let Some(p) = &mut d.path {
+                        update(p)
+                    }
+                }
+                for p in &mut self.recents {
+                    update(p)
+                }
+            }
+            Operation::Delete(_) => {
+                self.recents.retain(|p| p != &path);
+                for d in &mut self.docs {
+                    if d.path.as_ref() == Some(&path) {
+                        d.stamp = None;
+                    }
+                }
+            }
+            _ => {}
+        }
+        add_dir(&path);
+        self.status = format!("Updated {}", path.display());
+        refresh
+    }
+}

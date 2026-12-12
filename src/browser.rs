@@ -1,0 +1,277 @@
+//! Path-anchored tree shared by the modal file browser and the explorer.
+//! Only expanded directories are loaded. Refresh replaces a single listing
+//! and retains the cached children of surviving subdirectories.
+use crate::dialog::Rect;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::{Path, PathBuf},
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Target {
+    Explorer,
+    Open,
+    Folder,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entry {
+    pub path: PathBuf,
+    pub dir: bool,
+}
+
+impl Entry {
+    pub fn name(&self) -> String {
+        self.path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned()
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Node {
+    pub entry: Entry,
+    pub depth: usize,
+    pub expanded: bool,
+    pub parent: bool,
+}
+
+#[derive(Debug)]
+pub struct Tree {
+    pub root: PathBuf,
+    pub target: Target,
+    pub rows: Vec<Node>,
+    pub selected: usize,
+    pub top: usize,
+    pub hidden: bool,
+    pub expanded: BTreeSet<PathBuf>,
+    listings: BTreeMap<PathBuf, Vec<Entry>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Operation {
+    New(PathBuf, bool),
+    Rename(PathBuf, PathBuf),
+    Delete(PathBuf),
+    Duplicate(PathBuf),
+    Copy(PathBuf, PathBuf),
+    Move(PathBuf, PathBuf),
+}
+
+impl Tree {
+    pub fn new(root: PathBuf, target: Target, entries: Vec<Entry>) -> Self {
+        let mut t = Self {
+            root: root.clone(),
+            target,
+            rows: Vec::new(),
+            selected: 0,
+            top: 0,
+            hidden: false,
+            expanded: BTreeSet::new(),
+            listings: BTreeMap::new(),
+        };
+        t.merge(root, entries);
+        t
+    }
+    pub fn node(&self) -> Option<&Node> {
+        self.rows.get(self.selected)
+    }
+    pub fn directory(&self) -> PathBuf {
+        match self.node() {
+            Some(row) if row.entry.dir && !row.parent => row.entry.path.clone(),
+            Some(row) if !row.parent => row.entry.path.parent().unwrap_or(&self.root).to_path_buf(),
+            _ => self.root.clone(),
+        }
+    }
+    pub fn reveal(&mut self, path: &Path) {
+        if let Some(i) = self.rows.iter().position(|row| row.entry.path == path) {
+            self.selected = i
+        }
+    }
+    pub fn merge(&mut self, path: PathBuf, mut entries: Vec<Entry>) {
+        let old = self.node().map(|n| n.entry.path.clone());
+        entries.sort_by_cached_key(|e| (!e.dir, e.name().to_lowercase()));
+        let dirs: BTreeSet<_> = entries
+            .iter()
+            .filter(|e| e.dir)
+            .map(|e| e.path.as_path())
+            .collect();
+        let survives = |p: &Path| {
+            p.strip_prefix(&path)
+                .ok()
+                .and_then(|s| s.components().next())
+                .is_none_or(|c| dirs.contains(path.join(c).as_path()))
+        };
+        self.listings.retain(|p, _| survives(p));
+        self.expanded.retain(|p| survives(p));
+        self.listings.insert(path, entries);
+        self.rebuild(old.as_deref());
+    }
+    pub fn collapse(&mut self) {
+        let Some(row) = self.node() else { return };
+        let path = row.entry.path.clone();
+        if row.expanded {
+            self.expanded.retain(|p| !p.starts_with(&path));
+            self.listings.retain(|p, _| !p.starts_with(&path));
+            self.rebuild(Some(&path));
+        } else if let Some(p) = path.parent() {
+            self.reveal(p)
+        }
+    }
+    pub fn expand(&mut self, path: PathBuf) -> bool {
+        if self.expanded.len() >= 256
+            || self.listings.values().map(Vec::len).sum::<usize>() >= 50_000
+        {
+            return false;
+        }
+        self.expanded.insert(path);
+        true
+    }
+    pub fn toggle_hidden(&mut self) {
+        let selected = self.node().map(|n| n.entry.path.clone());
+        self.hidden = !self.hidden;
+        self.rebuild(selected.as_deref());
+    }
+    fn rebuild(&mut self, selected: Option<&Path>) {
+        self.rows.clear();
+        if self.target != Target::Explorer
+            && let Some(p) = self.root.parent()
+        {
+            self.rows.push(Node {
+                entry: Entry {
+                    path: p.into(),
+                    dir: true,
+                },
+                depth: 0,
+                expanded: false,
+                parent: true,
+            })
+        }
+        fn append(t: &Tree, rows: &mut Vec<Node>, dir: &Path, depth: usize) {
+            let Some(items) = t.listings.get(dir) else {
+                return;
+            };
+            if depth >= 64 {
+                return;
+            }
+            for item in items {
+                if rows.len() >= 50_000 {
+                    break;
+                }
+                if !t.hidden
+                    && item
+                        .path
+                        .file_name()
+                        .is_some_and(|s| s.as_encoded_bytes().starts_with(b"."))
+                {
+                    continue;
+                }
+                let expanded = item.dir && t.expanded.contains(&item.path);
+                rows.push(Node {
+                    entry: item.clone(),
+                    depth,
+                    expanded,
+                    parent: false,
+                });
+                if expanded {
+                    append(t, rows, &item.path, depth + 1)
+                }
+            }
+        }
+        let mut rows = std::mem::take(&mut self.rows);
+        append(self, &mut rows, &self.root, 0);
+        self.rows = rows;
+        if let Some(path) = selected {
+            self.reveal(path)
+        }
+        self.selected = self.selected.min(self.rows.len().saturating_sub(1));
+        self.top = self.top.min(self.selected);
+    }
+    pub fn step(&mut self, delta: isize, h: usize) {
+        self.selected = self
+            .selected
+            .saturating_add_signed(delta)
+            .min(self.rows.len().saturating_sub(1));
+        self.scroll(h);
+    }
+    pub fn scroll(&mut self, h: usize) {
+        self.top = self
+            .top
+            .clamp((self.selected + 1).saturating_sub(h.max(1)), self.selected)
+            .min(self.rows.len().saturating_sub(h));
+    }
+    pub fn type_ahead(&mut self, c: char) {
+        let n = self.rows.len();
+        for offset in 1..=n {
+            let i = (self.selected + offset) % n;
+            if self.rows[i]
+                .entry
+                .name()
+                .to_lowercase()
+                .starts_with(&c.to_lowercase().to_string())
+            {
+                self.selected = i;
+                break;
+            }
+        }
+    }
+    pub fn rect(rows: usize, cols: usize) -> Rect {
+        Rect::centered(
+            rows,
+            cols,
+            rows.saturating_sub(2).clamp(6, 32),
+            cols.saturating_sub(4).clamp(12, 80),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn entry(path: &str, dir: bool) -> Entry {
+        Entry {
+            path: path.into(),
+            dir,
+        }
+    }
+    #[test]
+    fn refresh_keeps_expansion_and_selection() {
+        let mut t = Tree::new(
+            "/w".into(),
+            Target::Explorer,
+            vec![entry("/w/file", false), entry("/w/sub", true)],
+        );
+        assert_eq!(t.node().unwrap().entry.name(), "sub");
+        t.expand("/w/sub".into());
+        t.merge("/w/sub".into(), vec![entry("/w/sub/x", false)]);
+        t.step(1, 10);
+        t.merge(
+            "/w".into(),
+            vec![entry("/w/a", true), entry("/w/sub", true)],
+        );
+        assert_eq!(t.selected, 2);
+        assert_eq!(t.node().unwrap().entry.name(), "x");
+        t.merge("/w".into(), vec![entry("/w/a", true)]);
+        assert_eq!(t.rows.len(), 1);
+        assert_eq!(t.listings.len(), 1);
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileAction {
+    Open,
+    OpenFolder,
+    CloseFolder,
+    New,
+    Rename,
+    Delete,
+    Duplicate,
+    Copy,
+    Cut,
+    Paste,
+    CopyPath,
+    Relative,
+    Reload,
+}
