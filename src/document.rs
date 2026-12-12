@@ -1,0 +1,627 @@
+//! Everything that belongs to one open text document, including its viewport.
+use crate::{
+    buffer::{Buffer, Pos},
+    config::Config,
+    input::{Mods, Nav},
+    width,
+};
+use std::{
+    collections::{BTreeSet, VecDeque},
+    path::PathBuf,
+    time::SystemTime,
+};
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Eol {
+    #[default]
+    Lf,
+    CrLf,
+    Cr,
+}
+
+impl Eol {
+    pub fn detect(text: &str) -> Self {
+        if text.contains("\r\n") {
+            Self::CrLf
+        } else if text.contains('\r') {
+            Self::Cr
+        } else {
+            Self::Lf
+        }
+    }
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Lf => "\n",
+            Self::CrLf => "\r\n",
+            Self::Cr => "\r",
+        }
+    }
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Lf => "LF",
+            Self::CrLf => "CRLF",
+            Self::Cr => "CR",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Format {
+    pub eol: Eol,
+    pub bom: bool,
+    pub final_newline: bool,
+}
+
+impl Default for Format {
+    fn default() -> Self {
+        Self {
+            eol: Eol::Lf,
+            bom: false,
+            final_newline: true,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Stamp {
+    pub modified: SystemTime,
+    pub len: u64,
+}
+
+#[derive(Clone)]
+struct Snapshot {
+    buffer: Buffer,
+    cursor: Pos,
+    anchor: Option<Pos>,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Edit {
+    #[default]
+    None,
+    Type,
+    Delete,
+    MoveLine,
+    Other,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Row {
+    pub line: usize,
+    pub segment: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Viewport {
+    pub width: usize,
+    pub height: usize,
+    pub tab: usize,
+    pub wrap: bool,
+}
+
+pub struct Document {
+    pub path: Option<PathBuf>,
+    pub stamp: Option<Stamp>,
+    pub buffer: Buffer,
+    pub cursor: Pos,
+    pub anchor: Option<Pos>,
+    pub desired: usize,
+    pub top: Row,
+    pub left: usize,
+    pub readonly: bool,
+    pub overwrite: bool,
+    pub format: Format,
+    pub bookmarks: BTreeSet<usize>,
+    pub revision: u64,
+    saved: Buffer,
+    saved_format: Format,
+    undo: VecDeque<Snapshot>,
+    redo: VecDeque<Snapshot>,
+    last: Edit,
+}
+
+impl Default for Document {
+    fn default() -> Self {
+        Self::new(Buffer::default(), Format::default())
+    }
+}
+
+const UNDO_LIMIT: usize = 1000;
+fn push(history: &mut VecDeque<Snapshot>, s: Snapshot) {
+    if history.len() >= UNDO_LIMIT {
+        history.pop_front();
+    }
+    history.push_back(s);
+}
+
+impl Document {
+    pub fn new(buffer: Buffer, format: Format) -> Self {
+        Self {
+            path: None,
+            stamp: None,
+            saved: buffer.clone(),
+            buffer,
+            cursor: Pos::ZERO,
+            anchor: None,
+            desired: 0,
+            top: Row::default(),
+            left: 0,
+            readonly: false,
+            overwrite: false,
+            format,
+            saved_format: format,
+            undo: VecDeque::new(),
+            redo: VecDeque::new(),
+            last: Edit::None,
+            bookmarks: BTreeSet::new(),
+            revision: 0,
+        }
+    }
+    pub fn name(&self) -> String {
+        self.path
+            .as_ref()
+            .and_then(|p| p.file_name())
+            .map_or_else(|| "Untitled".into(), |s| s.to_string_lossy().into_owned())
+    }
+    pub fn modified(&self) -> bool {
+        self.format != self.saved_format || self.buffer != self.saved
+    }
+    pub fn mark_saved(&mut self) {
+        self.saved = self.buffer.clone();
+        self.saved_format = self.format;
+        self.last = Edit::None;
+    }
+    pub fn history_depths(&self) -> (usize, usize) {
+        (self.undo.len(), self.redo.len())
+    }
+    fn snapshot(&self) -> Snapshot {
+        Snapshot {
+            buffer: self.buffer.clone(),
+            cursor: self.cursor,
+            anchor: self.anchor,
+        }
+    }
+    pub fn begin(&mut self, kind: Edit) {
+        if kind != self.last || !matches!(kind, Edit::Type | Edit::Delete | Edit::MoveLine) {
+            let s = self.snapshot();
+            push(&mut self.undo, s);
+        }
+        self.redo.clear();
+        self.last = kind;
+        self.revision += 1;
+    }
+    pub fn undo(&mut self, redo: bool) -> bool {
+        let change = if redo {
+            self.redo.pop_back()
+        } else {
+            self.undo.pop_back()
+        };
+        let Some(s) = change else { return false };
+        let now = self.snapshot();
+        push(if redo { &mut self.undo } else { &mut self.redo }, now);
+        self.buffer = s.buffer;
+        self.cursor = self.buffer.clamp(s.cursor);
+        self.anchor = s.anchor;
+        self.last = Edit::None;
+        self.revision += 1;
+        true
+    }
+    pub fn selection(&self) -> Option<(Pos, Pos)> {
+        let a = self.anchor?;
+        let b = self.cursor;
+        (a != b).then_some((a.min(b), a.max(b)))
+    }
+    pub fn select(&mut self, start: Pos, end: Pos) {
+        self.anchor = Some(self.buffer.clamp(start));
+        self.cursor = self.buffer.clamp(end);
+        self.last = Edit::None;
+    }
+    pub fn select_all(&mut self) {
+        self.select(Pos::ZERO, self.buffer.end())
+    }
+    pub fn clipboard_text(&self) -> String {
+        if let Some((a, b)) = self.selection() {
+            self.buffer.range(a, b).into_owned()
+        } else {
+            format!("{}\n", self.buffer.line(self.cursor.line))
+        }
+    }
+    pub fn move_to(&mut self, p: Pos, extend: bool) {
+        let old = self.cursor;
+        self.cursor = self.buffer.clamp(p);
+        let anchor = self.anchor.unwrap_or(old);
+        self.anchor = (extend && anchor != self.cursor).then_some(anchor);
+        self.last = Edit::None;
+    }
+    pub fn display(&self, p: Pos, tab: usize) -> usize {
+        self.buffer
+            .chars_from(Pos::start(p.line))
+            .take(p.col)
+            .fold(0, |d, c| d + width::advance(tab, d, c))
+    }
+    pub fn column(&self, line: usize, target: usize, tab: usize) -> usize {
+        let mut d = 0;
+        self.buffer
+            .chars_from(Pos::start(line))
+            .take_while(|&c| {
+                d += width::advance(tab, d, c);
+                d <= target
+            })
+            .count()
+    }
+    pub fn segments(&self, line: usize, v: Viewport) -> Vec<(usize, usize)> {
+        width::wrap(&self.buffer.line(line), v.width, v.tab)
+    }
+    pub fn row_at(&self, p: Pos, v: Viewport) -> Row {
+        let segment = if v.wrap {
+            let segs = self.segments(p.line, v);
+            segs.partition_point(|&(_, end)| end <= p.col)
+                .min(segs.len() - 1)
+        } else {
+            0
+        };
+        Row {
+            line: p.line,
+            segment,
+        }
+    }
+    pub fn row_bounds(&self, r: Row, v: Viewport) -> (usize, usize) {
+        if !v.wrap {
+            return (0, self.buffer.len(r.line));
+        }
+        let segs = self.segments(r.line, v);
+        segs[r.segment.min(segs.len() - 1)]
+    }
+    pub fn step_row(&self, r: Row, delta: isize, v: Viewport) -> Row {
+        if !v.wrap {
+            return Row {
+                line: r
+                    .line
+                    .saturating_add_signed(delta)
+                    .min(self.buffer.lines() - 1),
+                segment: 0,
+            };
+        }
+        let mut row = r;
+        for _ in 0..delta.unsigned_abs() {
+            if delta < 0 {
+                if row.segment > 0 {
+                    row.segment -= 1
+                } else if row.line > 0 {
+                    row.line -= 1;
+                    row.segment = self.segments(row.line, v).len() - 1
+                } else {
+                    break;
+                }
+            } else if row.segment + 1 < self.segments(row.line, v).len() {
+                row.segment += 1
+            } else if row.line + 1 < self.buffer.lines() {
+                row.line += 1;
+                row.segment = 0
+            } else {
+                break;
+            }
+        }
+        row
+    }
+    pub fn row_x(&self, r: Row, v: Viewport) -> usize {
+        if !v.wrap {
+            return self.left;
+        }
+        self.display(Pos::new(r.line, self.row_bounds(r, v).0), v.tab)
+    }
+    pub fn pos_in_row(&self, r: Row, x: usize, v: Viewport) -> Pos {
+        let (a, b) = self.row_bounds(r, v);
+        let col = self.column(r.line, x + self.row_x(r, v), v.tab).clamp(a, b);
+        Pos::new(r.line, col)
+    }
+    pub fn update_desired(&mut self, v: Viewport) {
+        let x = self.display(self.cursor, v.tab);
+        self.desired = if v.wrap {
+            x.saturating_sub(self.row_x(self.row_at(self.cursor, v), v))
+        } else {
+            x
+        };
+    }
+    pub fn ensure_visible(&mut self, v: Viewport) {
+        if !v.wrap {
+            self.top.segment = 0;
+            self.top.line = self.top.line.clamp(
+                (self.cursor.line + 1).saturating_sub(v.height),
+                self.cursor.line,
+            );
+            let display = self.display(self.cursor, v.tab);
+            self.left = self
+                .left
+                .clamp((display + 1).saturating_sub(v.width), display);
+        } else {
+            self.left = 0;
+            let row = self.row_at(self.cursor, v);
+            if self.top >= row {
+                self.top = row
+            } else {
+                self.top.segment = self
+                    .top
+                    .segment
+                    .min(self.segments(self.top.line, v).len() - 1);
+                if self.top.line + v.height <= row.line
+                    || self.step_row(self.top, v.height as isize - 1, v) < row
+                {
+                    self.top = self.step_row(row, 1 - v.height as isize, v);
+                }
+            }
+        }
+    }
+    pub fn scroll(&mut self, delta: isize, v: Viewport) {
+        self.top = self.step_row(self.top, delta, v);
+        let row = self.row_at(self.cursor, v);
+        let bottom = self.step_row(self.top, v.height as isize - 1, v);
+        if row < self.top || row > bottom {
+            let r = row.clamp(self.top, bottom);
+            let (a, b) = self.row_bounds(r, v);
+            self.cursor = Pos::new(r.line, self.cursor.col.clamp(a, b));
+        }
+    }
+    pub fn navigate(&mut self, key: Nav, m: Mods, v: Viewport) {
+        use Nav::*;
+        let p = self.cursor;
+        let dest = match key {
+            Left if m.ctrl => self.buffer.word_left(p),
+            Right if m.ctrl => self.buffer.word_right(p),
+            Left => self.buffer.left(p),
+            Right => self.buffer.right(p),
+            Home if m.ctrl => Pos::ZERO,
+            End if m.ctrl => self.buffer.end(),
+            Home => {
+                let indent = self
+                    .buffer
+                    .chars_from(Pos::start(p.line))
+                    .take_while(|c| c.is_whitespace())
+                    .count();
+                Pos::new(p.line, if p.col == indent { 0 } else { indent })
+            }
+            End => self.buffer.eol(p.line),
+            Up | Down | PageUp | PageDown => {
+                let n = if matches!(key, PageUp | PageDown) {
+                    v.height.saturating_sub(1).max(1)
+                } else {
+                    1
+                } as isize;
+                let delta = if matches!(key, Up | PageUp) { -n } else { n };
+                if m.ctrl {
+                    self.scroll(delta, v);
+                    return;
+                }
+                let row = self.step_row(self.row_at(p, v), delta, v);
+                let dest = if v.wrap {
+                    self.pos_in_row(row, self.desired, v)
+                } else {
+                    Pos::new(row.line, self.column(row.line, self.desired, v.tab))
+                };
+                self.move_to(dest, m.shift);
+                return;
+            }
+            _ => return,
+        };
+        self.move_to(dest, m.shift);
+        self.update_desired(v);
+    }
+    pub fn insert(&mut self, s: &str, kind: Edit) {
+        let selection = self.selection();
+        let (a, b) = selection.unwrap_or((self.cursor, self.cursor));
+        let overwrite = kind == Edit::Type
+            && self.overwrite
+            && selection.is_none()
+            && b.col < self.buffer.len(b.line);
+        self.begin(if selection.is_some() {
+            Edit::Other
+        } else {
+            kind
+        });
+        let end = if overwrite { self.buffer.right(b) } else { b };
+        self.cursor = self.buffer.replace(a, end, s);
+        self.anchor = None;
+    }
+    pub fn newline(&mut self, auto: bool) {
+        let mut text = String::from("\n");
+        if auto {
+            let (a, b) = self.selection().unwrap_or((self.cursor, self.cursor));
+            let prefix = self.buffer.chars_from(Pos::start(a.line)).take(a.col);
+            text.extend(
+                prefix
+                    .chain(self.buffer.chars_from(b))
+                    .take_while(|c| c.is_whitespace()),
+            );
+        }
+        self.insert(&text, Edit::Other)
+    }
+    pub fn delete(&mut self, left: bool, word: bool) {
+        let selection = self.selection();
+        let p = self.cursor;
+        let (a, b) = selection.unwrap_or_else(|| {
+            let dest = match (left, word) {
+                (true, true) => self.buffer.word_left(p),
+                (false, true) => self.buffer.word_right(p),
+                (true, false) => self.buffer.left(p),
+                (false, false) => self.buffer.right(p),
+            };
+            (dest, p)
+        });
+        self.begin(if selection.is_some() || word {
+            Edit::Other
+        } else {
+            Edit::Delete
+        });
+        self.cursor = self.buffer.replace(a, b, "");
+        self.anchor = None;
+    }
+    pub fn tab(&mut self, outdent: bool, cfg: &Config) {
+        let tw = cfg.tab_width;
+        if !outdent && self.selection().is_none() {
+            if cfg.spaces {
+                let n = tw - self.display(self.cursor, tw) % tw;
+                for _ in 0..n {
+                    self.insert(" ", Edit::Type)
+                }
+            } else {
+                self.insert("\t", Edit::Type)
+            }
+            return;
+        }
+        let (a, b) = self.selection().unwrap_or((self.cursor, self.cursor));
+        let pad = if cfg.spaces {
+            " ".repeat(tw)
+        } else {
+            "\t".into()
+        };
+        self.begin(Edit::Other);
+        for line in a.line..=b.line {
+            let start = Pos::start(line);
+            if outdent {
+                let n = match self.buffer.chars_from(start).next() {
+                    Some('\t') => 1,
+                    _ => self
+                        .buffer
+                        .chars_from(start)
+                        .take(tw)
+                        .take_while(|&c| c == ' ')
+                        .count(),
+                };
+                self.buffer.replace(start, Pos::new(line, n), "");
+            } else {
+                self.buffer.replace(start, start, &pad);
+            }
+        }
+        let adjust = |p: Pos| {
+            if outdent {
+                self.buffer.clamp(p)
+            } else {
+                Pos::new(p.line, p.col + pad.len())
+            }
+        };
+        self.anchor = self.anchor.map(adjust);
+        self.cursor = adjust(self.cursor);
+    }
+}
+
+impl Document {
+    pub fn line_span(&self) -> (usize, usize) {
+        let (a, b) = self.selection().unwrap_or((self.cursor, self.cursor));
+        (a.line, b.line - usize::from(b.col == 0 && b.line > a.line))
+    }
+    fn shift_positions(&mut self, delta: isize) {
+        let shift = |p: Pos| {
+            self.buffer
+                .clamp(Pos::new(p.line.saturating_add_signed(delta), p.col))
+        };
+        self.anchor = self.anchor.map(shift);
+        self.cursor = shift(self.cursor);
+    }
+    pub fn duplicate(&mut self, down: bool) {
+        let (a, b) = self.line_span();
+        let end = self.buffer.eol(b);
+        let block = format!("\n{}", self.buffer.range(Pos::start(a), end));
+        self.begin(Edit::Other);
+        self.buffer.replace(end, end, &block);
+        if down {
+            self.shift_positions((1 + b - a) as isize)
+        }
+    }
+    pub fn move_lines(&mut self, down: bool) {
+        let (a, b) = self.line_span();
+        if (!down && a == 0) || (down && b + 1 >= self.buffer.lines()) {
+            return;
+        }
+        self.begin(Edit::MoveLine);
+        if down {
+            let s = format!("{}\n", self.buffer.line(b + 1));
+            self.buffer
+                .replace(self.buffer.eol(b), self.buffer.eol(b + 1), "");
+            let p = Pos::start(a);
+            self.buffer.replace(p, p, &s);
+            self.shift_positions(1)
+        } else {
+            let s = format!("\n{}", self.buffer.line(a - 1));
+            self.buffer.replace(Pos::start(a - 1), Pos::start(a), "");
+            let p = self.buffer.eol(b - 1);
+            self.buffer.replace(p, p, &s);
+            self.shift_positions(-1)
+        }
+    }
+    pub fn delete_lines(&mut self) {
+        let (a, b) = self.line_span();
+        self.begin(Edit::Other);
+        if b + 1 < self.buffer.lines() {
+            self.buffer.replace(Pos::start(a), Pos::start(b + 1), "");
+        } else {
+            let start = if a > 0 {
+                self.buffer.eol(a - 1)
+            } else {
+                Pos::ZERO
+            };
+            self.buffer.replace(start, self.buffer.end(), "");
+        }
+        self.cursor = self.buffer.clamp(Pos::new(a, self.cursor.col));
+        self.anchor = None;
+    }
+    pub fn cut(&mut self) {
+        if self.selection().is_some() {
+            self.delete(true, false);
+            return;
+        }
+        let l = self.cursor.line;
+        self.begin(Edit::Other);
+        let (a, b) = self.buffer.line_range(Pos::start(l));
+        self.cursor = self.buffer.replace(a, b, "");
+        self.anchor = None;
+    }
+    pub fn join_lines(&mut self) {
+        let (a, b) = self.line_span();
+        if a + 1 >= self.buffer.lines() {
+            return;
+        }
+        let end = b.max(a + 1);
+        let mut text = self.buffer.line(a).into_owned();
+        let mut seam = 0;
+        for i in a + 1..=end {
+            text.truncate(text.trim_end().len());
+            let line = self.buffer.line(i);
+            let rhs = line.trim_start();
+            if !text.is_empty() && !rhs.is_empty() {
+                text.push(' ')
+            }
+            seam = text.len();
+            text.push_str(rhs);
+        }
+        self.begin(Edit::Other);
+        self.buffer
+            .replace(Pos::start(a), self.buffer.eol(end), &text);
+        self.cursor = Pos::new(a, text[..seam].chars().count());
+        self.anchor = None;
+    }
+
+    pub fn fixup(&mut self, cfg: &Config) {
+        if cfg.final_newline {
+            self.format.final_newline = true
+        }
+        if !cfg.trim {
+            return;
+        }
+        let mut changed = false;
+        for line in 0..self.buffer.lines() {
+            let s = self.buffer.line(line);
+            let trimmed = s.trim_end();
+            if trimmed.len() < s.len() {
+                let col = trimmed.chars().count();
+                if !changed {
+                    self.begin(Edit::Other);
+                    changed = true;
+                }
+                self.buffer
+                    .replace(Pos::new(line, col), self.buffer.eol(line), "");
+            }
+        }
+        self.cursor = self.buffer.clamp(self.cursor);
+        self.anchor = self.anchor.map(|p| self.buffer.clamp(p));
+    }
+}

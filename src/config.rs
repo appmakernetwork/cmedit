@@ -1,0 +1,99 @@
+//! User preferences. Parsing does not touch the filesystem.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Config {
+    pub tab_width: usize,
+    pub spaces: bool,
+    pub auto_indent: bool,
+    pub wrap: bool,
+    pub numbers: bool,
+    pub whitespace: bool,
+    pub vertical_bar: bool,
+    pub horizontal_bar: bool,
+    pub trim: bool,
+    pub final_newline: bool,
+    pub readonly: bool,
+    pub auto_reload: bool,
+    pub theme: String,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            tab_width: 4,
+            spaces: false,
+            auto_indent: true,
+            wrap: false,
+            numbers: false,
+            whitespace: false,
+            vertical_bar: true,
+            horizontal_bar: true,
+            trim: false,
+            final_newline: false,
+            readonly: false,
+            auto_reload: true,
+            theme: "auto".into(),
+        }
+    }
+}
+
+impl Config {
+    pub fn set(&mut self, name: &str, value: &str) -> Result<(), String> {
+        let value = value.trim().to_ascii_lowercase();
+        let err = || format!("Invalid {name} value '{value}'");
+        let boolean = || match value.as_str() {
+            "1" | "on" | "yes" | "true" => Ok(true),
+            "0" | "off" | "no" | "false" => Ok(false),
+            _ => Err(err()),
+        };
+        match name.trim() {
+            "tab-width" => {
+                self.tab_width = value
+                    .parse()
+                    .ok()
+                    .filter(|n| (1..=16).contains(n))
+                    .ok_or_else(err)?
+            }
+            "indent" => {
+                self.spaces = match value.as_str() {
+                    "tabs" => false,
+                    "spaces" => true,
+                    _ => return Err(err()),
+                }
+            }
+            "auto-indent" => self.auto_indent = boolean()?,
+            "word-wrap" => self.wrap = boolean()?,
+            "line-numbers" => self.numbers = boolean()?,
+            "whitespace" => self.whitespace = boolean()?,
+            "scrollbar-vertical" => self.vertical_bar = boolean()?,
+            "scrollbar-horizontal" => self.horizontal_bar = boolean()?,
+            "trim-trailing-whitespace" => self.trim = boolean()?,
+            "final-newline" => self.final_newline = boolean()?,
+            "auto-reload" => self.auto_reload = boolean()?,
+            "theme" => match value.as_str() {
+                "auto" | "light-terminal" | "dark-terminal" | "midnight" | "graphite"
+                | "flashbang" | "cherry-blossom" => self.theme = value,
+                _ => return Err(err()),
+            },
+            _ => return Err(format!("Unknown option '{name}'")),
+        }
+        Ok(())
+    }
+
+    pub fn apply(&mut self, text: &str) -> Vec<String> {
+        let mut errors = Vec::new();
+        for (i, line) in text.lines().enumerate() {
+            let line = line.split('#').next().unwrap().trim();
+            if line.is_empty() {
+                continue;
+            }
+            let result = match line.split_once('=') {
+                Some((k, v)) => self.set(k, v),
+                None => Err("Expected key = value".into()),
+            };
+            if let Err(e) = result {
+                errors.push(format!("Line {}: {e}", i + 1))
+            }
+        }
+        errors
+    }
+}

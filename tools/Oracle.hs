@@ -23,7 +23,7 @@ parse bytes = do
   nextKey (ByteSource pop (const pop) chunk (\s -> modifyIORef' ref (s <>)))
 
 initial :: Editor
-initial = newEditor (120,40) defaultConfig
+initial = newEditor (40,120) defaultConfig
 
 step :: Editor -> String -> IO Editor
 step _ "" = pure initial

@@ -45,3 +45,7 @@ oracle:
 		-XLambdaCase -XOverloadedStrings -XBangPatterns -XTupleSections \
 		-XScopedTypeVariables -XMultiWayIf -XRecordWildCards -XNamedFieldPuns \
 		tools/Oracle.hs $(REFERENCE)/cbits/cmedit_term.c $(REFERENCE)/cbits/cmedit_gui.c -lrt
+
+parity: oracle
+	$(CARGO) build --release --example trace
+	python3 tools/parity.py
