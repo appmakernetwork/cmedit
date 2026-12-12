@@ -1,4 +1,5 @@
 //! Pure composition, shared geometry, and differential terminal output.
+mod graphics;
 mod highlight;
 mod image;
 mod pager;
@@ -35,7 +36,9 @@ fn draw_cached(e: &Editor, s: &mut Screen, cache: &mut Highlight) {
         search::draw(e, l, s)
     } else if let Some(img) = &e.doc().image {
         *cache = Highlight::default();
-        image::draw(s, l, img);
+        if graphics::Placement::active(e).is_none() {
+            image::draw(s, l, img);
+        }
     } else if let Some(r) = &e.doc().reader
         && r.thumbnail
         && let Some(preview) = r.previews.get(r.current)
@@ -329,7 +332,7 @@ fn chrome(e: &Editor, l: Layout, s: &mut Screen) {
         s.clip(status_y, start, room, &e.status, Style::Notice);
     }
     s.string(status_y, rx, &right, Style::Status);
-    for (x, key, label) in hint_positions() {
+    for (x, key, label) in hint_positions(e) {
         s.string(l.rows - 1, x, key, Style::Key);
         s.string(l.rows - 1, x + key.len() + 1, label, Style::Hint);
     }
@@ -418,16 +421,44 @@ pub struct Renderer {
     previous: Screen,
     highlight: Highlight,
     valid: bool,
+    placement: Option<graphics::Placement>,
     out: String,
 }
 impl Renderer {
+    pub fn teardown(&self) -> &'static str {
+        if self.placement.is_some_and(graphics::Placement::kitty) {
+            "\x1b_Ga=d,d=I,i=1,q=2\x1b\\"
+        } else {
+            ""
+        }
+    }
     pub fn invalidate(&mut self) {
         self.valid = false
     }
     pub fn frame(&mut self, editor: &Editor) -> &str {
         draw_cached(editor, &mut self.screen, &mut self.highlight);
+        let next = graphics::Placement::active(editor);
+        let changed = !self.valid || next != self.placement;
+        if changed && self.placement.is_some() {
+            self.valid = false;
+        }
+        if self.out.capacity() > 512 * 1024 {
+            self.out = String::new()
+        }
         self.screen
             .emit(self.valid.then_some(&self.previous), &mut self.out);
+        if changed && (self.placement.is_some() || next.is_some()) {
+            const END: &str = "\x1b[?2026l";
+            self.out.truncate(self.out.len() - END.len());
+            if self.placement.is_some_and(graphics::Placement::kitty) {
+                self.out.push_str(graphics::DELETE)
+            }
+            if let (Some(p), Some(img)) = (next, &editor.doc().image) {
+                p.draw(img, &mut self.out)
+            }
+            self.out.push_str(END);
+        }
+        self.placement = next;
         std::mem::swap(&mut self.screen, &mut self.previous);
         self.valid = true;
         &self.out

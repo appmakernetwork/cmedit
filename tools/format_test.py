@@ -111,6 +111,30 @@ class Formats(unittest.TestCase):
         self.assertNotEqual(result.returncode,0)
         self.assertIn(b"Encrypted PDF",result.stderr)
 
+    def test_graphics_negotiation_and_payload(self):
+        from PIL import Image
+        import base64, re
+        p=self.home/"colours.png"
+        src=Image.new("RGBA",(80,32),(31,72,242,245))
+        src.putpixel((7,11),(250,0,100,255))
+        src.save(p)
+        s=Session(str(self.home),[p.name],rows=16,cols=80)
+        self.addCleanup(s.close)
+        self.assertTrue(s.wait_screen("IMAGE/colour",2))
+        self.assertNotIn(b"\x1b_Ga=T",s.received)
+        s.send(b"\x1b_Gi=31;ERROR\x1b\\\x1b[6;16;8t\x1b[?62;22c1")
+        self.assertTrue(s.wait_screen("1:1",2))
+        self.assertNotIn(b"\x1b_Ga=T",s.received)
+        s.send(b"\x1b_Gi=31;OK\x1b\\")
+        self.assertTrue(s.until(lambda:b"\x1b_Gm=0;" in s.received and s.received.endswith(b"\x1b[?2026l"),2))
+        chunks=re.findall(rb"\x1b_G(?:a=T,[^;]*)?m=\d;([A-Za-z0-9+/=]+)\x1b\\",s.received)
+        self.assertEqual(base64.b64decode(b"".join(chunks)),src.tobytes())
+        self.assertTrue(all(len(c)<=4096 for c in chunks))
+        s.send(b"\x1b[<0;2;16M\x1b[<0;2;16m")
+        self.assertTrue(s.wait_screen("IMAGE/ASCII",2))
+        s.send(b"\x11")
+        self.assertTrue(s.wait_exit(2))
+
     def test_image_is_read_only(self):
         from PIL import Image
         p=self.home/"photo.bin"

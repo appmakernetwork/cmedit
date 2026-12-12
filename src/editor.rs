@@ -83,6 +83,7 @@ pub struct Editor {
     pub config: Config,
     pub settings: Option<crate::settings::Settings>,
     pub light_background: bool,
+    pub caps: crate::caps::Caps,
     pub saving: Option<bool>,
     pub rows: usize,
     pub cols: usize,
@@ -116,6 +117,7 @@ impl Editor {
             config,
             settings: None,
             light_background: false,
+            caps: Default::default(),
             saving: None,
             status: "Welcome to CMeDit — press F1 for help".into(),
             dialog: None,
@@ -194,6 +196,9 @@ impl Editor {
     }
 
     pub fn update(&mut self, key: Key) -> Vec<Effect> {
+        if let Key::Reply(reply) = &key {
+            self.caps.receive(reply)
+        }
         if let Key::Reply(reply) = &key
             && let Some(light) = settings::background(reply)
         {
@@ -478,9 +483,32 @@ pub const HINTS: [(&str, &str); 9] = [
     ("F10", "Menu"),
 ];
 
-pub fn hint_positions() -> impl Iterator<Item = (usize, &'static str, &'static str)> {
+pub fn hint_positions(
+    e: &Editor,
+) -> impl Iterator<Item = (usize, &'static str, &'static str)> + use<> {
     let mut x = 1;
-    HINTS.iter().map(move |&(key, s)| {
+    let hints = if let Some(img) = &e.doc().image {
+        let pixels = e.image_protocol().is_some();
+        let next = match img.mode.next(pixels) {
+            crate::formats::image::Mode::Ascii => "ASCII",
+            crate::formats::image::Mode::Colour => "Colour",
+            crate::formats::image::Mode::Auto => "Pixels",
+        };
+        [
+            ("a", next),
+            ("w", "Width"),
+            ("0", "Fit"),
+            ("+", "Zoom In"),
+            ("-", "Zoom Out"),
+            ("^O", "Open"),
+            ("^W", "Close"),
+            ("^Q", "Quit"),
+            ("F10", "Menu"),
+        ]
+    } else {
+        HINTS
+    };
+    hints.into_iter().map(move |(key, s)| {
         let start = x;
         x += key.len() + s.len() + 3;
         (start, key, s)
@@ -498,8 +526,11 @@ impl Editor {
                 _ => "Zoom",
             };
             return format!(
-                "{}×{} {}   {mode}   IMAGE/colour ",
-                img.width, img.height, img.kind
+                "{}×{} {}   {mode}   IMAGE/{} ",
+                img.width,
+                img.height,
+                img.kind,
+                img.mode.label(self.image_protocol().is_some())
             );
         }
         if let Some(r) = &d.reader {

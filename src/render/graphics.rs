@@ -1,0 +1,168 @@
+//! Pixel overlays for read-only images. The cell model remains complete on
+//! its own. Hide an overlay when a pop-up needs to cover part of its area.
+use crate::{
+    caps::Protocol,
+    editor::Editor,
+    formats::image::{Image, Mode},
+};
+use std::fmt::Write;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Placement {
+    protocol: Protocol,
+    doc: u64,
+    x: usize,
+    y: usize,
+    w: usize,
+    h: usize,
+    cell_w: usize,
+    cell_h: usize,
+    pan_x: usize,
+    pan_y: usize,
+    full_w: usize,
+    full_h: usize,
+}
+pub(super) const DELETE: &str = "\x1b_Ga=d,d=A,q=2\x1b\\";
+impl Placement {
+    pub(super) fn active(e: &Editor) -> Option<Self> {
+        let img = e.doc().image.as_ref()?;
+        let (protocol, cell_w, cell_h) = e.image_protocol()?;
+        if img.mode != Mode::Auto
+            || e.menu.is_some()
+            || e.dialog.is_some()
+            || e.settings.is_some()
+            || e.picker.is_some()
+            || e.explorer.modal.is_some()
+            || e.panel.visible
+            || e.rows < 4
+            || e.cols < 8
+        {
+            return None;
+        }
+        let l = e.layout();
+        let (cw, ch) = (l.view.width, l.view.height);
+        let g = img.pixel_geometry(cw, ch, cell_w, cell_h);
+        let (w, h) = (cw.min(g.width), ch.min(g.height));
+        Some(Self {
+            protocol,
+            doc: e.doc().id,
+            x: l.left + (cw - w) / 2,
+            y: l.top + (ch - h) / 2,
+            w,
+            h,
+            cell_w,
+            cell_h,
+            pan_x: g.left,
+            pan_y: g.top,
+            full_w: g.width,
+            full_h: g.height,
+        })
+    }
+    pub(super) fn kitty(self) -> bool {
+        self.protocol == Protocol::Kitty
+    }
+    fn pixel(self, img: &Image, x: usize, y: usize) -> [u8; 4] {
+        let axis = |i: usize, pan: usize, cell: usize, full: usize, n: usize| {
+            let at = (i + cell * pan) as u64;
+            (((2 * at + 1) * n as u64) / (2 * cell as u64 * full as u64)) as usize
+        };
+        let sx = axis(x, self.pan_x, self.cell_w, self.full_w, img.width);
+        let sy = axis(y, self.pan_y, self.cell_h, self.full_h, img.height);
+        img.pixels[sy * img.width + sx]
+    }
+    pub(super) fn draw(self, img: &Image, out: &mut String) {
+        let _ = write!(out, "\x1b7\x1b[{};{}H", self.y + 1, self.x + 1);
+        let (w, h) = (self.w * self.cell_w, self.h * self.cell_h);
+        match self.protocol {
+            Protocol::Kitty => {
+                let mut chunk = Vec::with_capacity(3072);
+                let mut first = true;
+                for y in 0..h {
+                    for x in 0..w {
+                        chunk.extend_from_slice(&self.pixel(img, x, y));
+                        let last = y + 1 == h && x + 1 == w;
+                        if chunk.len() == 3072 || last {
+                            if first {
+                                let _ = write!(
+                                    out,
+                                    "\x1b_Ga=T,f=32,i=1,q=2,s={w},v={h},c={},r={},",
+                                    self.w, self.h
+                                );
+                                first = false;
+                            } else {
+                                out.push_str("\x1b_G")
+                            }
+                            out.push_str(if last { "m=0;" } else { "m=1;" });
+                            crate::encoding::base64(&chunk, out);
+                            out.push_str("\x1b\\");
+                            chunk.clear();
+                        }
+                    }
+                }
+            }
+            Protocol::Sixel => self.sixel(img, out, w, h),
+        }
+        out.push_str("\x1b8")
+    }
+    fn sixel(self, img: &Image, out: &mut String, w: usize, h: usize) {
+        let _ = write!(out, "\x1bP0;1;0q\"1;1;{w};{h}");
+        let mut planes = vec![0u8; w * 64];
+        let mut defined = 0u64;
+        for y in (0..h).step_by(6) {
+            let mut used = 0u64;
+            for dy in 0..6.min(h - y) {
+                for x in 0..w {
+                    let [r, g, b, a] = self.pixel(img, x, y + dy);
+                    let level = |v: u8| {
+                        ((v as usize * a as usize + 52 * (255 - a as usize) + 10837) / 21675).min(3)
+                    };
+                    let idx = 16 * level(r) + 4 * level(g) + level(b);
+                    used |= 1 << idx;
+                    planes[idx * w + x] |= 1 << dy;
+                }
+            }
+            if y > 0 {
+                out.push('-')
+            }
+            let mut first = true;
+            while used != 0 {
+                let index = used.trailing_zeros() as usize;
+                used &= used - 1;
+                if !first {
+                    out.push('$')
+                }
+                first = false;
+                let _ = write!(out, "#{index}");
+                if defined & (1 << index) == 0 {
+                    defined |= 1 << index;
+                    let _ = write!(
+                        out,
+                        ";2;{};{};{}",
+                        index / 16 * 100 / 3,
+                        (index / 4) % 4 * 100 / 3,
+                        index % 4 * 100 / 3
+                    );
+                }
+                let plane = &mut planes[index * w..(index + 1) * w];
+                let n = plane.iter().rposition(|&v| v != 0).unwrap() + 1;
+                let mut pos = 0;
+                while pos < n {
+                    let v = plane[pos];
+                    let mut end = pos + 1;
+                    while end < n && plane[end] == v && end - pos < 255 {
+                        end += 1;
+                    }
+                    let c = (v + 63) as char;
+                    let run = end - pos;
+                    if run > 3 {
+                        let _ = write!(out, "!{run}{c}");
+                    } else {
+                        out.extend(std::iter::repeat_n(c, run))
+                    }
+                    pos = end;
+                }
+                plane[..n].fill(0)
+            }
+        }
+        out.push_str("\x1b\\");
+    }
+}

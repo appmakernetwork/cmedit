@@ -2,12 +2,14 @@
 pub mod app;
 pub mod browser;
 pub mod buffer;
+pub mod caps;
 pub mod config;
 pub mod csv;
 pub mod definition;
 pub mod dialog;
 pub mod document;
 pub mod editor;
+mod encoding;
 pub mod file;
 pub mod file_ops;
 pub mod formats;

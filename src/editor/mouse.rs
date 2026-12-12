@@ -104,11 +104,13 @@ impl Editor {
                 return vec![];
             }
             if m.y + 1 == l.rows {
-                if let Some((_, key, _)) = hint_positions()
+                if let Some((_, key, _)) = hint_positions(self)
                     .find(|&(x, k, s)| (x..x + k.len() + 1 + s.len()).contains(&m.x))
                 {
                     return self.update(if key == "F10" {
                         Key::Function(10, Default::default())
+                    } else if key.len() == 1 {
+                        Key::Char(key.as_bytes()[0] as char)
                     } else {
                         Key::Ctrl(key.as_bytes()[1].to_ascii_lowercase() as char)
                     });

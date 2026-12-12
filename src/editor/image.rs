@@ -2,14 +2,38 @@ use super::{Editor, Effect};
 use crate::input::{Button, Key, Nav};
 
 impl Editor {
+    pub fn image_protocol(&self) -> Option<(crate::caps::Protocol, usize, usize)> {
+        let (p, w, h) = self.caps.pixels()?;
+        let v = self.layout().view;
+        let width = w.checked_mul(v.width)?;
+        let height = h.checked_mul(v.height)?;
+        (width <= 4096 && height <= 4096 && width * height <= 2_097_152).then_some((p, w, h))
+    }
     pub(super) fn image_key(&mut self, key: &Key) -> Option<Vec<Effect>> {
         let l = self.layout();
+        let protocol = self.image_protocol();
+        let pixels = protocol.is_some();
         let img = self.doc_mut().image.as_mut()?;
         let (w, h) = (l.view.width, l.view.height);
-        let g = img.geometry(w, h);
+        let g = match (protocol, img.mode) {
+            (Some((_, cw, ch)), crate::formats::image::Mode::Auto) => {
+                img.pixel_geometry(w, h, cw, ch)
+            }
+            _ => img.geometry(w, h),
+        };
         img.x = g.left;
         img.y = g.top;
         match key {
+            Key::Char('a' | 'A') => {
+                img.mode = img.mode.next(pixels);
+                self.status = match img.mode {
+                    crate::formats::image::Mode::Ascii => "Image view: ASCII",
+                    crate::formats::image::Mode::Colour => "Image view: colour (half-block)",
+                    crate::formats::image::Mode::Auto => "Image view: pixels",
+                }
+                .into();
+                return Some(vec![]);
+            }
             Key::Char('w' | 'W') => img.fit(1),
             Key::Char('0' | 'f' | 'F') => img.fit(0),
             Key::Char('1') => img.fit(2),
@@ -32,7 +56,7 @@ impl Editor {
             Key::Nav(Nav::Left, _) => img.x = img.x.saturating_sub(2),
             Key::Nav(Nav::PageDown, m) if !m.ctrl => img.y += h,
             Key::Nav(Nav::PageUp, m) if !m.ctrl => img.y = img.y.saturating_sub(h),
-            Key::Mouse(m) if m.y == 0 || m.x < l.sidebar => return None,
+            Key::Mouse(m) if m.y == 0 || m.x < l.sidebar || m.y + 1 == l.rows => return None,
             Key::Mouse(m) if m.button == Button::WheelUp => img.y = img.y.saturating_sub(3),
             Key::Mouse(m) if m.button == Button::WheelDown => img.y += 3,
             Key::Mouse(_) => return Some(vec![]),
@@ -51,7 +75,12 @@ impl Editor {
             }
             _ => return None,
         }
-        let g = img.geometry(w, h);
+        let g = match (protocol, img.mode) {
+            (Some((_, cw, ch)), crate::formats::image::Mode::Auto) => {
+                img.pixel_geometry(w, h, cw, ch)
+            }
+            _ => img.geometry(w, h),
+        };
         img.x = g.left;
         img.y = g.top;
         self.status.clear();

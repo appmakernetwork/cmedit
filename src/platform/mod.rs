@@ -18,7 +18,7 @@ pub enum Input {
 
 pub struct Terminal(os::Raw);
 
-const ENTER:&[u8]=b"\x1b[?1049h\x1b[?7l\x1b[?25l\x1b[?1002h\x1b[?1006h\x1b[?1004h\x1b[?2004h\x1b[>1u\x1b]11;?\x1b\\\x1b[2J\x1b[H";
+const ENTER:&[u8]=b"\x1b[?1049h\x1b[?7l\x1b[?25l\x1b[?1002h\x1b[?1006h\x1b[?1004h\x1b[?2004h\x1b[>1u\x1b]11;?\x1b\\\x1b_Gi=31,a=q,t=d,f=24,s=1,v=1;AAAA\x1b\\\x1b[16t\x1b[c\x1b[2J\x1b[H";
 const LEAVE:&[u8]=b"\x1b[?2026l\x1b[<u\x1b[?2004l\x1b[?1004l\x1b[?1006l\x1b[?1002l\x1b[0m\x1b[0 q\x1b[?7h\x1b[?25h\x1b[?1049l";
 
 impl Terminal {
@@ -71,22 +71,9 @@ pub fn copy(text: &str) {
 }
 
 fn osc52(text: &str) -> String {
-    const CHARS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut s = String::with_capacity(8 + text.len().div_ceil(3) * 4);
     s.push_str("\x1b]52;c;");
-    for part in text.as_bytes().chunks(3) {
-        let mut n = 0u32;
-        for i in 0..3 {
-            n = (n << 8) | part.get(i).copied().unwrap_or(0) as u32;
-        }
-        for i in 0..4 {
-            s.push(if i > part.len() {
-                '='
-            } else {
-                CHARS[((n >> (18 - 6 * i)) & 63) as usize] as char
-            });
-        }
-    }
+    crate::encoding::base64(text.as_bytes(), &mut s);
     s.push('\x07');
     s
 }

@@ -22,7 +22,7 @@ fn index([r, g, b]: [u32; 3]) -> u8 {
     };
     16 + 36 * channel(r) + 6 * channel(g) + channel(b)
 }
-fn sample(img: &Image, x: usize, y: usize, w: usize, h: usize) -> u8 {
+fn sample(img: &Image, x: usize, y: usize, w: usize, h: usize) -> [u32; 3] {
     let (nx, ny) = (img.width.div_ceil(w).min(4), img.height.div_ceil(h).min(4));
     let bg = if (x / 4 + y / 4).is_multiple_of(2) {
         50
@@ -41,7 +41,7 @@ fn sample(img: &Image, x: usize, y: usize, w: usize, h: usize) -> u8 {
             }
         }
     }
-    index(total.map(|c| c / (255 * (nx * ny) as u32)))
+    total.map(|c| c / (255 * (nx * ny) as u32))
 }
 pub fn draw(s: &mut Screen, l: Layout, img: &Image) {
     let (w, h) = (l.view.width, l.view.height);
@@ -61,7 +61,16 @@ pub fn draw(s: &mut Screen, l: Layout, img: &Image) {
                     g.height * 2,
                 )
             };
-            s.put(oy + y, ox + x, '▀', Style::Pixels(pixel(0), pixel(1)));
+            let (a, b) = (pixel(0), pixel(1));
+            if img.mode == crate::formats::image::Mode::Ascii {
+                let luma = |p: [u32; 3]| p[0] * 3 + p[1] * 6 + p[2];
+                let ramp = b" .:-=+*#%@";
+                let c =
+                    ramp[((luma(a) + luma(b)) as usize * ramp.len() / 5120).min(ramp.len() - 1)];
+                s.put(oy + y, ox + x, c as char, Style::Text);
+            } else {
+                s.put(oy + y, ox + x, '▀', Style::Pixels(index(a), index(b)));
+            }
         }
     }
 }

@@ -8,8 +8,32 @@ pub const MAX_FILE: usize = 64 * 1024 * 1024;
 const MAX_PIXELS: usize = 16 * 1024 * 1024;
 type Result<T> = std::result::Result<T, &'static str>;
 type Pixel = [u8; 4];
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    Auto,
+    Ascii,
+    Colour,
+}
+impl Mode {
+    pub fn next(self, pixels: bool) -> Self {
+        match self {
+            Self::Auto => Self::Ascii,
+            Self::Ascii => Self::Colour,
+            Self::Colour if pixels => Self::Auto,
+            Self::Colour => Self::Ascii,
+        }
+    }
+    pub fn label(self, pixels: bool) -> &'static str {
+        match self {
+            Self::Auto if pixels => "pixels",
+            Self::Ascii => "ASCII",
+            _ => "colour",
+        }
+    }
+}
 #[derive(Debug)]
 pub struct Image {
+    pub mode: Mode,
     pub width: usize,
     pub height: usize,
     pub pixels: Vec<Pixel>,
@@ -29,6 +53,7 @@ impl Image {
     fn new(width: usize, height: usize, kind: &'static str) -> Result<Self> {
         let n = area(width, height)?;
         Ok(Self {
+            mode: Mode::Auto,
             width,
             height,
             pixels: vec![[0; 4]; n],
@@ -55,8 +80,13 @@ impl Image {
         self.y = 0;
     }
     pub fn geometry(&self, w: usize, h: usize) -> Geometry {
-        let sx = w as f64 / self.width as f64;
-        let sy = 2. * h as f64 / self.height as f64;
+        self.pixel_geometry(w, h, 1, 2)
+    }
+    pub fn pixel_geometry(&self, w: usize, h: usize, cell_w: usize, cell_h: usize) -> Geometry {
+        let cell_w = cell_w.max(1) as f64;
+        let cell_h = cell_h.max(1) as f64;
+        let sx = w as f64 * cell_w / self.width as f64;
+        let sy = h as f64 * cell_h / self.height as f64;
         let scale = if self.zoom == 1 {
             sx
         } else if self.zoom == 2 {
@@ -69,8 +99,8 @@ impl Image {
             };
             sx.min(sy) * 2f64.powi(level as i32)
         };
-        let width = ((scale * self.width as f64).round() as usize).max(1);
-        let height = ((scale * self.height as f64 * 0.5).round() as usize).max(1);
+        let width = ((scale * self.width as f64 / cell_w).round() as usize).max(1);
+        let height = ((scale * self.height as f64 / cell_h).round() as usize).max(1);
         Geometry {
             width,
             height,

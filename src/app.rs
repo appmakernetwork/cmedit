@@ -435,6 +435,7 @@ pub fn run(config: Config, paths: &[(PathBuf, usize)], stats: bool) -> io::Resul
     }
     jobs.journals.finish(&e, clean);
     let _ = jobs.store.persist(&e, true);
+    let _ = output.write_all(renderer.teardown().as_bytes());
     drop(output);
     drop(term);
     if stats {

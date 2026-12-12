@@ -1,0 +1,61 @@
+//! Only positive terminal replies enable pixel output. A terminal that
+//! ignores every probe stays on the cell renderer.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Protocol {
+    Kitty,
+    Sixel,
+}
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Caps {
+    kitty: bool,
+    sixel: bool,
+    cell: Option<(usize, usize)>,
+}
+impl Caps {
+    pub fn receive(&mut self, reply: &str) {
+        let s = reply.trim_end_matches(['\x1b', '\\', '\x07']);
+        if s == "_Gi=31;OK" {
+            self.kitty = true
+        }
+        if let Some(args) = s.strip_prefix("[?").and_then(|s| s.strip_suffix('c')) {
+            self.sixel |= args.split(';').skip(1).any(|a| a == "4")
+        }
+        if let Some((h, w)) = s
+            .strip_prefix("[6;")
+            .and_then(|s| s.strip_suffix('t'))
+            .and_then(|s| s.split_once(';'))
+            && let (Ok(w), Ok(h)) = (w.parse::<usize>(), h.parse::<usize>())
+            && (1..=128).contains(&w)
+            && (1..=256).contains(&h)
+        {
+            self.cell = Some((w, h))
+        }
+    }
+    pub fn pixels(self) -> Option<(Protocol, usize, usize)> {
+        let (w, h) = self.cell?;
+        let p = if self.kitty {
+            Protocol::Kitty
+        } else if self.sixel {
+            Protocol::Sixel
+        } else {
+            return None;
+        };
+        Some((p, w, h))
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn graphics_require_explicit_confirmation() {
+        let mut c = Caps::default();
+        for s in ["_Gi=31;ERROR", "_Gi=32;OK", "[?4;22c", "[6;16;8t"] {
+            c.receive(s)
+        }
+        assert_eq!(c.pixels(), None);
+        c.receive("[?62;4;22c");
+        assert_eq!(c.pixels(), Some((Protocol::Sixel, 8, 16)));
+        c.receive("_Gi=31;OK\x1b\\");
+        assert_eq!(c.pixels(), Some((Protocol::Kitty, 8, 16)));
+    }
+}
