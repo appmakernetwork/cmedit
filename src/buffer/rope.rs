@@ -4,6 +4,9 @@
 use std::{borrow::Cow, sync::Arc};
 
 const LEAF: usize = 4096;
+// A short CSV can fit thousands of line offsets into a single tiny leaf.
+// Avoid copying those offsets into every retained undo checkpoint.
+const EDIT_BREAKS: usize = 96;
 
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Size {
@@ -163,7 +166,11 @@ impl Rope {
         } else if b.0.height > a.0.height + 1 {
             let (l, r) = b.children();
             Self::balance(Self::join(a, l), r)
-        } else if a.size().bytes + b.size().bytes <= LEAF && a.0.height == 1 && b.0.height == 1 {
+        } else if a.size().bytes + b.size().bytes <= LEAF
+            && a.size().breaks + b.size().breaks <= EDIT_BREAKS
+            && a.0.height == 1
+            && b.0.height == 1
+        {
             let mut text = String::with_capacity(a.size().bytes + b.size().bytes);
             text.push_str(a.at(0).0);
             text.push_str(b.at(0).0);
@@ -200,6 +207,9 @@ impl Rope {
     }
 
     fn edit_leaf(&mut self, lo: usize, hi: usize, text: &str) -> bool {
+        if self.0.height == 1 && self.size().breaks >= EDIT_BREAKS && text.contains('\n') {
+            return false;
+        }
         let node = Arc::make_mut(&mut self.0);
         match &mut node.content {
             Content::Leaf(s, breaks) => {

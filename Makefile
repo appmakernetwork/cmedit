@@ -76,3 +76,10 @@ formats: all
 images:
 	$(CARGO) build --release --example raster
 	python3 tools/image_test.py
+
+.PHONY: soak soak-long
+soak:
+	$(CARGO) run --release --example soak -- 60000
+
+soak-long:
+	$(CARGO) run --release --example soak -- 600000

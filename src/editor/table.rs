@@ -115,7 +115,7 @@ impl Editor {
             }
         }
         if let Some(op) = structure {
-            doc.table_checkpoint(t.current, false);
+            doc.structural_checkpoint(t.current, op, t.rows());
             if let Err(msg) = t.structure(&mut doc.buffer, op) {
                 self.status = msg.into()
             }

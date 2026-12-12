@@ -68,10 +68,15 @@ pub struct Stamp {
     pub len: u64,
 }
 
+#[derive(Clone, Copy)]
+enum RowChange {
+    Edit(usize),
+    Splice(usize),
+}
 #[derive(Clone)]
 struct Snapshot {
     reload: Option<Format>,
-    cell_row: Option<usize>,
+    cell_row: Option<RowChange>,
     cell: Option<crate::csv::Cell>,
     buffer: Buffer,
     cursor: Pos,
@@ -247,10 +252,14 @@ impl Document {
         self.cursor = self.buffer.clamp(s.cursor);
         self.anchor = s.anchor;
         if let Some(mut t) = self.table.take() {
-            if let Some(row) = s.cell_row
-                && row < t.rows()
-                && t.reindex(&self.buffer, row).is_ok()
-            {
+            let updated = match s.cell_row {
+                Some(RowChange::Edit(row)) if row < t.rows() => {
+                    t.reindex(&self.buffer, row).is_ok()
+                }
+                Some(RowChange::Splice(row)) => t.splice_row(&self.buffer, row).is_ok(),
+                _ => false,
+            };
+            if updated {
                 t.goto_text(&self.buffer, self.cursor);
                 self.table = Some(t);
             } else {
@@ -792,7 +801,21 @@ impl Document {
         self.begin(Edit::Other);
         let saved = self.undo.back_mut().unwrap();
         saved.cell = Some(cell);
-        saved.cell_row = single_row.then_some(cell.row);
+        saved.cell_row = single_row.then_some(RowChange::Edit(cell.row));
+    }
+    pub fn structural_checkpoint(
+        &mut self,
+        cell: crate::csv::Cell,
+        op: crate::csv::Structure,
+        rows: usize,
+    ) {
+        use crate::csv::Structure::*;
+        self.table_checkpoint(cell, false);
+        self.undo.back_mut().unwrap().cell_row = match op {
+            Row(below) => Some(RowChange::Splice(cell.row + usize::from(below))),
+            DeleteRow if rows > 1 => Some(RowChange::Splice(cell.row)),
+            _ => None,
+        };
     }
     pub fn cancel_checkpoint(&mut self) {
         if self.undo(false) {

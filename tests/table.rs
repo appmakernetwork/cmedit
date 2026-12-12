@@ -153,3 +153,69 @@ fn undo_restores_virtual_column_in_ragged_record() {
     assert_eq!(d.cursor, Pos::new(1, 3));
     assert_eq!(d.buffer.text(), "one,two,three,four\na,b");
 }
+
+#[test]
+fn row_splices_keep_multiline_records_and_heights_in_step() {
+    let source = "a,b\n1,\"multi\nline\"\n2,second\n3,\"tail\ncontinued\"";
+    let mut e = editor("x.csv", source);
+    e.doc_mut()
+        .table
+        .as_mut()
+        .unwrap()
+        .user_heights
+        .insert(2, 4);
+    keys(&mut e, "\x1b[B\x1b[3;5~");
+    assert_eq!(
+        e.doc().buffer.text(),
+        "a,b\n2,second\n3,\"tail\ncontinued\""
+    );
+    assert_eq!(
+        e.doc().table.as_ref().unwrap().user_heights.get(&1),
+        Some(&4)
+    );
+    for _ in 0..10 {
+        keys(&mut e, "\x1a");
+        assert_eq!(e.doc().buffer.text(), source);
+        let t = e.doc().table.as_ref().unwrap();
+        assert_eq!(t.first_line(3), 4);
+        assert_eq!(t.value(&e.doc().buffer, Cell::new(1, 1)), "multi\nline");
+        assert_eq!(t.user_heights.get(&2), Some(&4));
+        keys(&mut e, "\x19");
+        let t = e.doc().table.as_ref().unwrap();
+        assert_eq!(t.first_line(2), 2);
+        assert_eq!(t.first_line(3), 4);
+    }
+    keys(&mut e, "\x1a\x1b[1;5F");
+    for _ in 0..150 {
+        keys(&mut e, "\x1b[1;3B");
+    }
+    for _ in 0..150 {
+        keys(&mut e, "\x1a");
+    }
+    assert_eq!(e.doc().buffer.text(), source);
+    let t = e.doc().table.as_ref().unwrap();
+    assert_eq!(t.first_line(t.rows()), 6);
+}
+#[test]
+fn carriage_returns_are_normalized_before_csv_indexing() {
+    let mut b = Buffer::new("a,b\nc,d");
+    let mut t = Table::build(&b, ',').unwrap();
+    t.set(&mut b, Cell::default(), "x\ry\r\nz").unwrap();
+    assert_eq!(t.value(&b, Cell::default()), "x\ny\nz");
+    assert_eq!(t.value(&b, Cell::new(0, 1)), "b");
+    assert_eq!(t.first_line(1), 3);
+    t.paste(&mut b, "foo,bar\r\nbaz,test\r\n").unwrap();
+    assert_eq!(b.text(), "foo,bar\nbaz,test");
+    assert_eq!(t.rows(), 2);
+}
+#[test]
+fn unclosed_last_field_cannot_swallow_an_inserted_record() {
+    let mut b = Buffer::new("a,b\nc,\"unfinished");
+    let mut t = Table::build(&b, ',').unwrap();
+    t.current = Cell::new(1, 1);
+    assert!(t.structure(&mut b, Structure::Row(true)).is_err());
+    assert_eq!(b.text(), "a,b\nc,\"unfinished");
+    t.set(&mut b, t.current, "complete").unwrap();
+    t.structure(&mut b, Structure::Row(true)).unwrap();
+    assert_eq!(b.text(), "a,b\nc,complete\n,");
+}

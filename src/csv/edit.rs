@@ -115,6 +115,9 @@ impl Table {
         match action {
             Row(below) => {
                 let row = cell.row + usize::from(below);
+                if row == self.rows() && self.records.last().unwrap().unclosed {
+                    return Err("Close the unterminated CSV field before adding a row");
+                }
                 let empty = self.sep.to_string().repeat(self.cols() - 1);
                 if row == self.rows() {
                     copy.replace(buf.end(), buf.end(), &format!("\n{empty}"));
@@ -122,7 +125,10 @@ impl Table {
                     let p = Pos::start(self.first_line(row));
                     copy.replace(p, p, &format!("{empty}\n"));
                 }
-                cell.row = row;
+                self.splice_row(&copy, row)?;
+                self.current.row = row;
+                *buf = copy;
+                return Ok(());
             }
             DeleteRow => {
                 let row = cell.row;
@@ -137,6 +143,11 @@ impl Table {
                     (Pos::ZERO, buf.end())
                 };
                 copy.replace(a, b, "");
+                if self.rows() > 1 {
+                    self.splice_row(&copy, row)?;
+                    *buf = copy;
+                    return Ok(());
+                }
             }
             Col(_) | DeleteCol => {
                 let col = cell.col + usize::from(matches!(action, Col(true)));
@@ -180,7 +191,8 @@ impl Table {
     }
 
     pub fn paste(&mut self, buf: &mut Buffer, s: &str) -> Result<()> {
-        let body = s.trim_end_matches('\n');
+        let clean = crate::buffer::normalize(s);
+        let body = clean.trim_end_matches('\n');
         let clip_buf = Buffer::new(body);
         let clip = Self::build(&clip_buf, self.sep)?;
         let single = clip.rows() == 1 && clip.cols() == 1;

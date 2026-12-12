@@ -77,8 +77,9 @@ pub fn quote(s: &str, sep: char) -> Cow<'_, str> {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct Record {
+    unclosed: bool,
     fields: Vec<u32>,
     lines: usize,
     height: usize,
@@ -111,6 +112,7 @@ impl Record {
             return Err("Record exceeds 16 MiB table limit");
         }
         let mut rec = Self {
+            unclosed: false,
             fields: vec![],
             height: 1,
             lines,
@@ -129,6 +131,7 @@ impl Record {
                 start = i + 1;
             }
         }
+        rec.unclosed = quoted;
         rec.field(s, start, s.len())?;
         Ok(rec)
     }
@@ -350,7 +353,7 @@ impl Table {
         }
         out
     }
-    fn update_record(&mut self, row: usize, record: Record) {
+    fn account(&mut self, row: usize, record: Record) -> (usize, usize) {
         let prev = std::mem::replace(&mut self.records[row], record);
         let new = &self.records[row];
         self.cells = self.cells - prev.fields.len() + new.fields.len();
@@ -371,18 +374,101 @@ impl Table {
             self.counts.pop();
             self.widths.pop();
         }
-        if prev.lines != new.lines {
+        (prev.lines, new.lines)
+    }
+    fn update_record(&mut self, row: usize, record: Record) {
+        let (old, new) = self.account(row, record);
+        if old != new {
             let mut i = row;
             while i < self.line_index.len() {
-                self.line_index[i] = self.line_index[i] - prev.lines + new.lines;
+                self.line_index[i] = self.line_index[i] - old + new;
                 i |= i + 1;
             }
         }
     }
 
+    /// Reconcile a single known insertion/deletion with a restored rope.
+    /// Reuse field arrays and histograms of every unaffected row. Only the
+    /// flat line-count index has to move for a middle insertion or deletion.
+    pub(crate) fn splice_row(&mut self, buf: &Buffer, row: usize) -> Result<()> {
+        if row > self.rows() {
+            return Err("Row outside table");
+        }
+        let before = self.first_line(self.rows());
+        let after = buf.lines();
+        let last;
+        if after > before {
+            if self.rows() >= MAX_ROWS {
+                return Err("Too many records for table view");
+            }
+            let start = self.first_line(row);
+            let n = after - before;
+            let raw = buf.range(Pos::start(start), buf.eol(start + n - 1));
+            let record = Record::parse(&raw, self.sep, n)?;
+            if self.cells + record.fields.len() > MAX_CELLS {
+                return Err("Too many cells for table view");
+            }
+            last = row == self.rows();
+            if last {
+                let prefix = before - self.first_line(row & (row + 1));
+                self.line_index.push(prefix + n);
+            }
+            self.records.insert(row, Record::default());
+            self.account(row, record);
+        } else if after < before
+            && self.rows() > 1
+            && self
+                .records
+                .get(row)
+                .is_some_and(|r| r.lines == before - after)
+        {
+            last = row + 1 == self.rows();
+            self.account(row, Record::default());
+            self.records.remove(row);
+            if last {
+                self.line_index.pop();
+            }
+        } else {
+            return Err("Expected an inserted or removed row");
+        }
+        if !last {
+            self.line_index.clear();
+            self.line_index.extend(self.records.iter().map(|r| r.lines));
+            for i in 0..self.line_index.len() {
+                let parent = i | (i + 1);
+                if parent < self.line_index.len() {
+                    self.line_index[parent] += self.line_index[i]
+                }
+            }
+        }
+        if !self.user_heights.is_empty() {
+            self.user_heights = std::mem::take(&mut self.user_heights)
+                .into_iter()
+                .filter_map(|(i, v)| {
+                    if i < row {
+                        Some((i, v))
+                    } else if after > before {
+                        Some((i + 1, v))
+                    } else if i > row {
+                        Some((i - 1, v))
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+        }
+        self.anchor = None;
+        self.edit = None;
+        self.dragging = None;
+        self.clamp();
+        Ok(())
+    }
     pub fn reindex(&mut self, buf: &Buffer, row: usize) -> Result<()> {
         let start = self.first_line(row);
-        let lines = buf.lines() + self.records[row].lines - self.first_line(self.rows());
+        let lines = (buf.lines() + self.records[row].lines)
+            .checked_sub(self.first_line(self.rows()))
+            .filter(|n| *n > 0)
+            .ok_or("Stale row index")?;
         let text = buf.range(Pos::start(start), buf.eol(start + lines - 1));
         self.update_record(row, Record::parse(&text, self.sep, lines)?);
         Ok(())
@@ -392,6 +478,13 @@ impl Table {
         if row >= self.rows() || col >= MAX_FIELDS {
             return Err("Cell outside table");
         }
+        let value = crate::buffer::normalize(value);
+        if value.len() > MAX_RECORD {
+            return Err("Record exceeds 16 MiB table limit");
+        }
+        if self.records[row].unclosed && col >= self.row_len(row) {
+            return Err("Close the unterminated CSV field before extending this row");
+        }
         let text = self.row_text(buf, row);
         let (a, b) = self.records[row].bounds(col);
         let mut updated = String::with_capacity(text.len() + value.len());
@@ -399,7 +492,7 @@ impl Table {
         if col >= self.row_len(row) {
             updated.extend(std::iter::repeat_n(self.sep, col + 1 - self.row_len(row)))
         }
-        updated.push_str(&quote(value, self.sep));
+        updated.push_str(&quote(&value, self.sep));
         updated.push_str(&text[b..]);
         if updated.len() > MAX_RECORD {
             return Err("Record exceeds 16 MiB table limit");
