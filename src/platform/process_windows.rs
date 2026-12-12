@@ -20,3 +20,7 @@ pub fn shell(command: &str) -> Command {
     cmd.args(["/D", "/C", command]);
     cmd
 }
+
+pub fn executable(_: &std::fs::Metadata) -> bool {
+    false
+}

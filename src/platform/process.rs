@@ -124,3 +124,8 @@ pub fn shell(command: &str) -> Command {
     cmd.arg("-c").arg(command);
     cmd
 }
+
+pub fn executable(m: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    m.permissions().mode() & 0o111 != 0
+}

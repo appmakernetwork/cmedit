@@ -17,6 +17,9 @@ pub struct Config {
     pub freeze: bool,
     pub paged: bool,
     pub restore: bool,
+    pub lint: bool,
+    pub lint_tools: [bool; 6],
+    pub lint_local: bool,
     pub terminal_integration: bool,
     pub terminal_height: usize,
     pub terminal_shell: String,
@@ -44,6 +47,9 @@ impl Default for Config {
             freeze: true,
             paged: true,
             restore: false,
+            lint: true,
+            lint_tools: [true, true, true, true, false, true],
+            lint_local: false,
             terminal_integration: true,
             terminal_height: 30,
             terminal_shell: String::new(),
@@ -92,6 +98,17 @@ impl Config {
             "journal" => self.journal = boolean()?,
             "restore-session" => self.restore = boolean()?,
             "auto-reload" => self.auto_reload = boolean()?,
+            "lint" => self.lint = boolean()?,
+            "lint-local" => self.lint_local = boolean()?,
+            key if key.starts_with("lint-") => {
+                let Some(tool) = crate::lint::TOOLS
+                    .iter()
+                    .find(|tool| tool.name() == &key[5..])
+                else {
+                    return Err(format!("Unknown option '{key}'"));
+                };
+                self.lint_tools[*tool as usize] = boolean()?
+            }
             "terminal-integration" => self.terminal_integration = boolean()?,
             "terminal-shell" if !raw.contains(char::is_control) => {
                 self.terminal_shell = raw.to_owned()

@@ -1,7 +1,7 @@
 use super::{Screen, Style};
 use crate::settings::{ROWS, Settings};
 
-pub fn draw(s: &mut Screen, st: &Settings) {
+pub fn draw(s: &mut Screen, st: &Settings, tools: [Option<bool>; 6]) {
     let g = st.layout(s.rows, s.cols);
     let r = g.area;
     s.cursor = None;
@@ -11,7 +11,10 @@ pub fn draw(s: &mut Screen, st: &Settings) {
     }
     s.panel(r, "Settings");
     let (x, y, w) = (r.x + 2, r.y + 1, r.w - 4);
+    let key = ROWS[st.selected].key;
     let group = match st.selected {
+        _ if key.starts_with("lint") => "Linting",
+        _ if key.starts_with("terminal-") => "Terminal",
         0..=2 => "Editing",
         3..=8 => "Display",
         _ => "Files",
@@ -32,7 +35,21 @@ pub fn draw(s: &mut Screen, st: &Settings) {
         let active = i == st.selected && st.button.is_none();
         let style = if active { Style::Focus } else { Style::Panel };
         s.fill(yy, x - 1, w + 2, ' ', style);
-        s.clip(yy, x, g.value_x - x - 1, row.label, style);
+        let description = if let Some(t) = crate::lint::TOOLS.iter().find(|t| t.name() == row.label)
+        {
+            format!(
+                "{} ({})",
+                row.label,
+                match tools[*t as usize] {
+                    Some(true) => "installed",
+                    Some(false) => "unavailable",
+                    None => "checking",
+                }
+            )
+        } else {
+            row.label.to_owned()
+        };
+        s.clip(yy, x, g.value_x - x - 1, &description, style);
         let v = row.value(&st.draft);
         let label = if row.choices == ["off", "on"] {
             format!("[{}]  {v}", if v == "on" { '✓' } else { ' ' })

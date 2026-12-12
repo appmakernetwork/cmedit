@@ -53,6 +53,63 @@ class EditorTest(unittest.TestCase):
         self.assertIn(b"\x1b[?2004l", self.s.received)
         self.assertIn(b"\x1b[?25h", self.s.received)
 
+    def test_lint_cancellation_save_and_navigation(self):
+        source=self.home/"sample.py"
+        source.write_text("first\nsecond\n")
+        tools=self.home/"bin"
+        tools.mkdir()
+        ruff=tools/"ruff"
+        ruff.write_text("""#!/usr/bin/python3
+import os,sys,time
+from pathlib import Path
+text=sys.stdin.read()
+Path('received').write_text(text)
+if text.startswith('first'):
+    Path('first-pid').write_text(str(os.getpid()))
+    time.sleep(6)
+    print('sample.py:1:1: E999 stale')
+else:
+    print('sample.py:2:2: F401 [*] unused import')
+    print('sample.py:1:2: E999 broken')
+""")
+        ruff.chmod(0o700)
+        flake=tools/"flake8"
+        flake.write_text("#!/bin/sh\ntouch flake-ran\n")
+        flake.chmod(0o700)
+        marker=self.home/"first-pid"
+        self.s=s=Session(str(self.home),[str(source)],24,110,extra_env={"PATH":str(tools)+":/usr/bin:/bin"})
+        self.addCleanup(s.close)
+        self.assertTrue(s.until(marker.exists,3),s.screen.text())
+        pid=int(marker.read_text())
+        self.send(b"x"+SAVE,"ruff: 1E 1W")
+        self.assertFalse((self.home/"flake-ran").exists())
+        self.assertFalse(Path(f"/proc/{pid}").exists())
+        self.assertEqual((self.home/"received").read_text(),"xfirst\nsecond")
+        self.send(HOME,"Ln 1, Col 1")
+        self.send(b"\x1b[19~","Ln 1, Col 2")
+        self.expect("E999 broken")
+        self.send(b"\x1b[19~","Ln 2, Col 2")
+        self.expect("F401 unused import")
+        self.send(b"\x1b[19;2~","Ln 1, Col 2")
+        self.exit()
+
+    def test_disabled_lint_does_not_start_a_process(self):
+        source=self.home/"one.py"
+        source.write_text("hello")
+        tool=self.home/"ruff"
+        tool.write_text("#!/bin/sh\necho started > started\n")
+        tool.chmod(0o700)
+        config=self.home/".config/cmedit-rs"
+        config.mkdir(parents=True)
+        (config/"config").write_text("lint=off\n")
+        self.s=s=Session(str(self.home),[str(source)],24,110,extra_env={"PATH":str(self.home)})
+        self.addCleanup(s.close)
+        self.expect("hello")
+        self.send(b"x"+SAVE,"Saved")
+        s.pump(.75)
+        self.assertFalse((self.home/"started").exists())
+        self.exit()
+
     def test_save_discard_and_restore_terminal(self):
         self.file.write_bytes(b"one\ntwo\nthree\n")
         s=self.start("--line-numbers", self.file)

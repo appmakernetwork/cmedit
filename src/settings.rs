@@ -46,6 +46,17 @@ macro_rules! toggle {
         }
     };
 }
+macro_rules! tool {
+    ($name:literal,$help:literal,$tool:ident) => {
+        Row {
+            key: concat!("lint-", $name),
+            label: $name,
+            help: $help,
+            choices: BOOL,
+            index: |c| usize::from(c.lint_tools[crate::lint::Tool::$tool as usize]),
+        }
+    };
+}
 pub const ROWS: &[Row] = &[
     Row {
         key: "tab-width",
@@ -151,6 +162,44 @@ pub const ROWS: &[Row] = &[
         "Shell integration",
         "Show command marks and exit status in new Bash, Zsh and fish terminals.",
         terminal_integration
+    ),
+    toggle!(
+        "lint",
+        "Check for problems",
+        "Run installed linters after editing and immediately on save.",
+        lint
+    ),
+    tool!("ruff", "Python. Install with pip install ruff.", Ruff),
+    tool!(
+        "flake8",
+        "Python fallback. Install with pip install flake8.",
+        Flake8
+    ),
+    tool!(
+        "eslint",
+        "JavaScript and TypeScript. Install with npm install -D eslint.",
+        Eslint
+    ),
+    tool!(
+        "stylelint",
+        "Stylesheets. Install with npm install -D stylelint.",
+        Stylelint
+    ),
+    tool!(
+        "pyright",
+        "Python types on save only. Install with npm install pyright.",
+        Pyright
+    ),
+    tool!(
+        "shellcheck",
+        "Shell scripts. Install with apt install shellcheck.",
+        Shellcheck
+    ),
+    toggle!(
+        "lint-local",
+        "Workspace linters",
+        "Allow running node_modules/.bin tools in trusted workspaces.",
+        lint_local
     ),
 ];
 

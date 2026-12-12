@@ -4,6 +4,7 @@ mod control;
 mod definitions;
 mod filter;
 mod journal;
+mod lint;
 mod poll;
 mod problems;
 mod search;
@@ -87,6 +88,7 @@ pub struct Jobs {
     journals: journal::Journals,
     shells: terminal::Shells,
     scans: problems::Scans,
+    lint: lint::Lint,
     link: crate::jobs::Worker<Result<(), String>>,
     store: store::Store,
     file: crate::jobs::Worker<(crate::browser::Operation, io::Result<PathBuf>)>,
@@ -252,7 +254,10 @@ pub fn apply(e: &mut Editor, effects: Vec<Effect>, jobs: &mut Jobs) -> bool {
                     continue;
                 }
                 match file::save(e.doc(), &path, expected) {
-                    Ok(stamp) => pending.extend(e.saved(path, stamp)),
+                    Ok(stamp) => {
+                        jobs.lint.saved = Some(e.doc().id);
+                        pending.extend(e.saved(path, stamp))
+                    }
                     Err(SaveError::Conflict(stamp)) => e.conflict(path, stamp),
                     Err(SaveError::Io(err)) => e.error(format!("Save failed: {err}")),
                 }
@@ -331,6 +336,7 @@ pub fn run(config: Config, paths: &[(PathBuf, usize)], stats: bool) -> io::Resul
             || jobs.file.running()
             || jobs.filter.running()
             || jobs.scans.running()
+            || jobs.lint.running()
             || jobs.save.running()
             || jobs.search.running()
         {
@@ -420,6 +426,9 @@ pub fn run(config: Config, paths: &[(PathBuf, usize)], stats: bool) -> io::Resul
             repaint = true
         }
         if let Some(result) = jobs.save.receive() {
+            if result.iter().any(|(t, r)| r.is_ok() && t.id == e.doc().id) {
+                jobs.lint.saved = Some(e.doc().id)
+            }
             let effects = e.batch_done(result);
             if apply(&mut e, effects, &mut jobs) {
                 clean = true;
@@ -478,6 +487,7 @@ pub fn run(config: Config, paths: &[(PathBuf, usize)], stats: bool) -> io::Resul
                 repaint = true;
             }
         }
+        repaint |= jobs.lint.tick(&mut e);
         let (rows, cols) = term.size();
         if (rows, cols) != (e.rows, e.cols) {
             e.resize(rows, cols);

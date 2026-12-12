@@ -100,7 +100,7 @@ fn draw_cached(e: &Editor, s: &mut Screen, cache: &mut Highlight) {
         dialog(s, d)
     }
     if let Some(st) = &e.settings {
-        settings::draw(s, st)
+        settings::draw(s, st, e.issues.tools)
     }
 }
 
