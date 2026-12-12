@@ -1,5 +1,5 @@
 """Generated, disposable document fixtures. No office suite required."""
-import os
+import zlib
 from pathlib import Path
 import subprocess
 import tempfile
@@ -95,6 +95,21 @@ class Formats(unittest.TestCase):
                     self.assertTrue(s.wait_exit(2))
                 finally:
                     s.close()
+
+    def test_flate_pdf_and_encryption_refusal(self):
+        stream=zlib.compress(b"BT (A compressed text stream.) Tj ET")
+        data=(b"%%PDF-1.5\n1 0 obj <</Type/Catalog/Pages 2 0 R>> endobj\n"
+              b"2 0 obj <</Type/Pages/Kids [3 0 R]>> endobj\n"
+              b"3 0 obj <</Type/Page/Contents 4 0 R>> endobj\n"
+              b"4 0 obj <</Length %d /Filter/FlateDecode>>stream\n"%len(stream)+
+              stream+b"\nendstream endobj\n%%EOF")
+        path=self.home/"book.pdf"
+        path.write_bytes(data)
+        self.assertEqual(self.convert(path),"A compressed text stream.\n")
+        path.write_bytes(data+b"\ntrailer <</Encrypt 8 0 R>>")
+        result=subprocess.run([BINARY,str(path)],capture_output=True)
+        self.assertNotEqual(result.returncode,0)
+        self.assertIn(b"Encrypted PDF",result.stderr)
 
     def test_rtf_toggle_and_preserve(self):
         rtf=self.home/"doc.rtf"

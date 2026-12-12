@@ -203,12 +203,21 @@ pub fn open_view(path: &Path, readonly: bool, paged: bool) -> io::Result<Documen
         return open(&path, readonly);
     };
     let mut input = File::open(&path)?;
-    let mut head = [0; 16];
+    let mut head = [0; 1024];
     let n = input.read(&mut head)?;
     let signature = &head[..n];
     input.rewind()?;
     let reader = if signature.starts_with(b"PK\x03\x04") || signature.starts_with(b"PK\x05\x06") {
         Some(crate::formats::office::open(input).map_err(io::Error::other)?)
+    } else if signature.windows(5).any(|s| s == b"%PDF-") {
+        let mut bytes = vec![];
+        if m.len() > crate::formats::pdf::MAX_FILE as u64 {
+            return Err(io::Error::other("PDF exceeds 128 MiB"));
+        }
+        input
+            .take(crate::formats::pdf::MAX_FILE as u64 + 1)
+            .read_to_end(&mut bytes)?;
+        Some(crate::formats::pdf::read(&bytes).map_err(io::Error::other)?)
     } else {
         None
     };

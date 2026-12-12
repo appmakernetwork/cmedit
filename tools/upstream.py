@@ -19,6 +19,7 @@ pty_journal.BINARY = str(Path("cmedit-rs").resolve())
 
 import pty_session as upstream_session
 import pty_workspace
+import pty_pdf
 import pty_workflows as workflows
 # Import the checkout's pty_session.py ahead of the local PTY helper.
 assert Path(upstream_session.__file__).resolve().parent == ref/"docs/plans/bench"
@@ -61,7 +62,13 @@ def search_cases():
     workflows.run(workflows.tables, {"a.csv": b"name,age\nBen,23\n", "b.txt": b"bravo\n"})
     workflows.run(workflows.replace, {"a.txt": b"cat cats\n","b.txt": b"cats dogs\n","c.txt": b"cat dog\n"})
 
-tests = {"pager":workflows.paged_restart, "search":search_cases, "batch":batch, "context": pty_ctxmenu.main, "reload": reload_cases, "journal": pty_journal.main, "session": upstream_session.main, "workspace": pty_workspace.main}
+def reader_cases():
+    workflows.run(workflows.readers,{"a.csv":b"x,y\n1,2\n","book.pdf":pty_pdf.make_pdf(4),"note.txt":b"body\n"})
+    workflows.reader_restart()
+    pty_pdf.scenario_portable()
+    pty_pdf.scenario_no_exec()
+
+tests = {"readers":reader_cases, "pager":workflows.paged_restart, "search":search_cases, "batch":batch, "context": pty_ctxmenu.main, "reload": reload_cases, "journal": pty_journal.main, "session": upstream_session.main, "workspace": pty_workspace.main}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or tests:

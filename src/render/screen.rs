@@ -25,6 +25,7 @@ pub enum Style {
     Marker,
     Error,
     Rich(crate::formats::Emphasis),
+    Pixels(u8, u8),
     Keyword,
     String,
     Number,
@@ -36,7 +37,7 @@ pub enum Style {
 impl Style {
     fn sgr(self) -> &'static str {
         match self {
-            Self::Text => "0",
+            Self::Text | Self::Pixels(_, _) => "0",
             Self::Rich(e) if e.bold && e.italic => "0;1;3",
             Self::Rich(e) if e.bold => "0;1",
             Self::Rich(e) if e.italic => "0;3",
@@ -235,7 +236,11 @@ impl Screen {
                     let cell = &row[x];
                     if cell.ch != '\0' {
                         if current != Some(cell.style) {
-                            let _ = write!(out, "\x1b[{}m", cell.style.sgr());
+                            if let Style::Pixels(top, bottom) = cell.style {
+                                let _ = write!(out, "\x1b[0;38;5;{top};48;5;{bottom}m");
+                            } else {
+                                let _ = write!(out, "\x1b[{}m", cell.style.sgr());
+                            }
                             current = Some(cell.style);
                         }
                         out.push(cell.ch);

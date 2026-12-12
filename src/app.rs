@@ -235,6 +235,7 @@ pub fn run(config: Config, paths: &[(PathBuf, usize)], stats: bool) -> io::Resul
     let mut renderer = Renderer::default();
     let mut data = [0u8; 32768];
     let mut repaint = true;
+    let mut last_turn: Option<std::time::Instant> = None;
     let mut last_click: Option<(usize, usize, std::time::Instant, u8)> = None;
     let mut frames = 0u64;
     let mut bytes = 0u64;
@@ -276,6 +277,18 @@ pub fn run(config: Config, paths: &[(PathBuf, usize)], stats: bool) -> io::Resul
                 Input::Bytes(n) => decoder.feed(&data[..n], false),
             };
             for mut key in events {
+                if let Key::Mouse(m) = &key
+                    && matches!(
+                        m.button,
+                        crate::input::Button::WheelUp | crate::input::Button::WheelDown
+                    )
+                    && e.doc().reader.as_ref().is_some_and(|r| r.thumbnail)
+                {
+                    if last_turn.is_some_and(|t| t.elapsed().as_millis() < 120) {
+                        continue;
+                    }
+                    last_turn = Some(std::time::Instant::now());
+                }
                 if let Key::Mouse(m) = &mut key
                     && m.pressed
                     && !m.drag

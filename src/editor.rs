@@ -456,6 +456,9 @@ impl Editor {
     pub fn status_right(&self) -> String {
         let d = self.doc();
         if let Some(r) = &d.reader {
+            if r.thumbnail {
+                return format!("Page {}/{}   PDF thumbnail ", r.current + 1, r.parts.len());
+            }
             let kind = if r.show_listing { "ZIP" } else { r.kind.name() };
             let unit = d.unit().map_or_else(String::new, |unit| {
                 format!("{unit} {} of {}   ", r.current + 1, r.parts.len())

@@ -1,5 +1,6 @@
 //! Bounded readers for documents that cannot be opened as plain UTF-8.
 pub mod inflate;
+pub mod pdf;
 pub mod rtf;
 pub mod xml;
 pub mod zip;
@@ -113,6 +114,8 @@ pub struct Reader {
     pub current: usize,
     pub listing: Option<Buffer>,
     pub show_listing: bool,
+    pub previews: Vec<pdf::Preview>,
+    pub thumbnail: bool,
     pub markup: Option<Box<crate::document::Document>>,
 }
 impl Reader {
@@ -123,6 +126,8 @@ impl Reader {
             current: 0,
             listing: None,
             show_listing: false,
+            previews: vec![],
+            thumbnail: false,
             markup: None,
         }
     }
