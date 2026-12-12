@@ -11,4 +11,5 @@ pub mod menu;
 pub mod platform;
 pub mod render;
 pub mod search;
+pub mod syntax;
 pub mod width;

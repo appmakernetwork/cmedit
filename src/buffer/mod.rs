@@ -345,3 +345,9 @@ impl Buffer {
         self.chunks().flat_map(str::chars)
     }
 }
+
+impl Buffer {
+    pub fn shared_lines(&self, other: &Self) -> usize {
+        self.0.shared_lines(&other.0)
+    }
+}

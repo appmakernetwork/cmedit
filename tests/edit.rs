@@ -77,3 +77,42 @@ fn desired_display_column_across_short_rows() {
     type_keys(&mut e, "\x1b[1;5H\x1b[F\x1b[B\x1b[B");
     assert_eq!(e.doc().cursor, Pos::new(2, 1));
 }
+
+#[test]
+fn reference_comment_toggling() {
+    let mut e = editor();
+    e.doc_mut().path = Some("demo.py".into());
+    e.update(Key::Paste("    a = 1\n\n        b = 2\n    # c = 3".into()));
+    type_keys(&mut e, "\x01\x1f");
+    assert_eq!(
+        e.doc().buffer.text(),
+        "    # a = 1\n\n    #     b = 2\n    # # c = 3"
+    );
+    type_keys(&mut e, "\x1f");
+    assert_eq!(
+        e.doc().buffer.text(),
+        "    a = 1\n\n        b = 2\n    # c = 3"
+    );
+    e.doc_mut().path = Some("p.html".into());
+    e.update(Key::Paste("  <p>hello</p>".into()));
+    type_keys(&mut e, "\x1b[47;5u");
+    assert_eq!(e.doc().buffer.text(), "  <!-- <p>hello</p> -->");
+    type_keys(&mut e, "\x1f");
+    assert_eq!(e.doc().buffer.text(), "  <p>hello</p>");
+}
+
+#[test]
+fn reference_completions() {
+    let mut e = editor();
+    type_keys(&mut e, "banana band bandit\rba\x00");
+    assert_eq!(
+        e.completion.as_ref().unwrap().words,
+        ["banana", "band", "bandit"]
+    );
+    type_keys(&mut e, "\x1b[B\r");
+    assert_eq!(e.doc().buffer.line(1), "band");
+    type_keys(&mut e, "\x1a\x00nd");
+    assert_eq!(e.completion.as_ref().unwrap().words, ["bandit"]);
+    type_keys(&mut e, "\t");
+    assert_eq!(e.doc().buffer.line(1), "bandit");
+}

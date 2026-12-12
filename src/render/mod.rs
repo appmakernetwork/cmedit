@@ -1,4 +1,5 @@
 //! Pure composition, shared geometry, and differential terminal output.
+mod highlight;
 mod screen;
 use crate::{
     buffer::Pos,
@@ -6,17 +7,51 @@ use crate::{
     editor::{Editor, Layout, hint_positions, menu_positions, thumb},
     width,
 };
+use highlight::Highlight;
 pub use screen::{Cell, Screen, Style};
 
 pub fn draw(e: &Editor, s: &mut Screen) {
+    draw_cached(e, s, &mut Highlight::default());
+}
+
+fn draw_cached(e: &Editor, s: &mut Screen, cache: &mut Highlight) {
     let l = e.layout();
     s.reset(l.rows, l.cols);
     if l.rows < 4 || l.cols < 8 {
         s.string(0, 0, "Resize terminal", Style::Notice);
         return;
     }
-    draw_text(e, l, s);
+    draw_text(e, l, s, cache);
     chrome(e, l, s);
+    if let Some(cp) = &e.completion
+        && let Some((cy, cx)) = s.cursor
+    {
+        let h = cp.words.len().min(8).min(l.view.height.saturating_sub(1));
+        let w = cp
+            .words
+            .iter()
+            .map(|s| width::cells(s))
+            .max()
+            .unwrap_or(0)
+            .saturating_add(2)
+            .min(l.cols);
+        let first = (cp.selected + 1).saturating_sub(h);
+        let y = if cy + 1 + h < l.rows - 1 {
+            cy + 1
+        } else {
+            cy.saturating_sub(h)
+        };
+        let x = cx.min(l.cols - w);
+        for (i, word) in cp.words.iter().enumerate().skip(first).take(h) {
+            let style = if i == cp.selected {
+                Style::Focus
+            } else {
+                Style::Panel
+            };
+            s.fill(y + i - first, x, w, ' ', style);
+            s.clip(y + i - first, x + 1, w.saturating_sub(2), word, style);
+        }
+    }
     if let Some(m) = &e.menu {
         draw_menu(s, m)
     }
@@ -25,7 +60,7 @@ pub fn draw(e: &Editor, s: &mut Screen) {
     }
 }
 
-fn draw_text(e: &Editor, l: Layout, s: &mut Screen) {
+fn draw_text(e: &Editor, l: Layout, s: &mut Screen, cache: &mut Highlight) {
     let d = e.doc();
     let v = l.view;
     let mut row = d.top;
@@ -33,6 +68,12 @@ fn draw_text(e: &Editor, l: Layout, s: &mut Screen) {
     let selection = d.selection();
     let brackets = d.buffer.brackets(d.cursor);
     let cursor_row = d.row_at(d.cursor, v);
+    cache.begin(
+        crate::syntax::Lang::path(d.path.as_deref()),
+        &d.buffer,
+        row.line,
+        v.height,
+    );
     for y in l.top..l.top + v.height {
         let i = row.line;
         if i >= d.buffer.lines() {
@@ -55,6 +96,7 @@ fn draw_text(e: &Editor, l: Layout, s: &mut Screen) {
         let mut x = if v.wrap { offset } else { 0 };
         let max = offset + v.width;
         let mut finished = true;
+        let mut tokens = cache.line(&d.buffer, i);
         for (j, c) in d
             .buffer
             .chars_from(Pos::new(i, start))
@@ -71,6 +113,9 @@ fn draw_text(e: &Editor, l: Layout, s: &mut Screen) {
                 continue;
             }
             let p = Pos::new(i, start + j);
+            while tokens.first().is_some_and(|run| run.end <= p.col) {
+                tokens = &tokens[1..]
+            }
             let style = if selection.is_some_and(|(a, b)| p >= a && p < b) {
                 Style::Selected
             } else if brackets.is_some_and(|(a, b)| p == a || p == b) {
@@ -78,7 +123,9 @@ fn draw_text(e: &Editor, l: Layout, s: &mut Screen) {
             } else if e.config.whitespace && c.is_whitespace() {
                 Style::Marker
             } else {
-                Style::Text
+                tokens
+                    .first()
+                    .map_or(Style::Text, |run| highlight::style(run.token))
             };
             let screen_x = l.left + x.saturating_sub(offset);
             if c == '\t' {
@@ -304,6 +351,7 @@ fn dialog(s: &mut Screen, d: &Dialog) {
 pub struct Renderer {
     screen: Screen,
     previous: Screen,
+    highlight: Highlight,
     valid: bool,
     out: String,
 }
@@ -312,7 +360,7 @@ impl Renderer {
         self.valid = false
     }
     pub fn frame(&mut self, editor: &Editor) -> &str {
-        draw(editor, &mut self.screen);
+        draw_cached(editor, &mut self.screen, &mut self.highlight);
         self.screen
             .emit(self.valid.then_some(&self.previous), &mut self.out);
         std::mem::swap(&mut self.screen, &mut self.previous);

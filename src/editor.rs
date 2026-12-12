@@ -6,7 +6,9 @@ use crate::{
 };
 use crate::{dialog::Dialog, document::Stamp};
 use std::path::PathBuf;
+mod code;
 mod find;
+pub use code::Completion;
 mod lifecycle;
 mod menus;
 mod mouse;
@@ -45,6 +47,7 @@ pub struct Editor {
     pub clipboard: String,
     pub dialog: Option<Dialog>,
     pub menu: Option<crate::menu::Menu>,
+    pub completion: Option<Completion>,
     drag: mouse::Drag,
     pub last_active: usize,
     pub search: Search,
@@ -62,6 +65,7 @@ impl Editor {
             status: "Welcome to CMeDit — press F1 for help".into(),
             dialog: None,
             menu: None,
+            completion: None,
             drag: Default::default(),
             last_active: 0,
             search: Search::default(),
@@ -115,6 +119,12 @@ impl Editor {
     }
 
     pub fn update(&mut self, key: Key) -> Vec<Effect> {
+        if matches!(key, Key::Reply(_) | Key::Focus(_) | Key::Unknown) {
+            return vec![];
+        }
+        if self.completion.is_some() {
+            return self.completion_key(key);
+        }
         if self.dialog.is_some() {
             if let Key::Mouse(m) = key {
                 return self.dialog_mouse(m);
@@ -217,6 +227,16 @@ impl Editor {
                 desired = true;
             }
             Key::Ctrl('v') => effects.push(Effect::Paste),
+            Key::Ctrl('_' | '/') => {
+                if !doc.toggle_comment() {
+                    self.status = "No comment syntax known for this file type".into()
+                }
+                desired = true;
+            }
+            Key::Ctrl(' ') => {
+                self.start_completion();
+                return vec![];
+            }
             Key::Tab | Key::BackTab => {
                 desired = key == Key::Tab && doc.selection().is_none();
                 doc.tab(key == Key::BackTab, &self.config)

@@ -380,3 +380,26 @@ impl Rope {
         }
     }
 }
+
+impl Rope {
+    /// Lower bound on unchanged complete lines for incremental lexing. Shared
+    /// Arc nodes are immutable. A different layout simply gives a shorter bound.
+    pub fn shared_lines(&self, other: &Self) -> usize {
+        if Arc::ptr_eq(&self.0, &other.0) {
+            return self.size().breaks;
+        }
+        match (&self.0.content, &other.0.content) {
+            (Content::Branch(a, b), Content::Branch(x, y)) if Arc::ptr_eq(&a.0, &x.0) => {
+                a.size().breaks + b.shared_lines(y)
+            }
+            (Content::Branch(a, _), Content::Branch(x, _)) => a.shared_lines(x),
+            (Content::Leaf(s, _), Content::Leaf(t, _)) => s
+                .bytes()
+                .zip(t.bytes())
+                .take_while(|(a, b)| a == b)
+                .filter(|(a, _)| *a == b'\n')
+                .count(),
+            _ => 0,
+        }
+    }
+}

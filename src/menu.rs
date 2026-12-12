@@ -99,6 +99,8 @@ pub fn base_items(index: usize) -> Vec<Item> {
             ),
             k("D&elete Line", "Ctrl+Shift+K", CtrlShift('k')),
             k("&Join Lines", "Alt+J", Alt('j')),
+            k("Toggle C&omment", "Ctrl+/", Ctrl('/')),
+            k("Complete &Word", "Ctrl+Space", Ctrl(' ')),
             k("Select &All", "Ctrl+A", Ctrl('a')),
         ],
         2 => vec![
