@@ -1,0 +1,212 @@
+use super::Paint;
+use crate::width;
+use std::sync::Arc;
+
+/// Keep rare combining sequences and OSC 8 metadata off the common cell.
+#[derive(Default, Clone, Debug, Eq, PartialEq)]
+pub struct Extra {
+    pub marks: String,
+    pub link: Option<Arc<str>>,
+}
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Glyph {
+    pub ch: char,
+    pub paint: Paint,
+    pub extra: Option<Box<Extra>>,
+}
+impl Glyph {
+    pub fn blank(paint: Paint) -> Self {
+        Self {
+            ch: ' ',
+            paint,
+            extra: None,
+        }
+    }
+    pub fn new(ch: char, paint: Paint, link: &Option<Arc<str>>) -> Self {
+        Self {
+            ch,
+            paint,
+            extra: link.as_ref().map(|l| {
+                Box::new(Extra {
+                    link: Some(l.clone()),
+                    marks: String::new(),
+                })
+            }),
+        }
+    }
+    pub fn link(&self) -> Option<&Arc<str>> {
+        self.extra.as_ref()?.link.as_ref()
+    }
+    pub fn marks(&self) -> &str {
+        self.extra.as_ref().map_or("", |e| e.marks.as_str())
+    }
+    pub fn mark(&mut self, c: char) {
+        let e = self.extra.get_or_insert_with(Default::default);
+        if e.marks.chars().count() < 8 {
+            e.marks.push(c)
+        }
+    }
+    pub fn wide(&self) -> bool {
+        self.ch >= '\u{300}' && width::char_width(self.ch) == 2
+    }
+}
+
+pub(super) struct Row {
+    pub cells: Vec<Glyph>,
+    pub wrapped: bool,
+}
+impl Row {
+    pub fn new(w: usize, paint: Paint) -> Self {
+        Self {
+            cells: vec![Glyph::blank(paint); w],
+            wrapped: false,
+        }
+    }
+    pub fn clear(&mut self, paint: Paint) {
+        self.cells.fill(Glyph::blank(paint));
+        self.wrapped = false;
+    }
+    pub fn erase(&mut self, mut a: usize, mut b: usize, paint: Paint) {
+        if a >= b {
+            return;
+        }
+        if a > 0 && self.cells[a].ch == '\0' {
+            a -= 1
+        }
+        if b < self.cells.len() && self.cells[b].ch == '\0' {
+            b += 1
+        }
+        self.cells[a..b].fill(Glyph::blank(paint));
+        if b == self.cells.len() {
+            self.wrapped = false
+        }
+    }
+    pub fn repair(&mut self, paint: Paint) {
+        let mut i = 0;
+        while i < self.cells.len() {
+            if self.cells[i].wide() {
+                if self.cells.get(i + 1).is_some_and(|c| c.ch == '\0') {
+                    i += 2;
+                    continue;
+                }
+                self.cells[i] = Glyph::blank(paint)
+            } else if self.cells[i].ch == '\0' {
+                self.cells[i] = Glyph::blank(paint)
+            }
+            i += 1;
+        }
+    }
+    pub fn shift(&mut self, x: usize, n: usize, right: bool, paint: Paint) {
+        let n = n.min(self.cells.len() - x);
+        // Clear split wide glyphs before two unrelated halves can meet.
+        if !right {
+            self.erase(x, x + n, paint);
+        }
+        let slice = &mut self.cells[x..];
+        if right {
+            slice.rotate_right(n);
+            slice[..n].fill(Glyph::blank(paint))
+        } else {
+            let cut = slice.len() - n;
+            slice.rotate_left(n);
+            slice[cut..].fill(Glyph::blank(paint));
+        }
+        self.repair(paint);
+        self.wrapped = false
+    }
+}
+
+struct Run {
+    start: u16,
+    paint: Paint,
+    link: Option<Arc<str>>,
+}
+/// Most scrollback lines are plain text, with no auxiliary allocations.
+/// Both the row count and the encoded byte footprint are bounded.
+pub(super) struct HistoryLine {
+    text: Box<str>,
+    runs: Box<[Run]>,
+    pub wrapped: bool,
+    pub bytes: usize,
+}
+impl HistoryLine {
+    pub fn pack(row: &Row) -> Self {
+        let blank = Glyph::blank(Paint::default());
+        let n = row
+            .cells
+            .iter()
+            .rposition(|g| g != &blank)
+            .map_or(0, |x| x + 1);
+        let mut s = String::with_capacity(n);
+        let mut runs = Vec::new();
+        let mut last = &blank;
+        let mut links = 0;
+        for (i, g) in row.cells[..n].iter().enumerate() {
+            if g.paint != last.paint || g.link() != last.link() {
+                let link = g.link().cloned();
+                if let Some(l) = &link {
+                    links += l.len();
+                }
+                runs.push(Run {
+                    start: i as u16,
+                    paint: g.paint,
+                    link,
+                });
+            }
+            s.push(g.ch);
+            s.push_str(g.marks());
+            last = g;
+        }
+        let bytes =
+            s.len() + links + runs.len() * std::mem::size_of::<Run>() + std::mem::size_of::<Self>();
+        Self {
+            text: s.into(),
+            runs: runs.into(),
+            wrapped: row.wrapped,
+            bytes,
+        }
+    }
+    pub fn unpack(&self, width: usize) -> Row {
+        let mut row = Row::new(width, Paint::default());
+        row.wrapped = self.wrapped;
+        let mut runs = self.runs.iter().peekable();
+        let mut paint = Paint::default();
+        let mut link = None;
+        let mut col = 0;
+        for c in self.text.chars() {
+            if width::combining(c) && col > 0 {
+                row.cells[col - 1].mark(c);
+                continue;
+            }
+            if col == width {
+                break;
+            }
+            if let Some(run) = runs.next_if(|r| r.start as usize == col) {
+                paint = run.paint;
+                link = run.link.clone()
+            }
+            row.cells[col] = Glyph::new(c, paint, &link);
+            col += 1;
+        }
+        row.repair(Paint::default());
+        row
+    }
+    pub fn text(&self) -> String {
+        self.text
+            .replace('\0', "")
+            .trim_end_matches(' ')
+            .to_string()
+    }
+}
+
+pub fn text(cells: &[Glyph]) -> String {
+    let mut s = String::new();
+    for g in cells {
+        if g.ch != '\0' {
+            s.push(g.ch);
+            s.push_str(g.marks())
+        }
+    }
+    s.truncate(s.trim_end_matches(' ').len());
+    s
+}

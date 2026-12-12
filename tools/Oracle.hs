@@ -11,6 +11,8 @@ import qualified Data.Text as T
 import Data.IORef
 import Data.Char (ord, chr)
 import qualified Cmedit.Csv as C
+import qualified Cmedit.VtScreen as V
+import qualified Cmedit.TermTypes as M
 import Data.Foldable (toList)
 import System.Environment (getArgs)
 import Data.List (intercalate)
@@ -49,6 +51,7 @@ main = do
   input <- getContents
   case args of
     ["csv"] -> mapM_ (putStrLn . csv) (lines input)
+    ["vt"] -> mapM_ (putStrLn . terminal) (lines input)
     _ -> void (foldM step initial (lines input))
 
 -- All fields and dimensions, including ragged records. LF, CR and CRLF are
@@ -63,3 +66,17 @@ csv wire = case map (chr . read) (words wire) of
         row r v = show (C.rowLineCount view r) ++ ":" ++ intercalate ";" (map field (C.rowToList v))
     in intercalate "," (map show (C.columnWidths view)) ++ "|" ++
        intercalate "|" (zipWith row [0..] (toList (C.csvRows view)))
+
+terminal :: String -> String
+terminal wire = case map read (words wire) of
+  r:c:bytes ->
+    let (v,events)=V.feed (BS.pack (map fromIntegral bytes)) (V.newVtScreen 100 r c)
+        (y,x) = maybe (-1,-1) id (V.vtCursor v)
+        m=V.vtModes v
+        state=[y,x,V.vtScrollbackLen v,V.vtFirstAbs v,fromEnum (V.vtAltActive v),
+               fromEnum (M.vmBracketedPaste m),fromEnum (M.vmAppCursor m),fromEnum (M.vmFocusEvents m),
+               M.vmKittyFlags m]
+        output = T.intercalate "\n" (V.vtScreenText v)
+        replies = BS.unpack (BS.concat [ b | M.VtReply b <- events ])
+    in unwords (map show state) ++ "|" ++ intercalate "," (map (show . ord) (T.unpack output)) ++ "|" ++ intercalate "," (map show replies)
+  _ -> ""

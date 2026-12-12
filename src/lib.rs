@@ -26,5 +26,6 @@ pub mod search;
 pub mod search_panel;
 pub mod settings;
 pub mod syntax;
+pub mod vt;
 pub mod width;
 pub mod workspace;
