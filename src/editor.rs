@@ -15,6 +15,7 @@ mod lifecycle;
 mod menus;
 mod mouse;
 mod navigation;
+mod pager;
 mod picker;
 mod table;
 mod tree;
@@ -124,13 +125,20 @@ impl Editor {
         let cfg = &self.config;
         let sidebar = self.sidebar();
         let table = self.doc().table.is_some();
+        let pager = self.doc().pager.as_ref();
         let gutter = if cfg.numbers && !table {
-            (self.doc().buffer.lines().ilog10() as usize + 3).max(4)
+            (pager
+                .map_or_else(|| self.doc().buffer.lines(), |p| p.total)
+                .ilog10() as usize
+                + 3)
+            .max(4)
         } else {
             0
         };
-        let hbar =
-            !self.panel.visible && cfg.horizontal_bar && (table || !cfg.wrap) && self.rows >= 5;
+        let hbar = !self.panel.visible
+            && cfg.horizontal_bar
+            && (pager.is_some() || table || !cfg.wrap)
+            && self.rows >= 5;
         let height = self.rows.saturating_sub(3 + usize::from(hbar)).max(1);
         let width = self
             .cols
@@ -147,7 +155,7 @@ impl Editor {
                 width,
                 height,
                 tab: cfg.tab_width,
-                wrap: cfg.wrap && !table,
+                wrap: cfg.wrap && !table && pager.is_none(),
             },
             hbar,
             vbar: cfg.vertical_bar,
@@ -200,7 +208,18 @@ impl Editor {
         if let Some(effects) = self.tree_dispatch(&key) {
             return effects;
         }
+        if self.navigation_key(&key) {
+            return vec![];
+        }
+        if self.doc().pager.is_some()
+            && let Some(effects) = self.pager_key(&key)
+        {
+            return effects;
+        }
         if let Key::Alt('t' | 'T') = key {
+            if self.doc().pager.is_some() {
+                return vec![];
+            }
             let d = self.doc_mut();
             self.status = if let Some(t) = d.table.take() {
                 d.cursor = t.text_position(&d.buffer);
@@ -212,9 +231,7 @@ impl Editor {
             self.ensure_visible();
             return vec![];
         }
-        if self.navigation_key(&key) {
-            return vec![];
-        }
+
         if self.doc().table.is_some()
             && let Some(effects) = self.table_key(&key)
         {
@@ -432,6 +449,14 @@ pub fn hint_positions() -> impl Iterator<Item = (usize, &'static str, &'static s
 impl Editor {
     pub fn status_right(&self) -> String {
         let d = self.doc();
+        if let Some(p) = &d.pager {
+            return format!(
+                "Ln {} of {}   {} MiB   PAGED ",
+                d.cursor.line + 1,
+                p.total,
+                p.bytes / (1024 * 1024)
+            );
+        }
         if let Some(t) = &d.table {
             let (a, b) = t.rect();
             let cell = if a == b {

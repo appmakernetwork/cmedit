@@ -110,6 +110,7 @@ pub struct Document {
     pub stamp: Option<Stamp>,
     pub buffer: Buffer,
     pub table: Option<crate::csv::Table>,
+    pub pager: Option<crate::pager::Pager>,
     pub cursor: Pos,
     pub anchor: Option<Pos>,
     pub desired: usize,
@@ -151,6 +152,7 @@ impl Document {
             stamp: None,
             saved: buffer.clone(),
             table: None,
+            pager: None,
             buffer,
             cursor: Pos::ZERO,
             anchor: None,
@@ -361,6 +363,9 @@ impl Document {
         Pos::new(r.line, col)
     }
     pub fn update_desired(&mut self, v: Viewport) {
+        if self.pager.is_some() {
+            return;
+        }
         let x = self.display(self.cursor, v.tab);
         self.desired = if v.wrap {
             x.saturating_sub(self.row_x(self.row_at(self.cursor, v), v))
@@ -369,6 +374,18 @@ impl Document {
         };
     }
     pub fn ensure_visible(&mut self, v: Viewport) {
+        if let Some(p) = &self.pager {
+            self.cursor.line = self.cursor.line.min(p.total - 1);
+            self.top.line = self
+                .top
+                .line
+                .clamp(
+                    (self.cursor.line + 1).saturating_sub(v.height),
+                    self.cursor.line,
+                )
+                .min(p.total.saturating_sub(v.height));
+            return;
+        }
         if !v.wrap {
             self.top.segment = 0;
             self.top.line = self.top.line.clamp(
@@ -735,6 +752,11 @@ impl Document {
         Ok(())
     }
     pub fn goto_text(&mut self, p: Pos) {
+        if let Some(pg) = &self.pager {
+            self.cursor = Pos::start(p.line.min(pg.total - 1));
+            self.anchor = None;
+            return;
+        }
         self.move_to(p, false);
         if let Some(t) = self.table.as_mut() {
             t.goto_text(&self.buffer, self.cursor);

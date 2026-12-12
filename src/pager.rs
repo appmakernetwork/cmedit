@@ -1,0 +1,184 @@
+//! Sparse, read-only huge-file view. A 1000-line stride doubles as needed to
+//! keep the index below 65536 offsets even for newline-only files.
+use crate::{buffer::Pos, document::Document};
+use std::{
+    fs::File,
+    io::{self, BufRead, BufReader, Read, Seek, SeekFrom},
+    path::Path,
+};
+
+const MAX_LINE: usize = 64 * 1024;
+const MAX_INDEX: usize = 65536;
+const STRIDE: usize = 1000;
+
+#[derive(Debug)]
+pub struct Pager {
+    pub total: usize,
+    pub bytes: u64,
+    pub start: usize,
+    pub lines: Vec<String>,
+    sep: u8,
+    stride: usize,
+    offsets: Vec<u64>,
+}
+
+impl Pager {
+    pub fn open(path: &Path) -> io::Result<Document> {
+        let mut f = File::open(path)?;
+        let stamp = crate::file::stamp(path)?;
+        let pager = Self::index(&mut f)?;
+        if stamp != crate::file::stamp(path)? {
+            return Err(io::Error::other("File changed while indexing"));
+        }
+        let mut doc = Document::default();
+        doc.pager = Some(pager);
+        doc.path = Some(path.into());
+        doc.stamp = stamp;
+        doc.readonly = true;
+        Ok(doc)
+    }
+    fn index(mut reader: impl Read) -> io::Result<Self> {
+        let mut data = vec![0u8; 256 * 1024];
+        let mut size = 0u64;
+        let mut ends = [0usize; 2];
+        let mut stride = [STRIDE; 2];
+        let mut offsets = [vec![0u64], vec![0u64]];
+        let mut last = 0;
+        loop {
+            let n = reader.read(&mut data)?;
+            if n == 0 {
+                break;
+            }
+            if size < 8192 && data[..n.min(8192 - size as usize)].contains(&0) {
+                return Err(io::Error::other("Binary file — cannot page as text"));
+            }
+            for (j, &b) in data[..n].iter().enumerate() {
+                let id = match b {
+                    b'\n' => 0,
+                    b'\r' if ends[0] == 0 => 1,
+                    _ => continue,
+                };
+                ends[id] += 1;
+                if ends[id].is_multiple_of(stride[id]) {
+                    if offsets[id].len() >= MAX_INDEX {
+                        let mut keep = false;
+                        offsets[id].retain(|_| {
+                            keep = !keep;
+                            keep
+                        });
+                        stride[id] *= 2;
+                    }
+                    offsets[id].push(size + j as u64 + 1);
+                }
+            }
+            last = data[n - 1];
+            size += n as u64;
+        }
+        let i = usize::from(ends[0] == 0 && ends[1] > 0);
+        let sep = b"\n\r"[i];
+        let total = (ends[i] + usize::from(last != sep)).max(1);
+        Ok(Self {
+            total,
+            bytes: size,
+            start: 0,
+            lines: vec![],
+            sep,
+            stride: stride[i],
+            offsets: std::mem::take(&mut offsets[i]),
+        })
+    }
+    pub fn contains(&self, top: usize, h: usize) -> bool {
+        self.start <= top && (top + h).min(self.total) <= self.start + self.lines.len()
+    }
+    pub fn fill(&mut self, path: &Path, top: usize, h: usize) -> io::Result<()> {
+        let start = top.saturating_sub(64);
+        let count = (h + 128).min(self.total - start);
+        let block = start / self.stride;
+        let mut input = BufReader::with_capacity(65536, File::open(path)?);
+        input.seek(SeekFrom::Start(self.offsets[block]))?;
+        for _ in block * self.stride..start {
+            if input.skip_until(self.sep)? == 0 {
+                return Err(io::Error::other("File shortened on disk"));
+            }
+        }
+        let mut lines = Vec::with_capacity(count);
+        for i in 0..count {
+            let mut bytes = Vec::new();
+            while bytes.len() < MAX_LINE {
+                let chunk = input.fill_buf()?;
+                if chunk.is_empty() {
+                    break;
+                }
+                let split = chunk.iter().position(|&c| c == self.sep);
+                let end = split.unwrap_or(chunk.len());
+                let take = end.min(MAX_LINE - bytes.len());
+                bytes.extend_from_slice(&chunk[..take]);
+                if split.is_some() {
+                    input.consume(end + 1);
+                    break;
+                }
+                input.consume(end);
+                if bytes.len() == MAX_LINE && i + 1 < count {
+                    input.skip_until(self.sep)?;
+                    break;
+                }
+            }
+            if self.sep == b'\n' && bytes.last() == Some(&b'\r') {
+                bytes.pop();
+            }
+            let s = if start + i == 0 {
+                bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes)
+            } else {
+                &bytes
+            };
+            lines.push(String::from_utf8_lossy(s).into_owned())
+        }
+        self.start = start;
+        self.lines = lines;
+        Ok(())
+    }
+    pub fn get(&self, i: usize) -> Option<&str> {
+        self.lines
+            .get(i.checked_sub(self.start)?)
+            .map(String::as_str)
+    }
+    pub fn selected(&self, a: Pos, b: Pos) -> Option<String> {
+        let (start, end) = (a.line.min(b.line), a.line.max(b.line));
+        if end - start >= 128 || !self.contains(start, end - start + 1) {
+            return None;
+        }
+        Some(self.lines[start - self.start..=end - self.start].join("\n"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn indexes_final_and_cr_only_lines() {
+        for (s, n, sep) in [
+            ("a\rb\r", 2, b'\r'),
+            ("a\r\nb\r\n", 2, b'\n'),
+            ("a\nb", 2, b'\n'),
+            ("", 1, b'\n'),
+        ] {
+            let p = Pager::index(s.as_bytes()).unwrap();
+            assert_eq!((p.total, p.sep), (n, sep))
+        }
+        assert!(Pager::index(b"\0bin".as_slice()).is_err());
+    }
+    #[test]
+    fn long_line_and_window_skip_are_bounded() {
+        let path = std::env::temp_dir().join(format!("cm-rs-paged-{}", std::process::id()));
+        let data = format!("{}\n{}last", "a".repeat(2 * MAX_LINE), "b\n".repeat(3000));
+        std::fs::write(&path, &data).unwrap();
+        let mut p = Pager::index(data.as_bytes()).unwrap();
+        p.fill(&path, 0, 20).unwrap();
+        assert_eq!(p.get(0).unwrap().len(), MAX_LINE);
+        assert_eq!(p.get(1), Some("b"));
+        assert_eq!(p.selected(Pos::start(2), Pos::start(130)), None);
+        p.fill(&path, 3000, 20).unwrap();
+        assert_eq!(p.get(3001), Some("last"));
+        std::fs::remove_file(&path).unwrap();
+    }
+}

@@ -61,7 +61,7 @@ def search_cases():
     workflows.run(workflows.tables, {"a.csv": b"name,age\nBen,23\n", "b.txt": b"bravo\n"})
     workflows.run(workflows.replace, {"a.txt": b"cat cats\n","b.txt": b"cats dogs\n","c.txt": b"cat dog\n"})
 
-tests = {"search":search_cases, "batch":batch, "context": pty_ctxmenu.main, "reload": reload_cases, "journal": pty_journal.main, "session": upstream_session.main, "workspace": pty_workspace.main}
+tests = {"pager":workflows.paged_restart, "search":search_cases, "batch":batch, "context": pty_ctxmenu.main, "reload": reload_cases, "journal": pty_journal.main, "session": upstream_session.main, "workspace": pty_workspace.main}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or tests:

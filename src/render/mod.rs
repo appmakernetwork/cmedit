@@ -1,5 +1,6 @@
 //! Pure composition, shared geometry, and differential terminal output.
 mod highlight;
+mod pager;
 mod screen;
 mod search;
 mod table;
@@ -27,6 +28,9 @@ fn draw_cached(e: &Editor, s: &mut Screen, cache: &mut Highlight) {
     chrome(e, l, s);
     if e.panel.visible {
         search::draw(e, l, s)
+    } else if let Some(pg) = &e.doc().pager {
+        *cache = Highlight::default();
+        pager::draw(e, l, s, pg);
     } else if let Some(t) = &e.doc().table {
         *cache = Highlight::default();
         table::draw(e, l, s, t)

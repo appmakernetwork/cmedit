@@ -86,7 +86,7 @@ impl Poll {
         let observed = (path.clone(), actual);
         let stable = self.changed.as_ref() == Some(&observed);
         self.changed = Some(observed);
-        if d.modified() || !e.config.auto_reload || actual.is_none() {
+        if d.pager.is_some() || d.modified() || !e.config.auto_reload || actual.is_none() {
             if !stable {
                 e.status = "Changed on disk — File > Revert to reload".into();
                 return true;

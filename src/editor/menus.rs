@@ -117,6 +117,20 @@ impl Editor {
                 items.push(item)
             }
         }
+        if self.doc().pager.is_some() {
+            items.retain(|i| {
+                !matches!(
+                    i.action,
+                    Action::Revert
+                        | Action::Key(
+                            Key::Ctrl('f' | 'r' | 'a')
+                                | Key::CtrlShift('s')
+                                | Key::Alt('t' | 'z')
+                                | Key::Function(3, _)
+                        )
+                )
+            });
+        }
         items.retain(|i| {
             !self.doc().readonly
                 || !matches!(
@@ -172,6 +186,9 @@ impl Editor {
                         &["Save All", "Cancel"],
                     ))
                 }
+            }
+            Action::Revert if self.doc().pager.is_some() => {
+                self.status = "Paged view is read-only".into()
             }
             Action::Revert => {
                 if let Some(path) = self.doc().path.clone() {
@@ -357,7 +374,7 @@ impl Editor {
                     .or_else(|| d.bookmarks.first())
             };
             if let Some(&line) = target {
-                d.move_to(crate::buffer::Pos::start(line), false);
+                d.goto_text(crate::buffer::Pos::start(line));
                 d.desired = 0;
                 d.ensure_visible(v);
                 self.status = format!("Bookmark at line {}", line + 1);
@@ -367,6 +384,9 @@ impl Editor {
         } else if d.bookmarks.remove(&line) {
             self.status = format!("Bookmark removed at line {}", line + 1);
         } else {
+            if d.bookmarks.len() >= 200 {
+                d.bookmarks.pop_first();
+            }
             d.bookmarks.insert(line);
             self.status = format!("Bookmark added at line {}", line + 1);
         }

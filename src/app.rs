@@ -55,8 +55,20 @@ pub fn load(e: &mut Editor, path: &Path) {
         e.switch(i);
         return;
     }
-    match file::open(&path, e.config.readonly) {
-        Ok(d) => {
+    let paged = e.config.paged
+        && path
+            .metadata()
+            .is_ok_and(|m| m.is_file() && m.len() > file::MAX_OPEN);
+    let result = if paged {
+        crate::pager::Pager::open(&path)
+    } else {
+        file::open(&path, e.config.readonly)
+    };
+    match result {
+        Ok(mut d) => {
+            if d.pager.is_some() {
+                store::load_position(&mut d)
+            }
             e.explorer.focused = false;
             e.loaded(d)
         }
@@ -129,6 +141,9 @@ pub fn apply(e: &mut Editor, effects: Vec<Effect>, jobs: &mut Jobs) -> bool {
                 });
             }
             Effect::Open(path) => load(e, &path),
+            Effect::Reload(_) if e.doc().pager.is_some() => {
+                e.error("Paged view is read-only".into())
+            }
             Effect::Reload(path) => match file::open(&path, e.config.readonly) {
                 Ok(d) if d.stamp.is_some() => {
                     e.doc_mut().reload(d);
@@ -225,6 +240,14 @@ pub fn run(config: Config, paths: &[(PathBuf, usize)], stats: bool) -> io::Resul
     let mut output = io::stdout().lock();
     'driver: loop {
         if repaint {
+            let height = e.layout().view.height;
+            let doc = e.doc_mut();
+            if let (Some(pg), Some(path)) = (&mut doc.pager, &doc.path)
+                && !pg.contains(doc.top.line, height)
+                && let Err(err) = pg.fill(path, doc.top.line, height)
+            {
+                e.error(format!("Page read failed: {err}"))
+            }
             let frame = renderer.frame(&e).as_bytes();
             output.write_all(frame)?;
             output.flush()?;

@@ -54,11 +54,12 @@ impl Editor {
             Some(p) => format!("New file: {}", p.display()),
             None => String::new(),
         };
-        if doc
-            .path
-            .as_deref()
-            .and_then(crate::csv::delimiter)
-            .is_some()
+        if doc.pager.is_none()
+            && doc
+                .path
+                .as_deref()
+                .and_then(crate::csv::delimiter)
+                .is_some()
             && let Err(msg) = doc.open_table()
         {
             self.status = format!("{msg} — opened as text");

@@ -254,6 +254,7 @@ impl Store {
             }
         }
         if exit {
+            save_positions(e, &config)?;
             write_snapshots(e, &session)?
         }
         self.active_id = Some(e.doc().id);
@@ -390,4 +391,60 @@ fn changed_files(e: &mut Editor, session: &Session) {
             buttons,
         ));
     }
+}
+
+// Reading history stores scalar coordinates and bookmarks only, never text.
+// Up to 200 files with at most 200 bookmarks each.
+pub fn load_position(d: &mut crate::document::Document) {
+    let Some(config) = config_dir() else { return };
+    let Some(path) = &d.path else { return };
+    let Ok(data) = read_limited(&config.join("reading"), 1024 * 1024) else {
+        return;
+    };
+    let key = path_key(path);
+    for line in data.lines().take(200) {
+        let mut fields = line.split_whitespace();
+        if fields.next() != Some(key.as_str()) {
+            continue;
+        }
+        let line = fields.next().and_then(|s| s.parse().ok()).unwrap_or(0);
+        d.goto_text(crate::buffer::Pos::start(line));
+        d.bookmarks = fields.take(200).filter_map(|s| s.parse().ok()).collect();
+        break;
+    }
+}
+
+fn save_positions(e: &Editor, config: &Path) -> io::Result<()> {
+    use std::fmt::Write as _;
+    let path = config.join("reading");
+    let mut keys = std::collections::HashSet::new();
+    let mut value = String::new();
+    for d in e.docs.iter().filter(|d| d.pager.is_some()).take(200) {
+        let Some(p) = &d.path else { continue };
+        let key = path_key(p);
+        let _ = write!(value, "{key} {}", d.cursor.line);
+        for bookmark in d.bookmarks.iter().take(200) {
+            let _ = write!(value, " {bookmark}");
+        }
+        value.push('\n');
+        keys.insert(key);
+    }
+    if keys.is_empty() {
+        return Ok(());
+    }
+    if let Ok(old) = read_limited(&path, 1024 * 1024) {
+        for line in old
+            .lines()
+            .filter(|s| {
+                s.split_whitespace()
+                    .next()
+                    .is_some_and(|k| !keys.contains(k))
+            })
+            .take(200 - keys.len())
+        {
+            value.push_str(line);
+            value.push('\n');
+        }
+    }
+    atomic(&path, value.as_bytes())
 }
