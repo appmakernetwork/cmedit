@@ -11,6 +11,7 @@ pub mod file_ops;
 pub mod input;
 pub mod jobs;
 pub mod menu;
+pub mod persistence;
 pub mod picker;
 pub mod platform;
 pub mod render;

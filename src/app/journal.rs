@@ -1,0 +1,314 @@
+//! Prepare snapshots off the UI thread. Only the driver publishes a completed
+//! temporary file, after checking the document is still dirty and still owns
+//! that journal. Saves, discards and clean shutdown cannot race a late rename.
+use super::store::{cache_dir, private_dir, read_limited};
+use crate::{
+    dialog::{Dialog, Kind},
+    document::{Document, Format},
+    editor::Editor,
+    file::{self, Pending},
+    jobs::{Cancellation, Worker},
+    persistence::{Journal, journal_name, picos},
+};
+use std::{
+    collections::BTreeMap,
+    fs::{self, File, OpenOptions},
+    io::{self, BufWriter, Write},
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
+
+fn lock(path: &Path) -> io::Result<File> {
+    let f = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path.with_extension("lock"))?;
+    f.try_lock()?;
+    Ok(f)
+}
+
+struct Lease {
+    path: PathBuf,
+    _lock: File,
+    saved: Option<(u64, Format)>,
+    due: Instant,
+    generation: u64,
+    source: Option<PathBuf>,
+}
+
+struct Offer {
+    lease: Lease,
+    data: Journal,
+}
+
+struct Prepared {
+    id: u64,
+    generation: u64,
+    revision: (u64, Format),
+    result: io::Result<Pending>,
+}
+
+#[derive(Default)]
+pub(super) struct Journals {
+    owned: BTreeMap<u64, Lease>,
+    offers: Vec<Offer>,
+    writer: Worker<Prepared>,
+    serial: u64,
+    dir: Option<PathBuf>,
+}
+
+fn prepare(path: &Path, data: &Journal, stop: Option<&Cancellation>) -> io::Result<Pending> {
+    let (tmp, mut file) = file::temporary(path)?;
+    {
+        let mut out = BufWriter::with_capacity(65536, &mut file);
+        out.write_all(data.header().as_bytes())?;
+        for part in data.buffer.chunks() {
+            if stop.is_some_and(Cancellation::stopped) {
+                return Err(io::Error::other("Cancelled"));
+            }
+            out.write_all(part.as_bytes())?;
+        }
+        out.flush()?;
+    }
+    file.sync_all()?;
+    Ok(tmp)
+}
+
+impl Journals {
+    pub fn scan(&mut self, e: &mut Editor) {
+        self.dir = cache_dir().map(|p| p.join("journal"));
+        if !e.config.journal {
+            return;
+        }
+        let Some(dir) = &self.dir else { return };
+        let Ok(entries) = dir.read_dir() else { return };
+        let mut budget = 128 * 1024 * 1024;
+        for entry in entries.take(512).flatten() {
+            let path = entry.path();
+            if self.offers.len() >= 50 || !path.extension().is_some_and(|s| s == "cmj") {
+                continue;
+            }
+            let Ok(handle) = lock(&path) else { continue };
+            let Ok(text) = read_limited(&path, budget) else {
+                continue;
+            };
+            budget -= text.len() as u64;
+            let Some(data) = Journal::parse(&text) else {
+                continue;
+            };
+            self.serial += 1;
+            let lease = Lease {
+                path,
+                _lock: handle,
+                saved: None,
+                due: Instant::now(),
+                generation: self.serial,
+                source: data.path.clone(),
+            };
+            self.offers.push(Offer { lease, data });
+        }
+        if self.offers.is_empty() {
+            return;
+        }
+        let label = self
+            .offers
+            .iter()
+            .take(6)
+            .map(|o| {
+                o.data
+                    .path
+                    .as_deref()
+                    .and_then(Path::file_name)
+                    .map_or_else(|| "untitled".into(), |p| p.to_string_lossy().into_owned())
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        e.dialog = Some(Dialog::new(
+            Kind::Recovery,
+            "Unsaved Changes Recovered",
+            &label,
+            &["Recover", "Discard", "Keep for later"],
+        ));
+    }
+
+    pub fn resolve(&mut self, e: &mut Editor, answer: usize) {
+        let mut count = 0;
+        for Offer { mut lease, data } in std::mem::take(&mut self.offers) {
+            if answer == 1 {
+                let _ = fs::remove_file(&lease.path);
+                continue;
+            }
+            if answer != 0 {
+                continue;
+            }
+            let mut index = None;
+            if let Some(path) = &data.path
+                && !data.readonly
+                && !e.config.readonly
+                && let Ok(Some(disk)) = file::stamp(path)
+                && Some(picos(disk.modified)) == data.mtime
+            {
+                if !e.docs.iter().any(|d| d.path.as_ref() == Some(path)) {
+                    super::load(e, path)
+                }
+                index = e.docs.iter().position(|d| {
+                    d.path.as_ref() == Some(path)
+                        && !d.readonly
+                        && !d.modified()
+                        && d.stamp == Some(disk)
+                });
+            } else if let Some(path) = &data.path
+                && data.mtime.is_none()
+                && file::stamp(path).is_ok_and(|s| s.is_none())
+                && !data.readonly
+                && !e.config.readonly
+            {
+                super::load(e, path);
+                index = e
+                    .docs
+                    .iter()
+                    .position(|d| d.path.as_ref() == Some(path) && !d.modified());
+            }
+            // A moved or changed disk file is never a silent write-back target.
+            if let Some(i) = index {
+                e.switch(i)
+            } else {
+                e.loaded(Document::default())
+            }
+            let d = e.doc_mut();
+            d.recover(data);
+            lease.source = d.path.clone();
+            lease.saved = Some((d.revision, d.format));
+            self.owned.insert(d.id, lease);
+            e.ensure_visible();
+            count += 1;
+        }
+        e.status = match answer {
+            0 => format!(
+                "Recovered {count} unsaved file{}",
+                if count == 1 { "" } else { "s" }
+            ),
+            1 => "Discarded unsaved changes".into(),
+            _ => "Kept the unsaved changes for later".into(),
+        };
+    }
+
+    fn acquire(&mut self, d: &Document, now: Instant) -> io::Result<()> {
+        let Some(dir) = &self.dir else { return Ok(()) };
+        private_dir(dir)?;
+        let basename = journal_name(d.path.as_deref(), d.id);
+        for i in 0..128 {
+            let name = if i == 0 {
+                basename.clone()
+            } else {
+                format!("{}-{i}-{basename}", std::process::id())
+            };
+            let path = dir.join(name);
+            if path.exists() {
+                continue;
+            }
+            let Ok(handle) = lock(&path) else { continue };
+            if path.try_exists()? {
+                continue;
+            }
+            self.serial += 1;
+            self.owned.insert(
+                d.id,
+                Lease {
+                    path,
+                    _lock: handle,
+                    saved: None,
+                    due: now + Duration::from_secs(2),
+                    generation: self.serial,
+                    source: d.path.clone(),
+                },
+            );
+            return Ok(());
+        }
+        Err(io::Error::other("No available journal slot"))
+    }
+
+    pub fn tick(&mut self, e: &Editor) -> io::Result<()> {
+        let now = Instant::now();
+        self.owned.retain(|id, lease| {
+            let keep = e.config.journal && e.docs.iter().any(|d| d.id == *id && d.modified());
+            if !keep {
+                let _ = fs::remove_file(&lease.path);
+            }
+            keep
+        });
+        if !e.config.journal {
+            return Ok(());
+        }
+        if let Some(item) = self.writer.receive()
+            && let Some(lease) = self.owned.get_mut(&item.id)
+            && lease.generation == item.generation
+        {
+            let temp = item.result?;
+            fs::rename(&temp.0, &lease.path)?;
+            lease.saved = Some(item.revision);
+        }
+        for d in &e.docs {
+            if !d.modified() {
+                continue;
+            }
+            if !self.owned.contains_key(&d.id) {
+                self.acquire(d, now)?
+            }
+            let Some(lease) = self.owned.get_mut(&d.id) else {
+                continue;
+            };
+            if lease.source != d.path {
+                lease.source = d.path.clone();
+                lease.saved = None;
+            }
+            let revision = (d.revision, d.format);
+            if self.writer.running() || lease.saved == Some(revision) || lease.due > now {
+                continue;
+            }
+            // Do not re-arm on every key. After the first two seconds, limit
+            // whole-buffer writes for a continuously edited large document.
+            lease.due = now
+                + Duration::from_secs((d.buffer.bytes() as u64 / (2 * 1024 * 1024)).clamp(2, 30));
+            let (id, generation, path) = (d.id, lease.generation, lease.path.clone());
+            let data = Journal::capture(d);
+            self.writer.start(move |stop, tx| {
+                let result = prepare(&path, &data, Some(&stop));
+                let _ = tx.send(Prepared {
+                    id,
+                    generation,
+                    revision,
+                    result,
+                });
+            });
+        }
+        Ok(())
+    }
+
+    pub fn finish(&mut self, e: &Editor, clean: bool) {
+        self.writer.cancel();
+        if clean {
+            for lease in self.owned.values() {
+                let _ = fs::remove_file(&lease.path);
+            }
+        } else if e.config.journal {
+            // HUP or TERM: preserve the edits that have not reached the
+            // background timer yet, without touching a real document path.
+            for d in &e.docs {
+                if !d.modified() {
+                    continue;
+                }
+                if !self.owned.contains_key(&d.id) {
+                    let _ = self.acquire(d, Instant::now());
+                }
+                if let Some(lease) = self.owned.get(&d.id)
+                    && let Ok(tmp) = prepare(&lease.path, &Journal::capture(d), None)
+                {
+                    let _ = fs::rename(&tmp.0, &lease.path);
+                }
+            }
+        }
+    }
+}

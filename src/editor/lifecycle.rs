@@ -32,7 +32,12 @@ impl Editor {
         self.recents.truncate(49);
         self.recents.push_front(path.into());
     }
-    pub fn loaded(&mut self, doc: Document) {
+    fn append(&mut self, mut doc: Document) {
+        doc.id = self.next_id;
+        self.next_id += 1;
+        self.docs.push(doc)
+    }
+    pub fn loaded(&mut self, mut doc: Document) {
         if let Some(path) = &doc.path {
             self.remember_file(path)
         }
@@ -52,12 +57,13 @@ impl Editor {
             && !self.doc().modified()
             && self.doc().buffer.is_empty()
         {
+            doc.id = self.docs[0].id;
             self.docs[0] = doc;
         } else {
             self.push_navigation();
             self.last_active = self.active;
             self.active = self.docs.len();
-            self.docs.push(doc);
+            self.append(doc);
         }
         self.ensure_visible();
     }
@@ -65,7 +71,7 @@ impl Editor {
         self.navigation.removed(self.active);
         self.docs.remove(self.active);
         if self.docs.is_empty() {
-            self.docs.push(Document::default())
+            self.append(Document::default())
         }
         self.active = self.active.min(self.docs.len() - 1);
         self.last_active = self.active.saturating_sub(1);
@@ -166,7 +172,7 @@ impl Editor {
         let n = self.docs.len();
         match key {
             Key::Ctrl('n') => {
-                self.docs.push(Document::default());
+                self.append(Document::default());
                 self.switch(n);
             }
             Key::Ctrl('o') => {
@@ -222,6 +228,10 @@ impl Editor {
                 vec![]
             }
             Result::Cancel => {
+                if d.kind == Kind::Recovery {
+                    self.dialog = None;
+                    return vec![Effect::Recover(2)];
+                }
                 self.dialog = None;
                 self.after = After::Stay;
                 self.status.clear();
@@ -239,6 +249,9 @@ impl Editor {
         let Some(mut d) = self.dialog.take() else {
             return vec![];
         };
+        if d.kind == Kind::Recovery {
+            return vec![Effect::Recover(button)];
+        }
         if button >= d.buttons.len() - 1 && d.buttons.len() > 1 {
             self.after = After::Stay;
             return vec![];
@@ -290,7 +303,7 @@ impl Editor {
             Kind::DeletePath(p) => {
                 return vec![Effect::FileOp(crate::browser::Operation::Delete(p))];
             }
-            Kind::Message => {}
+            Kind::Recovery | Kind::Message => {}
         }
         vec![]
     }

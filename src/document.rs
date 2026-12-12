@@ -101,6 +101,8 @@ pub struct Viewport {
 }
 
 pub struct Document {
+    pub id: u64,
+    recovered: bool,
     pub path: Option<PathBuf>,
     pub stamp: Option<Stamp>,
     pub buffer: Buffer,
@@ -138,6 +140,8 @@ fn push(history: &mut VecDeque<Snapshot>, s: Snapshot) {
 impl Document {
     pub fn new(buffer: Buffer, format: Format) -> Self {
         Self {
+            id: 1,
+            recovered: false,
             path: None,
             stamp: None,
             saved: buffer.clone(),
@@ -165,9 +169,10 @@ impl Document {
             .map_or_else(|| "untitled".into(), |s| s.to_string_lossy().into_owned())
     }
     pub fn modified(&self) -> bool {
-        self.format != self.saved_format || self.buffer != self.saved
+        self.recovered || self.format != self.saved_format || self.buffer != self.saved
     }
     pub fn mark_saved(&mut self) {
+        self.recovered = false;
         self.saved = self.buffer.clone();
         self.saved_format = self.format;
         self.last = Edit::None;
@@ -664,5 +669,16 @@ impl Document {
             self.buffer.clamp(self.cursor)
         };
         self.anchor = None;
+    }
+}
+
+impl Document {
+    pub fn recover(&mut self, j: crate::persistence::Journal) {
+        self.begin(Edit::Other);
+        self.buffer = j.buffer;
+        self.cursor = self.buffer.clamp(j.cursor);
+        self.anchor = None;
+        self.format = j.format;
+        self.recovered = self.buffer == self.saved && self.format == self.saved_format;
     }
 }

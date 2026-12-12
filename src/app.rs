@@ -1,6 +1,8 @@
 //! IO shell. Interpret effects synchronously between keys, repaint once after
 //! draining each available input batch, and restore the terminal on every exit.
+mod journal;
 mod poll;
+mod store;
 use crate::{
     buffer::Pos,
     config::Config,
@@ -70,6 +72,7 @@ fn list(e: &mut Editor, target: crate::browser::Target, path: PathBuf, reset: bo
 
 #[derive(Default)]
 pub struct Jobs {
+    journals: journal::Journals,
     file: crate::jobs::Worker<(crate::browser::Operation, io::Result<PathBuf>)>,
     walk: crate::jobs::Worker<Vec<PathBuf>>,
 }
@@ -79,6 +82,7 @@ pub fn apply(e: &mut Editor, effects: Vec<Effect>, jobs: &mut Jobs) -> bool {
     while let Some(effect) = pending.pop_front() {
         match effect {
             Effect::Quit => return true,
+            Effect::Recover(i) => jobs.journals.resolve(e, i),
             Effect::Walk(root) => jobs
                 .walk
                 .start(move |stop, tx| crate::workspace::collect(root, stop, tx)),
@@ -152,8 +156,11 @@ pub fn apply(e: &mut Editor, effects: Vec<Effect>, jobs: &mut Jobs) -> bool {
 pub fn run(config: Config, paths: &[(PathBuf, usize)], stats: bool) -> io::Result<()> {
     let mut jobs = Jobs::default();
     let mut polling = poll::Poll::default();
+    let mut store = store::Store::default();
+    let restore = config.restore && paths.is_empty();
     let mut e = Editor::new(24, 80, config);
     e.root = env::current_dir()?;
+    store.start(&mut e, restore);
     for (path, line) in paths {
         load(&mut e, path);
         if *line > 0 {
@@ -163,7 +170,10 @@ pub fn run(config: Config, paths: &[(PathBuf, usize)], stats: bool) -> io::Resul
     if paths.len() > 1 {
         e.switch(0)
     }
+    jobs.journals.scan(&mut e);
     let mut term = Terminal::enter()?;
+    let _ = store.persist(&e, false);
+    let mut clean = false;
     let (rows, cols) = term.size();
     e.resize(rows, cols);
     let mut decoder = Decoder::default();
@@ -219,11 +229,22 @@ pub fn run(config: Config, paths: &[(PathBuf, usize)], stats: bool) -> io::Resul
                 }
                 let effects = e.update(key);
                 if apply(&mut e, effects, &mut jobs) {
+                    clean = true;
                     break 'driver;
                 }
                 repaint = true;
             }
             timeout = 0;
+        }
+        if repaint {
+            let _ = store.persist(&e, false);
+        }
+        if let Err(err) = jobs.journals.tick(&e) {
+            let msg = format!("Journal error: {err}");
+            if e.status != msg {
+                e.status = msg;
+                repaint = true;
+            }
         }
         repaint |= polling.tick(&mut e);
         if let Some((op, result)) = jobs.file.receive() {
@@ -262,6 +283,8 @@ pub fn run(config: Config, paths: &[(PathBuf, usize)], stats: bool) -> io::Resul
             repaint = true;
         }
     }
+    jobs.journals.finish(&e, clean);
+    let _ = store.persist(&e, true);
     drop(output);
     drop(term);
     if stats {

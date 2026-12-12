@@ -19,6 +19,8 @@ Usage: cmedit-rs [OPTIONS] [+LINE] [FILE ...]
       --no-auto-indent       Do not copy indentation on Enter
       --wrap                 Start with word wrap on
       --readonly             Open read-only
+      --restore              Reopen the previous session
+      --no-journal           Disable recovery files and recovery prompts
       --convert              Print UTF-8 text to stdout
       --stats-on-exit        Report frame count and terminal bytes
       --                     Treat remaining arguments as paths
@@ -65,6 +67,8 @@ fn run() -> Result<(), String> {
                 "--no-auto-indent" => cfg.auto_indent = false,
                 "--wrap" => cfg.wrap = true,
                 "--readonly" => cfg.readonly = true,
+                "--restore" => cfg.restore = true,
+                "--no-journal" => cfg.journal = false,
                 "--stats-on-exit" => stats = true,
                 "--convert" => convert = true,
                 "--" => flags = false,

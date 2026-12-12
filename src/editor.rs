@@ -29,6 +29,7 @@ pub enum Effect {
     List(crate::browser::Target, PathBuf, bool),
     FileOp(crate::browser::Operation),
     CloseFolder,
+    Recover(usize),
     Save(PathBuf, Option<Stamp>),
     Copy,
     Paste,
@@ -50,6 +51,7 @@ pub struct Layout {
 
 pub struct Editor {
     pub docs: Vec<Document>,
+    next_id: u64,
     pub root: PathBuf,
     pub explorer: Explorer,
     pub recents: std::collections::VecDeque<PathBuf>,
@@ -74,6 +76,7 @@ impl Editor {
     pub fn new(rows: usize, cols: usize, config: Config) -> Self {
         Self {
             docs: vec![Document::default()],
+            next_id: 2,
             root: PathBuf::from("."),
             explorer: Default::default(),
             recents: Default::default(),

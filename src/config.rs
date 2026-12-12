@@ -13,6 +13,8 @@ pub struct Config {
     pub final_newline: bool,
     pub readonly: bool,
     pub auto_reload: bool,
+    pub journal: bool,
+    pub restore: bool,
     pub theme: String,
 }
 
@@ -31,6 +33,8 @@ impl Default for Config {
             final_newline: false,
             readonly: false,
             auto_reload: true,
+            journal: true,
+            restore: false,
             theme: "auto".into(),
         }
     }
@@ -68,6 +72,8 @@ impl Config {
             "scrollbar-horizontal" => self.horizontal_bar = boolean()?,
             "trim-trailing-whitespace" => self.trim = boolean()?,
             "final-newline" => self.final_newline = boolean()?,
+            "journal" => self.journal = boolean()?,
+            "restore-session" => self.restore = boolean()?,
             "auto-reload" => self.auto_reload = boolean()?,
             "theme" => match value.as_str() {
                 "auto" | "light-terminal" | "dark-terminal" | "midnight" | "graphite"

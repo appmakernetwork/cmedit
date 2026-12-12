@@ -23,6 +23,7 @@ pub enum Kind {
     Unsaved,
     Overwrite(PathBuf, Option<Stamp>),
     Message,
+    Recovery,
 }
 
 #[derive(Debug, Default, Clone)]
