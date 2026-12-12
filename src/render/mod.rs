@@ -1,0 +1,319 @@
+//! Pure composition, shared geometry, and differential terminal output.
+mod screen;
+use crate::{
+    buffer::Pos,
+    dialog::Dialog,
+    editor::{Editor, Layout, hint_positions, menu_positions, thumb},
+    width,
+};
+pub use screen::{Cell, Screen, Style};
+
+pub fn draw(e: &Editor, s: &mut Screen) {
+    let l = e.layout();
+    s.reset(l.rows, l.cols);
+    if l.rows < 4 || l.cols < 8 {
+        s.string(0, 0, "Resize terminal", Style::Notice);
+        return;
+    }
+    draw_text(e, l, s);
+    chrome(e, l, s);
+    if let Some(d) = &e.dialog {
+        dialog(s, d)
+    }
+}
+
+fn draw_text(e: &Editor, l: Layout, s: &mut Screen) {
+    let d = e.doc();
+    let v = l.view;
+    let mut row = d.top;
+    let mut widest = 0;
+    let selection = d.selection();
+    let brackets = d.buffer.brackets(d.cursor);
+    let cursor_row = d.row_at(d.cursor, v);
+    for y in l.top..l.top + v.height {
+        let i = row.line;
+        if i >= d.buffer.lines() {
+            break;
+        }
+        let (start, end) = d.row_bounds(row, v);
+        let offset = d.row_x(row, v);
+        if l.gutter > 0 && row.segment == 0 {
+            let style = if i == d.cursor.line {
+                Style::ActiveNumber
+            } else {
+                Style::Gutter
+            };
+            let label = format!("{:>w$} ", i + 1, w = l.gutter - 1);
+            s.string(y, 0, &label, style);
+            if d.bookmarks.contains(&i) {
+                s.put(y, 0, '◆', Style::Key)
+            }
+        }
+        let mut x = if v.wrap { offset } else { 0 };
+        let max = offset + v.width;
+        let mut finished = true;
+        for (j, c) in d
+            .buffer
+            .chars_from(Pos::new(i, start))
+            .take(end - start)
+            .enumerate()
+        {
+            let a = width::advance(v.tab, x, c);
+            if x >= max && a > 0 {
+                finished = false;
+                break;
+            }
+            if x + a < offset {
+                x += a;
+                continue;
+            }
+            let p = Pos::new(i, start + j);
+            let style = if selection.is_some_and(|(a, b)| p >= a && p < b) {
+                Style::Selected
+            } else if brackets.is_some_and(|(a, b)| p == a || p == b) {
+                Style::Bracket
+            } else if e.config.whitespace && c.is_whitespace() {
+                Style::Marker
+            } else {
+                Style::Text
+            };
+            let screen_x = l.left + x.saturating_sub(offset);
+            if c == '\t' {
+                let len = (x + a).min(max).saturating_sub(x.max(offset));
+                s.fill(y, screen_x, len, ' ', style);
+                if e.config.whitespace && x >= offset {
+                    s.put(y, screen_x, '→', style)
+                }
+            } else if c.is_control() {
+                if x >= offset {
+                    s.put(y, screen_x, '^', style)
+                }
+                if x + 1 >= offset && x + 1 < max {
+                    s.put(y, l.left + x + 1 - offset, width::caret(c), style)
+                }
+            } else if a == 0 {
+                if x > offset {
+                    s.mark(y, screen_x - 1, c)
+                }
+            } else if x >= offset && x + a <= max {
+                if a == 2 {
+                    s.wide(y, screen_x, c, style)
+                } else if width::combining(c) {
+                    s.put(y, screen_x, ' ', style);
+                    s.mark(y, screen_x, c)
+                } else if c == ' ' && e.config.whitespace {
+                    s.put(y, screen_x, '·', style)
+                } else if width::invisible(c) {
+                    s.put(y, screen_x, ' ', style)
+                } else {
+                    s.put(y, screen_x, c, style)
+                }
+            }
+            x += a;
+        }
+        if !finished && l.hbar {
+            // Only the horizontal thumb needs the tail. Bound scanning on a
+            // pathological single line and use character count as an estimate.
+            widest = widest.max(if end > 8192 {
+                end.max(max + 1)
+            } else {
+                d.display(Pos::new(i, end), v.tab)
+            });
+        } else {
+            widest = widest.max(x)
+        }
+        if finished && x >= offset && x < max && end == d.buffer.len(i) {
+            let style = if selection.is_some_and(|(a, b)| i >= a.line && i < b.line) {
+                Style::Selected
+            } else {
+                Style::Marker
+            };
+            if e.config.whitespace || style == Style::Selected {
+                s.put(
+                    y,
+                    l.left + x - offset,
+                    if e.config.whitespace { '¶' } else { ' ' },
+                    style,
+                )
+            }
+        }
+        if row == cursor_row {
+            let col = d.display(d.cursor, v.tab);
+            if (offset..max).contains(&col) {
+                s.cursor = Some((y, l.left + col - offset));
+            }
+        }
+        let next = d.step_row(row, 1, v);
+        if row == next {
+            break;
+        }
+        row = next;
+    }
+    s.overwrite = d.overwrite;
+    if l.vbar && d.buffer.lines() > v.height {
+        let (pos, len) = thumb(v.height, d.buffer.lines(), d.top.line);
+        for j in 0..v.height {
+            s.put(
+                l.top + j,
+                l.cols - 1,
+                if (pos..pos + len).contains(&j) {
+                    '█'
+                } else {
+                    '│'
+                },
+                Style::Scroll,
+            )
+        }
+    }
+    if l.hbar {
+        s.fill(
+            l.top + v.height,
+            l.left,
+            l.cols.saturating_sub(l.left),
+            '─',
+            Style::Scroll,
+        );
+        if widest > v.width {
+            let (pos, len) = thumb(v.width, widest, d.left);
+            s.fill(l.top + v.height, l.left + pos, len, '█', Style::Scroll);
+        }
+    }
+}
+
+fn chrome(e: &Editor, l: Layout, s: &mut Screen) {
+    let d = e.doc();
+    s.fill(0, 0, l.cols, ' ', Style::Menu);
+    for (x, name) in menu_positions() {
+        s.string(0, x, name, Style::Menu);
+        s.put(0, x, name.chars().next().unwrap(), Style::Hot);
+    }
+    let status_y = l.rows - 2;
+    s.fill(status_y, 0, l.cols, ' ', Style::Status);
+    let tabs = if e.docs.len() > 1 {
+        format!("[{}/{}] ", e.active + 1, e.docs.len())
+    } else {
+        String::new()
+    };
+    let left = format!(
+        " {} {}{}{}",
+        if d.modified() { '●' } else { ' ' },
+        tabs,
+        d.name(),
+        if d.readonly { " [RO]" } else { "" }
+    );
+    let right = e.status_right();
+    let rx = l.cols.saturating_sub(width::cells(&right));
+    s.clip(status_y, 0, rx, &left, Style::Status);
+    let start = width::cells(&left) + 2;
+    let room = rx.saturating_sub(start + 2);
+    if room > 1 && width::cells(&e.status) > room {
+        let shown = width::take_cells(&e.status, room - 1);
+        s.string(status_y, start, shown, Style::Notice);
+        s.put(status_y, start + width::cells(shown), '…', Style::Notice);
+    } else {
+        s.clip(status_y, start, room, &e.status, Style::Notice);
+    }
+    s.string(status_y, rx, &right, Style::Status);
+    for (x, key, label) in hint_positions() {
+        s.string(l.rows - 1, x, key, Style::Key);
+        s.string(l.rows - 1, x + key.len() + 1, label, Style::Hint);
+    }
+}
+
+fn dialog(s: &mut Screen, d: &Dialog) {
+    let r = d.rect(s.rows, s.cols);
+    s.panel(r, &d.title);
+    s.cursor = None;
+    s.overwrite = false;
+    if r.w < 5 || r.h < 3 {
+        return;
+    }
+    let mut y = r.y + 1;
+    let x = r.x + 2;
+    let w = r.w - 4;
+    for msg in d.message.lines() {
+        s.clip(y, x, w, msg, Style::Panel);
+        y += 1;
+    }
+    if !d.fields.is_empty() {
+        y += 1
+    }
+    for (i, field) in d.fields.iter().enumerate() {
+        let (line, col) = field.line_col();
+        let first = (line + 1).saturating_sub(field.height());
+        let label = width::cells(&field.label) + 1;
+        let fw = w.saturating_sub(label);
+        let fx = x + label;
+        let focused = d.focus == i;
+        s.clip(y, x, w, &field.label, Style::Panel);
+        for (j, text) in field.text.split('\n').enumerate().skip(first).take(3) {
+            if y >= r.y + r.h - 1 {
+                break;
+            }
+            let style = if focused { Style::Input } else { Style::Menu };
+            s.fill(y, fx, fw, ' ', style);
+            let mut off = 0;
+            if focused && j == line {
+                let (o, cx) = width::input_window(text, col, fw);
+                off = crate::buffer::byte_at(text, o);
+                s.cursor = Some((y, fx + cx));
+            }
+            s.clip(y, fx, fw, &text[off..], style);
+            y += 1;
+        }
+    }
+    for (i, (label, on)) in d.checks.iter().enumerate() {
+        let style = if d.focus == d.fields.len() + i {
+            Style::Focus
+        } else {
+            Style::Panel
+        };
+        s.clip(
+            y,
+            x,
+            w,
+            &format!("[{}] {label}", if *on { 'x' } else { ' ' }),
+            style,
+        );
+        y += 1;
+    }
+    if !d.note.is_empty() {
+        s.clip(r.y + r.h - 3, x, w, &d.note, Style::Error)
+    }
+    for (i, ((bx, bw), label)) in d
+        .button_positions(r)
+        .into_iter()
+        .zip(&d.buttons)
+        .enumerate()
+    {
+        let style = if i + d.buttons_start() == d.focus {
+            Style::Focus
+        } else {
+            Style::Panel
+        };
+        let by = r.y + r.h - 2;
+        s.fill(by, bx, bw, ' ', style);
+        s.string(by, bx + 2, label, style);
+    }
+}
+
+#[derive(Default)]
+pub struct Renderer {
+    screen: Screen,
+    previous: Screen,
+    valid: bool,
+    out: String,
+}
+impl Renderer {
+    pub fn invalidate(&mut self) {
+        self.valid = false
+    }
+    pub fn frame(&mut self, editor: &Editor) -> &str {
+        draw(editor, &mut self.screen);
+        self.screen
+            .emit(self.valid.then_some(&self.previous), &mut self.out);
+        std::mem::swap(&mut self.screen, &mut self.previous);
+        self.valid = true;
+        &self.out
+    }
+}

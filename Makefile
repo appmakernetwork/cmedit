@@ -6,7 +6,8 @@ export CARGO_NET_OFFLINE := true
 .PHONY: all run check test test-full windows-check fmt lint clean inventory
 all:
 	$(CARGO) build --release --bin cmedit-rs
-	cp target/release/cmedit-rs ./cmedit-rs
+	cp target/release/cmedit-rs target/cmedit-rs.new
+	mv -f target/cmedit-rs.new ./cmedit-rs
 
 run: all
 	./cmedit-rs
@@ -49,3 +50,7 @@ oracle:
 parity: oracle
 	$(CARGO) build --release --example trace
 	python3 tools/parity.py
+
+.PHONY: pty
+pty: all
+	python3 tools/pty_test.py

@@ -4,12 +4,15 @@ use crate::{
     document::{Document, Edit, Viewport},
     input::{Key, Nav},
 };
+use crate::{dialog::Dialog, document::Stamp};
 use std::path::PathBuf;
+mod lifecycle;
+use lifecycle::After;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Effect {
     Open(PathBuf),
-    Save(PathBuf),
+    Save(PathBuf, Option<Stamp>),
     Copy,
     Paste,
     Quit,
@@ -35,6 +38,9 @@ pub struct Editor {
     pub cols: usize,
     pub status: String,
     pub clipboard: String,
+    pub dialog: Option<Dialog>,
+    pub last_active: usize,
+    after: After,
 }
 
 impl Editor {
@@ -45,7 +51,10 @@ impl Editor {
             rows,
             cols,
             config,
-            status: String::new(),
+            status: "Welcome to CMeDit — press F1 for help".into(),
+            dialog: None,
+            last_active: 0,
+            after: After::Stay,
             clipboard: String::new(),
         }
     }
@@ -95,6 +104,12 @@ impl Editor {
     }
 
     pub fn update(&mut self, key: Key) -> Vec<Effect> {
+        if self.dialog.is_some() {
+            return self.dialog_key(key);
+        }
+        if let Some(effects) = self.file_key(&key) {
+            return effects;
+        }
         let v = self.layout().view;
         let doc = &mut self.docs[self.active];
         let mut effects = Vec::new();
@@ -230,5 +245,62 @@ impl Editor {
             self.ensure_visible()
         }
         effects
+    }
+}
+
+pub fn thumb(track: usize, total: usize, offset: usize) -> (usize, usize) {
+    let len = (track * track / total.max(1)).clamp(1, track.max(1));
+    let max = total.saturating_sub(track).max(1);
+    let pos = (offset.min(max) * track.saturating_sub(len) + max / 2) / max;
+    (pos, len)
+}
+
+pub const MENUS: [&str; 6] = ["File", "Edit", "Find", "View", "Window", "Help"];
+pub const HINTS: [(&str, &str); 9] = [
+    ("^S", "Save"),
+    ("^O", "Open"),
+    ("^F", "Find"),
+    ("^G", "Go To"),
+    ("^Z", "Undo"),
+    ("^X", "Cut"),
+    ("^V", "Paste"),
+    ("^Q", "Quit"),
+    ("F10", "Menu"),
+];
+
+pub fn menu_positions() -> impl Iterator<Item = (usize, &'static str)> {
+    let mut x = 2;
+    MENUS.iter().map(move |&s| {
+        let start = x;
+        x += s.len() + 3;
+        (start, s)
+    })
+}
+pub fn hint_positions() -> impl Iterator<Item = (usize, &'static str, &'static str)> {
+    let mut x = 1;
+    HINTS.iter().map(move |&(key, s)| {
+        let start = x;
+        x += key.len() + s.len() + 3;
+        (start, key, s)
+    })
+}
+
+impl Editor {
+    pub fn status_right(&self) -> String {
+        let d = self.doc();
+        let p = d.cursor;
+        let sel = match d.selection() {
+            Some((a, b)) if a.line == b.line => format!("  Sel {}", b.col - a.col),
+            Some((a, b)) => format!("  Sel {} lines", b.line + 1 - a.line),
+            _ => String::new(),
+        };
+        format!(
+            "Ln {}, Col {}{sel}   {}  {}  {} ",
+            p.line + 1,
+            p.col + 1,
+            if d.overwrite { "OVR" } else { "INS" },
+            if d.format.bom { "UTF-8 BOM" } else { "UTF-8" },
+            d.format.eol.name()
+        )
     }
 }

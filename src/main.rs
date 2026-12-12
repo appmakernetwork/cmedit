@@ -1,3 +1,118 @@
-fn main() {
-    println!("CMeDit Rust {}", env!("CARGO_PKG_VERSION"));
+use cmedit_rs::{app, config::Config, file};
+use std::{
+    env, fs,
+    io::{self, IsTerminal, Write},
+    path::PathBuf,
+    process::ExitCode,
+};
+
+const HELP: &str = "CMeDit Rust — modeless terminal editor
+
+Usage: cmedit-rs [OPTIONS] [+LINE] [FILE ...]
+
+  -h, --help                 Show this help
+  -v, --version              Show the Rust port version
+  -t, --tab-width N          Tab width in cells (1–16, default 4)
+      --tabs / --spaces      Insert tabs (default) or spaces
+      --line-numbers         Show line numbers
+      --no-line-numbers      Hide line numbers
+      --no-auto-indent       Do not copy indentation on Enter
+      --wrap                 Start with word wrap on
+      --readonly             Open read-only
+      --convert              Print UTF-8 text to stdout
+      --stats-on-exit        Report frame count and terminal bytes
+      --                     Treat remaining arguments as paths
+
+Ctrl+S Save   Ctrl+Shift+S Save As   Ctrl+O Open   Ctrl+N New
+Ctrl+Z Undo   Ctrl+Y Redo   Ctrl+X/C/V Cut/Copy/Paste   Ctrl+A Select all
+Ctrl+G Go to line   Alt+L Line numbers   Alt+Z Wrap   Ctrl+D Duplicate
+Alt+Up/Down Move lines   Alt+J Join   Ctrl+Shift+K Delete lines
+Alt+, / Alt+. Switch file   Ctrl+W Close   Ctrl+Q Quit
+
+Settings are read from $XDG_CONFIG_HOME/cmedit-rs/config or ~/.config/cmedit-rs/config.";
+
+fn run() -> Result<(), String> {
+    let mut cfg = Config::default();
+    if let Some(path) = app::config_path()
+        && let Ok(s) = fs::read_to_string(&path)
+    {
+        for msg in cfg.apply(&s) {
+            eprintln!("{}: {msg}", path.display())
+        }
+    }
+    let mut args = env::args_os().skip(1);
+    let mut paths = Vec::new();
+    let (mut flags, mut convert, mut stats, mut line) = (true, false, false, 0usize);
+    while let Some(arg) = args.next() {
+        if flags && let Some(s) = arg.to_str() {
+            match s {
+                "--help" | "-h" => {
+                    println!("{HELP}");
+                    return Ok(());
+                }
+                "--version" | "-v" => {
+                    println!("CMeDit Rust {}", env!("CARGO_PKG_VERSION"));
+                    return Ok(());
+                }
+                "-t" | "--tab-width" => cfg.set(
+                    "tab-width",
+                    &args.next().ok_or("Expected a tab width")?.to_string_lossy(),
+                )?,
+                "--tabs" => cfg.spaces = false,
+                "--spaces" => cfg.spaces = true,
+                "--line-numbers" => cfg.numbers = true,
+                "--no-line-numbers" => cfg.numbers = false,
+                "--no-auto-indent" => cfg.auto_indent = false,
+                "--wrap" => cfg.wrap = true,
+                "--readonly" => cfg.readonly = true,
+                "--stats-on-exit" => stats = true,
+                "--convert" => convert = true,
+                "--" => flags = false,
+                _ if s.starts_with('-') => return Err(format!("Unknown option {s}. Try --help.")),
+                _ if s.starts_with('+') && s[1..].parse::<usize>().is_ok() => {
+                    line = s[1..].parse().unwrap()
+                }
+                _ => {
+                    paths.push((PathBuf::from(arg), line));
+                    line = 0
+                }
+            }
+        } else {
+            paths.push((PathBuf::from(arg), line));
+            line = 0
+        }
+    }
+    if convert || !io::stdout().is_terminal() {
+        if paths.is_empty() {
+            return Err("Expected a file to convert or an interactive terminal".into());
+        }
+        let mut out = io::BufWriter::new(io::stdout().lock());
+        for (path, _) in paths {
+            let d = file::open(&path, true).map_err(|e| format!("{}: {e}", path.display()))?;
+            if d.stamp.is_none() {
+                return Err(format!("{}: no such file", path.display()));
+            }
+            for chunk in d.buffer.chunks() {
+                out.write_all(chunk.as_bytes()).map_err(|e| e.to_string())?
+            }
+            if d.format.final_newline {
+                writeln!(out).map_err(|e| e.to_string())?
+            }
+        }
+        return out.flush().map_err(|e| e.to_string());
+    }
+    if !io::stdin().is_terminal() {
+        return Err("Interactive editing requires a terminal on stdin".into());
+    }
+    app::run(cfg, &paths, stats).map_err(|e| e.to_string())
+}
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("cmedit-rs: {e}");
+            ExitCode::FAILURE
+        }
+    }
 }

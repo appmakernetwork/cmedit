@@ -161,7 +161,7 @@ impl Document {
         self.path
             .as_ref()
             .and_then(|p| p.file_name())
-            .map_or_else(|| "Untitled".into(), |s| s.to_string_lossy().into_owned())
+            .map_or_else(|| "untitled".into(), |s| s.to_string_lossy().into_owned())
     }
     pub fn modified(&self) -> bool {
         self.format != self.saved_format || self.buffer != self.saved

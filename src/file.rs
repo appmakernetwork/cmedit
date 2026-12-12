@@ -1,0 +1,240 @@
+//! UTF-8 file IO, with explicit disk-change checks and atomic replacement.
+use crate::{
+    buffer::Buffer,
+    document::{Document, Eol, Format, Stamp},
+};
+use std::{
+    fs::{self, File, OpenOptions},
+    io::{self, BufWriter, Read, Write},
+    path::{Path, PathBuf},
+};
+
+pub const MAX_OPEN: u64 = 100 * 1024 * 1024;
+const BOM: &[u8] = b"\xef\xbb\xbf";
+
+pub fn canonical(path: &Path) -> io::Result<PathBuf> {
+    match path.canonicalize() {
+        Ok(p) => Ok(p),
+        Err(e) if e.kind() == io::ErrorKind::NotFound && !path.is_symlink() => {
+            let parent = path
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or(Path::new("."));
+            let name = path
+                .file_name()
+                .ok_or_else(|| io::Error::other("Missing file name"))?;
+            Ok(parent.canonicalize()?.join(name))
+        }
+        Err(e) => Err(e),
+    }
+}
+
+fn metadata(path: &Path) -> io::Result<Option<fs::Metadata>> {
+    match path.metadata() {
+        Ok(m) if m.is_file() => Ok(Some(m)),
+        Ok(_) => Err(io::Error::other("Expected a regular file")),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+fn stamp_of(m: &fs::Metadata) -> io::Result<Stamp> {
+    Ok(Stamp {
+        modified: m.modified()?,
+        len: m.len(),
+    })
+}
+
+pub fn stamp(path: &Path) -> io::Result<Option<Stamp>> {
+    metadata(path)?.as_ref().map(stamp_of).transpose()
+}
+
+pub fn decode(bytes: &[u8]) -> io::Result<Document> {
+    if bytes.iter().take(8192).any(|&b| b == 0) {
+        return Err(io::Error::other("Binary file, unable to edit as text"));
+    }
+    let bom = bytes.starts_with(BOM);
+    let text = std::str::from_utf8(bytes.strip_prefix(BOM).unwrap_or(bytes))
+        .map_err(|_| io::Error::other("Invalid UTF-8, refusing a lossy edit"))?;
+    let eol = Eol::detect(text);
+    let (buffer, final_newline) = Buffer::from_file(text);
+    Ok(Document::new(
+        buffer,
+        Format {
+            eol,
+            bom,
+            final_newline,
+        },
+    ))
+}
+
+pub fn open(path: &Path, readonly: bool) -> io::Result<Document> {
+    let path = canonical(path)?;
+    let mut doc = if let Some(m) = metadata(&path)? {
+        if m.len() > MAX_OPEN {
+            return Err(io::Error::other("File exceeds 100 MiB editing limit"));
+        }
+        let mut bytes = Vec::with_capacity(m.len() as usize);
+        File::open(&path)?
+            .take(MAX_OPEN + 1)
+            .read_to_end(&mut bytes)?;
+        if bytes.len() as u64 > MAX_OPEN {
+            return Err(io::Error::other("File grew past editing limit"));
+        }
+        let mut doc = decode(&bytes)?;
+        doc.readonly = m.permissions().readonly();
+        doc.stamp = Some(stamp_of(&m)?);
+        if stamp(&path)? != doc.stamp {
+            return Err(io::Error::other("File changed while opening"));
+        }
+        doc
+    } else {
+        Document::default()
+    };
+    doc.readonly |= readonly;
+    doc.path = Some(path);
+    Ok(doc)
+}
+
+pub fn encode(d: &Document, mut w: impl Write) -> io::Result<()> {
+    if d.format.bom {
+        w.write_all(BOM)?
+    }
+    let sep = d.format.eol.as_str().as_bytes();
+    for chunk in d.buffer.chunks() {
+        if d.format.eol == Eol::Lf {
+            w.write_all(chunk.as_bytes())?;
+            continue;
+        }
+        for line in chunk.split_inclusive('\n') {
+            if let Some(s) = line.strip_suffix('\n') {
+                w.write_all(s.as_bytes())?;
+                w.write_all(sep)?;
+            } else {
+                w.write_all(line.as_bytes())?;
+            }
+        }
+    }
+    if d.format.final_newline {
+        w.write_all(sep)?
+    }
+    w.flush()
+}
+
+#[derive(Debug)]
+pub enum SaveError {
+    Io(io::Error),
+    Conflict(Option<Stamp>),
+}
+impl From<io::Error> for SaveError {
+    fn from(e: io::Error) -> Self {
+        Self::Io(e)
+    }
+}
+
+struct Pending(PathBuf);
+impl Drop for Pending {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+fn temporary(path: &Path) -> io::Result<(Pending, File)> {
+    for i in 0..100 {
+        let temp = path.with_file_name(format!(".cmedit-rs-{}-{i}.tmp", std::process::id()));
+        let mut options = OpenOptions::new();
+        options.create_new(true).write(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        match options.open(&temp) {
+            Ok(file) => return Ok((Pending(temp), file)),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(io::Error::other("Cannot create a unique temporary file"))
+}
+
+/// Write in the destination directory. Recheck the disk stamp after flushing
+/// so a concurrent save does not silently overwrite a changed document.
+pub fn save(d: &Document, path: &Path, expected: Option<Stamp>) -> Result<Stamp, SaveError> {
+    let m = metadata(path)?;
+    let actual = m.as_ref().map(stamp_of).transpose()?;
+    if actual != expected {
+        return Err(SaveError::Conflict(actual));
+    }
+    if m.as_ref().is_some_and(|m| m.permissions().readonly()) {
+        return Err(io::Error::other("File is read-only — use Save As to write a copy").into());
+    }
+    let (pending, file) = temporary(path)?;
+    encode(d, BufWriter::with_capacity(64 * 1024, &file))?;
+    if let Some(m) = m {
+        file.set_permissions(m.permissions())?
+    }
+    file.sync_all()?;
+    let result = stamp_of(&file.metadata()?)?;
+    drop(file);
+    let actual = stamp(path)?;
+    if actual != expected {
+        return Err(SaveError::Conflict(actual));
+    }
+    if expected.is_none() {
+        // Do not clobber a new file created between the stamp check and commit.
+        fs::hard_link(&pending.0, path)?;
+    } else {
+        fs::rename(&pending.0, path)?;
+    }
+    #[cfg(unix)]
+    if let Some(parent) = path.parent() {
+        File::open(parent)?.sync_all()?;
+    }
+    Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn exact_save_form() {
+        for bytes in [
+            b"".as_slice(),
+            b"\n",
+            b"\r",
+            b"a\r\nb\r\n",
+            b"\xef\xbb\xbfabc\n\n",
+            "def😅é\rghi".as_bytes(),
+        ] {
+            let d = decode(bytes).unwrap();
+            let mut out = Vec::new();
+            encode(&d, &mut out).unwrap();
+            assert_eq!(out, bytes);
+        }
+        assert!(decode(b"ab\0cd").is_err());
+        assert!(decode(b"\xff").is_err());
+    }
+    #[test]
+    fn changed_file_requires_explicit_override() {
+        let path = std::env::temp_dir().join(format!("cmedit-rs-test-{}-save", std::process::id()));
+        fs::create_dir(&path).unwrap();
+        let file = path.join("test");
+        let d = decode(b"original").unwrap();
+        let s = save(&d, &file, None).unwrap();
+        assert!(matches!(
+            save(&d, &file, None),
+            Err(SaveError::Conflict(Some(_)))
+        ));
+        fs::write(&file, "external change").unwrap();
+        assert!(matches!(
+            save(&d, &file, Some(s)),
+            Err(SaveError::Conflict(Some(_)))
+        ));
+        assert_eq!(fs::read(&file).unwrap(), b"external change");
+        assert_eq!(fs::read_dir(&path).unwrap().count(), 1);
+        save(&d, &file, stamp(&file).unwrap()).unwrap();
+        assert_eq!(fs::read(&file).unwrap(), b"original");
+        fs::remove_dir_all(path).unwrap();
+    }
+}

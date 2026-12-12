@@ -1,0 +1,56 @@
+use super::Input;
+use std::{
+    io,
+    os::raw::c_int,
+    sync::atomic::{AtomicBool, Ordering},
+};
+
+unsafe extern "C" {
+    fn cm_raw() -> c_int;
+    fn cm_restore();
+    fn cm_size(rows: *mut c_int, cols: *mut c_int) -> c_int;
+    fn cm_read(buf: *mut u8, len: c_int, timeout_ms: c_int) -> c_int;
+}
+
+static ACTIVE: AtomicBool = AtomicBool::new(false);
+
+pub struct Raw;
+impl Raw {
+    pub fn enter() -> io::Result<Self> {
+        if ACTIVE.swap(true, Ordering::AcqRel) {
+            return Err(io::Error::other("Terminal already active"));
+        }
+        // SAFETY: only one owner can save or restore the process-wide mode.
+        if unsafe { cm_raw() } < 0 {
+            ACTIVE.store(false, Ordering::Release);
+            return Err(io::Error::last_os_error());
+        }
+        Ok(Self)
+    }
+    pub fn size(&self) -> io::Result<(usize, usize)> {
+        let (mut rows, mut cols) = (0, 0);
+        // SAFETY: cm_size only writes two integers during the call.
+        if unsafe { cm_size(&mut rows, &mut cols) } < 0 {
+            Err(io::Error::last_os_error())
+        } else {
+            Ok((rows as usize, cols as usize))
+        }
+    }
+    pub fn read(&self, data: &mut [u8], timeout_ms: i32) -> io::Result<Input> {
+        let len = data.len().min(i32::MAX as usize) as i32;
+        // SAFETY: the pointer is writable for len bytes and never retained.
+        match unsafe { cm_read(data.as_mut_ptr(), len, timeout_ms) } {
+            -2 => Ok(Input::Eof),
+            0 => Ok(Input::Timeout),
+            n if n > 0 => Ok(Input::Bytes(n as usize)),
+            _ => Err(io::Error::last_os_error()),
+        }
+    }
+}
+impl Drop for Raw {
+    fn drop(&mut self) {
+        // SAFETY: successful enter saved the original state, and we own it.
+        unsafe { cm_restore() };
+        ACTIVE.store(false, Ordering::Release);
+    }
+}

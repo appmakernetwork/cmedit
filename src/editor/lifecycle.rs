@@ -1,0 +1,259 @@
+use super::{Editor, Effect};
+use crate::{
+    buffer::Pos,
+    dialog::{Dialog, Kind, Result},
+    document::{Document, Stamp},
+    input::{Key, Nav},
+};
+use std::path::PathBuf;
+
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) enum After {
+    #[default]
+    Stay,
+    Close,
+    Quit(usize),
+    SaveAll(usize),
+}
+
+impl Editor {
+    pub fn switch(&mut self, i: usize) {
+        if i >= self.docs.len() || i == self.active {
+            return;
+        }
+        self.last_active = self.active;
+        self.active = i;
+        self.ensure_visible();
+        self.status.clear();
+    }
+    pub fn loaded(&mut self, doc: Document) {
+        if let Some(path) = &doc.path
+            && let Some(i) = self.docs.iter().position(|d| d.path.as_ref() == Some(path))
+        {
+            self.switch(i);
+            return;
+        }
+        self.status = match &doc.path {
+            Some(p) if doc.stamp.is_some() => format!("Opened {}", p.display()),
+            Some(p) => format!("New file: {}", p.display()),
+            None => String::new(),
+        };
+        if self.docs.len() == 1
+            && self.doc().path.is_none()
+            && !self.doc().modified()
+            && self.doc().buffer.is_empty()
+        {
+            self.docs[0] = doc;
+        } else {
+            self.last_active = self.active;
+            self.active = self.docs.len();
+            self.docs.push(doc);
+        }
+        self.ensure_visible();
+    }
+    fn close_active(&mut self) {
+        self.docs.remove(self.active);
+        if self.docs.is_empty() {
+            self.docs.push(Document::default())
+        }
+        self.active = self.active.min(self.docs.len() - 1);
+        self.last_active = self.active.saturating_sub(1);
+        self.status.clear();
+        self.ensure_visible();
+    }
+    fn ask_save(&mut self) {
+        self.dialog = Some(Dialog::new(
+            Kind::Unsaved,
+            "Unsaved Changes",
+            &format!("Save changes to {}?", self.doc().name()),
+            &["Save", "Don't Save", "Cancel"],
+        ));
+    }
+    pub fn request_save(&mut self, as_copy: bool) -> Vec<Effect> {
+        if !as_copy && self.doc().readonly {
+            self.error("File is read-only — Save As (Ctrl+Shift+S) to write a copy".into());
+            return vec![];
+        }
+        if !as_copy && let Some(path) = self.doc().path.clone() {
+            return self.save_to(path, self.doc().stamp);
+        }
+        let value = self
+            .doc()
+            .path
+            .as_deref()
+            .and_then(|p| p.to_str())
+            .unwrap_or("");
+        self.dialog = Some(
+            Dialog::new(Kind::SaveAs, "Save As", "", &["Save", "Cancel"]).field("Path:", value),
+        );
+        vec![]
+    }
+    fn save_to(&mut self, path: PathBuf, stamp: Option<Stamp>) -> Vec<Effect> {
+        self.docs[self.active].fixup(&self.config);
+        vec![Effect::Save(path, stamp)]
+    }
+    pub fn conflict(&mut self, path: PathBuf, stamp: Option<Stamp>) {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let msg = if self.doc().path.as_ref() == Some(&path) {
+            format!("{name} changed on disk. Overwrite?")
+        } else {
+            format!("{name} already exists. Overwrite?")
+        };
+        self.dialog = Some(Dialog::new(
+            Kind::Overwrite(path, stamp),
+            "Confirm Overwrite",
+            &msg,
+            &["Overwrite", "Cancel"],
+        ));
+    }
+    pub fn saved(&mut self, path: PathBuf, stamp: Stamp) -> Vec<Effect> {
+        self.status = format!("Saved {} bytes", stamp.len);
+        let doc = self.doc_mut();
+        doc.path = Some(path);
+        doc.stamp = Some(stamp);
+        doc.readonly = false;
+        doc.mark_saved();
+        self.resume()
+    }
+    pub fn error(&mut self, s: String) {
+        self.status = s;
+        self.after = After::Stay;
+    }
+    fn resume(&mut self) -> Vec<Effect> {
+        match std::mem::take(&mut self.after) {
+            After::Stay => {}
+            After::Close => self.close_active(),
+            After::Quit(start) => {
+                if let Some(i) = (start..self.docs.len()).find(|&i| self.docs[i].modified()) {
+                    self.switch(i);
+                    self.after = After::Quit(i + 1);
+                    self.ask_save();
+                } else {
+                    return vec![Effect::Quit];
+                }
+            }
+            After::SaveAll(start) => {
+                if let Some(i) = (start..self.docs.len()).find(|&i| {
+                    let d = &self.docs[i];
+                    d.modified() && !d.readonly && d.path.is_some()
+                }) {
+                    self.switch(i);
+                    self.after = After::SaveAll(i + 1);
+                    return self.request_save(false);
+                }
+                self.status = "Save All complete".into();
+            }
+        }
+        vec![]
+    }
+    pub fn save_all(&mut self) -> Vec<Effect> {
+        self.after = After::SaveAll(0);
+        self.resume()
+    }
+    pub(super) fn file_key(&mut self, key: &Key) -> Option<Vec<Effect>> {
+        let n = self.docs.len();
+        match key {
+            Key::Ctrl('n') => {
+                self.docs.push(Document::default());
+                self.switch(n);
+            }
+            Key::Ctrl('o') => {
+                self.dialog = Some(
+                    Dialog::new(Kind::Open, "Open File", "", &["Open", "Cancel"])
+                        .field("Path:", ""),
+                )
+            }
+            Key::Ctrl('s') => return Some(self.request_save(false)),
+            Key::CtrlShift('s') => return Some(self.request_save(true)),
+            Key::Ctrl('w') => {
+                if self.doc().modified() {
+                    self.after = After::Close;
+                    self.ask_save()
+                } else {
+                    self.close_active()
+                }
+            }
+            Key::Ctrl('q') => {
+                self.after = After::Quit(0);
+                return Some(self.resume());
+            }
+            Key::Ctrl('g' | 'l') => {
+                self.dialog = Some(
+                    Dialog::new(Kind::GoTo, "Go to Line", "", &["Go", "Cancel"]).field("Line:", ""),
+                )
+            }
+            Key::Alt('.') => self.switch((self.active + 1) % n),
+            Key::Alt(',') => self.switch((self.active + n - 1) % n),
+            Key::Alt('0') => self.switch(self.last_active),
+            Key::Alt(c @ '1'..='9') => self.switch(*c as usize - '1' as usize),
+            Key::Nav(Nav::PageUp, m) if m.ctrl => self.switch((self.active + n - 1) % n),
+            Key::Nav(Nav::PageDown, m) if m.ctrl => self.switch((self.active + 1) % n),
+            _ => return None,
+        }
+        Some(vec![])
+    }
+    pub(super) fn dialog_key(&mut self, key: Key) -> Vec<Effect> {
+        let d = self.dialog.as_mut().unwrap();
+        match d.update(&key) {
+            Result::Stay => vec![],
+            Result::Cancel => {
+                self.dialog = None;
+                self.after = After::Stay;
+                self.status.clear();
+                vec![]
+            }
+            Result::Paste => vec![Effect::Paste],
+            Result::Copy(s) => {
+                self.clipboard = s;
+                vec![Effect::Copy]
+            }
+            Result::Submit(i) => self.submit(i),
+        }
+    }
+    pub fn submit(&mut self, button: usize) -> Vec<Effect> {
+        let Some(mut d) = self.dialog.take() else {
+            return vec![];
+        };
+        if button >= d.buttons.len() - 1 && d.buttons.len() > 1 {
+            self.after = After::Stay;
+            return vec![];
+        }
+        match d.kind {
+            Kind::Unsaved if button == 1 => return self.resume(),
+            Kind::Unsaved => return self.request_save(false),
+            Kind::Overwrite(path, stamp) => return self.save_to(path, stamp),
+            Kind::SaveAs | Kind::Open => {
+                let value = d.value(0);
+                if value.is_empty() || value.contains(['\n', '\r', '\0']) {
+                    d.note = "Enter a valid file name".into();
+                    self.dialog = Some(d);
+                    return vec![];
+                }
+                let path = PathBuf::from(value);
+                if d.kind == Kind::Open {
+                    return vec![Effect::Open(path)];
+                }
+                let stamp = if self.doc().path.as_ref() == Some(&path) {
+                    self.doc().stamp
+                } else {
+                    None
+                };
+                return self.save_to(path, stamp);
+            }
+            Kind::GoTo => {
+                if let Ok(n) = d.value(0).trim().parse::<usize>()
+                    && n > 0
+                {
+                    self.doc_mut().move_to(Pos::start(n - 1), false);
+                    self.doc_mut().desired = 0;
+                    self.ensure_visible();
+                } else {
+                    d.note = "Enter a line number".into();
+                    self.dialog = Some(d);
+                }
+            }
+            Kind::Message => {}
+        }
+        vec![]
+    }
+}
