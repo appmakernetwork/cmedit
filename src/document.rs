@@ -240,12 +240,18 @@ impl Document {
         self.last = Edit::None;
     }
     pub fn display(&self, p: Pos, tab: usize) -> usize {
+        if self.buffer.simple() {
+            return p.col.min(self.buffer.len(p.line));
+        }
         self.buffer
             .chars_from(Pos::start(p.line))
             .take(p.col)
             .fold(0, |d, c| d + width::advance(tab, d, c))
     }
     pub fn column(&self, line: usize, target: usize, tab: usize) -> usize {
+        if self.buffer.simple() {
+            return target.min(self.buffer.len(line));
+        }
         let mut d = 0;
         self.buffer
             .chars_from(Pos::start(line))

@@ -33,11 +33,19 @@ enum Content {
 struct Node {
     size: Size,
     height: u8,
+    simple: bool,
     content: Content,
 }
 
 #[derive(Clone, Debug)]
 pub(super) struct Rope(Arc<Node>);
+
+// In a printable ASCII document every character column is exactly one cell.
+// Track this fact independently of the byte/character count (tabs are ASCII).
+fn simple(text: &str) -> bool {
+    text.bytes()
+        .all(|b| (b' '..=b'~').contains(&b) || b == b'\n')
+}
 
 fn index(text: &str, breaks: &mut Vec<u16>) -> Size {
     debug_assert!(text.len() <= LEAF);
@@ -61,6 +69,7 @@ impl Rope {
         Self(Arc::new(Node {
             size,
             height: 1,
+            simple: simple(text),
             content: Content::Leaf(text.into(), breaks),
         }))
     }
@@ -92,6 +101,9 @@ impl Rope {
         balanced(&leaves)
     }
 
+    pub fn simple(&self) -> bool {
+        self.0.simple
+    }
     pub fn size(&self) -> Size {
         self.0.size
     }
@@ -103,6 +115,7 @@ impl Rope {
         Self(Arc::new(Node {
             size,
             height,
+            simple: left.simple() && right.simple(),
             content: Content::Branch(left, right),
         }))
     }
@@ -199,9 +212,11 @@ impl Rope {
                     s.push_str(text);
                     node.size.bytes = new_len;
                     node.size.chars += text.chars().count();
+                    node.simple &= simple(text);
                 } else {
                     s.replace_range(lo..hi, text);
                     node.size = index(s, breaks);
+                    node.simple = simple(s);
                 }
             }
             Content::Branch(a, b) => {
@@ -217,6 +232,7 @@ impl Rope {
                     return false;
                 }
                 node.size = a.size() + b.size();
+                node.simple = a.simple() && b.simple();
             }
         }
         true
@@ -367,6 +383,7 @@ impl Rope {
                 assert_eq!(self.size(), index(s, &mut breaks));
                 assert_eq!(bs, &breaks);
                 assert_eq!(self.0.height, 1);
+                assert_eq!(self.simple(), simple(s));
             }
             Content::Branch(a, b) => {
                 a.check();
@@ -374,6 +391,7 @@ impl Rope {
                 assert_ne!(a.size().bytes, 0);
                 assert_ne!(b.size().bytes, 0);
                 assert_eq!(self.size(), a.size() + b.size());
+                assert_eq!(self.simple(), a.simple() && b.simple());
                 assert!(a.0.height.abs_diff(b.0.height) <= 1);
                 assert_eq!(self.0.height, 1 + a.0.height.max(b.0.height));
             }

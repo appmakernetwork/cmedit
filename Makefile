@@ -58,3 +58,7 @@ pty: all
 .PHONY: upstream
 upstream: all
 	python3 tools/upstream.py
+
+.PHONY: compare
+compare: all
+	python3 tools/compare.py

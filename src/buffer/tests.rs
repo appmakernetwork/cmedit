@@ -108,3 +108,19 @@ fn big_edits_and_rebalancing() {
     assert!(b.is_empty());
     b.0.check();
 }
+
+#[test]
+fn simple_cell_fast_path_is_exact_across_undo_and_rebalancing() {
+    let mut b = Buffer::new(&"printable\n".repeat(3300));
+    let original = b.clone();
+    assert!(b.simple());
+    for text in ["\t", "\x1b", "界", "\u{301}", "🌊"] {
+        let p = P(200, 3);
+        let q = b.replace(p, p, text);
+        assert!(!b.simple());
+        assert!(original.simple());
+        b.replace(p, q, "");
+        assert!(b.simple());
+        assert_eq!(b, original);
+    }
+}

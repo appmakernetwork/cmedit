@@ -101,7 +101,11 @@ fn draw_text(e: &Editor, l: Layout, s: &mut Screen, cache: &mut Highlight) {
                 s.put(y, l.sidebar, '◆', Style::Key)
             }
         }
-        let mut x = if v.wrap { offset } else { 0 };
+        let (start, mut x) = if !v.wrap && d.buffer.simple() {
+            (offset.min(end), offset.min(end))
+        } else {
+            (start, if v.wrap { offset } else { 0 })
+        };
         let max = offset + v.width;
         let mut finished = true;
         let mut tokens = cache.line(&d.buffer, i);

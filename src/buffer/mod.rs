@@ -347,6 +347,9 @@ impl Buffer {
 }
 
 impl Buffer {
+    pub fn simple(&self) -> bool {
+        self.0.simple()
+    }
     pub fn shared_lines(&self, other: &Self) -> usize {
         self.0.shared_lines(&other.0)
     }
