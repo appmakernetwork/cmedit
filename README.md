@@ -20,6 +20,7 @@ make
 ./cmedit-rs README.md Cargo.toml
 ./cmedit-rs --line-numbers --wrap .
 ./cmedit-rs --restore
+./cmedit-rs --text-render=kitty src/main.rs
 ./cmedit-rs --help
 ```
 
@@ -53,6 +54,10 @@ protocol.
 | Find or replace in this document | Ctrl+F, Ctrl+R, F3, Shift+F3 |
 | Find or replace across files | F4, F6, F7 for results, F11 or Shift+F11 to step |
 | Look up a declaration | F12 or Ctrl+click an identifier |
+| Open a web link | Ctrl+click or right-click an HTTP or HTTPS URL |
+| Move through diagnostics | F8, Shift+F8 |
+| Focus the terminal or return to the editor | Ctrl+backtick |
+| New terminal, terminal activity | Ctrl+Shift+backtick, Shift+F9 |
 | Toggle a bookmark, next or previous | F2, Shift+F2, Ctrl+F2 |
 | Show the explorer, wrap, show numbers | Ctrl+B, Alt+Z, Alt+L |
 | Settings | File → Settings or Ctrl+, |
@@ -67,8 +72,22 @@ before cutting.
 Type to move to a matching name, use arrows to expand folders and press
 `.` to toggle hidden entries. In the explorer, F2 renames, Insert creates
 and Delete asks for confirmation. Right-click opens context actions.
-Directory deletion is limited to empty directories. File copies and moves
-refuse an occupied destination. Save All works on named, writable documents.
+Directory deletion is limited to empty directories. Copies and moves support
+directories and offer conflict choices for occupied destinations. Escape
+cancels a running transfer. Save All batches named writable text documents.
+
+On a terminal reporting pixel graphics, opening a directory also offers a
+grid of file thumbnails. Use `/` to search, Ctrl+L to go to a location,
+Alt+Left and Alt+Right to go back and forward, and F5 to refresh. Ctrl+click
+marks multiple items. Ctrl+X, Ctrl+C and Ctrl+V move or copy them. A right
+click offers additional actions including opening a terminal in a directory.
+Set `folder-view = off` to stay with the explorer.
+
+When the terminal identifies as a supported Kitty version, the context menu
+also offers **Download to This Computer** and **Upload Here**. These transfer
+files through the terminal, including when the editor runs over SSH. Review
+the paths and the terminal's permission prompt. This is a separate operation
+from copying within the editor's filesystem.
 
 **Search.** Local find supports multiline text, case sensitivity, whole
 words and input history. In workspace search, Tab moves through the fields.
@@ -98,6 +117,72 @@ frames and Netpbm. Use `0` to fit, `w` to fit width, `1` for actual size,
 Kitty and sixel require positive terminal replies. Colour half-blocks and
 ASCII work without a graphics protocol.
 
+### Picture editing
+
+Press **E** in a Kitty or sixel picture view. Drag the floating tools by the
+title or press **Tab** to switch to a single row. Press **E** again to return
+to viewing. The following keys work while the canvas has focus.
+
+| Task | Keys or gesture |
+| --- | --- |
+| Pen, marker, line, arrow, rectangle, oval | P, M, L, A, R, O |
+| Text or numbered marker | T or N and click. Enter places text. Ctrl+click reopens a label. |
+| Move, erase, fill, colour | V and drag, D and click, F, C |
+| Size or zoom | Brackets or wheel for size, Ctrl+wheel for zoom |
+| Blur or pixelate a rectangle | B or I and drag |
+| Clone or heal a blemish | S or H. Alt+click sets the source. Backspace clears it for automatic healing. |
+| Crop and straighten | X and drag, turn outside a corner, Enter to apply or Escape to cancel |
+| Rotate, flip, resize, sample a colour | Right-click on the image |
+| Undo, redo, copy PNG | Ctrl+Z, Ctrl+Y, Ctrl+C |
+
+**Ctrl+Shift+S** exports PNG or JPEG, including on a cell-only terminal.
+The first in-place save asks before replacing the original. JPEG is lossy.
+Exports flatten drawings and omit original metadata. The open tab keeps its
+drawing and undo state until closed. **Unsaved picture edits do not have a
+crash journal.** Save working copies as you go.
+
+### Commands and diagnostics
+
+On POSIX, **File → Open Terminal Panel** starts the configured shell. Use
+the Terminal menu to search scrollback, open output in an editor tab, send a
+selection, collect diagnostics or control a foreground job. **Shift+F9**
+opens Terminal Activity. Press **E** there for a CSV tab of recorded runs.
+Bash, Zsh and fish integration tracks command boundaries and exit status.
+For a recognised command, Rerun on Save can repeat it after writing a file.
+Enable this only for a command you intend to repeat.
+
+Inside the panel the following commands talk to the enclosing editor via a
+private socket. Its child environment also sets `EDITOR` and `VISUAL` to
+`cmedit --wait`. Use `--nested` to start another editor instead.
+
+```sh
+cmedit +18 src/main.rs
+printf 'item,count\napples,2\n' | cmedit -
+cmedit --wait notes.txt
+```
+
+**Edit → Filter Selection Through Command** passes the selection or whole
+document through a shell command. Successful UTF-8 output replaces the input
+in one undo step. A failed command or a result for an older buffer leaves
+the current text intact.
+
+The Linux build recognises Ruff, Flake8, ESLint, Stylelint, Pyright and
+ShellCheck. Installed tools run against eligible named files after an idle
+interval or on save. Pyright is opt-in and runs on save. Set `lint = off`
+to disable external checks. Project-local JavaScript tools require
+`lint-local = on`. Enable that option only in trusted workspaces. Even tools
+on PATH can load project configuration and plugins.
+
+### Terminal display
+
+Terminal cells are the default. On Kitty-compatible terminals, **View →
+Full Graphics Mode** switches to cached graphical text rows and menu bars.
+Use Ctrl+= to enlarge them, Ctrl+- to reduce them and Ctrl+0 to reset.
+Set `text-render = kitty` for future sessions or use `--text-render=kitty`
+for one launch. Unavailable graphics and unsupported glyph rows fall back
+to cells. The port uses its bundled fonts. Proportional Markdown editing
+and native GUI windows remain outside this build.
+
 ## Preferences and recovery
 
 File → Settings previews display changes. Up/Down chooses an option,
@@ -112,6 +197,10 @@ indent = spaces
 line-numbers = on
 word-wrap = off
 restore-session = on
+terminal-height = 30%
+terminal-scrollback = 10000
+terminal-integration = on
+terminal-notify-after = 10
 ```
 
 The available themes are `auto`, `dark-terminal`, `light-terminal`, `midnight`,
@@ -132,8 +221,10 @@ defines all exposed options. Command-line flags override startup preferences.
   Unicode clipboard. Copy can fall back to OSC 52 for up to 64 KiB. Paste
   never queries the terminal for clipboard contents.
 - Text IO expects UTF-8. A UTF-8 BOM and LF, CRLF or CR conventions are
-  tracked. Mixed line endings can be normalised on save. Inputs above
-  100 MiB use a sparse, read-only pager by default.
+  tracked. Mixed line endings can be normalised on save. UTF-8 is decoded
+  in bounded chunks. Large files and selected rich formats load in a
+  cancellable worker. Inputs above 100 MiB use a sparse, read-only pager
+  by default.
 
 ## Verification
 
@@ -145,9 +236,14 @@ target. Native Windows execution remains unverified.
 
 With the reference checkout beside this one and its GHC boot libraries
 available, use `make verify` to include the cross-language and upstream PTY
-checks. Set `REFERENCE=/path/to/cmedit` to change its location.
-`make compare` and `make bench-table` require Linux and the reference
-checkout's optimized `cmedit` binary. See the
+checks. Set `REFERENCE=/path/to/cmedit` to change its location. Use
+`make parity-extended` for the larger differential runs. Run `make pty-terminal`,
+`make pty-folders`, `make pty-transfer`, `make pty-picture` and `make pty-strips`
+to exercise each new interactive area separately.
+`make benchmarks` runs the paired text and CSV benchmarks and builds an
+offline chart. Run `make picture-memory` first to include picture editing.
+These measurements require Linux and the reference checkout's optimized
+`cmedit` binary. See the
 [verification notes](docs/parity/README.md) and
 [benchmark report](docs/benchmarks/README.md) for scope and reproduction.
 
