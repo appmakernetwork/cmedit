@@ -69,7 +69,7 @@ if __name__=="__main__":
     cases["teardown"]=teardown
     cases["search"]=workflows.terminal_search
     import pty_term_couple as couple
-    for name in ["editor","pipe","socket","flood"]:
+    for name in ["editor","pipe","socket","flood","marks","forged"]:
         cases[name]=dict(couple.SCENARIOS)[name]
     with tempfile.TemporaryDirectory() as root:
         term.WORK=couple.WORK=root

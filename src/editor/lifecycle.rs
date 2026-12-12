@@ -162,7 +162,11 @@ impl Editor {
         doc.stamp = Some(stamp);
         doc.readonly = false;
         doc.mark_saved();
-        self.resume()
+        let mut effects = self.resume();
+        if effects.is_empty() && self.dialog.is_none() {
+            effects.extend(self.rerun_saved())
+        }
+        effects
     }
     pub fn error(&mut self, s: String) {
         self.status = s;

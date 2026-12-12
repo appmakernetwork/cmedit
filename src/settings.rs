@@ -146,6 +146,12 @@ pub const ROWS: &[Row] = &[
         "Use a read-only window for files over 100 MiB.",
         paged
     ),
+    toggle!(
+        "terminal-integration",
+        "Shell integration",
+        "Show command marks and exit status in new Bash, Zsh and fish terminals.",
+        terminal_integration
+    ),
 ];
 
 /// Preserve comment text, blank lines, spacing, unknown keys and line endings.

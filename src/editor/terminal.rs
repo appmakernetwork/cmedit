@@ -84,6 +84,19 @@ impl Editor {
             }
             add("Open Out&put as Document", "", OpenOutput);
             add("Select A&ll", "", SelectAll);
+            if t.blocks.gutter() != 0 {
+                add(
+                    if self.terminal.rerun.is_some() {
+                        "&Rerun on Save: on"
+                    } else {
+                        "&Rerun on Save: off"
+                    },
+                    "",
+                    Rerun,
+                );
+                add("Previous Command", "Ctrl+Shift+↑", PreviousCommand);
+                add("Next Command", "Ctrl+Shift+↓", NextCommand);
+            }
             if t.exit.is_none() {
                 add("Paste from Clip&board", "", Paste)
             }
@@ -240,6 +253,12 @@ impl Editor {
                         t.offset = 0;
                         t.selection = None
                     }
+                    PreviousCommand | NextCommand => {
+                        if let Some(label) = t.command_jump(a == PreviousCommand) {
+                            self.status = label
+                        }
+                    }
+                    Rerun => self.toggle_rerun(),
                     SelectAll => {
                         t.selection = Some((
                             (t.vt.live_top() - t.vt.max_scroll(), 0),
@@ -250,7 +269,9 @@ impl Editor {
                         let text = if a == OpenSelection {
                             t.selected().unwrap_or_default()
                         } else {
-                            t.vt.all_text()
+                            t.last_output(100_000)
+                                .or_else(|| t.selected())
+                                .unwrap_or_else(|| t.vt.all_text())
                         };
                         p.focused = false;
                         self.panel.visible = false;
@@ -381,12 +402,24 @@ impl Editor {
                 let i = (p.active + if *nav == Nav::PageDown { 1 } else { n - 1 }) % n;
                 return Some(self.terminal_action(Select(i)));
             }
+            Key::Nav(nav @ (Nav::Up | Nav::Down), m)
+                if m.shift
+                    && m.ctrl
+                    && !m.alt
+                    && !t.vt.alternate()
+                    && !t.blocks.rows.is_empty() =>
+            {
+                if let Some(label) = t.command_jump(*nav == Nav::Up) {
+                    self.status = label
+                }
+            }
             Key::Ctrl('c') if t.selection.is_some() => return Some(self.terminal_action(Copy)),
             Key::Enter if t.exit.is_some() => return Some(self.terminal_action(Restart)),
             Key::Ctrl('d' | 'w') if t.exit.is_some() => return Some(self.terminal_action(Close)),
             _ if t.exit.is_none() => {
                 let bytes = t.vt.encode(key);
                 if !bytes.is_empty() {
+                    t.blocks.jump = None;
                     t.offset = 0;
                     t.selection = None;
                     return Some(request(Request::Write(t.id, bytes)));
@@ -414,7 +447,8 @@ impl Editor {
         if !m.pressed {
             self.terminal.drag = Drag::None
         }
-        let x = m.x.min(self.cols - 2);
+        let gutter = self.terminal.tab()?.blocks.gutter();
+        let x = m.x.min(self.cols - 2).saturating_sub(gutter);
         let y = m.y.saturating_sub(grid).min(h - 2);
         let p = &mut self.terminal;
         let t = p.tab_mut()?;
@@ -482,6 +516,21 @@ impl Editor {
                         p.drag = Drag::Resize
                     }
                     _ => {}
+                }
+            }
+            return Some(vec![]);
+        }
+        if m.x < gutter && !t.vt.alternate() {
+            if let Some(b) = t.blocks.rows.iter().find(|b| b.prompt == point.0) {
+                self.status = b.label();
+                if m.pressed
+                    && !m.drag
+                    && m.button == Button::Left
+                    && let Some(start) = b.output
+                    && let Some(end) = b.end
+                    && start < end
+                {
+                    t.selection = Some(((start, 0), (end - 1, t.vt.cols() - 1)));
                 }
             }
             return Some(vec![]);
@@ -605,5 +654,49 @@ impl Editor {
         }
         p.activity = Some(row);
         Some(vec![])
+    }
+}
+
+impl Editor {
+    fn toggle_rerun(&mut self) {
+        if self.terminal.rerun.take().is_some() {
+            self.status = "Rerun on Save is off".into();
+            return;
+        }
+        if let Some(t) = self.terminal.tab()
+            && let Some(b) = t.blocks.completed()
+            && b.trusted
+        {
+            self.status = format!(
+                "Rerun on Save: “{}” runs again after every save",
+                width::take_cells(&b.command, 60)
+            );
+            self.terminal.rerun = Some((t.id, b.command.clone()));
+        } else {
+            self.status = "Rerun on Save: last command not reported by shell integration".into()
+        }
+    }
+    pub(super) fn rerun_saved(&mut self) -> Vec<Effect> {
+        let Some((id, cmd)) = self.terminal.rerun.clone() else {
+            return vec![];
+        };
+        let Some(t) = self.terminal.by_id(id) else {
+            return vec![];
+        };
+        if t.exit.is_some() {
+            self.terminal.rerun = None;
+            self.status = "Rerun on Save is off: its terminal has closed".into()
+        } else if t.blocks.rerunning || t.job.is_some() {
+            self.status = "Command is still running".into()
+        } else if !t.empty_prompt() {
+            self.status = "Rerun skipped: the prompt has input".into()
+        } else {
+            self.status = format!("Rerunning {}", width::take_cells(&cmd, 60));
+            t.offset = 0;
+            t.selection = None;
+            t.blocks.rerunning = true;
+            return request(Request::Rerun(id, format!("{cmd}\r").into_bytes()));
+        }
+        vec![]
     }
 }

@@ -49,7 +49,21 @@ pub fn random(n: usize) -> io::Result<String> {
     File::open("/dev/urandom")?.read_exact(&mut data)?;
     Ok(data.into_iter().map(|b| format!("{b:02x}")).collect())
 }
-pub struct Directory(PathBuf);
+// The original GPL shell hooks are embedded verbatim. No GHC dependency
+// is required at build time, and no startup file in HOME is modified.
+const HOOKS: &[(&str, &str)] = &[
+    ("bashrc", include_str!("../shell/bashrc")),
+    ("zsh/.zshenv", include_str!("../shell/zsh/.zshenv")),
+    ("zsh/.zshrc", include_str!("../shell/zsh/.zshrc")),
+    ("zsh/.zprofile", include_str!("../shell/zsh/.zprofile")),
+    ("zsh/.zlogin", include_str!("../shell/zsh/.zlogin")),
+    (
+        "fish/fish/vendor_conf.d/cmedit.fish",
+        include_str!("../shell/fish/fish/vendor_conf.d/cmedit.fish"),
+    ),
+];
+const SUBDIRS: &[&str] = &["zsh", "fish", "fish/fish", "fish/fish/vendor_conf.d"];
+struct Directory(PathBuf);
 impl Directory {
     fn create(base: &Path) -> io::Result<Self> {
         let path = base.join(format!("cmedit-{}", random(8)?));
@@ -57,9 +71,15 @@ impl Directory {
         let dir = Self(path);
         private(&dir.0, false)?;
         symlink(env::current_exe()?, dir.0.join("cmedit"))?;
+        for name in SUBDIRS {
+            fs::DirBuilder::new().mode(0o700).create(dir.0.join(name))?
+        }
+        for (name, body) in HOOKS {
+            dir.write(name, body)?;
+        }
         Ok(dir)
     }
-    pub fn write(&self, file: &str, contents: &str) -> io::Result<PathBuf> {
+    fn write(&self, file: &str, contents: &str) -> io::Result<PathBuf> {
         let path = self.0.join(file);
         let mut f = OpenOptions::new()
             .write(true)
@@ -72,7 +92,13 @@ impl Directory {
 }
 impl Drop for Directory {
     fn drop(&mut self) {
-        for file in ["cmedit", "ctl", "bashrc"] {
+        for (name, _) in HOOKS {
+            let _ = fs::remove_file(self.0.join(name));
+        }
+        for name in SUBDIRS.iter().rev() {
+            let _ = fs::remove_dir(self.0.join(name));
+        }
+        for file in ["cmedit", "ctl"] {
             let _ = fs::remove_file(self.0.join(file));
         }
         let _ = fs::remove_dir(&self.0);
@@ -119,7 +145,7 @@ impl Peer {
 pub struct Server {
     listener: UnixListener,
     peers: Vec<Peer>,
-    pub dir: Directory,
+    dir: Directory,
     more: bool,
 }
 impl Server {
@@ -140,6 +166,37 @@ impl Server {
             peers: vec![],
             more: false,
         })
+    }
+    pub fn integration(&self, cmd: &mut Command, shell: &Path) -> Option<String> {
+        let nonce = random(16).ok()?;
+        let dir = &self.dir.0;
+        match shell.file_name()?.to_str()?.trim_start_matches('-') {
+            "bash" => {
+                cmd.arg("--rcfile").arg(dir.join("bashrc"));
+            }
+            "zsh" => {
+                if let Some(zd) = env::var_os("ZDOTDIR") {
+                    cmd.env("CMEDIT_ORIG_ZDOTDIR", zd);
+                }
+                cmd.env("ZDOTDIR", dir.join("zsh"));
+            }
+            "fish" => {
+                let data = env::var_os("XDG_DATA_DIRS")
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| {
+                        cmd.env("CMEDIT_FISH_XDG_UNSET", "1");
+                        "/usr/local/share:/usr/share".into()
+                    });
+                let ours = dir.join("fish");
+                let paths =
+                    env::join_paths(std::iter::once(ours.clone()).chain(env::split_paths(&data)))
+                        .ok()?;
+                cmd.env("CMEDIT_FISH_XDG", ours).env("XDG_DATA_DIRS", paths);
+            }
+            _ => return None,
+        }
+        cmd.env("CMEDIT_NONCE", &nonce).env("CMEDIT_TERM", "1");
+        Some(nonce)
     }
     pub fn configure(&self, cmd: &mut Command) {
         let path = env::var_os("PATH").unwrap_or_else(|| "/bin:/usr/bin".into());

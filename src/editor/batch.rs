@@ -86,6 +86,10 @@ impl Editor {
             self.after = After::Quit(0);
             return self.resume();
         }
-        vec![]
+        if saved > 0 {
+            self.rerun_saved()
+        } else {
+            vec![]
+        }
     }
 }

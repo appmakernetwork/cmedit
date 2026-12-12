@@ -70,7 +70,12 @@ fn memory(pid: u32) -> u64 {
     0
 }
 impl Live {
-    fn spawn(t: &mut Tab, program: &str, server: Option<&Server>) -> io::Result<Self> {
+    fn spawn(
+        t: &mut Tab,
+        cfg: &crate::config::Config,
+        server: Option<&Server>,
+    ) -> io::Result<Self> {
+        let program = &cfg.terminal_shell;
         let program = if program.is_empty() {
             env::var_os("SHELL")
                 .map(PathBuf::from)
@@ -79,10 +84,9 @@ impl Live {
         } else {
             PathBuf::from(program)
         };
-        let (h, w, cell) = size(t);
+
         let mut cmd = Command::new(&program);
-        cmd.arg("-i")
-            .current_dir(&t.cwd)
+        cmd.current_dir(&t.cwd)
             .env("TERM", "xterm-256color")
             .env("COLORTERM", "truecolor");
         for name in [
@@ -90,6 +94,9 @@ impl Live {
             "LINES",
             "CMEDIT_SOCKET",
             "CMEDIT_NONCE",
+            "CMEDIT_TERM",
+            "CMEDIT_ORIG_ZDOTDIR",
+            "CMEDIT_FISH_XDG_UNSET",
             "CMEDIT_SHELL_LOGIN",
             "WINDOWID",
             "TERM_PROGRAM",
@@ -100,8 +107,16 @@ impl Live {
             cmd.env_remove(name);
         }
         if let Some(server) = server {
-            server.configure(&mut cmd)
+            server.configure(&mut cmd);
+            if cfg.terminal_integration
+                && let Some(nonce) = server.integration(&mut cmd, &program)
+            {
+                t.blocks.authenticate(nonce);
+                t.vt.resize(t.vt.rows(), t.vt.cols().saturating_sub(1));
+            }
         }
+        cmd.arg("-i");
+        let (h, w, cell) = size(t);
         let pty = Pty::spawn(cmd, h, w, cell)?;
         t.shell = program
             .file_name()
@@ -159,7 +174,25 @@ impl Live {
                 Err(err) => return Err(err),
             };
             read += n;
-            for event in t.feed(&data[..n]) {
+            let finished = t.blocks.finished;
+            let events = t.feed(&data[..n]);
+            if finished != t.blocks.finished
+                && t.blocks.rerunning
+                && let Some(b) = t.blocks.completed()
+            {
+                *status = format!(
+                    "{} {} {}",
+                    b.badge(),
+                    b.command,
+                    if b.exit == Some(0) {
+                        "passed"
+                    } else {
+                        "failed"
+                    }
+                );
+                t.blocks.rerunning = false;
+            }
+            for event in events {
                 match event {
                     Event::Reply(bytes) => {
                         self.enqueue(&bytes);
@@ -283,7 +316,7 @@ impl Shells {
                         Err(err) => e.status = format!("No control socket: {err}"),
                     }
                 }
-                match Live::spawn(t, &e.config.terminal_shell, self.server.as_ref()) {
+                match Live::spawn(t, &e.config, self.server.as_ref()) {
                     Ok(live) => {
                         self.live.insert(id, live);
                     }
@@ -295,6 +328,16 @@ impl Shells {
             }
             Request::Close(id) => {
                 self.live.remove(&id);
+            }
+            Request::Rerun(id, bytes) => {
+                if let Some(l) = self.live.get_mut(&id)
+                    && (!l.pending.is_empty() || l.pty.job().is_some() || !l.enqueue(&bytes))
+                {
+                    e.status = "Rerun skipped: terminal is busy".into();
+                    if let Some(t) = e.terminal.by_id(id) {
+                        t.blocks.rerunning = false
+                    }
+                }
             }
             Request::Write(id, bytes) => {
                 if let Some(l) = self.live.get_mut(&id)

@@ -50,6 +50,7 @@ pub(super) fn draw(e: &Editor, l: Layout, s: &mut Screen) {
         format!(" {}", t.cwd.display())
     };
     s.clip(y, left, right.saturating_sub(left), &badge, Style::Menu);
+    let gutter = t.blocks.gutter();
     let v = &t.vt;
     let h = v.rows().min(l.rows - 3 - y);
     let max = v.max_scroll();
@@ -57,6 +58,21 @@ pub(super) fn draw(e: &Editor, l: Layout, s: &mut Screen) {
     for row in 0..h {
         let screen_y = y + 1 + row;
         let pos = t.top() + row;
+        if gutter != 0
+            && !v.alternate()
+            && let Some(b) = t.blocks.rows.iter().find(|b| b.prompt == pos)
+        {
+            s.put(
+                screen_y,
+                0,
+                b.badge(),
+                if b.exit.is_some_and(|x| x != 0) {
+                    Style::Error
+                } else {
+                    Style::Key
+                },
+            );
+        }
         let line = v.view(t.offset, row);
         for (x, g) in line.iter().take(l.cols - 1).enumerate() {
             if g.ch == '\0' {
@@ -78,12 +94,12 @@ pub(super) fn draw(e: &Editor, l: Layout, s: &mut Screen) {
                 Style::Terminal(paint)
             };
             if g.wide() {
-                s.wide(screen_y, x, g.ch, style)
+                s.wide(screen_y, x + gutter, g.ch, style)
             } else {
-                s.put(screen_y, x, g.ch, style)
+                s.put(screen_y, x + gutter, g.ch, style)
             }
             for c in g.marks().chars() {
-                s.mark(screen_y, x, c)
+                s.mark(screen_y, x + gutter, c)
             }
         }
         if max > 0 {
@@ -99,7 +115,7 @@ pub(super) fn draw(e: &Editor, l: Layout, s: &mut Screen) {
         s.cursor = v
             .cursor()
             .filter(|(row, x)| *row < h && *x < l.cols - 1 && t.offset == 0 && t.exit.is_none())
-            .map(|(row, x)| (y + 1 + row, x))
+            .map(|(row, x)| (y + 1 + row, x + gutter))
     }
 }
 

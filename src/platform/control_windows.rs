@@ -8,6 +8,9 @@ impl Server {
     pub fn open(_: Option<PathBuf>) -> io::Result<Self> {
         Err(io::ErrorKind::Unsupported.into())
     }
+    pub fn integration(&self, _: &mut Command, _: &std::path::Path) -> Option<String> {
+        None
+    }
     pub fn configure(&self, _: &mut Command) {}
     pub fn pending(&self) -> bool {
         false

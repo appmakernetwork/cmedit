@@ -17,6 +17,7 @@ pub struct Config {
     pub freeze: bool,
     pub paged: bool,
     pub restore: bool,
+    pub terminal_integration: bool,
     pub terminal_height: usize,
     pub terminal_shell: String,
     pub terminal_scrollback: usize,
@@ -43,6 +44,7 @@ impl Default for Config {
             freeze: true,
             paged: true,
             restore: false,
+            terminal_integration: true,
             terminal_height: 30,
             terminal_shell: String::new(),
             terminal_scrollback: 10_000,
@@ -90,6 +92,7 @@ impl Config {
             "journal" => self.journal = boolean()?,
             "restore-session" => self.restore = boolean()?,
             "auto-reload" => self.auto_reload = boolean()?,
+            "terminal-integration" => self.terminal_integration = boolean()?,
             "terminal-shell" if !raw.contains(char::is_control) => {
                 self.terminal_shell = raw.to_owned()
             }

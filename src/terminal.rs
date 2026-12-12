@@ -10,10 +10,12 @@ pub enum Signal {
     Resume = 4,
 }
 
+mod blocks;
 use crate::{
     vt::{Event, Vt},
     width,
 };
+pub use blocks::{Block, Blocks};
 use std::path::PathBuf;
 
 pub const MAX_TABS: usize = 9;
@@ -24,6 +26,7 @@ pub enum Request {
     Spawn(u64),
     Close(u64),
     Write(u64, Vec<u8>),
+    Rerun(u64, Vec<u8>),
     Signal(u64, Signal),
 }
 
@@ -35,6 +38,9 @@ pub enum Action {
     Maximize,
     Close,
     Restart,
+    Rerun,
+    PreviousCommand,
+    NextCommand,
     Select(usize),
     Signal(Signal),
     Activity,
@@ -59,6 +65,7 @@ pub struct Panel {
     pub height: Option<usize>,
     pub drag: Drag,
     pub activity: Option<usize>,
+    pub rerun: Option<(u64, String)>,
     next_id: u64,
 }
 #[derive(Default, Clone, Copy, Debug)]
@@ -74,6 +81,7 @@ pub enum Drag {
 pub struct Tab {
     pub id: u64,
     pub vt: Vt,
+    pub blocks: Blocks,
     pub cwd: PathBuf,
     pub shell: String,
     pub exit: Option<i32>,
@@ -92,6 +100,7 @@ impl Tab {
         self.vt.live_top() - self.offset.min(self.vt.max_scroll())
     }
     pub fn scroll(&mut self, n: isize) {
+        self.blocks.jump = None;
         self.offset = self
             .offset
             .saturating_add_signed(n)
@@ -126,7 +135,21 @@ impl Tab {
     pub fn feed(&mut self, bytes: &[u8]) -> Vec<Event> {
         let alt = self.vt.alternate();
         let top = self.top();
-        let events = self.vt.feed(bytes);
+        let mut events = self.vt.feed(bytes);
+        events.retain(|ev| {
+            if let Event::Mark {
+                line,
+                col,
+                kind,
+                value,
+            } = ev
+            {
+                self.blocks.mark(*line, *col, *kind, value);
+                false
+            } else {
+                true
+            }
+        });
         if alt != self.vt.alternate() || self.vt.live_top() < top {
             self.offset = 0;
             self.selection = None
@@ -157,6 +180,7 @@ impl Panel {
         self.tabs.push(Tab {
             id: self.next_id,
             vt,
+            blocks: Default::default(),
             cwd,
             shell: "shell".into(),
             exit: None,
@@ -181,6 +205,9 @@ impl Panel {
         if self.tabs.is_empty() {
             self.visible = false;
             self.focused = false;
+        }
+        if self.rerun.as_ref().is_some_and(|(tid, _)| *tid == id) {
+            self.rerun = None
         }
         self.activity = None;
         self.drag = Drag::None;
@@ -208,7 +235,7 @@ impl Panel {
             let top = t.top();
             t.vt.cell_size = cell;
             t.vt.set_limit(scrollback);
-            t.vt.resize(h - 1, w - 1);
+            t.vt.resize(h - 1, w - 1 - t.blocks.gutter());
             if t.offset > 0 {
                 t.offset = t.vt.live_top().saturating_sub(top).min(t.vt.max_scroll());
             }
@@ -327,6 +354,17 @@ impl Tab {
 
 impl Tab {
     pub fn pipe_title(&self) -> String {
+        if let Some(b) = self.blocks.rows.front()
+            && !b.command.is_empty()
+        {
+            return b
+                .command
+                .rsplit_once('|')
+                .filter(|(_, s)| s.trim_start().starts_with("cmedit"))
+                .map_or(&*b.command, |(name, _)| name)
+                .trim()
+                .into();
+        }
         // Shells without command marks may have echoed the pipeline.
         let line = self.vt.live_top() + self.vt.cursor().unwrap_or_default().0;
         for y in (line.saturating_sub(3)..=line).rev() {
