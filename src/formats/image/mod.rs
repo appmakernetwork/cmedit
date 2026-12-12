@@ -4,6 +4,8 @@ use crate::document::Place;
 mod gif;
 mod jpeg;
 mod png;
+mod write;
+pub use write::Encoding;
 pub const MAX_FILE: usize = 64 * 1024 * 1024;
 const MAX_PIXELS: usize = 16 * 1024 * 1024;
 type Result<T> = std::result::Result<T, &'static str>;
@@ -31,7 +33,7 @@ impl Mode {
         }
     }
 }
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Image {
     pub mode: Mode,
     pub width: usize,

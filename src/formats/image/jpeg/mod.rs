@@ -1,7 +1,10 @@
 //! Huffman JPEG reader. Component planes are allocated only after their
 //! combined, MCU-padded size has passed a separate limit. Cap the total work
 //! of repeated scans as well as the input size and output dimensions.
+mod encode;
 mod entropy;
+mod tables;
+pub(super) use encode::write;
 mod transform;
 use super::{Image, Result, area};
 use entropy::{Band, Bits, Huff};
