@@ -117,6 +117,17 @@ impl Editor {
                 items.push(item)
             }
         }
+        if self.doc().reader.is_some() || self.doc().is_rtf() {
+            if index == 3 {
+                items.insert(
+                    0,
+                    Item::key("Toggle &Document View", "Alt+T", Key::Alt('t')),
+                )
+            }
+            if self.doc().reader.is_some() {
+                items.retain(|item| !matches!(item.action, Action::Revert));
+            }
+        }
         if self.doc().pager.is_some() {
             items.retain(|i| {
                 !matches!(
@@ -359,8 +370,11 @@ impl Editor {
 impl Editor {
     pub fn bookmark(&mut self, next: bool, prev: bool) {
         let v = self.layout().view;
+        if next || prev {
+            self.push_navigation()
+        }
         let d = self.doc_mut();
-        let line = d.cursor.line;
+        let line = d.reading_position();
         if next || prev {
             let target = if prev {
                 d.bookmarks
@@ -369,26 +383,26 @@ impl Editor {
                     .or_else(|| d.bookmarks.last())
             } else {
                 d.bookmarks
-                    .range(line + 1..)
+                    .range((std::ops::Bound::Excluded(line), std::ops::Bound::Unbounded))
                     .next()
                     .or_else(|| d.bookmarks.first())
             };
             if let Some(&line) = target {
-                d.goto_text(crate::buffer::Pos::start(line));
+                d.set_place(line);
                 d.desired = 0;
                 d.ensure_visible(v);
-                self.status = format!("Bookmark at line {}", line + 1);
+                self.status = format!("Bookmark at line {}", line.line.saturating_add(1));
             } else {
                 self.status = "No bookmarks".into()
             }
         } else if d.bookmarks.remove(&line) {
-            self.status = format!("Bookmark removed at line {}", line + 1);
+            self.status = format!("Bookmark removed at line {}", line.line.saturating_add(1));
         } else {
             if d.bookmarks.len() >= 200 {
                 d.bookmarks.pop_first();
             }
             d.bookmarks.insert(line);
-            self.status = format!("Bookmark added at line {}", line + 1);
+            self.status = format!("Bookmark added at line {}", line.line.saturating_add(1));
         }
     }
 }

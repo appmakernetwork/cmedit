@@ -1,0 +1,113 @@
+"""Generated, disposable document fixtures. No office suite required."""
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+from zipfile import ZipFile, ZIP_DEFLATED
+
+from pty_session import BINARY, Session
+
+class Formats(unittest.TestCase):
+    def setUp(self):
+        temp=tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.home=Path(temp.name)
+
+    def archive(self,name,files):
+        path=self.home/name
+        with ZipFile(path,"w",ZIP_DEFLATED) as z:
+            for key,value in files.items():
+                z.writestr(key,value)
+        return path
+
+    def convert(self,path,*args):
+        p=subprocess.run([BINARY,"--convert",*args,str(path)],capture_output=True,check=True)
+        return p.stdout.decode()
+
+    def test_zip_listing_and_inflate(self):
+        paragraphs=[f"Line {i:04}: café &amp; tea" for i in range(2000)]
+        doc="<w:document><w:body>"+"".join(f"<w:p><w:r><w:t>{p}</w:t></w:r></w:p>" for p in paragraphs)+"</w:body></w:document>"
+        path=self.archive("test.docx",{"word/document.xml":doc})
+        self.assertEqual(self.convert(path), "".join(f"Line {i:04}: café & tea\n" for i in range(2000)))
+        listing=self.archive("a.jar",{"dir/你好.txt":"hello","file2":"abc"})
+        self.assertIn("dir/你好.txt",self.convert(listing))
+        self.assertIn("file2",self.convert(listing))
+
+    def test_odt_and_ods(self):
+        doc=self.archive("note.odt",{"mimetype":"application/vnd.oasis.opendocument.text",
+            "content.xml":"<body><text:p>First</text:p><text:p>Second &amp; final</text:p></body>"})
+        self.assertEqual(self.convert(doc),"First\nSecond & final\n")
+        sheet=self.archive("book.ods",{"mimetype":"application/vnd.oasis.opendocument.spreadsheet",
+            "content.xml":"<table><table-row><table-cell><p>a,b</p></table-cell><table-cell value='42'/></table-row></table>"})
+        self.assertEqual(self.convert(sheet),'"a,b",42\n')
+
+    def test_xlsx_export_and_navigation(self):
+        book=self.archive("book.xlsx",{
+          "xl/workbook.xml":'<workbook><sheets><sheet name="One" r:id="r1"/><sheet name="Two" r:id="r2"/></sheets></workbook>',
+          "xl/_rels/workbook.xml.rels":'<Relationships><Relationship Id="r2" Target="worksheets/foo.xml"/></Relationships>',
+          "xl/sharedStrings.xml":'<sst><si><t>One, two</t></si></sst>',
+          "xl/worksheets/sheet1.xml":'<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1"><v>5</v></c></row>',
+          "xl/worksheets/foo.xml":'<row><c r="A1" t="inlineStr"><is><t>Second</t></is></c></row>'})
+        self.assertEqual(self.convert(book),'"One, two",5\n')
+        self.assertEqual(self.convert(book,"--sheet","2"),"Second\n")
+        old=book.read_bytes()
+        s=Session(str(self.home),[book.name])
+        self.addCleanup(s.close)
+        self.assertTrue(s.wait_screen("Sheet 1 of 2",2),s.screen.text())
+        s.send(b"]")
+        self.assertTrue(s.wait_screen("Second",2),s.screen.text())
+        s.send(b"oops\x13")
+        self.assertTrue(s.until(lambda:"read-only" in s.screen.text().lower(),2),s.screen.text())
+        s.send(b"\x1b[115;6u")
+        self.assertTrue(s.wait_screen("Export As",2))
+        s.send(b"copy.csv\r")
+        self.assertTrue(s.wait_screen("Exported",2),s.screen.text())
+        self.assertEqual((self.home/"copy.csv").read_text(),"Second\n")
+        self.assertEqual(book.read_bytes(),old)
+        s.send(b"\x11")
+        self.assertTrue(s.wait_exit(2))
+
+    def test_readers_preserve_place(self):
+        lines=[f"Line {i:04}" for i in range(150)]
+        doc="<w:body>"+"".join(f"<w:p><w:t>{p}</w:t></w:p>" for p in lines)+"</w:body>"
+        self.archive("file.docx",{"word/document.xml":doc})
+        self.archive("file.epub",{
+            "META-INF/container.xml":'<rootfile full-path="book/book.opf"/>',
+            "book/book.opf":'<item id="a" href="text/p.xhtml"/><itemref idref="a"/>',
+            "book/text/p.xhtml":"<html><body>"+"".join(f"<p>{s}</p>" for s in lines)+"</body></html>"})
+        (self.home/"file.rtf").write_text(r"{\rtf1\ansi "+r"\par ".join(lines)+"}")
+        for name in ["file.docx","file.rtf","file.epub"]:
+            self.assertEqual(self.convert(self.home/name),"\n".join(lines)+"\n")
+            for attempt in range(2):
+                s=Session(str(self.home),[name])
+                try:
+                    if attempt==0:
+                        self.assertTrue(s.wait_screen("Line 0000",2),s.screen.text())
+                        s.send(b"\x1b[6~")
+                        self.assertTrue(s.wait_screen("Ln 38 of",2),s.screen.text())
+                        s.send(b"\x1bOQ\x1b[6~")
+                    self.assertTrue(s.wait_screen("Ln 75 of",2),name+s.screen.text())
+                    if attempt==1:
+                        s.send(b"\x1b[1;2Q")
+                        self.assertTrue(s.wait_screen("Ln 38 of",2),s.screen.text())
+                    s.send(b"\x11")
+                    self.assertTrue(s.wait_exit(2))
+                finally:
+                    s.close()
+
+    def test_rtf_toggle_and_preserve(self):
+        rtf=self.home/"doc.rtf"
+        rtf.write_text(r"{\rtf1\ansi \b Hello\b0  World\par }")
+        original=rtf.read_bytes()
+        s=Session(str(self.home),[rtf.name])
+        self.addCleanup(s.close)
+        self.assertTrue(s.wait_screen("Hello World",2))
+        s.send(b"\x1bt")
+        self.assertTrue(s.wait_screen(r"{\rtf1",2),s.screen.text())
+        s.send(b"\x13\x11")
+        self.assertTrue(s.wait_exit(2))
+        self.assertEqual(rtf.read_bytes(),original)
+
+if __name__=="__main__":
+    unittest.main(verbosity=2)

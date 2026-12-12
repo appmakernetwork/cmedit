@@ -102,6 +102,23 @@ pub struct Viewport {
     pub wrap: bool,
 }
 
+#[derive(Clone, Copy, PartialOrd, Ord, PartialEq, Eq, Debug, Default)]
+pub struct Place {
+    pub unit: usize,
+    pub line: usize,
+}
+
+impl Place {
+    pub fn parse(s: &str) -> Option<Self> {
+        let (unit, line) = s.split_once(':').unwrap_or(("0", s));
+        let place = Self {
+            unit: unit.parse().ok()?,
+            line: line.parse().ok()?,
+        };
+        (place.unit < 100_000 && place.line < usize::MAX).then_some(place)
+    }
+}
+
 pub struct Document {
     pub id: u64,
     recovered: bool,
@@ -111,6 +128,7 @@ pub struct Document {
     pub buffer: Buffer,
     pub table: Option<crate::csv::Table>,
     pub pager: Option<crate::pager::Pager>,
+    pub reader: Option<crate::formats::Reader>,
     pub cursor: Pos,
     pub anchor: Option<Pos>,
     pub desired: usize,
@@ -119,7 +137,7 @@ pub struct Document {
     pub readonly: bool,
     pub overwrite: bool,
     pub format: Format,
-    pub bookmarks: BTreeSet<usize>,
+    pub bookmarks: BTreeSet<Place>,
     pub revision: u64,
     saved: Buffer,
     saved_format: Format,
@@ -153,6 +171,7 @@ impl Document {
             saved: buffer.clone(),
             table: None,
             pager: None,
+            reader: None,
             buffer,
             cursor: Pos::ZERO,
             anchor: None,
@@ -663,7 +682,7 @@ impl Document {
     }
 
     pub fn fixup(&mut self, cfg: &Config) {
-        if self.table.is_some() {
+        if self.table.is_some() || self.reader.is_some() || self.pager.is_some() {
             return;
         }
         if cfg.final_newline {

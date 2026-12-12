@@ -30,7 +30,10 @@ pub(super) fn draw(e: &Editor, l: Layout, s: &mut Screen, p: &Pager) {
                 &format!("{:>w$} ", i + 1, w = l.gutter - 1),
                 Style::Gutter,
             );
-            if d.bookmarks.contains(&i) {
+            if d.bookmarks.contains(&crate::document::Place {
+                line: i,
+                ..d.reading_position()
+            }) {
                 s.put(y, l.sidebar, '◆', Style::Key)
             }
         }

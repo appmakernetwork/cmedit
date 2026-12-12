@@ -110,7 +110,10 @@ fn draw_text(e: &Editor, l: Layout, s: &mut Screen, cache: &mut Highlight) {
             };
             let label = format!("{:>w$} ", i + 1, w = l.gutter - 1);
             s.string(y, l.sidebar, &label, style);
-            if d.bookmarks.contains(&i) {
+            if d.bookmarks.contains(&crate::document::Place {
+                line: i,
+                ..d.reading_position()
+            }) {
                 s.put(y, l.sidebar, '◆', Style::Key)
             }
         }
@@ -122,6 +125,17 @@ fn draw_text(e: &Editor, l: Layout, s: &mut Screen, cache: &mut Highlight) {
         let max = offset + v.width;
         let mut finished = true;
         let mut tokens = cache.line(&d.buffer, i);
+        let mut spans = d
+            .reader
+            .as_ref()
+            .filter(|r| !r.show_listing)
+            .map_or(&[][..], |r| r.parts[r.current].spans.as_slice());
+        let base = if spans.is_empty() {
+            0
+        } else {
+            d.buffer.offset(Pos::start(i))
+        };
+        spans = &spans[spans.partition_point(|run| run.end <= base + start)..];
         for (j, c) in d
             .buffer
             .chars_from(Pos::new(i, start))
@@ -141,10 +155,17 @@ fn draw_text(e: &Editor, l: Layout, s: &mut Screen, cache: &mut Highlight) {
             while tokens.first().is_some_and(|run| run.end <= p.col) {
                 tokens = &tokens[1..]
             }
+            while spans.first().is_some_and(|run| run.end <= base + p.col) {
+                spans = &spans[1..]
+            }
             let style = if selection.is_some_and(|(a, b)| p >= a && p < b) {
                 Style::Selected
             } else if brackets.is_some_and(|(a, b)| p == a || p == b) {
                 Style::Bracket
+            } else if let Some(span) = spans.first()
+                && span.start <= base + p.col
+            {
+                Style::Rich(span.style)
             } else if e.config.whitespace && c.is_whitespace() {
                 Style::Marker
             } else {
@@ -212,7 +233,7 @@ fn draw_text(e: &Editor, l: Layout, s: &mut Screen, cache: &mut Highlight) {
                 )
             }
         }
-        if row == cursor_row {
+        if row == cursor_row && d.reader.is_none() {
             let col = d.display(d.cursor, v.tab);
             if (offset..max).contains(&col) {
                 s.cursor = Some((y, l.left + col - offset));

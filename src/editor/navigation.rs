@@ -9,6 +9,7 @@ use std::collections::VecDeque;
 struct Stop {
     index: usize,
     pos: Pos,
+    unit: Option<usize>,
 }
 
 #[derive(Default)]
@@ -48,6 +49,7 @@ impl Editor {
         Stop {
             index: self.active,
             pos: self.doc().cursor,
+            unit: self.doc().reader.as_ref().map(|r| r.current),
         }
     }
     pub(super) fn push_navigation(&mut self) {
@@ -74,6 +76,9 @@ impl Editor {
             self.active = stop.index;
             let v = self.layout().view;
             let d = self.doc_mut();
+            if let Some(i) = stop.unit {
+                d.set_part(i)
+            }
             d.goto_text(stop.pos);
             d.update_desired(v);
             d.ensure_visible(v);

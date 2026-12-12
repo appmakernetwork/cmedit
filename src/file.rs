@@ -194,6 +194,40 @@ pub fn save(d: &Document, path: &Path, expected: Option<Stamp>) -> Result<Stamp,
     Ok(result)
 }
 
+/// Rich formats must be classified by signature before the generic binary
+/// refusal or large-file path. ZIP central directory reads are size-independent.
+pub fn open_view(path: &Path, readonly: bool, paged: bool) -> io::Result<Document> {
+    use std::io::Seek;
+    let path = canonical(path)?;
+    let Some(m) = metadata(&path)? else {
+        return open(&path, readonly);
+    };
+    let mut input = File::open(&path)?;
+    let mut head = [0; 16];
+    let n = input.read(&mut head)?;
+    let signature = &head[..n];
+    input.rewind()?;
+    let reader = if signature.starts_with(b"PK\x03\x04") || signature.starts_with(b"PK\x05\x06") {
+        Some(crate::formats::office::open(input).map_err(io::Error::other)?)
+    } else {
+        None
+    };
+    if let Some(reader) = reader {
+        let mut d = Document::reader(reader);
+        d.path = Some(path);
+        d.stamp = Some(stamp_of(&m)?);
+        return Ok(d);
+    }
+    if paged && m.len() > MAX_OPEN {
+        return crate::pager::Pager::open(&path);
+    }
+    let mut d = open(&path, readonly)?;
+    if d.is_rtf() && signature.starts_with(b"{\\rtf") {
+        let _ = d.show_rtf();
+    }
+    Ok(d)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -9,6 +9,7 @@ pub mod document;
 pub mod editor;
 pub mod file;
 pub mod file_ops;
+pub mod formats;
 pub mod input;
 pub mod jobs;
 pub mod menu;

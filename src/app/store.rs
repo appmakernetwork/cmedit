@@ -407,9 +407,15 @@ pub fn load_position(d: &mut crate::document::Document) {
         if fields.next() != Some(key.as_str()) {
             continue;
         }
-        let line = fields.next().and_then(|s| s.parse().ok()).unwrap_or(0);
-        d.goto_text(crate::buffer::Pos::start(line));
-        d.bookmarks = fields.take(200).filter_map(|s| s.parse().ok()).collect();
+        let place = fields
+            .next()
+            .and_then(crate::document::Place::parse)
+            .unwrap_or_default();
+        d.set_place(place);
+        d.bookmarks = fields
+            .take(200)
+            .filter_map(crate::document::Place::parse)
+            .collect();
         break;
     }
 }
@@ -419,12 +425,18 @@ fn save_positions(e: &Editor, config: &Path) -> io::Result<()> {
     let path = config.join("reading");
     let mut keys = std::collections::HashSet::new();
     let mut value = String::new();
-    for d in e.docs.iter().filter(|d| d.pager.is_some()).take(200) {
+    for d in e
+        .docs
+        .iter()
+        .filter(|d| d.pager.is_some() || d.reader.is_some())
+        .take(200)
+    {
         let Some(p) = &d.path else { continue };
         let key = path_key(p);
-        let _ = write!(value, "{key} {}", d.cursor.line);
+        let place = d.reading_position();
+        let _ = write!(value, "{key} {}:{}", place.unit, place.line);
         for bookmark in d.bookmarks.iter().take(200) {
-            let _ = write!(value, " {bookmark}");
+            let _ = write!(value, " {}:{}", bookmark.unit, bookmark.line);
         }
         value.push('\n');
         keys.insert(key);

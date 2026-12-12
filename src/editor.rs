@@ -17,6 +17,7 @@ mod mouse;
 mod navigation;
 mod pager;
 mod picker;
+mod reader;
 mod table;
 mod tree;
 mod workspace;
@@ -126,7 +127,8 @@ impl Editor {
         let sidebar = self.sidebar();
         let table = self.doc().table.is_some();
         let pager = self.doc().pager.as_ref();
-        let gutter = if cfg.numbers && !table {
+        let reading = self.doc().reader.is_some() && !table;
+        let gutter = if cfg.numbers && !table && !reading {
             (pager
                 .map_or_else(|| self.doc().buffer.lines(), |p| p.total)
                 .ilog10() as usize
@@ -136,6 +138,7 @@ impl Editor {
             0
         };
         let hbar = !self.panel.visible
+            && !reading
             && cfg.horizontal_bar
             && (pager.is_some() || table || !cfg.wrap)
             && self.rows >= 5;
@@ -155,7 +158,7 @@ impl Editor {
                 width,
                 height,
                 tab: cfg.tab_width,
-                wrap: cfg.wrap && !table && pager.is_none(),
+                wrap: (reading || cfg.wrap) && !table && pager.is_none(),
             },
             hbar,
             vbar: cfg.vertical_bar,
@@ -210,6 +213,9 @@ impl Editor {
         }
         if self.navigation_key(&key) {
             return vec![];
+        }
+        if let Some(effects) = self.reader_key(&key) {
+            return effects;
         }
         if self.doc().pager.is_some()
             && let Some(effects) = self.pager_key(&key)
@@ -449,6 +455,24 @@ pub fn hint_positions() -> impl Iterator<Item = (usize, &'static str, &'static s
 impl Editor {
     pub fn status_right(&self) -> String {
         let d = self.doc();
+        if let Some(r) = &d.reader {
+            let kind = if r.show_listing { "ZIP" } else { r.kind.name() };
+            let unit = d.unit().map_or_else(String::new, |unit| {
+                format!("{unit} {} of {}   ", r.current + 1, r.parts.len())
+            });
+            if let Some(t) = &d.table {
+                return format!(
+                    "Cell {}   {}   {unit}{kind} ",
+                    t.current.name(),
+                    r.parts[r.current].title
+                );
+            }
+            return format!(
+                "{unit}Ln {} of {}   {kind} ",
+                d.cursor.line + 1,
+                d.buffer.lines()
+            );
+        }
         if let Some(p) = &d.pager {
             return format!(
                 "Ln {} of {}   {} MiB   PAGED ",

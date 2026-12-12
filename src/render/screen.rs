@@ -24,6 +24,7 @@ pub enum Style {
     Bracket,
     Marker,
     Error,
+    Rich(crate::formats::Emphasis),
     Keyword,
     String,
     Number,
@@ -36,6 +37,11 @@ impl Style {
     fn sgr(self) -> &'static str {
         match self {
             Self::Text => "0",
+            Self::Rich(e) if e.bold && e.italic => "0;1;3",
+            Self::Rich(e) if e.bold => "0;1",
+            Self::Rich(e) if e.italic => "0;3",
+            Self::Rich(e) if e.underline => "0;4",
+            Self::Rich(_) => "0;9",
             Self::Menu => "0;30;47",
             Self::Hot => "0;1;34;47",
             Self::Focus => "0;1;97;44",

@@ -55,18 +55,10 @@ pub fn load(e: &mut Editor, path: &Path) {
         e.switch(i);
         return;
     }
-    let paged = e.config.paged
-        && path
-            .metadata()
-            .is_ok_and(|m| m.is_file() && m.len() > file::MAX_OPEN);
-    let result = if paged {
-        crate::pager::Pager::open(&path)
-    } else {
-        file::open(&path, e.config.readonly)
-    };
+    let result = file::open_view(&path, e.config.readonly, e.config.paged);
     match result {
         Ok(mut d) => {
-            if d.pager.is_some() {
+            if d.pager.is_some() || d.reader.is_some() {
                 store::load_position(&mut d)
             }
             e.explorer.focused = false;
@@ -141,7 +133,7 @@ pub fn apply(e: &mut Editor, effects: Vec<Effect>, jobs: &mut Jobs) -> bool {
                 });
             }
             Effect::Open(path) => load(e, &path),
-            Effect::Reload(_) if e.doc().pager.is_some() => {
+            Effect::Reload(_) if e.doc().pager.is_some() || e.doc().reader.is_some() => {
                 e.error("Paged view is read-only".into())
             }
             Effect::Reload(path) => match file::open(&path, e.config.readonly) {
@@ -187,6 +179,15 @@ pub fn apply(e: &mut Editor, effects: Vec<Effect>, jobs: &mut Jobs) -> bool {
                 }
                 if e.doc().readonly && e.doc().path.as_ref() == Some(&path) {
                     e.error("Choose a different path for this read-only file".into());
+                    continue;
+                }
+                if let Some(r) = &e.doc().reader {
+                    let export = crate::document::Document::new(r.export(), Default::default());
+                    match file::save(&export, &path, expected) {
+                        Ok(stamp) => e.status = format!("Exported {} bytes", stamp.len),
+                        Err(SaveError::Conflict(stamp)) => e.conflict(path, stamp),
+                        Err(SaveError::Io(err)) => e.error(format!("Export failed: {err}")),
+                    }
                     continue;
                 }
                 match file::save(e.doc(), &path, expected) {

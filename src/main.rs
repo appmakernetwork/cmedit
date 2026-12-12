@@ -21,7 +21,8 @@ Usage: cmedit-rs [OPTIONS] [+LINE] [FILE ...]
       --readonly             Open read-only
       --restore              Reopen the previous session
       --no-journal           Disable recovery files and recovery prompts
-      --convert              Print UTF-8 text to stdout
+      --convert              Print document text to stdout
+      --sheet N              Export workbook sheet N as CSV (default 1)
       --stats-on-exit        Report frame count and terminal bytes
       --                     Treat remaining arguments as paths
 
@@ -44,6 +45,7 @@ fn run() -> Result<(), String> {
     }
     let mut args = env::args_os().skip(1);
     let mut paths = Vec::new();
+    let mut sheet = 1usize;
     let (mut flags, mut convert, mut stats, mut line) = (true, false, false, 0usize);
     while let Some(arg) = args.next() {
         if flags && let Some(s) = arg.to_str() {
@@ -71,6 +73,13 @@ fn run() -> Result<(), String> {
                 "--no-journal" => cfg.journal = false,
                 "--stats-on-exit" => stats = true,
                 "--convert" => convert = true,
+                "--sheet" => {
+                    sheet = args
+                        .next()
+                        .and_then(|s| s.to_str()?.parse().ok())
+                        .filter(|&i| i > 0)
+                        .ok_or("Expected a positive sheet number")?
+                }
                 "--" => flags = false,
                 _ if s.starts_with('-') => return Err(format!("Unknown option {s}. Try --help.")),
                 _ if s.starts_with('+') && s[1..].parse::<usize>().is_ok() => {
@@ -92,7 +101,18 @@ fn run() -> Result<(), String> {
         }
         let mut out = io::BufWriter::new(io::stdout().lock());
         for (path, _) in paths {
-            let d = file::open(&path, true).map_err(|e| format!("{}: {e}", path.display()))?;
+            let mut d = file::open_view(&path, true, false)
+                .map_err(|e| format!("{}: {e}", path.display()))?;
+            if let Some(r) = d.reader.as_mut() {
+                if r.sheet() {
+                    if sheet > r.parts.len() {
+                        return Err(format!("Sheet {sheet} is out of range"));
+                    }
+                    r.current = sheet - 1;
+                }
+                eprintln!("{} → {} text", path.display(), r.kind.name());
+                d.buffer = r.export();
+            }
             if d.stamp.is_none() {
                 return Err(format!("{}: no such file", path.display()));
             }

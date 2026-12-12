@@ -66,3 +66,7 @@ compare: all
 .PHONY: bench-table
 bench-table: all
 	python3 tools/table_bench.py
+
+.PHONY: formats
+formats: all
+	python3 tools/format_test.py

@@ -1,6 +1,5 @@
 use super::{Editor, Effect};
 use crate::{
-    buffer::Pos,
     dialog::{Dialog, Kind, Result},
     document::{Document, Stamp},
     input::{Key, Nav},
@@ -54,7 +53,8 @@ impl Editor {
             Some(p) => format!("New file: {}", p.display()),
             None => String::new(),
         };
-        if doc.pager.is_none()
+        if doc.reader.is_none()
+            && doc.pager.is_none()
             && doc
                 .path
                 .as_deref()
@@ -105,6 +105,20 @@ impl Editor {
         }
         if !as_copy && let Some(path) = self.doc().path.clone() {
             return self.save_to(path, self.doc().stamp);
+        }
+        if let Some(r) = &self.doc().reader {
+            let ext = if r.sheet() { "csv" } else { "txt" };
+            let value = self
+                .doc()
+                .path
+                .as_ref()
+                .map(|p| p.with_extension(ext))
+                .unwrap_or_default();
+            self.dialog = Some(
+                Dialog::new(Kind::SaveAs, "Export As", "", &["Export", "Cancel"])
+                    .field("Path:", &value.to_string_lossy()),
+            );
+            return vec![];
         }
         let value = self
             .doc()
@@ -317,7 +331,7 @@ impl Editor {
                     && n > 0
                 {
                     self.push_navigation();
-                    self.doc_mut().goto_text(Pos::start(n - 1));
+                    self.doc_mut().seek_reading(n - 1);
                     self.doc_mut().desired = 0;
                     self.ensure_visible();
                 } else {
