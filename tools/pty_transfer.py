@@ -22,7 +22,13 @@ def home():
 transfer.new_home=home
 if __name__=="__main__":
     cases=dict(transfer.SCENARIOS)
-    with tempfile.TemporaryDirectory() as folder:
+    # The combined cancellation test uses a 4 GiB sparse source and sends
+    # several gestures before interrupting the copy. Like the reference,
+    # stage fixtures on the work volume. A RAM-backed /tmp can publish the
+    # entire file before the cancellation key is sent.
+    scratch = Path("target").resolve()
+    scratch.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=scratch, prefix="transfer-") as folder:
         transfer.WORK=folder
         for name in sys.argv[1:] or cases:
             print(f"Transfer {name}",flush=True)
