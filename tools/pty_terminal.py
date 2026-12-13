@@ -7,6 +7,10 @@ from pathlib import Path
 
 sys.dont_write_bytecode=True
 reference=Path(os.environ.get("REFERENCE","../cmedit")).resolve()
+# The upstream PTY inherits the caller's display even with a private
+# HOME. Never let it read or replace the desktop clipboard.
+for key in ("DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "CMEDIT_SOCKET"):
+    os.environ.pop(key, None)
 sys.path.insert(0,str(reference/"docs/plans/bench"))
 import pty_journal as pj
 import pty_term as term
