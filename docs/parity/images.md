@@ -90,6 +90,13 @@ four scales and in raw mode. See the [before and after results](../benchmarks/jp
   palettes and disposal including restoring the previous canvas. The
   retained timeline stops at 4,096 frames or 256 MiB of frame pixels,
   whichever comes first. Complete frames survive a truncated tail.
+  A bounded second LZW pass handles a clear code at the previous bit
+  width. Undefined prefixes stop expansion and use palette index zero
+  for the remaining pixels. The frame still needs a complete chain of
+  sub-blocks. Damaged GIFs can look different from the Haskell viewer,
+  which can treat bytes following the palette as additional colours.
+  The transport fixture with a clear every third pixel recovers its
+  two solid colours in Rust.
   Cancellation discards the whole result. Native Kitty playback requires
   positive identification. Other Kitty implementations can swap preloaded
   placements. Sixel, cells and native windows use timed updates. Some

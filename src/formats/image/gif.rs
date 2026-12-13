@@ -58,6 +58,7 @@ fn skip(data: &mut &[u8], stop: &dyn Fn() -> bool) -> Result<()> {
 fn decode(
     data: &mut &[u8],
     count: usize,
+    recover: bool,
     stop: &dyn Fn() -> bool,
     mut put: impl FnMut(u8),
 ) -> Result<()> {
@@ -113,7 +114,20 @@ fn decode(
             };
         }
         if code > next {
-            return Err("Invalid GIF code");
+            if !recover || previous.is_none() {
+                return Err("Invalid GIF code");
+            }
+            // An undefined prefix can introduce a cycle. Keep the decoded
+            // prefix and use palette index 0 for the tail, as in CMeDit.
+            // Still require a complete sub-block chain, including its end.
+            skip(data, stop)?;
+            for i in 0..remaining {
+                if i % 65536 == 0 && stop() {
+                    return Err(CANCELLED);
+                }
+                put(0);
+            }
+            return Ok(());
         }
         let mut n = 0;
         let mut cur = code;
@@ -146,7 +160,9 @@ fn decode(
             parent[next] = prev as u16;
             suffix[next] = first;
             next += 1;
-            if next == (1 << width) && width < 12 {
+            // Some encoders emit a clear at the old width when the
+            // dictionary just filled. Try late growth only on a retry.
+            if width < 12 && next == (1 << width) + usize::from(recover) {
                 width += 1
             }
         }
@@ -217,52 +233,72 @@ impl Canvas<'_> {
             delay,
         } = std::mem::take(&mut self.control);
         let replace = transparent.is_none() && x == 0 && y == 0 && fw >= w && fh >= h;
-        let mut image = if let Some(i) = self.base
-            && !replace
-        {
-            let mut image = self.frames[i].0.clone();
-            if let Some(r) = self.clear {
-                for row in r.y..(r.y + r.h).min(h) {
-                    image.pixels[row * w + r.x.min(w)..row * w + (r.x + r.w).min(w)].fill([0; 4]);
-                }
-            }
-            image
-        } else {
-            Image::new(w, h, "GIF")?
-        };
-        let interlace = desc[8] & 64 != 0;
-        let mut row = 0;
-        let mut col = 0;
-        let mut pass = 0;
-        let mut bad = false;
-        decode(data, count, self.stop, |index| {
-            let rgb = pal.colours[index as usize];
-            if transparent != Some(index) {
-                bad |= index as usize >= pal.len;
-                if y + row < h && x + col < w {
-                    image.pixels[(y + row) * w + x + col] = rgb;
-                }
-            } else if preserve_hidden && y + row < h && x + col < w {
-                // Still raster callers preserve the palette's hidden RGB.
-                image.pixels[(y + row) * w + x + col] = [rgb[0], rgb[1], rgb[2], 0];
-            }
-            col += 1;
-            if col == fw {
-                col = 0;
-                if interlace {
-                    row += [8, 8, 4, 2][pass];
-                    while row >= fh && pass < 3 {
-                        pass += 1;
-                        row = [0, 4, 2, 1][pass];
+        let raster = |data: &mut &[u8], recover: bool| -> Result<Image> {
+            let mut image = if let Some(i) = self.base
+                && !replace
+            {
+                let mut image = self.frames[i].0.clone();
+                if let Some(r) = self.clear {
+                    for row in r.y..(r.y + r.h).min(h) {
+                        image.pixels[row * w + r.x.min(w)..row * w + (r.x + r.w).min(w)]
+                            .fill([0; 4]);
                     }
-                } else {
-                    row += 1;
                 }
+                image
+            } else {
+                Image::new(w, h, "GIF")?
+            };
+            let interlace = desc[8] & 64 != 0;
+            let mut row = 0;
+            let mut col = 0;
+            let mut pass = 0;
+            let mut bad = false;
+            decode(data, count, recover, self.stop, |index| {
+                let rgb = pal.colours[index as usize];
+                if transparent != Some(index) {
+                    bad |= index as usize >= pal.len;
+                    if y + row < h && x + col < w {
+                        image.pixels[(y + row) * w + x + col] = rgb;
+                    }
+                } else if preserve_hidden && y + row < h && x + col < w {
+                    // Still raster callers preserve the palette's hidden RGB.
+                    image.pixels[(y + row) * w + x + col] = [rgb[0], rgb[1], rgb[2], 0];
+                }
+                col += 1;
+                if col == fw {
+                    col = 0;
+                    if interlace {
+                        row += [8, 8, 4, 2][pass];
+                        while row >= fh && pass < 3 {
+                            pass += 1;
+                            row = [0, 4, 2, 1][pass];
+                        }
+                    } else {
+                        row += 1;
+                    }
+                }
+            })?;
+            if bad {
+                return Err("Bad GIF palette index");
             }
-        })?;
-        if bad {
-            return Err("Bad GIF palette index");
-        }
+            Ok(image)
+        };
+        // Retry from the clean canvas. A failed pass may already have
+        // drawn opaque pixels under transparent ones on the next pass.
+        let original = *data;
+        let image = match raster(data, false) {
+            Ok(image) => image,
+            Err(err @ (CANCELLED | "Incomplete GIF" | "Invalid GIF code size")) => return Err(err),
+            Err(err) if count > self.work => return Err(err),
+            Err(_) => {
+                if (self.stop)() {
+                    return Err(CANCELLED);
+                }
+                self.work -= count;
+                *data = original;
+                raster(data, true)?
+            }
+        };
         if disposal != 3 {
             self.base = Some(self.frames.len());
             self.clear = (disposal == 2).then_some(Rect { x, y, w: fw, h: fh });
@@ -402,6 +438,37 @@ mod tests {
         assert_eq!(f[3].0.pixels, [BLUE, GREEN, [0; 4], YELLOW]);
         assert_eq!(f[4].0.pixels, [RED, GREEN, [0; 4], YELLOW]);
     }
+    #[test]
+    fn short_clear_codes_retry_without_reusing_a_partial_frame() {
+        // The 0041 transport fixture clears every three pixels using a
+        // 3-bit code even when the next code would normally use four.
+        let mut data = header();
+        for idx in [0, 1] {
+            data.extend([0x2c, 0, 0, 0, 0, 2, 0, 2, 0, 0, 2, 3]);
+            let codes = [4, idx, idx, idx, 4, idx, 5]
+                .into_iter()
+                .enumerate()
+                .fold(0u32, |acc, (i, c)| acc | (c << (3 * i)));
+            data.extend(&codes.to_le_bytes()[..3]);
+            data.push(0);
+        }
+        assert_eq!(
+            frames(&data, 10, &|| false).unwrap()[1].0.pixels,
+            [GREEN; 4]
+        );
+        data.pop();
+        assert_eq!(frames(&data, 10, &|| false).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn undefined_dictionary_prefix_keeps_only_valid_indices() {
+        let data = [
+            71, 73, 70, 56, 57, 97, 4, 0, 2, 0, 0x81, 0, 0, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0,
+            255, 0x2c, 0, 0, 0, 0, 4, 0, 2, 0, 0, 2, 3, 0xc4, 0x7d, 0x05, 0, 0x3b,
+        ];
+        assert_eq!(read(&data, &|| false).unwrap().pixels, [[0, 0, 0, 255]; 8]);
+    }
+
     #[test]
     fn caps_and_download_damage_keep_only_complete_frames() {
         let mut s = header();
