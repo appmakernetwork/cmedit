@@ -42,10 +42,27 @@ pub fn local(s: &str) -> &str {
 #[derive(Clone, Copy, Debug)]
 pub struct Tag<'a> {
     pub name: &'a str,
+    pub qualified: &'a str,
     attrs: &'a str,
 }
 impl<'a> Tag<'a> {
+    pub fn attributes(self) -> impl Iterator<Item = (&'a str, Cow<'a, str>)> {
+        let mut s = self.attrs;
+        std::iter::from_fn(move || {
+            let (name, rest) = s.trim_start().split_once('=')?;
+            let rest = rest.trim_start();
+            let quote = rest.chars().next()?;
+            if !matches!(quote, '\'' | '"') {
+                return None;
+            }
+            let (value, tail) = rest[1..].split_once(quote)?;
+            s = tail;
+            Some((name.trim_end(), entities(value)))
+        })
+    }
     pub fn attr(self, key: &str) -> Option<Cow<'a, str>> {
+        // Skip decoding values of other keys. Some office and SVG attributes
+        // contain an entire embedded picture or path.
         let mut s = self.attrs;
         while !s.is_empty() {
             let (name, rest) = s.trim_start().split_once('=')?;
@@ -55,8 +72,7 @@ impl<'a> Tag<'a> {
                 return None;
             }
             let (value, tail) = rest[1..].split_once(quote)?;
-            let name = name.trim_end();
-            if name == key || local(name) == key {
+            if name.trim_end() == key || local(name.trim_end()) == key {
                 return Some(entities(value));
             }
             s = tail;
@@ -150,6 +166,7 @@ impl<'a> Iterator for Events<'a> {
             }
             return Some(Event::Start(Tag {
                 name,
+                qualified: &tag[..space],
                 attrs: &tag[space..],
             }));
         }

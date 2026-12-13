@@ -33,10 +33,38 @@ pub enum Primitive {
 #[derive(Debug, Clone)]
 pub struct Filter {
     pub input: Source,
+    pub linear_rgb: bool,
     pub op: Primitive,
     pub region: Option<Rect>,
 }
 
+fn convert(mut p: Pixel, linear: bool) -> Pixel {
+    use std::sync::OnceLock;
+    static TABLE: OnceLock<[[u8; 256]; 2]> = OnceLock::new();
+    let tables = TABLE.get_or_init(|| {
+        std::array::from_fn(|j| {
+            std::array::from_fn(|i| {
+                let x = i as f32 / 255.;
+                let y = if j == 1 {
+                    if x <= 0.04045 {
+                        x / 12.92
+                    } else {
+                        ((x + 0.055) / 1.055).powf(2.4)
+                    }
+                } else if x <= 0.0031308 {
+                    12.92 * x
+                } else {
+                    1.055 * x.powf(1. / 2.4) - 0.055
+                };
+                (y * 255.).round() as u8
+            })
+        })
+    });
+    for c in &mut p[..3] {
+        *c = tables[usize::from(linear)][*c as usize]
+    }
+    p
+}
 fn composite(src: Pixel, dest: Pixel, op: Op) -> Pixel {
     let a = src[3] as f32 / 255.;
     let b = dest[3] as f32 / 255.;
@@ -147,17 +175,35 @@ pub(super) fn apply(
         return false;
     }
     let mut results: Vec<Vec<Pixel>> = vec![];
+    let mut spaces = Vec::new();
     let scale = |q: Point| Point::new(q.x * m.0.hypot(m.1), q.y * m.2.hypot(m.3));
     for f in filter {
         if !budget.spend(w * h) {
             return false;
         }
-        let input = |src: Source, i: usize| match src {
-            Source::Graphic => img.pixels[i],
-            Source::Alpha => [0, 0, 0, img.pixels[i][3]],
-            Source::Clear => [0; 4],
-            Source::Result(n) => results.get(n).map_or([0; 4], |r| r[i]),
+        let working = |src: Source| match src {
+            Source::Result(n) => spaces.get(n).copied().unwrap_or(false),
+            _ => false,
         };
+        let linear = if matches!(f.op, Primitive::Offset(_)) {
+            working(f.input)
+        } else {
+            f.linear_rgb
+        };
+        let input = |src: Source, i: usize| {
+            let p = match src {
+                Source::Graphic => img.pixels[i],
+                Source::Alpha => return [0, 0, 0, img.pixels[i][3]],
+                Source::Clear => return [0; 4],
+                Source::Result(n) => results.get(n).map_or([0; 4], |r| r[i]),
+            };
+            if linear != working(src) {
+                convert(p, linear)
+            } else {
+                p
+            }
+        };
+        let from_rgb = |p| if linear { convert(p, true) } else { p };
         let mut out = vec![[0; 4]; w * h];
         let first = |i| input(f.input, i);
         let offset = |pt: Point, i: usize| {
@@ -182,12 +228,12 @@ pub(super) fn apply(
                 Primitive::Blur(_) => src,
                 Primitive::Offset(d) => offset(*d, i).unwrap_or([0; 4]),
                 Primitive::Shadow(d, _, c) => {
-                    let mut color = *c;
+                    let mut color = from_rgb(*c);
                     let a = offset(*d, i).map_or(0, |p| p[3]);
                     color[3] = ((a as u16 * c[3] as u16 + 127) / 255) as u8;
                     color
                 }
-                Primitive::Flood(c) => *c,
+                Primitive::Flood(c) => from_rgb(*c),
                 Primitive::Blend(other, b) => {
                     let mut p = input(*other, i);
                     b.over(&mut p, src, 1.);
@@ -227,9 +273,15 @@ pub(super) fn apply(
                 }
             }
         }
-        results.push(out)
+        results.push(out);
+        spaces.push(linear)
     }
-    if let Some(last) = results.pop() {
+    if let Some(mut last) = results.pop() {
+        if spaces.last() == Some(&true) {
+            for p in &mut last {
+                *p = convert(*p, false)
+            }
+        }
         img.pixels = last
     }
     true

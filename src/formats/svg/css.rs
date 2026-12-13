@@ -1,0 +1,324 @@
+//! Limited, static CSS. Stylesheets have no network, scripting, font or
+//! animation hooks. Charge selector matching and materialisation separately.
+use super::dom::{Element, Tree};
+use std::{borrow::Cow, collections::HashMap};
+
+fn comments(mut s: &str) -> Cow<'_, str> {
+    if !s.contains("/*") {
+        return Cow::Borrowed(s);
+    }
+    let mut out = String::new();
+    while let Some((a, b)) = s.split_once("/*") {
+        out.push_str(a);
+        out.push(' ');
+        s = b.split_once("*/").map_or("", |x| x.1);
+    }
+    out.push_str(s);
+    Cow::Owned(out)
+}
+fn separator(s: &str, want: char) -> Option<usize> {
+    let mut quote = None;
+    let mut depth = 0usize;
+    for (i, c) in s.char_indices() {
+        if let Some(q) = quote {
+            if c == q {
+                quote = None
+            }
+            continue;
+        }
+        if c == want && depth == 0 {
+            return Some(i);
+        }
+        match c {
+            '\'' | '"' => quote = Some(c),
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth = depth.saturating_sub(1),
+            _ => (),
+        }
+    }
+    None
+}
+#[derive(Clone, Copy)]
+struct Decl<'a> {
+    key: &'a str,
+    value: &'a str,
+    important: bool,
+}
+fn decls(mut text: &str) -> Vec<Decl<'_>> {
+    let mut out = vec![];
+    while !text.is_empty() && out.len() < 128 {
+        let n = separator(text, ';').unwrap_or(text.len());
+        let part = &text[..n];
+        text = text.get(n + 1..).unwrap_or("");
+        let Some((key, value)) = part.split_once(':') else {
+            continue;
+        };
+        let (key, value) = (key.trim(), value.trim());
+        if key.len() > 64 || value.len() > 65536 || key.is_empty() || value.is_empty() {
+            continue;
+        }
+        let force = value.strip_suffix("!important");
+        out.push(Decl {
+            key,
+            value: force.unwrap_or(value).trim_end(),
+            important: force.is_some(),
+        });
+    }
+    out
+}
+enum Test<'a> {
+    Type(&'a str),
+    Class(&'a str),
+    Id(&'a str),
+    Attr(&'a str, Option<&'a str>),
+    First,
+    Root,
+    Last,
+    Never,
+}
+impl Test<'_> {
+    fn matches(&self, tree: &Tree, id: usize) -> bool {
+        let e = tree.get(id);
+        match self {
+            Self::Type(tag) => *tag == e.tag,
+            Self::Class(name) => e.get("class").split_ascii_whitespace().any(|c| c == *name),
+            Self::Id(name) => e.get("id") == *name,
+            Self::Attr(k, x) => e.attr(k).is_some_and(|v| x.is_none_or(|s| s == v)),
+            Self::First => e.position == 1,
+            Self::Last => e
+                .parent
+                .is_some_and(|p| tree.get(p).children.last() == Some(&id)),
+            Self::Root => id == 0,
+            Self::Never => false,
+        }
+    }
+}
+struct Selector<'a> {
+    parts: Vec<(bool, Vec<Test<'a>>)>,
+    priority: u32,
+}
+fn name<'a>(s: &mut &'a str) -> Option<&'a str> {
+    let n = s
+        .find(|c: char| !(c.is_alphanumeric() || matches!(c, '-' | '_')))
+        .unwrap_or(s.len());
+    if n == 0 {
+        return None;
+    }
+    let word = &s[..n];
+    *s = &s[n..];
+    Some(word)
+}
+fn parse_selector(mut s: &str) -> Option<Selector<'_>> {
+    s = s.trim();
+    if s.is_empty() || s.len() > 1024 {
+        return None;
+    }
+    let (mut parts, mut priority, mut direct) = (vec![], 0u32, false);
+    while !s.is_empty() {
+        if parts.len() >= 16 {
+            return None;
+        }
+        let before = s;
+        let mut tests = vec![];
+        if let Some(rest) = s.strip_prefix('*') {
+            s = rest
+        } else if let Some(word) = name(&mut s) {
+            tests.push(Test::Type(word));
+            priority += 1
+        }
+        while let Some(&b) = s.as_bytes().first() {
+            let t = match b {
+                b'.' => {
+                    s = &s[1..];
+                    Test::Class(name(&mut s)?)
+                }
+                b'#' => {
+                    s = &s[1..];
+                    priority += 65536 - 256;
+                    Test::Id(name(&mut s)?)
+                }
+                b'[' => {
+                    let (attr, tail) = s[1..].split_once(']')?;
+                    s = tail;
+                    let (k, v) = attr.split_once('=').map_or((attr, None), |(k, v)| {
+                        (k, Some(v.trim().trim_matches(['\'', '"'])))
+                    });
+                    Test::Attr(k.trim(), v)
+                }
+                b':' => {
+                    s = &s[1..];
+                    match name(&mut s)? {
+                        "first-child" => Test::First,
+                        "last-child" => Test::Last,
+                        "root" => Test::Root,
+                        _ => Test::Never,
+                    }
+                }
+                _ => break,
+            };
+            priority += 256;
+            tests.push(t);
+            if tests.len() > 12 {
+                return None;
+            }
+        }
+        if before.len() == s.len() {
+            return None;
+        }
+        parts.push((direct, tests));
+        let rest = s.trim_start();
+        direct = rest.starts_with('>');
+        if direct {
+            s = rest[1..].trim_start();
+            if s.is_empty() {
+                return None;
+            }
+        } else {
+            if !rest.is_empty() && rest.len() == s.len() {
+                return None;
+            }
+            s = rest;
+        }
+    }
+    Some(Selector { parts, priority })
+}
+impl Selector<'_> {
+    fn matches(&self, tree: &Tree, mut i: usize, work: &mut usize) -> Result<bool, &'static str> {
+        let mut immediate = true;
+        for (n, (direct, tests)) in self.parts.iter().rev().enumerate() {
+            if n > 0 {
+                let Some(parent) = tree.get(i).parent else {
+                    return Ok(false);
+                };
+                i = parent
+            }
+            loop {
+                let e = tree.get(i);
+                let cost = 1 + tests.len() * (1 + e.attrs.len() + e.get("class").len() / 8);
+                *work = work.checked_sub(cost).ok_or("SVG stylesheet work limit")?;
+                if tests.iter().all(|t| t.matches(tree, i)) {
+                    break;
+                }
+                if immediate {
+                    return Ok(false);
+                }
+                let Some(p) = e.parent else { return Ok(false) };
+                i = p
+            }
+            immediate = *direct;
+        }
+        Ok(true)
+    }
+}
+struct Rule<'a> {
+    selectors: Vec<Selector<'a>>,
+    values: Vec<Decl<'a>>,
+}
+fn sheet(mut s: &str) -> Vec<Rule<'_>> {
+    let mut rules = vec![];
+    while !s.trim_start().is_empty() && rules.len() < 2048 {
+        s = s.trim_start();
+        let Some(n) = s.find([';', '{']) else { break };
+        let (head, rest) = s.split_at(n);
+        if let Some(tail) = rest.strip_prefix(';') {
+            s = tail;
+            continue;
+        }
+        let Some(end) = separator(&rest[1..], '}') else {
+            break;
+        };
+        let body = &rest[1..1 + end];
+        s = &rest[2 + end..];
+        if head.starts_with('@') || head.len() > 4096 {
+            continue;
+        }
+        if let Some(selectors) = head
+            .split(',')
+            .map(parse_selector)
+            .collect::<Option<Vec<_>>>()
+        {
+            rules.push(Rule {
+                selectors,
+                values: decls(body),
+            })
+        }
+    }
+    rules
+}
+type Winners<'a> = HashMap<&'a str, ((bool, u32), &'a str)>;
+fn put<'a>(map: &mut Winners<'a>, d: Decl<'a>, score: u32) {
+    let key = (d.important, score);
+    if map.get(d.key).is_none_or(|v| v.0 <= key) {
+        map.insert(d.key, (key, d.value));
+    }
+}
+fn merge(e: &mut Element, values: Vec<(String, String)>) {
+    for (k, v) in values {
+        if let Some(attr) = e.attrs.iter_mut().find(|a| a.0 == k) {
+            attr.1 = v
+        } else if e.attrs.len() < 128 {
+            e.attrs.push((k, v))
+        }
+    }
+}
+pub(super) fn apply(
+    tree: &mut Tree,
+    source: &str,
+    stop: &dyn Fn() -> bool,
+) -> Result<(), &'static str> {
+    if source.len() > 1024 * 1024 {
+        return Err("SVG stylesheet too large");
+    }
+    let css = comments(source);
+    let rules = sheet(&css);
+    let mut work = 96_000_000usize;
+    let mut space = 24_000_000usize;
+    // Resolve against the original attributes so a computed presentation
+    // property cannot change the match of a later descendant selector.
+    let mut pending = vec![];
+    for i in 0..tree.nodes.len() {
+        let e = tree.get(i);
+        if e.tag.is_empty() || rules.is_empty() && e.get("style").is_empty() {
+            continue;
+        }
+        if stop() {
+            return Err("Cancelled");
+        }
+        let inline = comments(e.get("style"));
+        let mut map = HashMap::new();
+        for r in &rules {
+            let mut score = None;
+            for sel in &r.selectors {
+                if sel.matches(tree, i, &mut work)? {
+                    score = Some(sel.priority.max(score.unwrap_or(0)))
+                }
+            }
+            if let Some(score) = score {
+                work = work
+                    .checked_sub(r.values.len() * 4)
+                    .ok_or("SVG cascade work limit")?;
+                for &d in &r.values {
+                    put(&mut map, d, score)
+                }
+            }
+        }
+        for d in decls(&inline) {
+            put(&mut map, d, u32::MAX)
+        }
+        if map.is_empty() {
+            continue;
+        }
+        let mut changes = vec![];
+        for (k, (_, v)) in map {
+            space = space
+                .checked_sub(64 + k.len() + v.len())
+                .ok_or("SVG stylesheet expansion limit")?;
+            changes.push((k.to_owned(), v.to_owned()))
+        }
+        pending.push((i, changes))
+    }
+    for (i, values) in pending {
+        merge(&mut tree.nodes[i], values)
+    }
+    Ok(())
+}

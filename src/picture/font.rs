@@ -256,6 +256,40 @@ impl Font {
             a = b
         }
     }
+    /// A baseline-relative outline, in ems. The drawing backend and the
+    /// document readers deliberately use identical glyph metrics.
+    pub(crate) fn vector_path(&self, c: char) -> crate::vector::Path {
+        let mut p = crate::vector::Path::default();
+        if c.is_whitespace() {
+            return p;
+        }
+        let mut edges = vec![];
+        self.outline(
+            self.id(c),
+            Point::default(),
+            96. / self.units,
+            0.,
+            &mut edges,
+            0,
+        );
+        let mut end = None;
+        for (a, b) in edges {
+            if end != Some(a) {
+                if end.is_some() {
+                    p.close()
+                }
+                p.mov(a * (1. / 96.));
+            }
+            if a != b {
+                p.line(b * (1. / 96.))
+            }
+            end = Some(b);
+        }
+        if end.is_some() {
+            p.close()
+        }
+        p
+    }
     pub fn advance(&self, previous: Option<char>, c: char, size: f32, kern: bool) -> (f32, f32) {
         let id = self.id(c);
         let k = if kern {

@@ -4,6 +4,7 @@ pub mod image;
 pub mod inflate;
 pub mod pdf;
 pub mod rtf;
+pub mod svg;
 pub mod xml;
 pub mod zip;
 
