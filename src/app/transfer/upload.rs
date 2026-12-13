@@ -91,7 +91,7 @@ impl Session {
         request.name = source.name.clone();
         request.zipped = zip;
         self.send(request)?;
-        let (part, mut file) = file::temporary(target)?;
+        let (mut part, mut file) = file::part(target)?;
         let mut body = Vec::new();
         let mut received = 0u64;
         loop {
@@ -140,7 +140,11 @@ impl Session {
             let dest = free(target)?;
             match crate::platform::rename_new(&part.0, &dest) {
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-                outcome => return outcome,
+                Ok(()) => {
+                    part.0.clear();
+                    return Ok(());
+                }
+                Err(e) => return Err(e),
             }
         }
         Err(err("Cannot reserve a free upload name"))

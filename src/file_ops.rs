@@ -69,7 +69,7 @@ fn copy_file(
     if !original.is_file() {
         return Err(io::Error::other("Not a regular file"));
     }
-    let (pending, mut out) = crate::file::temporary(dest)?;
+    let (mut pending, mut out) = crate::file::part(dest)?;
     let mut buf = vec![0u8; 256 * 1024];
     let mut written = 0;
     progress(0, original.len());
@@ -102,10 +102,13 @@ fn copy_file(
         if dest.is_symlink() || crate::file::stamp(dest)? != Some(stamp) {
             return Err(io::Error::other("Destination changed while copying"));
         }
-        fs::rename(&pending.0, dest)
+        fs::rename(&pending.0, dest)?
     } else {
-        crate::platform::rename_new(&pending.0, dest)
+        crate::platform::rename_new(&pending.0, dest)?
     }
+    // The name is free again. Never unlink a later occupant on Drop.
+    pending.0.clear();
+    Ok(())
 }
 struct Staging(PathBuf);
 impl Drop for Staging {
@@ -137,7 +140,7 @@ fn copy_dir(
     };
     let mut stage = None;
     for n in 0..100 {
-        let temp = parent.join(format!(".cmedit-rs-{}-{n}.part", std::process::id()));
+        let temp = parent.join(format!(".cmedit-part-{}-{n}.dir", std::process::id()));
         match builder.create(&temp) {
             Ok(()) => {
                 stage = Some(Staging(temp));

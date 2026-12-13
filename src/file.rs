@@ -173,18 +173,28 @@ impl From<io::Error> for SaveError {
 pub(crate) struct Pending(pub PathBuf);
 impl Drop for Pending {
     fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
+        if !self.0.as_os_str().is_empty() {
+            let _ = fs::remove_file(&self.0);
+        }
     }
 }
 
 pub(crate) fn temporary(path: &Path) -> io::Result<(Pending, File)> {
+    temporary_named(path, "cmedit-rs")
+}
+/// Copies and received files have their own visible-on-disk staging
+/// convention, distinct from saves, sessions and configuration writes.
+pub(crate) fn part(path: &Path) -> io::Result<(Pending, File)> {
+    temporary_named(path, "cmedit-part")
+}
+fn temporary_named(path: &Path, prefix: &str) -> io::Result<(Pending, File)> {
     // Distinct names across workers also prevent the Drop after a successful
     // rename from unlinking a simultaneous writer's new temporary file.
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(0);
     for _ in 0..100 {
         let i = NEXT.fetch_add(1, Ordering::Relaxed);
-        let temp = path.with_file_name(format!(".cmedit-rs-{}-{i}.tmp", std::process::id()));
+        let temp = path.with_file_name(format!(".{prefix}-{}-{i}.tmp", std::process::id()));
         let mut options = OpenOptions::new();
         options.create_new(true).write(true);
         #[cfg(unix)]
