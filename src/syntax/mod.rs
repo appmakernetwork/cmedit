@@ -222,7 +222,7 @@ pub enum State {
     JinjaComment,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Run {
     pub end: usize,
     pub token: Token,

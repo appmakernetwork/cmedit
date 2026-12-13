@@ -1,10 +1,16 @@
-//! Cache only the visible token runs and a bounded set of recovery points for
-//! multi-line syntax. No retained line slice keeps an unrelated file alive.
+//! Cache visible runs and a bounded set of exact line-start states. On
+//! distant jumps a short local estimate can be displayed immediately. Only
+//! a scan from a verified checkpoint may seed more checkpoints.
 use crate::{
     buffer::Buffer,
     syntax::{LINE_LIMIT, Lang, Run, State, lex},
 };
 use std::collections::BTreeMap;
+
+const CHECKPOINTS: usize = 8192;
+const STRIDE: usize = 64;
+const LOOKBACK: usize = 4096;
+const CHARACTER_BUDGET: usize = 256 * 1024;
 
 #[derive(Default)]
 struct Line {
@@ -15,7 +21,7 @@ struct Line {
 }
 
 #[derive(Default)]
-pub(super) struct Highlight {
+pub(crate) struct Highlight {
     lang: Lang,
     buffer: Option<Buffer>,
     checkpoints: BTreeMap<usize, State>,
@@ -23,9 +29,117 @@ pub(super) struct Highlight {
     state: State,
     previous: Option<usize>,
     scratch: Vec<Run>,
+    pending: Option<Gap>,
+    anchor: Option<(usize, State)>,
+}
+
+#[derive(Clone, Copy)]
+struct Gap {
+    start: usize,
+    state: State,
+    top: usize,
+}
+
+#[derive(Clone)]
+pub(crate) struct Request {
+    gap: Gap,
+    lang: Lang,
+    buffer: Buffer,
+}
+
+pub(crate) type Answer = Vec<(usize, State)>;
+
+impl Request {
+    /// Traverse rope chunks once. Carry at most one highlightable line
+    /// over a leaf boundary. Skip oversize lines without joining them.
+    pub(crate) fn run(&self, stop: impl Fn() -> bool) -> Option<Answer> {
+        let Gap {
+            start,
+            state: mut current,
+            top,
+        } = self.gap;
+        let stride = (top - start)
+            .div_ceil(CHECKPOINTS / 2)
+            .next_power_of_two()
+            .max(STRIDE);
+        let mut points = Vec::new();
+        let mut runs = Vec::new();
+        let mut carry = String::new();
+        let mut skip = false;
+        let mut index = start;
+        for chunk in self.buffer.complete_chunks(start, top) {
+            if stop() {
+                return None;
+            }
+            for piece in chunk.split_inclusive('\n') {
+                let Some(line) = piece.strip_suffix('\n') else {
+                    skip |= carry.len() + piece.len() > 4 * LINE_LIMIT;
+                    if !skip {
+                        carry.push_str(piece)
+                    }
+                    continue;
+                };
+                if !skip {
+                    if carry.is_empty() {
+                        current = lex(self.lang, current, line, &mut runs);
+                    } else {
+                        carry.push_str(line);
+                        current = lex(self.lang, current, &carry, &mut runs);
+                    }
+                }
+                carry.clear();
+                skip = false;
+                index += 1;
+                if index.is_multiple_of(stride) {
+                    points.push((index, current))
+                }
+            }
+        }
+        debug_assert_eq!(index, top);
+        if !top.is_multiple_of(stride) {
+            points.push((top, current))
+        }
+        if stop() { None } else { Some(points) }
+    }
 }
 
 impl Highlight {
+    pub(crate) fn request(&self) -> Option<Request> {
+        Some(Request {
+            gap: self.pending?,
+            lang: self.lang,
+            buffer: self.buffer.as_ref()?.clone(),
+        })
+    }
+
+    /// An edit below the scan cannot change its answer. Staying on the
+    /// same document number alone does not establish that fact.
+    pub(crate) fn relevant(&self, r: &Request) -> bool {
+        self.pending.is_some_and(|gap| {
+            r.lang == self.lang
+                && r.gap.top > gap.start
+                && r.gap.top <= gap.top
+                && self
+                    .buffer
+                    .as_ref()
+                    .is_some_and(|b| b.shared_lines(&r.buffer) >= r.gap.top)
+        })
+    }
+
+    pub(crate) fn accept(&mut self, request: &Request, points: Answer) -> bool {
+        if !self.relevant(request) {
+            return false;
+        }
+        if self.checkpoints.len() + points.len() > CHECKPOINTS {
+            self.checkpoints.clear()
+        }
+        self.checkpoints.extend(points);
+        self.visible.clear();
+        self.anchor = None;
+        self.pending = None;
+        true
+    }
+
     pub fn begin(&mut self, lang: Lang, b: &Buffer, top: usize, height: usize) {
         if lang != self.lang {
             *self = Self {
@@ -36,6 +150,7 @@ impl Highlight {
         if lang == Lang::Plain {
             return;
         }
+        let top = top.min(b.lines() - 1);
         let verified = self.buffer.as_ref().map_or(0, |old| old.shared_lines(b));
         if self
             .checkpoints
@@ -46,36 +161,74 @@ impl Highlight {
         }
         self.buffer = Some(b.clone());
         self.previous = None;
+        let reuse = if verified >= top {
+            self.anchor
+                .filter(|&(line, _)| line == top)
+                .map(|(_, st)| st)
+                .or_else(|| self.visible.get(&top).map(|l| l.start))
+        } else {
+            None
+        };
+        // A wrapped viewport can retain rows that were not visited on
+        // the last frame. Their incoming state is untrusted after an edit.
         self.visible
-            .retain(|&i, _| (top..top + height).contains(&i));
-        // Bound a cold jump. If the distant prefix is unknown, warm up the
-        // scanner from nearby lines instead of blocking on an entire file.
+            .retain(|&i, _| i <= verified && (top..top.saturating_add(height)).contains(&i));
+        if let Some(state) = reuse {
+            if let Some(p) = self.pending.as_mut() {
+                p.top = top;
+            }
+            self.state = state;
+        } else if matches!(lang, Lang::Csv | Lang::Archive | Lang::Rtf) {
+            self.state = State::Normal;
+        } else {
+            self.seek(b, top);
+        }
+        self.anchor = Some((top, self.state));
+    }
+
+    fn seek(&mut self, b: &Buffer, top: usize) {
         let (&line, &state) = self
             .checkpoints
             .range(..=top)
             .next_back()
             .unwrap_or((&0, &State::Normal));
         let mut start = top;
-        let mut budget = 256 * 1024;
-        while start > line && top - start < 4096 {
+        let mut budget = CHARACTER_BUDGET;
+        let window = if top - line > LOOKBACK {
+            STRIDE
+        } else {
+            LOOKBACK
+        };
+        while start > line && top - start < window {
             let n = b.len(start - 1);
-            if n > budget {
-                break;
+            if n <= LINE_LIMIT {
+                if n > budget {
+                    break;
+                }
+                budget -= n;
             }
-            budget -= n;
             start -= 1;
         }
+        self.pending = (start != line).then_some(Gap {
+            start: line,
+            state,
+            top,
+        });
         self.state = if start == line { state } else { State::Normal };
         for i in start..top {
             if b.len(i) <= LINE_LIMIT {
-                self.state = lex(lang, self.state, &b.line(i), &mut self.scratch);
+                self.state = lex(self.lang, self.state, &b.line(i), &mut self.scratch);
             }
-            if i % 64 == 63 && start == line {
-                self.checkpoints.insert(i + 1, self.state);
-            }
+            self.remember(i + 1);
         }
-        if self.checkpoints.len() > 8192 {
-            self.checkpoints.clear()
+    }
+
+    fn remember(&mut self, i: usize) {
+        if self.pending.is_none() && i.is_multiple_of(STRIDE) {
+            if self.checkpoints.len() >= CHECKPOINTS {
+                self.checkpoints.clear()
+            }
+            self.checkpoints.insert(i, self.state);
         }
     }
 
@@ -86,9 +239,7 @@ impl Highlight {
         if self.previous == Some(i) {
             return &self.visible[&i].runs;
         }
-        if i.is_multiple_of(64) {
-            self.checkpoints.insert(i, self.state);
-        }
+        self.remember(i);
         self.previous = Some(i);
         let line = self.visible.entry(i).or_default();
         let source = b.line(i);
@@ -100,5 +251,99 @@ impl Highlight {
         }
         self.state = line.end;
         &line.runs
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{buffer::Pos, syntax::Token};
+
+    fn verify(cache: &mut Highlight, lang: Lang, b: &Buffer, top: usize, len: usize) {
+        cache.begin(lang, b, top, len);
+        if let Some(request) = cache.request() {
+            let result = request.run(|| false).unwrap();
+            assert!(cache.accept(&request, result));
+            cache.begin(lang, b, top, len)
+        }
+        assert!(cache.request().is_none());
+        let mut state = State::Normal;
+        let mut reference = vec![];
+        for line in 0..(top + len).min(b.lines()) {
+            state = lex(lang, state, &b.line(line), &mut reference);
+            if line >= top {
+                for _ in 0..2 {
+                    let got = cache.line(b, line);
+                    assert_eq!(got, reference, "{lang:?} line {line}");
+                    assert_eq!(cache.state, state);
+                }
+            }
+        }
+    }
+    #[test]
+    fn distant_jump_is_repaired_and_newer_text_wins() {
+        let mut cache = Highlight::default();
+        let mut b = Buffer::new(&format!(
+            "SELECT /*\n{}{}\nSELECT x",
+            "body\n".repeat(10000),
+            "界".repeat(LINE_LIMIT + 8)
+        ));
+        let top = b.lines() - 1;
+        cache.begin(Lang::Sql, &b, top, 10);
+        let req = cache.request().unwrap();
+        assert!(req.run(|| true).is_none());
+        let _ = cache.line(&b, top);
+        assert!(cache.checkpoints.is_empty());
+        let answer = req.run(|| false).unwrap();
+        assert!(cache.accept(&req, answer));
+        verify(&mut cache, Lang::Sql, &b, top, 10);
+        assert_eq!(cache.line(&b, top)[0].token, Token::Comment);
+        b.replace(Pos::start(1), Pos::start(1), "*/");
+        verify(&mut cache, Lang::Sql, &b, top, 10);
+        assert_eq!(cache.line(&b, top)[0].token, Token::Keyword);
+        b.replace(Pos::start(1), Pos::new(1, 2), "");
+        cache.begin(Lang::Sql, &b, top, 10);
+        let old = cache.request().unwrap();
+        let answer = old.run(|| false).unwrap();
+        b.replace(Pos::start(2), Pos::start(2), "*/");
+        cache.begin(Lang::Sql, &b, top, 10);
+        assert!(!cache.accept(&old, answer));
+        verify(&mut cache, Lang::Sql, &b, top, 10);
+        assert_eq!(cache.line(&b, top)[0].token, Token::Keyword);
+    }
+
+    #[test]
+    fn checkpoint_invalidation_survives_changes_in_wrap_and_height() {
+        let mut cache = Highlight::default();
+        let mut b = Buffer::new(&"x = 1\n".repeat(2500));
+        let mut seed = 112277usize;
+        for _ in 0..160 {
+            seed = seed.wrapping_mul(1103515245).wrapping_add(12345) & 0x7fffffff;
+            let i = seed % 1737;
+            let text = ["x = 1", "'''", "\"\"\"", "def f():", "# test", "s = 'x'"][seed % 6];
+            match (seed / 15) % 3 {
+                0 => b.replace(Pos::start(i), b.eol(i), text),
+                1 => b.replace(Pos::start(i), Pos::start(i), &format!("{text}\n")),
+                _ => b.replace(Pos::start(i), Pos::start(i + 1), ""),
+            };
+            verify(
+                &mut cache,
+                Lang::Python,
+                &b,
+                (seed / 123) % 2300,
+                1 + seed % 48,
+            );
+        }
+    }
+
+    #[test]
+    fn long_lines_pass_state_through_without_materialising_a_prefix() {
+        let mut cache = Highlight::default();
+        let mut b = Buffer::new(&format!("/*\n{}*/\nselect", "x".repeat(2000000)));
+        verify(&mut cache, Lang::Sql, &b, 2, 1);
+        assert_eq!(cache.state, State::Block(1));
+        b.replace(Pos::start(0), b.eol(0), "");
+        verify(&mut cache, Lang::Sql, &b, 2, 1);
+        assert_eq!(cache.state, State::Normal);
     }
 }

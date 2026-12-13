@@ -422,7 +422,7 @@ pub struct Surface {
     theme: Theme,
     layers: Vec<Layer>,
     fonts: Strips,
-    highlight: Highlight,
+    pub(crate) highlight: Highlight,
 }
 impl Default for Surface {
     fn default() -> Self {

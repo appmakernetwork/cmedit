@@ -1,6 +1,7 @@
 """Regression tests against the optimized binary and a real terminal."""
 import fcntl
 import os
+import re
 from pathlib import Path
 import signal
 import struct
@@ -251,6 +252,38 @@ else:
         self.assertTrue(s.until(lambda: not s.screen.has("Theme: graphite"),2))
         self.exit()
         self.assertEqual(cfg.read_text(),"theme = auto\n")
+
+    def test_deep_syntax_recovers_and_rechecks_after_edits(self):
+        sql=self.home/"deep.sql"
+        body="/* begin\n"+"inner piece\n"*64000+"SELECT final_field FROM deep_source;\n"
+        sql.write_text(body)
+        s=self.start("--theme","dark","+64002",sql)
+        self.expect("SELECT final_field")
+        # Repainting multiple adjacent comment lines reuses a single SGR.
+        comment=re.compile(rb"\x1b\[0;3;90m(?:[^\x1b]|\x1b\[[0-9;]*H)*SELECT final_field FROM deep_source;")
+        keyword=b"\x1b[0;1;35mSELECT"
+        self.assertTrue(s.until(lambda:comment.search(s.received),3),bytes(s.received[-800:]))
+        # Change only the distant opener. The previous state must not leak
+        # into the new version or be reinstated after undo.
+        self.send(b"\x1b[1;5H","/* begin")
+        start=len(s.received)
+        self.send(b"--"+CTRL_END, "SELECT final_field")
+        self.assertTrue(s.until(lambda:keyword in s.received[start:],3))
+        self.send(UNDO + b"\x1b[1;5H", "/* begin")
+        start=len(s.received)
+        self.send(CTRL_END,"SELECT final_field")
+        self.assertTrue(s.until(lambda:comment.search(s.received,start),3))
+        self.exit()
+        self.assertEqual(sql.read_text(),body)
+
+    def test_markdown_theme_uses_emphasis_and_links(self):
+        doc=self.home/"markup.md"
+        doc.write_text("**bold** *italic* `code` [shown](target)\n")
+        s=self.start("--theme","dark",doc)
+        self.expect("[shown](target)")
+        for span in [b"\x1b[0;1m**bold**",b"\x1b[0;3m*italic*",b"\x1b[0;32m`code`",b"\x1b[0;4;34m[shown](target)"]:
+            self.assertIn(span,s.received)
+        self.exit()
 
     def test_auto_theme_reply(self):
         s=self.start()

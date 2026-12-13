@@ -54,6 +54,16 @@ The comparison covers foreground colours, bold, italic and underline
 before applying the page background. The PTY and native renderers use
 the same paint values. Pixel-level font appearance depends on the display.
 
+The [highlight cache](../../src/render/highlight.rs) keeps visible runs
+and at most 8,192 exact line-start checkpoints. After a distant jump,
+the first frame can use nearby context. A single cancellable worker
+streams from the nearest verified state and repairs the screen. A result
+can be used only for the same language and a verified identical buffer
+prefix. An estimate never seeds another checkpoint. A PTY test jumps
+64,001 lines into a SQL comment and checks the actual SGR after changing
+the opening delimiter and undoing the edit. The cache tests also compare
+160 sequences of replacement, insertion and deletion with a full rescan.
+
 ## Workbook calculation
 
 `make parity-formula` compares a generated XLSX through the original

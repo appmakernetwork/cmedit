@@ -10,6 +10,7 @@ mod follow;
 mod fonts;
 mod git;
 mod graphics;
+mod highlight;
 mod journal;
 mod lint;
 mod loader;
@@ -132,6 +133,7 @@ pub struct Jobs {
     thumbs: folder::Thumbs,
     preview: preview::Driver,
     git: git::Driver,
+    highlight: highlight::Driver,
     follow: follow::Follow,
     walk: crate::jobs::Worker<Vec<PathBuf>>,
     definitions: crate::jobs::Worker<Vec<crate::picker::Entry>>,
@@ -540,6 +542,10 @@ pub fn run_display(
             frames += 1;
             repaint = false;
         }
+        if jobs.highlight.tick(display.highlighting()) {
+            repaint = true;
+            continue;
+        }
         let mut timeout = if decoder.waiting() && jobs.transfer.busy() {
             if decoder.transfer_prefix() { 3000 } else { 250 }
         } else if jobs.transfer.fast()
@@ -556,6 +562,7 @@ pub fn run_display(
             || jobs.thumbs.running()
             || jobs.preview.running()
             || jobs.git.running()
+            || jobs.highlight.running()
             || jobs.follow.running()
             || jobs.location.running()
             || jobs.filter.running()

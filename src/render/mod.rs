@@ -5,7 +5,7 @@ mod folder_menu;
 mod graphics;
 pub mod gui;
 mod help;
-mod highlight;
+pub(crate) mod highlight;
 mod image;
 mod pager;
 mod pages;
@@ -52,11 +52,13 @@ fn draw_base(e: &Editor, s: &mut Screen, cache: &mut Highlight) {
     s.can_scroll = e.caps.scroll;
     s.theme = theme::Theme::resolve(e.theme_name(), e.light_background);
     if l.rows < 4 || l.cols < 8 {
+        *cache = Highlight::default();
         s.string(0, 0, "Resize terminal", Style::Notice);
         return;
     }
     chrome(e, l, s);
     if let Some((name, frame)) = &e.loading {
+        *cache = Highlight::default();
         s.fill(l.rows - 1, 0, l.cols, ' ', Style::Hint);
         s.string(l.rows - 1, 1, "Esc Cancel", Style::Key);
         s.fill(l.rows - 2, 0, l.cols, ' ', Style::Status);
@@ -72,10 +74,13 @@ fn draw_base(e: &Editor, s: &mut Screen, cache: &mut Highlight) {
         return;
     }
     if let Some(selected) = e.terminal.activity {
+        *cache = Highlight::default();
         terminal::activity(e, l, s, selected)
     } else if e.panel.visible {
+        *cache = Highlight::default();
         search::draw(e, l, s)
     } else if let Some(f) = &e.doc().folder {
+        *cache = Highlight::default();
         folder::draw(e, l, s, f)
     } else if let Some(view) = e.doc().vector.as_ref().filter(|v| v.visible) {
         *cache = Highlight::default();
@@ -138,6 +143,7 @@ fn draw_base(e: &Editor, s: &mut Screen, cache: &mut Highlight) {
         *cache = Highlight::default();
         table::draw(e, l, s, t)
     } else if let Some(view) = prose::visible(e) {
+        *cache = Highlight::default();
         prose::guides(e, view, s);
     } else {
         draw_text(e, l, s, cache)
@@ -657,7 +663,7 @@ fn dialog(e: &Editor, s: &mut Screen, d: &Dialog) {
 pub struct Renderer {
     screen: Screen,
     previous: Screen,
-    highlight: Highlight,
+    pub(crate) highlight: Highlight,
     valid: bool,
     motion: bool,
     pointer: Option<String>,

@@ -121,6 +121,14 @@ impl Buffer {
         self.0.slices(0, self.bytes())
     }
 
+    /// The complete lines in [start, end), including their terminating
+    /// LF. Neither endpoint can pass the start of the final logical line.
+    pub(crate) fn complete_chunks(&self, start: usize, end: usize) -> impl Iterator<Item = &str> {
+        debug_assert!(start <= end && end < self.lines());
+        self.0
+            .slices(self.0.line_start(start).bytes, self.0.line_start(end).bytes)
+    }
+
     fn line_bounds(&self, i: usize) -> (usize, usize) {
         let start = self.0.line_start(i).bytes;
         let end = if i < self.0.size().breaks {

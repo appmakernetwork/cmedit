@@ -123,6 +123,8 @@ for SQL, Python, Markdown, HTML and XML, JavaScript and TypeScript, CSS,
 shell, JSON, YAML, TOML, INI, FreeMarker, Jinja, Haskell, CSV and TSV
 source, RTF markup and ZIP listings. Rust and C-family modes have a
 smaller keyword set. Highlighting skips lines above 20,000 characters.
+After a large jump the first frame can use local context while a
+background scan checks for earlier multiline comments and strings.
 [Syntax comparisons](docs/parity/README.md#syntax-highlighting) check
 the tokens and all six theme palettes against CMeDit.
 

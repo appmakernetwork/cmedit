@@ -66,6 +66,12 @@ impl Display {
             Self::Native { expose, .. } => *expose = true,
         }
     }
+    pub fn highlighting(&mut self) -> &mut crate::render::highlight::Highlight {
+        match self {
+            Self::Tty(_, r) => &mut r.highlight,
+            Self::Native { surface, .. } => &mut surface.highlight,
+        }
+    }
     pub fn needs_glyphs(&self) -> bool {
         match self {
             Self::Tty(_, r) => r.needs_glyphs(),
