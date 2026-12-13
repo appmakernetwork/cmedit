@@ -299,7 +299,13 @@ impl Editor {
         self.layout_terminal();
     }
 
-    pub fn update(&mut self, mut key: Key) -> Vec<Effect> {
+    pub fn update(&mut self, key: Key) -> Vec<Effect> {
+        let mut effects = self.dispatch(key, true);
+        self.sync_terminal_focus(&mut effects);
+        effects
+    }
+
+    fn dispatch(&mut self, mut key: Key, shortcuts: bool) -> Vec<Effect> {
         if !matches!(
             key,
             Key::Reply(_)
@@ -364,6 +370,11 @@ impl Editor {
         }
         if matches!(key, Key::Reply(_) | Key::Unknown) {
             return vec![];
+        }
+        if (self.picture_busy || self.loading.is_some())
+            && let Some(effects) = self.held_terminal(&key)
+        {
+            return effects;
         }
         if self.picture_busy {
             return self.busy_picture(key);
@@ -476,7 +487,8 @@ impl Editor {
         {
             return vec![Effect::CancelTransfer];
         }
-        if self.explorer.modal.is_none()
+        if shortcuts
+            && self.explorer.modal.is_none()
             && let Some(effects) = self.terminal_key(&key)
         {
             return effects;

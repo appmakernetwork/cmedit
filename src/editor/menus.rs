@@ -37,6 +37,26 @@ impl Editor {
             return self.terminal_items(false);
         }
         let mut items = menu::base_items(index);
+        if let Some(item) = items
+            .iter_mut()
+            .find(|i| i.action == Action::Terminal(crate::terminal::Action::Open))
+        {
+            item.hint = self.config.terminal_key.label(false);
+        }
+        if index == 3 {
+            items.push(Item::new(
+                "Te&rminal",
+                &self.config.terminal_key.label(false),
+                Action::Terminal(crate::terminal::Action::Toggle),
+            ));
+            if !self.terminal.tabs.is_empty() {
+                items.push(Item::new(
+                    "Terminal Activit&y",
+                    "F9",
+                    Action::Terminal(crate::terminal::Action::Activity),
+                ));
+            }
+        }
         if self.doc().folder.is_some() && index == 2 {
             for item in &mut items {
                 if matches!(item.action, Action::Key(Key::Ctrl('g'))) {
@@ -385,6 +405,11 @@ impl Editor {
     }
 
     pub fn action(&mut self, action: Action) -> Vec<Effect> {
+        let mut effects = self.run_action(action);
+        self.sync_terminal_focus(&mut effects);
+        effects
+    }
+    fn run_action(&mut self, action: Action) -> Vec<Effect> {
         self.menu = None;
         if let Action::Terminal(a) = action {
             return self.terminal_action(a);
@@ -442,7 +467,9 @@ impl Editor {
             }
             Action::Picture(a) => return self.picture_action(a),
             Action::Terminal(_) => unreachable!(),
-            Action::Key(k) => return self.update(k),
+            // A configured terminal key can override a physical shortcut
+            // without removing the corresponding editor menu command.
+            Action::Key(k) => return self.dispatch(k, false),
             Action::Folder(a) => return self.folder_action(a),
             Action::Subfolder(path) => {
                 return vec![Effect::Folder(path, crate::folder::Visit::Push)];
@@ -632,7 +659,7 @@ impl Editor {
                 self.dialog = Some(Dialog::new(
                     Kind::Message,
                     "Keyboard Help",
-                    HELP,
+                    &HELP.replacen("Ctrl+`", &self.config.terminal_key.label(false), 1),
                     &["Close"],
                 ))
             }

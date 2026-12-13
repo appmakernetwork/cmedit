@@ -215,10 +215,7 @@ impl Vt {
                 self.erase_picture(y, lo, hi);
                 self.grid.rows[y].erase(lo, hi, blank);
             }
-            (0, b'J') if a == 3 => {
-                self.history.clear();
-                self.clear_pictures(true);
-            }
+            (0, b'J') if a == 3 => self.clear_scrollback(),
             (0, b'J') if a <= 2 => {
                 self.grid.pending = false;
                 let (start, end) = match a {

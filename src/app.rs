@@ -516,6 +516,11 @@ pub fn run_display(
         repaint |= jobs.fonts.tick(&mut e, display.needs_glyphs());
         repaint |= display.pending();
         if repaint {
+            let mut focus = Vec::new();
+            e.sync_terminal_focus(&mut focus);
+            if !focus.is_empty() {
+                apply(&mut e, focus, &mut jobs);
+            }
             e.sync_issues();
             let height = e.layout().view.height;
             let doc = e.doc_mut();

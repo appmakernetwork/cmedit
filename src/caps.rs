@@ -14,6 +14,7 @@ pub struct Caps {
     pub scroll: bool,
     kitty: bool,
     kitty_anim: bool,
+    pub extended_keys: bool,
     window: bool,
     transfer: bool,
     sixel: bool,
@@ -28,6 +29,7 @@ impl Caps {
             window: true,
             pixel_mode: Some(true),
             kitty: true,
+            extended_keys: true,
             cell: Some(cell),
             ..Self::default()
         }
@@ -39,6 +41,11 @@ impl Caps {
         let s = reply.trim_end_matches(['\x1b', '\\', '\x07']);
         if let Some(rgb) = s.strip_prefix("]4;4;").and_then(osc_color) {
             self.blue = Some(rgb);
+        }
+        if let Some(flags) = s.strip_prefix("[?").and_then(|s| s.strip_suffix('u'))
+            && flags.parse::<u32>().is_ok()
+        {
+            self.extended_keys = true;
         }
         if let Some(v) = s.strip_prefix("P>|") {
             self.kitty_anim = v

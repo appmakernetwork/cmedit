@@ -479,7 +479,9 @@ impl Editor {
 impl Editor {
     pub fn dismiss_for_open(&mut self) {
         if let Some(settings) = self.settings.take() {
-            self.apply_view(settings.original)
+            self.apply_view(settings.original);
+            self.terminal.height = settings.panel_height;
+            self.layout_terminal();
         }
         self.dialog = None;
         self.menu = None;

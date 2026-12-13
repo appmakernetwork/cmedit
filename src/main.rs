@@ -43,6 +43,10 @@ Alt+, / Alt+. Switch file   Ctrl+W Close   Ctrl+Q Quit
 Set pdf-view or docx-view to auto, page or reflow. Use pdf-fit = page|width
 and pdf-drag = zoom|select for the page layout and mouse tool.
 Set svg-view = picture (default) or source to choose how SVG files open.
+The terminal panel supports terminal-shell, terminal-height (30%),
+terminal-scrollback (10000), terminal-integration (on), terminal-key
+(ctrl+`, alt+`, ctrl+shift+t, F12 or Shift+F5) and terminal-notify-after
+(seconds, default 10). Set terminal-shell to an empty value to use $SHELL.
 Settings are read from $XDG_CONFIG_HOME/cmedit-rs/config or ~/.config/cmedit-rs/config.";
 
 fn run() -> Result<(), String> {

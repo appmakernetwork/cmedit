@@ -286,6 +286,10 @@ impl Vt {
     pub fn history_bytes(&self) -> usize {
         self.history.bytes
     }
+    pub fn clear_scrollback(&mut self) {
+        self.history.clear();
+        self.clear_pictures(true);
+    }
     pub fn set_limit(&mut self, n: usize) {
         self.history.cap = n.min(100000);
         self.history.trim();

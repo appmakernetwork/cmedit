@@ -92,7 +92,7 @@ pub fn base_items(index: usize) -> Vec<Item> {
             a(
                 "Open Terminal &Panel",
                 "Ctrl+`",
-                Terminal(crate::terminal::Action::Toggle),
+                Terminal(crate::terminal::Action::Open),
             ),
             k("Go to F&ile…", "Ctrl+P", Ctrl('p')),
             k("&Save", "Ctrl+S", Ctrl('s')),

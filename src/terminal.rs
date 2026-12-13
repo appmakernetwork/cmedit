@@ -34,6 +34,7 @@ pub enum Request {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
+    Open,
     Toggle,
     New,
     Hide,
@@ -65,6 +66,7 @@ pub struct Panel {
     pub active: usize,
     pub visible: bool,
     pub focused: bool,
+    pub(crate) focus_sent: Option<u64>,
     pub maximized: bool,
     pub height: Option<usize>,
     pub drag: Drag,
@@ -232,7 +234,7 @@ impl Panel {
                 .clamp(3, max)
         }
     }
-    pub fn resize(&mut self, h: usize, w: usize, caps: crate::caps::Caps, scrollback: usize) {
+    pub fn resize(&mut self, h: usize, w: usize, caps: crate::caps::Caps) {
         if h < 2 || w < 2 {
             self.focused = false;
             self.drag = Drag::None;
@@ -244,7 +246,6 @@ impl Panel {
                 caps.cell_size(),
                 !caps.windowed() && caps.pixels().is_some(),
             );
-            t.vt.set_limit(scrollback);
             t.vt.resize(h - 1, w - 1 - t.blocks.gutter());
             if t.offset > 0 {
                 t.offset = t.vt.live_top().saturating_sub(top).min(t.vt.max_scroll());
@@ -252,22 +253,24 @@ impl Panel {
         }
     }
     /// Shared by painting, mouse buttons and the header's drag region.
-    pub fn header(&self, cols: usize) -> Vec<(usize, String, Action)> {
+    pub fn header(
+        &self,
+        cols: usize,
+        key: crate::config::TerminalKey,
+    ) -> Vec<(usize, String, Action)> {
         let mut items = Vec::new();
+        let toggle = format!(
+            " {} {} ",
+            key.label(true),
+            if self.focused { "Editor" } else { "Terminal" }
+        );
         let mut right = cols;
         for (label, action) in [
             (" ✕ ", Action::Close),
             (" – ", Action::Hide),
             (if self.maximized { " ▾ " } else { " ▴ " }, Action::Maximize),
             (" + ", Action::New),
-            (
-                if self.focused {
-                    " ^` Editor "
-                } else {
-                    " ^` Terminal "
-                },
-                Action::Toggle,
-            ),
+            (toggle.as_str(), Action::Toggle),
         ] {
             let len = width::cells(label);
             if right < len + 6 {

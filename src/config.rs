@@ -1,4 +1,6 @@
 //! User preferences. Parsing does not touch the filesystem.
+mod terminal_key;
+pub use terminal_key::TerminalKey;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum PageMode {
     #[default]
@@ -61,6 +63,7 @@ pub struct Config {
     pub lint: bool,
     pub lint_tools: [bool; 6],
     pub lint_local: bool,
+    pub terminal_key: TerminalKey,
     pub terminal_integration: bool,
     pub terminal_height: usize,
     pub terminal_shell: String,
@@ -108,6 +111,7 @@ impl Default for Config {
             lint: true,
             lint_tools: [true, true, true, true, false, true],
             lint_local: false,
+            terminal_key: TerminalKey::default(),
             terminal_integration: true,
             terminal_height: 30,
             terminal_shell: String::new(),
@@ -243,6 +247,7 @@ impl Config {
                 self.lint_tools[*tool as usize] = boolean()?
             }
             "terminal-integration" => self.terminal_integration = boolean()?,
+            "terminal-key" => self.terminal_key = TerminalKey::parse(raw).ok_or_else(err)?,
             "terminal-shell" if !raw.contains(char::is_control) => {
                 self.terminal_shell = raw.to_owned()
             }

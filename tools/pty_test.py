@@ -194,6 +194,40 @@ else:
         self.assertIn(b"48;2;13;16;33m",self.s.received)
         self.exit()
 
+    def test_configured_panel_key_survives_settings_and_drives_a_real_shell(self):
+        cfg = self.home / ".config/cmedit-rs/config"
+        cfg.parent.mkdir(parents=True)
+        cfg.write_text("terminal-key = Shift+F5 # mine\nterminal-shell = /bin/sh\n"
+                       "terminal-height = 37%\nterminal-integration = off\n"
+                       "terminal-scrollback = 7601\nterminal-notify-after = 47\n")
+        env = {"SHELL": "/bin/sh", "ENV": "", "BASH_ENV": "", "PS1": "shell-prompt$ "}
+        self.s = s = Session(str(self.home), [str(self.file)], rows=30, cols=105, extra_env=env)
+        self.addCleanup(s.close)
+        self.expect("Quit")
+        toggle = b"\x1b[15;2~"
+        settings = b"\x1b[44;5u"
+        self.send(toggle, "S+F5 Editor")
+        self.expect("shell-prompt$")
+        self.send(b"printf completed-%s check\r", "completed-check")
+        self.send(toggle, "S+F5 Terminal")
+        self.send(settings + END, "Notify after")
+        self.expect("custom")
+        self.send(SAVE, "Settings saved")
+        for setting in ("terminal-key = shift+f5 # mine", "terminal-shell = /bin/sh",
+                        "terminal-height = 37%", "terminal-scrollback = 7601", "terminal-notify-after = 47"):
+            self.assertIn(setting, cfg.read_text())
+        # Change to Alt+` and confirm the header and the running shell
+        # switch together. No new shell is launched.
+        self.send(settings + END + UP + b"\x1b[1;3B" + HOME + DOWN + ENTER + SAVE, "A+` Terminal")
+        self.send(b"\x1b`", "A+` Editor")
+        self.expect("completed-check")
+        self.send(b"exit\r", "[exited 0]")
+        self.send(b"\x04")
+        self.assertTrue(s.until(lambda: not s.screen.has("exited 0"), 2))
+        self.send(b"document" + SAVE, "Saved")
+        self.exit()
+        self.assertEqual(self.file.read_text(), "document\n")
+
     def test_auto_theme_reply(self):
         s=self.start()
         self.assertIn(b"\x1b]11;?",s.received)

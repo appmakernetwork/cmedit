@@ -38,7 +38,7 @@ pub(super) fn draw(e: &Editor, l: Layout, s: &mut Screen) {
     let mut left = 0;
     let mut right = l.cols;
     s.fill(y, 0, l.cols, ' ', Style::Menu);
-    for (x, label, action) in p.header(l.cols) {
+    for (x, label, action) in p.header(l.cols, e.config.terminal_key) {
         let style = match action {
             Action::Select(i) => {
                 left = left.max(x + width::cells(&label));

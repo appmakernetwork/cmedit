@@ -65,6 +65,7 @@ fn draw_base(e: &Editor, s: &mut Screen, cache: &mut Highlight) {
             &format!(" {spinner} Loading {name}…"),
             Style::Status,
         );
+        terminal::draw(e, l, s);
         return;
     }
     if let Some(selected) = e.terminal.activity {

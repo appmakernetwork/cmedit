@@ -297,3 +297,190 @@ fn silent_and_native_displays_do_not_advertise_child_graphics() {
         assert!(t.vt.pictures(0).is_empty());
     }
 }
+
+#[test]
+fn custom_toggle_menu_header_and_keyboard_protocol_agree() {
+    let mut cfg = Config::default();
+    cfg.set("terminal-key", "shift+F5").unwrap();
+    let mut e = Editor::new(30, 100, cfg);
+    let toggle = e.config.terminal_key.key();
+    assert!(
+        e.menu_items(0)
+            .iter()
+            .any(|i| i.hint == "Shift+F5" && i.action == menu::Action::Terminal(Action::Open))
+    );
+    assert_eq!(
+        e.update(toggle.clone()),
+        vec![Effect::Terminal(Request::Spawn(1))]
+    );
+    assert!(e.menu_items(6).iter().any(|i| i.hint == "Shift+F5"));
+    assert!(e.menu_items(3).iter().any(|i| i.hint == "Shift+F5"));
+    assert!(action(&mut e, Action::Open).is_empty());
+    assert!(e.terminal.focused && e.terminal.tabs.len() == 1);
+    assert_eq!(
+        e.update(Key::Ctrl(' ')),
+        [Effect::Terminal(Request::Write(1, vec![0]))]
+    );
+    e.update(toggle);
+    let header = e.terminal.header(e.cols, e.config.terminal_key);
+    let (x, label, _) = header
+        .iter()
+        .find(|(_, _, a)| *a == Action::Toggle)
+        .unwrap();
+    assert!(label.contains("S+F5 Terminal"));
+    e.update(mouse(*x, e.layout().terminal_top, true, false));
+    assert!(e.terminal.focused);
+    e.config.set("terminal-key", "ctrl+`").unwrap();
+    e.update(Key::Ctrl(' '));
+    assert!(!e.terminal.focused);
+    e.update(TOGGLE);
+    e.update(Key::Reply("[?1u".into()));
+    assert_eq!(
+        e.update(Key::Ctrl(' ')),
+        [Effect::Terminal(Request::Write(1, vec![0]))]
+    );
+    assert!(e.terminal.focused);
+    e.update(TOGGLE);
+    e.config.set("terminal-key", "ctrl+n").unwrap();
+    e.action(menu::Action::Key(Key::Ctrl('n')));
+    assert_eq!(e.docs.len(), 2);
+    assert!(!e.terminal.focused);
+    e.update(Key::Ctrl('n'));
+    assert!(e.terminal.focused);
+}
+
+#[test]
+fn report_focus_once_across_tab_switches_popups_and_clicks() {
+    let mut e = editor();
+    let report = |id, on| {
+        Effect::Terminal(Request::Write(
+            id,
+            if on { b"\x1b[I" } else { b"\x1b[O" }.to_vec(),
+        ))
+    };
+    e.terminal.tab_mut().unwrap().feed(b"\x1b[?1004h");
+    assert_eq!(
+        e.update(Key::Function(10, Mods::default())),
+        [report(1, false)]
+    );
+    assert!(e.update(Key::Focus(true)).is_empty());
+    assert_eq!(e.update(Key::Esc), [report(1, true)]);
+    assert_eq!(
+        e.update(NEW),
+        [Effect::Terminal(Request::Spawn(2)), report(1, false)]
+    );
+    e.terminal.tab_mut().unwrap().feed(b"\x1b[?1004h");
+    let ctrl = Mods {
+        ctrl: true,
+        ..Default::default()
+    };
+    assert_eq!(
+        e.update(Key::Nav(Nav::PageUp, ctrl)),
+        [report(2, false), report(1, true)]
+    );
+    assert!(action(&mut e, Action::Select(0)).is_empty());
+    assert_eq!(e.update(mouse(4, 2, true, false)), [report(1, false)]);
+    e.update(mouse(4, 2, false, false));
+    let row = e.layout().terminal_top + 1;
+    assert_eq!(e.update(mouse(5, row, true, false)), [report(1, true)]);
+}
+
+#[test]
+fn shell_keeps_its_keys_while_the_document_is_busy() {
+    for loading in [true, false] {
+        let mut e = editor();
+        let row = e.layout().terminal_top + 1;
+        e.terminal.tab_mut().unwrap().feed(b"live prompt");
+        e.loading = loading.then(|| ("reader.pdf".into(), 0));
+        e.picture_busy = !loading;
+        let mut screen = Screen::default();
+        render::draw(&e, &mut screen);
+        assert_eq!(
+            screen.cells[row * 100..row * 100 + 11]
+                .iter()
+                .map(|c| c.ch)
+                .collect::<String>(),
+            "live prompt"
+        );
+        for (key, b) in [(Key::Char('a'), b'a'), (Key::Ctrl('c'), 3), (Key::Esc, 27)] {
+            assert_eq!(
+                e.update(key),
+                [Effect::Terminal(Request::Write(1, vec![b]))]
+            );
+        }
+        for key in [
+            Key::Function(10, Mods::default()),
+            Key::Function(
+                9,
+                Mods {
+                    shift: true,
+                    ..Default::default()
+                },
+            ),
+            NEW,
+            mouse(98, row - 1, true, false),
+        ] {
+            assert!(e.update(key).is_empty());
+            assert!(e.menu.is_none() && e.dialog.is_none() && e.terminal.activity.is_none());
+            assert_eq!(e.terminal.tabs.len(), 1);
+        }
+        e.update(TOGGLE);
+        e.update(Key::Char('x'));
+        assert_eq!(e.doc().buffer.line(0), "");
+        e.update(mouse(2, row, true, false));
+        assert!(e.terminal.focused);
+        e.update(TOGGLE);
+        assert!(matches!(&e.update(Key::Esc)[..],[Effect::CancelLoad] if loading) || !loading);
+        if !loading {
+            assert!(matches!(&e.update(Key::Esc)[..], [Effect::CancelPicture]));
+        }
+    }
+}
+
+#[test]
+fn saving_other_preferences_preserves_custom_values_and_cancel_restores_panel_height() {
+    use cmedit_rs::settings::{ROWS, rewrite};
+    let mut cfg = Config::default();
+    let text = "terminal-key = F4 # mine\nterminal-shell = /opt/TestShell\nterminal-scrollback = 7601\nterminal-height = 37%\nterminal-notify-after = 47\n";
+    assert!(cfg.apply(text).is_empty());
+    let mut e = Editor::new(40, 110, cfg.clone());
+    let toggle = cfg.terminal_key.key();
+    e.update(toggle.clone());
+    e.update(toggle);
+    e.terminal.height = Some(16);
+    e.resize(40, 110);
+    e.update(Key::Ctrl(','));
+    let index = |key| ROWS.iter().position(|r| r.key == key).unwrap();
+    for key in [
+        "terminal-key",
+        "terminal-shell",
+        "terminal-scrollback",
+        "terminal-height",
+        "terminal-notify-after",
+    ] {
+        e.settings.as_mut().unwrap().selected = index(key);
+        e.update(Key::Nav(
+            Nav::Down,
+            Mods {
+                alt: true,
+                ..Default::default()
+            },
+        ));
+        e.update(Key::Enter);
+        assert_eq!(e.config, cfg);
+    }
+    e.settings.as_mut().unwrap().selected = index("terminal-height");
+    e.update(Key::Nav(Nav::Right, Mods::default()));
+    assert_eq!(e.config.terminal_height, 50);
+    assert_eq!(e.terminal.height, None);
+    assert_eq!(e.terminal.tab().unwrap().vt.rows(), 18);
+    e.update(Key::Esc);
+    assert_eq!(e.terminal.height, Some(16));
+    assert_eq!(e.terminal.tab().unwrap().vt.rows(), 15);
+    assert_eq!(e.config, cfg);
+    let s = rewrite(text, &cfg);
+    let mut again = Config::default();
+    assert!(again.apply(&s).is_empty());
+    assert_eq!(again, cfg);
+    assert!(s.contains("terminal-key = f4 # mine\n"));
+}

@@ -2,10 +2,11 @@
 //! display. File-related settings are staged until Save, so previewing a
 //! change to recovery never unlinks an active journal.
 use crate::{
-    config::Config,
+    config::{Config, TerminalKey},
     dialog::Rect,
     input::{Button, Key, Nav},
 };
+use std::borrow::Cow;
 
 pub struct Row {
     pub key: &'static str,
@@ -18,6 +19,18 @@ impl Row {
     pub fn current(&self, cfg: &Config) -> usize {
         (self.index)(cfg).min(self.choices.len() - 1)
     }
+    /// Labels can show a nearby preset or "custom". Saving another row
+    /// must leave the exact configured value intact.
+    fn persisted<'a>(&self, cfg: &'a Config) -> Cow<'a, str> {
+        match self.key {
+            "terminal-shell" => cfg.terminal_shell.as_str().into(),
+            "terminal-key" => cfg.terminal_key.spelling().into(),
+            "terminal-height" => format!("{}%", cfg.terminal_height).into(),
+            "terminal-scrollback" => cfg.terminal_scrollback.to_string().into(),
+            "terminal-notify-after" => cfg.terminal_notify_after.to_string().into(),
+            _ => self.value(cfg).into(),
+        }
+    }
     pub fn value<'a>(&self, cfg: &'a Config) -> &'a str {
         if self.key == "text-font" {
             &cfg.text_font
@@ -26,6 +39,23 @@ impl Row {
         }
     }
 }
+const HEIGHTS: [usize; 5] = [20, 25, 30, 40, 50];
+const HISTORY: [usize; 5] = [1000, 5000, 10000, 50000, 100000];
+const NOTIFY: [usize; 6] = [0, 5, 10, 30, 60, 300];
+const KEYS: [TerminalKey; 3] = [
+    TerminalKey::Ctrl('`'),
+    TerminalKey::Alt('`'),
+    TerminalKey::Ctrl('\\'),
+];
+const SHELLS: [&str; 5] = ["", "bash", "zsh", "fish", "sh"];
+fn nearest(values: &[usize], target: usize) -> usize {
+    values
+        .iter()
+        .enumerate()
+        .min_by_key(|(_, v)| v.abs_diff(target))
+        .map_or(0, |(i, _)| i)
+}
+
 const BOOL: &[&str] = &["off", "on"];
 pub const THEMES: &[&str] = &[
     "auto",
@@ -166,12 +196,6 @@ pub const ROWS: &[Row] = &[
         "Folder View",
         "Show a file grid on terminals that support pixel images.",
         folder_view
-    ),
-    toggle!(
-        "terminal-integration",
-        "Shell integration",
-        "Show command marks and exit status in new Bash, Zsh and fish terminals.",
-        terminal_integration
     ),
     toggle!(
         "lint",
@@ -317,6 +341,56 @@ pub const ROWS: &[Row] = &[
         choices: &["zoom", "select"],
         index: |c| usize::from(c.page_select),
     },
+    Row {
+        key: "terminal-shell",
+        label: "Shell",
+        help: "Program for new terminals. Set a custom path in the config.",
+        choices: &["$SHELL", "bash", "zsh", "fish", "sh", "custom"],
+        index: |c| {
+            SHELLS
+                .iter()
+                .position(|&s| s == c.terminal_shell)
+                .unwrap_or(SHELLS.len())
+        },
+    },
+    Row {
+        key: "terminal-height",
+        label: "Panel height",
+        help: "Panel share of the window until you drag its top edge.",
+        choices: &["20%", "25%", "30%", "40%", "50%"],
+        index: |c| nearest(&HEIGHTS, c.terminal_height),
+    },
+    Row {
+        key: "terminal-scrollback",
+        label: "Scrollback lines",
+        help: "Lines kept above the grid in each new terminal.",
+        choices: &["1000", "5000", "10000", "50000", "100000"],
+        index: |c| nearest(&HISTORY, c.terminal_scrollback),
+    },
+    toggle!(
+        "terminal-integration",
+        "Shell integration",
+        "Show command marks and exit status in new Bash, Zsh and fish terminals.",
+        terminal_integration
+    ),
+    Row {
+        key: "terminal-key",
+        label: "Terminal key",
+        help: "Move between the editor and shell. Set custom keys in config.",
+        choices: &["Ctrl+`", "Alt+`", "Ctrl+\\", "custom"],
+        index: |c| {
+            KEYS.iter()
+                .position(|&k| k == c.terminal_key)
+                .unwrap_or(KEYS.len())
+        },
+    },
+    Row {
+        key: "terminal-notify-after",
+        label: "Notify after",
+        help: "Report commands that finish while the terminal is out of sight.",
+        choices: &["off", "5 s", "10 s", "30 s", "1 min", "5 min"],
+        index: |c| nearest(&NOTIFY, c.terminal_notify_after),
+    },
 ];
 
 /// Preserve comment text, blank lines, spacing, unknown keys and line endings.
@@ -338,7 +412,7 @@ pub fn rewrite(text: &str, cfg: &Config) -> String {
             let start = before.len() - value.trim_start().len();
             let end = before.trim_end().len().max(start);
             out.push_str(&line[..start]);
-            out.push_str(ROWS[i].value(cfg));
+            out.push_str(&ROWS[i].persisted(cfg));
             out.push_str(&line[end..]);
         } else {
             out.push_str(line)
@@ -347,11 +421,21 @@ pub fn rewrite(text: &str, cfg: &Config) -> String {
     if !out.is_empty() && !out.ends_with('\n') {
         out.push_str(eol)
     }
+    let defaults = Config::default();
+    let mut separate = !out.trim().is_empty()
+        && out
+            .lines()
+            .next_back()
+            .is_some_and(|line| !line.trim().is_empty());
     for (row, seen) in ROWS.iter().zip(seen) {
-        if !seen {
+        if !seen && row.persisted(cfg) != row.persisted(&defaults) {
+            if separate {
+                out.push_str(eol);
+                separate = false;
+            }
             out.push_str(row.key);
             out.push_str(" = ");
-            out.push_str(row.value(cfg));
+            out.push_str(&row.persisted(cfg));
             out.push_str(eol)
         }
     }
@@ -360,6 +444,7 @@ pub fn rewrite(text: &str, cfg: &Config) -> String {
 
 pub struct Settings {
     pub original: Config,
+    pub panel_height: Option<usize>,
     pub draft: Config,
     pub selected: usize,
     pub button: Option<usize>,
@@ -382,6 +467,7 @@ impl Settings {
     pub fn new(cfg: &Config) -> Self {
         Self {
             original: cfg.clone(),
+            panel_height: None,
             draft: cfg.clone(),
             selected: 0,
             button: None,
@@ -415,7 +501,31 @@ impl Settings {
     }
     fn choose(&mut self, i: usize) {
         let r = &ROWS[self.selected];
-        let _ = self.draft.set(r.key, r.choices[i]);
+        if r.key.starts_with("terminal-") && r.current(&self.draft) == i {
+            return;
+        }
+        match r.key {
+            "terminal-shell" => {
+                if let Some(&shell) = SHELLS.get(i) {
+                    self.draft.terminal_shell = shell.into()
+                } else if r.current(&self.original) == i {
+                    self.draft.terminal_shell = self.original.terminal_shell.clone();
+                }
+            }
+            "terminal-key" => {
+                if let Some(&key) = KEYS.get(i) {
+                    self.draft.terminal_key = key
+                } else if r.current(&self.original) == i {
+                    self.draft.terminal_key = self.original.terminal_key;
+                }
+            }
+            "terminal-height" => self.draft.terminal_height = HEIGHTS[i],
+            "terminal-scrollback" => self.draft.terminal_scrollback = HISTORY[i],
+            "terminal-notify-after" => self.draft.terminal_notify_after = NOTIFY[i],
+            _ => {
+                let _ = self.draft.set(r.key, r.choices[i]);
+            }
+        }
         self.error.clear()
     }
     pub fn update(&mut self, key: Key, rows: usize, cols: usize) -> Decision {
@@ -529,11 +639,17 @@ mod tests {
     use super::*;
     #[test]
     fn every_choice_round_trips() {
-        for r in ROWS {
-            for value in r.choices {
-                let mut c = Config::default();
-                c.set(r.key, value).unwrap();
-                assert_eq!(r.value(&c), *value);
+        for (row, r) in ROWS.iter().enumerate() {
+            for (i, value) in r.choices.iter().enumerate() {
+                let mut settings = Settings::new(&Config::default());
+                settings.selected = row;
+                settings.choose(i);
+                let c = settings.draft;
+                if *value == "custom" {
+                    assert_eq!(c, Config::default());
+                } else {
+                    assert_eq!(r.value(&c), *value);
+                }
                 let mut d = Config::default();
                 let s = rewrite("", &c);
                 assert!(d.apply(&s).is_empty());
@@ -541,6 +657,20 @@ mod tests {
                 assert_eq!(rewrite(&s, &d), s);
             }
         }
+    }
+    #[test]
+    fn only_non_default_preferences_are_appended() {
+        let mut cfg = Config::default();
+        assert_eq!(rewrite("", &cfg), "");
+        cfg.terminal_notify_after = 30;
+        let expected = "# Personal settings\r\n\r\nterminal-notify-after = 30\r\n";
+        assert_eq!(rewrite("# Personal settings\r\n", &cfg), expected);
+        assert_eq!(rewrite(expected, &cfg), expected);
+        cfg.terminal_notify_after = 10;
+        assert_eq!(
+            rewrite(expected, &cfg),
+            "# Personal settings\r\n\r\nterminal-notify-after = 10\r\n"
+        );
     }
     #[test]
     fn preserve_surroundings() {

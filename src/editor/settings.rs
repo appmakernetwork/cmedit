@@ -8,7 +8,9 @@ use crate::{
 impl Editor {
     pub(super) fn settings_key(&mut self, key: Key) -> Vec<Effect> {
         let Some(mut settings) = self.settings.take() else {
-            self.settings = Some(Settings::new(&self.config));
+            let mut page = Settings::new(&self.config);
+            page.panel_height = self.terminal.height;
+            self.settings = Some(page);
             return vec![];
         };
         match settings.update(key, self.rows, self.cols) {
@@ -16,7 +18,11 @@ impl Editor {
                 self.settings = Some(settings);
                 return vec![Effect::SaveSettings];
             }
-            Decision::Cancel => self.apply_view(settings.original),
+            Decision::Cancel => {
+                self.apply_view(settings.original);
+                self.terminal.height = settings.panel_height;
+                self.layout_terminal();
+            }
             Decision::Preview => {
                 let mut live = settings.draft.clone();
                 live.journal = settings.original.journal;
@@ -54,7 +60,12 @@ impl Editor {
         if self.config.folder_follow != cfg.folder_follow {
             self.follow_override = None;
         }
+        let resize_terminal = self.config.terminal_height != cfg.terminal_height;
         self.config = cfg;
+        if resize_terminal {
+            self.terminal.height = None;
+            self.layout_terminal();
+        }
         if reflow {
             self.prose_cache.clear();
             self.prose_column = None;

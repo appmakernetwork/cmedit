@@ -30,13 +30,57 @@ impl Editor {
     pub(super) fn layout_terminal(&mut self) {
         if self.terminal.visible {
             let h = self.terminal.rows(self.rows, self.config.terminal_height);
-            self.terminal
-                .resize(h, self.cols, self.caps, self.config.terminal_scrollback);
+            self.terminal.resize(h, self.cols, self.caps);
         }
         self.ensure_visible()
     }
+    fn child_has_keys(&self) -> bool {
+        self.terminal.focused
+            && self.terminal.visible
+            && self.menu.is_none()
+            && self.dialog.is_none()
+            && self.picker.is_none()
+            && self.settings.is_none()
+            && self.completion.is_none()
+            && self.explorer.modal.is_none()
+    }
+
+    /// Track the tab that actually has the keyboard across popups, header
+    /// clicks and asynchronous tab changes. A child may opt into focus
+    /// reports after it started, so track the id even while ?1004 is off.
+    pub(crate) fn sync_terminal_focus(&mut self, effects: &mut Vec<Effect>) {
+        if self.terminal.tabs.is_empty() {
+            self.terminal.focus_sent = None;
+            return;
+        }
+        let next = if self.child_has_keys() {
+            self.terminal
+                .tab()
+                .filter(|t| t.exit.is_none())
+                .map(|t| t.id)
+        } else {
+            None
+        };
+        let old = self.terminal.focus_sent;
+        if old == next {
+            return;
+        }
+        self.terminal.focus_sent = next;
+        for (id, wire) in [(old, b"\x1b[O"), (next, b"\x1b[I")] {
+            if let Some(id) = id
+                && self
+                    .terminal
+                    .tabs
+                    .iter()
+                    .any(|t| t.id == id && t.exit.is_none() && t.vt.modes.focus)
+            {
+                effects.push(Effect::Terminal(Request::Write(id, wire.to_vec())));
+            }
+        }
+    }
+
     pub(super) fn child_focus(&self, on: bool) -> Vec<Effect> {
-        if self.terminal.focused
+        if self.child_has_keys()
             && let Some(t) = self.terminal.tab()
             && t.vt.modes.focus
             && t.exit.is_none()
@@ -77,7 +121,7 @@ impl Editor {
                 } else {
                     "Focus &Terminal"
                 },
-                "Ctrl+`",
+                &self.config.terminal_key.label(false),
                 Toggle,
             );
             if t.selection.is_some() {
@@ -128,7 +172,15 @@ impl Editor {
         }
         add("Terminal &Activity", "Shift+F9", Activity);
         if self.terminal.tabs.len() < MAX_TABS {
-            add("&New Terminal", "Ctrl+Shift+`", New)
+            add(
+                "&New Terminal",
+                if self.caps.extended_keys {
+                    "Ctrl+Shift+`"
+                } else {
+                    ""
+                },
+                New,
+            )
         }
         if self.terminal.visible {
             add(
@@ -157,14 +209,11 @@ impl Editor {
         p.drag = Drag::None;
         match a {
             Toggle if p.focused => {
-                let effects = self.child_focus(false);
                 self.terminal.focused = false;
-                return effects;
             }
-            Toggle if !p.tabs.is_empty() => {
+            Toggle | Open if !p.tabs.is_empty() => {
                 self.focus_terminal();
                 self.layout_terminal();
-                return self.child_focus(true);
             }
             Errors => return vec![Effect::ScanErrors],
             Send => {
@@ -182,7 +231,7 @@ impl Editor {
                     }
                 }
             }
-            New | Toggle => {
+            New | Toggle | Open => {
                 if p.tabs.len() >= MAX_TABS {
                     self.status = "Maximum of nine terminals".into();
                     return vec![];
@@ -208,23 +257,18 @@ impl Editor {
                 return request(Request::Spawn(id));
             }
             Hide => {
-                let effects = self.child_focus(false);
                 self.terminal.visible = false;
                 self.terminal.focused = false;
                 self.layout_terminal();
-                return effects;
             }
             Maximize => {
                 p.maximized = !p.maximized;
                 self.layout_terminal()
             }
             Select(i) if i < p.tabs.len() => {
-                let mut effects = self.child_focus(false);
                 self.terminal.active = i;
                 self.focus_terminal();
                 self.layout_terminal();
-                effects.extend(self.child_focus(true));
-                return effects;
             }
             _ => {
                 let Some(t) = p.tab_mut() else { return vec![] };
@@ -269,8 +313,7 @@ impl Editor {
                         return vec![Effect::Paste];
                     }
                     Clear => {
-                        t.vt.set_limit(0);
-                        t.vt.set_limit(self.config.terminal_scrollback);
+                        t.vt.clear_scrollback();
                         t.offset = 0;
                         t.selection = None
                     }
@@ -379,15 +422,81 @@ impl Editor {
         }
     }
 
+    fn is_terminal_toggle(&self, key: &Key) -> bool {
+        self.config
+            .terminal_key
+            .matches(key, self.terminal.visible, self.caps.extended_keys)
+    }
+    /// A background load or picture write blocks document changes. The
+    /// shell stays usable, but may not open a document, popup or another job.
+    pub(super) fn held_terminal(&mut self, key: &Key) -> Option<Vec<Effect>> {
+        if self.menu.is_some()
+            || self.dialog.is_some()
+            || self.picker.is_some()
+            || self.settings.is_some()
+            || self.explorer.modal.is_some()
+        {
+            return None;
+        }
+        if self.is_terminal_toggle(key) {
+            return Some(self.terminal_action(Action::Toggle));
+        }
+        if let Key::Mouse(m) = key {
+            if !self.terminal.visible {
+                return None;
+            }
+            if !matches!(self.terminal.drag, Drag::None) {
+                return self.terminal_mouse(*m);
+            }
+            let top = self.layout().terminal_top;
+            if m.y <= top
+                || m.y >= self.rows.saturating_sub(2)
+                || self
+                    .doc()
+                    .picture
+                    .as_ref()
+                    .is_some_and(|p| p.dragging || p.panel.drag.is_some())
+            {
+                return None;
+            }
+            if m.pressed
+                && !m.drag
+                && (m.mods.ctrl && m.button == Button::Left
+                    || matches!(m.button, Button::Middle | Button::Right)
+                        && self
+                            .terminal
+                            .tab()
+                            .is_none_or(|t| t.vt.modes.mouse == 0 || m.mods.shift || t.offset > 0))
+            {
+                return Some(vec![]);
+            }
+            return self.terminal_mouse(*m);
+        }
+        if !self.child_has_keys() {
+            return None;
+        }
+        match key {
+            Key::CtrlShift('`') => Some(vec![]),
+            Key::Function(9, m) if m.shift => Some(vec![]),
+            Key::Function(10, m)
+                if m.shift || self.terminal.tab().is_none_or(|t| !t.vt.alternate()) =>
+            {
+                Some(vec![])
+            }
+            _ => self.terminal_key(key),
+        }
+    }
     pub(super) fn terminal_key(&mut self, key: &Key) -> Option<Vec<Effect>> {
         use Action::*;
         match key {
-            Key::Ctrl('`') => return Some(self.terminal_action(Toggle)),
-            Key::Ctrl(' ') if self.terminal.visible => return Some(self.terminal_action(Toggle)),
+            k if self.is_terminal_toggle(k) => return Some(self.terminal_action(Toggle)),
             Key::CtrlShift('`') => return Some(self.terminal_action(New)),
             Key::Mouse(m) => return self.terminal_mouse(*m),
             Key::Function(9, m)
-                if (m.shift || !self.terminal.focused) && self.terminal.tab().is_some() =>
+                if !m.ctrl
+                    && !m.alt
+                    && (m.shift || !self.terminal.focused)
+                    && self.terminal.tab().is_some() =>
             {
                 return Some(self.terminal_action(Activity));
             }
@@ -551,7 +660,7 @@ impl Editor {
                     }
                     Button::Left => {
                         if let Some((_, _, a)) = p
-                            .header(self.cols)
+                            .header(self.cols, self.config.terminal_key)
                             .into_iter()
                             .find(|(x, s, _)| (*x..*x + width::cells(s)).contains(&m.x))
                         {
