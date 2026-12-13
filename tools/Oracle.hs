@@ -18,6 +18,7 @@ import qualified Cmedit.Geom as Geo
 import qualified Data.Array.Unboxed as UA
 import qualified Data.Map.Strict as Map
 import qualified Cmedit.Lint as L
+import qualified Cmedit.Regex as Rx
 import qualified Cmedit.Link as Link
 import qualified Cmedit.TermCouple as K
 import qualified Cmedit.VtScreen as V
@@ -68,6 +69,7 @@ main = do
     ["table"] -> void (foldM tableStep initial (lines input))
     ["csv"] -> mapM_ (putStrLn . csv) (lines input)
     ["links"] -> mapM_ (putStrLn . linkRecords) (lines input)
+    ["regex"] -> mapM_ (putStrLn . regexTrace) (lines input)
     ["lint"] -> mapM_ (putStrLn . lint) (lines input)
     ["vt"] -> mapM_ (putStrLn . terminal False) (lines input)
     ["vtgfx"] -> mapM_ (putStrLn . terminal True) (lines input)
@@ -215,3 +217,20 @@ retouch wire = case map read (words wire) of
       Right out -> show $ BS.foldl' (\a n -> (a `xor` fromIntegral n) * 1099511628211)
           (14695981039346656037 :: Word64) (BS.pack (UA.elems (I.imgPix out)))
   _ -> error "bad retouch trace"
+
+-- Compare leftmost priority, capture substitution, empty matches and
+-- offsets in Unicode scalar values. A negative number separates fields.
+regexTrace :: String -> String
+regexTrace wire = case map read (words wire) of
+  flag:payload ->
+    let (pattern0,rest) = break (<0) payload
+        (template,rest') = break (<0) (drop 1 rest)
+        value = T.pack . map chr
+        source = value (drop 1 rest')
+    in case Rx.compile (flag == 0) (value pattern0) of
+      Left _ -> "invalid"
+      Right re ->
+        let matches = intercalate ";" [ show a ++ "," ++ show b | (a,b) <- Rx.lineMatches re source ]
+            (n,result) = Rx.replaceLine re (value template) source
+        in matches ++ "|" ++ show n ++ "|" ++ intercalate "," (map (show . ord) (T.unpack result))
+  _ -> error "missing regex flags"

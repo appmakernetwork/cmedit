@@ -75,9 +75,7 @@ fn class(c: char) -> u8 {
         2
     }
 }
-pub fn is_word(c: char) -> bool {
-    c == '_' || c.is_alphanumeric()
-}
+pub use crate::characters::is_word;
 
 #[derive(Default)]
 pub(crate) struct Builder(rope::Builder);

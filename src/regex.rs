@@ -1,7 +1,10 @@
 //! Small line-oriented Thompson NFA. Ordered threads give capture and
 //! greedy/lazy precedence. Every program counter is visited at most once per
 //! input position in a search, including nested repetitions of empty groups.
-use crate::buffer::is_word;
+use crate::{
+    buffer::is_word,
+    characters::{lower, upper},
+};
 use std::sync::Arc;
 const MAX_INST: usize = 20_000;
 const MAX_LINE: usize = 1_000_000;
@@ -10,30 +13,28 @@ type Result<T> = std::result::Result<T, &'static str>;
 #[derive(Clone, Debug)]
 enum Atom {
     Any,
+    Literal(char),
     Range(char, char),
     Escape(char),
     Class(bool, Arc<[Atom]>),
 }
 impl Atom {
-    fn literal(c: char) -> Self {
-        Self::Range(c, c)
-    }
     fn test(&self, c: char, case: bool) -> bool {
-        let norm = |ch: char| {
-            if case {
-                ch
-            } else {
-                ch.to_lowercase().next().unwrap()
-            }
-        };
+        let norm = |ch| if case { ch } else { lower(ch) };
         match self {
             Self::Any => true,
-            Self::Range(a, b) => (norm(*a)..=norm(*b)).contains(&norm(c)),
+            Self::Literal(ch) => norm(*ch) == norm(c),
+            // The original endpoints stay in place. Lowering both would
+            // accidentally accept '_' in [0-Z] and exclude it from [A-z].
+            Self::Range(a, b) => {
+                let contains = |x| (*a..=*b).contains(&x);
+                contains(c) || !case && (contains(lower(c)) || contains(upper(c)))
+            }
             Self::Escape(k) => match k {
                 'd' => c.is_ascii_digit(),
                 'D' => !c.is_ascii_digit(),
-                's' => c.is_whitespace(),
-                'S' => !c.is_whitespace(),
+                's' => crate::width::break_space(c),
+                'S' => !crate::width::break_space(c),
                 'w' => is_word(c),
                 'W' => !is_word(c),
                 _ => false,
@@ -94,38 +95,28 @@ impl Parser {
         let c = self.pop()?;
         Ok(match c {
             'w' | 'W' | 's' | 'S' | 'd' | 'D' => Atom::Escape(c),
-            'n' => Atom::literal('\n'),
-            't' => Atom::literal('\t'),
-            'r' => Atom::literal('\r'),
-            _ => Atom::literal(c),
+            'n' => Atom::Literal('\n'),
+            't' => Atom::Literal('\t'),
+            'r' => Atom::Literal('\r'),
+            _ => Atom::Literal(c),
         })
-    }
-    fn class_item(&mut self) -> Result<Atom> {
-        if self.eat('\\') {
-            self.escape()
-        } else {
-            Ok(Atom::literal(self.pop()?))
-        }
     }
     fn class(&mut self) -> Result<Expr> {
         let neg = self.eat('^');
         let mut items = vec![];
-        while !self.eat(']') {
-            let x = self.class_item()?;
-            if self.peek() == Some('-') && self.s.get(self.i + 1) != Some(&']') {
+        // A leading ']' is literal, including immediately after '^'.
+        while items.is_empty() || !self.eat(']') {
+            let a = self.pop().map_err(|_| "Unterminated character class")?;
+            if a == '\\' {
+                items.push(self.escape()?);
+            } else if self.peek() == Some('-') && self.s.get(self.i + 1).is_some_and(|&c| c != ']')
+            {
                 self.i += 1;
-                match (x, self.class_item()?) {
-                    (Atom::Range(a, _), Atom::Range(b, _)) if a <= b => {
-                        items.push(Atom::Range(a, b))
-                    }
-                    _ => return Err("Invalid class range"),
-                }
+                let b = self.pop()?;
+                items.push(Atom::Range(a.min(b), a.max(b)));
             } else {
-                items.push(x)
+                items.push(Atom::Literal(a));
             }
-        }
-        if items.is_empty() {
-            return Err("Empty character class");
         }
         Ok(Expr::Match(Atom::Class(neg, items.into())))
     }
@@ -158,7 +149,7 @@ impl Parser {
             '\\' if self.eat('B') => Expr::Check(Assert::Boundary(false)),
             '\\' => Expr::Match(self.escape()?),
             '*' | '+' | '?' => return Err("Unexpected quantifier"),
-            c => Expr::Match(Atom::literal(c)),
+            c => Expr::Match(Atom::Literal(c)),
         })
     }
     fn quant(&mut self, body: Expr) -> Result<Expr> {
@@ -175,7 +166,8 @@ impl Parser {
             } else {
                 (n.ok_or("Missing repetition count")?, n)
             };
-            if !self.eat('}') || range.1.is_some_and(|m| m < range.0) {
+            // A smaller upper bound leaves just the mandatory copies.
+            if !self.eat('}') {
                 return Err("Invalid repetition");
             }
             range
@@ -222,7 +214,8 @@ struct Compiler {
 }
 impl Compiler {
     fn push(&mut self, op: Inst) -> Result<usize> {
-        if self.code.len() >= MAX_INST {
+        // The accepting instruction is separate from the pattern budget.
+        if self.code.len() > MAX_INST {
             return Err("Pattern too large");
         }
         self.code.push(op);
@@ -286,9 +279,9 @@ impl Compiler {
 }
 
 #[derive(Clone, Copy)]
-struct Thread {
+struct Thread<const N: usize> {
     pc: usize,
-    slots: [u32; 20],
+    slots: [u32; N],
 }
 
 #[derive(Debug)]
@@ -325,72 +318,116 @@ impl Regex {
     }
     /// A match is provisional until all higher-priority threads die. Lower
     /// priority alternatives, including later start positions, can be dropped.
-    fn scan(&self, s: &[char], mut visit: impl FnMut([u32; 20]) -> bool) {
+    /// Search-only threads need just the start and end slots. Only a
+    /// replacement needs the nine captured groups. ASCII byte offsets are
+    /// already character offsets, so those lines are borrowed directly.
+    fn scan<const N: usize, C: Copy + Into<char>>(
+        &self,
+        s: &[C],
+        stop: &dyn Fn() -> bool,
+        mut visit: impl FnMut([u32; N]) -> bool,
+    ) {
         if s.len() > MAX_LINE {
             return;
         }
-        let mut todo = Vec::<Thread>::new();
-        let mut next = Vec::<Thread>::new();
+        let mut todo = Vec::<Thread<N>>::new();
+        let mut next = Vec::<Thread<N>>::new();
         let mut seen = vec![0u64; self.code.len()];
-        let mut generation = 0;
+        let mut generation = 0u64;
+        // Only skip input when the first consuming instruction is a
+        // required literal and no earlier thread is still active.
+        let literal = if let Inst::Read(Atom::Literal(c), _) = self.code[self.start] {
+            c.is_ascii().then_some(c)
+        } else {
+            None
+        };
         let mut first = 0;
         while first <= s.len() {
             let mut best = None;
             let mut i = first;
             next.clear();
             loop {
+                if generation.is_multiple_of(512) && stop() {
+                    return;
+                }
+                if best.is_none()
+                    && next.is_empty()
+                    && let Some(ch) = literal
+                {
+                    while i < s.len() {
+                        let c = s[i].into();
+                        // Non-ASCII letters can fold to ASCII (İ, K). Let
+                        // the regular matcher decide in that case.
+                        if c == ch || !self.case && (!c.is_ascii() || c.eq_ignore_ascii_case(&ch)) {
+                            break;
+                        }
+                        i += 1;
+                        if i.is_multiple_of(8192) && stop() {
+                            return;
+                        }
+                    }
+                    if i == s.len() {
+                        return;
+                    }
+                }
                 generation += 1;
                 todo.clear();
                 if best.is_none() {
                     let mut start = Thread {
                         pc: self.start,
-                        slots: [u32::MAX; 20],
+                        slots: [u32::MAX; N],
                     };
                     start.slots[0] = i as u32;
                     todo.push(start)
                 }
                 todo.extend(next.drain(..).rev());
-                while let Some(mut t) = todo.pop() {
-                    if seen[t.pc] == generation {
-                        continue;
-                    }
-                    seen[t.pc] = generation;
-                    match &self.code[t.pc] {
-                        Inst::End => {
-                            t.slots[1] = i as u32;
-                            best = Some(t.slots);
+                // Follow zero-width instructions in place. Only the less
+                // preferred side of a split needs another stack entry.
+                'threads: while let Some(mut t) = todo.pop() {
+                    loop {
+                        if seen[t.pc] == generation {
                             break;
                         }
-                        Inst::Read(atom, after) => {
-                            if i < s.len() && atom.test(s[i], self.case) {
-                                t.pc = *after;
-                                next.push(t)
+                        seen[t.pc] = generation;
+                        match &self.code[t.pc] {
+                            Inst::End => {
+                                t.slots[1] = i as u32;
+                                best = Some(t.slots);
+                                break 'threads;
                             }
-                        }
-                        Inst::Guard(assert, after) => {
-                            let ok = match assert {
-                                Assert::Start => i == 0,
-                                Assert::End => i == s.len(),
-                                Assert::Boundary(want) => {
-                                    ((i > 0 && is_word(s[i - 1])) != (i < s.len() && is_word(s[i])))
-                                        == *want
+                            Inst::Read(atom, after) => {
+                                if i < s.len() && atom.test(s[i].into(), self.case) {
+                                    t.pc = *after;
+                                    next.push(t)
                                 }
-                            };
-                            if ok {
-                                t.pc = *after;
-                                todo.push(t)
+                                break;
                             }
-                        }
-                        Inst::Save(slot, after) => {
-                            t.slots[*slot] = i as u32;
-                            t.pc = *after;
-                            todo.push(t)
-                        }
-                        Inst::Fork(a, b) => {
-                            t.pc = *b;
-                            todo.push(t);
-                            t.pc = *a;
-                            todo.push(t)
+                            Inst::Guard(assert, after) => {
+                                let ok = match assert {
+                                    Assert::Start => i == 0,
+                                    Assert::End => i == s.len(),
+                                    Assert::Boundary(want) => {
+                                        ((i > 0 && is_word(s[i - 1].into()))
+                                            != (i < s.len() && is_word(s[i].into())))
+                                            == *want
+                                    }
+                                };
+                                if !ok {
+                                    break;
+                                }
+                                t.pc = *after;
+                            }
+                            Inst::Save(slot, after) => {
+                                if *slot < N {
+                                    t.slots[*slot] = i as u32;
+                                }
+                                t.pc = *after;
+                            }
+                            Inst::Fork(a, b) => {
+                                t.pc = *b;
+                                todo.push(t);
+                                t.pc = *a;
+                            }
                         }
                     }
                 }
@@ -407,18 +444,41 @@ impl Regex {
         }
     }
     pub fn matches(&self, line: &str, limit: usize) -> Vec<(usize, usize)> {
-        if line.len() > MAX_LINE && line.chars().count() > MAX_LINE || limit == 0 {
+        self.matches_checked(line, limit, true, &|| false)
+    }
+    pub(crate) fn matches_checked(
+        &self,
+        line: &str,
+        limit: usize,
+        include_empty: bool,
+        stop: &dyn Fn() -> bool,
+    ) -> Vec<(usize, usize)> {
+        if limit == 0 || line.len() > MAX_LINE && line.chars().count() > MAX_LINE {
             return vec![];
         }
-        let mut hits = Vec::new();
-        self.scan(&line.chars().collect::<Vec<_>>(), |groups| {
-            hits.push((groups[0] as usize, (groups[1] - groups[0]) as usize));
+        let mut hits = vec![];
+        let record = |slots: [u32; 2]| {
+            if include_empty || slots[0] != slots[1] {
+                hits.push((slots[0] as usize, (slots[1] - slots[0]) as usize));
+            }
             hits.len() < limit
-        });
+        };
+        if line.is_ascii() {
+            self.scan(line.as_bytes(), stop, record)
+        } else {
+            self.scan(&line.chars().collect::<Vec<_>>(), stop, record)
+        }
         hits
     }
-
     pub fn replace(&self, line: &str, template: &str) -> Result<(usize, String)> {
+        self.replace_checked(line, template, &|| false)
+    }
+    pub(crate) fn replace_checked(
+        &self,
+        line: &str,
+        template: &str,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<(usize, String)> {
         const MAX_OUTPUT: usize = 64 * 1024 * 1024;
         if line.len() > MAX_LINE && line.chars().count() > MAX_LINE {
             return Ok((0, line.into()));
@@ -428,7 +488,7 @@ impl Regex {
         let mut prev = 0;
         let mut count = 0;
         let mut overflow = false;
-        self.scan(&chars, |slots| {
+        self.scan(&chars, stop, |slots: [u32; 20]| {
             count += 1;
             output.extend(&chars[prev..slots[0] as usize]);
             let mut it = template.chars().peekable();
@@ -469,10 +529,16 @@ impl Regex {
             prev = slots[1] as usize;
             true
         });
-        if overflow {
+        if stop() {
+            return Err("Cancelled");
+        }
+        if overflow || output.len() > MAX_OUTPUT {
             return Err("Replacement output too large");
         }
         output.extend(&chars[prev..]);
+        if output.len() > MAX_OUTPUT {
+            return Err("Replacement output too large");
+        }
         Ok((count, output))
     }
 }
@@ -480,6 +546,44 @@ impl Regex {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn character_classes_keep_the_written_endpoints() {
+        let hit = |pattern: &str, line: &str, case| {
+            Regex::compile(pattern, case).unwrap().matches(line, 100)
+        };
+        assert_eq!(hit("[0-Z]+", "a_b[C", false), [(0, 1), (2, 1), (4, 1)]);
+        assert_eq!(hit("[A-z]+", "a_b[C", false), [(0, 5)]);
+        assert_eq!(hit("[z-a]+", "0aBcy!", true), [(1, 1), (3, 2)]);
+        assert_eq!(hit("[]a]+", "b]aa]!", false), [(1, 4)]);
+        assert_eq!(hit("[^]0-9]+", "one]22two", true), [(0, 3), (6, 3)]);
+        assert_eq!(hit(r"[\w-a]+", "文_a-b", false), [(0, 5)]);
+        assert_eq!(hit("[A-Z]+", "ß", false), []);
+        assert!(Regex::compile("[]", true).is_err());
+    }
+
+    #[test]
+    fn cancellable_scans_and_nonempty_workspace_results() {
+        let re = Regex::compile("a*", true).unwrap();
+        assert_eq!(
+            re.matches("bbab", 7),
+            [(0, 0), (1, 0), (2, 1), (3, 0), (4, 0)]
+        );
+        assert_eq!(re.matches_checked("bbab", 1, false, &|| false), [(2, 1)]);
+        let re = Regex::compile("(a+)+b", true).unwrap();
+        let line = "a".repeat(50000) + "b";
+        let calls = std::cell::Cell::new(0);
+        let stop = || {
+            calls.set(calls.get() + 1);
+            calls.get() >= 3
+        };
+        assert!(re.matches_checked(&line, 1, false, &stop).is_empty());
+        assert_eq!(calls.get(), 3);
+        calls.set(0);
+        assert_eq!(re.replace_checked(&line, "$1", &stop), Err("Cancelled"));
+        assert_eq!(re.matches(&line, 1), [(0, 50001)]);
+        assert_eq!(re.replace(&line, "$1").unwrap().1, "a".repeat(50000));
+    }
+
     #[test]
     fn reference_patterns() {
         for (pattern, s, expected) in [

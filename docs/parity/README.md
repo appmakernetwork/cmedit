@@ -146,6 +146,8 @@ the reference-dependent commands. Linux is the tested host.
 | `make parity-csv` then `python3 tools/csv_parity.py 10000` | Cross-checks every field, ragged record, row height and column width in 10,032 inputs. Uses generated CSV, TSV, pipe and semicolon files plus parser edge cases. |
 | `make parity-vt` and `make parity-lint` | Extended runs compare 10,050 VT traces, including prefixes of five recorded programs, and 10,007 diagnostic inputs against Haskell. |
 | `make parity-width` | Compares eight width properties for every Unicode scalar against [Cmedit.Width](../../tools/WidthOracle.hs). The extended run checks 10,125 lines for clipping, cursor windows, display columns, inverse mapping and word wrap. The Rust side also checks the rope against the linear column functions. |
+| `make parity-characters` | Checks word and whitespace classes and both simple case mappings for all 1,112,064 Unicode scalars against GHC `Data.Char`. Regenerate with `make target/hs-chars` then `python3 tools/character_tables.py` when updating the pinned compiler. |
+| `make parity-regex` | Leftmost matches, empty matches, greedy and lazy repeats, case-sensitive and folded character classes and capture substitutions. The extended run compares 10,084 examples to `Cmedit.Regex`. |
 | `make parity-links` | The extended run checks 10,011 paths and URL-bearing lines for escaped URIs, character offsets and stable OSC 8 IDs. |
 | `make pty-terminal` | 19 panel, shell and editor-client cases. The teardown check follows only the PID it started. |
 | `make pty-folders` and `make pty-transfer` | 57 original folder scenarios and ten transfer scenarios with isolated file trees and the original Kitty protocol peer. Transfer fixtures use the work volume because a RAM-backed temporary directory can finish the 4 GiB copy before the simulated cancellation. A separate Rust test cancels immediately after the last chunk. |
@@ -274,3 +276,27 @@ reference in `../cmedit`. Both builds can take several minutes.
    process accounting and desktop clipboard checks.
 5. Repeat the [release measurements](../benchmarks/README.md) after each
    feature group. Include regressions and unsupported paths in the report.
+
+## Regular expression measurements
+
+The [microbenchmark](../../examples/regex_bench.rs) runs a compiled
+expression over fixed inputs in memory. Timing excludes file I/O, pattern
+compilation and rendering. The table shows median milliseconds across
+five runs of each optimized binary in alternating order. Each process
+reports its median of five passes and verifies the match count. The
+baseline is Rust `b3f2cb7`. Copy the example to an export of the baseline
+and run `cargo run --offline --release --example regex_bench` in each.
+
+| One pass | Earlier Rust | Updated Rust |
+| --- | ---: | ---: |
+| 25,000 source lines with identifiers | 58.848 | 48.787 |
+| 50,000 source lines without a required literal | 50.949 | 9.435 |
+| 25,000 multilingual lines | 59.679 | 36.881 |
+| Nested repetition, no match in 500,000 characters | 47.267 | 30.981 |
+| Two scans of a 999,995-character ASCII line | 22.653 | 1.167 |
+
+The largest improvement applies to a required ASCII literal at the start
+of an expression. When matching without case sensitivity, non-ASCII
+candidates still reach the full matcher. Only replacement retains the
+capture slots for groups 1–9. Search uses two slots and reads ASCII input
+as bytes. The workspace worker checks for cancellation inside long lines.

@@ -3,6 +3,7 @@ pub mod app;
 pub mod browser;
 pub mod buffer;
 pub mod caps;
+mod characters;
 pub mod config;
 pub mod control;
 pub mod csv;

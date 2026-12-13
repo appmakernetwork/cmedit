@@ -146,7 +146,9 @@ impl Scan {
             return true;
         }
         let room = (PER_FILE - found.count).min(TOTAL - self.count);
-        let hits = self.matcher.matches(line, room + 1);
+        let hits = self
+            .matcher
+            .matches_checked(line, room + 1, &|| self.stop.stopped());
         if let Some(&(col, len)) = hits.first() {
             let n = hits.len().min(room);
             let offset = col.saturating_sub(60);
@@ -396,7 +398,7 @@ pub(super) fn replace(e: &Editor, which: Option<usize>, worker: &mut Worker<Even
                     disk = Some(d);
                     b
                 };
-                let (count, buffer) = p.replace(&buf, &repl)?;
+                let (count, buffer) = p.replace_checked(&buf, &repl, &|| stop.stopped())?;
                 if count == 0 {
                     continue;
                 }

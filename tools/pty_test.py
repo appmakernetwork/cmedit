@@ -698,6 +698,22 @@ else:
         self.exit()
         self.assertEqual(path.read_bytes(),b"name,age\nBen,23")
 
+    def test_workspace_regex_replacement_interrupts_a_long_match(self):
+        self.file.write_text("needle in open text\n")
+        large = self.home/"many.txt"
+        large.write_bytes(b"a"*990_000 + b"\n")
+        s = self.start(self.file)
+        # A wide repeated group leaves hundreds of active threads on
+        # every 'a'. The replacement request must interrupt inside the line.
+        self.send(b"\x1bOS(?:a{512})+b\x1bx", "Searching")
+        self.send(b"\x1bOSnee+dle\r", "1 result in 1 file")
+        self.expect("needle in open text")
+        self.send(b"\x1bOS^\r", "0 results in 0 files")
+        self.send(b"\x1bOS(a+\r", "Missing )")
+        self.send(b"\x1bOS[0-Z]+ <never>\r", "0 results in 0 files")
+        self.assertFalse(s.screen.has("Searching"))
+        self.exit()
+
     def test_workspace_regex_stages_without_writing(self):
         self.file.write_text("X12 abc\n")
         other=self.home/"other.txt"

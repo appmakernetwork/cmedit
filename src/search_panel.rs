@@ -119,17 +119,33 @@ pub enum Matcher {
 }
 impl Matcher {
     pub fn matches(&self, line: &str, limit: usize) -> Vec<(usize, usize)> {
+        self.matches_checked(line, limit, &|| false)
+    }
+    pub(crate) fn matches_checked(
+        &self,
+        line: &str,
+        limit: usize,
+        stop: &dyn Fn() -> bool,
+    ) -> Vec<(usize, usize)> {
         match self {
             Self::Literal(p, n) => p
                 .indices(line.chars(), false)
                 .take(limit)
                 .map(|col| (col, *n))
                 .collect(),
-            Self::Regex(rx) => rx.matches(line, limit),
+            Self::Regex(rx) => rx.matches_checked(line, limit, false, stop),
         }
     }
 
     pub fn replace(&self, b: &Buffer, replacement: &str) -> Result<(usize, Buffer), &'static str> {
+        self.replace_checked(b, replacement, &|| false)
+    }
+    pub(crate) fn replace_checked(
+        &self,
+        b: &Buffer,
+        replacement: &str,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<(usize, Buffer), &'static str> {
         match self {
             Self::Literal(p, _) => Ok(match p.replace_all(b, replacement)? {
                 Some(r) => (r.count, Buffer::new(&r.text)),
@@ -142,7 +158,7 @@ impl Matcher {
                     if i > 0 {
                         out.push('\n')
                     }
-                    let (count, text) = rx.replace(&b.line(i), replacement)?;
+                    let (count, text) = rx.replace_checked(&b.line(i), replacement, stop)?;
                     out.push_str(&text);
                     if out.len() > 64 * 1024 * 1024 {
                         return Err("Replacement result too large");

@@ -167,7 +167,7 @@ parity-csv: oracle
 	python3 tools/csv_parity.py
 	python3 -B tools/table_parity.py
 
-verify: parity-retouch pty-transport parity-about parity-width pty-docx pty-pdf pty-svg pty-picture pty-strips pty-transfer pty-folders pty-terminal lint windows-check test-full pty formats images parity parity-csv parity-vt parity-lint parity-links upstream soak soak-long
+verify: parity-characters parity-regex parity-retouch pty-transport parity-about parity-width pty-docx pty-pdf pty-svg pty-picture pty-strips pty-transfer pty-folders pty-terminal lint windows-check test-full pty formats images parity parity-csv parity-vt parity-lint parity-links upstream soak soak-long
 
 .PHONY: benchmarks page-bench
 page-bench: all
@@ -185,7 +185,7 @@ parity-links: oracle
 	python3 tools/link_parity.py
 
 .PHONY: parity-extended
-parity-extended: parity-retouch parity-about parity-width parity parity-csv parity-vt parity-lint parity-links
+parity-extended: parity-characters parity-regex parity-retouch parity-about parity-width parity parity-csv parity-vt parity-lint parity-links
 	python3 tools/parity.py 5000
 	python3 tools/parity.py 1000 --clipboard
 	python3 tools/csv_parity.py 10000
@@ -196,6 +196,20 @@ parity-extended: parity-retouch parity-about parity-width parity parity-csv pari
 	python3 tools/link_parity.py 10000
 	python3 -B tools/width_parity.py 10000
 	python3 -B tools/retouch_parity.py 1000
+	python3 -B tools/regex_parity.py 10000
+
+.PHONY: parity-characters
+target/hs-chars: tools/CharacterOracle.hs
+	mkdir -p target/char-oracle
+	ghc --make -O2 -outputdir target/char-oracle -o $@ $<
+
+parity-characters: target/hs-chars
+	$(CARGO) test --release --lib characters::tests::all_scalars -- --ignored
+
+.PHONY: parity-regex
+parity-regex: oracle
+	$(CARGO) build --release --example regex_trace
+	python3 -B tools/regex_parity.py
 
 .PHONY: parity-retouch
 parity-retouch: oracle

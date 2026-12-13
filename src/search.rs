@@ -9,13 +9,7 @@ pub const COUNT_CAP: usize = 1000;
 const OUTPUT_LIMIT: usize = 256 * 1024 * 1024;
 
 fn fold(c: char, case: bool) -> char {
-    if case {
-        c
-    } else if c.is_ascii() {
-        c.to_ascii_lowercase()
-    } else {
-        c.to_lowercase().next().unwrap()
-    }
+    if case { c } else { crate::characters::lower(c) }
 }
 
 #[derive(Debug)]
