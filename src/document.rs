@@ -134,6 +134,7 @@ pub struct Document {
     pub folder: Option<Box<crate::folder::Folder>>,
     pub table: Option<crate::csv::Table>,
     pub picture: Option<Box<crate::picture::Picture>>,
+    pub vector: Option<Box<crate::vector::view::View>>,
     pub image: Option<std::sync::Arc<crate::formats::image::Image>>,
     pub pager: Option<crate::pager::Pager>,
     pub reader: Option<crate::formats::Reader>,
@@ -182,6 +183,7 @@ impl Document {
             folder: None,
             table: None,
             image: None,
+            vector: None,
             picture: None,
             pager: None,
             reader: None,
@@ -734,7 +736,33 @@ impl Document {
 }
 
 impl Document {
+    pub fn showing_vector(&self) -> bool {
+        self.vector.as_ref().is_some_and(|v| v.visible)
+    }
+    pub fn is_svg(&self) -> bool {
+        self.folder.is_none()
+            && self.reader.is_none()
+            && self.table.is_none()
+            && self.image.is_none()
+            && self.pager.is_none()
+            && self
+                .path
+                .as_deref()
+                .is_some_and(crate::formats::svg::is_path)
+    }
+    pub fn show_source(&mut self) {
+        if let Some(v) = self.vector.as_mut() {
+            v.visible = false;
+            v.drag = None
+        }
+    }
     pub fn reload(&mut self, d: Document) {
+        if let Some(view) = self.vector.as_mut() {
+            view.invalidate(self.revision);
+            view.compressed = d.vector.as_ref().is_some_and(|v| v.compressed);
+        } else {
+            self.vector = d.vector
+        }
         self.readonly = d.readonly;
         self.stamp = d.stamp;
         if self.buffer == d.buffer && self.format == d.format {
@@ -795,6 +823,7 @@ impl Document {
         Ok(())
     }
     pub fn goto_text(&mut self, p: Pos) {
+        self.show_source();
         if let Some(pg) = &self.pager {
             self.cursor = Pos::start(p.line.min(pg.total - 1));
             self.anchor = None;

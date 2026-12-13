@@ -83,7 +83,12 @@ impl Editor {
             && (l.top..l.top + v.height).contains(&m.y)
         {
             let d = self.doc();
-            if d.image.is_none() && d.table.is_none() && d.folder.is_none() && d.pager.is_none() {
+            if d.image.is_none()
+                && !d.showing_vector()
+                && d.table.is_none()
+                && d.folder.is_none()
+                && d.pager.is_none()
+            {
                 let row = d.step_row(d.top, (m.y - l.top) as isize, v);
                 let pos = d.pos_in_row(row, m.x - l.left, v);
                 if (v.wrap || row.line == d.top.line + m.y - l.top)
@@ -133,6 +138,8 @@ impl Editor {
                 {
                     return self.update(if key == "F10" {
                         Key::Function(10, Default::default())
+                    } else if key == "Alt+T" {
+                        Key::Alt('t')
                     } else if key == "Tab" {
                         Key::Tab
                     } else if key == "Esc" {

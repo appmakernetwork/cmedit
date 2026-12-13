@@ -30,7 +30,7 @@ pub(super) struct Placement {
 pub(super) const DELETE: &str = "\x1b_Ga=d,d=A,q=2\x1b\\";
 impl Placement {
     pub(super) fn active(e: &Editor) -> Option<Self> {
-        let img = e.doc().image.as_ref()?;
+        let img = e.overlay_image()?;
         if e.terminal.activity.is_some() || e.loading.is_some() {
             return None;
         }
@@ -54,7 +54,11 @@ impl Placement {
         Some(Self {
             protocol,
             doc: e.doc().id,
-            generation: e.doc().picture.as_ref().map_or(0, |p| p.generation),
+            generation: if e.doc().showing_vector() {
+                e.doc().vector.as_ref()?.pixels.as_ref()?.serial
+            } else {
+                e.doc().picture.as_ref().map_or(0, |p| p.generation)
+            },
             overlay: e
                 .doc()
                 .picture

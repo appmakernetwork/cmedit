@@ -111,7 +111,7 @@ pub fn preview(e: &mut Editor, path: PathBuf) {
         &["Close"],
     ))
 }
-fn thumbnail(path: &Path) -> Option<Image> {
+fn thumbnail(path: &Path, stop: &crate::jobs::Cancellation) -> Option<Image> {
     if !path.symlink_metadata().ok()?.is_file() {
         return None;
     }
@@ -121,8 +121,21 @@ fn thumbnail(path: &Path) -> Option<Image> {
         .take(8 * 1024 * 1024)
         .read_to_end(&mut bytes)
         .ok()?;
-    let img = image::read(&bytes).ok()?;
     let side = 96;
+    if crate::formats::svg::is_path(path) {
+        use crate::{
+            formats::svg,
+            vector::{self, Rect},
+        };
+        let source = svg::decode(&bytes).ok()?;
+        let scene = svg::parse_with(&source, &|_| None, &|| stop.stopped()).ok()?;
+        let dest = Rect::new(0., 0., side as f32, side as f32);
+        let m = scene.view_box().fit(dest, "");
+        return vector::render(&scene, side, side, m, [0; 4], &|| stop.stopped())
+            .ok()
+            .map(|r| r.image);
+    }
+    let img = image::read(&bytes).ok()?;
     let ratio = img.width.max(img.height);
     let (w, h) = (
         (img.width * side / ratio).max(1),
@@ -191,7 +204,7 @@ impl Thumbs {
             if !jobs.is_empty() {
                 self.worker.start(move |stop, tx| {
                     for (i, path) in jobs {
-                        if stop.stopped() || tx.send((i, thumbnail(&path))).is_err() {
+                        if stop.stopped() || tx.send((i, thumbnail(&path, &stop))).is_err() {
                             break;
                         }
                     }

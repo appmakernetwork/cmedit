@@ -56,6 +56,16 @@ impl Editor {
             Some(p) => format!("New file: {}", p.display()),
             None => String::new(),
         };
+        if let Some(view) = doc.vector.as_mut() {
+            view.visible = self.config.svg_picture
+        } else if doc.is_svg() && doc.stamp.is_some() && self.config.svg_picture {
+            self.status = if doc.buffer.bytes() > crate::formats::svg::LIMIT {
+                "SVG exceeds preview limit — opened as source"
+            } else {
+                "File does not look like SVG — opened as source"
+            }
+            .into();
+        }
         if try_table
             && doc.table.is_none()
             && doc.image.is_none()
@@ -168,7 +178,16 @@ impl Editor {
         self.remember_file(&path);
         self.status = format!("Saved {} bytes", stamp.len);
         let doc = self.doc_mut();
+        if doc.path.as_ref() != Some(&path)
+            && let Some(view) = doc.vector.as_mut()
+        {
+            view.invalidate(doc.revision);
+            view.compressed = false;
+        }
         doc.path = Some(path);
+        if !doc.is_svg() {
+            doc.vector = None;
+        }
         doc.stamp = Some(stamp);
         doc.readonly = false;
         doc.mark_saved();

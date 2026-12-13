@@ -1,0 +1,357 @@
+//! One cancellable queue for displaying the active document. A parse
+//! belongs to a tab, revision and reload epoch. A raster also belongs to a
+//! specific viewport. Publish the cheap cell fallback before requesting
+//! a high resolution overlay.
+use crate::{
+    editor::Editor,
+    formats::{image::Mode, svg},
+    jobs::{Cancellation, Worker},
+    vector::{
+        self, Scene,
+        view::{Surface, Target},
+    },
+};
+use std::{
+    io::Read,
+    path::{Component, Path},
+    sync::Arc,
+};
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Request {
+    doc: u64,
+    revision: u64,
+    epoch: u64,
+    raster: Option<Target>,
+}
+enum Product {
+    Scene(Scene),
+    Surface(vector::Output),
+}
+#[derive(Default)]
+pub(super) struct Driver {
+    active: Option<Request>,
+    jobs: Worker<Result<Product, &'static str>>,
+    serial: u64,
+    last_doc: Option<usize>,
+}
+fn asset(dir: &Path, name: &str, stop: &Cancellation) -> Option<Vec<u8>> {
+    if name.len() > 4096 || name.contains([':', '\\', '?', '#']) || stop.stopped() {
+        return None;
+    }
+    let path = Path::new(name);
+    if !path
+        .components()
+        .all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
+    {
+        return None;
+    }
+    let file = dir.join(path).canonicalize().ok()?;
+    if !file.starts_with(dir) || !file.is_file() {
+        return None;
+    }
+    let input = std::fs::File::open(file).ok()?;
+    if input.metadata().ok()?.len() > svg::LIMIT as u64 {
+        return None;
+    }
+    let mut data = vec![];
+    crate::file::Checked(input, Some(stop))
+        .take(svg::LIMIT as u64 + 1)
+        .read_to_end(&mut data)
+        .ok()?;
+    (data.len() <= svg::LIMIT).then_some(data)
+}
+fn request(e: &Editor) -> Option<Request> {
+    if e.loading.is_some() || e.terminal.activity.is_some() || e.panel.visible {
+        return None;
+    }
+    let d = e.doc();
+    let v = d.vector.as_ref().filter(|v| v.visible)?;
+    let mut req = Request {
+        doc: d.id,
+        revision: d.revision,
+        epoch: v.epoch,
+        raster: None,
+    };
+    if d.revision != v.revision {
+        return Some(req);
+    }
+    if v.scene.is_none() {
+        return v.error.is_none().then_some(req);
+    }
+    let g = v.geometry(e.vector_grid())?;
+    for pixels in [false, true] {
+        if pixels && (v.mode != Mode::Auto || e.image_protocol().is_none()) {
+            break;
+        }
+        let t = g.target(pixels);
+        let slot = if pixels { &v.pixels } else { &v.cells };
+        if slot
+            .as_ref()
+            .is_none_or(|s| s.target != t || s.epoch != v.epoch)
+            && v.refused != Some(t)
+        {
+            req.raster = Some(t);
+            return Some(req);
+        }
+    }
+    None
+}
+impl Driver {
+    pub fn running(&self) -> bool {
+        self.active.is_some()
+    }
+    fn start(&mut self, req: Request, e: &Editor) {
+        self.active = Some(req);
+        let doc = e.doc();
+        if let Some(t) = req.raster {
+            let scene = doc.vector.as_ref().unwrap().scene.as_ref().unwrap().clone();
+            self.jobs.start(move |stop, tx| {
+                let result =
+                    vector::render(&scene, t.width, t.height, t.transform, [0; 4], &|| {
+                        stop.stopped()
+                    });
+                if !stop.stopped() {
+                    let _ = tx.send(result.map(Product::Surface));
+                }
+            })
+        } else {
+            let buffer = doc.buffer.clone();
+            let path = doc.path.clone();
+            self.jobs.start(move |stop, tx| {
+                let dir = path
+                    .as_deref()
+                    .and_then(Path::parent)
+                    .and_then(|p| p.canonicalize().ok());
+                let resolver = |name: &str| asset(dir.as_deref()?, name, &stop);
+                let result = if buffer.bytes() > svg::LIMIT {
+                    Err("SVG exceeds 16 MiB")
+                } else {
+                    svg::parse_with(&buffer.text(), &resolver, &|| stop.stopped())
+                };
+                if !stop.stopped() {
+                    let _ = tx.send(result.map(Product::Scene));
+                }
+            })
+        }
+    }
+    fn accept(&mut self, e: &mut Editor, req: Request, result: Result<Product, &'static str>) {
+        let v = e.doc_mut().vector.as_mut().unwrap();
+        match result {
+            Ok(Product::Scene(scene)) => {
+                let note = scene.warnings.first().cloned();
+                v.scene = Some(Arc::new(scene));
+                v.pixels = None;
+                if let Some(note) = note {
+                    e.status = note
+                }
+            }
+            Ok(Product::Surface(result)) => {
+                self.serial = self.serial.wrapping_add(1);
+                let target = req.raster.unwrap();
+                let mut s = Surface {
+                    target,
+                    image: result.image,
+                    serial: self.serial,
+                    epoch: v.epoch,
+                };
+                if target.pixels {
+                    v.pixels = Some(s)
+                } else {
+                    s.image.mode = v.mode;
+                    v.cells = Some(s)
+                }
+                if result.exhausted || result.skipped > 0 {
+                    e.status = "Partial picture — rendering limit".into()
+                }
+            }
+            Err(error) => {
+                if let Some(target) = req.raster {
+                    v.refused = Some(target)
+                } else {
+                    v.visible = false;
+                    v.error = Some(error);
+                    e.ensure_visible()
+                }
+                e.status = format!("Cannot show this SVG: {error}");
+            }
+        }
+    }
+    pub fn tick(&mut self, e: &mut Editor) -> bool {
+        if let Some(last) = self.last_doc.replace(e.active)
+            && last != e.active
+            && let Some(view) = e.docs.get_mut(last).and_then(|d| d.vector.as_mut())
+        {
+            view.pixels = None;
+        }
+        let d = e.doc_mut();
+        if let Some(v) = d.vector.as_mut()
+            && v.visible
+            && v.revision != d.revision
+        {
+            let old = v.cells.take();
+            v.invalidate(d.revision);
+            v.cells = old;
+        }
+        let want = request(e);
+        if self.active != want {
+            if self.active.take().is_some() {
+                self.jobs.cancel()
+            }
+            if let Some(req) = want {
+                self.start(req, e)
+            }
+            return false;
+        }
+        let Some(req) = want else { return false };
+        let result = match self.jobs.receive() {
+            Some(res) => res,
+            None if self.jobs.running() => return false,
+            None => Err("Vector worker stopped"),
+        };
+        self.active = None;
+        self.accept(e, req, result);
+        if let Some(next) = request(e) {
+            self.start(next, e)
+        }
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        config::Config,
+        editor::Effect,
+        file,
+        input::{Key, Nav},
+        menu::Action,
+    };
+    use std::time::{Duration, Instant};
+    const DOC: &str =
+        "<svg width='32' height='20'><rect width='100%' height='100%' fill='red'/></svg>";
+    fn doc(s: &str) -> crate::document::Document {
+        let mut d = file::decode(s.as_bytes()).unwrap();
+        d.path = Some("some.SVG".into());
+        d.vector = Some(vector::view::View::svg(false));
+        d
+    }
+    fn settle(driver: &mut Driver, e: &mut Editor) {
+        let t = Instant::now();
+        while driver.running() || request(e).is_some() {
+            driver.tick(e);
+            std::thread::yield_now();
+            assert!(t.elapsed() < Duration::from_secs(5))
+        }
+    }
+    #[test]
+    fn svg_source_survives_roundtrips_undo_and_conflicting_commands() {
+        let mut e = Editor::new(24, 80, Config::default());
+        let mut driver = Driver::default();
+        e.loaded(doc(DOC));
+        assert!(e.doc().showing_vector());
+        settle(&mut driver, &mut e);
+        assert!(e.status_right().contains("SVG 32×20"));
+        let get_serial = |e: &Editor| {
+            e.doc()
+                .vector
+                .as_ref()
+                .unwrap()
+                .cells
+                .as_ref()
+                .unwrap()
+                .serial
+        };
+        let serial = get_serial(&e);
+        for k in [
+            Key::Char('J'),
+            Key::Backspace,
+            Key::Paste("oops".into()),
+            Key::Ctrl('v'),
+            Key::Ctrl('d'),
+            Key::Ctrl('r'),
+            Key::Nav(Nav::Delete, Default::default()),
+        ] {
+            assert!(e.update(k).is_empty())
+        }
+        assert!(e.action(Action::Filter).is_empty());
+        assert!(e.dialog.is_none());
+        assert_eq!(e.doc().buffer.text(), DOC);
+        e.update(Key::Alt('t'));
+        assert!(!e.doc().showing_vector());
+        e.update(Key::Alt('t'));
+        assert!(request(&e).is_none());
+        assert_eq!(get_serial(&e), serial);
+        e.update(Key::Alt('t'));
+        e.update(Key::Ctrl('a'));
+        let new = DOC.replace("32", "48");
+        e.update(Key::Paste(new.clone()));
+        e.update(Key::Alt('t'));
+        assert!(e.doc().showing_vector() && e.doc().modified());
+        assert_eq!(get_serial(&e), serial);
+        driver.tick(&mut e);
+        e.update(Key::Ctrl('z'));
+        settle(&mut driver, &mut e);
+        assert!(e.status_right().contains("32×20"));
+        assert_ne!(get_serial(&e), serial);
+        e.update(Key::Ctrl('y'));
+        settle(&mut driver, &mut e);
+        assert!(e.status_right().contains("48×20"));
+        assert!(matches!(
+            e.update(Key::Ctrl('s')).as_slice(),
+            [Effect::Save(..)]
+        ));
+        let mut bytes = vec![];
+        file::encode(e.doc(), &mut bytes).unwrap();
+        assert_eq!(String::from_utf8(bytes).unwrap().trim_end(), new);
+        e.doc_mut().goto_text(crate::buffer::Pos::start(0));
+        assert!(!e.doc().showing_vector())
+    }
+    #[test]
+    fn stale_results_and_failed_documents_are_not_retried() {
+        let mut cfg = Config::default();
+        cfg.set("svg-view", "source").unwrap();
+        assert!(cfg.set("svg-view", "invalid").is_err());
+        let mut e = Editor::new(24, 80, cfg);
+        let mut driver = Driver::default();
+        e.loaded(doc("<svg>"));
+        assert!(!e.doc().showing_vector());
+        e.update(Key::Alt('t'));
+        driver.tick(&mut e);
+        e.doc_mut().reload(doc(DOC));
+        settle(&mut driver, &mut e);
+        assert!(e.status_right().contains("32×20"));
+        e.doc_mut().reload(doc("<svg><g></svg>"));
+        settle(&mut driver, &mut e);
+        assert!(!e.doc().showing_vector() && e.status.contains("Cannot show"));
+        e.update(Key::Alt('t'));
+        assert!(!e.doc().showing_vector());
+        assert!(request(&e).is_none())
+    }
+    #[test]
+    fn references_are_bounded_local_files_only() {
+        let root = std::env::temp_dir().join(format!("svg-refs-{}", std::process::id()));
+        let inside = root.join("files");
+        std::fs::create_dir_all(&inside).unwrap();
+        std::fs::write(root.join("out"), b"outside").unwrap();
+        std::fs::write(inside.join("local"), b"ok").unwrap();
+        let get = |name| asset(&inside, name, &Cancellation::default());
+        assert_eq!(get("./local").unwrap(), b"ok");
+        for name in [
+            "../out",
+            "/etc/hosts",
+            "file:///other",
+            "https://example.org/image.png",
+            "local?x",
+        ] {
+            assert!(get(name).is_none())
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("../out", inside.join("link")).unwrap();
+            assert!(get("link").is_none());
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}

@@ -19,6 +19,7 @@ pub struct Config {
     pub restore: bool,
     pub folder_view: bool,
     pub graphics: bool,
+    pub svg_picture: bool,
     pub lint: bool,
     pub lint_tools: [bool; 6],
     pub lint_local: bool,
@@ -51,6 +52,7 @@ impl Default for Config {
             restore: false,
             folder_view: true,
             graphics: false,
+            svg_picture: true,
             lint: true,
             lint_tools: [true, true, true, true, false, true],
             lint_local: false,
@@ -103,6 +105,13 @@ impl Config {
             "restore-session" => self.restore = boolean()?,
             "auto-reload" => self.auto_reload = boolean()?,
             "folder-view" => self.folder_view = boolean()?,
+            "svg-view" => {
+                self.svg_picture = match value.as_str() {
+                    "source" => false,
+                    "picture" => true,
+                    _ => return Err(err()),
+                }
+            }
             "text-render" => {
                 self.graphics = match value.as_str() {
                     "kitty" | "graphics" => true,

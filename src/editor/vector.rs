@@ -1,0 +1,141 @@
+//! Commands for an immutable view of an editable source. Whitelist global
+//! commands here so that a future editing shortcut cannot touch hidden text.
+use super::{Editor, Effect};
+use crate::{
+    formats::image::{Image, Mode},
+    input::{Button, Key, Nav},
+    vector::{
+        Point,
+        view::{Grid, View, Zoom},
+    },
+};
+impl Editor {
+    pub fn vector_grid(&self) -> Grid {
+        let v = self.layout().view;
+        let (cw, ch) = self
+            .image_protocol()
+            .map_or((8, 16), |(_, cw, ch)| (cw, ch));
+        Grid {
+            w: v.width,
+            h: v.height,
+            cw,
+            ch,
+        }
+    }
+    pub(crate) fn overlay_image(&self) -> Option<&Image> {
+        if let Some(view) = self.doc().vector.as_ref().filter(|v| v.visible) {
+            if view.mode != Mode::Auto {
+                return None;
+            }
+            let surface = view.pixels.as_ref()?;
+            let want = view.geometry(self.vector_grid())?.target(true);
+            return (surface.target == want).then_some(&surface.image);
+        }
+        self.doc().image.as_deref()
+    }
+    fn toggle_svg(&mut self) {
+        let doc = self.doc_mut();
+        let rev = doc.revision;
+        if doc.showing_vector() {
+            doc.show_source();
+            self.status = "SVG source   Alt+T picture".into();
+            self.ensure_visible();
+            return;
+        }
+        if doc.buffer.bytes() > crate::formats::svg::LIMIT {
+            self.status = "SVG exceeds preview limit".into();
+            return;
+        }
+        let view = doc.vector.get_or_insert_with(|| View::svg(false));
+        if rev != view.revision {
+            let old = view.cells.take();
+            view.invalidate(rev);
+            view.cells = old;
+        }
+        if let Some(error) = view.error {
+            self.status = format!("Cannot show this SVG: {error}");
+            return;
+        }
+        view.visible = true;
+        self.status.clear();
+    }
+    pub(super) fn vector_key(&mut self, key: &Key) -> Option<Vec<Effect>> {
+        if matches!(key, Key::Alt('t' | 'T')) && self.doc().is_svg() {
+            self.toggle_svg();
+            return Some(vec![]);
+        }
+        if !self.doc().showing_vector() {
+            return None;
+        }
+        let l = self.layout();
+        let grid = self.vector_grid();
+        let pixels = self.image_protocol().is_some();
+        let view = self.doc_mut().vector.as_mut()?;
+        match key {
+            Key::Char('a' | 'A') => {
+                view.mode = view.mode.next(pixels);
+                if let Some(s) = view.cells.as_mut() {
+                    s.image.mode = view.mode
+                }
+                self.status = format!("Image view: {}", view.mode.label(pixels));
+                return Some(vec![]);
+            }
+            Key::Char('+' | '=') | Key::Ctrl('+' | '=') => view.zoom_at(grid, 1.25, grid.center()),
+            Key::Char('-' | '_') | Key::Ctrl('-') => view.zoom_at(grid, 0.8, grid.center()),
+            Key::Char('w' | 'W') => view.reset(Zoom::Width),
+            Key::Char('f' | 'F' | '0') | Key::Ctrl('0') => view.reset(Zoom::Fit),
+            Key::Char('1') => view.reset(Zoom::Actual),
+            Key::Mouse(m) if m.y == 0 || m.x < l.sidebar || m.y + 2 >= l.rows => return None,
+            Key::Mouse(m) if matches!(m.button, Button::WheelUp | Button::WheelDown) => {
+                let center = Point::new(
+                    (m.x.saturating_sub(l.left) as f32 + 0.5) * grid.cw as f32,
+                    (m.y.saturating_sub(l.top) as f32 + 0.5) * grid.ch as f32,
+                );
+                view.zoom_at(
+                    grid,
+                    if m.button == Button::WheelUp {
+                        1.25
+                    } else {
+                        0.8
+                    },
+                    center,
+                )
+            }
+            Key::Mouse(m) if m.pressed && m.button == Button::Left => {
+                if let Some((x, y)) = view.drag.replace((m.x, m.y))
+                    && m.drag
+                {
+                    view.pan(grid, x as f32 - m.x as f32, y as f32 - m.y as f32);
+                }
+            }
+            Key::Mouse(m) if matches!(m.button, Button::Back | Button::Forward) => return None,
+            Key::Mouse(_) => {
+                view.drag = None;
+                return Some(vec![]);
+            }
+            Key::Nav(Nav::PageUp | Nav::PageDown, m) if m.ctrl => return None,
+            Key::Nav(Nav::Left | Nav::Right, m) if m.alt => return None,
+            Key::Nav(Nav::Up, _) => view.pan(grid, 0., -1.),
+            Key::Nav(Nav::Down, _) => view.pan(grid, 0., 1.),
+            Key::Nav(Nav::Left, _) => view.pan(grid, -2., 0.),
+            Key::Nav(Nav::Right, _) => view.pan(grid, 2., 0.),
+            Key::Nav(Nav::PageUp, _) => view.pan(grid, 0., -(grid.h as f32)),
+            Key::Nav(Nav::PageDown, _) => view.pan(grid, 0., grid.h as f32),
+            Key::Nav(Nav::Home, _) => view.focus = Point::default(),
+            Key::Nav(Nav::End, _) => view.focus = Point::new(1., 1.),
+            Key::Function(1 | 10, _)
+            | Key::Ctrl('n' | 'o' | 'p' | 's' | 'w' | 'q' | 'z' | 'y' | 'b')
+            | Key::CtrlShift('p' | 's')
+            | Key::CtrlTab
+            | Key::Alt('.' | ',' | '0'..='9') => return None,
+            Key::Alt(c) if crate::menu::ACCELS.contains(c.to_ascii_lowercase()) => return None,
+            Key::Esc => view.drag = None,
+            _ => {
+                self.status = "Alt+T to edit the SVG source".into();
+                return Some(vec![]);
+            }
+        }
+        self.status.clear();
+        Some(vec![])
+    }
+}

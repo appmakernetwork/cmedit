@@ -58,6 +58,21 @@ fn draw_cached(e: &Editor, s: &mut Screen, cache: &mut Highlight) {
         search::draw(e, l, s)
     } else if let Some(f) = &e.doc().folder {
         folder::draw(e, l, s, f)
+    } else if let Some(view) = e.doc().vector.as_ref().filter(|v| v.visible) {
+        *cache = Highlight::default();
+        if graphics::Placement::active(e).is_none() {
+            if let Some(cell) = view.cells.as_ref() {
+                image::draw_vector(s, l, &cell.image)
+            } else {
+                s.clip(
+                    l.top,
+                    l.left,
+                    l.view.width,
+                    "Rendering picture…",
+                    Style::Notice,
+                );
+            }
+        }
     } else if let Some(img) = &e.doc().image {
         *cache = Highlight::default();
         if graphics::Placement::active(e).is_none() {
@@ -583,7 +598,7 @@ impl Renderer {
             if self.placement.is_some_and(graphics::Placement::kitty) {
                 self.out.push_str(graphics::DELETE)
             }
-            if let (Some(p), Some(img)) = (next, &editor.doc().image) {
+            if let (Some(p), Some(img)) = (next, editor.overlay_image()) {
                 p.draw(img, editor.doc().picture.as_deref(), &mut self.out)
             }
             self.out.push_str(END);
@@ -672,7 +687,8 @@ impl Renderer {
         let motion = editor.caps.scroll
             || editor.terminal.visible
             || edit
-            || editor.doc().image.is_some() && editor.caps.pixels().is_some();
+            || (editor.doc().image.is_some() || editor.doc().showing_vector())
+                && editor.caps.pixels().is_some();
         if self.motion != motion {
             self.motion = motion;
             self.out.push_str(if self.motion {

@@ -161,6 +161,35 @@ impl Editor {
         {
             items.retain(|i| !matches!(i.action, Action::Key(Key::Function(12, _))));
         }
+        if self.doc().is_svg() {
+            items.retain(|item| !matches!(item.action, Action::Key(Key::Alt('t'))));
+            if index == 3 {
+                let label = if self.doc().showing_vector() {
+                    "SVG &Source"
+                } else {
+                    "SVG &Picture"
+                };
+                items.insert(0, Item::key(label, "Alt+T", Key::Alt('t')));
+            }
+            if self.doc().showing_vector() {
+                items.retain(|item| {
+                    !matches!(
+                        item.action,
+                        Action::Key(
+                            Key::Ctrl(
+                                'f' | 'r' | 'g' | 'a' | 'c' | 'x' | 'v' | 'd' | ' ' | '/' | ']'
+                            ) | Key::CtrlShift('k')
+                                | Key::Alt('l' | 'z' | 'j')
+                                | Key::Function(2 | 3 | 12, _)
+                                | Key::Nav(_, _)
+                        ) | Action::Whitespace
+                            | Action::Eol
+                            | Action::Bom
+                            | Action::Filter
+                    )
+                });
+            }
+        }
         if self.doc().reader.is_some() || self.doc().is_rtf() {
             if index == 3 {
                 items.insert(
@@ -172,7 +201,7 @@ impl Editor {
                 items.retain(|item| !matches!(item.action, Action::Revert));
             }
         }
-        if self.doc().image.is_some() {
+        if self.doc().image.is_some() || self.doc().showing_vector() {
             items.retain(|i| {
                 !matches!(
                     i.action,
@@ -279,6 +308,14 @@ impl Editor {
         }
         self.terminal.focused = false;
         self.terminal.activity = None;
+        if self.doc().showing_vector()
+            && matches!(
+                action,
+                Action::Eol | Action::Bom | Action::Filter | Action::Whitespace
+            )
+        {
+            return vec![];
+        }
         match action {
             Action::Graphics => {
                 if self.can_graphics() {

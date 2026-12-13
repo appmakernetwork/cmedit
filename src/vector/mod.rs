@@ -5,6 +5,7 @@ mod geom;
 mod paint;
 mod raster;
 mod stroke;
+pub mod view;
 use crate::formats::image::Image;
 pub use filter::{Filter, Op, Primitive, Source};
 pub use geom::{Contour, Matrix, Path, Point, Rect, Verb};

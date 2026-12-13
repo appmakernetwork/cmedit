@@ -92,7 +92,25 @@ fn open_text(
             return Err(io::Error::other("File exceeds 100 MiB editing limit"));
         }
         let file = Checked(File::open(&path)?, stop);
-        let mut doc = if m.len() < 128 * 1024 {
+        let mut doc = if crate::formats::svg::is_path(&path)
+            && m.len() <= crate::formats::svg::LIMIT as u64
+        {
+            use crate::formats::svg;
+            let mut bytes = Vec::with_capacity(m.len() as usize);
+            file.take(svg::LIMIT as u64 + 1).read_to_end(&mut bytes)?;
+            let encoded = bytes.starts_with(&[31, 139])
+                || bytes.starts_with(&[255, 254])
+                || bytes.starts_with(&[254, 255])
+                || bytes.starts_with(b"<\0")
+                || bytes.starts_with(b"\0<");
+            let source = svg::decode(&bytes).map_err(io::Error::other)?;
+            let mut d = decode(source.as_bytes())?;
+            if svg::sniff(&source) {
+                d.vector = Some(crate::vector::view::View::svg(encoded))
+            }
+            d.readonly = encoded;
+            d
+        } else if m.len() < 128 * 1024 {
             let mut bytes = Vec::with_capacity(m.len() as usize);
             file.take(MAX_OPEN + 1).read_to_end(&mut bytes)?;
             if bytes.len() as u64 > MAX_OPEN {
@@ -102,7 +120,7 @@ fn open_text(
         } else {
             stream::read(file)?
         };
-        doc.readonly = m.permissions().readonly();
+        doc.readonly |= m.permissions().readonly();
         doc.stamp = Some(stamp_of(&m)?);
         if stamp(&path)? != doc.stamp {
             return Err(io::Error::other("File changed while opening"));

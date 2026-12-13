@@ -214,6 +214,13 @@ pub const ROWS: &[Row] = &[
         choices: &["terminal", "kitty"],
         index: |c| usize::from(c.graphics),
     },
+    Row {
+        key: "svg-view",
+        label: "SVG view",
+        help: "Open SVG files as pictures or source code. Alt+T switches views.",
+        choices: &["source", "picture"],
+        index: |c| usize::from(c.svg_picture),
+    },
 ];
 
 /// Preserve comment text, blank lines, spacing, unknown keys and line endings.

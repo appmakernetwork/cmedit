@@ -16,6 +16,7 @@ mod settings;
 mod store;
 mod terminal;
 mod transfer;
+mod vector;
 use crate::{
     config::Config,
     editor::{Editor, Effect},
@@ -108,6 +109,7 @@ pub struct Jobs {
     scans: problems::Scans,
     lint: lint::Lint,
     loader: loader::Loader,
+    vectors: vector::Driver,
     picture: crate::jobs::Worker<picture::Result>,
     raster: crate::jobs::Worker<Result<crate::picture::Product, &'static str>>,
     link: crate::jobs::Worker<Result<(), String>>,
@@ -445,6 +447,7 @@ pub fn run(config: Config, paths: &[(PathBuf, usize)], stats: bool) -> io::Resul
     let mut bytes = 0u64;
     let mut output = io::stdout().lock();
     'driver: loop {
+        repaint |= jobs.vectors.tick(&mut e);
         if repaint {
             e.sync_issues();
             let height = e.layout().view.height;
@@ -481,6 +484,7 @@ pub fn run(config: Config, paths: &[(PathBuf, usize)], stats: bool) -> io::Resul
             || jobs.lint.running()
             || jobs.picture.running()
             || jobs.raster.running()
+            || jobs.vectors.running()
             || jobs.save.running()
             || jobs.search.running()
         {

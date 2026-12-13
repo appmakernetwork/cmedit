@@ -22,6 +22,10 @@ const BLACK: Pixel = [0, 0, 0, 255];
 const WHITE: Pixel = [255; 4];
 const MAX_DEPTH: usize = 40;
 
+pub fn is_path(path: &std::path::Path) -> bool {
+    path.extension()
+        .is_some_and(|v| v.eq_ignore_ascii_case("svg") || v.eq_ignore_ascii_case("svgz"))
+}
 pub fn parse(data: &[u8]) -> Result<Scene, &'static str> {
     parse_with(&decode(data)?, &|_| None, &|| false)
 }

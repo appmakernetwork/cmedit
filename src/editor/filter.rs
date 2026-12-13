@@ -32,6 +32,7 @@ impl Editor {
             && d.table.is_none()
             && d.reader.is_none()
             && d.image.is_none()
+            && !d.showing_vector()
             && d.pager.is_none()
     }
     pub(super) fn ask_filter(&mut self) {

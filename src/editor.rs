@@ -31,6 +31,7 @@ mod table;
 mod terminal;
 mod transfer;
 mod tree;
+mod vector;
 mod workspace;
 pub use crate::browser::FileAction;
 pub use find::Search;
@@ -203,7 +204,8 @@ impl Editor {
         let pager = self.doc().pager.as_ref();
         let reading = (self.doc().folder.is_some()
             || self.doc().reader.is_some()
-            || self.doc().image.is_some())
+            || self.doc().image.is_some()
+            || self.doc().showing_vector())
             && !table;
         let gutter = if cfg.numbers && !table && !reading {
             (pager
@@ -253,6 +255,9 @@ impl Editor {
         }
     }
     pub fn ensure_visible(&mut self) {
+        if self.doc().showing_vector() {
+            return;
+        }
         if let Some(g) = self.grid() {
             self.doc_mut().folder.as_mut().unwrap().ensure(g);
             return;
@@ -435,6 +440,9 @@ impl Editor {
         }
         if self.graphics_key(&mut key) {
             return vec![];
+        }
+        if let Some(effects) = self.vector_key(&key) {
+            return effects;
         }
         if let Some(effects) = self.problem_key(&key) {
             return effects;
@@ -742,6 +750,18 @@ pub fn hint_positions(
             ("^Q", "Quit"),
             ("F10", "Menu"),
         ]
+    } else if e.doc().showing_vector() {
+        [
+            ("Alt+T", "Source"),
+            ("0", "Fit"),
+            ("w", "Width"),
+            ("+", "Zoom In"),
+            ("-", "Zoom Out"),
+            ("a", "Mode"),
+            ("^S", "Save"),
+            ("^Q", "Quit"),
+            ("F10", "Menu"),
+        ]
     } else if let Some(img) = &e.doc().image {
         let pixels = e.image_protocol().is_some();
         let next = match img.mode.next(pixels) {
@@ -789,6 +809,9 @@ impl Editor {
                 f.entries.len(),
                 f.order.label()
             );
+        }
+        if let Some(view) = d.vector.as_ref().filter(|v| v.visible) {
+            return view.label();
         }
         if let Some(img) = &d.image {
             let mode = match img.zoom {

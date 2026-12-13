@@ -32,7 +32,7 @@ fn asynchronous(path: &Path) -> bool {
     if !m.is_file() {
         return false;
     }
-    if m.len() > 2 * 1024 * 1024 {
+    if m.len() > 2 * 1024 * 1024 || crate::formats::svg::is_path(path) && m.len() > 64 * 1024 {
         return true;
     }
     if m.len() < 256 {
@@ -59,6 +59,9 @@ fn arrived(e: &mut Editor, path: &Path, target: Target) {
     // A directory argument also opens the explorer. A later graphics
     // reply must not displace a file explicitly requested alongside it.
     e.explorer.offer = None;
+    if !matches!(target, Target::File(0)) {
+        e.doc_mut().show_source()
+    }
     match target {
         Target::File(0) => return,
         Target::File(n) => e.doc_mut().goto_text(Pos::start(n - 1)),

@@ -44,8 +44,24 @@ fn sample(img: &Image, x: usize, y: usize, w: usize, h: usize) -> [u32; 3] {
     total.map(|c| c / (255 * (nx * ny) as u32))
 }
 pub fn draw(s: &mut Screen, l: Layout, img: &Image) {
+    draw_placed(s, l, img, img.geometry(l.view.width, l.view.height))
+}
+pub fn draw_vector(s: &mut Screen, l: Layout, img: &Image) {
+    // Already rasterised to its final pixel dimensions.
+    draw_placed(
+        s,
+        l,
+        img,
+        crate::formats::image::Geometry {
+            left: 0,
+            top: 0,
+            width: img.width,
+            height: img.height / 2,
+        },
+    )
+}
+fn draw_placed(s: &mut Screen, l: Layout, img: &Image, g: crate::formats::image::Geometry) {
     let (w, h) = (l.view.width, l.view.height);
-    let g = img.geometry(w, h);
     let (ox, oy) = (
         l.left + w.saturating_sub(g.width) / 2,
         l.top + h.saturating_sub(g.height) / 2,

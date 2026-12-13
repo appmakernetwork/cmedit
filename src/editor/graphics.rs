@@ -29,6 +29,7 @@ impl Editor {
             || d.folder.is_some()
             || d.reader.is_some()
             || d.image.is_some()
+            || d.showing_vector()
             || d.pager.is_some()
             || self.panel.visible
             || self.terminal.activity.is_some()
