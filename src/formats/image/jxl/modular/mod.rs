@@ -174,38 +174,75 @@ impl Global {
         g: Group,
         stop: Stop<'_>,
     ) -> Result<()> {
+        self.groups(std::slice::from_mut(b), depth, |_| g, stop)
+    }
+    pub fn groups(
+        &mut self,
+        sections: &mut [Bits<'_>],
+        depth: usize,
+        group: impl Fn(usize) -> Group + Sync,
+        stop: Stop<'_>,
+    ) -> Result<()> {
+        use std::sync::Mutex;
         let Some(data) = &mut self.data else {
             return Ok(());
         };
-        let (gx, gy) = (g.index % g.cols, g.index / g.cols);
-        let mut dest = Vec::new();
-        let mut shapes = Vec::new();
-        for (idx, plane) in data.planes.iter().enumerate().skip(data.global_count) {
-            let c = plane.info;
-            let sh = c.sx.min(c.sy);
-            if sh < g.shifts.0 as i32 || sh >= g.shifts.1 as i32 {
-                continue;
-            }
-            let (w, h) = (g.dim >> c.sx, g.dim >> c.sy);
-            let (x, y) = (gx * w, gy * h);
-            let (w, h) = (w.min(c.w.saturating_sub(x)), h.min(c.h.saturating_sub(y)));
-            if w != 0 && h != 0 {
-                shapes.push(Info { w, h, ..c });
-                dest.push((idx, x, y));
-            }
-        }
-        if shapes.is_empty() {
+        if data.global_count == data.planes.len() {
             return Ok(());
         }
-        let values = stream(b, self.tree.as_ref(), depth, g.stream, &shapes, stop)?;
-        for ((idx, x, y), plane) in dest.into_iter().zip(values) {
-            let dst = &mut data.planes[idx];
-            for (row, src) in plane.pixels.chunks_exact(plane.info.w).enumerate() {
-                let at = (y + row) * dst.info.w + x;
-                dst.pixels[at..at + src.len()].copy_from_slice(src);
+        let layout = &data.plan.layout;
+        let tree = self.tree.as_ref();
+        // Independent entropy streams write to disjoint rectangles. Publish
+        // only complete groups, never retain a pass worth of decoded tiles.
+        let output = Mutex::new(&mut data.planes);
+        let wide = Mutex::new(());
+        let many = sections.len() > 1 && layout.len() <= 16 && tree.is_some_and(Tree::small);
+        super::parallel::run(sections.iter_mut().enumerate(), many, |(index, b)| {
+            check(stop)?;
+            let g = group(index);
+            let (gx, gy) = (g.index % g.cols, g.index / g.cols);
+            let mut dest = Vec::new();
+            let mut shapes = Vec::new();
+            for (idx, &c) in layout.iter().enumerate().skip(data.global_count) {
+                let sh = c.sx.min(c.sy);
+                if sh < g.shifts.0 as i32 || sh >= g.shifts.1 as i32 {
+                    continue;
+                }
+                let (w, h) = (g.dim >> c.sx, g.dim >> c.sy);
+                let (x, y) = (gx * w, gy * h);
+                let (w, h) = (w.min(c.w.saturating_sub(x)), h.min(c.h.saturating_sub(y)));
+                if w != 0 && h != 0 {
+                    shapes.push(Info { w, h, ..c });
+                    dest.push((idx, x, y));
+                }
             }
-        }
-        Ok(())
+            if shapes.is_empty() {
+                return Ok(());
+            }
+            // Do not multiply a large local tree, palette or transformed
+            // sample allocation by the number of workers. Inspect the small
+            // header before allowing concurrent allocation of scratch planes.
+            let _serial = if many {
+                let plan = Plan::read(&mut b.clone(), &shapes)?;
+                let bounded = plan.global
+                    && plan.layout.len() <= 32
+                    && sample_count(&shapes)? <= 1 << 20
+                    && sample_count(&plan.layout)? <= 1 << 20;
+                (!bounded).then(|| wide.lock().unwrap())
+            } else {
+                None
+            };
+            let values = stream(b, tree, depth, g.stream, &shapes, stop)?;
+            let mut out = output.lock().unwrap();
+            for ((idx, x, y), plane) in dest.into_iter().zip(values) {
+                let dst = &mut out[idx];
+                for (row, src) in plane.pixels.chunks_exact(plane.info.w).enumerate() {
+                    let at = (y + row) * dst.info.w + x;
+                    dst.pixels[at..at + src.len()].copy_from_slice(src);
+                }
+            }
+            Ok(())
+        })
     }
     pub fn finish(self, depth: usize, stop: Stop<'_>) -> Result<Vec<Channel>> {
         if let Some(data) = self.data {

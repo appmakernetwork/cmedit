@@ -310,12 +310,13 @@ impl Grid {
             .into_iter()
             .map(|p| p.into_iter().map(|v| v as f32).collect())
             .collect();
+        let large = self.bw * self.bh >= 4096;
         let mul = [
             0.8_f32.powi(f.xqm as i32 - 2),
             1.,
             0.8_f32.powi(f.bqm as i32 - 2),
         ];
-        for (c, plane) in planes.iter_mut().enumerate() {
+        super::parallel::run(planes.iter_mut().enumerate(), large, |(c, plane)| {
             let stride = self.strides[c];
             self.each_block(c, stop, |kind, q, x, y| {
                 let m = PARAM[kind];
@@ -337,8 +338,8 @@ impl Grid {
                         *value = adjusted * mat[idx] * scale;
                     }
                 }
-            })?;
-        }
+            })
+        })?;
         if !self.subsampled() {
             let stride = self.strides[0];
             let [x, y, b] = planes.as_mut_slice() else {
@@ -358,8 +359,8 @@ impl Grid {
                 }
             }
         }
-        let mut scratch = transform::Scratch::new();
-        for (c, plane) in planes.iter_mut().enumerate() {
+        super::parallel::run(planes.iter_mut().enumerate(), large, |(c, plane)| {
+            let mut scratch = transform::Scratch::new();
             let stride = self.strides[c];
             self.each_block(c, stop, |kind, _, x, y| {
                 let offset = y * 8 * stride + x * 8;
@@ -375,7 +376,8 @@ impl Grid {
                 let (sx, sy) = self.shifts[c];
                 *plane = chroma(plane, stride, w, h, sx, sy);
             }
-        }
+            Ok(())
+        })?;
         Ok(planes)
     }
 }

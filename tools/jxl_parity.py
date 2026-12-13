@@ -32,6 +32,7 @@ def encode():
     with Image.open(reference / "Van_Gogh_-_Starry_Night_-_Google_Art_Project.jpg") as photo:
         rgb = photo.convert("RGB").resize((289, 227))
     rgb.save(src / "colour.png")
+    rgb.resize((719, 517)).save(src / "bands.png")
     small = rgb.resize((55, 35))
     small.save(src / "small.png")
     grey = rgb.convert("L")
@@ -63,6 +64,13 @@ def encode():
         command = [utility("cjxl"), path, samples / (name+".jxl"), "--quiet", "--num_threads=2"]
         subprocess.run([*command, *opts], check=True, timeout=90)
 
+    # Uneven row partitions, filters reading across boundaries, and noise
+    # whose first two required samples belong to the previous group.
+    convert("d-bands", "bands", "-d", "1.1", "--epf=3")
+    convert("d-grain", "bands", "-d", "1.4", "--photon_noise_iso=800")
+    convert("d-passes", "bands", "-d", "1.2", "--progressive_ac")
+    convert("ll-bands", "bands", "-d", "0")
+    convert("ll-bands-sq", "bands", "-d", "0", "--responsive=1")
     for eff in range(1, 10):
         convert("ll-effort"+str(eff), "colour", "-d", "0", "-e", str(eff))
         convert("d1-effort"+str(eff), "colour", "-d", "1", "-e", str(eff))
@@ -120,6 +128,12 @@ def compare(files):
             size = tuple(map(int, dim.split()))
             assert size == image.size, (file, size, image.size)
             expected = image.convert("RGBA").tobytes()
+        if (size[0]*size[1] >= 256*1024 and shutil.which("taskset")
+                and hasattr(os, "sched_getaffinity")):
+            core = str(min(os.sched_getaffinity(0)))
+            serial = subprocess.run(["taskset", "-c", core, decode], input=file.read_bytes(),
+                                    capture_output=True, check=True, timeout=40)
+            assert serial.stdout == p.stdout, f"one-core output mismatch for {file.name}"
         original = (hs / (file.name+".rgba")).read_bytes()
         loaded = np.frombuffer(pixels, dtype=np.uint8).astype(np.int16)
 

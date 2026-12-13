@@ -7,6 +7,7 @@ mod filter;
 mod header;
 mod modular;
 mod noise;
+mod parallel;
 mod spline;
 #[allow(clippy::excessive_precision, clippy::approx_constant)]
 mod tables;
@@ -15,7 +16,7 @@ use entropy::Code;
 pub(super) use header::sniff;
 use header::{Frame, Header, Toc};
 use modular::{Channel, Global, Group, Info};
-type Stop<'a> = &'a dyn Fn() -> bool;
+type Stop<'a> = &'a (dyn Fn() -> bool + Sync);
 fn check(stop: Stop<'_>) -> Result<()> {
     if stop() {
         Err("Image decoding cancelled")
@@ -125,15 +126,12 @@ fn decode_modular(ih: &Header, f: &Frame, toc: &mut Toc<'_>, stop: Stop<'_>) -> 
         gm.group(toc.at(1 + g)?, ih.depth, Group::lf(f, nlf, g), stop)?;
     }
     for &(pass, lo, hi) in &f.shifts {
-        for g in 0..groups {
-            let b = toc.at(2 + nlf + pass * groups + g)?;
-            gm.group(
-                b,
-                ih.depth,
-                Group::pass(f, nlf, pass * groups, g, (lo, hi)),
-                stop,
-            )?;
-        }
+        gm.groups(
+            toc.pass(pass)?,
+            ih.depth,
+            |index| Group::pass(f, nlf, pass * groups, index, (lo, hi)),
+            stop,
+        )?;
     }
     let mut channels = gm.finish(ih.depth, stop)?;
     if channels.len() != layout.len()
@@ -247,7 +245,7 @@ pub(super) fn read(bytes: &[u8], stop: Stop<'_>) -> Result<Image> {
             img = img.blend(&ih, &f, &refs, save, stop)?;
         }
         if shown {
-            return render::image(&ih, &img, stop);
+            return render::image(&ih, img, stop);
         }
         if f.normal() {
             refs.invisible += 1

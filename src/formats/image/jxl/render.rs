@@ -41,12 +41,8 @@ impl<'a> Convert<'a> {
             table: &SRGB,
         }
     }
-    fn pixel(&self, src: &Surface, i: usize) -> [f32; 3] {
-        if src.colour.len() == 1 {
-            return [255. * src.colour[0][i]; 3];
-        }
-        let [x, y, z] = [0, 1, 2].map(|p: usize| src.colour[p][i]);
-        match src.domain {
+    fn pixel(&self, domain: Domain, [x, y, z]: [f32; 3]) -> [f32; 3] {
+        match domain {
             Domain::Encoded => [255. * x, 255. * y, 255. * z],
             Domain::Xyb => {
                 let mut lms = [y + x, y - x, z];
@@ -82,7 +78,7 @@ impl<'a> Convert<'a> {
     }
 }
 
-pub(super) fn image(ih: &Header, img: &Surface, stop: Stop<'_>) -> Result<Image> {
+pub(super) fn image(ih: &Header, mut img: Surface, stop: Stop<'_>) -> Result<Image> {
     // The eight-row dither in the reference repeats the first four columns.
     const BAYER: [u8; 32] = [
         0, 32, 8, 40, 48, 16, 56, 24, 12, 44, 4, 36, 60, 28, 52, 20, 3, 35, 11, 43, 51, 19, 59, 27,
@@ -102,21 +98,51 @@ pub(super) fn image(ih: &Header, img: &Surface, stop: Stop<'_>) -> Result<Image>
         .enumerate()
         .filter(|(_, e)| e.kind == 2)
         .collect();
-    let mut out = Image::new(ow, oh, "JPEG XL")?;
-    for y in 0..h {
-        check(stop)?;
-        for x in 0..w {
-            let i = y * img.stride + x;
-            let mut rgb = cv.pixel(img, i);
-            for &(index, ec) in &spots {
-                let mix = img.extra[index][i] * ec.spot[3];
-                for (c, &spot) in rgb.iter_mut().zip(&ec.spot) {
-                    *c = mix * spot * 255. + (1. - mix) * *c
+    // Presentation consumes the last canvas. Pack RGBA into its first
+    // plane as bits (no floating-point operations on packed values), then
+    // release every other plane before allocating the byte-aligned raster.
+    // The two element types have different allocation alignments, so the
+    // original Vec must never be reinterpreted as a Vec<[u8; 4]>.
+    let mut first = img.colour.remove(0);
+    let other = img.colour.as_slice();
+    let stride = img.stride;
+    let band = h.div_ceil(8);
+    let work = first[..h * stride].chunks_mut(band * stride).enumerate();
+    super::parallel::run(work, w * h >= 256 * 1024, |(k, part)| {
+        for (local, row) in part.chunks_exact_mut(stride).enumerate() {
+            check(stop)?;
+            let y = k * band + local;
+            for (x, src) in row[..w].iter_mut().enumerate() {
+                let i = y * stride + x;
+                let mut rgb = match other {
+                    [b, c] => cv.pixel(img.domain, [*src, b[i], c[i]]),
+                    _ => [255. * *src; 3],
+                };
+                for &(index, ec) in &spots {
+                    let mix = img.extra[index][i] * ec.spot[3];
+                    for (c, &spot) in rgb.iter_mut().zip(&ec.spot) {
+                        *c = mix * spot * 255. + (1. - mix) * *c
+                    }
                 }
+                let d = (BAYER[(y & 7) * 4 + (x & 3)] as f32 + 0.5) / 64. - 0.5;
+                let [r, g, b] = rgb.map(|v| (v + d + 0.5) as u8);
+                let a = alpha.map_or(255, |p| (p[i] * 255. + 0.5) as u8);
+                *src = f32::from_ne_bytes([r, g, b, a]);
             }
-            let d = (BAYER[(y & 7) * 4 + (x & 3)] as f32 + 0.5) / 64. - 0.5;
-            let [r, g, b] = rgb.map(|v| (v + d + 0.5) as u8);
-            let a = alpha.map_or(255, |p| (p[i] * 255. + 0.5) as u8);
+        }
+        Ok(())
+    })?;
+    drop(img);
+    let mut out = Image::new(ow, oh, "JPEG XL")?;
+    for (y, row) in first.chunks_exact(stride).take(h).enumerate() {
+        check(stop)?;
+        if ih.orientation == 1 {
+            for (p, &value) in out.pixels[y * w..(y + 1) * w].iter_mut().zip(row) {
+                *p = value.to_ne_bytes();
+            }
+            continue;
+        }
+        for (x, &packed) in row[..w].iter().enumerate() {
             let (xx, yy) = match ih.orientation {
                 2 => (w - 1 - x, y),
                 3 => (w - 1 - x, h - 1 - y),
@@ -127,7 +153,7 @@ pub(super) fn image(ih: &Header, img: &Surface, stop: Stop<'_>) -> Result<Image>
                 8 => (y, w - 1 - x),
                 _ => (x, y),
             };
-            out.pixels[yy * ow + xx] = [r, g, b, a];
+            out.pixels[yy * ow + xx] = packed.to_ne_bytes();
         }
     }
     Ok(out)
@@ -165,7 +191,8 @@ pub(super) fn encode(ih: &Header, img: &mut Surface, stop: Stop<'_>) -> Result<(
                         }
                 })
             } else {
-                cv.pixel(img, i).map(|v| v / 255.)
+                cv.pixel(img.domain, [0usize, 1, 2].map(|c| img.colour[c][i]))
+                    .map(|v| v / 255.)
             };
             for (plane, val) in img.colour.iter_mut().zip(vals) {
                 plane[i] = val

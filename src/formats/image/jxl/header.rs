@@ -650,6 +650,18 @@ impl<'a> Toc<'a> {
             lf,
         })
     }
+    /// Each non-trivial group has its own byte-aligned entropy stream.
+    /// A single-group, single-pass image shares section zero instead.
+    pub fn pass(&mut self, p: usize) -> Result<&mut [Bits<'a>]> {
+        let base = if self.sections.len() == 1 {
+            0
+        } else {
+            2 + self.lf + p * self.groups
+        };
+        self.sections
+            .get_mut(base..base + self.groups)
+            .ok_or("JPEG XL missing pass")
+    }
     pub fn at(&mut self, k: usize) -> Result<&mut Bits<'a>> {
         let index = if self.sections.len() == 1 { 0 } else { k };
         self.sections

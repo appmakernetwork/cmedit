@@ -27,6 +27,9 @@ pub(crate) struct Tree {
 }
 
 impl Tree {
+    pub(super) fn small(&self) -> bool {
+        self.nodes.len() <= 16384
+    }
     pub(super) fn read(b: &mut Bits<'_>, limit: usize, stop: Stop<'_>) -> Result<Self> {
         let meta = Code::read(b, 6)?;
         let mut rd = meta.start(b, 4096)?;

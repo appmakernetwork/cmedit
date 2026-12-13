@@ -107,7 +107,11 @@ pub(super) fn restore(
     const HEIGHT: usize = 16;
     // The final band can borrow up to three extra rows so bottom-edge
     // mirroring never needs an already overwritten input row.
-    let mut pixels = vec![[0.; 3]; row * (HEIGHT + 9)];
+    let band = if w * h >= 256 * 1024 && w <= 8192 && h >= 128 {
+        h.div_ceil(4)
+    } else {
+        h
+    };
     for pass in [3, 0, 1, 2] {
         let mul = match pass {
             3 if f.gab.is_some() => 1.,
@@ -116,63 +120,106 @@ pub(super) fn restore(
             2 if active && f.iters >= 2 => f.sigma[2],
             _ => continue,
         };
-        let mut start = 0;
-        while start < h {
-            let count = if h - start <= HEIGHT + 3 {
-                h - start
-            } else {
-                HEIGHT
-            };
-            if start > 0 {
-                pixels.copy_within(HEIGHT * row..(HEIGHT + 3) * row, 0);
-            }
-            for y in if start == 0 { 0 } else { 3 }..count + 6 {
-                let yy = mirror((start + y) as isize - 3, h);
-                let dst = &mut pixels[y * row..(y + 1) * row];
-                for (x, value) in dst.iter_mut().enumerate() {
-                    let xx = if (3..w + 3).contains(&x) {
-                        x - 3
-                    } else {
-                        mirror(x as isize - 3, w)
-                    };
-                    let i = yy * stride + xx;
-                    *value = [a[i], b[i], c[i]];
+        // Snapshot just three original rows on either side of each
+        // boundary before the workers get disjoint mutable slices.
+        let mut edges = Vec::new();
+        if band < h {
+            for top in (0..h).step_by(band) {
+                let end = (top + band).min(h);
+                let mut border = Vec::with_capacity(w * 6);
+                for j in 0..6 {
+                    let y = if j < 3 { top + j } else { end + j };
+                    let first = mirror(y as isize - 3, h) * stride;
+                    for i in first..first + w {
+                        border.push([a[i], b[i], c[i]]);
+                    }
                 }
+                edges.push(border);
             }
-            for y in start..start + count {
-                check(stop)?;
-                let mut i = (y - start + 3) * row + 3;
-                let border = y % 8 == 0 || y % 8 == 7;
-                for x in 0..w {
-                    let [p, q, r] = if pass == 3 {
-                        gaborish(&pixels, i, row, ws, g)
-                    } else {
-                        let sg = sigma(x, y);
-                        if sg < 0.3 {
-                            i += 1;
-                            continue;
-                        }
-                        let factor = if border || x % 8 == 0 || x % 8 == 7 {
-                            mul * f.sigma[3]
-                        } else {
-                            mul
-                        };
-                        let inv = 6.6 * (std::f32::consts::FRAC_1_SQRT_2 - 1.) / sg * factor;
-                        match pass {
-                            0 => epf::<true>(&pixels, i, row, &wide, f.scale, inv),
-                            1 => epf::<true>(&pixels, i, row, &narrow, f.scale, inv),
-                            _ => epf::<false>(&pixels, i, row, &narrow, f.scale, inv),
-                        }
-                    };
-                    let j = stride * y + x;
-                    a[j] = p;
-                    b[j] = q;
-                    c[j] = r;
-                    i += 1;
-                }
-            }
-            start += count;
         }
+        let n = h * stride;
+        let part = band * stride;
+        let jobs = a[..n]
+            .chunks_mut(part)
+            .zip(b[..n].chunks_mut(part))
+            .zip(c[..n].chunks_mut(part))
+            .enumerate();
+        super::parallel::run(jobs, band < h, |(k, ((a, b), c))| {
+            let mut pixels = vec![[0.; 3]; row * (HEIGHT + 9)];
+            let first = k * band;
+            let end = first + a.len() / stride;
+            let mut start = first;
+            while start < end {
+                let count = if end - start <= HEIGHT + 3 {
+                    end - start
+                } else {
+                    HEIGHT
+                };
+                if start > first {
+                    pixels.copy_within(HEIGHT * row..(HEIGHT + 3) * row, 0);
+                }
+                for y in if start == first { 0 } else { 3 }..count + 6 {
+                    let yy = mirror((start + y) as isize - 3, h);
+                    let saved = if band == h {
+                        None
+                    } else if start + y < first + 3 {
+                        Some((start + y - first) * w)
+                    } else if start + y >= end + 3 {
+                        Some((start + y - end) * w)
+                    } else {
+                        None
+                    };
+                    let dst = &mut pixels[y * row..(y + 1) * row];
+                    for (x, value) in dst.iter_mut().enumerate() {
+                        let xx = if (3..w + 3).contains(&x) {
+                            x - 3
+                        } else {
+                            mirror(x as isize - 3, w)
+                        };
+                        *value = if let Some(offset) = saved {
+                            edges[k][offset + xx]
+                        } else {
+                            let i = (yy - first) * stride + xx;
+                            [a[i], b[i], c[i]]
+                        };
+                    }
+                }
+                for y in start..start + count {
+                    check(stop)?;
+                    let mut i = (y - start + 3) * row + 3;
+                    let border = y % 8 == 0 || y % 8 == 7;
+                    for x in 0..w {
+                        let [p, q, r] = if pass == 3 {
+                            gaborish(&pixels, i, row, ws, g)
+                        } else {
+                            let sg = sigma(x, y);
+                            if sg < 0.3 {
+                                i += 1;
+                                continue;
+                            }
+                            let factor = if border || x % 8 == 0 || x % 8 == 7 {
+                                mul * f.sigma[3]
+                            } else {
+                                mul
+                            };
+                            let inv = 6.6 * (std::f32::consts::FRAC_1_SQRT_2 - 1.) / sg * factor;
+                            match pass {
+                                0 => epf::<true>(&pixels, i, row, &wide, f.scale, inv),
+                                1 => epf::<true>(&pixels, i, row, &narrow, f.scale, inv),
+                                _ => epf::<false>(&pixels, i, row, &narrow, f.scale, inv),
+                            }
+                        };
+                        let j = stride * (y - first) + x;
+                        a[j] = p;
+                        b[j] = q;
+                        c[j] = r;
+                        i += 1;
+                    }
+                }
+                start += count;
+            }
+            Ok(())
+        })?;
     }
     Ok(())
 }

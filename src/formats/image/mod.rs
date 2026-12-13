@@ -151,7 +151,10 @@ fn gif_signature(bytes: &[u8]) -> bool {
 
 /// Decode all complete frames for a full image view. Thumbnails and
 /// embedded images should use `read` to avoid expanding an animation.
-pub fn read_frames_with(bytes: &[u8], stop: &dyn Fn() -> bool) -> Result<Vec<(Image, u32)>> {
+pub fn read_frames_with(
+    bytes: &[u8],
+    stop: &(dyn Fn() -> bool + Sync),
+) -> Result<Vec<(Image, u32)>> {
     if bytes.len() > MAX_FILE {
         return Err("Image exceeds 64 MiB");
     }
@@ -165,7 +168,7 @@ pub fn read_frames_with(bytes: &[u8], stop: &dyn Fn() -> bool) -> Result<Vec<(Im
 pub fn read(bytes: &[u8]) -> Result<Image> {
     read_with(bytes, &|| false)
 }
-pub(crate) fn read_with(bytes: &[u8], stop: &dyn Fn() -> bool) -> Result<Image> {
+pub(crate) fn read_with(bytes: &[u8], stop: &(dyn Fn() -> bool + Sync)) -> Result<Image> {
     if stop() {
         return Err("Image decoding cancelled");
     }
@@ -342,11 +345,9 @@ mod tests {
             include_bytes!("../../../tests/fixtures/images/WebPLL.webp").as_slice(),
             include_bytes!("../../../tests/fixtures/images/WebPLossy.webp").as_slice(),
         ] {
-            let count = std::cell::Cell::new(0);
-            let result = read_with(data, &|| {
-                count.set(count.get() + 1);
-                count.get() >= 2
-            });
+            use std::sync::atomic::{AtomicUsize, Ordering};
+            let count = AtomicUsize::new(0);
+            let result = read_with(data, &|| count.fetch_add(1, Ordering::Relaxed) >= 1);
             assert_eq!(result.unwrap_err(), "Image decoding cancelled");
         }
     }
