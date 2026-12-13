@@ -12,7 +12,7 @@ only when deliberately updating the baseline.
 | Reference area | Rust entry points | Scope reached and important gaps |
 | --- | --- | --- |
 | TextBuffer, Width, History | [buffer](../../src/buffer/mod.rs), [geometry](../../src/buffer/geometry.rs), [width](../../src/width.rs), [document](../../src/document.rs) | Persistent UTF-8 rope, Unicode cell widths, bounded undo, navigation, wrap and selection. Cursor units are Unicode scalars. Complex grapheme clusters still depend on terminal behavior. |
-| EditorState, EditorEdit, EditorDoc, Editor | [editor](../../src/editor.rs), [lifecycle](../../src/editor/lifecycle.rs), [batch](../../src/editor/batch.rs) | Modeless editing, documents, menus, dialogs, Save All, navigation history, bookmarks, completion and common line operations. Some menu items and keyboard variants remain to be mapped. |
+| EditorState, EditorEdit, EditorDoc, Editor | [editor](../../src/editor.rs), [lifecycle](../../src/editor/lifecycle.rs), [batch](../../src/editor/batch.rs) | Modeless editing, documents, menus, wrapping dialogs, live theme previews, F1 help and manual, Save All, navigation history, bookmarks, completion and common line operations. Some menu items and keyboard variants remain to be mapped. |
 | Term, Input, Caps, Render | [platform](../../src/platform/mod.rs), [input](../../src/input.rs), [caps](../../src/caps.rs), [screen](../../src/render/screen.rs), [links](../../src/link.rs) | Raw mode, batching, resize, SGR mouse with pixel-mode fences, bracketed paste, extended keys, cell diffs, Unicode continuations, themes, REP after the cursor probe, regional scrolling verified against actual cells, OSC 8 and clickable HTTP(S) links. Some terminal capability and theme probes remain open. |
 | App, Clipboard, FileOps | [app](../../src/app.rs), [stream](../../src/file/stream.rs), [loader](../../src/app/loader.rs), [file operations](../../src/file_ops.rs) | Streaming UTF-8 with split BOM, CRLF and scalar handling. Ordered cancellable loads for large files, table indexing and selected decoders. Disk-change checks and staged saves. Some file operations still run synchronously. Windows has a compile check only. |
 | ConfigFile, Journal, sessions | [settings](../../src/settings.rs), [store](../../src/app/store.rs), [journal](../../src/app/journal.rs) | Live preview, atomic config writing, per-workspace sessions, changed-file snapshots, search history and crash recovery. Separate cmedit-rs state paths. No automatic migration of existing CMeDit settings. |
@@ -31,7 +31,7 @@ only when deliberately updating the baseline.
 | Image, Gfx | [codecs](../../src/formats/image/mod.rs), [photo jobs](../../src/app/photo.rs), [overlays](../../src/render/graphics.rs) | [Image comparisons](images.md) cover PNG including Adam7, animated GIF, BMP, Netpbm, WebP, JPEG XL, baseline and progressive Huffman JPEG, EXIF and zoom refinement. Kitty, sixel, cells and native windows support GIF playback. Animated WebP and JPEG XL stop at the first displayed frame. Display scaling uses nearest samples and sixel uses 64 colours. |
 | Jxl, JxlBits, JxlEntropy, JxlModular, JxlVarDct | [decoder](../../src/formats/image/jxl/mod.rs), [entropy codes](../../src/formats/image/jxl/entropy.rs), [layers](../../src/formats/image/jxl/layers.rs) | Bare streams, boxes and fragments, modular and VarDCT, progressive frames, XYB conversion, filters, patches, splines and noise. Limited colour management. Six reversible colour transform cases deliberately follow the original source pixels and djxl. |
 | ImageEdit, ImageRetouch | [model](../../src/picture/mod.rs), [operations](../../src/picture/transform.rs), [tools](../../src/editor/picture.rs), [output](../../src/app/picture.rs) | Editable annotations and text, floating palette, crop and straighten, resize, turns, flips, blur, pixelate, clone, heal, PNG and JPEG export, cancellation and mixed undo. [Retouching](../../src/picture/retouch/mod.rs) uses aligned sampling, a bounded spot search and a multigrid Poisson solve. Fonts, outlines and compositing can give different pixels. Flattened exports omit source metadata. |
-| Vt and integrated terminal | [VT](../../src/vt/mod.rs), [terminal](../../src/terminal.rs), [child processes](../../src/app/terminal.rs), [control socket](../../src/platform/control.rs) | POSIX PTYs, tabs, scrollback, command marks, search, selection, activity, signals, filters, shell hooks, editor clients, piped documents and Rerun on Save. Linux is the tested host. No ConPTY backend, full reflow on resize or complete nested graphics forwarding. |
+| Vt and integrated terminal | [VT](../../src/vt/mod.rs), [terminal](../../src/terminal.rs), [child processes](../../src/app/terminal.rs), [control socket](../../src/platform/control.rs) | POSIX PTYs, tabs, scrollback, command marks, search, selection, activity, signals, filters, shell hooks, editor clients, piped documents and Rerun on Save. [Nested Kitty and sixel](../../src/vt/graphics/mod.rs) support direct image data, scrollback and cell fallback. The native panel does not advertise graphics. No ConPTY backend or full reflow on resize. |
 | File transfer | [protocol](../../src/transfer.rs), [driver](../../src/app/transfer/mod.rs), [DEFLATE](../../src/formats/deflate.rs) | Consent-gated Kitty uploads and downloads, directory trees, drop offers, progress, cancellation, no-clobber publication and bounded compressed input. Exercised with a protocol peer on a PTY. Live remote use remains unverified. |
 | Graphical text and prose | [strips](../../src/render/strips.rs), [prose](../../src/prose/viewport.rs), [editor controls](../../src/editor/prose.rs) | Graphical bars, popups, settings, file views, zoom, proportional text and Markdown preview with source positions. Long lines and unsupported glyphs have fallbacks. Bidirectional shaping and full Markdown coverage remain open. |
 | Native window | [display](../../src/app/display.rs), [damage tracking](../../src/render/gui.rs), [window](../../src/platform/gui.rs), [protocol clients](../../src/platform/gui.c) | Linux Wayland and X11, including X11 with and without shared memory. Tests use private Xvfb and nested Weston. Physical displays, input methods and desktop-specific interactions still need coverage. |
@@ -146,6 +146,12 @@ prefix. An estimate never seeds another checkpoint. A PTY test jumps
 64,001 lines into a SQL comment and checks the actual SGR after changing
 the opening delimiter and undoing the edit. The cache tests also compare
 160 sequences of replacement, insertion and deletion with a full rescan.
+After an edit, a row below the changed prefix cannot seed a jump until
+its incoming state has been verified. The cached runs remain usable when
+both the full line and the incoming state match. A regression test counts
+rescans on a viewport of wide JavaScript lines and checks a later jump
+into a newly opened block comment. The [paired release measurements](../benchmarks/editor-551034a/README.md#changes-within-rust)
+include the regression and the cost after the fix.
 
 ## Archive listings
 
@@ -206,16 +212,46 @@ checks a final LF, matching the original interactive writer.
 
 | Binary | Elapsed time | Peak RSS |
 | --- | ---: | ---: |
-| Haskell | 413.863 ms | 101.61 MiB |
-| Rust | 68.474 ms | 28.72 MiB |
+| Haskell | 414.280 ms | 101.61 MiB |
+| Rust | 69.462 ms | 28.32 MiB |
 
-These are medians of five alternating runs after one warm-up per binary
-on the same x86-64 Linux host. Times include startup, ZIP decoding, XML,
+These [samples](../benchmarks/editor-551034a/workbook-bench.json) use
+Rust `551034a` and Haskell `378ba67`. The table gives medians of five
+alternating runs after one warm-up per binary on the same x86-64 Linux
+host. Times include startup, ZIP decoding, XML,
 calculation and writing CSV to a pipe. A small C parent obtains peak RSS
 with `wait4` to exclude the Python generator's memory. The inputs are
 synthetic. This measures neither interactive latency nor other formats.
 Use `python3 -B tools/workbook_bench.py --json result.json` to record
 individual measurements, binary hashes and the CSV digest.
+
+## Terminal images and graphics transport
+
+The integrated terminal decodes direct Kitty RGB, RGBA and PNG messages
+and sixel data into its own bounded picture store. Placements use
+scrollback coordinates. A child cannot supply a host file name or a
+shared memory handle. The outer renderer assigns image IDs, clips visible
+pieces, and can fall back to coloured cells. The [graphics traces](../../tools/vt_graphics.py)
+compare terminal text, replies, placement geometry and pixel hashes at
+three scrollback offsets. The larger command
+`python3 -B tools/vt_graphics.py 10000` checked 10,068 traces.
+
+The [outer transport](../../src/render/transport.rs) negotiates inline
+compression and local resources independently. On Linux a successful
+local probe enables private shared memory. A probe expires after two
+seconds. Unsupported or oversized transfers fall back to compressed
+or raw inline data. The editor reserves all frames of an animation before
+creating its first local object. The outer object budget is independent
+of the per-terminal picture store.
+
+`make pty-transport` checks the identical 592 × 592 SVG raster on all
+three paths. One placement used 1,873,296 terminal bytes as raw base64,
+35,308 bytes with zlib and 84–88 bytes with a shared memory name, whose
+length depends on the process ID. The last path also wrote all 1,401,856
+pixel bytes to shared memory. These are protocol byte counts. They exclude
+terminal paint time and do not measure network throughput. The tests also
+check graphical text and PDF strips, a noisy image, animated frames,
+negotiation, object limits, normal exit and SIGTERM cleanup.
 
 ## Retouch replays
 
@@ -292,6 +328,8 @@ for memory, undo depth and elapsed time with and without drawings.
 | Image drawing | 1,024 layers, 16,384 points per drawing or 100,000 per retouch, 2,048 characters per label, 64 queued strokes |
 | Graphical text | Up to 512 cached strips and a 24 MiB pixel budget, 512 glyph masks, 2,097,152 display pixels |
 | Terminal | Nine tabs, 10,000 scrollback lines by default, 16 MiB history budget per tab, 200 command blocks |
+| Nested graphics per terminal | 16,777,216 pixels per picture, 96 MiB stored image bytes, 1,024 images and 1,024 placements |
+| Host graphics objects | 256 pending local objects, 64 MiB total |
 | Control socket | Up to 16 MiB piped text, 4 KiB name |
 | Lint | 16 MiB input, 500 ms debounce, two-second rate floor, ten-second tool and twenty-second pass deadlines |
 | Terminal file transfers | 10,000 entries, 8 MiB of names, 256 dropped paths, 64 KiB protocol payloads |
@@ -317,9 +355,9 @@ the reference-dependent commands. Linux is the tested host.
 
 | Command | Evidence |
 | --- | --- |
-| `make lint windows-check test-full` | Formatting, Clippy with warnings denied, Windows cross-target type check, then 271 Rust tests in each of debug and release. |
-| `make pty` | 39 editor tests using a real pseudo-terminal. Includes signals, terminal restoration, screen reconstruction, mouse, clipboard stubs, config, recovery, concurrent instances, undo, workspace changes, mixed text/CSV session restart and a giant wrapped line. |
-| `make formats images` | Fourteen file and conversion workflows, plus 86 lossless raster, 88 JPEG and 330 WebP comparisons with Pillow and 28 rejected truncated inputs. |
+| `make lint windows-check test-full` | Formatting, Clippy with warnings denied, Windows cross-target type check, then 389 Rust tests in each of debug and release. The three reference-dependent tests run separately under their parity targets. |
+| `make pty` | 54 editor tests using a real pseudo-terminal. Includes signals, terminal restoration, screen reconstruction, mouse, clipboard stubs, config, recovery, concurrent instances, undo, workspace changes, mixed text/CSV session restart and a giant wrapped line. |
+| `make formats images` | Seventeen file and conversion workflows, plus 86 lossless raster, 88 JPEG and 330 WebP comparisons with Pillow and 28 rejected truncated inputs. |
 | `make png-parity` | 356 synthetic PNGs from the original stress generator, compared with Haskell and on a single core. |
 | `make pty-jpeg jpeg-parity` | Six original large-photo scenarios, three additional PTY tests, 705 pixel checks from the upstream generator and 68 additional checks covering independent strips and turns. Run these targets serially as they share a photo fixture. |
 | `make jxl-parity jxl-large image-fuzz` | [JPEG XL fixtures and mutation tests](images.md) with an independent decoder and the reference editor. |
@@ -327,14 +365,18 @@ the reference-dependent commands. Linux is the tested host.
 | `python3 tools/parity.py 5000` | 800,143 state comparisons across 5,008 sessions, using seed `0xc0ed17`. Checks buffer text, cursor, selection, modified and overwrite flags, both history depths, internal clipboard and preferred display column. |
 | `python3 tools/parity.py 1000 --clipboard` | 160,161 state comparisons in 1,010 sessions with extra whole-line and selection cut, copy, undo and redo cases. IO effects are excluded. The PTY tests exercise the system helpers. |
 | `make parity-csv` then `python3 tools/csv_parity.py 10000` | Cross-checks every field, ragged record, row height and column width in 10,032 inputs. Uses generated CSV, TSV, pipe and semicolon files plus parser edge cases. |
-| `make parity-vt` and `make parity-lint` | Extended runs compare 10,050 VT traces, including prefixes of five recorded programs, and 10,007 diagnostic inputs against Haskell. |
+| `make parity-scope parity-definition parity-quick` | [Workspace file filters](#workspace-search-scope), [declaration locations](#definition-lookup) and [ranked path lists](#quick-open). |
+| `make parity-archives parity-formula parity-syntax` | ZIP listing bytes, workbook formula results, per-line token runs, end states and six theme palettes. |
+| `make parity-retouch parity-about` | Full image byte hashes after five retouch tools and 896 animation snapshots across seven window widths. |
+| `make parity-vt` and `make parity-lint` | Extended runs compare 10,050 VT traces, including prefixes of five recorded programs, and 10,007 diagnostic inputs against Haskell. Another 5,068 traces exercise nested pictures. |
 | `make parity-width` | Compares eight width properties for every Unicode scalar against [Cmedit.Width](../../tools/WidthOracle.hs). The extended run checks 10,125 lines for clipping, cursor windows, display columns, inverse mapping and word wrap. The Rust side also checks the rope against the linear column functions. |
 | `make parity-characters` | Checks word and whitespace classes and both simple case mappings for all 1,112,064 Unicode scalars against GHC `Data.Char`. Regenerate with `make target/hs-chars` then `python3 tools/character_tables.py` when updating the pinned compiler. |
 | `make parity-regex` | Leftmost matches, empty matches, greedy and lazy repeats, case-sensitive and folded character classes and capture substitutions. The extended run compares 10,084 examples to `Cmedit.Regex`. |
 | `make parity-links` | The extended run checks 10,011 paths and URL-bearing lines for escaped URIs, character offsets and stable OSC 8 IDs. |
-| `make pty-terminal` | 19 panel, shell and editor-client cases. The teardown check follows only the PID it started. |
-| `make pty-folders` and `make pty-transfer` | 57 original folder scenarios and ten transfer scenarios with isolated file trees and the original Kitty protocol peer. Transfer fixtures use the work volume because a RAM-backed temporary directory can finish the 4 GiB copy before the simulated cancellation. A separate Rust test cancels immediately after the last chunk. |
-| `make pty-picture` | All 32 standard upstream image editor scenarios. This adapter removes desktop display variables to protect the host clipboard. `make picture-memory` runs both optional large-image measurements on both executables. |
+| `make pty-terminal` | 19 panel, shell and editor-client cases and five nested graphics, cursor and mouse scenarios. The teardown check follows only the PID it started. |
+| `make pty-folders` and `make pty-transfer` | 57 original folder scenarios, two recursive folder searches and ten transfer scenarios with isolated file trees and the original Kitty protocol peer. Transfer fixtures use the work volume because a RAM-backed temporary directory can finish the 4 GiB copy before the simulated cancellation. A separate Rust test cancels immediately after the last chunk. |
+| `make pty-picture` | All 32 standard upstream image editor scenarios and a pixel comparison between live Clone and export. This adapter removes desktop display variables to protect the host clipboard. `make picture-memory` runs both optional large-image measurements on both executables. |
+| `make pty-transport` | Eight original transport scenarios plus [exact RGBA comparisons](#terminal-images-and-graphics-transport) for images and overlays. |
 | `make pty-strips` | Ten original text overlay scenarios, two original continuous PDF mode tests and one grid-to-text round trip covering graphical bars, placement ownership and mouse coordinate changes. |
 | `make pty-svg pty-pdf pty-docx` | Original reader and page-strip scenarios, plus SVG source edit/save and fallback tests and a DOCX page/reflow round trip. The Rust close-cycle test samples Linux RSS and idle CPU in place of the GHC collection log. |
 | `make gui-test gui-wayland` | In private displays, exercises editing, saves, clicks, dirty quit, dialogs, Markdown, SVG, GIF playback, WebP, PDF navigation, Word reflow, folder thumbnails, Quick Look and inline rename. X11 shared memory, X11 image uploads and nested Wayland all passed. |
@@ -343,11 +385,12 @@ the reference-dependent commands. Linux is the tested host.
 | `make soak soak-long` | 60,000 and 600,000 scripted operations. Compares first and last quarter memory and operation costs under the original growth thresholds. |
 | `make verify` | The standard Rust checks, standard-size differential tests, upstream PTY subset and both soak lengths. Run `make parity-extended` for all larger replay sets. |
 
-The editor, table, terminal, diagnostic and link replays account for
-**1,000,404 comparisons**. This includes 960,304 editor states, 10,032 table
-inputs, 10,050 VT traces, 10,007 diagnostic samples and 10,011 path and
-URL inputs. Many states come from successive keys in one session. They have
-a different scope from unit tests.
+The two editing replays alone compare 960,304 editor states. Many are
+successive keys in a single session. Parser inputs, glyphs, pixels and
+editing states have different units, so these counts cannot establish a
+percentage of overall feature parity. The separate [table replays](#table-replays)
+report where the editors diverge.
+
 The [PTY check](../../tools/pty_test.py) also drives Unicode cursor and
 mouse positioning through a file save, a positive REP response,
 a regional scroll in both directions and a URL click against an isolated
@@ -356,7 +399,7 @@ opener. This checks the actual output stream on a Linux pseudo-terminal.
 The folder, transfer, terminal, text overlay and upstream test launchers
 remove inherited desktop display variables. A disposable HOME alone
 allows concurrent tests to exchange paths through X11. The path-field
-scenario caught this during parallel verification. All 57 folder
+scenario caught this during parallel verification. All 59 folder
 scenarios passed after isolation, including Ctrl+C and Ctrl+V in that
 field. Clipboard-specific tests use stub helpers or private displays.
 
@@ -386,10 +429,10 @@ remain separate from text rows, stale images go away, and changing
 documents restores the correct mouse protocol.
 
 The standalone build also passed `cargo test --frozen --offline` and
-`cargo build --release --frozen --offline` in a clean clone with an empty
-Cargo cache and no reference checkout. Terminal graphics tests use real
-PTY bytes and simulated protocol replies. Desktop tests used virtual
-displays. Native Windows, macOS and direct testing on physical terminals
+`cargo build --release --frozen --offline` in a clean source archive
+of `551034a` with an empty Cargo cache and no sibling reference checkout.
+Terminal graphics tests use real PTY bytes and simulated protocol
+replies. Desktop tests used virtual displays. Native Windows, macOS and direct testing on physical terminals
 remain outstanding.
 
 ## Table replays

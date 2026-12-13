@@ -89,26 +89,32 @@ def workloads():
     yield "large.txt", b"BENCHMARK\n"+(b"ABCDEFG "*15+b"0123456\n")*(8*1024)
     yield "eight-mib.log", b"BENCHMARK\n"+(b"ABCDEFG "*15+b"0123456\n")*(64*1024)
 
-def describe(path):
+def describe(path, *, archived=False):
+    # An archived release may live outside a checkout or under the new
+    # repository. Its current parent directory cannot identify that build.
     return {"version":subprocess.check_output([path,"--version"],text=True).strip(),
             "binary_sha256":hashlib.sha256(path.read_bytes()).hexdigest(),
-            "commit":subprocess.check_output(["git","-C",path.parent,"rev-parse","HEAD"],text=True).strip(),
+            "commit":None if archived else subprocess.check_output(["git","-C",path.parent,"rev-parse","HEAD"],text=True).strip(),
             "size":path.stat().st_size}
 
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("--runs",type=int,default=5)
     parser.add_argument("--keys",type=int,default=60)
-    parser.add_argument("--output",type=Path,default=Path("target/compare.json"))
+    parser.add_argument("--output",type=Path)
+    parser.add_argument("--previous",type=Path,help="compare a saved Rust release with the current Rust build")
     args=parser.parse_args()
     assert 0<args.keys<=90 and args.runs>0
+    bins = BINS if args.previous is None else {"Previous":args.previous.resolve(), "Rust":BINS["Rust"]}
+    if args.output is None:
+        args.output = Path("target/previous.json" if args.previous else "target/compare.json")
     results={"runs":args.runs,"keys_per_run":args.keys,"platform":platform.platform(),
-             "binaries":{k:describe(v) for k,v in BINS.items()},"workloads":{}}
+             "binaries":{k:describe(v,archived=k=="Previous") for k,v in bins.items()},"workloads":{}}
     for filename,body in workloads():
-        records={name:[] for name in BINS}
+        records={name:[] for name in bins}
         for i in range(args.runs):
-            for name in list(BINS)[::1 if i%2==0 else -1]:
-                row=run(BINS[name],filename,body,args.keys)
+            for name in list(bins)[::1 if i%2==0 else -1]:
+                row=run(bins[name],filename,body,args.keys)
                 records[name].append(row)
         print(filename,len(body),"bytes")
         medians={}

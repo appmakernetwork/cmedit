@@ -1,4 +1,5 @@
 """Collect the optional upstream image memory scenarios in a single log."""
+import argparse
 from hashlib import sha256
 from pathlib import Path
 import os
@@ -28,6 +29,9 @@ def peak_rows(path, binaries):
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--output", type=Path, default=Path("target/image-memory.log"))
+    args = parser.parse_args()
     ref = Path(os.environ.get("REFERENCE", "../cmedit"))
     files = (Path("cmedit-rs"), ref / "cmedit", ref / FIXTURE)
     report = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True)
@@ -43,8 +47,8 @@ def main():
                 report += line
             if process.wait():
                 raise SystemExit(process.returncode)
-    output = Path("target/image-memory.log")
-    output.parent.mkdir(exist_ok=True)
+    output = args.output
+    output.parent.mkdir(exist_ok=True, parents=True)
     output.write_text(report)
 
 

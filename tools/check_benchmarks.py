@@ -16,8 +16,8 @@ METRICS=["open_ms","open_rss_mib","type_p50_ms","type_p95_ms","save_ms","peak_rs
 LABELS=["Small text, 2,640 B","JavaScript, 282,010 B","Wide JS, 240,090 B","1 MiB text",
         "8 MiB log","32 MiB CSV, last cell"]
 
-def validate(item,runs,extra=()):
-    for lang in BINS:
+def validate(item,runs,extra=(),languages=BINS):
+    for lang in languages:
         values=item["samples"][lang]
         assert len(values)==runs and runs>0,(lang,len(values),runs)
         median=item["medians"][lang]
@@ -65,6 +65,56 @@ def check(root,binaries=False):
         cells.append("| "+" | ".join([label]+[pair(row,k,3 if "_p" in k else 2) for k in measures])+" |")
     reductions=[(1-s["Rust"]["open_rss_mib"]/s["Haskell"]["open_rss_mib"])*100 for s in items]
     return cells,items,reductions
+
+def previous_results(root, name="previous.json"):
+    """Historical comparisons have their own alternating Rust samples."""
+    path = root / name
+    if not path.is_file():
+        return None
+    report = json.loads(path.read_text())
+    text = json.loads((root / "compare.json").read_text())
+    rust = report["binaries"]["Rust"]
+    if (report["platform"] != text["platform"] or
+            rust["binary_sha256"] != text["binaries"]["Rust"]["binary_sha256"]):
+        print("Skipping previous-release results from a different build or host", file=sys.stderr)
+        return None
+    assert 0 < report["keys_per_run"] <= 90
+    assert len(bytes.fromhex(report["binaries"]["Previous"]["binary_sha256"])) == 32
+    for filename, body in workloads():
+        item = report["workloads"][filename]
+        assert item["bytes"] == len(body)
+        assert item["fixture_sha256"] == hashlib.sha256(body).hexdigest()
+        validate(item,report["runs"],languages=("Rust", "Previous"))
+    return report
+
+def workbook_results(root):
+    """Only combine workbook and PTY measurements of the same executables."""
+    path = root / "workbook-bench.json"
+    if not path.is_file():
+        return None
+    report = json.loads(path.read_text())
+    text = json.loads((root / "compare.json").read_text())
+    binaries = {k: v["binary_sha256"] for k, v in text["binaries"].items()}
+    if report["platform"] != text["platform"] or report["binaries"] != binaries:
+        print("Skipping workbook results from a different build or host", file=sys.stderr)
+        return None
+    from workbook_bench import fixture
+    count = report["rows"]
+    assert 1 <= count <= 12500 and report["formulas"] == count * 4
+    with tempfile.TemporaryDirectory(prefix="cmedit-check-sheet-") as tmp:
+        expected = fixture(Path(tmp) / "orders.xlsx", count)
+    assert len(expected) == report["csv_bytes"]
+    assert hashlib.sha256(expected).hexdigest() == report["csv_sha256"]
+    medians = {}
+    for lang in BINS:
+        samples = report["samples"][lang]
+        assert len(samples) == report["runs"] > 0
+        medians[lang] = {}
+        for key in ("elapsed_ms", "peak_mib"):
+            values = [s[key] for s in samples]
+            assert all(math.isfinite(x) and x > 0 for x in values)
+            medians[lang][key] = statistics.median(values)
+    return report, medians
 
 def page_results(root,binaries=False):
     from page_bench import FILES, fixtures
@@ -116,6 +166,20 @@ if __name__=="__main__":
         for name, page, (w,h) in page_results(opts.directory,opts.binaries):
             print(name,f"{w}×{h}",pair(page,"open_ms",2),"ms",pair(page,"open_rss_mib",2),"MiB")
             slower.extend((name,key) for key in page["Rust"] if page["Rust"][key]>=page["Haskell"][key])
+    result = workbook_results(opts.directory)
+    if result:
+        sheet, data = result
+        print(f'Workbook with {sheet["formulas"]:,} formulas',
+              pair(data, "elapsed_ms", 3), "ms", pair(data, "peak_mib", 2), "MiB peak")
+        slower.extend(("workbook",key) for key in data["Rust"] if data["Rust"][key]>=data["Haskell"][key])
+    previous = previous_results(opts.directory)
+    if previous:
+        print(f'Checked {previous["runs"]} alternating runs per text file against the earlier Rust release')
+    cache = previous_results(opts.directory, "syntax-cache.json")
+    if cache:
+        data = cache["workloads"]["wide.js"]["medians"]
+        print("Wide JS typing p50 before and after cache change",
+              data["Previous"]["type_p50_ms"], data["Rust"]["type_p50_ms"], "ms")
     if slower:
         print("Rust matched or exceeded the Haskell measurement for",slower)
         if opts.faster:raise SystemExit(1)

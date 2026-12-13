@@ -3,6 +3,7 @@ from pathlib import Path
 import json
 import sys
 from picture_memory import peak_rows
+from check_benchmarks import page_results, previous_results, workbook_results
 
 root=Path(sys.argv[1]) if len(sys.argv)>1 else Path("target")
 text=json.loads((root/"compare.json").read_text())
@@ -18,10 +19,17 @@ labels={
     "table":"32 MiB CSV",
 }
 images=peak_rows(root/"image-memory.log",text["binaries"])
+workbook = None
+sheet = workbook_results(root)
+if sheet:
+    info, totals = sheet
+    workbook = dict(
+        rows=info["rows"], runs=info["runs"], formulas=info["formulas"], size=info["csv_bytes"],
+        values=[[totals["Rust"][k], totals["Haskell"][k]] for k in ("elapsed_ms", "peak_mib")],
+    )
 pages=[]
 page_runs=0
 if (root/"page-bench.json").exists():
-    from check_benchmarks import page_results
     doc=json.loads((root/"page-bench.json").read_text())
     page_runs=doc["runs"]
     for name,row,(w,h) in page_results(root):
@@ -38,12 +46,17 @@ if (root/"codec-bench.json").exists():
         codecs=series
         codec_runs=saved["runs"]
 rows=[]
+earlier = previous_results(root)
+previous = []
 for name,item in [*text["workloads"].items(),("table",table)]:
     data=item["medians"]
     keys=["open_rss_mib","open_ms","type_p50_ms","type_p95_ms","save_ms","peak_rss_mib"]
     if name=="table":
         keys[2:4]=["last_p50_ms","last_p95_ms"]
     rows.append([labels[name],[[data["Rust"][k],data["Haskell"][k]] for k in keys]])
+    if earlier and name != "table":
+        samples = earlier["workloads"][name]["medians"]
+        previous.append([labels[name], [[samples["Rust"][k],samples["Previous"][k]] for k in keys]])
 
 template=r'''<!doctype html>
 <html lang="en">
@@ -82,7 +95,9 @@ small{display:block;font-size:12px;line-height:1.5;color:var(--quiet);margin-top
 </head>
 <body>
 <main>
-<header><div class="legend"><span><i></i>Rust</span><span><i class="hs"></i>Haskell</span></div><nav aria-label="Measurement"></nav></header>
+<header><div class="legend"><span><i></i>Rust</span><span><i class="hs"></i><span id="other">Haskell</span></span></div>
+<label id="compare" hidden>Compare with <select id="baseline"><option>Haskell</option><option>Earlier Rust</option></select></label>
+<nav aria-label="Measurement"></nav></header>
 <div class="controls"><h2></h2><select aria-label="Image format" hidden></select><label><input type="checkbox" id="relative" checked>Scale each pair separately</label></div>
 <div id="bars" aria-live="polite"></div>
 <small id="notes"></small>
@@ -90,6 +105,8 @@ small{display:block;font-size:12px;line-height:1.5;color:var(--quiet);margin-top
 <script>
 const rows=__DATA__;
 const images=__IMAGES__;
+const workbook=__WORKBOOK__;
+const previous=__PREVIOUS__;
 const pages=__PAGES__;
 const codecs=__CODECS__;
 const metrics=[
@@ -103,9 +120,13 @@ const metrics=[
 if(images.length)metrics.push(["Pictures","Picture editing · peak resident memory (MiB)"]);
 const pageStart=metrics.length;
 if(pages.length)metrics.push(["Page load","First complete Kitty image (ms)"],["Page RSS","Resident memory at first image (MiB)"],["Page peak","Peak resident memory through 500 ms after display (MiB)"]);
+const sheetStart=metrics.length;
+if(workbook)metrics.push(["XLSX to CSV","Complete workbook conversion (ms)"],["XLSX peak","Peak memory during conversion (MiB)"]);
 const codecStart=metrics.length;
 if(codecs.length)metrics.push(["Decode","Image decode time (ms)"],["Decode RSS","Peak decoder memory (MiB)"]);
-const format=document.querySelector("select");
+const format=document.querySelector(".controls select");
+const baseline=document.querySelector("#baseline");
+baseline.onchange=()=>show(active);
 for(const group of new Set(codecs.map(c=>c[0])))format.add(new Option(group,group));
 format.onchange=()=>show(active);
 const nav=document.querySelector("nav");
@@ -118,10 +139,17 @@ function show(i){
   document.querySelector("h2").textContent=metrics[i][1];
   const codec=i>=codecStart;
   format.hidden=!codec;
-  const page=i>=pageStart && !codec;
+  const sheet=i>=sheetStart && !codec;
+  const page=i>=pageStart && i<sheetStart;
+  const compare=document.querySelector("#compare");
+  compare.hidden=i>=6 || !previous.length;
+  const historical=!compare.hidden && baseline.selectedIndex===1;
+  const other=historical ? "Earlier Rust" : "Haskell";
+  document.querySelector("#other").textContent=other;
   const data=codec ? codecs.filter(r=>r[0]===format.value).map(([,name,values])=>[name,values[i-codecStart]]) :
+    sheet ? [[workbook.rows.toLocaleString("en-US")+" rows",workbook.values[i-sheetStart]]] :
     page ? pages.map(([name,values])=>[name,values[i-pageStart]]) :
-    i===6 ? images : rows.map(([name,values])=>[name,values[i]]);
+    i===6 ? images : (historical ? previous : rows).map(([name,values])=>[name,values[i]]);
   const peak=Math.max(...data.flatMap(r=>r[1]));
   const graph=document.getElementById("bars");
   graph.replaceChildren();
@@ -134,8 +162,8 @@ function show(i){
     const delta=100*(values[0]/values[1]-1);
     const label=Math.abs(delta)<0.05?"Even":Math.abs(delta).toFixed(1)+"% "+(delta<0?"lower":"higher");
     change.textContent=label;
-    change.title="Rust relative to Haskell";
-    change.setAttribute("aria-label","Rust compared with Haskell: "+label);
+    change.title="Rust relative to "+other;
+    change.setAttribute("aria-label","Rust compared with "+other+" is "+label);
     title.append(change);
     const pair=document.createElement("div");
     for(const [j,v] of values.entries()){
@@ -148,7 +176,7 @@ function show(i){
       rail.append(bar);
       const amount=document.createElement("output");
       amount.textContent=v.toFixed(i===2||i===3?4:2);
-      line.setAttribute("aria-label",name+" "+(j===0?"Rust":"Haskell")+" "+v);
+      line.setAttribute("aria-label",name+" "+(j===0?"Rust":other)+" "+v);
       line.append(rail,amount);
       pair.append(line);
     }
@@ -157,10 +185,12 @@ function show(i){
   }
   const notes=document.querySelector("#notes");
   notes.textContent=codec ? "Medians of __CODEC_RUNS__ paired runs in fresh processes. Timing excludes file reads and pixel hashing. Peak memory includes the input. All frame hashes match." :
+    sheet ? "Medians of "+workbook.runs+" paired runs after warm-up, including process startup. Both programs evaluated "+workbook.formulas.toLocaleString("en-US")+" uncached formulas. All "+workbook.size.toLocaleString("en-US")+" output bytes matched the expected CSV." :
+    historical ? "Medians of __EARLIER_RUNS__ paired runs against the earlier Rust release. Each text run has __EARLIER_KEYS__ keys. This comparison uses a separate set of samples." :
     page ? "Medians of __PAGE_RUNS__ paired runs. Identical 120 × 40 PTYs, 8 × 16 px cells and matching image dimensions. Includes transfer of the complete RGBA payload. Terminal paint time is excluded." :
     i===6 ? "One run per editor on the same 1280 × 1014 JPEG. The crop session is separate. The other rows are cumulative peaks in a second session with twenty heals, a 50% resize and undo." : "Lower is better. Medians of __TEXT_RUNS__ paired runs per text workload and __CSV_RUNS__ for CSV in a 120 × 40 Linux PTY."+
     ((i===2||i===3)?" CSV uses the final cell. Each text run has __KEYS__ keys and each CSV cell has 25.":"");
-  notes.textContent+=" Percentages compare Rust with Haskell.";
+  notes.textContent+=" Percentages compare Rust with "+(historical ? "the earlier Rust release." : "Haskell.");
 }
 metrics.forEach(([name,label],i)=>{
   const b=document.createElement("button");
@@ -175,6 +205,10 @@ show(codecs.length ? codecStart : 0);
 template=template.replace("__CODECS__",json.dumps(codecs,separators=(",",":"))).replace("__CODEC_RUNS__",str(codec_runs))
 template=template.replace("__PAGES__",json.dumps(pages,separators=(",",":"))).replace("__PAGE_RUNS__",str(page_runs))
 template=template.replace("__IMAGES__",json.dumps(images,separators=(",",":")))
+template=template.replace("__WORKBOOK__",json.dumps(workbook,separators=(",",":")))
+template=template.replace("__PREVIOUS__",json.dumps(previous,separators=(",",":")))
+template=template.replace("__EARLIER_RUNS__",str(earlier["runs"] if earlier else 0))
+template=template.replace("__EARLIER_KEYS__",str(earlier["keys_per_run"] if earlier else 0))
 template=template.replace("__DATA__",json.dumps(rows,separators=(",",":")))
 template=template.replace("__TEXT_RUNS__",str(text["runs"])).replace("__CSV_RUNS__",str(table["runs"]))
 template=template.replace("__KEYS__",str(text["keys_per_run"]))

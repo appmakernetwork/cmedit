@@ -1,5 +1,10 @@
 # Release benchmark results
 
+See the [updated editor measurements](editor-551034a/README.md) for Rust
+`551034a`, including an additional comparison with the Rust build at
+`1ad9de1`. This page keeps the earlier measurements with their original
+executables, fixtures and decoder data.
+
 Measured on 2026-12-13 UTC, with both editors on the same Linux host.
 All paired measurements used Rust `a382a56` and Haskell `378ba67`.
 Use the binary hashes in the raw data to identify the exact executables.
@@ -170,7 +175,9 @@ hashes as the text runs. See [the raw samples and checksums](image-memory.log).
 | Then resize to 50% | 23.3 | 83.6 |
 | Then undo resize and five strokes | 23.3 | 96.4 |
 
-The two editors use different healing algorithms. These measurements establish
+At the revision measured here, the two editors used different healing
+algorithms. The later [retouch comparisons](../parity/README.md#retouch-replays)
+check the new solver. These earlier measurements establish
 memory use for the scripted interactions. They do not establish visual
 equivalence. The ordinary image PTY suite separately checks exported files,
 selected pixel regions, undo and cancellation.

@@ -1,0 +1,452 @@
+{
+  "runs": 5,
+  "platform": "Linux-6.12.74+deb13+1-amd64-x86_64-with-glibc2.41",
+  "binaries": {
+    "Haskell": {
+      "version": "CMeDit 0.17.0",
+      "binary_sha256": "3bdc3c429f96a50110a45bc4782b4a2842c697000df9b049cb9a55d55447008a",
+      "commit": "378ba671a7032baa7d661cb39b9fa7edcf20835c",
+      "size": 74098888
+    },
+    "Rust": {
+      "version": "CMeDit Rust 0.1.0",
+      "binary_sha256": "6c57e5e79ac174db24c838b1c6a18b58f48aa8362fd10364bcd5298b15ad481f",
+      "commit": "551034aceb41ad8706ccc1d7c13c382f8a6f04d4",
+      "size": 9574000
+    }
+  },
+  "workloads": {
+    "gradients.svg": {
+      "bytes": 2599,
+      "fixture_sha256": "abe2856b9aea9394ef1d0aefeada06f6b2dfe8afb692bb8d2054cbfe3729e1d8",
+      "medians": {
+        "Haskell": {
+          "open_ms": 33.5488,
+          "open_rss_mib": 57.6562,
+          "settled_rss_mib": 56.7773,
+          "peak_rss_mib": 59.2461
+        },
+        "Rust": {
+          "open_ms": 23.6569,
+          "open_rss_mib": 12.2383,
+          "settled_rss_mib": 12.2383,
+          "peak_rss_mib": 12.2383
+        }
+      },
+      "samples": {
+        "Haskell": [
+          {
+            "open_ms": 36.215032,
+            "open_rss_mib": 57.62109375,
+            "settled_rss_mib": 56.7265625,
+            "peak_rss_mib": 59.24609375,
+            "pixels": [
+              592,
+              592
+            ],
+            "rgba_sha256": "00394e158e24a73243ddc2e7f44b528c8cf2890e9918caaf1cb4c9685953f817",
+            "transmitted": 1873296
+          },
+          {
+            "open_ms": 32.646034,
+            "open_rss_mib": 57.59375,
+            "settled_rss_mib": 56.72265625,
+            "peak_rss_mib": 58.984375,
+            "pixels": [
+              592,
+              592
+            ],
+            "rgba_sha256": "00394e158e24a73243ddc2e7f44b528c8cf2890e9918caaf1cb4c9685953f817",
+            "transmitted": 1873296
+          },
+          {
+            "open_ms": 32.924546,
+            "open_rss_mib": 57.65625,
+            "settled_rss_mib": 56.77734375,
+            "peak_rss_mib": 59.3828125,
+            "pixels": [
+              592,
+              592
+            ],
+            "rgba_sha256": "00394e158e24a73243ddc2e7f44b528c8cf2890e9918caaf1cb4c9685953f817",
+            "transmitted": 1873296
+          },
+          {
+            "open_ms": 34.13267,
+            "open_rss_mib": 57.734375,
+            "settled_rss_mib": 56.8203125,
+            "peak_rss_mib": 59.33203125,
+            "pixels": [
+              592,
+              592
+            ],
+            "rgba_sha256": "00394e158e24a73243ddc2e7f44b528c8cf2890e9918caaf1cb4c9685953f817",
+            "transmitted": 1873296
+          },
+          {
+            "open_ms": 33.548823,
+            "open_rss_mib": 57.6640625,
+            "settled_rss_mib": 56.78125,
+            "peak_rss_mib": 59.109375,
+            "pixels": [
+              592,
+              592
+            ],
+            "rgba_sha256": "00394e158e24a73243ddc2e7f44b528c8cf2890e9918caaf1cb4c9685953f817",
+            "transmitted": 1873296
+          }
+        ],
+        "Rust": [
+          {
+            "open_ms": 22.664118,
+            "open_rss_mib": 12.17578125,
+            "settled_rss_mib": 12.17578125,
+            "peak_rss_mib": 12.17578125,
+            "pixels": [
+              592,
+              592
+            ],
+            "rgba_sha256": "15699d63aa06a9b0a762dbf159a6f6fce708c2d635d891387da456e47bfdfedf",
+            "transmitted": 1873296
+          },
+          {
+            "open_ms": 23.710399,
+            "open_rss_mib": 12.2578125,
+            "settled_rss_mib": 12.2578125,
+            "peak_rss_mib": 12.2578125,
+            "pixels": [
+              592,
+              592
+            ],
+            "rgba_sha256": "15699d63aa06a9b0a762dbf159a6f6fce708c2d635d891387da456e47bfdfedf",
+            "transmitted": 1873296
+          },
+          {
+            "open_ms": 23.656882,
+            "open_rss_mib": 12.125,
+            "settled_rss_mib": 12.125,
+            "peak_rss_mib": 12.125,
+            "pixels": [
+              592,
+              592
+            ],
+            "rgba_sha256": "15699d63aa06a9b0a762dbf159a6f6fce708c2d635d891387da456e47bfdfedf",
+            "transmitted": 1873296
+          },
+          {
+            "open_ms": 23.10284,
+            "open_rss_mib": 12.2421875,
+            "settled_rss_mib": 12.2421875,
+            "peak_rss_mib": 12.2421875,
+            "pixels": [
+              592,
+              592
+            ],
+            "rgba_sha256": "15699d63aa06a9b0a762dbf159a6f6fce708c2d635d891387da456e47bfdfedf",
+            "transmitted": 1873296
+          },
+          {
+            "open_ms": 24.505937,
+            "open_rss_mib": 12.23828125,
+            "settled_rss_mib": 12.23828125,
+            "peak_rss_mib": 12.23828125,
+            "pixels": [
+              592,
+              592
+            ],
+            "rgba_sha256": "15699d63aa06a9b0a762dbf159a6f6fce708c2d635d891387da456e47bfdfedf",
+            "transmitted": 1873296
+          }
+        ]
+      }
+    },
+    "text.pdf": {
+      "bytes": 1451,
+      "fixture_sha256": "ca5fb0e665bf58df252eb02bacca891bd865cd1955a32ff6e2f3639cc4a9cdc3",
+      "medians": {
+        "Haskell": {
+          "open_ms": 548.2877,
+          "open_rss_mib": 63.9141,
+          "settled_rss_mib": 63.9141,
+          "peak_rss_mib": 63.9141
+        },
+        "Rust": {
+          "open_ms": 23.4452,
+          "open_rss_mib": 13.9844,
+          "settled_rss_mib": 13.9844,
+          "peak_rss_mib": 13.9844
+        }
+      },
+      "samples": {
+        "Haskell": [
+          {
+            "open_ms": 548.834414,
+            "open_rss_mib": 63.80859375,
+            "settled_rss_mib": 63.80859375,
+            "peak_rss_mib": 63.80859375,
+            "pixels": [
+              592,
+              592
+            ],
+            "rgba_sha256": "d1cc7def965bd4fb79ef6f20e5fb84d869e67dfc5a31977aac14dee01fbc7763",
+            "transmitted": 1873296
+          },
+          {
+            "open_ms": 547.24432,
+            "open_rss_mib": 63.90625,
+            "settled_rss_mib": 63.90625,
+            "peak_rss_mib": 63.90625,
+            "pixels": [
+              592,
+              592
+            ],
+            "rgba_sha256": "d1cc7def965bd4fb79ef6f20e5fb84d869e67dfc5a31977aac14dee01fbc7763",
+            "transmitted": 1873296
+          },
+          {
+            "open_ms": 548.287658,
+            "open_rss_mib": 63.93359375,
+            "settled_rss_mib": 63.93359375,
+            "peak_rss_mib": 63.93359375,
+            "pixels": [
+              592,
+              592
+            ],
+            "rgba_sha256": "d1cc7def965bd4fb79ef6f20e5fb84d869e67dfc5a31977aac14dee01fbc7763",
+            "transmitted": 1873296
+          },
+          {
+            "open_ms": 549.332623,
+            "open_rss_mib": 63.9140625,
+            "settled_rss_mib": 63.9140625,
+            "peak_rss_mib": 63.9140625,
+            "pixels": [
+              592,
+              592
+            ],
+            "rgba_sha256": "d1cc7def965bd4fb79ef6f20e5fb84d869e67dfc5a31977aac14dee01fbc7763",
+            "transmitted": 1873296
+          },
+          {
+            "open_ms": 547.817387,
+            "open_rss_mib": 63.953125,
+            "settled_rss_mib": 63.953125,
+            "peak_rss_mib": 63.953125,
+            "pixels": [
+              592,
+              592
+            ],
+            "rgba_sha256": "d1cc7def965bd4fb79ef6f20e5fb84d869e67dfc5a31977aac14dee01fbc7763",
+            "transmitted": 1873296
+          }
+        ],
+        "Rust": [
+          {
+            "open_ms": 23.445206,
+            "open_rss_mib": 13.984375,
+            "settled_rss_mib": 13.984375,
+            "peak_rss_mib": 13.984375,
+            "pixels": [
+              592,
+              592
+            ],
+            "rgba_sha256": "376a9c19e835e5d2dde5a8b8589588e371fabbce5a8f78d035cfd370043cc933",
+            "transmitted": 1873296
+          },
+          {
+            "open_ms": 23.012771,
+            "open_rss_mib": 13.9453125,
+            "settled_rss_mib": 13.9453125,
+            "peak_rss_mib": 13.9453125,
+            "pixels": [
+              592,
+              592
+            ],
+            "rgba_sha256": "376a9c19e835e5d2dde5a8b8589588e371fabbce5a8f78d035cfd370043cc933",
+            "transmitted": 1873296
+          },
+          {
+            "open_ms": 23.656692,
+            "open_rss_mib": 14.0703125,
+            "settled_rss_mib": 14.0703125,
+            "peak_rss_mib": 14.0703125,
+            "pixels": [
+              592,
+              592
+            ],
+            "rgba_sha256": "376a9c19e835e5d2dde5a8b8589588e371fabbce5a8f78d035cfd370043cc933",
+            "transmitted": 1873296
+          },
+          {
+            "open_ms": 23.753847,
+            "open_rss_mib": 13.9765625,
+            "settled_rss_mib": 13.9765625,
+            "peak_rss_mib": 13.9765625,
+            "pixels": [
+              592,
+              592
+            ],
+            "rgba_sha256": "376a9c19e835e5d2dde5a8b8589588e371fabbce5a8f78d035cfd370043cc933",
+            "transmitted": 1873296
+          },
+          {
+            "open_ms": 23.371458,
+            "open_rss_mib": 13.99609375,
+            "settled_rss_mib": 13.99609375,
+            "peak_rss_mib": 13.99609375,
+            "pixels": [
+              592,
+              592
+            ],
+            "rgba_sha256": "376a9c19e835e5d2dde5a8b8589588e371fabbce5a8f78d035cfd370043cc933",
+            "transmitted": 1873296
+          }
+        ]
+      }
+    },
+    "prose_05p_serif.docx": {
+      "bytes": 11744,
+      "fixture_sha256": "688a47f38b6f335c3ac722e3529b9d73e215fe85a86b4500a69ef002ac265741",
+      "medians": {
+        "Haskell": {
+          "open_ms": 74.5716,
+          "open_rss_mib": 70.457,
+          "settled_rss_mib": 75.7539,
+          "peak_rss_mib": 75.7539
+        },
+        "Rust": {
+          "open_ms": 26.6765,
+          "open_rss_mib": 16.2852,
+          "settled_rss_mib": 15.3945,
+          "peak_rss_mib": 18.2617
+        }
+      },
+      "samples": {
+        "Haskell": [
+          {
+            "open_ms": 74.313127,
+            "open_rss_mib": 72.29296875,
+            "settled_rss_mib": 74.58203125,
+            "peak_rss_mib": 74.58203125,
+            "pixels": [
+              456,
+              592
+            ],
+            "rgba_sha256": "77210e190ca5ee65e9a8035d80bf20d40a7479f5f79f0a51162a2ff36d3b2b22",
+            "transmitted": 1442951
+          },
+          {
+            "open_ms": 75.060953,
+            "open_rss_mib": 70.45703125,
+            "settled_rss_mib": 75.75390625,
+            "peak_rss_mib": 75.75390625,
+            "pixels": [
+              456,
+              592
+            ],
+            "rgba_sha256": "77210e190ca5ee65e9a8035d80bf20d40a7479f5f79f0a51162a2ff36d3b2b22",
+            "transmitted": 1442951
+          },
+          {
+            "open_ms": 75.992578,
+            "open_rss_mib": 72.09765625,
+            "settled_rss_mib": 76.7734375,
+            "peak_rss_mib": 76.7734375,
+            "pixels": [
+              456,
+              592
+            ],
+            "rgba_sha256": "77210e190ca5ee65e9a8035d80bf20d40a7479f5f79f0a51162a2ff36d3b2b22",
+            "transmitted": 1442951
+          },
+          {
+            "open_ms": 73.905576,
+            "open_rss_mib": 69.85546875,
+            "settled_rss_mib": 74.890625,
+            "peak_rss_mib": 74.890625,
+            "pixels": [
+              456,
+              592
+            ],
+            "rgba_sha256": "77210e190ca5ee65e9a8035d80bf20d40a7479f5f79f0a51162a2ff36d3b2b22",
+            "transmitted": 1442951
+          },
+          {
+            "open_ms": 74.571592,
+            "open_rss_mib": 70.45703125,
+            "settled_rss_mib": 76.09375,
+            "peak_rss_mib": 76.09375,
+            "pixels": [
+              456,
+              592
+            ],
+            "rgba_sha256": "77210e190ca5ee65e9a8035d80bf20d40a7479f5f79f0a51162a2ff36d3b2b22",
+            "transmitted": 1442951
+          }
+        ],
+        "Rust": [
+          {
+            "open_ms": 26.791689,
+            "open_rss_mib": 16.40625,
+            "settled_rss_mib": 15.39453125,
+            "peak_rss_mib": 18.26171875,
+            "pixels": [
+              456,
+              592
+            ],
+            "rgba_sha256": "96c8bf934a4a1785184bf2024d035974ab6bf1b2d070d35e4540b94cde3eb1f5",
+            "transmitted": 1442951
+          },
+          {
+            "open_ms": 25.606921,
+            "open_rss_mib": 16.27734375,
+            "settled_rss_mib": 15.34375,
+            "peak_rss_mib": 17.9765625,
+            "pixels": [
+              456,
+              592
+            ],
+            "rgba_sha256": "96c8bf934a4a1785184bf2024d035974ab6bf1b2d070d35e4540b94cde3eb1f5",
+            "transmitted": 1442951
+          },
+          {
+            "open_ms": 26.385878,
+            "open_rss_mib": 16.5390625,
+            "settled_rss_mib": 15.66796875,
+            "peak_rss_mib": 18.58984375,
+            "pixels": [
+              456,
+              592
+            ],
+            "rgba_sha256": "96c8bf934a4a1785184bf2024d035974ab6bf1b2d070d35e4540b94cde3eb1f5",
+            "transmitted": 1442951
+          },
+          {
+            "open_ms": 26.676546,
+            "open_rss_mib": 16.28515625,
+            "settled_rss_mib": 15.45703125,
+            "peak_rss_mib": 18.31640625,
+            "pixels": [
+              456,
+              592
+            ],
+            "rgba_sha256": "96c8bf934a4a1785184bf2024d035974ab6bf1b2d070d35e4540b94cde3eb1f5",
+            "transmitted": 1442951
+          },
+          {
+            "open_ms": 31.83193,
+            "open_rss_mib": 16.23828125,
+            "settled_rss_mib": 15.359375,
+            "peak_rss_mib": 18.09375,
+            "pixels": [
+              456,
+              592
+            ],
+            "rgba_sha256": "96c8bf934a4a1785184bf2024d035974ab6bf1b2d070d35e4540b94cde3eb1f5",
+            "transmitted": 1442951
+          }
+        ]
+      }
+    }
+  }
+}

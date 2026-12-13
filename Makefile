@@ -1,6 +1,7 @@
 .DEFAULT_GOAL := all
 CARGO ?= cargo
 REFERENCE ?= ../cmedit
+BENCH_DIR ?= target
 export REFERENCE
 export CARGO_NET_OFFLINE := true
 
@@ -67,7 +68,7 @@ pty-picture: all
 	python3 tools/pty_picture.py
 
 picture-memory: all
-	python3 tools/picture_memory.py
+	python3 -B tools/picture_memory.py --output "$(BENCH_DIR)/image-memory.log"
 
 pty-transfer: all
 	python3 tools/pty_transfer.py
@@ -91,12 +92,12 @@ upstream: all
 	python3 tools/upstream.py
 
 .PHONY: compare
-compare: all
-	python3 tools/compare.py
+compare: all | bench-output
+	python3 -B tools/compare.py --output "$(BENCH_DIR)/compare.json"
 
 .PHONY: bench-table
-bench-table: all
-	python3 tools/table_bench.py
+bench-table: all | bench-output
+	python3 -B tools/table_bench.py --output "$(BENCH_DIR)/table-bench.json"
 
 .PHONY: formats
 formats: all
@@ -169,15 +170,19 @@ parity-csv: oracle
 
 verify: parity-scope parity-definition parity-quick parity-archives parity-syntax parity-formula parity-characters parity-regex parity-retouch pty-transport parity-about parity-width pty-docx pty-pdf pty-svg pty-picture pty-strips pty-transfer pty-folders pty-terminal lint windows-check test-full pty formats images parity parity-csv parity-vt parity-lint parity-links upstream soak soak-long
 
-.PHONY: benchmarks page-bench
-page-bench: all
-	python3 -B tools/page_bench.py --runs 5
+.PHONY: benchmarks page-bench bench-output
+bench-output:
+	mkdir -p "$(BENCH_DIR)"
 
-benchmarks: all
-	python3 tools/compare.py --runs 9 --keys 60
-	python3 tools/table_bench.py --runs 5
-	python3 -B tools/page_bench.py --runs 5
-	python3 tools/report.py
+page-bench: all | bench-output
+	python3 -B tools/page_bench.py --runs 5 --output "$(BENCH_DIR)/page-bench.json"
+
+benchmarks: all | bench-output
+	python3 -B tools/compare.py --runs 9 --keys 60 --output "$(BENCH_DIR)/compare.json"
+	python3 -B tools/table_bench.py --runs 5 --output "$(BENCH_DIR)/table-bench.json"
+	python3 -B tools/page_bench.py --runs 5 --output "$(BENCH_DIR)/page-bench.json"
+	python3 -B tools/report.py "$(BENCH_DIR)"
+	python3 -B tools/check_benchmarks.py "$(BENCH_DIR)" --binaries
 
 .PHONY: parity-links
 parity-links: oracle
@@ -230,8 +235,8 @@ parity-syntax: oracle
 	$(CARGO) test --release --lib render::theme::syntax::tests -- --ignored
 
 .PHONY: bench-workbook
-bench-workbook: all
-	python3 -B tools/workbook_bench.py
+bench-workbook: all | bench-output
+	python3 -B tools/workbook_bench.py --json "$(BENCH_DIR)/workbook-bench.json"
 
 .PHONY: parity-formula
 parity-formula: all oracle
