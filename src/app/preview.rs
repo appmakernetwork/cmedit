@@ -254,7 +254,7 @@ impl Options<'_> {
                 format!("SVG · {:.0} × {:.0}", scene.width, scene.height),
             ));
         }
-        let img = image::read(data)?;
+        let img = image::read_with(data, &|| self.stop.stopped())?;
         let facts = format!("{} · {} × {}", img.kind, img.width, img.height);
         let (w, h) = self.fit(img.width as f32, img.height as f32);
         let out = if img.width == w && img.height == h {

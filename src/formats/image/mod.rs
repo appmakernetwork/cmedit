@@ -6,6 +6,8 @@ mod jpeg;
 pub(crate) use jpeg::samples as jpeg_samples;
 mod png;
 pub(crate) use png::unfilter;
+mod prefix;
+mod webp;
 mod write;
 pub use write::Encoding;
 pub const MAX_FILE: usize = 64 * 1024 * 1024;
@@ -131,18 +133,33 @@ fn area(w: usize, h: usize) -> Result<usize> {
     Ok(w * h)
 }
 pub fn recognized(bytes: &[u8]) -> bool {
-    bytes.starts_with(png::MAGIC)
+    expensive(bytes)
+        || bytes.starts_with(png::MAGIC)
         || bytes.starts_with(&[255, 216, 255])
         || bytes.starts_with(b"GIF87a")
         || bytes.starts_with(b"GIF89a")
         || (bytes.starts_with(b"BM") && bytes.len() >= 18 && bytes[6..10] == [0; 4])
         || matches!(bytes, [b'P', b'1'..=b'6', b' ' | b'\n' | b'\t' | b'\r', ..])
 }
+/// A tiny payload can describe millions of pixels. Start these readers on
+/// the loader even when the compressed file falls below its normal cutoff.
+pub(crate) fn expensive(bytes: &[u8]) -> bool {
+    webp::sniff(bytes)
+}
+
 pub fn read(bytes: &[u8]) -> Result<Image> {
+    read_with(bytes, &|| false)
+}
+pub(crate) fn read_with(bytes: &[u8], stop: &dyn Fn() -> bool) -> Result<Image> {
+    if stop() {
+        return Err("Image decoding cancelled");
+    }
     if bytes.len() > MAX_FILE {
         return Err("Image exceeds 64 MiB");
     }
-    if bytes.starts_with(&[255, 216, 255]) {
+    if webp::sniff(bytes) {
+        webp::read(bytes, stop)
+    } else if bytes.starts_with(&[255, 216, 255]) {
         jpeg::read(bytes)
     } else if bytes.starts_with(png::MAGIC) {
         png::read(bytes)
@@ -302,6 +319,20 @@ fn pnm(data: &[u8]) -> Result<Image> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cancelled_webp_stops_inside_the_codec() {
+        for data in [
+            include_bytes!("../../../tests/fixtures/images/WebPLL.webp").as_slice(),
+            include_bytes!("../../../tests/fixtures/images/WebPLossy.webp").as_slice(),
+        ] {
+            let count = std::cell::Cell::new(0);
+            let result = read_with(data, &|| {
+                count.set(count.get() + 1);
+                count.get() >= 2
+            });
+            assert_eq!(result.unwrap_err(), "Image decoding cancelled");
+        }
+    }
     #[test]
     fn ascii_and_binary_pnm() {
         let a = read(b"P3\n# test\n2 1 15\n15 0 0   0 8 0").unwrap();

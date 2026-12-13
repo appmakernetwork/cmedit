@@ -157,10 +157,12 @@ to start in the editor. Gzip-compressed SVGZ and UTF-16 SVG open read-only.
 The static renderer can use embedded images and local references within
 the document directory. It does not run scripts or download resources.
 
-**Images.** PNG, JPEG, BMP, GIF first frames and Netpbm support `0` to fit,
+**Images.** PNG, JPEG, WebP, BMP, GIF and Netpbm support `0` to fit,
 `w` to fit width, `1` for actual size, `+` and `-` to zoom, arrows to pan
 and `a` to change rendering modes. Kitty and sixel need positive terminal
 replies. Colour half-blocks and ASCII work without a graphics protocol.
+WebP supports lossless VP8L and lossy VP8, including compressed and
+filtered alpha. Animated WebP and GIF open on the first frame.
 
 ### Picture editing
 
@@ -324,5 +326,6 @@ Wayland and X11 protocol clients. OS-specific calls stay under `src/platform`.
 
 This project is distributed under [GPL-3.0-only](LICENSE). Source-derived
 Unicode tables, keyword lists, test cases and algorithms retain the original
-project's licence. The Haskell source baseline is recorded in
+project's licence. See the [third-party notices](NOTICES.md) for the VP8
+and glyph tables. The Haskell source baseline is recorded in
 [reference.txt](docs/parity/reference.txt).

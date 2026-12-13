@@ -1,0 +1,187 @@
+//! LSB-first input and canonical prefix codes shared by the image codecs.
+//! Lookahead may cross the last byte. Only the bits actually consumed must
+//! be present. Singleton alphabets take no bits, even at the end of a stream.
+use super::Result;
+
+#[derive(Clone)]
+pub(super) struct Bits<'a> {
+    pub bytes: &'a [u8],
+    pub pos: usize,
+}
+impl<'a> Bits<'a> {
+    pub fn new(bytes: &'a [u8]) -> Self {
+        Self { bytes, pos: 0 }
+    }
+    #[inline]
+    pub fn peek(&self) -> u64 {
+        let tail = &self.bytes[self.pos >> 3..];
+        let word = if let Some(chunk) = tail.first_chunk::<8>() {
+            u64::from_le_bytes(*chunk)
+        } else {
+            let mut chunk = [0; 8];
+            chunk[..tail.len()].copy_from_slice(tail);
+            u64::from_le_bytes(chunk)
+        };
+        word >> (self.pos & 7)
+    }
+    #[inline]
+    pub fn skip(&mut self, n: usize) -> Result<()> {
+        if n > self.bytes.len() * 8 - self.pos {
+            return Err("Truncated image bitstream");
+        }
+        self.pos += n;
+        Ok(())
+    }
+    #[inline]
+    pub fn get(&mut self, n: usize) -> Result<usize> {
+        if n > 32 {
+            return Err("Invalid image bit count");
+        }
+        let word = self.peek();
+        self.skip(n)?;
+        Ok((word & ((1u64 << n) - 1)) as usize)
+    }
+    #[inline]
+    pub fn flag(&mut self) -> Result<bool> {
+        Ok(self.get(1)? != 0)
+    }
+}
+
+const QUICK: usize = 9;
+pub(super) struct Prefix {
+    // (symbol << 4 | bit count) for codes that fit. A zero entry points
+    // to the longer codes in canonical order.
+    mask: usize,
+    quick: Box<[u32]>,
+    long: Option<Box<Long>>,
+}
+struct Long {
+    first: [usize; 16],
+    offset: [usize; 16],
+    count: [usize; 16],
+    symbols: Vec<u16>,
+}
+impl Prefix {
+    pub fn single(symbol: usize) -> Self {
+        Self {
+            mask: 0,
+            quick: Box::new([(symbol as u32) << 4]),
+            long: None,
+        }
+    }
+    pub fn build(lens: &[u8]) -> Result<Self> {
+        if lens.len() > 65536 {
+            return Err("Image alphabet exceeds limit");
+        }
+        let mut count = [0usize; 16];
+        let mut width = 0;
+        let mut used = 0;
+        let mut last = 0;
+        for (s, &len) in lens.iter().enumerate() {
+            if len > 15 {
+                return Err("Bad prefix length");
+            }
+            if len > 0 {
+                count[len as usize] += 1;
+                width = width.max(len as usize);
+                used += 1;
+                last = s;
+            }
+        }
+        if used == 1 {
+            return Ok(Self::single(last));
+        }
+        if used == 0 {
+            return Err("Empty prefix code");
+        }
+        let mut first = [0; 16];
+        let mut offset = [0; 16];
+        for i in 1..=width {
+            first[i] = (first[i - 1] + count[i - 1]) << 1;
+            offset[i] = offset[i - 1] + count[i - 1];
+            if first[i] + count[i] > 1 << i {
+                return Err("Oversubscribed prefix code");
+            }
+        }
+        if first[width] + count[width] != 1 << width {
+            return Err("Incomplete prefix code");
+        }
+        let cap = 1usize << width.min(QUICK);
+        let mut quick = vec![0; cap].into_boxed_slice();
+        let mut next = first;
+        let mut long = (width > QUICK).then(|| {
+            Box::new(Long {
+                first,
+                offset,
+                count,
+                symbols: vec![0; used],
+            })
+        });
+        for (s, &len) in lens.iter().enumerate() {
+            let n = len as usize;
+            if n == 0 {
+                continue;
+            }
+            let code = next[n];
+            next[n] += 1;
+            if n <= QUICK {
+                let r = code.reverse_bits() >> (usize::BITS as usize - n);
+                let slot = ((s as u32) << 4) | n as u32;
+                for value in quick[r..].iter_mut().step_by(1 << n) {
+                    *value = slot;
+                }
+            } else if let Some(map) = &mut long {
+                map.symbols[offset[n] + code - first[n]] = s as u16;
+            }
+        }
+        Ok(Self {
+            mask: cap - 1,
+            quick,
+            long,
+        })
+    }
+    #[inline]
+    pub fn symbol(&self, bits: &mut Bits<'_>) -> Result<usize> {
+        if self.mask == 0 {
+            return Ok((self.quick[0] >> 4) as usize);
+        }
+        let window = bits.peek() as usize;
+        let e = self.quick[window & self.mask] as usize;
+        if e == 0 {
+            return self.slow(bits, window);
+        }
+        bits.skip(e & 15)?;
+        Ok(e >> 4)
+    }
+    #[inline(never)]
+    fn slow(&self, bits: &mut Bits<'_>, window: usize) -> Result<usize> {
+        let map = self.long.as_ref().ok_or("Invalid prefix code")?;
+        let rev = window.reverse_bits();
+        for n in QUICK + 1..=15 {
+            let i = (rev >> (usize::BITS as usize - n)).wrapping_sub(map.first[n]);
+            if i < map.count[n] {
+                bits.skip(n)?;
+                return Ok(map.symbols[map.offset[n] + i] as usize);
+            }
+        }
+        Err("Invalid prefix code")
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn prefix_single_short_and_long() {
+        let mut empty = Bits::new(&[]);
+        assert_eq!(Prefix::single(535).symbol(&mut empty), Ok(535));
+        assert!(Prefix::build(&[0; 4]).is_err());
+        assert!(Prefix::build(&[1; 3]).is_err());
+        assert!(Prefix::build(&[3, 2]).is_err());
+        let code = Prefix::build(&[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 10]).unwrap();
+        let mut bits = Bits::new(&[0xfe, 0x07]);
+        assert_eq!(code.symbol(&mut bits), Ok(0));
+        assert_eq!(code.symbol(&mut bits), Ok(10));
+        assert_eq!(bits.pos, 11);
+        assert!(code.symbol(&mut Bits::new(&[255])).is_err());
+    }
+}

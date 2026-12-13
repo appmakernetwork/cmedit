@@ -86,3 +86,22 @@ for angle in range(1,9):
     assert expected.size==got.size and expected.tobytes()==got.tobytes(),angle
     count+=1
 print(f"{count} JPEG RGBA comparisons passed")
+
+# VP8 intra modes, odd chroma edges, compressed alpha, palettes with
+# sub-byte indices, predictor, colour transforms and colour cache hits.
+before = total
+for size in [(1, 1), (1, 17), (17, 1), (2, 3), (7, 9), (16, 16), (17, 31),
+             (32, 17), (101, 103), (256, 139)]:
+    raw = Image.frombytes("RGBA", size, rng.randbytes(size[0]*size[1]*4))
+    for mode in ("RGB", "RGBA"):
+        image = raw.convert(mode)
+        for method in (0, 4, 6):
+            for quality in (12, 87, 100):
+                check(encoded(image, "WEBP", method=method, quality=quality),
+                      ("VP8", mode, size, method, quality))
+            check(encoded(image, "WEBP", lossless=True, method=method, exact=True),
+                  ("VP8L", mode, size, method))
+    for palette in [1, 2, 3, 4, 9, 16, 17, 63, 256]:
+        img = raw.convert("RGB").quantize(colors=palette).convert("RGB")
+        check(encoded(img, "WEBP", lossless=True), ("palette", size, palette))
+print(f"{total-before} WebP RGBA comparisons passed")

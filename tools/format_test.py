@@ -161,6 +161,36 @@ class Formats(unittest.TestCase):
         self.assertNotEqual(proc.returncode,0)
         self.assertEqual(proc.stdout,b"")
 
+    def test_webp_magic_and_export(self):
+        from PIL import Image
+
+        for lossless in (False, True):
+            with self.subTest(lossless=lossless):
+                path = self.home / f"sample-{lossless}.bin"
+                src = Image.new("RGBA", (53, 37), (17, 93, 217, 198))
+                src.putpixel((18, 20), (222, 0, 80, 123))
+                src.save(path, "WEBP", lossless=lossless)
+                data = path.read_bytes()
+                s = Session(str(self.home), [path.name])
+                try:
+                    self.assertTrue(s.wait_screen("53×37 WebP", 3), s.screen.text())
+                    self.assertTrue(s.screen.has("IMAGE/colour"))
+                    s.send(b"a")
+                    self.assertTrue(s.wait_screen("IMAGE/ASCII", 2), s.screen.text())
+                    s.send(b"\x1b[115;6u")
+                    self.assertTrue(s.wait_screen("Save Picture As", 2), s.screen.text())
+                    s.send(b"\r")
+                    dest = path.with_name(path.stem + "-copy.png")
+                    self.assertTrue(s.until(dest.is_file, 3), s.screen.text())
+                    with Image.open(dest) as saved, Image.open(path) as original:
+                        self.assertEqual(saved.convert("RGBA").tobytes(),
+                                         original.convert("RGBA").tobytes())
+                    s.send(b"\x11")
+                    self.assertTrue(s.wait_exit(3) and s.status == 0)
+                    self.assertEqual(path.read_bytes(), data)
+                finally:
+                    s.close()
+
     def test_rtf_toggle_and_preserve(self):
         rtf=self.home/"doc.rtf"
         rtf.write_text(r"{\rtf1\ansi \b Hello\b0  World\par }")

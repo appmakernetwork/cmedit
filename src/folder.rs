@@ -99,8 +99,8 @@ impl Kind {
             .to_string_lossy()
             .to_ascii_lowercase();
         match ext.as_str() {
-            "png" | "bmp" | "jpeg" | "jpg" | "gif" | "pnm" | "ppm" | "pgm" | "pbm" | "svg"
-            | "svgz" => Self::Image,
+            "png" | "bmp" | "jpeg" | "jpg" | "gif" | "pnm" | "ppm" | "pgm" | "pbm" | "webp"
+            | "svg" | "svgz" => Self::Image,
             "pdf" => Self::Pdf,
             "txt" | "md" | "rst" | "csv" | "tsv" | "rtf" | "docx" | "odt" | "epub" => Self::Text,
             "rs" | "c" | "h" | "cpp" | "js" | "ts" | "json" | "py" | "hs" | "java" | "sh"

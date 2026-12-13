@@ -35,7 +35,7 @@ fn asynchronous(path: &Path) -> bool {
     if m.len() > 2 * 1024 * 1024 || crate::formats::svg::is_path(path) && m.len() > 64 * 1024 {
         return true;
     }
-    if m.len() < 256 {
+    if m.len() < 2 {
         return false;
     }
     let mut buf = [0u8; 1024];
@@ -43,6 +43,12 @@ fn asynchronous(path: &Path) -> bool {
         return false;
     };
     let head = &buf[..n];
+    if crate::formats::image::expensive(head) {
+        return true;
+    }
+    if m.len() < 256 {
+        return false;
+    }
     head.starts_with(b"\xff\xd8")
         || head.starts_with(b"\x89PNG")
         || m.len() > 65536
