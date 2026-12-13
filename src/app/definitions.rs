@@ -3,7 +3,7 @@
 use super::search;
 use crate::{
     buffer::{Buffer, Pos},
-    definition::Language,
+    definition::{Language, MAX_LINE, MAX_RESULTS},
     editor::Editor,
     jobs::{Cancellation, Worker},
     picker::{Choice, Entry},
@@ -31,35 +31,42 @@ impl Scan {
             .unwrap_or(path)
             .to_string_lossy();
         let len = self.name.chars().count();
-        for i in 0..buf.lines() {
-            if self.stop.stopped() {
-                return false;
-            }
-            if buf.len(i) > 65536 {
-                continue;
-            }
-            let line = buf.line(i);
-            if let Some(col) = lang.find(&self.name, &line) {
-                let excerpt: String = line.trim().chars().take(160).collect();
-                results.push(Entry {
-                    label: format!("{}:{}  {}", label, i + 1, excerpt),
-                    choice: Choice::Definition(Box::new(crate::picker::Definition {
-                        path: path.into(),
-                        pos: Pos::new(i, col),
-                        len,
-                        version,
-                    })),
-                });
-                self.total += 1;
-                if self.total == 2048 {
-                    break;
+        let complete = buf.visit_lines(
+            MAX_LINE,
+            || self.stop.stopped(),
+            |i, line| {
+                if let Some(line) = line
+                    && let Some(col) = lang.find(&self.name, line)
+                {
+                    let location = format!("{label}:{}", i + 1);
+                    let excerpt: String = line
+                        .trim_matches(crate::width::break_space)
+                        .chars()
+                        .take(160)
+                        .map(|c| if c == '\t' { ' ' } else { c })
+                        .collect();
+                    results.push(Entry {
+                        label: format!("{location}  {excerpt}"),
+                        choice: Choice::Definition(Box::new(crate::picker::Definition {
+                            path: path.into(),
+                            pos: Pos::new(i, col),
+                            len,
+                            location_bytes: location.len(),
+                            version,
+                        })),
+                    });
+                    self.total += 1;
+                    if self.total == MAX_RESULTS {
+                        return false;
+                    }
+                    if results.len() == 32 && self.tx.send(std::mem::take(&mut results)).is_err() {
+                        return false;
+                    }
                 }
-                if results.len() == 32 && self.tx.send(std::mem::take(&mut results)).is_err() {
-                    return false;
-                }
-            }
-        }
-        (results.is_empty() || self.tx.send(results).is_ok()) && self.total < 2048
+                true
+            },
+        );
+        !self.stop.stopped() && (results.is_empty() || self.tx.send(results).is_ok()) && complete
     }
 }
 

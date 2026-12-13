@@ -65,6 +65,40 @@ same example source with both revisions, build each with
 Run `python3 -B tools/picker_compare.py /path/to/first-binary` with the
 second build present. The Linux RSS wrapper measures the child alone.
 
+## Definition lookup
+
+`make parity-definition` checks the language of each path and the first
+declaration column on each line, using the same rule as the reference
+picker. `python3 -B tools/definition_parity.py 35000` compared 35,035
+cases for all eight reference languages, including repeated names,
+Unicode SQL identifiers and whitespace. The Rust-specific declaration
+patterns are tested locally. A PTY test opens the last of 2,048 results,
+filters and clears the filter, and exercises Home and End. Another
+changes a file under a pending jump and then verifies a fresh jump by
+copying and pasting the selected non-ASCII identifier.
+
+The worker searches open snapshots before walking disk. It limits
+identifiers to 512 UTF-8 bytes and skips declaration lines exceeding
+65,536 bytes. The list retains at most 2,048 entries with 160-character
+previews. Typing filters results as in the earlier Rust picker. The
+reference list only navigates.
+
+`cargo run --release --example scan_bench` compares [indexed and
+streaming scans](../../examples/scan_bench.rs) of the same 6,302,844-byte
+buffer. Seven alternating passes after warm-up check both counts and
+position checksums. The measurements exclude disk IO, decoding, buffer
+construction and rendering.
+
+| In-memory scan, 300,001 logical lines | Indexed median | Streaming median | Hits |
+| --- | ---: | ---: | ---: |
+| Python declarations | 75.776 ms | 12.353 ms | 1,422 |
+| Whole-word literal | 97.946 ms | 34.370 ms | 2,844 |
+
+Complete lines are borrowed directly from the rope. Only lines split
+between leaves need scratch storage. Literal workspace searches stream
+rows over 64 KiB directly from the rope, retaining a short excerpt.
+Cancellable literal replacement rejects any partial result.
+
 ## Syntax highlighting
 
 `make parity-syntax` compares the end position and class of every compact
@@ -225,6 +259,7 @@ for memory, undo depth and elapsed time with and without drawings.
 | Wrap window and column checkpoints | 4,096 visual rows and 65,536 checkpoints per cached line |
 | Bracketed paste and desktop helper input | 32 MiB |
 | Workspace traversal | 50,000 files, 200,000 entries, depth 64 |
+| Definition results | 2,048 hits, 512 bytes per query, 64 KiB per line |
 | Workspace disk inputs and results | 8 MiB per file, 2,000 matches per file, 20,000 total, 5,000 matching files |
 | Workspace document search | 64 MiB disk input, 200,000 paragraphs or non-empty cells and 16 Mi characters per document |
 | Bulk replacement | 50 files and a separate 128 MiB staging budget |

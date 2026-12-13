@@ -22,6 +22,8 @@ pub struct Definition {
     pub path: PathBuf,
     pub pos: crate::buffer::Pos,
     pub len: usize,
+    /// Byte boundary before the separator. Paths may contain spaces.
+    pub location_bytes: usize,
     pub version: crate::search_panel::Version,
 }
 
@@ -178,8 +180,19 @@ impl Picker {
             return;
         }
         let start = self.entries.len();
-        self.entries.extend(extra);
-        self.score(start..self.entries.len(), false);
+        let limit = crate::definition::MAX_RESULTS;
+        self.entries
+            .extend(extra.into_iter().take(limit.saturating_sub(start)));
+        self.truncated |= self.entries.len() == limit;
+        if self.query().is_empty() {
+            // Definition sites are already in scan order. A full scan is
+            // bounded separately from Quick Open's file ranking.
+            self.ranked
+                .extend((start..self.entries.len()).map(|i| (0, i)));
+            self.total = self.entries.len();
+        } else {
+            self.score(start..self.entries.len(), false);
+        }
     }
 
     pub fn rerank(&mut self) {
@@ -203,9 +216,14 @@ impl Picker {
         }
     }
 
-    /// Retain only 256 ordered winners, yet count every match. An extension
+    /// Retain 256 ordered file winners, yet count every match. An extension
     /// may narrow from a complete small subset, never from the display list.
     fn score(&mut self, ids: impl Iterator<Item = usize>, narrow: bool) {
+        let limit = if self.definition.is_some() {
+            crate::definition::MAX_RESULTS
+        } else {
+            RESULTS
+        };
         let selected = if self.pinned {
             self.ranked.get(self.selected).map(|v| v.1)
         } else {
@@ -263,12 +281,12 @@ impl Picker {
                 }
             }
             let key = (score, i);
-            if self.ranked.len() == RESULTS && ord(&key, self.ranked.last().unwrap()).is_ge() {
+            if self.ranked.len() == limit && ord(&key, self.ranked.last().unwrap()).is_ge() {
                 continue;
             }
             let pos = self.ranked.partition_point(|x| ord(x, &key).is_le());
             self.ranked.insert(pos, key);
-            self.ranked.truncate(RESULTS);
+            self.ranked.truncate(limit);
         }
         self.narrow = subset.map(|ids| (self.query().to_owned(), ids));
         if let Some(i) = selected
@@ -298,7 +316,8 @@ impl Picker {
     pub fn rect(&self, rows: usize, cols: usize) -> (Rect, usize) {
         let n = self.ranked.len();
         let h = (n.clamp(1, rows.saturating_sub(9).max(3)) + 4).min(rows);
-        let w = cols.saturating_sub(4).clamp(40, 76).min(cols);
+        let max_width = if self.definition.is_some() { 96 } else { 76 };
+        let w = cols.saturating_sub(4).clamp(40, max_width).min(cols);
         let r = Rect {
             x: (cols - w) / 2,
             y: ((rows - h) / 3).max(1).min(rows - h),

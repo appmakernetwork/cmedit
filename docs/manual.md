@@ -193,6 +193,11 @@ between bookmarks. In a reader, a bookmark records a reading position.
 Press F12 on an identifier or Ctrl+click it to look for its declaration.
 Supported languages include Python, JavaScript, TypeScript, SQL, Haskell,
 shell, Ruby, Go, PHP and Rust. Declaration matching is heuristic.
+Open files contribute their current edits. The disk scan uses the open
+workspace, or the active file's directory when there is no workspace.
+Use Home and End to move to the first or last result, type to filter,
+then press Enter to jump. Alt+Left returns to the previous location.
+Repeat F12 if the destination changed while the results were open.
 Ctrl+click a web address to open it with the desktop browser.
 
 F8 moves to the next diagnostic. Shift+F8 moves back. The editor can run

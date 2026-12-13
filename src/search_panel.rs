@@ -147,7 +147,7 @@ impl Matcher {
         stop: &dyn Fn() -> bool,
     ) -> Result<(usize, Buffer), &'static str> {
         match self {
-            Self::Literal(p, _) => Ok(match p.replace_all(b, replacement)? {
+            Self::Literal(p, _) => Ok(match p.replace_checked(b, replacement, stop)? {
                 Some(r) => (r.count, Buffer::new(&r.text)),
                 None => (0, b.clone()),
             }),

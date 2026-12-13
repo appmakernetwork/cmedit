@@ -1012,6 +1012,34 @@ fn draw_picker(s: &mut Screen, p: &crate::picker::Picker) {
         };
         let y = r.y + 2 + j - first;
         s.fill(y, x, w, ' ', style);
+        if let crate::picker::Choice::Definition(hit) = &entry.choice
+            && p.field.text.trim().is_empty()
+            && w >= 24
+        {
+            let (location, snippet) = entry.label.split_at(hit.location_bytes);
+            let path_w = (w * 2 / 5).clamp(16, 44);
+            if width::cells(location) > path_w {
+                s.put(y, x, '…', style);
+                s.clip(
+                    y,
+                    x + 1,
+                    path_w - 1,
+                    width::suffix(location, path_w - 1),
+                    style,
+                );
+            } else {
+                s.clip(y, x, path_w, location, style);
+            }
+            s.put(y, x + path_w + 1, '│', style);
+            s.clip(
+                y,
+                x + path_w + 3,
+                w - path_w - 3,
+                snippet.trim_start(),
+                style,
+            );
+            continue;
+        }
         let mut marks = p.positions(i).into_iter().peekable();
         let emph = s.theme.match_style(p.selected == j);
         s.styled(y, x, w, &entry.label, |k| {
@@ -1022,16 +1050,25 @@ fn draw_picker(s: &mut Screen, p: &crate::picker::Picker) {
             }
         });
     }
+    let results = if p.total == 1 {
+        "1 result".into()
+    } else {
+        format!("{} results", p.total)
+    };
     let state = if p.switching {
         format!("{} documents", p.total)
     } else if p.command_mode() {
         format!("{} command{}", p.total, if p.total == 1 { "" } else { "s" })
     } else if p.walking {
-        format!("{} results · searching…", p.total)
+        format!("{results} · searching…")
     } else if p.truncated {
-        format!("{} matches · partial scan", p.total)
+        format!(
+            "{} match{} · partial scan",
+            p.total,
+            if p.total == 1 { "" } else { "es" }
+        )
     } else {
-        format!("{} results", p.total)
+        results
     };
     let what = if p.command_mode() { "run" } else { "open" };
     let status = format!("{state}   ↑↓ move   ↵ {what}   Esc cancel");

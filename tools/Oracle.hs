@@ -11,6 +11,7 @@ import qualified Data.Text as T
 import Data.IORef
 import Data.Char (ord, chr)
 import qualified Cmedit.Csv as C
+import qualified Cmedit.Definition as D
 import qualified Cmedit.Xlsx as X
 import qualified Cmedit.QuickOpen as Q
 import qualified Cmedit.Search as Search
@@ -70,6 +71,7 @@ main = do
   args <- getArgs
   input <- getContents
   case args of
+    ["definition"] -> mapM_ (putStrLn . declaration) (lines input)
     ["quick"] -> void (foldM quickStep blankPicker (lines input))
     ["syntax-styles"] -> mapM_ putStrLn tokenStyles
     ["syntax"] -> void (foldM syntaxStep S.initialState (lines input))
@@ -85,6 +87,17 @@ main = do
     ["vt"] -> mapM_ (putStrLn . terminal False) (lines input)
     ["vtgfx"] -> mapM_ (putStrLn . terminal True) (lines input)
     _ -> void (foldM step initial (lines input))
+
+-- As in defSeedItems and defFound, keep the first declaration on a line.
+declaration :: String -> String
+declaration row =
+  let (path, rest) = break (== '\t') row
+      (name, line) = break (== '\t') (drop 1 rest)
+  in case D.langOf path of
+       Nothing -> "?"
+       Just lang -> case D.defLineCols lang (T.pack name) (T.pack (drop 1 line)) of
+         [] -> "-"
+         ((col,_):_) -> show col
 
 blankPicker :: Q.QuickOpen
 blankPicker = Q.newQuickOpen 1 "/w" [] []

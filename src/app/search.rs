@@ -149,10 +149,23 @@ impl Scan {
         let hits = self
             .matcher
             .matches_checked(line, room + 1, &|| self.stop.stopped());
+        self.keep_hits(found, row, unit, &hits, |offset| {
+            line.chars().skip(offset).take(240).collect()
+        })
+    }
+    fn keep_hits(
+        &mut self,
+        found: &mut ResultFile,
+        row: usize,
+        unit: Option<Unit>,
+        hits: &[(usize, usize)],
+        excerpt: impl FnOnce(usize) -> String,
+    ) -> bool {
         if let Some(&(col, len)) = hits.first() {
+            let room = (PER_FILE - found.count).min(TOTAL - self.count);
             let n = hits.len().min(room);
             let offset = col.saturating_sub(60);
-            let snippet = line.chars().skip(offset).take(240).collect();
+            let snippet = excerpt(offset);
             found.hits.push(Hit {
                 unit,
                 pos: Pos::new(row, col),
@@ -170,19 +183,36 @@ impl Scan {
         }
         true
     }
+    fn long_row(&mut self, found: &mut ResultFile, buf: &Buffer, i: usize) -> bool {
+        let Matcher::Literal(pattern, len) = &self.matcher else {
+            // The regex limit counts characters. A long UTF-8 line can
+            // exceed the join budget and still be searchable.
+            return buf.len(i) > 1_000_000 || self.record(found, &buf.line(i), i, None);
+        };
+        let room = (PER_FILE - found.count).min(TOTAL - self.count);
+        let chars =
+            crate::search::interruptible(buf.chars_from(Pos::start(i)), || self.stop.stopped());
+        let hits: Vec<_> = pattern
+            .indices(chars, false)
+            .take(room + 1)
+            .map(|col| (col, *len))
+            .collect();
+        !self.stop.stopped()
+            && self.keep_hits(found, i, None, &hits, |offset| {
+                buf.chars_from(Pos::new(i, offset)).take(240).collect()
+            })
+    }
     fn file(&mut self, path: PathBuf, version: Version, buf: Buffer) -> bool {
         let mut found = ResultFile::new(path, version);
-        for i in 0..buf.lines() {
-            if self.stop.stopped() {
-                return false;
-            }
-            if self.query.regex && buf.len(i) > 1_000_000 {
-                continue;
-            }
-            if !self.record(&mut found, &buf.line(i), i, None) {
-                break;
-            }
-        }
+        let stop = self.stop.clone();
+        buf.visit_lines(
+            if self.query.regex { 1_000_000 } else { 65536 },
+            || stop.stopped(),
+            |i, line| match line {
+                Some(line) => self.record(&mut found, line, i, None),
+                None => self.long_row(&mut found, &buf, i),
+            },
+        );
         self.finish(found)
     }
 
@@ -489,5 +519,55 @@ pub(super) fn receive(e: &mut Editor, event: Event) {
             e.status =
                 format!("Replaced {count} occurrences in {n} files{note} — review, then Ctrl+S")
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn giant_literal_rows_preserve_offsets_counts_and_result_caps() {
+        let (tx, rx) = std::sync::mpsc::sync_channel(2);
+        let query = Query {
+            term: "needle".into(),
+            word: true,
+            ..Default::default()
+        };
+        let mut scan = Scan {
+            stop: Cancellation::default(),
+            tx,
+            matcher: query.compile().unwrap(),
+            query,
+            count: 0,
+            files: 0,
+            truncated: false,
+        };
+        let line = format!(
+            "small\n{} Needle needlex NEEDLE\nneedle",
+            "界".repeat(400_000)
+        );
+        assert!(scan.file("large.txt".into(), Version::Open(0, 1), Buffer::new(&line)));
+        let Event::File(result) = rx.try_recv().unwrap() else {
+            panic!()
+        };
+        assert_eq!(result.count, 3);
+        assert_eq!(result.hits.len(), 2);
+        let hit = &result.hits[0];
+        assert_eq!(hit.pos, Pos::new(1, 400_001));
+        assert_eq!(hit.offset, 399_941);
+        assert_eq!(hit.count, 2);
+        assert_eq!(
+            hit.snippet,
+            format!("{} Needle needlex NEEDLE", "界".repeat(59))
+        );
+        assert_eq!(result.hits[1].pos, Pos::new(2, 0));
+        let many = Buffer::new(&("needle ".repeat(50_000) + "\nneedle"));
+        assert!(scan.file("many.txt".into(), Version::Open(1, 1), many));
+        let Event::File(result) = rx.try_recv().unwrap() else {
+            panic!()
+        };
+        assert_eq!(result.count, PER_FILE);
+        assert!(scan.truncated);
+        assert_eq!(result.hits.len(), 1);
     }
 }

@@ -351,6 +351,44 @@ else:
         self.assertTrue(self.s.until(lambda: not self.s.screen.has("Go to Definition"),2))
         self.exit()
 
+    def test_definition_end_home_filter_and_cap(self):
+        p=self.home/"many.py"
+        p.write_text("marker()\n"+"".join(f"def marker(): return {i:04d}\n" for i in range(2090)))
+        self.start(p)
+        self.send(b"\x1b[24~","2048 matches · partial scan")
+        self.send(END,"many.py:2049")
+        self.expect("return 2047")
+        self.assertFalse(self.s.screen.has("many.py:2050"))
+        self.send(HOME,"many.py:2 ")
+        self.send(b"defmarker","2048 matches · partial scan")
+        self.send(END,"return 2047")
+        self.send(ALL+b"\x7f"+END+ENTER,"Ln 2049")
+        self.exit()
+
+    def test_definition_parent_unicode_and_changed_file(self):
+        (self.home/"unrelated.sql").write_text("create procedure éclair()\n")
+        project = self.home/"workspace"
+        project.mkdir()
+        p=project/"test.py"
+        p.write_text("éclair(2)\n")
+        dest=project/("nested folder "*5+"defs.sql")
+        dest.write_text("-- with unicode\nCREATE FUNCTION 界.ÉCLAIR()\n")
+        self.start(p)
+        self.send(b"\x1b[24~","defs.sql:2")
+        self.expect("CREATE FUNCTION 界.ÉCLAIR()")
+        self.expect("1 result")
+        self.assertFalse(self.s.screen.has("unrelated.sql"))
+        dest.write_text("-- moved\n-- source\nCREATE FUNCTION 界.ÉCLAIR()\n")
+        self.send(ENTER,"Definition changed")
+        self.send(b"\x1b[24~","defs.sql:3")
+        self.send(ENTER,"Ln 3")
+        # The long basename fills the status bar. Check the bytes selected
+        # by the jump through the editor's own clipboard instead.
+        self.expect("Sel 6")
+        self.send(COPY+END+PASTE,"ÉCLAIR()ÉCLAIR")
+        self.exit(QUIT+b"\t\r")
+        self.assertTrue(dest.read_text().endswith("ÉCLAIR()\n"))
+
     def test_unsaved_definition_supersedes_disk(self):
         p=self.home/"new.rs"
         p.write_text("fn old() {}\nnew();\n")

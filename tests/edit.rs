@@ -202,3 +202,62 @@ fn stale_filter_answers_never_replace_another_version_or_view() {
             .any(|i| i.action == cmedit_rs::menu::Action::Filter)
     )
 }
+
+#[test]
+fn streaming_rows_match_indexed_reads_and_respect_byte_and_stop_limits() {
+    use cmedit_rs::buffer::Buffer;
+    for body in [
+        String::new(),
+        "\n\n".into(),
+        "a".repeat(4095) + "\n\n雪\nend\n",
+        format!(
+            "{}\n{}\nrow\n{}\n",
+            "🍋".repeat(2048),
+            "x".repeat(65537),
+            "z".repeat(7)
+        ),
+        "abc\n".repeat(2000) + "tail",
+    ] {
+        let mut b = Buffer::new(&body);
+        for edited in [false, true] {
+            if edited {
+                b.replace(Pos::ZERO, Pos::ZERO, "月\nstart");
+            }
+            for cap in [0, 3, 4096, 8192, 65536, usize::MAX] {
+                let mut rows = 0;
+                assert!(b.visit_lines(
+                    cap,
+                    || false,
+                    |i, text| {
+                        let expected = b.line(i);
+                        assert_eq!(i, rows);
+                        assert_eq!(text, (expected.len() <= cap).then_some(expected.as_ref()));
+                        rows += 1;
+                        true
+                    }
+                ));
+                assert_eq!(rows, b.lines());
+            }
+            let mut count = 0;
+            assert!(!b.visit_lines(
+                64,
+                || false,
+                |_, _| {
+                    count += 1;
+                    false
+                }
+            ));
+            assert_eq!(count, 1);
+        }
+    }
+    let checks = std::cell::Cell::new(0);
+    assert!(!Buffer::new(&"λ".repeat(50000)).visit_lines(
+        1024,
+        || {
+            checks.set(checks.get() + 1);
+            checks.get() == 3
+        },
+        |_, _| panic!("should stop inside first row")
+    ));
+    assert_eq!(checks.get(), 3);
+}

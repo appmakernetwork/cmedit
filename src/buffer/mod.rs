@@ -121,6 +121,54 @@ impl Buffer {
         self.0.slices(0, self.bytes())
     }
 
+    /// Visit logical rows in order, including a final empty row. Borrow
+    /// lines within a leaf directly and join only split rows. Report
+    /// over-limit lines as None so callers can skip or handle them without
+    /// first building an unbounded temporary string. Check for cancellation
+    /// even when a single line spans thousands of leaves.
+    pub fn visit_lines(
+        &self,
+        byte_limit: usize,
+        cancelled: impl Fn() -> bool,
+        mut visit: impl FnMut(usize, Option<&str>) -> bool,
+    ) -> bool {
+        let mut partial = String::new();
+        let mut too_long = false;
+        let mut row = 0;
+        for chunk in self.chunks() {
+            if cancelled() {
+                return false;
+            }
+            for piece in chunk.split_inclusive('\n') {
+                let body = piece.strip_suffix('\n');
+                let s = body.unwrap_or(piece);
+                too_long |= partial.len() + s.len() > byte_limit;
+                if body.is_none() {
+                    if !too_long {
+                        partial.push_str(s);
+                    }
+                    continue;
+                }
+                let line = if too_long {
+                    None
+                } else if partial.is_empty() {
+                    Some(s)
+                } else {
+                    partial.push_str(s);
+                    Some(partial.as_str())
+                };
+                if !visit(row, line) {
+                    return false;
+                }
+                partial.clear();
+                too_long = false;
+                row += 1;
+            }
+        }
+        debug_assert_eq!(row + 1, self.lines());
+        !cancelled() && visit(row, (!too_long).then_some(&partial))
+    }
+
     /// The complete lines in [start, end), including their terminating
     /// LF. Neither endpoint can pass the start of the final logical line.
     pub(crate) fn complete_chunks(&self, start: usize, end: usize) -> impl Iterator<Item = &str> {

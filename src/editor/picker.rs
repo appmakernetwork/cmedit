@@ -28,12 +28,8 @@ impl Editor {
         }
         items
     }
-    pub fn start_picker(&mut self, commands: bool, switching: bool) -> Vec<Effect> {
-        if switching && self.docs.len() < 2 {
-            self.status = "No other open files".into();
-            return vec![];
-        }
-        let root = if let Some(folder) = &self.doc().folder {
+    fn picker_root(&self) -> std::path::PathBuf {
+        if let Some(folder) = &self.doc().folder {
             folder.dir.clone()
         } else if self.explorer.panel.is_some() {
             self.root.clone()
@@ -44,7 +40,15 @@ impl Editor {
                 .and_then(std::path::Path::parent)
                 .filter(|s| !s.as_os_str().is_empty())
                 .map_or_else(|| self.root.clone(), Into::into)
-        };
+        }
+    }
+
+    pub fn start_picker(&mut self, commands: bool, switching: bool) -> Vec<Effect> {
+        if switching && self.docs.len() < 2 {
+            self.status = "No other open files".into();
+            return vec![];
+        }
+        let root = self.picker_root();
         let items = if switching { vec![] } else { self.commands() };
         let mut picker = Picker::new(root.clone(), switching, items);
         if switching {
@@ -120,6 +124,8 @@ impl Editor {
             Key::Nav(Nav::Up, _) | Key::BackTab => {
                 picker.select(picker.selected.saturating_sub(1), step)
             }
+            Key::Nav(Nav::Home, _) if picker.definition.is_some() => picker.select(0, step),
+            Key::Nav(Nav::End, _) if picker.definition.is_some() => picker.select(max, step),
             Key::Nav(Nav::PageDown, _) => picker.select(picker.selected + step, step),
             Key::Nav(Nav::PageUp, _) => picker.select(picker.selected.saturating_sub(step), step),
             Key::ModEnter => (),
@@ -191,27 +197,11 @@ impl Editor {
             self.status = "Go to Definition works in text files".into();
             return vec![];
         }
-        let (a, b) = doc.buffer.word_range(p);
-        let word = doc.buffer.range(a, b);
-        if word.len() > 512
-            || word
-                .chars()
-                .next()
-                .is_none_or(|c| c != '_' && !c.is_alphabetic())
-        {
+        let Some(name) = crate::definition::identifier(&doc.buffer, p) else {
             self.status = "No identifier here to look up".into();
             return vec![];
-        }
-        let name = word.into_owned();
-        let root = if self.explorer.panel.is_some() {
-            self.root.clone()
-        } else {
-            doc.path
-                .as_deref()
-                .filter(|p| !p.starts_with(&self.root))
-                .and_then(|p| p.parent())
-                .map_or_else(|| self.root.clone(), Into::into)
         };
+        let root = self.picker_root();
         let mut picker = Picker::new(root.clone(), false, vec![]);
         picker.definition = Some(name.clone());
         picker.walking = true;

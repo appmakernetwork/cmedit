@@ -160,9 +160,14 @@ In the replacement panel Ctrl+Enter stages one selected file. Alt+R
 stages all eligible text files and reports skipped documents. Review
 the changed buffers, then use Save or Save All. The scan reads open-buffer
 snapshots and skips large disk files, hidden directories, build output and
-directory symlinks. F12 uses declaration
-patterns for Python, JavaScript/TypeScript, SQL, Haskell, shell, Ruby, Go,
-PHP and Rust.
+directory symlinks.
+
+F12 uses declaration patterns for Python, JavaScript/TypeScript, SQL,
+Haskell, shell, Ruby, Go, PHP and Rust. Use Home or End to reach either
+end of the list, type to narrow it, and press Enter to jump. The picker
+can show 2,048 sites. It checks the destination again before opening it.
+[Definition checks](docs/parity/README.md#definition-lookup) cover the
+reference languages, unsaved changes, long lines and stale results.
 
 **Tables.** CSV and TSV open as a grid. Alt+T switches to the source.
 Arrow keys move, Shift+arrows select a rectangle, typing replaces a cell

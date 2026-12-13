@@ -12,6 +12,18 @@ fn fold(c: char, case: bool) -> char {
     if case { c } else { crate::characters::lower(c) }
 }
 
+/// A generation's cancellation token stays set. Check even in a single
+/// giant row containing no hits, without a function call per character.
+pub(crate) fn interruptible(
+    chars: impl Iterator<Item = char>,
+    stopped: impl Fn() -> bool,
+) -> impl Iterator<Item = char> {
+    chars
+        .enumerate()
+        .take_while(move |(i, _)| !i.is_multiple_of(8192) || !stopped())
+        .map(|(_, c)| c)
+}
+
 #[derive(Debug)]
 pub struct Pattern {
     term: Vec<char>,
@@ -151,13 +163,21 @@ impl Pattern {
         buf: &Buffer,
         replacement: &str,
     ) -> Result<Option<Replacement>, &'static str> {
-        let mut src = buf.stream();
+        self.replace_checked(buf, replacement, || false)
+    }
+    pub(crate) fn replace_checked(
+        &self,
+        buf: &Buffer,
+        replacement: &str,
+        stopped: impl Fn() -> bool,
+    ) -> Result<Option<Replacement>, &'static str> {
+        let mut src = interruptible(buf.stream(), &stopped);
         let mut out = String::new();
         let mut consumed = 0;
         let mut count = 0;
         let mut end = 0;
         let replacement_len = replacement.chars().count();
-        for offset in self.indices(buf.stream(), false) {
+        for offset in self.indices(interruptible(buf.stream(), &stopped), false) {
             let gap = offset - consumed;
             if out
                 .len()
@@ -177,6 +197,9 @@ impl Pattern {
             end += gap + replacement_len;
             count += 1;
         }
+        if stopped() {
+            return Err("Cancelled");
+        }
         if count == 0 {
             return Ok(None);
         }
@@ -185,6 +208,9 @@ impl Pattern {
                 return Err("Replace All result exceeds 256 MiB");
             }
             out.push(c);
+        }
+        if stopped() {
+            return Err("Cancelled");
         }
         Ok(Some(Replacement {
             text: out,
@@ -209,6 +235,19 @@ pub struct Replacement {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cancelled_literal_never_returns_a_partial_edit() {
+        for term in ["missing", "start", "end", "aaa"] {
+            let buf = Buffer::new(&format!("start{}end", "a".repeat(200_000)));
+            let checks = std::cell::Cell::new(0);
+            let pattern = Pattern::new(term, true, false);
+            let edit = pattern.replace_checked(&buf, "b", || {
+                checks.set(checks.get() + 1);
+                checks.get() >= 4
+            });
+            assert_eq!(edit, Err("Cancelled"));
+        }
+    }
     #[test]
     fn replace_all_text() {
         for (case, word, term, repl, text, count, out, end) in [
