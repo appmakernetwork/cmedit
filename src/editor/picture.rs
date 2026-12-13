@@ -166,6 +166,9 @@ impl Editor {
         if action == SaveAs || action == Save {
             return self.save_picture(action == SaveAs);
         }
+        if action == Copy && self.defer_picture(action) {
+            return vec![];
+        }
         if action == Copy {
             if let Some(p) = &mut self.doc_mut().picture {
                 p.place_text()
@@ -180,10 +183,16 @@ impl Editor {
             self.status = "Editing needs a terminal that shows pictures in pixels".into();
             return vec![];
         }
+        if action == Edit && self.defer_picture(action) {
+            return vec![];
+        }
         if !self.editing_picture() && !matches!(action, Edit | Undo | Redo) {
             return vec![];
         }
         let d = self.doc_mut();
+        if action == Edit && d.photo.take().is_some() {
+            Arc::make_mut(d.image.as_mut().unwrap()).fit(0);
+        }
         let img = Arc::make_mut(d.image.as_mut().unwrap());
         let p = d.picture.get_or_insert_with(Default::default);
         p.panel.revision += 1;
@@ -659,6 +668,13 @@ impl Editor {
         Some(vec![])
     }
     pub(super) fn save_picture(&mut self, as_copy: bool) -> Vec<Effect> {
+        if self.defer_picture(if as_copy {
+            Action::SaveAs
+        } else {
+            Action::Save
+        }) {
+            return vec![];
+        }
         let readonly = self.config.readonly;
         let d = self.doc_mut();
         let Some(_) = d.image.as_mut() else {

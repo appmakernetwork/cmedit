@@ -55,11 +55,7 @@ impl Document {
     pub(crate) fn playing(&self) -> Option<&Animation> {
         let animation = self.animation.as_deref()?;
         // Undo, redo and exports refer to the exact displayed pixels.
-        if self
-            .picture
-            .as_ref()
-            .is_some_and(|p| p.editing || p.written || !p.layers.is_empty() || p.depth() != (0, 0))
-        {
+        if self.picture.as_ref().is_some_and(|p| p.pinned()) {
             return None;
         }
         Some(animation)

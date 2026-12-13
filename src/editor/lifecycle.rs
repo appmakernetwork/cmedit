@@ -22,6 +22,7 @@ impl Editor {
         if let Some(t) = self.doc_mut().table.as_mut() {
             t.edit = None;
         }
+        self.doc_mut().park_photo();
         self.dismiss_folder_panels();
         self.push_navigation();
         self.last_active = self.active;
@@ -38,6 +39,19 @@ impl Editor {
         doc.id = self.next_id;
         self.next_id += 1;
         self.docs.push(doc)
+    }
+    pub(crate) fn image_reloaded(&mut self, mut doc: Document, id: u64) {
+        if self.doc().id != id || self.doc().path != doc.path || self.doc().image.is_none() {
+            return;
+        }
+        if doc.image.is_none() {
+            self.error("Reload failed — this file is no longer an image".into());
+            return;
+        }
+        doc.id = self.next_id;
+        self.next_id += 1;
+        self.status = photo_status(&doc);
+        self.docs[self.active] = doc;
     }
     pub fn loaded(&mut self, doc: Document) {
         self.install(doc, true)
@@ -57,11 +71,8 @@ impl Editor {
             Some(p) => format!("New file: {}", p.display()),
             None => String::new(),
         };
-        if let Some(img) = &doc.image {
-            self.status = format!(
-                "Viewing image  {} {}x{}  —  press 'a' for ASCII/colour",
-                img.kind, img.width, img.height
-            );
+        if doc.image.is_some() {
+            self.status = photo_status(&doc);
         }
         doc.install_pages(&self.config, self.caps.pixels().is_some());
         if let Some(script) = doc
@@ -105,6 +116,7 @@ impl Editor {
             doc.id = self.docs[0].id;
             self.docs[0] = doc;
         } else {
+            self.doc_mut().park_photo();
             self.dismiss_folder_panels();
             self.push_navigation();
             self.last_active = self.active;
@@ -480,4 +492,15 @@ impl Editor {
         self.explorer.focused = false;
         self.after = After::Stay;
     }
+}
+
+fn photo_status(d: &Document) -> String {
+    let Some(img) = d.image.as_ref() else {
+        return String::new();
+    };
+    let (w, h) = d.photo.as_ref().map_or((img.width, img.height), |p| p.full);
+    format!(
+        "Viewing image  {} {w}x{h}  —  press 'a' for ASCII/colour",
+        img.kind
+    )
 }

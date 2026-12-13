@@ -80,6 +80,7 @@ int cm_read(unsigned char *bytes, int len, int timeout_ms) {
 
 /* Preview workers must not block if a file is replaced by a FIFO. */
 int cm_preview_flags(void) { return O_NONBLOCK | O_NOCTTY | O_NOFOLLOW; }
+int cm_pipe_flags(void) { return O_NONBLOCK | O_NOCTTY; }
 
 int cm_nonblocking(int fd) {
     int flags = fcntl(fd, F_GETFL);

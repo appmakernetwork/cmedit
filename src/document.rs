@@ -1,5 +1,6 @@
 //! Everything that belongs to one open text document, including its viewport.
 mod animation;
+pub(crate) mod photo;
 use crate::{
     buffer::{Buffer, Pos, WrapQuery},
     config::Config,
@@ -140,6 +141,7 @@ pub struct Document {
     pub image_drag: Option<(crate::vector::Point, crate::vector::Point)>,
     pub image: Option<std::sync::Arc<crate::formats::image::Image>>,
     animation: Option<Box<Animation>>,
+    pub(crate) photo: Option<Box<photo::Photo>>,
     pub pager: Option<crate::pager::Pager>,
     pub reader: Option<crate::formats::Reader>,
     pub cursor: Pos,
@@ -189,6 +191,7 @@ impl Document {
             image_drag: None,
             image: None,
             animation: None,
+            photo: None,
             vector: None,
             picture: None,
             pager: None,

@@ -98,6 +98,9 @@ impl Editor {
         if let Some(effects) = self.picture_key(key) {
             return Some(effects);
         }
+        if self.doc().photo.is_some() && self.photo_key(key) {
+            return Some(vec![]);
+        }
         let l = self.layout();
         let protocol = self.image_protocol();
         let pixels = protocol.is_some();

@@ -117,7 +117,7 @@ fn draw_base(e: &Editor, s: &mut Screen, cache: &mut Highlight) {
     } else if let Some(img) = &e.doc().image {
         *cache = Highlight::default();
         if graphics::Placement::active(e).is_none() {
-            image::draw(s, l, img);
+            image::draw(s, l, img, e.doc().photo.as_deref());
             if e.doc().image_drag.is_some() {
                 pages::cells(e, s)
             }

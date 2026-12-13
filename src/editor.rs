@@ -26,6 +26,7 @@ mod naming;
 mod navigation;
 mod pager;
 mod pages;
+mod photo;
 mod picker;
 mod picture;
 mod preview;
@@ -361,6 +362,21 @@ impl Editor {
         }
         if self.picture_busy {
             return self.busy_picture(key);
+        }
+        if self
+            .doc()
+            .photo
+            .as_ref()
+            .is_some_and(|p| p.pending.is_some())
+        {
+            if matches!(key, Key::Esc | Key::Ctrl('q')) {
+                self.doc_mut().photo.as_mut().unwrap().pending = None;
+                self.status = "Picture operation cancelled".into();
+                if key == Key::Ctrl('q') {
+                    return self.file_key(&key).unwrap_or_default();
+                }
+            }
+            return vec![];
         }
         if self.loading.is_some() {
             if key == Key::Esc {
@@ -969,10 +985,11 @@ impl Editor {
                 _ => "Zoom",
             };
             return format!(
-                "{}×{} {}   {mode}   IMAGE/{} ",
-                img.width,
-                img.height,
+                "{}×{} {}{}   {mode}   IMAGE/{} ",
+                d.photo.as_ref().map_or(img.width, |p| p.full.0),
+                d.photo.as_ref().map_or(img.height, |p| p.full.1),
                 img.kind,
+                self.photo_note(),
                 img.mode.label(self.image_protocol().is_some())
             );
         }

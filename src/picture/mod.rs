@@ -415,6 +415,9 @@ impl Default for Picture {
     }
 }
 impl Picture {
+    pub(crate) fn pinned(&self) -> bool {
+        self.editing || self.written || !self.layers.is_empty() || self.depth() != (0, 0)
+    }
     pub fn modified(&self) -> bool {
         self.state != self.saved
             || self.cropping && self.draft.is_some()

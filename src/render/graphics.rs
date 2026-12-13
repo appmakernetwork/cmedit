@@ -16,6 +16,7 @@ pub(super) use tools::Tools;
 pub(super) struct Placement {
     protocol: Protocol,
     frame: usize,
+    photo: Option<crate::document::photo::Placement>,
     upload: Upload,
     doc: u64,
     generation: u64,
@@ -40,9 +41,17 @@ impl Placement {
         let l = e.layout();
         let (cw, ch) = (l.view.width, l.view.height);
         let g = img.pixel_geometry(cw, ch, cell_w, cell_h);
-        let (w, h) = (cw.min(g.width), ch.min(g.height));
+        let photo = e
+            .doc()
+            .photo
+            .as_ref()
+            .map(|p| p.placement((cw, ch), (cell_w, cell_h)));
+        let (w, h) = photo.map_or((cw.min(g.width), ch.min(g.height)), |p| {
+            (p.area.w, p.area.h)
+        });
         Some(Self {
             protocol,
+            photo,
             frame: e.doc().playing().map_or(0, |a| a.index()),
             upload: Upload::for_editor(e),
             doc: e.doc().id,
@@ -109,6 +118,12 @@ impl Placement {
         self.protocol == Protocol::Kitty
     }
     fn pixel(self, img: &Image, x: usize, y: usize) -> [u8; 4] {
+        self.sample(img, x, y, self.w * self.cell_w, self.h * self.cell_h)
+    }
+    fn sample(self, img: &Image, x: usize, y: usize, w: usize, h: usize) -> [u8; 4] {
+        if let Some(p) = self.photo {
+            return crate::document::photo::sample(img, p.source, x, y, w, h);
+        }
         let axis = |i: usize, pan: usize, cell: usize, full: usize, n: usize| {
             let at = (i + cell * pan) as u64;
             (((2 * at + 1) * n as u64) / (2 * cell as u64 * full as u64)) as usize
@@ -238,6 +253,7 @@ impl Placement {
         let (w, h) = (self.w * self.cell_w, self.h * self.cell_h);
         match self.protocol {
             Protocol::Kitty => {
+                let (w, h) = self.photo.map_or((w, h), |p| p.pixels);
                 let _ = write!(
                     out,
                     "\x1b_Ga=T,f=32,i=1,q=2,s={w},v={h},c={},r={},",
@@ -258,7 +274,8 @@ impl Placement {
                 out.push_str(if frame { "\x1b_Ga=f,q=2," } else { "\x1b_G" })
             }
         };
-        if self.pan_x == 0
+        if self.photo.is_none()
+            && self.pan_x == 0
             && self.pan_y == 0
             && self.full_w == self.w
             && self.full_h == self.h
@@ -273,7 +290,7 @@ impl Placement {
             let mut chunk = Vec::with_capacity(3072);
             for y in 0..h {
                 for x in 0..w {
-                    chunk.extend_from_slice(&self.pixel(img, x, y));
+                    chunk.extend_from_slice(&self.sample(img, x, y, w, h));
                     let last = y + 1 == h && x + 1 == w;
                     if chunk.len() == 3072 || last {
                         send(&chunk, last);
@@ -294,6 +311,7 @@ impl Placement {
             protocol: Protocol::Sixel,
             doc: 0,
             frame: 0,
+            photo: None,
             upload: Upload::Still,
             generation: 0,
             overlay: 0,

@@ -71,7 +71,11 @@ impl Document {
     }
     pub fn reading_position(&self) -> Place {
         if let Some(img) = &self.image {
-            return img.place();
+            return self
+                .photo
+                .as_ref()
+                .and_then(|p| p.place(img.zoom))
+                .unwrap_or_else(|| img.place());
         }
         if let Some(p) = self.pages()
             && let Some(book) = p.source.docx()
@@ -88,7 +92,11 @@ impl Document {
     }
     pub fn set_place(&mut self, place: Place) {
         if let Some(img) = &mut self.image {
-            std::sync::Arc::make_mut(img).restore(place);
+            if let Some(p) = &mut self.photo {
+                std::sync::Arc::make_mut(img).fit(p.restore(place));
+            } else {
+                std::sync::Arc::make_mut(img).restore(place);
+            }
             return;
         }
         if self

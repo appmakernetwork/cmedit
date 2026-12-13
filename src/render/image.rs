@@ -22,8 +22,15 @@ fn index([r, g, b]: [u32; 3]) -> u8 {
     };
     16 + 36 * channel(r) + 6 * channel(g) + channel(b)
 }
-fn sample(img: &Image, x: usize, y: usize, w: usize, h: usize) -> [u32; 3] {
-    let (nx, ny) = (img.width.div_ceil(w).min(4), img.height.div_ceil(h).min(4));
+fn sample(
+    img: &Image,
+    src: crate::dialog::Rect,
+    x: usize,
+    y: usize,
+    w: usize,
+    h: usize,
+) -> [u32; 3] {
+    let (nx, ny) = (src.w.div_ceil(w).min(4), src.h.div_ceil(h).min(4));
     let bg = if (x / 4 + y / 4).is_multiple_of(2) {
         50
     } else {
@@ -31,9 +38,9 @@ fn sample(img: &Image, x: usize, y: usize, w: usize, h: usize) -> [u32; 3] {
     };
     let mut total = [0u32; 3];
     for j in 0..ny {
-        let sy = ((2 * (y * ny + j) + 1) * img.height) / (2 * h * ny);
+        let sy = src.y + ((2 * (y * ny + j) + 1) * src.h) / (2 * h * ny);
         for i in 0..nx {
-            let sx = ((2 * (x * nx + i) + 1) * img.width) / (2 * w * nx);
+            let sx = src.x + ((2 * (x * nx + i) + 1) * src.w) / (2 * w * nx);
             let rgb = img.pixels[sy * img.width + sx];
             let a = rgb[3] as u32;
             for k in 0..3 {
@@ -43,8 +50,24 @@ fn sample(img: &Image, x: usize, y: usize, w: usize, h: usize) -> [u32; 3] {
     }
     total.map(|c| c / (255 * (nx * ny) as u32))
 }
-pub fn draw(s: &mut Screen, l: Layout, img: &Image) {
-    draw_placed(s, l, img, img.geometry(l.view.width, l.view.height))
+pub fn draw(s: &mut Screen, l: Layout, img: &Image, photo: Option<&crate::document::photo::Photo>) {
+    if let Some(p) = photo {
+        let r = p.cell_fit((l.view.width, l.view.height), None);
+        draw_placed(
+            s,
+            l,
+            img,
+            crate::formats::image::Geometry {
+                width: r.w,
+                height: r.h.div_ceil(2),
+                left: 0,
+                top: 0,
+            },
+            Some(p.source()),
+        )
+    } else {
+        draw_placed(s, l, img, img.geometry(l.view.width, l.view.height), None)
+    }
 }
 pub fn draw_vector(s: &mut Screen, l: Layout, img: &Image) {
     // Already rasterised to its final pixel dimensions.
@@ -58,9 +81,22 @@ pub fn draw_vector(s: &mut Screen, l: Layout, img: &Image) {
             width: img.width,
             height: img.height / 2,
         },
+        None,
     )
 }
-fn draw_placed(s: &mut Screen, l: Layout, img: &Image, g: crate::formats::image::Geometry) {
+fn draw_placed(
+    s: &mut Screen,
+    l: Layout,
+    img: &Image,
+    g: crate::formats::image::Geometry,
+    source: Option<crate::dialog::Rect>,
+) {
+    let source = source.unwrap_or(crate::dialog::Rect {
+        x: 0,
+        y: 0,
+        w: img.width,
+        h: img.height,
+    });
     let (w, h) = (l.view.width, l.view.height);
     let (ox, oy) = (
         l.left + w.saturating_sub(g.width) / 2,
@@ -71,6 +107,7 @@ fn draw_placed(s: &mut Screen, l: Layout, img: &Image, g: crate::formats::image:
             let pixel = |row| {
                 sample(
                     img,
+                    source,
                     x + g.left,
                     (y + g.top) * 2 + row,
                     g.width,

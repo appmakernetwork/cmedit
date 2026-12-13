@@ -15,6 +15,8 @@ pub(super) enum Target {
     File(usize),
     Match(Pos, usize),
     Problem(Pos),
+    Revert(u64),
+    Pipe,
 }
 struct Loaded {
     doc: Document,
@@ -69,7 +71,7 @@ fn arrived(e: &mut Editor, path: &Path, target: Target) {
         e.doc_mut().show_source()
     }
     match target {
-        Target::File(0) => return,
+        Target::File(0) | Target::Revert(_) | Target::Pipe => return,
         Target::File(n) => e.doc_mut().goto_text(Pos::start(n - 1)),
         Target::Match(pos, len) => {
             let d = e.doc_mut();
@@ -85,8 +87,14 @@ fn arrived(e: &mut Editor, path: &Path, target: Target) {
 impl Loader {
     pub fn paths(&mut self, e: &mut Editor, paths: &[(PathBuf, usize)]) {
         self.select_first = paths.len() > 1;
-        self.queue
-            .extend(paths.iter().map(|(p, n)| (p.clone(), Target::File(*n))));
+        self.queue.extend(paths.iter().map(|(p, n)| {
+            let source = if crate::platform::inherited_pipe(p) {
+                Target::Pipe
+            } else {
+                Target::File(*n)
+            };
+            (p.clone(), source)
+        }));
         self.start(e)
     }
     pub fn open(&mut self, e: &mut Editor, path: PathBuf, target: Target) {
@@ -98,7 +106,11 @@ impl Loader {
     fn start(&mut self, e: &mut Editor) {
         while let Some((path, target)) = self.queue.pop_front() {
             let path = super::expand(&path);
-            let path = match file::canonical(&path) {
+            let path = match if matches!(target, Target::Pipe) {
+                Ok(path.clone())
+            } else {
+                file::canonical(&path)
+            } {
                 Ok(p) => p,
                 Err(err) => {
                     e.open_error(format!("{}: {err}", path.display()));
@@ -109,7 +121,9 @@ impl Loader {
                 e.status = format!("File not found: {}", path.display());
                 continue;
             }
-            if e.docs.iter().any(|d| d.path.as_ref() == Some(&path)) || !asynchronous(&path) {
+            if !matches!(target, Target::Revert(_) | Target::Pipe)
+                && (e.docs.iter().any(|d| d.path.as_ref() == Some(&path)) || !asynchronous(&path))
+            {
                 super::load(e, &path);
                 arrived(e, &path, target);
                 continue;
@@ -123,24 +137,29 @@ impl Loader {
             e.loading = Some((name, 0));
             self.active = Some((path.clone(), target, Instant::now()));
             self.worker.start(move |stop, tx| {
-                let result =
-                    file::open_checked(&path, ro, paged, Some(&stop)).and_then(|mut doc| {
-                        if stop.stopped() {
-                            return Err(io::Error::other("Cancelled"));
-                        }
-                        let mut warning = None;
-                        if doc.pager.is_some() || doc.reader.is_some() || doc.image.is_some() {
+                let opened = if matches!(target, Target::Pipe) {
+                    file::read_pipe(&path, &stop)
+                } else {
+                    file::open_checked(&path, ro, paged, Some(&stop))
+                };
+                let result = opened.and_then(|mut doc| {
+                    if stop.stopped() {
+                        return Err(io::Error::other("Cancelled"));
+                    }
+                    let mut warning = None;
+                    if doc.pager.is_some() || doc.reader.is_some() || doc.image.is_some() {
+                        if !matches!(target, Target::Revert(_) | Target::Pipe) {
                             super::store::load_position(&mut doc);
-                        } else if let Some(sep) = crate::csv::delimiter(&path) {
-                            match crate::csv::Table::build_checked(&doc.buffer, sep, || {
-                                stop.stopped()
-                            }) {
-                                Ok(t) => doc.table = Some(t),
-                                Err(err) => warning = Some(err),
-                            }
                         }
-                        Ok(Loaded { doc, warning })
-                    });
+                    } else if let Some(sep) = crate::csv::delimiter(&path) {
+                        match crate::csv::Table::build_checked(&doc.buffer, sep, || stop.stopped())
+                        {
+                            Ok(t) => doc.table = Some(t),
+                            Err(err) => warning = Some(err),
+                        }
+                    }
+                    Ok(Loaded { doc, warning })
+                });
                 if !stop.stopped() {
                     let _ = tx.send(result);
                 }
@@ -184,10 +203,17 @@ impl Loader {
         };
         e.loading = None;
         match result {
-            Ok(loaded) if file::stamp(path).ok() == Some(loaded.doc.stamp) => {
+            Ok(loaded)
+                if matches!(target, Target::Pipe)
+                    || file::stamp(path).ok() == Some(loaded.doc.stamp) =>
+            {
                 e.explorer.focused = false;
-                e.install(loaded.doc, false);
-                arrived(e, path, *target);
+                if let Target::Revert(id) = *target {
+                    e.image_reloaded(loaded.doc, id);
+                } else {
+                    e.install(loaded.doc, false);
+                    arrived(e, path, *target);
+                }
                 if let Some(warning) = loaded.warning {
                     e.status = format!("{warning} — opened as text")
                 }

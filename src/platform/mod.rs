@@ -155,6 +155,51 @@ fn osc52(text: &str) -> String {
     s.push('\x07');
     s
 }
+/// Only an explicitly supplied inherited FIFO can be a one-shot document.
+/// Ordinary file selection and speculative previews keep rejecting devices.
+pub(crate) fn inherited_pipe(path: &std::path::Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::FileTypeExt;
+        matches!(
+            path.parent().and_then(|p| p.to_str()),
+            Some("/dev/fd" | "/proc/self/fd")
+        ) && path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .and_then(|s| s.parse::<u32>().ok())
+            .is_some_and(|fd| fd > 2)
+            && path.metadata().is_ok_and(|m| m.file_type().is_fifo())
+    }
+    #[cfg(windows)]
+    {
+        let _ = path;
+        false
+    }
+}
+pub(crate) fn open_inherited_pipe(path: &std::path::Path) -> io::Result<std::fs::File> {
+    #[cfg(unix)]
+    if inherited_pipe(path) {
+        use std::os::unix::fs::{FileTypeExt, OpenOptionsExt};
+        unsafe extern "C" {
+            fn cm_pipe_flags() -> std::os::raw::c_int;
+        }
+        // SAFETY: this is a platform constant. Open a new handle to keep
+        // cancellation responsive without changing flags on the caller's fd.
+        let flags = unsafe { cm_pipe_flags() };
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(flags)
+            .open(path)?;
+        if file.metadata()?.file_type().is_fifo() {
+            return Ok(file);
+        }
+    }
+    #[cfg(windows)]
+    let _ = path;
+    Err(io::Error::other("Expected an inherited pipe"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

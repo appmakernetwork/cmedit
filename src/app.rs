@@ -15,6 +15,7 @@ mod loader;
 mod location;
 use loader::Target as Destination;
 mod pagination;
+mod photo;
 mod picture;
 mod poll;
 mod preview;
@@ -117,6 +118,7 @@ pub struct Jobs {
     scans: problems::Scans,
     lint: lint::Lint,
     loader: loader::Loader,
+    photo: photo::Driver,
     location: location::Driver,
     vectors: vector::Driver,
     fonts: fonts::Driver,
@@ -346,6 +348,10 @@ pub fn apply(e: &mut Editor, effects: Vec<Effect>, jobs: &mut Jobs) -> bool {
                 });
             }
             Effect::Open(path) => jobs.loader.open(e, path, Destination::File(0)),
+            Effect::Reload(path) if e.doc().image.is_some() && e.doc().stamp.is_some() => {
+                let id = e.doc().id;
+                jobs.loader.open(e, path, Destination::Revert(id));
+            }
             Effect::Reload(_)
                 if e.doc().pager.is_some()
                     || e.doc().reader.is_some()
@@ -500,6 +506,12 @@ pub fn run_display(
                 jobs.fonts.notify_on_finish(notify);
             }
         }
+        let (photo_changed, effects) = jobs.photo.tick(&mut e);
+        repaint |= photo_changed;
+        if !effects.is_empty() && apply(&mut e, effects, &mut jobs) {
+            clean = true;
+            break;
+        }
         repaint |= jobs.vectors.tick(&mut e);
         repaint |= jobs.fonts.tick(&mut e, display.needs_glyphs());
         repaint |= display.pending();
@@ -538,6 +550,7 @@ pub fn run_display(
             || jobs.filter.running()
             || jobs.scans.running()
             || jobs.lint.running()
+            || jobs.photo.running()
             || jobs.picture.running()
             || jobs.raster.running()
             || jobs.vectors.running()
@@ -872,7 +885,10 @@ pub fn run_display(
     drop(display);
     if stats {
         let unit = if native { "window RGBA" } else { "terminal" };
-        eprintln!("CMeDit Rust: {frames} frames, {bytes} {unit} bytes")
+        eprintln!(
+            "CMeDit Rust: {frames} frames, {bytes} {unit} bytes, JPEG decoder ran {} background jobs ({} cancelled)",
+            jobs.photo.started, jobs.photo.cancelled
+        )
     }
     Ok(())
 }

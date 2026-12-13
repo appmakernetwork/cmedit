@@ -301,12 +301,22 @@ pub(crate) fn open_checked(
         Checked(&mut input, stop)
             .take(image::MAX_FILE as u64 + 1)
             .read_to_end(&mut bytes)?;
-        match image::read_frames_with(&bytes, &|| {
-            stop.is_some_and(crate::jobs::Cancellation::stopped)
-        }) {
+        let cancelled = || stop.is_some_and(crate::jobs::Cancellation::stopped);
+        let large = image::jpeg_dimensions(&bytes)
+            .map(|full| (full, crate::document::photo::opening(full)))
+            .filter(|&(_, den)| den > 1);
+        let loaded = if let Some((_, den)) = large {
+            image::jpeg_scaled(&bytes, den, &cancelled).map(|img| vec![(img, 0)])
+        } else {
+            image::read_frames_with(&bytes, &cancelled)
+        };
+        match loaded {
             Ok(frames) => {
                 let mut d = Document::default();
                 d.load_frames(frames);
+                if let Some((full, den)) = large {
+                    d.track_photo(full, den).map_err(io::Error::other)?;
+                }
                 d.readonly = true;
                 d.path = Some(path);
                 d.stamp = Some(stamp_of(&m)?);
@@ -355,6 +365,48 @@ pub(crate) fn open_checked(
         let _ = d.show_rtf();
     }
     Ok(d)
+}
+
+/// A process substitution is not a file that can be reopened. Never save a
+/// descriptor path in the document, recents, session or refinement state.
+pub(crate) fn read_pipe(path: &Path, stop: &crate::jobs::Cancellation) -> io::Result<Document> {
+    use crate::{document::photo, formats::image};
+    let mut file = crate::platform::open_inherited_pipe(path)?;
+    let mut bytes = Vec::new();
+    let mut scratch = [0; 16 * 1024];
+    loop {
+        if stop.stopped() {
+            return Err(io::Error::other("Opening cancelled"));
+        }
+        match file.read(&mut scratch) {
+            Ok(0) => break,
+            Ok(n) if bytes.len() + n <= image::MAX_FILE => bytes.extend_from_slice(&scratch[..n]),
+            Ok(_) => return Err(io::Error::other("Stream exceeds 64 MiB")),
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                std::thread::park_timeout(std::time::Duration::from_millis(3));
+            }
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    let mut doc = if image::recognized(&bytes) {
+        let mut doc = Document::default();
+        let frames =
+            image::read_frames_with(&bytes, &|| stop.stopped()).map_err(io::Error::other)?;
+        doc.load_frames(frames);
+        if let Some(full) = image::jpeg_dimensions(&bytes)
+            && photo::opening(full) > 1
+        {
+            doc.track_photo(full, image::jpeg_fit_scale(full))
+                .map_err(io::Error::other)?;
+        }
+        doc
+    } else {
+        decode(&bytes)?
+    };
+    doc.label = Some("Stream".into());
+    doc.readonly = true;
+    Ok(doc)
 }
 
 #[cfg(test)]

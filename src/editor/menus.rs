@@ -308,15 +308,17 @@ impl Editor {
         }
         if self.doc().pager.is_some() || self.doc().image.is_some() {
             items.retain(|i| {
+                if i.action == Action::Revert {
+                    return self.doc().image.is_some() && self.doc().stamp.is_some();
+                }
                 !matches!(
                     i.action,
-                    Action::Revert
-                        | Action::Key(
-                            Key::Ctrl('f' | 'r' | 'a')
-                                | Key::CtrlShift('s')
-                                | Key::Alt('t' | 'z')
-                                | Key::Function(3, _)
-                        )
+                    Action::Key(
+                        Key::Ctrl('f' | 'r' | 'a')
+                            | Key::CtrlShift('s')
+                            | Key::Alt('t' | 'z')
+                            | Key::Function(3, _)
+                    )
                 )
             });
         }
@@ -474,7 +476,10 @@ impl Editor {
                     ))
                 }
             }
-            Action::Revert if self.doc().pager.is_some() || self.doc().image.is_some() => {
+            Action::Revert
+                if self.doc().pager.is_some()
+                    || self.doc().image.is_some() && self.doc().stamp.is_none() =>
+            {
                 self.status = "Paged view is read-only".into()
             }
             Action::Revert => {

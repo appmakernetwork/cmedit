@@ -53,7 +53,11 @@ impl Editor {
         Stop {
             index: self.active,
             pos: self.doc().cursor,
-            image: self.doc().image.as_ref().map(|img| img.place()),
+            image: self
+                .doc()
+                .image
+                .as_ref()
+                .map(|_| self.doc().reading_position()),
             unit: self.doc().reader.as_ref().map(|r| r.current),
         }
     }
@@ -76,6 +80,7 @@ impl Editor {
             }
             push(to, current);
             if self.active != stop.index {
+                self.doc_mut().park_photo();
                 self.dismiss_folder_panels();
                 self.last_active = self.active
             }
