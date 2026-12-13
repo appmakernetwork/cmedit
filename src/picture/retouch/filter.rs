@@ -1,9 +1,9 @@
 //! Separable box filters. Each pass rounds to straight RGBA before the
 //! next pass. The running sums themselves are premultiplied integers.
-use super::{Image, Patch, Pixel, Rect, Stop, Tool, check};
+use super::{Patch, Pixel, Pixels, Rect, Stop, Tool, check};
 
 pub(super) fn patch(
-    img: &Image,
+    img: &Pixels<'_>,
     r: Rect,
     tool: Tool,
     size: usize,
@@ -51,10 +51,12 @@ pub(super) fn patch(
         }
     };
     let mut tmp = vec![[0; 4]; r.w * r.h];
+    let mut input = Vec::with_capacity(r.w);
     for (y, row) in tmp.chunks_exact_mut(r.w).enumerate() {
         check(stop)?;
-        let i = (r.y + y) * img.width + r.x;
-        pass(&img.pixels[i..i + r.w], row, 1);
+        input.clear();
+        img.row(r, y, &mut input);
+        pass(&input, row, 1);
     }
     let mut data = vec![[0; 4]; tmp.len()];
     for x in 0..r.w {

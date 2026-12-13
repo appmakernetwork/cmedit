@@ -318,7 +318,7 @@ pub struct Patch {
 enum Change {
     Draw,
     Snapshot(Image),
-    Pixels(Patch),
+    Pixels(retouch::Edits),
     Turn(Turn),
 }
 #[derive(Debug)]
@@ -332,7 +332,7 @@ impl Step {
     fn bytes(&self) -> usize {
         self.layers.capacity() * std::mem::size_of::<Arc<Shape>>()
             + match &self.change {
-                Change::Pixels(p) => p.data.len() * 4,
+                Change::Pixels(p) => p.bytes(),
                 Change::Snapshot(_) => 0,
                 _ => 0,
             }
@@ -486,12 +486,7 @@ impl Picture {
         std::mem::swap(&mut step.state, &mut self.state);
         match &mut step.change {
             Change::Snapshot(old) => std::mem::swap(old, img),
-            Change::Pixels(p) => {
-                for (y, line) in p.data.chunks_mut(p.width).enumerate() {
-                    let start = (p.y + y) * img.width + p.x;
-                    img.pixels[start..start + p.width].swap_with_slice(line)
-                }
-            }
+            Change::Pixels(p) => p.swap(img),
             Change::Turn(t) => {
                 *img = prepared.unwrap_or_else(|| turn(img, *t));
                 *t = t.inverse()

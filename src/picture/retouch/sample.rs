@@ -1,4 +1,4 @@
-use super::{Image, Mask, Patch, Pixel, Point, Stop, check};
+use super::{Mask, Patch, Pixel, Pixels, Point, Stop, check};
 
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Offset {
@@ -23,12 +23,12 @@ impl Offset {
     /// Integer alignment retains hidden colour under transparent pixels.
     /// Fractional taps are interpolated in premultiplied space instead.
     #[inline]
-    pub(super) fn sample(self, img: &Image, x: usize, y: usize) -> [f64; 4] {
+    pub(super) fn sample(self, img: &Pixels<'_>, x: usize, y: usize) -> [f64; 4] {
         match self {
             Self::Integer(dx, dy) => {
                 let sx = x.saturating_add_signed(dx).min(img.width - 1);
                 let sy = y.saturating_add_signed(dy).min(img.height - 1);
-                img.pixels[sy * img.width + sx].map(f64::from)
+                img.get(sx, sy).map(f64::from)
             }
             Self::Fractional(dx, dy) => {
                 let axis = |v: f64, n: usize| {
@@ -44,7 +44,7 @@ impl Offset {
                 let mut sum = [0.; 4];
                 for (y, wy) in [(y0, 1. - ay), (y1, ay)] {
                     for (x, wx) in [(x0, 1. - ax), (x1, ax)] {
-                        let pixel = img.pixels[y * img.width + x];
+                        let pixel = img.get(x, y);
                         let alpha = wx * wy * pixel[3] as f64;
                         for c in 0..3 {
                             sum[c] += alpha * pixel[c] as f64;
@@ -86,8 +86,7 @@ pub(super) fn blend(dst: Pixel, src: [f64; 4], cov: u8) -> Pixel {
 impl Mask {
     pub(super) fn clone_patch(
         &self,
-        dest: &Image,
-        source: &Image,
+        dest: &Pixels<'_>,
         offset: Offset,
         stop: Stop<'_>,
     ) -> Result<Patch, &'static str> {
@@ -98,11 +97,11 @@ impl Mask {
             let y = r.y + j;
             for (i, &cov) in row.iter().enumerate() {
                 let x = r.x + i;
-                let dst = dest.pixels[y * dest.width + x];
+                let dst = dest.get(x, y);
                 data.push(if cov == 0 {
                     dst
                 } else {
-                    blend(dst, offset.sample(source, x, y), cov)
+                    blend(dst, offset.sample(dest, x, y), cov)
                 });
             }
         }

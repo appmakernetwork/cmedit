@@ -1,7 +1,7 @@
 //! Automatic spot healing chooses one nearby source for the entire stroke.
 //! Compare the two-pixel border around the mark. Reject large overlaps,
 //! out-of-picture sources and poor matches, then fall back to interpolation.
-use super::{Image, Mask, Stop, check, expand, sample::Offset};
+use super::{Mask, Pixels, Stop, check, expand, sample::Offset};
 
 const BORDER: usize = 2;
 const MAX_COARSE: usize = 448;
@@ -77,7 +77,7 @@ impl Mask {
 
     pub(super) fn spot_offset(
         &self,
-        img: &Image,
+        img: &Pixels<'_>,
         stop: Stop<'_>,
     ) -> Result<Option<Offset>, &'static str> {
         let Samples { ring, inside } = self.samples((img.width, img.height), stop)?;
@@ -107,8 +107,8 @@ impl Mask {
             let mut sum = 0.;
             for &(x, y) in &ring {
                 if let Some((sx, sy)) = shifted((x, y)) {
-                    let a = img.pixels[y * img.width + x];
-                    let b = img.pixels[sy * img.width + sx];
+                    let a = img.get(x, y);
+                    let b = img.get(sx, sy);
                     for c in 0..3 {
                         sum += (a[c] as i32 - b[c] as i32).pow(2) as f64;
                     }

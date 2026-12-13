@@ -151,3 +151,44 @@ failure and does not validate the content of those images.
 
 See [release measurements](../benchmarks/README.md) for decoder time, peak
 memory and the hashes of the timed inputs and executables.
+
+## Retouching pictures with drawings
+
+The [worker](../../src/picture/retouch/layers.rs) samples the visible
+picture in the destination and source windows. A drawing stays editable
+when it is only sampled. The worker merges drawings that paint in the
+destination rectangle and the lower drawings that share painted pixels
+with them. The local undo record swaps a rectangle or changed 64-pixel
+blocks with the picture. A small stroke over a drawing uses none of the
+three slots reserved for full-image transformations.
+
+To compare the change, run the same [example](../../examples/retouch_bench.rs)
+in two optimized builds. It creates a 4000×3000 image in memory, applies
+twelve 36 px Clone strokes and checks the final base hash and count of
+remaining drawings across processes. Time includes queue, worker and undo
+bookkeeping. It excludes image setup, hashing, rendering and terminal I/O.
+Memory is peak RSS for the entire process on Linux. The medians here are
+from five alternating runs per build, starting from `516cc00`, the Rust
+revision with the new brush algorithms and full-image copies for layers.
+
+| Scene | Time before | Time after | Peak before | Peak after | Undo entries before → after |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| No drawings | 0.400 ms | 0.361 ms | 48.07 MiB | 48.05 MiB | 12 → 12 |
+| Twelve dots, each touched once | 192.701 ms | 1.293 ms | 277.00 MiB | 48.95 MiB | 3 → 24 |
+| Inside eight large outlines | 1975.644 ms | 1.085 ms | 93.97 MiB | 48.09 MiB | 20 → 20 |
+
+All three pairs gave the same base hash. The dots are fully covered by
+each stroke. The outlines are untouched and remain vector objects. Tests
+in [picture.rs](../../tests/picture.rs) separately check the full composite,
+overlapping translucent drawings and the layer order after undo and redo.
+The speedup depends on the area and ink coverage of the drawings.
+
+```sh
+prior=$(mktemp -d)
+git archive 516cc00 | tar -x -C "$prior"
+cp examples/retouch_bench.rs "$prior/examples/"
+cargo build --offline --manifest-path "$prior/Cargo.toml" --release --example retouch_bench
+cargo build --offline --release --example retouch_bench
+python3 -B tools/retouch_bench.py "$prior/target/release/examples/retouch_bench" \
+  --json target/retouch-comparison.json
+```

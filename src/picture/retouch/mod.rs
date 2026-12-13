@@ -5,7 +5,10 @@ use crate::dialog::Rect;
 
 mod filter;
 mod heal;
+mod layers;
 mod mask;
+use layers::Pixels;
+pub(super) use layers::{Applied, Edits};
 mod sample;
 mod solver;
 mod spot;
@@ -21,9 +24,9 @@ const HEAL_LIMIT: &str =
 
 #[derive(Debug)]
 pub(crate) struct Stroke {
-    pub(super) shape: Shape,
-    pub(super) size: usize,
-    pub(super) offset: Option<Point>,
+    shape: Shape,
+    size: usize,
+    offset: Option<Point>,
 }
 
 impl Picture {
@@ -152,7 +155,7 @@ struct Mask {
 }
 
 impl Stroke {
-    pub(super) fn area(&self, base: &Image) -> Result<Option<Rect>, &'static str> {
+    fn area(&self, base: &Image) -> Result<Option<Rect>, &'static str> {
         if base.width.checked_mul(base.height) != Some(base.pixels.len()) || base.pixels.is_empty()
         {
             return Err("Picture pixel buffer has an unexpected size");
@@ -165,26 +168,15 @@ impl Stroke {
         )
     }
 
-    pub(super) fn apply(
-        &self,
-        dest: &Image,
-        source: &Image,
-        rect: Rect,
-        stop: Stop<'_>,
-    ) -> Result<Patch, &'static str> {
+    fn apply(&self, dest: &Pixels<'_>, rect: Rect, stop: Stop<'_>) -> Result<Patch, &'static str> {
         if matches!(self.shape.tool, Tool::Blur | Tool::Pixelate) {
             return filter::patch(dest, rect, self.shape.tool, self.size, stop);
         }
         let mask = Mask::rasterize(rect, self.size, &self.shape.points, stop)?;
         let offset = self.offset.map(sample::Offset::new);
         match self.shape.tool {
-            Tool::Clone => mask.clone_patch(
-                dest,
-                source,
-                offset.ok_or("Alt+click sets the source")?,
-                stop,
-            ),
-            Tool::Heal => mask.heal(dest, source, offset, stop),
+            Tool::Clone => mask.clone_patch(dest, offset.ok_or("Alt+click sets the source")?, stop),
+            Tool::Heal => mask.heal(dest, offset, stop),
             _ => unreachable!(),
         }
     }

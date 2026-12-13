@@ -1,6 +1,6 @@
 //! Raster operations. History holds inverse turns, at most three whole
 //! snapshots and reversible rectangular patches for local retouches.
-use super::{Change, Image, Patch, Picture, Pixel, Point, Shape, Tool};
+use super::{Change, Image, Picture, Pixel, Point, Shape, Tool};
 use std::f32::consts::PI;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -273,7 +273,7 @@ pub struct Product {
 }
 enum Output {
     Image(Image),
-    Stroke(Patch, Option<Image>, Vec<usize>, Tool, Option<Point>),
+    Stroke(super::retouch::Applied),
     Empty,
 }
 impl Picture {
@@ -321,24 +321,18 @@ impl Picture {
         let work = product.work;
         match (work, product.output) {
             (Work::Stroke, Output::Empty) => "Nothing to retouch".into(),
-            (Work::Stroke, Output::Stroke(mut patch, merged, matched, t, offset)) => {
-                if matches!(t, Tool::Clone | Tool::Heal) && self.source.is_some() {
-                    self.source_offset = offset;
+            (Work::Stroke, Output::Stroke(mut result)) => {
+                if matches!(result.tool, Tool::Clone | Tool::Heal) && self.source.is_some() {
+                    self.source_offset = result.offset;
                 }
-                let label = t.name();
-                let count = matched.len();
-                if let Some(next) = merged {
-                    self.record(label, Change::Snapshot(std::mem::replace(img, next)));
-                    for i in matched.into_iter().rev() {
-                        self.layers.remove(i);
-                    }
-                }
-                for (y, line) in patch.data.chunks_mut(patch.width).enumerate() {
-                    let start = (patch.y + y) * img.width + patch.x;
-                    img.pixels[start..start + patch.width].swap_with_slice(line)
+                let label = result.tool.name();
+                let count = result.baked.len();
+                result.edits.swap(img);
+                self.record(label, Change::Pixels(result.edits));
+                for i in result.baked.into_iter().rev() {
+                    self.layers.remove(i);
                 }
                 if count == 0 {
-                    self.record(label, Change::Pixels(patch));
                     format!("{label} applied — Ctrl+Z undoes")
                 } else {
                     format!(
@@ -386,34 +380,22 @@ impl Plan {
             return Err("Cancelled");
         }
         let base = &*self.img;
-        let rect = if self.work == Work::Stroke {
-            let Some(r) = self.stroke.as_ref().ok_or("No stroke")?.area(base)? else {
-                return Ok(Product {
-                    work: self.work,
-                    output: Output::Empty,
-                    id: self.id,
-                    state: self.state,
-                });
-            };
-            Some(r)
-        } else {
-            None
-        };
         let flat;
-        let presented = if self.layers.is_empty() || matches!(self.work, Work::History(..)) {
-            base
-        } else {
-            let mut next = base.clone();
-            let mut paint = Canvas::new(&mut next);
-            for layer in &self.layers {
-                if stop() {
-                    return Err("Cancelled");
+        let presented =
+            if self.layers.is_empty() || matches!(self.work, Work::History(..) | Work::Stroke) {
+                base
+            } else {
+                let mut next = base.clone();
+                let mut paint = Canvas::new(&mut next);
+                for layer in &self.layers {
+                    if stop() {
+                        return Err("Cancelled");
+                    }
+                    paint.shape(layer, None)
                 }
-                paint.shape(layer, None)
-            }
-            flat = next;
-            &flat
-        };
+                flat = next;
+                &flat
+            };
         let output = match self.work {
             Work::History(_, t) | Work::Rotate(t) => Output::Image(turn(presented, t)),
             Work::Resize(w, h) => {
@@ -430,27 +412,11 @@ impl Plan {
                 self.shape.as_ref().ok_or("Drag a crop frame first")?,
                 self.angle,
             )),
-            Work::Stroke => {
-                let stroke = self.stroke.as_ref().unwrap();
-                let s = &stroke.shape;
-                // Read from the presented image, including source drawings, but
-                // merge only the drawings whose ink the destination touches.
-                let mut matched = vec![];
-                let mut merged = None;
-                for (i, layer) in self.layers.iter().enumerate() {
-                    if stop() {
-                        return Err("Cancelled");
-                    }
-                    if touches(layer, s, stroke.size) {
-                        let img = merged.get_or_insert_with(|| base.clone());
-                        Canvas::new(img).shape(layer, None);
-                        matched.push(i)
-                    }
-                }
-                let dest = merged.as_ref().unwrap_or(base);
-                let patch = stroke.apply(dest, presented, rect.unwrap(), &stop)?;
-                Output::Stroke(patch, merged, matched, s.tool, stroke.offset)
-            }
+            Work::Stroke => self
+                .stroke
+                .ok_or("No stroke")?
+                .run(base, &self.layers, &stop)?
+                .map_or(Output::Empty, Output::Stroke),
         };
         if stop() {
             return Err("Cancelled");
@@ -462,39 +428,4 @@ impl Plan {
             state: self.state,
         })
     }
-}
-fn touches(layer: &Shape, stroke: &Shape, brush: usize) -> bool {
-    let (a, b) = layer.bounds();
-    let (c, d) = stroke.bounds();
-    let pad = layer.style.width * if layer.tool == Tool::Marker { 2. } else { 0.5 } + 2.;
-    let region = matches!(stroke.tool, Tool::Blur | Tool::Pixelate);
-    let r = if region { 0. } else { brush as f32 * 0.5 };
-    if a.x - pad > d.x + r || a.y - pad > d.y + r || b.x + pad < c.x - r || b.y + pad < c.y - r {
-        return false;
-    }
-    if region {
-        return true;
-    }
-    let hit = |q: Point| {
-        let x = q.x.clamp(a.x, b.x);
-        let y = q.y.clamp(a.y, b.y);
-        let distance = Point::new(x, y).distance(q);
-        if distance > r + pad {
-            return false;
-        }
-        if layer.tool == Tool::Rect && !layer.style.fill {
-            return (q.x - a.x)
-                .abs()
-                .min((q.x - b.x).abs())
-                .min((q.y - a.y).abs())
-                .min((q.y - b.y).abs())
-                <= r + pad;
-        }
-        true
-    };
-    hit(stroke.a())
-        || stroke.points.windows(2).any(|pair| {
-            let n = (pair[0].distance(pair[1]) / r.max(1.)).ceil() as usize;
-            (1..=n).any(|i| hit(pair[0].lerp(pair[1], i as f32 / n as f32)))
-        })
 }

@@ -316,3 +316,118 @@ fn rectangular_filters_keep_hidden_colours_out_and_clip_to_the_image() {
         assert_eq!(img.pixels, orig.pixels);
     }
 }
+
+#[test]
+fn retouch_merges_only_painted_overlaps_and_keeps_z_order() {
+    let mut base = pattern(155, 120);
+    let mut p = Picture::default();
+    let filled = |left, right, color| {
+        let mut s = shape(Tool::Rect, (left, 55.), (right, 80.));
+        s.style.fill = true;
+        s.style.color = color;
+        s
+    };
+    p.place(filled(30., 56., [117, 10, 205, 255]));
+    p.place(filled(47., 83., [18, 176, 201, 161]));
+    p.place(filled(71., 104., [28, 117, 150, 207]));
+    // Its bounding box covers the others but the outline never touches.
+    p.place(shape(Tool::Rect, (5., 10.), (145., 110.)));
+    // This one overlaps a merged drawing from above, so it stays editable.
+    p.place(filled(22., 41., [50, 115, 89, 255]));
+    let original = p.layers.clone();
+    let before = p.flattened(&base);
+    let mut expected = before.clone();
+    let stroke = shape(Tool::Blur, (94., 61.), (100., 69.));
+    let mut plain = Picture::default();
+    plain.queue_stroke(stroke.clone()).unwrap();
+    apply(&mut plain, &mut expected, Work::Stroke);
+    p.queue_stroke(stroke).unwrap();
+    apply(&mut p, &mut base, Work::Stroke);
+    assert_eq!(p.layers.len(), 2);
+    assert!(Arc::ptr_eq(&p.layers[0], &original[3]));
+    assert!(Arc::ptr_eq(&p.layers[1], &original[4]));
+    assert_eq!(p.flattened(&base).pixels, expected.pixels);
+    p.undo(&mut base, false);
+    assert_eq!(p.layers.len(), original.len());
+    assert!(
+        p.layers
+            .iter()
+            .zip(original.iter())
+            .all(|(a, b)| Arc::ptr_eq(a, b))
+    );
+    assert_eq!(p.flattened(&base).pixels, before.pixels);
+    p.undo(&mut base, true);
+    assert_eq!(p.flattened(&base).pixels, expected.pixels);
+}
+
+#[test]
+fn sampling_vectors_matches_a_fully_composited_image_for_every_tool() {
+    let mut p = Picture::default();
+    let mut img = pattern(171, 125);
+    for (i, c) in img.pixels.iter_mut().enumerate() {
+        c[3] = (i % 256) as u8;
+    }
+    let mut source = shape(Tool::Oval, (7.1, 42.8), (31.7, 76.4));
+    source.style.fill = true;
+    source.style.color = [21, 191, 210, 136];
+    p.place(source);
+    let distant = p.layers[0].clone();
+    let mut arrow = shape(Tool::Arrow, (108., 48.), (140.8, 82.3));
+    arrow.style.color = [245, 60, 117, 220];
+    p.place(arrow);
+    p.place(shape(Tool::Rect, (2., 2.), (168., 119.)));
+    let before = p.flattened(&img);
+    for (tool, offset) in [
+        (Tool::Clone, Some((-102.375, 1.5))),
+        (Tool::Clone, Some((-5.125, 0.25))),
+        (Tool::Clone, Some((3., 0.))),
+        (Tool::Heal, Some((-102.375, 1.5))),
+        (Tool::Heal, None),
+        (Tool::Blur, None),
+        (Tool::Pixelate, None),
+    ] {
+        let mut plain = Picture::default();
+        let mut expected = before.clone();
+        let stroke = shape(tool, (113.5, 58.25), (125.75, 70.5));
+        for e in [&mut plain, &mut p] {
+            e.source = offset.map(|(dx, dy)| Point::new(stroke.a().x + dx, stroke.a().y + dy));
+            e.source_offset = None;
+            e.brush = 17;
+            e.queue_stroke(stroke.clone()).unwrap();
+        }
+        apply(&mut plain, &mut expected, Work::Stroke);
+        apply(&mut p, &mut img, Work::Stroke);
+        assert_eq!(p.layers.len(), 2, "{tool:?}");
+        assert!(Arc::ptr_eq(&p.layers[0], &distant));
+        let out = p.flattened(&img);
+        let diff = out
+            .pixels
+            .iter()
+            .zip(&expected.pixels)
+            .position(|(a, b)| a != b);
+        assert_eq!(diff, None, "{tool:?} {offset:?}");
+        p.undo(&mut img, false);
+        assert_eq!(p.flattened(&img).pixels, before.pixels);
+    }
+}
+
+#[test]
+fn small_retouched_drawings_do_not_consume_crop_snapshots() {
+    let mut img = pattern(500, 240);
+    let original = img.clone();
+    let mut p = Picture::default();
+    for i in 0..12 {
+        let x = 40. + i as f32 * 36.;
+        p.place(shape(Tool::Pen, (x, 75.), (x, 76.)));
+        p.queue_stroke(shape(Tool::Pixelate, (x - 2., 73.), (x + 2., 78.)))
+            .unwrap();
+        apply(&mut p, &mut img, Work::Stroke);
+    }
+    assert_eq!(p.depth(), (24, 0));
+    for _ in 0..24 {
+        p.undo(&mut img, false);
+    }
+    assert!(p.layers.is_empty());
+    assert_eq!(img.pixels, original.pixels);
+    assert!(!p.modified());
+}

@@ -1,10 +1,9 @@
-use super::{Image, Mask, Patch, Stop, check, expand, sample::Offset, solver::Solver};
+use super::{Mask, Patch, Pixels, Stop, check, expand, sample::Offset, solver::Solver};
 
 impl Mask {
     pub(super) fn heal(
         &self,
-        dest: &Image,
-        source: &Image,
+        dest: &Pixels<'_>,
         offset: Option<Offset>,
         stop: Stop<'_>,
     ) -> Result<Patch, &'static str> {
@@ -15,8 +14,7 @@ impl Mask {
         let mut data = Vec::with_capacity(self.coverage.len());
         for (j, row) in self.coverage.chunks_exact(r.w).enumerate() {
             check(stop)?;
-            let start = (r.y + j) * dest.width + r.x;
-            data.extend_from_slice(&dest.pixels[start..start + r.w]);
+            dest.row(r, j, &mut data);
             let start = (r.y + j - area.y) * area.w + (r.x - area.x);
             for (i, &cov) in row.iter().enumerate() {
                 if cov > 0 {
@@ -41,16 +39,16 @@ impl Mask {
         }
         let offset = match offset {
             Some(d) => Some(d),
-            None => self.spot_offset(source, stop)?,
+            None => self.spot_offset(dest, stop)?,
         };
         // With no good patch, the guide is zero and the same solver smoothly
         // interpolates the colour of the unpainted surroundings.
         let mut solver = Solver::new(area.w, area.h, inside);
         for channel in 0..3 {
-            let guide = |x, y| offset.map_or(0., |d| d.sample(source, x, y)[channel]);
+            let guide = |x, y| offset.map_or(0., |d| d.sample(dest, x, y)[channel]);
             let boundary = |i: usize, j: usize| {
                 let (x, y) = (area.x + i, area.y + j);
-                dest.pixels[y * dest.width + x][channel] as f64 - guide(x, y)
+                dest.get(x, y)[channel] as f64 - guide(x, y)
             };
             let correction = solver.channel(boundary, stop)?;
             for (j, row) in out.data.chunks_exact_mut(r.w).enumerate() {

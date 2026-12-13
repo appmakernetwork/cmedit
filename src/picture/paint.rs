@@ -1,21 +1,49 @@
 //! Anti-aliased drawing in device space with source-over compositing.
 use super::{Point, Shape, Tool, font::Font};
-use crate::formats::image::Image;
+use crate::{dialog::Rect, formats::image::Image};
 type Pixel = [u8; 4];
 
 pub struct Canvas<'a> {
     pub w: usize,
     pub h: usize,
-    pixels: &'a mut [Pixel],
+    target: Target<'a>,
+    clip: Rect,
     scale: Point,
     translation: Point,
 }
+enum Target<'a> {
+    Surface(&'a mut [Pixel]),
+    Visitor(&'a mut dyn FnMut(usize, usize, Pixel)),
+}
+
 impl<'a> Canvas<'a> {
     pub fn new(img: &'a mut Image) -> Self {
         Self {
             w: img.width,
             h: img.height,
-            pixels: &mut img.pixels,
+            clip: Rect {
+                x: 0,
+                y: 0,
+                w: img.width,
+                h: img.height,
+            },
+            target: Target::Surface(&mut img.pixels),
+            scale: Point::new(1., 1.),
+            translation: Point::default(),
+        }
+    }
+    /// Keep device coordinates absolute. Translating a shape into a tiny
+    /// temporary surface would change floating-point edge rounding.
+    pub(super) fn clipped(
+        (w, h): (usize, usize),
+        clip: Rect,
+        visitor: &'a mut dyn FnMut(usize, usize, Pixel),
+    ) -> Self {
+        Self {
+            w,
+            h,
+            clip,
+            target: Target::Visitor(visitor),
             scale: Point::new(1., 1.),
             translation: Point::default(),
         }
@@ -31,11 +59,22 @@ impl<'a> Canvas<'a> {
         )
     }
     pub fn dot(&mut self, x: i32, y: i32, color: Pixel, coverage: f32) {
-        if x < 0 || y < 0 || x as usize >= self.w || y as usize >= self.h {
+        let (x, y) = (x as usize, y as usize);
+        if !self.clip.contains(x, y) {
             return;
         }
-        let dest = &mut self.pixels[y as usize * self.w + x as usize];
-        let a = (color[3] as f32 * coverage.clamp(0., 1.)).round() as u32;
+        let mut ink = color;
+        ink[3] = (color[3] as f32 * coverage.clamp(0., 1.)).round() as u8;
+        if ink[3] == 0 {
+            return;
+        }
+        match &mut self.target {
+            Target::Surface(pixels) => Self::over(&mut pixels[y * self.w + x], ink),
+            Target::Visitor(visitor) => visitor(x, y, ink),
+        }
+    }
+    pub(super) fn over(dest: &mut Pixel, color: Pixel) {
+        let a = color[3] as u32;
         if a == 0 {
             return;
         }
@@ -59,8 +98,14 @@ impl<'a> Canvas<'a> {
             (a.x.max(b.x) + margin).ceil() as usize,
             (a.y.max(b.y) + margin).ceil() as usize,
         );
-        for yy in y..bottom.min(self.h) {
-            for xx in x..right.min(self.w) {
+        let r = self.clip;
+        let left = x.max(r.x);
+        let right = right.min(r.x + r.w);
+        if left >= right {
+            return;
+        }
+        for yy in y.max(r.y)..bottom.min(r.y + r.h) {
+            for xx in left..right {
                 let v = 0.5 - sdf(Point::new(xx as f32 + 0.5, yy as f32 + 0.5));
                 if v > 0. {
                     self.dot(xx as i32, yy as i32, color, v)
