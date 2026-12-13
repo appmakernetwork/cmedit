@@ -34,12 +34,21 @@ pub fn parse_with(
     resources: &Resources<'_>,
     stop: &dyn Fn() -> bool,
 ) -> Result<Scene, &'static str> {
+    parse_with_fonts(s, resources, &|_, _, _| None, stop)
+}
+pub fn parse_with_fonts(
+    s: &str,
+    resources: &Resources<'_>,
+    fonts: &font::Resolver<'_>,
+    stop: &dyn Fn() -> bool,
+) -> Result<Scene, &'static str> {
     if s.len() > LIMIT {
         return Err("SVG exceeds 16 MiB");
     }
     let mut work = Work {
         stop,
         resources,
+        fonts: font::Book::new(fonts),
         bytes: LIMIT * 2,
         pixels: 16 * 1024 * 1024,
         steps: 300_000,
@@ -57,6 +66,7 @@ pub fn parse_with(
 struct Work<'a> {
     stop: &'a dyn Fn() -> bool,
     resources: &'a Resources<'a>,
+    fonts: font::Book<'a>,
     bytes: usize,
     pixels: usize,
     steps: usize,
@@ -117,7 +127,6 @@ fn compile(s: &str, work: &mut Work<'_>, level: usize) -> Result<Scene, &'static
         paths: HashMap::new(),
         arc_points: HashMap::new(),
         instances: HashMap::new(),
-        fonts: std::array::from_fn(|i| crate::picture::font::Font::face(i == 1, i == 2)),
         glyphs: HashMap::new(),
         images: HashMap::new(),
     };
@@ -265,8 +274,7 @@ struct Builder<'a, 'b, 'c> {
     paths: HashMap<usize, Arc<Path>>,
     arc_points: HashMap<usize, Vec<usize>>,
     instances: HashMap<Instance<'a>, (Node, usize)>,
-    fonts: [crate::picture::font::Font; 3],
-    glyphs: HashMap<(u8, char), Arc<Path>>,
+    glyphs: HashMap<(u8, usize), Arc<Path>>,
     images: HashMap<usize, (Node, Rect)>,
 }
 fn combine(mut nodes: Vec<Node>) -> Option<Node> {

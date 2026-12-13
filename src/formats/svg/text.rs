@@ -73,6 +73,7 @@ struct Run<'a> {
 }
 struct Character {
     c: char,
+    gid: usize,
     run: usize,
     x: Option<f32>,
     y: Option<f32>,
@@ -119,19 +120,18 @@ impl<'a> Builder<'a, '_, '_> {
             block.tracks.push(t);
         }
         let run = block.runs.len();
-        let family = st.prop("font-family").to_ascii_lowercase();
-        let face = if family.contains("mono") || family.contains("courier") {
-            1
-        } else if family.contains("serif") && !family.contains("sans") {
-            0
-        } else {
-            2
+        let family = match st.prop("font-family") {
+            "" => "serif",
+            s => s,
         };
         let bold = matches!(
             st.prop("font-weight"),
             "bold" | "bolder" | "600" | "700" | "800" | "900"
         );
         let italic = matches!(st.prop("font-style"), "italic" | "oblique");
+        let face = self.work.fonts.select(family, bold, italic);
+        let bold = bold && !self.work.fonts.get(face).bold;
+        let italic = italic && !self.work.fonts.get(face).italic;
         let preserve =
             st.prop("xml:space") == "preserve" || st.prop("white-space").starts_with("pre");
         let kern = st.prop("font-kerning") != "none";
@@ -175,15 +175,18 @@ impl<'a> Builder<'a, '_, '_> {
                         rotate =
                             rotate.or_else(|| p.rotate.get(n).or_else(|| p.rotate.last()).copied());
                     }
-                    let prev = block
+                    let font = self.work.fonts.get(face);
+                    let gid = font.glyph(c).unwrap_or(0);
+                    let k = block
                         .letters
                         .last()
-                        .filter(|g| g.run == run && x.is_none() && y.is_none())
-                        .map(|g| g.c);
-                    let (k, adv) = self.fonts[face as usize].advance(prev, c, st.em, kern);
+                        .filter(|g| kern && g.run == run && x.is_none() && y.is_none())
+                        .map_or(0., |g| font.kern(g.gid, gid) * st.em);
+                    let adv = font.advance(gid) * st.em;
                     let advance = adv + spacing + if c == ' ' { word } else { 0. };
                     block.letters.push(Character {
                         c,
+                        gid,
                         run,
                         x,
                         y,
@@ -206,13 +209,13 @@ impl<'a> Builder<'a, '_, '_> {
         if g.c.is_whitespace() || st.em <= 0. || !st.visible() {
             return None;
         }
-        let key = (run.face, g.c);
+        let key = (run.face, g.gid);
         let path = if let Some(path) = self.glyphs.get(&key) {
             path.clone()
         } else {
             let p = self
                 .work
-                .geometry(self.fonts[run.face as usize].vector_path(g.c))?;
+                .geometry(self.work.fonts.get(run.face).path(g.gid))?;
             self.glyphs.insert(key, p.clone());
             p
         };

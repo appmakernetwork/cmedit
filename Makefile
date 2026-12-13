@@ -139,9 +139,15 @@ parity-lint: oracle
 	$(CARGO) build --release --example lint_trace
 	python3 tools/lint_parity.py
 
-.PHONY: pty-svg svg-parity
+.PHONY: pty-svg svg-parity fontcheck svg-icons
 pty-svg: all
 	python3 tools/pty_svg.py
+
+fontcheck:
+	$(CARGO) run --release --example fontcheck -- /usr/share/fonts assets
+
+svg-icons: svg-parity
+	python3 tools/svg_icons.py
 
 svg-parity:
 	$(CARGO) build --release --example svgcheck

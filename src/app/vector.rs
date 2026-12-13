@@ -127,7 +127,12 @@ impl Driver {
                 let result = if buffer.bytes() > svg::LIMIT {
                     Err("SVG exceeds 16 MiB")
                 } else {
-                    svg::parse_with(&buffer.text(), &resolver, &|| stop.stopped())
+                    svg::parse_with_fonts(
+                        &buffer.text(),
+                        &resolver,
+                        &crate::platform::fonts::resolve,
+                        &|| stop.stopped(),
+                    )
                 };
                 if !stop.stopped() {
                     let _ = tx.send(result.map(Product::Scene));

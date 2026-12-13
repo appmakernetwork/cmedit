@@ -1,6 +1,7 @@
 //! Bounded, resolution-independent drawing commands shared by document
 //! readers. All coordinates are local to the containing group, y down.
 mod filter;
+pub mod font;
 mod geom;
 mod paint;
 mod raster;

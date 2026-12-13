@@ -128,7 +128,13 @@ fn thumbnail(path: &Path, stop: &crate::jobs::Cancellation) -> Option<Image> {
             vector::{self, Rect},
         };
         let source = svg::decode(&bytes).ok()?;
-        let scene = svg::parse_with(&source, &|_| None, &|| stop.stopped()).ok()?;
+        let scene = svg::parse_with_fonts(
+            &source,
+            &|_| None,
+            &crate::platform::fonts::resolve,
+            &|| stop.stopped(),
+        )
+        .ok()?;
         let dest = Rect::new(0., 0., side as f32, side as f32);
         let m = scene.view_box().fit(dest, "");
         return vector::render(&scene, side, side, m, [0; 4], &|| stop.stopped())

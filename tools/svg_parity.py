@@ -48,8 +48,8 @@ with (rust / "parity.tsv").open("w") as out:
         text = "<text" in Path(p).read_text()
         print(f"{name}\t{ae:.3f}\t{int(text)}", file=out)
         print(f"{name:<18} {ae:6.3f}% mismatch" + (" (text)" if text else ""))
-        if ae > 1 and not text:
+        if ae > 1:
             failures += 1
 if failures:
-    sys.exit(f"{failures} non-text SVGs exceed 1% mismatched pixels")
+    sys.exit(f"{failures} SVGs exceed 1% mismatched pixels")
 

@@ -4,6 +4,7 @@ pub mod control;
 #[cfg(windows)]
 #[path = "control_windows.rs"]
 pub mod control;
+pub mod fonts;
 #[cfg(unix)]
 mod posix;
 #[cfg(unix)]

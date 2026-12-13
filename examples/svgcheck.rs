@@ -15,7 +15,12 @@ fn run(path: &str, w: &str, h: &str, out: &str) -> Result<(), Box<dyn std::error
         .take(svg::LIMIT as u64 + 1)
         .read_to_end(&mut data)?;
     let start = Instant::now();
-    let scene = svg::parse(&data)?;
+    let scene = svg::parse_with_fonts(
+        &svg::decode(&data)?,
+        &|_| None,
+        &cmedit_rs::platform::fonts::resolve,
+        &|| false,
+    )?;
     let parsed = start.elapsed().as_secs_f64() * 1000.;
     let scale = w as f32 / scene.width.round().max(1.);
     let start = Instant::now();
