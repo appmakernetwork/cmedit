@@ -64,6 +64,21 @@ prefix. An estimate never seeds another checkpoint. A PTY test jumps
 the opening delimiter and undoing the edit. The cache tests also compare
 160 sequences of replacement, insertion and deletion with a full rescan.
 
+## Archive listings
+
+`make parity-archives` compares both release programs' complete UTF-8
+listings. `python3 -B tools/archive_parity.py 2000` checks 2,009 archives
+including empty files, implied folders, mixed case, wide text, CP437,
+control characters, ZIP64, encryption flags and otherwise unreadable
+payloads. The [tree](../../src/formats/zip/listing.rs) is built from the
+directory and never recursively follows member paths. Member names
+never become host paths. The existing 200,000-member limit is joined
+by limits of 250,000 tree nodes including the root, 128 path components
+and 32 MiB of listing text. A cut listing ends with a warning. Name
+padding stops at 1,024 cells even when a longer path is displayed.
+Workspace search skips listings. Quick Look and conversion of a
+recognized document omit the unused second view.
+
 ## Workbook calculation
 
 `make parity-formula` compares a generated XLSX through the original

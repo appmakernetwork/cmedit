@@ -431,7 +431,10 @@ impl Options<'_> {
                     false,
                 )
             } else {
-                let file = office::open_checked(Cursor::new(&data), &|| self.stop.stopped())?;
+                let file =
+                    office::read(Cursor::new(&data), path, office::Usage::SingleView, &|| {
+                        self.stop.stopped()
+                    })?;
                 (
                     file.body().clone(),
                     file.kind.name().to_string(),

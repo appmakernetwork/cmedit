@@ -1,9 +1,9 @@
 //! List a ZIP without reading the payload. Only named members requested by a
 //! document reader are expanded. Member names never become filesystem paths.
+mod listing;
 use super::inflate;
 use std::{
     collections::HashMap,
-    fmt::Write,
     io::{Read, Seek, SeekFrom},
 };
 
@@ -41,6 +41,8 @@ pub struct Entry {
     pub compressed: u64,
     pub encrypted: bool,
     pub method: u16,
+    pub directory: bool,
+    modified: u32,
     offset: u64,
     crc: u32,
 }
@@ -52,27 +54,49 @@ pub struct Archive<R> {
     pub comment: String,
     remaining: usize,
     central: u64,
+    len: u64,
+}
+
+pub(crate) fn magic(head: &[u8]) -> bool {
+    matches!(
+        head,
+        [b'P', b'K', 3, 4, ..] | [b'P', b'K', 5, 6, ..] | [b'P', b'K', 7, 8, ..]
+    )
 }
 
 impl<R: Read + Seek> Archive<R> {
-    pub fn open(mut input: R) -> Result<Self> {
+    pub fn open(input: R) -> Result<Self> {
+        Self::open_checked(input, &|| false)
+    }
+    pub(crate) fn open_checked(mut input: R, stop: &dyn Fn() -> bool) -> Result<Self> {
         let len = input
             .seek(SeekFrom::End(0))
             .map_err(|_| "ZIP seek failed")?;
         let start = len.saturating_sub(128 * 1024);
         let tail = at(&mut input, start, (len - start) as usize)?;
-        let end = (0..tail.len().saturating_sub(21))
-            .rev()
-            .find(|&i| {
-                tail[i..].starts_with(b"PK\x05\x06")
-                    && short(&tail, i + 20).is_ok_and(|n| i + 22 + n as usize == tail.len())
+        // Prefer an exact record. Some writers append bytes after the
+        // comment. A recovered record must still have a complete comment
+        // and pass all the central-directory bounds below.
+        let end = [true, false]
+            .into_iter()
+            .find_map(|exact| {
+                (0..tail.len().saturating_sub(21)).rev().find(|&i| {
+                    tail[i..].starts_with(b"PK\x05\x06")
+                        && short(&tail, i + 20).is_ok_and(|n| {
+                            let end = i + 22 + n as usize;
+                            end == tail.len() || !exact && end < tail.len()
+                        })
+                })
             })
             .ok_or("No ZIP directory")?;
         let e = &tail[end..];
         if short(e, 4)? != 0 || short(e, 6)? != 0 {
             return Err("Multi-disk ZIP unsupported");
         }
-        let comment = String::from_utf8_lossy(&e[22..]).into_owned();
+        let comment = String::from_utf8_lossy(&e[22..22 + short(e, 20)? as usize])
+            .chars()
+            .filter(|c| !c.is_control())
+            .collect();
         let (count, size, central, adjust) =
             if end >= 20 && tail[end - 20..].starts_with(b"PK\x06\x07") {
                 let pos = long(&tail, end - 12)?;
@@ -113,6 +137,9 @@ impl<R: Read + Seek> Archive<R> {
         let mut index = HashMap::new();
         let mut pos = 0;
         for i in 0..count as usize {
+            if i.is_multiple_of(1024) && stop() {
+                return Err("Reading cancelled");
+            }
             let h = data.get(pos..).ok_or("Truncated directory entry")?;
             if !h.starts_with(b"PK\x01\x02") {
                 return Err("Invalid directory entry");
@@ -157,6 +184,8 @@ impl<R: Read + Seek> Archive<R> {
                 .ok_or("Bad local offset")?;
             index.entry(name.clone()).or_insert(i);
             entries.push(Entry {
+                directory: name.ends_with('/') || size == 0 && word(h, 38)? & 0x10 != 0,
+                modified: word(h, 12)?,
                 name,
                 size,
                 compressed,
@@ -177,6 +206,7 @@ impl<R: Read + Seek> Archive<R> {
             comment,
             remaining: TOTAL_LIMIT,
             central,
+            len,
         })
     }
     pub fn has(&self, name: &str) -> bool {
@@ -229,43 +259,24 @@ impl<R: Read + Seek> Archive<R> {
         String::from_utf8(self.member(name)?).map_err(|_| "Archive member is not UTF-8")
     }
     pub fn listing(&self) -> String {
-        let mut s = format!("ZIP archive — {} entries\n", self.entries.len());
-        if !self.comment.is_empty() {
-            let _ = writeln!(s, "Comment: {}", self.comment);
-        }
-        s.push_str("        Size       Packed   Method     Name\n");
-        for e in &self.entries {
-            let method = match e.method {
-                0 => "Store",
-                8 => "Deflate",
-                _ => "Other",
-            };
-            let _ = writeln!(
-                s,
-                "{:>12} {:>12}   {method:<9}  {}{}",
-                e.size,
-                e.compressed,
-                e.name,
-                if e.encrypted { " [encrypted]" } else { "" }
-            );
-            if s.len() > 32 * 1024 * 1024 {
-                s.push_str("Listing truncated\n");
-                break;
-            }
-        }
-        s
+        self.listing_named("ZIP", &|| false)
+            .expect("uninterruptible listing")
+    }
+    pub(crate) fn listing_named(&self, name: &str, stop: &dyn Fn() -> bool) -> Result<String> {
+        listing::render(name, self.len, &self.entries, &self.comment, stop)
     }
 }
 
 fn cp437(name: &[u8]) -> String {
     const HIGH: &str = "ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜ¢£¥₧ƒáíóúñÑªº¿⌐¬½¼¡«»░▒▓│┤╡╢╖╕╣║╗╝╜╛┐└┴┬├─┼╞╟╚╔╩╦╠═╬╧╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀αßΓπΣσµτΦΘΩδ∞φε∩≡±≥≤⌠⌡÷≈°∙·√ⁿ²■ ";
-    let chars: Vec<_> = HIGH.chars().collect();
+    static CHARS: std::sync::LazyLock<Vec<char>> =
+        std::sync::LazyLock::new(|| HIGH.chars().collect());
     name.iter()
         .map(|&b| {
             if b < 128 {
                 b as char
             } else {
-                chars[b as usize - 128]
+                CHARS[b as usize - 128]
             }
         })
         .collect()

@@ -421,7 +421,11 @@ fn open_for(
             Err(err) => return Err(io::Error::other(err)),
         }
     }
-    let reader = container_reader(input, signature, m.len(), stop)?;
+    let usage = match purpose {
+        OpenFor::Editor { .. } => crate::formats::office::Usage::Editor,
+        OpenFor::Conversion => crate::formats::office::Usage::SingleView,
+    };
+    let reader = container_reader(input, signature, m.len(), &path, usage, stop)?;
     if let Some(reader) = reader {
         let mut d = match purpose {
             OpenFor::Editor { .. } => Document::reader(reader),
@@ -449,34 +453,34 @@ fn container_reader(
     input: File,
     signature: &[u8],
     size: u64,
+    path: &Path,
+    usage: crate::formats::office::Usage,
     stop: Option<&crate::jobs::Cancellation>,
 ) -> io::Result<Option<crate::formats::Reader>> {
-    Ok(
-        if signature.starts_with(b"PK\x03\x04") || signature.starts_with(b"PK\x05\x06") {
-            Some(
-                crate::formats::office::open_checked(Checked(input, stop), &|| {
-                    stop.is_some_and(crate::jobs::Cancellation::stopped)
-                })
-                .map_err(io::Error::other)?,
-            )
-        } else if signature.windows(5).any(|s| s == b"%PDF-") {
-            let mut bytes = vec![];
-            if size > crate::formats::pdf::MAX_FILE as u64 {
-                return Err(io::Error::other("PDF exceeds 128 MiB"));
-            }
-            Checked(input, stop)
-                .take(crate::formats::pdf::MAX_FILE as u64 + 1)
-                .read_to_end(&mut bytes)?;
-            Some(
-                crate::formats::pdf::read_owned(bytes, &|| {
-                    stop.is_some_and(crate::jobs::Cancellation::stopped)
-                })
-                .map_err(io::Error::other)?,
-            )
-        } else {
-            None
-        },
-    )
+    Ok(if crate::formats::zip::magic(signature) {
+        Some(
+            crate::formats::office::read(Checked(input, stop), path, usage, &|| {
+                stop.is_some_and(crate::jobs::Cancellation::stopped)
+            })
+            .map_err(io::Error::other)?,
+        )
+    } else if signature.windows(5).any(|s| s == b"%PDF-") {
+        let mut bytes = vec![];
+        if size > crate::formats::pdf::MAX_FILE as u64 {
+            return Err(io::Error::other("PDF exceeds 128 MiB"));
+        }
+        Checked(input, stop)
+            .take(crate::formats::pdf::MAX_FILE as u64 + 1)
+            .read_to_end(&mut bytes)?;
+        Some(
+            crate::formats::pdf::read_owned(bytes, &|| {
+                stop.is_some_and(crate::jobs::Cancellation::stopped)
+            })
+            .map_err(io::Error::other)?,
+        )
+    } else {
+        None
+    })
 }
 
 /// The workspace walker needs only the readable sections. Use exactly the
@@ -506,7 +510,15 @@ pub(crate) fn search_reader(
         d.show_rtf().ok()?;
         d.reader?
     } else {
-        container_reader(input, signature, stamp.len, Some(stop)).ok()??
+        container_reader(
+            input,
+            signature,
+            stamp.len,
+            path,
+            crate::formats::office::Usage::Search,
+            Some(stop),
+        )
+        .ok()??
     };
     (reader.kind != crate::formats::Kind::Zip && !stop.stopped()).then_some((reader, stamp))
 }

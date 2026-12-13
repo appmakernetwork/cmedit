@@ -335,7 +335,12 @@ Extracted reading order and page layout can differ from the original.
 
 ### Archives, workbooks and e-books
 
-ZIP archives have a bounded member listing. Office and EPUB files can
+ZIP archives show a read-only tree. Each folder shows the number and
+total size of files below it. Modified dates come from the archive,
+and unusual compression methods and encrypted entries have notes.
+Use Ctrl+F to find a member or Ctrl+Shift+S to save the listing as text.
+
+Office and EPUB files can
 be read as formatted text, chapters or worksheets. Where available,
 Alt+T shows the archive listing. Word documents use View → Archive
 Contents for the listing because Alt+T switches their reading view.

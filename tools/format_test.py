@@ -176,8 +176,36 @@ class Formats(unittest.TestCase):
         path=self.archive("test.docx",{"word/document.xml":doc})
         self.assertEqual(self.convert(path), "".join(f"Line {i:04}: café & tea\n" for i in range(2000)))
         listing=self.archive("a.jar",{"dir/你好.txt":"hello","file2":"abc"})
-        self.assertIn("dir/你好.txt",self.convert(listing))
-        self.assertIn("file2",self.convert(listing))
+        tree=self.convert(listing)
+        self.assertIn("2 files in 1 folder",tree)
+        self.assertIn("├── dir/",tree)
+        self.assertIn("│   └── 你好.txt",tree)
+        self.assertIn("└── file2",tree)
+
+    def test_archive_tree_is_read_only_searchable_and_exportable(self):
+        path=self.archive("demo.zip",{
+            "src/Main.hs":"not shown","src/util/helper.hs":"not shown",
+            "README.md":"not shown","lib/界.txt":"not shown"})
+        original=path.read_bytes()
+        listing=self.convert(path)
+        self.assertNotIn("not shown",listing)
+        s=Session(str(self.home),[path.name])
+        self.addCleanup(s.close)
+        self.assertTrue(s.wait_screen("4 files in 3 folders",3),s.screen.text())
+        self.assertIn("├── src/",s.screen.text())
+        self.assertIn("└── helper.hs",s.screen.text())
+        s.send(b"\x06helper.hs\r")
+        self.assertTrue(s.wait_screen("Match 1 of 1",2),s.screen.text())
+        s.send(b"no\x13")
+        self.assertTrue(s.until(lambda:"read-only" in s.screen.text().lower(),2),s.screen.text())
+        s.send(b"\x1b[115;6u")
+        self.assertTrue(s.wait_screen("demo.txt",2))
+        s.send(b"tree.txt\r")
+        self.assertTrue(s.wait_screen("Exported",2),s.screen.text())
+        self.assertEqual((self.home/"tree.txt").read_text(),listing)
+        s.send(b"\x11")
+        self.assertTrue(s.wait_exit(2))
+        self.assertEqual(path.read_bytes(),original)
 
     def test_odt_and_ods(self):
         doc=self.archive("note.odt",{"mimetype":"application/vnd.oasis.opendocument.text",

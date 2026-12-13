@@ -181,6 +181,13 @@ the reading view. `0` resets the zoom. The settings `pdf-fit = width` and
 Page layout is approximate. Font substitutions, complex scripts and
 unsupported document features can affect the result.
 
+**Archives.** ZIP listings show a tree of folders and members with
+uncompressed sizes, space saved, timestamps and encryption notes.
+Reading a directory does not unpack its members to disk. Ctrl+F searches
+the listing and Ctrl+Shift+S exports it as text.
+[Archive checks](docs/parity/README.md#archive-listings) compare the
+generated text with CMeDit.
+
 **Other documents.** OpenDocument, EPUB and Excel support bounded text,
 chapter or sheet views. Alt+T toggles the archive listing where available.
 In RTF it toggles between the formatted reader and editable markup. Save

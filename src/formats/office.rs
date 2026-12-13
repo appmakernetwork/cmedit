@@ -14,11 +14,24 @@ use std::{
 };
 
 pub fn open<R: Read + Seek>(input: R) -> Result<Reader> {
-    open_checked(input, &|| false)
+    read(input, std::path::Path::new("ZIP"), Usage::Editor, &|| false)
 }
 
-pub(crate) fn open_checked<R: Read + Seek>(input: R, stop: &dyn Fn() -> bool) -> Result<Reader> {
-    let mut zip = Archive::open(input)?;
+#[derive(PartialEq, Eq)]
+pub(crate) enum Usage {
+    Editor,
+    SingleView,
+    Search,
+}
+
+pub(crate) fn read<R: Read + Seek>(
+    input: R,
+    path: &std::path::Path,
+    usage: Usage,
+    stop: &dyn Fn() -> bool,
+) -> Result<Reader> {
+    let mut zip = Archive::open_checked(input, stop)?;
+    let title = path.file_name().unwrap_or_default().to_string_lossy();
     let result = if let Some(main) = super::docx::main_part(&mut zip) {
         zip.text(&main).and_then(|s| docx(&s)).map(|doc| {
             let source = super::docx::Book::waiting(&doc.body.text());
@@ -33,26 +46,36 @@ pub(crate) fn open_checked<R: Read + Seek>(input: R, stop: &dyn Fn() -> bool) ->
     } else if zip.has("content.xml") {
         odf(&mut zip, stop)
     } else {
-        return Ok(Reader::new(
-            Kind::Zip,
-            vec![Section::text("Archive", &zip.listing())],
-        ));
+        return if usage == Usage::Search {
+            Err("No readable document")
+        } else {
+            let listing = zip.listing_named(&title, stop)?;
+            Ok(Reader::new(
+                Kind::Zip,
+                vec![Section::text("Archive", &listing)],
+            ))
+        };
     };
     if stop() {
         return Err("Reading cancelled");
     }
     match result {
         Ok(mut reader) => {
-            reader.listing = Some(Buffer::from_file(&zip.listing()).0);
+            // Search, Quick Look and conversion never toggle back to a
+            // listing. Avoid materialising a second view for those calls.
+            if usage == Usage::Editor {
+                reader.listing = Some(Buffer::from_file(&zip.listing_named(&title, stop)?).0);
+            }
             Ok(reader)
         }
-        Err(msg) => Ok(Reader::new(
-            Kind::Zip,
-            vec![Section::text(
-                "Archive",
-                &format!("⚠ {msg}\n{}", zip.listing()),
-            )],
-        )),
+        Err(msg) if usage == Usage::Search => Err(msg),
+        Err(msg) => {
+            let listing = zip.listing_named(&title, stop)?;
+            Ok(Reader::new(
+                Kind::Zip,
+                vec![Section::text("Archive", &format!("⚠ {msg}\n\n{listing}"))],
+            ))
+        }
     }
 }
 
