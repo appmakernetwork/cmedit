@@ -668,6 +668,30 @@ else:
         self.exit()
         self.assertEqual(path.read_bytes(), b'price,description\n$9,Paris\n$50,Paris Paris\n$100,"one\ntwo\nthree\nfour\nfive\nsix"\n')
 
+    def test_clickable_table_and_search_hints(self):
+        path = self.start_table(b"a,b\none,two\n")
+        s = self.s
+        def press(label, expected):
+            hint = s.screen.text().splitlines()[-1]
+            self.assertIn(label, hint)
+            self.send(click(hint.index(label) + len(label) - 1, 23), expected)
+        press("Tab Next", "Cell B1")
+        press("Enter Edit", "Enter Commit")
+        self.send(b"X", "bX")
+        press("Esc Cancel", "Enter Edit")
+        self.send(DOWN, "Cell B2")
+        press("Enter Edit", "Enter Commit")
+        self.send(b"Z", "woZ")  # leave the last cell free for the insertion cursor
+        press("Enter Commit", "Enter Edit")
+        self.expect("twoZ")
+        press("^S Save", "Saved")
+        self.assertEqual(path.read_bytes(), b"a,b\none,twoZ\n")
+        press("A+T Text", "one,twoZ")
+        self.send(b"\x1bOS", "Search/Open")
+        press("A+H Replace", "[Replace All]")
+        press("Esc Editor", "one,twoZ")
+        self.exit()
+
     def test_csv_readonly(self):
         path=self.start_table(b"name,age\nBen,23",True)
         self.send(DOWN+b"X"+ENTER+b"\x1bs"+CUT+SAVE,"read-only")

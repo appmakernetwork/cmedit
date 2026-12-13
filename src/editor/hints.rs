@@ -1,0 +1,510 @@
+//! The footer displays shortcuts for the surface with keyboard focus.
+//! Labels are presentation only. A press dispatches the original Key, so
+//! keyboard guards apply and nothing ever infers a command from a string.
+use super::{Editor, mouse::Drag};
+use crate::{
+    input::{Key, Mods, Nav},
+    width,
+};
+use std::borrow::Cow;
+
+type Text = Cow<'static, str>;
+struct Hint {
+    key: Text,
+    label: Text,
+    action: Option<Key>,
+}
+fn key(k: impl Into<Text>, label: impl Into<Text>, action: Key) -> Hint {
+    Hint {
+        key: k.into(),
+        label: label.into(),
+        action: Some(action),
+    }
+}
+fn inert(k: &'static str, label: &'static str) -> Hint {
+    Hint {
+        key: k.into(),
+        label: label.into(),
+        action: None,
+    }
+}
+fn function(n: u8) -> Key {
+    Key::Function(n, Mods::default())
+}
+fn menu() -> Hint {
+    key("F10", "Menu", function(10))
+}
+fn open() -> Hint {
+    key("^O", "Open", Key::Ctrl('o'))
+}
+fn close() -> Hint {
+    key("^W", "Close", Key::Ctrl('w'))
+}
+fn quit() -> Hint {
+    key("^Q", "Quit", Key::Ctrl('q'))
+}
+fn save() -> Hint {
+    key("^S", "Save", Key::Ctrl('s'))
+}
+fn copy() -> Hint {
+    key("^C", "Copy", Key::Ctrl('c'))
+}
+fn paste() -> Hint {
+    key("^V", "Paste", Key::Ctrl('v'))
+}
+fn undo() -> Hint {
+    key("^Z", "Undo", Key::Ctrl('z'))
+}
+fn find() -> Hint {
+    key("^F", "Find", Key::Ctrl('f'))
+}
+fn mark() -> Hint {
+    key("F2", "Bookmark", function(2))
+}
+fn next_mark() -> Hint {
+    key(
+        "S+F2",
+        "NextMark",
+        Key::Function(
+            2,
+            Mods {
+                shift: true,
+                ..Default::default()
+            },
+        ),
+    )
+}
+fn nav(k: &'static str, label: &'static str, n: Nav) -> Hint {
+    key(k, label, Key::Nav(n, Mods::default()))
+}
+
+fn items(e: &Editor) -> Vec<Hint> {
+    use Key::{Alt, Char, Ctrl, CtrlShift, Enter, Esc, Tab};
+    let doc = e.doc();
+    let p = &e.terminal;
+    if p.focused && p.visible {
+        let mut items = Vec::with_capacity(8);
+        let spec = e.config.terminal_key;
+        items.push(key(spec.label(true), "Editor", spec.key()));
+        if let Some(t) = p.tab() {
+            if t.exit.is_some() {
+                items.extend([
+                    key("Enter", "Restart", Enter),
+                    key("^D", "Close", Ctrl('d')),
+                ]);
+            }
+            let shift = Mods {
+                shift: true,
+                ..Default::default()
+            };
+            items.extend([
+                key("S+PgUp", "Scroll", Key::Nav(Nav::PageUp, shift)),
+                key("S+PgDn", "Down", Key::Nav(Nav::PageDown, shift)),
+            ]);
+            if t.selection.is_some() {
+                items.push(copy());
+            }
+            if p.tabs.len() > 1 {
+                items.push(key(
+                    "^PgDn",
+                    "NextTerm",
+                    Key::Nav(
+                        Nav::PageDown,
+                        Mods {
+                            ctrl: true,
+                            ..Default::default()
+                        },
+                    ),
+                ));
+            }
+            if t.exit.is_some() || !t.vt.alternate() {
+                items.push(menu());
+            }
+        }
+        return items;
+    }
+    if p.activity.is_some() {
+        return vec![
+            key("Enter", "Terminal", Enter),
+            key("c", "CopyCmd", Char('c')),
+            key("k", "Interrupt", Char('k')),
+            key("K", "Terminate", Char('K')),
+            key("e", "CSV", Char('e')),
+            key("Esc", "Editor", Esc),
+            quit(),
+            menu(),
+        ];
+    }
+    if e.panel.visible {
+        let mut items = vec![
+            key("Enter", "Search/Open", Enter),
+            key("Tab", "Field", Tab),
+            inert("↑↓", "Move"),
+            inert("←→", "Fold"),
+            key("A+C", "Case", Alt('c')),
+            key("A+W", "Word", Alt('w')),
+            key("A+X", "Regex", Alt('x')),
+            key("A+H", "Replace", Alt('h')),
+            key("Esc", "Editor", Esc),
+        ];
+        if e.panel.replace {
+            items.extend([
+                key("A+R", "ReplaceAll", Alt('r')),
+                key("^↵", "ReplaceFile", Key::ModEnter),
+            ]);
+        }
+        return items;
+    }
+    let mut items = Vec::new();
+    if let Some(field) = e.naming() {
+        items.extend([
+            key(
+                "Enter",
+                if field.creating() { "Create" } else { "Rename" },
+                Enter,
+            ),
+            key("Esc", "Cancel", Esc),
+            key("^A", "Select All", Ctrl('a')),
+            key("^X", "Cut", Ctrl('x')),
+            copy(),
+            paste(),
+            key("^Z", "Reset", Ctrl('z')),
+            key("Tab", "Accept", Tab),
+            menu(),
+        ]);
+        return items;
+    }
+    let working = e.file_work || e.transfer.active.is_some();
+    if working && (e.explorer.focused || doc.folder.is_some()) {
+        let label = if e.file_work {
+            "Stop"
+        } else if e.transfer.active == Some(true) {
+            "StopAfterFile"
+        } else {
+            "StopTransfer"
+        };
+        items.push(key("Esc", label, Esc));
+    }
+    if e.explorer.focused {
+        items.extend([
+            inert("↑↓", "Move"),
+            key("↵", "Open", Enter),
+            nav("Ins", "New", Nav::Insert),
+            key("F2", "Rename", function(2)),
+            nav("Del", "Delete", Nav::Delete),
+            key("^X", "Cut", Ctrl('x')),
+            copy(),
+            key(".", "Hidden", Char('.')),
+            key("^B", "Editor", Ctrl('b')),
+        ]);
+        return items;
+    }
+    if e.panel.total > 0 && doc.folder.as_ref().is_none_or(|f| f.look.is_none()) {
+        items.push(key(
+            "F7",
+            format!("Results({})", e.panel.total),
+            function(7),
+        ));
+    }
+    if let Some(f) = &doc.folder {
+        if let Some(q) = &f.look {
+            items.extend([
+                key("Space", "Close", Char(' ')),
+                key("Enter", "Open", Enter),
+                if f.details {
+                    nav("↑", "Previous", Nav::Up)
+                } else {
+                    nav("←", "Previous", Nav::Left)
+                },
+                if f.details {
+                    nav("↓", "Next", Nav::Down)
+                } else {
+                    nav("→", "Next", Nav::Right)
+                },
+                if q.pages > 1 {
+                    nav("PgUp", "PrevPage", Nav::PageUp)
+                } else {
+                    nav("Home", "First", Nav::Home)
+                },
+                if q.pages > 1 {
+                    nav("PgDn", "NextPage", Nav::PageDown)
+                } else {
+                    nav("End", "Last", Nav::End)
+                },
+                key("Esc", "Close", Esc),
+                quit(),
+                menu(),
+            ]);
+        } else if f.location.is_some() {
+            items.extend([
+                key("Tab", "Complete", Tab),
+                key("Enter", "Go", Enter),
+                nav("↓", "List", Nav::Down),
+                key("Esc", "Cancel", Esc),
+                menu(),
+            ]);
+        } else {
+            items.extend([
+                key("Enter", "Open", Enter),
+                key("Space", "QuickLook", Char(' ')),
+                if f.marks.len() > 1 {
+                    key("Esc", "Unmark", Esc)
+                } else {
+                    key("F2", "Rename", function(2))
+                },
+                key("^L", "Go To", Ctrl('l')),
+                key("A+S", "Sort", Alt('s')),
+                if f.details {
+                    key("^1", "Icons", Ctrl('1'))
+                } else {
+                    key("^2", "Details", Ctrl('2'))
+                },
+                paste(),
+                quit(),
+                menu(),
+            ]);
+        }
+    } else if e.editing_picture() {
+        let p = doc.picture.as_ref().unwrap();
+        let primary = if p.text.is_some() {
+            key("Enter", "Place", Enter)
+        } else if p.cropping {
+            key("Enter", "Apply", Enter)
+        } else {
+            key("E", "Done", Char('e'))
+        };
+        items.extend([
+            primary,
+            save(),
+            undo(),
+            key("^Y", "Redo", Ctrl('y')),
+            key("Tab", "Tools", Tab),
+            copy(),
+            key("0", "Fit", Char('0')),
+            quit(),
+            menu(),
+        ]);
+    } else if let Some(v) = doc.vector.as_ref().filter(|v| v.visible) {
+        let mode = key(
+            "a",
+            v.mode.next(e.image_protocol().is_some()).hint(),
+            Char('a'),
+        );
+        if let Some(p) = doc.pages() {
+            items.extend([
+                key("Alt+T", "Text", Alt('t')),
+                key("w", if p.width { "Page" } else { "Width" }, Char('w')),
+                key("s", if p.select { "Zoom" } else { "Select" }, Char('s')),
+                mode,
+                key("0", "Fit", Char('0')),
+                key("^G", "Page", Ctrl('g')),
+                find(),
+                copy(),
+                quit(),
+                menu(),
+                mark(),
+                next_mark(),
+            ]);
+        } else {
+            items.extend([
+                key("Alt+T", "Source", Alt('t')),
+                key("0", "Fit", Char('0')),
+                key("w", "Width", Char('w')),
+                key("+", "Zoom In", Char('+')),
+                key("-", "Zoom Out", Char('-')),
+                mode,
+                save(),
+                quit(),
+                menu(),
+            ]);
+        }
+    } else if let Some(img) = &doc.image {
+        let pixels = e.image_protocol().is_some();
+        items.extend([
+            key("a", img.mode.next(pixels).hint(), Char('a')),
+            if pixels && !e.config.readonly {
+                key("E", "Edit", Char('e'))
+            } else {
+                key("w", "Width", Char('w'))
+            },
+            key("0", "Fit", Char('0')),
+            key("+", "Zoom In", Char('+')),
+            key("-", "Zoom Out", Char('-')),
+            open(),
+            close(),
+            quit(),
+            menu(),
+            key("^C", "CopyImage", Ctrl('c')),
+            mark(),
+            next_mark(),
+        ]);
+    } else if doc.pager.is_some() {
+        items.extend([
+            inert("↑↓", "Move"),
+            nav("PgUp", "Previous", Nav::PageUp),
+            nav("PgDn", "Next", Nav::PageDown),
+            key("^G", "Go to Line", Ctrl('g')),
+            mark(),
+            copy(),
+            quit(),
+            close(),
+            menu(),
+        ]);
+    } else if let Some(r) = &doc.reader {
+        if let Some(unit) = doc.unit() {
+            items.extend([
+                inert("[ ]", unit),
+                key("^G", format!("GoTo{unit}"), Ctrl('g')),
+            ]);
+        }
+        items.extend([mark(), next_mark(), find(), copy()]);
+        let toggle = if r.show_listing {
+            Some("Document")
+        } else if r.markup.is_some() {
+            Some("Markup")
+        } else if r.pages.is_some() {
+            Some("Pages")
+        } else if r.listing.is_some() {
+            Some("Archive")
+        } else {
+            None
+        };
+        if let Some(label) = toggle {
+            items.push(key("A+T", label, Alt('t')));
+        }
+        items.extend([open(), close(), quit(), menu()]);
+    } else if let Some(table) = &doc.table {
+        if doc.readonly {
+            items.extend([
+                inert("↑↓←→", "Move"),
+                key("Tab", "Next", Tab),
+                copy(),
+                find(),
+                key("F3", "FindNext", function(3)),
+                key("^S+S", "SaveAs", CtrlShift('s')),
+                key("A+T", "Text", Alt('t')),
+                close(),
+                menu(),
+            ]);
+        } else if table.edit.is_some() {
+            items.extend([
+                key("Enter", "Commit", Enter),
+                key("Esc", "Cancel", Esc),
+                key("Tab", "Next", Tab),
+                key("S+↵", "Newline", Key::ModEnter),
+                save(),
+                key("A+T", "Text", Alt('t')),
+                menu(),
+            ]);
+        } else {
+            items.extend([
+                key("Enter", "Edit", Enter),
+                key("Tab", "Next", Tab),
+                inert("A+↑↓", "Row"),
+                inert("A+S+←→", "Col"),
+                key(
+                    "^Del",
+                    "DelRow",
+                    Key::Nav(
+                        Nav::Delete,
+                        Mods {
+                            ctrl: true,
+                            ..Default::default()
+                        },
+                    ),
+                ),
+                key("A+Bksp", "DelCol", Alt('\x7f')),
+                save(),
+                key("A+T", "Text", Alt('t')),
+                menu(),
+            ]);
+        }
+    } else if doc.readonly {
+        items.extend([
+            copy(),
+            open(),
+            find(),
+            key("^G", "Go To", Ctrl('g')),
+            key("^S+S", "SaveAs", CtrlShift('s')),
+            close(),
+            quit(),
+            menu(),
+        ]);
+    } else if !items.is_empty() {
+        items.extend(plain());
+    }
+    items
+}
+
+fn plain() -> [Hint; 9] {
+    [
+        save(),
+        open(),
+        find(),
+        key("^G", "Go To", Key::Ctrl('g')),
+        undo(),
+        key("^X", "Cut", Key::Ctrl('x')),
+        paste(),
+        quit(),
+        menu(),
+    ]
+}
+
+fn layout(e: &Editor) -> impl Iterator<Item = (usize, usize, Hint)> + use<> {
+    let width = e.cols;
+    let mut x = 1;
+    // Keep ordinary typing free of heap allocations for the footer.
+    let items = items(e);
+    let default = items.is_empty().then(plain);
+    items
+        .into_iter()
+        .chain(default.into_iter().flatten())
+        .map_while(move |h| {
+            if x >= width {
+                return None;
+            }
+            let start = x;
+            let size = width::cells(&h.key) + 1 + width::cells(&h.label);
+            x += size + 2;
+            Some((start, size.min(width - start), h))
+        })
+}
+
+pub fn hint_positions(e: &Editor) -> impl Iterator<Item = (usize, Text, Text)> + use<> {
+    layout(e).map(|(x, _, h)| (x, h.key, h.label))
+}
+
+impl Editor {
+    pub(super) fn hints_active(&self) -> bool {
+        let d = self.doc();
+        self.loading.is_none()
+            && !self.picture_busy
+            && self.menu.is_none()
+            && self.dialog.is_none()
+            && self.picker.is_none()
+            && self.settings.is_none()
+            && self.explorer.modal.is_none()
+            && self.completion.is_none()
+            && !self.explorer.dragging
+            && matches!(self.drag, Drag::None)
+            && matches!(self.terminal.drag, crate::terminal::Drag::None)
+            && d.table.as_ref().is_none_or(|t| t.dragging.is_none())
+            && d.image_drag.is_none()
+            && d.vector.as_ref().is_none_or(|v| v.drag.is_none())
+            && d.pages()
+                .is_none_or(|p| p.gesture == crate::vector::pages::Gesture::None)
+            && d.folder.as_ref().is_none_or(|f| f.drag.is_none())
+            && d.picture
+                .as_ref()
+                .is_none_or(|p| !p.dragging && p.panel.drag.is_none())
+    }
+    pub(super) fn hint_at(&self, col: usize) -> Option<Key> {
+        layout(self).find_map(|(x, w, h)| {
+            if (x..x + w).contains(&col) && x + width::cells(&h.key) <= self.cols {
+                h.action
+            } else {
+                None
+            }
+        })
+    }
+}

@@ -1,4 +1,4 @@
-use super::{Editor, Effect, hint_positions, thumb};
+use super::{Editor, Effect, thumb};
 use crate::{
     buffer::Pos,
     document::Row,
@@ -139,46 +139,6 @@ impl Editor {
             if m.y == 0 {
                 if let Some(i) = menu::at(m.x).filter(|&i| i < self.menu_count()) {
                     self.open_menu(i, true)
-                }
-                return vec![];
-            }
-            if m.y + 1 == l.rows {
-                if let Some((_, key, _)) = hint_positions(self)
-                    .find(|&(x, k, s)| (x..x + width::cells(k) + 1 + s.len()).contains(&m.x))
-                {
-                    return self.update(if key == "F10" {
-                        Key::Function(10, Default::default())
-                    } else if key == "Space" {
-                        Key::Char(' ')
-                    } else if key == "F2" {
-                        Key::Function(2, Default::default())
-                    } else if key == "A+S" {
-                        Key::Alt('s')
-                    } else if let Some(nav) = match key {
-                        "↑" => Some(Nav::Up),
-                        "↓" => Some(Nav::Down),
-                        "←" => Some(Nav::Left),
-                        "→" => Some(Nav::Right),
-                        "PgUp" => Some(Nav::PageUp),
-                        "PgDn" => Some(Nav::PageDown),
-                        "Home" => Some(Nav::Home),
-                        "End" => Some(Nav::End),
-                        _ => None,
-                    } {
-                        Key::Nav(nav, Default::default())
-                    } else if key == "Alt+T" {
-                        Key::Alt('t')
-                    } else if key == "Tab" {
-                        Key::Tab
-                    } else if key == "Esc" {
-                        Key::Esc
-                    } else if key == "Enter" {
-                        Key::Enter
-                    } else if key.len() == 1 {
-                        Key::Char(key.as_bytes()[0] as char)
-                    } else {
-                        Key::Ctrl(key.as_bytes()[1].to_ascii_lowercase() as char)
-                    });
                 }
                 return vec![];
             }

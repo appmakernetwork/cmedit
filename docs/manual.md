@@ -25,6 +25,8 @@ You can also use Ctrl+P and type `>`. Start typing a command name to
 narrow the list. This helps if your desktop intercepts a shortcut.
 
 The last two rows show the document, messages, position and key hints.
+Hints change with the focused view. Click a shortcut or its label to use
+it. Groups of movement keys are reminders only.
 A dot by a file means it has unsaved changes. Numbers in the position
 readout start at 1. A tab or a wide character can occupy several cells.
 

@@ -93,8 +93,6 @@ pub(super) fn panel(s: &mut Screen, e: &Editor, l: Layout) {
     }
     if e.explorer.focused {
         s.cursor = None;
-        s.fill(l.rows - 1, 0, l.cols, ' ', Style::Hint);
-        s.string(l.rows-1,0," ↑↓ Move  ↵ Open  Ins New  F2 Rename  Del Delete  ^X Cut  ^C Copy  . Hidden  ^B Editor",Style::Key)
     }
 }
 

@@ -16,6 +16,8 @@ mod follow;
 pub use code::Completion;
 pub use filter::Filter;
 mod graphics;
+mod hints;
+pub use hints::hint_positions;
 mod image;
 pub(crate) use image::Playback;
 mod lifecycle;
@@ -332,12 +334,8 @@ impl Editor {
         }
         if let Key::Mouse(m) = key {
             self.terminal.pointer = Some((m.x, m.y));
-            self.hint_hover = m.y + 1 == self.rows
-                && self.menu.is_none()
-                && self.dialog.is_none()
-                && hint_positions(self).any(|(x, key, label)| {
-                    (x..x + crate::width::cells(key) + 1 + label.len()).contains(&m.x)
-                });
+            self.hint_hover =
+                m.y + 1 == self.rows && self.hints_active() && self.hint_at(m.x).is_some();
         } else if !matches!(key, Key::Reply(_)) {
             self.hint_hover = false
         }
@@ -436,6 +434,19 @@ impl Editor {
         }
         if self.menu.is_some() {
             return self.menu_key(key);
+        }
+        if let Key::Mouse(m) = key
+            && m.y + 1 == self.rows
+            && self.hints_active()
+        {
+            if m.pressed
+                && !m.drag
+                && m.button == crate::input::Button::Left
+                && let Some(press) = self.hint_at(m.x)
+            {
+                return self.dispatch(press, shortcuts);
+            }
+            return vec![];
         }
         if self.naming().is_some()
             && !self.terminal.focused
@@ -786,189 +797,6 @@ pub fn thumb(track: usize, total: usize, offset: usize) -> (usize, usize) {
 }
 
 pub use crate::menu::positions as menu_positions;
-pub const HINTS: [(&str, &str); 9] = [
-    ("^S", "Save"),
-    ("^O", "Open"),
-    ("^F", "Find"),
-    ("^G", "Go To"),
-    ("^Z", "Undo"),
-    ("^X", "Cut"),
-    ("^V", "Paste"),
-    ("^Q", "Quit"),
-    ("F10", "Menu"),
-];
-
-pub fn hint_positions(
-    e: &Editor,
-) -> impl Iterator<Item = (usize, &'static str, &'static str)> + use<> {
-    let mut x = 1;
-    let hints = if let Some(field) = e.naming() {
-        [
-            ("Enter", if field.creating() { "Create" } else { "Rename" }),
-            ("Esc", "Cancel"),
-            ("^A", "Select All"),
-            ("^X", "Cut"),
-            ("^C", "Copy"),
-            ("^V", "Paste"),
-            ("^Z", "Reset"),
-            ("Tab", "Accept"),
-            ("F10", "Menu"),
-        ]
-    } else if let Some(upload) = e.transfer.active.filter(|_| !e.file_work) {
-        [
-            (
-                "Esc",
-                if upload {
-                    "StopAfterFile"
-                } else {
-                    "StopTransfer"
-                },
-            ),
-            ("^O", "Open"),
-            ("^P", "Files"),
-            ("^S", "Save"),
-            ("^Z", "Undo"),
-            ("^C", "Copy"),
-            ("^V", "Paste"),
-            ("^Q", "Quit"),
-            ("F10", "Menu"),
-        ]
-    } else if e.file_work {
-        [
-            ("Esc", "Stop"),
-            ("^O", "Open"),
-            ("^P", "Files"),
-            ("^S", "Save"),
-            ("^Z", "Undo"),
-            ("^C", "Copy"),
-            ("^V", "Paste"),
-            ("^Q", "Quit"),
-            ("F10", "Menu"),
-        ]
-    } else if let Some(f) = e.doc().folder.as_ref() {
-        if let Some(q) = &f.look {
-            [
-                ("Space", "Close"),
-                ("Enter", "Open"),
-                (if f.details { "↑" } else { "←" }, "Previous"),
-                (if f.details { "↓" } else { "→" }, "Next"),
-                if q.pages > 1 {
-                    ("PgUp", "PrevPage")
-                } else {
-                    ("Home", "First")
-                },
-                if q.pages > 1 {
-                    ("PgDn", "NextPage")
-                } else {
-                    ("End", "Last")
-                },
-                ("Esc", "Close"),
-                ("^Q", "Quit"),
-                ("F10", "Menu"),
-            ]
-        } else {
-            [
-                ("Enter", "Open"),
-                ("Space", "QuickLook"),
-                if f.marks.len() > 1 {
-                    ("Esc", "Unmark")
-                } else {
-                    ("F2", "Rename")
-                },
-                ("^L", "Go To"),
-                ("A+S", "Sort"),
-                if f.details {
-                    ("^1", "Icons")
-                } else {
-                    ("^2", "Details")
-                },
-                ("^V", "Paste"),
-                ("^Q", "Quit"),
-                ("F10", "Menu"),
-            ]
-        }
-    } else if e.editing_picture() {
-        let p = e.doc().picture.as_ref().unwrap();
-        [
-            (
-                if p.text.is_some() || p.cropping {
-                    "Enter"
-                } else {
-                    "E"
-                },
-                if p.text.is_some() {
-                    "Place"
-                } else if p.cropping {
-                    "Apply"
-                } else {
-                    "Done"
-                },
-            ),
-            ("^S", "Save"),
-            ("^Z", "Undo"),
-            ("^Y", "Redo"),
-            ("Tab", "Tools"),
-            ("^C", "Copy"),
-            ("0", "Fit"),
-            ("^Q", "Quit"),
-            ("F10", "Menu"),
-        ]
-    } else if let Some(p) = e.doc().pages() {
-        [
-            ("Alt+T", "Text"),
-            ("w", if p.width { "Page" } else { "Width" }),
-            ("s", if p.select { "Zoom" } else { "Select" }),
-            ("0", "Fit"),
-            ("^G", "Page"),
-            ("^F", "Find"),
-            ("^C", "Copy"),
-            ("^Q", "Quit"),
-            ("F10", "Menu"),
-        ]
-    } else if e.doc().showing_vector() {
-        [
-            ("Alt+T", "Source"),
-            ("0", "Fit"),
-            ("w", "Width"),
-            ("+", "Zoom In"),
-            ("-", "Zoom Out"),
-            ("a", "Mode"),
-            ("^S", "Save"),
-            ("^Q", "Quit"),
-            ("F10", "Menu"),
-        ]
-    } else if let Some(img) = &e.doc().image {
-        let pixels = e.image_protocol().is_some();
-        let next = match img.mode.next(pixels) {
-            crate::formats::image::Mode::Ascii => "ASCII",
-            crate::formats::image::Mode::Colour => "Colour",
-            crate::formats::image::Mode::Auto => "Pixels",
-        };
-        [
-            ("a", next),
-            if pixels && !e.config.readonly {
-                ("E", "Edit")
-            } else {
-                ("w", "Width")
-            },
-            ("0", "Fit"),
-            ("+", "Zoom In"),
-            ("-", "Zoom Out"),
-            ("^O", "Open"),
-            ("^W", "Close"),
-            ("^Q", "Quit"),
-            ("F10", "Menu"),
-        ]
-    } else {
-        HINTS
-    };
-    hints.into_iter().map(move |(key, s)| {
-        let start = x;
-        x += crate::width::cells(key) + s.len() + 3;
-        (start, key, s)
-    })
-}
-
 impl Editor {
     pub fn status_right(&self) -> String {
         let d = self.doc();

@@ -42,6 +42,13 @@ impl Mode {
             Self::Colour => Self::Ascii,
         }
     }
+    pub(crate) fn hint(self) -> &'static str {
+        match self {
+            Self::Auto => "Pixels",
+            Self::Colour => "Colour",
+            Self::Ascii => "ASCII",
+        }
+    }
     pub fn label(self, pixels: bool) -> &'static str {
         match self {
             Self::Auto if pixels => "pixels",

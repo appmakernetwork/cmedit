@@ -14,7 +14,7 @@ pub struct Explorer {
     pub focused: bool,
     pub collapsed: bool,
     pub width: usize,
-    dragging: bool,
+    pub(super) dragging: bool,
     pub offer: Option<PathBuf>,
     pub files: Vec<PathBuf>,
     pub clip: Option<(PathBuf, bool)>,

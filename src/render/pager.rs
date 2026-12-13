@@ -81,11 +81,4 @@ pub(super) fn draw(e: &Editor, l: Layout, s: &mut Screen, p: &Pager) {
     if l.hbar {
         s.fill(l.top + v.height, l.left, v.width, '─', Style::Scroll)
     }
-    s.fill(l.rows - 1, 0, l.cols, ' ', Style::Hint);
-    s.string(
-        l.rows - 1,
-        0,
-        " ↑↓ Move  PgUp/PgDn Page  ^G Go to Line  F2 Bookmark  ^C Copy  ^Q Quit",
-        Style::Key,
-    )
 }

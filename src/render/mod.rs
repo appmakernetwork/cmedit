@@ -546,8 +546,8 @@ fn chrome(e: &Editor, l: Layout, s: &mut Screen) {
     }
     s.string(status_y, rx, &right, Style::Status);
     for (x, key, label) in hint_positions(e) {
-        s.string(l.rows - 1, x, key, Style::Key);
-        s.string(l.rows - 1, x + width::cells(key) + 1, label, Style::Hint);
+        s.string(l.rows - 1, x, &key, Style::Key);
+        s.string(l.rows - 1, x + width::cells(&key) + 1, &label, Style::Hint);
     }
 }
 

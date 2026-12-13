@@ -119,11 +119,4 @@ pub(super) fn draw(e: &Editor, l: Layout, s: &mut Screen, t: &Table) {
             s.fill(y, x + pos, len, '█', Style::Scroll);
         }
     }
-    s.fill(l.rows - 1, 0, l.cols, ' ', Style::Hint);
-    let hints = if d.readonly {
-        " ↑↓←→ Move  Tab Next  ^C Copy  ^F Find  ^⇧S Save As  A+T Text"
-    } else {
-        " Enter Edit  Tab Next  A+↑↓ Row  A+S+←→ Col  ^Del DelRow  A+Bksp DelCol  ^S Save  A+T Text"
-    };
-    s.string(l.rows - 1, 0, hints, Style::Key);
 }

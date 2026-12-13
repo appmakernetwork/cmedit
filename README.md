@@ -42,7 +42,8 @@ Type to edit. Shift extends a selection. **Ctrl+S** saves and **Ctrl+Q**
 quits, asking about unsaved changes. **F1** shows help and **F10** opens
 the menu. Menus and the command palette offer alternatives when the terminal
 intercepts a shortcut. Some modified keys require an extended keyboard
-protocol.
+protocol. The bottom row changes with keyboard focus. Click a single
+shortcut or its label to run it. Grouped keys like ↑↓←→ are reminders.
 
 **F1** opens a keyboard reference. Press **Tab**, then **Enter** to read
 the [built-in manual](docs/manual.md), also available under **Help → Manual**.
