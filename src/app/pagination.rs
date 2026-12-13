@@ -8,6 +8,9 @@ pub(super) struct Pagination {
     active: Option<(u64, u64)>,
 }
 impl Pagination {
+    pub(super) fn notify_on_finish(&mut self, notify: crate::jobs::Notify) {
+        self.task.notify_on_finish(notify)
+    }
     pub fn running(&self) -> bool {
         self.active.is_some()
     }

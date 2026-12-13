@@ -133,6 +133,10 @@ fn request(e: &Editor) -> Option<Request> {
     None
 }
 impl Driver {
+    pub(super) fn notify_on_finish(&mut self, notify: crate::jobs::Notify) {
+        self.pagination.notify_on_finish(notify.clone());
+        self.jobs.notify_on_finish(notify);
+    }
     pub fn running(&self) -> bool {
         self.active.is_some() || self.pagination.running()
     }

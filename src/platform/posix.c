@@ -167,8 +167,9 @@ int cm_pty_signal(int master, int shell, int group, int action) {
 /* Return 1 for terminal input (including signals), 2 for child readiness,
  * or 0 only after an actual timeout. */
 int cm_pty_wait(const int *masters, const int *writing, int n, int timeout_ms) {
-    struct pollfd streams[10];
-    if (n < 0 || n > 9) {errno=EINVAL;return -1;}
+    /* stdin, up to nine PTYs and one optional completion socket. */
+    struct pollfd streams[11];
+    if (n < 0 || n > 10) {errno=EINVAL;return -1;}
     streams[0] = (struct pollfd){STDIN_FILENO,POLLIN,0};
     for (int i=0; i<n; i++)
         streams[i+1]=(struct pollfd){masters[i],POLLIN | (writing[i]?POLLOUT:0),0};

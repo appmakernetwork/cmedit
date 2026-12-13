@@ -162,12 +162,16 @@ pub fn wait<'a>(
     timeout: i32,
     ptys: impl Iterator<Item = (&'a Pty, bool)>,
 ) -> io::Result<Input> {
-    let mut fds = [0i32; 9];
-    let mut writes = [0i32; 9];
+    let mut fds = [0i32; 10];
+    let mut writes = [0i32; 10];
     let mut n = 0;
-    for (pty, write) in ptys.take(fds.len()) {
+    for (pty, write) in ptys.take(9) {
         fds[n] = pty.master.as_raw_fd();
         writes[n] = i32::from(write);
+        n += 1;
+    }
+    if let Some(rx) = term.completion.as_ref() {
+        fds[n] = rx.as_raw_fd();
         n += 1;
     }
     if n == 0 || timeout == 0 {
@@ -176,7 +180,16 @@ pub fn wait<'a>(
     // SAFETY: the arrays are valid for n entries throughout the call.
     match checked(unsafe { cm_pty_wait(fds.as_ptr(), writes.as_ptr(), n as i32, timeout) })? {
         1 => term.read(bytes, 0),
-        2 => Ok(Input::Child),
+        2 => {
+            if let Some(rx) = term.completion.as_ref() {
+                for _ in 0..16 {
+                    if rx.recv(&mut [0]).is_err() {
+                        break;
+                    }
+                }
+            }
+            Ok(Input::Child)
+        }
         _ => Ok(Input::Timeout),
     }
 }

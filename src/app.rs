@@ -486,7 +486,18 @@ pub fn run_display(
     } else {
         Box::new(io::stdout().lock())
     };
+    let mut registered = native;
     'driver: loop {
+        if !registered && (e.doc().vector.is_some() || e.doc().folder.is_some() || e.graphics()) {
+            registered = true;
+            if let Display::Tty(term, _) = &mut display
+                && let Some(notify) = term.notifier()
+            {
+                jobs.vectors.notify_on_finish(notify.clone());
+                jobs.preview.notify_on_finish(notify.clone());
+                jobs.fonts.notify_on_finish(notify);
+            }
+        }
         repaint |= jobs.vectors.tick(&mut e);
         repaint |= jobs.fonts.tick(&mut e, display.needs_glyphs());
         repaint |= display.pending();

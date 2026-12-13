@@ -64,21 +64,48 @@ pub enum Input {
     Bytes(usize),
 }
 
-pub struct Terminal(os::Raw);
+pub struct Terminal {
+    raw: os::Raw,
+    #[cfg(unix)]
+    completion: Option<std::os::unix::net::UnixDatagram>,
+}
 
 const ENTER:&[u8]=b"\x1b[?1049h\x1b[?7l\x1b[?25l\x1b[?1002h\x1b[?1006h\x1b[?1004h\x1b[?2004h\x1b[>1u\x1b]4;4;?\x07\x1b]11;?\x1b\\\x1b_Gi=31,a=q,t=d,f=24,s=1,v=1;AAAA\x1b\\\x1b[16t\x1b[?1016$p\x1b[>0q\x1b[H  \x1b[2b\x1b[?6n\x1b[c\x1b[2J\x1b[H";
 const LEAVE:&[u8]=b"\x1b[?2026l\x1b[<u\x1b[?2004l\x1b[?1004l\x1b[?1016l\x1b]22;default\x07\x1b[?1006l\x1b[?1003l\x1b[?1002l\x1b[0m\x1b[0 q\x1b[?7h\x1b[?25h\x1b[?1049l";
 
 impl Terminal {
     pub fn enter() -> io::Result<Self> {
-        let term = Self(os::Raw::enter()?);
+        let term = Self {
+            raw: os::Raw::enter()?,
+            #[cfg(unix)]
+            completion: None,
+        };
         let mut out = io::stdout().lock();
         out.write_all(ENTER)?;
         out.flush()?;
         Ok(term)
     }
+    /// Install one nonblocking wakeup socket when the first picture job
+    /// starts. On systems without a pollable terminal use the timed fallback.
+    pub(crate) fn notifier(&mut self) -> Option<crate::jobs::Notify> {
+        #[cfg(unix)]
+        {
+            let (read, write) = std::os::unix::net::UnixDatagram::pair().ok()?;
+            read.set_nonblocking(true).ok()?;
+            write.set_nonblocking(true).ok()?;
+            self.completion = Some(read);
+            Some(std::sync::Arc::new(move || {
+                // A full socket already has a pending wakeup.
+                let _ = write.send(&[1]);
+            }))
+        }
+        #[cfg(windows)]
+        {
+            None
+        }
+    }
     pub fn size(&self) -> (usize, usize) {
-        let (rows, cols) = self.0.size().unwrap_or((24, 80));
+        let (rows, cols) = self.raw.size().unwrap_or((24, 80));
         // Bound allocations even if the terminal reports absurd dimensions.
         if rows == 0 || cols == 0 {
             (24, 80)
@@ -87,7 +114,7 @@ impl Terminal {
         }
     }
     pub fn read(&mut self, data: &mut [u8], timeout_ms: i32) -> io::Result<Input> {
-        self.0.read(data, timeout_ms)
+        self.raw.read(data, timeout_ms)
     }
 }
 

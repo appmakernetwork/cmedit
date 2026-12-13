@@ -9,6 +9,9 @@ pub(super) struct Driver {
     fallbacks: bool,
 }
 impl Driver {
+    pub(super) fn notify_on_finish(&mut self, notify: crate::jobs::Notify) {
+        self.job.notify_on_finish(notify)
+    }
     pub fn running(&self) -> bool {
         self.job.running()
     }

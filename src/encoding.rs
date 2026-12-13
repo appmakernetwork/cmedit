@@ -1,17 +1,30 @@
 pub(crate) fn base64(bytes: &[u8], s: &mut String) {
-    const CHARS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    for part in bytes.chunks(3) {
-        let mut n = 0u32;
-        for i in 0..3 {
-            n = (n << 8) | part.get(i).copied().unwrap_or(0) as u32;
+    const CHARS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let encode = |a: u8, b: u8, c: u8| {
+        [
+            CHARS[(a >> 2) as usize],
+            CHARS[(((a & 3) << 4) | (b >> 4)) as usize],
+            CHARS[(((b & 15) << 2) | (c >> 6)) as usize],
+            CHARS[(c & 63) as usize],
+        ]
+    };
+    // Work in bounded blocks, including the 3072-byte Kitty packets. One
+    // checked ASCII append per block avoids four String pushes per triple.
+    let mut out = [0u8; 4096];
+    s.reserve(4 * bytes.len().div_ceil(3));
+    for block in bytes.chunks(3072) {
+        let (triples, tail) = block.as_chunks::<3>();
+        for (src, dest) in triples.iter().zip(out.as_chunks_mut::<4>().0) {
+            *dest = encode(src[0], src[1], src[2]);
         }
-        for i in 0..4 {
-            s.push(if i > part.len() {
-                '='
-            } else {
-                CHARS[((n >> (18 - 6 * i)) & 63) as usize] as char
-            });
+        let mut len = triples.len() * 4;
+        if !tail.is_empty() {
+            let mut last = encode(tail[0], tail.get(1).copied().unwrap_or(0), 0);
+            last[tail.len() + 1..].fill(b'=');
+            out[len..len + 4].copy_from_slice(&last);
+            len += 4;
         }
+        s.push_str(std::str::from_utf8(&out[..len]).unwrap());
     }
 }
 
@@ -40,4 +53,29 @@ pub(crate) fn decode64(s: &str) -> Option<Vec<u8>> {
         }
     }
     Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn append_padding_and_transport_boundaries() {
+        for (bytes, encoded) in [
+            ("", ""),
+            ("f", "Zg=="),
+            ("fo", "Zm8="),
+            ("foo", "Zm9v"),
+            ("foobar", "Zm9vYmFy"),
+        ] {
+            let mut target = "prefix".to_string();
+            base64(bytes.as_bytes(), &mut target);
+            assert_eq!(target, format!("prefix{encoded}"));
+        }
+        for n in [1, 2, 3, 4, 3071, 3072, 3073, 3074, 6144, 65535, 65536] {
+            let input = (0..n).map(|i| (i * 179 + 37) as u8).collect::<Vec<_>>();
+            let mut text = String::new();
+            base64(&input, &mut text);
+            assert_eq!(decode64(&text), Some(input));
+        }
+    }
 }

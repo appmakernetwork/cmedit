@@ -23,7 +23,11 @@ struct Slot {
     closed: bool,
 }
 
+/// Optional completion signal for an IO loop that can wait on descriptors.
+/// The bounded result channel remains the only source of worker data.
+pub(crate) type Notify = Arc<dyn Fn() + Send + Sync>;
 pub struct Worker<T> {
+    notify: Option<Notify>,
     slot: Arc<(Mutex<Slot>, Condvar)>,
     handle: Option<JoinHandle<()>>,
     result: Option<Receiver<T>>,
@@ -34,12 +38,16 @@ impl<T> Default for Worker<T> {
         Self {
             slot: Default::default(),
             handle: None,
+            notify: None,
             result: None,
             stop: None,
         }
     }
 }
 impl<T> Worker<T> {
+    pub(crate) fn notify_on_finish(&mut self, notify: Notify) {
+        self.notify = Some(notify)
+    }
     /// Ask a running job to stop while retaining its cleanup acknowledgement.
     pub fn request_stop(&self) {
         if let Some(stop) = &self.stop {
@@ -94,7 +102,13 @@ impl<T: Send + 'static> Worker<T> {
         self.result = Some(rx);
         let stop = Cancellation(Arc::new(AtomicBool::new(false)));
         self.stop = Some(stop.clone());
-        self.slot.0.lock().unwrap().task = Some(Box::new(move || job(stop, tx)));
+        let notify = self.notify.clone();
+        self.slot.0.lock().unwrap().task = Some(Box::new(move || {
+            job(stop, tx);
+            if let Some(signal) = notify {
+                signal()
+            }
+        }));
         self.slot.1.notify_one();
     }
 }
@@ -113,6 +127,19 @@ impl<T> Drop for Worker<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn wake_occurs_after_result_publication() {
+        let mut worker = Worker::default();
+        let (wake, rx) = std::sync::mpsc::channel();
+        worker.notify_on_finish(Arc::new(move || {
+            let _ = wake.send(());
+        }));
+        worker.start(|_, out| out.send(123).unwrap());
+        rx.recv_timeout(std::time::Duration::from_secs(2)).unwrap();
+        assert_eq!(worker.receive(), Some(123));
+        assert_eq!(worker.receive(), None);
+        assert!(!worker.running());
+    }
     #[test]
     fn replacing_a_blocked_producer_drops_its_queue() {
         let mut worker = Worker::default();

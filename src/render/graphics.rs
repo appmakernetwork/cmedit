@@ -246,27 +246,40 @@ impl Placement {
         let (w, h) = (self.w * self.cell_w, self.h * self.cell_h);
         match self.protocol {
             Protocol::Kitty => {
-                let mut chunk = Vec::with_capacity(3072);
-                let mut first = true;
-                for y in 0..h {
-                    for x in 0..w {
-                        chunk.extend_from_slice(&self.pixel(img, x, y));
-                        let last = y + 1 == h && x + 1 == w;
-                        if chunk.len() == 3072 || last {
-                            if first {
-                                let _ = write!(
-                                    out,
-                                    "\x1b_Ga=T,f=32,i=1,q=2,s={w},v={h},c={},r={},",
-                                    self.w, self.h
-                                );
-                                first = false;
-                            } else {
-                                out.push_str("\x1b_G")
+                let _ = write!(
+                    out,
+                    "\x1b_Ga=T,f=32,i=1,q=2,s={w},v={h},c={},r={},",
+                    self.w, self.h
+                );
+                let mut send = |chunk: &[u8], last: bool| {
+                    out.push_str(if last { "m=0;" } else { "m=1;" });
+                    crate::encoding::base64(chunk, out);
+                    out.push_str("\x1b\\");
+                    if !last {
+                        out.push_str("\x1b_G")
+                    }
+                };
+                if self.pan_x == 0
+                    && self.pan_y == 0
+                    && self.full_w == self.w
+                    && self.full_h == self.h
+                    && (img.width, img.height) == (w, h)
+                {
+                    // The page worker has already rendered at device size.
+                    let mut blocks = img.pixels.as_flattened().chunks(3072).peekable();
+                    while let Some(block) = blocks.next() {
+                        send(block, blocks.peek().is_none())
+                    }
+                } else {
+                    let mut chunk = Vec::with_capacity(3072);
+                    for y in 0..h {
+                        for x in 0..w {
+                            chunk.extend_from_slice(&self.pixel(img, x, y));
+                            let last = y + 1 == h && x + 1 == w;
+                            if chunk.len() == 3072 || last {
+                                send(&chunk, last);
+                                chunk.clear()
                             }
-                            out.push_str(if last { "m=0;" } else { "m=1;" });
-                            crate::encoding::base64(&chunk, out);
-                            out.push_str("\x1b\\");
-                            chunk.clear();
                         }
                     }
                 }

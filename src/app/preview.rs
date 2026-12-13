@@ -38,6 +38,9 @@ pub(super) struct Driver {
     cache: VecDeque<(Request, Arc<Preview>)>,
 }
 impl Driver {
+    pub(super) fn notify_on_finish(&mut self, notify: crate::jobs::Notify) {
+        self.worker.notify_on_finish(notify)
+    }
     pub fn running(&self) -> bool {
         self.worker.running()
     }
