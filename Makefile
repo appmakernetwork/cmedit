@@ -102,10 +102,15 @@ images:
 	$(CARGO) build --release --example raster
 	python3 tools/image_test.py
 
-.PHONY: image-reference jxl-parity jxl-large image-fuzz
+.PHONY: image-reference jxl-parity jxl-large image-fuzz image-bench
 image-reference:
 	mkdir -p target/images
 	cd "$(REFERENCE)" && sh docs/plans/bench/imgbench.sh build-threaded src "$(CURDIR)/target/images/hs-decode" 4
+
+image-bench: image-reference
+	$(CC) -O2 -Wall -Wextra tools/decoder_rss.c -o target/images/decoder-rss
+	$(CARGO) build --release --example image_decode
+	python3 -B tools/image_compare.py $(IMAGE_BENCH_FLAGS)
 
 jxl-parity: image-reference
 	$(CARGO) build --release --example raster
