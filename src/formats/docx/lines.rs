@@ -300,7 +300,11 @@ fn measure(p: &Paragraph, atoms: &[Atom<'_>], last: bool, pitch: f32) -> (f32, f
         }
     }
     let [ta, td, gap] = metrics.map(twip);
-    let text = ta + td + gap;
+    let text = if atoms.iter().all(|a| matches!(a.kind, Unit::Object(_))) {
+        p.mark.metrics().map(twip).iter().sum::<f32>()
+    } else {
+        ta + td + gap
+    };
     let asc = ta.max(twip(obj[0]));
     let natural = asc + td.max(twip(obj[1])) + gap;
     let (h, base) = match p.style.leading {

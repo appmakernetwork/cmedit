@@ -7,7 +7,7 @@ use super::{
     style::Sheet,
     *,
 };
-use crate::vector::{Node, Path, Rect};
+
 fn emu(e: &E<'_>, key: &str) -> f32 {
     e.number(key).unwrap_or(0.) / 12700.
 }
@@ -72,26 +72,21 @@ pub fn parse(
         descent: 0.,
         graphic: Graphic::Placeholder,
         labels: vec![],
+        boxes: vec![],
         float: floating,
         rotate,
     };
     if e.ns == Ns::Math {
-        let text = e.words();
-        obj.w = font
-            .shape(&text)
-            .iter()
-            .map(|g| g.advance)
-            .sum::<f32>()
-            .max(1.);
-        obj.h = font.size() * 1.3;
-        obj.descent = font.size() * 0.25;
-        obj.labels.push(Label {
-            text: text.into(),
-            font: font.clone(),
-            rect: Rect::new(0., 0., obj.w, obj.h),
-            align: Align::Left,
-        });
-        obj.graphic = Graphic::Shape(vec![]);
+        math::equation(e, sheet, font, &mut obj);
+        return obj;
+    }
+    if let Some(chart) = e.find("chart") {
+        if let Some(path) = pkg.link(base, &chart.attr("id"))
+            && let Some(text) = pkg.xml(path).filter(|s| s.len() <= 4 * 1024 * 1024)
+            && let Some(root) = node::tree(text)
+        {
+            chart::render(&mut obj, &root, sheet);
+        }
         return obj;
     }
     if let Some(blip) = e
@@ -117,26 +112,6 @@ pub fn parse(
                 opacity,
                 svg: path.to_ascii_lowercase().ends_with(".svg"),
             };
-        }
-    } else if let Some(shape) = e.find("spPr") {
-        let r = Rect::new(0., 0., w, h);
-        let fill = shape
-            .find("srgbClr")
-            .and_then(|f| style::rgb(&f.val()))
-            .or_else(|| {
-                shape
-                    .find("schemeClr")
-                    .and_then(|c| sheet.theme.get(&c.val()))
-            })
-            .unwrap_or([80, 120, 180, 255]);
-        obj.graphic = Graphic::Shape(vec![Node::fill(Path::rect(r), fill)]);
-        if let Some(text) = e.find("txbxContent") {
-            obj.labels.push(Label {
-                text: text.words().into(),
-                font: font.clone(),
-                rect: r.pad(-4.),
-                align: Align::Center,
-            })
         }
     }
     obj

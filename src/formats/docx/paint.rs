@@ -225,6 +225,19 @@ impl Painter<'_> {
             }
             Graphic::Placeholder => missing = true,
         }
+        for item in &o.boxes {
+            if self.steps == 0 || self.nodes.len() >= COMMANDS || (self.stop)() {
+                self.limited = true;
+                return;
+            }
+            let t = m * item.m;
+            match &item.op {
+                Op::Text(font, run, select) => self.text(t, font, run, *select),
+                Op::Fill(r, c) => self.fill(t, *r, *c),
+                Op::Object(o) => self.object(t, o),
+                _ => (),
+            }
+        }
         if missing {
             self.fill(m, area, [238, 241, 244, 255]);
             self.nodes
@@ -275,7 +288,12 @@ impl Painter<'_> {
                         Align::Center => (rect.w - width) * 0.5,
                         _ => 0.,
                     };
-                self.text(m * Matrix::translate(x, y), font, &glyphs[start..end], true);
+                self.text(
+                    m * Matrix::translate(x, y),
+                    font,
+                    &glyphs[start..end],
+                    false,
+                );
                 start = end;
                 y += font.size() * 1.16;
             }

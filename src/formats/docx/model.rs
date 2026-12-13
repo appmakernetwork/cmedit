@@ -198,6 +198,7 @@ pub struct Object {
     pub descent: f32,
     pub graphic: Graphic,
     pub labels: Vec<Label>,
+    pub boxes: Vec<lines::Item>,
     pub float: Option<Float>,
     pub rotate: f32,
 }

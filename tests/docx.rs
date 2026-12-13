@@ -162,3 +162,48 @@ fn complex_script_stays_in_reflow_by_default() {
         assert_eq!(r.body().text(), sample)
     }
 }
+
+#[test]
+fn drawing_geometry_and_math_share_the_page_with_text() {
+    let data = docx(
+        r#"<w:p><w:r><w:drawing><wp:inline><wp:extent cx="1270000" cy="635000"/><wps:wsp><wps:spPr><a:prstGeom prst="ellipse"/><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></wps:spPr><wps:txbx><w:txbxContent><w:p><w:r><w:t>Box</w:t></w:r></w:p></w:txbxContent></wps:txbx></wps:wsp></wp:inline></w:drawing></w:r></w:p>
+    <w:p><m:oMath><m:f><m:num><m:r><m:t>x</m:t></m:r></m:num><m:den><m:r><m:t>2</m:t></m:r></m:den></m:f></m:oMath></w:p>"#,
+    );
+    let s = page(&open(&data), 0);
+    assert!(text(&s).contains("Box"));
+    let img = render(&s, 300, 240, Matrix::ID, [0; 4], &|| false)
+        .unwrap()
+        .image;
+    assert_eq!(img.pixels[98 * 300 + 139], [255, 0, 0, 255]);
+    assert_eq!(img.pixels[72 * 300 + 72], [255; 4]);
+    assert!(img.pixels[130 * 300..].iter().any(|c| c[0] < 150))
+}
+
+#[test]
+fn chart_uses_cached_points_and_ignores_declared_point_count() {
+    let data = zip(&[
+        (
+            "word/document.xml",
+            r#"<w:document><w:body><w:p><w:r><w:drawing><wp:inline><wp:extent cx="3810000" cy="2286000"/><c:chart r:id="A"/></wp:inline></w:drawing></w:r></w:p></w:body></w:document>"#,
+        ),
+        (
+            "word/_rels/document.xml.rels",
+            r#"<Relationships><Relationship Id="A" Type="c/chart" Target="charts/plot.xml"/></Relationships>"#,
+        ),
+        (
+            "word/charts/plot.xml",
+            r#"<c:chartSpace><c:chart><c:plotArea><c:barChart><c:ser><c:spPr><a:solidFill><a:srgbClr val="118833"/></a:solidFill></c:spPr><c:val><c:numRef><c:f>External.xlsx!A2</c:f><c:numCache><c:ptCount val="1000000000"/><c:pt idx="0"><c:v>10</c:v></c:pt><c:pt idx="1"><c:v>3</c:v></c:pt></c:numCache></c:numRef></c:val></c:ser></c:barChart></c:plotArea></c:chart></c:chartSpace>"#,
+        ),
+    ]);
+    let s = page(&open(&data), 0);
+    let img = render(&s, 400, 270, Matrix::ID, [0; 4], &|| false)
+        .unwrap()
+        .image;
+    assert!(
+        img.pixels
+            .iter()
+            .filter(|c| **c == [17, 136, 51, 255])
+            .count()
+            > 1500
+    )
+}

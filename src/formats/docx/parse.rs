@@ -38,6 +38,7 @@ pub fn document(pkg: &Package, resolve: &Resolver<'_>, stop: &dyn Fn() -> bool) 
         note: None,
         section_start: 0,
         shapes: 0,
+        box_depth: 0,
     };
     node::body(body, stop, |e| cx.body(&e))?;
     if cx.model.sections.is_empty() || cx.section_start < cx.model.blocks.len() {
@@ -116,6 +117,7 @@ struct Parser<'a> {
     note: Option<i32>,
     section_start: usize,
     shapes: usize,
+    box_depth: usize,
 }
 fn field(instr: &str) -> Option<Field> {
     match instr
@@ -499,7 +501,41 @@ impl Parser<'_> {
                 if self.shapes > 4096 {
                     return Err("DOCX object limit");
                 }
-                let obj = objects::parse(e, self.base, self.pkg, &mut self.sheet, &font);
+                let mut obj = objects::parse(e, self.base, self.pkg, &mut self.sheet, &font);
+                if self.box_depth < 4
+                    && e.find("spPr").is_some()
+                    && !matches!(obj.graphic, Graphic::Image { .. })
+                {
+                    self.box_depth += 1;
+                    for frame in draw::drawing(e, &mut obj, &self.sheet.theme) {
+                        let mut story = vec![];
+                        let save = (self.line, std::mem::take(&mut self.field));
+                        self.children(frame.body, &mut story, 0)?;
+                        (self.line, self.field) = save;
+                        let area = lines::Area {
+                            width: frame.rect.w,
+                            tab: self.model.tab,
+                            pitch: 0.,
+                            label: "1",
+                            x: 0.,
+                            y: 0.,
+                            obstacles: &[],
+                        };
+                        let mut budget = 128 * 1024;
+                        let layout = table::story(&story, area, &mut budget, true)?;
+                        let y = frame.rect.y + frame.align * (frame.rect.h - layout.height).max(0.);
+                        let m = frame.transform * crate::vector::Matrix::translate(frame.rect.x, y);
+                        self.charge(layout.cost())?;
+                        obj.boxes.extend(
+                            layout
+                                .ops
+                                .iter()
+                                .filter(|it| it.m.5 <= frame.rect.h)
+                                .map(|it| it.at(m)),
+                        );
+                    }
+                    self.box_depth -= 1;
+                }
                 self.charge(
                     512 + obj.labels.len() * 128
                         + match &obj.graphic {

@@ -1,7 +1,11 @@
 //! WordprocessingML reader and paginated page source. Reading the text
 //! doesn't require loading fonts, pictures or typesetting the document.
+mod chart;
+mod draw;
+mod geometry;
 mod layout;
 mod lines;
+mod math;
 mod model;
 mod node;
 mod number;

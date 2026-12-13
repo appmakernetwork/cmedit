@@ -1,0 +1,338 @@
+//! DrawingML groups, local transforms, fills, outlines and text frames.
+use super::{
+    model::{BLACK, WHITE},
+    node::Element as E,
+    style::Theme,
+    *,
+};
+use crate::vector::{
+    Brush, Gradient, GradientKind, Kind, Matrix, Node, Path, Pen, Pixel, Point, Rect, Spread, Verb,
+};
+
+pub struct Frame<'a> {
+    pub body: &'a E<'a>,
+    pub rect: Rect,
+    pub transform: Matrix,
+    pub align: f32,
+}
+fn emu(n: &E<'_>, k: &str) -> f32 {
+    n.number(k).unwrap_or(0.) / 12700.
+}
+pub fn color(e: &E<'_>, theme: &Theme) -> Option<Pixel> {
+    let n = e.children.iter().find(|n| {
+        matches!(
+            n.name,
+            "srgbClr" | "schemeClr" | "prstClr" | "sysClr" | "scrgbClr"
+        )
+    })?;
+    let mut c = match n.name {
+        "schemeClr" => theme.get(&n.val()),
+        "sysClr" => style::rgb(&n.attr("lastClr")),
+        "prstClr" => crate::formats::svg::color(&n.val(), BLACK),
+        "scrgbClr" => Some([percent(n, "r"), percent(n, "g"), percent(n, "b"), 255]),
+        _ => style::rgb(&n.val()),
+    }?;
+    for effect in n.children.iter().take(32) {
+        let v = effect.n().unwrap_or(100000) as f32 * 0.00001;
+        match effect.name {
+            "alpha" => c[3] = (v * 255.) as u8,
+            "alphaMod" => c[3] = (v * c[3] as f32) as u8,
+            "tint" | "lumOff" | "lumMod" | "shade" => {
+                for x in &mut c[..3] {
+                    *x = match effect.name {
+                        "tint" => 255. - (255. - *x as f32) * v,
+                        "lumOff" => *x as f32 + 255. * v,
+                        _ => *x as f32 * v,
+                    }
+                    .round() as u8
+                }
+            }
+            _ => (),
+        }
+    }
+    Some(c)
+}
+fn percent(e: &E<'_>, key: &str) -> u8 {
+    (e.number(key).unwrap_or(0.) * 0.00255).round() as u8
+}
+pub fn solid(e: &E<'_>, theme: &Theme) -> Option<Pixel> {
+    color(e.child("solidFill")?, theme)
+}
+fn shade(mut c: Pixel, by: f32) -> Pixel {
+    for ch in &mut c[..3] {
+        let k = *ch as f32;
+        *ch = if by < 0. {
+            k * (1. + by)
+        } else {
+            k + (255. - k) * by
+        }
+        .round() as u8;
+    }
+    c
+}
+fn paint(props: &E<'_>, theme: &Theme, r: Rect, amount: f32) -> Option<Brush> {
+    if props.child("noFill").is_some() {
+        return None;
+    }
+    if let Some(grad) = props.child("gradFill")
+        && let Some(list) = grad.child("gsLst")
+    {
+        let mut stops: Vec<_> = list
+            .all("gs")
+            .take(128)
+            .filter_map(|n| {
+                Some((
+                    (n.number("pos")? / 100000.).clamp(0., 1.),
+                    shade(color(n, theme)?, amount),
+                ))
+            })
+            .collect();
+        stops.sort_by(|a, b| a.0.total_cmp(&b.0));
+        if !stops.is_empty() {
+            let kind = if grad.child("path").is_some() {
+                GradientKind::Radial {
+                    focal: Point::new(0.5, 0.5),
+                    inner: 0.,
+                    center: Point::new(0.5, 0.5),
+                    radius: 0.7,
+                }
+            } else {
+                let angle = (grad
+                    .child("lin")
+                    .and_then(|t| t.number("ang"))
+                    .unwrap_or(0.)
+                    / 60000.)
+                    .to_radians();
+                let (s, c) = angle.sin_cos();
+                let center = Point::new(0.5, 0.5);
+                let d = Point::new(c, s) * ((s.abs() + c.abs()) * 0.5);
+                GradientKind::Linear(center - d, center + d)
+            };
+            return Some(Brush::Gradient(Arc::new(Gradient {
+                transform: r.matrix(),
+                kind,
+                spread: Spread::Pad,
+                stops: stops.into(),
+            })));
+        }
+    }
+    if let Some(pattern) = props.child("pattFill") {
+        let fg = pattern
+            .child("fgClr")
+            .and_then(|c| color(c, theme))
+            .unwrap_or(BLACK);
+        let bg = pattern
+            .child("bgClr")
+            .and_then(|c| color(c, theme))
+            .unwrap_or(WHITE);
+        let rect = Rect::new(0., 0., 6., 6.);
+        let line = match pattern.attr("prst").as_ref() {
+            "horz" => Rect::new(0., 0., 6., 1.),
+            "vert" => Rect::new(0., 0., 1., 6.),
+            _ => Rect::new(0., 0., 2., 2.),
+        };
+        return Some(Brush::Pattern {
+            tile: rect,
+            transform: Matrix::ID,
+            items: vec![
+                Node::fill(Path::rect(rect), bg),
+                Node::fill(Path::rect(line), fg),
+            ]
+            .into(),
+        });
+    }
+    solid(props, theme).map(|c| Brush::Solid(shade(c, amount)))
+}
+fn arrow(e: &E<'_>, a: Point, b: Point, w: f32, color: Pixel) -> Option<Node> {
+    let kind = e.attr("type");
+    if matches!(kind.as_ref(), "" | "none") || (b - a).length() < 0.001 {
+        return None;
+    }
+    let scale=|k:&str|match e.attr(k).as_ref(){"sm"=>2.,"lg"=>5.,_=>3.}*w.max(0.85);
+    let d = (b - a).unit() * scale("len");
+    let n = d.unit().normal() * (scale("w") * 0.5);
+    let tail = b - d;
+    let path = match kind.as_ref() {
+        "oval" => Path::ellipse(b - d * 0.5, n.length(), n.length()),
+        "diamond" => Path::polygon(&[b, b - d * 0.5 + n, tail, b - d * 0.5 - n], true),
+        "arrow" => {
+            return Some(Node::stroke(
+                Path::polygon(&[tail + n, b, tail - n], false),
+                color,
+                w,
+            ));
+        }
+        "stealth" => Path::polygon(&[b, tail + n, b - d * 0.68, tail - n], true),
+        _ => Path::polygon(&[b, tail + n, tail - n], true),
+    };
+    Some(Node::fill(path, color))
+}
+fn stroke(out: &mut Vec<Node>, e: &E<'_>, theme: &Theme, path: Arc<Path>, m: Matrix) {
+    if e.child("noFill").is_some() {
+        return;
+    }
+    let width = if e.int("w").is_some() {
+        emu(e, "w")
+    } else {
+        0.75
+    };
+    if width <= 0. {
+        return;
+    }
+    let color = solid(e, theme).unwrap_or(BLACK);
+    let dash: &[f32] = match e.get("prstDash").as_ref() {
+        "dot" | "sysDot" => &[1., 2.],
+        "dash" | "sysDash" => &[4., 3.],
+        "lgDash" => &[8., 3.],
+        "dashDot" | "sysDashDot" => &[4., 3., 1., 3.],
+        "lgDashDot" => &[8., 3., 1., 3.],
+        "lgDashDotDot" | "sysDashDotDot" => &[8., 3., 1., 3., 1., 3.],
+        _ => &[],
+    };
+    let pen = Pen {
+        width,
+        dash: dash.iter().map(|n| n * width).collect(),
+        ..Default::default()
+    };
+    if let [Verb::Move(a), Verb::Line(b), ..] = path.0[..] {
+        for (k, p, q) in [("headEnd", b, a), ("tailEnd", a, b)] {
+            if let Some(node) = e.child(k).and_then(|desc| arrow(desc, p, q, width, color)) {
+                out.push(node.at(m))
+            }
+        }
+    }
+    out.push(Node::new(Kind::Stroke(path, color.into(), Arc::new(pen))).at(m))
+}
+fn transform(t: Option<&E<'_>>, w: f32, h: f32) -> Matrix {
+    let Some(t) = t else { return Matrix::ID };
+    let angle = (t.number("rot").unwrap_or(0.) / 60000.).to_radians();
+    let sign = |k| {
+        if matches!(t.attr(k).as_ref(), "1" | "true") {
+            -1.
+        } else {
+            1.
+        }
+    };
+    (Matrix::rotate(angle) * Matrix::scale(sign("flipH"), sign("flipV")))
+        .around(Point::new(w * 0.5, h * 0.5))
+}
+struct Drawing<'a, 'b> {
+    layers: Vec<Node>,
+    frames: Vec<Frame<'a>>,
+    theme: &'b Theme,
+    remaining: usize,
+}
+impl<'a> Drawing<'a, '_> {
+    fn shape(&mut self, e: &'a E<'a>, r: Rect, parent: Matrix, depth: u8) {
+        if depth > 16 || self.remaining == 0 || self.layers.len() >= 8192 {
+            return;
+        }
+        self.remaining -= 1;
+        let group = e.child("grpSpPr");
+        let pr = group.or_else(|| e.child("spPr"));
+        let xfrm = pr.and_then(|p| p.child("xfrm"));
+        let mut rect = r;
+        if depth > 0
+            && let Some(t) = xfrm
+        {
+            if let Some(off) = t.child("off") {
+                rect.x = emu(off, "x");
+                rect.y = emu(off, "y")
+            }
+            if let Some(ext) = t.child("ext") {
+                rect.w = emu(ext, "cx").max(0.01);
+                rect.h = emu(ext, "cy").max(0.01)
+            }
+        }
+        let (w, h) = (rect.w, rect.h);
+        let m = parent * Matrix::translate(rect.x, rect.y) * transform(xfrm, w, h);
+        let local = Rect::new(0., 0., w, h);
+        if group.is_some() || matches!(e.name, "wgp" | "grpSp" | "spTree") {
+            let mut source = local;
+            if let Some(t) = xfrm {
+                if let Some(off) = t.child("chOff") {
+                    source.x = emu(off, "x");
+                    source.y = emu(off, "y")
+                }
+                if let Some(ext) = t.child("chExt") {
+                    let (cx, cy) = (emu(ext, "cx"), emu(ext, "cy"));
+                    if cx > 0. && cy > 0. {
+                        source.w = cx;
+                        source.h = cy
+                    }
+                }
+            }
+            let child = m * source.fit(local, "none");
+            if !child.valid() {
+                return;
+            }
+            for shape in e
+                .children
+                .iter()
+                .filter(|c| matches!(c.name, "sp" | "wsp" | "grpSp" | "wgp" | "cxnSp" | "pic"))
+                .take(1024)
+            {
+                self.shape(shape, local, child, depth + 1);
+            }
+            return;
+        }
+        let Some(pr) = pr else { return };
+        let (layers, mut text) = geometry::paths(pr, w, h);
+        for part in layers {
+            if part.path.0.len() > self.remaining {
+                self.remaining = 0;
+                break;
+            }
+            self.remaining -= part.path.0.len();
+            let path = Arc::new(part.path);
+            if let Some(by) = part.fill
+                && let Some(brush) = paint(pr, self.theme, local, by)
+            {
+                self.layers.push(Node::fill(path.clone(), brush).at(m))
+            }
+            if part.stroke
+                && let Some(line) = pr.child("ln")
+            {
+                stroke(&mut self.layers, line, self.theme, path, m)
+            }
+        }
+        if let Some(body) = e.child("txbx").and_then(|b| b.child("txbxContent")) {
+            let props = e.child("bodyPr");
+            let side = |k, def| props.and_then(|p| p.number(k)).map_or(def, |v| v / 12700.);
+            let (l, t) = (side("lIns", 7.2), side("tIns", 3.6));
+            text.x += l;
+            text.y += t;
+            text.w = (text.w - l - side("rIns", 7.2)).max(1.);
+            text.h = (text.h - t - side("bIns", 3.6)).max(1.);
+            let align = match props.map(|p| p.attr("anchor")).as_deref() {
+                Some("ctr") => 0.5,
+                Some("b") => 1.,
+                _ => 0.,
+            };
+            self.frames.push(Frame {
+                body,
+                rect: text,
+                transform: m,
+                align,
+            })
+        }
+    }
+}
+pub fn drawing<'a>(e: &'a E<'a>, obj: &mut model::Object, theme: &Theme) -> Vec<Frame<'a>> {
+    let root = e
+        .find("wgp")
+        .or_else(|| e.find("grpSp"))
+        .or_else(|| e.find("wsp"))
+        .or_else(|| e.find("sp"));
+    let Some(root) = root else { return vec![] };
+    let mut d = Drawing {
+        layers: vec![],
+        theme,
+        frames: vec![],
+        remaining: 65536,
+    };
+    d.shape(root, Rect::new(0., 0., obj.w, obj.h), Matrix::ID, 0);
+    obj.graphic = model::Graphic::Shape(d.layers);
+    obj.rotate = 0.;
+    d.frames
+}
