@@ -202,7 +202,7 @@ impl<'a> Flow<'a> {
         let mut y = top;
         let mut col = 0;
         let mut after_prev = 0f32;
-        let mut notes = vec![];
+        let mut notes: Vec<Line> = vec![];
         let mut note_ids = HashSet::new();
         let mut reserved = 0.;
         let mut behind = vec![];
@@ -300,6 +300,10 @@ impl<'a> Flow<'a> {
                 }
             }
             gap = gap.max(after_prev);
+            let endnote_start = initial && doc.endnotes == Some(pos.block);
+            if endnote_start {
+                gap = doc.note_separator;
+            }
             let mut floats = if initial {
                 para.map_or_else(Vec::new, |p| floats(p, sec, x, width, y + gap))
             } else {
@@ -427,24 +431,28 @@ impl<'a> Flow<'a> {
                     front.push(item)
                 }
             }
+            if endnote_start {
+                page.items.push(Item::fill(
+                    Rect::new(x, y + gap * 0.5, width.min(144.), 0.5),
+                    BLACK,
+                ));
+            }
             y += gap;
             for _ in 0..fit.max(1).min(2000 - lines_done) {
                 let row = &mut rows[pos.row];
-                let mut add_notes = vec![];
+                let mut add_notes: Vec<(i32, Line)> = vec![];
                 let mut delta = 0.;
                 for item in &row.ops {
                     if let Op::Note(id) = item.op
                         && id > 0
                         && !note_ids.contains(&id)
+                        && !add_notes.iter().any(|(key, _)| *key == id)
                         && let Some(body) = doc.notes.get(&id)
                     {
                         let note = table::story(body, plain, &mut self.fuel, false)?;
-                        delta += note.height
-                            + if notes.is_empty() && add_notes.is_empty() {
-                                8.
-                            } else {
-                                1.
-                            };
+                        let previous = add_notes.last().map(|(_, n)| n).or_else(|| notes.last());
+                        let gap = previous.map_or(doc.note_separator, |n| n.after + n.trailing);
+                        delta += gap + note.height - note.trailing;
                         add_notes.push((id, note));
                         if add_notes.len() > 128 {
                             break;
@@ -579,12 +587,19 @@ impl<'a> Flow<'a> {
         }
         if !notes.is_empty() {
             let mut at = bottom - reserved;
-            page.items
-                .push(Item::fill(Rect::new(ml, at, 108., 0.5), BLACK));
-            at += 8.;
+            page.items.push(Item::fill(
+                Rect::new(
+                    ml,
+                    at + doc.note_separator * 0.5,
+                    plain.width.min(144.),
+                    0.5,
+                ),
+                BLACK,
+            ));
+            at += doc.note_separator;
             for n in notes {
                 page.add(&n.ops, ml, at)?;
-                at += n.height + 1.
+                at += n.height + n.after
             }
         }
         page.add(&foot.ops, ml, section.h - section.foot - foot.height)?;

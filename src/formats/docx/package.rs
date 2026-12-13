@@ -109,37 +109,90 @@ fn ci<R: Read + Seek>(zip: &Archive<R>, name: &str) -> Option<String> {
         .find(|e| e.name.eq_ignore_ascii_case(name))
         .map(|e| e.name.clone())
 }
+fn word_main_type(t: &str) -> bool {
+    matches!(
+        t,
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"
+            | "application/vnd.openxmlformats-officedocument.wordprocessingml.template.main+xml"
+            | "application/vnd.ms-word.document.macroEnabled.main+xml"
+            | "application/vnd.ms-word.template.macroEnabledTemplate.main+xml"
+    )
+}
+
+/// Resolve the same body for reflow, classification, and printing. Only
+/// inspect a bounded number of relationships before scanning the directory.
 pub fn main_part<R: Read + Seek>(zip: &mut Archive<R>) -> Option<String> {
     if let Some(rels) = ci(zip, "_rels/.rels")
         && let Ok(raw) = zip.text(&rels)
     {
-        let links = links(&raw, "");
-        let mut sorted: Vec<_> = links
-            .iter()
-            .filter(|(_, r)| r.kind == "officeDocument")
-            .collect();
-        sorted.sort_by_key(|(id, _)| *id);
-        if let Some((_, r)) = sorted.first() {
-            if r.path.eq_ignore_ascii_case("xl/workbook.xml")
-                || r.path.eq_ignore_ascii_case("ppt/presentation.xml")
+        let mut wanted = HashMap::new();
+        for e in xml::parse(&raw)
+            .filter(|e| matches!(e,xml::Event::Start(t) if t.name=="Relationship"))
+            .take(64)
+        {
+            let xml::Event::Start(t) = e else { continue };
+            if t.attr("TargetMode")
+                .is_some_and(|m| !m.eq_ignore_ascii_case("Internal"))
+                || !t
+                    .attr("Type")
+                    .is_some_and(|s| s.rsplit('/').next() == Some("officeDocument"))
             {
-                return None;
+                continue;
             }
-            let name = ci(zip, &r.path)?;
-            if name.eq_ignore_ascii_case("word/document.xml") {
-                return Some(name);
-            }
-            let ct = ci(zip, "[Content_Types].xml")
-                .and_then(|entry| zip.text(&entry).ok())
-                .unwrap_or_default();
-            if xml::parse(&ct).any(|e|matches!(e,xml::Event::Start(t) if
-                t.name=="Override"&&t.attr("PartName").is_some_and(|s|s.trim_start_matches('/').eq_ignore_ascii_case(&name))&&
-                t.attr("ContentType").is_some_and(|s|s.contains("wordprocessingml")||s.contains("ms-word")))){
-                return Some(name)
+            if let Some(p) = t.attr("Target").and_then(|s| resolve("", &s)) {
+                let order = wanted.len();
+                wanted.entry(p.to_ascii_lowercase()).or_insert((order, p));
             }
         }
+        if let Some((_, _, name)) = zip
+            .entries
+            .iter()
+            .filter_map(|e| {
+                let path = e.name.trim_start_matches('/');
+                let (n, p) = wanted.get(&path.to_ascii_lowercase())?;
+                Some((*n, p != path, &e.name))
+            })
+            .min_by_key(|&(i, folded, _)| (i, folded))
+        {
+            let folded = name.trim_start_matches('/').to_ascii_lowercase();
+            if folded.starts_with("xl/") || folded.starts_with("ppt/") {
+                return None;
+            }
+            return Some(name.clone());
+        }
     }
-    ci(zip, "word/document.xml")
+    if let Some(ct) = ci(zip, "[Content_Types].xml")
+        && let Ok(raw) = zip.text(&ct)
+    {
+        let mut overrides = HashSet::new();
+        for e in xml::parse(&raw) {
+            if let xml::Event::Start(t) = e
+                && t.name == "Override"
+                && t.attr("ContentType").is_some_and(|t| word_main_type(&t))
+                && let Some(name) = t.attr("PartName").and_then(|s| resolve("", &s))
+            {
+                overrides.insert(name.to_ascii_lowercase());
+                if overrides.len() >= 4096 {
+                    break;
+                }
+            }
+        }
+        let mut mains = zip
+            .entries
+            .iter()
+            .filter(|e| overrides.contains(&e.name.trim_start_matches('/').to_ascii_lowercase()));
+        if let Some(e) = mains.next()
+            && mains.next().is_none()
+        {
+            return Some(e.name.clone());
+        }
+    }
+    ci(zip, "word/document.xml").or_else(|| {
+        zip.entries
+            .iter()
+            .find(|e| e.name.ends_with("/document.xml") && e.name.contains("word"))
+            .map(|e| e.name.clone())
+    })
 }
 
 #[derive(Default)]

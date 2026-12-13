@@ -207,3 +207,58 @@ fn chart_uses_cached_points_and_ignores_declared_point_count() {
             > 1500
     )
 }
+
+#[test]
+fn document_relationship_and_unique_word_override_precede_path_guessing() {
+    let body = "<w:body><w:p><w:r><w:t>body</w:t></w:r></w:p></w:body>";
+    let other = "<w:body><w:p><w:r><w:t>decoy</w:t></w:r></w:p></w:body>";
+    let types = r#"<Types><Override PartName="/story%20part.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.template.main+xml"/></Types>"#;
+    let rels = r#"<Relationships><Relationship Id="3" Type="a/officeDocument" TargetMode="External" Target="word/document.xml"/><Relationship Id="2" Type="a/officeDocument" Target="../no"/><Relationship Id="9" Type="a/officeDocument" Target="Story%20part.xml"/></Relationships>"#;
+    for meta in [("[Content_Types].xml", types), ("_rels/.rels", rels)] {
+        let bytes = zip(&[meta, ("word/document.xml", other), ("story part.xml", body)]);
+        assert_eq!(
+            office::open(Cursor::new(&bytes)).unwrap().body().text(),
+            "body"
+        );
+        assert_eq!(text(&page(&open(&bytes), 0)), "body")
+    }
+    let data = zip(&[("package/word/document.xml", body)]);
+    assert_eq!(text(&page(&open(&data), 0)), "body");
+}
+
+#[test]
+fn note_numbers_follow_references_and_unreferenced_notes_stay_hidden() {
+    let body = r#"<w:document><w:body><w:p><w:r><w:t>Body</w:t><w:footnoteReference w:id="87"/><w:footnoteReference w:id="0"/><w:endnoteReference w:id="17"/></w:r></w:p></w:body></w:document>"#;
+    let rels = r#"<Relationships><Relationship Id="n" Type="word/footnotes" Target="footnotes.xml"/><Relationship Id="e" Type="word/endnotes" Target="endnotes.xml"/></Relationships>"#;
+    let foot = r#"<w:footnotes><w:footnote w:id="0"><w:p><w:r><w:footnoteRef/><w:t>Beta</w:t></w:r></w:p></w:footnote><w:footnote w:id="87"><w:p><w:r><w:footnoteRef/><w:t>Alpha</w:t></w:r></w:p></w:footnote></w:footnotes>"#;
+    let end = r#"<w:endnotes><w:endnote w:id="1"><w:p><w:r><w:t>Hidden</w:t></w:r></w:p></w:endnote><w:endnote w:id="17"><w:p><w:r><w:endnoteRef/><w:t>Tail</w:t></w:r></w:p></w:endnote></w:endnotes>"#;
+    let data = zip(&[
+        ("word/document.xml", body),
+        ("word/_rels/document.xml.rels", rels),
+        ("word/footnotes.xml", foot),
+        ("word/endnotes.xml", end),
+    ]);
+    let scene = page(&open(&data), 0);
+    let content = scene.glyphs.iter().map(|g| &*g.text).collect::<String>();
+    assert!(
+        content.contains("Body12i") && content.contains("iTail"),
+        "{content}"
+    );
+    assert!(
+        content.ends_with("1Alpha2Beta") && !content.contains("Hidden"),
+        "{content}"
+    );
+    let alpha = scene
+        .glyphs
+        .iter()
+        .find(|g| &*g.text == "A")
+        .unwrap()
+        .bounds;
+    let beta = scene
+        .glyphs
+        .iter()
+        .find(|g| &*g.text == "B" && g.bounds.y > alpha.y)
+        .unwrap()
+        .bounds;
+    assert!(alpha.y > scene.height * 0.6 && beta.y > alpha.bottom());
+}

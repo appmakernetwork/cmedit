@@ -313,6 +313,8 @@ pub struct Model {
     pub sections: Vec<Section>,
     pub stories: HashMap<String, Vec<Block>>,
     pub notes: HashMap<i32, Vec<Block>>,
+    pub note_separator: f32,
+    pub endnotes: Option<usize>,
     pub tab: f32,
     pub even: bool,
     pub totals: bool,

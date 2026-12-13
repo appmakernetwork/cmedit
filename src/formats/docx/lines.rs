@@ -56,6 +56,10 @@ pub struct Slot {
 #[derive(Clone, Default)]
 pub struct Line {
     pub height: f32,
+    /// Extra leading below the final text baseline, and paragraph space
+    /// to restore if this story is followed by another note on this page.
+    pub trailing: f32,
+    pub after: f32,
     pub ops: Vec<Item>,
     pub end: Option<Break>,
     pub header: bool,
@@ -94,7 +98,7 @@ impl Font {
                     _ => 0.,
                 }
     }
-    fn metrics(&self) -> [f32; 3] {
+    pub fn metrics(&self) -> [f32; 3] {
         let m = &self.face.metrics;
         let [a, d, g] = if m.use_typo && m.typo[0] >= 0. && m.typo[1] <= 0. {
             [m.typo[0], -m.typo[1], m.typo[2].max(0.)]
@@ -280,7 +284,7 @@ fn next_tab(p: &ParagraphStyle, x: f32, interval: f32, rest: &[Atom<'_>]) -> (f3
     }
     ((t.x - x - tail).max(0.), t.leader)
 }
-fn measure(p: &Paragraph, atoms: &[Atom<'_>], last: bool, pitch: f32) -> (f32, f32) {
+fn measure(p: &Paragraph, atoms: &[Atom<'_>], last: bool, pitch: f32) -> (f32, f32, f32) {
     let mut metrics =
         if atoms.is_empty() || (last && atoms.iter().all(|a| matches!(a.kind, Unit::Note(_)))) {
             p.mark.metrics()
@@ -320,7 +324,12 @@ fn measure(p: &Paragraph, atoms: &[Atom<'_>], last: bool, pitch: f32) -> (f32, f
     } else {
         h
     };
-    (snap.max(1.), base + (snap - h) * 0.5)
+    let baseline = base + (snap - h) * 0.5;
+    (
+        snap.max(1.),
+        baseline,
+        (snap - baseline - td.max(twip(obj[1]))).max(0.),
+    )
 }
 #[derive(Clone, Copy)]
 pub struct Area<'a> {
@@ -452,7 +461,7 @@ pub fn continuation(
         let (row, tail) = rest.split_at(n);
         let last = tail.is_empty() && !matches!(end, Some(Break::Line | Break::Column));
         let row = &row[..row.len() - usize::from(end.is_some())];
-        let (height, baseline) = measure(p, row, last, area.pitch);
+        let (height, baseline, trailing) = measure(p, row, last, area.pitch);
         let border_gap = |b: Border| if b.width > 0. { b.width + b.space } else { 0. };
         let gap = top - y + if first { border_gap(st.borders[0]) } else { 0. };
         let mut ops = vec![];
@@ -580,6 +589,7 @@ pub fn continuation(
         } else {
             lines.push(Line {
                 height: extent,
+                trailing,
                 ops,
                 end,
                 consumed: n,

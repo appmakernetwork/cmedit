@@ -13,6 +13,7 @@ pub fn story(blocks: &[Block], area: Area<'_>, fuel: &mut usize, cell: bool) -> 
     let mut height = 0.;
     let mut cuts = vec![];
     let mut after = 0f32;
+    let mut trailing = 0.;
     for b in blocks {
         let (rows, before, later) = match b {
             Block::Para(p) => (
@@ -35,6 +36,7 @@ pub fn story(blocks: &[Block], area: Area<'_>, fuel: &mut usize, cell: bool) -> 
                     .map(|it| it.at(Matrix::translate(0., height))),
             );
             height += row.height;
+            trailing = row.trailing;
         }
     }
     if cell {
@@ -44,6 +46,8 @@ pub fn story(blocks: &[Block], area: Area<'_>, fuel: &mut usize, cell: bool) -> 
         ops,
         height,
         cuts,
+        trailing,
+        after,
         ..Line::default()
     })
 }
@@ -230,7 +234,7 @@ pub fn table(t: &Table, area: Area<'_>, fuel: &mut usize) -> Result<Vec<Line>> {
             header: row.header,
             split: !row.cant_split && !row.exact,
             line: row.line,
-            end: None,
+            ..Line::default()
         });
     }
     Ok(rows)

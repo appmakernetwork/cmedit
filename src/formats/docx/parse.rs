@@ -36,10 +36,43 @@ pub fn document(pkg: &Package, resolve: &Resolver<'_>, stop: &dyn Fn() -> bool) 
         stop,
         field: vec![],
         note: None,
+        numbers: Default::default(),
+        note_styles: ["footnotePr", "endnotePr"].map(|name| {
+            let pr = settings.as_ref().and_then(|s| s.child(name));
+            let fmt = pr
+                .map(|p| p.get("numFmt"))
+                .filter(|s| !s.is_empty() && s.len() <= 64)
+                .unwrap_or_else(|| {
+                    if name == "footnotePr" {
+                        "decimal".into()
+                    } else {
+                        "lowerRoman".into()
+                    }
+                });
+            (
+                fmt.into_owned(),
+                pr.and_then(|p| p.num("numStart")).unwrap_or(1).max(0) as usize,
+            )
+        }),
         section_start: 0,
         shapes: 0,
         box_depth: 0,
     };
+    if let Some(family) = settings
+        .as_ref()
+        .and_then(|s| s.child("mathPr"))
+        .map(|s| s.get("mathFont"))
+        && !family.trim().is_empty()
+        && family.len() <= 512
+    {
+        cx.sheet.math_family = style::key(family.trim());
+    }
+    let default_font = cx.sheet.font(cx.sheet.base.run.clone());
+    cx.model.note_separator = default_font
+        .metrics()
+        .into_iter()
+        .map(|m| (m * 20.).round() / 20.)
+        .sum();
     node::body(body, stop, |e| cx.body(&e))?;
     if cx.model.sections.is_empty() || cx.section_start < cx.model.blocks.len() {
         cx.section(None)
@@ -68,10 +101,13 @@ pub fn document(pkg: &Package, resolve: &Resolver<'_>, stop: &dyn Fn() -> bool) 
             cx.model.stories.insert(name.into(), story);
         } else {
             for note in &root.children {
-                let Some(id) = note.int("id").filter(|i| *i > 0) else {
+                let Some(id) = note.int("id").filter(|i| *i >= 0).map(|n| n + 1) else {
                     continue;
                 };
                 let id = if kind == "endnotes" { -id } else { id };
+                if !cx.numbers[usize::from(id < 0)].contains_key(&id) {
+                    continue;
+                }
                 cx.note = Some(id);
                 let mut content = vec![];
                 cx.children(note, &mut content, 0)?;
@@ -87,9 +123,12 @@ pub fn document(pkg: &Package, resolve: &Resolver<'_>, stop: &dyn Fn() -> bool) 
         .filter(|id| **id < 0)
         .copied()
         .collect();
-    endnotes.sort_by_key(|n| -*n);
+    endnotes.sort_by_key(|n| cx.numbers[1].get(n).copied());
     for id in endnotes {
         if let Some(mut blocks) = cx.model.notes.remove(&id) {
+            if !blocks.is_empty() {
+                cx.model.endnotes.get_or_insert(cx.model.blocks.len());
+            }
             cx.model.blocks.append(&mut blocks)
         }
     }
@@ -115,6 +154,8 @@ struct Parser<'a> {
     stop: &'a dyn Fn() -> bool,
     field: Vec<FieldState>,
     note: Option<i32>,
+    numbers: [HashMap<i32, usize>; 2],
+    note_styles: [(String, usize); 2],
     section_start: usize,
     shapes: usize,
     box_depth: usize,
@@ -479,24 +520,33 @@ impl Parser<'_> {
                 }
             }
             (Ns::Word, "footnoteReference" | "endnoteReference" | "footnoteRef" | "endnoteRef") => {
-                if let Some(n) = e.int("id").or(self.note).filter(|i| *i != 0) {
+                // Part IDs are arbitrary. Display numbers follow the order of
+                // first reference, independently for footnotes and endnotes.
+                let end = e.name.starts_with("end");
+                let which = usize::from(end);
+                let id = self.note.or_else(|| {
+                    e.int("id")
+                        .filter(|n| *n >= 0)
+                        .map(|n| if end { -(n + 1) } else { n + 1 })
+                });
+                if let Some(n) = id {
                     let mut f = font.fmt.clone();
                     f.script = 1;
+                    let (kind, start) = &self.note_styles[which];
+                    let map = &mut self.numbers[which];
+                    let next = *start + map.len();
+                    let display = *map.entry(n).or_insert(next);
                     push(
                         p,
-                        Inline::Text(n.abs().to_string().into()),
+                        Inline::Text(number::format(display, kind).into()),
                         &self.sheet.font(f),
                     );
                     if self.note.is_none() {
-                        push(
-                            p,
-                            Inline::Note(if e.name.starts_with("end") { -n } else { n }),
-                            &font,
-                        )
+                        push(p, Inline::Note(n), &font);
                     }
                 }
             }
-            (Ns::Word, "drawing" | "pict" | "object") | (Ns::Math, "oMath") => {
+            (Ns::Word, "drawing" | "pict" | "object") | (Ns::Math, "oMath" | "oMathPara") => {
                 self.shapes += 1;
                 if self.shapes > 4096 {
                     return Err("DOCX object limit");

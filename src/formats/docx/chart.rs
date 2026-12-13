@@ -198,7 +198,7 @@ pub fn render(obj: &mut Object, root: &E<'_>, sheet: &mut Sheet<'_>) -> bool {
         let series = &data[0];
         let sum = series.values.iter().flatten().map(|v| v.abs()).sum::<f32>();
         let center = Point::new(w * 0.5, (top + bottom) * 0.5);
-        let radius = ((bottom - top).min(w - 2. * pad) * 0.5 - 4.).max(1.);
+        let radius = (((bottom - top).min(w - 2. * pad) - 8.) * 0.44).max(1.);
         let inner = if plot.name == "doughnutChart" {
             radius * plot.num("holeSize").unwrap_or(50).clamp(10, 90) as f32 / 100.
         } else {
@@ -225,7 +225,9 @@ pub fn render(obj: &mut Object, root: &E<'_>, sheet: &mut Sheet<'_>) -> bool {
                 .get(&i)
                 .copied()
                 .unwrap_or_else(|| accent(&sheet.theme, i));
-            nodes.push(Node::fill(Path::polygon(&points, true), c));
+            let slice = Path::polygon(&points, true);
+            nodes.push(Node::fill(slice.clone(), c));
+            nodes.push(Node::stroke(slice, WHITE, 0.75));
             if let Some(options) = plot.child("dLbls")
                 && options.flag("showVal") == Some(true)
             {

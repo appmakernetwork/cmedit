@@ -247,6 +247,7 @@ impl Theme {
 pub struct Sheet<'a> {
     pub theme: Theme,
     pub base: ParagraphStyle,
+    pub math_family: Arc<str>,
     default: Arc<str>,
     entries: HashMap<Arc<str>, &'a E<'a>>,
     paragraphs: HashMap<Arc<str>, ParagraphStyle>,
@@ -317,6 +318,7 @@ impl<'a> Sheet<'a> {
             theme,
             entries,
             default,
+            math_family: "Cambria Math".into(),
             base,
             paragraphs: HashMap::new(),
             embedded,

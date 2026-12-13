@@ -227,6 +227,17 @@ impl Face {
         };
         data.get(read(gid)?..read(gid + 1)?)
     }
+    /// Cheap baseline-relative extent in em units. Tall or composite
+    /// glyphs already have their ink bounds in the glyf header.
+    pub fn vertical_bounds(&self, gid: usize) -> Option<(f32, f32)> {
+        let b = self.glyf(gid)?;
+        if u(b, 0)? == 0 {
+            return None;
+        }
+        let top = -(u(b, 8)? as i16 as f32) / self.units;
+        let bottom = u(b, 4)? as i16 as f32 / self.units;
+        (top <= bottom).then_some((top, bottom))
+    }
     /// Font-unit bounds used by the independent glyph checker. Composites
     /// can have rounded headers even when their transformed points differ.
     pub fn outline_bounds(&self, gid: usize) -> Option<(bool, Rect, Rect)> {
