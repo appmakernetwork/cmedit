@@ -2,6 +2,7 @@
 //! final file terminator belongs to the document's file format, not its text.
 mod geometry;
 mod rope;
+use crate::width::break_space;
 pub(crate) use geometry::Query as WrapQuery;
 use rope::Rope;
 use std::borrow::Cow;
@@ -66,7 +67,7 @@ pub fn byte_at(s: &str, col: usize) -> usize {
 }
 
 fn class(c: char) -> u8 {
-    if c.is_whitespace() {
+    if break_space(c) {
         0
     } else if is_word(c) {
         1
@@ -225,7 +226,7 @@ impl Buffer {
         let pre = self.range(Pos::start(p.line), p);
         let mut it = pre.chars().rev().peekable();
         let mut col = p.col;
-        while it.next_if(|c| c.is_whitespace()).is_some() {
+        while it.next_if(|&c| break_space(c)).is_some() {
             col -= 1
         }
         if let Some(&first) = it.peek() {
@@ -246,7 +247,7 @@ impl Buffer {
         while it.next_if(|&c| class(c) == kind).is_some() {
             col += 1
         }
-        col += it.take_while(|c| c.is_whitespace()).count();
+        col += it.take_while(|&c| break_space(c)).count();
         Pos::new(p.line, col)
     }
 

@@ -95,7 +95,7 @@ impl Cache {
             }
             x = next;
             col += 1;
-            if c.is_whitespace() {
+            if width::break_space(c) {
                 space = Some((col, x))
             }
         }
@@ -228,6 +228,21 @@ mod tests {
                 b.replace(p, b.right(p), if i % 2 == 0 { " xxx" } else { "\t" });
             }
         }
+    }
+    #[test]
+    fn separators_match_word_movement_and_cached_wrap() {
+        for c in ['\u{85}', '\u{2028}', '\u{2029}'] {
+            let text = format!("a{c}bca");
+            let b = Buffer::new(&text);
+            let w = width::display(&text, 3, 4);
+            assert_eq!(width::wrap(&text, w, 4), [(0, 3), (3, 5)]);
+            assert_eq!(b.wrapped(0, 4, w, Query::Row(0)).end, 3);
+            assert_eq!(b.word_right(Pos::ZERO).col, 1);
+            assert_eq!(b.word_left(Pos::new(0, 2)).col, 1);
+        }
+        let b = Buffer::new("a\u{a0}bca");
+        assert_eq!(b.word_right(Pos::ZERO).col, 2);
+        assert_eq!(b.wrapped(0, 4, 3, Query::Row(0)).end, 2);
     }
     #[test]
     fn checkpointed_cell_columns_match_linear_scan() {

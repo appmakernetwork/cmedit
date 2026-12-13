@@ -325,7 +325,7 @@ fn draw_text(e: &Editor, l: Layout, s: &mut Screen, cache: &mut Highlight) {
                 && span.start <= base + p.col
             {
                 Style::Rich(span.style)
-            } else if e.config.whitespace && c.is_whitespace() {
+            } else if e.config.whitespace && width::break_space(c) {
                 Style::Marker
             } else {
                 tokens

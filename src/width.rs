@@ -80,7 +80,10 @@ pub fn take_cells(s: &str, width: usize) -> &str {
 }
 
 pub fn suffix(s: &str, width: usize) -> &str {
-    let mut d = 0;
+    // dropCellsEnd charges the first printable mark one cell in the
+    // original string, even after that mark is clipped. Keep the fast
+    // backwards scan for a short suffix of a long path.
+    let mut d = usize::from(s.chars().find(|&c| !invisible(c)).is_some_and(combining));
     for (i, c) in s.char_indices().rev() {
         d += ui_width(1, c);
         if d > width {
@@ -96,8 +99,8 @@ pub fn input_window(s: &str, cur: usize, width: usize) -> (usize, usize) {
         return (0, d);
     }
     let mut off = 0;
-    for c in s.chars().take(cur) {
-        if d < width && !combining(c) {
+    for c in s.chars() {
+        if d <= width.saturating_sub(1) && (off >= cur || !combining(c)) {
             break;
         }
         d = d.saturating_sub(ui_width(1, c));
@@ -124,6 +127,12 @@ pub fn column(s: &str, target: usize, tab: usize) -> usize {
     col
 }
 
+/// Data.Char.isSpace in the reference treats these three separators as
+/// ordinary characters. Share the rule between wrapping and word motion.
+pub(crate) fn break_space(c: char) -> bool {
+    c.is_whitespace() && !matches!(c, '\u{85}' | '\u{2028}' | '\u{2029}')
+}
+
 /// Greedy word wrap with absolute tab stops. Row bounds are character indices.
 pub fn wrap(s: &str, width: usize, tab: usize) -> Vec<(usize, usize)> {
     if s.is_empty() || width == 0 {
@@ -145,7 +154,7 @@ pub fn wrap(s: &str, width: usize, tab: usize) -> Vec<(usize, usize)> {
         }
         x = next;
         i += 1;
-        if c.is_whitespace() {
+        if break_space(c) {
             space = Some((i, x));
         }
     }
@@ -183,6 +192,20 @@ mod tests {
         assert_eq!(suffix("界a\u{301}b", 2), "a\u{301}b");
         assert_eq!(input_window("界abcd", 3, 4), (1, 2));
         assert_eq!(input_window("a\u{301}bc", 4, 3), (2, 2));
+    }
+    #[test]
+    fn reference_range_order_and_clipped_marks() {
+        for c in ['\u{1ab0}', '\u{1dff}', '\u{20dd}', '\u{20ff}'] {
+            assert_eq!(char_width(c), 1);
+            assert!(!combining(c));
+            assert_eq!(display(&format!("x{c}"), 2, 4), 2);
+        }
+        assert_eq!(suffix("\u{301}xy", 2), "y");
+        assert_eq!(suffix("\u{200b}\u{301}xy", 1), "");
+        assert_eq!(suffix("a\u{301}xy", 2), "xy");
+        assert_eq!(input_window("汉字汉字", 4, 6), (2, 4));
+        assert_eq!(input_window("汉字汉字", 2, 10), (0, 4));
+        assert_eq!(input_window("a\u{301}b", 2, 0), (2, 0));
     }
     #[test]
     fn wrapping() {
