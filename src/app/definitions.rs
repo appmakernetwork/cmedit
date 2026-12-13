@@ -98,6 +98,7 @@ pub(super) fn start(e: &Editor, name: String, root: PathBuf, worker: &mut Worker
 pub(super) fn current(e: &Editor, path: &Path, version: Version) -> bool {
     let open = e.docs.iter().find(|d| d.path.as_deref() == Some(path));
     match version {
+        Version::Document(..) => false,
         Version::Open(id, revision) => open.is_some_and(|d| d.id == id && d.revision == revision),
         Version::Disk(stamp) => {
             open.is_none() && crate::file::stamp(path).ok().flatten() == Some(stamp)

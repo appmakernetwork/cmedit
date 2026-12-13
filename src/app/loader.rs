@@ -14,6 +14,7 @@ use std::{
 pub(super) enum Target {
     File(usize),
     Match(Pos, usize),
+    Document(crate::search_panel::documents::Destination),
     Problem(Pos),
     Revert(u64),
     Pipe,
@@ -62,12 +63,13 @@ fn arrived(e: &mut Editor, path: &Path, target: Target) {
     // A directory argument also opens the explorer. A later graphics
     // reply must not displace a file explicitly requested alongside it.
     e.explorer.offer = None;
-    if !matches!(target, Target::File(0)) {
+    if !matches!(target, Target::File(0) | Target::Document(_)) {
         e.doc_mut().show_source()
     }
     match target {
         Target::File(0) | Target::Revert(_) | Target::Pipe => return,
         Target::File(n) => e.doc_mut().goto_text(Pos::start(n - 1)),
+        Target::Document(hit) => e.document_match(hit),
         Target::Match(pos, len) => {
             let d = e.doc_mut();
             d.goto_text(pos);

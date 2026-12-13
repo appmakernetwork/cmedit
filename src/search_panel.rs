@@ -1,5 +1,6 @@
 //! Search request snapshots, globs, result selection, and matching. A panel
 //! may be hidden while a generation is still filling its bounded results.
+pub mod documents;
 use crate::{
     buffer::{Buffer, Pos},
     dialog::Field,
@@ -18,6 +19,7 @@ pub struct Query {
     pub case: bool,
     pub word: bool,
     pub regex: bool,
+    pub docs: bool,
 }
 impl Query {
     pub fn compile(&self) -> Result<Matcher, &'static str> {
@@ -157,10 +159,12 @@ impl Matcher {
 pub enum Version {
     Open(u64, u64),
     Disk(Stamp),
+    Document(crate::formats::Kind, Option<Stamp>),
 }
 
 #[derive(Debug)]
 pub struct Hit {
+    pub unit: Option<documents::Unit>,
     pub pos: Pos,
     pub len: usize,
     pub count: usize,
@@ -190,6 +194,7 @@ pub struct Panel {
     pub case: bool,
     pub word: bool,
     pub regex: bool,
+    pub docs: bool,
     pub fields: [Field; 4],
     pub focus: usize,
     pub files: Vec<ResultFile>,
@@ -204,7 +209,104 @@ pub struct Panel {
     pub note: String,
 }
 
+pub fn skip_note(n: usize) -> String {
+    match n {
+        0 => String::new(),
+        1 => " (1 document skipped)".into(),
+        _ => format!(" ({n} documents skipped)"),
+    }
+}
+
+impl ResultFile {
+    pub(crate) fn new(path: PathBuf, version: Version) -> Self {
+        Self {
+            path,
+            version,
+            hits: vec![],
+            collapsed: false,
+            count: 0,
+        }
+    }
+    pub fn replaceable(&self) -> bool {
+        !matches!(self.version, Version::Document(..)) && !documents::extension(&self.path)
+    }
+}
+
+pub struct Control {
+    pub left: usize,
+    pub text: &'static str,
+    pub hotkey: char,
+    pub active: bool,
+}
+
 impl Panel {
+    // Right-align complete controls, sharing all coordinates with the mouse.
+    // On narrow terminals preserve room for typing and prefer the Doc toggle.
+    pub fn controls(&self, width: usize) -> impl Iterator<Item = Control> + use<> {
+        let mut end = width.saturating_sub(1);
+        [
+            ("[⇅R]", 'h', self.replace),
+            ("[Doc]", 'd', self.docs),
+            ("[.*]", 'x', self.regex),
+            ("[W]", 'w', self.word),
+            ("[Aa]", 'c', self.case),
+        ]
+        .into_iter()
+        .filter_map(move |(text, hotkey, active)| {
+            if hotkey == 'h' && width < 25 {
+                return None;
+            }
+            let left = end.checked_sub(crate::width::cells(text))?;
+            if left < 14 {
+                return None;
+            }
+            end = left - 1;
+            Some(Control {
+                left,
+                text,
+                hotkey,
+                active,
+            })
+        })
+    }
+    pub fn field_width(&self, width: usize, index: usize) -> usize {
+        match index {
+            0 => self
+                .controls(width)
+                .last()
+                .map_or(width.saturating_sub(11), |ctrl| ctrl.left - 10),
+            1 if width > 25 => width - 25,
+            _ => width.saturating_sub(11),
+        }
+    }
+    pub fn field_position(&self, width: usize, index: usize, x: usize) -> usize {
+        let f = &self.fields[index];
+        let w = self.field_width(width, index);
+        let (off, _) = crate::width::input_window(&f.text, f.cursor, w);
+        let mut n = 0;
+        let count = f
+            .text
+            .chars()
+            .skip(off)
+            .take_while(|&c| {
+                n += crate::width::ui_width(n, c);
+                n <= x
+            })
+            .count();
+        off + count
+    }
+
+    pub fn replaceable_files(&self, which: Option<usize>) -> impl Iterator<Item = &ResultFile> {
+        self.files
+            .iter()
+            .enumerate()
+            .filter(move |(i, f)| which.is_none_or(|v| *i == v) && f.replaceable())
+            .map(|(_, f)| f)
+    }
+    pub fn skipped_documents(&self) -> usize {
+        self.files.iter().filter(|f| !f.replaceable()).count()
+    }
+
     pub fn query(&self, root: &Path) -> Query {
         Query {
             root: root.into(),
@@ -214,6 +316,7 @@ impl Panel {
             case: self.case,
             word: self.word,
             regex: self.regex,
+            docs: self.docs,
         }
     }
     pub fn fresh(&self, root: &Path) -> bool {

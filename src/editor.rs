@@ -91,6 +91,7 @@ pub enum Effect {
     QuitConfirmed,
     Terminal(crate::terminal::Request),
     Jump(PathBuf, crate::buffer::Pos, usize),
+    DocumentMatch(PathBuf, crate::search_panel::documents::Destination),
     Search(crate::search_panel::Query),
     Stage(Option<usize>),
 }

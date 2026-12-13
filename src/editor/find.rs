@@ -3,6 +3,7 @@ use crate::{
     buffer::Buffer,
     dialog::{Dialog, Kind},
     document::Edit,
+    formats::Reader,
     search::{COUNT_CAP, LIVE_LIMIT, Pattern},
 };
 use std::collections::VecDeque;
@@ -26,6 +27,63 @@ fn remember(history: &mut VecDeque<String>, s: &str) {
     history.retain(|x| x != s);
     history.truncate(49);
     history.push_front(s.into());
+}
+
+fn readable(r: &Reader) -> bool {
+    !r.show_listing && !r.kind.sheet() && r.kind != crate::formats::Kind::Zip
+}
+
+fn countable(reader: &Reader) -> bool {
+    reader.parts.iter().map(|p| p.body.chars()).sum::<usize>() <= LIVE_LIMIT
+}
+
+struct ReaderHit {
+    part: usize,
+    start: usize,
+    ordinal: Option<(usize, usize)>,
+}
+
+/// Section boundaries break a match. Keep only the first (last when
+/// searching backwards) candidate on each side of the starting position.
+fn reader_match(
+    reader: &Reader,
+    pat: &Pattern,
+    from: crate::buffer::Pos,
+    backward: bool,
+    inclusive: bool,
+) -> Option<ReaderHit> {
+    let at = (reader.current, reader.body().offset(from));
+    let countable = countable(reader);
+    let mut count = 0;
+    let (mut preferred, mut wrapped) = (None, None);
+    'parts: for (i, section) in reader.parts.iter().enumerate() {
+        for start in pat.indices(section.body.stream(), true) {
+            count += 1;
+            let after = if backward {
+                (i, start) < at
+            } else if inclusive {
+                (i, start) >= at
+            } else {
+                (i, start) > at
+            };
+            let slot = if after { &mut preferred } else { &mut wrapped };
+            if backward || slot.is_none() {
+                *slot = Some((i, start, count))
+            }
+            if (!countable || count > COUNT_CAP)
+                && preferred.is_some()
+                && (!backward || (i, start) >= at)
+            {
+                break 'parts;
+            }
+        }
+    }
+    let (part, start, ordinal) = preferred.or(wrapped)?;
+    Some(ReaderHit {
+        part,
+        start,
+        ordinal: (countable && count <= COUNT_CAP).then_some((ordinal, count)),
+    })
 }
 
 impl Editor {
@@ -83,16 +141,31 @@ impl Editor {
                     _ => format!("{count} matching cells"),
                 }
             }
-        } else if single_line && buf.chars() <= LIVE_LIMIT {
-            let n = pattern
-                .indices(buf.stream(), false)
-                .take(COUNT_CAP + 1)
-                .count();
-            d.note = match n {
-                0 => "No matches".into(),
-                1 => "1 match".into(),
-                n if n > COUNT_CAP => format!("{COUNT_CAP}+ matches"),
-                _ => format!("{n} matches"),
+        } else if single_line {
+            let n = if let Some(reader) = doc.reader.as_ref().filter(|r| readable(r)) {
+                countable(reader).then(|| {
+                    reader
+                        .parts
+                        .iter()
+                        .flat_map(|p| pattern.indices(p.body.stream(), true))
+                        .take(COUNT_CAP + 1)
+                        .count()
+                })
+            } else {
+                (buf.chars() <= LIVE_LIMIT).then(|| {
+                    pattern
+                        .indices(buf.stream(), false)
+                        .take(COUNT_CAP + 1)
+                        .count()
+                })
+            };
+            if let Some(n) = n {
+                d.note = match n {
+                    0 => "No matches".into(),
+                    1 => "1 match".into(),
+                    n if n > COUNT_CAP => format!("{COUNT_CAP}+ matches"),
+                    _ => format!("{n} matches"),
+                }
             }
         }
         d.live_find = single_line.then_some(pattern);
@@ -180,6 +253,34 @@ impl Editor {
         }
         let pat = Pattern::new(&self.search.term, self.search.case, self.search.word);
         let v = self.layout().view;
+        if let Some(reader) = self.doc().reader.as_ref().filter(|r| readable(r)) {
+            let d = self.doc();
+            let from = if backward {
+                d.selection().map_or(d.cursor, |(a, _)| a)
+            } else {
+                d.cursor
+            };
+            let Some(ReaderHit {
+                part,
+                start,
+                ordinal,
+            }) = reader_match(reader, &pat, from, backward, inclusive)
+            else {
+                self.status = format!("Not found: {}", self.search.term.replace('\n', "↵"));
+                return;
+            };
+            let end = start + self.search.term.chars().count();
+            if part != reader.current {
+                self.push_navigation();
+                self.doc_mut().set_part(part);
+            }
+            let d = self.doc_mut();
+            d.select(d.buffer.pos(start), d.buffer.pos(end));
+            d.update_desired(v);
+            self.status = ordinal.map_or_else(String::new, |(i, n)| format!("Match {i} of {n}"));
+            self.ensure_visible();
+            return;
+        }
         let d = self.doc_mut();
         if let Some(table) = d.table.as_mut() {
             if table.find(&d.buffer, &pat, backward, inclusive) {

@@ -74,6 +74,14 @@ pub fn open(path: &Path, readonly: bool) -> io::Result<Document> {
     open_text(path, readonly, None)
 }
 pub(crate) struct Checked<'a, R>(pub R, pub Option<&'a crate::jobs::Cancellation>);
+impl<R: io::Seek> io::Seek for Checked<'_, R> {
+    fn seek(&mut self, pos: io::SeekFrom) -> io::Result<u64> {
+        if self.1.is_some_and(crate::jobs::Cancellation::stopped) {
+            return Err(io::Error::other("Opening cancelled"));
+        }
+        self.0.seek(pos)
+    }
+}
 impl<R: Read> Read for Checked<'_, R> {
     fn read(&mut self, data: &mut [u8]) -> io::Result<usize> {
         if self.1.is_some_and(crate::jobs::Cancellation::stopped) {
@@ -344,25 +352,7 @@ pub(crate) fn open_checked(
             Err(err) => return Err(io::Error::other(err)),
         }
     }
-    let reader = if signature.starts_with(b"PK\x03\x04") || signature.starts_with(b"PK\x05\x06") {
-        Some(crate::formats::office::open(input).map_err(io::Error::other)?)
-    } else if signature.windows(5).any(|s| s == b"%PDF-") {
-        let mut bytes = vec![];
-        if m.len() > crate::formats::pdf::MAX_FILE as u64 {
-            return Err(io::Error::other("PDF exceeds 128 MiB"));
-        }
-        Checked(input, stop)
-            .take(crate::formats::pdf::MAX_FILE as u64 + 1)
-            .read_to_end(&mut bytes)?;
-        Some(
-            crate::formats::pdf::read_owned(bytes, &|| {
-                stop.is_some_and(crate::jobs::Cancellation::stopped)
-            })
-            .map_err(io::Error::other)?,
-        )
-    } else {
-        None
-    };
+    let reader = container_reader(input, signature, m.len(), stop)?;
     if let Some(reader) = reader {
         let mut d = Document::reader(reader);
         d.path = Some(path);
@@ -377,6 +367,67 @@ pub(crate) fn open_checked(
         let _ = d.show_rtf();
     }
     Ok(d)
+}
+
+fn container_reader(
+    input: File,
+    signature: &[u8],
+    size: u64,
+    stop: Option<&crate::jobs::Cancellation>,
+) -> io::Result<Option<crate::formats::Reader>> {
+    Ok(
+        if signature.starts_with(b"PK\x03\x04") || signature.starts_with(b"PK\x05\x06") {
+            Some(crate::formats::office::open(Checked(input, stop)).map_err(io::Error::other)?)
+        } else if signature.windows(5).any(|s| s == b"%PDF-") {
+            let mut bytes = vec![];
+            if size > crate::formats::pdf::MAX_FILE as u64 {
+                return Err(io::Error::other("PDF exceeds 128 MiB"));
+            }
+            Checked(input, stop)
+                .take(crate::formats::pdf::MAX_FILE as u64 + 1)
+                .read_to_end(&mut bytes)?;
+            Some(
+                crate::formats::pdf::read_owned(bytes, &|| {
+                    stop.is_some_and(crate::jobs::Cancellation::stopped)
+                })
+                .map_err(io::Error::other)?,
+            )
+        } else {
+            None
+        },
+    )
+}
+
+/// The workspace walker needs only the readable sections. Use exactly the
+/// file opener's container parser, without loading a first-sheet table,
+/// restoring a bookmark or treating a damaged archive listing as text.
+pub(crate) fn search_reader(
+    path: &Path,
+    limit: u64,
+    stop: &crate::jobs::Cancellation,
+) -> Option<(crate::formats::Reader, Stamp)> {
+    use std::io::Seek;
+    let metadata = path.symlink_metadata().ok()?;
+    if !metadata.is_file() || metadata.len() > limit || stop.stopped() {
+        return None;
+    }
+    let stamp = stamp_of(&metadata).ok()?;
+    let mut input = File::open(path).ok()?;
+    let mut head = [0; 1024];
+    let n = input.read(&mut head).ok()?;
+    let signature = &head[..n];
+    input.rewind().ok()?;
+    let reader = if signature.starts_with(b"{\\rtf") {
+        let mut d = open_text(path, true, Some(stop)).ok()?;
+        if !d.is_rtf() || d.stamp != Some(stamp) || stop.stopped() {
+            return None;
+        }
+        d.show_rtf().ok()?;
+        d.reader?
+    } else {
+        container_reader(input, signature, stamp.len, Some(stop)).ok()??
+    };
+    (reader.kind != crate::formats::Kind::Zip && !stop.stopped()).then_some((reader, stamp))
 }
 
 /// A process substitution is not a file that can be reopened. Never save a

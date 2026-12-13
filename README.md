@@ -121,10 +121,17 @@ from copying within the editor's filesystem.
 **Search.** Local find supports multiline text, case sensitivity, whole
 words and input history. In workspace search, Tab moves through the fields.
 Alt+C toggles case matching, Alt+W whole words and Alt+X regular expressions.
-Enter runs the search or opens a highlighted result. Alt+R in the replacement
-panel stages changes. Review the changed buffers, then use Save or Save All.
-The scan reads open-buffer snapshots and skips large disk files, hidden
-directories, build output and directory symlinks. F12 uses declaration
+Enter runs the search or opens a highlighted result. **Alt+D** or **[Doc]**
+adds PDF, DOCX, RTF, ODT, XLSX, ODS and EPUB up to 64 MiB. Open a hit to
+select the text on its page, in its chapter or in its paragraph. A workbook
+hit selects the matching cell on the right sheet. In readers, F3 and
+Shift+F3 search across pages and chapters. F7 returns to the result list.
+
+In the replacement panel Ctrl+Enter stages one selected file. Alt+R
+stages all eligible text files and reports skipped documents. Review
+the changed buffers, then use Save or Save All. The scan reads open-buffer
+snapshots and skips large disk files, hidden directories, build output and
+directory symlinks. F12 uses declaration
 patterns for Python, JavaScript/TypeScript, SQL, Haskell, shell, Ruby, Go,
 PHP and Rust.
 

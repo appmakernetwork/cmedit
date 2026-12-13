@@ -168,6 +168,88 @@ impl Record {
     }
 }
 
+// The table and the document walker must agree on quoted fields and
+// record boundaries. A search drops the index for each completed row.
+fn records(
+    buf: &Buffer,
+    sep: char,
+    stop: impl Fn() -> bool,
+    mut visit: impl FnMut(usize, &str, Record) -> bool,
+) -> Result<()> {
+    let mut i = 0;
+    let mut row = 0;
+    let mut cells = 0;
+    while i < buf.lines() {
+        if row >= MAX_ROWS {
+            return Err("Too many records for table view");
+        }
+        let first = i;
+        let mut open = false;
+        let mut bytes = 0;
+        loop {
+            if i.is_multiple_of(512) && stop() {
+                return Err("Table indexing cancelled");
+            }
+            if buf.len(i) > MAX_RECORD {
+                return Err("Record exceeds 16 MiB table limit");
+            }
+            let s = buf.line(i);
+            bytes += s.len();
+            if bytes > MAX_RECORD {
+                return Err("Record exceeds 16 MiB table limit");
+            }
+            if s.contains('"') {
+                let mut start = !open;
+                let mut chars = s.bytes().peekable();
+                while let Some(c) = chars.next() {
+                    if c == b'"' && (start || open) {
+                        if open && chars.next_if_eq(&b'"').is_some() {
+                            continue;
+                        }
+                        open = !open;
+                    }
+                    start = c == sep as u8 && !open;
+                }
+            }
+            i += 1;
+            if !open || i == buf.lines() {
+                break;
+            }
+        }
+        let s = buf.range(Pos::start(first), buf.eol(i - 1));
+        let record = Record::parse(&s, sep, i - first)?;
+        cells += record.fields.len();
+        if cells > MAX_CELLS {
+            return Err("Too many cells for table view");
+        }
+        if !visit(row, &s, record) {
+            break;
+        }
+        row += 1;
+    }
+    Ok(())
+}
+
+pub(crate) fn visit_cells(
+    buf: &Buffer,
+    stop: impl Fn() -> bool,
+    mut visit: impl FnMut(Cell, &str) -> bool,
+) -> Result<()> {
+    records(buf, ',', &stop, |row, s, record| {
+        for col in 0..record.fields.len() {
+            let (a, b) = record.bounds(col);
+            if a == b {
+                continue;
+            }
+            let value = unquote(&s[a..b]);
+            if !value.is_empty() && !visit(Cell::new(row, col), &value) {
+                return false;
+            }
+        }
+        !stop()
+    })
+}
+
 #[derive(Debug)]
 pub struct Editing {
     pub field: Field,
@@ -219,57 +301,16 @@ impl Table {
             counts: vec![],
             cells: 0,
         };
-        let mut i = 0;
-        while i < buf.lines() {
-            if t.records.len() >= MAX_ROWS {
-                return Err("Too many records for table view");
-            }
-            let first = i;
-            let mut open = false;
-            let mut bytes = 0;
-            loop {
-                if i.is_multiple_of(512) && stop() {
-                    return Err("Table indexing cancelled");
-                }
-                if buf.len(i) > MAX_RECORD {
-                    return Err("Record exceeds 16 MiB table limit");
-                }
-                let s = buf.line(i);
-                bytes += s.len();
-                if bytes > MAX_RECORD {
-                    return Err("Record exceeds 16 MiB table limit");
-                }
-                if s.contains('"') {
-                    let mut start = !open;
-                    let mut chars = s.bytes().peekable();
-                    while let Some(c) = chars.next() {
-                        if c == b'"' && (start || open) {
-                            if open && chars.next_if_eq(&b'"').is_some() {
-                                continue;
-                            }
-                            open = !open;
-                        }
-                        start = c == sep as u8 && !open;
-                    }
-                }
-                i += 1;
-                if !open || i == buf.lines() {
-                    break;
-                }
-            }
-            let s = buf.range(Pos::start(first), buf.eol(i - 1));
-            let record = Record::parse(&s, sep, i - first)?;
+        records(buf, sep, stop, |_, _, record| {
             t.cells += record.fields.len();
-            if t.cells > MAX_CELLS {
-                return Err("Too many cells for table view");
-            }
             t.counts
                 .resize(t.counts.len().max(record.fields.len()), [0; 33]);
             for (col, hist) in t.counts.iter_mut().enumerate().take(record.fields.len()) {
                 hist[record.width(col)] += 1
             }
             t.records.push(record);
-        }
+            true
+        })?;
         t.widths = t
             .counts
             .iter()

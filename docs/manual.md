@@ -147,6 +147,9 @@ F11 visits the next result. Shift+F11 goes to the previous one.
     Alt+C            Match case
     Alt+W            Match whole words
     Alt+X            Use regular expressions
+    Alt+D            Search inside documents
+    Alt+H            Show or hide the replacement field
+    Ctrl+Enter       Stage replacements in the selected text file
     Alt+R            Stage replacements in the replacement panel
 
 The scan works line by line. File patterns restrict where it looks.
@@ -155,7 +158,17 @@ It skips binary files, large files on disk and selected directories such
 as build output. It has limits on traversal, matches and staged files.
 Check the result counts and warnings before assuming a search is complete.
 
-A workspace replacement prepares edits in buffers. Review the changed
+Alt+D or the [Doc] button includes PDF, DOCX, RTF, ODT, EPUB, XLSX
+and ODS files up to 64 MiB. These readers take extra time, so the option
+starts off. Page, chapter, paragraph and cell labels identify each hit.
+Press Enter on a hit to select the text in reading view or move to the
+matching cell on its sheet. F3 and Shift+F3 continue a literal search
+across pages and chapters. A spreadsheet cell is searched separately,
+even if it contains a line break. Search never joins two cells together.
+
+Workspace replacement skips these documents and reports how many were
+left alone. It asks before staging more than ten text files and accepts at
+most fifty at once. A workspace replacement prepares edits in buffers. Review the changed
 documents and save when satisfied. If a file changed during the search,
 search again before trying the replacement.
 

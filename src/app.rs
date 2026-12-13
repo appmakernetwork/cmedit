@@ -227,6 +227,9 @@ pub fn apply(e: &mut Editor, effects: Vec<Effect>, jobs: &mut Jobs) -> bool {
             }
             Effect::Search(q) => search::start(e, q, &mut jobs.search),
             Effect::Stage(which) => search::replace(e, which, &mut jobs.search),
+            Effect::DocumentMatch(path, hit) => {
+                jobs.loader.open(e, path, Destination::Document(hit))
+            }
             Effect::Jump(path, pos, len) => jobs.loader.open(e, path, Destination::Match(pos, len)),
             Effect::CancelLoad => jobs.loader.cancel(e),
             Effect::Recover(i) => jobs.journals.resolve(e, i),

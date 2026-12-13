@@ -1,7 +1,7 @@
 use super::{Screen, Style};
 use crate::{
     editor::{Editor, Layout},
-    search_panel::Row,
+    search_panel::{Row, Version},
     width,
 };
 
@@ -25,13 +25,7 @@ pub fn draw(e: &Editor, l: Layout, s: &mut Screen) {
         let f = &p.fields[i];
         let label = ["Find", "Replace", "Files", "Excl"][i];
         s.string(y, x + 1, label, Style::Type);
-        let fw = w.saturating_sub(if i == 0 {
-            28
-        } else if i == 1 {
-            25
-        } else {
-            11
-        });
+        let fw = p.field_width(w, i);
         let focused = p.focus == i && p.selected.is_none();
         let style = if focused { Style::Input } else { Style::Text };
         s.fill(y, x + 9, fw, ' ', style);
@@ -60,16 +54,17 @@ pub fn draw(e: &Editor, l: Layout, s: &mut Screen) {
         if focused && fw > 0 {
             s.cursor = Some((y, x + 9 + cx))
         }
-        if i == 0 && w > 30 {
-            for (n, (title, active)) in [("[Aa]", p.case), ("[W]", p.word), ("[.*]", p.regex)]
-                .into_iter()
-                .enumerate()
-            {
+        if i == 0 {
+            for control in p.controls(w) {
                 s.string(
                     y,
-                    l.cols - 16 + n * 5,
-                    title,
-                    if active { Style::Focus } else { Style::Gutter },
+                    x + control.left,
+                    control.text,
+                    if control.active {
+                        Style::Focus
+                    } else {
+                        Style::Gutter
+                    },
                 )
             }
         }
@@ -96,10 +91,15 @@ pub fn draw(e: &Editor, l: Layout, s: &mut Screen) {
             Row::File(i) => {
                 let f = &p.files[i];
                 let path = f.path.strip_prefix(&e.root).unwrap_or(&f.path);
+                let type_label = match f.version {
+                    Version::Document(kind, _) => format!(" [{}]", kind.name()),
+                    _ => String::new(),
+                };
                 let name = format!(
-                    " {} {}",
+                    " {} {}{}",
                     if f.collapsed { '▸' } else { '▾' },
-                    path.display()
+                    path.display(),
+                    type_label
                 );
                 let style = if selected { Style::Focus } else { Style::Type };
                 s.clip(y, x, w.saturating_sub(8), &name, style);
@@ -117,14 +117,20 @@ pub fn draw(e: &Editor, l: Layout, s: &mut Screen) {
             Row::Line(i, k) => {
                 let hit = &p.files[i].hits[k];
                 let style = if selected { Style::Focus } else { Style::Text };
-                s.string(y, x, &format!("{:>5}", hit.pos.line + 1), Style::Gutter);
-                s.clip(y, x + 10, w.saturating_sub(10), &hit.snippet, style);
+                let label = match (p.files[i].version, hit.unit) {
+                    (Version::Document(kind, _), Some(unit)) => unit.label(kind, hit.pos.line),
+                    _ => (hit.pos.line + 1).to_string(),
+                };
+                let field = crate::width::cells(&label).max(5);
+                s.string(y, x, &format!("{label:>field$}"), Style::Gutter);
+                let margin = (field + 2).max(10);
+                s.clip(y, x + margin, w.saturating_sub(margin), &hit.snippet, style);
                 let start = hit.pos.col - hit.offset;
                 let a = crate::buffer::byte_at(&hit.snippet, start);
                 let b = crate::buffer::byte_at(&hit.snippet, start + hit.len);
                 s.string(
                     y,
-                    x + 10 + width::cells(&hit.snippet[..a]),
+                    x + margin + width::cells(&hit.snippet[..a]),
                     &hit.snippet[a..b],
                     Style::Bracket,
                 )
@@ -132,7 +138,7 @@ pub fn draw(e: &Editor, l: Layout, s: &mut Screen) {
         }
     }
     let status = if p.note.is_empty() {
-        " Enter Search   Alt+C Case   Alt+W Word   Alt+X Regex   F11 Next   Esc Close"
+        " Enter Search   Alt+C Case   Alt+W Word   Alt+X Regex   Alt+D Docs   F11 Next   Esc Close"
     } else {
         &p.note
     };

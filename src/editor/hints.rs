@@ -139,11 +139,10 @@ fn items(e: &Editor) -> Vec<Hint> {
         let mut items = vec![
             key("Enter", "Search/Open", Enter),
             key("Tab", "Field", Tab),
-            inert("↑↓", "Move"),
-            inert("←→", "Fold"),
             key("A+C", "Case", Alt('c')),
             key("A+W", "Word", Alt('w')),
             key("A+X", "Regex", Alt('x')),
+            key("A+D", "Docs", Alt('d')),
             key("A+H", "Replace", Alt('h')),
             key("Esc", "Editor", Esc),
         ];
@@ -153,6 +152,7 @@ fn items(e: &Editor) -> Vec<Hint> {
                 key("^↵", "ReplaceFile", Key::ModEnter),
             ]);
         }
+        items.extend([inert("↑↓", "Move"), inert("←→", "Fold")]);
         return items;
     }
     let mut items = Vec::new();

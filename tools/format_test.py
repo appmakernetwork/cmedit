@@ -25,6 +25,151 @@ class Formats(unittest.TestCase):
         p=subprocess.run([BINARY,"--convert",*args,str(path)],capture_output=True,check=True)
         return p.stdout.decode()
 
+    def workspace_docs(self):
+        self.archive("paper.DOCX",{"word/document.xml":
+            "<w:body><w:p><w:t>intro</w:t></w:p><w:p><w:t>flint in word</w:t></w:p></w:body>"})
+        self.archive("letter.odt",{"mimetype":"application/vnd.oasis.opendocument.text",
+            "content.xml":"<body><text:p>heading</text:p><text:p>flint in odt</text:p></body>"})
+        self.archive("grid.ods",{"mimetype":"application/vnd.oasis.opendocument.spreadsheet",
+            "content.xml":"<table><table-row><table-cell value='1'/><table-cell><p>flint in ods</p></table-cell></table-row></table>"})
+        self.archive("book.xlsx",{
+            "xl/workbook.xml":'<sheets><sheet name="First"/><sheet name="Second"/></sheets>',
+            "xl/worksheets/sheet1.xml":'<row><c><v>across</v></c><c><v>columns</v></c></row>',
+            "xl/worksheets/sheet2.xml":'<row><c><v>several\nlines</v></c></row>'
+                '<row><c r="C2"><v>flint in xlsx</v></c></row>'})
+        self.archive("novel.epub",{
+            "META-INF/container.xml":'<rootfile full-path="OEBPS/book.opf"/>',
+            "OEBPS/book.opf":'<item id="one" href="one.xhtml"/><item id="two" href="two.xhtml"/>'
+                              '<itemref idref="one"/><itemref idref="two"/>',
+            "OEBPS/one.xhtml":"<body><p>first chapter</p></body>",
+            "OEBPS/two.xhtml":"<body><p>second chapter</p><p>flint in epub</p></body>"})
+        (self.home/"note.rtf").write_text(r"{\rtf1\ansi Intro\par flint in rtf}")
+        def stream(n,text):
+            body=zlib.compress(f"BT ({text}) Tj ET".encode())
+            return (f"{n} 0 obj <</Length {len(body)} /Filter/FlateDecode>>stream\n".encode()
+                    +body+b"\nendstream endobj\n")
+        # Pad to exercise the background loader, without enlarging the content streams.
+        (self.home/"pages.pdf").write_bytes(
+            b"%PDF-1.5\n1 0 obj <</Type/Catalog/Pages 2 0 R>> endobj\n"
+            b"2 0 obj <</Type/Pages/Kids [3 0 R 4 0 R] /Count 2>> endobj\n"
+            b"3 0 obj <</Type/Page/Contents 5 0 R>> endobj\n"
+            b"4 0 obj <</Type/Page/Contents 6 0 R>> endobj\n"
+            +stream(5,"other page")+stream(6,"flint in pdf")+b"\n% padding"*8200+b"\n%%EOF")
+        self.archive("bad.docx",{"flint.txt":"flint in archive listing"})
+        (self.home/"broken.pdf").write_text("plain flint text is not a PDF")
+        return {p:p.read_bytes() for p in self.home.iterdir() if p.is_file()}
+
+    def test_workspace_document_navigation_and_replace(self):
+        docs=self.workspace_docs()
+        text=self.home/"base.txt"
+        text.write_text("flint in editable\n")
+        s=Session(str(self.home),[text.name])
+        self.addCleanup(s.close)
+        def expect(value):
+            self.assertTrue(s.wait_screen(value,4),f"{value!r} missing\n{s.screen.text()}")
+        def click(value):
+            lines=s.screen.text().split("\n")
+            x,y=next((line.index(value)+1,i+1) for i,line in enumerate(lines) if value in line)
+            s.send(f"\x1b[<0;{x};{y}M\x1b[<0;{x};{y}m".encode())
+        expect("flint in editable")
+        s.send(b"\x1bOSflint\r")
+        expect("1 result in 1 file")
+        click("[Doc]")
+        expect("8 results in 8 files")
+        for snippet,address,arrival in [
+            ("flint in xlsx","C2","Sheet 2 · C2"),
+            ("flint in epub","ch.2","EPUB · ch.2"),
+            ("flint in pdf","p.2","PDF · p.2"),
+            ("flint in odt","¶2","ODT · ¶2"),
+            ("flint in ods","B1","Sheet 1 · B1"),
+            ("flint in word","¶2","DOCX · ¶2"),
+            ("flint in rtf","¶2","RTF · ¶2"),
+        ]:
+            hit=next(line for line in s.screen.text().split("\n") if snippet in line)
+            self.assertIn(address,hit)
+            click(snippet)
+            expect(arrival)
+            expect(snippet)
+            s.send(b"\x1b[18~")
+            expect("8 results in 8 files")
+        # Repeat with every reader open on a non-default unit.
+        click("[Doc]")
+        expect("1 result in 1 file")
+        s.send(b"\x1bd")
+        expect("8 results in 8 files")
+        click("[⇅R]")
+        expect("[Replace All]")
+        s.send(b"\tgranite")
+        click("[Replace All]")
+        expect("7 documents skipped")
+        self.assertEqual(text.read_text(),"flint in editable\n")
+        s.send(b"\x1b1")
+        expect("granite in editable")
+        s.send(b"\x13")
+        expect("Saved")
+        s.send(b"\x11")
+        self.assertTrue(s.wait_exit(3),s.screen.text())
+        self.assertEqual(text.read_text(),"granite in editable\n")
+        for path,contents in docs.items():
+            self.assertEqual(path.read_bytes(),contents,path.name)
+
+    def test_workspace_cell_boundaries_and_document_only_replace(self):
+        docs=self.workspace_docs()
+        s=Session(str(self.home),[])
+        self.addCleanup(s.close)
+        def expect(value):
+            self.assertTrue(s.wait_screen(value,4),f"{value!r} missing\n{s.screen.text()}")
+        expect("Quit")
+        s.send(b"\x1bOSacross columns\x1bd")
+        expect("0 results in 0 files")
+        s.send(b"\x1bOSseveral lines\r")
+        expect("1 result in 1 file")
+        expect("A1")
+        s.send(b"\x1bh\x1br")
+        expect("Nothing to replace (1 document skipped)")
+        s.send(b"\x1b[B\x1b[13;5u")
+        expect("Cannot replace in a document")
+        s.send(b"\x1b")
+        expect("Quit")
+        s.send(b"\x11")
+        self.assertTrue(s.wait_exit(3),s.screen.text())
+        for path,contents in docs.items():
+            self.assertEqual(path.read_bytes(),contents)
+
+
+    def test_reader_find_and_workspace_jump_cross_chapters(self):
+        self.archive("volume.epub",{
+            "META-INF/container.xml":'<rootfile full-path="book/book.opf"/>',
+            "book/book.opf":'<item id="a" href="a.xhtml"/><item id="b" href="b.xhtml"/>'
+                            '<itemref idref="a"/><itemref idref="b"/>',
+            "book/a.xhtml":"<body><p>first comet</p><p>comet again</p></body>",
+            "book/b.xhtml":"<body><p>last comet</p></body>"})
+        s=Session(str(self.home),["volume.epub"])
+        self.addCleanup(s.close)
+        def expect(value):
+            self.assertTrue(s.wait_screen(value,4),f"{value!r} missing\n{s.screen.text()}")
+        expect("first comet")
+        s.send(b"\x06comet")
+        expect("3 matches")
+        s.send(b"\r")
+        expect("Match 1 of 3")
+        s.send(b"\x1b[1;2R")
+        expect("Match 3 of 3")
+        expect("last comet")
+        s.send(b"\x1bOR")
+        expect("Match 1 of 3")
+        expect("first comet")
+        s.send(b"\x1bOS\x1bd")
+        expect("3 results in 1 file")
+        s.send(b"\x1b[B\x1b[F\r")
+        expect("EPUB · ch.2")
+        expect("last comet")
+        s.send(b"\x1b[1;2R")
+        expect("Match 2 of 3")
+        expect("comet again")
+        s.send(b"\x11")
+        self.assertTrue(s.wait_exit(3))
+
     def test_zip_listing_and_inflate(self):
         paragraphs=[f"Line {i:04}: café &amp; tea" for i in range(2000)]
         doc="<w:document><w:body>"+"".join(f"<w:p><w:r><w:t>{p}</w:t></w:r></w:p>" for p in paragraphs)+"</w:body></w:document>"
