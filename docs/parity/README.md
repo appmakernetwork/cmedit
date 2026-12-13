@@ -54,6 +54,15 @@ are capped at 4,194,304 pixels. A heal, including its boundary, is capped at
 runs at most 64 cycles per channel. The worker checks cancellation during
 mask construction, source selection, smoothing and final blending.
 
+`make pty-picture` also reconstructs the last live Kitty Clone preview
+on an opaque 480×240 image and compares it with the PNG saved after
+release. The [preview](../../src/picture/retouch/live.rs) keeps the
+latest stroke in 32×32 tiles. An aligned Heal shows the sampled texture
+until the solver finishes. A translucent Kitty layer cannot erase opacity
+underneath it, so fully transparent source pixels can look different
+until release. See [worker benchmarks](images.md#retouching-pictures-with-drawings)
+for memory, undo depth and elapsed time with and without drawings.
+
 ## Contracts to keep
 
 - The editor accepts a key and returns effects. File, terminal, clipboard
@@ -96,7 +105,7 @@ mask construction, source selection, smoothing and final blending.
 | JPEG | 160 million input pixels for sequential and 40 million for progressive. At most 40 million displayed pixels and 20,000 per axis. Separate scan and coefficient limits. |
 | PNG | Up to 192 MiB encoded on disk. Accepts ordinary image dimensions and JPEG display dimensions. Streams files of 8 MiB or more. |
 | Picture undo | 2,500 steps, at most three full snapshots, 64 MiB accounting budget for patches and layer pointers |
-| Image drawing | 1,024 layers, 16,384 points per stroke, 2,048 characters per label, 64 queued strokes |
+| Image drawing | 1,024 layers, 16,384 points per drawing or 100,000 per retouch, 2,048 characters per label, 64 queued strokes |
 | Graphical text | Up to 512 cached strips and a 24 MiB pixel budget, 512 glyph masks, 2,097,152 display pixels |
 | Terminal | Nine tabs, 10,000 scrollback lines by default, 16 MiB history budget per tab, 200 command blocks |
 | Control socket | Up to 16 MiB piped text, 4 KiB name |

@@ -370,8 +370,13 @@ tools by their title. Tab switches the layout. Press E to leave.
 
 Place text with a click. Enter finishes the label. Ctrl+click reopens
 it. Use the wheel or brackets for brush size and Ctrl+wheel to zoom.
-Alt+click sets the source for a clone or heal. Backspace restores
-automatic healing. For a crop, drag a frame and turn it outside a corner.
+Alt+click sets the source for a clone or heal. A crosshair marks the
+source. Drag to preview the copied texture. Heal fits the copied colours
+to their surroundings on release. Backspace clears the source so Heal
+looks for matching texture nearby. With automatic healing, the coloured
+mask shows the brush coverage until the job finishes.
+
+For a crop, drag a frame and turn it outside a corner.
 Enter applies the change and Esc cancels. Right-click for transformations.
 
 Ctrl+Z and Ctrl+Y step through picture edits. Ctrl+C copies a PNG when

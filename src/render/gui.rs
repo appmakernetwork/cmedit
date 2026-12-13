@@ -304,7 +304,7 @@ impl Frame<'_> {
             });
         }
     }
-    fn graphics(&mut self, e: &Editor) {
+    fn graphics(&mut self, e: &Editor, brush: Option<&crate::picture::retouch::Live>) {
         let layout = e.layout();
         let left = layout.left * CELL.0;
         let top = layout.top * CELL.1;
@@ -327,7 +327,7 @@ impl Frame<'_> {
                 Content::Picture(p, overlay),
                 p.native_rect(),
                 (0, 0),
-                || p.raster(image, edit),
+                || p.raster(image, edit, brush),
             );
             if let Some(pic) = edit {
                 for (icon, r, x, y) in Sprites::native(e, p, image, pic) {
@@ -416,6 +416,7 @@ impl Frame<'_> {
 }
 
 pub struct Surface {
+    brush: Option<crate::picture::retouch::Live>,
     base: Screen,
     canvas: Image,
     theme: Theme,
@@ -427,6 +428,7 @@ impl Default for Surface {
     fn default() -> Self {
         Self {
             base: Screen::default(),
+            brush: None,
             canvas: strips::empty(0, 0),
             theme: Theme::default(),
             layers: Vec::new(),
@@ -468,7 +470,13 @@ impl Surface {
         frame.cells(e, &self.base, popup && e.completion.is_none());
         if e.rows >= 4 && e.cols >= 8 && e.loading.is_none() {
             frame.prose(e, self.base.theme);
-            frame.graphics(e);
+            let doc = e.doc();
+            crate::picture::retouch::Live::sync(
+                &mut self.brush,
+                doc.id,
+                doc.image.as_deref().zip(doc.picture.as_deref()),
+            );
+            frame.graphics(e, self.brush.as_ref());
         }
         if popup {
             frame.popups(e, &self.base);

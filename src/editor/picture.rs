@@ -295,13 +295,7 @@ impl Editor {
             }
             Sample => {
                 if let Some(q) = p.pointer {
-                    let i = (q.y as usize).min(img.height - 1) * img.width
-                        + (q.x as usize).min(img.width - 1);
-                    p.style.color = if p.layers.is_empty() {
-                        img.pixels[i]
-                    } else {
-                        p.flattened(img).pixels[i]
-                    };
+                    p.style.color = p.presented_pixel(img, q);
                     p.style.color[3] = 255;
                 }
                 format!("Picked {}", p.style.hex())
@@ -608,6 +602,7 @@ impl Editor {
                 }
                 _ => {}
             }
+            p.stroke_id = p.stroke_id.wrapping_add(1);
             p.stroke_bounds = matches!(tool, Tool::Clone | Tool::Heal).then_some((q, q));
             p.draft = Some(s);
             p.dragging = true;
@@ -921,6 +916,7 @@ impl Editor {
         if self.raster.take().is_some()
             && let Some(p) = self.doc_mut().picture.as_mut()
         {
+            p.painting = None;
             p.strokes.clear();
             p.cancel();
             if p.tool == Tool::Crop {

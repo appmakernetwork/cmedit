@@ -103,6 +103,7 @@ impl Mark {
         p: Placement,
         img: &Image,
         edit: &Picture,
+        live: Option<&super::Live>,
         draw: &[Option<Self>; 3],
         out: &mut String,
     ) {
@@ -120,7 +121,7 @@ impl Mark {
             h: (y + h).div_ceil(ch) - dy,
             ..p
         };
-        let mut surface = sub.composite(img, edit, false);
+        let mut surface = sub.composite(img, edit, false, live);
         let mut canvas = Canvas::new(&mut surface);
         for marker in draw.iter().flatten() {
             let stamp = marker.icon.image();
@@ -198,13 +199,16 @@ impl Sprites {
                     ),
                 })
             }
-        } else if !edit.dragging
-            && let Some(q) = edit.hover
-            && matches!(
-                edit.tool,
-                Tool::Heal | Tool::Clone | Tool::Pen | Tool::Marker
-            )
-        {
+        } else if let Some(q) = if edit.dragging && matches!(edit.tool, Tool::Heal | Tool::Clone) {
+            edit.pointer
+        } else if !edit.dragging {
+            edit.hover
+        } else {
+            None
+        } && matches!(
+            edit.tool,
+            Tool::Heal | Tool::Clone | Tool::Pen | Tool::Marker
+        ) {
             let (x, y) = screen(q);
             let size = if edit.tool == Tool::Marker {
                 edit.brush * 4
@@ -218,15 +222,26 @@ impl Sprites {
                 x: x - radius as i32 - 2,
                 y: y - radius as i32 - 2,
             });
-            if matches!(edit.tool, Tool::Heal | Tool::Clone)
-                && let Some(d) = edit.source_offset
-            {
-                let (x, y) = screen(Point::new(q.x + d.x, q.y + d.y));
+        }
+        if matches!(edit.tool, Tool::Heal | Tool::Clone) && edit.text.is_none() {
+            let source = if edit.dragging {
+                edit.draft
+                    .as_ref()
+                    .and_then(|s| edit.retouch_offset(s.a()))
+                    .zip(edit.pointer)
+                    .map(|(d, q)| Point::new(q.x + d.x, q.y + d.y))
+            } else if let Some(d) = edit.source_offset {
+                edit.hover.map(|q| Point::new(q.x + d.x, q.y + d.y))
+            } else {
+                edit.source
+            };
+            if let Some(q) = source {
+                let (x, y) = screen(q);
                 wanted[1] = Some(Mark {
                     icon: Icon::Cross,
                     x: x - 8,
                     y: y - 8,
-                })
+                });
             }
         }
         wanted
@@ -262,6 +277,7 @@ impl Sprites {
         e: &Editor,
         placement: Option<Placement>,
         changed: bool,
+        live: Option<&super::Live>,
         tx: &mut Transport,
         out: &mut String,
     ) {
@@ -307,10 +323,10 @@ impl Sprites {
                 }
             } else {
                 if let Some(old) = prior {
-                    old.patch(p, img, edit, &wanted, out)
+                    old.patch(p, img, edit, live, &wanted, out)
                 }
                 if let Some(mark) = next {
-                    mark.patch(p, img, edit, &wanted, out)
+                    mark.patch(p, img, edit, live, &wanted, out)
                 }
             }
         }

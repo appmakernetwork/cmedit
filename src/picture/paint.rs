@@ -73,7 +73,7 @@ impl<'a> Canvas<'a> {
             Target::Visitor(visitor) => visitor(x, y, ink),
         }
     }
-    pub(super) fn over(dest: &mut Pixel, color: Pixel) {
+    pub(crate) fn over(dest: &mut Pixel, color: Pixel) {
         let a = color[3] as u32;
         if a == 0 {
             return;

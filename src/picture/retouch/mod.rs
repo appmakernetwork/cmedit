@@ -6,6 +6,8 @@ use crate::dialog::Rect;
 mod filter;
 mod heal;
 mod layers;
+mod live;
+pub(crate) use live::Live;
 mod mask;
 use layers::Pixels;
 pub(super) use layers::{Applied, Edits};
@@ -24,6 +26,7 @@ const HEAL_LIMIT: &str =
 
 #[derive(Debug)]
 pub(crate) struct Stroke {
+    id: u64,
     shape: Shape,
     size: usize,
     offset: Option<Point>,
@@ -68,6 +71,7 @@ impl Picture {
             None
         };
         self.strokes.push_back(Stroke {
+            id: self.stroke_id,
             shape,
             size: self.brush.clamp(1, 250),
             offset,

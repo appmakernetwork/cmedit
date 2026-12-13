@@ -58,7 +58,7 @@ pub(super) struct Pixels<'a> {
 }
 
 impl<'a> Pixels<'a> {
-    fn new(base: &'a Image) -> Self {
+    pub(super) fn new(base: &'a Image) -> Self {
         Self {
             base,
             width: base.width,
@@ -107,6 +107,23 @@ impl<'a> Pixels<'a> {
             *n = self.blocks.len() as u32;
         }
         &mut self.blocks[*n as usize - 1].data[i % BLOCK]
+    }
+
+    pub(super) fn presented(
+        base: &'a Image,
+        layers: &[Arc<Shape>],
+        dest: Rect,
+        src: Option<Rect>,
+        stop: Stop<'_>,
+    ) -> Result<Self, &'static str> {
+        let mut view = Self::new(base);
+        for layer in layers {
+            view.paint(layer, dest, None, stop)?;
+            if let Some(other) = src {
+                view.paint(layer, other, Some(dest), stop)?;
+            }
+        }
+        Ok(view)
     }
 
     fn paint(
@@ -221,7 +238,7 @@ fn baked(
 }
 
 impl Offset {
-    fn shifted(self, r: Rect, (w, h): (usize, usize)) -> Rect {
+    pub(super) fn shifted(self, r: Rect, (w, h): (usize, usize)) -> Rect {
         let (dx, dy, extra) = match self {
             Offset::Integer(dx, dy) => (dx as f64, dy as f64, 0.),
             Offset::Fractional(dx, dy) => (dx, dy, 1.),
@@ -278,13 +295,7 @@ impl Stroke {
         let dims = (base.width, base.height);
         let (dest, src) = self.reads(r, dims);
         let patch = {
-            let mut view = Pixels::new(base);
-            for layer in layers {
-                view.paint(layer, dest, None, stop)?;
-                if let Some(other) = src {
-                    view.paint(layer, other, Some(dest), stop)?;
-                }
-            }
+            let view = Pixels::presented(base, layers, dest, src, stop)?;
             self.apply(&view, r, stop)?
         };
         let baked = baked(dims, layers, r, stop)?;
@@ -303,5 +314,23 @@ impl Stroke {
             tool: self.shape.tool,
             offset: self.offset,
         }))
+    }
+}
+
+impl super::Picture {
+    pub(crate) fn presented_pixel(&self, img: &Image, p: Point) -> Pixel {
+        let x = (p.x as usize).min(img.width - 1);
+        let y = (p.y as usize).min(img.height - 1);
+        let mut pixel = img.pixels[y * img.width + x];
+        let mut paint = |_, _, ink| Canvas::over(&mut pixel, ink);
+        let mut canvas = Canvas::clipped(
+            (img.width, img.height),
+            Rect { x, y, w: 1, h: 1 },
+            &mut paint,
+        );
+        for layer in &self.layers {
+            canvas.shape(layer, None);
+        }
+        pixel
     }
 }

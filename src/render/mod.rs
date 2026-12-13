@@ -658,6 +658,7 @@ pub struct Renderer {
     sprites: graphics::Sprites,
     tools: Option<graphics::Tools>,
     draft: Option<u64>,
+    brush: Option<crate::picture::retouch::Live>,
     strips: strips::Strips,
     tiles: tiles::Tiles,
     term_images: term_images::Overlay,
@@ -708,6 +709,16 @@ impl Renderer {
             self.valid = false;
         }
         let next = graphics::Placement::active(editor);
+        let doc = editor.doc();
+        crate::picture::retouch::Live::sync(
+            &mut self.brush,
+            doc.id,
+            doc.image
+                .as_deref()
+                .zip(doc.picture.as_deref())
+                .filter(|_| next.is_some()),
+        );
+        let brush = self.brush.as_ref();
         let tools = graphics::Tools::active(editor, next);
         let reset = !self.valid || self.tools.is_some_and(|t| t.clear(tools));
         let swap = self
@@ -754,7 +765,7 @@ impl Renderer {
             }
             if let (Some(p), Some((img, packed))) = (next, editor.overlay_raster()) {
                 let start = self.out.len();
-                p.draw(img, packed, editor, &mut tx, &mut self.out);
+                p.draw(img, packed, editor, brush, &mut tx, &mut self.out);
                 tx.record(self.out.len() - start);
             }
             self.out.push_str(END);
@@ -768,9 +779,9 @@ impl Renderer {
         self.preview
             .draw(editor, look, !self.valid, &mut tx, &mut self.out);
         self.sprites
-            .update(editor, next, changed, &mut tx, &mut self.out);
+            .update(editor, next, changed, brush, &mut tx, &mut self.out);
         let draft = editor.doc().picture.as_deref().filter(|p| {
-            p.draft.is_some()
+            (p.draft.is_some() || brush.is_some())
                 && p.text.as_ref().is_none_or(|f| !f.text.is_empty())
                 && next.is_some_and(graphics::Placement::kitty)
         });
@@ -781,7 +792,7 @@ impl Renderer {
                 self.out.push_str("\x1b_Ga=d,d=I,i=99970,q=2\x1b\\")
             }
             if let (Some(placement), Some(img), Some(p)) = (next, &editor.doc().image, draft) {
-                placement.preview(img, p, &mut tx, &mut self.out)
+                placement.preview(img, p, brush, &mut tx, &mut self.out)
             }
             self.draft = overlay;
             self.out.push_str("\x1b[?2026l")

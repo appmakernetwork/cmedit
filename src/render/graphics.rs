@@ -1,12 +1,12 @@
 //! Pixel overlays for images. The cell model remains complete on
 //! its own. Hide an overlay when a pop-up needs to cover part of its area.
 use super::transport::{self, Transport};
-use crate::formats::deflate::Packed;
 use crate::{
     caps::Protocol,
     editor::Editor,
     formats::image::{Image, Mode},
 };
+use crate::{formats::deflate::Packed, picture::retouch::Live};
 use std::fmt::Write;
 mod animation;
 use animation::Upload;
@@ -99,13 +99,18 @@ impl Placement {
             h: self.h * self.cell_h,
         }
     }
-    pub(super) fn raster(self, img: &Image, picture: Option<&crate::picture::Picture>) -> Image {
+    pub(super) fn raster(
+        self,
+        img: &Image,
+        picture: Option<&crate::picture::Picture>,
+        live: Option<&Live>,
+    ) -> Image {
         if let Some(pic) = picture {
             return Self {
                 protocol: Protocol::Sixel,
                 ..self
             }
-            .composite(img, pic, false);
+            .composite(img, pic, false, live);
         }
         let r = self.native_rect();
         let mut surface = super::strips::empty(r.w, r.h);
@@ -126,17 +131,53 @@ impl Placement {
         if let Some(p) = self.photo {
             return crate::document::photo::sample(img, p.source, x, y, w, h);
         }
+        let (sx, sy) = self.source_pixel(img, x, y);
+        img.pixels[sy * img.width + sx]
+    }
+
+    fn source_pixel(self, img: &Image, x: usize, y: usize) -> (usize, usize) {
         let axis = |i: usize, pan: usize, cell: usize, full: usize, n: usize| {
             let at = (i + cell * pan) as u64;
             (((2 * at + 1) * n as u64) / (2 * cell as u64 * full as u64)) as usize
         };
         let sx = axis(x, self.pan_x, self.cell_w, self.full_w, img.width);
         let sy = axis(y, self.pan_y, self.cell_h, self.full_h, img.height);
-        img.pixels[sy * img.width + sx]
+        (sx, sy)
     }
+
+    /// Kitty needs only the cell-aligned rectangle containing the stroke.
+    /// Pan is relative to the entire image, including the clipped part.
+    fn brush_placement(self, img: &Image, live: &Live) -> Option<Self> {
+        let axis = |lo: usize, n: usize, size: usize, pan: usize, full: usize, view: usize| {
+            let start = lo * full / size;
+            let end = ((lo + n) * full).div_ceil(size);
+            let left = start.max(pan);
+            let right = end.min(pan + view);
+            (left < right).then(|| (left - pan, left, right - left))
+        };
+        let r = live.bounds;
+        let (dx, pan_x, w) = axis(r.x, r.w, img.width, self.pan_x, self.full_w, self.w)?;
+        let (dy, pan_y, h) = axis(r.y, r.h, img.height, self.pan_y, self.full_h, self.h)?;
+        Some(Self {
+            x: self.x + dx,
+            y: self.y + dy,
+            pan_x,
+            pan_y,
+            w,
+            h,
+            ..self
+        })
+    }
+
     /// Only composite visible pixels. Even a zoomed-in drawing on a 16 MP
     /// photograph is bounded by the size of the viewport.
-    fn composite(self, img: &Image, p: &crate::picture::Picture, draft: bool) -> Image {
+    fn composite(
+        self,
+        img: &Image,
+        p: &crate::picture::Picture,
+        draft: bool,
+        live: Option<&Live>,
+    ) -> Image {
         use crate::picture::{Point, paint::Canvas};
         let (w, h) = (self.w * self.cell_w, self.h * self.cell_h);
         let pixels = if draft {
@@ -175,6 +216,21 @@ impl Placement {
             }
         }
         if (draft || !self.kitty())
+            && let Some(brush) = live
+        {
+            for (y, row) in surface.pixels.chunks_exact_mut(w).enumerate() {
+                for (x, dest) in row.iter_mut().enumerate() {
+                    let (sx, sy) = self.source_pixel(img, x, y);
+                    if let Some(pixel) = brush.pixel(sx, sy) {
+                        if brush.tint && !draft {
+                            Canvas::over(dest, pixel);
+                        } else {
+                            *dest = pixel;
+                        }
+                    }
+                }
+            }
+        } else if (draft || !self.kitty())
             && let Some(s) = p.draft.as_ref()
         {
             if p.cropping {
@@ -189,18 +245,27 @@ impl Placement {
         self,
         img: &Image,
         p: &crate::picture::Picture,
+        live: Option<&Live>,
         tx: &mut Transport,
         out: &mut String,
     ) {
-        let surface = self.composite(img, p, true);
+        let area = if let Some(brush) = live {
+            let Some(sub) = self.brush_placement(img, brush) else {
+                return;
+            };
+            sub
+        } else {
+            self
+        };
+        let surface = area.composite(img, p, true, live);
         tx.upload(out, 99970, &surface);
         let _ = write!(
             out,
             "\x1b7\x1b[{};{}H\x1b_Ga=p,q=2,C=1,i=99970,p=1,c={},r={},z=2\x1b\\\x1b8",
-            self.y + 1,
-            self.x + 1,
-            self.w,
-            self.h
+            area.y + 1,
+            area.x + 1,
+            area.w,
+            area.h
         );
     }
     pub(super) fn draw(
@@ -208,6 +273,7 @@ impl Placement {
         img: &Image,
         packed: &Packed,
         e: &Editor,
+        live: Option<&Live>,
         tx: &mut Transport,
         out: &mut String,
     ) {
@@ -248,9 +314,9 @@ impl Placement {
             }
             .draw_base(&surface, &Packed::Untried, tx, out);
         } else if let Some(p) = e.doc().picture.as_deref()
-            && (!p.layers.is_empty() || !self.kitty() && p.draft.is_some())
+            && (!p.layers.is_empty() || !self.kitty() && (p.draft.is_some() || live.is_some()))
         {
-            let surface = self.composite(img, p, false);
+            let surface = self.composite(img, p, false, live);
             Self {
                 pan_x: 0,
                 pan_y: 0,

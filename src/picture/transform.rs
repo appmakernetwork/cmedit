@@ -260,7 +260,7 @@ pub struct Plan {
     img: Arc<Image>,
     layers: Vec<Arc<Shape>>,
     shape: Option<Shape>,
-    stroke: Option<super::retouch::Stroke>,
+    stroke: Option<Arc<super::retouch::Stroke>>,
     angle: i16,
     state: u64,
     id: u64,
@@ -294,15 +294,16 @@ impl Picture {
             Work::Crop(_) => self.draft.clone(),
             _ => None,
         };
+        self.painting = if work == Work::Stroke {
+            self.strokes.pop_front().map(Arc::new)
+        } else {
+            None
+        };
         Plan {
             work,
             img,
             layers: self.layers.clone(),
-            stroke: if work == Work::Stroke {
-                self.strokes.pop_front()
-            } else {
-                None
-            },
+            stroke: self.painting.clone(),
             shape,
             state: self.state,
             angle: self.angle,
@@ -319,6 +320,7 @@ impl Picture {
     }
     pub fn land(&mut self, img: &mut Image, product: Product) -> String {
         let work = product.work;
+        self.painting = None;
         match (work, product.output) {
             (Work::Stroke, Output::Empty) => "Nothing to retouch".into(),
             (Work::Stroke, Output::Stroke(mut result)) => {
