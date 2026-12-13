@@ -90,6 +90,30 @@ impl Editor {
             self.status.clear()
         }
     }
+    /// Preserve a live pan and any selected text as the top edge crosses
+    /// into a new page. A continuous scroll is one navigation operation.
+    fn adjust_strip(&mut self, grid: Grid, from: Point, to: Point, by: f32) {
+        let d = self.doc_mut();
+        let p = d.vector.as_mut().unwrap().pages.as_mut().unwrap();
+        let (page, offset) = p.offset.shift(grid, from, to, by).normalized(p, grid);
+        if page != p.index {
+            let gesture = p.gesture;
+            let selection = std::mem::take(&mut p.selection);
+            if d.reader
+                .as_ref()
+                .is_some_and(|r| r.parts.len() == p_count(d))
+            {
+                d.set_part(page)
+            } else {
+                d.vector.as_mut().unwrap().switch_page(page, d.revision)
+            }
+            let p = d.vector.as_mut().unwrap().pages.as_mut().unwrap();
+            p.gesture = gesture;
+            p.selection = selection
+        }
+        d.vector.as_mut().unwrap().pages.as_mut().unwrap().offset = offset;
+        self.status.clear();
+    }
     pub(super) fn page_key(&mut self, key: &Key) -> Option<Vec<Effect>> {
         let d = self.doc();
         let v = d.vector.as_ref()?;
@@ -137,9 +161,28 @@ impl Editor {
         };
         if let Some(n) = next {
             self.turn_page(n);
+            if width {
+                let p = self
+                    .doc_mut()
+                    .vector
+                    .as_mut()
+                    .unwrap()
+                    .pages
+                    .as_mut()
+                    .unwrap();
+                p.offset = Default::default();
+                if matches!(key, Key::Nav(Nav::End, _)) {
+                    p.offset.y = p.source.size(p.index).map_or(0., |r| r.h / r.w.max(0.01));
+                    self.adjust_strip(grid, Point::default(), Point::default(), 1.)
+                }
+            }
             return Some(vec![]);
         }
         let zoom = |e: &mut Self, k: f32, center: Point| {
+            if width {
+                e.adjust_strip(grid, center, center, k);
+                return;
+            }
             let v = e.doc_mut().vector.as_mut().unwrap();
             v.zoom_at(grid, k, center);
             e.status.clear()
@@ -198,13 +241,18 @@ impl Editor {
                 let v = self.doc_mut().vector.as_mut().unwrap();
                 let p = v.pages.as_mut().unwrap();
                 p.width = !width;
+                p.sheet = None;
+                p.offset = Default::default();
+                p.trim();
                 p.clear();
                 v.reset(if width { Zoom::Fit } else { Zoom::Width });
                 self.status.clear()
             }
             Key::Char('0' | 'f' | 'F' | '1') | Key::Ctrl('0') | Key::Esc => {
                 let v = self.doc_mut().vector.as_mut().unwrap();
-                v.pages.as_mut().unwrap().clear();
+                let p = v.pages.as_mut().unwrap();
+                p.clear();
+                p.offset = Default::default();
                 v.reset(if width { Zoom::Width } else { Zoom::Fit });
                 self.status.clear();
             }
@@ -215,6 +263,12 @@ impl Editor {
             }
             Key::Mouse(m) => self.page_mouse(*m, grid),
             Key::Nav(Nav::Left | Nav::Right, m) if m.alt => return None,
+            Key::Char(' ') if width => self.adjust_strip(
+                grid,
+                Point::new(0., (grid.h.saturating_sub(1) * grid.ch) as f32),
+                Point::default(),
+                1.,
+            ),
             Key::Nav(k, _) => {
                 let (dx, dy) = match k {
                     Nav::Left => (-1., 0.),
@@ -225,11 +279,28 @@ impl Editor {
                     Nav::PageDown => (0., 9.),
                     _ => (0., 0.),
                 };
-                self.doc_mut().vector.as_mut().unwrap().pan(
-                    grid,
-                    dx * grid.w as f32 / 10.,
-                    dy * grid.h as f32 / 10.,
-                )
+                if width {
+                    self.adjust_strip(
+                        grid,
+                        Point::new(
+                            dx * grid.cw as f32 * 3.,
+                            dy * grid.ch as f32
+                                * if dy.abs() > 2. {
+                                    grid.h as f32 / 10.
+                                } else {
+                                    1.
+                                },
+                        ),
+                        Point::default(),
+                        1.,
+                    )
+                } else {
+                    self.doc_mut().vector.as_mut().unwrap().pan(
+                        grid,
+                        dx * grid.w as f32 / 10.,
+                        dy * grid.h as f32 / 10.,
+                    )
+                }
             }
             Key::Ctrl('s' | 'p' | 'o' | 'q' | 'w' | 'n' | 'b' | 'l' | 'g')
             | Key::CtrlShift('s' | 'p')
@@ -257,16 +328,27 @@ impl Editor {
             return;
         }
         if m.button == Button::WheelDown || m.button == Button::WheelUp {
-            if p.width && !m.mods.ctrl {
-                v.pan(
-                    grid,
-                    0.,
-                    if m.button == Button::WheelDown {
-                        3.
-                    } else {
-                        -3.
-                    },
-                )
+            if p.width {
+                if m.mods.ctrl {
+                    self.adjust_strip(
+                        grid,
+                        point,
+                        point,
+                        if m.button == Button::WheelUp {
+                            1.25
+                        } else {
+                            0.8
+                        },
+                    )
+                } else {
+                    let dy = grid.ch as f32
+                        * if m.button == Button::WheelDown {
+                            3.
+                        } else {
+                            -3.
+                        };
+                    self.adjust_strip(grid, Point::new(0., dy), Point::default(), 1.)
+                }
             } else {
                 v.zoom_at(
                     grid,
@@ -286,34 +368,41 @@ impl Editor {
             if let Gesture::Box(start, _) = gesture {
                 let area = Rect::points([start, point]).unwrap_or_default();
                 let select = p.select;
-                let Some(r) = v.page_rect(grid) else { return };
+                let width = p.width;
+                let pages = v.page_rects(grid);
+                let Some(&(_, r)) = pages.first() else { return };
                 if area.w < 2. && area.h < 2. {
                     if !select {
-                        let width = v.pages.as_ref().unwrap().width;
+                        v.pages.as_mut().unwrap().offset = Default::default();
                         v.reset(if width { Zoom::Width } else { Zoom::Fit })
                     }
                     self.status.clear();
                 } else if select {
                     let p = v.pages.as_mut().unwrap();
-                    let Some(bounds) = p.source.size(p.index) else {
-                        return;
-                    };
                     let mut region = area;
                     if region.h < grid.ch as f32 {
                         region.y -= grid.ch as f32 * 0.5;
                         region.h = grid.ch as f32
                     }
                     region.w = region.w.max(1.);
-                    let mapped = region.map(r.fit(bounds, "none")).intersection(bounds);
-                    p.pending.push(Region {
-                        page: p.index,
-                        rect: mapped,
-                    });
+                    for (page, r) in pages {
+                        if !region.intersects(r) {
+                            continue;
+                        }
+                        if let Some(bounds) = p.source.size(page) {
+                            let mapped = region.map(r.fit(bounds, "none")).intersection(bounds);
+                            p.pending.push(Region { page, rect: mapped })
+                        }
+                    }
                     self.finish_box(false)
                 } else {
                     let center = Point::new(area.x + area.w / 2., area.y + area.h / 2.);
                     let mag = (grid.w as f32 * grid.cw as f32 / area.w.max(1.))
                         .min(grid.h as f32 * grid.ch as f32 / area.h.max(1.));
+                    if width {
+                        self.adjust_strip(grid, center, grid.center(), mag);
+                        return;
+                    }
                     v.zoom_at(grid, mag, center);
                     v.focus = Point::new((center.x - r.x) / r.w, (center.y - r.y) / r.h);
                     v.pan(grid, 0., 0.);
@@ -339,7 +428,11 @@ impl Editor {
                 Gesture::Box(a, _) => p.gesture = Gesture::Box(a, point),
                 Gesture::Pan(a) => {
                     p.gesture = Gesture::Pan(point);
-                    v.pan(grid, (a.x - x) / grid.cw as f32, (a.y - y) / grid.ch as f32)
+                    if p.width {
+                        self.adjust_strip(grid, a, point, 1.)
+                    } else {
+                        v.pan(grid, (a.x - x) / grid.cw as f32, (a.y - y) / grid.ch as f32)
+                    }
                 }
                 _ => (),
             }

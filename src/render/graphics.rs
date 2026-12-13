@@ -16,6 +16,7 @@ pub(super) struct Placement {
     doc: u64,
     generation: u64,
     overlay: u64,
+    drag: Option<crate::dialog::Rect>,
     x: usize,
     y: usize,
     w: usize,
@@ -55,16 +56,27 @@ impl Placement {
             protocol,
             doc: e.doc().id,
             generation: if e.doc().showing_vector() {
-                e.doc().vector.as_ref()?.pixels.as_ref()?.serial
+                if let Some(p) = e.doc().pages().filter(|p| p.width) {
+                    p.sheet.as_ref()?.serial
+                } else {
+                    e.doc().vector.as_ref()?.pixels.as_ref()?.serial
+                }
             } else {
                 e.doc().picture.as_ref().map_or(0, |p| p.generation)
             },
-            overlay: e
-                .doc()
-                .picture
-                .as_ref()
-                .filter(|_| protocol == Protocol::Sixel)
-                .map_or(0, |p| p.overlay),
+            overlay: if protocol == Protocol::Sixel {
+                e.doc().pages().map_or_else(
+                    || e.doc().picture.as_ref().map_or(0, |p| p.overlay),
+                    |p| p.version,
+                )
+            } else {
+                0
+            },
+            drag: if protocol == Protocol::Sixel {
+                super::pages::drag(e)
+            } else {
+                None
+            },
             x: l.left + (cw - w) / 2,
             y: l.top + (ch - h) / 2,
             w,
@@ -152,8 +164,42 @@ impl Placement {
             self.h
         );
     }
-    pub(super) fn draw(self, img: &Image, p: Option<&crate::picture::Picture>, out: &mut String) {
-        if let Some(p) = p
+    pub(super) fn draw(self, img: &Image, e: &Editor, out: &mut String) {
+        if !self.kitty()
+            && (self.drag.is_some()
+                || e.doc()
+                    .pages()
+                    .is_some_and(|p| !p.selection.boxes.is_empty()))
+        {
+            let (w, h) = (self.w * self.cell_w, self.h * self.cell_h);
+            let mut surface = Image {
+                width: w,
+                height: h,
+                pixels: (0..h)
+                    .flat_map(|y| (0..w).map(move |x| self.pixel(img, x, y)))
+                    .collect(),
+                mode: Mode::Auto,
+                kind: "Selection",
+                zoom: 0,
+                x: 0,
+                y: 0,
+            };
+            let l = e.layout();
+            super::pages::burn(
+                e,
+                &mut surface,
+                (self.x - l.left) * self.cell_w,
+                (self.y - l.top) * self.cell_h,
+            );
+            Self {
+                pan_x: 0,
+                pan_y: 0,
+                full_w: self.w,
+                full_h: self.h,
+                ..self
+            }
+            .draw_base(&surface, out);
+        } else if let Some(p) = e.doc().picture.as_deref()
             && (!p.layers.is_empty() || !self.kitty() && p.draft.is_some())
         {
             let surface = self.composite(img, p, false);
@@ -215,6 +261,7 @@ impl Placement {
             doc: 0,
             generation: 0,
             overlay: 0,
+            drag: None,
             x: r.x,
             y: r.y,
             w: r.w,

@@ -49,7 +49,7 @@ pub fn text_in(glyphs: &[PageGlyph], area: Rect) -> (String, Vec<Rect>) {
                 }
             }
             if text.len() > 16 * 1024 * 1024 {
-                break;
+                return (text, boxes);
             }
         }
         if let Some(r) = run {

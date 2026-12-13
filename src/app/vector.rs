@@ -8,6 +8,8 @@ use crate::{
     jobs::{Cancellation, Worker},
     vector::{
         self, Scene,
+        pages::Cached,
+        strip,
         view::{Surface, Target},
     },
 };
@@ -23,9 +25,13 @@ struct Request {
     revision: u64,
     epoch: u64,
     raster: Option<Target>,
+    strip: Option<strip::Plan>,
+    ahead: Option<usize>,
 }
 enum Product {
-    Scene(Scene),
+    Scene(Scene, usize),
+    Strip(Box<strip::ResultSheet>),
+    Ahead(Box<Cached>),
     Surface(vector::Output),
 }
 #[derive(Default)]
@@ -72,9 +78,20 @@ fn request(e: &Editor) -> Option<Request> {
         revision: d.revision,
         epoch: v.epoch,
         raster: None,
+        strip: None,
+        ahead: None,
     };
     if d.revision != v.revision {
         return Some(req);
+    }
+    if let Some(p) = d.pages().filter(|p| p.width) {
+        let plan = p.plan(e.vector_grid(), e.image_protocol().map(|(kind, _, _)| kind));
+        req.strip = Some(plan);
+        return p
+            .sheet
+            .as_ref()
+            .is_none_or(|s| s.plan != plan)
+            .then_some(req);
     }
     if v.scene.is_none() {
         return v.error.is_none().then_some(req);
@@ -95,6 +112,17 @@ fn request(e: &Editor) -> Option<Request> {
             return Some(req);
         }
     }
+    if let Some(p) = d.pages() {
+        let next = p.index + 1;
+        if next <= p.last()
+            && !p.cache.contains_key(&next)
+            && p.prefetched != Some(next)
+            && p.current_bytes < 64 * 1024 * 1024
+        {
+            req.ahead = Some(next);
+            return Some(req);
+        }
+    }
     None
 }
 impl Driver {
@@ -104,7 +132,32 @@ impl Driver {
     fn start(&mut self, req: Request, e: &Editor) {
         self.active = Some(req);
         let doc = e.doc();
-        if let Some(t) = req.raster {
+        if let Some(plan) = req.strip {
+            let v = doc.vector.as_ref().unwrap();
+            let p = v.pages.as_ref().unwrap();
+            let mut scenes = std::collections::BTreeMap::new();
+            for (i, _) in plan.visible(&*p.source) {
+                if i == p.index {
+                    if let Some(scene) = &v.scene {
+                        scenes.insert(i, (scene.clone(), p.current_bytes));
+                    }
+                } else if let Some(c) = p.cache.get(&i) {
+                    scenes.insert(i, (c.scene.clone(), c.bytes));
+                }
+            }
+            let job = strip::Job {
+                plan,
+                source: p.source.clone(),
+                scenes,
+                reuse: p.sheet.as_ref().map_or_else(Vec::new, |s| s.bands.clone()),
+            };
+            self.jobs.start(move |stop, tx| {
+                let result = job.paint(&crate::platform::fonts::resolve, &|| stop.stopped());
+                if !stop.stopped() {
+                    let _ = tx.send(result.map(|s| Product::Strip(Box::new(s))));
+                }
+            });
+        } else if let Some(t) = req.raster {
             let scene = doc.vector.as_ref().unwrap().scene.as_ref().unwrap().clone();
             self.jobs.start(move |stop, tx| {
                 let result =
@@ -117,12 +170,53 @@ impl Driver {
             })
         } else if let Some(p) = doc.pages() {
             let source = p.source.clone();
-            let page = p.index;
+            let page = req.ahead.unwrap_or(p.index);
+            let grid = e.vector_grid();
+            let graphics = e.image_protocol().is_some();
             self.jobs.start(move |stop, tx| {
-                let result =
-                    source.render(page, &crate::platform::fonts::resolve, &|| stop.stopped());
+                let result = source
+                    .render(page, &crate::platform::fonts::resolve, &|| stop.stopped())
+                    .map(|scene| {
+                        let bytes = scene.retained_bytes();
+                        if req.ahead.is_none() {
+                            return Product::Scene(scene, bytes);
+                        }
+                        let mut v = vector::view::View::svg(false);
+                        let scene = Arc::new(scene);
+                        v.scene = Some(scene.clone());
+                        let paint = |pixels| {
+                            if stop.stopped() || bytes > 80 * 1024 * 1024 {
+                                return None;
+                            }
+                            let t = v.geometry(grid)?.target(pixels);
+                            let output = vector::render(
+                                &scene,
+                                t.width,
+                                t.height,
+                                t.transform,
+                                [0; 4],
+                                &|| stop.stopped(),
+                            )
+                            .ok()?;
+                            if output.skipped > 0 || output.exhausted {
+                                return None;
+                            }
+                            Some(Surface {
+                                image: output.image,
+                                target: t,
+                                serial: 0,
+                                epoch: 0,
+                            })
+                        };
+                        Product::Ahead(Box::new(Cached {
+                            scene: scene.clone(),
+                            bytes,
+                            cells: paint(false),
+                            pixels: if graphics { paint(true) } else { None },
+                        }))
+                    });
                 if !stop.stopped() {
-                    let _ = tx.send(result.map(Product::Scene));
+                    let _ = tx.send(result);
                 }
             })
         } else {
@@ -145,15 +239,66 @@ impl Driver {
                     )
                 };
                 if !stop.stopped() {
-                    let _ = tx.send(result.map(Product::Scene));
+                    let _ = tx.send(result.map(|scene| {
+                        let bytes = scene.retained_bytes();
+                        Product::Scene(scene, bytes)
+                    }));
                 }
             })
         }
     }
     fn accept(&mut self, e: &mut Editor, req: Request, result: Result<Product, &'static str>) {
         let v = e.doc_mut().vector.as_mut().unwrap();
+        if let Some(i) = req.ahead {
+            let p = v.pages.as_mut().unwrap();
+            p.prefetched = Some(i);
+            if let Ok(Product::Ahead(mut cached)) = result {
+                for surface in [&mut cached.cells, &mut cached.pixels]
+                    .into_iter()
+                    .flatten()
+                {
+                    self.serial = self.serial.wrapping_add(1);
+                    surface.serial = self.serial;
+                }
+                p.cache.insert(i, *cached);
+                p.trim();
+            }
+            return;
+        }
         match result {
-            Ok(Product::Scene(scene)) => {
+            Ok(Product::Ahead(_)) => (),
+            Ok(Product::Strip(mut result)) => {
+                let p = v.pages.as_mut().unwrap();
+                self.serial = self.serial.wrapping_add(1);
+                result.sheet.serial = self.serial;
+                p.sheet = Some(Box::new(result.sheet));
+                if let Some((scene, cost)) = result.scenes.remove(&p.index) {
+                    v.scene = Some(scene);
+                    p.current_bytes = cost;
+                }
+                p.cache.retain(|&i, _| result.scenes.contains_key(&i));
+                for (i, (scene, bytes)) in result.scenes {
+                    p.cache.insert(
+                        i,
+                        Cached {
+                            scene,
+                            bytes,
+                            cells: None,
+                            pixels: None,
+                        },
+                    );
+                }
+                p.trim();
+                if !p.pending.is_empty() {
+                    e.finish_box(false)
+                } else if result.partial {
+                    e.status = "Partial page — rendering limit".into()
+                }
+            }
+            Ok(Product::Scene(scene, bytes)) => {
+                if let Some(p) = &mut v.pages {
+                    p.current_bytes = bytes
+                }
                 let note = scene.warnings.first().cloned();
                 v.scene = Some(Arc::new(scene));
                 v.pixels = None;
@@ -204,6 +349,11 @@ impl Driver {
             && let Some(view) = e.docs.get_mut(last).and_then(|d| d.vector.as_mut())
         {
             view.pixels = None;
+            if let Some(p) = &mut view.pages {
+                p.sheet = None;
+                p.cache.clear();
+                p.prefetched = None
+            }
         }
         let d = e.doc_mut();
         if let Some(v) = d.vector.as_mut()

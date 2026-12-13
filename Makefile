@@ -155,6 +155,7 @@ svg-parity:
 .PHONY: pty-pdf pdf-parity pdf-images
 pty-pdf: all
 	python3 tools/pty_pdf.py
+	python3 tools/pty_pdf.py strip
 
 pdf-parity:
 	$(CARGO) build --release --example pdfcheck

@@ -27,6 +27,9 @@ impl Editor {
             if view.mode != Mode::Auto {
                 return None;
             }
+            if let Some(p) = view.pages.as_ref().filter(|p| p.width) {
+                return p.sheet.as_ref()?.sixel.as_ref();
+            }
             let surface = view.pixels.as_ref()?;
             let want = view.geometry(self.vector_grid())?.target(true);
             return (surface.target == want).then_some(&surface.image);

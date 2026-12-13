@@ -177,3 +177,62 @@ impl Scene {
         Rect::new(0., 0., self.width, self.height)
     }
 }
+
+pub mod strip;
+
+impl Scene {
+    /// Conservative estimate for admission to the neighbouring-page cache.
+    /// Count shared data again on each visit, stopping at the admission
+    /// limit. Walk on the producer thread, never on the input/render loop.
+    pub fn retained_bytes(&self) -> usize {
+        const LIMIT: usize = 128 * 1024 * 1024;
+        fn nodes(items: &[Node], depth: u8, total: &mut usize) {
+            if depth > 48 {
+                *total = LIMIT;
+                return;
+            }
+            *total += std::mem::size_of_val(items);
+            for item in items {
+                if *total >= LIMIT {
+                    break;
+                }
+                match &item.op {
+                    Kind::Mesh(m) => *total += std::mem::size_of_val(m.as_ref()),
+                    Kind::Image(i, _) => *total += i.pixels.capacity() * 4,
+                    Kind::Stroke(path, brush, _) | Kind::Fill(path, brush, _) => {
+                        *total += path.0.capacity() * size_of::<Verb>() + 32;
+                        if let Kind::Stroke(_, _, p) = &item.op {
+                            *total += size_of::<Pen>() + p.dash.len() * 4
+                        }
+                        match brush {
+                            Brush::Solid(_) => (),
+                            Brush::Gradient(g) => {
+                                *total += size_of::<Gradient>() + g.stops.len() * 8
+                            }
+                            Brush::Pattern { items, .. } => nodes(items, depth + 1, total),
+                        }
+                    }
+                    Kind::Group(g) => {
+                        *total += g.filters.len() * 1152;
+                        nodes(&g.children, depth + 1, total);
+                        if let Some(clip) = &g.clip {
+                            nodes(clip, depth + 1, total)
+                        }
+                        if let Some((mask, _)) = &g.mask {
+                            nodes(mask, depth + 1, total)
+                        }
+                    }
+                }
+            }
+        }
+        let mut total = std::mem::size_of_val(&*self.glyphs);
+        for g in self.glyphs.iter() {
+            total += g.text.len() + 24;
+            if total >= LIMIT {
+                return LIMIT;
+            }
+        }
+        nodes(&self.nodes, 0, &mut total);
+        total.min(LIMIT)
+    }
+}

@@ -4,6 +4,7 @@ mod graphics;
 mod highlight;
 mod image;
 mod pager;
+mod pages;
 mod screen;
 mod search;
 mod settings;
@@ -59,9 +60,18 @@ fn draw_cached(e: &Editor, s: &mut Screen, cache: &mut Highlight) {
         folder::draw(e, l, s, f)
     } else if let Some(view) = e.doc().vector.as_ref().filter(|v| v.visible) {
         *cache = Highlight::default();
-        if graphics::Placement::active(e).is_none() {
-            if let Some(cell) = view.cells.as_ref() {
-                image::draw_vector(s, l, &cell.image)
+        if graphics::Placement::active(e).is_none() && pages::strip(e).is_none() {
+            if let Some(sheet) = e
+                .doc()
+                .pages()
+                .filter(|p| p.width)
+                .and_then(|p| p.sheet.as_ref())
+            {
+                image::draw_vector(s, l, &sheet.cells);
+                pages::cells(e, s)
+            } else if let Some(cell) = view.cells.as_ref() {
+                image::draw_vector(s, l, &cell.image);
+                pages::cells(e, s)
             } else {
                 s.clip(
                     l.top,
@@ -72,10 +82,35 @@ fn draw_cached(e: &Editor, s: &mut Screen, cache: &mut Highlight) {
                 );
             }
         }
+        if let Some(p) = e.doc().pages().filter(|_| l.vbar) {
+            let height = l.view.height;
+            let count = p.source.count().max(1);
+            let len = (height / count).max(1);
+            let start = if count <= 1 {
+                0
+            } else {
+                (height - len) * p.index / (count - 1)
+            };
+            for j in 0..height {
+                s.put(
+                    l.top + j,
+                    l.cols - 1,
+                    if (start..start + len).contains(&j) {
+                        '█'
+                    } else {
+                        '│'
+                    },
+                    Style::Scroll,
+                );
+            }
+        }
     } else if let Some(img) = &e.doc().image {
         *cache = Highlight::default();
         if graphics::Placement::active(e).is_none() {
             image::draw(s, l, img);
+            if e.doc().image_drag.is_some() {
+                pages::cells(e, s)
+            }
         }
     } else if let Some(pg) = &e.doc().pager {
         *cache = Highlight::default();
@@ -551,6 +586,7 @@ pub struct Renderer {
     draft: Option<u64>,
     strips: strips::Strips,
     tiles: tiles::Tiles,
+    pages: pages::Overlay,
     placement: Option<graphics::Placement>,
     out: String,
 }
@@ -558,6 +594,7 @@ impl Renderer {
     pub fn teardown(&self) -> &'static str {
         if self.strips.active()
             || self.tiles.kitty()
+            || self.pages.active()
             || self.placement.is_some_and(graphics::Placement::kitty)
         {
             graphics::DELETE
@@ -593,7 +630,7 @@ impl Renderer {
                 self.out.push_str(graphics::DELETE)
             }
             if let (Some(p), Some(img)) = (next, editor.overlay_image()) {
-                p.draw(img, editor.doc().picture.as_deref(), &mut self.out)
+                p.draw(img, editor, &mut self.out)
             }
             self.out.push_str(END);
         }
@@ -631,6 +668,12 @@ impl Renderer {
             self.tools = tools;
             self.out.push_str("\x1b[?2026l")
         }
+        self.pages.draw(
+            editor,
+            next,
+            changed && self.placement.is_some_and(graphics::Placement::kitty),
+            &mut self.out,
+        );
         self.strips.render(
             editor,
             &self.screen,

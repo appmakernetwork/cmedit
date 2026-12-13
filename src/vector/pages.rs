@@ -5,10 +5,7 @@ use super::{
     font::Resolver,
     view::{Grid, Surface, View, Zoom},
 };
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    sync::Arc,
-};
+use std::{collections::BTreeMap, sync::Arc};
 
 pub trait Source: Send + Sync {
     fn count(&self) -> usize;
@@ -73,6 +70,9 @@ pub struct Pages {
     pub index: usize,
     pub auto: bool,
     pub width: bool,
+    pub offset: super::strip::Offset,
+    pub sheet: Option<Box<super::strip::Sheet>>,
+    pub prefetched: Option<usize>,
     pub select: bool,
     pub gesture: Gesture,
     pub hover: bool,
@@ -80,7 +80,6 @@ pub struct Pages {
     pub selection: Selection,
     pub pending: Vec<Region>,
     pub cache: BTreeMap<usize, Cached>,
-    pub failed: BTreeSet<usize>,
     pub current_bytes: usize,
     pub version: u64,
 }
@@ -97,6 +96,9 @@ impl Pages {
             index,
             auto,
             width,
+            offset: Default::default(),
+            sheet: None,
+            prefetched: None,
             select,
             gesture: Gesture::None,
             hover: false,
@@ -104,7 +106,6 @@ impl Pages {
             selection: Selection::default(),
             pending: vec![],
             cache: BTreeMap::new(),
-            failed: BTreeSet::new(),
             current_bytes: 0,
             version: 0,
         }
@@ -132,11 +133,21 @@ impl Pages {
     }
     pub fn trim(&mut self) {
         let current = self.index;
-        self.cache
-            .retain(|&i, item| i.abs_diff(current) <= 1 && item.bytes <= 80 * 1024 * 1024);
-        if self.cache.values().map(|e| e.bytes).sum::<usize>() > 96 * 1024 * 1024 && current > 0 {
-            self.cache.remove(&(current - 1));
-        }
+        let mut budget = 96 * 1024 * 1024usize;
+        self.cache.retain(|&i, item| {
+            let cost = item.bytes
+                + [&item.cells, &item.pixels]
+                    .into_iter()
+                    .flatten()
+                    .map(|s| s.image.pixels.len() * 4)
+                    .sum::<usize>();
+            if cost > budget || i.abs_diff(current) > if self.width && i > current { 15 } else { 1 }
+            {
+                return false;
+            }
+            budget -= cost;
+            true
+        });
     }
 }
 impl View {
@@ -177,6 +188,8 @@ impl View {
         self.cells = None;
         self.pixels = None;
         p.index = next;
+        p.offset = Default::default();
+        p.prefetched = None;
         p.current_bytes = 0;
         p.clear();
         p.trim();
@@ -198,9 +211,13 @@ impl View {
         };
         let fit = if p.width { "Width " } else { "" };
         let drag = if p.select { "Select" } else { "Zoom" };
-        let percent = match self.zoom {
-            Zoom::Relative(k) => 100. * k,
-            _ => 100.,
+        let percent = if p.width {
+            p.offset.zoom * 100.
+        } else {
+            match self.zoom {
+                Zoom::Relative(k) => 100. * k,
+                _ => 100.,
+            }
         };
         let extra = if !pixels { " thumbnail" } else { "" };
         format!(
@@ -209,6 +226,16 @@ impl View {
             p.source.count(),
             p.source.name()
         )
+    }
+    pub fn page_rects(&self, grid: Grid) -> Vec<(usize, Rect)> {
+        let Some(p) = &self.pages else { return vec![] };
+        if p.width {
+            return p.plan(grid, None).visible(&*p.source);
+        }
+        self.page_rect(grid)
+            .map(|r| (p.index, r))
+            .into_iter()
+            .collect()
     }
     pub fn page_rect(&self, grid: Grid) -> Option<Rect> {
         let target = self.geometry(grid)?.target(true);
