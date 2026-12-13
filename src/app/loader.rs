@@ -46,7 +46,8 @@ fn asynchronous(path: &Path) -> bool {
         return false;
     };
     let head = &buf[..n];
-    if crate::formats::image::expensive(head) {
+    // Even a tiny ZIP may contain an expensive workbook.
+    if head.starts_with(b"PK\x03\x04") || crate::formats::image::expensive(head) {
         return true;
     }
     m.len() > 65536

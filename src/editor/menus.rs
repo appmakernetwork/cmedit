@@ -423,8 +423,9 @@ impl Editor {
                 let d = self.doc_mut();
                 if let Some(r) = d.reader.as_mut().filter(|r| r.listing.is_some()) {
                     r.show_listing = !r.show_listing;
+                    let part = if r.kind.sheet() { r.current } else { 0 };
                     d.show_source();
-                    d.set_part(0);
+                    d.set_part(part);
                     self.ensure_visible()
                 }
             }

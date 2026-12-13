@@ -213,6 +213,58 @@ class Formats(unittest.TestCase):
         s.send(b"\x11")
         self.assertTrue(s.wait_exit(2))
 
+    def test_calculated_workbook_view_export_and_find(self):
+        book = self.archive("prices.xlsx", {
+            "xl/workbook.xml": '<sheets><sheet name="Calc"/><sheet name="Data"/></sheets>',
+            "xl/worksheets/sheet1.xml":
+                '<row><c><f>CONCAT("total",SUM(Data!A:A))</f></c>'
+                '<c><f>1+1</f><v>444</v></c><c><f>TODAY()</f></c>'
+                '<c><f>IFERROR(1/0,"safe")</f></c></row>',
+            "xl/worksheets/sheet2.xml":
+                '<row><c><v>119</v></c></row><row><c><f>A1+11</f></c></row>'})
+        before = book.read_bytes()
+        self.assertEqual(self.convert(book), "total249,444,,safe\n")
+        self.assertEqual(self.convert(book,"--sheet","2"), "119\n130\n")
+        s=Session(str(self.home),[book.name])
+        self.addCleanup(s.close)
+        self.assertTrue(s.wait_screen("total249",3),s.screen.text())
+        self.assertTrue(s.wait_screen("3 formulas computed, 1 not computed",2),s.screen.text())
+        for keys,expected in [(b"\x1b[C","Cell B1"),(b"]\x1b[B","Cell A2"),
+                              (b"\x1bt","ZIP"),(b"\x1bt","Cell A2"),(b"[","Cell B1")]:
+            s.send(keys)
+            self.assertTrue(s.wait_screen(expected,2),s.screen.text())
+        s.send(b"\x1b[115;6u")
+        self.assertTrue(s.wait_screen("Export As",2),s.screen.text())
+        s.send(b"results.csv\r")
+        self.assertTrue(s.wait_screen("Exported",2),s.screen.text())
+        self.assertEqual((self.home/"results.csv").read_bytes(),b"total249,444,,safe\n")
+        s.send(b"\x11")
+        self.assertTrue(s.wait_exit(2))
+        (self.home/"results.csv").unlink()
+        (self.home/"other.txt").write_text("outside\n")
+        s=Session(str(self.home),["other.txt"])
+        self.addCleanup(s.close)
+        self.assertTrue(s.wait_screen("outside",2))
+        s.send(b"\x1bOStotal249\x1bd\r")
+        self.assertTrue(s.wait_screen("1 result in 1 file",4),s.screen.text())
+        s.send(b"\x1b[B\x1b[B\r")
+        self.assertTrue(s.wait_screen("Sheet 1 · A1",3),s.screen.text())
+        self.assertIn("total249",s.screen.text())
+        s.send(b"\x11")
+        self.assertTrue(s.wait_exit(2))
+        self.assertEqual(book.read_bytes(),before)
+
+    def test_ods_without_mime_uses_body_and_stored_display_text(self):
+        book=self.archive("display.ods",{"content.xml":
+            '<office:body><office:spreadsheet><table:table table:name="Tab">'
+            '<table:table-row><table:table-cell office:value="4"/>'
+            '<table:table-cell table:formula="of:=SUM([.A1:.A1];8)"/>'
+            '<table:table-cell table:formula="of:=[.B1]+1" office:value="13">'
+            '<text:p>$13.00</text:p></table:table-cell>'
+            '<table:table-cell table:number-columns-repeated="16000"/></table:table-row>'
+            '</table:table></office:spreadsheet></office:body>'})
+        self.assertEqual(self.convert(book),"4,12,$13.00\n")
+
     def test_readers_preserve_place(self):
         lines=[f"Line {i:04}" for i in range(150)]
         doc="<w:body>"+"".join(f"<w:p><w:t>{p}</w:t></w:p>" for p in lines)+"</w:body>"

@@ -118,6 +118,9 @@ pub struct Reader {
     pub current: usize,
     pub listing: Option<Buffer>,
     pub show_listing: bool,
+    /// Results computed here, and missing answers left blank.
+    pub formula_counts: (usize, usize),
+    pub(crate) sheets: Option<Box<crate::csv::Sheets>>,
     pub pages: Option<std::sync::Arc<dyn crate::vector::pages::Source>>,
     pub markup: Option<Box<crate::document::Document>>,
 }
@@ -129,8 +132,18 @@ impl Reader {
             current: 0,
             listing: None,
             show_listing: false,
+            formula_counts: (0, 0),
+            sheets: kind.sheet().then(Box::default),
             pages: None,
             markup: None,
+        }
+    }
+    pub fn formula_note(&self) -> Option<String> {
+        match self.formula_counts {
+            (0, 0) => None,
+            (0, n) => Some(format!("{n} not computed")),
+            (n, 0) => Some(format!("{n} formulas computed")),
+            (n, m) => Some(format!("{n} formulas computed, {m} not computed")),
         }
     }
     pub fn body(&self) -> &Buffer {

@@ -431,7 +431,7 @@ impl Options<'_> {
                     false,
                 )
             } else {
-                let file = office::open(Cursor::new(&data))?;
+                let file = office::open_checked(Cursor::new(&data), &|| self.stop.stopped())?;
                 (
                     file.body().clone(),
                     file.kind.name().to_string(),

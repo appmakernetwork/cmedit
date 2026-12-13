@@ -162,6 +162,9 @@ fn run() -> Result<(), String> {
                     r.current = sheet - 1;
                 }
                 eprintln!("{} → {} text", path.display(), r.kind.name());
+                if let Some(note) = r.formula_note() {
+                    eprintln!("{note}")
+                }
                 d.buffer = r.export();
             }
             if d.stamp.is_none() {

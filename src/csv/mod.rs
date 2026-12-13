@@ -8,6 +8,7 @@
 mod edit;
 pub use edit::Structure;
 mod layout;
+mod sheets;
 mod sort;
 use crate::{
     buffer::{Buffer, Pos},
@@ -16,6 +17,7 @@ use crate::{
 };
 pub(crate) use layout::Resize;
 pub use layout::{Column, VisibleRow};
+pub(crate) use sheets::Sheets;
 use std::{borrow::Cow, collections::BTreeMap, path::Path};
 
 pub const MAX_FIELDS: usize = 4096;

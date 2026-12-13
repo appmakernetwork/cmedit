@@ -176,6 +176,15 @@ chapter or sheet views. Alt+T toggles the archive listing where available.
 In RTF it toggles between the formatted reader and editable markup. Save
 changed markup before switching back.
 
+**Workbooks.** Excel and OpenDocument sheets keep their saved answers.
+If a formula has no stored value, the reader can calculate arithmetic,
+ranges, cross-sheet references and 58 functions. Unsupported formulas
+stay blank. The status bar and `--convert` diagnostics report computed
+and missing answers. Switching between sheets preserves each selection,
+scroll position and manual sizing. Export writes displayed values to CSV.
+[Workbook checks and limits](docs/parity/README.md#workbook-calculation)
+cover the Haskell comparison and read-only behaviour.
+
 **SVG.** Alt+T switches between the picture and its source. Edit a UTF-8
 SVG, then switch back to render the changed buffer. Use `svg-view = source`
 to start in the editor. Gzip-compressed SVGZ and UTF-16 SVG open read-only.

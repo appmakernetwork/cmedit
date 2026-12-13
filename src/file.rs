@@ -377,7 +377,12 @@ fn container_reader(
 ) -> io::Result<Option<crate::formats::Reader>> {
     Ok(
         if signature.starts_with(b"PK\x03\x04") || signature.starts_with(b"PK\x05\x06") {
-            Some(crate::formats::office::open(Checked(input, stop)).map_err(io::Error::other)?)
+            Some(
+                crate::formats::office::open_checked(Checked(input, stop), &|| {
+                    stop.is_some_and(crate::jobs::Cancellation::stopped)
+                })
+                .map_err(io::Error::other)?,
+            )
         } else if signature.windows(5).any(|s| s == b"%PDF-") {
             let mut bytes = vec![];
             if size > crate::formats::pdf::MAX_FILE as u64 {

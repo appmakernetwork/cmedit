@@ -41,14 +41,18 @@ impl Document {
         let Some(reader) = &mut self.reader else {
             return;
         };
+        let old = reader.current;
         reader.current = index.min(reader.parts.len() - 1);
         self.buffer = reader.body().clone();
-        self.table = if reader.sheet() {
-            crate::csv::Table::build(&self.buffer, ',').ok()
-        } else {
-            None
-        };
-        self.cursor = Pos::ZERO;
+        let next = reader.sheet().then_some(reader.current);
+        self.table = reader
+            .sheets
+            .as_mut()
+            .and_then(|s| s.switch(old, self.table.take(), next, &self.buffer));
+        self.cursor = self
+            .table
+            .as_ref()
+            .map_or(Pos::ZERO, |t| t.text_position(&self.buffer));
         self.anchor = None;
         self.top = Default::default();
         self.left = 0;

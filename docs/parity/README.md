@@ -22,6 +22,7 @@ only when deliberately updating the baseline.
 | Folder graphics and background work | [tiles](../../src/render/tiles.rs), [Quick Look](../../src/app/preview.rs), [Git](../../src/app/git.rs), [terminal following](../../src/app/follow.rs) | Fine labels and popup menus, Kitty and sixel overlays, image and document thumbnails, PDF pages, DOCX first page, book covers and highlighted text. Git status has a five-second deadline and skips submodules and unsupported filter names. Local OSC 7 reports can move the folder view. Automatic Git status needs the POSIX process adapter. |
 | Csv | [table](../../src/csv/mod.rs), [actions](../../src/editor/table.rs) | Ragged records, quoted newlines, transient editing, rectangles, resizing, sort, undo and text toggle. The rope stays current. Existing quoting can be preserved where Haskell normalises it. Column and bulk changes can still rebuild a grid. |
 | Pager | [pager](../../src/pager.rs) | Sparse index, bounded line windows, scrolling, limited copy and restart. Very long lines have a display limit. |
+| Formula | [evaluator](../../src/formats/office/formula/mod.rs), [functions](../../src/formats/office/formula/functions.rs), [sheet views](../../src/csv/sheets.rs) | Missing-answer calculation, saved values, cross-sheet dependencies and 58 functions. [Workbook checks](#workbook-calculation) cover the evaluator, CSV export and per-sheet view state. |
 | Rtf, Zip, Xlsx, Odf, Epub | [formats](../../src/formats/mod.rs), [office](../../src/formats/office.rs), [covers](../../src/formats/office/cover.rs) | Bounded ZIP listing and member reads, text projection, RTF emphasis and source editing, chapters, cover art and sheets. Unsupported projections can fall back to a listing. |
 | Docx | [package and layout](../../src/formats/docx/mod.rs), [pagination](../../src/app/pagination.rs), [pages](../../src/editor/pages.rs) | Reflow and background pagination with resumable checkpoints, numbered lists, sections, headers, footers, notes, tables, images, DrawingML, charts and Office Math. Complex scripts can default to reflow. Layout remains approximate and editing the document model is unsupported. |
 | Pdf | [object reader](../../src/formats/pdf/object.rs), [interpreter](../../src/formats/pdf/engine.rs), [reflow](../../src/formats/pdf/engine/reflow.rs), [page bands](../../src/vector/strip.rs) | Page and object streams, vector paths, images, colour spaces, gradients, forms, fonts, masks, transparency, reading order and selection. PDF and DOCX share page navigation, zoom, drag selection, fit-width scrolling and reflow switching. Encrypted documents, JPEG 2000 and JBIG2 are unsupported. |
@@ -34,6 +35,39 @@ only when deliberately updating the baseline.
 | File transfer | [protocol](../../src/transfer.rs), [driver](../../src/app/transfer/mod.rs), [DEFLATE](../../src/formats/deflate.rs) | Consent-gated Kitty uploads and downloads, directory trees, drop offers, progress, cancellation, no-clobber publication and bounded compressed input. Exercised with a protocol peer on a PTY. Live remote use remains unverified. |
 | Graphical text and prose | [strips](../../src/render/strips.rs), [prose](../../src/prose/viewport.rs), [editor controls](../../src/editor/prose.rs) | Graphical bars, popups, settings, file views, zoom, proportional text and Markdown preview with source positions. Long lines and unsupported glyphs have fallbacks. Bidirectional shaping and full Markdown coverage remain open. |
 | Native window | [display](../../src/app/display.rs), [damage tracking](../../src/render/gui.rs), [window](../../src/platform/gui.rs), [protocol clients](../../src/platform/gui.c) | Linux Wayland and X11, including X11 with and without shared memory. Tests use private Xvfb and nested Weston. Physical displays, input methods and desktop-specific interactions still need coverage. |
+
+## Workbook calculation
+
+`make parity-formula` compares a generated XLSX through the original
+`sheetGrid` and `resolveFormulas` against Rust `--convert`. It compares
+every cell, the count of missing and computed answers and a deliberately
+stale cached value. The harness checks that each of the 58 names in
+`supportedFunctions` occurs in the inputs. Run
+`python3 -B tools/formula_parity.py 25000` after that build for 25,109
+formula rows and two dependencies on a second sheet. `make formats`
+exercises opening, exporting, searching calculated cells and returning
+to a sheet through the archive view on a PTY.
+
+The reader never runs macros or resolves external resources. It retains
+the file's stored values, including ODS display text. Unanswered formulas
+share a 50,000-cell limit, 8 million evaluation steps and a 10,000-cell
+dependency depth. The Rust parser also limits syntax nesting to 64 levels,
+source length to 32,768 bytes, expression nodes to 8,192 per formula and
+one million per workbook. Each generated string has a 32,767-character
+limit. Text construction and insertion each have a 64 MiB budget.
+An interrupted calculation never inserts a partial aggregate. An
+unsupported function, including one inside an untaken branch, leaves
+the formula blank. Uncached shared-formula followers are counted but
+not reconstructed. Only the first cell of a repeated ODS formula is
+evaluated. Formula results can differ from spreadsheet applications,
+particularly for display formats, imported dates and floating point.
+
+The existing CSV reader limits worksheets to 4,096 columns. Rows are
+padded to equal width when the sheet and workbook budgets permit it.
+A very sparse sheet may keep shorter rows. The active worksheet owns its
+table index. One other index of up to 100,000 rows and 500,000 cells
+may be retained. Other sheets keep lightweight view state and rebuild
+the index when revisited.
 
 ## Retouch replays
 

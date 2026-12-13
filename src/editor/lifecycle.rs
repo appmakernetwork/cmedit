@@ -86,6 +86,9 @@ impl Editor {
         if doc.image.is_some() {
             self.status = photo_status(&doc);
         }
+        if let Some(note) = doc.reader.as_ref().and_then(|r| r.formula_note()) {
+            self.status = note;
+        }
         doc.install_pages(&self.config, self.caps.pixels().is_some());
         if let Some(script) = doc
             .reader

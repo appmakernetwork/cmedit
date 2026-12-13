@@ -1,5 +1,6 @@
 //! ZIP-based readers. Content is selected by archive members, never by a
 //! filename extension. Unsupported mappings fall back to a read-only listing.
+mod formula;
 use super::{
     Emphasis, Kind, Reader, Section, TextBuilder,
     xml::{self, Event::*},
@@ -13,6 +14,10 @@ use std::{
 };
 
 pub fn open<R: Read + Seek>(input: R) -> Result<Reader> {
+    open_checked(input, &|| false)
+}
+
+pub(crate) fn open_checked<R: Read + Seek>(input: R, stop: &dyn Fn() -> bool) -> Result<Reader> {
     let mut zip = Archive::open(input)?;
     let result = if let Some(main) = super::docx::main_part(&mut zip) {
         zip.text(&main).and_then(|s| docx(&s)).map(|doc| {
@@ -22,17 +27,20 @@ pub fn open<R: Read + Seek>(input: R) -> Result<Reader> {
             reader
         })
     } else if zip.has("xl/workbook.xml") {
-        xlsx(&mut zip)
+        xlsx(&mut zip, stop)
     } else if zip.has("META-INF/container.xml") {
         epub(&mut zip)
-    } else if zip.has("content.xml") && zip.has("mimetype") {
-        odf(&mut zip)
+    } else if zip.has("content.xml") {
+        odf(&mut zip, stop)
     } else {
         return Ok(Reader::new(
             Kind::Zip,
             vec![Section::text("Archive", &zip.listing())],
         ));
     };
+    if stop() {
+        return Err("Reading cancelled");
+    }
     match result {
         Ok(mut reader) => {
             reader.listing = Some(Buffer::from_file(&zip.listing()).0);
@@ -203,20 +211,35 @@ fn epub<R: Read + Seek>(zip: &mut Archive<R>) -> Result<Reader> {
     Ok(Reader::new(Kind::Epub, parts))
 }
 
-fn odf<R: Read + Seek>(zip: &mut Archive<R>) -> Result<Reader> {
-    let mime = zip.text("mimetype")?;
+fn odf<R: Read + Seek>(zip: &mut Archive<R>, stop: &dyn Fn() -> bool) -> Result<Reader> {
+    let mime = zip.text("mimetype").unwrap_or_default();
     let content = zip.text("content.xml")?;
-    if mime.ends_with(".text") {
+    let body = xml::parse(&content).find_map(|ev| match ev {
+        Start(t) if matches!(t.qualified, "office:text" | "office:spreadsheet") => Some(t.name),
+        _ => None,
+    });
+    if body == Some("text") || body.is_none() && mime.trim().ends_with(".text") {
         Ok(Reader::new(Kind::Odt, vec![markup(&content, true)?]))
-    } else if mime.ends_with(".spreadsheet") {
-        ods(&content)
+    } else if body == Some("spreadsheet") || mime.trim().ends_with(".spreadsheet") {
+        ods(&content, stop)
     } else {
         Err("Unsupported OpenDocument type")
     }
 }
 
+struct Pending {
+    row: usize,
+    col: usize,
+    at: usize,
+    source: String,
+}
+
 #[derive(Default)]
 struct Grid {
+    pending: Vec<Pending>,
+    unanswered: usize,
+    width: usize,
+    fields: usize,
     text: String,
     rows: usize,
     col: usize,
@@ -229,6 +252,10 @@ impl Grid {
             return Err("Sheet row limit");
         }
         if self.rows <= row {
+            self.cost += row - self.rows;
+            if self.cost > 2_000_000 {
+                return Err("Sheet row limit");
+            }
             self.text.extend(std::iter::repeat_n(
                 '\n',
                 if self.rows == 0 {
@@ -246,15 +273,76 @@ impl Grid {
         if index >= 4096 || index < self.col || value.len() > 1_000_000 {
             return Err("Invalid sheet cell or column");
         }
+        self.fields += index + 1 - self.col;
         self.cost += index + 1 - self.col + value.len() / 128;
         if self.cost > 2_000_000 || self.text.len() + value.len() > 32 * 1024 * 1024 {
             return Err("Sheet exceeds cell or text limit");
         }
         let n = index + 1 - self.col - usize::from(self.col == 0);
+        let field = quote(value, ',');
+        if self.text.len() + field.len() + n > 32 * 1024 * 1024 {
+            return Err("Sheet text limit");
+        }
         self.text.extend(std::iter::repeat_n(',', n));
-        self.text.push_str(&quote(value, ','));
+        self.text.push_str(&field);
         self.col = index + 1;
+        self.width = self.width.max(self.col);
         Ok(())
+    }
+    fn missing(&mut self, col: usize, source: &str) -> Result<()> {
+        if self.rows == 0 {
+            return Err("Missing sheet row");
+        }
+        self.cell(col, "")?;
+        self.unanswered += 1;
+        if self.unanswered <= formula::MAX_CELLS {
+            self.pending.push(Pending {
+                row: self.rows - 1,
+                col,
+                at: self.text.len(),
+                source: if source.len() <= 32768 {
+                    source.into()
+                } else {
+                    String::new()
+                },
+            });
+        }
+        Ok(())
+    }
+    /// Restore rectangular CSV for the table and export. Keep sparse
+    /// sheets sparse when filling them would exceed either cell budget.
+    fn pad(&mut self, remaining: &mut usize) {
+        let size = self.rows.saturating_mul(self.width);
+        let extra = size.saturating_sub(self.fields);
+        if self.width <= 1
+            || extra == 0
+            || extra > *remaining
+            || self.cost + extra > 2_000_000
+            || self.text.len() + extra > 32 * 1024 * 1024
+        {
+            return;
+        }
+        *remaining -= extra;
+        let mut padded = String::with_capacity(self.text.len() + extra);
+        let mut quoted = false;
+        let (mut start, mut fields) = (0, 1usize);
+        for (i, c) in self.text.bytes().chain(*b"\n").enumerate() {
+            match c {
+                b'"' => quoted = !quoted,
+                b',' if !quoted => fields += 1,
+                b'\n' if !quoted => {
+                    padded.push_str(&self.text[start..i]);
+                    padded.extend(std::iter::repeat_n(',', self.width.saturating_sub(fields)));
+                    if i < self.text.len() {
+                        padded.push('\n')
+                    }
+                    start = i + 1;
+                    fields = 1;
+                }
+                _ => (),
+            }
+        }
+        self.text = padded;
     }
     fn finish(self, name: &str) -> Section {
         Section {
@@ -297,14 +385,18 @@ fn shared_strings(s: &str) -> Vec<String> {
     result
 }
 
-fn worksheet(s: &str, strings: &[String]) -> Result<Grid> {
+fn worksheet(s: &str, strings: &[String], stop: &dyn Fn() -> bool) -> Result<Grid> {
     let mut grid = Grid::default();
     let (mut val, mut formula) = (String::new(), String::new());
     let mut col = 0;
     let mut kind = Cow::Borrowed("");
     let mut field = "";
     let mut inside = false;
-    for ev in xml::parse(s) {
+    let mut has_formula = false;
+    for (i, ev) in xml::parse(s).enumerate() {
+        if i.is_multiple_of(4096) && stop() {
+            return Err("Reading cancelled");
+        }
         match ev {
             Start(t) if t.name == "row" => {
                 let row = t
@@ -322,36 +414,39 @@ fn worksheet(s: &str, strings: &[String]) -> Result<Grid> {
                 col = t.attr("r").and_then(|x| column(&x)).unwrap_or(grid.col);
                 kind = t.attr("t").unwrap_or_default();
                 val.clear();
+                has_formula = false;
                 formula.clear()
             }
-            Start(t) if inside && matches!(t.name, "v" | "t" | "f") => field = t.name,
+            Start(t) if inside && matches!(t.name, "v" | "t" | "f") => {
+                has_formula |= t.name == "f";
+                field = t.name;
+            }
             End("v" | "t" | "f") => field = "",
             Text(s) if field == "f" => formula.push_str(&s),
             Text(s) if field == "t" || field == "v" => val.push_str(&s),
             End("c") if inside => {
-                let value = if val.is_empty() && !formula.is_empty() {
-                    val = format!("={formula}");
-                    &val
-                } else {
-                    match kind.as_ref() {
-                        "s" => val
-                            .trim()
-                            .parse::<usize>()
-                            .ok()
-                            .and_then(|i| strings.get(i))
-                            .map_or("", String::as_str),
-                        "b" => {
-                            if val == "1" {
-                                "TRUE"
-                            } else {
-                                "FALSE"
-                            }
+                inside = false;
+                if val.is_empty() && has_formula {
+                    grid.missing(col, &formula)?;
+                    continue;
+                }
+                let value = match kind.as_ref() {
+                    "s" => val
+                        .trim()
+                        .parse::<usize>()
+                        .ok()
+                        .and_then(|i| strings.get(i))
+                        .map_or(val.as_str(), String::as_str),
+                    "b" => {
+                        if val == "1" {
+                            "TRUE"
+                        } else {
+                            "FALSE"
                         }
-                        _ => val.as_str(),
                     }
+                    _ => val.as_str(),
                 };
                 grid.cell(col, value)?;
-                inside = false;
             }
             _ => {}
         }
@@ -359,7 +454,7 @@ fn worksheet(s: &str, strings: &[String]) -> Result<Grid> {
     Ok(grid)
 }
 
-fn xlsx<R: Read + Seek>(zip: &mut Archive<R>) -> Result<Reader> {
+fn xlsx<R: Read + Seek>(zip: &mut Archive<R>, stop: &dyn Fn() -> bool) -> Result<Reader> {
     let book = zip.text("xl/workbook.xml")?;
     let rels = zip.text("xl/_rels/workbook.xml.rels").unwrap_or_default();
     let mut links = HashMap::new();
@@ -394,56 +489,134 @@ fn xlsx<R: Read + Seek>(zip: &mut Archive<R>) -> Result<Reader> {
                 .attr("id")
                 .and_then(|id| links.get(id.as_ref()).cloned())
                 .unwrap_or_else(|| format!("xl/worksheets/sheet{n}.xml"));
-            let grid = worksheet(&zip.text(&member)?, &sst)?;
+            if stop() {
+                return Err("Reading cancelled");
+            }
+            let grid = worksheet(&zip.text(&member)?, &sst, stop)?;
             cost += grid.cost;
             if cost > 4_000_000 || n > 256 {
                 return Err("Workbook cell or sheet limit");
             }
-            sheets.push(grid.finish(&name))
+            sheets.push((name, grid))
         }
     }
     if sheets.is_empty() {
         return Err("Workbook has no sheets");
     }
-    Ok(Reader::new(Kind::Xlsx, sheets))
+    finish_book(Kind::Xlsx, sheets, stop)
 }
 
-fn ods(data: &str) -> Result<Reader> {
+fn finish_book(
+    kind: Kind,
+    mut sheets: Vec<(String, Grid)>,
+    stop: &dyn Fn() -> bool,
+) -> Result<Reader> {
+    let counts = formula::resolve(&mut sheets, stop)?;
+    let mut parts = Vec::with_capacity(sheets.len());
+    let mut remaining = 4_000_000usize.saturating_sub(sheets.iter().map(|(_, g)| g.cost).sum());
+    for (name, mut grid) in sheets {
+        if stop() {
+            return Err("Reading cancelled");
+        }
+        grid.pad(&mut remaining);
+        parts.push(grid.finish(&name))
+    }
+    let mut reader = Reader::new(kind, parts);
+    reader.formula_counts = counts;
+    Ok(reader)
+}
+
+// OpenDocument uses bracketed references and a dot in place of '!'.
+fn odf_formula(src: &str) -> String {
+    let src = src.trim();
+    let src = match src.split_once(":=") {
+        Some((ns, rest)) if !ns.contains(' ') => rest,
+        _ => src.trim_start_matches('='),
+    };
+    let mut out = String::with_capacity(src.len());
+    let mut rest = src;
+    let mut quoted = false;
+    while let Some(c) = rest.chars().next() {
+        rest = &rest[c.len_utf8()..];
+        if c == '"' {
+            quoted = !quoted
+        }
+        if c != '[' || quoted {
+            out.push(c);
+            continue;
+        }
+        let Some((reference, after)) = rest.split_once(']') else {
+            return String::new();
+        };
+        rest = after;
+        for (i, axis) in reference.split(':').enumerate() {
+            if i > 0 {
+                out.push(':')
+            }
+            if let Some((sheet, cell)) = axis.rsplit_once('.') {
+                if !sheet.is_empty() {
+                    out.push_str(sheet.trim_start_matches('$'));
+                    out.push('!');
+                }
+                out.push_str(cell);
+            } else {
+                out.push_str(axis)
+            }
+        }
+    }
+    out
+}
+
+fn ods(data: &str, stop: &dyn Fn() -> bool) -> Result<Reader> {
     let mut sheets = Vec::new();
     let mut grid = Grid::default();
     let mut title = String::new();
     let (mut in_cell, mut in_p) = (false, false);
     let mut value = String::new();
     let mut raw = Cow::Borrowed("");
+    let mut formula = String::new();
     let mut repeat = 1;
     let mut rows = 1;
-    let mut row_start = 0;
+    let mut row_start = None;
+    let (mut row, mut col) = (0usize, 0usize);
     let mut cost = 0;
-    for ev in xml::parse(data) {
+    for (i, ev) in xml::parse(data).enumerate() {
+        if i.is_multiple_of(4096) && stop() {
+            return Err("Reading cancelled");
+        }
         match ev {
             Start(t) if t.name == "table" => {
-                title = t.attr("name").unwrap_or_default().into_owned()
+                title = t.attr("name").unwrap_or_default().into_owned();
+                row = 0;
             }
             Start(t) if t.name == "table-row" => {
                 rows = t
                     .attr("number-rows-repeated")
                     .and_then(|s| s.parse::<usize>().ok())
                     .unwrap_or(1)
-                    .clamp(1, 100000);
-                grid.new_row(grid.rows)?;
-                row_start = grid.text.len();
+                    .max(1);
+                row_start = None;
+                col = 0;
             }
             Start(t) if matches!(t.name, "table-cell" | "covered-table-cell") => {
                 repeat = t
                     .attr("number-columns-repeated")
                     .and_then(|s| s.parse::<usize>().ok())
                     .unwrap_or(1)
-                    .clamp(1, 4096);
-                raw = t
-                    .attr("value")
-                    .or_else(|| t.attr("date-value"))
-                    .or_else(|| t.attr("boolean-value"))
-                    .unwrap_or_default();
+                    .max(1);
+                raw = [
+                    "string-value",
+                    "date-value",
+                    "time-value",
+                    "boolean-value",
+                    "value",
+                ]
+                .iter()
+                .find_map(|key| t.attr(key))
+                .unwrap_or_default();
+                formula = t
+                    .attr("formula")
+                    .map_or_else(String::new, |src| odf_formula(&src));
                 value.clear();
                 in_cell = true;
             }
@@ -455,44 +628,67 @@ fn ods(data: &str) -> Result<Reader> {
             }
             Text(text) if in_p => value.push_str(&text),
             End("p") => in_p = false,
-            End("table-cell" | "covered-table-cell") => {
+            End("table-cell" | "covered-table-cell") if in_cell => {
                 let s = if value.is_empty() {
                     raw.as_ref()
                 } else {
                     &value
                 };
-                for _ in 0..repeat {
-                    grid.cell(grid.col, s)?
+                // Keep internal gaps in the original coordinates, but do not
+                // materialise the trailing empty columns or rows of an ODS.
+                if !s.is_empty() || !formula.is_empty() {
+                    if row_start.is_none() {
+                        grid.new_row(row)?;
+                        row_start = Some(grid.text.len());
+                    }
+                    if col.saturating_add(repeat) > crate::csv::MAX_FIELDS {
+                        return Err("ODS column limit");
+                    }
+                    for offset in 0..repeat {
+                        // Shifting relative references would require a
+                        // rewrite. Only the original formula is eligible.
+                        if s.is_empty() && offset == 0 {
+                            grid.missing(col, &formula)?;
+                        } else {
+                            grid.cell(col + offset, s)?
+                        }
+                    }
                 }
+                col = col.saturating_add(repeat);
                 in_cell = false;
             }
-            End("table-row") if rows > 1 => {
-                let body = grid
-                    .text
-                    .get(row_start..)
-                    .ok_or("Invalid ODS row")?
-                    .to_string();
-                if !body.trim_matches(',').is_empty() {
+            End("table-row") => {
+                if rows > 1
+                    && let Some(start) = row_start
+                {
+                    let body = grid.text.get(start..).ok_or("Invalid ODS row")?.to_string();
                     let n = rows - 1;
-                    grid.cost += n * (grid.col + body.len() / 128);
+                    let row_cost = grid.col + body.len() / 128;
+                    grid.cost = grid.cost.saturating_add(n.saturating_mul(row_cost));
                     if grid.cost > 2_000_000
+                        || row.saturating_add(rows) > 1_000_000
                         || (body.len() + 1).saturating_mul(n)
-                            > 32 * 1024 * 1024 - grid.text.len().min(32 * 1024 * 1024)
+                            > (32usize * 1024 * 1024).saturating_sub(grid.text.len())
                     {
                         return Err("ODS repetition limit");
                     }
-                    for _ in 0..n {
+                    grid.fields += grid.col * n;
+                    for j in 0..n {
+                        if j.is_multiple_of(4096) && stop() {
+                            return Err("Reading cancelled");
+                        }
                         grid.new_row(grid.rows)?;
-                        grid.text.push_str(&body)
+                        grid.text.push_str(&body);
                     }
                 }
+                row = row.saturating_add(rows);
             }
             End("table") => {
                 cost += grid.cost;
                 if cost > 4_000_000 || sheets.len() >= 256 {
                     return Err("Workbook cell or sheet limit");
                 }
-                sheets.push(std::mem::take(&mut grid).finish(&title));
+                sheets.push((std::mem::take(&mut title), std::mem::take(&mut grid)));
             }
             _ => {}
         }
@@ -500,7 +696,7 @@ fn ods(data: &str) -> Result<Reader> {
     if sheets.is_empty() {
         return Err("No readable OpenDocument sheets");
     }
-    Ok(Reader::new(Kind::Ods, sheets))
+    finish_book(Kind::Ods, sheets, stop)
 }
 
 #[cfg(test)]
@@ -515,13 +711,45 @@ mod tests {
     #[test]
     fn sheet_gaps_cached_values_and_formulas() {
         let xml = r#"<row r="1"><c r="A1" t="s"><v>0</v></c><c r="C1"><f>1+1</f><v>2</v></c></row><row r="3"><c r="B3"><f>SUM(C1:C2)</f></c></row>"#;
-        let grid = worksheet(xml, &["a,b".into()]).unwrap();
-        assert_eq!(grid.text, "\"a,b\",,2\n\n,=SUM(C1:C2)");
-        assert!(worksheet("<row r='99999999'/>", &[]).is_err());
+        let grid = worksheet(xml, &["a,b".into()], &|| false).unwrap();
+        assert_eq!(grid.text, "\"a,b\",,2\n\n,");
+        let book = finish_book(Kind::Xlsx, vec![("Sheet".into(), grid)], &|| false).unwrap();
+        assert_eq!(book.formula_counts, (1, 0));
+        assert_eq!(book.body().text(), "\"a,b\",,2\n,,\n,2,");
+        assert!(worksheet("<row r='99999999'/>", &[], &|| false).is_err());
+    }
+    #[test]
+    fn cached_and_shared_cells_are_never_invented() {
+        let xml = r#"<row><c><f>1+1</f><v>999</v></c><c><f>A1+2</f><v/></c><c><f t="shared"/></c><c t="b"><f>TRUE()</f></c><c><f>IF(1,3,TODAY())</f></c></row>"#;
+        let grid = worksheet(xml, &[], &|| false).unwrap();
+        let r = finish_book(Kind::Xlsx, vec![("Calc".into(), grid)], &|| false).unwrap();
+        assert_eq!(r.body().text(), "999,1001,,TRUE,");
+        assert_eq!(r.formula_counts, (2, 2));
+    }
+    #[test]
+    fn ods_cached_display_text_cross_sheet_and_sparse_repeats() {
+        let xml = r#"<table name="One"><table-row><table-cell value="2"/><table-cell formula="of:=[.A1]+1" value="100"><p>display</p></table-cell>
+            <table-cell formula="of:=SUM([.A1:.B1];['Other Sheet'.A1])" number-columns-repeated="2"/>
+            <table-cell number-columns-repeated="16384"/></table-row>
+            <table-row number-rows-repeated="2"><table-cell/></table-row>
+            <table-row><table-cell formula="oooc:=[.C1]*2"/></table-row>
+            <table-row number-rows-repeated="1048576"><table-cell number-columns-repeated="16384"/></table-row></table>
+            <table name="Other Sheet"><table-row><table-cell value="40"/></table-row></table>"#;
+        let r = ods(xml, &|| false).unwrap();
+        assert_eq!(r.body().text(), "2,display,42,\n,,,\n,,,\n84,,,");
+        assert_eq!(r.formula_counts, (2, 0));
+        assert_eq!(
+            odf_formula("of:=CONCAT(\"[.A1]\";[.B2])"),
+            "CONCAT(\"[.A1]\";B2)"
+        );
+        assert!(ods("<table><table-row number-rows-repeated='999999999999999'><table-cell value='1'/></table-row></table>",&||false).is_err());
     }
     #[test]
     fn ods_repeated_cells() {
         let data = "<table name='A'><table-row><table-cell number-columns-repeated='2'><p>hello</p></table-cell><table-cell value='2'/></table-row></table>";
-        assert_eq!(ods(data).unwrap().parts[0].body.text(), "hello,hello,2");
+        assert_eq!(
+            ods(data, &|| false).unwrap().parts[0].body.text(),
+            "hello,hello,2"
+        );
     }
 }

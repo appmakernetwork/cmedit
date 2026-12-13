@@ -11,6 +11,9 @@ import qualified Data.Text as T
 import Data.IORef
 import Data.Char (ord, chr)
 import qualified Cmedit.Csv as C
+import qualified Cmedit.Xlsx as X
+import qualified Cmedit.Formula as F
+import qualified Data.Sequence as Seq
 import qualified Cmedit.About as A
 import qualified Cmedit.Image as I
 import qualified Cmedit.ImageRetouch as R
@@ -63,6 +66,7 @@ main = do
   args <- getArgs
   input <- getContents
   case args of
+    ["formula",sheet,lookupSheet] -> formula sheet lookupSheet
     ["retouch"] -> mapM_ (putStrLn . retouch) (lines input)
     ["about"] -> mapM_ (putStrLn . wordmark) [(w,f) | w <- [4,20,35,40,44,48,51],
                                                 f <- [0..A.aboutTotalFrames] ++ [200]]
@@ -74,6 +78,18 @@ main = do
     ["vt"] -> mapM_ (putStrLn . terminal False) (lines input)
     ["vtgfx"] -> mapM_ (putStrLn . terminal True) (lines input)
     _ -> void (foldM step initial (lines input))
+
+-- Drive the original XML parser and whole-book evaluation together.
+formula :: FilePath -> FilePath -> IO ()
+formula sheet lookupSheet = do
+  let parseSheet name bytes = let (g,fs,_) = X.sheetGrid Seq.empty bytes in (name,g,fs)
+      cell = intercalate "," . map (show . ord) . T.unpack
+  a <- parseSheet "Calc" <$> BS.readFile sheet
+  b <- parseSheet "Other Sheet" <$> BS.readFile lookupSheet
+  let (sheets,yes,no) = X.resolveFormulas [a,b]
+  putStrLn (unwords (map T.unpack F.supportedFunctions))
+  putStrLn (show yes ++ " " ++ show no)
+  mapM_ (putStrLn . intercalate ";" . map cell . toList) (snd (head sheets))
 
 -- Last writer wins, including the blanks on the flying D.
 wordmark :: (Int, Int) -> String

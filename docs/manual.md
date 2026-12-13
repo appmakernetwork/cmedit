@@ -340,6 +340,20 @@ be read as formatted text, chapters or worksheets. Where available,
 Alt+T shows the archive listing. Word documents use View → Archive
 Contents for the listing because Alt+T switches their reading view.
 
+In XLSX and ODS workbooks, [ and ] switch sheets. Ctrl+G jumps by sheet
+number. Each sheet remembers its selection, scroll position and column
+and row sizes while the workbook is open. Ctrl+Shift+S exports the
+displayed cells of the current sheet as CSV.
+
+The reader keeps answers saved by the spreadsheet. For cells missing
+answers it can calculate arithmetic, ranges and common functions such
+as SUM, IF, COUNTIF, INDEX and VLOOKUP, including across sheets.
+The opening message reports how many answers it computed and how many
+it left blank. A circular reference displays #CYCLE!. Unknown functions
+and formulas beyond the work limits remain blank. Excel number formats
+are not applied. ODS uses the displayed text when available.
+Conversion writes these counts to standard error, keeping the CSV clean.
+
 ## Viewing images
 
 PNG, JPEG, JPEG XL, WebP, GIF, BMP and Netpbm are supported. Use 0 to fit,
