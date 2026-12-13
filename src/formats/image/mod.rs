@@ -4,7 +4,10 @@ use crate::document::Place;
 mod gif;
 mod jpeg;
 mod jxl;
-pub(crate) use jpeg::samples as jpeg_samples;
+pub use jpeg::{
+    dimensions as jpeg_dimensions, fit_scale as jpeg_fit_scale, samples as jpeg_samples,
+    scaled as jpeg_scaled, stored as jpeg_stored,
+};
 mod png;
 pub(crate) use png::unfilter;
 mod prefix;
@@ -165,6 +168,14 @@ pub fn read_frames_with(
     }
 }
 
+/// Coarsest JPEG reconstruction that still supplies every preview pixel.
+pub fn jpeg_preview_scale(full: (usize, usize), target: (usize, usize)) -> usize {
+    [8, 4, 2, 1]
+        .into_iter()
+        .find(|&d| full.0.div_ceil(d) >= target.0 && full.1.div_ceil(d) >= target.1)
+        .unwrap_or(1)
+        .max(jpeg_fit_scale(full))
+}
 pub fn read(bytes: &[u8]) -> Result<Image> {
     read_with(bytes, &|| false)
 }
@@ -180,7 +191,7 @@ pub(crate) fn read_with(bytes: &[u8], stop: &(dyn Fn() -> bool + Sync)) -> Resul
     } else if jxl::sniff(bytes) {
         jxl::read(bytes, stop)
     } else if bytes.starts_with(&[255, 216, 255]) {
-        jpeg::read(bytes)
+        jpeg::read(bytes, stop)
     } else if bytes.starts_with(png::MAGIC) {
         png::read(bytes)
     } else if gif_signature(bytes) {

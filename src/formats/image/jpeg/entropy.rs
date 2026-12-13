@@ -4,18 +4,27 @@ use super::{Result, ZZ, take};
 
 pub(super) struct Bits<'a> {
     pub data: &'a [u8],
-    byte: u8,
+    reservoir: u64,
     left: u8,
 }
 impl<'a> Bits<'a> {
     pub fn new(data: &'a [u8]) -> Self {
         Self {
             data,
-            byte: 0,
+            reservoir: 0,
             left: 0,
         }
     }
+    pub fn finish(self) -> Result<&'a [u8]> {
+        if self.left >= 8 {
+            return Err("Extra JPEG scan data");
+        }
+        Ok(self.data)
+    }
     pub fn restart(&mut self, index: usize) -> Result<()> {
+        if self.left >= 8 {
+            return Err("Extra data before JPEG restart");
+        }
         self.left = 0;
         if take(&mut self.data, 1)?[0] != 255 {
             return Err("Missing JPEG restart");
@@ -28,23 +37,48 @@ impl<'a> Bits<'a> {
         }
         Ok(())
     }
+    // Read ahead only through entropy bytes. Leave the marker itself
+    // attached to the input, including a restart exactly at scan end.
+    #[inline]
+    fn fill(&mut self, want: u8) {
+        if let Some(chunk) = self.data.first_chunk::<4>()
+            && !chunk.contains(&255)
+        {
+            self.reservoir = (self.reservoir << 32) | u32::from_be_bytes(*chunk) as u64;
+            self.left += 32;
+            self.data = &self.data[4..];
+            return;
+        }
+        while self.left < want {
+            let Some((&byte, rest)) = self.data.split_first() else {
+                break;
+            };
+            self.data = if byte == 255 {
+                let Some(tail) = rest.strip_prefix(&[0]) else {
+                    break;
+                };
+                tail
+            } else {
+                rest
+            };
+            self.reservoir = (self.reservoir << 8) | byte as u64;
+            self.left += 8;
+        }
+    }
+    #[inline]
     fn bit(&mut self) -> Result<u32> {
-        if self.left == 0 {
-            self.byte = take(&mut self.data, 1)?[0];
-            if self.byte == 255 && take(&mut self.data, 1)?[0] != 0 {
+        self.get(1)
+    }
+    #[inline]
+    fn get(&mut self, n: u8) -> Result<u32> {
+        if self.left < n {
+            self.fill(n);
+            if self.left < n {
                 return Err("Unexpected JPEG marker in scan");
             }
-            self.left = 8;
         }
-        self.left -= 1;
-        Ok((self.byte >> self.left & 1) as u32)
-    }
-    fn get(&mut self, n: u8) -> Result<u32> {
-        let mut v = 0;
-        for _ in 0..n {
-            v = (v << 1) | self.bit()?
-        }
-        Ok(v)
+        self.left -= n;
+        Ok((self.reservoir >> self.left) as u32 & ((1u32 << n) - 1))
     }
     fn delta(&mut self, n: u8) -> Result<i32> {
         if n == 0 {
@@ -61,12 +95,14 @@ impl<'a> Bits<'a> {
         })
     }
 }
+const LOOK: u8 = 10;
 #[derive(Default)]
 pub(super) struct Huff {
     start: [u32; 16],
     offset: [usize; 16],
     counts: [u8; 16],
     symbols: Vec<u8>,
+    prefix: Vec<u16>,
 }
 impl Huff {
     pub fn parse(data: &mut &[u8]) -> Result<Self> {
@@ -87,9 +123,36 @@ impl Huff {
             code *= 2;
         }
         h.symbols = take(data, count)?.to_vec();
+        if count != 0 {
+            h.prefix = vec![0; 1 << LOOK];
+            for (index, &n) in counts[..LOOK as usize].iter().enumerate() {
+                let length = index + 1;
+                let copies = 1 << (LOOK as usize - length);
+                for j in 0..n as usize {
+                    let start = (h.start[index] as usize + j) * copies;
+                    let value = h.symbols[h.offset[index] + j] as u16;
+                    h.prefix[start..start + copies].fill(((length as u16) << 8) | value);
+                }
+            }
+        }
         Ok(h)
     }
+    #[inline]
     fn symbol(&self, b: &mut Bits) -> Result<u8> {
+        if b.left < LOOK {
+            b.fill(LOOK);
+        }
+        if b.left >= LOOK && !self.prefix.is_empty() {
+            let key = (b.reservoir >> (b.left - LOOK)) as usize & ((1 << LOOK) - 1);
+            let e = self.prefix[key];
+            if e != 0 {
+                b.left -= (e >> 8) as u8;
+                return Ok(e as u8);
+            }
+        }
+        self.long_code(b)
+    }
+    fn long_code(&self, b: &mut Bits) -> Result<u8> {
         let mut code = 0;
         for i in 0..16 {
             code = (code << 1) | b.bit()?;

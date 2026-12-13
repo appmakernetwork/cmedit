@@ -254,9 +254,18 @@ impl Options<'_> {
                 format!("SVG · {:.0} × {:.0}", scene.width, scene.height),
             ));
         }
-        let img = image::read_with(data, &|| self.stop.stopped())?;
-        let facts = format!("{} · {} × {}", img.kind, img.width, img.height);
-        let (w, h) = self.fit(img.width as f32, img.height as f32);
+        let stop = || self.stop.stopped();
+        let (img, full) = if let Some((w, h)) = image::jpeg_dimensions(data) {
+            let target = self.fit(w as f32, h as f32);
+            let den = image::jpeg_preview_scale((w, h), target);
+            (image::jpeg_scaled(data, den, &stop)?, (w, h))
+        } else {
+            let img = image::read_with(data, &stop)?;
+            let full = (img.width, img.height);
+            (img, full)
+        };
+        let facts = format!("{} · {} × {}", img.kind, full.0, full.1);
+        let (w, h) = self.fit(full.0 as f32, full.1 as f32);
         let out = if img.width == w && img.height == h {
             img
         } else {

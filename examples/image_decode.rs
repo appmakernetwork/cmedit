@@ -5,6 +5,11 @@ use std::{env, fs, path::PathBuf, time::Instant};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let frames = env::var("FRAMES").as_deref() == Ok("1");
+    let raw = env::var("IMAGE_RAW").as_deref() == Ok("1");
+    let scale = env::var("IMAGE_SCALE")
+        .ok()
+        .map(|s| s.parse::<usize>())
+        .transpose()?;
     let dest = env::var_os("IMAGE_RGBA_DIR").map(PathBuf::from);
     for arg in env::args_os().skip(1) {
         let path = PathBuf::from(arg);
@@ -13,7 +18,32 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         let bytes = fs::read(&path)?;
         let start = Instant::now();
-        let decoded = if frames {
+        let decoded = if raw {
+            let (width, height, channels, data) = image::jpeg_samples(&bytes, None)?;
+            let pixels = data
+                .chunks_exact(channels)
+                .map(|src| {
+                    let mut p = [0u8; 4];
+                    p[..channels].copy_from_slice(src);
+                    p
+                })
+                .collect();
+            vec![(
+                image::Image {
+                    width,
+                    height,
+                    pixels,
+                    kind: "Samples",
+                    mode: image::Mode::Auto,
+                    x: 0,
+                    y: 0,
+                    zoom: 0,
+                },
+                0,
+            )]
+        } else if let Some(den) = scale {
+            vec![(image::jpeg_scaled(&bytes, den, &|| false)?, 0)]
+        } else if frames {
             image::read_frames_with(&bytes, &|| false)?
         } else {
             vec![(image::read(&bytes)?, 0)]

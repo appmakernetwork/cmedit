@@ -184,8 +184,17 @@ impl Painter<'_> {
                 let t = s.view_box().fit(unit, "none");
                 Some(Node::group(s.nodes).at(t))
             } else {
-                let img = image::read(bytes).ok()?;
-                if img.pixels.len() > 8 * 1024 * 1024 {
+                let budget = self.left.min(8 * 1024 * 1024);
+                let img = if let Some(full) = image::jpeg_dimensions(bytes) {
+                    let den = [1, 2, 4, 8].into_iter().find(|&d| {
+                        d >= image::jpeg_fit_scale(full)
+                            && full.0.div_ceil(d) * full.1.div_ceil(d) <= budget
+                    })?;
+                    image::jpeg_stored(bytes, den, self.stop).ok()?
+                } else {
+                    image::read(bytes).ok()?
+                };
+                if img.pixels.len() > budget {
                     return None;
                 }
                 self.left = self.left.checked_sub(img.pixels.len())?;

@@ -1,7 +1,7 @@
 //! The integer IDCT, chroma filtering and colour conversion follow
 //! Cmedit.Image's idct8 / upH2V2 etc. Use wide intermediate values so that
 //! even an extreme coefficient and a 16-bit quantizer cannot overflow.
-use super::{Component, Frame, Image, Result};
+use super::{Frame, Image, Metadata, Result};
 #[inline]
 fn idct([x0, x1, x2, x3, x4, x5, x6, x7]: [i64; 8], bias: i64) -> [i64; 8] {
     let rot = (x2 + x6) * 4433;
@@ -34,7 +34,7 @@ fn idct([x0, x1, x2, x3, x4, x5, x6, x7]: [i64; 8], bias: i64) -> [i64; 8] {
     ]
 }
 
-fn block(c: &[i16; 64], q: &[u16; 64], out: &mut [u8], stride: usize) {
+pub(super) fn block(c: &[i16; 64], q: &[u16; 64], out: &mut [u8], stride: usize) {
     let mut tmp = [[0i64; 8]; 8];
     for col in 0..8 {
         let x = std::array::from_fn(|y| c[8 * y + col] as i64 * q[8 * y + col] as i64);
@@ -54,50 +54,6 @@ fn block(c: &[i16; 64], q: &[u16; 64], out: &mut [u8], stride: usize) {
             idct(x, (1 << 17) + (128 << 18)).map(|a| (a >> 18).clamp(0, 255) as u8)
         };
         out[y * stride..y * stride + 8].copy_from_slice(&pixels)
-    }
-}
-impl Component {
-    pub(super) fn reconstruct(&mut self) -> Result<()> {
-        let q = self
-            .quant
-            .as_ref()
-            .ok_or("Missing JPEG quantization table")?;
-        let stride = 8 * self.cols;
-        self.samples = vec![0; self.blocks.len() * 64];
-        for (i, c) in self.blocks.iter().enumerate() {
-            let offset = (i / self.cols) * 8 * stride + i % self.cols * 8;
-            block(c, q, &mut self.samples[offset..], stride);
-        }
-        self.blocks = vec![];
-        Ok(())
-    }
-    fn sample(&self, x: usize, y: usize, mh: usize, mv: usize) -> i32 {
-        let u = x * self.h / mh;
-        let v = y * self.v / mv;
-        let get = |s: usize, t: usize| self.samples[t * self.cols * 8 + s] as i32;
-        let neighbour = |p: usize, i: usize, n: usize| {
-            if p.is_multiple_of(2) {
-                i.saturating_sub(1)
-            } else {
-                (i + 1).min(n - 1)
-            }
-        };
-        let c = get(u, v);
-        if self.h * 2 == mh && self.width > 2 {
-            let a = neighbour(x, u, self.width);
-            if self.v * 2 == mv {
-                let b = neighbour(y, v, self.height);
-                (9 * c + 3 * get(u, b) + 3 * get(a, v) + get(a, b) + 8 - (x & 1) as i32) >> 4
-            } else if self.v == mv {
-                (3 * c + get(a, v) + 1 + (x & 1) as i32) >> 2
-            } else {
-                c
-            }
-        } else if self.h == mh && self.v * 2 == mv {
-            (3 * c + get(u, neighbour(y, v, self.height)) + 1 + (y & 1) as i32) >> 2
-        } else {
-            c
-        }
     }
 }
 fn rgb(y: i32, cb: i32, cr: i32) -> [i32; 3] {
@@ -127,14 +83,16 @@ pub(super) fn samples(
         },
         |v| v != 0,
     );
+    frame.prepare(false)?;
     for c in &mut frame.parts {
-        c.reconstruct()?;
+        c.reconstruct(&|| false)?;
     }
     let (w, h) = (frame.width, frame.height);
     let mut raw = Vec::with_capacity(w * h * n);
     for y in 0..h {
+        let rows = frame.rows(y);
         for x in 0..w {
-            let get = |i: usize| frame.parts[i].sample(x, y, frame.h, frame.v);
+            let get = |i: usize| rows[i].sample(x);
             if n == 1 {
                 raw.push(get(0) as u8);
                 continue;
@@ -156,53 +114,110 @@ pub(super) fn samples(
     Ok((w, h, n, raw))
 }
 
-pub(super) fn pixels(
-    mut frame: Frame,
-    jfif: bool,
-    adobe: Option<u8>,
-    orientation: u8,
-) -> Result<Image> {
-    let n = frame.parts.len();
-    let is_rgb = n == 3
-        && !jfif
-        && adobe.map_or_else(|| frame.parts.iter().map(|p| p.id).eq(*b"RGB"), |v| v == 0);
-    for c in &mut frame.parts {
-        c.reconstruct()?;
-    }
-    let (w, h) = (frame.width, frame.height);
-    let (ow, oh) = if orientation >= 5 { (h, w) } else { (w, h) };
-    let mut img = Image::new(ow, oh, "JPEG")?;
-    for y in 0..h {
-        for x in 0..w {
-            let get = |i: usize| frame.parts[i].sample(x, y, frame.h, frame.v);
-            let a = get(0);
-            let [r, g, b] = match n {
-                1 => [a; 3],
-                3 if is_rgb => [a, get(1), get(2)],
-                3 => rgb(a, get(1), get(2)),
-                _ => {
-                    let inks = if adobe == Some(2) {
-                        rgb(a, get(1), get(2)).map(|v| 255 - v)
-                    } else {
-                        [a, get(1), get(2)]
-                    };
-                    let rem = |v| if adobe.is_some() { v } else { 255 - v };
-                    let k = rem(get(3));
-                    inks.map(|v| (rem(v) * k + 127) / 255)
-                }
-            };
-            let (xx, yy) = match orientation {
-                2 => (w - 1 - x, y),
-                3 => (w - 1 - x, h - 1 - y),
-                4 => (x, h - 1 - y),
-                5 => (y, x),
-                6 => (h - 1 - y, x),
-                7 => (h - 1 - y, w - 1 - x),
-                8 => (y, w - 1 - x),
-                _ => (x, y),
-            };
-            img.pixels[yy * ow + xx] = [r as u8, g as u8, b as u8, 255];
+pub(super) struct Output {
+    pub image: Image,
+    width: usize,
+    height: usize,
+    meta: Metadata,
+    is_rgb: bool,
+}
+impl Output {
+    pub fn new(frame: &Frame, meta: Metadata) -> Self {
+        let is_rgb = frame.parts.len() == 3
+            && !meta.jfif
+            && meta
+                .adobe
+                .map_or_else(|| frame.parts.iter().map(|c| c.id).eq(*b"RGB"), |v| v == 0);
+        let (w, h) = (
+            frame.width.div_ceil(frame.den),
+            frame.height.div_ceil(frame.den),
+        );
+        let (ow, oh) = if meta.orientation >= 5 {
+            (h, w)
+        } else {
+            (w, h)
+        };
+        // Checked by Frame::new against the JPEG-specific output budget.
+        let image = Image {
+            width: ow,
+            height: oh,
+            kind: "JPEG",
+            mode: super::super::Mode::Auto,
+            zoom: 0,
+            x: 0,
+            y: 0,
+            pixels: vec![[0; 4]; w * h],
+        };
+        Self {
+            width: w,
+            height: h,
+            meta,
+            is_rgb,
+            image,
         }
     }
-    Ok(img)
+    pub fn draw(&mut self, frame: &Frame, from: usize, to: usize) {
+        let (w, h) = (self.width, self.height);
+        let n = frame.parts.len();
+        let adobe = self.meta.adobe;
+        for y in from..to.min(h) {
+            let rows = frame.rows(y);
+            let pixel = |x: usize| {
+                let get = |i: usize| rows[i].sample(x);
+                let a = get(0);
+                let [r, g, b] = match n {
+                    1 => [a; 3],
+                    3 if self.is_rgb => [a, get(1), get(2)],
+                    3 => rgb(a, get(1), get(2)),
+                    _ => {
+                        let inks = if adobe.is_some_and(|v| v != 0) {
+                            rgb(a, get(1), get(2)).map(|v| 255 - v)
+                        } else {
+                            [a, get(1), get(2)]
+                        };
+                        let rem = |v| if adobe.is_some() { v } else { 255 - v };
+                        let k = rem(get(3));
+                        inks.map(|v| (rem(v) * k + 127) / 255)
+                    }
+                };
+                [r as u8, g as u8, b as u8, 255]
+            };
+            if self.meta.orientation == 1 {
+                for (x, dst) in self.image.pixels[y * w..(y + 1) * w].iter_mut().enumerate() {
+                    *dst = pixel(x);
+                }
+                continue;
+            }
+            for x in 0..w {
+                let (xx, yy) = match self.meta.orientation {
+                    2 => (w - 1 - x, y),
+                    3 => (w - 1 - x, h - 1 - y),
+                    4 => (x, h - 1 - y),
+                    5 => (y, x),
+                    6 => (h - 1 - y, x),
+                    7 => (h - 1 - y, w - 1 - x),
+                    8 => (y, w - 1 - x),
+                    _ => (x, y),
+                };
+                self.image.pixels[yy * self.image.width + xx] = pixel(x);
+            }
+        }
+    }
+}
+pub(super) fn pixels(mut frame: Frame, meta: Metadata, stop: &dyn Fn() -> bool) -> Result<Image> {
+    if let Some(image) = frame.streamed {
+        return Ok(image);
+    }
+    frame.prepare(false)?;
+    for c in &mut frame.parts {
+        c.reconstruct(stop)?;
+    }
+    let mut output = Output::new(&frame, meta);
+    for top in (0..output.height).step_by(16) {
+        if stop() {
+            return Err("Image decoding cancelled");
+        }
+        output.draw(&frame, top, top + 16);
+    }
+    Ok(output.image)
 }

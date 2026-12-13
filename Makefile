@@ -112,6 +112,11 @@ image-bench: image-reference
 	$(CARGO) build --release --example image_decode
 	python3 -B tools/image_compare.py $(IMAGE_BENCH_FLAGS)
 
+.PHONY: jpeg-parity
+jpeg-parity:
+	$(CARGO) build --release --example image_decode
+	python3 -B tools/jpeg_parity.py
+
 jxl-parity: image-reference
 	$(CARGO) build --release --example raster
 	python3 -B tools/jxl_parity.py

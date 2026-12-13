@@ -33,3 +33,10 @@ for name in ("WebPLL", "WebPLLA", "WebPLossy", "WebPLossyA", "JxlLossless", "Jxl
     image = bytes(int(i, 0) for i in re.findall(r"0x[\da-fA-F]+|\d+", raw))
     suffix = ".webp" if name.startswith("WebP") else ".jxl"
     (folder / (name + suffix)).write_bytes(image)
+
+for name in ("Gray8", "Colour420", "Ycc444", "Progressive", "Restart", "ProgRst",
+             "H2V1", "H1V2", "Box3x2", "Rgb", "Ycck420"):
+    raw = spec.split("\njpeg" + name + " = BS.pack")[1].split("[", 1)[1].split("]")[0]
+    image = bytes(int(i, 0) for i in re.findall(r"0x[\da-fA-F]+|\d+", raw))
+    assert image.startswith(b"\xff\xd8") and image.endswith(b"\xff\xd9")
+    (folder / ("jpeg" + name + ".jpg")).write_bytes(image)

@@ -3,11 +3,14 @@
 //! of repeated scans as well as the input size and output dimensions.
 mod encode;
 mod entropy;
+mod plane;
+mod reduced;
 mod tables;
 pub(super) use encode::write;
 mod transform;
-use super::{Image, Result, area};
+use super::{Image, MAX_FILE, Result, area};
 use entropy::{Band, Bits, Huff};
+use transform::Output;
 
 const ZZ: [usize; 64] = [
     0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5, 12, 19, 26, 33, 40, 48, 41, 34, 27, 20,
@@ -42,9 +45,21 @@ fn orientation(exif: &[u8]) -> Option<u8> {
     } else {
         u32::from_be_bytes(n)
     };
+    if offset < 8 {
+        return None;
+    }
     let d = t.get(offset as usize..)?;
     for entry in d.get(2..)?.as_chunks::<12>().0.iter().take(u16at(d)) {
-        if u16at(entry) == 274 && u16at(&entry[2..]) == 3 {
+        if u16at(entry) == 274 {
+            let count: [u8; 4] = entry[4..8].try_into().unwrap();
+            let n = if le {
+                u32::from_le_bytes(count)
+            } else {
+                u32::from_be_bytes(count)
+            };
+            if u16at(&entry[2..]) != 3 || n != 1 {
+                return None;
+            }
             return u8::try_from(u16at(&entry[8..]))
                 .ok()
                 .filter(|v| (1..=8).contains(v));
@@ -57,12 +72,13 @@ struct Component {
     h: usize,
     v: usize,
     cols: usize,
+    rows: usize,
     width: usize,
     height: usize,
     selector: usize,
     quant: Option<[u16; 64]>,
     blocks: Vec<[i16; 64]>,
-    samples: Vec<u8>,
+    plane: plane::Plane,
     progression: [u8; 64],
 }
 struct Frame {
@@ -73,6 +89,14 @@ struct Frame {
     parts: Vec<Component>,
     progressive: bool,
     work: usize,
+    den: usize,
+    streamed: Option<Image>,
+}
+#[derive(Clone, Copy)]
+struct Metadata {
+    jfif: bool,
+    adobe: Option<u8>,
+    orientation: u8,
 }
 #[derive(Default)]
 struct Tables {
@@ -82,7 +106,7 @@ struct Tables {
     restart: usize,
 }
 impl Frame {
-    fn new(data: &[u8], progressive: bool) -> Result<Self> {
+    fn new(data: &[u8], progressive: bool, den: usize, raw: bool) -> Result<Self> {
         if data.len() < 6
             || data[0] != 8
             || !matches!(data[5], 1 | 3 | 4)
@@ -91,16 +115,24 @@ impl Frame {
             return Err("Unsupported JPEG frame");
         }
         let (width, height) = (word(&data[3..]), word(&data[1..]));
-        area(width, height)?;
+        if raw {
+            area(width, height)?;
+        }
+        if width == 0
+            || height == 0
+            || width > 40000
+            || height > 40000
+            || width > 160_000_000 / height
+            || !fits(width, height, den)
+            || progressive && width > 40_000_000 / height
+        {
+            return Err("JPEG exceeds dimension or pixel limit");
+        }
         let mut parts: Vec<Component> = vec![];
         let (mut h, mut v) = (1, 1);
         for c in data[6..].as_chunks::<3>().0.iter() {
             let (x, y) = ((c[1] >> 4) as usize, (c[1] & 15) as usize);
-            if !(1..=4).contains(&x)
-                || !(1..=4).contains(&y)
-                || c[2] > 3
-                || parts.iter().any(|p| p.id == c[0])
-            {
+            if !(1..=4).contains(&x) || !(1..=4).contains(&y) || c[2] > 3 {
                 return Err("Invalid JPEG component");
             }
             h = h.max(x);
@@ -110,27 +142,21 @@ impl Frame {
                 h: x,
                 v: y,
                 cols: 0,
+                rows: 0,
                 width: 0,
                 height: 0,
                 selector: c[2] as usize,
                 quant: None,
                 blocks: vec![],
-                samples: vec![],
+                plane: Default::default(),
                 progression: [255; 64],
             });
         }
-        let mut total = 0;
         for c in &mut parts {
             c.width = (width * c.h).div_ceil(h);
             c.height = (height * c.v).div_ceil(v);
             c.cols = width.div_ceil(8 * h) * c.h;
-            let rows = height.div_ceil(8 * v) * c.v;
-            let n = c.cols * rows;
-            total += n;
-            if total > 1024 * 1024 {
-                return Err("JPEG exceeds coefficient limit");
-            }
-            c.blocks = vec![[0; 64]; n]
+            c.rows = height.div_ceil(8 * v) * c.v;
         }
         Ok(Self {
             width,
@@ -140,9 +166,18 @@ impl Frame {
             parts,
             progressive,
             work: 0,
+            den,
+            streamed: None,
         })
     }
-    fn scan(&mut self, header: &[u8], tables: &Tables, data: &mut &[u8]) -> Result<()> {
+    fn scan(
+        &mut self,
+        header: &[u8],
+        tables: &Tables,
+        data: &mut &[u8],
+        display: Option<Metadata>,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<()> {
         if header.len() < 6
             || !(1..=4).contains(&header[0])
             || header.len() != 4 + header[0] as usize * 2
@@ -168,12 +203,17 @@ impl Frame {
             return Err("Invalid JPEG spectral selection");
         }
         let mut scan = Vec::with_capacity(n);
+        // Several cameras write identical component IDs in the SOF and
+        // SOS. Match each selector to the first unused component of that ID.
+        let mut taken = [false; 4];
         for info in header[1..1 + 2 * n].as_chunks::<2>().0.iter() {
             let id = self
                 .parts
                 .iter()
-                .position(|c| c.id == info[0])
+                .enumerate()
+                .position(|(i, c)| !taken[i] && c.id == info[0])
                 .ok_or("Unknown JPEG component")?;
+            taken[id] = true;
             let (dc, ac) = ((info[1] >> 4) as usize, (info[1] & 15) as usize);
             if dc > 3 || ac > 3 {
                 return Err("Invalid JPEG Huffman selector");
@@ -213,10 +253,35 @@ impl Frame {
         if self.work > 320_000_000 {
             return Err("JPEG scan work limit exceeded");
         }
+        // Single-scan sequential images need no image-sized coefficient
+        // allocation. Decode, IDCT and retire one MCU row at a time.
+        let mut output = if let Some(meta) = display
+            && !self.progressive
+            && n == self.parts.len()
+        {
+            self.prepare(true)?;
+            Some(Output::new(self, meta))
+        } else {
+            let total: usize = self.parts.iter().map(|c| c.cols * c.rows).sum();
+            if total > 1024 * 1024 || self.width * self.height > 40_000_000 {
+                return Err("JPEG exceeds coefficient limit");
+            }
+            for &(id, _, _) in &scan {
+                let c = &mut self.parts[id];
+                if c.blocks.is_empty() {
+                    c.blocks = vec![[0; 64]; c.cols * c.rows];
+                }
+            }
+            None
+        };
+        let row_step = if n > 1 { self.v } else { 1 } * (8 / self.den);
         let mut pred = [0; 4];
         let mut eob = 0;
         let mut bits = Bits::new(data);
         for i in 0..cols * rows {
+            if i % 512 == 0 && stop() {
+                return Err("Image decoding cancelled");
+            }
             if tables.restart != 0 && i > 0 && i % tables.restart == 0 {
                 bits.restart(i / tables.restart - 1)?;
                 pred = [0; 4];
@@ -228,36 +293,142 @@ impl Frame {
                 let base = i / cols * ny * c.cols + (i % cols) * nx;
                 for dy in 0..ny {
                     for dx in 0..nx {
-                        let block = &mut c.blocks[base + dy * c.cols + dx];
-                        band.block(&mut bits, block, &mut pred[id], &mut eob, dc, ac)?;
+                        let index = base + dy * c.cols + dx;
+                        if output.is_some() {
+                            let mut block = [0; 64];
+                            band.block(&mut bits, &mut block, &mut pred[id], &mut eob, dc, ac)?;
+                            c.store(index, &block)?;
+                        } else {
+                            band.block(
+                                &mut bits,
+                                &mut c.blocks[index],
+                                &mut pred[id],
+                                &mut eob,
+                                dc,
+                                ac,
+                            )?;
+                        }
                     }
                 }
             }
+            if let Some(out) = &mut output
+                && (i + 1) % cols == 0
+            {
+                let row = i / cols;
+                if row != 0 {
+                    out.draw(self, (row - 1) * row_step, row * row_step);
+                }
+                if row + 1 == rows {
+                    out.draw(self, row * row_step, (row + 1) * row_step);
+                }
+            }
         }
-        *data = bits.data;
+        self.streamed = output.map(|out| out.image);
+        *data = bits.finish()?;
         Ok(())
     }
 }
-pub fn read(bytes: &[u8]) -> Result<Image> {
-    let (frame, jfif, adobe, rot) = parse(bytes)?;
-    transform::pixels(frame, jfif, adobe, rot)
+fn fits(w: usize, h: usize, den: usize) -> bool {
+    let (w, h) = (w.div_ceil(den), h.div_ceil(den));
+    w != 0 && h != 0 && w <= 20000 && h <= 20000 && w <= 40_000_000 / h
 }
-pub(crate) fn samples(
+
+/// Inspect only marker headers, without allocating for compressed samples.
+pub fn dimensions(bytes: &[u8]) -> Option<(usize, usize)> {
+    let mut data = bytes.strip_prefix(&[255, 216])?;
+    let mut rotated = None;
+    let mut dims = None;
+    for _ in 0..512 {
+        if data.is_empty() {
+            break;
+        }
+        if take(&mut data, 1).ok()?[0] != 255 {
+            return None;
+        }
+        while data.first() == Some(&255) {
+            data = &data[1..];
+        }
+        let marker = take(&mut data, 1).ok()?[0];
+        if matches!(marker, 0xda | 0xd9) {
+            break;
+        }
+        let n = word(take(&mut data, 2).ok()?).checked_sub(2)?;
+        let body = take(&mut data, n).ok()?;
+        match marker {
+            0xc0..=0xc2 if n >= 6 => dims = Some((word(&body[3..]), word(&body[1..]))),
+            0xe1 if rotated.is_none() && body.starts_with(b"Exif\0\0") => {
+                rotated = Some(orientation(body).is_some_and(|o| o >= 5));
+            }
+            _ => {}
+        }
+    }
+    let (w, h) = dims?;
+    if w == 0 || h == 0 {
+        return None;
+    }
+    Some(if rotated.unwrap_or(false) {
+        (h, w)
+    } else {
+        (w, h)
+    })
+}
+
+pub fn fit_scale((w, h): (usize, usize)) -> usize {
+    [1, 2, 4, 8]
+        .into_iter()
+        .find(|&d| fits(w, h, d))
+        .unwrap_or(1)
+}
+pub(super) fn read(bytes: &[u8], stop: &dyn Fn() -> bool) -> Result<Image> {
+    let den = dimensions(bytes).map_or(1, fit_scale);
+    scaled(bytes, den, stop)
+}
+
+pub fn scaled(bytes: &[u8], den: usize, stop: &dyn Fn() -> bool) -> Result<Image> {
+    if !matches!(den, 1 | 2 | 4 | 8) {
+        return Err("Unsupported JPEG scale");
+    }
+    let (frame, meta) = parse_as(bytes, den, false, true, stop)?;
+    transform::pixels(frame, meta, stop)
+}
+/// Word drawings carry their own transforms and need the file as stored.
+pub fn stored(bytes: &[u8], den: usize, stop: &dyn Fn() -> bool) -> Result<Image> {
+    if !matches!(den, 1 | 2 | 4 | 8) {
+        return Err("Unsupported JPEG scale");
+    }
+    let (frame, meta) = parse_as(bytes, den, false, false, stop)?;
+    transform::pixels(frame, meta, stop)
+}
+pub fn samples(bytes: &[u8], convert: Option<bool>) -> Result<(usize, usize, usize, Vec<u8>)> {
+    let (frame, meta) = parse_as(bytes, 1, true, false, &|| false)?;
+    transform::samples(frame, meta.jfif, meta.adobe, convert)
+}
+fn parse_as(
     bytes: &[u8],
-    convert: Option<bool>,
-) -> Result<(usize, usize, usize, Vec<u8>)> {
-    let (frame, jfif, adobe, _) = parse(bytes)?;
-    transform::samples(frame, jfif, adobe, convert)
-}
-fn parse(bytes: &[u8]) -> Result<(Frame, bool, Option<u8>, u8)> {
+    den: usize,
+    raw: bool,
+    upright: bool,
+    stop: &dyn Fn() -> bool,
+) -> Result<(Frame, Metadata)> {
+    if bytes.len() > MAX_FILE {
+        return Err("Image exceeds 64 MiB");
+    }
     let mut data = bytes
         .strip_prefix(&[255, 216])
         .ok_or("Invalid JPEG signature")?;
     let mut frame: Option<Frame> = None;
     let mut tables = Tables::default();
-    let (mut jfif, mut adobe, mut rot) = (false, None, 1);
+    let mut meta = Metadata {
+        jfif: false,
+        adobe: None,
+        orientation: 1,
+    };
     let mut scans = 0;
+    let mut have_exif = false;
     for _ in 0..100_000 {
+        if stop() {
+            return Err("Image decoding cancelled");
+        }
         if take(&mut data, 1)?[0] != 255 {
             return Err("Missing JPEG marker");
         }
@@ -270,14 +441,16 @@ fn parse(bytes: &[u8]) -> Result<(Frame, bool, Option<u8>, u8)> {
             if frame.parts.iter().any(|p| p.progression[0] == 255) {
                 return Err("Incomplete JPEG frame");
             }
-            return Ok((frame, jfif, adobe, rot));
+            return Ok((frame, meta));
         }
         let len = word(take(&mut data, 2)?)
             .checked_sub(2)
             .ok_or("Invalid JPEG segment length")?;
         let mut body = take(&mut data, len)?;
         match marker {
-            0xc0..=0xc2 if frame.is_none() => frame = Some(Frame::new(body, marker == 0xc2)?),
+            0xc0..=0xc2 if frame.is_none() => {
+                frame = Some(Frame::new(body, marker == 0xc2, den, raw)?)
+            }
             0xc4 => {
                 while !body.is_empty() {
                     let t = take(&mut body, 1)?[0];
@@ -319,14 +492,20 @@ fn parse(bytes: &[u8]) -> Result<(Frame, bool, Option<u8>, u8)> {
                 if scans > 128 {
                     return Err("Too many JPEG scans");
                 }
-                frame
-                    .as_mut()
-                    .ok_or("JPEG scan before frame")?
-                    .scan(body, &tables, &mut data)?;
+                frame.as_mut().ok_or("JPEG scan before frame")?.scan(
+                    body,
+                    &tables,
+                    &mut data,
+                    (!raw).then_some(meta),
+                    stop,
+                )?;
             }
-            0xe0 if body.starts_with(b"JFIF\0") => jfif = true,
-            0xe1 => rot = orientation(body).unwrap_or(rot),
-            0xee if len >= 12 && body.starts_with(b"Adobe") => adobe = Some(body[11]),
+            0xe0 if body.starts_with(b"JFIF\0") => meta.jfif = true,
+            0xe1 if upright && !have_exif && scans == 0 && body.starts_with(b"Exif\0\0") => {
+                have_exif = true;
+                meta.orientation = orientation(body).unwrap_or(1);
+            }
+            0xee if len >= 12 && body.starts_with(b"Adobe") => meta.adobe = Some(body[11]),
             0xe0..=0xef | 0xfe => (),
             _ => return Err("Unsupported JPEG marker"),
         }
