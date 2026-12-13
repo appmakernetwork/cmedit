@@ -199,6 +199,9 @@ pub fn resolve(families: &str, bold: bool, italic: bool) -> Option<Arc<Face>> {
             "consolas" => &["consola", "liberationmono", "dejavusansmono"],
             "segoeui" => &["segoeui", "notosans", "dejavusans"],
             "georgia" => &["georgia", "dejavuserif"],
+            "urwbookman" | "bookman" | "bookmanlight" => {
+                &["urwbookmanlight", "urwbookmandemi", "liberationserif"]
+            }
             "palatino" | "palatinolinotype" => &["p052", "palatino", "liberationserif"],
             "avantgarde" => &["urwgothic", "liberationsans"],
             _ => &[],

@@ -97,3 +97,117 @@ fn truncation_and_mutations_are_bounded() {
         }
     }
 }
+
+#[test]
+fn cff_widths_names_and_charstring_programs() {
+    let f = face(include_bytes!("data/font/example.cff"));
+    assert_eq!(
+        (f.ps_name.as_str(), f.family.as_str(), f.style.as_str()),
+        ("TestCFF", "custom", "Bold")
+    );
+    assert_eq!(f.count, 5);
+    assert!(f.bold);
+    for (i, n) in [".notdef", "A", "acute", "Aacute", "custom"]
+        .iter()
+        .enumerate()
+    {
+        assert_eq!(f.name(i), Some(*n));
+        assert_eq!(f.named(n), Some(i))
+    }
+    assert_eq!(f.glyph('A'), Some(1));
+    assert_eq!(f.glyph('Á'), Some(3));
+    assert_eq!(f.builtin(65), Some(1));
+    assert_eq!(f.builtin(194), Some(2));
+    assert_eq!(f.builtin(97), None);
+    assert!((f.advance(1) - 0.65).abs() < 1e-5);
+    assert_eq!(f.advance(2), 0.5);
+    let a = f.path(1);
+    assert_eq!(a.0.len(), 7);
+    origin(&a.0[0], 10., 20.);
+    assert!(matches!(a.0[5],Verb::Cubic(_,_,p) if (p-Point::new(0.03,-0.09)).length()<1e-6));
+    let c = f.path(3);
+    assert_eq!(c.0.len(), 10);
+    origin(&c.0[7], 300., 500.);
+    let d = f.path(4);
+    assert_eq!(d.0.len(), 4);
+    origin(&d.0[0], 10., 0.);
+    let hostile = face(include_bytes!("data/font/bad.cff"));
+    for gid in 0..5 {
+        assert!(hostile.path(gid).0.len() < 25)
+    }
+    assert!(hostile.path(1).0.len() > 3);
+    assert_eq!(hostile.path(4).0.len(), 3)
+}
+#[test]
+fn cid_keyed_cff_scales_each_dictionary() {
+    let f = face(include_bytes!("data/font/cid.cff"));
+    assert!(f.is_cid());
+    assert_eq!(
+        [0, 100, 101, 102, 103].map(|n| f.cid(n)),
+        [Some(0), Some(1), Some(2), Some(3), None]
+    );
+    assert_eq!(f.name(1), None);
+    for i in [1, 2] {
+        assert!((f.advance(i) - i as f32).abs() < 1e-5);
+        let rect = f.path(i).bounds().unwrap();
+        assert!((rect.w - i as f32 * 0.1).abs() < 1e-6)
+    }
+}
+
+#[test]
+fn pfa_binary_hex_and_pfb_charstrings() {
+    for bytes in [
+        include_bytes!("data/font/example.pfa").as_slice(),
+        include_bytes!("data/font/hex.pfa").as_slice(),
+        include_bytes!("data/font/example.pfb").as_slice(),
+    ] {
+        let f = face(bytes);
+        assert!(f.is_type1() && f.bold && f.italic && f.fixed);
+        assert_eq!(f.count, 7);
+        assert_eq!(f.family, "Test (Serif)");
+        assert_eq!(f.ps_name, "TestT1");
+        assert_eq!(f.name(0), Some(".notdef"));
+        assert_eq!(f.named("B"), Some(2));
+        assert_eq!(f.advance(1), 0.5);
+        let a = f.path(1);
+        origin(&a.0[0], 20., 0.);
+        assert_eq!(a.0.len(), 5);
+        let b = f.path(2);
+        origin(&b.0[0], 0., 100.);
+        assert_eq!(b.0.len(), 5);
+        assert!(matches!(b.0[1],Verb::Cubic(_,_,p) if (p-Point::new(0.1,-0.12)).length()<1e-5));
+        let c = f.path(4);
+        origin(&c.0[5], 40., 200.);
+        assert_eq!(c.0.len(), 9);
+        origin(&f.path(5).0[0], 3.5, 0.);
+        assert!((3..20).contains(&f.path(6).0.len()));
+        assert_eq!(
+            [65, 66, 193].map(|n| f.builtin(n)),
+            [Some(1), Some(2), Some(4)]
+        );
+        assert_eq!(f.glyph('Á'), Some(4));
+    }
+}
+#[test]
+fn malformed_programs_and_missing_table_data() {
+    for bytes in [
+        include_bytes!("data/font/example.pfa").as_slice(),
+        include_bytes!("data/font/example.pfb").as_slice(),
+        include_bytes!("data/font/cid.cff").as_slice(),
+        include_bytes!("data/font/example.cff").as_slice(),
+    ] {
+        for i in 0..bytes.len() {
+            if let Some(f) = Face::parse(bytes[..i].into(), 0) {
+                let _ = f.path(1);
+            }
+            let mut variant = bytes.to_vec();
+            variant[i] ^= 255;
+            if let Some(f) = Face::parse(variant.into(), 0) {
+                for g in 0..f.count.min(5) {
+                    let _ = f.path(g);
+                    let _ = f.advance(g);
+                }
+            }
+        }
+    }
+}

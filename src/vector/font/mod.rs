@@ -1,7 +1,10 @@
 //! Bounds-checked font data for documents. Table directories and basic
 //! metrics are parsed up front. Glyph paths are decoded only on demand.
 mod book;
+mod cff;
 mod cmap;
+mod program;
+mod type1;
 pub use book::{Book, Resolver, bundled};
 mod glyf;
 pub mod names;
@@ -159,6 +162,7 @@ impl Metrics {
     }
 }
 pub struct Face {
+    program: Option<Box<program::Program>>,
     data: Arc<[u8]>,
     tables: Tables,
     maps: Vec<cmap::Map>,
@@ -195,11 +199,23 @@ fn post_strings(post: &[u8]) -> Vec<Range<usize>> {
 }
 impl Face {
     pub fn parse(data: Arc<[u8]>, index: usize) -> Option<Self> {
-        let tables = directory(&data, index)?;
-        let table = |k| tables.get(k).map_or(&[][..], |r| &data[r.clone()]);
-        if !tables.contains_key(b"glyf") || !tables.contains_key(b"loca") {
+        if data.len() > MAX_BYTES {
             return None;
         }
+        if index == 0 && data.starts_with(&[1, 0]) {
+            let program = cff::parse(&data)?;
+            return Self::bare(data, program);
+        }
+        if index == 0 && (data.starts_with(b"%!") || data.starts_with(&[128, 1])) {
+            return Self::type1(data, None);
+        }
+        let tables = directory(&data, index)?;
+        let table = |k| tables.get(k).map_or(&[][..], |r| &data[r.clone()]);
+        let program = if tables.contains_key(b"glyf") && tables.contains_key(b"loca") {
+            None
+        } else {
+            Some(Box::new(cff::parse(table(b"CFF "))?))
+        };
         let count = u16_at(table(b"maxp"), 4)?;
         if count == 0 {
             return None;
@@ -245,6 +261,7 @@ impl Face {
         let post = post_strings(post);
         Some(Self {
             data,
+            program,
             tables,
             maps,
             post,
@@ -264,6 +281,66 @@ impl Face {
             long_loca,
         })
     }
+    pub fn type1(data: Arc<[u8]>, lengths: Option<(usize, usize)>) -> Option<Self> {
+        let p = type1::parse(&data, lengths)?;
+        Self::bare(data, p)
+    }
+    fn bare(data: Arc<[u8]>, p: program::Program) -> Option<Self> {
+        let bold = ["bold", "black", "heavy", "demi"]
+            .iter()
+            .any(|s| p.style.to_ascii_lowercase().contains(s));
+        let units = p
+            .dictionaries
+            .first()?
+            .matrix
+            .0
+            .abs()
+            .recip()
+            .clamp(16., 16384.);
+        Some(Self {
+            count: p.glyphs.len(),
+            units,
+            metrics: Metrics::read(&[], &[], &[], units),
+            family: p.family.clone(),
+            style: p.style.clone(),
+            full_name: p.full_name.clone(),
+            ps_name: p.ps_name.clone(),
+            bold,
+            italic: p.italic,
+            fixed: p.fixed,
+            weight: if bold { 700 } else { 400 },
+            data,
+            program: Some(Box::new(p)),
+            tables: Tables::new(),
+            maps: vec![],
+            post: vec![],
+            by_name: OnceLock::new(),
+            hmetrics: 0,
+            long_loca: false,
+        })
+    }
+    pub fn is_cid(&self) -> bool {
+        self.program.as_ref().is_some_and(|p| p.cid.is_some())
+    }
+    pub fn is_type1(&self) -> bool {
+        self.program.as_ref().is_some_and(|p| p.type1)
+    }
+    pub fn builtin(&self, code: u8) -> Option<usize> {
+        self.program.as_ref()?.builtin.get(&code).copied()
+    }
+    pub fn cid(&self, cid: usize) -> Option<usize> {
+        if let Some(ids) = self.program.as_ref().and_then(|p| p.cid.as_ref()) {
+            return ids.get(&cid).copied();
+        }
+        (cid < self.count).then_some(cid)
+    }
+    fn program_data(&self) -> &[u8] {
+        if self.tables.is_empty() {
+            &self.data
+        } else {
+            self.table(b"CFF ")
+        }
+    }
     pub fn bytes(&self) -> usize {
         self.data.len()
     }
@@ -277,6 +354,16 @@ impl Face {
         self.maps
             .iter()
             .find_map(|m| m.glyph(data, c).filter(|&g| g < self.count))
+            .or_else(|| {
+                if self.program.is_some() && !self.is_cid() {
+                    names::aliases(c)
+                        .iter()
+                        .find_map(|s| self.named(s))
+                        .or_else(|| self.named(&format!("uni{:04X}", c as u32)))
+                } else {
+                    None
+                }
+            })
     }
     pub fn code(&self, platform: usize, encoding: usize, code: usize) -> Option<usize> {
         let s = self.table(b"cmap");
@@ -288,6 +375,12 @@ impl Face {
     pub fn name(&self, gid: usize) -> Option<&str> {
         if gid >= self.count {
             return None;
+        }
+        if let Some(p) = &self.program
+            && let Some(n) = p.names.get(gid)
+            && !n.is_empty()
+        {
+            return Some(n);
         }
         let post = self.table(b"post");
         let index = match u32_at(post, 0)? {
@@ -316,15 +409,29 @@ impl Face {
             .copied()
     }
     pub fn advance(&self, gid: usize) -> f32 {
-        if gid >= self.count || self.hmetrics == 0 {
+        if gid >= self.count {
             return 0.;
+        }
+        if self.hmetrics == 0 {
+            return self.program_width(gid).unwrap_or(0.);
         }
         u16_at(self.table(b"hmtx"), 4 * gid.min(self.hmetrics - 1)).unwrap_or(0) as f32 / self.units
     }
     pub fn kern(&self, left: usize, right: usize) -> f32 {
         cmap::pair(self.table(b"kern"), left, right).unwrap_or_default() as f32 / self.units
     }
+    pub fn program_width(&self, gid: usize) -> Option<f32> {
+        Some(
+            self.program
+                .as_ref()?
+                .outline(self.program_data(), gid, true)
+                .1,
+        )
+    }
     pub fn path(&self, gid: usize) -> Path {
+        if let Some(p) = &self.program {
+            return p.outline(self.program_data(), gid, false).0;
+        }
         glyf::Outline::read(self, gid).map_or_else(Path::default, |o| o.path(self.units))
     }
 }
