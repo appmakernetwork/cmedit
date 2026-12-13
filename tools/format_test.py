@@ -191,6 +191,38 @@ class Formats(unittest.TestCase):
                 finally:
                     s.close()
 
+    def test_jpeg_xl_kitty_and_png(self):
+        import base64
+        import re
+        from PIL import Image
+
+        path = self.home / "surprise.dat"
+        data = Path("tests/fixtures/images/JxlLossless.jxl").read_bytes()
+        path.write_bytes(data)
+        rgba = bytes(channel for y in range(4) for x in range(4)
+                     for channel in (x*60, y*60, x*y*17, 255-(x+y)*20))
+        s = Session(str(self.home), [path.name])
+        self.addCleanup(s.close)
+        self.assertTrue(s.wait_screen("4×4 JPEG XL", 3), s.screen.text())
+        self.assertTrue(s.screen.has("IMAGE/colour"))
+        s.send(b"\x1b_Gi=31;OK\x1b\\\x1b[6;16;8t\x1b[?62;22c1")
+        self.assertTrue(s.wait_screen("1:1", 2))
+        frame = re.compile(rb"\x1b_Ga=T,f=32,[^;]+s=8,v=16,[^;]+;([A-Za-z0-9+/=]+)\x1b\\")
+        self.assertTrue(s.until(lambda: frame.search(s.received), 2), s.screen.text())
+        # Kitty placements span at least one complete 8x16 terminal cell.
+        cell = Image.frombytes("RGBA", (4, 4), rgba).resize((8, 16), Image.Resampling.NEAREST)
+        self.assertEqual(base64.b64decode(frame.search(s.received)[1]), cell.tobytes())
+        s.send(b"\x1b[115;6u")
+        self.assertTrue(s.wait_screen("Save Picture As", 2))
+        s.send(b"\r")
+        copy = self.home / "surprise-copy.png"
+        self.assertTrue(s.until(copy.is_file, 3), s.screen.text())
+        with Image.open(copy) as png:
+            self.assertEqual(png.convert("RGBA").tobytes(), rgba)
+        s.send(b"\x11")
+        self.assertTrue(s.wait_exit(3) and s.status == 0)
+        self.assertEqual(path.read_bytes(), data)
+
     def test_rtf_toggle_and_preserve(self):
         rtf=self.home/"doc.rtf"
         rtf.write_text(r"{\rtf1\ansi \b Hello\b0  World\par }")

@@ -73,7 +73,7 @@ struct Bucket {
     offset: u16,
 }
 
-fn cluster_map(b: &mut Bits<'_>, n: usize) -> Result<(Vec<u8>, usize)> {
+pub(super) fn cluster_map(b: &mut Bits<'_>, n: usize) -> Result<(Vec<u8>, usize)> {
     if n == 1 {
         return Ok((vec![0], 1));
     }
@@ -563,7 +563,7 @@ impl Symbols<'_, '_, '_> {
             return Err("Invalid JPEG XL permutation length");
         }
         let mut out: Vec<usize> = (0..skip).collect();
-        let mut sums: Vec<_> = (0..=n).map(|i| i & i.wrapping_neg()).collect();
+        let mut sums: Vec<_> = (0..=n).map(usize::isolate_lowest_one).collect();
         let mut used = vec![false; n];
         let mut prev = 0;
         for i in 0..end {
@@ -584,7 +584,7 @@ impl Symbols<'_, '_, '_> {
             j += 1;
             while j <= n {
                 sums[j] -= 1;
-                j += j & j.wrapping_neg()
+                j += j.isolate_lowest_one()
             }
         }
         out.extend((0..n).filter(|&i| !used[i]).map(|i| i + skip));

@@ -202,3 +202,20 @@ fn jpeg_xl_truncation_and_mutations_do_not_panic() {
         }
     }
 }
+
+#[test]
+fn jpeg_xl_reference_vardct() {
+    let img = read(JXL_DCT).unwrap();
+    assert_eq!((img.width, img.height), (16, 16));
+    let samples = [(0, 0), (15, 0), (0, 15), (15, 15), (7, 9)].map(|(x, y)| img.pixels[y * 16 + x]);
+    assert_eq!(
+        samples,
+        [
+            [0, 7, 127, 255],
+            [235, 11, 129, 255],
+            [25, 237, 133, 255],
+            [243, 239, 128, 255],
+            [114, 142, 127, 255]
+        ]
+    );
+}

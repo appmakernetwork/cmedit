@@ -252,7 +252,9 @@ impl Plan {
                                     0
                                 } else {
                                     let index = (-(ix + 1) % 143) as usize;
-                                    let d = DELTA[index.div_ceil(2)][c] as i64;
+                                    let d = i64::from(
+                                        DELTA[index.div_ceil(2)].get(c).copied().unwrap_or(0),
+                                    );
                                     (if index & 1 == 0 { -d } else { d })
                                         << depth.min(24).saturating_sub(8)
                                 }
@@ -308,7 +310,7 @@ impl Plan {
 
 fn rct(ch: &mut [Channel], ty: usize, stop: Stop<'_>) -> Result<()> {
     let [a, b, c] = ch else { return Err(BAD) };
-    if ty % 7 != 0 {
+    if !ty.is_multiple_of(7) {
         for (i, ((x, y), z)) in a
             .pixels
             .iter_mut()

@@ -102,6 +102,23 @@ images:
 	$(CARGO) build --release --example raster
 	python3 tools/image_test.py
 
+.PHONY: image-reference jxl-parity jxl-large image-fuzz
+image-reference:
+	mkdir -p target/images
+	cd "$(REFERENCE)" && sh docs/plans/bench/imgbench.sh build-threaded src "$(CURDIR)/target/images/hs-decode" 4
+
+jxl-parity: image-reference
+	$(CARGO) build --release --example raster
+	python3 -B tools/jxl_parity.py
+
+jxl-large: image-reference
+	$(CARGO) build --release --example image_decode
+	python3 -B tools/jxl_large.py
+
+image-fuzz: jxl-parity
+	CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true $(CARGO) build --release --example image_fuzz --target-dir target/image-checked
+	target/image-checked/release/examples/image_fuzz 150 target/jxl/samples/*.jxl tests/fixtures/images/*.webp
+
 .PHONY: soak soak-long
 soak:
 	$(CARGO) run --release --example soak -- 60000

@@ -3,9 +3,14 @@
 use super::{Image, Result, area, prefix::Bits};
 mod bits;
 mod entropy;
+mod filter;
 mod header;
 mod modular;
+mod noise;
+mod spline;
+#[allow(clippy::excessive_precision, clippy::approx_constant)]
 mod tables;
+mod vardct;
 use entropy::Code;
 pub(super) use header::sniff;
 use header::{Frame, Header, Toc};
@@ -65,6 +70,7 @@ fn sample_layout(ih: &Header, f: &Frame) -> Vec<Info> {
 fn extras(
     ih: &Header,
     ch: Vec<Channel>,
+    stop: Stop<'_>,
     w: usize,
     h: usize,
     stride: usize,
@@ -75,14 +81,27 @@ fn extras(
     let mut planes = Vec::new();
     for (channel, ec) in ch.into_iter().zip(&ih.extra) {
         let k = scale(ec.depth);
-        if channel.info.w != w || channel.info.h != h {
-            return Err("JPEG XL extra channel subsampling");
+        let info = channel.info;
+        if info.w == 0 || info.h == 0 || info.sx != info.sy || !(0..=11).contains(&info.sx) {
+            return Err("JPEG XL invalid extra channel");
         }
-        let mut values: Vec<_> = channel.pixels.into_iter().map(|v| v as f32 * k).collect();
-        if stride > w {
-            values.resize(stride * h, 0.);
-            for y in (1..h).rev() {
-                values.copy_within(y * w..(y + 1) * w, y * stride);
+        let values: Vec<_> = channel.pixels.into_iter().map(|v| v as f32 * k).collect();
+        let (mut values, width) =
+            filter::enlarge(ih, values, (info.w, info.h, info.w), info.sx as usize, stop)?;
+        if width < w || values.len() / width < h {
+            return Err("JPEG XL short extra channel");
+        }
+        if width != stride {
+            if width < stride {
+                values.resize(stride * h, 0.);
+                for y in (1..h).rev() {
+                    values.copy_within(y * width..y * width + w, y * stride);
+                }
+            } else {
+                for y in 1..h {
+                    values.copy_within(y * width..y * width + w, y * stride);
+                }
+                values.truncate(stride * h);
             }
         }
         planes.push(values);
@@ -125,7 +144,7 @@ fn decode_modular(ih: &Header, f: &Frame, toc: &mut Toc<'_>, stop: Stop<'_>) -> 
     {
         return Err("JPEG XL channel size mismatch");
     }
-    let extra = extras(ih, channels.split_off(count), w, h, w)?;
+    let extra = extras(ih, channels.split_off(count), stop, w, h, w)?;
     let domain = if ih.xyb { Domain::Xyb } else { Domain::Encoded };
     if ih.xyb {
         channels.swap(0, 1);
@@ -147,14 +166,18 @@ fn decode_modular(ih: &Header, f: &Frame, toc: &mut Toc<'_>, stop: Stop<'_>) -> 
             c.pixels.into_iter().map(|v| v as f32 * k).collect()
         })
         .collect();
-    Ok(Surface {
+    let mut img = Surface {
         w,
         h,
         stride: w,
         colour,
         extra,
         domain,
-    })
+    };
+    if ih.xyb {
+        filter::restore(&mut img, f, filter::Strength::Uniform(f.mod_sigma), stop)?;
+    }
+    Ok(img)
 }
 
 pub(super) fn read(bytes: &[u8], stop: Stop<'_>) -> Result<Image> {
@@ -181,16 +204,40 @@ pub(super) fn read(bytes: &[u8], stop: Stop<'_>) -> Result<Image> {
             return Err("JPEG XL reference storage limit");
         }
         let patches = layers::patches(toc.at(0)?, &ih, &f)?;
-        if f.flags & 17 != 0 {
-            return Err("JPEG XL spline or noise feature");
-        }
-        if !f.modular {
-            return Err("JPEG XL VarDCT frame");
-        }
-        let mut img = decode_modular(&ih, &f, &mut toc, stop)?;
+        let splines = if f.flags & 16 != 0 {
+            Some(spline::Splines::read(toc.at(0)?, &f, stop)?)
+        } else {
+            None
+        };
+        let noise = if f.flags & 1 != 0 {
+            Some(noise::Noise::read(toc.at(0)?)?)
+        } else {
+            None
+        };
+        let (mut img, base) = if f.modular {
+            (decode_modular(&ih, &f, &mut toc, stop)?, [0., 1.])
+        } else {
+            let lf = if f.flags & 32 != 0 {
+                Some(
+                    refs.low
+                        .get(f.level)
+                        .and_then(Option::as_ref)
+                        .ok_or("JPEG XL missing low-frequency reference")?,
+                )
+            } else {
+                None
+            };
+            vardct::decode(&ih, &f, &mut toc, lf, stop)?
+        };
         img.apply_patches(&ih, &refs, patches, stop)?;
-        if f.up != 1 {
-            return Err("JPEG XL upsampling");
+        if let Some(paths) = splines {
+            paths.paint(&f, &mut img, base, stop)?;
+        }
+        filter::upscale(&ih, &f, &mut img, stop)?;
+        if let Some(grain) = noise {
+            let seed = ((shown as u64) << 32)
+                + (refs.invisible + usize::from(f.normal() && !shown)) as u64;
+            grain.apply(&f, &mut img, seed, base, stop)?;
         }
         if f.kind == 1 {
             refs.low[f.level - 1] = Some(img);
