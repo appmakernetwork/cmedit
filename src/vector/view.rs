@@ -26,6 +26,7 @@ pub struct Surface {
     pub image: Image,
 }
 pub struct View {
+    pub pages: Option<Box<super::pages::Pages>>,
     pub visible: bool,
     pub compressed: bool,
     pub epoch: u64,
@@ -44,6 +45,7 @@ impl View {
     pub fn svg(compressed: bool) -> Box<Self> {
         Box::new(Self {
             visible: true,
+            pages: None,
             compressed,
             epoch: 0,
             revision: 0,

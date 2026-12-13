@@ -201,7 +201,39 @@ impl Editor {
                 items.retain(|item| !matches!(item.action, Action::Revert));
             }
         }
-        if self.doc().image.is_some() || self.doc().showing_vector() {
+        if let Some(p) = self.doc().pages()
+            && index == 3
+        {
+            items.insert(
+                0,
+                Item::key(
+                    if p.width { "Fit &Page" } else { "Fit &Width" },
+                    "W",
+                    Key::Char('w'),
+                ),
+            );
+            items.insert(
+                1,
+                Item::key(
+                    if p.select {
+                        "&Zoom Tool"
+                    } else {
+                        "&Select Text"
+                    },
+                    "S",
+                    Key::Char('s'),
+                ),
+            );
+            items.insert(2, Item::key("Zoom &In", "+ ", Key::Char('+')));
+            items.insert(3, Item::key("Zoom &Out", "- ", Key::Char('-')));
+            items.retain(|i| {
+                !matches!(
+                    i.action,
+                    Action::Whitespace | Action::Key(Key::Alt('l' | 'z') | Key::Function(2, _))
+                )
+            })
+        }
+        if self.doc().image.is_some() || self.doc().showing_vector() && self.doc().is_svg() {
             items.retain(|i| {
                 !matches!(
                     i.action,

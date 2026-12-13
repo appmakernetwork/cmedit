@@ -1,4 +1,28 @@
 //! User preferences. Parsing does not touch the filesystem.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum PageMode {
+    #[default]
+    Auto,
+    Page,
+    Reflow,
+}
+impl PageMode {
+    pub fn index(self) -> usize {
+        match self {
+            Self::Auto => 0,
+            Self::Page => 1,
+            Self::Reflow => 2,
+        }
+    }
+    fn parse(s: &str) -> Option<Self> {
+        Some(match s {
+            "auto" => Self::Auto,
+            "page" => Self::Page,
+            "reflow" => Self::Reflow,
+            _ => return None,
+        })
+    }
+}
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Config {
     pub tab_width: usize,
@@ -20,6 +44,10 @@ pub struct Config {
     pub folder_view: bool,
     pub graphics: bool,
     pub svg_picture: bool,
+    pub pdf_view: PageMode,
+    pub docx_view: PageMode,
+    pub page_width: bool,
+    pub page_select: bool,
     pub lint: bool,
     pub lint_tools: [bool; 6],
     pub lint_local: bool,
@@ -53,6 +81,10 @@ impl Default for Config {
             folder_view: true,
             graphics: false,
             svg_picture: true,
+            pdf_view: PageMode::Auto,
+            docx_view: PageMode::Auto,
+            page_width: false,
+            page_select: false,
             lint: true,
             lint_tools: [true, true, true, true, false, true],
             lint_local: false,
@@ -105,6 +137,22 @@ impl Config {
             "restore-session" => self.restore = boolean()?,
             "auto-reload" => self.auto_reload = boolean()?,
             "folder-view" => self.folder_view = boolean()?,
+            "pdf-view" => self.pdf_view = PageMode::parse(&value).ok_or_else(err)?,
+            "docx-view" => self.docx_view = PageMode::parse(&value).ok_or_else(err)?,
+            "pdf-fit" => {
+                self.page_width = match value.as_str() {
+                    "page" => false,
+                    "width" => true,
+                    _ => return Err(err()),
+                }
+            }
+            "pdf-drag" => {
+                self.page_select = match value.as_str() {
+                    "zoom" => false,
+                    "select" => true,
+                    _ => return Err(err()),
+                }
+            }
             "svg-view" => {
                 self.svg_picture = match value.as_str() {
                     "source" => false,

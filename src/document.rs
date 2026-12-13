@@ -753,6 +753,10 @@ impl Document {
     pub fn show_source(&mut self) {
         if let Some(v) = self.vector.as_mut() {
             v.visible = false;
+            if let Some(p) = v.pages.as_mut() {
+                p.auto = false;
+                p.clear()
+            }
             v.drag = None
         }
     }

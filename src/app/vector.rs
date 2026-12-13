@@ -115,6 +115,16 @@ impl Driver {
                     let _ = tx.send(result.map(Product::Surface));
                 }
             })
+        } else if let Some(p) = doc.pages() {
+            let source = p.source.clone();
+            let page = p.index;
+            self.jobs.start(move |stop, tx| {
+                let result =
+                    source.render(page, &crate::platform::fonts::resolve, &|| stop.stopped());
+                if !stop.stopped() {
+                    let _ = tx.send(result.map(Product::Scene));
+                }
+            })
         } else {
             let buffer = doc.buffer.clone();
             let path = doc.path.clone();
@@ -147,7 +157,9 @@ impl Driver {
                 let note = scene.warnings.first().cloned();
                 v.scene = Some(Arc::new(scene));
                 v.pixels = None;
-                if let Some(note) = note {
+                if v.pages.as_ref().is_some_and(|p| !p.pending.is_empty()) {
+                    e.finish_box(false)
+                } else if let Some(note) = note {
                     e.status = note
                 }
             }
@@ -178,7 +190,11 @@ impl Driver {
                     v.error = Some(error);
                     e.ensure_visible()
                 }
-                e.status = format!("Cannot show this SVG: {error}");
+                e.status = if e.doc().is_svg() {
+                    format!("Cannot show this SVG: {error}")
+                } else {
+                    format!("Could not draw page: {error}")
+                };
             }
         }
     }

@@ -107,7 +107,7 @@ parity-csv: oracle
 	$(CARGO) build --release --example csv_trace
 	python3 tools/csv_parity.py
 
-verify: pty-svg pty-picture pty-strips pty-transfer pty-folders pty-terminal lint windows-check test-full pty formats images parity parity-csv parity-vt parity-lint parity-links upstream soak soak-long
+verify: pty-pdf pty-svg pty-picture pty-strips pty-transfer pty-folders pty-terminal lint windows-check test-full pty formats images parity parity-csv parity-vt parity-lint parity-links upstream soak soak-long
 
 .PHONY: benchmarks
 benchmarks: all
@@ -152,7 +152,10 @@ svg-icons: svg-parity
 svg-parity:
 	$(CARGO) build --release --example svgcheck
 	python3 tools/svg_parity.py
-.PHONY: pdf-parity pdf-images
+.PHONY: pty-pdf pdf-parity pdf-images
+pty-pdf: all
+	python3 tools/pty_pdf.py
+
 pdf-parity:
 	$(CARGO) build --release --example pdfcheck
 	python3 tools/pdf_parity.py

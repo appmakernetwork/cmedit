@@ -21,6 +21,7 @@ mod menus;
 mod mouse;
 mod navigation;
 mod pager;
+mod pages;
 mod picker;
 mod picture;
 mod problems;
@@ -300,6 +301,7 @@ impl Editor {
         }
         if let Key::Reply(reply) = &key {
             self.caps.receive(reply);
+            self.auto_pages();
             if self.terminal.visible {
                 self.layout_terminal()
             }
@@ -440,6 +442,9 @@ impl Editor {
         }
         if self.graphics_key(&mut key) {
             return vec![];
+        }
+        if let Some(effects) = self.page_key(&key) {
+            return effects;
         }
         if let Some(effects) = self.vector_key(&key) {
             return effects;
@@ -750,6 +755,18 @@ pub fn hint_positions(
             ("^Q", "Quit"),
             ("F10", "Menu"),
         ]
+    } else if let Some(p) = e.doc().pages() {
+        [
+            ("Alt+T", "Text"),
+            ("w", if p.width { "Page" } else { "Width" }),
+            ("s", if p.select { "Zoom" } else { "Select" }),
+            ("0", "Fit"),
+            ("^G", "Page"),
+            ("^F", "Find"),
+            ("^C", "Copy"),
+            ("^Q", "Quit"),
+            ("F10", "Menu"),
+        ]
     } else if e.doc().showing_vector() {
         [
             ("Alt+T", "Source"),
@@ -811,7 +828,7 @@ impl Editor {
             );
         }
         if let Some(view) = d.vector.as_ref().filter(|v| v.visible) {
-            return view.label();
+            return view.label_page(self.image_protocol().is_some());
         }
         if let Some(img) = &d.image {
             let mode = match img.zoom {
@@ -829,9 +846,6 @@ impl Editor {
             );
         }
         if let Some(r) = &d.reader {
-            if r.thumbnail {
-                return format!("Page {}/{}   PDF thumbnail ", r.current + 1, r.parts.len());
-            }
             let kind = if r.show_listing { "ZIP" } else { r.kind.name() };
             let unit = d.unit().map_or_else(String::new, |unit| {
                 format!("{unit} {} of {}   ", r.current + 1, r.parts.len())

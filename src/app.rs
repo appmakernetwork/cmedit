@@ -521,7 +521,12 @@ pub fn run(config: Config, paths: &[(PathBuf, usize)], stats: bool) -> io::Resul
                         m.button,
                         crate::input::Button::WheelUp | crate::input::Button::WheelDown
                     )
-                    && e.doc().reader.as_ref().is_some_and(|r| r.thumbnail)
+                    && !m.mods.ctrl
+                    && e.doc().pages().is_some_and(|p| !p.width)
+                    && e.doc()
+                        .vector
+                        .as_ref()
+                        .is_some_and(|v| v.zoom == crate::vector::view::Zoom::Fit)
                 {
                     if last_turn.is_some_and(|t| t.elapsed().as_millis() < 120) {
                         continue;

@@ -64,7 +64,7 @@ impl Editor {
             self.toggle_svg();
             return Some(vec![]);
         }
-        if !self.doc().showing_vector() {
+        if self.doc().pages().is_some() || !self.doc().showing_vector() {
             return None;
         }
         let l = self.layout();

@@ -221,6 +221,34 @@ pub const ROWS: &[Row] = &[
         choices: &["source", "picture"],
         index: |c| usize::from(c.svg_picture),
     },
+    Row {
+        key: "pdf-view",
+        label: "PDF view",
+        help: "Auto opens pages on a pixel terminal and reading view elsewhere.",
+        choices: &["auto", "page", "reflow"],
+        index: |c| c.pdf_view.index(),
+    },
+    Row {
+        key: "docx-view",
+        label: "Word view",
+        help: "Choose page layout or reflowed text for Word documents.",
+        choices: &["auto", "page", "reflow"],
+        index: |c| c.docx_view.index(),
+    },
+    Row {
+        key: "pdf-fit",
+        label: "Page fit",
+        help: "Fit a whole page or scroll a column of pages. W switches.",
+        choices: &["page", "width"],
+        index: |c| usize::from(c.page_width),
+    },
+    Row {
+        key: "pdf-drag",
+        label: "Page drag",
+        help: "Drag to zoom or select page text. S switches tools.",
+        choices: &["zoom", "select"],
+        index: |c| usize::from(c.page_select),
+    },
 ];
 
 /// Preserve comment text, blank lines, spacing, unknown keys and line endings.

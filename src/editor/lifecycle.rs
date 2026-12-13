@@ -56,7 +56,8 @@ impl Editor {
             Some(p) => format!("New file: {}", p.display()),
             None => String::new(),
         };
-        if let Some(view) = doc.vector.as_mut() {
+        doc.install_pages(&self.config, self.caps.pixels().is_some());
+        if let Some(view) = doc.vector.as_mut().filter(|v| v.pages.is_none()) {
             view.visible = self.config.svg_picture
         } else if doc.is_svg() && doc.stamp.is_some() && self.config.svg_picture {
             self.status = if doc.buffer.bytes() > crate::formats::svg::LIMIT {

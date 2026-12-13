@@ -37,6 +37,8 @@ Alt+Up/Down Move lines   Alt+J Join   Ctrl+Shift+K Delete lines
 Ctrl+` Terminal   Ctrl+Shift+` New terminal   Shift+F9 Terminal activity
 Alt+, / Alt+. Switch file   Ctrl+W Close   Ctrl+Q Quit
 
+Set pdf-view or docx-view to auto, page or reflow. Use pdf-fit = page|width
+and pdf-drag = zoom|select for the page layout and mouse tool.
 Set svg-view = picture (default) or source to choose how SVG files open.
 Settings are read from $XDG_CONFIG_HOME/cmedit-rs/config or ~/.config/cmedit-rs/config.";
 

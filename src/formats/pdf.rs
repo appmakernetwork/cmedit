@@ -431,7 +431,7 @@ pub fn read_owned(bytes: Vec<u8>, stop: &dyn Fn() -> bool) -> Result<Reader> {
     }
     let mut reader = Reader::new(Kind::Pdf, parts);
     reader.previews = previews;
-    reader.pdf = Some(file);
+    reader.pages = Some(file);
     Ok(reader)
 }
 

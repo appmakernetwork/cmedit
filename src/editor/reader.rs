@@ -6,7 +6,7 @@ use crate::{
     dialog::{Dialog, Kind as DialogKind},
     document::{Document, Format, Place},
     formats::{Kind, Reader},
-    input::{Button, Key, Nav},
+    input::{Key, Nav},
 };
 use std::path::Path;
 
@@ -54,6 +54,9 @@ impl Document {
         self.left = 0;
         self.desired = 0;
         self.revision += 1;
+        if let Some(view) = self.vector.as_mut().filter(|v| v.pages.is_some()) {
+            view.switch_page(reader.current, self.revision)
+        }
         self.mark_saved()
     }
 
@@ -121,39 +124,6 @@ impl Editor {
             return Some(vec![]);
         }
         let r = d.reader.as_ref()?;
-        if r.kind == Kind::Pdf && matches!(key, Key::Alt('t' | 'T')) {
-            let d = self.doc_mut();
-            let r = d.reader.as_mut().unwrap();
-            r.thumbnail = !r.thumbnail;
-            d.anchor = None;
-            self.status = if r.thumbnail {
-                "Text layout thumbnail".into()
-            } else {
-                "Reading view".into()
-            };
-            return Some(vec![]);
-        }
-        if r.thumbnail {
-            let page = match key {
-                Key::Nav(Nav::Home, _) => Some(0),
-                Key::Nav(Nav::End, _) => Some(r.parts.len() - 1),
-                Key::Nav(Nav::PageDown | Nav::Right | Nav::Down, _) | Key::Char(' ' | ']') => {
-                    Some(r.current + 1)
-                }
-                Key::Nav(Nav::PageUp | Nav::Left | Nav::Up, _) | Key::Char('[') => {
-                    Some(r.current.saturating_sub(1))
-                }
-                Key::Mouse(m) if m.button == Button::WheelDown => Some(r.current + 1),
-                Key::Mouse(m) if m.button == Button::WheelUp => Some(r.current.saturating_sub(1)),
-                Key::Mouse(m) if m.y != 0 => return Some(vec![]),
-                _ => None,
-            };
-            if let Some(i) = page {
-                self.push_navigation();
-                self.doc_mut().set_part(i);
-                return Some(vec![]);
-            }
-        }
         match key {
             Key::Alt('t' | 'T') => {
                 let d = self.doc_mut();

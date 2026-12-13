@@ -4,7 +4,6 @@ mod graphics;
 mod highlight;
 mod image;
 mod pager;
-mod pdf;
 mod screen;
 mod search;
 mod settings;
@@ -78,11 +77,6 @@ fn draw_cached(e: &Editor, s: &mut Screen, cache: &mut Highlight) {
         if graphics::Placement::active(e).is_none() {
             image::draw(s, l, img);
         }
-    } else if let Some(r) = &e.doc().reader
-        && r.thumbnail
-        && let Some(preview) = r.previews.get(r.current)
-    {
-        pdf::thumbnail(s, l, preview)
     } else if let Some(pg) = &e.doc().pager {
         *cache = Highlight::default();
         pager::draw(e, l, s, pg);
@@ -664,6 +658,16 @@ impl Renderer {
             .filter(|_| edit)
             .map(|p| p.pointer_shape)
             .filter(|s| *s != "default");
+        let pointer = pointer.or_else(|| {
+            let p = editor.doc().pages()?;
+            let can_pan =
+                p.width || editor.doc().vector.as_ref()?.zoom != crate::vector::view::Zoom::Fit;
+            if editor.menu.is_some() || editor.dialog.is_some() {
+                None
+            } else {
+                p.pointer(can_pan)
+            }
+        });
         let pointer = if editor.hint_hover || editor.hover_url.is_some() {
             Some("pointer")
         } else {
