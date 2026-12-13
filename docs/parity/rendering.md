@@ -1,0 +1,86 @@
+# Rendering comparisons
+
+These results compare Rust with CMeDit [378ba67](reference.txt) on the same
+Linux machine. Haskell and Rust read the same inputs and generate their own
+renderings. The comparison allows antialiasing differences. It is possible
+to pass the pixel check and still misplace individual words, so the Word
+tests also compare layout data.
+
+| Input | Result against Haskell | Largest share of different pixels on any page |
+| --- | --- | ---: |
+| [17 SVG fixtures](svg.tsv) | All within 1% | 0.545% on text along a path |
+| 2,404 SVG icons under `/usr/share/icons` | All within 1% at 256 × 256 | 0.62% |
+| [13 PDF fixtures](pdf.tsv) | All within 1% | 0.981% on meshes |
+| [37 DOCX fixtures](docx.tsv) | All 98 pages matched in size and met the pixel threshold | 0.9852% on office mathematics |
+
+## What the numbers mean
+
+- For SVG and PDF fixtures, ImageMagick counts different pixels with
+  `-fuzz 15% -metric AE`. The icon and DOCX checks use the equivalent
+  root-mean-square RGB difference threshold of 15% of full scale. The
+  result is the fraction of pixels over that threshold.
+- Word page sizes have a tolerance of 0.01 point. For the independent text
+  check, the page number, word and four bounding coordinates rounded to
+  0.1 point must all match. The comparison counts repeated words separately.
+  Rust matched **27,873 of 28,093** Haskell word boxes (99.22%). It emitted
+  28,115 boxes. Ligatures and the placement of text around
+  tables, drawings and notes warrant further checks.
+- All 69 decoded PDF image planes were within two channel levels of Haskell.
+  A separate Poppler comparison passed 64 of 66. The outstanding inputs were
+  the calibrated grayscale sample (`g_cal.pdf`, image 2) and the 16-bit RGB
+  sample (`g_depths.pdf`, image 8). The PDF page fixtures include an
+  unsupported-image placeholder. A match there does not imply JPEG 2000
+  support.
+- Both editors differed from resvg on four SVG fixtures covering colour,
+  patterns, text and text paths. The upstream scripts print those external
+  comparisons before the direct Rust/Haskell comparison. The two editors
+  also differ from Poppler on some PDF pages. The parity targets use the
+  Haskell rendering as their reference.
+- [The SVG adapter](../../tools/svg_parity.py) adds the existing
+  `glyphHinter` callback to a temporary copy of the Haskell comparison
+  utility when its font record lacks `faceHinted`. The original utility
+  otherwise fails on both text cases. The editor sources stay untouched.
+
+## Fonts and input limits
+
+The local outline scan read 483 faces from 458 files, checked 2,975,869
+glyphs, and found no invalid outlines. It skipped a bitmap-only emoji
+face. One Quicksand bounding box was outside tolerance. Two of 2,349,926
+CFF advances disagreed with the fonts' own metric tables. The AFM
+comparison matched all 87,651 widths tested.
+
+The TrueType check compared vertical coordinates at 8, 12, 14, 17 and
+22 pixels. All 1,670 font and size combinations agreed. Both readers found
+no hint program in 486 of those combinations. All 2,723,887 glyph results
+in the remaining combinations matched exactly. The installed fonts affect
+the sample count. The full sweep excluded the bitmap-only emoji font.
+
+The malformed Word suite finished all 34 hostile inputs and all 222 mutated
+documents within the per-case deadline. Rust declined four hostile files
+and 128 mutations. These are tests for bounded failure, with no claim that
+the resulting pages are faithful or that every malformed file is safe.
+
+## Reproduce
+
+The Rust build has no online dependency. The optional comparisons also need
+the reference sources, GHC, Python with NumPy and Pillow, ImageMagick
+including `magick` and `compare`, resvg, librsvg tools, Ghostscript and
+Poppler utilities. The icon and font sweeps read the system collections.
+The PDF image corpus generator needs a test environment where ImageMagick
+can write PDF. No system configuration is changed by the targets.
+
+```sh
+make verify-rendering
+```
+
+The individual commands are `make svg-parity`, `make svg-icons`,
+`make pdf-parity`, `make pdf-images`, `make docx-parity`,
+`make docx-hostile`, `make fontcheck` and `make hintcheck`. The last one
+checks the bundled and selected system faces. To extend that run to the
+installed TrueType set, run `python3 -B tools/hint_parity.py --reuse --all`.
+
+Compare the generated `target/svgcheck/parity.tsv`,
+`target/pdfcheck/parity.tsv` and `target/docx/parity.tsv` with the tables
+linked above. The generated images stay under `target`. The interactive
+checks, including scrolling, keyboard navigation, clipping and restoring
+the terminal, are covered separately by [the PTY and window tests](README.md).

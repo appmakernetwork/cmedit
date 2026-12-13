@@ -21,11 +21,14 @@ make
 ./cmedit-rs --line-numbers --wrap .
 ./cmedit-rs --restore
 ./cmedit-rs --text-render=kitty src/main.rs
+./cmedit-rs --gui --prose README.md
 ./cmedit-rs --help
 ```
 
-`cargo run --release -- README.md` also works. Run the editor in a terminal.
-When stdout is redirected, the program writes converted text. Use
+`cargo run --release -- README.md` also works. The default interface needs
+a terminal. On Linux, `--gui` opens a native Wayland or X11 window and works
+without a controlling terminal. In terminal mode, redirecting stdout writes
+converted text. Use
 `--convert` for explicit conversion and `--sheet N` for a one-based sheet.
 
 ```sh
@@ -76,12 +79,30 @@ Directory deletion is limited to empty directories. Copies and moves support
 directories and offer conflict choices for occupied destinations. Escape
 cancels a running transfer. Save All batches named writable text documents.
 
-On a terminal reporting pixel graphics, opening a directory also offers a
-grid of file thumbnails. Use `/` to search, Ctrl+L to go to a location,
-Alt+Left and Alt+Right to go back and forward, and F5 to refresh. Ctrl+click
-marks multiple items. Ctrl+X, Ctrl+C and Ctrl+V move or copy them. A right
-click offers additional actions including opening a terminal in a directory.
-Set `folder-view = off` to stay with the explorer.
+**Folder view.** Open a directory in the native window or on a terminal
+with pixel graphics. Ctrl+1 shows the grid, Ctrl+2 shows details, Alt+S
+cycles the sort order and Alt+Shift+S reverses it. Use `/` to search, type
+a name to select it, or press Ctrl+L and Tab to complete a path. Alt+Left
+and Alt+Right navigate history. F5 refreshes the listing.
+
+- **Space** opens Quick Look. Step between entries with the arrows or wheel.
+  PgUp and PgDn turn PDF pages. Enter opens the file. Escape closes the
+  preview and leaves existing marks in place.
+- **F2** selects a file's stem for renaming. Insert starts a new file and
+  Ctrl+Shift+N starts a new folder on terminals reporting that shortcut.
+  Enter or Tab commits the name. Escape cancels without creating anything.
+  A name collision keeps the field open.
+- Ctrl+click marks several items. Ctrl+X, Ctrl+C and Ctrl+V move or copy
+  them. Right-click a directory to open a terminal there. Enable **Follow
+  Terminal Folder** to follow local OSC 7 directory reports from the active
+  shell. A series of shell directory changes takes one Back step to undo.
+  The menu setting lasts for this session. Use `folder-follow-terminal = on`
+  for future sessions.
+- Git badges show modified, staged, untracked and conflicting files. A dot
+  on a folder signals changes inside it. Ignored entries are dimmed.
+  Set `folder-git = off` to disable background Git status checks.
+  `folder-font = terminal` uses cell labels and menus. `folder-view = off`
+  keeps the explorer as the directory view.
 
 When the terminal identifies as a supported Kitty version, the context menu
 also offers **Download to This Computer** and **Upload Here**. These transfer
@@ -106,16 +127,40 @@ Alt+Up/Down inserts a row, Ctrl+Delete removes one and Alt+S sorts by the
 current column. Quoted commas, doubled quotes, embedded newlines and ragged
 rows are supported. Cell edits immediately update the underlying text.
 
-**Readers.** Use `[` and `]` to change pages, chapters or sheets, and
-Ctrl+G to jump. Ctrl+Shift+S exports reader text or a sheet into a separate
-file. Alt+T switches between a PDF's text and its approximate text-layout
-thumbnail, between an office document and its ZIP listing where available,
-or between formatted RTF and its editable markup. Save changed markup
-before switching back. Image viewing supports PNG, JPEG, BMP, GIF first
-frames and Netpbm. Use `0` to fit, `w` to fit width, `1` for actual size,
-`+` and `-` to zoom, arrows to pan and `a` to change rendering modes.
-Kitty and sixel require positive terminal replies. Colour half-blocks and
-ASCII work without a graphics protocol.
+### Documents and images
+
+Use `[` and `]` to change pages, chapters or sheets, and Ctrl+G to jump.
+Ctrl+Shift+S exports reader text or a sheet into a separate file.
+
+**PDF and DOCX.** Alt+T switches between pages and reflowed text. With
+`pdf-view = auto` and `docx-view = auto`, supported documents show pages
+on pixel displays. Set either option to `page` or `reflow` to choose the
+initial view. Word pagination runs in the background. A request for a
+later page can wait for layout while the editor remains responsive.
+
+In page view, `w` alternates between one page and a continuous column fit
+to width. Use `+` and `-` to zoom or drag a rectangle around a detail.
+Press `s` to select text by dragging and Ctrl+C to copy. Ctrl+F searches
+the reading view. `0` resets the zoom. The settings `pdf-fit = width` and
+`pdf-drag = select` change the initial layout and tool for both formats.
+Page layout is approximate. Font substitutions, complex scripts and
+unsupported document features can affect the result.
+
+**Other documents.** OpenDocument, EPUB and Excel support bounded text,
+chapter or sheet views. Alt+T toggles the archive listing where available.
+In RTF it toggles between the formatted reader and editable markup. Save
+changed markup before switching back.
+
+**SVG.** Alt+T switches between the picture and its source. Edit a UTF-8
+SVG, then switch back to render the changed buffer. Use `svg-view = source`
+to start in the editor. Gzip-compressed SVGZ and UTF-16 SVG open read-only.
+The static renderer can use embedded images and local references within
+the document directory. It does not run scripts or download resources.
+
+**Images.** PNG, JPEG, BMP, GIF first frames and Netpbm support `0` to fit,
+`w` to fit width, `1` for actual size, `+` and `-` to zoom, arrows to pan
+and `a` to change rendering modes. Kitty and sixel need positive terminal
+replies. Colour half-blocks and ASCII work without a graphics protocol.
 
 ### Picture editing
 
@@ -180,8 +225,16 @@ Full Graphics Mode** switches to cached graphical text rows and menu bars.
 Use Ctrl+= to enlarge them, Ctrl+- to reduce them and Ctrl+0 to reset.
 Set `text-render = kitty` for future sessions or use `--text-render=kitty`
 for one launch. Unavailable graphics and unsupported glyph rows fall back
-to cells. The port uses its bundled fonts. Proportional Markdown editing
-and native GUI windows remain outside this build.
+to cells. Bundled CMeDit Mono and Fine faces work offline. Use
+`--text-font system` or `--text-font "Family Name"` to change the graphical
+text font. Font lookup runs in the background.
+
+**View → Prose View** or `--prose` enables proportional text with measured
+line wrapping. In Markdown, move the cursor onto a line to see and edit
+its delimiters. Moving away restores the styled preview. Set
+`prose-live-preview = off` to keep delimiters visible. The underlying
+source is preserved. Prose works in the native window and in graphical
+text mode on Kitty. Very long lines fall back to ordinary text rendering.
 
 ## Preferences and recovery
 
@@ -239,9 +292,20 @@ available, use `make verify` to include the cross-language and upstream PTY
 checks. Set `REFERENCE=/path/to/cmedit` to change its location. Use
 `make parity-extended` for the larger differential runs. Run `make pty-terminal`,
 `make pty-folders`, `make pty-transfer`, `make pty-picture` and `make pty-strips`
-to exercise each new interactive area separately.
-`make benchmarks` runs the paired text and CSV benchmarks and builds an
-offline chart. Run `make picture-memory` first to include picture editing.
+to exercise each interactive area separately. `make pty-svg pty-pdf pty-docx`
+runs the document scenarios. The [coverage map](docs/parity/README.md)
+describes the larger raster, layout and font comparisons.
+
+`make gui-test` uses Xvfb, xdotool and Pillow with XCB to run a private
+X11 session. `make gui-wayland` also needs Weston. Both use disposable
+configuration and avoid sending keystrokes to the logged-in desktop.
+
+`make verify-rendering` compares document rasters, font hints and layout
+with the reference. See [rendering results](docs/parity/rendering.md) for
+the extra tools and the comparison tolerances.
+
+`make benchmarks` runs paired text, CSV and first-page benchmarks and
+builds an offline chart. Run `make picture-memory` first to include picture editing.
 These measurements require Linux and the reference checkout's optimized
 `cmedit` binary. See the
 [verification notes](docs/parity/README.md) and
@@ -252,8 +316,9 @@ These measurements require Linux and the reference checkout's optimized
 The editor is a deterministic state machine with typed effects. The IO driver
 applies effects between keys and repaints once per input batch. The renderer
 uses ANSI/VT directly. The text buffer is a persistent UTF-8 AVL rope. Rust
-handles parsing, drawing and document logic. A small C shim owns the POSIX
-terminal ABI and native Windows calls live behind the platform boundary.
+handles parsing, drawing and document logic. A C shim owns the POSIX
+terminal ABI. The native Linux window uses the original project's direct
+Wayland and X11 protocol clients. OS-specific calls stay under `src/platform`.
 
 This project is distributed under [GPL-3.0-only](LICENSE). Source-derived
 Unicode tables, keyword lists, test cases and algorithms retain the original

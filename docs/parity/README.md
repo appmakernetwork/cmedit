@@ -18,16 +18,21 @@ only when deliberately updating the baseline.
 | ConfigFile, Journal, sessions | [settings](../../src/settings.rs), [store](../../src/app/store.rs), [journal](../../src/app/journal.rs) | Live preview, atomic config writing, per-workspace sessions, changed-file snapshots, search history and crash recovery. Separate cmedit-rs state paths. No automatic migration of existing CMeDit settings. |
 | Syntax, Definition, Lint | [syntax](../../src/syntax/mod.rs), [definition](../../src/definition.rs), [diagnostics](../../src/lint/mod.rs), [worker](../../src/app/lint.rs) | Lexical highlighting, bounded context, definition picker, F8 navigation, six external linter adapters and terminal diagnostics. Highlighting and declaration rules are heuristic. Tool availability, versions and project configuration can affect output. |
 | EditorFind, Search, QuickOpen | [local search](../../src/search.rs), [workspace](../../src/app/search.rs), [regex](../../src/regex.rs), [picker](../../src/picker.rs) | Literal and multiline local searches, fuzzy file and command lookup, workspace globs, regular expressions, captures and staged replacement. Workspace search is line-oriented and skips binary formats on disk. |
-| Explorer, folder views | [tree](../../src/editor/tree.rs), [folder](../../src/editor/folder.rs), [thumbnails](../../src/app/folder.rs) | Keyboard and mouse explorer, file grid and details, previews, linked selection, breadcrumbs, history, multi-select, drags, recursive copy, duplicate and move, collision prompts and cancellation. Folder UI graphics, badges and previews still differ from the reference. |
+| Explorer and folder views | [tree](../../src/editor/tree.rs), [folder](../../src/editor/folder.rs), [navigation](../../src/app/location.rs), [naming](../../src/folder/naming.rs) | Grid and details layouts, sort, totals, marks, history, path completion, linked selection, drags, in-place rename and creation, collision handling and cancellable copies. The explorer uses dialogs. Folder search uses the file picker. Deletion is limited to files and empty directories. |
+| Folder graphics and background work | [tiles](../../src/render/tiles.rs), [Quick Look](../../src/app/preview.rs), [Git](../../src/app/git.rs), [terminal following](../../src/app/follow.rs) | Fine labels and popup menus, Kitty and sixel overlays, image and document thumbnails, PDF pages, DOCX first page, book covers and highlighted text. Git status has a five-second deadline and skips submodules and unsupported filter names. Local OSC 7 reports can move the folder view. Automatic Git status needs the POSIX process adapter. |
 | Csv | [table](../../src/csv/mod.rs), [actions](../../src/editor/table.rs) | Ragged records, quoted newlines, transient editing, rectangles, resizing, sort, undo and text toggle. The rope stays current. Existing quoting can be preserved where Haskell normalises it. Column and bulk changes can still rebuild a grid. |
 | Pager | [pager](../../src/pager.rs) | Sparse index, bounded line windows, scrolling, limited copy and restart. Very long lines have a display limit. |
-| Rtf, Zip, Inflate, Docx, Xlsx, Odf, Epub | [formats](../../src/formats/mod.rs), [office](../../src/formats/office.rs) | ZIP listing and bounded member reads, text projection, some RTF emphasis, chapters and sheets. Unsupported projections can fall back to an archive listing. No full typesetting, embedded object rendering or document editing. |
-| Pdf | [PDF](../../src/formats/pdf.rs), [thumbnail](../../src/render/pdf.rs) | Basic page trees, ordinary and Flate streams, text operators and approximate run locations. Encryption, object streams, font mapping, scanned pages, vector rendering and full layout are outside this subset. |
-| Image, Gfx | [codecs](../../src/formats/image/mod.rs), [overlays](../../src/render/graphics.rs) | PNG including Adam7, GIF first frame, BMP subset, Netpbm, baseline and progressive Huffman JPEG, EXIF orientation, Kitty and sixel. Display scaling uses nearest samples and sixel uses 64 colours. Animation, WebP, JPEG XL and SVG rendering remain open. |
+| Rtf, Zip, Xlsx, Odf, Epub | [formats](../../src/formats/mod.rs), [office](../../src/formats/office.rs), [covers](../../src/formats/office/cover.rs) | Bounded ZIP listing and member reads, text projection, RTF emphasis and source editing, chapters, cover art and sheets. Unsupported projections can fall back to a listing. |
+| Docx | [package and layout](../../src/formats/docx/mod.rs), [pagination](../../src/app/pagination.rs), [pages](../../src/editor/pages.rs) | Reflow and background pagination with resumable checkpoints, numbered lists, sections, headers, footers, notes, tables, images, DrawingML, charts and Office Math. Complex scripts can default to reflow. Layout remains approximate and editing the document model is unsupported. |
+| Pdf | [object reader](../../src/formats/pdf/object.rs), [interpreter](../../src/formats/pdf/engine.rs), [reflow](../../src/formats/pdf/engine/reflow.rs), [page bands](../../src/vector/strip.rs) | Page and object streams, vector paths, images, colour spaces, gradients, forms, fonts, masks, transparency, reading order and selection. PDF and DOCX share page navigation, zoom, drag selection, fit-width scrolling and reflow switching. Encrypted documents, JPEG 2000 and JBIG2 are unsupported. |
+| Svg and vector rendering | [SVG](../../src/formats/svg/mod.rs), [rasterizer](../../src/vector/raster.rs), [driver](../../src/app/vector.rs) | Static SVG and SVGZ, paths and arcs, strokes, gradients, clip paths, masks, groups, filters, embedded images, text and text paths. UTF-8 source edits invalidate the picture. No scripting or external downloads. Some CSS, effects and text shaping differ. |
+| Fonts | [readers](../../src/vector/font/mod.rs), [hinting](../../src/vector/font/hint/mod.rs), [discovery](../../src/platform/fonts.rs) | TrueType, collections, CFF, Type 1, CID mappings, pair positioning and bounded TrueType hints. Fonts are loaded on demand. Bitmap-only colour emoji and full complex-script shaping are gaps. |
+| Image, Gfx | [codecs](../../src/formats/image/mod.rs), [overlays](../../src/render/graphics.rs) | PNG including Adam7, GIF first frame, BMP subset, Netpbm, baseline and progressive Huffman JPEG, EXIF orientation, Kitty and sixel. Display scaling uses nearest samples and sixel uses 64 colours. Animation, WebP and JPEG XL remain open. |
 | ImageEdit, ImageRetouch | [model](../../src/picture/mod.rs), [operations](../../src/picture/transform.rs), [tools](../../src/editor/picture.rs), [output](../../src/app/picture.rs) | Editable annotations and text, floating palette, crop and straighten, resize, turns, flips, blur, pixelate, clone, heal, PNG and JPEG export, cancellation and mixed undo. Healing approximates the reference solver with a nearby colour sample or a source point. Fonts, outlines and compositing can give different pixels. Flattened exports omit source metadata. |
 | Vt and integrated terminal | [VT](../../src/vt/mod.rs), [terminal](../../src/terminal.rs), [child processes](../../src/app/terminal.rs), [control socket](../../src/platform/control.rs) | POSIX PTYs, tabs, scrollback, command marks, search, selection, activity, signals, filters, shell hooks, editor clients, piped documents and Rerun on Save. Linux is the tested host. No ConPTY backend, full reflow on resize or complete nested graphics forwarding. |
 | File transfer | [protocol](../../src/transfer.rs), [driver](../../src/app/transfer/mod.rs), [DEFLATE](../../src/formats/deflate.rs) | Consent-gated Kitty uploads and downloads, directory trees, drop offers, progress, cancellation, no-clobber publication and bounded compressed input. Exercised with a protocol peer on a PTY. Live remote use remains unverified. |
-| Graphical text and GUI | [row cache](../../src/render/strips.rs), [font reader](../../src/picture/font.rs), [metrics](../../src/editor/graphics.rs) | Optional Kitty text rows, status and menu bars, dropdowns, pixel scrolling and zoom. Embedded faces and a conservative cell fallback. Full graphical parity, system fallback families, proportional prose, native windows and desktop integration remain open. |
+| Graphical text and prose | [strips](../../src/render/strips.rs), [prose](../../src/prose/viewport.rs), [editor controls](../../src/editor/prose.rs) | Graphical bars, popups, settings, file views, zoom, proportional text and Markdown preview with source positions. Long lines and unsupported glyphs have fallbacks. Bidirectional shaping and full Markdown coverage remain open. |
+| Native window | [display](../../src/app/display.rs), [damage tracking](../../src/render/gui.rs), [window](../../src/platform/gui.rs), [protocol clients](../../src/platform/gui.c) | Linux Wayland and X11, including X11 with and without shared memory. Tests use private Xvfb and nested Weston. Physical displays, input methods and desktop-specific interactions still need coverage. |
 
 ## Contracts to keep
 
@@ -77,6 +82,13 @@ only when deliberately updating the baseline.
 | Terminal file transfers | 10,000 entries, 8 MiB of names, 256 dropped paths, 64 KiB protocol payloads |
 | ZIP | 64 MiB central directory, 16 MiB per decoded member, 128 MiB cumulative decoded data |
 | PDF | 128 MiB input, 2,000 pages, 16 MiB extracted text |
+| SVG | 16 MiB source or expanded SVGZ, local resources restricted to the document tree |
+| DOCX | 256 XML parts with a 64 MiB XML budget, 96 MiB of page display lists |
+| Page rendering | 16 Mi pixels per vector raster, 256 × 1,024 pixel bands and a 16-page fit-width window |
+| Prose | Fallback above 8,192 characters per line or 32,768 per viewport. Cache bounded at 512 lines and 65,536 characters |
+| Folder | 20,000 entries, 128 visible thumbnail requests, one active reader per queue |
+| Quick Look | 4,096 px per side and 12 million pixels total. Four cached answers with at most 16 MiB of images, 64 KiB text sample |
+| Git | 16 MiB status output, 64 filter names, five-second deadline, 1 GiB child address space where supported |
 
 These are individual limits. They do not constitute a whole-process memory
 ceiling. Editing a large amount of data across many undo steps, opening many
@@ -90,8 +102,8 @@ the reference-dependent commands. Linux is the tested host.
 
 | Command | Evidence |
 | --- | --- |
-| `make lint windows-check test-full` | Formatting, Clippy with warnings denied, Windows cross-target type check, then 109 Rust tests in debug and release. |
-| `make pty` | 37 editor tests using a real pseudo-terminal. Includes signals, terminal restoration, screen reconstruction, mouse, clipboard stubs, config, recovery, concurrent instances, undo, workspace changes, mixed text/CSV session restart and a giant wrapped line. |
+| `make lint windows-check test-full` | Formatting, Clippy with warnings denied, Windows cross-target type check, then 218 Rust tests in each of debug and release. |
+| `make pty` | 38 editor tests using a real pseudo-terminal. Includes signals, terminal restoration, screen reconstruction, mouse, clipboard stubs, config, recovery, concurrent instances, undo, workspace changes, mixed text/CSV session restart and a giant wrapped line. |
 | `make formats images` | Eight file and conversion workflows, plus 76 lossless raster and 88 JPEG comparisons with Pillow and 28 rejected truncated inputs. |
 | `make parity` | Builds [the Haskell driver](../../tools/Oracle.hs) against the reference sources, then replays identical raw key sessions through the two input decoders and pure editors. |
 | `python3 tools/parity.py 5000` | 800,143 state comparisons across 5,008 sessions, using seed `0xc0ed17`. Checks buffer text, cursor, selection, modified and overwrite flags, both history depths, internal clipboard and preferred display column. |
@@ -100,9 +112,12 @@ the reference-dependent commands. Linux is the tested host.
 | `make parity-vt` and `make parity-lint` | Extended runs compare 10,050 VT traces, including prefixes of five recorded programs, and 10,007 diagnostic inputs against Haskell. |
 | `make parity-links` | The extended run checks 10,011 paths and URL-bearing lines for escaped URIs, character offsets and stable OSC 8 IDs. |
 | `make pty-terminal` | 19 panel, shell and editor-client cases. The teardown check follows only the PID it started. |
-| `make pty-folders` and `make pty-transfer` | 22 folder scenarios and ten transfer scenarios with isolated file trees and the original Kitty protocol peer. Transfer fixtures use the work volume because a RAM-backed temporary directory can finish the 4 GiB copy before the simulated cancellation. A separate Rust test cancels immediately after the last chunk. |
+| `make pty-folders` and `make pty-transfer` | 57 original folder scenarios and ten transfer scenarios with isolated file trees and the original Kitty protocol peer. Transfer fixtures use the work volume because a RAM-backed temporary directory can finish the 4 GiB copy before the simulated cancellation. A separate Rust test cancels immediately after the last chunk. |
 | `make pty-picture` | All 32 standard upstream image editor scenarios. This adapter removes desktop display variables to protect the host clipboard. `make picture-memory` runs both optional large-image measurements on both executables. |
-| `make pty-strips` | Four original graphics scenarios covering silent fallback, toggling, typing, scrolling, zoom, menus and integration with pictures. |
+| `make pty-strips` | Ten original text overlay scenarios and one grid-to-text round trip covering graphical bars, placement ownership and mouse coordinate changes. |
+| `make pty-svg pty-pdf pty-docx` | Original reader and page-strip scenarios, plus SVG source edit/save and fallback tests and a DOCX page/reflow round trip. The Rust close-cycle test samples Linux RSS and idle CPU in place of the GHC collection log. |
+| `make gui-test gui-wayland` | In private displays, exercises editing, saves, clicks, dirty quit, dialogs, Markdown, SVG and raster pictures, PDF navigation, Word reflow, folder thumbnails, Quick Look and inline rename. X11 shared memory, X11 image uploads and nested Wayland all passed. |
+| `make verify-rendering` | Direct comparisons of [rendered documents and fonts](rendering.md) with the Haskell implementation. Includes malformed documents, installed fonts and icon corpus checks. |
 | `make upstream` | Imports selected original PTY assertions. [The adapter](../../tools/upstream.py) redirects the executable and disposable configuration paths. Coverage includes menus, reload, journals, session restore, bulk saves, tables, search, paging, document bookmarks, PDF and Kitty/sixel mode changes. |
 | `make soak soak-long` | 60,000 and 600,000 scripted operations. Compares first and last quarter memory and operation costs under the original growth thresholds. |
 | `make verify` | The standard Rust checks, standard-size differential tests, upstream PTY subset and both soak lengths. Run `make parity-extended` for all larger replay sets. |
@@ -115,14 +130,28 @@ The [PTY check](../../tools/pty_test.py) also drives a positive REP response,
 a regional scroll in both directions and a URL click against an isolated
 opener. This checks the actual output stream on a Linux pseudo-terminal.
 
-The Haskell test binary in the reference checkout reported **10,396 passed,
-zero failed** at both `-O1` and `-O0` in a disposable copy. Its optional DOCX corpus was
-unavailable. This count belongs to Haskell. Rust has no claim to all those
-assertions. The replay tests compare specified fields and selected workflows.
-They do not check every effect, screen cell, input protocol, format or menu
-path. Terminal graphics tests use emulated replies and actual PTY bytes.
-Native Windows, macOS, Wayland, X11, Kitty and sixel desktop sessions still
-need direct testing.
+In a temporary copy of the reference commit, GHC 9.6.6 built the two
+suites. `make test` and `make test-full` each reported **10,412 passed and zero failed**. The
+generated DOCX corpus was present for both test builds. `make windows-check`
+also passed there. Those 10,412 assertions exercise Haskell. The Rust
+suite covers the behaviours listed above and does not yet reproduce the
+full Haskell suite.
+
+One upstream test has an incompatible expectation. The older
+`pty_folderview.full_graphics` forbids graphical chrome on the folder view.
+The newer `pty_textoverlay.folder_chrome` requires it. Both the reference
+binary and this port draw graphical bars. The folder runner leaves the old
+case out and runs the newer one through `make pty-strips`. Its additional
+[round-trip test](../../tools/pty_strips.py) verifies that graphical bars
+remain separate from text rows, stale images go away, and changing
+documents restores the correct mouse protocol.
+
+The standalone build also passed `cargo test --frozen --offline` and
+`cargo build --release --frozen --offline` in a clean clone with an empty
+Cargo cache and no reference checkout. Terminal graphics tests use real
+PTY bytes and simulated protocol replies. Desktop tests used virtual
+displays. Native Windows, macOS and direct testing on physical terminals
+remain outstanding.
 
 ## Continuing the port
 
@@ -132,10 +161,10 @@ need direct testing.
 2. Improve rendering and editing on large, mixed-script and wrapped files.
    Check sub-cell scrolling, graphical fallback lines, and mouse alignment
    with real Kitty and sixel terminals at multiple font sizes.
-3. Expand rich readers and document projections, especially PDF and SVG.
-   Keep size, work and depth limits explicit before adding new formats.
+3. Close the measured gaps in DOCX word positions, PDF meshes and SVG text
+   paths. Improve complex-script shaping and image codecs while retaining
+   size, work and depth limits for untrusted files.
 4. Continue platform work with a native Windows test run, ConPTY, macOS
-   process accounting and desktop clipboard checks. Keep GUI and prose
-   rendering as independent projects.
+   process accounting and desktop clipboard checks.
 5. Repeat the [release measurements](../benchmarks/README.md) after each
    feature group. Include regressions and unsupported paths in the report.

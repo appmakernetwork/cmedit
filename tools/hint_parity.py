@@ -25,13 +25,13 @@ def run(pair):
         return (0 if h.startswith(b"unhinted") else count),0,0
     if h.startswith(b"unhinted") or r.startswith(b"unhinted"):
         print("hint availability",font,size,h[:10],r[:10],flush=True)
-        return count,count,count
+        return max(count,1),max(count,1),max(count,1)
     examples = []
     outside = 0
     for want,got in zip(h.splitlines(),r.splitlines(),strict=True):
         if want != got:
             a,b = want.split(),got.split()
-            err = 65536 if a[:2]!=b[:2] else max((abs(int(x)-int(y)) for x,y in zip(a[2:],b[2:])),default=0)
+            err = 65536 if a[:2]!=b[:2] or len(a)!=len(b) else max((abs(int(x)-int(y)) for x,y in zip(a[2:],b[2:])),default=0)
             examples.append((int(a[0]),err))
             outside += int(err>2)
     print(f"{font.name} {size}: {len(examples)}/{count} differ ({outside} >2/64 pixel), glyphs {examples[:5]}",flush=True)
@@ -63,3 +63,5 @@ if __name__ == "__main__":
     print(f"No hint program on {sum(v[0]==0 for v in results)} font sizes")
     print(f"Identical font sizes {sum(v[1]==0 for v in results)}/{len(results)}, "
           f"identical glyphs {n-d}/{n}, outside 2/64 pixel {e}",flush=True)
+    if not pairs or d:
+        raise SystemExit("TrueType hinting mismatch or no fonts to compare")

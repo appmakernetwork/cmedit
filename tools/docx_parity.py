@@ -94,6 +94,8 @@ def compare(files, images=True):
         print("Every page within 1% different pixels", sum(row[3] == "True" and float(row[9]) < 1. for row in rows), "/", len(rows))
     if not rows or not all(row[3] == "True" for row in rows):
         raise SystemExit(1)
+    if images and any(float(row[9]) >= 1. for row in rows):
+        raise SystemExit("DOCX raster difference reached 1% on at least one page")
 
 
 if __name__ == "__main__":

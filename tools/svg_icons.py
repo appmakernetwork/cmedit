@@ -55,3 +55,5 @@ if __name__ == "__main__":
           f"{sum(x == -2 for x, _ in results)} Haskell errors")
     for x, path in sorted(results, reverse=True)[:15]:
         print(f"{x:6.2f}%  {path}")
+    if not results or any(not 0 <= x <= 1 for x, _ in results):
+        raise SystemExit("SVG icon render failed, differed by over 1%, or no icons found")
