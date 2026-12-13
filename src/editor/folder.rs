@@ -301,8 +301,19 @@ impl Editor {
             return None;
         }
         let f = self.docs[self.active].folder.as_mut()?;
-        if !matches!(key,Key::Char(c) if c.is_alphanumeric()) {
-            f.typeahead.clear()
+        if let Key::Char(c) = key
+            && *c != '/'
+            && !c.is_control()
+            && (!f.typeahead.is_empty() || !matches!(c, '.' | '+' | '=' | '-' | ' '))
+        {
+            f.type_name(*c, g);
+            return Some(vec![]);
+        }
+        if !f.typeahead.is_empty() {
+            f.typeahead.clear();
+            if *key == Key::Esc {
+                return Some(vec![]);
+            }
         }
         let action = match key {
             Key::Mouse(m) if m.y == 0 || m.y + 2 >= self.rows => return Some(self.mouse(*m)),
@@ -374,7 +385,7 @@ impl Editor {
                     vec![Effect::DropOffer(paths, f.dir.clone())]
                 }));
             }
-            Key::Char('/') => Search,
+            Key::Char('/') | Key::Ctrl('f') => Search,
             Key::Char('.') => Hidden,
             Key::Char('+' | '=') => Zoom(1),
             Key::Char('-') => Zoom(-1),
@@ -383,27 +394,6 @@ impl Editor {
             Key::Ctrl('2') => Layout(true),
             Key::Alt('s') => Sort(f.order.next()),
             Key::Alt('S') => Reverse,
-            Key::Char(c) if c.is_alphanumeric() => {
-                if f.typeahead.len() < 64 {
-                    f.typeahead.extend(c.to_lowercase())
-                }
-                let find = |s: &str| {
-                    f.entries
-                        .iter()
-                        .position(|e| e.name.to_lowercase().starts_with(s))
-                };
-                if let Some(i) = find(&f.typeahead) {
-                    f.select(i, false, false);
-                    f.ensure(g)
-                } else {
-                    f.typeahead = c.to_lowercase().collect();
-                    if let Some(i) = find(&f.typeahead) {
-                        f.select(i, false, false);
-                        f.ensure(g)
-                    }
-                }
-                return Some(vec![]);
-            }
             Key::Ctrl('n' | 'q' | 'w' | 'o' | 'p' | 'b')
             | Key::CtrlShift('p')
             | Key::CtrlTab

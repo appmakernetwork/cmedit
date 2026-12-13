@@ -30,6 +30,9 @@ pub(super) fn draw(e: &Editor, l: Layout, s: &mut Screen, f: &Folder) {
     let header = b.y - 1;
     let (x, w) = (l.left, l.view.width);
     let mut parts = vec![file.name.clone()];
+    if !f.typeahead.is_empty() {
+        parts.push(f.type_note())
+    }
     if !file.dir() {
         parts.push(size(file.bytes))
     }

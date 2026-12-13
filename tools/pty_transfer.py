@@ -10,16 +10,16 @@ sys.path.insert(0,str(ref/"docs/plans/bench"))
 import pty_transfer as transfer
 
 transfer.pj.BINARY=str(Path("cmedit-rs").resolve())
-create=transfer.new_home
+# Some peer cases start several editor sessions with a new home for
+# each one. Redirect the configuration at the point each file is written.
+terminal_font=transfer.fv.terminal_font
+def configure(home):
+    terminal_font(home)
+    config=Path(home)/".config"/"cmedit-rs"
+    if not config.is_symlink():
+        config.symlink_to("cmedit",target_is_directory=True)
 
-def home():
-    path=Path(create())
-    cfg=path/".config"
-    cfg.mkdir()
-    (cfg/"cmedit-rs").symlink_to("cmedit",target_is_directory=True)
-    return str(path)
-
-transfer.new_home=home
+transfer.fv.terminal_font=configure
 if __name__=="__main__":
     cases=dict(transfer.SCENARIOS)
     # The combined cancellation test uses a 4 GiB sparse source and sends

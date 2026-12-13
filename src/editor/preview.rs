@@ -22,6 +22,25 @@ impl Editor {
         let grid = self.grid()?;
         let f = self.docs[self.active].folder.as_mut()?;
         f.look.as_ref()?;
+        if let Key::Char(c) = key
+            && *c != '/'
+            && !c.is_control()
+            && (*c != ' ' || !f.typeahead.is_empty())
+        {
+            f.type_name(*c, grid);
+            if let Some(file) = f.active()
+                && let Some(tree) = self.explorer.panel.as_mut()
+            {
+                tree.reveal(&file.path)
+            }
+            return Some(vec![]);
+        }
+        if !f.typeahead.is_empty() {
+            f.typeahead.clear();
+            if *key == Key::Esc {
+                return Some(vec![]);
+            }
+        }
         let mut open = false;
         let mut close = false;
         let step = match key {
@@ -33,7 +52,7 @@ impl Editor {
                 open = true;
                 None
             }
-            Key::Nav(n, m) if !m.alt && !m.ctrl => match n {
+            Key::Nav(n, m) if !m.alt && !m.ctrl && !m.shift => match n {
                 Nav::Left | Nav::Up => Some(f.selected.saturating_sub(1)),
                 Nav::Right | Nav::Down => Some(f.selected + 1),
                 Nav::Home => Some(0),

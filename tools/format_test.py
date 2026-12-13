@@ -143,6 +143,7 @@ class Formats(unittest.TestCase):
         s=Session(str(self.home),[p.name])
         self.addCleanup(s.close)
         self.assertTrue(s.wait_screen("41×201 JPEG",2))
+        self.assertTrue(s.screen.has("Viewing image  JPEG 41x201"))
         self.assertTrue(s.screen.has("▀"))
         s.send(b"w")
         self.assertTrue(s.wait_screen("Width",2))

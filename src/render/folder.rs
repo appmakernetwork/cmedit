@@ -45,7 +45,7 @@ pub(super) fn draw(e: &Editor, l: Layout, s: &mut Screen, f: &Folder) {
         }
     );
     if !f.typeahead.is_empty() {
-        counts = format!(" Go to: {}", f.typeahead)
+        counts = format!(" {}", f.type_note())
     }
     s.clip(2, x, w, &counts, Style::ActiveNumber);
     let cols = if f.details { columns(x, w) } else { vec![] };

@@ -72,7 +72,7 @@ impl Editor {
                 self.status.clear();
                 return vec![];
             }
-            Key::Enter | Key::Tab | Key::BackTab => {}
+            Key::Enter | Key::ModEnter | Key::Tab | Key::BackTab => {}
             _ => {
                 field.edit(key);
                 f.ensure(grid);

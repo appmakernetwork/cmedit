@@ -57,6 +57,12 @@ impl Editor {
             Some(p) => format!("New file: {}", p.display()),
             None => String::new(),
         };
+        if let Some(img) = &doc.image {
+            self.status = format!(
+                "Viewing image  {} {}x{}  —  press 'a' for ASCII/colour",
+                img.kind, img.width, img.height
+            );
+        }
         doc.install_pages(&self.config, self.caps.pixels().is_some());
         if let Some(script) = doc
             .reader

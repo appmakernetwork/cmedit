@@ -827,7 +827,11 @@ pub fn hint_positions(
             [
                 ("Enter", "Open"),
                 ("Space", "QuickLook"),
-                ("F2", "Rename"),
+                if f.marks.len() > 1 {
+                    ("Esc", "Unmark")
+                } else {
+                    ("F2", "Rename")
+                },
                 ("^L", "Go To"),
                 ("A+S", "Sort"),
                 if f.details {
@@ -964,7 +968,7 @@ impl Editor {
                 _ => "Zoom",
             };
             return format!(
-                "{}x{} {}   {mode}   IMAGE/{} ",
+                "{}×{} {}   {mode}   IMAGE/{} ",
                 img.width,
                 img.height,
                 img.kind,

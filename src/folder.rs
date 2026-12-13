@@ -232,6 +232,8 @@ pub struct Folder {
     pub zoom: usize,
     pub details: bool,
     pub typeahead: String,
+    pub typed_generation: u64,
+    pub matched: bool,
     pub location: Option<location::Location>,
     pub session: u64,
     pub look: Option<preview::Look>,
@@ -271,6 +273,8 @@ impl Folder {
             zoom: 1,
             details: false,
             typeahead: String::new(),
+            typed_generation: 0,
+            matched: true,
             location: None,
             session: 0,
             look: None,
@@ -471,6 +475,50 @@ impl Folder {
             .min(row)
             .max((row + 1).saturating_sub(g.rows))
             .min(self.entries.len().div_ceil(g.cols).saturating_sub(g.rows));
+    }
+    pub fn type_name(&mut self, ch: char, g: Grid) {
+        if self.typeahead.chars().count() >= 64 {
+            self.typeahead.remove(0);
+        }
+        self.typeahead.push(ch);
+        self.typed_generation = self.typed_generation.wrapping_add(1);
+        self.clear_marks();
+        let term = self.typeahead.to_lowercase();
+        let first = term.chars().next().unwrap();
+        // Repeating a letter cycles the names that start with it.
+        // Extending a prefix tests the current entry before moving on.
+        let cycle = term.chars().all(|c| c == first);
+        let prefix = if cycle {
+            &term[..first.len_utf8()]
+        } else {
+            term.as_str()
+        };
+        let n = self.entries.len();
+        let found = (0..n)
+            .map(|j| (self.selected + j + usize::from(cycle)) % n)
+            .find(|&i| {
+                let entry = &self.entries[i];
+                entry.kind != Kind::Parent && entry.name.to_lowercase().starts_with(prefix)
+            });
+        self.matched = found.is_some();
+        if let Some(i) = found {
+            if i != self.selected && self.look.is_some() {
+                self.look = Some(Default::default());
+            }
+            self.selected = i;
+            self.ensure(g);
+        }
+    }
+    pub fn type_note(&self) -> String {
+        format!(
+            "Go to: {}{}",
+            self.typeahead,
+            if self.matched {
+                ""
+            } else {
+                " (no name starts with that)"
+            }
+        )
     }
     pub fn select(&mut self, i: usize, shift: bool, ctrl: bool) {
         if i >= self.entries.len() {

@@ -216,3 +216,49 @@ fn renamed_directories_retarget_inactive_views_history_and_clipboard() {
             .any(|e| e.name == "beta")
     );
 }
+
+#[test]
+fn multiple_marks_remove_single_file_rename_everywhere() {
+    let mut e = Editor::new(32, 120, Config::default());
+    e.folder_ready("/home/editor/proj".into(), entries(), Visit::Open);
+    e.update(Key::Ctrl('a'));
+    assert!(!cmedit_rs::editor::hint_positions(&e).any(|(_, _, label)| label == "Rename"));
+    assert!(e.update(Key::Function(2, Default::default())).is_empty());
+    assert!(e.doc().folder.as_ref().unwrap().naming.is_none());
+    e.update(Key::Esc);
+    e.update(Key::Char('a'));
+    assert!(cmedit_rs::editor::hint_positions(&e).any(|(_, _, label)| label == "Rename"));
+}
+
+#[test]
+fn name_prefix_cycles_repeated_letters_and_owns_spaces_in_quick_look() {
+    let mut e = Editor::new(30, 108, Config::default());
+    e.folder_ready("/home/editor/proj".into(), entries(), Visit::Open);
+    let active = |e: &Editor| {
+        e.doc()
+            .folder
+            .as_ref()
+            .unwrap()
+            .active()
+            .unwrap()
+            .name
+            .clone()
+    };
+    e.update(Key::Char('f'));
+    assert_eq!(active(&e), "file2.txt");
+    e.update(Key::Char('F'));
+    assert_eq!(active(&e), "file10.txt");
+    e.update(Key::Esc);
+    e.update(Key::Char(' '));
+    for c in "FILE2. ".chars() {
+        e.update(Key::Char(c));
+    }
+    let f = e.doc().folder.as_ref().unwrap();
+    assert_eq!(f.typeahead, "FILE2. ");
+    assert!(!f.matched && f.look.is_some() && !f.hidden);
+    assert_eq!(active(&e), "file2.txt");
+    e.update(Key::Esc);
+    assert!(e.doc().folder.as_ref().unwrap().look.is_some());
+    e.update(Key::Esc);
+    assert!(e.doc().folder.as_ref().unwrap().look.is_none());
+}

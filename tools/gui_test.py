@@ -15,6 +15,7 @@ import struct
 import subprocess as sub
 import tempfile
 import time
+import zipfile
 
 from PIL import Image, ImageGrab, ImageChops
 
@@ -170,6 +171,93 @@ class Session:
             assert not out, 'window sent terminal bytes to stdout'
 
 
+def page_documents(home):
+    pdf = home / "bands.pdf"
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [ 3 0 R 5 0 R ] /Count 2 >>",
+    ]
+    for color in (b"1 0 0", b"0 0 1"):
+        stream = color + b" rg 0 0 400 520 re f"
+        objects.append(b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 520] "
+                       b"/Resources << >> /Contents %d 0 R >>" % (len(objects) + 2))
+        objects.append(b"<< /Length %d >>\nstream\n" % len(stream) + stream + b"\nendstream")
+    doc = bytearray(b"%PDF-1.4\n")
+    positions = []
+    for number, obj in enumerate(objects, 1):
+        positions.append(len(doc))
+        doc += b"%d 0 obj\n" % number + obj + b"\nendobj\n"
+    at = len(doc)
+    doc += b"xref\n0 7\n0000000000 65535 f \n"
+    for pos in positions:
+        doc += b"%010d 00000 n \n" % pos
+    doc += b"trailer\n<< /Size 7 /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % at
+    pdf.write_bytes(doc)
+
+    word = home / "paper.docx"
+    with zipfile.ZipFile(word, 'w', zipfile.ZIP_DEFLATED) as z:
+        z.writestr('[Content_Types].xml',
+                   '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+                   '<Default Extension="xml" ContentType="application/xml"/></Types>')
+        z.writestr('_rels/.rels',
+                   '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                   '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/'
+                   'relationships/officeDocument" Target="word/document.xml"/></Relationships>')
+        z.writestr('word/document.xml',
+                   '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+                   '<w:body><w:p><w:r><w:rPr><w:b/><w:sz w:val="52"/><w:color w:val="CC3322"/></w:rPr>'
+                   '<w:t>CMeDit window test</w:t></w:r></w:p><w:p><w:r><w:t>Visible text on a page.'
+                   '</w:t></w:r></w:p></w:body></w:document>')
+    return pdf, word
+
+
+def document_checks(s, client, home):
+    pdf, word = page_documents(home)
+    def count(rgb):
+        image = s.capture()
+        return next((n for n, color in image.getcolors(65536) or [] if color == rgb), 0)
+
+    with s.launch(client, pdf):
+        until("red first page", lambda: count((255, 0, 0)) > 100000)
+        s.key("Next")
+        until("blue second page", lambda: count((0, 0, 255)) > 100000)
+        s.capture("page")
+        s.key("w")
+        until("fit width", lambda: count((0, 0, 255)) > 350000)
+        s.capture("page-width")
+        s.key("alt+t")
+        until("leave page view", lambda: count((0, 0, 255)) < 1000)
+    with s.launch(client, word):
+        until("Word page", lambda: count((255, 255, 255)) > 100000)
+        s.capture("docx")
+        s.key("alt+t")
+        until("reflow", lambda: count((255, 255, 255)) < 50000)
+        s.key("alt+t")
+        until("back to Word page", lambda: count((255, 255, 255)) > 100000)
+
+    folder = home / "grid"
+    folder.mkdir()
+    picture = folder / "photo.png"
+    color = (208, 84, 40)
+    Image.new("RGB", (350, 220), color).save(picture)
+    (folder / "text.txt").write_text("Document thumbnail\n\nHello!\n")
+    with s.launch(client, folder):
+        until("thumbnail", lambda: count(color) > 500)
+        s.capture("grid")
+        s.key("Home", "Right", "space")
+        until("Quick Look", lambda: count(color) > 100000)
+        s.capture("quick-look")
+        s.key("Escape")
+        until("grid restored", lambda: 500 < count(color) < 30000)
+        s.key("ctrl+2", "F2")
+        s.type("renamed")
+        s.capture("details")
+        s.key("Return")
+        until("rename on disk", lambda: (folder / "renamed.png").exists())
+        assert not picture.exists()
+    print(s.backend, "PDF paging, Word reflow, Quick Look and inline rename passed", flush=True)
+
+
 def run(backend, output):
     with tempfile.TemporaryDirectory(prefix='cm-gui-') as tmp:
         home = Path(tmp)
@@ -255,6 +343,7 @@ def run(backend, output):
                     s.key('Escape')
                     until('menu removed', lambda: center() == red)
             print(backend, 'SVG source toggling and image previews passed', flush=True)
+            document_checks(s, client, home)
 
 
 if __name__ == '__main__':

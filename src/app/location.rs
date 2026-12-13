@@ -23,7 +23,7 @@ enum Found {
 pub(super) struct Driver {
     job: Worker<io::Result<Found>>,
     target: Option<(u64, PathBuf, Option<String>)>,
-    typed: Option<(u64, String, Instant)>,
+    typed: Option<(u64, u64, Instant)>,
 }
 fn inspect(request: Request, stop: &Cancellation) -> io::Result<Found> {
     match request {
@@ -126,9 +126,9 @@ impl Driver {
     pub fn tick(&mut self, e: &mut Editor) -> bool {
         let mut repaint = false;
         if let Some(f) = e.doc().folder.as_ref().filter(|f| !f.typeahead.is_empty()) {
-            if let Some((id, text, since)) = &self.typed
+            if let Some((id, generation, since)) = &self.typed
                 && *id == e.doc().id
-                && *text == f.typeahead
+                && *generation == f.typed_generation
             {
                 if since.elapsed() >= Duration::from_secs(1) {
                     e.doc_mut().folder.as_mut().unwrap().typeahead.clear();
@@ -136,7 +136,7 @@ impl Driver {
                     repaint = true;
                 }
             } else {
-                self.typed = Some((e.doc().id, f.typeahead.clone(), Instant::now()));
+                self.typed = Some((e.doc().id, f.typed_generation, Instant::now()));
             }
         } else {
             self.typed = None;
