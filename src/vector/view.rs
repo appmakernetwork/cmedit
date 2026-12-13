@@ -186,16 +186,21 @@ impl Geometry {
     pub fn target(&self, pixels: bool) -> Target {
         let Grid { w, h, cw, ch } = self.grid;
         let (nx, ny) = if pixels { (cw, ch) } else { (1, 2) };
-        let cols = ((self.size.x / cw as f32).ceil() as usize).clamp(1, w);
-        let rows = ((self.size.y / ch as f32).ceil() as usize).clamp(1, h);
-        let x = self.left + ((w - cols) * cw) as f32 * 0.5;
-        let y = self.top + ((h - rows) * ch) as f32 * 0.5;
+        // Gfx.gfxFit rounds the physical dimensions to the nearest
+        // terminal cell. Map the entire visible crop to that rectangle,
+        // including its last row and column when the dimensions round down.
+        let cols = ((self.size.x / cw as f32).round_ties_even() as usize).clamp(1, w);
+        let rows = ((self.size.y / ch as f32).round_ties_even() as usize).clamp(1, h);
+        let visible_w = self.size.x.min((w * cw) as f32);
+        let visible_h = self.size.y.min((h * ch) as f32);
         Target {
             width: cols * nx,
             height: rows * ny,
             pixels,
-            transform: Matrix::scale(nx as f32 / cw as f32, ny as f32 / ch as f32)
-                * Matrix::translate(-x, -y)
+            transform: Matrix::scale(
+                (cols * nx) as f32 / visible_w,
+                (rows * ny) as f32 / visible_h,
+            ) * Matrix::translate(-self.left.max(0.), -self.top.max(0.))
                 * Matrix::scale(self.scale, self.scale),
         }
     }
@@ -204,6 +209,24 @@ impl Geometry {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn fit_uses_nearest_cell_and_the_full_source_rectangle() {
+        let grid = Grid {
+            w: 119,
+            h: 37,
+            cw: 8,
+            ch: 16,
+        };
+        let mut v = View::svg(false);
+        v.scene = Some(Arc::new(Scene::new(612., 792., vec![])));
+        let g = v.geometry(grid).unwrap();
+        for (pixels, w, h) in [(true, 456, 592), (false, 57, 74)] {
+            let t = g.target(pixels);
+            assert_eq!((t.width, t.height), (w, h));
+            let edge = t.transform.map(Point::new(612., 792.));
+            assert!((edge - Point::new(w as f32, h as f32)).length() < 0.001);
+        }
+    }
     #[test]
     fn zoom_changes_crop_keeps_anchor_and_work_bounded() {
         let grid = Grid {
