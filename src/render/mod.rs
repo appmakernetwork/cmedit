@@ -180,37 +180,21 @@ fn popup_sheet(e: &Editor, base: &Screen) -> Screen {
     s
 }
 fn popups(e: &Editor, s: &mut Screen) {
-    let l = e.layout();
     if let Some(t) = &e.explorer.modal {
         tree::modal(s, t)
     }
     if let Some(cp) = &e.completion
-        && let Some((cy, cx)) = s.cursor
+        && let Some(r) = e.completion_rect(cp)
     {
-        let h = cp.words.len().min(8).min(l.view.height.saturating_sub(1));
-        let w = cp
-            .words
-            .iter()
-            .map(|s| width::cells(s))
-            .max()
-            .unwrap_or(0)
-            .saturating_add(2)
-            .min(l.cols);
-        let first = (cp.selected + 1).saturating_sub(h);
-        let y = if cy + 1 + h < l.rows - 1 {
-            cy + 1
-        } else {
-            cy.saturating_sub(h)
-        };
-        let x = cx.min(l.cols - w);
-        for (i, word) in cp.words.iter().enumerate().skip(first).take(h) {
-            let style = if i == cp.selected {
-                Style::Focus
-            } else {
-                Style::Panel
-            };
-            s.fill(y + i - first, x, w, ' ', style);
-            s.clip(y + i - first, x + 1, w.saturating_sub(2), word, style);
+        for (i, word) in cp.words.iter().enumerate().skip(cp.top).take(r.h) {
+            let selected = i == cp.selected;
+            let style = if selected { Style::Focus } else { Style::Panel };
+            let y = r.y + i - cp.top;
+            s.fill(y, r.x, r.w, ' ', style);
+            let prefix = s.theme.match_style(selected);
+            s.styled(y, r.x + 1, r.w.saturating_sub(2), word, |k| {
+                if k < cp.prefix { prefix } else { style }
+            });
         }
     }
     if let Some(m) = &e.menu {

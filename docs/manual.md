@@ -120,6 +120,12 @@ document, and Ctrl+Left or Ctrl+Right for words. Use Shift with movement
 keys to extend the selection. Tab inserts indentation according to your
 settings. Select multiple lines to indent together. Shift+Tab unindents.
 
+Press Ctrl+Space to complete the current word. A unique match is
+inserted immediately. With several matches, keep typing to narrow the
+list, use the arrows or repeat Ctrl+Space to cycle, and accept with
+Tab, Enter or a click. The wheel scrolls the list. Escape dismisses it.
+The search starts near the caret and can include other open text files.
+
 CMeDit keeps an internal clipboard. It can also use available desktop
 helpers. Copying can fall back to the terminal's OSC 52 on supported
 terminals. Pasting never asks a remote terminal to reveal its clipboard.

@@ -118,6 +118,12 @@ files through the terminal, including when the editor runs over SSH. Review
 the paths and the terminal's permission prompt. This is a separate operation
 from copying within the editor's filesystem.
 
+**Word completion.** Ctrl+Space completes from nearby words and other
+open text files. Repeat Ctrl+Space to cycle, type to narrow, scroll or
+click a result. The dropdown stays anchored to the prefix. The scan
+stops at 100 suggestions, 100,000 lines or 4 MiB of source text.
+The PTY tests cover cycling, mouse selection after scrolling and undo.
+
 **Quick Open.** Ctrl+P searches the workspace or active file's folder.
 Recent files lead the empty list. Type a few letters to see matches
 with the matching characters underlined. After you move the selection,

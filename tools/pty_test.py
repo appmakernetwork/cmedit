@@ -646,6 +646,25 @@ else:
         self.exit()
         self.assertEqual(path.read_text(),"banana band bandit\n# bandit")
 
+    def test_completion_mouse_scroll_and_repeat(self):
+        original="ba0 ba1 ba2 ba3 ba4 ba5 ba6 ba7 ba8 ba9 ba10 ba11\n界 ba\n"
+        self.file.write_text(original)
+        s=self.start(self.file)
+        self.send(CTRL_END+b"\0")
+        def popup(word):
+            return next(((i,row.index(word)) for i,row in enumerate(s.screen.text().split("\n"))
+                         if i>2 and word in row),None)
+        self.assertTrue(s.until(lambda:popup("ba0"),2),s.screen.text())
+        y,x=popup("ba0")
+        self.assertEqual((x,y),(4,3))
+        self.send(mouse(x,y,65))
+        self.assertTrue(s.until(lambda:popup("ba3")== (y,x),2),s.screen.text())
+        self.send(click(x,y+1),"界 ba4")
+        self.send(UNDO+b"\0\0\t","界 ba1")
+        self.send(SAVE,"Saved")
+        self.exit()
+        self.assertEqual(self.file.read_text(),original.replace("界 ba\n","界 ba1\n"))
+
     def test_explorer_tree_and_create(self):
         folder=self.home/"ws"
         sub=folder/"lib"
