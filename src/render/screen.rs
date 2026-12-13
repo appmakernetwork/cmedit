@@ -333,9 +333,12 @@ impl Screen {
         (moved + 24 < plain).then_some(op)
     }
 
+    pub(super) fn can_diff(&self, old: &Self) -> bool {
+        self.cols == old.cols && self.rows == old.rows && self.theme == old.theme
+    }
+
     pub fn emit(&self, previous: Option<&Self>, out: &mut String) {
-        let previous = previous
-            .filter(|s| self.cols == s.cols && self.rows == s.rows && self.theme == s.theme);
+        let previous = previous.filter(|s| self.can_diff(s));
         out.clear();
         out.push_str("\x1b[?2026h\x1b[?25l");
         if previous.is_none() {

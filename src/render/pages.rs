@@ -193,7 +193,14 @@ impl Overlay {
         tx: &mut Transport,
         out: &mut String,
     ) {
-        if reset {
+        if reset && self.active() {
+            // A screen erase need not free unplaced (hidden) bands.
+            const END: &str = "\x1b[?2026l";
+            out.truncate(out.len() - END.len());
+            for id in self.bands.values().chain(&self.swatches) {
+                let _ = write!(out, "\x1b_Ga=d,d=I,q=2,i={id}\x1b\\");
+            }
+            out.push_str(END);
             *self = Self::default()
         }
         let sheet = strip(e);

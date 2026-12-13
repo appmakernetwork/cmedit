@@ -702,6 +702,9 @@ impl Renderer {
         } else {
             draw_cached(editor, &mut self.screen, &mut self.highlight);
         }
+        // ED 2 can evict terminal images as well as cells. Decide before
+        // planning any reuse, including a resize or a late colour reply.
+        self.valid &= self.screen.can_diff(&self.previous);
         let look = preview::plan(editor);
         if self.folder_menu.clear(popup) || self.preview.clear(look) {
             self.valid = false;
@@ -734,11 +737,7 @@ impl Renderer {
         if self.tiles.clear_required(&pictures) {
             self.valid = false
         }
-        let wiped = !self.valid
-            || self.screen.cols != self.previous.cols
-            || self.screen.rows != self.previous.rows
-            || self.screen.theme != self.previous.theme
-            || changed && self.placement.is_some_and(graphics::Placement::kitty);
+        let wiped = !self.valid;
         let panel = self
             .term_images
             .prepare(editor, &mut self.screen, &mut self.previous, wiped);
@@ -771,11 +770,11 @@ impl Renderer {
         if !pictures.is_empty() || !self.tiles.is_empty() {
             self.out.truncate(self.out.len() - "\x1b[?2026l".len());
             self.tiles
-                .draw(editor, pictures, !self.valid, &mut tx, &mut self.out);
+                .draw(editor, pictures, wiped, &mut tx, &mut self.out);
             self.out.push_str("\x1b[?2026l")
         }
         self.preview
-            .draw(editor, look, !self.valid, &mut tx, &mut self.out);
+            .draw(editor, look, wiped, &mut tx, &mut self.out);
         self.sprites
             .update(editor, next, changed, brush, &mut tx, &mut self.out);
         let draft = editor.doc().picture.as_deref().filter(|p| {
@@ -805,21 +804,10 @@ impl Renderer {
             self.tools = tools;
             self.out.push_str("\x1b[?2026l")
         }
-        self.pages.draw(
-            editor,
-            next,
-            changed && self.placement.is_some_and(graphics::Placement::kitty),
-            &mut tx,
-            &mut self.out,
-        );
-        self.strips.render(
-            editor,
-            &self.screen,
-            !self.valid || changed && self.placement.is_some_and(graphics::Placement::kitty),
-            &mut tx,
-            &mut self.out,
-        );
-        if !self.valid {
+        self.pages.draw(editor, next, wiped, &mut tx, &mut self.out);
+        self.strips
+            .render(editor, &self.screen, wiped, &mut tx, &mut self.out);
+        if wiped {
             self.folder_menu.invalidate();
         }
         self.folder_menu.draw(

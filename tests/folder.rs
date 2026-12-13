@@ -393,3 +393,66 @@ fn search_refresh_waits_for_renamed_path_until_the_user_moves() {
         );
     }
 }
+
+#[test]
+fn kitty_folder_repopulates_after_erase_and_keeps_shared_icons_on_selection() {
+    use cmedit_rs::{
+        input::{Mods, Nav},
+        render::Renderer,
+    };
+    // Kitty and Ghostty can discard both placements and their backing images
+    // on ED 2. A placement referencing an upload from a previous frame then
+    // silently fails (q=2), leaving a blank tile.
+    fn check_redraw(frame: &str, labels: bool) {
+        let (_, after) = frame.split_once("\x1b[2J").expect("full redraw");
+        let mut uploads = std::collections::BTreeSet::new();
+        let mut icons = vec![];
+        let mut names = 0;
+        for packet in after.split("\x1b_G").skip(1) {
+            let header = packet.split([';', '\x1b']).next().unwrap();
+            let field = |prefix| header.split(',').find_map(|s| s.strip_prefix(prefix));
+            let Some(id) = field("i=") else { continue };
+            match field("a=") {
+                Some("t") => assert!(uploads.insert(id), "duplicate upload {id}"),
+                Some("p") => {
+                    assert!(uploads.contains(id), "stale placement {header}");
+                    if field("p=").unwrap().parse::<u32>().unwrap() < 100_000 {
+                        icons.push(id);
+                    } else {
+                        names += 1;
+                    }
+                }
+                _ => (),
+            }
+        }
+        assert_eq!(icons.len(), 4);
+        assert_ne!(icons[0], icons[1]);
+        assert_eq!(icons[1], icons[2]);
+        assert_ne!(icons[2], icons[3]);
+        assert_eq!(names, if labels { 4 } else { 0 });
+    }
+    let mut e = Editor::new(32, 110, Config::default());
+    e.caps.receive("_Gi=31;OK");
+    e.caps.receive("[6;18;9t");
+    let files = ["alpha", "beta", "photo.jpg"]
+        .map(|name| Entry::new(PathBuf::from("/work").join(name), name != "photo.jpg", 0, 0));
+    e.folder_ready("/work".into(), files.into(), Visit::Open);
+    let mut r = Renderer::default();
+    check_redraw(r.frame(&e), true);
+    assert!(!r.frame(&e).contains("\x1b_G"));
+    e.resize(32, 109);
+    check_redraw(r.frame(&e), true);
+    e.light_background = true;
+    check_redraw(r.frame(&e), true);
+    r.invalidate();
+    check_redraw(r.frame(&e), true);
+    e.config.folder_font = false;
+    r.invalidate();
+    check_redraw(r.frame(&e), false);
+    e.update(Key::Nav(Nav::Right, Mods::default()));
+    assert_eq!(e.doc().folder.as_ref().unwrap().selected, 1);
+    assert!(
+        !r.frame(&e).contains("\x1b_G"),
+        "selection only changes cells"
+    );
+}

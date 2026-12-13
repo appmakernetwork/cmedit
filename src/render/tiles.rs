@@ -243,6 +243,9 @@ impl Tiles {
                     && e.explorer.files.contains(&entry.path);
             let image =
                 image + badge.map_or(0, Badge::id) * 1_000_000 + if cut { 100_000 } else { 0 };
+            let selected = i == f.selected
+                || f.marks.contains(&i)
+                || f.drag.is_some_and(|(_, target, _)| target == Some(i));
             let tile = Tile {
                 label: false,
                 badge,
@@ -255,9 +258,9 @@ impl Tiles {
                 kind: entry.kind,
                 key,
                 protocol,
-                selected: i == f.selected
-                    || f.marks.contains(&i)
-                    || f.drag.is_some_and(|(_, target, _)| target == Some(i)),
+                // Kitty keeps the transparent icon above the selection
+                // cells. Only Sixel has to repair the painted-over pixels.
+                selected: selected && protocol == Protocol::Sixel,
                 visible: !f.location.as_ref().is_some_and(|p| r.y < 2 + p.rows(l))
                     && !menu.is_some_and(|m| overlaps(m, r))
                     && !dialog.is_some_and(|d| overlaps(d, r)),
@@ -266,10 +269,10 @@ impl Tiles {
             if (f.naming.is_none() || i != f.selected)
                 && let Some(r) = label_rect(e, tile_rect)
             {
-                let id =
-                    3_100_000_000 + i as u32 * 4 + u32::from(tile.selected) + 2 * u32::from(cut);
+                let id = 3_100_000_000 + i as u32 * 4 + u32::from(selected) + 2 * u32::from(cut);
                 v.push(Tile {
                     label: true,
+                    selected,
                     badge: None,
                     rect: r,
                     slot: 100_000 + i + 1,
@@ -307,7 +310,9 @@ impl Tiles {
             }
         }
         self.uploaded.retain(|id, _| {
-            if needed.contains(id) {
+            // A full-screen erase may have freed the image. Forget even
+            // shared ids, then upload just once per visible variant below.
+            if !full && needed.contains(id) {
                 true
             } else {
                 let _ = write!(out, "\x1b_Ga=d,d=I,q=2,i={id}\x1b\\");
