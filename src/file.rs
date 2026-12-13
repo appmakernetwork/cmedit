@@ -291,7 +291,76 @@ pub(crate) fn open_checked(
     paged: bool,
     stop: Option<&crate::jobs::Cancellation>,
 ) -> io::Result<Document> {
+    open_for(path, OpenFor::Editor { readonly, paged }, stop)
+}
+
+enum OpenFor {
+    Editor { readonly: bool, paged: bool },
+    Conversion,
+}
+
+pub struct Conversion {
+    pub text: Buffer,
+    pub final_newline: bool,
+    pub description: Option<String>,
+}
+
+/// Reuse editor detection, but avoid constructing a screen index for the
+/// first worksheet when only an exported stream is requested.
+pub fn convert(path: &Path, sheet: usize) -> io::Result<Conversion> {
+    let mut d = open_for(path, OpenFor::Conversion, None)?;
+    if d.stamp.is_none() {
+        return Err(io::Error::other("no such file"));
+    }
+    if d.image.is_some() {
+        return Err(io::Error::other("images have no text to export"));
+    }
+    let description = if let Some(mut reader) = d.reader.take() {
+        let mut info = if reader.sheet() {
+            reader.current = sheet.saturating_sub(1).min(reader.parts.len() - 1);
+            // Export As uses the editor's final LF. A command-line CSV
+            // consists of the records themselves, separated by LF.
+            d.format.final_newline = false;
+            let more = if reader.parts.len() > 1 {
+                " · --sheet N selects another sheet"
+            } else {
+                ""
+            };
+            format!(
+                "{} sheet {} of {} as CSV{more}",
+                reader.kind.name(),
+                reader.current + 1,
+                reader.parts.len()
+            )
+        } else {
+            format!("{} text", reader.kind.name())
+        };
+        if let Some(note) = reader.formula_note() {
+            info.push_str(" · ");
+            info.push_str(&note);
+        }
+        d.buffer = reader.export();
+        Some(info)
+    } else {
+        None
+    };
+    Ok(Conversion {
+        text: d.buffer,
+        final_newline: d.format.final_newline,
+        description,
+    })
+}
+
+fn open_for(
+    path: &Path,
+    purpose: OpenFor,
+    stop: Option<&crate::jobs::Cancellation>,
+) -> io::Result<Document> {
     use std::io::Seek;
+    let (readonly, paged) = match purpose {
+        OpenFor::Editor { readonly, paged } => (readonly, paged),
+        OpenFor::Conversion => (true, false),
+    };
     let path = canonical(path)?;
     let Some(m) = metadata(&path)? else {
         return open(&path, readonly);
@@ -354,7 +423,14 @@ pub(crate) fn open_checked(
     }
     let reader = container_reader(input, signature, m.len(), stop)?;
     if let Some(reader) = reader {
-        let mut d = Document::reader(reader);
+        let mut d = match purpose {
+            OpenFor::Editor { .. } => Document::reader(reader),
+            OpenFor::Conversion => {
+                let mut d = Document::default();
+                d.reader = Some(reader);
+                d
+            }
+        };
         d.path = Some(path);
         d.stamp = Some(stamp_of(&m)?);
         return Ok(d);

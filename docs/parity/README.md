@@ -69,6 +69,28 @@ table index. One other index of up to 100,000 rows and 500,000 cells
 may be retained. Other sheets keep lightweight view state and rebuild
 the index when revisited.
 
+### Workbook conversion measurements
+
+`make bench-workbook` on Linux runs both release commands against the
+same generated 10,000-row XLSX. Four missing results per order compute
+the amount, running balance, size category and recovered unit price.
+Every run must produce the independently generated 345,096 bytes of CSV,
+including the absence of a final line break. The PTY export separately
+checks a final LF, matching the original interactive writer.
+
+| Binary | Elapsed time | Peak RSS |
+| --- | ---: | ---: |
+| Haskell | 413.863 ms | 101.61 MiB |
+| Rust | 68.474 ms | 28.72 MiB |
+
+These are medians of five alternating runs after one warm-up per binary
+on the same x86-64 Linux host. Times include startup, ZIP decoding, XML,
+calculation and writing CSV to a pipe. A small C parent obtains peak RSS
+with `wait4` to exclude the Python generator's memory. The inputs are
+synthetic. This measures neither interactive latency nor other formats.
+Use `python3 -B tools/workbook_bench.py --json result.json` to record
+individual measurements, binary hashes and the CSV digest.
+
 ## Retouch replays
 
 `make parity-retouch` sends the same 301 operations to the Haskell image

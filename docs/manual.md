@@ -457,6 +457,9 @@ only for a command you intend to run again.
 
 Redirect output to convert a document to text. Use `--convert` to do so
 even when output is a terminal. Workbook sheet numbers start at 1.
+A number past the end selects the last sheet. The converter writes
+the CSV without an extra final line break. Interactive Export As adds
+a final line break and suggests a filename containing the sheet name.
 
 ```sh
 cmedit-rs report.docx > report.txt

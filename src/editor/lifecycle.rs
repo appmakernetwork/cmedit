@@ -176,12 +176,34 @@ impl Editor {
             return self.save_to(path, self.doc().stamp);
         }
         if let Some(r) = &self.doc().reader {
-            let ext = if r.sheet() { "csv" } else { "txt" };
             let value = self
                 .doc()
                 .path
                 .as_ref()
-                .map(|p| p.with_extension(ext))
+                .map(|p| {
+                    if !r.sheet() {
+                        return p.with_extension("txt");
+                    }
+                    let mut name = p.file_stem().unwrap_or_default().to_owned();
+                    let sheet = &r.parts[r.current].title;
+                    if !sheet.is_empty() {
+                        let suffix: String = sheet
+                            .chars()
+                            .take(40)
+                            .map(|c| {
+                                if c.is_control() || "/\\:*?\"<>|".contains(c) {
+                                    '_'
+                                } else {
+                                    c
+                                }
+                            })
+                            .collect();
+                        name.push("-");
+                        name.push(suffix);
+                    }
+                    name.push(".csv");
+                    p.with_file_name(name)
+                })
                 .unwrap_or_default();
             self.dialog = Some(
                 Dialog::new(Kind::SaveAs, "Export As", "", &["Export", "Cancel"])

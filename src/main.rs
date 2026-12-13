@@ -149,32 +149,16 @@ fn run() -> Result<(), String> {
         }
         let mut out = io::BufWriter::new(io::stdout().lock());
         for (path, _) in paths {
-            let mut d = file::open_view(&path, true, false)
-                .map_err(|e| format!("{}: {e}", path.display()))?;
-            if d.image.is_some() {
-                return Err(format!("{}: images have no text to export", path.display()));
-            }
-            if let Some(r) = d.reader.as_mut() {
-                if r.sheet() {
-                    if sheet > r.parts.len() {
-                        return Err(format!("Sheet {sheet} is out of range"));
-                    }
-                    r.current = sheet - 1;
-                }
-                eprintln!("{} → {} text", path.display(), r.kind.name());
-                if let Some(note) = r.formula_note() {
-                    eprintln!("{note}")
-                }
-                d.buffer = r.export();
-            }
-            if d.stamp.is_none() {
-                return Err(format!("{}: no such file", path.display()));
-            }
-            for chunk in d.buffer.chunks() {
+            let converted =
+                file::convert(&path, sheet).map_err(|e| format!("{}: {e}", path.display()))?;
+            for chunk in converted.text.chunks() {
                 out.write_all(chunk.as_bytes()).map_err(|e| e.to_string())?
             }
-            if d.format.final_newline {
+            if converted.final_newline {
                 writeln!(out).map_err(|e| e.to_string())?
+            }
+            if let Some(description) = converted.description {
+                eprintln!("{} → {description}", path.display());
             }
         }
         return out.flush().map_err(|e| e.to_string());

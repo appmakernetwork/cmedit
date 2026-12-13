@@ -199,6 +199,10 @@ parity-extended: parity-formula parity-characters parity-regex parity-retouch pa
 	python3 -B tools/regex_parity.py 10000
 	python3 -B tools/formula_parity.py 10000
 
+.PHONY: bench-workbook
+bench-workbook: all
+	python3 -B tools/workbook_bench.py
+
 .PHONY: parity-formula
 parity-formula: all oracle
 	python3 -B tools/formula_parity.py

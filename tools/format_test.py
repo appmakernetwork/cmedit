@@ -185,17 +185,18 @@ class Formats(unittest.TestCase):
         self.assertEqual(self.convert(doc),"First\nSecond & final\n")
         sheet=self.archive("book.ods",{"mimetype":"application/vnd.oasis.opendocument.spreadsheet",
             "content.xml":"<table><table-row><table-cell><p>a,b</p></table-cell><table-cell value='42'/></table-row></table>"})
-        self.assertEqual(self.convert(sheet),'"a,b",42\n')
+        self.assertEqual(self.convert(sheet),'"a,b",42')
 
     def test_xlsx_export_and_navigation(self):
         book=self.archive("book.xlsx",{
-          "xl/workbook.xml":'<workbook><sheets><sheet name="One" r:id="r1"/><sheet name="Two" r:id="r2"/></sheets></workbook>',
+          "xl/workbook.xml":'<workbook><sheets><sheet name="One" r:id="r1"/><sheet name="Q1/Q2" r:id="r2"/></sheets></workbook>',
           "xl/_rels/workbook.xml.rels":'<Relationships><Relationship Id="r2" Target="worksheets/foo.xml"/></Relationships>',
           "xl/sharedStrings.xml":'<sst><si><t>One, two</t></si></sst>',
           "xl/worksheets/sheet1.xml":'<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1"><v>5</v></c></row>',
           "xl/worksheets/foo.xml":'<row><c r="A1" t="inlineStr"><is><t>Second</t></is></c></row>'})
-        self.assertEqual(self.convert(book),'"One, two",5\n')
-        self.assertEqual(self.convert(book,"--sheet","2"),"Second\n")
+        self.assertEqual(self.convert(book),'"One, two",5')
+        self.assertEqual(self.convert(book,"--sheet","2"),"Second")
+        self.assertEqual(self.convert(book,"--sheet","9"),"Second")
         old=book.read_bytes()
         s=Session(str(self.home),[book.name])
         self.addCleanup(s.close)
@@ -206,6 +207,7 @@ class Formats(unittest.TestCase):
         self.assertTrue(s.until(lambda:"read-only" in s.screen.text().lower(),2),s.screen.text())
         s.send(b"\x1b[115;6u")
         self.assertTrue(s.wait_screen("Export As",2))
+        self.assertTrue(s.wait_screen("book-Q1_Q2.csv",2),s.screen.text())
         s.send(b"copy.csv\r")
         self.assertTrue(s.wait_screen("Exported",2),s.screen.text())
         self.assertEqual((self.home/"copy.csv").read_text(),"Second\n")
@@ -223,8 +225,8 @@ class Formats(unittest.TestCase):
             "xl/worksheets/sheet2.xml":
                 '<row><c><v>119</v></c></row><row><c><f>A1+11</f></c></row>'})
         before = book.read_bytes()
-        self.assertEqual(self.convert(book), "total249,444,,safe\n")
-        self.assertEqual(self.convert(book,"--sheet","2"), "119\n130\n")
+        self.assertEqual(self.convert(book), "total249,444,,safe")
+        self.assertEqual(self.convert(book,"--sheet","2"), "119\n130")
         s=Session(str(self.home),[book.name])
         self.addCleanup(s.close)
         self.assertTrue(s.wait_screen("total249",3),s.screen.text())
@@ -263,7 +265,7 @@ class Formats(unittest.TestCase):
             '<text:p>$13.00</text:p></table:table-cell>'
             '<table:table-cell table:number-columns-repeated="16000"/></table:table-row>'
             '</table:table></office:spreadsheet></office:body>'})
-        self.assertEqual(self.convert(book),"4,12,$13.00\n")
+        self.assertEqual(self.convert(book),"4,12,$13.00")
 
     def test_readers_preserve_place(self):
         lines=[f"Line {i:04}" for i in range(150)]
