@@ -264,7 +264,16 @@ embedded line breaks are supported. A record can span several lines.
 Use View → Freeze Header Row to keep the first row visible. Drag column
 boundaries to change the width. Copy a rectangle to move several fields
 at once. Inspect the source with Alt+T if the file uses unusual quoting.
-Committing a field updates the source. Use Ctrl+Z to undo a change.
+Edits update the source immediately. Enter or Tab records one undo
+step for the field. Escape restores the original row, including its
+length if you started typing beyond its last field.
+
+Sorting is stable. Use Alt+S again to reverse the order. Blanks stay
+last and the cursor follows the row. A column containing only dates,
+times, timestamps, money, percentages or numbers sorts by value.
+The editor checks the whole column to resolve ambiguous dates, preferring
+day/month/year when both orders fit. Mixed formats use a number and
+text comparison.
 
 ## Reading documents
 

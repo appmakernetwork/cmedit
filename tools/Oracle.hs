@@ -60,6 +60,7 @@ main = do
   case args of
     ["about"] -> mapM_ (putStrLn . wordmark) [(w,f) | w <- [4,20,35,40,44,48,51],
                                                 f <- [0..A.aboutTotalFrames] ++ [200]]
+    ["table"] -> void (foldM tableStep initial (lines input))
     ["csv"] -> mapM_ (putStrLn . csv) (lines input)
     ["links"] -> mapM_ (putStrLn . linkRecords) (lines input)
     ["lint"] -> mapM_ (putStrLn . lint) (lines input)
@@ -82,10 +83,41 @@ csv wire = case map (chr . read) (words wire) of
   delim:source ->
     let body = T.replace "\r" "\n" (T.replace "\r\n" "\n" (T.pack source))
         view = C.mkCsvView delim body
-        field = intercalate "," . map (show . ord) . T.unpack
-        row r v = show (C.rowLineCount view r) ++ ":" ++ intercalate ";" (map field (C.rowToList v))
-    in intercalate "," (map show (C.columnWidths view)) ++ "|" ++
-       intercalate "|" (zipWith row [0..] (toList (C.csvRows view)))
+    in csvGrid view
+
+csvGrid :: C.CsvView -> String
+csvGrid view =
+  let field = intercalate "," . map (show . ord) . T.unpack
+      row r v = show (C.rowLineCount view r) ++ ":" ++ intercalate ";" (map field (C.rowToList v))
+  in intercalate "," (map show (C.columnWidths view)) ++ "|" ++
+     intercalate "|" (zipWith row [0..] (toList (C.csvRows view)))
+
+-- Exercise the real editor dispatch and the system clipboard callback.
+-- Compare the live grid rather than edBuffer, which is stale in this view.
+tableStep :: Editor -> String -> IO Editor
+tableStep ed line = do
+  let text = T.pack . map (chr . read) . words
+  (e, effects) <- case line of
+      '@':delim:body -> do
+        let path = if delim == 't' then "trace.tsv" else "trace.csv"
+            lr = LoadResult (fromText (text body)) LF Utf8 True False Nothing
+        pure (setLoaded path lr initial, [])
+      'p':body -> pure (applyPaste (text body) ed, [])
+      _ -> do
+        key <- parse (map read (words line))
+        pure (update key ed)
+  case edCsv e of
+    Nothing -> putStrLn "text"
+    Just v -> do
+      let (ay, ax) = maybe (-1,-1) id (C.csvSelAnchor v)
+          edit = maybe (-1) fst (C.csvEdit v)
+          state = [C.csvCurRow v, C.csvCurCol v, ay, ax, edit, fromEnum (C.isModified v),
+                   length (C.csvUndo v), length (C.csvRedo v)]
+          copied = case [s | EffCopy s <- effects] of
+            [] -> "-"
+            x:_ -> intercalate "," (map (show . ord) (T.unpack x))
+      putStrLn $ unwords (map show state) ++ "|" ++ copied ++ "|" ++ csvGrid v
+  pure e
 
 terminal :: Bool -> String -> String
 terminal pictures wire = case map read (words wire) of

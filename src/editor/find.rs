@@ -30,6 +30,7 @@ fn remember(history: &mut VecDeque<String>, s: &str) {
 
 impl Editor {
     pub fn open_find(&mut self, replace: bool) {
+        self.doc_mut().commit_table_edit();
         let doc = self.doc();
         let term = doc.selection().map_or_else(
             || self.search.term.clone(),
@@ -100,16 +101,17 @@ impl Editor {
             if self.doc().table.is_some() {
                 let doc = &mut self.docs[self.active];
                 if button == 1 {
-                    doc.begin(Edit::Other);
-                    let table = doc.table.as_mut().unwrap();
-                    self.status =
-                        match table.replace_all(&mut doc.buffer, &pat, &self.search.replacement) {
-                            Ok(n) => {
-                                format!("Replaced {n} match{}", if n == 1 { "" } else { "es" })
-                            }
-                            Err(msg) => msg.into(),
-                        };
+                    let mut table = doc.table.take().unwrap();
+                    self.status = match doc.change_table(&mut table, None, |t, b| {
+                        t.replace_all(b, &pat, &self.search.replacement)
+                    }) {
+                        Ok(n) => {
+                            format!("Replaced {n} match{}", if n == 1 { "" } else { "es" })
+                        }
+                        Err(msg) => msg.into(),
+                    };
                     doc.cursor = table.text_position(&doc.buffer);
+                    doc.table = Some(table);
                     self.ensure_visible();
                 } else {
                     let t = doc.table.as_ref().unwrap();
@@ -122,13 +124,14 @@ impl Editor {
                             .ok()
                             .flatten()
                     {
-                        doc.table_checkpoint(cell, true);
-                        if let Err(msg) =
-                            doc.table
-                                .as_mut()
-                                .unwrap()
-                                .set(&mut doc.buffer, cell, &r.text)
-                        {
+                        let mut t = doc.table.take().unwrap();
+                        let result = doc.change_table(
+                            &mut t,
+                            Some(crate::document::RowChange::Edit(cell.row)),
+                            |t, b| t.set(b, cell, &r.text),
+                        );
+                        doc.table = Some(t);
+                        if let Err(msg) = result {
                             self.status = msg.into();
                             return;
                         }
@@ -152,6 +155,7 @@ impl Editor {
     }
 
     pub fn find(&mut self, backward: bool, inclusive: bool) {
+        self.doc_mut().commit_table_edit();
         if !inclusive && self.search.term.is_empty() {
             self.open_find(false);
             return;

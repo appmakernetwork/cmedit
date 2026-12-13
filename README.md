@@ -133,6 +133,10 @@ and Enter or F2 begins editing its current value. Escape cancels an edit.
 Alt+Up/Down inserts a row, Ctrl+Delete removes one and Alt+S sorts by the
 current column. Quoted commas, doubled quotes, embedded newlines and ragged
 rows are supported. Cell edits immediately update the underlying text.
+Enter or Tab groups a cell edit into one undo step. Escape restores the
+original field and row length, keeping redo history. Sorting recognises
+dates, times, amounts, percentages and grouped numbers when all non-empty
+values agree on a format. Empty cells stay last in either direction.
 
 ### Documents and images
 
@@ -333,6 +337,8 @@ available, use `make verify` to include the cross-language and upstream PTY
 checks. Set `REFERENCE=/path/to/cmedit` to change its location. Use
 `make parity-extended` for the larger differential runs. `make parity-width`
 compares all Unicode scalars and replays cursor, clipping and wrapping cases.
+`make parity-csv` also replays table edits. [Table comparison notes](docs/parity/README.md#table-replays)
+explain the remaining short-row and quoting differences.
 Run `make pty-terminal`, `make pty-folders`, `make pty-transfer`,
 `make pty-picture` and `make pty-strips` to exercise each interactive area
 separately. The terminal suite includes nested picture placement and

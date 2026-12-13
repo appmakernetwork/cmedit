@@ -4,7 +4,6 @@
 use cmedit_rs::{
     buffer::Buffer,
     config::Config,
-    csv::Structure,
     document::Document,
     editor::Editor,
     input::{Key, Mods, Nav},
@@ -113,40 +112,41 @@ fn step(e: &mut Editor, r: usize) {
     // interpreted and the real system clipboard is never contacted.
     black_box(e.update(key));
 }
-fn table_step(d: &mut Document, r: usize) {
-    let action = r % 8;
-    if matches!(action, 4 | 5) {
-        d.undo(action == 5);
-        return;
-    }
-    let cell = d.table.as_ref().unwrap().current;
-    if action < 2 {
-        d.table_checkpoint(cell, true)
-    } else if action < 4 {
-        d.structural_checkpoint(
-            cell,
-            if action == 2 {
-                Structure::Row(true)
-            } else {
-                Structure::DeleteRow
-            },
-            d.table.as_ref().unwrap().rows(),
-        )
-    }
-    let t = d.table.as_mut().unwrap();
-    match action {
-        0 => t.set(&mut d.buffer, cell, &"x".repeat(1 + r % 20)).unwrap(),
+fn table_step(e: &mut Editor, r: usize) {
+    // Drive the same operations through the actual table dispatcher.
+    // Edits own their history checkpoints, including error and cancel paths.
+    let key = match r % 8 {
+        0 => Key::Paste("x".repeat(1 + r % 20)),
         1 => {
-            let mut s = t.value(&d.buffer, cell);
+            let d = e.doc();
+            let t = d.table.as_ref().unwrap();
+            let mut s = t.value(&d.buffer, t.current);
             s.push('q');
-            t.set(&mut d.buffer, cell, &s).unwrap()
+            Key::Paste(s)
         }
-        2 => t.structure(&mut d.buffer, Structure::Row(true)).unwrap(),
-        3 => t.structure(&mut d.buffer, Structure::DeleteRow).unwrap(),
-        6 => t.navigate(Nav::Down, false, false, 20),
-        _ => t.navigate(Nav::Right, false, false, 20),
-    }
-    d.cursor = t.text_position(&d.buffer);
+        2 => Key::Nav(
+            Nav::Down,
+            Mods {
+                alt: true,
+                ..Default::default()
+            },
+        ),
+        3 => Key::Nav(
+            Nav::Delete,
+            Mods {
+                ctrl: true,
+                ..Default::default()
+            },
+        ),
+        4 => Key::Ctrl('z'),
+        5 => Key::Ctrl('y'),
+        6 => Key::Nav(Nav::Down, Default::default()),
+        _ => Key::Nav(Nav::Right, Default::default()),
+    };
+    assert!(e.update(key).is_empty());
+    let d = e.doc();
+    let t = d.table.as_ref().unwrap();
+    assert_eq!(d.cursor, t.text_position(&d.buffer));
 }
 struct Sample {
     iter: usize,
@@ -166,7 +166,8 @@ fn main() {
     let mut e = editor();
     let mut csv = Document::new(Buffer::new("a,b,c\n1,2,3\n4,5,6"), Default::default());
     csv.path = Some("/soak/sample.csv".into());
-    csv.open_table().unwrap();
+    let mut table = Editor::new(24, 100, Config::default());
+    table.loaded(csv);
     let mut seed = 12345u64;
     let mut prev = TOTAL.load(Relaxed);
     let mut then = Instant::now();
@@ -175,10 +176,11 @@ fn main() {
         seed = (seed * 1103515245 + 12345) % 2147483648;
         step(&mut e, seed as usize);
         if seed.is_multiple_of(5) {
-            table_step(&mut csv, seed as usize)
+            table_step(&mut table, seed as usize)
         }
         if i % every == 0 {
-            for d in e.docs.iter().chain([&csv]) {
+            let csv = table.doc();
+            for d in e.docs.iter().chain([csv]) {
                 let (a, b) = d.history_depths();
                 assert!(a <= 1000 && b <= 1000);
             }

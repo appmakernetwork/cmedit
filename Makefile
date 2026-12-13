@@ -165,6 +165,7 @@ soak-long:
 parity-csv: oracle
 	$(CARGO) build --release --example csv_trace
 	python3 tools/csv_parity.py
+	python3 -B tools/table_parity.py
 
 verify: pty-transport parity-about parity-width pty-docx pty-pdf pty-svg pty-picture pty-strips pty-transfer pty-folders pty-terminal lint windows-check test-full pty formats images parity parity-csv parity-vt parity-lint parity-links upstream soak soak-long
 
@@ -188,6 +189,7 @@ parity-extended: parity-about parity-width parity parity-csv parity-vt parity-li
 	python3 tools/parity.py 5000
 	python3 tools/parity.py 1000 --clipboard
 	python3 tools/csv_parity.py 10000
+	python3 -B tools/table_parity.py 4000
 	python3 tools/vt_parity.py 10000
 	python3 -B tools/vt_graphics.py 5000
 	python3 tools/lint_parity.py 10000

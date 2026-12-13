@@ -71,7 +71,7 @@ pub struct Stamp {
 }
 
 #[derive(Clone, Copy)]
-enum RowChange {
+pub(crate) enum RowChange {
     Edit(usize),
     Splice(usize),
 }
@@ -255,6 +255,7 @@ impl Document {
         }
     }
     pub fn begin(&mut self, kind: Edit) {
+        self.commit_table_edit();
         if kind != self.last || !matches!(kind, Edit::Type | Edit::Delete | Edit::MoveLine) {
             let s = self.snapshot();
             push(&mut self.undo, s);
@@ -264,6 +265,7 @@ impl Document {
         self.revision += 1;
     }
     pub fn undo(&mut self, redo: bool) -> bool {
+        self.commit_table_edit();
         let change = if redo {
             self.redo.pop_back()
         } else {
@@ -281,6 +283,7 @@ impl Document {
         self.cursor = self.buffer.clamp(s.cursor);
         self.anchor = s.anchor;
         if let Some(mut t) = self.table.take() {
+            let current = t.current;
             let updated = match s.cell_row {
                 Some(RowChange::Edit(row)) if row < t.rows() => {
                     t.reindex(&self.buffer, row).is_ok()
@@ -295,8 +298,10 @@ impl Document {
                 let _ = self.open_table();
             }
             if let Some(table) = &mut self.table {
-                if let Some(cell) = s.cell {
-                    table.current = cell;
+                if s.cell.is_some() {
+                    // Table history changes the grid under the current
+                    // cursor. Clamp it only if its row or column vanished.
+                    table.current = current;
                     table.clamp();
                 }
                 self.cursor = table.text_position(&self.buffer);
@@ -844,6 +849,7 @@ impl Document {
         Ok(())
     }
     pub fn goto_text(&mut self, p: Pos) {
+        self.commit_table_edit();
         self.show_source();
         if let Some(pg) = &self.pager {
             self.cursor = Pos::start(p.line.min(pg.total - 1));
@@ -856,30 +862,42 @@ impl Document {
             self.cursor = t.text_position(&self.buffer);
         }
     }
-    pub fn table_checkpoint(&mut self, cell: crate::csv::Cell, single_row: bool) {
-        self.begin(Edit::Other);
-        let saved = self.undo.back_mut().unwrap();
-        saved.cell = Some(cell);
-        saved.cell_row = single_row.then_some(RowChange::Edit(cell.row));
-    }
-    pub fn structural_checkpoint(
-        &mut self,
-        cell: crate::csv::Cell,
-        op: crate::csv::Structure,
-        rows: usize,
-    ) {
-        use crate::csv::Structure::*;
-        self.table_checkpoint(cell, false);
-        self.undo.back_mut().unwrap().cell_row = match op {
-            Row(below) => Some(RowChange::Splice(cell.row + usize::from(below))),
-            DeleteRow if rows > 1 => Some(RowChange::Splice(cell.row)),
-            _ => None,
-        };
-    }
-    pub fn cancel_checkpoint(&mut self) {
-        if self.undo(false) {
-            self.redo.clear()
+    pub(crate) fn commit_table_edit(&mut self) {
+        if let Some(t) = self.table.as_mut()
+            && let Some(edit) = t.edit.take()
+        {
+            let cell = t.current;
+            self.record_cell_edit(cell, edit);
         }
+    }
+    pub(crate) fn record_cell_edit(&mut self, cell: crate::csv::Cell, edit: crate::csv::Editing) {
+        if edit.original != edit.field.text {
+            let mut snapshot = self.snapshot();
+            snapshot.cell = Some(cell);
+            snapshot.cell_row = Some(RowChange::Edit(cell.row));
+            snapshot.buffer = edit.before;
+            push(&mut self.undo, snapshot);
+            self.redo.clear();
+            self.last = Edit::None;
+        }
+    }
+    /// Record changes only after the entire table operation succeeds. A
+    /// rejected paste (for example) must leave the redo chain intact.
+    pub(crate) fn change_table<T>(
+        &mut self,
+        table: &mut crate::csv::Table,
+        change: Option<RowChange>,
+        apply: impl FnOnce(&mut crate::csv::Table, &mut Buffer) -> Result<T, &'static str>,
+    ) -> Result<T, &'static str> {
+        let mut before = self.snapshot();
+        before.cell = Some(table.current);
+        before.cell_row = change;
+        let result = apply(table, &mut self.buffer)?;
+        push(&mut self.undo, before);
+        self.redo.clear();
+        self.last = Edit::None;
+        self.revision += 1;
+        Ok(result)
     }
 }
 

@@ -8,6 +8,7 @@
 mod edit;
 pub use edit::Structure;
 mod layout;
+mod sort;
 use crate::{
     buffer::{Buffer, Pos},
     dialog::Field,
@@ -169,7 +170,10 @@ impl Record {
 #[derive(Debug)]
 pub struct Editing {
     pub field: Field,
-    pub changed: bool,
+    // A cheap persistent snapshot. The live rope can be saved immediately,
+    // but an abandoned edit never consumes an undo slot or clears redo.
+    pub(crate) before: Buffer,
+    pub(crate) original: String,
 }
 
 #[derive(Debug)]
@@ -368,7 +372,8 @@ impl Table {
                 if col > a.col {
                     out.push(self.sep)
                 }
-                out.push_str(self.raw(&text, Cell::new(row, col)))
+                let value = unquote(self.raw(&text, Cell::new(row, col)));
+                out.push_str(&quote(&value, self.sep));
             }
         }
         out
@@ -507,6 +512,9 @@ impl Table {
         }
         let text = self.row_text(buf, row);
         let (a, b) = self.records[row].bounds(col);
+        if col < self.row_len(row) && unquote(&text[a..b]) == value {
+            return Ok(());
+        }
         let mut updated = String::with_capacity(text.len() + value.len());
         updated.push_str(&text[..a]);
         if col >= self.row_len(row) {

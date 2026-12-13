@@ -234,3 +234,149 @@ fn stray_suffixes_after_quotes_use_reference_order() {
         assert_eq!(t.widths[0], want.len().max(3));
     }
 }
+
+#[test]
+fn typed_column_order_and_blank_tail_survive_both_directions() {
+    for (values, asc) in [
+        ("1,000\t500\t2,500\t50", "50\t500\t1,000\t2,500"),
+        (
+            "$100\t$1,000\t\t$50\t($4.50)\t£0",
+            "($4.50)\t£0\t$50\t$100\t$1,000\t",
+        ),
+        ("50%\t5%\t12.5%", "5%\t12.5%\t50%"),
+        (
+            "15/01/2024\t01/12/2023\t01/02/2024",
+            "01/12/2023\t15/01/2024\t01/02/2024",
+        ),
+        (
+            "01/13/2024\t12/01/2023\t02/01/2024",
+            "12/01/2023\t01/13/2024\t02/01/2024",
+        ),
+        ("1.1.69\t2.2.70\t1.5.00", "2.2.70\t1.5.00\t1.1.69"),
+        (
+            "2:30 PM\t9:00 AM\t11:59 PM\t12:00 am\t12:00 PM",
+            "12:00 am\t9:00 AM\t12:00 PM\t2:30 PM\t11:59 PM",
+        ),
+        (
+            "2024-02-29 11:31\t2024-02-29T9:01:59Z\t2024-01-15T23:59:34",
+            "2024-01-15T23:59:34\t2024-02-29T9:01:59Z\t2024-02-29 11:31",
+        ),
+        (
+            "31/01/2024\t12/02/2025\t29/02/2023",
+            "12/02/2025\t29/02/2023\t31/01/2024",
+        ),
+        (
+            "not a date\t2024-02-01\t2024-01-15",
+            "2024-01-15\t2024-02-01\tnot a date",
+        ),
+        ("9,999\t12,345\t1,23", "1,23\t12,345\t9,999"),
+    ] {
+        let raw = format!("value\n{}", values.replace('\t', "\n"));
+        let mut e = editor("order.tsv", &raw);
+        e.update(Key::Alt('s'));
+        assert_eq!(
+            e.doc().buffer.text(),
+            format!("value\n{}", asc.replace('\t', "\n")),
+            "{values}"
+        );
+        e.update(Key::Alt('s'));
+        let mut desc = asc
+            .split('\t')
+            .filter(|s| !s.is_empty())
+            .rev()
+            .collect::<Vec<_>>()
+            .join("\n");
+        if asc.ends_with('\t') {
+            desc.push('\n');
+        }
+        assert_eq!(e.doc().buffer.text(), format!("value\n{desc}"));
+        keys(&mut e, "\x1a\x1a");
+        assert_eq!(e.doc().buffer.text(), raw);
+    }
+}
+
+#[test]
+fn sort_and_structure_move_sparse_size_overrides() {
+    let mut e = editor("prices.csv", "amount,name\n$10,A\n$2,B\n$10,C\n,D");
+    let t = e.doc_mut().table.as_mut().unwrap();
+    t.user_heights.insert(1, 5);
+    t.user_widths.insert(1, 12);
+    t.current.row = 1;
+    e.update(Key::Alt('s'));
+    assert_eq!(e.doc().buffer.text(), "amount,name\n$2,B\n$10,A\n$10,C\n,D");
+    let t = e.doc().table.as_ref().unwrap();
+    assert_eq!(t.current.row, 2);
+    assert_eq!(t.user_heights.get(&2), Some(&5));
+    assert_eq!(t.width(1), 12);
+    e.update(Key::Alt('s'));
+    assert_eq!(e.doc().buffer.text(), "amount,name\n$10,A\n$10,C\n$2,B\n,D");
+    keys(&mut e, "\x1b[1;4C");
+    assert_eq!(e.doc().table.as_ref().unwrap().width(2), 12);
+    e.update(Key::Alt('\x7f'));
+    assert_eq!(e.doc().table.as_ref().unwrap().width(1), 12);
+}
+
+#[test]
+fn abandoned_edit_and_rejected_paste_do_not_consume_history() {
+    let mut e = editor("history.csv", "a,b\n1,2");
+    keys(&mut e, "Q\r\x1a");
+    assert_eq!(e.doc().history_depths(), (0, 1));
+    keys(&mut e, "X");
+    assert_eq!(e.doc().history_depths(), (0, 1));
+    assert_eq!(e.doc().buffer.text(), "a,b\nX,2");
+    e.update(Key::Esc);
+    assert!(!e.doc().modified());
+    keys(&mut e, "\x1b[1;2C");
+    e.update(Key::Paste("1,2,3".into()));
+    assert!(e.status.contains("shape"));
+    assert_eq!(e.doc().history_depths(), (0, 1));
+    e.update(Key::Ctrl('y'));
+    assert_eq!(e.doc().buffer.text(), "Q,b\n1,2");
+    assert_eq!(e.doc().table.as_ref().unwrap().current, Cell::new(1, 1));
+    assert!(e.doc().table.as_ref().unwrap().anchor.is_none());
+}
+
+#[test]
+fn rectangular_paste_preserves_the_selection_and_missing_clipboard_fields() {
+    let mut e = editor("clip.csv", "\"a\",b\nx,y");
+    keys(&mut e, "\x1b[1;2C\x1b[1;2B\x03");
+    assert_eq!(e.clipboard, "a,b\nx,y");
+    e.update(Key::Paste("1,2\n3".into()));
+    assert_eq!(e.doc().buffer.text(), "1,2\n3,y");
+    assert_eq!(
+        e.doc().table.as_ref().unwrap().anchor,
+        Some(Cell::default())
+    );
+    e.update(Key::Ctrl('x'));
+    assert_eq!(e.clipboard, "1,2\n3,y");
+    assert_eq!(e.doc().buffer.text(), ",\n,");
+    keys(&mut e, "\x1a\x1a");
+    assert!(!e.doc().modified());
+    assert_eq!(e.doc().buffer.text(), "\"a\",b\nx,y");
+}
+
+#[test]
+fn cancelling_a_virtual_cell_preserves_exact_source_and_no_redo_side_effects() {
+    let mut e = editor("short.csv", "long,header,spans\n\"one\"");
+    keys(&mut e, "\x1b[B\x1b[Fz");
+    assert_eq!(e.doc().buffer.text(), "long,header,spans\n\"one\",,z");
+    e.update(Key::Esc);
+    assert_eq!(e.doc().buffer.text(), "long,header,spans\n\"one\"");
+    assert_eq!(e.doc().history_depths(), (0, 0));
+    assert!(!e.doc().modified());
+    keys(&mut e, "z\x7f\r");
+    assert_eq!(e.doc().table.as_ref().unwrap().row_len(1), 1);
+    assert!(!e.doc().modified());
+}
+
+#[test]
+fn switching_or_toggling_keeps_the_live_edit_as_a_single_step() {
+    let mut e = editor("active.csv", "x,y\n1,2");
+    keys(&mut e, "hello\x0e\x1b1");
+    assert_eq!(e.doc().history_depths(), (1, 0));
+    assert!(e.doc().table.as_ref().unwrap().edit.is_none());
+    e.update(Key::Ctrl('z'));
+    assert_eq!(e.doc().buffer.text(), "x,y\n1,2");
+    keys(&mut e, "again\x1bt\x1bt\x1a");
+    assert_eq!(e.doc().buffer.text(), "x,y\n1,2");
+}

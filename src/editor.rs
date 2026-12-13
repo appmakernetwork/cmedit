@@ -571,6 +571,7 @@ impl Editor {
                 return vec![];
             }
             let d = self.doc_mut();
+            d.commit_table_edit();
             self.status = if let Some(t) = d.table.take() {
                 d.cursor = t.text_position(&d.buffer);
                 "Plain-text mode".into()

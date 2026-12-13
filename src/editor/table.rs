@@ -2,7 +2,7 @@ use super::{Editor, Effect, Layout};
 use crate::{
     csv::{Cell, Editing, Structure, Table, column_name},
     dialog::Field,
-    document::Document,
+    document::{Document, RowChange},
     input::{Button, Key, Mouse, Nav},
 };
 
@@ -35,10 +35,16 @@ impl Editor {
             if matches!(key, Esc) {
                 let t = d.table.as_mut().unwrap();
                 t.anchor = None;
-                if t.edit.take().is_some_and(|x| x.changed) {
-                    d.cancel_checkpoint()
+                if let Some(edit) = t.edit.take()
+                    && edit.original != edit.field.text
+                {
+                    d.buffer = edit.before;
+                    t.reindex(&d.buffer, t.current.row)
+                        .expect("previously indexed cell");
+                    d.cursor = t.text_position(&d.buffer);
+                    d.revision += 1;
                 }
-            } else if !d.readonly {
+            } else if !d.readonly && d.table.as_ref().unwrap().edit.is_none() {
                 d.undo(matches!(key, Ctrl('y')));
             }
             self.ensure_visible();
@@ -93,9 +99,9 @@ impl Editor {
                     structure = Some(Structure::Col(matches!(key, Nav(N::Right, _))))
                 }
                 Alt('\x7f') => structure = Some(Structure::DeleteCol),
+                Alt('s' | 'S') if t.rows() < 2 => self.status = "Nothing to sort".into(),
                 Alt('s' | 'S') => {
-                    doc.table_checkpoint(t.current, false);
-                    self.status = match t.sort(&mut doc.buffer, freeze) {
+                    self.status = match doc.change_table(t, None, |t, b| t.sort(b, freeze)) {
                         Ok(desc) => format!(
                             "Sorted by {} {}",
                             column_name(t.current.col),
@@ -115,19 +121,22 @@ impl Editor {
             }
         }
         if let Some(op) = structure {
-            doc.structural_checkpoint(t.current, op, t.rows());
-            if let Err(msg) = t.structure(&mut doc.buffer, op) {
+            let change = match op {
+                Structure::Row(below) => {
+                    Some(RowChange::Splice(t.current.row + usize::from(below)))
+                }
+                Structure::DeleteRow if t.rows() > 1 => Some(RowChange::Splice(t.current.row)),
+                _ => None,
+            };
+            if let Err(msg) = doc.change_table(t, change, |t, b| t.structure(b, op)) {
                 self.status = msg.into()
             }
         }
         if let Some(value) = paste {
             let (a, b) = t.rect();
-            if a == b && !value.contains([t.sep, '\n', '\r']) {
-                doc.table_checkpoint(a, true)
-            } else {
-                doc.table_checkpoint(t.current, false)
-            }
-            if let Err(msg) = t.paste(&mut doc.buffer, value) {
+            let change =
+                (a == b && !value.contains([t.sep, '\n', '\r'])).then_some(RowChange::Edit(a.row));
+            if let Err(msg) = doc.change_table(t, change, |t, b| t.paste(b, value)) {
                 self.status = msg.into()
             } else if !value.is_empty() {
                 self.status = "Pasted".into()
@@ -143,61 +152,86 @@ impl Editor {
 }
 
 fn begin(t: &mut Table, d: &Document, fresh: bool) {
-    let text = if fresh {
-        String::new()
-    } else {
-        t.value(&d.buffer, t.current)
-    };
-    let mut field = Field::new("", &text);
+    let original = t.value(&d.buffer, t.current);
+    let mut field = Field::new("", if fresh { "" } else { &original });
     field.pristine = false;
     t.edit = Some(Editing {
         field,
-        changed: false,
+        original,
+        before: d.buffer.clone(),
     });
     t.anchor = None;
 }
 
+fn commit(t: &mut Table, d: &mut Document) {
+    if let Some(edit) = t.edit.take() {
+        d.record_cell_edit(t.current, edit);
+    }
+}
+
 fn edit_key(t: &mut Table, d: &mut Document, key: &Key) -> Result<bool, &'static str> {
-    let edit = t.edit.as_mut().unwrap();
     match key {
         Key::Enter => {
-            t.edit = None;
+            commit(t, d);
             t.navigate(Nav::Down, false, false, 1);
             return Ok(true);
         }
         Key::Tab | Key::BackTab => {
-            t.edit = None;
+            commit(t, d);
             t.tab(*key == Key::BackTab);
             return Ok(true);
         }
+        Key::Ctrl('v') => return Ok(false),
+        Key::Alt('s' | 'S') => {
+            commit(t, d);
+            return Ok(false);
+        }
         _ => {}
     }
-    let before = edit.field.clone();
-    if !edit.field.edit(key) {
-        if let Key::Nav(n @ (Nav::Up | Nav::Down), _) = key {
-            t.edit = None;
-            t.navigate(*n, false, false, 1);
-            return Ok(true);
+    let mut edit = t.edit.take().unwrap();
+    let old_cursor = edit.field.cursor;
+    let mut change = false;
+    match key {
+        Key::Nav(Nav::Home, _) => edit.field.cursor = 0,
+        Key::Nav(Nav::End, _) => edit.field.cursor = edit.field.text.chars().count(),
+        Key::Nav(n @ (Nav::Up | Nav::Down | Nav::Left | Nav::Right), _) => {
+            if !edit.field.edit(key) {
+                d.record_cell_edit(t.current, edit);
+                t.navigate(*n, false, false, 1);
+                return Ok(true);
+            }
         }
-        return Ok(false);
+        Key::Char(_)
+        | Key::Backspace
+        | Key::Nav(Nav::Delete, _)
+        | Key::ModEnter
+        | Key::Paste(_)
+        | Key::Truncated(_) => {
+            let length = edit.field.text.len();
+            edit.field.edit(key);
+            change = length != edit.field.text.len();
+        }
+        _ => {}
     }
-    if before.text != edit.field.text {
-        if !edit.changed {
-            d.table_checkpoint(t.current, true);
-            edit.changed = true;
-        } else {
-            d.revision += 1
-        }
-        let text = edit.field.text.clone();
-        if let Err(msg) = t.set(&mut d.buffer, t.current, &text) {
-            t.edit.as_mut().unwrap().field = before;
+    if change {
+        if edit.field.text == edit.original {
+            // Keep original quoting and ragged-row shape on a no-op.
+            d.buffer = edit.before.clone();
+            t.reindex(&d.buffer, t.current.row)
+                .expect("previously indexed cell");
+        } else if let Err(msg) = t.set(&mut d.buffer, t.current, &edit.field.text) {
+            edit.field.text = t.value(&d.buffer, t.current);
+            edit.field.cursor = old_cursor.min(edit.field.text.chars().count());
+            t.edit = Some(edit);
             return Err(msg);
         }
+        d.revision += 1;
     }
+    t.edit = Some(edit);
     Ok(true)
 }
 
-fn mouse(t: &mut Table, d: &Document, m: Mouse, l: Layout, freeze: bool) -> bool {
+fn mouse(t: &mut Table, d: &mut Document, m: Mouse, l: Layout, freeze: bool) -> bool {
     if !m.pressed {
         t.dragging = None;
         return false;
@@ -211,7 +245,7 @@ fn mouse(t: &mut Table, d: &Document, m: Mouse, l: Layout, freeze: bool) -> bool
     }
     let x = m.x.saturating_sub(l.left);
     let y = m.y.saturating_sub(l.top);
-    t.edit = None;
+    commit(t, d);
     match m.button {
         Button::WheelUp | Button::WheelDown => {
             let n = if m.button == Button::WheelUp {

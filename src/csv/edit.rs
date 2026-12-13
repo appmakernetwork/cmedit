@@ -4,7 +4,6 @@ use crate::{
     input::Nav,
     search::Pattern,
 };
-use std::cmp::Ordering;
 
 #[derive(Clone, Copy, Debug)]
 pub enum Structure {
@@ -103,6 +102,11 @@ impl Table {
         table.top = self.top;
         table.left = self.left;
         table.clamp();
+        table.anchor = self
+            .anchor
+            .filter(|a| a.row < table.rows() && a.col < table.cols());
+        table.user_heights = std::mem::take(&mut self.user_heights);
+        table.user_widths = std::mem::take(&mut self.user_widths);
         *self = table;
         *buf = new;
         Ok(())
@@ -131,6 +135,12 @@ impl Table {
                 return Ok(());
             }
             DeleteRow => {
+                if self.rows() == 1 && self.cols() == 1 {
+                    self.set(buf, Cell::default(), "")?;
+                    self.anchor = None;
+                    self.user_heights.clear();
+                    return Ok(());
+                }
                 let row = cell.row;
                 let (a, b) = if row + 1 < self.rows() {
                     (
@@ -164,13 +174,13 @@ impl Table {
                         .map(|c| self.raw(&raw, Cell::new(r, c)))
                         .collect::<Vec<_>>();
                     if matches!(action, DeleteCol) {
-                        if col < fields.len() {
+                        // Keep the spelling of an already empty sole field.
+                        if col < fields.len() && !(self.cols() == 1 && unquote(&raw).is_empty()) {
                             fields.remove(col);
                         }
                     } else {
-                        if fields.len() < col {
-                            fields.resize(col, "")
-                        }
+                        // Structural insertion makes ragged rows rectangular.
+                        fields.resize(self.cols(), "");
                         fields.insert(col, "");
                     }
                     for (i, s) in fields.into_iter().enumerate() {
@@ -187,7 +197,27 @@ impl Table {
                 cell.col = col;
             }
         }
-        self.install(buf, copy, cell)
+        self.install(buf, copy, cell)?;
+        self.anchor = None;
+        match action {
+            DeleteRow => self.user_heights.clear(),
+            Col(_) => {
+                let index = cell.col;
+                self.user_widths = std::mem::take(&mut self.user_widths)
+                    .into_iter()
+                    .map(|(i, w)| (i + usize::from(i >= index), w))
+                    .collect();
+            }
+            DeleteCol => {
+                self.user_widths = std::mem::take(&mut self.user_widths)
+                    .into_iter()
+                    .filter(|(i, _)| *i != cell.col)
+                    .map(|(i, w)| (i - usize::from(i > cell.col), w))
+                    .collect();
+            }
+            Row(_) => unreachable!(),
+        }
+        Ok(())
     }
 
     pub fn paste(&mut self, buf: &mut Buffer, s: &str) -> Result<()> {
@@ -232,15 +262,24 @@ impl Table {
                 "".into()
             };
             let data = clip.row_text(&clip_buf, if single { 0 } else { j });
-            for c in 0..n.max(a.col + cols) {
+            // The bounding rectangle checks compatibility. Missing cells in
+            // a ragged clipboard row leave existing destination cells alone.
+            let write_cols = if single { cols } else { clip.row_len(j) };
+            for c in 0..n.max(a.col + write_cols) {
                 if c > 0 {
                     text.push(self.sep)
                 }
-                if (a.col..a.col + cols).contains(&c) {
-                    if single {
-                        text.push_str(&quote(body, self.sep))
+                if (a.col..a.col + write_cols).contains(&c) {
+                    let value = if single {
+                        std::borrow::Cow::Borrowed(body)
                     } else {
-                        text.push_str(clip.raw(&data, Cell::new(j, c - a.col)))
+                        unquote(clip.raw(&data, Cell::new(j, c - a.col)))
+                    };
+                    let previous = (c < n).then(|| self.raw(&source, Cell::new(r, c)));
+                    if let Some(raw) = previous.filter(|s| unquote(s) == value) {
+                        text.push_str(raw)
+                    } else {
+                        text.push_str(&quote(&value, self.sep))
                     }
                 } else if c < n {
                     text.push_str(self.raw(&source, Cell::new(r, c)))
@@ -257,44 +296,24 @@ impl Table {
 
     pub fn sort(&mut self, buf: &mut Buffer, freeze: bool) -> Result<bool> {
         let first = usize::from(freeze && self.rows() > 1);
-        let col = self.current.col;
-        let mut keys: Vec<_> = (first..self.rows())
-            .map(|row| {
-                let s = self.value(buf, Cell::new(row, col)).trim().to_lowercase();
-                let number = s.parse::<f64>().ok().filter(|x| x.is_finite());
-                (row, s, number)
-            })
-            .collect();
-        let cmp =
-            |a: &(usize, String, Option<f64>), b: &(usize, String, Option<f64>)| match (a.2, b.2) {
-                (Some(x), Some(y)) => x.total_cmp(&y),
-                (Some(_), None) => Ordering::Less,
-                (None, Some(_)) => Ordering::Greater,
-                _ => a.1.cmp(&b.1),
-            };
-        let asc = |a: &(usize, String, Option<f64>), b: &(usize, String, Option<f64>)| {
-            a.1.is_empty().cmp(&b.1.is_empty()).then_with(|| cmp(a, b))
-        };
-        let descending = keys.windows(2).all(|w| !asc(&w[0], &w[1]).is_gt());
-        keys.sort_by(|a, b| {
-            if descending {
-                a.1.is_empty().cmp(&b.1.is_empty()).then_with(|| cmp(b, a))
-            } else {
-                asc(a, b)
-            }
-        });
+        let (order, descending) = super::sort::order(self, buf, first)?;
         let mut out = String::with_capacity(buf.bytes());
+        let mut heights = std::collections::BTreeMap::new();
         let mut cell = self.current;
-        for (i, row) in (0..first).chain(keys.iter().map(|k| k.0)).enumerate() {
+        for (i, row) in (0..first).chain(order).enumerate() {
             if i > 0 {
                 out.push('\n')
             }
             if row == self.current.row {
                 cell.row = i
             }
+            if let Some(&height) = self.user_heights.get(&row) {
+                heights.insert(i, height);
+            }
             out.push_str(&self.row_text(buf, row))
         }
         self.install(buf, Buffer::new(&out), cell)?;
+        self.user_heights = heights;
         Ok(descending)
     }
 }

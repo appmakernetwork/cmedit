@@ -19,9 +19,7 @@ impl Editor {
         if i >= self.docs.len() || i == self.active {
             return;
         }
-        if let Some(t) = self.doc_mut().table.as_mut() {
-            t.edit = None;
-        }
+        self.doc_mut().commit_table_edit();
         self.doc_mut().park_photo();
         self.dismiss_folder_panels();
         self.push_navigation();
@@ -130,6 +128,7 @@ impl Editor {
             doc.id = self.docs[0].id;
             self.docs[0] = doc;
         } else {
+            self.doc_mut().commit_table_edit();
             self.doc_mut().park_photo();
             self.dismiss_folder_panels();
             self.push_navigation();

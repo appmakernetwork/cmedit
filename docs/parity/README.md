@@ -178,6 +178,28 @@ PTY bytes and simulated protocol replies. Desktop tests used virtual
 displays. Native Windows, macOS and direct testing on physical terminals
 remain outstanding.
 
+## Table replays
+
+`make parity-csv` includes interactive grid comparisons in addition to the
+parser tests. `python3 -B tools/table_parity.py 4000` runs the extended set.
+It drives real key decoders and the clipboard callback. Each state includes
+the cell cursor, selection anchor, editing position, dirty flag, undo and
+redo depth, copied data, widths, row heights and all field values.
+
+With seed 261213, 3,758 of 4,023 sessions matched throughout. There were
+86,441 matching states. In 252 sessions Haskell added trailing empty
+fields where the Rust port restored the previous short row. In 13 sessions
+the fields matched but CSV spelling changed, so Rust kept the file dirty.
+The replay checks these differences separately against previous bytes
+or Python's CSV reader and stops comparing that session at the first
+difference. Pass `--strict` to fail on those as well. The first failing
+sequence is written to `target/table-divergence.keys`.
+
+The soak driver now sends the table operations through the editor so it
+exercises the same history checkpoints and error handling as interactive
+use. Compare memory trends within a run. Older soak timings used lower-level
+table operations.
+
 ## Reproducing the Haskell test count
 
 The reference suite picks up extra checks when its generated Word fixtures
