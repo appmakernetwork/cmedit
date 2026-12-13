@@ -191,6 +191,7 @@ impl Row<'_> {
     /// Resolve the filter just once per scanline. The two output samples
     /// between adjacent source texels use the same two vertical sums with
     /// reversed weights and alternating rounding offsets.
+    #[inline(always)]
     pub(super) fn expanded<'a>(&'a self, dst: &'a mut [u8]) -> &'a [u8] {
         match self.filter {
             Filter::Direct => return &self.main[..dst.len()],
@@ -209,6 +210,7 @@ impl Row<'_> {
         }
         dst
     }
+    #[inline(always)]
     fn double<const VERTICAL: bool>(&self, dst: &mut [u8]) {
         let n = dst.len().div_ceil(2);
         let main = &self.main[..n];
