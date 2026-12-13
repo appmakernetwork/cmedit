@@ -6,6 +6,7 @@ import signal
 import struct
 import tempfile
 import termios
+import time
 import unittest
 
 from pty_session import Session, Screen
@@ -327,6 +328,20 @@ else:
         self.send(b"\x1b,","Testing the editor — 完了")
         self.exit()
         self.assertFalse(list((self.home/".cache/cmedit-rs/journal").glob("*.cmj")))
+
+    def test_exit_drains_the_terminal_after_reaping(self):
+        s=self.start()
+        s.send(QUIT)
+        # Deliberately let the process exit before reading its last frame.
+        deadline=time.monotonic()+2
+        while not s.reap() and time.monotonic()<deadline:
+            time.sleep(0.005)
+        self.assertTrue(s.reaped)
+        self.assertEqual(s.status,0)
+        self.assertTrue(s.wait_exit())
+        self.assertIn(b"\x1b[?1049l",s.received)
+        self.assertIn(b"\x1b[?2004l",s.received)
+        self.assertTrue(termios.tcgetattr(s.fd)[3] & termios.ECHO)
 
     def test_signal_restores_terminal(self):
         s=self.start()

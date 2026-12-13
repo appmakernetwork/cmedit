@@ -328,11 +328,15 @@ class Session:
 
     def wait_exit(self, timeout=10.0):
         end = time.monotonic() + timeout
-        while time.monotonic() < end:
-            if self.reap():
-                return True
+        while not self.reap():
+            if time.monotonic() >= end:
+                return False
             self.pump(0.05)
-        return self.reap()
+        # waitpid can win the race against the final PTY read. The slave
+        # has closed, but its restoration sequences may still be queued.
+        # Drain until EOF, bounded in case a child retained a duplicate.
+        self.pump(0.05)
+        return True
 
     def kill(self, sig=signal.SIGKILL):
         try:
