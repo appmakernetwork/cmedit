@@ -71,7 +71,7 @@ pub struct Terminal {
 }
 
 const ENTER:&[u8]=b"\x1b[?1049h\x1b[?7l\x1b[?25l\x1b[?1002h\x1b[?1006h\x1b[?1004h\x1b[?2004h\x1b[>1u\x1b]4;4;?\x07\x1b]11;?\x1b\\\x1b_Gi=31,a=q,t=d,f=24,s=1,v=1;AAAA\x1b\\\x1b[16t\x1b[?1016$p\x1b[>0q\x1b[H  \x1b[2b\x1b[?6n\x1b[c\x1b[2J\x1b[H";
-const LEAVE:&[u8]=b"\x1b[?2026l\x1b[<u\x1b[?2004l\x1b[?1004l\x1b[?1016l\x1b]22;default\x07\x1b[?1006l\x1b[?1003l\x1b[?1002l\x1b[0m\x1b[0 q\x1b[?7h\x1b[?25h\x1b[?1049l";
+const LEAVE:&[u8]=b"\x1b[?2026l\x1b[<u\x1b[?2004l\x1b[?1004l\x1b[?1016l\x1b]22;default\x07\x1b]112\x07\x1b[?1006l\x1b[?1003l\x1b[?1002l\x1b[0m\x1b[0 q\x1b[?7h\x1b[?25h\x1b[?1049l";
 
 impl Terminal {
     pub fn enter() -> io::Result<Self> {
@@ -105,12 +105,18 @@ impl Terminal {
         }
     }
     pub fn size(&self) -> (usize, usize) {
-        let (rows, cols) = self.raw.size().unwrap_or((24, 80));
+        self.geometry().0
+    }
+    pub(crate) fn geometry(&self) -> ((usize, usize), (usize, usize)) {
+        let (rows, cols, width, height) = self.raw.size().unwrap_or((24, 80, 0, 0));
         // Bound allocations even if the terminal reports absurd dimensions.
         if rows == 0 || cols == 0 {
-            (24, 80)
+            ((24, 80), (0, 0))
         } else {
-            (rows.min(1024), cols.min(4096))
+            (
+                (rows.min(1024), cols.min(4096)),
+                (width / cols, height / rows),
+            )
         }
     }
     pub fn read(&mut self, data: &mut [u8], timeout_ms: i32) -> io::Result<Input> {

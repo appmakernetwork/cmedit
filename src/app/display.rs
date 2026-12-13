@@ -39,14 +39,26 @@ impl Display {
             Ok(Self::Tty(Terminal::enter()?, Box::default()))
         }
     }
-    pub fn size(&self) -> (usize, usize) {
-        match self {
-            Self::Tty(term, _) => term.size(),
+    /// The ioctl provides a fallback cell size even on a silent host.
+    /// Prefer an explicit CSI 16t answer and never infer graphics support.
+    pub fn resize(&self, e: &mut Editor) -> bool {
+        let old = e.caps.cell_size();
+        let (rows, cols) = match self {
+            Self::Tty(term, _) => {
+                let (grid, cell) = term.geometry();
+                e.caps.set_fallback_cell(cell);
+                grid
+            }
             Self::Native { window, .. } => {
                 let (w, h) = window.size();
                 ((h / gui::CELL.1).max(1), (w / gui::CELL.0).max(1))
             }
+        };
+        let changed = (rows, cols) != (e.rows, e.cols) || old != e.caps.cell_size();
+        if changed {
+            e.resize(rows, cols);
         }
+        changed
     }
     pub fn invalidate(&mut self) {
         match self {

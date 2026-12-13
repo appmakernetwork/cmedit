@@ -6,6 +6,28 @@ use crate::{
     terminal::Action,
     vt, width,
 };
+/// Grid origin shared by the pointer hint and graphics placement.
+pub(super) fn visible_grid(e: &Editor) -> Option<(&crate::terminal::Tab, usize, usize)> {
+    if !e.terminal.visible
+        || e.menu.is_some()
+        || e.dialog.is_some()
+        || e.picker.is_some()
+        || e.settings.is_some()
+        || e.loading.is_some()
+        || e.explorer.modal.is_some()
+        || e.completion.is_some()
+        || e.panel.visible
+        || e.cols < 2
+    {
+        return None;
+    }
+    let height = e.terminal.rows(e.rows, e.config.terminal_height);
+    if height < 2 {
+        return None;
+    }
+    let tab = e.terminal.tab()?;
+    Some((tab, tab.blocks.gutter(), e.rows - 1 - height))
+}
 pub(super) fn draw(e: &Editor, l: Layout, s: &mut Screen) {
     let p = &e.terminal;
     let y = l.terminal_top;

@@ -313,7 +313,11 @@ impl Editor {
         }
         self.raw_pixel = None;
         if let Key::Mouse(m) = &mut key
-            && self.caps.pixel_mode == Some(true)
+            // A report outside the grid cannot be in cells. Some terminals
+            // switch to pixels before acknowledging the DECRQM fence.
+            && (self.caps.reports_pixels()
+                || (self.caps.pixel_mode == Some(false) && (m.x >= self.cols || m.y >= self.rows)
+                    && self.terminal_pixels()))
             && let Some((cw, ch)) = self.caps.cell_size()
         {
             self.raw_pixel = Some((m.x, m.y));
@@ -321,6 +325,7 @@ impl Editor {
             m.y /= ch;
         }
         if let Key::Mouse(m) = key {
+            self.terminal.pointer = Some((m.x, m.y));
             self.hint_hover = m.y + 1 == self.rows
                 && self.menu.is_none()
                 && self.dialog.is_none()

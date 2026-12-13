@@ -22,13 +22,28 @@ fn numbered(i: usize, m: Mods, suffix: char) -> Vec<u8> {
     .into_bytes()
 }
 fn unicode(c: char, mods: u8, flags: u8, text: bool) -> Vec<u8> {
-    let code = c.to_lowercase().next().unwrap_or(c);
-    let shifted = mods == 6 || (code != c && mods != 5);
-    let mods = mods + u8::from(shifted && mods % 2 == 1);
+    // Infer Shift only for reversible uppercase letters. Control keys
+    // carry their own shift bit and fold ASCII only.
+    let (code, mods, shifted) = if mods >= 5 {
+        (
+            c.to_ascii_lowercase(),
+            mods,
+            (mods == 6 && c.is_ascii_alphabetic()).then(|| c.to_ascii_uppercase()),
+        )
+    } else {
+        let lower = c.to_lowercase().next().unwrap_or(c);
+        if c.is_uppercase() && c != lower && lower.to_uppercase().eq([c]) {
+            (lower, mods + 1, Some(c))
+        } else {
+            (c, mods, None)
+        }
+    };
     let mut v = format!("\x1b[{}", code as u32);
-    if flags & 4 != 0 && shifted && code.is_alphabetic() {
+    if flags & 4 != 0
+        && let Some(upper) = shifted
+    {
         v.push(':');
-        v.push_str(&(code.to_uppercase().next().unwrap() as u32).to_string());
+        v.push_str(&(upper as u32).to_string());
     }
     if mods > 1 {
         v.push(';');
@@ -47,11 +62,11 @@ fn unicode(c: char, mods: u8, flags: u8, text: bool) -> Vec<u8> {
 fn control(c: char) -> Vec<u8> {
     match c.to_ascii_lowercase() {
         'a'..='z' => vec![c.to_ascii_lowercase() as u8 - 96],
-        '@' | ' ' | '2' | '`' => vec![0],
+        '@' | ' ' | '2' => vec![0],
         '[' | '3' => vec![27],
         '\\' | '4' => vec![28],
         ']' | '5' => vec![29],
-        '^' | '6' => vec![30],
+        '^' | '~' | '6' => vec![30],
         '_' | '/' | '7' => vec![31],
         '?' | '8' => vec![127],
         _ => c.to_string().into_bytes(),
@@ -77,7 +92,7 @@ impl Vt {
             Key::Alt(c) => format!("\x1b{c}").into_bytes(),
             Key::Enter if all => b"\x1b[13u".to_vec(),
             Key::ModEnter if extended => b"\x1b[13;2u".to_vec(),
-            Key::Enter | Key::ModEnter if self.modes.newline => b"\r\n".to_vec(),
+            Key::Enter if self.modes.newline => b"\r\n".to_vec(),
             Key::Enter | Key::ModEnter => vec![13],
             Key::Esc if extended => b"\x1b[27u".to_vec(),
             Key::Esc => vec![27],
@@ -122,13 +137,17 @@ impl Vt {
             wire.push_str("\x1b[201~");
             wire.into_bytes()
         } else {
-            s.replace("\r\n", "\n").replace('\n', "\r").into_bytes()
+            s.replace('\n', "\r").into_bytes()
         }
     }
     pub fn mouse(&self, m: Mouse) -> Vec<u8> {
+        self.mouse_at(m, None)
+    }
+    pub(crate) fn mouse_at(&self, m: Mouse, pixels: Option<(usize, usize)>) -> Vec<u8> {
         let mode = self.modes.mouse;
         if mode == 0
             || (mode == 9 && !m.pressed)
+            || (m.pressed && !m.drag && m.button == Button::None)
             || m.drag && (mode < 1002 || mode != 1003 && m.button == Button::None)
         {
             return vec![];
@@ -147,7 +166,8 @@ impl Vt {
         };
         let (mut x, mut y) = (m.x.min(65534) + 1, m.y.min(65534) + 1);
         let sgr = self.modes.sgr_mouse || self.modes.pixel_mouse;
-        if !m.pressed && !sgr {
+        let release = !m.pressed && !m.drag;
+        if release && !sgr {
             code = 3
         }
         if mode != 9 {
@@ -157,13 +177,13 @@ impl Vt {
             code += 32
         }
         if self.modes.pixel_mouse
-            && let Some((cw, ch)) = self.cell_size
+            && let Some((px, py)) = pixels
         {
-            x = (x - 1) * cw + 1;
-            y = (y - 1) * ch + 1;
+            x = px + 1;
+            y = py + 1;
         }
         if sgr {
-            format!("\x1b[<{code};{x};{y}{}", if m.pressed { 'M' } else { 'm' }).into_bytes()
+            format!("\x1b[<{code};{x};{y}{}", if release { 'm' } else { 'M' }).into_bytes()
         } else if self.modes.mouse_encoding == 1015 {
             format!("\x1b[{};{x};{y}M", code + 32).into_bytes()
         } else if self.modes.mouse_encoding == 1005 && x <= 2015 && y <= 2015 {

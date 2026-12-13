@@ -80,7 +80,7 @@ impl Raw {
             Ok(raw)
         }
     }
-    pub fn size(&self) -> io::Result<(usize, usize)> {
+    pub fn size(&self) -> io::Result<(usize, usize, usize, usize)> {
         let mut info = Info::default();
         // SAFETY: layout is CONSOLE_SCREEN_BUFFER_INFO.
         if unsafe { GetConsoleScreenBufferInfo(self.output, &mut info) } == 0 {
@@ -90,6 +90,8 @@ impl Raw {
         Ok((
             (w.bottom - w.top + 1) as usize,
             (w.right - w.left + 1) as usize,
+            0,
+            0,
         ))
     }
     pub fn read(&self, data: &mut [u8], timeout_ms: i32) -> io::Result<Input> {

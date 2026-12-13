@@ -1,4 +1,4 @@
-use super::{Cursor, Modes, Vt};
+use super::{Cursor, Vt};
 
 impl Vt {
     fn mode(&self, dec: bool, n: usize) -> Option<bool> {
@@ -14,7 +14,11 @@ impl Vt {
             5 => self.modes.reverse,
             6 => self.grid.cursor.origin,
             7 => !self.grid.cursor.no_wrap,
+            12 => self.shape % 2 == 1,
             25 => !self.modes.hidden,
+            66 => self.modes.app_keypad,
+            80 if self.graphics_cell().is_some() => self.modes.sixel_display,
+            8452 if self.graphics_cell().is_some() => self.modes.sixel_right,
             47 | 1047 | 1049 => self.alternate,
             9 | 1000 | 1002 | 1003 => self.modes.mouse == n,
             1004 => self.modes.focus,
@@ -42,7 +46,11 @@ impl Vt {
                 self.grid.cup(0, 0)
             }
             7 => self.grid.cursor.no_wrap = !on,
+            12 => self.shape = self.shape.saturating_sub(1) / 2 * 2 + if on { 1 } else { 2 },
             25 => self.modes.hidden = !on,
+            66 => self.modes.app_keypad = on,
+            80 => self.modes.sixel_display = on,
+            8452 => self.modes.sixel_right = on,
             47 | 1047 => self.switch(on, n == 1047 && !on),
             1048 => {
                 if on {
@@ -62,11 +70,11 @@ impl Vt {
             }
             9 | 1000 | 1002 | 1003 => self.modes.mouse = if on { n } else { 0 },
             1004 => self.modes.focus = on,
-            1005 | 1006 | 1015 => {
+            1005 | 1006 | 1015 | 1016 if n != 1016 || !on || self.cell_size.is_some() => {
                 self.modes.mouse_encoding = if on { n } else { 0 };
                 self.modes.sgr_mouse = on && n == 1006;
+                self.modes.pixel_mouse = on && n == 1016;
             }
-            1016 if self.cell_size.is_some() => self.modes.pixel_mouse = on,
             2004 => self.modes.paste = on,
             2026 => self.modes.sync = on,
             _ => {}
@@ -110,7 +118,18 @@ impl Vt {
             return;
         }
         match (p, b) {
-            (0, b'c') if a == 0 => self.reply("\x1b[?62;22c"),
+            (0, b'c') if a == 0 => self.primary_attributes(),
+            (b'?', b'S') => {
+                if let Some((cw, ch)) = self.graphics_cell() {
+                    let result = match (a, second) {
+                        (1, 1..=4) => "0;1024".into(),
+                        (2, 1..=4) => format!("0;{};{}", (w * cw).min(4096), (h * ch).min(4096)),
+                        (_, 1..=4) => "1;0".into(),
+                        _ => "2;0".into(),
+                    };
+                    self.reply(format!("\x1b[?{a};{result}S"));
+                }
+            }
             (b'>', b'c') if a == 0 => self.reply("\x1b[>1;10;0c"),
             (b'>', b'q') if a == 0 => self.reply("\x1bP>|cmedit(0046)\x1b\\"),
             (0, b'n') if a == 5 => self.reply("\x1b[0n"),
@@ -126,14 +145,18 @@ impl Vt {
             (b'?', b'u') => self.reply(format!("\x1b[?{}u", self.keyboard())),
             (b'>', b'u') => {
                 let k = &mut self.grid.keyboard;
-                if k.len() >= 32 {
-                    k.remove(1);
+                // Keep 16 saved states plus the active flags per screen.
+                if k.len() >= 17 {
+                    k.remove(0);
                 }
                 k.push(a as u8 & 29)
             }
             (b'<', b'u') => {
                 let k = &mut self.grid.keyboard;
-                k.truncate(k.len().saturating_sub(n).max(1))
+                k.truncate(k.len().saturating_sub(n));
+                if k.is_empty() {
+                    k.push(0);
+                }
             }
             (b'=', b'u') => {
                 let k = self.grid.keyboard.last_mut().unwrap();
@@ -243,9 +266,16 @@ impl Vt {
             }
             (0, b's') if raw.is_empty() => self.grid.save(),
             (0, b'u') if raw.is_empty() => self.grid.restore(),
-            (0, b'q') if s.ends_with(' ') && a <= 6 => self.shape = a as u8,
+            (0, b'q') if s.ends_with(' ') => {
+                self.shape = if (1..=6).contains(&a) { a as u8 } else { 1 }
+            }
             (0, b'p') if s == "!" => {
-                self.modes = Modes::default();
+                // DECSTR leaves the keyboard stack, mouse, paste, focus
+                // reporting, rendition hints and alternate screen in place.
+                self.modes.hidden = false;
+                self.modes.app_cursor = false;
+                self.modes.app_keypad = false;
+                self.modes.insert = false;
                 self.grid.top = 0;
                 self.grid.bottom = h - 1;
                 self.link = None;
@@ -254,9 +284,8 @@ impl Vt {
                     y,
                     ..Default::default()
                 };
-                self.grid.save();
-                self.grid.keyboard = vec![0];
-                self.shape = 0;
+                self.grid.saved = Cursor::default();
+                self.grid.saved_wrap = self.grid.pending;
             }
             _ => {}
         }

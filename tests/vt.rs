@@ -246,3 +246,119 @@ fn arbitrary_fragments_and_resizes_preserve_invariants() {
         }
     }
 }
+
+fn replies(v: &mut Vt, bytes: &[u8]) -> Vec<u8> {
+    bytes
+        .chunks(1)
+        .flat_map(|chunk| v.feed(chunk))
+        .flat_map(|ev| match ev {
+            Event::Reply(data) => data,
+            other => panic!("Unexpected {other:?}"),
+        })
+        .collect()
+}
+
+#[test]
+fn child_probes_see_only_available_geometry_and_capabilities() {
+    let mut v = Vt::new(10, 40, 100);
+    assert_eq!(
+        replies(&mut v, b"\x1b[c\x1b[?1;1S\x1b[16t\x1b[?1016$p\x1b[?80$p"),
+        b"\x1b[?62;22c\x1b[?1016;0$y\x1b[?80;0$y"
+    );
+    v.set_host(None, true);
+    assert_eq!(
+        replies(&mut v, b"\x1bZ\x1b[?1006h\x1b[?1016h\x1b[?1006$p"),
+        b"\x1b[?62;22c\x1b[?1006;1$y"
+    );
+    v.set_host(Some((10, 20)), false);
+    assert_eq!(
+        replies(&mut v, b"\x1b[16t\x1b[14t\x1b[18t\x1b[?2;1S\x1b[?1016$p"),
+        b"\x1b[6;20;10t\x1b[4;200;400t\x1b[8;10;40t\x1b[?1016;2$y"
+    );
+    v.set_host(Some((10, 20)), true);
+    assert_eq!(
+        replies(
+            &mut v,
+            b"\x1bc\x1b[c\x1b[?1;1S\x1b[?2;4S\x1b[?1;5S\x1b[?9;1S"
+        ),
+        b"\x1b[?62;4;22c\x1b[?1;0;1024S\x1b[?2;0;400;200S\x1b[?1;2;0S\x1b[?9;1;0S"
+    );
+    assert_eq!(
+        replies(
+            &mut v,
+            b"\x1b[?80h\x1b[?80$p\x1b[?8452$p\x1b[?1006;1016h\x1b[?1006$p\x1b[?1016$p"
+        ),
+        b"\x1b[?80;1$y\x1b[?8452;2$y\x1b[?1006;2$y\x1b[?1016;1$y"
+    );
+    v.feed(b"\x1b[?1016l");
+    assert_eq!(v.modes.mouse_encoding, 0);
+    assert!(!v.modes.sgr_mouse && !v.modes.pixel_mouse);
+}
+
+#[test]
+fn child_status_strings_cursor_and_pointer_are_bounded_and_sanitized() {
+    let mut v = Vt::new(10, 40, 100);
+    assert_eq!(
+        replies(
+            &mut v,
+            b"\x1b[2;5r\x1bP$qr\x1b\\\x1b[5 q\x1bP$q q\x1b\\\x1b[?12l\x1bP$q q\x1b\\"
+        ),
+        b"\x1bP1$r2;5r\x1b\\\x1bP1$r5 q\x1b\\\x1bP1$r6 q\x1b\\"
+    );
+    assert_eq!(
+        replies(
+            &mut v,
+            b"\x1bP$q\"p\x1b\\\x1bP$qm\x1b\\\x1b[1m\x1bP$qm\x1b\\\x1bP$qzz\x1b\\"
+        ),
+        b"\x1bP1$r62;1\"p\x1b\\\x1bP1$r0m\x1b\\\x1bP0$r\x1b\\\x1bP0$r\x1b\\"
+    );
+    assert_eq!(
+        replies(&mut v, b"\x1b]12;#ff8000\x07\x1b]12;?\x07"),
+        b"\x1b]12;rgb:ffff/8080/0000\x07"
+    );
+    v.feed(
+        b"\x1b]12;rgb:00/80/ff\x1b\\\x1b]12;broken\x07\x1b]22;zoom-in\x07\x1b]22;?__current__\x07",
+    );
+    assert_eq!(v.pointer(), Some("zoom-in"));
+    assert_eq!(v.cursor_color(), Some([0, 128, 255]));
+    v.feed(b"\x1b]112\x07");
+    assert_eq!(v.cursor_color(), None);
+    for shape in [
+        "",
+        "bad name",
+        "x;echo",
+        "123456789012345678901234567890123",
+        "☃",
+    ] {
+        v.feed(format!("\x1b]22;text\x07\x1b]22;{shape}\x07").as_bytes());
+        assert_eq!(v.pointer(), None);
+    }
+}
+
+#[test]
+fn child_keyboard_stack_resets_and_legacy_keys() {
+    let mut v = Vt::new(4, 12, 0);
+    v.feed(b"\x1b[20h");
+    assert_eq!(v.encode(&Key::ModEnter), b"\r");
+    assert_eq!(v.encode(&Key::Enter), b"\r\n");
+    assert_eq!(v.encode(&Key::Ctrl('~')), b"\x1e");
+    assert_eq!(v.paste("a\r\nb"), b"a\r\rb");
+    v.feed(b"\x1b[=31u\x1b[?1;1004;2004h\x1b[!p");
+    assert_eq!(v.keyboard(), 29);
+    assert!(!v.modes.app_cursor && v.modes.focus && v.modes.paste);
+    assert_eq!(v.encode(&Key::Char('É')), b"\x1b[233:201;2;201u");
+    assert_eq!(v.encode(&Key::Alt('A')), b"\x1b[97:65;4u");
+    assert_eq!(v.encode(&Key::Alt('\x01')), b"\x1b[97;7u");
+    assert_eq!(v.encode(&Key::CtrlShift('`')), b"\x1b[96;6u");
+    assert_eq!(v.encode(&Key::Char('K')), b"\x1b[8490;;8490u");
+    assert_eq!(v.encode(&Key::Function(3, Mods::default())), b"\x1b[13~");
+    v.feed(b"\x1b[<u");
+    assert_eq!(v.keyboard(), 0);
+    for _ in 0..17 {
+        v.feed(b"\x1b[>5u");
+    }
+    v.feed(b"\x1b[<16u");
+    assert_eq!(v.keyboard(), 5);
+    v.feed(b"\x1b[<u");
+    assert_eq!(v.keyboard(), 0);
+}

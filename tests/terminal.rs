@@ -167,3 +167,54 @@ fn shell_settings_preserve_path_case_and_obey_limits() {
     assert_eq!(cfg.terminal_notify_after, 0);
     assert_eq!(cfg.apply("terminal-height=9%\nterminal-height=NaN\nterminal-scrollback=100001\nterminal-notify-after=-1").len(),4);
 }
+
+#[test]
+fn child_pixel_drag_uses_the_grid_origin_and_ends_outside_the_grid() {
+    let mut e = editor();
+    let mut r = render::Renderer::default();
+    for reply in ["[6;16;8t", "[?1016;2$y"] {
+        e.update(Key::Reply(reply.into()));
+    }
+    let y = e.layout().terminal_top + 1;
+    e.terminal.tab_mut().unwrap().feed(b"\x1b[?1002;1006;1016h");
+    assert!(r.frame(&e).contains("\x1b[?1016h\x1b[?1016$p"));
+    let sent = |wire: &str| vec![Effect::Terminal(Request::Write(1, wire.into()))];
+    // A cell report already in flight uses the centre of its cell.
+    assert_eq!(e.update(mouse(4, y, true, false)), sent("\x1b[<0;37;9M"));
+    assert_eq!(e.update(mouse(4, y, false, false)), sent("\x1b[<0;37;9m"));
+    // Before the fence, an impossible cell coordinate is already a pixel.
+    assert_eq!(
+        e.update(mouse(100, 16 * y + 39, true, false)),
+        sent("\x1b[<0;101;40M")
+    );
+    e.update(Key::Reply("[?1016;1$y".into()));
+    assert_eq!(e.update(mouse(2, 1, true, true)), sent("\x1b[<32;3;1M"));
+    assert_eq!(
+        e.update(mouse(900, 1000, false, false)),
+        sent("\x1b[<0;792;112m")
+    );
+    e.terminal.tab_mut().unwrap().feed(b"\x1b[?1016l");
+    assert!(r.frame(&e).contains("\x1b[?1016l\x1b[?1016$p"));
+}
+
+#[test]
+fn child_hints_follow_pointer_and_keyboard_focus_independently() {
+    let mut e = editor();
+    let mut r = render::Renderer::default();
+    let y = e.layout().terminal_top + 1;
+    e.terminal
+        .tab_mut()
+        .unwrap()
+        .feed(b"\x1b]12;#ff0000\x07\x1b]22;crosshair\x07");
+    let out = r.frame(&e);
+    assert!(out.contains("]12;rgb:ff/00/00") && !out.contains("crosshair"));
+    e.update(mouse(12, y, false, true));
+    assert!(r.frame(&e).contains("]22;crosshair"));
+    e.update(TOGGLE);
+    assert!(r.frame(&e).contains("]12;rgb:e8/e8/e8"));
+    e.update(mouse(12, y - 1, false, true));
+    assert!(r.frame(&e).contains("]22;default"));
+    e.config.theme = "midnight".into();
+    assert!(r.frame(&e).contains("]12;rgb:7a/a2/f7"));
+    assert!(!r.frame(&e).contains("]12;"));
+}

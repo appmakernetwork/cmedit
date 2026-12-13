@@ -408,6 +408,7 @@ impl Shells {
         if self.live.is_empty() {
             return repaint;
         }
+        let colors = crate::render::terminal_colors(e);
         let p = &mut e.terminal;
         let active = p.tab().map(|t| t.id);
         let status = &mut e.status;
@@ -416,6 +417,7 @@ impl Shells {
             let shown = (p.visible || p.activity.is_some()) && Some(id) == active;
             let focused = shown && p.focused;
             let Some(t) = p.by_id(id) else { return false };
+            (t.vt.foreground, t.vt.background) = colors;
             let dims = size(t);
             if dims != l.size {
                 if let Err(err) = l.pty.resize(dims.0, dims.1, dims.2) {

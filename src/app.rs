@@ -466,8 +466,7 @@ pub fn run_display(
     let mut e = Editor::new(24, 80, config);
     if native {
         e.caps = crate::caps::Caps::window(crate::platform::gui::CELL);
-        let (rows, cols) = display.size();
-        e.resize(rows, cols);
+        display.resize(&mut e);
     }
     e.root = env::current_dir()?;
     e.home = env::var_os("HOME")
@@ -480,8 +479,9 @@ pub fn run_display(
         let _ = jobs.store.persist(&e, false);
     }
     let mut clean = false;
-    let (rows, cols) = display.size();
-    e.resize(rows, cols);
+    if !display.resize(&mut e) {
+        e.ensure_visible();
+    }
     let mut decoder = Decoder::default();
     let mut data = [0u8; 32768];
     let mut repaint = true;
@@ -576,10 +576,7 @@ pub fn run_display(
                 Batch::Idle => break,
                 Batch::End => break 'driver,
                 Batch::Refresh => {
-                    let (rows, cols) = display.size();
-                    if (rows, cols) != (e.rows, e.cols) {
-                        e.resize(rows, cols);
-                    }
+                    display.resize(&mut e);
                     repaint = true;
                     timeout = 0;
                     continue;
@@ -868,11 +865,7 @@ pub fn run_display(
             blink = std::time::Instant::now();
             repaint = true
         }
-        let (rows, cols) = display.size();
-        if (rows, cols) != (e.rows, e.cols) {
-            e.resize(rows, cols);
-            repaint = true;
-        }
+        repaint |= display.resize(&mut e);
         repaint |= animation.tick(&mut e);
     }
     jobs.transfer.shutdown(&mut output);

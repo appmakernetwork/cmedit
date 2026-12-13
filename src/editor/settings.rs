@@ -72,20 +72,11 @@ impl Editor {
 
 /// Terminal colour replies can use one through four hex digits per channel.
 pub(super) fn background(reply: &str) -> Option<bool> {
-    let rgb = reply
-        .strip_prefix("]11;rgb:")?
+    let spec = reply
+        .strip_prefix("]11;")?
         .trim_end_matches(['\x1b', '\\', '\x07']);
-    let mut channels = rgb.split('/');
-    let mut read = || {
-        let s = channels.next()?;
-        if !(1..=4).contains(&s.len()) || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return None;
-        }
-        let val = u32::from_str_radix(s, 16).ok()?;
-        Some(255 * val / ((1 << (4 * s.len())) - 1))
-    };
-    let y = 299 * read()? + 587 * read()? + 114 * read()?;
-    channels.next().is_none().then_some(y >= 128_000)
+    let [r, g, b] = crate::caps::osc_color(spec)?.map(u32::from);
+    Some(299 * r + 587 * g + 114 * b >= 128_000)
 }
 
 #[cfg(test)]

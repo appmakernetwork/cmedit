@@ -1,6 +1,6 @@
 //! Incremental ECMA-48 and UTF-8. Bound control strings separately from
 //! printable input, including the ignored tail of an overlong sequence.
-use super::{Cursor, Event, Modes, Paint, Vt};
+use super::{Cursor, Event, Paint, Vt};
 use std::sync::Arc;
 mod csi;
 
@@ -119,9 +119,13 @@ impl Vt {
             String(kind) | StringEscape(kind) => {
                 if (b == 7 && kind == b']') || b == b'\\' && p.state == StringEscape(kind) {
                     p.state = Ground;
-                    if kind == b']' {
+                    if matches!(kind, b']' | b'P') {
                         let mut s = std::mem::take(&mut p.params);
-                        self.osc(&std::string::String::from_utf8_lossy(&s), b == 7);
+                        if kind == b']' {
+                            self.osc(&std::string::String::from_utf8_lossy(&s), b == 7);
+                        } else if let Some(query) = s.strip_prefix(b"$q") {
+                            self.status_string(query);
+                        }
                         s.clear();
                         self.parser.params = s;
                     }
@@ -131,7 +135,9 @@ impl Vt {
                     p.params.clear();
                     p.state = Escape;
                     self.byte(b)
-                } else if kind == b']' && p.params.len() < 16384 {
+                } else if (kind == b']' && p.params.len() < 16384)
+                    || (kind == b'P' && p.params.len() < 16)
+                {
                     p.params.push(b)
                 }
                 return;
@@ -201,12 +207,12 @@ impl Vt {
                     b'7' => self.grid.save(),
                     b'8' => self.grid.restore(),
                     b'H' => self.tabs[self.grid.cursor.x] = true,
-                    b'Z' => self.reply("\x1b[?62;22c"),
+                    b'Z' => self.primary_attributes(),
                     b'c' => {
                         let mut fresh = Self::new(self.rows(), self.cols(), self.history.cap);
                         fresh.title = std::mem::take(&mut self.title);
                         fresh.events = std::mem::take(&mut self.events);
-                        fresh.cell_size = self.cell_size;
+                        fresh.set_host(self.cell_size, self.graphics);
                         fresh.foreground = self.foreground;
                         fresh.background = self.background;
                         *self = fresh
@@ -276,10 +282,25 @@ impl Vt {
         }
         self.grid.cursor.x = x;
     }
-    fn osc(&mut self, s: &str, bel: bool) {
-        let Some((op, body)) = s.split_once(';') else {
-            return;
+    fn primary_attributes(&mut self) {
+        self.reply(if self.graphics_cell().is_some() {
+            "\x1b[?62;4;22c"
+        } else {
+            "\x1b[?62;22c"
+        })
+    }
+    fn status_string(&mut self, query: &[u8]) {
+        let result = match query {
+            b"r" => format!("{};{}r", self.grid.top + 1, self.grid.bottom + 1),
+            b" q" => format!("{} q", self.shape),
+            b"\"p" => "62;1\"p".into(),
+            b"m" if self.grid.cursor.paint == Paint::default() => "0m".into(),
+            _ => return self.reply("\x1bP0$r\x1b\\"),
         };
+        self.reply(format!("\x1bP1$r{result}\x1b\\"));
+    }
+    fn osc(&mut self, s: &str, bel: bool) {
+        let (op, body) = s.split_once(';').unwrap_or((s, ""));
         let end = if bel { "\x07" } else { "\x1b\\" };
         match op {
             "0" | "2" => self.title = clean(body),
@@ -302,16 +323,32 @@ impl Vt {
                 let body = body.strip_prefix("notify;").unwrap_or(body);
                 self.event(Event::Notify(clean(body)))
             }
+            "112" => self.cursor_color = None,
+            "22" if body != "?__current__" => {
+                self.pointer.clear();
+                if body.len() <= 32
+                    && body
+                        .bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+                {
+                    self.pointer.push_str(body);
+                }
+            }
             "10" | "11" | "12" => {
                 for (i, part) in body.split(';').take(3).enumerate() {
                     let n = op.parse::<usize>().unwrap() + i;
+                    if n == 12
+                        && let Some(color) = crate::caps::osc_color(part)
+                    {
+                        self.cursor_color = Some(color);
+                    }
                     if n > 12 || part != "?" {
                         continue;
                     }
-                    let rgb = if n == 11 {
-                        self.background
-                    } else {
-                        self.foreground
+                    let rgb = match (n, self.cursor_color) {
+                        (11, _) => self.background,
+                        (12, Some([r, g, b])) => u32::from_be_bytes([0, r, g, b]),
+                        _ => self.foreground,
                     };
                     let (r, g, b) = ((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255);
                     self.reply(format!(

@@ -77,6 +77,7 @@ pty-folders: all
 
 pty-terminal: all
 	python3 tools/pty_terminal.py
+	python3 -B tools/pty_term_graphics.py silent hints pixels
 
 pty: all
 	python3 tools/pty_test.py

@@ -55,11 +55,13 @@ void cm_restore(void) {
     restore_handlers();
 }
 
-int cm_size(int *rows, int *cols) {
+int cm_size(int *rows, int *cols, int *width, int *height) {
     struct winsize size = {0};
     if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &size) < 0) return -1;
     *rows = size.ws_row;
     *cols = size.ws_col;
+    *width = size.ws_xpixel;
+    *height = size.ws_ypixel;
     return 0;
 }
 

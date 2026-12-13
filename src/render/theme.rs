@@ -152,6 +152,24 @@ impl Theme {
             _ => None,
         }
     }
+    pub(super) fn cursor(self) -> Rgb {
+        match self {
+            Self::Light => [0x20; 3],
+            Self::Flashbang => FLASH.text,
+            Self::Cherry => CHERRY.keyword,
+            Self::Midnight => MIDNIGHT.focus,
+            Self::Graphite => GRAPHITE.accent,
+            Self::Dark => [0xe8; 3],
+        }
+    }
+    pub(super) fn terminal_colors(self) -> (u32, u32) {
+        let pack = |[r, g, b]: Rgb| u32::from_be_bytes([0, r, g, b]);
+        match self.palette() {
+            Some(p) => (pack(p.text), pack(p.base)),
+            None if self == Self::Light => (0, 0xffffff),
+            None => (0xffffff, 0),
+        }
+    }
     pub(super) fn paints_background(self) -> bool {
         self.palette().is_some()
     }

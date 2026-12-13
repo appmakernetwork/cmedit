@@ -8,7 +8,7 @@ use std::{
 unsafe extern "C" {
     fn cm_raw() -> c_int;
     fn cm_restore();
-    fn cm_size(rows: *mut c_int, cols: *mut c_int) -> c_int;
+    fn cm_size(rows: *mut c_int, cols: *mut c_int, width: *mut c_int, height: *mut c_int) -> c_int;
     fn cm_read(buf: *mut u8, len: c_int, timeout_ms: c_int) -> c_int;
 }
 
@@ -27,13 +27,18 @@ impl Raw {
         }
         Ok(Self)
     }
-    pub fn size(&self) -> io::Result<(usize, usize)> {
-        let (mut rows, mut cols) = (0, 0);
-        // SAFETY: cm_size only writes two integers during the call.
-        if unsafe { cm_size(&mut rows, &mut cols) } < 0 {
+    pub fn size(&self) -> io::Result<(usize, usize, usize, usize)> {
+        let (mut rows, mut cols, mut width, mut height) = (0, 0, 0, 0);
+        // SAFETY: cm_size only writes these four integers during the call.
+        if unsafe { cm_size(&mut rows, &mut cols, &mut width, &mut height) } < 0 {
             Err(io::Error::last_os_error())
         } else {
-            Ok((rows as usize, cols as usize))
+            Ok((
+                rows as usize,
+                cols as usize,
+                width as usize,
+                height as usize,
+            ))
         }
     }
     pub fn read(&self, data: &mut [u8], timeout_ms: i32) -> io::Result<Input> {

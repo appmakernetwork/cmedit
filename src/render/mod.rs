@@ -27,6 +27,10 @@ use crate::{
 use highlight::Highlight;
 pub use screen::{Cell, Screen, Style};
 
+pub(crate) fn terminal_colors(e: &Editor) -> (u32, u32) {
+    theme::Theme::resolve(&e.config.theme, e.light_background).terminal_colors()
+}
+
 pub fn draw(e: &Editor, s: &mut Screen) {
     draw_cached(e, s, &mut Highlight::default());
 }
@@ -609,7 +613,8 @@ pub struct Renderer {
     highlight: Highlight,
     valid: bool,
     motion: bool,
-    pointer: Option<&'static str>,
+    pointer: Option<String>,
+    cursor_color: Option<[u8; 3]>,
     pixel_requested: bool,
     sprites: graphics::Sprites,
     tools: Option<graphics::Tools>,
@@ -780,13 +785,34 @@ impl Renderer {
         } else {
             pointer
         };
-        if self.pointer != pointer {
-            self.pointer = pointer;
+        let grid = terminal::visible_grid(editor);
+        let pointer = if let Some((tab, left, top)) = grid
+            && let Some((x, y)) = editor.terminal.pointer
+            && (left..left + tab.vt.cols()).contains(&x)
+            && (top..top + tab.vt.rows()).contains(&y)
+        {
+            tab.vt.pointer()
+        } else {
+            pointer
+        };
+        if self.pointer.as_deref() != pointer {
+            self.pointer = pointer.map(str::to_owned);
             self.out.push_str("\x1b]22;");
             self.out.push_str(pointer.unwrap_or("default"));
             self.out.push('\x07');
         }
-        let pixels = (edit || text_pixels) && editor.caps.pixel_mode.is_some();
+        let cursor = grid
+            .filter(|(t, _, _)| editor.terminal.focused && t.exit.is_none())
+            .and_then(|(t, _, _)| t.vt.cursor_color())
+            .unwrap_or_else(|| self.screen.theme.cursor());
+        if self.cursor_color != Some(cursor) {
+            use std::fmt::Write;
+            let [r, g, b] = cursor;
+            let _ = write!(self.out, "\x1b]12;rgb:{r:02x}/{g:02x}/{b:02x}\x07");
+            self.cursor_color = Some(cursor);
+        }
+        let pixels =
+            (edit || text_pixels || editor.terminal_pixels()) && editor.caps.pixel_mode.is_some();
         if pixels != self.pixel_requested {
             self.pixel_requested = pixels;
             self.out.push_str(if pixels {

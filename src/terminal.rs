@@ -68,6 +68,7 @@ pub struct Panel {
     pub maximized: bool,
     pub height: Option<usize>,
     pub drag: Drag,
+    pub pointer: Option<Point>,
     pub activity: Option<usize>,
     pub rerun: Option<(u64, String)>,
     next_id: u64,
@@ -79,7 +80,7 @@ pub enum Drag {
     Resize,
     Scroll(usize),
     Selection(Point),
-    Child,
+    Child(u64),
 }
 
 pub struct Tab {

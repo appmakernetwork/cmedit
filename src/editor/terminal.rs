@@ -21,6 +21,12 @@ impl Editor {
         6 + usize::from(!self.terminal.tabs.is_empty())
     }
 
+    pub(crate) fn terminal_pixels(&self) -> bool {
+        self.terminal.visible
+            && self.terminal.tab().is_some_and(|t| {
+                t.exit.is_none() && t.vt.modes.mouse != 0 && t.vt.modes.pixel_mouse
+            })
+    }
     pub(super) fn layout_terminal(&mut self) {
         if self.terminal.visible {
             let h = self.terminal.rows(self.rows, self.config.terminal_height);
@@ -463,15 +469,41 @@ impl Editor {
         }
         let top = self.rows - 2 - h;
         let grid = top + 1;
-        let drag = self.terminal.drag;
-        if !m.pressed {
+        let mut drag = self.terminal.drag;
+        if let Drag::Child(id) = drag {
+            if matches!(
+                m.button,
+                Button::WheelUp | Button::WheelDown | Button::WheelLeft | Button::WheelRight
+            ) {
+                return Some(vec![]);
+            }
+            if m.pressed && !m.drag
+                || self
+                    .terminal
+                    .tab()
+                    .is_none_or(|t| t.id != id || t.exit.is_some())
+            {
+                drag = Drag::None;
+                self.terminal.drag = Drag::None;
+            }
+        }
+        if !m.pressed && !m.drag {
             self.terminal.drag = Drag::None
         }
         let gutter = self.terminal.tab()?.blocks.gutter();
-        let x = m.x.min(self.cols - 2).saturating_sub(gutter);
-        let y = m.y.saturating_sub(grid).min(h - 2);
         let p = &mut self.terminal;
         let t = p.tab_mut()?;
+        let x = m.x.saturating_sub(gutter).min(t.vt.cols() - 1);
+        let y = m.y.saturating_sub(grid).min(t.vt.rows() - 1);
+        let pixels = t.vt.cell_size.map(|(cw, ch)| {
+            let Some((px, py)) = self.raw_pixel else {
+                return (x * cw + cw / 2, y * ch + ch / 2);
+            };
+            (
+                px.saturating_sub(gutter * cw).min(t.vt.cols() * cw - 1),
+                py.saturating_sub(grid * ch).min(t.vt.rows() * ch - 1),
+            )
+        });
         let point = (t.top() + y, x);
         match drag {
             Drag::Resize => {
@@ -480,10 +512,10 @@ impl Editor {
                 self.layout_terminal();
                 return Some(vec![]);
             }
-            Drag::Child => {
+            Drag::Child(_) => {
                 m.x = x;
                 m.y = y;
-                return Some(request(Request::Write(t.id, t.vt.mouse(m))));
+                return Some(request(Request::Write(t.id, t.vt.mouse_at(m, pixels))));
             }
             Drag::Selection(anchor) => {
                 if m.y < grid {
@@ -605,13 +637,13 @@ impl Editor {
         {
             m.x = x;
             m.y = y;
-            let bytes = t.vt.mouse(m);
+            let bytes = t.vt.mouse_at(m, pixels);
             let id = t.id;
             if m.pressed
                 && !m.drag
                 && matches!(m.button, Button::Left | Button::Middle | Button::Right)
             {
-                p.drag = Drag::Child;
+                p.drag = Drag::Child(id);
                 self.focus_terminal()
             }
             return Some(request(Request::Write(id, bytes)));

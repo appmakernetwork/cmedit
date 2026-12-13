@@ -33,6 +33,8 @@ pub struct Modes {
     pub mouse_encoding: usize,
     pub sgr_mouse: bool,
     pub pixel_mouse: bool,
+    pub sixel_display: bool,
+    pub sixel_right: bool,
     pub newline: bool,
     pub insert: bool,
     pub reverse: bool,
@@ -200,6 +202,9 @@ pub struct Vt {
     parser: parse::Parser,
     events: Vec<Event>,
     pub cell_size: Option<(usize, usize)>,
+    graphics: bool,
+    cursor_color: Option<[u8; 3]>,
+    pointer: String,
     pub foreground: u32,
     pub background: u32,
 }
@@ -222,13 +227,30 @@ impl Vt {
             titles: vec![],
             link: None,
             last: None,
-            shape: 0,
+            shape: 2,
             parser: Default::default(),
             events: vec![],
             cell_size: None,
+            graphics: false,
+            cursor_color: None,
+            pointer: String::new(),
             foreground: 0xffffff,
             background: 0,
         }
+    }
+    /// Only advertise pictures when the outer display can paint them.
+    pub fn set_host(&mut self, cell: Option<(usize, usize)>, graphics: bool) {
+        self.cell_size = cell.filter(|&(w, h)| (1..=128).contains(&w) && (1..=256).contains(&h));
+        self.graphics = graphics;
+    }
+    fn graphics_cell(&self) -> Option<(usize, usize)> {
+        self.cell_size.filter(|_| self.graphics)
+    }
+    pub fn cursor_color(&self) -> Option<[u8; 3]> {
+        self.cursor_color
+    }
+    pub fn pointer(&self) -> Option<&str> {
+        (!self.pointer.is_empty()).then_some(self.pointer.as_str())
     }
     pub fn rows(&self) -> usize {
         self.grid.rows.len()

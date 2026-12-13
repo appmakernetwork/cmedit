@@ -8,6 +8,7 @@ pub enum Protocol {
 #[derive(Clone, Copy, Default, Debug)]
 pub struct Caps {
     pub pixel_mode: Option<bool>,
+    fixed_pixels: bool,
     pub blue: Option<[u8; 3]>,
     pub rep: bool,
     pub scroll: bool,
@@ -17,6 +18,7 @@ pub struct Caps {
     transfer: bool,
     sixel: bool,
     cell: Option<(usize, usize)>,
+    fallback_cell: Option<(usize, usize)>,
 }
 impl Caps {
     /// Native pixels are consumed by the local compositor. No capability
@@ -35,21 +37,8 @@ impl Caps {
     }
     pub fn receive(&mut self, reply: &str) {
         let s = reply.trim_end_matches(['\x1b', '\\', '\x07']);
-        if let Some(rgb) = s.strip_prefix("]4;4;rgb:") {
-            let mut parts = rgb.split('/');
-            let mut values = [0; 3];
-            for v in &mut values {
-                let Some(ch) = parts.next().filter(|s| {
-                    (1..=4).contains(&s.len()) && s.bytes().all(|c| c.is_ascii_hexdigit())
-                }) else {
-                    return;
-                };
-                *v = (u32::from_str_radix(ch, 16).unwrap() * 255 / ((1 << (4 * ch.len())) - 1))
-                    as u8;
-            }
-            if parts.next().is_none() {
-                self.blue = Some(values);
-            }
+        if let Some(rgb) = s.strip_prefix("]4;4;").and_then(osc_color) {
+            self.blue = Some(rgb);
         }
         if let Some(v) = s.strip_prefix("P>|") {
             self.kitty_anim = v
@@ -63,6 +52,9 @@ impl Caps {
                 Some("3") => self.rep = false,
                 _ => {}
             }
+        }
+        if s.starts_with("[?1016;") && s.ends_with("$y") {
+            self.fixed_pixels = s == "[?1016;3$y";
         }
         match s {
             "[?1016;1$y" => self.pixel_mode = Some(true),
@@ -96,14 +88,20 @@ impl Caps {
     pub(crate) fn kitty_animation(self) -> bool {
         self.kitty && self.kitty_anim && !self.window
     }
+    pub(crate) fn reports_pixels(self) -> bool {
+        self.fixed_pixels || self.pixel_mode == Some(true)
+    }
     pub fn transfer(self) -> bool {
         self.transfer && cfg!(unix)
     }
+    pub(crate) fn set_fallback_cell(&mut self, (w, h): (usize, usize)) {
+        self.fallback_cell = ((1..=128).contains(&w) && (1..=256).contains(&h)).then_some((w, h));
+    }
     pub fn cell_size(self) -> Option<(usize, usize)> {
-        self.cell
+        self.cell.or(self.fallback_cell)
     }
     pub fn pixels(self) -> Option<(Protocol, usize, usize)> {
-        let (w, h) = self.cell?;
+        let (w, h) = self.cell_size()?;
         let p = if self.kitty {
             Protocol::Kitty
         } else if self.sixel {
@@ -113,6 +111,26 @@ impl Caps {
         };
         Some((p, w, h))
     }
+}
+/// Decode an OSC colour value without retaining any of its escape sequence.
+pub(crate) fn osc_color(spec: &str) -> Option<[u8; 3]> {
+    if let Some(hex) = spec.strip_prefix('#') {
+        if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
+        let [_, r, g, b] = u32::from_str_radix(hex, 16).ok()?.to_be_bytes();
+        return Some([r, g, b]);
+    }
+    let mut parts = spec.strip_prefix("rgb:")?.split('/');
+    let mut values = [0; 3];
+    for v in &mut values {
+        let ch = parts
+            .next()
+            .filter(|s| (1..=4).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_hexdigit()))?;
+        let max = (1 << (4 * ch.len())) - 1;
+        *v = ((u32::from_str_radix(ch, 16).ok()? * 255 + max / 2) / max) as u8;
+    }
+    parts.next().is_none().then_some(values)
 }
 #[cfg(test)]
 mod tests {
