@@ -117,6 +117,14 @@ png-parity: image-reference
 	$(CARGO) build --release --example image_decode
 	python3 -B tools/png_parity.py
 
+.PHONY: jpeg-bench
+jpeg-bench: all
+	@test -n "$(JPEG_BEFORE)" || { echo 'Set JPEG_BEFORE to the previous image_decode binary'; exit 2; }
+	mkdir -p target/images
+	$(CC) -O2 -Wall -Wextra tools/decoder_rss.c -o target/images/decoder-rss
+	$(CARGO) build --release --example image_decode
+	python3 -B tools/jpeg_bench.py --before "$(JPEG_BEFORE)" $(JPEG_BENCH_FLAGS)
+
 .PHONY: jpeg-parity pty-jpeg
 pty-jpeg: all
 	python3 -B tools/jpeg_parity.py --prepare

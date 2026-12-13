@@ -29,18 +29,20 @@ def generate():
                             "-d", str(distance), "-e", "7", "--num_threads=3", "--quiet"], check=True)
 
 
-def measure(lang, path, home, scale):
+def measure(executable, path, home, scale, *, raw=False):
     env = {"HOME": home, "XDG_CONFIG_HOME": home, "XDG_CACHE_HOME": home,
            "PATH": os.environ["PATH"], "LC_ALL": "C", "FRAMES": str(int(path.name == "anim.gif"))}
     if scale > 1:
         env["IMAGE_SCALE"] = str(scale)
-    result = subprocess.run([root/"decoder-rss", binary[lang], path],
+    if raw:
+        env["IMAGE_RAW"] = "1"
+    result = subprocess.run([root/"decoder-rss", executable, path],
                             text=True, env=env, capture_output=True, timeout=90)
     line = re.search(r": ([\d.]+) ms, .+?, (\d+) frame\(s\), RGBA FNV-1a ([0-9a-f]{16})",
                      result.stdout)
     peak = re.search(r"peak_rss_kib=(\d+)", result.stderr)
     if result.returncode or line is None or peak is None:
-        raise RuntimeError(f"{lang} {path.name} failed\n{result.stdout}\n{result.stderr}")
+        raise RuntimeError(f"{executable} {path.name} failed\n{result.stdout}\n{result.stderr}")
     ms, frames, fnv = line.groups()
     return {"decode_ms": float(ms), "peak_rss_mib": int(peak[1])/1024,
             "frames": int(frames), "fnv1a": fnv}
@@ -61,7 +63,7 @@ def run(large, runs, dest):
                        samples={lang: [] for lang in binary})
             for i in range(runs):
                 for lang in (reversed(binary) if (i+index) % 2 else binary):
-                    row["samples"][lang].append(measure(lang, path, tmp, scale))
+                    row["samples"][lang].append(measure(binary[lang], path, tmp, scale))
             row["medians"] = s = validate(row, runs)
             results["workloads"].append(row)
             print(f"{label:<26}  "+", ".join(

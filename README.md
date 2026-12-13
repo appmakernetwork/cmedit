@@ -172,7 +172,10 @@ exporting waits for the finest supported scale. Press **Esc** to cancel.
 If the file changed on disk, use **File → Revert** to reload it first.
 Photos over the 40 million pixel or 20,000 pixel per side display limit
 remain reduced. Check the scale in the status bar before exporting.
-The [image checks](docs/parity/images.md) describe limits and test cases.
+On x86 machines with AVX2, the decoder selects vectorized inverse
+transforms and colour conversion automatically. Other CPUs keep the
+portable path. See the [JPEG measurements](docs/benchmarks/jpeg.md)
+and [image checks](docs/parity/images.md) for timings and limits.
 
 ### Picture editing
 
@@ -324,8 +327,9 @@ the extra tools and the comparison tolerances.
 `make benchmarks` runs paired text, CSV and first-page benchmarks and
 builds an offline chart. Run `make picture-memory` first to include picture
 editing and `make image-bench` for the decoder time and memory comparisons.
-These measurements require Linux and the reference checkout's optimized
-`cmedit` binary. See the
+These comparisons require Linux and the reference checkout's optimized
+`cmedit` binary. Use [`make jpeg-bench`](docs/benchmarks/jpeg.md#reproduce)
+to compare two Rust builds directly with the reference photo. See the
 [verification notes](docs/parity/README.md) and
 [benchmark report](docs/benchmarks/README.md) for scope and reproduction.
 

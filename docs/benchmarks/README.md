@@ -62,6 +62,9 @@ measure accuracy separately.
 
 ## Image decoding
 
+For the later Rust JPEG optimizations, see the [paired Rust measurements](jpeg.md).
+The results below use the earlier binaries named at the top of this page.
+
 The [paired decoder runs](codec-bench.json) cover five pairs per input,
 each in a fresh process. Both implementations produced matching FNV-1a
 hashes of all RGBA bytes in every measured frame. The animated GIF uses

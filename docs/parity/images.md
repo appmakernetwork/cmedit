@@ -37,6 +37,29 @@ this operation. The [comparison](../../tools/jxl_parity.py) requires the
 Rust pixels, the original PNG and `djxl` to agree exactly on all six.
 The port preserves the source pixels. The Haskell checkout is unchanged.
 
+## JPEG acceleration
+
+The [entropy reader](../../src/formats/image/jpeg/entropy.rs) reads whole
+words when no marker or escaped byte intervenes. Its 10-bit table can
+return a code and its signed coefficient in one lookup. A progressive
+block stays in scan order until reconstruction. A local 64-bit mask
+identifies coefficients that require a correction bit. On x86-64 the
+SSE2 path builds the mask from packed zero comparisons.
+
+The [full-size inverse transform](../../src/formats/image/jpeg/transform/avx2.rs)
+runs eight columns at once after a positive AVX2 check. It shares its
+integer constants, arithmetic and rounding rules with the scalar path.
+If a dequantized coefficient falls outside −1024 through 1023, the entire
+block uses the original 64-bit transform. This keeps extreme inputs and
+16-bit quantization tables safe. Grayscale and rotated images convert a
+row at a time, and document readers can write RGB samples directly.
+
+The 705 corpus and 68 strip checks passed on the optimized release and
+on a separate build forced through the portable transform, colour and
+progressive mask paths. The latter was tested on the same x86-64 host.
+Two 4,096 × 4,096 GNOME Adwaita JPEGs also matched Pillow exactly at all
+four scales and in raw mode. See the [before and after results](../benchmarks/jpeg.md).
+
 ## Interactive behaviour and limits
 
 - **Photos** open at a scale chosen from 1, ½, ¼ and ⅛. Zoom is measured

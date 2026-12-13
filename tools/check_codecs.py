@@ -50,11 +50,11 @@ def digest(path):
         return hashlib.file_digest(fp, "sha256").hexdigest()
 
 
-def validate(item, runs):
+def validate(item, runs, labels=LABELS):
     hashes = set()
     summaries = {}
-    assert set(item["samples"]) == set(LABELS)
-    for lang in LABELS:
+    assert set(item["samples"]) == set(labels)
+    for lang in labels:
         row = item["samples"][lang]
         assert len(row) == runs and runs > 0
         for value in row:
