@@ -1,30 +1,21 @@
 """Paired Linux decoder benchmarks. Hash all output pixels after timing."""
 import argparse
-import hashlib
 import json
 import os
 from pathlib import Path
 import platform
 import re
-import statistics
 import subprocess
 import sys
 import tempfile
 
 from jxl_parity import hsdecode, reference, utility
+from check_codecs import digest, validate, plans
 
 root = Path("target/images")
 fixtures = root / "fixtures"
 binary = {"Rust": Path("target/release/examples/image_decode"), "Haskell": hsdecode}
 source = reference / "Van_Gogh_-_Starry_Night_-_Google_Art_Project.jpg"
-inputs = [
-    "photo-420.jpg", "photo-444.jpg", "photo-prog.jpg",
-    "photo.png", "photo-16.png", "photo-interlaced.png", "screen.png", "noise.png",
-    "photo.gif", "anim.gif", "photo-lossless.webp", "photo-lossy.webp",
-    "screen-lossless.webp", "screen-lossy-alpha.webp",
-    "photo-modular.jxl", "photo-vardct.jxl", "screen-modular.jxl", "screen-vardct.jxl",
-]
-large = Path("/usr/share/backgrounds/gnome")
 
 
 def generate():
@@ -36,11 +27,6 @@ def generate():
         for distance, kind in enumerate(("modular", "vardct")):
             subprocess.run([utility("cjxl"), fixtures/f"{name}.png", fixtures/f"{name}-{kind}.jxl",
                             "-d", str(distance), "-e", "7", "--num_threads=3", "--quiet"], check=True)
-
-
-def digest(path):
-    with path.open("rb") as fp:
-        return hashlib.file_digest(fp, "sha256").hexdigest()
 
 
 def measure(lang, path, home, scale):
@@ -60,24 +46,11 @@ def measure(lang, path, home, scale):
             "frames": int(frames), "fnv1a": fnv}
 
 
-def validate(item, runs):
-    hashes = set()
-    summaries = {}
-    for lang in binary:
-        row = item["samples"][lang]
-        assert len(row) == runs
-        for value in row:
-            assert value["frames"] == item["frames"]
-            assert value["decode_ms"] > 0 and value["peak_rss_mib"] > 0
-            hashes.add(value["fnv1a"])
-        summaries[lang] = {metric: statistics.median(s[metric] for s in row)
-                           for metric in ("decode_ms", "peak_rss_mib")}
-    assert len(hashes) == 1, (item["file"], hashes)
-    return summaries
-
-
-def run(paths, runs, dest):
-    results = dict(platform=platform.platform(), runs=runs,
+def run(large, runs, dest):
+    commits = {lang: subprocess.check_output(["git", "-C", folder, "rev-parse", "HEAD"], text=True).strip()
+               for lang, folder in [("Rust", "."), ("Haskell", reference)]}
+    paths = [(path, den) for _, _, path, den in plans(large)]
+    results = dict(platform=platform.platform(), runs=runs, commits=commits, large=large,
                    binaries={k: digest(v) for k, v in binary.items()},
                    source_sha256=digest(source), workloads=[])
     with tempfile.TemporaryDirectory(prefix="cmedit-images-") as tmp:
@@ -108,8 +81,4 @@ if __name__ == "__main__":
         parser.error("--runs must be positive")
     if not args.reuse:
         generate()
-    paths = [(fixtures/name, 1) for name in inputs]
-    paths[3:3] = [(Path("target/jpeg/big420.jpg"), d) for d in (4, 1)]
-    if args.large:
-        paths.extend((large/name, 1) for name in ("ring-l.jxl", "pills-l.jxl"))
-    run(paths, args.runs, args.output)
+    run(args.large, args.runs, args.output)

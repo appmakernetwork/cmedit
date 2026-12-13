@@ -27,6 +27,16 @@ if (root/"page-bench.json").exists():
     for name,row,(w,h) in page_results(root):
         title={"svg":"SVG","pdf":"PDF","docx":"DOCX"}[Path(name).suffix[1:]]
         pages.append([title,[[row["Rust"][k],row["Haskell"][k]] for k in ("open_ms","open_rss_mib","peak_rss_mib")]])
+codecs=[]
+codec_runs=0
+if (root/"codec-bench.json").exists():
+    from check_codecs import results
+    saved,series=results(root)
+    if saved["platform"]==text["platform"] and all(
+        text["binaries"][lang]["commit"]==commit for lang,commit in saved["commits"].items()
+    ):
+        codecs=series
+        codec_runs=saved["runs"]
 rows=[]
 for name,item in [*text["workloads"].items(),("table",table)]:
     data=item["medians"]
@@ -51,6 +61,8 @@ header{justify-content:space-between;flex-wrap:wrap;gap:8px}
 i{display:inline-block;width:10px;height:10px;background:var(--rust);border-radius:2px;margin-right:5px}
 .hs{background:var(--hs)}
 nav{gap:4px;flex-wrap:wrap}
+select{background:var(--background,#fff);color:inherit;border:1px solid var(--divider);border-radius:var(--radius,5px);font:inherit;padding:4px}
+[hidden]{display:none!important}
 button{font:inherit;font-size:12px;font-weight:500;cursor:pointer;padding:5px 9px;border:1px solid var(--divider);background:transparent;color:inherit;border-radius:var(--radius,5px)}
 button[aria-pressed=true]{background:var(--secondary,#e6f0f5);color:var(--secondary-foreground,#142936);border-color:var(--rust)}
 h2{font-size:16px;margin:0}
@@ -71,7 +83,7 @@ small{display:block;font-size:12px;line-height:1.5;color:var(--quiet);margin-top
 <body>
 <main>
 <header><div class="legend"><span><i></i>Rust</span><span><i class="hs"></i>Haskell</span></div><nav aria-label="Measurement"></nav></header>
-<div class="controls"><h2></h2><label><input type="checkbox" id="relative" checked>Scale each pair separately</label></div>
+<div class="controls"><h2></h2><select aria-label="Image format" hidden></select><label><input type="checkbox" id="relative" checked>Scale each pair separately</label></div>
 <div id="bars" aria-live="polite"></div>
 <small id="notes"></small>
 </main>
@@ -79,6 +91,7 @@ small{display:block;font-size:12px;line-height:1.5;color:var(--quiet);margin-top
 const rows=__DATA__;
 const images=__IMAGES__;
 const pages=__PAGES__;
+const codecs=__CODECS__;
 const metrics=[
   ["Memory","Resident memory after opening (MiB)"],
   ["Open","Time to first usable frame (ms)"],
@@ -90,6 +103,11 @@ const metrics=[
 if(images.length)metrics.push(["Pictures","Picture editing · peak resident memory (MiB)"]);
 const pageStart=metrics.length;
 if(pages.length)metrics.push(["Page load","First complete Kitty image (ms)"],["Page RSS","Resident memory at first image (MiB)"],["Page peak","Peak resident memory through 500 ms after display (MiB)"]);
+const codecStart=metrics.length;
+if(codecs.length)metrics.push(["Decode","Image decode time (ms)"],["Decode RSS","Peak decoder memory (MiB)"]);
+const format=document.querySelector("select");
+for(const group of new Set(codecs.map(c=>c[0])))format.add(new Option(group,group));
+format.onchange=()=>show(active);
 const nav=document.querySelector("nav");
 let active=0;
 const relative=document.querySelector("#relative");
@@ -98,8 +116,11 @@ function show(i){
   active=i;
   Array.from(nav.children).forEach((b,j)=>b.setAttribute("aria-pressed",i===j));
   document.querySelector("h2").textContent=metrics[i][1];
-  const page=i>=pageStart;
-  const data=page ? pages.map(([name,values])=>[name,values[i-pageStart]]) :
+  const codec=i>=codecStart;
+  format.hidden=!codec;
+  const page=i>=pageStart && !codec;
+  const data=codec ? codecs.filter(r=>r[0]===format.value).map(([,name,values])=>[name,values[i-codecStart]]) :
+    page ? pages.map(([name,values])=>[name,values[i-pageStart]]) :
     i===6 ? images : rows.map(([name,values])=>[name,values[i]]);
   const peak=Math.max(...data.flatMap(r=>r[1]));
   const graph=document.getElementById("bars");
@@ -135,7 +156,8 @@ function show(i){
     graph.append(group);
   }
   const notes=document.querySelector("#notes");
-  notes.textContent=page ? "Medians of __PAGE_RUNS__ paired runs. Identical 120 × 40 PTYs, 8 × 16 px cells and matching image dimensions. Includes transfer of the complete RGBA payload. Terminal paint time is excluded." :
+  notes.textContent=codec ? "Medians of __CODEC_RUNS__ paired runs in fresh processes. Timing excludes file reads and pixel hashing. Peak memory includes the input. Both decoders produced matching RGBA hashes." :
+    page ? "Medians of __PAGE_RUNS__ paired runs. Identical 120 × 40 PTYs, 8 × 16 px cells and matching image dimensions. Includes transfer of the complete RGBA payload. Terminal paint time is excluded." :
     i===6 ? "One run per editor on the same 1280 × 1014 JPEG. The crop session is separate. The other rows are cumulative peaks in a second session with twenty heals, a 50% resize and undo." : "Lower is better. Medians of __TEXT_RUNS__ paired runs per text workload and __CSV_RUNS__ for CSV in a 120 × 40 Linux PTY."+
     ((i===2||i===3)?" CSV uses the final cell. Each text run has __KEYS__ keys and each CSV cell has 25.":"");
   notes.textContent+=" Percentages compare Rust with Haskell.";
@@ -145,11 +167,12 @@ metrics.forEach(([name,label],i)=>{
   b.type="button";b.textContent=name;b.title=label;
   b.addEventListener("click",()=>show(i));nav.append(b);
 });
-show(0);
+show(codecs.length ? codecStart : 0);
 </script>
 </body>
 </html>
 '''
+template=template.replace("__CODECS__",json.dumps(codecs,separators=(",",":"))).replace("__CODEC_RUNS__",str(codec_runs))
 template=template.replace("__PAGES__",json.dumps(pages,separators=(",",":"))).replace("__PAGE_RUNS__",str(page_runs))
 template=template.replace("__IMAGES__",json.dumps(images,separators=(",",":")))
 template=template.replace("__DATA__",json.dumps(rows,separators=(",",":")))
