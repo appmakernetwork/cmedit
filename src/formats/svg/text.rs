@@ -241,7 +241,12 @@ impl<'a> Builder<'a, '_, '_> {
                 color(st.prop("fill"), st.current)?
             };
             let ink = values::alpha(fill, opacity(st.prop("fill-opacity")));
-            out.push(Node::fill(path.clone(), ink).at(scale));
+            let fill = Node::fill(path.clone(), ink).at(scale);
+            out.push(if run.track.is_none() {
+                fill.glyph(self.work.fonts.shared(run.face), g.gid)
+            } else {
+                fill
+            });
             if run.bold {
                 out.push(Node::fill(path, ink).at(Matrix::translate(st.em * 0.035, 0.) * scale))
             }

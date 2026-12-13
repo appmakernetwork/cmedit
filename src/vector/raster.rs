@@ -7,6 +7,7 @@ use super::{
 };
 use crate::formats::image::Mode;
 
+mod glyph;
 const MAX_PIXELS: usize = 16 * 1024 * 1024;
 const MAX_DEPTH: usize = 48;
 const SAMPLES: i32 = 8;
@@ -53,6 +54,7 @@ pub fn render(
         fuel: ((w * h) as u64 * 400).clamp(120_000_000, 1_600_000_000),
         room: (w * h * 8).clamp(4 * 1024 * 1024, 48 * 1024 * 1024),
         scan: Scan::default(),
+        glyphs: Default::default(),
     };
     let ok = cx.draw(&mut canvas, &scene.nodes, view, 0);
     if stop() {
@@ -252,6 +254,7 @@ struct Context<'a> {
     fuel: u64,
     room: usize,
     scan: Scan,
+    glyphs: glyph::Cache,
 }
 // Conservative bounds for an isolated layer. If a filter can generate
 // colour outside its source, or inspecting the group costs too much,
@@ -321,7 +324,28 @@ impl Context<'_> {
                     let pad = pen.map_or(0., |p: &Pen| {
                         p.width.abs() * p.miter.max(1.) * if p.fixed { 1. } else { m.max_scale() }
                     });
-                    if !bounds.map(m).pad(1. + pad).intersects(viewport) {
+                    if !bounds
+                        .map(m)
+                        .pad(if node.glyph.is_some() { 2. } else { 1. + pad })
+                        .intersects(viewport)
+                    {
+                        continue;
+                    }
+                    if node.glyph.is_some()
+                        && let Some(done) = self.glyphs.draw(
+                            node,
+                            m,
+                            img,
+                            &mut self.scan,
+                            &mut Budget {
+                                fuel: &mut self.fuel,
+                                stop: self.stop,
+                            },
+                        )
+                    {
+                        if !done {
+                            return false;
+                        }
                         continue;
                     }
                     let Some(contours) = path.contours(0.035 / m.max_scale().max(0.0001)) else {

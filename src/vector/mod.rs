@@ -80,8 +80,22 @@ pub enum Kind {
     Group(Group),
 }
 
+#[derive(Clone)]
+pub struct GlyphRef {
+    face: Arc<font::Face>,
+    id: usize,
+}
+impl std::fmt::Debug for GlyphRef {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("Glyph")
+            .field(&self.face.ps_name)
+            .field(&self.id)
+            .finish()
+    }
+}
 #[derive(Debug, Clone)]
 pub struct Node {
+    pub glyph: Option<GlyphRef>,
     pub op: Kind,
     pub m: Matrix,
     pub opacity: f32,
@@ -90,11 +104,16 @@ pub struct Node {
 impl Node {
     pub fn new(op: Kind) -> Self {
         Self {
+            glyph: None,
             op,
             m: Matrix::ID,
             opacity: 1.,
             blend: Blend::Normal,
         }
+    }
+    pub fn glyph(mut self, face: Arc<font::Face>, id: usize) -> Self {
+        self.glyph = Some(GlyphRef { face, id });
+        self
     }
     pub fn fill(path: impl Into<Arc<Path>>, brush: impl Into<Brush>) -> Self {
         Self::new(Kind::Fill(path.into(), brush.into(), Rule::Nonzero))
@@ -192,7 +211,12 @@ impl Scene {
     /// limit. Walk on the producer thread, never on the input/render loop.
     pub fn retained_bytes(&self) -> usize {
         const LIMIT: usize = 128 * 1024 * 1024;
-        fn nodes(items: &[Node], depth: u8, total: &mut usize) {
+        fn nodes(
+            items: &[Node],
+            depth: u8,
+            total: &mut usize,
+            fonts: &mut std::collections::HashSet<usize>,
+        ) {
             if depth > 48 {
                 *total = LIMIT;
                 return;
@@ -201,6 +225,11 @@ impl Scene {
             for item in items {
                 if *total >= LIMIT {
                     break;
+                }
+                if let Some(h) = &item.glyph
+                    && fonts.insert(Arc::as_ptr(&h.face) as usize)
+                {
+                    *total += h.face.bytes()
                 }
                 match &item.op {
                     Kind::Mesh(m) => *total += std::mem::size_of_val(m.as_ref()),
@@ -215,17 +244,17 @@ impl Scene {
                             Brush::Gradient(g) => {
                                 *total += size_of::<Gradient>() + g.stops.len() * 8
                             }
-                            Brush::Pattern { items, .. } => nodes(items, depth + 1, total),
+                            Brush::Pattern { items, .. } => nodes(items, depth + 1, total, fonts),
                         }
                     }
                     Kind::Group(g) => {
                         *total += g.filters.len() * 1152;
-                        nodes(&g.children, depth + 1, total);
+                        nodes(&g.children, depth + 1, total, fonts);
                         if let Some(clip) = &g.clip {
-                            nodes(clip, depth + 1, total)
+                            nodes(clip, depth + 1, total, fonts)
                         }
                         if let Some((mask, _)) = &g.mask {
-                            nodes(mask, depth + 1, total)
+                            nodes(mask, depth + 1, total, fonts)
                         }
                     }
                 }
@@ -238,7 +267,7 @@ impl Scene {
                 return LIMIT;
             }
         }
-        nodes(&self.nodes, 0, &mut total);
+        nodes(&self.nodes, 0, &mut total, &mut Default::default());
         total.min(LIMIT)
     }
 }

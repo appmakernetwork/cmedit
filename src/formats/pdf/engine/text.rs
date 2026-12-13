@@ -213,7 +213,9 @@ impl Engine<'_> {
             let stroke = matches!(f.gs.mode, 1 | 2 | 5 | 6);
             if fill {
                 f.push(
-                    Node::fill(path.clone(), f.gs.fill.at(view)).at(view),
+                    Node::fill(path.clone(), f.gs.fill.at(view))
+                        .glyph(face.clone(), gid)
+                        .at(view),
                     f.gs.fill.alpha,
                 )
             }

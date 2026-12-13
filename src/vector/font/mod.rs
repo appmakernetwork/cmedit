@@ -7,6 +7,7 @@ mod program;
 mod type1;
 pub use book::{Book, Resolver, bundled};
 mod glyf;
+pub mod hint;
 pub mod names;
 use crate::vector::Path;
 use std::{

@@ -140,7 +140,11 @@ impl Painter<'_> {
                             0.
                         };
                         let t = m * Matrix(size * fmt.scale, 0., shear * size, size, x, 0.);
-                        self.nodes.push(Node::fill(path.clone(), fmt.color).at(t));
+                        self.nodes.push(
+                            Node::fill(path.clone(), fmt.color)
+                                .glyph(face.clone(), gid)
+                                .at(t),
+                        );
                         if fmt.style.bold && !face.bold {
                             self.nodes.push(Node::stroke(path, fmt.color, 0.025).at(t))
                         }

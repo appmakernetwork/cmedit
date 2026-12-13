@@ -1,7 +1,7 @@
 """Compare the original 17 SVG fixtures against resvg, librsvg and CMeDit.
 
 The reference utility predates faceHinted. Give its temporary copy the
-unhinted callback it used before that field was introduced.
+same glyph hint callback used by the reference editor.
 """
 import os
 from pathlib import Path
@@ -15,8 +15,9 @@ build.mkdir(parents=True, exist_ok=True)
 (build / "obj").mkdir(exist_ok=True)
 adapter = (source / "SvgCheck.hs").read_text()
 if "faceHinted" not in adapter:
+    adapter = adapter.replace("glyphKerning, fontMatrix", "glyphKerning, glyphHinter, fontMatrix")
     adapter = adapter.replace("faceKern = glyphKerning f }",
-                              r"faceKern = glyphKerning f, faceHinted = \_ _ -> Nothing }")
+                              "faceKern = glyphKerning f, faceHinted = glyphHinter f }")
 temp = build / "Adapter.hs"
 if not temp.exists() or temp.read_text() != adapter:
     temp.write_text(adapter)

@@ -1,10 +1,10 @@
-//! TrueType glyf outlines, including point-matched components. Never run
-//! file-supplied instructions. Component visits and actual points share a
+//! Unhinted TrueType outlines, including point-matched components.
+//! The optional hinting pass shares this decoder. Visits and points share a
 //! budget so recursive and empty-component fans also terminate.
 use super::{Face, u16_at as u, u32_at as wide};
 use crate::vector::{Matrix, Path, Point, Rect};
 
-struct Reader<'a>(&'a [u8]);
+pub(super) struct Reader<'a>(pub(super) &'a [u8]);
 impl Reader<'_> {
     fn byte(&mut self) -> Option<u8> {
         let (&b, rest) = self.0.split_first()?;
@@ -28,13 +28,49 @@ impl Reader<'_> {
         })
     }
 }
+impl Reader<'_> {
+    pub(super) fn component(&mut self) -> Option<(usize, usize, i32, i32, Matrix)> {
+        let flags = self.word()?;
+        let sub = self.word()?;
+        let xy = flags & 2 != 0;
+        let mut arg = || -> Option<i32> {
+            if flags & 1 == 0 {
+                let a = self.byte()?;
+                Some(if xy { a as i8 as i32 } else { a as i32 })
+            } else {
+                let a = self.word()?;
+                Some(if xy { a as i16 as i32 } else { a as i32 })
+            }
+        };
+        let (a, b) = (arg()?, arg()?);
+        let m = if flags & 8 != 0 {
+            let k = self.fraction()?;
+            Matrix::scale(k, k)
+        } else if flags & 64 != 0 {
+            Matrix::scale(self.fraction()?, self.fraction()?)
+        } else if flags & 128 != 0 {
+            Matrix(
+                self.fraction()?,
+                self.fraction()?,
+                self.fraction()?,
+                self.fraction()?,
+                0.,
+                0.,
+            )
+        } else {
+            Matrix::ID
+        };
+
+        Some((flags, sub, a, b, m))
+    }
+}
 #[derive(Default)]
 pub(super) struct Outline {
-    points: Vec<(Point, bool)>,
-    ends: Vec<usize>,
+    pub(super) points: Vec<(Point, bool)>,
+    pub(super) ends: Vec<usize>,
 }
 impl Outline {
-    fn simple(&mut self, s: &[u8], n: usize, left: &mut usize) -> Option<()> {
+    pub(super) fn simple(&mut self, s: &[u8], n: usize, left: &mut usize) -> Option<()> {
         if n == 0 {
             return Some(());
         }
@@ -92,36 +128,8 @@ impl Outline {
             if *left < 64 || depth >= 10 {
                 break;
             }
-            let flags = data.word()?;
-            let sub = data.word()?;
+            let (flags, sub, a, b, m) = data.component()?;
             let xy = flags & 2 != 0;
-            let mut arg = || -> Option<i32> {
-                if flags & 1 == 0 {
-                    let a = data.byte()?;
-                    Some(if xy { a as i8 as i32 } else { a as i32 })
-                } else {
-                    let a = data.word()?;
-                    Some(if xy { a as i16 as i32 } else { a as i32 })
-                }
-            };
-            let (a, b) = (arg()?, arg()?);
-            let m = if flags & 8 != 0 {
-                let k = data.fraction()?;
-                Matrix::scale(k, k)
-            } else if flags & 64 != 0 {
-                Matrix::scale(data.fraction()?, data.fraction()?)
-            } else if flags & 128 != 0 {
-                Matrix(
-                    data.fraction()?,
-                    data.fraction()?,
-                    data.fraction()?,
-                    data.fraction()?,
-                    0.,
-                    0.,
-                )
-            } else {
-                Matrix::ID
-            };
             let child = self.points.len();
             self.append(face, sub, depth + 1, left)?;
             let delta = if xy {
