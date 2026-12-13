@@ -3,6 +3,12 @@ REFERENCE ?= ../cmedit
 export REFERENCE
 export CARGO_NET_OFFLINE := true
 
+.PHONY: gui-test gui-wayland
+gui-test: all
+	python3 -B tools/gui_test.py
+gui-wayland: all
+	python3 -B tools/gui_test.py --only wayland
+
 .PHONY: pty-strips pty-picture picture-memory pty-transfer pty-folders pty-terminal all run check test test-full windows-check fmt lint clean inventory
 all:
 	$(CARGO) build --release --bin cmedit-rs

@@ -5,6 +5,7 @@ pub mod control;
 #[path = "control_windows.rs"]
 pub mod control;
 pub mod fonts;
+pub mod gui;
 #[cfg(unix)]
 mod posix;
 #[cfg(unix)]
@@ -81,8 +82,8 @@ pub fn paste() -> Option<String> {
     clipboard::run(None)
 }
 
-pub fn copy(text: &str) {
-    if clipboard::run(Some(text)).is_none() && text.len() <= 64 * 1024 {
+pub fn copy(text: &str, terminal: bool) {
+    if clipboard::run(Some(text)).is_none() && terminal && text.len() <= 64 * 1024 {
         let mut out = io::stdout().lock();
         let _ = out
             .write_all(osc52(text).as_bytes())

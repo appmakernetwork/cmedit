@@ -1,6 +1,7 @@
 //! Pure composition, shared geometry, and differential terminal output.
 mod folder;
 mod graphics;
+pub mod gui;
 mod highlight;
 mod image;
 mod pager;
@@ -28,6 +29,12 @@ pub fn draw(e: &Editor, s: &mut Screen) {
 }
 
 fn draw_cached(e: &Editor, s: &mut Screen, cache: &mut Highlight) {
+    draw_base(e, s, cache);
+    if s.rows >= 4 && s.cols >= 8 && e.loading.is_none() {
+        popups(e, s);
+    }
+}
+fn draw_base(e: &Editor, s: &mut Screen, cache: &mut Highlight) {
     let l = e.layout();
     s.reset(l.rows, l.cols);
     s.rep = e.caps.rep;
@@ -139,6 +146,9 @@ fn draw_cached(e: &Editor, s: &mut Screen, cache: &mut Highlight) {
         }
     }
     terminal::draw(e, l, s);
+}
+fn popups(e: &Editor, s: &mut Screen) {
+    let l = e.layout();
     if let Some(t) = &e.explorer.modal {
         tree::modal(s, t)
     }

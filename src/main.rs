@@ -19,6 +19,7 @@ Usage: cmedit-rs [OPTIONS] [+LINE] [FILE ...]
       --no-line-numbers      Hide line numbers
       --no-auto-indent       Do not copy indentation on Enter
       --wrap                 Start with word wrap on
+      --gui                  Open a native Linux window (Wayland or X11)
       --text-render MODE     terminal (default) or kitty for graphical rows
       --readonly             Open read-only
       --restore              Reopen the previous session
@@ -58,6 +59,7 @@ fn run() -> Result<(), String> {
     let mut args = env::args_os().skip(1);
     let mut paths = Vec::new();
     let mut sheet = 1usize;
+    let mut gui = false;
     let (mut flags, mut convert, mut stats, mut line) = (true, false, false, 0usize);
     while let Some(arg) = args.next() {
         if flags && let Some(s) = arg.to_str() {
@@ -84,6 +86,7 @@ fn run() -> Result<(), String> {
                 "--no-line-numbers" => cfg.numbers = false,
                 "--no-auto-indent" => cfg.auto_indent = false,
                 "--wrap" => cfg.wrap = true,
+                "--gui" => gui = true,
                 "--text-render" => cfg.set(
                     "text-render",
                     &args
@@ -122,7 +125,7 @@ fn run() -> Result<(), String> {
             line = 0
         }
     }
-    if convert || !io::stdout().is_terminal() {
+    if convert || !gui && !io::stdout().is_terminal() {
         if paths.is_empty() {
             return Err("Expected a file to convert or an interactive terminal".into());
         }
@@ -155,10 +158,10 @@ fn run() -> Result<(), String> {
         }
         return out.flush().map_err(|e| e.to_string());
     }
-    if !io::stdin().is_terminal() {
+    if !gui && !io::stdin().is_terminal() {
         return Err("Interactive editing requires a terminal on stdin".into());
     }
-    app::run(cfg, &paths, stats).map_err(|e| e.to_string())
+    app::run_display(cfg, &paths, stats, gui).map_err(|e| e.to_string())
 }
 
 fn main() -> ExitCode {

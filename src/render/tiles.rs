@@ -14,7 +14,7 @@ use std::{
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct Tile {
-    rect: Rect,
+    pub(super) rect: Rect,
     image: u32,
     slot: usize,
     index: usize,
@@ -23,12 +23,37 @@ pub(super) struct Tile {
     protocol: Protocol,
     selected: bool,
     cut: bool,
-    visible: bool,
+    pub(super) visible: bool,
 }
 #[derive(Default)]
 pub(super) struct Tiles {
     last: Vec<Tile>,
     uploaded: BTreeMap<u32, (u64, u64)>,
+}
+impl Tile {
+    pub(super) fn native(self, e: &Editor) -> Image {
+        let folder = e.doc().folder.as_ref().unwrap();
+        let generated;
+        let img = if let Some(img) = folder.entries[self.index].thumb.as_deref() {
+            img
+        } else {
+            generated = icon(self.kind);
+            &generated
+        };
+        let (w, h) = crate::platform::gui::CELL;
+        let (w, h) = (w * self.rect.w, h * self.rect.h);
+        let mut dest = super::strips::empty(w, h);
+        for y in 0..h {
+            for x in 0..w {
+                let mut p = img.pixels[(y * img.height / h) * img.width + x * img.width / w];
+                if self.cut {
+                    p[3] /= 2;
+                }
+                dest.pixels[y * w + x] = p;
+            }
+        }
+        dest
+    }
 }
 fn overlaps(a: Rect, b: Rect) -> bool {
     a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h

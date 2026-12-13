@@ -6,7 +6,7 @@ use crate::picture::{Picture, Point, Tool, paint::Canvas};
 use std::fmt::Write;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Icon {
+pub(in crate::render) enum Icon {
     Ring(usize),
     Cross,
     Caret(usize, bool),
@@ -32,7 +32,7 @@ impl Icon {
             Self::Caret(h, _) => (3, h),
         }
     }
-    fn image(self) -> Image {
+    pub(in crate::render) fn image(self) -> Image {
         let (w, h) = self.size();
         let mut img = Image {
             mode: Mode::Auto,
@@ -230,6 +230,32 @@ impl Sprites {
             }
         }
         wanted
+    }
+    pub(in crate::render) fn native(
+        e: &Editor,
+        p: Placement,
+        img: &Image,
+        edit: &Picture,
+    ) -> Vec<(Icon, crate::dialog::Rect, usize, usize)> {
+        let base = p.native_rect();
+        Self::wanted(e, p, img, edit)
+            .into_iter()
+            .flatten()
+            .filter_map(|m| {
+                let (x, y, w, h) = m.clipped(p)?;
+                Some((
+                    m.icon,
+                    crate::dialog::Rect {
+                        x: x + base.x,
+                        y: y + base.y,
+                        w,
+                        h,
+                    },
+                    (x as i32 - m.x) as usize,
+                    (y as i32 - m.y) as usize,
+                ))
+            })
+            .collect()
     }
     pub(in crate::render) fn update(
         &mut self,

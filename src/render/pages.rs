@@ -19,11 +19,12 @@ pub(super) fn strip(e: &Editor) -> Option<&Sheet> {
         || e.loading.is_some()
         || e.terminal.activity.is_some()
         || e.panel.visible
-        || e.menu.is_some()
-        || e.dialog.is_some()
-        || e.settings.is_some()
-        || e.picker.is_some()
-        || e.explorer.modal.is_some()
+        || !e.caps.windowed()
+            && (e.menu.is_some()
+                || e.dialog.is_some()
+                || e.settings.is_some()
+                || e.picker.is_some()
+                || e.explorer.modal.is_some())
     {
         return None;
     }
@@ -58,14 +59,14 @@ pub(super) fn drag(e: &Editor) -> Option<Rect> {
 const BOX: u32 = 99995;
 const SELECT: u32 = 99996;
 const EDGE: u32 = 99997;
-fn ink(id: u32) -> [u8; 4] {
+pub(super) fn ink(id: u32) -> [u8; 4] {
     match id {
         SELECT => [42, 135, 255, 105],
         EDGE => [44, 121, 252, 255],
         _ => [66, 147, 251, 45],
     }
 }
-fn marks(e: &Editor) -> Vec<(u32, Rect)> {
+pub(super) fn marks(e: &Editor) -> Vec<(u32, Rect)> {
     let mut out = vec![];
     let g = e.vector_grid();
     let viewport = vector::Rect::new(0., 0., (g.w * g.cw) as f32, (g.h * g.ch) as f32);

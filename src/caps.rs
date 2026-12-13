@@ -11,11 +11,26 @@ pub struct Caps {
     pub rep: bool,
     pub scroll: bool,
     kitty: bool,
+    window: bool,
     transfer: bool,
     sixel: bool,
     cell: Option<(usize, usize)>,
 }
 impl Caps {
+    /// Native pixels are consumed by the local compositor. No capability
+    /// negotiation, escape sequences or file transfer reach stdout.
+    pub fn window(cell: (usize, usize)) -> Self {
+        Self {
+            window: true,
+            pixel_mode: Some(true),
+            kitty: true,
+            cell: Some(cell),
+            ..Self::default()
+        }
+    }
+    pub fn windowed(self) -> bool {
+        self.window
+    }
     pub fn receive(&mut self, reply: &str) {
         let s = reply.trim_end_matches(['\x1b', '\\', '\x07']);
         if let Some(v) = s.strip_prefix("P>|") {

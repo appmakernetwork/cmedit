@@ -8,7 +8,7 @@ pub struct Mods {
 }
 
 impl Mods {
-    fn from_bits(n: u32) -> Self {
+    pub(crate) fn from_bits(n: u32) -> Self {
         Self {
             shift: n & 1 != 0,
             alt: n & 2 != 0,

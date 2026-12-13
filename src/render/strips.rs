@@ -12,7 +12,7 @@ use std::{collections::HashMap, fmt::Write};
 const MAX_BYTES: usize = 24 * 1024 * 1024;
 const MAX_ROWS: usize = 512;
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Role {
+pub(super) enum Role {
     Text,
     Bar,
     Menu,
@@ -34,12 +34,12 @@ impl Role {
     }
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
-struct Key {
-    role: Role,
-    theme: Theme,
-    w: usize,
-    h: usize,
-    caret: Option<(usize, bool)>,
+pub(super) struct Key {
+    pub role: Role,
+    pub theme: Theme,
+    pub w: usize,
+    pub h: usize,
+    pub caret: Option<(usize, bool)>,
 }
 struct Cached {
     key: Key,
@@ -71,7 +71,7 @@ pub(super) struct Strips {
     frame: u64,
     glyphs: HashMap<(char, usize, usize, bool), Vec<u8>>,
 }
-fn empty(w: usize, h: usize) -> Image {
+pub(super) fn empty(w: usize, h: usize) -> Image {
     Image {
         x: 0,
         y: 0,
@@ -107,7 +107,7 @@ impl Strips {
             img.pixels.into_iter().map(|p| p[3]).collect()
         })
     }
-    fn raster(&mut self, key: Key, row: &[Cell]) -> Image {
+    pub(super) fn raster(&mut self, key: Key, row: &[Cell]) -> Image {
         let (cw, ch) = (key.w, key.h);
         let mut img = empty(cw * row.len(), ch);
         for (x, c) in row.iter().enumerate() {

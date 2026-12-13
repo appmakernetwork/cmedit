@@ -8,7 +8,7 @@ use crate::{
 use std::fmt::Write;
 mod sprites;
 mod tools;
-pub(super) use sprites::Sprites;
+pub(super) use sprites::{Icon, Sprites};
 pub(super) use tools::Tools;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Placement {
@@ -37,11 +37,12 @@ impl Placement {
         }
         let (protocol, cell_w, cell_h) = e.image_protocol()?;
         if img.mode != Mode::Auto
-            || e.menu.is_some() && !e.graphics()
-            || e.dialog.is_some()
-            || e.settings.is_some()
-            || e.picker.is_some()
-            || e.explorer.modal.is_some()
+            || !e.caps.windowed()
+                && (e.menu.is_some() && !e.graphics()
+                    || e.dialog.is_some()
+                    || e.settings.is_some()
+                    || e.picker.is_some()
+                    || e.explorer.modal.is_some())
             || e.panel.visible
             || e.rows < 4
             || e.cols < 8
@@ -88,6 +89,31 @@ impl Placement {
             full_w: g.width,
             full_h: g.height,
         })
+    }
+    pub(super) fn native_rect(self) -> crate::dialog::Rect {
+        crate::dialog::Rect {
+            x: self.x * self.cell_w,
+            y: self.y * self.cell_h,
+            w: self.w * self.cell_w,
+            h: self.h * self.cell_h,
+        }
+    }
+    pub(super) fn raster(self, img: &Image, picture: Option<&crate::picture::Picture>) -> Image {
+        if let Some(pic) = picture {
+            return Self {
+                protocol: Protocol::Sixel,
+                ..self
+            }
+            .composite(img, pic, false);
+        }
+        let r = self.native_rect();
+        let mut surface = super::strips::empty(r.w, r.h);
+        for (y, row) in surface.pixels.chunks_exact_mut(r.w).enumerate() {
+            for (x, p) in row.iter_mut().enumerate() {
+                *p = self.pixel(img, x, y)
+            }
+        }
+        surface
     }
     pub(super) fn kitty(self) -> bool {
         self.protocol == Protocol::Kitty

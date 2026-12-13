@@ -2,6 +2,7 @@
 //! draining each available input batch, and restore the terminal on every exit.
 mod control;
 mod definitions;
+mod display;
 mod filter;
 mod folder;
 mod journal;
@@ -404,7 +405,7 @@ pub fn apply(e: &mut Editor, effects: Vec<Effect>, jobs: &mut Jobs) -> bool {
                     Err(SaveError::Io(err)) => e.error(format!("Save failed: {err}")),
                 }
             }
-            Effect::Copy => crate::platform::copy(&e.clipboard),
+            Effect::Copy => crate::platform::copy(&e.clipboard, !e.caps.windowed()),
             Effect::Paste => {
                 if let Some(text) = crate::platform::paste() {
                     e.clipboard = text
@@ -421,34 +422,56 @@ pub fn apply(e: &mut Editor, effects: Vec<Effect>, jobs: &mut Jobs) -> bool {
 }
 
 pub fn run(config: Config, paths: &[(PathBuf, usize)], stats: bool) -> io::Result<()> {
+    run_display(config, paths, stats, false)
+}
+
+pub fn run_display(
+    mut config: Config,
+    paths: &[(PathBuf, usize)],
+    stats: bool,
+    native: bool,
+) -> io::Result<()> {
+    use display::{Batch, Display};
+    let mut display = Display::open(native)?;
+    if native {
+        config.graphics = true;
+    }
     let mut jobs = Jobs::default();
     let mut polling = poll::Poll::default();
     let mut blink = std::time::Instant::now();
     let mut typing = None;
     let restore = config.restore && paths.is_empty();
     let mut e = Editor::new(24, 80, config);
+    if native {
+        e.caps = crate::caps::Caps::window(crate::platform::gui::CELL);
+        let (rows, cols) = display.size();
+        e.resize(rows, cols);
+    }
     e.root = env::current_dir()?;
     jobs.store.start(&mut e, restore);
     jobs.loader.paths(&mut e, paths);
     jobs.journals.scan(&mut e);
-    let mut term = Terminal::enter()?;
     if e.loading.is_none() {
         let _ = jobs.store.persist(&e, false);
     }
     let mut clean = false;
-    let (rows, cols) = term.size();
+    let (rows, cols) = display.size();
     e.resize(rows, cols);
     let mut decoder = Decoder::default();
-    let mut renderer = Renderer::default();
     let mut data = [0u8; 32768];
     let mut repaint = true;
     let mut last_turn: Option<std::time::Instant> = None;
     let mut last_click: Option<(usize, usize, std::time::Instant, u8)> = None;
     let mut frames = 0u64;
     let mut bytes = 0u64;
-    let mut output = io::stdout().lock();
+    let mut output: Box<dyn Write> = if native {
+        Box::new(io::sink())
+    } else {
+        Box::new(io::stdout().lock())
+    };
     'driver: loop {
         repaint |= jobs.vectors.tick(&mut e);
+        repaint |= display.pending();
         if repaint {
             e.sync_issues();
             let height = e.layout().view.height;
@@ -459,11 +482,8 @@ pub fn run(config: Config, paths: &[(PathBuf, usize)], stats: bool) -> io::Resul
             {
                 e.error(format!("Page read failed: {err}"))
             }
-            let frame = renderer.frame(&e).as_bytes();
-            output.write_all(frame)?;
-            output.flush()?;
+            bytes += display.frame(&e, &mut output)? as u64;
             frames += 1;
-            bytes += frame.len() as u64;
             repaint = false;
         }
         let mut timeout = if decoder.waiting() && jobs.transfer.busy() {
@@ -498,17 +518,19 @@ pub fn run(config: Config, paths: &[(PathBuf, usize)], stats: bool) -> io::Resul
             if jobs.transfer.backpressure() {
                 break;
             }
-            let events = match crate::platform::pty::wait(
-                &mut term,
-                &mut data,
-                timeout,
-                jobs.shells.streams(),
-            )? {
-                Input::Child => break,
-                Input::Eof => break 'driver,
-                Input::Timeout if timeout > 0 && decoder.waiting() => decoder.feed(&[], true),
-                Input::Timeout => break,
-                Input::Bytes(n) => decoder.feed(&data[..n], false),
+            let events = match display.read(&mut decoder, &mut data, timeout, &jobs.shells)? {
+                Batch::Idle => break,
+                Batch::End => break 'driver,
+                Batch::Refresh => {
+                    let (rows, cols) = display.size();
+                    if (rows, cols) != (e.rows, e.cols) {
+                        e.resize(rows, cols);
+                    }
+                    repaint = true;
+                    timeout = 0;
+                    continue;
+                }
+                Batch::Keys(events) => events,
             };
             for mut key in events {
                 if let Key::Reply(s) = &key
@@ -549,7 +571,7 @@ pub fn run(config: Config, paths: &[(PathBuf, usize)], stats: bool) -> io::Resul
                     last_click = Some((m.x, m.y, now, m.clicks));
                 }
                 if key == Key::Focus(true) {
-                    renderer.invalidate();
+                    display.invalidate();
                     polling.focus();
                 }
                 let effects = e.update(key);
@@ -758,7 +780,7 @@ pub fn run(config: Config, paths: &[(PathBuf, usize)], stats: bool) -> io::Resul
             blink = std::time::Instant::now();
             repaint = true
         }
-        let (rows, cols) = term.size();
+        let (rows, cols) = display.size();
         if (rows, cols) != (e.rows, e.cols) {
             e.resize(rows, cols);
             repaint = true;
@@ -769,11 +791,12 @@ pub fn run(config: Config, paths: &[(PathBuf, usize)], stats: bool) -> io::Resul
     drop(jobs.shells);
     jobs.journals.finish(&e, clean);
     let _ = jobs.store.persist(&e, true);
-    let _ = output.write_all(renderer.teardown().as_bytes());
+    display.finish(&mut output);
     drop(output);
-    drop(term);
+    drop(display);
     if stats {
-        eprintln!("CMeDit Rust: {frames} frames, {bytes} terminal bytes")
+        let unit = if native { "window RGBA" } else { "terminal" };
+        eprintln!("CMeDit Rust: {frames} frames, {bytes} {unit} bytes")
     }
     Ok(())
 }
