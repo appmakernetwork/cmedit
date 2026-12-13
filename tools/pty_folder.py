@@ -31,7 +31,7 @@ def terminal_font(root):
 
 fv.new_home=home
 fv.terminal_font=terminal_font
-cases="kitty sixel dumb ctxmenu dblclick reveal sync multiselect multiopen_async nav_backfwd term_here cutpaste copydup cut_sixel drag_tile drag_sixel drag_crumb drag_copy explorer_paste clash progress_cancel quit_replace path_field crumb_drop_cells typeahead details details_sixel sort_menu status_totals ctxmenu_gfx ctxmenu_sixel explorer_ctx_occlusion explorer_ctx_occlusion_sixel crumb_drop crumb_drop_sixel quicklook quicklook_sixel quicklook_details quicklook_details_sixel doc_thumbs doc_thumbs_sixel inline_rename inline_rename_sixel inline_fine inline_case_clash inline_keys inline_vanish inline_badname slow_unlink git_badges git_badges_sixel details_git_inline details_git_inline_sixel git_exit git_hostile git_dos".split()
+cases="kitty sixel dumb ctxmenu dblclick reveal sync multiselect multiopen_async nav_backfwd term_here cutpaste copydup cut_sixel drag_tile drag_sixel drag_crumb drag_copy explorer_paste clash progress_cancel quit_replace path_field crumb_drop_cells typeahead details details_sixel sort_menu status_totals ctxmenu_gfx ctxmenu_sixel explorer_ctx_occlusion explorer_ctx_occlusion_sixel crumb_drop crumb_drop_sixel quicklook quicklook_sixel quicklook_details quicklook_details_sixel doc_thumbs doc_thumbs_sixel inline_rename inline_rename_sixel inline_fine inline_case_clash inline_keys inline_vanish inline_badname slow_unlink git_badges git_badges_sixel details_git_inline details_git_inline_sixel git_exit git_hostile git_dos follow_terminal".split()
 if __name__=="__main__":
     with tempfile.TemporaryDirectory() as root:
         fv.WORK=root

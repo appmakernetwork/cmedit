@@ -78,6 +78,14 @@ impl Editor {
                     ("Sort by Type", F::Sort(Order::Type)),
                     ("Reverse Order", F::Reverse),
                     ("Show Hidden Files", F::Hidden),
+                    (
+                        if self.following() {
+                            "Follow Terminal Folder: on"
+                        } else {
+                            "Follow Terminal Folder: off"
+                        },
+                        F::Follow,
+                    ),
                 ] {
                     items.push(Item::new(label, "", Action::Folder(a)))
                 }

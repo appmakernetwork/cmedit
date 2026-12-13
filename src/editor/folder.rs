@@ -78,6 +78,10 @@ impl Editor {
             self.navigate_history(false);
             return vec![];
         }
+        if action == Follow {
+            self.toggle_follow();
+            return vec![];
+        }
         if action == View {
             let path = if let Some(t) = &self.explorer.panel
                 && self.explorer.focused
@@ -438,6 +442,15 @@ impl Editor {
         add("Open Terminal &Here", "", Terminal);
         add("Go to Folder…", "Ctrl+L", Location);
         if empty {
+            add(
+                if self.following() {
+                    "Follow Terminal Folder: on"
+                } else {
+                    "Follow Terminal Folder: off"
+                },
+                "",
+                Follow,
+            );
             add("Sort by Name", "", Sort(Order::Name));
             add("Sort by Size", "", Sort(Order::Size));
             add("Sort by Date Modified", "", Sort(Order::Date));

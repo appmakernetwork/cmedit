@@ -48,6 +48,7 @@ pub struct Config {
     pub folder_descending: bool,
     pub folder_font: bool,
     pub folder_git: bool,
+    pub folder_follow: bool,
     pub graphics: bool,
     pub text_font: String,
     pub prose: bool,
@@ -92,6 +93,7 @@ impl Default for Config {
             folder_dirs_first: true,
             folder_font: true,
             folder_git: true,
+            folder_follow: false,
             folder_order: crate::folder::Order::Name,
             folder_descending: false,
             graphics: false,
@@ -156,6 +158,7 @@ impl Config {
             "auto-reload" => self.auto_reload = boolean()?,
             "folder-view" => self.folder_view = boolean()?,
             "folder-git" => self.folder_git = boolean()?,
+            "folder-follow-terminal" => self.folder_follow = boolean()?,
             "pdf-view" => self.pdf_view = PageMode::parse(&value).ok_or_else(err)?,
             "docx-view" => self.docx_view = PageMode::parse(&value).ok_or_else(err)?,
             "pdf-fit" => {

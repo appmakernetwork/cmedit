@@ -5,6 +5,7 @@ mod definitions;
 mod display;
 mod filter;
 mod folder;
+mod follow;
 mod fonts;
 mod git;
 mod journal;
@@ -127,6 +128,7 @@ pub struct Jobs {
     thumbs: folder::Thumbs,
     preview: preview::Driver,
     git: git::Driver,
+    follow: follow::Follow,
     walk: crate::jobs::Worker<Vec<PathBuf>>,
     definitions: crate::jobs::Worker<Vec<crate::picker::Entry>>,
     search: crate::jobs::Worker<search::Event>,
@@ -518,6 +520,7 @@ pub fn run_display(
             || jobs.thumbs.running()
             || jobs.preview.running()
             || jobs.git.running()
+            || jobs.follow.running()
             || jobs.location.running()
             || jobs.filter.running()
             || jobs.scans.running()
@@ -777,6 +780,7 @@ pub fn run_display(
             repaint = true;
         }
         repaint |= jobs.location.tick(&mut e);
+        repaint |= jobs.follow.tick(&mut e);
         repaint |= jobs.thumbs.tick(&mut e);
         repaint |= jobs.preview.tick(&mut e);
         repaint |= jobs.git.tick(&mut e);

@@ -22,6 +22,7 @@ use std::{
 pub enum Visit {
     Open,
     Push,
+    Follow,
     Back,
     Forward,
     Refresh,
@@ -43,6 +44,7 @@ pub enum Action {
     Duplicate,
     Path(bool),
     Terminal,
+    Follow,
     Search,
     Details,
     Layout(bool),
@@ -235,6 +237,8 @@ pub struct Folder {
     pub look: Option<preview::Look>,
     pub naming: Option<naming::Naming>,
     pub git: git::Marks,
+    pub pending_dir: Option<(u64, PathBuf)>,
+    followed: bool,
     pub drop_pending: bool,
     pub back: VecDeque<(PathBuf, PathBuf)>,
     pub forward: VecDeque<(PathBuf, PathBuf)>,
@@ -272,6 +276,8 @@ impl Folder {
             look: None,
             naming: None,
             git: Default::default(),
+            pending_dir: None,
+            followed: false,
             drop_pending: false,
             back: VecDeque::new(),
             forward: VecDeque::new(),
@@ -331,6 +337,15 @@ impl Folder {
                 self.forward.pop_front().map(|r| r.1)
             }
             Visit::Refresh => Some(previous.1),
+            Visit::Follow => {
+                if self.dir != dir {
+                    if !self.followed {
+                        remember(&mut self.back, previous)
+                    }
+                    self.forward.clear();
+                }
+                None
+            }
             Visit::Push | Visit::Select(_) => {
                 let target = if let Visit::Select(ref p) = visit {
                     Some(p.clone())
@@ -347,6 +362,10 @@ impl Folder {
             }
             Visit::Open => None,
         };
+        if visit != Visit::Refresh {
+            self.followed = visit == Visit::Follow;
+            self.pending_dir = None;
+        }
         if self.dir != dir {
             self.git = Default::default();
             self.top = 0

@@ -12,6 +12,7 @@ pub use batch::{SaveResults, SaveTask};
 mod filter;
 mod find;
 mod folder;
+mod follow;
 pub use code::Completion;
 pub use filter::Filter;
 mod graphics;
@@ -122,6 +123,7 @@ pub struct Editor {
     pub saving: Option<bool>,
     pub transfer: crate::transfer::Ui,
     pub file_work: bool,
+    pub follow_override: Option<bool>,
     pub picture_busy: bool,
     pub focused: bool,
     pub hint_hover: bool,
@@ -175,6 +177,7 @@ impl Editor {
             saving: None,
             transfer: Default::default(),
             file_work: false,
+            follow_override: None,
             picture_busy: false,
             focused: true,
             hint_hover: false,

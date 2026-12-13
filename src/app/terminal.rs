@@ -32,6 +32,7 @@ struct Live {
     sync: Option<Instant>,
     started: Instant,
     sampled: Option<Instant>,
+    directory: Option<(String, PathBuf)>,
 }
 
 fn size(t: &Tab) -> Size {
@@ -130,6 +131,7 @@ impl Live {
             sync: None,
             started: Instant::now(),
             sampled: None,
+            directory: None,
         })
     }
     fn enqueue(&mut self, bytes: &[u8]) -> bool {
@@ -205,11 +207,8 @@ impl Live {
                         t.attention = true;
                         *status = format!("Terminal {} rang the bell", t.id)
                     }
-                    Event::Cwd(host, path)
-                        if (host.is_empty() || host == "localhost")
-                            && Path::new(&path).is_absolute() =>
-                    {
-                        t.cwd = path.into()
+                    Event::Cwd(host, path) if Path::new(&path).is_absolute() => {
+                        self.directory = Some((host, path.into()))
                     }
                     _ => {}
                 }
@@ -412,6 +411,7 @@ impl Shells {
         let p = &mut e.terminal;
         let active = p.tab().map(|t| t.id);
         let status = &mut e.status;
+        let mut directories = vec![];
         self.live.retain(|&id, l| {
             let shown = (p.visible || p.activity.is_some()) && Some(id) == active;
             let focused = shown && p.focused;
@@ -437,6 +437,9 @@ impl Shells {
                     true
                 }
             };
+            if let Some((host, path)) = l.directory.take() {
+                directories.push((id, host, path))
+            }
             let sampled = l.sample(
                 t,
                 if focused {
@@ -453,6 +456,10 @@ impl Shells {
             repaint |= shown && (changed || sampled && !t.vt.modes.sync);
             t.exit.is_none()
         });
+        for (id, host, path) in directories {
+            e.shell_directory(id, host, path, crate::platform::hostname());
+            repaint = true
+        }
         repaint
     }
 }

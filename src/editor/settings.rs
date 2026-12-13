@@ -51,6 +51,9 @@ impl Editor {
             || cfg.tab_width != self.config.tab_width
             || cfg.numbers != self.config.numbers
             || cfg.vertical_bar != self.config.vertical_bar;
+        if self.config.folder_follow != cfg.folder_follow {
+            self.follow_override = None;
+        }
         self.config = cfg;
         if reflow {
             self.prose_cache.clear();

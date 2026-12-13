@@ -208,3 +208,24 @@ pub(crate) fn upload_mode(file: &std::fs::File, mode: Option<u64>) -> io::Result
     let _ = (file, mode);
     Ok(())
 }
+
+pub(crate) fn hostname() -> &'static str {
+    static HOST: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    HOST.get_or_init(|| {
+        #[cfg(unix)]
+        {
+            unsafe extern "C" {
+                fn gethostname(name: *mut std::ffi::c_char, len: usize) -> std::ffi::c_int;
+            }
+            let mut buf = [0u8; 256];
+            // SAFETY: gethostname writes at most the length supplied.
+            if unsafe { gethostname(buf.as_mut_ptr().cast(), buf.len()) } == 0
+                && let Ok(host) = std::ffi::CStr::from_bytes_until_nul(&buf)
+                && let Ok(host) = host.to_str()
+            {
+                return host.to_owned();
+            }
+        }
+        std::env::var("COMPUTERNAME").unwrap_or_default()
+    })
+}

@@ -233,6 +233,12 @@ pub const ROWS: &[Row] = &[
         index: |c| usize::from(c.folder_font),
     },
     toggle!(
+        "folder-follow-terminal",
+        "Folder view follows terminal",
+        "Follow directory changes from the active local terminal (OSC 7).",
+        folder_follow
+    ),
+    toggle!(
         "folder-git",
         "Folder Git badges",
         "Show Git status on items in the folder grid and details list.",
