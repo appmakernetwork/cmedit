@@ -12,7 +12,7 @@ enum Filter {
     Box,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Plane {
     values: Vec<u8>,
     side: usize,
@@ -184,5 +184,59 @@ impl Row<'_> {
             Filter::Vertical => (3 * cur[x] as i32 + self.next[x] as i32 + self.round) >> 2,
             Filter::Box => cur[x * self.nx / self.dx] as i32,
         }
+    }
+}
+
+impl Row<'_> {
+    /// Resolve the filter just once per scanline. The two output samples
+    /// between adjacent source texels use the same two vertical sums with
+    /// reversed weights and alternating rounding offsets.
+    pub(super) fn expanded<'a>(&'a self, dst: &'a mut [u8]) -> &'a [u8] {
+        match self.filter {
+            Filter::Direct => return &self.main[..dst.len()],
+            Filter::Horizontal => self.double::<false>(dst),
+            Filter::Both => self.double::<true>(dst),
+            Filter::Vertical => {
+                for ((v, &a), &b) in dst.iter_mut().zip(self.main).zip(self.next) {
+                    *v = ((3 * a as i32 + b as i32 + self.round) >> 2) as u8;
+                }
+            }
+            Filter::Box => {
+                for (i, v) in dst.iter_mut().enumerate() {
+                    *v = self.main[i * self.nx / self.dx];
+                }
+            }
+        }
+        dst
+    }
+    fn double<const VERTICAL: bool>(&self, dst: &mut [u8]) {
+        let n = dst.len().div_ceil(2);
+        let main = &self.main[..n];
+        let next = &self.next[..n];
+        let sum = |i: usize| {
+            if VERTICAL {
+                3 * main[i] as u16 + next[i] as u16
+            } else {
+                main[i] as u16
+            }
+        };
+        let shift = if VERTICAL { 4 } else { 2 };
+        let (odd, even) = if VERTICAL { (7, 8) } else { (2, 1) };
+        dst[0] = ((4 * sum(0) + even) >> shift) as u8;
+        let pairs = dst[1..].as_chunks_mut::<2>().0;
+        for (i, p) in pairs.iter_mut().enumerate() {
+            let a = sum(i);
+            let b = sum(i + 1);
+            *p = [
+                ((3 * a + b + odd) >> shift) as u8,
+                ((3 * b + a + even) >> shift) as u8,
+            ];
+        }
+        if dst.len().is_multiple_of(2) {
+            dst[2 * n - 1] = ((4 * sum(n - 1) + odd) >> shift) as u8;
+        }
+    }
+    pub(super) fn vertical(&self) -> bool {
+        matches!(self.filter, Filter::Both | Filter::Vertical)
     }
 }

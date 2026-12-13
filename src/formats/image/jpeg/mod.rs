@@ -3,6 +3,7 @@
 //! of repeated scans as well as the input size and output dimensions.
 mod encode;
 mod entropy;
+mod pipeline;
 mod plane;
 mod reduced;
 mod tables;
@@ -67,6 +68,7 @@ fn orientation(exif: &[u8]) -> Option<u8> {
     }
     None
 }
+#[derive(Clone)]
 struct Component {
     id: u8,
     h: usize,
@@ -259,6 +261,10 @@ impl Frame {
             && !self.progressive
             && n == self.parts.len()
         {
+            if let Some(image) = pipeline::stream(self, meta, &scan, tables.restart, data, stop)? {
+                self.streamed = Some(image);
+                return Ok(());
+            }
             self.prepare(true)?;
             Some(Output::new(self, meta))
         } else {

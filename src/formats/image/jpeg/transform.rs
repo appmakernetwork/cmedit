@@ -114,12 +114,40 @@ pub(super) fn samples(
     Ok((w, h, n, raw))
 }
 
+pub(super) struct Colour {
+    lines: [Vec<u8>; 3],
+    rgb: bool,
+}
+impl Colour {
+    pub fn new(w: usize, rgb: bool) -> Self {
+        Self {
+            lines: std::array::from_fn(|_| vec![0; w]),
+            rgb,
+        }
+    }
+    pub fn draw(&mut self, frame: &Frame, y: usize, dst: &mut [[u8; 4]]) {
+        let [a, b, c, _] = frame.rows(y);
+        let [r, g, buff] = &mut self.lines;
+        let luma = a.expanded(r);
+        let cb = b.expanded(g);
+        let cr = c.expanded(buff);
+        for (((pixel, &v), &u), &w) in dst.iter_mut().zip(luma).zip(cb).zip(cr) {
+            let [x, y, z] = if self.rgb {
+                [v, u, w]
+            } else {
+                rgb(v as i32, u as i32, w as i32).map(|v| v as u8)
+            };
+            *pixel = [x, y, z, 255];
+        }
+    }
+}
 pub(super) struct Output {
     pub image: Image,
     width: usize,
     height: usize,
     meta: Metadata,
     is_rgb: bool,
+    colour: Colour,
 }
 impl Output {
     pub fn new(frame: &Frame, meta: Metadata) -> Self {
@@ -153,14 +181,23 @@ impl Output {
             height: h,
             meta,
             is_rgb,
+            colour: Colour::new(w, is_rgb),
             image,
         }
+    }
+    pub fn rgb(&self) -> bool {
+        self.is_rgb
     }
     pub fn draw(&mut self, frame: &Frame, from: usize, to: usize) {
         let (w, h) = (self.width, self.height);
         let n = frame.parts.len();
         let adobe = self.meta.adobe;
         for y in from..to.min(h) {
+            if n == 3 && self.meta.orientation == 1 {
+                self.colour
+                    .draw(frame, y, &mut self.image.pixels[y * w..(y + 1) * w]);
+                continue;
+            }
             let rows = frame.rows(y);
             let pixel = |x: usize| {
                 let get = |i: usize| rows[i].sample(x);
