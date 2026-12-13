@@ -224,6 +224,12 @@ to viewing. The following keys work while the canvas has focus.
 | Rotate, flip, resize, sample a colour | Right-click on the image |
 | Undo, redo, copy PNG | Ctrl+Z, Ctrl+Y, Ctrl+C |
 
+Clone copies the sampled texture. Heal fits that texture to the colour
+around the stroke while keeping the original transparency. With no source
+selected, Heal looks for a nearby match. If none fits, it interpolates
+from the surrounding pixels. A brush that covers the whole picture needs
+an explicit source. Press Escape to cancel a job.
+
 **Ctrl+Shift+S** exports PNG or JPEG, including on a cell-only terminal.
 The first in-place save asks before replacing the original. JPEG is lossy.
 Exports flatten drawings and omit original metadata. The open tab keeps its
@@ -348,7 +354,9 @@ compares all Unicode scalars and replays cursor, clipping and wrapping cases.
 explain the remaining short-row and quoting differences.
 Run `make pty-terminal`, `make pty-folders`, `make pty-transfer`,
 `make pty-picture` and `make pty-strips` to exercise each interactive area
-separately. The terminal suite includes nested picture placement and
+separately. `make parity-retouch` checks final pixels for five retouch
+operations against Haskell and replays each successful undo and redo.
+The terminal suite includes nested picture placement and
 fallback. `make pty` also checks narrow dialogs, theme preview, searching
 the manual and saving a byte-identical Markdown copy. `make parity-about`
 compares About animation cells with Haskell at seven widths. On Linux,

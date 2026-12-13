@@ -94,8 +94,8 @@ fn retouch_patch_and_undo_preserve_distant_layers_and_prior_history() {
     p.place(left);
     p.place(shape(Tool::Oval, (50., 30.), (66., 48.)));
     let distant = Arc::clone(&p.layers[1]);
-    p.strokes
-        .push_back(shape(Tool::Pixelate, (2., 8.), (22., 25.)));
+    p.queue_stroke(shape(Tool::Pixelate, (2., 8.), (22., 25.)))
+        .unwrap();
     apply(&mut p, &mut img, Work::Stroke);
     assert_eq!(p.layers.len(), 1);
     assert!(Arc::ptr_eq(&distant, &p.layers[0]));
@@ -105,7 +105,8 @@ fn retouch_patch_and_undo_preserve_distant_layers_and_prior_history() {
     assert_eq!(img.pixels, src.pixels);
     p.undo(&mut img, true);
     assert_eq!(p.flattened(&img).pixels, marked.pixels);
-    p.strokes.push_back(shape(Tool::Blur, (2., 8.), (22., 25.)));
+    p.queue_stroke(shape(Tool::Blur, (2., 8.), (22., 25.)))
+        .unwrap();
     apply(&mut p, &mut img, Work::Stroke);
     assert_ne!(p.flattened(&img).pixels, marked.pixels);
     p.undo(&mut img, false);
@@ -194,4 +195,124 @@ fn fenced_pointer_modes_and_zero_graphics_fallback() {
     e.update(Key::CtrlShift('s'));
     assert!(r.frame(&e).contains("\x1b[?1016l\x1b[?1016$p"));
     assert_eq!(e.caps.pixel_mode, Some(true));
+}
+
+#[test]
+fn clone_samples_the_original_once_and_filters_hidden_colour() {
+    let mut base = pattern(48, 12);
+    let row = 6 * 48;
+    base.pixels[row + 2] = [255, 0, 0, 0];
+    base.pixels[row + 3] = [0, 0, 255, 255];
+    let mut p = Picture::default();
+    p.brush = 6;
+    p.source = Some(Point::new(3., 6.5));
+    let mut stroke = shape(Tool::Clone, (10.5, 6.5), (35.5, 6.5));
+    let mut once = base.clone();
+    p.queue_stroke(stroke.clone()).unwrap();
+    // Later changes to the source and brush do not alter a queued stroke.
+    p.brush = 1;
+    p.source_offset = None;
+    p.source = None;
+    apply(&mut p, &mut once, Work::Stroke);
+    assert_eq!(once.pixels[row + 10], [0, 0, 255, 128]);
+    let mut twice = base.clone();
+    stroke.extend(stroke.a());
+    p.source = Some(Point::new(3., 6.5));
+    p.brush = 6;
+    p.queue_stroke(stroke).unwrap();
+    apply(&mut p, &mut twice, Work::Stroke);
+    assert_eq!(once.pixels, twice.pixels);
+    // The source here is under the painted path. It must be immutable.
+    let expected = (base.pixels[row + 20][0] as u16 + base.pixels[row + 21][0] as u16).div_ceil(2);
+    assert_eq!(once.pixels[row + 28][0], expected as u8);
+    p.undo(&mut twice, false);
+    assert_eq!(twice.pixels, base.pixels);
+    p.undo(&mut twice, true);
+    assert_eq!(twice.pixels, once.pixels);
+}
+
+#[test]
+fn healing_preserves_alpha_and_the_surrounding_gradient() {
+    let mut base = pattern(64, 64);
+    for (i, px) in base.pixels.iter_mut().enumerate() {
+        let (x, y) = ((i % 64) as u8, (i / 64) as u8);
+        *px = [48 + x * 2, 89 + y, 126 + x + y, x + y]
+    }
+    let mut dirty = base.clone();
+    for y in 29..36 {
+        for x in 29..36 {
+            dirty.pixels[y * 64 + x][..3].copy_from_slice(&[239, 1, 240])
+        }
+    }
+    for source in [None, Some(Point::new(12., 16.5))] {
+        let mut pic = dirty.clone();
+        let mut p = Picture::default();
+        p.brush = 16;
+        p.source = source;
+        p.queue_stroke(shape(Tool::Heal, (32.5, 32.5), (32.5, 32.5)))
+            .unwrap();
+        apply(&mut p, &mut pic, Work::Stroke);
+        for (out, expected) in pic.pixels.iter().zip(&base.pixels) {
+            assert_eq!(out[3], expected[3]);
+            for c in 0..3 {
+                assert!(out[c].abs_diff(expected[c]) <= 2, "{out:?} != {expected:?}")
+            }
+        }
+        p.undo(&mut pic, false);
+        assert_eq!(pic.pixels, dirty.pixels);
+    }
+}
+
+#[test]
+fn whole_image_spot_and_cancelled_work_leave_no_history() {
+    use std::cell::Cell;
+    let mut p = Picture::default();
+    p.brush = 32;
+    let s = shape(Tool::Heal, (4., 4.), (4., 4.));
+    p.queue_stroke(s).unwrap();
+    let result = p
+        .plan(5, Arc::new(pattern(8, 8)), Work::Stroke)
+        .run(|| false);
+    assert!(
+        result
+            .err()
+            .unwrap()
+            .contains("nothing around it to heal from")
+    );
+    let mut bad = shape(Tool::Clone, (1., 2.), (3., 4.));
+    assert!(p.queue_stroke(bad.clone()).is_err());
+    bad.points[1].y = f32::NAN;
+    p.source = Some(Point::new(9., 9.));
+    assert!(p.queue_stroke(bad).is_err());
+    let calls = Cell::new(0);
+    let s = shape(Tool::Heal, (40., 40.), (130., 120.));
+    p.queue_stroke(s).unwrap();
+    let result = p
+        .plan(5, Arc::new(pattern(150, 150)), Work::Stroke)
+        .run(|| {
+            calls.set(calls.get() + 1);
+            calls.get() > 260
+        });
+    assert_eq!(result.err(), Some("Cancelled"));
+    assert_eq!(p.source_offset, None);
+    assert_eq!(p.source, Some(Point::new(9., 9.)));
+    assert_eq!(p.depth(), (0, 0));
+    assert!(!p.modified());
+}
+
+#[test]
+fn rectangular_filters_keep_hidden_colours_out_and_clip_to_the_image() {
+    for tool in [Tool::Pixelate, Tool::Blur] {
+        let mut img = pattern(3, 2);
+        img.pixels[..2].copy_from_slice(&[[97, 250, 1, 0], [1, 47, 200, 255]]);
+        let orig = img.clone();
+        let mut p = Picture::default();
+        p.brush = 1;
+        p.queue_stroke(shape(tool, (2., 1.), (-2., -2.))).unwrap();
+        apply(&mut p, &mut img, Work::Stroke);
+        assert_eq!(img.pixels[..2], [[1, 47, 200, 128]; 2]);
+        assert_eq!(img.pixels[2..], orig.pixels[2..]);
+        p.undo(&mut img, false);
+        assert_eq!(img.pixels, orig.pixels);
+    }
 }

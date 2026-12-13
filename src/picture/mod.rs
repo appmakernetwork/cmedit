@@ -4,6 +4,7 @@
 pub(crate) mod font;
 pub mod paint;
 pub mod palette;
+pub(crate) mod retouch;
 mod transform;
 use crate::{dialog::Field, formats::image::Image};
 use std::{collections::VecDeque, sync::Arc};
@@ -236,7 +237,13 @@ impl Shape {
             )
         {
             self.points[1] = p
-        } else if self.points.len() < 16384 {
+        } else if self.points.len()
+            < if matches!(self.tool, Tool::Clone | Tool::Heal) {
+                retouch::MAX_POINTS
+            } else {
+                16384
+            }
+        {
             self.points.push(p)
         }
     }
@@ -348,7 +355,7 @@ pub struct Picture {
     pub source_offset: Option<Point>,
     pub previous_tool: Tool,
     pub layers: Vec<Arc<Shape>>,
-    pub strokes: VecDeque<Shape>,
+    pub(crate) strokes: VecDeque<retouch::Stroke>,
     pub generation: u64,
     pub overlay: u64,
     pub state: u64,
@@ -358,11 +365,11 @@ pub struct Picture {
     pub angle: i16,
     pub rotating: Option<(Point, i16)>,
     pub pointer_shape: &'static str,
-    pub radius: usize,
     pub brush: usize,
     pub source_pick: bool,
     pub cropping: bool,
     pub dragging: bool,
+    pub(crate) stroke_bounds: Option<(Point, Point)>,
     pub palette: bool,
     pub panel: palette::Panel,
     pub number: u32,
@@ -399,11 +406,11 @@ impl Default for Picture {
             angle: 0,
             rotating: None,
             pointer_shape: "default",
-            radius: 8,
             brush: 3,
             source_pick: false,
             cropping: false,
             dragging: false,
+            stroke_bounds: None,
             palette: true,
             panel: Default::default(),
             number: 1,
@@ -512,6 +519,7 @@ impl Picture {
         self.source_pick = false;
         self.moving = None;
         self.dragging = false;
+        self.stroke_bounds = None;
         if self.replacing.take().is_some() {
             self.generation += 1
         }

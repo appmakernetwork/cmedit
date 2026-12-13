@@ -12,6 +12,10 @@ import Data.IORef
 import Data.Char (ord, chr)
 import qualified Cmedit.Csv as C
 import qualified Cmedit.About as A
+import qualified Cmedit.Image as I
+import qualified Cmedit.ImageRetouch as R
+import qualified Cmedit.Geom as Geo
+import qualified Data.Array.Unboxed as UA
 import qualified Data.Map.Strict as Map
 import qualified Cmedit.Lint as L
 import qualified Cmedit.Link as Link
@@ -58,6 +62,7 @@ main = do
   args <- getArgs
   input <- getContents
   case args of
+    ["retouch"] -> mapM_ (putStrLn . retouch) (lines input)
     ["about"] -> mapM_ (putStrLn . wordmark) [(w,f) | w <- [4,20,35,40,44,48,51],
                                                 f <- [0..A.aboutTotalFrames] ++ [200]]
     ["table"] -> void (foldM tableStep initial (lines input))
@@ -172,3 +177,41 @@ linkRecords line =
       path = maybe "" target (Link.filePathUri raw)
       spanText (a,b,u) = show a ++ ":" ++ show b ++ ":" ++ target u
   in intercalate "|" (path : map spanText (Link.urlSpans (T.pack raw)))
+
+-- Eighth-pixel coordinates keep the traces exact under either floating
+-- point representation. Hash every RGBA channel, including untouched bytes.
+retouch :: String -> String
+retouch wire = case map read (words wire) of
+  mode:w:h:patternId:size:dx:dy:coords ->
+    let eighth n = fromIntegral (n :: Int) / 8
+        points (x:y:rest) = Geo.Pt (eighth x) (eighth y) : points rest
+        points _ = []
+        px x y = map fromIntegral $ case patternId of
+          1 -> [x*19+y*3,x+y*71,x*y*7,if (x+y) `mod` 4 == 0 then 0 else x*17+y*43]
+          2 | blemish -> [8,14,9,255]
+            | otherwise -> [97+x,130+y,112+x+y,255]
+          3 | blemish -> [249,19,190,255]
+            | otherwise -> [128+checker,92-checker,187+checker,255]
+          4 -> [120,139,218,255]
+          5 -> [x*137+y*211,x*y*73+x*53,x*97+y*73,255]
+          _ -> [x*3+y,x+y*3,x+y*2,255]
+          where blemish = (x-w `div` 2)^2+(y-h `div` 2)^2 < 9
+                checker = if (x `div` 3+y `div` 3) `mod` 2 == 0 then 48 else -48
+        img = I.Image w h "RGBA" $ UA.listArray (0,w*h*4-1)
+                [v | y <- [0..h-1], x <- [0..w-1], v <- px x y]
+        brush = R.Brush (max 1 (fromIntegral size/2)) 0.55
+        off = (eighth dx,eighth dy)
+        op = case mode of
+          0 -> R.OpClone off
+          1 -> R.OpHeal off
+          2 -> R.OpSpot
+          3 -> R.OpFilter R.BoxBlur size
+          _ -> R.OpFilter R.Pixelate size
+        run = do
+          p <- R.applyRetouchAfter img brush (points coords) op
+          if R.patchEmpty p then Right img else R.applyPatch p img
+    in case run of
+      Left msg -> "error " ++ msg
+      Right out -> show $ BS.foldl' (\a n -> (a `xor` fromIntegral n) * 1099511628211)
+          (14695981039346656037 :: Word64) (BS.pack (UA.elems (I.imgPix out)))
+  _ -> error "bad retouch trace"

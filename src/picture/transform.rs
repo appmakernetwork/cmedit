@@ -242,148 +242,6 @@ fn crop(img: &Image, shape: &Shape, angle: i16) -> Image {
     }
     out
 }
-fn retouch(
-    img: &Image,
-    presented: &Image,
-    s: &Shape,
-    source: Option<Point>,
-    brush: usize,
-    radius: usize,
-    stop: &impl Fn() -> bool,
-) -> Result<Patch, &'static str> {
-    let (a, b) = s.bounds();
-    let region = matches!(s.tool, Tool::Blur | Tool::Pixelate);
-    let radius = radius.clamp(1, 96);
-    let r = if region { 0. } else { brush as f32 * 0.5 };
-    let (x0, y0) = (
-        ((a.x - r).floor() as usize).min(img.width - 1),
-        ((a.y - r).floor() as usize).min(img.height - 1),
-    );
-    let x1 = ((b.x + r).ceil() as usize).clamp(x0 + 1, img.width);
-    let y1 = ((b.y + r).ceil() as usize).clamp(y0 + 1, img.height);
-    let w = x1 - x0;
-    let h = y1 - y0;
-    let mut data = Vec::with_capacity(w * h);
-    for row in img.pixels.chunks_exact(img.width).skip(y0).take(h) {
-        data.extend_from_slice(&row[x0..x1])
-    }
-    match s.tool {
-        Tool::Pixelate => {
-            for y in (0..h).step_by(radius) {
-                if stop() {
-                    return Err("Cancelled");
-                }
-                for x in (0..w).step_by(radius) {
-                    let mut sum = [0.; 4];
-                    let mut n = 0.;
-                    for j in y..h.min(y + radius) {
-                        for i in x..w.min(x + radius) {
-                            add(&mut sum, data[j * w + i], 1.);
-                            n += 1.
-                        }
-                    }
-                    for j in y..h.min(y + radius) {
-                        data[j * w + x..j * w + w.min(x + radius)].fill(rgba(sum, n))
-                    }
-                }
-            }
-        }
-        Tool::Blur => {
-            // Two running box sums, independent of the blur radius.
-            let mut buf = vec![[0u8; 4]; w * h];
-            for y in 0..h {
-                if stop() {
-                    return Err("Cancelled");
-                }
-                blur_line(&data, &mut buf, y * w, w, 1, radius)
-            }
-            for x in 0..w {
-                if stop() {
-                    return Err("Cancelled");
-                }
-                blur_line(&buf, &mut data, x, h, w, radius)
-            }
-        }
-        _ => {
-            let first = s.a();
-            let mut dab = |p: Point| {
-                // Estimate the clean neighbourhood from a ring outside the brush.
-                let mut bg = [0.; 4];
-                for k in 0..48 {
-                    let angle = k as f32 * PI / 24.;
-                    let (sn, cs) = angle.sin_cos();
-                    add(
-                        &mut bg,
-                        sample(
-                            presented,
-                            (p.x + cs * r * 1.35) as i32,
-                            (p.y + sn * r * 1.35) as i32,
-                        ),
-                        1.,
-                    )
-                }
-                let surround = rgba(bg, 48.);
-                for y in ((p.y - r) as usize).max(y0)..((p.y + r).ceil() as usize).min(y1) {
-                    for x in ((p.x - r) as usize).max(x0)..((p.x + r).ceil() as usize).min(x1) {
-                        let distance = Point::new(x as f32 + 0.5, y as f32 + 0.5).distance(p);
-                        let amount = ((r - distance) / (r * 0.22).max(1.)).clamp(0., 1.);
-                        if amount == 0. {
-                            continue;
-                        }
-                        let paint = source.map_or(surround, |src| {
-                            sample(
-                                presented,
-                                (src.x + x as f32 - first.x).round() as i32,
-                                (src.y + y as f32 - first.y).round() as i32,
-                            )
-                        });
-                        let dst = &mut data[(y - y0) * w + (x - x0)];
-                        for i in 0..4 {
-                            dst[i] = (paint[i] as f32 * amount + dst[i] as f32 * (1. - amount))
-                                .round() as u8
-                        }
-                    }
-                }
-            };
-            dab(first);
-            for pair in s.points.windows(2) {
-                let n = (pair[0].distance(pair[1]) / (r * 0.3).max(1.)).ceil() as usize;
-                for i in 1..=n {
-                    if stop() {
-                        return Err("Cancelled");
-                    }
-                    dab(pair[0].lerp(pair[1], i as f32 / n as f32))
-                }
-            }
-        }
-    }
-    Ok(Patch {
-        x: x0,
-        y: y0,
-        width: w,
-        data,
-    })
-}
-fn blur_line(src: &[Pixel], dst: &mut [Pixel], base: usize, n: usize, step: usize, r: usize) {
-    let mut sum = [0.; 4];
-    let mut count = 0.;
-    for i in 0..r.min(n) {
-        add(&mut sum, src[base + step * i], 1.);
-        count += 1.
-    }
-    for i in 0..n {
-        if i + r < n {
-            add(&mut sum, src[base + step * (i + r)], 1.);
-            count += 1.
-        }
-        if i > r {
-            add(&mut sum, src[base + step * (i - r - 1)], -1.);
-            count -= 1.
-        }
-        dst[base + step * i] = rgba(sum, count)
-    }
-}
-
 use super::paint::Canvas;
 use std::sync::Arc;
 
@@ -402,10 +260,8 @@ pub struct Plan {
     img: Arc<Image>,
     layers: Vec<Arc<Shape>>,
     shape: Option<Shape>,
-    source: Option<Point>,
+    stroke: Option<super::retouch::Stroke>,
     angle: i16,
-    brush: usize,
-    radius: usize,
     state: u64,
     id: u64,
 }
@@ -417,7 +273,8 @@ pub struct Product {
 }
 enum Output {
     Image(Image),
-    Stroke(Patch, Option<Image>, Vec<usize>, Tool),
+    Stroke(Patch, Option<Image>, Vec<usize>, Tool, Option<Point>),
+    Empty,
 }
 impl Picture {
     pub fn pending_turn(&self, redo: bool) -> Option<Turn> {
@@ -434,7 +291,6 @@ impl Picture {
     }
     pub fn plan(&mut self, id: u64, img: Arc<Image>, work: Work) -> Plan {
         let shape = match work {
-            Work::Stroke => self.strokes.pop_front(),
             Work::Crop(_) => self.draft.clone(),
             _ => None,
         };
@@ -442,14 +298,12 @@ impl Picture {
             work,
             img,
             layers: self.layers.clone(),
-            source: self
-                .source_offset
-                .zip(shape.as_ref())
-                .map(|(d, s)| Point::new(d.x + s.a().x, d.y + s.a().y))
-                .or(self.source),
+            stroke: if work == Work::Stroke {
+                self.strokes.pop_front()
+            } else {
+                None
+            },
             shape,
-            brush: self.brush,
-            radius: self.radius,
             state: self.state,
             angle: self.angle,
             id,
@@ -466,7 +320,11 @@ impl Picture {
     pub fn land(&mut self, img: &mut Image, product: Product) -> String {
         let work = product.work;
         match (work, product.output) {
-            (Work::Stroke, Output::Stroke(mut patch, merged, matched, t)) => {
+            (Work::Stroke, Output::Empty) => "Nothing to retouch".into(),
+            (Work::Stroke, Output::Stroke(mut patch, merged, matched, t, offset)) => {
+                if matches!(t, Tool::Clone | Tool::Heal) && self.source.is_some() {
+                    self.source_offset = offset;
+                }
                 let label = t.name();
                 let count = matched.len();
                 if let Some(next) = merged {
@@ -528,6 +386,19 @@ impl Plan {
             return Err("Cancelled");
         }
         let base = &*self.img;
+        let rect = if self.work == Work::Stroke {
+            let Some(r) = self.stroke.as_ref().ok_or("No stroke")?.area(base)? else {
+                return Ok(Product {
+                    work: self.work,
+                    output: Output::Empty,
+                    id: self.id,
+                    state: self.state,
+                });
+            };
+            Some(r)
+        } else {
+            None
+        };
         let flat;
         let presented = if self.layers.is_empty() || matches!(self.work, Work::History(..)) {
             base
@@ -560,10 +431,8 @@ impl Plan {
                 self.angle,
             )),
             Work::Stroke => {
-                let s = self.shape.ok_or("No stroke")?;
-                if s.tool == Tool::Clone && self.source.is_none() {
-                    return Err("Alt+click sets the source");
-                }
+                let stroke = self.stroke.as_ref().unwrap();
+                let s = &stroke.shape;
                 // Read from the presented image, including source drawings, but
                 // merge only the drawings whose ink the destination touches.
                 let mut matched = vec![];
@@ -572,23 +441,15 @@ impl Plan {
                     if stop() {
                         return Err("Cancelled");
                     }
-                    if touches(layer, &s, self.brush) {
+                    if touches(layer, s, stroke.size) {
                         let img = merged.get_or_insert_with(|| base.clone());
                         Canvas::new(img).shape(layer, None);
                         matched.push(i)
                     }
                 }
                 let dest = merged.as_ref().unwrap_or(base);
-                let patch = retouch(
-                    dest,
-                    presented,
-                    &s,
-                    self.source,
-                    self.brush,
-                    self.radius,
-                    &stop,
-                )?;
-                Output::Stroke(patch, merged, matched, s.tool)
+                let patch = stroke.apply(dest, presented, rect.unwrap(), &stop)?;
+                Output::Stroke(patch, merged, matched, s.tool, stroke.offset)
             }
         };
         if stop() {

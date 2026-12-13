@@ -29,11 +29,30 @@ only when deliberately updating the baseline.
 | Fonts | [readers](../../src/vector/font/mod.rs), [hinting](../../src/vector/font/hint/mod.rs), [discovery](../../src/platform/fonts.rs) | TrueType, collections, CFF, Type 1, CID mappings, pair positioning and bounded TrueType hints. Fonts are loaded on demand. Bitmap-only colour emoji and full complex-script shaping are gaps. |
 | Image, Gfx | [codecs](../../src/formats/image/mod.rs), [photo jobs](../../src/app/photo.rs), [overlays](../../src/render/graphics.rs) | [Image comparisons](images.md) cover PNG including Adam7, animated GIF, BMP, Netpbm, WebP, JPEG XL, baseline and progressive Huffman JPEG, EXIF and zoom refinement. Kitty, sixel, cells and native windows support GIF playback. Animated WebP and JPEG XL stop at the first displayed frame. Display scaling uses nearest samples and sixel uses 64 colours. |
 | Jxl, JxlBits, JxlEntropy, JxlModular, JxlVarDct | [decoder](../../src/formats/image/jxl/mod.rs), [entropy codes](../../src/formats/image/jxl/entropy.rs), [layers](../../src/formats/image/jxl/layers.rs) | Bare streams, boxes and fragments, modular and VarDCT, progressive frames, XYB conversion, filters, patches, splines and noise. Limited colour management. Six reversible colour transform cases deliberately follow the original source pixels and djxl. |
-| ImageEdit, ImageRetouch | [model](../../src/picture/mod.rs), [operations](../../src/picture/transform.rs), [tools](../../src/editor/picture.rs), [output](../../src/app/picture.rs) | Editable annotations and text, floating palette, crop and straighten, resize, turns, flips, blur, pixelate, clone, heal, PNG and JPEG export, cancellation and mixed undo. Healing approximates the reference solver with a nearby colour sample or a source point. Fonts, outlines and compositing can give different pixels. Flattened exports omit source metadata. |
+| ImageEdit, ImageRetouch | [model](../../src/picture/mod.rs), [operations](../../src/picture/transform.rs), [tools](../../src/editor/picture.rs), [output](../../src/app/picture.rs) | Editable annotations and text, floating palette, crop and straighten, resize, turns, flips, blur, pixelate, clone, heal, PNG and JPEG export, cancellation and mixed undo. [Retouching](../../src/picture/retouch/mod.rs) uses aligned sampling, a bounded spot search and a multigrid Poisson solve. Fonts, outlines and compositing can give different pixels. Flattened exports omit source metadata. |
 | Vt and integrated terminal | [VT](../../src/vt/mod.rs), [terminal](../../src/terminal.rs), [child processes](../../src/app/terminal.rs), [control socket](../../src/platform/control.rs) | POSIX PTYs, tabs, scrollback, command marks, search, selection, activity, signals, filters, shell hooks, editor clients, piped documents and Rerun on Save. Linux is the tested host. No ConPTY backend, full reflow on resize or complete nested graphics forwarding. |
 | File transfer | [protocol](../../src/transfer.rs), [driver](../../src/app/transfer/mod.rs), [DEFLATE](../../src/formats/deflate.rs) | Consent-gated Kitty uploads and downloads, directory trees, drop offers, progress, cancellation, no-clobber publication and bounded compressed input. Exercised with a protocol peer on a PTY. Live remote use remains unverified. |
 | Graphical text and prose | [strips](../../src/render/strips.rs), [prose](../../src/prose/viewport.rs), [editor controls](../../src/editor/prose.rs) | Graphical bars, popups, settings, file views, zoom, proportional text and Markdown preview with source positions. Long lines and unsupported glyphs have fallbacks. Bidirectional shaping and full Markdown coverage remain open. |
 | Native window | [display](../../src/app/display.rs), [damage tracking](../../src/render/gui.rs), [window](../../src/platform/gui.rs), [protocol clients](../../src/platform/gui.c) | Linux Wayland and X11, including X11 with and without shared memory. Tests use private Xvfb and nested Weston. Physical displays, input methods and desktop-specific interactions still need coverage. |
+
+## Retouch replays
+
+`make parity-retouch` sends the same 301 operations to the Haskell image
+module and the Rust editor's stroke queue and worker. The check compares
+a 64-bit hash of every RGBA byte, including hidden colours and all pixels
+outside the brush, or the returned error. Rust also checks exact undo
+and a second hash after redo. `python3 -B tools/retouch_parity.py 3500`
+extends this to 3,701 cases with a fixed seed. Fixtures cover subpixel
+offsets, overlapping paths, odd-sized and one-pixel domains, clipping,
+transparent texels, gradients, texture and a missing boundary ring.
+These cases use the same base pixels and brush positions in both languages.
+They exclude decoding, pointer mapping, vector drawing and export.
+
+The 250 px size ladder bounds the editor's diameter. Clone, blur and pixelate
+are capped at 4,194,304 pixels. A heal, including its boundary, is capped at
+1,600,000. The solver reuses its grids for all three colour channels and
+runs at most 64 cycles per channel. The worker checks cancellation during
+mask construction, source selection, smoothing and final blending.
 
 ## Contracts to keep
 

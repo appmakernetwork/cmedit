@@ -349,7 +349,6 @@ impl Editor {
                         }
                         .unwrap_or(old);
                         p.style.width = p.brush as f32;
-                        p.radius = p.brush;
                     }
                     Swap => std::mem::swap(&mut p.style.color, &mut p.secondary),
                     Fill => p.style.fill = !p.style.fill,
@@ -510,7 +509,10 @@ impl Editor {
             self.picture_zoom(m, q);
             return Some(vec![]);
         }
-        let p = self.doc_mut().picture.as_mut()?;
+        let doc = self.doc_mut();
+        let img = doc.image.as_ref()?;
+        let dims = (img.width, img.height);
+        let p = doc.picture.as_mut()?;
         p.pointer = Some(q);
         if !dragging {
             if matches!(m.button, Button::WheelUp | Button::WheelDown) {
@@ -606,6 +608,7 @@ impl Editor {
                 }
                 _ => {}
             }
+            p.stroke_bounds = matches!(tool, Tool::Clone | Tool::Heal).then_some((q, q));
             p.draft = Some(s);
             p.dragging = true;
             p.overlay += 1;
@@ -615,17 +618,23 @@ impl Editor {
             if let Some(last) = p.moving.as_mut() {
                 s.translate(q.x - last.x, q.y - last.y);
                 *last = q
-            } else if tool == Tool::Heal {
-                let (a, b) = s.bounds();
-                let area = (q.x.max(b.x) - q.x.min(a.x) + p.brush as f32)
-                    * (q.y.max(b.y) - q.y.min(a.y) + p.brush as f32);
-                if area > 1_600_000. {
-                    if m.pressed {
-                        self.status = "Heal strokes are limited to about 1264×1264 pixels".into();
+            } else if let Some((a, b)) = p.stroke_bounds {
+                // Check exactly the same clipped domain the worker allocates.
+                // A refused move leaves the last valid prefix ready to apply.
+                let bounds = (
+                    Point::new(a.x.min(q.x), a.y.min(q.y)),
+                    Point::new(b.x.max(q.x), b.y.max(q.y)),
+                );
+                match crate::picture::retouch::area(tool, p.brush, dims, bounds) {
+                    Ok(_) => {
+                        s.extend(q);
+                        p.stroke_bounds = Some(bounds);
+                    }
+                    Err(err) if m.pressed => {
+                        self.status = err.into();
                         return Some(vec![]);
                     }
-                } else {
-                    s.extend(q)
+                    Err(_) => {}
                 }
             } else {
                 s.extend(q)
@@ -636,21 +645,22 @@ impl Editor {
             return Some(vec![]);
         }
         p.dragging = false;
+        p.stroke_bounds = None;
         if p.cropping {
             return Some(vec![]);
         }
         let s = p.draft.take()?;
         if tool.retouch() {
-            if p.strokes.len() >= 64 {
-                self.status = "Brush queue full — wait for strokes to finish".into();
+            if matches!(tool, Tool::Blur | Tool::Pixelate)
+                && ((s.a().x - s.b().x).abs() < 1. || (s.a().y - s.b().y).abs() < 1.)
+            {
+                self.status = "Drag a rectangle to filter".into();
                 return Some(vec![]);
             }
-            if let Some(source) = p.source
-                && p.source_offset.is_none()
-            {
-                p.source_offset = Some(Point::new(source.x - s.a().x, source.y - s.a().y))
+            if let Err(err) = p.queue_stroke(s) {
+                self.status = err.into();
+                return Some(vec![]);
             }
-            p.strokes.push_back(s);
             p.overlay += 1;
             let waiting = p.strokes.len();
             if self.picture_busy {
