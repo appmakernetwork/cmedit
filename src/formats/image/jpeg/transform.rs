@@ -258,3 +258,39 @@ pub(super) fn pixels(mut frame: Frame, meta: Metadata, stop: &dyn Fn() -> bool) 
     }
     Ok(output.image)
 }
+
+/// Progressive scans have already filled the coefficient arrays. Rebuild
+/// each component independently, release all coefficient storage, and then
+/// colour disjoint scanlines directly into the destination.
+pub(super) fn display(
+    mut frame: Frame,
+    meta: Metadata,
+    stop: &(dyn Fn() -> bool + Sync),
+) -> Result<Image> {
+    use super::super::parallel;
+    if frame.streamed.is_some()
+        || frame.parts.len() != 3
+        || meta.orientation != 1
+        || frame.width.div_ceil(frame.den) * frame.height.div_ceil(frame.den) < 256 * 1024
+    {
+        return pixels(frame, meta, stop);
+    }
+    frame.prepare(false)?;
+    parallel::run(frame.parts.iter_mut(), true, |c| c.reconstruct(stop))?;
+    let mut output = Output::new(&frame, meta);
+    let (width, height) = (output.width, output.height);
+    let rgb = output.rgb();
+    let rows = height.div_ceil(4);
+    let groups = output.image.pixels.chunks_mut(width * rows).enumerate();
+    parallel::run(groups, true, |(n, band)| {
+        let mut writer = Colour::new(width, rgb);
+        for (i, line) in band.chunks_exact_mut(width).enumerate() {
+            if stop() {
+                return Err("Image decoding cancelled");
+            }
+            writer.draw(&frame, n * rows + i, line);
+        }
+        Ok(())
+    })?;
+    Ok(output.image)
+}

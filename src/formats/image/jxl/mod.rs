@@ -7,7 +7,7 @@ mod filter;
 mod header;
 mod modular;
 mod noise;
-mod parallel;
+use super::parallel;
 mod spline;
 #[allow(clippy::excessive_precision, clippy::approx_constant)]
 mod tables;

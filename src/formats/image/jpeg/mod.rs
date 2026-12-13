@@ -385,17 +385,17 @@ pub fn fit_scale((w, h): (usize, usize)) -> usize {
         .find(|&d| fits(w, h, d))
         .unwrap_or(1)
 }
-pub(super) fn read(bytes: &[u8], stop: &dyn Fn() -> bool) -> Result<Image> {
+pub(super) fn read(bytes: &[u8], stop: &(dyn Fn() -> bool + Sync)) -> Result<Image> {
     let den = dimensions(bytes).map_or(1, fit_scale);
     scaled(bytes, den, stop)
 }
 
-pub fn scaled(bytes: &[u8], den: usize, stop: &dyn Fn() -> bool) -> Result<Image> {
+pub fn scaled(bytes: &[u8], den: usize, stop: &(dyn Fn() -> bool + Sync)) -> Result<Image> {
     if !matches!(den, 1 | 2 | 4 | 8) {
         return Err("Unsupported JPEG scale");
     }
     let (frame, meta) = parse_as(bytes, den, false, true, stop)?;
-    transform::pixels(frame, meta, stop)
+    transform::display(frame, meta, stop)
 }
 /// Word drawings carry their own transforms and need the file as stored.
 pub fn stored(bytes: &[u8], den: usize, stop: &dyn Fn() -> bool) -> Result<Image> {

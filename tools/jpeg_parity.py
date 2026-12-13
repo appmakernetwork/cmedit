@@ -36,6 +36,9 @@ def check_strips():
             exif[274] = orientation
             image.save(corpus/f"turn{orientation}.jpg", quality=86, subsampling=orientation % 3,
                        exif=exif, restart_marker_blocks=23)
+        for sampling in (0, 1, 2):
+            image.save(corpus/f"progressive{sampling}.jpg", quality=90, subsampling=sampling,
+                       progressive=True, restart_marker_rows=3)
     for i, factors in enumerate(("1x2,1x1,1x1", "2x2,1x2,2x1", "1x1,2x2,2x2",
                                  "4x1,1x1,1x1", "3x2,1x1,1x1", "4x2,1x1,1x1")):
         subprocess.run(["magick", corpus/"source.png", "-sampling-factor", factors, "-quality", "88",

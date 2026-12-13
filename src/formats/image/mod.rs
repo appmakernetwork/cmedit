@@ -8,6 +8,7 @@ pub use jpeg::{
     dimensions as jpeg_dimensions, fit_scale as jpeg_fit_scale, samples as jpeg_samples,
     scaled as jpeg_scaled, stored as jpeg_stored,
 };
+mod parallel;
 mod png;
 pub(crate) use png::unfilter;
 mod prefix;

@@ -299,10 +299,8 @@ fn large_baselines_stream_at_a_safe_scale_and_progressive_images_remain_bounded(
     assert_eq!(image::jpeg_preview_scale((6000, 4753), (300, 238)), 8);
     assert_eq!(image::jpeg_preview_scale((6000, 4753), (1350, 1069)), 4);
     assert_eq!(image::jpeg_preview_scale((41, 201), (52, 256)), 1);
-    let calls = std::cell::Cell::new(0);
-    let cancelled = jpeg_scaled(&bytes, 2, &|| {
-        calls.set(calls.get() + 1);
-        calls.get() > 22
-    });
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let calls = AtomicUsize::new(0);
+    let cancelled = jpeg_scaled(&bytes, 2, &|| calls.fetch_add(1, Ordering::Relaxed) >= 22);
     assert_eq!(cancelled.unwrap_err(), "Image decoding cancelled");
 }
