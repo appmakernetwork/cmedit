@@ -16,12 +16,12 @@ METRICS=["open_ms","open_rss_mib","type_p50_ms","type_p95_ms","save_ms","peak_rs
 LABELS=["Small text, 2,640 B","JavaScript, 282,010 B","Wide JS, 240,090 B","1 MiB text",
         "8 MiB log","32 MiB CSV, last cell"]
 
-def validate(item,runs):
+def validate(item,runs,extra=()):
     for lang in BINS:
         values=item["samples"][lang]
         assert len(values)==runs and runs>0,(lang,len(values),runs)
         median=item["medians"][lang]
-        assert all(set(x)==set(median) for x in values)
+        assert all(set(x)==set(median).union(extra) for x in values)
         for key,reported in median.items():
             series=[v[key] for v in values]
             assert all(math.isfinite(x) and x>0 for x in series),(key,series)
@@ -66,6 +66,32 @@ def check(root,binaries=False):
     reductions=[(1-s["Rust"]["open_rss_mib"]/s["Haskell"]["open_rss_mib"])*100 for s in items]
     return cells,items,reductions
 
+def page_results(root,binaries=False):
+    from page_bench import FILES, fixtures
+    assets=dict(fixtures()) if binaries else {}
+    report=json.loads((root/"page-bench.json").read_text())
+    text=json.loads((root/"compare.json").read_text())
+    assert report["binaries"]==text["binaries"] and report["platform"]==text["platform"]
+    assert set(report["workloads"])==set(FILES)
+    output=[]
+    for name in FILES:
+        item=report["workloads"][name]
+        if binaries:
+            body=assets[name]
+            assert len(body)==item["bytes"] and hashlib.sha256(body).hexdigest()==item["fixture_sha256"]
+        row=validate(item,report["runs"],("pixels","rgba_sha256","transmitted"))
+        pixels=set()
+        for lang,samples in item["samples"].items():
+            for sample in samples:
+                w,h=sample["pixels"]
+                assert sample["transmitted"]>=4*((w*h*4+2)//3)
+                assert sample["peak_rss_mib"]>=sample["settled_rss_mib"]
+                assert len(bytes.fromhex(sample["rgba_sha256"]))==32
+                pixels.add((w,h))
+        assert len(pixels)==1,(name,pixels)
+        output.append((name,row,next(iter(pixels))))
+    return output
+
 if __name__=="__main__":
     parser=argparse.ArgumentParser()
     parser.add_argument("directory",type=Path,nargs="?",default=Path("target"))
@@ -78,6 +104,10 @@ if __name__=="__main__":
     print("First CSV cell p50",pair(rows[-1],"first_p50_ms",3),"ms, p95",pair(rows[-1],"first_p95_ms",3),"ms")
     slower=[(name,key) for name,row in zip(LABELS,rows) for key in row["Rust"]
             if row["Rust"][key]>=row["Haskell"][key]]
+    if (opts.directory/"page-bench.json").is_file():
+        for name, page, (w,h) in page_results(opts.directory,opts.binaries):
+            print(name,f"{w}×{h}",pair(page,"open_ms",2),"ms",pair(page,"open_rss_mib",2),"MiB")
+            slower.extend((name,key) for key in page["Rust"] if page["Rust"][key]>=page["Haskell"][key])
     if slower:
-        print("Rust was not lower for",slower)
+        print("Rust matched or exceeded the Haskell measurement for",slower)
         if opts.faster:raise SystemExit(1)

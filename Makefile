@@ -116,10 +116,14 @@ parity-csv: oracle
 
 verify: pty-docx pty-pdf pty-svg pty-picture pty-strips pty-transfer pty-folders pty-terminal lint windows-check test-full pty formats images parity parity-csv parity-vt parity-lint parity-links upstream soak soak-long
 
-.PHONY: benchmarks
+.PHONY: benchmarks page-bench
+page-bench: all
+	python3 -B tools/page_bench.py --runs 5
+
 benchmarks: all
 	python3 tools/compare.py --runs 9 --keys 60
 	python3 tools/table_bench.py --runs 5
+	python3 -B tools/page_bench.py --runs 5
 	python3 tools/report.py
 
 .PHONY: parity-links
