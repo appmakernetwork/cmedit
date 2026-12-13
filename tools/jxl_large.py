@@ -54,6 +54,9 @@ def compare(path):
 
 if __name__ == "__main__":
     files = list(map(Path, sys.argv[1:])) or sorted(Path("/usr/share/backgrounds/gnome").glob("*.jxl"))
+    if not files:
+        sys.exit("No wallpapers found. Supply JPEG XL paths to tools/jxl_large.py.")
+    root.mkdir(parents=True, exist_ok=True)
     failed = 0
     with (root / "large.tsv").open("w") as log:
         print("fixture\twidth\theight\tmax_HS\tmax_djxl\tdifferent_HS\tdifferent_djxl\tsha256", file=log)
@@ -68,4 +71,4 @@ if __name__ == "__main__":
                 failed += 1
                 print(path.name, error, flush=True)
     print(f"{len(files)-failed}/{len(files)} large JPEG XL files within one channel level")
-    sys.exit(int(failed > 0 or not files))
+    sys.exit(int(failed > 0))

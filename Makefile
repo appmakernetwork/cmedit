@@ -13,8 +13,8 @@ gui-wayland: all
 .PHONY: pty-strips pty-picture picture-memory pty-transfer pty-folders pty-terminal all run check test test-full windows-check fmt lint clean inventory
 all:
 	$(CARGO) build --release --bin cmedit-rs
-	cp target/release/cmedit-rs target/cmedit-rs.new
-	mv -f target/cmedit-rs.new ./cmedit-rs
+	@set -e; tmp=target/cmedit-rs.new.$$$$; trap 'rm -f "$$tmp"' EXIT; \
+		cp target/release/cmedit-rs "$$tmp"; mv -f "$$tmp" ./cmedit-rs
 
 run: all
 	./cmedit-rs
