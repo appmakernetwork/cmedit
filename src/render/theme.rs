@@ -1,5 +1,6 @@
 //! Resolve styles at emission. A change to the palette invalidates every
 //! cell, including empty space. Values are adapted from Cmedit.Render.
+mod syntax;
 use super::Style;
 use std::fmt::Write;
 

@@ -15,6 +15,26 @@ pub fn is_word(c: char) -> bool {
     tables::WORDS[page][(i >> 6) & 3] & (1u64 << (i & 63)) != 0
 }
 
+/// The reference scanner uses letters only at the start of an
+/// identifier. The generic word class also contains numbers.
+#[inline]
+pub(crate) fn is_alpha(c: char) -> bool {
+    if c.is_ascii() {
+        c.is_ascii_alphabetic()
+    } else {
+        is_word(c) && !c.is_numeric()
+    }
+}
+
+#[inline]
+pub(crate) fn is_upper(c: char) -> bool {
+    if c.is_ascii() {
+        c.is_ascii_uppercase()
+    } else {
+        is_alpha(c) && (c.is_uppercase() || lower(c) != c)
+    }
+}
+
 fn mapped(c: char, ranges: &[(u32, u32, u32, i32)]) -> char {
     let n = c as u32;
     if let Some(&(start, _, stride, delta)) =
@@ -74,8 +94,22 @@ mod tests {
                 char::from_u32(u32::from_le_bytes([row[i], row[i + 1], row[i + 2], 0])).unwrap()
             };
             assert_eq!(
-                (is_word(c), crate::width::break_space(c), lower(c), upper(c)),
-                (row[0] != 0, row[1] != 0, code(2), code(5)),
+                (
+                    is_word(c),
+                    crate::width::break_space(c),
+                    is_alpha(c),
+                    is_upper(c),
+                    lower(c),
+                    upper(c)
+                ),
+                (
+                    row[0] != 0,
+                    row[1] & 1 != 0,
+                    row[1] & 2 != 0,
+                    row[1] & 4 != 0,
+                    code(2),
+                    code(5)
+                ),
                 "U+{:04X}",
                 c as u32
             );

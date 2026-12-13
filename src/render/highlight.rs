@@ -1,9 +1,8 @@
 //! Cache only the visible token runs and a bounded set of recovery points for
 //! multi-line syntax. No retained line slice keeps an unrelated file alive.
-use super::Style;
 use crate::{
     buffer::Buffer,
-    syntax::{LINE_LIMIT, Lang, Run, State, Token, lex},
+    syntax::{LINE_LIMIT, Lang, Run, State, lex},
 };
 use std::collections::BTreeMap;
 
@@ -101,17 +100,5 @@ impl Highlight {
         }
         self.state = line.end;
         &line.runs
-    }
-}
-
-pub(super) fn style(token: Token) -> Style {
-    match token {
-        Token::Text => Style::Text,
-        Token::Str => Style::String,
-        Token::Keyword => Style::Keyword,
-        Token::Type => Style::Type,
-        Token::Builtin | Token::Decorator => Style::Operator,
-        Token::Number => Style::Number,
-        Token::Comment => Style::Comment,
     }
 }

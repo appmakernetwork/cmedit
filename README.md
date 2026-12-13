@@ -118,6 +118,14 @@ files through the terminal, including when the editor runs over SSH. Review
 the paths and the terminal's permission prompt. This is a separate operation
 from copying within the editor's filesystem.
 
+**Syntax highlighting.** The editor and Quick Look use the same rules
+for SQL, Python, Markdown, HTML and XML, JavaScript and TypeScript, CSS,
+shell, JSON, YAML, TOML, INI, FreeMarker, Jinja, Haskell, CSV and TSV
+source, RTF markup and ZIP listings. Rust and C-family modes have a
+smaller keyword set. Highlighting skips lines above 20,000 characters.
+[Syntax comparisons](docs/parity/README.md#syntax-highlighting) check
+the tokens and all six theme palettes against CMeDit.
+
 **Search.** Local find supports multiline text, case sensitivity, whole
 words and input history. In workspace search, Tab moves through the fields.
 Alt+C toggles case matching, Alt+W whole words and Alt+X regular expressions.

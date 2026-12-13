@@ -167,7 +167,7 @@ parity-csv: oracle
 	python3 tools/csv_parity.py
 	python3 -B tools/table_parity.py
 
-verify: parity-formula parity-characters parity-regex parity-retouch pty-transport parity-about parity-width pty-docx pty-pdf pty-svg pty-picture pty-strips pty-transfer pty-folders pty-terminal lint windows-check test-full pty formats images parity parity-csv parity-vt parity-lint parity-links upstream soak soak-long
+verify: parity-syntax parity-formula parity-characters parity-regex parity-retouch pty-transport parity-about parity-width pty-docx pty-pdf pty-svg pty-picture pty-strips pty-transfer pty-folders pty-terminal lint windows-check test-full pty formats images parity parity-csv parity-vt parity-lint parity-links upstream soak soak-long
 
 .PHONY: benchmarks page-bench
 page-bench: all
@@ -185,7 +185,7 @@ parity-links: oracle
 	python3 tools/link_parity.py
 
 .PHONY: parity-extended
-parity-extended: parity-formula parity-characters parity-regex parity-retouch parity-about parity-width parity parity-csv parity-vt parity-lint parity-links
+parity-extended: parity-syntax parity-formula parity-characters parity-regex parity-retouch parity-about parity-width parity parity-csv parity-vt parity-lint parity-links
 	python3 tools/parity.py 5000
 	python3 tools/parity.py 1000 --clipboard
 	python3 tools/csv_parity.py 10000
@@ -198,6 +198,13 @@ parity-extended: parity-formula parity-characters parity-regex parity-retouch pa
 	python3 -B tools/retouch_parity.py 1000
 	python3 -B tools/regex_parity.py 10000
 	python3 -B tools/formula_parity.py 10000
+	python3 -B tools/syntax_parity.py 5000
+
+.PHONY: parity-syntax
+parity-syntax: oracle
+	$(CARGO) build --release --example syntax_trace
+	python3 -B tools/syntax_parity.py
+	$(CARGO) test --release --lib render::theme::syntax::tests -- --ignored
 
 .PHONY: bench-workbook
 bench-workbook: all

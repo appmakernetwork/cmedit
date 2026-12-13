@@ -36,6 +36,24 @@ only when deliberately updating the baseline.
 | Graphical text and prose | [strips](../../src/render/strips.rs), [prose](../../src/prose/viewport.rs), [editor controls](../../src/editor/prose.rs) | Graphical bars, popups, settings, file views, zoom, proportional text and Markdown preview with source positions. Long lines and unsupported glyphs have fallbacks. Bidirectional shaping and full Markdown coverage remain open. |
 | Native window | [display](../../src/app/display.rs), [damage tracking](../../src/render/gui.rs), [window](../../src/platform/gui.rs), [protocol clients](../../src/platform/gui.c) | Linux Wayland and X11, including X11 with and without shared memory. Tests use private Xvfb and nested Weston. Physical displays, input methods and desktop-specific interactions still need coverage. |
 
+## Syntax highlighting
+
+`make parity-syntax` compares the end position and class of every compact
+run and the state carried to the next line against `Cmedit.Syntax`.
+The 2,212-line set covers 17 modes and 23 additional extension aliases.
+Only 478 lines agreed before the scanner changes. The expanded set
+`python3 -B tools/syntax_parity.py 16000` contains 56,844 lines.
+These are deterministic examples and randomized fragments, including
+malformed syntax. They check agreement with the reference heuristics,
+not a compiler's interpretation. Rust-specific and C-family modes are
+outside this comparison.
+
+The syntax target also checks 108 combinations of the 18 logical token
+classes and six terminal themes against `Cmedit.Render.thTokens`.
+The comparison covers foreground colours, bold, italic and underline
+before applying the page background. The PTY and native renderers use
+the same paint values. Pixel-level font appearance depends on the display.
+
 ## Workbook calculation
 
 `make parity-formula` compares a generated XLSX through the original

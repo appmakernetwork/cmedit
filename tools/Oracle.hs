@@ -12,6 +12,8 @@ import Data.IORef
 import Data.Char (ord, chr)
 import qualified Cmedit.Csv as C
 import qualified Cmedit.Xlsx as X
+import qualified Cmedit.Syntax as S
+import qualified Cmedit.Render as Render
 import qualified Cmedit.Formula as F
 import qualified Data.Sequence as Seq
 import qualified Cmedit.About as A
@@ -66,6 +68,8 @@ main = do
   args <- getArgs
   input <- getContents
   case args of
+    ["syntax-styles"] -> mapM_ putStrLn tokenStyles
+    ["syntax"] -> void (foldM syntaxStep S.initialState (lines input))
     ["formula",sheet,lookupSheet] -> formula sheet lookupSheet
     ["retouch"] -> mapM_ (putStrLn . retouch) (lines input)
     ["about"] -> mapM_ (putStrLn . wordmark) [(w,f) | w <- [4,20,35,40,44,48,51],
@@ -78,6 +82,44 @@ main = do
     ["vt"] -> mapM_ (putStrLn . terminal False) (lines input)
     ["vtgfx"] -> mapM_ (putStrLn . terminal True) (lines input)
     _ -> void (foldM step initial (lines input))
+
+-- Each row contains the logical foreground and flags, before remapping
+-- default colours onto a theme's page.
+tokenStyles :: [String]
+tokenStyles =
+    [ unwords (map show [color fg,bold,italic,underline])
+    | theme <- [Render.defaultTheme,Render.lightTheme,Render.cherryBlossomTheme,
+                Render.flashbangTheme,Render.midnightTheme,Render.graphiteTheme]
+    , tok <- [S.TkText,S.TkKeyword,S.TkType,S.TkString,S.TkComment,S.TkNumber,S.TkFunction,
+              S.TkBuiltin,S.TkDecorator,S.TkTag,S.TkAttr,S.TkHeading,S.TkEmph,S.TkStrong,
+              S.TkCode,S.TkLink,S.TkPunct,S.TkProperty]
+    , let Style fg _ flags = Render.thTokens theme tok
+          [bold,italic,underline] = map (fromEnum . (`hasAttr` flags)) [attrBold,attrItalic,attrUnderline] ]
+  where
+    color (ColorRGB r g b) = 16777216 + fromIntegral r * 65536 + fromIntegral g * 256 + fromIntegral b
+    color c = length (takeWhile (/=c) [Default,Black,Red,Green,Yellow,Blue,Magenta,Cyan,White,
+            BrightBlack,BrightRed,BrightGreen,BrightYellow,BrightBlue,BrightMagenta,BrightCyan,BrightWhite])
+
+-- Compare the end of each token run in character coordinates as well as
+-- the complete carry state, including the depth of a nested comment.
+syntaxStep :: S.HlState -> String -> IO S.HlState
+syntaxStep _ "" = pure S.initialState
+syntaxStep st wire = case words wire of
+  ext:body | Just lang <- S.langForPath (Just ("x." ++ ext)) -> do
+    let (runs, st') = S.lexLineRuns lang st (T.pack (map (chr . read) body))
+        out n (S.TokRun k tok : more) =
+          let name = if tok == S.TkString then "Str" else drop 2 (show tok)
+          in (show (n+k) ++ name) : out (n+k) more
+        out _ [] = []
+        state = case st' of
+          S.StBlock -> "Block(1)"
+          S.StNestComment d -> "Block(" ++ show d ++ ")"
+          S.StString c -> "Quoted(" ++ show c ++ ")"
+          S.StTriple c -> "Triple(" ++ show c ++ ")"
+          _ -> drop 2 (show st')
+    putStrLn (unwords (state : out 0 runs))
+    pure st'
+  _ -> error "unknown syntax"
 
 -- Drive the original XML parser and whole-book evaluation together.
 formula :: FilePath -> FilePath -> IO ()

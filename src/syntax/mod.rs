@@ -1,5 +1,8 @@
 //! Linear syntax scanner. Runs use exclusive character end positions so the
 //! renderer can consume them without allocating an entry per character.
+mod code;
+mod data;
+mod markup;
 mod words;
 use std::path::Path;
 use words::*;
@@ -25,6 +28,8 @@ pub enum Lang {
     Rust,
     Cpp,
     Rtf,
+    Csv,
+    Archive,
 }
 impl Lang {
     pub fn path(p: Option<&Path>) -> Self {
@@ -51,6 +56,10 @@ impl Lang {
             "rs" => Rust,
             "c" | "h" | "cc" | "cpp" | "hpp" | "java" | "go" | "cs" => Cpp,
             "rtf" => Rtf,
+            "csv" | "tsv" => Csv,
+            "zip" | "jar" | "war" | "ear" | "apk" | "aar" | "ipa" | "xpi" | "crx" | "vsix"
+            | "docx" | "xlsx" | "pptx" | "docm" | "xlsm" | "pptm" | "odt" | "ods" | "odp"
+            | "odg" | "epub" | "whl" | "egg" | "nupkg" | "kmz" | "cbz" | "usdz" => Archive,
             _ => Plain,
         }
     }
@@ -81,13 +90,13 @@ impl Lang {
         let has = |words: &[&str]| words.binary_search(&w).is_ok();
         match self {
             Haskell if has(HSKEYWORDS) => Keyword,
+            Haskell if w.starts_with(crate::characters::is_upper) => Type,
             Haskell if has(HSBUILTINS) => Builtin,
-            Haskell if w.starts_with(char::is_uppercase) => Type,
             Python if has(PYKEYWORDS) => Keyword,
             Python if has(PYBUILTINS) => Builtin,
             Js if has(JSKEYWORDS) => Keyword,
             Js if has(JSTYPES) => Type,
-            Js | Json if has(JSCONSTS) => Builtin,
+            Js if has(JSCONSTS) => Builtin,
             Shell if has(SHKEYWORDS) => Keyword,
             Shell if has(SHBUILTINS) => Builtin,
             Sql => {
@@ -171,7 +180,7 @@ impl Lang {
             {
                 Type
             }
-            Rust | Cpp | Toml | Yaml if matches!(w, "self" | "true" | "false" | "null") => Builtin,
+            Rust | Cpp if matches!(w, "self" | "true" | "false" | "null") => Builtin,
             _ => Text,
         }
     }
@@ -188,6 +197,16 @@ pub enum Token {
     Str,
     Comment,
     Decorator,
+    Function,
+    Tag,
+    Attr,
+    Heading,
+    Emph,
+    Strong,
+    Code,
+    Link,
+    Punct,
+    Property,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -198,6 +217,9 @@ pub enum State {
     Triple(char),
     Fence,
     Tag,
+    Quoted(char),
+    Template,
+    JinjaComment,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -209,6 +231,9 @@ pub struct Run {
 pub const LINE_LIMIT: usize = 20000;
 
 fn push(runs: &mut Vec<Run>, end: usize, token: Token) {
+    if end == 0 {
+        return;
+    }
     if let Some(last) = runs.last_mut()
         && last.token == token
     {
@@ -218,143 +243,72 @@ fn push(runs: &mut Vec<Run>, end: usize, token: Token) {
     }
 }
 
+// Steps consume bytes at scalar boundaries. Only this driver converts the
+// consumed prefix to characters. Never measure the untouched tail per step.
+type Step = (usize, Token, State);
+
+fn span(s: &str, pred: impl Fn(char) -> bool) -> usize {
+    s.find(|ch| !pred(ch)).unwrap_or(s.len())
+}
+use crate::characters::is_alpha as alpha;
+fn ident_start(c: char) -> bool {
+    c == '_' || alpha(c)
+}
+use crate::characters::is_word as ident;
+
+fn through(s: &str, start: usize, closing: &str, token: Token, open: State) -> Step {
+    match s[start..].find(closing) {
+        Some(n) => (start + n + closing.len(), token, State::Normal),
+        None => (s.len(), token, open),
+    }
+}
+
+fn quoted(s: &str, offset: usize, q: char, escape: bool) -> Step {
+    let mut chars = s[offset..].char_indices();
+    while let Some((i, c)) = chars.next() {
+        if escape && c == '\\' {
+            chars.next();
+        } else if c == q {
+            return (offset + i + c.len_utf8(), Token::Str, State::Normal);
+        }
+    }
+    (
+        s.len(),
+        Token::Str,
+        if q == '`' {
+            State::Template
+        } else {
+            State::Quoted(q)
+        },
+    )
+}
+
 pub fn lex(lang: Lang, mut state: State, mut s: &str, runs: &mut Vec<Run>) -> State {
     use Lang::*;
-    use State::*;
-    use Token::*;
     runs.clear();
-    if lang == Plain || s.len() > LINE_LIMIT && s.chars().count() > LINE_LIMIT {
+    if lang == Plain || s.len() > LINE_LIMIT && s.chars().take(LINE_LIMIT + 1).count() > LINE_LIMIT
+    {
         return state;
     }
-    if lang == Markdown {
-        let stripped = s.trim_start();
-        if stripped.starts_with("```") || stripped.starts_with("~~~") {
-            push(runs, s.chars().count(), Keyword);
-            return if state == Fence { Normal } else { Fence };
-        }
-        if state == Fence {
-            push(runs, s.chars().count(), Str);
-            return state;
-        }
-        if stripped.starts_with('#') {
-            push(runs, s.chars().count(), Keyword);
-            return state;
-        }
-        if stripped.starts_with('>') {
-            push(runs, s.chars().count(), Comment);
-            return state;
-        }
+    match lang {
+        Markdown => return markup::markdown(s, state, runs),
+        Rtf => return data::rtf(s, runs),
+        Archive => return data::archive(s, runs),
+        Csv => state = State::Normal,
+        _ => (),
     }
     let mut col = 0;
-    let (op, cl) = lang.block_comment().unwrap_or(("", ""));
-    while !s.is_empty() {
-        let c = s.chars().next().unwrap();
-        let one = c.len_utf8();
-        let (n, token) = match state {
-            Block(depth) if !cl.is_empty() && s.starts_with(cl) => {
-                state = if depth == 1 { Normal } else { Block(depth - 1) };
-                (cl.len(), Comment)
-            }
-            Block(depth) if matches!(lang, Haskell | Rust) && s.starts_with(op) => {
-                state = Block(depth + 1);
-                (op.len(), Comment)
-            }
-            Block(_) => (one, Comment),
-            Triple(q) => {
-                let term = match q {
-                    '\'' => "'''",
-                    '"' => "\"\"\"",
-                    _ => "`",
-                };
-                if let Some(i) = s.find(term) {
-                    state = Normal;
-                    (i + term.len(), Str)
-                } else {
-                    (s.len(), Str)
-                }
-            }
-            _ if lang == Haskell && s.starts_with("{-#") => {
-                (s.find("#-}").map_or(s.len(), |i| i + 3), Decorator)
-            }
-            _ if !op.is_empty() && s.starts_with(op) => {
-                state = Block(1);
-                (op.len(), Comment)
-            }
-            _ if lang.line_comment().is_some_and(|p| s.starts_with(p))
-                && !(lang == Haskell
-                    && s.trim_start_matches('-')
-                        .starts_with(|ch| ":!#$%&*+./<=>?@\\^|~".contains(ch))) =>
-            {
-                (s.len(), Comment)
-            }
-            _ if lang == Ini && c == ';' => (s.len(), Comment),
-            _ if lang == Python && (s.starts_with("'''") || s.starts_with("\"\"\"")) => {
-                state = Triple(c);
-                (3, Str)
-            }
-            _ if lang == Js && c == '`' => {
-                state = Triple(c);
-                (1, Str)
-            }
-            _ if matches!(c, '\'' | '"' | '`')
-                && (!matches!(lang, Html | Markdown) || state == Tag || c == '`') =>
-            {
-                let mut escaped = false;
-                let mut end = s.len();
-                for (i, ch) in s[one..].char_indices() {
-                    if escaped {
-                        escaped = false
-                    } else if ch == '\\' {
-                        escaped = true
-                    } else if ch == c {
-                        end = one + i + one;
-                        break;
-                    }
-                }
-                (end, Str)
-            }
-            _ if matches!(lang, Html | Jinja | Ftl) && c == '<' => {
-                state = Tag;
-                (1, Keyword)
-            }
-            Tag if c == '>' => {
-                state = Normal;
-                (1, Keyword)
-            }
-            Tag => (one, Type),
-            _ if lang == Rtf && c == '\\' => {
-                let end = s[1..].bytes().take_while(u8::is_ascii_alphabetic).count() + 1;
-                (end, Keyword)
-            }
-            _ if c.is_ascii_digit() => {
-                let size = s
-                    .bytes()
-                    .take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_'))
-                    .count();
-                (size, Number)
-            }
-            _ if c.is_alphabetic() || c == '_' => {
-                let len = s
-                    .find(|x: char| {
-                        !(x.is_alphanumeric() || x == '_' || (lang == Haskell && x == '\''))
-                    })
-                    .unwrap_or(s.len());
-                let token = if matches!(lang, Yaml | Toml | Ini | Css)
-                    && s[len..].starts_with([':', '='])
-                {
-                    Keyword
-                } else {
-                    lang.word(&s[..len])
-                };
-                (len, token)
-            }
-            _ if c == '@' && matches!(lang, Python | Js | Css) => (1, Decorator),
-            _ => (one, Text),
+    while let Some(c) = s.chars().next() {
+        let (n, token, next) = match lang {
+            Html | Ftl | Jinja => markup::tags(lang, state, s, c),
+            Css | Json | Yaml | Toml | Ini | Csv => data::step(lang, state, s, c),
+            _ => code::step(lang, state, s, c),
         };
-        debug_assert!(n > 0 && s.is_char_boundary(n));
-        col += s[..n].chars().count();
+        debug_assert!(n > 0 && s.is_char_boundary(n), "{lang:?} {s:?} at {n}");
+        col += if n == 1 { 1 } else { s[..n].chars().count() };
         push(runs, col, token);
         s = &s[n..];
+        state = next;
     }
     state
 }
@@ -387,5 +341,102 @@ mod tests {
             State::Normal
         );
         assert_eq!(runs.last().unwrap().token, Text);
+    }
+
+    #[test]
+    fn every_run_is_nonempty_merged_and_counts_scalars() {
+        use Lang::*;
+        for lang in [
+            Sql, Python, Markdown, Html, Js, Css, Shell, Json, Yaml, Toml, Ini, Ftl, Jinja,
+            Haskell, Csv, Rtf, Archive, Rust, Cpp,
+        ] {
+            let mut state = State::Normal;
+            let mut runs = vec![];
+            for line in [
+                r#"var α = beta + 12; // tail"#,
+                "# header **bold** `code`",
+                r"{\rtf1\b bold} 12,34",
+                "├─ file.txt  12  50%",
+                "界🍐a\u{301}",
+                "",
+                "'\\'x",
+            ] {
+                state = lex(lang, state, line, &mut runs);
+                assert_eq!(runs.last().map_or(0, |r| r.end), line.chars().count());
+                assert!(runs.first().is_none_or(|r| r.end > 0));
+                assert!(
+                    runs.windows(2)
+                        .all(|r| r[0].token != r[1].token && r[0].end < r[1].end),
+                    "{lang:?} {line}"
+                );
+            }
+        }
+    }
+    #[test]
+    fn long_lines_keep_the_incoming_state() {
+        let mut runs = vec![];
+        let state = lex(Lang::Sql, State::Normal, "/*", &mut runs);
+        assert_eq!(state, State::Block(1));
+        assert_eq!(
+            lex(
+                Lang::Sql,
+                state,
+                &("*/".to_owned() + &"界".repeat(LINE_LIMIT)),
+                &mut runs
+            ),
+            state
+        );
+        assert!(runs.is_empty());
+        assert_eq!(
+            lex(Lang::Sql, state, "end */ select", &mut runs),
+            State::Normal
+        );
+        assert_eq!(runs.last().unwrap().token, Token::Keyword);
+    }
+
+    #[test]
+    fn continuation_and_ambiguous_delimiters() {
+        use Lang::*;
+        use State::*;
+        let mut runs = Vec::new();
+        for (lang, opening, state, ending, last) in [
+            (
+                Python,
+                "rf\"\"\"open",
+                Triple('"'),
+                "done\"\"\" + len",
+                Token::Builtin,
+            ),
+            (
+                Sql,
+                "SELECT 'it''s",
+                Quoted('\''),
+                " OK' FROM",
+                Token::Keyword,
+            ),
+            (Js, "`escaped \\`", Template, "done`; true", Token::Builtin),
+            (
+                Jinja,
+                "{# hello",
+                JinjaComment,
+                " #} {{ var }}",
+                Token::Type,
+            ),
+            (Html, "<b class", Tag, "='x'>", Token::Tag),
+            (Markdown, " ~~~", Fence, "```", Token::Code),
+        ] {
+            assert_eq!(lex(lang, Normal, opening, &mut runs), state);
+            assert_eq!(lex(lang, state, ending, &mut runs), Normal);
+            assert_eq!(runs.last().unwrap().token, last);
+        }
+        for (lang, text) in [
+            (Markdown, "[".repeat(LINE_LIMIT)),
+            (Html, "&".repeat(LINE_LIMIT)),
+            (Haskell, "-".repeat(LINE_LIMIT - 1) + ">"),
+        ] {
+            lex(lang, Normal, &text, &mut runs);
+            assert_eq!(runs.len(), 1);
+            assert_eq!(runs[0].end, LINE_LIMIT);
+        }
     }
 }

@@ -119,13 +119,7 @@ pub(super) fn draw(e: &Editor, l: Layout, s: &mut Screen, f: &Folder) {
                 }
                 let end = it.peek().map_or(row.len(), |(byte, _)| *byte);
                 let part = &row[start..end];
-                s.clip(
-                    y + i,
-                    b.x + col,
-                    b.w - col,
-                    part,
-                    super::highlight::style(run.token),
-                );
+                s.clip(y + i, b.x + col, b.w - col, part, s.theme.syntax(run.token));
                 offset = run.end;
                 col += width::cells(part)
             }

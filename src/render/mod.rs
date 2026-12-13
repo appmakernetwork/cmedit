@@ -247,7 +247,15 @@ fn draw_text(e: &Editor, l: Layout, s: &mut Screen, cache: &mut Highlight) {
     let brackets = d.buffer.brackets(d.cursor);
     let cursor_row = d.row_at(d.cursor, v);
     cache.begin(
-        crate::syntax::Lang::path(d.syntax_path()),
+        if let Some(r) = &d.reader {
+            if r.show_listing || r.kind == crate::formats::Kind::Zip {
+                crate::syntax::Lang::Archive
+            } else {
+                crate::syntax::Lang::Plain
+            }
+        } else {
+            crate::syntax::Lang::path(d.syntax_path())
+        },
         &d.buffer,
         row.line,
         v.height,
@@ -356,7 +364,7 @@ fn draw_text(e: &Editor, l: Layout, s: &mut Screen, cache: &mut Highlight) {
             } else {
                 tokens
                     .first()
-                    .map_or(Style::Text, |run| highlight::style(run.token))
+                    .map_or(Style::Text, |run| s.theme.syntax(run.token))
             };
             let screen_x = l.left + x.saturating_sub(offset);
             if c == '\t' {
