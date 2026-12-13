@@ -655,8 +655,12 @@ impl Renderer {
         }
         let next = graphics::Placement::active(editor);
         let tools = graphics::Tools::active(editor, next);
-        let changed =
-            !self.valid || next != self.placement || self.tools.is_some_and(|t| t.clear(tools));
+        let reset = !self.valid || self.tools.is_some_and(|t| t.clear(tools));
+        let swap = self
+            .placement
+            .zip(next)
+            .filter(|&(old, new)| !reset && new.swap_from(old));
+        let changed = reset || next != self.placement && swap.is_none();
         if changed && self.placement.is_some() {
             self.valid = false;
         }
@@ -669,7 +673,12 @@ impl Renderer {
         }
         self.screen
             .emit(self.valid.then_some(&self.previous), &mut self.out);
-        if changed && (self.placement.is_some() || next.is_some()) {
+        if let Some((old, new)) = swap {
+            const END: &str = "\x1b[?2026l";
+            self.out.truncate(self.out.len() - END.len());
+            new.swap(Some(old), &mut self.out);
+            self.out.push_str(END);
+        } else if changed && (self.placement.is_some() || next.is_some()) {
             const END: &str = "\x1b[?2026l";
             self.out.truncate(self.out.len() - END.len());
             if self.placement.is_some_and(graphics::Placement::kitty) {

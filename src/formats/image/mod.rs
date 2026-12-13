@@ -137,15 +137,29 @@ pub fn recognized(bytes: &[u8]) -> bool {
     expensive(bytes)
         || bytes.starts_with(png::MAGIC)
         || bytes.starts_with(&[255, 216, 255])
-        || bytes.starts_with(b"GIF87a")
-        || bytes.starts_with(b"GIF89a")
         || (bytes.starts_with(b"BM") && bytes.len() >= 18 && bytes[6..10] == [0; 4])
         || matches!(bytes, [b'P', b'1'..=b'6', b' ' | b'\n' | b'\t' | b'\r', ..])
 }
 /// A tiny payload can describe millions of pixels. Start these readers on
 /// the loader even when the compressed file falls below its normal cutoff.
 pub(crate) fn expensive(bytes: &[u8]) -> bool {
-    webp::sniff(bytes) || jxl::sniff(bytes)
+    webp::sniff(bytes) || jxl::sniff(bytes) || gif_signature(bytes)
+}
+fn gif_signature(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a")
+}
+
+/// Decode all complete frames for a full image view. Thumbnails and
+/// embedded images should use `read` to avoid expanding an animation.
+pub fn read_frames_with(bytes: &[u8], stop: &dyn Fn() -> bool) -> Result<Vec<(Image, u32)>> {
+    if bytes.len() > MAX_FILE {
+        return Err("Image exceeds 64 MiB");
+    }
+    if gif_signature(bytes) {
+        gif::frames(bytes, usize::MAX, stop)
+    } else {
+        read_with(bytes, stop).map(|im| vec![(im, 0)])
+    }
 }
 
 pub fn read(bytes: &[u8]) -> Result<Image> {
@@ -166,8 +180,8 @@ pub(crate) fn read_with(bytes: &[u8], stop: &dyn Fn() -> bool) -> Result<Image> 
         jpeg::read(bytes)
     } else if bytes.starts_with(png::MAGIC) {
         png::read(bytes)
-    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
-        gif::read(bytes)
+    } else if gif_signature(bytes) {
+        gif::read(bytes, stop)
     } else if bytes.starts_with(b"BM") {
         bmp(bytes)
     } else if recognized(bytes) {

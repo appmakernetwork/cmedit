@@ -301,12 +301,12 @@ pub(crate) fn open_checked(
         Checked(&mut input, stop)
             .take(image::MAX_FILE as u64 + 1)
             .read_to_end(&mut bytes)?;
-        match image::read_with(&bytes, &|| {
+        match image::read_frames_with(&bytes, &|| {
             stop.is_some_and(crate::jobs::Cancellation::stopped)
         }) {
-            Ok(img) => {
+            Ok(frames) => {
                 let mut d = Document::default();
-                d.image = Some(img.into());
+                d.load_frames(frames);
                 d.readonly = true;
                 d.path = Some(path);
                 d.stamp = Some(stamp_of(&m)?);

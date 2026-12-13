@@ -6,6 +6,8 @@ use crate::{
     formats::image::{Image, Mode},
 };
 use std::fmt::Write;
+mod animation;
+use animation::Upload;
 mod sprites;
 mod tools;
 pub(super) use sprites::{Icon, Sprites};
@@ -13,6 +15,8 @@ pub(super) use tools::Tools;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Placement {
     protocol: Protocol,
+    frame: usize,
+    upload: Upload,
     doc: u64,
     generation: u64,
     overlay: u64,
@@ -32,29 +36,15 @@ pub(super) const DELETE: &str = "\x1b_Ga=d,d=A,q=2\x1b\\";
 impl Placement {
     pub(super) fn active(e: &Editor) -> Option<Self> {
         let img = e.overlay_image()?;
-        if e.terminal.activity.is_some() || e.loading.is_some() {
-            return None;
-        }
-        let (protocol, cell_w, cell_h) = e.image_protocol()?;
-        if img.mode != Mode::Auto
-            || !e.caps.windowed()
-                && (e.menu.is_some() && !e.graphics()
-                    || e.dialog.is_some()
-                    || e.settings.is_some()
-                    || e.picker.is_some()
-                    || e.explorer.modal.is_some())
-            || e.panel.visible
-            || e.rows < 4
-            || e.cols < 8
-        {
-            return None;
-        }
+        let (protocol, cell_w, cell_h) = e.overlay_protocol(img)?;
         let l = e.layout();
         let (cw, ch) = (l.view.width, l.view.height);
         let g = img.pixel_geometry(cw, ch, cell_w, cell_h);
         let (w, h) = (cw.min(g.width), ch.min(g.height));
         Some(Self {
             protocol,
+            frame: e.doc().playing().map_or(0, |a| a.index()),
+            upload: Upload::for_editor(e),
             doc: e.doc().id,
             generation: if e.doc().showing_vector() {
                 if let Some(p) = e.doc().pages().filter(|p| p.width) {
@@ -191,7 +181,9 @@ impl Placement {
         );
     }
     pub(super) fn draw(self, img: &Image, e: &Editor, out: &mut String) {
-        if !self.kitty()
+        if self.upload != Upload::Still {
+            self.draw_animation(img, e, out);
+        } else if !self.kitty()
             && (self.drag.is_some()
                 || e.doc()
                     .pages()
@@ -251,42 +243,45 @@ impl Placement {
                     "\x1b_Ga=T,f=32,i=1,q=2,s={w},v={h},c={},r={},",
                     self.w, self.h
                 );
-                let mut send = |chunk: &[u8], last: bool| {
-                    out.push_str(if last { "m=0;" } else { "m=1;" });
-                    crate::encoding::base64(chunk, out);
-                    out.push_str("\x1b\\");
-                    if !last {
-                        out.push_str("\x1b_G")
-                    }
-                };
-                if self.pan_x == 0
-                    && self.pan_y == 0
-                    && self.full_w == self.w
-                    && self.full_h == self.h
-                    && (img.width, img.height) == (w, h)
-                {
-                    // The page worker has already rendered at device size.
-                    let mut blocks = img.pixels.as_flattened().chunks(3072).peekable();
-                    while let Some(block) = blocks.next() {
-                        send(block, blocks.peek().is_none())
-                    }
-                } else {
-                    let mut chunk = Vec::with_capacity(3072);
-                    for y in 0..h {
-                        for x in 0..w {
-                            chunk.extend_from_slice(&self.pixel(img, x, y));
-                            let last = y + 1 == h && x + 1 == w;
-                            if chunk.len() == 3072 || last {
-                                send(&chunk, last);
-                                chunk.clear()
-                            }
-                        }
-                    }
-                }
+                self.kitty_payload(img, w, h, false, out);
             }
             Protocol::Sixel => self.sixel(img, out, w, h),
         }
         out.push_str("\x1b8")
+    }
+    fn kitty_payload(self, img: &Image, w: usize, h: usize, frame: bool, out: &mut String) {
+        let mut send = |chunk: &[u8], last: bool| {
+            out.push_str(if last { "m=0;" } else { "m=1;" });
+            crate::encoding::base64(chunk, out);
+            out.push_str("\x1b\\");
+            if !last {
+                out.push_str(if frame { "\x1b_Ga=f,q=2," } else { "\x1b_G" })
+            }
+        };
+        if self.pan_x == 0
+            && self.pan_y == 0
+            && self.full_w == self.w
+            && self.full_h == self.h
+            && (img.width, img.height) == (w, h)
+        {
+            // The page worker has already rendered at device size.
+            let mut blocks = img.pixels.as_flattened().chunks(3072).peekable();
+            while let Some(block) = blocks.next() {
+                send(block, blocks.peek().is_none())
+            }
+        } else {
+            let mut chunk = Vec::with_capacity(3072);
+            for y in 0..h {
+                for x in 0..w {
+                    chunk.extend_from_slice(&self.pixel(img, x, y));
+                    let last = y + 1 == h && x + 1 == w;
+                    if chunk.len() == 3072 || last {
+                        send(&chunk, last);
+                        chunk.clear()
+                    }
+                }
+            }
+        }
     }
     pub(super) fn tile(
         img: &Image,
@@ -298,6 +293,8 @@ impl Placement {
         let p = Self {
             protocol: Protocol::Sixel,
             doc: 0,
+            frame: 0,
+            upload: Upload::Still,
             generation: 0,
             overlay: 0,
             drag: None,

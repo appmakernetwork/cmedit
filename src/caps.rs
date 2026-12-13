@@ -12,6 +12,7 @@ pub struct Caps {
     pub rep: bool,
     pub scroll: bool,
     kitty: bool,
+    kitty_anim: bool,
     window: bool,
     transfer: bool,
     sixel: bool,
@@ -51,6 +52,9 @@ impl Caps {
             }
         }
         if let Some(v) = s.strip_prefix("P>|") {
+            self.kitty_anim = v
+                .get(..5)
+                .is_some_and(|name| name.eq_ignore_ascii_case("kitty"));
             self.transfer = crate::transfer::supported(v)
         }
         if let Some(cpr) = s.strip_prefix("[?1;").and_then(|s| s.strip_suffix('R')) {
@@ -86,6 +90,11 @@ impl Caps {
         {
             self.cell = Some((w, h))
         }
+    }
+    /// A positive graphics probe alone also matches terminals that implement
+    /// static kitty images but ignore frame and animation control commands.
+    pub(crate) fn kitty_animation(self) -> bool {
+        self.kitty && self.kitty_anim && !self.window
     }
     pub fn transfer(self) -> bool {
         self.transfer && cfg!(unix)

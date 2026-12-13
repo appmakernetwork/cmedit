@@ -1,4 +1,18 @@
 use super::{Editor, Effect};
+use crate::{
+    caps::Protocol,
+    formats::image::{Image, Mode},
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Playback {
+    /// Every frame goes up once. Kitty owns the clock.
+    Terminal,
+    /// Pre-uploaded static images, one placement change per frame.
+    Swap(u32),
+    /// ASCII, half-block cells, sixel or a native window.
+    Repaint(u32),
+}
 use crate::input::{Button, Key, Nav};
 
 impl Editor {
@@ -8,6 +22,77 @@ impl Editor {
         let width = w.checked_mul(v.width)?;
         let height = h.checked_mul(v.height)?;
         (width <= 4096 && height <= 4096 && width * height <= 2_097_152).then_some((p, w, h))
+    }
+    pub(crate) fn overlay_protocol(&self, img: &Image) -> Option<(Protocol, usize, usize)> {
+        if self.terminal.activity.is_some() || self.loading.is_some() {
+            return None;
+        }
+        let (protocol, cell_w, cell_h) = self.image_protocol()?;
+        if img.mode != Mode::Auto
+            || !self.caps.windowed()
+                && (self.menu.is_some() && !self.graphics()
+                    || self.dialog.is_some()
+                    || self.settings.is_some()
+                    || self.picker.is_some()
+                    || self.explorer.modal.is_some())
+            || self.panel.visible
+            || self.rows < 4
+            || self.cols < 8
+        {
+            return None;
+        }
+        Some((protocol, cell_w, cell_h))
+    }
+    pub(crate) fn playback(&self) -> Option<Playback> {
+        let animation = self.doc().playing()?;
+        let img = self.doc().image.as_ref()?;
+        if self.loading.is_some()
+            || self.terminal.activity.is_some()
+            || self.rows < 4
+            || self.cols < 8
+        {
+            return None;
+        }
+        let v = self.layout().view;
+        if v.width == 0 || v.height == 0 {
+            return None;
+        }
+        let delay = animation.delay();
+        match self.overlay_protocol(img) {
+            Some((Protocol::Kitty, cw, ch)) if !self.caps.windowed() => {
+                let g = img.pixel_geometry(v.width, v.height, cw, ch);
+                if g.width > v.width || g.height > v.height {
+                    // Zoomed crops would need a full new transmission per tick.
+                    None
+                } else if self.caps.kitty_animation() {
+                    Some(Playback::Terminal)
+                } else {
+                    Some(Playback::Swap(delay.max(50)))
+                }
+            }
+            Some((Protocol::Sixel, cw, ch)) => {
+                let floor = (v.width * cw * v.height * ch / 5000) as u32;
+                Some(Playback::Repaint(delay.max(100).max(floor)))
+            }
+            _ => Some(Playback::Repaint(delay.max(50))),
+        }
+    }
+
+    /// Timer identity includes the active document and frame. A stale timer
+    /// cannot advance a newly loaded view, a pinned edit or a terminal loop.
+    pub(crate) fn image_timer(&self) -> Option<(u64, usize, u32)> {
+        let delay = match self.playback()? {
+            Playback::Terminal => return None,
+            Playback::Repaint(ms) | Playback::Swap(ms) => ms,
+        };
+        Some((self.doc().id, self.doc().playing()?.index(), delay))
+    }
+    pub(crate) fn tick_image(&mut self, timer: (u64, usize, u32)) -> bool {
+        if self.image_timer() != Some(timer) {
+            return false;
+        }
+        self.doc_mut().advance_frame();
+        true
     }
     pub(super) fn image_key(&mut self, key: &Key) -> Option<Vec<Effect>> {
         if let Some(effects) = self.picture_key(key) {
@@ -133,5 +218,131 @@ impl Editor {
         img.y = g.top;
         self.status.clear();
         Some(vec![])
+    }
+}
+
+#[cfg(test)]
+mod animation_tests {
+    use super::*;
+    use crate::{caps::Caps, render::Renderer};
+    fn animated() -> Editor {
+        let mut e = Editor::new(24, 80, Default::default());
+        let imgs = [500, 5, 100]
+            .into_iter()
+            .enumerate()
+            .map(|(i, ms)| {
+                (
+                    Image {
+                        width: 64,
+                        height: 32,
+                        pixels: vec![[i as u8 * 99, 0, 0, 255]; 64 * 32],
+                        mode: Mode::Auto,
+                        kind: "GIF",
+                        zoom: 0,
+                        x: 0,
+                        y: 0,
+                    },
+                    ms,
+                )
+            })
+            .collect();
+        e.doc_mut().load_frames(imgs);
+        e.doc_mut().readonly = true;
+        e
+    }
+    fn kitty(e: &mut Editor, name: &str) {
+        for s in ["[6;16;8t", "_Gi=31;OK", &format!("P>|{name}")] {
+            e.caps.receive(s)
+        }
+    }
+    #[test]
+    fn tick_advances_wraps_and_retains_view_without_copying() {
+        let mut e = animated();
+        let original = e.doc().image.as_ref().unwrap().pixels.as_ptr();
+        e.update(Key::Char('a'));
+        e.update(Key::Char('w'));
+        for (i, delay) in [500, 50, 100].into_iter().enumerate() {
+            let key = e.image_timer().unwrap();
+            assert_eq!(key, (e.doc().id, i, delay));
+            assert!(e.tick_image(key));
+            assert!(!e.tick_image(key));
+            let img = e.doc().image.as_ref().unwrap();
+            assert_eq!(img.pixels[0][0], ((i + 1) % 3 * 99) as u8);
+            assert_eq!(img.mode, Mode::Ascii);
+            assert_eq!(img.zoom, 1);
+        }
+        assert_eq!(e.doc().image.as_ref().unwrap().pixels.as_ptr(), original);
+        let prev = e.image_timer().unwrap();
+        e.doc_mut().id += 1;
+        assert!(!e.tick_image(prev));
+        let snapshot = (**e.doc().image.as_ref().unwrap()).clone();
+        e.doc_mut().load_frames(vec![(snapshot, 0)]);
+        assert!(e.image_timer().is_none());
+    }
+
+    #[test]
+    fn only_real_kitty_runs_a_native_loop() {
+        let mut e = animated();
+        let stale = e.image_timer().unwrap();
+        e.caps.receive("P>|kitty(0.32.2)");
+        assert!(e.image_timer().is_some());
+        kitty(&mut e, "KiTTY(0.40.0)");
+        assert_eq!(e.playback(), Some(Playback::Terminal));
+        assert!(!e.tick_image(stale));
+        let mut r = Renderer::default();
+        let initial = r.frame(&e);
+        assert_eq!(initial.matches("\x1b_Ga=f,i=1,").count(), 2);
+        assert!(initial.contains("Ga=a,i=1,q=2,r=1,z=500"));
+        assert!(initial.contains("Ga=a,i=1,q=2,s=3,v=1"));
+        assert!(initial.contains("Ga=f,q=2,m=0;"));
+        assert!(!r.frame(&e).contains("_Ga="));
+        std::sync::Arc::make_mut(e.doc_mut().image.as_mut().unwrap()).fit(27);
+        assert_eq!(e.playback(), None);
+        let still = r.frame(&e);
+        assert!(still.contains("Ga=T,"));
+        assert!(!still.contains("Ga=f,"));
+        kitty(&mut e, "Ghostty 1.1");
+        assert!(e.image_timer().is_none());
+        e.update(Key::Char('a'));
+        assert!(e.image_timer().is_some());
+    }
+    #[test]
+    fn static_kitty_reuses_payload_and_pins_an_edit() {
+        let mut e = animated();
+        for name in ["ghostty 1.1", "WezTerm", "Konsole"] {
+            kitty(&mut e, name);
+            assert_eq!(e.playback(), Some(Playback::Swap(500)));
+        }
+        let mut r = Renderer::default();
+        let upload = r.frame(&e);
+        assert_eq!(upload.matches("Ga=t,f=32").count(), 3);
+        assert!(upload.contains("Ga=p,q=2,C=1,i=1,"));
+        assert!(e.tick_image(e.image_timer().unwrap()));
+        let swap = r.frame(&e);
+        assert!(swap.contains("Ga=d,d=i,q=2,i=1"));
+        assert!(swap.contains("Ga=p,q=2,C=1,i=2,"));
+        assert!(!swap.contains("d=A") && !swap.contains("Ga=t") && swap.len() < 256);
+        let stale = e.image_timer().unwrap();
+        e.update(Key::Char('e'));
+        assert!(e.editing_picture());
+        assert!(!e.tick_image(stale));
+        assert!(r.frame(&e).contains("Ga=T,"));
+        e.update(Key::Esc);
+        assert_eq!(e.image_timer(), Some(stale));
+        e.doc_mut().picture.as_mut().unwrap().saved();
+        assert_eq!(e.image_timer(), None);
+    }
+    #[test]
+    fn sixel_and_desktop_repaint_on_frame_changes() {
+        let mut e = animated();
+        e.caps.receive("[?62;4;22c");
+        e.caps.receive("[6;16;8t");
+        let mut r = Renderer::default();
+        assert!(r.frame(&e).contains("\x1bP0;"));
+        assert!(e.tick_image(e.image_timer().unwrap()));
+        assert!(e.image_timer().unwrap().2 >= 100);
+        assert!(r.frame(&e).contains("\x1bP0;"));
+        e.caps = Caps::window((8, 16));
+        assert_eq!(e.playback(), Some(Playback::Repaint(50)));
     }
 }

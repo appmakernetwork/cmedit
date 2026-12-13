@@ -17,6 +17,7 @@ pub use code::Completion;
 pub use filter::Filter;
 mod graphics;
 mod image;
+pub(crate) use image::Playback;
 mod lifecycle;
 mod location;
 mod menus;

@@ -1,5 +1,6 @@
 //! IO shell. Interpret effects synchronously between keys, repaint once after
 //! draining each available input batch, and restore the terminal on every exit.
+mod animation;
 mod control;
 mod definitions;
 mod display;
@@ -452,6 +453,7 @@ pub fn run_display(
     }
     let mut jobs = Jobs::default();
     let mut polling = poll::Poll::default();
+    let mut animation = animation::Timer::default();
     let mut blink = std::time::Instant::now();
     let mut typing = None;
     let restore = config.restore && paths.is_empty();
@@ -547,6 +549,11 @@ pub fn run_display(
         } else {
             100
         };
+        // A short frame wait must never expire a partial escape sequence.
+        let wait = animation.wait(&e);
+        if !decoder.waiting() {
+            timeout = timeout.min(wait);
+        }
         // Keep batches finite even with a writer continuously feeding input.
         for _ in 0..16 {
             if jobs.transfer.backpressure() {
@@ -853,6 +860,7 @@ pub fn run_display(
             e.resize(rows, cols);
             repaint = true;
         }
+        repaint |= animation.tick(&mut e);
     }
     jobs.transfer.shutdown(&mut output);
     drop(jobs.file);

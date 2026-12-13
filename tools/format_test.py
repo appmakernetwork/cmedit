@@ -161,6 +161,80 @@ class Formats(unittest.TestCase):
         self.assertNotEqual(proc.returncode,0)
         self.assertEqual(proc.stdout,b"")
 
+    def test_animated_gif_on_cells_sixel_and_kitty(self):
+        import base64
+        import re
+        from PIL import Image
+
+        path = self.home / "animated.bin"
+        frames = [Image.new("RGB", (48, 32), rgb)
+                  for rgb in ("red", "lime", "blue")]
+        frames[0].save(path, format="GIF", save_all=True, append_images=frames[1:],
+                       duration=[120, 160, 100], loop=0, optimize=False)
+        original = path.read_bytes()
+        geom = b"\x1b[6;16;8t"
+        kitty = geom + b"\x1b_Gi=31;OK\x1b\\"
+        modes = {"cells": b"", "sixel": geom + b"\x1b[?62;4;22c",
+                 "swap": b"\x1bP>|ghostty 1.2\x1b\\" + kitty,
+                 "native": b"\x1bP>|kitty(0.40.0)\x1b\\" + kitty}
+        for mode, reply in modes.items():
+            with self.subTest(mode=mode):
+                s = Session(str(self.home), [path.name], rows=19, cols=83)
+                try:
+                    self.assertTrue(s.wait_screen("48×32 GIF", 3), s.screen.text())
+                    self.assertNotIn(b"\x1b_Ga=", s.received)
+                    s.received.clear()
+                    if reply:
+                        s.send(reply)
+                    if mode == "cells":
+                        self.assertTrue(s.until(lambda: all(
+                            b"38;5;" + str(code).encode() in s.received
+                            for code in (196, 46, 21)), 2), s.received[:250])
+                        self.assertNotIn(b"\x1b_Ga=", s.received)
+                        s.send(b"a")
+                        self.assertTrue(s.wait_screen("IMAGE/ASCII", 2))
+                        s.received.clear()
+                        self.assertTrue(s.until(lambda: s.received.count(b"\x1b[?2026l") >= 3, 2))
+                    elif mode == "sixel":
+                        self.assertTrue(s.until(lambda: s.received.count(b"\x1bP0;1;0q") >= 4, 2))
+                        for colour in (b"100;0;0", b"0;100;0", b"0;0;100"):
+                            self.assertIn(colour, s.received)
+                    elif mode == "native":
+                        self.assertTrue(s.until(lambda: b"Ga=a,i=1,q=2,s=3,v=1" in s.received, 2))
+                        self.assertIn(b"Ga=a,i=1,q=2,r=1,z=120", s.received)
+                        self.assertIn(b"s=48,v=32,z=160", s.received)
+                        self.assertIn(b"s=48,v=32,z=100", s.received)
+                        self.assertEqual(s.received.count(b"Ga=f,i=1,"), 2)
+                        self.assertEqual(s.received.count(b"Ga=f,q=2,m=0;"), 2)
+                        payload = re.findall(rb"\x1b_G[^;]*?m=\d;([A-Za-z0-9+/=]+)\x1b\\", s.received)
+                        pixels = b"".join(base64.b64decode(b) for b in payload)
+                        self.assertEqual(pixels, b"".join(im.convert("RGBA").tobytes() for im in frames))
+                        s.received.clear()
+                        s.pump(0.4)
+                        self.assertNotIn(b"\x1b_Ga=", s.received)
+                    else:
+                        swap = b"Ga=d,d=i,q=2,i="
+                        self.assertTrue(s.until(lambda: s.received.count(swap) >= 3, 2))
+                        self.assertEqual(s.received.count(b"Ga=t,f=32,"), 3)
+                        self.assertNotIn(b"Ga=f,", s.received)
+                        self.assertNotIn(b"Ga=a,", s.received)
+                        for i in range(1, 4):
+                            self.assertIn(f"Ga=p,q=2,C=1,i={i},".encode(), s.received)
+                        s.received.clear()
+                        s.send(b"e")
+                        self.assertTrue(s.until(lambda: b"Ga=T," in s.received, 2), s.screen.text())
+                        s.received.clear()
+                        s.pump(0.4)
+                        self.assertNotIn(swap, s.received)
+                        s.send(b"\x1b")
+                        self.assertTrue(s.until(lambda: swap in s.received, 2), s.screen.text())
+                    s.send(b"\x11")
+                    self.assertTrue(s.wait_exit(3) and s.status == 0)
+                    self.assertEqual(path.read_bytes(), original)
+                finally:
+                    s.close()
+
+
     def test_webp_magic_and_export(self):
         from PIL import Image
 

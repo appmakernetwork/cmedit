@@ -1,6 +1,12 @@
-//! GIF87a and GIF89a first-frame decoder. LZW dictionary entries link only to
-//! earlier entries, so a 4096-byte stack suffices for a complete expansion.
-use super::{Image, Result, area};
+//! GIF87a/89a. Read LZW codes directly across sub-blocks and paint into
+//! the destination canvas. Disposal refers to an already stored frame, so
+//! restore-previous does not require another full-size snapshot.
+use super::{Image, Pixel, Result, area};
+
+const FRAME_BYTES: usize = 256 * 1024 * 1024;
+const FRAME_LIMIT: usize = 4096;
+const WORK_LIMIT: usize = 128 * 1024 * 1024;
+const CANCELLED: &str = "Image decoding cancelled";
 
 fn take<'a>(data: &mut &'a [u8], n: usize) -> Result<&'a [u8]> {
     let (part, rest) = data.split_at_checked(n).ok_or("Incomplete GIF")?;
@@ -10,47 +16,89 @@ fn take<'a>(data: &mut &'a [u8], n: usize) -> Result<&'a [u8]> {
 fn u16le(data: &[u8]) -> usize {
     u16::from_le_bytes([data[0], data[1]]) as usize
 }
-fn palette<'a>(data: &mut &'a [u8], flag: u8) -> Result<&'a [u8]> {
+
+struct Palette {
+    colours: [Pixel; 256],
+    len: usize,
+}
+
+fn palette(data: &mut &[u8], flag: u8) -> Result<Option<Palette>> {
     if flag & 128 == 0 {
-        Ok(&[])
-    } else {
-        take(data, 6 << (flag & 7))
+        return Ok(None);
     }
+    let len = 2 << (flag & 7);
+    let mut colours = [[0; 4]; 256];
+    for (pixel, rgb) in colours
+        .iter_mut()
+        .zip(take(data, 3 * len)?.as_chunks::<3>().0)
+    {
+        *pixel = [rgb[0], rgb[1], rgb[2], 255];
+    }
+    Ok(Some(Palette { colours, len }))
 }
-fn blocks(data: &mut &[u8], mut dst: Option<&mut Vec<u8>>) -> Result<()> {
-    loop {
-        let len = take(data, 1)?[0] as usize;
-        if len == 0 {
-            return Ok(());
-        }
-        let value = take(data, len)?;
-        if let Some(buf) = &mut dst {
-            buf.extend_from_slice(value)
+
+fn block<'a>(data: &mut &'a [u8]) -> Result<&'a [u8]> {
+    let n = take(data, 1)?[0] as usize;
+    take(data, n)
+}
+
+fn skip(data: &mut &[u8], stop: &dyn Fn() -> bool) -> Result<()> {
+    let mut budget = 0;
+    while !block(data)?.is_empty() {
+        budget += 1;
+        if budget % 256 == 0 && stop() {
+            return Err(CANCELLED);
         }
     }
+    Ok(())
 }
-fn decode(data: &[u8], bits: u8, count: usize) -> Result<Vec<u8>> {
+
+// Dictionary entries link only to earlier entries. Even a full expansion
+// including the special next-code case fits on a 4096-byte stack.
+fn decode(
+    data: &mut &[u8],
+    count: usize,
+    stop: &dyn Fn() -> bool,
+    mut put: impl FnMut(u8),
+) -> Result<()> {
+    let bits = take(data, 1)?[0];
     if !(2..=8).contains(&bits) {
         return Err("Invalid GIF code size");
     }
     let clear = 1usize << bits;
     let mut width = bits + 1;
     let mut next = clear + 2;
-    let mut parent = [0usize; 4096];
+    let mut parent = [0u16; 4096];
     let mut suffix = [0u8; 4096];
     let mut stack = [0u8; 4096];
-    let mut output = Vec::with_capacity(count);
+    let mut remaining = count;
     let mut previous = None;
-    let mut pos = 0;
     let mut first = 0;
-    while pos + width as usize <= data.len() * 8 {
-        let i = pos / 8;
-        let mut buf = 0usize;
-        for (j, b) in data[i..].iter().take(3).enumerate() {
-            buf |= (*b as usize) << (j * 8)
+    let mut chunk = &[][..];
+    let (mut buffer, mut have) = (0usize, 0);
+    let mut work = 0;
+    loop {
+        while have < width {
+            if chunk.is_empty() {
+                chunk = block(data)?;
+                if chunk.is_empty() {
+                    return Err("Missing GIF end code");
+                }
+            }
+            buffer |= (chunk[0] as usize) << have;
+            chunk = &chunk[1..];
+            have += 8;
         }
-        let code = (buf >> (pos % 8)) & ((1 << width) - 1);
-        pos += width as usize;
+        let code = buffer & ((1 << width) - 1);
+        buffer >>= width;
+        have -= width;
+        work += 1;
+        if work >= 65536 {
+            if stop() {
+                return Err(CANCELLED);
+            }
+            work = 0;
+        }
         if code == clear {
             next = clear + 2;
             width = bits + 1;
@@ -58,8 +106,8 @@ fn decode(data: &[u8], bits: u8, count: usize) -> Result<Vec<u8>> {
             continue;
         }
         if code == clear + 1 {
-            return if output.len() == count {
-                Ok(output)
+            return if remaining == 0 {
+                skip(data, stop)
             } else {
                 Err("Incomplete GIF raster")
             };
@@ -80,18 +128,22 @@ fn decode(data: &[u8], bits: u8, count: usize) -> Result<Vec<u8>> {
             }
             stack[n] = suffix[cur];
             n += 1;
-            cur = parent[cur];
+            cur = parent[cur] as usize;
         }
-        if output.len() + n >= count {
+        if n >= remaining {
             return Err("GIF exceeds frame size");
         }
+        remaining -= n + 1;
+        work += n;
         first = cur as u8;
-        output.push(first);
-        output.extend(stack[..n].iter().rev());
+        put(first);
+        for &value in stack[..n].iter().rev() {
+            put(value);
+        }
         if let Some(prev) = previous
             && next < 4096
         {
-            parent[next] = prev;
+            parent[next] = prev as u16;
             suffix[next] = first;
             next += 1;
             if next == (1 << width) && width < 12 {
@@ -100,64 +152,288 @@ fn decode(data: &[u8], bits: u8, count: usize) -> Result<Vec<u8>> {
         }
         previous = Some(code);
     }
-    Err("Missing GIF end code")
 }
-pub fn read(bytes: &[u8]) -> Result<Image> {
-    let mut data = &bytes[6..];
+
+#[derive(Default)]
+struct Control {
+    transparent: Option<u8>,
+    disposal: u8,
+    delay: u32,
+}
+#[derive(Clone, Copy)]
+struct Rect {
+    x: usize,
+    y: usize,
+    w: usize,
+    h: usize,
+}
+
+struct Canvas<'a> {
+    width: usize,
+    height: usize,
+    global: Option<Palette>,
+    control: Control,
+    base: Option<usize>,
+    clear: Option<Rect>,
+    frames: Vec<(Image, u32)>,
+    work: usize,
+    stop: &'a dyn Fn() -> bool,
+}
+
+impl Canvas<'_> {
+    fn extension(&mut self, data: &mut &[u8]) -> Result<()> {
+        if take(data, 1)?[0] != 0xf9 {
+            return skip(data, self.stop);
+        }
+        let ext = take(data, 6)?;
+        if ext[0] != 4 || ext[5] != 0 {
+            return Err("Malformed GIF control extension");
+        }
+        self.control = Control {
+            transparent: (ext[1] & 1 != 0).then_some(ext[4]),
+            disposal: (ext[1] >> 2) & 7,
+            delay: u16le(&ext[2..]) as u32 * 10,
+        };
+        Ok(())
+    }
+    fn frame(&mut self, data: &mut &[u8], preserve_hidden: bool) -> Result<()> {
+        let (w, h) = (self.width, self.height);
+        let desc = take(data, 9)?;
+        let (x, y) = (u16le(desc), u16le(&desc[2..]));
+        let (fw, fh) = (u16le(&desc[4..]), u16le(&desc[6..]));
+        let count = area(fw, fh)?;
+        if count > 16 * w * h + 65536 || count > self.work {
+            return Err("GIF frame is larger than its canvas");
+        }
+        self.work -= count;
+        let local = palette(data, desc[8])?;
+        let pal = local
+            .as_ref()
+            .or(self.global.as_ref())
+            .ok_or("Missing GIF colour table")?;
+        let Control {
+            transparent,
+            disposal,
+            delay,
+        } = std::mem::take(&mut self.control);
+        let replace = transparent.is_none() && x == 0 && y == 0 && fw >= w && fh >= h;
+        let mut image = if let Some(i) = self.base
+            && !replace
+        {
+            let mut image = self.frames[i].0.clone();
+            if let Some(r) = self.clear {
+                for row in r.y..(r.y + r.h).min(h) {
+                    image.pixels[row * w + r.x.min(w)..row * w + (r.x + r.w).min(w)].fill([0; 4]);
+                }
+            }
+            image
+        } else {
+            Image::new(w, h, "GIF")?
+        };
+        let interlace = desc[8] & 64 != 0;
+        let mut row = 0;
+        let mut col = 0;
+        let mut pass = 0;
+        let mut bad = false;
+        decode(data, count, self.stop, |index| {
+            let rgb = pal.colours[index as usize];
+            if transparent != Some(index) {
+                bad |= index as usize >= pal.len;
+                if y + row < h && x + col < w {
+                    image.pixels[(y + row) * w + x + col] = rgb;
+                }
+            } else if preserve_hidden && y + row < h && x + col < w {
+                // Still raster callers preserve the palette's hidden RGB.
+                image.pixels[(y + row) * w + x + col] = [rgb[0], rgb[1], rgb[2], 0];
+            }
+            col += 1;
+            if col == fw {
+                col = 0;
+                if interlace {
+                    row += [8, 8, 4, 2][pass];
+                    while row >= fh && pass < 3 {
+                        pass += 1;
+                        row = [0, 4, 2, 1][pass];
+                    }
+                } else {
+                    row += 1;
+                }
+            }
+        })?;
+        if bad {
+            return Err("Bad GIF palette index");
+        }
+        if disposal != 3 {
+            self.base = Some(self.frames.len());
+            self.clear = (disposal == 2).then_some(Rect { x, y, w: fw, h: fh });
+        }
+        self.frames
+            .push((image, if delay < 20 { 100 } else { delay }));
+        Ok(())
+    }
+}
+
+pub(super) fn read(data: &[u8], stop: &dyn Fn() -> bool) -> Result<Image> {
+    Ok(frames(data, 1, stop)?.remove(0).0)
+}
+
+/// Refuse a broken first frame, but keep the complete prefix if a download
+/// stops mid-animation. Cancellation always wins, even after a good frame.
+pub(super) fn frames(
+    bytes: &[u8],
+    limit: usize,
+    stop: &dyn Fn() -> bool,
+) -> Result<Vec<(Image, u32)>> {
+    let mut data = bytes.get(6..).ok_or("Incomplete GIF")?;
     let head = take(&mut data, 7)?;
-    let (w, h) = (u16le(head), u16le(&head[2..]));
-    area(w, h)?;
-    let global = palette(&mut data, head[4])?;
-    let mut transparent = None;
+    let (width, height) = (u16le(head), u16le(&head[2..]));
+    let pixels = area(width, height)?;
+    let cap = limit.min(FRAME_LIMIT).min(FRAME_BYTES / (4 * pixels));
+    let mut canvas = Canvas {
+        width,
+        height,
+        global: palette(&mut data, head[4])?,
+        control: Control::default(),
+        base: None,
+        clear: None,
+        frames: Vec::new(),
+        work: WORK_LIMIT,
+        stop,
+    };
     for _ in 0..100_000 {
-        match take(&mut data, 1)?[0] {
-            0x21 => {
-                let label = take(&mut data, 1)?[0];
-                if label == 0xf9 {
-                    let ext = take(&mut data, 6)?;
-                    if ext[0] != 4 || ext[5] != 0 {
-                        return Err("Malformed GIF control extension");
-                    }
-                    transparent = (ext[1] & 1 != 0).then_some(ext[4]);
-                } else {
-                    blocks(&mut data, None)?
-                }
+        if stop() {
+            return Err(CANCELLED);
+        }
+        let result = match take(&mut data, 1).map(|s| s[0]) {
+            Ok(0x21) => canvas.extension(&mut data),
+            Ok(0x2c) => canvas.frame(&mut data, limit == 1),
+            _ => Err("Missing GIF frame"),
+        };
+        if let Err(err) = result {
+            if canvas.frames.is_empty() || err == CANCELLED {
+                return Err(err);
             }
-            0x2c => {
-                let desc = take(&mut data, 9)?;
-                let (x, y) = (u16le(desc), u16le(&desc[2..]));
-                let (fw, fh) = (u16le(&desc[4..]), u16le(&desc[6..]));
-                if fw == 0 || fh == 0 || x + fw > w || y + fh > h {
-                    return Err("GIF frame out of bounds");
-                }
-                let local = palette(&mut data, desc[8])?;
-                let colors = if local.is_empty() { global } else { local };
-                let bits = take(&mut data, 1)?[0];
-                let mut compressed = Vec::new();
-                blocks(&mut data, Some(&mut compressed))?;
-                let raster = decode(&compressed, bits, fw * fh)?;
-                let mut image = Image::new(w, h, "GIF")?;
-                let passes: &[(usize, usize)] = if desc[8] & 64 != 0 {
-                    &[(0, 8), (4, 8), (2, 4), (1, 2)]
-                } else {
-                    &[(0, 1)]
-                };
-                let mut src = raster.into_iter();
-                for &(first, step) in passes {
-                    for row in (first..fh).step_by(step) {
-                        for col in 0..fw {
-                            let index = src.next().ok_or("Short GIF")?;
-                            let n = index as usize * 3;
-                            let rgb = colors.get(n..n + 3).ok_or("Bad GIF palette index")?;
-                            let a = if transparent == Some(index) { 0 } else { 255 };
-                            image.pixels[(row + y) * w + x + col] = [rgb[0], rgb[1], rgb[2], a];
-                        }
-                    }
-                }
-                return Ok(image);
-            }
-            _ => return Err("Missing GIF frame"),
+            break;
+        }
+        if canvas.frames.len() >= cap {
+            break;
         }
     }
-    Err("Too many GIF extensions")
+    if canvas.frames.is_empty() {
+        return Err("Too many GIF extensions");
+    }
+    Ok(canvas.frames)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const RED: Pixel = [255, 0, 0, 255];
+    const GREEN: Pixel = [0, 255, 0, 255];
+    const BLUE: Pixel = [0, 0, 255, 255];
+    const YELLOW: Pixel = [255, 255, 0, 255];
+    // The hand-built reference animation from test/Spec.hs. Put every
+    // compressed byte in its own block to also exercise straddling codes.
+    fn header() -> Vec<u8> {
+        let mut v = b"GIF89a\x02\0\x02\0\x91\0\0".to_vec();
+        for c in [RED, GREEN, BLUE, YELLOW] {
+            v.extend(&c[..3]);
+        }
+        v
+    }
+    fn frame(s: &mut Vec<u8>, ctrl: u8, cs: u8, rect: [u8; 4], idx: &[u8]) {
+        s.extend([0x21, 0xf9, 4, ctrl, cs, 0, 0, 0, 0x2c]);
+        for n in rect {
+            s.extend([n, 0]);
+        }
+        s.extend([0, 2]);
+        let mut n = 0;
+        let mut bits = 0u32;
+        for c in idx.iter().flat_map(|&i| [4, i]).chain([5]) {
+            bits |= (c as u32) << n;
+            n += 3;
+            if n >= 8 {
+                s.extend([1, bits as u8]);
+                bits >>= 8;
+                n -= 8;
+            }
+        }
+        if n != 0 {
+            s.extend([1, bits as u8]);
+        }
+        s.push(0)
+    }
+    fn animation() -> Vec<u8> {
+        let mut s = header();
+        frame(&mut s, 4, 50, [0, 0, 2, 2], &[0, 1, 2, 3]);
+        frame(&mut s, 9, 0, [0, 0, 2, 1], &[3, 0]);
+        frame(&mut s, 1, 30, [0, 0, 1, 1], &[0]);
+        s.push(0x3b);
+        s
+    }
+    #[test]
+    fn gif_transparency_clear_and_delays() {
+        let bytes = animation();
+        let frames = super::super::read_frames_with(&bytes, &|| false).unwrap();
+        assert_eq!(
+            frames.iter().map(|x| x.1).collect::<Vec<_>>(),
+            [500, 100, 300]
+        );
+        assert_eq!(frames[0].0.pixels, [RED, GREEN, BLUE, YELLOW]);
+        assert_eq!(frames[1].0.pixels, [YELLOW, GREEN, BLUE, YELLOW]);
+        assert_eq!(frames[2].0.pixels, [[0; 4], [0; 4], BLUE, YELLOW]);
+        assert_eq!(
+            super::super::read(&bytes).unwrap().pixels,
+            frames[0].0.pixels
+        );
+    }
+    #[test]
+    fn restore_previous_retains_pending_clear_and_clips_to_canvas() {
+        let mut s = header();
+        frame(&mut s, 4, 1, [0, 0, 2, 2], &[0, 1, 2, 3]);
+        frame(&mut s, 8, 2, [0, 1, 1, 1], &[3]);
+        frame(&mut s, 12, 3, [1, 0, 2, 2], &[2, 3, 2, 3]);
+        frame(&mut s, 12, 4, [0, 0, 1, 1], &[2]);
+        frame(&mut s, 1, 5, [0, 0, 1, 1], &[0]);
+        let f = frames(&s, 99, &|| false).unwrap();
+        assert_eq!(f[0].1, 100);
+        assert_eq!(f[1].1, 20);
+        assert_eq!(f[2].0.pixels, [RED, BLUE, [0; 4], BLUE]);
+        assert_eq!(f[3].0.pixels, [BLUE, GREEN, [0; 4], YELLOW]);
+        assert_eq!(f[4].0.pixels, [RED, GREEN, [0; 4], YELLOW]);
+    }
+    #[test]
+    fn caps_and_download_damage_keep_only_complete_frames() {
+        let mut s = header();
+        assert!(frames(&s, 3, &|| false).is_err());
+        frame(&mut s, 4, 1, [0, 0, 1, 1], &[0]);
+        let complete = s.len();
+        frame(&mut s, 4, 1, [1, 1, 1, 1], &[1]);
+        for i in 0..complete {
+            assert!(frames(&s[..i], 2, &|| false).is_err());
+        }
+        for i in complete..s.len() {
+            assert_eq!(frames(&s[..i], 2, &|| false).unwrap().len(), 1);
+        }
+        assert_eq!(frames(&s, 1, &|| false).unwrap().len(), 1);
+        let calls = std::cell::Cell::new(0);
+        assert_eq!(
+            frames(&s, 2, &|| {
+                calls.set(calls.get() + 1);
+                calls.get() == 3
+            })
+            .unwrap_err(),
+            CANCELLED
+        );
+        s[6..10].fill(255);
+        assert!(frames(&s, 2, &|| false).is_err());
+        let mut s = header();
+        for _ in 0..FRAME_LIMIT + 1 {
+            frame(&mut s, 4, 1, [0, 0, 1, 1], &[0]);
+        }
+        assert_eq!(
+            frames(&s, usize::MAX, &|| false).unwrap().len(),
+            FRAME_LIMIT
+        );
+    }
 }

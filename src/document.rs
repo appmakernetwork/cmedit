@@ -1,9 +1,11 @@
 //! Everything that belongs to one open text document, including its viewport.
+mod animation;
 use crate::{
     buffer::{Buffer, Pos, WrapQuery},
     config::Config,
     input::{Mods, Nav},
 };
+use animation::Animation;
 use std::{
     collections::{BTreeSet, VecDeque},
     path::PathBuf,
@@ -137,6 +139,7 @@ pub struct Document {
     pub vector: Option<Box<crate::vector::view::View>>,
     pub image_drag: Option<(crate::vector::Point, crate::vector::Point)>,
     pub image: Option<std::sync::Arc<crate::formats::image::Image>>,
+    animation: Option<Box<Animation>>,
     pub pager: Option<crate::pager::Pager>,
     pub reader: Option<crate::formats::Reader>,
     pub cursor: Pos,
@@ -185,6 +188,7 @@ impl Document {
             table: None,
             image_drag: None,
             image: None,
+            animation: None,
             vector: None,
             picture: None,
             pager: None,
