@@ -102,14 +102,15 @@ the reference-dependent commands. Linux is the tested host.
 
 | Command | Evidence |
 | --- | --- |
-| `make lint windows-check test-full` | Formatting, Clippy with warnings denied, Windows cross-target type check, then 218 Rust tests in each of debug and release. |
-| `make pty` | 38 editor tests using a real pseudo-terminal. Includes signals, terminal restoration, screen reconstruction, mouse, clipboard stubs, config, recovery, concurrent instances, undo, workspace changes, mixed text/CSV session restart and a giant wrapped line. |
+| `make lint windows-check test-full` | Formatting, Clippy with warnings denied, Windows cross-target type check, then 220 Rust tests in each of debug and release. |
+| `make pty` | 39 editor tests using a real pseudo-terminal. Includes signals, terminal restoration, screen reconstruction, mouse, clipboard stubs, config, recovery, concurrent instances, undo, workspace changes, mixed text/CSV session restart and a giant wrapped line. |
 | `make formats images` | Eight file and conversion workflows, plus 76 lossless raster and 88 JPEG comparisons with Pillow and 28 rejected truncated inputs. |
 | `make parity` | Builds [the Haskell driver](../../tools/Oracle.hs) against the reference sources, then replays identical raw key sessions through the two input decoders and pure editors. |
 | `python3 tools/parity.py 5000` | 800,143 state comparisons across 5,008 sessions, using seed `0xc0ed17`. Checks buffer text, cursor, selection, modified and overwrite flags, both history depths, internal clipboard and preferred display column. |
 | `python3 tools/parity.py 1000 --clipboard` | 160,161 state comparisons in 1,010 sessions with extra whole-line and selection cut, copy, undo and redo cases. IO effects are excluded. The PTY tests exercise the system helpers. |
 | `make parity-csv` then `python3 tools/csv_parity.py 10000` | Cross-checks every field, ragged record, row height and column width in 10,032 inputs. Uses generated CSV, TSV, pipe and semicolon files plus parser edge cases. |
 | `make parity-vt` and `make parity-lint` | Extended runs compare 10,050 VT traces, including prefixes of five recorded programs, and 10,007 diagnostic inputs against Haskell. |
+| `make parity-width` | Compares eight width properties for every Unicode scalar against [Cmedit.Width](../../tools/WidthOracle.hs). The extended run checks 10,125 lines for clipping, cursor windows, display columns, inverse mapping and word wrap. The Rust side also checks the rope against the linear column functions. |
 | `make parity-links` | The extended run checks 10,011 paths and URL-bearing lines for escaped URIs, character offsets and stable OSC 8 IDs. |
 | `make pty-terminal` | 19 panel, shell and editor-client cases. The teardown check follows only the PID it started. |
 | `make pty-folders` and `make pty-transfer` | 57 original folder scenarios and ten transfer scenarios with isolated file trees and the original Kitty protocol peer. Transfer fixtures use the work volume because a RAM-backed temporary directory can finish the 4 GiB copy before the simulated cancellation. A separate Rust test cancels immediately after the last chunk. |
@@ -122,20 +123,31 @@ the reference-dependent commands. Linux is the tested host.
 | `make soak soak-long` | 60,000 and 600,000 scripted operations. Compares first and last quarter memory and operation costs under the original growth thresholds. |
 | `make verify` | The standard Rust checks, standard-size differential tests, upstream PTY subset and both soak lengths. Run `make parity-extended` for all larger replay sets. |
 
-The extended replay counts sum to **1,000,404 comparisons**. This includes
-960,304 editor states, 10,032 table inputs, 10,050 VT traces, 10,007
-diagnostic samples and 10,011 path and URL inputs. Many states come from
-successive keys in one session. They have a different scope from unit tests.
-The [PTY check](../../tools/pty_test.py) also drives a positive REP response,
+The editor, table, terminal, diagnostic and link replays account for
+**1,000,404 comparisons**. This includes 960,304 editor states, 10,032 table
+inputs, 10,050 VT traces, 10,007 diagnostic samples and 10,011 path and
+URL inputs. Many states come from successive keys in one session. They have
+a different scope from unit tests.
+The [PTY check](../../tools/pty_test.py) also drives Unicode cursor and
+mouse positioning through a file save, a positive REP response,
 a regional scroll in both directions and a URL click against an isolated
 opener. This checks the actual output stream on a Linux pseudo-terminal.
 
+The [width check](../../tools/width_parity.py) separately compares all
+1,112,064 Unicode scalars. CMeDit 0.17.0 stops scanning its width ranges
+as soon as a lower bound exceeds the character. Three ranges occur out of
+order at the end of the zero-width list. Sorting the source table activates
+192 entries that Haskell never reaches. The [generator](../../tools/width_tables.py)
+preserves the observed rule, including one cell for U+1AB0–1AFF,
+U+1DC0–1DFF and U+20D0–20FF. This tests compatibility with the reference.
+Terminal emulators can still cluster glyphs differently.
+
 In a temporary copy of the reference commit, GHC 9.6.6 built the two
-suites. `make test` and `make test-full` each reported **10,412 passed and zero failed**. The
-generated DOCX corpus was present for both test builds. `make windows-check`
-also passed there. Those 10,412 assertions exercise Haskell. The Rust
-suite covers the behaviours listed above and does not yet reproduce the
-full Haskell suite.
+suites. `make test` and `make test-full` each reported **10,412 passed and
+zero failed**. The generated DOCX corpus was present for both test builds.
+`make windows-check` also passed there. Those 10,412 assertions exercise
+Haskell. The Rust suite covers the behaviours listed above and does not yet
+reproduce the full Haskell suite.
 
 One upstream test has an incompatible expectation. The older
 `pty_folderview.full_graphics` forbids graphical chrome on the folder view.
@@ -152,6 +164,36 @@ Cargo cache and no reference checkout. Terminal graphics tests use real
 PTY bytes and simulated protocol replies. Desktop tests used virtual
 displays. Native Windows, macOS and direct testing on physical terminals
 remain outstanding.
+
+## Reproducing the Haskell test count
+
+The reference suite picks up extra checks when its generated Word fixtures
+are present. The following commands use a disposable checkout, configuration
+and cache. Run them in Bash from the root of the Rust repository with the
+reference in `../cmedit`. Both builds can take several minutes.
+
+```bash
+(
+    set -eo pipefail
+    work=$(mktemp -d)
+    trap 'rm -rf -- "$work"' EXIT
+    mkdir -p "$work/src" "$work/home" "$work/tmp" "$work/runtime"
+    chmod 700 "$work/runtime"
+    git -C ../cmedit archive "$(cat docs/parity/reference.txt)" | tar -xC "$work/src"
+    export HOME="$work/home" TMPDIR="$work/tmp" XDG_RUNTIME_DIR="$work/runtime"
+    export XDG_CONFIG_HOME="$HOME/.config" XDG_CACHE_HOME="$HOME/.cache"
+    unset DISPLAY WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS XAUTHORITY SSH_AUTH_SOCK
+    cd "$work/src"
+    dest="$XDG_CACHE_HOME/cmedit-work/p43/docx"
+    mkdir -p "$dest"
+    python3 -B docs/plans/bench/docx/gen_docx.py "$dest/fixtures"
+    python3 -B docs/plans/bench/docx/gen_hostile.py "$dest/hostile"
+    python3 -B docs/plans/bench/docx/fuzz_docx.py "$dest/fixtures" "$dest/fuzz"
+    make JOBS=4 test
+    make JOBS=4 test-full
+    make JOBS=4 windows-check
+)
+```
 
 ## Continuing the port
 

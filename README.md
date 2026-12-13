@@ -290,9 +290,11 @@ target. Native Windows execution remains unverified.
 With the reference checkout beside this one and its GHC boot libraries
 available, use `make verify` to include the cross-language and upstream PTY
 checks. Set `REFERENCE=/path/to/cmedit` to change its location. Use
-`make parity-extended` for the larger differential runs. Run `make pty-terminal`,
-`make pty-folders`, `make pty-transfer`, `make pty-picture` and `make pty-strips`
-to exercise each interactive area separately. `make pty-svg pty-pdf pty-docx`
+`make parity-extended` for the larger differential runs. `make parity-width`
+compares all Unicode scalars and replays cursor, clipping and wrapping cases.
+Run `make pty-terminal`, `make pty-folders`, `make pty-transfer`,
+`make pty-picture` and `make pty-strips` to exercise each interactive area
+separately. `make pty-svg pty-pdf pty-docx`
 runs the document scenarios. The [coverage map](docs/parity/README.md)
 describes the larger raster, layout and font comparisons.
 

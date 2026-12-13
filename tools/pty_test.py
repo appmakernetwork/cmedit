@@ -54,6 +54,22 @@ class EditorTest(unittest.TestCase):
         self.assertIn(b"\x1b[?2004l", self.s.received)
         self.assertIn(b"\x1b[?25h", self.s.received)
 
+    def test_unicode_width_cursor_mouse_and_save(self):
+        # Reference positions from the same PTY with CMeDit 0.17.0. Read the
+        # editor's final CUP, independent of how the test screen draws marks.
+        lines = ["a\u0301界b", "a\u20dd界b", "a\u1ab0界b", "a\u1dc0界b",
+                 "a\u2028bca", "a\u2029bca", "漢字\tπ", "\u0301x"]
+        self.file.write_text("\n".join(lines) + "\n")
+        s = self.start("--tab-width", "4", self.file)
+        for y, x in enumerate((4, 5, 5, 5, 5, 5, 9, 2), 1):
+            self.send(END if y == 1 else DOWN + END)
+            self.assertTrue(s.until(lambda: (s.screen.cy, s.screen.cx) == (y, x), 2),
+                            s.screen.text())
+        self.send(click(2, 2) + b"Z" + SAVE, "Saved")
+        lines[1] = "a\u20ddZ界b"
+        self.assertEqual(self.file.read_text(), "\n".join(lines) + "\n")
+        self.exit()
+
     def test_lint_cancellation_save_and_navigation(self):
         source=self.home/"sample.py"
         source.write_text("first\nsecond\n")

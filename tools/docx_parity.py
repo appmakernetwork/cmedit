@@ -82,7 +82,7 @@ def score(stem, images=True):
 def compare(files, images=True):
     rows = [score(f.stem, images) for f in files]
     with (root / "parity.tsv").open("w") as f:
-        writer = csv.writer(f, delimiter="\t")
+        writer = csv.writer(f, delimiter="\t", lineterminator="\n")
         writer.writerow(["fixture", "pages_HS", "pages_RS", "dimensions", "words_HS", "words_RS", "exact_boxes_at_0.1pt",
                          "matched_pct", "changed_pct", "worst_page_pct"])
         writer.writerows(rows)
