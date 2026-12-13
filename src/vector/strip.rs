@@ -339,6 +339,8 @@ mod tests {
                 vec![Node::fill(Path::rect(r), [i as u8, 40, 64, 255])],
             );
             s.glyphs = vec![PageGlyph {
+                style: Default::default(),
+                axis: Point::new(1., 0.),
                 bounds: Rect::new(0., 0., 100., 20.),
                 text: format!("Page {}", i + 1).into(),
             }]

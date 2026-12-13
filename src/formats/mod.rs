@@ -118,7 +118,6 @@ pub struct Reader {
     pub listing: Option<Buffer>,
     pub show_listing: bool,
     pub pages: Option<std::sync::Arc<dyn crate::vector::pages::Source>>,
-    pub previews: Vec<pdf::Preview>,
     pub markup: Option<Box<crate::document::Document>>,
 }
 impl Reader {
@@ -130,7 +129,6 @@ impl Reader {
             listing: None,
             show_listing: false,
             pages: None,
-            previews: vec![],
             markup: None,
         }
     }

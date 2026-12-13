@@ -147,11 +147,17 @@ impl Node {
 #[derive(Clone, Debug)]
 pub struct PageGlyph {
     pub bounds: Rect,
+    pub axis: Point,
+    pub style: crate::formats::Emphasis,
     pub text: Arc<str>,
 }
 impl PageGlyph {
     pub fn at(mut self, m: Matrix) -> Self {
         self.bounds = self.bounds.map(m);
+        self.axis = Point::new(
+            m.0 * self.axis.x + m.2 * self.axis.y,
+            m.1 * self.axis.x + m.3 * self.axis.y,
+        );
         self
     }
 }

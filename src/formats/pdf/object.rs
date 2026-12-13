@@ -265,7 +265,7 @@ impl Pdf {
         if data.len() > MAX_FILE || find(&data[..data.len().min(1024)], b"%PDF-").is_none() {
             return Err("Not a supported PDF");
         }
-        let raw = objects(&data)?;
+        let raw = objects(&data, stop)?;
         let mut entries = BTreeMap::new();
         let mut budget = 2_000_000usize;
         let mut compressed = vec![];

@@ -88,7 +88,9 @@ impl Engine<'_> {
         if let Some(k) = &key
             && let Some(hit) = self.forms.get(k)
         {
-            self.commands = self.commands.saturating_sub(hit.cost);
+            if !self.extracting {
+                self.commands = self.commands.saturating_sub(hit.cost);
+            }
             self.letters = self.letters.saturating_sub(hit.glyphs.len());
             return (!self.exhausted()).then(|| hit.clone());
         }
@@ -132,6 +134,9 @@ impl Engine<'_> {
         let transparent = self.file.field(obj, "Group").get("S").name() == "Transparency";
         if let Some(c) = self.subscene(id, &f.resources, f.gs.clone(), f.stencil) {
             f.glyphs.extend(c.glyphs.iter().cloned().map(|g| g.at(m)));
+            if self.extracting {
+                return;
+            }
             let node = c.node.at(m);
             if transparent {
                 f.push(node, f.gs.fill.alpha)

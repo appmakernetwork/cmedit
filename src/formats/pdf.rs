@@ -7,7 +7,7 @@ mod fax;
 mod function;
 mod object;
 mod stream;
-use super::{Kind, Reader, Section, rtf::ansi};
+use super::{Kind, Reader};
 pub use object::Pdf;
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -15,28 +15,6 @@ pub const MAX_FILE: usize = 128 * 1024 * 1024;
 const MAX_PAGES: usize = 2000;
 const MAX_STREAM: usize = 64 * 1024 * 1024;
 type Result<T> = std::result::Result<T, &'static str>;
-
-#[derive(Clone, Copy, Debug)]
-pub struct Ink {
-    pub x: f32,
-    pub y: f32,
-    pub width: f32,
-    pub height: f32,
-}
-pub struct Preview {
-    pub width: f32,
-    pub height: f32,
-    pub ink: Vec<Ink>,
-}
-impl Default for Preview {
-    fn default() -> Self {
-        Self {
-            width: 612.,
-            height: 792.,
-            ink: vec![],
-        }
-    }
-}
 
 fn white(b: u8) -> bool {
     b.is_ascii_whitespace() || b == 0
@@ -127,13 +105,16 @@ impl<'a> Object<'a> {
     }
 }
 
-fn objects(bytes: &[u8]) -> Result<BTreeMap<usize, Object<'_>>> {
+fn objects<'a>(bytes: &'a [u8], stop: &dyn Fn() -> bool) -> Result<BTreeMap<usize, Object<'a>>> {
     let mut lex = Lexer::new(bytes);
     let mut object_map = BTreeMap::new();
     let mut previous = [None; 2];
     let mut tokens = 0;
     while let Some(word) = lex.next() {
         tokens += 1;
+        if tokens % 4096 == 1 && stop() {
+            return Err("Cancelled");
+        }
         if tokens > 4_000_000 || object_map.len() > 200_000 {
             return Err("PDF object limit");
         }
@@ -153,6 +134,9 @@ fn objects(bytes: &[u8]) -> Result<BTreeMap<usize, Object<'_>>> {
         };
         while let Some(tok) = lex.next() {
             tokens += 1;
+            if tokens % 4096 == 1 && stop() {
+                return Err("Cancelled");
+            }
             if tokens > 4_000_000 {
                 return Err("PDF object limit");
             }
@@ -254,143 +238,6 @@ fn string_bytes(token: &[u8]) -> Vec<u8> {
     out
 }
 
-fn decode(token: &[u8]) -> String {
-    let raw = string_bytes(token);
-    if let Some(bytes) = raw.strip_prefix(b"\xfe\xff") {
-        char::decode_utf16(
-            bytes
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .map(|b| u16::from_be_bytes([b[0], b[1]])),
-        )
-        .map(|c| c.unwrap_or('�'))
-        .collect()
-    } else {
-        raw.into_iter().map(ansi).collect()
-    }
-}
-
-fn line(out: &mut String) {
-    if !out.is_empty() && !out.ends_with('\n') {
-        out.push('\n')
-    }
-}
-
-fn extract(data: &[u8], out: &mut String, page: &mut Preview, ops: &mut usize) -> Result<()> {
-    let mut lex = Lexer::new(data);
-    let mut in_text = false;
-    let mut array = false;
-    let mut args = Vec::<f32>::new();
-    let (mut x, mut y, mut lead, mut font) = (0f32, 0f32, 12f32, 12f32);
-    let mut pending = String::new();
-    while let Some(tok) = lex.next() {
-        *ops = ops.checked_sub(1).ok_or("PDF operation limit")?;
-        if tok == b"BI" {
-            let rest = &data[lex.at..];
-            let Some(i) = rest
-                .windows(4)
-                .position(|s| white(s[0]) && s[1..3] == *b"EI" && white(s[3]))
-            else {
-                break;
-            };
-            lex.at += i + 4;
-            continue;
-        }
-        if tok == b"BT" {
-            x = 0.;
-            y = 0.;
-            in_text = true;
-            pending.clear();
-            args.clear();
-            continue;
-        }
-        if !in_text {
-            continue;
-        }
-        if out.len() + pending.len() > 8 * 1024 * 1024 || tok.len() > 8 * 1024 * 1024 {
-            return Err("PDF text limit");
-        }
-        if tok[0] == b'(' || tok[0] == b'<' && tok.len() > 2 {
-            pending.push_str(&decode(tok));
-            continue;
-        }
-        if let Some(value) = number::<f32>(tok).filter(|n| n.is_finite()) {
-            if array {
-                if value < -180. && !pending.ends_with(' ') {
-                    pending.push(' ')
-                }
-            } else if args.len() < 16 {
-                args.push(value)
-            }
-            continue;
-        }
-        if tok.starts_with(b"/") {
-            continue;
-        }
-        match tok {
-            b"[" => array = true,
-            b"]" => array = false,
-            b"ET" => {
-                in_text = false;
-                line(out)
-            }
-            b"Tf" => {
-                font = args.last().copied().unwrap_or(12.).abs().clamp(1., 300.);
-            }
-            b"TL" => lead = args.last().copied().unwrap_or(lead),
-            b"Td" | b"TD" if args.len() >= 2 => {
-                let (dx, dy) = (args[args.len() - 2], args[args.len() - 1]);
-                x += dx;
-                y += dy;
-                if tok == b"TD" {
-                    lead = -dy
-                }
-                if dy.abs() > font / 3. {
-                    line(out)
-                } else if dx > font && !out.ends_with([' ', '\n']) && !out.is_empty() {
-                    out.push(' ')
-                }
-            }
-            b"Tm" if args.len() >= 6 => {
-                if (y - args[5]).abs() > font / 3. {
-                    line(out)
-                }
-                x = args[4];
-                y = args[5];
-            }
-            b"T*" => {
-                line(out);
-                y -= lead
-            }
-            b"Tj" | b"TJ" | b"'" | b"\"" => {
-                if matches!(tok, b"'" | b"\"") {
-                    line(out);
-                    y -= lead
-                }
-                let w = font * 0.5 * pending.chars().count() as f32;
-                if page.ink.len() < 20_000 && !pending.trim().is_empty() {
-                    page.ink.push(Ink {
-                        x,
-                        y,
-                        width: w,
-                        height: font,
-                    });
-                }
-                x += w;
-                out.push_str(&pending);
-                pending.clear();
-            }
-            _ => {}
-        }
-        args.clear();
-        if tok != b"]" && !array {
-            pending.clear()
-        }
-    }
-    Ok(())
-}
-
 pub fn read(bytes: &[u8]) -> Result<Reader> {
     if bytes.len() > MAX_FILE {
         return Err("PDF exceeds 128 MiB");
@@ -399,59 +246,8 @@ pub fn read(bytes: &[u8]) -> Result<Reader> {
 }
 pub fn read_owned(bytes: Vec<u8>, stop: &dyn Fn() -> bool) -> Result<Reader> {
     let file = Arc::new(Pdf::open_checked(bytes, stop)?);
-    let mut budget = 128 * 1024 * 1024;
-    let mut left = 16usize * 1024 * 1024;
-    let mut ops = 8_000_000;
-    let mut parts = Vec::new();
-    let mut previews = Vec::new();
-    for (n, page) in file.pages.iter().enumerate() {
-        if stop() {
-            return Err("Cancelled");
-        }
-        let mut preview = Preview {
-            width: page.size.w,
-            height: page.size.h,
-            ..Default::default()
-        };
-        let mut text = String::new();
-        for stream in file.contents(n) {
-            let Ok(data) = file.stream(stream, &mut budget) else {
-                continue;
-            };
-            extract(&data, &mut text, &mut preview, &mut ops)?;
-        }
-        left = left
-            .checked_sub(text.len())
-            .ok_or("PDF text exceeds 16 MiB")?;
-        if text.trim().is_empty() {
-            text = "[No extractable text on this page]".into()
-        }
-        parts.push(Section::text(&format!("Page {}", parts.len() + 1), &text));
-        previews.push(preview);
-    }
+    let parts = file.reading(stop)?;
     let mut reader = Reader::new(Kind::Pdf, parts);
-    reader.previews = previews;
     reader.pages = Some(file);
     Ok(reader)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn pdf_escapes_and_arrays() {
-        let mut s = String::new();
-        let mut p = Preview::default();
-        let mut ops = 100;
-        extract(
-            br"BT /F1 12 Tf 10 40 Td [(one\040) 20 (two)] TJ T* <FEFF00410042> Tj ET",
-            &mut s,
-            &mut p,
-            &mut ops,
-        )
-        .unwrap();
-        assert_eq!(s, "one two\nAB\n");
-        assert_eq!(p.ink.len(), 2);
-        assert!(read(b"%PDF-1.7\ntrailer <</Encrypt 12 0 R>>").is_err());
-    }
 }

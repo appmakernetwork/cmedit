@@ -161,3 +161,141 @@ fn cancellation_and_truncation() {
         }
     }
 }
+
+fn simple(body: &str, name: &str) -> Vec<u8> {
+    document(
+        body,
+        "/Font<</F1 5 0 R>>",
+        "",
+        &[
+            format!("<</Type/Font/Subtype/Type1/BaseFont/{name}/Encoding/WinAnsiEncoding>>")
+                .into_bytes(),
+        ],
+    )
+}
+fn text(bytes: &[u8]) -> String {
+    read(bytes).unwrap().parts[0].body.text().into_owned()
+}
+#[test]
+fn pdf_escapes_hex_and_missing_resources() {
+    let bytes = document(
+        r"BT /F1 12 Tf 10 40 Td [(one\040) 20 (two)] TJ T* <FEFF00410042> Tj ET",
+        "",
+        "",
+        &[],
+    );
+    assert_eq!(text(&bytes), "one two AB");
+    let scene = page(bytes);
+    assert_eq!(
+        vector::selection::text_in(&scene.glyphs, scene.view_box()).0,
+        "one two\nAB"
+    );
+    assert_eq!(
+        text(&document(
+            "BT (A compressed text stream.) Tj ET",
+            "",
+            "",
+            &[]
+        )),
+        "A compressed text stream."
+    );
+    assert_eq!(
+        text(&simple(
+            "BT /F1 12 Tf 1 0 0 1 72 70 Tm <48 65 6C\n6c 6F 2> Tj (!) Tj ET",
+            "Helvetica"
+        )),
+        "Hello !"
+    );
+}
+#[test]
+fn reading_view_uses_font_metrics_kerning_encoding_and_emphasis() {
+    let run = |s: &str| {
+        simple(
+            &format!("BT /F1 12 Tf 1 0 0 1 72 70 Tm {s} ET"),
+            "Helvetica",
+        )
+    };
+    assert_eq!(
+        text(&run("(Hello) Tj 1 0 0 1 110 70 Tm (world) Tj")),
+        "Hello world"
+    );
+    assert_eq!(
+        text(&run("[(Hel) -20 (lo) -15 (,) 0 ( there)] TJ")),
+        "Hello, there"
+    );
+    assert_eq!(text(&run(r"(\223q\224\227\351) Tj")), "“q”—é");
+    let d = read(&simple(
+        "BT /F1 12 Tf 10 20 Td (Heavy) Tj ET",
+        "Helvetica-BoldOblique",
+    ))
+    .unwrap();
+    let style = &d.parts[0].spans[0];
+    assert!(style.style.bold && style.style.italic);
+    assert_eq!((style.start, style.end), (0, 5));
+}
+#[test]
+fn unicode_form_and_landscape_reflow() {
+    let doc = document(
+        "/X Do",
+        "/XObject<</X 5 0 R>>/Font<</F 6 0 R>>",
+        "",
+        &[
+            stream(
+                br"BT /F 12 Tf 2 80 Td (\001rst) Tj ET",
+                "/Subtype/Form/BBox[0 0 200 100]",
+            ),
+            b"<</Subtype/Type1/BaseFont/AAAAAA+Minion/ToUnicode 7 0 R>>".to_vec(),
+            stream(b"1 beginbfchar <01><FB01> endbfchar", ""),
+        ],
+    );
+    assert_eq!(text(&doc), "first");
+    let doc = document(
+        "BT /F 12 Tf 0 1 -1 0 10 10 Tm (Landscape 1) Tj 0 1 -1 0 26 10 Tm (Landscape 2) Tj ET",
+        "/Font<</F 5 0 R>>",
+        "/Rotate 90",
+        &[b"<</Subtype/Type1/BaseFont/Helvetica>>".to_vec()],
+    );
+    assert_eq!(text(&doc), "Landscape 1 Landscape 2");
+    let s = page(doc);
+    assert_eq!(
+        vector::selection::text_in(&s.glyphs, s.view_box()).0,
+        "Landscape 1\nLandscape 2"
+    );
+}
+#[test]
+fn visual_lines_columns_and_soft_hyphens() {
+    let mut ops = String::new();
+    for row in 0..6 {
+        for (x, c) in [(2, 'A'), (105, 'B')] {
+            ops += &format!("BT /F1 10 Tf {x} {} Td ({c}{row}) Tj ET\n", 90 - row * 14)
+        }
+    }
+    let d = simple(&ops, "Helvetica");
+    let s = page(d.clone());
+    assert_eq!(
+        vector::selection::text_in(&s.glyphs, s.view_box()).0,
+        "A0\nA1\nA2\nA3\nA4\nA5\n\nB0\nB1\nB2\nB3\nB4\nB5"
+    );
+    assert_eq!(text(&d), "A0 A1 A2 A3 A4 A5\n\nB0 B1 B2 B3 B4 B5");
+    let d = simple(
+        "BT /F1 12 Tf 10 80 Td (one hyphen-) Tj 0 -14 Td (ated) Tj ET",
+        "Helvetica",
+    );
+    assert_eq!(text(&d), "one hyphenated");
+}
+#[test]
+fn rotated_selection_uses_glyph_centres_and_deduplicates_shadows() {
+    let s = page(simple(
+        "BT /F1 12 Tf 0 1 -1 0 44 10 Tm (Axis) Tj 0 1 -1 0 44.1 10.1 Tm (Axis) Tj ET",
+        "Helvetica",
+    ));
+    let (txt, boxes) = vector::selection::text_in(&s.glyphs, s.view_box());
+    assert_eq!(txt, "Axis");
+    assert_eq!(boxes.len(), 1);
+    let r = s.glyphs[0].bounds;
+    assert_eq!(
+        vector::selection::text_in(&s.glyphs, Rect::new(r.x, r.y, r.w, r.h * 0.3)).0,
+        ""
+    );
+    assert_eq!(vector::selection::text_in(&s.glyphs, r).0, "A");
+}

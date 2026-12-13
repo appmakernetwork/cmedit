@@ -1,5 +1,7 @@
 use super::*;
 mod cmap;
+mod metrics;
+pub(super) use cmap::Map;
 mod font;
 pub(in crate::formats::pdf) use font::PdfFont;
 
@@ -53,7 +55,14 @@ impl Engine<'_> {
                 }
                 f.shift_text(x, y)
             }
-            b"T*" => f.shift_text(0., -f.gs.leading),
+            b"T*" => f.shift_text(
+                0.,
+                -if (self.extracting || f.gs.font.is_none()) && f.gs.leading == 0. {
+                    f.gs.size
+                } else {
+                    f.gs.leading
+                },
+            ),
             b"Tc" => f.gs.tracking = n()?,
             b"Tw" => f.gs.word = n()?,
             b"Tz" => f.gs.horiz = n()? * 0.01,
@@ -89,15 +98,34 @@ impl Engine<'_> {
         Some(())
     }
     fn show(&mut self, f: &mut Frame, mut bytes: &[u8]) {
-        let Some(font) = f.gs.font.clone() else {
-            return;
+        let font = match f.gs.font.clone() {
+            Some(f) => f,
+            None => Arc::new(PdfFont::default()),
         };
+        let mut bom = font.id == 0 && bytes.starts_with(b"\xfe\xff");
+        if bom {
+            bytes = &bytes[2..]
+        }
         while !bytes.is_empty() && !self.exhausted() {
             if (self.stop)() {
                 break;
             }
             self.letters -= 1;
-            let glyph = font.decode(bytes);
+            let mut glyph = font.decode(bytes);
+            if bom {
+                if let Some(pair) = bytes.first_chunk::<2>() {
+                    let high = u16::from_be_bytes(*pair);
+                    let second = bytes.get(2..4).map(|b| u16::from_be_bytes([b[0], b[1]]));
+                    let c = char::decode_utf16(std::iter::once(high).chain(second))
+                        .next()
+                        .unwrap()
+                        .unwrap_or('�');
+                    glyph.text = Arc::from(c.to_string());
+                    glyph.n = c.len_utf16() * 2
+                } else {
+                    bom = false
+                }
+            }
             bytes = &bytes[glyph.n..];
             let m = f.tm
                 * Matrix::translate(0., f.gs.rise)
@@ -122,14 +150,20 @@ impl Engine<'_> {
                     glyph.advance.abs().max(0.08)
                 };
                 let bounds = Rect::new(0., -0.2, width, 1.).map(device);
-                if bounds.intersects(f.visible) {
+                if self.extracting || bounds.intersects(f.visible) {
                     f.glyphs.push(PageGlyph {
                         bounds,
+                        axis: if font.vertical {
+                            Point::new(-device.2, -device.3)
+                        } else {
+                            Point::new(device.0, device.1)
+                        },
+                        style: font.style,
                         text: glyph.text.clone(),
                     })
                 }
             }
-            if f.gs.mode == 3 {
+            if self.extracting || f.gs.mode == 3 {
                 continue;
             }
             if let Some((scale, procs, resources)) = &font.type3 {

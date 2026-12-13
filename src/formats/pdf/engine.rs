@@ -7,6 +7,7 @@ use crate::vector::*;
 use std::{collections::HashMap, sync::Arc};
 mod forms;
 mod images;
+mod reflow;
 mod shade;
 mod state;
 mod text;
@@ -21,6 +22,9 @@ const MAX_DEPTH: usize = 18;
 pub(super) struct Engine<'a> {
     pub file: &'a Pdf,
     stop: &'a dyn Fn() -> bool,
+    extracting: bool,
+    metrics_left: usize,
+    maps: HashMap<usize, Arc<text::Map>>,
     font_bytes: usize,
     streams: usize,
     tokens: usize,
@@ -109,6 +113,9 @@ impl<'a> Engine<'a> {
         Self {
             file,
             stop,
+            extracting: false,
+            metrics_left: 262144,
+            maps: HashMap::new(),
             font_bytes: 64 * 1024 * 1024,
             streams: 256 * 1024 * 1024,
             tokens: 8_000_000,
@@ -181,6 +188,9 @@ impl<'a> Engine<'a> {
                 f.marked.pop();
             }
             _ if f.hidden() > 0 => (),
+            _ if self.extracting && !matches!(op, b"q" | b"Q" | b"cm" | b"Do") => {
+                self.text_op(f, op, args)?
+            }
             b"q" => {
                 if f.saved.len() >= 128 {
                     self.commands = 0
@@ -242,7 +252,7 @@ impl<'a> Engine<'a> {
                 let obj = self.file.lookup(id);
                 if !self.is_hidden(obj.get("OC")) {
                     match obj.get("Subtype").name() {
-                        "Image" => self.image(f, id),
+                        "Image" if !self.extracting => self.image(f, id),
                         "Form" => self.form(f, id),
                         _ => (),
                     }

@@ -32,6 +32,9 @@ impl<T: Clone> Intervals<T> {
         }
         self.0.insert(lo, (hi, value));
     }
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
     pub fn get(&self, c: u32) -> Option<&T> {
         self.0
             .range(..=c)
@@ -68,7 +71,7 @@ pub(super) fn widths(values: &[Value], vertical: bool) -> Intervals<[f32; 3]> {
     table
 }
 #[derive(Default)]
-pub(super) struct Map {
+pub(in crate::formats::pdf::engine) struct Map {
     space: Vec<(usize, u32, u32)>,
     ids: Intervals<(u32, u32)>,
     unicode: Intervals<(u32, Arc<[u8]>)>,
@@ -85,6 +88,9 @@ fn raw(t: &[u8]) -> Option<(u32, usize)> {
     (1..=4).contains(&b.len()).then(|| (code(&b), b.len()))
 }
 impl Map {
+    pub(super) fn len(&self) -> usize {
+        self.space.len() + self.ids.len() + self.unicode.len()
+    }
     pub fn read(s: &[u8]) -> Self {
         let mut l = Lexer::new(s);
         let mut map = Self::default();

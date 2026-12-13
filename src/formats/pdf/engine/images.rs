@@ -344,7 +344,7 @@ impl Engine<'_> {
     }
     pub(super) fn inline_image(&mut self, f: &mut Frame, lex: &mut Lexer<'_>) {
         if let Some((d, data)) = inline(lex, &mut self.tokens) {
-            if f.hidden() > 0 {
+            if self.extracting || f.hidden() > 0 {
                 return;
             }
             let result = self.with_mask(&f.resources, &d, data);

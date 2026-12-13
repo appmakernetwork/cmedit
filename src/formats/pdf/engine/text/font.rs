@@ -7,15 +7,17 @@ use crate::vector::font::{
     names::{self, Encoding},
 };
 
+#[derive(Default)]
 pub(in crate::formats::pdf) struct PdfFont {
+    pub style: crate::formats::Emphasis,
     pub id: usize,
     pub face: Option<Arc<Face>>,
     pub type3: Option<(Matrix, Value, Value)>,
     pub vertical: bool,
     enc: Option<Encoding>,
     names: HashMap<u8, Arc<str>>,
-    map: Option<Map>,
-    unicode: Map,
+    map: Option<Arc<Map>>,
+    unicode: Arc<Map>,
     cid_to_gid: Option<Vec<u8>>,
     widths: Intervals<[f32; 3]>,
     v_widths: Intervals<[f32; 3]>,
@@ -34,12 +36,33 @@ pub(super) struct Glyph {
     pub code: u32,
     pub n: usize,
 }
-fn cmap(file: &Pdf, v: &Value, left: &mut usize) -> Map {
-    v.id()
-        .and_then(|id| file.stream(id, left).ok())
-        .map_or_else(Map::default, |s| Map::read(&s))
-}
 impl Engine<'_> {
+    fn cmap(&mut self, v: &Value) -> Arc<Map> {
+        let Some(id) = v.id() else {
+            return Arc::default();
+        };
+        if let Some(hit) = self.maps.get(&id) {
+            return hit.clone();
+        }
+        if self.metrics_left == 0 || self.maps.len() >= 512 {
+            return Arc::default();
+        }
+        let map = self
+            .file
+            .stream(id, &mut self.streams)
+            .ok()
+            .map_or_else(Map::default, |data| Map::read(&data));
+        let map = if map.len() > self.metrics_left {
+            self.metrics_left = 0;
+            Arc::default()
+        } else {
+            self.metrics_left -= map.len();
+            Arc::new(map)
+        };
+        self.maps.insert(id, map.clone());
+        map
+    }
+
     pub(in crate::formats::pdf::engine) fn font(&mut self, spec: &Value) -> Option<Arc<PdfFont>> {
         let file = self.file;
         let Value::Dict(dict) = file.resolve(spec) else {
@@ -80,7 +103,19 @@ impl Engine<'_> {
         };
         let tt = matches!(d.get("Subtype").name(), "TrueType" | "CIDFontType2");
         let mut face = None;
-        if type3.is_none() {
+        let family_name = name.to_ascii_lowercase();
+        let style = crate::formats::Emphasis {
+            bold: flags & 262144 != 0
+                || family_name.contains("bold")
+                || family_name.contains("black")
+                || descr.get("FontWeight").int().is_some_and(|v| v >= 600),
+            italic: flags & 64 != 0
+                || family_name.contains("italic")
+                || family_name.contains("oblique")
+                || descr.get("ItalicAngle").num().is_some_and(|v| v != 0.),
+            ..Default::default()
+        };
+        if !self.extracting && type3.is_none() {
             for key in ["FontFile2", "FontFile3", "FontFile"] {
                 if let Some(ref_id) = descr.get(key).id()
                     && let Ok(data) = file.stream(ref_id, &mut self.streams)
@@ -148,7 +183,7 @@ impl Engine<'_> {
             _ if name.contains("Symbol") => Some(Encoding::Symbol),
             _ if name.to_ascii_lowercase().contains("dingbat") => Some(Encoding::Dingbats),
             _ if tt => Some(Encoding::WinAnsi),
-            _ if !substitute => None,
+            _ if !substitute && !self.extracting => None,
             _ => Some(Encoding::Standard),
         };
         let mut names = HashMap::new();
@@ -167,7 +202,7 @@ impl Engine<'_> {
         let mut vertical = Intervals::default();
         let mut default = None;
         let mut v_default = [0.88, -1.];
-        if cid {
+        if cid && self.metrics_left > 0 {
             horizontal = widths(file.field(d, "W").array(), false);
             vertical = widths(file.field(d, "W2").array(), true);
             default = Some(file.field(d, "DW").num().unwrap_or(1000.) * 0.001);
@@ -183,15 +218,31 @@ impl Engine<'_> {
                 default = Some(descr.get("MissingWidth").num().unwrap_or(0.) * scale)
             }
         }
-        let unicode = cmap(file, main.get("ToUnicode"), &mut self.streams);
-        let map = cid.then(|| cmap(file, main.get("Encoding"), &mut self.streams));
+        if self.extracting && !cid && horizontal.len() == 0 {
+            for c in 32..=126 {
+                horizontal.insert(
+                    c,
+                    c,
+                    [super::metrics::for_name(&family_name, c as usize), 0., 0.],
+                );
+            }
+        }
+        if horizontal.len() + vertical.len() > self.metrics_left {
+            self.metrics_left = 0;
+            return None;
+        }
+        self.metrics_left -= horizontal.len() + vertical.len();
+        let unicode = self.cmap(main.get("ToUnicode"));
+        let map = cid.then(|| self.cmap(main.get("Encoding")));
         let cid_to_gid = d
             .get("CIDToGIDMap")
             .id()
+            .filter(|_| !self.extracting)
             .and_then(|r| file.stream(r, &mut self.streams).ok())
             .map(|b| b[..b.len().min(131072)].to_vec());
         let font = Arc::new(PdfFont {
             id,
+            style,
             face,
             type3,
             vertical: enc_name.ends_with("-V") || map.as_ref().is_some_and(|m| m.vertical),
