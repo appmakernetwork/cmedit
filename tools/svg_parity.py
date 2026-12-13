@@ -53,4 +53,3 @@ with (rust / "parity.tsv").open("w") as out:
             failures += 1
 if failures:
     sys.exit(f"{failures} SVGs exceed 1% mismatched pixels")
-
