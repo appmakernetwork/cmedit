@@ -13,6 +13,7 @@ pub enum Action {
     Folder(crate::folder::Action),
     File(crate::browser::FileAction),
     Graphics,
+    Prose,
     SaveAll,
     Archive,
     Filter,

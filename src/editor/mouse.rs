@@ -90,8 +90,9 @@ impl Editor {
                 && d.pager.is_none()
             {
                 let row = d.step_row(d.top, (m.y - l.top) as isize, v);
-                let pos = d.pos_in_row(row, m.x - l.left, v);
-                if (v.wrap || row.line == d.top.line + m.y - l.top)
+                let prose = self.prose_point(m);
+                let pos = prose.unwrap_or_else(|| d.pos_in_row(row, m.x - l.left, v));
+                if (prose.is_some() || v.wrap || row.line == d.top.line + m.y - l.top)
                     && let Some(u) = crate::link::window(&d.buffer, pos.line, pos.col, pos.col + 1)
                         .into_iter()
                         .next()
@@ -210,6 +211,7 @@ impl Editor {
         if !m.drag && !(l.top..l.top + v.height).contains(&m.y) {
             return vec![];
         }
+        let prose = self.prose_point(m);
         let d = self.doc_mut();
         match m.button {
             Button::WheelUp | Button::WheelDown if !m.mods.shift => {
@@ -238,8 +240,10 @@ impl Editor {
             d.scroll(1, v)
         }
         let rel = m.y.saturating_sub(l.top).min(v.height - 1);
-        let row = d.step_row(d.top, rel as isize, v);
-        let p = d.pos_in_row(row, m.x.saturating_sub(l.left).min(v.width - 1), v);
+        let p = prose.unwrap_or_else(|| {
+            let row = d.step_row(d.top, rel as isize, v);
+            d.pos_in_row(row, m.x.saturating_sub(l.left).min(v.width - 1), v)
+        });
         if m.button == Button::Left && m.mods.ctrl && !m.drag && m.x >= l.left {
             return self.definition(p);
         }
@@ -293,6 +297,9 @@ impl Editor {
     }
 
     pub fn widest_visible(&self) -> usize {
+        if let Some(p) = self.prose_view() {
+            return p.widest();
+        }
         let d = self.doc();
         let v = self.layout().view;
         (d.top.line..(d.top.line + v.height).min(d.buffer.lines()))

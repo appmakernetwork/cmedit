@@ -95,7 +95,7 @@ impl Loader {
             let path = match file::canonical(&path) {
                 Ok(p) => p,
                 Err(err) => {
-                    e.error(format!("{}: {err}", path.display()));
+                    e.open_error(format!("{}: {err}", path.display()));
                     continue;
                 }
             };
@@ -187,7 +187,7 @@ impl Loader {
                 }
             }
             Ok(_) => e.error("File changed while opening".into()),
-            Err(err) => e.error(format!("{}: {err}", path.display())),
+            Err(err) => e.open_error(format!("{}: {err}", path.display())),
         }
         self.active = None;
         self.start(e);

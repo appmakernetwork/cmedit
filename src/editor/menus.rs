@@ -34,7 +34,15 @@ impl Editor {
                 &format!("Full &Graphics Mode: {state}"),
                 "",
                 Action::Graphics,
-            ))
+            ));
+            if self.can_prose() {
+                let state = if self.config.prose { "on" } else { "off" };
+                items.push(Item::new(
+                    &format!("Prose &View: {state}"),
+                    "",
+                    Action::Prose,
+                ));
+            }
         }
         if index == 3 && self.caps.pixels().is_some() {
             use crate::folder::{Action as F, Order};
@@ -376,6 +384,20 @@ impl Editor {
                     d.show_source();
                     d.set_part(0);
                     self.ensure_visible()
+                }
+            }
+            Action::Prose => {
+                if self.can_prose() {
+                    let mut cfg = self.config.clone();
+                    cfg.prose = !cfg.prose;
+                    cfg.graphics |= cfg.prose;
+                    self.apply_view(cfg);
+                    self.status = if self.config.prose {
+                        "Prose view: on (proportional CMeDit Fine)"
+                    } else {
+                        "Prose view: off (monospace)"
+                    }
+                    .into();
                 }
             }
             Action::Graphics => {

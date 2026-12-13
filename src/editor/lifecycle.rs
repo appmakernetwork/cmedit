@@ -205,6 +205,12 @@ impl Editor {
         }
         effects
     }
+    pub fn open_error(&mut self, s: String) {
+        if self.dialog.is_none() {
+            self.dialog = Some(Dialog::new(Kind::Message, "Open failed", &s, &["OK"]));
+        }
+        self.error(s)
+    }
     pub fn error(&mut self, s: String) {
         self.status = s;
         self.after = After::Stay;

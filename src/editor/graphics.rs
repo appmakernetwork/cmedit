@@ -9,6 +9,9 @@ impl Editor {
         let Some((Protocol::Kitty, w, h)) = self.caps.pixels() else {
             return false;
         };
+        if self.caps.windowed() {
+            return self.rows >= 4 && self.cols >= 8;
+        }
         self.rows >= 4
             && self.cols >= 8
             && self.rows <= 160
@@ -68,6 +71,9 @@ impl Editor {
             }
             self.ensure_visible();
             return true;
+        }
+        if self.prose_view().is_some() {
+            return self.prose_key(key);
         }
         if let Key::Mouse(m) = key {
             let bottom = l.terminal_top.saturating_sub(usize::from(l.hbar));

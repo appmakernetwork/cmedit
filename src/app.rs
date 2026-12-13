@@ -58,7 +58,7 @@ pub fn load(e: &mut Editor, path: &Path) {
     let path = match file::canonical(&path) {
         Ok(p) => p,
         Err(err) => {
-            e.error(format!("{}: {err}", path.display()));
+            e.open_error(format!("{}: {err}", path.display()));
             return;
         }
     };
@@ -80,7 +80,7 @@ pub fn load(e: &mut Editor, path: &Path) {
             e.explorer.focused = false;
             e.loaded(d)
         }
-        Err(err) => e.error(format!("{}: {err}", path.display())),
+        Err(err) => e.open_error(format!("{}: {err}", path.display())),
     }
 }
 
@@ -96,7 +96,7 @@ fn list(e: &mut Editor, target: crate::browser::Target, path: PathBuf, reset: bo
                 }
             }
         }
-        Err(err) => e.error(format!("{}: {err}", path.display())),
+        Err(err) => e.open_error(format!("{}: {err}", path.display())),
     }
 }
 

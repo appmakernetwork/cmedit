@@ -25,6 +25,7 @@ pub mod persistence;
 pub mod picker;
 pub mod picture;
 pub mod platform;
+pub mod prose;
 pub mod regex;
 pub mod render;
 pub mod search;

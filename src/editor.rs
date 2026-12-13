@@ -25,6 +25,7 @@ mod pages;
 mod picker;
 mod picture;
 mod problems;
+mod prose;
 mod reader;
 pub use problems::{Issues, covering};
 mod settings;
@@ -121,6 +122,8 @@ pub struct Editor {
     pub focused: bool,
     pub hint_hover: bool,
     pub text_zoom: usize,
+    prose_cache: crate::prose::Cache,
+    prose_column: Option<i64>,
     pub faces: crate::vector::font::text::TextFaces,
     pub hover_url: Option<String>,
     pub caret_visible: bool,
@@ -171,6 +174,8 @@ impl Editor {
             focused: true,
             hint_hover: false,
             text_zoom: 100,
+            prose_cache: Default::default(),
+            prose_column: None,
             faces: Default::default(),
             hover_url: None,
             caret_visible: true,
@@ -265,6 +270,11 @@ impl Editor {
             self.doc_mut().folder.as_mut().unwrap().ensure(g);
             return;
         }
+        if let Some(view) = self.prose_view() {
+            let pos = view.ensure();
+            self.set_prose_position(pos, false);
+            return;
+        }
         let v = self.layout().view;
         let freeze = self.config.freeze;
         if let Some(t) = self.doc_mut().table.as_mut() {
@@ -280,6 +290,14 @@ impl Editor {
     }
 
     pub fn update(&mut self, mut key: Key) -> Vec<Effect> {
+        if !matches!(
+            key,
+            Key::Reply(_)
+                | Key::Focus(_)
+                | Key::Nav(Nav::Up | Nav::Down | Nav::PageUp | Nav::PageDown, _)
+        ) {
+            self.prose_column = None;
+        }
         if !matches!(key, Key::Reply(_)) {
             self.hover_url = None
         }

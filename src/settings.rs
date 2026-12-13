@@ -225,6 +225,18 @@ pub const ROWS: &[Row] = &[
         choices: &["builtin", "system"],
         index: |c| usize::from(c.text_font == "system"),
     },
+    toggle!(
+        "prose-mode",
+        "Prose View",
+        "Proportional text and Markdown on graphical displays.",
+        prose
+    ),
+    toggle!(
+        "prose-live-preview",
+        "Live Markdown preview",
+        "Hide Markdown syntax away from the cursor line in Prose View.",
+        prose_preview
+    ),
     Row {
         key: "svg-view",
         label: "SVG view",

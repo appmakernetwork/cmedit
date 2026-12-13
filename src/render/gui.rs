@@ -4,7 +4,7 @@
 use super::{
     Cell, Highlight, Screen, Style, draw_base,
     graphics::{Icon, Placement, Sprites, Tools},
-    pages, popups,
+    pages,
     strips::{self, Role, Strips},
     theme::Theme,
     tiles::{Tile, Tiles},
@@ -64,6 +64,7 @@ fn include(damage: &mut Vec<Rect>, bounds: Rect, r: Rect) {
 enum Content {
     Row(strips::Key, Box<[Cell]>),
     Picture(Placement, u64),
+    Prose(Box<super::prose::Key>),
     Band,
     Mark(u32),
     Tool(Tools),
@@ -117,7 +118,7 @@ impl Layer {
         if !solid && (sx + area.w > source.width || sy + area.h > source.height) {
             return;
         }
-        let opaque = matches!(self.key, Content::Row(..));
+        let opaque = matches!(self.key, Content::Row(..) | Content::Prose(_));
         for row in 0..area.h {
             let dst = (row + area.y) * surface.width + area.x;
             let dst = &mut surface.pixels[dst..dst + area.w];
@@ -202,7 +203,9 @@ impl Frame<'_> {
     fn cells(&mut self, e: &Editor, s: &Screen, modal: bool) {
         let (cw, ch) = CELL;
         let layout = e.layout();
-        let metrics = e.strip_metrics().filter(|_| e.loading.is_none());
+        let metrics = e
+            .strip_metrics()
+            .filter(|_| e.loading.is_none() && super::prose::visible(e).is_none());
         let bottom = layout.terminal_top.saturating_sub(usize::from(layout.hbar));
         let caret = |row: usize, x: usize, len: usize| {
             s.cursor
@@ -276,6 +279,31 @@ impl Frame<'_> {
             }
         }
     }
+    fn prose(&mut self, e: &Editor, theme: Theme) {
+        let Some(v) = super::prose::visible(e) else {
+            if !e.config.prose {
+                self.fonts.prose = Default::default();
+            }
+            return;
+        };
+        for row in super::prose::plan(e, v, theme) {
+            self.fonts.missing |= row.missing;
+            let dest = rect(row.x, row.y, row.key.metrics.width, row.visible);
+            let key = Content::Prose(Box::new(row.key));
+            let img = self.cached(&key).unwrap_or_else(|| {
+                let Content::Prose(k) = &key else {
+                    unreachable!()
+                };
+                Arc::new(self.fonts.prose.raster(&e.faces, k))
+            });
+            self.layers.push(Layer {
+                key,
+                dest,
+                offset: (0, row.crop),
+                img,
+            });
+        }
+    }
     fn graphics(&mut self, e: &Editor) {
         let layout = e.layout();
         let left = layout.left * CELL.0;
@@ -343,15 +371,8 @@ impl Frame<'_> {
         }
     }
     fn popups(&mut self, e: &Editor, base: &Screen) {
-        // Screen::put never accepts a control character. This sentinel
-        // distinguishes untouched cells from an opaque blank in a menu.
-        const CLEAR: char = '\x01';
-        let mut s = Screen::default();
-        s.reset(base.rows, base.cols);
-        s.cells.iter_mut().for_each(|c| c.ch = CLEAR);
-        s.cursor = base.cursor;
-        s.theme = base.theme;
-        popups(e, &mut s);
+        use super::CLEAR;
+        let s = super::popup_sheet(e, base);
         for y in 0..s.rows {
             let row = &s.cells[y * s.cols..(y + 1) * s.cols];
             let mut x = 0;
@@ -433,6 +454,7 @@ impl Surface {
         };
         frame.cells(e, &self.base, popup && e.completion.is_none());
         if e.rows >= 4 && e.cols >= 8 && e.loading.is_none() {
+            frame.prose(e, self.base.theme);
             frame.graphics(e);
         }
         if popup {

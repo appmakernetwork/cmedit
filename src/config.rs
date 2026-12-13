@@ -44,6 +44,8 @@ pub struct Config {
     pub folder_view: bool,
     pub graphics: bool,
     pub text_font: String,
+    pub prose: bool,
+    pub prose_preview: bool,
     pub svg_picture: bool,
     pub pdf_view: PageMode,
     pub docx_view: PageMode,
@@ -82,6 +84,8 @@ impl Default for Config {
             folder_view: true,
             graphics: false,
             text_font: "builtin".into(),
+            prose: false,
+            prose_preview: true,
             svg_picture: true,
             pdf_view: PageMode::Auto,
             docx_view: PageMode::Auto,
@@ -162,6 +166,8 @@ impl Config {
                     _ => return Err(err()),
                 }
             }
+            "prose-mode" => self.prose = boolean()?,
+            "prose-live-preview" => self.prose_preview = boolean()?,
             "text-font" => {
                 if raw.is_empty()
                     || raw.len() > 256

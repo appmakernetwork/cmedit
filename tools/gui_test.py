@@ -216,6 +216,22 @@ def run(backend, output):
                 s.key('ctrl+s')
                 until('undo', lambda: path.read_text().rstrip().endswith('rapidinput' * 7))
                 print(backend, 'edit, save, dialog, mouse, burst, clipboard, dirty quit and redraw passed', flush=True)
+            doc = home / 'notes.md'
+            original = '# Big heading\n## Small heading\nNormal **bold** and *italic* and `code`.\n> A quoted sentence\n\n- [Example](https://example.org)\n'
+            doc.write_text(original)
+            with s.launch(client, '--prose', '--line-numbers', doc):
+                def prose():
+                    img = s.capture()
+                    return len(img.crop((40, 22, 320, 55)).getcolors(4096) or []) > 20
+                until('proportional heading', prose)
+                s.capture('prose')
+                s.click(92, 105)
+                s.type('Z')
+                s.key('ctrl+s')
+                until('prose click', lambda: 'Z' in doc.read_text().splitlines()[2])
+                s.key('ctrl+z', 'ctrl+s')
+                until('prose undo', lambda: doc.read_text() == original)
+                print(backend, 'proportional editing and lossless undo passed', flush=True)
             red = (219, 40, 11)
             svg = home / 'sample.svg'
             svg.write_text('<svg xmlns="http://www.w3.org/2000/svg" width="380" height="200">'

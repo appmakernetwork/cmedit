@@ -44,13 +44,19 @@ impl Editor {
     }
     pub(super) fn apply_view(&mut self, cfg: Config) {
         let reflow = cfg.graphics != self.config.graphics
+            || cfg.prose != self.config.prose
+            || cfg.prose_preview != self.config.prose_preview
+            || cfg.text_font != self.config.text_font
             || cfg.wrap != self.config.wrap
             || cfg.tab_width != self.config.tab_width
             || cfg.numbers != self.config.numbers
             || cfg.vertical_bar != self.config.vertical_bar;
         self.config = cfg;
         if reflow {
+            self.prose_cache.clear();
+            self.prose_column = None;
             for doc in &mut self.docs {
+                doc.scroll_px = 0;
                 doc.top.segment = 0;
                 doc.left = 0;
             }

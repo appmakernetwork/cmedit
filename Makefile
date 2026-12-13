@@ -1,3 +1,4 @@
+.DEFAULT_GOAL := all
 CARGO ?= cargo
 REFERENCE ?= ../cmedit
 export REFERENCE

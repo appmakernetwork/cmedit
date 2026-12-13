@@ -42,15 +42,30 @@ pub(super) struct Key {
     pub h: usize,
     pub caret: Option<(usize, bool)>,
 }
-struct Cached {
+#[derive(PartialEq, Eq)]
+struct Card {
     key: Key,
-    cells: Vec<Cell>,
+    cols: usize,
+    cells: Box<[Cell]>,
+    folder: bool,
+}
+enum Source {
+    Card(Card),
+    Cells(Key, Box<[Cell]>),
+    Prose(Box<super::prose::Key>),
+}
+struct Cached {
+    source: Source,
     last: u64,
     id: u32,
 }
 impl Cached {
     fn bytes(&self) -> usize {
-        self.key.w * self.key.h * self.cells.len() * 4
+        match &self.source {
+            Source::Cells(key, cells) => key.w * key.h * cells.len() * 4,
+            Source::Prose(key) => key.bytes(),
+            Source::Card(c) => c.cells.len() * (4 * c.key.w * c.key.h + size_of::<Cell>()),
+        }
     }
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -74,6 +89,8 @@ pub(super) struct Strips {
     prepared: HashMap<u8, Font>,
     faces: TextFaces,
     pub(super) missing: bool,
+    pub(super) prose: super::prose::Painter,
+    showing_prose: bool,
 }
 pub(super) fn empty(w: usize, h: usize) -> Image {
     Image {
@@ -97,6 +114,7 @@ impl Strips {
         }
         self.faces = e.faces.clone();
         self.prepared.clear();
+        self.prose = Default::default();
         self.glyphs.clear();
         self.missing = false;
         true
@@ -132,7 +150,7 @@ impl Strips {
         let (cw, ch) = (key.w, key.h);
         let mut img = empty(cw * row.len(), ch);
         for (x, c) in row.iter().enumerate() {
-            if c.ch == '\0' {
+            if c.ch == '\0' || c.ch == super::CLEAR {
                 continue;
             }
             let wide = row.get(x + 1).is_some_and(|n| n.ch == '\0');
@@ -212,7 +230,7 @@ impl Strips {
         if let Some(cached) = self
             .rows
             .iter_mut()
-            .find(|r| r.key == key && r.cells == cells)
+            .find(|r| matches!(&r.source,Source::Cells(k,c) if *k==key && &**c==cells))
         {
             cached.last = self.frame;
             return Some(cached.id);
@@ -232,12 +250,122 @@ impl Strips {
         let id = key.role.first() + self.seq;
         upload(out, id, &img);
         self.rows.push(Cached {
-            key,
-            cells: cells.to_owned(),
+            source: Source::Cells(key, cells.into()),
             id,
             last: self.frame,
         });
         Some(id)
+    }
+    fn prose_id(&mut self, key: super::prose::Key, out: &mut String) -> u32 {
+        if let Some(item) = self
+            .rows
+            .iter_mut()
+            .find(|r| matches!(&r.source,Source::Prose(k) if **k==key))
+        {
+            item.last = self.frame;
+            return item.id;
+        }
+        let img = self.prose.raster(&self.faces, &key);
+        self.seq = (self.seq + 1) % 9_999_999;
+        let id = Role::Text.first() + self.seq;
+        upload(out, id, &img);
+        self.rows.push(Cached {
+            source: Source::Prose(Box::new(key)),
+            id,
+            last: self.frame,
+        });
+        id
+    }
+    fn cards(
+        &mut self,
+        s: &Screen,
+        cw: usize,
+        ch: usize,
+        folder: bool,
+        plan: &mut Vec<Place>,
+        out: &mut String,
+    ) {
+        let (mut x0, mut y0, mut x1, mut y1) = (s.cols, s.rows, 0, 0);
+        for (i, c) in s.cells.iter().enumerate() {
+            if c.ch == super::CLEAR {
+                continue;
+            }
+            let (x, y) = (i % s.cols, i / s.cols);
+            x0 = x0.min(x);
+            y0 = y0.min(y);
+            x1 = x1.max(x + 1);
+            y1 = y1.max(y + 1);
+        }
+        if x0 >= x1 || y0 >= y1 {
+            return;
+        }
+        let cols = x1 - x0;
+        let rows = (1_048_576 / (cols * cw * ch)).max(1);
+        for (index, y) in (y0..y1).step_by(rows).enumerate() {
+            let n = rows.min(y1 - y);
+            let caret = s
+                .cursor
+                .filter(|&(cy, cx)| (y..y + n).contains(&cy) && (x0..x1).contains(&cx))
+                .map(|(cy, cx)| ((cy - y) * cols + cx - x0, s.overwrite));
+            let key = Key {
+                role: Role::Menu,
+                w: cw,
+                h: ch,
+                theme: s.theme,
+                caret,
+            };
+            let cells = (y..y + n)
+                .flat_map(|j| s.cells[j * s.cols + x0..j * s.cols + x1].iter().cloned())
+                .collect();
+            let card = Card {
+                key,
+                cols,
+                cells,
+                folder,
+            };
+            let id = if let Some(item) = self
+                .rows
+                .iter_mut()
+                .find(|r| matches!(&r.source,Source::Card(c) if *c==card))
+            {
+                item.last = self.frame;
+                item.id
+            } else {
+                let mut img = empty(cols * cw, n * ch);
+                for (j, row) in card.cells.chunks_exact(cols).enumerate() {
+                    let caret = key
+                        .caret
+                        .filter(|&(i, _)| i / cols == j)
+                        .map(|(i, ow)| (i % cols, ow));
+                    let band = self.raster(Key { caret, ..key }, row);
+                    let at = j * band.pixels.len();
+                    img.pixels[at..at + band.pixels.len()].copy_from_slice(&band.pixels);
+                }
+                self.seq = (self.seq + 1) % 9_999_999;
+                let id = if folder {
+                    2_500_000_000
+                } else {
+                    Role::Menu.first()
+                } + self.seq;
+                upload(out, id, &img);
+                self.rows.push(Cached {
+                    source: Source::Card(card),
+                    id,
+                    last: self.frame,
+                });
+                id
+            };
+            plan.push(Place {
+                id,
+                slot: 200_000 + index as u32,
+                x: x0 * cw,
+                y: y * ch,
+                w: cols * cw,
+                h: n * ch,
+                crop: 0,
+                z: if folder { 1 } else { 6 },
+            });
+        }
     }
     fn evict(&mut self, out: &mut String) {
         let mut bytes = self.rows.iter().map(Cached::bytes).sum::<usize>();
@@ -270,7 +398,12 @@ impl Strips {
             out.push_str(END);
             return;
         }
-        let reset = self.sync(e) || reset;
+        let prose = super::prose::visible(e);
+        let reset = self.sync(e) || reset || self.showing_prose && !e.config.prose;
+        self.showing_prose = e.config.prose;
+        if !self.showing_prose {
+            self.prose = Default::default();
+        }
         if reset {
             for r in &self.rows {
                 let _ = write!(out, "\x1b_Ga=d,d=I,q=2,i={}\x1b\\", r.id);
@@ -282,14 +415,14 @@ impl Strips {
         let l = e.layout();
         let mut next = vec![];
         self.frame += 1;
-        let draw = !e.panel.visible
-            && e.settings.is_none()
-            && e.explorer.modal.is_none()
-            && e.dialog.is_none()
-            && e.picker.is_none()
-            && e.completion.is_none()
-            && e.loading.is_none()
-            && e.terminal.activity.is_none();
+        let draw = e.loading.is_none();
+        let modal = e.settings.is_some()
+            || e.explorer.modal.is_some()
+            || e.dialog.is_some()
+            || e.picker.is_some()
+            || e.completion.is_some();
+        let folder_menu =
+            e.doc().folder.is_some() && e.menu.as_ref().is_some_and(|m| m.open && m.bar.is_none());
         if draw {
             let mut line = |role: Role,
                             y: usize,
@@ -331,7 +464,23 @@ impl Strips {
             for y in [0, s.rows - 2, s.rows - 1] {
                 line(Role::Bar, y, 0, s.cols, cw, ch, y * ch, 0, ch)
             }
-            if let Some((_, _, tw, th)) = e.strip_metrics() {
+            if e.panel.visible || e.terminal.activity.is_some() {
+                for y in 1..l.terminal_top {
+                    line(Role::Bar, y, 0, s.cols, cw, ch, y * ch, 0, ch)
+                }
+            } else if e.doc().folder.is_some() {
+                for y in 1..3.min(l.terminal_top) {
+                    line(Role::Bar, y, 0, s.cols, cw, ch, y * ch, 0, ch)
+                }
+            } else if l.sidebar > 0 && !modal {
+                for y in l.top..l.terminal_top {
+                    line(Role::Bar, y, 0, l.sidebar, cw, ch, y * ch, 0, ch);
+                }
+            }
+            if prose.is_none()
+                && !modal
+                && let Some((_, _, tw, th)) = e.strip_metrics()
+            {
                 let scroll = e.doc().scroll_px.min(th - 1);
                 let bottom = (l.terminal_top - usize::from(l.hbar)) * ch;
                 for j in 0..l.view.height {
@@ -351,12 +500,33 @@ impl Strips {
                     )
                 }
             }
-            if let Some(m) = e.menu.as_ref().filter(|m| m.open) {
+            if let Some(m) = e.menu.as_ref().filter(|m| m.open && !folder_menu) {
                 let (r, _) = m.rect(s.rows, s.cols);
                 for y in r.y..r.y + r.h {
                     line(Role::Menu, y, r.x, r.w, cw, ch, y * ch, 0, ch)
                 }
             }
+        }
+        if draw && let Some(v) = prose {
+            for (i, row) in super::prose::plan(e, v, s.theme).into_iter().enumerate() {
+                self.missing |= row.missing;
+                let w = row.key.metrics.width;
+                let id = self.prose_id(row.key, out);
+                next.push(Place {
+                    id,
+                    slot: i as u32 + 1,
+                    x: row.x,
+                    y: row.y,
+                    w,
+                    h: row.visible,
+                    crop: row.crop,
+                    z: Role::Text.z(),
+                });
+            }
+        }
+        if draw && (modal || folder_menu) {
+            let popup = super::popup_sheet(e, s);
+            self.cards(&popup, cw, ch, folder_menu, &mut next, out)
         }
         for old in &self.placed {
             if !next.contains(old) {
@@ -365,6 +535,20 @@ impl Strips {
         }
         for p in &next {
             if reset || !self.placed.contains(p) {
+                if (2_500_000_000..2_600_000_000).contains(&p.id) {
+                    let _ = write!(
+                        out,
+                        "\x1b7\x1b[{};{}H\x1b_Ga=p,q=2,C=1,i={},p={},c={},r={},z={}\x1b\\\x1b8",
+                        p.y / ch + 1,
+                        p.x / cw + 1,
+                        p.id,
+                        p.slot,
+                        p.w / cw,
+                        p.h / ch,
+                        p.z
+                    );
+                    continue;
+                }
                 let _ = write!(
                     out,
                     "\x1b7\x1b[{};{}H\x1b_Ga=p,q=2,C=1,i={},p={},x=0,y={},w={},h={},X={},Y={},z={}\x1b\\\x1b8",

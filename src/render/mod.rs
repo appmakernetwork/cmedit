@@ -6,6 +6,7 @@ mod highlight;
 mod image;
 mod pager;
 mod pages;
+mod prose;
 mod screen;
 mod search;
 mod settings;
@@ -125,6 +126,8 @@ fn draw_base(e: &Editor, s: &mut Screen, cache: &mut Highlight) {
     } else if let Some(t) = &e.doc().table {
         *cache = Highlight::default();
         table::draw(e, l, s, t)
+    } else if let Some(view) = prose::visible(e) {
+        prose::guides(e, view, s);
     } else {
         draw_text(e, l, s, cache)
     }
@@ -146,6 +149,18 @@ fn draw_base(e: &Editor, s: &mut Screen, cache: &mut Highlight) {
         }
     }
     terminal::draw(e, l, s);
+}
+// Screen::put never accepts a control character. This sentinel
+// distinguishes untouched cells from opaque blanks in a popup.
+const CLEAR: char = '\x01';
+fn popup_sheet(e: &Editor, base: &Screen) -> Screen {
+    let mut s = Screen::default();
+    s.reset(base.rows, base.cols);
+    s.cells.iter_mut().for_each(|c| c.ch = CLEAR);
+    s.cursor = base.cursor;
+    s.theme = base.theme;
+    popups(e, &mut s);
+    s
 }
 fn popups(e: &Editor, s: &mut Screen) {
     let l = e.layout();
@@ -466,6 +481,9 @@ fn chrome(e: &Editor, l: Layout, s: &mut Screen) {
         }
     );
     let mut right = e.status_right();
+    if e.prose_view().is_some() {
+        right = format!("Prose   {right}")
+    }
     if e.strip_metrics().is_some() && e.text_zoom != 100 {
         right = format!("{}%   {right}", e.text_zoom)
     }
