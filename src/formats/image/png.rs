@@ -98,7 +98,7 @@ const ADAM7: [(usize, usize, usize, usize); 7] = [
 ];
 /// Overlap the serial DEFLATE walk and prediction without ever holding
 /// all inflated scanlines. A dropped receiver stops the producer on the
-/// next band, even when an invalid filter aborts the consuming loop.
+/// next band, even when a consumer aborts early.
 fn process_rows(
     parts: Segments<'_>,
     size: usize,
@@ -266,6 +266,20 @@ pub(crate) fn decode(
     if header[10..12] != [0, 0] || header[12] > 1 {
         return Err("Unsupported PNG encoding");
     }
+    // CMeDit fills unused palette slots with black. The alpha table
+    // indexes the entire range independently, even on a short palette.
+    let mut indexed = [[0, 0, 0, 255u8]; 256];
+    if mode == 3 {
+        if palette.is_empty() {
+            return Err("PNG palette image without PLTE");
+        }
+        for (pixel, rgb) in indexed.iter_mut().zip(palette.chunks_exact(3)) {
+            pixel[..3].copy_from_slice(rgb);
+        }
+        for (pixel, &a) in indexed.iter_mut().zip(alpha) {
+            pixel[3] = a;
+        }
+    }
     let passes: &[_] = if header[12] == 1 {
         &ADAM7
     } else {
@@ -312,7 +326,11 @@ pub(crate) fn decode(
             }
             let filter = current[0];
             let row = &mut current[1..];
-            unfilter(filter, row, &previous[1..], stride(1))?;
+            // A standalone PNG treats unknown filters as None, matching
+            // unfilterPngRange. PDF predictors still use strict unfilter.
+            if filter <= 4 {
+                unfilter(filter, row, &previous[1..], stride(1))?;
+            }
             let sample = |i: usize| -> u16 {
                 match depth {
                     16 => u16be(&row[2 * i..]),
@@ -358,13 +376,7 @@ pub(crate) fn decode(
                             };
                             [v, v, v, a]
                         }
-                        3 => {
-                            let i = r as usize;
-                            let p = palette
-                                .get(3 * i..3 * i + 3)
-                                .ok_or("PNG palette index out of range")?;
-                            [p[0], p[1], p[2], alpha.get(i).copied().unwrap_or(255)]
-                        }
+                        3 => indexed[r as usize],
                         _ => {
                             let g = sample(j + 1);
                             let b = sample(j + 2);
@@ -420,7 +432,30 @@ mod tests {
     }
 
     #[test]
-    fn invalid_filter_stops_a_pipelined_producer() {
+    fn png_compatibility_is_local_to_standalone_rows() {
+        use crate::formats::deflate::Zlib;
+        let header = [0, 0, 0, 3, 0, 0, 0, 1, 8, 3, 0, 0, 0];
+        let mut encoder = Zlib::default();
+        let mut bytes = encoder.feed(&[9, 0, 1, 255]);
+        bytes.extend(encoder.finish());
+        let read = |palette: &[u8]| {
+            decode(
+                &header,
+                palette,
+                &[44, 15],
+                Segments::Slices(&[&bytes]),
+                &|| false,
+            )
+        };
+        assert!(read(&[]).is_err());
+        assert_eq!(
+            read(&[5, 6, 7]).unwrap().pixels,
+            [[5, 6, 7, 44], [0, 0, 0, 15], [0, 0, 0, 255]]
+        );
+        assert!(unfilter(9, &mut [0], &[0], 1).is_err());
+    }
+    #[test]
+    fn early_error_stops_a_pipelined_producer() {
         use crate::formats::deflate::Zlib;
         let mut raw = vec![0; 2_000_000];
         raw[0] = 7;

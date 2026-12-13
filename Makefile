@@ -112,6 +112,11 @@ image-bench: image-reference
 	$(CARGO) build --release --example image_decode
 	python3 -B tools/image_compare.py $(IMAGE_BENCH_FLAGS)
 
+.PHONY: png-parity
+png-parity: image-reference
+	$(CARGO) build --release --example image_decode
+	python3 -B tools/png_parity.py
+
 .PHONY: jpeg-parity pty-jpeg
 pty-jpeg: all
 	python3 -B tools/jpeg_parity.py --prepare
