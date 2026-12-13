@@ -86,10 +86,10 @@ fn draw_base(e: &Editor, s: &mut Screen, cache: &mut Highlight) {
                 .filter(|p| p.width)
                 .and_then(|p| p.sheet.as_ref())
             {
-                image::draw_vector(s, l, &sheet.cells);
+                image::draw_vector(s, l, &sheet.cells, view.mode);
                 pages::cells(e, s)
             } else if let Some(cell) = view.cells.as_ref() {
-                image::draw_vector(s, l, &cell.image);
+                image::draw_vector(s, l, &cell.image, view.mode);
                 pages::cells(e, s)
             } else {
                 s.clip(

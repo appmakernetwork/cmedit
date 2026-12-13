@@ -64,12 +64,20 @@ pub fn draw(s: &mut Screen, l: Layout, img: &Image, photo: Option<&crate::docume
                 top: 0,
             },
             Some(p.source()),
+            img.mode,
         )
     } else {
-        draw_placed(s, l, img, img.geometry(l.view.width, l.view.height), None)
+        draw_placed(
+            s,
+            l,
+            img,
+            img.geometry(l.view.width, l.view.height),
+            None,
+            img.mode,
+        )
     }
 }
-pub fn draw_vector(s: &mut Screen, l: Layout, img: &Image) {
+pub fn draw_vector(s: &mut Screen, l: Layout, img: &Image, mode: crate::formats::image::Mode) {
     // Already rasterised to its final pixel dimensions.
     draw_placed(
         s,
@@ -82,6 +90,7 @@ pub fn draw_vector(s: &mut Screen, l: Layout, img: &Image) {
             height: img.height / 2,
         },
         None,
+        mode,
     )
 }
 fn draw_placed(
@@ -90,6 +99,7 @@ fn draw_placed(
     img: &Image,
     g: crate::formats::image::Geometry,
     source: Option<crate::dialog::Rect>,
+    mode: crate::formats::image::Mode,
 ) {
     let source = source.unwrap_or(crate::dialog::Rect {
         x: 0,
@@ -115,7 +125,7 @@ fn draw_placed(
                 )
             };
             let (a, b) = (pixel(0), pixel(1));
-            if img.mode == crate::formats::image::Mode::Ascii {
+            if mode == crate::formats::image::Mode::Ascii {
                 let luma = |p: [u32; 3]| p[0] * 3 + p[1] * 6 + p[2];
                 let ramp = b" .:-=+*#%@";
                 let c =

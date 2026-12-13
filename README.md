@@ -155,6 +155,8 @@ later page can wait for layout while the editor remains responsive.
 
 In page view, `w` alternates between one page and a continuous column fit
 to width. Use `+` and `-` to zoom or drag a rectangle around a detail.
+Press `a` to switch between ASCII, colour cells and pixels without
+moving the page. Kitty can reuse the current continuous page strips.
 Press `s` to select text by dragging and Ctrl+C to copy. Ctrl+F searches
 the reading view. `0` resets the zoom. The settings `pdf-fit = width` and
 `pdf-drag = select` change the initial layout and tool for both formats.

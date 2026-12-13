@@ -82,11 +82,14 @@ if __name__ == "__main__":
 
         hints.new_home = config_home
         for name in sys.argv[1:] or ("dumb_fallback", "view_menu_toggle", "kitty_text", "image_chrome", "document_chrome", "folder_chrome", "folder_roundtrip",
-                                    "prose_markdown", "prose_lint", "modal_cards", "workspace_graphics"):
+                                    "prose_markdown", "prose_lint", "modal_cards", "workspace_graphics",
+                                    "stripsix","stripkitty"):
             print(f"PTY text overlay {name}", flush=True)
             try:
                 if name == "folder_roundtrip":
                     folder_roundtrip()
+                elif name in ("stripsix","stripkitty"):
+                    getattr(hints,"scenario_" + name)()
                 else:
                     getattr(overlay, "scenario_" + name)()
             except Exception:

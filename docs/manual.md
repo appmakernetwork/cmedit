@@ -310,6 +310,8 @@ view selection, a pixel display can show pages. Word documents can open
 in reflow when scripts or layout require it. Word pagination can continue
 in the background. A request for a later page can wait for layout.
 
+Press A to cycle through ASCII, coloured blocks and pixels where supported.
+The page position and scale remain the same when the display mode changes.
 Press W in page view to alternate between a single fitted page and a
 continuous column fitted to the width. Use + and - to zoom, 0 to reset,
 or drag a rectangle around a detail. Press S to switch to text selection.

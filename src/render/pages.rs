@@ -13,9 +13,19 @@ use crate::{
 };
 use std::{collections::BTreeMap, fmt::Write};
 
-pub(super) fn strip(e: &Editor) -> Option<&Sheet> {
+fn resident(e: &Editor) -> Option<&Sheet> {
     let p = e.doc().pages()?;
-    if !p.width
+    let sheet = p.sheet.as_deref()?;
+    let (protocol, _, _) = e.image_protocol()?;
+    (p.width
+        && protocol == crate::caps::Protocol::Kitty
+        && sheet.plan.grid == e.vector_grid()
+        && !sheet.bands.is_empty())
+    .then_some(sheet)
+}
+
+pub(super) fn strip(e: &Editor) -> Option<&Sheet> {
+    if e.doc().vector.as_ref()?.mode != Mode::Auto
         || e.loading.is_some()
         || e.terminal.activity.is_some()
         || e.panel.visible
@@ -28,12 +38,7 @@ pub(super) fn strip(e: &Editor) -> Option<&Sheet> {
     {
         return None;
     }
-    let sheet = p.sheet.as_deref()?;
-    let (protocol, _, _) = e.image_protocol()?;
-    (protocol == crate::caps::Protocol::Kitty
-        && sheet.plan.grid == e.vector_grid()
-        && !sheet.bands.is_empty())
-    .then_some(sheet)
+    resident(e)
 }
 pub(super) fn drag(e: &Editor) -> Option<Rect> {
     let (a, b) = if let Some(p) = e.doc().pages() {
@@ -229,6 +234,19 @@ impl Overlay {
                 })
             }
         }
+        // Hiding the strip (a menu or the cell modes) removes placements,
+        // but the terminal can retain the current viewport's bands. Never
+        // reuse an id for a different tab or a band outside this viewport.
+        if sheet.is_none()
+            && let Some(hidden) = resident(e)
+        {
+            for band in &hidden.bands {
+                let key = (e.doc().id, band.key);
+                if let Some(&id) = self.bands.get(&key) {
+                    next.insert(key, id);
+                }
+            }
+        }
         if sheet.is_some() || kitty {
             const N: usize = 128;
             'marks: for (id, r) in marks(e) {
@@ -289,6 +307,8 @@ impl Overlay {
         for (&key, id) in &self.bands {
             if !next.contains_key(&key) {
                 let _ = write!(out, "\x1b_Ga=d,d=I,q=2,i={id}\x1b\\");
+            } else if sheet.is_none() && !self.last.is_empty() {
+                let _ = write!(out, "\x1b_Ga=d,d=i,q=2,i={id}\x1b\\");
             }
         }
         for &id in &self.swatches {

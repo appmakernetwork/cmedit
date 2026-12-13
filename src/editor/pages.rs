@@ -326,6 +326,12 @@ impl Editor {
                 }
                 .into()
             }
+            Key::Char('a' | 'A') => {
+                let pixels = self.image_protocol().is_some();
+                let v = self.doc_mut().vector.as_mut().unwrap();
+                v.mode = v.mode.next(pixels);
+                self.status = format!("Page view: {}", v.mode.label(pixels));
+            }
             Key::Char('w' | 'W') => {
                 let v = self.doc_mut().vector.as_mut().unwrap();
                 let p = v.pages.as_mut().unwrap();
