@@ -2,42 +2,78 @@
 //! store a symbol and its bit count. Incomplete trees leave explicit holes.
 type Result<T> = std::result::Result<T, &'static str>;
 
+use std::borrow::Cow;
+
+/// A consumer borrows chunks of an in-memory file or receives one
+/// bounded block at a time from the file driver.
+pub(crate) enum Segments<'a> {
+    Slices(&'a [&'a [u8]]),
+    Stream(Box<dyn Iterator<Item = Result<Vec<u8>>> + Send + 'a>),
+}
+
 struct Bits<'a> {
-    bytes: &'a [u8],
-    parts: &'a [&'a [u8]],
+    bytes: Cow<'a, [u8]>,
+    offset: usize,
+    parts: Segments<'a>,
+    fault: Option<&'static str>,
     word: u64,
     available: usize,
 }
 impl<'a> Bits<'a> {
     fn new(bytes: &'a [u8]) -> Self {
         Self {
-            bytes,
-            parts: &[],
+            bytes: Cow::Borrowed(bytes),
+            offset: 0,
+            parts: Segments::Slices(&[]),
+            fault: None,
             word: 0,
             available: 0,
         }
     }
+    #[inline]
+    fn tail(&self) -> &[u8] {
+        &self.bytes[self.offset..]
+    }
     #[cold]
     fn next_segment(&mut self) -> bool {
-        while let Some((&bytes, rest)) = self.parts.split_first() {
-            self.parts = rest;
-            if !bytes.is_empty() {
-                self.bytes = bytes;
+        if self.fault.is_some() {
+            return false;
+        }
+        loop {
+            let block = match &mut self.parts {
+                Segments::Slices(parts) => {
+                    let Some((&b, rest)) = parts.split_first() else {
+                        return false;
+                    };
+                    *parts = rest;
+                    Cow::Borrowed(b)
+                }
+                Segments::Stream(reader) => match reader.next() {
+                    Some(Ok(part)) => Cow::Owned(part),
+                    Some(Err(e)) => {
+                        self.fault = Some(e);
+                        return false;
+                    }
+                    None => return false,
+                },
+            };
+            if !block.is_empty() {
+                self.bytes = block;
+                self.offset = 0;
                 return true;
             }
         }
-        false
     }
     #[inline]
     fn peek(&mut self, n: usize) -> usize {
         while self.available < n {
-            if let Some(v) = self.bytes.first_chunk::<4>() {
+            if let Some(v) = self.tail().first_chunk::<4>() {
                 self.word |= (u32::from_le_bytes(*v) as u64) << self.available;
-                self.bytes = &self.bytes[4..];
+                self.offset += 4;
                 self.available += 32;
-            } else if let Some((&b, rest)) = self.bytes.split_first() {
+            } else if let Some(&b) = self.tail().first() {
                 self.word |= (b as u64) << self.available;
-                self.bytes = rest;
+                self.offset += 1;
                 self.available += 8;
             } else if !self.next_segment() {
                 break;
@@ -224,7 +260,8 @@ fn fast(
     let (lm, dm) = (lit.len() - 1, dist.len() - 1);
     let mut word = input.word;
     let mut have = input.available;
-    let mut bytes = input.bytes;
+    let mut bytes = input.tail();
+    let initial = bytes.len();
     let mut done = false;
     while out.len() <= end && bytes.len() >= 8 {
         // Load up to the last whole byte that fits. Lookahead in the
@@ -282,9 +319,10 @@ fn fast(
         have -= extra;
         repeat(out, distance, len)?;
     }
+    let used = initial - bytes.len();
     input.available = have;
     input.word = word & ((1u64 << have) - 1);
-    input.bytes = bytes;
+    input.offset += used;
     Ok(done)
 }
 
@@ -301,7 +339,7 @@ fn compressed(
         let max = window.remaining;
         let limit = max.min(window.threshold);
         if limit - out.len() >= 258
-            && input.bytes.len() >= 8
+            && input.tail().len() >= 8
             && fast(input, out, trees, limit - 258)?
         {
             return Ok(());
@@ -377,12 +415,12 @@ fn inflate<'a>(
                     left -= 1;
                 }
                 while left > 0 {
-                    if input.bytes.is_empty() && !input.next_segment() {
+                    if input.tail().is_empty() && !input.next_segment() {
                         return Err("Truncated stored block");
                     }
-                    let n = left.min(input.bytes.len());
-                    out.extend_from_slice(&input.bytes[..n]);
-                    input.bytes = &input.bytes[n..];
+                    let n = left.min(input.tail().len());
+                    out.extend_from_slice(&input.tail()[..n]);
+                    input.offset += n;
                     left -= n;
                 }
             }
@@ -457,7 +495,7 @@ pub fn zlib(bytes: &[u8], max: usize) -> Result<Vec<u8>> {
 /// Inflate a single zlib stream distributed over discontiguous PNG
 /// chunks. A segment boundary can be inside the header, code or checksum.
 pub(super) fn zlib_segments(
-    parts: &[&[u8]],
+    parts: Segments<'_>,
     size: usize,
     stop: &dyn Fn() -> bool,
     mut emit: impl FnMut(&[u8]) -> Result<()>,
@@ -489,10 +527,13 @@ pub(super) fn zlib_segments(
     }
     if checksum != expected
         || input.available > 0
-        || !input.bytes.is_empty()
+        || !input.tail().is_empty()
         || input.next_segment()
     {
         return Err("Bad zlib checksum");
+    }
+    if let Some(e) = input.fault {
+        return Err(e);
     }
     Ok(())
 }
@@ -534,7 +575,7 @@ const fn crc_tables() -> [[u32; 256]; 8] {
     }
     t
 }
-fn crc_update(mut crc: u32, data: &[u8]) -> u32 {
+pub(crate) fn crc_update(mut crc: u32, data: &[u8]) -> u32 {
     static T: [[u32; 256]; 8] = crc_tables();
     let (chunks, tail) = data.as_chunks::<8>();
     for &chunk in chunks {
@@ -618,7 +659,7 @@ mod segment_tests {
         for part in [1, 3, 11, 2049, 81920] {
             let slices: Vec<_> = z.chunks(part).collect();
             let mut n = 0;
-            zlib_segments(&slices, bytes.len(), &|| false, |b| {
+            zlib_segments(Segments::Slices(&slices), bytes.len(), &|| false, |b| {
                 assert!(b.len() <= 131072);
                 assert_eq!(b, &bytes[n..n + b.len()]);
                 n += b.len();
@@ -628,11 +669,11 @@ mod segment_tests {
             assert_eq!(n, bytes.len());
         }
         for limit in [bytes.len() - 1, bytes.len() + 1] {
-            assert!(zlib_segments(&[&z], limit, &|| false, |_| Ok(())).is_err());
+            assert!(zlib_segments(Segments::Slices(&[&z]), limit, &|| false, |_| Ok(())).is_err());
         }
         let stop = std::cell::Cell::new(false);
         assert_eq!(
-            zlib_segments(&[&z], bytes.len(), &|| stop.get(), |_| {
+            zlib_segments(Segments::Slices(&[&z]), bytes.len(), &|| stop.get(), |_| {
                 stop.set(true);
                 Ok(())
             }),
@@ -640,7 +681,7 @@ mod segment_tests {
         );
         *z.last_mut().unwrap() ^= 1;
         assert_eq!(
-            zlib_segments(&[&z], bytes.len(), &|| false, |_| Ok(())),
+            zlib_segments(Segments::Slices(&[&z]), bytes.len(), &|| false, |_| Ok(())),
             Err("Bad zlib checksum")
         );
     }

@@ -1,4 +1,5 @@
 //! UTF-8 file IO, with explicit disk-change checks and atomic replacement.
+mod png;
 mod stream;
 use crate::{
     buffer::Buffer,
@@ -294,14 +295,25 @@ pub(crate) fn open_checked(
     input.rewind()?;
     if crate::formats::image::recognized(signature) {
         use crate::formats::image;
-        if m.len() > image::MAX_FILE as u64 {
-            return Err(io::Error::other("Image exceeds 64 MiB"));
+        let limit = image::input_limit(signature) as u64;
+        if m.len() > limit {
+            return Err(io::Error::other("Image exceeds encoded size limit"));
+        }
+        let cancelled = || stop.is_some_and(crate::jobs::Cancellation::stopped);
+        if signature.starts_with(image::png::MAGIC) && m.len() >= 8 * 1024 * 1024 {
+            let raster = png::read(Checked(&mut input, stop).take(limit), &cancelled)
+                .map_err(io::Error::other)?;
+            let mut d = Document::default();
+            d.load_frames(vec![(raster, 0)]);
+            d.readonly = true;
+            d.path = Some(path);
+            d.stamp = Some(stamp_of(&m)?);
+            return Ok(d);
         }
         let mut bytes = vec![];
         Checked(&mut input, stop)
-            .take(image::MAX_FILE as u64 + 1)
+            .take(limit + 1)
             .read_to_end(&mut bytes)?;
-        let cancelled = || stop.is_some_and(crate::jobs::Cancellation::stopped);
         let large = image::jpeg_dimensions(&bytes)
             .map(|full| (full, crate::document::photo::opening(full)))
             .filter(|&(_, den)| den > 1);

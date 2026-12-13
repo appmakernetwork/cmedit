@@ -31,7 +31,7 @@ impl Encoding {
         output: &mut impl Write,
         stop: impl Fn() -> bool,
     ) -> io::Result<()> {
-        if super::area(img.width, img.height).ok() != Some(img.pixels.len()) {
+        if super::raster_area(img.width, img.height).ok() != Some(img.pixels.len()) {
             return Err(io::Error::other("Invalid image dimensions"));
         }
         match self {

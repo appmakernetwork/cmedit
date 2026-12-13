@@ -9,13 +9,21 @@ pub use jpeg::{
     scaled as jpeg_scaled, stored as jpeg_stored,
 };
 mod parallel;
-mod png;
+pub(crate) mod png;
 pub(crate) use png::unfilter;
 mod prefix;
 mod webp;
 mod write;
 pub use write::Encoding;
 pub const MAX_FILE: usize = 64 * 1024 * 1024;
+pub const MAX_PNG: usize = 192 * 1024 * 1024;
+pub fn input_limit(bytes: &[u8]) -> usize {
+    if bytes.starts_with(png::MAGIC) {
+        MAX_PNG
+    } else {
+        MAX_FILE
+    }
+}
 const MAX_PIXELS: usize = 16 * 1024 * 1024;
 type Result<T> = std::result::Result<T, &'static str>;
 type Pixel = [u8; 4];
@@ -62,7 +70,7 @@ pub struct Geometry {
 }
 impl Image {
     fn new(width: usize, height: usize, kind: &'static str) -> Result<Self> {
-        let n = area(width, height)?;
+        let n = raster_area(width, height)?;
         Ok(Self {
             mode: Mode::Auto,
             width,
@@ -131,6 +139,15 @@ impl Image {
         }
     }
 }
+/// A streaming JPEG can supply 40 MP. The PNG row decoder and
+/// streaming encoders can carry the same raster without another plane.
+fn raster_area(w: usize, h: usize) -> Result<usize> {
+    if (1..=20000).contains(&w) && (1..=20000).contains(&h) && w * h <= 40_000_000 {
+        Ok(w * h)
+    } else {
+        area(w, h)
+    }
+}
 fn area(w: usize, h: usize) -> Result<usize> {
     if w == 0 || h == 0 || w > 65536 || h > 65536 || w > MAX_PIXELS / h {
         return Err("Image exceeds dimension or pixel limit");
@@ -161,8 +178,8 @@ pub fn read_frames_with(
     bytes: &[u8],
     stop: &(dyn Fn() -> bool + Sync),
 ) -> Result<Vec<(Image, u32)>> {
-    if bytes.len() > MAX_FILE {
-        return Err("Image exceeds 64 MiB");
+    if bytes.len() > input_limit(bytes) {
+        return Err("Image exceeds encoded size limit");
     }
     if gif_signature(bytes) {
         gif::frames(bytes, usize::MAX, stop)
@@ -186,8 +203,8 @@ pub(crate) fn read_with(bytes: &[u8], stop: &(dyn Fn() -> bool + Sync)) -> Resul
     if stop() {
         return Err("Image decoding cancelled");
     }
-    if bytes.len() > MAX_FILE {
-        return Err("Image exceeds 64 MiB");
+    if bytes.len() > input_limit(bytes) {
+        return Err("Image exceeds encoded size limit");
     }
     if webp::sniff(bytes) {
         webp::read(bytes, stop)

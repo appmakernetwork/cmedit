@@ -217,6 +217,31 @@ def document_checks(s, client, home):
         image = s.capture()
         return next((n for n, color in image.getcolors(65536) or [] if color == rgb), 0)
 
+    # A GIF can repaint the same rectangle without touching any cells.
+    # Sample actual window pixels so a stale native-surface cache fails.
+    gif = home / "loop.gif"
+    colours = [(249, 21, 85), (12, 160, 218)]
+    first, second = [Image.new("RGB", (224, 144), c) for c in colours]
+    first.save(gif, save_all=True, append_images=[second], loop=0, duration=180)
+    with s.launch(client, gif):
+        for colour in colours + colours[:1]:
+            until("animation frame", lambda: count(colour) > 18000)
+        s.capture("gif")
+        s.key("e")
+        time.sleep(0.2)
+        pinned = max(colours, key=count)
+        for _ in range(6):
+            assert count(pinned) > 12000, "GIF changed during an edit"
+            time.sleep(0.075)
+        s.key("Escape")
+        until("resumed animation", lambda: count(colours[1-colours.index(pinned)]) > 18000)
+    webp = home / "sample.webp"
+    first.save(webp, "WEBP", lossless=True)
+    with s.launch(client, webp):
+        until("WebP pixels", lambda: count(colours[0]) > 18000)
+        s.capture("webp")
+    print(s.backend, "GIF looping, editing pause, resume and WebP passed", flush=True)
+
     with s.launch(client, pdf):
         until("red first page", lambda: count((255, 0, 0)) > 100000)
         s.key("Next")

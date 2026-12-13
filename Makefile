@@ -116,6 +116,7 @@ image-bench: image-reference
 pty-jpeg: all
 	python3 -B tools/jpeg_parity.py --prepare
 	CMEDIT_BIN="$(CURDIR)/cmedit-rs" JPEG_PHOTO="$(CURDIR)/target/jpeg/big420.jpg" python3 -B -u "$(REFERENCE)/docs/plans/bench/pty_jpegview.py"
+	python3 -B tools/photo_test.py
 
 jpeg-parity:
 	$(CARGO) build --release --example image_decode

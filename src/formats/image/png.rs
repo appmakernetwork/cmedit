@@ -1,6 +1,6 @@
-use super::{Image, Result, area};
-use crate::formats::inflate::{crc32_checked, zlib_segments};
-pub(super) const MAGIC: &[u8] = b"\x89PNG\r\n\x1a\n";
+use super::{Image, Result, raster_area};
+use crate::formats::inflate::{Segments, crc32_checked, zlib_segments};
+pub(crate) const MAGIC: &[u8] = b"\x89PNG\r\n\x1a\n";
 fn u32be(data: &[u8]) -> u32 {
     u32::from_be_bytes(data[..4].try_into().unwrap())
 }
@@ -100,7 +100,7 @@ const ADAM7: [(usize, usize, usize, usize); 7] = [
 /// all inflated scanlines. A dropped receiver stops the producer on the
 /// next band, even when an invalid filter aborts the consuming loop.
 fn process_rows(
-    parts: &[&[u8]],
+    parts: Segments<'_>,
     size: usize,
     stop: &(dyn Fn() -> bool + Sync),
     mut consume: impl FnMut(&[u8]) -> Result<()>,
@@ -109,14 +109,16 @@ fn process_rows(
     if size < 512 * 1024 || !thread::available_parallelism().is_ok_and(|v| v.get() > 1) {
         return zlib_segments(parts, size, stop, consume);
     }
+    let source = std::sync::Mutex::new(Some(parts));
     thread::scope(|scope| {
         let (tx, rx) = mpsc::sync_channel(2);
+        let parts = || source.lock().unwrap().take().unwrap();
         let Ok(worker) = thread::Builder::new().spawn_scoped(scope, move || {
-            zlib_segments(parts, size, stop, |block| {
+            zlib_segments(parts(), size, stop, |block| {
                 tx.send(block.to_vec()).map_err(|_| "PNG consumer stopped")
             })
         }) else {
-            return zlib_segments(parts, size, stop, consume);
+            return zlib_segments(parts(), size, stop, consume);
         };
         for part in rx {
             consume(&part)?;
@@ -125,6 +127,33 @@ fn process_rows(
     })
 }
 
+pub(crate) enum Chunk {
+    Header,
+    Palette,
+    Alpha,
+    Data,
+    End,
+    Skip,
+}
+/// Shared structural limits for borrowed images and the streaming file reader.
+pub(crate) fn chunk(i: usize, kind: &[u8; 4], len: usize, started: bool) -> Result<Chunk> {
+    if i >= 100_000 {
+        return Err("Too many PNG chunks");
+    }
+    if i == 0 && kind != b"IHDR" {
+        return Err("Missing PNG header");
+    }
+    match kind {
+        b"IHDR" if i == 0 && len == 13 => Ok(Chunk::Header),
+        b"PLTE" if !started && len <= 768 && len.is_multiple_of(3) => Ok(Chunk::Palette),
+        b"tRNS" if !started && len <= 256 => Ok(Chunk::Alpha),
+        b"IDAT" => Ok(Chunk::Data),
+        b"IEND" if len == 0 && started => Ok(Chunk::End),
+        b"tRNS" => Err("Malformed PNG transparency"),
+        _ if kind[0] & 32 != 0 => Ok(Chunk::Skip),
+        _ => Err("Unsupported or malformed PNG chunk"),
+    }
+}
 pub fn read(bytes: &[u8], stop: &(dyn Fn() -> bool + Sync)) -> Result<Image> {
     let mut chunks = &bytes[8..];
     let mut header = None;
@@ -143,31 +172,47 @@ pub fn read(bytes: &[u8], stop: &(dyn Fn() -> bool + Sync)) -> Result<Image> {
         if len > chunks.len() - 12 {
             return Err("Truncated PNG chunk");
         }
-        let kind = &chunks[4..8];
+        let kind = chunks[4..8].try_into().unwrap();
         let body = &chunks[8..8 + len];
         if crc32_checked(&chunks[4..8 + len], stop)? != u32be(&chunks[8 + len..]) {
             return Err("Bad PNG checksum");
         }
         chunks = &chunks[len + 12..];
-        match kind {
-            b"IHDR" if i == 0 && len == 13 => header = Some(body),
-            b"PLTE" if len <= 768 && len.is_multiple_of(3) => palette = body,
-            b"tRNS" if len <= 256 => alpha = body,
-            b"IDAT" => compressed.push(body),
-            b"IEND" if len == 0 => {
+        match chunk(i, kind, len, !compressed.is_empty())? {
+            Chunk::Header => header = Some(body),
+            Chunk::Palette => palette = body,
+            Chunk::Alpha => alpha = body,
+            Chunk::Data => compressed.push(body),
+            Chunk::End => {
                 ended = true;
                 break;
             }
-            _ if kind[0] & 32 != 0 => (),
-            _ => return Err("Unsupported or malformed PNG chunk"),
+            Chunk::Skip => (),
         }
     }
     if !ended {
         return Err("Missing PNG end");
     }
-    let header = header.ok_or("Missing PNG header")?;
+    decode(
+        header.ok_or("Missing PNG header")?,
+        palette,
+        alpha,
+        Segments::Slices(&compressed),
+        stop,
+    )
+}
+pub(crate) fn decode(
+    header: &[u8],
+    palette: &[u8],
+    alpha: &[u8],
+    compressed: Segments<'_>,
+    stop: &(dyn Fn() -> bool + Sync),
+) -> Result<Image> {
+    if header.len() != 13 || palette.len() > 768 || alpha.len() > 256 {
+        return Err("Invalid PNG header");
+    }
     let (w, h) = (u32be(header) as usize, u32be(&header[4..]) as usize);
-    area(w, h)?;
+    raster_area(w, h)?;
     let depth = header[8] as usize;
     let mode = header[9];
     let channels = match (mode, depth) {
@@ -192,7 +237,7 @@ pub fn read(bytes: &[u8], stop: &(dyn Fn() -> bool + Sync)) -> Result<Image> {
             size += (1 + stride((w - x).div_ceil(dx))) * (h - y).div_ceil(dy);
         }
     }
-    if size > 96 * 1024 * 1024 {
+    if size > 320_200_000 {
         return Err("PNG exceeds decoded byte limit");
     }
     // One row being assembled, one reconstructed predecessor and the
@@ -210,7 +255,7 @@ pub fn read(bytes: &[u8], stop: &(dyn Fn() -> bool + Sync)) -> Result<Image> {
         .peekable();
     let mut previous = Vec::new();
     let mut current = Vec::new();
-    process_rows(&compressed, size, stop, |mut block| {
+    process_rows(compressed, size, stop, |mut block| {
         while !block.is_empty() {
             let &(x0, y, dx, n, first) = rows.peek().ok_or("Excess PNG data")?;
             let len = stride(n) + 1;
@@ -341,7 +386,9 @@ mod tests {
         let mut encoder = Zlib::default();
         let mut bytes = encoder.feed(&raw);
         bytes.extend(encoder.finish());
-        let result = process_rows(&[&bytes], raw.len(), &|| false, |_| Err("bad row"));
+        let result = process_rows(Segments::Slices(&[&bytes]), raw.len(), &|| false, |_| {
+            Err("bad row")
+        });
         assert_eq!(result, Err("bad row"));
     }
     #[test]
