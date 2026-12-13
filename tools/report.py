@@ -60,10 +60,10 @@ header{justify-content:space-between;flex-wrap:wrap;gap:8px}
 .legend{font-weight:600;gap:15px}
 i{display:inline-block;width:10px;height:10px;background:var(--rust);border-radius:2px;margin-right:5px}
 .hs{background:var(--hs)}
-nav{gap:4px;flex-wrap:wrap}
+nav{display:grid;width:100%;grid-template-columns:repeat(6,minmax(0,1fr));gap:4px}
 select{background:var(--background,#fff);color:inherit;border:1px solid var(--divider);border-radius:var(--radius,5px);font:inherit;padding:4px}
 [hidden]{display:none!important}
-button{font:inherit;font-size:12px;font-weight:500;cursor:pointer;padding:5px 9px;border:1px solid var(--divider);background:transparent;color:inherit;border-radius:var(--radius,5px)}
+button{font:inherit;font-size:12px;font-weight:500;cursor:pointer;padding:5px 2px;border:1px solid var(--divider);background:transparent;color:inherit;border-radius:var(--radius,5px)}
 button[aria-pressed=true]{background:var(--secondary,#e6f0f5);color:var(--secondary-foreground,#142936);border-color:var(--rust)}
 h2{font-size:16px;margin:0}
 .controls{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin:14px 0 8px}
@@ -77,7 +77,7 @@ section strong span{display:block;font-size:11px;font-weight:450;color:var(--qui
 .line output{width:72px;text-align:right}
 .rust{background:var(--rust)}
 small{display:block;font-size:12px;line-height:1.5;color:var(--quiet);margin-top:6px}
-@media(max-width:500px){header{display:block}nav{margin-top:8px}section{grid-template-columns:88px minmax(0,1fr)}.line output{width:61px}button{padding:4px 6px}}
+@media(max-width:560px){header{display:block}nav{margin-top:8px;grid-template-columns:repeat(3,minmax(0,1fr))}section{grid-template-columns:88px minmax(0,1fr)}.line output{width:61px}button{padding:4px 1px}}
 </style>
 </head>
 <body>
@@ -93,12 +93,12 @@ const images=__IMAGES__;
 const pages=__PAGES__;
 const codecs=__CODECS__;
 const metrics=[
-  ["Memory","Resident memory after opening (MiB)"],
+  ["Open RSS","Resident memory after opening (MiB)"],
   ["Open","Time to first usable frame (ms)"],
-  ["Typing","Median key-to-frame latency (ms)"],
-  ["Tail","95th percentile key-to-frame latency (ms)"],
+  ["Typing p50","Median key-to-frame latency (ms)"],
+  ["Typing p95","95th percentile key-to-frame latency (ms)"],
   ["Save","Time to save confirmation (ms)"],
-  ["Peak","Peak resident memory through save (MiB)"]
+  ["Peak RSS","Peak resident memory through save (MiB)"]
 ];
 if(images.length)metrics.push(["Pictures","Picture editing · peak resident memory (MiB)"]);
 const pageStart=metrics.length;
@@ -156,7 +156,7 @@ function show(i){
     graph.append(group);
   }
   const notes=document.querySelector("#notes");
-  notes.textContent=codec ? "Medians of __CODEC_RUNS__ paired runs in fresh processes. Timing excludes file reads and pixel hashing. Peak memory includes the input. Both decoders produced matching RGBA hashes." :
+  notes.textContent=codec ? "Medians of __CODEC_RUNS__ paired runs in fresh processes. Timing excludes file reads and pixel hashing. Peak memory includes the input. All frame hashes match." :
     page ? "Medians of __PAGE_RUNS__ paired runs. Identical 120 × 40 PTYs, 8 × 16 px cells and matching image dimensions. Includes transfer of the complete RGBA payload. Terminal paint time is excluded." :
     i===6 ? "One run per editor on the same 1280 × 1014 JPEG. The crop session is separate. The other rows are cumulative peaks in a second session with twenty heals, a 50% resize and undo." : "Lower is better. Medians of __TEXT_RUNS__ paired runs per text workload and __CSV_RUNS__ for CSV in a 120 × 40 Linux PTY."+
     ((i===2||i===3)?" CSV uses the final cell. Each text run has __KEYS__ keys and each CSV cell has 25.":"");
