@@ -1,5 +1,5 @@
 # Preserve the raw PTY control bytes and CR/LF sequences on every checkout.
-tests/fixtures/vt/*.bin binary
+tests/fixtures/vt/* binary
 tests/fixtures/images/* binary
 assets/*.ttf binary
 

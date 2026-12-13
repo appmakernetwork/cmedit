@@ -232,7 +232,7 @@ impl Panel {
                 .clamp(3, max)
         }
     }
-    pub fn resize(&mut self, h: usize, w: usize, cell: Option<(usize, usize)>, scrollback: usize) {
+    pub fn resize(&mut self, h: usize, w: usize, caps: crate::caps::Caps, scrollback: usize) {
         if h < 2 || w < 2 {
             self.focused = false;
             self.drag = Drag::None;
@@ -240,7 +240,10 @@ impl Panel {
         }
         for t in &mut self.tabs {
             let top = t.top();
-            t.vt.cell_size = cell;
+            t.vt.set_host(
+                caps.cell_size(),
+                !caps.windowed() && caps.pixels().is_some(),
+            );
             t.vt.set_limit(scrollback);
             t.vt.resize(h - 1, w - 1 - t.blocks.gutter());
             if t.offset > 0 {

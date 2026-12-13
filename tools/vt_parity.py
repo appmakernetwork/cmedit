@@ -18,24 +18,29 @@ def cases(n):
     for _ in range(n):
         yield rng.randrange(4,14),rng.randrange(6,31),''.join(rng.choices(seqs,k=24)).encode()
 
-def verify(cases):
+def verify(cases, graphics=False):
     wire=''.join(f"{r} {c} "+' '.join(map(str,data))+"\n" for r,c,data in cases).encode()
     def run(*cmd):
         rows=subprocess.run(cmd,input=wire,stdout=subprocess.PIPE,check=True).stdout.splitlines()
         assert len(rows)==len(cases)
         return rows
     def describe(row):
-        info,body,replies=row.split(b"|")
-        return info.decode(),repr(''.join(chr(int(x)) for x in body.split(b",") if x)),replies[:70]
-    hs=run("target/hs-oracle","vt")
-    rs=run("target/release/examples/vt_trace")
+        info,body,replies,*layers=row.split(b"|")
+        return info.decode(),repr(''.join(chr(int(x)) for x in body.split(b",") if x)),replies[:70],layers[:2]
+    hs=run("target/hs-oracle","vtgfx" if graphics else "vt")
+    rs=run("target/release/examples/vt_trace",*(["--graphics"] if graphics else []))
     errors=[i for i,(a,b) in enumerate(zip(hs,rs)) if a!=b]
     if errors:
+        if graphics:
+            Path("target/vt-mismatch.bin").write_bytes(cases[errors[0]][2])
         for i in errors[:5]:
             print(i,repr(cases[i])[:260])
             print("Haskell",str(describe(hs[i]))[:380])
             print("Rust   ",str(describe(rs[i]))[:380])
         sys.exit(f"{len(errors)} mismatches in {len(hs)} VT traces")
-    print(f"{len(hs):,} VT traces matched, including ten prefixes of each of five recorded programs")
+    if graphics:
+        print(f"{len(hs):,} VT graphics traces matched, including picture hashes and three scroll offsets")
+    else:
+        print(f"{len(hs):,} VT traces matched, including ten prefixes of each of five recorded programs")
 if __name__=="__main__":
     verify(list(cases(int(sys.argv[1]) if len(sys.argv)>1 else 500)))

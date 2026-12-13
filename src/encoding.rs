@@ -29,11 +29,19 @@ pub(crate) fn base64(bytes: &[u8], s: &mut String) {
 }
 
 pub(crate) fn decode64(s: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    append64(s, &mut out)?;
+    Some(out)
+}
+
+/// Append one independently padded packet. The caller discards the
+/// transfer on error, so no per-packet temporary allocation is needed.
+pub(crate) fn append64(s: &str, out: &mut Vec<u8>) -> Option<()> {
     let s = s.trim_end_matches('=');
     if s.len() % 4 == 1 {
         return None;
     }
-    let mut out = Vec::with_capacity(s.len() * 3 / 4);
+    out.reserve(s.len() * 3 / 4);
     let mut acc = 0u32;
     let mut bits = 0;
     for b in s.bytes() {
@@ -52,7 +60,7 @@ pub(crate) fn decode64(s: &str) -> Option<Vec<u8>> {
             out.push((acc >> bits) as u8)
         }
     }
-    Some(out)
+    Some(())
 }
 
 #[cfg(test)]

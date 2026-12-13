@@ -14,6 +14,7 @@ mod search;
 mod settings;
 mod strips;
 mod table;
+mod term_images;
 mod terminal;
 mod theme;
 mod tiles;
@@ -621,6 +622,7 @@ pub struct Renderer {
     draft: Option<u64>,
     strips: strips::Strips,
     tiles: tiles::Tiles,
+    term_images: term_images::Overlay,
     folder_menu: folder_menu::Popup,
     preview: preview::Overlay,
     pages: pages::Overlay,
@@ -634,6 +636,7 @@ impl Renderer {
     pub fn teardown(&self) -> &'static str {
         if self.strips.active()
             || self.tiles.kitty()
+            || self.term_images.kitty()
             || self.folder_menu.kitty()
             || self.preview.kitty()
             || self.pages.active()
@@ -676,6 +679,14 @@ impl Renderer {
         if self.tiles.clear_required(&pictures) {
             self.valid = false
         }
+        let wiped = !self.valid
+            || self.screen.cols != self.previous.cols
+            || self.screen.rows != self.previous.rows
+            || self.screen.theme != self.previous.theme
+            || changed && self.placement.is_some_and(graphics::Placement::kitty);
+        let panel = self
+            .term_images
+            .prepare(editor, &mut self.screen, &mut self.previous, wiped);
         self.screen
             .emit(self.valid.then_some(&self.previous), &mut self.out);
         if let Some((old, new)) = swap {
@@ -749,6 +760,7 @@ impl Renderer {
             !self.valid,
             &mut self.out,
         );
+        self.term_images.draw(editor, panel, wiped, &mut self.out);
         // Reports already queued before the DECRQM reply still have the old
         // units. Only Caps::receive changes the coordinate decoder.
         let edit = editor.editing_picture()

@@ -1,5 +1,6 @@
 //! Standalone incremental terminal emulator. Child bytes become cells and
 //! typed events. No child-supplied escape sequence is relayed to the host.
+pub mod graphics;
 mod keys;
 mod line;
 mod parse;
@@ -203,6 +204,7 @@ pub struct Vt {
     events: Vec<Event>,
     pub cell_size: Option<(usize, usize)>,
     graphics: bool,
+    pictures: graphics::Store,
     cursor_color: Option<[u8; 3]>,
     pointer: String,
     pub foreground: u32,
@@ -232,6 +234,7 @@ impl Vt {
             events: vec![],
             cell_size: None,
             graphics: false,
+            pictures: graphics::Store::default(),
             cursor_color: None,
             pointer: String::new(),
             foreground: 0xffffff,
@@ -241,6 +244,9 @@ impl Vt {
     /// Only advertise pictures when the outer display can paint them.
     pub fn set_host(&mut self, cell: Option<(usize, usize)>, graphics: bool) {
         self.cell_size = cell.filter(|&(w, h)| (1..=128).contains(&w) && (1..=256).contains(&h));
+        if self.graphics && !graphics {
+            self.pictures.reset();
+        }
         self.graphics = graphics;
     }
     fn graphics_cell(&self) -> Option<(usize, usize)> {
@@ -282,7 +288,8 @@ impl Vt {
     }
     pub fn set_limit(&mut self, n: usize) {
         self.history.cap = n.min(100000);
-        self.history.trim()
+        self.history.trim();
+        self.pictures.finish(self.first());
     }
     pub fn first(&self) -> usize {
         self.live_top() - self.history_len()
@@ -358,14 +365,26 @@ impl Vt {
         if (h, w) == (self.rows(), self.cols()) {
             return;
         }
+        if let Some(alt) = if self.alternate {
+            Some(&self.grid)
+        } else {
+            self.other.as_ref()
+        } {
+            self.pictures
+                .resize_alt((alt.cursor.y + 1).saturating_sub(h));
+        }
         self.grid
             .resize(h, w, (!self.alternate).then_some(&mut self.history));
         if let Some(g) = self.other.as_mut() {
             g.resize(h, w, self.alternate.then_some(&mut self.history))
         }
+        self.pictures.finish(self.first());
         self.tabs = (0..w).map(|i| i % 8 == 0).collect();
     }
     fn switch(&mut self, alt: bool, clear: bool) {
+        if self.alternate && (!alt || clear) {
+            self.pictures.leave_alt();
+        }
         if clear && self.alternate {
             self.grid.pending = false;
             for row in &mut self.grid.rows {
@@ -397,9 +416,13 @@ impl Vt {
         }
         let n = n.min(end - top);
         let paint = self.grid.cursor.paint.blank();
+        let save_history = up && save && !self.alternate && top == 0 && end == self.rows();
+        if !save_history {
+            self.move_pictures(top, end - top, n, up);
+        }
         let rows = &mut self.grid.rows[top..end];
         if up {
-            if save && !self.alternate && top == 0 {
+            if save_history {
                 for r in &rows[..n] {
                     self.history.push(r)
                 }
@@ -474,6 +497,7 @@ impl Vt {
             return;
         }
         let n = if wide { 2 } else { 1 };
+        self.erase_picture(y, x, if self.modes.insert { w } else { x + n });
         let row = &mut self.grid.rows[y];
         if self.modes.insert {
             row.shift(x, n, true, paint.blank())

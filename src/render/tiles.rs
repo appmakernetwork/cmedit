@@ -383,12 +383,12 @@ impl Tiles {
     }
 }
 pub(super) fn upload(out: &mut String, id: u32, img: &Image) {
-    let _ = write!(
-        out,
-        "\x1b_Ga=t,f=32,q=2,i={id},s={},v={},",
-        img.width, img.height
-    );
-    let mut chunks = img.pixels.as_flattened().chunks(3072).peekable();
+    upload_rgba(out, id, img.width, img.height, img.pixels.as_flattened());
+}
+
+pub(super) fn upload_rgba(out: &mut String, id: u32, width: usize, height: usize, pixels: &[u8]) {
+    let _ = write!(out, "\x1b_Ga=t,f=32,q=2,i={id},s={width},v={height},");
+    let mut chunks = pixels.chunks(3072).peekable();
     while let Some(bytes) = chunks.next() {
         out.push_str(if chunks.peek().is_some() {
             "m=1;"

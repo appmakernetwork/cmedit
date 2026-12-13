@@ -77,7 +77,7 @@ pty-folders: all
 
 pty-terminal: all
 	python3 tools/pty_terminal.py
-	python3 -B tools/pty_term_graphics.py silent hints pixels
+	python3 -B tools/pty_term_graphics.py
 
 pty: all
 	python3 tools/pty_test.py
@@ -185,6 +185,7 @@ parity-extended: parity-width parity parity-csv parity-vt parity-lint parity-lin
 	python3 tools/parity.py 1000 --clipboard
 	python3 tools/csv_parity.py 10000
 	python3 tools/vt_parity.py 10000
+	python3 -B tools/vt_graphics.py 5000
 	python3 tools/lint_parity.py 10000
 	python3 tools/link_parity.py 10000
 	python3 -B tools/width_parity.py 10000
@@ -200,6 +201,7 @@ parity-width:
 parity-vt: oracle
 	$(CARGO) build --release --example vt_trace
 	python3 tools/vt_parity.py
+	python3 -B tools/vt_graphics.py
 
 .PHONY: parity-lint
 parity-lint: oracle

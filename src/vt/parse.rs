@@ -14,12 +14,12 @@ enum State {
     Csi,
     IgnoreCsi,
     String(u8),
-    StringEscape(u8),
 }
 #[derive(Default)]
 pub(super) struct Parser {
     state: State,
     params: Vec<u8>,
+    c2: bool,
     utf: [u8; 4],
     used: usize,
     need: usize,
@@ -52,6 +52,7 @@ impl Vt {
         for &b in bytes {
             self.byte(b)
         }
+        self.pictures.finish(self.first());
         std::mem::take(&mut self.events)
     }
     fn event(&mut self, event: Event) {
@@ -59,7 +60,7 @@ impl Vt {
             self.events.push(event)
         }
     }
-    fn reply(&mut self, answer: impl Into<Vec<u8>>) {
+    pub(super) fn reply(&mut self, answer: impl Into<Vec<u8>>) {
         self.event(Event::Reply(answer.into()))
     }
     fn byte(&mut self, b: u8) {
@@ -89,9 +90,13 @@ impl Vt {
                             p.params.clear();
                             p.state = Csi
                         }
-                        '\u{9d}' => {
+                        '\u{9d}' | '\u{90}' | '\u{9f}' => {
                             p.params.clear();
-                            p.state = String(b']')
+                            p.state = String(match ch {
+                                '\u{9d}' => b']',
+                                '\u{90}' => b'P',
+                                _ => b'_',
+                            });
                         }
                         '\u{84}' => self.index(true),
                         '\u{85}' => {
@@ -111,38 +116,67 @@ impl Vt {
         let p = &mut self.parser;
         if b == 24 || b == 26 {
             p.state = Ground;
+            p.c2 = false;
             p.params.clear();
+            if p.params.capacity() > 65536 {
+                p.params = Vec::new();
+            }
             self.last = None;
             return;
         }
-        match p.state {
-            String(kind) | StringEscape(kind) => {
-                if (b == 7 && kind == b']') || b == b'\\' && p.state == StringEscape(kind) {
-                    p.state = Ground;
-                    if matches!(kind, b']' | b'P') {
-                        let mut s = std::mem::take(&mut p.params);
-                        if kind == b']' {
-                            self.osc(&std::string::String::from_utf8_lossy(&s), b == 7);
-                        } else if let Some(query) = s.strip_prefix(b"$q") {
-                            self.status_string(query);
-                        }
-                        s.clear();
-                        self.parser.params = s;
-                    }
-                } else if b == 27 {
-                    p.state = StringEscape(kind)
-                } else if p.state == StringEscape(kind) {
-                    p.params.clear();
-                    p.state = Escape;
-                    self.byte(b)
-                } else if (kind == b']' && p.params.len() < 16384)
-                    || (kind == b'P' && p.params.len() < 16)
-                {
-                    p.params.push(b)
+        if let String(kind) = p.state {
+            // ST may be ESC \ or the UTF-8 form of C1 ST, even across a
+            // read boundary. Only OSC also ends at BEL. A fresh escape
+            // finishes the string and starts the next command.
+            let st = p.c2 && b == 0x9c;
+            p.c2 = b == 0xc2;
+            if (kind == b']' && b == 7) || b == 27 || st {
+                p.state = if b == 27 { Escape } else { Ground };
+                let mut s = std::mem::take(&mut p.params);
+                if st && s.last() == Some(&0xc2) {
+                    s.pop();
                 }
-                return;
+                match kind {
+                    b']' => self.osc(&std::string::String::from_utf8_lossy(&s), b == 7),
+                    b'P' => {
+                        if let Some(query) = s.strip_prefix(b"$q") {
+                            self.status_string(query)
+                        } else {
+                            self.sixel(&s)
+                        }
+                    }
+                    b'_' => self.kitty(&s),
+                    _ => {}
+                }
+                if s.capacity() <= 65536 {
+                    s.clear();
+                    self.parser.params = s;
+                }
+            } else if kind == b']' {
+                if p.params.len() < 16384 {
+                    p.params.push(b);
+                }
+            } else if matches!(kind, b'P' | b'_') {
+                let limit = if self.graphics && self.cell_size.is_some() {
+                    super::graphics::STRING_LIMIT
+                } else if kind == b'P' {
+                    16
+                } else {
+                    0
+                };
+                if p.params.len() >= limit {
+                    // Ignore the entire overlong packet through ST. In
+                    // particular, never interpret the first 32 MiB alone.
+                    p.params = Vec::new();
+                    p.state = String(0);
+                    if kind == b'_' {
+                        self.pictures.abort_upload();
+                    }
+                } else {
+                    p.params.push(b);
+                }
             }
-            _ => {}
+            return;
         }
         if b == 27 {
             p.state = Escape;
@@ -212,6 +246,8 @@ impl Vt {
                         let mut fresh = Self::new(self.rows(), self.cols(), self.history.cap);
                         fresh.title = std::mem::take(&mut self.title);
                         fresh.events = std::mem::take(&mut self.events);
+                        self.pictures.reset();
+                        fresh.pictures = std::mem::take(&mut self.pictures);
                         fresh.set_host(self.cell_size, self.graphics);
                         fresh.foreground = self.foreground;
                         fresh.background = self.background;

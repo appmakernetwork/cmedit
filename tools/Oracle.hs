@@ -15,11 +15,14 @@ import qualified Cmedit.Lint as L
 import qualified Cmedit.Link as Link
 import qualified Cmedit.TermCouple as K
 import qualified Cmedit.VtScreen as V
+import qualified Cmedit.VtImage as G
+import qualified Data.IntSet as IS
+import Data.Bits (xor)
 import qualified Cmedit.TermTypes as M
 import Data.Foldable (toList)
 import System.Environment (getArgs)
 import Data.List (intercalate)
-import Data.Word (Word8)
+import Data.Word (Word8, Word64)
 
 parse :: [Word8] -> IO Key
 parse bytes = do
@@ -56,7 +59,8 @@ main = do
     ["csv"] -> mapM_ (putStrLn . csv) (lines input)
     ["links"] -> mapM_ (putStrLn . linkRecords) (lines input)
     ["lint"] -> mapM_ (putStrLn . lint) (lines input)
-    ["vt"] -> mapM_ (putStrLn . terminal) (lines input)
+    ["vt"] -> mapM_ (putStrLn . terminal False) (lines input)
+    ["vtgfx"] -> mapM_ (putStrLn . terminal True) (lines input)
     _ -> void (foldM step initial (lines input))
 
 -- All fields and dimensions, including ragged records. LF, CR and CRLF are
@@ -72,10 +76,12 @@ csv wire = case map (chr . read) (words wire) of
     in intercalate "," (map show (C.columnWidths view)) ++ "|" ++
        intercalate "|" (zipWith row [0..] (toList (C.csvRows view)))
 
-terminal :: String -> String
-terminal wire = case map read (words wire) of
+terminal :: Bool -> String -> String
+terminal pictures wire = case map read (words wire) of
   r:c:bytes ->
-    let (v,events)=V.feed (BS.pack (map fromIntegral bytes)) (V.newVtScreen 100 r c)
+    let base = V.newVtScreen 100 r c
+        start = if pictures then V.vtSetHost (M.VtHost (Just (8,16)) True) base else base
+        (v,events)=V.feed (BS.pack (map fromIntegral bytes)) start
         (y,x) = maybe (-1,-1) id (V.vtCursor v)
         m=V.vtModes v
         state=[y,x,V.vtScrollbackLen v,V.vtFirstAbs v,fromEnum (V.vtAltActive v),
@@ -84,7 +90,19 @@ terminal wire = case map read (words wire) of
         output = T.intercalate "\n" (V.vtScreenText v)
         replies = BS.unpack (BS.concat [ b | M.VtReply b <- events ])
     in unwords (map show state) ++ "|" ++ intercalate "," (map (show . ord) (T.unpack output)) ++ "|" ++ intercalate "," (map show replies)
+       ++ if pictures then concatMap (visible v (r,c)) [0,5,100] else ""
   _ -> ""
+  where
+    visible v grid back = "|" ++ intercalate ";" [ describe row p im
+        | (row,p) <- G.drawnPlaces grid (V.vtViewPlaces v back), Just im <- [V.vtImage v (G.vpImg p)] ]
+    describe row p im =
+      let (sx,sy,w,h) = G.vpSrc p
+          (ox,oy) = G.vpOff p
+          (t,b) = G.halfBlockAt im p 0 0
+          fields = [row,G.vpCol p,G.vpCols p,G.vpRows p,G.vpPid p,G.vpZ p,fromEnum (G.vpSixel p),
+                    IS.size (G.vpErased p),sx,sy,w,h,ox,oy,G.viKid im,G.viNum im,G.viW im,G.viH im,t,b]
+          hash = BS.foldl' (\a n -> (a `xor` fromIntegral n) * 1099511628211) (14695981039346656037 :: Word64) (G.viRGBA im)
+      in intercalate "," (map show fields ++ [show hash])
 
 lint :: String -> String
 lint wire = case map read (words wire) of

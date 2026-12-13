@@ -30,12 +30,8 @@ impl Editor {
     pub(super) fn layout_terminal(&mut self) {
         if self.terminal.visible {
             let h = self.terminal.rows(self.rows, self.config.terminal_height);
-            self.terminal.resize(
-                h,
-                self.cols,
-                self.caps.cell_size(),
-                self.config.terminal_scrollback,
-            );
+            self.terminal
+                .resize(h, self.cols, self.caps, self.config.terminal_scrollback);
         }
         self.ensure_visible()
     }
@@ -196,12 +192,11 @@ impl Editor {
                     return vec![];
                 }
                 p.visible = true;
-                let mut vt = Vt::new(
+                let vt = Vt::new(
                     p.rows(self.rows, self.config.terminal_height) - 1,
                     self.cols - 1,
                     self.config.terminal_scrollback,
                 );
-                vt.cell_size = self.caps.cell_size();
                 let cwd = p
                     .tab()
                     .map(|t| t.cwd.clone())

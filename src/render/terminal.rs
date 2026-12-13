@@ -17,7 +17,7 @@ pub(super) fn visible_grid(e: &Editor) -> Option<(&crate::terminal::Tab, usize, 
         || e.explorer.modal.is_some()
         || e.completion.is_some()
         || e.panel.visible
-        || e.cols < 2
+        || e.cols < 8
     {
         return None;
     }
@@ -132,6 +132,9 @@ pub(super) fn draw(e: &Editor, l: Layout, s: &mut Screen) {
             };
             s.put(screen_y, l.cols - 1, ' ', style)
         }
+    }
+    if visible_grid(e).is_none() || e.caps.pixels().is_none() {
+        super::term_images::blocks(t, (gutter, y + 1), s);
     }
     if p.focused {
         s.shape = Some(v.shape.min(6));

@@ -212,32 +212,47 @@ impl Vt {
                     1 => (0, x + 1),
                     _ => (0, w),
                 };
+                self.erase_picture(y, lo, hi);
                 self.grid.rows[y].erase(lo, hi, blank);
             }
-            (0, b'J') if a == 3 => self.history.clear(),
+            (0, b'J') if a == 3 => {
+                self.history.clear();
+                self.clear_pictures(true);
+            }
             (0, b'J') if a <= 2 => {
                 self.grid.pending = false;
                 let (start, end) = match a {
                     0 => {
+                        self.erase_picture(y, x, w);
                         self.grid.rows[y].erase(x, w, blank);
                         (y + 1, h)
                     }
                     1 => {
+                        self.erase_picture(y, 0, x + 1);
                         self.grid.rows[y].erase(0, x + 1, blank);
                         (0, y)
                     }
                     _ => (0, h),
                 };
+                if a == 2 {
+                    self.clear_pictures(false);
+                } else {
+                    for row in start..end {
+                        self.erase_picture(row, 0, w);
+                    }
+                }
                 for row in &mut self.grid.rows[start..end] {
                     row.clear(blank)
                 }
             }
             (0, b'X') => {
                 self.grid.pending = false;
+                self.erase_picture(y, x, (x + n).min(w));
                 self.grid.rows[y].erase(x, (x + n).min(w), blank)
             }
             (0, b'@' | b'P') => {
                 self.grid.pending = false;
+                self.erase_picture(y, x, w);
                 self.grid.rows[y].shift(x, n, b == b'@', blank)
             }
             (0, b'L' | b'M') if (self.grid.top..=self.grid.bottom).contains(&y) => {

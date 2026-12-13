@@ -218,3 +218,82 @@ fn child_hints_follow_pointer_and_keyboard_focus_independently() {
     assert!(r.frame(&e).contains("]12;rgb:7a/a2/f7"));
     assert!(!r.frame(&e).contains("]12;"));
 }
+
+#[test]
+fn child_images_are_namespaced_cached_clipped_and_unplaced() {
+    let mut e = editor();
+    for s in ["[6;16;8t", "_Gi=31;OK"] {
+        e.update(Key::Reply(s.into()));
+    }
+    let mut r = render::Renderer::default();
+    let bytes = b"\x1b_Ga=T,i=31,s=1,v=1,c=70,r=12,C=1,z=-3;/wAA/w==\x1b\\";
+    e.terminal.tab_mut().unwrap().feed(bytes);
+    let out = r.frame(&e);
+    assert!(out.contains("a=t,f=32,q=2,i=2800000000,s=1,v=1,m=0;/wAA/w=="));
+    assert!(out.contains("a=p,q=2,C=1,i=2800000000,p=1,x=0,y=0,w=1,h=1,z=-3,c=70,r=7"));
+    assert!(!out.contains("i=31,"));
+    assert!(!r.frame(&e).contains("\x1b_G"));
+    e.update(Key::Function(10, Mods::default()));
+    let out = r.frame(&e);
+    assert!(out.contains("a=d,d=i,q=2,i=2800000000,p=1") && out.contains('▀'));
+    e.update(Key::Esc);
+    let out = r.frame(&e);
+    assert!(out.contains("a=p,q=2,C=1,i=2800000000") && !out.contains("a=t,"));
+    e.update(NEW);
+    e.terminal.tab_mut().unwrap().feed(bytes);
+    let out = r.frame(&e);
+    assert!(out.contains("a=t,f=32,q=2,i=2800000001") && out.contains("d=i,q=2,i=2800000000"));
+    e.terminal.tab_mut().unwrap().feed(b"\x1bc");
+    e.terminal.tab_mut().unwrap().feed(bytes);
+    let out = r.frame(&e);
+    assert!(out.contains("d=I,q=2,i=2800000001") && out.contains("a=t,f=32,q=2,i=2800000002"));
+    action(&mut e, Action::Close);
+    let out = r.frame(&e);
+    assert!(out.contains("d=I,q=2,i=2800000002") && !out.contains("a=t,"));
+    assert!(!r.teardown().is_empty());
+    e.terminal.tab_mut().unwrap().feed(b"\x1b_Ga=d,d=A\x1b\\");
+    assert!(r.frame(&e).contains("d=I,q=2,i=2800000000"));
+    assert!(r.teardown().is_empty());
+}
+
+#[test]
+fn sixel_overlay_compares_its_underlay_and_damages_only_the_old_rectangle() {
+    let mut e = editor();
+    for s in ["[6;16;8t", "[?62;4;22c"] {
+        e.update(Key::Reply(s.into()));
+    }
+    let mut r = render::Renderer::default();
+    e.terminal
+        .tab_mut()
+        .unwrap()
+        .feed(b"abc\x1b[H\x1b_Ga=T,i=7,s=1,v=1,c=3,r=1,C=1;/wAA/w==\x1b\\");
+    let out = r.frame(&e);
+    assert!(out.contains("\x1bP0;1;0q\"1;1;24;16") && !out.contains("\x1b_G"));
+    assert!(!r.frame(&e).contains("\x1bP"));
+    e.terminal.tab_mut().unwrap().feed(b"\x1b[2;1Htext outside");
+    assert!(!r.frame(&e).contains("\x1bP"));
+    e.terminal.tab_mut().unwrap().feed(b"\x1b[Hxyz");
+    assert!(r.frame(&e).contains("\x1bP"));
+    e.terminal.tab_mut().unwrap().feed(b"\x1b_Ga=d,d=A\x1b\\");
+    let out = r.frame(&e);
+    assert!(out.contains("xyz") && !out.contains("\x1b[2J") && !out.contains("\x1bP"));
+    assert!(!r.frame(&e).contains("xyz"));
+}
+
+#[test]
+fn silent_and_native_displays_do_not_advertise_child_graphics() {
+    for native in [false, true] {
+        let mut e = editor();
+        if native {
+            e.caps = cmedit_rs::caps::Caps::window((8, 16));
+        }
+        e.resize(30, 100);
+        let t = e.terminal.tab_mut().unwrap();
+        let events = t.feed(b"\x1b[c\x1b_Ga=T,s=1,v=1,i=5;/wAA/w==\x1b\\\x1bPq~\x1b\\");
+        assert_eq!(
+            events,
+            [cmedit_rs::vt::Event::Reply(b"\x1b[?62;22c".to_vec())]
+        );
+        assert!(t.vt.pictures(0).is_empty());
+    }
+}
