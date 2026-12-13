@@ -339,9 +339,10 @@ impl Editor {
             self.hint_hover = false
         }
         if let Key::Reply(reply) = &key {
+            let old = self.caps.pixels();
             self.caps.receive(reply);
             self.auto_pages();
-            if self.terminal.visible {
+            if self.terminal.visible || old != self.caps.pixels() {
                 self.layout_terminal()
             }
         }

@@ -879,7 +879,16 @@ pub fn run_display(
             blink = std::time::Instant::now();
             repaint = true
         }
-        repaint |= display.resize(&mut e);
+        if display.resize(&mut e) {
+            // Terminal font zoom can change both the grid and the cell
+            // metrics. Some PTYs only propagate rows and columns. Ask for
+            // a fresh measurement without blocking the fallback frame.
+            if !native && e.caps.pixels().is_some() {
+                output.write_all(b"\x1b[16t")?;
+                display.invalidate();
+            }
+            repaint = true;
+        }
         repaint |= animation.tick(&mut e);
     }
     jobs.transfer.shutdown(&mut output);

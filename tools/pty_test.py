@@ -922,6 +922,36 @@ else:
         self.assertIn(b"\x1b[3T",s.received[mark:])
         self.exit()
 
+    def test_pixel_geometry_after_terminal_font_zoom(self):
+        """Font zoom can change the cell, the grid, or both, with no focus-in."""
+        s = self.start("--text-render=kitty", rows=24, cols=80)
+
+        def sized(mark, cols, w, h):
+            bar = rb'\x1b_Ga=t,f=32,q=2,i=235\d+,s=%d,v=%d,' % (cols * w, h)
+            self.assertTrue(s.until(lambda: re.search(bar, s.received[mark:]), 5))
+
+        def resize(rows, cols, w, h):
+            s.pump(.08)
+            mark = len(s.received)
+            s.screen = Screen(rows, cols)
+            fcntl.ioctl(s.fd, termios.TIOCSWINSZ,
+                        struct.pack("HHHH", rows, cols, cols * w, rows * h))
+            self.assertTrue(s.until(lambda: b'\x1b[16t' in s.received[mark:], 5))
+            return mark
+
+        self.send(b'\x1b_Gi=31;OK\x1b\\\x1b[6;16;8t')
+        sized(0, 80, 8, 16)
+        # Same number of cells, different ioctl pixel geometry.
+        mark = resize(24, 80, 10, 22)
+        sized(mark, 80, 10, 22)
+        # No ioctl pixels, like a nested PTY. The new reply must win.
+        mark = resize(23, 79, 0, 0)
+        self.send(b'\x1b[6;23;10t')
+        sized(mark, 79, 10, 23)
+        s.pump(.15)
+        self.assertEqual(s.received[mark:].count(b'\x1b[16t'), 1)
+        self.exit()
+
     def test_resize_wrap_and_scroll(self):
         self.file.write_text("".join(f"row {n:02} "+("x"*80)+"\n" for n in range(80)))
         s=self.start(self.file)

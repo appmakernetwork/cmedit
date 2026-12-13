@@ -108,7 +108,14 @@ impl Caps {
         self.transfer && cfg!(unix)
     }
     pub(crate) fn set_fallback_cell(&mut self, (w, h): (usize, usize)) {
-        self.fallback_cell = ((1..=128).contains(&w) && (1..=256).contains(&h)).then_some((w, h));
+        let next = ((1..=128).contains(&w) && (1..=256).contains(&h)).then_some((w, h));
+        // A font or DPI change can leave the grid dimensions untouched.
+        // A previous CSI 16t answer is stale once the ioctl metrics move.
+        // Ignore zero sizes reported by multiplexers and transient resizes.
+        if next.is_some() && self.fallback_cell != next {
+            self.cell = None;
+            self.fallback_cell = next;
+        }
     }
     pub fn cell_size(self) -> Option<(usize, usize)> {
         self.cell.or(self.fallback_cell)
