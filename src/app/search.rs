@@ -59,6 +59,7 @@ pub(super) fn load_for_search(path: &Path) -> Option<(Buffer, Version)> {
                 | "gif"
                 | "bmp"
                 | "webp"
+                | "jxl"
                 | "zip"
                 | "pdf"
                 | "xlsx"

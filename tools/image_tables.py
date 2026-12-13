@@ -14,7 +14,7 @@ with out.open("w") as f:
     for name, label, kind in [
         ("vpCoeffProbs", "COEFF", "u8"), ("vpCoeffUpdate", "UPDATE", "u8"),
         ("vpBModeProbs", "BMODE", "u8"), ("vpDcQ", "DC", "i32"),
-        ("vpAcQ", "AC", "i32"), ("vlDistMap", "DIST", "u8"),
+        ("vpAcQ", "AC", "i32"),
     ]:
         raw = src.split("\n" + name + " = U.listArray (0,")[1]
         size = 1 + int(raw.split(")")[0])

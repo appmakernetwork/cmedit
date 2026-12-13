@@ -1,9 +1,9 @@
 //! VP8L, including the headerless stream in compressed ALPH chunks.
+use super::super::prefix::distance;
 use super::super::{
     Image, Pixel, Result,
     prefix::{Bits, Prefix},
 };
-use super::tables::DIST;
 
 const ORDER: [usize; 19] = [
     17, 18, 0, 1, 2, 3, 4, 5, 16, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
@@ -74,14 +74,6 @@ fn value(input: &mut Bits<'_>, code: usize) -> Result<usize> {
     }
     let bits = (code - 2) / 2;
     Ok(((2 + (code & 1)) << bits) + input.get(bits)? + 1)
-}
-
-fn distance(w: usize, d: usize) -> usize {
-    if d > 120 {
-        return d - 120;
-    }
-    let p = DIST[d - 1] as usize;
-    ((p >> 4) * w + 8).saturating_sub(p & 15).max(1)
 }
 
 struct Tiles {

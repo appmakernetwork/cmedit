@@ -167,6 +167,28 @@ impl Prefix {
         Err("Invalid prefix code")
     }
 }
+// VP8L and JPEG XL use the same 120 short distances. Each entry packs
+// the row offset above the pixel and 8 minus the column offset.
+#[rustfmt::skip]
+const DIST: [u8; 120] = [
+     24,   7,  23,  25,  40,   6,  39,  41,  22,  26,  38,  42,  56,   5,  55,  57,
+     21,  27,  54,  58,  37,  43,  72,   4,  71,  73,  20,  28,  53,  59,  70,  74,
+     36,  44,  88,  69,  75,  52,  60,   3,  87,  89,  19,  29,  86,  90,  35,  45,
+     68,  76,  85,  91,  51,  61, 104,   2, 103, 105,  18,  30, 102, 106,  34,  46,
+     84,  92,  67,  77, 101, 107,  50,  62, 120,   1, 119, 121,  83,  93,  17,  31,
+    100, 108,  66,  78, 118, 122,  33,  47, 117, 123,  49,  63,  99, 109,  82,  94,
+      0, 116, 124,  65,  79,  16,  32,  98, 110,  48, 115, 125,  81,  95,  64, 114,
+    126,  97, 111,  80, 113, 127,  96, 112,
+];
+
+pub(super) fn distance(w: usize, d: usize) -> usize {
+    if d > 120 {
+        return d - 120;
+    }
+    let p = DIST[d - 1] as usize;
+    ((p >> 4) * w + 8).saturating_sub(p & 15).max(1)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

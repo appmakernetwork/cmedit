@@ -133,3 +133,72 @@ fn webp_truncation_and_bit_flips_are_bounded() {
         }
     }
 }
+
+const JXL_RGBA: &[u8] = include_bytes!("fixtures/images/JxlLossless.jxl");
+const JXL_DCT: &[u8] = include_bytes!("fixtures/images/JxlLossy.jxl");
+
+#[test]
+fn jpeg_xl_reference_lossless_and_multipart() {
+    let mut pixels = Vec::new();
+    for y in 0..4 {
+        for x in 0..4 {
+            pixels.push([x * 60, y * 60, x * y * 17, 255 - (x + y) * 20])
+        }
+    }
+    assert!(recognized(JXL_RGBA) && recognized(JXL_DCT));
+    let img = read(JXL_RGBA).unwrap();
+    assert_eq!((img.width, img.height, img.kind), (4, 4, "JPEG XL"));
+    assert_eq!(img.pixels, pixels);
+    let start = JXL_RGBA.windows(4).position(|p| p == b"jxlc").unwrap();
+    let raw = &JXL_RGBA[start + 4..];
+    assert_eq!(read(raw).unwrap().pixels, pixels);
+    let mut split = JXL_RGBA[..start - 4].to_vec();
+    for (seq, bytes) in [(0u32, &raw[..18]), (0x80000001, &raw[18..])] {
+        split.extend_from_slice(&((bytes.len() + 12) as u32).to_be_bytes());
+        split.extend_from_slice(b"jxlp");
+        split.extend_from_slice(&seq.to_be_bytes());
+        split.extend_from_slice(bytes);
+        if seq == 0 {
+            assert!(read(&split).is_err())
+        }
+    }
+    assert_eq!(read(&split).unwrap().pixels, pixels);
+    split[start + 7] = 4;
+    assert!(read(&split).is_err());
+}
+
+#[test]
+fn jpeg_xl_reversible_colour_two_preserves_blue() {
+    // cjxl -d 0 -C 2 --modular_palette_colors=0 on this 11x9 RGB ramp.
+    let data = include_bytes!("fixtures/images/rct2.jxl");
+    let img = read(data).unwrap();
+    assert_eq!((img.width, img.height), (11, 9));
+    for y in 0..9 {
+        for x in 0..11 {
+            assert_eq!(
+                img.pixels[y * 11 + x],
+                [(x * 21) as u8, (y * 29) as u8, (x * 33 + y * 19) as u8, 255]
+            )
+        }
+    }
+}
+#[test]
+fn jpeg_xl_truncation_and_mutations_do_not_panic() {
+    assert!(read(&JXL_DCT[..60]).is_err());
+    for data in [
+        JXL_RGBA,
+        JXL_DCT,
+        include_bytes!("fixtures/images/rct2.jxl"),
+    ] {
+        for i in 0..data.len() {
+            let _ = read(&data[..i]);
+            for mask in [1, 128] {
+                let mut copy = data.to_vec();
+                copy[i] ^= mask;
+                if let Ok(image) = read(&copy) {
+                    assert_eq!(image.width * image.height, image.pixels.len())
+                }
+            }
+        }
+    }
+}

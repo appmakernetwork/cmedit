@@ -58,7 +58,10 @@ fn manifest(name: &str, source: &str) -> Result<Package> {
                 if t.attr("media-type")
                     .is_some_and(|s| s.starts_with("image/"))
                     || lower.rsplit_once('.').is_some_and(|(_, s)| {
-                        matches!(s, "png" | "jpg" | "jpeg" | "gif" | "svg" | "webp" | "bmp")
+                        matches!(
+                            s,
+                            "png" | "jpg" | "jpeg" | "gif" | "svg" | "webp" | "jxl" | "bmp"
+                        )
                     })
                 {
                     let preferred = t

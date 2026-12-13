@@ -3,6 +3,7 @@
 use crate::document::Place;
 mod gif;
 mod jpeg;
+mod jxl;
 pub(crate) use jpeg::samples as jpeg_samples;
 mod png;
 pub(crate) use png::unfilter;
@@ -144,7 +145,7 @@ pub fn recognized(bytes: &[u8]) -> bool {
 /// A tiny payload can describe millions of pixels. Start these readers on
 /// the loader even when the compressed file falls below its normal cutoff.
 pub(crate) fn expensive(bytes: &[u8]) -> bool {
-    webp::sniff(bytes)
+    webp::sniff(bytes) || jxl::sniff(bytes)
 }
 
 pub fn read(bytes: &[u8]) -> Result<Image> {
@@ -159,6 +160,8 @@ pub(crate) fn read_with(bytes: &[u8], stop: &dyn Fn() -> bool) -> Result<Image> 
     }
     if webp::sniff(bytes) {
         webp::read(bytes, stop)
+    } else if jxl::sniff(bytes) {
+        jxl::read(bytes, stop)
     } else if bytes.starts_with(&[255, 216, 255]) {
         jpeg::read(bytes)
     } else if bytes.starts_with(png::MAGIC) {
