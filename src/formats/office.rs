@@ -174,33 +174,13 @@ fn markup(text: &str, odt: bool) -> Result<Section> {
     Ok(output.finish("Document"))
 }
 
+mod cover;
+pub(crate) use cover::embedded_picture;
+
 fn epub<R: Read + Seek>(zip: &mut Archive<R>) -> Result<Reader> {
-    let container = zip.text("META-INF/container.xml")?;
-    let package = xml::parse(&container)
-        .find_map(|ev| match ev {
-            Start(t) if t.name == "rootfile" => t.attr("full-path").map(Cow::into_owned),
-            _ => None,
-        })
-        .ok_or("EPUB root package missing")?;
-    let source = zip.text(&package)?;
-    let mut manifest = HashMap::new();
-    let mut spine = vec![];
-    for ev in xml::parse(&source) {
-        if let Start(t) = ev {
-            if t.name == "item"
-                && manifest.len() < 16384
-                && let (Some(id), Some(href)) = (t.attr("id"), t.attr("href"))
-                && let Some(path) = resolve(&package, &href)
-            {
-                manifest.insert(id.into_owned(), path);
-            } else if t.name == "itemref"
-                && spine.len() < 512
-                && let Some(id) = t.attr("idref")
-            {
-                spine.push(id.into_owned())
-            }
-        }
-    }
+    let cover::Package {
+        manifest, spine, ..
+    } = cover::package(zip)?;
     let mut parts = vec![];
     let mut bytes = 0;
     for id in spine {

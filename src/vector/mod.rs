@@ -15,6 +15,7 @@ use crate::formats::image::Image;
 pub use filter::{Filter, Op, Primitive, Source};
 pub use geom::{Contour, Matrix, Path, Point, Rect, Verb};
 pub use paint::{Blend, Brush, Gradient, GradientKind, Pixel, Spread};
+pub(crate) use raster::render_limited;
 pub use raster::{Output, render};
 use std::sync::Arc;
 

@@ -146,6 +146,23 @@ impl Book {
     pub fn retained(&self) -> usize {
         self.pages.iter().map(|p| p.cost()).sum()
     }
+    pub(crate) fn preview<R: Read + Seek>(
+        input: R,
+        resolve: &Resolver<'_>,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<Scene> {
+        let mut first = None;
+        let result = Self::waiting("").paginate(input, resolve, stop, |book| {
+            first = Some(book);
+            false
+        });
+        if let Some(book) = first {
+            book.render(0, resolve, stop)
+        } else {
+            result?;
+            Err("No Word document pages")
+        }
+    }
     pub fn open<R: Read + Seek>(
         input: R,
         resolve: &Resolver<'_>,

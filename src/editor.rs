@@ -25,6 +25,7 @@ mod pager;
 mod pages;
 mod picker;
 mod picture;
+mod preview;
 mod problems;
 mod prose;
 mod reader;
@@ -64,7 +65,6 @@ pub enum Effect {
     FileBatch(Vec<crate::browser::Operation>),
     Folder(PathBuf, crate::folder::Visit),
     Inspect(crate::folder::location::Request),
-    Preview(PathBuf),
     FileOp(crate::browser::Operation),
     CloseFolder,
     Recover(usize),
@@ -318,8 +318,9 @@ impl Editor {
             self.hint_hover = m.y + 1 == self.rows
                 && self.menu.is_none()
                 && self.dialog.is_none()
-                && hint_positions(self)
-                    .any(|(x, key, label)| (x..x + key.len() + 1 + label.len()).contains(&m.x));
+                && hint_positions(self).any(|(x, key, label)| {
+                    (x..x + crate::width::cells(key) + 1 + label.len()).contains(&m.x)
+                });
         } else if !matches!(key, Key::Reply(_)) {
             self.hint_hover = false
         }
@@ -391,6 +392,11 @@ impl Editor {
         }
         if self.menu.is_some() {
             return self.menu_key(key);
+        }
+        if self.doc().folder.as_ref().is_some_and(|f| f.look.is_some())
+            && let Some(effects) = self.preview_key(&key)
+        {
+            return effects;
         }
         if self
             .doc()
@@ -770,6 +776,44 @@ pub fn hint_positions(
             ("^Q", "Quit"),
             ("F10", "Menu"),
         ]
+    } else if let Some(f) = e.doc().folder.as_ref() {
+        if let Some(q) = &f.look {
+            [
+                ("Space", "Close"),
+                ("Enter", "Open"),
+                (if f.details { "↑" } else { "←" }, "Previous"),
+                (if f.details { "↓" } else { "→" }, "Next"),
+                if q.pages > 1 {
+                    ("PgUp", "PrevPage")
+                } else {
+                    ("Home", "First")
+                },
+                if q.pages > 1 {
+                    ("PgDn", "NextPage")
+                } else {
+                    ("End", "Last")
+                },
+                ("Esc", "Close"),
+                ("^Q", "Quit"),
+                ("F10", "Menu"),
+            ]
+        } else {
+            [
+                ("Enter", "Open"),
+                ("Space", "QuickLook"),
+                ("F2", "Rename"),
+                ("^L", "Go To"),
+                ("A+S", "Sort"),
+                if f.details {
+                    ("^1", "Icons")
+                } else {
+                    ("^2", "Details")
+                },
+                ("^V", "Paste"),
+                ("^Q", "Quit"),
+                ("F10", "Menu"),
+            ]
+        }
     } else if e.editing_picture() {
         let p = e.doc().picture.as_ref().unwrap();
         [
@@ -847,7 +891,7 @@ pub fn hint_positions(
     };
     hints.into_iter().map(move |(key, s)| {
         let start = x;
-        x += key.len() + s.len() + 3;
+        x += crate::width::cells(key) + s.len() + 3;
         (start, key, s)
     })
 }
@@ -858,7 +902,11 @@ impl Editor {
         if let Some(f) = &d.folder {
             let pos = (f.selected + 1).min(f.entries.len());
             let info = f.facts(self.status.is_empty() && self.cols >= 76);
-            return format!("{info}   {pos}/{}   Folder ", f.entries.len());
+            return format!(
+                "{info}   {pos}/{}   {} ",
+                f.entries.len(),
+                if f.look.is_some() { "FOLDER" } else { "Folder" }
+            );
         }
         if let Some(view) = d.vector.as_ref().filter(|v| v.visible) {
             return view.label_page(self.image_protocol().is_some());

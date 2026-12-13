@@ -1,0 +1,575 @@
+//! Background Quick Look and thumbnail loaders. Decode one file at a time,
+//! and retain only a few results in the current Quick Look session.
+use crate::{
+    editor::Editor,
+    folder::{
+        Entry, Kind,
+        details::size,
+        preview::{self, Preview, Request},
+    },
+    formats::{
+        docx::Book,
+        image::{self, Image, Mode},
+        office,
+        pdf::Pdf,
+        rtf, svg,
+    },
+    jobs::{Cancellation, Worker},
+    picture::{self, Point, font::Font, paint::Canvas},
+    platform::{fonts::resolve, preview_file},
+    syntax::{self, Lang},
+    vector::{self, Rect, Scene},
+};
+use std::{
+    collections::VecDeque,
+    fs,
+    io::{Cursor, Read},
+    path::Path,
+    sync::Arc,
+};
+
+type Result<T> = std::result::Result<T, &'static str>;
+const MIB: usize = 1024 * 1024;
+const SIDE: usize = 96;
+#[derive(Default)]
+pub(super) struct Driver {
+    worker: Worker<Preview>,
+    current: Option<Request>,
+    cache: VecDeque<(Request, Arc<Preview>)>,
+}
+impl Driver {
+    pub fn running(&self) -> bool {
+        self.worker.running()
+    }
+    pub fn tick(&mut self, e: &mut Editor) -> bool {
+        let next = Request::current(e);
+        // Two keys may visit a different file and return to this one in
+        // a single frame, resetting the panel but leaving its key unchanged.
+        if self.current != next || next.is_some() && !self.running() && preview::shown(e).is_none()
+        {
+            self.worker.cancel();
+            if !self.current.zip(next).is_some_and(|(a, b)| {
+                (a.document, a.revision, a.session) == (b.document, b.revision, b.session)
+            }) {
+                self.cache.clear()
+            }
+            self.current = next;
+            let Some(req) = next else { return false };
+            if let Some((_, v)) = self.cache.iter().find(|(k, _)| *k == req) {
+                return req.publish(e, v.clone());
+            }
+            let entry = e.doc().folder.as_ref().unwrap().active().unwrap();
+            let path = entry.path.clone();
+            let kind = entry.kind;
+            self.worker.start(move |stop, send| {
+                let opts = Options {
+                    pixels: req.pixels,
+                    cells: req.cells,
+                    page: req.page,
+                    thumb: false,
+                    stop: &stop,
+                };
+                let answer = opts.load(&path, kind).unwrap_or_else(|why| Preview {
+                    lines: vec![format!("Cannot preview this file: {why}")],
+                    ..Default::default()
+                });
+                if !stop.stopped() {
+                    let _ = send.send(answer);
+                }
+            });
+        }
+        if let Some(req) = next
+            && let Some(value) = self.worker.receive()
+        {
+            let value = Arc::new(value);
+            if req.publish(e, value.clone()) {
+                self.cache.push_front((req, value));
+                let mut bytes = 0;
+                self.cache.truncate(4);
+                self.cache.retain(|(_, v)| {
+                    bytes += v.image.as_ref().map_or(0, |img| 4 * img.pixels.len());
+                    bytes <= 16 * MIB
+                });
+                return true;
+            }
+        }
+        false
+    }
+}
+
+fn extension(path: &Path) -> String {
+    path.extension()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_ascii_lowercase()
+}
+fn word(ext: &str) -> bool {
+    matches!(ext, "docx" | "docm" | "dotx" | "dotm")
+}
+fn package(ext: &str) -> bool {
+    matches!(
+        ext,
+        "epub"
+            | "odt"
+            | "ott"
+            | "ods"
+            | "ots"
+            | "odp"
+            | "otp"
+            | "odg"
+            | "otg"
+            | "pptx"
+            | "ppsx"
+            | "potx"
+            | "xlsx"
+            | "xlsm"
+    )
+}
+pub(super) fn eligible(file: &Entry) -> bool {
+    if file.dir() {
+        return false;
+    }
+    let ext = extension(&file.path);
+    if file.kind == Kind::Image {
+        return file.bytes <= 8 * MIB as u64;
+    }
+    if file.kind == Kind::Pdf || word(&ext) || package(&ext) {
+        return file.bytes <= 32 * MIB as u64;
+    }
+    matches!(
+        ext.as_str(),
+        "md" | "txt" | "markdown" | "rst" | "log" | "text" | "adoc"
+    ) || matches!(
+        file.name.to_ascii_lowercase().as_str(),
+        "license" | "readme" | "changelog" | "copying" | "authors"
+    )
+}
+
+fn blank(width: usize, height: usize) -> Image {
+    Image {
+        width,
+        height,
+        mode: Mode::Auto,
+        kind: "Thumbnail",
+        pixels: vec![[0; 4]; width * height],
+        x: 0,
+        y: 0,
+        zoom: 0,
+    }
+}
+fn mini_page(lines: &[String]) -> Result<Image> {
+    if !lines.iter().take(20).any(|t| !t.trim().is_empty()) {
+        return Err("Blank text");
+    }
+    let mut img = blank(72, SIDE);
+    img.pixels.fill([255; 4]);
+    let mut canvas = Canvas::new(&mut img);
+    let font = Font::face(false, false);
+    for (i, t) in lines.iter().take(20).enumerate() {
+        let mut x = 4.;
+        for c in t.replace('\t', "    ").chars().take(80) {
+            if x >= 66. {
+                break;
+            }
+            font.glyph(
+                &mut canvas,
+                Point::new(x, 8. + i as f32 * 4.3),
+                c,
+                3.8,
+                false,
+                [36, 45, 60, 255],
+            );
+            x += font.advance(None, c, 3.8, false).1;
+        }
+    }
+    Ok(img)
+}
+pub(super) fn thumbnail(path: &Path, stop: &Cancellation) -> Option<Image> {
+    let opts = Options {
+        pixels: (SIDE, SIDE),
+        cells: (80, 20),
+        page: 0,
+        thumb: true,
+        stop,
+    };
+    let data = opts.load(path, Kind::of(path, false)).ok()?;
+    let img = data.image?;
+    if img.width > SIDE || img.height > SIDE {
+        return None;
+    }
+    let mut square = blank(SIDE, SIDE);
+    for (y, row) in img.pixels.chunks_exact(img.width).enumerate() {
+        let start = (y + (SIDE - img.height) / 2) * SIDE + (SIDE - img.width) / 2;
+        square.pixels[start..start + img.width].copy_from_slice(row)
+    }
+    Some(square)
+}
+struct Options<'a> {
+    pixels: (usize, usize),
+    cells: (usize, usize),
+    page: usize,
+    thumb: bool,
+    stop: &'a Cancellation,
+}
+impl Options<'_> {
+    fn fit(&self, w: f32, h: f32) -> (usize, usize) {
+        let scale = (self.pixels.0 as f32 / w).min(self.pixels.1 as f32 / h);
+        (
+            ((w * scale) as usize).clamp(1, self.pixels.0),
+            ((h * scale) as usize).clamp(1, self.pixels.1),
+        )
+    }
+    fn scene(&self, scene: &Scene, paper: bool) -> Result<Image> {
+        let (w, h) = self.fit(scene.width, scene.height);
+        let matrix = scene
+            .view_box()
+            .fit(Rect::new(0., 0., w as f32, h as f32), "");
+        let r = vector::render_limited(
+            scene,
+            w,
+            h,
+            matrix,
+            if paper { [255; 4] } else { [0; 4] },
+            &|| self.stop.stopped(),
+            if self.thumb { 25_000_000 } else { 100_000_000 },
+        )?;
+        if r.exhausted {
+            return Err("This page is too complex for a preview");
+        }
+        Ok(r.image)
+    }
+    fn picture(&self, path: &Path, data: &[u8]) -> Result<Preview> {
+        if !image::recognized(data)
+            && (svg::is_path(path)
+                || std::str::from_utf8(&data[..data.len().min(1024)]).is_ok_and(svg::sniff))
+        {
+            let source = svg::decode(data)?;
+            let scene =
+                svg::parse_with_fonts(&source, &|_| None, &resolve, &|| self.stop.stopped())?;
+            return Ok(Preview::picture(
+                self.scene(&scene, false)?,
+                format!("SVG · {:.0} × {:.0}", scene.width, scene.height),
+            ));
+        }
+        let img = image::read(data)?;
+        let facts = format!("{} · {} × {}", img.kind, img.width, img.height);
+        let (w, h) = self.fit(img.width as f32, img.height as f32);
+        let out = if img.width == w && img.height == h {
+            img
+        } else {
+            picture::scale(&img, w, h, &|| self.stop.stopped())?
+        };
+        Ok(Preview::picture(out, facts))
+    }
+    fn directory(&self, path: &Path) -> Result<Preview> {
+        let (mut dirs, mut files, mut total, mut cut) = (0, 0, 0u64, false);
+        for (i, item) in fs::read_dir(path)
+            .map_err(|_| "Cannot read this folder")?
+            .enumerate()
+        {
+            if self.stop.stopped() {
+                return Err("Cancelled");
+            }
+            if i == 20_000 {
+                cut = true;
+                break;
+            }
+            let Some(m) = item.ok().and_then(|f| f.metadata().ok()) else {
+                continue;
+            };
+            if m.is_dir() {
+                dirs += 1
+            } else if m.is_file() {
+                files += 1;
+                total = total.saturating_add(m.len());
+            }
+        }
+        let plural = |n| if n == 1 { "" } else { "s" };
+        let counts = format!(
+            "{dirs} folder{}, {files} file{}{}",
+            plural(dirs),
+            plural(files),
+            if cut { " (at least)" } else { "" }
+        );
+        let total = size(total);
+        self.card(
+            Kind::Directory,
+            format!("{counts} · {total}"),
+            vec![counts, format!("{total} in the files directly inside")],
+        )
+    }
+    fn card(&self, kind: Kind, facts: String, lines: Vec<String>) -> Result<Preview> {
+        let height = self.cells.1.saturating_sub(lines.len() + 1);
+        let side = 192
+            .min(self.pixels.0)
+            .min(height * self.pixels.1 / self.cells.1.max(1));
+        let image = if side >= 16 {
+            Some(Arc::new(picture::scale(
+                &crate::folder::icon(kind),
+                side,
+                side,
+                &|| self.stop.stopped(),
+            )?))
+        } else {
+            None
+        };
+        Ok(Preview {
+            card: true,
+            facts,
+            lines,
+            image,
+            ..Default::default()
+        })
+    }
+    fn load(&self, path: &Path, kind: Kind) -> Result<Preview> {
+        if matches!(kind, Kind::Parent | Kind::Directory) {
+            return self.directory(path);
+        }
+        let ext = extension(path);
+        let mut input = preview_file(path).map_err(|_| "Not a readable regular file")?;
+        let cap: usize = if self.thumb { 4096 } else { 65536 };
+        let mut data = Vec::with_capacity(4096);
+        input
+            .by_ref()
+            .take(cap as u64)
+            .read_to_end(&mut data)
+            .map_err(|_| "Read failed")?;
+        if self.stop.stopped() {
+            return Err("Cancelled");
+        }
+        let pdf = data.starts_with(b"%PDF-") || kind == Kind::Pdf;
+        let image = image::recognized(&data)
+            || svg::is_path(path)
+            || std::str::from_utf8(&data[..data.len().min(1024)]).is_ok_and(svg::sniff);
+        let doc = word(&ext);
+        let pkg = package(&ext);
+        let rtf = data.starts_with(b"{\\rtf");
+        if pdf || image || doc || pkg || rtf {
+            let limit = if rtf || self.thumb && image {
+                8 * MIB
+            } else if self.thumb {
+                32 * MIB
+            } else {
+                64 * MIB
+            };
+            if input.metadata().is_ok_and(|m| m.len() > limit as u64) {
+                return Err("File exceeds preview size limit");
+            }
+            input
+                .take((limit + 1 - data.len()) as u64)
+                .read_to_end(&mut data)
+                .map_err(|_| "Read failed")?;
+            if data.len() > limit {
+                return Err("File exceeds preview size limit");
+            }
+            if self.stop.stopped() {
+                return Err("Cancelled");
+            }
+        }
+        if image {
+            return self.picture(path, &data);
+        }
+        if pdf {
+            let stop = || self.stop.stopped();
+            let pdf = Pdf::open_checked(data, &stop)?;
+            let scene = pdf.preview(self.page, &resolve, &stop, self.thumb)?;
+            let mut answer = Preview::picture(
+                self.scene(&scene, true)?,
+                format!(
+                    "PDF · {} page{}",
+                    pdf.len(),
+                    if pdf.len() == 1 { "" } else { "s" }
+                ),
+            );
+            answer.pages = pdf.len();
+            return Ok(answer);
+        }
+        if doc {
+            let res = Book::preview(Cursor::new(&data), &resolve, &|| self.stop.stopped())
+                .and_then(|s| self.scene(&s, true));
+            match res {
+                Ok(img) => return Ok(Preview::picture(img, "Word document · page 1".into())),
+                Err(msg) if self.thumb || self.stop.stopped() => return Err(msg),
+                _ => {}
+            }
+        }
+        if pkg
+            && let Ok((member, bytes, title)) = office::embedded_picture(Cursor::new(&data))
+            && let Ok(mut answer) = self.picture(Path::new(&member), &bytes)
+        {
+            answer.facts = if ext == "epub" {
+                if title.is_empty() {
+                    "EPUB cover".into()
+                } else {
+                    format!("EPUB · {title}")
+                }
+            } else {
+                "Embedded preview".into()
+            };
+            return Ok(answer);
+        }
+        if pkg || doc || rtf {
+            if self.thumb || self.stop.stopped() {
+                return Err("No embedded thumbnail");
+            }
+            let (reader, facts, sheet) = if rtf {
+                (
+                    rtf::read(&String::from_utf8_lossy(&data))?.body,
+                    "RTF".to_string(),
+                    false,
+                )
+            } else {
+                let file = office::open(Cursor::new(&data))?;
+                (
+                    file.body().clone(),
+                    file.kind.name().to_string(),
+                    file.sheet(),
+                )
+            };
+            let sample = reader
+                .chunks()
+                .flat_map(str::bytes)
+                .take(65536)
+                .collect::<Vec<_>>();
+            let lines = preview::lines(&sample).ok_or("Binary document")?;
+            return Ok(Preview {
+                lines: if sheet {
+                    preview::table(&lines, self.cells)
+                } else {
+                    preview::wrap(&lines, self.cells)
+                },
+                facts,
+                ..Default::default()
+            });
+        }
+        if !self.thumb && matches!(kind, Kind::Audio | Kind::Video | Kind::Archive) {
+            let what = match kind {
+                Kind::Audio => "Audio",
+                Kind::Video => "Video",
+                _ => "Archive",
+            };
+            return self.card(kind, what.into(), vec![what.into()]);
+        }
+        let Some(lines) = preview::lines(&data) else {
+            if self.thumb {
+                return Err("Binary file");
+            }
+            return self.card(kind, "Binary file".into(), vec!["Binary file".into()]);
+        };
+        if self.thumb {
+            return Ok(Preview::picture(mini_page(&lines)?, String::new()));
+        }
+        let lang = Lang::path(Some(path));
+        let mut answer = Preview::default();
+        if lang == Lang::Plain {
+            answer.lines = preview::wrap(&lines, self.cells)
+        } else {
+            let mut state = syntax::State::default();
+            for line in lines.into_iter().take(self.cells.1) {
+                let line = line.replace('\t', "    ");
+                let mut runs = Vec::new();
+                state = syntax::lex(lang, state, &line, &mut runs);
+                answer.lines.push(line);
+                answer.runs.push(runs)
+            }
+        }
+        if data.len() >= cap {
+            answer.facts = "First 64 KB".into()
+        }
+        Ok(answer)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::folder::Visit;
+    use crate::input::{Key, Nav};
+    #[test]
+    fn returning_to_last_completed_selection_within_one_batch_recovers_the_preview() {
+        let mut e = Editor::new(28, 100, Default::default());
+        let entry = |name: &str| Entry::new(name.into(), false, 80, 0);
+        e.folder_ready(
+            "/project".into(),
+            vec![entry("/project/a.txt"), entry("/project/b.txt")],
+            Visit::Open,
+        );
+        e.update(Key::Nav(Nav::Right, Default::default()));
+        e.update(Key::Char(' '));
+        let key = Request::current(&e).unwrap();
+        let ready = Arc::new(Preview {
+            lines: vec!["first".into()],
+            ..Default::default()
+        });
+        let mut driver = Driver {
+            current: Some(key),
+            ..Default::default()
+        };
+        driver.cache.push_back((key, ready.clone()));
+        assert!(key.publish(&mut e, ready));
+        for nav in [Nav::Right, Nav::Left] {
+            e.update(Key::Nav(nav, Default::default()));
+        }
+        assert!(driver.tick(&mut e));
+        assert_eq!(preview::shown(&e).unwrap().lines, ["first"]);
+        e.update(Key::Esc);
+        driver.tick(&mut e);
+        assert!(driver.cache.is_empty() && !driver.running());
+    }
+    #[test]
+    fn text_thumbnails_are_selective_and_sheets_obey_cell_limits() {
+        for name in [
+            "a.pdf", "b.docx", "c.epub", "d.odt", "e.odp", "f.txt", "g.md", "LICENSE",
+        ] {
+            assert!(eligible(&Entry::new(name.into(), false, 100, 0)), "{name}")
+        }
+        for name in ["x.hs", "a.zip", "b.exe"] {
+            assert!(!eligible(&Entry::new(name.into(), false, 100, 0)), "{name}")
+        }
+        assert_eq!(
+            preview::table(&["a,bbb".into(), "cc,d".into()], (30, 2)),
+            ["a   bbb", "cc  d"]
+        );
+        assert_eq!(preview::table(&["abcdef,x".into()], (4, 1)), ["abcd"]);
+        assert!(mini_page(&[" \t ".into()]).is_err());
+    }
+    #[test]
+    fn constrained_loaders_handle_samples_and_skip_special_files() {
+        let temp = std::env::temp_dir().join(format!("cm-preview-{}", std::process::id()));
+        fs::create_dir(&temp).unwrap();
+        let stop = Default::default();
+        let opts = Options {
+            pixels: (240, 160),
+            cells: (30, 10),
+            page: 0,
+            thumb: false,
+            stop: &stop,
+        };
+        let path = temp.join("main.rs");
+        fs::write(&path, b"fn main(){\n    // cmedit\n}").unwrap();
+        let answer = opts.load(&path, Kind::Code).unwrap();
+        assert!(answer.runs.iter().any(|r| r.len() > 1));
+        fs::write(&path, b"\0binary").unwrap();
+        assert!(opts.load(&path, Kind::Code).unwrap().card);
+        fs::write(
+            &path,
+            b"<svg width='72' height='96'><rect width='60' height='70'/></svg>",
+        )
+        .unwrap();
+        assert!(opts.load(&path, Kind::Other).unwrap().image.is_some());
+        let doc = temp.join("paper.txt");
+        fs::write(&doc, b"README\n\nA short line.\n").unwrap();
+        let img = thumbnail(&doc, &stop).unwrap();
+        assert_eq!(img.width, SIDE);
+        assert_eq!(img.pixels[0][3], 0);
+        assert!(opts.directory(&temp).unwrap().facts.contains("2 files"));
+        #[cfg(unix)]
+        {
+            let link = temp.join("linked.txt");
+            std::os::unix::fs::symlink(&doc, &link).unwrap();
+            assert!(preview_file(&link).is_err());
+            assert!(preview_file(Path::new("/dev/null")).is_err());
+        }
+        fs::remove_dir_all(temp).unwrap();
+    }
+}

@@ -123,7 +123,12 @@ fn weights(src: usize, dest: usize, i: usize) -> Vec<(usize, f32)> {
     }
     out
 }
-fn scale(img: &Image, w: usize, h: usize, stop: &impl Fn() -> bool) -> Result<Image, &'static str> {
+pub(crate) fn scale(
+    img: &Image,
+    w: usize,
+    h: usize,
+    stop: &impl Fn() -> bool,
+) -> Result<Image, &'static str> {
     if w == img.width && h == img.height {
         return Ok(img.clone());
     }

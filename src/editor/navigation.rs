@@ -76,6 +76,7 @@ impl Editor {
             }
             push(to, current);
             if self.active != stop.index {
+                self.dismiss_preview();
                 self.last_active = self.active
             }
             self.active = stop.index;

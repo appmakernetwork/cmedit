@@ -362,6 +362,19 @@ impl Frame<'_> {
                 p.palette_image(r, CELL.0, CELL.1)
             })
         }
+        if let Some(p) = super::preview::plan(e)
+            && let Some(img) = crate::folder::preview::shown(e).and_then(|v| v.image.as_ref())
+        {
+            let b = pixels(p.rect);
+            let w = b.w.min(img.width);
+            let h = b.h.min(img.height);
+            self.layers.push(Layer {
+                key: Content::Band,
+                img: img.clone(),
+                dest: rect(b.x + (b.w - w) / 2, b.y + (b.h - h) / 2, w, h),
+                offset: (0, 0),
+            });
+        }
         if e.doc().folder.is_some() {
             for tile in Tiles::default().plan(e).into_iter().filter(|t| t.visible) {
                 self.add(Content::Tile(tile), pixels(tile.rect), (0, 0), || {

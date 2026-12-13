@@ -7,6 +7,7 @@ mod highlight;
 mod image;
 mod pager;
 mod pages;
+mod preview;
 mod prose;
 mod screen;
 mod search;
@@ -520,7 +521,7 @@ fn chrome(e: &Editor, l: Layout, s: &mut Screen) {
     s.string(status_y, rx, &right, Style::Status);
     for (x, key, label) in hint_positions(e) {
         s.string(l.rows - 1, x, key, Style::Key);
-        s.string(l.rows - 1, x + key.len() + 1, label, Style::Hint);
+        s.string(l.rows - 1, x + width::cells(key) + 1, label, Style::Hint);
     }
 }
 
@@ -616,6 +617,7 @@ pub struct Renderer {
     strips: strips::Strips,
     tiles: tiles::Tiles,
     folder_menu: folder_menu::Popup,
+    preview: preview::Overlay,
     pages: pages::Overlay,
     placement: Option<graphics::Placement>,
     out: String,
@@ -628,6 +630,7 @@ impl Renderer {
         if self.strips.active()
             || self.tiles.kitty()
             || self.folder_menu.kitty()
+            || self.preview.kitty()
             || self.pages.active()
             || self.placement.is_some_and(graphics::Placement::kitty)
         {
@@ -646,7 +649,8 @@ impl Renderer {
         } else {
             draw_cached(editor, &mut self.screen, &mut self.highlight);
         }
-        if self.folder_menu.clear(popup) {
+        let look = preview::plan(editor);
+        if self.folder_menu.clear(popup) || self.preview.clear(look) {
             self.valid = false;
         }
         let next = graphics::Placement::active(editor);
@@ -682,6 +686,7 @@ impl Renderer {
                 .draw(editor, pictures, &mut self.out, !self.valid);
             self.out.push_str("\x1b[?2026l")
         }
+        self.preview.draw(editor, look, !self.valid, &mut self.out);
         self.sprites.update(editor, next, changed, &mut self.out);
         let draft = editor.doc().picture.as_deref().filter(|p| {
             p.draft.is_some()

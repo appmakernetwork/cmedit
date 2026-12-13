@@ -7,6 +7,7 @@ pub mod palette;
 mod transform;
 use crate::{dialog::Field, formats::image::Image};
 use std::{collections::VecDeque, sync::Arc};
+pub(crate) use transform::scale;
 pub use transform::{Frame, Plan, Product, Turn, Work};
 pub type Pixel = [u8; 4];
 #[derive(Default, Clone, Copy, Debug, PartialEq)]

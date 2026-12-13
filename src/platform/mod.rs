@@ -27,6 +27,36 @@ use windows as os;
 
 use std::io::{self, Write};
 
+/// Folder previews are speculative. Reject links, directories and special
+/// files before opening, then verify the acquired handle as well.
+pub(crate) fn preview_file(path: &std::path::Path) -> io::Result<std::fs::File> {
+    let err = || io::Error::new(io::ErrorKind::InvalidInput, "Not a regular file");
+    if !path.symlink_metadata()?.is_file() {
+        return Err(err());
+    }
+    let mut opts = std::fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        unsafe extern "C" {
+            fn cm_preview_flags() -> std::os::raw::c_int;
+        }
+        // SAFETY: reads compile-time flag constants, with no side effects.
+        opts.custom_flags(unsafe { cm_preview_flags() });
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        opts.custom_flags(0x00200000); // FILE_FLAG_OPEN_REPARSE_POINT
+    }
+    let file = opts.open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(err());
+    }
+    Ok(file)
+}
+
 pub enum Input {
     Child,
     Eof,

@@ -135,10 +135,28 @@ impl Editor {
             }
             if m.y + 1 == l.rows {
                 if let Some((_, key, _)) = hint_positions(self)
-                    .find(|&(x, k, s)| (x..x + k.len() + 1 + s.len()).contains(&m.x))
+                    .find(|&(x, k, s)| (x..x + width::cells(k) + 1 + s.len()).contains(&m.x))
                 {
                     return self.update(if key == "F10" {
                         Key::Function(10, Default::default())
+                    } else if key == "Space" {
+                        Key::Char(' ')
+                    } else if key == "F2" {
+                        Key::Function(2, Default::default())
+                    } else if key == "A+S" {
+                        Key::Alt('s')
+                    } else if let Some(nav) = match key {
+                        "↑" => Some(Nav::Up),
+                        "↓" => Some(Nav::Down),
+                        "←" => Some(Nav::Left),
+                        "→" => Some(Nav::Right),
+                        "PgUp" => Some(Nav::PageUp),
+                        "PgDn" => Some(Nav::PageDown),
+                        "Home" => Some(Nav::Home),
+                        "End" => Some(Nav::End),
+                        _ => None,
+                    } {
+                        Key::Nav(nav, Default::default())
                     } else if key == "Alt+T" {
                         Key::Alt('t')
                     } else if key == "Tab" {

@@ -28,6 +28,9 @@ pub(super) fn draw(e: &Editor, l: Layout, s: &mut Screen, f: &Folder) {
     if l.view.height < 2 {
         return;
     }
+    if f.look.is_some() {
+        return super::preview::draw(e, l, s, f);
+    }
     let (dirs, files) = f.counts;
     let mut counts = format!(
         " {dirs} folder{}, {files} file{}   {}   {} {}",

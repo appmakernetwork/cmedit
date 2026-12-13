@@ -47,8 +47,30 @@ impl Pdf {
         fonts: &font::Resolver<'_>,
         stop: &dyn Fn() -> bool,
     ) -> Result<Scene> {
-        let page_data = self.pages.get(page).ok_or("No such PDF page")?;
         let mut e = Engine::new(self, fonts, stop);
+        self.paint_page(page, &mut e, stop, false)
+    }
+    pub(crate) fn preview(
+        &self,
+        page: usize,
+        fonts: &font::Resolver<'_>,
+        stop: &dyn Fn() -> bool,
+        thumb: bool,
+    ) -> Result<Scene> {
+        let mut e = Engine::new(self, fonts, stop);
+        e.streams = if thumb { 128 } else { 192 } * 1024 * 1024;
+        e.commands = if thumb { 40_000 } else { 150_000 };
+        e.tokens = if thumb { 3_000_000 } else { 4_000_000 };
+        self.paint_page(page, &mut e, stop, true)
+    }
+    fn paint_page(
+        &self,
+        page: usize,
+        e: &mut Engine<'_>,
+        stop: &dyn Fn() -> bool,
+        preview: bool,
+    ) -> Result<Scene> {
+        let page_data = self.pages.get(page).ok_or("No such PDF page")?;
         let visible = page_data
             .size
             .map(page_data.to_scene.inverse().ok_or("Invalid PDF box")?);
@@ -78,6 +100,9 @@ impl Pdf {
             return Err("Cancelled");
         }
         if e.exhausted() {
+            if preview {
+                return Err("This PDF page is too complex for a preview");
+            }
             e.warn(TOO_COMPLEX)
         }
         let area = page_data.size;
@@ -89,7 +114,7 @@ impl Pdf {
             .into_iter()
             .map(|g| g.at(page_data.to_scene))
             .collect();
-        sc.warnings = e.notes;
+        sc.warnings = std::mem::take(&mut e.notes);
         Ok(sc)
     }
 }

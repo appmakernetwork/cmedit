@@ -2,7 +2,13 @@
 //! placements and keyboard paging. Navigation retains paths, never listings.
 pub mod details;
 pub mod location;
-use crate::{dialog::Rect, editor::Layout, formats::image::Image, width};
+pub mod preview;
+use crate::{
+    dialog::Rect,
+    editor::Layout,
+    formats::image::{Image, Mode},
+    width,
+};
 use std::{
     cmp::Ordering,
     collections::{BTreeSet, VecDeque},
@@ -223,6 +229,8 @@ pub struct Folder {
     pub details: bool,
     pub typeahead: String,
     pub location: Option<location::Location>,
+    pub session: u64,
+    pub look: Option<preview::Look>,
     pub drop_pending: bool,
     pub back: VecDeque<(PathBuf, PathBuf)>,
     pub forward: VecDeque<(PathBuf, PathBuf)>,
@@ -256,6 +264,8 @@ impl Folder {
             details: false,
             typeahead: String::new(),
             location: None,
+            session: 0,
+            look: None,
             drop_pending: false,
             back: VecDeque::new(),
             forward: VecDeque::new(),
@@ -377,6 +387,7 @@ impl Folder {
         }
     }
     pub fn sort(&mut self) {
+        self.look = None;
         let path = self.active_path();
         let marks = self.marked_paths();
         self.clear_marks();
@@ -498,4 +509,69 @@ pub fn natural(a: &str, b: &str) -> Ordering {
         }
     }
     x.len().cmp(&y.len()).then_with(|| a.cmp(b))
+}
+
+// Draw small original pictograms at a fixed device size, independent of
+// the physical pixel grid and its aspect ratio.
+pub(crate) fn icon(kind: Kind) -> Image {
+    let mut img = Image {
+        pixels: vec![[0; 4]; 4096],
+        width: 64,
+        height: 64,
+        kind: "Icon",
+        mode: Mode::Auto,
+        x: 0,
+        y: 0,
+        zoom: 0,
+    };
+    let accent = match kind {
+        Kind::Pdf => [213, 67, 79, 255],
+        Kind::Image => [28, 155, 108, 255],
+        Kind::Code => [111, 86, 217, 255],
+        Kind::Audio | Kind::Video => [199, 85, 180, 255],
+        Kind::Archive => [173, 103, 32, 255],
+        _ => [53, 125, 213, 255],
+    };
+    for y in 0i32..64 {
+        for x in 0i32..64 {
+            let p = &mut img.pixels[(y * 64 + x) as usize];
+            if kind == Kind::Directory || kind == Kind::Parent {
+                if (5..59).contains(&x)
+                    && ((17..52).contains(&y) || (10..17).contains(&y) && x < 17 + y)
+                {
+                    *p = [211, 141, 42, 255]
+                }
+                if (4..60).contains(&x) && (22..54).contains(&y) {
+                    *p = if y < 26 {
+                        [255, 224, 134, 255]
+                    } else {
+                        [255, 193, 75, 255]
+                    }
+                }
+                if kind == Kind::Parent
+                    && ((28..36).contains(&x) && (32..49).contains(&y)
+                        || (26..40).contains(&y) && (32 - x).abs() <= y - 26)
+                {
+                    *p = [116, 70, 14, 255]
+                }
+            } else if (12..52).contains(&x) && (5..59).contains(&y) && x - y < 33 {
+                *p = if x >= 38 && y < 19 {
+                    [160, 184, 205, 255]
+                } else {
+                    [232, 240, 250, 255]
+                };
+                if (18..46).contains(&x)
+                    && ((24..27).contains(&y)
+                        || (31..34).contains(&y)
+                        || (38..41).contains(&y) && x < 39)
+                {
+                    *p = accent
+                }
+                if (46..55).contains(&y) && (16..48).contains(&x) {
+                    *p = accent
+                }
+            }
+        }
+    }
+    img
 }

@@ -14,6 +14,7 @@ use loader::Target as Destination;
 mod pagination;
 mod picture;
 mod poll;
+mod preview;
 mod problems;
 mod search;
 mod settings;
@@ -123,6 +124,7 @@ pub struct Jobs {
     file: crate::jobs::Worker<FileEvent>,
     transfer: transfer::Driver,
     thumbs: folder::Thumbs,
+    preview: preview::Driver,
     walk: crate::jobs::Worker<Vec<PathBuf>>,
     definitions: crate::jobs::Worker<Vec<crate::picker::Entry>>,
     search: crate::jobs::Worker<search::Event>,
@@ -250,7 +252,6 @@ pub fn apply(e: &mut Editor, effects: Vec<Effect>, jobs: &mut Jobs) -> bool {
                 e.root = env::current_dir().unwrap_or_else(|_| ".".into());
                 e.ensure_visible()
             }
-            Effect::Preview(path) => folder::preview(e, path),
             Effect::Folder(path, visit) => folder::open(e, path, visit),
             Effect::Inspect(request) => jobs.location.start(e, request),
             Effect::FileOp(op) => pending.push_front(Effect::FileBatch(vec![op])),
@@ -509,6 +510,7 @@ pub fn run_display(
             || jobs.file.running()
             || jobs.transfer.busy()
             || jobs.thumbs.running()
+            || jobs.preview.running()
             || jobs.location.running()
             || jobs.filter.running()
             || jobs.scans.running()
@@ -739,6 +741,7 @@ pub fn run_display(
         }
         repaint |= jobs.location.tick(&mut e);
         repaint |= jobs.thumbs.tick(&mut e);
+        repaint |= jobs.preview.tick(&mut e);
         if jobs.definitions.running() {
             for _ in 0..8 {
                 let Some(entries) = jobs.definitions.receive() else {

@@ -4,7 +4,7 @@ use crate::{
     caps::Protocol,
     dialog::Rect,
     editor::Editor,
-    folder::Kind,
+    folder::{Kind, icon},
     formats::image::{Image, Mode},
 };
 use std::{
@@ -138,7 +138,9 @@ impl Tile {
             );
         }
         let generated;
-        let img = if let Some(img) = folder.entries[self.index].thumb.as_deref() {
+        let img = if !folder.details
+            && let Some(img) = folder.entries[self.index].thumb.as_deref()
+        {
             img
         } else {
             generated = icon(self.kind);
@@ -189,7 +191,8 @@ impl Tiles {
         let Some((protocol, cw, ch)) = e.caps.pixels() else {
             return v;
         };
-        if e.rows < 8
+        if f.look.is_some()
+            || e.rows < 8
             || e.cols < 18
             || e.panel.visible
             || e.loading.is_some()
@@ -228,7 +231,7 @@ impl Tiles {
                 continue;
             }
             let entry = &f.entries[i];
-            let (image, key) = if entry.thumb.is_some() {
+            let (image, key) = if !g.details && entry.thumb.is_some() {
                 (3_000_000_100 + i as u32, (e.doc().id, f.revision))
             } else {
                 (3_000_000_000 + entry.kind as u32, (0, 0))
@@ -310,7 +313,9 @@ impl Tiles {
             let img = if t.label {
                 generated = t.label_image(&f.entries[t.index].name, cw, ch);
                 &generated
-            } else if let Some(img) = f.entries[t.index].thumb.as_deref() {
+            } else if !f.details
+                && let Some(img) = f.entries[t.index].thumb.as_deref()
+            {
                 img
             } else {
                 generated = icon(t.kind);
@@ -377,68 +382,4 @@ pub(super) fn upload(out: &mut String, id: u32, img: &Image) {
             out.push_str("\x1b_G")
         }
     }
-}
-// Draw small original pictograms at a fixed device size, independent of
-// the physical pixel grid and its aspect ratio.
-fn icon(kind: Kind) -> Image {
-    let mut img = Image {
-        pixels: vec![[0; 4]; 4096],
-        width: 64,
-        height: 64,
-        kind: "Icon",
-        mode: Mode::Auto,
-        x: 0,
-        y: 0,
-        zoom: 0,
-    };
-    let accent = match kind {
-        Kind::Pdf => [213, 67, 79, 255],
-        Kind::Image => [28, 155, 108, 255],
-        Kind::Code => [111, 86, 217, 255],
-        Kind::Audio | Kind::Video => [199, 85, 180, 255],
-        Kind::Archive => [173, 103, 32, 255],
-        _ => [53, 125, 213, 255],
-    };
-    for y in 0i32..64 {
-        for x in 0i32..64 {
-            let p = &mut img.pixels[(y * 64 + x) as usize];
-            if kind == Kind::Directory || kind == Kind::Parent {
-                if (5..59).contains(&x)
-                    && ((17..52).contains(&y) || (10..17).contains(&y) && x < 17 + y)
-                {
-                    *p = [211, 141, 42, 255]
-                }
-                if (4..60).contains(&x) && (22..54).contains(&y) {
-                    *p = if y < 26 {
-                        [255, 224, 134, 255]
-                    } else {
-                        [255, 193, 75, 255]
-                    }
-                }
-                if kind == Kind::Parent
-                    && ((28..36).contains(&x) && (32..49).contains(&y)
-                        || (26..40).contains(&y) && (32 - x).abs() <= y - 26)
-                {
-                    *p = [116, 70, 14, 255]
-                }
-            } else if (12..52).contains(&x) && (5..59).contains(&y) && x - y < 33 {
-                *p = if x >= 38 && y < 19 {
-                    [160, 184, 205, 255]
-                } else {
-                    [232, 240, 250, 255]
-                };
-                if (18..46).contains(&x)
-                    && ((24..27).contains(&y)
-                        || (31..34).contains(&y)
-                        || (38..41).contains(&y) && x < 39)
-                {
-                    *p = accent
-                }
-                if (46..55).contains(&y) && (16..48).contains(&x) {
-                    *p = accent
-                }
-            }
-        }
-    }
-    img
 }

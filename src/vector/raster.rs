@@ -38,6 +38,21 @@ pub fn render(
     bg: Pixel,
     stop: &dyn Fn() -> bool,
 ) -> Result<Output, &'static str> {
+    let fuel = (w as u64)
+        .saturating_mul(h as u64)
+        .saturating_mul(400)
+        .clamp(120_000_000, 1_600_000_000);
+    render_limited(scene, w, h, view, bg, stop, fuel)
+}
+pub(crate) fn render_limited(
+    scene: &Scene,
+    w: usize,
+    h: usize,
+    view: Matrix,
+    bg: Pixel,
+    stop: &dyn Fn() -> bool,
+    fuel: u64,
+) -> Result<Output, &'static str> {
     if w == 0 || h == 0 || w > 65536 || h > 65536 || w > MAX_PIXELS / h {
         return Err("Invalid vector image dimensions");
     }
@@ -51,7 +66,7 @@ pub fn render(
     let mut cx = Context {
         stop,
         skipped: 0,
-        fuel: ((w * h) as u64 * 400).clamp(120_000_000, 1_600_000_000),
+        fuel,
         room: (w * h * 8).clamp(4 * 1024 * 1024, 48 * 1024 * 1024),
         scan: Scan::default(),
         glyphs: Default::default(),

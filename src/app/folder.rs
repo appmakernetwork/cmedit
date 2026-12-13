@@ -2,13 +2,12 @@
 //! visible files are requested. A generation belongs to one folder visit.
 use crate::{
     editor::Editor,
-    folder::{Entry, Kind, Visit},
-    formats::image::{self, Image, Mode},
+    folder::{Entry, Visit},
+    formats::image::Image,
     jobs::Worker,
 };
 use std::{
-    fs,
-    io::{self, Read},
+    fs, io,
     path::{Path, PathBuf},
     sync::Arc,
     time::UNIX_EPOCH,
@@ -88,101 +87,6 @@ pub(super) fn install(e: &mut Editor, dir: PathBuf, entries: Vec<Entry>, visit: 
         );
     }
 }
-pub fn preview(e: &mut Editor, path: PathBuf) {
-    let title = path.file_name().unwrap_or_default().to_string_lossy();
-    let text = if path.is_dir() {
-        fs::read_dir(&path).map(|items| {
-            items
-                .take(20)
-                .flatten()
-                .map(|s| s.file_name().to_string_lossy().into_owned())
-                .collect::<Vec<_>>()
-                .join("\n")
-        })
-    } else if path.is_file() {
-        let mut bytes = vec![];
-        fs::File::open(&path)
-            .and_then(|f| f.take(8192).read_to_end(&mut bytes))
-            .map(|_| {
-                if bytes.contains(&0) {
-                    format!("{} bytes", fs::metadata(&path).map_or(0, |m| m.len()))
-                } else {
-                    String::from_utf8_lossy(&bytes)
-                        .lines()
-                        .take(24)
-                        .map(|l| crate::width::take_cells(l, 90))
-                        .collect::<Vec<_>>()
-                        .join("\n")
-                }
-            })
-    } else {
-        return;
-    };
-    e.dialog = Some(crate::dialog::Dialog::new(
-        crate::dialog::Kind::Message,
-        &format!("Quick Look — {title}"),
-        &text.unwrap_or_else(|err| err.to_string()),
-        &["Close"],
-    ))
-}
-fn thumbnail(path: &Path, stop: &crate::jobs::Cancellation) -> Option<Image> {
-    if !path.symlink_metadata().ok()?.is_file() {
-        return None;
-    }
-    let mut bytes = vec![];
-    fs::File::open(path)
-        .ok()?
-        .take(8 * 1024 * 1024)
-        .read_to_end(&mut bytes)
-        .ok()?;
-    let side = 96;
-    if crate::formats::svg::is_path(path) {
-        use crate::{
-            formats::svg,
-            vector::{self, Rect},
-        };
-        let source = svg::decode(&bytes).ok()?;
-        let scene = svg::parse_with_fonts(
-            &source,
-            &|_| None,
-            &crate::platform::fonts::resolve,
-            &|| stop.stopped(),
-        )
-        .ok()?;
-        let dest = Rect::new(0., 0., side as f32, side as f32);
-        let m = scene.view_box().fit(dest, "");
-        return vector::render(&scene, side, side, m, [0; 4], &|| stop.stopped())
-            .ok()
-            .map(|r| r.image);
-    }
-    let img = image::read(&bytes).ok()?;
-    let ratio = img.width.max(img.height);
-    let (w, h) = (
-        (img.width * side / ratio).max(1),
-        (img.height * side / ratio).max(1),
-    );
-    let mut pixels = vec![[0; 4]; side * side];
-    for (y, row) in pixels
-        .chunks_mut(side)
-        .skip((side - h) / 2)
-        .take(h)
-        .enumerate()
-    {
-        for (x, pixel) in row.iter_mut().skip((side - w) / 2).take(w).enumerate() {
-            *pixel = img.pixels[(y * img.height / h) * img.width + x * img.width / w]
-        }
-    }
-    Some(Image {
-        width: side,
-        height: side,
-        pixels,
-        mode: Mode::Auto,
-        kind: "Thumbnail",
-        x: 0,
-        y: 0,
-        zoom: 0,
-    })
-}
 #[derive(Default)]
 pub struct Thumbs {
     visible: Option<(u64, u64, usize, usize)>,
@@ -193,7 +97,11 @@ impl Thumbs {
         self.worker.running()
     }
     pub fn tick(&mut self, e: &mut Editor) -> bool {
-        let Some(grid) = e.grid() else {
+        let Some(grid) = e.grid().filter(|g| {
+            !g.details
+                && e.caps.pixels().is_some()
+                && e.doc().folder.as_ref().is_some_and(|f| f.look.is_none())
+        }) else {
             if self.visible.take().is_some() {
                 self.worker.cancel()
             }
@@ -208,8 +116,14 @@ impl Thumbs {
         let key = Some((id, f.revision, lo, hi));
         if self.visible != key {
             self.worker.cancel();
+            // A normal scroll evicts at most the previous viewport.
+            // Reordering or revisiting a directory may move thumbnails.
+            let (start, end) = self
+                .visible
+                .filter(|&(doc, rev, _, _)| doc == id && rev == f.revision)
+                .map_or((0, f.entries.len()), |(_, _, a, b)| (a, b));
             self.visible = key;
-            for (i, entry) in f.entries.iter_mut().enumerate() {
+            for (i, entry) in f.entries.iter_mut().enumerate().take(end).skip(start) {
                 if !(lo..hi).contains(&i) && entry.thumb.take().is_some() {
                     entry.attempted = false
                 }
@@ -217,14 +131,18 @@ impl Thumbs {
             let jobs: Vec<_> = (lo..hi)
                 .filter(|&i| {
                     let file = &f.entries[i];
-                    file.kind == Kind::Image && file.bytes <= 8 * 1024 * 1024 && !file.attempted
+                    !file.attempted && super::preview::eligible(file)
                 })
                 .map(|i| (i, f.entries[i].path.clone()))
                 .collect();
             if !jobs.is_empty() {
                 self.worker.start(move |stop, tx| {
                     for (i, path) in jobs {
-                        if stop.stopped() || tx.send((i, thumbnail(&path, &stop))).is_err() {
+                        if stop.stopped()
+                            || tx
+                                .send((i, super::preview::thumbnail(&path, &stop)))
+                                .is_err()
+                        {
                             break;
                         }
                     }

@@ -86,6 +86,9 @@ impl Editor {
         let Some(f) = self.docs[self.active].folder.as_mut() else {
             return vec![];
         };
+        if action != Look {
+            f.look = None;
+        }
         let path = f.active_path();
         let entry = f.active();
         let parent = entry.is_none_or(|e| e.kind == FileKind::Parent);
@@ -252,7 +255,7 @@ impl Editor {
                 self.status = f.order.description(f.reverse);
             }
             Zoom(delta) => f.zoom = f.zoom.saturating_add_signed(delta as isize).min(4),
-            Look if !parent => return vec![Effect::Preview(path)],
+            Look => f.open_look(),
             _ => {}
         }
         self.ensure_visible();
