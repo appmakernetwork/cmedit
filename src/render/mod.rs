@@ -243,6 +243,7 @@ fn draw_text(e: &Editor, l: Layout, s: &mut Screen, cache: &mut Highlight) {
     }
     let mut widest = 0;
     let selection = d.selection();
+    let find = e.dialog.as_ref().and_then(|d| d.live_find.as_ref());
     let brackets = d.buffer.brackets(d.cursor);
     let cursor_row = d.row_at(d.cursor, v);
     cache.begin(
@@ -289,6 +290,17 @@ fn draw_text(e: &Editor, l: Layout, s: &mut Screen, cache: &mut Highlight) {
         let mut links = crate::link::window(&d.buffer, i, start, end.min(start + v.width + 128))
             .into_iter()
             .peekable();
+        let mut matches = find
+            .map_or_else(Vec::new, |p| {
+                p.visible_spans(
+                    &d.buffer,
+                    i,
+                    start,
+                    end.min(start + v.width + offset.saturating_sub(x) + 128),
+                )
+            })
+            .into_iter()
+            .peekable();
         let mut active_link = None;
         let mut tokens = cache.line(&d.buffer, i);
         let mut spans = d
@@ -324,8 +336,13 @@ fn draw_text(e: &Editor, l: Layout, s: &mut Screen, cache: &mut Highlight) {
             while spans.first().is_some_and(|run| run.end <= base + p.col) {
                 spans = &spans[1..]
             }
+            while matches.peek().is_some_and(|span| span.end <= p.col) {
+                matches.next();
+            }
             let style = if selection.is_some_and(|(a, b)| p >= a && p < b) {
                 Style::Selected
+            } else if matches.peek().is_some_and(|span| span.start <= p.col) {
+                Style::Find
             } else if let Some(level) = crate::editor::covering(issues, p.col) {
                 Style::Issue(level)
             } else if brackets.is_some_and(|(a, b)| p == a || p == b) {
@@ -838,6 +855,7 @@ impl Renderer {
                 p.pointer(can_pan)
             }
         });
+        let pointer = editor.table_pointer().or(pointer);
         let pointer = if editor.hint_hover || editor.hover_url.is_some() {
             Some("pointer")
         } else {

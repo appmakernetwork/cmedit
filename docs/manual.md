@@ -262,7 +262,15 @@ embedded line breaks are supported. A record can span several lines.
     Alt+S            Sort by the current column
 
 Use View → Freeze Header Row to keep the first row visible. Drag column
-boundaries to change the width. Copy a rectangle to move several fields
+boundaries to change the width or double-click to fit. Tall rows show
+a plus sign beside their last visible line. Drag it to expand the row
+or double-click to toggle. Shift+wheel moves across columns.
+
+Ctrl+F searches cell values and highlights matching cells. Repeated
+matches in the same field count once. F3 steps to the next matching cell.
+In large tables the editor skips the live count to keep typing responsive.
+
+Copy a rectangle to move several fields
 at once. Inspect the source with Alt+T if the file uses unusual quoting.
 Edits update the source immediately. Enter or Tab records one undo
 step for the field. Escape restores the original row, including its

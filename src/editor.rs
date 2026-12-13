@@ -405,6 +405,13 @@ impl Editor {
             }
             return vec![];
         }
+        if let Key::Mouse(m) = key {
+            if self.drag_table_size(m) {
+                return vec![];
+            }
+        } else if let Some(t) = self.doc_mut().table.as_mut() {
+            t.dragging = None;
+        }
         if self.saving == Some(true)
             || self.saving.is_some()
                 && matches!(key, Key::Ctrl('q' | 's' | 'w') | Key::CtrlShift('s'))

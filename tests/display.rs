@@ -246,3 +246,47 @@ fn clipped_dialog_keeps_the_selected_button_visible() {
         }
     }
 }
+
+#[test]
+fn live_find_respects_words_case_and_wide_glyphs_in_the_viewport() {
+    use cmedit_rs::render::Style;
+    let mut e = editor("abAB abc ab AB 界界\nab aB\n");
+    let lit = |e: &Editor| {
+        let mut s = Screen::default();
+        draw(e, &mut s);
+        s.cells.iter().filter(|c| c.style == Style::Find).count()
+    };
+    e.update(Key::Ctrl('f'));
+    e.update(Key::Paste("ab".into()));
+    assert_eq!(lit(&e), 14);
+    e.update(Key::Tab);
+    e.update(Key::Tab);
+    e.update(Key::Char(' ')); // whole words
+    assert_eq!(lit(&e), 8);
+    e.update(Key::BackTab);
+    e.update(Key::Char(' ')); // case sensitive
+    assert_eq!(lit(&e), 4);
+    e.update(Key::Esc);
+    assert_eq!(lit(&e), 0);
+    e.update(Key::Ctrl('f'));
+    e.update(Key::Char('界'));
+    assert_eq!(lit(&e), 4);
+}
+
+#[test]
+fn live_find_highlights_a_match_split_by_wrapping_or_scrolled_past_the_left_edge() {
+    use cmedit_rs::render::Style;
+    let mut e = editor("");
+    let width = e.layout().view.width;
+    e.doc_mut().buffer = Buffer::new(&format!("{}WORD{}", "x".repeat(width - 2), "y".repeat(128)));
+    e.config.wrap = true;
+    e.update(Key::Ctrl('f'));
+    e.update(Key::Paste("WORD".into()));
+    let mut s = Screen::default();
+    draw(&e, &mut s);
+    assert_eq!(s.cells.iter().filter(|c| c.style == Style::Find).count(), 4);
+    e.config.wrap = false;
+    e.doc_mut().left = width;
+    draw(&e, &mut s);
+    assert_eq!(s.cells.iter().filter(|c| c.style == Style::Find).count(), 2);
+}

@@ -209,6 +209,7 @@ impl Theme {
             Error => (p.error, p.panel),
             Selected | Input => (p.text, p.selection),
             Bracket | Focus | Notice => (p.on_focus, p.focus),
+            Find => (p.base, p.number),
             ActiveNumber | Key | Operator => (p.accent, p.base),
             Comment | Gutter | Marker | Scroll | Hint => (p.muted, p.base),
             Keyword => (p.keyword, p.base),

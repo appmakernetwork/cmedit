@@ -32,6 +32,7 @@ pub(super) fn draw(e: &Editor, l: Layout, s: &mut Screen, t: &Table) {
             s.put(header, x + c.width, '│', Style::Border)
         }
     }
+    let find = e.dialog.as_ref().and_then(|d| d.live_find.as_ref());
     let (a, b) = t.rect();
     for r in t.visible(v.height, e.config.freeze) {
         let y = header + r.y;
@@ -48,16 +49,21 @@ pub(super) fn draw(e: &Editor, l: Layout, s: &mut Screen, t: &Table) {
             &format!("{:>w$}", r.row + 1, w = gutter - 1),
             num,
         );
-        if t.line_count(r.row) > r.height && l.left + gutter <= l.cols {
-            s.put(y + r.height - 1, l.left + gutter - 1, '+', Style::Key)
+        if let Some(marker) = t.marker(r)
+            && gutter <= v.width
+        {
+            s.put(y + r.height - 1, l.left + gutter - 2, marker, Style::Key)
         }
         for c in &cols {
             let x = l.left + c.x;
             let cell = Cell::new(r.row, c.col);
             let current = cell == t.current;
             let selected = (a.row..=b.row).contains(&r.row) && (a.col..=b.col).contains(&c.col);
+            let val = unquote(t.raw(&text, cell));
             let style = if current {
                 Style::Focus
+            } else if find.is_some_and(|p| p.indices(val.chars(), true).next().is_some()) {
+                Style::Find
             } else if selected {
                 Style::Selected
             } else if r.row == 0 && e.config.freeze {
@@ -65,7 +71,6 @@ pub(super) fn draw(e: &Editor, l: Layout, s: &mut Screen, t: &Table) {
             } else {
                 Style::Text
             };
-            let val = unquote(t.raw(&text, cell));
             let edit = if current { t.edit.as_ref() } else { None };
             let (line, col) = edit.map_or((0, 0), |x| x.field.line_col());
             let first = (line + 1).saturating_sub(r.height);

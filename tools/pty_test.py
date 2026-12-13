@@ -645,10 +645,28 @@ else:
 
     def test_csv_multiline_quotes_and_find(self):
         path=self.start_table(b'name,age\r\n"ab,cd",5\r\n')
-        self.send(b"\x06cd\r","Found in A2")
+        self.send(b"\x06cd\r","Match 1 of 1 in A2")
         self.send(ENTER+b"\x1b[13;2u"+b'next"'+ENTER+SAVE,"Saved")
         self.exit()
         self.assertEqual(path.read_bytes(),b'name,age\r\n"ab,cd\r\nnext""",5\r\n')
+
+    def test_csv_cell_find_typed_sort_and_resize(self):
+        path = self.start_table(b'price,description\n$100,"one\ntwo\nthree\nfour\nfive\nsix"\n$9,Paris\n$50,Paris Paris\n')
+        s = self.s
+        self.send(b"\x06Paris", "2 matching cells")
+        self.send(ENTER, "Match 1 of 2 in B3")
+        self.send(b"\x1bOR", "Match 2 of 2 in B4")
+        self.send(b"\x1b[1;5H\x1b[?62;22c", "Cell A1")
+        self.send(mouse(1,5,35))
+        self.assertTrue(s.until(lambda: b"]22;row-resize" in s.received, 2),s.screen.text())
+        self.send(mouse(1,5) + mouse(1,7,32) + mouse(1,7,0,False), "five")
+        self.expect("Row 2 height: 5 of 6 lines")
+        self.send(mouse(8,1)+mouse(14,1,32)+mouse(14,1,0,False),"Column A width: 11")
+        self.send(b"\x1bs", "Sorted by A ascending")
+        self.expect("five")
+        self.send(SAVE, "Saved")
+        self.exit()
+        self.assertEqual(path.read_bytes(), b'price,description\n$9,Paris\n$50,Paris Paris\n$100,"one\ntwo\nthree\nfour\nfive\nsix"\n')
 
     def test_csv_readonly(self):
         path=self.start_table(b"name,age\nBen,23",True)

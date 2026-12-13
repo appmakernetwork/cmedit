@@ -18,6 +18,7 @@ fn fold(c: char, case: bool) -> char {
     }
 }
 
+#[derive(Debug)]
 pub struct Pattern {
     term: Vec<char>,
     prefix: Vec<usize>,
@@ -97,6 +98,26 @@ impl Pattern {
             }
             None
         })
+    }
+
+    /// Scan only the visible range and enough context to cover a term
+    /// straddling either edge, including the whole-word boundary on each side.
+    pub(crate) fn visible_spans(
+        &self,
+        buf: &Buffer,
+        line: usize,
+        from: usize,
+        end: usize,
+    ) -> Vec<std::ops::Range<usize>> {
+        let n = self.term.len();
+        let start = from.saturating_sub(n + 1);
+        let chars = buf
+            .chars_from(Pos::new(line, start))
+            .take(end.saturating_sub(start) + n + 1);
+        self.indices(chars, false)
+            .map(|i| start + i..start + i + n)
+            .filter(|span| span.end > from && span.start < end)
+            .collect()
     }
 
     pub fn find(&self, buf: &Buffer, from: Pos, backward: bool) -> Option<Found> {

@@ -170,6 +170,7 @@ pub struct Dialog {
     pub buttons: Vec<String>,
     pub focus: usize,
     pub note: String,
+    pub(crate) live_find: Option<crate::search::Pattern>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -264,6 +265,7 @@ impl Dialog {
             buttons: buttons.iter().map(|&s| s.into()).collect(),
             focus: 0,
             note: String::new(),
+            live_find: None,
         }
     }
     pub fn field(mut self, label: &str, value: &str) -> Self {

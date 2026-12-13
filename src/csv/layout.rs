@@ -1,5 +1,19 @@
 use super::{Cell, Table};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Resize {
+    Row(usize),
+    Column(usize),
+}
+impl Resize {
+    pub fn pointer(self) -> &'static str {
+        match self {
+            Self::Row(_) => "row-resize",
+            Self::Column(_) => "col-resize",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct VisibleRow {
     pub row: usize,
@@ -24,11 +38,50 @@ impl Table {
             .unwrap_or(self.widths[col])
     }
     pub fn height(&self, row: usize) -> usize {
+        let lines = self.line_count(row).max(1);
+        let auto = lines.min(3);
         self.user_heights
             .get(&row)
             .copied()
-            .unwrap_or(self.records[row].height.min(3))
-            .max(1)
+            .unwrap_or(auto)
+            .clamp(auto, lines)
+    }
+    pub(crate) fn marker(&self, r: VisibleRow) -> Option<char> {
+        let lines = self.line_count(r.row);
+        (r.height >= 2 && lines > 3).then(|| {
+            if self.height(r.row) < lines {
+                '+'
+            } else {
+                '−'
+            }
+        })
+    }
+    pub(crate) fn resize_at(
+        &self,
+        x: usize,
+        y: usize,
+        width: usize,
+        height: usize,
+        freeze: bool,
+    ) -> Option<Resize> {
+        if x >= width || y >= height {
+            return None;
+        }
+        if y == 0 {
+            return self
+                .columns(width)
+                .into_iter()
+                .find(|c| c.x + c.width == x)
+                .map(|c| Resize::Column(c.col));
+        }
+        if (self.gutter() - 2..self.gutter()).contains(&x) {
+            return self
+                .visible(height, freeze)
+                .into_iter()
+                .find(|r| r.y + r.height == y + 1 && self.marker(*r).is_some())
+                .map(|r| Resize::Row(r.row));
+        }
+        None
     }
     pub fn visible(&self, height: usize, freeze: bool) -> Vec<VisibleRow> {
         let mut result = Vec::new();

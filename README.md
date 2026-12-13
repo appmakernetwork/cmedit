@@ -137,6 +137,10 @@ Enter or Tab groups a cell edit into one undo step. Escape restores the
 original field and row length, keeping redo history. Sorting recognises
 dates, times, amounts, percentages and grouped numbers when all non-empty
 values agree on a format. Empty cells stay last in either direction.
+Drag the header borders to change column widths and the gutter `+` to
+expand a multiline row. Double-click to reset. Live Find highlights
+individual cells and counts each once in tables up to 20,000 grid
+positions and 4 Mi characters. F3 can search larger tables as well.
 
 ### Documents and images
 

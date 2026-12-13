@@ -380,3 +380,145 @@ fn switching_or_toggling_keeps_the_live_edit_as_a_single_step() {
     keys(&mut e, "again\x1bt\x1bt\x1a");
     assert_eq!(e.doc().buffer.text(), "x,y\n1,2");
 }
+
+#[test]
+fn find_counts_decoded_cells_and_marks_each_hit_once() {
+    use cmedit_rs::render::{Screen, Style, draw};
+    let mut e = editor(
+        "cities.csv",
+        "name,city,notes\nAlice,Paris,\"Paris Paris\"\nBob,Rome,\"ab,cd\"\nCarol,Paris,blue",
+    );
+    let lit = |e: &Editor| {
+        let mut s = Screen::default();
+        draw(e, &mut s);
+        s.cells.iter().filter(|c| c.style == Style::Find).count()
+    };
+    assert_eq!(lit(&e), 0);
+    keys(&mut e, "\x06Paris");
+    assert_eq!(e.dialog.as_ref().unwrap().note, "3 matching cells");
+    assert!(lit(&e) >= 5 + 11 + 5);
+    e.update(Key::Enter);
+    assert_eq!(e.status, "Match 1 of 3 in B2");
+    assert_eq!(lit(&e), 0);
+    for (key, msg) in [
+        ("\x1bOR", "Match 2 of 3 in C2"),
+        ("\x1bOR", "Match 3 of 3 in B4"),
+        ("\x1bOR", "Match 1 of 3 in B2"),
+        ("\x1b[1;2R", "Match 3 of 3 in B4"),
+    ] {
+        keys(&mut e, key);
+        assert_eq!(e.status, msg);
+    }
+    keys(&mut e, "\x06,");
+    assert_eq!(e.dialog.as_ref().unwrap().note, "1 matching cell");
+    e.update(Key::Enter);
+    assert_eq!(e.status, "Match 1 of 1 in C3");
+    keys(&mut e, "\x06\"");
+    assert_eq!(e.dialog.as_ref().unwrap().note, "No matches");
+    assert_eq!(lit(&e), 0);
+}
+
+#[test]
+fn find_in_sparse_tables_skips_the_live_scan_but_keeps_visible_matches() {
+    use cmedit_rs::render::{Screen, Style, draw};
+    let s = format!("head{}x\nneedle\n{}", ",".repeat(100), "row\n".repeat(201));
+    let mut e = editor("sparse.csv", &s);
+    keys(&mut e, "\x06needle");
+    assert!(e.dialog.as_ref().unwrap().note.is_empty());
+    let mut screen = Screen::default();
+    draw(&e, &mut screen);
+    assert!(screen.cells.iter().any(|c| c.style == Style::Find));
+    e.update(Key::Enter);
+    assert_eq!(e.status, "Found in A2");
+    keys(&mut e, "\x1b[1;2R");
+    assert_eq!(e.status, "Found in A2");
+}
+
+#[test]
+fn find_count_is_capped_but_cell_search_continues() {
+    let mut e = editor("big.csv", &"match\n".repeat(1002));
+    keys(&mut e, "\x06match");
+    assert_eq!(e.dialog.as_ref().unwrap().note, "1000+ cells");
+    e.update(Key::Enter);
+    assert_eq!(e.status, "Found in A1");
+    keys(&mut e, "\x1b[1;2R");
+    assert_eq!(e.status, "Found in A1002");
+}
+
+fn size_mouse(x: usize, y: usize, pressed: bool, drag: bool, clicks: u8) -> Key {
+    use cmedit_rs::input::{Button, Mouse};
+    Key::Mouse(Mouse {
+        x,
+        y,
+        pressed,
+        drag,
+        clicks,
+        button: Button::Left,
+        mods: Default::default(),
+    })
+}
+
+#[test]
+fn tall_row_drag_double_click_and_clamping_share_screen_geometry() {
+    use cmedit_rs::render::{Renderer, Screen, draw};
+    let mut e = editor("tall.csv", "a,b\nx,\"1\n2\n3\n4\n5\n6\n7\n8\n9\n10\"\ny,z");
+    let marker = |e: &Editor, y: usize| {
+        let mut s = Screen::default();
+        draw(e, &mut s);
+        s.cells[y * s.cols + 1].ch
+    };
+    assert_eq!(marker(&e, 5), '+');
+    let mut r = Renderer::default();
+    e.update(size_mouse(2, 5, true, false, 1));
+    assert!(r.frame(&e).contains("]22;row-resize"));
+    e.update(size_mouse(1, 7, true, true, 1));
+    assert_eq!(e.doc().table.as_ref().unwrap().height(1), 5);
+    assert!(e.status.contains("5 of 10"));
+    e.update(size_mouse(1, 23, false, false, 1)); // release beyond data region
+    assert_eq!(marker(&e, 7), '+');
+    e.update(size_mouse(1, 7, true, false, 2));
+    assert_eq!(e.doc().table.as_ref().unwrap().height(1), 3);
+    e.update(size_mouse(1, 5, true, false, 2));
+    assert_eq!(e.doc().table.as_ref().unwrap().height(1), 10);
+    assert_eq!(marker(&e, 12), '−');
+    e.update(size_mouse(1, 12, true, false, 1));
+    e.update(size_mouse(1, 1, true, true, 1));
+    e.update(size_mouse(1, 0, false, false, 1));
+    assert_eq!(e.doc().table.as_ref().unwrap().height(1), 3);
+    assert!(e.doc().table.as_ref().unwrap().user_heights.is_empty());
+    assert!(!e.doc().modified());
+}
+
+#[test]
+fn resize_handles_ignore_cell_hover_and_survive_narrowing_the_view() {
+    use cmedit_rs::{
+        input::{Button, Mouse},
+        render::Renderer,
+    };
+    let mut e = editor("t.csv", "abcd,b\nc,d");
+    let mut r = Renderer::default();
+    e.update(Key::Char('x'));
+    e.update(Key::Mouse(Mouse {
+        x: 3,
+        y: 2,
+        button: Button::None,
+        pressed: true,
+        drag: false,
+        clicks: 0,
+        mods: Default::default(),
+    }));
+    assert!(e.doc().table.as_ref().unwrap().edit.is_some());
+    e.update(Key::Esc);
+    e.update(size_mouse(7, 1, true, false, 1));
+    assert!(r.frame(&e).contains("]22;col-resize"));
+    e.update(size_mouse(53, 3, true, true, 1));
+    assert_eq!(e.doc().table.as_ref().unwrap().width(0), 50);
+    e.resize(10, 18);
+    e.update(size_mouse(1, 1, true, true, 1));
+    e.update(size_mouse(1, 9, false, false, 1));
+    assert_eq!(e.doc().table.as_ref().unwrap().width(0), 2);
+    e.update(size_mouse(5, 1, true, false, 2));
+    assert_eq!(e.doc().table.as_ref().unwrap().width(0), 4);
+    assert_eq!(e.doc().table.as_ref().unwrap().height(0), 1);
+    assert_eq!(e.doc().history_depths(), (0, 0));
+}

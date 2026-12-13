@@ -64,24 +64,38 @@ impl Editor {
         if !matches!(d.kind, Kind::Find | Kind::Replace) {
             return;
         }
+        d.live_find = None;
+        d.note.clear();
         let text = d.value(0);
-        let buf = &self.docs[self.active].buffer;
-        if text.is_empty() || text.contains('\n') || buf.chars() > LIVE_LIMIT || text.len() > 65536
-        {
-            d.note.clear();
+        let doc = &self.docs[self.active];
+        let buf = &doc.buffer;
+        if text.is_empty() || text.len() > 65536 {
             return;
         }
         let pattern = Pattern::new(text, d.checks[0].1, d.checks.get(1).is_some_and(|c| c.1));
-        let n = pattern
-            .indices(buf.stream(), true)
-            .take(COUNT_CAP + 1)
-            .count();
-        d.note = match n {
-            0 => "No matches".into(),
-            1 => "1 match".into(),
-            n if n > COUNT_CAP => format!("{COUNT_CAP}+ matches"),
-            _ => format!("{n} matches"),
+        let single_line = !text.contains('\n');
+        if let Some(t) = &doc.table {
+            if let Some((count, _)) = t.match_count(buf, &pattern) {
+                d.note = match count {
+                    0 => "No matches".into(),
+                    1 => "1 matching cell".into(),
+                    n if n > COUNT_CAP => format!("{COUNT_CAP}+ cells"),
+                    _ => format!("{count} matching cells"),
+                }
+            }
+        } else if single_line && buf.chars() <= LIVE_LIMIT {
+            let n = pattern
+                .indices(buf.stream(), false)
+                .take(COUNT_CAP + 1)
+                .count();
+            d.note = match n {
+                0 => "No matches".into(),
+                1 => "1 match".into(),
+                n if n > COUNT_CAP => format!("{COUNT_CAP}+ matches"),
+                _ => format!("{n} matches"),
+            }
         }
+        d.live_find = single_line.then_some(pattern);
     }
 
     pub(super) fn search_submit(&mut self, d: Dialog, button: usize) {
@@ -170,7 +184,11 @@ impl Editor {
         if let Some(table) = d.table.as_mut() {
             if table.find(&d.buffer, &pat, backward, inclusive) {
                 d.cursor = table.text_position(&d.buffer);
-                self.status = format!("Found in {}", table.current.name());
+                let cell = table.current.name();
+                self.status = match table.match_count(&d.buffer, &pat) {
+                    Some((n, i)) if i > 0 => format!("Match {i} of {n} in {cell}"),
+                    _ => format!("Found in {cell}"),
+                };
                 self.ensure_visible();
             } else {
                 self.status = format!("Not found: {}", self.search.term)

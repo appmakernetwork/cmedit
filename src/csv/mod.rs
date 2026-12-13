@@ -14,6 +14,7 @@ use crate::{
     dialog::Field,
     width,
 };
+pub(crate) use layout::Resize;
 pub use layout::{Column, VisibleRow};
 use std::{borrow::Cow, collections::BTreeMap, path::Path};
 
@@ -187,7 +188,7 @@ pub struct Table {
     pub widths: Vec<usize>,
     pub user_widths: BTreeMap<usize, usize>,
     pub user_heights: BTreeMap<usize, usize>,
-    pub dragging: Option<(usize, usize)>,
+    pub(crate) dragging: Option<Resize>,
     records: Vec<Record>,
     line_index: Vec<usize>,
     counts: Vec<[u32; 33]>,

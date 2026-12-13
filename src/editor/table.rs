@@ -1,6 +1,6 @@
 use super::{Editor, Effect, Layout};
 use crate::{
-    csv::{Cell, Editing, Structure, Table, column_name},
+    csv::{Cell, Editing, Resize, Structure, Table, column_name},
     dialog::Field,
     document::{Document, RowChange},
     input::{Button, Key, Mouse, Nav},
@@ -12,6 +12,36 @@ impl Editor {
         use Key::*;
         let l = self.layout();
         let freeze = self.config.freeze;
+        if let Mouse(m) = key
+            && (!m.pressed || m.button == Button::None)
+        {
+            return Some(vec![]);
+        }
+        if let Mouse(m) = key
+            && m.pressed
+            && !m.drag
+            && m.button == Button::Left
+            && let Some(handle) = self.table_handle(m.x, m.y)
+        {
+            let t = self.docs[self.active].table.as_mut().unwrap();
+            if m.clicks < 2 {
+                t.dragging = Some(handle);
+            } else {
+                self.status = match handle {
+                    Resize::Column(col) => {
+                        t.user_widths.remove(&col);
+                        format!("Column {} width: auto", column_name(col))
+                    }
+                    Resize::Row(row) if t.height(row) > 3 => {
+                        t.user_heights.remove(&row);
+                        format!("Row {} height: auto", row + 1)
+                    }
+                    Resize::Row(row) => size_row(t, row, l, freeze, usize::MAX).unwrap_or_default(),
+                };
+                self.ensure_visible();
+            }
+            return Some(vec![]);
+        }
         // Delegate true global shortcuts only. Never fall through to text
         // editing with a live table and an invisible text cursor.
         match key {
@@ -232,21 +262,23 @@ fn edit_key(t: &mut Table, d: &mut Document, key: &Key) -> Result<bool, &'static
 }
 
 fn mouse(t: &mut Table, d: &mut Document, m: Mouse, l: Layout, freeze: bool) -> bool {
-    if !m.pressed {
-        t.dragging = None;
-        return false;
-    }
-    if m.drag
-        && let Some((col, origin)) = t.dragging
-    {
-        t.user_widths
-            .insert(col, m.x.saturating_sub(origin).clamp(2, 200));
-        return true;
-    }
     let x = m.x.saturating_sub(l.left);
     let y = m.y.saturating_sub(l.top);
     commit(t, d);
     match m.button {
+        Button::WheelUp | Button::WheelDown if m.mods.shift => {
+            t.navigate(
+                if m.button == Button::WheelUp {
+                    Nav::Left
+                } else {
+                    Nav::Right
+                },
+                false,
+                false,
+                1,
+            );
+            return true;
+        }
         Button::WheelUp | Button::WheelDown => {
             let n = if m.button == Button::WheelUp {
                 Nav::PageUp
@@ -285,16 +317,6 @@ fn mouse(t: &mut Table, d: &mut Document, m: Mouse, l: Layout, freeze: bool) -> 
         return true;
     }
     let cols = t.columns(w);
-    if y == 0
-        && let Some(c) = cols.iter().find(|c| c.x + c.width == x)
-    {
-        if m.clicks >= 2 {
-            t.user_widths.remove(&c.col);
-        } else {
-            t.dragging = Some((c.col, l.left + c.x));
-        }
-        return true;
-    }
     let row = t
         .visible(h, freeze)
         .into_iter()
@@ -316,14 +338,8 @@ fn mouse(t: &mut Table, d: &mut Document, m: Mouse, l: Layout, freeze: bool) -> 
             }
         }
         (Some(r), None) if x < t.gutter() => {
-            if x + 1 == t.gutter() && t.height(r.row) >= 3 {
-                if t.user_heights.remove(&r.row).is_none() {
-                    t.user_heights.insert(r.row, t.line_count(r.row).min(100));
-                }
-            } else {
-                t.anchor = Some(Cell::new(r.row, 0));
-                t.current = Cell::new(r.row, t.cols() - 1)
-            }
+            t.anchor = Some(Cell::new(r.row, 0));
+            t.current = Cell::new(r.row, t.cols() - 1);
         }
         (None, Some(c)) if y == 0 => {
             t.anchor = Some(Cell::new(0, c.col));
@@ -332,4 +348,96 @@ fn mouse(t: &mut Table, d: &mut Document, m: Mouse, l: Layout, freeze: bool) -> 
         _ => {}
     }
     true
+}
+
+fn size_row(t: &mut Table, row: usize, l: Layout, freeze: bool, y: usize) -> Option<String> {
+    let r = t
+        .visible(l.view.height, freeze)
+        .into_iter()
+        .find(|r| r.row == row)?;
+    let lines = t.line_count(row);
+    let height = y
+        .saturating_sub(l.top + r.y)
+        .saturating_add(1)
+        .min(l.view.height - r.y)
+        .min(lines);
+    t.user_heights.insert(row, height);
+    Some(format!(
+        "Row {} height: {} of {lines} lines",
+        row + 1,
+        t.height(row)
+    ))
+}
+
+impl Editor {
+    fn table_handle(&self, x: usize, y: usize) -> Option<Resize> {
+        let t = self.doc().table.as_ref()?;
+        let l = self.layout();
+        t.resize_at(
+            x.checked_sub(l.left)?,
+            y.checked_sub(l.top)?,
+            l.view.width,
+            l.view.height,
+            self.config.freeze,
+        )
+    }
+
+    pub(crate) fn table_pointer(&self) -> Option<&'static str> {
+        let t = self.doc().table.as_ref()?;
+        if self.menu.is_some()
+            || self.dialog.is_some()
+            || self.settings.is_some()
+            || self.picker.is_some()
+            || self.explorer.modal.is_some()
+            || self.panel.visible
+        {
+            return None;
+        }
+        t.dragging
+            .or_else(|| {
+                let (x, y) = self.terminal.pointer?;
+                self.table_handle(x, y)
+            })
+            .map(Resize::pointer)
+    }
+
+    // Capture the complete drag even when it leaves the table. Deferring
+    // scroll adjustment to release keeps the handle under the pointer.
+    pub(super) fn drag_table_size(&mut self, m: Mouse) -> bool {
+        let Some(handle) = self.doc().table.as_ref().and_then(|t| t.dragging) else {
+            return false;
+        };
+        self.hint_hover = false;
+        let l = self.layout();
+        let t = self.docs[self.active].table.as_mut().unwrap();
+        if !m.pressed {
+            if let Resize::Row(row) = handle
+                && row < t.rows()
+                && t.height(row) <= 3
+            {
+                t.user_heights.remove(&row);
+            }
+            t.dragging = None;
+            self.ensure_visible();
+        } else {
+            let msg = match handle {
+                Resize::Row(row) => size_row(t, row, l, self.config.freeze, m.y),
+                Resize::Column(col) => t
+                    .columns(l.view.width)
+                    .into_iter()
+                    .find(|c| c.col == col)
+                    .map(|c| {
+                        let width = m.x.saturating_sub(l.left + c.x).clamp(2, 200);
+                        t.user_widths.insert(col, width);
+                        format!("Column {} width: {width}", column_name(col))
+                    }),
+            };
+            if let Some(msg) = msg {
+                self.status = msg;
+            } else {
+                t.dragging = None;
+            }
+        }
+        true
+    }
 }

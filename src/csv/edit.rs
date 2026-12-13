@@ -58,9 +58,36 @@ impl Table {
         self.anchor = None;
     }
 
+    /// The search unit is a decoded cell. Count it once, regardless of
+    /// how many hits it contains. The second number is the current ordinal.
+    pub(crate) fn match_count(&self, buf: &Buffer, p: &Pattern) -> Option<(usize, usize)> {
+        use crate::search::{COUNT_CAP, LIVE_LIMIT};
+        if self.rows().saturating_mul(self.cols()) > 20_000 || buf.chars() > LIVE_LIMIT {
+            return None;
+        }
+        let (mut count, mut ordinal) = (0, 0);
+        for row in 0..self.rows() {
+            let text = self.row_text(buf, row);
+            for col in 0..self.row_len(row) {
+                let cell = Cell::new(row, col);
+                if p.indices(unquote(self.raw(&text, cell)).chars(), true)
+                    .next()
+                    .is_some()
+                {
+                    count += 1;
+                    if cell == self.current {
+                        ordinal = count;
+                    }
+                    if count > COUNT_CAP {
+                        return Some((count, 0));
+                    }
+                }
+            }
+        }
+        Some((count, ordinal))
+    }
+
     pub fn find(&mut self, b: &Buffer, p: &Pattern, back: bool, inclusive: bool) -> bool {
-        let size = self.rows() * self.cols();
-        let at = self.current.row * self.cols() + self.current.col;
         // Visit only physically present fields, even on sparse jagged grids.
         for j in 0..=self.rows() {
             let row = if back {
@@ -72,15 +99,15 @@ impl Table {
             let cols = self.row_len(row);
             for k in 0..cols {
                 let col = if back { cols - 1 - k } else { k };
-                let i = row * self.cols() + col;
-                let delta = if back {
-                    (at + size - i) % size
+                // Visit the current row twice, stopping at the starting
+                // column on wrap. Avoid multiplying sparse grid dimensions.
+                let past = if back {
+                    col < self.current.col
                 } else {
-                    (i + size - at) % size
+                    col > self.current.col
                 };
-                if (delta == 0 && !inclusive && j < self.rows())
-                    || j == 0 && ((back && i > at) || (!back && i < at))
-                {
+                let initial = past || inclusive && col == self.current.col;
+                if j == 0 && !initial || j == self.rows() && initial {
                     continue;
                 }
                 let cell = Cell::new(row, col);
