@@ -253,6 +253,40 @@ struct Context<'a> {
     room: usize,
     scan: Scan,
 }
+// Conservative bounds for an isolated layer. If a filter can generate
+// colour outside its source, or inspecting the group costs too much,
+// use the parent extent. Never crop a shadow down to its source path.
+fn ink_bounds(nodes: &[Node], m: Matrix, left: &mut usize, depth: usize) -> Option<Rect> {
+    if depth > MAX_DEPTH {
+        return None;
+    }
+    let mut total: Option<Rect> = None;
+    for node in nodes {
+        *left = left.checked_sub(1)?;
+        let t = m * node.m;
+        let r = match &node.op {
+            Kind::Group(g) if g.filters.is_empty() => ink_bounds(&g.children, t, left, depth + 1)?,
+            Kind::Group(_) => return None,
+            Kind::Image(..) => Rect::new(0., 0., 1., 1.).map(t),
+            Kind::Fill(p, ..) | Kind::Stroke(p, ..) => {
+                *left = left.checked_sub(p.0.len())?;
+                let b = p.bounds()?.map(t);
+                if let Kind::Stroke(_, _, pen) = &node.op {
+                    let k = if pen.fixed {
+                        1.
+                    } else {
+                        t.max_scale() * std::f32::consts::SQRT_2
+                    };
+                    b.pad((pen.width.abs() * pen.miter.max(1.) * k).max(1.))
+                } else {
+                    b
+                }
+            }
+        };
+        total = Some(total.map_or(r, |s| s.union(r)))
+    }
+    total
+}
 impl Context<'_> {
     fn draw(&mut self, img: &mut Image, items: &[Node], parent: Matrix, depth: usize) -> bool {
         if depth > MAX_DEPTH {
@@ -411,14 +445,40 @@ impl Context<'_> {
         {
             return self.draw(img, &g.children, m, depth);
         }
-        let count = img.width * img.height;
+        // Restrict all temporary images, including the mask and the
+        // filter chain, to the actual affected region.
+        let mut r = Rect::new(0., 0., img.width as f32, img.height as f32);
+        if g.filters.is_empty()
+            && let Some(b) = ink_bounds(&g.children, m, &mut 16384, 0)
+        {
+            r = r.intersection(b.pad(1.))
+        }
+        if g.filters.is_empty()
+            && let Some(clip) = &g.clip
+            && let Some(b) = ink_bounds(clip, m, &mut 16384, 0)
+        {
+            r = r.intersection(b.pad(1.))
+        }
+        if r.w <= 0. || r.h <= 0. {
+            return true;
+        }
+        let (x, y) = (r.x as usize, r.y as usize);
+        let w = (r.right().ceil() as usize).min(img.width).saturating_sub(x);
+        let h = (r.bottom().ceil() as usize)
+            .min(img.height)
+            .saturating_sub(y);
+        if w == 0 || h == 0 {
+            return true;
+        }
+        let m = Matrix::translate(-(x as f32), -(y as f32)) * m;
+        let count = w * h;
         if count > self.room {
             self.skipped += 1;
             return true;
         }
         self.room -= count;
         self.fuel = self.fuel.saturating_sub(count as u64);
-        let mut tmp = blank(img.width, img.height, [0; 4]);
+        let mut tmp = blank(w, h, [0; 4]);
         if !self.draw(&mut tmp, &g.children, m, depth) {
             return false;
         }
@@ -445,7 +505,7 @@ impl Context<'_> {
             }
             self.room -= count;
             self.fuel = self.fuel.saturating_sub(count as u64 * 2);
-            let mut cover = blank(img.width, img.height, [0; 4]);
+            let mut cover = blank(w, h, [0; 4]);
             if !self.draw(&mut cover, mask, m, depth) {
                 return false;
             }
@@ -459,11 +519,14 @@ impl Context<'_> {
             }
             self.room += count;
         }
-        for (i, (v, src)) in img.pixels.iter_mut().zip(tmp.pixels).enumerate() {
-            if i % 65536 == 0 && (self.stop)() {
+        for (row, source) in tmp.pixels.chunks_exact(w).enumerate() {
+            if (self.stop)() {
                 return false;
             }
-            node.blend.over(v, src, node.opacity)
+            let begin = (row + y) * img.width + x;
+            for (v, &src) in img.pixels[begin..begin + w].iter_mut().zip(source) {
+                node.blend.over(v, src, node.opacity)
+            }
         }
         self.room += count;
         self.fuel > 0

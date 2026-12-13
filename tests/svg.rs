@@ -200,3 +200,15 @@ fn svg_filter_colour_space_can_be_overridden() {
         assert_eq!(at(&img, 20, 20), [n, n, n, 255]);
     }
 }
+#[test]
+fn path_arc_sweep_and_literal_style_definitions() {
+    let sc = svg::parse(
+        br#"<!DOCTYPE svg [<!ENTITY ink "fill:red;stroke:blue">]>
+      <svg><path style="&ink;" d="M50 10 A40 40 0 0 1 90 50 L50 50Z"/></svg>"#,
+    )
+    .unwrap();
+    let img = render(&sc);
+    assert_eq!(at(&img, 55, 40), RED);
+    assert_eq!(at(&img, 40, 40), CLEAR);
+    assert_eq!(at(&img, 89, 11), CLEAR);
+}

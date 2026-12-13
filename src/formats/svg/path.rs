@@ -116,7 +116,7 @@ fn arc(path: &mut Path, p: Point, end: Point, r: Point, angle: f32, large: bool,
     let scale = len.max(1.);
     let unit = half * (1. / scale);
     let offset = unit.normal().unit()
-        * ((1. - len * len).max(0.).sqrt() * if large == sweep { -1. } else { 1. });
+        * ((1. - len * len).max(0.).sqrt() * if large == sweep { 1. } else { -1. });
     let (a, b) = (unit - offset, unit * (-1.) - offset);
     let from = a.y.atan2(a.x);
     let mut delta = a.cross(b).atan2(a.dot(b));
@@ -275,6 +275,12 @@ mod tests {
     }
     #[test]
     fn arcs() {
+        let quarter = data("M10 0A10 10 0 0 1 0 10");
+        assert_eq!(quarter.0.len(), 2);
+        assert!(
+            matches!(quarter.0[1],Verb::Cubic(a,b,_) if (a-Point::new(10.,5.52285)).length()<1e-3 && (b-Point::new(5.52285,10.)).length()<1e-3)
+        );
+        assert_eq!(data("M10 0A10 10 0 1 1 0 10").0.len(), 4);
         for (spec, dy) in [("M0 0a1 1 0 0110 0", -5.), ("M0 0a5 5 0 1010 0", 5.)] {
             let p = data(spec);
             assert_eq!(p.0.len(), 3);

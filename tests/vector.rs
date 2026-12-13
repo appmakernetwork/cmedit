@@ -168,3 +168,9 @@ fn rejects_excess_and_honours_cancellation() {
     }
     assert_eq!(counter, 6)
 }
+
+#[test]
+fn cropped_nearly_quadratic_cubic_keeps_its_apex() {
+    let p = cmedit_rs::formats::svg::path::data("M11.88 2.081 c2.771-2.773 7.267-2.773 10.041 0");
+    assert!(p.bounds().unwrap().y.abs() < 0.01);
+}

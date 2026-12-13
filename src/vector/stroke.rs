@@ -49,15 +49,29 @@ impl Outline<'_> {
         if cross.abs() < 0.00001 && u.dot(v) > 0. {
             return Some(());
         }
-        if self.pen.join == Join::Round {
-            return self.disk(b);
-        }
         let r = if cross > 0. {
             -self.radius
         } else {
             self.radius
         };
         let (p, q) = (b + u.normal() * r, b + v.normal() * r);
+        if self.pen.join == Join::Round {
+            // Only fill the outside sector. A full disk would extend past
+            // a nearby butt cap on a flattened curve.
+            let delta = cross.atan2(u.dot(v));
+            let steps = (self.circle as f32 * delta.abs() / TAU).ceil().max(1.) as usize;
+            let mut prev = p;
+            for i in 1..=steps {
+                let next = if i == steps {
+                    q
+                } else {
+                    b + Matrix::rotate(delta * i as f32 / steps as f32).map(p - b)
+                };
+                self.polygon(&[b, prev, next])?;
+                prev = next
+            }
+            return Some(());
+        }
         if self.pen.join == Join::Miter && cross.abs() > 0.00001 {
             let pivot = p + u * ((q - p).cross(v) / cross);
             if pivot.distance(b) <= self.pen.miter * self.radius {

@@ -110,6 +110,67 @@ impl Element {
         self.attr("href").unwrap_or_else(|| self.get("xlink:href"))
     }
 }
+// Older Illustrator files put style strings in a DOCTYPE internal
+// subset. Only accept literal values. Never expand a second level,
+// process markup from an entity or read an external DTD.
+struct Literals<'a> {
+    map: HashMap<&'a str, &'a str>,
+    room: usize,
+}
+impl<'a> Literals<'a> {
+    fn new(source: &'a str) -> Self {
+        let mut map = HashMap::new();
+        let head = &source[..source.floor_char_boundary((512 * 1024).min(source.len()))];
+        if let Some((_, doctype)) = head.split_once("<!DOCTYPE")
+            && let Some((body, _)) = doctype.split_once("]>")
+        {
+            for part in body.split("<!ENTITY").skip(1).take(256) {
+                let Some((key, rest)) = part.trim_start().split_once(char::is_whitespace) else {
+                    continue;
+                };
+                let value = rest.trim_start();
+                let Some(q @ ('\'' | '"')) = value.chars().next() else {
+                    continue;
+                };
+                if let Some((text, _)) = value[1..].split_once(q)
+                    && key.len() <= 64
+                    && !key.starts_with('%')
+                    && !text.contains(['<', '&'])
+                    && text.len() <= 65536
+                {
+                    map.insert(key, text);
+                }
+            }
+        }
+        Self {
+            map,
+            room: 4 * 1024 * 1024,
+        }
+    }
+    fn expand(&mut self, v: Cow<'a, str>) -> String {
+        if self.room == 0 || self.map.is_empty() || !v.contains('&') {
+            return v.into_owned();
+        }
+        let mut left = self.room.min(65536);
+        let mut parts = v.split('&');
+        let mut out = String::from(parts.next().unwrap());
+        for part in parts {
+            if let Some((name, tail)) = part.split_once(';')
+                && let Some(&text) = self.map.get(name)
+                && text.len() <= left
+            {
+                left -= text.len();
+                self.room -= text.len();
+                out.push_str(text);
+                out.push_str(tail);
+            } else {
+                out.push('&');
+                out.push_str(part)
+            }
+        }
+        out
+    }
+}
 pub(super) struct Tree {
     pub nodes: Vec<Element>,
     pub ids: HashMap<String, usize>,
@@ -130,6 +191,7 @@ impl Tree {
         let mut rules = String::new();
         let mut prefix = "";
         let mut left = 1_000_000usize;
+        let mut literals = Literals::new(source);
         for event in xml::parse(source) {
             if tree.nodes.len() >= 300_000 {
                 return Err("Too many SVG elements");
@@ -160,7 +222,7 @@ impl Tree {
                         if attrs.len() >= 128 {
                             return Err("Too many attributes on SVG element");
                         }
-                        attrs.push((k.to_owned(), v.into_owned()))
+                        attrs.push((k.to_owned(), literals.expand(v)))
                     }
                     Element {
                         tag: if foreign { "foreignObject" } else { tag.name }.to_owned(),
@@ -174,12 +236,12 @@ impl Tree {
                     };
                     match tree.get(i).tag.as_str() {
                         "style" => {
-                            rules.push_str(&text);
+                            rules.push_str(&literals.expand(text));
                             rules.push('\n');
                             continue;
                         }
                         "tspan" | "text" | "textPath" | "a" => Element {
-                            text: text.into_owned(),
+                            text: literals.expand(text),
                             ..Default::default()
                         },
                         _ => continue,

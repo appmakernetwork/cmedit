@@ -330,16 +330,20 @@ impl Path {
                 Verb::Cubic(a, b, q) => {
                     add(q);
                     for (p0, p1, p2, p3) in [(last.x, a.x, b.x, q.x), (last.y, a.y, b.y, q.y)] {
+                        // Near-quadratic cubics have one very distant root.
+                        // Subtracting nearly equal f32 values for the other
+                        // one can chop the top off a cropped curve.
+                        let [p0, p1, p2, p3] = [p0, p1, p2, p3].map(f64::from);
                         let u = p3 - 3. * p2 + 3. * p1 - p0;
                         let v = p0 - 2. * p1 + p2;
                         let w = p1 - p0;
-                        let roots = if u.abs() < 1e-9 {
-                            [-w / (2. * v), f32::NAN]
+                        let roots = if u == 0. {
+                            [-w / (2. * v), f64::NAN]
                         } else {
-                            let k = (v * v - u * w).sqrt();
-                            [(-v + k) / u, (-v - k) / u]
+                            let k = -v - (v * v - u * w).sqrt().copysign(v);
+                            [k / u, w / k]
                         };
-                        for t in roots {
+                        for t in roots.map(|x| x as f32) {
                             if t > 0. && t < 1. {
                                 let m = 1. - t;
                                 add(last * (m * m * m)

@@ -231,9 +231,9 @@ impl<'a> Builder<'a, '_, '_> {
         if st.clip {
             out.push(Node::fill(path, WHITE).at(scale))
         } else if !matches!(st.prop("stroke"), "" | "none") || st.prop("fill").starts_with("url(") {
-            let glyph = self.work.geometry(path.map(scale))?;
+            let glyph = self.work.geometry(path.map(m * scale))?;
             let bbox = glyph.bounds()?;
-            out.push(self.paint_shape(run.id, st, glyph, bbox)?)
+            return self.paint_shape(run.id, st, glyph, bbox);
         } else {
             let fill = if st.prop("fill").is_empty() {
                 BLACK
