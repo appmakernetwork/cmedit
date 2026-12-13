@@ -601,6 +601,9 @@ pub struct Renderer {
     out: String,
 }
 impl Renderer {
+    pub(crate) fn needs_glyphs(&self) -> bool {
+        self.strips.missing
+    }
     pub fn teardown(&self) -> &'static str {
         if self.strips.active()
             || self.tiles.kitty()

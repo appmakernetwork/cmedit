@@ -18,8 +18,12 @@ impl Row {
     pub fn current(&self, cfg: &Config) -> usize {
         (self.index)(cfg).min(self.choices.len() - 1)
     }
-    pub fn value(&self, cfg: &Config) -> &'static str {
-        self.choices[self.current(cfg)]
+    pub fn value<'a>(&self, cfg: &'a Config) -> &'a str {
+        if self.key == "text-font" {
+            &cfg.text_font
+        } else {
+            self.choices[self.current(cfg)]
+        }
     }
 }
 const BOOL: &[&str] = &["off", "on"];
@@ -213,6 +217,13 @@ pub const ROWS: &[Row] = &[
         help: "Use graphical text on Kitty terminals with known cell size.",
         choices: &["terminal", "kitty"],
         index: |c| usize::from(c.graphics),
+    },
+    Row {
+        key: "text-font",
+        label: "Text font",
+        help: "Choose CMeDit Mono or the system monospace face. Set a family name in the config file.",
+        choices: &["builtin", "system"],
+        index: |c| usize::from(c.text_font == "system"),
     },
     Row {
         key: "svg-view",

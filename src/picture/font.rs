@@ -20,8 +20,11 @@ impl Font {
         } else {
             "fine"
         };
+        Self::new(font::bundled(family))
+    }
+    pub fn new(face: Arc<Face>) -> Self {
         Self {
-            face: font::bundled(family),
+            face,
             size: RefCell::new(None),
         }
     }

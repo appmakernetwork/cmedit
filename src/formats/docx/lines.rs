@@ -159,7 +159,7 @@ impl Font {
         let (l, size) = self.display(left);
         let (r, _) = self.display(right);
         if let (Some(a), Some(b)) = (self.face.glyph(l), self.face.glyph(r)) {
-            quant(self.face.kern(a, b) * size * self.fmt.scale)
+            quant(self.face.pair_adjustment(a, b) * size * self.fmt.scale)
         } else {
             0.
         }

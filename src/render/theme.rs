@@ -94,6 +94,43 @@ const CHERRY: Palette = Palette {
     ty: [58, 62, 152],
     error: [167, 26, 61],
 };
+fn indexed(n: u8) -> Rgb {
+    match n {
+        0..=15 => [
+            [0, 0, 0],
+            [205, 49, 49],
+            [13, 188, 121],
+            [229, 229, 16],
+            [36, 114, 200],
+            [188, 63, 188],
+            [17, 168, 205],
+            [229, 229, 229],
+            [102, 102, 102],
+            [241, 76, 76],
+            [35, 209, 139],
+            [245, 245, 67],
+            [59, 142, 234],
+            [214, 112, 214],
+            [41, 184, 219],
+            [255, 255, 255],
+        ][n as usize],
+        16..=231 => {
+            let v = n - 16;
+            [v / 36, (v / 6) % 6, v % 6].map(|c| if c == 0 { 0 } else { 55 + c * 40 })
+        }
+        _ => [8 + 10 * (n - 232); 3],
+    }
+}
+fn ansi(value: u32, default: Rgb) -> Rgb {
+    if value == 0 {
+        return default;
+    }
+    if value < crate::vt::TRUE {
+        return indexed((value - 1) as u8);
+    }
+    let [_, r, g, b] = value.to_be_bytes();
+    [r, g, b]
+}
 impl Theme {
     pub(super) fn resolve(name: &str, light: bool) -> Self {
         match name {
@@ -124,7 +161,26 @@ impl Theme {
         } else {
             &MIDNIGHT
         };
-        Self::colors(self.palette().unwrap_or(fallback), style)
+        let (fg, bg) = Self::colors(self.palette().unwrap_or(fallback), style);
+        match style {
+            Style::Terminal(p) => {
+                use crate::vt;
+                let (mut fg, mut bg) = (ansi(p.fg, fg), ansi(p.bg, bg));
+                if p.flags & vt::REVERSE != 0 {
+                    std::mem::swap(&mut fg, &mut bg);
+                }
+                if p.flags & vt::HIDDEN != 0 {
+                    fg = bg;
+                } else if p.flags & vt::DIM != 0 {
+                    for i in 0..3 {
+                        fg[i] = ((fg[i] as u16 + bg[i] as u16) / 2) as u8;
+                    }
+                }
+                (fg, bg)
+            }
+            Style::Pixels(t, b) => (indexed(t), indexed(b)),
+            _ => (fg, bg),
+        }
     }
     fn colors(p: &Palette, style: Style) -> (Rgb, Rgb) {
         use Style::*;

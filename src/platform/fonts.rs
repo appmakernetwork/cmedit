@@ -237,3 +237,30 @@ pub fn resolve(families: &str, bold: bool, italic: bool) -> Option<Arc<Face>> {
     }
     match_family("dejavusans", weight, slant).or_else(|| match_family("arial", weight, slant))
 }
+
+/// Named families only. A miss must not insert the default sans face in
+/// every slot. Leave room for CJK and symbol coverage on minimal systems.
+pub(crate) fn fallbacks(stop: &dyn Fn() -> bool) -> Vec<Arc<Face>> {
+    let mut result = Vec::new();
+    let mut left = 20 * 1024 * 1024;
+    for group in [
+        &["dejavusans", "notosans", "arial", "freesans"][..],
+        &["droidsansfallbackfull", "notosanscjk", "msyh", "unifont"],
+        &["notosanssymbols2", "seguisym", "symbola"],
+        &["freeserif", "notosansmath", "dejavuserif"],
+    ] {
+        for &family in group {
+            if stop() {
+                return result;
+            }
+            if let Some(f) = match_family(family, false, false)
+                && f.bytes() <= left
+            {
+                left -= f.bytes();
+                result.push(f);
+                break;
+            }
+        }
+    }
+    result
+}

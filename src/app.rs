@@ -5,6 +5,7 @@ mod definitions;
 mod display;
 mod filter;
 mod folder;
+mod fonts;
 mod journal;
 mod lint;
 mod loader;
@@ -112,6 +113,7 @@ pub struct Jobs {
     lint: lint::Lint,
     loader: loader::Loader,
     vectors: vector::Driver,
+    fonts: fonts::Driver,
     picture: crate::jobs::Worker<picture::Result>,
     raster: crate::jobs::Worker<Result<crate::picture::Product, &'static str>>,
     link: crate::jobs::Worker<Result<(), String>>,
@@ -471,6 +473,7 @@ pub fn run_display(
     };
     'driver: loop {
         repaint |= jobs.vectors.tick(&mut e);
+        repaint |= jobs.fonts.tick(&mut e, display.needs_glyphs());
         repaint |= display.pending();
         if repaint {
             e.sync_issues();
@@ -506,6 +509,7 @@ pub fn run_display(
             || jobs.picture.running()
             || jobs.raster.running()
             || jobs.vectors.running()
+            || jobs.fonts.running()
             || jobs.save.running()
             || jobs.search.running()
         {

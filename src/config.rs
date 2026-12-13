@@ -43,6 +43,7 @@ pub struct Config {
     pub restore: bool,
     pub folder_view: bool,
     pub graphics: bool,
+    pub text_font: String,
     pub svg_picture: bool,
     pub pdf_view: PageMode,
     pub docx_view: PageMode,
@@ -80,6 +81,7 @@ impl Default for Config {
             restore: false,
             folder_view: true,
             graphics: false,
+            text_font: "builtin".into(),
             svg_picture: true,
             pdf_view: PageMode::Auto,
             docx_view: PageMode::Auto,
@@ -158,6 +160,20 @@ impl Config {
                     "source" => false,
                     "picture" => true,
                     _ => return Err(err()),
+                }
+            }
+            "text-font" => {
+                if raw.is_empty()
+                    || raw.len() > 256
+                    || raw.contains('#')
+                    || raw.chars().any(char::is_control)
+                {
+                    return Err(err());
+                }
+                self.text_font = match value.as_str() {
+                    "builtin" | "cmedit-mono" | "cmedit mono" => "builtin".into(),
+                    "system" => "system".into(),
+                    _ => raw.to_owned(),
                 }
             }
             "text-render" => {

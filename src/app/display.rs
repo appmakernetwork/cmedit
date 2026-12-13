@@ -54,6 +54,12 @@ impl Display {
             Self::Native { expose, .. } => *expose = true,
         }
     }
+    pub fn needs_glyphs(&self) -> bool {
+        match self {
+            Self::Tty(_, r) => r.needs_glyphs(),
+            Self::Native { surface, .. } => surface.needs_glyphs(),
+        }
+    }
     pub fn pending(&self) -> bool {
         matches!(self, Self::Native { pending: true, .. })
     }

@@ -402,13 +402,16 @@ impl Default for Surface {
     }
 }
 impl Surface {
+    pub(crate) fn needs_glyphs(&self) -> bool {
+        self.fonts.missing
+    }
     pub fn image(&self) -> &Image {
         &self.canvas
     }
     pub fn frame(&mut self, e: &Editor, size: (usize, usize), expose: bool) -> Vec<Rect> {
         let (w, h) = (size.0.clamp(1, LIMIT.0), size.1.clamp(1, LIMIT.1));
         let all = rect(0, 0, w, h);
-        let resized = (self.canvas.width, self.canvas.height) != (w, h);
+        let resized = self.fonts.sync(e) || (self.canvas.width, self.canvas.height) != (w, h);
         if resized {
             self.canvas = strips::empty(w, h);
             self.layers.clear();

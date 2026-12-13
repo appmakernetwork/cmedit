@@ -36,3 +36,17 @@ CMeDit `DocxPreset.hs`. Running `python3 tools/docx_presets.py` exports
 their adjustment values, guide formulas, text rectangles and path commands.
 The Rust reader evaluates them at the requested size and applies document
 overrides. Normal builds require only the checked-in text file.
+
+## Graphical text styles
+
+The six additional Fine and Mono faces are raw Deflate streams exported from
+the reference editor's `FontFineStylesData.hs` and `FontMonoStylesData.hs`.
+Run `python3 tools/font_styles.py` with the reference checkout available to
+extract them and verify their individual SHA-256 digests. The application
+inflates each face on first use. Regular, bold, italic and bold italic are
+distinct original CMeDit designs.
+
+The two small `.gpos` test files were constructed by the original
+`FontSpec.hs` functions `gposFixture "DFLT"` and `gposWith` (the mixed-script
+fixture testing preference for Latin). They contain synthetic positioning
+records and no glyph outlines.

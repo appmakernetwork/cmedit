@@ -20,6 +20,7 @@ Usage: cmedit-rs [OPTIONS] [+LINE] [FILE ...]
       --no-auto-indent       Do not copy indentation on Enter
       --wrap                 Start with word wrap on
       --gui                  Open a native Linux window (Wayland or X11)
+      --text-font NAME       builtin, system, or a font family for graphical text
       --text-render MODE     terminal (default) or kitty for graphical rows
       --readonly             Open read-only
       --restore              Reopen the previous session
@@ -87,6 +88,13 @@ fn run() -> Result<(), String> {
                 "--no-auto-indent" => cfg.auto_indent = false,
                 "--wrap" => cfg.wrap = true,
                 "--gui" => gui = true,
+                "--text-font" => cfg.set(
+                    "text-font",
+                    &args.next().ok_or("Expected a font name")?.to_string_lossy(),
+                )?,
+                _ if s.starts_with("--text-font=") => {
+                    cfg.set("text-font", &s["--text-font=".len()..])?
+                }
                 "--text-render" => cfg.set(
                     "text-render",
                     &args

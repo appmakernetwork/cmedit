@@ -3,14 +3,14 @@
 use std::fmt::Write;
 
 pub const TRUE: u32 = 1 << 24;
-const BOLD: u16 = 1;
-const DIM: u16 = 2;
-const ITALIC: u16 = 4;
+pub const BOLD: u16 = 1;
+pub const DIM: u16 = 2;
+pub const ITALIC: u16 = 4;
 pub const UNDERLINE: u16 = 8;
 const BLINK: u16 = 16;
 pub const REVERSE: u16 = 32;
-const HIDDEN: u16 = 64;
-const STRIKE: u16 = 128;
+pub const HIDDEN: u16 = 64;
+pub const STRIKE: u16 = 128;
 const CURL: u16 = 256;
 
 #[derive(Default, Clone, Copy, PartialEq, Eq, Debug)]

@@ -2,6 +2,7 @@
 //! underneath. Cache exact rows in the terminal and bounded glyph masks
 //! locally. A placement can move or be clipped without resending pixels.
 use super::{Cell, Screen, Style, theme::Theme, tiles::upload};
+use crate::vector::font::text::{TextFaces, style};
 use crate::{
     editor::Editor,
     formats::image::{Image, Mode},
@@ -69,7 +70,10 @@ pub(super) struct Strips {
     placed: Vec<Place>,
     seq: u32,
     frame: u64,
-    glyphs: HashMap<(char, usize, usize, bool), Vec<u8>>,
+    glyphs: HashMap<(char, usize, usize, u8), Vec<u8>>,
+    prepared: HashMap<u8, Font>,
+    faces: TextFaces,
+    pub(super) missing: bool,
 }
 pub(super) fn empty(w: usize, h: usize) -> Image {
     Image {
@@ -87,12 +91,29 @@ impl Strips {
     pub fn active(&self) -> bool {
         !self.rows.is_empty()
     }
-    fn mask(&mut self, c: char, w: usize, h: usize, mono: bool) -> &[u8] {
-        if self.glyphs.len() >= 512 {
-            self.glyphs.clear()
+    pub(super) fn sync(&mut self, e: &Editor) -> bool {
+        if self.faces.version == e.faces.version {
+            return false;
         }
-        self.glyphs.entry((c, w, h, mono)).or_insert_with(|| {
-            let font = Font::face(mono, false);
+        self.faces = e.faces.clone();
+        self.prepared.clear();
+        self.glyphs.clear();
+        self.missing = false;
+        true
+    }
+    fn mask(&mut self, c: char, w: usize, h: usize, preferred: u8) -> &[u8] {
+        let (id, gid) = self.faces.select(preferred, c);
+        if gid == 0 {
+            self.missing = true;
+        }
+        if self.glyphs.len() >= 512 && !self.glyphs.contains_key(&(c, w, h, id)) {
+            self.glyphs.clear();
+        }
+        self.glyphs.entry((c, w, h, id)).or_insert_with(|| {
+            let font = self
+                .prepared
+                .entry(id)
+                .or_insert_with(|| Font::new(self.faces.face(id).clone()));
             let size = (h as f32 * 0.92).min(w as f32 * 1.7);
             let advance = font.advance(None, c, size, false).1;
             let mut img = empty(w, h);
@@ -117,11 +138,50 @@ impl Strips {
             let wide = row.get(x + 1).is_some_and(|n| n.ch == '\0');
             let w = if wide { 2 * cw } else { cw };
             let (fg, bg) = key.theme.rgb(c.style);
-            let alpha = (c.ch != ' ').then(|| self.mask(c.ch, w, ch, key.role == Role::Text));
+            let (bold, italic, underline, strike) = match c.style {
+                Style::Terminal(p) => (
+                    p.flags & crate::vt::BOLD != 0,
+                    p.flags & crate::vt::ITALIC != 0,
+                    p.flags & crate::vt::UNDERLINE != 0,
+                    p.flags & crate::vt::STRIKE != 0,
+                ),
+                Style::Rich(p) => (p.bold, p.italic, p.underline, p.strike),
+                _ => (
+                    matches!(
+                        c.style,
+                        Style::Keyword
+                            | Style::Hot
+                            | Style::Focus
+                            | Style::Notice
+                            | Style::Key
+                            | Style::ActiveNumber
+                    ),
+                    false,
+                    false,
+                    false,
+                ),
+            };
+            let face = style(key.role == Role::Text, bold, italic);
+            let alpha = if let Some(marks) = &c.marks {
+                let mut data = self.mask(c.ch, w, ch, face).to_vec();
+                for extra in marks.chars().take(8) {
+                    for (dst, &v) in data.iter_mut().zip(self.mask(extra, w, ch, face)) {
+                        *dst = (*dst).max(v);
+                    }
+                }
+                Some(std::borrow::Cow::Owned(data))
+            } else if c.ch != ' ' {
+                Some(std::borrow::Cow::Borrowed(self.mask(c.ch, w, ch, face)))
+            } else {
+                None
+            };
             for y in 0..ch {
                 let i = y * img.width + x * cw;
                 let dst = &mut img.pixels[i..i + w];
-                if let Some(a) = alpha {
+                if matches!(c.style, Style::Pixels(..)) {
+                    let [r, g, b] = if y < ch / 2 { fg } else { bg };
+                    dst.fill([r, g, b, 255]);
+                } else if let Some(a) = &alpha {
                     for (j, v) in dst.iter_mut().enumerate() {
                         let a = a[y * w + j] as u32;
                         let mix = |k: usize| {
@@ -131,6 +191,9 @@ impl Strips {
                     }
                 } else {
                     dst.fill([bg[0], bg[1], bg[2], 255])
+                }
+                if underline && y + 2 == ch || strike && y == ch / 2 {
+                    dst.fill([fg[0], fg[1], fg[2], 255]);
                 }
                 if y + 2 == ch && matches!(c.style, Style::Issue(_)) {
                     dst.fill([236, 80, 72, 255])
@@ -154,12 +217,14 @@ impl Strips {
             cached.last = self.frame;
             return Some(cached.id);
         }
-        let font = Font::face(key.role == Role::Text, false);
+        let face = style(key.role == Role::Text, false, false);
         if cells.iter().any(|c| {
-            c.marks.is_some()
-                || c.ch != '\0' && font.id(c.ch) == 0
-                || matches!(c.style, Style::Terminal(_) | Style::Pixels(..))
+            c.ch != '\0' && self.faces.select(face, c.ch).1 == 0
+                || c.marks
+                    .as_ref()
+                    .is_some_and(|marks| marks.chars().any(|m| self.faces.select(face, m).1 == 0))
         }) {
+            self.missing = true;
             return None;
         }
         let img = self.raster(key, cells);
@@ -205,6 +270,7 @@ impl Strips {
             out.push_str(END);
             return;
         }
+        let reset = self.sync(e) || reset;
         if reset {
             for r in &self.rows {
                 let _ = write!(out, "\x1b_Ga=d,d=I,q=2,i={}\x1b\\", r.id);

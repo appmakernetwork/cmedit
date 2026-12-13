@@ -151,3 +151,28 @@ fn native_image_survives_modal_and_is_released_on_close() {
     paint(&e, &mut s, &mut pixels);
     assert!(!pixels.contains(&red));
 }
+
+#[test]
+fn configured_font_roundtrips_and_repaints_without_touching_text() {
+    let mut e = editor();
+    assert!(e.config.set("text-font", "").is_err());
+    assert!(e.config.set("text-font", "foo\nbar").is_err());
+    e.config.set("text-font", "CMeDit Mono").unwrap();
+    assert_eq!(e.config.text_font, "builtin");
+    e.config.set("text-font", "Fira Code").unwrap();
+    let config = cmedit_rs::settings::rewrite("text-font = builtin # current\n", &e.config);
+    assert!(config.contains("text-font = Fira Code # current"));
+    let mut cfg = Config::default();
+    assert!(cfg.apply(&config).is_empty());
+    assert_eq!(cfg.text_font, "Fira Code");
+    let mut s = Surface::default();
+    let mut pixels = vec![];
+    e.update(Key::Paste("Book 1234".into()));
+    paint(&e, &mut s, &mut pixels);
+    let before = pixels.clone();
+    e.faces.primary = Some(cmedit_rs::vector::font::bundled("fine"));
+    e.faces.version += 1;
+    paint(&e, &mut s, &mut pixels);
+    assert!(before != pixels);
+    assert_eq!(e.doc().buffer.text(), "Book 1234")
+}

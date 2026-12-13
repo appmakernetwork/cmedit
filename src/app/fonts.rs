@@ -1,0 +1,69 @@
+//! Prepare the configured fixed-width face and a bounded fallback chain in
+//! the background. Plain terminal sessions never start font discovery.
+use crate::{editor::Editor, jobs::Worker, platform::fonts, vector::font::text::TextFaces};
+
+#[derive(Default)]
+pub(super) struct Driver {
+    job: Worker<TextFaces>,
+    name: String,
+    fallbacks: bool,
+}
+impl Driver {
+    pub fn running(&self) -> bool {
+        self.job.running()
+    }
+    pub fn tick(&mut self, e: &mut Editor, missing: bool) -> bool {
+        if !e.graphics() && !e.caps.windowed() {
+            if self.name.is_empty() {
+                return false;
+            }
+            self.job.cancel();
+            self.name.clear();
+            self.fallbacks = false;
+            e.faces = TextFaces {
+                version: e.faces.version.wrapping_add(1),
+                ..Default::default()
+            };
+            return true;
+        }
+        let changed = self.name != e.config.text_font;
+        if changed || missing && !self.fallbacks {
+            self.job.cancel();
+            self.name.clone_from(&e.config.text_font);
+            self.fallbacks |= missing;
+            if self.name == "builtin" && !self.fallbacks {
+                if e.faces.primary.is_some() {
+                    e.faces = TextFaces {
+                        version: e.faces.version.wrapping_add(1),
+                        ..Default::default()
+                    };
+                    return true;
+                }
+                return false;
+            }
+            let name = self.name.clone();
+            let fallback = self.fallbacks;
+            self.job.start(move |cancel, tx| {
+                let mut faces = TextFaces::default();
+                if name != "builtin" {
+                    let family = if name == "system" { "monospace" } else { &name };
+                    faces.primary = fonts::resolve(family, false, false)
+                        .filter(|f| f.bytes() <= 8 * 1024 * 1024);
+                }
+                if fallback && !cancel.stopped() {
+                    faces.fallback = fonts::fallbacks(&|| cancel.stopped());
+                }
+                if !cancel.stopped() {
+                    let _ = tx.send(faces);
+                }
+            })
+        }
+        if let Some(mut faces) = self.job.receive() {
+            faces.version = e.faces.version.wrapping_add(1);
+            e.faces = faces;
+            e.ensure_visible();
+            return true;
+        }
+        false
+    }
+}

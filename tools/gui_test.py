@@ -251,4 +251,3 @@ if __name__ == '__main__':
         args.output.mkdir(exist_ok=True, parents=True)
     for mode in ([args.only] if args.only else ['x11', 'putimage'] + ['wayland'] * args.wayland):
         run(mode, args.output)
-

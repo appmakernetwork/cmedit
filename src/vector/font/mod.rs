@@ -4,9 +4,11 @@ mod book;
 mod cff;
 mod cmap;
 mod program;
+pub mod text;
 mod type1;
 pub use book::{Book, Resolver, bundled};
 mod glyf;
+mod gpos;
 pub mod hint;
 pub mod names;
 use crate::vector::Path;
@@ -169,6 +171,7 @@ pub struct Face {
     maps: Vec<cmap::Map>,
     post: Vec<Range<usize>>,
     by_name: OnceLock<HashMap<String, usize>>,
+    gpos: OnceLock<gpos::Pairs>,
     pub count: usize,
     pub units: f32,
     pub metrics: Metrics,
@@ -267,6 +270,7 @@ impl Face {
             maps,
             post,
             by_name: OnceLock::new(),
+            gpos: OnceLock::new(),
             count,
             units,
             metrics,
@@ -316,6 +320,7 @@ impl Face {
             maps: vec![],
             post: vec![],
             by_name: OnceLock::new(),
+            gpos: OnceLock::new(),
             hmetrics: 0,
             long_loca: false,
         })
@@ -417,6 +422,18 @@ impl Face {
             return self.program_width(gid).unwrap_or(0.);
         }
         u16_at(self.table(b"hmtx"), 4 * gid.min(self.hmetrics - 1)).unwrap_or(0) as f32 / self.units
+    }
+    pub fn pair_adjustment(&self, left: usize, right: usize) -> f32 {
+        let table = self.table(b"GPOS");
+        let k = self
+            .gpos
+            .get_or_init(|| gpos::Pairs::read(table))
+            .adjustment(table, left, right);
+        if k == 0 {
+            self.kern(left, right)
+        } else {
+            k as f32 / self.units
+        }
     }
     pub fn kern(&self, left: usize, right: usize) -> f32 {
         cmap::pair(self.table(b"kern"), left, right).unwrap_or_default() as f32 / self.units
