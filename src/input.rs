@@ -204,6 +204,22 @@ fn string_end(b: &[u8]) -> Option<usize> {
 }
 
 fn decode(b: &[u8], timeout: bool) -> Option<(Key, usize)> {
+    // An old-format mouse report may still be in flight when we restore
+    // SGR. It has three raw bytes after the CSI final, even when those
+    // bytes look like printable text. Never feed them to the document.
+    if let Some(data) = b.strip_prefix(b"\x1b[M") {
+        let &[code, x, y, ..] = data else {
+            return timeout.then_some((Key::Unknown, b.len()));
+        };
+        if code < 32 || x <= 32 || y <= 32 {
+            return Some((Key::Unknown, 6));
+        }
+        let n = u32::from(code - 32);
+        return Some((
+            mouse(n, usize::from(x - 33), usize::from(y - 33), n & 0xe3 != 3),
+            6,
+        ));
+    }
     let key = match b[0] {
         0 => Key::Ctrl(' '),
         9 => Key::Tab,
@@ -315,30 +331,34 @@ fn csi(s: &str, final_byte: u8) -> Key {
             _ => Key::Unknown,
         },
         b'M' | b'm' if s.starts_with('<') && arg > 0 && third > 0 => {
-            let button = match n & 0xe3 {
-                0 | 32 => Button::Left,
-                1 | 33 => Button::Middle,
-                2 | 34 => Button::Right,
-                64 => Button::WheelUp,
-                65 => Button::WheelDown,
-                66 => Button::WheelLeft,
-                67 => Button::WheelRight,
-                128 => Button::Back,
-                129 => Button::Forward,
-                _ => Button::None,
-            };
-            Key::Mouse(Mouse {
-                x: arg as usize - 1,
-                y: third as usize - 1,
-                button,
-                pressed: final_byte == b'M',
-                drag: n & 32 != 0,
-                mods: Mods::from_bits(n >> 2),
-                clicks: 1,
-            })
+            mouse(n, arg as usize - 1, third as usize - 1, final_byte == b'M')
         }
         _ => Key::Unknown,
     }
+}
+
+fn mouse(n: u32, x: usize, y: usize, pressed: bool) -> Key {
+    let button = match n & 0xe3 {
+        0 | 32 => Button::Left,
+        1 | 33 => Button::Middle,
+        2 | 34 => Button::Right,
+        64 => Button::WheelUp,
+        65 => Button::WheelDown,
+        66 => Button::WheelLeft,
+        67 => Button::WheelRight,
+        128 => Button::Back,
+        129 => Button::Forward,
+        _ => Button::None,
+    };
+    Key::Mouse(Mouse {
+        x,
+        y,
+        button,
+        pressed,
+        drag: n & 32 != 0,
+        mods: Mods::from_bits(n >> 2),
+        clicks: 1,
+    })
 }
 
 fn modified(mut n: u32, m: Mods) -> Key {
@@ -417,6 +437,32 @@ mod tests {
             assert_eq!(parse(s.as_bytes()), key, "{s:?}");
         }
     }
+    #[test]
+    fn legacy_mouse_payload_is_not_document_text_at_any_chunk_boundary() {
+        // Real Ghostty reports after exiting pixel mode, then a click
+        // and release. Compare with normal SGR input in cell coordinates.
+        let input = b"\x1b[MCF-\x1b[MCH-\x1b[M $!\x1b[M#$!\x1b[MC\xdf\x90z";
+        let expected = Decoder::default().feed(
+            b"\x1b[<35;38;13M\x1b[<35;40;13M\x1b[<0;4;1M\x1b[<3;4;1m\x1b[<35;191;112Mz",
+            false,
+        );
+        for step in 1..=input.len() {
+            let mut d = Decoder::default();
+            let events: Vec<_> = input.chunks(step).flat_map(|b| d.feed(b, false)).collect();
+            assert_eq!(events, expected, "chunk {step}");
+            assert!(!d.waiting());
+        }
+        assert_eq!(Decoder::default().feed(b"\x1b[MCX", true), [Key::Unknown]);
+        assert_eq!(
+            Decoder::default().feed(b"\x1b[MC\0\xff", true),
+            [Key::Unknown]
+        );
+        assert_eq!(
+            Decoder::default().feed(b"\x1b[200~\x1b[MCF-\x1b[201~", false),
+            [Key::Paste("\x1b[MCF-".into())]
+        );
+    }
+
     #[test]
     fn all_chunk_boundaries() {
         let s = "😀\x1b[200~p\n\x1b[A界\x1b[201~\x1b[<32;9;7M!\x1b]11;rgb:33/33/33\x1b\\x";

@@ -194,7 +194,7 @@ fn child_pixel_drag_uses_the_grid_origin_and_ends_outside_the_grid() {
         sent("\x1b[<0;792;112m")
     );
     e.terminal.tab_mut().unwrap().feed(b"\x1b[?1016l");
-    assert!(r.frame(&e).contains("\x1b[?1016l\x1b[?1016$p"));
+    assert!(r.frame(&e).contains("\x1b[?1016l\x1b[?1006h\x1b[?1016$p"));
 }
 
 #[test]

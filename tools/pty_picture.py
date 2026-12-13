@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+import termios
 
 sys.dont_write_bytecode = True
 ref = Path(os.environ.get("REFERENCE", "../cmedit")).resolve()
@@ -17,6 +18,48 @@ if reference:
     del sys.argv[1]
 os.environ["CMEDIT_BIN"] = str(ref / "cmedit" if reference else Path("cmedit-rs").resolve())
 import pty_imageedit as ie
+
+
+def mouse_modes():
+    """Reproduce editing a picture, returning to cells and moving the mouse."""
+    with tempfile.TemporaryDirectory(dir=ie.WORK) as home:
+        source = os.path.join(home, "picture.png")
+        ie.make_picture(source)
+        s = ie.session(home, [source], ie.KITTY_REPLY)
+        try:
+            def check_raw():
+                flags, _, _, local = termios.tcgetattr(s.fd)[:4]
+                assert not flags & (termios.IXON | termios.ICRNL)
+                assert not local & (termios.ICANON | termios.ECHO | termios.ISIG)
+
+            assert s.until(lambda: ie.PLACE.search(bytes(s.raw)), 10)
+            check_raw()
+            for _ in range(2):
+                ie.key(s, b"e")
+                assert s.until(lambda: ie.pixel_live(s), 5)
+                check_raw()
+                mark = len(s.raw)
+                ie.key(s, b"e")
+                assert s.until(lambda: s.px_answers[-1] == 2, 5)
+                assert ie.PIXEL_OFF + b"\x1b[?1006h" + ie.PIXEL_QUERY in s.raw[mark:]
+                check_raw()
+
+            ie.key(s, b"\x0e")  # Ctrl+N
+            assert s.until(lambda: "untitled" in ie.status_row(s), 5)
+            # Legacy motion bytes recorded from Ghostty, including a split
+            # packet. They must neither type into nor dirty the new document.
+            s.send(b"\x1b[MCF-\x1b[MC")
+            s.send(b"H-\x1b[MCI-" + ie.mouse(35, 54, 16))
+            assert ie.wait_quiet(s, .1)
+            assert "CF-" not in s.screen.text() and "Col 1" in ie.status_row(s)
+            s.send(ie.mouse(0, 4, 1) + ie.mouse(0, 4, 1, True))
+            assert s.until(lambda: "Save As" in s.screen.text(), 5)
+            check_raw()
+            ie.key(s, b"\x1b")
+            ie.key(s, ie.CTRL_Q)
+            assert s.wait_exit(5), "mouse motion marked the new document dirty"
+        finally:
+            s.close()
 
 
 def live_clone():
@@ -77,6 +120,7 @@ def live_clone():
 cases = {name: fn for name, _, fn in ie.SCENARIOS}
 if not reference:
     cases["liveclone"] = live_clone
+    cases["mouse_modes"] = mouse_modes
 default = [name for name in cases if name not in ie.OPTIONAL]
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as root:

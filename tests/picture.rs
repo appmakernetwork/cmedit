@@ -193,7 +193,7 @@ fn fenced_pointer_modes_and_zero_graphics_fallback() {
     e.update(Key::Reply("[?1016;1$y".into()));
     assert_eq!(e.caps.pixel_mode, Some(true));
     e.update(Key::CtrlShift('s'));
-    assert!(r.frame(&e).contains("\x1b[?1016l\x1b[?1016$p"));
+    assert!(r.frame(&e).contains("\x1b[?1016l\x1b[?1006h\x1b[?1016$p"));
     assert_eq!(e.caps.pixel_mode, Some(true));
 }
 

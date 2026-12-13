@@ -888,10 +888,13 @@ impl Renderer {
             (edit || text_pixels || editor.terminal_pixels()) && editor.caps.pixel_mode.is_some();
         if pixels != self.pixel_requested {
             self.pixel_requested = pixels;
+            // Kitty and Ghostty keep one coordinate encoding. Resetting
+            // 1016 alone falls back to the three-byte X10 payload. Restore
+            // SGR cells before querying the new mode, as Cmedit.Ansi does.
             self.out.push_str(if pixels {
                 "\x1b[?1016h\x1b[?1016$p"
             } else {
-                "\x1b[?1016l\x1b[?1016$p"
+                "\x1b[?1016l\x1b[?1006h\x1b[?1016$p"
             })
         }
         let motion = editor.caps.scroll

@@ -55,8 +55,8 @@ def folder_roundtrip():
                   "Returning to the grid did not restore cell coordinates")
             ie.wait_quiet(session)
             tail = session.raw[mark:]
-            check(b"\x1b[?1016l" in tail and b"\x1b[?1016$p" in tail.split(b"\x1b[?1016l", 1)[1],
-                  "Missing pixel-mode reset fence")
+            check(b"\x1b[?1016l\x1b[?1006h\x1b[?1016$p" in tail,
+                  "Missing SGR cell restore before the pixel-mode reset fence")
             check(not overlay.places_in(session, *text, mark),
                   "Text strips placed over the restored grid")
             check(any(text[0] <= int(m.group(1)) < text[1]
