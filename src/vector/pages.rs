@@ -151,7 +151,7 @@ impl Pages {
                 + [&item.cells, &item.pixels]
                     .into_iter()
                     .flatten()
-                    .map(|s| s.image.pixels.len() * 4)
+                    .map(|s| s.image.pixels.len() * 4 + s.packed.len())
                     .sum::<usize>();
             if cost > budget || i.abs_diff(current) > if self.width && i > current { 15 } else { 1 }
             {

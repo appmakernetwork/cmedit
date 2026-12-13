@@ -2,7 +2,10 @@
 //! commands here so that a future editing shortcut cannot touch hidden text.
 use super::{Editor, Effect};
 use crate::{
-    formats::image::{Image, Mode},
+    formats::{
+        deflate::Packed,
+        image::{Image, Mode},
+    },
     input::{Button, Key, Nav},
     vector::{
         Point,
@@ -23,18 +26,21 @@ impl Editor {
         }
     }
     pub(crate) fn overlay_image(&self) -> Option<&Image> {
+        self.overlay_raster().map(|(image, _)| image)
+    }
+    pub(crate) fn overlay_raster(&self) -> Option<(&Image, &Packed)> {
         if let Some(view) = self.doc().vector.as_ref().filter(|v| v.visible) {
             if view.mode != Mode::Auto {
                 return None;
             }
             if let Some(p) = view.pages.as_ref().filter(|p| p.width) {
-                return p.sheet.as_ref()?.sixel.as_ref();
+                return Some((p.sheet.as_ref()?.sixel.as_ref()?, &Packed::Untried));
             }
             let surface = view.pixels.as_ref()?;
             let want = view.geometry(self.vector_grid())?.target(true);
-            return (surface.target == want).then_some(&surface.image);
+            return (surface.target == want).then_some((&surface.image, &surface.packed));
         }
-        self.doc().image.as_deref()
+        Some((self.doc().image.as_deref()?, &Packed::Untried))
     }
     fn toggle_svg(&mut self) {
         let doc = self.doc_mut();

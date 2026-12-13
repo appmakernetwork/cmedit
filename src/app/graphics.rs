@@ -20,6 +20,7 @@ pub(super) struct Transfers {
     ready: bool,
     objects: VecDeque<Object>,
     bytes: usize,
+    previous: usize,
 }
 
 impl Transfers {
@@ -62,7 +63,14 @@ impl Transfers {
         }
     }
 
+    pub fn ready(&self) -> bool {
+        self.ready
+    }
+
     pub fn local(&mut self) -> Option<&mut dyn Local> {
+        // Only objects from a previous write may be evicted. A frame can
+        // include a mix of images, strips, sprites and terminal pictures.
+        self.previous = self.objects.len();
         self.ready.then_some(self)
     }
 }
@@ -73,6 +81,10 @@ impl Local for Transfers {
             return false;
         }
         while self.objects.len() + count > MAX_OBJECTS || self.bytes + bytes > MAX_BYTES {
+            if self.previous == 0 {
+                return false;
+            }
+            self.previous -= 1;
             self.bytes -= self.objects.pop_front().unwrap().size;
         }
         true
@@ -114,6 +126,24 @@ mod tests {
             assert!(out.is_empty());
         }
     }
+    #[test]
+    fn local_slots_never_discard_another_upload_in_this_frame() {
+        let Ok(obj) = Object::store(&[0; 4]) else {
+            return;
+        };
+        let mut transfers = Transfers {
+            ready: true,
+            ..Default::default()
+        };
+        transfers.bytes += obj.size;
+        transfers.objects.push_back(obj);
+        assert!(!transfers.prepare(MAX_OBJECTS, MAX_BYTES));
+        assert_eq!(transfers.objects.len(), 1);
+        assert!(transfers.local().unwrap().prepare(MAX_OBJECTS, MAX_BYTES));
+        assert!(transfers.objects.is_empty());
+        assert_eq!(transfers.bytes, 0);
+    }
+
     #[test]
     fn local_limits_reject_the_whole_oversize_batch() {
         let mut transfers = Transfers::default();

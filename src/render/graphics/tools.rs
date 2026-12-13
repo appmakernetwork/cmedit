@@ -1,4 +1,4 @@
-use super::{Editor, Placement, Protocol};
+use super::{Editor, Placement, Protocol, Transport};
 use crate::dialog::Rect;
 use std::fmt::Write;
 
@@ -33,6 +33,7 @@ impl Tools {
         e: &Editor,
         previous: Option<Self>,
         force: bool,
+        tx: &mut Transport,
         out: &mut String,
     ) {
         let r = self.rect;
@@ -50,7 +51,7 @@ impl Tools {
         if self.protocol == Protocol::Kitty {
             if !same || force {
                 let img = p.palette_image(r, self.cw, self.ch);
-                super::super::tiles::upload(out, 99998, &img);
+                tx.upload(out, 99998, &img);
             }
             let _ = write!(
                 out,

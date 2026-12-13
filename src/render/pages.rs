@@ -1,6 +1,6 @@
 //! Pixel-aligned, reusable Kitty bands and selection swatches. The same
 //! clipped boxes feed the sixel compositor and the cell fallback.
-use super::{Screen, Style, graphics::Placement, tiles::upload};
+use super::{Screen, Style, graphics::Placement, transport::Transport};
 use crate::{
     dialog::Rect,
     editor::Editor,
@@ -180,7 +180,14 @@ impl Overlay {
     pub fn active(&self) -> bool {
         !self.bands.is_empty() || !self.swatches.is_empty()
     }
-    pub fn draw(&mut self, e: &Editor, base: Option<Placement>, reset: bool, out: &mut String) {
+    pub fn draw(
+        &mut self,
+        e: &Editor,
+        base: Option<Placement>,
+        reset: bool,
+        tx: &mut Transport,
+        out: &mut String,
+    ) {
         if reset {
             *self = Self::default()
         }
@@ -201,7 +208,14 @@ impl Overlay {
                 let id = *self.bands.entry(key).or_insert_with(|| {
                     self.seq = self.seq.wrapping_add(1) % 1_000_000_000;
                     let id = 100000 + self.seq;
-                    upload(&mut bytes, id, &b.image);
+                    tx.upload_rgba(
+                        &mut bytes,
+                        id,
+                        b.image.width,
+                        b.image.height,
+                        b.image.pixels.as_flattened(),
+                        &b.packed,
+                    );
                     id
                 });
                 next.insert(key, id);
@@ -221,7 +235,7 @@ impl Overlay {
                 if !swatches.contains(&id) {
                     swatches.push(id);
                     if !self.swatches.contains(&id) {
-                        upload(
+                        tx.upload(
                             &mut bytes,
                             id,
                             &Image {

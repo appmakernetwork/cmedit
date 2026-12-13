@@ -1,6 +1,7 @@
 //! Pixel overlays for images. The cell model remains complete on
 //! its own. Hide an overlay when a pop-up needs to cover part of its area.
 use super::transport::{self, Transport};
+use crate::formats::deflate::Packed;
 use crate::{
     caps::Protocol,
     editor::Editor,
@@ -184,9 +185,15 @@ impl Placement {
         }
         surface
     }
-    pub(super) fn preview(self, img: &Image, p: &crate::picture::Picture, out: &mut String) {
+    pub(super) fn preview(
+        self,
+        img: &Image,
+        p: &crate::picture::Picture,
+        tx: &mut Transport,
+        out: &mut String,
+    ) {
         let surface = self.composite(img, p, true);
-        super::tiles::upload(out, 99970, &surface);
+        tx.upload(out, 99970, &surface);
         let _ = write!(
             out,
             "\x1b7\x1b[{};{}H\x1b_Ga=p,q=2,C=1,i=99970,p=1,c={},r={},z=2\x1b\\\x1b8",
@@ -196,7 +203,14 @@ impl Placement {
             self.h
         );
     }
-    pub(super) fn draw(self, img: &Image, e: &Editor, tx: &mut Transport, out: &mut String) {
+    pub(super) fn draw(
+        self,
+        img: &Image,
+        packed: &Packed,
+        e: &Editor,
+        tx: &mut Transport,
+        out: &mut String,
+    ) {
         if self.upload != Upload::Still {
             self.draw_animation(img, e, tx, out);
         } else if !self.kitty()
@@ -232,7 +246,7 @@ impl Placement {
                 full_h: self.h,
                 ..self
             }
-            .draw_base(&surface, tx, out);
+            .draw_base(&surface, &Packed::Untried, tx, out);
         } else if let Some(p) = e.doc().picture.as_deref()
             && (!p.layers.is_empty() || !self.kitty() && p.draft.is_some())
         {
@@ -244,12 +258,12 @@ impl Placement {
                 full_h: self.h,
                 ..self
             }
-            .draw_base(&surface, tx, out);
+            .draw_base(&surface, &Packed::Untried, tx, out);
         } else {
-            self.draw_base(img, tx, out)
+            self.draw_base(img, packed, tx, out)
         }
     }
-    fn draw_base(self, img: &Image, tx: &mut Transport, out: &mut String) {
+    fn draw_base(self, img: &Image, packed: &Packed, tx: &mut Transport, out: &mut String) {
         let _ = write!(out, "\x1b7\x1b[{};{}H", self.y + 1, self.x + 1);
         let (w, h) = (self.w * self.cell_w, self.h * self.cell_h);
         match self.protocol {
@@ -261,7 +275,7 @@ impl Placement {
                     self.w, self.h
                 );
                 tx.begin(1, w, h);
-                self.kitty_payload(img, w, h, false, tx, out);
+                self.kitty_payload(img, (w, h), packed, false, tx, out);
             }
             Protocol::Sixel => self.sixel(img, out, w, h),
         }
@@ -270,8 +284,8 @@ impl Placement {
     fn kitty_payload(
         self,
         img: &Image,
-        w: usize,
-        h: usize,
+        (w, h): (usize, usize),
+        packed: &Packed,
         frame: bool,
         tx: &mut Transport,
         out: &mut String,
@@ -284,7 +298,7 @@ impl Placement {
             && (img.width, img.height) == (w, h)
         {
             // The page worker has already rendered at device size.
-            tx.send(img.pixels.as_flattened(), frame, out);
+            tx.send(img.pixels.as_flattened(), packed, frame, out);
         } else if tx.enabled() {
             // Only negotiated transports need a contiguous sampled raster.
             let mut pixels = Vec::with_capacity(w * h);
@@ -293,7 +307,7 @@ impl Placement {
                     pixels.push(self.sample(img, x, y, w, h));
                 }
             }
-            tx.send(pixels.as_flattened(), frame, out);
+            tx.send(pixels.as_flattened(), &Packed::Untried, frame, out);
         } else {
             let mut chunk = Vec::with_capacity(3072);
             for y in 0..h {

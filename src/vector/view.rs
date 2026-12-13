@@ -20,6 +20,7 @@ pub struct Target {
     pub pixels: bool,
 }
 pub struct Surface {
+    pub(crate) packed: crate::formats::deflate::Packed,
     pub target: Target,
     pub serial: u64,
     pub epoch: u64,

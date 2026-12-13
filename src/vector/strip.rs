@@ -113,6 +113,7 @@ pub struct Key {
 }
 #[derive(Clone, Debug)]
 pub struct Band {
+    pub(crate) packed: crate::formats::deflate::Packed,
     pub key: Key,
     pub image: Arc<Image>,
     pub x: usize,
@@ -221,14 +222,15 @@ impl Job {
                         x: tx,
                         y: ty,
                     };
-                    let image = if let Some(hit) = self.reuse.iter().find(|b| b.key == key) {
-                        hit.image.clone()
-                    } else {
-                        let t = Matrix::translate(-(tx as f32), -(ty as f32)) * m;
-                        let output = super::render(&scene, tw, th, t, [255; 4], stop)?;
-                        partial |= output.exhausted || output.skipped != 0;
-                        Arc::new(output.image)
-                    };
+                    let (image, packed) =
+                        if let Some(hit) = self.reuse.iter().find(|b| b.key == key) {
+                            (hit.image.clone(), hit.packed.clone())
+                        } else {
+                            let t = Matrix::translate(-(tx as f32), -(ty as f32)) * m;
+                            let output = super::render(&scene, tw, th, t, [255; 4], stop)?;
+                            partial |= output.exhausted || output.skipped != 0;
+                            (Arc::new(output.image), Default::default())
+                        };
                     let sx = x0.saturating_sub(tx);
                     let sy = y0.saturating_sub(ty);
                     let x = (tx as i32 + offset_x).max(0) as usize;
@@ -241,6 +243,7 @@ impl Job {
                     }
                     if plan.protocol == Some(Protocol::Kitty) {
                         bands.push(Band {
+                            packed,
                             key,
                             image,
                             x,

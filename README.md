@@ -179,7 +179,10 @@ receive pixels via private objects in `/dev/shm`. Other builds probe
 delete-after-reading temporary files. The local path takes priority,
 then zlib when useful, then direct inline data. Ignoring the local probe
 leaves the ordinary inline path available. `--stats-on-exit` reports
-graphics placements and wire bytes.
+graphics placements and wire bytes. The same transport covers graphical
+text, folder tiles, previews, PDF strips and images decoded by the terminal
+panel. A local transfer holds at most 256 objects and 64 MiB at a time.
+The panel still refuses child requests to open named objects.
 
 **Large photos.** A JPEG can open at a reduced scale. Zoom into a detail
 and the editor decodes a sharper image in the background. Editing or
@@ -336,8 +339,8 @@ separately. The terminal suite includes nested picture placement and
 fallback. `make pty` also checks narrow dialogs, theme preview, searching
 the manual and saving a byte-identical Markdown copy. `make parity-about`
 compares About animation cells with Haskell at seven widths. On Linux,
-`make pty-transport` checks exact SVG bytes over all three transports and
-runs the eight original scenarios, including cleanup after SIGTERM.
+`make pty-transport` checks exact SVG bytes over all three transports, compares
+text and PDF overlays and runs the eight original scenarios, including cleanup after SIGTERM.
 PTY tests use
 simulated terminal replies on a real PTY. Physical terminal checks are
 still needed. `make pty-svg pty-pdf pty-docx`

@@ -1,7 +1,7 @@
 //! Optional Kitty text rendering. The cell frame always remains available
 //! underneath. Cache exact rows in the terminal and bounded glyph masks
 //! locally. A placement can move or be clipped without resending pixels.
-use super::{Cell, Screen, Style, theme::Theme, tiles::upload};
+use super::{Cell, Screen, Style, theme::Theme, transport::Transport};
 use crate::vector::font::text::{TextFaces, style};
 use crate::{
     editor::Editor,
@@ -225,7 +225,13 @@ impl Strips {
         }
         img
     }
-    fn resident(&mut self, key: Key, cells: &[Cell], out: &mut String) -> Option<u32> {
+    fn resident(
+        &mut self,
+        key: Key,
+        cells: &[Cell],
+        tx: &mut Transport,
+        out: &mut String,
+    ) -> Option<u32> {
         if let Some(cached) = self
             .rows
             .iter_mut()
@@ -247,7 +253,7 @@ impl Strips {
         let img = self.raster(key, cells);
         self.seq = (self.seq + 1) % 9_999_999;
         let id = key.role.first() + self.seq;
-        upload(out, id, &img);
+        tx.upload(out, id, &img);
         self.rows.push(Cached {
             source: Source::Cells(key, cells.into()),
             id,
@@ -255,7 +261,7 @@ impl Strips {
         });
         Some(id)
     }
-    fn prose_id(&mut self, key: super::prose::Key, out: &mut String) -> u32 {
+    fn prose_id(&mut self, key: super::prose::Key, tx: &mut Transport, out: &mut String) -> u32 {
         if let Some(item) = self
             .rows
             .iter_mut()
@@ -267,7 +273,7 @@ impl Strips {
         let img = self.prose.raster(&self.faces, &key);
         self.seq = (self.seq + 1) % 9_999_999;
         let id = Role::Text.first() + self.seq;
-        upload(out, id, &img);
+        tx.upload(out, id, &img);
         self.rows.push(Cached {
             source: Source::Prose(Box::new(key)),
             id,
@@ -275,7 +281,15 @@ impl Strips {
         });
         id
     }
-    fn cards(&mut self, s: &Screen, cw: usize, ch: usize, plan: &mut Vec<Place>, out: &mut String) {
+    fn cards(
+        &mut self,
+        s: &Screen,
+        cw: usize,
+        ch: usize,
+        plan: &mut Vec<Place>,
+        tx: &mut Transport,
+        out: &mut String,
+    ) {
         let (mut x0, mut y0, mut x1, mut y1) = (s.cols, s.rows, 0, 0);
         for (i, c) in s.cells.iter().enumerate() {
             if c.ch == super::CLEAR {
@@ -329,7 +343,7 @@ impl Strips {
                 }
                 self.seq = (self.seq + 1) % 9_999_999;
                 let id = Role::Menu.first() + self.seq;
-                upload(out, id, &img);
+                tx.upload(out, id, &img);
                 self.rows.push(Cached {
                     source: Source::Card(card),
                     id,
@@ -366,7 +380,14 @@ impl Strips {
             self.rows.swap_remove(i);
         }
     }
-    pub fn render(&mut self, e: &Editor, s: &Screen, reset: bool, out: &mut String) {
+    pub fn render(
+        &mut self,
+        e: &Editor,
+        s: &Screen,
+        reset: bool,
+        tx: &mut Transport,
+        out: &mut String,
+    ) {
         if !e.graphics() && !self.active() {
             return;
         }
@@ -429,7 +450,7 @@ impl Strips {
                     h,
                     caret,
                 };
-                if let Some(id) = self.resident(key, cells, out) {
+                if let Some(id) = self.resident(key, cells, tx, out) {
                     next.push(Place {
                         id,
                         slot: 1 + y as u32,
@@ -493,7 +514,7 @@ impl Strips {
             for (i, row) in super::prose::plan(e, v, s.theme).into_iter().enumerate() {
                 self.missing |= row.missing;
                 let w = row.key.metrics.width;
-                let id = self.prose_id(row.key, out);
+                let id = self.prose_id(row.key, tx, out);
                 next.push(Place {
                     id,
                     slot: i as u32 + 1,
@@ -508,7 +529,7 @@ impl Strips {
         }
         if draw && modal {
             let popup = super::popup_sheet(e, s);
-            self.cards(&popup, cw, ch, &mut next, out)
+            self.cards(&popup, cw, ch, &mut next, tx, out)
         }
         for old in &self.placed {
             if !next.contains(old) {

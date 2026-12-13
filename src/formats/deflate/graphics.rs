@@ -3,6 +3,38 @@
 //! streams with back references (reference plan 0041).
 use super::Bits;
 use crate::formats::inflate::adler32;
+use std::sync::Arc;
+
+/// The result belongs to a particular immutable raster. A negative result
+/// is useful too. Reopening a menu must not retry a noisy page every time.
+#[derive(Clone, Debug, Default)]
+pub(crate) enum Packed {
+    #[default]
+    Untried,
+    Raw,
+    Zlib(Arc<[u8]>),
+}
+impl Packed {
+    pub fn prepare(pixels: &[u8], requested: bool) -> Self {
+        if !requested {
+            return Self::Untried;
+        }
+        if pixels.len() >= 16384
+            && let Some(data) = compress(pixels)
+        {
+            Self::Zlib(data.into())
+        } else {
+            Self::Raw
+        }
+    }
+    pub fn len(&self) -> usize {
+        if let Self::Zlib(data) = self {
+            data.len()
+        } else {
+            0
+        }
+    }
+}
 
 // A complete, constant pair of codes described by a dynamic header. Avoid
 // a frequency pass. The code lengths are sent literally, without repeats.

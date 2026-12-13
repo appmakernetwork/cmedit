@@ -319,11 +319,11 @@ mod animation_tests {
         let mut r = Renderer::default();
         let upload = r.frame(&e);
         assert_eq!(upload.matches("Ga=t,f=32").count(), 3);
-        assert!(upload.contains("Ga=p,q=2,C=1,i=1,"));
+        assert!(upload.contains("Ga=p,q=2,i=1,C=1,"));
         assert!(e.tick_image(e.image_timer().unwrap()));
         let swap = r.frame(&e);
         assert!(swap.contains("Ga=d,d=i,q=2,i=1"));
-        assert!(swap.contains("Ga=p,q=2,C=1,i=2,"));
+        assert!(swap.contains("Ga=p,q=2,i=2,C=1,"));
         assert!(!swap.contains("d=A") && !swap.contains("Ga=t") && swap.len() < 256);
         let stale = e.image_timer().unwrap();
         e.update(Key::Char('e'));

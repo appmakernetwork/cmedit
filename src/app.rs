@@ -515,7 +515,7 @@ pub fn run_display(
             clean = true;
             break;
         }
-        repaint |= jobs.vectors.tick(&mut e);
+        repaint |= jobs.vectors.tick(&mut e, graphics.ready());
         repaint |= jobs.fonts.tick(&mut e, display.needs_glyphs());
         repaint |= display.pending();
         if repaint {

@@ -5,6 +5,7 @@ use super::{
     graphics::Placement,
     strips::{self, Role, Strips},
     theme::Theme,
+    transport::Transport,
 };
 use crate::{caps::Protocol, dialog::Rect, editor::Editor};
 use std::fmt::Write;
@@ -63,13 +64,16 @@ impl Popup {
         self.old
             .is_some_and(|old| old.protocol == Protocol::Sixel && Some(old) != next)
     }
+    pub fn invalidate(&mut self) {
+        self.cells.clear();
+    }
     pub fn draw(
         &mut self,
         e: &Editor,
         plan: Option<Plan>,
         surface: &Screen,
         fonts: &mut Strips,
-        reset: bool,
+        tx: &mut Transport,
         out: &mut String,
     ) {
         if plan.is_none() && self.old.is_none() {
@@ -84,7 +88,7 @@ impl Popup {
                 cells.extend_from_slice(&s.cells[y * s.cols + r.x..y * s.cols + r.x + r.w]);
             }
         }
-        if !reset && self.old == plan && self.cells == cells {
+        if self.old == plan && self.cells == cells {
             return;
         }
         out.truncate(out.len() - END.len());
@@ -126,7 +130,7 @@ impl Popup {
                 Protocol::Kitty => {
                     self.seq = (self.seq + 1) % 100_000_000;
                     let id = ID + self.seq;
-                    super::tiles::upload(out, id, &image);
+                    tx.upload(out, id, &image);
                     let _ = write!(
                         out,
                         "\x1b[{};{}H\x1b_Ga=p,q=2,C=1,i={id},p={SLOT},c={},r={},z=1\x1b\\",

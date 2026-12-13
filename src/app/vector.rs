@@ -4,7 +4,7 @@
 //! a high resolution overlay.
 use crate::{
     editor::Editor,
-    formats::{image::Mode, svg},
+    formats::{deflate::Packed, image::Mode, svg},
     jobs::{Cancellation, Worker},
     vector::{
         self, Scene,
@@ -32,7 +32,7 @@ enum Product {
     Scene(Scene, usize),
     Strip(Box<strip::ResultSheet>),
     Ahead(Box<Cached>),
-    Surface(vector::Output),
+    Surface(vector::Output, Packed),
 }
 #[derive(Default)]
 pub(super) struct Driver {
@@ -140,7 +140,7 @@ impl Driver {
     pub fn running(&self) -> bool {
         self.active.is_some() || self.pagination.running()
     }
-    fn start(&mut self, req: Request, e: &Editor) {
+    fn start(&mut self, req: Request, e: &Editor, pack: bool) {
         self.active = Some(req);
         let doc = e.doc();
         if let Some(plan) = req.strip {
@@ -163,7 +163,24 @@ impl Driver {
                 reuse: p.sheet.as_ref().map_or_else(Vec::new, |s| s.bands.clone()),
             };
             self.jobs.start(move |stop, tx| {
-                let result = job.paint(&crate::platform::fonts::resolve, &|| stop.stopped());
+                let mut result = job.paint(&crate::platform::fonts::resolve, &|| stop.stopped());
+                if pack && let Ok(sheet) = &mut result {
+                    // Reused bands carry their previous decision. Bound the
+                    // extra bytes independently of the raw tile budget.
+                    let mut budget = 4 * 1024 * 1024;
+                    for band in &mut sheet.sheet.bands {
+                        if stop.stopped() {
+                            return;
+                        }
+                        if matches!(band.packed, Packed::Untried) {
+                            band.packed = Packed::prepare(band.image.pixels.as_flattened(), true);
+                        }
+                        if band.packed.len() > budget {
+                            band.packed = Packed::Raw;
+                        }
+                        budget -= band.packed.len();
+                    }
+                }
                 if !stop.stopped() {
                     let _ = tx.send(result.map(|s| Product::Strip(Box::new(s))));
                 }
@@ -176,7 +193,11 @@ impl Driver {
                         stop.stopped()
                     });
                 if !stop.stopped() {
-                    let _ = tx.send(result.map(Product::Surface));
+                    let _ = tx.send(result.map(|output| {
+                        let packed =
+                            Packed::prepare(output.image.pixels.as_flattened(), pack && t.pixels);
+                        Product::Surface(output, packed)
+                    }));
                 }
             })
         } else if let Some(p) = doc.pages() {
@@ -213,6 +234,10 @@ impl Driver {
                                 return None;
                             }
                             Some(Surface {
+                                packed: Packed::prepare(
+                                    output.image.pixels.as_flattened(),
+                                    pack && pixels,
+                                ),
                                 image: output.image,
                                 target: t,
                                 serial: 0,
@@ -319,10 +344,11 @@ impl Driver {
                     e.status = note
                 }
             }
-            Ok(Product::Surface(result)) => {
+            Ok(Product::Surface(result, packed)) => {
                 self.serial = self.serial.wrapping_add(1);
                 let target = req.raster.unwrap();
                 let mut s = Surface {
+                    packed,
                     target,
                     image: result.image,
                     serial: self.serial,
@@ -354,11 +380,11 @@ impl Driver {
             }
         }
     }
-    pub fn tick(&mut self, e: &mut Editor) -> bool {
+    pub fn tick(&mut self, e: &mut Editor, local: bool) -> bool {
         let paginated = self.pagination.tick(e);
-        self.vector_tick(e) || paginated
+        self.vector_tick(e, !local && e.caps.kitty_zlib()) || paginated
     }
-    fn vector_tick(&mut self, e: &mut Editor) -> bool {
+    fn vector_tick(&mut self, e: &mut Editor, pack: bool) -> bool {
         if let Some(last) = self.last_doc.replace(e.active)
             && last != e.active
             && let Some(view) = e.docs.get_mut(last).and_then(|d| d.vector.as_mut())
@@ -385,7 +411,7 @@ impl Driver {
                 self.jobs.cancel()
             }
             if let Some(req) = want {
-                self.start(req, e)
+                self.start(req, e, pack)
             }
             return false;
         }
@@ -398,7 +424,7 @@ impl Driver {
         self.active = None;
         self.accept(e, req, result);
         if let Some(next) = request(e) {
-            self.start(next, e)
+            self.start(next, e, pack)
         }
         true
     }
@@ -426,7 +452,7 @@ mod tests {
     fn settle(driver: &mut Driver, e: &mut Editor) {
         let t = Instant::now();
         while driver.running() || request(e).is_some() {
-            driver.tick(e);
+            driver.tick(e, false);
             std::thread::yield_now();
             assert!(t.elapsed() < Duration::from_secs(5))
         }
@@ -476,7 +502,7 @@ mod tests {
         e.update(Key::Alt('t'));
         assert!(e.doc().showing_vector() && e.doc().modified());
         assert_eq!(get_serial(&e), serial);
-        driver.tick(&mut e);
+        driver.tick(&mut e, false);
         e.update(Key::Ctrl('z'));
         settle(&mut driver, &mut e);
         assert!(e.status_right().contains("32×20"));
@@ -504,7 +530,7 @@ mod tests {
         e.loaded(doc("<svg>"));
         assert!(!e.doc().showing_vector());
         e.update(Key::Alt('t'));
-        driver.tick(&mut e);
+        driver.tick(&mut e, false);
         e.doc_mut().reload(doc(DOC));
         settle(&mut driver, &mut e);
         assert!(e.status_right().contains("32×20"));
@@ -515,6 +541,35 @@ mod tests {
         assert!(!e.doc().showing_vector());
         assert!(request(&e).is_none())
     }
+    #[test]
+    fn compressed_surface_follows_the_current_raster_only() {
+        use crate::formats::inflate;
+        let mut e = Editor::new(24, 80, Config::default());
+        for reply in ["_Gi=31;OK", "_Gi=33;OK", "[6;16;8t"] {
+            e.update(Key::Reply(reply.into()));
+        }
+        let mut driver = Driver::default();
+        e.loaded(doc(DOC));
+        let mut previous = 0;
+        for key in [Key::Unknown, Key::Char('+'), Key::Char('0')] {
+            e.update(key);
+            settle(&mut driver, &mut e);
+            let (image, packed) = e.overlay_raster().unwrap();
+            let Packed::Zlib(bytes) = packed else {
+                panic!("missing prepared upload");
+            };
+            let raw = image.pixels.as_flattened();
+            assert_eq!(inflate::zlib(bytes, raw.len()).unwrap(), raw);
+            let surface = e.doc().vector.as_ref().unwrap().pixels.as_ref().unwrap();
+            assert!(surface.serial > previous);
+            previous = surface.serial;
+        }
+        e.update(Key::Ctrl('n'));
+        driver.tick(&mut e, false);
+        assert!(e.docs[0].vector.as_ref().unwrap().pixels.is_none());
+        assert!(e.overlay_raster().is_none());
+    }
+
     #[test]
     fn references_are_bounded_local_files_only() {
         let root = std::env::temp_dir().join(format!("svg-refs-{}", std::process::id()));

@@ -718,6 +718,12 @@ impl Renderer {
             .prepare(editor, &mut self.screen, &mut self.previous, wiped);
         self.screen
             .emit(self.valid.then_some(&self.previous), &mut self.out);
+        let mut tx = transport::Transport {
+            local,
+            zlib: editor.caps.kitty_zlib(),
+            mode: "sixel",
+            stats: self.graphics_stats,
+        };
         if let Some((old, new)) = swap {
             const END: &str = "\x1b[?2026l";
             self.out.truncate(self.out.len() - END.len());
@@ -729,28 +735,23 @@ impl Renderer {
             if self.placement.is_some_and(graphics::Placement::kitty) {
                 self.out.push_str(graphics::DELETE)
             }
-            if let (Some(p), Some(img)) = (next, editor.overlay_image()) {
-                let mut tx = transport::Transport {
-                    local,
-                    zlib: editor.caps.kitty_zlib(),
-                    mode: "sixel",
-                };
+            if let (Some(p), Some((img, packed))) = (next, editor.overlay_raster()) {
                 let start = self.out.len();
-                p.draw(img, editor, &mut tx, &mut self.out);
-                self.graphics_stats.placements += 1;
-                self.graphics_stats.wire += (self.out.len() - start) as u64;
-                self.graphics_stats.mode = tx.mode;
+                p.draw(img, packed, editor, &mut tx, &mut self.out);
+                tx.record(self.out.len() - start);
             }
             self.out.push_str(END);
         }
         if !pictures.is_empty() || !self.tiles.is_empty() {
             self.out.truncate(self.out.len() - "\x1b[?2026l".len());
             self.tiles
-                .draw(editor, pictures, &mut self.out, !self.valid);
+                .draw(editor, pictures, !self.valid, &mut tx, &mut self.out);
             self.out.push_str("\x1b[?2026l")
         }
-        self.preview.draw(editor, look, !self.valid, &mut self.out);
-        self.sprites.update(editor, next, changed, &mut self.out);
+        self.preview
+            .draw(editor, look, !self.valid, &mut tx, &mut self.out);
+        self.sprites
+            .update(editor, next, changed, &mut tx, &mut self.out);
         let draft = editor.doc().picture.as_deref().filter(|p| {
             p.draft.is_some()
                 && p.text.as_ref().is_none_or(|f| !f.text.is_empty())
@@ -763,7 +764,7 @@ impl Renderer {
                 self.out.push_str("\x1b_Ga=d,d=I,i=99970,q=2\x1b\\")
             }
             if let (Some(placement), Some(img), Some(p)) = (next, &editor.doc().image, draft) {
-                placement.preview(img, p, &mut self.out)
+                placement.preview(img, p, &mut tx, &mut self.out)
             }
             self.draft = overlay;
             self.out.push_str("\x1b[?2026l")
@@ -771,7 +772,7 @@ impl Renderer {
         if changed || self.tools != tools {
             self.out.truncate(self.out.len() - "\x1b[?2026l".len());
             if let Some(t) = tools {
-                t.draw(editor, self.tools, changed, &mut self.out)
+                t.draw(editor, self.tools, changed, &mut tx, &mut self.out)
             } else if self.tools.is_some() && !changed {
                 self.out.push_str("\x1b_Ga=d,d=I,q=2,i=99998\x1b\\")
             }
@@ -782,23 +783,30 @@ impl Renderer {
             editor,
             next,
             changed && self.placement.is_some_and(graphics::Placement::kitty),
+            &mut tx,
             &mut self.out,
         );
         self.strips.render(
             editor,
             &self.screen,
             !self.valid || changed && self.placement.is_some_and(graphics::Placement::kitty),
+            &mut tx,
             &mut self.out,
         );
+        if !self.valid {
+            self.folder_menu.invalidate();
+        }
         self.folder_menu.draw(
             editor,
             popup,
             &self.screen,
             &mut self.strips,
-            !self.valid,
+            &mut tx,
             &mut self.out,
         );
-        self.term_images.draw(editor, panel, wiped, &mut self.out);
+        self.term_images
+            .draw(editor, panel, wiped, &mut tx, &mut self.out);
+        self.graphics_stats = tx.stats;
         // Reports already queued before the DECRQM reply still have the old
         // units. Only Caps::receive changes the coordinate decoder.
         let edit = editor.editing_picture()

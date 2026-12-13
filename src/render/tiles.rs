@@ -1,5 +1,6 @@
 //! Per-tile image lifetime. Kitty can retain an upload across a menu
 //! occlusion. Sixel shares the cell surface and redraws damaged pictures.
+use super::transport::Transport;
 use crate::{
     caps::Protocol,
     dialog::Rect,
@@ -300,7 +301,14 @@ impl Tiles {
         }
         v
     }
-    pub fn draw(&mut self, e: &Editor, pictures: Vec<Tile>, out: &mut String, full: bool) {
+    pub fn draw(
+        &mut self,
+        e: &Editor,
+        pictures: Vec<Tile>,
+        full: bool,
+        tx: &mut Transport,
+        out: &mut String,
+    ) {
         let needed: BTreeSet<_> = pictures
             .iter()
             .filter(|t| t.protocol == Protocol::Kitty)
@@ -363,7 +371,7 @@ impl Tiles {
             out.push_str("\x1b7");
             let key = UploadKey(t.key, img.width, img.height, t.theme);
             if t.protocol == Protocol::Kitty && self.uploaded.get(&id) != Some(&key) {
-                upload(out, id, img);
+                tx.upload(out, id, img);
                 self.uploaded.insert(id, key);
             }
             let _ = write!(out, "\x1b[{};{}H", r.y + 1, r.x + 1);
@@ -382,27 +390,6 @@ impl Tiles {
         self.last = pictures
     }
 }
-pub(super) fn upload(out: &mut String, id: u32, img: &Image) {
-    upload_rgba(out, id, img.width, img.height, img.pixels.as_flattened());
-}
-
-pub(super) fn upload_rgba(out: &mut String, id: u32, width: usize, height: usize, pixels: &[u8]) {
-    let _ = write!(out, "\x1b_Ga=t,f=32,q=2,i={id},s={width},v={height},");
-    let mut chunks = pixels.chunks(3072).peekable();
-    while let Some(bytes) = chunks.next() {
-        out.push_str(if chunks.peek().is_some() {
-            "m=1;"
-        } else {
-            "m=0;"
-        });
-        crate::encoding::base64(bytes, out);
-        out.push_str("\x1b\\");
-        if chunks.peek().is_some() {
-            out.push_str("\x1b_G")
-        }
-    }
-}
-
 pub(super) fn badge_style(b: Badge) -> super::Style {
     use super::Style;
     match b.state {

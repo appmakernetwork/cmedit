@@ -1,5 +1,5 @@
 //! Cell text and optional graphics share Quick Look's one body rectangle.
-use super::{Screen, Style};
+use super::{Screen, Style, transport::Transport};
 use crate::{
     caps::Protocol,
     dialog::Rect,
@@ -182,7 +182,14 @@ impl Overlay {
         self.old
             .is_some_and(|p| p.protocol == Protocol::Sixel && Some(p) != next)
     }
-    pub fn draw(&mut self, e: &Editor, next: Option<Placement>, reset: bool, out: &mut String) {
+    pub fn draw(
+        &mut self,
+        e: &Editor,
+        next: Option<Placement>,
+        reset: bool,
+        tx: &mut Transport,
+        out: &mut String,
+    ) {
         if self.old == next && (!reset || next.is_none()) {
             return;
         }
@@ -205,7 +212,7 @@ impl Overlay {
             if p.protocol == Protocol::Kitty {
                 self.seq = (self.seq + 1) % 100_000_000;
                 let id = FIRST + self.seq;
-                super::tiles::upload(out, id, img);
+                tx.upload(out, id, img);
                 let _ = write!(
                     out,
                     "\x1b[{};{}H\x1b_Ga=p,q=2,C=1,i={id},p=300000,c={},r={}\x1b\\",

@@ -3,7 +3,7 @@
 //! abandon compression when it would expand a raster.
 use super::inflate::{DISTANCES, LENGTHS};
 mod graphics;
-pub(crate) use graphics::compress as graphics;
+pub(crate) use graphics::{Packed, compress as graphics};
 
 struct Bits {
     out: Vec<u8>,

@@ -1,7 +1,7 @@
 //! Small independent sprites for brush, aligned source and blinking caret.
 //! Kitty repositions a cached sprite. Sixel replaces only the touched cells,
 //! restoring the pixels underneath on movement, hiding and focus loss.
-use super::{Editor, Image, Mode, Placement};
+use super::{Editor, Image, Mode, Placement, Transport};
 use crate::picture::{Picture, Point, Tool, paint::Canvas};
 use std::fmt::Write;
 
@@ -262,6 +262,7 @@ impl Sprites {
         e: &Editor,
         placement: Option<Placement>,
         changed: bool,
+        tx: &mut Transport,
         out: &mut String,
     ) {
         if changed {
@@ -299,7 +300,7 @@ impl Sprites {
                 }
                 if let Some(mark) = next {
                     if Some(mark.icon) != self.cache[i] {
-                        super::super::tiles::upload(out, mark.icon.id(), &mark.icon.image());
+                        tx.upload(out, mark.icon.id(), &mark.icon.image());
                         self.cache[i] = Some(mark.icon);
                     }
                     mark.place(p, out)

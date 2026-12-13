@@ -30,7 +30,7 @@ Usage: cmedit-rs [OPTIONS] [+LINE] [FILE ...]
       --sheet N              Export workbook sheet N as CSV (default 1)
       --nested               Start a separate editor inside the panel
   -w, --wait                 In the panel, wait for the file tab to close
-      --stats-on-exit        Report frame count and terminal bytes
+      --stats-on-exit        Report frames, bytes and graphics transport
       --                     Treat remaining arguments as paths
 
 Ctrl+S Save   Ctrl+Shift+S Save As   Ctrl+O Open   Ctrl+N New

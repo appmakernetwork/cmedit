@@ -96,7 +96,14 @@ impl Placement {
             } else {
                 let _ = write!(out, "\x1b_Ga=f,i=1,f=32,q=2,s={w},v={h},z={ms},");
             }
-            fitted.kitty_payload(frame, w, h, native && i > 0, tx, out);
+            fitted.kitty_payload(
+                frame,
+                (w, h),
+                &super::Packed::Untried,
+                native && i > 0,
+                tx,
+                out,
+            );
         }
         if native {
             let _ = write!(

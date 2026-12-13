@@ -1,6 +1,6 @@
 //! Display graphics owned by the panel's VT. Never forward a child's
 //! terminal commands, file references, or image ids.
-use super::{Screen, Style, graphics, terminal::visible_grid, tiles};
+use super::{Screen, Style, graphics, terminal::visible_grid, transport::Transport};
 use crate::{
     caps::Protocol,
     editor::Editor,
@@ -126,7 +126,14 @@ impl Overlay {
             }
         }
     }
-    pub fn draw(&mut self, e: &Editor, frame: Frame, wiped: bool, out: &mut String) {
+    pub fn draw(
+        &mut self,
+        e: &Editor,
+        frame: Frame,
+        wiped: bool,
+        tx: &mut Transport,
+        out: &mut String,
+    ) {
         if self.uploads.is_empty() && self.sixel.is_empty() && frame.layers.is_empty() {
             return;
         }
@@ -157,7 +164,14 @@ impl Overlay {
                         continue;
                     };
                     let id = self.allocate();
-                    tiles::upload_rgba(out, id, img.width, img.height, &img.rgba);
+                    tx.upload_rgba(
+                        out,
+                        id,
+                        img.width,
+                        img.height,
+                        &img.rgba,
+                        &crate::formats::deflate::Packed::Untried,
+                    );
                     self.uploads.insert(key, id);
                     id
                 };
