@@ -188,11 +188,22 @@ impl Screen {
         self.clip(y, x, self.cols.saturating_sub(x), s, style);
     }
     pub fn clip(&mut self, y: usize, x: usize, w: usize, s: &str, style: Style) {
+        self.styled(y, x, w, s, |_| style)
+    }
+    pub(super) fn styled(
+        &mut self,
+        y: usize,
+        x: usize,
+        w: usize,
+        s: &str,
+        mut at: impl FnMut(usize) -> Style,
+    ) {
         if x >= self.cols || y >= self.rows {
             return;
         }
         let mut d = 0;
-        for c in s.chars() {
+        for (i, c) in s.chars().enumerate() {
+            let style = at(i);
             if width::invisible(c) {
                 continue;
             }

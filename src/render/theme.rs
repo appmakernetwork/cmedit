@@ -174,6 +174,23 @@ impl Theme {
     pub(super) fn paints_background(self) -> bool {
         self.palette().is_some()
     }
+    pub(super) fn match_style(self, selected: bool) -> Style {
+        use crate::vt::{BOLD, Paint, UNDERLINE};
+        let (fg, bg) = if self.palette().is_some() {
+            let (text, back) = self.rgb(if selected { Style::Focus } else { Style::Panel });
+            let rgb = |[r, g, b]: Rgb| u32::from_be_bytes([1, r, g, b]);
+            (rgb(text), rgb(back))
+        } else if selected {
+            (16, 5)
+        } else {
+            (1, 8)
+        };
+        Style::Terminal(Paint {
+            fg,
+            bg,
+            flags: BOLD | UNDERLINE,
+        })
+    }
     pub(super) fn rgb(self, style: Style) -> (Rgb, Rgb) {
         let fallback = if self == Self::Light {
             &FLASH

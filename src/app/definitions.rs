@@ -43,8 +43,12 @@ impl Scan {
                 let excerpt: String = line.trim().chars().take(160).collect();
                 results.push(Entry {
                     label: format!("{}:{}  {}", label, i + 1, excerpt),
-                    hint: String::new(),
-                    choice: Choice::Definition(path.into(), Pos::new(i, col), len, version),
+                    choice: Choice::Definition(Box::new(crate::picker::Definition {
+                        path: path.into(),
+                        pos: Pos::new(i, col),
+                        len,
+                        version,
+                    })),
                 });
                 self.total += 1;
                 if self.total == 2048 {

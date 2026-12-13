@@ -32,8 +32,14 @@ pub fn pruned(name: &str) -> bool {
 
 /// Avoid following directory symlinks. Keep only the stack of open iterators,
 /// never an unbounded queue of sibling directories.
-pub fn walk(root: &Path, stop: &Cancellation, mut file: impl FnMut(PathBuf) -> bool) {
-    let Ok(dir) = fs::read_dir(root) else { return };
+pub fn walk(root: &Path, stop: &Cancellation, file: impl FnMut(PathBuf) -> bool) {
+    walk_limited(root, stop, file);
+}
+fn walk_limited(root: &Path, stop: &Cancellation, mut file: impl FnMut(PathBuf) -> bool) -> bool {
+    let Ok(dir) = fs::read_dir(root) else {
+        return false;
+    };
+    let mut capped = false;
     let mut stack = vec![dir];
     let mut files = 0;
     let mut remaining = MAX_ENTRIES;
@@ -49,10 +55,14 @@ pub fn walk(root: &Path, stop: &Cancellation, mut file: impl FnMut(PathBuf) -> b
             continue;
         };
         if kind.is_dir() {
-            if stack.len() < MAX_DEPTH
-                && !pruned(&entry.file_name().to_string_lossy())
-                && let Ok(dir) = fs::read_dir(entry.path())
-            {
+            if pruned(&entry.file_name().to_string_lossy()) {
+                continue;
+            }
+            if stack.len() >= MAX_DEPTH {
+                capped = true;
+                continue;
+            }
+            if let Ok(dir) = fs::read_dir(entry.path()) {
                 stack.push(dir)
             }
         } else if kind.is_file() {
@@ -62,15 +72,27 @@ pub fn walk(root: &Path, stop: &Cancellation, mut file: impl FnMut(PathBuf) -> b
             }
         }
     }
+    capped || files >= MAX_FILES || remaining == 0
 }
 
-pub fn collect(root: PathBuf, stop: Cancellation, tx: SyncSender<Vec<PathBuf>>) {
+pub enum Discovery {
+    Files(Vec<PathBuf>),
+    Done(bool),
+}
+
+pub fn collect(root: PathBuf, stop: Cancellation, tx: SyncSender<Discovery>) {
     let mut batch = Vec::new();
-    walk(&root, &stop, |path| {
+    let capped = walk_limited(&root, &stop, |path| {
         batch.push(path);
-        batch.len() < 256 || tx.send(std::mem::take(&mut batch)).is_ok()
+        batch.len() < 256
+            || tx
+                .send(Discovery::Files(std::mem::take(&mut batch)))
+                .is_ok()
     });
     if !batch.is_empty() && !stop.stopped() {
-        let _ = tx.send(batch);
+        let _ = tx.send(Discovery::Files(batch));
+    }
+    if !stop.stopped() {
+        let _ = tx.send(Discovery::Done(capped));
     }
 }

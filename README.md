@@ -56,7 +56,7 @@ restores the original theme. Use Settings to keep a default.
 | --- | --- |
 | New, open, save as, close | Ctrl+N, Ctrl+O, Ctrl+Shift+S, Ctrl+W |
 | Open by name or run a command | Ctrl+P, or Ctrl+P then `>` for commands |
-| Switch documents | Ctrl+Tab, Alt+, and Alt+., Alt+1 through Alt+9 |
+| Switch documents | Ctrl+Tab, Alt+, and Alt+., Alt+1 through Alt+9, Alt+0 for the last tab |
 | Navigate | Ctrl+G for line, Ctrl+] for matching bracket, Alt+Left/Right for history |
 | Undo and redo | Ctrl+Z, Ctrl+Y |
 | Cut, copy, paste, select all | Ctrl+X, Ctrl+C, Ctrl+V, Ctrl+A |
@@ -117,6 +117,14 @@ also offers **Download to This Computer** and **Upload Here**. These transfer
 files through the terminal, including when the editor runs over SSH. Review
 the paths and the terminal's permission prompt. This is a separate operation
 from copying within the editor's filesystem.
+
+**Quick Open.** Ctrl+P searches the workspace or active file's folder.
+Recent files lead the empty list. Type a few letters to see matches
+with the matching characters underlined. After you move the selection,
+the picker follows that file as more results arrive. Type `>` for
+commands. Ctrl+Tab lists the other open documents in recent order.
+Press it again to move down, then Enter to switch. See the
+[ranking checks and timings](docs/parity/README.md#quick-open).
 
 **Syntax highlighting.** The editor and Quick Look use the same rules
 for SQL, Python, Markdown, HTML and XML, JavaScript and TypeScript, CSS,

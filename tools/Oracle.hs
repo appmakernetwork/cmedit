@@ -12,6 +12,8 @@ import Data.IORef
 import Data.Char (ord, chr)
 import qualified Cmedit.Csv as C
 import qualified Cmedit.Xlsx as X
+import qualified Cmedit.QuickOpen as Q
+import qualified Cmedit.Search as Search
 import qualified Cmedit.Syntax as S
 import qualified Cmedit.Render as Render
 import qualified Cmedit.Formula as F
@@ -68,6 +70,7 @@ main = do
   args <- getArgs
   input <- getContents
   case args of
+    ["quick"] -> void (foldM quickStep blankPicker (lines input))
     ["syntax-styles"] -> mapM_ putStrLn tokenStyles
     ["syntax"] -> void (foldM syntaxStep S.initialState (lines input))
     ["formula",sheet,lookupSheet] -> formula sheet lookupSheet
@@ -82,6 +85,21 @@ main = do
     ["vt"] -> mapM_ (putStrLn . terminal False) (lines input)
     ["vtgfx"] -> mapM_ (putStrLn . terminal True) (lines input)
     _ -> void (foldM step initial (lines input))
+
+blankPicker :: Q.QuickOpen
+blankPicker = Q.newQuickOpen 1 "/w" [] []
+
+quickStep :: Q.QuickOpen -> String -> IO Q.QuickOpen
+quickStep _ "" = pure blankPicker
+quickStep picker (op:body) = do
+  let p = case op of
+        '+' -> Q.qoAddFiles (T.splitOn "|" (T.pack body)) picker
+        '?' -> Q.qoEditField (const (Search.mkField (T.pack body))) picker
+        '>' -> Q.qoSelTo (read body) 10 picker
+        _ -> error "unknown picker command"
+      one (s,name,marks) = show s ++ ":" ++ T.unpack name ++ ":" ++ intercalate "," (map show marks)
+  putStrLn (unwords (map show [Q.qoTotal p,Q.qoSel p]) ++ "|" ++ intercalate "|" (map one (Q.qoMatches p)))
+  pure p
 
 -- Each row contains the logical foreground and flags, before remapping
 -- default colours onto a theme's page.

@@ -5,81 +5,39 @@ use crate::{
     menu::Action,
     workspace::MAX_FILES,
 };
-use std::{collections::HashSet, path::PathBuf};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 const RESULTS: usize = 256;
-fn lower(c: char) -> char {
-    c.to_lowercase().next().unwrap()
-}
-
-pub fn fuzzy(query: &str, path: &str) -> Option<i64> {
-    if query.is_empty() {
-        return Some(0);
-    }
-    let base = path.rfind(['/', '\\']).map_or(0, |i| i + 1);
-    let scan = |start: usize| {
-        let mut prev = '/';
-        let mut q = query.chars().map(lower).peekable();
-        let mut score = 0;
-        let mut last = None;
-        let mut gap = 0;
-        let mut first = 0;
-        for (i, (byte, c)) in path[start..].char_indices().enumerate() {
-            if Some(&lower(c)) == q.peek() {
-                score += 10;
-                if matches!(prev, '/' | '\\' | '_' | '-' | '.' | ' ')
-                    || c.is_uppercase() && !prev.is_uppercase()
-                {
-                    score += 12
-                }
-                if let Some(j) = last {
-                    if j + 1 == i {
-                        score += 8
-                    }
-                    gap += i - j - 1;
-                } else {
-                    first = start + byte;
-                    if first >= base {
-                        score += 24
-                    }
-                    if first == base {
-                        score += 8
-                    }
-                }
-                last = Some(i);
-                q.next();
-                if q.peek().is_none() {
-                    return Some((score - gap.min(40) as i64, first));
-                }
-            }
-            prev = c;
-        }
-        None
-    };
-    let (score, first) = scan(0)?;
-    Some(if first < base {
-        score.max(scan(base).map_or(score, |x| x.0))
-    } else {
-        score
-    })
-}
+const SUBSET: usize = 4096;
+mod fuzzy;
+use fuzzy::Prepared;
+pub use fuzzy::{fuzzy, fuzzy_match};
 
 #[derive(Clone, Debug)]
+pub struct Definition {
+    pub path: PathBuf,
+    pub pos: crate::buffer::Pos,
+    pub len: usize,
+    pub version: crate::search_panel::Version,
+}
+
+// A file picker can hold 50,000 rows. Keep the large action and
+// definition payloads out of the common case and share the real path
+// with the deduplication index (including non-UTF-8 names).
+#[derive(Clone, Debug)]
 pub enum Choice {
-    File(PathBuf),
-    Definition(
-        PathBuf,
-        crate::buffer::Pos,
-        usize,
-        crate::search_panel::Version,
-    ),
-    Command(Action),
+    File(Arc<Path>),
+    Definition(Box<Definition>),
+    Command(Box<Action>),
 }
 
 #[derive(Clone, Debug)]
 pub struct Entry {
     pub label: String,
-    pub hint: String,
     pub choice: Choice,
 }
 
@@ -89,13 +47,21 @@ pub struct Picker {
     pub root: PathBuf,
     pub switching: bool,
     pub walking: bool,
+    pub(crate) finished: bool,
     pub definition: Option<String>,
     pub entries: Vec<Entry>,
     pub commands: Vec<Entry>,
     pub selected: usize,
     pub ranked: Vec<(i64, usize)>,
     pub total: usize,
-    seen: HashSet<PathBuf>,
+    pub truncated: bool,
+    top: usize,
+    pinned: bool,
+    recent: usize,
+    prepared: Vec<Prepared>,
+    packed: Vec<u8>,
+    narrow: Option<(String, Vec<usize>)>,
+    seen: HashMap<Arc<Path>, usize>,
 }
 
 impl Picker {
@@ -131,28 +97,80 @@ impl Picker {
     pub fn pick(&self) -> Option<&Entry> {
         self.choices().get(self.ranked.get(self.selected)?.1)
     }
-    pub fn add_files(&mut self, paths: Vec<PathBuf>) {
-        let start = self.entries.len();
+    fn query(&self) -> &str {
+        if self.command_mode() {
+            self.field.text[1..].trim()
+        } else if self.switching || self.definition.is_some() {
+            self.field.text.trim()
+        } else {
+            &self.field.text
+        }
+    }
+    pub fn positions(&self, i: usize) -> Vec<usize> {
+        fuzzy_match(self.query(), &self.choices()[i].label).map_or_else(Vec::new, |v| v.1)
+    }
+
+    fn add(&mut self, path: PathBuf, discovered: bool) -> Option<usize> {
+        let path: Arc<Path> = path.into();
+        let vacant = match self.seen.entry(path.clone()) {
+            std::collections::hash_map::Entry::Occupied(o) => {
+                let i = *o.get();
+                if !discovered || self.prepared[i].discovered {
+                    return None;
+                }
+                self.prepared[i].discovered = true;
+                return (!self.query().is_empty()).then_some(i);
+            }
+            std::collections::hash_map::Entry::Vacant(v) => v,
+        };
+        if self.entries.len() >= MAX_FILES + self.recent {
+            self.truncated = true;
+            return None;
+        }
+        let label = path
+            .strip_prefix(&self.root)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .into_owned();
+        #[cfg(windows)]
+        let label = label.replace('\\', "/");
+        let i = self.entries.len();
+        vacant.insert(i);
+        self.prepared
+            .push(Prepared::new(&label, &mut self.packed, discovered));
+        self.entries.push(Entry {
+            label,
+            choice: Choice::File(path),
+        });
+        Some(i)
+    }
+    /// Empty-query recents may include files the walker hasn't reached.
+    /// Keep them separate from the searchable set until discovery.
+    pub(crate) fn seed(&mut self, paths: impl IntoIterator<Item = PathBuf>) {
         for path in paths {
-            if self.entries.len() >= MAX_FILES {
+            if self.recent >= 20 {
                 break;
             }
-            if !self.seen.insert(path.clone()) {
-                continue;
+            if path.starts_with(&self.root) && self.add(path, false).is_some() {
+                self.recent += 1;
             }
-            let label = path
-                .strip_prefix(&self.root)
-                .unwrap_or(&path)
-                .to_string_lossy()
-                .into_owned();
-            self.entries.push(Entry {
-                label,
-                hint: String::new(),
-                choice: Choice::File(path),
-            });
         }
-        if !self.command_mode() {
-            self.score(start)
+        self.rerank()
+    }
+
+    pub fn add_files(&mut self, paths: Vec<PathBuf>) {
+        let mut added = Vec::with_capacity(paths.len());
+        for path in paths {
+            if let Some(i) = self.add(path, true) {
+                added.push(i)
+            }
+            if self.truncated {
+                break;
+            }
+        }
+        if !self.command_mode() && !added.is_empty() {
+            self.narrow = None;
+            self.score(added.into_iter(), false);
         }
     }
     pub fn add_definitions(&mut self, extra: Vec<Entry>) {
@@ -161,59 +179,133 @@ impl Picker {
         }
         let start = self.entries.len();
         self.entries.extend(extra);
-        self.score(start);
+        self.score(start..self.entries.len(), false);
     }
+
     pub fn rerank(&mut self) {
         self.ranked.clear();
         self.selected = 0;
+        self.top = 0;
+        self.pinned = false;
         self.total = 0;
-        self.score(0)
+        let use_subset = !self.command_mode()
+            && !self.switching
+            && self.definition.is_none()
+            && !self.query().is_empty();
+        let subset = self.narrow.take();
+        if use_subset
+            && let Some((prefix, ids)) = subset
+            && self.query().starts_with(&prefix)
+        {
+            self.score(ids.into_iter(), true)
+        } else {
+            self.score(0..self.choices().len(), use_subset)
+        }
     }
-    fn score(&mut self, start: usize) {
-        let commands = self.command_mode();
-        let entries = if commands {
+
+    /// Retain only 256 ordered winners, yet count every match. An extension
+    /// may narrow from a complete small subset, never from the display list.
+    fn score(&mut self, ids: impl Iterator<Item = usize>, narrow: bool) {
+        let selected = if self.pinned {
+            self.ranked.get(self.selected).map(|v| v.1)
+        } else {
+            None
+        };
+        let files = !self.command_mode() && !self.switching && self.definition.is_none();
+        let entries = if self.command_mode() {
             &self.commands
         } else {
             &self.entries
         };
-        let query = if commands {
-            self.field.text[1..].trim()
-        } else {
-            self.field.text.trim()
+        let q: Vec<_> = self.query().chars().map(crate::characters::lower).collect();
+        let mut subset = narrow.then(Vec::new);
+        let length = |i: usize| {
+            self.prepared
+                .get(i)
+                .filter(|_| files)
+                .map_or_else(|| entries[i].label.chars().count(), |p| p.len)
         };
         let ord = |a: &(i64, usize), b: &(i64, usize)| {
-            if query.is_empty() {
+            if q.is_empty() && !files {
                 return a.1.cmp(&b.1);
             }
-            b.0.cmp(&a.0).then_with(|| {
-                let x = &entries[a.1].label;
-                let y = &entries[b.1].label;
-                x.chars()
-                    .count()
-                    .cmp(&y.chars().count())
-                    .then_with(|| x.cmp(y))
-            })
+            b.0.cmp(&a.0)
+                .then_with(|| length(a.1).cmp(&length(b.1)))
+                .then_with(|| entries[a.1].label.cmp(&entries[b.1].label))
+                .then_with(|| a.1.cmp(&b.1))
         };
-        for (i, entry) in entries.iter().enumerate().skip(start) {
-            if let Some(score) = fuzzy(query, &entry.label) {
-                self.total += 1;
-                let key = (score, i);
-                if self.ranked.len() == RESULTS && ord(&key, self.ranked.last().unwrap()).is_ge() {
-                    continue;
+        for i in ids {
+            let score = if q.is_empty() {
+                if files && i < self.recent {
+                    1_000_000 - i as i64
+                } else {
+                    0
                 }
-                let pos = self.ranked.partition_point(|x| ord(x, &key).is_le());
-                self.ranked.insert(pos, key);
-                self.ranked.truncate(RESULTS);
+            } else {
+                let label = &entries[i].label;
+                let value = if files && let Some(p) = self.prepared.get(i) {
+                    if !p.discovered {
+                        continue;
+                    }
+                    p.score(&q, label, &self.packed)
+                } else {
+                    fuzzy::score(&q, label)
+                };
+                let Some(score) = value else { continue };
+                score
+            };
+            self.total += 1;
+            if let Some(v) = &mut subset {
+                if v.len() >= SUBSET {
+                    subset = None
+                } else {
+                    v.push(i)
+                }
             }
+            let key = (score, i);
+            if self.ranked.len() == RESULTS && ord(&key, self.ranked.last().unwrap()).is_ge() {
+                continue;
+            }
+            let pos = self.ranked.partition_point(|x| ord(x, &key).is_le());
+            self.ranked.insert(pos, key);
+            self.ranked.truncate(RESULTS);
+        }
+        self.narrow = subset.map(|ids| (self.query().to_owned(), ids));
+        if let Some(i) = selected
+            && let Some(at) = self.ranked.iter().position(|x| x.1 == i)
+        {
+            self.top = self.top.saturating_add(at).saturating_sub(self.selected);
+            self.selected = at;
         }
         self.selected = self.selected.min(self.ranked.len().saturating_sub(1));
     }
+
+    pub fn select(&mut self, index: usize, height: usize) {
+        self.pinned = true;
+        self.selected = index.min(self.ranked.len().saturating_sub(1));
+        self.top = self
+            .top
+            .min(self.selected)
+            .max((self.selected + 1).saturating_sub(height.max(1)));
+        self.top = self.top.min(self.ranked.len().saturating_sub(height));
+    }
+    pub(crate) fn scroll(&mut self, amount: isize, height: usize) {
+        self.top = self
+            .top
+            .saturating_add_signed(amount)
+            .min(self.ranked.len().saturating_sub(height));
+    }
     pub fn rect(&self, rows: usize, cols: usize) -> (Rect, usize) {
-        let h = rows.saturating_sub(4).clamp(5, 20);
-        let r = Rect::centered(rows, cols, h, cols.saturating_sub(8).clamp(16, 84));
-        let size = r.h.saturating_sub(4);
-        let first = (self.selected + 1).saturating_sub(size);
-        (r, first)
+        let n = self.ranked.len();
+        let h = (n.clamp(1, rows.saturating_sub(9).max(3)) + 4).min(rows);
+        let w = cols.saturating_sub(4).clamp(40, 76).min(cols);
+        let r = Rect {
+            x: (cols - w) / 2,
+            y: ((rows - h) / 3).max(1).min(rows - h),
+            h,
+            w,
+        };
+        (r, self.top.min(n.saturating_sub(h.saturating_sub(4))))
     }
 }
 
@@ -228,5 +320,81 @@ mod tests {
         assert!(fuzzy("edit", "src/Editor.hs") > fuzzy("edit", "extra/dir/notes.txt"));
         assert!(fuzzy("app", "src/App.hs") > fuzzy("app", "a/p/p/x.txt"));
         assert!(fuzzy("cfg", "src/ConfigFile.hs").is_some());
+    }
+
+    #[test]
+    fn selective_prefix_uses_every_match_and_invalidates_on_batches() {
+        let mut p = Picker::new("/w".into(), false, vec![]);
+        p.add_files((1..=500).map(|i| format!("/w/a{i}").into()).collect());
+        p.field.text = "a".into();
+        p.rerank();
+        assert_eq!((p.total, p.ranked.len()), (500, 256));
+        assert_eq!(p.narrow.as_ref().unwrap().1.len(), 500);
+        p.field.text = "a499".into();
+        p.rerank();
+        assert_eq!(p.total, 1);
+        assert_eq!(p.pick().unwrap().label, "a499");
+        p.add_files(vec!["/w/a499x".into()]);
+        p.field.text.push('x');
+        p.rerank();
+        assert_eq!(p.pick().unwrap().label, "a499x");
+        p.field.text = "a".into();
+        p.rerank();
+        assert_eq!(p.total, 501);
+    }
+    #[test]
+    fn rank_preserves_deliberate_selection_and_recents() {
+        let mut p = Picker::new("/w".into(), false, vec![]);
+        p.seed(
+            ["/w/z.rs", "/w/z.rs", "/outside.rs"]
+                .into_iter()
+                .map(Into::into),
+        );
+        p.add_files(vec!["/w/long.txt".into(), "/w/longer.txt".into()]);
+        assert_eq!(p.pick().unwrap().label, "z.rs");
+        p.select(2, 2);
+        p.add_files(vec!["/w/a".into(), "/w/z.rs".into()]);
+        assert_eq!(p.total, 4);
+        assert_eq!(p.pick().unwrap().label, "longer.txt");
+        assert_eq!(p.selected, 3);
+        p.field.text = "z".into();
+        p.rerank();
+        assert_eq!(p.total, 1);
+        assert_eq!(p.pick().unwrap().label, "z.rs");
+        p.add_files(vec!["/w/z.rs".into()]);
+        assert_eq!(p.total, 1);
+    }
+    #[test]
+    fn basename_highlights_and_cached_scoring_agree() {
+        let mut p = Picker::new("/w".into(), false, vec![]);
+        let paths = [
+            "cfg/ConfigFile.hs",
+            "Σ/Editor.hs",
+            "a.B-c",
+            "A/B/a-b",
+            "界/éÇc",
+            "xxxx/İnfo",
+            "a/B-F",
+            "a/ǅx",
+        ];
+        p.add_files(paths.iter().map(|s| format!("/w/{s}").into()).collect());
+        for query in [
+            "cfg", "Σ", "éç", "abc", "ab", "bf", "ed", "İ", "i", "unknown", "ǆx", "eD",
+        ] {
+            p.field.text = query.into();
+            p.rerank();
+            let expected = paths.iter().filter(|s| fuzzy(query, s).is_some()).count();
+            assert_eq!(p.total, expected);
+            for &(score, i) in &p.ranked {
+                assert_eq!(
+                    fuzzy_match(query, &p.entries[i].label),
+                    Some((score, p.positions(i)))
+                );
+            }
+        }
+        assert_eq!(
+            fuzzy_match("cfg", "c/f/g/ConfigFile.hs").unwrap().1,
+            vec![6, 9, 11]
+        );
     }
 }

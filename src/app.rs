@@ -135,7 +135,7 @@ pub struct Jobs {
     git: git::Driver,
     highlight: highlight::Driver,
     follow: follow::Follow,
-    walk: crate::jobs::Worker<Vec<PathBuf>>,
+    walk: crate::jobs::Worker<crate::workspace::Discovery>,
     definitions: crate::jobs::Worker<Vec<crate::picker::Entry>>,
     search: crate::jobs::Worker<search::Event>,
     filter: crate::jobs::Worker<(crate::editor::Filter, Result<String, String>)>,
@@ -839,6 +839,9 @@ pub fn run_display(
         repaint |= jobs.thumbs.tick(&mut e);
         repaint |= jobs.preview.tick(&mut e);
         repaint |= jobs.git.tick(&mut e);
+        if jobs.definitions.running() && e.picker.as_ref().is_none_or(|p| p.definition.is_none()) {
+            jobs.definitions.cancel();
+        }
         if jobs.definitions.running() {
             for _ in 0..8 {
                 let Some(entries) = jobs.definitions.receive() else {
@@ -857,13 +860,27 @@ pub fn run_display(
                 repaint = true
             }
         }
+        if jobs.walk.running()
+            && e.picker
+                .as_ref()
+                .is_none_or(|p| !p.walking || p.definition.is_some())
+        {
+            jobs.walk.cancel();
+        }
         if jobs.walk.running() {
             for _ in 0..8 {
                 let Some(paths) = jobs.walk.receive() else {
                     break;
                 };
                 if let Some(p) = e.picker.as_mut() {
-                    p.add_files(paths);
+                    match paths {
+                        crate::workspace::Discovery::Files(paths) => p.add_files(paths),
+                        crate::workspace::Discovery::Done(capped) => {
+                            p.truncated |= capped;
+                            p.walking = false;
+                            p.finished = true;
+                        }
+                    }
                     repaint = true;
                 }
             }

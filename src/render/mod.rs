@@ -1005,6 +1005,20 @@ fn draw_picker(s: &mut Screen, p: &crate::picker::Picker) {
         Style::Input,
     );
     s.cursor = Some((r.y + 1, x + col));
+    if p.ranked.is_empty() {
+        let msg = if p.walking {
+            "Scanning…"
+        } else if p.command_mode() {
+            "No matching commands"
+        } else if p.switching {
+            "No matching documents"
+        } else if p.definition.is_some() {
+            "No definitions found"
+        } else {
+            "No matching files"
+        };
+        s.clip(r.y + 2, x, w, msg, Style::Panel)
+    }
     for (j, &(_, i)) in p.ranked.iter().enumerate().skip(first).take(r.h - 4) {
         let entry = &p.choices()[i];
         let style = if p.selected == j {
@@ -1013,17 +1027,29 @@ fn draw_picker(s: &mut Screen, p: &crate::picker::Picker) {
             Style::Panel
         };
         let y = r.y + 2 + j - first;
-        let hint = width::cells(&entry.hint);
         s.fill(y, x, w, ' ', style);
-        s.clip(y, x, w.saturating_sub(hint + 1), &entry.label, style);
-        if hint < w {
-            s.string(y, x + w - hint, &entry.hint, style)
-        }
+        let mut marks = p.positions(i).into_iter().peekable();
+        let emph = s.theme.match_style(p.selected == j);
+        s.styled(y, x, w, &entry.label, |k| {
+            if marks.next_if_eq(&k).is_some() {
+                emph
+            } else {
+                style
+            }
+        });
     }
-    let status = format!(
-        "{} results{}   ↑↓ move   ↵ select   Esc cancel",
-        p.total,
-        if p.walking { " · searching…" } else { "" }
-    );
+    let state = if p.switching {
+        format!("{} documents", p.total)
+    } else if p.command_mode() {
+        format!("{} command{}", p.total, if p.total == 1 { "" } else { "s" })
+    } else if p.walking {
+        format!("{} results · searching…", p.total)
+    } else if p.truncated {
+        format!("{} matches · partial scan", p.total)
+    } else {
+        format!("{} results", p.total)
+    };
+    let what = if p.command_mode() { "run" } else { "open" };
+    let status = format!("{state}   ↑↓ move   ↵ {what}   Esc cancel");
     s.clip(r.y + r.h - 2, x, w, &status, Style::Border);
 }

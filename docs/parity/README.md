@@ -36,6 +36,35 @@ only when deliberately updating the baseline.
 | Graphical text and prose | [strips](../../src/render/strips.rs), [prose](../../src/prose/viewport.rs), [editor controls](../../src/editor/prose.rs) | Graphical bars, popups, settings, file views, zoom, proportional text and Markdown preview with source positions. Long lines and unsupported glyphs have fallbacks. Bidirectional shaping and full Markdown coverage remain open. |
 | Native window | [display](../../src/app/display.rs), [damage tracking](../../src/render/gui.rs), [window](../../src/platform/gui.rs), [protocol clients](../../src/platform/gui.c) | Linux Wayland and X11, including X11 with and without shared memory. Tests use private Xvfb and nested Weston. Physical displays, input methods and desktop-specific interactions still need coverage. |
 
+## Quick Open
+
+`make parity-quick` checks scores, matching character indices, ordering,
+total counts and pinned selection after each streamed batch or edit.
+`python3 -B tools/quick_parity.py 400` runs 5,621 states containing
+185,352 ranked rows. Results stop at 256. Narrowing reuses a full
+matching subset of up to 4,096 paths. The picker stores a single byte
+per character of prepared ASCII paths up to 256 bytes. Longer names
+and non-ASCII text use the scalar matcher. Ctrl+Tab and Alt+0 use a
+100-entry history. Back and Forward include the direction of text
+selections and the current cell and anchor of rectangular selections.
+
+The [picker benchmark](../../examples/picker_bench.rs) creates 50,000
+synthetic paths in 200 batches. It runs a fixed query sequence 15 times
+and checks a hash of the match counts between builds. The table shows
+medians over five alternating release runs on x86-64 Linux.
+
+| Rust picker | Build index | Extend selective query | Other query edits | Peak RSS |
+| --- | ---: | ---: | ---: | ---: |
+| Before, `8ee757e` | 22.244 ms | 14.4647 ms | 13.4903 ms | 19.38 MiB |
+| Prepared paths and narrowing | 30.450 ms | 0.2315 ms | 1.7799 ms | 14.99 MiB |
+
+The extra 8.2 ms of preparation at the cap is spread across arrivals.
+Times exclude filesystem enumeration and display. To reproduce, use the
+same example source with both revisions, build each with
+`cargo build --release --example picker_bench` and keep the first binary.
+Run `python3 -B tools/picker_compare.py /path/to/first-binary` with the
+second build present. The Linux RSS wrapper measures the child alone.
+
 ## Syntax highlighting
 
 `make parity-syntax` compares the end position and class of every compact

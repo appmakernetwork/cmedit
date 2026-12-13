@@ -9,6 +9,8 @@ use std::collections::VecDeque;
 struct Stop {
     index: usize,
     pos: Pos,
+    anchor: Option<Pos>,
+    table: Option<(crate::csv::Cell, Option<crate::csv::Cell>)>,
     unit: Option<usize>,
     image: Option<crate::document::Place>,
 }
@@ -17,6 +19,7 @@ struct Stop {
 pub(super) struct Navigation {
     back: VecDeque<Stop>,
     forward: VecDeque<Stop>,
+    trail: VecDeque<usize>,
 }
 
 fn push(q: &mut VecDeque<Stop>, stop: Stop) {
@@ -33,7 +36,34 @@ impl Navigation {
     pub fn can_forward(&self) -> bool {
         !self.forward.is_empty()
     }
+    // Open document indices are stable except on removal, where all
+    // three histories are adjusted together. Never retain a whole document.
+    pub fn leaving(&mut self, i: usize) {
+        self.trail.retain(|&n| n != i);
+        self.trail.truncate(99);
+        self.trail.push_front(i);
+    }
+    pub fn others(&self, n: usize, current: usize) -> impl Iterator<Item = usize> + use<> {
+        let mut seen = vec![false; n];
+        seen[current] = true;
+        let mut recent = Vec::with_capacity(self.trail.len());
+        for &i in &self.trail {
+            if i < n && !std::mem::replace(&mut seen[i], true) {
+                recent.push(i)
+            }
+        }
+        recent.into_iter().chain((0..n).filter(move |&i| !seen[i]))
+    }
     pub fn removed(&mut self, i: usize) {
+        self.trail.retain_mut(|index| {
+            if *index == i {
+                return false;
+            }
+            if *index > i {
+                *index -= 1
+            }
+            true
+        });
         for queue in [&mut self.back, &mut self.forward] {
             queue.retain_mut(|stop| {
                 if stop.index == i {
@@ -53,6 +83,8 @@ impl Editor {
         Stop {
             index: self.active,
             pos: self.doc().cursor,
+            anchor: self.doc().anchor,
+            table: self.doc().table.as_ref().map(|t| (t.current, t.anchor)),
             image: self
                 .doc()
                 .image
@@ -82,7 +114,7 @@ impl Editor {
             if self.active != stop.index {
                 self.doc_mut().park_photo();
                 self.dismiss_folder_panels();
-                self.last_active = self.active
+                self.navigation.leaving(self.active)
             }
             self.active = stop.index;
             let v = self.layout().view;
@@ -94,8 +126,19 @@ impl Editor {
                 d.set_part(i)
             }
             d.goto_text(stop.pos);
+            if let (Some(t), Some((cell, anchor))) = (&mut d.table, stop.table) {
+                t.current = cell;
+                t.clamp();
+                t.anchor = anchor.filter(|a| a.row < t.rows() && a.col < t.cols());
+                d.cursor = t.text_position(&d.buffer);
+            } else if d.table.is_none() && d.pager.is_none() {
+                d.anchor = stop
+                    .anchor
+                    .map(|p| d.buffer.clamp(p))
+                    .filter(|p| *p != d.cursor);
+            }
             d.update_desired(v);
-            d.ensure_visible(v);
+            self.ensure_visible();
             self.status.clear();
             return;
         }

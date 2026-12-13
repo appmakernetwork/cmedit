@@ -23,7 +23,7 @@ impl Editor {
         self.doc_mut().park_photo();
         self.dismiss_folder_panels();
         self.push_navigation();
-        self.last_active = self.active;
+        self.navigation.leaving(self.active);
         self.active = i;
         self.ensure_visible();
         self.status.clear();
@@ -135,7 +135,7 @@ impl Editor {
             self.doc_mut().park_photo();
             self.dismiss_folder_panels();
             self.push_navigation();
-            self.last_active = self.active;
+            self.navigation.leaving(self.active);
             self.active = self.docs.len();
             self.append(doc);
         }
@@ -148,7 +148,6 @@ impl Editor {
             self.append(Document::default())
         }
         self.active = self.active.min(self.docs.len() - 1);
-        self.last_active = self.active.saturating_sub(1);
         self.status.clear();
         self.ensure_visible();
     }
@@ -346,7 +345,13 @@ impl Editor {
             }
             Key::Alt('.') => self.switch((self.active + 1) % n),
             Key::Alt(',') => self.switch((self.active + n - 1) % n),
-            Key::Alt('0') => self.switch(self.last_active),
+            Key::Alt('0') => {
+                if let Some(i) = self.navigation.others(n, self.active).next() {
+                    self.switch(i)
+                } else {
+                    self.status = "No other open files".into()
+                }
+            }
             Key::Alt(c @ '1'..='9') => self.switch(*c as usize - '1' as usize),
             Key::Nav(Nav::PageUp, m) if m.ctrl => self.switch((self.active + n - 1) % n),
             Key::Nav(Nav::PageDown, m) if m.ctrl => self.switch((self.active + 1) % n),

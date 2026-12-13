@@ -10,48 +10,82 @@ impl Editor {
         let mut items = Vec::new();
         for (i, heading) in TITLES.iter().enumerate() {
             for item in self.menu_items(i) {
+                if matches!(
+                    item.action,
+                    Action::Key(Key::Ctrl('p') | Key::CtrlShift('p'))
+                ) {
+                    continue;
+                }
+                let mut label = format!("{heading}: {}", item.label);
+                if !item.hint.is_empty() {
+                    label.push_str(&format!("  ({})", item.hint))
+                }
                 items.push(Entry {
-                    label: format!("{heading}: {}", item.label),
-                    hint: item.hint,
-                    choice: Choice::Command(item.action),
+                    label,
+                    choice: Choice::Command(Box::new(item.action)),
                 });
             }
         }
         items
     }
     pub fn start_picker(&mut self, commands: bool, switching: bool) -> Vec<Effect> {
-        let root = self
-            .doc()
-            .folder
-            .as_ref()
-            .map_or_else(|| self.root.clone(), |f| f.dir.clone());
-        let mut picker = Picker::new(root.clone(), switching, self.commands());
+        if switching && self.docs.len() < 2 {
+            self.status = "No other open files".into();
+            return vec![];
+        }
+        let root = if let Some(folder) = &self.doc().folder {
+            folder.dir.clone()
+        } else if self.explorer.panel.is_some() {
+            self.root.clone()
+        } else {
+            self.doc()
+                .path
+                .as_deref()
+                .and_then(std::path::Path::parent)
+                .filter(|s| !s.as_os_str().is_empty())
+                .map_or_else(|| self.root.clone(), Into::into)
+        };
+        let items = if switching { vec![] } else { self.commands() };
+        let mut picker = Picker::new(root.clone(), switching, items);
         if switching {
-            for (i, d) in self.docs.iter().enumerate() {
+            for i in self.navigation.others(self.docs.len(), self.active) {
+                let d = &self.docs[i];
+                let icon = if d.folder.is_some() {
+                    "▸"
+                } else if d.table.is_some() {
+                    "▦"
+                } else if d.image.is_some() {
+                    "◩"
+                } else if d.reader.is_some() {
+                    "¶"
+                } else {
+                    "≡"
+                };
+                let parent = d
+                    .path
+                    .as_deref()
+                    .or_else(|| d.folder.as_ref().map(|f| f.dir.as_path()))
+                    .and_then(std::path::Path::parent)
+                    .map(|p| p.to_string_lossy())
+                    .unwrap_or_default();
+                let dirty = if d.modified() { "●" } else { " " };
                 picker.entries.push(Entry {
-                    label: d.name(),
-                    hint: if d.modified() {
-                        "●".into()
-                    } else {
-                        String::new()
-                    },
-                    choice: Choice::Command(Action::Switch(i)),
+                    label: format!("{dirty} {icon} {}  {parent}  #{}", d.name(), i + 1),
+                    choice: Choice::Command(Box::new(Action::Switch(i))),
                 });
             }
             picker.rerank();
-            picker.selected = self.last_active.min(picker.ranked.len().saturating_sub(1));
         } else {
             if commands {
                 picker.field.insert(">")
             }
-            picker.add_files(
-                self.docs
+            picker.seed(
+                self.recents
                     .iter()
-                    .filter_map(|d| d.path.clone())
-                    .chain(self.recents.iter().cloned())
-                    .collect(),
+                    .chain(self.docs.iter().filter_map(|d| d.path.as_ref()))
+                    .filter(|p| Some(*p) != self.doc().path.as_ref())
+                    .cloned(),
             );
-            picker.rerank();
         }
         picker.walking = !switching && !commands;
         self.picker = Some(picker);
@@ -69,23 +103,34 @@ impl Editor {
         let is_command = picker.command_mode();
         let step = rect.h.saturating_sub(4);
         let max = picker.ranked.len().saturating_sub(1);
+        let key = match key {
+            Key::Paste(mut text) | Key::Truncated(mut text) => {
+                text.retain(|ch| !matches!(ch, '\r' | '\n'));
+                Key::Paste(text)
+            }
+            k => k,
+        };
         match key {
             Key::Esc | Key::Ctrl('p') => return vec![Effect::CancelWalk],
             Key::Ctrl('v') => effects.push(Effect::Paste),
-            Key::Nav(Nav::Down, _) | Key::Tab => picker.selected = (picker.selected + 1).min(max),
-            Key::Nav(Nav::Up, _) | Key::BackTab => {
-                picker.selected = picker.selected.saturating_sub(1)
+            Key::CtrlTab if picker.switching => {
+                picker.select((picker.selected + 1) % (max + 1), step)
             }
-            Key::Nav(Nav::PageDown, _) => picker.selected = (picker.selected + step).min(max),
-            Key::Nav(Nav::PageUp, _) => picker.selected = picker.selected.saturating_sub(step),
+            Key::Nav(Nav::Down, _) | Key::Tab => picker.select(picker.selected + 1, step),
+            Key::Nav(Nav::Up, _) | Key::BackTab => {
+                picker.select(picker.selected.saturating_sub(1), step)
+            }
+            Key::Nav(Nav::PageDown, _) => picker.select(picker.selected + step, step),
+            Key::Nav(Nav::PageUp, _) => picker.select(picker.selected.saturating_sub(step), step),
+            Key::ModEnter => (),
             Key::Enter => choose = true,
             Key::Mouse(m) if m.pressed && !m.drag => {
-                if !rect.contains(m.x, m.y) {
+                if !rect.contains(m.x, m.y) && m.button == Button::Left {
                     return vec![Effect::CancelWalk];
                 }
                 match m.button {
-                    Button::WheelUp => picker.selected = picker.selected.saturating_sub(3),
-                    Button::WheelDown => picker.selected = (picker.selected + 3).min(max),
+                    Button::WheelUp => picker.scroll(-3, step),
+                    Button::WheelDown => picker.scroll(3, step),
                     Button::Left
                         if m.y >= rect.y + 2 && m.y < rect.y + rect.h.saturating_sub(2) =>
                     {
@@ -106,26 +151,30 @@ impl Editor {
                         picker.field.cursor = picker.field.text.chars().count();
                     }
                     picker.rerank();
-                    if is_command != picker.command_mode() {
-                        picker.walking = is_command;
-                        effects.push(if is_command {
-                            Effect::Walk(picker.root.clone())
-                        } else {
-                            Effect::CancelWalk
-                        });
+                    if is_command && !picker.command_mode() && !picker.walking && !picker.finished {
+                        picker.walking = true;
+                        effects.push(Effect::Walk(picker.root.clone()));
                     }
                 }
             }
         }
-        if choose && let Some(entry) = picker.pick() {
+        if choose {
             effects.push(Effect::CancelWalk);
+            let Some(entry) = picker.pick() else {
+                return effects;
+            };
             match entry.choice.clone() {
-                Choice::File(path) => effects.push(Effect::Open(path)),
-                Choice::Definition(path, pos, len, version) => {
+                Choice::File(path) => effects.push(Effect::Open(path.to_path_buf())),
+                Choice::Definition(hit) => {
                     self.push_navigation();
-                    effects.push(Effect::DefinitionJump(path, pos, len, version))
+                    effects.push(Effect::DefinitionJump(
+                        hit.path,
+                        hit.pos,
+                        hit.len,
+                        hit.version,
+                    ))
                 }
-                Choice::Command(action) => effects.extend(self.action(action)),
+                Choice::Command(action) => effects.extend(self.action(*action)),
             }
             return effects;
         }
@@ -169,5 +218,112 @@ impl Editor {
         self.picker = Some(picker);
         self.status.clear();
         vec![Effect::Definitions(name, root)]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        buffer::{Buffer, Pos},
+        config::Config,
+        csv::Cell,
+        document::Document,
+        input::Mods,
+    };
+
+    fn editor() -> Editor {
+        let mut e = Editor::new(22, 84, Config::default());
+        e.root = "/w".into();
+        for file in ["alpha.txt", "beta.txt", "gamma.csv", "delta.txt"] {
+            let mut d = Document::new(Buffer::new("one,two\nthree,four"), Default::default());
+            d.path = Some(format!("/w/{file}").into());
+            e.loaded(d);
+        }
+        e
+    }
+
+    #[test]
+    fn switcher_orders_other_documents_survives_close_and_cycles() {
+        let mut e = editor();
+        assert_eq!(e.docs.len(), 4);
+        e.switch(1);
+        e.switch(0);
+        assert!(e.update(Key::CtrlTab).is_empty());
+        let p = e.picker.as_ref().unwrap();
+        assert_eq!(p.total, 3);
+        assert!(p.pick().unwrap().label.contains("beta.txt"));
+        e.update(Key::CtrlTab);
+        assert!(
+            e.picker
+                .as_ref()
+                .unwrap()
+                .pick()
+                .unwrap()
+                .label
+                .contains("delta.txt")
+        );
+        e.update(Key::Enter);
+        assert_eq!(e.doc().name(), "delta.txt");
+        e.update(Key::Alt('0'));
+        assert_eq!(e.doc().name(), "alpha.txt");
+        e.update(Key::Ctrl('w'));
+        assert_eq!(e.doc().name(), "beta.txt");
+        e.update(Key::Alt('0'));
+        assert_eq!(e.doc().name(), "delta.txt");
+        let mut one = Editor::new(22, 84, Config::default());
+        one.update(Key::CtrlTab);
+        assert!(one.picker.is_none());
+    }
+
+    #[test]
+    fn history_restores_selection_direction_and_table_rectangle() {
+        let mut e = editor();
+        e.doc_mut().select(Pos::new(1, 2), Pos::new(0, 1));
+        e.switch(2);
+        let t = e.doc_mut().table.as_mut().unwrap();
+        t.current = Cell::new(1, 1);
+        t.anchor = Some(Cell::new(0, 0));
+        let alt = Mods {
+            alt: true,
+            ..Default::default()
+        };
+        e.update(Key::Nav(Nav::Left, alt));
+        assert_eq!(e.active, 3);
+        assert_eq!(e.doc().anchor, Some(Pos::new(1, 2)));
+        assert_eq!(e.doc().cursor, Pos::new(0, 1));
+        e.update(Key::Nav(Nav::Right, alt));
+        assert_eq!(e.active, 2);
+        let t = e.doc().table.as_ref().unwrap();
+        assert_eq!(t.current, Cell::new(1, 1));
+        assert_eq!(t.anchor, Some(Cell::new(0, 0)));
+        assert_eq!(e.doc().cursor, t.text_position(&e.doc().buffer));
+    }
+
+    #[test]
+    fn recent_files_are_local_and_palette_starts_discovery_only_once() {
+        let mut e = editor();
+        e.recents = ["/elsewhere/out", "/w/first", "/w/delta.txt"]
+            .into_iter()
+            .map(Into::into)
+            .collect();
+        assert!(
+            matches!(e.update(Key::Ctrl('p')).as_slice(),[Effect::Walk(root)] if root==std::path::Path::new("/w"))
+        );
+        let p = e.picker.as_ref().unwrap();
+        assert_eq!(p.pick().unwrap().label, "first");
+        assert_eq!(p.total, 4);
+        e.update(Key::Esc);
+        assert!(e.update(Key::CtrlShift('p')).is_empty());
+        assert!(matches!(
+            e.update(Key::Backspace).as_slice(),
+            [Effect::Walk(_)]
+        ));
+        assert!(e.update(Key::Char('>')).is_empty());
+        assert!(e.update(Key::Backspace).is_empty());
+        e.update(Key::Paste("α\nβ\r\n".into()));
+        assert_eq!(e.picker.as_ref().unwrap().field.text, "αβ");
+        e.update(Key::Enter);
+        assert!(e.picker.is_none());
     }
 }

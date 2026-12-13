@@ -619,6 +619,23 @@ else:
         self.send(b"note\r","[1/2] note.txt")
         self.exit()
 
+    def test_picker_stream_order_highlights_and_switch_cycle(self):
+        for name in ["alpha.txt","beta.txt","gamma.txt","delta.txt","界File.rs"]:
+            (self.home/name).write_text("editing "+name)
+        s=self.start("--theme","dark","alpha.txt","beta.txt","gamma.txt","delta.txt")
+        self.expect("[1/4] alpha.txt")
+        self.send(b"\x1b2","[2/4] beta.txt")
+        self.send(b"\x1b1","[1/4] alpha.txt")
+        self.send(b"\x1b[9;5u","Switch Documents")
+        self.expect("3 documents")
+        self.send(b"\x1b[9;5u\r","[4/4] delta.txt")
+        self.send(b"\x1b0","[1/4] alpha.txt")
+        start=len(s.received)
+        self.send(b"\x10"+"界f".encode(),"界File.rs")
+        self.assertTrue(s.until(lambda:b"\x1b[0;1;4;97;44m"+"界F".encode() in s.received[start:],2))
+        self.send(ENTER,"editing 界File.rs")
+        self.exit()
+
     def test_complete_narrow_and_comment(self):
         path=self.home/"script.py"
         path.write_text("banana band bandit\nba")

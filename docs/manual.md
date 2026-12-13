@@ -36,12 +36,17 @@ readout start at 1. A tab or a wide character can occupy several cells.
 - Ctrl+O opens the file browser. Type a name to find it. Use Ctrl+L
   to enter a path, and a period to show or hide dot files.
 - Ctrl+P finds a file by name. The list includes open files, recent
-  paths and names found while walking the current workspace.
+  paths and names found while walking the current workspace. Type a
+  few letters from the path or filename. Matching letters are underlined.
+  Use Up and Down to select a file. As more names arrive, the selection
+  stays on that file while it remains in the displayed results.
 - Ctrl+S saves the current file. Ctrl+Shift+S lets you choose a path.
 - File → Save All writes eligible changed files with names.
 - Ctrl+W closes a document. Ctrl+Q quits the editor. Both check for
   unsaved work and let you cancel.
-- Ctrl+Tab opens the document switcher. Alt+1 through Alt+9 pick a tab.
+- Ctrl+Tab lists the other open documents with the last one first.
+  Press Ctrl+Tab again to cycle through them, type to filter, or press
+  Enter to switch. Alt+1 through Alt+9 pick a tab.
   Alt+. moves forward and Alt+, moves back. Ctrl+PageDown and
   Ctrl+PageUp also move between files. Alt+0 returns to the last one.
 
