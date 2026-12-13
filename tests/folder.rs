@@ -104,3 +104,115 @@ fn path_field_owns_paste_and_edits_cancel_inspection() {
     e.update(Key::Esc);
     assert!(e.doc().folder.as_ref().unwrap().location.is_none());
 }
+
+#[test]
+fn inline_name_is_only_an_operation_on_commit_and_survives_refresh() {
+    use cmedit_rs::{browser::Operation, folder::Action as F, input::Nav, menu::Action};
+    let mut e = Editor::new(30, 108, Config::default());
+    let dir = PathBuf::from("/home/editor/proj");
+    e.folder_ready(dir.clone(), entries(), Visit::Open);
+    let current = |e: &Editor| e.doc().folder.as_ref().unwrap().active_path();
+    e.update(Key::Char('a'));
+    let old = current(&e);
+    assert!(
+        e.update(Key::Nav(Nav::Insert, Default::default()))
+            .is_empty()
+    );
+    let placeholder = current(&e);
+    assert_ne!(placeholder, dir.join("untitled.txt"));
+    e.action(Action::Folder(F::Sort(Order::Type)));
+    e.action(Action::Folder(F::Layout(true)));
+    assert_eq!(current(&e), placeholder);
+    e.folder_ready(dir.clone(), entries(), Visit::Refresh);
+    assert_eq!(current(&e), placeholder);
+    let f = e.doc().folder.as_ref().unwrap();
+    assert_eq!(f.counts, (1, 4));
+    assert!(f.paths().is_empty());
+    assert!(f.name_rect(e.grid().unwrap()).is_some());
+    assert!(e.update(Key::Esc).is_empty());
+    assert_eq!(current(&e), old);
+    e.update(Key::CtrlShift('n'));
+    e.update(Key::Paste("newfolder".into()));
+    assert_eq!(
+        e.update(Key::Tab),
+        vec![Effect::FileOp(Operation::New(dir.join("newfolder"), true))]
+    );
+    assert!(e.update(Key::Enter).is_empty());
+}
+#[test]
+fn focus_and_unrelated_keys_never_commit_an_incomplete_name() {
+    use cmedit_rs::{input::Nav, menu::Action};
+    let mut e = Editor::new(30, 108, Config::default());
+    let dir = PathBuf::from("/home/editor/proj");
+    e.folder_ready(dir.clone(), entries(), Visit::Open);
+    e.update(Key::Char('f'));
+    e.update(Key::Function(2, Default::default()));
+    for key in [
+        Key::Char(' '),
+        Key::Ctrl('q'),
+        Key::Ctrl('o'),
+        Key::Alt('f'),
+        Key::Alt('s'),
+        Key::Ctrl('2'),
+        Key::Function(5, Default::default()),
+        Key::Nav(Nav::PageDown, Default::default()),
+    ] {
+        assert!(e.update(key).is_empty())
+    }
+    e.update(Key::Function(10, Default::default()));
+    assert!(e.menu.is_some());
+    e.update(Key::Esc);
+    assert!(e.action(Action::Key(Key::Ctrl('a'))).is_empty());
+    assert_eq!(e.action(Action::Key(Key::Ctrl('v'))), vec![Effect::Paste]);
+    e.update(Key::Paste("a/b".into()));
+    assert!(e.update(Key::Enter).is_empty());
+    assert!(
+        e.doc()
+            .folder
+            .as_ref()
+            .unwrap()
+            .naming
+            .as_ref()
+            .unwrap()
+            .note
+            .contains('/')
+    );
+    e.folder_ready(dir, vec![], Visit::Refresh);
+    assert!(e.doc().folder.as_ref().unwrap().naming.is_none());
+    assert!(e.status.contains("no longer there"));
+}
+
+#[test]
+fn renamed_directories_retarget_inactive_views_history_and_clipboard() {
+    use cmedit_rs::browser::Operation;
+    let mut e = Editor::new(25, 92, Config::default());
+    let dir = PathBuf::from("/home/editor/proj");
+    let (src, dst) = (dir.join("alpha"), dir.join("beta"));
+    let p = src.join("a.rs");
+    e.folder_ready(
+        src.clone(),
+        vec![Entry::new(p.clone(), false, 22, 0)],
+        Visit::Open,
+    );
+    e.explorer.files = vec![p.clone()];
+    e.explorer.clip = Some((p.clone(), false));
+    e.recents.push_back(p.clone());
+    let first = e.active;
+    e.folder_ready(dir, entries(), Visit::Open);
+    e.file_op_done(Operation::Rename(src, dst.clone()), dst.clone());
+    let child = e.docs[first].folder.as_ref().unwrap();
+    assert_eq!(child.dir, dst);
+    assert_eq!(child.entries[1].path, dst.join("a.rs"));
+    assert_eq!(e.recents[0], dst.join("a.rs"));
+    assert_eq!(e.explorer.files, [dst.join("a.rs")]);
+    assert_eq!(e.explorer.clip, Some((dst.join("a.rs"), false)));
+    assert!(
+        e.doc()
+            .folder
+            .as_ref()
+            .unwrap()
+            .entries
+            .iter()
+            .any(|e| e.name == "beta")
+    );
+}

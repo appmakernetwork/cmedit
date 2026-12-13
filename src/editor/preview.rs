@@ -8,9 +8,10 @@ use crate::{
 };
 
 impl Editor {
-    pub(super) fn dismiss_preview(&mut self) {
+    pub(super) fn dismiss_folder_panels(&mut self) {
         if let Some(f) = self.doc_mut().folder.as_mut() {
             f.look = None;
+            f.end_name();
         }
     }
     /// Escape peels off just the panel. Menu shortcuts can temporarily

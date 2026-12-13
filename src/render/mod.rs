@@ -507,9 +507,9 @@ fn chrome(e: &Editor, l: Layout, s: &mut Screen) {
         e.issues.at(d.cursor).map(|d| d.describe())
     };
     let message = e
-        .hover_url
-        .as_deref()
-        .or(problem.as_deref())
+        .naming()
+        .map(|field| field.status())
+        .or(e.hover_url.as_deref().or(problem.as_deref()))
         .unwrap_or(&e.status);
     if room > 1 && width::cells(message) > room {
         let shown = width::take_cells(message, room - 1);

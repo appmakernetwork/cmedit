@@ -20,6 +20,7 @@ mod lifecycle;
 mod location;
 mod menus;
 mod mouse;
+mod naming;
 mod navigation;
 mod pager;
 mod pages;
@@ -393,6 +394,14 @@ impl Editor {
         if self.menu.is_some() {
             return self.menu_key(key);
         }
+        if self.naming().is_some()
+            && !self.terminal.focused
+            && !self.explorer.focused
+            && self.explorer.modal.is_none()
+            && !self.panel.visible
+        {
+            return self.name_key(&key);
+        }
         if self.doc().folder.as_ref().is_some_and(|f| f.look.is_some())
             && let Some(effects) = self.preview_key(&key)
         {
@@ -467,6 +476,7 @@ impl Editor {
             {
                 let path = node.entry.path.clone();
                 if let Some(f) = self.doc_mut().folder.as_mut()
+                    && f.naming.is_none()
                     && path.parent() == Some(&f.dir)
                 {
                     f.reveal(&path);
@@ -480,6 +490,7 @@ impl Editor {
         {
             if let Some(f) = self.docs[self.active].folder.as_ref()
                 && let Some(entry) = f.active()
+                && f.naming.is_none()
                 && entry.kind != crate::folder::Kind::Parent
                 && let Some(tree) = self.explorer.panel.as_mut()
             {
@@ -745,7 +756,19 @@ pub fn hint_positions(
     e: &Editor,
 ) -> impl Iterator<Item = (usize, &'static str, &'static str)> + use<> {
     let mut x = 1;
-    let hints = if let Some(upload) = e.transfer.active.filter(|_| !e.file_work) {
+    let hints = if let Some(field) = e.naming() {
+        [
+            ("Enter", if field.creating() { "Create" } else { "Rename" }),
+            ("Esc", "Cancel"),
+            ("^A", "Select All"),
+            ("^X", "Cut"),
+            ("^C", "Copy"),
+            ("^V", "Paste"),
+            ("^Z", "Reset"),
+            ("Tab", "Accept"),
+            ("F10", "Menu"),
+        ]
+    } else if let Some(upload) = e.transfer.active.filter(|_| !e.file_work) {
         [
             (
                 "Esc",
@@ -900,6 +923,18 @@ impl Editor {
     pub fn status_right(&self) -> String {
         let d = self.doc();
         if let Some(f) = &d.folder {
+            if let Some(n) = &f.naming {
+                return if n.creating() {
+                    format!("{}   Folder ", crate::folder::details::counts(f.counts))
+                } else {
+                    format!(
+                        "{}   {}/{}   Folder ",
+                        f.facts(false),
+                        f.selected + 1,
+                        f.entries.len()
+                    )
+                };
+            }
             let pos = (f.selected + 1).min(f.entries.len());
             let info = f.facts(self.status.is_empty() && self.cols >= 76);
             return format!(

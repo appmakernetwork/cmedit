@@ -22,7 +22,7 @@ impl Editor {
         if let Some(t) = self.doc_mut().table.as_mut() {
             t.edit = None;
         }
-        self.dismiss_preview();
+        self.dismiss_folder_panels();
         self.push_navigation();
         self.last_active = self.active;
         self.active = i;
@@ -99,7 +99,7 @@ impl Editor {
             doc.id = self.docs[0].id;
             self.docs[0] = doc;
         } else {
-            self.dismiss_preview();
+            self.dismiss_folder_panels();
             self.push_navigation();
             self.last_active = self.active;
             self.active = self.docs.len();

@@ -24,6 +24,15 @@ Ctrl+`   Terminal           Ctrl+Shift+`  New terminal\nF10      Menu bar       
 
 impl Editor {
     pub fn menu_items(&self, index: usize) -> Vec<Item> {
+        if index == 1 && self.naming().is_some() {
+            return vec![
+                Item::key("&Restore Original", "Ctrl+Z", Key::Ctrl('z')),
+                Item::key("Cu&t", "Ctrl+X", Key::Ctrl('x')),
+                Item::key("&Copy", "Ctrl+C", Key::Ctrl('c')),
+                Item::key("&Paste", "Ctrl+V", Key::Ctrl('v')),
+                Item::key("Select &All", "Ctrl+A", Key::Ctrl('a')),
+            ];
+        }
         if index == 6 {
             return self.terminal_items(false);
         }

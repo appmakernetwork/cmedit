@@ -272,6 +272,9 @@ pub fn apply(e: &mut Editor, effects: Vec<Effect>, jobs: &mut Jobs) -> bool {
             }
             Effect::FileBatch(ops) => {
                 if jobs.file.running() {
+                    if e.naming().is_some_and(|n| n.busy) {
+                        e.name_finished(Some("A file operation is already running"), false);
+                    }
                     e.status = "A file operation is already running".into();
                     continue;
                 }
@@ -705,13 +708,40 @@ pub fn run_display(
                     Err(err) => error = Some(err),
                 }
             }
+            let naming = e.naming().is_some_and(|n| n.busy);
+            let mut name_status = None;
+            if naming {
+                let gone = error
+                    .as_ref()
+                    .is_some_and(|err| err.kind() == io::ErrorKind::NotFound);
+                let refusal = error.as_ref().map(|err| match err.kind() {
+                    io::ErrorKind::AlreadyExists => "That name is taken".to_string(),
+                    io::ErrorKind::NotFound => {
+                        "File is no longer there — nothing was renamed".to_string()
+                    }
+                    _ => format!("Could not change name: {err}"),
+                });
+                e.name_finished(refusal.as_deref(), gone);
+                name_status = refusal.or_else(|| {
+                    last.as_ref().map(|path| {
+                        let name = path.file_name().unwrap_or_default().to_string_lossy();
+                        if verb == "Renamed" {
+                            format!("Renamed to {name}")
+                        } else {
+                            format!("Created {name}")
+                        }
+                    })
+                });
+            }
             apply(&mut e, refresh, &mut jobs);
             if let Some(path) = &last
                 && let Some(t) = &mut e.explorer.panel
             {
                 t.reveal(path)
             }
-            if let Some(f) = e.doc().folder.as_ref() {
+            if let Some(f) = e.doc().folder.as_ref()
+                && (!naming || f.naming.is_none())
+            {
                 let dir = f.dir.clone();
                 let focused = e.explorer.focused;
                 folder::open(&mut e, dir, crate::folder::Visit::Refresh);
@@ -726,6 +756,8 @@ pub fn run_display(
             }
             if cancelled {
                 e.status = "Cancelled".into()
+            } else if let Some(note) = name_status {
+                e.status = note;
             } else if let Some(err) = error {
                 if verb == "Deleted" && err.kind() == io::ErrorKind::NotFound {
                     e.error(format!(

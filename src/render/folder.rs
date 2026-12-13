@@ -127,6 +127,28 @@ pub(super) fn draw(e: &Editor, l: Layout, s: &mut Screen, f: &Folder) {
         }
     }
     s.cursor = None;
+    if let Some(field) = &f.naming
+        && let Some(r) = f.name_rect(g)
+        && r.x < s.cols
+        && r.y < l.terminal_top
+    {
+        let w = r.w.min(s.cols - r.x);
+        let (start, at) = width::input_window(&field.text, field.cursor, w);
+        let text = &field.text[crate::buffer::byte_at(&field.text, start)..];
+        s.fill(r.y, r.x, w, ' ', Style::Panel);
+        s.clip(r.y, r.x, w, text, Style::Panel);
+        let (a, b) = field.selection();
+        let offset = |index: usize| {
+            width::cells(&text[..crate::buffer::byte_at(text, index.saturating_sub(start))]).min(w)
+        };
+        let i = r.y * s.cols + r.x;
+        for cell in &mut s.cells[i + offset(a)..i + offset(b)] {
+            cell.style = Style::Selected;
+        }
+        if !field.busy {
+            s.cursor = Some((r.y, r.x + at.min(w.saturating_sub(1))))
+        }
+    }
     if let Some(p) = &f.location {
         let field = &p.field;
         let width = w.saturating_sub(2).max(1);

@@ -210,7 +210,10 @@ pub fn perform(
         }
         Operation::Rename(src, dest) | Operation::Move(src, dest) => {
             if dest.try_exists()? || dest.is_symlink() {
-                return Err(io::Error::other("Destination exists"));
+                return Err(io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    "Destination exists",
+                ));
             }
             crate::platform::rename_new(src, dest)?;
             Ok(dest.clone())

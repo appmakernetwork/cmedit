@@ -487,6 +487,51 @@ impl Editor {
                     if let Some(p) = &mut d.path {
                         update(p)
                     }
+                    if let Some(f) = &mut d.folder {
+                        for (dir, sel) in f.back.iter_mut().chain(&mut f.forward) {
+                            update(dir);
+                            update(sel)
+                        }
+                        if f.dir.starts_with(&old) {
+                            update(&mut f.dir);
+                            d.label = f.dir.file_name().map(|s| s.to_string_lossy().into_owned());
+                            for item in &mut f.entries {
+                                if item.kind == crate::folder::Kind::Parent {
+                                    item.path = f.dir.parent().unwrap_or(&f.dir).into()
+                                } else {
+                                    update(&mut item.path)
+                                }
+                            }
+                            f.revision += 1;
+                        } else if old.parent() == Some(&f.dir)
+                            && path.parent() == Some(&f.dir)
+                            && let Some(item) = f.entries.iter_mut().find(|i| i.path == old)
+                        {
+                            item.path = path.clone();
+                            item.name = path
+                                .file_name()
+                                .unwrap_or_default()
+                                .to_string_lossy()
+                                .into_owned();
+                            item.kind = crate::folder::Kind::of(&path, item.dir());
+                            item.thumb = None;
+                            item.attempted = false;
+                            f.sort();
+                        }
+                    }
+                }
+                update(&mut self.root);
+                if let Some((p, _)) = &mut self.explorer.clip {
+                    update(p)
+                }
+                for p in &mut self.explorer.files {
+                    update(p)
+                }
+                for tree in [&mut self.explorer.panel, &mut self.explorer.modal]
+                    .into_iter()
+                    .flatten()
+                {
+                    tree.retarget(update);
                 }
                 for p in &mut self.recents {
                     update(p)

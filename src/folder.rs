@@ -2,6 +2,7 @@
 //! placements and keyboard paging. Navigation retains paths, never listings.
 pub mod details;
 pub mod location;
+pub mod naming;
 pub mod preview;
 use crate::{
     dialog::Rect,
@@ -231,6 +232,7 @@ pub struct Folder {
     pub location: Option<location::Location>,
     pub session: u64,
     pub look: Option<preview::Look>,
+    pub naming: Option<naming::Naming>,
     pub drop_pending: bool,
     pub back: VecDeque<(PathBuf, PathBuf)>,
     pub forward: VecDeque<(PathBuf, PathBuf)>,
@@ -266,6 +268,7 @@ impl Folder {
             location: None,
             session: 0,
             look: None,
+            naming: None,
             drop_pending: false,
             back: VecDeque::new(),
             forward: VecDeque::new(),
@@ -287,6 +290,9 @@ impl Folder {
             .map_or_else(|| self.dir.clone(), |t| t.path.clone())
     }
     pub fn paths(&self) -> Vec<PathBuf> {
+        if self.naming.as_ref().is_some_and(naming::Naming::creating) {
+            return Vec::new();
+        }
         if self.marks.is_empty() {
             self.active()
                 .filter(|t| t.kind != Kind::Parent)
@@ -308,6 +314,9 @@ impl Folder {
             .unwrap_or_default()
     }
     pub fn install(&mut self, dir: PathBuf, mut entries: Vec<Entry>, visit: Visit) {
+        if self.dir != dir || visit != Visit::Refresh {
+            self.end_name();
+        }
         let previous = (self.dir.clone(), self.active_path());
         let selected = match visit {
             Visit::Back => {
@@ -356,6 +365,13 @@ impl Folder {
         } else {
             BTreeSet::new()
         };
+        if let Some(field) = &self.naming {
+            if field.creating() {
+                entries.push(field.placeholder())
+            } else if !entries.iter().any(|e| e.path == field.path) {
+                self.naming = None
+            }
+        }
         self.clear_marks();
         self.entries = entries;
         self.selected = 0;

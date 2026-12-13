@@ -258,7 +258,9 @@ impl Tiles {
                     && !dialog.is_some_and(|d| overlaps(d, r)),
             };
             v.push(tile);
-            if let Some(r) = label_rect(e, tile_rect) {
+            if (f.naming.is_none() || i != f.selected)
+                && let Some(r) = label_rect(e, tile_rect)
+            {
                 let id =
                     3_100_000_000 + i as u32 * 4 + u32::from(tile.selected) + 2 * u32::from(cut);
                 v.push(Tile {

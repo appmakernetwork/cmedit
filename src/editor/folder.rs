@@ -39,7 +39,10 @@ impl Editor {
                 .to_string_lossy()
                 .into_owned(),
         );
+        let naming = f.naming.is_some();
+        let refresh = visit == Visit::Refresh;
         f.install(dir.clone(), entries, visit);
+        let vanished = naming && f.naming.is_none();
         let h = self.layout().view.height.saturating_sub(1);
         if let Some(tree) = self.explorer.panel.as_mut() {
             tree.reveal(&dir);
@@ -47,7 +50,15 @@ impl Editor {
         }
         self.explorer.focused = false;
         self.ensure_visible();
-        self.status.clear()
+        self.status = if vanished {
+            if refresh {
+                "File is no longer there — nothing was renamed".into()
+            } else {
+                "Name edit cancelled".into()
+            }
+        } else {
+            String::new()
+        }
     }
     pub(crate) fn offer_folder(&mut self) -> Vec<Effect> {
         if self.caps.pixels().is_some()
@@ -86,6 +97,14 @@ impl Editor {
         let Some(f) = self.docs[self.active].folder.as_mut() else {
             return vec![];
         };
+        if f.naming.is_some()
+            && !matches!(
+                action,
+                Details | Layout(_) | Sort(_) | Reverse | DirsFirst | Hidden | Refresh
+            )
+        {
+            return vec![];
+        }
         if action != Look {
             f.look = None;
         }
@@ -115,28 +134,10 @@ impl Editor {
                 self.navigate_history(action == Back)
             }
             Refresh => return vec![Effect::Folder(dir, Visit::Refresh)],
-            New(folder) => {
-                self.dialog = Some(
-                    Dialog::new(
-                        Kind::NewPath(dir),
-                        if folder { "New Folder" } else { "New File" },
-                        "",
-                        &["Create", "Cancel"],
-                    )
-                    .field("Name:", if folder { "New Folder/" } else { "" }),
-                )
-            }
-            Rename if !parent => {
-                self.dialog = Some(
-                    Dialog::new(
-                        Kind::RenamePath(path.clone()),
-                        "Rename",
-                        "",
-                        &["Rename", "Cancel"],
-                    )
-                    .field("Name:", &name),
-                )
-            }
+            New(folder) => f.begin_name(Some(folder)),
+            Rename if f.marks.len() > 1 => self.status = "Select a single item to rename".into(),
+            Rename if !parent => f.begin_name(None),
+            Rename => self.status = "Nothing selected to rename".into(),
             Delete if !clip.is_empty() => {
                 let mut dialog = Dialog::new(
                     Kind::DeleteItems(clip.clone()),
@@ -310,6 +311,7 @@ impl Editor {
                 return Some(self.crumb_list(dir));
             }
             Key::Nav(Nav::Insert, _) => New(false),
+            Key::CtrlShift('n') => New(true),
             Key::Nav(Nav::Delete, _) => Delete,
             Key::Nav(nav, m) => {
                 let n = f.entries.len();

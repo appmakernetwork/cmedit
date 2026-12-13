@@ -73,6 +73,20 @@ impl Poll {
         }
         self.next = Some(now + Duration::from_secs(1));
         let repaint = self.refresh_dirs(e);
+        if let Some(field) = e.naming()
+            && !field.creating()
+            && !field.busy
+            && field
+                .path
+                .symlink_metadata()
+                .is_err_and(|err| err.kind() == io::ErrorKind::NotFound)
+        {
+            let dir = e.doc().folder.as_ref().unwrap().dir.clone();
+            e.name_finished(None, true);
+            super::folder::open(e, dir, crate::folder::Visit::Refresh);
+            e.status = "File is no longer there — nothing was renamed".into();
+            return true;
+        }
         let d = e.doc();
         let Some(path) = &d.path else { return repaint };
         let Ok(actual) = file::stamp(path) else {

@@ -91,6 +91,29 @@ impl Tree {
             self.selected = i
         }
     }
+    pub(crate) fn retarget(&mut self, update: impl Fn(&mut PathBuf)) {
+        update(&mut self.root);
+        for node in &mut self.rows {
+            update(&mut node.entry.path)
+        }
+        self.expanded = std::mem::take(&mut self.expanded)
+            .into_iter()
+            .map(|mut p| {
+                update(&mut p);
+                p
+            })
+            .collect();
+        self.listings = std::mem::take(&mut self.listings)
+            .into_iter()
+            .map(|(mut path, mut children)| {
+                update(&mut path);
+                for child in &mut children {
+                    update(&mut child.path)
+                }
+                (path, children)
+            })
+            .collect();
+    }
     pub fn merge(&mut self, path: PathBuf, mut entries: Vec<Entry>) {
         let old = self.node().map(|n| n.entry.path.clone());
         entries.sort_by_cached_key(|e| (!e.dir, e.name().to_lowercase()));
