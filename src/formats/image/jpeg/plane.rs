@@ -97,12 +97,22 @@ impl Component {
         Ok(())
     }
 
-    pub(super) fn reconstruct(&mut self, stop: &dyn Fn() -> bool) -> Result<()> {
+    pub(super) fn reconstruct(&mut self, progressive: bool, stop: &dyn Fn() -> bool) -> Result<()> {
         for (index, block) in std::mem::take(&mut self.blocks).iter().enumerate() {
             if index % 1024 == 0 && stop() {
                 return Err("Image decoding cancelled");
             }
-            self.store(index, block)?;
+            if progressive {
+                // Successive approximation kept blocks in spectral order.
+                // Convert once to match the natural-order quantizer.
+                let mut natural = [0; 64];
+                for (&i, &v) in super::ZZ.iter().zip(block) {
+                    natural[i] = v;
+                }
+                self.store(index, &natural)?;
+            } else {
+                self.store(index, block)?;
+            }
         }
         Ok(())
     }

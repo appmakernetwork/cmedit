@@ -114,7 +114,7 @@ pub(super) fn samples(
     );
     frame.prepare(false)?;
     for c in &mut frame.parts {
-        c.reconstruct(&|| false)?;
+        c.reconstruct(frame.progressive, &|| false)?;
     }
     let (w, h) = (frame.width, frame.height);
     let mut raw = Vec::with_capacity(w * h * n);
@@ -292,7 +292,7 @@ pub(super) fn pixels(mut frame: Frame, meta: Metadata, stop: &dyn Fn() -> bool) 
     }
     frame.prepare(false)?;
     for c in &mut frame.parts {
-        c.reconstruct(stop)?;
+        c.reconstruct(frame.progressive, stop)?;
     }
     let mut output = Output::new(&frame, meta);
     for top in (0..output.height).step_by(16) {
@@ -321,7 +321,9 @@ pub(super) fn display(
         return pixels(frame, meta, stop);
     }
     frame.prepare(false)?;
-    parallel::run(frame.parts.iter_mut(), true, |c| c.reconstruct(stop))?;
+    parallel::run(frame.parts.iter_mut(), true, |c| {
+        c.reconstruct(frame.progressive, stop)
+    })?;
     let mut output = Output::new(&frame, meta);
     let (width, height) = (output.width, output.height);
     let rgb = output.rgb();

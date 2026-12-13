@@ -110,11 +110,35 @@ fn extend(bits: u32, n: u8) -> i16 {
     }
 }
 const LOOK: u8 = 10;
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 struct Code {
-    bits: u8,
     symbol: u8,
     value: i16,
+}
+
+// One prefix table load supplies the signed value, run/category byte
+// and bit count. A missing low nibble marks a slow entry. The next
+// nibble holds the code length if only the magnitude must be read.
+#[derive(Clone, Copy, Default)]
+struct Prefix(u32);
+impl Prefix {
+    fn complete(bits: u8, symbol: u8, value: i16) -> Self {
+        Self((u32::from(value as u16) << 16) | (u32::from(symbol) << 8) | u32::from(bits))
+    }
+    fn partial(bits: u8, symbol: u8) -> Self {
+        Self((u32::from(symbol) << 8) | (u32::from(bits) << 4))
+    }
+    #[inline(always)]
+    fn bits(self) -> u8 {
+        self.0 as u8 & 15
+    }
+    #[inline(always)]
+    fn code(self) -> Code {
+        Code {
+            symbol: (self.0 >> 8) as u8,
+            value: (self.0 >> 16) as i16,
+        }
+    }
 }
 #[derive(Default)]
 pub(super) struct Huff {
@@ -122,7 +146,7 @@ pub(super) struct Huff {
     offset: [usize; 16],
     counts: [u8; 16],
     symbols: Vec<u8>,
-    prefix: Option<Box<[Code; 1 << LOOK]>>,
+    prefix: Option<Box<[Prefix; 1 << LOOK]>>,
 }
 impl Huff {
     pub fn parse(data: &mut &[u8]) -> Result<Self> {
@@ -144,7 +168,7 @@ impl Huff {
         }
         h.symbols = take(data, count)?.to_vec();
         if count != 0 {
-            let mut prefix = Box::new([Code::default(); 1 << LOOK]);
+            let mut prefix = Box::new([Prefix::default(); 1 << LOOK]);
             for (index, &n) in counts[..LOOK as usize].iter().enumerate() {
                 let length = index + 1;
                 let copies = 1 << (LOOK as usize - length);
@@ -159,18 +183,16 @@ impl Huff {
                     if n != 0 && n + length as u8 <= LOOK {
                         let bits = length as u8 + n;
                         for (i, e) in entries.iter_mut().enumerate() {
-                            *e = Code {
+                            *e = Prefix::complete(
                                 bits,
                                 symbol,
-                                value: extend((i >> (LOOK - bits)) as u32, n),
-                            };
+                                extend((i >> (LOOK - bits)) as u32, n),
+                            );
                         }
+                    } else if n == 0 {
+                        entries.fill(Prefix::complete(length as u8, symbol, 0));
                     } else {
-                        entries.fill(Code {
-                            bits: length as u8,
-                            symbol,
-                            value: if n == 0 { 0 } else { i16::MIN },
-                        });
+                        entries.fill(Prefix::partial(length as u8, symbol));
                     }
                 }
             }
@@ -187,12 +209,14 @@ impl Huff {
             && let Some(prefix) = &self.prefix
         {
             let e = prefix[(b.reservoir >> (64 - LOOK)) as usize];
-            if e.bits != 0 {
-                b.discard(e.bits);
-                if e.value != i16::MIN {
-                    return Ok(e);
-                }
-                return Self::magnitude(b, e.symbol);
+            if e.bits() != 0 {
+                b.discard(e.bits());
+                return Ok(e.code());
+            }
+            let n = (e.0 as u8) >> 4;
+            if n != 0 {
+                b.discard(n);
+                return Self::magnitude(b, e.code().symbol);
             }
         }
         self.long_code(b)
@@ -204,11 +228,7 @@ impl Huff {
             return Err("Oversize JPEG coefficient");
         }
         let value = if n == 0 { 0 } else { extend(b.get(n)?, n) };
-        Ok(Code {
-            bits: 0,
-            symbol,
-            value,
-        })
+        Ok(Code { symbol, value })
     }
     #[inline(never)]
     fn long_code(&self, b: &mut Bits) -> Result<Code> {
@@ -237,13 +257,45 @@ pub(super) struct Band {
     pub high: u8,
     pub low: u8,
 }
+
+// Mark the coefficients that must consume a correction bit. Keep the
+// mask local: no image-sized metadata is retained between scans.
+#[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+#[inline]
+fn occupied(c: &[i16; 64]) -> u64 {
+    use std::arch::x86_64::*;
+    let mut mask = 0;
+    for (i, samples) in c.as_chunks::<16>().0.iter().enumerate() {
+        // SAFETY: SSE2 is enabled on this target. Each chunk holds
+        // exactly two vectors, reinterpreted by value, with no padding.
+        // Signed saturation preserves whether each coefficient is zero.
+        let zeros = unsafe {
+            let [a, b] = std::mem::transmute::<[i16; 16], [__m128i; 2]>(*samples);
+            _mm_movemask_epi8(_mm_cmpeq_epi8(_mm_packs_epi16(a, b), _mm_setzero_si128()))
+        };
+        mask |= (zeros as u64) << (i * 16);
+    }
+    !mask
+}
+
+#[cfg(not(all(target_arch = "x86_64", target_feature = "sse2")))]
+#[inline]
+fn occupied(c: &[i16; 64]) -> u64 {
+    let mut mask = 0;
+    for (i, &v) in c.iter().enumerate() {
+        mask |= u64::from(v != 0) << i;
+    }
+    mask
+}
+
 #[inline(always)]
 fn refine(b: &mut Bits, c: &mut i16, bit: i16) -> Result<()> {
-    if b.bit()? != 0 && *c & bit == 0 {
-        *c = c
-            .checked_add(if *c < 0 { -bit } else { bit })
-            .ok_or("JPEG coefficient overflow")?;
-    }
+    let sign = *c >> 15;
+    let change = (bit ^ sign) - sign;
+    let apply = ((b.bit()? as i16) & i16::from(*c & bit == 0)).wrapping_neg();
+    *c = c
+        .checked_add(change & apply)
+        .ok_or("JPEG coefficient overflow")?;
     Ok(())
 }
 impl Band {
@@ -279,25 +331,38 @@ impl Band {
                 *eob -= 1;
                 return Ok(());
             }
-            return self.initial(b, c, eob, ac);
+            return if self.first == 0 {
+                self.initial::<true>(b, c, eob, ac)
+            } else {
+                self.initial::<false>(b, c, eob, ac)
+            };
         }
         self.refinement(b, c, eob, ac, bit)
     }
 
     #[inline]
-    fn initial(self, b: &mut Bits, c: &mut [i16; 64], eob: &mut usize, ac: &Huff) -> Result<()> {
+    fn initial<const SEQUENTIAL: bool>(
+        self,
+        b: &mut Bits,
+        c: &mut [i16; 64],
+        eob: &mut usize,
+        ac: &Huff,
+    ) -> Result<()> {
         let Some(table) = ac.prefix.as_deref() else {
             return Err("Missing JPEG AC table");
         };
-        let mut k = self.first.max(1);
+        let mut k = if SEQUENTIAL { 1 } else { self.first };
+        let last = if SEQUENTIAL { 63 } else { self.last };
         let mut left = b.left;
         let mut word = b.reservoir;
         loop {
             let e = table[(word >> (64 - LOOK)) as usize];
-            let code = if left >= LOOK && e.bits != 0 && e.value != i16::MIN {
-                word <<= e.bits;
-                left -= e.bits;
-                e
+            // A single comparison for 1 <= count <= left. The unused
+            // suffix of a complete prefix entry cannot affect the value.
+            let code = if e.bits().wrapping_sub(1) < left {
+                word <<= e.bits();
+                left -= e.bits();
+                e.code()
             } else {
                 b.reservoir = word;
                 b.left = left;
@@ -314,13 +379,19 @@ impl Band {
                 return Ok(());
             }
             k += skip as usize;
-            if k > self.last {
+            if k > last {
                 return Err("JPEG AC run exceeds block");
             }
-            c[ZZ[k]] = i16::try_from((code.value as i32) << self.low)
-                .map_err(|_| "Excessive JPEG AC value")?;
+            // Progressive AC scans always have first > 0. Keep those
+            // blocks in scan order until every bit plane is decoded.
+            if SEQUENTIAL {
+                c[ZZ[k]] = code.value;
+            } else {
+                c[k] = i16::try_from((code.value as i32) << self.low)
+                    .map_err(|_| "Excessive JPEG AC value")?;
+            }
             k += 1;
-            if k > self.last {
+            if k > last {
                 b.reservoir = word;
                 b.left = left;
                 return Ok(());
@@ -335,45 +406,39 @@ impl Band {
         ac: &Huff,
         bit: i16,
     ) -> Result<()> {
-        let mut k = self.first.max(1);
+        let mut k = self.first;
+        let mut nz = occupied(c) & (!0u64 << k) & (!0u64 >> (63 - self.last));
         while *eob == 0 && k <= self.last {
-            let Code {
-                symbol: sym, value, ..
-            } = ac.read(b)?;
-            let (mut skip, size) = (sym >> 4, sym & 15);
-            if size == 0 && skip != 15 {
+            let Code { symbol, value } = ac.read(b)?;
+            let skip = symbol >> 4;
+            if value == 0 && skip != 15 {
                 *eob = (1usize << skip) + b.get(skip)? as usize;
                 break;
             }
-            let new = match size {
-                0 => 0,
-                1 => value * bit,
-                _ => return Err("Bad JPEG refinement"),
-            };
-            loop {
-                if k > self.last {
-                    return Err("Invalid JPEG refinement run");
-                }
-                let p = &mut c[ZZ[k]];
-                k += 1;
-                if *p != 0 {
-                    refine(b, p, bit)?
-                } else if skip > 0 {
-                    skip -= 1
-                } else {
-                    *p = new;
-                    break;
-                }
+            if symbol & 15 > 1 {
+                return Err("Bad JPEG refinement");
             }
+            // A run counts only zeros. Each occupied position up to the
+            // candidate consumes a bit and pushes that position one further.
+            k += skip as usize;
+            while nz != 0 && nz.trailing_zeros() as usize <= k {
+                let i = nz.trailing_zeros() as usize;
+                refine(b, &mut c[i], bit)?;
+                nz &= nz - 1;
+                k += 1;
+            }
+            if k > self.last {
+                return Err("Invalid JPEG refinement run");
+            }
+            c[k] = value * bit;
+            k += 1;
         }
         if *eob > 0 {
             *eob -= 1;
-            {
-                for &index in &ZZ[k..=self.last] {
-                    if c[index] != 0 {
-                        refine(b, &mut c[index], bit)?
-                    }
-                }
+            while nz != 0 {
+                let i = nz.trailing_zeros() as usize;
+                refine(b, &mut c[i], bit)?;
+                nz &= nz - 1;
             }
         }
         Ok(())
@@ -383,6 +448,56 @@ impl Band {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn progressive_mask_tracks_the_scan_order_and_extreme_values() {
+        for index in 0..64 {
+            for v in [i16::MIN, -256, -1, 1, 256, i16::MAX] {
+                let mut c = [0; 64];
+                c[index] = v;
+                assert_eq!(occupied(&c), 1u64 << index);
+            }
+        }
+        let mut c = [2; 64];
+        c[0] = 0;
+        c[63] = 0;
+        assert_eq!(occupied(&c), u64::MAX >> 1 & !1);
+    }
+
+    #[test]
+    fn refinement_skips_only_zeros_and_corrects_the_remaining_nonzeros() {
+        // Code 0: skip one zero, insert a coefficient. Code 1: EOB.
+        let mut table = [0; 18];
+        table[0] = 2;
+        table[16] = 0x11;
+        let h = Huff::parse(&mut &table[..]).unwrap();
+        let band = Band {
+            first: 1,
+            last: 5,
+            high: 1,
+            low: 0,
+        };
+        let mut c = [0i16; 64];
+        c[..7].copy_from_slice(&[4, 2, 0, -4, 0, 6, 2]);
+        let mut bits = Bits::new(&[0b01101100, 255, 217]);
+        let mut eob = 0;
+        band.refinement(&mut bits, &mut c, &mut eob, &h, 1).unwrap();
+        assert_eq!(c[..7], [4, 3, 0, -4, 1, 7, 2]);
+        assert_eq!(eob, 0);
+        assert_eq!(bits.left, 2);
+        // During an EOB run only the existing coefficients get bits.
+        let mut bits = Bits::new(&[0b11110000, 255, 217]);
+        eob = 2;
+        c[..7].copy_from_slice(&[4, 2, 0, -4, 0, 6, 2]);
+        band.refinement(&mut bits, &mut c, &mut eob, &h, 1).unwrap();
+        assert_eq!(c[..7], [4, 3, 0, -5, 0, 7, 2]);
+        assert_eq!((bits.left, eob), (5, 1));
+        c[1] = i16::MIN;
+        assert_eq!(
+            band.refinement(&mut bits, &mut c, &mut eob, &h, 1),
+            Err("JPEG coefficient overflow")
+        );
+    }
 
     #[test]
     fn refill_matches_bit_stream_across_stuffing_and_restart_boundaries() {
