@@ -118,14 +118,21 @@ impl Huffman {
             }
         }
         let mut table = vec![0u16; 1 << width];
-        for (sym, &n) in lengths.iter().enumerate() {
-            if n == 0 {
+        // Double the table one bit at a time. Each short code
+        // already covers the correct slots in both halves, with no
+        // scattered writes through a potentially 64 KiB table.
+        for n in 1..=width {
+            let half = 1 << (n - 1);
+            table.copy_within(..half, half);
+            if counts[n] == 0 {
                 continue;
             }
-            let code = next[n].reverse_bits() >> (usize::BITS - n as u32);
-            next[n] += 1;
-            for slot in table[code..].iter_mut().step_by(1 << n) {
-                *slot = ((sym as u16) << 4) | n as u16
+            for (sym, &len) in lengths.iter().enumerate() {
+                if len == n {
+                    let code = next[n].reverse_bits() >> (usize::BITS - n as u32);
+                    next[n] += 1;
+                    table[code] = ((sym as u16) << 4) | n as u16;
+                }
             }
         }
         Ok(Self { width, table })
@@ -258,6 +265,9 @@ fn fast(
 ) -> Result<bool> {
     let (lit, dist) = (&trees.0.table, &trees.1.table);
     let (lm, dm) = (lit.len() - 1, dist.len() - 1);
+    // A short code has the same entry for every high-bit suffix.
+    // Keep the common lookups inside a 2 KiB prefix of the table.
+    let small_mask = lm.min(1023);
     let mut word = input.word;
     let mut have = input.available;
     let mut bytes = input.tail();
@@ -271,7 +281,12 @@ fn fast(
         word |= u64::from_le_bytes(bytes[..8].try_into().unwrap()) << have;
         bytes = &bytes[n..];
         have |= 56;
-        let e = lit[word as usize & lm] as usize;
+        let root = lit[word as usize & small_mask] as usize;
+        let e = if root == 0 || (root & 15) > 10 {
+            lit[word as usize & lm] as usize
+        } else {
+            root
+        };
         if e == 0 {
             return Err("Invalid Huffman code");
         }
@@ -281,8 +296,8 @@ fn fast(
         if v < 256 {
             out.push(v as u8);
             for _ in 0..2 {
-                let pair = lit[word as usize & lm] as usize;
-                if !(1..4096).contains(&pair) {
+                let pair = lit[word as usize & small_mask] as usize;
+                if !(1..4096).contains(&pair) || (pair & 15) > 10 {
                     break;
                 }
                 out.push((pair >> 4) as u8);
@@ -617,6 +632,25 @@ mod tests {
         }
         assert_eq!(raw(&[1, 3, 0, 252, 255, 97, 98, 99], 3).unwrap(), b"abc");
         assert!(raw(&[7], 10).is_err());
+    }
+    #[test]
+    fn wide_table_keeps_short_code_aliases_and_holes() {
+        let lengths = [1, 3, 4, 9, 10, 11, 15];
+        let codes = Huffman::new(&lengths).unwrap();
+        for (i, &n) in lengths.iter().enumerate() {
+            let entry = ((i as u16) << 4) | n as u16;
+            assert_eq!(
+                codes.table.iter().filter(|&&v| v == entry).count(),
+                1 << (15 - n)
+            );
+        }
+        for (word, &e) in codes.table.iter().enumerate() {
+            if (1..=10).contains(&(e & 15)) {
+                assert_eq!(codes.table[word & 1023], e);
+            }
+        }
+        assert_eq!(codes.table[32767], 0);
+        assert!(Huffman::new(&[1, 1, 2]).is_err());
     }
     #[test]
     fn hostile_bytes_never_escape_bounds() {

@@ -144,7 +144,7 @@ mod tests {
         let bytes = include_bytes!("../../tests/fixtures/images/ct3-bd4-adam1.png");
         let mut source = image::read(bytes).unwrap();
         assert_eq!(read(&bytes[..], &|| false).unwrap().pixels, source.pixels);
-        (source.width, source.height) = (617, 320);
+        (source.width, source.height) = (1031, 512);
         let mut x = 109u32;
         source.pixels = (0..source.width * source.height)
             .map(|_| {
@@ -156,8 +156,19 @@ mod tests {
         image::Encoding::Png
             .write(&source, &mut file, || false)
             .unwrap();
-        assert!(file.len() > 512 * 1024);
+        assert!(file.len() > 1024 * 1024);
         assert_eq!(read(&file[..], &|| false).unwrap().pixels, source.pixels);
+        assert_eq!(image::read(&file).unwrap().pixels, source.pixels);
+        // Keep the zlib stream valid. The checksum worker must still
+        // prevent a successful return, even if reconstruction finishes.
+        let first_idat = file.windows(4).position(|tag| tag == b"IDAT").unwrap();
+        let len = u32::from_be_bytes(file[first_idat - 4..first_idat].try_into().unwrap()) as usize;
+        assert!(len >= 4096);
+        let crc = first_idat + 4 + len;
+        file[crc] ^= 1;
+        assert_eq!(image::read(&file).unwrap_err(), "Bad PNG checksum");
+        assert_eq!(read(&file[..], &|| false).unwrap_err(), "Bad PNG checksum");
+        file[crc] ^= 1;
         let last = file.len() - 1;
         file[last] ^= 1;
         assert!(read(&file[..], &|| false).is_err());

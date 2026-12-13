@@ -160,6 +160,11 @@ pub fn read(bytes: &[u8], stop: &(dyn Fn() -> bool + Sync)) -> Result<Image> {
     let mut palette = &[][..];
     let mut alpha = &[][..];
     let mut compressed = vec![];
+    // The IDAT bodies are independent checksums. For large images validate
+    // them alongside decompression, joining before any pixels are published.
+    let mut deferred = Vec::new();
+    let overlap = bytes.len() >= 1024 * 1024
+        && std::thread::available_parallelism().is_ok_and(|n| n.get() >= 3);
     let mut ended = false;
     for i in 0..100_000 {
         if stop() {
@@ -174,8 +179,11 @@ pub fn read(bytes: &[u8], stop: &(dyn Fn() -> bool + Sync)) -> Result<Image> {
         }
         let kind = chunks[4..8].try_into().unwrap();
         let body = &chunks[8..8 + len];
-        if crc32_checked(&chunks[4..8 + len], stop)? != u32be(&chunks[8 + len..]) {
-            return Err("Bad PNG checksum");
+        let packet = &chunks[4..12 + len];
+        if overlap && kind == b"IDAT" && len >= 4096 {
+            deferred.push(packet);
+        } else {
+            validate(packet, stop)?;
         }
         chunks = &chunks[len + 12..];
         match chunk(i, kind, len, !compressed.is_empty())? {
@@ -193,13 +201,46 @@ pub fn read(bytes: &[u8], stop: &(dyn Fn() -> bool + Sync)) -> Result<Image> {
     if !ended {
         return Err("Missing PNG end");
     }
-    decode(
-        header.ok_or("Missing PNG header")?,
-        palette,
-        alpha,
-        Segments::Slices(&compressed),
-        stop,
-    )
+    let header = header.ok_or("Missing PNG header")?;
+    let render = |cancel: &(dyn Fn() -> bool + Sync)| {
+        decode(
+            header,
+            palette,
+            alpha,
+            Segments::Slices(&compressed),
+            cancel,
+        )
+    };
+    if deferred.is_empty() {
+        return render(stop);
+    }
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let verify = || {
+        deferred
+            .iter()
+            .try_for_each(|packet| validate(packet, stop))
+    };
+    let failed = AtomicBool::new(false);
+    std::thread::scope(|inner| {
+        let Ok(check) = std::thread::Builder::new().spawn_scoped(inner, || {
+            let result = verify();
+            failed.store(result.is_err(), Ordering::Relaxed);
+            result
+        }) else {
+            verify()?;
+            return render(stop);
+        };
+        let image = render(&|| failed.load(Ordering::Relaxed) || stop());
+        check.join().map_err(|_| "PNG checksum worker failed")??;
+        image
+    })
+}
+fn validate(packet: &[u8], stop: &dyn Fn() -> bool) -> Result<()> {
+    let (chunk, crc) = packet.split_at(packet.len() - 4);
+    if crc32_checked(chunk, stop)? != u32be(crc) {
+        return Err("Bad PNG checksum");
+    }
+    Ok(())
 }
 pub(crate) fn decode(
     header: &[u8],
