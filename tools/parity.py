@@ -1,10 +1,19 @@
 """Replay identical raw terminal events in the Haskell and Rust pure cores."""
+import argparse
 from pathlib import Path
 import random
 import subprocess
 import sys
 
-SEED = 0xC0ED17
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("sessions", nargs="?", type=int, default=100)
+parser.add_argument("--clipboard", action="store_true", help="include whole-line and selection clipboard keys")
+parser.add_argument("--seed", type=lambda value: int(value, 0), default=0xC0ED17,
+                    help="random session seed in decimal or hexadecimal (default 0xc0ed17)")
+args = parser.parse_args()
+if args.sessions < 0:
+    parser.error("sessions must be non-negative")
+SEED = args.seed
 rng = random.Random(SEED)
 text = list("ABx _😀€!(){}üç\u0301界.\t") * 3 + ["\r"] * 5
 arrows = [f"\x1b[{c}" for c in "ABCDHF"]
@@ -50,12 +59,10 @@ sessions.extend([
     list("cat category cat") + ["\x1b[1;5H"] + list("\x06cat\t\t \r") + ["\x1bOR","\x1b[1;2R"],
     list("İstanbul foo bar") + list("\x12foo\tX\t\t\t\r\x1a"),
 ])
-if "--clipboard" in sys.argv:
-    sys.argv.remove("--clipboard")
+if args.clipboard:
     alphabet=alphabet+["\x03","\x18","\x0b"]*3
     sessions.extend([list("a\rb\x18\x1a\x19"),list("hi\rthere")+["\x1b[1;5H","\x0b","\x1a","\x19"]])
-requested=int(sys.argv[1]) if len(sys.argv)>1 else 100
-assert requested>=0
+requested=args.sessions
 count=len(sessions)+requested
 offset=0
 for _ in range(requested):

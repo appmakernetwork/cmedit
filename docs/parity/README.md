@@ -435,6 +435,25 @@ Terminal graphics tests use real PTY bytes and simulated protocol
 replies. Desktop tests used virtual displays. Native Windows, macOS and direct testing on physical terminals
 remain outstanding.
 
+## Selection after a whole-line cut
+
+An additional `python3 -B tools/parity.py 4000 --clipboard --seed 0x551034a`
+run found a difference at transition 490,425. The normal extended runs
+use `0xc0ed17`. In the [six-key reproducer](../../tests/fixtures/cut-after-outdent.keys),
+press Enter, Tab, type `界`, then Shift+Left, Shift+Tab and Ctrl+K.
+Outdenting collapses the selection at the end of the last line. The cut
+moves the cursor to column zero. Haskell retains the previous anchor and
+selects `界`. Rust clears it. The buffer, clipboard, cursor and history
+depths agree, but the next typed character can have a different effect.
+This remains an open parity difference.
+
+After `make parity`, compare the final two lines of these traces.
+
+```sh
+target/hs-oracle < tests/fixtures/cut-after-outdent.keys
+target/release/examples/trace < tests/fixtures/cut-after-outdent.keys
+```
+
 ## Table replays
 
 `make parity-csv` includes interactive grid comparisons in addition to the
