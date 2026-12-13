@@ -85,7 +85,7 @@ impl<'a> Bits<'a> {
     fn get(&mut self, n: usize) -> Result<usize> {
         let x = self.peek(n);
         if self.available < n {
-            return Err("Truncated DEFLATE stream");
+            return Err(self.fault.unwrap_or("Truncated DEFLATE stream"));
         }
         self.word >>= n;
         self.available -= n;
@@ -530,7 +530,10 @@ pub(super) fn zlib_segments(
         seen += bytes.len();
         emit(bytes)
     };
-    let tail = inflate(&mut input, size, Some(&mut accept), stop)?;
+    // A chunk CRC error stops the byte source. Report the original
+    // failure instead of the secondary error from running out of bits.
+    let tail =
+        inflate(&mut input, size, Some(&mut accept), stop).map_err(|e| input.fault.unwrap_or(e))?;
     accept(&tail)?;
     if seen != size {
         return Err("Incomplete PNG raster");
