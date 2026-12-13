@@ -31,8 +31,7 @@ BENCH = REF / "docs" / "plans" / "bench"
 FILES = ("gradients.svg", "text.pdf", "prose_05p_serif.docx")
 
 
-def fixtures():
-    documents = Path("target/docx/fixtures")
+def fixtures(documents=Path("target/docx/fixtures")):
     if not (documents / FILES[2]).is_file():
         documents.mkdir(parents=True, exist_ok=True)
         subprocess.run([sys.executable, "-B", BENCH / "docx/gen_docx.py", documents],

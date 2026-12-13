@@ -1,33 +1,33 @@
-a0233a1e0ad97274522b938b798e4e4653f4e391
-8ae9062aae70f817631abfca1ee4f7cf973d782a2f681e9759df906bcf90bbd3  cmedit-rs
+7cf1e54579fa3081794874e66792c998f12e7654
+b30cb2028fa6ab4aac22cb49e0c65fe84725f205bd99a1d7c79f64c0382e54b1  cmedit-rs
 3bdc3c429f96a50110a45bc4782b4a2842c697000df9b049cb9a55d55447008a  ../cmedit/cmedit
 a2759458dbc9cf1150ddc8b5d16453aba4790ed6fe826c29f4cf59471d07e629  ../cmedit/Van_Gogh_-_Starry_Night_-_Google_Art_Project.jpg
 PTY picture cropmem
-  open + edit mode + frame: VmHWM 16.5 MiB, VmRSS 16.5 MiB
-  crop 1199x950 3.1°: VmHWM 21.0 MiB, VmRSS 21.0 MiB
-  undo: VmHWM 21.0 MiB, VmRSS 21.0 MiB
-  redo: VmHWM 21.0 MiB, VmRSS 21.0 MiB
+  open + edit mode + frame: VmHWM 17.5 MiB, VmRSS 17.5 MiB
+  crop 1199x950 3.1°: VmHWM 21.9 MiB, VmRSS 21.9 MiB
+  undo: VmHWM 21.9 MiB, VmRSS 21.9 MiB
+  redo: VmHWM 21.9 MiB, VmRSS 21.9 MiB
   crop + undo + redo raised the peak by 4.4 MiB
-  after the idle collection: VmRSS 21.0 MiB
+  after the idle collection: VmRSS 21.9 MiB
 PTY picture retouchmem
-  open + edit mode: VmHWM 14.3 MiB, VmRSS 13.4 MiB
-  after 20 heals: VmHWM 16.6 MiB, VmRSS 16.6 MiB
-  after 50% resize: VmHWM 20.5 MiB, VmRSS 20.5 MiB
-  after undo (resize + 5 heals): VmHWM 20.5 MiB, VmRSS 20.5 MiB
+  open + edit mode: VmHWM 17.7 MiB, VmRSS 17.7 MiB
+  after 20 heals: VmHWM 21.6 MiB, VmRSS 20.0 MiB
+  after 50% resize: VmHWM 23.9 MiB, VmRSS 23.9 MiB
+  after undo (resize + 5 heals): VmHWM 23.9 MiB, VmRSS 23.9 MiB
   delta VmHWM: +6.2 MiB
 Picture tests passed
 Haskell reference
 PTY picture cropmem
-  open + edit mode + frame: VmHWM 75.2 MiB, VmRSS 75.2 MiB
+  open + edit mode + frame: VmHWM 76.5 MiB, VmRSS 76.5 MiB
   crop 1199x950 3.1°: VmHWM 85.8 MiB, VmRSS 85.8 MiB
-  undo: VmHWM 86.1 MiB, VmRSS 86.1 MiB
-  redo: VmHWM 86.2 MiB, VmRSS 86.2 MiB
-  crop + undo + redo raised the peak by 11.0 MiB
-  after the idle collection: VmRSS 86.2 MiB
+  undo: VmHWM 86.2 MiB, VmRSS 86.2 MiB
+  redo: VmHWM 86.3 MiB, VmRSS 86.3 MiB
+  crop + undo + redo raised the peak by 9.8 MiB
+  after the idle collection: VmRSS 86.3 MiB
 PTY picture retouchmem
-  open + edit mode: VmHWM 67.6 MiB, VmRSS 67.6 MiB
-  after 20 heals: VmHWM 82.8 MiB, VmRSS 82.8 MiB
-  after 50% resize: VmHWM 84.4 MiB, VmRSS 84.4 MiB
-  after undo (resize + 5 heals): VmHWM 97.7 MiB, VmRSS 97.7 MiB
-  delta VmHWM: +30.1 MiB
+  open + edit mode: VmHWM 66.9 MiB, VmRSS 66.9 MiB
+  after 20 heals: VmHWM 82.0 MiB, VmRSS 82.0 MiB
+  after 50% resize: VmHWM 83.6 MiB, VmRSS 83.6 MiB
+  after undo (resize + 5 heals): VmHWM 96.3 MiB, VmRSS 96.3 MiB
+  delta VmHWM: +29.5 MiB
 Picture tests passed

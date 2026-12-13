@@ -21,6 +21,7 @@ h2{font-size:16px;margin:0}
 .controls label{display:flex;align-items:center;font-size:12px;gap:4px;cursor:pointer}
 section{display:grid;grid-template-columns:98px minmax(0,1fr);align-items:center;padding:9px 0;border-top:1px solid var(--divider)}
 section strong{font-size:13px;font-weight:550}
+section strong span{display:block;font-size:11px;font-weight:450;color:var(--quiet);font-variant-numeric:tabular-nums}
 .line{gap:8px;font:12px var(--font-mono,monospace);font-variant-numeric:tabular-nums;margin:2px 0;min-height:16px}
 .line span{flex:1;display:block}
 .line b{display:block;height:11px;border-radius:0 2px 2px 0;min-width:1px}
@@ -33,13 +34,14 @@ small{display:block;font-size:12px;line-height:1.5;color:var(--quiet);margin-top
 <body>
 <main>
 <header><div class="legend"><span><i></i>Rust</span><span><i class="hs"></i>Haskell</span></div><nav aria-label="Measurement"></nav></header>
-<div class="controls"><h2></h2><label><input type="checkbox" id="relative">Scale each pair separately</label></div>
+<div class="controls"><h2></h2><label><input type="checkbox" id="relative" checked>Scale each pair separately</label></div>
 <div id="bars" aria-live="polite"></div>
 <small id="notes"></small>
 </main>
 <script>
-const rows=[["Small text",[[4.5664,39.7461],[2.2198,9.6041],[0.0546,0.1933],[0.0797,0.3282],[0.1282,0.3615],[4.8867,42.543]]],["JavaScript",[[4.9375,42.0],[2.4807,13.4375],[0.0725,0.2162],[0.109,0.3334],[0.2856,0.6801],[5.3828,44.0586]]],["Wide JS",[[5.2695,46.6953],[4.5368,29.9121],[0.1318,0.2285],[0.1957,0.3756],[0.3578,0.4839],[5.7539,48.7227]]],["1 MiB text",[[5.6289,43.3633],[3.4978,16.2],[0.1043,0.1881],[0.1346,0.3173],[0.5408,0.9833],[6.0586,46.1406]]],["8 MiB log",[[13.5977,57.1875],[17.3571,56.2336],[0.1058,0.1901],[0.1624,0.3033],[3.1375,5.2958],[13.7695,59.2891]]],["32 MiB CSV",[[69.4766,238.2148],[285.4187,878.2231],[0.1203,0.9141],[0.2269,1.4155],[14.1059,450.6463],[69.625,393.3477]]]];
-const images=[["Crop + redo",[21.0,86.2]],["20 heals",[16.6,82.8]],["Resize",[20.5,84.4]],["Undo",[20.5,97.7]]];
+const rows=[["Small text",[[5.6445,39.7969],[2.0127,7.9175],[0.0532,0.1779],[0.0747,0.2956],[0.1152,0.3035],[6.0352,42.6094]]],["JavaScript",[[6.0078,42.0],[2.3378,11.7716],[0.0759,0.2011],[0.0898,0.292],[0.2518,0.5857],[6.625,44.1094]]],["Wide JS",[[6.3906,46.6602],[4.3793,27.7425],[0.1343,0.202],[0.1822,0.3143],[0.3077,0.4289],[6.9961,48.7461]]],["1 MiB text",[[6.6875,43.375],[3.2603,15.3304],[0.1073,0.1837],[0.1529,0.2911],[0.4789,0.885],[7.2617,46.1992]]],["8 MiB log",[[14.7539,57.2305],[13.0239,53.7375],[0.1086,0.186],[0.1758,0.2983],[2.9285,4.9022],[14.9258,59.332]]],["32 MiB CSV",[[70.3203,238.2812],[249.6084,811.2243],[0.1884,0.8865],[0.515,1.0866],[12.6073,425.7434],[70.5742,393.3867]]]];
+const images=[["Crop + redo",[21.9,86.3]],["20 heals",[21.6,82.0]],["Resize",[23.9,83.6]],["Undo",[23.9,96.3]]];
+const pages=[["SVG",[[24.0253,48.1769],[10.7617,57.6211],[10.7617,58.7461]]],["PDF",[[23.6677,565.3987],[12.6914,63.9336],[12.6914,63.9336]]],["DOCX",[[25.4427,77.0173],[14.9688,71.6445],[16.9023,75.9766]]]];
 const metrics=[
   ["Memory","Resident memory after opening (MiB)"],
   ["Open","Time to first usable frame (ms)"],
@@ -49,6 +51,8 @@ const metrics=[
   ["Peak","Peak resident memory through save (MiB)"]
 ];
 if(images.length)metrics.push(["Pictures","Picture editing · peak resident memory (MiB)"]);
+const pageStart=metrics.length;
+if(pages.length)metrics.push(["Page load","First complete Kitty image (ms)"],["Page RSS","Resident memory at first image (MiB)"],["Page peak","Peak resident memory through 500 ms after display (MiB)"]);
 const nav=document.querySelector("nav");
 let active=0;
 const relative=document.querySelector("#relative");
@@ -57,7 +61,9 @@ function show(i){
   active=i;
   Array.from(nav.children).forEach((b,j)=>b.setAttribute("aria-pressed",i===j));
   document.querySelector("h2").textContent=metrics[i][1];
-  const data=i===6 ? images : rows.map(([name,values])=>[name,values[i]]);
+  const page=i>=pageStart;
+  const data=page ? pages.map(([name,values])=>[name,values[i-pageStart]]) :
+    i===6 ? images : rows.map(([name,values])=>[name,values[i]]);
   const peak=Math.max(...data.flatMap(r=>r[1]));
   const graph=document.getElementById("bars");
   graph.replaceChildren();
@@ -66,6 +72,13 @@ function show(i){
     const group=document.createElement("section");
     const title=document.createElement("strong");
     title.textContent=name;
+    const change=document.createElement("span");
+    const delta=100*(values[0]/values[1]-1);
+    const label=Math.abs(delta)<0.05?"Even":Math.abs(delta).toFixed(1)+"% "+(delta<0?"lower":"higher");
+    change.textContent=label;
+    change.title="Rust relative to Haskell";
+    change.setAttribute("aria-label","Rust compared with Haskell: "+label);
+    title.append(change);
     const pair=document.createElement("div");
     for(const [j,v] of values.entries()){
       const line=document.createElement("div");
@@ -84,8 +97,11 @@ function show(i){
     group.append(title,pair);
     graph.append(group);
   }
-  document.querySelector("#notes").textContent=i===6 ? "One run per editor on the same 1280 × 1014 JPEG. The crop session is separate. The other rows are cumulative peaks in a second session with twenty heals, a 50% resize and undo." : "Lower is better. Medians of 9 paired runs per text workload and 5 for CSV in a 120 × 40 Linux PTY."+
+  const notes=document.querySelector("#notes");
+  notes.textContent=page ? "Medians of 5 paired runs. Identical 120 × 40 PTYs, 8 × 16 px cells and matching image dimensions. Includes transfer of the complete RGBA payload. Terminal paint time is excluded." :
+    i===6 ? "One run per editor on the same 1280 × 1014 JPEG. The crop session is separate. The other rows are cumulative peaks in a second session with twenty heals, a 50% resize and undo." : "Lower is better. Medians of 9 paired runs per text workload and 5 for CSV in a 120 × 40 Linux PTY."+
     ((i===2||i===3)?" CSV uses the final cell. Each text run has 60 keys and each CSV cell has 25.":"");
+  notes.textContent+=" Percentages compare Rust with Haskell.";
 }
 metrics.forEach(([name,label],i)=>{
   const b=document.createElement("button");

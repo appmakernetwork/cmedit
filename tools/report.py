@@ -58,6 +58,7 @@ h2{font-size:16px;margin:0}
 .controls label{display:flex;align-items:center;font-size:12px;gap:4px;cursor:pointer}
 section{display:grid;grid-template-columns:98px minmax(0,1fr);align-items:center;padding:9px 0;border-top:1px solid var(--divider)}
 section strong{font-size:13px;font-weight:550}
+section strong span{display:block;font-size:11px;font-weight:450;color:var(--quiet);font-variant-numeric:tabular-nums}
 .line{gap:8px;font:12px var(--font-mono,monospace);font-variant-numeric:tabular-nums;margin:2px 0;min-height:16px}
 .line span{flex:1;display:block}
 .line b{display:block;height:11px;border-radius:0 2px 2px 0;min-width:1px}
@@ -108,6 +109,13 @@ function show(i){
     const group=document.createElement("section");
     const title=document.createElement("strong");
     title.textContent=name;
+    const change=document.createElement("span");
+    const delta=100*(values[0]/values[1]-1);
+    const label=Math.abs(delta)<0.05?"Even":Math.abs(delta).toFixed(1)+"% "+(delta<0?"lower":"higher");
+    change.textContent=label;
+    change.title="Rust relative to Haskell";
+    change.setAttribute("aria-label","Rust compared with Haskell: "+label);
+    title.append(change);
     const pair=document.createElement("div");
     for(const [j,v] of values.entries()){
       const line=document.createElement("div");
@@ -126,9 +134,11 @@ function show(i){
     group.append(title,pair);
     graph.append(group);
   }
-  document.querySelector("#notes").textContent=page ? "Medians of __PAGE_RUNS__ paired runs. Identical 120 × 40 PTYs, 8 × 16 px cells and matching image dimensions. Includes transfer of the complete RGBA payload. Terminal paint time is excluded." :
+  const notes=document.querySelector("#notes");
+  notes.textContent=page ? "Medians of __PAGE_RUNS__ paired runs. Identical 120 × 40 PTYs, 8 × 16 px cells and matching image dimensions. Includes transfer of the complete RGBA payload. Terminal paint time is excluded." :
     i===6 ? "One run per editor on the same 1280 × 1014 JPEG. The crop session is separate. The other rows are cumulative peaks in a second session with twenty heals, a 50% resize and undo." : "Lower is better. Medians of __TEXT_RUNS__ paired runs per text workload and __CSV_RUNS__ for CSV in a 120 × 40 Linux PTY."+
     ((i===2||i===3)?" CSV uses the final cell. Each text run has __KEYS__ keys and each CSV cell has 25.":"");
+  notes.textContent+=" Percentages compare Rust with Haskell.";
 }
 metrics.forEach(([name,label],i)=>{
   const b=document.createElement("button");

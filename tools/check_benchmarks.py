@@ -68,7 +68,11 @@ def check(root,binaries=False):
 
 def page_results(root,binaries=False):
     from page_bench import FILES, fixtures
-    assets=dict(fixtures()) if binaries else {}
+    # A cached DOCX can agree with its own old checksum even after a
+    # reference update. Generate a fresh package for the independent check.
+    if binaries:
+        with tempfile.TemporaryDirectory(prefix="cmedit-check-pages-") as tmp:
+            assets=dict(fixtures(Path(tmp)))
     report=json.loads((root/"page-bench.json").read_text())
     text=json.loads((root/"compare.json").read_text())
     assert report["binaries"]==text["binaries"] and report["platform"]==text["platform"]
@@ -82,6 +86,10 @@ def page_results(root,binaries=False):
         row=validate(item,report["runs"],("pixels","rgba_sha256","transmitted"))
         pixels=set()
         for lang,samples in item["samples"].items():
+            assert set(row[lang])=={"open_ms","open_rss_mib","settled_rss_mib","peak_rss_mib"}
+            # Results may differ across implementations. Repetitions of
+            # the same input on one binary should give the same pixels.
+            assert len({s["rgba_sha256"] for s in samples})==1,(name,lang,"unstable page")
             for sample in samples:
                 w,h=sample["pixels"]
                 assert sample["transmitted"]>=4*((w*h*4+2)//3)
@@ -95,7 +103,7 @@ def page_results(root,binaries=False):
 if __name__=="__main__":
     parser=argparse.ArgumentParser()
     parser.add_argument("directory",type=Path,nargs="?",default=Path("target"))
-    parser.add_argument("--binaries",action="store_true",help="also validate binary hashes and regenerate the reference CSV fixture")
+    parser.add_argument("--binaries",action="store_true",help="validate binary hashes and regenerate the reference CSV and DOCX fixtures")
     parser.add_argument("--faster",action="store_true",help="require lower median Rust measurements on every metric")
     opts=parser.parse_args()
     lines,rows,gains=check(opts.directory,opts.binaries)
