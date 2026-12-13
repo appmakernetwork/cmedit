@@ -60,6 +60,15 @@ for size in [(1,1),(3,2),(17,41),(256,139)]:
     for interlace in [True,False]:
         check(encoded(rgb,"GIF",interlace=interlace,transparency=0),("GIF",interlace,size))
 
+# Beyond the PNG pipeline threshold, cover both incompressible stored
+# blocks and dynamic trees with back-references spanning output flushes.
+large = Image.frombytes("RGB", (613, 419), random.Random(1024).randbytes(613*419*3))
+for level in (0, 1, 6, 9):
+    check(encoded(large, "PNG", compress_level=level), ("large", level))
+    stripes = large.crop((0, 0, 613, 33)).resize((613, 419), Image.Resampling.NEAREST)
+    check(encoded(stripes.convert("RGBA"), "PNG", compress_level=level), ("stripes", level))
+check(adam7(large), "large Adam7")
+check(encoded(large.convert("1"), "BMP"), "packed 1-bit BMP")
 print(f"{total} lossless RGBA comparisons passed")
 for fmt in ["PNG","BMP","GIF","PPM"]:
     b=encoded(rgb,fmt)

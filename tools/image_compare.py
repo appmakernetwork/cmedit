@@ -19,6 +19,7 @@ binary = {"Rust": Path("target/release/examples/image_decode"), "Haskell": hsdec
 source = reference / "Van_Gogh_-_Starry_Night_-_Google_Art_Project.jpg"
 inputs = [
     "photo-420.jpg", "photo-444.jpg", "photo-prog.jpg",
+    "photo.png", "photo-16.png", "photo-interlaced.png", "screen.png", "noise.png",
     "photo.gif", "anim.gif", "photo-lossless.webp", "photo-lossy.webp",
     "screen-lossless.webp", "screen-lossy-alpha.webp",
     "photo-modular.jxl", "photo-vardct.jxl", "screen-modular.jxl", "screen-vardct.jxl",

@@ -4,6 +4,7 @@ type Result<T> = std::result::Result<T, &'static str>;
 
 struct Bits<'a> {
     bytes: &'a [u8],
+    parts: &'a [&'a [u8]],
     word: u64,
     available: usize,
 }
@@ -11,21 +12,40 @@ impl<'a> Bits<'a> {
     fn new(bytes: &'a [u8]) -> Self {
         Self {
             bytes,
+            parts: &[],
             word: 0,
             available: 0,
         }
     }
+    #[cold]
+    fn next_segment(&mut self) -> bool {
+        while let Some((&bytes, rest)) = self.parts.split_first() {
+            self.parts = rest;
+            if !bytes.is_empty() {
+                self.bytes = bytes;
+                return true;
+            }
+        }
+        false
+    }
+    #[inline]
     fn peek(&mut self, n: usize) -> usize {
         while self.available < n {
-            let Some((&b, rest)) = self.bytes.split_first() else {
+            if let Some(v) = self.bytes.first_chunk::<4>() {
+                self.word |= (u32::from_le_bytes(*v) as u64) << self.available;
+                self.bytes = &self.bytes[4..];
+                self.available += 32;
+            } else if let Some((&b, rest)) = self.bytes.split_first() {
+                self.word |= (b as u64) << self.available;
+                self.bytes = rest;
+                self.available += 8;
+            } else if !self.next_segment() {
                 break;
-            };
-            self.word |= (b as u64) << self.available;
-            self.bytes = rest;
-            self.available += 8;
+            }
         }
         self.word as usize & ((1 << n) - 1)
     }
+    #[inline]
     fn get(&mut self, n: usize) -> Result<usize> {
         let x = self.peek(n);
         if self.available < n {
@@ -74,13 +94,18 @@ impl Huffman {
         }
         Ok(Self { width, table })
     }
+    #[inline]
     fn symbol(&self, input: &mut Bits<'_>) -> Result<usize> {
         let entry = self.table[input.peek(self.width)] as usize;
         let bits = entry & 15;
         if bits == 0 {
             return Err("Invalid Huffman code");
         }
-        input.get(bits)?;
+        if input.available < bits {
+            return Err("Truncated DEFLATE stream");
+        }
+        input.word >>= bits;
+        input.available -= bits;
         Ok(entry >> 4)
     }
 }
@@ -141,13 +166,146 @@ pub(super) const DISTANCES: [usize; 30] = [
     2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577,
 ];
 
+type Consumer<'a> = dyn FnMut(&[u8]) -> Result<()> + 'a;
+/// A PNG consumer processes the prefix immediately. Keep exactly the
+/// maximum possible backward distance as history for the next symbol.
+/// Whole-buffer callers have no callback and never shift their output.
+struct Window<'a> {
+    remaining: usize,
+    threshold: usize,
+    emit: Option<&'a mut Consumer<'a>>,
+}
+impl Window<'_> {
+    fn deliver(&mut self, out: &mut Vec<u8>) -> Result<()> {
+        let Some(emit) = self.emit.as_mut() else {
+            return Ok(());
+        };
+        let n = out.len() - 32768;
+        emit(&out[..n])?;
+        self.remaining -= n;
+        out.copy_within(n.., 0);
+        out.truncate(32768);
+        Ok(())
+    }
+}
+
+#[inline]
+fn repeat(out: &mut Vec<u8>, distance: usize, length: usize) -> Result<()> {
+    if distance > out.len() {
+        return Err("Invalid DEFLATE back-reference");
+    }
+    let offset = out.len() - distance;
+    if length <= distance {
+        out.extend_from_within(offset..offset + length)
+    } else if distance == 1 {
+        out.resize(out.len() + length, out[offset])
+    } else {
+        let mut remaining = length;
+        while remaining > 0 {
+            let n = remaining.min(out.len() - offset);
+            out.extend_from_within(offset..offset + n);
+            remaining -= n;
+        }
+    }
+
+    Ok(())
+}
+
+/// A complete length/distance pair needs at most 15+5+15+13 bits and
+/// emits at most 258 bytes. With both margins secured we can service each
+/// pair from one register, without refilling between the two codes.
+fn fast(
+    input: &mut Bits<'_>,
+    out: &mut Vec<u8>,
+    trees: &(Huffman, Huffman),
+    end: usize,
+) -> Result<bool> {
+    let (lit, dist) = (&trees.0.table, &trees.1.table);
+    let (lm, dm) = (lit.len() - 1, dist.len() - 1);
+    let mut word = input.word;
+    let mut have = input.available;
+    let mut bytes = input.bytes;
+    let mut done = false;
+    while out.len() <= end && bytes.len() >= 8 {
+        // Load up to the last whole byte that fits. Lookahead in the
+        // high bits overlaps the start of the next refill and is masked
+        // off on exit. There are now 56..=63 usable bits.
+        let n = (63 - have) >> 3;
+        word |= u64::from_le_bytes(bytes[..8].try_into().unwrap()) << have;
+        bytes = &bytes[n..];
+        have |= 56;
+        let e = lit[word as usize & lm] as usize;
+        if e == 0 {
+            return Err("Invalid Huffman code");
+        }
+        word >>= e & 15;
+        have -= e & 15;
+        let v = e >> 4;
+        if v < 256 {
+            out.push(v as u8);
+            for _ in 0..2 {
+                let pair = lit[word as usize & lm] as usize;
+                if !(1..4096).contains(&pair) {
+                    break;
+                }
+                out.push((pair >> 4) as u8);
+                word >>= pair & 15;
+                have -= pair & 15;
+            }
+            continue;
+        }
+        if v == 256 {
+            done = true;
+            break;
+        }
+        let i = v - 257;
+        let extra = if i == 28 {
+            0
+        } else {
+            (i / 4).saturating_sub(1)
+        };
+        let len =
+            *LENGTHS.get(i).ok_or("Invalid DEFLATE symbol")? + (word as usize & ((1 << extra) - 1));
+        word >>= extra;
+        have -= extra;
+        let d = dist[word as usize & dm] as usize;
+        if d == 0 {
+            return Err("Invalid Huffman code");
+        }
+        let j = d >> 4;
+        word >>= d & 15;
+        have -= d & 15;
+        let extra = (j / 2).saturating_sub(1);
+        let distance = *DISTANCES.get(j).ok_or("Invalid distance code")?
+            + (word as usize & ((1 << extra) - 1));
+        word >>= extra;
+        have -= extra;
+        repeat(out, distance, len)?;
+    }
+    input.available = have;
+    input.word = word & ((1u64 << have) - 1);
+    input.bytes = bytes;
+    Ok(done)
+}
+
 fn compressed(
     input: &mut Bits<'_>,
     out: &mut Vec<u8>,
     trees: &(Huffman, Huffman),
-    max: usize,
+    window: &mut Window<'_>,
 ) -> Result<()> {
     loop {
+        if out.len() >= window.threshold {
+            window.deliver(out)?;
+        }
+        let max = window.remaining;
+        let limit = max.min(window.threshold);
+        if limit - out.len() >= 258
+            && input.bytes.len() >= 8
+            && fast(input, out, trees, limit - 258)?
+        {
+            return Ok(());
+        }
         let symbol = trees.0.symbol(input)?;
         match symbol {
             0..=255 => {
@@ -168,25 +326,10 @@ fn compressed(
                 let j = trees.1.symbol(input)?;
                 let distance = *DISTANCES.get(j).ok_or("Invalid distance code")?
                     + input.get((j / 2).saturating_sub(1))?;
-                if distance > out.len() {
-                    return Err("Invalid DEFLATE back-reference");
-                }
                 if length > max - out.len() {
                     return Err("DEFLATE output limit exceeded");
                 }
-                let offset = out.len() - distance;
-                if length <= distance {
-                    out.extend_from_within(offset..offset + length)
-                } else if distance == 1 {
-                    out.resize(out.len() + length, out[offset])
-                } else {
-                    let mut remaining = length;
-                    while remaining > 0 {
-                        let n = remaining.min(out.len() - offset);
-                        out.extend_from_within(offset..offset + n);
-                        remaining -= n;
-                    }
-                }
+                repeat(out, distance, length)?;
             }
             _ => return Err("Invalid DEFLATE symbol"),
         }
@@ -194,10 +337,29 @@ fn compressed(
 }
 
 pub fn raw(bytes: &[u8], max: usize) -> Result<Vec<u8>> {
-    let mut input = Bits::new(bytes);
-    let mut out = Vec::with_capacity(max.min(65536));
+    inflate(&mut Bits::new(bytes), max, None, &|| false)
+}
+fn inflate<'a>(
+    input: &mut Bits<'_>,
+    max: usize,
+    emit: Option<&'a mut Consumer<'a>>,
+    stop: &dyn Fn() -> bool,
+) -> Result<Vec<u8>> {
+    let streaming = emit.is_some();
+    let mut window = Window {
+        remaining: max,
+        threshold: if streaming { 65536 } else { usize::MAX },
+        emit,
+    };
+    let mut out = Vec::with_capacity(max.min(if streaming { 65536 + 258 } else { 65536 }));
     let mut fixed_table = None;
-    for _ in 0..65536 {
+    for block in 0..65536 {
+        if block % 32 == 0 && stop() {
+            return Err("Image decoding cancelled");
+        }
+        if out.len() >= window.threshold {
+            window.deliver(&mut out)?;
+        }
         let last = input.get(1)? != 0;
         match input.get(2)? {
             0 => {
@@ -206,22 +368,33 @@ pub fn raw(bytes: &[u8], max: usize) -> Result<Vec<u8>> {
                 if input.get(16)? != n ^ 65535 {
                     return Err("Bad stored block length");
                 }
-                if n > max - out.len() {
+                if n > window.remaining - out.len() {
                     return Err("DEFLATE output limit exceeded");
                 }
-                for _ in 0..n {
-                    out.push(input.get(8)? as u8)
+                let mut left = n;
+                while input.available >= 8 && left > 0 {
+                    out.push(input.get(8)? as u8);
+                    left -= 1;
+                }
+                while left > 0 {
+                    if input.bytes.is_empty() && !input.next_segment() {
+                        return Err("Truncated stored block");
+                    }
+                    let n = left.min(input.bytes.len());
+                    out.extend_from_slice(&input.bytes[..n]);
+                    input.bytes = &input.bytes[n..];
+                    left -= n;
                 }
             }
             1 => compressed(
-                &mut input,
+                input,
                 &mut out,
                 fixed_table.get_or_insert_with(fixed),
-                max,
+                &mut window,
             )?,
             2 => {
-                let trees = dynamic(&mut input)?;
-                compressed(&mut input, &mut out, &trees, max)?
+                let trees = dynamic(input)?;
+                compressed(input, &mut out, &trees, &mut window)?
             }
             _ => return Err("Reserved DEFLATE block type"),
         }
@@ -232,31 +405,96 @@ pub fn raw(bytes: &[u8], max: usize) -> Result<Vec<u8>> {
     Err("Too many DEFLATE blocks")
 }
 
-pub fn zlib(bytes: &[u8], max: usize) -> Result<Vec<u8>> {
-    if bytes.len() < 6
-        || bytes[0] & 15 != 8
-        || bytes[0] >> 4 > 7
-        || bytes[1] & 32 != 0
-        || !u16::from_be_bytes([bytes[0], bytes[1]]).is_multiple_of(31)
+fn header(first: u8, second: u8) -> Result<()> {
+    if first & 15 != 8
+        || first >> 4 > 7
+        || second & 32 != 0
+        || !u16::from_be_bytes([first, second]).is_multiple_of(31)
     {
-        return Err("Bad zlib header");
+        Err("Bad zlib header")
+    } else {
+        Ok(())
     }
-    let end = bytes.len() - 4;
-    let result = raw(&bytes[2..end], max)?;
-    let checksum = u32::from_be_bytes(bytes[end..].try_into().unwrap());
-    let (mut a, mut b) = (1u32, 0u32);
-    for block in result.chunks(5552) {
-        for &byte in block {
+}
+
+fn adler32(seed: u32, data: &[u8]) -> u32 {
+    let (mut a, mut b) = (seed & 65535, seed >> 16);
+    for block in data.chunks(5552) {
+        let (groups, tail) = block.as_chunks::<16>();
+        for chunk in groups {
+            let mut total = 0;
+            let mut weighted = 0;
+            for (i, &v) in chunk.iter().enumerate() {
+                total += v as u32;
+                weighted += (16 - i as u32) * v as u32;
+            }
+            b += 16 * a + weighted;
+            a += total;
+        }
+        for &byte in tail {
             a += byte as u32;
             b += a;
         }
         a %= 65521;
         b %= 65521;
     }
-    if (b << 16 | a) != checksum {
+    b << 16 | a
+}
+pub fn zlib(bytes: &[u8], max: usize) -> Result<Vec<u8>> {
+    if bytes.len() < 6 {
+        return Err("Bad zlib header");
+    }
+    header(bytes[0], bytes[1])?;
+    let end = bytes.len() - 4;
+    let result = raw(&bytes[2..end], max)?;
+    let checksum = u32::from_be_bytes(bytes[end..].try_into().unwrap());
+    if adler32(1, &result) != checksum {
         return Err("Bad zlib checksum");
     }
     Ok(result)
+}
+
+/// Inflate a single zlib stream distributed over discontiguous PNG
+/// chunks. A segment boundary can be inside the header, code or checksum.
+pub(super) fn zlib_segments(
+    parts: &[&[u8]],
+    size: usize,
+    stop: &dyn Fn() -> bool,
+    mut emit: impl FnMut(&[u8]) -> Result<()>,
+) -> Result<()> {
+    let mut input = Bits {
+        parts,
+        ..Bits::new(&[])
+    };
+    header(input.get(8)? as u8, input.get(8)? as u8)?;
+    let mut checksum = 1;
+    let mut seen = 0;
+    let mut accept = |bytes: &[u8]| {
+        if stop() {
+            return Err("Image decoding cancelled");
+        }
+        checksum = adler32(checksum, bytes);
+        seen += bytes.len();
+        emit(bytes)
+    };
+    let tail = inflate(&mut input, size, Some(&mut accept), stop)?;
+    accept(&tail)?;
+    if seen != size {
+        return Err("Incomplete PNG raster");
+    }
+    input.get(input.available % 8)?;
+    let mut expected = 0u32;
+    for _ in 0..4 {
+        expected = (expected << 8) | input.get(8)? as u32;
+    }
+    if checksum != expected
+        || input.available > 0
+        || !input.bytes.is_empty()
+        || input.next_segment()
+    {
+        return Err("Bad zlib checksum");
+    }
+    Ok(())
 }
 
 const fn crc_table() -> [u32; 256] {
@@ -279,10 +517,49 @@ const fn crc_table() -> [u32; 256] {
     table
 }
 pub fn crc32(data: &[u8]) -> u32 {
-    const TABLE: [u32; 256] = crc_table();
-    !data.iter().fold(!0u32, |crc, &b| {
-        TABLE[((crc as u8) ^ b) as usize] ^ (crc >> 8)
-    })
+    !crc_update(!0, data)
+}
+// Slicing by eight keeps the dependency chain short on large IDATs.
+const fn crc_tables() -> [[u32; 256]; 8] {
+    let mut t = [crc_table(); 8];
+    let mut n = 1;
+    while n < 8 {
+        let mut i = 0;
+        while i < 256 {
+            let prev = t[n - 1][i];
+            t[n][i] = (prev >> 8) ^ t[0][prev as u8 as usize];
+            i += 1;
+        }
+        n += 1;
+    }
+    t
+}
+fn crc_update(mut crc: u32, data: &[u8]) -> u32 {
+    static T: [[u32; 256]; 8] = crc_tables();
+    let (chunks, tail) = data.as_chunks::<8>();
+    for &chunk in chunks {
+        let p = (u64::from_le_bytes(chunk) ^ crc as u64).to_le_bytes();
+        crc = T[7][p[0] as usize]
+            ^ T[6][p[1] as usize]
+            ^ T[5][p[2] as usize]
+            ^ T[4][p[3] as usize]
+            ^ T[3][p[4] as usize]
+            ^ T[2][p[5] as usize]
+            ^ T[1][p[6] as usize]
+            ^ T[0][p[7] as usize];
+    }
+    tail.iter()
+        .fold(crc, |crc, &b| T[0][((crc as u8) ^ b) as usize] ^ (crc >> 8))
+}
+pub(super) fn crc32_checked(data: &[u8], stop: &dyn Fn() -> bool) -> Result<u32> {
+    let mut value = !0;
+    for block in data.chunks(65536) {
+        if stop() {
+            return Err("Image decoding cancelled");
+        }
+        value = crc_update(value, block);
+    }
+    Ok(!value)
 }
 
 #[cfg(test)]
@@ -313,5 +590,58 @@ mod tests {
                 assert!(out.len() <= 1000)
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod segment_tests {
+    use super::*;
+    use crate::formats::deflate::Zlib;
+
+    #[test]
+    fn segmented_inflate_flushes_bounded_history_and_checks_the_trailer() {
+        let mut seed = 1729u32;
+        let bytes: Vec<u8> = (0..400_019)
+            .map(|i| {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                if i % 100_000 < 35000 {
+                    (i % 13) as u8
+                } else {
+                    (seed >> 24) as u8
+                }
+            })
+            .collect();
+        let mut writer = Zlib::default();
+        let mut z = writer.feed(&bytes);
+        z.extend(writer.finish());
+        assert_eq!(zlib(&z, bytes.len()).unwrap(), bytes);
+        for part in [1, 3, 11, 2049, 81920] {
+            let slices: Vec<_> = z.chunks(part).collect();
+            let mut n = 0;
+            zlib_segments(&slices, bytes.len(), &|| false, |b| {
+                assert!(b.len() <= 131072);
+                assert_eq!(b, &bytes[n..n + b.len()]);
+                n += b.len();
+                Ok(())
+            })
+            .unwrap();
+            assert_eq!(n, bytes.len());
+        }
+        for limit in [bytes.len() - 1, bytes.len() + 1] {
+            assert!(zlib_segments(&[&z], limit, &|| false, |_| Ok(())).is_err());
+        }
+        let stop = std::cell::Cell::new(false);
+        assert_eq!(
+            zlib_segments(&[&z], bytes.len(), &|| stop.get(), |_| {
+                stop.set(true);
+                Ok(())
+            }),
+            Err("Image decoding cancelled")
+        );
+        *z.last_mut().unwrap() ^= 1;
+        assert_eq!(
+            zlib_segments(&[&z], bytes.len(), &|| false, |_| Ok(())),
+            Err("Bad zlib checksum")
+        );
     }
 }

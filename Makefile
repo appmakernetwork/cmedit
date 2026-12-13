@@ -131,7 +131,7 @@ jxl-large: image-reference
 
 image-fuzz: jxl-parity
 	CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true $(CARGO) build --release --example image_fuzz --target-dir target/image-checked
-	target/image-checked/release/examples/image_fuzz 150 target/jxl/samples/*.jxl tests/fixtures/images/*.webp
+	target/image-checked/release/examples/image_fuzz 150 target/jxl/samples/*.jxl tests/fixtures/images/*.webp tests/fixtures/images/*.jpg tests/fixtures/images/*.png
 
 .PHONY: soak soak-long
 soak:

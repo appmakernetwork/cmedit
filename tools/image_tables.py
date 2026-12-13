@@ -40,3 +40,11 @@ for name in ("Gray8", "Colour420", "Ycc444", "Progressive", "Restart", "ProgRst"
     image = bytes(int(i, 0) for i in re.findall(r"0x[\da-fA-F]+|\d+", raw))
     assert image.startswith(b"\xff\xd8") and image.endswith(b"\xff\xd9")
     (folder / ("jpeg" + name + ".jpg")).write_bytes(image)
+
+png_cases = re.findall(r'\("(ct\d-bd\d+-adam[01])", BS\.pack\s+\[([\d,\s]+)\], (0x[\da-f]+)\)',
+                       spec.split("\npngRegressionFixtures =")[1])
+assert len(png_cases) == 16
+for name, raw, _ in png_cases:
+    image = bytes(map(int, re.findall(r"\d+", raw)))
+    assert image.startswith(b"\x89PNG\r\n\x1a\n") and image.endswith(b"IEND\xaeB`\x82")
+    (folder / (name + ".png")).write_bytes(image)

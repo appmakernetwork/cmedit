@@ -48,16 +48,11 @@ fn asynchronous(path: &Path) -> bool {
     if crate::formats::image::expensive(head) {
         return true;
     }
-    if m.len() < 256 {
-        return false;
-    }
-    head.starts_with(b"\xff\xd8")
-        || head.starts_with(b"\x89PNG")
-        || m.len() > 65536
-            && (crate::formats::image::recognized(head)
-                || head.starts_with(b"PK")
-                || head.windows(5).any(|s| s == b"%PDF-")
-                || head.starts_with(b"{\\rtf"))
+    m.len() > 65536
+        && (crate::formats::image::recognized(head)
+            || head.starts_with(b"PK")
+            || head.windows(5).any(|s| s == b"%PDF-")
+            || head.starts_with(b"{\\rtf"))
 }
 
 fn arrived(e: &mut Editor, path: &Path, target: Target) {

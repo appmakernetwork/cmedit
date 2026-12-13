@@ -1,5 +1,5 @@
 use super::{Image, Result, area};
-use crate::formats::inflate::{crc32, zlib};
+use crate::formats::inflate::{crc32_checked, zlib_segments};
 pub(super) const MAGIC: &[u8] = b"\x89PNG\r\n\x1a\n";
 fn u32be(data: &[u8]) -> u32 {
     u32::from_be_bytes(data[..4].try_into().unwrap())
@@ -7,37 +7,83 @@ fn u32be(data: &[u8]) -> u32 {
 fn u16be(data: &[u8]) -> u16 {
     u16::from_be_bytes(data[..2].try_into().unwrap())
 }
+#[inline]
 fn paeth(a: u8, b: u8, c: u8) -> u8 {
-    let p = a as i32 + b as i32 - c as i32;
-    let (pa, pb, pc) = (
-        (p - a as i32).abs(),
-        (p - b as i32).abs(),
-        (p - c as i32).abs(),
-    );
-    if pa <= pb && pa <= pc {
-        a
-    } else if pb <= pc {
-        b
+    // Paeth chooses the neighbour nearest a+b-c. Compare against
+    // the two midpoints in units of thirds to avoid three abs calls.
+    let lo = a.min(b);
+    let hi = a.max(b);
+    let t = 3 * c as i16 - a as i16 - b as i16;
+    if t >= hi as i16 {
+        lo
+    } else if t <= lo as i16 {
+        hi
     } else {
         c
+    }
+}
+
+fn predict<const N: usize, const FILTER: u8>(row: &mut [u8], prev: &[u8]) {
+    let (mut left, mut corner) = ([0u8; N], [0u8; N]);
+    for (p, up) in row
+        .as_chunks_mut::<N>()
+        .0
+        .iter_mut()
+        .zip(prev.as_chunks::<N>().0)
+    {
+        for c in 0..N {
+            let v = match FILTER {
+                1 => left[c],
+                3 => ((left[c] as u16 + up[c] as u16) >> 1) as u8,
+                _ => paeth(left[c], up[c], corner[c]),
+            };
+            p[c] = p[c].wrapping_add(v);
+        }
+        corner = *up;
+        left = *p;
     }
 }
 pub(crate) fn unfilter(filter: u8, row: &mut [u8], prev: &[u8], step: usize) -> Result<()> {
     if filter == 0 {
         return Ok(());
     }
-    for i in 0..row.len() {
-        let a = if i >= step { row[i - step] } else { 0 };
-        let b = prev[i];
-        let c = if i >= step { prev[i - step] } else { 0 };
-        let diff = match filter {
-            1 => a,
-            2 => b,
-            3 => ((a as u16 + b as u16) / 2) as u8,
-            4 => paeth(a, b, c),
-            _ => return Err("Unsupported PNG filter"),
-        };
-        row[i] = row[i].wrapping_add(diff);
+    if row.len() != prev.len() || step == 0 || filter > 4 {
+        return Err("Unsupported PNG filter");
+    }
+    if filter == 2 {
+        for (a, &b) in row.iter_mut().zip(prev) {
+            *a = a.wrapping_add(b);
+        }
+        return Ok(());
+    }
+    fn apply<const N: usize>(filter: u8, row: &mut [u8], prev: &[u8]) {
+        match filter {
+            1 => predict::<N, 1>(row, prev),
+            3 => predict::<N, 3>(row, prev),
+            _ => predict::<N, 4>(row, prev),
+        }
+    }
+    // Packed document predictors can have a partial final pixel or
+    // component counts that PNG itself never uses.
+    match step {
+        1 => apply::<1>(filter, row, prev),
+        2 if row.len().is_multiple_of(2) => apply::<2>(filter, row, prev),
+        3 if row.len().is_multiple_of(3) => apply::<3>(filter, row, prev),
+        4 if row.len().is_multiple_of(4) => apply::<4>(filter, row, prev),
+        6 if row.len().is_multiple_of(6) => apply::<6>(filter, row, prev),
+        8 if row.len().is_multiple_of(8) => apply::<8>(filter, row, prev),
+        _ => {
+            for i in 0..row.len() {
+                let a = if i >= step { row[i - step] } else { 0 };
+                let c = if i >= step { prev[i - step] } else { 0 };
+                let diff = match filter {
+                    1 => a,
+                    3 => ((a as u16 + prev[i] as u16) >> 1) as u8,
+                    _ => paeth(a, prev[i], c),
+                };
+                row[i] = row[i].wrapping_add(diff);
+            }
+        }
     }
     Ok(())
 }
@@ -50,7 +96,36 @@ const ADAM7: [(usize, usize, usize, usize); 7] = [
     (1, 0, 2, 2),
     (0, 1, 1, 2),
 ];
-pub fn read(bytes: &[u8]) -> Result<Image> {
+/// Overlap the serial DEFLATE walk and prediction without ever holding
+/// all inflated scanlines. A dropped receiver stops the producer on the
+/// next band, even when an invalid filter aborts the consuming loop.
+fn process_rows(
+    parts: &[&[u8]],
+    size: usize,
+    stop: &(dyn Fn() -> bool + Sync),
+    mut consume: impl FnMut(&[u8]) -> Result<()>,
+) -> Result<()> {
+    use std::{sync::mpsc, thread};
+    if size < 512 * 1024 || !thread::available_parallelism().is_ok_and(|v| v.get() > 1) {
+        return zlib_segments(parts, size, stop, consume);
+    }
+    thread::scope(|scope| {
+        let (tx, rx) = mpsc::sync_channel(2);
+        let Ok(worker) = thread::Builder::new().spawn_scoped(scope, move || {
+            zlib_segments(parts, size, stop, |block| {
+                tx.send(block.to_vec()).map_err(|_| "PNG consumer stopped")
+            })
+        }) else {
+            return zlib_segments(parts, size, stop, consume);
+        };
+        for part in rx {
+            consume(&part)?;
+        }
+        worker.join().map_err(|_| "PNG decoder stopped")?
+    })
+}
+
+pub fn read(bytes: &[u8], stop: &(dyn Fn() -> bool + Sync)) -> Result<Image> {
     let mut chunks = &bytes[8..];
     let mut header = None;
     let mut palette = &[][..];
@@ -58,6 +133,9 @@ pub fn read(bytes: &[u8]) -> Result<Image> {
     let mut compressed = vec![];
     let mut ended = false;
     for i in 0..100_000 {
+        if stop() {
+            return Err("Image decoding cancelled");
+        }
         if chunks.len() < 12 {
             return Err("Truncated PNG");
         }
@@ -67,7 +145,7 @@ pub fn read(bytes: &[u8]) -> Result<Image> {
         }
         let kind = &chunks[4..8];
         let body = &chunks[8..8 + len];
-        if crc32(&chunks[4..8 + len]) != u32be(&chunks[8 + len..]) {
+        if crc32_checked(&chunks[4..8 + len], stop)? != u32be(&chunks[8 + len..]) {
             return Err("Bad PNG checksum");
         }
         chunks = &chunks[len + 12..];
@@ -75,7 +153,7 @@ pub fn read(bytes: &[u8]) -> Result<Image> {
             b"IHDR" if i == 0 && len == 13 => header = Some(body),
             b"PLTE" if len <= 768 && len.is_multiple_of(3) => palette = body,
             b"tRNS" if len <= 256 => alpha = body,
-            b"IDAT" => compressed.extend_from_slice(body),
+            b"IDAT" => compressed.push(body),
             b"IEND" if len == 0 => {
                 ended = true;
                 break;
@@ -117,27 +195,38 @@ pub fn read(bytes: &[u8]) -> Result<Image> {
     if size > 96 * 1024 * 1024 {
         return Err("PNG exceeds decoded byte limit");
     }
-    let mut decoded = zlib(&compressed, size)?;
-    if decoded.len() != size {
-        return Err("Incomplete PNG raster");
-    }
-    drop(compressed);
+    // One row being assembled, one reconstructed predecessor and the
+    // inflater's sliding history. No concatenated IDAT or decoded file.
     let mut img = Image::new(w, h, "PNG")?;
-    let mut src = &mut decoded[..];
-    for &(x0, y0, dx, dy) in passes {
-        if x0 >= w || y0 >= h {
-            continue;
-        }
-        let n = (w - x0).div_ceil(dx);
-        let len = stride(n);
-        let mut prev = vec![0u8; len];
-        for y in (y0..h).step_by(dy) {
-            let (data, tail) = src.split_at_mut(len + 1);
-            src = tail;
-            let filter = data[0];
-            let row = &mut data[1..];
-            unfilter(filter, row, &prev, stride(1))?;
-            prev.copy_from_slice(row);
+    let mut rows = passes
+        .iter()
+        .filter(|&&(x, y, _, _)| x < w && y < h)
+        .flat_map(|&(x, y, dx, dy)| {
+            let n = (w - x).div_ceil(dx);
+            (y..h)
+                .step_by(dy)
+                .map(move |line| (x, line, dx, n, line == y))
+        })
+        .peekable();
+    let mut previous = Vec::new();
+    let mut current = Vec::new();
+    process_rows(&compressed, size, stop, |mut block| {
+        while !block.is_empty() {
+            let &(x0, y, dx, n, first) = rows.peek().ok_or("Excess PNG data")?;
+            let len = stride(n) + 1;
+            let take = (len - current.len()).min(block.len());
+            current.extend_from_slice(&block[..take]);
+            block = &block[take..];
+            if current.len() < len {
+                break;
+            }
+            if first {
+                previous.clear();
+                previous.resize(len, 0);
+            }
+            let filter = current[0];
+            let row = &mut current[1..];
+            unfilter(filter, row, &previous[1..], stride(1))?;
             let sample = |i: usize| -> u16 {
                 match depth {
                     16 => u16be(&row[2 * i..]),
@@ -150,51 +239,73 @@ pub fn read(bytes: &[u8]) -> Result<Image> {
             };
             let byte = |v: u16| -> u8 {
                 match depth {
-                    16 => (v >> 8) as u8,
+                    16 => (v / 257) as u8,
                     8 => v as u8,
                     _ => (v * 255 / ((1 << depth) - 1)) as u8,
                 }
             };
-            for i in 0..n {
-                let j = i * channels;
-                let r = sample(j);
-                let p = match mode {
-                    0 | 4 => {
-                        let v = byte(r);
-                        let a = if mode == 4 {
-                            byte(sample(j + 1))
-                        } else if alpha.len() == 2 && r == u16be(alpha) {
-                            0
-                        } else {
-                            255
-                        };
-                        [v, v, v, a]
-                    }
-                    3 => {
-                        let i = r as usize;
-                        let p = palette
-                            .get(3 * i..3 * i + 3)
-                            .ok_or("PNG palette index out of range")?;
-                        [p[0], p[1], p[2], alpha.get(i).copied().unwrap_or(255)]
-                    }
-                    _ => {
-                        let g = sample(j + 1);
-                        let b = sample(j + 2);
-                        let a = if mode == 6 {
-                            byte(sample(j + 3))
-                        } else if alpha.len() == 6
-                            && [r, g, b] == [u16be(alpha), u16be(&alpha[2..]), u16be(&alpha[4..])]
-                        {
-                            0
-                        } else {
-                            255
-                        };
-                        [byte(r), byte(g), byte(b), a]
-                    }
-                };
-                img.pixels[y * w + x0 + i * dx] = p;
+            let pixels = &mut img.pixels[y * w + x0..(y + 1) * w];
+            if mode == 6 && depth == 8 && dx == 1 {
+                pixels.as_flattened_mut().copy_from_slice(row);
+            } else if mode == 2 && depth == 8 && alpha.is_empty() {
+                for (dst, &[r, g, b]) in pixels.iter_mut().step_by(dx).zip(row.as_chunks::<3>().0) {
+                    *dst = [r, g, b, 255];
+                }
+            } else if mode == 0 && depth == 16 && alpha.is_empty() {
+                for (dst, &v) in pixels.iter_mut().step_by(dx).zip(row.as_chunks::<2>().0) {
+                    let l = (u16::from_be_bytes(v) / 257) as u8;
+                    *dst = [l, l, l, 255];
+                }
+            } else {
+                for i in 0..n {
+                    let j = i * channels;
+                    let r = sample(j);
+                    let p = match mode {
+                        0 | 4 => {
+                            let v = byte(r);
+                            let a = if mode == 4 {
+                                byte(sample(j + 1))
+                            } else if alpha.len() == 2 && r == u16be(alpha) {
+                                0
+                            } else {
+                                255
+                            };
+                            [v, v, v, a]
+                        }
+                        3 => {
+                            let i = r as usize;
+                            let p = palette
+                                .get(3 * i..3 * i + 3)
+                                .ok_or("PNG palette index out of range")?;
+                            [p[0], p[1], p[2], alpha.get(i).copied().unwrap_or(255)]
+                        }
+                        _ => {
+                            let g = sample(j + 1);
+                            let b = sample(j + 2);
+                            let a = if mode == 6 {
+                                byte(sample(j + 3))
+                            } else if alpha.len() == 6
+                                && [r, g, b]
+                                    == [u16be(alpha), u16be(&alpha[2..]), u16be(&alpha[4..])]
+                            {
+                                0
+                            } else {
+                                255
+                            };
+                            [byte(r), byte(g), byte(b), a]
+                        }
+                    };
+                    pixels[i * dx] = p;
+                }
             }
+            std::mem::swap(&mut current, &mut previous);
+            current.clear();
+            rows.next();
         }
+        Ok(())
+    })?;
+    if rows.next().is_some() || !current.is_empty() {
+        return Err("Incomplete PNG raster");
     }
     Ok(img)
 }
@@ -202,6 +313,37 @@ pub fn read(bytes: &[u8]) -> Result<Image> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn midpoint_paeth_has_the_same_tie_rule_as_the_distance_definition() {
+        for a in 0..=255u8 {
+            for b in (0..=255u8).step_by(5) {
+                for c in (0..=255u8).step_by(3) {
+                    let p = a as i16 + b as i16 - c as i16;
+                    let distance = |v: u8| (p - v as i16).abs();
+                    let nearest = if distance(a) <= distance(b) && distance(a) <= distance(c) {
+                        a
+                    } else if distance(b) <= distance(c) {
+                        b
+                    } else {
+                        c
+                    };
+                    assert_eq!(paeth(a, b, c), nearest);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn invalid_filter_stops_a_pipelined_producer() {
+        use crate::formats::deflate::Zlib;
+        let mut raw = vec![0; 2_000_000];
+        raw[0] = 7;
+        let mut encoder = Zlib::default();
+        let mut bytes = encoder.feed(&raw);
+        bytes.extend(encoder.finish());
+        let result = process_rows(&[&bytes], raw.len(), &|| false, |_| Err("bad row"));
+        assert_eq!(result, Err("bad row"));
+    }
     #[test]
     fn predictors() {
         for filter in 0..5 {

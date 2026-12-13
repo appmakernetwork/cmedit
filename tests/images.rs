@@ -219,3 +219,158 @@ fn jpeg_xl_reference_vardct() {
         ]
     );
 }
+
+fn png_piece(out: &mut Vec<u8>, name: &[u8; 4], bytes: &[u8]) {
+    out.extend((bytes.len() as u32).to_be_bytes());
+    let start = out.len();
+    out.extend(name);
+    out.extend(bytes);
+    out.extend(cmedit_rs::formats::inflate::crc32(&out[start..]).to_be_bytes());
+}
+#[test]
+fn png_all_depths_match_reference_even_with_one_byte_idat_chunks() {
+    fn fixture(data: &[u8], expected: u64) {
+        let img = read(data).unwrap();
+        assert_eq!((img.width, img.height), (9, 9));
+        let hash = img
+            .pixels
+            .as_flattened()
+            .iter()
+            .fold(14695981039346656037u64, |h, p| {
+                (h ^ *p as u64).wrapping_mul(1099511628211)
+            });
+        assert_eq!(hash, expected);
+        let mut chunks = &data[8..];
+        let mut split = data[..8].to_vec();
+        while !chunks.is_empty() {
+            let n = u32::from_be_bytes(chunks[..4].try_into().unwrap()) as usize;
+            if &chunks[4..8] == b"IDAT" {
+                for b in chunks[8..8 + n].chunks(1) {
+                    png_piece(&mut split, b"IDAT", b);
+                }
+            } else {
+                split.extend(&chunks[..n + 12]);
+            }
+            chunks = &chunks[n + 12..];
+        }
+        assert_eq!(read(&split).unwrap().pixels, img.pixels);
+    }
+    fixture(
+        include_bytes!("fixtures/images/ct0-bd1-adam1.png"),
+        0xf7a083887a2ea138,
+    );
+    fixture(
+        include_bytes!("fixtures/images/ct0-bd2-adam1.png"),
+        0xd95151e052512bc8,
+    );
+    fixture(
+        include_bytes!("fixtures/images/ct0-bd4-adam1.png"),
+        0x8694652812e3e538,
+    );
+    fixture(
+        include_bytes!("fixtures/images/ct0-bd8-adam1.png"),
+        0x5531be675f6c50ed,
+    );
+    fixture(
+        include_bytes!("fixtures/images/ct0-bd16-adam1.png"),
+        0xd7338c8e89212fc5,
+    );
+    fixture(
+        include_bytes!("fixtures/images/ct2-bd8-adam1.png"),
+        0x0032259d97444762,
+    );
+    fixture(
+        include_bytes!("fixtures/images/ct2-bd16-adam1.png"),
+        0x90db9da44ec3c158,
+    );
+    fixture(
+        include_bytes!("fixtures/images/ct3-bd1-adam1.png"),
+        0x0a5baece841287e0,
+    );
+    fixture(
+        include_bytes!("fixtures/images/ct3-bd2-adam1.png"),
+        0x5f8e8f99f9702160,
+    );
+    fixture(
+        include_bytes!("fixtures/images/ct3-bd4-adam1.png"),
+        0x2baedc1cd96b0db0,
+    );
+    fixture(
+        include_bytes!("fixtures/images/ct3-bd8-adam1.png"),
+        0x2baedc1cd96b0db0,
+    );
+    fixture(
+        include_bytes!("fixtures/images/ct4-bd8-adam1.png"),
+        0x2826832d6afd67c0,
+    );
+    fixture(
+        include_bytes!("fixtures/images/ct4-bd16-adam1.png"),
+        0x5719dc19eee28986,
+    );
+    fixture(
+        include_bytes!("fixtures/images/ct6-bd8-adam0.png"),
+        0x1eb16f4dafa27935,
+    );
+    fixture(
+        include_bytes!("fixtures/images/ct6-bd8-adam1.png"),
+        0x1eb16f4dafa27935,
+    );
+    fixture(
+        include_bytes!("fixtures/images/ct6-bd16-adam1.png"),
+        0xee7a6bb9677b5db4,
+    );
+}
+
+#[test]
+fn indexed_bmp_rows_use_high_bits_first_and_skip_padding() {
+    for bits in [1u8, 4, 8] {
+        for height in [-2i32, 2] {
+            let mut bytes = vec![0; 54];
+            bytes[..2].copy_from_slice(b"BM");
+            bytes[10..14].copy_from_slice(&62u32.to_le_bytes());
+            bytes[14..18].copy_from_slice(&40u32.to_le_bytes());
+            bytes[18..22].copy_from_slice(&3u32.to_le_bytes());
+            bytes[22..26].copy_from_slice(&height.to_le_bytes());
+            bytes[26] = 1;
+            bytes[28] = bits;
+            bytes[46] = 2;
+            bytes.extend([0, 0, 255, 0, 255, 0, 0, 0]);
+            let first = if bits == 1 {
+                [0b01011111, 255, 255, 255]
+            } else if bits == 4 {
+                [0x01, 0x0f, 255, 255]
+            } else {
+                [0, 1, 0, 255]
+            };
+            let second = if bits == 1 {
+                [0b10111111, 255, 255, 255]
+            } else if bits == 4 {
+                [0x10, 0x1f, 255, 255]
+            } else {
+                [1, 0, 1, 255]
+            };
+            if height < 0 {
+                bytes.extend(first);
+                bytes.extend(second);
+            } else {
+                bytes.extend(second);
+                bytes.extend(first);
+            }
+            let r = [255, 0, 0, 255];
+            let b = [0, 0, 255, 255];
+            assert_eq!(read(&bytes).unwrap().pixels, [r, b, r, b, r, b]);
+            bytes.pop();
+            assert!(read(&bytes).is_err());
+        }
+    }
+}
+#[test]
+fn non_power_of_two_pnm_maxima_match_floor_scaling() {
+    let grey = read(b"P2\n4 1 10\n0 1 7 10\n").unwrap();
+    let binary = read(b"P5\n4 1 10\n\x00\x01\x07\x0a").unwrap();
+    assert_eq!(grey.pixels, binary.pixels);
+    assert_eq!(
+        grey.pixels.iter().map(|p| p[0]).collect::<Vec<_>>(),
+        [0, 25, 178, 255]
+    );
+}
