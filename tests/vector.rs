@@ -1,0 +1,170 @@
+//! Numerical examples adapted from CMeDit RasterSpec and Geom.
+use cmedit_rs::{formats::image::Image, vector::*};
+const BLACK: Pixel = [0, 0, 0, 255];
+fn paint(w: usize, h: usize, items: Vec<Node>) -> Image {
+    let output = render(
+        &Scene::new(w as f32, h as f32, items),
+        w,
+        h,
+        Matrix::ID,
+        [0; 4],
+        &|| false,
+    )
+    .unwrap();
+    assert!(!output.exhausted);
+    assert_eq!(output.skipped, 0);
+    output.image
+}
+fn area(i: &Image) -> f32 {
+    i.pixels.iter().map(|p| p[3] as u64).sum::<u64>() as f32 / 255.
+}
+fn alpha(i: &Image, x: usize, y: usize) -> u8 {
+    i.pixels[y * i.width + x][3]
+}
+fn rect(x: f32, y: f32, w: f32, h: f32) -> Path {
+    Path::rect(Rect::new(x, y, w, h))
+}
+#[test]
+fn matrix_composition_inverse_and_viewbox() {
+    let m = Matrix::translate(50., -5.) * Matrix::scale(4., 2.);
+    let p = Point::new(1., 3.);
+    assert_eq!(m.map(p), Point::new(54., 1.));
+    assert_eq!(m.inverse().unwrap().map(m.map(p)), p);
+    assert!(Matrix::scale(1., 0.).inverse().is_none());
+    let view = Rect::new(10., 20., 100., 50.);
+    let fit = view.fit(Rect::new(0., 0., 200., 200.), "xMidYMid meet");
+    assert_eq!(view.map(fit), Rect::new(0., 50., 200., 100.));
+    let mut path = Path::default();
+    path.mov(Point::default());
+    path.cubic(Point::new(0., 8.), Point::new(5., 8.), Point::new(5., 0.));
+    assert_eq!(path.bounds(), Some(Rect::new(0., 0., 5., 6.)));
+}
+#[test]
+fn subpixel_coverage_and_offscreen_winding() {
+    let im = paint(
+        64,
+        64,
+        vec![Node::fill(rect(10.25, 10.5, 20.5, 30.25), BLACK)],
+    );
+    assert!((area(&im) - 20.5 * 30.25).abs() < 0.3);
+    for (x, y, a) in [
+        (10, 20, 191),
+        (10, 10, 96),
+        (20, 20, 255),
+        (30, 20, 191),
+        (9, 20, 0),
+        (31, 20, 0),
+        (20, 40, 191),
+    ] {
+        assert_eq!(alpha(&im, x, y), a)
+    }
+    assert_eq!(
+        area(&paint(
+            20,
+            20,
+            vec![Node::fill(rect(-100., -50., 300., 400.), BLACK)]
+        )),
+        400.
+    );
+    assert_eq!(
+        area(&paint(
+            20,
+            20,
+            vec![Node::fill(rect(-30., 2., 40., 10.), BLACK)]
+        )),
+        100.
+    );
+    for (r, tol) in [(3., 0.01), (20., 0.005)] {
+        let circle = Node::fill(Path::ellipse(Point::new(32., 32.), r, r), BLACK);
+        let ratio = area(&paint(64, 64, vec![circle])) / (r * r * std::f32::consts::PI);
+        assert!((ratio - 1.).abs() < tol, "{r}: {ratio}")
+    }
+}
+#[test]
+fn nonzero_even_odd_and_opacity_groups() {
+    let mut path = rect(5., 5., 20., 20.);
+    path.0.extend(rect(15., 15., 20., 20.).0);
+    let nz = Node::fill(path.clone(), BLACK);
+    let eo = Node::new(Kind::Fill(path.into(), BLACK.into(), Rule::EvenOdd));
+    assert_eq!(area(&paint(40, 40, vec![nz])), 700.);
+    assert_eq!(area(&paint(40, 40, vec![eo])), 600.);
+    let shape = Node::fill(rect(5., 5., 20., 20.), BLACK);
+    let im = paint(
+        40,
+        40,
+        vec![Node::group(vec![shape.clone(), shape.at(Matrix::translate(10., 10.))]).alpha(0.5)],
+    );
+    assert_eq!(alpha(&im, 20, 20), 128);
+    assert_eq!(alpha(&im, 6, 6), 128)
+}
+#[test]
+fn dash_phase_and_odd_lists() {
+    let apply = |dash: Vec<f32>, offset| {
+        let pen = Pen {
+            width: 2.,
+            dash: dash.into(),
+            offset,
+            ..Default::default()
+        };
+        let p = Path::polygon(&[Point::new(0., 10.), Point::new(100., 10.)], false);
+        paint(
+            100,
+            20,
+            vec![Node::new(Kind::Stroke(p.into(), BLACK.into(), pen.into()))],
+        )
+    };
+    for dash in [vec![10.], vec![10., 10.]] {
+        let im = apply(dash, 0.);
+        assert_eq!(area(&im), 100.);
+        assert_eq!(alpha(&im, 5, 10), 255);
+        assert_eq!(alpha(&im, 15, 10), 0)
+    }
+    let im = apply(vec![10., 10.], 5.);
+    assert_eq!(alpha(&im, 2, 10), 255);
+    assert_eq!(alpha(&im, 7, 10), 0);
+    assert_eq!(alpha(&im, 16, 10), 255);
+    for d in [vec![5., -1.], vec![0., 0.]] {
+        assert_eq!(area(&apply(d, 0.)), 200.)
+    }
+}
+#[test]
+fn clipping_luminance_masks_and_repeat_gradients() {
+    let gradient = Gradient {
+        kind: GradientKind::Linear(Point::default(), Point::new(10., 0.)),
+        transform: Matrix::ID,
+        spread: Spread::Repeat,
+        stops: vec![(0., BLACK), (1., [255; 4])].into(),
+    };
+    let mut group = Group {
+        children: vec![Node::fill(
+            rect(0., 0., 32., 32.),
+            Brush::Gradient(gradient.into()),
+        )]
+        .into(),
+        clip: Some(vec![Node::fill(rect(2., 2., 15., 8.), BLACK)].into()),
+        ..Default::default()
+    };
+    let im = paint(32, 32, vec![Node::new(Kind::Group(group.clone()))]);
+    assert_eq!(area(&im), 120.);
+    assert_eq!(im.pixels[3 * 32 + 2], im.pixels[3 * 32 + 12]);
+    group.mask = Some((
+        vec![Node::fill(rect(0., 0., 5., 32.), [255; 4])].into(),
+        true,
+    ));
+    let im = paint(32, 32, vec![Node::new(Kind::Group(group))]);
+    assert_eq!(area(&im), 24.);
+}
+#[test]
+fn rejects_excess_and_honours_cancellation() {
+    let scene = Scene::new(12., 12., vec![Node::fill(rect(1., 1., 9., 8.), BLACK)]);
+    assert!(render(&scene, 65536, 65536, Matrix::ID, BLACK, &|| false).is_err());
+    assert!(render(&scene, 12, 12, Matrix::ID, BLACK, &|| true).is_err());
+    let mut counter = 0;
+    for value in [0., 1., 1e-25, 1e25, f32::INFINITY, f32::NAN] {
+        let m = Matrix::translate(value, 1.) * Matrix::scale(value, 5.);
+        let layers = vec![Node::fill(rect(value, -10., 50., value), BLACK).at(m)];
+        let _ = paint(12, 12, layers);
+        counter += 1
+    }
+    assert_eq!(counter, 6)
+}

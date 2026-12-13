@@ -1,0 +1,471 @@
+//! Scan convert a display list into a bounded RGBA viewport. Compute exact
+//! horizontal coverage on subscanlines. The active edge list and coverage
+//! row are reused for every path. No allocation scales with offscreen area.
+use super::{
+    Blend, Brush, Gradient, Group, Image, Kind, Matrix, Node, Pen, Pixel, Point, Rect, Rule, Scene,
+    filter, paint, stroke,
+};
+use crate::formats::image::Mode;
+
+const MAX_PIXELS: usize = 16 * 1024 * 1024;
+const MAX_DEPTH: usize = 48;
+const SAMPLES: i32 = 8;
+
+#[derive(Debug)]
+pub struct Output {
+    pub image: Image,
+    pub skipped: usize,
+    pub exhausted: bool,
+}
+pub(super) fn blank(w: usize, h: usize, bg: Pixel) -> Image {
+    Image {
+        width: w,
+        height: h,
+        pixels: vec![bg; w * h],
+        kind: "Vector",
+        mode: Mode::Auto,
+        x: 0,
+        y: 0,
+        zoom: 0,
+    }
+}
+pub fn render(
+    scene: &Scene,
+    w: usize,
+    h: usize,
+    view: Matrix,
+    bg: Pixel,
+    stop: &dyn Fn() -> bool,
+) -> Result<Output, &'static str> {
+    if w == 0 || h == 0 || w > 65536 || h > 65536 || w > MAX_PIXELS / h {
+        return Err("Invalid vector image dimensions");
+    }
+    if !view.valid() {
+        return Err("Invalid view transform");
+    }
+    if stop() {
+        return Err("Cancelled");
+    }
+    let mut canvas = blank(w, h, bg);
+    let mut cx = Context {
+        stop,
+        skipped: 0,
+        fuel: ((w * h) as u64 * 400).clamp(120_000_000, 1_600_000_000),
+        room: (w * h * 8).clamp(4 * 1024 * 1024, 48 * 1024 * 1024),
+        scan: Scan::default(),
+    };
+    let ok = cx.draw(&mut canvas, &scene.nodes, view, 0);
+    if stop() {
+        return Err("Cancelled");
+    }
+    Ok(Output {
+        image: canvas,
+        skipped: cx.skipped,
+        exhausted: !ok,
+    })
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Edge {
+    first: i32,
+    end: i32,
+    x: f32,
+    slope: f32,
+    winding: i32,
+}
+#[derive(Default)]
+struct Scan {
+    edges: Vec<Edge>,
+    active: Vec<Edge>,
+    cross: Vec<(f32, i32)>,
+    row: Vec<f32>,
+}
+impl Scan {
+    fn edge(&mut self, mut a: Point, mut b: Point, h: usize) {
+        if a.y == b.y || !a.valid() || !b.valid() {
+            return;
+        }
+        let winding = if a.y > b.y {
+            std::mem::swap(&mut a, &mut b);
+            -1
+        } else {
+            1
+        };
+        let snap = |y: f32| ((y * SAMPLES as f32 - 0.5).ceil() as i32).clamp(0, h as i32 * SAMPLES);
+        let (first, end) = (snap(a.y), snap(b.y));
+        if end <= first {
+            return;
+        }
+        let dy = (b.x - a.x) / (b.y - a.y);
+        let x = a.x + ((first as f32 + 0.5) / SAMPLES as f32 - a.y) * dy;
+        if x.is_finite() && dy.is_finite() {
+            self.edges.push(Edge {
+                first,
+                end,
+                x,
+                slope: dy / SAMPLES as f32,
+                winding,
+            })
+        }
+    }
+    fn span(&mut self, x0: f32, x1: f32, l: &mut usize, r: &mut usize) {
+        let w = self.row.len();
+        let a = x0.clamp(0., w as f32);
+        let b = x1.clamp(0., w as f32);
+        if b <= a || !a.is_finite() || !b.is_finite() {
+            return;
+        }
+        let i = a as usize;
+        let j = b.ceil() as usize;
+        *l = (*l).min(i);
+        *r = (*r).max(j);
+        if j <= i + 1 {
+            self.row[i] += b - a
+        } else {
+            self.row[i] += (i + 1) as f32 - a;
+            for v in &mut self.row[i + 1..j - 1] {
+                *v += 1.
+            }
+            self.row[j - 1] += b - (j - 1) as f32
+        }
+    }
+
+    fn draw(
+        &mut self,
+        dst: &mut Image,
+        ink: Ink<'_>,
+        rule: Rule,
+        opacity: f32,
+        blend: Blend,
+        budget: &mut Budget<'_>,
+    ) -> bool {
+        if self.edges.is_empty() {
+            return true;
+        }
+        self.edges.sort_unstable_by_key(|e| e.first);
+        self.row.resize(dst.width, 0.);
+        let mut i = 0;
+        self.active.clear();
+        let mut y = self.edges[0].first / SAMPLES;
+        while i < self.edges.len() || !self.active.is_empty() {
+            if y >= dst.height as i32 {
+                break;
+            }
+            let (mut l, mut r) = (dst.width, 0);
+            for k in 0..SAMPLES {
+                let j = y * SAMPLES + k;
+                while i < self.edges.len() && self.edges[i].first <= j {
+                    self.active.push(self.edges[i]);
+                    i += 1
+                }
+                self.active.retain(|e| e.end > j);
+                self.cross.clear();
+                if !budget.spend(1 + self.active.len() * 2) {
+                    return false;
+                }
+                for e in &mut self.active {
+                    self.cross.push((e.x, e.winding));
+                    e.x += e.slope
+                }
+                self.cross.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+                let mut level = 0;
+                let mut start = 0.;
+                for n in 0..self.cross.len() {
+                    let (x, winding) = self.cross[n];
+                    let last = level;
+                    if rule == Rule::EvenOdd {
+                        level ^= 1
+                    } else {
+                        level += winding
+                    }
+                    if last == 0 {
+                        start = x
+                    }
+                    if level == 0 && x > start {
+                        if !budget.spend((x - start).min(dst.width as f32) as usize) {
+                            return false;
+                        }
+                        self.span(start, x, &mut l, &mut r)
+                    }
+                }
+            }
+            if r > l {
+                let row = &mut dst.pixels[y as usize * dst.width..][..dst.width];
+                for (i, v) in self.row[l..r].iter_mut().enumerate() {
+                    let weight = std::mem::take(v);
+                    if weight <= 0. {
+                        continue;
+                    }
+                    let color = ink.sample(Point::new((i + l) as f32 + 0.5, y as f32 + 0.5));
+                    blend.over(&mut row[l + i], color, weight * opacity / SAMPLES as f32)
+                }
+            }
+            y += 1;
+            if self.active.is_empty() && i < self.edges.len() {
+                y = y.max(self.edges[i].first / SAMPLES)
+            }
+        }
+        true
+    }
+}
+
+enum Ink<'a> {
+    Color(Pixel),
+    Gradient(&'a Gradient, Matrix),
+    Tile(Image, Matrix),
+}
+impl Ink<'_> {
+    fn sample(&self, p: Point) -> Pixel {
+        match self {
+            Self::Color(c) => *c,
+            Self::Gradient(g, inv) => g.sample(inv.map(p)),
+            Self::Tile(img, inv) => {
+                let q = inv.map(p);
+                paint::bitmap(
+                    img,
+                    q.x.rem_euclid(1.) * img.width as f32,
+                    q.y.rem_euclid(1.) * img.height as f32,
+                    true,
+                    true,
+                )
+            }
+        }
+    }
+}
+
+pub(super) struct Budget<'a> {
+    pub fuel: &'a mut u64,
+    pub stop: &'a dyn Fn() -> bool,
+}
+impl Budget<'_> {
+    #[inline]
+    pub fn spend(&mut self, n: usize) -> bool {
+        let prev = *self.fuel;
+        *self.fuel = prev.saturating_sub(n as u64);
+        *self.fuel > 0 && (prev >> 14 == *self.fuel >> 14 || !(self.stop)())
+    }
+}
+
+struct Context<'a> {
+    stop: &'a dyn Fn() -> bool,
+    skipped: usize,
+    fuel: u64,
+    room: usize,
+    scan: Scan,
+}
+impl Context<'_> {
+    fn draw(&mut self, img: &mut Image, items: &[Node], parent: Matrix, depth: usize) -> bool {
+        if depth > MAX_DEPTH {
+            self.skipped += 1;
+            return true;
+        }
+        let viewport = Rect::new(0., 0., img.width as f32, img.height as f32);
+        for node in items {
+            if self.fuel < 1 || (self.stop)() {
+                return false;
+            }
+            self.fuel -= 1;
+            let m = parent * node.m;
+            if !m.valid() || node.opacity <= 0. || !node.opacity.is_finite() {
+                continue;
+            }
+            match &node.op {
+                Kind::Fill(path, brush, _) | Kind::Stroke(path, brush, _) => {
+                    let (pen, rule) = match &node.op {
+                        Kind::Fill(_, _, r) => (None, *r),
+                        Kind::Stroke(_, _, p) => (Some(&**p), Rule::Nonzero),
+                        _ => unreachable!(),
+                    };
+                    self.fuel = self.fuel.saturating_sub(path.0.len() as u64);
+                    let Some(bounds) = path.bounds() else {
+                        continue;
+                    };
+                    let pad = pen.map_or(0., |p: &Pen| {
+                        p.width.abs() * p.miter.max(1.) * if p.fixed { 1. } else { m.max_scale() }
+                    });
+                    if !bounds.map(m).pad(1. + pad).intersects(viewport) {
+                        continue;
+                    }
+                    let Some(contours) = path.contours(0.035 / m.max_scale().max(0.0001)) else {
+                        self.skipped += 1;
+                        self.fuel = self.fuel.saturating_sub(262_144);
+                        continue;
+                    };
+                    let ink = match brush {
+                        Brush::Solid(c) => Ink::Color(*c),
+                        Brush::Gradient(g) => {
+                            let Some(inv) = (m * g.transform).inverse() else {
+                                continue;
+                            };
+                            Ink::Gradient(g, inv)
+                        }
+                        Brush::Pattern {
+                            transform,
+                            tile,
+                            items,
+                        } => {
+                            let t = m * *transform * tile.matrix();
+                            let Some(inv) = t.inverse() else { continue };
+                            let (w, h) = (
+                                (t.0.hypot(t.1).round() as usize).clamp(1, 2048),
+                                (t.2.hypot(t.3).round() as usize).clamp(1, 2048),
+                            );
+                            if w * h > self.room || tile.w <= 0. || tile.h <= 0. {
+                                self.skipped += 1;
+                                continue;
+                            }
+                            self.room -= w * h;
+                            self.fuel = self.fuel.saturating_sub((w * h) as u64);
+                            let mut tmp = blank(w, h, [0; 4]);
+                            let view = tile.fit(Rect::new(0., 0., w as f32, h as f32), "none");
+                            if !self.draw(&mut tmp, items, view, depth + 1) {
+                                return false;
+                            }
+                            self.room += w * h;
+                            Ink::Tile(tmp, inv)
+                        }
+                    };
+                    self.scan.edges.clear();
+                    if let Some(pen) = pen {
+                        if stroke::expand(&contours, m, pen, |a, b| {
+                            self.scan.edge(a, b, img.height)
+                        })
+                        .is_none()
+                        {
+                            self.fuel = self.fuel.saturating_sub(600_000);
+                            self.skipped += 1;
+                            continue;
+                        }
+                    } else {
+                        for contour in &contours {
+                            if let Some(last) = contour.points.last() {
+                                let mut a = m.map(*last);
+                                for &v in &contour.points {
+                                    let b = m.map(v);
+                                    self.scan.edge(a, b, img.height);
+                                    a = b
+                                }
+                            }
+                        }
+                    }
+                    self.fuel = self.fuel.saturating_sub(self.scan.edges.len() as u64 * 2);
+                    let mut budget = Budget {
+                        fuel: &mut self.fuel,
+                        stop: self.stop,
+                    };
+                    if !self
+                        .scan
+                        .draw(img, ink, rule, node.opacity, node.blend, &mut budget)
+                    {
+                        return false;
+                    }
+                }
+                Kind::Image(src, smooth) => {
+                    let Some(inv) = m.inverse() else { continue };
+                    let r = Rect::new(0., 0., 1., 1.).map(m).intersection(viewport);
+                    if r.w <= 0. || r.h <= 0. || src.width == 0 || src.height == 0 {
+                        continue;
+                    }
+                    let mut budget = Budget {
+                        fuel: &mut self.fuel,
+                        stop: self.stop,
+                    };
+                    for y in r.y as usize..(r.bottom().ceil() as usize).min(img.height) {
+                        if !budget.spend(5 * r.w.ceil() as usize) {
+                            return false;
+                        }
+                        for x in r.x as usize..(r.right().ceil() as usize).min(img.width) {
+                            let p = inv.map(Point::new(x as f32 + 0.5, y as f32 + 0.5));
+                            if p.x >= 0. && p.y >= 0. && p.x < 1. && p.y < 1. {
+                                let color = paint::bitmap(
+                                    src,
+                                    p.x * src.width as f32,
+                                    p.y * src.height as f32,
+                                    *smooth,
+                                    false,
+                                );
+                                node.blend.over(
+                                    &mut img.pixels[y * img.width + x],
+                                    color,
+                                    node.opacity,
+                                )
+                            }
+                        }
+                    }
+                }
+                Kind::Group(g) => {
+                    if !self.group(img, g, m, node, depth + 1) {
+                        return false;
+                    }
+                }
+            }
+        }
+        true
+    }
+    fn group(&mut self, img: &mut Image, g: &Group, m: Matrix, node: &Node, depth: usize) -> bool {
+        if node.opacity >= 1.
+            && node.blend == Blend::Normal
+            && g.mask.is_none()
+            && g.clip.is_none()
+            && g.filters.is_empty()
+        {
+            return self.draw(img, &g.children, m, depth);
+        }
+        let count = img.width * img.height;
+        if count > self.room {
+            self.skipped += 1;
+            return true;
+        }
+        self.room -= count;
+        self.fuel = self.fuel.saturating_sub(count as u64);
+        let mut tmp = blank(img.width, img.height, [0; 4]);
+        if !self.draw(&mut tmp, &g.children, m, depth) {
+            return false;
+        }
+        if !g.filters.is_empty() {
+            let mut budget = Budget {
+                fuel: &mut self.fuel,
+                stop: self.stop,
+            };
+            if !filter::apply(&mut tmp, &g.filters, m, self.room, &mut budget) {
+                self.skipped += 1
+            }
+        }
+        for (mask, luma) in g
+            .clip
+            .as_deref()
+            .map(|c| (c, false))
+            .into_iter()
+            .chain(g.mask.as_ref().map(|(nodes, b)| (&**nodes, *b)))
+        {
+            if self.room < count {
+                self.room += count;
+                self.skipped += 1;
+                return true;
+            }
+            self.room -= count;
+            self.fuel = self.fuel.saturating_sub(count as u64 * 2);
+            let mut cover = blank(img.width, img.height, [0; 4]);
+            if !self.draw(&mut cover, mask, m, depth) {
+                return false;
+            }
+            for (v, c) in tmp.pixels.iter_mut().zip(cover.pixels) {
+                let value = if luma {
+                    (c[0] as u32 * 54 + c[1] as u32 * 183 + c[2] as u32 * 19) as f32 / 65280.
+                } else {
+                    1.
+                };
+                v[3] = (v[3] as f32 * value * c[3] as f32 / 255.).round() as u8
+            }
+            self.room += count;
+        }
+        for (i, (v, src)) in img.pixels.iter_mut().zip(tmp.pixels).enumerate() {
+            if i % 65536 == 0 && (self.stop)() {
+                return false;
+            }
+            node.blend.over(v, src, node.opacity)
+        }
+        self.room += count;
+        self.fuel > 0
+    }
+}

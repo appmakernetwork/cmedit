@@ -33,6 +33,7 @@ pub mod settings;
 pub mod syntax;
 pub mod terminal;
 pub mod transfer;
+pub mod vector;
 pub mod vt;
 pub mod width;
 pub mod workspace;
