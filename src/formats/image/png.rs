@@ -273,7 +273,7 @@ pub(crate) fn decode(
         if palette.is_empty() {
             return Err("PNG palette image without PLTE");
         }
-        for (pixel, rgb) in indexed.iter_mut().zip(palette.chunks_exact(3)) {
+        for (pixel, rgb) in indexed.iter_mut().zip(palette.as_chunks::<3>().0) {
             pixel[..3].copy_from_slice(rgb);
         }
         for (pixel, &a) in indexed.iter_mut().zip(alpha) {
