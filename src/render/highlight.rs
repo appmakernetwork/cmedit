@@ -18,6 +18,11 @@ struct Line {
     start: State,
     end: State,
     runs: Vec<Run>,
+    // Only an exact prefix can seed a jump. A cached transition can
+    // still be reused after an edit when both its inputs match.
+    verified: bool,
+    #[cfg(test)]
+    scans: usize,
 }
 
 #[derive(Default)]
@@ -165,14 +170,22 @@ impl Highlight {
             self.anchor
                 .filter(|&(line, _)| line == top)
                 .map(|(_, st)| st)
-                .or_else(|| self.visible.get(&top).map(|l| l.start))
+                .or_else(|| {
+                    self.visible
+                        .get(&top)
+                        .filter(|l| l.verified)
+                        .map(|l| l.start)
+                })
         } else {
             None
         };
         // A wrapped viewport can retain rows that were not visited on
-        // the last frame. Their incoming state is untrusted after an edit.
-        self.visible
-            .retain(|&i, _| i <= verified && (top..top.saturating_add(height)).contains(&i));
+        // the last frame. Invalidate their start states as seek targets,
+        // but keep the bounded (source, state) -> (runs, end) transitions.
+        self.visible.retain(|&i, line| {
+            line.verified &= i <= verified;
+            (top..top.saturating_add(height)).contains(&i)
+        });
         if let Some(state) = reuse {
             if let Some(p) = self.pending.as_mut() {
                 p.top = top;
@@ -244,11 +257,16 @@ impl Highlight {
         let line = self.visible.entry(i).or_default();
         let source = b.line(i);
         if source != line.source || self.state != line.start {
+            #[cfg(test)]
+            {
+                line.scans += 1;
+            }
             line.source.clear();
             line.source.push_str(&source);
             line.start = self.state;
             line.end = lex(self.lang, self.state, &source, &mut line.runs);
         }
+        line.verified = self.pending.is_none();
         self.state = line.end;
         &line.runs
     }
@@ -310,6 +328,28 @@ mod tests {
         assert!(!cache.accept(&old, answer));
         verify(&mut cache, Lang::Sql, &b, top, 10);
         assert_eq!(cache.line(&b, top)[0].token, Token::Keyword);
+    }
+
+    #[test]
+    fn recheck_state_without_relexing_unchanged_wide_lines() {
+        let mut cache = Highlight::default();
+        let row = "const k = obj.prop || 0; ".repeat(120) + "\n";
+        let mut b = Buffer::new(&format!("start\n{}*/\nend", row.repeat(20)));
+        verify(&mut cache, Lang::Js, &b, 0, 24);
+        for _ in 0..6 {
+            b.replace(Pos::ZERO, Pos::ZERO, "x");
+            verify(&mut cache, Lang::Js, &b, 0, 24);
+        }
+        assert_eq!(cache.visible[&0].scans, 7);
+        assert_eq!(cache.visible[&20].scans, 1);
+        b.replace(Pos::ZERO, Pos::ZERO, "/*");
+        cache.begin(Lang::Js, &b, 0, 24);
+        cache.line(&b, 0);
+        assert!(!cache.visible[&20].verified);
+        // Jump to an unvisited cached row after the prefix changed.
+        verify(&mut cache, Lang::Js, &b, 20, 3);
+        assert_eq!(cache.visible[&20].scans, 2);
+        assert_eq!(cache.visible[&22].scans, 1);
     }
 
     #[test]
