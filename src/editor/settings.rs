@@ -6,6 +6,13 @@ use crate::{
 };
 
 impl Editor {
+    pub fn theme_name(&self) -> &str {
+        self.dialog
+            .as_ref()
+            .filter(|d| d.kind == crate::dialog::Kind::Theme)
+            .and_then(|d| crate::dialog::THEME_CHOICES.get(d.focus).copied())
+            .unwrap_or(&self.config.theme)
+    }
     pub(super) fn settings_key(&mut self, key: Key) -> Vec<Effect> {
         let Some(mut settings) = self.settings.take() else {
             let mut page = Settings::new(&self.config);

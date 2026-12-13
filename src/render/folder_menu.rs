@@ -45,7 +45,7 @@ pub(super) fn plan(e: &Editor) -> Option<Plan> {
         protocol,
         cw,
         ch,
-        theme: Theme::resolve(&e.config.theme, e.light_background),
+        theme: Theme::resolve(e.theme_name(), e.light_background),
         highlight: e.caps.blue,
     })
 }

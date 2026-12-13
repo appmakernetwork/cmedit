@@ -124,6 +124,7 @@ impl Editor {
                 let d = self.doc();
                 for item in &mut items {
                     match item.action {
+                        Action::Theme => item.label = format!("Theme: {}…", self.config.theme),
                         Action::Eol => item.label.push_str(&format!(": {}", d.format.eol.name())),
                         Action::Bom => {
                             item.label
@@ -546,6 +547,9 @@ impl Editor {
                     "UTF-8 BOM will be removed on save"
                 }
                 .into()
+            }
+            Action::Theme => {
+                self.dialog = Some(Dialog::theme(&self.config.theme));
             }
             Action::About => {
                 self.dialog = Some(Dialog::new(

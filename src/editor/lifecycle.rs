@@ -470,6 +470,11 @@ impl Editor {
             Kind::DeletePath(p) => {
                 return vec![Effect::FileOp(crate::browser::Operation::Delete(p))];
             }
+            Kind::Theme => {
+                if let Some(theme) = crate::dialog::THEME_CHOICES.get(button) {
+                    self.config.theme = (*theme).into();
+                }
+            }
             Kind::Recovery | Kind::Changed | Kind::Message => {}
         }
         vec![]

@@ -38,6 +38,7 @@ pub enum Kind {
     Unsaved,
     Overwrite(PathBuf, Option<Stamp>),
     Message,
+    Theme,
     Recovery,
     Changed,
 }
@@ -177,7 +178,40 @@ pub enum Result {
     Copy(String),
 }
 
+/// The picker and its live preview use the same order. Cancel has no
+/// preview and always displays the theme in use before opening the picker.
+pub const THEME_CHOICES: [&str; 7] = [
+    "auto",
+    "dark-terminal",
+    "light-terminal",
+    "cherry-blossom",
+    "flashbang",
+    "midnight",
+    "graphite",
+];
 impl Dialog {
+    pub fn theme(current: &str) -> Self {
+        let mut d = Self::new(
+            Kind::Theme,
+            "Theme",
+            "Preview with the arrows. Use Settings to save a default.",
+            &[
+                "Auto",
+                "Dark Terminal",
+                "Light Terminal",
+                "Cherry Blossom",
+                "Flashbang",
+                "Midnight",
+                "Graphite",
+                "Cancel",
+            ],
+        );
+        d.focus = THEME_CHOICES
+            .iter()
+            .position(|&name| name == current)
+            .unwrap_or(0);
+        d
+    }
     pub fn new(kind: Kind, title: &str, message: &str, buttons: &[&str]) -> Self {
         Self {
             kind,
@@ -204,12 +238,24 @@ impl Dialog {
     pub fn buttons_start(&self) -> usize {
         self.fields.len() + self.checks.len()
     }
-    pub fn button_width(&self) -> usize {
-        self.buttons
-            .iter()
-            .map(|s| width::cells(s) + 5)
-            .sum::<usize>()
-            .saturating_sub(1)
+    // Share the same runs of buttons across sizing, painting and hit
+    // testing. Rows wrap at 72 cells, or earlier on a smaller terminal.
+    fn button_rows(&self, available: usize) -> Vec<(std::ops::Range<usize>, usize)> {
+        let limit = available.clamp(1, 72);
+        let mut rows = Vec::new();
+        let mut start = 0;
+        let mut used = 0;
+        for (i, label) in self.buttons.iter().enumerate() {
+            let width = (width::cells(label) + 4).min(limit);
+            if used != 0 && used + 1 + width > limit {
+                rows.push((start..i, used));
+                start = i;
+                used = 0;
+            }
+            used += usize::from(used != 0) + width;
+        }
+        rows.push((start..self.buttons.len(), used));
+        rows
     }
     pub fn update(&mut self, key: &Key) -> Result {
         let nf = self.fields.len();
@@ -272,29 +318,44 @@ impl Dialog {
             .map(|f| width::cells(&f.label))
             .max()
             .unwrap_or(0);
+        let groups = self.button_rows(cols.saturating_sub(4));
+        let buttons = groups.iter().map(|(_, w)| *w).max().unwrap_or(0);
         let width = 30
-            .max(self.button_width() + 4)
+            .max(buttons + 4)
             .max(width::cells(&self.title) + 6)
             .max(label + 21)
             .max(self.message.lines().map(width::cells).max().unwrap_or(0) + 4)
             .max(width::cells(&self.note) + 4);
         let height = 4
+            + 2 * (groups.len() - 1)
             + self.message.lines().count()
             + self.fields.iter().map(Field::height).sum::<usize>()
             + self.checks.len()
             + usize::from(!self.fields.is_empty());
         Rect::centered(rows, cols, height, width)
     }
-    pub fn button_positions(&self, r: Rect) -> Vec<(usize, usize)> {
-        let mut x = r.x + r.w.saturating_sub(self.button_width()) / 2;
-        self.buttons
+    pub fn button_positions(&self, r: Rect) -> Vec<Rect> {
+        let mut boxes = vec![Rect::default(); self.buttons.len()];
+        if r.w < 5 || r.h < 3 {
+            return boxes;
+        }
+        let groups = self.button_rows(r.w - 4);
+        let selected = self.focus.saturating_sub(self.buttons_start());
+        let active = groups
             .iter()
-            .map(|s| {
-                let w = width::cells(s) + 4;
-                let start = x;
+            .position(|(range, _)| range.contains(&selected))
+            .unwrap_or(0);
+        let shown = ((r.h - 1) / 2).min(groups.len());
+        let first = (active + 1).saturating_sub(shown);
+        for (i, (group, width)) in groups.iter().skip(first).take(shown).enumerate() {
+            let y = r.y + r.h - 2 - (shown - 1 - i) * 2;
+            let mut x = r.x + (r.w - width) / 2;
+            for index in group.clone() {
+                let w = (width::cells(&self.buttons[index]) + 4).min(r.w - 4);
+                boxes[index] = Rect { x, y, w, h: 1 };
                 x += w + 1;
-                (start, w)
-            })
-            .collect()
+            }
+        }
+        boxes
     }
 }

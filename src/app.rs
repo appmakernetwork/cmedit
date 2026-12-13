@@ -627,6 +627,9 @@ pub fn run_display(
                     last_click = Some((m.x, m.y, now, m.clicks));
                 }
                 if key == Key::Focus(true) {
+                    if !native {
+                        output.write_all(b"\x1b]11;?\x1b\\\x1b[16t")?;
+                    }
                     display.invalidate();
                     polling.focus();
                 }

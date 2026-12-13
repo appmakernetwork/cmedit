@@ -228,6 +228,30 @@ else:
         self.exit()
         self.assertEqual(self.file.read_text(), "document\n")
 
+    def test_theme_preview_wrapped_mouse_and_cancel(self):
+        cfg = self.home / ".config/cmedit-rs/config"
+        cfg.parent.mkdir(parents=True)
+        cfg.write_text("theme = auto\n")
+        s = self.start(rows=24,cols=80)
+        self.send(b"\x1bvm", "Cherry Blossom")
+        rows = s.screen.text().splitlines()
+        top = next(i for i,r in enumerate(rows) if "Dark Terminal" in r)
+        bottom = next(i for i,r in enumerate(rows) if "Graphite" in r)
+        self.assertEqual(bottom, top+2)
+        start = len(s.received)
+        self.send(b"\x1b[C"*2)
+        self.assertTrue(s.until(lambda: b"\x1b]12;rgb:20/20/20" in s.received[start:],2))
+        self.send(ESC)
+        self.assertTrue(s.until(lambda: not s.screen.has("Cherry Blossom"),2))
+        self.send(b"\x1bvm","Cherry Blossom")
+        self.send(click(rows[bottom].index("Graphite")+2,bottom))
+        self.assertTrue(s.until(lambda: not s.screen.has("Cherry Blossom"),2))
+        self.send(b"\x1bv","Theme: graphite")
+        self.send(ESC)
+        self.assertTrue(s.until(lambda: not s.screen.has("Theme: graphite"),2))
+        self.exit()
+        self.assertEqual(cfg.read_text(),"theme = auto\n")
+
     def test_auto_theme_reply(self):
         s=self.start()
         self.assertIn(b"\x1b]11;?",s.received)

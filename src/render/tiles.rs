@@ -262,7 +262,7 @@ impl Tiles {
             let tile = Tile {
                 label: false,
                 badge,
-                theme: super::theme::Theme::resolve(&e.config.theme, e.light_background),
+                theme: super::theme::Theme::resolve(e.theme_name(), e.light_background),
                 cut,
                 rect: r,
                 image,

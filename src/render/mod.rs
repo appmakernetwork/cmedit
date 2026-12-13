@@ -29,7 +29,7 @@ use highlight::Highlight;
 pub use screen::{Cell, Screen, Style};
 
 pub(crate) fn terminal_colors(e: &Editor) -> (u32, u32) {
-    theme::Theme::resolve(&e.config.theme, e.light_background).terminal_colors()
+    theme::Theme::resolve(e.theme_name(), e.light_background).terminal_colors()
 }
 
 pub fn draw(e: &Editor, s: &mut Screen) {
@@ -47,7 +47,7 @@ fn draw_base(e: &Editor, s: &mut Screen, cache: &mut Highlight) {
     s.reset(l.rows, l.cols);
     s.rep = e.caps.rep;
     s.can_scroll = e.caps.scroll;
-    s.theme = theme::Theme::resolve(&e.config.theme, e.light_background);
+    s.theme = theme::Theme::resolve(e.theme_name(), e.light_background);
     if l.rows < 4 || l.cols < 8 {
         s.string(0, 0, "Resize terminal", Style::Notice);
         return;
@@ -591,7 +591,7 @@ fn dialog(s: &mut Screen, d: &Dialog) {
     if !d.note.is_empty() {
         s.clip(r.y + r.h - 3, x, w, &d.note, Style::Error)
     }
-    for (i, ((bx, bw), label)) in d
+    for (i, (area, label)) in d
         .button_positions(r)
         .into_iter()
         .zip(&d.buttons)
@@ -602,9 +602,11 @@ fn dialog(s: &mut Screen, d: &Dialog) {
         } else {
             Style::Panel
         };
-        let by = r.y + r.h - 2;
-        s.fill(by, bx, bw, ' ', style);
-        s.string(by, bx + 2, label, style);
+        if area.w != 0 {
+            let pad = if area.w > 4 { 2 } else { 0 };
+            s.fill(area.y, area.x, area.w, ' ', style);
+            s.clip(area.y, area.x + pad, area.w - 2 * pad, label, style);
+        }
     }
 }
 

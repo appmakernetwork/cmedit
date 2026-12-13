@@ -27,6 +27,7 @@ pub enum Action {
     Freeze,
     Eol,
     Bom,
+    Theme,
     About,
     Switch(usize),
     Restore(std::path::PathBuf),
@@ -162,6 +163,7 @@ pub fn base_items(index: usize) -> Vec<Item> {
             k("Previous B&ookmark", "Ctrl+F2", Function(2, ctrl)),
             a("Line E&ndings", "", Eol),
             a("&UTF-8 BOM", "", Bom),
+            a("The&me…", "", Theme),
         ],
         4 => vec![
             k("&Switch Documents…", "Ctrl+Tab", crate::input::Key::CtrlTab),

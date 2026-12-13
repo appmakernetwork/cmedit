@@ -277,6 +277,9 @@ impl Config {
                     .ok_or_else(err)?
             }
             "theme" => match value.as_str() {
+                "dark" => self.theme = "dark-terminal".into(),
+                "light" => self.theme = "light-terminal".into(),
+                "cherry" | "cherryblossom" => self.theme = "cherry-blossom".into(),
                 "auto" | "light-terminal" | "dark-terminal" | "midnight" | "graphite"
                 | "flashbang" | "cherry-blossom" => self.theme = value,
                 _ => return Err(err()),

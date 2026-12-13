@@ -163,3 +163,86 @@ fn unsupported_glyph_rows_stay_native() {
             .any(|line| line.split("\x1b\\").next().unwrap().contains(",p=2,"))
     )
 }
+
+#[test]
+fn theme_picker_previews_without_writing_and_all_buttons_hit() {
+    use cmedit_rs::{
+        dialog::{Kind, THEME_CHOICES},
+        input::Nav,
+        menu::Action,
+    };
+    let mut e = editor("example");
+    let mut r = Renderer::default();
+    let right = Key::Nav(Nav::Right, Mods::default());
+    e.resize(24, 80);
+    e.update(Key::Alt('v'));
+    e.update(Key::Char('m'));
+    assert_eq!(e.dialog.as_ref().unwrap().kind, Kind::Theme);
+    e.update(right.clone());
+    e.update(right);
+    assert_eq!(e.theme_name(), "light-terminal");
+    assert_eq!(e.config.theme, "auto");
+    assert!(r.frame(&e).contains("\x1b]12;rgb:20/20/20"));
+    e.update(Key::Esc);
+    assert_eq!(e.theme_name(), "auto");
+    assert!(r.frame(&e).contains("\x1b]12;rgb:e8/e8/e8"));
+    for (i, name) in THEME_CHOICES.iter().enumerate() {
+        e.action(Action::Theme);
+        let d = e.dialog.as_ref().unwrap();
+        assert_eq!(d.focus, i.saturating_sub(1));
+        let rect = d.rect(e.rows, e.cols);
+        assert!(rect.w <= 78);
+        let boxes = d.button_positions(rect);
+        assert_eq!(boxes.len(), 8);
+        assert_eq!(boxes[7].y, boxes[0].y + 2);
+        let b = boxes[i];
+        e.update(Key::Mouse(Mouse {
+            x: b.x + 1,
+            y: b.y,
+            button: Button::Left,
+            pressed: true,
+            drag: false,
+            clicks: 1,
+            mods: Mods::default(),
+        }));
+        assert!(e.dialog.is_none());
+        assert_eq!(e.config.theme, *name);
+        assert!(
+            e.menu_items(3)
+                .iter()
+                .any(|item| item.action == Action::Theme && item.label.contains(name))
+        );
+    }
+    e.action(Action::Theme);
+    e.update(Key::Tab);
+    e.update(Key::Enter);
+    assert_eq!(e.config.theme, "graphite");
+    for (word, name) in [
+        ("dark", "dark-terminal"),
+        ("light", "light-terminal"),
+        ("cherry", "cherry-blossom"),
+        ("cherryblossom", "cherry-blossom"),
+    ] {
+        e.config.set("theme", word).unwrap();
+        assert_eq!(e.theme_name(), name);
+    }
+}
+#[test]
+fn clipped_dialog_keeps_the_selected_button_visible() {
+    use cmedit_rs::dialog::Dialog;
+    let mut d = Dialog::theme("auto");
+    for rows in [3, 4, 7, 9, 12, 80] {
+        for cols in 5..112 {
+            let r = d.rect(rows, cols);
+            for i in 0..8 {
+                d.focus = i;
+                let positions = d.button_positions(r);
+                assert!(positions[i].w != 0);
+                for (a, b) in positions.iter().enumerate().filter(|(_, b)| b.w != 0) {
+                    assert!(b.y > r.y && b.y + 1 < r.y + r.h && b.x > r.x && b.x + b.w < r.x + r.w);
+                    assert!(!positions[..a].iter().any(|p| p.contains(b.x, b.y)));
+                }
+            }
+        }
+    }
+}

@@ -33,11 +33,10 @@ impl Editor {
         if !r.contains(m.x, m.y) || r.h < 3 || r.w < 5 {
             return vec![];
         }
-        if m.y == r.y + r.h - 2
-            && let Some(i) = d
-                .button_positions(r)
-                .iter()
-                .position(|&(x, w)| (x..x + w).contains(&m.x))
+        if let Some(i) = d
+            .button_positions(r)
+            .iter()
+            .position(|b| b.contains(m.x, m.y))
         {
             return self.submit(i);
         }
