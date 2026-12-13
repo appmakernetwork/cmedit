@@ -8,6 +8,19 @@ use crate::{
 
 impl Editor {
     pub fn menu_items(&self, index: usize) -> Vec<Item> {
+        if index == 1
+            && self
+                .doc()
+                .folder
+                .as_ref()
+                .is_some_and(|f| f.search_focused())
+        {
+            return vec![
+                Item::key("Cu&t Query", "Ctrl+X", Key::Ctrl('x')),
+                Item::key("&Copy Query", "Ctrl+C", Key::Ctrl('c')),
+                Item::key("&Paste Text", "Ctrl+V", Key::Ctrl('v')),
+            ];
+        }
         if index == 1 && self.naming().is_some() {
             return vec![
                 Item::key("&Restore Original", "Ctrl+Z", Key::Ctrl('z')),

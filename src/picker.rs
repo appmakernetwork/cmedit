@@ -41,7 +41,7 @@ pub struct Entry {
     pub choice: Choice,
 }
 
-#[derive(Default)]
+#[derive(Default, Debug)]
 pub struct Picker {
     pub field: Field,
     pub root: PathBuf,

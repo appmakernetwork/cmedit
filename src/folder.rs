@@ -2,9 +2,11 @@
 //! placements and keyboard paging. Navigation retains paths, never listings.
 pub mod details;
 pub mod git;
+mod label;
 pub mod location;
 pub mod naming;
 pub mod preview;
+pub mod search;
 use crate::{
     dialog::Rect,
     editor::Layout,
@@ -122,6 +124,8 @@ pub struct Entry {
     pub local: [i32; 5],
     pub thumb: Option<Arc<Image>>,
     pub attempted: bool,
+    /// Recursive filename hits have no stat data or direct-child badge.
+    pub search_hit: bool,
 }
 impl Entry {
     pub fn new(path: PathBuf, dir: bool, bytes: u64, mtime: u64) -> Self {
@@ -138,6 +142,7 @@ impl Entry {
             local: [0; 5],
             thumb: None,
             attempted: false,
+            search_hit: false,
         }
     }
     pub fn dir(&self) -> bool {
@@ -235,6 +240,7 @@ pub struct Folder {
     pub typed_generation: u64,
     pub matched: bool,
     pub location: Option<location::Location>,
+    pub search: Option<Box<search::Search>>,
     pub session: u64,
     pub look: Option<preview::Look>,
     pub naming: Option<naming::Naming>,
@@ -276,6 +282,7 @@ impl Folder {
             typed_generation: 0,
             matched: true,
             location: None,
+            search: None,
             session: 0,
             look: None,
             naming: None,
@@ -320,13 +327,31 @@ impl Folder {
         }
     }
     pub fn reveal(&mut self, path: &Path) {
-        self.selected = self
-            .entries
-            .iter()
-            .position(|t| t.path == path)
-            .unwrap_or_default()
+        let index = self.entries.iter().position(|t| t.path == path);
+        if let Some(s) = &mut self.search {
+            // File operations can reveal their result before a restarted
+            // recursive walk has reached its parent.
+            s.restore =
+                (index.is_none() && s.picker.walking && !s.picker.field.text.trim().is_empty())
+                    .then(|| path.to_owned());
+        }
+        self.selected = index.unwrap_or_default()
     }
     pub fn install(&mut self, dir: PathBuf, mut entries: Vec<Entry>, visit: Visit) {
+        let query = if self.dir == dir && visit == Visit::Refresh {
+            self.search.as_ref().map(|s| {
+                (
+                    s.picker.field.clone(),
+                    s.focused,
+                    self.active()
+                        .filter(|e| e.search_hit)
+                        .map(|e| e.path.clone()),
+                )
+            })
+        } else {
+            None
+        };
+        self.close_search();
         if self.dir != dir || visit != Visit::Refresh {
             self.end_name();
         }
@@ -413,6 +438,9 @@ impl Folder {
         self.typeahead.clear();
         self.drag = None;
         self.revision += 1;
+        if let Some((field, focus, restore)) = query {
+            self.resume_search(field, focus, restore)
+        }
     }
     fn marked_paths(&self) -> BTreeSet<PathBuf> {
         self.marks
@@ -430,6 +458,9 @@ impl Folder {
         }
     }
     pub fn sort(&mut self) {
+        if self.searching() {
+            return;
+        }
         self.look = None;
         let path = self.active_path();
         let marks = self.marked_paths();
@@ -477,6 +508,7 @@ impl Folder {
             .min(self.entries.len().div_ceil(g.cols).saturating_sub(g.rows));
     }
     pub fn type_name(&mut self, ch: char, g: Grid) {
+        self.cancel_reveal();
         if self.typeahead.chars().count() >= 64 {
             self.typeahead.remove(0);
         }
@@ -524,6 +556,7 @@ impl Folder {
         if i >= self.entries.len() {
             return;
         }
+        self.cancel_reveal();
         if shift {
             for j in self.selected.min(i)..=self.selected.max(i) {
                 self.mark(j, true);
@@ -539,7 +572,10 @@ impl Folder {
         self.selected = i
     }
     pub fn crumbs(&self, l: Layout) -> Vec<(usize, String, PathBuf)> {
-        let mut n = l.view.width.saturating_sub(25);
+        let mut n = l
+            .view
+            .width
+            .saturating_sub(14 + self.search_field(l).map_or(11, |r| r.w));
         let mut items = vec![];
         for path in self.dir.ancestors() {
             let home = self.home.as_deref() == Some(path);

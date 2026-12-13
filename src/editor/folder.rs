@@ -112,6 +112,13 @@ impl Editor {
         if action != Look {
             f.look = None;
         }
+        if matches!(action, New(_)) {
+            f.close_search();
+        }
+        if f.searching() && matches!(action, Sort(_) | Reverse | DirsFirst) {
+            self.status = "Search results are ranked by relevance".into();
+            return vec![];
+        }
         let path = f.active_path();
         let entry = f.active();
         let parent = entry.is_none_or(|e| e.kind == FileKind::Parent);
@@ -140,6 +147,17 @@ impl Editor {
             Refresh => return vec![Effect::Folder(dir, Visit::Refresh)],
             New(folder) => f.begin_name(Some(folder)),
             Rename if f.marks.len() > 1 => self.status = "Select a single item to rename".into(),
+            Rename if !parent && f.searching() => {
+                self.dialog = Some(
+                    Dialog::new(
+                        Kind::RenamePath(path.clone()),
+                        "Rename",
+                        "",
+                        &["Rename", "Cancel"],
+                    )
+                    .field("Name:", &name),
+                );
+            }
             Rename if !parent => f.begin_name(None),
             Rename => self.status = "Nothing selected to rename".into(),
             Delete if !clip.is_empty() => {
@@ -227,7 +245,10 @@ impl Editor {
                 }
                 return effects;
             }
-            Search => return self.start_picker(false, false),
+            Search => {
+                f.start_search();
+                self.status.clear()
+            }
             Location => {
                 self.start_location();
                 return vec![];
@@ -348,6 +369,11 @@ impl Editor {
             }
             Key::Ctrl('a') => {
                 f.mark_all();
+                return Some(vec![]);
+            }
+            Key::Esc if f.search.is_some() && f.marks.is_empty() && f.drag.is_none() => {
+                f.close_search();
+                self.status.clear();
                 return Some(vec![]);
             }
             Key::Esc => {
@@ -479,6 +505,16 @@ impl Editor {
         let Some(f) = self.docs[self.active].folder.as_mut() else {
             return vec![];
         };
+        let query = f.search_field(l).is_some_and(|r| r.contains(m.x, m.y));
+        if m.pressed
+            && !m.drag
+            && matches!(m.button, Button::Left | Button::Right)
+            && !query
+            && let Some(s) = &mut f.search
+        {
+            s.focused = false;
+            f.cancel_reveal();
+        }
         let hit = g.at(f.top, f.entries.len(), m.x, m.y);
         let crumb = if m.x < l.sidebar && m.y >= 2 {
             self.explorer
@@ -487,7 +523,7 @@ impl Editor {
                 .and_then(|tree| tree.rows.get(tree.top + m.y - 2))
                 .filter(|n| n.entry.dir)
                 .map(|n| n.entry.path.clone())
-        } else if m.y == 1 {
+        } else if m.y == 1 && !query {
             f.crumbs(l)
                 .into_iter()
                 .find(|(x, label, _)| (*x..*x + width::cells(label) + 2).contains(&m.x))
@@ -545,6 +581,10 @@ impl Editor {
                 }
             }
             Button::Left if g.details && m.y == 3 => {
+                if f.searching() {
+                    self.status = "Search results are ranked by relevance".into();
+                    return vec![];
+                }
                 if let Some((order, _)) = crate::folder::details::columns(l.left, l.view.width)
                     .into_iter()
                     .find(|(_, r)| r.contains(m.x, m.y))
@@ -553,14 +593,14 @@ impl Editor {
                 }
             }
             Button::Left if m.y == 1 => {
+                if query {
+                    return self.folder_action(Search);
+                }
                 if m.x < l.left + 4 {
                     return self.folder_action(Back);
                 }
                 if m.x < l.left + 8 {
                     return self.folder_action(Forward);
-                }
-                if m.x + 12 >= l.cols {
-                    return self.folder_action(Search);
                 }
                 if let Some(dir) = crumb {
                     if f.crumbs(l)
@@ -606,5 +646,53 @@ impl Editor {
             _ => {}
         }
         vec![]
+    }
+}
+
+impl Editor {
+    /// Text input in the header must never fall through to a file
+    /// clipboard operation, drag-and-drop or the type-ahead selector.
+    pub(super) fn folder_query(&mut self, key: &Key) -> Option<Vec<Effect>> {
+        let f = self.docs[self.active].folder.as_mut()?;
+        let searching = f.searching();
+        let s = f.search.as_mut()?;
+        match key {
+            Key::Esc | Key::Ctrl('f') => {
+                f.close_search();
+                self.status.clear();
+            }
+            Key::Ctrl('v') => return Some(vec![Effect::Paste]),
+            Key::Ctrl('c' | 'x') => {
+                self.clipboard = s.picker.field.text.clone();
+                if *key == Key::Ctrl('x') {
+                    f.edit_search(key)
+                }
+                return Some(vec![Effect::Copy]);
+            }
+            Key::Ctrl('a') => (),
+            Key::Enter if searching => return Some(self.folder_action(Action::Open)),
+            Key::Tab | Key::Nav(Nav::Down | Nav::PageDown, _) => {
+                s.focused = false;
+                self.ensure_visible();
+            }
+            Key::Backspace
+            | Key::Ctrl('u' | 'h')
+            | Key::Char(_)
+            | Key::Paste(_)
+            | Key::Truncated(_)
+            | Key::Nav(Nav::Left | Nav::Right | Nav::Home | Nav::End | Nav::Delete, _) => {
+                f.edit_search(key);
+                self.status.clear();
+                self.ensure_visible();
+            }
+            Key::Ctrl(_)
+            | Key::CtrlShift(_)
+            | Key::Alt(_)
+            | Key::CtrlTab
+            | Key::Function(..)
+            | Key::Mouse(_) => return None,
+            _ => (),
+        }
+        Some(vec![])
     }
 }

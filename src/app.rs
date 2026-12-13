@@ -28,6 +28,7 @@ mod store;
 mod terminal;
 mod transfer;
 mod vector;
+mod walk;
 use crate::{
     config::Config,
     editor::{Editor, Effect},
@@ -135,7 +136,7 @@ pub struct Jobs {
     git: git::Driver,
     highlight: highlight::Driver,
     follow: follow::Follow,
-    walk: crate::jobs::Worker<crate::workspace::Discovery>,
+    walk: walk::Walk,
     definitions: crate::jobs::Worker<Vec<crate::picker::Entry>>,
     search: crate::jobs::Worker<search::Event>,
     filter: crate::jobs::Worker<(crate::editor::Filter, Result<String, String>)>,
@@ -242,11 +243,9 @@ pub fn apply(e: &mut Editor, effects: Vec<Effect>, jobs: &mut Jobs) -> bool {
                     e.error("Session is no longer available".into())
                 }
             }
-            Effect::Walk(root) => jobs
-                .walk
-                .start(move |stop, tx| crate::workspace::collect(root, stop, tx)),
+            Effect::Walk(root) => jobs.walk.picker(root),
             Effect::CancelWalk => {
-                jobs.walk.cancel();
+                jobs.walk.cancel_picker();
                 jobs.definitions.cancel()
             }
             Effect::Definitions(name, root) => {
@@ -860,37 +859,7 @@ pub fn run_display(
                 repaint = true
             }
         }
-        if jobs.walk.running()
-            && e.picker
-                .as_ref()
-                .is_none_or(|p| !p.walking || p.definition.is_some())
-        {
-            jobs.walk.cancel();
-        }
-        if jobs.walk.running() {
-            for _ in 0..8 {
-                let Some(paths) = jobs.walk.receive() else {
-                    break;
-                };
-                if let Some(p) = e.picker.as_mut() {
-                    match paths {
-                        crate::workspace::Discovery::Files(paths) => p.add_files(paths),
-                        crate::workspace::Discovery::Done(capped) => {
-                            p.truncated |= capped;
-                            p.walking = false;
-                            p.finished = true;
-                        }
-                    }
-                    repaint = true;
-                }
-            }
-            if !jobs.walk.running()
-                && let Some(p) = e.picker.as_mut()
-            {
-                p.walking = false;
-                repaint = true;
-            }
-        }
+        repaint |= jobs.walk.tick(&mut e);
         if e.loading.is_none() {
             repaint |= jobs.lint.tick(&mut e);
         }

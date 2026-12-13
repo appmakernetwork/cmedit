@@ -139,6 +139,15 @@ impl Folder {
     }
     pub fn facts(&self, show_date: bool) -> String {
         let n = self.marks.len();
+        if self.searching() {
+            if n > 1 {
+                return format!("{n} selected · relevance");
+            }
+            return self.active().map_or_else(
+                || "No results".into(),
+                |e| format!("{} · relevance", e.label()),
+            );
+        }
         let d = self.marked_dirs;
         if n > 1 {
             if d == n {

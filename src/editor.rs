@@ -469,6 +469,19 @@ impl Editor {
         {
             return effects;
         }
+        if !self.explorer.focused
+            && self.explorer.modal.is_none()
+            && !self.panel.visible
+            && !self.terminal.focused
+            && self
+                .doc()
+                .folder
+                .as_ref()
+                .is_some_and(|f| f.search_focused())
+            && let Some(effects) = self.folder_query(&key)
+        {
+            return effects;
+        }
         if self.doc().folder.as_ref().is_some_and(|f| f.drop_pending)
             && !matches!(key,Key::Mouse(m) if !m.pressed || m.button==crate::input::Button::None)
         {

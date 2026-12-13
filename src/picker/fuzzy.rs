@@ -3,7 +3,7 @@
 //! matched scalar positions.
 use crate::characters::{is_upper, lower};
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub(super) struct Prepared {
     pub len: usize,
     base: usize,

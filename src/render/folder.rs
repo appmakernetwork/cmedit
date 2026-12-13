@@ -22,8 +22,34 @@ pub(super) fn draw(e: &Editor, l: Layout, s: &mut Screen, f: &Folder) {
             Style::Menu,
         )
     }
-    if w > 20 {
-        s.string(1, x + w - 11, " Search / ", Style::Input)
+    let mut query_cursor = None;
+    if let Some(r) = f.search_field(l) {
+        if let Some(search) = &f.search {
+            let field = &search.picker.field;
+            let prompt = if r.w > 14 { " Search " } else { "/ " };
+            let available = r.w.saturating_sub(prompt.len() + 1).max(1);
+            let (start, at) = width::input_window(&field.text, field.cursor, available);
+            let style = if search.focused {
+                Style::Input
+            } else {
+                Style::Panel
+            };
+            s.fill(r.y, r.x, r.w, ' ', style);
+            s.clip(r.y, r.x, r.w, prompt, style);
+            let left = r.x + prompt.len();
+            s.clip(
+                r.y,
+                left,
+                available,
+                &field.text[crate::buffer::byte_at(&field.text, start)..],
+                style,
+            );
+            if search.focused && !e.explorer.focused && left + at < l.cols {
+                query_cursor = Some((r.y, left + at))
+            }
+        } else {
+            s.string(1, r.x, " Search / ", Style::Input);
+        }
     }
     if l.view.height < 2 {
         return;
@@ -44,14 +70,46 @@ pub(super) fn draw(e: &Editor, l: Layout, s: &mut Screen, f: &Folder) {
             "↑"
         }
     );
+    if let Some(search) = &f.search {
+        let picker = &search.picker;
+        let scan = if picker.walking {
+            " · scanning…"
+        } else if picker.truncated {
+            " · partial scan"
+        } else {
+            ""
+        };
+        if f.searching() {
+            let path = f
+                .active()
+                .and_then(|file| file.path.strip_prefix(&f.dir).ok())
+                .map(|p| p.to_string_lossy())
+                .unwrap_or_default();
+            let suffix = if picker.total == 1 { "" } else { "es" };
+            counts = format!(" {} match{suffix} · relevance{scan}   {path}", picker.total);
+        } else {
+            counts = format!(" Search this folder and subfolders{scan}")
+        }
+    }
     if !f.typeahead.is_empty() {
         counts = format!(" {}", f.type_note())
     }
     s.clip(2, x, w, &counts, Style::ActiveNumber);
     let cols = if f.details { columns(x, w) } else { vec![] };
+    let folder_column = x + (w / 2).max(16).min(w);
     if f.details {
         s.fill(3, x, w, ' ', Style::Menu);
-        for (order, r) in &cols {
+        if f.searching() {
+            s.clip(3, x + 4, w.saturating_sub(4), "Name", Style::Hot);
+            s.clip(
+                3,
+                folder_column,
+                x + w - folder_column,
+                "Folder",
+                Style::Hot,
+            );
+        }
+        for (order, r) in cols.iter().filter(|_| !f.searching()) {
             let arrow = if *order != f.order {
                 ""
             } else if f.order.descending(f.reverse) {
@@ -120,7 +178,28 @@ pub(super) fn draw(e: &Editor, l: Layout, s: &mut Screen, f: &Folder) {
                 s.put(y, x, badge.letter(), super::tiles::badge_style(badge))
             }
         }
-        if g.details {
+        if g.details && file.search_hit {
+            let parent = file
+                .path
+                .parent()
+                .and_then(|dir| dir.strip_prefix(&f.dir).ok())
+                .map(|p| p.to_string_lossy())
+                .unwrap_or_default();
+            let name = if parent.is_empty() {
+                "."
+            } else {
+                parent.as_ref()
+            };
+            s.clip(
+                r.y,
+                x + 4,
+                folder_column.saturating_sub(x + 5),
+                &file.name,
+                style,
+            );
+            let room = x + w - folder_column;
+            s.clip(r.y, folder_column, room, width::suffix(name, room), style);
+        } else if g.details {
             for (field, col) in &cols {
                 let value = match field {
                     Order::Name => file.name.clone(),
@@ -136,12 +215,17 @@ pub(super) fn draw(e: &Editor, l: Layout, s: &mut Screen, f: &Folder) {
             || i >= f.top * g.cols + 128
             || g.icon(r).is_none()
         {
-            let name = width::take_cells(&file.name, r.w.saturating_sub(1));
-            let x = r.x + (r.w.saturating_sub(width::cells(name))) / 2;
-            s.string((r.y + r.h - 2).min(last - 1), x, name, style)
+            let room = r.w.saturating_sub(1);
+            for (j, name) in file.cell_labels(&f.dir, room).iter().enumerate() {
+                let y = (r.y + r.h - 2).min(last - 1) + j;
+                if y < last && !name.is_empty() {
+                    let x = r.x + (r.w.saturating_sub(width::cells(name))) / 2;
+                    s.clip(y, x, room, name, style);
+                }
+            }
         }
     }
-    s.cursor = None;
+    s.cursor = query_cursor;
     if let Some(field) = &f.naming
         && let Some(r) = f.name_rect(g)
         && r.x < s.cols

@@ -16,6 +16,7 @@ impl Editor {
         let Some(f) = self.docs[self.active].folder.as_mut() else {
             return;
         };
+        f.close_search();
         f.location = Some(Location::new(&f.dir, self.home.as_deref()));
         f.drop_pending = false;
         f.drag = None;

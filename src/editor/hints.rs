@@ -235,6 +235,16 @@ fn items(e: &Editor) -> Vec<Hint> {
                 quit(),
                 menu(),
             ]);
+        } else if f.search_focused() {
+            items.extend([
+                key("Enter", "Open", Enter),
+                key("Tab", "Results", Tab),
+                key("^C", "Copy", Ctrl('c')),
+                paste(),
+                key("Esc", "Close Search", Esc),
+                quit(),
+                menu(),
+            ]);
         } else if f.location.is_some() {
             items.extend([
                 key("Tab", "Complete", Tab),
@@ -247,8 +257,10 @@ fn items(e: &Editor) -> Vec<Hint> {
             items.extend([
                 key("Enter", "Open", Enter),
                 key("Space", "QuickLook", Char(' ')),
-                if f.marks.len() > 1 {
+                if !f.marks.is_empty() {
                     key("Esc", "Unmark", Esc)
+                } else if f.search.is_some() {
+                    key("Esc", "Close Search", Esc)
                 } else {
                     key("F2", "Rename", function(2))
                 },

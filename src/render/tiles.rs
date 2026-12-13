@@ -62,7 +62,7 @@ pub(super) fn label_rect(e: &Editor, rect: Rect) -> Option<Rect> {
     })
 }
 impl Tile {
-    fn label_image(self, name: &str, cw: usize, ch: usize) -> Image {
+    fn label_image(self, folder: &crate::folder::Folder, cw: usize, ch: usize) -> Image {
         use super::Style;
         use crate::picture::{Point, font::Font, paint::Canvas};
         let (w, h) = (self.rect.w * cw, self.rect.h * ch);
@@ -80,34 +80,20 @@ impl Tile {
         let size = (ch as f32 * 0.8).clamp(7., 36.);
         let color = [fg[0], fg[1], fg[2], 255];
         let mut canvas = Canvas::new(&mut image);
-        let mut text = name
-            .chars()
-            .filter(|c| !c.is_control())
-            .take(512)
-            .peekable();
-        for j in 0..2 {
+        let lines = folder.entries[self.index].label_lines(
+            &folder.dir,
+            w.saturating_sub(4) as f32,
+            |prev, c| font.advance(prev, c, size, true),
+        );
+        for (j, text) in lines.iter().enumerate() {
             let mut ink = vec![];
             let mut advance = 0.;
             let mut prev = None;
-            while let Some(&c) = text.peek() {
+            for c in text.chars() {
                 let (kern, width) = font.advance(prev, c, size, true);
-                if !ink.is_empty() && advance + kern + width + 4. > w as f32 {
-                    break;
-                }
-                text.next();
                 ink.push((advance + kern, c));
                 advance += width + kern;
                 prev = Some(c);
-            }
-            if j == 1 && text.peek().is_some() {
-                let dots = font.advance(None, '…', size, false).1;
-                while let Some((x, _)) = ink.pop() {
-                    if x + dots <= w as f32 {
-                        ink.push((x, '…'));
-                        advance = x + dots;
-                        break;
-                    }
-                }
             }
             let left = (w as f32 - advance) * 0.5;
             for (x, c) in ink {
@@ -119,9 +105,6 @@ impl Tile {
                     false,
                     color,
                 );
-            }
-            if text.peek().is_none() {
-                break;
             }
         }
         if self.cut {
@@ -138,7 +121,7 @@ impl Tile {
         let folder = e.doc().folder.as_ref().unwrap();
         if self.label {
             return self.label_image(
-                &folder.entries[self.index].name,
+                folder,
                 crate::platform::gui::CELL.0,
                 crate::platform::gui::CELL.1,
             );
@@ -343,7 +326,7 @@ impl Tiles {
             let id = t.image;
             let generated;
             let img = if t.label {
-                generated = t.label_image(&f.entries[t.index].name, cw, ch);
+                generated = t.label_image(f, cw, ch);
                 &generated
             } else if !f.details
                 && let Some(img) = f.entries[t.index].thumb.as_deref()

@@ -262,3 +262,134 @@ fn name_prefix_cycles_repeated_letters_and_owns_spaces_in_quick_look() {
     e.update(Key::Esc);
     assert!(e.doc().folder.as_ref().unwrap().look.is_none());
 }
+
+#[test]
+fn search_field_owns_clipboard_and_a_clear_query_restores_the_listing() {
+    use cmedit_rs::workspace::Discovery;
+    let mut e = Editor::new(30, 108, Config::default());
+    let dir = PathBuf::from("/home/editor/proj");
+    e.folder_ready(dir.clone(), entries(), Visit::Open);
+    let cut = dir.join("file2.txt");
+    e.explorer.clip = Some((cut.clone(), true));
+    e.explorer.files = vec![cut.clone()];
+    e.update(Key::Char('/'));
+    assert!(e.picker.is_none());
+    assert_eq!(e.update(Key::Ctrl('v')), vec![Effect::Paste]);
+    assert!(e.update(Key::Paste(">in\nner\r".into())).is_empty());
+    let f = e.doc_mut().folder.as_mut().unwrap();
+    assert!(f.searching() && f.search_focused());
+    assert_eq!(f.search.as_ref().unwrap().picker.field.text, "inner");
+    f.search_batch(Discovery::Files(vec![
+        dir.join("alpha/inner.txt"),
+        dir.join("file2.txt"),
+    ]));
+    f.search_batch(Discovery::Done(false));
+    assert_eq!(f.active_path(), dir.join("alpha/inner.txt"));
+    assert_eq!(e.update(Key::Ctrl('c')), vec![Effect::Copy]);
+    assert_eq!(e.clipboard, "inner");
+    assert_eq!(e.update(Key::Ctrl('x')), vec![Effect::Copy]);
+    let f = e.doc().folder.as_ref().unwrap();
+    assert!(f.search_focused() && !f.searching());
+    assert_eq!(f.entries.len(), 6);
+    assert_eq!(e.explorer.clip, Some((cut.clone(), true)));
+    assert_eq!(e.explorer.files, [cut]);
+    assert!(e.update(Key::Enter).is_empty());
+    e.update(Key::Esc);
+    assert!(e.doc().folder.as_ref().unwrap().search.is_none());
+}
+
+#[test]
+fn ranked_hits_keep_selected_paths_on_arrival_and_rename_in_their_own_parent() {
+    use cmedit_rs::{browser::Operation, input::Nav, workspace::Discovery};
+    let mut e = Editor::new(31, 97, Config::default());
+    let dir = PathBuf::from("/home/editor/proj");
+    e.folder_ready(dir.clone(), entries(), Visit::Open);
+    e.update(Key::Ctrl('f'));
+    e.update(Key::Paste("hit".into()));
+    let file = dir.join("nested/hit-long.py");
+    let f = e.doc_mut().folder.as_mut().unwrap();
+    f.search_batch(Discovery::Files(vec![file.clone(), dir.join("hit.py")]));
+    e.update(Key::Tab);
+    e.update(Key::Nav(Nav::Right, Default::default()));
+    let f = e.doc_mut().folder.as_mut().unwrap();
+    assert_eq!(f.active_path(), file);
+    f.search_batch(Discovery::Files(vec![dir.join("hit")]));
+    assert_eq!(f.active_path(), file);
+    assert_eq!(f.selected, 2);
+    f.search_batch(Discovery::Done(false));
+    e.update(Key::Ctrl('2'));
+    e.update(Key::Alt('s'));
+    assert_eq!(e.doc().folder.as_ref().unwrap().active_path(), file);
+    e.update(Key::Function(2, Default::default()));
+    assert_eq!(e.dialog.as_ref().unwrap().title, "Rename");
+    e.update(Key::Paste("new-name.py".into()));
+    assert_eq!(
+        e.update(Key::Enter),
+        vec![Effect::FileOp(Operation::Rename(
+            file,
+            dir.join("nested/new-name.py")
+        ))]
+    );
+    e.folder_ready(dir.clone(), entries(), Visit::Refresh);
+    let f = e.doc_mut().folder.as_mut().unwrap();
+    assert!(f.searching());
+    assert_eq!(f.search.as_ref().unwrap().picker.field.text, "hit");
+    f.search_batch(Discovery::Done(false));
+    assert!(f.entries.is_empty());
+    e.update(Key::Esc);
+    assert_eq!(e.doc().folder.as_ref().unwrap().entries.len(), 6);
+}
+
+#[test]
+fn parked_search_drops_candidates_before_switching_and_navigation_clears_it() {
+    use cmedit_rs::workspace::Discovery;
+    let mut e = Editor::new(31, 97, Config::default());
+    let dir = PathBuf::from("/home/editor/proj");
+    e.folder_ready(dir.clone(), entries(), Visit::Open);
+    e.update(Key::Char('/'));
+    e.update(Key::Char('z'));
+    let f = e.doc_mut().folder.as_mut().unwrap();
+    f.search_batch(Discovery::Files(
+        (0..1500).map(|i| dir.join(format!("z-{i}"))).collect(),
+    ));
+    assert_eq!(f.entries.len(), 256);
+    let generation = f.search.as_ref().unwrap().generation;
+    e.update(Key::Ctrl('n'));
+    assert_ne!(e.active, 0);
+    let s = e.docs[0].folder.as_ref().unwrap().search.as_ref().unwrap();
+    assert_ne!(s.generation, generation);
+    assert_eq!(s.picker.entries.len(), 0);
+    assert_eq!(s.picker.field.text, "z");
+    e.switch(0);
+    e.folder_ready(dir.join("alpha"), vec![], Visit::Push);
+    let f = e.doc().folder.as_ref().unwrap();
+    assert!(f.search.is_none());
+    assert_eq!(f.entries.len(), 1);
+}
+
+#[test]
+fn search_refresh_waits_for_renamed_path_until_the_user_moves() {
+    use cmedit_rs::workspace::Discovery;
+    let dir = PathBuf::from("/home/editor/proj");
+    let target = dir.join("deep/target-new.txt");
+    for navigate in [false, true] {
+        let mut f = Folder::new(dir.clone());
+        f.install(dir.clone(), entries(), Visit::Open);
+        f.start_search();
+        f.edit_search(&Key::Paste("target".into()));
+        f.search.as_mut().unwrap().focused = false;
+        f.install(dir.clone(), entries(), Visit::Refresh);
+        f.reveal(&target);
+        let user = dir.join("target-b.txt");
+        f.search_batch(Discovery::Files(vec![dir.join("target.txt"), user.clone()]));
+        if navigate {
+            f.select(1, false, false);
+        }
+        f.search_batch(Discovery::Files(vec![target.clone()]));
+        f.search_batch(Discovery::Done(false));
+        assert_eq!(
+            f.active_path(),
+            if navigate { user } else { target.clone() }
+        );
+    }
+}

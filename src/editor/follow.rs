@@ -75,6 +75,7 @@ impl Editor {
                 f.marks.is_empty()
                     && f.drag.is_none()
                     && f.location.is_none()
+                    && f.search.is_none()
                     && f.naming.is_none()
                     && f.look.is_none()
                     && !f.drop_pending

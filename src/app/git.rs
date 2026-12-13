@@ -47,7 +47,11 @@ impl Driver {
             }
             return false;
         };
-        let key = (e.doc().id, f.revision);
+        // Changes in search rank do not change the directory on disk.
+        let key = (
+            e.doc().id,
+            f.search.as_ref().map_or(f.revision, |s| s.generation),
+        );
         let mut changed = self.current != Some(key);
         if !changed && !self.running() && self.check.is_none_or(|t| Instant::now() >= t) {
             self.check = Some(Instant::now() + Duration::from_secs(1));

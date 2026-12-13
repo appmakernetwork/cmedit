@@ -219,8 +219,15 @@ view share a selection. Set `folder-view = off` to prefer the explorer.
 - Ctrl+1 selects the icon grid. Ctrl+2 selects the details list.
 - Alt+S cycles the sort order. Alt+Shift+S reverses it. Details headers
   also select a sort. Folders can be kept first in either direction.
-- Type a name to select it. Use / to search, Ctrl+L to enter a path,
-  Tab to complete it and F5 to refresh.
+- Type a name to select it. Use Ctrl+L to enter a path, Tab to complete
+  it and F5 to refresh.
+- Press / or Ctrl+F to search file paths in this folder and below.
+  The grid or list shows up to 256 hits in relevance order. Check the
+  parent folder to tell identically named files apart. The scan skips
+  hidden directories and common build trees, and stops at 50,000 files.
+- Ctrl+X, Ctrl+C and Ctrl+V act on text while the search field has focus.
+  Press Tab or Down to work with the files, Enter to open, or Esc to
+  return to the unfiltered listing. F2 renames a hit in its own folder.
 - Alt+Left and Alt+Right move through folder history.
 - Space opens Quick Look. Step with arrow keys or the wheel. PageUp
   and PageDown turn PDF pages. Enter opens the item. Esc closes the

@@ -65,7 +65,10 @@ pub struct Marks {
 }
 impl Marks {
     pub fn badge(&self, file: &Entry) -> Option<Badge> {
-        if file.kind == Kind::Parent || file.path.as_os_str().as_encoded_bytes().ends_with(&[0]) {
+        if file.search_hit
+            || file.kind == Kind::Parent
+            || file.path.as_os_str().as_encoded_bytes().ends_with(&[0])
+        {
             return None;
         }
         self.by_name

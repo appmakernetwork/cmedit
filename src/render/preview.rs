@@ -33,7 +33,7 @@ pub(super) fn draw(e: &Editor, l: Layout, s: &mut Screen, f: &Folder) {
     if !f.typeahead.is_empty() {
         parts.push(f.type_note())
     }
-    if !file.dir() {
+    if !file.dir() && !file.search_hit {
         parts.push(size(file.bytes))
     }
     if file.mtime > 0 {

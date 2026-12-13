@@ -12,6 +12,7 @@ impl Editor {
         if let Some(f) = self.doc_mut().folder.as_mut() {
             f.look = None;
             f.end_name();
+            f.park_search();
             f.pending_dir = None;
         }
     }

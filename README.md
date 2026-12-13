@@ -89,10 +89,15 @@ cancels a running transfer. Save All batches named writable text documents.
 
 **Folder view.** Open a directory in the native window or on a terminal
 with pixel graphics. Ctrl+1 shows the grid, Ctrl+2 shows details, Alt+S
-cycles the sort order and Alt+Shift+S reverses it. Use `/` to search, type
-a name to select it, or press Ctrl+L and Tab to complete a path. Alt+Left
-and Alt+Right navigate history. F5 refreshes the listing.
+cycles the sort order and Alt+Shift+S reverses it. Type a name to select
+it or press Ctrl+L and Tab to complete a path. Alt+Left and Alt+Right
+navigate history. F5 refreshes the listing.
 
+- **`/` or Ctrl+F** searches relative paths in the current folder and its
+  subfolders. The best 256 hits stay in the grid or details list, in
+  relevance order. Tab or Down moves to the hits. Enter opens one and Esc
+  returns to the listing. While typing, clipboard shortcuts edit the query.
+  This uses the same scan limits and skipped directories as Ctrl+P.
 - **Space** opens Quick Look. Step between entries with the arrows or wheel.
   PgUp and PgDn turn PDF pages. Enter opens the file. Escape closes the
   preview and leaves existing marks in place.
