@@ -53,6 +53,20 @@ impl Editor {
         self.status = photo_status(&doc);
         self.docs[self.active] = doc;
     }
+    pub(super) fn open_manual(&mut self) {
+        if let Some(i) = self.docs.iter().position(|d| d.manual) {
+            self.switch(i);
+        } else {
+            let (buffer, _) =
+                crate::buffer::Buffer::from_file(include_str!("../../docs/manual.md"));
+            let mut doc = Document::new(buffer, Default::default());
+            doc.label = Some("Manual.md".into());
+            doc.manual = true;
+            doc.readonly = true;
+            self.install(doc, false);
+        }
+        self.status = "Manual — Ctrl+F searches it, Ctrl+W closes it".into();
+    }
     pub fn loaded(&mut self, doc: Document) {
         self.install(doc, true)
     }
@@ -178,14 +192,16 @@ impl Editor {
             .path
             .as_deref()
             .and_then(|p| p.to_str())
-            .unwrap_or("");
+            .unwrap_or(if self.doc().manual { "Manual.md" } else { "" });
         self.dialog = Some(
             Dialog::new(Kind::SaveAs, "Save As", "", &["Save", "Cancel"]).field("Path:", value),
         );
         vec![]
     }
     fn save_to(&mut self, path: PathBuf, stamp: Option<Stamp>) -> Vec<Effect> {
-        self.docs[self.active].fixup(&self.config);
+        if !self.doc().readonly {
+            self.docs[self.active].fixup(&self.config);
+        }
         vec![Effect::Save(path, stamp)]
     }
     pub fn conflict(&mut self, path: PathBuf, stamp: Option<Stamp>) {
@@ -211,6 +227,10 @@ impl Editor {
         {
             view.invalidate(doc.revision);
             view.compressed = false;
+        }
+        if doc.manual {
+            doc.manual = false;
+            doc.label = None;
         }
         doc.path = Some(path);
         if !doc.is_svg() {
@@ -315,6 +335,9 @@ impl Editor {
             return vec![];
         }
         let d = self.dialog.as_mut().unwrap();
+        if d.page_help(self.rows, self.cols, &key) {
+            return vec![];
+        }
         match d.update(&key) {
             Result::Stay => {
                 if d.kind == Kind::PictureResize {
@@ -470,6 +493,7 @@ impl Editor {
             Kind::DeletePath(p) => {
                 return vec![Effect::FileOp(crate::browser::Operation::Delete(p))];
             }
+            Kind::Help(_) => self.open_manual(),
             Kind::Theme => {
                 if let Some(theme) = crate::dialog::THEME_CHOICES.get(button) {
                     self.config.theme = (*theme).into();

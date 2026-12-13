@@ -44,6 +44,13 @@ the menu. Menus and the command palette offer alternatives when the terminal
 intercepts a shortcut. Some modified keys require an extended keyboard
 protocol.
 
+**F1** opens a keyboard reference. Press **Tab**, then **Enter** to read
+the [built-in manual](docs/manual.md), also available under **Help → Manual**.
+Use **Ctrl+F** to search it and **Ctrl+W** to close it. The manual opens as
+a read-only Markdown tab. **Ctrl+Shift+S** creates an editable copy.
+**View → Theme** previews colours as you move between buttons. Escape
+restores the original theme. Use Settings to keep a default.
+
 | Task | Keys |
 | --- | --- |
 | New, open, save as, close | Ctrl+N, Ctrl+O, Ctrl+Shift+S, Ctrl+W |
@@ -211,6 +218,14 @@ Bash, Zsh and fish integration tracks command boundaries and exit status.
 For a recognised command, Rerun on Save can repeat it after writing a file.
 Enable this only for a command you intend to repeat.
 
+Change the shell, focus key, panel height, scrollback and notification
+delay in Settings. Applications running inside the terminal can display
+inline Kitty or sixel graphics on a compatible terminal. The editor
+decodes these into bounded images and owns the outer placements. Requests
+from the child to read files or shared memory are rejected. Menus and
+unsupported displays use a coloured cell fallback. The native window
+does not currently advertise graphics to programs inside the panel.
+
 Inside the panel the following commands talk to the enclosing editor via a
 private socket. Its child environment also sets `EDITOR` and `VISUAL` to
 `cmedit --wait`. Use `--nested` to start another editor instead.
@@ -309,7 +324,11 @@ checks. Set `REFERENCE=/path/to/cmedit` to change its location. Use
 compares all Unicode scalars and replays cursor, clipping and wrapping cases.
 Run `make pty-terminal`, `make pty-folders`, `make pty-transfer`,
 `make pty-picture` and `make pty-strips` to exercise each interactive area
-separately. `make pty-svg pty-pdf pty-docx`
+separately. The terminal suite includes nested picture placement and
+fallback. `make pty` also checks narrow dialogs, theme preview, searching
+the manual and saving a byte-identical Markdown copy. These tests use
+simulated terminal replies on a real PTY. Physical terminal checks are
+still needed. `make pty-svg pty-pdf pty-docx`
 runs the document scenarios. `make pty-jpeg` drives the large-photo viewer,
 including a complete JPEG to PNG round trip. `make png-parity`, `make jpeg-parity`
 and `make jxl-parity` compare decoded pixels. See [image checks](docs/parity/images.md)

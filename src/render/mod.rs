@@ -3,6 +3,7 @@ mod folder;
 mod folder_menu;
 mod graphics;
 pub mod gui;
+mod help;
 mod highlight;
 mod image;
 mod pager;
@@ -211,7 +212,7 @@ fn popups(e: &Editor, s: &mut Screen) {
         draw_picker(s, p)
     }
     if let Some(d) = &e.dialog {
-        dialog(s, d)
+        dialog(e, s, d)
     }
     if let Some(st) = &e.settings {
         settings::draw(s, st, e.issues.tools)
@@ -243,7 +244,7 @@ fn draw_text(e: &Editor, l: Layout, s: &mut Screen, cache: &mut Highlight) {
     let brackets = d.buffer.brackets(d.cursor);
     let cursor_row = d.row_at(d.cursor, v);
     cache.begin(
-        crate::syntax::Lang::path(d.path.as_deref()),
+        crate::syntax::Lang::path(d.syntax_path()),
         &d.buffer,
         row.line,
         v.height,
@@ -531,7 +532,7 @@ fn chrome(e: &Editor, l: Layout, s: &mut Screen) {
     }
 }
 
-fn dialog(s: &mut Screen, d: &Dialog) {
+fn dialog(e: &Editor, s: &mut Screen, d: &Dialog) {
     let r = d.rect(s.rows, s.cols);
     s.panel(r, &d.title);
     s.cursor = None;
@@ -542,6 +543,9 @@ fn dialog(s: &mut Screen, d: &Dialog) {
     let mut y = r.y + 1;
     let x = r.x + 2;
     let w = r.w - 4;
+    if let crate::dialog::Kind::Help(top) = d.kind {
+        help::draw(s, r, d.card(r, top), &e.config.terminal_key.label(false));
+    }
     for msg in d.message.lines() {
         s.clip(y, x, w, msg, Style::Panel);
         y += 1;

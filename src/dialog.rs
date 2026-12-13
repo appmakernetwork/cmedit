@@ -1,4 +1,5 @@
 //! Reusable text fields and keyboard focus for dialogs.
+pub(crate) mod help;
 use crate::{
     buffer::byte_at,
     document::Stamp,
@@ -39,6 +40,7 @@ pub enum Kind {
     Overwrite(PathBuf, Option<Stamp>),
     Message,
     Theme,
+    Help(usize),
     Recovery,
     Changed,
 }
@@ -312,6 +314,9 @@ impl Rect {
 }
 impl Dialog {
     pub fn rect(&self, rows: usize, cols: usize) -> Rect {
+        if matches!(self.kind, Kind::Help(_)) {
+            return self.help_rect(rows, cols);
+        }
         let label = self
             .fields
             .iter()

@@ -43,7 +43,7 @@ impl Editor {
             scroll: d.scroll_px,
             pan: d.left,
             options: Options {
-                markdown: markdown::markdown(d.path.as_deref()),
+                markdown: markdown::markdown(d.syntax_path()),
                 code: false,
                 hide: self.config.prose_preview,
                 wrap: l.view.wrap,

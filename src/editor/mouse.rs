@@ -25,12 +25,22 @@ fn track_target(track: usize, total: usize, rel: usize) -> usize {
 
 impl Editor {
     pub(super) fn dialog_mouse(&mut self, m: Mouse) -> Vec<Effect> {
-        if !m.pressed || m.drag || m.button != Button::Left {
+        let d = self.dialog.as_mut().unwrap();
+        if !m.pressed
+            || m.drag
+            || d.page_help(self.rows, self.cols, &Key::Mouse(m))
+            || m.button != Button::Left
+        {
             return vec![];
         }
-        let d = self.dialog.as_mut().unwrap();
         let r = d.rect(self.rows, self.cols);
-        if !r.contains(m.x, m.y) || r.h < 3 || r.w < 5 {
+        if !r.contains(m.x, m.y) {
+            if d.buttons.len() == 1 || matches!(d.kind, crate::dialog::Kind::Help(_)) {
+                return self.dialog_key(Key::Esc);
+            }
+            return vec![];
+        }
+        if r.h < 3 || r.w < 5 {
             return vec![];
         }
         if let Some(i) = d

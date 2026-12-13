@@ -132,6 +132,8 @@ pub struct Document {
     pub from_snapshot: bool,
     pub path: Option<PathBuf>,
     pub label: Option<String>,
+    // A virtual document never uses a filesystem path for its identity.
+    pub(crate) manual: bool,
     pub stamp: Option<Stamp>,
     pub buffer: Buffer,
     pub folder: Option<Box<crate::folder::Folder>>,
@@ -184,6 +186,7 @@ impl Document {
             from_snapshot: false,
             path: None,
             label: None,
+            manual: false,
             stamp: None,
             saved: buffer.clone(),
             folder: None,
@@ -213,6 +216,11 @@ impl Document {
             bookmarks: BTreeSet::new(),
             revision: 0,
         }
+    }
+    pub(crate) fn syntax_path(&self) -> Option<&std::path::Path> {
+        self.path
+            .as_deref()
+            .or_else(|| self.manual.then(|| std::path::Path::new("Manual.md")))
     }
     pub fn name(&self) -> String {
         self.path.as_ref().and_then(|p| p.file_name()).map_or_else(

@@ -15,7 +15,7 @@ pub struct Completion {
 
 impl Document {
     pub fn toggle_comment(&mut self) -> bool {
-        let lang = Lang::path(self.path.as_deref());
+        let lang = Lang::path(self.syntax_path());
         let (a, b) = self.line_span();
         if let Some(prefix) = lang.line_comment() {
             let mut min_indent = usize::MAX;

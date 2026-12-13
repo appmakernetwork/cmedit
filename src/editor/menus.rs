@@ -6,22 +6,6 @@ use crate::{
     menu::{self, Action, Item, Menu},
 };
 
-const HELP: &str = "Ctrl+N   New document       Ctrl+O    Open file
-Ctrl+S   Save               Ctrl+Q    Quit
-Ctrl+W   Close              Alt+,/.   Switch document
-Ctrl+Z   Undo               Ctrl+Y    Redo
-Ctrl+X   Cut                Ctrl+C/V  Copy / Paste
-Ctrl+A   Select all         Shift+↔   Select text
-Ctrl+F   Find               Ctrl+R    Replace
-F3       Find next          Shift+F3  Find previous
-Ctrl+G   Go to line         Ctrl+]    Match bracket
-Ctrl+D   Duplicate line     Alt+J     Join lines
-Alt+↑/↓  Move lines         Alt+L     Line numbers
-Alt+Z    Wrap               F2        Toggle bookmark
-F12      Go to Definition   Alt+←/→   Jump back/forward
-Ctrl+,   Settings           Ctrl+P    Quick open
-Ctrl+`   Terminal           Ctrl+Shift+`  New terminal\nF10      Menu bar           Esc       Cancel";
-
 impl Editor {
     pub fn menu_items(&self, index: usize) -> Vec<Item> {
         if index == 1 && self.naming().is_some() {
@@ -348,10 +332,10 @@ impl Editor {
                 || !matches!(
                     i.action,
                     Action::Key(
-                        Key::Ctrl('x' | 'v' | 's' | 'z' | 'y' | 'd' | 'r')
+                        Key::Ctrl('x' | 'v' | 's' | 'z' | 'y' | 'd' | 'r' | '/' | ' ')
                             | Key::CtrlShift('k')
                             | Key::Alt('j')
-                            | Key::Nav(_, _)
+                            | Key::Nav(Nav::Delete | Nav::Up | Nav::Down, _)
                     ) | Action::Eol
                         | Action::Bom
                 )
@@ -551,6 +535,7 @@ impl Editor {
             Action::Theme => {
                 self.dialog = Some(Dialog::theme(&self.config.theme));
             }
+            Action::Manual => self.open_manual(),
             Action::About => {
                 self.dialog = Some(Dialog::new(
                     Kind::Message,
@@ -659,14 +644,7 @@ impl Editor {
 
     pub(super) fn menu_shortcuts(&mut self, key: &Key) -> bool {
         match key {
-            Key::Function(1, _) => {
-                self.dialog = Some(Dialog::new(
-                    Kind::Message,
-                    "Keyboard Help",
-                    &HELP.replacen("Ctrl+`", &self.config.terminal_key.label(false), 1),
-                    &["Close"],
-                ))
-            }
+            Key::Function(1, _) => self.dialog = Some(Dialog::help()),
             Key::Function(10, m) if m.shift && self.doc().selection().is_some() => self.text_menu(
                 self.layout().left + self.doc().desired,
                 self.layout().top + self.doc().cursor.line.saturating_sub(self.doc().top.line),

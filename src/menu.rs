@@ -28,6 +28,7 @@ pub enum Action {
     Eol,
     Bom,
     Theme,
+    Manual,
     About,
     Switch(usize),
     Restore(std::path::PathBuf),
@@ -173,6 +174,7 @@ pub fn base_items(index: usize) -> Vec<Item> {
         _ => vec![
             k("&Command Palette…", "Ctrl+Shift+P", CtrlShift('p')),
             k("&Keyboard Help", "F1", Function(1, normal)),
+            a("&Manual", "", Manual),
             a("&About CMeDit", "", About),
         ],
     }

@@ -618,6 +618,7 @@ impl Editor {
         let mut follow = true;
         self.status.clear();
         match key {
+            Key::Ctrl('r') if doc.readonly => self.status = "File is read-only".into(),
             Key::Ctrl('f' | 'r') => {
                 self.open_find(key == Key::Ctrl('r'));
                 return effects;

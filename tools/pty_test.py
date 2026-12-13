@@ -518,6 +518,31 @@ else:
         self.exit()
         self.assertEqual(self.file.read_bytes(),"a界\tbcd\r\nsecond".encode())
 
+    def test_keyboard_card_and_manual_document(self):
+        self.file.write_text("original document\n")
+        self.s = s = Session(str(self.home), [str(self.file)], 20, 64)
+        self.addCleanup(s.close)
+        self.expect("original document")
+        self.send(b"\x1bOP", "Keyboard Help")
+        self.expect("Ctrl+Space")
+        self.send(END, "Next / previous file")
+        lines = s.screen.text().splitlines()
+        row = next(i for i, text in enumerate(lines) if "Manual" in text)
+        self.send(click(lines[row].index("Manual"), row), "The CMeDit Manual")
+        self.send(b"bad" + SAVE, "read-only")
+        self.send(b"\x06terminal-key =\r", "terminal-key =")
+        self.send(b"\x1b1", "original document")
+        self.send(b"\x1bhm", "terminal-key =")
+        self.send(b"\x1b[115;6u", "Save As")
+        self.expect("Manual.md")
+        target = self.home / "guide.md"
+        self.send(b"guide.md\r", "[2/2] guide.md")
+        self.assertEqual(target.read_bytes(), (Path(__file__).resolve().parents[1] / "docs/manual.md").read_bytes())
+        self.send(b"\x1bOP\t\r", "The CMeDit Manual")
+        self.send(b"\x17\x17", "original document")
+        self.exit()
+        self.assertEqual(self.file.read_text(), "original document\n")
+
     def test_menu_shortcuts_and_bookmarks(self):
         self.file.write_text("one\ntwo\nthree")
         self.start(self.file)

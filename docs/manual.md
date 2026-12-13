@@ -1,0 +1,467 @@
+# The CMeDit Manual
+
+This guide is built into CMeDit Rust. Read it like any other document.
+Use Ctrl+F to search for a key, a file format or the name of a setting.
+F3 finds the next match. Shift+F3 goes back. Ctrl+W closes the manual.
+
+The manual is read-only. Ctrl+Shift+S saves an ordinary Markdown copy.
+Opening Help → Manual again returns to the same page while it is open.
+
+## The basics
+
+Type where you want text to appear. CMeDit is modeless. The arrow
+keys move the cursor and Shift extends a selection. Click to move,
+drag to select and double-click to select a word. Esc clears a selection.
+
+F10 puts the keyboard in the menu bar. Use Left and Right to change
+menus, Down to open one and Enter to choose. Esc returns to your work.
+Alt plus the marked letter opens a menu directly. For example, Alt+F
+opens File. An item can be absent when the current view cannot use it.
+
+F1 opens the keyboard reference. Close is selected first. Press Tab,
+then Enter, to open this guide. On smaller screens use Page Up, Page Down
+or the mouse wheel to scroll the card. Ctrl+Shift+P opens the command palette.
+You can also use Ctrl+P and type `>`. Start typing a command name to
+narrow the list. This helps if your desktop intercepts a shortcut.
+
+The last two rows show the document, messages, position and key hints.
+A dot by a file means it has unsaved changes. Numbers in the position
+readout start at 1. A tab or a wide character can occupy several cells.
+
+## Working with files
+
+- Ctrl+N creates an untitled document.
+- Ctrl+O opens the file browser. Type a name to find it. Use Ctrl+L
+  to enter a path, and a period to show or hide dot files.
+- Ctrl+P finds a file by name. The list includes open files, recent
+  paths and names found while walking the current workspace.
+- Ctrl+S saves the current file. Ctrl+Shift+S lets you choose a path.
+- File → Save All writes eligible changed files with names.
+- Ctrl+W closes a document. Ctrl+Q quits the editor. Both check for
+  unsaved work and let you cancel.
+- Ctrl+Tab opens the document switcher. Alt+1 through Alt+9 pick a tab.
+  Alt+. moves forward and Alt+, moves back. Ctrl+PageDown and
+  Ctrl+PageUp also move between files. Alt+0 returns to the last one.
+
+Open a path a second time to return to its existing document. A path
+that does not yet exist becomes a new file when you save it. For example,
+
+```sh
+cmedit-rs +20 notes.txt
+cmedit-rs README.md src/main.rs
+cmedit-rs --readonly report.txt
+cmedit-rs .
+```
+
+Text files use UTF-8. A byte order mark (BOM), the line ending style and
+the presence of a final newline are tracked separately from the text.
+A new document normally gets a final newline. Existing files can keep
+their missing final newline. Mixed line endings can be normalised on save.
+The View menu lets you change the line endings and the UTF-8 BOM.
+
+If another program changes a file, check the status line. Clean files
+can reload automatically. File → Revert reads a file again. If a save
+would overwrite a changed or existing file, check the name and choose
+carefully. Use Save As to keep both versions.
+
+## Crash recovery and sessions
+
+The Rust port keeps its own settings and session data. On Linux it uses
+`$XDG_CONFIG_HOME/cmedit-rs` and `$XDG_CACHE_HOME/cmedit-rs`. With the
+usual defaults these are under `~/.config` and `~/.cache`.
+
+A journal stores text drafts as you work. After an unexpected exit you
+may be offered unsaved text on startup. Check the file on disk before
+saving recovered work, especially if it has been edited elsewhere.
+The first checkpoint takes about two seconds. A crash can lose recent
+edits. Image edits have no text journal. Export them as you go.
+
+Use `cmedit-rs --restore` to reopen the previous workspace. You can
+also enable `restore-session` to restore when starting without paths.
+A clean exit can keep snapshots of eligible text files. When a file
+has changed since the last session, you can choose the latest version
+or the snapshot as you left it. Restoring a snapshot leaves the file on
+disk alone until you save.
+
+Journals and snapshots can contain file contents. Disable these writes
+with `journal = off` or `--no-journal` when appropriate. Recent paths,
+search history and reading positions can still be stored.
+
+## Editing
+
+The basic commands work on selections. With no selection, Copy takes the
+current line. Cut also works on a whole line. On the last line of a
+multiline document, a whole-line cut copies it and moves to the beginning
+without removing it. Use Ctrl+Shift+K to delete that line.
+
+    Ctrl+Z           Undo
+    Ctrl+Y           Redo
+    Ctrl+X           Cut
+    Ctrl+C           Copy
+    Ctrl+V           Paste
+    Ctrl+A           Select all
+    Ctrl+D           Duplicate line or selected lines
+    Ctrl+Shift+K     Delete line or selected lines
+    Alt+Up/Down      Move lines
+    Alt+J            Join lines
+    Ctrl+/           Toggle a comment where supported
+    Ctrl+Space       Complete a word
+    Insert           Switch insert and overwrite
+
+Use Home and End for the current line, Ctrl+Home and Ctrl+End for the
+document, and Ctrl+Left or Ctrl+Right for words. Use Shift with movement
+keys to extend the selection. Tab inserts indentation according to your
+settings. Select multiple lines to indent together. Shift+Tab unindents.
+
+CMeDit keeps an internal clipboard. It can also use available desktop
+helpers. Copying can fall back to the terminal's OSC 52 on supported
+terminals. Pasting never asks a remote terminal to reveal its clipboard.
+Use your terminal's own paste shortcut when working over SSH.
+
+Edit → Filter Selection Through Command runs a shell command with the
+selected text as input. If there is no selection it uses the document.
+Successful UTF-8 output becomes one undo step. A failed command or an
+edit made while the command ran leaves your current text in place.
+Only run commands you trust.
+
+## Find and replace
+
+Ctrl+F finds text. Ctrl+R opens Replace. The in-file search is literal.
+Paste a multiline search term or replacement to work across lines.
+Tab moves between fields, checkboxes and buttons. Space toggles a
+focused checkbox. You can choose case-sensitive and whole-word matches.
+
+Use Up and Down at the ends of a search field to recall earlier terms.
+F3 repeats the last search and Shift+F3 goes in reverse. In a read-only
+document you can find and copy text without changing it.
+
+## Find and replace in files
+
+Press F4 or Ctrl+Shift+F to search the workspace. F6 or Ctrl+Shift+H
+opens the replacement panel. Use Tab to move between fields. Enter
+starts a search or opens the selected match. F7 returns to results.
+F11 visits the next result. Shift+F11 goes to the previous one.
+
+    Alt+C            Match case
+    Alt+W            Match whole words
+    Alt+X            Use regular expressions
+    Alt+R            Stage replacements in the replacement panel
+
+The scan works line by line. File patterns restrict where it looks.
+The search can use current unsaved text for files open in the editor.
+It skips binary files, large files on disk and selected directories such
+as build output. It has limits on traversal, matches and staged files.
+Check the result counts and warnings before assuming a search is complete.
+
+A workspace replacement prepares edits in buffers. Review the changed
+documents and save when satisfied. If a file changed during the search,
+search again before trying the replacement.
+
+## Navigation and diagnostics
+
+Ctrl+G takes a line number. Ctrl+] moves to a matching bracket where
+available. Alt+Left and Alt+Right move through navigation history.
+F2 toggles a bookmark in a text document. Shift+F2 and Ctrl+F2 move
+between bookmarks. In a reader, a bookmark records a reading position.
+
+Press F12 on an identifier or Ctrl+click it to look for its declaration.
+Supported languages include Python, JavaScript, TypeScript, SQL, Haskell,
+shell, Ruby, Go, PHP and Rust. Declaration matching is heuristic.
+Ctrl+click a web address to open it with the desktop browser.
+
+F8 moves to the next diagnostic. Shift+F8 moves back. The editor can run
+Ruff, Flake8, ESLint, Stylelint, Pyright and ShellCheck when installed.
+Pyright is opt-in and runs on save. Configure the individual tools in
+Settings. `lint = off` disables external checking. Project configuration
+and plugins can affect installed tools. Enable `lint-local` only for
+workspaces you trust.
+
+## The file explorer
+
+Ctrl+B opens or focuses the explorer. Open a directory as a workspace
+with File → Open Folder or from the command line. Use the arrows to
+walk the tree and Enter to open an item. F2 renames, Insert creates and
+Delete asks for confirmation. Directories must be empty to delete them.
+The context menu lists the actions available for the current item.
+
+## The folder view
+
+On a graphical terminal or in the native window, opening a directory
+can also display its contents as a document. The explorer and the folder
+view share a selection. Set `folder-view = off` to prefer the explorer.
+
+- Ctrl+1 selects the icon grid. Ctrl+2 selects the details list.
+- Alt+S cycles the sort order. Alt+Shift+S reverses it. Details headers
+  also select a sort. Folders can be kept first in either direction.
+- Type a name to select it. Use / to search, Ctrl+L to enter a path,
+  Tab to complete it and F5 to refresh.
+- Alt+Left and Alt+Right move through folder history.
+- Space opens Quick Look. Step with arrow keys or the wheel. PageUp
+  and PageDown turn PDF pages. Enter opens the item. Esc closes the
+  preview and keeps existing marks.
+- F2 selects a file's stem for renaming. Insert begins a new file.
+  Ctrl+Shift+N can create a directory. Enter or Tab commits a name.
+  Esc cancels. An occupied name leaves the field open.
+- Ctrl+click marks multiple entries. Ctrl+X, Ctrl+C and Ctrl+V move
+  or copy them. Check the collision choices before continuing. Esc
+  cancels an active transfer.
+
+Git badges show modified, staged, untracked and conflicted entries.
+Ignored files are dimmed. Set `folder-git = off` to disable status
+checks. `folder-font = terminal` uses terminal labels and menus.
+
+Right-click a directory to start a shell there. View → Follow Terminal
+Folder follows local shell directory reports for the current session.
+Use `folder-follow-terminal = on` to enable it on later starts.
+
+With a compatible Kitty terminal you may see Download to This Computer
+and Upload Here. These transfer files through the terminal, including
+over SSH. Review the destination and the permission prompt. Moving or
+copying within the editor's filesystem is a separate operation.
+
+## Views and themes
+
+Alt+Z toggles word wrap. Alt+L toggles line numbers. Use View to show
+whitespace markers or to choose a theme. The theme picker previews each
+choice. Enter applies it for this session. Esc or Cancel restores the
+previous theme. Save the theme in Settings to keep it on the next start.
+
+Auto follows the terminal background when the terminal reports it.
+Dark Terminal and Light Terminal use the terminal's own background.
+Cherry Blossom, Flashbang, Midnight and Graphite paint their own colours.
+
+View → Full Graphics Mode draws graphical text on supported Kitty
+terminals. Ctrl+= enlarges text, Ctrl+- reduces it and Ctrl+0 resets it.
+Unsupported rows fall back to cells. The built-in fonts work offline.
+Select a family with `--text-font "Family Name"`.
+
+Prose View uses measured proportional text in a native window or in
+graphical text mode. Markdown preview hides formatting delimiters away
+from the cursor line. Move onto the line to edit the original syntax.
+Set `prose-live-preview = off` to keep delimiters visible. Very long
+lines or unsupported characters can cause a fallback to ordinary text.
+
+## CSV tables
+
+CSV and TSV files can open as a grid. Alt+T switches between the table
+and its source. Quoted separators, doubled quotes, ragged records and
+embedded line breaks are supported. A record can span several lines.
+
+    Arrow keys       Move one cell
+    Shift+arrows     Select a rectangle
+    Tab, Shift+Tab   Move forward or back
+    Enter, F2        Edit an existing field
+    Type             Replace a field
+    Esc              Cancel a cell edit
+    Delete           Clear the selected cells
+    Alt+Up/Down      Insert a row above or below
+    Ctrl+Delete      Delete a row
+    Alt+Shift+Left   Insert a column on the left
+    Alt+Shift+Right  Insert a column on the right
+    Alt+Backspace    Delete a column
+    Alt+S            Sort by the current column
+
+Use View → Freeze Header Row to keep the first row visible. Drag column
+boundaries to change the width. Copy a rectangle to move several fields
+at once. Inspect the source with Alt+T if the file uses unusual quoting.
+Committing a field updates the source. Use Ctrl+Z to undo a change.
+
+## Reading documents
+
+A formatted view is read-only. Ctrl+Shift+S can export its text or a
+sheet as a new file. Check the proposed name and extension. Use Ctrl+F
+to find text where supported. Use [ and ] to step between pages, chapters
+or sheets and Ctrl+G to jump to a number.
+
+### Large text files
+
+An input over 100 MiB normally opens in a read-only paged viewer.
+It reads a window of lines around your position. Space and ] page down,
+[ pages up. Ctrl+Home and Ctrl+End go to the beginning and end.
+Very long lines and copying are limited. Use a smaller working copy
+for editing and full-text search.
+
+### RTF documents
+
+Alt+T switches between the formatted reader and editable markup.
+Save changes to the markup before returning to the formatted reader.
+
+### Reading PDFs and Word documents
+
+Alt+T switches between laid-out pages and reflowed text. With automatic
+view selection, a pixel display can show pages. Word documents can open
+in reflow when scripts or layout require it. Word pagination can continue
+in the background. A request for a later page can wait for layout.
+
+Press W in page view to alternate between a single fitted page and a
+continuous column fitted to the width. Use + and - to zoom, 0 to reset,
+or drag a rectangle around a detail. Press S to switch to text selection.
+Drag to select, then Ctrl+C to copy. Ctrl+F searches the reading view.
+Extracted reading order and page layout can differ from the original.
+
+### Archives, workbooks and e-books
+
+ZIP archives have a bounded member listing. Office and EPUB files can
+be read as formatted text, chapters or worksheets. Where available,
+Alt+T shows the archive listing. Word documents use View → Archive
+Contents for the listing because Alt+T switches their reading view.
+
+## Viewing images
+
+PNG, JPEG, JPEG XL, WebP, GIF, BMP and Netpbm are supported. Use 0 to fit,
+W to fit width and 1 for actual size. Use + and - to zoom, arrows to pan
+and A to change display modes. Kitty and sixel graphics require terminal
+support. Colour half-blocks and ASCII work on a cell display.
+
+A large JPEG can open with a smaller preview. Zooming into it requests
+a more detailed decode. Wait for refinement before judging an image.
+Editing and export wait for the finest supported scale. Esc cancels.
+Very large photographs can remain reduced. Check the status bar before
+exporting. GIF playback pauses while editing. Animated WebP and JPEG XL
+display their first frame.
+
+### SVG pictures
+
+Alt+T switches between a picture and its SVG source. Edit a UTF-8 SVG
+and return to the picture to see it rendered again. SVGZ and UTF-16 SVG
+open read-only. The static renderer does not run scripts or download
+resources. A source view can be useful when an effect is unsupported.
+
+## Editing images
+
+Press E on a pixel display to enter picture editing. Drag the floating
+tools by their title. Tab switches the layout. Press E to leave.
+
+    P, M             Pen and marker
+    L, A             Line and arrow
+    R, O             Rectangle and oval
+    T, N             Text and numbered marker
+    V, D             Move and erase
+    F, C             Fill and colour
+    B, I             Blur and pixelate
+    S, H             Clone and heal
+    X                Crop and straighten
+
+Place text with a click. Enter finishes the label. Ctrl+click reopens
+it. Use the wheel or brackets for brush size and Ctrl+wheel to zoom.
+Alt+click sets the source for a clone or heal. Backspace restores
+automatic healing. For a crop, drag a frame and turn it outside a corner.
+Enter applies the change and Esc cancels. Right-click for transformations.
+
+Ctrl+Z and Ctrl+Y step through picture edits. Ctrl+C copies a PNG when
+an image clipboard is available. Ctrl+Shift+S exports PNG or JPEG.
+Check the destination before replacing the original. JPEG is lossy.
+Exports flatten drawings and omit original metadata. The open tab keeps
+its layers and history until closed. Picture edits have no crash journal.
+
+## The terminal panel
+
+File → Open Terminal Panel starts a shell. Ctrl plus the backtick key
+moves focus between the panel and the editor. Choose a different key in
+Settings if your terminal intercepts this one. On older terminals
+Ctrl+Space and Ctrl+backtick can send the same byte. In that case Ctrl+Space
+switches focus while the panel is visible and completes words otherwise.
+
+- Ctrl+Shift+backtick creates another terminal on supported keyboards.
+- Drag the header to resize. Use its buttons to hide, maximise or close.
+- Ctrl+PageUp and Ctrl+PageDown switch when there are several terminals.
+- Shift+PageUp and Shift+PageDown move through terminal history.
+- Select with the mouse. Ctrl+C copies selected text. With no selection
+  it reaches the program as an interrupt. Hold Shift to select when the
+  program uses the mouse.
+- F10 opens the menu at a prompt. A full-screen program can use F10
+  itself. Shift+F10 opens the panel header menu.
+- Shift+F9 opens Terminal Activity. E exports the report to a CSV tab.
+
+Programs in the panel can display direct Kitty images and sixel pictures
+on supported terminals. A menu can temporarily replace the pictures
+with coloured text cells. File and shared memory requests from child
+programs are declined. The native window does not advertise panel images.
+
+### The terminal and your documents
+
+Inside the panel, run `cmedit +18 src/main.rs` to open a file in the
+surrounding editor. Use `cmedit --wait notes.txt` to return to the
+command when the tab closes. The shell's EDITOR and VISUAL use this
+workflow. Use `--nested` to start a separate instance.
+
+```sh
+printf 'item,count\napples,2\n' | cmedit -
+```
+
+Bash, Zsh and fish integration can record command boundaries, results
+and working directories. Use the Terminal menu to find output, open a
+selection in a new document, send selected text or collect diagnostics.
+Rerun on Save can repeat a recognised command after a save. Enable it
+only for a command you intend to run again.
+
+## Converting from the command line
+
+Redirect output to convert a document to text. Use `--convert` to do so
+even when output is a terminal. Workbook sheet numbers start at 1.
+
+```sh
+cmedit-rs report.docx > report.txt
+cmedit-rs --convert report.pdf > report.txt
+cmedit-rs --convert --sheet 2 budget.xlsx > budget.csv
+```
+
+## Configuration
+
+Use File → Settings or Ctrl+, to open the settings page. Move with Up and
+Down. Use Left and Right to cycle a value. Alt+Down opens a list.
+Enter selects a list entry or saves the page. Esc closes a list or
+cancels the page. You can also edit `~/.config/cmedit-rs/config`.
+Command-line options take precedence at startup. Here is a sample.
+
+```ini
+theme = auto
+tab-width = 4
+indent = spaces
+auto-indent = on
+line-numbers = on
+word-wrap = off
+whitespace = off
+scrollbar-vertical = on
+scrollbar-horizontal = on
+trim-trailing-whitespace = off
+final-newline = off
+freeze-header = on
+journal = on
+auto-reload = on
+restore-session = off
+paged-view = on
+folder-view = on
+folder-font = fine
+folder-git = on
+folder-follow-terminal = off
+folder-layout = grid
+folder-sort = name
+folder-sort-descending = off
+folder-folders-first = on
+text-render = terminal
+text-font = builtin
+prose-mode = off
+prose-live-preview = on
+svg-view = picture
+pdf-view = auto
+pdf-fit = page
+pdf-drag = zoom
+docx-view = auto
+lint = on
+lint-local = off
+terminal-shell =
+terminal-height = 30%
+terminal-scrollback = 10000
+terminal-integration = on
+terminal-key = ctrl+`
+terminal-notify-after = 10
+```
+
+An empty terminal-shell uses your shell. Use a full path for a custom
+shell. Examples of terminal keys include Alt plus backtick,
+`ctrl+shift+t`, `f12` and `shift+f5`. Notification time is in seconds.
+Zero disables it.
+
+Run `cmedit-rs --help` for launch options. Use `--gui` on Linux for a
+native window or start under a terminal for the cell interface.
