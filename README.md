@@ -156,6 +156,12 @@ select the text on its page, in its chapter or in its paragraph. A workbook
 hit selects the matching cell on the right sheet. In readers, F3 and
 Shift+F3 search across pages and chapters. F7 returns to the result list.
 
+F4 and F6 search under the open workspace or, without one, the active
+file's directory. Files outside that root stay out even when open.
+Use comma-separated patterns such as `src/**/*.rs, !**/generated.rs`.
+The [scope checks](docs/parity/README.md#workspace-search-scope) cover
+case folding, directory pruning and file selection.
+
 In the replacement panel Ctrl+Enter stages one selected file. Alt+R
 stages all eligible text files and reports skipped documents. Review
 the changed buffers, then use Save or Save All. The scan reads open-buffer

@@ -163,7 +163,17 @@ F11 visits the next result. Shift+F11 goes to the previous one.
     Ctrl+Enter       Stage replacements in the selected text file
     Alt+R            Stage replacements in the replacement panel
 
-The scan works line by line. File patterns restrict where it looks.
+The search starts at the open workspace. With no workspace, it uses
+the active file's folder or the working directory. F7 restores the
+previous results, including their original root. F4 or F6 can change
+that root. Run the search again after changing its scope.
+
+In Files, enter patterns separated by commas or newlines. Use `*.py`
+for file names anywhere, `src/**/test?.py` for a path at any depth
+under src, and `!**/generated.py` to remove generated.py. Matching
+ignores case. An Excl pattern can also skip an entire directory by name.
+
+The scan works line by line. Only files under the root are eligible.
 The search can use current unsaved text for files open in the editor.
 It skips binary files, large files on disk and selected directories such
 as build output. It has limits on traversal, matches and staged files.

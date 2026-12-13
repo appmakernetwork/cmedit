@@ -7,6 +7,7 @@ use crate::{
 
 impl Editor {
     fn show_search(&mut self, replace: bool) {
+        self.panel.root = self.explorer.panel.is_none().then(|| self.picker_root());
         let seed = if !self.panel.visible {
             self.doc().selection().and_then(|(a, b)| {
                 (a.line == b.line && b.col - a.col <= 8192)

@@ -261,6 +261,7 @@ pub fn apply(e: &mut Editor, effects: Vec<Effect>, jobs: &mut Jobs) -> bool {
             Effect::List(target, path, reset) => list(e, target, path, reset),
             Effect::CloseFolder => {
                 e.explorer = Default::default();
+                e.panel.root = None;
                 e.root = env::current_dir().unwrap_or_else(|_| ".".into());
                 e.ensure_visible()
             }

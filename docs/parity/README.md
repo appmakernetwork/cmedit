@@ -65,6 +65,26 @@ same example source with both revisions, build each with
 Run `python3 -B tools/picker_compare.py /path/to/first-binary` with the
 second build present. The Linux RSS wrapper measures the child alone.
 
+## Workspace search scope
+
+`make parity-scope` compares four decisions for each test input with
+`Cmedit.Search`. They cover individual glob matches, file inclusion,
+directory pruning and the binary extension list. The longer command
+`python3 -B tools/scope_parity.py 50000` checks 50,303 cases. The
+[filter](../../src/search_panel/scope.rs) compiles the lists once per scan.
+Only a whole `**/` segment can match zero directories. The matcher
+uses one row of boolean states per candidate and folds each scalar
+individually. Slash-free patterns apply to the basename.
+
+The PTY tests stage and save a replacement with files open in sibling
+directories and inside a default-excluded directory. They also check F7
+after opening a nested result, then change the search root and verify
+that stale results cannot be staged. File traversal reports a partial
+search at its limits. An open document still needs a path inside the
+root and must pass the filters. The Rust reader treats RTF like the
+other document formats. Searching it requires Alt+D. The Haskell disk
+walker can search raw RTF markup when that option is off.
+
 ## Definition lookup
 
 `make parity-definition` checks the language of each path and the first

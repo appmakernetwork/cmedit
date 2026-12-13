@@ -71,6 +71,7 @@ main = do
   args <- getArgs
   input <- getContents
   case args of
+    ["scope"] -> mapM_ (putStrLn . searchScope) (lines input)
     ["definition"] -> mapM_ (putStrLn . declaration) (lines input)
     ["quick"] -> void (foldM quickStep blankPicker (lines input))
     ["syntax-styles"] -> mapM_ putStrLn tokenStyles
@@ -87,6 +88,19 @@ main = do
     ["vt"] -> mapM_ (putStrLn . terminal False) (lines input)
     ["vtgfx"] -> mapM_ (putStrLn . terminal True) (lines input)
     _ -> void (foldM step initial (lines input))
+
+searchScope :: String -> String
+searchScope row = case T.splitOn "\t" (T.pack row) of
+  [pat, incl, excl, file] ->
+    let parse = Search.parseGlobs . T.replace "\x1e" "\n"
+        path = T.unpack file
+        base = reverse (takeWhile (/= '/') (reverse path))
+    in map (\b -> if b then '1' else '0')
+       [ Search.globMatch (T.unpack pat) path
+       , Search.pathIncluded (parse incl) (parse excl) path
+       , Search.dirPruned (parse excl) base
+       , Search.binaryExtension base ]
+  _ -> error "unknown scope record"
 
 -- As in defSeedItems and defFound, keep the first declaration on a line.
 declaration :: String -> String

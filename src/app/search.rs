@@ -66,31 +66,7 @@ pub(super) fn load_for_search(path: &Path) -> Option<(Buffer, Version)> {
     if documents::extension(path) {
         return None;
     }
-    if let Some(ext) = path.extension().and_then(|e| e.to_str())
-        && matches!(
-            ext.to_ascii_lowercase().as_str(),
-            "png"
-                | "jpg"
-                | "jpeg"
-                | "gif"
-                | "bmp"
-                | "webp"
-                | "jxl"
-                | "zip"
-                | "so"
-                | "exe"
-                | "o"
-                | "a"
-                | "dll"
-                | "woff"
-                | "ttf"
-                | "gz"
-                | "mp3"
-                | "mp4"
-                | "class"
-                | "pyc"
-        )
-    {
+    if workspace::binary_extension(path) {
         return None;
     }
     let stamp = file::stamp(path).ok()??;
@@ -310,6 +286,7 @@ pub(super) fn start(e: &Editor, query: Query, worker: &mut Worker<Event>) {
             }
         };
         let root = query.root.clone();
+        let scope = query.scope();
         let mut scan = Scan {
             stop: stop.clone(),
             tx,
@@ -323,7 +300,7 @@ pub(super) fn start(e: &Editor, query: Query, worker: &mut Worker<Event>) {
             if stop.stopped() {
                 return;
             }
-            if scan.query.includes(&path) && !scan.file(path, version, buf) {
+            if scope.includes(&path) && !scan.file(path, version, buf) {
                 break;
             }
         }
@@ -331,7 +308,7 @@ pub(super) fn start(e: &Editor, query: Query, worker: &mut Worker<Event>) {
             if scan.stop.stopped() || scan.count >= TOTAL || scan.files >= FILES {
                 break;
             }
-            if scan.query.includes(&path) && !scan.document(path, kind, stamp, &parts) {
+            if scope.includes(&path) && !scan.document(path, kind, stamp, &parts) {
                 break;
             }
         }
@@ -339,7 +316,7 @@ pub(super) fn start(e: &Editor, query: Query, worker: &mut Worker<Event>) {
             if stop.stopped() || scan.count >= TOTAL || scan.files >= FILES {
                 break;
             }
-            if scan.query.includes(&path)
+            if scope.includes(&path)
                 && let Ok(section) = crate::formats::rtf::read(&buf.text())
                 && !scan.document(path, Kind::Rtf, stamp, [&section.body])
             {
@@ -347,29 +324,35 @@ pub(super) fn start(e: &Editor, query: Query, worker: &mut Worker<Event>) {
             }
         }
         if scan.count < TOTAL && scan.files < FILES {
-            workspace::walk(&root, &stop, |path| {
-                if paths.contains(&path) || !scan.query.includes(&path) {
-                    return true;
-                }
-                if documents::extension(&path) {
-                    if scan.query.docs
-                        && let Some((reader, stamp)) =
-                            file::search_reader(&path, documents::MAX_BYTES, &stop)
-                    {
-                        return scan.document(
-                            path,
-                            reader.kind,
-                            Some(stamp),
-                            reader.parts.iter().map(|p| &p.body),
-                        );
+            let limited = workspace::walk_filtered(
+                &root,
+                &stop,
+                |name| scope.pruned(name),
+                |path| {
+                    if paths.contains(&path) || !scope.includes(&path) {
+                        return true;
                     }
-                    return !stop.stopped();
-                }
-                let Some((buf, version)) = load_for_search(&path) else {
-                    return true;
-                };
-                scan.file(path, version, buf)
-            })
+                    if documents::extension(&path) {
+                        if scan.query.docs
+                            && let Some((reader, stamp)) =
+                                file::search_reader(&path, documents::MAX_BYTES, &stop)
+                        {
+                            return scan.document(
+                                path,
+                                reader.kind,
+                                Some(stamp),
+                                reader.parts.iter().map(|p| &p.body),
+                            );
+                        }
+                        return !stop.stopped();
+                    }
+                    let Some((buf, version)) = load_for_search(&path) else {
+                        return true;
+                    };
+                    scan.file(path, version, buf)
+                },
+            );
+            scan.truncated |= limited;
         }
         let _ = scan.tx.send(Event::Done(scan.truncated));
     })
@@ -395,11 +378,15 @@ pub(super) fn replace(e: &Editor, which: Option<usize>, worker: &mut Worker<Even
                 return Err("No eligible text files to replace".into());
             }
             let p = q.compile()?;
+            let scope = q.scope();
             let mut results = Vec::new();
             let mut bytes = 0;
             for (path, version) in files {
                 if stop.stopped() {
                     return Err("Cancelled".into());
+                }
+                if !scope.includes(&path) {
+                    return Err("File outside search scope — run a fresh search".into());
                 }
                 if matches!(version, Version::Document(..)) || documents::extension(&path) {
                     return Err("Cannot replace in a document".into());

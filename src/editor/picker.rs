@@ -28,7 +28,7 @@ impl Editor {
         }
         items
     }
-    fn picker_root(&self) -> std::path::PathBuf {
+    pub(super) fn picker_root(&self) -> std::path::PathBuf {
         if let Some(folder) = &self.doc().folder {
             folder.dir.clone()
         } else if self.explorer.panel.is_some() {

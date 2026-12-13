@@ -1,6 +1,7 @@
 //! Search request snapshots, globs, result selection, and matching. A panel
 //! may be hidden while a generation is still filling its bounded results.
 pub mod documents;
+mod scope;
 use crate::{
     buffer::{Buffer, Pos},
     dialog::Field,
@@ -8,6 +9,7 @@ use crate::{
     regex::Regex,
     search::Pattern,
 };
+pub use scope::{Scope, glob};
 use std::path::{Path, PathBuf};
 
 #[derive(Default, Clone, Debug, Eq, PartialEq)]
@@ -38,79 +40,6 @@ impl Query {
             ))
         }
     }
-
-    pub fn includes(&self, path: &Path) -> bool {
-        if self.include.is_empty() && self.exclude.is_empty() {
-            return true;
-        }
-        let relative = path
-            .strip_prefix(&self.root)
-            .unwrap_or(path)
-            .to_string_lossy()
-            .replace('\\', "/")
-            .to_lowercase();
-        let mut pattern = false;
-        let mut ok = false;
-        for item in self
-            .include
-            .split(',')
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            if let Some(exclude) = item.strip_prefix('!') {
-                if glob(exclude, &relative) {
-                    return false;
-                }
-            } else {
-                pattern = true;
-                ok |= glob(item, &relative)
-            }
-        }
-        (!pattern || ok)
-            && !self
-                .exclude
-                .split(',')
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .any(|x| glob(x, &relative))
-    }
-}
-
-// A wildcard transition either skips '*' or consumes one path character.
-// Two rows bound memory even on hostile runs of alternating stars and literals.
-pub fn glob(pattern: &str, path: &str) -> bool {
-    let p = pattern.to_lowercase();
-    let s = if p.contains('/') {
-        path
-    } else {
-        path.rsplit('/').next().unwrap_or(path)
-    };
-    let s = s.chars().collect::<Vec<_>>();
-    let mut row = vec![false; s.len() + 1];
-    row[0] = true;
-    let mut chars = p.chars().peekable();
-    while let Some(c) = chars.next() {
-        if c == '*' {
-            let double = chars.next_if_eq(&'*').is_some();
-            if double && chars.next_if_eq(&'/').is_some() {
-                let mut started = false;
-                for i in 0..s.len() {
-                    started |= row[i];
-                    row[i + 1] |= started && s[i] == '/';
-                }
-            } else {
-                for i in 0..s.len() {
-                    row[i + 1] |= row[i] && (double || s[i] != '/')
-                }
-            }
-        } else {
-            for i in (0..s.len()).rev() {
-                row[i + 1] = row[i] && (s[i] == c || (c == '?' && s[i] != '/'))
-            }
-            row[0] = false;
-        }
-    }
-    row[s.len()]
 }
 
 pub enum Matcher {
@@ -205,6 +134,9 @@ pub enum Row {
 
 #[derive(Default)]
 pub struct Panel {
+    /// F7 returns to a result set even if a hit opened a nested file.
+    /// F4/F6 choose a new scope, invalidating staging if it changed.
+    pub root: Option<PathBuf>,
     pub visible: bool,
     pub replace: bool,
     pub case: bool,
@@ -323,9 +255,12 @@ impl Panel {
         self.files.iter().filter(|f| !f.replaceable()).count()
     }
 
+    pub fn root<'a>(&'a self, fallback: &'a Path) -> &'a Path {
+        self.root.as_deref().unwrap_or(fallback)
+    }
     pub fn query(&self, root: &Path) -> Query {
         Query {
-            root: root.into(),
+            root: self.root(root).into(),
             term: self.fields[0].text.clone(),
             include: self.fields[2].text.clone(),
             exclude: self.fields[3].text.clone(),
@@ -412,6 +347,38 @@ impl Panel {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn workspace_membership_and_pruning_are_separate() {
+        let root = Path::new("/work/project");
+        let q = Query {
+            root: root.into(),
+            ..Default::default()
+        };
+        assert!(!q.includes(Path::new("/work/project-old/main.rs")));
+        assert!(!q.includes(Path::new("/work/project/../other/main.rs")));
+        assert!(!q.includes(&root.join("src/.cache/open.rs")));
+        assert!(!q.includes(&root.join("src/Target/open.rs")));
+        assert!(q.includes(&root.join("src/.custom/open.rs")));
+        let q = Query {
+            include: " *.RS \n *.ts, !**/gen*.rs".into(),
+            exclude: "temp,*.d.ts".into(),
+            ..q
+        };
+        let scope = q.scope();
+        assert!(scope.includes(&root.join("lib/hello.ts")));
+        assert!(scope.includes(&root.join("file.rs")));
+        assert!(!scope.includes(&root.join("gen-a.rs")));
+        assert!(!scope.includes(&root.join("lib/a.d.ts")));
+        assert!(scope.pruned("Temp"));
+        assert!(scope.pruned(".mine"));
+        assert!(!scope.pruned("gen"));
+        assert!(glob("/src/***/a.rs", "SRC/a.RS"));
+        assert!(!glob("a**/b", "ab"));
+        assert!(!glob("a/**/b", "a/xb"));
+        assert!(glob("**/?.txt", "folder/İ.txt"));
+        assert!(glob("///α*", "Αλφα"));
+    }
+
     #[test]
     fn path_globs_and_filters() {
         assert!(glob("src/**/*.rs", "src/a.rs"));

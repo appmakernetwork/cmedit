@@ -167,7 +167,7 @@ parity-csv: oracle
 	python3 tools/csv_parity.py
 	python3 -B tools/table_parity.py
 
-verify: parity-definition parity-quick parity-archives parity-syntax parity-formula parity-characters parity-regex parity-retouch pty-transport parity-about parity-width pty-docx pty-pdf pty-svg pty-picture pty-strips pty-transfer pty-folders pty-terminal lint windows-check test-full pty formats images parity parity-csv parity-vt parity-lint parity-links upstream soak soak-long
+verify: parity-scope parity-definition parity-quick parity-archives parity-syntax parity-formula parity-characters parity-regex parity-retouch pty-transport parity-about parity-width pty-docx pty-pdf pty-svg pty-picture pty-strips pty-transfer pty-folders pty-terminal lint windows-check test-full pty formats images parity parity-csv parity-vt parity-lint parity-links upstream soak soak-long
 
 .PHONY: benchmarks page-bench
 page-bench: all
@@ -185,7 +185,7 @@ parity-links: oracle
 	python3 tools/link_parity.py
 
 .PHONY: parity-extended
-parity-extended: parity-definition parity-quick parity-archives parity-syntax parity-formula parity-characters parity-regex parity-retouch parity-about parity-width parity parity-csv parity-vt parity-lint parity-links
+parity-extended: parity-scope parity-definition parity-quick parity-archives parity-syntax parity-formula parity-characters parity-regex parity-retouch parity-about parity-width parity parity-csv parity-vt parity-lint parity-links
 	python3 tools/parity.py 5000
 	python3 tools/parity.py 1000 --clipboard
 	python3 tools/csv_parity.py 10000
@@ -202,6 +202,12 @@ parity-extended: parity-definition parity-quick parity-archives parity-syntax pa
 	python3 -B tools/archive_parity.py 500
 	python3 -B tools/quick_parity.py 180
 	python3 -B tools/definition_parity.py 10000
+	python3 -B tools/scope_parity.py 10000
+
+.PHONY: parity-scope
+parity-scope: oracle
+	$(CARGO) build --release --example scope_trace
+	python3 -B tools/scope_parity.py
 
 .PHONY: parity-definition
 parity-definition: oracle

@@ -9,10 +9,10 @@ pub fn draw(e: &Editor, l: Layout, s: &mut Screen) {
     let p = &e.panel;
     let x = l.sidebar;
     let w = l.cols.saturating_sub(x);
-    let root = e
-        .root
+    let base = p.root(&e.root);
+    let root = base
         .file_name()
-        .unwrap_or(e.root.as_os_str())
+        .unwrap_or(base.as_os_str())
         .to_string_lossy();
     s.clip(1, x, w, &format!(" ⌕ SEARCH  {root}"), Style::Key);
     let fields = if p.replace {
@@ -90,7 +90,7 @@ pub fn draw(e: &Editor, l: Layout, s: &mut Screen) {
         match *row {
             Row::File(i) => {
                 let f = &p.files[i];
-                let path = f.path.strip_prefix(&e.root).unwrap_or(&f.path);
+                let path = f.path.strip_prefix(base).unwrap_or(&f.path);
                 let type_label = match f.version {
                     Version::Document(kind, _) => format!(" [{}]", kind.name()),
                     _ => String::new(),

@@ -54,6 +54,7 @@ impl Editor {
                     path.file_name().unwrap_or_default().to_string_lossy()
                 );
                 self.explorer.offer = Some(path.clone());
+                self.panel.root = None;
                 self.root = path;
                 self.explorer.focused = true;
                 self.explorer.collapsed = false;

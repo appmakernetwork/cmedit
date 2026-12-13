@@ -805,6 +805,54 @@ else:
         self.exit()
         self.assertEqual(path.read_bytes(),b"name,age\nBen,23")
 
+    def test_workspace_limits_open_buffers_and_staging_to_active_root(self):
+        project=self.home/"project"
+        other=self.home/"project-old"
+        for d in (project, other, project/"target", project/"Temp"):
+            d.mkdir()
+        selected=project/"edit.txt"
+        sibling=other/"unrelated.txt"
+        ignored=project/"target"/"generated.txt"
+        for p in [selected,sibling,ignored,project/"Temp"/"scratch.txt",project/"icon.ico"]:
+            p.write_text("needle in "+p.name+"\n")
+        self.start(selected,sibling,ignored)
+        self.expect("[1/3] edit.txt")
+        self.send(b"\x1bOSneedle\t\tTEMP\r","1 result in 1 file")
+        self.expect("needle in edit.txt")
+        for name in ["unrelated.txt","generated.txt","scratch.txt","icon.ico"]:
+            self.assertFalse(self.s.screen.has(name))
+        self.send(b"\x1b[17~gold\x1br","Replaced 1 occurrences")
+        self.expect("gold in edit.txt")
+        self.send(SAVE,"Saved")
+        self.send(b"\x1b2","needle in unrelated.txt")
+        self.send(b"\x1b3","needle in generated.txt")
+        self.exit()
+        self.assertEqual(selected.read_text(),"gold in edit.txt\n")
+        for p in [sibling,ignored,project/"Temp"/"scratch.txt",project/"icon.ico"]:
+            self.assertEqual(p.read_text(),"needle in "+p.name+"\n")
+
+    def test_workspace_globs_root_restore_and_stale_replacement(self):
+        project=self.home/"project"
+        project.mkdir()
+        nested=project/"src"
+        nested.mkdir()
+        top=project/"entry.txt"
+        top.write_text("search starting here\n")
+        hit=nested/"FoO.PY"
+        hit.write_text("needle in selected\n")
+        (nested/"generated.py").write_text("needle in ignored\n")
+        (project/"different.py").write_text("needle at root\n")
+        self.start(top)
+        self.send(b"\x1bOSneedle\t/src/***/?oo.py,!**/generated.py\r","1 result in 1 file")
+        self.expect("src/FoO.PY")
+        self.send(DOWN+DOWN+ENTER,"needle in selected")
+        self.send(b"\x1b[18~","src/FoO.PY")
+        self.expect("1 result in 1 file")
+        self.send(b"\x1b[17~changed\x1br","fresh search")
+        self.send(ESC,"Quit")
+        self.exit()
+        self.assertEqual(hit.read_text(),"needle in selected\n")
+
     def test_workspace_regex_replacement_interrupts_a_long_match(self):
         self.file.write_text("needle in open text\n")
         large = self.home/"many.txt"
