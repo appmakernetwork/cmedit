@@ -313,6 +313,11 @@ W to fit width and 1 for actual size. Use + and - to zoom, arrows to pan
 and A to change display modes. Kitty and sixel graphics require terminal
 support. Colour half-blocks and ASCII work on a cell display.
 
+Kitty graphics can use local shared memory on Linux or temporary files
+on other platforms after a successful probe. Remote sessions can use
+compressed inline images. Run with `--stats-on-exit` to see the last
+transport and how many bytes the editor sent through the terminal.
+
 A large JPEG can open with a smaller preview. Zooming into it requests
 a more detailed decode. Wait for refinement before judging an image.
 Editing and export wait for the finest supported scale. Esc cancels.

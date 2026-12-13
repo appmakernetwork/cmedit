@@ -470,7 +470,7 @@ fn header(first: u8, second: u8) -> Result<()> {
     }
 }
 
-fn adler32(seed: u32, data: &[u8]) -> u32 {
+pub(super) fn adler32(seed: u32, data: &[u8]) -> u32 {
     let (mut a, mut b) = (seed & 65535, seed >> 16);
     for block in data.chunks(5552) {
         let (groups, tail) = block.as_chunks::<16>();

@@ -1,6 +1,6 @@
 //! Animated GIF output for kitty-capable terminals. A placement swap
 //! references two resident images and never needs to revisit the pixels.
-use super::{Editor, Image, Placement};
+use super::{Editor, Image, Placement, Transport};
 use crate::editor::Playback;
 use std::fmt::Write;
 
@@ -46,7 +46,7 @@ impl Placement {
         }
         let _ = write!(
             out,
-            "\x1b7\x1b[{};{}H\x1b_Ga=p,q=2,C=1,i={},c={},r={}\x1b\\\x1b8",
+            "\x1b7\x1b[{};{}H\x1b_Ga=p,q=2,i={},C=1,c={},r={}\x1b\\\x1b8",
             self.y + 1,
             self.x + 1,
             self.frame + 1,
@@ -54,12 +54,19 @@ impl Placement {
             self.h
         );
     }
-    pub(super) fn draw_animation(self, img: &Image, e: &Editor, out: &mut String) {
+    pub(super) fn draw_animation(
+        self,
+        img: &Image,
+        e: &Editor,
+        tx: &mut Transport,
+        out: &mut String,
+    ) {
         let Some(a) = e.doc().playing() else {
             return;
         };
         let frames = a.frames(img);
         let (w, h) = resolution(self.w * self.cell_w, self.h * self.cell_h, frames.len());
+        tx.begin(frames.len(), w, h);
         let fitted = Self {
             full_w: w,
             full_h: h,
@@ -89,7 +96,7 @@ impl Placement {
             } else {
                 let _ = write!(out, "\x1b_Ga=f,i=1,f=32,q=2,s={w},v={h},z={ms},");
             }
-            fitted.kitty_payload(frame, w, h, native && i > 0, out);
+            fitted.kitty_payload(frame, w, h, native && i > 0, tx, out);
         }
         if native {
             let _ = write!(

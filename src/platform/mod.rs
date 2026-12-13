@@ -6,6 +6,7 @@ pub mod control;
 pub mod control;
 pub mod fonts;
 pub mod gui;
+pub(crate) mod local_pixels;
 #[cfg(unix)]
 mod posix;
 #[cfg(unix)]
@@ -70,7 +71,8 @@ pub struct Terminal {
     completion: Option<std::os::unix::net::UnixDatagram>,
 }
 
-const ENTER:&[u8]=b"\x1b[?1049h\x1b[?7l\x1b[?25l\x1b[?1002h\x1b[?1006h\x1b[?1004h\x1b[?2004h\x1b[>1u\x1b[?u\x1b]4;4;?\x07\x1b]11;?\x1b\\\x1b_Gi=31,a=q,t=d,f=24,s=1,v=1;AAAA\x1b\\\x1b[16t\x1b[?1016$p\x1b[>0q\x1b[H  \x1b[2b\x1b[?6n\x1b[c\x1b[2J\x1b[H";
+const ENTER:&[u8]=b"\x1b[?1049h\x1b[?7l\x1b[?25l\x1b[?1002h\x1b[?1006h\x1b[?1004h\x1b[?2004h\x1b[>1u\x1b[?u\x1b]4;4;?\x07\x1b]11;?\x1b\\\x1b_Gi=31,a=q,t=d,f=24,s=1,v=1;AAAA\x1b\\";
+const MEASURE: &[u8] = b"\x1b[16t\x1b[?1016$p\x1b[>0q\x1b[H  \x1b[2b\x1b[?6n\x1b[c\x1b[2J\x1b[H";
 const LEAVE:&[u8]=b"\x1b[?2026l\x1b[<u\x1b[?2004l\x1b[?1004l\x1b[?1016l\x1b]22;default\x07\x1b]112\x07\x1b[?1006l\x1b[?1003l\x1b[?1002l\x1b[0m\x1b[0 q\x1b[?7h\x1b[?25h\x1b[?1049l";
 
 impl Terminal {
@@ -82,6 +84,14 @@ impl Terminal {
         };
         let mut out = io::stdout().lock();
         out.write_all(ENTER)?;
+        // A terminal ignoring o=z should reject this short 8x8 RGB image.
+        if let Some(zlib) = crate::formats::deflate::graphics(&[0; 192]) {
+            let mut query = String::from("\x1b_Gi=33,s=8,v=8,a=q,t=d,f=24,o=z;");
+            crate::encoding::base64(&zlib, &mut query);
+            query.push_str("\x1b\\");
+            out.write_all(query.as_bytes())?;
+        }
+        out.write_all(MEASURE)?;
         out.flush()?;
         Ok(term)
     }

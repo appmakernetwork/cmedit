@@ -1,5 +1,6 @@
 //! Pixel overlays for images. The cell model remains complete on
 //! its own. Hide an overlay when a pop-up needs to cover part of its area.
+use super::transport::{self, Transport};
 use crate::{
     caps::Protocol,
     editor::Editor,
@@ -195,9 +196,9 @@ impl Placement {
             self.h
         );
     }
-    pub(super) fn draw(self, img: &Image, e: &Editor, out: &mut String) {
+    pub(super) fn draw(self, img: &Image, e: &Editor, tx: &mut Transport, out: &mut String) {
         if self.upload != Upload::Still {
-            self.draw_animation(img, e, out);
+            self.draw_animation(img, e, tx, out);
         } else if !self.kitty()
             && (self.drag.is_some()
                 || e.doc()
@@ -231,7 +232,7 @@ impl Placement {
                 full_h: self.h,
                 ..self
             }
-            .draw_base(&surface, out);
+            .draw_base(&surface, tx, out);
         } else if let Some(p) = e.doc().picture.as_deref()
             && (!p.layers.is_empty() || !self.kitty() && p.draft.is_some())
         {
@@ -243,12 +244,12 @@ impl Placement {
                 full_h: self.h,
                 ..self
             }
-            .draw_base(&surface, out);
+            .draw_base(&surface, tx, out);
         } else {
-            self.draw_base(img, out)
+            self.draw_base(img, tx, out)
         }
     }
-    fn draw_base(self, img: &Image, out: &mut String) {
+    fn draw_base(self, img: &Image, tx: &mut Transport, out: &mut String) {
         let _ = write!(out, "\x1b7\x1b[{};{}H", self.y + 1, self.x + 1);
         let (w, h) = (self.w * self.cell_w, self.h * self.cell_h);
         match self.protocol {
@@ -259,21 +260,22 @@ impl Placement {
                     "\x1b_Ga=T,f=32,i=1,q=2,s={w},v={h},c={},r={},",
                     self.w, self.h
                 );
-                self.kitty_payload(img, w, h, false, out);
+                tx.begin(1, w, h);
+                self.kitty_payload(img, w, h, false, tx, out);
             }
             Protocol::Sixel => self.sixel(img, out, w, h),
         }
         out.push_str("\x1b8")
     }
-    fn kitty_payload(self, img: &Image, w: usize, h: usize, frame: bool, out: &mut String) {
-        let mut send = |chunk: &[u8], last: bool| {
-            out.push_str(if last { "m=0;" } else { "m=1;" });
-            crate::encoding::base64(chunk, out);
-            out.push_str("\x1b\\");
-            if !last {
-                out.push_str(if frame { "\x1b_Ga=f,q=2," } else { "\x1b_G" })
-            }
-        };
+    fn kitty_payload(
+        self,
+        img: &Image,
+        w: usize,
+        h: usize,
+        frame: bool,
+        tx: &mut Transport,
+        out: &mut String,
+    ) {
         if self.photo.is_none()
             && self.pan_x == 0
             && self.pan_y == 0
@@ -282,10 +284,16 @@ impl Placement {
             && (img.width, img.height) == (w, h)
         {
             // The page worker has already rendered at device size.
-            let mut blocks = img.pixels.as_flattened().chunks(3072).peekable();
-            while let Some(block) = blocks.next() {
-                send(block, blocks.peek().is_none())
+            tx.send(img.pixels.as_flattened(), frame, out);
+        } else if tx.enabled() {
+            // Only negotiated transports need a contiguous sampled raster.
+            let mut pixels = Vec::with_capacity(w * h);
+            for y in 0..h {
+                for x in 0..w {
+                    pixels.push(self.sample(img, x, y, w, h));
+                }
             }
+            tx.send(pixels.as_flattened(), frame, out);
         } else {
             let mut chunk = Vec::with_capacity(3072);
             for y in 0..h {
@@ -293,7 +301,7 @@ impl Placement {
                     chunk.extend_from_slice(&self.sample(img, x, y, w, h));
                     let last = y + 1 == h && x + 1 == w;
                     if chunk.len() == 3072 || last {
-                        send(&chunk, last);
+                        transport::chunk(out, &chunk, last, frame);
                         chunk.clear()
                     }
                 }

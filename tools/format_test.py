@@ -219,7 +219,7 @@ class Formats(unittest.TestCase):
                         self.assertNotIn(b"Ga=f,", s.received)
                         self.assertNotIn(b"Ga=a,", s.received)
                         for i in range(1, 4):
-                            self.assertIn(f"Ga=p,q=2,C=1,i={i},".encode(), s.received)
+                            self.assertIn(f"Ga=p,q=2,i={i},C=1,".encode(), s.received)
                         s.received.clear()
                         s.send(b"e")
                         self.assertTrue(s.until(lambda: b"Ga=T," in s.received, 2), s.screen.text())

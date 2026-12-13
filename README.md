@@ -173,6 +173,14 @@ editor pauses playback. Edits keep the current frame pinned. WebP handles
 both VP8L and VP8 with alpha, and JPEG XL handles modular and VarDCT files.
 For animated WebP and JPEG XL you see only the first displayed frame.
 
+**Kitty transport.** CMeDit probes compressed inline graphics and local
+image sharing independently. On Linux a terminal with shared access can
+receive pixels via private objects in `/dev/shm`. Other builds probe
+delete-after-reading temporary files. The local path takes priority,
+then zlib when useful, then direct inline data. Ignoring the local probe
+leaves the ordinary inline path available. `--stats-on-exit` reports
+graphics placements and wire bytes.
+
 **Large photos.** A JPEG can open at a reduced scale. Zoom into a detail
 and the editor decodes a sharper image in the background. Editing or
 exporting waits for the finest supported scale. Press **Esc** to cancel.
@@ -327,7 +335,10 @@ Run `make pty-terminal`, `make pty-folders`, `make pty-transfer`,
 separately. The terminal suite includes nested picture placement and
 fallback. `make pty` also checks narrow dialogs, theme preview, searching
 the manual and saving a byte-identical Markdown copy. `make parity-about`
-compares About animation cells with Haskell at seven widths. PTY tests use
+compares About animation cells with Haskell at seven widths. On Linux,
+`make pty-transport` checks exact SVG bytes over all three transports and
+runs the eight original scenarios, including cleanup after SIGTERM.
+PTY tests use
 simulated terminal replies on a real PTY. Physical terminal checks are
 still needed. `make pty-svg pty-pdf pty-docx`
 runs the document scenarios. `make pty-jpeg` drives the large-photo viewer,

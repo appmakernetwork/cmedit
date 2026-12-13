@@ -82,6 +82,10 @@ pty-terminal: all
 pty: all
 	python3 tools/pty_test.py
 
+.PHONY: pty-transport
+pty-transport: all
+	python3 -B tools/pty_transport.py
+
 .PHONY: upstream
 upstream: all
 	python3 tools/upstream.py
@@ -162,7 +166,7 @@ parity-csv: oracle
 	$(CARGO) build --release --example csv_trace
 	python3 tools/csv_parity.py
 
-verify: parity-about parity-width pty-docx pty-pdf pty-svg pty-picture pty-strips pty-transfer pty-folders pty-terminal lint windows-check test-full pty formats images parity parity-csv parity-vt parity-lint parity-links upstream soak soak-long
+verify: pty-transport parity-about parity-width pty-docx pty-pdf pty-svg pty-picture pty-strips pty-transfer pty-folders pty-terminal lint windows-check test-full pty formats images parity parity-csv parity-vt parity-lint parity-links upstream soak soak-long
 
 .PHONY: benchmarks page-bench
 page-bench: all

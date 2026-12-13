@@ -13,6 +13,7 @@ pub struct Caps {
     pub rep: bool,
     pub scroll: bool,
     kitty: bool,
+    zlib: bool,
     kitty_anim: bool,
     pub extended_keys: bool,
     window: bool,
@@ -69,8 +70,10 @@ impl Caps {
             "[?1016;0$y" | "[?1016;3$y" | "[?1016;4$y" => self.pixel_mode = None,
             _ => {}
         }
-        if s == "_Gi=31;OK" {
-            self.kitty = true
+        match kitty_reply(s) {
+            Some((31, ok)) => self.kitty = ok,
+            Some((33, ok)) => self.zlib = ok,
+            _ => {}
         }
         if let Some(args) = s.strip_prefix("[?").and_then(|s| s.strip_suffix('c')) {
             self.scroll |= matches!(
@@ -94,6 +97,9 @@ impl Caps {
     /// static kitty images but ignore frame and animation control commands.
     pub(crate) fn kitty_animation(self) -> bool {
         self.kitty && self.kitty_anim && !self.window
+    }
+    pub(crate) fn kitty_zlib(self) -> bool {
+        self.kitty && self.zlib && !self.window
     }
     pub(crate) fn reports_pixels(self) -> bool {
         self.fixed_pixels || self.pixel_mode == Some(true)
@@ -119,6 +125,26 @@ impl Caps {
         Some((p, w, h))
     }
 }
+/// i= may share an APC with placement and image numbers. The terminal
+/// driver handles local replies only when it actually owns a pending probe.
+pub(crate) fn kitty_reply(s: &str) -> Option<(u8, bool)> {
+    let (params, msg) = s
+        .trim_end_matches(['\x1b', '\\', '\x07'])
+        .strip_prefix("_G")?
+        .split_once(';')?;
+    let mut fields = params
+        .split(',')
+        .filter_map(|field| field.strip_prefix("i="));
+    let value = fields.next()?;
+    if fields.next().is_some() || !value.bytes().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let id @ 31..=33 = value.parse().ok()? else {
+        return None;
+    };
+    Some((id, msg == "OK"))
+}
+
 /// Decode an OSC colour value without retaining any of its escape sequence.
 pub(crate) fn osc_color(spec: &str) -> Option<[u8; 3]> {
     if let Some(hex) = spec.strip_prefix('#') {
@@ -151,6 +177,30 @@ mod tests {
             caps.receive(malformed);
             assert_eq!(caps.blue, Some([129, 162, 190]));
         }
+    }
+    #[test]
+    fn independent_graphics_probes_accept_reordered_exact_ids() {
+        for s in [
+            "_Gi=310;OK",
+            "_Gi=+31;OK",
+            "_GI=31;OK",
+            "_Gi=31,i=33;OK",
+            "_Gp=31;OK",
+        ] {
+            assert_eq!(kitty_reply(s), None);
+        }
+        assert_eq!(kitty_reply("_Gp=1,i=32;OK\x1b\\"), Some((32, true)));
+        assert_eq!(kitty_reply("_Gi=32;ENOENT"), Some((32, false)));
+        let mut c = Caps::default();
+        c.receive("_Gi=33,I=7;OK");
+        assert!(!c.kitty_zlib());
+        c.receive("_Gi=31,p=0;OK");
+        assert!(c.kitty_zlib());
+        c.receive("_Gi=33;OK invalid");
+        assert!(!c.kitty_zlib());
+        assert!(c.kitty);
+        c.receive("_Gi=31;ERROR");
+        assert!(!c.kitty);
     }
     #[test]
     fn graphics_require_explicit_confirmation() {

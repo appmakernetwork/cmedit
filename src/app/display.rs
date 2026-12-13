@@ -75,10 +75,21 @@ impl Display {
     pub fn pending(&self) -> bool {
         matches!(self, Self::Native { pending: true, .. })
     }
-    pub fn frame(&mut self, e: &Editor, out: &mut impl Write) -> io::Result<usize> {
+    pub fn graphics_stats(&self) -> crate::render::transport::Stats {
+        match self {
+            Self::Tty(_, r) => r.graphics_stats,
+            Self::Native { .. } => Default::default(),
+        }
+    }
+    pub fn frame(
+        &mut self,
+        e: &Editor,
+        out: &mut impl Write,
+        local: Option<&mut dyn crate::render::transport::Local>,
+    ) -> io::Result<usize> {
         match self {
             Self::Tty(_, r) => {
-                let bytes = r.frame(e).as_bytes();
+                let bytes = r.frame_with_local(e, local).as_bytes();
                 out.write_all(bytes)?;
                 out.flush()?;
                 Ok(bytes.len())

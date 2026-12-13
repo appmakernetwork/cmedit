@@ -20,6 +20,7 @@ mod term_images;
 mod terminal;
 mod theme;
 mod tiles;
+pub(crate) mod transport;
 mod tree;
 use crate::{
     buffer::Pos,
@@ -647,6 +648,7 @@ pub struct Renderer {
     preview: preview::Overlay,
     pages: pages::Overlay,
     placement: Option<graphics::Placement>,
+    pub(crate) graphics_stats: transport::Stats,
     out: String,
 }
 impl Renderer {
@@ -671,6 +673,13 @@ impl Renderer {
         self.valid = false
     }
     pub fn frame(&mut self, editor: &Editor) -> &str {
+        self.frame_with_local(editor, None)
+    }
+    pub(crate) fn frame_with_local(
+        &mut self,
+        editor: &Editor,
+        local: Option<&mut dyn transport::Local>,
+    ) -> &str {
         let popup = folder_menu::plan(editor);
         if popup.is_some() {
             draw_base(editor, &mut self.screen, &mut self.highlight);
@@ -721,7 +730,16 @@ impl Renderer {
                 self.out.push_str(graphics::DELETE)
             }
             if let (Some(p), Some(img)) = (next, editor.overlay_image()) {
-                p.draw(img, editor, &mut self.out)
+                let mut tx = transport::Transport {
+                    local,
+                    zlib: editor.caps.kitty_zlib(),
+                    mode: "sixel",
+                };
+                let start = self.out.len();
+                p.draw(img, editor, &mut tx, &mut self.out);
+                self.graphics_stats.placements += 1;
+                self.graphics_stats.wire += (self.out.len() - start) as u64;
+                self.graphics_stats.mode = tx.mode;
             }
             self.out.push_str(END);
         }

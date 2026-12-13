@@ -1,7 +1,9 @@
-//! Streaming zlib writer. Each 32 KiB piece either uses fixed Huffman
-//! codes and an empty stored block for byte alignment, or a stored block
-//! when compression would expand it. Memory is independent of input size.
+//! The streaming file writer uses fixed Huffman or stored blocks per
+//! 32 KiB piece. Kitty graphics use a separate dynamic-block encoder and
+//! abandon compression when it would expand a raster.
 use super::inflate::{DISTANCES, LENGTHS};
+mod graphics;
+pub(crate) use graphics::compress as graphics;
 
 struct Bits {
     out: Vec<u8>,
@@ -21,22 +23,35 @@ impl Bits {
     fn code(&mut self, value: usize, n: usize) {
         self.put((value as u16).reverse_bits() as usize >> (16 - n), n)
     }
-    fn lit(&mut self, n: usize) {
+    fn lit<const DYNAMIC: bool>(&mut self, n: usize) {
+        // The dynamic alphabet shortens 144..147 to fill the code space
+        // left by removing the two reserved fixed symbols, 286 and 287.
         match n {
             0..144 => self.code(n + 48, 8),
+            144..148 if DYNAMIC => self.code(n + 48, 8),
             144..256 => self.code(n + 256, 9),
             256..280 => self.code(n - 256, 7),
-            _ => self.code(n - 88, 8),
+            _ => self.code(n - if DYNAMIC { 84 } else { 88 }, 8),
         }
     }
-    fn reference(&mut self, length: usize, distance: usize) {
+    fn reference<const DYNAMIC: bool>(&mut self, length: usize, distance: usize) {
         let l = LENGTHS.partition_point(|&n| n <= length) - 1;
         let d = DISTANCES.partition_point(|&n| n <= distance) - 1;
-        self.lit(l + 257);
+        self.lit::<DYNAMIC>(l + 257);
         if l != 28 {
             self.put(length - LENGTHS[l], (l / 4).saturating_sub(1))
         }
-        self.code(d, 5);
+        if DYNAMIC {
+            // Distances 1 and 4 are particularly common in RGBA.
+            match d {
+                0 => self.code(0, 4),
+                3 => self.code(1, 4),
+                1 | 2 => self.code(d + 3, 5),
+                _ => self.code(d + 2, 5),
+            }
+        } else {
+            self.code(d, 5);
+        }
         self.put(distance - DISTANCES[d], (d / 2).saturating_sub(1));
     }
 }
@@ -92,15 +107,15 @@ impl Zlib {
                         while n < 258 && i + n < data.len() && data[p + n] == data[i + n] {
                             n += 1
                         }
-                        bits.reference(n, i - p);
+                        bits.reference::<false>(n, i - p);
                         i += n;
                         continue;
                     }
                 }
-                bits.lit(data[i] as usize);
+                bits.lit::<false>(data[i] as usize);
                 i += 1
             }
-            bits.lit(256);
+            bits.lit::<false>(256);
             bits.put(0, 3);
             if bits.n != 0 {
                 bits.out.push(bits.acc as u8)

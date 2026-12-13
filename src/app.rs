@@ -9,6 +9,7 @@ mod folder;
 mod follow;
 mod fonts;
 mod git;
+mod graphics;
 mod journal;
 mod lint;
 mod loader;
@@ -460,6 +461,7 @@ pub fn run_display(
     let mut jobs = Jobs::default();
     let mut polling = poll::Poll::default();
     let mut animation = animation::Timer::default();
+    let mut graphics = graphics::Transfers::default();
     let mut blink = std::time::Instant::now();
     let mut typing = None;
     let restore = config.restore && paths.is_empty();
@@ -496,6 +498,7 @@ pub fn run_display(
     };
     let mut registered = native;
     'driver: loop {
+        graphics.expire();
         if !registered && (e.doc().vector.is_some() || e.doc().folder.is_some() || e.graphics()) {
             registered = true;
             if let Display::Tty(term, _) = &mut display
@@ -530,7 +533,7 @@ pub fn run_display(
             {
                 e.error(format!("Page read failed: {err}"))
             }
-            bytes += display.frame(&e, &mut output)? as u64;
+            bytes += display.frame(&e, &mut output, graphics.local())? as u64;
             frames += 1;
             repaint = false;
         }
@@ -589,6 +592,12 @@ pub fn run_display(
                 Batch::Keys(events) => events,
             };
             for mut key in events {
+                if let Key::Reply(reply) = &key
+                    && !native
+                    && reply.starts_with("_G")
+                {
+                    graphics.reply(reply, &mut output)?;
+                }
                 if let Key::Reply(s) = &key
                     && s.starts_with("]5113;")
                 {
@@ -883,13 +892,21 @@ pub fn run_display(
     let _ = jobs.store.persist(&e, true);
     display.finish(&mut output);
     drop(output);
+    let gfx = display.graphics_stats();
+    drop(graphics);
     drop(display);
     if stats {
         let unit = if native { "window RGBA" } else { "terminal" };
         eprintln!(
             "CMeDit Rust: {frames} frames, {bytes} {unit} bytes, JPEG decoder ran {} background jobs ({} cancelled)",
             jobs.photo.started, jobs.photo.cancelled
-        )
+        );
+        if gfx.placements > 0 {
+            eprintln!(
+                "CMeDit Rust: {} graphics placements, {} wire bytes, last transport {}",
+                gfx.placements, gfx.wire, gfx.mode
+            );
+        }
     }
     Ok(())
 }
