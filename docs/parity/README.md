@@ -27,7 +27,8 @@ only when deliberately updating the baseline.
 | Pdf | [object reader](../../src/formats/pdf/object.rs), [interpreter](../../src/formats/pdf/engine.rs), [reflow](../../src/formats/pdf/engine/reflow.rs), [page bands](../../src/vector/strip.rs) | Page and object streams, vector paths, images, colour spaces, gradients, forms, fonts, masks, transparency, reading order and selection. PDF and DOCX share page navigation, zoom, drag selection, fit-width scrolling and reflow switching. Encrypted documents, JPEG 2000 and JBIG2 are unsupported. |
 | Svg and vector rendering | [SVG](../../src/formats/svg/mod.rs), [rasterizer](../../src/vector/raster.rs), [driver](../../src/app/vector.rs) | Static SVG and SVGZ, paths and arcs, strokes, gradients, clip paths, masks, groups, filters, embedded images, text and text paths. UTF-8 source edits invalidate the picture. No scripting or external downloads. Some CSS, effects and text shaping differ. |
 | Fonts | [readers](../../src/vector/font/mod.rs), [hinting](../../src/vector/font/hint/mod.rs), [discovery](../../src/platform/fonts.rs) | TrueType, collections, CFF, Type 1, CID mappings, pair positioning and bounded TrueType hints. Fonts are loaded on demand. Bitmap-only colour emoji and full complex-script shaping are gaps. |
-| Image, Gfx | [codecs](../../src/formats/image/mod.rs), [overlays](../../src/render/graphics.rs) | PNG including Adam7, GIF first frame, BMP subset, Netpbm, baseline and progressive Huffman JPEG, EXIF orientation, Kitty and sixel. Display scaling uses nearest samples and sixel uses 64 colours. Animation, WebP and JPEG XL remain open. |
+| Image, Gfx | [codecs](../../src/formats/image/mod.rs), [photo jobs](../../src/app/photo.rs), [overlays](../../src/render/graphics.rs) | [Image comparisons](images.md) cover PNG including Adam7, animated GIF, BMP, Netpbm, WebP, JPEG XL, baseline and progressive Huffman JPEG, EXIF and zoom refinement. Kitty, sixel, cells and native windows support GIF playback. Animated WebP and JPEG XL stop at the first displayed frame. Display scaling uses nearest samples and sixel uses 64 colours. |
+| Jxl, JxlBits, JxlEntropy, JxlModular, JxlVarDct | [decoder](../../src/formats/image/jxl/mod.rs), [entropy codes](../../src/formats/image/jxl/entropy.rs), [layers](../../src/formats/image/jxl/layers.rs) | Bare streams, boxes and fragments, modular and VarDCT, progressive frames, XYB conversion, filters, patches, splines and noise. Limited colour management. Six reversible colour transform cases deliberately follow the original source pixels and djxl. |
 | ImageEdit, ImageRetouch | [model](../../src/picture/mod.rs), [operations](../../src/picture/transform.rs), [tools](../../src/editor/picture.rs), [output](../../src/app/picture.rs) | Editable annotations and text, floating palette, crop and straighten, resize, turns, flips, blur, pixelate, clone, heal, PNG and JPEG export, cancellation and mixed undo. Healing approximates the reference solver with a nearby colour sample or a source point. Fonts, outlines and compositing can give different pixels. Flattened exports omit source metadata. |
 | Vt and integrated terminal | [VT](../../src/vt/mod.rs), [terminal](../../src/terminal.rs), [child processes](../../src/app/terminal.rs), [control socket](../../src/platform/control.rs) | POSIX PTYs, tabs, scrollback, command marks, search, selection, activity, signals, filters, shell hooks, editor clients, piped documents and Rerun on Save. Linux is the tested host. No ConPTY backend, full reflow on resize or complete nested graphics forwarding. |
 | File transfer | [protocol](../../src/transfer.rs), [driver](../../src/app/transfer/mod.rs), [DEFLATE](../../src/formats/deflate.rs) | Consent-gated Kitty uploads and downloads, directory trees, drop offers, progress, cancellation, no-clobber publication and bounded compressed input. Exercised with a protocol peer on a PTY. Live remote use remains unverified. |
@@ -72,7 +73,9 @@ only when deliberately updating the baseline.
 | Bulk replacement | 50 files and a separate 128 MiB staging budget |
 | Table | 1 million records, 4,096 columns, 12 million cells, records under 16 MiB |
 | Session snapshots | 50 named files per session, up to 4 MiB per eligible clean file |
-| Image | 64 MiB encoded, 16,777,216 pixels, 65,536 per axis |
+| Ordinary image | 64 MiB encoded, 16,777,216 pixels, 65,536 per axis. GIF stores up to 4,096 frames and 256 MiB of frame pixels. |
+| JPEG | 160 million input pixels for sequential and 40 million for progressive. At most 40 million displayed pixels and 20,000 per axis. Separate scan and coefficient limits. |
+| PNG | Up to 192 MiB encoded on disk. Accepts ordinary image dimensions and JPEG display dimensions. Streams files of 8 MiB or more. |
 | Picture undo | 2,500 steps, at most three full snapshots, 64 MiB accounting budget for patches and layer pointers |
 | Image drawing | 1,024 layers, 16,384 points per stroke, 2,048 characters per label, 64 queued strokes |
 | Graphical text | Up to 512 cached strips and a 24 MiB pixel budget, 512 glyph masks, 2,097,152 display pixels |
@@ -102,9 +105,12 @@ the reference-dependent commands. Linux is the tested host.
 
 | Command | Evidence |
 | --- | --- |
-| `make lint windows-check test-full` | Formatting, Clippy with warnings denied, Windows cross-target type check, then 220 Rust tests in each of debug and release. |
+| `make lint windows-check test-full` | Formatting, Clippy with warnings denied, Windows cross-target type check, then 264 Rust tests in each of debug and release. |
 | `make pty` | 39 editor tests using a real pseudo-terminal. Includes signals, terminal restoration, screen reconstruction, mouse, clipboard stubs, config, recovery, concurrent instances, undo, workspace changes, mixed text/CSV session restart and a giant wrapped line. |
-| `make formats images` | Eight file and conversion workflows, plus 76 lossless raster and 88 JPEG comparisons with Pillow and 28 rejected truncated inputs. |
+| `make formats images` | Eleven file and conversion workflows, plus 86 lossless raster, 88 JPEG and 330 WebP comparisons with Pillow and 28 rejected truncated inputs. |
+| `make png-parity` | 356 synthetic PNGs from the original stress generator, compared with Haskell and on a single core. |
+| `make pty-jpeg jpeg-parity` | Six original large-photo scenarios, three additional PTY tests, 705 pixel checks from the upstream generator and 68 additional checks covering independent strips and turns. Run these targets serially as they share a photo fixture. |
+| `make jxl-parity jxl-large image-fuzz` | [JPEG XL fixtures and mutation tests](images.md) with an independent decoder and the reference editor. |
 | `make parity` | Builds [the Haskell driver](../../tools/Oracle.hs) against the reference sources, then replays identical raw key sessions through the two input decoders and pure editors. |
 | `python3 tools/parity.py 5000` | 800,143 state comparisons across 5,008 sessions, using seed `0xc0ed17`. Checks buffer text, cursor, selection, modified and overwrite flags, both history depths, internal clipboard and preferred display column. |
 | `python3 tools/parity.py 1000 --clipboard` | 160,161 state comparisons in 1,010 sessions with extra whole-line and selection cut, copy, undo and redo cases. IO effects are excluded. The PTY tests exercise the system helpers. |
@@ -117,7 +123,7 @@ the reference-dependent commands. Linux is the tested host.
 | `make pty-picture` | All 32 standard upstream image editor scenarios. This adapter removes desktop display variables to protect the host clipboard. `make picture-memory` runs both optional large-image measurements on both executables. |
 | `make pty-strips` | Ten original text overlay scenarios and one grid-to-text round trip covering graphical bars, placement ownership and mouse coordinate changes. |
 | `make pty-svg pty-pdf pty-docx` | Original reader and page-strip scenarios, plus SVG source edit/save and fallback tests and a DOCX page/reflow round trip. The Rust close-cycle test samples Linux RSS and idle CPU in place of the GHC collection log. |
-| `make gui-test gui-wayland` | In private displays, exercises editing, saves, clicks, dirty quit, dialogs, Markdown, SVG and raster pictures, PDF navigation, Word reflow, folder thumbnails, Quick Look and inline rename. X11 shared memory, X11 image uploads and nested Wayland all passed. |
+| `make gui-test gui-wayland` | In private displays, exercises editing, saves, clicks, dirty quit, dialogs, Markdown, SVG, GIF playback, WebP, PDF navigation, Word reflow, folder thumbnails, Quick Look and inline rename. X11 shared memory, X11 image uploads and nested Wayland all passed. |
 | `make verify-rendering` | Direct comparisons of [rendered documents and fonts](rendering.md) with the Haskell implementation. Includes malformed documents, installed fonts and icon corpus checks. |
 | `make upstream` | Imports selected original PTY assertions. [The adapter](../../tools/upstream.py) redirects the executable and disposable configuration paths. Coverage includes menus, reload, journals, session restore, bulk saves, tables, search, paging, document bookmarks, PDF and Kitty/sixel mode changes. |
 | `make soak soak-long` | 60,000 and 600,000 scripted operations. Compares first and last quarter memory and operation costs under the original growth thresholds. |
@@ -132,6 +138,13 @@ The [PTY check](../../tools/pty_test.py) also drives Unicode cursor and
 mouse positioning through a file save, a positive REP response,
 a regional scroll in both directions and a URL click against an isolated
 opener. This checks the actual output stream on a Linux pseudo-terminal.
+
+The folder, transfer, terminal, text overlay and upstream test launchers
+remove inherited desktop display variables. A disposable HOME alone
+allows concurrent tests to exchange paths through X11. The path-field
+scenario caught this during parallel verification. All 57 folder
+scenarios passed after isolation, including Ctrl+C and Ctrl+V in that
+field. Clipboard-specific tests use stub helpers or private displays.
 
 The [width check](../../tools/width_parity.py) separately compares all
 1,112,064 Unicode scalars. CMeDit 0.17.0 stops scanning its width ranges
@@ -204,7 +217,7 @@ reference in `../cmedit`. Both builds can take several minutes.
    Check sub-cell scrolling, graphical fallback lines, and mouse alignment
    with real Kitty and sixel terminals at multiple font sizes.
 3. Close the measured gaps in DOCX word positions, PDF meshes and SVG text
-   paths. Improve complex-script shaping and image codecs while retaining
+   paths. Improve complex-script shaping, PNG decode speed and colour management while retaining
    size, work and depth limits for untrusted files.
 4. Continue platform work with a native Windows test run, ConPTY, macOS
    process accounting and desktop clipboard checks.

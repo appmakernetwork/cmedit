@@ -157,12 +157,22 @@ to start in the editor. Gzip-compressed SVGZ and UTF-16 SVG open read-only.
 The static renderer can use embedded images and local references within
 the document directory. It does not run scripts or download resources.
 
-**Images.** PNG, JPEG, WebP, BMP, GIF and Netpbm support `0` to fit,
+**Images.** PNG, JPEG, JPEG XL, WebP, BMP, GIF and Netpbm support `0` to fit,
 `w` to fit width, `1` for actual size, `+` and `-` to zoom, arrows to pan
 and `a` to change rendering modes. Kitty and sixel need positive terminal
 replies. Colour half-blocks and ASCII work without a graphics protocol.
-WebP supports lossless VP8L and lossy VP8, including compressed and
-filtered alpha. Animated WebP and GIF open on the first frame.
+GIFs play in the terminal and in a native window. Entering the picture
+editor pauses playback. Edits keep the current frame pinned. WebP handles
+both VP8L and VP8 with alpha, and JPEG XL handles modular and VarDCT files.
+For animated WebP and JPEG XL you see only the first displayed frame.
+
+**Large photos.** A JPEG can open at a reduced scale. Zoom into a detail
+and the editor decodes a sharper image in the background. Editing or
+exporting waits for the finest supported scale. Press **Esc** to cancel.
+If the file changed on disk, use **File → Revert** to reload it first.
+Photos over the 40 million pixel or 20,000 pixel per side display limit
+remain reduced. Check the scale in the status bar before exporting.
+The [image checks](docs/parity/images.md) describe limits and test cases.
 
 ### Picture editing
 
@@ -297,8 +307,11 @@ compares all Unicode scalars and replays cursor, clipping and wrapping cases.
 Run `make pty-terminal`, `make pty-folders`, `make pty-transfer`,
 `make pty-picture` and `make pty-strips` to exercise each interactive area
 separately. `make pty-svg pty-pdf pty-docx`
-runs the document scenarios. The [coverage map](docs/parity/README.md)
-describes the larger raster, layout and font comparisons.
+runs the document scenarios. `make pty-jpeg` drives the large-photo viewer,
+including a complete JPEG to PNG round trip. `make png-parity`, `make jpeg-parity`
+and `make jxl-parity` compare decoded pixels. See [image checks](docs/parity/images.md)
+for the optional fixture tools and the [coverage map](docs/parity/README.md)
+for the larger raster, layout and font comparisons.
 
 `make gui-test` uses Xvfb, xdotool and Pillow with XCB to run a private
 X11 session. `make gui-wayland` also needs Weston. Both use disposable
@@ -309,7 +322,8 @@ with the reference. See [rendering results](docs/parity/rendering.md) for
 the extra tools and the comparison tolerances.
 
 `make benchmarks` runs paired text, CSV and first-page benchmarks and
-builds an offline chart. Run `make picture-memory` first to include picture editing.
+builds an offline chart. Run `make picture-memory` first to include picture
+editing and `make image-bench` for the decoder time and memory comparisons.
 These measurements require Linux and the reference checkout's optimized
 `cmedit` binary. See the
 [verification notes](docs/parity/README.md) and

@@ -1,0 +1,123 @@
+# Images in CMeDit Rust
+
+The [image readers](../../src/formats/image/mod.rs) return upright RGBA
+pixels. They run without external codecs, a network connection or a desktop
+session. The generators and independent comparisons below are optional test
+tools. The Haskell reference was CMeDit 0.17.0 at [378ba67](reference.txt).
+
+## What was compared
+
+| Inputs | Comparison | Observed result |
+| --- | --- | --- |
+| PNG, BMP, Netpbm and GIF | Generated images against Pillow, including Adam7 and packed palettes | 86 exact RGBA matches. 28 deliberately truncated inputs rejected. |
+| [PNG stress sets](png.tsv) | Haskell's `gen_png_sets.py` across 312 edge images, 33 large filter cases and 11 large colour conversions | All 356 RGBA hashes matched Haskell on the default CPU set and on a single core. |
+| JPEG | Generated RGB photos with EXIF rotation, progressive scans and restart markers against Pillow | 88 exact RGBA matches |
+| [JPEG corpus](jpeg.tsv) | Original `jpegcheck.sh` at full, half, quarter and eighth resolution plus raw component samples | All 141 nonempty files matched at all five settings. Each cell is the largest byte error. The upstream generator also produced nine empty files for sampling layouts ImageMagick could not encode. |
+| JPEG strip boundaries | 17 larger images with odd edges, turns, mixed sampling and restarts at four scales | All 68 matched. Single-core and parallel output hashes agreed. |
+| WebP | Lossy VP8, lossless VP8L, alpha, palettes, edge dimensions, quality and effort settings against Pillow | 330 exact RGBA matches |
+| [JPEG XL](jxl.tsv) | 139 small and medium inputs against Haskell and `djxl` | 133 exact matches to Haskell and 99 exact matches to `djxl`. All 139 within one channel level of `djxl`. All lossless cases agreed with `djxl` exactly. |
+| [Large JPEG XL](jxl-large.tsv) | 32 GNOME wallpapers at 4,096 × 4,096 | All byte-identical to Haskell and within one channel level of `djxl` |
+
+In the JPEG XL tables, `max` is the largest absolute difference in an
+8-bit channel and `different` counts individual differing channel bytes.
+The generator tries modular predictors, all 42 reversible colour transform
+settings, different encoder efforts, responsive encoding, JPEG recompression,
+progressive passes, alpha, patches, noise and several upsampling ratios.
+The generated images test a sample of the decoder's paths. An encoder flag
+does not guarantee that its output used every requested feature.
+
+### Why six lossless files differ
+
+The [inverse colour transform](../../src/formats/image/jxl/modular/transform.rs)
+adds the first channel to the second for type 2. The Haskell function
+`inverseRct` in `src/Cmedit/JxlModular.hs` at lines 900–901 writes that sum
+into the third channel. It loses the original third value. The result is
+visible on transforms 2, 9, 16, 23, 30 and 37, the six permutations of
+this operation. The [comparison](../../tools/jxl_parity.py) requires the
+Rust pixels, the original PNG and `djxl` to agree exactly on all six.
+The port preserves the source pixels. The Haskell checkout is unchanged.
+
+## Interactive behaviour and limits
+
+- **Photos** open at a scale chosen from 1, ½, ¼ and ⅛. Zoom is measured
+  in the upright source coordinates. An independent worker can refine the
+  crop without moving it. The [driver](../../src/app/photo.rs) checks the
+  document identity, requested scale and file stamp before applying a result.
+  Reloading, closing a tab or cancelling a pending action cannot install a
+  stale decode. A pipe is read once at the finest permitted resolution.
+  PDF and Word can request stored samples without EXIF rotation.
+- **JPEG** admits sequential frames up to 160 million input pixels, with
+  up to 40,000 pixels per side. Progressive input stops at 40 million.
+  Display and export use at most 40 million pixels and 20,000 per side.
+  Additional limits cover coefficient memory and scan work. At the size
+  ceiling the best available raster may still be scaled. Exports flatten
+  the current picture and discard metadata.
+- **PNG** supports the ordinary 16,777,216 pixel bound with up to 65,536
+  per side, plus the permitted JPEG display sizes. Disk input is capped
+  at 192 MiB. The [file reader](../../src/file/png.rs) feeds files of
+  8 MiB or more into the [DEFLATE decoder](../../src/formats/inflate.rs)
+  in blocks up to 64 KiB. It retains a 32 KiB history and reconstructs
+  scanlines by pass. Chunk CRCs, the zlib checksum, decoded size and end
+  marker must all pass before the result is published. For compatibility,
+  unknown row filters in a PNG leave the row unfiltered. Unused palette
+  slots default to black with any separately supplied transparency. A
+  missing palette is still an error for an indexed PNG. A pipe has a
+  separate 64 MiB limit.
+- **GIF** handles interlaced frames, transparent pixels, delays, local
+  palettes and disposal including restoring the previous canvas. The
+  retained timeline stops at 4,096 frames or 256 MiB of frame pixels,
+  whichever comes first. Complete frames survive a truncated tail.
+  Cancellation discards the whole result. Native Kitty playback requires
+  positive identification. Other Kitty implementations can swap preloaded
+  placements. Sixel, cells and native windows use timed updates. Some
+  views slow or pause playback to bound redraw work. Editing pins a frame,
+  and the picture export contains one still image.
+- **WebP and JPEG XL** return the first displayed frame. The ordinary
+  64 MiB encoded and 16,777,216 pixel limits apply. JPEG XL also bounds
+  frame count, cumulative frame area, references, entropy tables, channel
+  storage and drawing work. Arbitrary ICC colour transforms and modular
+  YCbCr are unsupported. Decoder comparisons cover the files listed above.
+
+The six original large-photo PTY tests exercise Kitty refinement, changing
+the file during a job, EXIF, the silent terminal fallback and a piped photo
+across tab changes. Three [additional cases](../../tools/photo_test.py)
+exercise cancellation, saving all 6,000 × 4,753 pixels to PNG, reopening
+the 74,378,178-byte export, changed-source refusal and restoring zoom.
+The test compares every exported pixel to Pillow and checks that the JPEG
+did not change. Linux peak RSS on reopen must stay under 170 MiB, including
+the 108.8 MiB raster. The measured peak was 115.7 MiB.
+
+The [format PTY suite](../../tools/format_test.py) also checks animation,
+protocol selection and exports. The [desktop harness](../../tools/gui_test.py)
+uses isolated X11 and Wayland displays to verify GIF playback, pausing while
+editing, resuming after leaving the editor and opening WebP.
+
+## Reproduce
+
+Use Linux, a built sibling checkout with its reference photograph, GHC,
+Python with NumPy and Pillow, ImageMagick with `magick`, and the `cjxl` and
+`djxl` utilities. `taskset` enables the one-core checks. The large sweep
+reads `/usr/share/backgrounds/gnome/*.jxl`. To use other local files, run
+`python3 -B tools/jxl_large.py file1.jxl file2.jxl` after building the two
+decoder examples with `make image-reference` and
+`cargo build --release --example image_decode`.
+
+```sh
+make formats images
+make png-parity
+make jpeg-parity
+make pty-jpeg
+make jxl-parity
+make jxl-large
+make image-fuzz
+```
+
+The [mutation harness](../../examples/image_fuzz.rs) ran the reference
+mutation sequence with release overflow checks, 150 mutations per seed
+file. It completed 25,500 cases and refused 25,237 with decoder errors.
+No panic or ten-second timeout occurred. Accepted mutations are checked for
+consistent dimensions and pixel count. The mutation run tests bounded
+failure and does not validate the content of those images.
+
+See [release measurements](../benchmarks/README.md) for decoder time, peak
+memory and the hashes of the timed inputs and executables.
