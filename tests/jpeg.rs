@@ -304,3 +304,56 @@ fn large_baselines_stream_at_a_safe_scale_and_progressive_images_remain_bounded(
     let cancelled = jpeg_scaled(&bytes, 2, &|| calls.fetch_add(1, Ordering::Relaxed) >= 22);
     assert_eq!(cancelled.unwrap_err(), "Image decoding cancelled");
 }
+
+#[test]
+fn scanline_writers_match_grayscale_rgb_and_rotated_progressive_samples() {
+    let gray = &include_bytes!("fixtures/images/jpegGray8.jpg")[..];
+    let progressive = &include_bytes!("fixtures/images/jpegProgressive.jpg")[..];
+    for bytes in [gray, RGB, COLOUR, progressive, YCCK] {
+        let raw = image::jpeg_samples(bytes, None).unwrap();
+        let (w, h, n, ref samples) = raw;
+        let full = read(bytes).unwrap();
+        assert_eq!(samples.len(), w * h * n);
+        if n == 1 || n == 3 {
+            for (p, s) in full.pixels.iter().zip(samples.chunks_exact(n)) {
+                let expected = if n == 1 {
+                    [s[0]; 3]
+                } else {
+                    [s[0], s[1], s[2]]
+                };
+                assert_eq!(p[..3], expected);
+                assert_eq!(p[3], 255);
+            }
+        }
+        for turn in 2..=8 {
+            let file = [&bytes[..2], &exif(turn, false, 3, 1), &bytes[2..]].concat();
+            assert_eq!(image::jpeg_samples(&file, None).unwrap(), raw);
+            for scale in [1, 2, 4, 8] {
+                let src = jpeg_scaled(bytes, scale, &|| false).unwrap();
+                let rotated = jpeg_scaled(&file, scale, &|| false).unwrap();
+                let (w, h) = (src.width, src.height);
+                let size = if turn >= 5 { (h, w) } else { (w, h) };
+                assert_eq!((rotated.width, rotated.height), size);
+                for y in 0..h {
+                    for x in 0..w {
+                        let dst = match turn {
+                            2 => y * w + w - 1 - x,
+                            3 => (h - 1 - y) * w + w - 1 - x,
+                            4 => (h - 1 - y) * w + x,
+                            5 => x * h + y,
+                            6 => x * h + h - 1 - y,
+                            7 => (w - 1 - x) * h + h - 1 - y,
+                            8 => (w - 1 - x) * h + y,
+                            _ => unreachable!(),
+                        };
+                        assert_eq!(
+                            rotated.pixels[dst],
+                            src.pixels[y * w + x],
+                            "turn {turn}, scale {scale}, at {x},{y}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}

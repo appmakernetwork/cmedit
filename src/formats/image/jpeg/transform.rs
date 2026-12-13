@@ -117,26 +117,33 @@ pub(super) fn samples(
         c.reconstruct(frame.progressive, &|| false)?;
     }
     let (w, h) = (frame.width, frame.height);
-    let mut raw = Vec::with_capacity(w * h * n);
-    for y in 0..h {
-        let rows = frame.rows(y);
-        for x in 0..w {
-            let get = |i: usize| rows[i].sample(x);
-            if n == 1 {
-                raw.push(get(0) as u8);
-                continue;
+    // Raw document streams need the original sample count. Write directly
+    // into their final storage, without an intermediate RGBA image.
+    let mut raw = vec![0; w * h * n];
+    match n {
+        1 => {
+            for (y, dst) in raw.chunks_exact_mut(w).enumerate() {
+                dst.copy_from_slice(frame.gray(y));
             }
-            let abc = [get(0), get(1), get(2)];
-            let samples = if transform {
-                let [a, b, c] = abc;
-                let v = rgb(a, b, c);
-                if n == 4 { v.map(|c| 255 - c) } else { v }
-            } else {
-                abc
-            };
-            raw.extend(samples.map(|v| v as u8));
-            if n == 4 {
-                raw.push(get(3) as u8)
+        }
+        3 => {
+            let mut colour = Colour::new(w, !transform);
+            for (y, dst) in raw.as_chunks_mut::<3>().0.chunks_exact_mut(w).enumerate() {
+                colour.draw(&frame, y, dst);
+            }
+        }
+        _ => {
+            for (y, dst) in raw.as_chunks_mut::<4>().0.chunks_exact_mut(w).enumerate() {
+                let [a, b, c, k] = frame.rows(y);
+                for (x, px) in dst.iter_mut().enumerate() {
+                    let [u, v, w] = [a, b, c].map(|row| row.sample(x));
+                    let [r, g, b] = if transform {
+                        rgb(u, v, w).map(|c| 255 - c)
+                    } else {
+                        [u, v, w]
+                    };
+                    *px = [r as u8, g as u8, b as u8, k.sample(x) as u8];
+                }
             }
         }
     }
@@ -154,7 +161,7 @@ impl Colour {
             rgb,
         }
     }
-    pub fn draw(&mut self, frame: &Frame, y: usize, dst: &mut [[u8; 4]]) {
+    pub fn draw<const N: usize>(&mut self, frame: &Frame, y: usize, dst: &mut [[u8; N]]) {
         #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
         if std::is_x86_feature_detected!("avx2") {
             // SAFETY: only called on CPUs that support the target feature.
@@ -165,12 +172,12 @@ impl Colour {
 
     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
     #[target_feature(enable = "avx2")]
-    fn draw_avx2(&mut self, frame: &Frame, y: usize, dst: &mut [[u8; 4]]) {
+    fn draw_avx2<const N: usize>(&mut self, frame: &Frame, y: usize, dst: &mut [[u8; N]]) {
         self.draw_line(frame, y, dst);
     }
 
     #[inline(always)]
-    fn draw_line(&mut self, frame: &Frame, y: usize, dst: &mut [[u8; 4]]) {
+    fn draw_line<const N: usize>(&mut self, frame: &Frame, y: usize, dst: &mut [[u8; N]]) {
         let [a, b, c, _] = frame.rows(y);
         let [r, g, buff] = &mut self.lines;
         let luma = a.expanded(r);
@@ -182,7 +189,10 @@ impl Colour {
             } else {
                 rgb(v as i32, u as i32, w as i32).map(|v| v as u8)
             };
-            *pixel = [x, y, z, 255];
+            pixel[..3].copy_from_slice(&[x, y, z]);
+            if N == 4 {
+                pixel[3] = 255;
+            }
         }
     }
 }
@@ -193,6 +203,7 @@ pub(super) struct Output {
     meta: Metadata,
     is_rgb: bool,
     colour: Colour,
+    scratch: Vec<[u8; 4]>,
 }
 impl Output {
     pub fn new(frame: &Frame, meta: Metadata) -> Self {
@@ -227,6 +238,7 @@ impl Output {
             meta,
             is_rgb,
             colour: Colour::new(w, is_rgb),
+            scratch: Vec::new(),
             image,
         }
     }
@@ -235,53 +247,55 @@ impl Output {
     }
     pub fn draw(&mut self, frame: &Frame, from: usize, to: usize) {
         let (w, h) = (self.width, self.height);
-        let n = frame.parts.len();
         let adobe = self.meta.adobe;
+        let orientation = self.meta.orientation;
+        let swapped = orientation >= 5;
+        if swapped {
+            self.scratch.resize(w, [0; 4]);
+        }
         for y in from..to.min(h) {
-            if n == 3 && self.meta.orientation == 1 {
-                self.colour
-                    .draw(frame, y, &mut self.image.pixels[y * w..(y + 1) * w]);
-                continue;
-            }
-            let rows = frame.rows(y);
-            let pixel = |x: usize| {
-                let get = |i: usize| rows[i].sample(x);
-                let a = get(0);
-                let [r, g, b] = match n {
-                    1 => [a; 3],
-                    3 if self.is_rgb => [a, get(1), get(2)],
-                    3 => rgb(a, get(1), get(2)),
-                    _ => {
+            // Keep the conversion contiguous even for a rotated image.
+            // Only 90-degree turns require a temporary scanline.
+            let dy = if matches!(orientation, 3 | 4 | 6 | 7) {
+                h - 1 - y
+            } else {
+                y
+            };
+            let dst = if swapped {
+                &mut self.scratch[..]
+            } else {
+                &mut self.image.pixels[dy * w..(dy + 1) * w]
+            };
+            match frame.parts.len() {
+                1 => {
+                    for (&v, px) in frame.gray(y).iter().zip(dst.iter_mut()) {
+                        *px = [v, v, v, 255];
+                    }
+                }
+                3 => self.colour.draw(frame, y, dst),
+                _ => {
+                    let [a, b, c, k] = frame.rows(y);
+                    for (x, px) in dst.iter_mut().enumerate() {
+                        let [u, v, w] = [a, b, c].map(|row| row.sample(x));
                         let inks = if adobe.is_some_and(|v| v != 0) {
-                            rgb(a, get(1), get(2)).map(|v| 255 - v)
+                            rgb(u, v, w).map(|c| 255 - c)
                         } else {
-                            [a, get(1), get(2)]
+                            [u, v, w]
                         };
                         let rem = |v| if adobe.is_some() { v } else { 255 - v };
-                        let k = rem(get(3));
-                        inks.map(|v| (rem(v) * k + 127) / 255)
+                        let key = rem(k.sample(x));
+                        let [r, g, b] = inks.map(|v| ((rem(v) * key + 127) / 255) as u8);
+                        *px = [r, g, b, 255];
                     }
-                };
-                [r as u8, g as u8, b as u8, 255]
-            };
-            if self.meta.orientation == 1 {
-                for (x, dst) in self.image.pixels[y * w..(y + 1) * w].iter_mut().enumerate() {
-                    *dst = pixel(x);
                 }
-                continue;
             }
-            for x in 0..w {
-                let (xx, yy) = match self.meta.orientation {
-                    2 => (w - 1 - x, y),
-                    3 => (w - 1 - x, h - 1 - y),
-                    4 => (x, h - 1 - y),
-                    5 => (y, x),
-                    6 => (h - 1 - y, x),
-                    7 => (h - 1 - y, w - 1 - x),
-                    8 => (y, w - 1 - x),
-                    _ => (x, y),
-                };
-                self.image.pixels[yy * self.image.width + xx] = pixel(x);
+            if matches!(orientation, 2 | 3 | 7 | 8) {
+                dst.reverse();
+            }
+            if swapped {
+                for (col, &px) in self.image.pixels.chunks_exact_mut(h).zip(&self.scratch) {
+                    col[dy] = px;
+                }
             }
         }
     }

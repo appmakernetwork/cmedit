@@ -161,6 +161,12 @@ impl Plane {
     }
 }
 impl Frame {
+    // A single component sets both maximum sampling factors, so
+    // the grayscale plane is always at output resolution.
+    pub(super) fn gray(&self, y: usize) -> &[u8] {
+        debug_assert_eq!(self.parts.len(), 1);
+        self.parts[0].plane.row(y).main
+    }
     pub(super) fn rows(&self, y: usize) -> [Row<'_>; 4] {
         let mut rows = [Row::default(); 4];
         for (row, c) in rows.iter_mut().zip(&self.parts) {
