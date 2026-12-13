@@ -47,7 +47,6 @@ struct Card {
     key: Key,
     cols: usize,
     cells: Box<[Cell]>,
-    folder: bool,
 }
 enum Source {
     Card(Card),
@@ -276,15 +275,7 @@ impl Strips {
         });
         id
     }
-    fn cards(
-        &mut self,
-        s: &Screen,
-        cw: usize,
-        ch: usize,
-        folder: bool,
-        plan: &mut Vec<Place>,
-        out: &mut String,
-    ) {
+    fn cards(&mut self, s: &Screen, cw: usize, ch: usize, plan: &mut Vec<Place>, out: &mut String) {
         let (mut x0, mut y0, mut x1, mut y1) = (s.cols, s.rows, 0, 0);
         for (i, c) in s.cells.iter().enumerate() {
             if c.ch == super::CLEAR {
@@ -317,12 +308,7 @@ impl Strips {
             let cells = (y..y + n)
                 .flat_map(|j| s.cells[j * s.cols + x0..j * s.cols + x1].iter().cloned())
                 .collect();
-            let card = Card {
-                key,
-                cols,
-                cells,
-                folder,
-            };
+            let card = Card { key, cols, cells };
             let id = if let Some(item) = self
                 .rows
                 .iter_mut()
@@ -342,11 +328,7 @@ impl Strips {
                     img.pixels[at..at + band.pixels.len()].copy_from_slice(&band.pixels);
                 }
                 self.seq = (self.seq + 1) % 9_999_999;
-                let id = if folder {
-                    2_500_000_000
-                } else {
-                    Role::Menu.first()
-                } + self.seq;
+                let id = Role::Menu.first() + self.seq;
                 upload(out, id, &img);
                 self.rows.push(Cached {
                     source: Source::Card(card),
@@ -363,7 +345,7 @@ impl Strips {
                 w: cols * cw,
                 h: n * ch,
                 crop: 0,
-                z: if folder { 1 } else { 6 },
+                z: 6,
             });
         }
     }
@@ -421,8 +403,7 @@ impl Strips {
             || e.dialog.is_some()
             || e.picker.is_some()
             || e.completion.is_some();
-        let folder_menu =
-            e.doc().folder.is_some() && e.menu.as_ref().is_some_and(|m| m.open && m.bar.is_none());
+        let folder_menu = super::folder_menu::plan(e).is_some();
         if draw {
             let mut line = |role: Role,
                             y: usize,
@@ -525,9 +506,9 @@ impl Strips {
                 });
             }
         }
-        if draw && (modal || folder_menu) {
+        if draw && modal {
             let popup = super::popup_sheet(e, s);
-            self.cards(&popup, cw, ch, folder_menu, &mut next, out)
+            self.cards(&popup, cw, ch, &mut next, out)
         }
         for old in &self.placed {
             if !next.contains(old) {
@@ -536,20 +517,6 @@ impl Strips {
         }
         for p in &next {
             if reset || !self.placed.contains(p) {
-                if (2_500_000_000..2_600_000_000).contains(&p.id) {
-                    let _ = write!(
-                        out,
-                        "\x1b7\x1b[{};{}H\x1b_Ga=p,q=2,C=1,i={},p={},c={},r={},z={}\x1b\\\x1b8",
-                        p.y / ch + 1,
-                        p.x / cw + 1,
-                        p.id,
-                        p.slot,
-                        p.w / cw,
-                        p.h / ch,
-                        p.z
-                    );
-                    continue;
-                }
                 let _ = write!(
                     out,
                     "\x1b7\x1b[{};{}H\x1b_Ga=p,q=2,C=1,i={},p={},x=0,y={},w={},h={},X={},Y={},z={}\x1b\\\x1b8",

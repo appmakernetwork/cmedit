@@ -871,7 +871,7 @@ impl Editor {
                 _ => "Zoom",
             };
             return format!(
-                "{}×{} {}   {mode}   IMAGE/{} ",
+                "{}x{} {}   {mode}   IMAGE/{} ",
                 img.width,
                 img.height,
                 img.kind,

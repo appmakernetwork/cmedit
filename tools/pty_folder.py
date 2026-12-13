@@ -21,7 +21,7 @@ def home():
     return str(root)
 
 fv.new_home=home
-cases="kitty sixel dumb ctxmenu dblclick reveal sync multiselect multiopen_async nav_backfwd term_here cutpaste copydup cut_sixel drag_tile drag_sixel drag_crumb drag_copy explorer_paste clash progress_cancel quit_replace path_field crumb_drop_cells typeahead details details_sixel sort_menu status_totals".split()
+cases="kitty sixel dumb ctxmenu dblclick reveal sync multiselect multiopen_async nav_backfwd term_here cutpaste copydup cut_sixel drag_tile drag_sixel drag_crumb drag_copy explorer_paste clash progress_cancel quit_replace path_field crumb_drop_cells typeahead details details_sixel sort_menu status_totals ctxmenu_gfx ctxmenu_sixel explorer_ctx_occlusion explorer_ctx_occlusion_sixel crumb_drop crumb_drop_sixel".split()
 if __name__=="__main__":
     with tempfile.TemporaryDirectory() as root:
         fv.WORK=root

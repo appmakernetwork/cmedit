@@ -19,6 +19,8 @@ pub(super) struct Tile {
     slot: usize,
     index: usize,
     kind: Kind,
+    label: bool,
+    theme: super::theme::Theme,
     key: (u64, u64),
     protocol: Protocol,
     selected: bool,
@@ -28,11 +30,113 @@ pub(super) struct Tile {
 #[derive(Default)]
 pub(super) struct Tiles {
     last: Vec<Tile>,
-    uploaded: BTreeMap<u32, (u64, u64)>,
+    uploaded: BTreeMap<u32, UploadKey>,
+}
+#[derive(PartialEq, Eq)]
+struct UploadKey((u64, u64), usize, usize, super::theme::Theme);
+pub(super) fn label_rect(e: &Editor, rect: Rect) -> Option<Rect> {
+    let (_, cw, ch) = e.caps.pixels()?;
+    let l = e.layout();
+    if !e.config.folder_font
+        || rect.h < 3
+        || rect.w < 4
+        || cw > 48
+        || ch > 64
+        || rect.w * cw > 1024
+        || rect.y + rect.h > l.top + l.view.height
+        || rect.x + rect.w > l.cols
+    {
+        return None;
+    }
+    Some(Rect {
+        x: rect.x,
+        y: rect.y + rect.h - 2,
+        w: rect.w - 1,
+        h: 2,
+    })
 }
 impl Tile {
+    fn label_image(self, name: &str, cw: usize, ch: usize) -> Image {
+        use super::Style;
+        use crate::picture::{Point, font::Font, paint::Canvas};
+        let (w, h) = (self.rect.w * cw, self.rect.h * ch);
+        let mut image = super::strips::empty(w, h);
+        let style = if self.selected {
+            Style::Focus
+        } else if matches!(self.kind, Kind::Directory | Kind::Parent) {
+            Style::Type
+        } else {
+            Style::Text
+        };
+        let (fg, bg) = self.theme.rgb(style);
+        image.pixels.fill([bg[0], bg[1], bg[2], 255]);
+        let font = Font::face(false, false);
+        let size = (ch as f32 * 0.8).clamp(7., 36.);
+        let color = [fg[0], fg[1], fg[2], 255];
+        let mut canvas = Canvas::new(&mut image);
+        let mut text = name
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(512)
+            .peekable();
+        for j in 0..2 {
+            let mut ink = vec![];
+            let mut advance = 0.;
+            let mut prev = None;
+            while let Some(&c) = text.peek() {
+                let (kern, width) = font.advance(prev, c, size, true);
+                if !ink.is_empty() && advance + kern + width + 4. > w as f32 {
+                    break;
+                }
+                text.next();
+                ink.push((advance + kern, c));
+                advance += width + kern;
+                prev = Some(c);
+            }
+            if j == 1 && text.peek().is_some() {
+                let dots = font.advance(None, '…', size, false).1;
+                while let Some((x, _)) = ink.pop() {
+                    if x + dots <= w as f32 {
+                        ink.push((x, '…'));
+                        advance = x + dots;
+                        break;
+                    }
+                }
+            }
+            let left = (w as f32 - advance) * 0.5;
+            for (x, c) in ink {
+                font.glyph(
+                    &mut canvas,
+                    Point::new(left + x, (j * ch) as f32 + ch as f32 * 0.78),
+                    c,
+                    size,
+                    false,
+                    color,
+                );
+            }
+            if text.peek().is_none() {
+                break;
+            }
+        }
+        if self.cut {
+            for p in &mut image.pixels {
+                for c in 0..3 {
+                    p[c] = ((p[c] as u16 + bg[c] as u16) / 2) as u8;
+                }
+            }
+        }
+        image
+    }
+
     pub(super) fn native(self, e: &Editor) -> Image {
         let folder = e.doc().folder.as_ref().unwrap();
+        if self.label {
+            return self.label_image(
+                &folder.entries[self.index].name,
+                crate::platform::gui::CELL.0,
+                crate::platform::gui::CELL.1,
+            );
+        }
         let generated;
         let img = if let Some(img) = folder.entries[self.index].thumb.as_deref() {
             img
@@ -74,7 +178,7 @@ impl Tiles {
                     a.rect != b.rect
                         || a.visible != b.visible
                         || a.key != b.key
-                        || a.image != b.image
+                        || a.image != b.image && !(a.label && b.label)
                 }))
     }
     pub fn plan(&self, e: &Editor) -> Vec<Tile> {
@@ -101,7 +205,7 @@ impl Tiles {
         let menu = e
             .menu
             .as_ref()
-            .filter(|m| m.open)
+            .filter(|m| m.open && super::folder_menu::plan(e).is_none())
             .map(|m| m.rect(e.rows, e.cols).0);
         let dialog = e.dialog.as_ref().map(|d| d.rect(e.rows, e.cols));
         let start = g.cols * f.top;
@@ -110,7 +214,10 @@ impl Tiles {
                 .min(f.entries.len())
                 .min(start + 128)
         {
-            let Some(r) = g.rect(f.top, i).and_then(|r| g.icon(r)) else {
+            let Some(tile_rect) = g.rect(f.top, i) else {
+                continue;
+            };
+            let Some(r) = g.icon(tile_rect) else {
                 continue;
             };
             if r.y + r.h > l.top + l.view.height
@@ -129,7 +236,9 @@ impl Tiles {
             let cut = e.explorer.clip.as_ref().is_some_and(|(_, cut)| *cut)
                 && e.explorer.files.contains(&entry.path);
             let image = image + if cut { 100_000 } else { 0 };
-            v.push(Tile {
+            let tile = Tile {
+                label: false,
+                theme: super::theme::Theme::resolve(&e.config.theme, e.light_background),
                 cut,
                 rect: r,
                 image,
@@ -144,7 +253,23 @@ impl Tiles {
                 visible: !f.location.as_ref().is_some_and(|p| r.y < 2 + p.rows(l))
                     && !menu.is_some_and(|m| overlaps(m, r))
                     && !dialog.is_some_and(|d| overlaps(d, r)),
-            })
+            };
+            v.push(tile);
+            if let Some(r) = label_rect(e, tile_rect) {
+                let id =
+                    3_100_000_000 + i as u32 * 4 + u32::from(tile.selected) + 2 * u32::from(cut);
+                v.push(Tile {
+                    label: true,
+                    rect: r,
+                    slot: 100_000 + i + 1,
+                    image: id,
+                    key: (e.doc().id, f.revision),
+                    visible: !f.location.as_ref().is_some_and(|p| r.y < 2 + p.rows(l))
+                        && !menu.is_some_and(|m| overlaps(m, r))
+                        && !dialog.is_some_and(|d| overlaps(d, r)),
+                    ..tile
+                });
+            }
         }
         v
     }
@@ -182,14 +307,17 @@ impl Tiles {
             let r = t.rect;
             let id = t.image;
             let generated;
-            let img = if let Some(img) = f.entries[t.index].thumb.as_deref() {
+            let img = if t.label {
+                generated = t.label_image(&f.entries[t.index].name, cw, ch);
+                &generated
+            } else if let Some(img) = f.entries[t.index].thumb.as_deref() {
                 img
             } else {
                 generated = icon(t.kind);
                 &generated
             };
             let faded;
-            let img = if t.cut {
+            let img = if t.cut && !t.label {
                 let mut dim = Image {
                     width: img.width,
                     height: img.height,
@@ -209,9 +337,10 @@ impl Tiles {
                 img
             };
             out.push_str("\x1b7");
-            if t.protocol == Protocol::Kitty && self.uploaded.get(&id) != Some(&t.key) {
+            let key = UploadKey(t.key, img.width, img.height, t.theme);
+            if t.protocol == Protocol::Kitty && self.uploaded.get(&id) != Some(&key) {
                 upload(out, id, img);
-                self.uploaded.insert(id, t.key);
+                self.uploaded.insert(id, key);
             }
             let _ = write!(out, "\x1b[{};{}H", r.y + 1, r.x + 1);
             match t.protocol {

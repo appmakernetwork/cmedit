@@ -114,7 +114,10 @@ pub(super) fn draw(e: &Editor, l: Layout, s: &mut Screen, f: &Folder) {
                 };
                 s.clip(r.y, col.x, col.w.saturating_sub(1), &value, style)
             }
-        } else {
+        } else if super::tiles::label_rect(e, r).is_none()
+            || i >= f.top * g.cols + 128
+            || g.icon(r).is_none()
+        {
             let name = width::take_cells(&file.name, r.w.saturating_sub(1));
             let x = r.x + (r.w.saturating_sub(width::cells(name))) / 2;
             s.string((r.y + r.h - 2).min(last - 1), x, name, style)

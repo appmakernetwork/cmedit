@@ -8,6 +8,7 @@ pub enum Protocol {
 #[derive(Clone, Copy, Default, Debug)]
 pub struct Caps {
     pub pixel_mode: Option<bool>,
+    pub blue: Option<[u8; 3]>,
     pub rep: bool,
     pub scroll: bool,
     kitty: bool,
@@ -33,6 +34,22 @@ impl Caps {
     }
     pub fn receive(&mut self, reply: &str) {
         let s = reply.trim_end_matches(['\x1b', '\\', '\x07']);
+        if let Some(rgb) = s.strip_prefix("]4;4;rgb:") {
+            let mut parts = rgb.split('/');
+            let mut values = [0; 3];
+            for v in &mut values {
+                let Some(ch) = parts.next().filter(|s| {
+                    (1..=4).contains(&s.len()) && s.bytes().all(|c| c.is_ascii_hexdigit())
+                }) else {
+                    return;
+                };
+                *v = (u32::from_str_radix(ch, 16).unwrap() * 255 / ((1 << (4 * ch.len())) - 1))
+                    as u8;
+            }
+            if parts.next().is_none() {
+                self.blue = Some(values);
+            }
+        }
         if let Some(v) = s.strip_prefix("P>|") {
             self.transfer = crate::transfer::supported(v)
         }
@@ -91,6 +108,16 @@ impl Caps {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn palette_reply_scales_channels_without_accepting_partial_colours() {
+        let mut caps = Caps::default();
+        caps.receive("]4;4;rgb:8181/a2a2/bebe\x1b\\");
+        assert_eq!(caps.blue, Some([129, 162, 190]));
+        for malformed in ["]4;4;rgb:ff/ff", "]4;4;rgb:0/0/0/0", "]4;5;rgb:ff/ff/ff"] {
+            caps.receive(malformed);
+            assert_eq!(caps.blue, Some([129, 162, 190]));
+        }
+    }
     #[test]
     fn graphics_require_explicit_confirmation() {
         let mut c = Caps::default();

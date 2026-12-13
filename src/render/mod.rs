@@ -1,5 +1,6 @@
 //! Pure composition, shared geometry, and differential terminal output.
 mod folder;
+mod folder_menu;
 mod graphics;
 pub mod gui;
 mod highlight;
@@ -614,6 +615,7 @@ pub struct Renderer {
     draft: Option<u64>,
     strips: strips::Strips,
     tiles: tiles::Tiles,
+    folder_menu: folder_menu::Popup,
     pages: pages::Overlay,
     placement: Option<graphics::Placement>,
     out: String,
@@ -625,6 +627,7 @@ impl Renderer {
     pub fn teardown(&self) -> &'static str {
         if self.strips.active()
             || self.tiles.kitty()
+            || self.folder_menu.kitty()
             || self.pages.active()
             || self.placement.is_some_and(graphics::Placement::kitty)
         {
@@ -637,7 +640,15 @@ impl Renderer {
         self.valid = false
     }
     pub fn frame(&mut self, editor: &Editor) -> &str {
-        draw_cached(editor, &mut self.screen, &mut self.highlight);
+        let popup = folder_menu::plan(editor);
+        if popup.is_some() {
+            draw_base(editor, &mut self.screen, &mut self.highlight);
+        } else {
+            draw_cached(editor, &mut self.screen, &mut self.highlight);
+        }
+        if self.folder_menu.clear(popup) {
+            self.valid = false;
+        }
         let next = graphics::Placement::active(editor);
         let tools = graphics::Tools::active(editor, next);
         let changed =
@@ -709,6 +720,14 @@ impl Renderer {
             editor,
             &self.screen,
             !self.valid || changed && self.placement.is_some_and(graphics::Placement::kitty),
+            &mut self.out,
+        );
+        self.folder_menu.draw(
+            editor,
+            popup,
+            &self.screen,
+            &mut self.strips,
+            !self.valid,
             &mut self.out,
         );
         // Reports already queued before the DECRQM reply still have the old
