@@ -232,6 +232,12 @@ pub const ROWS: &[Row] = &[
         choices: &["terminal", "fine"],
         index: |c| usize::from(c.folder_font),
     },
+    toggle!(
+        "folder-git",
+        "Folder Git badges",
+        "Show Git status on items in the folder grid and details list.",
+        folder_git
+    ),
     Row {
         key: "folder-sort",
         label: "Folder sort",

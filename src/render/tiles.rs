@@ -4,8 +4,12 @@ use crate::{
     caps::Protocol,
     dialog::Rect,
     editor::Editor,
-    folder::{Kind, icon},
-    formats::image::{Image, Mode},
+    folder::{
+        Kind,
+        git::{Badge, State},
+        icon,
+    },
+    formats::image::Image,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -20,6 +24,7 @@ pub(super) struct Tile {
     index: usize,
     kind: Kind,
     label: bool,
+    badge: Option<Badge>,
     theme: super::theme::Theme,
     key: (u64, u64),
     protocol: Protocol,
@@ -158,6 +163,9 @@ impl Tile {
                 dest.pixels[y * w + x] = p;
             }
         }
+        if let Some(b) = self.badge {
+            stamp(&mut dest, b, self.theme)
+        }
         dest
     }
 }
@@ -177,10 +185,17 @@ impl Tiles {
             .is_some_and(|t| t.protocol == Protocol::Sixel)
             && (new.len() != self.last.len()
                 || new.iter().zip(&self.last).any(|(a, b)| {
+                    // Opaque labels and equal-size badge discs fully
+                    // overwrite their predecessors on a transparent sixel.
+                    let covered = (a.label && b.label)
+                        || a.badge.is_some()
+                            && b.badge.is_some()
+                            && a.kind == b.kind
+                            && a.index == b.index;
                     a.rect != b.rect
                         || a.visible != b.visible
                         || a.key != b.key
-                        || a.image != b.image && !(a.label && b.label)
+                        || a.image != b.image && !covered
                 }))
     }
     pub fn plan(&self, e: &Editor) -> Vec<Tile> {
@@ -231,16 +246,22 @@ impl Tiles {
                 continue;
             }
             let entry = &f.entries[i];
+            let state = f.git.badge(entry).filter(|_| e.config.folder_git);
+            let ignored = state.is_some_and(|b| b.state == State::Ignored);
+            let badge = state.filter(|_| !g.details && !ignored);
             let (image, key) = if !g.details && entry.thumb.is_some() {
                 (3_000_000_100 + i as u32, (e.doc().id, f.revision))
             } else {
                 (3_000_000_000 + entry.kind as u32, (0, 0))
             };
-            let cut = e.explorer.clip.as_ref().is_some_and(|(_, cut)| *cut)
-                && e.explorer.files.contains(&entry.path);
-            let image = image + if cut { 100_000 } else { 0 };
+            let cut = ignored
+                || e.explorer.clip.as_ref().is_some_and(|(_, cut)| *cut)
+                    && e.explorer.files.contains(&entry.path);
+            let image =
+                image + badge.map_or(0, Badge::id) * 1_000_000 + if cut { 100_000 } else { 0 };
             let tile = Tile {
                 label: false,
+                badge,
                 theme: super::theme::Theme::resolve(&e.config.theme, e.light_background),
                 cut,
                 rect: r,
@@ -265,6 +286,7 @@ impl Tiles {
                     3_100_000_000 + i as u32 * 4 + u32::from(tile.selected) + 2 * u32::from(cut);
                 v.push(Tile {
                     label: true,
+                    badge: None,
                     rect: r,
                     slot: 100_000 + i + 1,
                     image: id,
@@ -323,23 +345,18 @@ impl Tiles {
                 generated = icon(t.kind);
                 &generated
             };
-            let faded;
-            let img = if t.cut && !t.label {
-                let mut dim = Image {
-                    width: img.width,
-                    height: img.height,
-                    pixels: img.pixels.clone(),
-                    kind: "Cut",
-                    mode: Mode::Auto,
-                    zoom: 0,
-                    x: 0,
-                    y: 0,
-                };
-                for p in &mut dim.pixels {
-                    p[3] /= 2
+            let mut decorated;
+            let img = if (t.cut || t.badge.is_some()) && !t.label {
+                decorated = img.clone();
+                if let Some(badge) = t.badge {
+                    stamp(&mut decorated, badge, t.theme)
                 }
-                faded = dim;
-                &faded
+                if t.cut {
+                    for p in &mut decorated.pixels {
+                        p[3] /= 2
+                    }
+                }
+                &decorated
             } else {
                 img
             };
@@ -383,5 +400,54 @@ pub(super) fn upload(out: &mut String, id: u32, img: &Image) {
         if chunks.peek().is_some() {
             out.push_str("\x1b_G")
         }
+    }
+}
+
+pub(super) fn badge_style(b: Badge) -> super::Style {
+    use super::Style;
+    match b.state {
+        State::Untracked => Style::ActiveNumber,
+        State::Staged => Style::String,
+        State::Modified => Style::Number,
+        State::Conflict => Style::Issue(crate::lint::Severity::Error),
+        State::Ignored => Style::Gutter,
+    }
+}
+fn stamp(img: &mut Image, b: Badge, theme: super::theme::Theme) {
+    use crate::picture::{Point, font::Font, paint::Canvas};
+    let n = img.width.min(img.height);
+    if n < 16 || b.state == State::Ignored {
+        return;
+    }
+    let radius = (n / 5).clamp(7, 40);
+    let (x, y) = (img.width - radius - 1, img.height - radius - 1);
+    let (fg, bg) = theme.rgb(badge_style(b));
+    for row in y - radius..=y + radius {
+        for col in x - radius..=x + radius {
+            let d = (col.abs_diff(x)).pow(2) + (row.abs_diff(y)).pow(2);
+            if d <= radius * radius {
+                let color = if d > (radius - 2).pow(2) || b.inside && d < (radius / 3).pow(2) {
+                    bg
+                } else {
+                    fg
+                };
+                img.pixels[row * img.width + col] = [color[0], color[1], color[2], 255]
+            }
+        }
+    }
+    if !b.inside {
+        let font = Font::face(false, false);
+        let size = radius as f32 * 1.45;
+        let c = b.letter();
+        let x = x as f32 - font.advance(None, c, size, false).1 * 0.5;
+        let point = Point::new(x, y as f32 + size * 0.36);
+        font.glyph(
+            &mut Canvas::new(img),
+            point,
+            c,
+            size,
+            false,
+            [bg[0], bg[1], bg[2], 255],
+        );
     }
 }

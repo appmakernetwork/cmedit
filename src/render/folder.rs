@@ -71,6 +71,7 @@ pub(super) fn draw(e: &Editor, l: Layout, s: &mut Screen, f: &Folder) {
     for i in f.top * g.cols..((f.top + g.rows) * g.cols).min(f.entries.len()) {
         let Some(r) = g.rect(f.top, i) else { continue };
         let file = &f.entries[i];
+        let badge = f.git.badge(file).filter(|_| e.config.folder_git);
         let selected = i == f.selected
             || f.marks.contains(&i)
             || f.drag.is_some_and(|(_, target, _)| target == Some(i));
@@ -80,6 +81,8 @@ pub(super) fn draw(e: &Editor, l: Layout, s: &mut Screen, f: &Folder) {
             } else {
                 Style::Focus
             }
+        } else if badge.is_some_and(|b| b.state == crate::folder::git::State::Ignored) {
+            Style::Gutter
         } else if file.dir() {
             Style::Type
         } else {
@@ -104,6 +107,18 @@ pub(super) fn draw(e: &Editor, l: Layout, s: &mut Screen, f: &Folder) {
                 _ => '◇',
             };
             s.put(icon, r.x + if g.details { 1 } else { r.w / 2 }, mark, style)
+        }
+        if let Some(badge) = badge.filter(|b| b.letter() != ' ')
+            && (g.details || e.caps.pixels().is_none() || g.icon(r).is_none())
+        {
+            let (x, y) = if g.details {
+                (r.x + 3, r.y)
+            } else {
+                (r.x, (r.y + r.h - 2).min(last - 1))
+            };
+            if x < r.x + r.w {
+                s.put(y, x, badge.letter(), super::tiles::badge_style(badge))
+            }
         }
         if g.details {
             for (field, col) in &cols {

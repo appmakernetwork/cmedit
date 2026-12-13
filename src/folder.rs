@@ -1,6 +1,7 @@
 //! Directory documents share one geometry for the renderer, pointer, icon
 //! placements and keyboard paging. Navigation retains paths, never listings.
 pub mod details;
+pub mod git;
 pub mod location;
 pub mod naming;
 pub mod preview;
@@ -233,6 +234,7 @@ pub struct Folder {
     pub session: u64,
     pub look: Option<preview::Look>,
     pub naming: Option<naming::Naming>,
+    pub git: git::Marks,
     pub drop_pending: bool,
     pub back: VecDeque<(PathBuf, PathBuf)>,
     pub forward: VecDeque<(PathBuf, PathBuf)>,
@@ -269,6 +271,7 @@ impl Folder {
             session: 0,
             look: None,
             naming: None,
+            git: Default::default(),
             drop_pending: false,
             back: VecDeque::new(),
             forward: VecDeque::new(),
@@ -345,6 +348,7 @@ impl Folder {
             Visit::Open => None,
         };
         if self.dir != dir {
+            self.git = Default::default();
             self.top = 0
         }
         self.dir = dir;

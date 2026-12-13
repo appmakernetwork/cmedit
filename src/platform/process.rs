@@ -48,7 +48,42 @@ pub fn capture(
     limit: usize,
     stop: &Cancellation,
 ) -> io::Result<Output> {
-    if stop.stopped() {
+    run(cmd, input, deadline, limit, stop, false)
+}
+
+pub(crate) fn status_output(
+    cmd: &mut Command,
+    deadline: Instant,
+    limit: usize,
+    stop: &Cancellation,
+) -> io::Result<Output> {
+    use std::os::unix::process::CommandExt;
+    unsafe extern "C" {
+        fn cm_status_limit() -> std::os::raw::c_int;
+    }
+    cmd.process_group(0);
+    // SAFETY: the child updates its own limits, touching no shared state
+    // and using no heap allocation between fork and exec.
+    unsafe {
+        cmd.pre_exec(|| {
+            if cm_status_limit() == 0 {
+                Ok(())
+            } else {
+                Err(io::Error::last_os_error())
+            }
+        });
+    }
+    run(cmd, &[], deadline, limit, stop, true)
+}
+fn run(
+    cmd: &mut Command,
+    input: &[u8],
+    deadline: Instant,
+    limit: usize,
+    stop: &Cancellation,
+    group: bool,
+) -> io::Result<Output> {
+    if stop.stopped() || Instant::now() >= deadline {
         return Err(io::ErrorKind::Interrupted.into());
     }
     let mut child = cmd
@@ -114,6 +149,15 @@ pub fn capture(
     };
     let result = run();
     if result.is_err() {
+        if group {
+            unsafe extern "C" {
+                fn cm_status_cancel(group: std::os::raw::c_int);
+            }
+            // SAFETY: this unreaped child still owns the private group id.
+            unsafe {
+                cm_status_cancel(child.id() as i32);
+            }
+        }
         let _ = child.kill();
         let _ = child.wait();
     }

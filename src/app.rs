@@ -6,6 +6,7 @@ mod display;
 mod filter;
 mod folder;
 mod fonts;
+mod git;
 mod journal;
 mod lint;
 mod loader;
@@ -125,6 +126,7 @@ pub struct Jobs {
     transfer: transfer::Driver,
     thumbs: folder::Thumbs,
     preview: preview::Driver,
+    git: git::Driver,
     walk: crate::jobs::Worker<Vec<PathBuf>>,
     definitions: crate::jobs::Worker<Vec<crate::picker::Entry>>,
     search: crate::jobs::Worker<search::Event>,
@@ -407,6 +409,7 @@ pub fn apply(e: &mut Editor, effects: Vec<Effect>, jobs: &mut Jobs) -> bool {
                 }
                 match file::save(e.doc(), &path, expected) {
                     Ok(stamp) => {
+                        jobs.git.invalidate();
                         jobs.lint.saved = Some(e.doc().id);
                         pending.extend(e.saved(path, stamp))
                     }
@@ -514,6 +517,7 @@ pub fn run_display(
             || jobs.transfer.busy()
             || jobs.thumbs.running()
             || jobs.preview.running()
+            || jobs.git.running()
             || jobs.location.running()
             || jobs.filter.running()
             || jobs.scans.running()
@@ -633,6 +637,7 @@ pub fn run_display(
         }
         if let Some(result) = jobs.save.receive() {
             if result.iter().any(|(t, r)| r.is_ok() && t.id == e.doc().id) {
+                jobs.git.invalidate();
                 jobs.lint.saved = Some(e.doc().id)
             }
             let effects = e.batch_done(result);
@@ -774,6 +779,7 @@ pub fn run_display(
         repaint |= jobs.location.tick(&mut e);
         repaint |= jobs.thumbs.tick(&mut e);
         repaint |= jobs.preview.tick(&mut e);
+        repaint |= jobs.git.tick(&mut e);
         if jobs.definitions.running() {
             for _ in 0..8 {
                 let Some(entries) = jobs.definitions.receive() else {

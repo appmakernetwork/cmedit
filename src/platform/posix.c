@@ -191,3 +191,22 @@ int cm_local_parts(unsigned long long seconds, int *parts) {
     parts[4] = l.tm_min;
     return 1;
 }
+
+/* Only for the automatic git status reader. Called after fork, before
+ * exec, with no allocation. Respect an existing stricter resource limit. */
+#include <sys/resource.h>
+int cm_status_limit(void) {
+#ifdef RLIMIT_AS
+    struct rlimit r;
+    const rlim_t cap = (rlim_t)1024 * 1024 * 1024;
+    if (getrlimit(RLIMIT_AS, &r) < 0) return -1;
+    if (r.rlim_cur > cap) r.rlim_cur = cap;
+    if (r.rlim_max > cap) r.rlim_max = cap;
+    return setrlimit(RLIMIT_AS, &r);
+#else
+    return 0;
+#endif
+}
+void cm_status_cancel(int group) {
+    if (group > 1 && group != getpgrp()) (void)kill(-group, SIGKILL);
+}

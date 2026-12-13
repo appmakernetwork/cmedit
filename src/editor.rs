@@ -936,7 +936,14 @@ impl Editor {
                 };
             }
             let pos = (f.selected + 1).min(f.entries.len());
-            let info = f.facts(self.status.is_empty() && self.cols >= 76);
+            let mut info = f.facts(self.status.is_empty() && self.cols >= 76);
+            if self.config.folder_git
+                && f.marks.len() < 2
+                && let Some(badge) = f.active().and_then(|file| f.git.badge(file))
+            {
+                info.push_str(" · ");
+                info.push_str(badge.label());
+            }
             return format!(
                 "{info}   {pos}/{}   {} ",
                 f.entries.len(),

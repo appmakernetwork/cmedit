@@ -15,6 +15,14 @@ pub fn capture(
 ) -> io::Result<Output> {
     Err(io::ErrorKind::Unsupported.into())
 }
+pub(crate) fn status_output(
+    cmd: &mut Command,
+    deadline: Instant,
+    limit: usize,
+    stop: &Cancellation,
+) -> io::Result<Output> {
+    capture(cmd, &[], deadline, limit, stop)
+}
 pub fn shell(command: &str) -> Command {
     let mut cmd = Command::new("cmd.exe");
     cmd.args(["/D", "/C", command]);
