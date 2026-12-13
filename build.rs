@@ -11,7 +11,15 @@ fn main() {
     let cc = env::var_os("CC").unwrap_or_else(|| "cc".into());
     let ar = env::var_os("AR").unwrap_or_else(|| "ar".into());
     let mut archive = Command::new(ar);
-    archive.arg("rcs").arg(out.join("libterm.a"));
+    let lib = out.join("libterm.a");
+    // ar rcs replaces named members but keeps removed or renamed ones.
+    // Recreate this generated archive for incremental builds as well.
+    if let Err(err) = std::fs::remove_file(&lib)
+        && err.kind() != std::io::ErrorKind::NotFound
+    {
+        panic!("cannot rebuild {}: {err}", lib.display())
+    }
+    archive.arg("rcs").arg(lib);
     let mut sources = vec!["posix"];
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") {
         sources.push("gui");

@@ -31,7 +31,6 @@ pub enum Kind {
     DeletePath(PathBuf),
     DeleteItems(Vec<PathBuf>),
     FileClash(Vec<crate::browser::Operation>, usize, Option<Stamp>),
-    FolderLocation,
     GoTo,
     Find,
     Replace,

@@ -115,7 +115,7 @@ mod tests {
     }
 }
 
-pub(crate) use os::rename_new;
+pub(crate) use os::{local_parts, rename_new};
 
 #[cfg(test)]
 mod rename_tests {

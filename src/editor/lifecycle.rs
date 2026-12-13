@@ -390,15 +390,6 @@ impl Editor {
                         .collect(),
                 )];
             }
-            Kind::FolderLocation => {
-                let path = PathBuf::from(d.value(0));
-                let target = if path.is_absolute() || path.starts_with("~") {
-                    path
-                } else {
-                    self.doc().folder.as_ref().unwrap().dir.join(path)
-                };
-                return vec![Effect::Folder(target, crate::folder::Visit::Push)];
-            }
             Kind::Download(_) | Kind::Upload(_) | Kind::DropUpload(..) => {
                 return self.transfer_submit(d);
             }

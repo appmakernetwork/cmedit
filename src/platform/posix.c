@@ -174,3 +174,16 @@ int cm_pty_wait(const int *masters, const int *writing, int n, int timeout_ms) {
     if (ready<=0) return ready;
     return streams[0].revents ? 1 : 2;
 }
+
+#include <time.h>
+int cm_local_parts(unsigned long long seconds, int *parts) {
+    time_t t = (time_t)seconds;
+    struct tm l;
+    if (t < 0 || !localtime_r(&t,&l)) return 0;
+    parts[0] = l.tm_year + 1900;
+    parts[1] = l.tm_mon + 1;
+    parts[2] = l.tm_mday;
+    parts[3] = l.tm_hour;
+    parts[4] = l.tm_min;
+    return 1;
+}

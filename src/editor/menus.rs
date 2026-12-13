@@ -28,6 +28,17 @@ impl Editor {
             return self.terminal_items(false);
         }
         let mut items = menu::base_items(index);
+        if self.doc().folder.is_some() && index == 2 {
+            for item in &mut items {
+                if matches!(item.action, Action::Key(Key::Ctrl('g'))) {
+                    *item = Item::new(
+                        "&Go to Folder…",
+                        "Ctrl+L",
+                        Action::Folder(crate::folder::Action::Location),
+                    );
+                }
+            }
+        }
         if index == 3 && self.can_graphics() {
             let state = if self.config.graphics { "on" } else { "off" };
             items.push(Item::new(
@@ -49,7 +60,9 @@ impl Editor {
             items.insert(0, Item::new("&Folder View", "", Action::Folder(F::View)));
             if self.doc().folder.is_some() {
                 for (label, a) in [
-                    ("Details View", F::Details),
+                    ("Icon View", F::Layout(false)),
+                    ("Details View", F::Layout(true)),
+                    ("Folders First", F::DirsFirst),
                     ("Sort by Name", F::Sort(Order::Name)),
                     ("Sort by Size", F::Sort(Order::Size)),
                     ("Sort by Date Modified", F::Sort(Order::Date)),
@@ -412,6 +425,9 @@ impl Editor {
             Action::Terminal(_) => unreachable!(),
             Action::Key(k) => return self.update(k),
             Action::Folder(a) => return self.folder_action(a),
+            Action::Subfolder(path) => {
+                return vec![Effect::Folder(path, crate::folder::Visit::Push)];
+            }
             Action::File(a) => return self.file_action(a),
             Action::Switch(i) => self.switch(i),
             Action::Restore(path) => return vec![Effect::Restore(path)],
@@ -506,6 +522,11 @@ impl Editor {
                 return self.update(key);
             }
             Key::Nav(nav @ (Nav::Left | Nav::Right), _) => {
+                if let Action::Subfolder(p) = &m.items[0].action
+                    && let Some(parent) = p.parent()
+                {
+                    return self.next_crumb(parent, nav == Nav::Right);
+                }
                 if let Some(i) = m.bar {
                     let len = self.menu_count();
                     self.open_menu(
@@ -544,6 +565,12 @@ impl Editor {
                     }
                 } else if let Some(it) = m.items.iter().find(|it| it.mnemonic == Some(c)) {
                     return self.action(it.action.clone());
+                } else if m.bar.is_none()
+                    && let Some(i) = (1..=n)
+                        .map(|j| (m.selected + j) % n)
+                        .find(|&j| m.items[j].label.to_lowercase().starts_with(c))
+                {
+                    m.selected = i;
                 }
             }
             Key::Mouse(mouse)

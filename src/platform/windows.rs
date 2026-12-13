@@ -154,3 +154,19 @@ pub(crate) fn rename_new(from: &std::path::Path, to: &std::path::Path) -> io::Re
         Ok(())
     }
 }
+
+pub(crate) fn local_parts(seconds: u64) -> [i32; 5] {
+    unsafe extern "C" {
+        fn _localtime64_s(tm: *mut i32, seconds: *const i64) -> i32;
+    }
+    let mut tm = [0i32; 9];
+    let Ok(t) = i64::try_from(seconds) else {
+        return [0; 5];
+    };
+    // SAFETY: the Windows CRT tm is nine ints and time64_t is signed 64-bit.
+    if unsafe { _localtime64_s(tm.as_mut_ptr(), &t) } == 0 {
+        [tm[5] + 1900, tm[4] + 1, tm[3], tm[2], tm[1]]
+    } else {
+        [0; 5]
+    }
+}

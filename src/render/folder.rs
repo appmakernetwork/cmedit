@@ -1,7 +1,10 @@
 use super::{Screen, Style};
 use crate::{
     editor::{Editor, Layout},
-    folder::{Folder, Kind},
+    folder::{
+        Folder, Kind, Order,
+        details::{columns, size},
+    },
     width,
 };
 pub(super) fn draw(e: &Editor, l: Layout, s: &mut Screen, f: &Folder) {
@@ -32,20 +35,35 @@ pub(super) fn draw(e: &Editor, l: Layout, s: &mut Screen, f: &Folder) {
         if files == 1 { "" } else { "s" },
         size(f.total),
         f.order.label(),
-        if f.reverse { "↓" } else { "↑" }
+        if f.order.descending(f.reverse) {
+            "↓"
+        } else {
+            "↑"
+        }
     );
     if !f.typeahead.is_empty() {
-        counts.push_str(&format!("    Find: {}", f.typeahead))
+        counts = format!(" Go to: {}", f.typeahead)
     }
     s.clip(2, x, w, &counts, Style::ActiveNumber);
+    let cols = if f.details { columns(x, w) } else { vec![] };
     if f.details {
-        s.clip(
-            3,
-            x,
-            w,
-            "    Name                                Size             Type",
-            Style::Hot,
-        )
+        s.fill(3, x, w, ' ', Style::Menu);
+        for (order, r) in &cols {
+            let arrow = if *order != f.order {
+                ""
+            } else if f.order.descending(f.reverse) {
+                " ↓"
+            } else {
+                " ↑"
+            };
+            s.clip(
+                3,
+                r.x,
+                r.w,
+                &format!("{}{arrow}", order.label()),
+                Style::Hot,
+            )
+        }
     }
     for i in f.top * g.cols..((f.top + g.rows) * g.cols).min(f.entries.len()) {
         let Some(r) = g.rect(f.top, i) else { continue };
@@ -85,20 +103,16 @@ pub(super) fn draw(e: &Editor, l: Layout, s: &mut Screen, f: &Folder) {
             s.put(icon, r.x + if g.details { 1 } else { r.w / 2 }, mark, style)
         }
         if g.details {
-            s.clip(
-                r.y,
-                r.x + 4,
-                r.w.saturating_sub(26).max(8),
-                &file.name,
-                style,
-            );
-            if r.w >= 40 {
-                let value = if file.dir() {
-                    "Folder".into()
-                } else {
-                    size(file.bytes)
+            for (field, col) in &cols {
+                let value = match field {
+                    Order::Name => file.name.clone(),
+                    Order::Date if file.kind == Kind::Parent => String::new(),
+                    Order::Date => file.date(Some(f.today)),
+                    Order::Size if file.dir() => String::new(),
+                    Order::Size => size(file.bytes),
+                    Order::Type => file.label().into(),
                 };
-                s.string(r.y, r.x + r.w - 21, &value, style)
+                s.clip(r.y, col.x, col.w.saturating_sub(1), &value, style)
             }
         } else {
             let name = width::take_cells(&file.name, r.w.saturating_sub(1));
@@ -106,16 +120,43 @@ pub(super) fn draw(e: &Editor, l: Layout, s: &mut Screen, f: &Folder) {
             s.string((r.y + r.h - 2).min(last - 1), x, name, style)
         }
     }
-    s.cursor = None
-}
-fn size(bytes: u64) -> String {
-    if bytes >= 1024 * 1024 * 1024 {
-        format!("{:.1} GiB", bytes as f64 / 1073741824.)
-    } else if bytes >= 1024 * 1024 {
-        format!("{:.1} MiB", bytes as f64 / 1048576.)
-    } else if bytes >= 1024 {
-        format!("{:.1} KiB", bytes as f64 / 1024.)
-    } else {
-        format!("{bytes} B")
+    s.cursor = None;
+    if let Some(p) = &f.location {
+        let field = &p.field;
+        let width = w.saturating_sub(2).max(1);
+        let (start, at) = width::input_window(&field.text, field.cursor, width);
+        let text = &field.text[crate::buffer::byte_at(&field.text, start)..];
+        s.fill(1, x, w, ' ', Style::Input);
+        s.clip(
+            1,
+            x + 1,
+            width,
+            text,
+            if field.pristine {
+                Style::Selected
+            } else {
+                Style::Input
+            },
+        );
+        s.cursor = Some((1, (x + 1 + at).min(l.cols - 1)));
+        s.fill(2, x, w, ' ', Style::Panel);
+        s.clip(2, x + 1, width, &p.note, Style::Notice);
+        for (i, v) in p
+            .matches
+            .values
+            .iter()
+            .enumerate()
+            .skip(p.first(l))
+            .take(p.rows(l))
+        {
+            let y = 2 + i - p.first(l);
+            let style = if Some(i) == p.selected {
+                Style::Focus
+            } else {
+                Style::Panel
+            };
+            s.fill(y, x, w, ' ', style);
+            s.clip(y, x + 1, width, &v.label(), style);
+        }
     }
 }

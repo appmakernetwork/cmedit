@@ -219,6 +219,39 @@ pub const ROWS: &[Row] = &[
         index: |c| usize::from(c.graphics),
     },
     Row {
+        key: "folder-layout",
+        label: "Folder layout",
+        help: "Default layout of newly opened folders.",
+        choices: &["grid", "details"],
+        index: |c| usize::from(c.folder_details),
+    },
+    Row {
+        key: "folder-font",
+        label: "Folder font",
+        help: "Draw labels and menus in CMeDit Fine or terminal cells.",
+        choices: &["terminal", "fine"],
+        index: |c| usize::from(c.folder_font),
+    },
+    Row {
+        key: "folder-sort",
+        label: "Folder sort",
+        help: "Initial order of newly opened folders.",
+        choices: &["name", "size", "date", "type"],
+        index: |c| c.folder_order as usize,
+    },
+    toggle!(
+        "folder-folders-first",
+        "Folders first",
+        "Keep folders ahead of files.",
+        folder_dirs_first
+    ),
+    toggle!(
+        "folder-sort-descending",
+        "Descending folder sort",
+        "Z to A, newest or largest first.",
+        folder_descending
+    ),
+    Row {
         key: "text-font",
         label: "Text font",
         help: "Choose CMeDit Mono or the system monospace face. Set a family name in the config file.",

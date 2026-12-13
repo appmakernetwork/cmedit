@@ -22,7 +22,13 @@ impl Editor {
         if visit == Visit::Open {
             let mut d = Document::default();
             d.readonly = true;
-            d.folder = Some(Box::new(Folder::new(dir.clone())));
+            let mut folder = Folder::new(dir.clone());
+            folder.home = self.home.clone();
+            folder.details = self.config.folder_details;
+            folder.dirs_first = self.config.folder_dirs_first;
+            folder.order = self.config.folder_order;
+            folder.reverse = folder.order.descending(self.config.folder_descending);
+            d.folder = Some(Box::new(folder));
             self.loaded(d);
         }
         let d = self.doc_mut();
@@ -153,6 +159,11 @@ impl Editor {
             }
             Copy(cut) if !clip.is_empty() => {
                 self.explorer.clip = Some((clip[0].clone(), cut));
+                self.clipboard = clip
+                    .iter()
+                    .map(|p| p.to_string_lossy())
+                    .collect::<Vec<_>>()
+                    .join("\n");
                 self.explorer.files = clip;
                 self.status = format!(
                     "{} {}",
@@ -163,6 +174,7 @@ impl Editor {
                     },
                     if cut { "cut" } else { "copied" }
                 );
+                return vec![Effect::Copy];
             }
             Paste => {
                 if let Some((src, cut)) = self.explorer.clip.clone() {
@@ -209,24 +221,35 @@ impl Editor {
             }
             Search => return self.start_picker(false, false),
             Location => {
-                self.dialog = Some(
-                    Dialog::new(Kind::FolderLocation, "Go to Folder", "", &["Go", "Cancel"])
-                        .field("Path:", &format!("{}/", dir.display())),
-                )
+                self.start_location();
+                return vec![];
             }
             Details => f.details = !f.details,
+            Layout(details) => f.details = details,
+            DirsFirst => {
+                f.dirs_first = !f.dirs_first;
+                f.sort();
+                self.status = if f.dirs_first {
+                    "Folders first"
+                } else {
+                    "Folders and files together"
+                }
+                .into();
+            }
             Hidden => {
                 f.hidden = !f.hidden;
                 return vec![Effect::Folder(dir, Visit::Refresh)];
             }
             Sort(order) => {
+                f.reverse = f.order == order && !f.reverse;
                 f.order = order;
-                f.reverse = false;
-                f.sort()
+                f.sort();
+                self.status = f.order.description(f.reverse);
             }
             Reverse => {
                 f.reverse = !f.reverse;
-                f.sort()
+                f.sort();
+                self.status = f.order.description(f.reverse);
             }
             Zoom(delta) => f.zoom = f.zoom.saturating_add_signed(delta as isize).min(4),
             Look if !parent => return vec![Effect::Preview(path)],
@@ -279,6 +302,10 @@ impl Editor {
             Key::Nav(Nav::Left, m) if m.alt => Back,
             Key::Nav(Nav::Right, m) if m.alt => Forward,
             Key::Nav(Nav::Up, m) if m.alt => Parent,
+            Key::Nav(Nav::Down, m) if m.alt => {
+                let dir = f.dir.clone();
+                return Some(self.crumb_list(dir));
+            }
             Key::Nav(Nav::Insert, _) => New(false),
             Key::Nav(Nav::Delete, _) => Delete,
             Key::Nav(nav, m) => {
@@ -300,17 +327,11 @@ impl Editor {
                 return Some(vec![]);
             }
             Key::Ctrl('a') => {
-                f.marks = f
-                    .entries
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, e)| e.kind != FileKind::Parent)
-                    .map(|(i, _)| i)
-                    .collect();
+                f.mark_all();
                 return Some(vec![]);
             }
             Key::Esc => {
-                f.marks.clear();
+                f.clear_marks();
                 if f.drag.take().is_some() {
                     self.status = "Drag cancelled".into()
                 } else if self.explorer.clip.as_ref().is_some_and(|(_, cut)| *cut) {
@@ -324,7 +345,7 @@ impl Editor {
             }
             Key::Enter => Open,
             Key::Backspace => Parent,
-            Key::Ctrl('l') => Location,
+            Key::Ctrl('l' | 'g') => Location,
             Key::Ctrl('x') => Copy(true),
             Key::Ctrl('c') => Copy(false),
             Key::Ctrl('v') => Paste,
@@ -349,7 +370,9 @@ impl Editor {
             Key::Char('+' | '=') => Zoom(1),
             Key::Char('-') => Zoom(-1),
             Key::Char(' ') => Look,
-            Key::Alt('s') => Sort(Order::Size),
+            Key::Ctrl('1') => Layout(false),
+            Key::Ctrl('2') => Layout(true),
+            Key::Alt('s') => Sort(f.order.next()),
             Key::Alt('S') => Reverse,
             Key::Char(c) if c.is_alphanumeric() => {
                 if f.typeahead.len() < 64 {
@@ -408,12 +431,14 @@ impl Editor {
         add("&New File…", "Ins", New(false));
         add("New &Folder…", "", New(true));
         add("Open Terminal &Here", "", Terminal);
+        add("Go to Folder…", "Ctrl+L", Location);
         if empty {
             add("Sort by Name", "", Sort(Order::Name));
             add("Sort by Size", "", Sort(Order::Size));
             add("Sort by Date Modified", "", Sort(Order::Date));
             add("Sort by Type", "", Sort(Order::Type));
             add("Reverse Order", "Alt+Shift+S", Reverse);
+            add("Folders First", "", DirsFirst);
             add(
                 if f.details {
                     "Icon View"
@@ -511,6 +536,14 @@ impl Editor {
                     (f.top + 1).min(max)
                 }
             }
+            Button::Left if g.details && m.y == 3 => {
+                if let Some((order, _)) = crate::folder::details::columns(l.left, l.view.width)
+                    .into_iter()
+                    .find(|(_, r)| r.contains(m.x, m.y))
+                {
+                    return self.folder_action(Sort(order));
+                }
+            }
             Button::Left if m.y == 1 => {
                 if m.x < l.left + 4 {
                     return self.folder_action(Back);
@@ -522,6 +555,12 @@ impl Editor {
                     return self.folder_action(Search);
                 }
                 if let Some(dir) = crumb {
+                    if f.crumbs(l)
+                        .iter()
+                        .any(|(x, name, _)| *x + width::cells(name) + 1 == m.x)
+                    {
+                        return self.crumb_list(dir);
+                    }
                     return self.visit_folder(dir);
                 }
                 return self.folder_action(Location);
@@ -532,11 +571,11 @@ impl Editor {
                     && !empty
                 {
                     if !f.marks.contains(&i) {
-                        f.marks.clear()
+                        f.clear_marks()
                     }
                     f.selected = i
                 } else {
-                    f.marks.clear()
+                    f.clear_marks()
                 }
                 f.empty_menu = empty;
                 self.folder_menu(m.x, m.y, empty)
@@ -553,7 +592,7 @@ impl Editor {
                     }
                     f.drag = Some((i, None, false))
                 } else {
-                    f.marks.clear()
+                    f.clear_marks()
                 }
             }
             _ => {}

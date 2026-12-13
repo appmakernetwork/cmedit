@@ -25,7 +25,7 @@ if __name__ == "__main__":
             return str(path)
 
         hints.new_home = config_home
-        for name in sys.argv[1:] or ("dumb_fallback", "view_menu_toggle", "kitty_text", "image_chrome", "document_chrome",
+        for name in sys.argv[1:] or ("dumb_fallback", "view_menu_toggle", "kitty_text", "image_chrome", "document_chrome", "folder_chrome",
                                     "prose_markdown", "prose_lint", "modal_cards", "workspace_graphics"):
             print(f"PTY text overlay {name}", flush=True)
             try:

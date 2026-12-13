@@ -141,7 +141,8 @@ impl Tiles {
                 selected: i == f.selected
                     || f.marks.contains(&i)
                     || f.drag.is_some_and(|(_, target, _)| target == Some(i)),
-                visible: !menu.is_some_and(|m| overlaps(m, r))
+                visible: !f.location.as_ref().is_some_and(|p| r.y < 2 + p.rows(l))
+                    && !menu.is_some_and(|m| overlaps(m, r))
                     && !dialog.is_some_and(|d| overlaps(d, r)),
             })
         }

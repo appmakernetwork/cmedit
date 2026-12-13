@@ -17,6 +17,7 @@ pub use filter::Filter;
 mod graphics;
 mod image;
 mod lifecycle;
+mod location;
 mod menus;
 mod mouse;
 mod navigation;
@@ -62,6 +63,7 @@ pub enum Effect {
     List(crate::browser::Target, PathBuf, bool),
     FileBatch(Vec<crate::browser::Operation>),
     Folder(PathBuf, crate::folder::Visit),
+    Inspect(crate::folder::location::Request),
     Preview(PathBuf),
     FileOp(crate::browser::Operation),
     CloseFolder,
@@ -105,6 +107,7 @@ pub struct Editor {
     pub docs: Vec<Document>,
     next_id: u64,
     pub root: PathBuf,
+    pub home: Option<PathBuf>,
     pub sessions: Vec<(PathBuf, String)>,
     pub snapshots: Vec<crate::persistence::Journal>,
     pub explorer: Explorer,
@@ -155,6 +158,7 @@ impl Editor {
             docs: vec![Document::default()],
             next_id: 2,
             root: PathBuf::from("."),
+            home: None,
             sessions: vec![],
             snapshots: vec![],
             explorer: Default::default(),
@@ -387,6 +391,23 @@ impl Editor {
         }
         if self.menu.is_some() {
             return self.menu_key(key);
+        }
+        if self
+            .doc()
+            .folder
+            .as_ref()
+            .is_some_and(|f| f.location.is_some())
+            && let Some(effects) = self.location_key(&key)
+        {
+            return effects;
+        }
+        if self.doc().folder.as_ref().is_some_and(|f| f.drop_pending)
+            && !matches!(key,Key::Mouse(m) if !m.pressed || m.button==crate::input::Button::None)
+        {
+            self.doc_mut().folder.as_mut().unwrap().drop_pending = false;
+            if key == Key::Esc {
+                return vec![];
+            }
         }
         if self
             .doc()
@@ -835,17 +856,9 @@ impl Editor {
     pub fn status_right(&self) -> String {
         let d = self.doc();
         if let Some(f) = &d.folder {
-            let count = if f.marks.is_empty() {
-                String::new()
-            } else {
-                format!("{} selected   ", f.marks.len())
-            };
-            return format!(
-                "{count} {}/{}   {}   Folder ",
-                (f.selected + 1).min(f.entries.len()),
-                f.entries.len(),
-                f.order.label()
-            );
+            let pos = (f.selected + 1).min(f.entries.len());
+            let info = f.facts(self.status.is_empty() && self.cols >= 76);
+            return format!("{info}   {pos}/{}   Folder ", f.entries.len());
         }
         if let Some(view) = d.vector.as_ref().filter(|v| v.visible) {
             return view.label_page(self.image_protocol().is_some());

@@ -468,8 +468,9 @@ impl Strips {
                 for y in 1..l.terminal_top {
                     line(Role::Bar, y, 0, s.cols, cw, ch, y * ch, 0, ch)
                 }
-            } else if e.doc().folder.is_some() {
-                for y in 1..3.min(l.terminal_top) {
+            } else if let Some(f) = &e.doc().folder {
+                let count = f.location.as_ref().map_or(1, |p| p.rows(l).max(1));
+                for y in 1..(2 + count).min(l.terminal_top) {
                     line(Role::Bar, y, 0, s.cols, cw, ch, y * ch, 0, ch)
                 }
             } else if l.sidebar > 0 && !modal {

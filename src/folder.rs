@@ -1,5 +1,7 @@
 //! Directory documents share one geometry for the renderer, pointer, icon
 //! placements and keyboard paging. Navigation retains paths, never listings.
+pub mod details;
+pub mod location;
 use crate::{dialog::Rect, editor::Layout, formats::image::Image, width};
 use std::{
     cmp::Ordering,
@@ -35,6 +37,8 @@ pub enum Action {
     Terminal,
     Search,
     Details,
+    Layout(bool),
+    DirsFirst,
     Hidden,
     Sort(Order),
     Reverse,
@@ -105,6 +109,7 @@ pub struct Entry {
     pub kind: Kind,
     pub bytes: u64,
     pub mtime: u64,
+    pub local: [i32; 5],
     pub thumb: Option<Arc<Image>>,
     pub attempted: bool,
 }
@@ -120,6 +125,7 @@ impl Entry {
             path,
             bytes,
             mtime,
+            local: [0; 5],
             thumb: None,
             attempted: false,
         }
@@ -203,6 +209,11 @@ pub struct Folder {
     pub dir: PathBuf,
     pub entries: Vec<Entry>,
     pub order: Order,
+    pub home: Option<PathBuf>,
+    pub dirs_first: bool,
+    pub today: [i32; 5],
+    marked_dirs: usize,
+    marked_bytes: u128,
     pub reverse: bool,
     pub selected: usize,
     pub top: usize,
@@ -211,6 +222,8 @@ pub struct Folder {
     pub zoom: usize,
     pub details: bool,
     pub typeahead: String,
+    pub location: Option<location::Location>,
+    pub drop_pending: bool,
     pub back: VecDeque<(PathBuf, PathBuf)>,
     pub forward: VecDeque<(PathBuf, PathBuf)>,
     pub empty_menu: bool,
@@ -229,6 +242,11 @@ impl Folder {
             dir,
             entries: vec![],
             order: Order::Name,
+            home: None,
+            dirs_first: true,
+            today: [0; 5],
+            marked_dirs: 0,
+            marked_bytes: 0,
             reverse: false,
             selected: 0,
             top: 0,
@@ -237,6 +255,8 @@ impl Folder {
             zoom: 1,
             details: false,
             typeahead: String::new(),
+            location: None,
+            drop_pending: false,
             back: VecDeque::new(),
             forward: VecDeque::new(),
             empty_menu: false,
@@ -290,8 +310,8 @@ impl Folder {
             }
             Visit::Refresh => Some(previous.1),
             Visit::Push | Visit::Select(_) => {
-                let target = if let Visit::Select(p) = visit {
-                    Some(p)
+                let target = if let Visit::Select(ref p) = visit {
+                    Some(p.clone())
                 } else if self.dir.parent() == Some(&dir) {
                     Some(self.dir.clone())
                 } else {
@@ -321,38 +341,77 @@ impl Folder {
             entry.name = "..".into();
             entries.push(entry)
         }
+        let marks = if visit == Visit::Refresh {
+            self.marked_paths()
+        } else {
+            BTreeSet::new()
+        };
+        self.clear_marks();
         self.entries = entries;
         self.selected = 0;
         self.sort();
+        self.restore_marks(&marks);
         self.selected = 0;
         if let Some(p) = selected {
             self.reveal(&p)
         }
+        self.location = None;
+        self.drop_pending = false;
         self.typeahead.clear();
         self.drag = None;
         self.revision += 1;
     }
+    fn marked_paths(&self) -> BTreeSet<PathBuf> {
+        self.marks
+            .iter()
+            .filter_map(|&i| self.entries.get(i).map(|e| e.path.clone()))
+            .collect()
+    }
+    fn restore_marks(&mut self, marks: &BTreeSet<PathBuf>) {
+        if !marks.is_empty() {
+            for i in 0..self.entries.len() {
+                if marks.contains(&self.entries[i].path) {
+                    self.mark(i, true);
+                }
+            }
+        }
+    }
     pub fn sort(&mut self) {
         let path = self.active_path();
-        self.marks.clear();
+        let marks = self.marked_paths();
+        self.clear_marks();
         self.entries.sort_by(|a, b| {
             let group = |e: &Entry| match e.kind {
                 Kind::Parent => 0,
-                Kind::Directory => 1,
+                Kind::Directory if self.dirs_first => 1,
                 _ => 2,
             };
             let order = match self.order {
                 Order::Name => Ordering::Equal,
-                Order::Date => b.mtime.cmp(&a.mtime),
-                Order::Size => b.bytes.cmp(&a.bytes),
-                Order::Type => a.path.extension().cmp(&b.path.extension()),
+                Order::Date => a.mtime.cmp(&b.mtime),
+                Order::Size => a.bytes.cmp(&b.bytes),
+                Order::Type => a.label().cmp(b.label()).then_with(|| {
+                    let ext = |e: &Entry| {
+                        e.path
+                            .extension()
+                            .unwrap_or_default()
+                            .to_string_lossy()
+                            .to_ascii_lowercase()
+                    };
+                    ext(a).cmp(&ext(b))
+                }),
             }
             .then_with(|| natural(&a.name, &b.name));
             group(a)
                 .cmp(&group(b))
-                .then(if self.reverse { order.reverse() } else { order })
+                .then(if self.order.descending(self.reverse) {
+                    order.reverse()
+                } else {
+                    order
+                })
         });
         self.reveal(&path);
+        self.restore_marks(&marks);
         self.revision += 1;
     }
     pub fn ensure(&mut self, g: Grid) {
@@ -368,22 +427,16 @@ impl Folder {
             return;
         }
         if shift {
-            self.marks.extend(
-                (self.selected.min(i)..=self.selected.max(i))
-                    .filter(|&j| self.entries[j].kind != Kind::Parent),
-            )
+            for j in self.selected.min(i)..=self.selected.max(i) {
+                self.mark(j, true);
+            }
         } else if ctrl {
-            if self.marks.is_empty()
-                && self.selected != i
-                && self.active().is_some_and(|e| e.kind != Kind::Parent)
-            {
-                self.marks.insert(self.selected);
+            if self.marks.is_empty() && self.selected != i {
+                self.mark(self.selected, true);
             }
-            if self.entries[i].kind != Kind::Parent && !self.marks.remove(&i) {
-                self.marks.insert(i);
-            }
+            self.mark(i, !self.marks.contains(&i));
         } else {
-            self.marks.clear()
+            self.clear_marks();
         }
         self.selected = i
     }
@@ -391,16 +444,24 @@ impl Folder {
         let mut n = l.view.width.saturating_sub(25);
         let mut items = vec![];
         for path in self.dir.ancestors() {
-            let label = path.file_name().map_or_else(
-                || path.display().to_string(),
-                |n| n.to_string_lossy().into_owned(),
-            );
+            let home = self.home.as_deref() == Some(path);
+            let label = if home {
+                "~".to_owned()
+            } else {
+                path.file_name().map_or_else(
+                    || path.display().to_string(),
+                    |n| n.to_string_lossy().into_owned(),
+                )
+            };
             let w = width::cells(&label) + 3;
             if w > n && !items.is_empty() {
                 break;
             }
             n = n.saturating_sub(w);
             items.push((label, path.into()));
+            if home {
+                break;
+            }
         }
         let mut x = l.left + 10;
         items

@@ -11,6 +11,7 @@ pub enum Action {
     Picture(crate::picture::Action),
     Terminal(crate::terminal::Action),
     Folder(crate::folder::Action),
+    Subfolder(std::path::PathBuf),
     File(crate::browser::FileAction),
     Graphics,
     Prose,
@@ -218,7 +219,18 @@ impl Menu {
             .max()
             .unwrap_or(12)
             .min(cols);
-        let h = (self.items.len() + 2).min(rows.saturating_sub(usize::from(self.bar.is_some())));
+        let cap = if self
+            .items
+            .first()
+            .is_some_and(|item| matches!(item.action, Action::Subfolder(_)))
+        {
+            18
+        } else {
+            rows
+        };
+        let h = (self.items.len() + 2)
+            .min(cap)
+            .min(rows.saturating_sub(usize::from(self.bar.is_some())));
         let x = self.x.min(cols - w);
         let y = self.y.min(rows - h);
         let first = (self.selected + 1).saturating_sub(h.saturating_sub(2));

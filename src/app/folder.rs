@@ -14,9 +14,12 @@ use std::{
     time::UNIX_EPOCH,
 };
 
-fn listing(dir: &Path) -> io::Result<Vec<Entry>> {
+pub(super) fn listing(dir: &Path, stop: &dyn Fn() -> bool) -> io::Result<Vec<Entry>> {
     let mut list = vec![];
     for item in fs::read_dir(dir)?.take(20_000).flatten() {
+        if stop() {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
         let Ok(m) = item.metadata() else { continue };
         if !m.is_file() && !m.is_dir() && !m.is_symlink() {
             continue;
@@ -26,12 +29,14 @@ fn listing(dir: &Path) -> io::Result<Vec<Entry>> {
             .ok()
             .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
             .map_or(0, |d| d.as_secs());
-        list.push(Entry::new(
+        let mut entry = Entry::new(
             item.path(),
             m.is_dir(),
             if m.is_file() { m.len() } else { 0 },
             time,
-        ))
+        );
+        entry.local = crate::platform::local_parts(time);
+        list.push(entry)
     }
     Ok(list)
 }
@@ -50,28 +55,37 @@ pub fn open(e: &mut Editor, path: PathBuf, mut visit: Visit) {
         visit = Visit::Select(path.clone());
         path.parent().unwrap_or(&path).to_owned()
     };
-    match listing(&dir) {
+    match listing(&dir, &|| false) {
         Err(err) => e.error(format!("{}: {err}", dir.display())),
-        Ok(entries) => {
-            if let Some(tree) = e.explorer.panel.as_mut()
-                && dir.starts_with(&tree.root)
-            {
-                if dir != tree.root {
-                    tree.expand(dir.clone());
-                }
-                tree.merge(
-                    dir.clone(),
-                    entries
-                        .iter()
-                        .map(|t| crate::browser::Entry {
-                            path: t.path.clone(),
-                            dir: t.dir(),
-                        })
-                        .collect(),
-                )
-            }
-            e.folder_ready(dir, entries, visit)
+        Ok(entries) => install(e, dir, entries, visit),
+    }
+}
+pub(super) fn install(e: &mut Editor, dir: PathBuf, entries: Vec<Entry>, visit: Visit) {
+    if let Some(tree) = e.explorer.panel.as_mut()
+        && dir.starts_with(&tree.root)
+    {
+        if dir != tree.root {
+            tree.expand(dir.clone());
         }
+        tree.merge(
+            dir.clone(),
+            entries
+                .iter()
+                .map(|t| crate::browser::Entry {
+                    path: t.path.clone(),
+                    dir: t.dir(),
+                })
+                .collect(),
+        )
+    }
+    e.folder_ready(dir, entries, visit);
+    if let Some(f) = e.doc_mut().folder.as_mut() {
+        f.today = crate::platform::local_parts(
+            std::time::SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs(),
+        );
     }
 }
 pub fn preview(e: &mut Editor, path: PathBuf) {

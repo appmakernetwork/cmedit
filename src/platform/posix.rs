@@ -72,3 +72,15 @@ pub(crate) fn rename_new(from: &std::path::Path, to: &std::path::Path) -> io::Re
         Ok(())
     }
 }
+
+pub(crate) fn local_parts(seconds: u64) -> [i32; 5] {
+    unsafe extern "C" {
+        fn cm_local_parts(seconds: u64, parts: *mut i32) -> i32;
+    }
+    let mut parts = [0; 5];
+    // SAFETY: cm_local_parts fills exactly five C integers on success.
+    unsafe {
+        cm_local_parts(seconds, parts.as_mut_ptr());
+    }
+    parts
+}

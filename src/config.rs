@@ -42,6 +42,11 @@ pub struct Config {
     pub paged: bool,
     pub restore: bool,
     pub folder_view: bool,
+    pub folder_details: bool,
+    pub folder_dirs_first: bool,
+    pub folder_order: crate::folder::Order,
+    pub folder_descending: bool,
+    pub folder_font: bool,
     pub graphics: bool,
     pub text_font: String,
     pub prose: bool,
@@ -82,6 +87,11 @@ impl Default for Config {
             paged: true,
             restore: false,
             folder_view: true,
+            folder_details: false,
+            folder_dirs_first: true,
+            folder_font: true,
+            folder_order: crate::folder::Order::Name,
+            folder_descending: false,
             graphics: false,
             text_font: "builtin".into(),
             prose: false,
@@ -189,7 +199,32 @@ impl Config {
                     _ => return Err(err()),
                 }
             }
-            "folder-font" if value == "terminal" => {}
+            "folder-font" => {
+                self.folder_font = match value.as_str() {
+                    "fine" | "cmedit-fine" => true,
+                    "terminal" => false,
+                    _ => return Err(err()),
+                }
+            }
+            "folder-layout" => {
+                self.folder_details = match value.as_str() {
+                    "grid" | "icons" => false,
+                    "details" | "list" => true,
+                    _ => return Err(err()),
+                }
+            }
+            "folder-folders-first" => self.folder_dirs_first = boolean()?,
+            "folder-sort-descending" => self.folder_descending = boolean()?,
+            "folder-sort" => {
+                use crate::folder::Order::*;
+                self.folder_order = match value.as_str() {
+                    "name" => Name,
+                    "date" | "modified" => Date,
+                    "size" => Size,
+                    "type" => Type,
+                    _ => return Err(err()),
+                }
+            }
             "lint" => self.lint = boolean()?,
             "lint-local" => self.lint_local = boolean()?,
             key if key.starts_with("lint-") => {

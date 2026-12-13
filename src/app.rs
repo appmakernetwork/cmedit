@@ -9,6 +9,7 @@ mod fonts;
 mod journal;
 mod lint;
 mod loader;
+mod location;
 use loader::Target as Destination;
 mod pagination;
 mod picture;
@@ -112,6 +113,7 @@ pub struct Jobs {
     scans: problems::Scans,
     lint: lint::Lint,
     loader: loader::Loader,
+    location: location::Driver,
     vectors: vector::Driver,
     fonts: fonts::Driver,
     picture: crate::jobs::Worker<picture::Result>,
@@ -250,6 +252,7 @@ pub fn apply(e: &mut Editor, effects: Vec<Effect>, jobs: &mut Jobs) -> bool {
             }
             Effect::Preview(path) => folder::preview(e, path),
             Effect::Folder(path, visit) => folder::open(e, path, visit),
+            Effect::Inspect(request) => jobs.location.start(e, request),
             Effect::FileOp(op) => pending.push_front(Effect::FileBatch(vec![op])),
             Effect::KeepBoth(mut ops, i, path) => match crate::file_ops::available_copy(&path) {
                 Ok(dest) => {
@@ -450,6 +453,9 @@ pub fn run_display(
         e.resize(rows, cols);
     }
     e.root = env::current_dir()?;
+    e.home = env::var_os("HOME")
+        .or_else(|| env::var_os("USERPROFILE"))
+        .map(PathBuf::from);
     jobs.store.start(&mut e, restore);
     jobs.loader.paths(&mut e, paths);
     jobs.journals.scan(&mut e);
@@ -503,6 +509,7 @@ pub fn run_display(
             || jobs.file.running()
             || jobs.transfer.busy()
             || jobs.thumbs.running()
+            || jobs.location.running()
             || jobs.filter.running()
             || jobs.scans.running()
             || jobs.lint.running()
@@ -730,6 +737,7 @@ pub fn run_display(
             }
             repaint = true;
         }
+        repaint |= jobs.location.tick(&mut e);
         repaint |= jobs.thumbs.tick(&mut e);
         if jobs.definitions.running() {
             for _ in 0..8 {
