@@ -1,6 +1,8 @@
 //! Bounded, resolution-independent drawing commands shared by document
 //! readers. All coordinates are local to the containing group, y down.
 mod filter;
+mod mesh;
+pub use mesh::Triangle;
 pub mod font;
 mod geom;
 mod paint;
@@ -61,6 +63,7 @@ impl Default for Pen {
 
 #[derive(Clone, Debug, Default)]
 pub struct Group {
+    pub knockout: bool,
     pub children: Arc<[Node]>,
     pub clip: Option<Arc<[Node]>>,
     pub mask: Option<(Arc<[Node]>, bool)>,
@@ -68,6 +71,7 @@ pub struct Group {
 }
 #[derive(Clone, Debug)]
 pub enum Kind {
+    Mesh(Arc<[Triangle]>),
     Fill(Arc<Path>, Brush, Rule),
     Stroke(Arc<Path>, Brush, Arc<Pen>),
     Image(Arc<Image>, bool),
@@ -129,14 +133,29 @@ impl Node {
                 .iter()
                 .filter_map(Self::bounds)
                 .reduce(Rect::union),
+            Kind::Mesh(tris) => Rect::points(tris.iter().flat_map(|t| t.points)),
             Kind::Image(..) => Some(Rect::new(0., 0., 1., 1.)),
         }
         .map(|r| r.map(self.m))
     }
 }
 
+/// A selectable run or glyph. All boxes use the displayed page's
+/// top-left coordinate system, including rotated pages.
+#[derive(Clone, Debug)]
+pub struct PageGlyph {
+    pub bounds: Rect,
+    pub text: Arc<str>,
+}
+impl PageGlyph {
+    pub fn at(mut self, m: Matrix) -> Self {
+        self.bounds = self.bounds.map(m);
+        self
+    }
+}
 #[derive(Debug, Default, Clone)]
 pub struct Scene {
+    pub glyphs: Arc<[PageGlyph]>,
     pub width: f32,
     pub height: f32,
     pub nodes: Arc<[Node]>,
@@ -147,6 +166,7 @@ impl Scene {
         Self {
             width,
             height,
+            glyphs: Arc::new([]),
             nodes: nodes.into(),
             warnings: vec![],
         }

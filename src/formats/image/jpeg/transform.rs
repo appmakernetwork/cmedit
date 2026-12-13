@@ -110,6 +110,52 @@ fn rgb(y: i32, cb: i32, cr: i32) -> [i32; 3] {
     .map(|v| v.clamp(0, 255))
 }
 
+/// Document streams apply their Decode and colour-space mappings to
+/// unconverted samples. The PDF image matrix also owns the orientation.
+pub(super) fn samples(
+    mut frame: Frame,
+    jfif: bool,
+    adobe: Option<u8>,
+    convert: Option<bool>,
+) -> Result<(usize, usize, usize, Vec<u8>)> {
+    let n = frame.parts.len();
+    let transform = adobe.map_or_else(
+        || {
+            convert.unwrap_or_else(|| {
+                n == 3 && (jfif || !frame.parts.iter().map(|p| p.id).eq(*b"RGB"))
+            })
+        },
+        |v| v != 0,
+    );
+    for c in &mut frame.parts {
+        c.reconstruct()?;
+    }
+    let (w, h) = (frame.width, frame.height);
+    let mut raw = Vec::with_capacity(w * h * n);
+    for y in 0..h {
+        for x in 0..w {
+            let get = |i: usize| frame.parts[i].sample(x, y, frame.h, frame.v);
+            if n == 1 {
+                raw.push(get(0) as u8);
+                continue;
+            }
+            let abc = [get(0), get(1), get(2)];
+            let samples = if transform {
+                let [a, b, c] = abc;
+                let v = rgb(a, b, c);
+                if n == 4 { v.map(|c| 255 - c) } else { v }
+            } else {
+                abc
+            };
+            raw.extend(samples.map(|v| v as u8));
+            if n == 4 {
+                raw.push(get(3) as u8)
+            }
+        }
+    }
+    Ok((w, h, n, raw))
+}
+
 pub(super) fn pixels(
     mut frame: Frame,
     jfif: bool,

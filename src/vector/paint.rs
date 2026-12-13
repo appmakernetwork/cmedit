@@ -23,6 +23,9 @@ impl From<Pixel> for Brush {
 pub enum Spread {
     #[default]
     Pad,
+    PadStart,
+    PadEnd,
+    None,
     Repeat,
     Reflect,
 }
@@ -86,7 +89,9 @@ impl Gradient {
             }
         };
         let t = match self.spread {
-            Spread::Pad => t.clamp(0., 1.),
+            Spread::PadStart | Spread::None if t > 1. => return [0; 4],
+            Spread::PadEnd | Spread::None if t < 0. => return [0; 4],
+            Spread::Pad | Spread::PadStart | Spread::PadEnd | Spread::None => t.clamp(0., 1.),
             Spread::Repeat => t.rem_euclid(1.),
             Spread::Reflect => 1. - (t.rem_euclid(2.) - 1.).abs(),
         };

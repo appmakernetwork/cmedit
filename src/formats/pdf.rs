@@ -1,11 +1,15 @@
 //! Bounded PDF text reading for ordinary page trees and content streams.
 //! Unknown graphics operators are skipped. No external renderer, scripts,
 //! attachments, or network resources are executed.
-use super::{Kind, Reader, Section, inflate, rtf::ansi};
-use std::{
-    borrow::Cow,
-    collections::{BTreeMap, HashSet},
-};
+mod color;
+mod engine;
+mod fax;
+mod function;
+mod object;
+mod stream;
+use super::{Kind, Reader, Section, rtf::ansi};
+pub use object::Pdf;
+use std::{collections::BTreeMap, sync::Arc};
 
 pub const MAX_FILE: usize = 128 * 1024 * 1024;
 const MAX_PAGES: usize = 2000;
@@ -121,51 +125,6 @@ impl<'a> Object<'a> {
     fn value(&self, key: &[u8]) -> Option<&'a [u8]> {
         self.field(key)?.next()
     }
-    fn refs(&self, key: &[u8]) -> Vec<usize> {
-        let Some(mut lex) = self.field(key) else {
-            return vec![];
-        };
-        let mut refs = vec![];
-        let mut array = false;
-        while let Some(token) = lex.next() {
-            if token == b"[" {
-                array = true;
-                continue;
-            }
-            if token == b"]" || refs.len() >= 16_384 {
-                break;
-            }
-            let Some(n) = number(token) else { break };
-            if lex.next().and_then(number::<usize>).is_none() || lex.next() != Some(b"R") {
-                break;
-            }
-            refs.push(n);
-            if !array {
-                break;
-            }
-        }
-        refs
-    }
-
-    fn content(&self, budget: &mut usize) -> Result<Cow<'a, [u8]>> {
-        let Some(raw) = self.stream else {
-            return Ok(Cow::Borrowed(&[]));
-        };
-        let max = (*budget).min(MAX_STREAM);
-        if raw.len() > max {
-            return Err("PDF stream limit");
-        }
-        let data = match self.value(b"/Filter") {
-            None => Cow::Borrowed(raw),
-            Some(b"/FlateDecode" | b"/Fl") => Cow::Owned(inflate::zlib(raw, max)?),
-            Some(b"[") if self.field(b"/FlateDecode").is_some() => {
-                Cow::Owned(inflate::zlib(raw, max)?)
-            }
-            _ => return Err("Unsupported PDF content filter"),
-        };
-        *budget -= data.len().max(raw.len());
-        Ok(data)
-    }
 }
 
 fn objects(bytes: &[u8]) -> Result<BTreeMap<usize, Object<'_>>> {
@@ -189,7 +148,7 @@ fn objects(bytes: &[u8]) -> Result<BTreeMap<usize, Object<'_>>> {
         previous = [None, None];
         let start = lex.at;
         let mut obj = Object {
-            dict: &[],
+            dict: &bytes[start..start],
             stream: None,
         };
         while let Some(tok) = lex.next() {
@@ -433,72 +392,32 @@ fn extract(data: &[u8], out: &mut String, page: &mut Preview, ops: &mut usize) -
 }
 
 pub fn read(bytes: &[u8]) -> Result<Reader> {
-    if bytes.len() > MAX_FILE || find(&bytes[..bytes.len().min(1024)], b"%PDF-").is_none() {
-        return Err("Not a supported PDF");
+    if bytes.len() > MAX_FILE {
+        return Err("PDF exceeds 128 MiB");
     }
-    let objects = objects(bytes)?;
-    let mut pages = Vec::new();
-    let mut visited = HashSet::new();
-    let mut stack = objects
-        .values()
-        .find(|o| o.value(b"/Type") == Some(b"/Catalog"))
-        .map(|o| o.refs(b"/Pages"))
-        .unwrap_or_default();
-    while let Some(id) = stack.pop() {
-        if pages.len() == MAX_PAGES || visited.len() > 100_000 {
-            break;
-        }
-        if !visited.insert(id) {
-            continue;
-        }
-        let Some(obj) = objects.get(&id) else {
-            continue;
-        };
-        if obj.value(b"/Type") == Some(b"/Page") {
-            pages.push(id)
-        } else if stack.len() < 50_000 {
-            stack.extend(obj.refs(b"/Kids").into_iter().rev())
-        }
-    }
-    if pages.is_empty() {
-        pages = objects
-            .iter()
-            .filter(|(_, o)| o.value(b"/Type") == Some(b"/Page"))
-            .map(|(&i, _)| i)
-            .take(MAX_PAGES)
-            .collect();
-    }
-    if pages.is_empty() {
-        return Err("No readable PDF page tree");
-    }
+    read_owned(bytes.to_vec(), &|| false)
+}
+pub fn read_owned(bytes: Vec<u8>, stop: &dyn Fn() -> bool) -> Result<Reader> {
+    let file = Arc::new(Pdf::open_checked(bytes, stop)?);
     let mut budget = 128 * 1024 * 1024;
     let mut left = 16usize * 1024 * 1024;
     let mut ops = 8_000_000;
     let mut parts = Vec::new();
     let mut previews = Vec::new();
-    for id in pages {
-        let page = &objects[&id];
-        let mut preview = Preview::default();
-        if let Some(mut l) = page.field(b"/MediaBox")
-            && l.next() == Some(b"[")
-        {
-            let v = (0..4)
-                .filter_map(|_| number::<f32>(l.next()?))
-                .collect::<Vec<_>>();
-            if v.len() == 4 {
-                let (w, h) = ((v[2] - v[0]).abs(), (v[3] - v[1]).abs());
-                if (1.0..=100000.).contains(&w) && (1.0..=100000.).contains(&h) {
-                    preview.width = w;
-                    preview.height = h;
-                }
-            }
+    for (n, page) in file.pages.iter().enumerate() {
+        if stop() {
+            return Err("Cancelled");
         }
+        let mut preview = Preview {
+            width: page.size.w,
+            height: page.size.h,
+            ..Default::default()
+        };
         let mut text = String::new();
-        for stream in page.refs(b"/Contents") {
-            let Some(obj) = objects.get(&stream) else {
+        for stream in file.contents(n) {
+            let Ok(data) = file.stream(stream, &mut budget) else {
                 continue;
             };
-            let data = obj.content(&mut budget)?;
             extract(&data, &mut text, &mut preview, &mut ops)?;
         }
         left = left
@@ -512,6 +431,7 @@ pub fn read(bytes: &[u8]) -> Result<Reader> {
     }
     let mut reader = Reader::new(Kind::Pdf, parts);
     reader.previews = previews;
+    reader.pdf = Some(file);
     Ok(reader)
 }
 

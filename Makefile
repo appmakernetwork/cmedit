@@ -152,3 +152,10 @@ svg-icons: svg-parity
 svg-parity:
 	$(CARGO) build --release --example svgcheck
 	python3 tools/svg_parity.py
+.PHONY: pdf-parity pdf-images
+pdf-parity:
+	$(CARGO) build --release --example pdfcheck
+	python3 tools/pdf_parity.py
+pdf-images:
+	$(CARGO) build --release --example pdfimagecheck
+	python3 -B tools/pdf_images.py --generate

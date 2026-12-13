@@ -1,0 +1,205 @@
+use super::*;
+mod cmap;
+mod font;
+pub(in crate::formats::pdf) use font::PdfFont;
+
+impl Frame {
+    fn shift_text(&mut self, x: f32, y: f32) {
+        self.line = self.line * Matrix::translate(x, y);
+        self.tm = self.line;
+    }
+    fn spacing(&mut self, delta: f32) {
+        let (x, y) = if self.gs.font.as_ref().is_some_and(|v| v.vertical) {
+            (0., delta)
+        } else {
+            (delta * self.gs.horiz, 0.)
+        };
+        self.tm = self.tm * Matrix::translate(x, y)
+    }
+}
+impl Engine<'_> {
+    pub(super) fn text_op(&mut self, f: &mut Frame, op: &[u8], args: &[Value]) -> Option<()> {
+        let n = || args.last().and_then(Value::num);
+        match op {
+            b"BT" => {
+                f.tm = Matrix::ID;
+                f.line = Matrix::ID;
+                f.text_clip.clear()
+            }
+            b"ET" => {
+                if !f.text_clip.is_empty() {
+                    let items = std::mem::take(&mut f.text_clip);
+                    f.clip(items)
+                }
+            }
+            b"Tf" => {
+                f.gs.size = n()?;
+                if let [.., Value::Name(name), _] = args {
+                    let value = self.resource(f, "Font", name).clone();
+                    f.gs.font = self.font(&value);
+                    if f.gs.font.is_none() {
+                        self.warn("Missing PDF font")
+                    }
+                }
+            }
+            b"Tm" => {
+                f.tm = Matrix::new(nums(args)?);
+                f.line = f.tm
+            }
+            b"Td" | b"TD" => {
+                let [x, y] = nums(args)?;
+                if op == b"TD" {
+                    f.gs.leading = -y
+                }
+                f.shift_text(x, y)
+            }
+            b"T*" => f.shift_text(0., -f.gs.leading),
+            b"Tc" => f.gs.tracking = n()?,
+            b"Tw" => f.gs.word = n()?,
+            b"Tz" => f.gs.horiz = n()? * 0.01,
+            b"TL" => f.gs.leading = n()?,
+            b"Ts" => f.gs.rise = n()?,
+            b"Tr" => f.gs.mode = (n()? as u8).min(7),
+            b"Tj" | b"'" | b"\"" => {
+                if op != b"Tj" {
+                    if op == b"\""
+                        && let [a, b, ..] = args
+                    {
+                        f.gs.word = a.num()?;
+                        f.gs.tracking = b.num()?
+                    }
+                    f.shift_text(0., -f.gs.leading)
+                }
+                self.show(f, args.last()?.bytes())
+            }
+            b"TJ" => {
+                for item in args.last()?.array() {
+                    if self.exhausted() {
+                        break;
+                    }
+                    if let Some(v) = item.num() {
+                        f.spacing(-0.001 * f.gs.size * v)
+                    } else {
+                        self.show(f, item.bytes())
+                    }
+                }
+            }
+            _ => (),
+        }
+        Some(())
+    }
+    fn show(&mut self, f: &mut Frame, mut bytes: &[u8]) {
+        let Some(font) = f.gs.font.clone() else {
+            return;
+        };
+        while !bytes.is_empty() && !self.exhausted() {
+            if (self.stop)() {
+                break;
+            }
+            self.letters -= 1;
+            let glyph = font.decode(bytes);
+            bytes = &bytes[glyph.n..];
+            let m = f.tm
+                * Matrix::translate(0., f.gs.rise)
+                * Matrix::scale(f.gs.size * f.gs.horiz, f.gs.size)
+                * Matrix::translate(glyph.offset.x, glyph.offset.y);
+            let advance = glyph.advance * f.gs.size
+                + f.gs.tracking
+                + if glyph.code == 32 && glyph.n == 1 {
+                    f.gs.word
+                } else {
+                    0.
+                };
+            f.spacing(advance);
+            let device = f.gs.m * m;
+            if !device.valid() {
+                continue;
+            }
+            if !glyph.text.is_empty() && f.glyphs.len() < 200_000 {
+                let width = if font.vertical {
+                    1.
+                } else {
+                    glyph.advance.abs().max(0.08)
+                };
+                let bounds = Rect::new(0., -0.2, width, 1.).map(device);
+                if bounds.intersects(f.visible) {
+                    f.glyphs.push(PageGlyph {
+                        bounds,
+                        text: glyph.text.clone(),
+                    })
+                }
+            }
+            if f.gs.mode == 3 {
+                continue;
+            }
+            if let Some((scale, procs, resources)) = &font.type3 {
+                if f.gs.mode == 7 {
+                    continue;
+                }
+                if let Some(id) = font.name(glyph.code).and_then(|name| procs.get(name).id()) {
+                    let mut state = f.gs.clone();
+                    state.font = None;
+                    state.size = 1.;
+                    state.mode = 0;
+                    state.mask = None;
+                    state.fill.alpha = 1.;
+                    state.stroke.alpha = 1.;
+                    state.blend = Blend::Normal;
+                    let res = if matches!(resources, Value::Null) {
+                        &f.resources
+                    } else {
+                        resources
+                    };
+                    if let Some(sub) = self.subscene(id, res, state, false) {
+                        f.push(sub.node.at(device * *scale), f.gs.fill.alpha)
+                    }
+                }
+                continue;
+            }
+            let (Some(gid), Some(face)) = (glyph.gid, &font.face) else {
+                continue;
+            };
+            let key = (font.id, gid);
+            let path = if let Some(p) = self.outlines.get(&key) {
+                p.clone()
+            } else {
+                let p = Arc::new(face.path(gid));
+                self.points = self.points.saturating_sub(p.0.len());
+                if self.outlines.len() < 32768 {
+                    self.outlines.insert(key, p.clone());
+                }
+                p
+            };
+            if path.0.is_empty() {
+                continue;
+            }
+            let local = m * Matrix::scale(glyph.scale, -1.);
+            let view = f.gs.m * local;
+            let fill = matches!(f.gs.mode, 0 | 2 | 4 | 6);
+            let stroke = matches!(f.gs.mode, 1 | 2 | 5 | 6);
+            if fill {
+                f.push(
+                    Node::fill(path.clone(), f.gs.fill.at(view)).at(view),
+                    f.gs.fill.alpha,
+                )
+            }
+            if stroke {
+                self.points = self.points.saturating_sub(path.0.len());
+                let outline = Arc::new(path.map(local));
+                let node = Node::new(Kind::Stroke(
+                    outline,
+                    f.gs.stroke.at(f.gs.m),
+                    Arc::new(f.gs.pen.clone()),
+                ))
+                .at(f.gs.m);
+                f.push(node, f.gs.stroke.alpha)
+            }
+            if f.gs.mode >= 4 {
+                f.text_clip.push(Node::fill(path, WHITE).at(view))
+            }
+            self.commands = self
+                .commands
+                .saturating_sub(1 + usize::from(stroke && fill))
+        }
+    }
+}

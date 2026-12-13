@@ -10,6 +10,7 @@ pub enum Encoding {
     MacRoman,
     WinAnsi,
     Symbol,
+    Dingbats,
 }
 pub fn name(encoding: Encoding, index: usize) -> Option<&'static str> {
     static NAMES: OnceLock<Vec<Vec<&str>>> = OnceLock::new();

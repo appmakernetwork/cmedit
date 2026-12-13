@@ -1,0 +1,324 @@
+//! PDF stream filters. Every stage consumes the same decoded-byte budget,
+//! including failed requests. Terminal image filters stay with the image
+//! decoder, where dimensions and colour space are available.
+use super::{
+    MAX_STREAM, Result,
+    object::{Pdf, Value},
+};
+use std::borrow::Cow;
+
+pub(super) fn filters<'a>(file: &'a Pdf, dict: &'a Value) -> Vec<(&'a str, &'a Value)> {
+    let spec = file.field(dict, "Filter");
+    let params = file.field(dict, "DecodeParms");
+    match spec {
+        Value::Name(k) => vec![(k, params)],
+        Value::Array(a) => a
+            .iter()
+            .enumerate()
+            .take(9)
+            .map(|(i, x)| {
+                let d = if matches!(params, Value::Array(_)) {
+                    file.resolve(params.at(i))
+                } else {
+                    params
+                };
+                (file.resolve(x).name(), d)
+            })
+            .collect(),
+        _ => vec![],
+    }
+}
+pub(super) fn decode<'a>(
+    file: &Pdf,
+    dict: &Value,
+    src: &'a [u8],
+    budget: &mut usize,
+    image: bool,
+) -> Result<Cow<'a, [u8]>> {
+    const LARGE: &str = "PDF stream limit";
+    if src.len() > (*budget).min(MAX_STREAM) {
+        return Err(LARGE);
+    }
+    let mut data = Cow::Borrowed(src);
+    let stages = filters(file, dict);
+    if stages.len() > 8 {
+        return Err("Too many PDF filters");
+    }
+    let mut total = src.len();
+    for (key, params) in stages {
+        let limit = (*budget).min(MAX_STREAM);
+        let stage = match key {
+            "FlateDecode" | "Fl" => crate::formats::inflate::zlib(&data, limit),
+            "LZWDecode" | "LZW" => lzw(
+                &data,
+                limit,
+                file.field(params, "EarlyChange").int() != Some(0),
+            ),
+            "ASCIIHexDecode" | "AHx" => hex(&data, limit),
+            "ASCII85Decode" | "A85" => ascii85(&data, limit),
+            "RunLengthDecode" | "RL" => rle(&data, limit),
+            "DCTDecode" | "DCT" | "CCITTFaxDecode" | "CCF" | "JPXDecode" | "JBIG2Decode"
+                if image =>
+            {
+                break;
+            }
+            _ => Err("Unsupported PDF stream filter"),
+        };
+        let Ok(stage) = stage else {
+            *budget = budget.saturating_sub(limit.min(data.len().saturating_mul(16).max(65536)));
+            return Err("Invalid or unsupported PDF stream");
+        };
+        total = total.max(stage.len());
+        data = Cow::Owned(
+            if matches!(key, "FlateDecode" | "Fl" | "LZWDecode" | "LZW") {
+                predictor(file, params, stage)?
+            } else {
+                stage
+            },
+        );
+    }
+    *budget = budget.checked_sub(total).ok_or(LARGE)?;
+    Ok(data)
+}
+const BAD: &str = "Damaged or oversized PDF stream";
+fn hex(data: &[u8], max: usize) -> Result<Vec<u8>> {
+    let mut v = vec![];
+    let mut hi = None;
+    for &b in data {
+        if b == b'>' {
+            break;
+        }
+        if super::white(b) {
+            continue;
+        }
+        if v.len() >= max {
+            return Err(BAD);
+        }
+        let n = (b as char).to_digit(16).ok_or(BAD)? as u8;
+        if let Some(a) = hi.take() {
+            v.push(a * 16 + n)
+        } else {
+            hi = Some(n)
+        }
+    }
+    if let Some(a) = hi {
+        v.push(a * 16)
+    }
+    Ok(v)
+}
+fn ascii85(data: &[u8], max: usize) -> Result<Vec<u8>> {
+    let (mut value, mut n) = (0u64, 0usize);
+    let mut out = vec![];
+    for &b in data.strip_prefix(b"<~").unwrap_or(data) {
+        if b == b'~' {
+            break;
+        }
+        if super::white(b) {
+            continue;
+        }
+        if b == b'z' && n == 0 {
+            out.extend([0; 4])
+        } else if (b'!'..=b'u').contains(&b) {
+            value = value * 85 + (b - b'!') as u64;
+            n += 1;
+            if n == 5 {
+                out.extend(u32::try_from(value).map_err(|_| BAD)?.to_be_bytes());
+                n = 0;
+                value = 0
+            }
+        } else {
+            return Err(BAD);
+        }
+        if out.len() > max {
+            return Err(BAD);
+        }
+    }
+    if n == 1 {
+        return Err(BAD);
+    }
+    if n > 1 {
+        for _ in n..5 {
+            value = value * 85 + 84
+        }
+        out.extend_from_slice(&(value as u32).to_be_bytes()[..n - 1])
+    }
+    if out.len() > max {
+        return Err(BAD);
+    }
+    Ok(out)
+}
+fn rle(mut data: &[u8], max: usize) -> Result<Vec<u8>> {
+    let mut out = vec![];
+    while let Some((&n, rest)) = data.split_first() {
+        if n == 128 {
+            break;
+        }
+        if n < 128 {
+            let (part, tail) = rest.split_at_checked(1 + n as usize).ok_or(BAD)?;
+            out.extend_from_slice(part);
+            data = tail
+        } else {
+            let (&c, tail) = rest.split_first().ok_or(BAD)?;
+            out.resize(out.len() + 257 - n as usize, c);
+            data = tail
+        }
+        if out.len() > max {
+            return Err(BAD);
+        }
+    }
+    Ok(out)
+}
+fn lzw(data: &[u8], max: usize, early: bool) -> Result<Vec<u8>> {
+    let mut out = Vec::<u8>::new();
+    let mut table = vec![(0usize, 0usize); 4096];
+    let (mut bit, mut size, mut next) = (0usize, 9usize, 258usize);
+    let mut prev = None;
+    while bit + size <= data.len() * 8 {
+        let offset = bit / 8;
+        let mut word = 0usize;
+        for i in 0..3 {
+            word = word * 256 + data.get(offset + i).copied().unwrap_or(0) as usize
+        }
+        let code = (word >> (24 - size - bit % 8)) & ((1 << size) - 1);
+        bit += size;
+        let old = out.len();
+        match code {
+            256 => {
+                size = 9;
+                next = 258;
+                prev = None;
+                continue;
+            }
+            257 => break,
+            0..=255 => out.push(code as u8),
+            _ if code < next => {
+                let (i, len) = table[code];
+                if old + len > max || i + len > old {
+                    return Err(BAD);
+                }
+                out.extend_from_within(i..i + len);
+            }
+            _ if code == next => {
+                let p = prev.ok_or(BAD)?;
+                if old + (old - p) + 1 > max {
+                    return Err(BAD);
+                }
+                out.extend_from_within(p..old);
+                out.push(out[p])
+            }
+            _ => return Err(BAD),
+        }
+        if out.len() > max {
+            return Err(BAD);
+        }
+        if let Some(start) = prev
+            && next < 4096
+        {
+            table[next] = (start, old - start + 1);
+            next += 1;
+            if next + usize::from(early) == 1 << size && size < 12 {
+                size += 1
+            }
+        }
+        prev = Some(old);
+    }
+    Ok(out)
+}
+pub(super) fn bits(s: &[u8], bit: usize, n: usize) -> Option<u16> {
+    let pos = bit / 8;
+    if n == 8 && bit.is_multiple_of(8) {
+        return Some(*s.get(pos)? as u16);
+    }
+    if n == 16 && bit.is_multiple_of(8) {
+        return Some(u16::from_be_bytes([*s.get(pos)?, *s.get(pos + 1)?]));
+    }
+    if n > 8 || n + bit % 8 > 8 {
+        return None;
+    }
+    Some(((*s.get(pos)? as u16) >> (8 - n - bit % 8)) & ((1 << n) - 1))
+}
+fn predictor(file: &Pdf, d: &Value, mut src: Vec<u8>) -> Result<Vec<u8>> {
+    let get = |k, default| file.field(d, k).int().unwrap_or(default);
+    let method = get("Predictor", 1);
+    if method <= 1 {
+        return Ok(src);
+    }
+    let (n, b, w) = (
+        get("Colors", 1),
+        get("BitsPerComponent", 8),
+        get("Columns", 1),
+    );
+    if !(1..=32).contains(&n) || !(1..=65536).contains(&w) || !matches!(b, 1 | 2 | 4 | 8 | 16) {
+        return Err(BAD);
+    }
+    let width = (w * n * b).div_ceil(8);
+    let step = (n * b).div_ceil(8);
+    if method == 2 {
+        if !src.len().is_multiple_of(width) {
+            return Err(BAD);
+        }
+        for row in src.chunks_exact_mut(width) {
+            for k in n..w * n {
+                let i = k * b;
+                let val = bits(row, i, b)
+                    .ok_or(BAD)?
+                    .wrapping_add(bits(row, i - n * b, b).ok_or(BAD)?);
+                if b == 16 {
+                    row[i / 8..i / 8 + 2].copy_from_slice(&val.to_be_bytes())
+                } else {
+                    let shift = 8 - b - i % 8;
+                    let mask = (((1u16 << b) - 1) << shift) as u8;
+                    row[i / 8] = (row[i / 8] & !mask) | (((val as u8) << shift) & mask)
+                }
+            }
+        }
+        return Ok(src);
+    }
+    if !(10..=15).contains(&method) || !src.len().is_multiple_of(width + 1) {
+        return Err(BAD);
+    }
+    let mut prev = vec![0; width];
+    let mut out = 0;
+    for start in (0..src.len()).step_by(width + 1) {
+        let filter = src[start];
+        let row = &mut src[start + 1..start + 1 + width];
+        crate::formats::image::unfilter(filter, row, &prev, step)?;
+        prev.copy_from_slice(row);
+        src.copy_within(start + 1..start + 1 + width, out);
+        out += width;
+    }
+    src.truncate(out);
+    Ok(src)
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn filters_are_bounded() {
+        assert_eq!(
+            ascii85(b"87cURD_*#TDfTZ)+T~>", 99).unwrap(),
+            b"Hello, world!"
+        );
+        assert_eq!(hex(b"61 62 6>", 3).unwrap(), [97, 98, 96]);
+        assert_eq!(
+            rle(&[1, 17, 23, 254, 14, 128], 5).unwrap(),
+            [17, 23, 14, 14, 14]
+        );
+        assert!(ascii85(b"zzz", 10).is_err());
+        assert!(rle(&[129, 4], 8).is_err());
+        let mut bits = String::new();
+        for code in [256, 65, 66, 258, 260, 257] {
+            bits += &format!("{code:09b}")
+        }
+        bits += "00";
+        let packed = bits
+            .as_bytes()
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .map(|v| u8::from_str_radix(std::str::from_utf8(v).unwrap(), 2).unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(lzw(&packed, 8, true).unwrap(), b"ABABABA");
+        assert!(lzw(&packed, 6, false).is_err());
+    }
+}

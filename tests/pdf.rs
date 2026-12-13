@@ -1,0 +1,163 @@
+//! Synthetic PDF pages exercise the same object, text, image and drawing
+//! paths as the interactive reader. No external renderer or fonts needed.
+use cmedit_rs::{
+    formats::pdf::{Pdf, read},
+    vector::{self, Matrix, Rect, Scene},
+};
+fn stream(b: &[u8], extra: &str) -> Vec<u8> {
+    let mut data = format!("<< /Length {} {extra} >>\nstream\n", b.len()).into_bytes();
+    data.extend_from_slice(b);
+    data.extend_from_slice(b"\nendstream");
+    data
+}
+fn document(content: &str, res: &str, attrs: &str, extra: &[Vec<u8>]) -> Vec<u8> {
+    let mut out=b"%PDF-1.5\n1 0 obj <</Type/Catalog/Pages 2 0 R>> endobj\n2 0 obj <</Type/Pages/MediaBox [0 0 200 100]/Kids[3 0 R]>> endobj\n".to_vec();
+    out.extend(format!("3 0 obj <</Type/Page/Parent 2 0 R/Contents 4 0 R /Resources <<{res}>> {attrs}>> endobj\n4 0 obj\n").as_bytes());
+    out.extend(stream(content.as_bytes(), ""));
+    out.extend(b"\nendobj\n");
+    for (i, b) in extra.iter().enumerate() {
+        out.extend(format!("{} 0 obj\n", 5 + i).as_bytes());
+        out.extend(b);
+        out.extend(b"\nendobj\n")
+    }
+    out
+}
+fn page(bytes: Vec<u8>) -> Scene {
+    Pdf::open(bytes)
+        .unwrap()
+        .render(0, &|_, _, _| None, &|| false)
+        .unwrap()
+}
+fn render(s: &Scene) -> Vec<[u8; 4]> {
+    let r = vector::render(
+        s,
+        s.width as usize,
+        s.height as usize,
+        Matrix::ID,
+        [0; 4],
+        &|| false,
+    )
+    .unwrap();
+    assert_eq!(r.skipped, 0);
+    assert!(!r.exhausted);
+    r.image.pixels
+}
+#[test]
+fn page_tree_crop_rotation_and_order() {
+    for (angle, size, x, y) in [
+        (0, (190., 90.), 5, 84),
+        (90, (90., 190.), 5, 5),
+        (180, (190., 90.), 184, 5),
+        (270, (90., 190.), 84, 184),
+        (-90, (90., 190.), 84, 184),
+        (75, (190., 90.), 5, 84),
+    ] {
+        let s = page(document(
+            "1 0 0 rg 10 0 10 10 re f",
+            "",
+            &format!("/CropBox [10 -20 240 90] /Rotate {angle}"),
+            &[],
+        ));
+        assert_eq!((s.width, s.height), size);
+        let pixels = render(&s);
+        assert_eq!(pixels[y * s.width as usize + x], [255, 0, 0, 255]);
+        assert_eq!(pixels[50 * s.width as usize + 50], [255; 4])
+    }
+    let bad = Pdf::open(b"%PDF-1.4\n1 0 obj".to_vec());
+    assert!(bad.is_err())
+}
+#[test]
+fn object_stream_and_revised_object() {
+    let mut data=b"%PDF-1.5\n1 0 obj << /Type /Catalog /Pages 2 0 R >>endobj\n2 0 obj << /Kids [3 0 R] >>endobj\n9 0 obj ".to_vec();
+    data.extend(stream(
+        b"3 0 << /Type /Page /MediaBox [0 0 99 44] >>",
+        "/Type /ObjStm /N 1 /First 4",
+    ));
+    data.extend(b" endobj\n");
+    assert_eq!(
+        Pdf::open(data.clone()).unwrap().size(0).unwrap(),
+        Rect::new(0., 0., 99., 44.)
+    );
+    data.extend(b"3 0 obj << /Type /Page /MediaBox [0 0 50 100] >> endobj");
+    assert_eq!(Pdf::open(data).unwrap().size(0).unwrap().w, 50.)
+}
+#[test]
+fn clips_form_matrix_and_graphics_stack() {
+    let content = "q 0 0 100 100 re W n 0 0 1 rg 0 0 200 100 re f Q q 1 0 0 1 120 20 cm /S Do Q";
+    let s = page(document(
+        content,
+        "/XObject <</S 5 0 R>>",
+        "",
+        &[stream(
+            b"1 0 0 rg 0 0 50 50 re f",
+            "/Subtype /Form /Matrix [2 0 0 2 0 0] /BBox[0 0 10 10]",
+        )],
+    ));
+    let px = render(&s);
+    assert_eq!(px[5050], [0, 0, 255, 255]);
+    assert_eq!(px[5101], [255; 4]);
+    assert_eq!(px[70 * 200 + 130], [255, 0, 0, 255]);
+    assert_eq!(px[70 * 200 + 141], [255; 4])
+}
+#[test]
+fn embedded_font_tj_and_tounicode() {
+    let data=document("BT /F 20 Tf 10 40 Td 2 Tc 50 Tz [(A) -500 (BA)] TJ ET","/Font <</F 5 0 R>>","",&[
+        b"<</Type/Font/Subtype/TrueType/BaseFont/TestSans/FirstChar 65/Widths[700 500]/FontDescriptor 6 0 R/ToUnicode 8 0 R>>".to_vec(),
+        b"<</Type/FontDescriptor/Flags 32/FontFile2 7 0 R>>".to_vec(),
+        stream(include_bytes!("data/font/simple.ttf"),""),
+        stream(b"2 beginbfchar <41> <03B1> <42> <03B2> endbfchar","")
+    ]);
+    let sc = page(data);
+    let glyphs = &sc.glyphs;
+    assert_eq!(glyphs.len(), 3);
+    assert_eq!(&*glyphs[0].text, "α");
+    assert_eq!(&*glyphs[1].text, "β");
+    for (glyph, x) in glyphs.iter().zip([10., 23., 29.]) {
+        assert!((glyph.bounds.x - x).abs() < 1e-4)
+    }
+    let pixels = render(&sc);
+    assert_eq!(pixels[53 * 200 + 12], [0, 0, 0, 255])
+}
+#[test]
+fn images_indirect_lengths_and_inline_masks() {
+    let content = "q 10 0 0 10 10 10 cm /I Do Q q 1 0 0 rg 16 0 0 16 40 10 cm BI /W 8 /H 1 /IM true ID\nA\nEI Q";
+    let data=document(content,"/XObject <</I 5 0 R>>","",&[
+        b"<< /Type /XObject /Subtype /Image /Width 2 /Height 1 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Length 6 0 R >>stream\n\xff\0\0\0\0\xff\nendstream".to_vec(),
+        b"6".to_vec()]);
+    let sc = page(data);
+    let px = render(&sc);
+    assert_eq!(px[85 * 200 + 11], [255, 0, 0, 255]);
+    assert_eq!(px[85 * 200 + 19], [0, 0, 255, 255]);
+    assert_eq!(px[85 * 200 + 41], [255, 0, 0, 255]);
+    assert_eq!(px[85 * 200 + 43], [255; 4])
+}
+#[test]
+fn recursive_forms_and_hostile_repetition_are_bounded() {
+    let s = page(document(
+        "/F Do",
+        "/XObject<</F 5 0 R>>",
+        "",
+        &[stream(b"/F Do", "/Subtype /Form /BBox[0 0 12 10]")],
+    ));
+    assert!(s.warnings.iter().any(|n| n.contains("Recursive")));
+    for name in ["formbomb10.pdf", "t3bomb.pdf"] {
+        let root = std::env::var("REFERENCE").unwrap_or_else(|_| "../cmedit".into());
+        if let Ok(bytes) = std::fs::read(format!("{root}/docs/plans/bench/pdf/hostile/{name}")) {
+            let s = page(bytes);
+            assert!(!s.warnings.is_empty(), "{name}");
+            assert!(s.glyphs.len() <= 200_000);
+        }
+    }
+    assert!(read(b"%PDF-1\ntrailer << /Encrypt 55 0 R >>").is_err());
+}
+#[test]
+fn cancellation_and_truncation() {
+    let data = document("1 g 0 0 3 3 re f", "", "", &[]);
+    let file = Pdf::open(data.clone()).unwrap();
+    assert!(file.render(0, &|_, _, _| None, &|| true).is_err());
+    for i in 0..data.len() {
+        if let Ok(file) = Pdf::open(data[..i].to_vec()) {
+            let _ = file.render(0, &|_, _, _| None, &|| false);
+        }
+    }
+}

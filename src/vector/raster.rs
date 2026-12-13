@@ -267,6 +267,10 @@ fn ink_bounds(nodes: &[Node], m: Matrix, left: &mut usize, depth: usize) -> Opti
         let r = match &node.op {
             Kind::Group(g) if g.filters.is_empty() => ink_bounds(&g.children, t, left, depth + 1)?,
             Kind::Group(_) => return None,
+            Kind::Mesh(tg) => {
+                *left = left.checked_sub(tg.len())?;
+                node.bounds()?.map(m)
+            }
             Kind::Image(..) => Rect::new(0., 0., 1., 1.).map(t),
             Kind::Fill(p, ..) | Kind::Stroke(p, ..) => {
                 *left = left.checked_sub(p.0.len())?;
@@ -394,6 +398,15 @@ impl Context<'_> {
                         return false;
                     }
                 }
+                Kind::Mesh(tris) => {
+                    let mut budget = Budget {
+                        fuel: &mut self.fuel,
+                        stop: self.stop,
+                    };
+                    if !super::mesh::draw(tris, m, img, node, &mut budget) {
+                        return false;
+                    }
+                }
                 Kind::Image(src, smooth) => {
                     let Some(inv) = m.inverse() else { continue };
                     let r = Rect::new(0., 0., 1., 1.).map(m).intersection(viewport);
@@ -442,6 +455,7 @@ impl Context<'_> {
             && g.mask.is_none()
             && g.clip.is_none()
             && g.filters.is_empty()
+            && !g.knockout
         {
             return self.draw(img, &g.children, m, depth);
         }
@@ -479,7 +493,23 @@ impl Context<'_> {
         self.room -= count;
         self.fuel = self.fuel.saturating_sub(count as u64);
         let mut tmp = blank(w, h, [0; 4]);
-        if !self.draw(&mut tmp, &g.children, m, depth) {
+        if g.knockout && g.children.len() > 1 && count <= self.room {
+            self.room -= count;
+            let mut piece = blank(w, h, [0; 4]);
+            for child in g.children.iter() {
+                self.fuel = self.fuel.saturating_sub(2 * count as u64);
+                piece.pixels.fill([0; 4]);
+                if !self.draw(&mut piece, std::slice::from_ref(child), m, depth) {
+                    return false;
+                }
+                for (dest, src) in tmp.pixels.iter_mut().zip(&piece.pixels) {
+                    if src[3] > 0 {
+                        *dest = *src
+                    }
+                }
+            }
+            self.room += count;
+        } else if !self.draw(&mut tmp, &g.children, m, depth) {
             return false;
         }
         if !g.filters.is_empty() {

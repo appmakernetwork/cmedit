@@ -1,0 +1,258 @@
+//! Interpret a page into the shared display list. Paths live outside the
+//! graphics-state stack, PDF clipping survives until Q, and consecutive
+//! paints with one clip share a single group. All nesting shares one fuel
+//! allowance, including the expanded cost of reused form XObjects.
+use super::{Lexer, Pdf, Result, object::Value};
+use crate::vector::*;
+use std::{collections::HashMap, sync::Arc};
+mod forms;
+mod images;
+mod shade;
+mod state;
+mod text;
+use forms::{CacheKey, Cached};
+pub(super) use state::{Frame, Paint, Space, State};
+use text::PdfFont;
+
+pub(super) const BLACK: Pixel = [0, 0, 0, 255];
+pub(super) const WHITE: Pixel = [255; 4];
+const TOO_COMPLEX: &str = "PDF page too complex, truncated";
+const MAX_DEPTH: usize = 18;
+pub(super) struct Engine<'a> {
+    pub file: &'a Pdf,
+    stop: &'a dyn Fn() -> bool,
+    font_bytes: usize,
+    streams: usize,
+    tokens: usize,
+    commands: usize,
+    points: usize,
+    letters: usize,
+    pixels: usize,
+    depth: Vec<usize>,
+    notes: Vec<String>,
+    fonts: font::Book<'a>,
+    font_cache: HashMap<usize, Arc<PdfFont>>,
+    outlines: HashMap<(usize, usize), Arc<Path>>,
+    forms: HashMap<CacheKey, Cached>,
+    images: HashMap<usize, Arc<crate::formats::image::Image>>,
+}
+impl Pdf {
+    pub fn render(
+        &self,
+        page: usize,
+        fonts: &font::Resolver<'_>,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<Scene> {
+        let page_data = self.pages.get(page).ok_or("No such PDF page")?;
+        let mut e = Engine::new(self, fonts, stop);
+        let visible = page_data
+            .size
+            .map(page_data.to_scene.inverse().ok_or("Invalid PDF box")?);
+        let mut frame = Frame::new(
+            self.resolve(&page_data.resources).clone(),
+            State::default(),
+            visible,
+        );
+        let mut args = vec![];
+        for id in self.contents(page) {
+            if stop() {
+                return Err("Cancelled");
+            }
+            match self.stream(id, &mut e.streams) {
+                Ok(data) => e.interpret(&mut frame, &data, &mut args),
+                Err(_) => e.warn("Could not decode PDF content"),
+            }
+            if e.exhausted() {
+                break;
+            }
+        }
+        frame.unclip(0);
+        if !e.exhausted() {
+            e.annotations(&mut frame, self.lookup(page_data.id))
+        }
+        if stop() {
+            return Err("Cancelled");
+        }
+        if e.exhausted() {
+            e.warn(TOO_COMPLEX)
+        }
+        let area = page_data.size;
+        let paper = Node::fill(Path::rect(area), WHITE);
+        let contents = Node::group(frame.nodes).at(page_data.to_scene);
+        let mut sc = Scene::new(area.w, area.h, vec![paper, clip(contents, area)]);
+        sc.glyphs = frame
+            .glyphs
+            .into_iter()
+            .map(|g| g.at(page_data.to_scene))
+            .collect();
+        sc.warnings = e.notes;
+        Ok(sc)
+    }
+}
+fn clip(n: Node, r: Rect) -> Node {
+    Node::new(Kind::Group(Group {
+        children: Arc::new([n]),
+        clip: Some(Arc::new([Node::fill(Path::rect(r), WHITE)])),
+        ..Default::default()
+    }))
+}
+fn nums<const N: usize>(args: &[Value]) -> Option<[f32; N]> {
+    let s = args.last_chunk::<N>()?;
+    let mut out = [0.; N];
+    for (i, v) in s.iter().enumerate() {
+        out[i] = v.num()?
+    }
+    Some(out)
+}
+impl<'a> Engine<'a> {
+    fn new(file: &'a Pdf, fonts: &'a font::Resolver<'a>, stop: &'a dyn Fn() -> bool) -> Self {
+        Self {
+            file,
+            stop,
+            font_bytes: 64 * 1024 * 1024,
+            streams: 256 * 1024 * 1024,
+            tokens: 8_000_000,
+            commands: 240_000,
+            points: 2_000_000,
+            letters: 200_000,
+            pixels: 32 * 1024 * 1024,
+            depth: vec![],
+            notes: vec![],
+            fonts: font::Book::new(fonts),
+            font_cache: HashMap::new(),
+            outlines: HashMap::new(),
+            forms: HashMap::new(),
+            images: HashMap::new(),
+        }
+    }
+    fn warn(&mut self, msg: &str) {
+        if self.notes.len() < 10 && !self.notes.iter().any(|s| s == msg) {
+            self.notes.push(msg.to_owned())
+        }
+    }
+    fn exhausted(&self) -> bool {
+        self.commands == 0 || self.tokens == 0 || self.letters == 0 || self.points == 0
+    }
+    fn resource<'b>(&'b self, f: &'b Frame, kind: &str, name: &str) -> &'b Value {
+        self.file.field(&f.resources, kind).get(name)
+    }
+    fn interpret(&mut self, f: &mut Frame, data: &[u8], args: &mut Vec<Value>) {
+        let mut lex = Lexer::new(data);
+        while let Some(token) = lex.next() {
+            if self.exhausted() || (self.stop)() {
+                break;
+            }
+            self.tokens -= 1;
+            if matches!(
+                token.first(),
+                Some(b'/' | b'(' | b'<' | b'[' | b'+' | b'-' | b'.' | b'0'..=b'9')
+            ) || matches!(token, b"null" | b"true" | b"false")
+            {
+                if args.len() >= 513 {
+                    args.clear()
+                }
+                if let Some(v) = lex.value(token, &mut self.tokens, 0, false) {
+                    args.push(v)
+                }
+                continue;
+            }
+            if token == b"BI" {
+                self.inline_image(f, &mut lex)
+            } else {
+                self.operator(f, token, args);
+            }
+            args.clear();
+        }
+    }
+    fn operator(&mut self, f: &mut Frame, op: &[u8], args: &[Value]) -> Option<()> {
+        let key = || args.last().map_or("", Value::name);
+        let value = || args.last().and_then(Value::num);
+        match op {
+            b"BDC" | b"BMC" => {
+                let oc = self.resource(f, "Properties", key());
+                let hide = f.hidden() > 0 || self.is_hidden(oc);
+                if f.marked.len() < 128 {
+                    f.marked.push(hide)
+                } else {
+                    self.commands = 0
+                }
+            }
+            b"EMC" => {
+                f.marked.pop();
+            }
+            _ if f.hidden() > 0 => (),
+            b"q" => {
+                if f.saved.len() >= 128 {
+                    self.commands = 0
+                } else {
+                    f.saved.push((f.gs.clone(), f.clips.len()))
+                }
+            }
+            b"Q" => {
+                if let Some((gs, n)) = f.saved.pop() {
+                    f.unclip(n);
+                    f.gs = gs
+                }
+            }
+            b"cm" => {
+                let m = Matrix::new(nums(args)?);
+                if !f.path.0.is_empty()
+                    && let Some(inv) = m.inverse()
+                {
+                    self.points = self.points.saturating_sub(f.path.0.len());
+                    f.path = f.path.map(inv);
+                    f.pos = inv.map(f.pos);
+                    f.start = inv.map(f.start)
+                }
+                f.gs.m = f.gs.m * m;
+            }
+            b"w" => f.gs.pen.width = value()?.abs(),
+            b"J" => f.gs.set_cap(value()?),
+            b"j" => f.gs.set_join(value()?),
+            b"M" => f.gs.pen.miter = value()?.max(1.),
+            b"d" => {
+                let [a, b] = args.last_chunk()?;
+                f.gs.dashes(a, b)
+            }
+            b"gs" => self.graphics_state(f, key()),
+            b"g" | b"G" | b"rg" | b"RG" | b"k" | b"K" | b"cs" | b"CS" | b"sc" | b"SC" | b"scn"
+            | b"SCN"
+                if !f.stencil =>
+            {
+                self.paint(f, op, args)
+            }
+            b"m" | b"l" | b"c" | b"v" | b"y" | b"re" | b"h" => {
+                self.points = self.points.saturating_sub(1);
+                f.path_op(op, args)?;
+            }
+            b"W" | b"W*" => {
+                f.pending = Some(if op == b"W*" {
+                    Rule::EvenOdd
+                } else {
+                    Rule::Nonzero
+                })
+            }
+            b"S" | b"s" | b"F" | b"f" | b"f*" | b"B" | b"B*" | b"b" | b"b*" | b"n" => {
+                f.draw_path(op);
+                self.commands -= 1;
+            }
+            b"sh" => self.shade(f, key()),
+            b"Do" => {
+                let id = self.resource(f, "XObject", key()).id()?;
+                let obj = self.file.lookup(id);
+                if !self.is_hidden(obj.get("OC")) {
+                    match obj.get("Subtype").name() {
+                        "Image" => self.image(f, id),
+                        "Form" => self.form(f, id),
+                        _ => (),
+                    }
+                }
+            }
+            b"d1" => f.stencil = true,
+            b"BT" | b"ET" | b"Tf" | b"Tm" | b"Td" | b"TD" | b"T*" | b"Tj" | b"TJ" | b"Tc"
+            | b"Tw" | b"Tz" | b"Ts" | b"TL" | b"Tr" | b"'" | b"\"" => self.text_op(f, op, args)?,
+            _ => (),
+        }
+        Some(())
+    }
+}

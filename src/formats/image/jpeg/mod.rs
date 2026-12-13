@@ -239,7 +239,20 @@ impl Frame {
     }
 }
 pub fn read(bytes: &[u8]) -> Result<Image> {
-    let mut data = &bytes[2..];
+    let (frame, jfif, adobe, rot) = parse(bytes)?;
+    transform::pixels(frame, jfif, adobe, rot)
+}
+pub(crate) fn samples(
+    bytes: &[u8],
+    convert: Option<bool>,
+) -> Result<(usize, usize, usize, Vec<u8>)> {
+    let (frame, jfif, adobe, _) = parse(bytes)?;
+    transform::samples(frame, jfif, adobe, convert)
+}
+fn parse(bytes: &[u8]) -> Result<(Frame, bool, Option<u8>, u8)> {
+    let mut data = bytes
+        .strip_prefix(&[255, 216])
+        .ok_or("Invalid JPEG signature")?;
     let mut frame: Option<Frame> = None;
     let mut tables = Tables::default();
     let (mut jfif, mut adobe, mut rot) = (false, None, 1);
@@ -257,7 +270,7 @@ pub fn read(bytes: &[u8]) -> Result<Image> {
             if frame.parts.iter().any(|p| p.progression[0] == 255) {
                 return Err("Incomplete JPEG frame");
             }
-            return transform::pixels(frame, jfif, adobe, rot);
+            return Ok((frame, jfif, adobe, rot));
         }
         let len = word(take(&mut data, 2)?)
             .checked_sub(2)

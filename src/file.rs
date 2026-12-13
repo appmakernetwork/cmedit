@@ -320,7 +320,12 @@ pub(crate) fn open_checked(
         Checked(input, stop)
             .take(crate::formats::pdf::MAX_FILE as u64 + 1)
             .read_to_end(&mut bytes)?;
-        Some(crate::formats::pdf::read(&bytes).map_err(io::Error::other)?)
+        Some(
+            crate::formats::pdf::read_owned(bytes, &|| {
+                stop.is_some_and(crate::jobs::Cancellation::stopped)
+            })
+            .map_err(io::Error::other)?,
+        )
     } else {
         None
     };

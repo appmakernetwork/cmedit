@@ -22,7 +22,7 @@ fn paeth(a: u8, b: u8, c: u8) -> u8 {
         c
     }
 }
-fn unfilter(filter: u8, row: &mut [u8], prev: &[u8], step: usize) -> Result<()> {
+pub(crate) fn unfilter(filter: u8, row: &mut [u8], prev: &[u8], step: usize) -> Result<()> {
     if filter == 0 {
         return Ok(());
     }

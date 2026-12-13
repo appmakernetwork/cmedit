@@ -3,7 +3,9 @@
 use crate::document::Place;
 mod gif;
 mod jpeg;
+pub(crate) use jpeg::samples as jpeg_samples;
 mod png;
+pub(crate) use png::unfilter;
 mod write;
 pub use write::Encoding;
 pub const MAX_FILE: usize = 64 * 1024 * 1024;
