@@ -7,7 +7,7 @@ use crate::{
     input::{Button, Key, Mouse, Nav},
     vector::{
         Point, Rect,
-        pages::{Gesture, Pages, Region},
+        pages::{Gesture, Goal, Pages, Region},
         view::{Grid, View, Zoom},
     },
 };
@@ -40,7 +40,55 @@ impl Document {
             cfg.page_width,
             cfg.page_select,
         );
-        self.vector = Some(View::page_view(pages, visible, self.revision))
+        self.vector = Some(View::page_view(pages, visible, self.revision));
+        if visible && self.top.line > 0 {
+            self.page_goal(Goal::Line(self.top.line))
+        }
+    }
+    pub(crate) fn page_goal(&mut self, goal: Goal) {
+        let Some(v) = self.vector.as_mut() else {
+            return;
+        };
+        let Some(p) = v.pages.as_mut() else { return };
+        let Some(book) = p.source.docx() else { return };
+        let (target, wait) = match goal {
+            Goal::Page(n) => (n, n > p.last()),
+            Goal::Line(n) => (book.page_for(n), n >= book.line(p.last())),
+        };
+        p.goal = (wait && book.pending()).then_some(goal);
+        if !wait || !book.pending() {
+            v.switch_page(target, self.revision)
+        }
+    }
+    pub(crate) fn layout_update(&mut self, book: crate::formats::docx::Book) {
+        let Some(v) = self.vector.as_mut() else {
+            return;
+        };
+        let Some(p) = v.pages.as_mut() else { return };
+        let Some(old) = p.source.docx() else { return };
+        if !old.pending()
+            || old.ready() && p.source.count() > crate::vector::pages::Source::count(&book)
+        {
+            return;
+        }
+        if book.refresh_totals() && old.ready() {
+            p.sheet = None;
+            p.cache.clear();
+            p.prefetched = None;
+            v.epoch = v.epoch.wrapping_add(1);
+            v.scene = None;
+            v.pixels = None;
+        } else if p.width && old.ready() {
+            p.sheet = None;
+            v.epoch = v.epoch.wrapping_add(1);
+        }
+        p.source = std::sync::Arc::new(book);
+        if let Some(r) = &mut self.reader {
+            r.pages = Some(p.source.clone())
+        }
+        if let Some(goal) = p.goal {
+            self.page_goal(goal)
+        }
     }
 }
 impl Editor {
@@ -55,7 +103,10 @@ impl Editor {
             {
                 p.auto = false;
                 v.visible = true;
-                doc.anchor = None
+                doc.anchor = None;
+                if doc.top.line > 0 {
+                    doc.page_goal(Goal::Line(doc.top.line))
+                }
             }
         }
     }
@@ -66,7 +117,7 @@ impl Editor {
             .as_mut()
             .and_then(|v| v.finish_selection());
         self.status = match count {
-            Some(0) => "No text selected".into(),
+            Some(0) => "No text in the box".into(),
             Some(n) if all => format!("Selected page · {n} characters"),
             Some(n) => format!("Selected {n} characters"),
             None => "Waiting for page text…".into(),
@@ -74,6 +125,13 @@ impl Editor {
     }
     fn turn_page(&mut self, i: usize) {
         let Some(p) = self.doc().pages() else { return };
+        if let Some(book) = p.source.docx()
+            && book.pending()
+            && i > p.last()
+        {
+            self.doc_mut().page_goal(Goal::Page(i));
+            return;
+        }
         let next = i.min(p.last());
         if p.index != next {
             self.push_navigation();
@@ -95,6 +153,7 @@ impl Editor {
     fn adjust_strip(&mut self, grid: Grid, from: Point, to: Point, by: f32) {
         let d = self.doc_mut();
         let p = d.vector.as_mut().unwrap().pages.as_mut().unwrap();
+        p.goal = None;
         let (page, offset) = p.offset.shift(grid, from, to, by).normalized(p, grid);
         if page != p.index {
             let gesture = p.gesture;
@@ -119,6 +178,13 @@ impl Editor {
         let v = d.vector.as_ref()?;
         let p = v.pages.as_ref()?;
         if matches!(key, Key::Alt('t' | 'T')) {
+            if d.reader.as_ref().is_some_and(|r| r.show_listing) {
+                let d = self.doc_mut();
+                d.reader.as_mut().unwrap().show_listing = false;
+                d.set_part(0);
+                self.ensure_visible();
+                return Some(vec![]);
+            }
             let d = self.doc_mut();
             let v = d.vector.as_mut().unwrap();
             let p = v.pages.as_mut().unwrap();
@@ -126,12 +192,23 @@ impl Editor {
             p.clear();
             d.anchor = None;
             v.visible = !v.visible;
-            self.status = if v.visible {
-                "Page view"
-            } else {
-                "Reading view"
+            let visible = v.visible;
+            if let Some(book) = p.source.docx() {
+                if visible {
+                    let line = d.top.line;
+                    if p.reflow_at != Some(line) {
+                        d.page_goal(Goal::Line(line))
+                    }
+                } else {
+                    let line = book.line(p.index).min(d.buffer.lines() - 1);
+                    p.reflow_at = Some(line);
+                    d.cursor = crate::buffer::Pos::start(line);
+                    d.top.line = line;
+                    d.top.segment = 0;
+                    d.left = 0;
+                }
             }
-            .into();
+            self.status = if visible { "Page view" } else { "Reading view" }.into();
             self.ensure_visible();
             return Some(vec![]);
         }
@@ -143,7 +220,11 @@ impl Editor {
         let grid = self.vector_grid();
         let next = match key {
             Key::Nav(Nav::Home, _) => Some(0),
-            Key::Nav(Nav::End, _) => Some(last),
+            Key::Nav(Nav::End, _) => Some(if p.source.docx().is_some_and(|b| b.pending()) {
+                usize::MAX
+            } else {
+                last
+            }),
             Key::Char(']') => Some(index + 1),
             Key::Char('[') => Some(index.saturating_sub(1)),
             Key::Nav(Nav::PageDown | Nav::PageUp, m) if m.ctrl => return None,
@@ -160,6 +241,14 @@ impl Editor {
             _ => None,
         };
         if let Some(n) = next {
+            self.doc_mut()
+                .vector
+                .as_mut()
+                .unwrap()
+                .pages
+                .as_mut()
+                .unwrap()
+                .goal = None;
             self.turn_page(n);
             if width {
                 let p = self

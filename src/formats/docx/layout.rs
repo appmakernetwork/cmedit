@@ -1,0 +1,690 @@
+//! Pagination checkpoints are plain positions in the resolved story.
+//! A full column advances at least one line, one row or one row slice.
+//! No yielded page can send a subsequent job back to that position.
+use super::{
+    lines::{self, Area, Item, Line, Op},
+    model::*,
+    *,
+};
+use crate::vector::{Matrix, Rect};
+use std::collections::HashSet;
+
+pub struct Page {
+    pub width: f32,
+    pub height: f32,
+    pub section: usize,
+    pub line: usize,
+    pub items: Vec<Item>,
+}
+#[derive(Clone, Copy, PartialEq)]
+pub struct Position {
+    block: usize,
+    row: usize,
+    consumed: usize,
+    cut: f32,
+    cells: [usize; 63],
+    section: usize,
+    number: usize,
+    within: usize,
+    blank: bool,
+    natural: bool,
+}
+impl Default for Position {
+    fn default() -> Self {
+        Self {
+            block: 0,
+            row: 0,
+            consumed: 0,
+            cut: 0.,
+            cells: [0; 63],
+            section: 0,
+            number: 1,
+            within: 0,
+            blank: false,
+            natural: false,
+        }
+    }
+}
+impl Page {
+    fn add(&mut self, items: &[Item], x: f32, y: f32) -> Result<()> {
+        if self.items.len() + items.len() > 150_000 {
+            return Err("DOCX page display limit");
+        }
+        let transform = Matrix::translate(x, y);
+        self.items.extend(items.iter().map(|it| it.at(transform)));
+        Ok(())
+    }
+    pub fn cost(&self) -> usize {
+        size_of::<Self>() + self.items.iter().map(Item::cost).sum::<usize>()
+    }
+}
+pub struct Flow<'a> {
+    pub doc: &'a Model,
+    pub cursor: Position,
+    pub fuel: usize,
+    pub stop: &'a dyn Fn() -> bool,
+    cached: Option<(usize, f32, Vec<Line>)>,
+}
+fn story(
+    doc: &Model,
+    ids: &[String; 3],
+    which: usize,
+    area: Area<'_>,
+    fuel: &mut usize,
+) -> Result<Line> {
+    let name = &ids[which];
+    if let Some(blocks) = doc.stories.get(name) {
+        table::story(blocks, area, fuel, true)
+    } else {
+        Ok(Line::default())
+    }
+}
+fn anchor(a: Anchor, margin: f32, span: f32, outer: f32, para: f32, n: f32) -> f32 {
+    let (origin, len) = if a.paragraph {
+        (para, span)
+    } else if a.absolute {
+        (0., outer)
+    } else {
+        (margin, span)
+    };
+    origin
+        + a.offset
+        + match a.align {
+            Align::Right => len - n,
+            Align::Center => (len - n) * 0.5,
+            _ => 0.,
+        }
+}
+type Anchored = (Item, Option<(Rect, Wrap)>, bool);
+fn floats(p: &Paragraph, sec: &Section, x: f32, width: f32, y: f32) -> Vec<Anchored> {
+    let mut out = vec![];
+    for r in &p.runs {
+        if let Inline::Object(o) = &r.content
+            && let Some(f) = o.float
+        {
+            let left = anchor(f.horizontal, x, width, sec.w, x, o.w);
+            let top = anchor(
+                f.vertical,
+                sec.margins[0],
+                sec.h - sec.margins[0] - sec.margins[2],
+                sec.h,
+                y,
+                o.h,
+            );
+            let item = Item::new(left, top, Op::Object(o.clone()));
+            let [t, r, b, l] = f.distance;
+            let rect = Rect::new(left - l, top - t, o.w + l + r, o.h + t + b);
+            out.push((
+                item,
+                (!matches!(f.wrap, Wrap::None)).then_some((rect, f.wrap)),
+                f.behind,
+            ))
+        }
+    }
+    out
+}
+fn prefix(rows: &[Line], available: f32) -> usize {
+    let mut total = 0.;
+    rows.iter()
+        .take_while(|line| {
+            total += line.height;
+            total <= available + 0.01
+        })
+        .count()
+}
+fn before(block: &Block) -> f32 {
+    match block {
+        Block::Para(p) => p.style.before,
+        _ => 0.,
+    }
+}
+fn after(block: &Block) -> f32 {
+    match block {
+        Block::Para(p) => p.style.after,
+        _ => 0.,
+    }
+}
+impl<'a> Flow<'a> {
+    pub fn new(doc: &'a Model, cursor: Position, fuel: usize, stop: &'a dyn Fn() -> bool) -> Self {
+        Self {
+            doc,
+            cursor,
+            fuel,
+            stop,
+            cached: None,
+        }
+    }
+    pub fn page(&mut self, index: usize) -> Result<(Page, bool)> {
+        let mut pos = self.cursor;
+        let doc = self.doc;
+        let section = &doc.sections[pos.section];
+        if pos.within == 0 {
+            pos.number = section.number.unwrap_or(pos.number)
+        }
+        let label = number::format(pos.number, &section.format);
+        let [mt, mr, mb, ml] = section.margins;
+        let width = (section.w - ml - mr).max(1.);
+        let mut page = Page {
+            width: section.w,
+            height: section.h,
+            section: pos.section,
+            line: doc.blocks.get(pos.block).map_or(0, Block::line),
+            items: vec![],
+        };
+        if pos.blank {
+            pos.blank = false;
+            pos.number += 1;
+            self.cursor = pos;
+            return Ok((page, false));
+        }
+        let plain = Area {
+            width,
+            tab: doc.tab,
+            pitch: section.pitch,
+            label: &label,
+            x: ml,
+            y: 0.,
+            obstacles: &[],
+        };
+        let which = if section.first && pos.within == 0 {
+            1
+        } else if doc.even && !index.is_multiple_of(2) {
+            2
+        } else {
+            0
+        };
+        let head = story(doc, &section.header, which, plain, &mut self.fuel)?;
+        let foot = story(doc, &section.footer, which, plain, &mut self.fuel)?;
+        let mut top = mt.max((section.head + head.height).min(section.h * 0.45));
+        let bottom = section.h - mb.max((section.foot + foot.height).min(section.h * 0.45));
+        page.add(&head.ops, ml, section.head)?;
+
+        let mut y = top;
+        let mut col = 0;
+        let mut after_prev = 0f32;
+        let mut notes = vec![];
+        let mut note_ids = HashSet::new();
+        let mut reserved = 0.;
+        let mut behind = vec![];
+        let mut front = vec![];
+        let mut obstacles = vec![];
+        let mut first = true;
+        let mut lines_done = 0;
+        let mut placed = false;
+        let mut prefix_count = 0;
+        let mut switch = None;
+        let mut section_start = pos.section;
+        let mut first_body = true;
+        let mut finished = false;
+        'flow: loop {
+            if (self.stop)() {
+                return Err("Cancelled");
+            }
+            if lines_done >= 2000 {
+                break;
+            }
+            let sec = &doc.sections[pos.section];
+            if let Some(kind) = switch.take() {
+                if kind == Break::Page || col + 1 >= sec.cols.len() {
+                    break;
+                }
+                col += 1;
+                first = true;
+                after_prev = 0.;
+                y = top;
+                obstacles.clear();
+            }
+            if pos.block >= sec.end {
+                if pos.section + 1 >= doc.sections.len() {
+                    finished = true;
+                    break;
+                }
+                pos.section += 1;
+                let next = &doc.sections[pos.section];
+                if next.start == Start::Continuous && next.w == sec.w && next.h == sec.h {
+                    section_start = pos.section;
+                    col = 0;
+                    top = y + after_prev;
+                    y = top;
+                    first = true;
+                    after_prev = 0.;
+                    continue;
+                }
+                if next.start == Start::Column && col + 1 < next.cols.len() {
+                    switch = Some(Break::Column);
+                    continue;
+                }
+                pos.blank = matches!(
+                    (next.start, (index + 2).is_multiple_of(2)),
+                    (Start::Odd, true) | (Start::Even, false)
+                );
+                pos.natural = false;
+                break;
+            }
+            let b = &doc.blocks[pos.block];
+            let width = sec.cols[col].0;
+            let x = sec.margins[3] + sec.cols[..col].iter().map(|(w, g)| w + g).sum::<f32>();
+            let para = if let Block::Para(p) = b {
+                Some(&**p)
+            } else {
+                None
+            };
+            let initial = pos.row == 0 && pos.cut == 0. && pos.consumed == 0;
+            if initial && para.is_some_and(|p| p.style.new_page) && placed {
+                pos.natural = false;
+                break;
+            }
+            let mut gap = if initial { before(b) } else { 0. };
+            if first && pos.natural {
+                gap = 0.
+            } else if first && pos.block > 0 {
+                let prev = &doc.blocks[pos.block - 1];
+                gap = if matches!(prev,Block::Para(p) if p.runs.len()==1&&matches!(p.runs[0].content,Inline::Break(Break::Page|Break::Column)))
+                {
+                    0.
+                } else {
+                    (gap - after(prev)).max(0.)
+                }
+            }
+            if !first
+                && let Some(p) = para
+                && pos.block > 0
+                && let Block::Para(prev) = &doc.blocks[pos.block - 1]
+                && p.style.key == prev.style.key
+            {
+                if p.style.contextual {
+                    gap = 0.
+                }
+                if prev.style.contextual {
+                    after_prev = 0.
+                }
+            }
+            gap = gap.max(after_prev);
+            let mut floats = if initial {
+                para.map_or_else(Vec::new, |p| floats(p, sec, x, width, y + gap))
+            } else {
+                vec![]
+            };
+            obstacles.retain(|(r, _): &(Rect, Wrap)| r.bottom() > y);
+            let prev_obstacles = obstacles.len();
+            obstacles.extend(floats.iter().filter_map(|t| t.1).take(64));
+            let area = Area {
+                width,
+                tab: doc.tab,
+                pitch: sec.pitch,
+                label: &label,
+                x,
+                y: y + gap,
+                obstacles: &obstacles,
+            };
+            let mut rows = if let Some((i, w, rows)) = self.cached.take()
+                && i == pos.block
+                && w == width
+            {
+                rows
+            } else {
+                match b {
+                    Block::Para(p) => {
+                        pos.row = 0;
+                        lines::continuation(p, area, &mut self.fuel, pos.consumed)?
+                    }
+                    Block::Table(t) => table::table(t, area, &mut self.fuel)?,
+                }
+            };
+            if pos.row >= rows.len() {
+                pos.block += 1;
+                pos.consumed = 0;
+                pos.row = 0;
+                pos.cut = 0.;
+                continue;
+            }
+            if first_body {
+                page.line = rows[pos.row].line;
+                first_body = false
+            }
+            let mut room = bottom - y - gap - reserved;
+            if pos.row > 0 && first && para.is_none() {
+                let headers = rows.iter().take_while(|r| r.header).count();
+                let h = rows[..headers].iter().map(|r| r.height).sum::<f32>();
+                if headers <= pos.row && room > h + rows[pos.row].height.min(14.) {
+                    for r in &rows[..headers] {
+                        page.add(&r.ops, x, y)?;
+                        y += r.height;
+                        lines_done += 1
+                    }
+                    room -= h;
+                }
+            }
+            let offset = if pos.cut > 0. {
+                pos.cut - rows[pos.row].inset
+            } else {
+                0.
+            };
+            let resuming = pos.cut > 0. && !rows[pos.row].slots.is_empty();
+            let mut fit = if resuming {
+                1
+            } else {
+                prefix(&rows[pos.row..], room + offset)
+            };
+            let len = rows.len() - pos.row;
+            if let Some(p) = para {
+                if initial && !first && p.style.keep_next && fit == len && pos.block + 1 < sec.end {
+                    let following = &doc.blocks[pos.block + 1];
+                    let space = match following {
+                        Block::Para(q) => {
+                            let next = lines::paragraph(q, area, &mut self.fuel)?;
+                            let count = if q.style.keep {
+                                next.len()
+                            } else if q.style.widow && next.len() > 1 {
+                                2
+                            } else {
+                                1
+                            };
+                            next.iter().take(count).map(|line| line.height).sum::<f32>()
+                        }
+                        _ => 16.,
+                    };
+                    if rows.iter().map(|r| r.height).sum::<f32>()
+                        + p.style.after.max(before(following))
+                        + space
+                        > room
+                    {
+                        fit = 0
+                    }
+                }
+                if fit < len {
+                    if p.style.keep && initial && !first || p.style.widow && !first && fit < 2 {
+                        fit = 0
+                    } else if p.style.widow && fit > 2 && len == fit + 1 {
+                        fit -= 1
+                    }
+                }
+            }
+            if fit == 0 && !first && !rows[pos.row].split {
+                obstacles.truncate(prev_obstacles);
+                self.cached = Some((pos.block, width, rows));
+                pos.natural = true;
+                switch = Some(Break::Column);
+                continue;
+            }
+            if fit == 0
+                && !first
+                && rows[pos.row].split
+                && !rows[pos.row]
+                    .cuts
+                    .iter()
+                    .any(|&(_, end)| end <= room + 0.01)
+            {
+                self.cached = Some((pos.block, width, rows));
+                pos.natural = true;
+                switch = Some(Break::Column);
+                continue;
+            }
+            for (item, _, back) in floats.drain(..) {
+                if back {
+                    behind.push(item)
+                } else {
+                    front.push(item)
+                }
+            }
+            y += gap;
+            for _ in 0..fit.max(1).min(2000 - lines_done) {
+                let row = &mut rows[pos.row];
+                let mut add_notes = vec![];
+                let mut delta = 0.;
+                for item in &row.ops {
+                    if let Op::Note(id) = item.op
+                        && id > 0
+                        && !note_ids.contains(&id)
+                        && let Some(body) = doc.notes.get(&id)
+                    {
+                        let note = table::story(body, plain, &mut self.fuel, false)?;
+                        delta += note.height
+                            + if notes.is_empty() && add_notes.is_empty() {
+                                8.
+                            } else {
+                                1.
+                            };
+                        add_notes.push((id, note));
+                        if add_notes.len() > 128 {
+                            break;
+                        }
+                    }
+                }
+                if !first && para.is_some() && y + row.height + reserved + delta > bottom + 0.01 {
+                    switch = Some(Break::Column);
+                    pos.natural = true;
+                    break;
+                }
+                reserved += delta;
+                for (id, note) in add_notes {
+                    note_ids.insert(id);
+                    notes.push(note)
+                }
+                let available = (bottom - y - reserved).max(1.);
+                if !row.slots.is_empty() && (pos.cut > 0. || row.height > available + 0.01) {
+                    let (used, more) = page.row_fragment(row, x, y, available, &mut pos.cells)?;
+                    y += used;
+                    lines_done += 1;
+                    placed = true;
+                    first = false;
+                    if more {
+                        pos.cut += 1.;
+                        switch = Some(Break::Column);
+                        pos.natural = true;
+                        break;
+                    }
+                    pos.cells = [0; 63];
+                    pos.cut = 0.;
+                    pos.row += 1;
+                    continue;
+                }
+                let start = if pos.cut > 0. {
+                    pos.cut - row.inset
+                } else {
+                    0.
+                };
+                let height = (row.height - start).max(1.);
+                let mut split =
+                    height > available + 0.01 && (row.split || height > bottom - top + 0.01);
+                let mut cap = start + available;
+                if split && !row.cuts.is_empty() {
+                    let next = row
+                        .cuts
+                        .iter()
+                        .filter(|&&(begin, end)| end > cap + 0.01 && begin >= pos.cut)
+                        .map(|&(a, _)| a)
+                        .min_by(f32::total_cmp);
+                    if let Some(v) = next
+                        && v > pos.cut + 0.01
+                        && v >= row.inset
+                        && (v > row.inset || pos.cut > 0.)
+                    {
+                        cap = v
+                    } else if next.is_none() {
+                        split = false
+                    }
+                }
+                if split || pos.cut > 0. {
+                    for item in &row.ops {
+                        if let Op::Fill(r, c) = item.op {
+                            let r = r
+                                .map(item.m)
+                                .intersection(Rect::new(-32000., pos.cut, 64000., available));
+                            if r.h > 0. {
+                                page.items
+                                    .push(Item::fill(r.map(Matrix::translate(x, y - start)), c))
+                            }
+                        } else if item.m.5 >= pos.cut && item.m.5 < cap {
+                            page.items.push(item.at(Matrix::translate(x, y - start)))
+                        }
+                    }
+                } else {
+                    page.add(&row.ops, x, y)?
+                }
+                y += height.min(available);
+                lines_done += 1;
+                placed = true;
+                first = false;
+                if split {
+                    pos.cut = cap.max(pos.cut + 0.05);
+                    switch = Some(Break::Column);
+                    pos.natural = true;
+                    break;
+                }
+                pos.cut = 0.;
+                pos.row += 1;
+                pos.consumed += row.consumed;
+                if let Some(kind @ (Break::Column | Break::Page)) = row.end {
+                    switch = Some(kind);
+                    pos.natural = false;
+                    break;
+                }
+            }
+            if pos.row >= rows.len() {
+                after_prev = after(b);
+                pos.block += 1;
+                pos.consumed = 0;
+                pos.row = 0;
+                pos.cut = 0.;
+                if pos.block >= doc.blocks.len() {
+                    finished = true;
+                    break 'flow;
+                }
+            } else {
+                let can_split =
+                    para.is_none() && (resuming || rows[pos.row].split) && bottom - y > 1.;
+                self.cached = Some((pos.block, width, rows));
+                after_prev = 0.;
+                if switch.is_none() && !can_split {
+                    switch = Some(Break::Column);
+                    pos.natural = true
+                }
+            }
+            prefix_count += 1;
+            if prefix_count > 8192 {
+                return Err("DOCX page progress limit");
+            }
+        }
+        if section.separator {
+            let mut x = ml;
+            for (w, space) in section.cols.iter().take(section.cols.len() - 1) {
+                x += w;
+                page.items.push(Item::fill(
+                    Rect::new(x + space * 0.5, mt, 0.5, section.h - mt - mb),
+                    BLACK,
+                ));
+                x += space
+            }
+        }
+        if !notes.is_empty() {
+            let mut at = bottom - reserved;
+            page.items
+                .push(Item::fill(Rect::new(ml, at, 108., 0.5), BLACK));
+            at += 8.;
+            for n in notes {
+                page.add(&n.ops, ml, at)?;
+                at += n.height + 1.
+            }
+        }
+        page.add(&foot.ops, ml, section.h - section.foot - foot.height)?;
+        if !behind.is_empty() {
+            behind.extend(page.items);
+            page.items = behind
+        }
+        page.items.extend(front);
+        if !finished
+            && (pos.section, pos.block, pos.row)
+                == (self.cursor.section, self.cursor.block, self.cursor.row)
+            && pos.consumed <= self.cursor.consumed
+            && pos.cut <= self.cursor.cut
+        {
+            return Err("DOCX pagination stopped making progress");
+        }
+        pos.within = if pos.section == section_start {
+            pos.within + 1
+        } else {
+            0
+        };
+        pos.number += 1;
+        self.cursor = pos;
+        Ok((page, finished))
+    }
+}
+
+impl Page {
+    /// Split every cell independently. A short label that doesn't fit
+    /// can move to the next page while a neighbouring paragraph places
+    /// its first line. Reapply top padding on continuation pages.
+    fn row_fragment(
+        &mut self,
+        row: &Line,
+        x: f32,
+        y: f32,
+        room: f32,
+        starts: &mut [usize; 63],
+    ) -> Result<(f32, bool)> {
+        let first = self.items.len();
+        let mut height = 0f32;
+        let mut more = false;
+        let mut progress = false;
+        let mut chunks = Vec::with_capacity(row.slots.len());
+        for (i, slot) in row.slots.iter().enumerate() {
+            let cuts = &row.cuts[slot.cuts.clone()];
+            let prev = starts[i];
+            let offset = cuts.get(prev).map_or(0., |v| v.0 - slot.inset);
+            let mut end = prev.min(cuts.len());
+            while end < cuts.len() && cuts[end].1 - offset <= room + 0.01 {
+                end += 1
+            }
+            progress |= end > prev;
+            chunks.push((prev, end, offset))
+        }
+        for (i, slot) in row.slots.iter().enumerate() {
+            let cuts = &row.cuts[slot.cuts.clone()];
+            let (prev, mut end, offset) = chunks[i];
+            if prev >= cuts.len() && !cuts.is_empty() {
+                continue;
+            }
+            if !progress && end < cuts.len() {
+                end += 1
+            }
+            let cap = cuts.get(end).map_or(f32::MAX, |v| v.0);
+            let start = if prev == 0 { f32::MIN } else { cuts[prev].0 };
+            for item in &row.ops[slot.items.clone()] {
+                if item.m.5 >= start && item.m.5 < cap {
+                    self.items.push(item.at(Matrix::translate(x, y - offset)))
+                }
+            }
+            starts[i] = end;
+            more |= end < cuts.len();
+            height = height.max(slot.height - offset)
+        }
+        let used = if more { room } else { height.min(room).max(1.) };
+        if let (Some(a), Some(b)) = (row.slots.first(), row.slots.last()) {
+            let mut backgrounds = vec![];
+            for it in &row.ops[..a.items.start] {
+                if let Op::Fill(mut r, c) = it.op {
+                    r.h = used;
+                    backgrounds.push(Item::fill(r.map(Matrix::translate(x, y)), c))
+                }
+            }
+            self.items.splice(first..first, backgrounds);
+            for it in &row.ops[b.items.end..] {
+                if let Op::Fill(mut r, c) = it.op {
+                    if r.y >= row.height - 1. {
+                        r.y = used
+                    } else if r.h > row.height * 0.7 {
+                        r.h = used
+                    }
+                    self.items
+                        .push(Item::fill(r.map(Matrix::translate(x, y)), c))
+                }
+            }
+        }
+        if self.items.len() > 150000 {
+            return Err("DOCX row limit");
+        }
+        Ok((used, more))
+    }
+}

@@ -1,0 +1,402 @@
+//! Resolve style inheritance while the XML is borrowed. A document's
+//! style IDs are local and cycles end at the first repeated style.
+use super::{model::*, node::Element as E, package::Package, *};
+use crate::vector::{
+    Pixel,
+    font::{self, Face},
+};
+pub fn key(s: &str) -> Arc<str> {
+    if s.len() > 512 {
+        Arc::from("")
+    } else {
+        s.into()
+    }
+}
+pub fn rgb(s: &str) -> Option<Pixel> {
+    let s = s.trim_start_matches('#');
+    if s.len() != 6 {
+        return None;
+    }
+    let [_, r, g, b] = u32::from_str_radix(s, 16).ok()?.to_be_bytes();
+    Some([r, g, b, 255])
+}
+#[derive(Default)]
+pub struct Theme {
+    pub colors: HashMap<String, Pixel>,
+    pub major: Arc<str>,
+    pub minor: Arc<str>,
+}
+impl Theme {
+    fn load(pkg: &Package) -> Self {
+        let mut v = Self {
+            major: "Calibri".into(),
+            minor: "Calibri".into(),
+            ..Default::default()
+        };
+        if let Some(t) = pkg.tree("theme") {
+            for (name, family) in [("majorFont", &mut v.major), ("minorFont", &mut v.minor)] {
+                if let Some(latin) = t.find(name).and_then(|n| n.child("latin")) {
+                    *family = key(&latin.attr("typeface"))
+                }
+            }
+            if let Some(s) = t.find("clrScheme") {
+                for entry in s.children.iter().take(128) {
+                    if let Some(c) = entry.children.first()
+                        && let Some(color) = rgb(&c.val()).or_else(|| rgb(&c.attr("lastClr")))
+                    {
+                        v.colors.insert(entry.name.to_owned(), color);
+                    }
+                }
+            }
+        }
+        v
+    }
+    pub fn get(&self, name: &str) -> Option<Pixel> {
+        let k = match name {
+            "text1" | "dark1" | "tx1" => "dk1",
+            "text2" | "dark2" | "tx2" => "dk2",
+            "background1" | "light1" | "bg1" => "lt1",
+            "background2" | "light2" | "bg2" => "lt2",
+            k => k,
+        };
+        self.colors.get(k).copied()
+    }
+    pub fn color(&self, e: &E<'_>, attr: &str) -> Option<Pixel> {
+        let (name, shade, tint) = if attr == "fill" {
+            ("themeFill", "themeFillShade", "themeFillTint")
+        } else {
+            ("themeColor", "themeShade", "themeTint")
+        };
+        let Some(mut c) = self.get(&e.attr(name)) else {
+            return rgb(&e.attr(attr));
+        };
+        if let Ok(k) = u8::from_str_radix(&e.attr(shade), 16) {
+            for x in &mut c[..3] {
+                *x = (*x as u16 * k as u16 / 255) as u8
+            }
+        }
+        if let Ok(k) = u8::from_str_radix(&e.attr(tint), 16) {
+            for x in &mut c[..3] {
+                *x = 255 - ((255 - *x) as u16 * k as u16 / 255) as u8
+            }
+        }
+        Some(c)
+    }
+    pub fn border(&self, e: &E<'_>) -> Border {
+        if matches!(e.val().as_ref(), "nil" | "none") {
+            return Border::default();
+        }
+        Border {
+            color: self.color(e, "color").unwrap_or(BLACK),
+            width: (e.number("sz").unwrap_or(4.) / 8.).clamp(0.125, 24.),
+            space: e.number("space").unwrap_or(0.).clamp(0., 64.),
+            double: e.val() == "double",
+        }
+    }
+    pub fn borders(&self, b: &mut Borders, n: &E<'_>) {
+        for (i, name) in ["top", "right", "bottom", "left"].iter().enumerate() {
+            if let Some(v) = n.child(name).or_else(|| match i {
+                1 => n.child("end"),
+                3 => n.child("start"),
+                _ => None,
+            }) {
+                b[i] = self.border(v)
+            }
+        }
+    }
+    pub fn character(&self, r: &mut Format, n: &E<'_>) {
+        for c in &n.children {
+            match c.name {
+                "rFonts" => {
+                    let face = c.attr("ascii");
+                    let alt = c.attr("hAnsi");
+                    let theme = c.attr("asciiTheme");
+                    let theme = if theme.is_empty() {
+                        c.attr("hAnsiTheme")
+                    } else {
+                        theme
+                    };
+                    if theme.starts_with("major") {
+                        r.family = self.major.clone()
+                    } else if theme.starts_with("minor") {
+                        r.family = self.minor.clone()
+                    } else if !face.is_empty() {
+                        r.family = key(&face)
+                    } else if !alt.is_empty() {
+                        r.family = key(&alt)
+                    }
+                }
+                "b" => r.style.bold = c.on(),
+                "i" => r.style.italic = c.on(),
+                "u" => r.style.underline = c.on(),
+                "strike" | "dstrike" => r.style.strike = c.on(),
+                "caps" => r.caps = c.on(),
+                "smallCaps" => r.small = c.on(),
+                "vanish" | "webHidden" => r.hidden = c.on(),
+                "sz" => {
+                    if let Some(sz) = c.n() {
+                        r.size = (sz as f32 * 0.5).clamp(0.5, 512.)
+                    }
+                }
+                "position" => r.shift = (c.n().unwrap_or(0) as f32 * 0.5).clamp(-512., 512.),
+                "vertAlign" => {
+                    r.script = match c.val().as_ref() {
+                        "superscript" => 1,
+                        "subscript" => -1,
+                        _ => 0,
+                    }
+                }
+                "w" => r.scale = (c.n().unwrap_or(100) as f32 / 100.).clamp(0.01, 6.),
+                "spacing" => r.spacing = c.pt("val").unwrap_or(0.).clamp(-100., 100.),
+                "kern" => r.kern = c.n().unwrap_or(0) as f32 * 0.5,
+                "color" => r.color = self.color(c, "val").unwrap_or(BLACK),
+                "shd" => r.bg = self.color(c, "fill").unwrap_or(EMPTY),
+                "highlight" => {
+                    r.bg = match c.val().as_ref() {
+                        "yellow" => [255, 255, 0, 255],
+                        "green" => [0, 255, 0, 255],
+                        "blue" => [0, 0, 255, 255],
+                        "red" => [255, 0, 0, 255],
+                        "magenta" => [255, 0, 255, 255],
+                        "cyan" => [0, 255, 255, 255],
+                        "lightGray" => [192, 192, 192, 255],
+                        "darkGray" => [128, 128, 128, 255],
+                        "black" => BLACK,
+                        "white" => WHITE,
+                        _ => EMPTY,
+                    }
+                }
+                _ => (),
+            }
+        }
+    }
+    pub fn paragraph(&self, p: &mut ParagraphStyle, n: &E<'_>) {
+        for c in &n.children {
+            match c.name {
+                "jc" => p.align = Align::parse(&c.val()),
+                "ind" => {
+                    if let Some(x) = c.pt("start").or_else(|| c.pt("left")) {
+                        p.indent[0] = x
+                    }
+                    if let Some(x) = c.pt("end").or_else(|| c.pt("right")) {
+                        p.indent[1] = x
+                    }
+                    if let Some(x) = c.pt("hanging").map(|n| -n).or_else(|| c.pt("firstLine")) {
+                        p.indent[2] = x
+                    }
+                }
+                "spacing" => {
+                    if let Some(x) = c.pt("before") {
+                        p.before = x.max(0.)
+                    }
+                    if let Some(x) = c.pt("after") {
+                        p.after = x.max(0.)
+                    }
+                    if let Some(x) = c.int("line") {
+                        p.leading = match c.attr("lineRule").as_ref() {
+                            "exact" => Leading::Exact(x.unsigned_abs() as f32 * 0.05),
+                            "atLeast" => Leading::AtLeast(x as f32 * 0.05),
+                            _ => Leading::Auto(x.clamp(1, 31680)),
+                        }
+                    }
+                }
+                "keepNext" => p.keep_next = c.on(),
+                "keepLines" => p.keep = c.on(),
+                "pageBreakBefore" => p.new_page = c.on(),
+                "widowControl" => p.widow = c.on(),
+                "contextualSpacing" => p.contextual = c.on(),
+                "snapToGrid" => p.snap = c.on(),
+                "pBdr" => self.borders(&mut p.borders, c),
+                "shd" => p.bg = self.color(c, "fill").unwrap_or(EMPTY),
+                "numPr" => {
+                    if let Some(i) = c.num("numId") {
+                        p.numbering = (i > 0).then_some(i)
+                    }
+                    if let Some(i) = c.num("ilvl") {
+                        p.level = i.clamp(0, 8) as usize
+                    }
+                }
+                "tabs" => {
+                    for tab in c.all("tab").take(128) {
+                        let Some(x) = tab.pt("pos") else { continue };
+                        p.tabs.retain(|t| t.x != x);
+                        let kind = tab.val();
+                        if !matches!(kind.as_ref(), "clear" | "bar") && p.tabs.len() < 128 {
+                            let leader = match tab.attr("leader").as_ref() {
+                                "dot" => Some('.'),
+                                "hyphen" => Some('-'),
+                                "underscore" | "heavy" => Some('_'),
+                                "middleDot" => Some('·'),
+                                _ => None,
+                            };
+                            p.tabs.push(Tab {
+                                x,
+                                align: Align::parse(&kind),
+                                leader,
+                            })
+                        }
+                    }
+                    p.tabs.sort_by(|a, b| a.x.total_cmp(&b.x))
+                }
+                _ => (),
+            }
+        }
+    }
+}
+
+pub struct Sheet<'a> {
+    pub theme: Theme,
+    pub base: ParagraphStyle,
+    default: Arc<str>,
+    entries: HashMap<Arc<str>, &'a E<'a>>,
+    paragraphs: HashMap<Arc<str>, ParagraphStyle>,
+    embedded: HashMap<(String, bool, bool), Arc<Face>>,
+    pub book: font::Book<'a>,
+}
+impl<'a> Sheet<'a> {
+    pub fn new(pkg: &Package, root: Option<&'a E<'a>>, resolve: &'a font::Resolver<'a>) -> Self {
+        let theme = Theme::load(pkg);
+        let mut base = ParagraphStyle::default();
+        let mut entries = HashMap::new();
+        let mut default: Arc<str> = "Normal".into();
+        if let Some(s) = root {
+            if let Some(d) = s.child("docDefaults") {
+                if let Some(r) = d.find("rPr") {
+                    theme.character(&mut base.run, r)
+                }
+                if let Some(p) = d.find("pPr") {
+                    theme.paragraph(&mut base, p)
+                }
+            }
+            for entry in s.all("style").take(4096) {
+                let id = key(&entry.attr("styleId"));
+                if entry.attr("type") == "paragraph"
+                    && matches!(entry.attr("default").as_ref(), "1" | "true")
+                {
+                    default = id.clone()
+                }
+                entries.insert(id, entry);
+            }
+        }
+        let mut embedded = HashMap::new();
+        let mut left = 32 * 1024 * 1024;
+        if let (Some(part), Some(table)) = (pkg.part("fontTable"), pkg.tree("fontTable")) {
+            for f in table.all("font").take(128) {
+                let name = f.attr("name");
+                if name.len() > 512 {
+                    continue;
+                }
+                for (kind, bold, italic) in [
+                    ("embedRegular", false, false),
+                    ("embedBold", true, false),
+                    ("embedItalic", false, true),
+                    ("embedBoldItalic", true, true),
+                ] {
+                    if let Some(entry) = f.child(kind)
+                        && let Some(data) = pkg
+                            .link(part, &entry.attr("id"))
+                            .and_then(|name| pkg.bytes(name))
+                        && data.len() <= left
+                        && embedded.len() < 16
+                    {
+                        left -= data.len();
+                        let mut bytes = data.to_vec();
+                        let guid = entry.attr("fontKey");
+                        if !guid.is_empty() && package::deobfuscate(&mut bytes, &guid).is_none() {
+                            continue;
+                        }
+                        if let Some(face) = Face::parse(bytes.into(), 0) {
+                            embedded
+                                .insert((name.to_ascii_lowercase(), bold, italic), Arc::new(face));
+                        }
+                    }
+                }
+            }
+        }
+        Self {
+            theme,
+            entries,
+            default,
+            base,
+            paragraphs: HashMap::new(),
+            embedded,
+            book: font::Book::new(resolve),
+        }
+    }
+    pub fn font(&mut self, fmt: Format) -> Arc<Font> {
+        let k = (
+            fmt.family.to_ascii_lowercase(),
+            fmt.style.bold,
+            fmt.style.italic,
+        );
+        let face = if let Some(f) = self.embedded.get(&k) {
+            f.clone()
+        } else {
+            let index = self.book.select(&fmt.family, k.1, k.2);
+            self.book.shared(index)
+        };
+        Arc::new(Font { face, fmt })
+    }
+    pub fn chain(&self, name: &str) -> Vec<&'a E<'a>> {
+        let mut out: Vec<&'a E<'a>> = vec![];
+        let mut current = key(name);
+        for _ in 0..32 {
+            let Some(&e) = self.entries.get(&current) else {
+                break;
+            };
+            if out.iter().any(|&other| std::ptr::eq(other, e)) {
+                break;
+            }
+            out.push(e);
+            current = key(&e.get("basedOn"));
+            if current.is_empty() {
+                break;
+            }
+        }
+        out.reverse();
+        out
+    }
+    pub fn paragraph(&mut self, pr: Option<&E<'_>>) -> ParagraphStyle {
+        let id = pr
+            .map(|p| key(&p.get("pStyle")))
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| self.default.clone());
+        let mut p = if let Some(p) = self.paragraphs.get(&id) {
+            p.clone()
+        } else {
+            let mut p = self.base.clone();
+            p.key = id.clone();
+            for style in self.chain(&id) {
+                if let Some(n) = style.child("pPr") {
+                    self.theme.paragraph(&mut p, n)
+                }
+                if let Some(n) = style.child("rPr") {
+                    self.theme.character(&mut p.run, n)
+                }
+            }
+            if self.paragraphs.len() < 4096 {
+                self.paragraphs.insert(id, p.clone());
+            }
+            p
+        };
+        if let Some(pr) = pr {
+            self.theme.paragraph(&mut p, pr)
+        }
+        p
+    }
+    pub fn run(&self, base: &Format, pr: Option<&E<'_>>) -> Format {
+        let mut r = base.clone();
+        if let Some(pr) = pr {
+            let id = pr.get("rStyle");
+            if !id.is_empty() {
+                for s in self.chain(&id) {
+                    if let Some(n) = s.child("rPr") {
+                        self.theme.character(&mut r, n)
+                    }
+                }
+            }
+            self.theme.character(&mut r, pr)
+        }
+        r
+    }
+}

@@ -17,6 +17,9 @@ pub trait Source: Send + Sync {
         stop: &dyn Fn() -> bool,
     ) -> Result<Scene, &'static str>;
     fn name(&self) -> &'static str;
+    fn docx(&self) -> Option<&crate::formats::docx::Book> {
+        None
+    }
     fn automatic(&self) -> bool {
         true
     }
@@ -65,7 +68,14 @@ pub struct Region {
     pub page: usize,
     pub rect: Rect,
 }
+#[derive(Clone, Copy)]
+pub enum Goal {
+    Page(usize),
+    Line(usize),
+}
 pub struct Pages {
+    pub goal: Option<Goal>,
+    pub reflow_at: Option<usize>,
     pub source: Arc<dyn Source>,
     pub index: usize,
     pub auto: bool,
@@ -92,6 +102,8 @@ impl Pages {
         select: bool,
     ) -> Self {
         Self {
+            goal: None,
+            reflow_at: None,
             source,
             index,
             auto,
@@ -219,9 +231,14 @@ impl View {
                 _ => 100.,
             }
         };
+        let suffix = if p.source.docx().is_some_and(|book| book.pending()) {
+            "…"
+        } else {
+            ""
+        };
         let extra = if !pixels { " thumbnail" } else { "" };
         format!(
-            "Page {}/{}   {fit}{percent:.0}%   {drag}   {}{extra} ",
+            "Page {}/{}{suffix}   {fit}{percent:.0}%   {drag}   {}{extra} ",
             p.index + 1,
             p.source.count(),
             p.source.name()

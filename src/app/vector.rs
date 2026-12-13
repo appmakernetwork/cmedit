@@ -37,6 +37,7 @@ enum Product {
 #[derive(Default)]
 pub(super) struct Driver {
     active: Option<Request>,
+    pagination: super::pagination::Pagination,
     jobs: Worker<Result<Product, &'static str>>,
     serial: u64,
     last_doc: Option<usize>,
@@ -73,6 +74,12 @@ fn request(e: &Editor) -> Option<Request> {
     }
     let d = e.doc();
     let v = d.vector.as_ref().filter(|v| v.visible)?;
+    if d.pages()
+        .and_then(|p| p.source.docx())
+        .is_some_and(|b| !b.ready())
+    {
+        return None;
+    }
     let mut req = Request {
         doc: d.id,
         revision: d.revision,
@@ -127,7 +134,7 @@ fn request(e: &Editor) -> Option<Request> {
 }
 impl Driver {
     pub fn running(&self) -> bool {
-        self.active.is_some()
+        self.active.is_some() || self.pagination.running()
     }
     fn start(&mut self, req: Request, e: &Editor) {
         self.active = Some(req);
@@ -344,6 +351,10 @@ impl Driver {
         }
     }
     pub fn tick(&mut self, e: &mut Editor) -> bool {
+        let paginated = self.pagination.tick(e);
+        self.vector_tick(e) || paginated
+    }
+    fn vector_tick(&mut self, e: &mut Editor) -> bool {
         if let Some(last) = self.last_doc.replace(e.active)
             && last != e.active
             && let Some(view) = e.docs.get_mut(last).and_then(|d| d.vector.as_mut())

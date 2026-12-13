@@ -1,0 +1,237 @@
+//! Table cells use the same line fitter as body, footnote and header
+//! stories. Column widths are resolved once. A vertical merge keeps its
+//! content in the origin row and the remaining rows contribute height.
+use super::{
+    lines::{self, Area, Item, Line},
+    model::*,
+    *,
+};
+use crate::vector::{Matrix, Rect};
+
+pub fn story(blocks: &[Block], area: Area<'_>, fuel: &mut usize, cell: bool) -> Result<Line> {
+    let mut ops = vec![];
+    let mut height = 0.;
+    let mut cuts = vec![];
+    let mut after = 0f32;
+    for b in blocks {
+        let (rows, before, later) = match b {
+            Block::Para(p) => (
+                lines::paragraph(p, area, fuel)?,
+                p.style.before,
+                p.style.after,
+            ),
+            Block::Table(t) => (table(t, area, fuel)?, 0., 0.),
+        };
+        height += after.max(before);
+        after = later;
+        for row in rows {
+            cuts.push((height, height + row.height));
+            if ops.len() + row.ops.len() > 100_000 {
+                return Err("DOCX story limit");
+            }
+            ops.extend(
+                row.ops
+                    .iter()
+                    .map(|it| it.at(Matrix::translate(0., height))),
+            );
+            height += row.height;
+        }
+    }
+    if cell {
+        height += after
+    }
+    Ok(Line {
+        ops,
+        height,
+        cuts,
+        ..Line::default()
+    })
+}
+fn columns(t: &Table, width: f32) -> Vec<f32> {
+    let n = t
+        .rows
+        .iter()
+        .flat_map(|r| r.cells.iter())
+        .map(|c| c.col + c.span)
+        .max()
+        .unwrap_or(1)
+        .max(t.grid.len())
+        .clamp(1, 63);
+    let mut grid = t.grid.clone();
+    grid.resize(n, 0.);
+    if grid.contains(&0.) {
+        for cell in t.rows.iter().flat_map(|r| &r.cells) {
+            if cell.span == 1 && grid[cell.col] == 0. && cell.width != 0. {
+                grid[cell.col] = if cell.width > 0. {
+                    cell.width
+                } else {
+                    -width * cell.width
+                }
+            }
+        }
+        for w in &mut grid {
+            if *w == 0. {
+                *w = width / n as f32
+            }
+        }
+    }
+    let sum = grid.iter().sum::<f32>().max(1.);
+    let total = if t.width > 0. {
+        t.width
+    } else if t.width < 0. {
+        -t.width * width
+    } else {
+        sum.min((width - t.indent).max(1.))
+    };
+    let mut x = match t.align {
+        Align::Center => ((width - total) * 0.5).max(0.),
+        Align::Right => (width - total).max(0.),
+        _ => t.indent,
+    };
+    let mut edges = vec![x];
+    for w in grid {
+        x += w * total / sum;
+        edges.push(x)
+    }
+    edges
+}
+pub fn table(t: &Table, area: Area<'_>, fuel: &mut usize) -> Result<Vec<Line>> {
+    let x = columns(t, area.width);
+    let mut contents = vec![];
+    let mut heights = vec![];
+    let mut bytes = 0usize;
+    let mut rules = vec![];
+    let mut last_rule = 0f32;
+    for row in &t.rows {
+        let above = row
+            .cells
+            .iter()
+            .map(|c| c.borders[0].span())
+            .fold(last_rule, f32::max);
+        last_rule = row
+            .cells
+            .iter()
+            .map(|c| c.borders[2].span())
+            .fold(0., f32::max);
+        rules.push(above);
+        let mut cells = vec![];
+        let mut height = row.height + if row.exact { 0. } else { above };
+        for cell in &row.cells {
+            *fuel = fuel.checked_sub(32).ok_or("DOCX table work limit")?;
+            let [top, right, bottom, left] = cell.padding;
+            let w = (x[cell.col + cell.span] - x[cell.col] - left - right).max(1.);
+            let width = if cell.rotate == 0 {
+                w
+            } else {
+                row.height.max(100.)
+            };
+            let content = if cell.row_span == 0 {
+                Line::default()
+            } else {
+                story(
+                    &cell.content,
+                    Area {
+                        width,
+                        obstacles: &[],
+                        ..area
+                    },
+                    fuel,
+                    true,
+                )?
+            };
+            if cell.row_span == 1 && cell.rotate == 0 && !row.exact {
+                height = height.max(content.height + top + bottom + above)
+            }
+            bytes += content.cost();
+            if bytes > 48 * 1024 * 1024 {
+                return Err("DOCX table display limit");
+            }
+            cells.push(content);
+        }
+        heights.push(height.max(1.));
+        contents.push(cells);
+    }
+    let mut y = vec![0.];
+    for &h in &heights {
+        y.push(y.last().copied().unwrap_or(0.) + h)
+    }
+    let mut rows = vec![];
+    for (i, row) in t.rows.iter().enumerate() {
+        let mut ops = vec![];
+        let mut paint = vec![];
+        let mut cuts = vec![];
+        let mut inset = rules[i];
+        let mut slots = vec![];
+        let mut lines = vec![];
+        for (j, cell) in row.cells.iter().enumerate() {
+            if cell.row_span == 0 {
+                continue;
+            }
+            let [top, right, bottom, left] = cell.padding;
+            let top = top + rules[i];
+            let h = y[(i + cell.row_span).min(t.rows.len())] - y[i];
+            let w = x[cell.col + cell.span] - x[cell.col];
+            let r = Rect::new(x[cell.col], 0., w, h);
+            if cell.bg[3] != 0 {
+                ops.push(Item::fill(r, cell.bg))
+            }
+            let content = &contents[i][j];
+            let shift = match cell.vertical {
+                Align::Center => 0.5,
+                Align::Right => 1.,
+                _ => 0.,
+            } * (h - top - bottom - content.height).max(0.);
+            let cut = cuts.len();
+            let start = paint.len();
+            if cell.rotate == 0 {
+                inset = inset.max(top);
+                for &(a, b) in &content.cuts {
+                    let after = if content.cuts.last().is_some_and(|v| v.1 == b) {
+                        (content.height - b - bottom).max(0.)
+                    } else {
+                        0.
+                    };
+                    cuts.push((top + shift + a, top + shift + b + bottom + after))
+                }
+            }
+            let local = match cell.rotate {
+                1 => Matrix::translate(r.right() - right, top) * Matrix(0., 1., -1., 0., 0., 0.),
+                -1 => Matrix::translate(r.x + left, h - bottom) * Matrix(0., -1., 1., 0., 0., 0.),
+                _ => Matrix::translate(r.x + left, top + shift),
+            };
+            paint.extend(
+                content
+                    .ops
+                    .iter()
+                    .filter(|item| !row.exact || item.m.5 < h)
+                    .map(|item| item.at(local)),
+            );
+            slots.push(lines::Slot {
+                items: start..paint.len(),
+                cuts: cut..cuts.len(),
+                inset: top + shift,
+                height: top + shift + content.height + bottom,
+            });
+            lines::frame(&mut lines, r, &cell.borders);
+        }
+        for slot in &mut slots {
+            slot.items.start += ops.len();
+            slot.items.end += ops.len()
+        }
+        ops.extend(paint);
+        ops.extend(lines);
+        rows.push(Line {
+            ops,
+            height: heights[i] + if i + 1 == t.rows.len() { last_rule } else { 0. },
+            cuts,
+            slots,
+            consumed: 0,
+            inset,
+            header: row.header,
+            split: !row.cant_split && !row.exact,
+            line: row.line,
+            end: None,
+        });
+    }
+    Ok(rows)
+}

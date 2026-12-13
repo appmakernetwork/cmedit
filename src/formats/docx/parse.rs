@@ -1,0 +1,664 @@
+//! Resolve body, headers, footnotes, styles, list labels and section
+//! properties. Body XML and the style tables die at the end of this pass.
+use super::{
+    model::*,
+    node::{Element as E, Ns},
+    number::Numbers,
+    package::Package,
+    style::Sheet,
+    *,
+};
+use crate::vector::font::Resolver;
+
+pub fn document(pkg: &Package, resolve: &Resolver<'_>, stop: &dyn Fn() -> bool) -> Result<Model> {
+    let body = pkg.xml(&pkg.main).ok_or("Invalid DOCX body")?;
+    let styles = pkg.tree("styles");
+    let numbering = pkg.tree("numbering");
+    let settings = pkg.tree("settings");
+    let mut cx = Parser {
+        pkg,
+        base: &pkg.main,
+        sheet: Sheet::new(pkg, styles.as_ref(), resolve),
+        list: Numbers::new(numbering.as_ref()),
+        model: Model {
+            tab: settings
+                .as_ref()
+                .and_then(|e| e.num("defaultTabStop"))
+                .map_or(36., |v| (v as f32 / 20.).clamp(1., 720.)),
+            even: settings
+                .as_ref()
+                .and_then(|e| e.flag("evenAndOddHeaders"))
+                .unwrap_or(false),
+            ..Model::default()
+        },
+        line: 0,
+        spent: 0,
+        stop,
+        field: vec![],
+        note: None,
+        section_start: 0,
+        shapes: 0,
+    };
+    node::body(body, stop, |e| cx.body(&e))?;
+    if cx.model.sections.is_empty() || cx.section_start < cx.model.blocks.len() {
+        cx.section(None)
+    }
+    if cx.model.blocks.is_empty() {
+        return Err("No visible DOCX paragraphs");
+    }
+    let mut parts: Vec<_> = pkg
+        .parts()
+        .filter(|(kind, _)| matches!(*kind, "header" | "footer" | "footnotes" | "endnotes"))
+        .collect();
+    parts.sort_unstable();
+    parts.dedup();
+    for (kind, name) in parts.into_iter().take(96) {
+        cx.base = name;
+        cx.field.clear();
+        if stop() {
+            return Err("Cancelled");
+        }
+        let Some(root) = pkg.xml(name).and_then(node::tree) else {
+            continue;
+        };
+        if kind == "header" || kind == "footer" {
+            let mut story = vec![];
+            cx.children(&root, &mut story, 0)?;
+            cx.model.stories.insert(name.into(), story);
+        } else {
+            for note in &root.children {
+                let Some(id) = note.int("id").filter(|i| *i > 0) else {
+                    continue;
+                };
+                let id = if kind == "endnotes" { -id } else { id };
+                cx.note = Some(id);
+                let mut content = vec![];
+                cx.children(note, &mut content, 0)?;
+                cx.model.notes.insert(id, content);
+            }
+            cx.note = None;
+        }
+    }
+    let mut endnotes: Vec<_> = cx
+        .model
+        .notes
+        .keys()
+        .filter(|id| **id < 0)
+        .copied()
+        .collect();
+    endnotes.sort_by_key(|n| -*n);
+    for id in endnotes {
+        if let Some(mut blocks) = cx.model.notes.remove(&id) {
+            cx.model.blocks.append(&mut blocks)
+        }
+    }
+    if let Some(last) = cx.model.sections.last_mut() {
+        last.end = cx.model.blocks.len()
+    }
+    Ok(cx.model)
+}
+#[derive(Default)]
+struct FieldState {
+    instruction: String,
+    reading: bool,
+    skip: bool,
+}
+struct Parser<'a> {
+    pkg: &'a Package,
+    base: &'a str,
+    sheet: Sheet<'a>,
+    list: Numbers<'a>,
+    model: Model,
+    line: usize,
+    spent: usize,
+    stop: &'a dyn Fn() -> bool,
+    field: Vec<FieldState>,
+    note: Option<i32>,
+    section_start: usize,
+    shapes: usize,
+}
+fn field(instr: &str) -> Option<Field> {
+    match instr
+        .split_whitespace()
+        .next()?
+        .to_ascii_uppercase()
+        .as_str()
+    {
+        "PAGE" => Some(Field::Page),
+        "NUMPAGES" => Some(Field::Pages),
+        "SECTIONPAGES" => Some(Field::SectionPages),
+        _ => None,
+    }
+}
+impl Parser<'_> {
+    fn charge(&mut self, n: usize) -> Result<()> {
+        if (self.stop)() {
+            return Err("Cancelled");
+        }
+        self.spent = self.spent.saturating_add(n);
+        if self.spent > 128 * 1024 * 1024 {
+            return Err("DOCX model limit");
+        }
+        Ok(())
+    }
+    fn body(&mut self, e: &E<'_>) -> Result<()> {
+        self.charge(64)?;
+        if self.model.blocks.len() >= 200000 {
+            return Err("DOCX block limit");
+        }
+        match (e.ns, e.name) {
+            (Ns::Word, "p") => {
+                let p = self.paragraph(e)?;
+                let section = e.child("pPr").and_then(|t| t.child("sectPr"));
+                if section.is_none()
+                    || !p.runs.is_empty()
+                    || self.section_start == self.model.blocks.len()
+                {
+                    self.model.blocks.push(Block::Para(Box::new(p)));
+                }
+                self.line += 1;
+                if let Some(s) = section {
+                    self.section(Some(s))
+                }
+            }
+            (Ns::Word, "tbl") => {
+                let t = self.table(e, 0)?;
+                self.model.blocks.push(Block::Table(Box::new(t)));
+            }
+            (Ns::Word, "sectPr") => self.section(Some(e)),
+            (Ns::Word, "del" | "moveFrom" | "sdtPr" | "altChunk") => (),
+            _ => {
+                for c in &e.children {
+                    self.body(c)?
+                }
+            }
+        }
+        Ok(())
+    }
+    fn children(&mut self, e: &E<'_>, out: &mut Vec<Block>, depth: u8) -> Result<()> {
+        for c in &e.children {
+            match (c.ns, c.name) {
+                (Ns::Word, "p") => out.push(Block::Para(Box::new(self.paragraph(c)?))),
+                (Ns::Word, "tbl") if depth < 8 => {
+                    out.push(Block::Table(Box::new(self.table(c, depth)?)))
+                }
+                (Ns::Word, "tbl") => self.model.warn("Nested table limit"),
+                (Ns::Word, "sdt" | "sdtContent" | "customXml" | "ins" | "moveTo")
+                | (Ns::Markup, "AlternateContent") => self.children(c, out, depth)?,
+                _ => (),
+            }
+        }
+        Ok(())
+    }
+    fn section(&mut self, e: Option<&E<'_>>) {
+        if self.model.sections.len() >= 4096 {
+            return;
+        }
+        let mut s = Section {
+            end: self.model.blocks.len(),
+            ..Default::default()
+        };
+        if let Some(prev) = self.model.sections.last() {
+            s.header.clone_from(&prev.header);
+            s.footer.clone_from(&prev.footer)
+        }
+        if let Some(e) = e {
+            if let Some(page) = e.child("pgSz") {
+                s.w = page
+                    .pt("w")
+                    .filter(|&v| v > 0.)
+                    .unwrap_or(s.w)
+                    .clamp(36., 3168.);
+                s.h = page
+                    .pt("h")
+                    .filter(|&v| v > 0.)
+                    .unwrap_or(s.h)
+                    .clamp(36., 3168.);
+            }
+            if let Some(m) = e.child("pgMar") {
+                for (i, k) in ["top", "right", "bottom", "left"].iter().enumerate() {
+                    s.margins[i] = m
+                        .pt(k)
+                        .unwrap_or(s.margins[i])
+                        .abs()
+                        .min(if i % 2 == 0 { s.h } else { s.w } * 0.48);
+                }
+                s.head = m.pt("header").unwrap_or(36.).clamp(0., s.h * 0.48);
+                s.foot = m.pt("footer").unwrap_or(36.).clamp(0., s.h * 0.48);
+            }
+            if let Some(n) = e.child("pgNumType") {
+                s.number = n.int("start").map(|n| n.max(0) as usize);
+                s.format = n.attr("fmt").chars().take(64).collect();
+            }
+            s.start = match e.get("type").as_ref() {
+                "oddPage" => Start::Odd,
+                "evenPage" => Start::Even,
+                "continuous" => Start::Continuous,
+                "nextColumn" => Start::Column,
+                _ => Start::Next,
+            };
+            s.first = e.flag("titlePg").unwrap_or(false);
+            if let Some(grid) = e.child("docGrid")
+                && matches!(
+                    grid.attr("type").as_ref(),
+                    "lines" | "linesAndChars" | "snapToChars"
+                )
+            {
+                s.pitch = grid.pt("linePitch").unwrap_or(0.).clamp(0., 256.)
+            }
+            for r in &e.children {
+                let target = match r.name {
+                    "headerReference" => &mut s.header,
+                    "footerReference" => &mut s.footer,
+                    _ => continue,
+                };
+                let i = match r.attr("type").as_ref() {
+                    "first" => 1,
+                    "even" => 2,
+                    _ => 0,
+                };
+                if let Some(path) = self.pkg.link(self.base, &r.attr("id")) {
+                    target[i] = path.to_owned()
+                }
+            }
+        }
+        for (i, m) in s.margins.iter_mut().enumerate() {
+            *m = m.min(if i % 2 == 0 { s.h } else { s.w } * 0.48)
+        }
+        let width = (s.w - s.margins[1] - s.margins[3]).max(1.);
+        s.cols = vec![(width, 0.)];
+        if let Some(cols) = e.and_then(|n| n.child("cols")) {
+            let count = cols.int("num").unwrap_or(1).clamp(1, 16) as usize;
+            let space = cols
+                .pt("space")
+                .unwrap_or(36.)
+                .clamp(0., width / count as f32);
+            s.separator = matches!(cols.attr("sep").as_ref(), "true" | "1");
+            s.cols = vec![
+                (
+                    ((width - space * (count - 1) as f32) / count as f32).max(1.),
+                    space
+                );
+                count
+            ];
+            for (i, col) in cols.all("col").take(count).enumerate() {
+                if let Some(w) = col.pt("w") {
+                    s.cols[i].0 = w.clamp(1., width)
+                }
+                s.cols[i].1 = col.pt("space").unwrap_or(space).clamp(0., width);
+            }
+        }
+        self.section_start = s.end;
+        self.model.sections.push(s)
+    }
+    fn paragraph(&mut self, e: &E<'_>) -> Result<Paragraph> {
+        self.charge(512)?;
+        let pr = e.child("pPr");
+        let mut style = self.sheet.paragraph(pr);
+        self.charge(style.tabs.len() * 16)?;
+        let mut runs = vec![];
+        if let Some((mut label, font, suffix)) = self.list.label(&mut style, &self.sheet.theme) {
+            if let Some(pr) = pr {
+                self.sheet.theme.paragraph(&mut style, pr)
+            }
+            if suffix == Some(' ') {
+                label.push(' ')
+            }
+            self.charge(label.len() + 192)?;
+            let font = self.sheet.font(font);
+            runs.push(Run {
+                font: font.clone(),
+                content: Inline::Text(label.into()),
+            });
+            if suffix == Some('\t') {
+                runs.push(Run {
+                    font,
+                    content: Inline::Tab,
+                })
+            }
+        }
+        let mark = self
+            .sheet
+            .font(self.sheet.run(&style.run, pr.and_then(|p| p.child("rPr"))));
+        let mut p = Paragraph {
+            style,
+            mark,
+            runs,
+            line: self.line,
+        };
+        for c in &e.children {
+            self.inline(c, &mut p, None, 0)?
+        }
+        Ok(p)
+    }
+    fn inline(
+        &mut self,
+        e: &E<'_>,
+        p: &mut Paragraph,
+        active: Option<Arc<Font>>,
+        depth: u8,
+    ) -> Result<()> {
+        if depth >= 32 {
+            return Ok(());
+        }
+        let mut font = active.unwrap_or_else(|| p.mark.clone());
+        let push = |p: &mut Paragraph, content, font: &Arc<Font>| {
+            p.runs.push(Run {
+                font: font.clone(),
+                content,
+            })
+        };
+        match (e.ns, e.name) {
+            (
+                Ns::Word,
+                "pPr"
+                | "rPr"
+                | "del"
+                | "delText"
+                | "moveFrom"
+                | "sdtPr"
+                | "lastRenderedPageBreak"
+                | "commentReference",
+            ) => return Ok(()),
+            (Ns::Word, "r") => {
+                let r = self.sheet.run(&p.style.run, e.child("rPr"));
+                if r.hidden {
+                    return Ok(());
+                }
+                font = self.sheet.font(r);
+                self.charge(128)?
+            }
+            (Ns::Word, "fldChar") => {
+                match e.attr("fldCharType").as_ref() {
+                    "begin" => {
+                        if self.field.len() < 16 {
+                            self.field.push(FieldState {
+                                reading: true,
+                                ..Default::default()
+                            })
+                        }
+                    }
+                    "separate" => {
+                        if let Some(f) = self.field.last_mut() {
+                            f.reading = false;
+                            if let Some(k) = field(&f.instruction) {
+                                self.model.totals |= k != Field::Page;
+                                push(p, Inline::Field(k, "999".into()), &font);
+                                f.skip = true
+                            }
+                        }
+                    }
+                    "end" => {
+                        self.field.pop();
+                    }
+                    _ => (),
+                }
+                return Ok(());
+            }
+            (Ns::Word, "instrText") => {
+                if let Some(f) = self.field.last_mut()
+                    && f.instruction.len() < 4096
+                {
+                    f.instruction.extend(e.text.chars().take(4096))
+                }
+                return Ok(());
+            }
+            (Ns::Word, "fldSimple") => {
+                if let Some(k) = field(&e.attr("instr")) {
+                    self.model.totals |= k != Field::Page;
+                    let run = self.sheet.run(&font.fmt, e.find("rPr"));
+                    let shown = e.find("t").map_or("", |t| t.text.trim());
+                    let cached = if shown.is_empty()
+                        || shown.len() > 32
+                        || !shown.chars().all(|c| c.is_ascii_digit())
+                    {
+                        "999"
+                    } else {
+                        shown
+                    };
+                    push(p, Inline::Field(k, cached.into()), &self.sheet.font(run));
+                    return Ok(());
+                }
+            }
+            (Ns::Word, "t") if self.field.last().is_some_and(|f| f.skip) => {
+                let s = e.text.trim();
+                if s.len() <= 32
+                    && !s.is_empty()
+                    && s.chars().all(|c| c.is_ascii_digit())
+                    && let Some(run) = p.runs.last_mut()
+                    && let Inline::Field(_, shown) = &mut run.content
+                {
+                    *shown = s.into();
+                    run.font = font
+                }
+                return Ok(());
+            }
+            _ if self.field.iter().any(|f| f.reading || f.skip) => return Ok(()),
+            (Ns::Word, "t") => {
+                self.charge(e.text.len() + 64)?;
+                if !e.text.is_empty() {
+                    push(p, Inline::Text(e.text.as_ref().into()), &font)
+                }
+                return Ok(());
+            }
+            (Ns::Word, "tab" | "ptab") => push(p, Inline::Tab, &font),
+            (Ns::Word, "cr" | "br") => {
+                let kind = match e.attr("type").as_ref() {
+                    "page" => Break::Page,
+                    "column" => Break::Column,
+                    _ => Break::Line,
+                };
+                push(p, Inline::Break(kind), &font);
+                if kind == Break::Line {
+                    self.line += 1
+                }
+            }
+            (Ns::Word, "softHyphen" | "noBreakHyphen") => push(
+                p,
+                Inline::Text(
+                    if e.name == "softHyphen" {
+                        "\u{ad}"
+                    } else {
+                        "‑"
+                    }
+                    .into(),
+                ),
+                &font,
+            ),
+            (Ns::Word, "sym") => {
+                if let Ok(cp) = u32::from_str_radix(&e.attr("char"), 16)
+                    && let Some(ch) = char::from_u32(cp)
+                {
+                    let mut f = font.fmt.clone();
+                    if !e.attr("font").is_empty() {
+                        f.family = style::key(&e.attr("font"))
+                    }
+                    push(p, Inline::Text(ch.to_string().into()), &self.sheet.font(f))
+                }
+            }
+            (Ns::Word, "footnoteReference" | "endnoteReference" | "footnoteRef" | "endnoteRef") => {
+                if let Some(n) = e.int("id").or(self.note).filter(|i| *i != 0) {
+                    let mut f = font.fmt.clone();
+                    f.script = 1;
+                    push(
+                        p,
+                        Inline::Text(n.abs().to_string().into()),
+                        &self.sheet.font(f),
+                    );
+                    if self.note.is_none() {
+                        push(
+                            p,
+                            Inline::Note(if e.name.starts_with("end") { -n } else { n }),
+                            &font,
+                        )
+                    }
+                }
+            }
+            (Ns::Word, "drawing" | "pict" | "object") | (Ns::Math, "oMath") => {
+                self.shapes += 1;
+                if self.shapes > 4096 {
+                    return Err("DOCX object limit");
+                }
+                let obj = objects::parse(e, self.base, self.pkg, &mut self.sheet, &font);
+                self.charge(
+                    512 + obj.labels.len() * 128
+                        + match &obj.graphic {
+                            Graphic::Shape(items) => items.len() * 256,
+                            _ => 0,
+                        },
+                )?;
+                push(p, Inline::Object(Arc::new(obj)), &font);
+                return Ok(());
+            }
+            _ => (),
+        }
+        for c in &e.children {
+            self.inline(c, p, Some(font.clone()), depth + 1)?
+        }
+        Ok(())
+    }
+
+    fn table(&mut self, e: &E<'_>, depth: u8) -> Result<Table> {
+        let pr = e.child("tblPr");
+        let theme = &self.sheet.theme;
+        let grid = e
+            .child("tblGrid")
+            .map(|g| {
+                g.all("gridCol")
+                    .take(63)
+                    .map(|c| c.pt("w").unwrap_or(1.).max(1.))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut table = Table {
+            grid,
+            width: width(pr.and_then(|p| p.child("tblW"))),
+            rows: vec![],
+            align: pr.map_or(Align::Left, |p| Align::parse(&p.get("jc"))),
+            indent: pr.and_then(|p| p.child("tblInd")?.pt("w")).unwrap_or(0.),
+        };
+        let mut default = [0., 5.4, 0., 5.4];
+        let mut borders = Borders::default();
+        let mut inner = [Border::default(); 2];
+        let table_style = pr.map(|v| v.get("tblStyle")).unwrap_or_default();
+        for props in self
+            .sheet
+            .chain(&table_style)
+            .into_iter()
+            .filter_map(|s| s.child("tblPr"))
+            .chain(pr)
+        {
+            default = margins(props.child("tblCellMar"), default);
+            let Some(n) = props.child("tblBorders") else {
+                continue;
+            };
+            theme.borders(&mut borders, n);
+            for (i, k) in ["insideH", "insideV"].iter().enumerate() {
+                if let Some(b) = n.child(k) {
+                    inner[i] = theme.border(b)
+                }
+            }
+        }
+        let mut merge = [None::<(usize, usize)>; 63];
+        let mut header = true;
+        let rows = e.all("tr").count();
+        for (ri, tr) in e.all("tr").take(50000).enumerate() {
+            let pr = tr.child("trPr");
+            let h = pr.and_then(|p| p.child("trHeight"));
+            header &= pr.and_then(|v| v.flag("tblHeader")).unwrap_or(false);
+            let mut row = Row {
+                cells: vec![],
+                header,
+                cant_split: pr.and_then(|p| p.flag("cantSplit")).unwrap_or(false),
+                height: h.and_then(|x| x.pt("val")).unwrap_or(0.).max(0.),
+                exact: h.is_some_and(|v| v.attr("hRule") == "exact"),
+                line: self.line,
+            };
+            let mut col = pr
+                .and_then(|p| p.num("gridBefore"))
+                .unwrap_or(0)
+                .clamp(0, 62) as usize;
+            let count = tr.all("tc").count();
+            for (ci, tc) in tr.all("tc").take(63).enumerate() {
+                self.charge(256)?;
+                if col >= 63 {
+                    break;
+                }
+                let pr = tc.child("tcPr");
+                let span = pr
+                    .and_then(|n| n.num("gridSpan"))
+                    .unwrap_or(1)
+                    .clamp(1, 63 - col as i32) as usize;
+                let mut cell = Cell {
+                    col,
+                    span,
+                    row_span: 1,
+                    width: width(pr.and_then(|n| n.child("tcW"))),
+                    padding: margins(pr.and_then(|p| p.child("tcMar")), default),
+                    vertical: match pr.map(|p| p.get("vAlign")).as_deref() {
+                        Some("center") => Align::Center,
+                        Some("bottom") => Align::Right,
+                        _ => Align::Left,
+                    },
+                    bg: pr
+                        .and_then(|p| self.sheet.theme.color(p.child("shd")?, "fill"))
+                        .unwrap_or(EMPTY),
+                    borders: std::array::from_fn(|i| {
+                        if [ri == 0, ci + 1 == count, ri + 1 == rows, ci == 0][i] {
+                            borders[i]
+                        } else {
+                            inner[i % 2]
+                        }
+                    }),
+                    rotate: match pr.map(|p| p.get("textDirection")).as_deref() {
+                        Some("btLr") => -1,
+                        Some("tbRl" | "tbRlV") => 1,
+                        _ => 0,
+                    },
+                    content: vec![],
+                };
+                if let Some(n) = pr.and_then(|p| p.child("tcBorders")) {
+                    self.sheet.theme.borders(&mut cell.borders, n)
+                }
+                if let Some(v) = pr.and_then(|p| p.child("vMerge")) {
+                    if v.val() == "restart" {
+                        merge[col] = Some((ri, ci))
+                    } else if let Some((a, b)) = merge[col]
+                        && let Some(origin) = table.rows.get_mut(a).and_then(|r| r.cells.get_mut(b))
+                    {
+                        origin.row_span += 1;
+                        cell.row_span = 0;
+                    }
+                } else {
+                    merge[col] = None
+                }
+                self.children(tc, &mut cell.content, depth + 1)?;
+                row.cells.push(cell);
+                col += span;
+            }
+            table.rows.push(row);
+            self.line += 1
+        }
+        Ok(table)
+    }
+}
+fn margins(e: Option<&E<'_>>, mut padding: [f32; 4]) -> [f32; 4] {
+    if let Some(m) = e {
+        for (i, k) in ["top", "right", "bottom", "left"].iter().enumerate() {
+            if let Some(x) = m.child(k).and_then(|n| n.pt("w")) {
+                padding[i] = x.clamp(0., 200.)
+            }
+        }
+    }
+    padding
+}
+/// Negative values are fractions of the available column.
+fn width(n: Option<&E<'_>>) -> f32 {
+    let Some(n) = n else { return 0. };
+    let w = n.number("w").unwrap_or(0.).max(0.);
+    match n.attr("type").as_ref() {
+        "pct" => -(w / 5000.).min(1.),
+        "auto" | "nil" => 0.,
+        _ => (w / 20.).min(32000.),
+    }
+}

@@ -1,0 +1,326 @@
+//! Resolved document model. Paragraphs refer to neither XML nor ZIP
+//! readers. Every length at this boundary is in typographic points.
+use super::*;
+use crate::vector::{Node, Pixel, Rect, font::Face};
+pub const BLACK: Pixel = [0, 0, 0, 255];
+pub const WHITE: Pixel = [255; 4];
+pub const EMPTY: Pixel = [0; 4];
+
+#[derive(Clone)]
+pub struct Format {
+    pub family: Arc<str>,
+    pub size: f32,
+    pub style: Emphasis,
+    pub color: Pixel,
+    pub bg: Pixel,
+    pub shift: f32,
+    pub scale: f32,
+    pub spacing: f32,
+    pub kern: f32,
+    pub script: i8,
+    pub caps: bool,
+    pub small: bool,
+    pub hidden: bool,
+}
+impl Default for Format {
+    fn default() -> Self {
+        Self {
+            family: "Times New Roman".into(),
+            size: 11.,
+            style: Default::default(),
+            color: BLACK,
+            bg: EMPTY,
+            shift: 0.,
+            scale: 1.,
+            spacing: 0.,
+            kern: 0.,
+            script: 0,
+            caps: false,
+            small: false,
+            hidden: false,
+        }
+    }
+}
+pub struct Font {
+    pub face: Arc<Face>,
+    pub fmt: Format,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub enum Align {
+    #[default]
+    Left,
+    Center,
+    Right,
+    Justify,
+    Distribute,
+    Decimal,
+}
+impl Align {
+    pub fn parse(s: &str) -> Self {
+        match s {
+            "center" => Self::Center,
+            "right" | "end" => Self::Right,
+            "both" | "justify" => Self::Justify,
+            "distribute" => Self::Distribute,
+            "decimal" => Self::Decimal,
+            _ => Self::Left,
+        }
+    }
+}
+#[derive(Clone, Copy, Default)]
+pub struct Tab {
+    pub x: f32,
+    pub align: Align,
+    pub leader: Option<char>,
+}
+#[derive(Clone, Copy, Default)]
+pub struct Border {
+    pub color: Pixel,
+    pub width: f32,
+    pub space: f32,
+    pub double: bool,
+}
+impl Border {
+    pub fn span(self) -> f32 {
+        self.width * if self.double { 3. } else { 1. }
+    }
+}
+pub type Borders = [Border; 4];
+#[derive(Clone)]
+pub struct ParagraphStyle {
+    pub run: Format,
+    pub align: Align,
+    pub indent: [f32; 3],
+    pub before: f32,
+    pub after: f32,
+    pub leading: Leading,
+    pub keep_next: bool,
+    pub keep: bool,
+    pub widow: bool,
+    pub new_page: bool,
+    pub contextual: bool,
+    pub snap: bool,
+    pub bg: Pixel,
+    pub borders: Borders,
+    pub tabs: Vec<Tab>,
+    pub numbering: Option<i32>,
+    pub level: usize,
+    pub key: Arc<str>,
+}
+#[derive(Clone, Copy)]
+pub enum Leading {
+    Auto(i32),
+    Exact(f32),
+    AtLeast(f32),
+}
+impl Default for ParagraphStyle {
+    fn default() -> Self {
+        Self {
+            run: Default::default(),
+            align: Default::default(),
+            indent: [0.; 3],
+            before: 0.,
+            after: 0.,
+            leading: Leading::Auto(240),
+            keep_next: false,
+            keep: false,
+            widow: true,
+            new_page: false,
+            contextual: false,
+            snap: true,
+            bg: EMPTY,
+            borders: Default::default(),
+            tabs: vec![],
+            numbering: None,
+            level: 0,
+            key: "".into(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Break {
+    Line,
+    Column,
+    Page,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Field {
+    Page,
+    Pages,
+    SectionPages,
+}
+#[derive(Clone, Copy, Default)]
+pub enum Wrap {
+    #[default]
+    None,
+    Square,
+    TopBottom,
+}
+#[derive(Clone, Copy, Default)]
+pub struct Float {
+    pub horizontal: Anchor,
+    pub vertical: Anchor,
+    pub wrap: Wrap,
+    pub behind: bool,
+    pub distance: [f32; 4],
+}
+#[derive(Clone, Copy, Default)]
+pub struct Anchor {
+    pub absolute: bool,
+    pub offset: f32,
+    pub align: Align,
+    pub paragraph: bool,
+}
+
+#[derive(Clone)]
+pub enum Graphic {
+    Image {
+        data: Arc<[u8]>,
+        crop: [f32; 4],
+        opacity: f32,
+        svg: bool,
+    },
+    Shape(Vec<Node>),
+    Placeholder,
+}
+#[derive(Clone)]
+pub struct Label {
+    pub rect: Rect,
+    pub font: Arc<Font>,
+    pub text: Arc<str>,
+    pub align: Align,
+}
+#[derive(Clone)]
+pub struct Object {
+    pub w: f32,
+    pub h: f32,
+    pub descent: f32,
+    pub graphic: Graphic,
+    pub labels: Vec<Label>,
+    pub float: Option<Float>,
+    pub rotate: f32,
+}
+pub struct Run {
+    pub font: Arc<Font>,
+    pub content: Inline,
+}
+pub enum Inline {
+    Text(Arc<str>),
+    Break(Break),
+    Tab,
+    Field(Field, Arc<str>),
+    Object(Arc<Object>),
+    Note(i32),
+}
+pub struct Paragraph {
+    pub style: ParagraphStyle,
+    pub mark: Arc<Font>,
+    pub runs: Vec<Run>,
+    pub line: usize,
+}
+pub struct Cell {
+    pub span: usize,
+    pub row_span: usize,
+    pub col: usize,
+    pub width: f32,
+    pub padding: [f32; 4],
+    pub vertical: Align,
+    pub bg: Pixel,
+    pub borders: Borders,
+    pub content: Vec<Block>,
+    pub rotate: i8,
+}
+pub struct Row {
+    pub cells: Vec<Cell>,
+    pub header: bool,
+    pub cant_split: bool,
+    pub exact: bool,
+    pub height: f32,
+    pub line: usize,
+}
+pub struct Table {
+    pub grid: Vec<f32>,
+    pub width: f32,
+    pub align: Align,
+    pub indent: f32,
+    pub rows: Vec<Row>,
+}
+pub enum Block {
+    Para(Box<Paragraph>),
+    Table(Box<Table>),
+}
+impl Block {
+    pub fn line(&self) -> usize {
+        match self {
+            Self::Para(p) => p.line,
+            Self::Table(t) => t.rows.first().map_or(0, |r| r.line),
+        }
+    }
+}
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub enum Start {
+    #[default]
+    Next,
+    Odd,
+    Even,
+    Continuous,
+    Column,
+}
+#[derive(Clone)]
+pub struct Section {
+    pub end: usize,
+    pub w: f32,
+    pub h: f32,
+    pub margins: [f32; 4],
+    pub head: f32,
+    pub foot: f32,
+    pub cols: Vec<(f32, f32)>,
+    pub separator: bool,
+    pub start: Start,
+    pub first: bool,
+    pub header: [String; 3],
+    pub footer: [String; 3],
+    pub number: Option<usize>,
+    pub format: String,
+    pub pitch: f32,
+}
+impl Default for Section {
+    fn default() -> Self {
+        Self {
+            end: 0,
+            w: 612.,
+            h: 792.,
+            margins: [72.; 4],
+            head: 36.,
+            foot: 36.,
+            cols: vec![(468., 0.)],
+            separator: false,
+            start: Start::Next,
+            first: false,
+            header: Default::default(),
+            footer: Default::default(),
+            number: None,
+            format: String::new(),
+            pitch: 0.,
+        }
+    }
+}
+#[derive(Default)]
+pub struct Model {
+    pub blocks: Vec<Block>,
+    pub sections: Vec<Section>,
+    pub stories: HashMap<String, Vec<Block>>,
+    pub notes: HashMap<i32, Vec<Block>>,
+    pub tab: f32,
+    pub even: bool,
+    pub totals: bool,
+    pub warnings: Vec<String>,
+}
+impl Model {
+    pub fn warn(&mut self, note: &str) {
+        if self.warnings.len() < 16 && !self.warnings.iter().any(|s| s == note) {
+            self.warnings.push(note.to_string())
+        }
+    }
+}

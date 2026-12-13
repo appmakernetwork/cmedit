@@ -14,6 +14,7 @@ pub enum Action {
     File(crate::browser::FileAction),
     Graphics,
     SaveAll,
+    Archive,
     Filter,
     StopFiles,
     Download(Vec<std::path::PathBuf>),

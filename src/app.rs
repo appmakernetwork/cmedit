@@ -8,6 +8,7 @@ mod journal;
 mod lint;
 mod loader;
 use loader::Target as Destination;
+mod pagination;
 mod picture;
 mod poll;
 mod problems;

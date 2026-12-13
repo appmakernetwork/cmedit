@@ -57,6 +57,13 @@ impl Editor {
             None => String::new(),
         };
         doc.install_pages(&self.config, self.caps.pixels().is_some());
+        if let Some(script) = doc
+            .reader
+            .as_ref()
+            .and_then(|r| r.pages.as_ref()?.docx()?.script())
+        {
+            self.status = format!("{script} shaping unavailable in pages · Alt+T toggles view")
+        }
         if let Some(view) = doc.vector.as_mut().filter(|v| v.pages.is_none()) {
             view.visible = self.config.svg_picture
         } else if doc.is_svg() && doc.stamp.is_some() && self.config.svg_picture {

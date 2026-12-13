@@ -61,6 +61,9 @@ impl Document {
     }
 
     pub fn unit(&self) -> Option<&'static str> {
+        if self.pages().is_some() {
+            return Some("Page");
+        }
         self.reader
             .as_ref()
             .filter(|r| !r.show_listing)
@@ -69,6 +72,14 @@ impl Document {
     pub fn reading_position(&self) -> Place {
         if let Some(img) = &self.image {
             return img.place();
+        }
+        if let Some(p) = self.pages()
+            && let Some(book) = p.source.docx()
+        {
+            return Place {
+                unit: 0,
+                line: book.line(p.index),
+            };
         }
         Place {
             unit: self.reader.as_ref().map_or(0, |r| r.current),
@@ -94,7 +105,9 @@ impl Document {
         }
     }
     pub fn seek_reading(&mut self, position: usize) {
-        if self.unit().is_some() {
+        if self.pages().is_some_and(|p| p.source.docx().is_some()) {
+            self.page_goal(crate::vector::pages::Goal::Page(position));
+        } else if self.unit().is_some() {
             self.set_part(position)
         } else {
             self.goto_text(Pos::start(position));

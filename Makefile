@@ -107,7 +107,7 @@ parity-csv: oracle
 	$(CARGO) build --release --example csv_trace
 	python3 tools/csv_parity.py
 
-verify: pty-pdf pty-svg pty-picture pty-strips pty-transfer pty-folders pty-terminal lint windows-check test-full pty formats images parity parity-csv parity-vt parity-lint parity-links upstream soak soak-long
+verify: pty-docx pty-pdf pty-svg pty-picture pty-strips pty-transfer pty-folders pty-terminal lint windows-check test-full pty formats images parity parity-csv parity-vt parity-lint parity-links upstream soak soak-long
 
 .PHONY: benchmarks
 benchmarks: all
@@ -163,3 +163,15 @@ pdf-parity:
 pdf-images:
 	$(CARGO) build --release --example pdfimagecheck
 	python3 -B tools/pdf_images.py --generate
+
+.PHONY: pty-docx docx-parity docx-hostile
+pty-docx: all
+	python3 -B tools/pty_docx.py
+
+docx-parity:
+	$(CARGO) build --release --example docxcheck
+	python3 -B tools/docx_parity.py
+
+docx-hostile:
+	$(CARGO) build --release --example docxcheck
+	python3 -B tools/docx_hostile.py

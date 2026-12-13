@@ -14,10 +14,13 @@ use std::{
 
 pub fn open<R: Read + Seek>(input: R) -> Result<Reader> {
     let mut zip = Archive::open(input)?;
-    let result = if zip.has("word/document.xml") {
-        zip.text("word/document.xml")
-            .and_then(|s| docx(&s))
-            .map(|doc| Reader::new(Kind::Docx, vec![doc]))
+    let result = if let Some(main) = super::docx::main_part(&mut zip) {
+        zip.text(&main).and_then(|s| docx(&s)).map(|doc| {
+            let source = super::docx::Book::waiting(&doc.body.text());
+            let mut reader = Reader::new(Kind::Docx, vec![doc]);
+            reader.pages = Some(std::sync::Arc::new(source));
+            reader
+        })
     } else if zip.has("xl/workbook.xml") {
         xlsx(&mut zip)
     } else if zip.has("META-INF/container.xml") {
@@ -45,61 +48,7 @@ pub fn open<R: Read + Seek>(input: R) -> Result<Reader> {
     }
 }
 
-fn docx(text: &str) -> Result<Section> {
-    let mut out = TextBuilder::default();
-    let mut in_text = false;
-    let mut table = 0usize;
-    let mut ignored = 0usize;
-    let mut style = Emphasis::default();
-    let mut body = false;
-    for event in xml::parse(text) {
-        match event {
-            Start(t) if matches!(t.name, "del" | "moveFrom" | "drawing" | "pict" | "object") => {
-                ignored += 1
-            }
-            End("del" | "moveFrom" | "drawing" | "pict" | "object") => {
-                ignored = ignored.saturating_sub(1)
-            }
-            _ if ignored > 0 => continue,
-            Start(t) => match t.name {
-                "body" => body = true,
-                "tbl" => table += 1,
-                "tc" if !out.text.ends_with('\n') && !out.text.is_empty() => out.push('\t', style),
-                "t" => in_text = true,
-                "r" => style = Emphasis::default(),
-                "b" | "i" | "u" | "strike" => {
-                    let on = !matches!(
-                        t.attr("val").as_deref(),
-                        Some("0" | "false" | "none" | "off")
-                    );
-                    match t.name {
-                        "b" => style.bold = on,
-                        "i" => style.italic = on,
-                        "u" => style.underline = on,
-                        _ => style.strike = on,
-                    }
-                }
-                "tab" => out.push('\t', style),
-                "br" | "cr" => out.push('\n', style),
-                _ => {}
-            },
-            Text(s) if in_text => {
-                for c in s.chars() {
-                    out.push(c, style)
-                }
-            }
-            End("t") => in_text = false,
-            End("tbl") => table = table.saturating_sub(1),
-            End("tr") => out.push('\n', Emphasis::default()),
-            End("p") if table == 0 => out.push('\n', Emphasis::default()),
-            _ => {}
-        }
-    }
-    if !body {
-        return Err("DOCX has no document body");
-    }
-    Ok(out.finish("Document"))
-}
+use super::docx::reflow as docx;
 
 fn resolve(base: &str, target: &str) -> Option<String> {
     let mut parts = if target.starts_with('/') {

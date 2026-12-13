@@ -198,6 +198,26 @@ impl Editor {
                 )
             }
             if self.doc().reader.is_some() {
+                if index == 3
+                    && let Some(r) = self
+                        .doc()
+                        .reader
+                        .as_ref()
+                        .filter(|r| r.kind == crate::formats::Kind::Docx && r.listing.is_some())
+                {
+                    items.insert(
+                        1,
+                        Item::new(
+                            if r.show_listing {
+                                "&Document Contents"
+                            } else {
+                                "&Archive Contents"
+                            },
+                            "",
+                            Action::Archive,
+                        ),
+                    );
+                }
                 items.retain(|item| !matches!(item.action, Action::Revert));
             }
         }
@@ -349,6 +369,15 @@ impl Editor {
             return vec![];
         }
         match action {
+            Action::Archive => {
+                let d = self.doc_mut();
+                if let Some(r) = d.reader.as_mut().filter(|r| r.listing.is_some()) {
+                    r.show_listing = !r.show_listing;
+                    d.show_source();
+                    d.set_part(0);
+                    self.ensure_visible()
+                }
+            }
             Action::Graphics => {
                 if self.can_graphics() {
                     let mut cfg = self.config.clone();
