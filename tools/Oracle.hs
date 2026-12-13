@@ -11,6 +11,8 @@ import qualified Data.Text as T
 import Data.IORef
 import Data.Char (ord, chr)
 import qualified Cmedit.Csv as C
+import qualified Cmedit.About as A
+import qualified Data.Map.Strict as Map
 import qualified Cmedit.Lint as L
 import qualified Cmedit.Link as Link
 import qualified Cmedit.TermCouple as K
@@ -56,12 +58,21 @@ main = do
   args <- getArgs
   input <- getContents
   case args of
+    ["about"] -> mapM_ (putStrLn . wordmark) [(w,f) | w <- [4,20,35,40,44,48,51],
+                                                f <- [0..A.aboutTotalFrames] ++ [200]]
     ["csv"] -> mapM_ (putStrLn . csv) (lines input)
     ["links"] -> mapM_ (putStrLn . linkRecords) (lines input)
     ["lint"] -> mapM_ (putStrLn . lint) (lines input)
     ["vt"] -> mapM_ (putStrLn . terminal False) (lines input)
     ["vtgfx"] -> mapM_ (putStrLn . terminal True) (lines input)
     _ -> void (foldM step initial (lines input))
+
+-- Last writer wins, including the blanks on the flying D.
+wordmark :: (Int, Int) -> String
+wordmark (w,f) = unwords (map show [w,f] ++
+    [intercalate "," (map show [y,x,ord ch,fromIntegral r,fromIntegral g,fromIntegral b])
+    | ((y,x), Cell ch (Style (ColorRGB r g b) _ _)) <-
+        Map.toAscList (Map.fromList (A.aboutFrameCells w f))])
 
 -- All fields and dimensions, including ragged records. LF, CR and CRLF are
 -- normalized just as they are for the text buffer on file load.

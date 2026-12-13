@@ -518,6 +518,21 @@ else:
         self.exit()
         self.assertEqual(self.file.read_bytes(),"a界\tbcd\r\nsecond".encode())
 
+    def test_about_animation_settles_and_dismisses(self):
+        s = self.start()
+        self.send(b"\x1bha", "About CMeDit")
+        self.expect("CMeDit Rust")
+        self.assertTrue(s.until(lambda: "✦".encode() in s.received, 8), s.screen.text())
+        self.expect("██ █ ██")
+        s.pump(1.35)
+        self.assertNotIn("✦", s.screen.text())
+        mark = len(s.received)
+        s.pump(.2)
+        self.assertNotIn("█".encode(), s.received[mark:])
+        self.send(click(1, 1) + b"typing", "typing")
+        self.assertNotIn("About CMeDit", s.screen.text())
+        self.exit(UNDO + QUIT)
+
     def test_keyboard_card_and_manual_document(self):
         self.file.write_text("original document\n")
         self.s = s = Session(str(self.home), [str(self.file)], 20, 64)

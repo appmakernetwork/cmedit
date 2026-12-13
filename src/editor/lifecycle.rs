@@ -499,7 +499,7 @@ impl Editor {
                     self.config.theme = (*theme).into();
                 }
             }
-            Kind::Recovery | Kind::Changed | Kind::Message => {}
+            Kind::Recovery | Kind::Changed | Kind::Message | Kind::About(_) => {}
         }
         vec![]
     }

@@ -536,14 +536,7 @@ impl Editor {
                 self.dialog = Some(Dialog::theme(&self.config.theme));
             }
             Action::Manual => self.open_manual(),
-            Action::About => {
-                self.dialog = Some(Dialog::new(
-                    Kind::Message,
-                    "About CMeDit",
-                    "CMeDit Rust 0.1.0\nModeless terminal editor\nGPL-3.0-only",
-                    &["Close"],
-                ))
-            }
+            Action::About => self.dialog = Some(Dialog::about()),
         }
         vec![]
     }

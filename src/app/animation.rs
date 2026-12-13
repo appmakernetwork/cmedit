@@ -3,21 +3,45 @@
 use super::Editor;
 use std::time::{Duration, Instant};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Frame {
+    Image(u64, usize, u32),
+    About(u8),
+}
+impl Frame {
+    fn active(e: &Editor) -> Option<Self> {
+        if let Some(d) = &e.dialog
+            && matches!(d.kind, crate::dialog::Kind::About(_))
+        {
+            let n = d.about_frame(e.rows)?;
+            return (n < crate::dialog::ABOUT_LAST && e.cols >= 8).then_some(Self::About(n));
+        }
+        let (doc, frame, delay) = e.image_timer()?;
+        Some(Self::Image(doc, frame, delay))
+    }
+    fn duration(self) -> Duration {
+        Duration::from_millis(match self {
+            Self::Image(_, _, delay) => delay.into(),
+            Self::About(_) => 33,
+        })
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Timer {
-    armed: Option<((u64, usize, u32), Instant)>,
+    armed: Option<(Frame, Instant)>,
 }
 
 impl Timer {
     pub fn wait(&mut self, e: &Editor) -> i32 {
-        let Some(key) = e.image_timer() else {
+        let Some(key) = Frame::active(e) else {
             self.armed = None;
             return i32::MAX;
         };
         let now = Instant::now();
         let deadline = match self.armed {
             Some((old, end)) if old == key => end,
-            _ => now + Duration::from_millis(key.2.into()),
+            _ => now + key.duration(),
         };
         self.armed = Some((key, deadline));
         deadline
@@ -31,8 +55,33 @@ impl Timer {
             && Instant::now() >= end
         {
             self.armed = None;
-            return e.tick_image(key);
+            return match key {
+                Frame::Image(doc, frame, delay) => e.tick_image((doc, frame, delay)),
+                Frame::About(frame) => e.dialog.as_mut().is_some_and(|d| d.advance_about(frame)),
+            };
         }
         false
     }
+}
+
+#[test]
+fn no_idle_timer_after_about_closes_or_settles() {
+    use crate::dialog::{ABOUT_LAST, Dialog, Kind};
+    let mut e = Editor::new(24, 80, Default::default());
+    let mut t = Timer::default();
+    e.dialog = Some(Dialog::about());
+    for frame in 0..ABOUT_LAST {
+        assert!((1..=33).contains(&t.wait(&e)));
+        assert_eq!(e.dialog.as_ref().unwrap().kind, Kind::About(frame));
+        t.armed.as_mut().unwrap().1 = Instant::now();
+        assert!(t.tick(&mut e));
+    }
+    assert_eq!(t.wait(&e), i32::MAX);
+    assert!(!t.tick(&mut e));
+    e.dialog = Some(Dialog::about());
+    t.wait(&e);
+    t.armed.as_mut().unwrap().1 = Instant::now();
+    e.dialog = None;
+    assert!(!t.tick(&mut e));
+    assert_eq!(t.wait(&e), i32::MAX);
 }

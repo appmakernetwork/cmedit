@@ -326,7 +326,8 @@ Run `make pty-terminal`, `make pty-folders`, `make pty-transfer`,
 `make pty-picture` and `make pty-strips` to exercise each interactive area
 separately. The terminal suite includes nested picture placement and
 fallback. `make pty` also checks narrow dialogs, theme preview, searching
-the manual and saving a byte-identical Markdown copy. These tests use
+the manual and saving a byte-identical Markdown copy. `make parity-about`
+compares About animation cells with Haskell at seven widths. PTY tests use
 simulated terminal replies on a real PTY. Physical terminal checks are
 still needed. `make pty-svg pty-pdf pty-docx`
 runs the document scenarios. `make pty-jpeg` drives the large-photo viewer,

@@ -1,4 +1,5 @@
 //! Pure composition, shared geometry, and differential terminal output.
+mod about;
 mod folder;
 mod folder_menu;
 mod graphics;
@@ -546,8 +547,20 @@ fn dialog(e: &Editor, s: &mut Screen, d: &Dialog) {
     if let crate::dialog::Kind::Help(top) = d.kind {
         help::draw(s, r, d.card(r, top), &e.config.terminal_key.label(false));
     }
+    if let Some(frame) = d.about_frame(s.rows) {
+        about::draw(s, y, x, w, frame);
+        y += crate::dialog::ABOUT_HEIGHT;
+    }
     for msg in d.message.lines() {
-        s.clip(y, x, w, msg, Style::Panel);
+        if y >= r.y + r.h - 2 {
+            break;
+        }
+        let pad = if matches!(d.kind, crate::dialog::Kind::About(_)) {
+            w.saturating_sub(width::cells(msg)) / 2
+        } else {
+            0
+        };
+        s.clip(y, x + pad, w - pad, msg, Style::Panel);
         y += 1;
     }
     if !d.fields.is_empty() {

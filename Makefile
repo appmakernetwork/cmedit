@@ -162,7 +162,7 @@ parity-csv: oracle
 	$(CARGO) build --release --example csv_trace
 	python3 tools/csv_parity.py
 
-verify: parity-width pty-docx pty-pdf pty-svg pty-picture pty-strips pty-transfer pty-folders pty-terminal lint windows-check test-full pty formats images parity parity-csv parity-vt parity-lint parity-links upstream soak soak-long
+verify: parity-about parity-width pty-docx pty-pdf pty-svg pty-picture pty-strips pty-transfer pty-folders pty-terminal lint windows-check test-full pty formats images parity parity-csv parity-vt parity-lint parity-links upstream soak soak-long
 
 .PHONY: benchmarks page-bench
 page-bench: all
@@ -180,7 +180,7 @@ parity-links: oracle
 	python3 tools/link_parity.py
 
 .PHONY: parity-extended
-parity-extended: parity-width parity parity-csv parity-vt parity-lint parity-links
+parity-extended: parity-about parity-width parity parity-csv parity-vt parity-lint parity-links
 	python3 tools/parity.py 5000
 	python3 tools/parity.py 1000 --clipboard
 	python3 tools/csv_parity.py 10000
@@ -189,6 +189,10 @@ parity-extended: parity-width parity parity-csv parity-vt parity-lint parity-lin
 	python3 tools/lint_parity.py 10000
 	python3 tools/link_parity.py 10000
 	python3 -B tools/width_parity.py 10000
+
+.PHONY: parity-about
+parity-about: oracle
+	$(CARGO) test --release --test help -- --ignored
 
 .PHONY: parity-width
 parity-width:

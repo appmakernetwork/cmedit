@@ -147,3 +147,66 @@ fn manual_config_example_is_accepted() {
     let errors = Config::default().apply(sample);
     assert!(errors.is_empty(), "{errors:?}");
 }
+
+#[test]
+fn about_fits_short_screens_and_restarts_on_open() {
+    let mut e = Editor::new(24, 80, Config::default());
+    run(&mut e, [Key::Alt('h'), Key::Char('a')]);
+    assert_eq!(e.dialog.as_ref().unwrap().kind, Kind::About(0));
+    assert!(lines(&e).contains(concat!("CMeDit Rust ", env!("CARGO_PKG_VERSION"))));
+    e.dialog.as_mut().unwrap().kind = Kind::About(126);
+    let settled = lines(&e);
+    assert!(settled.contains("██ █ ██"));
+    e.dialog.as_mut().unwrap().kind = Kind::About(255);
+    assert_eq!(settled, lines(&e));
+    e.resize(7, 40);
+    assert!(!lines(&e).contains('█'));
+    assert!(lines(&e).contains("CMeDit Rust"));
+    run(&mut e, [Key::Enter, Key::Alt('h'), Key::Char('a')]);
+    assert_eq!(e.dialog.as_ref().unwrap().kind, Kind::About(0));
+}
+
+#[test]
+#[ignore = "make parity-about builds a reference executable from the sibling Haskell checkout"]
+fn about_positions_glyphs_and_foreground_colors_match_haskell() {
+    use cmedit_rs::render::Style;
+    use std::fmt::Write;
+    let reference = std::process::Command::new("target/hs-oracle")
+        .arg("about")
+        .output()
+        .unwrap();
+    assert!(
+        reference.status.success(),
+        "{}",
+        String::from_utf8_lossy(&reference.stderr)
+    );
+    let text = String::from_utf8(reference.stdout).unwrap();
+    let mut e = Editor::new(24, 80, Config::default());
+    let mut s = Screen::default();
+    let mut count = 0;
+    for line in text.lines() {
+        let mut fields = line.split_whitespace();
+        let width = fields.next().unwrap().parse::<usize>().unwrap();
+        let frame = fields.next().unwrap().parse::<u8>().unwrap();
+        let cols = width + 4;
+        e.resize(24, cols);
+        let mut d = cmedit_rs::dialog::Dialog::about();
+        d.kind = Kind::About(frame);
+        let r = d.rect(e.rows, e.cols);
+        e.dialog = Some(d);
+        draw(&e, &mut s);
+        let mut actual = format!("{width} {frame}");
+        for y in 0..8 {
+            for x in 0..width {
+                let c = &s.cells[(r.y + y + 1) * s.cols + r.x + x + 2];
+                if let Style::Terminal(p) = c.style {
+                    let [_, red, green, blue] = p.fg.to_be_bytes();
+                    write!(actual, " {y},{x},{},{red},{green},{blue}", c.ch as u32).unwrap();
+                }
+            }
+        }
+        assert_eq!(actual, line, "width {width}, frame {frame}");
+        count += 1;
+    }
+    assert_eq!(count, 7 * 128);
+}

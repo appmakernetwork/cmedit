@@ -41,6 +41,7 @@ pub enum Kind {
     Message,
     Theme,
     Help(usize),
+    About(u8),
     Recovery,
     Changed,
 }
@@ -191,7 +192,46 @@ pub const THEME_CHOICES: [&str; 7] = [
     "midnight",
     "graphite",
 ];
+pub(crate) const ABOUT_HEIGHT: usize = 8;
+pub(crate) const ABOUT_LAST: u8 = 126;
+
 impl Dialog {
+    pub fn about() -> Self {
+        Self::new(
+            Kind::About(0),
+            "About CMeDit",
+            concat!(
+                "CMeDit Rust ",
+                env!("CARGO_PKG_VERSION"),
+                "\n",
+                "A modeless terminal editor\n",
+                "© 2026 Benjamin Marsh — ",
+                env!("CARGO_PKG_LICENSE")
+            ),
+            &["OK"],
+        )
+    }
+
+    pub(crate) fn about_frame(&self, rows: usize) -> Option<u8> {
+        match self.kind {
+            Kind::About(frame) if rows >= ABOUT_HEIGHT + 4 + self.message.lines().count() => {
+                Some(frame)
+            }
+            _ => None,
+        }
+    }
+
+    pub(crate) fn advance_about(&mut self, expected: u8) -> bool {
+        if let Kind::About(frame) = &mut self.kind
+            && *frame == expected
+            && *frame < ABOUT_LAST
+        {
+            *frame += 1;
+            return true;
+        }
+        false
+    }
+
     pub fn theme(current: &str) -> Self {
         let mut d = Self::new(
             Kind::Theme,
@@ -316,6 +356,14 @@ impl Dialog {
     pub fn rect(&self, rows: usize, cols: usize) -> Rect {
         if matches!(self.kind, Kind::Help(_)) {
             return self.help_rect(rows, cols);
+        }
+        if matches!(self.kind, Kind::About(_)) {
+            let extra = if self.about_frame(rows).is_some() {
+                ABOUT_HEIGHT
+            } else {
+                0
+            };
+            return Rect::centered(rows, cols, 4 + self.message.lines().count() + extra, 55);
         }
         let label = self
             .fields
