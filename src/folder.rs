@@ -159,6 +159,18 @@ pub struct Grid {
     pub details: bool,
     bottom: usize,
 }
+
+/// The track is in terminal cells. The viewport and scroll offsets count
+/// complete tile rows, including a partially filled final row.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ScrollBar {
+    pub rect: Rect,
+    pub start: usize,
+    pub len: usize,
+    pub total: usize,
+    pub grid: Grid,
+}
+
 impl Grid {
     pub fn new(l: Layout, cell: (usize, usize), zoom: usize, details: bool) -> Self {
         let w = l.view.width;
@@ -220,10 +232,16 @@ impl Grid {
         })
     }
     pub fn at(self, top: usize, n: usize, x: usize, y: usize) -> Option<usize> {
+        if y >= self.bottom {
+            return None;
+        }
         let c = x.checked_sub(self.x)? / self.w;
         let r = y.checked_sub(self.y)? / self.h;
         let i = (r + top) * self.cols + c;
         (c < self.cols && r < self.rows && i < n).then_some(i)
+    }
+    fn max_top(self, count: usize) -> usize {
+        count.div_ceil(self.cols).saturating_sub(self.rows)
     }
 }
 #[derive(Debug)]
@@ -513,7 +531,28 @@ impl Folder {
             .top
             .min(row)
             .max((row + 1).saturating_sub(g.rows))
-            .min(self.entries.len().div_ceil(g.cols).saturating_sub(g.rows));
+            .min(g.max_top(self.entries.len()));
+    }
+    pub(crate) fn scroll_by(&mut self, g: Grid, delta: isize) {
+        self.scroll_to(g, self.top.saturating_add_signed(delta));
+    }
+    pub(crate) fn scroll_to(&mut self, g: Grid, top: usize) {
+        self.top = top.min(g.max_top(self.entries.len()));
+        // A rename and a file drag belong to their original entry. Ordinary
+        // scrolling keeps the active entry in view, preserving its column
+        // and the independent set of marked files.
+        if self.naming.is_some() || self.drag.is_some() || self.entries.is_empty() {
+            return;
+        }
+        let row = (self.selected / g.cols).clamp(self.top, self.top + g.rows - 1);
+        let selected = (row * g.cols + self.selected % g.cols).min(self.entries.len() - 1);
+        if self.selected != selected {
+            self.cancel_reveal();
+            self.selected = selected;
+            if self.look.is_some() {
+                self.open_look();
+            }
+        }
     }
     pub fn type_name(&mut self, ch: char, g: Grid) {
         self.cancel_reveal();

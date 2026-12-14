@@ -101,6 +101,11 @@ pub(super) fn draw(
     if !f.typeahead.is_empty() {
         counts = format!(" {}", f.type_note())
     }
+    if let Some((badge, _)) = e.folder_tip()
+        && super::folder_menu::Plan::tip(e).is_none()
+    {
+        counts = format!(" {}   {}", badge.summary(), badge.explanation());
+    }
     s.clip(2, x, w, &counts, Style::ActiveNumber);
     let cols = if f.details { columns(x, w) } else { vec![] };
     let folder_column = x + (w / 2).max(16).min(w);

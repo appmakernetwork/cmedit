@@ -47,6 +47,26 @@ impl Badge {
             (State::Conflict, true) => "conflicts inside",
         }
     }
+    pub(crate) fn summary(self) -> String {
+        if self.state == State::Ignored {
+            "Git · ignored".into()
+        } else {
+            format!("Git {} · {}", self.letter(), self.label())
+        }
+    }
+    pub(crate) fn explanation(self) -> &'static str {
+        match (self.state, self.inside) {
+            (State::Ignored, _) => "Git ignores this item.",
+            (State::Untracked, false) => "Git isn't tracking this item.",
+            (State::Staged, false) => "Ready for the next commit.",
+            (State::Modified, false) => "There are unstaged edits.",
+            (State::Conflict, false) => "A merge conflict needs resolving.",
+            (State::Untracked, true) => "This folder has untracked files.",
+            (State::Staged, true) => "Files here are ready to commit.",
+            (State::Modified, true) => "Files here have unstaged edits.",
+            (State::Conflict, true) => "Files here have merge conflicts.",
+        }
+    }
 }
 fn classify(pair: &[u8]) -> Option<State> {
     Some(match pair {

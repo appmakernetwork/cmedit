@@ -12,6 +12,7 @@ pub use batch::{SaveResults, SaveTask};
 mod filter;
 mod find;
 mod folder;
+pub(crate) use folder::FolderHover;
 mod follow;
 pub use code::Completion;
 pub use filter::Filter;
@@ -146,6 +147,8 @@ pub struct Editor {
     pub picture_busy: bool,
     pub focused: bool,
     pub hint_hover: bool,
+    pub(crate) folder_hover: Option<FolderHover>,
+    pub(crate) folder_tip_visible: bool,
     pub text_zoom: usize,
     prose_cache: crate::prose::Cache,
     prose_column: Option<i64>,
@@ -199,6 +202,8 @@ impl Editor {
             picture_busy: false,
             focused: true,
             hint_hover: false,
+            folder_hover: None,
+            folder_tip_visible: false,
             text_zoom: 100,
             prose_cache: Default::default(),
             prose_column: None,
@@ -309,6 +314,10 @@ impl Editor {
         }
     }
     pub fn resize(&mut self, rows: usize, cols: usize) {
+        self.folder_hover = None;
+        if matches!(self.drag, mouse::Drag::Folder { .. }) {
+            self.drag = mouse::Drag::None;
+        }
         self.rows = rows;
         self.cols = cols;
         self.layout_terminal();
@@ -321,6 +330,14 @@ impl Editor {
     }
 
     fn dispatch(&mut self, mut key: Key, shortcuts: bool) -> Vec<Effect> {
+        if matches!(self.drag, mouse::Drag::Folder { .. })
+            && !matches!(key, Key::Mouse(_) | Key::Reply(_))
+        {
+            self.drag = mouse::Drag::None;
+            if key == Key::Esc {
+                return vec![];
+            }
+        }
         if !matches!(
             key,
             Key::Reply(_)
@@ -351,6 +368,9 @@ impl Editor {
                 m.y + 1 == self.rows && self.hints_active() && self.hint_at(m.x).is_some();
         } else if !matches!(key, Key::Reply(_)) {
             self.hint_hover = false
+        }
+        if !matches!(key, Key::Reply(_)) && self.folder_motion(&key) {
+            return vec![];
         }
         if let Key::Reply(reply) = &key {
             let old = self.caps.pixels();
@@ -448,6 +468,12 @@ impl Editor {
         }
         if self.menu.is_some() {
             return self.menu_key(key);
+        }
+        if let Key::Mouse(m) = key
+            && self.explorer.modal.is_none()
+            && self.folder_bar_mouse(m)
+        {
+            return vec![];
         }
         if let Key::Mouse(m) = key
             && m.y + 1 == self.rows
@@ -570,14 +596,7 @@ impl Editor {
         if self.doc().folder.is_some()
             && let Some(effects) = self.folder_key(&key)
         {
-            if let Some(f) = self.docs[self.active].folder.as_ref()
-                && let Some(entry) = f.active()
-                && f.naming.is_none()
-                && entry.kind != crate::folder::Kind::Parent
-                && let Some(tree) = self.explorer.panel.as_mut()
-            {
-                tree.reveal(&entry.path)
-            }
+            self.sync_folder_selection();
             return effects;
         }
         if self.graphics_key(&mut key) {
@@ -849,19 +868,30 @@ impl Editor {
                 };
             }
             let pos = (f.selected + 1).min(f.entries.len());
+            let tail = format!(
+                "   {pos}/{}   {} ",
+                f.entries.len(),
+                if f.look.is_some() { "FOLDER" } else { "Folder" }
+            );
             let mut info = f.facts(self.status.is_empty() && self.cols >= 76);
             if self.config.folder_git
                 && f.marks.len() < 2
                 && let Some(badge) = f.active().and_then(|file| f.git.badge(file))
             {
+                let git = badge.summary();
+                let room = self
+                    .cols
+                    .saturating_sub(crate::width::cells(&git) + tail.len() + 3);
+                if crate::width::cells(&info) > room {
+                    info = f.facts(false);
+                }
+                if crate::width::cells(&info) > room {
+                    return format!("{git}{tail}");
+                }
                 info.push_str(" · ");
-                info.push_str(badge.label());
+                info.push_str(&git);
             }
-            return format!(
-                "{info}   {pos}/{}   {} ",
-                f.entries.len(),
-                if f.look.is_some() { "FOLDER" } else { "Folder" }
-            );
+            return format!("{info}{tail}");
         }
         if let Some(view) = d.vector.as_ref().filter(|v| v.visible) {
             return view.label_page(self.image_protocol().is_some());

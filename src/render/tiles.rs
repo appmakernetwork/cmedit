@@ -463,6 +463,20 @@ fn stamp(img: &mut Image, b: Badge, theme: Theme, cache: &mut Cache) {
     if n < 12 || b.state == State::Ignored {
         return;
     }
+    let d = (n * 3 / 10).max(12);
+    let x = img.width - d - img.width / 32;
+    let y = img.height - d - img.height / 32;
+    stamp_at(img, b, theme, cache, (x, y), d);
+}
+
+pub(super) fn stamp_at(
+    img: &mut Image,
+    b: Badge,
+    theme: Theme,
+    cache: &mut Cache,
+    (x, y): (usize, usize),
+    d: usize,
+) {
     let mark = if b.inside {
         icons::Badge::Inside
     } else {
@@ -474,11 +488,6 @@ fn stamp(img: &mut Image, b: Badge, theme: Theme, cache: &mut Cache) {
             State::Ignored => return,
         }
     };
-    let d = (n * 3 / 10).max(12);
-    let (x, y) = (
-        img.width - d - img.width / 32,
-        img.height - d - img.height / 32,
-    );
     let color = theme
         .rgb(if b.state == State::Conflict {
             Style::Error

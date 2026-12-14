@@ -97,6 +97,9 @@ navigate history. F5 refreshes the listing.
   The grid opens at 96 px. Press `+` or `-` to change size. Folder names
   use CMeDit Fine Bold, with cell labels for names the face cannot set.
   Files can acquire thumbnails after their type icons appear.
+- The grid and Details show a scrollbar at the right edge when there are
+  more rows than fit. Drag the thumb, click the track or roll the wheel.
+  Scrolling keeps the selection in view and leaves marked files intact.
 - **`/` or Ctrl+F** searches relative paths in the current folder and its
   subfolders. The best 256 hits stay in the grid or details list, in
   relevance order. Tab or Down moves to the hits. Enter opens one and Esc
@@ -115,10 +118,13 @@ navigate history. F5 refreshes the listing.
   shell. A series of shell directory changes takes one Back step to undo.
   The menu setting lasts for this session. Use `folder-follow-terminal = on`
   for future sessions.
-- Git badges show modified, staged, untracked and conflicting files. A dot
-  on a folder signals changes inside it. Ignored entries are dimmed.
-  Set `folder-git = off` to disable background Git status checks.
-  `folder-font = terminal` uses cell labels. It also uses cell menus
+- **Git badges** show `U` for untracked, `M` for modified with unstaged
+  edits, `A` for staged and `!` for a conflict. A dot on a folder signals
+  changes inside it. Git-ignored items are dimmed. Pause over a tile or
+  Details row for an explanation, or select the item with the arrow keys
+  to see its Git state in the status bar. Turn off **Folder Git badges**
+  in Settings (Ctrl+,) or set `folder-git = off` to stop the checks.
+- `folder-font = terminal` uses cell labels. It also uses cell menus
   outside Full Graphics Mode. `folder-view = off` keeps the explorer as
   the directory view.
 
@@ -438,8 +444,9 @@ The [artwork and fonts](assets/README.md) are embedded, so builds need
 neither the Haskell checkout nor installed fonts. `make check-artwork`
 compares the bundle, filename mapping and rasterisation with the reference.
 `make terminal-artwork` uses real Kitty and Ghostty windows on a private
-Xvfb display to check folder icons, resizing, font zoom, palette layering,
-mouse input, and PDF and Word pages under menus. It requires xdotool,
+Xvfb display to check folder icons, scrollbar dragging, Git hover tips,
+resizing, font zoom, palette layering, mouse input, and PDF and Word
+pages under menus. It requires Git, xdotool,
 Pillow and util-linux `script`. Set `KITTY`
 or `GHOSTTY` to an executable path if needed. Run
 `python3 -B tools/terminal_artwork.py --only ghostty --output target/shots`

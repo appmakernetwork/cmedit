@@ -232,6 +232,9 @@ can also display its contents as a document. The explorer and the folder
 view share a selection. Set `folder-view = off` to prefer the explorer.
 
 - Ctrl+1 selects the icon grid. Ctrl+2 selects the details list.
+- When more rows are available, drag the scrollbar on the right,
+  click its track to jump or use the mouse wheel. The selection stays
+  in view. Files you marked with Ctrl+click stay marked.
 - Alt+S cycles the sort order. Alt+Shift+S reverses it. Details headers
   also select a sort. Folders can be kept first in either direction.
 - Type a name to select it. Use Ctrl+L to enter a path, Tab to complete
@@ -254,9 +257,20 @@ view share a selection. Set `folder-view = off` to prefer the explorer.
   or copy them. Check the collision choices before continuing. Esc
   cancels an active transfer.
 
-Git badges show modified, staged, untracked and conflicted entries.
-Ignored files are dimmed. Set `folder-git = off` to disable status
-checks. `folder-font = terminal` uses terminal labels and menus.
+In a Git repository, pause over a tile or a row to see what its badge
+means. You can also select a file with the arrow keys to read its Git
+status at the bottom of the screen.
+
+- U means untracked. Git has not started tracking this item.
+- M means modified. Some changes have not been staged for commit.
+- A means staged. The staged changes are ready for the next commit.
+- ! means a merge conflict needs resolving.
+- A dot on a folder signals changes inside it. The browser dims
+  Git-ignored items and items you cut for pasting.
+
+To hide Git badges and stop status checks, turn off Folder Git badges
+in Settings (`Ctrl+,`) or set `folder-git = off`. Set
+`folder-font = terminal` to use terminal labels and menus.
 
 Right-click a directory to start a shell there. View → Follow Terminal
 Folder follows local shell directory reports for the current session.

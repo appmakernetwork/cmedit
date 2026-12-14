@@ -14,6 +14,28 @@ fn opaque([r, g, b]: [u8; 3]) -> Pixel {
     [r, g, b, 255]
 }
 
+/// Paint the whole track together so just the two ends of the thumb
+/// are rounded. Its bounds match the cell renderer and mouse hit area.
+pub(super) fn scrollbar(key: Key, top: usize, len: usize) -> Image {
+    let (fg, bg) = key.theme.rgb(Style::Scroll);
+    let mut img = empty(key.w, key.h);
+    img.pixels.fill(opaque(bg));
+    let pad = (key.w / 5).max(1).min(key.w.saturating_sub(1) / 2);
+    let width = key.w - 2 * pad;
+    rounded(
+        &mut img,
+        Rect {
+            x: pad,
+            y: top,
+            w: width,
+            h: len,
+        },
+        width / 2,
+        opaque(fg),
+    );
+    img
+}
+
 fn text(row: &[Cell]) -> String {
     let mut value = String::with_capacity(row.len());
     for cell in row {

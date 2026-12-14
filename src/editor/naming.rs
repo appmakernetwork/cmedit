@@ -29,16 +29,7 @@ impl Editor {
             Key::Mouse(m) if !m.pressed || m.button == Button::None => return vec![],
             Key::Mouse(m) if m.y == 0 || m.y + 1 == self.rows => return self.mouse(*m),
             Key::Mouse(m) if matches!(m.button, Button::WheelUp | Button::WheelDown) => {
-                let max = f
-                    .entries
-                    .len()
-                    .div_ceil(grid.cols)
-                    .saturating_sub(grid.rows);
-                f.top = if m.button == Button::WheelUp {
-                    f.top.saturating_sub(1)
-                } else {
-                    (f.top + 1).min(max)
-                };
+                f.scroll_by(grid, if m.button == Button::WheelUp { -1 } else { 1 });
                 return vec![];
             }
             Key::Mouse(m) if !matches!(m.button, Button::Left | Button::Right) => return vec![],

@@ -70,6 +70,7 @@ enum Content {
     Tool(Tools),
     Sprite(Icon),
     Tile(Tile),
+    FolderTip(super::folder_menu::Plan),
 }
 struct Layer {
     key: Content,
@@ -206,6 +207,7 @@ impl Frame<'_> {
     fn cells(&mut self, e: &Editor, s: &Screen, modal: bool) {
         let (cw, ch) = CELL;
         let layout = e.layout();
+        let folder_bar = e.folder_bar(layout);
         let metrics = e.strip_metrics().filter(|&(_, _, tw, th)| {
             e.loading.is_none()
                 && e.prose_view().is_none()
@@ -267,7 +269,8 @@ impl Frame<'_> {
                     );
                 }
             } else {
-                let n = s.cols.saturating_sub(left);
+                let bar = folder_bar.is_some_and(|b| b.rect.contains(b.rect.x, y));
+                let n = s.cols.saturating_sub(left + usize::from(bar));
                 self.row(
                     s,
                     y,
@@ -280,6 +283,25 @@ impl Frame<'_> {
                     0,
                 );
             }
+        }
+        if let Some(bar) = folder_bar {
+            self.row(
+                s,
+                bar.rect.y,
+                bar.rect.x,
+                strips::Key {
+                    role: Role::Scrollbar {
+                        top: bar.start * ch,
+                        len: bar.len * ch,
+                    },
+                    theme: s.theme,
+                    w: cw,
+                    h: bar.rect.h * ch,
+                    caret: None,
+                },
+                pixels(bar.rect),
+                0,
+            );
         }
         if let Some((_, _, tw, th)) = metrics {
             for (y, at, crop, visible) in strips::text_rows(e, s, layout, ch, th) {
@@ -412,6 +434,18 @@ impl Frame<'_> {
                 dest: pixels(tile.rect),
                 offset: (0, 0),
                 img,
+            });
+        }
+        if let Some(tip) = super::folder_menu::Plan::tip(e) {
+            let key = Content::FolderTip(tip);
+            let img = self
+                .cached(&key)
+                .unwrap_or_else(|| Arc::new(tip.tip_image(self.fonts)));
+            self.layers.push(Layer {
+                key,
+                img,
+                dest: pixels(tip.rect),
+                offset: (0, 0),
             });
         }
     }

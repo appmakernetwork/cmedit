@@ -87,7 +87,18 @@ fn draw_base(e: &Editor, s: &mut Screen, cache: &mut Highlight) -> Vec<tiles::Ti
     } else if let Some(f) = &e.doc().folder {
         *cache = Highlight::default();
         pictures = tiles::Tiles::plan(e, f, l);
-        folder::draw(e, l, s, f, &pictures)
+        folder::draw(e, l, s, f, &pictures);
+        if let Some(bar) = e.folder_bar(l) {
+            for row in 0..bar.rect.h {
+                let on_thumb = (bar.start..bar.start + bar.len).contains(&row);
+                s.put(
+                    bar.rect.y + row,
+                    bar.rect.x,
+                    if on_thumb { '█' } else { '│' },
+                    Style::Scroll,
+                )
+            }
+        }
     } else if let Some(view) = e.doc().vector.as_ref().filter(|v| v.visible) {
         *cache = Highlight::default();
         if graphics::Placement::active(e).is_none() && pages::strip(e).is_none() {
@@ -804,6 +815,7 @@ impl Renderer {
             }
             self.out.push_str(END);
         }
+        let before_tiles = self.out.len();
         if !pictures.is_empty() || !self.tiles.is_empty() {
             self.out.truncate(self.out.len() - "\x1b[?2026l".len());
             self.tiles.draw(
@@ -815,6 +827,11 @@ impl Renderer {
                 &mut self.out,
             );
             self.out.push_str("\x1b[?2026l")
+        }
+        // Sixel tiles share the drawing surface with a popup. A badge
+        // update beneath it can repaint part of the card without an ED 2.
+        if wiped || self.folder_menu.sixel() && self.out.len() != before_tiles {
+            self.folder_menu.invalidate();
         }
         self.preview
             .draw(editor, look, wiped, &mut tx, &mut self.out);
@@ -856,9 +873,6 @@ impl Renderer {
             &mut tx,
             &mut self.out,
         );
-        if wiped {
-            self.folder_menu.invalidate();
-        }
         self.folder_menu.draw(
             editor,
             popup,
@@ -950,7 +964,9 @@ impl Renderer {
         let motion = editor.caps.scroll
             || editor.terminal.visible
             || edit
-            || (editor.doc().image.is_some() || editor.doc().showing_vector())
+            || (editor.doc().image.is_some()
+                || editor.doc().showing_vector()
+                || editor.config.folder_git && editor.doc().folder.is_some())
                 && editor.caps.pixels().is_some();
         if self.motion != motion {
             self.motion = motion;

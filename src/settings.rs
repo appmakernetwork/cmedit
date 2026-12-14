@@ -265,7 +265,7 @@ pub const ROWS: &[Row] = &[
     toggle!(
         "folder-git",
         "Folder Git badges",
-        "Show Git status on items in the folder grid and details list.",
+        "U untracked, M modified, A staged, ! conflict. Hover for details.",
         folder_git
     ),
     Row {

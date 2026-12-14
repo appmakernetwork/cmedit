@@ -3,7 +3,7 @@
 
 Only synthetic files, keystrokes and mouse events are used. The input log
 belongs to the disposable child PTY, never the invoking shell or desktop.
-Requires Xvfb, xdotool, script (util-linux), Pillow and the selected terminals.
+Requires Git, Xvfb, xdotool, script (util-linux), Pillow and the selected terminals.
 """
 import argparse
 from contextlib import contextmanager
@@ -85,6 +85,122 @@ def terminal(name, output, root, graphics=False):
 
 def count(s, color):
     return next((n for n, c in s.capture().getcolors(65536) or [] if c == color), 0)
+
+
+def git_listing(base):
+    """A temporary repository with one modified and one untracked file."""
+    root = base / 'Project'
+    root.mkdir()
+    for i in range(64):
+        (root / f'file{i:02}.rs').touch()
+    env = dict(PATH=os.environ['PATH'], HOME=str(base), GIT_CONFIG_NOSYSTEM='1')
+    for args in [('init', '-q'), ('add', '.'),
+                 ('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'Base')]:
+        subprocess.run(['git', *args], cwd=root, env=env, check=True)
+    (root / 'file00.rs').write_text('fn main() {}\n')
+    (root / 'file00a.rs').touch()
+    return root
+
+
+def folder_controls(name, output, folder, graphics=True):
+    prefix = 'full' if graphics else 'cells'
+    with terminal(name, output, folder, graphics=graphics) as (s, data, wire):
+        # Locate actual placements. The two terminals can have different
+        # cell sizes and their sidebar width may change at startup.
+        icon = re.compile(rb'\x1b\[(\d+);(\d+)H\x1b_Ga=p,[^;\x1b]*'
+                          rb'i=300[24]\d+,p=([23]),c=(\d+),r=(\d+)')
+        until('modified and untracked tiles',
+              lambda: len({m[2] for m in icon.findall(wire.read_bytes())}) == 2, 8)
+        ch, cw = map(int, re.findall(rb'\x1b\[6;(\d+);(\d+)t', data.read_bytes())[-1])
+        popup = re.compile(rb'\x1b\[(\d+);(\d+)H\x1b_Ga=p,[^;\x1b]*i=(25\d+),p=200000,c=34,r=3,')
+
+        def point(x, y):
+            s.xdo('mousemove', '--window', s.win, x, y)
+
+        def hover(x, y):
+            # GTK may consume motion while entering a window or resizing.
+            # Move within this tile until the terminal reports the motion.
+            before = data.stat().st_size
+            offset = 0
+
+            def reported():
+                nonlocal offset
+                if b'\x1b[<35;' in data.read_bytes()[before:]:
+                    return True
+                point(x - offset, y)
+                offset = cw - offset
+                return False
+
+            until('mouse motion report', reported)
+
+        hover(60 * cw, 2 * ch)
+        time.sleep(.25)  # let any final size report settle before choosing a tile
+
+        def tip(x, y, label):
+            start = wire.stat().st_size
+            hover(x, y)
+            match = until(label, lambda: popup.search(wire.read_bytes()[start:]))
+            row, col, ident = map(int, match.groups())
+            left, top = (col - 1) * cw, (row - 1) * ch
+
+            def visible():
+                shot = s.capture()
+                area = shot.crop((left + cw, top + ch, left + 32 * cw, top + 2 * ch))
+                colors = {rgb: n for n, rgb in area.getcolors(65536)}
+                badge = (146, 180, 255) if label == 'untracked' else (224, 175, 104)
+                return colors.get((21, 26, 48), 0) > area.width * area.height // 2 and \
+                    colors.get(badge, 0) > 24 and colors.get((192, 202, 240), 0) > 24
+
+            until('painted ' + label, visible)
+            s.capture(prefix + '-' + label)
+            hover(60 * cw, 2 * ch)
+            until('remove ' + label, lambda: b'd=I,q=2,i=%d' % ident in wire.read_bytes()[start:])
+
+        tiles = {}
+        for entry in icon.findall(wire.read_bytes()):
+            row, col, slot, w, h = map(int, entry)
+            tiles[slot] = ((col - 1) * cw + w * cw * 4 // 5, (row - 1) * ch + h * ch * 4 // 5)
+        tip(*tiles[2], 'modified')
+        tip(*tiles[3], 'untracked')
+        s.key('Right')
+        time.sleep(.15)
+        s.capture(prefix + '-selected')
+        image = s.capture()
+        x = image.width - cw // 2 - 1
+        top, bottom = 3 * ch, image.height - 4 * ch
+
+        def at_end(end):
+            img = s.capture()
+
+            def thumb(y):
+                strip = img.crop((img.width - cw - 1, y, img.width - 1, y + 1))
+                if graphics:
+                    return any(n >= cw // 2 and rgb == (108, 118, 164)
+                               for n, rgb in strip.getcolors())
+                # The default terminal palette varies. A block spans the
+                # cell, while the vertical line spans one or two pixels.
+                return any(n >= cw // 2 and r == g == b and r > 64
+                           for n, (r, g, b) in strip.getcolors())
+
+            return [thumb(top), thumb(bottom)] == [not end, end]
+
+        for mode in ('grid', 'details'):
+            if mode == 'details':
+                s.key('ctrl+2')
+                until('details', lambda: b',c=2,r=1\x1b\\' in wire.read_bytes())
+                tip(33 * cw + cw // 2, 5 * ch + ch // 2, 'details-tip')
+            until('thumb at top of ' + mode, lambda: at_end(False))
+            point(x, top)
+            s.xdo('mousedown', 1)
+            try:
+                point(x, bottom)
+                until('drag ' + mode + ' thumb to end', lambda: at_end(True))
+            finally:
+                s.xdo('mouseup', 1)
+            s.capture(prefix + '-' + mode + '-bottom')
+            s.click(x, ch + ch // 2)
+            until('track click at top of ' + mode, lambda: at_end(False))
+        print(name, prefix, 'folder scrollbars, Git badges and hover tips passed', flush=True)
 
 
 def grid(name, output, folder):
@@ -287,9 +403,11 @@ def main():
         source = Path(tmp) / 'test.png'
         Image.new('RGB', (384, 384), '#6a8880').save(source)
         documents = page_documents(Path(tmp))
+        project = git_listing(Path(tmp))
         for name in ([args.only] if args.only else ['kitty', 'ghostty']):
             grid(name, args.output, folder)
             for graphics in (False, True):
+                folder_controls(name, args.output, project, graphics)
                 picture(name, args.output, source, graphics, args.mouse_cycles)
             pages(name, args.output, documents)
 

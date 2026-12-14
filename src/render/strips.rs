@@ -20,6 +20,7 @@ pub(super) enum Role {
     Bar,
     Footer,
     Title,
+    Scrollbar { top: usize, len: usize },
     Dropdown(usize),
     Menu,
 }
@@ -37,14 +38,16 @@ impl Role {
     fn first(self) -> u32 {
         match self {
             Self::Text => 2100000000,
-            Self::Title | Self::Grid | Self::Bar | Self::Footer => 2350000000,
+            Self::Title | Self::Grid | Self::Bar | Self::Footer | Self::Scrollbar { .. } => {
+                2350000000
+            }
             Self::Menu | Self::Dropdown(_) => 2390000000,
         }
     }
     fn z(self) -> u8 {
         match self {
             Self::Text => 0,
-            Self::Title | Self::Grid | Self::Bar | Self::Footer => 1,
+            Self::Title | Self::Grid | Self::Bar | Self::Footer | Self::Scrollbar { .. } => 1,
             Self::Menu | Self::Dropdown(_) => 2,
         }
     }
@@ -189,6 +192,7 @@ impl Strips {
     }
     pub(super) fn raster(&mut self, key: Key, row: &[Cell]) -> Image {
         match key.role {
+            Role::Scrollbar { top, len } => return chrome::scrollbar(key, top, len),
             Role::Title => return self.titles(key, row),
             Role::Footer if let Some(image) = self.footer(key, row) => return image,
             Role::Dropdown(hint) if row.len() >= 5 => return self.dropdown(key, row, hint),
@@ -607,6 +611,23 @@ impl Strips {
                     );
                 }
                 if let Some(f) = &d.folder {
+                    if let Some(bar) = e.folder_bar(l) {
+                        let r = bar.rect;
+                        line(
+                            Role::Scrollbar {
+                                top: bar.start * ch,
+                                len: bar.len * ch,
+                            },
+                            r.y,
+                            r.x,
+                            1,
+                            cw,
+                            r.h * ch,
+                            r.y * ch,
+                            0,
+                            r.h * ch,
+                        );
+                    }
                     let preview = super::preview::plan(e);
                     let header = f.location.as_ref().map_or(3, |p| 2 + p.rows(l).max(1));
                     let grid = f.grid(l, Some((cw, ch)));

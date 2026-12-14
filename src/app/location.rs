@@ -1,7 +1,7 @@
 //! Latest-wins inspection for typed paths and breadcrumb menus. Never
 //! install a result in a different document or after the field changed.
 use crate::{
-    editor::Editor,
+    editor::{Editor, FolderHover},
     folder::{
         Entry, Visit,
         location::{Candidate, Matches, Request, complete},
@@ -24,6 +24,7 @@ pub(super) struct Driver {
     job: Worker<io::Result<Found>>,
     target: Option<(u64, PathBuf, Option<String>)>,
     typed: Option<(u64, u64, Instant)>,
+    hover: Option<(FolderHover, Instant)>,
 }
 fn inspect(request: Request, stop: &Cancellation) -> io::Result<Found> {
     match request {
@@ -123,8 +124,26 @@ impl Driver {
             }
         });
     }
+    fn tick_hover(&mut self, e: &mut Editor, now: Instant) -> bool {
+        let Some(hit) = e.folder_hover.filter(|_| !e.folder_tip_visible) else {
+            self.hover = None;
+            return false;
+        };
+        if let Some((last, since)) = self.hover
+            && last == hit
+        {
+            if now.duration_since(since) >= Duration::from_millis(400) {
+                e.folder_tip_visible = true;
+                self.hover = None;
+                return e.folder_tip().is_some();
+            }
+        } else {
+            self.hover = Some((hit, now));
+        }
+        false
+    }
     pub fn tick(&mut self, e: &mut Editor) -> bool {
-        let mut repaint = false;
+        let mut repaint = self.tick_hover(e, Instant::now());
         if let Some(f) = e.doc().folder.as_ref().filter(|f| !f.typeahead.is_empty()) {
             if let Some((id, generation, since)) = &self.typed
                 && *id == e.doc().id
@@ -184,5 +203,174 @@ impl Driver {
             Err(err) => e.path_error(err.to_string()),
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        folder::git::Marks,
+        input::{Button, Key, Mouse},
+        render::{Renderer, Screen, draw},
+    };
+
+    fn editor() -> Editor {
+        let mut e = Editor::new(30, 81, Default::default());
+        e.caps.receive("[6;22;10t");
+        e.folder_ready(
+            "/files".into(),
+            ["a", "b", "c"]
+                .map(|s| Entry::new(format!("/files/{s}").into(), false, 0, 0))
+                .into(),
+            Visit::Open,
+        );
+        e.doc_mut().folder.as_mut().unwrap().git = Marks::parse(b"", b"?? a\0 M b\0");
+        e
+    }
+    fn point(e: &mut Editor, index: usize, offset: usize, pressed: bool) {
+        let r = e.grid().unwrap().rect(0, index).unwrap();
+        let (w, h) = if e.caps.reports_pixels() {
+            e.caps.cell_size().unwrap()
+        } else {
+            (1, 1)
+        };
+        assert!(
+            e.update(Key::Mouse(Mouse {
+                x: (r.x + offset) * w,
+                y: r.y * h,
+                pressed,
+                button: Button::None,
+                drag: true,
+                clicks: 1,
+                mods: Default::default(),
+            }))
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn hover_waits_for_one_tile_and_never_moves_selection() {
+        let mut e = editor();
+        let mut driver = Driver::default();
+        let now = Instant::now();
+        let tick =
+            |d: &mut Driver, e: &mut Editor, ms| d.tick_hover(e, now + Duration::from_millis(ms));
+        e.status = "Original status".into();
+        point(&mut e, 1, 1, true);
+        assert!(!tick(&mut driver, &mut e, 0));
+        point(&mut e, 2, 1, true);
+        assert!(!tick(&mut driver, &mut e, 320));
+        point(&mut e, 2, 3, false);
+        assert!(!tick(&mut driver, &mut e, 719));
+        assert!(tick(&mut driver, &mut e, 720));
+        assert_eq!(e.folder_tip().unwrap().0.letter(), 'M');
+        assert!(!tick(&mut driver, &mut e, 900));
+        let mut screen = Screen::default();
+        draw(&e, &mut screen);
+        assert!(screen.line_text(2).contains("Git M · modified"));
+        point(&mut e, 3, 1, true);
+        assert!(e.folder_tip().is_none());
+        draw(&e, &mut screen);
+        assert!(screen.line_text(2).contains("3 files"));
+        assert_eq!(e.status, "Original status");
+        assert_eq!(e.doc().folder.as_ref().unwrap().selected, 0);
+    }
+
+    #[test]
+    fn kitty_tip_reuses_its_picture_refreshes_git_and_yields_to_menus() {
+        let mut e = editor();
+        let mut driver = Driver::default();
+        let now = Instant::now();
+        e.caps.receive("_Gi=31;OK");
+        e.config.graphics = true;
+        e.update(Key::Ctrl('2'));
+        let mut r = Renderer::default();
+        r.frame(&e);
+        point(&mut e, 1, 3, true);
+        assert!(!driver.tick_hover(&mut e, now));
+        assert!(driver.tick_hover(&mut e, now + Duration::from_secs(1)));
+        assert!(r.frame(&e).contains("p=200000,c=34,r=3"));
+        assert!(!r.frame(&e).contains("p=200000"));
+        e.doc_mut().folder.as_mut().unwrap().git = Marks::parse(b"", b"A  a\0");
+        assert_eq!(e.folder_tip().unwrap().0.letter(), 'A');
+        assert!(r.frame(&e).contains("p=200000,c=34,r=3"));
+        e.update(Key::Alt('f'));
+        assert!(e.folder_tip().is_none());
+        assert!(r.frame(&e).contains("d=I,q=2,i=2500000002"));
+        e.update(Key::Esc);
+        assert!(!r.frame(&e).contains("p=200000"));
+        assert!(e.folder_tip().is_none());
+    }
+
+    #[test]
+    fn stale_hover_cannot_surface_after_focus_resize_or_a_listing_change() {
+        let mut e = editor();
+        let mut d = Driver::default();
+        let now = Instant::now();
+        for change in 0..4 {
+            point(&mut e, 1, 1, true);
+            d.tick_hover(&mut e, now);
+            match change {
+                0 => {
+                    e.update(Key::Focus(false));
+                    e.update(Key::Focus(true));
+                }
+                1 => e.resize(25, 75),
+                2 => e.doc_mut().folder.as_mut().unwrap().sort(),
+                _ => e.config.folder_git = false,
+            }
+            assert!(!d.tick_hover(&mut e, now + Duration::from_secs(1)));
+            assert!(e.folder_tip().is_none());
+        }
+    }
+
+    #[test]
+    fn sixel_tip_survives_a_status_change_underneath_and_restores_the_row() {
+        let mut e = editor();
+        e.caps.receive("[?63;1;4c");
+        e.update(Key::Ctrl('2'));
+        let mut d = Driver::default();
+        let mut renderer = Renderer::default();
+        renderer.frame(&e);
+        let now = Instant::now();
+        point(&mut e, 1, 3, true);
+        d.tick_hover(&mut e, now);
+        assert!(d.tick_hover(&mut e, now + Duration::from_millis(500)));
+        assert!(renderer.frame(&e).contains("\x1bP0;"));
+        assert!(!renderer.frame(&e).contains("\x1bP0;"));
+        e.doc_mut().folder.as_mut().unwrap().git = Marks::parse(b"", b"?? a\0A  b\0");
+        assert!(renderer.frame(&e).contains("\x1bP0;"));
+        point(&mut e, 0, 3, true);
+        let out = renderer.frame(&e);
+        assert!(out.contains("\x1b[2J") && out.contains("\x1bP0;"));
+        let mut screen = Screen::default();
+        draw(&e, &mut screen);
+        let row = e.grid().unwrap().rect(0, 2).unwrap();
+        assert_eq!(screen.cells[row.y * e.cols + row.x + 3].ch, 'A');
+    }
+
+    #[test]
+    fn native_hover_damage_is_limited_to_the_tip_and_restores_all_pixels() {
+        use crate::{caps::Caps, platform::gui::CELL, render::gui::Surface};
+        let mut e = editor();
+        e.caps = Caps::window(CELL);
+        let mut surface = Surface::default();
+        let size = (e.cols * CELL.0, e.rows * CELL.1);
+        surface.frame(&e, size, false);
+        let original = surface.image().pixels.clone();
+        let mut driver = Driver::default();
+        let now = Instant::now();
+        point(&mut e, 1, 2, false);
+        driver.tick_hover(&mut e, now);
+        assert!(driver.tick_hover(&mut e, now + Duration::from_millis(500)));
+        let damage = surface.frame(&e, size, false);
+        assert_eq!(damage.len(), 1);
+        assert_eq!((damage[0].w, damage[0].h), (34 * CELL.0, 3 * CELL.1));
+        assert!(surface.image().pixels != original);
+        assert!(surface.frame(&e, size, false).is_empty());
+        point(&mut e, 0, 2, false);
+        assert_eq!(surface.frame(&e, size, false), damage);
+        assert!(surface.image().pixels == original);
     }
 }

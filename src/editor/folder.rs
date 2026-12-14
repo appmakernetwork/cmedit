@@ -1,15 +1,28 @@
 //! Folder document interaction. Filesystem access stays in App.
-use super::{Editor, Effect};
+use super::{
+    Editor, Effect, Layout,
+    mouse::{Drag, track_target},
+    view_thumb,
+};
 use crate::{
     browser::Operation,
-    dialog::{Dialog, Kind},
+    dialog::{Dialog, Kind, Rect},
     document::Document,
-    folder::{Action, Entry, Folder, Grid, Kind as FileKind, Order, Visit},
+    folder::{Action, Entry, Folder, Grid, Kind as FileKind, Order, ScrollBar, Visit, git::Badge},
     input::{Button, Key, Mouse, Nav},
     menu::{Action as MenuAction, Item, Menu},
     width,
 };
 use std::path::PathBuf;
+
+/// Identifies a visible tile without retaining an entry, thumbnail or path.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct FolderHover {
+    doc: u64,
+    revision: u64,
+    index: usize,
+    tile: Rect,
+}
 
 impl Editor {
     pub fn grid(&self) -> Option<Grid> {
@@ -18,7 +31,180 @@ impl Editor {
             .as_ref()
             .map(|v| v.grid(self.layout(), self.caps.cell_size()))
     }
+
+    fn hovered_tile(&self, x: usize, y: usize) -> Option<FolderHover> {
+        let f = self.doc().folder.as_ref()?;
+        if !self.config.folder_git
+            || !self.focused
+            || self.has_modal()
+            || self.menu.is_some()
+            || self.loading.is_some()
+            || self.file_work
+            || self.transfer.active.is_some()
+            || self.panel.visible
+            || self.terminal.activity.is_some()
+            || self.explorer.dragging
+            || !matches!(self.drag, Drag::None)
+            || !matches!(self.terminal.drag, crate::terminal::Drag::None)
+            || f.drag.is_some()
+            || f.look.is_some()
+            || f.location.is_some()
+            || f.naming.is_some()
+            || f.search_focused()
+        {
+            return None;
+        }
+        let grid = f.grid(self.layout(), self.caps.cell_size());
+        let index = grid.at(f.top, f.entries.len(), x, y)?;
+        Some(FolderHover {
+            doc: self.doc().id,
+            revision: f.revision,
+            index,
+            tile: grid.rect(f.top, index)?,
+        })
+    }
+
+    /// SGR 35 and native motion differ in their pressed flag. Neither is
+    /// a click, a file drag, or a reason to reveal a path in the tree.
+    pub(super) fn folder_motion(&mut self, key: &Key) -> bool {
+        let hover = match key {
+            Key::Mouse(m) if m.drag && m.button == Button::None => self.hovered_tile(m.x, m.y),
+            _ => None,
+        };
+        if hover != self.folder_hover {
+            self.folder_hover = hover;
+            self.folder_tip_visible = false;
+        }
+        hover.is_some()
+    }
+
+    pub(crate) fn folder_tip(&self) -> Option<(Badge, Rect)> {
+        let target = self.folder_hover.filter(|_| self.folder_tip_visible)?;
+        let (x, y) = self.terminal.pointer?;
+        if self.hovered_tile(x, y)? != target {
+            return None;
+        }
+        // A background Git update can change or remove the badge in place.
+        let f = self.doc().folder.as_ref()?;
+        Some((f.git.badge(f.entries.get(target.index)?)?, target.tile))
+    }
+
+    pub(crate) fn folder_bar(&self, l: Layout) -> Option<ScrollBar> {
+        let f = self.doc().folder.as_ref()?;
+        if !l.vbar
+            || l.cols < 8
+            || l.rows < 4
+            || l.terminal_top <= l.top
+            || self.loading.is_some()
+            || self.panel.visible
+            || self.terminal.activity.is_some()
+        {
+            return None;
+        }
+        let grid = f.grid(l, self.caps.cell_size());
+        let total = f.entries.len().div_ceil(grid.cols);
+        if total <= grid.rows {
+            return None;
+        }
+        let rect = Rect {
+            x: l.cols - 1,
+            y: l.top,
+            w: 1,
+            h: l.body_height(),
+        };
+        let (start, len) = view_thumb(rect.h, grid.rows, total, f.top);
+        Some(ScrollBar {
+            rect,
+            start,
+            len,
+            total,
+            grid,
+        })
+    }
+
+    /// A captured thumb owns the pointer until release, even over the
+    /// explorer, footer or terminal panel. Never initiate a file drag here.
+    pub(super) fn folder_bar_mouse(&mut self, m: Mouse) -> bool {
+        let capture = match self.drag {
+            Drag::Folder { doc, grab } => {
+                if doc != self.doc().id || !m.pressed || m.button == Button::None {
+                    self.drag = Drag::None;
+                    if doc == self.doc().id {
+                        self.sync_folder_selection();
+                    }
+                    return true;
+                }
+                if m.button != Button::Left {
+                    return true;
+                }
+                // A new press can follow a release outside the window.
+                self.drag = Drag::None;
+                m.drag.then_some(grab)
+            }
+            _ => None,
+        };
+        if capture.is_none()
+            && (m.x != self.cols.saturating_sub(1)
+                || !m.pressed
+                || m.drag
+                || m.button != Button::Left
+                || self.explorer.dragging
+                || !matches!(self.terminal.drag, crate::terminal::Drag::None)
+                || self.doc().folder.as_ref().is_none_or(|f| f.drag.is_some()))
+        {
+            return false;
+        }
+        let Some(bar) = self.folder_bar(self.layout()) else {
+            return capture.is_some();
+        };
+        let rel = m.y.saturating_sub(bar.rect.y);
+        let doc = &mut self.docs[self.active];
+        let f = doc.folder.as_mut().unwrap();
+        let grab = if let Some(grab) = capture {
+            grab
+        } else {
+            if !bar.rect.contains(m.x, m.y) {
+                return false;
+            }
+            self.explorer.focused = false;
+            self.terminal.focused = false;
+            f.location = None;
+            f.typeahead.clear();
+            if let Some(search) = &mut f.search {
+                search.focused = false;
+            }
+            if (bar.start..bar.start + bar.len).contains(&rel) {
+                rel - bar.start
+            } else {
+                bar.len / 2
+            }
+        };
+        self.drag = Drag::Folder { doc: doc.id, grab };
+        let start = rel.saturating_sub(grab);
+        // An unmoved thumb can represent thousands of entries. Do not
+        // round its position back into a different row on button down.
+        // Going beyond an endpoint must still reach the first/last row.
+        if start != bar.start || m.y < bar.rect.y || rel >= bar.rect.h {
+            f.scroll_to(
+                bar.grid,
+                track_target(bar.rect.h, bar.grid.rows, bar.total, start),
+            );
+        }
+        true
+    }
+
+    pub(super) fn sync_folder_selection(&mut self) {
+        if let Some(f) = self.docs[self.active].folder.as_ref()
+            && let Some(entry) = f.active()
+            && f.naming.is_none()
+            && entry.kind != FileKind::Parent
+            && let Some(tree) = self.explorer.panel.as_mut()
+        {
+            tree.reveal(&entry.path)
+        }
+    }
     pub fn folder_ready(&mut self, dir: PathBuf, entries: Vec<Entry>, visit: Visit) {
+        self.folder_hover = None;
         if visit == Visit::Open {
             let mut d = Document::default();
             d.readonly = true;
@@ -573,12 +759,7 @@ impl Editor {
                         -1
                     }));
                 }
-                let max = f.entries.len().div_ceil(g.cols).saturating_sub(g.rows);
-                f.top = if m.button == Button::WheelUp {
-                    f.top.saturating_sub(1)
-                } else {
-                    (f.top + 1).min(max)
-                }
+                f.scroll_by(g, if m.button == Button::WheelUp { -1 } else { 1 });
             }
             Button::Left if g.details && m.y == 3 => {
                 if f.searching() {

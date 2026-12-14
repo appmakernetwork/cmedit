@@ -14,9 +14,13 @@ pub(super) enum Drag {
     Text(Pos),
     Vertical(usize),
     Horizontal(usize, usize),
+    Folder {
+        doc: u64,
+        grab: usize,
+    },
 }
 
-fn track_target(track: usize, shown: usize, total: usize, rel: usize) -> usize {
+pub(super) fn track_target(track: usize, shown: usize, total: usize, rel: usize) -> usize {
     let len = view_thumb(track, shown, total, 0).1;
     let available = track.saturating_sub(len).max(1);
     let max = total.saturating_sub(shown);
@@ -144,7 +148,7 @@ impl Editor {
                     );
                     return vec![];
                 }
-                Drag::None => return vec![],
+                Drag::None | Drag::Folder { .. } => return vec![],
                 Drag::Text(_) => {}
             }
         }
