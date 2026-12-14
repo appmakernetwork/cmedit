@@ -443,7 +443,9 @@ mouse input, and PDF and Word pages under menus. It requires xdotool,
 Pillow and util-linux `script`. Set `KITTY`
 or `GHOSTTY` to an executable path if needed. Run
 `python3 -B tools/terminal_artwork.py --only ghostty --output target/shots`
-to capture one set of windows. This has been exercised on Linux with
+to capture one set of windows. Add `--mouse-cycles 25` to exercise
+repeated switches between editing a picture, opening a menu, starting a
+new document and using Find. This has been exercised on Linux with
 Kitty 0.41.1 and Ghostty 1.3.1. Different terminal fonts, palettes and
 scaling can still change the appearance.
 

@@ -186,7 +186,41 @@ def pages(name, output, documents):
         print(name, kind, 'page, width, menu and reflow passed', flush=True)
 
 
-def picture(name, output, path, graphics):
+def repeat_mouse_modes(s, data, wire, graphics, cycles):
+    """Mix real motion with rapid changes of coordinate reporting."""
+    start = data.stat().st_size
+    sent = wire.stat().st_size
+    pixel = b'\x1b[?1016;1$y'
+    cell = b'\x1b[?1016;2$y'
+    for i in range(cycles):
+        for step, (key, reply) in enumerate((
+            ('e', pixel), ('alt+f', cell), ('Escape', pixel), ('e', cell),
+            ('ctrl+n', pixel if graphics else None),
+            ('ctrl+f', cell if graphics else None),
+            ('Escape', pixel if graphics else None),
+            ('ctrl+w', cell if graphics else None),
+        )):
+            mark = data.stat().st_size
+            s.key(key)
+            if reply:
+                until(key + ' mouse mode', lambda: reply in data.read_bytes()[mark:], 6)
+            if step == 0 and i % 5 == 0:
+                s.key('Tab', 'Tab')
+            move = []
+            for j in range(4):
+                move += ['mousemove', '--window', s.win,
+                         105 + (11 * i + step) % 125 + 30 * j, 244 + (i + step) % 75 + 25 * j]
+            s.xdo(*move)
+    until('picture after switching', lambda: count(s, (106, 136, 128)) > 50000)
+    reports = data.read_bytes()[start:]
+    restores = wire.read_bytes()[sent:].count(b'\x1b[?1016l\x1b[?1006h\x1b[?1016$p')
+    assert restores >= cycles * (4 if graphics else 2)
+    assert b'\x1b[M' not in reports and reports.count(b'\x1b[<') >= cycles
+    print(s.backend, 'graphics' if graphics else 'cells', cycles, 'cycles,',
+          reports.count(b'\x1b[<'), 'SGR mouse events,', restores, 'restores', flush=True)
+
+
+def picture(name, output, path, graphics, cycles):
     with terminal(name, output, path, graphics) as (s, data, wire):
         until('test picture', lambda: count(s, (106, 136, 128)) > 50000, 8)
         s.key('e')
@@ -219,6 +253,10 @@ def picture(name, output, path, graphics):
         assert b'\x1b[<35;' in packets, 'missing motion reports'
         assert b'\x1b[?1016l\x1b[?1006h\x1b[?1016$p' in wire.read_bytes()
         s.key('Escape')
+        if cycles:
+            s.key('ctrl+w')
+            until('return to picture', lambda: count(s, (106, 136, 128)) > 50000)
+            repeat_mouse_modes(s, data, wire, graphics, cycles)
         print(name, 'graphics' if graphics else 'cells', 'palette and mouse transitions passed', flush=True)
 
 
@@ -226,7 +264,11 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--only', choices=('kitty', 'ghostty'))
     ap.add_argument('--output', type=Path)
+    ap.add_argument('--mouse-cycles', type=int, default=0,
+                    help='additional picture/menu/document/Find loops per display mode')
     args = ap.parse_args()
+    if not 0 <= args.mouse_cycles <= 100:
+        ap.error('--mouse-cycles must be between 0 and 100')
     if args.output:
         args.output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='cm-art-') as tmp:
@@ -248,7 +290,7 @@ def main():
         for name in ([args.only] if args.only else ['kitty', 'ghostty']):
             grid(name, args.output, folder)
             for graphics in (False, True):
-                picture(name, args.output, source, graphics)
+                picture(name, args.output, source, graphics, args.mouse_cycles)
             pages(name, args.output, documents)
 
 
