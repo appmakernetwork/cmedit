@@ -21,7 +21,12 @@ impl Editor {
         let v = self.layout().view;
         let width = w.checked_mul(v.width)?;
         let height = h.checked_mul(v.height)?;
-        (width <= 4096 && height <= 4096 && width * height <= 2_097_152).then_some((p, w, h))
+        if width > 4096 || height > 4096 {
+            return None;
+        }
+        // A Kitty image can use a smaller upload without changing the
+        // cell geometry used to hit-test it. Sixel is always 1:1.
+        (width * height <= crate::caps::STILL_PIXELS || self.can_graphics()).then_some((p, w, h))
     }
     pub(crate) fn overlay_protocol(&self, img: &Image) -> Option<(Protocol, usize, usize)> {
         if self.terminal.activity.is_some() || self.loading.is_some() {

@@ -34,7 +34,11 @@ impl Editor {
                 return None;
             }
             if let Some(p) = view.pages.as_ref().filter(|p| p.width) {
-                return Some((p.sheet.as_ref()?.sixel.as_ref()?, &Packed::Untried));
+                let sheet = p.sheet.as_ref()?;
+                if sheet.plan.grid != self.vector_grid() {
+                    return None;
+                }
+                return Some((sheet.composite.as_ref()?, &sheet.packed));
             }
             let surface = view.pixels.as_ref()?;
             let want = view.geometry(self.vector_grid())?.target(true);

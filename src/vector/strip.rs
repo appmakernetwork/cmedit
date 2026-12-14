@@ -124,7 +124,9 @@ pub struct Sheet {
     pub plan: Plan,
     pub bands: Vec<Band>,
     pub cells: Image,
-    pub sixel: Option<Image>,
+    /// Sixel or a large Kitty viewport that needs a scaled placement.
+    pub composite: Option<Image>,
+    pub(crate) packed: crate::formats::deflate::Packed,
     pub serial: u64,
 }
 pub struct Job {
@@ -146,12 +148,21 @@ impl Job {
     ) -> Result<ResultSheet, &'static str> {
         let plan = self.plan;
         let Grid { w, h, cw, ch } = plan.grid;
-        let (dx, dy) = if plan.protocol.is_some() {
-            (cw, ch)
-        } else {
-            (1, 2)
+        if w == 0 || h == 0 || cw == 0 || ch == 0 || w > MAX_SAMPLES / 2 / h {
+            return Err("Page view too large");
+        }
+        let device = (w.saturating_mul(cw), h.saturating_mul(ch));
+        let (width, height) = match plan.protocol {
+            None => (w, 2 * h),
+            Some(Protocol::Sixel) => device,
+            Some(Protocol::Kitty) => {
+                crate::formats::image::fit_samples(device.0, device.1, crate::caps::STILL_PIXELS)
+            }
         };
-        let (width, height) = (w * dx, h * dy);
+        // Kitty's reusable bands are placed at exact device offsets. When
+        // the viewport is larger than the upload budget, scale once into
+        // one contiguous placement so no seam can open between bands.
+        let tiled = plan.protocol == Some(Protocol::Kitty) && (width, height) == device;
         if width == 0 || height == 0 || width > MAX_SAMPLES / height {
             return Err("Page view too large");
         }
@@ -179,7 +190,10 @@ impl Job {
                 break;
             }
             self.scenes.insert(page, (scene.clone(), bytes));
-            let r = r.map(Matrix::scale(dx as f32 / cw as f32, dy as f32 / ch as f32));
+            let r = r.map(Matrix::scale(
+                width as f32 / device.0 as f32,
+                height as f32 / device.1 as f32,
+            ));
             let clip = r.intersection(screen);
             if clip.h <= 0. || clip.w <= 0. {
                 continue;
@@ -193,12 +207,8 @@ impl Job {
             let m = scene
                 .view_box()
                 .fit(Rect::new(0., 0., rw as f32, rh as f32), "none");
-            let (bw, bh) = if plan.protocol == Some(Protocol::Kitty) {
-                (COL, ROW)
-            } else {
-                (width, height)
-            };
-            let (start_x, start_y) = if plan.protocol == Some(Protocol::Kitty) {
+            let (bw, bh) = if tiled { (COL, ROW) } else { (width, height) };
+            let (start_x, start_y) = if tiled {
                 (x0 / bw * bw, y0 / bh * bh)
             } else {
                 (x0, y0)
@@ -223,7 +233,7 @@ impl Job {
                         y: ty,
                     };
                     let (image, packed) =
-                        if let Some(hit) = self.reuse.iter().find(|b| b.key == key) {
+                        if tiled && let Some(hit) = self.reuse.iter().find(|b| b.key == key) {
                             (hit.image.clone(), hit.packed.clone())
                         } else {
                             let t = Matrix::translate(-(tx as f32), -(ty as f32)) * m;
@@ -241,7 +251,7 @@ impl Job {
                         surface.pixels[(y + row) * width + x..][..sw]
                             .copy_from_slice(&image.pixels[(row + sy) * tw + sx..][..sw])
                     }
-                    if plan.protocol == Some(Protocol::Kitty) {
+                    if tiled {
                         bands.push(Band {
                             packed,
                             key,
@@ -261,27 +271,23 @@ impl Job {
         }
         // Cache a cell-sized copy for terminals without graphics and for
         // menus that have to occlude the pixel layer.
-        let (cells, sixel) = if plan.protocol.is_some() {
+        let (cells, composite) = if plan.protocol.is_some() {
             let mut cells = super::raster::blank(w, h * 2, [0; 4]);
+            let source = crate::dialog::Rect {
+                x: 0,
+                y: 0,
+                w: width,
+                h: height,
+            };
             for y in 0..2 * h {
+                if stop() {
+                    return Err("Cancelled");
+                }
                 for x in 0..w {
-                    let mut sum = [0u32; 4];
-                    let first = y * ch / 2;
-                    let last = ((y + 1) * ch / 2).max(first + 1);
-                    for sy in first..last {
-                        for color in &surface.pixels[sy * width + x * cw..][..cw] {
-                            for i in 0..4 {
-                                sum[i] += color[i] as u32
-                            }
-                        }
-                    }
-                    cells.pixels[y * w + x] = sum.map(|c| (c / ((last - first) * cw) as u32) as u8)
+                    cells.pixels[y * w + x] = surface.sample_box(source, x, y, w, 2 * h)
                 }
             }
-            (
-                cells,
-                (plan.protocol == Some(Protocol::Sixel)).then_some(surface),
-            )
+            (cells, (!tiled).then_some(surface))
         } else {
             (surface, None)
         };
@@ -290,7 +296,8 @@ impl Job {
                 plan,
                 bands,
                 cells,
-                sixel,
+                composite,
+                packed: Default::default(),
                 serial: 0,
             },
             scenes: self.scenes,
@@ -438,6 +445,38 @@ mod tests {
         );
         v.switch_page(110, 1);
         assert!(v.pages.as_ref().unwrap().cache.is_empty());
+    }
+    #[test]
+    fn large_kitty_sheet_scales_the_raster_and_keeps_page_coordinates() {
+        let p = Pages::new(Arc::new(Synthetic), 99, false, true, false);
+        let grid = Grid {
+            w: 380,
+            h: 95,
+            cw: 10,
+            ch: 22,
+        };
+        let sheet = Job {
+            plan: p.plan(grid, Some(Protocol::Kitty)),
+            source: p.source.clone(),
+            scenes: BTreeMap::new(),
+            reuse: vec![],
+        }
+        .paint(&|_, _, _| None, &|| false)
+        .unwrap()
+        .sheet;
+        let first = sheet.plan.visible(&*p.source)[0].1;
+        assert_eq!((first.w, first.h), (3800., 2280.));
+        assert_eq!(sheet.cells.pixels.len(), 380 * 190);
+        assert!(sheet.bands.is_empty());
+        let image = sheet.composite.unwrap();
+        assert!(image.pixels.len() <= crate::caps::STILL_PIXELS);
+        assert!(image.width < 3800 && image.height < 2090);
+        let color = [99, 40, 64, 255];
+        assert_eq!(
+            image.pixels[image.width * (image.height - 1) + image.width / 2],
+            color
+        );
+        assert_eq!(sheet.cells.pixels[189 * 380 + 200], color);
     }
     #[test]
     fn deep_zoom_only_allocates_visible_tiles_and_cancellation_prevents_work() {

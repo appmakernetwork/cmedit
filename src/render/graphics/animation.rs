@@ -21,14 +21,8 @@ impl Upload {
     }
 }
 
-// Enforce the total budget even for a very thin frame that rounds up
-// from less than one pixel along its short axis.
 fn resolution(w: usize, h: usize, count: usize) -> (usize, usize) {
-    let cap = 4_000_000 / count;
-    let factor = (cap as f64 / (w * h) as f64).sqrt().min(1.);
-    let w = ((w as f64 * factor).round() as usize).clamp(1, cap);
-    let h = ((h as f64 * factor).round() as usize).clamp(1, cap / w);
-    (w, h)
+    super::fit_samples(w, h, 4_000_000 / count)
 }
 impl Placement {
     pub(in crate::render) fn swap_from(self, prev: Self) -> bool {

@@ -279,30 +279,6 @@ impl Photo {
     }
 }
 
-/// Floor-rounded integer box sampling for a valid source rectangle.
-pub(crate) fn sample(img: &Image, r: Rect, x: usize, y: usize, w: usize, h: usize) -> [u8; 4] {
-    let x0 = r.x + x * r.w / w;
-    let y0 = r.y + y * r.h / h;
-    let x1 = (r.x + (x + 1) * r.w / w).max(x0 + 1);
-    let y1 = (r.y + (y + 1) * r.h / h).max(y0 + 1);
-    mean(img, x0, x1, y0, y1)
-}
-fn mean(img: &Image, x0: usize, x1: usize, y0: usize, y1: usize) -> [u8; 4] {
-    let n = (x1 - x0) * (y1 - y0);
-    if n == 1 {
-        return img.pixels[y0 * img.width + x0];
-    }
-    let mut total = [0u64; 4];
-    for y in y0..y1 {
-        for px in &img.pixels[y * img.width + x0..y * img.width + x1] {
-            for i in 0..4 {
-                total[i] += px[i] as u64;
-            }
-        }
-    }
-    total.map(|n_sum| (n_sum / n as u64) as u8)
-}
-
 impl Document {
     pub(crate) fn track_photo(&mut self, full: Size, den: usize) -> Result<(), &'static str> {
         if self.image.as_ref().is_none_or(|img| {
@@ -330,13 +306,7 @@ impl Document {
         let mut pixels = Vec::with_capacity(width * height);
         for y in (0..img.height).step_by(k) {
             for x in (0..img.width).step_by(k) {
-                pixels.push(mean(
-                    img,
-                    x,
-                    (x + k).min(img.width),
-                    y,
-                    (y + k).min(img.height),
-                ));
+                pixels.push(img.box_mean(x, (x + k).min(img.width), y, (y + k).min(img.height)));
             }
         }
         *img = Image {

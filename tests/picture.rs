@@ -431,3 +431,25 @@ fn small_retouched_drawings_do_not_consume_crop_snapshots() {
     assert_eq!(img.pixels, original.pixels);
     assert!(!p.modified());
 }
+
+#[test]
+fn larger_windows_keep_picture_editing_with_a_bounded_kitty_placement() {
+    for (rows, cols) in [(64, 230), (98, 380)] {
+        let mut e = editor();
+        e.resize(rows, cols);
+        e.caps.receive("[6;22;10t");
+        e.caps.receive("[?1;4c");
+        assert!(e.image_protocol().is_none(), "sixel needs a 1:1 raster");
+        e.caps.receive("_Gi=31;OK");
+        assert!(e.image_protocol().is_some());
+        e.config.graphics = true;
+        e.update(Key::Char('e'));
+        assert!(e.editing_picture() && e.tools_rect().is_some());
+        let mut renderer = Renderer::default();
+        let frame = renderer.frame(&e);
+        assert!(frame.contains("a=T,f=32,i=1,q=2,s=80,v=44,c=8,r=2,"));
+        assert!(frame.contains("i=99998,p=1"));
+        e.resize(240, 512);
+        assert!(e.image_protocol().is_none(), "oversized screen");
+    }
+}

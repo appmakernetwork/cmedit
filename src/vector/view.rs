@@ -19,6 +19,30 @@ pub struct Target {
     pub transform: Matrix,
     pub pixels: bool,
 }
+impl Target {
+    /// Allocate and render only the transmitted pixels. Keep the logical
+    /// target unchanged for pointer projection, selection and page caching.
+    pub(crate) fn sampled(self) -> Self {
+        if !self.pixels {
+            return self;
+        }
+        let (width, height) =
+            crate::formats::image::fit_samples(self.width, self.height, crate::caps::STILL_PIXELS);
+        if (width, height) == (self.width, self.height) {
+            return self;
+        }
+        Self {
+            width,
+            height,
+            transform: Matrix::scale(
+                width as f32 / self.width as f32,
+                height as f32 / self.height as f32,
+            ) * self.transform,
+            ..self
+        }
+    }
+}
+
 pub struct Surface {
     pub(crate) packed: crate::formats::deflate::Packed,
     pub target: Target,

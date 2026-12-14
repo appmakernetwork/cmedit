@@ -168,6 +168,16 @@ impl Driver {
                     // Reused bands carry their previous decision. Bound the
                     // extra bytes independently of the raw tile budget.
                     let mut budget = 4 * 1024 * 1024;
+                    if let Some(image) = &sheet.sheet.composite
+                        && plan.protocol == Some(crate::caps::Protocol::Kitty)
+                    {
+                        let packed = Packed::prepare(image.pixels.as_flattened(), true);
+                        sheet.sheet.packed = if packed.len() <= budget {
+                            packed
+                        } else {
+                            Packed::Raw
+                        };
+                    }
                     for band in &mut sheet.sheet.bands {
                         if stop.stopped() {
                             return;
@@ -186,6 +196,7 @@ impl Driver {
                 }
             });
         } else if let Some(t) = req.raster {
+            let t = t.sampled();
             let scene = doc.vector.as_ref().unwrap().scene.as_ref().unwrap().clone();
             self.jobs.start(move |stop, tx| {
                 let result =
@@ -220,7 +231,8 @@ impl Driver {
                             if stop.stopped() || bytes > 80 * 1024 * 1024 {
                                 return None;
                             }
-                            let t = v.geometry(grid)?.target(pixels);
+                            let target = v.geometry(grid)?.target(pixels);
+                            let t = target.sampled();
                             let output = vector::render(
                                 &scene,
                                 t.width,
@@ -239,7 +251,7 @@ impl Driver {
                                     pack && pixels,
                                 ),
                                 image: output.image,
-                                target: t,
+                                target,
                                 serial: 0,
                                 epoch: 0,
                             })
@@ -540,6 +552,41 @@ mod tests {
         e.update(Key::Alt('t'));
         assert!(!e.doc().showing_vector());
         assert!(request(&e).is_none())
+    }
+    #[test]
+    fn large_svg_uses_a_bounded_worker_raster_and_full_kitty_placement() {
+        let mut e = Editor::new(64, 230, Config::default());
+        for reply in ["_Gi=31;OK", "_Gi=33;OK", "[6;22;10t"] {
+            e.update(Key::Reply(reply.into()));
+        }
+        e.loaded(doc(DOC));
+        settle(&mut Driver::default(), &mut e);
+        let surface = e.doc().vector.as_ref().unwrap().pixels.as_ref().unwrap();
+        let t = surface.target;
+        assert!(t.width * t.height > crate::caps::STILL_PIXELS);
+        let image = &surface.image;
+        assert!(image.pixels.len() <= crate::caps::STILL_PIXELS);
+        assert_eq!(
+            image.pixels[image.width * image.height / 2 + 1],
+            [255, 0, 0, 255]
+        );
+        assert_eq!(
+            image.pixels[(image.height - 2) * image.width + image.width - 2],
+            [255, 0, 0, 255]
+        );
+        let header = format!(
+            "i=1,q=2,s={},v={},c={},r={},",
+            image.width,
+            image.height,
+            t.width / 10,
+            t.height / 22
+        );
+        assert!(
+            crate::render::Renderer::default()
+                .frame(&e)
+                .contains(&header)
+        );
+        assert!(request(&e).is_none());
     }
     #[test]
     fn compressed_surface_follows_the_current_raster_only() {

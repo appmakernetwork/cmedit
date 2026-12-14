@@ -17,6 +17,18 @@ mod write;
 pub use write::Encoding;
 pub const MAX_FILE: usize = 64 * 1024 * 1024;
 pub const MAX_PNG: usize = 192 * 1024 * 1024;
+/// Keep the placement's aspect ratio and stay within the sample budget,
+/// even when the short side of a very thin frame rounds up to one pixel.
+pub(crate) fn fit_samples(w: usize, h: usize, cap: usize) -> (usize, usize) {
+    if h == 0 || w <= cap / h {
+        return (w, h);
+    }
+    let factor = (cap as f64 / (w as f64 * h as f64)).sqrt();
+    let w = ((w as f64 * factor).round() as usize).clamp(1, cap);
+    let h = ((h as f64 * factor).round() as usize).clamp(1, cap / w);
+    (w, h)
+}
+
 pub fn input_limit(bytes: &[u8]) -> usize {
     if bytes.starts_with(png::MAGIC) {
         MAX_PNG
@@ -89,6 +101,37 @@ impl Image {
             y: 0,
         })
     }
+    /// Floor-rounded integer box sampling for a valid source rectangle.
+    pub(crate) fn sample_box(
+        &self,
+        r: crate::dialog::Rect,
+        x: usize,
+        y: usize,
+        w: usize,
+        h: usize,
+    ) -> [u8; 4] {
+        let x0 = r.x + x * r.w / w;
+        let y0 = r.y + y * r.h / h;
+        let x1 = (r.x + (x + 1) * r.w / w).max(x0 + 1);
+        let y1 = (r.y + (y + 1) * r.h / h).max(y0 + 1);
+        self.box_mean(x0, x1, y0, y1)
+    }
+    pub(crate) fn box_mean(&self, x0: usize, x1: usize, y0: usize, y1: usize) -> [u8; 4] {
+        let n = (x1 - x0) * (y1 - y0);
+        if n == 1 {
+            return self.pixels[y0 * self.width + x0];
+        }
+        let mut total = [0u64; 4];
+        for y in y0..y1 {
+            for px in &self.pixels[y * self.width + x0..y * self.width + x1] {
+                for i in 0..4 {
+                    total[i] += px[i] as u64;
+                }
+            }
+        }
+        total.map(|n_sum| (n_sum / n as u64) as u8)
+    }
+
     pub fn place(&self) -> Place {
         Place {
             unit: (self.zoom + 4) as usize + self.x.min(3124) * 32,

@@ -5,6 +5,9 @@ pub enum Protocol {
     Kitty,
     Sixel,
 }
+/// Maximum number of samples in a still image sent to the terminal.
+/// Kitty's placement can span more pixels than its uploaded raster.
+pub(crate) const STILL_PIXELS: usize = 2 * 1024 * 1024;
 #[derive(Clone, Copy, Default, Debug)]
 pub struct Caps {
     pub pixel_mode: Option<bool>,

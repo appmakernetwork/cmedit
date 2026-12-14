@@ -1,10 +1,10 @@
-//! Pixel overlays for images. The cell model remains complete on
-//! its own. Hide an overlay when a pop-up needs to cover part of its area.
+//! Pixel overlays for images. Graphical menus are placed above the
+//! picture. A cell-only popup falls back to the complete cell model.
 use super::transport::{self, Transport};
 use crate::{
     caps::Protocol,
     editor::Editor,
-    formats::image::{Image, Mode},
+    formats::image::{Image, Mode, fit_samples},
 };
 use crate::{formats::deflate::Packed, picture::retouch::Live};
 use std::fmt::Write;
@@ -36,13 +36,31 @@ pub(super) struct Placement {
     full_h: usize,
 }
 pub(super) const DELETE: &str = "\x1b_Ga=d,d=A,q=2\x1b\\";
+
 impl Placement {
     pub(super) fn active(e: &Editor) -> Option<Self> {
         let img = e.overlay_image()?;
         let (protocol, cell_w, cell_h) = e.overlay_protocol(img)?;
         let l = e.layout();
         let (cw, ch) = (l.view.width, l.view.height);
-        let g = img.pixel_geometry(cw, ch, cell_w, cell_h);
+        // Vector workers have already cropped the scene. The target
+        // describes the physical box even if its raster was downsampled.
+        let g = if let Some(v) = e.doc().vector.as_ref().filter(|v| v.visible) {
+            let (width, height) = if v.pages.as_ref().is_some_and(|p| p.width) {
+                (cw, ch)
+            } else {
+                let target = v.pixels.as_ref()?.target;
+                (target.width / cell_w, target.height / cell_h)
+            };
+            crate::formats::image::Geometry {
+                width,
+                height,
+                left: 0,
+                top: 0,
+            }
+        } else {
+            img.pixel_geometry(cw, ch, cell_w, cell_h)
+        };
         let photo = e
             .doc()
             .photo
@@ -124,24 +142,34 @@ impl Placement {
     pub(super) fn kitty(self) -> bool {
         self.protocol == Protocol::Kitty
     }
+    fn raster_size(self) -> (usize, usize) {
+        let (w, h) = (self.w * self.cell_w, self.h * self.cell_h);
+        if self.kitty() {
+            fit_samples(w, h, crate::caps::STILL_PIXELS)
+        } else {
+            (w, h)
+        }
+    }
     fn pixel(self, img: &Image, x: usize, y: usize) -> [u8; 4] {
         self.sample(img, x, y, self.w * self.cell_w, self.h * self.cell_h)
     }
     fn sample(self, img: &Image, x: usize, y: usize, w: usize, h: usize) -> [u8; 4] {
         if let Some(p) = self.photo {
-            return crate::document::photo::sample(img, p.source, x, y, w, h);
+            return img.sample_box(p.source, x, y, w, h);
         }
-        let (sx, sy) = self.source_pixel(img, x, y);
+        let (sx, sy) = self.source_pixel(img, x, y, w, h);
         img.pixels[sy * img.width + sx]
     }
 
-    fn source_pixel(self, img: &Image, x: usize, y: usize) -> (usize, usize) {
-        let axis = |i: usize, pan: usize, cell: usize, full: usize, n: usize| {
-            let at = (i + cell * pan) as u64;
-            (((2 * at + 1) * n as u64) / (2 * cell as u64 * full as u64)) as usize
+    /// Map the centre of an upload sample through the visible cell crop
+    /// to the original image. Avoid rounding the pan to an upload pixel.
+    fn source_pixel(self, img: &Image, x: usize, y: usize, w: usize, h: usize) -> (usize, usize) {
+        let axis = |i: usize, out: usize, pan: usize, view: usize, full: usize, n: usize| {
+            let at = 2 * pan as u64 * out as u64 + (2 * i as u64 + 1) * view as u64;
+            (at * n as u64 / (2 * full as u64 * out as u64)) as usize
         };
-        let sx = axis(x, self.pan_x, self.cell_w, self.full_w, img.width);
-        let sy = axis(y, self.pan_y, self.cell_h, self.full_h, img.height);
+        let sx = axis(x, w, self.pan_x, self.w, self.full_w, img.width);
+        let sy = axis(y, h, self.pan_y, self.h, self.full_h, img.height);
         (sx, sy)
     }
 
@@ -179,12 +207,12 @@ impl Placement {
         live: Option<&Live>,
     ) -> Image {
         use crate::picture::{Point, paint::Canvas};
-        let (w, h) = (self.w * self.cell_w, self.h * self.cell_h);
+        let (w, h) = self.raster_size();
         let pixels = if draft {
             vec![[0; 4]; w * h]
         } else {
             (0..h)
-                .flat_map(|y| (0..w).map(move |x| self.pixel(img, x, y)))
+                .flat_map(|y| (0..w).map(move |x| self.sample(img, x, y, w, h)))
                 .collect()
         };
         let mut surface = Image {
@@ -198,15 +226,15 @@ impl Placement {
             y: 0,
         };
         let mut c = Canvas::new(&mut surface);
+        // The base, annotations and draft must use the same sub-pixel
+        // cell size even when a terminal stretches a bounded upload.
+        let (cw, ch) = (w as f32 / self.w as f32, h as f32 / self.h as f32);
         c.view(
             Point::new(
-                (self.full_w * self.cell_w) as f32 / img.width as f32,
-                (self.full_h * self.cell_h) as f32 / img.height as f32,
+                self.full_w as f32 * cw / img.width as f32,
+                self.full_h as f32 * ch / img.height as f32,
             ),
-            Point::new(
-                (self.pan_x * self.cell_w) as f32,
-                (self.pan_y * self.cell_h) as f32,
-            ),
+            Point::new(self.pan_x as f32 * cw, self.pan_y as f32 * ch),
         );
         if !draft {
             for (i, s) in p.layers.iter().enumerate() {
@@ -220,7 +248,7 @@ impl Placement {
         {
             for (y, row) in surface.pixels.chunks_exact_mut(w).enumerate() {
                 for (x, dest) in row.iter_mut().enumerate() {
-                    let (sx, sy) = self.source_pixel(img, x, y);
+                    let (sx, sy) = self.source_pixel(img, x, y, w, h);
                     if let Some(pixel) = brush.pixel(sx, sy) {
                         if brush.tint && !draft {
                             Canvas::over(dest, pixel);
@@ -331,7 +359,7 @@ impl Placement {
     }
     fn draw_base(self, img: &Image, packed: &Packed, tx: &mut Transport, out: &mut String) {
         let _ = write!(out, "\x1b7\x1b[{};{}H", self.y + 1, self.x + 1);
-        let (w, h) = (self.w * self.cell_w, self.h * self.cell_h);
+        let (w, h) = self.raster_size();
         match self.protocol {
             Protocol::Kitty => {
                 let (w, h) = self.photo.map_or((w, h), |p| p.pixels);
@@ -486,4 +514,59 @@ pub(super) fn sixel(out: &mut String, w: usize, h: usize, pixel: impl Fn(usize, 
         }
     }
     out.push_str("\x1b\\");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::picture::{Picture, Point, Shape, Style, Tool};
+
+    #[test]
+    fn large_kitty_crop_shares_one_transform_for_pixels_draft_and_committed_ink() {
+        let p = Placement {
+            protocol: Protocol::Kitty,
+            doc: 1,
+            frame: 0,
+            photo: None,
+            upload: Upload::Still,
+            generation: 0,
+            overlay: 0,
+            drag: None,
+            x: 0,
+            y: 1,
+            w: 220,
+            h: 60,
+            cell_w: 10,
+            cell_h: 22,
+            pan_x: 55,
+            pan_y: 20,
+            full_w: 330,
+            full_h: 100,
+        };
+        // Give each full-image cell one distinct source pixel.
+        let mut img = crate::render::strips::empty(p.full_w, p.full_h);
+        for (i, pixel) in img.pixels.iter_mut().enumerate() {
+            *pixel = [(i % img.width) as u8, (i / img.width) as u8, 0, 255];
+        }
+        let (w, h) = p.raster_size();
+        assert_eq!((p.native_rect().w, p.native_rect().h), (2200, 1320));
+        assert!(w < 2200 && h < 1320 && w * h <= crate::caps::STILL_PIXELS);
+        assert_eq!(p.source_pixel(&img, 0, 0, w, h), (55, 20));
+        assert_eq!(p.source_pixel(&img, w - 1, h - 1, w, h), (274, 79));
+        assert_eq!(p.sample(&img, w / 2, h / 2, w, h), [165, 50, 0, 255]);
+
+        let mut pic = Picture::default();
+        let ink = Shape::new(Tool::Pen, Style::default(), Point::new(165., 50.));
+        pic.draft = Some(ink.clone());
+        let draft = p.composite(&img, &pic, true, None);
+        pic.place(ink.clone());
+        let baked = p.composite(&img, &pic, false, None);
+        for image in [&draft, &baked] {
+            assert_eq!((image.width, image.height), (w, h));
+            assert_eq!(image.pixels[h / 2 * w + w / 2], ink.style.color);
+        }
+        assert_eq!(draft.pixels[0], [0; 4]);
+        assert_eq!(baked.pixels[0], [55, 20, 0, 255]);
+        assert_eq!(baked.pixels[w * h - 1], [274_u16 as u8, 79, 0, 255]);
+    }
 }

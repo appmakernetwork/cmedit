@@ -14,11 +14,13 @@ impl Editor {
         }
         self.rows >= 4
             && self.cols >= 8
-            && self.rows <= 160
-            && self.cols <= 400
+            && self.rows <= 240
+            && self.cols <= 512
             && (4..=32).contains(&w)
             && (8..=64).contains(&h)
-            && self.cols * self.rows * w * h <= 2_097_152
+            // Rows are uploaded separately. Allow a 4K desktop without
+            // relaxing the limits for a single decoded document or image.
+            && self.cols * self.rows * w * h <= 8_388_608
     }
     pub fn graphics(&self) -> bool {
         self.config.graphics && self.can_graphics()
