@@ -93,6 +93,10 @@ cycles the sort order and Alt+Shift+S reverses it. Type a name to select
 it or press Ctrl+L and Tab to complete a path. Alt+Left and Alt+Right
 navigate history. F5 refreshes the listing.
 
+- The grid, Details and Quick Look use the original CMeDit file artwork.
+  The grid opens at 96 px. Press `+` or `-` to change size. Folder names
+  use CMeDit Fine Bold, with cell labels for names the face cannot set.
+  Files can acquire thumbnails after their type icons appear.
 - **`/` or Ctrl+F** searches relative paths in the current folder and its
   subfolders. The best 256 hits stay in the grid or details list, in
   relevance order. Tab or Down moves to the hits. Enter opens one and Esc
@@ -114,8 +118,9 @@ navigate history. F5 refreshes the listing.
 - Git badges show modified, staged, untracked and conflicting files. A dot
   on a folder signals changes inside it. Ignored entries are dimmed.
   Set `folder-git = off` to disable background Git status checks.
-  `folder-font = terminal` uses cell labels and menus. `folder-view = off`
-  keeps the explorer as the directory view.
+  `folder-font = terminal` uses cell labels. It also uses cell menus
+  outside Full Graphics Mode. `folder-view = off` keeps the explorer as
+  the directory view.
 
 When the terminal identifies as a supported Kitty version, the context menu
 also offers **Download to This Computer** and **Upload Here**. These transfer
@@ -247,6 +252,14 @@ editor pauses playback. Edits keep the current frame pinned. WebP handles
 both VP8L and VP8 with alpha, and JPEG XL handles modular and VarDCT files.
 For animated WebP and JPEG XL you see only the first displayed frame.
 
+Kitty can stretch a bounded raster to its full display size. On a large
+screen the editor limits a still-image upload, drawing preview or page
+to 2,097,152 pixels. Hit testing and selection use the displayed size.
+Fit-width pages normally reuse tiles. Above this pixel budget the
+renderer sends one scaled image to avoid seams. Image and page viewports
+are limited to 4,096 pixels per side. Sixel needs one sample per display
+pixel, so its viewport also has to fit the sample budget.
+
 **Kitty transport.** CMeDit probes compressed inline graphics and local
 image sharing independently. On Linux a terminal with shared access can
 receive pixels via private objects in `/dev/shm`. Other builds probe
@@ -271,8 +284,9 @@ and [image checks](docs/parity/images.md) for timings and limits.
 
 ### Picture editing
 
-Press **E** in a Kitty or sixel picture view. Drag the floating tools by the
-title or press **Tab** to switch to a single row. Press **E** again to return
+Press **E** in a Kitty or sixel picture view. The floating palette uses
+the original CMeDit Workshop icons. Drag it by the dotted grip at the
+top or press **Tab** to switch to a single row. Press **E** again to return
 to viewing. The following keys work while the canvas has focus.
 
 | Task | Keys or gesture |
@@ -342,13 +356,25 @@ on PATH can load project configuration and plugins.
 ### Terminal display
 
 Terminal cells are the default. On Kitty-compatible terminals, **View →
-Full Graphics Mode** switches to cached graphical text rows and menu bars.
-Use Ctrl+= to enlarge them, Ctrl+- to reduce them and Ctrl+0 to reset.
+Full Graphics Mode** switches to cached graphical text rows, menus and
+dialogs. It also draws file icons in the explorer and file pickers, plus
+text in Details, Quick Look, paged files, tables and document readers.
+Menus and dialogs appear over pictures, tools, thumbnails and pages.
+Use Ctrl+= to enlarge document text, Ctrl+- to reduce it and Ctrl+0 to
+reset. The explorer, menus and scrollbars keep their physical size.
+If the terminal itself handles zoom, CMeDit checks the new cell size.
 Set `text-render = kitty` for future sessions or use `--text-render=kitty`
 for one launch. Unavailable graphics and unsupported glyph rows fall back
 to cells. Bundled CMeDit Mono and Fine faces work offline. Use
 `--text-font system` or `--text-font "Family Name"` to change the graphical
-text font. Font lookup runs in the background.
+text font. Font lookup runs in the background. Graphical text accepts
+windows up to 512 columns, 240 rows and 8,388,608 pixels, with cells
+4–32 px wide and 8–64 px high. Individual image and page limits still
+apply. The child terminal keeps its own character grid.
+
+On leaving pixel mouse mode the editor restores SGR cell reporting
+before checking the new mode. This keeps mouse activity out of the
+document after editing an image or opening a menu.
 
 **View → Prose View** or `--prose` enables proportional text with measured
 line wrapping. In Markdown, move the cursor onto a line to see and edit
@@ -407,6 +433,27 @@ defines all exposed options. Command-line flags override startup preferences.
 `make formats` and `make images` also use Pillow for disposable fixtures.
 `make windows-check` checks the preinstalled `x86_64-pc-windows-gnu` Rust
 target. Native Windows execution remains unverified.
+
+The [artwork and fonts](assets/README.md) are embedded, so builds need
+neither the Haskell checkout nor installed fonts. `make check-artwork`
+compares the bundle, filename mapping and rasterisation with the reference.
+`make terminal-artwork` uses real Kitty and Ghostty windows on a private
+Xvfb display to check folder icons, resizing, font zoom, palette layering,
+mouse input, and PDF and Word pages under menus. It requires xdotool,
+Pillow and util-linux `script`. Set `KITTY`
+or `GHOSTTY` to an executable path if needed. Run
+`python3 -B tools/terminal_artwork.py --only ghostty --output target/shots`
+to capture one set of windows. This has been exercised on Linux with
+Kitty 0.41.1 and Ghostty 1.3.1. Different terminal fonts, palettes and
+scaling can still change the appearance.
+
+To measure folder browsing on Linux, build both editors and run
+`python3 -B tools/folder_bench.py --runs 5 --output target/folders.json`.
+Add `--baseline /path/to/previous/cmedit-rs` to compare a previous Rust
+build. The test opens 100 directories in a 120×40 PTY and measures
+60 selection changes after six warm-up keys. It acknowledges Kitty
+graphics and compression. Timings end at the terminal frame boundary
+and exclude the terminal emulator's display time.
 
 With the reference checkout beside this one and its GHC boot libraries
 available, use `make verify` to include the cross-language and upstream PTY

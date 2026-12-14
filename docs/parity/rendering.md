@@ -41,6 +41,24 @@ tests also compare layout data.
   utility when its font record lacks `faceHinted`. The original utility
   otherwise fails on both text cases. The editor sources stay untouched.
 
+## Editor artwork and graphical menus
+
+The [asset notes](../../assets/README.md) describe how to refresh the
+original CMeDit files. `make check-artwork` checks the bundle against the
+sibling checkout. The comparison covers 433 file names and 231 rasters,
+including the parent-directory arrow, file-type lettering and Git marks.
+The Rust tests also compare the 18 tool-button images against the original
+Workshop atlas at four panel sizes.
+
+`make terminal-artwork` exercises the optimized editor in private Kitty
+and Ghostty windows. It checks actual screen pixels as well as terminal
+traffic. This catches a page hidden under an opaque text row, a stale
+folder placement after a full-screen erase, a palette covering a menu,
+and old mouse-report bytes appearing after leaving picture editing.
+The native X11 and Wayland tests use the same PDF and DOCX fixtures.
+These checks cover selected interactions and sizes. Font fallback,
+terminal palette resolution and antialiasing can still vary by host.
+
 ## Fonts and input limits
 
 The local outline scan read 483 faces from 458 files, checked 2,975,869

@@ -5,6 +5,17 @@ BENCH_DIR ?= target
 export REFERENCE
 export CARGO_NET_OFFLINE := true
 
+.PHONY: import-artwork check-artwork terminal-artwork
+import-artwork:
+	python3 -B tools/artwork.py --write
+
+check-artwork:
+	python3 -B tools/artwork.py --reference target/artwork-export/reference
+	$(CARGO) test --release --lib icons::tests::reference_artwork -- --ignored --nocapture
+
+terminal-artwork: all
+	python3 -B tools/terminal_artwork.py
+
 .PHONY: gui-test gui-wayland
 gui-test: all
 	python3 -B tools/gui_test.py
@@ -283,7 +294,7 @@ parity-lint: oracle
 	python3 tools/lint_parity.py
 
 .PHONY: verify-rendering hintcheck
-verify-rendering: svg-icons pdf-parity pdf-images docx-parity docx-hostile fontcheck hintcheck
+verify-rendering: check-artwork svg-icons pdf-parity pdf-images docx-parity docx-hostile fontcheck hintcheck
 	python3 -B tools/hint_parity.py --reuse --all
 
 hintcheck:

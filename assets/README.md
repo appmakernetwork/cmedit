@@ -1,14 +1,48 @@
-# Embedded fonts and geometry
+# CMeDit artwork, embedded fonts and geometry
 
-These are Benjamin Marsh's original CMeDit faces, used for graphics-mode
-annotations and the floating tool panel. The Rust build embeds the binary
-data directly. No font installation is required.
+## Original artwork
+
+The 36 files in `icons/` are the exact bytes returned by `iconSvg` in the
+Haskell project's `src/Cmedit/Icons.hs`. Their badge lettering is part of
+the artwork. The same module supplies the filenames, extensions, labels,
+fallback glyphs and colours in `icons/catalog.rs`. The five Git status
+designs in `badges/` come from the SVG inside `badgeImage`. Rust substitutes
+the current theme colour for `#010203` before parsing a badge.
+
+`workshop.png` is the original 288 × 144 PNG embedded in `Cmedit.Workshop`.
+The picture editor decodes it once and selects the 48 × 48 tile for each
+tool by action. The bottom four actions come before Move, Erase, Blur and
+Pixelate in the atlas.
+
+Normal builds embed these files with Cargo offline. To compare them with
+the reference, run `make check-artwork`. Use `make import-artwork` to refresh
+the checked-in files after a design change. Both targets accept
+`REFERENCE=/path/to/cmedit` and use GHC and Python. The exporter exposes the
+private tables and badge source in a temporary module under `target/`. It
+does not write to the reference checkout or run Blender or fontgen.
+
+The check compares file bytes, font streams and classification answers. It
+also compares premultiplied RGBA with Haskell's renderer for six boxes per
+file design and three sizes per Git badge. For badges the reference helper
+uses the complete SVG bounds. The original `badgeImage` uses a 64-unit crop
+in a much larger virtual coordinate system and currently returns transparent
+pixels for these cases.
+
+## Fonts
+
+These are Benjamin Marsh's original CMeDit faces. The editor uses them
+for graphical text, menus, file labels, annotations and the floating tool
+panel. The Rust build embeds the binary data directly. No font installation
+is required.
 
 The Fine and Mono files were extracted from the reference checkout's
 `src/Cmedit/FontFineData.hs` and `FontMonoData.hs` byte strings. Their hashes
 match the generated headers. Sans comes from the same project's
 `fontgen/out` directory, produced by `python3 fontgen/build.py --no-sheets`.
 The generator and original artwork are part of the GPL-3.0 CMeDit project.
+The export compares Sans when that optional build output is available.
+The embedded Fine and Mono faces, including styles, are authoritative even
+if an older `fontgen/out` directory exists.
 
 ```text
 0b88fa33eedb89e5f577c82a360ad241b2c1edd0345ae817bcb5c27ef98e0ac4  CMeDitFine-Regular.ttf
