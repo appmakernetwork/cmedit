@@ -25,6 +25,16 @@ impl Editor {
     pub fn graphics(&self) -> bool {
         self.config.graphics && self.can_graphics()
     }
+    pub(crate) fn graphical_ui(&self) -> bool {
+        self.caps.windowed() || self.graphics()
+    }
+    pub(crate) fn has_modal(&self) -> bool {
+        self.dialog.is_some()
+            || self.settings.is_some()
+            || self.picker.is_some()
+            || self.explorer.modal.is_some()
+            || self.completion.is_some()
+    }
     pub fn strip_metrics(&self) -> Option<(usize, usize, usize, usize)> {
         if !self.graphics() {
             return None;
@@ -44,6 +54,15 @@ impl Editor {
         let (cw, ch) = self.caps.cell_size()?;
         let zoom = self.text_zoom.clamp(100, 200);
         Some((cw, ch, (cw * zoom + 50) / 100, (ch * zoom + 50) / 100))
+    }
+    /// The viewport counts whole lines for paging. A zoom or smooth wheel
+    /// step can also expose up to two additional strips at the bottom.
+    pub(crate) fn text_row_count(&self, l: super::Layout) -> usize {
+        let Some((_, ch, _, th)) = self.strip_metrics() else {
+            return l.view.height;
+        };
+        let scroll = self.doc().scroll_px.min(th - 1);
+        (l.body_height() * ch + scroll).div_ceil(th)
     }
     pub(super) fn graphics_key(&mut self, key: &mut Key) -> bool {
         let Some((cw, ch, tw, th)) = self.strip_metrics() else {
@@ -78,6 +97,14 @@ impl Editor {
             return self.prose_key(key);
         }
         if let Key::Mouse(m) = key {
+            // The scrollbars occupy the physical tracks. Only document
+            // clicks and selections are mapped back to zoomed positions.
+            use super::mouse::Drag;
+            if m.drag && matches!(self.drag, Drag::Horizontal(..) | Drag::Vertical(_))
+                || !m.drag && l.vbar && m.x + 1 == l.cols && m.button == Button::Left
+            {
+                return false;
+            }
             let bottom = l.terminal_top.saturating_sub(usize::from(l.hbar));
             if m.y >= l.top && m.y < bottom && m.x >= l.sidebar {
                 let lines = self.doc().buffer.lines();
@@ -102,9 +129,7 @@ impl Editor {
                 if m.x >= l.left && m.x < l.cols - usize::from(l.vbar) {
                     m.x = l.left + (x - l.left * cw) / tw
                 }
-                m.y = l.top + ((y - l.top * ch + self.doc().scroll_px) / th).min(l.view.height - 1)
-            } else if m.y == bottom && l.hbar {
-                m.y = l.top + l.view.height
+                m.y = l.top + (y - l.top * ch + self.doc().scroll_px.min(th - 1)) / th;
             }
         } else if self.doc().scroll_px != 0 {
             self.doc_mut().scroll_px = 0

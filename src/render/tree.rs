@@ -2,10 +2,11 @@ use super::{Screen, Style};
 use crate::{
     browser::{Target, Tree},
     editor::{Editor, Layout},
+    icons::Icon,
     width,
 };
 
-fn rows(s: &mut Screen, tree: &Tree, region: crate::dialog::Rect, focused: bool) {
+fn rows(s: &mut Screen, tree: &Tree, region: crate::dialog::Rect, focused: bool, graphics: bool) {
     let crate::dialog::Rect { x, y, w, h } = region;
     for (j, row) in tree.rows.iter().skip(tree.top).take(h).enumerate() {
         let selected = tree.top + j == tree.selected;
@@ -20,7 +21,7 @@ fn rows(s: &mut Screen, tree: &Tree, region: crate::dialog::Rect, focused: bool)
         };
         s.fill(y + j, x, w, ' ', style);
         let indent = 2 * row.depth;
-        let icon = if row.parent {
+        let line = if row.parent {
             "↑ ..".into()
         } else if row.entry.dir {
             format!(
@@ -31,13 +32,28 @@ fn rows(s: &mut Screen, tree: &Tree, region: crate::dialog::Rect, focused: bool)
         } else {
             format!("  {}", row.entry.name())
         };
-        s.clip(y + j, x + indent, w.saturating_sub(indent), &icon, style);
+        let at = x + indent;
+        s.clip(y + j, at, w.saturating_sub(indent), &line, style);
+        if graphics && indent + 2 < w {
+            let kind = if row.parent {
+                Icon::FolderUp
+            } else {
+                Icon::for_path(&row.entry.path, row.entry.dir)
+            };
+            // Keep the disclosure arrow immediately left of the two cells
+            // occupied by the artwork. Names and pointer targets don't move.
+            if row.entry.dir && !row.parent && at > 0 {
+                s.put(y + j, at - 1, if row.expanded { '▾' } else { '▸' }, style);
+                s.put(y + j, at, ' ', style);
+            }
+            s.file_icon(y + j, at, kind);
+        }
         if let Some(uri) = crate::link::file_uri(&row.entry.path) {
             let id = s.register(uri);
             s.link_cells(
                 y + j,
                 x + indent,
-                width::cells(&icon).min(w.saturating_sub(indent)),
+                width::cells(&line).min(w.saturating_sub(indent)),
                 id,
             )
         }
@@ -52,7 +68,7 @@ pub(super) fn panel(s: &mut Screen, e: &Editor, l: Layout) {
         return;
     }
     let right = l.sidebar - 1;
-    for y in l.top..l.top + l.view.height {
+    for y in l.top..l.top + l.body_height() {
         s.put(y, right, '│', Style::Scroll)
     }
     if e.explorer.collapsed || l.sidebar < 6 {
@@ -64,7 +80,13 @@ pub(super) fn panel(s: &mut Screen, e: &Editor, l: Layout) {
         .file_name()
         .unwrap_or(tree.root.as_os_str())
         .to_string_lossy();
-    s.clip(l.top, 1, l.sidebar - 6, &title, Style::Key);
+    let graphics = e.graphical_ui();
+    if graphics && l.sidebar >= 8 {
+        s.clip(l.top, 2, l.sidebar - 7, &title, Style::Key);
+        s.file_icon(l.top, 0, Icon::Folder);
+    } else {
+        s.clip(l.top, 1, l.sidebar - 6, &title, Style::Key);
+    }
     s.string(l.top, right - 3, "« ✕", Style::Key);
     rows(
         s,
@@ -73,15 +95,16 @@ pub(super) fn panel(s: &mut Screen, e: &Editor, l: Layout) {
             x: 1,
             y: l.top + 1,
             w: right - 1,
-            h: l.view.height - 1,
+            h: l.body_height() - 1,
         },
         e.explorer.focused,
+        graphics,
     );
     for (j, row) in tree
         .rows
         .iter()
         .skip(tree.top)
-        .take(l.view.height - 1)
+        .take(l.body_height() - 1)
         .enumerate()
     {
         if e.docs
@@ -96,7 +119,7 @@ pub(super) fn panel(s: &mut Screen, e: &Editor, l: Layout) {
     }
 }
 
-pub(super) fn modal(s: &mut Screen, t: &Tree) {
+pub(super) fn modal(s: &mut Screen, t: &Tree, graphics: bool) {
     let r = Tree::rect(s.rows, s.cols);
     s.cursor = None;
     if r.h < 5 || r.w < 5 {
@@ -128,6 +151,7 @@ pub(super) fn modal(s: &mut Screen, t: &Tree) {
             h: r.h - 4,
         },
         true,
+        graphics,
     );
     s.clip(
         r.y + r.h - 2,

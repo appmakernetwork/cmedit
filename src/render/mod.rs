@@ -2,6 +2,7 @@
 mod about;
 mod folder;
 mod folder_menu;
+mod glyphs;
 mod graphics;
 pub mod gui;
 mod help;
@@ -25,7 +26,7 @@ mod tree;
 use crate::{
     buffer::Pos,
     dialog::Dialog,
-    editor::{Editor, Layout, hint_positions, menu_positions, thumb},
+    editor::{Editor, Layout, hint_positions, menu_positions, view_thumb},
     width,
 };
 use highlight::Highlight;
@@ -39,22 +40,26 @@ pub fn draw(e: &Editor, s: &mut Screen) {
     draw_cached(e, s, &mut Highlight::default());
 }
 
-fn draw_cached(e: &Editor, s: &mut Screen, cache: &mut Highlight) {
-    draw_base(e, s, cache);
+fn draw_cached(e: &Editor, s: &mut Screen, cache: &mut Highlight) -> Vec<tiles::Tile> {
+    let tiles = draw_base(e, s, cache);
     if s.rows >= 4 && s.cols >= 8 && e.loading.is_none() {
         popups(e, s);
     }
+    tiles
 }
-fn draw_base(e: &Editor, s: &mut Screen, cache: &mut Highlight) {
+fn draw_base(e: &Editor, s: &mut Screen, cache: &mut Highlight) -> Vec<tiles::Tile> {
+    let mut pictures = Vec::new();
     let l = e.layout();
     s.reset(l.rows, l.cols);
     s.rep = e.caps.rep;
-    s.can_scroll = e.caps.scroll;
+    // Hardware scrolling can move resident Kitty placements independently
+    // of the strip cache. Only scroll the cell plane when it owns the view.
+    s.can_scroll = e.caps.scroll && !e.graphics();
     s.theme = theme::Theme::resolve(e.theme_name(), e.light_background);
     if l.rows < 4 || l.cols < 8 {
         *cache = Highlight::default();
         s.string(0, 0, "Resize terminal", Style::Notice);
-        return;
+        return pictures;
     }
     chrome(e, l, s);
     if let Some((name, frame)) = &e.loading {
@@ -71,7 +76,7 @@ fn draw_base(e: &Editor, s: &mut Screen, cache: &mut Highlight) {
             Style::Status,
         );
         terminal::draw(e, l, s);
-        return;
+        return pictures;
     }
     if let Some(selected) = e.terminal.activity {
         *cache = Highlight::default();
@@ -81,7 +86,8 @@ fn draw_base(e: &Editor, s: &mut Screen, cache: &mut Highlight) {
         search::draw(e, l, s)
     } else if let Some(f) = &e.doc().folder {
         *cache = Highlight::default();
-        folder::draw(e, l, s, f)
+        pictures = tiles::Tiles::plan(e, f, l);
+        folder::draw(e, l, s, f, &pictures)
     } else if let Some(view) = e.doc().vector.as_ref().filter(|v| v.visible) {
         *cache = Highlight::default();
         if graphics::Placement::active(e).is_none() && pages::strip(e).is_none() {
@@ -142,7 +148,7 @@ fn draw_base(e: &Editor, s: &mut Screen, cache: &mut Highlight) {
     } else if let Some(t) = &e.doc().table {
         *cache = Highlight::default();
         table::draw(e, l, s, t)
-    } else if let Some(view) = prose::visible(e) {
+    } else if let Some(view) = e.prose_view() {
         *cache = Highlight::default();
         prose::guides(e, view, s);
     } else {
@@ -166,6 +172,7 @@ fn draw_base(e: &Editor, s: &mut Screen, cache: &mut Highlight) {
         }
     }
     terminal::draw(e, l, s);
+    pictures
 }
 // Screen::put never accepts a control character. This sentinel
 // distinguishes untouched cells from opaque blanks in a popup.
@@ -180,8 +187,9 @@ fn popup_sheet(e: &Editor, base: &Screen) -> Screen {
     s
 }
 fn popups(e: &Editor, s: &mut Screen) {
+    let graphics = e.graphical_ui();
     if let Some(t) = &e.explorer.modal {
-        tree::modal(s, t)
+        tree::modal(s, t, graphics)
     }
     if let Some(cp) = &e.completion
         && let Some(r) = e.completion_rect(cp)
@@ -201,7 +209,7 @@ fn popups(e: &Editor, s: &mut Screen) {
         draw_menu(s, m)
     }
     if let Some(p) = &e.picker {
-        draw_picker(s, p)
+        draw_picker(s, p, graphics)
     }
     if let Some(d) = &e.dialog {
         dialog(e, s, d)
@@ -214,6 +222,13 @@ fn popups(e: &Editor, s: &mut Screen) {
 fn draw_text(e: &Editor, l: Layout, s: &mut Screen, cache: &mut Highlight) {
     let d = e.doc();
     let v = l.view;
+    let rows = e.text_row_count(l);
+    let mut extra = Screen::default();
+    if rows > v.height {
+        extra.cells = std::mem::take(&mut s.extra);
+        extra.reset(rows - v.height, s.cols);
+        extra.theme = s.theme;
+    }
     let mut row = d.top;
     if !v.wrap
         && e.dialog.is_none()
@@ -248,9 +263,14 @@ fn draw_text(e: &Editor, l: Layout, s: &mut Screen, cache: &mut Highlight) {
         },
         &d.buffer,
         row.line,
-        v.height,
+        rows,
     );
-    for y in l.top..l.top + v.height {
+    for j in 0..rows {
+        let (s, y) = if j < v.height {
+            (&mut *s, l.top + j)
+        } else {
+            (&mut extra, j - v.height)
+        };
         let i = row.line;
         if i >= d.buffer.lines() {
             break;
@@ -444,10 +464,13 @@ fn draw_text(e: &Editor, l: Layout, s: &mut Screen, cache: &mut Highlight) {
         }
         row = next;
     }
+    if rows > v.height {
+        s.extra = extra.cells;
+    }
     s.overwrite = d.overwrite;
     if l.vbar && d.buffer.lines() > v.height {
-        let (pos, len) = thumb(v.height, d.buffer.lines(), d.top.line);
-        for j in 0..v.height {
+        let (pos, len) = view_thumb(l.body_height(), v.height, d.buffer.lines(), d.top.line);
+        for j in 0..l.body_height() {
             s.put(
                 l.top + j,
                 l.cols - 1,
@@ -469,7 +492,7 @@ fn draw_text(e: &Editor, l: Layout, s: &mut Screen, cache: &mut Highlight) {
             Style::Scroll,
         );
         if widest > v.width {
-            let (pos, len) = thumb(v.width, widest, d.left);
+            let (pos, len) = view_thumb(l.body_width(), v.width, widest, d.left);
             s.fill(
                 l.terminal_top.saturating_sub(1),
                 l.left + pos,
@@ -658,6 +681,7 @@ pub struct Renderer {
     draft: Option<u64>,
     brush: Option<crate::picture::retouch::Live>,
     strips: strips::Strips,
+    underlay: Vec<Cell>,
     tiles: tiles::Tiles,
     term_images: term_images::Overlay,
     folder_menu: folder_menu::Popup,
@@ -697,10 +721,24 @@ impl Renderer {
         local: Option<&mut dyn transport::Local>,
     ) -> &str {
         let popup = folder_menu::plan(editor);
-        if popup.is_some() {
-            draw_base(editor, &mut self.screen, &mut self.highlight);
+        let pictures = draw_base(editor, &mut self.screen, &mut self.highlight);
+        // Keep the normal cell fallback even with a menu open, but never
+        // rasterise the menu into a document row (especially a zoomed one).
+        // Retain no document cells here outside a graphical popup.
+        if editor.graphics()
+            && popup.is_none()
+            && (editor.has_modal() || editor.menu.as_ref().is_some_and(|m| m.open))
+        {
+            self.underlay.clone_from(&self.screen.cells);
         } else {
-            draw_cached(editor, &mut self.screen, &mut self.highlight);
+            self.underlay.clear();
+        }
+        if popup.is_none()
+            && self.screen.rows >= 4
+            && self.screen.cols >= 8
+            && editor.loading.is_none()
+        {
+            popups(editor, &mut self.screen);
         }
         // ED 2 can evict terminal images as well as cells. Decide before
         // planning any reuse, including a resize or a late colour reply.
@@ -733,7 +771,6 @@ impl Renderer {
         if self.out.capacity() > 512 * 1024 {
             self.out = String::new()
         }
-        let pictures = self.tiles.plan(editor);
         if self.tiles.clear_required(&pictures) {
             self.valid = false
         }
@@ -769,8 +806,14 @@ impl Renderer {
         }
         if !pictures.is_empty() || !self.tiles.is_empty() {
             self.out.truncate(self.out.len() - "\x1b[?2026l".len());
-            self.tiles
-                .draw(editor, pictures, wiped, &mut tx, &mut self.out);
+            self.tiles.draw(
+                editor,
+                pictures,
+                wiped,
+                &mut self.strips,
+                &mut tx,
+                &mut self.out,
+            );
             self.out.push_str("\x1b[?2026l")
         }
         self.preview
@@ -805,8 +848,14 @@ impl Renderer {
             self.out.push_str("\x1b[?2026l")
         }
         self.pages.draw(editor, next, wiped, &mut tx, &mut self.out);
-        self.strips
-            .render(editor, &self.screen, wiped, &mut tx, &mut self.out);
+        self.strips.render(
+            editor,
+            &self.screen,
+            &self.underlay,
+            wiped,
+            &mut tx,
+            &mut self.out,
+        );
         if wiped {
             self.folder_menu.invalidate();
         }
@@ -825,6 +874,7 @@ impl Renderer {
         // units. Only Caps::receive changes the coordinate decoder.
         let edit = editor.editing_picture()
             && next.is_some()
+            && !editor.has_modal()
             && !editor.terminal.focused
             && editor.menu.is_none();
         let text_pixels = editor.strip_metrics().is_some()
@@ -957,7 +1007,7 @@ fn draw_menu(s: &mut Screen, m: &crate::menu::Menu) {
     }
 }
 
-fn draw_picker(s: &mut Screen, p: &crate::picker::Picker) {
+fn draw_picker(s: &mut Screen, p: &crate::picker::Picker, graphics: bool) {
     let (r, first) = p.rect(s.rows, s.cols);
     s.cursor = None;
     if r.h < 5 || r.w < 6 {
@@ -1003,6 +1053,18 @@ fn draw_picker(s: &mut Screen, p: &crate::picker::Picker) {
         };
         let y = r.y + 2 + j - first;
         s.fill(y, x, w, ' ', style);
+        let (x, w) = if graphics && w >= 8 && !p.command_mode() {
+            use crate::{icons::Icon, picker::Choice};
+            let kind = match &entry.choice {
+                Choice::File(path) => Icon::for_path(path, false),
+                Choice::Definition(hit) => Icon::for_path(&hit.path, false),
+                Choice::Command(_) => Icon::for_path(entry.label.as_ref(), false),
+            };
+            s.file_icon(y, x, kind);
+            (x + 2, w - 2)
+        } else {
+            (x, w)
+        };
         if let crate::picker::Choice::Definition(hit) = &entry.choice
             && p.field.text.trim().is_empty()
             && w >= 24

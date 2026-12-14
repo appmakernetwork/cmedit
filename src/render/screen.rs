@@ -74,6 +74,9 @@ pub struct Cell {
     pub ch: char,
     pub style: Style,
     pub(super) marks: Option<Box<str>>,
+    /// Replace this cell and the following space in a graphical file row.
+    /// The original character remains available to a cell-only terminal.
+    pub(super) icon: Option<crate::icons::Icon>,
     link: u16,
 }
 
@@ -83,6 +86,7 @@ impl Default for Cell {
             ch: ' ',
             style: Style::Text,
             marks: None,
+            icon: None,
             link: 0,
         }
     }
@@ -93,6 +97,9 @@ pub struct Screen {
     pub cols: usize,
     pub rows: usize,
     pub cells: Vec<Cell>,
+    // Only graphical text can show partial rows beyond the cell grid.
+    // Keep them out of the VT stream and the popup/status rows.
+    pub(super) extra: Vec<Cell>,
     pub cursor: Option<(usize, usize)>,
     pub overwrite: bool,
     pub shape: Option<u8>,
@@ -133,6 +140,7 @@ impl Screen {
         self.rows = rows;
         self.cells.resize(rows * cols, Cell::default());
         self.cells.fill(Cell::default());
+        self.extra.clear();
         self.cursor = None;
         self.overwrite = false;
         self.shape = None;
@@ -151,6 +159,9 @@ impl Screen {
         if x > 0 && self.cells[i].ch == '\0' {
             self.cells[i - 1] = Cell::default()
         }
+        if x > 0 && self.cells[i - 1].icon.is_some() {
+            self.cells[i - 1].icon = None;
+        }
         if x + 1 < self.cols && self.cells[i + 1].ch == '\0' {
             self.cells[i + 1] = Cell::default()
         }
@@ -159,8 +170,14 @@ impl Screen {
             ch: c,
             style,
             marks: None,
+            icon: None,
             link: 0,
         };
+    }
+    pub(super) fn file_icon(&mut self, y: usize, x: usize, icon: crate::icons::Icon) {
+        if y < self.rows && x + 1 < self.cols {
+            self.cells[y * self.cols + x].icon = Some(icon);
+        }
     }
     pub fn wide(&mut self, y: usize, x: usize, c: char, style: Style) {
         if x + 1 >= self.cols || y >= self.rows {
@@ -292,6 +309,14 @@ impl Screen {
     }
     fn row(&self, y: usize) -> &[Cell] {
         &self.cells[y * self.cols..(y + 1) * self.cols]
+    }
+    pub(super) fn pixel_row(&self, y: usize) -> &[Cell] {
+        if y < self.rows {
+            self.row(y)
+        } else {
+            let i = (y - self.rows) * self.cols;
+            &self.extra[i..i + self.cols]
+        }
     }
     /// A scroll hint only proposes a shift. Verify the savings against real
     /// cells, then diff against the post-scroll state including exposed rows.

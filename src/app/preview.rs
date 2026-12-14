@@ -14,6 +14,7 @@ use crate::{
         pdf::Pdf,
         rtf, svg,
     },
+    icons::Icon,
     jobs::{Cancellation, Worker},
     picture::{self, Point, font::Font, paint::Canvas},
     platform::{fonts::resolve, preview_file},
@@ -273,7 +274,7 @@ impl Options<'_> {
         };
         Ok(Preview::picture(out, facts))
     }
-    fn directory(&self, path: &Path) -> Result<Preview> {
+    fn directory(&self, path: &Path, icon: Icon) -> Result<Preview> {
         let (mut dirs, mut files, mut total, mut cut) = (0, 0, 0u64, false);
         for (i, item) in fs::read_dir(path)
             .map_err(|_| "Cannot read this folder")?
@@ -305,23 +306,18 @@ impl Options<'_> {
         );
         let total = size(total);
         self.card(
-            Kind::Directory,
+            icon,
             format!("{counts} · {total}"),
             vec![counts, format!("{total} in the files directly inside")],
         )
     }
-    fn card(&self, kind: Kind, facts: String, lines: Vec<String>) -> Result<Preview> {
+    fn card(&self, icon: Icon, facts: String, lines: Vec<String>) -> Result<Preview> {
         let height = self.cells.1.saturating_sub(lines.len() + 1);
         let side = 192
             .min(self.pixels.0)
             .min(height * self.pixels.1 / self.cells.1.max(1));
         let image = if side >= 16 {
-            Some(Arc::new(picture::scale(
-                &crate::folder::icon(kind),
-                side,
-                side,
-                &|| self.stop.stopped(),
-            )?))
+            Some(Arc::new(icon.raster(side, side, &|| self.stop.stopped())?))
         } else {
             None
         };
@@ -335,7 +331,12 @@ impl Options<'_> {
     }
     fn load(&self, path: &Path, kind: Kind) -> Result<Preview> {
         if matches!(kind, Kind::Parent | Kind::Directory) {
-            return self.directory(path);
+            let icon = if kind == Kind::Parent {
+                Icon::FolderUp
+            } else {
+                Icon::Folder
+            };
+            return self.directory(path, icon);
         }
         let ext = extension(path);
         let mut input = preview_file(path).map_err(|_| "Not a readable regular file")?;
@@ -463,13 +464,17 @@ impl Options<'_> {
                 Kind::Video => "Video",
                 _ => "Archive",
             };
-            return self.card(kind, what.into(), vec![what.into()]);
+            return self.card(Icon::for_path(path, false), what.into(), vec![what.into()]);
         }
         let Some(lines) = preview::lines(&data) else {
             if self.thumb {
                 return Err("Binary file");
             }
-            return self.card(kind, "Binary file".into(), vec!["Binary file".into()]);
+            return self.card(
+                Icon::for_path(path, false),
+                "Binary file".into(),
+                vec!["Binary file".into()],
+            );
         };
         if self.thumb {
             return Ok(Preview::picture(mini_page(&lines)?, String::new()));
@@ -577,7 +582,12 @@ mod tests {
         let img = thumbnail(&doc, &stop).unwrap();
         assert_eq!(img.width, SIDE);
         assert_eq!(img.pixels[0][3], 0);
-        assert!(opts.directory(&temp).unwrap().facts.contains("2 files"));
+        assert!(
+            opts.directory(&temp, Icon::Folder)
+                .unwrap()
+                .facts
+                .contains("2 files")
+        );
         #[cfg(unix)]
         {
             let link = temp.join("linked.txt");

@@ -34,12 +34,7 @@ impl Editor {
         }
         let (protocol, cell_w, cell_h) = self.image_protocol()?;
         if img.mode != Mode::Auto
-            || !self.caps.windowed()
-                && (self.menu.is_some() && !self.graphics()
-                    || self.dialog.is_some()
-                    || self.settings.is_some()
-                    || self.picker.is_some()
-                    || self.explorer.modal.is_some())
+            || !self.graphical_ui() && (self.menu.is_some() || self.has_modal())
             || self.panel.visible
             || self.rows < 4
             || self.cols < 8

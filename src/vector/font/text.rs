@@ -7,7 +7,7 @@ use std::sync::{Arc, OnceLock};
 pub fn style(mono: bool, bold: bool, italic: bool) -> u8 {
     (mono as u8) * 4 + (italic as u8) * 2 + bold as u8
 }
-fn embedded(id: u8) -> &'static Arc<Face> {
+pub(crate) fn embedded(id: u8) -> &'static Arc<Face> {
     static FACES: [OnceLock<Arc<Face>>; 8] = [const { OnceLock::new() }; 8];
     FACES[id as usize].get_or_init(|| {
         let data: &[u8] = match id {

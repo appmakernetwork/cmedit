@@ -20,27 +20,7 @@ pub fn counts((dirs, files): (usize, usize)) -> String {
 }
 impl Entry {
     pub fn label(&self) -> &'static str {
-        match self.kind {
-            Kind::Parent => "Parent",
-            Kind::Directory => "Folder",
-            Kind::Image => "Image",
-            Kind::Pdf => "PDF",
-            Kind::Archive => "Archive",
-            Kind::Code => "Source code",
-            Kind::Audio => "Audio",
-            Kind::Video => "Video",
-            Kind::Text | Kind::Other => {
-                let ext = self.path.extension().and_then(|p| p.to_str()).unwrap_or("");
-                match ext.to_ascii_lowercase().as_str() {
-                    "md" | "markdown" | "mdx" | "mdown" | "mkd" => "Markdown",
-                    "docx" | "odt" | "rtf" => "Document",
-                    "epub" => "E-book",
-                    "csv" | "tsv" | "ods" | "xlsx" => "Spreadsheet",
-                    "txt" | "log" | "rst" => "Text file",
-                    _ => "File",
-                }
-            }
-        }
+        self.icon.label()
     }
     pub fn date(&self, today: Option<[i32; 5]>) -> String {
         let [y, m, d, h, n] = self.local;

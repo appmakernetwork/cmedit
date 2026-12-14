@@ -43,7 +43,7 @@ impl Editor {
         let refresh = visit == Visit::Refresh;
         f.install(dir.clone(), entries, visit);
         let vanished = naming && f.naming.is_none();
-        let h = self.layout().view.height.saturating_sub(1);
+        let h = self.layout().body_height().saturating_sub(1);
         if let Some(tree) = self.explorer.panel.as_mut() {
             tree.reveal(&dir);
             tree.scroll(h.max(1))

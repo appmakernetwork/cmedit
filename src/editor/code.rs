@@ -217,7 +217,7 @@ impl Editor {
             .words
             .len()
             .min(MAX_VISIBLE)
-            .min(l.view.height.saturating_sub(1));
+            .min(l.body_height().saturating_sub(1));
         if h == 0 || l.cols < 3 {
             return None;
         }
@@ -232,7 +232,7 @@ impl Editor {
             .max(12)
             .min(l.cols.saturating_sub(2).max(3));
         let start = cp.start;
-        let (row, col) = if let Some(v) = self.prose_view() {
+        let (above, below, col) = if let Some(v) = self.prose_view() {
             let (cw, ch) = self.caps.cell_size()?;
             let rows = v.visible();
             let line = rows
@@ -240,8 +240,10 @@ impl Editor {
                 .find(|r| r.line == start.line && r.layout.row_at(start.col) == r.index)
                 .or_else(|| rows.first())?;
             let x = (line.row().x(start.col) / crate::prose::SCALE).max(0) as usize;
+            let y = v.y.saturating_add_signed(line.y);
             (
-                (v.y.saturating_add_signed(line.y) + line.layout.height - 1) / ch,
+                y / ch,
+                (y + line.layout.height).div_ceil(ch),
                 (v.left + x.saturating_sub(v.scroll_x())) / cw,
             )
         } else {
@@ -257,16 +259,18 @@ impl Editor {
                 current = next;
                 y += 1
             }
-            (
-                y,
-                l.left + d.display(start, v.tab).saturating_sub(d.row_x(target, v)),
-            )
+            let col = d.display(start, v.tab).saturating_sub(d.row_x(target, v));
+            if let Some((cw, ch, tw, th)) = self.strip_metrics() {
+                let top = (l.top * ch + (y - l.top) * th).saturating_sub(d.scroll_px.min(th - 1));
+                (top / ch, (top + th).div_ceil(ch), l.left + col * tw / cw)
+            } else {
+                (y, y + 1, l.left + col)
+            }
         };
-        let below = row + 1;
-        let y = if below + h <= l.top + l.view.height {
+        let y = if below + h <= l.top + l.body_height() {
             below
         } else {
-            row.saturating_sub(h).max(l.top)
+            above.saturating_sub(h).max(l.top)
         };
         Some(Rect {
             x: col.min(l.cols - w),

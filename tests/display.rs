@@ -290,3 +290,153 @@ fn live_find_highlights_a_match_split_by_wrapping_or_scrolled_past_the_left_edge
     draw(&e, &mut s);
     assert_eq!(s.cells.iter().filter(|c| c.style == Style::Find).count(), 2);
 }
+
+#[test]
+fn large_graphical_windows_keep_their_menus_and_zoomed_document_separate() {
+    let mut e = editor(&"a wide WWW text row\n".repeat(100));
+    e.config.graphics = true;
+    e.caps.receive("_Gi=31;OK");
+    e.caps.receive("[6;22;10t");
+    e.resize(80, 240);
+    assert!(e.graphics());
+    e.resize(72, 150);
+    assert!(e.graphics());
+    e.update(Key::Ctrl('='));
+    let mut r = Renderer::default();
+    assert!(r.frame(&e).contains("i=210"));
+    e.update(Key::Alt('w'));
+    let frame = r.frame(&e);
+    assert!(frame.contains("i=239") && frame.contains("z=2\x1b\\"));
+    // Hiding the text caret may update that one row. The dropdown must
+    // never be part of the zoomed, cached text below it.
+    assert!(frame.matches("\x1b_Ga=t,f=32,q=2,i=210").count() <= 1);
+    e.update(Key::Esc);
+    assert!(!r.frame(&e).contains("a=t,"));
+    e.resize(240, 512);
+    assert!(!e.graphics(), "unbounded graphical surface");
+}
+
+fn zoomed_editor(text: &str) -> Editor {
+    let mut e = editor(text);
+    e.config.graphics = true;
+    e.config.horizontal_bar = true;
+    e.config.vertical_bar = true;
+    e.caps.receive("_Gi=31;OK");
+    e.caps.receive("[6;18;9t");
+    for _ in 0..7 {
+        e.update(Key::Ctrl('='));
+    }
+    assert_eq!(e.strip_metrics(), Some((9, 18, 18, 36)));
+    e
+}
+
+fn press(x: usize, y: usize, button: Button) -> Key {
+    Key::Mouse(Mouse {
+        x,
+        y,
+        button,
+        pressed: true,
+        drag: false,
+        clicks: 1,
+        mods: Mods::default(),
+    })
+}
+
+#[test]
+fn zoom_keeps_full_height_explorer_and_scrollbar_hit_targets() {
+    use cmedit_rs::browser::{Entry, Target};
+    let mut e = zoomed_editor(&("x".repeat(160) + "\n").repeat(80));
+    e.config.numbers = true;
+    e.listed(
+        Target::Explorer,
+        "/files".into(),
+        (0..30)
+            .map(|i| Entry {
+                path: format!("/files/item{i:02}").into(),
+                dir: false,
+            })
+            .collect(),
+        true,
+    );
+    e.explorer.focused = false;
+    let l = e.layout();
+    let last = l.terminal_top - 2;
+    assert!(last > l.top + l.view.height);
+    let mut s = Screen::default();
+    draw(&e, &mut s);
+    assert!(s.target(last, 4).is_some());
+    assert_eq!(s.cells[(last + 1) * l.cols - 1].ch, '│');
+    let mut r = Renderer::default();
+    let frame = r.frame(&e);
+    // The line-number gutter follows zoomed document rows, the adjacent
+    // explorer keeps terminal-sized rows all the way down the window.
+    assert!(frame.contains(&format!(",s={},v=36,", 9 * l.gutter)));
+    assert!(frame.contains(&format!(",s={},v=18,", 9 * l.sidebar)));
+    e.update(press(l.cols - 1, last, Button::Left));
+    assert_eq!(e.doc().top.line, e.doc().buffer.lines() - l.view.height);
+    e.update(press(l.cols - 2, last + 1, Button::Left));
+    assert_eq!(e.doc().left, 160 - l.view.width);
+    e.update(press(4, last, Button::Right));
+    assert!(e.menu.is_some());
+    let tree = e.explorer.panel.as_ref().unwrap();
+    assert_eq!(tree.selected, last - l.top - 1);
+}
+
+#[test]
+fn zoomed_completion_appears_below_its_prefix_and_takes_clicks_there() {
+    let mut e = zoomed_editor("apple apricot\n    ap");
+    e.doc_mut().cursor = Pos::new(1, 6);
+    e.update(Key::Ctrl(' '));
+    let cp = e.completion.as_ref().unwrap();
+    let selected = cp.words[1].clone();
+    let mut s = Screen::default();
+    draw(&e, &mut s);
+    let l = e.layout();
+    let (x, y) = (l.left + 4 * 2, l.top + 2 * 2);
+    assert_eq!(s.cells[y * s.cols + x + 1].ch, 'a');
+    e.update(press(x + 1, y + 1, Button::Left));
+    assert_eq!(e.doc().buffer.line(1), format!("    {selected}"));
+    assert!(e.completion.is_none());
+}
+
+#[test]
+fn fractional_scroll_draws_and_hits_the_last_partial_row_above_the_bar() {
+    let mut e = zoomed_editor(&"one more row\n".repeat(50));
+    e.update(Key::Ctrl('0'));
+    e.caps.receive("[?1016;1$y");
+    let mut renderer = Renderer::default();
+    renderer.frame(&e);
+    let l = e.layout();
+    e.update(press(41, 80, Button::WheelDown));
+    assert_eq!(e.doc().scroll_px, 9);
+    let frame = renderer.frame(&e);
+    assert!(frame.contains(&format!(
+        ",p={},x=0,y=0,w={},h=9,X=0,Y=9,z=0",
+        e.rows + 1,
+        l.view.width * 9
+    )));
+    // This position is on the last fragment of the next logical line.
+    // That logical row has the same index as the physical horizontal bar.
+    e.update(press(
+        (l.left + 2) * 9 + 3,
+        (l.terminal_top - 1) * 18 - 3,
+        Button::Left,
+    ));
+    assert_eq!(e.doc().cursor, Pos::new(l.view.height, 2));
+    assert_eq!(e.doc().scroll_px, 0);
+    assert_eq!(e.doc().top.line, 1);
+}
+
+#[test]
+fn text_context_menu_stays_under_the_pointer_after_zoom() {
+    let mut e = zoomed_editor(&"one more row\n".repeat(50));
+    e.resize(48, 120);
+    e.caps.receive("[?1016;1$y");
+    let (col, row) = (e.layout().left + 8, e.layout().top + 8);
+    let click = press(col * 9 + 1, row * 18 + 1, Button::Right);
+    e.update(click.clone());
+    assert_eq!(e.doc().cursor, Pos::new(4, 4));
+    e.update(click);
+    let rect = e.menu.as_ref().unwrap().rect(e.rows, e.cols).0;
+    assert_eq!((rect.x, rect.y), (col, row));
+}

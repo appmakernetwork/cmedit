@@ -7,12 +7,7 @@ pub mod location;
 pub mod naming;
 pub mod preview;
 pub mod search;
-use crate::{
-    dialog::Rect,
-    editor::Layout,
-    formats::image::{Image, Mode},
-    width,
-};
+use crate::{dialog::Rect, editor::Layout, formats::image::Image, icons::Icon, width};
 use std::{
     cmp::Ordering,
     collections::{BTreeSet, VecDeque},
@@ -119,6 +114,7 @@ pub struct Entry {
     pub path: PathBuf,
     pub name: String,
     pub kind: Kind,
+    pub icon: Icon,
     pub bytes: u64,
     pub mtime: u64,
     pub local: [i32; 5],
@@ -136,6 +132,7 @@ impl Entry {
                 .to_string_lossy()
                 .into_owned(),
             kind: Kind::of(&path, dir),
+            icon: Icon::for_path(&path, dir),
             path,
             bytes,
             mtime,
@@ -160,6 +157,7 @@ pub struct Grid {
     pub iw: usize,
     pub ih: usize,
     pub details: bool,
+    bottom: usize,
 }
 impl Grid {
     pub fn new(l: Layout, cell: (usize, usize), zoom: usize, details: bool) -> Self {
@@ -189,6 +187,7 @@ impl Grid {
             iw,
             ih,
             details,
+            bottom: l.top + l.view.height,
         }
     }
     pub fn rect(self, top: usize, i: usize) -> Option<Rect> {
@@ -200,8 +199,16 @@ impl Grid {
             h: self.h,
         })
     }
+    pub(crate) fn label_y(self, tile: Rect) -> usize {
+        (tile.y + tile.h.saturating_sub(2)).min(self.bottom.saturating_sub(1))
+    }
     pub fn icon(self, r: Rect) -> Option<Rect> {
-        if self.iw + 2 > r.w {
+        if self.iw + usize::from(self.details) > r.w {
+            return None;
+        }
+        // A one-row viewport can be shorter than the selected zoom.
+        // Retain at least the name/rename row below a graphical icon.
+        if !self.details && r.y + 1 + self.ih > self.label_y(r) {
             return None;
         }
         let x = r.x + if self.details { 1 } else { (r.w - self.iw) / 2 };
@@ -276,7 +283,7 @@ impl Folder {
             top: 0,
             marks: BTreeSet::new(),
             hidden: false,
-            zoom: 1,
+            zoom: 2,
             details: false,
             typeahead: String::new(),
             typed_generation: 0,
@@ -409,6 +416,7 @@ impl Folder {
         if let Some(parent) = self.dir.parent() {
             let mut entry = Entry::new(parent.into(), true, 0, 0);
             entry.kind = Kind::Parent;
+            entry.icon = Icon::FolderUp;
             entry.name = "..".into();
             entries.push(entry)
         }
@@ -632,69 +640,4 @@ pub fn natural(a: &str, b: &str) -> Ordering {
         }
     }
     x.len().cmp(&y.len()).then_with(|| a.cmp(b))
-}
-
-// Draw small original pictograms at a fixed device size, independent of
-// the physical pixel grid and its aspect ratio.
-pub(crate) fn icon(kind: Kind) -> Image {
-    let mut img = Image {
-        pixels: vec![[0; 4]; 4096],
-        width: 64,
-        height: 64,
-        kind: "Icon",
-        mode: Mode::Auto,
-        x: 0,
-        y: 0,
-        zoom: 0,
-    };
-    let accent = match kind {
-        Kind::Pdf => [213, 67, 79, 255],
-        Kind::Image => [28, 155, 108, 255],
-        Kind::Code => [111, 86, 217, 255],
-        Kind::Audio | Kind::Video => [199, 85, 180, 255],
-        Kind::Archive => [173, 103, 32, 255],
-        _ => [53, 125, 213, 255],
-    };
-    for y in 0i32..64 {
-        for x in 0i32..64 {
-            let p = &mut img.pixels[(y * 64 + x) as usize];
-            if kind == Kind::Directory || kind == Kind::Parent {
-                if (5..59).contains(&x)
-                    && ((17..52).contains(&y) || (10..17).contains(&y) && x < 17 + y)
-                {
-                    *p = [211, 141, 42, 255]
-                }
-                if (4..60).contains(&x) && (22..54).contains(&y) {
-                    *p = if y < 26 {
-                        [255, 224, 134, 255]
-                    } else {
-                        [255, 193, 75, 255]
-                    }
-                }
-                if kind == Kind::Parent
-                    && ((28..36).contains(&x) && (32..49).contains(&y)
-                        || (26..40).contains(&y) && (32 - x).abs() <= y - 26)
-                {
-                    *p = [116, 70, 14, 255]
-                }
-            } else if (12..52).contains(&x) && (5..59).contains(&y) && x - y < 33 {
-                *p = if x >= 38 && y < 19 {
-                    [160, 184, 205, 255]
-                } else {
-                    [232, 240, 250, 255]
-                };
-                if (18..46).contains(&x)
-                    && ((24..27).contains(&y)
-                        || (31..34).contains(&y)
-                        || (38..41).contains(&y) && x < 39)
-                {
-                    *p = accent
-                }
-                if (46..55).contains(&y) && (16..48).contains(&x) {
-                    *p = accent
-                }
-            }
-        }
-    }
-    img
 }

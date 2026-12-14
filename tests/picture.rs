@@ -453,3 +453,32 @@ fn larger_windows_keep_picture_editing_with_a_bounded_kitty_placement() {
         assert!(e.image_protocol().is_none(), "oversized screen");
     }
 }
+
+#[test]
+fn graphical_menus_and_save_cards_cover_the_tools_and_leave_the_picture_resident() {
+    let mut e = editor();
+    e.config.graphics = true;
+    for reply in ["_Gi=31;OK", "[6;22;10t", "[?1016;2$y"] {
+        e.update(Key::Reply(reply.into()));
+    }
+    let mut r = Renderer::default();
+    e.update(Key::Char('e'));
+    let start = r.frame(&e);
+    assert!(start.contains("i=99998,p=1") && start.contains("z=10"));
+    e.update(Key::Reply("[?1016;1$y".into()));
+    e.update(Key::Alt('f'));
+    let menu = r.frame(&e);
+    assert!(menu.contains("i=239") && menu.contains("z=11\x1b\\"));
+    assert!(menu.contains("\x1b[?1016l\x1b[?1006h\x1b[?1016$p"));
+    assert!(!menu.contains("d=A") && !menu.contains("i=99998"));
+    e.update(Key::Reply("[?1016;2$y".into()));
+    e.update(Key::Esc);
+    let close = r.frame(&e);
+    assert!(close.contains("\x1b[?1016h"));
+    assert!(!close.contains("a=t,") && !close.contains("d=A"));
+    e.update(Key::CtrlShift('s'));
+    let card = r.frame(&e);
+    assert!(card.contains("z=12\x1b\\"));
+    assert!(card.contains("\x1b[?1016l\x1b[?1006h\x1b[?1016$p"));
+    assert!(!card.contains("d=A") && !card.contains("i=99998"));
+}

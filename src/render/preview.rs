@@ -146,12 +146,7 @@ pub(super) fn plan(e: &Editor) -> Option<Placement> {
     if e.panel.visible
         || e.terminal.activity.is_some()
         || e.loading.is_some()
-        || !e.caps.windowed()
-            && (e.menu.as_ref().is_some_and(|m| m.open)
-                || e.dialog.is_some()
-                || e.settings.is_some()
-                || e.picker.is_some()
-                || e.explorer.modal.is_some())
+        || !e.graphical_ui() && (e.menu.as_ref().is_some_and(|m| m.open) || e.has_modal())
     {
         return None;
     }

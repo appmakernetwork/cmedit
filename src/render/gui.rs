@@ -7,7 +7,7 @@ use super::{
     pages,
     strips::{self, Role, Strips},
     theme::Theme,
-    tiles::{Tile, Tiles},
+    tiles::Tile,
 };
 use crate::{
     dialog::Rect,
@@ -88,7 +88,11 @@ impl Layer {
         let (Content::Row(k, a), Content::Row(l, b)) = (&self.key, &other.key) else {
             return None;
         };
-        if a.len() != b.len()
+        // A changed kerned run can move every glyph following the edit.
+        // Only narrow a dirty rectangle for fixed-cell content.
+        if !k.role.mono()
+            || a.iter().chain(b.iter()).any(|c| c.icon.is_some())
+            || a.len() != b.len()
             || (strips::Key {
                 caret: l.caret,
                 ..*k
@@ -177,15 +181,14 @@ impl Frame<'_> {
         });
     }
     fn row(&mut self, s: &Screen, y: usize, x: usize, key: strips::Key, dest: Rect, crop: usize) {
-        if dest.w == 0 || dest.h == 0 || y >= s.rows || x >= s.cols {
+        if dest.w == 0 || dest.h == 0 || x >= s.cols {
             return;
         }
         let n = (dest.w / key.w).min(s.cols - x);
         if n == 0 {
             return;
         }
-        let start = y * s.cols + x;
-        let cells = &s.cells[start..start + n];
+        let cells = &s.pixel_row(y)[x..x + n];
         let content = Content::Row(key, cells.into());
         let img = self
             .cached(&content)
@@ -203,9 +206,12 @@ impl Frame<'_> {
     fn cells(&mut self, e: &Editor, s: &Screen, modal: bool) {
         let (cw, ch) = CELL;
         let layout = e.layout();
-        let metrics = e
-            .strip_metrics()
-            .filter(|_| e.loading.is_none() && super::prose::visible(e).is_none());
+        let metrics = e.strip_metrics().filter(|&(_, _, tw, th)| {
+            e.loading.is_none()
+                && e.prose_view().is_none()
+                && (tw != cw || th != ch || e.doc().scroll_px != 0)
+                && layout.left + layout.view.width <= s.cols
+        });
         let bottom = layout.terminal_top.saturating_sub(usize::from(layout.hbar));
         let caret = |row: usize, x: usize, len: usize| {
             s.cursor
@@ -213,8 +219,10 @@ impl Frame<'_> {
                 .map(|(_, c)| (c - x, s.overwrite))
         };
         for y in 0..s.rows {
-            let role = if y == 0 || y + 2 >= s.rows {
-                Role::Bar
+            let role = if y == 0 && e.cols >= 8 && e.rows >= 4 {
+                Role::Title
+            } else if y + 2 >= s.rows {
+                Role::Footer
             } else {
                 Role::Text
             };
@@ -225,67 +233,81 @@ impl Frame<'_> {
                 h: ch,
                 caret: caret(y, 0, s.cols),
             };
-            if let Some((_, _, tw, th)) = metrics
-                && (tw != cw || th != ch || e.doc().scroll_px != 0)
-                && y >= layout.top
-                && y < bottom
-                && layout.left + layout.view.width <= s.cols
-            {
-                // Sidebar stays fixed, while the line numbers, text and
-                // vertical thumb follow the zoomed row geometry.
-                let left = layout.sidebar;
-                if left != 0 {
+            // Keep the proportional sidebar apart from the fixed grid;
+            // typing in the document must not re-rasterise its neighbours.
+            let left = if (layout.top..layout.terminal_top).contains(&y) {
+                layout.sidebar
+            } else {
+                0
+            };
+            if left != 0 {
+                self.row(
+                    s,
+                    y,
+                    0,
+                    strips::Key {
+                        role: Role::Bar,
+                        caret: caret(y, 0, left),
+                        ..key
+                    },
+                    rect(0, y * ch, left * cw, ch),
+                    0,
+                );
+            }
+            if metrics.is_some() && y >= layout.top && y < bottom {
+                if layout.vbar {
+                    let x = s.cols - 1;
                     self.row(
                         s,
                         y,
-                        0,
-                        strips::Key {
-                            caret: caret(y, 0, left),
-                            ..key
-                        },
-                        rect(0, y * ch, left * cw, ch),
+                        x,
+                        strips::Key { caret: None, ..key },
+                        rect(x * cw, y * ch, cw, ch),
                         0,
                     );
                 }
-                let j = y - layout.top;
-                if j >= layout.view.height {
-                    continue;
-                }
-                let scroll = e.doc().scroll_px.min(th - 1);
-                let at = layout.top * ch + (j * th).saturating_sub(scroll);
-                let crop = scroll.saturating_sub(j * th);
-                let visible = (th - crop).min((bottom * ch).saturating_sub(at));
+            } else {
+                let n = s.cols.saturating_sub(left);
+                self.row(
+                    s,
+                    y,
+                    left,
+                    strips::Key {
+                        caret: caret(y, left, n),
+                        ..key
+                    },
+                    rect(left * cw, y * ch, n * cw, ch),
+                    0,
+                );
+            }
+        }
+        if let Some((_, _, tw, th)) = metrics {
+            for (y, at, crop, visible) in strips::text_rows(e, s, layout, ch, th) {
                 for (x, n, width) in [
-                    (left, layout.gutter, cw),
+                    (layout.sidebar, layout.gutter, cw),
                     (layout.left, layout.view.width, tw),
-                    (s.cols - 1, usize::from(layout.vbar), cw),
                 ] {
                     self.row(
                         s,
                         y,
                         x,
                         strips::Key {
+                            role: Role::Text,
+                            theme: s.theme,
                             w: width,
                             h: th,
                             caret: caret(y, x, n),
-                            ..key
                         },
                         rect(x * cw, at, n * width, visible),
                         crop,
                     );
                 }
-            } else {
-                self.row(s, y, 0, key, rect(0, y * ch, s.cols * cw, ch), 0);
             }
         }
     }
     fn prose(&mut self, e: &Editor, theme: Theme) {
-        let Some(v) = super::prose::visible(e) else {
-            if !e.config.prose {
-                self.fonts.prose = Default::default();
-            }
-            return;
-        };
+        self.fonts.track_prose(e.config.prose);
+        let Some(v) = e.prose_view() else { return };
         for row in super::prose::plan(e, v, theme) {
             self.fonts.missing |= row.missing;
             let dest = rect(row.x, row.y, row.key.metrics.width, row.visible);
@@ -294,7 +316,7 @@ impl Frame<'_> {
                 let Content::Prose(k) = &key else {
                     unreachable!()
                 };
-                Arc::new(self.fonts.prose.raster(&e.faces, k))
+                Arc::new(self.fonts.painter.raster(&e.faces, k))
             });
             self.layers.push(Layer {
                 key,
@@ -304,7 +326,12 @@ impl Frame<'_> {
             });
         }
     }
-    fn graphics(&mut self, e: &Editor, brush: Option<&crate::picture::retouch::Live>) {
+    fn graphics(
+        &mut self,
+        e: &Editor,
+        brush: Option<&crate::picture::retouch::Live>,
+        tiles: Vec<Tile>,
+    ) {
         let layout = e.layout();
         let left = layout.left * CELL.0;
         let top = layout.top * CELL.1;
@@ -375,12 +402,17 @@ impl Frame<'_> {
                 offset: (0, 0),
             });
         }
-        if e.doc().folder.is_some() {
-            for tile in Tiles::default().plan(e).into_iter().filter(|t| t.visible) {
-                self.add(Content::Tile(tile), pixels(tile.rect), (0, 0), || {
-                    tile.native(e)
-                })
-            }
+        for tile in tiles.into_iter().filter(|t| t.visible) {
+            let key = Content::Tile(tile);
+            let img = self
+                .cached(&key)
+                .unwrap_or_else(|| tile.pixels(e, self.fonts));
+            self.layers.push(Layer {
+                key,
+                dest: pixels(tile.rect),
+                offset: (0, 0),
+                img,
+            });
         }
     }
     fn popups(&mut self, e: &Editor, base: &Screen) {
@@ -402,8 +434,20 @@ impl Frame<'_> {
                     .cursor
                     .filter(|&(cy, cx)| e.focused && cy == y && (start..x).contains(&cx))
                     .map(|(_, cx)| (cx - start, s.overwrite));
+                let role = if let Some(m) = &e.menu {
+                    let (rect, first) = m.rect(s.rows, s.cols);
+                    if y == 0 && m.bar.is_some() {
+                        Role::Title
+                    } else if m.open && rect.contains(start, y) {
+                        Role::dropdown(m, first + y - rect.y)
+                    } else {
+                        Role::Menu
+                    }
+                } else {
+                    Role::Menu
+                };
                 let key = strips::Key {
-                    role: Role::Menu,
+                    role,
                     theme: s.theme,
                     w: CELL.0,
                     h: CELL.1,
@@ -452,7 +496,7 @@ impl Surface {
             self.canvas = strips::empty(w, h);
             self.layers.clear();
         }
-        draw_base(e, &mut self.base, &mut self.highlight);
+        let tiles = draw_base(e, &mut self.base, &mut self.highlight);
         let popup = e.loading.is_none()
             && e.rows >= 4
             && e.cols >= 8
@@ -476,7 +520,7 @@ impl Surface {
                 doc.id,
                 doc.image.as_deref().zip(doc.picture.as_deref()),
             );
-            frame.graphics(e, self.brush.as_ref());
+            frame.graphics(e, self.brush.as_ref(), tiles);
         }
         if popup {
             frame.popups(e, &self.base);

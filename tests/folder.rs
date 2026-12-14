@@ -456,3 +456,69 @@ fn kitty_folder_repopulates_after_erase_and_keeps_shared_icons_on_selection() {
         "selection only changes cells"
     );
 }
+
+#[test]
+fn kitty_label_reuse_tracks_listing_cell_size_and_visibility() {
+    use cmedit_rs::{
+        input::{Mods, Nav},
+        render::Renderer,
+    };
+    let mut e = Editor::new(36, 115, Config::default());
+    e.caps.receive("_Gi=31;OK");
+    e.caps.receive("[6;19;10t");
+    let files = |base: &str| {
+        Vec::from(
+            ["alpha", "beta", "gamma"].map(|s| Entry::new(PathBuf::from(base).join(s), true, 0, 0)),
+        )
+    };
+    e.folder_ready("/work".into(), files("/work"), Visit::Open);
+    let mut r = Renderer::default();
+    let first = r.frame(&e);
+    assert_eq!(first.matches("Ga=t,f=32,q=2,i=300").count(), 2);
+    assert_eq!(first.matches("Ga=t,f=32,q=2,i=310").count(), 4);
+    for (i, nav) in [Nav::Right, Nav::Left, Nav::Right, Nav::Left]
+        .into_iter()
+        .enumerate()
+    {
+        e.update(Key::Nav(nav, Mods::default()));
+        let f = r.frame(&e);
+        assert_eq!(f.matches("Ga=t,").count(), if i == 0 { 2 } else { 0 });
+        assert_eq!(f.matches("Ga=p,").count(), 2);
+        assert!(!f.contains("Ga=d,d=I,"));
+    }
+    // Same 2x1 cells in Details at either physical cell size.
+    e.doc_mut().folder.as_mut().unwrap().details = true;
+    let details = r.frame(&e);
+    assert_eq!(details.matches("d=I,q=2,i=310").count(), 6);
+    assert!(details.contains("s=20,v=19"));
+    e.caps.receive("[6;21;11t");
+    let resized = r.frame(&e);
+    assert_eq!(resized.matches("s=22,v=21").count(), 2);
+    e.doc_mut().folder.as_mut().unwrap().details = false;
+    r.frame(&e);
+    let mut changed = files("/work");
+    changed[0] = Entry::new("/work/different".into(), true, 0, 0);
+    e.folder_ready("/work".into(), changed, Visit::Refresh);
+    let refresh = r.frame(&e);
+    assert_eq!(refresh.matches("Ga=t,f=32,q=2,i=310").count(), 4);
+    assert!(!refresh.contains("Ga=t,f=32,q=2,i=300"));
+}
+
+#[test]
+fn clipped_and_uncovered_folder_labels_keep_the_cell_fallback() {
+    use cmedit_rs::render::Renderer;
+    let mut e = Editor::new(24, 80, Config::default());
+    e.caps.receive("_Gi=31;OK");
+    e.caps.receive("[6;16;8t");
+    let file = Entry::new("/work/👑.txt".into(), false, 0, 0);
+    e.folder_ready("/work".into(), vec![file], Visit::Open);
+    let mut renderer = Renderer::default();
+    let frame = renderer.frame(&e);
+    assert!(frame.contains("👑.txt"));
+    assert_eq!(frame.matches("Ga=t,f=32,q=2,i=310").count(), 1);
+    e.resize(8, 32);
+    assert_eq!(e.grid().unwrap().cols, 2);
+    let frame = renderer.frame(&e);
+    assert!(!frame.contains("Ga=p,"));
+    assert!(frame.contains('▲') && frame.contains("👑.txt"));
+}

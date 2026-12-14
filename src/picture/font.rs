@@ -7,11 +7,83 @@ use crate::vector::{
 };
 use std::{cell::RefCell, sync::Arc};
 type Edge = (Point, Point);
+#[derive(Clone, Copy)]
+pub(crate) enum Align {
+    Left,
+    Center,
+    Right,
+}
 pub(crate) struct Font {
     face: Arc<Face>,
     size: RefCell<Option<(u32, Option<Size>)>>,
 }
 impl Font {
+    pub(crate) fn fine(bold: bool) -> Self {
+        let id = font::text::style(false, bold, false);
+        Self::new(font::text::embedded(id).clone())
+    }
+    /// Fit and centre a single kerned run using the actual face metrics.
+    pub(crate) fn centered(
+        &self,
+        canvas: &mut Canvas<'_>,
+        rect: crate::dialog::Rect,
+        text: &str,
+        size: f32,
+        color: super::Pixel,
+    ) {
+        self.aligned(canvas, rect, text, size, color, Align::Center);
+    }
+    pub(crate) fn aligned(
+        &self,
+        canvas: &mut Canvas<'_>,
+        rect: crate::dialog::Rect,
+        text: &str,
+        size: f32,
+        color: super::Pixel,
+        align: Align,
+    ) {
+        self.positioned(rect, text, size, align, |at, c, size| {
+            self.glyph(canvas, at, c, size, false, color)
+        })
+    }
+    pub(crate) fn positioned(
+        &self,
+        rect: crate::dialog::Rect,
+        text: &str,
+        size: f32,
+        align: Align,
+        mut draw: impl FnMut(Point, char, f32),
+    ) {
+        if text.is_empty() || rect.w == 0 || rect.h == 0 {
+            return;
+        }
+        let mut prev = None;
+        let mut em = 0.;
+        for c in text.chars() {
+            let (kern, advance) = self.advance(prev, c, 1., true);
+            em += kern + advance;
+            prev = Some(c);
+        }
+        let size = size.min(rect.w as f32 / em.max(0.01));
+        let slack = (rect.w as f32 - em * size).max(0.);
+        let mut x = rect.x as f32
+            + match align {
+                Align::Left => 0.,
+                Align::Center => (slack * 0.5).round(),
+                Align::Right => slack.round(),
+            };
+        let m = &self.face.metrics;
+        let y = rect.y as f32 + ((rect.h as f32 + (m.ascent + m.descent) * size) * 0.5).round();
+        prev = None;
+        for c in text.chars() {
+            let (kern, advance) = self.advance(prev, c, size, true);
+            x += kern;
+            draw(Point::new(x, y), c, size);
+            x += advance;
+            prev = Some(c);
+        }
+    }
+
     pub fn face(mono: bool, sans: bool) -> Self {
         let family = if sans {
             "sans-serif"
@@ -73,6 +145,58 @@ impl Font {
             }
         }
     }
+    // The fixed grid is also used for editable fields and hotkeys. Place
+    // the baseline from the face, and account for hinted overhangs before
+    // rasterisation. Cropping a glyph mask first loses the outer strokes.
+    pub(crate) fn cell(&self, canvas: &mut Canvas<'_>, c: char, mono: bool) {
+        let (w, h) = (canvas.w as f32, canvas.h as f32);
+        let metrics = &self.face.metrics;
+        let asc = metrics.ascent.max(0.5);
+        let desc = (-metrics.descent).max(0.);
+        let advance = self.face.advance(self.id(c));
+        let size = if mono {
+            let step = self.face.advance(self.id('M')).max(0.1);
+            (h / (asc + desc).max(1.)).min(w / step).floor().max(1.)
+        } else {
+            (h * 0.8).round().min(2. * w).max(1.)
+        };
+        let base = ((h + (asc - desc) * size) * 0.5).round_ties_even();
+        let mut edges = Vec::new();
+        self.outline(
+            self.id(c),
+            Point::new(((w - advance * size) * 0.5).round_ties_even(), base),
+            size,
+            0.,
+            &mut edges,
+        );
+        if edges.is_empty() {
+            return;
+        }
+        let (mut left, mut top, mut right, mut bottom) = (w, h, 0f32, 0f32);
+        for &(a, b) in &edges {
+            left = left.min(a.x).min(b.x);
+            top = top.min(a.y).min(b.y);
+            right = right.max(a.x).max(b.x);
+            bottom = bottom.max(a.y).max(b.y);
+        }
+        let fit = |lo: f32, hi: f32, limit: f32| {
+            let scale = (limit / (hi - lo).max(0.01)).min(1.);
+            let offset = (-lo * scale).max(0.).min(limit - hi * scale);
+            (scale, offset)
+        };
+        if left < 0. || top < 0. || right > w || bottom > h {
+            let (sx, dx) = fit(left, right, w);
+            let (sy, dy) = fit(top, bottom, h);
+            for (a, b) in &mut edges {
+                for p in [a, b] {
+                    p.x = p.x * sx + dx;
+                    p.y = p.y * sy + dy;
+                }
+            }
+        }
+        Self::fill(canvas, &edges, [255; 4]);
+    }
+
     pub fn glyph(
         &self,
         canvas: &mut Canvas<'_>,
@@ -93,6 +217,10 @@ impl Font {
             if italic { 0.18 } else { 0. },
             &mut edges,
         );
+        Self::fill(canvas, &edges, color);
+    }
+
+    fn fill(canvas: &mut Canvas<'_>, edges: &[Edge], color: super::Pixel) {
         if edges.is_empty() {
             return;
         }
@@ -133,7 +261,7 @@ impl Font {
             for step in 0..4 {
                 let yy = y as f32 + (step as f32 + 0.5) * 0.25;
                 crossings.clear();
-                for &(a, b) in &edges {
+                for &(a, b) in edges {
                     if (a.y <= yy) != (b.y <= yy) {
                         crossings.push((
                             a.x + (yy - a.y) * (b.x - a.x) / (b.y - a.y),

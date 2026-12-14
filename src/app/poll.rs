@@ -174,7 +174,7 @@ impl Poll {
                 list(e, Target::Explorer, p, false)
             }
         }
-        let h = e.layout().view.height.saturating_sub(1);
+        let h = e.layout().body_height().saturating_sub(1);
         if let Some(t) = e.explorer.panel.as_mut() {
             t.scroll(h)
         }

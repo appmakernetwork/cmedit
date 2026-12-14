@@ -109,6 +109,20 @@ pub struct Layout {
     pub hbar: bool,
     pub vbar: bool,
 }
+impl Layout {
+    /// Physical tracks in terminal cells. The document viewport can contain
+    /// fewer columns and rows when the text is zoomed.
+    pub(crate) fn body_height(self) -> usize {
+        self.terminal_top
+            .saturating_sub(self.top + usize::from(self.hbar))
+            .max(1)
+    }
+    pub(crate) fn body_width(self) -> usize {
+        self.cols
+            .saturating_sub(self.left + usize::from(self.vbar))
+            .max(1)
+    }
+}
 
 pub struct Editor {
     pub docs: Vec<Document>,
@@ -803,8 +817,16 @@ impl Editor {
 }
 
 pub fn thumb(track: usize, total: usize, offset: usize) -> (usize, usize) {
-    let len = (track * track / total.max(1)).clamp(1, track.max(1));
-    let max = total.saturating_sub(track).max(1);
+    view_thumb(track, track, total, offset)
+}
+pub(crate) fn view_thumb(
+    track: usize,
+    shown: usize,
+    total: usize,
+    offset: usize,
+) -> (usize, usize) {
+    let len = (track * shown / total.max(1)).clamp(1, track.max(1));
+    let max = total.saturating_sub(shown).max(1);
     let pos = (offset.min(max) * track.saturating_sub(len) + max / 2) / max;
     (pos, len)
 }

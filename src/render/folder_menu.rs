@@ -113,7 +113,15 @@ impl Popup {
             };
             let bg = p.theme.rgb(Style::Focus).1;
             for (i, row) in self.cells.chunks_exact(r.w).enumerate() {
-                let band = fonts.raster(key, row);
+                let menu = e.menu.as_ref().unwrap();
+                let first = menu.rect(e.rows, e.cols).1;
+                let band = fonts.raster(
+                    strips::Key {
+                        role: Role::dropdown(menu, first + i),
+                        ..key
+                    },
+                    row,
+                );
                 let at = i * band.pixels.len();
                 let dst = &mut image.pixels[at..at + band.pixels.len()];
                 dst.copy_from_slice(&band.pixels);

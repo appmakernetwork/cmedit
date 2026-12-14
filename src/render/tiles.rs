@@ -1,33 +1,37 @@
 //! Per-tile image lifetime. Kitty can retain an upload across a menu
 //! occlusion. Sixel shares the cell surface and redraws damaged pictures.
-use super::transport::Transport;
+use super::{Style, glyphs::Label, strips::Strips, theme::Theme, transport::Transport};
 use crate::{
     caps::Protocol,
     dialog::Rect,
-    editor::Editor,
+    editor::{Editor, Layout},
     folder::{
-        Kind,
+        Entry, Folder,
         git::{Badge, State},
-        icon,
     },
     formats::image::Image,
+    icons::{self, Cache, Icon},
+    picture::{
+        self,
+        font::{Align, Font},
+        paint::Canvas,
+    },
+    vector::font::text::style,
 };
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    fmt::Write,
-};
+use std::{collections::BTreeMap, fmt::Write, sync::Arc};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct Tile {
     pub(super) rect: Rect,
     image: u32,
     slot: usize,
-    index: usize,
-    kind: Kind,
-    label: bool,
+    pub(super) index: usize,
+    icon: Icon,
+    pub(super) label: bool,
     badge: Option<Badge>,
-    theme: super::theme::Theme,
+    theme: Theme,
     key: (u64, u64),
+    cell: (usize, usize),
     protocol: Protocol,
     selected: bool,
     cut: bool,
@@ -38,120 +42,190 @@ pub(super) struct Tiles {
     last: Vec<Tile>,
     uploaded: BTreeMap<u32, UploadKey>,
 }
-#[derive(PartialEq, Eq)]
-struct UploadKey((u64, u64), usize, usize, super::theme::Theme);
-pub(super) fn label_rect(e: &Editor, rect: Rect) -> Option<Rect> {
-    let (_, cw, ch) = e.caps.pixels()?;
-    let l = e.layout();
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct UploadKey {
+    source: (u64, u64),
+    cell: (usize, usize),
+    size: (usize, usize),
+    theme: Theme,
+}
+
+fn label_size(ch: usize) -> f32 {
+    (ch as f32 * 0.8).round().clamp(8., 64.)
+}
+
+// Leave the complete name in the cell plane if Fine cannot set any part
+// of it. The same plan chooses the cell fallback and the pixel placement.
+fn label_rect(
+    e: &Editor,
+    folder: &Folder,
+    file: &Entry,
+    rect: Rect,
+    cell: (usize, usize),
+) -> Option<Rect> {
+    let (cw, ch) = cell;
     if !e.config.folder_font
         || rect.h < 3
         || rect.w < 4
         || cw > 48
         || ch > 64
         || rect.w * cw > 1024
-        || rect.y + rect.h > l.top + l.view.height
-        || rect.x + rect.w > l.cols
+        || rect.x + rect.w > e.cols
     {
         return None;
+    }
+    let face = e.faces.face(style(false, file.dir(), false));
+    let mut prev = None;
+    let mut width = 0.;
+    for c in file.name.chars() {
+        if c.is_control() {
+            return None;
+        }
+        let id = face.glyph(c)?;
+        width += face.advance(id) + prev.map_or(0., |p| face.kern(p, id));
+        prev = Some(id);
+    }
+    let mut two = width * label_size(ch) > ((rect.w - 1) * cw) as f32;
+    if file.search_hit
+        && let Some(parent) = file
+            .path
+            .parent()
+            .and_then(|p| p.strip_prefix(&folder.dir).ok())
+    {
+        if !parent
+            .to_string_lossy()
+            .chars()
+            .all(|c| !c.is_control() && face.glyph(c).is_some())
+        {
+            return None;
+        }
+        two |= !parent.as_os_str().is_empty();
     }
     Some(Rect {
         x: rect.x,
         y: rect.y + rect.h - 2,
-        w: rect.w - 1,
-        h: 2,
+        w: rect.w,
+        h: 1 + usize::from(two),
     })
 }
 impl Tile {
-    fn label_image(self, folder: &crate::folder::Folder, cw: usize, ch: usize) -> Image {
-        use super::Style;
-        use crate::picture::{Point, font::Font, paint::Canvas};
+    fn upload_key(self) -> UploadKey {
+        UploadKey {
+            source: self.key,
+            cell: self.cell,
+            size: (self.rect.w * self.cell.0, self.rect.h * self.cell.1),
+            theme: self.theme,
+        }
+    }
+    fn label_image(self, e: &Editor, folder: &Folder, strips: &mut Strips) -> Image {
+        let (cw, ch) = self.cell;
         let (w, h) = (self.rect.w * cw, self.rect.h * ch);
         let mut image = super::strips::empty(w, h);
-        let style = if self.selected {
-            Style::Focus
-        } else if matches!(self.kind, Kind::Directory | Kind::Parent) {
-            Style::Type
+        let file = &folder.entries[self.index];
+        let text = if self.selected {
+            if e.explorer.focused {
+                Style::Selected
+            } else {
+                Style::Focus
+            }
         } else {
             Style::Text
         };
-        let (fg, bg) = self.theme.rgb(style);
-        image.pixels.fill([bg[0], bg[1], bg[2], 255]);
-        let font = Font::face(false, false);
-        let size = (ch as f32 * 0.8).clamp(7., 36.);
-        let color = [fg[0], fg[1], fg[2], 255];
-        let mut canvas = Canvas::new(&mut image);
-        let lines = folder.entries[self.index].label_lines(
-            &folder.dir,
-            w.saturating_sub(4) as f32,
-            |prev, c| font.advance(prev, c, size, true),
-        );
-        for (j, text) in lines.iter().enumerate() {
-            let mut ink = vec![];
-            let mut advance = 0.;
-            let mut prev = None;
-            for c in text.chars() {
-                let (kern, width) = font.advance(prev, c, size, true);
-                ink.push((advance + kern, c));
-                advance += width + kern;
-                prev = Some(c);
-            }
-            let left = (w as f32 - advance) * 0.5;
-            for (x, c) in ink {
-                font.glyph(
-                    &mut canvas,
-                    Point::new(left + x, (j * ch) as f32 + ch as f32 * 0.78),
-                    c,
-                    size,
-                    false,
-                    color,
-                );
-            }
+        let (mut fg, bg) = self.theme.rgb(text);
+        // Transparent labels let the host terminal's own background and
+        // selection show through. Sixel must overwrite the previous name.
+        if self.protocol == Protocol::Sixel {
+            image.pixels.fill([bg[0], bg[1], bg[2], 255]);
         }
-        if self.cut {
-            for p in &mut image.pixels {
-                for c in 0..3 {
-                    p[c] = ((p[c] as u16 + bg[c] as u16) / 2) as u8;
+        if !e.caps.windowed() && !self.theme.paints_background() {
+            fg = if self.selected {
+                [255; 3]
+            } else if self.theme == Theme::Light {
+                [32; 3]
+            } else {
+                [216; 3]
+            };
+        }
+        let font = Font::fine(file.dir());
+        let mut bold = file.dir();
+        let size = label_size(ch);
+        let lines = file.label_lines(&folder.dir, (w - cw) as f32, |prev, c| {
+            font.advance(prev, c, size, true)
+        });
+        for (j, text) in lines.iter().enumerate().take(self.rect.h) {
+            if j != 0 && file.search_hit && !self.selected {
+                fg = self.theme.rgb(Style::Gutter).0;
+                bold = false;
+            }
+            let mut color = [fg[0], fg[1], fg[2], 255];
+            if self.cut {
+                for k in 0..3 {
+                    color[k] = ((fg[k] as u16 * 55 + bg[k] as u16 * 45) / 100) as u8;
                 }
             }
+            strips.painter.label(
+                &mut image,
+                Rect {
+                    x: 0,
+                    y: j * ch,
+                    w,
+                    h: ch,
+                },
+                text,
+                Label {
+                    size,
+                    bold,
+                    color,
+                    align: Align::Center,
+                },
+            );
         }
         image
     }
 
-    pub(super) fn native(self, e: &Editor) -> Image {
-        let folder = e.doc().folder.as_ref().unwrap();
+    pub(super) fn pixels(self, e: &Editor, strips: &mut Strips) -> Arc<Image> {
+        let f = e.doc().folder.as_ref().unwrap();
         if self.label {
-            return self.label_image(
-                folder,
-                crate::platform::gui::CELL.0,
-                crate::platform::gui::CELL.1,
-            );
+            return Arc::new(self.label_image(e, f, strips));
         }
-        let generated;
-        let img = if !folder.details
-            && let Some(img) = folder.entries[self.index].thumb.as_deref()
+        let cache = &mut strips.icons;
+        let (w, h) = (self.rect.w * self.cell.0, self.rect.h * self.cell.1);
+        let mut img = if !f.details
+            && let Some(thumb) = &f.entries[self.index].thumb
         {
-            img
+            thumbnail(thumb, w, h)
         } else {
-            generated = icon(self.kind);
-            &generated
+            cache.icon(self.icon, w, h)
         };
-        let (w, h) = crate::platform::gui::CELL;
-        let (w, h) = (w * self.rect.w, h * self.rect.h);
-        let mut dest = super::strips::empty(w, h);
-        for y in 0..h {
-            for x in 0..w {
-                let mut p = img.pixels[(y * img.height / h) * img.width + x * img.width / w];
-                if self.cut {
-                    p[3] /= 2;
-                }
-                dest.pixels[y * w + x] = p;
+        if let Some(b) = self.badge {
+            stamp(Arc::make_mut(&mut img), b, self.theme, cache);
+        }
+        if self.cut {
+            for p in &mut Arc::make_mut(&mut img).pixels {
+                p[3] /= 2;
             }
         }
-        if let Some(b) = self.badge {
-            stamp(&mut dest, b, self.theme)
-        }
-        dest
+        img
     }
+}
+
+// Preview workers already centre their pixels on a square. Do not stretch
+// it to the aspect of the terminal cells when the box is rectangular.
+fn thumbnail(src: &Arc<Image>, w: usize, h: usize) -> Arc<Image> {
+    if (src.width, src.height) == (w, h) {
+        return src.clone();
+    }
+    let side = w.min(h);
+    let img = picture::scale(src, side, side, &|| false).expect("bounded thumbnail");
+    if w == h {
+        return Arc::new(img);
+    }
+    let mut dest = super::strips::empty(w, h);
+    for (y, row) in img.pixels.chunks_exact(side).enumerate() {
+        let start = (y + (h - side) / 2) * w + (w - side) / 2;
+        dest.pixels[start..start + side].copy_from_slice(row);
+    }
+    Arc::new(dest)
 }
 fn overlaps(a: Rect, b: Rect) -> bool {
     a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
@@ -174,19 +248,18 @@ impl Tiles {
                     let covered = (a.label && b.label)
                         || a.badge.is_some()
                             && b.badge.is_some()
-                            && a.kind == b.kind
+                            && a.icon == b.icon
                             && a.index == b.index;
                     a.rect != b.rect
+                        || a.cell != b.cell
+                        || a.protocol != b.protocol
                         || a.visible != b.visible
                         || a.key != b.key
                         || a.image != b.image && !covered
                 }))
     }
-    pub fn plan(&self, e: &Editor) -> Vec<Tile> {
+    pub fn plan(e: &Editor, f: &Folder, l: Layout) -> Vec<Tile> {
         let mut v = vec![];
-        let Some(f) = e.doc().folder.as_ref() else {
-            return v;
-        };
         let Some((protocol, cw, ch)) = e.caps.pixels() else {
             return v;
         };
@@ -196,20 +269,22 @@ impl Tiles {
             || e.panel.visible
             || e.loading.is_some()
             || e.terminal.activity.is_some()
-            || e.explorer.modal.is_some()
-            || e.settings.is_some()
-            || e.picker.is_some()
+            || !e.graphical_ui()
+                && (e.explorer.modal.is_some() || e.settings.is_some() || e.picker.is_some())
         {
             return v;
         }
-        let l = e.layout();
         let g = f.grid(l, Some((cw, ch)));
         let menu = e
             .menu
             .as_ref()
-            .filter(|m| m.open && super::folder_menu::plan(e).is_none())
+            .filter(|m| !e.graphical_ui() && m.open && super::folder_menu::plan(e).is_none())
             .map(|m| m.rect(e.rows, e.cols).0);
-        let dialog = e.dialog.as_ref().map(|d| d.rect(e.rows, e.cols));
+        let dialog = e
+            .dialog
+            .as_ref()
+            .filter(|_| !e.graphical_ui())
+            .map(|d| d.rect(e.rows, e.cols));
         let start = g.cols * f.top;
         for i in start
             ..(start + g.cols * g.rows)
@@ -236,7 +311,7 @@ impl Tiles {
             let (image, key) = if !g.details && entry.thumb.is_some() {
                 (3_000_000_100 + i as u32, (e.doc().id, f.revision))
             } else {
-                (3_000_000_000 + entry.kind as u32, (0, 0))
+                (3_000_000_000 + entry.icon as u32, (0, 0))
             };
             let cut = ignored
                 || e.explorer.clip.as_ref().is_some_and(|(_, cut)| *cut)
@@ -255,7 +330,8 @@ impl Tiles {
                 image,
                 slot: i + 1,
                 index: i,
-                kind: entry.kind,
+                icon: entry.icon,
+                cell: (cw, ch),
                 key,
                 protocol,
                 // Kitty keeps the transparent icon above the selection
@@ -267,9 +343,16 @@ impl Tiles {
             };
             v.push(tile);
             if (f.naming.is_none() || i != f.selected)
-                && let Some(r) = label_rect(e, tile_rect)
+                && let Some(r) = label_rect(e, f, entry, tile_rect, (cw, ch))
+                && r.y + r.h <= l.top + l.view.height
             {
-                let id = 3_100_000_000 + i as u32 * 4 + u32::from(selected) + 2 * u32::from(cut);
+                // The low bit switches between the selected and unselected
+                // label. An inactive selection can have different ink.
+                let id = 3_100_000_000
+                    + i as u32 * 8
+                    + u32::from(selected)
+                    + 2 * u32::from(cut)
+                    + 4 * u32::from(selected && e.explorer.focused);
                 v.push(Tile {
                     label: true,
                     selected,
@@ -292,14 +375,29 @@ impl Tiles {
         e: &Editor,
         pictures: Vec<Tile>,
         full: bool,
+        strips: &mut Strips,
         tx: &mut Transport,
         out: &mut String,
     ) {
-        let needed: BTreeSet<_> = pictures
-            .iter()
-            .filter(|t| t.protocol == Protocol::Kitty)
-            .map(|t| t.image)
-            .collect();
+        let mut needed = BTreeMap::new();
+        // Keep only already uploaded alternates of labels still in view,
+        // never more than 4 MiB of extra terminal-side pixels. A change to
+        // the listing, cell geometry or theme invalidates both variants.
+        let mut room = 4 * 1024 * 1024;
+        if !full {
+            for t in pictures.iter().filter(|t| t.protocol == Protocol::Kitty) {
+                let key = t.upload_key();
+                needed.insert(t.image, key);
+                if t.label {
+                    let alt = (t.image ^ 1) & !4;
+                    let bytes = key.size.0 * key.size.1 * 4;
+                    if bytes <= room && self.uploaded.get(&alt) == Some(&key) {
+                        needed.insert(alt, key);
+                        room -= bytes;
+                    }
+                }
+            }
+        }
         for old in &self.last {
             if old.protocol == Protocol::Kitty && old.visible && !pictures.contains(old) {
                 let _ = write!(
@@ -309,57 +407,27 @@ impl Tiles {
                 );
             }
         }
-        self.uploaded.retain(|id, _| {
+        self.uploaded.retain(|id, old| {
             // A full-screen erase may have freed the image. Forget even
             // shared ids, then upload just once per visible variant below.
-            if !full && needed.contains(id) {
+            if needed.get(id) == Some(old) {
                 true
             } else {
                 let _ = write!(out, "\x1b_Ga=d,d=I,q=2,i={id}\x1b\\");
                 false
             }
         });
-        let (cw, ch) = e.caps.cell_size().unwrap_or((8, 16));
         for t in &pictures {
             if !t.visible || !full && self.last.contains(t) {
                 continue;
             }
-            let Some(f) = e.doc().folder.as_ref() else {
-                break;
-            };
+            let (cw, ch) = t.cell;
             let r = t.rect;
             let id = t.image;
-            let generated;
-            let img = if t.label {
-                generated = t.label_image(f, cw, ch);
-                &generated
-            } else if !f.details
-                && let Some(img) = f.entries[t.index].thumb.as_deref()
-            {
-                img
-            } else {
-                generated = icon(t.kind);
-                &generated
-            };
-            let mut decorated;
-            let img = if (t.cut || t.badge.is_some()) && !t.label {
-                decorated = img.clone();
-                if let Some(badge) = t.badge {
-                    stamp(&mut decorated, badge, t.theme)
-                }
-                if t.cut {
-                    for p in &mut decorated.pixels {
-                        p[3] /= 2
-                    }
-                }
-                &decorated
-            } else {
-                img
-            };
             out.push_str("\x1b7");
-            let key = UploadKey(t.key, img.width, img.height, t.theme);
+            let key = t.upload_key();
             if t.protocol == Protocol::Kitty && self.uploaded.get(&id) != Some(&key) {
-                tx.upload(out, id, img);
+                tx.upload(out, id, &t.pixels(e, strips));
                 self.uploaded.insert(id, key);
             }
             let _ = write!(out, "\x1b[{};{}H", r.y + 1, r.x + 1);
@@ -371,7 +439,9 @@ impl Tiles {
                         t.slot, r.w, r.h
                     );
                 }
-                Protocol::Sixel => super::graphics::Placement::tile(img, r, cw, ch, out),
+                Protocol::Sixel => {
+                    super::graphics::Placement::tile(&t.pixels(e, strips), r, cw, ch, out)
+                }
             }
             out.push_str("\x1b8")
         }
@@ -388,41 +458,39 @@ pub(super) fn badge_style(b: Badge) -> super::Style {
         State::Ignored => Style::Gutter,
     }
 }
-fn stamp(img: &mut Image, b: Badge, theme: super::theme::Theme) {
-    use crate::picture::{Point, font::Font, paint::Canvas};
+fn stamp(img: &mut Image, b: Badge, theme: Theme, cache: &mut Cache) {
     let n = img.width.min(img.height);
-    if n < 16 || b.state == State::Ignored {
+    if n < 12 || b.state == State::Ignored {
         return;
     }
-    let radius = (n / 5).clamp(7, 40);
-    let (x, y) = (img.width - radius - 1, img.height - radius - 1);
-    let (fg, bg) = theme.rgb(badge_style(b));
-    for row in y - radius..=y + radius {
-        for col in x - radius..=x + radius {
-            let d = (col.abs_diff(x)).pow(2) + (row.abs_diff(y)).pow(2);
-            if d <= radius * radius {
-                let color = if d > (radius - 2).pow(2) || b.inside && d < (radius / 3).pow(2) {
-                    bg
-                } else {
-                    fg
-                };
-                img.pixels[row * img.width + col] = [color[0], color[1], color[2], 255]
-            }
+    let mark = if b.inside {
+        icons::Badge::Inside
+    } else {
+        match b.state {
+            State::Untracked => icons::Badge::Untracked,
+            State::Staged => icons::Badge::Staged,
+            State::Modified => icons::Badge::Modified,
+            State::Conflict => icons::Badge::Conflict,
+            State::Ignored => return,
         }
-    }
-    if !b.inside {
-        let font = Font::face(false, false);
-        let size = radius as f32 * 1.45;
-        let c = b.letter();
-        let x = x as f32 - font.advance(None, c, size, false).1 * 0.5;
-        let point = Point::new(x, y as f32 + size * 0.36);
-        font.glyph(
-            &mut Canvas::new(img),
-            point,
-            c,
-            size,
-            false,
-            [bg[0], bg[1], bg[2], 255],
-        );
+    };
+    let d = (n * 3 / 10).max(12);
+    let (x, y) = (
+        img.width - d - img.width / 32,
+        img.height - d - img.height / 32,
+    );
+    let color = theme
+        .rgb(if b.state == State::Conflict {
+            Style::Error
+        } else {
+            badge_style(b)
+        })
+        .0;
+    let badge = cache.badge(mark, color, d);
+    for (j, row) in badge.pixels.chunks_exact(d).enumerate() {
+        let start = (y + j) * img.width + x;
+        for (dst, src) in img.pixels[start..start + d].iter_mut().zip(row) {
+            Canvas::over(dst, *src);
+        }
     }
 }

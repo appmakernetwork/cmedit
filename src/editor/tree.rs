@@ -89,7 +89,7 @@ impl Editor {
                     return Some(vec![]);
                 }
                 let l = self.layout();
-                if m.x < l.sidebar && (l.top..l.top + l.view.height).contains(&m.y) {
+                if m.x < l.sidebar && (l.top..l.top + l.body_height()).contains(&m.y) {
                     return Some(self.panel_mouse(*m));
                 }
                 if m.pressed && !m.drag {
@@ -155,7 +155,7 @@ impl Editor {
         let h = if modal {
             r.h.saturating_sub(4)
         } else {
-            self.layout().view.height.saturating_sub(1)
+            self.layout().body_height().saturating_sub(1)
         }
         .max(1);
         let tree = if modal {
@@ -266,7 +266,7 @@ impl Editor {
             return vec![];
         }
         let t = self.explorer.panel.as_mut().unwrap();
-        let h = l.view.height.saturating_sub(1).max(1);
+        let h = l.body_height().saturating_sub(1).max(1);
         if matches!(m.button, Button::WheelUp | Button::WheelDown) {
             t.step(if m.button == Button::WheelDown { 3 } else { -3 }, h);
             return vec![];

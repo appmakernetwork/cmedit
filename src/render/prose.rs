@@ -1,17 +1,16 @@
 //! Proportional text rows, independent of transport and of screen location.
 //! The full source is never retained by an uploaded row. A placement moves
 //! or crops the same pixels during a fractional scroll.
+use super::glyphs::{Painter, Slot};
 use super::{Screen, Style, strips::empty, theme::Theme};
 use crate::{
     buffer::Pos,
-    editor::{Editor, thumb},
+    editor::{Editor, view_thumb},
     formats::image::Image,
     lint::Severity,
-    picture::{Point, font::Font, paint::Canvas},
     prose::{Glyph, Kind, Metrics, SCALE, View, markdown::*},
     vector::font::text::TextFaces,
 };
-use std::collections::HashMap;
 
 type Color = [u8; 4];
 fn mix(a: Color, b: Color, n: u32) -> Color {
@@ -31,13 +30,6 @@ fn diagnostic(severity: Severity) -> Color {
         Severity::Info => [84, 150, 245, 255],
     }
 }
-pub(super) fn visible(e: &Editor) -> Option<View<'_>> {
-    if e.completion.is_some() {
-        return None;
-    }
-    e.prose_view()
-}
-
 pub(super) fn guides(e: &Editor, v: View<'_>, s: &mut Screen) {
     let l = e.layout();
     let height = l.terminal_top.saturating_sub(l.top + usize::from(l.hbar));
@@ -60,7 +52,7 @@ pub(super) fn guides(e: &Editor, v: View<'_>, s: &mut Screen) {
         let width = l.view.width;
         s.fill(y, l.left, l.cols.saturating_sub(l.left), '─', Style::Scroll);
         if total > width {
-            let (pos, len) = thumb(width, total, e.doc().left);
+            let (pos, len) = view_thumb(l.body_width(), width, total, e.doc().left);
             s.fill(y, l.left + pos, len, '━', Style::Scroll)
         }
     }
@@ -107,6 +99,7 @@ pub(super) fn plan(e: &Editor, v: View<'_>, theme: Theme) -> Vec<Strip> {
         && !e.terminal.focused
         && !e.explorer.focused
         && e.menu.is_none()
+        && e.completion.is_none()
         && e.dialog.is_none()
         && e.explorer.modal.is_none()
         && e.picker.is_none()
@@ -199,130 +192,6 @@ pub(super) fn plan(e: &Editor, v: View<'_>, theme: Theme) -> Vec<Strip> {
         })
     }
     result
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-struct Slot {
-    face: u8,
-    size: u8,
-    slant: bool,
-}
-struct Mask {
-    width: usize,
-    left: i32,
-    top: i32,
-    values: Box<[u8]>,
-}
-impl Mask {
-    fn render(f: &Font, slot: Slot, ch: char, phase: u8) -> Self {
-        let size = slot.size as usize;
-        let pad = size / 2 + 3;
-        let (w, h) = (size * 2 + 6, size * 2 + 6);
-        let baseline = size * 4 / 3 + 2;
-        let mut image = empty(w, h);
-        f.glyph(
-            &mut Canvas::new(&mut image),
-            Point::new(pad as f32 + phase as f32 * 0.25, baseline as f32),
-            ch,
-            size as f32,
-            slot.slant,
-            [255; 4],
-        );
-        let mut bounds = (w, h, 0, 0);
-        for (i, _) in image.pixels.iter().enumerate().filter(|(_, p)| p[3] != 0) {
-            let (x, y) = (i % w, i / w);
-            bounds = (
-                bounds.0.min(x),
-                bounds.1.min(y),
-                bounds.2.max(x + 1),
-                bounds.3.max(y + 1),
-            );
-        }
-        let (x, y, right, bottom) = bounds;
-        let width = right.saturating_sub(x).max(1);
-        let mut values = Vec::with_capacity(width * bottom.saturating_sub(y));
-        for row in y..bottom {
-            values.extend(
-                image.pixels[row * w + x..row * w + right]
-                    .iter()
-                    .map(|p| p[3]),
-            );
-        }
-        Self {
-            width,
-            left: x as i32 - pad as i32,
-            top: y as i32 - baseline as i32,
-            values: values.into(),
-        }
-    }
-    fn draw(&self, out: &mut Image, at: (i32, i32), color: Color, clip: (i32, i32)) {
-        let left = at.0 + self.left;
-        let x0 = (clip.0 - left).max(0) as usize;
-        let x1 = ((clip.1 - left).max(0) as usize).min(self.width);
-        if x0 >= x1 {
-            return;
-        }
-        for (row, alpha) in self.values.chunks_exact(self.width).enumerate() {
-            let y = at.1 + self.top + row as i32;
-            if y < 0 || y >= out.height as i32 {
-                continue;
-            }
-            let start = y as usize * out.width + (left + x0 as i32) as usize;
-            for (p, &a) in out.pixels[start..start + x1 - x0]
-                .iter_mut()
-                .zip(&alpha[x0..x1])
-            {
-                if a == 0 {
-                    continue;
-                }
-                if a == 255 {
-                    *p = color;
-                    continue;
-                }
-                for i in 0..3 {
-                    p[i] = ((u32::from(color[i]) * a as u32
-                        + u32::from(p[i]) * (255 - a as u32)
-                        + 127)
-                        / 255) as u8
-                }
-            }
-        }
-    }
-}
-struct Masks {
-    font: Font,
-    items: HashMap<(char, u8), Mask>,
-    bytes: usize,
-}
-#[derive(Default)]
-pub(super) struct Painter {
-    slots: HashMap<Slot, Masks>,
-    bytes: usize,
-}
-impl Painter {
-    fn get(&mut self, faces: &TextFaces, slot: Slot, c: char, phase: u8) -> &Mask {
-        if self.bytes >= 8 * 1024 * 1024
-            || self.slots.len() >= 16 && !self.slots.contains_key(&slot)
-        {
-            *self = Self::default();
-        }
-        let bucket = self.slots.entry(slot).or_insert_with(|| Masks {
-            font: Font::new(faces.face(slot.face).clone()),
-            items: HashMap::new(),
-            bytes: 0,
-        });
-        if bucket.items.len() >= 256 && !bucket.items.contains_key(&(c, phase)) {
-            self.bytes -= bucket.bytes;
-            bucket.bytes = 0;
-            bucket.items.clear();
-        }
-        bucket.items.entry((c, phase)).or_insert_with(|| {
-            let mask = Mask::render(&bucket.font, slot, c, phase);
-            bucket.bytes += mask.values.len();
-            self.bytes += mask.values.len();
-            mask
-        })
-    }
 }
 
 fn fill(out: &mut Image, x: i32, y: i32, w: i32, h: i32, color: Color) {

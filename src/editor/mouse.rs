@@ -1,4 +1,4 @@
-use super::{Editor, Effect, thumb};
+use super::{Editor, Effect, view_thumb};
 use crate::{
     buffer::Pos,
     document::Row,
@@ -16,10 +16,10 @@ pub(super) enum Drag {
     Horizontal(usize, usize),
 }
 
-fn track_target(track: usize, total: usize, rel: usize) -> usize {
-    let len = thumb(track, total, 0).1;
+fn track_target(track: usize, shown: usize, total: usize, rel: usize) -> usize {
+    let len = view_thumb(track, shown, total, 0).1;
     let available = track.saturating_sub(len).max(1);
-    let max = total.saturating_sub(track);
+    let max = total.saturating_sub(shown);
     (rel.min(available) * max + available / 2) / available
 }
 
@@ -84,12 +84,16 @@ impl Editor {
     pub(super) fn mouse(&mut self, m: Mouse) -> Vec<Effect> {
         let l = self.layout();
         let v = l.view;
+        let rows = self.text_row_count(l);
+        // Graphics maps document clicks to logical rows and columns.
+        // Context menus and the scrollbar stay at the actual pointer.
+        let (screen_x, screen_y) = self.terminal.pointer.unwrap_or((m.x, m.y));
         if (m.button == Button::None
             || m.pressed
                 && !m.drag
                 && (m.button == Button::Right || m.button == Button::Left && m.mods.ctrl))
             && (l.left..l.left + v.width).contains(&m.x)
-            && (l.top..l.top + v.height).contains(&m.y)
+            && (l.top..l.top + rows).contains(&m.y)
         {
             let d = self.doc();
             if d.image.is_none()
@@ -122,13 +126,22 @@ impl Editor {
             match self.drag {
                 Drag::Vertical(grab) => {
                     let total = self.doc().buffer.lines();
-                    let line = track_target(v.height, total, m.y.saturating_sub(l.top + grab));
+                    let line = track_target(
+                        l.body_height(),
+                        v.height,
+                        total,
+                        m.y.saturating_sub(l.top + grab),
+                    );
                     self.scroll_to(line);
                     return vec![];
                 }
                 Drag::Horizontal(grab, total) => {
-                    self.doc_mut().left =
-                        track_target(v.width, total, m.x.saturating_sub(l.left + grab));
+                    self.doc_mut().left = track_target(
+                        l.body_width(),
+                        v.width,
+                        total,
+                        m.x.saturating_sub(l.left + grab),
+                    );
                     return vec![];
                 }
                 Drag::None => return vec![],
@@ -168,9 +181,9 @@ impl Editor {
                 }
                 return vec![];
             }
-            if l.hbar && m.y == l.top + v.height && m.x >= l.left {
+            if l.hbar && screen_y + 1 == l.terminal_top && m.x >= l.left {
                 let total = self.widest_visible();
-                let (pos, len) = thumb(v.width, total, self.doc().left);
+                let (pos, len) = view_thumb(l.body_width(), v.width, total, self.doc().left);
                 let rel = m.x - l.left;
                 let grab = if (pos..pos + len).contains(&rel) {
                     rel - pos
@@ -178,12 +191,13 @@ impl Editor {
                     len / 2
                 };
                 self.drag = Drag::Horizontal(grab, total);
-                self.doc_mut().left = track_target(v.width, total, rel.saturating_sub(grab));
+                self.doc_mut().left =
+                    track_target(l.body_width(), v.width, total, rel.saturating_sub(grab));
                 return vec![];
             }
             if l.vbar && m.x + 1 == l.cols && self.doc().buffer.lines() > v.height {
                 let total = self.doc().buffer.lines();
-                let (pos, len) = thumb(v.height, total, self.doc().top.line);
+                let (pos, len) = view_thumb(l.body_height(), v.height, total, self.doc().top.line);
                 let rel = m.y.saturating_sub(l.top);
                 let grab = if (pos..pos + len).contains(&rel) {
                     rel - pos
@@ -191,11 +205,16 @@ impl Editor {
                     len / 2
                 };
                 self.drag = Drag::Vertical(grab);
-                self.scroll_to(track_target(v.height, total, rel.saturating_sub(grab)));
+                self.scroll_to(track_target(
+                    l.body_height(),
+                    v.height,
+                    total,
+                    rel.saturating_sub(grab),
+                ));
                 return vec![];
             }
         }
-        if !m.drag && !(l.top..l.top + v.height).contains(&m.y) {
+        if !m.drag && !(l.top..l.top + rows).contains(&m.y) {
             return vec![];
         }
         let prose = self.prose_point(m);
@@ -223,10 +242,10 @@ impl Editor {
         if m.drag && m.y < l.top {
             d.scroll(-1, v)
         }
-        if m.drag && m.y >= l.top + v.height {
+        if m.drag && m.y >= l.top + rows {
             d.scroll(1, v)
         }
-        let rel = m.y.saturating_sub(l.top).min(v.height - 1);
+        let rel = m.y.saturating_sub(l.top).min(rows - 1);
         let p = prose.unwrap_or_else(|| {
             let row = d.step_row(d.top, rel as isize, v);
             d.pos_in_row(row, m.x.saturating_sub(l.left).min(v.width - 1), v)
@@ -238,7 +257,7 @@ impl Editor {
             if d.selection().is_some_and(|(a, b)| p >= a && p < b)
                 || (p == d.cursor && d.selection().is_none())
             {
-                self.text_menu(m.x, m.y);
+                self.text_menu(screen_x, screen_y);
             } else {
                 d.move_to(p, false);
                 d.update_desired(v);
@@ -269,6 +288,10 @@ impl Editor {
             self.drag = Drag::Text(d.anchor.unwrap_or(p));
         }
         self.doc_mut().update_desired(v);
+        if rel >= v.height && !m.drag {
+            self.doc_mut().scroll_px = 0;
+            self.ensure_visible();
+        }
         self.status.clear();
         vec![]
     }

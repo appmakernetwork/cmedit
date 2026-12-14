@@ -16,6 +16,7 @@ pub mod file;
 pub mod file_ops;
 pub mod folder;
 pub mod formats;
+pub mod icons;
 pub mod input;
 pub mod jobs;
 pub mod link;

@@ -1,0 +1,456 @@
+//! Proportional UI labels inside the same cell boxes used by the mouse.
+use super::super::glyphs::Label;
+use super::{Cell, Image, Key, Strips, Style, empty};
+use crate::{
+    dialog::Rect,
+    picture::{
+        Pixel,
+        font::{Align, Font},
+        paint::{Canvas, rounded},
+    },
+};
+
+fn opaque([r, g, b]: [u8; 3]) -> Pixel {
+    [r, g, b, 255]
+}
+
+fn text(row: &[Cell]) -> String {
+    let mut value = String::with_capacity(row.len());
+    for cell in row {
+        if cell.ch != '\0' {
+            value.push(cell.ch);
+            if let Some(marks) = &cell.marks {
+                value.push_str(marks)
+            }
+        }
+    }
+    value
+}
+
+impl Strips {
+    fn fine(&mut self, bold: bool) -> &Font {
+        self.prepared
+            .entry(u8::from(bold))
+            .or_insert_with(|| Font::fine(bold))
+    }
+
+    // Group title cells into a single run. In particular 'W' in Window
+    // is much wider than one cell in CMeDit Fine.
+    pub(super) fn titles(&mut self, key: Key, row: &[Cell]) -> Image {
+        let (cw, ch) = (key.w, key.h);
+        let mut img = empty(cw * row.len(), ch);
+        let (fg, bg) = key.theme.rgb(Style::Menu);
+        img.pixels.fill(opaque(bg));
+        let size = (ch as f32 * 0.8).round().min(2. * cw as f32);
+        let mut col = 0;
+        while col < row.len() {
+            if row[col].ch == ' ' {
+                col += 1;
+                continue;
+            }
+            let start = col;
+            let selected = row[start].style == Style::Focus;
+            while col < row.len() && row[col].ch != ' ' {
+                col += 1;
+            }
+            let label = text(&row[start..col]);
+            let x = start.saturating_sub(1) * cw;
+            let w = ((col + 1) * cw).min(img.width) - x;
+            let rect = Rect {
+                x,
+                y: 1,
+                w,
+                h: ch.saturating_sub(2),
+            };
+            let ink = if selected {
+                let (fg, bg) = key.theme.rgb(Style::Focus);
+                rounded(&mut img, rect, ch / 5, opaque(bg));
+                fg
+            } else {
+                fg
+            };
+            self.fine(selected).centered(
+                &mut Canvas::new(&mut img),
+                rect,
+                &label,
+                size,
+                opaque(ink),
+            );
+        }
+        img
+    }
+
+    /// Shape labels as runs, keeping each key, hint and status target in
+    /// its original cell box. The cell renderer handles mixed fallback fonts.
+    pub(super) fn footer(&mut self, key: Key, row: &[Cell]) -> Option<Image> {
+        let status = row
+            .iter()
+            .any(|c| matches!(c.style, Style::Status | Style::Notice));
+        let face = self.fine(false);
+        if row
+            .iter()
+            .any(|c| c.marks.is_some() || c.ch != '\0' && c.ch != ' ' && face.id(c.ch) == 0)
+        {
+            return None;
+        }
+        let (cw, ch) = (key.w, key.h);
+        let mut img = empty(cw * row.len(), ch);
+        let (fg, bg) = key
+            .theme
+            .rgb(if status { Style::Status } else { Style::Text });
+        img.pixels.fill(opaque(bg));
+        if status {
+            img.pixels[..img.width].fill(opaque(key.theme.rgb(Style::Gutter).0));
+        }
+        let size = (ch as f32 * 0.8).round().min(cw as f32 * 2.);
+        let mut i = 0;
+        while i < row.len() {
+            if row[i].ch == ' ' {
+                i += 1;
+                continue;
+            }
+            let start = i;
+            let style = row[i].style;
+            while i < row.len() && row[i].style == style {
+                if row[i].ch == ' ' && row.get(i + 1).is_some_and(|c| c.ch == ' ') {
+                    break;
+                }
+                i += 1
+            }
+            let label = text(&row[start..i]);
+            let bold = style == Style::Key;
+            let mut area = Rect {
+                x: start * cw,
+                y: 0,
+                w: (i - start) * cw,
+                h: ch,
+            };
+            let color = if bold || style == Style::Notice {
+                key.theme.rgb(Style::Key).0
+            } else {
+                fg
+            };
+            if bold {
+                rounded(
+                    &mut img,
+                    Rect {
+                        y: 1,
+                        h: ch.saturating_sub(2),
+                        ..area
+                    },
+                    3,
+                    opaque(key.theme.rgb(Style::Selected).1),
+                );
+                area.x += 1;
+                area.w = area.w.saturating_sub(2);
+            }
+            self.painter.label(
+                &mut img,
+                area,
+                label.trim_end(),
+                Label {
+                    bold,
+                    size,
+                    color: opaque(color),
+                    align: if bold { Align::Center } else { Align::Left },
+                },
+            );
+        }
+        Some(img)
+    }
+
+    pub(super) fn dropdown(&mut self, key: Key, row: &[Cell], hint: usize) -> Image {
+        let (cw, ch) = (key.w, key.h);
+        let width = row.len() * cw;
+        let mut img = empty(width, ch);
+        let (fg, bg) = key.theme.rgb(Style::Panel);
+        img.pixels.fill(opaque(bg));
+        let edge = opaque(key.theme.rgb(Style::Gutter).0);
+        let first = row[0].ch == '┌';
+        let last = row[0].ch == '└';
+        let start = if first { ch / 2 } else { 0 };
+        let end = if last { ch / 2 + 1 } else { ch };
+        let outer = (cw / 3).min(width / 2);
+        for y in start..end {
+            let line = &mut img.pixels[y * width..(y + 1) * width];
+            line[outer] = edge;
+            line[width - 1 - outer] = edge;
+            if (first || last) && y == ch / 2 {
+                line[outer..width - outer].fill(edge);
+            }
+        }
+        let size = (ch as f32 * 0.8).round().min(2. * cw as f32);
+        if first || last {
+            let marker = row[row.len() - 3].ch;
+            if matches!(marker, '▲' | '▼') {
+                let b = Rect {
+                    x: width - 4 * cw,
+                    y: 0,
+                    w: 3 * cw,
+                    h: ch,
+                };
+                rounded(&mut img, b, 0, opaque(bg));
+                self.fine(false).centered(
+                    &mut Canvas::new(&mut img),
+                    b,
+                    &marker.to_string(),
+                    size,
+                    edge,
+                );
+            }
+            return img;
+        }
+        let selected = row[1].style == Style::Focus;
+        let (ink, hint_ink) = if selected {
+            let (fg, bg) = key.theme.rgb(Style::Focus);
+            rounded(
+                &mut img,
+                Rect {
+                    x: cw,
+                    y: 1,
+                    w: width - 2 * cw,
+                    h: ch.saturating_sub(2),
+                },
+                ch / 5,
+                opaque(bg),
+            );
+            (fg, fg)
+        } else {
+            (fg, key.theme.rgb(Style::Gutter).0)
+        };
+        let end = row.len() - 2;
+        let split = if hint + 4 < row.len() {
+            end - hint
+        } else {
+            end
+        };
+        let label = text(&row[2..split]);
+        let shortcut = text(&row[split..end]);
+        let margin = cw + cw / 2;
+        let col = split * cw;
+        let mut canvas = Canvas::new(&mut img);
+        self.fine(false).aligned(
+            &mut canvas,
+            Rect {
+                x: margin,
+                y: 0,
+                w: col.saturating_sub(margin),
+                h: ch,
+            },
+            label.trim_end(),
+            size,
+            opaque(ink),
+            Align::Left,
+        );
+        if !shortcut.is_empty() {
+            self.fine(false).aligned(
+                &mut canvas,
+                Rect {
+                    x: col,
+                    y: 0,
+                    w: width - margin - col,
+                    h: ch,
+                },
+                &shortcut,
+                size * 0.93,
+                opaque(hint_ink),
+                Align::Right,
+            );
+        }
+        img
+    }
+}
+
+// Box-drawing glyphs have side bearings and line spacing. Draw UI rules
+// to the edge of the cell, leaving actual document characters to the font.
+pub(super) fn rule(img: &mut Image, key: Key, col: usize, cell: &Cell, horizontal: bool) -> bool {
+    if !matches!(cell.style, Style::Border | Style::Scroll) {
+        return false;
+    }
+    let (w, h) = (key.w, key.h);
+    let (cx, cy) = (w / 2, h / 2);
+    let (fg, bg) = key.theme.rgb(cell.style);
+    let thick = if cell.ch == '█' { (w / 2).max(2) } else { 1 };
+    let v0 = (w - thick.min(w)) / 2;
+    let h0 = (h - thick.min(h)) / 2;
+    if !matches!(cell.ch, '│' | '─' | '┌' | '┐' | '└' | '┘' | '█' | '━') {
+        return false;
+    }
+    for y in 0..h {
+        let start = y * img.width + col * w;
+        let line = &mut img.pixels[start..start + w];
+        line.fill(opaque(bg));
+        let mut span = |a: usize, b: usize| line[a..b].fill(opaque(fg));
+        match cell.ch {
+            '█' if horizontal => {
+                if (h0..h0 + thick).contains(&y) {
+                    span(0, w)
+                }
+            }
+            '█' => span(v0, (v0 + thick).min(w)),
+            '│' => span(cx, cx + 1),
+            '─' if y == cy => span(0, w),
+            '━' if y.abs_diff(cy) <= 1 => span(0, w),
+            '┌' | '└' if y == cy => span(cx, w),
+            '┐' | '┘' if y == cy => span(0, cx + 1),
+            '┌' | '┐' if y > cy => span(cx, cx + 1),
+            '└' | '┘' if y < cy => span(cx, cx + 1),
+            _ => (),
+        }
+    }
+    true
+}
+
+impl Strips {
+    // A file name is one measured label. If it contains styled match
+    // positions, combining marks or fallback glyphs, preserve each cell.
+    pub(super) fn file_name(
+        &mut self,
+        img: &mut Image,
+        key: Key,
+        row: &[Cell],
+        start: usize,
+        dir: bool,
+    ) -> usize {
+        let end = row
+            .iter()
+            .enumerate()
+            .skip(start)
+            .find(|(_, c)| {
+                matches!(c.style, Style::Border | Style::Scroll) || c.ch == super::super::CLEAR
+            })
+            .map_or(row.len(), |(i, _)| i);
+        let cells = &row[start..end];
+        let Some(first) = cells.first() else {
+            return start;
+        };
+        let count = cells.iter().take_while(|c| c.style == first.style).count();
+        if count == 0
+            || cells[count..].iter().any(|c| c.ch != ' ')
+            || cells[..count].iter().any(|c| c.marks.is_some())
+            || key.caret.is_some_and(|(x, _)| (start..end).contains(&x))
+        {
+            return start;
+        }
+        let name = text(&cells[..count]);
+        let name = name.trim_end();
+        let font = self.fine(dir);
+        if name.is_empty() || name.chars().any(|c| font.id(c) == 0) {
+            return start;
+        }
+        let (fg, bg) = key.theme.rgb(first.style);
+        let left = start * key.w;
+        let width = count * key.w;
+        for y in 0..key.h {
+            let i = y * img.width + left;
+            img.pixels[i..i + width].fill(opaque(bg));
+        }
+        let pad = (key.w / 4).min(width / 2);
+        let size = (key.h as f32 * 0.8).round().min(2. * key.w as f32);
+        let area = Rect {
+            x: left + pad,
+            y: 0,
+            w: width - 2 * pad,
+            h: key.h,
+        };
+        self.painter.label(
+            img,
+            area,
+            name,
+            Label {
+                size,
+                bold: dir,
+                color: opaque(fg),
+                align: Align::Left,
+            },
+        );
+        start + count
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::render::{Screen, strips::Role, theme::Theme};
+
+    #[test]
+    fn window_title_keeps_the_whole_w_in_its_hit_area() {
+        let mut screen = Screen::default();
+        screen.reset(1, 14);
+        screen.fill(0, 0, 14, ' ', Style::Menu);
+        screen.string(0, 4, "Window", Style::Menu);
+        screen.put(0, 4, 'W', Style::Hot);
+        let mut fonts = Strips::default();
+        for (w, h) in [(8, 16), (9, 20), (10, 22), (12, 24), (16, 32)] {
+            let key = Key {
+                role: Role::Title,
+                theme: Theme::Midnight,
+                w,
+                h,
+                caret: None,
+            };
+            let actual = fonts.raster(key, &screen.cells);
+            let (fg, bg) = key.theme.rgb(Style::Menu);
+            let mut expected = empty(actual.width, h);
+            expected.pixels.fill(opaque(bg));
+            // A Fine 'W' at the UI point size needs more than one cell.
+            let size = (h as f32 * 0.8).round();
+            let font = Font::fine(false);
+            assert!(font.advance(None, 'W', size, true).1 > w as f32);
+            // Centre the entire run on an unbounded side margin. The
+            // title renderer must keep exactly that ink, including edges.
+            font.centered(
+                &mut Canvas::new(&mut expected),
+                Rect {
+                    x: 0,
+                    y: 1,
+                    w: 14 * w,
+                    h: h - 2,
+                },
+                "Window",
+                size,
+                opaque(fg),
+            );
+            assert_eq!(actual.pixels, expected.pixels);
+            for line in actual.pixels.chunks_exact(actual.width) {
+                assert!(
+                    line[..3 * w]
+                        .iter()
+                        .chain(&line[11 * w..])
+                        .all(|&p| p == opaque(bg))
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn graphical_file_rows_and_rules_use_their_entire_cell_box() {
+        let mut s = Screen::default();
+        s.reset(1, 16);
+        s.string(0, 0, "▸  Wide", Style::Type);
+        s.file_icon(0, 1, crate::icons::Icon::Folder);
+        s.put(0, 15, '│', Style::Scroll);
+        let key = Key {
+            role: Role::Bar,
+            theme: Theme::Midnight,
+            w: 10,
+            h: 22,
+            caret: None,
+        };
+        let mut strips = Strips::default();
+        let image = strips.raster(key, &s.cells);
+        let (fg, _) = key.theme.rgb(Style::Scroll);
+        let mut amber = 0;
+        for line in image.pixels.chunks_exact(image.width) {
+            assert_eq!(line[155], opaque(fg));
+            amber += line[10..30]
+                .iter()
+                .filter(|p| p[0] > 200 && p[1] > 130 && p[2] < 115)
+                .count();
+        }
+        assert!(amber > 50);
+        // Painting over either cell of the icon must remove it.
+        s.put(0, 2, 'x', Style::Panel);
+        assert!(s.cells[1].icon.is_none());
+    }
+}

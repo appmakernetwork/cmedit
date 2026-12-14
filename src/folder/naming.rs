@@ -125,6 +125,7 @@ impl Naming {
     pub fn placeholder(&self) -> Entry {
         let mut entry = Entry::new(self.path.clone(), self.folder, 0, 0);
         entry.name = self.original.clone();
+        entry.icon = crate::icons::Icon::for_name(&entry.name, self.folder);
         entry.kind = super::Kind::of(Path::new(&self.original), self.folder);
         entry.attempted = true;
         entry
@@ -300,7 +301,7 @@ impl Folder {
         } else {
             Some(Rect {
                 x: tile.x,
-                y: tile.y + tile.h.saturating_sub(2),
+                y: g.label_y(tile),
                 w: tile.w,
                 h: 1,
             })

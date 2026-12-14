@@ -3,6 +3,26 @@ use super::{Point, Shape, Tool, font::Font};
 use crate::{dialog::Rect, formats::image::Image};
 type Pixel = [u8; 4];
 
+pub(crate) fn rounded(img: &mut Image, b: Rect, radius: usize, color: Pixel) {
+    let r = radius.min(b.w / 2).min(b.h / 2);
+    for y in 0..b.h {
+        let dy = r.saturating_sub(y.min(b.h - 1 - y));
+        for x in 0..b.w {
+            let dx = r.saturating_sub(x.min(b.w - 1 - x));
+            let p = &mut img.pixels[(b.y + y) * img.width + b.x + x];
+            if dx == 0 || dy == 0 {
+                *p = color;
+            } else {
+                let dist = (dx as f32 - 0.5).hypot(dy as f32 - 0.5);
+                let alpha = (r as f32 + 0.5 - dist).clamp(0., 1.);
+                let mut c = color;
+                c[3] = (alpha * 255.).round() as u8;
+                Canvas::over(p, c);
+            }
+        }
+    }
+}
+
 pub struct Canvas<'a> {
     pub w: usize,
     pub h: usize,
@@ -113,7 +133,7 @@ impl<'a> Canvas<'a> {
             }
         }
     }
-    fn line(&mut self, a: Point, b: Point, r: f32, color: Pixel) {
+    pub(super) fn line(&mut self, a: Point, b: Point, r: f32, color: Pixel) {
         // Keep thin diagonal lines proportional to length rather than area.
         let len = a.distance(b);
         let parts = (len / (r * 4.).max(24.)).ceil().clamp(1., 4096.) as usize;

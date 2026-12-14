@@ -29,12 +29,7 @@ pub(super) fn strip(e: &Editor) -> Option<&Sheet> {
         || e.loading.is_some()
         || e.terminal.activity.is_some()
         || e.panel.visible
-        || !e.caps.windowed()
-            && (e.menu.is_some()
-                || e.dialog.is_some()
-                || e.settings.is_some()
-                || e.picker.is_some()
-                || e.explorer.modal.is_some())
+        || !e.graphical_ui() && (e.menu.is_some() || e.has_modal())
     {
         return None;
     }

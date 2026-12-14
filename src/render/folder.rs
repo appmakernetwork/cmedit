@@ -7,7 +7,14 @@ use crate::{
     },
     width,
 };
-pub(super) fn draw(e: &Editor, l: Layout, s: &mut Screen, f: &Folder) {
+pub(super) fn draw(
+    e: &Editor,
+    l: Layout,
+    s: &mut Screen,
+    f: &Folder,
+    tiles: &[super::tiles::Tile],
+) {
+    let mut placed = tiles.iter().filter(|t| t.visible).peekable();
     let g = f.grid(l, e.caps.cell_size());
     let x = l.left;
     let w = l.view.width;
@@ -149,30 +156,74 @@ pub(super) fn draw(e: &Editor, l: Layout, s: &mut Screen, f: &Folder) {
         let last = l.top + l.view.height;
         if selected {
             for y in r.y..(r.y + r.h).min(last) {
-                s.fill(y, r.x, r.w.saturating_sub(1), ' ', style)
+                s.fill(y, r.x, r.w, ' ', style)
             }
         }
         if r.y >= last {
             continue;
         }
-        let icon = r.y + usize::from(!g.details);
-        if icon < last && (e.caps.pixels().is_none() || g.icon(r).is_none()) {
-            let mark = match file.kind {
-                Kind::Parent => '↑',
-                Kind::Directory => '▣',
-                Kind::Image => '◆',
-                Kind::Text => '▤',
-                _ => '◇',
-            };
-            s.put(icon, r.x + if g.details { 1 } else { r.w / 2 }, mark, style)
+        // A picture is allowed to replace the underlying cells only when
+        // this exact box will actually be visible. This also covers clipped
+        // rows, modal occlusion, unrenderable names and the tile budget.
+        let mut picture = false;
+        let mut label = false;
+        while let Some(t) = placed.next_if(|t| t.index == i) {
+            if t.label {
+                label = true;
+            } else {
+                picture = true;
+            }
+        }
+        if !picture {
+            let (glyph, rgb) = file.icon.cell();
+            let icon_row = r.y + usize::from(!g.details);
+            let [red, green, blue] =
+                if badge.is_some_and(|b| b.state == crate::folder::git::State::Ignored) {
+                    s.theme.rgb(Style::Gutter).0
+                } else {
+                    rgb
+                };
+            let color = u32::from_be_bytes([1, red, green, blue]);
+            if g.details {
+                if r.w > 1 {
+                    s.put(
+                        r.y,
+                        r.x + 1,
+                        glyph,
+                        if selected {
+                            style
+                        } else {
+                            Style::Terminal(crate::vt::Paint {
+                                fg: color,
+                                ..Default::default()
+                            })
+                        },
+                    );
+                }
+            } else if icon_row < g.label_y(r) {
+                let room = g.label_y(r) - icon_row;
+                let w = (g.iw * 2 / 3).max(1).min(r.w);
+                let h = (g.ih * 2 / 3).max(1).min(room);
+                let left = r.x + (r.w - w) / 2;
+                let top = icon_row + (g.ih.min(room) - h) / 2;
+                let paint = Style::Terminal(crate::vt::Paint {
+                    fg: 16,
+                    bg: color,
+                    flags: crate::vt::BOLD,
+                });
+                for row in top..top + h {
+                    s.fill(row, left, w, ' ', paint);
+                }
+                s.put(top + h / 2, left + w / 2, glyph, paint);
+            }
         }
         if let Some(badge) = badge.filter(|b| b.letter() != ' ')
-            && (g.details || e.caps.pixels().is_none() || g.icon(r).is_none())
+            && (g.details || !picture)
         {
             let (x, y) = if g.details {
                 (r.x + 3, r.y)
             } else {
-                (r.x, (r.y + r.h - 2).min(last - 1))
+                (r.x, g.label_y(r))
             };
             if x < r.x + r.w {
                 s.put(y, x, badge.letter(), super::tiles::badge_style(badge))
@@ -211,13 +262,10 @@ pub(super) fn draw(e: &Editor, l: Layout, s: &mut Screen, f: &Folder) {
                 };
                 s.clip(r.y, col.x, col.w.saturating_sub(1), &value, style)
             }
-        } else if super::tiles::label_rect(e, r).is_none()
-            || i >= f.top * g.cols + 128
-            || g.icon(r).is_none()
-        {
+        } else if !label && (f.naming.is_none() || i != f.selected) {
             let room = r.w.saturating_sub(1);
             for (j, name) in file.cell_labels(&f.dir, room).iter().enumerate() {
-                let y = (r.y + r.h - 2).min(last - 1) + j;
+                let y = g.label_y(r) + j;
                 if y < last && !name.is_empty() {
                     let x = r.x + (r.w.saturating_sub(width::cells(name))) / 2;
                     s.clip(y, x, room, name, style);

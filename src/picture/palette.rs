@@ -1,5 +1,6 @@
 //! Floating image tools. Cell geometry drives painting and mouse dispatch.
-use super::{Action, Image, Picture, Pixel, Point, Shape, Style, Tool, paint::Canvas};
+use super::{Action, Image, Picture, Pixel, Tool, font::Font, paint::Canvas};
+mod workshop;
 use crate::{dialog::Rect, formats::image::Mode};
 
 #[derive(Default, Debug, Clone, Copy, Eq, PartialEq)]
@@ -228,11 +229,16 @@ impl Picture {
             height: h,
             mode: Mode::Auto,
             kind: "Tools",
-            pixels: vec![[26, 32, 45, 255]; w * h],
+            pixels: vec![[0; 4]; w * h],
             zoom: 0,
             x: 0,
             y: 0,
         };
+        let unit = (ch / 8).max(1);
+        workshop::cards(&mut img, cw, unit);
+        let regular = Font::fine(false);
+        let bold = Font::fine(true);
+        let size = (ch as f32 * 0.8).round().clamp(8., 64.).min(2. * cw as f32);
         for cell in self.controls(r) {
             let a = cell.action;
             let (x0, y0) = ((cell.rect.x - r.x) * cw, (cell.rect.y - r.y) * ch);
@@ -254,17 +260,36 @@ impl Picture {
                 }
                 Align(n) => n == self.style.align,
                 Outline(n) => n == self.style.outline,
+                Slot(slot) => self.panel.card == Card::Color(slot),
+                Swatch(c) => {
+                    c == if self.panel.card == Card::Color(true) {
+                        self.secondary
+                    } else {
+                        self.style.color
+                    }
+                }
                 _ => false,
             };
+            let rect = Rect {
+                x: x0,
+                y: y0,
+                w: ww,
+                h: hh,
+            };
+            if workshop::button(&mut img, rect, a, active, unit) {
+                continue;
+            }
             let bg = match a {
-                Handle => [29, 61, 82, 255],
                 Slot(false) => self.style.color,
                 Slot(true) => self.secondary,
                 Swatch(c) => c,
-                Caption => [26, 32, 45, 255],
-                _ if active => [12, 112, 156, 255],
-                _ => [47, 57, 74, 255],
+                Handle | Caption | Palette | Fold => [14, 24, 42, 255],
+                _ if active => [33, 62, 99, 255],
+                _ => [25, 34, 54, 255],
             };
+            if workshop::control(&mut img, rect, a, active, bg, unit) {
+                continue;
+            }
             for j in 1..hh.saturating_sub(1) {
                 for i in 1..ww.saturating_sub(1) {
                     let x = i as f32 / ww as f32;
@@ -276,26 +301,18 @@ impl Picture {
                 }
             }
             if !cell.label.is_empty() {
-                let size = (ch as f32 * 0.77)
-                    .min((ww as f32 - 3.) / (cell.label.chars().count() as f32 * 0.58))
-                    .clamp(3., 24.);
-                let style = Style {
-                    color: [238, 245, 251, 255],
-                    size,
-                    align: 1,
-                    sans: true,
-                    ..Style::default()
+                let face = if y0 == 0 || a == Bold || a == Caption && x0 == 3 * cw {
+                    &bold
+                } else {
+                    &regular
                 };
-                let mut s = Shape::new(
-                    Tool::Text,
-                    style,
-                    Point::new(
-                        x0 as f32 + ww as f32 / 2.,
-                        y0 as f32 + (hh as f32 - size) * 0.5,
-                    ),
+                face.centered(
+                    &mut Canvas::new(&mut img),
+                    rect,
+                    &cell.label,
+                    size,
+                    [236, 242, 255, 255],
                 );
-                s.text = cell.label;
-                Canvas::new(&mut img).shape(&s, None);
             }
         }
         img

@@ -142,8 +142,9 @@ impl Editor {
             self.set_prose_position(p, true);
             return true;
         }
-        if m.y == bottom && layout.hbar && !m.drag {
-            m.y = layout.top + layout.view.height;
+        if m.y == bottom && layout.hbar && !m.drag
+            || m.drag && matches!(self.drag, Drag::Horizontal(..))
+        {
             return false;
         }
         if inside
