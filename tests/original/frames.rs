@@ -221,7 +221,7 @@ fn event(x: usize, y: usize, button: Button, ctrl: bool) -> Key {
         clicks: 1,
     })
 }
-fn pointer(e: &Editor) -> String {
+pub(crate) fn pointer(e: &Editor) -> String {
     let mut r = Renderer::default();
     r.frame(e);
     r.pointer.unwrap_or_else(|| "default".into())

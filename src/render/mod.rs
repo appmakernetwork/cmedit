@@ -12,6 +12,8 @@ pub(crate) mod highlight;
 mod image;
 mod pager;
 mod pages;
+#[cfg(test)]
+pub(crate) use pages::original_page_marks;
 mod preview;
 mod prose;
 mod screen;

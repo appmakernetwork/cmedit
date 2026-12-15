@@ -11,6 +11,19 @@ use crate::{
         view::{Grid, View, Zoom},
     },
 };
+impl Pages {
+    pub(crate) fn queue_regions(&mut self, pages: Vec<(usize, Rect)>, region: Rect) {
+        for (page, r) in pages {
+            if !region.intersects(r) {
+                continue;
+            }
+            if let Some(bounds) = self.source.size(page) {
+                let mapped = region.map(r.fit(bounds, "none")).intersection(bounds);
+                self.pending.push(Region { page, rect: mapped })
+            }
+        }
+    }
+}
 impl Document {
     pub fn pages(&self) -> Option<&Pages> {
         self.vector
@@ -507,15 +520,7 @@ impl Editor {
                         region.h = grid.ch as f32
                     }
                     region.w = region.w.max(1.);
-                    for (page, r) in pages {
-                        if !region.intersects(r) {
-                            continue;
-                        }
-                        if let Some(bounds) = p.source.size(page) {
-                            let mapped = region.map(r.fit(bounds, "none")).intersection(bounds);
-                            p.pending.push(Region { page, rect: mapped })
-                        }
-                    }
+                    p.queue_regions(pages, region);
                     self.finish_box(false)
                 } else {
                     let center = Point::new(area.x + area.w / 2., area.y + area.h / 2.);

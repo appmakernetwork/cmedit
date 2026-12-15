@@ -98,31 +98,42 @@ pub(super) fn marks(e: &Editor) -> Vec<(u32, Rect)> {
     }
     if let Some(r) = drag(e) {
         out.push((BOX, r));
-        out.push((EDGE, Rect { h: 2, ..r }));
-        out.push((
-            EDGE,
-            Rect {
-                y: r.y + r.h - 2,
-                h: 2,
-                ..r
-            },
-        ));
-        out.push((EDGE, Rect { w: 2, ..r }));
-        out.push((
-            EDGE,
-            Rect {
-                x: r.x + r.w - 2,
-                w: 2,
-                ..r
-            },
-        ));
+        out.extend(outline(r, 2).map(|edge| (EDGE, edge)));
     }
     out
 }
+fn outline(r: Rect, size: usize) -> [Rect; 4] {
+    [
+        Rect { h: size, ..r },
+        Rect {
+            y: r.y + r.h - size,
+            h: size,
+            ..r
+        },
+        Rect { w: size, ..r },
+        Rect {
+            x: r.x + r.w - size,
+            w: size,
+            ..r
+        },
+    ]
+}
 pub(super) fn burn(e: &Editor, img: &mut Image, left: usize, top: usize) {
+    tint(
+        img,
+        left,
+        top,
+        marks(e).into_iter().map(|(id, r)| (ink(id), r)),
+    );
+}
+fn tint(
+    img: &mut Image,
+    left: usize,
+    top: usize,
+    marks: impl IntoIterator<Item = ([u8; 4], Rect)>,
+) {
     let mut budget = img.pixels.len() * 4;
-    for (id, r) in marks(e) {
-        let c = ink(id);
+    for (c, r) in marks {
         let dx = r.x.saturating_sub(left);
         let dy = r.y.saturating_sub(top);
         let x1 = img.width.min((r.x + r.w).saturating_sub(left));
@@ -347,3 +358,7 @@ impl Overlay {
         self.last = plan;
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/original/page_marks.rs"]
+pub(crate) mod original_page_marks;

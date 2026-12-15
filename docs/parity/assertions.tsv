@@ -5204,101 +5204,101 @@ id	source	rust	assertion
 5203	test/PdfSelectSpec.hs	pdf_select	pdfselect: coordinates are finite
 5204	test/PdfSelectSpec.hs	pdf_select	pdfselect: a long line is cheap
 5205	test/PdfSelectSpec.hs	pdf_select	pdfselect: text does not depend on the order glyphs are given
-5206	test/PageStripSpec.hs	-	strip: the column is the view's width
-5207	test/PageStripSpec.hs	-	strip: a letter page at 800 px is 1035 tall
-5208	test/PageStripSpec.hs	-	strip: at the top, one page shows
-5209	test/PageStripSpec.hs	-	strip: scrolling 1000 px stays on page 1
-5210	test/PageStripSpec.hs	-	strip: ... and shows the next page below the gap
-5211	test/PageStripSpec.hs	-	strip: an anchor in the gap stays on its page
-5212	test/PageStripSpec.hs	-	strip: past the gap the anchor moves to the next page
-5213	test/PageStripSpec.hs	-	strip: scrolling up across a page break
-5214	test/PageStripSpec.hs	-	strip: the top clamps
-5215	test/PageStripSpec.hs	-	strip: the end is the last page's bottom on the view's
-5216	test/PageStripSpec.hs	-	strip: scrolling past the end clamps to it
-5217	test/PageStripSpec.hs	-	strip: a document shorter than the view does not scroll
-5218	test/PageStripSpec.hs	-	strip: the current page is the most visible one
-5219	test/PageStripSpec.hs	-	strip: the anchor as a fraction and back
-5220	test/PageStripSpec.hs	-	strip: a rectangle across a page break is two
-5221	test/PageStripSpec.hs	-	strip: a rectangle in the gap is none
-5222	test/PageStripSpec.hs	-	strip: points map to the page and back
-5223	test/PageStripSpec.hs	-	strip: zoomed, the column pans
-5224	test/PageStripSpec.hs	-	strip: zoomed out, the column is centred
-5225	test/PageStripSpec.hs	-	strip: a shorter pixel (half-block) takes more of them
-5226	test/PageStripSpec.hs	-	tiles: the bands on screen
-5227	test/PageStripSpec.hs	-	tiles: ... span the column
-5228	test/PageStripSpec.hs	-	tiles: the last band is short
-5229	test/PageStripSpec.hs	-	tiles: a cell picture's page is one band
-5230	test/PageStripSpec.hs	-	tiles: zoomed, a band is cut into fixed tiles across the view
-5231	test/PageStripSpec.hs	-	tiles: a pan keeps the tiles still in view
-5232	test/PageStripSpec.hs	-	compose: with a desk colour nothing is transparent
-5233	test/PageStripSpec.hs	-	compose: pieces are the two pages and the gap
-5234	test/PageStripSpec.hs	-	compose: a band is copied into place
-5235	test/PageStripSpec.hs	-	compose: the gap is transparent
-5236	test/PageStripSpec.hs	-	compose: a band still drawing is paper
-5237	test/PageStripSpec.hs	-	compose: a highlight fill tints the page
-5238	test/PageStripSpec.hs	-	outline: the edge is drawn, the inside is not
-5239	test/PageStripSpec.hs	-	outline: it crosses the gap too
-5240	test/PageStripSpec.hs	-	highlight image: transparent outside the rectangles
-5241	test/PageStripSpec.hs	-	model: pdf-fit = width opens the strip
-5242	test/PageStripSpec.hs	-	model: the single-picture machinery is off
-5243	test/PageStripSpec.hs	-	model: the first page is wanted
-5244	test/PageStripSpec.hs	-	model: no bands without a scene
-5245	test/PageStripSpec.hs	-	model: after the jobs every band on screen is drawn
-5246	test/PageStripSpec.hs	-	model: the status says fit width
-5247	test/PageStripSpec.hs	-	model: the scroll bar is up
-5248	test/PageStripSpec.hs	-	model: Down scrolls two rows (32 px)
-5249	test/PageStripSpec.hs	-	model: PgDn scrolls into the next pages
-5250	test/PageStripSpec.hs	-	model: a scroll keeps the bands still on screen
-5251	test/PageStripSpec.hs	-	model: ] goes to the next page's top
-5252	test/PageStripSpec.hs	-	model: End reaches the last page
-5253	test/PageStripSpec.hs	-	model: Ctrl+G's page jump lands in the strip
-5254	test/PageStripSpec.hs	-	model: the wheel scrolls three rows
-5255	test/PageStripSpec.hs	-	model: + zooms the column
-5256	test/PageStripSpec.hs	-	model: zooming drops the bands of the old scale
-5257	test/PageStripSpec.hs	-	model: zoomed past the view, Right pans
-5258	test/PageStripSpec.hs	-	model: 0 returns to the width
-5259	test/PageStripSpec.hs	-	model: W back to fit page keeps the page
-5260	test/PageStripSpec.hs	-	model: ... with its scene from the pool
-5261	test/PageStripSpec.hs	-	model: W again returns to the strip on that page
-5262	test/PageStripSpec.hs	-	model: dragging the scroll bar to the bottom reaches the end
-5263	test/PageStripSpec.hs	-	cells: the strip draws without pixels
-5264	test/PageStripSpec.hs	-	cells: its bands are whole pages
-5265	test/PageStripSpec.hs	-	cells: there is a gap row of background between pages
-5266	test/PageStripSpec.hs	-	select: S switches the drag to selecting
-5267	test/PageStripSpec.hs	-	select: ... and the status says so
-5268	test/PageStripSpec.hs	-	select: a drag shows its box
-5269	test/PageStripSpec.hs	-	select: ... and selects live
-5270	test/PageStripSpec.hs	-	select: ... drawing its rubber band
-5271	test/PageStripSpec.hs	-	select: release keeps the selection
-5272	test/PageStripSpec.hs	-	select: ... highlighted line by line
-5273	test/PageStripSpec.hs	-	select: Ctrl+C copies the text
-5274	test/PageStripSpec.hs	-	select: ... and says how much
-5275	test/PageStripSpec.hs	-	select: Esc drops the selection
-5276	test/PageStripSpec.hs	-	select: Ctrl+A takes the page's text
-5277	test/PageStripSpec.hs	-	zoom box: a drag in zoom mode zooms into it
-5278	test/PageStripSpec.hs	-	zoom box: a click goes back to the width
-5279	test/PageStripSpec.hs	-	select: in fit page a box selects the page's text
-5280	test/PageStripSpec.hs	-	zoom drag: the pixel overlay stays wanted mid-drag
-5281	test/PageStripSpec.hs	-	pointer: zoom drag is a crosshair in fit width
-5282	test/PageStripSpec.hs	-	pointer: the select tool is an I-beam
-5283	test/PageStripSpec.hs	-	pointer: ... and the same in fit page
-5284	test/PageStripSpec.hs	-	pointer: Ctrl over the fit-width column is a hand
-5285	test/PageStripSpec.hs	-	pointer: Ctrl over an unzoomed fitted page is not (nothing to pan)
-5286	test/PageStripSpec.hs	-	pan: Ctrl+press starts a pan
-5287	test/PageStripSpec.hs	-	pan: dragging up three rows scrolls down 48 px
-5288	test/PageStripSpec.hs	-	pan: no selection or zoom box was made
-5289	test/PageStripSpec.hs	-	pan: release ends it
-5290	test/PageStripSpec.hs	-	pan: middle-drag moves a zoomed page's crop
-5291	test/PageStripSpec.hs	-	pan: a motion with no button ends a pan whose release was missed
-5292	test/PageStripSpec.hs	-	zoom box: a tall box is widened to the view's shape (or to the page's width)
-5293	test/PageStripSpec.hs	-	zoom box: ... keeping the box inside it
-5294	test/PageStripSpec.hs	-	zoom box: ... and the picture
-5295	test/PageStripSpec.hs	-	pdf-fit = width parses
-5296	test/PageStripSpec.hs	-	pdf-drag = select parses
-5297	test/PageStripSpec.hs	-	pdf-fit rejects other values
-5298	test/PageStripSpec.hs	-	pdf-fit and pdf-drag default to page and zoom
-5299	test/PageStripSpec.hs	-	pdf-fit round-trips through the writer
-5300	test/PageStripSpec.hs	-	Settings rows 16 and 17 set the layout and the drag
+5206	test/PageStripSpec.hs	page_geometry	strip: the column is the view's width
+5207	test/PageStripSpec.hs	page_geometry	strip: a letter page at 800 px is 1035 tall
+5208	test/PageStripSpec.hs	page_geometry	strip: at the top, one page shows
+5209	test/PageStripSpec.hs	page_geometry	strip: scrolling 1000 px stays on page 1
+5210	test/PageStripSpec.hs	page_geometry	strip: ... and shows the next page below the gap
+5211	test/PageStripSpec.hs	page_geometry	strip: an anchor in the gap stays on its page
+5212	test/PageStripSpec.hs	page_geometry	strip: past the gap the anchor moves to the next page
+5213	test/PageStripSpec.hs	page_geometry	strip: scrolling up across a page break
+5214	test/PageStripSpec.hs	page_geometry	strip: the top clamps
+5215	test/PageStripSpec.hs	page_geometry	strip: the end is the last page's bottom on the view's
+5216	test/PageStripSpec.hs	page_geometry	strip: scrolling past the end clamps to it
+5217	test/PageStripSpec.hs	page_geometry	strip: a document shorter than the view does not scroll
+5218	test/PageStripSpec.hs	page_geometry	strip: the current page is the most visible one
+5219	test/PageStripSpec.hs	page_geometry	strip: the anchor as a fraction and back
+5220	test/PageStripSpec.hs	page_geometry	strip: a rectangle across a page break is two
+5221	test/PageStripSpec.hs	page_geometry	strip: a rectangle in the gap is none
+5222	test/PageStripSpec.hs	page_geometry	strip: points map to the page and back
+5223	test/PageStripSpec.hs	page_geometry	strip: zoomed, the column pans
+5224	test/PageStripSpec.hs	page_geometry	strip: zoomed out, the column is centred
+5225	test/PageStripSpec.hs	page_geometry	strip: a shorter pixel (half-block) takes more of them
+5226	test/PageStripSpec.hs	page_geometry	tiles: the bands on screen
+5227	test/PageStripSpec.hs	page_geometry	tiles: ... span the column
+5228	test/PageStripSpec.hs	page_geometry	tiles: the last band is short
+5229	test/PageStripSpec.hs	page_geometry	tiles: a cell picture's page is one band
+5230	test/PageStripSpec.hs	page_geometry	tiles: zoomed, a band is cut into fixed tiles across the view
+5231	test/PageStripSpec.hs	page_geometry	tiles: a pan keeps the tiles still in view
+5232	test/PageStripSpec.hs	page_geometry	compose: with a desk colour nothing is transparent
+5233	test/PageStripSpec.hs	page_geometry	compose: pieces are the two pages and the gap
+5234	test/PageStripSpec.hs	page_geometry	compose: a band is copied into place
+5235	test/PageStripSpec.hs	page_geometry	compose: the gap is transparent
+5236	test/PageStripSpec.hs	page_geometry	compose: a band still drawing is paper
+5237	test/PageStripSpec.hs	page_marks	compose: a highlight fill tints the page
+5238	test/PageStripSpec.hs	page_marks	outline: the edge is drawn, the inside is not
+5239	test/PageStripSpec.hs	page_marks	outline: it crosses the gap too
+5240	test/PageStripSpec.hs	page_marks	highlight image: transparent outside the rectangles
+5241	test/PageStripSpec.hs	page_strip	model: pdf-fit = width opens the strip
+5242	test/PageStripSpec.hs	page_strip	model: the single-picture machinery is off
+5243	test/PageStripSpec.hs	page_strip	model: the first page is wanted
+5244	test/PageStripSpec.hs	page_strip	model: no bands without a scene
+5245	test/PageStripSpec.hs	page_strip	model: after the jobs every band on screen is drawn
+5246	test/PageStripSpec.hs	page_strip	model: the status says fit width
+5247	test/PageStripSpec.hs	page_strip	model: the scroll bar is up
+5248	test/PageStripSpec.hs	page_strip	model: Down scrolls two rows (32 px)
+5249	test/PageStripSpec.hs	page_strip	model: PgDn scrolls into the next pages
+5250	test/PageStripSpec.hs	page_strip	model: a scroll keeps the bands still on screen
+5251	test/PageStripSpec.hs	page_strip	model: ] goes to the next page's top
+5252	test/PageStripSpec.hs	page_strip	model: End reaches the last page
+5253	test/PageStripSpec.hs	page_strip	model: Ctrl+G's page jump lands in the strip
+5254	test/PageStripSpec.hs	page_strip	model: the wheel scrolls three rows
+5255	test/PageStripSpec.hs	page_strip	model: + zooms the column
+5256	test/PageStripSpec.hs	page_strip	model: zooming drops the bands of the old scale
+5257	test/PageStripSpec.hs	page_strip	model: zoomed past the view, Right pans
+5258	test/PageStripSpec.hs	page_strip	model: 0 returns to the width
+5259	test/PageStripSpec.hs	page_strip	model: W back to fit page keeps the page
+5260	test/PageStripSpec.hs	page_strip	model: ... with its scene from the pool
+5261	test/PageStripSpec.hs	page_strip	model: W again returns to the strip on that page
+5262	test/PageStripSpec.hs	page_strip	model: dragging the scroll bar to the bottom reaches the end
+5263	test/PageStripSpec.hs	page_strip	cells: the strip draws without pixels
+5264	test/PageStripSpec.hs	page_strip	cells: its bands are whole pages
+5265	test/PageStripSpec.hs	page_strip	cells: there is a gap row of background between pages
+5266	test/PageStripSpec.hs	page_strip	select: S switches the drag to selecting
+5267	test/PageStripSpec.hs	page_strip	select: ... and the status says so
+5268	test/PageStripSpec.hs	page_strip	select: a drag shows its box
+5269	test/PageStripSpec.hs	page_strip	select: ... and selects live
+5270	test/PageStripSpec.hs	page_strip	select: ... drawing its rubber band
+5271	test/PageStripSpec.hs	page_strip	select: release keeps the selection
+5272	test/PageStripSpec.hs	page_strip	select: ... highlighted line by line
+5273	test/PageStripSpec.hs	page_strip	select: Ctrl+C copies the text
+5274	test/PageStripSpec.hs	page_strip	select: ... and says how much
+5275	test/PageStripSpec.hs	page_strip	select: Esc drops the selection
+5276	test/PageStripSpec.hs	page_strip	select: Ctrl+A takes the page's text
+5277	test/PageStripSpec.hs	page_strip	zoom box: a drag in zoom mode zooms into it
+5278	test/PageStripSpec.hs	page_strip	zoom box: a click goes back to the width
+5279	test/PageStripSpec.hs	page_strip	select: in fit page a box selects the page's text
+5280	test/PageStripSpec.hs	page_strip	zoom drag: the pixel overlay stays wanted mid-drag
+5281	test/PageStripSpec.hs	page_strip	pointer: zoom drag is a crosshair in fit width
+5282	test/PageStripSpec.hs	page_strip	pointer: the select tool is an I-beam
+5283	test/PageStripSpec.hs	page_strip	pointer: ... and the same in fit page
+5284	test/PageStripSpec.hs	page_strip	pointer: Ctrl over the fit-width column is a hand
+5285	test/PageStripSpec.hs	page_strip	pointer: Ctrl over an unzoomed fitted page is not (nothing to pan)
+5286	test/PageStripSpec.hs	page_strip	pan: Ctrl+press starts a pan
+5287	test/PageStripSpec.hs	page_strip	pan: dragging up three rows scrolls down 48 px
+5288	test/PageStripSpec.hs	page_strip	pan: no selection or zoom box was made
+5289	test/PageStripSpec.hs	page_strip	pan: release ends it
+5290	test/PageStripSpec.hs	page_strip	pan: middle-drag moves a zoomed page's crop
+5291	test/PageStripSpec.hs	page_strip	pan: a motion with no button ends a pan whose release was missed
+5292	test/PageStripSpec.hs	page_strip	zoom box: a tall box is widened to the view's shape (or to the page's width)
+5293	test/PageStripSpec.hs	page_strip	zoom box: ... keeping the box inside it
+5294	test/PageStripSpec.hs	page_strip	zoom box: ... and the picture
+5295	test/PageStripSpec.hs	page_strip	pdf-fit = width parses
+5296	test/PageStripSpec.hs	page_strip	pdf-drag = select parses
+5297	test/PageStripSpec.hs	page_strip	pdf-fit rejects other values
+5298	test/PageStripSpec.hs	page_strip	pdf-fit and pdf-drag default to page and zoom
+5299	test/PageStripSpec.hs	page_strip	pdf-fit round-trips through the writer
+5300	test/PageStripSpec.hs	page_strip	Settings rows 16 and 17 set the layout and the drag
 5301	test/PdfRenderSpec.hs	-	intervals: lookups equal the expanded map
 5302	test/PdfRenderSpec.hs	-	intervals: the covered count is the expanded map's size
 5303	test/PdfRenderSpec.hs	-	intervals: a wide range is one entry

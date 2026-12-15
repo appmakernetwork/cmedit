@@ -3,6 +3,8 @@
 //! from zero and use (document, revision, epoch) to identify a request.
 #[path = "pdf_neighbors.rs"]
 mod neighbors;
+#[path = "page_strip.rs"]
+mod strip;
 use super::{
     Driver, Editor, Product, Request,
     original_svg_view::{cells, crop, ink, late, parse_request, scene, target, view},
@@ -339,6 +341,7 @@ pub(crate) fn run(t: &mut Checks) {
     modes(t);
     navigation(t);
     neighbors::run(t);
+    strip::run(t);
     identity(t);
     actions(t);
     zoom(t);

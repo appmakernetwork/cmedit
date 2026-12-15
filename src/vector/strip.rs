@@ -47,7 +47,10 @@ impl Offset {
     pub fn normalized(self, p: &Pages, grid: Grid) -> (usize, Self) {
         self.normalized_from(p, grid, p.index)
     }
-    fn normalized_from(mut self, p: &Pages, grid: Grid, mut page: usize) -> (usize, Self) {
+    fn normalized_from(self, p: &Pages, grid: Grid, page: usize) -> (usize, Self) {
+        self.normalized_in(p, grid, page, (grid.h * grid.ch) as f32)
+    }
+    fn normalized_in(mut self, p: &Pages, grid: Grid, mut page: usize, view: f32) -> (usize, Self) {
         let width = self.width(grid);
         let step = |page| height(&*p.source, page, width) + grid.ch as f32;
         let mut y = (self.y * width).round();
@@ -62,7 +65,6 @@ impl Offset {
                 break;
             }
         }
-        let view = (grid.h * grid.ch) as f32;
         let mut extent = step(page) - grid.ch as f32;
         let mut end = page;
         while end < p.last() && extent < view + y && end - page < MAX_PAGES {
@@ -123,11 +125,13 @@ pub struct Plan {
 }
 impl Plan {
     pub fn visible(self, source: &dyn Source) -> Vec<(usize, Rect)> {
+        self.visible_in(source, (self.grid.h * self.grid.ch) as f32)
+    }
+    fn visible_in(self, source: &dyn Source, limit: f32) -> Vec<(usize, Rect)> {
         let mut pages = vec![];
         let width = self.offset.width(self.grid);
         let x = -(self.offset.x * width).round();
         let mut y = -(self.offset.y * width).round();
-        let limit = (self.grid.h * self.grid.ch) as f32;
         for page in (self.page..source.count()).take(MAX_PAGES) {
             let h = height(source, page, width);
             if y >= limit {
@@ -158,6 +162,8 @@ pub struct Band {
 pub struct Sheet {
     pub plan: Plan,
     pub bands: Vec<Band>,
+    #[cfg(test)]
+    pub(crate) rendered: Vec<(Key, usize, usize)>,
     pub cells: Image,
     /// Sixel or a large Kitty viewport that needs a scaled placement.
     pub composite: Option<Image>,
@@ -203,6 +209,8 @@ impl Job {
         }
         let mut surface = super::raster::blank(width, height, [47, 49, 54, 255]);
         let mut bands = vec![];
+        #[cfg(test)]
+        let mut rendered = vec![];
         let mut partial = false;
         let mut retained = 0;
         let screen = Rect::new(0., 0., width as f32, height as f32);
@@ -267,6 +275,8 @@ impl Job {
                         x: tx,
                         y: ty,
                     };
+                    #[cfg(test)]
+                    rendered.push((key, tw, th));
                     let (image, packed) =
                         if tiled && let Some(hit) = self.reuse.iter().find(|b| b.key == key) {
                             (hit.image.clone(), hit.packed.clone())
@@ -330,6 +340,8 @@ impl Job {
             sheet: Sheet {
                 plan,
                 bands,
+                #[cfg(test)]
+                rendered,
                 cells,
                 composite,
                 packed: Default::default(),
@@ -602,3 +614,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/original/page_geometry.rs"]
+pub(crate) mod original_page_geometry;
