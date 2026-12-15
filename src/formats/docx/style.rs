@@ -83,14 +83,23 @@ impl Theme {
         Some(c)
     }
     pub fn border(&self, e: &E<'_>) -> Border {
-        if matches!(e.val().as_ref(), "nil" | "none") {
-            return Border::default();
-        }
+        let style = match e.val().as_ref() {
+            "" | "nil" | "none" => return Border::default(),
+            "thick" => BorderStyle::Thick,
+            "double" => BorderStyle::Double,
+            "triple" => BorderStyle::Triple,
+            "dotted" => BorderStyle::Dotted,
+            "dashed" | "dashSmallGap" => BorderStyle::Dashed,
+            "dotDash" => BorderStyle::DotDash,
+            "dotDotDash" => BorderStyle::DotDotDash,
+            "wave" | "doubleWave" => BorderStyle::Wave,
+            _ => BorderStyle::Single,
+        };
         Border {
             color: self.color(e, "color").unwrap_or(BLACK),
-            width: (e.number("sz").unwrap_or(4.) / 8.).clamp(0.125, 24.),
-            space: e.number("space").unwrap_or(0.).clamp(0., 64.),
-            double: e.val() == "double",
+            width: (e.number("sz").unwrap_or(4.) / 8.).clamp(0.25, 6.),
+            space: e.number("space").unwrap_or(0.).clamp(0., 31.),
+            style,
         }
     }
     pub fn borders(&self, b: &mut Borders, n: &E<'_>) {

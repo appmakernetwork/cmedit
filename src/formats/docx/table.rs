@@ -99,23 +99,39 @@ fn columns(t: &Table, width: f32) -> Vec<f32> {
     }
     edges
 }
+// Grid columns, rather than cell indices, identify neighbours when a
+// row starts with gridBefore or contains horizontally merged cells.
+fn top_edge(t: &Table, row: usize, cell: &Cell) -> Border {
+    let top = cell.borders[0];
+    if row == 0 {
+        return top;
+    }
+    let above = &t.rows[row - 1].cells;
+    let index = above.partition_point(|c| c.col + c.span <= cell.col);
+    match above.get(index) {
+        Some(a) if a.col <= cell.col => top.stronger(a.borders[2]),
+        _ => top,
+    }
+}
 pub fn table(t: &Table, area: Area<'_>, fuel: &mut usize) -> Result<Vec<Line>> {
     let x = columns(t, area.width);
     let mut contents = vec![];
     let mut heights = vec![];
     let mut bytes = 0usize;
     let mut rules = vec![];
-    let mut last_rule = 0f32;
-    for row in &t.rows {
+    let last_rule = t
+        .rows
+        .last()
+        .into_iter()
+        .flat_map(|r| &r.cells)
+        .map(|c| c.borders[2].span())
+        .fold(0., f32::max);
+    for (i, row) in t.rows.iter().enumerate() {
         let above = row
             .cells
             .iter()
-            .map(|c| c.borders[0].span())
-            .fold(last_rule, f32::max);
-        last_rule = row
-            .cells
-            .iter()
-            .map(|c| c.borders[2].span())
+            .filter(|c| c.row_span > 0)
+            .map(|c| top_edge(t, i, c).span())
             .fold(0., f32::max);
         rules.push(above);
         let mut cells = vec![];
@@ -210,14 +226,34 @@ pub fn table(t: &Table, area: Area<'_>, fuel: &mut usize) -> Result<Vec<Line>> {
                     .filter(|item| !row.exact || item.m.5 < h)
                     .map(|item| item.at(local)),
             );
+            let [tl, tr, br, bl] = r.corners();
+            let [_, right, bottom_edge, mut left] = cell.borders;
+            if j > 0 {
+                left = left.stronger(row.cells[j - 1].borders[1])
+            }
+            lines::rule(&mut lines, tl, tr, top_edge(t, i, cell));
+            lines::rule(&mut lines, tl, bl, left);
+            if j + 1 == row.cells.len() {
+                lines::rule(&mut lines, tr, br, right);
+            }
+            let mut fragment_bottom = Border::default();
+            if i + cell.row_span == t.rows.len() {
+                lines::rule(&mut lines, bl, br, bottom_edge);
+            } else {
+                fragment_bottom = bottom_edge
+            }
+            if let Some(d) = &cell.diagonals {
+                lines::rule(&mut lines, tl, br, d[0]);
+                lines::rule(&mut lines, tr, bl, d[1]);
+            }
             slots.push(lines::Slot {
                 items: start..paint.len(),
                 cuts: cut..cuts.len(),
                 row_span: cell.row_span,
+                fragment_bottom: (tl.x, tr.x, fragment_bottom),
                 inset: top + shift,
                 height: top + shift + content.height + bottom,
             });
-            lines::frame(&mut lines, r, &cell.borders);
         }
         for slot in &mut slots {
             slot.items.start += ops.len();

@@ -49,6 +49,9 @@ pub struct Pen {
     pub dash: Arc<[f32]>,
     pub offset: f32,
     pub fixed: bool,
+    /// Widen subpixel strokes to one device pixel after measuring dashes
+    /// in user space. Unlike a non-scaling stroke this still grows on zoom.
+    pub adjust: bool,
 }
 impl Default for Pen {
     fn default() -> Self {
@@ -60,6 +63,7 @@ impl Default for Pen {
             dash: Default::default(),
             offset: 0.,
             fixed: false,
+            adjust: false,
         }
     }
 }

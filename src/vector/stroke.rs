@@ -130,10 +130,9 @@ impl Outline<'_> {
         closed: bool,
         pattern: &[f32],
         cycle: f32,
+        adjust: Option<Matrix>,
     ) -> Option<()> {
-        if points.len() < 2 {
-            return self.solid(points, closed);
-        }
+        let map = |p| adjust.map_or(p, |m| m.map(p));
         let mut index = 0;
         let mut remaining = pattern[0];
         let mut offset = self.pen.offset.rem_euclid(cycle);
@@ -144,7 +143,7 @@ impl Outline<'_> {
             remaining = pattern[index % pattern.len()]
         }
         remaining -= offset;
-        let mut drawn = vec![points[0]];
+        let mut drawn = vec![map(points[0])];
         for i in 1..points.len() + usize::from(closed) {
             let mut at = points[i - 1];
             let end = points[i % points.len()];
@@ -158,7 +157,7 @@ impl Outline<'_> {
                     at.lerp(end, n / dist)
                 };
                 if index % 2 == 0 && n > 0. {
-                    drawn.push(next)
+                    drawn.push(map(next))
                 }
                 dist -= n;
                 remaining -= n;
@@ -170,7 +169,7 @@ impl Outline<'_> {
                     index += 1;
                     remaining = pattern[index % pattern.len()];
                     drawn.clear();
-                    drawn.push(at);
+                    drawn.push(map(at));
                 }
             }
         }
@@ -187,8 +186,9 @@ pub(super) fn expand(
     mut emit: impl FnMut(Point, Point),
 ) -> Option<()> {
     let mut radius = p.width * 0.5;
-    let fixed = p.fixed || radius <= 0.;
-    if radius <= 0. {
+    let hair = radius <= 0. || (p.adjust && !p.fixed && p.width * m.det().abs() < m.max_scale());
+    let fixed = p.fixed || hair;
+    if hair {
         radius = 0.5
     }
     let size = if fixed {
@@ -209,14 +209,16 @@ pub(super) fn expand(
     let pattern = cycle > 0.0001 && cycle.is_finite() && dash.iter().all(|v| *v >= 0.);
     for contour in contours {
         let mapped;
-        let pts = if fixed {
+        let dashed = pattern && contour.points.len() >= 2;
+        let adjust = hair && !p.fixed && dashed;
+        let pts = if fixed && !adjust {
             mapped = contour.points.iter().map(|q| m.map(*q)).collect::<Vec<_>>();
             &mapped
         } else {
             &contour.points
         };
-        if pattern {
-            edge.dashed(pts, contour.closed, dash, cycle)?
+        if dashed {
+            edge.dashed(pts, contour.closed, dash, cycle, adjust.then_some(m))?
         } else {
             edge.solid(pts, contour.closed)?
         }

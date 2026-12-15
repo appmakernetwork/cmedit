@@ -98,16 +98,62 @@ pub struct LineRules {
     pub shrink_spaces: bool,
     pub keep_manual_breaks: bool,
 }
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum BorderStyle {
+    #[default]
+    Single,
+    Thick,
+    Double,
+    Triple,
+    Dotted,
+    Dashed,
+    DotDash,
+    DotDotDash,
+    Wave,
+}
+impl BorderStyle {
+    fn rank(self) -> u8 {
+        match self {
+            Self::Triple => 7,
+            Self::Double => 6,
+            Self::Thick => 5,
+            Self::Single => 4,
+            Self::Wave => 3,
+            Self::Dashed | Self::DotDash | Self::DotDotDash => 2,
+            Self::Dotted => 1,
+        }
+    }
+}
 #[derive(Clone, Copy, Default)]
 pub struct Border {
     pub color: Pixel,
     pub width: f32,
     pub space: f32,
-    pub double: bool,
+    pub style: BorderStyle,
 }
 impl Border {
     pub fn span(self) -> f32 {
-        self.width * if self.double { 3. } else { 1. }
+        self.width
+            * match self.style {
+                BorderStyle::Double => 3.,
+                BorderStyle::Triple => 5.,
+                _ => 1.,
+            }
+    }
+    /// In a collapsed table a shared edge is painted once. Resolve by
+    /// line weight, then style, then darker ink. An exact tie stays local.
+    pub fn stronger(self, other: Self) -> Self {
+        let priority = |b: Self| {
+            let [r, g, blue, _] = b.color;
+            let light = 2126 * r as u32 + 7152 * g as u32 + 722 * blue as u32;
+            (b.style.rank(), std::cmp::Reverse(light))
+        };
+        if other.width > self.width || other.width == self.width && priority(other) > priority(self)
+        {
+            other
+        } else {
+            self
+        }
     }
 }
 pub type Borders = [Border; 4];
@@ -256,6 +302,7 @@ pub struct Cell {
     pub vertical: Align,
     pub bg: Pixel,
     pub borders: Borders,
+    pub diagonals: Option<Box<[Border; 2]>>,
     pub content: Vec<Block>,
     pub rotate: i8,
 }

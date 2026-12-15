@@ -11,7 +11,7 @@ tests also compare layout data.
 | [17 SVG fixtures](svg.tsv) | All within 1% | 0.545% on text along a path |
 | 2,404 SVG icons under `/usr/share/icons` | All within 1% at 256 × 256 | 0.62% |
 | [13 PDF fixtures](pdf.tsv) | All within 1% | 0.981% on meshes |
-| [37 DOCX fixtures](docx.tsv) | All 98 pages matched in size and met the pixel threshold | 0.8263% on a multipage table |
+| [37 DOCX fixtures](docx.tsv) | All 98 pages matched in size and met the pixel threshold | 0.6479% on a line chart |
 
 ## What the numbers mean
 
@@ -19,6 +19,10 @@ tests also compare layout data.
   `-fuzz 15% -metric AE`. The icon and DOCX checks use the equivalent
   root-mean-square RGB difference threshold of 15% of full scale. The
   result is the fraction of pixels over that threshold.
+- All seven table pages, the three column pages and both footnote pages
+  have zero pixels over that threshold. The table tests also check split
+  rows, the precedence of shared borders, grid spans and diagonal rules.
+  Wave borders use a solid stroke, matching the Haskell renderer.
 - Word page sizes have a tolerance of 0.01 point. For the independent text
   check, the page number, word and four bounding coordinates rounded to
   0.1 point must all match. The comparison counts repeated words separately.

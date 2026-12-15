@@ -54,6 +54,12 @@ fn page(book: &Book, i: usize) -> Scene {
 fn text(s: &Scene) -> String {
     selection::text_in(&s.glyphs, s.view_box()).0
 }
+fn contents(s: &Scene) -> &[cmedit_rs::vector::Node] {
+    let cmedit_rs::vector::Kind::Group(group) = &s.nodes[0].op else {
+        panic!("expected a clipped page")
+    };
+    &group.children
+}
 fn para(s: &str) -> String {
     format!("<w:p><w:r><w:t>{s}</w:t></w:r></w:p>")
 }
@@ -217,6 +223,142 @@ fn tall_inline_shape_does_not_merge_lines_or_hide_double_letters() {
     assert_eq!(copied, "First\nellipse arrow\nLast");
     assert_eq!(boxes.len(), 3);
     assert!(boxes[1].h >= 160.);
+}
+
+#[test]
+fn shared_table_edges_choose_width_then_style_then_darker_ink() {
+    use cmedit_rs::vector::{Brush, Kind::Stroke};
+    let s = page(
+        &open(&docx(
+            r#"
+    <w:tbl>
+      <w:tr>
+        <w:tc><w:tcPr><w:tcBorders>
+          <w:right w:val="double" w:sz="8" w:color="aa0000"/>
+          <w:bottom w:val="dotted" w:sz="12" w:color="006600"/>
+        </w:tcBorders></w:tcPr><w:p/></w:tc>
+        <w:tc><w:tcPr><w:tcBorders>
+          <w:left w:val="single" w:sz="8" w:color="000000"/>
+          <w:bottom w:val="single" w:sz="8" w:color="444444"/>
+        </w:tcBorders></w:tcPr><w:p/></w:tc>
+      </w:tr>
+      <w:tr>
+        <w:tc><w:tcPr><w:tcBorders>
+          <w:top w:val="triple" w:sz="8" w:color="000000"/>
+          <w:tl2br w:val="dotDash" w:sz="4" w:color="0000ff"/>
+        </w:tcBorders></w:tcPr><w:p/></w:tc>
+        <w:tc><w:tcPr><w:tcBorders>
+          <w:top w:val="single" w:sz="8" w:color="eeeeee"/>
+          <w:bottom w:val="triple" w:sz="9999" w:color="224466"/>
+        </w:tcBorders></w:tcPr><w:p/></w:tc>
+      </w:tr>
+    </w:tbl>"#,
+        )),
+        0,
+    );
+    let edges: Vec<_> = contents(&s)
+        .iter()
+        .filter_map(|node| {
+            if let Stroke(path, Brush::Solid(ink), pen) = &node.op {
+                assert!(pen.adjust);
+                Some((*ink, pen.width, &*pen.dash, path.bounds().unwrap()))
+            } else {
+                None
+            }
+        })
+        .collect();
+    assert_eq!(edges.len(), 8);
+    assert_eq!(edges[0].0, [170, 0, 0, 255]);
+    assert_eq!(edges[1].0, edges[0].0);
+    assert_eq!((edges[0].3.x - edges[1].3.x).abs(), 2.);
+    assert_eq!(edges[2].0, [0, 102, 0, 255]);
+    assert_eq!(edges[2].2, [1.5, 1.5]);
+    assert_eq!(edges[3].2, [1.5, 0.5, 0.5, 0.5]);
+    assert!(edges[3].3.w > 0. && edges[3].3.h > 0.);
+    assert_eq!(edges[4].0, [68, 68, 68, 255]);
+    assert!(
+        edges[5..]
+            .iter()
+            .all(|e| e.0 == [34, 68, 102, 255] && e.1 == 6.)
+    );
+}
+
+#[test]
+fn split_cells_close_at_the_page_edge_and_resume_without_repeating_text() {
+    use cmedit_rs::vector::{Kind::Stroke, Rect};
+    let lines = (0..120).map(|i| format!("Row{i:03}")).collect::<Vec<_>>();
+    let data = docx(&format!(
+        r#"
+        <w:tbl><w:tblPr><w:tblBorders>
+        <w:top w:val="single" w:sz="4"/><w:bottom w:val="single" w:sz="4"/>
+        <w:insideH w:val="single" w:sz="4"/><w:left w:val="single" w:sz="4"/>
+        <w:right w:val="single" w:sz="4"/>
+        </w:tblBorders></w:tblPr>
+        <w:tr><w:tc>{}</w:tc></w:tr><w:tr><w:tc>{}</w:tc></w:tr></w:tbl>"#,
+        lines.iter().map(|s| para(s)).collect::<String>(),
+        para("Last")
+    ));
+    let book = open(&data);
+    assert!(book.count() >= 3);
+    let mut words = vec![];
+    for i in 0..book.count() {
+        let s = page(&book, i);
+        words.extend(text(&s).split_whitespace().map(str::to_owned));
+        let edges = contents(&s)
+            .iter()
+            .filter_map(|node| {
+                let Stroke(path, _, _) = &node.op else {
+                    return None;
+                };
+                Some(path.bounds()?.map(node.m))
+            })
+            .collect::<Vec<Rect>>();
+        let bottom = edges.iter().map(|r| r.bottom()).fold(0., f32::max);
+        assert!(bottom < s.height);
+        assert!(edges.iter().any(|r| r.w > 0. && r.y == bottom));
+        assert_eq!(
+            edges
+                .iter()
+                .filter(|r| r.h > 0. && r.bottom() == bottom)
+                .count(),
+            2
+        );
+    }
+    assert_eq!(words.pop().as_deref(), Some("Last"));
+    assert_eq!(words, lines);
+}
+
+#[test]
+fn merge_ends_at_a_gap_or_changed_span_and_inherits_the_table_bottom() {
+    use cmedit_rs::vector::{Brush, Kind::Stroke};
+    let start = r#"<w:tr><w:tc><w:tcPr><w:vMerge w:val="restart"/></w:tcPr><w:p/></w:tc></w:tr>"#;
+    let continued = |span: &str| {
+        format!(
+            r#"<w:tr><w:tc><w:tcPr><w:vMerge/>{span}</w:tcPr>{}</w:tc></w:tr>"#,
+            para("Visible")
+        )
+    };
+    let table = |rows: &str| {
+        page(
+            &open(&docx(&format!(
+                r#"
+        <w:tbl><w:tblPr><w:tblBorders><w:bottom w:val="single" w:color="345678" w:sz="8"/></w:tblBorders></w:tblPr>
+        {start}{rows}</w:tbl>"#
+            ))),
+            0,
+        )
+    };
+    assert!(text(&table(&continued(r#"<w:gridSpan w:val="2"/>"#))).contains("Visible"));
+    assert!(text(&table(&format!("<w:tr/>{}", continued("")))).contains("Visible"));
+    let merged = table(&continued(""));
+    assert!(!text(&merged).contains("Visible"));
+    assert_eq!(
+        contents(&merged)
+            .iter()
+            .filter(|n| matches!(n.op, Stroke(_, Brush::Solid([52, 86, 120, 255]), _)))
+            .count(),
+        1
+    );
 }
 
 #[test]

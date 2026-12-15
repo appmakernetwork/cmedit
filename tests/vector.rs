@@ -98,6 +98,35 @@ fn nonzero_even_odd_and_opacity_groups() {
     assert_eq!(alpha(&im, 6, 6), 128)
 }
 #[test]
+fn thin_rules_keep_their_dash_spacing_under_stroke_adjustment() {
+    let horizontal = |scale, adjust, fixed| {
+        let pen = Pen {
+            width: 0.25,
+            dash: [3., 2.].into(),
+            adjust,
+            fixed,
+            ..Default::default()
+        };
+        let path = Path::polygon(&[Point::new(0., 0.), Point::new(10., 0.)], false);
+        let position = Matrix::translate(0., 4.5) * Matrix::scale(scale, scale);
+        paint(
+            90,
+            10,
+            vec![Node::new(Kind::Stroke(path.into(), BLACK.into(), pen.into())).at(position)],
+        )
+    };
+    let thin = horizontal(2., true, false);
+    assert_eq!(area(&thin), 12.);
+    assert_eq!(alpha(&thin, 4, 4), 255);
+    assert_eq!(alpha(&thin, 7, 4), 0);
+    assert_eq!(alpha(&thin, 10, 4), 255);
+    assert!((area(&horizontal(2., false, false)) - 6.).abs() < 0.1);
+    assert!((area(&horizontal(2., false, true)) - 3.).abs() < 0.1);
+    // Once the requested width exceeds one pixel, it scales normally.
+    assert!((area(&horizontal(8., true, false)) - 96.).abs() < 0.3);
+}
+
+#[test]
 fn dash_phase_and_odd_lists() {
     let apply = |dash: Vec<f32>, offset| {
         let pen = Pen {

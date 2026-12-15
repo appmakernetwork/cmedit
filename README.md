@@ -241,6 +241,9 @@ Word list items keep their indentation when the number is hidden.
 Linked lists continue numbering across paragraphs and honour explicit restarts.
 The page view supports right, centred and decimal tab stops. Tab leaders
 are visible on the page and omitted when you copy a selection.
+Shared table borders use the stronger of the two neighbouring rules.
+Thin borders, column dividers and footnote separators stay visible when
+zoomed out. A split table row closes at the foot of the page.
 Inline equations follow the text baseline. Display equations use their
 own alignment, with space for roots, fractions, scripts and large operators.
 

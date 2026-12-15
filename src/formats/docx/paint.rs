@@ -57,6 +57,7 @@ pub fn scene(
         match &item.op {
             Op::Text(font, run, select) => p.text(m, font, run, *select),
             Op::Fill(r, color) => p.fill(m, *r, *color),
+            Op::Rule(a, b, border) => p.rule(m, *a, *b, *border),
             Op::Field(k, font, band, width) => {
                 let text = counts.map_or_else(
                     || "…".to_owned(),
@@ -91,6 +92,41 @@ pub fn scene(
     Ok(s)
 }
 impl Painter<'_, '_> {
+    fn rule(&mut self, m: Matrix, a: Point, b: Point, border: Border) {
+        if a == b || border.width <= 0. {
+            return;
+        }
+        let w = border.width.max(0.25);
+        let normal = (b - a).unit().normal() * w;
+        let (offsets, pattern): (&[f32], &[f32]) = match border.style {
+            BorderStyle::Double => (&[-1., 1.], &[]),
+            BorderStyle::Triple => (&[-2., 0., 2.], &[]),
+            BorderStyle::Dotted => (&[0.], &[1., 1.]),
+            BorderStyle::Dashed => (&[0.], &[6., 4.]),
+            BorderStyle::DotDash => (&[0.], &[3., 1., 1., 1.]),
+            BorderStyle::DotDotDash => (&[0.], &[3., 1., 1., 1., 1., 1.]),
+            _ => (&[0.], &[]),
+        };
+        let mut pen = Pen {
+            width: w,
+            adjust: true,
+            ..Pen::default()
+        };
+        if !pattern.is_empty() {
+            pen.dash = pattern.iter().map(|v| v * w).collect();
+        }
+        let pen = Arc::new(pen);
+        for &off in offsets {
+            if self.nodes.len() >= COMMANDS {
+                self.limited = true;
+                return;
+            }
+            let d = normal * off;
+            let path = Path::polygon(&[a + d, b + d], false);
+            self.nodes
+                .push(Node::new(Kind::Stroke(path.into(), border.color.into(), pen.clone())).at(m))
+        }
+    }
     fn fill(&mut self, m: Matrix, r: Rect, color: Pixel) {
         if color[3] > 0 && r.w > 0. && r.h > 0. {
             self.nodes.push(Node::fill(Path::rect(r), color).at(m))
@@ -305,6 +341,7 @@ impl Painter<'_, '_> {
             match &item.op {
                 Op::Text(font, run, select) => self.text(t, font, run, *select),
                 Op::Fill(r, c) => self.fill(t, *r, *c),
+                Op::Rule(a, b, border) => self.rule(t, *a, *b, *border),
                 Op::Object(o) => self.object(t, o),
                 _ => (),
             }

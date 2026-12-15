@@ -1,7 +1,7 @@
 //! Shape a paragraph and fit the line at the last permitted break.
 //! Quantise advances at 1/64 twip, as on the document's page grid.
 use super::{model::*, *};
-use crate::vector::{Matrix, Pixel, Rect};
+use crate::vector::{Matrix, Pixel, Point, Rect};
 use crate::width::char_width;
 mod horizontal;
 use horizontal::LineWidth;
@@ -48,6 +48,7 @@ pub enum Op {
     Field(Field, Arc<Font>, Band, f32),
     Object(Arc<Object>),
     Fill(Rect, Pixel),
+    Rule(Point, Point, Border),
     Note(i32),
 }
 #[derive(Clone)]
@@ -84,6 +85,8 @@ pub struct Slot {
     pub items: std::ops::Range<usize>,
     pub cuts: std::ops::Range<usize>,
     pub row_span: usize,
+    /// Lower edge suppressed at an interior seam, needed when the row splits.
+    pub fragment_bottom: (f32, f32, Border),
     pub inset: f32,
     pub height: f32,
 }
@@ -395,26 +398,26 @@ impl Area<'_> {
         (y, left, right, next)
     }
 }
-fn rules(out: &mut Vec<Item>, r: Rect, b: &Borders, first: bool, last: bool) {
-    for (i, b) in b.iter().enumerate() {
-        if b.width == 0. || i == 0 && !first || i == 2 && !last {
-            continue;
-        }
-        for k in 0..if b.double { 2 } else { 1 } {
-            let d = b.space + k as f32 * b.width * 1.5;
-            let w = if b.double { b.width * 0.6 } else { b.width };
-            let area = match i {
-                0 => Rect::new(r.x, r.y - d - w, r.w, w),
-                1 => Rect::new(r.right() + d, r.y, w, r.h),
-                2 => Rect::new(r.x, r.bottom() + d, r.w, w),
-                _ => Rect::new(r.x - d - w, r.y, w, r.h),
-            };
-            out.push(Item::fill(area, b.color));
-        }
+pub fn rule(out: &mut Vec<Item>, a: Point, b: Point, border: Border) {
+    if border.width > 0. {
+        out.push(Item::new(0., 0., Op::Rule(a, b, border)));
     }
 }
-pub fn frame(out: &mut Vec<Item>, r: Rect, b: &Borders) {
-    rules(out, r, b, true, true)
+fn paragraph_frame(out: &mut Vec<Item>, r: Rect, b: &Borders, first: bool, last: bool) {
+    let [tl, tr, br, bl] = r.corners();
+    let [top, right, bottom, left] = b.map(|border| border.span() * 0.5);
+    if first {
+        let d = Point::new(0., top);
+        rule(out, tl + d, tr + d, b[0])
+    }
+    if last {
+        let d = Point::new(0., bottom);
+        rule(out, bl - d, br - d, b[2])
+    }
+    let d = Point::new(left, 0.);
+    rule(out, tl + d, bl + d, b[3]);
+    let d = Point::new(right, 0.);
+    rule(out, tr - d, br - d, b[1])
 }
 pub fn paragraph(p: &Paragraph, area: Area<'_>, fuel: &mut usize) -> Result<Vec<Line>> {
     continuation(p, area, fuel, 0)
@@ -450,19 +453,16 @@ pub fn continuation(
         let last = tail.is_empty() && !matches!(end, Some(Break::Line | Break::Column));
         let row = &row[..row.len() - usize::from(end.is_some())];
         let (height, baseline, trailing) = measure(p, row, last, area.pitch);
-        let border_gap = |b: Border| if b.width > 0. { b.width + b.space } else { 0. };
+        let border_gap = |b: Border| b.span() + b.space;
         let gap = top - y + if first { border_gap(st.borders[0]) } else { 0. };
         let mut ops = vec![];
-        let bounds = Rect::new(
-            st.indent[0],
-            gap,
-            (area.width - st.indent[0] - st.indent[1]).max(0.),
-            height,
-        );
+        let extent = height + gap + if last { border_gap(st.borders[2]) } else { 0. };
+        let left = st.indent[0] - border_gap(st.borders[3]);
+        let right = area.width - st.indent[1] + border_gap(st.borders[1]);
+        let bounds = Rect::new(left, top - y, (right - left).max(0.), extent - (top - y));
         if st.bg[3] != 0 {
             ops.push(Item::fill(bounds, st.bg))
         }
-        rules(&mut ops, bounds, &st.borders, first, last);
         let (mut x, mut spacing, jumps) = measure_x.place(row, last, end.is_some());
         let mut tabs = jumps.into_iter();
         let base = baseline + gap;
@@ -551,7 +551,7 @@ pub fn continuation(
             x += a.width + spacing.take(a, i);
             i += 1
         }
-        let extent = height + gap + if last { border_gap(st.borders[2]) } else { 0. };
+        paragraph_frame(&mut ops, bounds, &st.borders, first, last);
         if same && let Some(previous) = lines.last_mut() {
             let previous: &mut Line = previous;
             previous.height = previous.height.max(extent);

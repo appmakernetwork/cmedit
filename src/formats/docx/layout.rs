@@ -6,7 +6,7 @@ use super::{
     model::*,
     *,
 };
-use crate::vector::{Matrix, Rect};
+use crate::vector::{Matrix, Point, Rect};
 use std::collections::HashSet;
 
 pub struct Page {
@@ -284,6 +284,7 @@ impl<'a> Flow<'a> {
                 pos.section += 1;
                 let next = &doc.sections[pos.section];
                 if next.start == Start::Continuous && next.w == sec.w && next.h == sec.h {
+                    page.columns(sec, top, y + after_prev)?;
                     section_start = pos.section;
                     col = 0;
                     top = y + after_prev;
@@ -474,10 +475,7 @@ impl<'a> Flow<'a> {
                 }
             }
             if endnote_start {
-                page.items.push(Item::fill(
-                    Rect::new(x, y + gap * 0.5, width.min(144.), 0.5),
-                    BLACK,
-                ));
+                page.note_rule(x, y + gap * 0.5, width);
             }
             y += gap;
             let mut merged = Vec::<MergedCell>::new();
@@ -636,28 +634,10 @@ impl<'a> Flow<'a> {
                 return Err("DOCX page progress limit");
             }
         }
-        if section.separator {
-            let mut x = ml;
-            for (w, space) in section.cols.iter().take(section.cols.len() - 1) {
-                x += w;
-                page.items.push(Item::fill(
-                    Rect::new(x + space * 0.5, mt, 0.5, section.h - mt - mb),
-                    BLACK,
-                ));
-                x += space
-            }
-        }
+        page.columns(&doc.sections[section_start], top, bottom - reserved)?;
         if !notes.is_empty() {
             let mut at = bottom - reserved;
-            page.items.push(Item::fill(
-                Rect::new(
-                    ml,
-                    at + doc.note_separator * 0.5,
-                    plain.width.min(144.),
-                    0.5,
-                ),
-                BLACK,
-            ));
+            page.note_rule(ml, at + doc.note_separator * 0.5, plain.width);
             at += doc.note_separator;
             for n in notes {
                 page.add(&n.ops, ml, at)?;
@@ -690,6 +670,35 @@ impl<'a> Flow<'a> {
 }
 
 impl Page {
+    fn separator(&mut self, a: Point, b: Point) {
+        let rule = Border {
+            width: 0.5,
+            color: BLACK,
+            ..Border::default()
+        };
+        lines::rule(&mut self.items, a, b, rule)
+    }
+    fn note_rule(&mut self, x: f32, y: f32, width: f32) {
+        self.separator(Point::new(x, y), Point::new(x + width.min(144.), y))
+    }
+    fn columns(&mut self, section: &Section, start: f32, end: f32) -> Result<()> {
+        if section.separator && end > start {
+            let mut x = section.margins[3];
+            for (w, space) in section
+                .cols
+                .iter()
+                .take(section.cols.len().saturating_sub(1))
+            {
+                if self.items.len() >= 150_000 {
+                    return Err("DOCX page display limit");
+                }
+                let mid = x + w + space * 0.5;
+                self.separator(Point::new(mid, start), Point::new(mid, end));
+                x += w + space;
+            }
+        }
+        Ok(())
+    }
     /// Split every cell independently. A short label that doesn't fit
     /// can move to the next page while a neighbouring paragraph places
     /// its first line. Reapply top padding on continuation pages.
@@ -748,14 +757,21 @@ impl Page {
             }
             self.items.splice(first..first, backgrounds);
             for it in &row.ops[b.items.end..] {
-                if let Op::Fill(mut r, c) = it.op {
-                    if r.y >= row.height - 1. {
-                        r.y = used
-                    } else if r.h > row.height * 0.7 {
-                        r.h = used
-                    }
-                    self.items
-                        .push(Item::fill(r.map(Matrix::translate(x, y)), c))
+                if let Op::Rule(p, q, border) = it.op {
+                    let place =
+                        |p: Point| Point::new(x + p.x, y + if p.y > 0. { used } else { 0. });
+                    lines::rule(&mut self.items, place(p), place(q), border);
+                }
+            }
+            if more {
+                for slot in &row.slots {
+                    let (left, right, border) = slot.fragment_bottom;
+                    lines::rule(
+                        &mut self.items,
+                        Point::new(x + left, y + used),
+                        Point::new(x + right, y + used),
+                        border,
+                    )
                 }
             }
         }

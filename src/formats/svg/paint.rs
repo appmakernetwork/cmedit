@@ -40,6 +40,7 @@ impl Style<'_> {
             dash: dash.into(),
             offset: self.d(self.prop("stroke-dashoffset")),
             fixed: e.get("vector-effect") == "non-scaling-stroke",
+            adjust: false,
         }
     }
 }

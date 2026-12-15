@@ -668,10 +668,14 @@ impl Parser<'_> {
                 }
             }
         }
-        let mut merge = [None::<(usize, usize)>; 63];
+        // Only a cell covering the same grid columns in the preceding
+        // row can continue a merge. Keep the origin's explicit bottom
+        // border, including an explicit 'nil' hiding the table default.
+        let mut merge = [None::<(usize, usize, bool)>; 63];
         let mut header = true;
         let rows = e.all("tr").count();
         for (ri, tr) in e.all("tr").take(50000).enumerate() {
+            let previous = std::mem::replace(&mut merge, [None; 63]);
             let pr = tr.child("trPr");
             let h = pr.and_then(|p| p.child("trHeight"));
             header &= pr.and_then(|v| v.flag("tblHeader")).unwrap_or(false);
@@ -719,6 +723,7 @@ impl Parser<'_> {
                             inner[i % 2]
                         }
                     }),
+                    diagonals: None,
                     rotate: match pr.map(|p| p.get("textDirection")).as_deref() {
                         Some("btLr") => -1,
                         Some("tbRl" | "tbRlV") => 1,
@@ -726,20 +731,34 @@ impl Parser<'_> {
                     },
                     content: vec![],
                 };
-                if let Some(n) = pr.and_then(|p| p.child("tcBorders")) {
-                    self.sheet.theme.borders(&mut cell.borders, n)
+                let edges = pr.and_then(|p| p.child("tcBorders"));
+                if let Some(n) = edges {
+                    let theme = &self.sheet.theme;
+                    theme.borders(&mut cell.borders, n);
+                    let diagonals = ["tl2br", "tr2bl"].map(|name| {
+                        n.child(name)
+                            .map_or_else(Border::default, |e| theme.border(e))
+                    });
+                    if diagonals.iter().any(|b| b.width > 0.) {
+                        cell.diagonals = Some(Box::new(diagonals))
+                    }
                 }
                 if let Some(v) = pr.and_then(|p| p.child("vMerge")) {
-                    if v.val() == "restart" {
-                        merge[col] = Some((ri, ci))
-                    } else if let Some((a, b)) = merge[col]
+                    if v.val() != "restart"
+                        && let Some((a, b, override_bottom)) = previous[col]
                         && let Some(origin) = table.rows.get_mut(a).and_then(|r| r.cells.get_mut(b))
+                        && origin.span == span
                     {
+                        merge[col] = previous[col];
                         origin.row_span += 1;
+                        if ri + 1 == rows && !override_bottom {
+                            origin.borders[2] = borders[2];
+                        }
                         cell.row_span = 0;
+                    } else {
+                        merge[col] =
+                            Some((ri, ci, edges.is_some_and(|n| n.child("bottom").is_some())))
                     }
-                } else {
-                    merge[col] = None
                 }
                 self.children(tc, &mut cell.content, depth + 1)?;
                 row.cells.push(cell);
