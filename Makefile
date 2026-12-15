@@ -215,6 +215,7 @@ benchmarks: all | bench-output
 	python3 -B tools/compare.py --runs 9 --keys 60 --output "$(BENCH_DIR)/compare.json"
 	python3 -B tools/table_bench.py --runs 5 --output "$(BENCH_DIR)/table-bench.json"
 	python3 -B tools/page_bench.py --runs 5 --output "$(BENCH_DIR)/page-bench.json"
+	python3 -B tools/reader_bench.py --runs 5 --output "$(BENCH_DIR)/reader-bench.json"
 	python3 -B tools/report.py "$(BENCH_DIR)"
 	python3 -B tools/check_benchmarks.py "$(BENCH_DIR)" --binaries
 

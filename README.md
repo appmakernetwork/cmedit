@@ -644,7 +644,7 @@ configuration and avoid sending keystrokes to the logged-in desktop.
 with the reference. See [rendering results](docs/parity/rendering.md) for
 the extra tools and the comparison tolerances.
 
-`make benchmarks` runs paired text, CSV and first-page benchmarks and
+`make benchmarks` runs paired text, CSV, formatted reader and first-page benchmarks and
 builds an offline chart. Run `make picture-memory bench-workbook` first to
 include picture editing and formula conversion. Set `BENCH_DIR` to keep
 a separate set of results. `make image-bench` adds decoder comparisons

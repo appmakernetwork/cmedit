@@ -87,6 +87,39 @@ def previous_results(root, name="previous.json"):
         validate(item,report["runs"],languages=("Rust", "Previous"))
     return report
 
+def reader_results(root):
+    """Only include timed readers whose regenerated inputs and exports agree."""
+    path = root / "reader-bench.json"
+    if not path.is_file():
+        return None
+    report = json.loads(path.read_text())
+    text = json.loads((root / "compare.json").read_text())
+    if report["platform"] != text["platform"] or report["binaries"] != text["binaries"]:
+        print("Skipping reader results from a different build or host", file=sys.stderr)
+        return None
+    from reader_bench import fixtures
+    assert 0 < report["page_keys"] and report["page_keys"] * 37 + 40 < report["paragraphs"] <= 14000
+    keys = {"open_ms", "open_mib", "page_p50_ms", "page_p95_ms", "resize_ms", "peak_mib"}
+    assert len(report["workloads"]) == 4
+    for name, data, exported in fixtures(report["paragraphs"]):
+        item = report["workloads"][name]
+        assert item["bytes"] == len(data)
+        assert item["fixture_sha256"] == hashlib.sha256(data).hexdigest()
+        assert item["exported_sha256"] == hashlib.sha256(exported).hexdigest()
+        for language in BINS:
+            samples = item["samples"][language]
+            assert len(samples) == report["runs"] > 0
+            assert set(item["medians"][language]) == keys
+            for entry in samples:
+                assert set(entry) == keys and all(math.isfinite(v) and v > 0 for v in entry.values())
+                assert entry["open_mib"] <= entry["peak_mib"]
+                assert entry["page_p50_ms"] <= entry["page_p95_ms"]
+            for key in keys:
+                actual = statistics.median(sample[key] for sample in samples)
+                assert round(actual, 4) == item["medians"][language][key], (name, language, key)
+    return report
+
+
 def workbook_results(root):
     """Only combine workbook and PTY measurements of the same executables."""
     path = root / "workbook-bench.json"
@@ -166,6 +199,13 @@ if __name__=="__main__":
         for name, page, (w,h) in page_results(opts.directory,opts.binaries):
             print(name,f"{w}×{h}",pair(page,"open_ms",2),"ms",pair(page,"open_rss_mib",2),"MiB")
             slower.extend((name,key) for key in page["Rust"] if page["Rust"][key]>=page["Haskell"][key])
+    readers = reader_results(opts.directory)
+    if readers:
+        for name, item in readers["workloads"].items():
+            row = item["medians"]
+            print(name, "open", pair(row, "open_ms", 2), "ms, page p95", pair(row, "page_p95_ms", 3),
+                  "ms, resize", pair(row, "resize_ms", 2), "ms, peak", pair(row, "peak_mib", 2), "MiB")
+            slower.extend((name, key) for key in row["Rust"] if row["Rust"][key] >= row["Haskell"][key])
     result = workbook_results(opts.directory)
     if result:
         sheet, data = result

@@ -10,6 +10,7 @@ import hashlib
 import io
 import json
 from pathlib import Path
+import platform
 import statistics
 import struct
 import subprocess
@@ -115,7 +116,7 @@ def main():
     args = p.parse_args()
     assert 0 < args.pages and args.pages*37+40 < args.paragraphs <= 14000 and args.runs > 0
     bins = BINS if args.previous is None else {"Previous": args.previous.resolve(), "Rust": BINS["Rust"]}
-    results = dict(runs=args.runs, paragraphs=args.paragraphs, page_keys=args.pages, workloads={},
+    results = dict(platform=platform.platform(), runs=args.runs, paragraphs=args.paragraphs, page_keys=args.pages, workloads={},
                    binaries={k: describe(v, archived=k=="Previous") for k, v in bins.items()})
     for name, data, expected in fixtures(args.paragraphs):
         records = {k: [] for k in bins}
@@ -127,6 +128,7 @@ def main():
                        for metric in rows[0]} for k, rows in records.items()}
         print(name, medians, flush=True)
         results["workloads"][name] = dict(samples=records, medians=medians, bytes=len(data),
+                                          exported_sha256=hashlib.sha256(expected).hexdigest(),
                                           fixture_sha256=hashlib.sha256(data).hexdigest())
         args.output.write_text(json.dumps(results, indent=2)+"\n")
 

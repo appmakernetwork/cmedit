@@ -3,7 +3,7 @@ from pathlib import Path
 import json
 import sys
 from picture_memory import peak_rows
-from check_benchmarks import page_results, previous_results, workbook_results
+from check_benchmarks import page_results, previous_results, reader_results, workbook_results
 
 root=Path(sys.argv[1]) if len(sys.argv)>1 else Path("target")
 text=json.loads((root/"compare.json").read_text())
@@ -35,6 +35,15 @@ if (root/"page-bench.json").exists():
     for name,row,(w,h) in page_results(root):
         title={"svg":"SVG","pdf":"PDF","docx":"DOCX"}[Path(name).suffix[1:]]
         pages.append([title,[[row["Rust"][k],row["Haskell"][k]] for k in ("open_ms","open_rss_mib","peak_rss_mib")]])
+reading = None
+reader = reader_results(root)
+if reader:
+    values = []
+    for name, item in reader["workloads"].items():
+        medians = item["medians"]
+        keys = ("open_ms", "open_mib", "page_p50_ms", "page_p95_ms", "resize_ms", "peak_mib")
+        values.append([Path(name).suffix[1:].upper(), [[medians[lang][key] for lang in ("Rust", "Haskell")] for key in keys]])
+    reading = dict(runs=reader["runs"], paragraphs=reader["paragraphs"], keys=reader["page_keys"], values=values)
 codecs=[]
 codec_runs=0
 if (root/"codec-bench.json").exists():
@@ -108,6 +117,7 @@ const images=__IMAGES__;
 const workbook=__WORKBOOK__;
 const previous=__PREVIOUS__;
 const pages=__PAGES__;
+const reading=__READING__;
 const codecs=__CODECS__;
 const metrics=[
   ["Open RSS","Resident memory after opening (MiB)"],
@@ -122,6 +132,10 @@ const pageStart=metrics.length;
 if(pages.length)metrics.push(["Page load","First complete Kitty image (ms)"],["Page RSS","Resident memory at first image (MiB)"],["Page peak","Peak resident memory through 500 ms after display (MiB)"]);
 const sheetStart=metrics.length;
 if(workbook)metrics.push(["XLSX to CSV","Complete workbook conversion (ms)"],["XLSX peak","Peak memory during conversion (MiB)"]);
+const readerStart=metrics.length;
+if(reading) metrics.push(["Reader open","Formatted text · first page (ms)"],["Reader RSS","Formatted text · resident memory at open (MiB)"],
+  ["Page Down p50","Formatted text · median Page Down latency (ms)"],["Page Down p95","Formatted text · 95th percentile Page Down latency (ms)"],
+  ["Reflow","Resize from 120 to 80 columns (ms)"],["Reader peak","Formatted text · peak resident memory (MiB)"]);
 const codecStart=metrics.length;
 if(codecs.length)metrics.push(["Decode","Image decode time (ms)"],["Decode RSS","Peak decoder memory (MiB)"]);
 const format=document.querySelector(".controls select");
@@ -139,7 +153,8 @@ function show(i){
   document.querySelector("h2").textContent=metrics[i][1];
   const codec=i>=codecStart;
   format.hidden=!codec;
-  const sheet=i>=sheetStart && !codec;
+  const reader=i>=readerStart && !codec;
+  const sheet=i>=sheetStart && i<readerStart;
   const page=i>=pageStart && i<sheetStart;
   const compare=document.querySelector("#compare");
   compare.hidden=i>=6 || !previous.length;
@@ -147,6 +162,7 @@ function show(i){
   const other=historical ? "Earlier Rust" : "Haskell";
   document.querySelector("#other").textContent=other;
   const data=codec ? codecs.filter(r=>r[0]===format.value).map(([,name,values])=>[name,values[i-codecStart]]) :
+    reader ? reading.values.map(([name,values])=>[name,values[i-readerStart]]) :
     sheet ? [[workbook.rows.toLocaleString("en-US")+" rows",workbook.values[i-sheetStart]]] :
     page ? pages.map(([name,values])=>[name,values[i-pageStart]]) :
     i===6 ? images : (historical ? previous : rows).map(([name,values])=>[name,values[i]]);
@@ -175,7 +191,7 @@ function show(i){
       bar.style.width=(100*v/max)+"%";
       rail.append(bar);
       const amount=document.createElement("output");
-      amount.textContent=v.toFixed(i===2||i===3?4:2);
+      amount.textContent=v.toFixed(i===2||i===3||reader && [2,3].includes(i-readerStart)?4:2);
       line.setAttribute("aria-label",name+" "+(j===0?"Rust":other)+" "+v);
       line.append(rail,amount);
       pair.append(line);
@@ -185,6 +201,7 @@ function show(i){
   }
   const notes=document.querySelector("#notes");
   notes.textContent=codec ? "Medians of __CODEC_RUNS__ paired runs in fresh processes. Timing excludes file reads and pixel hashing. Peak memory includes the input. All frame hashes match." :
+    reader ? "Medians of "+reading.runs+" paired runs. Each document has "+reading.paragraphs.toLocaleString("en-US")+" paragraphs. The test checks the text export, then times "+reading.keys+" Page Down keys and a resize in a Linux PTY with no graphics replies." :
     sheet ? "Medians of "+workbook.runs+" paired runs after warm-up, including process startup. Both programs evaluated "+workbook.formulas.toLocaleString("en-US")+" uncached formulas. All "+workbook.size.toLocaleString("en-US")+" output bytes matched the expected CSV." :
     historical ? "Medians of __EARLIER_RUNS__ paired runs against the earlier Rust release. Each text run has __EARLIER_KEYS__ keys. This comparison uses a separate set of samples." :
     page ? "Medians of __PAGE_RUNS__ paired runs. Identical 120 × 40 PTYs, 8 × 16 px cells and matching image dimensions. Includes transfer of the complete RGBA payload. Terminal paint time is excluded." :
@@ -197,13 +214,14 @@ metrics.forEach(([name,label],i)=>{
   b.type="button";b.textContent=name;b.title=label;
   b.addEventListener("click",()=>show(i));nav.append(b);
 });
-show(codecs.length ? codecStart : 0);
+show(codecs.length && !reading ? codecStart : 0);
 </script>
 </body>
 </html>
 '''
 template=template.replace("__CODECS__",json.dumps(codecs,separators=(",",":"))).replace("__CODEC_RUNS__",str(codec_runs))
 template=template.replace("__PAGES__",json.dumps(pages,separators=(",",":"))).replace("__PAGE_RUNS__",str(page_runs))
+template=template.replace("__READING__",json.dumps(reading,separators=(",",":")))
 template=template.replace("__IMAGES__",json.dumps(images,separators=(",",":")))
 template=template.replace("__WORKBOOK__",json.dumps(workbook,separators=(",",":")))
 template=template.replace("__PREVIOUS__",json.dumps(previous,separators=(",",":")))
