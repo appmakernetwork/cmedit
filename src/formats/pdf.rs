@@ -2,9 +2,17 @@
 //! Unknown graphics operators are skipped. No external renderer, scripts,
 //! attachments, or network resources are executed.
 mod color;
+#[cfg(test)]
+pub(crate) use color::original_pdf_color;
 mod engine;
+#[cfg(test)]
+pub(crate) use engine::{original_pdf_codes, original_pdf_images};
 mod fax;
+#[cfg(test)]
+pub(crate) use fax::original_pdf_fax;
 mod function;
+#[cfg(test)]
+pub(crate) use function::original_pdf_functions;
 mod object;
 mod stream;
 use super::{Kind, Reader};
@@ -259,3 +267,7 @@ pub fn read_owned(bytes: Vec<u8>, stop: &dyn Fn() -> bool) -> Result<Reader> {
 #[cfg(test)]
 #[path = "../../tests/original/pdf.rs"]
 pub(crate) mod original_pdf;
+
+#[cfg(test)]
+#[path = "../../tests/original/pdf_objects.rs"]
+pub(crate) mod original_pdf_objects;

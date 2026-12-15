@@ -262,3 +262,7 @@ impl Space {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/original/pdf_color.rs"]
+pub(crate) mod original_pdf_color;

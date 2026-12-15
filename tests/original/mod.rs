@@ -245,6 +245,13 @@ fn reference_assertions() {
         results: (0..COUNT).map(|_| None).collect(),
     };
     search::run(&mut t);
+    crate::formats::image::original_pdf_jpeg::run(&mut t);
+    crate::formats::pdf::original_pdf_fax::run(&mut t);
+    crate::formats::pdf::original_pdf_color::run(&mut t);
+    crate::formats::pdf::original_pdf_functions::run(&mut t);
+    crate::formats::pdf::original_pdf_images::run(&mut t);
+    crate::formats::pdf::original_pdf_objects::run(&mut t);
+    crate::formats::pdf::original_pdf_codes::run(&mut t);
     crate::app::original_discovery::run(&mut t);
     crate::formats::docx::original_symbol_fonts::run(&mut t);
     crate::platform::fonts::original_font_system::run(&mut t);

@@ -260,6 +260,22 @@ id	reason	observed
 4379	NewCenturySchlbk-Roman does not fall back to C059 Bold.	expected ["NimbusSans-Bold.otf", "P052-Roman.otf", "C059-Bold.otf"], saw ["NimbusSans-Bold.otf", "P052-Roman.otf", "DejaVuSans.ttf"]
 4381	With a nonempty unknown BaseFont, the PDF resolver uses sans-serif regardless of the mono and serif descriptor flags.	expected ["DejaVuSansMono.ttf", "DejaVuSerif.ttf", "DejaVuSans.ttf"], saw ["DejaVuSans.ttf", "DejaVuSans.ttf", "DejaVuSans.ttf"]
 4384	The Windows roots require WINDIR or LOCALAPPDATA. The default paths and SystemRoot fallback are missing.	expected [true, true, true, true], saw [true, false, true, false]
+4439	CCITT is decoded by the image engine only. A general PDF stream with a CCITTFaxDecode filter returns an error.	expected Ok([239, 255, 247, 255, 251, 255, 253, 248, 0, 239, 255, 247, 255, 251, 255, 253, 255, 254, 239, 255, 247, 255, 251, 128, 0, 0, 0, 239, 255, 247, 224, 59, 255, 253, 248, 0, 239, 255, 247, 128, 11, 255…, saw Err("Invalid or unsupported PDF stream")
+4445	Single-precision reverse interpolation produces 0.20000005, outside the original 1e-9 tolerance.	expected Some([0.5, 0.5, 0.2]), saw Some([0.5, 0.5, 0.20000005])
+4453	The Rust array evaluator returns the first component of each subfunction. The second result from the last subfunction is lost.	expected Some((3, [0.5, 0.25, 0.625])), saw Some((2, [0.5, 0.25, 0.0]))
+4466	The PDF calculator parser accepts unrecognised operator names and defers failure to evaluation.	expected true, saw false
+4467	The calculator does not parse the PostScript radix integer 16#10.	expected true, saw false
+4468	An exponential function propagates NaN from the input instead of constraining the output.	expected [true, true], saw [true, false]
+4482	Rust accepts the single-channel DeviceGray alternate despite the ICC profile declaring three components.	expected 3, saw 1
+4483	The resource dictionary's DefaultRGB does not override DeviceRGB in the Rust colour parser.	expected true, saw false
+4487	Selecting DeviceCMYK starts with RGB black. The reference starts at [0,0,0,1] and applies its measured CMYK conversion.	expected [Some([35, 31, 32, 255]), Some([0, 0, 0, 255]), Some([255, 0, 0, 255])], saw [Some([0, 0, 0, 255]), Some([0, 0, 0, 255]), Some([255, 0, 0, 255])]
+4494	The fax decoder follows the supplied image height and ignores the smaller Rows parameter.	expected 7, saw 20
+4495	With room for five complete rows the PDF image budget rejects the full fax instead of returning a partial image.	expected Ok(5), saw Err("PDF image limit")
+4526	The PDF decoder rejects a short data stream. The reference supplies zeros for absent samples.	expected Ok(([255, 255, 255, 255], [0, 0, 0, 255])), saw Err("Truncated PDF image")
+4529	Rust scales the stencil to the two-pixel source, losing the four-by-two mask resolution.	expected Ok((4, 2, Some([0, 0, 255, 255]), [255, 0, 255, 0, 0, 0, 255, 255])), saw Ok((2, 1, Some([0, 0, 255, 255]), [0, 255]))
+4534	Unknown image filters receive the same generic stream error as corrupt data. The decoder cannot distinguish unsupported from invalid here.	expected Some("unsupported"), saw Some("Invalid or unsupported PDF stream")
+4535	Bad dimensions are rejected as invalid. A 3-bit sample depth is reported as unsupported rather than corrupt.	expected [Some("corrupt"), Some("corrupt"), Some("corrupt")], saw [Some("corrupt"), Some("corrupt"), Some("unsupported")]
+4541	The inline reader expands keys but leaves filter and colour-space names abbreviated. Rendering resolves those aliases later.	expected (Some(8), ["ASCII85Decode", "FlateDecode"], "DeviceCMYK"), saw (Some(8), ["A85", "Fl"], "CMYK")
 5427	The graphics encoder emits dynamic blocks when it accepts data. The streaming fallback for tiny or noisy inputs can use stored or fixed blocks.	expected [5, 5, 5, 5], saw [1, 2, 5, 0]
 5439	The input layer emits Reply for a complete APC. The Kitty capability parser discards this unrecognized ID later.	expected true, saw false
 5440	The input layer emits Reply for a complete APC. The Kitty capability parser discards this unrecognized ID later.	expected true, saw false

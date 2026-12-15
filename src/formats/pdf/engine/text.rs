@@ -3,6 +3,8 @@ mod cmap;
 mod metrics;
 pub(super) use cmap::Map;
 mod font;
+#[cfg(test)]
+pub(crate) use font::original_pdf_codes;
 mod spans;
 pub(in crate::formats::pdf) use font::PdfFont;
 pub(in crate::formats::pdf) use spans::Span;

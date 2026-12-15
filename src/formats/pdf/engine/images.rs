@@ -601,3 +601,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../../../../tests/original/pdf_images.rs"]
+pub(crate) mod original_pdf_images;

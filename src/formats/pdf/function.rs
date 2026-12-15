@@ -451,3 +451,7 @@ impl<'a> Stack<'a> {
         Some(())
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/original/pdf_functions.rs"]
+pub(crate) mod original_pdf_functions;

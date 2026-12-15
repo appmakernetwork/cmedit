@@ -7,6 +7,8 @@ pub(crate) use gif::frames as gif_frames;
 mod jpeg;
 pub(crate) use jpeg::document_samples as jpeg_document_samples;
 #[cfg(test)]
+pub(crate) use jpeg::original_pdf_jpeg;
+#[cfg(test)]
 pub(crate) use jpeg::{DEFAULT_QUALITY, metadata, write_quality};
 mod jxl;
 pub use jpeg::{

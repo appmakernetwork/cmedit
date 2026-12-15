@@ -4407,146 +4407,146 @@ id	source	rust	assertion
 4406	test/FontSpec.hs	fonts	fuzz Type1 PFB: truncations are total
 4407	test/FontSpec.hs	fonts	fuzz Type1 PFB: bit flips are total
 4408	test/FontSpec.hs	fonts	fuzz Type1 PFB: 0x00/0xFF bytes are total
-4409	test/PdfImageSpec.hs	-	pdfobj: parsePdfFile finds the page tree
-4410	test/PdfImageSpec.hs	-	pdfobj: parsePdfFile refuses a non-PDF
-4411	test/PdfImageSpec.hs	-	pdfobj: an encrypted file is refused with the text view's message
-4412	test/PdfImageSpec.hs	-	pdfobj: media box
-4413	test/PdfImageSpec.hs	-	pdfobj: crop box is clipped to the media box
-4414	test/PdfImageSpec.hs	-	pdfobj: rotation is normalised to 0..270
-4415	test/PdfImageSpec.hs	-	pdfobj: contents are decoded
-4416	test/PdfImageSpec.hs	-	pdfobj: a rotation that is not a multiple of 90 is ignored
-4417	test/PdfImageSpec.hs	-	pdfobj: a crop box outside the media box falls back to it
-4418	test/PdfImageSpec.hs	-	pdfobj: matrixOf
-4419	test/PdfImageSpec.hs	-	pdfobj: matrixOf wants six numbers
-4420	test/PdfImageSpec.hs	-	pdfobj: rectOf normalises corners
-4421	test/PdfImageSpec.hs	-	pdfobj: lookDAny reads abbreviated keys
-4422	test/PdfImageSpec.hs	-	pdfobj: the PdfDoc keeps its source pages
-4423	test/PdfImageSpec.hs	-	pdfobj: pdfPageSource is Nothing past the last page
-4424	test/PdfImageSpec.hs	-	pdfobj: StandardEncoding by name
-4425	test/PdfImageSpec.hs	-	pdfobj: WinAnsiEncoding by name
-4426	test/PdfImageSpec.hs	-	pdfobj: MacRomanEncoding by name
-4427	test/PdfImageSpec.hs	-	pdfobj: MacExpertEncoding by name
-4428	test/PdfImageSpec.hs	-	pdfobj: Symbol encoding
-4429	test/PdfImageSpec.hs	-	pdfobj: ZapfDingbats encoding
-4430	test/PdfImageSpec.hs	-	pdfobj: encodingByName
-4431	test/PdfImageSpec.hs	-	pdfobj: differences over a name encoding
-4432	test/PdfImageSpec.hs	-	pdfobj: glyphUnicode
-4433	test/PdfImageSpec.hs	-	pdfobj: an out-of-range uXXXXXX glyph name is Nothing, not an exception
-4434	test/PdfImageSpec.hs	-	pdfobj: decodeStreamPrefix stops in front of a codec
-4435	test/PdfImageSpec.hs	-	pdfobj: canonicalFilter expands abbreviations
-4436	test/PdfImageSpec.hs	-	pdfobj: a PNG predictor defaults BitsPerComponent to 8
-4437	test/PdfImageSpec.hs	-	pdfobj: LZW round trip, EarlyChange 1
-4438	test/PdfImageSpec.hs	-	pdfobj: LZW round trip, EarlyChange 0
-4439	test/PdfImageSpec.hs	-	pdfobj: CCITTFaxDecode is an ordinary filter
-4440	test/PdfImageSpec.hs	-	pdfobj: an unfiltered inline image is read by its size, past an EI in its data
-4441	test/PdfImageSpec.hs	-	pdfobj: tokens resume after an inline image
-4442	test/PdfImageSpec.hs	-	pdfobj: contentTokens still skips inline images
-4443	test/PdfImageSpec.hs	-	pdffunc: exponential
-4444	test/PdfImageSpec.hs	-	pdffunc: exponential clips its input to the domain
-4445	test/PdfImageSpec.hs	-	pdffunc: stitching with a reversing Encode
-4446	test/PdfImageSpec.hs	-	pdffunc: sampled, one input, linear interpolation
-4447	test/PdfImageSpec.hs	-	pdffunc: sampled hits its grid points exactly
-4448	test/PdfImageSpec.hs	-	pdffunc: sampled, two inputs, bilinear
-4449	test/PdfImageSpec.hs	-	pdffunc: sampled Decode inverts
-4450	test/PdfImageSpec.hs	-	pdffunc: sampled 12-bit with a reversed Encode
-4451	test/PdfImageSpec.hs	-	pdffunc: sampled 32-bit
-4452	test/PdfImageSpec.hs	-	pdffunc: a function that contains itself is refused
-4453	test/PdfImageSpec.hs	-	pdffunc: an array of functions concatenates outputs
-4454	test/PdfImageSpec.hs	-	pdffunc: postscript arithmetic and roll
-4455	test/PdfImageSpec.hs	-	pdffunc: postscript ifelse
-4456	test/PdfImageSpec.hs	-	pdffunc: postscript if
-4457	test/PdfImageSpec.hs	-	pdffunc: postscript integers
-4458	test/PdfImageSpec.hs	-	pdffunc: postscript bitshift
-4459	test/PdfImageSpec.hs	-	pdffunc: postscript roll order
-4460	test/PdfImageSpec.hs	-	pdffunc: postscript index and copy
-4461	test/PdfImageSpec.hs	-	pdffunc: postscript degrees
-4462	test/PdfImageSpec.hs	-	pdffunc: postscript comparisons and booleans
-4463	test/PdfImageSpec.hs	-	pdffunc: postscript run-time error gives the range's low end
-4464	test/PdfImageSpec.hs	-	pdffunc: postscript stack limit
-4465	test/PdfImageSpec.hs	-	pdffunc: postscript outputs are clipped to the range
-4466	test/PdfImageSpec.hs	-	pdffunc: postscript unknown operator is refused
-4467	test/PdfImageSpec.hs	-	pdffunc: postscript reals with exponents and radix integers
-4468	test/PdfImageSpec.hs	-	pdffunc: evaluation never yields NaN
-4469	test/PdfImageSpec.hs	-	colour: CMYK is the measured sixteen-corner blend
-4470	test/PdfImageSpec.hs	-	colour: CMYK through an alternate uses the same conversion
-4471	test/PdfImageSpec.hs	-	colour: gray and RGB clamp
-4472	test/PdfImageSpec.hs	-	colour: Lab white and black, D65 and D50
-4473	test/PdfImageSpec.hs	-	colour: Lab red is red
-4474	test/PdfImageSpec.hs	-	colour: CalGray gamma 1 is lighter than DeviceGray
-4475	test/PdfImageSpec.hs	-	colour: Indexed from a string
-4476	test/PdfImageSpec.hs	-	colour: Indexed from a stream
-4477	test/PdfImageSpec.hs	-	colour: Separation through its tint transform
-4478	test/PdfImageSpec.hs	-	colour: Separation All is drawn through its tint transform too
-4479	test/PdfImageSpec.hs	-	colour: DeviceN with a PostScript tint transform
-4480	test/PdfImageSpec.hs	-	colour: None is invisible
-4481	test/PdfImageSpec.hs	-	colour: ICCBased by /N
-4482	test/PdfImageSpec.hs	-	colour: an ICCBased alternate with the wrong count is replaced
-4483	test/PdfImageSpec.hs	-	colour: DefaultRGB replaces DeviceRGB in its scope
-4484	test/PdfImageSpec.hs	-	colour: a named space that names itself ends
-4485	test/PdfImageSpec.hs	-	colour: an unknown name is an error
-4486	test/PdfImageSpec.hs	-	colour: Pattern with an underlying space
-4487	test/PdfImageSpec.hs	-	colour: initialColor
-4488	test/PdfImageSpec.hs	-	colour: defaultDecode
-4489	test/PdfImageSpec.hs	-	ccitt: Group 3 1-D (ghostscript faxg3)
-4490	test/PdfImageSpec.hs	-	ccitt: Group 3 1-D with EndOfLine
-4491	test/PdfImageSpec.hs	-	ccitt: Group 3 2-D (ghostscript faxg32d)
-4492	test/PdfImageSpec.hs	-	ccitt: Group 4 (ghostscript faxg4)
-4493	test/PdfImageSpec.hs	-	ccitt: BlackIs1
-4494	test/PdfImageSpec.hs	-	ccitt: Rows limits the output
-4495	test/PdfImageSpec.hs	-	ccitt: the byte limit bounds the output
-4496	test/PdfImageSpec.hs	-	ccitt: no columns, no output
-4497	test/PdfImageSpec.hs	-	ccitt: code tables are prefix-free
-4498	test/PdfImageSpec.hs	-	ccitt: MH runs over 2560, align=False eol=False
-4499	test/PdfImageSpec.hs	-	ccitt: MH runs over 2560, align=False eol=True
-4500	test/PdfImageSpec.hs	-	ccitt: MH runs over 2560, align=True eol=False
-4501	test/PdfImageSpec.hs	-	ccitt: MH runs over 2560, align=True eol=True
-4502	test/PdfImageSpec.hs	-	ccitt: 1 bytes of trailing zeros, align=True eol=False
-4503	test/PdfImageSpec.hs	-	ccitt: 2 bytes of trailing zeros, align=True eol=False
-4504	test/PdfImageSpec.hs	-	ccitt: 5 bytes of trailing zeros, align=True eol=False
-4505	test/PdfImageSpec.hs	-	ccitt: 64 bytes of trailing zeros, align=True eol=False
-4506	test/PdfImageSpec.hs	-	ccitt: 1 bytes of trailing zeros, align=False eol=False
-4507	test/PdfImageSpec.hs	-	ccitt: 2 bytes of trailing zeros, align=False eol=False
-4508	test/PdfImageSpec.hs	-	ccitt: 5 bytes of trailing zeros, align=False eol=False
-4509	test/PdfImageSpec.hs	-	ccitt: 64 bytes of trailing zeros, align=False eol=False
-4510	test/PdfImageSpec.hs	-	ccitt: 1 bytes of trailing zeros, align=True eol=True
-4511	test/PdfImageSpec.hs	-	ccitt: 2 bytes of trailing zeros, align=True eol=True
-4512	test/PdfImageSpec.hs	-	ccitt: 5 bytes of trailing zeros, align=True eol=True
-4513	test/PdfImageSpec.hs	-	ccitt: 64 bytes of trailing zeros, align=True eol=True
-4514	test/PdfImageSpec.hs	-	jpeg: CMYK (Adobe, inverted) decodes for display
-4515	test/PdfImageSpec.hs	-	jpeg: YCCK decodes for display
-4516	test/PdfImageSpec.hs	-	jpeg: raw CMYK samples and the Adobe flag
-4517	test/PdfImageSpec.hs	-	jpeg: YCCK samples come back as CMYK
-4518	test/PdfImageSpec.hs	-	jpeg: a DCT CMYK image in a PDF honours its Decode
-4519	test/PdfImageSpec.hs	-	image: 2-bit gray with row padding
-4520	test/PdfImageSpec.hs	-	image: 1-bit and 4-bit gray
-4521	test/PdfImageSpec.hs	-	image: 16-bit gray
-4522	test/PdfImageSpec.hs	-	image: RGB at 4 bits and Decode [1 0]
-4523	test/PdfImageSpec.hs	-	image: CMYK raw uses the same conversion as a vector colour
-4524	test/PdfImageSpec.hs	-	image: Indexed with a reversed Decode
-4525	test/PdfImageSpec.hs	-	image: Lab through the generic path
-4526	test/PdfImageSpec.hs	-	image: short data reads as zero, not an error
-4527	test/PdfImageSpec.hs	-	image: colour-key mask
-4528	test/PdfImageSpec.hs	-	image: soft mask with Matte un-premultiplies
-4529	test/PdfImageSpec.hs	-	image: an explicit stencil mask of another size
-4530	test/PdfImageSpec.hs	-	image: image masks, both Decodes
-4531	test/PdfImageSpec.hs	-	image: a fax image through CCITTFaxDecode
-4532	test/PdfImageSpec.hs	-	image: a fax stencil paints the black pixels
-4533	test/PdfImageSpec.hs	-	image: JPEG 2000 and JBIG2 are unsupported, not corrupt
-4534	test/PdfImageSpec.hs	-	image: an unknown filter is unsupported
-4535	test/PdfImageSpec.hs	-	image: no size, absurd size and a bad depth are corrupt
-4536	test/PdfImageSpec.hs	-	image: a None separation is fully transparent
-4537	test/PdfImageSpec.hs	-	image: /Interpolate is passed through
-4538	test/PdfImageSpec.hs	-	image: an inline image with abbreviations
-4539	test/PdfImageSpec.hs	-	image: an inline Indexed image with an abbreviated base
-4540	test/PdfImageSpec.hs	-	image: an inline image mask
-4541	test/PdfImageSpec.hs	-	image: expandInlineDict
-4542	test/PdfImageSpec.hs	-	fuzz: CCITT G3/G4 truncations and bit flips
-4543	test/PdfImageSpec.hs	-	fuzz: CCITT on garbage, every mode
-4544	test/PdfImageSpec.hs	-	fuzz: CMYK/YCCK JPEG truncations and bit flips (display)
-4545	test/PdfImageSpec.hs	-	fuzz: CMYK/YCCK JPEG truncations and bit flips (samples)
-4546	test/PdfImageSpec.hs	-	fuzz: decodePdfImage truncations and bit flips of the data
-4547	test/PdfImageSpec.hs	-	fuzz: decodePdfImage with damaged dictionaries
-4548	test/PdfImageSpec.hs	-	fuzz: PostScript functions, truncated and flipped
+4409	test/PdfImageSpec.hs	pdf_objects	pdfobj: parsePdfFile finds the page tree
+4410	test/PdfImageSpec.hs	pdf_objects	pdfobj: parsePdfFile refuses a non-PDF
+4411	test/PdfImageSpec.hs	pdf_objects	pdfobj: an encrypted file is refused with the text view's message
+4412	test/PdfImageSpec.hs	pdf_objects	pdfobj: media box
+4413	test/PdfImageSpec.hs	pdf_objects	pdfobj: crop box is clipped to the media box
+4414	test/PdfImageSpec.hs	pdf_objects	pdfobj: rotation is normalised to 0..270
+4415	test/PdfImageSpec.hs	pdf_objects	pdfobj: contents are decoded
+4416	test/PdfImageSpec.hs	pdf_objects	pdfobj: a rotation that is not a multiple of 90 is ignored
+4417	test/PdfImageSpec.hs	pdf_objects	pdfobj: a crop box outside the media box falls back to it
+4418	test/PdfImageSpec.hs	pdf_objects	pdfobj: matrixOf
+4419	test/PdfImageSpec.hs	pdf_objects	pdfobj: matrixOf wants six numbers
+4420	test/PdfImageSpec.hs	pdf_objects	pdfobj: rectOf normalises corners
+4421	test/PdfImageSpec.hs	pdf_images	pdfobj: lookDAny reads abbreviated keys
+4422	test/PdfImageSpec.hs	pdf_objects	pdfobj: the PdfDoc keeps its source pages
+4423	test/PdfImageSpec.hs	pdf_objects	pdfobj: pdfPageSource is Nothing past the last page
+4424	test/PdfImageSpec.hs	pdf_codes	pdfobj: StandardEncoding by name
+4425	test/PdfImageSpec.hs	pdf_codes	pdfobj: WinAnsiEncoding by name
+4426	test/PdfImageSpec.hs	pdf_codes	pdfobj: MacRomanEncoding by name
+4427	test/PdfImageSpec.hs	pdf_codes	pdfobj: MacExpertEncoding by name
+4428	test/PdfImageSpec.hs	pdf_codes	pdfobj: Symbol encoding
+4429	test/PdfImageSpec.hs	pdf_codes	pdfobj: ZapfDingbats encoding
+4430	test/PdfImageSpec.hs	pdf_codes	pdfobj: encodingByName
+4431	test/PdfImageSpec.hs	pdf_codes	pdfobj: differences over a name encoding
+4432	test/PdfImageSpec.hs	pdf_codes	pdfobj: glyphUnicode
+4433	test/PdfImageSpec.hs	pdf_codes	pdfobj: an out-of-range uXXXXXX glyph name is Nothing, not an exception
+4434	test/PdfImageSpec.hs	pdf_objects	pdfobj: decodeStreamPrefix stops in front of a codec
+4435	test/PdfImageSpec.hs	pdf_objects	pdfobj: canonicalFilter expands abbreviations
+4436	test/PdfImageSpec.hs	pdf_objects	pdfobj: a PNG predictor defaults BitsPerComponent to 8
+4437	test/PdfImageSpec.hs	pdf_objects	pdfobj: LZW round trip, EarlyChange 1
+4438	test/PdfImageSpec.hs	pdf_objects	pdfobj: LZW round trip, EarlyChange 0
+4439	test/PdfImageSpec.hs	pdf_objects	pdfobj: CCITTFaxDecode is an ordinary filter
+4440	test/PdfImageSpec.hs	pdf_images	pdfobj: an unfiltered inline image is read by its size, past an EI in its data
+4441	test/PdfImageSpec.hs	pdf_images	pdfobj: tokens resume after an inline image
+4442	test/PdfImageSpec.hs	pdf_images	pdfobj: contentTokens still skips inline images
+4443	test/PdfImageSpec.hs	pdf_functions	pdffunc: exponential
+4444	test/PdfImageSpec.hs	pdf_functions	pdffunc: exponential clips its input to the domain
+4445	test/PdfImageSpec.hs	pdf_functions	pdffunc: stitching with a reversing Encode
+4446	test/PdfImageSpec.hs	pdf_functions	pdffunc: sampled, one input, linear interpolation
+4447	test/PdfImageSpec.hs	pdf_functions	pdffunc: sampled hits its grid points exactly
+4448	test/PdfImageSpec.hs	pdf_functions	pdffunc: sampled, two inputs, bilinear
+4449	test/PdfImageSpec.hs	pdf_functions	pdffunc: sampled Decode inverts
+4450	test/PdfImageSpec.hs	pdf_functions	pdffunc: sampled 12-bit with a reversed Encode
+4451	test/PdfImageSpec.hs	pdf_functions	pdffunc: sampled 32-bit
+4452	test/PdfImageSpec.hs	pdf_functions	pdffunc: a function that contains itself is refused
+4453	test/PdfImageSpec.hs	pdf_functions	pdffunc: an array of functions concatenates outputs
+4454	test/PdfImageSpec.hs	pdf_functions	pdffunc: postscript arithmetic and roll
+4455	test/PdfImageSpec.hs	pdf_functions	pdffunc: postscript ifelse
+4456	test/PdfImageSpec.hs	pdf_functions	pdffunc: postscript if
+4457	test/PdfImageSpec.hs	pdf_functions	pdffunc: postscript integers
+4458	test/PdfImageSpec.hs	pdf_functions	pdffunc: postscript bitshift
+4459	test/PdfImageSpec.hs	pdf_functions	pdffunc: postscript roll order
+4460	test/PdfImageSpec.hs	pdf_functions	pdffunc: postscript index and copy
+4461	test/PdfImageSpec.hs	pdf_functions	pdffunc: postscript degrees
+4462	test/PdfImageSpec.hs	pdf_functions	pdffunc: postscript comparisons and booleans
+4463	test/PdfImageSpec.hs	pdf_functions	pdffunc: postscript run-time error gives the range's low end
+4464	test/PdfImageSpec.hs	pdf_functions	pdffunc: postscript stack limit
+4465	test/PdfImageSpec.hs	pdf_functions	pdffunc: postscript outputs are clipped to the range
+4466	test/PdfImageSpec.hs	pdf_functions	pdffunc: postscript unknown operator is refused
+4467	test/PdfImageSpec.hs	pdf_functions	pdffunc: postscript reals with exponents and radix integers
+4468	test/PdfImageSpec.hs	pdf_functions	pdffunc: evaluation never yields NaN
+4469	test/PdfImageSpec.hs	pdf_color	colour: CMYK is the measured sixteen-corner blend
+4470	test/PdfImageSpec.hs	pdf_color	colour: CMYK through an alternate uses the same conversion
+4471	test/PdfImageSpec.hs	pdf_color	colour: gray and RGB clamp
+4472	test/PdfImageSpec.hs	pdf_color	colour: Lab white and black, D65 and D50
+4473	test/PdfImageSpec.hs	pdf_color	colour: Lab red is red
+4474	test/PdfImageSpec.hs	pdf_color	colour: CalGray gamma 1 is lighter than DeviceGray
+4475	test/PdfImageSpec.hs	pdf_color	colour: Indexed from a string
+4476	test/PdfImageSpec.hs	pdf_color	colour: Indexed from a stream
+4477	test/PdfImageSpec.hs	pdf_color	colour: Separation through its tint transform
+4478	test/PdfImageSpec.hs	pdf_color	colour: Separation All is drawn through its tint transform too
+4479	test/PdfImageSpec.hs	pdf_color	colour: DeviceN with a PostScript tint transform
+4480	test/PdfImageSpec.hs	pdf_color	colour: None is invisible
+4481	test/PdfImageSpec.hs	pdf_color	colour: ICCBased by /N
+4482	test/PdfImageSpec.hs	pdf_color	colour: an ICCBased alternate with the wrong count is replaced
+4483	test/PdfImageSpec.hs	pdf_color	colour: DefaultRGB replaces DeviceRGB in its scope
+4484	test/PdfImageSpec.hs	pdf_color	colour: a named space that names itself ends
+4485	test/PdfImageSpec.hs	pdf_color	colour: an unknown name is an error
+4486	test/PdfImageSpec.hs	pdf_color	colour: Pattern with an underlying space
+4487	test/PdfImageSpec.hs	pdf_color	colour: initialColor
+4488	test/PdfImageSpec.hs	pdf_color	colour: defaultDecode
+4489	test/PdfImageSpec.hs	pdf_fax	ccitt: Group 3 1-D (ghostscript faxg3)
+4490	test/PdfImageSpec.hs	pdf_fax	ccitt: Group 3 1-D with EndOfLine
+4491	test/PdfImageSpec.hs	pdf_fax	ccitt: Group 3 2-D (ghostscript faxg32d)
+4492	test/PdfImageSpec.hs	pdf_fax	ccitt: Group 4 (ghostscript faxg4)
+4493	test/PdfImageSpec.hs	pdf_fax	ccitt: BlackIs1
+4494	test/PdfImageSpec.hs	pdf_fax	ccitt: Rows limits the output
+4495	test/PdfImageSpec.hs	pdf_fax	ccitt: the byte limit bounds the output
+4496	test/PdfImageSpec.hs	pdf_fax	ccitt: no columns, no output
+4497	test/PdfImageSpec.hs	pdf_fax	ccitt: code tables are prefix-free
+4498	test/PdfImageSpec.hs	pdf_fax	ccitt: MH runs over 2560, align=False eol=False
+4499	test/PdfImageSpec.hs	pdf_fax	ccitt: MH runs over 2560, align=False eol=True
+4500	test/PdfImageSpec.hs	pdf_fax	ccitt: MH runs over 2560, align=True eol=False
+4501	test/PdfImageSpec.hs	pdf_fax	ccitt: MH runs over 2560, align=True eol=True
+4502	test/PdfImageSpec.hs	pdf_fax	ccitt: 1 bytes of trailing zeros, align=True eol=False
+4503	test/PdfImageSpec.hs	pdf_fax	ccitt: 2 bytes of trailing zeros, align=True eol=False
+4504	test/PdfImageSpec.hs	pdf_fax	ccitt: 5 bytes of trailing zeros, align=True eol=False
+4505	test/PdfImageSpec.hs	pdf_fax	ccitt: 64 bytes of trailing zeros, align=True eol=False
+4506	test/PdfImageSpec.hs	pdf_fax	ccitt: 1 bytes of trailing zeros, align=False eol=False
+4507	test/PdfImageSpec.hs	pdf_fax	ccitt: 2 bytes of trailing zeros, align=False eol=False
+4508	test/PdfImageSpec.hs	pdf_fax	ccitt: 5 bytes of trailing zeros, align=False eol=False
+4509	test/PdfImageSpec.hs	pdf_fax	ccitt: 64 bytes of trailing zeros, align=False eol=False
+4510	test/PdfImageSpec.hs	pdf_fax	ccitt: 1 bytes of trailing zeros, align=True eol=True
+4511	test/PdfImageSpec.hs	pdf_fax	ccitt: 2 bytes of trailing zeros, align=True eol=True
+4512	test/PdfImageSpec.hs	pdf_fax	ccitt: 5 bytes of trailing zeros, align=True eol=True
+4513	test/PdfImageSpec.hs	pdf_fax	ccitt: 64 bytes of trailing zeros, align=True eol=True
+4514	test/PdfImageSpec.hs	pdf_jpeg	jpeg: CMYK (Adobe, inverted) decodes for display
+4515	test/PdfImageSpec.hs	pdf_jpeg	jpeg: YCCK decodes for display
+4516	test/PdfImageSpec.hs	pdf_jpeg	jpeg: raw CMYK samples and the Adobe flag
+4517	test/PdfImageSpec.hs	pdf_jpeg	jpeg: YCCK samples come back as CMYK
+4518	test/PdfImageSpec.hs	pdf_images	jpeg: a DCT CMYK image in a PDF honours its Decode
+4519	test/PdfImageSpec.hs	pdf_images	image: 2-bit gray with row padding
+4520	test/PdfImageSpec.hs	pdf_images	image: 1-bit and 4-bit gray
+4521	test/PdfImageSpec.hs	pdf_images	image: 16-bit gray
+4522	test/PdfImageSpec.hs	pdf_images	image: RGB at 4 bits and Decode [1 0]
+4523	test/PdfImageSpec.hs	pdf_images	image: CMYK raw uses the same conversion as a vector colour
+4524	test/PdfImageSpec.hs	pdf_images	image: Indexed with a reversed Decode
+4525	test/PdfImageSpec.hs	pdf_images	image: Lab through the generic path
+4526	test/PdfImageSpec.hs	pdf_images	image: short data reads as zero, not an error
+4527	test/PdfImageSpec.hs	pdf_images	image: colour-key mask
+4528	test/PdfImageSpec.hs	pdf_images	image: soft mask with Matte un-premultiplies
+4529	test/PdfImageSpec.hs	pdf_images	image: an explicit stencil mask of another size
+4530	test/PdfImageSpec.hs	pdf_images	image: image masks, both Decodes
+4531	test/PdfImageSpec.hs	pdf_images	image: a fax image through CCITTFaxDecode
+4532	test/PdfImageSpec.hs	pdf_images	image: a fax stencil paints the black pixels
+4533	test/PdfImageSpec.hs	pdf_images	image: JPEG 2000 and JBIG2 are unsupported, not corrupt
+4534	test/PdfImageSpec.hs	pdf_images	image: an unknown filter is unsupported
+4535	test/PdfImageSpec.hs	pdf_images	image: no size, absurd size and a bad depth are corrupt
+4536	test/PdfImageSpec.hs	pdf_images	image: a None separation is fully transparent
+4537	test/PdfImageSpec.hs	pdf_images	image: /Interpolate is passed through
+4538	test/PdfImageSpec.hs	pdf_images	image: an inline image with abbreviations
+4539	test/PdfImageSpec.hs	pdf_images	image: an inline Indexed image with an abbreviated base
+4540	test/PdfImageSpec.hs	pdf_images	image: an inline image mask
+4541	test/PdfImageSpec.hs	pdf_images	image: expandInlineDict
+4542	test/PdfImageSpec.hs	pdf_fax	fuzz: CCITT G3/G4 truncations and bit flips
+4543	test/PdfImageSpec.hs	pdf_fax	fuzz: CCITT on garbage, every mode
+4544	test/PdfImageSpec.hs	pdf_jpeg	fuzz: CMYK/YCCK JPEG truncations and bit flips (display)
+4545	test/PdfImageSpec.hs	pdf_jpeg	fuzz: CMYK/YCCK JPEG truncations and bit flips (samples)
+4546	test/PdfImageSpec.hs	pdf_images	fuzz: decodePdfImage truncations and bit flips of the data
+4547	test/PdfImageSpec.hs	pdf_images	fuzz: decodePdfImage with damaged dictionaries
+4548	test/PdfImageSpec.hs	pdf_functions	fuzz: PostScript functions, truncated and flipped
 4549	test/SvgSpec.hs	-	svg: compact numbers 1.5.5-3e2
 4550	test/SvgSpec.hs	-	svg: number list with commas and signs
 4551	test/SvgSpec.hs	-	svg: exponent needs digits (3em is 3 then em)

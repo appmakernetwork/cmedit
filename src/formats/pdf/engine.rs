@@ -12,8 +12,12 @@ mod shade;
 mod state;
 mod text;
 use forms::{CacheKey, Cached};
+#[cfg(test)]
+pub(crate) use images::original_pdf_images;
 pub(super) use state::{Frame, Paint, Space, State};
 use text::PdfFont;
+#[cfg(test)]
+pub(crate) use text::original_pdf_codes;
 
 pub(super) const BLACK: Pixel = [0, 0, 0, 255];
 pub(super) const WHITE: Pixel = [255; 4];

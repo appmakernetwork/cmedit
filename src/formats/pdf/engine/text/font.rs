@@ -7,6 +7,16 @@ use crate::vector::font::{
     names::{self, Encoding},
 };
 
+fn named_encoding(enc_name: &str) -> Option<Encoding> {
+    match enc_name {
+        "MacRomanEncoding" => Some(Encoding::MacRoman),
+        "MacExpertEncoding" => Some(Encoding::Expert),
+        "WinAnsiEncoding" => Some(Encoding::WinAnsi),
+        "StandardEncoding" => Some(Encoding::Standard),
+        _ => None,
+    }
+}
+
 #[derive(Default)]
 pub(in crate::formats::pdf) struct PdfFont {
     pub style: crate::formats::Emphasis,
@@ -175,11 +185,8 @@ impl Engine<'_> {
             "" => enc_obj.get("BaseEncoding").name(),
             s => s,
         };
-        let enc = match enc_name {
-            "MacRomanEncoding" => Some(Encoding::MacRoman),
-            "MacExpertEncoding" => Some(Encoding::Expert),
-            "WinAnsiEncoding" => Some(Encoding::WinAnsi),
-            "StandardEncoding" => Some(Encoding::Standard),
+        let enc = match named_encoding(enc_name) {
+            explicit @ Some(_) => explicit,
             _ if name.contains("Symbol") => Some(Encoding::Symbol),
             _ if name.to_ascii_lowercase().contains("dingbat") => Some(Encoding::Dingbats),
             _ if tt => Some(Encoding::WinAnsi),
@@ -387,3 +394,7 @@ impl PdfFont {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../../../../../tests/original/pdf_codes.rs"]
+pub(crate) mod original_pdf_codes;
