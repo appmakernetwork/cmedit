@@ -123,7 +123,6 @@ impl Grid {
                 }
             }
             self.cursor.y -= pushed;
-            self.saved.y = self.saved.y.saturating_sub(pushed);
         }
         self.rows.truncate(h);
         if self.rows.len() < h
@@ -141,7 +140,6 @@ impl Grid {
             add.append(&mut self.rows);
             self.rows = add;
             self.cursor.y += n;
-            self.saved.y += n;
         }
         self.rows.resize_with(h, || Row::new(w, Paint::default()));
         for row in &mut self.rows {
@@ -151,6 +149,7 @@ impl Grid {
         self.width = w;
         self.top = 0;
         self.bottom = h - 1;
+        // Saved cursor positions stay screen-relative as history moves.
         self.saved.x = self.saved.x.min(w - 1);
         self.saved.y = self.saved.y.min(h - 1);
         self.place(self.cursor.x, self.cursor.y)

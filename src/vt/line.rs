@@ -112,7 +112,7 @@ impl Row {
             slice[cut..].fill(Glyph::blank(paint));
         }
         self.repair(paint);
-        self.wrapped = false
+        self.wrapped &= right && self.cells.last().is_some_and(|g| g.ch != ' ');
     }
 }
 

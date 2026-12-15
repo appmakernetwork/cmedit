@@ -90,11 +90,13 @@ impl Vt {
                             p.params.clear();
                             p.state = Csi
                         }
-                        '\u{9d}' | '\u{90}' | '\u{9f}' => {
+                        '\u{9d}' | '\u{90}' | '\u{9f}' | '\u{9e}' | '\u{98}' => {
                             p.params.clear();
                             p.state = String(match ch {
                                 '\u{9d}' => b']',
                                 '\u{90}' => b'P',
+                                '\u{9e}' => b'^',
+                                '\u{98}' => b'X',
                                 _ => b'_',
                             });
                         }

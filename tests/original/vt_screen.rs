@@ -288,6 +288,10 @@ pub(super) fn run(t: &mut Checks) {
     events(t);
     scrollback(t);
     resize(t);
+    chunks(t);
+    fuzz(t);
+    recordings(t);
+    review(t);
 }
 
 fn region(t: &mut Checks) {
@@ -1023,4 +1027,465 @@ fn resize(t: &mut Checks) {
         7323,
         v.view(5, 0).len() == 3 && v.line(0) == Some(("abcdefghij".into(), false)),
     );
+}
+
+// Compare the same externally observable state as VtSpec.snapshot.
+fn same(v: &Vt, w: &Vt) -> bool {
+    v.cursor() == w.cursor()
+        && v.modes == w.modes
+        && v.keyboard() == w.keyboard()
+        && v.title == w.title
+        && v.alternate() == w.alternate()
+        && v.first() == w.first()
+        && v.history_len() == w.history_len()
+        && v.shape == w.shape
+        && v.rows() == w.rows()
+        && (0..v.rows()).all(|y| v.view(0, y) == w.view(0, y))
+        && v.all_text() == w.all_text()
+}
+fn feed<'a>(mut v: Vt, parts: impl IntoIterator<Item = &'a [u8]>) -> (Vt, Vec<vt::Event>) {
+    let mut events = Vec::new();
+    for b in parts {
+        events.extend(v.feed(b))
+    }
+    events.dedup_by(|a, b| *a == vt::Event::Bell && a == b);
+    (v, events)
+}
+fn splits(h: usize, w: usize, b: &[u8]) -> bool {
+    let new = || Vt::new(h, w, 4);
+    let (whole, events) = feed(new(), [b]);
+    (1..b.len()).all(|i| {
+        let (v, e) = feed(new(), [&b[..i], &b[i..]]);
+        e == events && same(&whole, &v)
+    })
+}
+fn chunks(t: &mut Checks) {
+    let data=[
+        "\x1b]0;title 中\x07plain text \x1b[1;31mred\x1b[0m \x1b[38;2;1;2;3mrgb\x1b[m\r\n",
+        "中文 e\u{301} 😀 tabs\tx\ty\r\n\x1b[2;5r\x1b[3;1H\x1b[2L\x1b[1M\x1bM\x1bD",
+        "\x1b]8;;https://example.org\x07link\x1b]8;;\x07 \x1b(0lqk\x1b(B\x1b[?1049h\x1b[Halt\x1b[?1049l",
+        "\x1b]133;A\x07$ \x1b]133;B\x07ls\x1b]133;C\x07\r\nout\r\n\x1b]133;D;0\x07\x1b[4h ins \x1b[4l",
+        "\x1b[r",&"scroll line\r\n".repeat(12),"\x1b[5n\x1b[6n\x1b[c\x1b[>q\x1b]11;?\x1b\\",
+        "\x1b]52;c;aGk=\x07\x1bP1$rm\x1b\\\x1b[?2026h\x1b[?2026l\x1b[>1u\x1b[?u\x1b[<uend\x07\x07"
+    ].concat();
+    let b = data.as_bytes();
+    t.ok(7324, splits(6, 20, b));
+    let (whole, ew) = feed(Vt::new(6, 20, 4), [b]);
+    let (single, es) = feed(Vt::new(6, 20, 4), b.chunks(1));
+    t.ok(7325, same(&whole, &single) && ew == es);
+    t.eq(
+        7326,
+        (
+            ew.iter()
+                .filter(|e| matches!(e, vt::Event::Reply(_)))
+                .count(),
+            ew.iter()
+                .filter(|e| matches!(e, vt::Event::Mark { .. }))
+                .count(),
+        ),
+        (6, 4),
+    );
+}
+
+// The SplitMix64 sequence, token order and resize draws are part of the test.
+#[derive(Clone, Copy)]
+struct Seed(u64);
+impl Seed {
+    fn draw(&mut self, n: usize) -> usize {
+        self.0 = self.0.wrapping_add(0x9e3779b97f4a7c15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d049bb133111eb);
+        ((z ^ (z >> 31)) % n as u64) as usize
+    }
+    fn stream(&mut self, n: usize) -> Vec<u8> {
+        #[rustfmt::skip]
+        const TOKENS:&[&str]=&[
+            "\x1b[","\x1b]","\x1b",";",":","?",">","<","=","$"," ","!","0","1","2","3","5","6","9","12","65535",
+            "99999999","A","B","C","D","H","J","K","L","M","P","S","T","X","Z","@","`","a","b","c","d","f",
+            "g","h","l","m","n","p","q","r","s","t","u","y","\x07","\r","\n","\x08","\t","\x0e","\x0f","\x1b\\",
+            "\u{9b}","中","\u{301}","😀","e","xyz","\x1b[?1049h","\x1b[?1049l","\x1b[?47h","\x1b(0","\x1b(B",
+            "\x1b#8","\x1b]8;;http://a\x07","\x1b]8;;\x07","\x1bP","\x1b_","\x1b[4h","\x1b[?6h","\x1b[?6l","\x1b[2;4r",
+            "\x1b[?7l","\x1b[?7h","\x1b7","\x1b8","\x1bM","\x1bD","\x1bE","\x1bH","\x1bc","\x1b[3J","\x1b[20h",
+            "\x1b]133;A\x07","\x1b]0;t\x07","\x1b]52;c;YQ==\x07","\x18","\x1a","\x7f","\x1b[38:2::1:2:3m","\x1b[58;5;3m",
+            "\x1b[>1u","\x1b[<u","\x1b[=3;2u","\x1b[5 q","\x1b[!p","\x1b[3b","\x1b[2@","\x1b[2P",
+        ];
+        let raw = [0x80, 0xbf, 0xc2, 0xe2, 0xed, 0xf0, 0xf4, 0xff, 0, 0x1b];
+        let mut out = Vec::new();
+        for _ in 0..n {
+            if self.draw(10) < 8 {
+                let i = self.draw(TOKENS.len() + raw.len());
+                if let Some(s) = TOKENS.get(i) {
+                    out.extend(s.as_bytes())
+                } else {
+                    out.push(raw[i - TOKENS.len()])
+                }
+            } else {
+                out.push(self.draw(256) as u8)
+            }
+        }
+        out
+    }
+}
+fn well_formed(v: &Vt) -> bool {
+    for i in v.first().saturating_sub(1)..=v.live_top() + v.rows() {
+        std::hint::black_box(v.line(i));
+    }
+    std::hint::black_box(v.all_text());
+    v.history_len() <= 8
+        && v.cursor().is_none_or(|(r, c)| r < v.rows() && c < v.cols())
+        && (0..v.rows()).all(|y| v.view(0, y).len() == v.cols() && v.view(3, y).len() == v.cols())
+}
+fn fuzz(t: &mut Checks) {
+    let mut rng = Seed(42);
+    let (mut good, mut identical) = (true, true);
+    for _ in 0..2500 {
+        let (h, w, n) = (rng.draw(8) + 1, rng.draw(16) + 1, rng.draw(120) + 1);
+        let s = rng.stream(n);
+        let (mut v, e) = feed(Vt::new(h, w, 8), [s.as_slice()]);
+        let mut rest = s.as_slice();
+        let chunks = std::iter::from_fn(|| {
+            if rest.is_empty() {
+                return None;
+            }
+            let k = rng.draw(rest.len().min(40) + 1).max(1);
+            let (a, b) = rest.split_at(k);
+            rest = b;
+            Some(a)
+        });
+        let (u, f) = feed(Vt::new(h, w, 8), chunks);
+        identical &= same(&v, &u) && e == f;
+        good &= well_formed(&v);
+        if rng.draw(4) == 0 {
+            // Haskell resumes at s6, before the optional resize draws.
+            let mut side = rng;
+            v.resize(side.draw(9) + 1, side.draw(17) + 1);
+            good &= well_formed(&v);
+        }
+    }
+    t.ok(7327, good);
+    t.ok(7328, identical);
+    let mut rng = Seed(7);
+    let mut v = Vt::new(6, 20, 8);
+    t.ok(
+        7329,
+        (0..1500).all(|_| {
+            v.feed(&rng.stream(60));
+            let (rr, h, w) = (rng.draw(6), rng.draw(12) + 1, rng.draw(30) + 1);
+            if rr == 0 {
+                v.resize(h, w)
+            }
+            well_formed(&v)
+        }),
+    );
+}
+fn recordings(t: &mut Checks) {
+    let capture = |bytes: &[u8], marker: &[u8]| {
+        let pre = bytes
+            .windows(marker.len())
+            .position(|s| s == marker)
+            .unwrap();
+        let screen = |b: &[u8]| feed(Vt::new(24, 80, 1000), b.chunks(4096)).0;
+        (screen(&bytes[..pre]), screen(bytes))
+    };
+    let ls = feed(
+        Vt::new(24, 80, 100),
+        [include_bytes!("../fixtures/vt/ls.bin").as_slice()],
+    )
+    .0;
+    let row = ls.view(0, 0);
+    t.eq(
+        7330,
+        text(&row).split_whitespace().collect::<Vec<_>>(),
+        ["adir", "link", "plain.txt", "run.sh"],
+    );
+    t.ok(
+        7331,
+        row[0].paint
+            == Paint {
+                fg: 5,
+                bg: 0,
+                flags: vt::BOLD,
+            }
+            && row[6].paint.fg == 7
+            && row[12].paint == Paint::default()
+            && row[23].paint.fg == 3
+            && ls.cursor() == Some((1, 0)),
+    );
+    let samples = |v: &Vt, i| {
+        (0..23).all(|y| text(&v.view(0, y)) == format!("line {} of the sample file", i + y))
+    };
+    let restored = |v: &Vt| !v.alternate() && first::<24>(v).iter().all(String::is_empty);
+    let (v, after) = capture(
+        include_bytes!("../fixtures/vt/vim.bin"),
+        b"\x1b[24;1H\x1b[K\x1b[24;1H:q",
+    );
+    t.ok(7332, samples(&v, 1) && v.alternate());
+    t.ok(
+        7333,
+        text(&v.view(0, 23)).starts_with("\"sample.txt\" 40 lines"),
+    );
+    t.ok(
+        7334,
+        v.modes.app_cursor && v.modes.app_keypad && v.modes.paste && v.cursor().is_none(),
+    );
+    t.ok(
+        7335,
+        restored(&after)
+            && !after.modes.app_cursor
+            && !after.modes.paste
+            && after.cursor() == Some((0, 0))
+            && after.history_len() == 0,
+    );
+    let (v, after) = capture(
+        include_bytes!("../fixtures/vt/less.bin"),
+        b"\r\x1b[K\x1b[?1l",
+    );
+    t.ok(7336, samples(&v, 3));
+    t.ok(
+        7337,
+        text(&v.view(0, 23)) == ":" && v.cursor() == Some((23, 1)),
+    );
+    t.ok(7338, restored(&after));
+    let (v, after) = capture(include_bytes!("../fixtures/vt/top.bin"), b"\x1b[?1l\x1b>");
+    let rows = first::<24>(&v);
+    t.ok(
+        7339,
+        rows[0].starts_with("top - ")
+            && rows[1].starts_with("Tasks:")
+            && rows.iter().any(|s| s.contains("sleep")),
+    );
+    t.ok(
+        7340,
+        rows.iter()
+            .position(|s| s.contains("PID USER"))
+            .is_some_and(|y| v.view(0, y)[4].paint.flags & vt::REVERSE != 0),
+    );
+    t.ok(7341, v.view(0, 1)[9].paint.flags & vt::BOLD != 0);
+    t.eq(7342, after.cursor(), Some((23, 0)));
+    let bash = feed(
+        Vt::new(24, 80, 100),
+        [include_bytes!("../fixtures/vt/bash.bin").as_slice()],
+    )
+    .0;
+    t.eq(
+        7343,
+        first::<5>(&bash),
+        ["$ echo hXello", "hXello", "$ exit", "exit", ""],
+    );
+    t.ok(7344, !bash.modes.paste)
+}
+
+fn review(t: &mut Checks) {
+    let pre = "0123456789abcdefghijklmnopqrstuv\r\n\x1b[2;3HXY\x1b[1;4H";
+    let setups = [
+        "",
+        "\x1b[4h",
+        "\x1b]8;;http://a\x07",
+        "\x1b[4h\x1b]8;;http://a\x07",
+        "\x1b[?7l",
+        "\x1b[?7l\x1b[4h",
+    ];
+    t.ok(
+        7346,
+        setups.iter().all(|su| {
+            ["x", "中", "😀", "─"].into_iter().all(|g| {
+                (1..=30).all(|k| {
+                    let fast = term(4, 13, &format!("{pre}{su}{g}\x1b[{k}b"));
+                    let slow = term(4, 13, &format!("{pre}{su}{}", g.repeat(k + 1)));
+                    same(&fast, &slow)
+                })
+            })
+        }),
+    );
+    let wrapped = |s: &str, want: &str, x, y| {
+        let v = term(3, 5, s);
+        first(&v) == [want, if y == 0 { "" } else { "X" }, ""] && v.cursor() == Some((y, x))
+    };
+    t.ok(
+        7348,
+        wrapped("\x1b[?7labcde\x1b[?7hX", "abcde", 1, 1)
+            && wrapped("\x1b[?7labcdeX", "abcdX", 4, 0),
+    );
+    t.ok(7349, wrapped("abcde\x1b[?7l\x1b[?7hX", "abcde", 1, 1));
+    let rp = |s: &str| replies(&mut Vt::new(3, 5, 100), s);
+    t.ok(
+        7350,
+        term(3, 5, "\x1b[?7labcde\u{301}").view(0, 0)[4].marks() == "\u{301}"
+            && rp("\x1b[?7labcde\x1b[6n") == ["\x1b[1;5R"],
+    );
+    let v = term(3, 10, "0123456789\x1b[!p\x1b8X");
+    t.ok(
+        7351,
+        first(&v) == ["0123456789", "X", ""] && v.cursor() == Some((1, 1)),
+    );
+    t.eq(
+        7352,
+        first::<3>(&term(3, 5, "abcde\x1b7\x1b[H\x1b8X")),
+        ["abcde", "X", ""],
+    );
+    t.ok(
+        7353,
+        [(3, 10, "abcde"), (2, 5, "abcde"), (3, 3, "abc")]
+            .into_iter()
+            .all(|(h, w, want)| {
+                let mut v = term(3, 5, "abcde\x1b7");
+                v.resize(h, w);
+                v.feed(b"\x1b8X");
+                first(&v) == [want, "X"]
+            }),
+    );
+    let saved = |alt: bool, s: &[u8]| {
+        let alt = if alt {
+            "\x1b[?1049h\x1b[3;1HA2\x1b[4;1HA3\x1b[5;1HA4"
+        } else {
+            ""
+        };
+        let mut v = term(
+            5,
+            10,
+            &format!("L0\r\nL1\r\nL2\r\nL3\r\nL4{alt}\x1b[3;1H\x1b7\x1b[5;1H"),
+        );
+        v.resize(3, 10);
+        v.feed(s);
+        first::<3>(&v)
+    };
+    t.eq(7354, saved(false, b"\x1b8X"), ["L2", "L3", "X4"]);
+    t.ok(
+        7355,
+        saved(true, b"\x1b8X") == ["A2", "A3", "X4"]
+            && saved(true, b"\x1b[?1049lX") == ["L2", "L3", "L4X"],
+    );
+    t.eq(
+        7356,
+        first::<3>(&term(3, 5, "\x1b7\x1b[?7l\x1b8abcdef")),
+        ["abcdf", "", ""],
+    );
+    t.ok(
+        7357,
+        first(&term(3, 5, "\x1b[?7l\x1b7\x1b[?7h\x1b8abcdef")) == ["abcde", "f", ""]
+            && rp("\x1b[?7l\x1b7\x1b[?7h\x1b8\x1b[?7$p") == ["\x1b[?7;1$y"],
+    );
+    t.eq(
+        7358,
+        first::<3>(&term(3, 5, "\x1b[?7l\x1b8abcdef")),
+        ["abcdf", "", ""],
+    );
+    let hw = term(3, 6, "hello world");
+    t.ok(
+        7359,
+        hw.all_text() == "hello world"
+            && hw.range((0, 0), (1, 5)) == "hello world"
+            && hw.line(0) == Some(("hello".into(), true)),
+    );
+    let mut wid = term(3, 5, "abcdefgh");
+    wid.resize(3, 10);
+    t.ok(
+        7360,
+        wid.range((0, 0), (1, 3)) == "abcdefgh" && wid.all_text() == "abcdefgh",
+    );
+    let wg = term(3, 5, "abcd中");
+    t.ok(
+        7361,
+        wg.range((0, 0), (1, 2)) == "abcd中" && wg.all_text() == "abcd中",
+    );
+    let s = term(2, 6, "hello world\r\nx\r\ny\r\nz");
+    let mut w = term(2, 5, "abcdefgh\r\n1\r\n2\r\n3");
+    w.resize(2, 10);
+    t.ok(
+        7362,
+        s.history_len() == 3
+            && s.all_text() == "hello world\nx\ny\nz"
+            && s.range((0, 0), (1, 5)) == "hello world"
+            && w.all_text() == "abcdefgh\n1\n2\n3"
+            && w.range((0, 2), (1, 2)) == "cdefg",
+    );
+    let dcs = "\u{90}ignored\u{9c}visible";
+    let osc = "\u{9d}0;mytitle\u{9c}visible";
+    let title = term(3, 20, osc);
+    t.ok(
+        7363,
+        first(&term(3, 20, dcs)) == ["visible"]
+            && first(&title) == ["visible"]
+            && title.title == "mytitle"
+            && first(&term(
+                3,
+                20,
+                "\u{9f}apc\u{9c}A\u{9e}pm\u{9c}B\u{98}sos\u{9c}C\x1bPq\u{9c}D",
+            )) == ["ABCD"]
+            && term(3, 20, "\x1b]2;a\u{a0}b\u{9c}").title == "a\u{a0}b",
+    );
+    t.ok(
+        7364,
+        [dcs, osc, "\x1b]2;a\u{c2}b\u{9c}c"]
+            .iter()
+            .all(|s| splits(3, 20, s.as_bytes())),
+    );
+    let v = term(3, 10, "中\u{301}\x1b[1;2Hx");
+    t.ok(
+        7365,
+        v.view(0, 0)[0] == vt::Glyph::blank(Paint::default()) && v.view(0, 0)[1].ch == 'x',
+    );
+    let v = term(3, 10, "\x1b]8;;http://a\x07中\x1b]8;;\x07\x1b[1;1Hx");
+    let r = v.view(0, 0);
+    t.ok(
+        7366,
+        r[1].link().is_none() && r[1].ch == ' ' && r[0].link().is_none(),
+    );
+    t.ok(
+        7367,
+        [(3, 0, ""), (2, 1, "\r\n1\r\n2")]
+            .into_iter()
+            .all(|(h, b, s)| {
+                let mut v = term(h, 10, &format!("abcd中\u{301}{s}"));
+                v.resize(h, 5);
+                let c = &v.view(b, 0)[4];
+                c.ch == ' ' && c.marks().is_empty()
+            }),
+    );
+    t.ok(
+        7368,
+        ["a中\u{301}b\x1b[1;3H\x1b[@", "a中\u{301}bc\x1b[1;3H\x1b[P"]
+            .iter()
+            .all(|s| term(3, 6, s).view(0, 0)[1].marks().is_empty()),
+    );
+    let line = |s: &str| term(3, 5, &format!("abcdefgh\x1b[1;{s}")).line(0);
+    t.eq(7369, line("1H12345\r\nnext"), Some(("12345".into(), false)));
+    t.eq(7370, line("1H\x1b[2P"), Some(("cde".into(), false)));
+    t.eq(
+        7371,
+        [line("4H\x1b[2@"), line("1H\x1b[2@")],
+        [Some(("abc".into(), false)), Some(("  abc".into(), true))],
+    );
+    t.eq(
+        7372,
+        ["1HXY", "1H12345678", "1H\x1b[P\x1b[1;5Hfg"].map(line),
+        ["XYcde", "12345", "bcdef"].map(|s| Some((s.to_string(), true))),
+    );
+    let uri = |s: &str| {
+        term(3, 10, &format!("\x1b]8;;http://a{s}b\x07X")).view(0, 0)[0]
+            .link()
+            .cloned()
+    };
+    t.ok(
+        7373,
+        ["\t", "\x7f", "\u{85}", "\n"]
+            .iter()
+            .all(|s| uri(s).is_none())
+            && uri("é").as_deref() == Some("http://aéb"),
+    );
+    let cwd = |s: &str| Vt::new(3, 10, 100).feed(format!("\x1b]7;file://h/a{s}b\x07").as_bytes());
+    t.ok(
+        7374,
+        ["%0A", "%7F", "%C2%85", "\t", "\u{85}"]
+            .iter()
+            .all(|s| cwd(s).is_empty())
+            && cwd("%C3%A9") == [vt::Event::Cwd("h".into(), "/aéb".into())],
+    );
+    let v = term(3, 10, "\x1b[?1049hhello\x1b[?1049h");
+    t.ok(
+        7375,
+        first::<3>(&v).iter().all(String::is_empty) && v.cursor() == Some((0, 5)),
+    );
+    t.eq(7376, first::<1>(&term(1, 10, "abc\x1b[rX")), ["abcX"]);
 }

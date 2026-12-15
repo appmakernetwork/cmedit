@@ -6,3 +6,5 @@ id	reason	observed
 7283	The terminal panel compares the entire nonce suffix. Haskell checks just its first field.	expected [[(Some(1), "make test", false)], [(Some(1), "make test", false)], [(Some(1), "make test", true)], [(Some(1), "make test;s3cr3t", false)]], saw [[(Some(1), "make test", false)], [(Some(1), "make test", false)], [(Some(1), "make test", false)], [(Some(1), "make test;s3cr3t", false)]]
 7289	Rust ignores child OSC 52 clipboard writes and truncates oversized titles.	expected true, saw false
 7302	Scrollback retains the undercurl but lacks the child terminal’s SGR 58 colour.	expected ["\u{1b}[0;31m", "\u{1b}[0;4:3;58:5:2m", "\u{1b}[0m"], saw ["\u{1b}[0;31m", "\u{1b}[0;4:3m", "\u{1b}[0m"]
+7359	Range extraction trims a real space at a soft wrap in the visible grid.	expected true, saw false
+7362	Scrollback discards real trailing spaces at soft wraps.	expected true, saw false
