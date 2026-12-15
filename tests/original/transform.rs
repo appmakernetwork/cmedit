@@ -178,8 +178,22 @@ fn validation(t: &mut Checks) {
     use Work::{Resize, Rotate};
     let max = isize::MAX as usize;
     let neg = |n: isize| (-n) as usize;
-    // A Vec is zero-based by construction. Leave nonzero array lower
-    // bounds unassigned. Incomplete/extra RGBA pixels use whole pixels.
+    // The reference image with byte indices 1..=64 claims to be 4×4.
+    // A Rust Vec has no lower-bound field. Preserve those absolute byte
+    // indices by leaving byte zero unused, padding the last partial pixel
+    // to fit Vec<[u8;4]>. The valid 0..=63 control must pass both jobs.
+    let indexed = |bytes: std::ops::RangeInclusive<usize>| {
+        let mut img = solid(4, 4, [0; 4]);
+        img.pixels.resize((bytes.end() + 1).div_ceil(4), [0; 4]);
+        img.pixels.as_flattened_mut()[bytes].fill(0);
+        img
+    };
+    for (id, op) in [(6357, Rotate(Vertical)), (6360, Resize(2, 2))] {
+        t.ok(
+            id,
+            run(indexed(0..=63), op).is_ok() && run(indexed(1..=64), op).is_err(),
+        );
+    }
     for (id, w, h, len, work) in [
         (6347, 0, 4, 0, Rotate(Right)),
         (6348, 4, neg(1), 0, Rotate(Right)),
@@ -280,4 +294,80 @@ pub(crate) fn run(t: &mut Checks) {
     resized(t);
     validation(t);
     deterministic(t);
+    work(t);
+}
+
+// There is no estimated CPU score in Rust. Count source pixels/taps
+// consumed by the actual worker instead. Never use elapsed time to order
+// transforms and never run a full-size transform in a key handler.
+thread_local! {static VISITS:std::cell::Cell<u64>=const{std::cell::Cell::new(0)};}
+pub(super) fn reads(count: usize) {
+    VISITS.set(VISITS.get().saturating_add(count as u64))
+}
+fn work(t: &mut Checks) {
+    use crate::{
+        editor::{
+            Effect,
+            original_picture_ui::{edit, picture},
+        },
+        menu::Action::Picture as Act,
+        picture::Action,
+    };
+    let cost = |side, op| {
+        let mut img = solid(1, 1, [0; 4]);
+        if side <= 2000 {
+            img = solid(side, side, [0; 4]);
+        } else {
+            img.width = side;
+            img.height = side;
+        }
+        let task = Picture::default().plan(1, img.into(), op);
+        VISITS.set(0);
+        let status = task.run(|| false).map(|_| ());
+        (VISITS.take(), status)
+    };
+    let resize = |src, dst| {
+        let (work, status) = cost(src, Work::Resize(dst, dst));
+        status.unwrap();
+        work
+    };
+    t.eq(
+        6385,
+        cost(1000, Work::Resize(1000, 1000)),
+        (0, Err("Size unchanged")),
+    );
+    t.ok(
+        6386,
+        TURNS
+            .iter()
+            .all(|&turn| matches!(cost(100, Work::Rotate(turn)), (1.., Ok(())))),
+    );
+    t.ok(6387, resize(2000, 1000) > resize(200, 100));
+    t.ok(
+        6388,
+        resize(1000, 500) > cost(1000, Work::Rotate(Vertical)).0,
+    );
+    // Exercise the nonzero synchronous threshold with an actual small
+    // inverse turn. The forward action must still run on a worker.
+    let mut e = edit(picture("/tmp/small.png", "PNG", 2, 1, true));
+    let job = Work::Rotate(Right);
+    let started = e.action(Act(Action::Turn(Right)));
+    let result = e.raster_plan(job).unwrap().run(|| false);
+    e.raster_done(result);
+    let rotated = e.doc().image.as_ref().unwrap().height == 2;
+    let undo = e.action(Act(Action::Undo));
+    t.ok(
+        6389,
+        matches!(started.as_slice(),[Effect::Raster(w)]if *w==job)
+            && rotated
+            && undo.is_empty()
+            && e.doc().image.as_ref().unwrap().height == 1,
+    );
+    let max = isize::MAX as usize;
+    let (visited, result) = cost(max, Work::Resize(max, max));
+    t.eq(
+        6390,
+        (visited, result),
+        (0, Err("Invalid image dimensions")),
+    );
 }

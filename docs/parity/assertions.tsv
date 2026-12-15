@@ -6355,10 +6355,10 @@ id	source	rust	assertion
 6354	test/ImageTransformSpec.hs	transform	hostile resize neg dst h
 6355	test/ImageTransformSpec.hs	transform	hostile turn short array
 6356	test/ImageTransformSpec.hs	transform	hostile turn long array
-6357	test/ImageTransformSpec.hs	-	hostile turn nonzero lo
+6357	test/ImageTransformSpec.hs	transform	hostile turn nonzero lo
 6358	test/ImageTransformSpec.hs	transform	hostile resize short array
 6359	test/ImageTransformSpec.hs	transform	hostile resize long array
-6360	test/ImageTransformSpec.hs	-	hostile resize nonzero lo
+6360	test/ImageTransformSpec.hs	transform	hostile resize nonzero lo
 6361	test/ImageTransformSpec.hs	transform	hostile resize > maxPixels
 6362	test/ImageTransformSpec.hs	transform	hostile resize overflow mul
 6363	test/ImageTransformSpec.hs	transform	hostile resize huge dims
@@ -6383,12 +6383,12 @@ id	source	rust	assertion
 6382	test/ImageTransformSpec.hs	transform	determinism resize X-only 1 vs 4
 6383	test/ImageTransformSpec.hs	transform	determinism resize Y-only 1 vs 4
 6384	test/ImageTransformSpec.hs	transform	determinism resize streaming fallback 1 vs 4
-6385	test/ImageTransformSpec.hs	-	cost same-size resize is 0
-6386	test/ImageTransformSpec.hs	-	cost positive for turns
-6387	test/ImageTransformSpec.hs	-	cost grows with image size
-6388	test/ImageTransformSpec.hs	-	cost resize exceeds flip on same size
-6389	test/ImageTransformSpec.hs	-	cost threshold positive
-6390	test/ImageTransformSpec.hs	-	cost overflow-safe on maxBound
+6385	test/ImageTransformSpec.hs	transform	cost same-size resize is 0
+6386	test/ImageTransformSpec.hs	transform	cost positive for turns
+6387	test/ImageTransformSpec.hs	transform	cost grows with image size
+6388	test/ImageTransformSpec.hs	transform	cost resize exceeds flip on same size
+6389	test/ImageTransformSpec.hs	transform	cost threshold positive
+6390	test/ImageTransformSpec.hs	transform	cost overflow-safe on maxBound
 6391	test/HintBarSpec.hs	hint_bar	view: a picture opens in pixels on a pixel terminal
 6392	test/HintBarSpec.hs	hint_bar	view: a turns pixels into ASCII
 6393	test/HintBarSpec.hs	hint_bar	view: ... which the status line names

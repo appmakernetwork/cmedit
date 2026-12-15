@@ -48,6 +48,8 @@ pub(super) fn turn(img: &Image, mode: Turn) -> Image {
     } else {
         blank(img, w, h)
     };
+    #[cfg(test)]
+    super::original_transform::reads(w * h);
     for y in 0..h {
         for x in 0..w {
             let idx = match mode {
@@ -148,6 +150,8 @@ pub(crate) fn scale(
             (src.height, dst.height, dst.width)
         };
         let lookup: Vec<_> = (0..m).map(|i| weights(n, m, i)).collect();
+        #[cfg(test)]
+        super::original_transform::reads(lookup.iter().map(Vec::len).sum::<usize>() * lines);
         for y in 0..lines {
             if stop() {
                 return;
