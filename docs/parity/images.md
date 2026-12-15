@@ -63,6 +63,10 @@ four scales and in raw mode. See the [before and after results](../benchmarks/jp
 
 ## PNG acceleration
 
+The [PNG benchmark](../benchmarks/png.md) has per-fixture timings, peak
+memory and reproduction steps for the earlier Rust, updated Rust and
+Haskell decoders.
+
 The [row filters](../../src/formats/image/png/filters.rs) use SSSE3 for
 Sub and SSE4.1 for multi-byte Paeth when available on x86-64. Sub
 reconstructs 16 bytes at a time, carrying the preceding channels across

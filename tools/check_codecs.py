@@ -33,8 +33,12 @@ LABELS = ("Rust", "Haskell")
 METRICS = ("decode_ms", "peak_rss_mib")
 
 
-def plans(large):
+def plans(large, png_only=False):
     for fmt, cases in CASES.items():
+        if png_only:
+            if fmt != "PNG":
+                continue
+            cases = cases + [("photo-gray.png", "Grey"), ("photo-pal.png", "Indexed")]
         for name, label, *scale in cases + (LARGE if large and fmt == "JPEG XL" else []):
             if name == "big420.jpg":
                 path = Path("target/jpeg") / name
@@ -67,10 +71,16 @@ def validate(item, runs, labels=LABELS):
     return summaries
 
 
-def results(directory, binaries=False):
-    data = json.loads((directory/"codec-bench.json").read_text())
+def results(directory, binaries=False, *, png_only=False, previous=None):
+    filename = "png-bench.json" if png_only else "codec-bench.json"
+    data = json.loads((directory/filename).read_text())
     rows = data["workloads"]
-    expected = list(plans(data["large"]))
+    expected = list(plans(data["large"], png_only))
+    labels = LABELS + (("Previous",) if "Previous" in data["binaries"] else ())
+    assert set(data["binaries"]) == set(labels)
+    assert all(len(bytes.fromhex(value)) == 32 for value in data["binaries"].values())
+    if previous is not None:
+        assert digest(previous) == data["binaries"]["Previous"]
     assert len(rows) == len(expected)
     if binaries:
         for lang, exe in zip(LABELS, ("target/release/examples/image_decode", "target/images/hs-decode")):
@@ -84,7 +94,7 @@ def results(directory, binaries=False):
         assert len(bytes.fromhex(item["sha256"])) == 32
         if binaries:
             assert digest(path) == item["sha256"] and path.stat().st_size == item["bytes"]
-        values = validate(item, data["runs"])
+        values = validate(item, data["runs"], labels)
         assert item["medians"] == values
         output.append((fmt, label, [[values[lang][metric] for lang in LABELS] for metric in METRICS]))
     return data, output
@@ -94,8 +104,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", nargs="?", type=Path, default=Path("target"))
     parser.add_argument("--binaries", action="store_true")
+    parser.add_argument("--png-only", action="store_true", help="check the seven PNG workloads in png-bench.json")
+    parser.add_argument("--previous", type=Path, help="verify the saved earlier Rust executable too")
     opts = parser.parse_args()
-    data, rows = results(opts.directory, opts.binaries)
+    data, rows = results(opts.directory, opts.binaries, png_only=opts.png_only, previous=opts.previous)
     for fmt, label, ((ms, other), (rss, reference)) in rows:
         print(f"| {fmt} | {label} | {ms:.2f} / {other:.2f} | {rss:.2f} / {reference:.2f} |")
     for k, metric in enumerate(METRICS):

@@ -51,9 +51,7 @@ def measure(executable, path, home, scale, *, raw=False):
 def run(large, runs, dest, *, png_only=False, previous=None):
     commits = {lang: subprocess.check_output(["git", "-C", folder, "rev-parse", "HEAD"], text=True).strip()
                for lang, folder in [("Rust", "."), ("Haskell", reference)]}
-    paths = [(path, den) for fmt, _, path, den in plans(large) if not png_only or fmt=="PNG"]
-    if png_only:
-        paths.extend((fixtures/name,1) for name in ("photo-gray.png","photo-pal.png"))
+    paths = [(path, den) for _, _, path, den in plans(large, png_only)]
     binaries = dict(binary)
     if previous:
         binaries["Previous"] = previous.resolve()
