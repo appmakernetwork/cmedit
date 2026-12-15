@@ -18,11 +18,7 @@ impl Pagination {
         let d = e.doc();
         let p = d.pages()?;
         let book = p.source.docx()?;
-        if !book.pending()
-            || e.terminal.activity.is_some()
-            || e.loading.is_some()
-            || e.panel.visible
-        {
+        if !book.pending() || e.loading.is_some() || e.panel.visible {
             return None;
         }
         Some((d.id, d.revision))

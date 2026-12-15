@@ -70,7 +70,6 @@ impl Editor {
             && !self.panel.visible
             && !self.file_work
             && self.transfer.active.is_none()
-            && self.terminal.activity.is_none()
             && self.doc().folder.as_ref().is_some_and(|f| {
                 f.marks.is_empty()
                     && f.drag.is_none()

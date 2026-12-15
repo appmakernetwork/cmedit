@@ -145,7 +145,7 @@ impl Blocks {
 impl Tab {
     pub fn empty_prompt(&self) -> bool {
         self.exit.is_none()
-            && self.job.is_none()
+            && self.stats.job.is_none()
             && !self.vt.alternate()
             && self.blocks.rows.front().is_some_and(|b| {
                 b.output.is_none()

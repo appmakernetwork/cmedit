@@ -121,13 +121,18 @@ impl Pty {
         })?;
         Ok(())
     }
-    pub fn signal(&mut self, sig: Signal) -> io::Result<()> {
+    pub fn signal(&mut self, sig: Signal, expected: Option<u32>) -> io::Result<()> {
         let target = match sig {
             Signal::Resume => self.paused,
             Signal::Interrupt => self.foreground(),
             _ => self.job(),
         }
         .ok_or_else(|| io::Error::other("No running command"))?;
+        // A confirmation belongs to one process group. Never resolve
+        // the target again after checking it against that group.
+        if expected.is_some_and(|id| id != target) {
+            return Err(io::Error::other("That command has finished"));
+        }
         self.send(target, sig as i32)?;
         if sig == Signal::Pause {
             self.paused = Some(target)

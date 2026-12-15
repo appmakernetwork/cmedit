@@ -27,7 +27,6 @@ fn resident(e: &Editor) -> Option<&Sheet> {
 pub(super) fn strip(e: &Editor) -> Option<&Sheet> {
     if e.doc().vector.as_ref()?.mode != Mode::Auto
         || e.loading.is_some()
-        || e.terminal.activity.is_some()
         || e.panel.visible
         || !e.graphical_ui() && (e.menu.is_some() || e.has_modal())
     {

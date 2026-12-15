@@ -12,12 +12,18 @@ pub enum Signal {
 
 mod blocks;
 mod links;
+pub mod report;
+mod stats;
 use crate::{
     vt::{Event, Vt},
     width,
 };
 pub use blocks::{Block, Blocks};
 pub use links::Link;
+#[cfg(target_os = "linux")]
+pub(crate) use stats::Process;
+pub(crate) use stats::Sample;
+pub use stats::{Clock, Run, Stats};
 use std::path::PathBuf;
 
 pub const MAX_TABS: usize = 9;
@@ -30,6 +36,8 @@ pub enum Request {
     Write(u64, Vec<u8>),
     Rerun(u64, Vec<u8>),
     Signal(u64, Signal),
+    SignalRun(u64, u64, Signal),
+    Report,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,6 +71,7 @@ pub enum Action {
 #[derive(Default)]
 pub struct Panel {
     pub tabs: Vec<Tab>,
+    pub(crate) closed: std::collections::VecDeque<Closed>,
     pub active: usize,
     pub visible: bool,
     pub focused: bool,
@@ -71,7 +80,6 @@ pub struct Panel {
     pub height: Option<usize>,
     pub drag: Drag,
     pub pointer: Option<Point>,
-    pub activity: Option<usize>,
     pub rerun: Option<(u64, String)>,
     next_id: u64,
 }
@@ -85,6 +93,14 @@ pub enum Drag {
     Child(u64),
 }
 
+pub(crate) struct Closed {
+    pub id: u64,
+    pub number: usize,
+    pub shell: String,
+    pub cwd: PathBuf,
+    pub stats: Stats,
+}
+
 pub struct Tab {
     pub id: u64,
     pub vt: Vt,
@@ -93,9 +109,7 @@ pub struct Tab {
     pub reported: Option<(String, PathBuf)>,
     pub shell: String,
     pub exit: Option<i32>,
-    pub job: Option<Run>,
-    pub history: std::collections::VecDeque<Run>,
-    pub serial: u64,
+    pub stats: Stats,
     pub paused: bool,
     pub offset: usize,
     pub selection: Option<(Point, Point)>, // absolute, inclusive, normalized
@@ -141,9 +155,16 @@ impl Tab {
         self.selection = Some(((y, a), (y, b)))
     }
     pub fn feed(&mut self, bytes: &[u8]) -> Vec<Event> {
+        self.feed_at(bytes, Clock::default())
+    }
+    pub fn feed_at(&mut self, bytes: &[u8], now: Clock) -> Vec<Event> {
         let alt = self.vt.alternate();
         let top = self.top();
         let mut events = self.vt.feed(bytes);
+        // A single read can contain a directory change and the next
+        // command. Record its reported directory in order. The driver
+        // separately checks the host before following it on disk.
+        let mut directory = None;
         events.retain(|ev| {
             if let Event::Mark {
                 line,
@@ -153,8 +174,19 @@ impl Tab {
             } = ev
             {
                 self.blocks.mark(*line, *col, *kind, value);
+                self.stats.mark(
+                    now,
+                    directory.as_deref().unwrap_or(&self.cwd),
+                    *kind,
+                    self.blocks.rows.front(),
+                );
                 false
             } else {
+                if let Event::Cwd(_, path) = ev
+                    && std::path::Path::new(path).is_absolute()
+                {
+                    directory = Some(PathBuf::from(path));
+                }
                 true
             }
         });
@@ -193,9 +225,7 @@ impl Panel {
             reported: None,
             shell: "shell".into(),
             exit: None,
-            job: None,
-            history: Default::default(),
-            serial: 0,
+            stats: Stats::default(),
             paused: false,
             offset: 0,
             selection: None,
@@ -206,7 +236,18 @@ impl Panel {
     }
     pub fn remove(&mut self, id: u64) {
         if let Some(i) = self.tabs.iter().position(|t| t.id == id) {
-            self.tabs.remove(i);
+            let mut tab = self.tabs.remove(i);
+            tab.stats.end(Some(129));
+            if tab.stats.finished != 0 {
+                self.closed.truncate(7);
+                self.closed.push_front(Closed {
+                    id,
+                    number: i + 1,
+                    shell: tab.shell,
+                    cwd: tab.cwd,
+                    stats: tab.stats,
+                });
+            }
             if i < self.active || self.active >= self.tabs.len() {
                 self.active = self.active.saturating_sub(1)
             }
@@ -218,7 +259,6 @@ impl Panel {
         if self.rerun.as_ref().is_some_and(|(tid, _)| *tid == id) {
             self.rerun = None
         }
-        self.activity = None;
         self.drag = Drag::None;
     }
     pub fn rows(&self, total: usize, percent: usize) -> usize {
@@ -307,65 +347,10 @@ impl Panel {
     }
 }
 
-/// A snapshot of one foreground process group. Times come from the driver.
-/// No commands or arguments enter the persistent document/session store.
-pub struct Run {
-    pub id: u64,
-    pub group: u32,
-    pub name: String,
-    pub start: u64,
-    pub ms: u64,
-    pub peak_kib: u64,
-    pub result: &'static str,
-}
-impl Run {
-    pub fn duration(&self) -> String {
-        if self.ms < 1000 {
-            format!("{} ms", self.ms)
-        } else {
-            format!("{:.1} s", self.ms as f64 / 1000.)
-        }
-    }
-    pub fn memory(&self) -> String {
-        if self.peak_kib >= 1024 {
-            format!("{:.1} MiB", self.peak_kib as f64 / 1024.)
-        } else {
-            format!("{} KiB", self.peak_kib)
-        }
-    }
-    pub fn clock(&self) -> String {
-        format!(
-            "{:02}:{:02}:{:02}",
-            self.start / 3600 % 24,
-            self.start / 60 % 60,
-            self.start % 60
-        )
-    }
-}
 impl Tab {
     pub fn runs(&self) -> impl Iterator<Item = &Run> {
-        self.job.iter().chain(self.history.iter())
+        self.stats.runs()
     }
-    pub fn export(&self) -> String {
-        use std::fmt::Write;
-        let mut out = String::from("id,start_utc,duration_s,result,peak_kib,command");
-        for r in self.runs() {
-            let _ = write!(
-                out,
-                "\n{},{},{:.3},{},{},\"{}\"",
-                r.id,
-                r.clock(),
-                r.ms as f64 / 1000.,
-                r.result,
-                r.peak_kib,
-                r.name.replace('"', "\"\"")
-            );
-        }
-        out
-    }
-}
-
-impl Tab {
     pub fn pipe_title(&self) -> String {
         if let Some(b) = self.blocks.rows.front()
             && !b.command.is_empty()

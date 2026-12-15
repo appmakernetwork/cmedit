@@ -51,7 +51,6 @@ impl Editor {
             || self.file_work
             || self.transfer.active.is_some()
             || self.panel.visible
-            || self.terminal.activity.is_some()
             || self.explorer.dragging
             || !matches!(self.drag, Drag::None)
             || !matches!(self.terminal.drag, crate::terminal::Drag::None)
@@ -106,7 +105,6 @@ impl Editor {
             || l.terminal_top <= l.top
             || self.loading.is_some()
             || self.panel.visible
-            || self.terminal.activity.is_some()
         {
             return None;
         }

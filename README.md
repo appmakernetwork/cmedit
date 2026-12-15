@@ -76,7 +76,7 @@ restores the original theme. Use Settings to keep a default.
 | Open a web link | Ctrl+click an HTTP or HTTPS URL or right-click an unselected link |
 | Move through diagnostics | F8, Shift+F8 |
 | Focus the terminal or return to the editor | Ctrl+backtick |
-| New terminal, terminal activity | Ctrl+Shift+backtick, Shift+F9 |
+| New terminal, terminal activity | Ctrl+Shift+backtick, F9 in the editor or Shift+F9 anywhere |
 | Toggle a bookmark, next or previous | F2, Shift+F2, Ctrl+F2 |
 | Show the explorer, wrap, show numbers | Ctrl+B, Alt+Z, Alt+L |
 | Settings | File → Settings or Ctrl+, |
@@ -369,11 +369,26 @@ crash journal.** Save working copies as you go.
 
 On POSIX, **File → Open Terminal Panel** starts the configured shell. Use
 the Terminal menu to search scrollback, open output in an editor tab, send a
-selection, collect diagnostics or control a foreground job. **Shift+F9**
-opens Terminal Activity. Press **E** there for a CSV tab of recorded runs.
+selection, collect diagnostics or control a foreground job.
 Bash, Zsh and fish integration tracks command boundaries and exit status.
 For a recognised command, Rerun on Save can repeat it after writing a file.
 Enable this only for a command you intend to repeat.
+
+**Terminal Activity** opens with F9 in the editor or Shift+F9 from the
+panel. Ctrl+F searches the live Markdown report. Ctrl+Shift+S saves a
+copy while the report stays open. On a command row, Enter jumps to its
+output, `c` copies the command and `r` reruns it. An estimated or unverified
+command is typed for review. Only a verified command at an empty prompt
+can run immediately. Press `k` to interrupt the current command or `K` to
+confirm a forced stop.
+
+The report shows up to 40 recent commands per terminal. Press `e` for
+an editable CSV of the last 200 finished commands in each open terminal
+and up to eight closed terminals. Unsaved generated reports and tables
+stay out of session snapshots and recovery journals. Save the CSV to keep
+it. Linux process samples include CPU, resident memory and the process
+tree. Brief jobs may finish between samples. Without shell integration,
+command lines and times are estimates.
 
 Change the shell, focus key, panel height, scrollback and notification
 delay in Settings. Applications running inside the terminal can display

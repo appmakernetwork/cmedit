@@ -29,7 +29,7 @@ impl Editor {
         (width * height <= crate::caps::STILL_PIXELS || self.can_graphics()).then_some((p, w, h))
     }
     pub(crate) fn overlay_protocol(&self, img: &Image) -> Option<(Protocol, usize, usize)> {
-        if self.terminal.activity.is_some() || self.loading.is_some() {
+        if self.loading.is_some() {
             return None;
         }
         let (protocol, cell_w, cell_h) = self.image_protocol()?;
@@ -46,11 +46,7 @@ impl Editor {
     pub(crate) fn playback(&self) -> Option<Playback> {
         let animation = self.doc().playing()?;
         let img = self.doc().image.as_ref()?;
-        if self.loading.is_some()
-            || self.terminal.activity.is_some()
-            || self.rows < 4
-            || self.cols < 8
-        {
+        if self.loading.is_some() || self.rows < 4 || self.cols < 8 {
             return None;
         }
         let v = self.layout().view;

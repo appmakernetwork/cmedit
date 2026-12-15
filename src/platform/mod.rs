@@ -14,6 +14,7 @@ pub mod process;
 #[cfg(windows)]
 #[path = "process_windows.rs"]
 pub mod process;
+pub(crate) mod procstat;
 #[cfg(unix)]
 pub mod pty;
 #[cfg(windows)]

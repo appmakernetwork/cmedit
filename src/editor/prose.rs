@@ -19,7 +19,6 @@ impl Editor {
             && d.image.is_none()
             && d.pager.is_none()
             && !self.panel.visible
-            && self.terminal.activity.is_none()
     }
     pub fn prose_view(&self) -> Option<View<'_>> {
         if !self.config.prose || self.loading.is_some() {

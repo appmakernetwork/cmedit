@@ -86,7 +86,6 @@ impl Editor {
             || d.showing_vector()
             || d.pager.is_some()
             || self.panel.visible
-            || self.terminal.activity.is_some()
         {
             return None;
         }

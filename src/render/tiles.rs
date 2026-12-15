@@ -259,7 +259,6 @@ impl Tiles {
             || e.cols < 18
             || e.panel.visible
             || e.loading.is_some()
-            || e.terminal.activity.is_some()
             || !e.graphical_ui()
                 && (e.explorer.modal.is_some() || e.settings.is_some() || e.picker.is_some())
         {

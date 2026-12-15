@@ -79,10 +79,7 @@ fn draw_base(e: &Editor, s: &mut Screen, cache: &mut Highlight) -> Vec<tiles::Ti
         terminal::draw(e, l, s);
         return pictures;
     }
-    if let Some(selected) = e.terminal.activity {
-        *cache = Highlight::default();
-        terminal::activity(e, l, s, selected)
-    } else if e.panel.visible {
+    if e.panel.visible {
         *cache = Highlight::default();
         search::draw(e, l, s)
     } else if let Some(f) = &e.doc().folder {
@@ -139,7 +136,6 @@ fn draw_base(e: &Editor, s: &mut Screen, cache: &mut Highlight) -> Vec<tiles::Ti
     tree::panel(s, e, l);
     if l.top == 2
         && !e.panel.visible
-        && e.terminal.activity.is_none()
         && let Some(p) = e.doc().picture.as_deref()
     {
         s.fill(1, l.left, l.cols.saturating_sub(l.left), ' ', Style::Menu);
@@ -531,7 +527,7 @@ fn chrome(e: &Editor, l: Layout, s: &mut Screen) {
     }
     let start = width::cells(&left) + 2;
     let room = rx.saturating_sub(start + 2);
-    let problem = if e.terminal.focused || e.terminal.activity.is_some() {
+    let problem = if e.terminal.focused {
         None
     } else {
         e.issues.at(d.cursor).map(|d| d.describe())

@@ -144,7 +144,6 @@ pub(super) struct Placement {
 pub(super) fn plan(e: &Editor) -> Option<Placement> {
     let (protocol, cw, ch) = e.caps.pixels()?;
     if e.panel.visible
-        || e.terminal.activity.is_some()
         || e.loading.is_some()
         || !e.graphical_ui() && (e.menu.as_ref().is_some_and(|m| m.open) || e.has_modal())
     {

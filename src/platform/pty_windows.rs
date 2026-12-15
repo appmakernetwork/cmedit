@@ -23,7 +23,7 @@ impl Pty {
     pub fn job(&self) -> Option<u32> {
         None
     }
-    pub fn signal(&mut self, _: Signal) -> io::Result<()> {
+    pub fn signal(&mut self, _: Signal, _: Option<u32>) -> io::Result<()> {
         Err(io::ErrorKind::Unsupported.into())
     }
     pub fn status(&mut self) -> io::Result<Option<i32>> {

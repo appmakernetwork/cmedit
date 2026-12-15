@@ -421,7 +421,7 @@ fn shell_keeps_its_keys_while_the_document_is_busy() {
             mouse(98, row - 1, true, false),
         ] {
             assert!(e.update(key).is_empty());
-            assert!(e.menu.is_none() && e.dialog.is_none() && e.terminal.activity.is_none());
+            assert!(e.menu.is_none() && e.dialog.is_none() && !e.doc().is_activity());
             assert_eq!(e.terminal.tabs.len(), 1);
         }
         e.update(TOGGLE);

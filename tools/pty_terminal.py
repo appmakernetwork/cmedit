@@ -1,4 +1,5 @@
 """Exercise real child processes in the Rust panel using upstream scenarios."""
+import csv
 import os
 import sys
 import tempfile
@@ -40,6 +41,77 @@ term.session=mapped_session
 
 term.new_home=home
 
+def live_report():
+    """Use real, short Bash builtins, including a verified rerun in this test's private HOME."""
+    base = Path(couple.new_home())
+    s = couple.session(str(base))
+    try:
+        couple.open_panel(s)
+        cmd = "echo ok >> proof"
+        for command in ["true", "echo 'one,two'", cmd]:
+            couple.run(s, command, settle=0.12)
+        proof = base / "proof"
+        assert s.until(lambda: proof.exists() and proof.read_text() == "ok\n", 3)
+        s.send(term.SHIFT_F9)
+        assert s.wait_screen("Recent commands", 5), s.screen.text()
+        assert s.wait_screen(cmd, 3)
+        s.send(b"\x06")
+        assert s.wait_screen("Find:", 3), s.screen.text()
+        s.type("#3")
+        s.send(b"\r")
+        s.pump(1.25)  # cross a refresh with the selection in place
+        s.type("c")
+        assert s.wait_screen("Copied the command line", 3), s.screen.text()
+        s.send(b"\x1b[115;6u")
+        assert s.wait_screen("Save a Copy of the Report", 3), s.screen.text()
+        s.send(b"\r")
+        report = base / "terminal-activity.md"
+        assert s.until(report.exists, 3), s.screen.text()
+        original = report.read_text()
+        assert original.startswith("# Terminal Activity\n") and cmd in original
+        assert s.screen.has("[RO]"), s.screen.text()
+        s.type("r")
+        assert s.until(lambda: proof.read_text()=="ok\nok\n",5), s.screen.text()
+        s.send(term.SHIFT_F9)
+        assert s.wait_screen("#4 ", 5), s.screen.text()
+        assert report.read_text() == original
+        s.type("e")
+        assert s.wait_screen("terminal-activity.csv", 3), s.screen.text()
+        s.send(b"\x1b[115;6u")
+        assert s.wait_screen("Save As",3),s.screen.text()
+        s.send(b"\r")
+        path = base / "terminal-activity.csv"
+        assert s.until(path.exists, 3), s.screen.text()
+        rows = list(csv.DictReader(path.read_text().splitlines()))
+        assert [r["command"] for r in rows] == ["true", "echo 'one,two'", cmd, cmd], rows
+        assert all(r["exit"] == "0" for r in rows), rows
+        # Once saved, this CSV is a normal named file and may appear in
+        # a session snapshot. A new live command must not enter storage.
+        private = "echo temp_only_817"
+        s.send(term.TOGGLE)
+        s.pump(0.25)
+        couple.run(s, private, settle=0.25)
+        s.send(term.SHIFT_F9)
+        assert s.wait_screen("#5 ", 4), s.screen.text()
+        s.type("e")
+        assert s.wait_screen("terminal-activity.csv", 3), s.screen.text()
+        s.type("Z\r")
+        s.pump(2.3)
+        journal = base / ".cache/cmedit-rs/journal"
+        assert not list(journal.glob("*.cmj")) and not list(journal.glob("*.lock"))
+        s.send(couple.CTRL_W)
+        assert s.wait_screen("Unsaved Changes", 3), s.screen.text()
+        s.send(b"\t\r")
+        s.pump(0.3)
+        couple.quit_editor(s)
+        assert private not in path.read_text()
+        for root in [base / ".cache/cmedit-rs", base / ".config/cmedit-rs"]:
+            for state in root.rglob("*"):
+                if state.is_file() and not state.is_symlink():
+                    assert private.encode() not in state.read_bytes(), state
+    finally:
+        s.close()
+
 def teardown():
     # The reference cleanup invokes pkill by name. Check only the PID we own.
     path=Path(home())
@@ -72,6 +144,7 @@ if __name__=="__main__":
     cases=dict(term.SCENARIOS)
     cases["teardown"]=teardown
     cases["search"]=workflows.terminal_search
+    cases["report"]=live_report
     import pty_term_couple as couple
     for name in ["editor","pipe","socket","flood","marks","forged","rerun","errors"]:
         cases[name]=dict(couple.SCENARIOS)[name]

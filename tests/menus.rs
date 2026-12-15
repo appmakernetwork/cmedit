@@ -290,13 +290,15 @@ fn folder_edit_menu_cuts_and_copies_files_without_editing_text() {
 fn activity_without_a_shell_is_visible_and_protects_the_underlying_file() {
     let mut e = scenario("text");
     e.update(Key::Function(9, Mods::default()));
-    assert_eq!(e.terminal.activity, Some(0));
+    assert!(e.doc().is_activity() && e.doc().readonly);
+    e.refresh_activity(0, 0, true);
     let mut s = Screen::default();
     draw(&e, &mut s);
-    assert!(s.line_text(2).contains("No open terminals"));
+    assert!(s.line_text(5).contains("No terminal is open"));
     e.update(click(8, 3));
     e.update(Key::Char('!'));
-    assert_eq!(e.doc().buffer.text(), "alpha\nbeta");
+    assert!(e.doc().is_activity() && !e.doc().modified());
     e.update(Key::Esc);
-    assert!(e.terminal.activity.is_none());
+    assert!(!e.doc().is_activity());
+    assert_eq!(e.doc().buffer.text(), "alpha\nbeta");
 }

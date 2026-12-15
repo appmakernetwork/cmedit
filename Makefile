@@ -58,7 +58,7 @@ inventory:
 	python3 tools/inventory.py
 	python3 tools/definitions.py
 
-.PHONY: oracle parity parity-menu
+.PHONY: oracle parity parity-menu parity-activity
 oracle:
 	mkdir -p target/oracle
 	ghc --make -O0 -j4 -threaded -outputdir target/oracle -o target/hs-oracle \
@@ -70,7 +70,10 @@ oracle:
 parity-menu: oracle
 	$(CARGO) test --release --test menus --test settings -- --ignored
 
-parity: oracle parity-menu
+parity-activity: oracle
+	$(CARGO) test --release --test activity -- --ignored
+
+parity: oracle parity-menu parity-activity
 	$(CARGO) build --release --example trace
 	python3 -B tools/input_parity.py
 	python3 tools/parity.py

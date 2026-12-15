@@ -233,6 +233,22 @@ synthetic. This measures neither interactive latency nor other formats.
 Use `python3 -B tools/workbook_bench.py --json result.json` to record
 individual measurements, binary hashes and the CSV digest.
 
+## Terminal Activity
+
+`make parity-activity` compares the Markdown report and CSV byte for byte
+with the Haskell implementation for seven histories, from no terminal
+through 203 commands. Shell marks supply the command boundaries. A
+separate test exercises process accounting with synthetic times, including
+PID reuse, stale observations and changing memory consumption. The
+Linux worker follows the shell's process tree through `/proc`. If the
+per-thread child lists are unavailable, descendant metrics may be missing.
+
+`make pty-terminal` includes a private Bash session that finds and copies
+a short command, saves a report, reruns a verified command, exports CSV,
+and checks that later unsaved commands stay out of the journal and session
+snapshots. The original shell scenarios also exercise fallback timing,
+memory, signals, notifications, input flooding and process teardown.
+
 ## Terminal images and graphics transport
 
 The integrated terminal decodes direct Kitty RGB, RGBA and PNG messages

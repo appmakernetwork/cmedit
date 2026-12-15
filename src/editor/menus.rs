@@ -70,7 +70,6 @@ impl Editor {
             });
         }
         self.terminal.focused = false;
-        self.terminal.activity = None;
         if self.doc().showing_vector()
             && matches!(
                 action,

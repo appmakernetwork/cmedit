@@ -157,7 +157,6 @@ impl Editor {
     }
     pub fn go_problem(&mut self, pos: Pos) {
         self.explorer.focused = false;
-        self.terminal.activity = None;
         self.terminal.focused = false;
         self.panel.visible = false;
         self.doc_mut().goto_text(pos);

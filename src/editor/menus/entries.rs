@@ -67,6 +67,8 @@ impl Editor {
                         };
                     } else if !copy && d.readonly {
                         return false;
+                    } else if copy && d.is_activity() {
+                        *item = Item::key("Save a Cop&y…", "Ctrl+Shift+S", Key::CtrlShift('s'));
                     } else if copy && let Some(r) = &d.reader {
                         *item = Item::key(
                             if r.sheet() {

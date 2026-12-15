@@ -2,14 +2,14 @@
 //! poll masters alongside stdin. A child blocked on output cannot stop input.
 use crate::{
     editor::Editor,
-    platform::{control::Server, pty::Pty},
-    terminal::{Request, Run, Signal, Tab},
+    jobs::Worker,
+    platform::{control::Server, procstat, pty::Pty},
+    terminal::{Clock, Request, Signal, Tab},
     vt::Event,
 };
 use std::{
     collections::{BTreeMap, VecDeque},
-    env, fs,
-    io::{self, Read},
+    env, io,
     path::{Path, PathBuf},
     process::Command,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -18,11 +18,30 @@ use std::{
 const MAX_QUEUE: usize = 32 * 1024 * 1024 + 65536;
 const BATCH: usize = 128 * 1024;
 const SYNC: Duration = Duration::from_millis(150);
-const SAMPLE: Duration = Duration::from_millis(200);
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Target {
+    tab: u64,
+    shell: u32,
+    run: Option<u64>,
+    finished: u64,
+}
+struct Reading {
+    target: Target,
+    ms: u64,
+    data: procstat::Snapshot,
+}
+fn unix_now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
 #[derive(Default)]
 pub(super) struct Shells {
     live: BTreeMap<u64, Live>,
     server: Option<Server>,
+    sampler: Worker<Reading>,
+    report: Option<(u64, Instant)>,
 }
 type Size = (usize, usize, Option<(usize, usize)>);
 struct Live {
@@ -31,44 +50,13 @@ struct Live {
     size: Size,
     sync: Option<Instant>,
     started: Instant,
-    sampled: Option<Instant>,
+    due: Option<Instant>,
+    ramp: usize,
     directory: Option<(String, PathBuf)>,
 }
 
 fn size(t: &Tab) -> Size {
     (t.vt.rows(), t.vt.cols(), t.vt.cell_size)
-}
-fn command(pid: u32) -> String {
-    let mut bytes = [0u8; 1024];
-    if let Ok(n) =
-        fs::File::open(format!("/proc/{pid}/cmdline")).and_then(|mut f| f.read(&mut bytes))
-    {
-        let mut args = String::from_utf8_lossy(&bytes[..n])
-            .trim_end_matches('\0')
-            .replace('\0', " ");
-        args.retain(|c| !c.is_control());
-        if !args.is_empty() {
-            return args;
-        }
-    }
-    format!("process {pid}")
-}
-fn memory(pid: u32) -> u64 {
-    let mut bytes = [0; 8192];
-    if let Ok(n) =
-        fs::File::open(format!("/proc/{pid}/status")).and_then(|mut f| f.read(&mut bytes))
-    {
-        for line in String::from_utf8_lossy(&bytes[..n]).lines() {
-            if let Some(s) = line.strip_prefix("VmHWM:") {
-                return s
-                    .split_whitespace()
-                    .next()
-                    .and_then(|s| s.parse().ok())
-                    .unwrap_or_default();
-            }
-        }
-    }
-    0
 }
 impl Live {
     fn spawn(
@@ -130,7 +118,8 @@ impl Live {
             size: (h, w, cell),
             sync: None,
             started: Instant::now(),
-            sampled: None,
+            due: Some(Instant::now()),
+            ramp: 0,
             directory: None,
         })
     }
@@ -177,7 +166,7 @@ impl Live {
             };
             read += n;
             let finished = t.blocks.finished;
-            let events = t.feed(&data[..n]);
+            let events = t.feed_at(&data[..n], self.clock());
             if finished != t.blocks.finished
                 && t.blocks.rerunning
                 && let Some(b) = t.blocks.completed()
@@ -232,68 +221,68 @@ impl Live {
         self.sync = None;
         Ok(changed)
     }
-    fn sample(&mut self, t: &mut Tab, notify: usize, status: &mut String) -> bool {
-        let group = if t.exit.is_some() {
-            None
+    fn clock(&self) -> Clock {
+        Clock {
+            ms: self.started.elapsed().as_millis() as u64,
+            unix: unix_now(),
+        }
+    }
+    fn target(&self, t: &Tab) -> Target {
+        Target {
+            tab: t.id,
+            shell: self.pty.id(),
+            run: t.stats.current(),
+            finished: t.stats.finished,
+        }
+    }
+    fn advance(
+        &mut self,
+        t: &mut Tab,
+        before: Target,
+        notify: usize,
+        message: &mut String,
+    ) -> bool {
+        let now = self.clock();
+        if let Some(exit) = t.exit {
+            t.stats.tick(now);
+            t.stats.end(Some(exit));
         } else {
-            self.pty.job()
-        };
-        let now = Instant::now();
-        let old = t.job.as_ref().map(|r| r.group);
-        if group == old && self.sampled.is_some_and(|s| s.elapsed() < SAMPLE) {
+            t.stats.foreground(now, &t.cwd, self.pty.job())
+        }
+        if before == self.target(t) {
             return false;
         }
-        self.sampled = Some(now);
-        let mut changed = group != old;
-        if let Some(run) = t.job.as_mut() {
-            // A foreground group can be visible between fork and exec. Refresh
-            // its initial label once the new program has had time to start.
-            if group == old && run.ms < 500 {
-                run.name = command(run.group)
-            }
-            run.ms = now.duration_since(self.started).as_millis() as u64;
-            run.peak_kib = run.peak_kib.max(memory(run.group));
-            changed = true
-        }
-        if group != old
-            && let Some(mut run) = t.job.take()
+        if before.finished != t.stats.finished
+            && notify > 0
+            && !t.paused
+            && let Some(r) = t
+                .stats
+                .history
+                .iter()
+                .take((t.stats.finished - before.finished) as usize)
+                .find(|r| r.ms >= (notify as u64).saturating_mul(1000))
         {
-            if run.result == "running" {
-                run.result = "done"
-            }
-            if notify != 0 && run.ms >= notify as u64 * 1000 && !t.paused {
-                *status = format!("{} finished after {:.0}s", run.name, run.ms as f64 / 1000.);
-                t.attention = true
-            }
-            t.history.truncate(199);
-            t.history.push_front(run);
+            *message = r.notification();
+            t.attention = true;
         }
-        if let Some(group) = group
-            && old != Some(group)
-        {
-            self.started = now;
-            t.serial += 1;
-            t.job = Some(Run {
-                id: t.serial,
-                group,
-                name: command(group),
-                start: SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .unwrap_or_default()
-                    .as_secs(),
-                ms: 0,
-                peak_kib: memory(group),
-                result: "running",
-            });
-        }
-        if group.is_none()
-            && let Ok(path) = fs::read_link(format!("/proc/{}/cwd", self.pty.id()))
-            && path != t.cwd
-        {
-            t.cwd = path;
-            changed = true;
-        }
-        changed
+        self.due = Some(Instant::now());
+        self.ramp = 0;
+        true
+    }
+    fn schedule(&mut self, t: &Tab, report: bool) {
+        let interval = if t.stats.job.is_some() {
+            let delay = [50, 100, 200, 400]
+                .get(self.ramp)
+                .copied()
+                .unwrap_or(if report { 500 } else { 1000 });
+            self.ramp = (self.ramp + 1).min(4);
+            Some(delay)
+        } else if report || !t.stats.marks || t.stats.sample.processes.len() > 1 {
+            Some(1000)
+        } else {
+            None
+        };
+        self.due = interval.map(|n| Instant::now() + Duration::from_millis(n));
     }
 }
 impl Shells {
@@ -305,6 +294,10 @@ impl Shells {
     }
     pub fn apply(&mut self, e: &mut Editor, r: Request) {
         match r {
+            Request::Report => {
+                self.report = None;
+                self.refresh_report(e);
+            }
             Request::Spawn(id) => {
                 let Some(t) = e.terminal.by_id(id) else {
                     return;
@@ -345,26 +338,34 @@ impl Shells {
                     e.status = "Terminal input queue full".into()
                 }
             }
-            Request::Signal(id, s) => {
+            Request::Signal(id, s) | Request::SignalRun(id, _, s) => {
                 let Some(l) = self.live.get_mut(&id) else {
                     return;
                 };
                 let Some(t) = e.terminal.by_id(id) else {
                     return;
                 };
-                match l.pty.signal(s) {
+                let expected = if let Request::SignalRun(_, run, _) = r {
+                    let Some(job) = t.stats.job.as_ref().filter(|j| j.id == run) else {
+                        e.status = "That command has finished".into();
+                        return;
+                    };
+                    Some(if job.group == 0 {
+                        l.pty.id()
+                    } else {
+                        job.group
+                    })
+                } else {
+                    None
+                };
+                match l.pty.signal(s, expected) {
                     Err(err) => e.status = format!("Signal failed: {err}"),
                     Ok(()) => {
                         t.paused = s == Signal::Pause || t.paused && s != Signal::Resume;
-                        if let Some(r) = t.job.as_mut() {
-                            r.result = match s {
-                                Signal::Interrupt => "INT",
-                                Signal::Terminate => "TERM",
-                                Signal::Kill => "KILL",
-                                Signal::Pause => "STOP",
-                                Signal::Resume => "running",
-                            }
+                        if let Some(r) = t.stats.job.as_mut() {
+                            r.signal(s)
                         }
+                        l.due = Some(Instant::now());
                         if s == Signal::Resume && l.pty.job().is_none() {
                             e.status = "Resumed in the background".into()
                         }
@@ -373,8 +374,76 @@ impl Shells {
             }
         }
     }
+    /// A single worker owns all process reads. PTY input, resize and
+    /// signal handling keep running even if a large tree takes a while.
+    pub fn wait(&self) -> i32 {
+        if self.sampler.running() {
+            return 10;
+        }
+        let now = Instant::now();
+        self.live
+            .values()
+            .filter_map(|l| l.due)
+            .min()
+            .map_or(100, |d| {
+                d.saturating_duration_since(now).as_millis().clamp(1, 100) as i32
+            })
+    }
+    fn readings(&mut self, e: &mut Editor) -> bool {
+        let mut changed = false;
+        while let Some(Reading { target, ms, data }) = self.sampler.receive() {
+            if let Some(l) = self.live.get(&target.tab)
+                && let Some(t) = e.terminal.by_id(target.tab)
+                && l.target(t) == target
+                && t.exit.is_none()
+            {
+                if target.run.is_none()
+                    && let Some(cwd) = data.cwd
+                    && cwd != t.cwd
+                {
+                    t.cwd = cwd;
+                    changed = true;
+                }
+                t.stats.observe(ms, data.sample);
+                changed |= target.run.is_some();
+            }
+        }
+        changed && e.terminal.visible
+    }
     pub fn pending(&self) -> bool {
         self.server.as_ref().is_some_and(Server::pending)
+    }
+    fn refresh_report(&mut self, e: &mut Editor) -> bool {
+        if !e.doc().is_activity() {
+            self.report = None;
+            return false;
+        }
+        let id = e.doc().id;
+        let busy = e.terminal.tabs.iter().any(|t| t.stats.job.is_some());
+        let interval = Duration::from_millis(if busy { 500 } else { 1000 });
+        let fresh = self.report.is_none_or(|(last, _)| last != id);
+        if !fresh
+            && self
+                .report
+                .is_some_and(|(_, shown)| shown.elapsed() < interval)
+        {
+            return false;
+        }
+        if fresh {
+            for live in self.live.values_mut() {
+                live.due = Some(Instant::now());
+            }
+        }
+        let unix = unix_now();
+        let [year, _, _, h, m] = crate::platform::local_parts(unix);
+        let zone = if year == 0 {
+            0
+        } else {
+            (60 * h + m) * 60 - (unix % 86400) as i32 / 60 * 60
+        };
+        e.refresh_activity(unix, zone, fresh);
+        self.report = Some((id, Instant::now()));
+        true
     }
     pub fn pump(&mut self, e: &mut Editor) -> bool {
         let mut repaint = false;
@@ -389,7 +458,6 @@ impl Shells {
                     && e.settings.is_none()
                 {
                     e.terminal.focused = true;
-                    e.terminal.activity = None;
                     e.explorer.focused = false;
                     e.panel.visible = false;
                 }
@@ -406,15 +474,22 @@ impl Shells {
             }
         }
         if self.live.is_empty() {
-            return repaint;
+            if self.sampler.running() {
+                self.sampler.cancel();
+            }
+            return self.refresh_report(e) || repaint;
         }
+        repaint |= self.readings(e);
+        let mut requests = Vec::new();
+        let can_sample = !self.sampler.running();
+        let report = e.doc().is_activity();
         let colors = crate::render::terminal_colors(e);
         let p = &mut e.terminal;
         let active = p.tab().map(|t| t.id);
         let status = &mut e.status;
         let mut directories = vec![];
         self.live.retain(|&id, l| {
-            let shown = (p.visible || p.activity.is_some()) && Some(id) == active;
+            let shown = p.visible && Some(id) == active;
             let focused = shown && p.focused;
             let Some(t) = p.by_id(id) else { return false };
             (t.vt.foreground, t.vt.background) = colors;
@@ -430,6 +505,7 @@ impl Shells {
                 *status = format!("Shell input failed: {err}");
                 repaint = true
             }
+            let before = l.target(t);
             let mut message = String::new();
             let changed = match l.read(t, focused, &mut message) {
                 Ok(changed) => changed,
@@ -442,8 +518,9 @@ impl Shells {
             if let Some((host, path)) = l.directory.take() {
                 directories.push((id, host, path))
             }
-            let sampled = l.sample(
+            let sampled = l.advance(
                 t,
+                before,
                 if focused {
                     0
                 } else {
@@ -451,6 +528,10 @@ impl Shells {
                 },
                 &mut message,
             );
+            if t.exit.is_none() && can_sample && l.due.is_some_and(|at| Instant::now() >= at) {
+                requests.push((l.target(t), l.started));
+                l.schedule(t, report);
+            }
             if !message.is_empty() {
                 *status = message;
                 repaint = true
@@ -458,10 +539,24 @@ impl Shells {
             repaint |= shown && (changed || sampled && !t.vt.modes.sync);
             t.exit.is_none()
         });
+        if !requests.is_empty() {
+            self.sampler.start(move |stop, out| {
+                for (target, started) in requests {
+                    if stop.stopped() {
+                        break;
+                    }
+                    let ms = started.elapsed().as_millis() as u64;
+                    let data = procstat::tree(target.shell, &|| stop.stopped());
+                    if stop.stopped() || out.send(Reading { target, ms, data }).is_err() {
+                        break;
+                    }
+                }
+            })
+        }
         for (id, host, path) in directories {
             e.shell_directory(id, host, path, crate::platform::hostname());
             repaint = true
         }
-        repaint
+        self.refresh_report(e) || repaint
     }
 }

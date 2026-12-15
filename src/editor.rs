@@ -39,6 +39,7 @@ mod prose;
 mod reader;
 pub(crate) mod scroll;
 pub use problems::{Issues, covering};
+mod activity;
 mod settings;
 mod table;
 mod terminal;

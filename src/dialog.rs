@@ -20,6 +20,7 @@ pub enum Kind {
     QuitAll,
     TerminalQuit,
     TerminalClose(u64),
+    TerminalKill(u64, u64),
     TerminalFind,
     Filter,
     Download(Vec<PathBuf>),

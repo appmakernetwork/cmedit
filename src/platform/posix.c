@@ -9,6 +9,8 @@
 #include <termios.h>
 #include <unistd.h>
 
+long cm_proc_clock_ticks(void) { return sysconf(_SC_CLK_TCK); }
+
 static struct termios original;
 static volatile sig_atomic_t stopping;
 static const int signals[] = {SIGHUP, SIGINT, SIGQUIT, SIGTERM};

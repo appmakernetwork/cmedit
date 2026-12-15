@@ -49,7 +49,6 @@ impl Editor {
             && !self.explorer.focused
             && !self.panel.visible
             && !self.terminal.focused
-            && self.terminal.activity.is_none()
             && self.loading.is_none()
     }
 

@@ -487,12 +487,34 @@ switches focus while the panel is visible and completes words otherwise.
   program uses the mouse.
 - F10 opens the menu at a prompt. A full-screen program can use F10
   itself. Shift+F10 opens the panel header menu.
-- Shift+F9 opens Terminal Activity. E exports the report to a CSV tab.
+- F9 opens Terminal Activity from the editor. Shift+F9 works from the
+  panel too. Plain F9 goes to the program when the panel has focus.
 
 Programs in the panel can display direct Kitty images and sixel pictures
 on supported terminals. A menu can temporarily replace the pictures
 with coloured text cells. File and shared memory requests from child
 programs are declined. The native window does not advertise panel images.
+
+### Terminal Activity
+
+Use Ctrl+F to search this live report and Ctrl+Shift+S to save a Markdown
+copy. It keeps the cursor on the same command as the list changes. The
+report includes recently closed terminals. Their command lines remain
+available to copy after their scrollback is gone.
+
+- Enter jumps to a command's output when the shell reported its location.
+- `c` copies the entire command line, including any part cut off on screen.
+- `r` reruns a verified command at an empty prompt. Check an estimated or
+  unverified line before pressing Enter.
+- `k` interrupts the command running in that terminal. `K` asks before
+  forcing it to stop. Cancel is the default.
+- `e` opens command history as an editable CSV table. Save or close an
+  edited table before requesting a fresh one. Save As gives the table
+  a file name and enables ordinary file recovery for subsequent edits.
+
+The process tree and resource readings use Linux process samples. Very
+short commands can appear with a duration and exit status alone. The
+figures for an SSH command describe the local client.
 
 ### The terminal and your documents
 

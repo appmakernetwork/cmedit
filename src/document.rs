@@ -126,6 +126,16 @@ impl Place {
     }
 }
 
+/// Documents owned by the editor have labels and syntax, but no on-disk
+/// identity. Never interpret a label as a filesystem path when saving.
+#[derive(Default)]
+pub(crate) enum Generated {
+    #[default]
+    None,
+    Manual,
+    Activity(Box<[crate::terminal::report::Line]>),
+    Commands,
+}
 pub struct Document {
     pub id: u64,
     recovered: bool,
@@ -133,7 +143,7 @@ pub struct Document {
     pub path: Option<PathBuf>,
     pub label: Option<String>,
     // A virtual document never uses a filesystem path for its identity.
-    pub(crate) manual: bool,
+    pub(crate) generated: Generated,
     pub stamp: Option<Stamp>,
     pub(crate) disk_changed: bool,
     pub buffer: Buffer,
@@ -190,7 +200,7 @@ impl Document {
             from_snapshot: false,
             path: None,
             label: None,
-            manual: false,
+            generated: Generated::None,
             stamp: None,
             disk_changed: false,
             saved: buffer.clone(),
@@ -224,9 +234,22 @@ impl Document {
         }
     }
     pub(crate) fn syntax_path(&self) -> Option<&std::path::Path> {
-        self.path
-            .as_deref()
-            .or_else(|| self.manual.then(|| std::path::Path::new("Manual.md")))
+        self.path.as_deref().or_else(|| {
+            if matches!(self.generated, Generated::None) {
+                None
+            } else {
+                self.label.as_deref().map(std::path::Path::new)
+            }
+        })
+    }
+    pub fn is_activity(&self) -> bool {
+        matches!(self.generated, Generated::Activity(_))
+    }
+    /// The live terminal report and its unsaved CSV projection may
+    /// include private command lines. Only a user-named file belongs in
+    /// session storage. Ordinary unnamed edits still get crash recovery.
+    pub(crate) fn journalable(&self) -> bool {
+        self.image.is_none() && matches!(self.generated, Generated::None) && self.modified()
     }
     pub fn name(&self) -> String {
         self.path.as_ref().and_then(|p| p.file_name()).map_or_else(

@@ -7,7 +7,7 @@ use crate::{
     document::Document,
     input::{Button, Key, Mouse, Nav},
     menu::{Action as MenuAction, Item, Menu},
-    terminal::{Action, Drag, MAX_TABS, Request, Signal},
+    terminal::{Action, Drag, MAX_TABS, Request},
     vt::Vt,
     width,
 };
@@ -92,7 +92,7 @@ impl Editor {
         }
         vec![]
     }
-    fn focus_terminal(&mut self) {
+    pub(super) fn focus_terminal(&mut self) {
         self.explorer.focused = false;
         self.terminal.visible = true;
         self.terminal.focused = true;
@@ -159,7 +159,7 @@ impl Editor {
         if t.exit.is_none() {
             use crate::terminal::Signal::*;
             add("&Interrupt (SIGINT)", "", Signal(Interrupt));
-            if t.job.is_some() && !t.paused {
+            if t.stats.job.is_some() && !t.paused {
                 add("Terminate (SIGTERM)", "", Signal(Terminate));
                 add("&Kill (SIGKILL)", "", Signal(Kill));
                 add("Pause (SIGSTOP)", "", Signal(Pause));
@@ -170,7 +170,15 @@ impl Editor {
         } else {
             add("&Restart Terminal", "Enter", Restart)
         }
-        add("Terminal &Activity", "Shift+F9", Activity);
+        add(
+            "Terminal &Activity",
+            if self.terminal.focused {
+                "Shift+F9"
+            } else {
+                "F9"
+            },
+            Activity,
+        );
         if self.terminal.tabs.len() < MAX_TABS {
             add(
                 "&New Terminal",
@@ -216,11 +224,7 @@ impl Editor {
                 self.layout_terminal();
             }
             Errors => return vec![Effect::ScanErrors],
-            Activity => {
-                p.focused = false;
-                p.activity = Some(0);
-                self.explorer.focused = false;
-            }
+            Activity => return self.open_activity(),
             Send => {
                 if let Some((a, b)) = self.doc().selection()
                     && self.doc().table.is_none()
@@ -279,7 +283,7 @@ impl Editor {
                 let Some(t) = p.tab_mut() else { return vec![] };
                 let id = t.id;
                 match a {
-                    Close if t.job.is_some() || t.paused => {
+                    Close if t.stats.job.is_some() || t.paused => {
                         self.dialog = Some(Dialog::new(
                             Kind::TerminalClose(id),
                             "Running Command",
@@ -497,10 +501,10 @@ impl Editor {
             }
             _ => {}
         }
-        if !self.terminal.focused && self.terminal.activity.is_some() {
-            return self.activity_key(key);
-        }
         if !self.terminal.focused {
+            if !self.explorer.focused && !self.panel.visible && self.doc().is_activity() {
+                return self.activity_key(key);
+            }
             return None;
         }
         let p = &mut self.terminal;
@@ -558,9 +562,6 @@ impl Editor {
 
 impl Editor {
     fn terminal_mouse(&mut self, mut m: Mouse) -> Option<Vec<Effect>> {
-        if self.terminal.activity.is_some() && !self.terminal.visible {
-            return self.activity_key(&Key::Mouse(m));
-        }
         use Action::*;
         if !self.terminal.visible {
             return None;
@@ -644,9 +645,6 @@ impl Editor {
             if m.pressed && !m.drag && m.y != 0 && matches!(m.button, Button::Left | Button::Right)
             {
                 p.focused = false
-            }
-            if p.activity.is_some() {
-                return self.activity_key(&Key::Mouse(m));
             }
             return None;
         }
@@ -778,80 +776,6 @@ impl Editor {
 }
 
 impl Editor {
-    fn activity_key(&mut self, key: &Key) -> Option<Vec<Effect>> {
-        let l = self.layout();
-        let p = &mut self.terminal;
-        let selected = p.activity?;
-        let Some(t) = p.tab() else {
-            match key {
-                Key::Esc | Key::Ctrl('w') => p.activity = None,
-                Key::Enter => {
-                    p.activity = None;
-                    return Some(self.terminal_action(Action::Toggle));
-                }
-                Key::Mouse(m) if m.y == 0 || m.y >= l.terminal_top => return None,
-                Key::Ctrl('q') | Key::Function(10, _) | Key::Alt(_) => return None,
-                _ => {}
-            }
-            return Some(vec![]);
-        };
-        let last = t.runs().count().saturating_sub(1);
-        let mut row = selected.min(last);
-        let height = l.view.height.saturating_sub(2).max(1);
-        match key {
-            Key::Esc => {
-                p.activity = None;
-                return Some(vec![]);
-            }
-            Key::Mouse(m) if m.y == 0 || m.y >= l.terminal_top => return None,
-            Key::Mouse(m) if m.pressed => match m.button {
-                Button::Left if m.y >= 3 => {
-                    row = (row.saturating_sub(height - 1) + m.y - 3).min(last)
-                }
-                Button::WheelUp => row = row.saturating_sub(3),
-                Button::WheelDown => row = (row + 3).min(last),
-                _ => {}
-            },
-            Key::Nav(Nav::Up, _) => row = row.saturating_sub(1),
-            Key::Nav(Nav::Down, _) => row = (row + 1).min(last),
-            Key::Nav(Nav::Home, _) => row = 0,
-            Key::Nav(Nav::End, _) => row = last,
-            Key::Nav(Nav::PageUp, _) => row = row.saturating_sub(height),
-            Key::Nav(Nav::PageDown, _) => row = (row + height).min(last),
-            Key::Char('e') => {
-                let mut doc = Document::new(Buffer::new(&t.export()), Default::default());
-                doc.label = Some("terminal-activity.csv".into());
-                let _ = doc.open_table();
-                p.activity = None;
-                self.panel.visible = false;
-                self.loaded(doc);
-                return Some(vec![]);
-            }
-            Key::Char('k' | 'K') if row == 0 && t.job.is_some() => {
-                return Some(
-                    self.terminal_action(Action::Signal(if *key == Key::Char('k') {
-                        Signal::Interrupt
-                    } else {
-                        Signal::Terminate
-                    })),
-                );
-            }
-            Key::Char('c') => {
-                if let Some(run) = t.runs().nth(row) {
-                    self.clipboard = run.name.clone();
-                    return Some(vec![Effect::Copy]);
-                }
-            }
-            Key::Enter => return Some(self.terminal_action(Action::Toggle)),
-            Key::Ctrl('q') | Key::Function(10, _) | Key::Alt(_) => return None,
-            _ => {}
-        }
-        p.activity = Some(row);
-        Some(vec![])
-    }
-}
-
-impl Editor {
     fn toggle_rerun(&mut self) {
         if self.terminal.rerun.take().is_some() {
             self.status = "Rerun on Save is off".into();
@@ -880,7 +804,7 @@ impl Editor {
         if t.exit.is_some() {
             self.terminal.rerun = None;
             self.status = "Rerun on Save is off: its terminal has closed".into()
-        } else if t.blocks.rerunning || t.job.is_some() {
+        } else if t.blocks.rerunning || t.stats.job.is_some() {
             self.status = "Command is still running".into()
         } else if !t.empty_prompt() {
             self.status = "Rerun skipped: the prompt has input".into()

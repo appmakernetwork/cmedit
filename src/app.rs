@@ -589,7 +589,7 @@ pub fn run_display(
         } else {
             100
         };
-        timeout = timeout.min(animation.wait(&e));
+        timeout = timeout.min(animation.wait(&e)).min(jobs.shells.wait());
         // Keep batches finite even with a writer continuously feeding input.
         for _ in 0..16 {
             if jobs.transfer.backpressure() {

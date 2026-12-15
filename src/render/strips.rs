@@ -659,7 +659,7 @@ impl Strips {
             }
             // Leave the menu bar and progress message visible while the
             // next document loads, without drawing the old body.
-            if draw && (e.panel.visible || e.terminal.activity.is_some()) {
+            if draw && e.panel.visible {
                 for y in 1..l.terminal_top {
                     line(Role::Bar, y, 0, s.content_end(y), cw, ch, y * ch, 0, ch)
                 }

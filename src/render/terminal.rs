@@ -57,13 +57,8 @@ pub(super) fn draw(e: &Editor, l: Layout, s: &mut Screen) {
     }
     let badge = if let Some(code) = t.exit {
         format!(" [exited {code}]  Enter to restart")
-    } else if let Some(run) = &t.job {
-        format!(
-            " ● {}   {}   {}",
-            width::take_cells(&run.name, 28),
-            run.duration(),
-            run.memory()
-        )
+    } else if let Some(run) = &t.stats.job {
+        format!(" {}", run.live_info(right.saturating_sub(left + 1)))
     } else if t.paused {
         " ⏸ Paused".into()
     } else if t.offset > 0 {
@@ -143,54 +138,4 @@ pub(super) fn draw(e: &Editor, l: Layout, s: &mut Screen) {
             .filter(|(row, x)| *row < h && *x < l.cols - 1 && t.offset == 0 && t.exit.is_none())
             .map(|(row, x)| (y + 1 + row, x + gutter))
     }
-}
-
-pub(super) fn activity(e: &Editor, l: Layout, s: &mut Screen, selected: usize) {
-    let w = l.cols.saturating_sub(l.sidebar);
-    let Some(t) = e.terminal.tab() else {
-        s.clip(1, l.sidebar, w, " Terminal Activity", Style::Focus);
-        s.clip(
-            2,
-            l.sidebar,
-            w,
-            " No open terminals. Press Enter to open one or Esc to return.",
-            Style::Text,
-        );
-        return;
-    };
-    s.clip(1,l.sidebar,w," Terminal Activity    Enter shell    k interrupt    K terminate    c copy    e export    Esc close",Style::Focus);
-    s.clip(
-        2,
-        l.sidebar,
-        w,
-        " Recent commands     UTC       Duration   Result   Peak memory",
-        Style::ActiveNumber,
-    );
-    let n = l.view.height.saturating_sub(2);
-    let start = selected.saturating_sub(n.saturating_sub(1));
-    for (i, r) in t.runs().enumerate().skip(start).take(n) {
-        let y = 3 + i - start;
-        let style = if i == selected && !e.terminal.focused {
-            Style::Selected
-        } else {
-            Style::Text
-        };
-        let line = format!(
-            " {} #{}  {}  {:>9}  {:<8} {:>11}   {}",
-            if t.job.as_ref().is_some_and(|j| j.id == r.id) {
-                '●'
-            } else {
-                ' '
-            },
-            r.id,
-            r.clock(),
-            r.duration(),
-            r.result,
-            r.memory(),
-            r.name
-        );
-        s.fill(y, l.sidebar, w, ' ', style);
-        s.clip(y, l.sidebar, w, &line, style)
-    }
-    s.cursor = None
 }

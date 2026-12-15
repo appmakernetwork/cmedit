@@ -1,7 +1,7 @@
 use super::{Editor, Effect};
 use crate::{
     dialog::{Dialog, Kind, Result},
-    document::{Document, Stamp},
+    document::{Document, Generated, Stamp},
     input::{Key, Nav},
 };
 use std::path::PathBuf;
@@ -52,14 +52,18 @@ impl Editor {
         self.docs[self.active] = doc;
     }
     pub(super) fn open_manual(&mut self) {
-        if let Some(i) = self.docs.iter().position(|d| d.manual) {
+        if let Some(i) = self
+            .docs
+            .iter()
+            .position(|d| matches!(d.generated, Generated::Manual))
+        {
             self.switch(i);
         } else {
             let (buffer, _) =
                 crate::buffer::Buffer::from_file(include_str!("../../docs/manual.md"));
             let mut doc = Document::new(buffer, Default::default());
             doc.label = Some("Manual.md".into());
-            doc.manual = true;
+            doc.generated = Generated::Manual;
             doc.readonly = true;
             self.install(doc, false);
         }
@@ -210,15 +214,21 @@ impl Editor {
             );
             return vec![];
         }
-        let value = self
-            .doc()
-            .path
-            .as_deref()
-            .and_then(|p| p.to_str())
-            .unwrap_or(if self.doc().manual { "Manual.md" } else { "" });
-        self.dialog = Some(
-            Dialog::new(Kind::SaveAs, "Save As", "", &["Save", "Cancel"]).field("Path:", value),
-        );
+        let (title, value) = match self.doc().generated {
+            Generated::Activity(_) => ("Save a Copy of the Report", "terminal-activity.md"),
+            Generated::Commands => ("Save As", "terminal-activity.csv"),
+            Generated::Manual => ("Save As", "Manual.md"),
+            Generated::None => (
+                "Save As",
+                self.doc()
+                    .path
+                    .as_deref()
+                    .and_then(|p| p.to_str())
+                    .unwrap_or(""),
+            ),
+        };
+        self.dialog =
+            Some(Dialog::new(Kind::SaveAs, title, "", &["Save", "Cancel"]).field("Path:", value));
         vec![]
     }
     fn save_to(&mut self, path: PathBuf, stamp: Option<Stamp>) -> Vec<Effect> {
@@ -242,6 +252,10 @@ impl Editor {
         ));
     }
     pub fn saved(&mut self, path: PathBuf, stamp: Stamp) -> Vec<Effect> {
+        if self.doc().is_activity() {
+            self.status = format!("Saved a copy of the report to {}", path.display());
+            return vec![];
+        }
         self.remember_file(&path);
         self.status = format!("Saved {} bytes", stamp.len);
         let doc = self.doc_mut();
@@ -251,8 +265,8 @@ impl Editor {
             view.invalidate(doc.revision);
             view.compressed = false;
         }
-        if doc.manual {
-            doc.manual = false;
+        if !matches!(doc.generated, Generated::None) {
+            doc.generated = Generated::None;
             doc.label = None;
         }
         doc.path = Some(path);
@@ -439,6 +453,7 @@ impl Editor {
         match d.kind {
             Kind::TerminalQuit => return vec![Effect::QuitConfirmed],
             Kind::TerminalClose(id) => return self.close_terminal(id),
+            Kind::TerminalKill(id, run) => return self.confirm_activity_kill(id, run),
             Kind::FileClash(mut ops, i, stamp) => {
                 use crate::browser::Operation::*;
                 let moving = matches!(ops[i], Move(..));
@@ -548,7 +563,6 @@ impl Editor {
         self.explorer.modal = None;
         self.panel.visible = false;
         self.terminal.focused = false;
-        self.terminal.activity = None;
         self.explorer.focused = false;
         self.after = After::Stay;
     }

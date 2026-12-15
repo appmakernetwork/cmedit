@@ -38,6 +38,8 @@ import qualified Cmedit.VtImage as G
 import qualified Data.IntSet as IS
 import Data.Bits (xor)
 import qualified Cmedit.TermTypes as M
+import qualified Cmedit.TermStats as TS
+import qualified Cmedit.TermReport as TR
 import Data.Foldable (toList)
 import System.Environment (getArgs)
 import Data.List (intercalate)
@@ -122,6 +124,7 @@ main = do
   input <- getContents
   case args of
     ["pdf-select"] -> mapM_ pdfSelection (lines input)
+    ["activity",count] -> putStr (activity (read count))
     ["input"] -> mapM_ (\line -> parse (map read (words line)) >>= putStrLn . inputEvent) (lines input)
     ["scope"] -> mapM_ (putStrLn . searchScope) (lines input)
     ["definition"] -> mapM_ (putStrLn . declaration) (lines input)
@@ -472,3 +475,26 @@ pdfSelection job = do
                         numbers (concatMap rect (PDF.pdfGlyphRects selected))]))
             (queries (map read coords))
     _ -> error ("failed to read " ++ path)
+
+-- Synthetic OSC 133 boundaries and a known clock, without executing any
+-- programs. Exercise the same report and CSV builders used by F9 and e.
+activity :: Int -> String
+activity count = T.unpack $ TR.renderReportTz 3600 now (epoch + now) 0 terms
+                      <> "\n---CSV---\n" <> TR.reportCsv terms
+  where
+    epoch = 1700000000
+    now = fromIntegral count * 10 + 3
+    cwd = "/work/試験"
+    run i command trusted st = TS.statsMark t (epoch + t) i (M.MarkExec (Just command) trusted) cwd st
+      where t = fromIntegral i * 10
+    -- Quarter seconds are exact in both clocks so ties exercise the
+    -- newest-id rule rather than floating-point subtraction noise.
+    ended st i =
+      let t = fromIntegral i * 10 + 1 + fromIntegral (i `mod` 4) / 4
+          cmd = ["echo hello","printf \"a,b\"","A=b /bin/make -j4","echo 界"] !! (i `mod` 4)
+          exit = [0,1,130,143] !! (i `mod` 4)
+      in TS.statsMark t (epoch + t) i (M.MarkDone (Just exit)) cwd (run i cmd True st)
+    prior = foldl ended (TS.emptyStats 200) [0 .. count - 1]
+    busy = count == 3 || count == 41
+    stats = if busy then run count "make all" False prior else prior
+    terms = [ TR.ReportTerm "Terminal 1" cwd "bash" True stats | count >= 0 ]

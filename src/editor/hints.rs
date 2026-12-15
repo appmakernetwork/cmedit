@@ -156,26 +156,6 @@ fn items(e: &Editor) -> Vec<Hint> {
         }
         return items;
     }
-    if p.activity.is_some() {
-        if p.tabs.is_empty() {
-            return vec![
-                key("Enter", "Open Terminal", Enter),
-                key("Esc", "Editor", Esc),
-                quit(),
-                menu(),
-            ];
-        }
-        return vec![
-            key("Enter", "Terminal", Enter),
-            key("c", "CopyCmd", Char('c')),
-            key("k", "Interrupt", Char('k')),
-            key("K", "Terminate", Char('K')),
-            key("e", "CSV", Char('e')),
-            key("Esc", "Editor", Esc),
-            quit(),
-            menu(),
-        ];
-    }
     if e.panel.visible {
         let mut items = vec![
             key("Enter", "Search/Open", Enter),
@@ -197,6 +177,20 @@ fn items(e: &Editor) -> Vec<Hint> {
         return items;
     }
     let mut items = Vec::new();
+    if e.doc().is_activity() && !e.explorer.focused {
+        return vec![
+            key("Enter", "Jump", Enter),
+            key("r", "Rerun", Char('r')),
+            key("c", "CopyCmd", Char('c')),
+            key("k", "Interrupt", Char('k')),
+            key("K", "Kill", Char('K')),
+            key("e", "CSV", Char('e')),
+            find(),
+            close(),
+            quit(),
+            menu(),
+        ];
+    }
     if let Some(field) = e.naming() {
         items.extend([
             key(

@@ -69,7 +69,7 @@ fn asset(dir: &Path, name: &str, stop: &Cancellation) -> Option<Vec<u8>> {
     (data.len() <= svg::LIMIT).then_some(data)
 }
 fn request(e: &Editor) -> Option<Request> {
-    if e.loading.is_some() || e.terminal.activity.is_some() || e.panel.visible {
+    if e.loading.is_some() || e.panel.visible {
         return None;
     }
     let d = e.doc();

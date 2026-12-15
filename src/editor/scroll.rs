@@ -169,11 +169,7 @@ impl Capture {
 
 impl Editor {
     pub(crate) fn vertical_bar(&self, l: Layout) -> Option<Bar> {
-        if !l.vbar
-            || l.terminal_top <= l.top
-            || self.loading.is_some()
-            || self.terminal.activity.is_some()
-        {
+        if !l.vbar || l.terminal_top <= l.top || self.loading.is_some() {
             return None;
         }
         if self.panel.visible {
@@ -213,7 +209,7 @@ impl Editor {
         Bar::vertical(l, l.view.height, total, d.top.line)
     }
     pub(crate) fn horizontal_bar(&self, l: Layout, widest: Option<usize>) -> Option<Bar> {
-        if !l.hbar || self.loading.is_some() || self.terminal.activity.is_some() {
+        if !l.hbar || self.loading.is_some() {
             return None;
         }
         if self.doc().table.is_some() {
@@ -268,7 +264,6 @@ impl Editor {
                 || m.button != Button::Left
                 || self.explorer.dragging
                 || !matches!(self.terminal.drag, crate::terminal::Drag::None)
-                || self.terminal.activity.is_some()
                 || !self.panel.visible
                     && (self.doc().folder.is_some() || self.doc().image.is_some()))
         {
