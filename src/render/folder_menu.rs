@@ -255,7 +255,7 @@ impl Plan {
         for (i, row) in cells.chunks_exact(r.w).enumerate() {
             let band = fonts.raster(
                 strips::Key {
-                    role: Role::dropdown(menu, first + i),
+                    role: Role::dropdown(menu, first + i, r.w),
                     ..key
                 },
                 row,

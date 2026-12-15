@@ -662,7 +662,15 @@ pub fn run_display(
                     display.refocus();
                     polling.focus();
                 }
+                let file_open = e.file_menu_open();
                 let effects = e.update(key);
+                if !file_open
+                    && e.file_menu_open()
+                    && let Some(path) = &e.doc().path
+                    && let Ok(stamp) = file::stamp(path)
+                {
+                    e.menu_stamp(stamp);
+                }
                 if apply(&mut e, effects, &mut jobs) {
                     clean = true;
                     break 'driver;

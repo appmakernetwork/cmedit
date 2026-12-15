@@ -6,392 +6,37 @@ use crate::{
     menu::{self, Action, Item, Menu},
 };
 
+mod entries;
+
 impl Editor {
-    pub fn menu_items(&self, index: usize) -> Vec<Item> {
-        if index == 1
-            && self
-                .doc()
-                .folder
-                .as_ref()
-                .is_some_and(|f| f.search_focused())
-        {
-            return vec![
-                Item::key("Cu&t Query", "Ctrl+X", Key::Ctrl('x')),
-                Item::key("&Copy Query", "Ctrl+C", Key::Ctrl('c')),
-                Item::key("&Paste Text", "Ctrl+V", Key::Ctrl('v')),
-            ];
-        }
-        if index == 1 && self.naming().is_some() {
-            return vec![
-                Item::key("&Restore Original", "Ctrl+Z", Key::Ctrl('z')),
-                Item::key("Cu&t", "Ctrl+X", Key::Ctrl('x')),
-                Item::key("&Copy", "Ctrl+C", Key::Ctrl('c')),
-                Item::key("&Paste", "Ctrl+V", Key::Ctrl('v')),
-                Item::key("Select &All", "Ctrl+A", Key::Ctrl('a')),
-            ];
-        }
-        if index == 6 {
-            return self.terminal_items(false);
-        }
-        let mut items = menu::base_items(index);
-        if let Some(item) = items
-            .iter_mut()
-            .find(|i| i.action == Action::Terminal(crate::terminal::Action::Open))
-        {
-            item.hint = self.config.terminal_key.label(false);
-        }
-        if index == 3 {
-            items.push(Item::new(
-                "Te&rminal",
-                &self.config.terminal_key.label(false),
-                Action::Terminal(crate::terminal::Action::Toggle),
-            ));
-            if !self.terminal.tabs.is_empty() {
-                items.push(Item::new(
-                    "Terminal Activit&y",
-                    "F9",
-                    Action::Terminal(crate::terminal::Action::Activity),
-                ));
+    pub(crate) fn file_menu_open(&self) -> bool {
+        self.menu
+            .as_ref()
+            .is_some_and(|m| m.open && m.bar == Some(0))
+    }
+
+    /// Refresh just before the dropdown appears. Background polling keeps
+    /// the next menu current without moving rows under an existing pointer.
+    pub(crate) fn menu_stamp(&mut self, actual: Option<crate::document::Stamp>) {
+        let changed = actual.is_some() && actual != self.doc().stamp;
+        if self.doc().disk_changed != changed {
+            self.doc_mut().disk_changed = changed;
+            let items = self.menu_items(0);
+            if let Some(m) = self.menu.as_mut().filter(|m| m.bar == Some(0)) {
+                m.selected = m
+                    .items
+                    .get(m.selected)
+                    .and_then(|current| items.iter().position(|it| it.action == current.action))
+                    .unwrap_or(0);
+                m.items = items;
             }
         }
-        if self.doc().folder.is_some() && index == 2 {
-            for item in &mut items {
-                if matches!(item.action, Action::Key(Key::Ctrl('g'))) {
-                    *item = Item::new(
-                        "&Go to Folder…",
-                        "Ctrl+L",
-                        Action::Folder(crate::folder::Action::Location),
-                    );
-                }
-            }
-        }
-        if index == 3 && self.can_graphics() {
-            let state = if self.config.graphics { "on" } else { "off" };
-            items.push(Item::new(
-                &format!("Full &Graphics Mode: {state}"),
-                "",
-                Action::Graphics,
-            ));
-            if self.can_prose() {
-                let state = if self.config.prose { "on" } else { "off" };
-                items.push(Item::new(
-                    &format!("Prose &View: {state}"),
-                    "",
-                    Action::Prose,
-                ));
-            }
-        }
-        if index == 3 && self.caps.pixels().is_some() {
-            use crate::folder::{Action as F, Order};
-            items.insert(0, Item::new("&Folder View", "", Action::Folder(F::View)));
-            if self.doc().folder.is_some() {
-                for (label, a) in [
-                    ("Icon View", F::Layout(false)),
-                    ("Details View", F::Layout(true)),
-                    ("Folders First", F::DirsFirst),
-                    ("Sort by Name", F::Sort(Order::Name)),
-                    ("Sort by Size", F::Sort(Order::Size)),
-                    ("Sort by Date Modified", F::Sort(Order::Date)),
-                    ("Sort by Type", F::Sort(Order::Type)),
-                    ("Reverse Order", F::Reverse),
-                    ("Show Hidden Files", F::Hidden),
-                    (
-                        if self.following() {
-                            "Follow Terminal Folder: on"
-                        } else {
-                            "Follow Terminal Folder: off"
-                        },
-                        F::Follow,
-                    ),
-                ] {
-                    items.push(Item::new(label, "", Action::Folder(a)))
-                }
-            }
-        }
-        match index {
-            0 if self.explorer.panel.is_some() => items.insert(
-                items.len() - 1,
-                Item::new(
-                    "Close Fol&der",
-                    "",
-                    Action::File(super::FileAction::CloseFolder),
-                ),
-            ),
-            3 => {
-                let d = self.doc();
-                for item in &mut items {
-                    match item.action {
-                        Action::Theme => item.label = format!("Theme: {}…", self.config.theme),
-                        Action::Eol => item.label.push_str(&format!(": {}", d.format.eol.name())),
-                        Action::Bom => {
-                            item.label
-                                .push_str(if d.format.bom { ": on" } else { ": off" })
-                        }
-                        _ => {}
-                    }
-                }
-            }
-            4 => {
-                for (i, d) in self.docs.iter().enumerate() {
-                    let mut item = Item::new("", "", Action::Switch(i));
-                    item.label = format!(
-                        "{} {}{}",
-                        if i == self.active { "✓" } else { " " },
-                        d.name(),
-                        if d.modified() { " ●" } else { "" }
-                    );
-                    if i < 9 {
-                        item.hint = format!("Alt+{}", i + 1);
-                        item.mnemonic = char::from_digit(i as u32 + 1, 10)
-                    }
-                    items.push(item)
-                }
-            }
-            _ => {}
-        }
-        if index == 3
-            && self
-                .doc()
-                .path
-                .as_deref()
-                .and_then(crate::csv::delimiter)
-                .is_some()
-        {
-            items.insert(0, Item::key("&Table View (CSV)", "Alt+T", Key::Alt('t')));
-            if self.doc().table.is_some() {
-                items.insert(1, Item::new("&Freeze Header Row", "", Action::Freeze));
-                if !self.doc().readonly {
-                    items.insert(2, Item::key("S&ort by Column", "Alt+S", Key::Alt('s')));
-                }
-            }
-        }
-        if self.doc().table.is_some() {
-            items.retain(|i| {
-                !matches!(
-                    i.action,
-                    Action::Key(
-                        Key::Ctrl('d' | '/' | ' ')
-                            | Key::CtrlShift('k')
-                            | Key::Alt('j' | 'l' | 'z')
-                            | Key::Function(2, _)
-                    ) | Action::Whitespace
-                )
-            });
-        }
-        if index == 1 && self.can_filter() {
-            items.push(Item::new(
-                "Filter Selection Through Command…",
-                "",
-                Action::Filter,
-            ))
-        }
-        if index == 0 {
-            let mut used: Vec<_> = items.iter().filter_map(|i| i.mnemonic).collect();
-            for (path, label) in &self.sessions {
-                let mut item = Item::new("", "", Action::Restore(path.clone()));
-                item.label = label.clone();
-                item.mnemonic = label
-                    .chars()
-                    .map(|c| c.to_ascii_lowercase())
-                    .find(|c| c.is_ascii_alphabetic() && !used.contains(c));
-                if let Some(c) = item.mnemonic {
-                    used.push(c)
-                }
-                items.push(item)
-            }
-            for (i, path) in self.recents.iter().take(9).enumerate() {
-                let mut item = Item::new("", "", Action::Recent(path.clone()));
-                item.label = format!(
-                    "{} {}",
-                    i + 1,
-                    path.file_name().unwrap_or_default().to_string_lossy()
-                );
-                item.mnemonic = char::from_digit(i as u32 + 1, 10);
-                items.push(item)
-            }
-        }
-        if self.doc().table.is_some()
-            || self.doc().reader.is_some()
-            || self.doc().pager.is_some()
-            || self.doc().image.is_some()
-        {
-            items.retain(|i| !matches!(i.action, Action::Key(Key::Function(12, _))));
-        }
-        if self.doc().is_svg() {
-            items.retain(|item| !matches!(item.action, Action::Key(Key::Alt('t'))));
-            if index == 3 {
-                let label = if self.doc().showing_vector() {
-                    "SVG &Source"
-                } else {
-                    "SVG &Picture"
-                };
-                items.insert(0, Item::key(label, "Alt+T", Key::Alt('t')));
-            }
-            if self.doc().showing_vector() {
-                items.retain(|item| {
-                    !matches!(
-                        item.action,
-                        Action::Key(
-                            Key::Ctrl(
-                                'f' | 'r' | 'g' | 'a' | 'c' | 'x' | 'v' | 'd' | ' ' | '/' | ']'
-                            ) | Key::CtrlShift('k')
-                                | Key::Alt('l' | 'z' | 'j')
-                                | Key::Function(2 | 3 | 12, _)
-                                | Key::Nav(_, _)
-                        ) | Action::Whitespace
-                            | Action::Eol
-                            | Action::Bom
-                            | Action::Filter
-                    )
-                });
-            }
-        }
-        if self.doc().reader.is_some() || self.doc().is_rtf() {
-            if index == 3 {
-                items.insert(
-                    0,
-                    Item::key("Toggle &Document View", "Alt+T", Key::Alt('t')),
-                )
-            }
-            if self.doc().reader.is_some() {
-                if index == 3
-                    && let Some(r) = self
-                        .doc()
-                        .reader
-                        .as_ref()
-                        .filter(|r| r.kind == crate::formats::Kind::Docx && r.listing.is_some())
-                {
-                    items.insert(
-                        1,
-                        Item::new(
-                            if r.show_listing {
-                                "&Document Contents"
-                            } else {
-                                "&Archive Contents"
-                            },
-                            "",
-                            Action::Archive,
-                        ),
-                    );
-                }
-                items.retain(|item| !matches!(item.action, Action::Revert));
-            }
-        }
-        if let Some(p) = self.doc().pages()
-            && index == 3
-        {
-            items.insert(
-                0,
-                Item::key(
-                    if p.width { "Fit &Page" } else { "Fit &Width" },
-                    "W",
-                    Key::Char('w'),
-                ),
-            );
-            items.insert(
-                1,
-                Item::key(
-                    if p.select {
-                        "&Zoom Tool"
-                    } else {
-                        "&Select Text"
-                    },
-                    "S",
-                    Key::Char('s'),
-                ),
-            );
-            items.insert(2, Item::key("Zoom &In", "+ ", Key::Char('+')));
-            items.insert(3, Item::key("Zoom &Out", "- ", Key::Char('-')));
-            items.retain(|i| {
-                !matches!(
-                    i.action,
-                    Action::Whitespace | Action::Key(Key::Alt('l' | 'z') | Key::Function(2, _))
-                )
-            })
-        }
-        if self.doc().image.is_some() || self.doc().showing_vector() && self.doc().is_svg() {
-            items.retain(|i| {
-                !matches!(
-                    i.action,
-                    Action::Key(Key::Ctrl('g' | 'c' | ' ') | Key::Alt('l')) | Action::Whitespace
-                )
-            });
-            if index == 3 {
-                items.insert(0, Item::key("Fit &Width", "W", Key::Char('w')));
-                items.insert(1, Item::key("&Fit Image", "0", Key::Char('0')));
-                items.insert(2, Item::key("&Actual Size", "1", Key::Char('1')));
-                items.insert(3, Item::key("Zoom &In", "+", Key::Char('+')));
-                items.insert(4, Item::key("Zoom &Out", "-", Key::Char('-')));
-            }
-        }
-        if self.doc().pager.is_some() || self.doc().image.is_some() {
-            items.retain(|i| {
-                if i.action == Action::Revert {
-                    return self.doc().image.is_some() && self.doc().stamp.is_some();
-                }
-                !matches!(
-                    i.action,
-                    Action::Key(
-                        Key::Ctrl('f' | 'r' | 'a')
-                            | Key::CtrlShift('s')
-                            | Key::Alt('t' | 'z')
-                            | Key::Function(3, _)
-                    )
-                )
-            });
-        }
-        items.retain(|i| {
-            !self.doc().readonly
-                || !matches!(
-                    i.action,
-                    Action::Key(
-                        Key::Ctrl('x' | 'v' | 's' | 'z' | 'y' | 'd' | 'r' | '/' | ' ')
-                            | Key::CtrlShift('k')
-                            | Key::Alt('j')
-                            | Key::Nav(Nav::Delete | Nav::Up | Nav::Down, _)
-                    ) | Action::Eol
-                        | Action::Bom
-                )
-        });
-        if self.doc().image.is_some() {
-            use crate::picture::Action as P;
-            let editable = self.image_protocol().is_some() && !self.config.readonly;
-            if index == 1 {
-                let mut actions =
-                    vec![Item::new("&Copy Image", "Ctrl+C", Action::Picture(P::Copy))];
-                if editable {
-                    actions.push(if self.editing_picture() {
-                        Item::new("&Done Editing", "Esc", Action::Picture(P::Done))
-                    } else {
-                        Item::new("&Edit Image", "E", Action::Picture(P::Edit))
-                    });
-                    actions.push(Item::new("&Undo", "Ctrl+Z", Action::Picture(P::Undo)));
-                    actions.push(Item::new("&Redo", "Ctrl+Y", Action::Picture(P::Redo)));
-                }
-                return actions;
-            }
-            if index == 0 {
-                items.insert(
-                    1,
-                    Item::new(
-                        "Save Picture &As…",
-                        "Ctrl+Shift+S",
-                        Action::Picture(P::SaveAs),
-                    ),
-                );
-                if editable {
-                    items.insert(
-                        1,
-                        Item::new("&Save Picture", "Ctrl+S", Action::Picture(P::Save)),
-                    )
-                }
-            }
-        }
-        items
     }
 
     pub(super) fn open_menu(&mut self, index: usize, open: bool) {
-        let (x, _) = menu::positions().nth(index).unwrap();
+        let Some((_, x, _)) = menu::slots(self.menu_count()).find(|&(i, _, _)| i == index) else {
+            return;
+        };
         self.menu = Some(Menu {
             bar: Some(index),
             open,
@@ -408,6 +53,9 @@ impl Editor {
         effects
     }
     fn run_action(&mut self, action: Action) -> Vec<Effect> {
+        if action == Action::Separator {
+            return vec![];
+        }
         self.menu = None;
         if let Action::Terminal(a) = action {
             return self.terminal_action(a);
@@ -465,7 +113,7 @@ impl Editor {
                 }
             }
             Action::Picture(a) => return self.picture_action(a),
-            Action::Terminal(_) => unreachable!(),
+            Action::Terminal(_) | Action::Separator => unreachable!(),
             // A configured terminal key can override a physical shortcut
             // without removing the corresponding editor menu command.
             Action::Key(k) => return self.dispatch(k, false),
@@ -483,11 +131,7 @@ impl Editor {
             Action::StopFiles => return vec![Effect::CancelFiles],
             Action::Filter => self.ask_filter(),
             Action::SaveAll => {
-                let n = self
-                    .docs
-                    .iter()
-                    .filter(|d| d.modified() && d.path.is_some() && !d.readonly)
-                    .count();
+                let n = self.docs.iter().filter(|d| d.batch_dirty()).count();
                 if n == 0 {
                     self.status = "No named files with unsaved changes".into()
                 } else {
@@ -577,9 +221,8 @@ impl Editor {
                     return vec![];
                 }
                 if let Some(i) = m.bar {
-                    let len = self.menu_count();
                     self.open_menu(
-                        (i + if nav == Nav::Right { 1 } else { len - 1 }) % len,
+                        menu::adjacent(self.menu_count(), i, nav == Nav::Right),
                         m.open,
                     );
                     return vec![];
@@ -595,11 +238,11 @@ impl Editor {
             }
             Key::Nav(Nav::Up, _) | Key::BackTab => {
                 m.open = true;
-                m.selected = (m.selected + n - 1) % n
+                m.step(false, true)
             }
             Key::Nav(Nav::Down, _) | Key::Tab => {
                 if m.open {
-                    m.selected = (m.selected + 1) % n
+                    m.step(true, true)
                 }
                 m.open = true
             }
@@ -612,7 +255,21 @@ impl Editor {
                         self.open_menu(i, true);
                         return vec![];
                     }
+                } else if m.bar == Some(4)
+                    && let Some(i @ 1..=9) = c.to_digit(10)
+                    && (i as usize) <= self.docs.len()
+                {
+                    return self.action(Action::Switch(i as usize - 1));
                 } else if let Some(it) = m.items.iter().find(|it| it.mnemonic == Some(c)) {
+                    return self.action(it.action.clone());
+                } else if m.bar.is_some()
+                    && let Some(it) = m.items.iter().find(|it| {
+                        it.label
+                            .chars()
+                            .next()
+                            .is_some_and(|ch| ch.to_ascii_lowercase() == c)
+                    })
+                {
                     return self.action(it.action.clone());
                 } else if m.bar.is_none()
                     && let Some(i) = (1..=n)
@@ -625,25 +282,27 @@ impl Editor {
             Key::Mouse(mouse)
                 if mouse.pressed && matches!(mouse.button, Button::WheelUp | Button::WheelDown) =>
             {
-                m.selected = if mouse.button == Button::WheelDown {
-                    (m.selected + 3).min(n - 1)
-                } else {
-                    m.selected.saturating_sub(3)
-                };
+                for _ in 0..3 {
+                    m.step(mouse.button == Button::WheelDown, false);
+                }
             }
             Key::Mouse(mouse) if mouse.pressed && !mouse.drag => {
                 if mouse.button == Button::Left {
                     if mouse.y == 0
-                        && let Some(i) = menu::at(mouse.x).filter(|&i| i < self.menu_count())
+                        && let Some(i) = menu::at(mouse.x, self.menu_count())
                     {
-                        if !m.open || m.bar != Some(i) {
-                            self.open_menu(i, true)
-                        }
+                        self.open_menu(i, true);
                         return vec![];
                     }
                     if let Some(i) = m.hit(self.rows, self.cols, mouse.x, mouse.y) {
+                        if !m.items[i].selectable() {
+                            self.menu = Some(m);
+                            return vec![];
+                        }
                         return self.action(m.items[i].action.clone());
                     }
+                } else if m.bar.is_some() {
+                    self.menu = Some(m);
                 }
                 return vec![];
             }

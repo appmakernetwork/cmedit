@@ -627,9 +627,36 @@ else:
     def test_menu_and_dialog_click(self):
         self.file.write_text("first\nsecond\nthird")
         s=self.start(self.file)
-        self.send(click(3,0), "Save All")
+        self.send(click(3,0), "Close File")
+        self.assertNotIn("Save All", s.screen.text())
+        self.assertNotIn("Revert", s.screen.text())
         self.send(b"x")
         self.assertTrue(s.wait_exit(2))
+
+    def test_file_menu_rechecks_revert_and_hides_open_recents(self):
+        cfg = self.home / ".config/cmedit-rs/config"
+        cfg.parent.mkdir(parents=True)
+        cfg.write_text("auto-reload = off\n")
+        self.file.write_text("original")
+        s = self.start(self.file)
+        self.send(b"\x1bf", "Close File")
+        self.assertNotIn("Revert", s.screen.text())
+        self.assertNotIn("1 " + str(self.file), s.screen.text())
+        self.send(ESC)
+        self.assertTrue(s.until(lambda: not s.screen.has("Close File"), 2))
+        self.file.write_text("external change")
+        # Send the mnemonic before the driver's next periodic file check.
+        self.send(b"\x1bfv", "external change")
+        self.send(b"\x1bf", "Close File")
+        self.assertNotIn("Revert", s.screen.text())
+        self.send(ESC)
+        s.pump(.06)
+        self.send(b"x\x1bf", "Revert")
+        self.send(b"v", "Discard unsaved changes")
+        self.send(ENTER)
+        self.assertTrue(s.until(lambda: not s.screen.has("Discard unsaved changes"), 2))
+        self.exit()
+        self.assertEqual(self.file.read_text(), "external change")
 
     def test_geometry_and_status_click(self):
         self.file.write_text("a界\tbcd\nsecond")

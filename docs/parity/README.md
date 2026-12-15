@@ -370,6 +370,7 @@ the reference-dependent commands. Linux is the tested host.
 | `make pty-jpeg jpeg-parity` | Six original large-photo scenarios, three additional PTY tests, 705 pixel checks from the upstream generator and 68 additional checks covering independent strips and turns. Run these targets serially as they share a photo fixture. |
 | `make jxl-parity jxl-large image-fuzz` | [JPEG XL fixtures and mutation tests](images.md) with an independent decoder and the reference editor. |
 | `make parity` | Builds [the Haskell driver](../../tools/Oracle.hs) against the reference sources, then replays identical raw key sessions through the two input decoders and pure editors. |
+| `make parity-menu` | Compares 60 menu snapshots for labels, shortcuts, mnemonics, separators and geometry across ten editor states. See [menu coverage](#menu-coverage) for intentionally hidden CSV actions. |
 | `python3 -B tools/input_parity.py` | 9,959 physical input events, including modified keys, extended keypads, every SGR button byte, focus, paste and terminal replies. Rust also decodes each packet one byte at a time. The check compares the event type for terminal replies, leaving the payload to the capability tests. |
 | `python3 tools/parity.py 5000` | 800,143 state comparisons across 5,008 sessions, using seed `0xc0ed17`. Checks buffer text, cursor, selection, modified and overwrite flags, both history depths, internal clipboard and preferred display column. |
 | `python3 tools/parity.py 1000 --clipboard` | 160,183 state comparisons in 1,012 sessions with extra whole-line and selection cut, copy, undo and redo cases. IO effects are excluded. The PTY tests exercise the system helpers. |
@@ -458,6 +459,24 @@ of `551034a` with an empty Cargo cache and no sibling reference checkout.
 Terminal graphics tests use real PTY bytes and simulated protocol
 replies. Desktop tests used virtual displays. Native Windows, macOS and direct testing on physical terminals
 remain outstanding.
+
+## Menu coverage
+
+The [menu tests](../../tests/menus.rs) compare all six menus in a new
+document, a file, a modified file, a selection, a second document, an
+editable and a read-only table, a graphics-capable terminal, the folder
+grid and Details. Of 60 dropdowns, 56 match directly. The other four
+compare every field after removing specific Haskell rows and reducing
+the height accordingly.
+
+- In the two CSV Find menus, Rust hides Go to Definition and Go to Bracket.
+  Their source-text cursor is inactive while the grid owns editing.
+- For read-only CSV, File omits in-place Save and View omits Line Endings
+  and UTF-8 BOM. Save As remains available.
+
+Other tests check narrow menus, scrolling, file clipboard actions, the
+optional Terminal menu, closed-file and session entries, and looking
+up bookmark and completion commands through Ctrl+P followed by `>`.
 
 ## Wrapped text, scrolling and selection
 

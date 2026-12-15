@@ -468,7 +468,7 @@ impl Frame<'_> {
                     if y == 0 && m.bar.is_some() {
                         Role::Title
                     } else if m.open && rect.contains(start, y) {
-                        Role::dropdown(m, first + y - rect.y)
+                        Role::dropdown(m, first + y - rect.y, rect.w)
                     } else {
                         Role::Menu
                     }

@@ -26,7 +26,7 @@ mod tree;
 use crate::{
     buffer::Pos,
     dialog::Dialog,
-    editor::{Editor, Layout, hint_positions, menu_positions},
+    editor::{Editor, Layout, hint_positions},
     width,
 };
 use highlight::Highlight;
@@ -471,9 +471,28 @@ fn draw_text(e: &Editor, l: Layout, s: &mut Screen, cache: &mut Highlight) {
 fn chrome(e: &Editor, l: Layout, s: &mut Screen) {
     let d = e.doc();
     s.fill(0, 0, l.cols, ' ', Style::Menu);
-    for (x, name) in menu_positions().take(e.menu_count()) {
-        s.string(0, x, name, Style::Menu);
-        s.put(0, x, name.chars().next().unwrap(), Style::Hot);
+    let focused = e.menu.as_ref().and_then(|m| m.bar);
+    for (i, x, name) in crate::menu::slots(e.menu_count()) {
+        let style = if focused == Some(i) {
+            Style::MenuActive
+        } else {
+            Style::Menu
+        };
+        if focused == Some(i) {
+            s.fill(0, x - 1, name.len() + 2, ' ', style);
+        }
+        let marker = focused.and_then(|_| {
+            name.to_ascii_lowercase()
+                .find(crate::menu::ACCELS.as_bytes()[i] as char)
+        });
+        let underlined = mnemonic_style(s, style);
+        s.styled(0, x, name.len(), name, |index| {
+            if Some(index) == marker {
+                underlined
+            } else {
+                style
+            }
+        });
     }
     let status_y = l.rows - 2;
     s.fill(status_y, 0, l.cols, ' ', Style::Status);
@@ -937,13 +956,14 @@ impl Renderer {
     }
 }
 
+fn mnemonic_style(s: &Screen, style: Style) -> Style {
+    let mut paint = s.theme.paint(style);
+    paint.flags |= crate::vt::UNDERLINE;
+    Style::Terminal(paint)
+}
+
 fn draw_menu(s: &mut Screen, m: &crate::menu::Menu) {
     s.cursor = None;
-    if let Some(index) = m.bar {
-        let (x, title) = crate::menu::positions().nth(index).unwrap();
-        s.fill(0, x - 1, title.len() + 2, ' ', Style::MenuActive);
-        s.string(0, x, title, Style::MenuActive);
-    }
     if !m.open {
         return;
     }
@@ -960,6 +980,12 @@ fn draw_menu(s: &mut Screen, m: &crate::menu::Menu) {
     }
     for (i, item) in m.items.iter().enumerate().skip(first).take(r.h - 2) {
         let y = r.y + 1 + i - first;
+        if !item.selectable() {
+            s.fill(y, r.x + 1, r.w - 2, '─', Style::MenuAccel);
+            s.put(y, r.x, '├', Style::Border);
+            s.put(y, r.x + r.w - 1, '┤', Style::Border);
+            continue;
+        }
         let selected = i == m.selected;
         let style = if selected {
             Style::MenuSelected
@@ -967,10 +993,26 @@ fn draw_menu(s: &mut Screen, m: &crate::menu::Menu) {
             Style::MenuItem
         };
         s.fill(y, r.x + 1, r.w - 2, ' ', style);
-        let w = width::cells(&item.hint);
-        let room = r.w.saturating_sub(w + 5);
-        s.clip(y, r.x + 2, room, &item.label, style);
-        if w + 4 < r.w {
+        let w = item.hint_width(r.w);
+        let room = r.w - 4 - w - usize::from(w != 0);
+        let short = width::cells(&item.label) > room;
+        let label = if short {
+            width::take_cells(&item.label, room - 1)
+        } else {
+            &item.label
+        };
+        let underlined = mnemonic_style(s, style);
+        s.styled(y, r.x + 2, room, label, |i| {
+            if item.mnemonic.is_some() && i == item.mnemonic_at {
+                underlined
+            } else {
+                style
+            }
+        });
+        if short {
+            s.put(y, r.x + 2 + width::cells(label), '…', style);
+        }
+        if w != 0 {
             s.string(
                 y,
                 r.x + r.w - 2 - w,

@@ -146,8 +146,18 @@ pub(super) fn draw(e: &Editor, l: Layout, s: &mut Screen) {
 }
 
 pub(super) fn activity(e: &Editor, l: Layout, s: &mut Screen, selected: usize) {
-    let Some(t) = e.terminal.tab() else { return };
     let w = l.cols.saturating_sub(l.sidebar);
+    let Some(t) = e.terminal.tab() else {
+        s.clip(1, l.sidebar, w, " Terminal Activity", Style::Focus);
+        s.clip(
+            2,
+            l.sidebar,
+            w,
+            " No open terminals. Press Enter to open one or Esc to return.",
+            Style::Text,
+        );
+        return;
+    };
     s.clip(1,l.sidebar,w," Terminal Activity    Enter shell    k interrupt    K terminate    c copy    e export    Esc close",Style::Focus);
     s.clip(
         2,

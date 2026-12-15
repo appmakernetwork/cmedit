@@ -45,10 +45,13 @@ fn manual_is_searchable_and_distinct_from_a_file_with_the_same_name() {
     assert!(e.doc().readonly && e.doc().path.is_none());
     assert_eq!(e.doc().buffer.text(), MANUAL.trim_end_matches('\n'));
     assert_eq!(e.recents.len(), 1);
-    assert!(
+    assert_eq!(
         e.menu_items(1)
-            .iter()
-            .all(|i| matches!(i.action, Action::Key(Key::Ctrl('a' | 'c'))))
+            .into_iter()
+            .filter(|i| i.selectable())
+            .map(|i| i.action)
+            .collect::<Vec<_>>(),
+        [Action::Key(Key::Ctrl('c')), Action::Key(Key::Ctrl('a'))]
     );
     run(
         &mut e,

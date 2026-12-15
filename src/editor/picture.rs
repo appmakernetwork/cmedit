@@ -758,6 +758,7 @@ impl Editor {
         let d = self.doc_mut();
         d.path = Some(path);
         d.stamp = Some(stamp);
+        d.disk_changed = false;
         d.picture.get_or_insert_with(Default::default).saved();
         if let Some(img) = d.image.as_mut() {
             Arc::make_mut(img).kind = kind

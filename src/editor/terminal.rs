@@ -216,6 +216,11 @@ impl Editor {
                 self.layout_terminal();
             }
             Errors => return vec![Effect::ScanErrors],
+            Activity => {
+                p.focused = false;
+                p.activity = Some(0);
+                self.explorer.focused = false;
+            }
             Send => {
                 if let Some((a, b)) = self.doc().selection()
                     && self.doc().table.is_none()
@@ -293,11 +298,6 @@ impl Editor {
                         return effects;
                     }
                     Signal(sig) if t.exit.is_none() => return request(Request::Signal(id, sig)),
-                    Activity => {
-                        p.focused = false;
-                        p.activity = Some(0);
-                        self.explorer.focused = false
-                    }
                     Copy => {
                         if let Some(s) = t.selected() {
                             t.selection = None;
@@ -492,12 +492,7 @@ impl Editor {
             k if self.is_terminal_toggle(k) => return Some(self.terminal_action(Toggle)),
             Key::CtrlShift('`') => return Some(self.terminal_action(New)),
             Key::Mouse(m) => return self.terminal_mouse(*m),
-            Key::Function(9, m)
-                if !m.ctrl
-                    && !m.alt
-                    && (m.shift || !self.terminal.focused)
-                    && self.terminal.tab().is_some() =>
-            {
+            Key::Function(9, m) if !m.ctrl && !m.alt && (m.shift || !self.terminal.focused) => {
                 return Some(self.terminal_action(Activity));
             }
             _ => {}
@@ -563,6 +558,9 @@ impl Editor {
 
 impl Editor {
     fn terminal_mouse(&mut self, mut m: Mouse) -> Option<Vec<Effect>> {
+        if self.terminal.activity.is_some() && !self.terminal.visible {
+            return self.activity_key(&Key::Mouse(m));
+        }
         use Action::*;
         if !self.terminal.visible {
             return None;
@@ -784,7 +782,19 @@ impl Editor {
         let l = self.layout();
         let p = &mut self.terminal;
         let selected = p.activity?;
-        let t = p.tab()?;
+        let Some(t) = p.tab() else {
+            match key {
+                Key::Esc | Key::Ctrl('w') => p.activity = None,
+                Key::Enter => {
+                    p.activity = None;
+                    return Some(self.terminal_action(Action::Toggle));
+                }
+                Key::Mouse(m) if m.y == 0 || m.y >= l.terminal_top => return None,
+                Key::Ctrl('q') | Key::Function(10, _) | Key::Alt(_) => return None,
+                _ => {}
+            }
+            return Some(vec![]);
+        };
         let last = t.runs().count().saturating_sub(1);
         let mut row = selected.min(last);
         let height = l.view.height.saturating_sub(2).max(1);

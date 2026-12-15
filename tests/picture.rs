@@ -147,6 +147,46 @@ fn editor() -> Editor {
     e
 }
 #[test]
+fn picture_menu_offers_transforms_only_on_an_editable_canvas() {
+    use cmedit_rs::{menu::Action as Command, picture::Action};
+    let mut e = editor();
+    let original = e.doc().image.as_ref().unwrap().pixels.clone();
+    let offered = |e: &Editor, a| {
+        e.menu_items(1)
+            .iter()
+            .any(|it| it.action == Command::Picture(a))
+    };
+    assert!(!offered(&e, Action::Edit));
+    e.caps.receive("_Gi=31;OK");
+    e.caps.receive("[6;16;8t");
+    assert!(offered(&e, Action::Edit));
+    assert!(!offered(&e, Action::Resize));
+    e.update(Key::Alt('e'));
+    e.update(Key::Char('i'));
+    assert!(e.editing_picture());
+    for turn in [
+        Turn::Left,
+        Turn::Right,
+        Turn::Half,
+        Turn::Horizontal,
+        Turn::Vertical,
+    ] {
+        assert!(offered(&e, Action::Turn(turn)));
+    }
+    assert!(offered(&e, Action::Resize));
+    e.update(Key::Alt('e'));
+    e.update(Key::Char('o'));
+    assert!(e.doc().picture.as_ref().unwrap().cropping);
+    // A pending frame counts towards the close prompt but has not
+    // changed any pixels or made an undo step. Escape discards it.
+    assert_eq!(e.doc().picture.as_ref().unwrap().depth(), (0, 0));
+    e.update(Key::Esc);
+    assert!(!e.doc().picture.as_ref().unwrap().cropping);
+    assert_eq!(e.doc().image.as_ref().unwrap().pixels, original);
+    assert!(!e.doc().modified());
+}
+
+#[test]
 fn pictures_never_reach_the_text_save_or_batch_paths() {
     let mut e = editor();
     e.update(Key::Char('e'));

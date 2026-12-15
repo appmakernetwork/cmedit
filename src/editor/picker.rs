@@ -1,19 +1,61 @@
 use super::{Editor, Effect};
 use crate::{
-    input::{Button, Key, Nav},
-    menu::{Action, TITLES},
+    input::{Button, Key, Mods, Nav},
+    menu::{self, Action, Item},
     picker::{Choice, Entry, Picker},
 };
 
 impl Editor {
     fn commands(&self) -> Vec<Entry> {
         let mut items = Vec::new();
-        for (i, heading) in TITLES.iter().enumerate() {
-            for item in self.menu_items(i) {
-                if matches!(
-                    item.action,
-                    Action::Key(Key::Ctrl('p') | Key::CtrlShift('p'))
-                ) {
+        for (i, _, heading) in menu::slots(self.menu_count()) {
+            let mut commands = self.menu_items(i);
+            // Some keyboard commands have no row in the original bar.
+            // Keep them discoverable without duplicating the dropdown.
+            match i {
+                1 if self.can_filter() => {
+                    commands.push(Item::key("Complete Word", "Ctrl+Space", Key::Ctrl(' ')))
+                }
+                3 if self.doc().folder.is_some() => commands.push(Item::new(
+                    "Show Hidden Files",
+                    ".",
+                    Action::Folder(crate::folder::Action::Hidden),
+                )),
+                3 if self.doc().table.is_none() => {
+                    let none = Mods::default();
+                    commands.extend([
+                        Item::key("Toggle Bookmark", "F2", Key::Function(2, none)),
+                        Item::key(
+                            "Next Bookmark",
+                            "Shift+F2",
+                            Key::Function(
+                                2,
+                                Mods {
+                                    shift: true,
+                                    ..none
+                                },
+                            ),
+                        ),
+                        Item::key(
+                            "Previous Bookmark",
+                            "Ctrl+F2",
+                            Key::Function(2, Mods { ctrl: true, ..none }),
+                        ),
+                    ]);
+                }
+                4 => commands.extend([
+                    Item::key("Next File", "Alt+.", Key::Alt('.')),
+                    Item::key("Previous File", "Alt+,", Key::Alt(',')),
+                ]),
+                _ => {}
+            }
+            for item in commands {
+                if !item.selectable()
+                    || matches!(
+                        item.action,
+                        Action::Key(Key::Ctrl('p') | Key::CtrlShift('p'))
+                    )
+                {
                     continue;
                 }
                 let mut label = format!("{heading}: {}", item.label);

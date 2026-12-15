@@ -69,11 +69,11 @@ impl Role {
             len,
         }
     }
-    pub(super) fn dropdown(menu: &crate::menu::Menu, index: usize) -> Self {
+    pub(super) fn dropdown(menu: &crate::menu::Menu, index: usize, width: usize) -> Self {
         let hint = index
             .checked_sub(1)
             .and_then(|n| menu.items.get(n))
-            .map_or(0, |i| crate::width::cells(&i.hint));
+            .map_or(0, |i| i.hint_width(width));
         Self::Dropdown(hint)
     }
     pub(super) fn mono(self) -> bool {
@@ -783,7 +783,7 @@ impl Strips {
                 let (r, first) = m.rect(s.rows, s.cols);
                 for y in r.y..r.y + r.h {
                     line(
-                        Role::dropdown(m, first + y - r.y),
+                        Role::dropdown(m, first + y - r.y, r.w),
                         y,
                         r.x,
                         r.w,

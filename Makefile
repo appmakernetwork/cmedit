@@ -58,7 +58,7 @@ inventory:
 	python3 tools/inventory.py
 	python3 tools/definitions.py
 
-.PHONY: oracle parity
+.PHONY: oracle parity parity-menu
 oracle:
 	mkdir -p target/oracle
 	ghc --make -O0 -j4 -threaded -outputdir target/oracle -o target/hs-oracle \
@@ -67,7 +67,10 @@ oracle:
 		-XScopedTypeVariables -XMultiWayIf -XRecordWildCards -XNamedFieldPuns \
 		tools/Oracle.hs $(REFERENCE)/cbits/cmedit_term.c $(REFERENCE)/cbits/cmedit_gui.c -lrt
 
-parity: oracle
+parity-menu: oracle
+	$(CARGO) test --release --test menus -- --ignored
+
+parity: oracle parity-menu
 	$(CARGO) build --release --example trace
 	python3 -B tools/input_parity.py
 	python3 tools/parity.py

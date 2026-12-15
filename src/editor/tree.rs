@@ -543,6 +543,7 @@ impl Editor {
                 for d in &mut self.docs {
                     if d.path.as_ref() == Some(&path) {
                         d.stamp = None;
+                        d.disk_changed = false;
                     }
                 }
             }

@@ -28,6 +28,7 @@ import qualified Data.Map.Strict as Map
 import qualified Cmedit.Lint as L
 import qualified Cmedit.Regex as Rx
 import qualified Cmedit.Link as Link
+import qualified Cmedit.Menu as Menu
 import qualified Cmedit.TermCouple as K
 import qualified Cmedit.VtScreen as V
 import qualified Cmedit.VtImage as G
@@ -123,6 +124,7 @@ main = do
     ["quick"] -> void (foldM quickStep blankPicker (lines input))
     ["syntax-styles"] -> mapM_ putStrLn tokenStyles
     ["ui-styles"] -> mapM_ putStrLn uiStyles
+    ["menus"] -> mapM_ putStrLn menus
     ["syntax"] -> void (foldM syntaxStep S.initialState (lines input))
     ["formula",sheet,lookupSheet] -> formula sheet lookupSheet
     ["retouch"] -> mapM_ (putStrLn . retouch) (lines input)
@@ -137,6 +139,35 @@ main = do
     ["vtgfx"] -> mapM_ (putStrLn . terminal True) (lines input)
     ["viewport"] -> void (foldM (step True) initial (lines input))
     _ -> void (foldM (step False) initial (lines input))
+
+-- Fresh documents keep every path and label deterministic. Include
+-- menu geometry, visible accelerator text and the actual mnemonic.
+menus :: [String]
+menus =
+    [ intercalate "\t" ([scenario, T.unpack (Menu.menuTitleDisp menu),
+                          show col, show x, show y, show (inner + 2), show h]
+                         ++ map entry (entriesFor e i))
+    | (scenario, e) <- states
+    , (i, col, menu) <- menuBarSlots e
+    , let (y, x, h, inner) = dropdownGeom e { edMenu = Menu.MenuState i True 0 } ]
+  where
+    entry Menu.MESep = "-"
+    entry (Menu.MEItem label shortcut _) =
+        let (plain,_) = Menu.parseMnemonic label
+        in T.unpack plain ++ "|" ++ T.unpack shortcut ++ "|" ++ maybe "" pure (Menu.mnemonicChar label)
+    load name text = setLoaded name (LoadResult (fromText text) LF Utf8 True False Nothing) initial
+    txt = load "/work/sample.txt" "alpha\nbeta"
+    csv = load "/work/sample.csv" "a,b\n1,2"
+    edit = fst (update (KChar 'q') txt)
+    gfx = setCellPx (10,20) (setGfxCaps True True False txt)
+    folder = dirViewLoaded "/work" [("/work/alpha",False,Just 1)]
+             (fst (openFolderView "/work" (setCellPx (10,20) (setGfxCaps True True False initial))))
+    states = [("initial",initial),("text",txt),("edited",edit),
+              ("selected",fst (update (KCtrlChar 'a') txt)),
+              ("second",fst (update (KCtrlChar 'n') edit)),
+              ("csv",csv),("csv-ro",csv{edReadOnly=True}),
+              ("graphics",gfx),("folder",folder),
+              ("details",fst (update (KCtrlChar '2') folder{edKittyKeys=True}))]
 
 searchScope :: String -> String
 searchScope row = case T.splitOn "\t" (T.pack row) of

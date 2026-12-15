@@ -87,16 +87,21 @@ impl Poll {
             e.status = "File is no longer there — nothing was renamed".into();
             return true;
         }
-        let d = e.doc();
-        let Some(path) = &d.path else { return repaint };
+        let Some(path) = &e.doc().path else {
+            return repaint;
+        };
         let Ok(actual) = file::stamp(path) else {
             return repaint;
         };
+        let d = e.doc_mut();
+        d.disk_changed = actual.is_some() && actual != d.stamp;
         if actual == d.stamp {
             self.changed = None;
             self.ignored = None;
             return repaint;
         }
+        let d = e.doc();
+        let path = d.path.as_ref().unwrap();
         let observed = (path.clone(), actual);
         let stable = self.changed.as_ref() == Some(&observed);
         self.changed = Some(observed);
@@ -108,7 +113,14 @@ impl Poll {
             || actual.is_none()
         {
             if !stable {
-                e.status = "Changed on disk — File > Revert to reload".into();
+                e.status = if actual.is_none() {
+                    "File no longer exists on disk"
+                } else if d.reader.is_some() || d.pager.is_some() {
+                    "Changed on disk — reopen to reload"
+                } else {
+                    "Changed on disk — File > Revert to reload"
+                }
+                .into();
                 return true;
             }
             return repaint;

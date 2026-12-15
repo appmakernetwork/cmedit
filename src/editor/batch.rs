@@ -27,7 +27,7 @@ impl Editor {
         }
         let mut tasks = Vec::new();
         for d in &mut self.docs {
-            if !d.modified() || d.readonly || d.path.is_none() {
+            if !d.batch_dirty() {
                 continue;
             }
             d.fixup(&self.config);

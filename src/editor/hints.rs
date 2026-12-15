@@ -124,6 +124,14 @@ fn items(e: &Editor) -> Vec<Hint> {
         return items;
     }
     if p.activity.is_some() {
+        if p.tabs.is_empty() {
+            return vec![
+                key("Enter", "Open Terminal", Enter),
+                key("Esc", "Editor", Esc),
+                quit(),
+                menu(),
+            ];
+        }
         return vec![
             key("Enter", "Terminal", Enter),
             key("c", "CopyCmd", Char('c')),

@@ -45,6 +45,13 @@ intercepts a shortcut. Some modified keys require an extended keyboard
 protocol. The bottom row changes with keyboard focus. Click a single
 shortcut or its label to run it. Grouped keys like ↑↓←→ are reminders.
 
+While the menu bar has focus, the underlined letters open menus and
+choose commands. Arrow keys skip separators. **File** lists up to six
+recently closed files, checking for external changes when it opens.
+**Revert** appears for unsaved changes or a change on disk. **Window**
+lists open documents with a tick on the active one and a dot on edits.
+On narrow screens, the command name gets priority over the shortcut.
+
 **F1** opens a keyboard reference. Press **Tab**, then **Enter** to read
 the [built-in manual](docs/manual.md), also available under **Help → Manual**.
 Use **Ctrl+F** to search it and **Ctrl+W** to close it. The manual opens as

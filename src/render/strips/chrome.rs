@@ -59,6 +59,45 @@ fn text(row: &[Cell]) -> String {
     value
 }
 
+/// Use the same displayed characters and recorded mnemonic as the
+/// cell plane, with an underline positioned after kerning and fitting.
+fn menu_run(
+    font: &Font,
+    canvas: &mut Canvas<'_>,
+    rect: Rect,
+    row: &[Cell],
+    size: f32,
+    color: Pixel,
+    align: Align,
+) {
+    let mut pos = 0;
+    let marker = row.iter().find_map(|cell| {
+        if cell.ch == '\0' {
+            return None;
+        }
+        if matches!(cell.style, Style::Terminal(p) if p.flags & crate::vt::UNDERLINE != 0) {
+            return Some(pos);
+        }
+        pos += 1 + cell.marks.as_ref().map_or(0, |s| s.chars().count());
+        None
+    });
+    let label = text(row);
+    let mut index = 0;
+    font.positioned(rect, label.trim_end(), size, align, |at, ch, ppem| {
+        font.glyph(canvas, at, ch, ppem, false, color);
+        if Some(index) == marker {
+            let end = at.x + font.advance(None, ch, ppem, false).1;
+            let y = (at.y as usize + 1).min((rect.y + rect.h).saturating_sub(1));
+            for x in
+                (at.x.round() as usize).max(rect.x)..(end.round() as usize).min(rect.x + rect.w)
+            {
+                canvas.dot(x as i32, y as i32, color, 1.);
+            }
+        }
+        index += 1;
+    });
+}
+
 impl Strips {
     fn fine(&mut self, bold: bool) -> &Font {
         self.prepared
@@ -81,11 +120,11 @@ impl Strips {
                 continue;
             }
             let start = col;
-            let selected = row[start].style == Style::MenuActive;
+            let selected = row[start].style == Style::MenuActive
+                || start > 0 && row[start - 1].style == Style::MenuActive;
             while col < row.len() && row[col].ch != ' ' {
                 col += 1;
             }
-            let label = text(&row[start..col]);
             let x = start.saturating_sub(1) * cw;
             let w = ((col + 1) * cw).min(img.width) - x;
             let rect = Rect {
@@ -101,12 +140,14 @@ impl Strips {
             } else {
                 fg
             };
-            self.fine(selected).centered(
+            menu_run(
+                self.fine(selected),
                 &mut Canvas::new(&mut img),
                 rect,
-                &label,
+                &row[start..col],
                 size,
                 opaque(ink),
+                Align::Center,
             );
         }
         img
@@ -198,6 +239,18 @@ impl Strips {
         let (fg, bg) = key.theme.rgb(Style::MenuItem);
         img.pixels.fill(opaque(bg));
         let edge = opaque(key.theme.rgb(Style::Gutter).0);
+        if row[0].ch == '├' {
+            let y = ch / 2;
+            let pad = (cw / 3).max(1);
+            let fine = std::array::from_fn(|i| ((bg[i] as u16 * 4 + fg[i] as u16) / 5) as u8);
+            let line = &mut img.pixels[y * width..(y + 1) * width];
+            line[cw..width - cw].fill(opaque(fine));
+            for line in img.pixels.chunks_exact_mut(width) {
+                line[pad] = edge;
+                line[width - pad - 1] = edge;
+            }
+            return img;
+        }
         let first = row[0].ch == '┌';
         let last = row[0].ch == '└';
         let start = if first { ch / 2 } else { 0 };
@@ -256,12 +309,36 @@ impl Strips {
         } else {
             end
         };
-        let label = text(&row[2..split]);
-        let shortcut = text(&row[split..end]);
+        // A filename may need a system fallback face or a combining
+        // mark. Keep the graphical frame and selection, using our
+        // mixed-font cell masks just for the inner band in that case.
+        let supported = {
+            let fine = self.fine(false);
+            row[2..end]
+                .iter()
+                .all(|c| c.marks.is_none() && (matches!(c.ch, ' ' | '\0') || fine.id(c.ch) != 0))
+        };
+        if !supported {
+            let inner = self.raster(
+                Key {
+                    role: super::Role::Menu,
+                    ..key
+                },
+                &row[2..end],
+            );
+            for y in 1..ch.saturating_sub(1) {
+                let dst = y * width + 2 * cw;
+                let src = y * inner.width;
+                img.pixels[dst..dst + inner.width]
+                    .copy_from_slice(&inner.pixels[src..src + inner.width]);
+            }
+            return img;
+        }
         let margin = cw + cw / 2;
         let col = split * cw;
         let mut canvas = Canvas::new(&mut img);
-        self.fine(false).aligned(
+        menu_run(
+            self.fine(false),
             &mut canvas,
             Rect {
                 x: margin,
@@ -269,12 +346,12 @@ impl Strips {
                 w: col.saturating_sub(margin),
                 h: ch,
             },
-            label.trim_end(),
+            &row[2..split],
             size,
             opaque(ink),
             Align::Left,
         );
-        if !shortcut.is_empty() {
+        if split < end {
             self.fine(false).aligned(
                 &mut canvas,
                 Rect {
@@ -283,7 +360,7 @@ impl Strips {
                     w: width - margin - col,
                     h: ch,
                 },
-                &shortcut,
+                &text(&row[split..end]),
                 size * 0.93,
                 opaque(hint_ink),
                 Align::Right,

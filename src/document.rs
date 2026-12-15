@@ -135,6 +135,7 @@ pub struct Document {
     // A virtual document never uses a filesystem path for its identity.
     pub(crate) manual: bool,
     pub stamp: Option<Stamp>,
+    pub(crate) disk_changed: bool,
     pub buffer: Buffer,
     pub folder: Option<Box<crate::folder::Folder>>,
     pub table: Option<crate::csv::Table>,
@@ -191,6 +192,7 @@ impl Document {
             label: None,
             manual: false,
             stamp: None,
+            disk_changed: false,
             saved: buffer.clone(),
             folder: None,
             table: None,
@@ -238,7 +240,11 @@ impl Document {
             || self.format != self.saved_format
             || self.buffer != self.saved
     }
+    pub(crate) fn batch_dirty(&self) -> bool {
+        !self.readonly && self.image.is_none() && self.path.is_some() && self.modified()
+    }
     pub fn mark_saved(&mut self) {
+        self.disk_changed = false;
         self.source_quotes = None;
         self.recovered = false;
         self.from_snapshot = false;
@@ -998,6 +1004,7 @@ impl Document {
         self.saved = buffer;
         self.saved_format = format;
         self.stamp = Some(stamp);
+        self.disk_changed = false;
         self.recovered = false;
         self.from_snapshot = false;
         self.last = Edit::None;
