@@ -36,7 +36,7 @@ struct Style<'a> {
 }
 type Styles<'a> = HashMap<Cow<'a, str>, Style<'a>>;
 
-fn twips(value: &str) -> Option<i32> {
+pub(super) fn twips(value: &str) -> Option<i32> {
     let v = value.trim();
     let end = v
         .bytes()

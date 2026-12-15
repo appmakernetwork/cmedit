@@ -522,6 +522,10 @@ fn odf_formula(src: &str) -> String {
 }
 
 fn ods(data: &str, stop: &dyn Fn() -> bool) -> Result<Reader> {
+    finish_book(Kind::Ods, ods_grids(data, stop)?, stop)
+}
+
+fn ods_grids(data: &str, stop: &dyn Fn() -> bool) -> Result<Vec<(String, Grid)>> {
     let mut sheets = Vec::new();
     let mut grid = Grid::default();
     let mut title = String::new();
@@ -650,7 +654,7 @@ fn ods(data: &str, stop: &dyn Fn() -> bool) -> Result<Reader> {
     if sheets.is_empty() {
         return Err("No readable OpenDocument sheets");
     }
-    finish_book(Kind::Ods, sheets, stop)
+    Ok(sheets)
 }
 
 #[cfg(test)]

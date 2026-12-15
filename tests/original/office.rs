@@ -114,6 +114,7 @@ pub(crate) fn run(t: &mut Checks) {
     t.ok(1098, wide.contains("Sheet 1/1") && !wide.contains('売'));
     t.eq(1099, width::cells(&wide), wide.chars().count());
     epub(t);
+    odf(t);
 }
 
 #[rustfmt::skip]
@@ -268,3 +269,278 @@ fn epub(t: &mut Checks) {
             .is_none(),
     );
 }
+
+fn content(style: &str, body: &str) -> String {
+    format!(
+        "<office:document-content><office:automatic-styles>{style}</office:automatic-styles><office:body>{body}</office:body></office:document-content>"
+    )
+}
+fn odt_xml(style: &str, body: &str) -> String {
+    content(style, &format!("<office:text>{body}</office:text>"))
+}
+fn ods_xml(body: &str) -> String {
+    content(
+        "",
+        &format!("<office:spreadsheet>{body}</office:spreadsheet>"),
+    )
+}
+fn odf(t: &mut Checks) {
+    use super::{
+        odf_formula, ods, ods_grids,
+        odt::{read, twips},
+    };
+    use crate::formats::rtf::Align;
+    let text = odt_xml("", "<text:p>x</text:p>");
+    let kind = |files: &[(&str, &str)]| open(Cursor::new(package(files))).unwrap().kind;
+    t.eq(
+        1400,
+        kind(&[
+            ("content.xml", &text),
+            ("META-INF/manifest.xml", ""),
+            ("styles.xml", ""),
+        ]),
+        Kind::Odt,
+    );
+    t.eq(1401, kind(&[("content.xml", &text)]), Kind::Zip);
+    let detect = |src: &str| {
+        super::odf(&mut archive(&[("content.xml", src)]), &|| false)
+            .ok()
+            .map(|r| r.kind)
+    };
+    t.eq(1402, detect(&text), Some(Kind::Odt));
+    t.eq(1403, detect(&ods_xml("<table:table/>")), Some(Kind::Ods));
+    t.eq(1404, detect(&content("", "<office:presentation/>")), None);
+    for (i, (s, n)) in [
+        ("1in", Some(1440)),
+        ("0.5in", Some(720)),
+        ("1cm", Some(567)),
+        ("12pt", Some(240)),
+        ("-0.25in", Some(-360)),
+        ("auto", None),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        t.eq(1405 + i, twips(s), n)
+    }
+    let styled = |body: &str| read(&odt_xml(STYLES, body), &|| false).unwrap();
+    let span = |name: &str| {
+        styled(&format!(
+            r#"<text:p><text:span text:style-name="{name}">x</text:span></text:p>"#
+        ))
+    };
+    t.ok(1411, span("T1").spans.first().is_some_and(|s| s.style.bold));
+    t.ok(
+        1412,
+        span("T2")
+            .spans
+            .first()
+            .is_some_and(|s| s.style.bold && s.style.italic && s.color == Some([204, 0, 0])),
+    );
+    // The terminal view stores the >=14pt flag as emphasis. Check the
+    // conversion of the declared size as well as the resulting emphasis.
+    let pt = super::xml::parse(STYLES).find_map(|e| {
+        if let super::xml::Event::Start(t) = e {
+            t.attr("font-size").and_then(|s| twips(&s))
+        } else {
+            None
+        }
+    });
+    t.ok(
+        1413,
+        span("T3")
+            .spans
+            .first()
+            .is_some_and(|s| s.style.underline && s.style.strike && s.style.bold)
+            && pt == Some(280),
+    );
+    let plain = span("NOPE");
+    t.ok(1414, plain.body.text() == "x" && plain.spans.is_empty());
+    let p = styled(
+        r#"<text:p>a<text:span text:style-name="T1">b<text:span text:style-name="T2">c</text:span>d</text:span>e</text:p>"#,
+    );
+    t.eq(
+        1415,
+        p.spans
+            .iter()
+            .map(|s| (s.start, s.end, s.style.bold, s.style.italic))
+            .collect::<Vec<_>>(),
+        [(1, 2, true, false), (2, 3, true, true), (3, 4, true, false)],
+    );
+    let p = styled(r#"<text:p text:style-name="P1">x</text:p>"#);
+    t.eq(
+        1416,
+        p.formatted
+            .unwrap()
+            .paragraphs()
+            .iter()
+            .map(|p| (p.align, p.left * 120, p.first * 120))
+            .collect::<Vec<_>>(),
+        [(Align::Center, 720, -360)],
+    );
+    let parse = |body: &str| read(&odt_xml("", body), &|| false).unwrap();
+    for (id, body, want) in [
+        (1417, "<text:p>one</text:p><text:p>two</text:p>", "one\ntwo"),
+        (
+            1419,
+            "<text:p>a</text:p><text:p/><text:p>b</text:p>",
+            "a\nb",
+        ),
+        (1421, "<text:p>a\n   b</text:p>", "a b"),
+        (1422, r#"<text:p>a<text:s text:c="4"/>b</text:p>"#, "a    b"),
+        (
+            1423,
+            "<text:p>a<text:tab/>b<text:line-break/>c</text:p>",
+            "a\tb\nc",
+        ),
+        (1424, "<text:p>a &amp; b</text:p>", "a & b"),
+        (
+            1425,
+            "<text:list><text:list-item><text:p>one</text:p></text:list-item><text:list-item><text:p>two</text:p></text:list-item></text:list>",
+            "• one\n• two",
+        ),
+        (
+            1427,
+            "<table:table><table:table-row><table:table-cell><text:p>a</text:p></table:table-cell><table:table-cell><text:p>b</text:p></table:table-cell></table:table-row></table:table>",
+            "a\tb",
+        ),
+        (
+            1428,
+            "<text:p>keep<text:note><text:note-body><text:p>gone</text:p></text:note-body></text:note></text:p>",
+            "keep",
+        ),
+    ] {
+        let s = parse(body);
+        t.eq(
+            id,
+            (&*s.body.text(), s.formatted.unwrap().count),
+            (want, if id == 1423 { 1 } else { want.lines().count() }),
+        );
+    }
+    t.ok(
+        1418,
+        parse(r#"<text:h text:outline-level="1">Title</text:h>"#)
+            .spans
+            .first()
+            .is_some_and(|s| s.style.bold),
+    );
+    t.ok(
+        1420,
+        parse("<text:p>a</text:p>").formatted.unwrap().paragraphs()[0].space_after,
+    );
+    let p = parse("<text:list><text:list-item><text:p>one</text:p></text:list-item></text:list>")
+        .formatted
+        .unwrap()
+        .paragraphs()[0];
+    t.ok(1426, p.left > 0 && p.first < 0 && !p.space_after);
+    t.ok(
+        1429,
+        !read(&odt_xml("", ""), &|| false).is_ok_and(|s| !s.body.is_empty()),
+    );
+    let cell = |value: &str, label: &str| {
+        format!(
+            r#"<table:table-cell office:value="{value}"><text:p>{label}</text:p></table:table-cell>"#
+        )
+    };
+    let row = |s: &str| format!("<table:table-row>{s}</table:table-row>");
+    let table =
+        |name: &str, s: &str| format!(r#"<table:table table:name="{name}">{s}</table:table>"#);
+    let sheet = |s: &str| ods_xml(&table("S", s));
+    let grid = |rows: &str| ods(&sheet(rows), &|| false).unwrap();
+    t.eq(
+        1430,
+        grid(&row(&cell("1234.5", "$1,234.50"))).body().text(),
+        "\"$1,234.50\"",
+    );
+    t.eq(
+        1431,
+        grid(&row(r#"<table:table-cell office:value="7"/>"#))
+            .body()
+            .text(),
+        "7",
+    );
+    let names = ods(
+        &ods_xml(&(table("Sales", "") + &table("Costs", ""))),
+        &|| false,
+    )
+    .unwrap();
+    t.eq(
+        1432,
+        names
+            .parts
+            .iter()
+            .map(|p| p.title.as_str())
+            .collect::<Vec<_>>(),
+        ["Sales", "Costs"],
+    );
+    let a = cell("1", "a");
+    let rep = r#"<table:table-cell table:number-columns-repeated="3" office:value="2"><text:p>b</text:p></table:table-cell>"#;
+    t.eq(
+        1433,
+        grid(&row(&format!("{a}{rep}{}", cell("3", "c"))))
+            .body()
+            .text(),
+        "a,b,b,b,c",
+    );
+    t.eq(
+        1434,
+        grid(&row(&format!(
+            r#"{a}<table:table-cell table:number-columns-repeated="1023"/>"#
+        )))
+        .body()
+        .text(),
+        "a",
+    );
+    t.eq(1435,grid(&(row(&a)+r#"<table:table-row table:number-rows-repeated="1048575"><table:table-cell table:number-columns-repeated="1024"/></table:table-row>"#)).body().lines(),1);
+    t.eq(
+        1436,
+        grid(&format!(
+            r#"<table:table-row table:number-rows-repeated="3">{}</table:table-row>"#,
+            cell("1", "x")
+        ))
+        .body()
+        .lines(),
+        3,
+    );
+    let pending = |cells: &str| {
+        ods_grids(&sheet(&row(cells)), &|| false)
+            .unwrap()
+            .pop()
+            .unwrap()
+            .1
+    };
+    t.ok(1437,pending(r#"<table:table-cell table:formula="of:=SUM([.A1:.B1])" office:value="3"><text:p>3</text:p></table:table-cell>"#).pending.is_empty());
+    let sum = r#"<table:table-cell table:formula="of:=SUM([.A1:.B1])"/>"#;
+    let g = pending(&format!("{a}{sum}"));
+    t.eq(
+        1438,
+        (
+            g.width,
+            g.pending
+                .iter()
+                .map(|p| (p.row, p.col, p.source.as_str()))
+                .collect::<Vec<_>>(),
+        ),
+        (2, vec![(0, 1, "SUM(A1:B1)")]),
+    );
+    for (i, (src, want)) in [
+        ("of:=SUM([.A1:.B9])", "SUM(A1:B9)"),
+        ("of:=[Sheet2.A1]*2", "Sheet2!A1*2"),
+        ("oooc:=[.A1]+1", "A1+1"),
+        ("=[.A1]", "A1"),
+        ("", ""),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        t.eq(1439 + i, odf_formula(src), want)
+    }
+    let eval = grid(&row(&format!("{}{}{sum}", cell("7", "7"), cell("6", "6"))));
+    t.eq(
+        1444,
+        (&*eval.body().text(), eval.formula_counts.0),
+        ("7,6,13", 1),
+    );
+}
+
+const STYLES: &str = r##"<style:style style:name="T1" style:family="text"><style:text-properties fo:font-weight="bold"/></style:style><style:style style:name="T2" style:family="text" style:parent-style-name="T1"><style:text-properties fo:font-style="italic" fo:color="#cc0000"/></style:style><style:style style:name="T3" style:family="text"><style:text-properties style:text-underline-style="solid" style:text-line-through-style="solid" fo:font-size="14pt"/></style:style><style:style style:name="P1" style:family="paragraph"><style:paragraph-properties fo:text-align="center" fo:margin-left="0.5in" fo:text-indent="-0.25in"/></style:style>"##;

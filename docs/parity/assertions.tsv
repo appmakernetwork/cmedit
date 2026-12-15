@@ -1398,51 +1398,51 @@ id	source	rust	assertion
 1397	test/Spec.hs	-	the workbook's File menu offers a CSV export
 1398	test/Spec.hs	-	the document's File menu offers a text export
 1399	test/Spec.hs	-	an ordinary document's File menu still says Save As
-1400	test/Spec.hs	-	odf is detected by content and manifest
-1401	test/Spec.hs	-	an archive with no manifest is not odf
-1402	test/Spec.hs	-	a text body is a document
-1403	test/Spec.hs	-	a spreadsheet body is a spreadsheet
-1404	test/Spec.hs	-	a presentation has no reading view
-1405	test/Spec.hs	-	an inch is 1440 twips
-1406	test/Spec.hs	-	half an inch
-1407	test/Spec.hs	-	a centimetre
-1408	test/Spec.hs	-	a point
-1409	test/Spec.hs	-	a negative length
-1410	test/Spec.hs	-	not a length
-1411	test/Spec.hs	-	a span's style makes it bold
-1412	test/Spec.hs	-	a style inherits from its parent
-1413	test/Spec.hs	-	underline and strike are line styles
-1414	test/Spec.hs	-	an unknown style name changes nothing
-1415	test/Spec.hs	-	spans nest
-1416	test/Spec.hs	-	a paragraph style sets alignment and indents
-1417	test/Spec.hs	-	paragraphs
-1418	test/Spec.hs	-	a heading gets a heading size
-1419	test/Spec.hs	-	empty paragraphs are dropped and the rest are spaced
-1420	test/Spec.hs	-	paragraphs are spaced
-1421	test/Spec.hs	-	whitespace collapses
-1422	test/Spec.hs	-	text:s is a run of real spaces
-1423	test/Spec.hs	-	tabs and line breaks
-1424	test/Spec.hs	-	entities are resolved
-1425	test/Spec.hs	-	list items are bulleted
-1426	test/Spec.hs	-	and indented, and set tight
-1427	test/Spec.hs	-	a table row lays out on tab stops
-1428	test/Spec.hs	-	footnotes and annotations are skipped
-1429	test/Spec.hs	-	an odt with no text yields nothing
-1430	test/Spec.hs	-	a cell shows its displayed text, not its raw value
-1431	test/Spec.hs	-	a cell with no displayed text falls back to its value
-1432	test/Spec.hs	-	sheets are named
-1433	test/Spec.hs	-	a repeated cell is expanded
-1434	test/Spec.hs	-	a trailing run of empty cells is dropped, not materialised
-1435	test/Spec.hs	-	and so is a trailing run of empty rows
-1436	test/Spec.hs	-	a repeated row with content is expanded
-1437	test/Spec.hs	-	a calculated cell records no formula
-1438	test/Spec.hs	-	an uncalculated one is recorded, and is not trimmed away
-1439	test/Spec.hs	-	a same-sheet reference loses its brackets and dot
-1440	test/Spec.hs	-	a cross-sheet reference becomes an Excel one
-1441	test/Spec.hs	-	the oooc namespace is handled too
-1442	test/Spec.hs	-	a bare = is handled
-1443	test/Spec.hs	-	nothing at all is nothing
-1444	test/Spec.hs	-	a translated formula evaluates
+1400	test/Spec.hs	office	odf is detected by content and manifest
+1401	test/Spec.hs	office	an archive with no manifest is not odf
+1402	test/Spec.hs	office	a text body is a document
+1403	test/Spec.hs	office	a spreadsheet body is a spreadsheet
+1404	test/Spec.hs	office	a presentation has no reading view
+1405	test/Spec.hs	office	an inch is 1440 twips
+1406	test/Spec.hs	office	half an inch
+1407	test/Spec.hs	office	a centimetre
+1408	test/Spec.hs	office	a point
+1409	test/Spec.hs	office	a negative length
+1410	test/Spec.hs	office	not a length
+1411	test/Spec.hs	office	a span's style makes it bold
+1412	test/Spec.hs	office	a style inherits from its parent
+1413	test/Spec.hs	office	underline and strike are line styles
+1414	test/Spec.hs	office	an unknown style name changes nothing
+1415	test/Spec.hs	office	spans nest
+1416	test/Spec.hs	office	a paragraph style sets alignment and indents
+1417	test/Spec.hs	office	paragraphs
+1418	test/Spec.hs	office	a heading gets a heading size
+1419	test/Spec.hs	office	empty paragraphs are dropped and the rest are spaced
+1420	test/Spec.hs	office	paragraphs are spaced
+1421	test/Spec.hs	office	whitespace collapses
+1422	test/Spec.hs	office	text:s is a run of real spaces
+1423	test/Spec.hs	office	tabs and line breaks
+1424	test/Spec.hs	office	entities are resolved
+1425	test/Spec.hs	office	list items are bulleted
+1426	test/Spec.hs	office	and indented, and set tight
+1427	test/Spec.hs	office	a table row lays out on tab stops
+1428	test/Spec.hs	office	footnotes and annotations are skipped
+1429	test/Spec.hs	office	an odt with no text yields nothing
+1430	test/Spec.hs	office	a cell shows its displayed text, not its raw value
+1431	test/Spec.hs	office	a cell with no displayed text falls back to its value
+1432	test/Spec.hs	office	sheets are named
+1433	test/Spec.hs	office	a repeated cell is expanded
+1434	test/Spec.hs	office	a trailing run of empty cells is dropped, not materialised
+1435	test/Spec.hs	office	and so is a trailing run of empty rows
+1436	test/Spec.hs	office	a repeated row with content is expanded
+1437	test/Spec.hs	office	a calculated cell records no formula
+1438	test/Spec.hs	office	an uncalculated one is recorded, and is not trimmed away
+1439	test/Spec.hs	office	a same-sheet reference loses its brackets and dot
+1440	test/Spec.hs	office	a cross-sheet reference becomes an Excel one
+1441	test/Spec.hs	office	the oooc namespace is handled too
+1442	test/Spec.hs	office	a bare = is handled
+1443	test/Spec.hs	office	nothing at all is nothing
+1444	test/Spec.hs	office	a translated formula evaluates
 1445	test/Spec.hs	-	an rtf converts to its document text, not its markup
 1446	test/Spec.hs	-	and the description says what it read
 1447	test/Spec.hs	-	a workbook converts to CSV
