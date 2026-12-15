@@ -382,6 +382,9 @@ impl Plan {
             return Err("Cancelled");
         }
         let base = &*self.img;
+        if !base.valid_raster() {
+            return Err("Invalid image dimensions");
+        }
         let flat;
         let presented =
             if self.layers.is_empty() || matches!(self.work, Work::History(..) | Work::Stroke) {

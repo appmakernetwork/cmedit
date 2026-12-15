@@ -99,6 +99,17 @@ id	reason	observed
 5499	Opaque PNG uses RGBA (6) instead of RGB (2); all decoded pixels match.	expected (Some(2), true), saw (Some(6), true)
 5500	Opaque PNG uses RGBA (6) instead of RGB (2); all decoded pixels match.	expected (Some(2), true), saw (Some(6), true)
 5501	Opaque PNG uses RGBA (6) instead of RGB (2); all decoded pixels match.	expected (Some(2), true), saw (Some(6), true)
+6334	The aspect-locked resize dialog leaves zero width for validation on submit.	expected Some((1, 1)), saw Some((0, 50))
+6335	Negative height leaves width unchanged until validation.	expected Some((2, 1)), saw Some((100, -10))
+6336	A negative height is not clamped when linked fields refresh.	expected Some((1, 1)), saw Some((10, -10))
+6337	The invalid zero-size source is not normalized to a square.	expected Some((5, 5)), saw Some((5, 0))
+6344	Zero percent leaves the size fields unchanged.	expected Some((1, 1)), saw Some((100, 50))
+6345	Negative percent leaves the size fields unchanged.	expected Some((1, 1)), saw Some((100, 50))
+6346	NaN percent leaves the size fields unchanged.	expected Some((1, 1)), saw Some((100, 50))
+6366	The resize worker permits a width increase past 8×.	expected false, saw true
+6367	The resize worker permits a height increase past 8×.	expected false, saw true
+6369	The resize worker permits a reduction past 256×.	expected true, saw false
+6370	Rust enforces different side and area limits and allows a 20,001-pixel strip.	expected true, saw false
 7233	Vt::line reads the active alternate grid instead of the retained primary grid.	expected Some("prompt$"), saw Some("line")
 7254	SGR 58 is consumed without retaining the child terminal's underline colour.	expected ["\u{1b}[0;4:3;58:2::9:8:7m", "\u{1b}[0;58:5:4m", "\u{1b}[0;4m", "\u{1b}[0m", "\u{1b}[0;4m", "\u{1b}[0;4m"], saw ["\u{1b}[0;4:3m", "\u{1b}[0m", "\u{1b}[0;4m", "\u{1b}[0m", "\u{1b}[0;4m", "\u{1b}[0;4m"]
 7257	The emulator retains hidden glyphs in cell and line text with SGR 8.	expected true, saw false

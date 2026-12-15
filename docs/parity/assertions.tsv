@@ -6275,114 +6275,114 @@ id	source	rust	assertion
 6274	test/ImageRetouchSpec.hs	-	readWriteRect: off-image stroke returns Right Nothing
 6275	test/ImageRetouchSpec.hs	-	readWriteRect: invalid inputs return Left
 6276	test/ImageRetouchSpec.hs	-	applyPatch: full-image patch restores exact pixels
-6277	test/ImageTransformSpec.hs	-	turn 3x2 CW exact
-6278	test/ImageTransformSpec.hs	-	turn 3x2 CCW exact
-6279	test/ImageTransformSpec.hs	-	turn 3x2 180 exact
-6280	test/ImageTransformSpec.hs	-	turn 3x2 FlipH exact
-6281	test/ImageTransformSpec.hs	-	turn 3x2 FlipV exact
-6282	test/ImageTransformSpec.hs	-	turn CW swaps dims
-6283	test/ImageTransformSpec.hs	-	turn CCW swaps dims
-6284	test/ImageTransformSpec.hs	-	turn 180 keeps dims
-6285	test/ImageTransformSpec.hs	-	turn FlipH keeps dims
-6286	test/ImageTransformSpec.hs	-	turn FlipV keeps dims
-6287	test/ImageTransformSpec.hs	-	turn 1x4 CW -> 4x1 reversed
-6288	test/ImageTransformSpec.hs	-	turn 1x4 CCW -> 4x1
-6289	test/ImageTransformSpec.hs	-	turn 1x4 180 -> 1x4 reversed
-6290	test/ImageTransformSpec.hs	-	turn 1x4 FlipH identity
-6291	test/ImageTransformSpec.hs	-	turn 1x4 FlipV reversed
-6292	test/ImageTransformSpec.hs	-	turn 4x1 CW -> 1x4
-6293	test/ImageTransformSpec.hs	-	turn 4x1 CCW -> 1x4 reversed
-6294	test/ImageTransformSpec.hs	-	turn 1x1 identity for all turns
-6295	test/ImageTransformSpec.hs	-	turn inverse round-trip TurnCW
-6296	test/ImageTransformSpec.hs	-	turn inverse round-trip TurnCCW
-6297	test/ImageTransformSpec.hs	-	turn inverse round-trip Turn180
-6298	test/ImageTransformSpec.hs	-	turn inverse round-trip FlipH
-6299	test/ImageTransformSpec.hs	-	turn inverse round-trip FlipV
-6300	test/ImageTransformSpec.hs	-	turn 4x CW is identity
-6301	test/ImageTransformSpec.hs	-	turn 4x CCW is identity
-6302	test/ImageTransformSpec.hs	-	turn 2x FlipH is identity
-6303	test/ImageTransformSpec.hs	-	turn 2x FlipV is identity
-6304	test/ImageTransformSpec.hs	-	turn 2x CW == Turn180
-6305	test/ImageTransformSpec.hs	-	turn FlipH . FlipV == Turn180
-6306	test/ImageTransformSpec.hs	-	resize same size opaque identity
-6307	test/ImageTransformSpec.hs	-	resize same size alpha identity
-6308	test/ImageTransformSpec.hs	-	resize downscale constant opaque (2x)
-6309	test/ImageTransformSpec.hs	-	resize downscale constant opaque (non-integer)
-6310	test/ImageTransformSpec.hs	-	resize downscale constant alpha
-6311	test/ImageTransformSpec.hs	-	resize upscale constant opaque
-6312	test/ImageTransformSpec.hs	-	resize upscale constant alpha
-6313	test/ImageTransformSpec.hs	-	resize 2x downscale checkerboard interior ~128
-6314	test/ImageTransformSpec.hs	-	resize upscale 2x2->6x6 preserves corners
-6315	test/ImageTransformSpec.hs	-	resize upscale 8x8->24x24 preserves quadrant corners
-6316	test/ImageTransformSpec.hs	-	resize downscale white/transparent edge no dark fringe
-6317	test/ImageTransformSpec.hs	-	resize upscale white/transparent edge no dark fringe
-6318	test/ImageTransformSpec.hs	-	resize downscale semi-transparent edge no dark fringe
-6319	test/ImageTransformSpec.hs	-	resize upscale semi-transparent edge no dark fringe
-6320	test/ImageTransformSpec.hs	-	resize X-only keeps Y axis exact
-6321	test/ImageTransformSpec.hs	-	resize Y-only keeps X axis exact
-6322	test/ImageTransformSpec.hs	-	resize 1x8 -> 4x4
-6323	test/ImageTransformSpec.hs	-	resize 8x1 -> 4x4
-6324	test/ImageTransformSpec.hs	-	resize streaming fallback constant opaque (1x130 -> 1x2)
-6325	test/ImageTransformSpec.hs	-	resize streaming fallback constant alpha (1x130 -> 1x2)
-6326	test/ImageTransformSpec.hs	-	fitAspect Left exact 2:1
-6327	test/ImageTransformSpec.hs	-	fitAspect Right exact 2:1
-6328	test/ImageTransformSpec.hs	-	fitAspect Left identity
-6329	test/ImageTransformSpec.hs	-	fitAspect Right identity
-6330	test/ImageTransformSpec.hs	-	fitAspect half-up 1.5 -> 2
-6331	test/ImageTransformSpec.hs	-	fitAspect round 1.25 -> 1
-6332	test/ImageTransformSpec.hs	-	fitAspect round 1.75 -> 2
-6333	test/ImageTransformSpec.hs	-	fitAspect min 1 on tiny
-6334	test/ImageTransformSpec.hs	-	fitAspect min 1 on zero
-6335	test/ImageTransformSpec.hs	-	fitAspect neg Right keeps ratio
-6336	test/ImageTransformSpec.hs	-	fitAspect min 1 on neg Right
-6337	test/ImageTransformSpec.hs	-	fitAspect zero orig dims
-6338	test/ImageTransformSpec.hs	-	fitAspect no overflow
-6339	test/ImageTransformSpec.hs	-	scalePercent 100%
-6340	test/ImageTransformSpec.hs	-	scalePercent 50%
-6341	test/ImageTransformSpec.hs	-	scalePercent 200%
-6342	test/ImageTransformSpec.hs	-	scalePercent half-up
-6343	test/ImageTransformSpec.hs	-	scalePercent min 1 tiny
-6344	test/ImageTransformSpec.hs	-	scalePercent min 1 zero
-6345	test/ImageTransformSpec.hs	-	scalePercent min 1 neg
-6346	test/ImageTransformSpec.hs	-	scalePercent min 1 NaN
-6347	test/ImageTransformSpec.hs	-	hostile turn zero width
-6348	test/ImageTransformSpec.hs	-	hostile turn negative height
-6349	test/ImageTransformSpec.hs	-	hostile resize zero src
-6350	test/ImageTransformSpec.hs	-	hostile resize neg src
-6351	test/ImageTransformSpec.hs	-	hostile resize zero dst w
-6352	test/ImageTransformSpec.hs	-	hostile resize zero dst h
-6353	test/ImageTransformSpec.hs	-	hostile resize neg dst w
-6354	test/ImageTransformSpec.hs	-	hostile resize neg dst h
-6355	test/ImageTransformSpec.hs	-	hostile turn short array
-6356	test/ImageTransformSpec.hs	-	hostile turn long array
+6277	test/ImageTransformSpec.hs	transform	turn 3x2 CW exact
+6278	test/ImageTransformSpec.hs	transform	turn 3x2 CCW exact
+6279	test/ImageTransformSpec.hs	transform	turn 3x2 180 exact
+6280	test/ImageTransformSpec.hs	transform	turn 3x2 FlipH exact
+6281	test/ImageTransformSpec.hs	transform	turn 3x2 FlipV exact
+6282	test/ImageTransformSpec.hs	transform	turn CW swaps dims
+6283	test/ImageTransformSpec.hs	transform	turn CCW swaps dims
+6284	test/ImageTransformSpec.hs	transform	turn 180 keeps dims
+6285	test/ImageTransformSpec.hs	transform	turn FlipH keeps dims
+6286	test/ImageTransformSpec.hs	transform	turn FlipV keeps dims
+6287	test/ImageTransformSpec.hs	transform	turn 1x4 CW -> 4x1 reversed
+6288	test/ImageTransformSpec.hs	transform	turn 1x4 CCW -> 4x1
+6289	test/ImageTransformSpec.hs	transform	turn 1x4 180 -> 1x4 reversed
+6290	test/ImageTransformSpec.hs	transform	turn 1x4 FlipH identity
+6291	test/ImageTransformSpec.hs	transform	turn 1x4 FlipV reversed
+6292	test/ImageTransformSpec.hs	transform	turn 4x1 CW -> 1x4
+6293	test/ImageTransformSpec.hs	transform	turn 4x1 CCW -> 1x4 reversed
+6294	test/ImageTransformSpec.hs	transform	turn 1x1 identity for all turns
+6295	test/ImageTransformSpec.hs	transform	turn inverse round-trip TurnCW
+6296	test/ImageTransformSpec.hs	transform	turn inverse round-trip TurnCCW
+6297	test/ImageTransformSpec.hs	transform	turn inverse round-trip Turn180
+6298	test/ImageTransformSpec.hs	transform	turn inverse round-trip FlipH
+6299	test/ImageTransformSpec.hs	transform	turn inverse round-trip FlipV
+6300	test/ImageTransformSpec.hs	transform	turn 4x CW is identity
+6301	test/ImageTransformSpec.hs	transform	turn 4x CCW is identity
+6302	test/ImageTransformSpec.hs	transform	turn 2x FlipH is identity
+6303	test/ImageTransformSpec.hs	transform	turn 2x FlipV is identity
+6304	test/ImageTransformSpec.hs	transform	turn 2x CW == Turn180
+6305	test/ImageTransformSpec.hs	transform	turn FlipH . FlipV == Turn180
+6306	test/ImageTransformSpec.hs	transform	resize same size opaque identity
+6307	test/ImageTransformSpec.hs	transform	resize same size alpha identity
+6308	test/ImageTransformSpec.hs	transform	resize downscale constant opaque (2x)
+6309	test/ImageTransformSpec.hs	transform	resize downscale constant opaque (non-integer)
+6310	test/ImageTransformSpec.hs	transform	resize downscale constant alpha
+6311	test/ImageTransformSpec.hs	transform	resize upscale constant opaque
+6312	test/ImageTransformSpec.hs	transform	resize upscale constant alpha
+6313	test/ImageTransformSpec.hs	transform	resize 2x downscale checkerboard interior ~128
+6314	test/ImageTransformSpec.hs	transform	resize upscale 2x2->6x6 preserves corners
+6315	test/ImageTransformSpec.hs	transform	resize upscale 8x8->24x24 preserves quadrant corners
+6316	test/ImageTransformSpec.hs	transform	resize downscale white/transparent edge no dark fringe
+6317	test/ImageTransformSpec.hs	transform	resize upscale white/transparent edge no dark fringe
+6318	test/ImageTransformSpec.hs	transform	resize downscale semi-transparent edge no dark fringe
+6319	test/ImageTransformSpec.hs	transform	resize upscale semi-transparent edge no dark fringe
+6320	test/ImageTransformSpec.hs	transform	resize X-only keeps Y axis exact
+6321	test/ImageTransformSpec.hs	transform	resize Y-only keeps X axis exact
+6322	test/ImageTransformSpec.hs	transform	resize 1x8 -> 4x4
+6323	test/ImageTransformSpec.hs	transform	resize 8x1 -> 4x4
+6324	test/ImageTransformSpec.hs	transform	resize streaming fallback constant opaque (1x130 -> 1x2)
+6325	test/ImageTransformSpec.hs	transform	resize streaming fallback constant alpha (1x130 -> 1x2)
+6326	test/ImageTransformSpec.hs	picture_ui	fitAspect Left exact 2:1
+6327	test/ImageTransformSpec.hs	picture_ui	fitAspect Right exact 2:1
+6328	test/ImageTransformSpec.hs	picture_ui	fitAspect Left identity
+6329	test/ImageTransformSpec.hs	picture_ui	fitAspect Right identity
+6330	test/ImageTransformSpec.hs	picture_ui	fitAspect half-up 1.5 -> 2
+6331	test/ImageTransformSpec.hs	picture_ui	fitAspect round 1.25 -> 1
+6332	test/ImageTransformSpec.hs	picture_ui	fitAspect round 1.75 -> 2
+6333	test/ImageTransformSpec.hs	picture_ui	fitAspect min 1 on tiny
+6334	test/ImageTransformSpec.hs	picture_ui	fitAspect min 1 on zero
+6335	test/ImageTransformSpec.hs	picture_ui	fitAspect neg Right keeps ratio
+6336	test/ImageTransformSpec.hs	picture_ui	fitAspect min 1 on neg Right
+6337	test/ImageTransformSpec.hs	picture_ui	fitAspect zero orig dims
+6338	test/ImageTransformSpec.hs	picture_ui	fitAspect no overflow
+6339	test/ImageTransformSpec.hs	picture_ui	scalePercent 100%
+6340	test/ImageTransformSpec.hs	picture_ui	scalePercent 50%
+6341	test/ImageTransformSpec.hs	picture_ui	scalePercent 200%
+6342	test/ImageTransformSpec.hs	picture_ui	scalePercent half-up
+6343	test/ImageTransformSpec.hs	picture_ui	scalePercent min 1 tiny
+6344	test/ImageTransformSpec.hs	picture_ui	scalePercent min 1 zero
+6345	test/ImageTransformSpec.hs	picture_ui	scalePercent min 1 neg
+6346	test/ImageTransformSpec.hs	picture_ui	scalePercent min 1 NaN
+6347	test/ImageTransformSpec.hs	transform	hostile turn zero width
+6348	test/ImageTransformSpec.hs	transform	hostile turn negative height
+6349	test/ImageTransformSpec.hs	transform	hostile resize zero src
+6350	test/ImageTransformSpec.hs	transform	hostile resize neg src
+6351	test/ImageTransformSpec.hs	transform	hostile resize zero dst w
+6352	test/ImageTransformSpec.hs	transform	hostile resize zero dst h
+6353	test/ImageTransformSpec.hs	transform	hostile resize neg dst w
+6354	test/ImageTransformSpec.hs	transform	hostile resize neg dst h
+6355	test/ImageTransformSpec.hs	transform	hostile turn short array
+6356	test/ImageTransformSpec.hs	transform	hostile turn long array
 6357	test/ImageTransformSpec.hs	-	hostile turn nonzero lo
-6358	test/ImageTransformSpec.hs	-	hostile resize short array
-6359	test/ImageTransformSpec.hs	-	hostile resize long array
+6358	test/ImageTransformSpec.hs	transform	hostile resize short array
+6359	test/ImageTransformSpec.hs	transform	hostile resize long array
 6360	test/ImageTransformSpec.hs	-	hostile resize nonzero lo
-6361	test/ImageTransformSpec.hs	-	hostile resize > maxPixels
-6362	test/ImageTransformSpec.hs	-	hostile resize overflow mul
-6363	test/ImageTransformSpec.hs	-	hostile resize huge dims
-6364	test/ImageTransformSpec.hs	-	hostile turn huge src dims
-6365	test/ImageTransformSpec.hs	-	resize exact maxUpscaleFactor allowed
-6366	test/ImageTransformSpec.hs	-	hostile resize > maxUpscaleFactor X
-6367	test/ImageTransformSpec.hs	-	hostile resize > maxUpscaleFactor Y
-6368	test/ImageTransformSpec.hs	-	resize exact maxDownscaleFactor allowed
-6369	test/ImageTransformSpec.hs	-	hostile resize > maxDownscaleFactor
-6370	test/ImageTransformSpec.hs	-	resize: a side past maxDim is refused
-6371	test/ImageTransformSpec.hs	-	resize: a side of exactly maxDim is allowed (extreme aspect, small area)
-6372	test/ImageTransformSpec.hs	-	resize: a tall 1-pixel strip resamples (vertical axis, extreme aspect)
-6373	test/ImageTransformSpec.hs	-	determinism turn 1 vs 4 workers: TurnCW
-6374	test/ImageTransformSpec.hs	-	determinism turn 1 vs 4 workers: TurnCCW
-6375	test/ImageTransformSpec.hs	-	determinism turn 1 vs 4 workers: Turn180
-6376	test/ImageTransformSpec.hs	-	determinism turn 1 vs 4 workers: FlipH
-6377	test/ImageTransformSpec.hs	-	determinism turn 1 vs 4 workers: FlipV
-6378	test/ImageTransformSpec.hs	-	determinism resize opaque downscale 1 vs 4
-6379	test/ImageTransformSpec.hs	-	determinism resize opaque upscale 1 vs 4
-6380	test/ImageTransformSpec.hs	-	determinism resize alpha downscale 1 vs 4
-6381	test/ImageTransformSpec.hs	-	determinism resize alpha upscale 1 vs 4
-6382	test/ImageTransformSpec.hs	-	determinism resize X-only 1 vs 4
-6383	test/ImageTransformSpec.hs	-	determinism resize Y-only 1 vs 4
-6384	test/ImageTransformSpec.hs	-	determinism resize streaming fallback 1 vs 4
+6361	test/ImageTransformSpec.hs	transform	hostile resize > maxPixels
+6362	test/ImageTransformSpec.hs	transform	hostile resize overflow mul
+6363	test/ImageTransformSpec.hs	transform	hostile resize huge dims
+6364	test/ImageTransformSpec.hs	transform	hostile turn huge src dims
+6365	test/ImageTransformSpec.hs	transform	resize exact maxUpscaleFactor allowed
+6366	test/ImageTransformSpec.hs	transform	hostile resize > maxUpscaleFactor X
+6367	test/ImageTransformSpec.hs	transform	hostile resize > maxUpscaleFactor Y
+6368	test/ImageTransformSpec.hs	transform	resize exact maxDownscaleFactor allowed
+6369	test/ImageTransformSpec.hs	transform	hostile resize > maxDownscaleFactor
+6370	test/ImageTransformSpec.hs	transform	resize: a side past maxDim is refused
+6371	test/ImageTransformSpec.hs	transform	resize: a side of exactly maxDim is allowed (extreme aspect, small area)
+6372	test/ImageTransformSpec.hs	transform	resize: a tall 1-pixel strip resamples (vertical axis, extreme aspect)
+6373	test/ImageTransformSpec.hs	transform	determinism turn 1 vs 4 workers: TurnCW
+6374	test/ImageTransformSpec.hs	transform	determinism turn 1 vs 4 workers: TurnCCW
+6375	test/ImageTransformSpec.hs	transform	determinism turn 1 vs 4 workers: Turn180
+6376	test/ImageTransformSpec.hs	transform	determinism turn 1 vs 4 workers: FlipH
+6377	test/ImageTransformSpec.hs	transform	determinism turn 1 vs 4 workers: FlipV
+6378	test/ImageTransformSpec.hs	transform	determinism resize opaque downscale 1 vs 4
+6379	test/ImageTransformSpec.hs	transform	determinism resize opaque upscale 1 vs 4
+6380	test/ImageTransformSpec.hs	transform	determinism resize alpha downscale 1 vs 4
+6381	test/ImageTransformSpec.hs	transform	determinism resize alpha upscale 1 vs 4
+6382	test/ImageTransformSpec.hs	transform	determinism resize X-only 1 vs 4
+6383	test/ImageTransformSpec.hs	transform	determinism resize Y-only 1 vs 4
+6384	test/ImageTransformSpec.hs	transform	determinism resize streaming fallback 1 vs 4
 6385	test/ImageTransformSpec.hs	-	cost same-size resize is 0
 6386	test/ImageTransformSpec.hs	-	cost positive for turns
 6387	test/ImageTransformSpec.hs	-	cost grows with image size

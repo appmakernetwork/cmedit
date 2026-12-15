@@ -93,6 +93,9 @@ pub struct Geometry {
     pub top: usize,
 }
 impl Image {
+    pub(crate) fn valid_raster(&self) -> bool {
+        raster_area(self.width, self.height).ok() == Some(self.pixels.len())
+    }
     fn new(width: usize, height: usize, kind: &'static str) -> Result<Self> {
         let n = raster_area(width, height)?;
         Ok(Self {

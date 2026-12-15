@@ -608,3 +608,7 @@ impl Picture {
     }
 }
 use transform::turn;
+
+#[cfg(test)]
+#[path = "../../tests/original/transform.rs"]
+pub(crate) mod original_transform;

@@ -1099,3 +1099,7 @@ impl Editor {
         )
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/original/picture_ui.rs"]
+pub(crate) mod original_picture_ui;

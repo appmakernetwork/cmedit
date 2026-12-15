@@ -9,14 +9,14 @@ use crate::formats::{
     },
     inflate::crc32,
 };
-fn make(w: usize, h: usize, mut f: impl FnMut(usize, usize) -> [u8; 4]) -> Image {
+pub(crate) fn make(w: usize, h: usize, mut f: impl FnMut(usize, usize) -> [u8; 4]) -> Image {
     let mut img = blank(w, h, "RGBA");
     for (i, p) in img.pixels.iter_mut().enumerate() {
         *p = f(i % w, i / w);
     }
     img
 }
-fn solid(w: usize, h: usize, p: [u8; 4]) -> Image {
+pub(crate) fn solid(w: usize, h: usize, p: [u8; 4]) -> Image {
     make(w, h, |_, _| p)
 }
 fn gradient(w: usize, h: usize) -> Image {
@@ -29,12 +29,20 @@ fn gradient(w: usize, h: usize) -> Image {
         ]
     })
 }
-fn noise(w: usize, h: usize, mut seed: u32) -> Image {
+fn noise(w: usize, h: usize, seed: u32) -> Image {
+    seeded(w, h, seed, false)
+}
+pub(crate) fn seeded(w: usize, h: usize, mut seed: u32, alpha: bool) -> Image {
     make(w, h, |_, _| {
         seed ^= seed << 13;
         seed ^= seed >> 17;
         seed ^= seed << 5;
-        [seed as u8, (seed >> 8) as u8, (seed >> 16) as u8, 255]
+        [
+            seed as u8,
+            (seed >> 8) as u8,
+            (seed >> 16) as u8,
+            if alpha { (seed >> 24) as u8 } else { 255 },
+        ]
     })
 }
 fn png(img: &Image) -> Vec<u8> {
@@ -51,7 +59,7 @@ fn jpeg(img: &Image, q: i32) -> Vec<u8> {
     }
     b
 }
-fn dims(img: &Image) -> (usize, usize) {
+pub(crate) fn dims(img: &Image) -> (usize, usize) {
     (img.width, img.height)
 }
 fn err<'a>(a: &'a Image, b: &'a Image) -> impl Iterator<Item = u8> + 'a {
