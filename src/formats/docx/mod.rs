@@ -10,6 +10,8 @@ mod lines;
 #[cfg(test)]
 pub(crate) use lines::original_word_shape;
 mod math;
+#[cfg(test)]
+pub(crate) use math::original_word_math;
 mod model;
 mod node;
 #[cfg(test)]

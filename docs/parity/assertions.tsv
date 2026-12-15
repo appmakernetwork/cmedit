@@ -10245,57 +10245,57 @@ id	source	rust	assertion
 10244	test/DocxChartSpec.hs	-	corpus hostile: h_chart_majorunit_tiny.docx parses & renders safely
 10245	test/DocxChartSpec.hs	-	corpus hostile: h_chart_pie_allzero.docx parses & renders safely
 10246	test/DocxChartSpec.hs	-	corpus hostile: h_chart_ptcount_billion.docx parses & renders safely
-10247	test/DocxMathSpec.hs	-	math-parse: non-math element returns Nothing with no notes
-10248	test/DocxMathSpec.hs	-	math-parse: oMath vs oMathPara and justification
-10249	test/DocxMathSpec.hs	-	math-parse: multi-oMath inside oMathPara becomes MEqArr
-10250	test/DocxMathSpec.hs	-	math-parse: m:rPr sty/scr/nor/lit and w:rPr resolver
-10251	test/DocxMathSpec.hs	-	math-parse: fraction types bar, skw, lin, noBar
-10252	test/DocxMathSpec.hs	-	math-parse: rad, sSup, sSub, sSubSup, sPre
-10253	test/DocxMathSpec.hs	-	math-parse: nary defaults and properties
-10254	test/DocxMathSpec.hs	-	math-parse: delimiters begChr/sepChr/endChr, empty val, grow, shp
-10255	test/DocxMathSpec.hs	-	math-parse: matrix mcs/mcJc and row/col gaps
-10256	test/DocxMathSpec.hs	-	math-parse: eqArr alignment via & and m:aln
-10257	test/DocxMathSpec.hs	-	math-parse: acc, bar, borderBox, box, func, limLow, limUpp, groupChr, phant
-10258	test/DocxMathSpec.hs	-	math-parse: parseMathPr extracts mathFont and notes dispDef/brkBin
-10259	test/DocxMathSpec.hs	-	math-parse: mathAlphaChar handles Unicode BMP holes
-10260	test/DocxMathSpec.hs	-	math-fixture: all 4 t25_math_omml equations parse cleanly without notes
-10261	test/DocxMathSpec.hs	-	math-fixture: eq 1 quadratic formula has fraction, hidden-deg radical, and superscript
-10262	test/DocxMathSpec.hs	-	math-fixture: eq 2 summation (undOvr), sSubSup, and integral (subSup)
-10263	test/DocxMathSpec.hs	-	math-fixture: eq 3 bracketed 2x2 matrix and cube root
-10264	test/DocxMathSpec.hs	-	math-fixture: eq 4 inline Euler identity e^(i*pi)+1=0
-10265	test/DocxMathSpec.hs	-	math-fixture: all 4 equations lay out with valid boxes and finite coordinates
-10266	test/DocxMathSpec.hs	-	math-metrics: axis height derived from minus glyph box (0.26 em) with 0.25 em fallback
-10267	test/DocxMathSpec.hs	-	math-layout: baseline alignment across a row with mixed constructs
-10268	test/DocxMathSpec.hs	-	math-layout: fraction bar centred on axis; numerator above and denominator below with min gaps
-10269	test/DocxMathSpec.hs	-	math-layout: display fraction is taller than inline fraction
-10270	test/DocxMathSpec.hs	-	math-layout: script clearance (sup bottom above x-height/4, sub top below 4*x-height/5, no overlap)
-10271	test/DocxMathSpec.hs	-	math-layout: nested superscript shrinks to SS (~50%) and cramped sup shifts less
-10272	test/DocxMathSpec.hs	-	math-layout: matrix columns align left, center, and right
-10273	test/DocxMathSpec.hs	-	math-layout: stretchy delimiters grow to cover tall content and stay symmetric about axis
-10274	test/DocxMathSpec.hs	-	math-layout: all 14 procedural delimiters and scaled-glyph fallback produce finite geometry
-10275	test/DocxMathSpec.hs	-	math-layout: radical covers radicand vertically and horizontally and places degree
-10276	test/DocxMathSpec.hs	-	math-layout: n-ary limits placed under/over for LimUndOvr and right-side for LimSubSup
-10277	test/DocxMathSpec.hs	-	math-layout: eqArr aligns '=' points across rows at identical x
-10278	test/DocxMathSpec.hs	-	math-layout: TeX operator spacing table (rel > bin > ord, unary minus, script collapse)
-10279	test/DocxMathSpec.hs	-	math-layout: wide accents, over/underbar, over/underbrace, borderBox, func, lim, pre, phantom
-10280	test/DocxMathSpec.hs	-	math-layout: display equation breaks at top-level operators when wider than avail, or notes overflow
-10281	test/DocxMathSpec.hs	-	math-layout: skewed, linear, and noBar fractions produce distinct valid geometry
-10282	test/DocxMathSpec.hs	-	math-layout: MDelimShp match follows asymmetric content bounds instead of forcing symmetry
-10283	test/DocxMathSpec.hs	-	math-layout: MPhantomEx zeroAsc and zeroDesc suppress vertical extent
-10284	test/DocxMathSpec.hs	-	math-parse: tracked deletion w:del is ignored and w:ins is unwrapped
-10285	test/DocxMathSpec.hs	-	math-bounds: 48-deep nesting is capped in parseMath and layoutMath without throwing
-10286	test/DocxMathSpec.hs	-	math-bounds: depth-32 binary tree is bounded by layout node budget
-10287	test/DocxMathSpec.hs	-	math-bounds: giant m:mc count is capped to maxMatrixCols
-10288	test/DocxMathSpec.hs	-	math-bounds: empty equation gives 0x0 box with base 0
-10289	test/DocxMathSpec.hs	-	math-bounds: single oversized m:t run is truncated at maxMathRunChars with note
-10290	test/DocxMathSpec.hs	-	math-bounds: many short m:r runs in one equation are capped at maxMathChars with note
-10291	test/DocxMathSpec.hs	-	math-bounds: multi-oMath oMathPara shares equation text cap across rows
-10292	test/DocxMathSpec.hs	-	math-bounds: plain w:r inside OMML obeys maxMathRunChars cap
-10293	test/DocxMathSpec.hs	-	math-bounds: run of exactly maxMathRunChars is not truncated
-10294	test/DocxMathSpec.hs	-	math-bounds: layoutMath caps oversized direct-IR runs (math, normal, literal)
-10295	test/DocxMathSpec.hs	-	math-bounds: layoutMath enforces maxMathGlyphs across many runs and n-ary operators
-10296	test/DocxMathSpec.hs	-	math-model: docFaceNeeds reports math faces (upright/italic/bold) and m:nor faces
-10297	test/DocxMathSpec.hs	-	math-model: forceDocModel and mathArgs cover all MathNode constructors
+10247	test/DocxMathSpec.hs	word_math	math-parse: non-math element returns Nothing with no notes
+10248	test/DocxMathSpec.hs	word_math	math-parse: oMath vs oMathPara and justification
+10249	test/DocxMathSpec.hs	word_math	math-parse: multi-oMath inside oMathPara becomes MEqArr
+10250	test/DocxMathSpec.hs	word_math	math-parse: m:rPr sty/scr/nor/lit and w:rPr resolver
+10251	test/DocxMathSpec.hs	word_math	math-parse: fraction types bar, skw, lin, noBar
+10252	test/DocxMathSpec.hs	word_math	math-parse: rad, sSup, sSub, sSubSup, sPre
+10253	test/DocxMathSpec.hs	word_math	math-parse: nary defaults and properties
+10254	test/DocxMathSpec.hs	word_math	math-parse: delimiters begChr/sepChr/endChr, empty val, grow, shp
+10255	test/DocxMathSpec.hs	word_math	math-parse: matrix mcs/mcJc and row/col gaps
+10256	test/DocxMathSpec.hs	word_math	math-parse: eqArr alignment via & and m:aln
+10257	test/DocxMathSpec.hs	word_math	math-parse: acc, bar, borderBox, box, func, limLow, limUpp, groupChr, phant
+10258	test/DocxMathSpec.hs	word_math	math-parse: parseMathPr extracts mathFont and notes dispDef/brkBin
+10259	test/DocxMathSpec.hs	word_math	math-parse: mathAlphaChar handles Unicode BMP holes
+10260	test/DocxMathSpec.hs	word_math	math-fixture: all 4 t25_math_omml equations parse cleanly without notes
+10261	test/DocxMathSpec.hs	word_math	math-fixture: eq 1 quadratic formula has fraction, hidden-deg radical, and superscript
+10262	test/DocxMathSpec.hs	word_math	math-fixture: eq 2 summation (undOvr), sSubSup, and integral (subSup)
+10263	test/DocxMathSpec.hs	word_math	math-fixture: eq 3 bracketed 2x2 matrix and cube root
+10264	test/DocxMathSpec.hs	word_math	math-fixture: eq 4 inline Euler identity e^(i*pi)+1=0
+10265	test/DocxMathSpec.hs	word_math	math-fixture: all 4 equations lay out with valid boxes and finite coordinates
+10266	test/DocxMathSpec.hs	word_math	math-metrics: axis height derived from minus glyph box (0.26 em) with 0.25 em fallback
+10267	test/DocxMathSpec.hs	word_math	math-layout: baseline alignment across a row with mixed constructs
+10268	test/DocxMathSpec.hs	word_math	math-layout: fraction bar centred on axis; numerator above and denominator below with min gaps
+10269	test/DocxMathSpec.hs	word_math	math-layout: display fraction is taller than inline fraction
+10270	test/DocxMathSpec.hs	word_math	math-layout: script clearance (sup bottom above x-height/4, sub top below 4*x-height/5, no overlap)
+10271	test/DocxMathSpec.hs	word_math	math-layout: nested superscript shrinks to SS (~50%) and cramped sup shifts less
+10272	test/DocxMathSpec.hs	word_math	math-layout: matrix columns align left, center, and right
+10273	test/DocxMathSpec.hs	word_math	math-layout: stretchy delimiters grow to cover tall content and stay symmetric about axis
+10274	test/DocxMathSpec.hs	word_math	math-layout: all 14 procedural delimiters and scaled-glyph fallback produce finite geometry
+10275	test/DocxMathSpec.hs	word_math	math-layout: radical covers radicand vertically and horizontally and places degree
+10276	test/DocxMathSpec.hs	word_math	math-layout: n-ary limits placed under/over for LimUndOvr and right-side for LimSubSup
+10277	test/DocxMathSpec.hs	word_math	math-layout: eqArr aligns '=' points across rows at identical x
+10278	test/DocxMathSpec.hs	word_math	math-layout: TeX operator spacing table (rel > bin > ord, unary minus, script collapse)
+10279	test/DocxMathSpec.hs	word_math	math-layout: wide accents, over/underbar, over/underbrace, borderBox, func, lim, pre, phantom
+10280	test/DocxMathSpec.hs	word_math	math-layout: display equation breaks at top-level operators when wider than avail, or notes overflow
+10281	test/DocxMathSpec.hs	word_math	math-layout: skewed, linear, and noBar fractions produce distinct valid geometry
+10282	test/DocxMathSpec.hs	word_math	math-layout: MDelimShp match follows asymmetric content bounds instead of forcing symmetry
+10283	test/DocxMathSpec.hs	word_math	math-layout: MPhantomEx zeroAsc and zeroDesc suppress vertical extent
+10284	test/DocxMathSpec.hs	word_math	math-parse: tracked deletion w:del is ignored and w:ins is unwrapped
+10285	test/DocxMathSpec.hs	word_math	math-bounds: 48-deep nesting is capped in parseMath and layoutMath without throwing
+10286	test/DocxMathSpec.hs	word_math	math-bounds: depth-32 binary tree is bounded by layout node budget
+10287	test/DocxMathSpec.hs	word_math	math-bounds: giant m:mc count is capped to maxMatrixCols
+10288	test/DocxMathSpec.hs	word_math	math-bounds: empty equation gives 0x0 box with base 0
+10289	test/DocxMathSpec.hs	word_math	math-bounds: single oversized m:t run is truncated at maxMathRunChars with note
+10290	test/DocxMathSpec.hs	word_math	math-bounds: many short m:r runs in one equation are capped at maxMathChars with note
+10291	test/DocxMathSpec.hs	word_math	math-bounds: multi-oMath oMathPara shares equation text cap across rows
+10292	test/DocxMathSpec.hs	word_math	math-bounds: plain w:r inside OMML obeys maxMathRunChars cap
+10293	test/DocxMathSpec.hs	word_math	math-bounds: run of exactly maxMathRunChars is not truncated
+10294	test/DocxMathSpec.hs	word_math	math-bounds: layoutMath caps oversized direct-IR runs (math, normal, literal)
+10295	test/DocxMathSpec.hs	word_math	math-bounds: layoutMath enforces maxMathGlyphs across many runs and n-ary operators
+10296	test/DocxMathSpec.hs	word_math	math-model: docFaceNeeds reports math faces (upright/italic/bold) and m:nor faces
+10297	test/DocxMathSpec.hs	word_math	math-model: forceDocModel and mathArgs cover all MathNode constructors
 10298	test/DocxParseSpec.hs	word_opc	opc: a relative target resolves against its part's directory
 10299	test/DocxParseSpec.hs	word_opc	opc: percent escapes are decoded and fragments dropped
 10300	test/DocxParseSpec.hs	word_opc	opc: traversal, schemes, UNC and backslashes are rejected

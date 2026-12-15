@@ -77,10 +77,25 @@ saveReflow path = do
 '''
 
 
-def parser_source(spec):
+
+def math_inputs(spec):
+    """Keep the seven compound OMML inputs and four-equation document intact."""
+    ns = spec[spec.index("ommlNs ::"):spec.index("parseEl ::")]
+    document = spec[spec.index("fixtureMathDocXml ::"):].split("\n------")[0]
+    groups = re.findall(r"let el = mathEl \$ (T\.concat.*?\])\s+in withParsed el", spec, re.S)
+    tags = ["runs", "scripts", "nary", "delimiters", "matrix", "alignment", "decorations"]
+    if len(groups) != len(tags):
+        raise ValueError("DocxMathSpec inputs changed")
+    output = '\nomml = T.concat ["<cases ", ommlNs, ">\\n"\n'
+    for name, xml in zip(tags, groups):
+        output += f'    , "<{name}><m:oMath>", {xml}, "</m:oMath></{name}>\\n"\n'
+    return ns + document + output + '    , fixtureMathDocXml, "\\n</cases>\\n"]\n'
+
+
+def parser_source(spec, math):
     imports = "import System.Environment (getArgs)\n"
     source = re.sub(r"^module DocxParseSpec .*", "module Main where\n" + imports, spec, flags=re.M)
-    source += EXPORT
+    source += EXPORT + "\n" + math_inputs(math)
 
     def bind(match):
         indent, name, constructor = match.groups()
@@ -97,11 +112,12 @@ def parser_source(spec):
             ) + "\n"
         for key, expr in cases.items():
             source += f'  savePackage "{key}" ({expr})\n'
-    source += "\nmain = do\n" + "".join(f"  export_{group}\n" for group in CASES)
+    source += '\nmain = do\n  emit "omml" "cases.xml" (TE.encodeUtf8 omml)\n' + "".join(f"  export_{group}\n" for group in CASES)
     return source + "  getArgs >>= mapM_ saveReflow\n"
 
 
-def execute(ref, source, args):
+def compile_source(ref, source):
+    TARGET.mkdir(exist_ok=True,parents=True)
     main, exe = TARGET / "Main.hs", TARGET / "export"
     main.write_text(source)
     subprocess.run([
@@ -111,7 +127,11 @@ def execute(ref, source, args):
         "-XRecordWildCards", "-XNamedFieldPuns", main, ref / "cbits/cmedit_term.c",
         ref / "cbits/cmedit_gui.c", "-lrt",
     ], check=True)
-    data = io.BytesIO(subprocess.check_output([exe, *args]))
+    return exe
+
+
+def execute(ref, source, args):
+    data = io.BytesIO(subprocess.check_output([compile_source(ref, source), *args]))
     result = {}
     while line := data.readline():
         key, name, size = line.decode().split("\t")
@@ -143,8 +163,10 @@ def generate(ref, root):
         if len(paths) != count:
             raise ValueError(f"Expected {count} {group}, got {len(paths)}")
         corpus.update({f"{group}/{p.name}": p.read_bytes() for p in paths})
-    source = parser_source((ref / "test/DocxParseSpec.hs").read_text())
+    source = parser_source((ref / "test/DocxParseSpec.hs").read_text(),
+                           (ref / "test/DocxMathSpec.hs").read_text())
     units = execute(ref, source, sorted((root / "fixtures").glob("*.docx")))
+    yield "omml.xml", units.pop("omml")["cases.xml"]
     for name, data in units.pop("reflow").items():
         corpus["reflow/" + name] = data
     yield "packages.zip", pack({k: pack(parts, zipfile.ZIP_DEFLATED) for k, parts in units.items()})

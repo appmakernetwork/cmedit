@@ -58,6 +58,14 @@ fn layout() -> Vec<u8> {
     ])
 }
 fn build(name: &str, entries: &[(char, u16, u16)], pairs: bool) -> Face {
+    build_with_bounds(name, entries, pairs, &[])
+}
+fn build_with_bounds(
+    name: &str,
+    entries: &[(char, u16, u16)],
+    pairs: bool,
+    rects: &[[i16; 4]],
+) -> Face {
     let mut map = entries.to_vec();
     map.sort_by_key(|e| e.0);
     let count = map.iter().map(|e| e.1).max().unwrap_or(0) + 1;
@@ -76,14 +84,47 @@ fn build(name: &str, entries: &[(char, u16, u16)], pairs: bool) -> Face {
     let mut head = vec![0; 18];
     head.extend(1000u16.to_be_bytes());
     let hmtx = widths.into_iter().flat_map(|w| words(&[w, 0])).collect();
+    let mut glyf = vec![];
+    let mut loca = vec![];
+    if !rects.is_empty() {
+        assert_eq!(rects.len(), count as usize);
+        for &[left, low, right, high] in rects {
+            loca.push(u16::try_from(glyf.len() / 2).unwrap());
+            if left == right {
+                continue;
+            }
+            // A single contour with four on-curve points. Both coordinate
+            // arrays contain signed deltas and use the short loca format.
+            glyf.extend(words(&[
+                1,
+                left as u16,
+                low as u16,
+                right as u16,
+                high as u16,
+                3,
+                0,
+                0x0101,
+                0x0101,
+                left as u16,
+                (right - left) as u16,
+                0,
+                (left - right) as u16,
+                low as u16,
+                0,
+                (high - low) as u16,
+                0,
+            ]));
+        }
+        loca.push(u16::try_from(glyf.len() / 2).unwrap());
+    }
     let mut tables = vec![
         (b"head", head),
         (b"maxp", words(&[1, 0, count])),
         (b"hhea", hhea),
         (b"cmap", cmap),
         (b"hmtx", hmtx),
-        (b"loca", vec![]),
-        (b"glyf", vec![]),
+        (b"loca", words(&loca)),
+        (b"glyf", glyf),
     ];
     if pairs {
         tables.push((b"GPOS", layout()));
@@ -161,4 +202,54 @@ fn mock_provides_both_kinds_of_pair_adjustment() {
     assert_eq!(f.pair_adjustment(65, 86), -0.12);
     assert_eq!(f.pair_adjustment(86, 65), -0.10);
     assert_eq!(f.pair_adjustment(84, 111), -0.08);
+}
+
+/// DocxMathSpec.probeKit. Keep both the advance and the ink box for each
+/// character, including the non-BMP italic forms selected by the composer.
+pub(in crate::formats::docx) fn math() -> Arc<Face> {
+    static FACE: std::sync::OnceLock<Arc<Face>> = std::sync::OnceLock::new();
+    FACE.get_or_init(|| {
+        let mut glyphs = vec![];
+        let mut rects = vec![[0; 4]];
+        for c in (' '..='~')
+            .chain('\u{a0}'..='\u{ff}')
+            .chain('\u{300}'..='\u{3ff}')
+            .chain('\u{2000}'..='\u{23ff}')
+            .chain('\u{27c0}'..='\u{27ff}')
+            .chain('\u{1d400}'..='\u{1d7ff}')
+        {
+            let advance = match c {
+                'w' | 'm' | 'W' | 'M' => 750,
+                'i' | 'l' | '1' | '\u{1d456}' => 350,
+                '∑' | '∫' | '∏' => 720,
+                _ => 550,
+            };
+            let bounds = match c {
+                '−' | '-' => [80, 220, advance - 80, 300],
+                'g' | 'p' | 'q' | 'y' | '\u{1d454}' | '\u{1d45d}' | '\u{1d466}' => {
+                    [0, -200, advance, 450]
+                }
+                'x' | 'a' | 'c' | 'e' | 'n' | '\u{1d465}' | '\u{1d44e}' | '\u{1d450}'
+                | '\u{1d452}' | '\u{1d45b}' => [0, 0, advance, 450],
+                '∑' | '∫' | '∏' => [0, -250, advance, 750],
+                _ => [0, 0, advance, 700],
+            };
+            glyphs.push((c, rects.len() as u16, advance as u16));
+            rects.push(bounds);
+        }
+        Arc::new(build_with_bounds("Cambria Math", &glyphs, false, &rects))
+    })
+    .clone()
+}
+#[test]
+fn math_probe_has_the_reference_axis_and_ink() {
+    let f = math();
+    let minus = f.glyph('−').unwrap();
+    assert_eq!(f.vertical_bounds(minus), Some((-0.30, -0.22)));
+    assert_eq!(f.advance(f.glyph('𝑖').unwrap()), 0.35);
+    assert_eq!(
+        f.vertical_bounds(f.glyph('𝑔').unwrap()),
+        Some((-0.45, 0.20))
+    );
+    assert!(!f.path(minus).0.is_empty());
 }

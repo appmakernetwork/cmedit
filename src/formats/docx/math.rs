@@ -15,6 +15,7 @@ use row::{Class, Style, pack, portion};
 use scripts::Scripts;
 
 pub(super) const MATH_DEPTH: usize = 32;
+const MATH_WORK: usize = 16384;
 
 #[derive(Default)]
 struct MathBox {
@@ -167,7 +168,10 @@ impl Composer<'_, '_> {
         }
     }
     fn run(&mut self, e: &E<'_>, style: Style, depth: usize) -> MathBox {
-        if self.left == 0 || depth > MATH_DEPTH {
+        if self.left == 0
+            || depth > MATH_DEPTH
+            || (e.ns == node::Ns::Word && matches!(e.name, "del" | "moveFrom"))
+        {
             return MathBox::default();
         }
         self.left -= 1;
@@ -444,7 +448,17 @@ impl Composer<'_, '_> {
                     .is_some_and(|c| c.flag("show") == Some(false)) =>
             {
                 out = child(self, "e", style);
-                out.body.clear()
+                out.body.clear();
+                let flag = |key| e.child("phantPr").and_then(|p| p.flag(key)) == Some(true);
+                if flag("zeroWid") {
+                    out.width = 0.;
+                }
+                if flag("zeroAsc") {
+                    out.above = 0.;
+                }
+                if flag("zeroDesc") {
+                    out.below = 0.;
+                }
             }
             _ => {
                 let mut atoms = Vec::new();
@@ -468,7 +482,7 @@ impl Composer<'_, '_> {
         out
     }
 }
-pub fn equation(e: &E<'_>, sheet: &mut Sheet<'_>, font: &Font, obj: &mut Object) {
+fn compose(e: &E<'_>, sheet: &mut Sheet<'_>, font: &Font) -> MathBox {
     let display = e.name == "oMathPara";
     let family = e
         .child("mathPr")
@@ -497,12 +511,16 @@ pub fn equation(e: &E<'_>, sheet: &mut Sheet<'_>, font: &Font, obj: &mut Object)
         .unwrap_or(0.45);
     let mut cx = Composer {
         sheet,
-        left: 16384,
+        left: MATH_WORK,
         axis_ratio,
         x_height_ratio,
         base,
     };
-    let eq = cx.run(e, Style::new(display), 0);
+    cx.run(e, Style::new(display), 0)
+}
+pub fn equation(e: &E<'_>, sheet: &mut Sheet<'_>, font: &Font, obj: &mut Object) {
+    let eq = compose(e, sheet, font);
+    let display = e.name == "oMathPara";
     obj.w = eq.width.clamp(1., 32000.);
     obj.h = eq.height().clamp(1., 32000.);
     obj.descent = eq.below.min(obj.h);
@@ -517,3 +535,7 @@ pub fn equation(e: &E<'_>, sheet: &mut Sheet<'_>, font: &Font, obj: &mut Object)
             }),
         )
 }
+
+#[cfg(test)]
+#[path = "../../../tests/original/word_math.rs"]
+pub(crate) mod original_word_math;
