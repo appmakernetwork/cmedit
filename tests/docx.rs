@@ -207,6 +207,106 @@ fn numbering_styles_and_overrides_resolve_before_pagination() {
 }
 
 #[test]
+fn decimal_tabs_accept_both_separators_and_positional_tabs_respect_indents() {
+    let file = docx(
+        r#"
+        <w:p><w:pPr><w:tabs><w:tab w:val="decimal" w:pos="2160" w:leader="dot"/></w:tabs></w:pPr>
+          <w:r><w:t>Apples</w:t><w:tab/><w:t>1,75</w:t></w:r></w:p>
+        <w:p><w:pPr><w:tabs><w:tab w:val="decimal" w:pos="2160"/></w:tabs></w:pPr>
+          <w:r><w:tab/><w:t>567.50</w:t></w:r></w:p>
+        <w:p><w:pPr><w:ind w:right="360"/></w:pPr>
+          <w:r><w:ptab w:alignment="right" w:relativeTo="indent"/><w:t>Z</w:t></w:r></w:p>
+        <w:p><w:r><w:ptab w:alignment="center" w:relativeTo="margin"/><w:t>Y</w:t></w:r></w:p>"#,
+    );
+    let scene = page(&open(&file), 0);
+    let at = |s: &str| {
+        scene
+            .glyphs
+            .iter()
+            .find(|g| g.text.as_ref() == s)
+            .unwrap()
+            .bounds
+    };
+    assert!((at(",").x - 180.).abs() < 0.001);
+    assert!((at(".").x - 180.).abs() < 0.001);
+    assert!((at("Z").right() - 522.).abs() < 0.001);
+    assert!((at("Y").x + 0.5 * at("Y").w - 306.).abs() < 0.001);
+    // Leader dots are decoration. Copy the actual decimal point only.
+    assert_eq!(
+        scene
+            .glyphs
+            .iter()
+            .filter(|g| g.text.as_ref() == ".")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn justify_after_last_tab_and_honour_manual_break_compatibility() {
+    let source = r#"<w:document><w:body><w:p>
+        <w:pPr><w:jc w:val="both"/></w:pPr>
+        <w:r><w:t>A B</w:t><w:tab/><w:t>C D</w:t><w:br/><w:t>E F</w:t></w:r>
+    </w:p></w:body></w:document>"#;
+    let layout = |flag| {
+        let settings = format!(
+            r#"<w:settings><w:compat><w:doNotExpandShiftReturn w:val="{flag}"/></w:compat></w:settings>"#
+        );
+        let file = zip(&[
+            ("word/document.xml", source),
+            ("word/settings.xml", &settings),
+        ]);
+        page(&open(&file), 0)
+    };
+    let expanded = layout(0);
+    let natural = layout(1);
+    let x = |s: &Scene, c: &str| {
+        s.glyphs
+            .iter()
+            .find(|g| g.text.as_ref() == c)
+            .unwrap()
+            .bounds
+            .right()
+    };
+    for c in ["A", "B", "C", "E", "F"] {
+        assert_eq!(x(&expanded, c), x(&natural, c));
+    }
+    assert!((x(&expanded, "D") - 540.).abs() < 0.001);
+    assert!(x(&natural, "D") < 160.);
+}
+
+#[test]
+fn word_2013_compatibility_can_compress_an_internal_space_to_fit() {
+    let body = r#"<w:p><w:pPr><w:jc w:val="both"/></w:pPr><w:r><w:t>Hello Work</w:t></w:r></w:p>"#;
+    let base = page(&open(&docx(body)), 0);
+    let line = base.glyphs.last().unwrap().bounds.right() - base.glyphs[0].bounds.x;
+    let gap = base
+        .glyphs
+        .iter()
+        .find(|g| g.text.as_ref() == " ")
+        .unwrap()
+        .bounds
+        .w;
+    let w = ((line - gap / 8. + 144.) * 20.).round() as u32;
+    let source = format!(
+        r#"<w:document><w:body>{body}<w:sectPr><w:pgSz w:w="{w}"/></w:sectPr></w:body></w:document>"#
+    );
+    let same_line = |mode| {
+        let settings = format!(
+            r#"<w:settings><w:compat><w:compatSetting w:name="compatibilityMode" w:val="{mode}"/></w:compat></w:settings>"#
+        );
+        let file = zip(&[
+            ("word/document.xml", &source),
+            ("word/settings.xml", &settings),
+        ]);
+        let s = page(&open(&file), 0);
+        s.glyphs.first().unwrap().bounds.y == s.glyphs.last().unwrap().bounds.y
+    };
+    assert!(same_line(15));
+    assert!(!same_line(14));
+}
+
+#[test]
 fn malformed_table_and_font_sizes_stay_bounded() {
     let data = docx(
         r#"<w:tbl><w:tr><w:tc><w:tcPr><w:gridSpan w:val="10000000000"/></w:tcPr><w:p><w:r><w:rPr><w:sz w:val="0"/></w:rPr><w:t>word</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:sectPr><w:pgSz w:w="0" w:h="0"/></w:sectPr>"#,

@@ -63,7 +63,7 @@ pub(super) fn reflow(text: &str) -> Result<super::Section> {
                         underline: pr.flag("u").unwrap_or(false),
                     }
                 }
-                "tab" => out.push('\t', fmt),
+                "tab" | "ptab" => out.push('\t', fmt),
                 "cr" | "br" => out.push('\n', fmt),
                 "noBreakHyphen" => out.push('‑', fmt),
                 _ => (),

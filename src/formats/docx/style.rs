@@ -222,17 +222,10 @@ impl Theme {
                         p.tabs.retain(|t| t.x != x);
                         let kind = tab.val();
                         if !matches!(kind.as_ref(), "clear" | "bar") && p.tabs.len() < 128 {
-                            let leader = match tab.attr("leader").as_ref() {
-                                "dot" => Some('.'),
-                                "hyphen" => Some('-'),
-                                "underscore" | "heavy" => Some('_'),
-                                "middleDot" => Some('·'),
-                                _ => None,
-                            };
                             p.tabs.push(Tab {
                                 x,
                                 align: Align::parse(&kind),
-                                leader,
+                                leader: Tab::leader(&tab.attr("leader")),
                             })
                         }
                     }

@@ -179,7 +179,7 @@ impl<'a> Flow<'a> {
         }
         let plain = Area {
             width,
-            tab: doc.tab,
+            rules: doc.rules,
             pitch: section.pitch,
             label: &label,
             x: ml,
@@ -314,7 +314,7 @@ impl<'a> Flow<'a> {
             obstacles.extend(floats.iter().filter_map(|t| t.1).take(64));
             let area = Area {
                 width,
-                tab: doc.tab,
+                rules: doc.rules,
                 pitch: sec.pitch,
                 label: &label,
                 x,

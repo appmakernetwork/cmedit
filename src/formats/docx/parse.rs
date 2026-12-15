@@ -15,6 +15,14 @@ pub fn document(pkg: &Package, resolve: &Resolver<'_>, stop: &dyn Fn() -> bool) 
     let styles = pkg.tree("styles");
     let numbering = pkg.tree("numbering");
     let settings = pkg.tree("settings");
+    let compat = settings.as_ref().and_then(|s| s.child("compat"));
+    let mode = compat
+        .and_then(|s| {
+            s.all("compatSetting")
+                .filter(|v| v.attr("name") == "compatibilityMode")
+                .find_map(E::n)
+        })
+        .unwrap_or(0);
     let sheet = Sheet::new(pkg, styles.as_ref(), resolve);
     let list = Numbers::new(numbering.as_ref(), &sheet);
     let mut cx = Parser {
@@ -23,10 +31,17 @@ pub fn document(pkg: &Package, resolve: &Resolver<'_>, stop: &dyn Fn() -> bool) 
         sheet,
         list,
         model: Model {
-            tab: settings
-                .as_ref()
-                .and_then(|e| e.num("defaultTabStop"))
-                .map_or(36., |v| (v as f32 / 20.).clamp(1., 720.)),
+            rules: LineRules {
+                tab: settings
+                    .as_ref()
+                    .and_then(|e| e.num("defaultTabStop"))
+                    .filter(|&v| v > 0)
+                    .map_or(36., |v| (v as f32 / 20.).clamp(1., 720.)),
+                shrink_spaces: mode >= 15,
+                keep_manual_breaks: compat
+                    .and_then(|s| s.flag("doNotExpandShiftReturn"))
+                    .unwrap_or(false),
+            },
             even: settings
                 .as_ref()
                 .and_then(|e| e.flag("evenAndOddHeaders"))
@@ -358,7 +373,7 @@ impl Parser<'_> {
             if suffix == Some('\t') {
                 runs.push(Run {
                     font,
-                    content: Inline::Tab,
+                    content: Inline::Tab(None),
                 })
             }
         }
@@ -486,7 +501,16 @@ impl Parser<'_> {
                 }
                 return Ok(());
             }
-            (Ns::Word, "tab" | "ptab") => push(p, Inline::Tab, &font),
+            (Ns::Word, "tab") => push(p, Inline::Tab(None), &font),
+            (Ns::Word, "ptab") => push(
+                p,
+                Inline::Tab(Some(PositionTab {
+                    align: Align::parse(&e.attr("alignment")),
+                    indent: e.attr("relativeTo") == "indent",
+                    leader: Tab::leader(&e.attr("leader")),
+                })),
+                &font,
+            ),
             (Ns::Word, "cr" | "br") => {
                 let kind = match e.attr("type").as_ref() {
                     "page" => Break::Page,
@@ -566,7 +590,7 @@ impl Parser<'_> {
                         (self.line, self.field) = save;
                         let area = lines::Area {
                             width: frame.rect.w,
-                            tab: self.model.tab,
+                            rules: self.model.rules,
                             pitch: 0.,
                             label: "1",
                             x: 0.,

@@ -3,6 +3,8 @@
 use super::{model::*, *};
 use crate::vector::{Matrix, Pixel, Rect};
 use crate::width::char_width;
+mod horizontal;
+use horizontal::LineWidth;
 
 #[derive(Clone, Copy)]
 pub struct Glyph {
@@ -75,9 +77,29 @@ impl Line {
         size_of::<Self>() + self.ops.iter().map(Item::cost).sum::<usize>()
     }
 }
-pub fn quant(x: f32) -> f32 {
-    (x * 1280.).round() / 1280.
+/// Word layout uses 64 subdivisions of a twip, or 1280 per point.
+/// Keep cumulative widths and division remainders on that grid. Rounding
+/// halves to even here matters for common 2048-unit TrueType faces.
+type Twip64 = i64;
+fn grid(x: f32) -> Twip64 {
+    (x * 1280.).round_ties_even() as Twip64
 }
+fn pt(x: Twip64) -> f32 {
+    x as f32 / 1280.
+}
+fn quant(x: f32) -> f32 {
+    pt(grid(x))
+}
+
+#[test]
+fn truetype_half_units_round_to_the_even_advance() {
+    // 11 pt at 2048 units per em makes an advance of four design units
+    // land exactly halfway between 27 and 28 subdivisions of a twip.
+    assert_eq!(grid(11. * 4. / 2048.), 28);
+    assert_eq!(grid(11. * 12. / 2048.), 82);
+    assert_eq!(grid(-11. * 12. / 2048.), -82);
+}
+
 fn twip(x: f32) -> f32 {
     (x * 20.).round() / 20.
 }
@@ -91,12 +113,14 @@ impl Font {
     }
     pub fn shift(&self) -> f32 {
         self.fmt.shift
-            + self.fmt.size
-                * match self.fmt.script {
-                    1 => 0.35,
-                    -1 => -0.14,
-                    _ => 0.,
-                }
+            + quant(
+                self.fmt.size
+                    * match self.fmt.script {
+                        1 => 0.35,
+                        -1 => -0.14,
+                        _ => 0.,
+                    },
+            )
     }
     pub fn metrics(&self) -> [f32; 3] {
         let m = &self.face.metrics;
@@ -129,50 +153,42 @@ impl Font {
         (
             ch,
             if small {
-                self.size() * 0.8
+                quant(self.size() * 0.8)
             } else {
                 self.size()
             },
         )
     }
-    pub fn advance(&self, c: char) -> f32 {
+    fn advance(&self, c: char, next: Option<char>) -> Twip64 {
         if matches!(c, '\u{ad}' | '\u{200b}' | '\u{2060}' | '\u{feff}') || char_width(c) == 0 {
-            return 0.;
+            return 0;
         }
         let (ch, size) = self.display(c);
-        let a = self.face.glyph(ch).map_or_else(
-            || {
-                if char_width(ch) == 2 {
-                    1.
-                } else {
-                    self.face.advance(0)
-                }
-            },
-            |id| self.face.advance(id),
-        );
-        quant((a * size * self.fmt.scale + self.fmt.spacing).max(0.))
-    }
-    fn kern(&self, left: char, right: char) -> f32 {
-        if self.fmt.kern <= 0. || self.fmt.size < self.fmt.kern {
-            return 0.;
+        let id = self.face.glyph(ch).unwrap_or(0);
+        let width = self.face.advance(id);
+        let mut advance = grid(if id == 0 { width.clamp(0.5, 1.) } else { width } * size);
+        if self.fmt.kern > 0.
+            && self.fmt.size >= self.fmt.kern
+            && let Some(r) = next
+            && let (right, sz) = self.display(r)
+            && sz == size
+            && let Some(other) = self.face.glyph(right)
+        {
+            advance += grid(self.face.pair_adjustment(id, other) * size);
         }
-        let (l, size) = self.display(left);
-        let (r, _) = self.display(right);
-        if let (Some(a), Some(b)) = (self.face.glyph(l), self.face.glyph(r)) {
-            quant(self.face.pair_adjustment(a, b) * size * self.fmt.scale)
-        } else {
-            0.
+        if self.fmt.scale != 1. {
+            let scale = (self.fmt.scale * 100.).round() as i64;
+            advance = (advance * scale + 50).div_euclid(100);
         }
+        (advance + grid(self.fmt.spacing)).clamp(0, 1 << 31)
     }
     pub fn shape(&self, s: &str) -> Vec<Glyph> {
-        let mut out: Vec<Glyph> = vec![];
-        for c in s.chars() {
-            if let Some(prev) = out.last_mut() {
-                prev.advance += self.kern(prev.ch, c)
-            }
+        let mut out = Vec::new();
+        let mut chars = s.chars().peekable();
+        while let Some(ch) = chars.next() {
             out.push(Glyph {
-                ch: c,
-                advance: self.advance(c),
+                ch,
+                advance: pt(self.advance(ch, chars.peek().copied())),
             })
         }
         out
@@ -181,7 +197,7 @@ impl Font {
 #[derive(Clone, Copy)]
 enum Unit<'a> {
     Char(char),
-    Tab,
+    Tab(Option<PositionTab>),
     Break(Break),
     Field(Field),
     Object(&'a Arc<Object>),
@@ -191,11 +207,11 @@ enum Unit<'a> {
 struct Atom<'a> {
     kind: Unit<'a>,
     font: &'a Arc<Font>,
-    width: f32,
+    width: Twip64,
 }
 impl Atom<'_> {
     fn space(self) -> bool {
-        matches!(self.kind, Unit::Char(' ' | '\u{200b}'))
+        matches!(self.kind, Unit::Char(' '))
     }
     fn allowed(self, next: Option<&Self>) -> bool {
         let Unit::Char(c) = self.kind else {
@@ -236,53 +252,25 @@ fn units<'a>(p: &'a Paragraph, label: &str, limit: &mut usize) -> Result<Vec<Ato
                 *limit -= text.len();
                 let mut chars = text.chars().peekable();
                 while let Some(ch) = chars.next() {
-                    let w = font.advance(ch) + chars.peek().map_or(0., |&r| font.kern(ch, r));
+                    let w = font.advance(ch, chars.peek().copied());
                     all.push(single(Unit::Char(ch), w))
                 }
             }
-            Inline::Tab => all.push(single(Unit::Tab, 0.)),
-            Inline::Break(b) => all.push(single(Unit::Break(*b), 0.)),
+            Inline::Tab(t) => all.push(single(Unit::Tab(*t), 0)),
+            Inline::Break(b) => all.push(single(Unit::Break(*b), 0)),
             Inline::Field(k, cached) => {
                 let txt = if *k == Field::Page { label } else { cached };
                 all.push(single(
                     Unit::Field(*k),
-                    font.shape(txt).iter().map(|g| g.advance).sum(),
+                    font.shape(txt).iter().map(|g| grid(g.advance)).sum(),
                 ))
             }
-            Inline::Object(o) if o.float.is_none() => all.push(single(Unit::Object(o), o.w)),
-            Inline::Note(i) => all.push(single(Unit::Note(*i), 0.)),
+            Inline::Object(o) if o.float.is_none() => all.push(single(Unit::Object(o), grid(o.w))),
+            Inline::Note(i) => all.push(single(Unit::Note(*i), 0)),
             _ => (),
         }
     }
     Ok(all)
-}
-fn next_tab(p: &ParagraphStyle, x: f32, interval: f32, rest: &[Atom<'_>]) -> (f32, Option<char>) {
-    let mut tab = p.tabs.iter().find(|t| t.x > x + 0.01).copied();
-    if p.indent[2] < 0. && p.indent[0] > x + 0.01 && tab.is_none_or(|t| t.x > p.indent[0]) {
-        tab = Some(Tab {
-            x: p.indent[0],
-            ..Default::default()
-        })
-    }
-    let t = tab.unwrap_or_else(|| Tab {
-        x: ((x / interval).floor() + 1.) * interval,
-        ..Default::default()
-    });
-    let mut tail = 0.;
-    if t.align != Align::Left {
-        for a in rest.iter().take(4096) {
-            if matches!(a.kind, Unit::Tab | Unit::Break(_))
-                || t.align == Align::Decimal && matches!(a.kind, Unit::Char('.'))
-            {
-                break;
-            }
-            tail += a.width
-        }
-    }
-    if t.align == Align::Center {
-        tail *= 0.5
-    }
-    ((t.x - x - tail).max(0.), t.leader)
 }
 fn measure(p: &Paragraph, atoms: &[Atom<'_>], last: bool, pitch: f32) -> (f32, f32, f32) {
     let mut metrics =
@@ -334,7 +322,7 @@ fn measure(p: &Paragraph, atoms: &[Atom<'_>], last: bool, pitch: f32) -> (f32, f
 #[derive(Clone, Copy)]
 pub struct Area<'a> {
     pub width: f32,
-    pub tab: f32,
+    pub rules: LineRules,
     pub pitch: f32,
     pub label: &'a str,
     pub x: f32,
@@ -374,39 +362,6 @@ impl Area<'_> {
         }
         (y, left, right, next)
     }
-}
-fn line_end(
-    atoms: &[Atom<'_>],
-    p: &ParagraphStyle,
-    x: f32,
-    right: f32,
-    tab: f32,
-) -> (usize, Option<Break>) {
-    let shrink = matches!(p.align, Align::Justify | Align::Distribute);
-    let mut end = 0;
-    let mut at = x;
-    let mut spaces = 0.;
-    for (i, &a) in atoms.iter().enumerate() {
-        if let Unit::Break(k) = a.kind {
-            return (i + 1, Some(k));
-        }
-        let advance = if matches!(a.kind, Unit::Tab) {
-            next_tab(p, at, tab, &atoms[i + 1..]).0
-        } else {
-            a.width
-        };
-        if !a.space() && at + advance > right + spaces + 0.001 && i > 0 {
-            return (if end > 0 { end } else { i }, None);
-        }
-        at += advance;
-        if shrink && a.space() {
-            spaces += a.width * 0.25
-        }
-        if a.allowed(atoms.get(i + 1)) {
-            end = i + 1
-        }
-    }
-    (atoms.len(), None)
 }
 fn rules(out: &mut Vec<Item>, r: Rect, b: &Borders, first: bool, last: bool) {
     for (i, b) in b.iter().enumerate() {
@@ -457,7 +412,8 @@ pub fn continuation(
         };
         let start = left.max(st.indent[0]) + if first { st.indent[2] } else { 0. };
         let right = right.min(area.width - st.indent[1]).max(start + 1.);
-        let (n, end) = line_end(rest, st, start, right, area.tab);
+        let measure_x = LineWidth::new(st, area, first, start, right);
+        let (n, end) = measure_x.fit(rest);
         let (row, tail) = rest.split_at(n);
         let last = tail.is_empty() && !matches!(end, Some(Break::Line | Break::Column));
         let row = &row[..row.len() - usize::from(end.is_some())];
@@ -475,45 +431,7 @@ pub fn continuation(
             ops.push(Item::fill(bounds, st.bg))
         }
         rules(&mut ops, bounds, &st.borders, first, last);
-        let mut at = start;
-        let mut spaces = 0;
-        let mut used = 0.;
-        let mut len = 0;
-        let mut jumps = Vec::new();
-        for (i, &a) in row.iter().enumerate() {
-            let advance = if matches!(a.kind, Unit::Tab) {
-                let step = next_tab(st, at, area.tab, &row[i + 1..]);
-                jumps.push(step);
-                step.0
-            } else {
-                a.width
-            };
-            at += advance;
-            if !a.space() {
-                used = at - start;
-                len = i + 1
-            }
-        }
-        let extra = right - start - used;
-        let mut x = start
-            + match st.align {
-                Align::Right => extra.max(0.),
-                Align::Center => extra.max(0.) * 0.5,
-                _ => 0.,
-            };
-        if st.align == Align::Justify {
-            spaces = row[..len].iter().filter(|a| a.space()).count()
-        }
-        let per_word = if spaces != 0 && (!last && end.is_none() || extra < 0.) {
-            extra / spaces as f32
-        } else {
-            0.
-        };
-        let per_char = if st.align == Align::Distribute && len > 1 {
-            extra / (len - 1) as f32
-        } else {
-            0.
-        };
+        let (mut x, mut spacing, jumps) = measure_x.place(row, last, end.is_some());
         let mut tabs = jumps.into_iter();
         let base = baseline + gap;
         let mut i = 0;
@@ -522,7 +440,7 @@ pub fn continuation(
             let font = a.font.clone();
             match a.kind {
                 Unit::Char(_) => {
-                    let begin = x;
+                    let begin = pt(x);
                     let mut glyphs = vec![];
                     while i < row.len() && Arc::ptr_eq(row[i].font, &font) {
                         let Unit::Char(mut c) = row[i].kind else {
@@ -531,15 +449,13 @@ pub fn continuation(
                         let mut advance = row[i].width;
                         if c == '\u{ad}' && i + 1 == row.len() && !last {
                             c = '-';
-                            advance = font.advance(c)
+                            advance = font.advance(c, None)
                         }
-                        if row[i].space() && i < len {
-                            advance += per_word
-                        }
-                        if i + 1 < len {
-                            advance += per_char
-                        }
-                        glyphs.push(Glyph { ch: c, advance });
+                        advance += spacing.take(row[i], i);
+                        glyphs.push(Glyph {
+                            ch: c,
+                            advance: pt(advance),
+                        });
                         x += advance;
                         i += 1
                     }
@@ -547,25 +463,31 @@ pub fn continuation(
                     continue;
                 }
                 Unit::Object(o) => ops.push(Item::new(
-                    x,
+                    pt(x),
                     base - o.h + o.descent,
                     Op::Object((*o).clone()),
                 )),
                 Unit::Field(Field::Page) => ops.push(Item::new(
-                    x,
+                    pt(x),
                     base,
                     Op::Text(font.clone(), font.shape(area.label).into(), true),
                 )),
-                Unit::Field(k) => ops.push(Item::new(x, base, Op::Field(k, font))),
-                Unit::Note(n) => ops.push(Item::new(x, base, Op::Note(n))),
-                Unit::Tab => {
+                Unit::Field(k) => ops.push(Item::new(pt(x), base, Op::Field(k, font))),
+                Unit::Note(n) => ops.push(Item::new(pt(x), base, Op::Note(n))),
+                Unit::Tab(_) => {
                     let (step, leader) = tabs.next().unwrap_or_default();
-                    if let Some(ch) = leader {
-                        let advance = font.advance(ch).max(0.1);
-                        let count = (step / advance).floor().min(1024.) as usize;
+                    if let Some(ch) = leader
+                        && let width = font.advance(ch, None)
+                        && width > 0
+                        && let count = (step / width).min(2000) as usize
+                        && count > 0
+                    {
                         *fuel = fuel.checked_sub(count).ok_or("DOCX tab limit")?;
+                        // Fill the gap with whole glyphs, redistributing the
+                        // remaining width evenly. Leaders aren't copied as text.
+                        let advance = pt(step / count as i64);
                         ops.push(Item::new(
-                            x,
+                            pt(x),
                             base,
                             Op::Text(font, vec![Glyph { ch, advance }; count].into(), false),
                         ))
@@ -576,7 +498,7 @@ pub fn continuation(
                 }
                 Unit::Break(_) => (),
             }
-            x += a.width;
+            x += a.width + spacing.take(a, i);
             i += 1
         }
         let extent = height + gap + if last { border_gap(st.borders[2]) } else { 0. };

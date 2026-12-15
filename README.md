@@ -239,6 +239,8 @@ initial view. Word pagination runs in the background. A request for a
 later page can wait for layout while the editor remains responsive.
 Word list items keep their indentation when the number is hidden.
 Linked lists continue numbering across paragraphs and honour explicit restarts.
+The page view supports right, centred and decimal tab stops. Tab leaders
+are visible on the page and omitted when you copy a selection.
 
 In page view, `w` alternates between one page and a continuous column fit
 to width. Use `+` and `-` to zoom or drag a rectangle around a detail.

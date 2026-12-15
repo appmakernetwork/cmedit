@@ -73,6 +73,31 @@ pub struct Tab {
     pub align: Align,
     pub leader: Option<char>,
 }
+impl Tab {
+    pub fn leader(s: &str) -> Option<char> {
+        match s {
+            "dot" => Some('.'),
+            "hyphen" => Some('-'),
+            "underscore" | "heavy" => Some('_'),
+            "middleDot" => Some('·'),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct PositionTab {
+    pub align: Align,
+    pub indent: bool,
+    pub leader: Option<char>,
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct LineRules {
+    pub tab: f32,
+    pub shrink_spaces: bool,
+    pub keep_manual_breaks: bool,
+}
 #[derive(Clone, Copy, Default)]
 pub struct Border {
     pub color: Pixel,
@@ -209,7 +234,7 @@ pub struct Run {
 pub enum Inline {
     Text(Arc<str>),
     Break(Break),
-    Tab,
+    Tab(Option<PositionTab>),
     Field(Field, Arc<str>),
     Object(Arc<Object>),
     Note(i32),
@@ -315,7 +340,7 @@ pub struct Model {
     pub notes: HashMap<i32, Vec<Block>>,
     pub note_separator: f32,
     pub endnotes: Option<usize>,
-    pub tab: f32,
+    pub rules: LineRules,
     pub even: bool,
     pub totals: bool,
     pub warnings: Vec<String>,
