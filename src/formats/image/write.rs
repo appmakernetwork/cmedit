@@ -49,12 +49,24 @@ fn chunk(out: &mut impl Write, tag: &[u8; 4], data: &[u8]) -> io::Result<()> {
     out.write_all(&crc32(&bytes).to_be_bytes())
 }
 fn write_png(img: &Image, out: &mut impl Write, stop: impl Fn() -> bool) -> io::Result<()> {
+    // IHDR fixes the channel count for the entire stream. Scan in bounded
+    // chunks before writing anything, keeping cancellation responsive.
+    let mut opaque = true;
+    for pixels in img.pixels.chunks(16_384) {
+        if stop() {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
+        if pixels.iter().any(|p| p[3] != 255) {
+            opaque = false;
+            break;
+        }
+    }
     out.write_all(png::MAGIC)?;
     let mut header = [0; 13];
     header[..4].copy_from_slice(&(img.width as u32).to_be_bytes());
     header[4..8].copy_from_slice(&(img.height as u32).to_be_bytes());
     header[8] = 8;
-    header[9] = 6;
+    header[9] = if opaque { 2 } else { 6 };
     chunk(out, b"IHDR", &header)?;
     let mut z = Zlib::default();
     let mut pending = Vec::with_capacity(65536);
@@ -66,9 +78,24 @@ fn write_png(img: &Image, out: &mut impl Write, stop: impl Fn() -> bool) -> io::
         }
         if previous == row {
             pending.push(2);
-            pending.resize(pending.len() + row.len(), 0);
+            let stride = if opaque { 3 } else { 4 };
+            pending.resize(pending.len() + img.width * stride, 0);
+        } else if opaque {
+            // Sub works on adjacent RGB triples. Skip alpha directly from
+            // the source instead of allocating another raster.
+            pending.push(1);
+            pending.reserve(3 * img.width);
+            let mut left = [0; 3];
+            for pixel in row.chunks_exact(4) {
+                let rgb = [pixel[0], pixel[1], pixel[2]];
+                pending.extend_from_slice(&[
+                    rgb[0].wrapping_sub(left[0]),
+                    rgb[1].wrapping_sub(left[1]),
+                    rgb[2].wrapping_sub(left[2]),
+                ]);
+                left = rgb;
+            }
         } else {
-            // Sub is independent of row boundaries and preserves alpha.
             pending.push(1);
             pending.extend_from_slice(&row[..4]);
             pending.extend(row[4..].iter().zip(row).map(|(&a, &b)| a.wrapping_sub(b)))
@@ -89,6 +116,29 @@ fn write_png(img: &Image, out: &mut impl Write, stop: impl Fn() -> bool) -> io::
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn png_checks_the_last_pixel_and_preserves_repeated_rows() {
+        let mut img = Image::new(257, 256, "fixture").unwrap();
+        for row in img.pixels.chunks_exact_mut(img.width) {
+            for (x, px) in row.iter_mut().enumerate() {
+                *px = [x as u8, 255 - x as u8, 47, 255];
+            }
+        }
+        for (alpha, expected) in [(255, 2), (254, 6), (0, 6)] {
+            img.pixels.last_mut().unwrap()[3] = alpha;
+            let mut out = Vec::new();
+            Encoding::Png.write(&img, &mut out, || false).unwrap();
+            assert_eq!(out[25], expected);
+            assert_eq!(super::super::read(&out).unwrap().pixels, img.pixels);
+        }
+        let mut out = Vec::new();
+        let calls = std::cell::Cell::new(0);
+        let err = Encoding::Png
+            .write(&img, &mut out, || calls.replace(1) == 1)
+            .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::Interrupted);
+        assert!(out.is_empty());
+    }
     #[test]
     fn rgba_round_trips_and_jpeg_is_upright_444() {
         for (w, h) in [(1, 1), (7, 31), (231, 104), (512, 221)] {

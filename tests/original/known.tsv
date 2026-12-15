@@ -439,13 +439,6 @@ id	reason	observed
 5458	Rust bypasses compression for small animation frames, with no per-frame override.	expected true, saw false
 5460	Both client animation frames use shared memory. Geometry is fitted to cells and the t=s field comes last.	expected (true, true, 2), saw (false, false, 2)
 5461	The client animation sends these small frames uncompressed. The Rust transport chooses compression by payload size.	expected true, saw false
-5491	Opaque PNG uses RGBA (6) instead of RGB (2); all decoded pixels match.	expected (Some(2), true), saw (Some(6), true)
-5493	Opaque PNG uses RGBA (6) instead of RGB (2); all decoded pixels match.	expected (Some(2), true), saw (Some(6), true)
-5496	Opaque PNG uses RGBA (6) instead of RGB (2); all decoded pixels match.	expected (Some(2), true), saw (Some(6), true)
-5498	Opaque PNG uses RGBA (6) instead of RGB (2); all decoded pixels match.	expected (Some(2), true), saw (Some(6), true)
-5499	Opaque PNG uses RGBA (6) instead of RGB (2); all decoded pixels match.	expected (Some(2), true), saw (Some(6), true)
-5500	Opaque PNG uses RGBA (6) instead of RGB (2); all decoded pixels match.	expected (Some(2), true), saw (Some(6), true)
-5501	Opaque PNG uses RGBA (6) instead of RGB (2); all decoded pixels match.	expected (Some(2), true), saw (Some(6), true)
 5546	Rust caps the drawing at 1,024 layers; the reference accepts 2,000.	expected 2000, saw 1024
 5548	Placing a numbered layer directly does not advance the automatic badge counter.	expected 5, saw 1
 5549	A Shift-drag on the arrow keeps the original y delta instead of snapping horizontally.	expected true, saw false
