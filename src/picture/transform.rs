@@ -222,14 +222,32 @@ impl Frame {
         )
     }
 }
-fn crop(img: &Image, shape: &Shape, angle: i16) -> Image {
+fn crop(img: &Image, shape: &Shape, angle: i16) -> Result<Image, &'static str> {
+    if shape.points.is_empty() || shape.points.iter().any(|p| !p.valid()) {
+        return Err("Invalid crop frame");
+    }
+    resample(img, Frame::new(img, shape, angle))
+}
+
+/// The editor normally fits the frame first. Keep the resampler safe
+/// independently of that policy, including when a corner lies outside.
+pub(super) fn resample(img: &Image, frame: Frame) -> Result<Image, &'static str> {
     let Frame {
         center,
         sin,
         cos,
         w,
         h,
-    } = Frame::new(img, shape, angle);
+    } = frame;
+    let (w, h) = (w.max(1), h.max(1));
+    if !img.valid_raster()
+        || !center.valid()
+        || !sin.is_finite()
+        || !cos.is_finite()
+        || w > 40_000_000 / h
+    {
+        return Err("Invalid crop dimensions or frame");
+    }
     let mut out = blank(img, w, h);
     for y in 0..h {
         for x in 0..w {
@@ -237,14 +255,14 @@ fn crop(img: &Image, shape: &Shape, angle: i16) -> Image {
             let v = y as f32 + 0.5 - h as f32 * 0.5;
             let sx = center.x + cos * u - sin * v - 0.5;
             let sy = center.y + sin * u + cos * v - 0.5;
-            out.pixels[y * w + x] = if angle == 0 {
+            out.pixels[y * w + x] = if sin == 0. && cos == 1. {
                 sample(img, sx.round() as i32, sy.round() as i32)
             } else {
                 bilinear(img, sx, sy)
             }
         }
     }
-    out
+    Ok(out)
 }
 use super::paint::Canvas;
 use std::sync::Arc;
@@ -422,7 +440,7 @@ impl Plan {
                 presented,
                 self.shape.as_ref().ok_or("Drag a crop frame first")?,
                 self.angle,
-            )),
+            )?),
             Work::Stroke => self
                 .stroke
                 .ok_or("No stroke")?

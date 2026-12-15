@@ -1,7 +1,7 @@
 //! Picture editing is per document. A read-only text buffer stays behind
 //! this view, including during save confirmations, undo and cancellation.
 use super::{Editor, Effect};
-use crate::picture::{Plan, Product, Work};
+use crate::picture::{Frame, Plan, Product, Work};
 use crate::{
     dialog::Rect,
     picture::palette::{Card, hsv},
@@ -524,6 +524,17 @@ impl Editor {
             }
             return Some(vec![]);
         };
+        self.canvas_pointer(m, q, dragging, tool)
+    }
+    // The picture tool sees coordinates in source pixels. Only the
+    // caller deals with mouse protocols, viewport clipping and panning.
+    pub(super) fn canvas_pointer(
+        &mut self,
+        m: Mouse,
+        q: Point,
+        dragging: bool,
+        tool: Tool,
+    ) -> Option<Vec<Effect>> {
         if !dragging && m.mods.ctrl && matches!(m.button, Button::WheelUp | Button::WheelDown) {
             self.picture_zoom(m, q);
             return Some(vec![]);
@@ -1018,6 +1029,35 @@ impl Editor {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum CropHit {
+    Draw,
+    Corner(f32, f32),
+    Turn,
+}
+
+pub(super) fn crop_hit(frame: Frame, q: Point, scale: Point, handle: f32, reach: f32) -> CropHit {
+    let local = frame.local(q);
+    let dx = (local.x.abs() - frame.w as f32 * 0.5) * scale.x;
+    let dy = (local.y.abs() - frame.h as f32 * 0.5) * scale.y;
+    let distance = dx.abs().max(dy.abs());
+    if distance <= handle {
+        CropHit::Corner(local.x, local.y)
+    } else if dx.max(dy) > 0. && distance < reach {
+        CropHit::Turn
+    } else {
+        CropHit::Draw
+    }
+}
+
+pub(super) fn swept_angle(center: Point, origin: Point, q: Point, old: i16, whole: bool) -> i16 {
+    let direction = |pt: Point| (pt.y - center.y).atan2(pt.x - center.x);
+    let sweep = direction(q) - direction(origin);
+    let value = old as f32 + sweep.sin().atan2(sweep.cos()).to_degrees() * 10.;
+    let increment = if whole { 10. } else { 1. };
+    ((value / increment + 0.5).floor() * increment).clamp(-450., 450.) as i16
+}
+
 impl Editor {
     fn crop_pointer(&mut self, m: Mouse) -> bool {
         let Some(q) = self.image_point(m, true, false) else {
@@ -1027,6 +1067,17 @@ impl Editor {
             return false;
         };
         let view = self.layout().view;
+        let Some(img) = self.doc().image.as_ref() else {
+            return false;
+        };
+        let g = img.pixel_geometry(view.width, view.height, cw, ch);
+        let scale = Point::new(
+            (g.width * cw) as f32 / img.width as f32,
+            (g.height * ch) as f32 / img.height as f32,
+        );
+        self.crop_at(m, q, scale)
+    }
+    pub(super) fn crop_at(&mut self, m: Mouse, q: Point, scale: Point) -> bool {
         let d = self.doc_mut();
         let (Some(img), Some(p)) = (&d.image, &mut d.picture) else {
             return false;
@@ -1034,21 +1085,9 @@ impl Editor {
         let Some(s) = p.draft.as_mut() else {
             return false;
         };
-        let frame = crate::picture::Frame::new(img, s, p.angle);
-        let local = frame.local(q);
-        let g = img.pixel_geometry(view.width, view.height, cw, ch);
-        let dx = (local.x.abs() - frame.w as f32 * 0.5) * (g.width * cw) as f32 / img.width as f32;
-        let dy =
-            (local.y.abs() - frame.h as f32 * 0.5) * (g.height * ch) as f32 / img.height as f32;
-        let corner = dx.abs().max(dy.abs()) <= 7.;
-        let outside = dx.max(dy) > 0. && dx.abs().max(dy.abs()) < 36.;
-        let turning = m.mods.alt || outside && !corner;
+        let frame = Frame::new(img, s, p.angle);
         if let Some((origin, old)) = p.rotating {
-            let direction = |pt: Point| (pt.y - frame.center.y).atan2(pt.x - frame.center.x);
-            let sweep = direction(q) - direction(origin);
-            let value = old as f32 + sweep.sin().atan2(sweep.cos()).to_degrees() * 10.;
-            let increment = if m.mods.ctrl { 10. } else { 1. };
-            p.angle = ((value / increment + 0.5).floor() * increment).clamp(-450., 450.) as i16;
+            p.angle = swept_angle(frame.center, origin, q, old, m.mods.ctrl);
             p.overlay += 1;
             if !m.pressed {
                 p.dragging = false;
@@ -1061,29 +1100,29 @@ impl Editor {
         if p.dragging {
             return false;
         }
-        p.pointer_shape = if turning {
-            "grab"
-        } else if corner {
-            if local.x * local.y > 0. {
-                "nwse-resize"
-            } else {
-                "nesw-resize"
-            }
+        let hit = if m.mods.alt {
+            CropHit::Turn
         } else {
-            "crosshair"
+            crop_hit(frame, q, scale, 7., 36.)
+        };
+        p.pointer_shape = match hit {
+            CropHit::Turn => "grab",
+            CropHit::Corner(x, y) if x * y > 0. => "nwse-resize",
+            CropHit::Corner(..) => "nesw-resize",
+            CropHit::Draw => "crosshair",
         };
         if m.button == Button::None {
             return true;
         }
         if m.pressed && m.button == Button::Left && !m.drag {
-            if turning {
+            if hit == CropHit::Turn {
                 p.dragging = true;
                 p.rotating = Some((q, p.angle));
                 p.pointer_shape = "grabbing";
                 return true;
             }
-            if corner {
-                let anchor = frame.corner(-local.x.signum(), -local.y.signum());
+            if let CropHit::Corner(x, y) = hit {
+                let anchor = frame.corner(-x.signum(), -y.signum());
                 *s = Shape::new(Tool::Crop, p.style, anchor);
                 s.extend(q);
                 p.dragging = true;

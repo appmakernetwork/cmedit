@@ -295,6 +295,7 @@ pub(crate) fn run(t: &mut Checks) {
     validation(t);
     deterministic(t);
     work(t);
+    crop_samples(t);
 }
 
 // There is no estimated CPU score in Rust. Count source pixels/taps
@@ -369,5 +370,110 @@ fn work(t: &mut Checks) {
         6390,
         (visited, result),
         (0, Err("Invalid image dimensions")),
+    );
+}
+
+fn crop_samples(t: &mut Checks) {
+    use super::{Frame, Point, Shape, Tool, transform::resample};
+    let grad = |w, h| {
+        make(w, h, |x, y| {
+            [(2 * x + 10) as u8, (3 * y + 5) as u8, (x + y) as u8, 255]
+        })
+    };
+    let source = grad(60, 40);
+    let frame = |x, y, w, h, deci: i16| {
+        let (sin, cos) = (deci as f32 / 10.).to_radians().sin_cos();
+        Frame {
+            center: Point::new(x, y),
+            sin,
+            cos,
+            w,
+            h,
+        }
+    };
+    let up = resample(&source, frame(12.5, 9.5, 11, 9, 0)).unwrap();
+    t.eq(5921, dims(&up), (11, 9));
+    t.ok(
+        5922,
+        (0..9)
+            .all(|y| (0..11).all(|x| up.pixels[11 * y + x] == source.pixels[(5 + y) * 60 + x + 7])),
+    );
+    let whole = resample(&source, frame(30., 20., 60, 40, 0)).unwrap();
+    t.ok(5923, whole.pixels == source.pixels);
+    let out = resample(&source, frame(30.25, 19.5, 25, 15, 73)).unwrap();
+    let (s, c) = 7.3f64.to_radians().sin_cos();
+    t.ok(
+        5924,
+        dims(&out) == (25, 15)
+            && out.pixels.iter().enumerate().all(|(i, p)| {
+                let (u, v) = ((i % 25) as f64 - 12., (i / 25) as f64 - 7.);
+                let (x, y) = (29.75 + u * c - v * s, 19. + u * s + v * c);
+                [x * 2. + 10., y * 3. + 5., x + y, 255.]
+                    .iter()
+                    .zip(p)
+                    .all(|(want, &a)| (a as f64 - want).abs() <= 0.500001)
+            }),
+    );
+    t.ok(5925, out.pixels.iter().all(|p| p[3] == 255));
+    let edge = resample(&source, frame(1., 1., 7, 5, -450)).unwrap();
+    t.ok(
+        5926,
+        dims(&edge) == (7, 5) && edge.pixels.iter().all(|p| p[3] == 255),
+    );
+    let one = resample(&source, frame(10.5, 10.5, 1, 1, 0)).unwrap();
+    t.eq(5927, (one.width, one.pixels[0]), (1, source.pixels[610]));
+    t.eq(
+        5928,
+        resample(&source, frame(5., 5., 0, 0, 0)).unwrap().width,
+        1,
+    );
+    let alpha = make(2, 1, |x, _| if x == 0 { [255, 0, 0, 255] } else { [0; 4] });
+    let mid = resample(&alpha, frame(1., 0.5, 1, 1, 1)).unwrap().pixels[0];
+    t.eq(5929, &mid[..3], [255, 0, 0]);
+    t.ok(5930, mid[3].abs_diff(128) <= 2);
+    let big = grad(600, 500);
+    let cut = || resample(&big, frame(300., 250., 500, 400, 25)).unwrap();
+    let large = cut();
+    t.ok(
+        5931,
+        dims(&large) == (500, 400) && large.pixels == cut().pixels,
+    );
+    let mut short = solid(4, 4, [255; 4]);
+    short.pixels.pop();
+    t.ok(
+        5932,
+        [frame(2., 2., 4, 4, 0), frame(2., 2., 2, 2, 50)]
+            .into_iter()
+            .all(|f| resample(&short, f).is_err()),
+    );
+    let mut offset = solid(2, 2, [255; 4]);
+    offset.pixels.push([255, 0, 0, 0]);
+    t.ok(5933, resample(&offset, frame(1., 1., 2, 2, 0)).is_err());
+    t.ok(
+        5934,
+        resample(&solid(0, 0, [0; 4]), frame(0., 0., 2, 2, 0)).is_err(),
+    );
+    t.ok(
+        5935,
+        [(20_000_001, 3), (4_000_000_000, 4_000_000_000)]
+            .into_iter()
+            .all(|(w, h)| resample(&source, frame(30., 20., w, h, 0)).is_err()),
+    );
+    t.ok(
+        5936,
+        [(f32::NAN, 1.), (1., f32::INFINITY)]
+            .into_iter()
+            .all(|(cx, hw)| {
+                let mut shape = Shape::new(Tool::Crop, Default::default(), Point::new(cx - hw, 0.));
+                shape.extend(Point::new(cx + hw, 2.));
+                let mut p = Picture {
+                    draft: Some(shape),
+                    angle: 5,
+                    ..Default::default()
+                };
+                p.plan(1, source.clone().into(), Work::Crop(None))
+                    .run(|| false)
+                    .is_err()
+            }),
     );
 }

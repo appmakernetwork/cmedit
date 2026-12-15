@@ -473,6 +473,44 @@ id	reason	observed
 5800	Picture writes do not request a wait pointer.	expected "wait", saw "default"
 5802	Save All counts text files but omits the explanation about excluded pictures.	expected true, saw false
 5803	Save All with only dirty images does not suggest Ctrl+S.	expected true, saw false
+5807	Frame::new floors the fitted dimensions to integers, losing the fractional inscribed size.	expected true, saw false
+5811	Flooring both dimensions leaves a narrow unused margin around the fitted crop.	expected true, saw false
+5816	Turning back restores the original dimensions but the active crop draft still marks the file modified.	expected ((100.0, 50.0, 200.0, 100.0), false), saw ((100.0, 50.0, 200.0, 100.0), true)
+5817	Rust counts the untouched whole-image frame as modified immediately upon entering crop mode.	expected (false, true), saw (true, true)
+5819	The angle label uses an ASCII hyphen for negative values.	expected [Some("−1.5°"), Some("0.0°"), Some("45.0°")], saw [Some("-1.5°"), Some("0.0°"), Some("45.0°")]
+5820	The draft keeps a fractional centre for an upright frame even after converting its width and height to integers.	expected true, saw false
+5821	The turned frame retains the centre but drops the fractional parts of its dimensions before applying the crop.	expected (50.3, 40.6, 20.2, 10.7), saw (50.3, 40.6, 20.0, 10.0)
+5822	An interior drag starts a new frame rather than moving the existing rectangle to the edge.	expected (200.0, 40), saw (199.4995, 149)
+5823	A drag inside a rotated crop redraws the rectangle. It does not translate it to the boundary.	expected true, saw false
+5824	Only corners resize a crop in Rust. A drag on the side begins a new, one-pixel-high selection.	expected (80.0, 150.0, 20), saw (120.0, 150.0, 1)
+5825	The endpoint is clamped just inside the picture, then the fractional width and height are truncated by one pixel.	expected (Point { x: 80.0, y: 40.0 }, Point { x: 200.0, y: 100.0 }), saw (Point { x: 80.4995, y: 40.499496 }, Point { x: 199.4995, y: 99.4995 })
+5826	A side drag crossing the opposite edge starts a new selection. The requested minimum width is not enforced.	expected 6, saw 120
+5829	Clamping a new endpoint just inside the border and flooring the span loses one pixel on each axis.	expected (110.0, 60.0, 180.0, 80.0), saw (109.9995, 59.9995, 179.0, 79.0)
+5830	The draft rotates its axis-aligned rectangle about the midpoint. Its corners no longer coincide with the original drag endpoints.	expected true, saw false
+5832	The crop hit test has no move handle for the frame interior.	expected Some((0.0, 0.0)), saw None
+5833	Rust only recognises two-axis corner handles, missing the right edge.	expected Some((1.0, 0.0)), saw None
+5834	The inward side of the left edge is not a resize handle.	expected Some((-1.0, 0.0)), saw None
+5835	There is no top-edge-only crop handle.	expected Some((0.0, -1.0)), saw None
+5836	There is no bottom-edge-only crop handle.	expected Some((0.0, 1.0)), saw None
+5842	The rotated right edge is not available as a resize handle.	expected Some((1.0, 0.0)), saw None
+5844	A narrow crop has no left or right edge handle away from its corners.	expected [Some((1.0, 0.0)), Some((-1.0, 0.0))], saw [None, None]
+5848	Dragging inside an existing crop starts a new 10×10 crop.	expected (80.0, 60.0, 100.0, 60.0), saw (105.0, 55.0, 10.0, 10.0)
+5849	A one-pixel click outside the old crop replaces it with a 1×1 draft.	expected (70.0, 50.0, 100.0, 60.0), saw (180.5, 90.5, 1.0, 1.0)
+5851	Dragging the right side redraws a rectangle from that side and loses the fixed left edge.	expected (170.0, 20.0), saw (170.0, 120.0)
+5852	Backspace does not reset the crop to the full picture.	expected true, saw false
+5853	The short side of the 4000×20 strip is reduced to 15 instead of being held at the existing minimum.	expected (3000, 20, true), saw (3000, 15, true)
+5854	Clicking the same corner truncates both dimensions by one. The middle of the top edge starts a new crop.	expected [(2000.0, 10.0, 4000.0, 20.0), (2000.0, 10.0, 4000.0, 20.0)], saw [(1999.9995, 9.9995, 3999.0, 19.0), (2000.0, 0.0, 1.0, 1.0)]
+5855	At quarter scale the short side follows the pointer to 18 pixels, below the previous 20.	expected (3000, 20), saw (3000, 18)
+5857	The minimum dimension rule does not preserve an already-small selection. The 10-pixel side shrinks to 5.	expected (195.0, 50.0, 10.0, 10.0), saw (197.5, 47.5, 5.0, 5.0)
+5858	A press beside the displayed region can still enter a turn. Hit testing ignores whether the nearby corner is visible.	expected true, saw false
+5860	Pressing just beyond the clipped left edge starts a turn rather than grabbing the side.	expected (true, false), saw (true, true)
+5865	The rectangular rotation zone includes positions alongside an edge where the reference begins a new frame.	expected true, saw false
+5877	The handle test uses the full frame without checking whether the corner is in the zoomed viewport.	expected true, saw false
+5879	Alt starts a turn before testing whether the pointer is over the visible source region.	expected true, saw false
+5893	The reverse sweep returns the original angle and size. A whole-image draft still counts as modified.	expected (0, (100.0, 50.0, 200.0, 100.0), false), saw (0, (100.0, 50.0, 200.0, 100.0), true)
+5897	The turn has no central dead zone. A five-pixel movement at the pivot immediately sets an angle.	expected [0, 0], saw [218, 0]
+5899	Returning to the pivot recomputes the angle instead of holding the last angle measured outside the dead zone.	expected 40, saw 0
+5908	The status displays the rotation angle but omits the hint about holding a modifier for whole degrees.	expected true, saw false
 6334	The aspect-locked resize dialog leaves zero width for validation on submit.	expected Some((1, 1)), saw Some((0, 50))
 6335	Negative height leaves width unchanged until validation.	expected Some((2, 1)), saw Some((100, -10))
 6336	A negative height is not clamped when linked fields refresh.	expected Some((1, 1)), saw Some((10, -10))

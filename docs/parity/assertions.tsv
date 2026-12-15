@@ -5803,138 +5803,138 @@ id	source	rust	assertion
 5802	test/ImageEditSpec.hs	picture_ui	chrome: Save All counts only what it writes
 5803	test/ImageEditSpec.hs	picture_ui	chrome: only a picture modified: no Save All prompt, a note
 5804	test/ImageEditSpec.hs	picture_ui	chrome: ... and no Save All in the menu
-5805	test/ImageEditSpec.hs	-	crop: the whole picture fits as it is
-5806	test/ImageEditSpec.hs	-	crop: turning shrinks the frame to fit
-5807	test/ImageEditSpec.hs	-	crop: ... to the inscribed size
-5808	test/ImageEditSpec.hs	-	crop: ... keeping its proportions
-5809	test/ImageEditSpec.hs	-	crop: ... and its centre
-5810	test/ImageEditSpec.hs	-	crop: every corner is inside the picture
-5811	test/ImageEditSpec.hs	-	crop: ... and one touches its edge (no wasted room)
-5812	test/ImageEditSpec.hs	-	crop: the bounding box is inside
-5813	test/ImageEditSpec.hs	-	crop: anticlockwise is the mirror image
-5814	test/ImageEditSpec.hs	-	crop: a frame with room turns as it is
-5815	test/ImageEditSpec.hs	-	crop: near an edge it shrinks instead
-5816	test/ImageEditSpec.hs	-	crop: a turn back restores the whole picture
-5817	test/ImageEditSpec.hs	-	crop: a turned frame is a pending change
-5818	test/ImageEditSpec.hs	-	crop: turning stops at 45 degrees
-5819	test/ImageEditSpec.hs	-	crop: the angle reads with a true minus and one decimal
-5820	test/ImageEditSpec.hs	-	crop: an upright frame snaps to whole pixels
-5821	test/ImageEditSpec.hs	-	crop: a turned one is left alone
-5822	test/ImageEditSpec.hs	-	crop: moving stops at the picture's edge
-5823	test/ImageEditSpec.hs	-	crop: ... turned too
-5824	test/ImageEditSpec.hs	-	crop: dragging the right edge widens to the right
-5825	test/ImageEditSpec.hs	-	crop: a corner dragged past the border stops on it
-5826	test/ImageEditSpec.hs	-	crop: an edge dragged across the frame stops at the least size
-5827	test/ImageEditSpec.hs	-	crop: a turned frame's corner stops inside the picture
-5828	test/ImageEditSpec.hs	-	crop: a new frame spans the drag
-5829	test/ImageEditSpec.hs	-	crop: ... stopping at the border
-5830	test/ImageEditSpec.hs	-	crop: a new frame drawn turned has the drag's ends as corners
-5831	test/ImageEditSpec.hs	-	crop: the cut size leaves a turned frame's fraction off
-5832	test/ImageEditSpec.hs	-	crop: inside is the frame itself
-5833	test/ImageEditSpec.hs	-	crop: the right edge
-5834	test/ImageEditSpec.hs	-	crop: the left edge, from inside
-5835	test/ImageEditSpec.hs	-	crop: the top edge
-5836	test/ImageEditSpec.hs	-	crop: the bottom edge
-5837	test/ImageEditSpec.hs	-	crop: the top-left corner
-5838	test/ImageEditSpec.hs	-	crop: the bottom-right corner
-5839	test/ImageEditSpec.hs	-	crop: outside, out of reach
-5840	test/ImageEditSpec.hs	-	crop: past a corner diagonally is out of reach
-5841	test/ImageEditSpec.hs	-	crop: a turned frame's corners are its handles
-5842	test/ImageEditSpec.hs	-	crop: ... and its turned edges
-5843	test/ImageEditSpec.hs	-	crop: the upright edge's place is not one when turned
-5844	test/ImageEditSpec.hs	-	crop: a thin frame's nearer edge
-5845	test/ImageEditSpec.hs	-	crop: inside a fresh frame a press starts a new one
-5846	test/ImageEditSpec.hs	-	crop: drawing sets the frame
-5847	test/ImageEditSpec.hs	-	crop: ... and the drag is over
-5848	test/ImageEditSpec.hs	-	crop: inside a set frame a drag moves it
-5849	test/ImageEditSpec.hs	-	crop: a click outside the frame leaves it as it was
-5850	test/ImageEditSpec.hs	-	crop: a press off the picture reaching no edge does nothing
-5851	test/ImageEditSpec.hs	-	crop: an edge drag resizes
-5852	test/ImageEditSpec.hs	-	crop: Reset is the whole picture again
-5853	test/ImageEditSpec.hs	-	crop: a thin frame's corner still drags
-5854	test/ImageEditSpec.hs	-	crop: ... and a drag that has not moved is the frame it began as
-5855	test/ImageEditSpec.hs	-	crop: ... through the session too (a corner of the strip, at a quarter)
-5856	test/ImageEditSpec.hs	-	crop: a frame smaller than the least size grows by the drag, no jump
-5857	test/ImageEditSpec.hs	-	crop: ... and is not made smaller still
-5858	test/ImageEditSpec.hs	-	crop: a press beside a zoomed picture (off screen) takes nothing
-5859	test/ImageEditSpec.hs	-	crop: ... nor does one just outside it, inside a fresh frame
-5860	test/ImageEditSpec.hs	-	crop: an edge on the border shown is caught from just outside it
-5861	test/ImageEditSpec.hs	-	crop: on the picture shown a press still draws a new frame
-5862	test/ImageEditSpec.hs	-	turn: each corner has a band outside it, upright
-5863	test/ImageEditSpec.hs	-	turn: ... round the handle on both sides
-5864	test/ImageEditSpec.hs	-	turn: ... not past its reach
-5865	test/ImageEditSpec.hs	-	turn: ... not along the edges (a press there draws a new frame)
-5866	test/ImageEditSpec.hs	-	turn: ... nor on the corner's handle or inside
-5867	test/ImageEditSpec.hs	-	turn: the bands and the resize handles never overlap
-5868	test/ImageEditSpec.hs	-	turn: a turned frame's bands are round its turned corners
-5869	test/ImageEditSpec.hs	-	turn: ... and its corners themselves still resize
-5870	test/ImageEditSpec.hs	-	turn: ... where the upright band was is not one now
-5871	test/ImageEditSpec.hs	-	turn: right by the corner, the corner resizes
-5872	test/ImageEditSpec.hs	-	turn: ... a little farther out, it turns
-5873	test/ImageEditSpec.hs	-	turn: ... farther still, a new frame
-5874	test/ImageEditSpec.hs	-	turn: the band reaches 3.5 grab tolerances
-5875	test/ImageEditSpec.hs	-	turn: a fresh frame turns from the margin beside the picture
-5876	test/ImageEditSpec.hs	-	turn: the band is in screen pixels (zoomed in 4x it is a quarter as wide in the picture)
-5877	test/ImageEditSpec.hs	-	turn: a corner off screen has no band
-5878	test/ImageEditSpec.hs	-	turn: Alt turns from inside a fresh frame, or a set one, or its handle
-5879	test/ImageEditSpec.hs	-	turn: ... but not where a press does nothing (beside a zoomed picture)
-5880	test/ImageEditSpec.hs	-	turn: clockwise on screen is positive
-5881	test/ImageEditSpec.hs	-	turn: across atan2's seam the sweep goes the short way
-5882	test/ImageEditSpec.hs	-	turn: ... from an angle the frame already has
-5883	test/ImageEditSpec.hs	-	turn: clamped at 45 degrees either way
-5884	test/ImageEditSpec.hs	-	turn: to the nearest tenth of a degree
-5885	test/ImageEditSpec.hs	-	turn: whole degrees with Ctrl or Shift
-5886	test/ImageEditSpec.hs	-	turn: no sweep, no change
-5887	test/ImageEditSpec.hs	-	turn: about the pivot given
-5888	test/ImageEditSpec.hs	-	turn: a press in the band takes the angle
-5889	test/ImageEditSpec.hs	-	turn: the frame follows the pointer round, the fine grid shows
-5890	test/ImageEditSpec.hs	-	turn: ... to a tenth of a degree, and the release ends it
-5891	test/ImageEditSpec.hs	-	turn: what shows shrinks about the centre to fit
-5892	test/ImageEditSpec.hs	-	turn: ... while the frame set is kept, as with the keys
-5893	test/ImageEditSpec.hs	-	turn: turning back by hand grows it back to the whole picture
-5894	test/ImageEditSpec.hs	-	turn: Ctrl or Shift keeps the drag to whole degrees
-5895	test/ImageEditSpec.hs	-	turn: a sweep past 45 degrees stops there
-5896	test/ImageEditSpec.hs	-	turn: dragged either way from the seam left of the centre
-5897	test/ImageEditSpec.hs	-	turn: pressed at the centre, a turn waits for the pointer to leave it
-5898	test/ImageEditSpec.hs	-	turn: ... then counts from there
-5899	test/ImageEditSpec.hs	-	turn: back in the middle the angle holds
-5900	test/ImageEditSpec.hs	-	turn: hovering outside a corner shows the hand
-5901	test/ImageEditSpec.hs	-	turn: ... right by the corner, the resize arrow
-5902	test/ImageEditSpec.hs	-	turn: ... out of the band, nothing to take
-5903	test/ImageEditSpec.hs	-	turn: a press in the band starts a turn that owns the mouse
-5904	test/ImageEditSpec.hs	-	turn: ... and the pointer closes the hand, wherever it goes
-5905	test/ImageEditSpec.hs	-	turn: the angle follows the pointer
-5906	test/ImageEditSpec.hs	-	turn: ... about 5 degrees for a 5-degree sweep
-5907	test/ImageEditSpec.hs	-	turn: the crop bar reads it live
-5908	test/ImageEditSpec.hs	-	turn: the status says it too
-5909	test/ImageEditSpec.hs	-	turn: nothing is resampled while it turns (a draft over the picture)
-5910	test/ImageEditSpec.hs	-	turn: the release ends it where it is
-5911	test/ImageEditSpec.hs	-	turn: ... no undo step, no redo, no annotation: one pending change
-5912	test/ImageEditSpec.hs	-	turn: Ctrl+Z after it drops the frame, as for any frame change
-5913	test/ImageEditSpec.hs	-	turn: Esc after it cancels the crop
-5914	test/ImageEditSpec.hs	-	turn: Esc during it cancels the crop, and the rest of the drag does nothing
-5915	test/ImageEditSpec.hs	-	turn: Ctrl keeps the drag to whole degrees
-5916	test/ImageEditSpec.hs	-	turn: Apply cuts the turned frame
-5917	test/ImageEditSpec.hs	-	turn: zoomed past the corners, a plain press draws a new frame
-5918	test/ImageEditSpec.hs	-	turn: ... Alt shows the hand over the picture
-5919	test/ImageEditSpec.hs	-	turn: ... and Alt+drag turns the frame
-5920	test/ImageEditSpec.hs	-	turn: ... the release need not hold Alt
-5921	test/ImageEditSpec.hs	-	crop: an upright cut has the frame's size
-5922	test/ImageEditSpec.hs	-	crop: ... and is an exact copy
-5923	test/ImageEditSpec.hs	-	crop: the whole picture upright is the picture
-5924	test/ImageEditSpec.hs	-	crop: a turned cut matches the analytic reference
-5925	test/ImageEditSpec.hs	-	crop: ... and is opaque everywhere (no empty corners)
-5926	test/ImageEditSpec.hs	-	crop: a cut reaching past the edge is clamped, not out of bounds
-5927	test/ImageEditSpec.hs	-	crop: a one-pixel cut
-5928	test/ImageEditSpec.hs	-	crop: a degenerate size is at least one pixel
-5929	test/ImageEditSpec.hs	-	crop: a pixel between opaque red and transparent stays red
-5930	test/ImageEditSpec.hs	-	crop: ... at half the opacity
-5931	test/ImageEditSpec.hs	-	crop: a large cut is deterministic
-5932	test/ImageEditSpec.hs	-	crop: a picture whose pixels are short is refused, not read past
-5933	test/ImageEditSpec.hs	-	crop: ... as is one not indexed from 0
-5934	test/ImageEditSpec.hs	-	crop: ... and an empty one
-5935	test/ImageEditSpec.hs	-	crop: an output past maxPixels is refused
-5936	test/ImageEditSpec.hs	-	crop: a frame that is not a place (NaN, infinity) is refused
+5805	test/ImageEditSpec.hs	crop	crop: the whole picture fits as it is
+5806	test/ImageEditSpec.hs	crop	crop: turning shrinks the frame to fit
+5807	test/ImageEditSpec.hs	crop	crop: ... to the inscribed size
+5808	test/ImageEditSpec.hs	crop	crop: ... keeping its proportions
+5809	test/ImageEditSpec.hs	crop	crop: ... and its centre
+5810	test/ImageEditSpec.hs	crop	crop: every corner is inside the picture
+5811	test/ImageEditSpec.hs	crop	crop: ... and one touches its edge (no wasted room)
+5812	test/ImageEditSpec.hs	crop	crop: the bounding box is inside
+5813	test/ImageEditSpec.hs	crop	crop: anticlockwise is the mirror image
+5814	test/ImageEditSpec.hs	crop	crop: a frame with room turns as it is
+5815	test/ImageEditSpec.hs	crop	crop: near an edge it shrinks instead
+5816	test/ImageEditSpec.hs	crop	crop: a turn back restores the whole picture
+5817	test/ImageEditSpec.hs	crop	crop: a turned frame is a pending change
+5818	test/ImageEditSpec.hs	crop	crop: turning stops at 45 degrees
+5819	test/ImageEditSpec.hs	crop	crop: the angle reads with a true minus and one decimal
+5820	test/ImageEditSpec.hs	crop	crop: an upright frame snaps to whole pixels
+5821	test/ImageEditSpec.hs	crop	crop: a turned one is left alone
+5822	test/ImageEditSpec.hs	crop	crop: moving stops at the picture's edge
+5823	test/ImageEditSpec.hs	crop	crop: ... turned too
+5824	test/ImageEditSpec.hs	crop	crop: dragging the right edge widens to the right
+5825	test/ImageEditSpec.hs	crop	crop: a corner dragged past the border stops on it
+5826	test/ImageEditSpec.hs	crop	crop: an edge dragged across the frame stops at the least size
+5827	test/ImageEditSpec.hs	crop	crop: a turned frame's corner stops inside the picture
+5828	test/ImageEditSpec.hs	crop	crop: a new frame spans the drag
+5829	test/ImageEditSpec.hs	crop	crop: ... stopping at the border
+5830	test/ImageEditSpec.hs	crop	crop: a new frame drawn turned has the drag's ends as corners
+5831	test/ImageEditSpec.hs	crop	crop: the cut size leaves a turned frame's fraction off
+5832	test/ImageEditSpec.hs	crop	crop: inside is the frame itself
+5833	test/ImageEditSpec.hs	crop	crop: the right edge
+5834	test/ImageEditSpec.hs	crop	crop: the left edge, from inside
+5835	test/ImageEditSpec.hs	crop	crop: the top edge
+5836	test/ImageEditSpec.hs	crop	crop: the bottom edge
+5837	test/ImageEditSpec.hs	crop	crop: the top-left corner
+5838	test/ImageEditSpec.hs	crop	crop: the bottom-right corner
+5839	test/ImageEditSpec.hs	crop	crop: outside, out of reach
+5840	test/ImageEditSpec.hs	crop	crop: past a corner diagonally is out of reach
+5841	test/ImageEditSpec.hs	crop	crop: a turned frame's corners are its handles
+5842	test/ImageEditSpec.hs	crop	crop: ... and its turned edges
+5843	test/ImageEditSpec.hs	crop	crop: the upright edge's place is not one when turned
+5844	test/ImageEditSpec.hs	crop	crop: a thin frame's nearer edge
+5845	test/ImageEditSpec.hs	crop	crop: inside a fresh frame a press starts a new one
+5846	test/ImageEditSpec.hs	crop	crop: drawing sets the frame
+5847	test/ImageEditSpec.hs	crop	crop: ... and the drag is over
+5848	test/ImageEditSpec.hs	crop	crop: inside a set frame a drag moves it
+5849	test/ImageEditSpec.hs	crop	crop: a click outside the frame leaves it as it was
+5850	test/ImageEditSpec.hs	crop	crop: a press off the picture reaching no edge does nothing
+5851	test/ImageEditSpec.hs	crop	crop: an edge drag resizes
+5852	test/ImageEditSpec.hs	crop	crop: Reset is the whole picture again
+5853	test/ImageEditSpec.hs	crop	crop: a thin frame's corner still drags
+5854	test/ImageEditSpec.hs	crop	crop: ... and a drag that has not moved is the frame it began as
+5855	test/ImageEditSpec.hs	crop	crop: ... through the session too (a corner of the strip, at a quarter)
+5856	test/ImageEditSpec.hs	crop	crop: a frame smaller than the least size grows by the drag, no jump
+5857	test/ImageEditSpec.hs	crop	crop: ... and is not made smaller still
+5858	test/ImageEditSpec.hs	crop	crop: a press beside a zoomed picture (off screen) takes nothing
+5859	test/ImageEditSpec.hs	crop	crop: ... nor does one just outside it, inside a fresh frame
+5860	test/ImageEditSpec.hs	crop	crop: an edge on the border shown is caught from just outside it
+5861	test/ImageEditSpec.hs	crop	crop: on the picture shown a press still draws a new frame
+5862	test/ImageEditSpec.hs	crop_turn	turn: each corner has a band outside it, upright
+5863	test/ImageEditSpec.hs	crop_turn	turn: ... round the handle on both sides
+5864	test/ImageEditSpec.hs	crop_turn	turn: ... not past its reach
+5865	test/ImageEditSpec.hs	crop_turn	turn: ... not along the edges (a press there draws a new frame)
+5866	test/ImageEditSpec.hs	crop_turn	turn: ... nor on the corner's handle or inside
+5867	test/ImageEditSpec.hs	crop_turn	turn: the bands and the resize handles never overlap
+5868	test/ImageEditSpec.hs	crop_turn	turn: a turned frame's bands are round its turned corners
+5869	test/ImageEditSpec.hs	crop_turn	turn: ... and its corners themselves still resize
+5870	test/ImageEditSpec.hs	crop_turn	turn: ... where the upright band was is not one now
+5871	test/ImageEditSpec.hs	crop_turn	turn: right by the corner, the corner resizes
+5872	test/ImageEditSpec.hs	crop_turn	turn: ... a little farther out, it turns
+5873	test/ImageEditSpec.hs	crop_turn	turn: ... farther still, a new frame
+5874	test/ImageEditSpec.hs	crop_turn	turn: the band reaches 3.5 grab tolerances
+5875	test/ImageEditSpec.hs	crop_turn	turn: a fresh frame turns from the margin beside the picture
+5876	test/ImageEditSpec.hs	crop_turn	turn: the band is in screen pixels (zoomed in 4x it is a quarter as wide in the picture)
+5877	test/ImageEditSpec.hs	crop_turn	turn: a corner off screen has no band
+5878	test/ImageEditSpec.hs	crop_turn	turn: Alt turns from inside a fresh frame, or a set one, or its handle
+5879	test/ImageEditSpec.hs	crop_turn	turn: ... but not where a press does nothing (beside a zoomed picture)
+5880	test/ImageEditSpec.hs	crop_turn	turn: clockwise on screen is positive
+5881	test/ImageEditSpec.hs	crop_turn	turn: across atan2's seam the sweep goes the short way
+5882	test/ImageEditSpec.hs	crop_turn	turn: ... from an angle the frame already has
+5883	test/ImageEditSpec.hs	crop_turn	turn: clamped at 45 degrees either way
+5884	test/ImageEditSpec.hs	crop_turn	turn: to the nearest tenth of a degree
+5885	test/ImageEditSpec.hs	crop_turn	turn: whole degrees with Ctrl or Shift
+5886	test/ImageEditSpec.hs	crop_turn	turn: no sweep, no change
+5887	test/ImageEditSpec.hs	crop_turn	turn: about the pivot given
+5888	test/ImageEditSpec.hs	crop_turn	turn: a press in the band takes the angle
+5889	test/ImageEditSpec.hs	crop_turn	turn: the frame follows the pointer round, the fine grid shows
+5890	test/ImageEditSpec.hs	crop_turn	turn: ... to a tenth of a degree, and the release ends it
+5891	test/ImageEditSpec.hs	crop_turn	turn: what shows shrinks about the centre to fit
+5892	test/ImageEditSpec.hs	crop_turn	turn: ... while the frame set is kept, as with the keys
+5893	test/ImageEditSpec.hs	crop_turn	turn: turning back by hand grows it back to the whole picture
+5894	test/ImageEditSpec.hs	crop_turn	turn: Ctrl or Shift keeps the drag to whole degrees
+5895	test/ImageEditSpec.hs	crop_turn	turn: a sweep past 45 degrees stops there
+5896	test/ImageEditSpec.hs	crop_turn	turn: dragged either way from the seam left of the centre
+5897	test/ImageEditSpec.hs	crop_turn	turn: pressed at the centre, a turn waits for the pointer to leave it
+5898	test/ImageEditSpec.hs	crop_turn	turn: ... then counts from there
+5899	test/ImageEditSpec.hs	crop_turn	turn: back in the middle the angle holds
+5900	test/ImageEditSpec.hs	crop_turn	turn: hovering outside a corner shows the hand
+5901	test/ImageEditSpec.hs	crop_turn	turn: ... right by the corner, the resize arrow
+5902	test/ImageEditSpec.hs	crop_turn	turn: ... out of the band, nothing to take
+5903	test/ImageEditSpec.hs	crop_turn	turn: a press in the band starts a turn that owns the mouse
+5904	test/ImageEditSpec.hs	crop_turn	turn: ... and the pointer closes the hand, wherever it goes
+5905	test/ImageEditSpec.hs	crop_turn	turn: the angle follows the pointer
+5906	test/ImageEditSpec.hs	crop_turn	turn: ... about 5 degrees for a 5-degree sweep
+5907	test/ImageEditSpec.hs	crop_turn	turn: the crop bar reads it live
+5908	test/ImageEditSpec.hs	crop_turn	turn: the status says it too
+5909	test/ImageEditSpec.hs	crop_turn	turn: nothing is resampled while it turns (a draft over the picture)
+5910	test/ImageEditSpec.hs	crop_turn	turn: the release ends it where it is
+5911	test/ImageEditSpec.hs	crop_turn	turn: ... no undo step, no redo, no annotation: one pending change
+5912	test/ImageEditSpec.hs	crop_turn	turn: Ctrl+Z after it drops the frame, as for any frame change
+5913	test/ImageEditSpec.hs	crop_turn	turn: Esc after it cancels the crop
+5914	test/ImageEditSpec.hs	crop_turn	turn: Esc during it cancels the crop, and the rest of the drag does nothing
+5915	test/ImageEditSpec.hs	crop_turn	turn: Ctrl keeps the drag to whole degrees
+5916	test/ImageEditSpec.hs	crop_turn	turn: Apply cuts the turned frame
+5917	test/ImageEditSpec.hs	crop_turn	turn: zoomed past the corners, a plain press draws a new frame
+5918	test/ImageEditSpec.hs	crop_turn	turn: ... Alt shows the hand over the picture
+5919	test/ImageEditSpec.hs	crop_turn	turn: ... and Alt+drag turns the frame
+5920	test/ImageEditSpec.hs	crop_turn	turn: ... the release need not hold Alt
+5921	test/ImageEditSpec.hs	transform	crop: an upright cut has the frame's size
+5922	test/ImageEditSpec.hs	transform	crop: ... and is an exact copy
+5923	test/ImageEditSpec.hs	transform	crop: the whole picture upright is the picture
+5924	test/ImageEditSpec.hs	transform	crop: a turned cut matches the analytic reference
+5925	test/ImageEditSpec.hs	transform	crop: ... and is opaque everywhere (no empty corners)
+5926	test/ImageEditSpec.hs	transform	crop: a cut reaching past the edge is clamped, not out of bounds
+5927	test/ImageEditSpec.hs	transform	crop: a one-pixel cut
+5928	test/ImageEditSpec.hs	transform	crop: a degenerate size is at least one pixel
+5929	test/ImageEditSpec.hs	transform	crop: a pixel between opaque red and transparent stays red
+5930	test/ImageEditSpec.hs	transform	crop: ... at half the opacity
+5931	test/ImageEditSpec.hs	transform	crop: a large cut is deterministic
+5932	test/ImageEditSpec.hs	transform	crop: a picture whose pixels are short is refused, not read past
+5933	test/ImageEditSpec.hs	transform	crop: ... as is one not indexed from 0
+5934	test/ImageEditSpec.hs	transform	crop: ... and an empty one
+5935	test/ImageEditSpec.hs	transform	crop: an output past maxPixels is refused
+5936	test/ImageEditSpec.hs	transform	crop: a frame that is not a place (NaN, infinity) is refused
 5937	test/ImageEditSpec.hs	-	crop: X starts a crop on the whole picture
 5938	test/ImageEditSpec.hs	-	crop: ... which changes nothing yet
 5939	test/ImageEditSpec.hs	-	crop: a drag inside the fresh frame draws a new one
