@@ -72,7 +72,7 @@ fn copy_file(
     cancel: &Cancellation,
     progress: &mut impl FnMut(u64, u64),
 ) -> io::Result<()> {
-    let mut input = File::open(src)?;
+    let mut input = crate::platform::open_regular(src)?;
     let original = input.metadata()?;
     if !original.is_file() {
         return Err(io::Error::other("Not a regular file"));
@@ -102,6 +102,7 @@ fn copy_file(
     {
         return Err(io::Error::other("Source changed while copying"));
     }
+    out.set_modified(original.modified()?)?;
     crate::file::copy_mode(&out, &original)?;
     out.sync_all()?;
     drop(out);
@@ -187,7 +188,7 @@ fn copy_dir(
             } else if kind.is_symlink() {
                 crate::platform::copy_link(&path, &target)?
             } else {
-                return Err(io::Error::other("Cannot copy special files"));
+                return Err(io::Error::other("Cannot copy: not a regular file"));
             }
         }
     }
@@ -216,6 +217,9 @@ fn rename_checked(
     crate::platform::rename_new(src, dest)?;
     Ok(dest.to_owned())
 }
+pub(crate) fn create_new(path: &Path) -> io::Result<File> {
+    OpenOptions::new().create_new(true).write(true).open(path)
+}
 pub fn perform(
     op: &Operation,
     cancel: &Cancellation,
@@ -227,7 +231,7 @@ pub fn perform(
             if *folder {
                 fs::create_dir(p)?
             } else {
-                OpenOptions::new().create_new(true).write(true).open(p)?;
+                create_new(p)?;
             }
             Ok(p.clone())
         }
@@ -270,7 +274,7 @@ pub fn perform(
             } else if meta.is_symlink() {
                 crate::platform::copy_link(src, &dest)?
             } else {
-                return Err(io::Error::other("Cannot copy special files"));
+                return Err(io::Error::other("Cannot copy: not a regular file"));
             }
             Ok(dest)
         }

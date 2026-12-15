@@ -29,9 +29,9 @@ use windows as os;
 
 use std::io::{self, Write};
 
-/// Folder previews are speculative. Reject links, directories and special
-/// files before opening, then verify the acquired handle as well.
-pub(crate) fn preview_file(path: &std::path::Path) -> io::Result<std::fs::File> {
+/// Reject links, directories and special files before a preview or copy,
+/// then verify the acquired handle. A swapped FIFO must not block a job.
+pub(crate) fn open_regular(path: &std::path::Path) -> io::Result<std::fs::File> {
     let err = || io::Error::new(io::ErrorKind::InvalidInput, "Not a regular file");
     if !path.symlink_metadata()?.is_file() {
         return Err(err());

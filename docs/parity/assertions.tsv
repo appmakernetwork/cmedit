@@ -9425,47 +9425,47 @@ id	source	rust	assertion
 9424	test/FileOpsSpec.hs	file_drag	look: the drop target is marked as such
 9425	test/FileOpsSpec.hs	file_drag	overlay: cutting a tile uploads its faded picture and re-places it
 9426	test/FileOpsSpec.hs	file_drag	overlay: on sixel the cut tile is sent again (and its old box repainted)
-9427	test/FileOpsSpec.hs	-	fs: a folder copies recursively, links as links (never followed)
-9428	test/FileOpsSpec.hs	-	fs: a copy keeps the modification time
-9429	test/FileOpsSpec.hs	-	fs: no part names are left behind
-9430	test/FileOpsSpec.hs	-	fs: measuring counts files once and never follows links
-9431	test/FileOpsSpec.hs	-	fs: the plan finds clashes and what is in the way
-9432	test/FileOpsSpec.hs	-	fs: the plan refuses a folder into itself (canonical paths)
-9433	test/FileOpsSpec.hs	-	fs: Replace puts the new file in place of the old
-9434	test/FileOpsSpec.hs	-	fs: Replace of a folder replaces it whole (folders are not merged)
-9435	test/FileOpsSpec.hs	-	fs: a failed Replace leaves what was there
-9436	test/FileOpsSpec.hs	-	fs: ... and its content intact
-9437	test/FileOpsSpec.hs	-	fs: a move lands and the source is gone
-9438	test/FileOpsSpec.hs	-	fs: a move onto a taken name fails instead of replacing
-9439	test/FileOpsSpec.hs	-	fs: EXDEV is recognised as across filesystems
-9440	test/FileOpsSpec.hs	-	fs: across filesystems a move copies, then deletes the source
-9441	test/FileOpsSpec.hs	-	fs: a move across filesystems that cannot copy everything leaves the source and no copy
-9442	test/FileOpsSpec.hs	-	fs: a copy goes on past an unreadable file and says which
-9443	test/FileOpsSpec.hs	-	fs: one failure does not stop the rest, and leaves nothing half-written
-9444	test/FileOpsSpec.hs	-	fs: a device is not copied
-9445	test/FileOpsSpec.hs	-	fs: a cancelled copy leaves nothing under the real name and no part
-9446	test/FileOpsSpec.hs	-	fs: progress reaches every byte and item
-9447	test/FileOpsSpec.hs	-	fs: copy into its own folder makes a -copy beside it
-9448	test/FileOpsSpec.hs	-	fs: a link item is copied as a link
-9449	test/FileOpsSpec.hs	-	fs: a copy keeps a 0600 file 0600 and a 0700 folder 0700
-9450	test/FileOpsSpec.hs	-	fs: the part file has the original's mode before its bytes are written
-9451	test/FileOpsSpec.hs	-	fs: a working name that would pass NAME_MAX is a short one
-9452	test/FileOpsSpec.hs	-	fs: a name of 254 bytes copies and replaces, nothing left behind
-9453	test/FileOpsSpec.hs	-	fs: a cancel during a Replace puts the original back, nothing left behind
-9454	test/FileOpsSpec.hs	-	fs: a kill during a Replace puts the original back, nothing left behind
-9455	test/FileOpsSpec.hs	-	fs: a Replace whose folder copy is incomplete keeps the old folder
-9456	test/FileOpsSpec.hs	-	safe calls: what rawWrite wrote, rawRead reads back; empty at the end
-9457	test/FileOpsSpec.hs	-	safe calls: rawCreateNew refuses a taken name and leaves the file whole
-9458	test/FileOpsSpec.hs	-	safe calls: rawCreateNew refuses a dangling link's name and creates nothing behind it
-9459	test/FileOpsSpec.hs	-	safe calls: rawOpenRead refuses a FIFO without waiting for a writer
-9460	test/FileOpsSpec.hs	-	safe calls: rawOpenRead refuses a folder
-9461	test/FileOpsSpec.hs	-	safe calls: rawOpenRead does not follow a final link
-9462	test/FileOpsSpec.hs	-	safe calls: removeFileSafe removes links, not their targets
-9463	test/FileOpsSpec.hs	-	safe calls: a missing file is a does-not-exist error
-9464	test/FileOpsSpec.hs	-	safe calls: removeDirSafe removes an empty folder and refuses a full one
-9465	test/FileOpsSpec.hs	-	safe calls: renamePathSafe renames files and folders
-9466	test/FileOpsSpec.hs	-	safe calls: a rename across file systems is recognised as one
-9467	test/FileOpsSpec.hs	-	safe calls: removeTreeSafe removes a tree and nothing its links point to
+9427	test/FileOpsSpec.hs	file_fs	fs: a folder copies recursively, links as links (never followed)
+9428	test/FileOpsSpec.hs	file_fs	fs: a copy keeps the modification time
+9429	test/FileOpsSpec.hs	file_fs	fs: no part names are left behind
+9430	test/FileOpsSpec.hs	file_fs	fs: measuring counts files once and never follows links
+9431	test/FileOpsSpec.hs	file_fs	fs: the plan finds clashes and what is in the way
+9432	test/FileOpsSpec.hs	file_fs	fs: the plan refuses a folder into itself (canonical paths)
+9433	test/FileOpsSpec.hs	file_fs	fs: Replace puts the new file in place of the old
+9434	test/FileOpsSpec.hs	file_fs	fs: Replace of a folder replaces it whole (folders are not merged)
+9435	test/FileOpsSpec.hs	file_fs	fs: a failed Replace leaves what was there
+9436	test/FileOpsSpec.hs	file_fs	fs: ... and its content intact
+9437	test/FileOpsSpec.hs	file_fs	fs: a move lands and the source is gone
+9438	test/FileOpsSpec.hs	file_fs	fs: a move onto a taken name fails instead of replacing
+9439	test/FileOpsSpec.hs	file_fs	fs: EXDEV is recognised as across filesystems
+9440	test/FileOpsSpec.hs	file_fs	fs: across filesystems a move copies, then deletes the source
+9441	test/FileOpsSpec.hs	file_fs	fs: a move across filesystems that cannot copy everything leaves the source and no copy
+9442	test/FileOpsSpec.hs	file_fs	fs: a copy goes on past an unreadable file and says which
+9443	test/FileOpsSpec.hs	file_fs	fs: one failure does not stop the rest, and leaves nothing half-written
+9444	test/FileOpsSpec.hs	file_fs	fs: a device is not copied
+9445	test/FileOpsSpec.hs	file_fs	fs: a cancelled copy leaves nothing under the real name and no part
+9446	test/FileOpsSpec.hs	file_fs	fs: progress reaches every byte and item
+9447	test/FileOpsSpec.hs	file_fs	fs: copy into its own folder makes a -copy beside it
+9448	test/FileOpsSpec.hs	file_fs	fs: a link item is copied as a link
+9449	test/FileOpsSpec.hs	file_fs	fs: a copy keeps a 0600 file 0600 and a 0700 folder 0700
+9450	test/FileOpsSpec.hs	file_fs	fs: the part file has the original's mode before its bytes are written
+9451	test/FileOpsSpec.hs	file_fs	fs: a working name that would pass NAME_MAX is a short one
+9452	test/FileOpsSpec.hs	file_fs	fs: a name of 254 bytes copies and replaces, nothing left behind
+9453	test/FileOpsSpec.hs	file_fs	fs: a cancel during a Replace puts the original back, nothing left behind
+9454	test/FileOpsSpec.hs	file_fs	fs: a kill during a Replace puts the original back, nothing left behind
+9455	test/FileOpsSpec.hs	file_fs	fs: a Replace whose folder copy is incomplete keeps the old folder
+9456	test/FileOpsSpec.hs	file_fs	safe calls: what rawWrite wrote, rawRead reads back; empty at the end
+9457	test/FileOpsSpec.hs	file_fs	safe calls: rawCreateNew refuses a taken name and leaves the file whole
+9458	test/FileOpsSpec.hs	file_fs	safe calls: rawCreateNew refuses a dangling link's name and creates nothing behind it
+9459	test/FileOpsSpec.hs	file_fs	safe calls: rawOpenRead refuses a FIFO without waiting for a writer
+9460	test/FileOpsSpec.hs	file_fs	safe calls: rawOpenRead refuses a folder
+9461	test/FileOpsSpec.hs	file_fs	safe calls: rawOpenRead does not follow a final link
+9462	test/FileOpsSpec.hs	file_fs	safe calls: removeFileSafe removes links, not their targets
+9463	test/FileOpsSpec.hs	file_fs	safe calls: a missing file is a does-not-exist error
+9464	test/FileOpsSpec.hs	file_fs	safe calls: removeDirSafe removes an empty folder and refuses a full one
+9465	test/FileOpsSpec.hs	file_fs	safe calls: renamePathSafe renames files and folders
+9466	test/FileOpsSpec.hs	file_fs	safe calls: a rename across file systems is recognised as one
+9467	test/FileOpsSpec.hs	file_fs	safe calls: removeTreeSafe removes a tree and nothing its links point to
 9468	test/DirNavSpec.hs	dir_nav	dirnav: the field starts at the folder, home as ~, with a separator
 9469	test/DirNavSpec.hs	dir_nav	dirnav: ~ and ~/ expand to home
 9470	test/DirNavSpec.hs	dir_nav	dirnav: absolute paths are themselves, relative ones under the folder

@@ -268,7 +268,10 @@ fn copies(t: &mut Checks) {
 }
 #[path = "file_run.rs"]
 mod jobs;
+#[path = "file_fs.rs"]
+mod paths;
 pub(crate) fn run(t: &mut Checks) {
+    paths::run(t);
     jobs::run(t);
     plans(t, &fixture());
     copies(t);

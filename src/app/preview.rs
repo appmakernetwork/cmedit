@@ -17,7 +17,7 @@ use crate::{
     icons::Icon,
     jobs::{Cancellation, Worker},
     picture::{self, Point, font::Font, paint::Canvas},
-    platform::{fonts::resolve, preview_file},
+    platform::{fonts::resolve, open_regular},
     syntax::{self, Lang},
     vector::{self, Rect, Scene},
 };
@@ -376,7 +376,7 @@ impl Options<'_> {
             return self.directory(path, icon);
         }
         let ext = extension(path);
-        let mut input = preview_file(path).map_err(|e| match e.kind() {
+        let mut input = open_regular(path).map_err(|e| match e.kind() {
             std::io::ErrorKind::NotFound => "the file is no longer there",
             std::io::ErrorKind::PermissionDenied => "permission denied",
             _ => "Not a readable regular file",
@@ -646,8 +646,8 @@ mod tests {
         {
             let link = temp.join("linked.txt");
             std::os::unix::fs::symlink(&doc, &link).unwrap();
-            assert!(preview_file(&link).is_err());
-            assert!(preview_file(Path::new("/dev/null")).is_err());
+            assert!(open_regular(&link).is_err());
+            assert!(open_regular(Path::new("/dev/null")).is_err());
         }
         fs::remove_dir_all(temp).unwrap();
     }

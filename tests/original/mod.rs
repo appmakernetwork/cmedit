@@ -46,12 +46,14 @@ pub(crate) struct Scratch(pub(crate) std::path::PathBuf);
 
 impl Scratch {
     pub(crate) fn new() -> Self {
+        Self::under(&std::env::temp_dir())
+    }
+    pub(crate) fn under(parent: &std::path::Path) -> Self {
         let stamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let path =
-            std::env::temp_dir().join(format!("cmedit-original-{}-{stamp}", std::process::id()));
+        let path = parent.join(format!("cmedit-original-{}-{stamp}", std::process::id()));
         std::fs::create_dir(&path).unwrap();
         Self(path)
     }
@@ -156,9 +158,9 @@ impl Checks {
             // sockets, shell integration and /proc checks run on that host.
             let platform_skip = crate::vector::font::original_fonts::absent(id)
                 || (!cfg!(unix)
-                    && matches!(id, 8785..=8788 | 8879 | 8895 | 9129..=9131 | 9272..=9273 | 9282..=9284))
+                    && matches!(id, 8785..=8788 | 8879 | 8895 | 9129..=9131 | 9272..=9273 | 9282..=9284 | 9427..=9430 | 9442..=9444 | 9448..=9450 | 9455 | 9458..=9459 | 9461..=9462 | 9467))
                 || !cfg!(target_os = "linux")
-                    && matches!(id,5462..=5469|6622|6673|6769|6771|6778|6781|6783..=6830|7601..=7602|7677..=7699|7777..=7778|7811..=7812|7814..=7815|7844..=7845|7865..=7882|7910..=7913|7921..=7942|7945..=7960|9203..=9206|9220|9285..=9294);
+                    && matches!(id,5462..=5469|6622|6673|6769|6771|6778|6781|6783..=6830|7601..=7602|7677..=7699|7777..=7778|7811..=7812|7814..=7815|7844..=7845|7865..=7882|7910..=7913|7921..=7942|7945..=7960|9203..=9206|9220|9285..=9294|9439..=9441|9466);
             let module = if platform_skip {
                 old
             } else {
