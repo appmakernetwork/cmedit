@@ -8625,169 +8625,169 @@ id	source	rust	assertion
 8624	test/IconsSpec.hs	icons	icons: classify trailing slash dir
 8625	test/IconsSpec.hs	icons	icons: cell glyphs are one cell
 8626	test/IconsSpec.hs	icons	icons: folder glyph differs from files
-8627	test/ThumbSpec.hs	-	thumb fit: landscape fills the width
-8628	test/ThumbSpec.hs	-	thumb fit: portrait fills the height
-8629	test/ThumbSpec.hs	-	thumb fit: never larger than the source
-8630	test/ThumbSpec.hs	-	thumb fit: a sliver is at least one pixel
-8631	test/ThumbSpec.hs	-	thumb fit: a zero box is one pixel
-8632	test/ThumbSpec.hs	-	thumb fit: the box side is clamped
-8633	test/ThumbSpec.hs	-	thumbnailable: picture extensions, any case
-8634	test/ThumbSpec.hs	-	thumbnailable: not text or documents
-8635	test/ThumbSpec.hs	-	thumb jpeg: fits the box, aspect kept
-8636	test/ThumbSpec.hs	-	thumb jpeg: source size and format
-8637	test/ThumbSpec.hs	-	thumb jpeg: the 1/8 decode is close to full decode then scale
-8638	test/ThumbSpec.hs	-	thumb jpeg: a coarser box than 1/2 allows still fits, close to the reference
-8639	test/ThumbSpec.hs	-	thumb jpeg: a picture smaller than the box keeps its size
-8640	test/ThumbSpec.hs	-	thumb jpeg: EXIF orientation 6 is turned (portrait, source size upright)
-8641	test/ThumbSpec.hs	-	thumb jpeg: EXIF orientation 6, red on top, blue below
-8642	test/ThumbSpec.hs	-	thumb jpeg: progressive 4:2:0 at 1/1 equals decodeJPEGScaled
-8643	test/ThumbSpec.hs	-	thumb jpeg: progressive 4:2:0 at 1/2 equals decodeJPEGScaled
-8644	test/ThumbSpec.hs	-	thumb jpeg: progressive 4:2:0 at 1/4 equals decodeJPEGScaled
-8645	test/ThumbSpec.hs	-	thumb jpeg: progressive 4:2:0 at 1/8 equals decodeJPEGScaled
-8646	test/ThumbSpec.hs	-	thumb jpeg: progressive 4:4:4 at 1/1 equals decodeJPEGScaled
-8647	test/ThumbSpec.hs	-	thumb jpeg: progressive 4:4:4 at 1/2 equals decodeJPEGScaled
-8648	test/ThumbSpec.hs	-	thumb jpeg: progressive 4:4:4 at 1/4 equals decodeJPEGScaled
-8649	test/ThumbSpec.hs	-	thumb jpeg: progressive 4:4:4 at 1/8 equals decodeJPEGScaled
-8650	test/ThumbSpec.hs	-	thumb jpeg: progressive thumbnail is close to the reference
-8651	test/ThumbSpec.hs	-	thumb exif: the embedded picture is found
-8652	test/ThumbSpec.hs	-	thumb exif: used for a box it covers (green, main picture's size as source)
-8653	test/ThumbSpec.hs	-	thumb exif: used enlarged by up to 1.25
-8654	test/ThumbSpec.hs	-	thumb exif: a larger box decodes the main picture
-8655	test/ThumbSpec.hs	-	thumb exif: a thumbnail of the wrong shape is not used
-8656	test/ThumbSpec.hs	-	thumb exif: letterbox bars are cropped
-8657	test/ThumbSpec.hs	-	thumb exif: bars of the wrong size are not trusted
-8658	test/ThumbSpec.hs	-	thumb exif: turned by the main picture's orientation
-8659	test/ThumbSpec.hs	-	thumb exif hostile, offset past the segment: main picture instead
-8660	test/ThumbSpec.hs	-	thumb exif hostile, length past the segment: main picture instead
-8661	test/ThumbSpec.hs	-	thumb exif hostile, IFD1 offset past the end: main picture instead
-8662	test/ThumbSpec.hs	-	thumb exif hostile, IFD1 pointing into IFD0: main picture instead
-8663	test/ThumbSpec.hs	-	thumb exif hostile, an IFD claiming 65535 entries: main picture instead
-8664	test/ThumbSpec.hs	-	thumb exif hostile, offset into the header: main picture instead
-8665	test/ThumbSpec.hs	-	thumb exif hostile, compression not JPEG: main picture instead
-8666	test/ThumbSpec.hs	-	thumb exif hostile, offset given twice: main picture instead
-8667	test/ThumbSpec.hs	-	thumb exif hostile, bad byte order: main picture instead
-8668	test/ThumbSpec.hs	-	thumb exif hostile, not TIFF: main picture instead
-8669	test/ThumbSpec.hs	-	thumb exif hostile: an embedded picture that is not a JPEG
-8670	test/ThumbSpec.hs	-	thumb exif hostile: an embedded picture declaring 20000x20000 is skipped at once
-8671	test/ThumbSpec.hs	-	thumb exif hostile: a truncated embedded picture settles
-8672	test/ThumbSpec.hs	-	thumb bands 4:2:0: split
-8673	test/ThumbSpec.hs	-	thumb bands 4:2:0, orientation 1: the whole 1/8 decode, byte for byte
-8674	test/ThumbSpec.hs	-	thumb bands 4:2:0, orientation 2: the whole 1/8 decode, byte for byte
-8675	test/ThumbSpec.hs	-	thumb bands 4:2:0, orientation 3: the whole 1/8 decode, byte for byte
-8676	test/ThumbSpec.hs	-	thumb bands 4:2:0, orientation 4: the whole 1/8 decode, byte for byte
-8677	test/ThumbSpec.hs	-	thumb bands 4:2:0, orientation 5: the whole 1/8 decode, byte for byte
-8678	test/ThumbSpec.hs	-	thumb bands 4:2:0, orientation 6: the whole 1/8 decode, byte for byte
-8679	test/ThumbSpec.hs	-	thumb bands 4:2:0, orientation 7: the whole 1/8 decode, byte for byte
-8680	test/ThumbSpec.hs	-	thumb bands 4:2:0, orientation 8: the whole 1/8 decode, byte for byte
-8681	test/ThumbSpec.hs	-	thumb bands 4:4:4, two rows an interval: split
-8682	test/ThumbSpec.hs	-	thumb bands 4:4:4, two rows an interval, orientation 1: the whole 1/8 decode, byte for byte
-8683	test/ThumbSpec.hs	-	thumb bands 4:4:4, two rows an interval, orientation 6: the whole 1/8 decode, byte for byte
-8684	test/ThumbSpec.hs	-	thumb bands 4:4:4, two rows an interval, orientation 8: the whole 1/8 decode, byte for byte
-8685	test/ThumbSpec.hs	-	thumb bands grey: split
-8686	test/ThumbSpec.hs	-	thumb bands grey, orientation 1: the whole 1/8 decode, byte for byte
-8687	test/ThumbSpec.hs	-	thumb bands grey, orientation 6: the whole 1/8 decode, byte for byte
-8688	test/ThumbSpec.hs	-	thumb bands grey, orientation 8: the whole 1/8 decode, byte for byte
-8689	test/ThumbSpec.hs	-	thumb bands three-block intervals: split
-8690	test/ThumbSpec.hs	-	thumb bands three-block intervals, orientation 1: the whole 1/8 decode, byte for byte
-8691	test/ThumbSpec.hs	-	thumb bands three-block intervals, orientation 6: the whole 1/8 decode, byte for byte
-8692	test/ThumbSpec.hs	-	thumb bands three-block intervals, orientation 8: the whole 1/8 decode, byte for byte
-8693	test/ThumbSpec.hs	-	thumb bands: no restart markers, not split
-8694	test/ThumbSpec.hs	-	thumb bands: progressive, not split
-8695	test/ThumbSpec.hs	-	thumb bands: small pictures are not split by default
-8696	test/ThumbSpec.hs	-	thumb bands: cut and flipped files settle without an exception
-8697	test/ThumbSpec.hs	-	thumb bands: killed after 0 us, forced again: the whole decode
-8698	test/ThumbSpec.hs	-	thumb bands: killed after 100 us, forced again: the whole decode
-8699	test/ThumbSpec.hs	-	thumb bands: killed after 300 us, forced again: the whole decode
-8700	test/ThumbSpec.hs	-	thumb bands: killed after 1000 us, forced again: the whole decode
-8701	test/ThumbSpec.hs	-	thumb bands: killed after 3000 us, forced again: the whole decode
-8702	test/ThumbSpec.hs	-	thumb bands: no thread outlives a killed decode
-8703	test/ThumbSpec.hs	-	thumb png: fits, aspect kept, close to the reference
-8704	test/ThumbSpec.hs	-	thumb png: interlaced, first pass only: fits, source size
-8705	test/ThumbSpec.hs	-	thumb png: interlaced first pass is the picture's every eighth pixel
-8706	test/ThumbSpec.hs	-	thumb png: interlaced, a box past the first pass decodes it all
-8707	test/ThumbSpec.hs	-	thumb BMP 24-bit bottom-up: fits, aspect kept, format
-8708	test/ThumbSpec.hs	-	thumb BMP 24-bit bottom-up: sampled close to the reference
-8709	test/ThumbSpec.hs	-	thumb BMP 24-bit top-down: fits, aspect kept, format
-8710	test/ThumbSpec.hs	-	thumb BMP 24-bit top-down: sampled close to the reference
-8711	test/ThumbSpec.hs	-	thumb BMP 8-bit palette: fits, aspect kept, format
-8712	test/ThumbSpec.hs	-	thumb BMP 8-bit palette: sampled close to the reference
-8713	test/ThumbSpec.hs	-	thumb BMP 1-bit: fits, aspect kept, format
-8714	test/ThumbSpec.hs	-	thumb BMP 1-bit: sampled close to the reference
-8715	test/ThumbSpec.hs	-	thumb PPM P6: fits, aspect kept, format
-8716	test/ThumbSpec.hs	-	thumb PPM P6: sampled close to the reference
-8717	test/ThumbSpec.hs	-	thumb PPM P6 16-bit: fits, aspect kept, format
-8718	test/ThumbSpec.hs	-	thumb PPM P6 16-bit: sampled close to the reference
-8719	test/ThumbSpec.hs	-	thumb PGM P5 maxval 100: fits, aspect kept, format
-8720	test/ThumbSpec.hs	-	thumb PGM P5 maxval 100: sampled close to the reference
-8721	test/ThumbSpec.hs	-	thumb PBM P4: fits, aspect kept, format
-8722	test/ThumbSpec.hs	-	thumb PBM P4: sampled close to the reference
-8723	test/ThumbSpec.hs	-	thumb PPM P3 (ASCII, decoded): fits, aspect kept, format
-8724	test/ThumbSpec.hs	-	thumb PPM P3 (ASCII, decoded): sampled close to the reference
-8725	test/ThumbSpec.hs	-	thumb BMP: smaller than the box, exactly the decoded pixels
-8726	test/ThumbSpec.hs	-	thumb BMP: truncated pixel data is refused
-8727	test/ThumbSpec.hs	-	thumb PNM: truncated raster is refused
-8728	test/ThumbSpec.hs	-	thumb GIF: fits, aspect kept, close to the reference
-8729	test/ThumbSpec.hs	-	thumb WebP: fits, aspect kept, close to the reference
-8730	test/ThumbSpec.hs	-	thumb JPEG XL: fits, aspect kept, close to the reference
-8731	test/ThumbSpec.hs	-	thumb svg: fills the box, aspect kept, its own size as source
-8732	test/ThumbSpec.hs	-	thumb svg: red on the left, blue on the right
-8733	test/ThumbSpec.hs	-	thumb svg: a small box is filled too (vector)
-8734	test/ThumbSpec.hs	-	thumb svg: recognised by content without the extension
-8735	test/ThumbSpec.hs	-	thumb svgz: inflated and drawn like the plain file
-8736	test/ThumbSpec.hs	-	thumb: text is not a picture
-8737	test/ThumbSpec.hs	-	thumb hostile jpeg: every truncation and bit flip settles without an exception
-8738	test/ThumbSpec.hs	-	thumb hostile jpeg: the first bytes alone are a Left
-8739	test/ThumbSpec.hs	-	thumb hostile progressive jpeg: every truncation and bit flip settles without an exception
-8740	test/ThumbSpec.hs	-	thumb hostile progressive jpeg: the first bytes alone are a Left
-8741	test/ThumbSpec.hs	-	thumb hostile png: every truncation and bit flip settles without an exception
-8742	test/ThumbSpec.hs	-	thumb hostile png: the first bytes alone are a Left
-8743	test/ThumbSpec.hs	-	thumb hostile interlaced png: every truncation and bit flip settles without an exception
-8744	test/ThumbSpec.hs	-	thumb hostile interlaced png: the first bytes alone are a Left
-8745	test/ThumbSpec.hs	-	thumb hostile gif: every truncation and bit flip settles without an exception
-8746	test/ThumbSpec.hs	-	thumb hostile gif: the first bytes alone are a Left
-8747	test/ThumbSpec.hs	-	thumb hostile webp: every truncation and bit flip settles without an exception
-8748	test/ThumbSpec.hs	-	thumb hostile webp: the first bytes alone are a Left
-8749	test/ThumbSpec.hs	-	thumb hostile jxl: every truncation and bit flip settles without an exception
-8750	test/ThumbSpec.hs	-	thumb hostile jxl: the first bytes alone are a Left
-8751	test/ThumbSpec.hs	-	thumb hostile bmp: every truncation and bit flip settles without an exception
-8752	test/ThumbSpec.hs	-	thumb hostile bmp: the first bytes alone are a Left
-8753	test/ThumbSpec.hs	-	thumb hostile bmp 8: every truncation and bit flip settles without an exception
-8754	test/ThumbSpec.hs	-	thumb hostile bmp 8: the first bytes alone are a Left
-8755	test/ThumbSpec.hs	-	thumb hostile ppm: every truncation and bit flip settles without an exception
-8756	test/ThumbSpec.hs	-	thumb hostile ppm: the first bytes alone are a Left
-8757	test/ThumbSpec.hs	-	thumb hostile pbm: every truncation and bit flip settles without an exception
-8758	test/ThumbSpec.hs	-	thumb hostile pbm: the first bytes alone are a Left
-8759	test/ThumbSpec.hs	-	thumb hostile svg: every truncation and bit flip settles without an exception
-8760	test/ThumbSpec.hs	-	thumb hostile svg: the first bytes alone are a Left
-8761	test/ThumbSpec.hs	-	thumb hostile svgz: every truncation and bit flip settles without an exception
-8762	test/ThumbSpec.hs	-	thumb hostile svgz: the first bytes alone are a Left
-8763	test/ThumbSpec.hs	-	thumb hostile: garbage is a Left
-8764	test/ThumbSpec.hs	-	thumb hostile: a BMP declaring 100000x100000 is a Left
-8765	test/ThumbSpec.hs	-	thumb hostile: a PNM declaring 100000x100000 is a Left
-8766	test/ThumbSpec.hs	-	thumb file a.jpg: the same thumbnail as from the bytes
-8767	test/ThumbSpec.hs	-	thumb file p.jpg: the same thumbnail as from the bytes
-8768	test/ThumbSpec.hs	-	thumb file a.png: the same thumbnail as from the bytes
-8769	test/ThumbSpec.hs	-	thumb file i.png: the same thumbnail as from the bytes
-8770	test/ThumbSpec.hs	-	thumb file a.bmp: the same thumbnail as from the bytes
-8771	test/ThumbSpec.hs	-	thumb file a.ppm: the same thumbnail as from the bytes
-8772	test/ThumbSpec.hs	-	thumb file a.pgm: the same thumbnail as from the bytes
-8773	test/ThumbSpec.hs	-	thumb file a.pbm: the same thumbnail as from the bytes
-8774	test/ThumbSpec.hs	-	thumb file a.gif: the same thumbnail as from the bytes
-8775	test/ThumbSpec.hs	-	thumb file a.webp: the same thumbnail as from the bytes
-8776	test/ThumbSpec.hs	-	thumb file a.jxl: the same thumbnail as from the bytes
-8777	test/ThumbSpec.hs	-	thumb file a.svg: the same thumbnail as from the bytes
-8778	test/ThumbSpec.hs	-	thumb file a.svgz: the same thumbnail as from the bytes
-8779	test/ThumbSpec.hs	-	thumb file camera.jpg: the EXIF thumbnail, from the headers alone
-8780	test/ThumbSpec.hs	-	thumb file late.jpg: the EXIF thumbnail, from the headers alone
-8781	test/ThumbSpec.hs	-	thumb file: a truncated BMP is a Left
-8782	test/ThumbSpec.hs	-	thumb file: a truncated PNG settles
-8783	test/ThumbSpec.hs	-	thumb file: a directory is a Left
-8784	test/ThumbSpec.hs	-	thumb file: a missing file is a Left
-8785	test/ThumbSpec.hs	-	thumb file: a symbolic link to a picture is followed
-8786	test/ThumbSpec.hs	-	thumb file: a symbolic link to a directory is a Left
-8787	test/ThumbSpec.hs	-	thumb file: a FIFO is a Left, without blocking
-8788	test/ThumbSpec.hs	-	thumb file: a device is a Left, without reading it
-8789	test/ThumbSpec.hs	-	thumb file: a misnamed text file is a Left
+8627	test/ThumbSpec.hs	thumb	thumb fit: landscape fills the width
+8628	test/ThumbSpec.hs	thumb	thumb fit: portrait fills the height
+8629	test/ThumbSpec.hs	thumb	thumb fit: never larger than the source
+8630	test/ThumbSpec.hs	thumb	thumb fit: a sliver is at least one pixel
+8631	test/ThumbSpec.hs	thumb	thumb fit: a zero box is one pixel
+8632	test/ThumbSpec.hs	thumb	thumb fit: the box side is clamped
+8633	test/ThumbSpec.hs	thumb	thumbnailable: picture extensions, any case
+8634	test/ThumbSpec.hs	thumb	thumbnailable: not text or documents
+8635	test/ThumbSpec.hs	thumb	thumb jpeg: fits the box, aspect kept
+8636	test/ThumbSpec.hs	thumb	thumb jpeg: source size and format
+8637	test/ThumbSpec.hs	thumb	thumb jpeg: the 1/8 decode is close to full decode then scale
+8638	test/ThumbSpec.hs	thumb	thumb jpeg: a coarser box than 1/2 allows still fits, close to the reference
+8639	test/ThumbSpec.hs	thumb	thumb jpeg: a picture smaller than the box keeps its size
+8640	test/ThumbSpec.hs	thumb	thumb jpeg: EXIF orientation 6 is turned (portrait, source size upright)
+8641	test/ThumbSpec.hs	thumb	thumb jpeg: EXIF orientation 6, red on top, blue below
+8642	test/ThumbSpec.hs	thumb	thumb jpeg: progressive 4:2:0 at 1/1 equals decodeJPEGScaled
+8643	test/ThumbSpec.hs	thumb	thumb jpeg: progressive 4:2:0 at 1/2 equals decodeJPEGScaled
+8644	test/ThumbSpec.hs	thumb	thumb jpeg: progressive 4:2:0 at 1/4 equals decodeJPEGScaled
+8645	test/ThumbSpec.hs	thumb	thumb jpeg: progressive 4:2:0 at 1/8 equals decodeJPEGScaled
+8646	test/ThumbSpec.hs	thumb	thumb jpeg: progressive 4:4:4 at 1/1 equals decodeJPEGScaled
+8647	test/ThumbSpec.hs	thumb	thumb jpeg: progressive 4:4:4 at 1/2 equals decodeJPEGScaled
+8648	test/ThumbSpec.hs	thumb	thumb jpeg: progressive 4:4:4 at 1/4 equals decodeJPEGScaled
+8649	test/ThumbSpec.hs	thumb	thumb jpeg: progressive 4:4:4 at 1/8 equals decodeJPEGScaled
+8650	test/ThumbSpec.hs	thumb	thumb jpeg: progressive thumbnail is close to the reference
+8651	test/ThumbSpec.hs	thumb	thumb exif: the embedded picture is found
+8652	test/ThumbSpec.hs	thumb	thumb exif: used for a box it covers (green, main picture's size as source)
+8653	test/ThumbSpec.hs	thumb	thumb exif: used enlarged by up to 1.25
+8654	test/ThumbSpec.hs	thumb	thumb exif: a larger box decodes the main picture
+8655	test/ThumbSpec.hs	thumb	thumb exif: a thumbnail of the wrong shape is not used
+8656	test/ThumbSpec.hs	thumb	thumb exif: letterbox bars are cropped
+8657	test/ThumbSpec.hs	thumb	thumb exif: bars of the wrong size are not trusted
+8658	test/ThumbSpec.hs	thumb	thumb exif: turned by the main picture's orientation
+8659	test/ThumbSpec.hs	thumb	thumb exif hostile, offset past the segment: main picture instead
+8660	test/ThumbSpec.hs	thumb	thumb exif hostile, length past the segment: main picture instead
+8661	test/ThumbSpec.hs	thumb	thumb exif hostile, IFD1 offset past the end: main picture instead
+8662	test/ThumbSpec.hs	thumb	thumb exif hostile, IFD1 pointing into IFD0: main picture instead
+8663	test/ThumbSpec.hs	thumb	thumb exif hostile, an IFD claiming 65535 entries: main picture instead
+8664	test/ThumbSpec.hs	thumb	thumb exif hostile, offset into the header: main picture instead
+8665	test/ThumbSpec.hs	thumb	thumb exif hostile, compression not JPEG: main picture instead
+8666	test/ThumbSpec.hs	thumb	thumb exif hostile, offset given twice: main picture instead
+8667	test/ThumbSpec.hs	thumb	thumb exif hostile, bad byte order: main picture instead
+8668	test/ThumbSpec.hs	thumb	thumb exif hostile, not TIFF: main picture instead
+8669	test/ThumbSpec.hs	thumb	thumb exif hostile: an embedded picture that is not a JPEG
+8670	test/ThumbSpec.hs	thumb	thumb exif hostile: an embedded picture declaring 20000x20000 is skipped at once
+8671	test/ThumbSpec.hs	thumb	thumb exif hostile: a truncated embedded picture settles
+8672	test/ThumbSpec.hs	thumb	thumb bands 4:2:0: split
+8673	test/ThumbSpec.hs	thumb	thumb bands 4:2:0, orientation 1: the whole 1/8 decode, byte for byte
+8674	test/ThumbSpec.hs	thumb	thumb bands 4:2:0, orientation 2: the whole 1/8 decode, byte for byte
+8675	test/ThumbSpec.hs	thumb	thumb bands 4:2:0, orientation 3: the whole 1/8 decode, byte for byte
+8676	test/ThumbSpec.hs	thumb	thumb bands 4:2:0, orientation 4: the whole 1/8 decode, byte for byte
+8677	test/ThumbSpec.hs	thumb	thumb bands 4:2:0, orientation 5: the whole 1/8 decode, byte for byte
+8678	test/ThumbSpec.hs	thumb	thumb bands 4:2:0, orientation 6: the whole 1/8 decode, byte for byte
+8679	test/ThumbSpec.hs	thumb	thumb bands 4:2:0, orientation 7: the whole 1/8 decode, byte for byte
+8680	test/ThumbSpec.hs	thumb	thumb bands 4:2:0, orientation 8: the whole 1/8 decode, byte for byte
+8681	test/ThumbSpec.hs	thumb	thumb bands 4:4:4, two rows an interval: split
+8682	test/ThumbSpec.hs	thumb	thumb bands 4:4:4, two rows an interval, orientation 1: the whole 1/8 decode, byte for byte
+8683	test/ThumbSpec.hs	thumb	thumb bands 4:4:4, two rows an interval, orientation 6: the whole 1/8 decode, byte for byte
+8684	test/ThumbSpec.hs	thumb	thumb bands 4:4:4, two rows an interval, orientation 8: the whole 1/8 decode, byte for byte
+8685	test/ThumbSpec.hs	thumb	thumb bands grey: split
+8686	test/ThumbSpec.hs	thumb	thumb bands grey, orientation 1: the whole 1/8 decode, byte for byte
+8687	test/ThumbSpec.hs	thumb	thumb bands grey, orientation 6: the whole 1/8 decode, byte for byte
+8688	test/ThumbSpec.hs	thumb	thumb bands grey, orientation 8: the whole 1/8 decode, byte for byte
+8689	test/ThumbSpec.hs	thumb	thumb bands three-block intervals: split
+8690	test/ThumbSpec.hs	thumb	thumb bands three-block intervals, orientation 1: the whole 1/8 decode, byte for byte
+8691	test/ThumbSpec.hs	thumb	thumb bands three-block intervals, orientation 6: the whole 1/8 decode, byte for byte
+8692	test/ThumbSpec.hs	thumb	thumb bands three-block intervals, orientation 8: the whole 1/8 decode, byte for byte
+8693	test/ThumbSpec.hs	thumb	thumb bands: no restart markers, not split
+8694	test/ThumbSpec.hs	thumb	thumb bands: progressive, not split
+8695	test/ThumbSpec.hs	thumb	thumb bands: small pictures are not split by default
+8696	test/ThumbSpec.hs	thumb	thumb bands: cut and flipped files settle without an exception
+8697	test/ThumbSpec.hs	thumb	thumb bands: killed after 0 us, forced again: the whole decode
+8698	test/ThumbSpec.hs	thumb	thumb bands: killed after 100 us, forced again: the whole decode
+8699	test/ThumbSpec.hs	thumb	thumb bands: killed after 300 us, forced again: the whole decode
+8700	test/ThumbSpec.hs	thumb	thumb bands: killed after 1000 us, forced again: the whole decode
+8701	test/ThumbSpec.hs	thumb	thumb bands: killed after 3000 us, forced again: the whole decode
+8702	test/ThumbSpec.hs	thumb	thumb bands: no thread outlives a killed decode
+8703	test/ThumbSpec.hs	thumb	thumb png: fits, aspect kept, close to the reference
+8704	test/ThumbSpec.hs	thumb	thumb png: interlaced, first pass only: fits, source size
+8705	test/ThumbSpec.hs	thumb	thumb png: interlaced first pass is the picture's every eighth pixel
+8706	test/ThumbSpec.hs	thumb	thumb png: interlaced, a box past the first pass decodes it all
+8707	test/ThumbSpec.hs	thumb	thumb BMP 24-bit bottom-up: fits, aspect kept, format
+8708	test/ThumbSpec.hs	thumb	thumb BMP 24-bit bottom-up: sampled close to the reference
+8709	test/ThumbSpec.hs	thumb	thumb BMP 24-bit top-down: fits, aspect kept, format
+8710	test/ThumbSpec.hs	thumb	thumb BMP 24-bit top-down: sampled close to the reference
+8711	test/ThumbSpec.hs	thumb	thumb BMP 8-bit palette: fits, aspect kept, format
+8712	test/ThumbSpec.hs	thumb	thumb BMP 8-bit palette: sampled close to the reference
+8713	test/ThumbSpec.hs	thumb	thumb BMP 1-bit: fits, aspect kept, format
+8714	test/ThumbSpec.hs	thumb	thumb BMP 1-bit: sampled close to the reference
+8715	test/ThumbSpec.hs	thumb	thumb PPM P6: fits, aspect kept, format
+8716	test/ThumbSpec.hs	thumb	thumb PPM P6: sampled close to the reference
+8717	test/ThumbSpec.hs	thumb	thumb PPM P6 16-bit: fits, aspect kept, format
+8718	test/ThumbSpec.hs	thumb	thumb PPM P6 16-bit: sampled close to the reference
+8719	test/ThumbSpec.hs	thumb	thumb PGM P5 maxval 100: fits, aspect kept, format
+8720	test/ThumbSpec.hs	thumb	thumb PGM P5 maxval 100: sampled close to the reference
+8721	test/ThumbSpec.hs	thumb	thumb PBM P4: fits, aspect kept, format
+8722	test/ThumbSpec.hs	thumb	thumb PBM P4: sampled close to the reference
+8723	test/ThumbSpec.hs	thumb	thumb PPM P3 (ASCII, decoded): fits, aspect kept, format
+8724	test/ThumbSpec.hs	thumb	thumb PPM P3 (ASCII, decoded): sampled close to the reference
+8725	test/ThumbSpec.hs	thumb	thumb BMP: smaller than the box, exactly the decoded pixels
+8726	test/ThumbSpec.hs	thumb	thumb BMP: truncated pixel data is refused
+8727	test/ThumbSpec.hs	thumb	thumb PNM: truncated raster is refused
+8728	test/ThumbSpec.hs	thumb	thumb GIF: fits, aspect kept, close to the reference
+8729	test/ThumbSpec.hs	thumb	thumb WebP: fits, aspect kept, close to the reference
+8730	test/ThumbSpec.hs	thumb	thumb JPEG XL: fits, aspect kept, close to the reference
+8731	test/ThumbSpec.hs	thumb	thumb svg: fills the box, aspect kept, its own size as source
+8732	test/ThumbSpec.hs	thumb	thumb svg: red on the left, blue on the right
+8733	test/ThumbSpec.hs	thumb	thumb svg: a small box is filled too (vector)
+8734	test/ThumbSpec.hs	thumb	thumb svg: recognised by content without the extension
+8735	test/ThumbSpec.hs	thumb	thumb svgz: inflated and drawn like the plain file
+8736	test/ThumbSpec.hs	thumb	thumb: text is not a picture
+8737	test/ThumbSpec.hs	thumb	thumb hostile jpeg: every truncation and bit flip settles without an exception
+8738	test/ThumbSpec.hs	thumb	thumb hostile jpeg: the first bytes alone are a Left
+8739	test/ThumbSpec.hs	thumb	thumb hostile progressive jpeg: every truncation and bit flip settles without an exception
+8740	test/ThumbSpec.hs	thumb	thumb hostile progressive jpeg: the first bytes alone are a Left
+8741	test/ThumbSpec.hs	thumb	thumb hostile png: every truncation and bit flip settles without an exception
+8742	test/ThumbSpec.hs	thumb	thumb hostile png: the first bytes alone are a Left
+8743	test/ThumbSpec.hs	thumb	thumb hostile interlaced png: every truncation and bit flip settles without an exception
+8744	test/ThumbSpec.hs	thumb	thumb hostile interlaced png: the first bytes alone are a Left
+8745	test/ThumbSpec.hs	thumb	thumb hostile gif: every truncation and bit flip settles without an exception
+8746	test/ThumbSpec.hs	thumb	thumb hostile gif: the first bytes alone are a Left
+8747	test/ThumbSpec.hs	thumb	thumb hostile webp: every truncation and bit flip settles without an exception
+8748	test/ThumbSpec.hs	thumb	thumb hostile webp: the first bytes alone are a Left
+8749	test/ThumbSpec.hs	thumb	thumb hostile jxl: every truncation and bit flip settles without an exception
+8750	test/ThumbSpec.hs	thumb	thumb hostile jxl: the first bytes alone are a Left
+8751	test/ThumbSpec.hs	thumb	thumb hostile bmp: every truncation and bit flip settles without an exception
+8752	test/ThumbSpec.hs	thumb	thumb hostile bmp: the first bytes alone are a Left
+8753	test/ThumbSpec.hs	thumb	thumb hostile bmp 8: every truncation and bit flip settles without an exception
+8754	test/ThumbSpec.hs	thumb	thumb hostile bmp 8: the first bytes alone are a Left
+8755	test/ThumbSpec.hs	thumb	thumb hostile ppm: every truncation and bit flip settles without an exception
+8756	test/ThumbSpec.hs	thumb	thumb hostile ppm: the first bytes alone are a Left
+8757	test/ThumbSpec.hs	thumb	thumb hostile pbm: every truncation and bit flip settles without an exception
+8758	test/ThumbSpec.hs	thumb	thumb hostile pbm: the first bytes alone are a Left
+8759	test/ThumbSpec.hs	thumb	thumb hostile svg: every truncation and bit flip settles without an exception
+8760	test/ThumbSpec.hs	thumb	thumb hostile svg: the first bytes alone are a Left
+8761	test/ThumbSpec.hs	thumb	thumb hostile svgz: every truncation and bit flip settles without an exception
+8762	test/ThumbSpec.hs	thumb	thumb hostile svgz: the first bytes alone are a Left
+8763	test/ThumbSpec.hs	thumb	thumb hostile: garbage is a Left
+8764	test/ThumbSpec.hs	thumb	thumb hostile: a BMP declaring 100000x100000 is a Left
+8765	test/ThumbSpec.hs	thumb	thumb hostile: a PNM declaring 100000x100000 is a Left
+8766	test/ThumbSpec.hs	thumb	thumb file a.jpg: the same thumbnail as from the bytes
+8767	test/ThumbSpec.hs	thumb	thumb file p.jpg: the same thumbnail as from the bytes
+8768	test/ThumbSpec.hs	thumb	thumb file a.png: the same thumbnail as from the bytes
+8769	test/ThumbSpec.hs	thumb	thumb file i.png: the same thumbnail as from the bytes
+8770	test/ThumbSpec.hs	thumb	thumb file a.bmp: the same thumbnail as from the bytes
+8771	test/ThumbSpec.hs	thumb	thumb file a.ppm: the same thumbnail as from the bytes
+8772	test/ThumbSpec.hs	thumb	thumb file a.pgm: the same thumbnail as from the bytes
+8773	test/ThumbSpec.hs	thumb	thumb file a.pbm: the same thumbnail as from the bytes
+8774	test/ThumbSpec.hs	thumb	thumb file a.gif: the same thumbnail as from the bytes
+8775	test/ThumbSpec.hs	thumb	thumb file a.webp: the same thumbnail as from the bytes
+8776	test/ThumbSpec.hs	thumb	thumb file a.jxl: the same thumbnail as from the bytes
+8777	test/ThumbSpec.hs	thumb	thumb file a.svg: the same thumbnail as from the bytes
+8778	test/ThumbSpec.hs	thumb	thumb file a.svgz: the same thumbnail as from the bytes
+8779	test/ThumbSpec.hs	thumb	thumb file camera.jpg: the EXIF thumbnail, from the headers alone
+8780	test/ThumbSpec.hs	thumb	thumb file late.jpg: the EXIF thumbnail, from the headers alone
+8781	test/ThumbSpec.hs	thumb	thumb file: a truncated BMP is a Left
+8782	test/ThumbSpec.hs	thumb	thumb file: a truncated PNG settles
+8783	test/ThumbSpec.hs	thumb	thumb file: a directory is a Left
+8784	test/ThumbSpec.hs	thumb	thumb file: a missing file is a Left
+8785	test/ThumbSpec.hs	thumb	thumb file: a symbolic link to a picture is followed
+8786	test/ThumbSpec.hs	thumb	thumb file: a symbolic link to a directory is a Left
+8787	test/ThumbSpec.hs	thumb	thumb file: a FIFO is a Left, without blocking
+8788	test/ThumbSpec.hs	thumb	thumb file: a device is a Left, without reading it
+8789	test/ThumbSpec.hs	thumb	thumb file: a misnamed text file is a Left
 8790	test/QuickLookSpec.hs	-	ql kind: pictures (any case, SVG too)
 8791	test/QuickLookSpec.hs	-	ql kind: documents by extension
 8792	test/QuickLookSpec.hs	-	ql kind: text and code, and unknown names go to the bytes

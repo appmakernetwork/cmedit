@@ -223,6 +223,21 @@ impl Options<'_> {
             ((h * scale) as usize).clamp(1, self.pixels.1),
         )
     }
+    // Keep small raster thumbnails at their native resolution. Vector
+    // scenes and the larger Quick Look panel still fill the available box.
+    fn raster_fit(&self, (w, h): (usize, usize)) -> (usize, usize) {
+        if !self.thumb {
+            return self.fit(w as f32, h as f32);
+        }
+        let bw = self.pixels.0.clamp(1, 4096);
+        let bh = self.pixels.1.clamp(1, 4096);
+        let scale = (bw as f64 / w.max(1) as f64)
+            .min(bh as f64 / h.max(1) as f64)
+            .min(1.);
+        let side = |v, bound| ((v as f64 * scale).round_ties_even() as usize).clamp(1, bound);
+        (side(w, bw), side(h, bh))
+    }
+
     fn scene(&self, scene: &Scene, paper: bool) -> Result<Image> {
         let (w, h) = self.fit(scene.width, scene.height);
         let matrix = scene
@@ -257,7 +272,7 @@ impl Options<'_> {
         }
         let stop = || self.stop.stopped();
         let (img, full) = if let Some((w, h)) = image::jpeg_dimensions(data) {
-            let target = self.fit(w as f32, h as f32);
+            let target = self.raster_fit((w, h));
             let den = image::jpeg_preview_scale((w, h), target);
             (image::jpeg_scaled(data, den, &stop)?, (w, h))
         } else {
@@ -266,7 +281,7 @@ impl Options<'_> {
             (img, full)
         };
         let facts = format!("{} · {} × {}", img.kind, full.0, full.1);
-        let (w, h) = self.fit(full.0 as f32, full.1 as f32);
+        let (w, h) = self.raster_fit(full);
         let out = if img.width == w && img.height == h {
             img
         } else {
@@ -354,6 +369,11 @@ impl Options<'_> {
         let image = image::recognized(&data)
             || svg::is_path(path)
             || std::str::from_utf8(&data[..data.len().min(1024)]).is_ok_and(svg::sniff);
+        if self.thumb && kind == Kind::Image && !image {
+            // A misnamed picture keeps its file icon. Only prose files
+            // should fall through to the miniature text page.
+            return Err("Unknown image type");
+        }
         let doc = word(&ext);
         let pkg = package(&ext);
         let rtf = crate::formats::rtf::looks_like(&data);
@@ -598,3 +618,7 @@ mod tests {
         fs::remove_dir_all(temp).unwrap();
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/original/thumb.rs"]
+pub(crate) mod original_thumb;

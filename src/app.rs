@@ -46,6 +46,8 @@ pub(crate) use photo::original_photo;
 mod picture;
 mod poll;
 mod preview;
+#[cfg(test)]
+pub(crate) use preview::original_thumb;
 mod problems;
 mod search;
 mod settings;

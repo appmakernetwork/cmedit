@@ -396,6 +396,12 @@ pub fn scaled(bytes: &[u8], den: usize, stop: &(dyn Fn() -> bool + Sync)) -> Res
     if !matches!(den, 1 | 2 | 4 | 8) {
         return Err("Unsupported JPEG scale");
     }
+    #[cfg(test)]
+    super::original_bands::DECODED.with_borrow_mut(|seen| {
+        if let Some(seen) = seen {
+            seen.push(bytes.to_vec());
+        }
+    });
     let (frame, meta) = parse_as(bytes, den, false, true, stop)?;
     transform::display(frame, meta, stop)
 }

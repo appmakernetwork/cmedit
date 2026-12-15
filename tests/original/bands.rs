@@ -17,10 +17,13 @@ use std::{
 const CANCEL: &str = "Image decoding cancelled";
 const WAIT: Duration = Duration::from_secs(10);
 thread_local! {
-    pub(super) static STREAMED:Cell<bool>=const{Cell::new(false)};
+    // Only retain the selected JPEGs while testing EXIF dispatch. This
+    // distinguishes an embedded decode from resizing the camera image.
+    pub(crate) static DECODED:RefCell<Option<Vec<Vec<u8>>>>=const{RefCell::new(None)};
+    pub(crate) static STREAMED:Cell<bool>=const{Cell::new(false)};
     static HELPER:RefCell<Option<Live>>=const{RefCell::new(None)};
 }
-pub(super) fn with_cores<T>(n: usize, run: impl FnOnce() -> T) -> T {
+pub(crate) fn with_cores<T>(n: usize, run: impl FnOnce() -> T) -> T {
     struct Reset(Option<usize>);
     impl Drop for Reset {
         fn drop(&mut self) {
