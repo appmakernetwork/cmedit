@@ -753,6 +753,31 @@ id	reason	observed
 8002	The row reuses its syntax run allocation without rescanning, but Rust owns independent cells on successive screens.	expected true, saw false
 8003	The row reuses its syntax run allocation without rescanning, but Rust owns independent cells on successive screens.	expected true, saw false
 8004	The row reuses its syntax run allocation without rescanning, but Rust owns independent cells on successive screens.	expected true, saw false
+8335	The OOXML reader matches by local name. A preceding w:val shadows the unprefixed val.	expected ("2", "1"), saw ("1", "1")
+8337	The underlying attribute iterator also exposes xmlns declarations.	expected 4, saw 6
+8343	The unqualified id lookup also finds r:id. The element has no own-namespace-only lookup.	expected (true, true), saw (true, false)
+8365	The pull stream stops at its depth cap without emitting synthetic close events.	expected (true, true), saw (false, true)
+8366	Over-depth input rejects the whole tree rather than returning a partial tree.	expected true, saw false
+8367	Exhausting the element budget stops the part, so the following sibling cannot be read.	expected (true, true), saw (false, false)
+8369	A zero element budget rejects the root as well.	expected Ok(("r", 1, 0)), saw Err("DOCX XML nesting or node limit")
+8370	The parser examines 128 attributes per tag for declarations and accepts p65. The overall binding ceiling is 1024.	expected [Some([Word, Other]), Some([Word, Other])], saw [Some([Word, Other]), Some([Word, Word])]
+8371	The outer declarations fit the larger binding budget. The inner redeclaration is effective.	expected Some(Word), saw Some(Drawing)
+8372	Tag attributes are a lazy, uncapped iterator over the original tag, including in the tree.	expected (256, Some(256)), saw (5000, Some(5000))
+8373	The node cap counts elements. Attributes borrow source text and consume no element slots.	expected Ok(1), saw Ok(3)
+8374	The raw event stream exposes stray ends and leaves unfinished elements open.	expected [true, true], saw [false, false]
+8375	The raw event stream also yields text before and after the document element.	expected true, saw false
+8376	Truncated character prefixes are safe to parse but the raw stream does not balance unfinished elements.	expected 0, saw 261
+8377	No byte prefix throws. Partial UTF-8 is rejected by the member decoder and incomplete elements remain open in the event stream.	expected 0, saw 261
+8380	The Word integer reader narrows valid i64 values at 100 million and rejects larger-than-i64 literals.	expected (0, Some(1000000000000000000), Some(999999999999999999)), saw (22, Some(100000000), Some(100000000))
+8381	Out-of-range integers fail conversion without saturating to the reference's signed limit.	expected [Some(1000000000000000000), Some(-1000000000000000000)], saw [None, None]
+8387	Word measurement fields accept bare integers. Universal unit suffixes are unsupported.	expected [Some(92160), Some(92160), Some(92160), Some(92160), Some(92160), Some(15360), None, None, None], saw [None, None, None, None, None, None, Some(768), None, None]
+8388	The twip, half-point and EMU paths reject suffixes and fractional attribute values.	expected [Some(92160), Some(92160), Some(15360), Some(46112), None, None], saw [None, None, None, None, None, None]
+8389	Overflowing and exponential lengths are ignored rather than clamped.	expected true, saw false
+8390	DrawingML percentage fields read integer thousandths. Strict percent strings do not parse.	expected [Some(50000), Some(50000), Some(-12500), None, None], saw [Some(50000), None, None, None, None]
+8391	Table widths accept integer fiftieths but no strict percent strings.	expected [Some(2500), Some(2500), Some(5000), None], saw [Some(2500), None, None, None]
+8393	The page model advances one source line per row, not per cell paragraph.	expected 5, saw 3
+8397	AlternateContent is resolved during XML parsing. A bare mc:Fallback outside it is traversed by reflow.	expected ([true, true, true, true, true, true, true], [false, false, false, false, false]), saw ([true, true, true, true, false, true, true], [false, false, false, false, false])
+8400	Unknown drawings and VML are represented by silent placeholders without individual warnings.	expected ((true, true), (true, true)), saw ((true, false), (true, false))
 8651	The JPEG reader extracts EXIF orientation only. The decoder receives the entire file.	expected true, saw false
 8652	At the embedded size Rust decodes the main image instead of the camera preview.	expected ((40, 30), (160, 120), true), saw ((40, 30), (160, 120), false)
 8653	A slightly enlarged camera preview is not used. The main JPEG is decoded.	expected ((50, 38), true), saw ((50, 38), false)

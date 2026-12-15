@@ -8326,79 +8326,79 @@ id	source	rust	assertion
 8325	test/TextShapeSpec.hs	-	textshape/prop: tail re-shapes identically at every cluster boundary (all modes)
 8326	test/TextShapeSpec.hs	-	textshape/prop: lineBreaks suffix property holds across 125 randomized texts
 8327	test/TextShapeSpec.hs	-	textshape/prop: never throws on lone surrogates, 250-mark chains, 10k-char runs, extreme RunProps
-8328	test/XmlNsSpec.hs	-	xmlns: Transitional and Strict URIs map to the same namespace
-8329	test/XmlNsSpec.hs	-	xmlns: the single-family namespaces
-8330	test/XmlNsSpec.hs	-	xmlns: an unknown URI is NsOther, the empty one NsNone, space is ignored
-8331	test/XmlNsSpec.hs	-	xmlns: no two listed namespaces share a constructor by accident
-8332	test/XmlNsSpec.hs	-	xmlns: elements resolve by URI whatever the prefix
-8333	test/XmlNsSpec.hs	-	xmlns: a prefix rebound in a nested scope reverts outside it
-8334	test/XmlNsSpec.hs	-	xmlns: the default namespace applies to unprefixed elements, and can be changed or removed
-8335	test/XmlNsSpec.hs	-	xmlns: an unprefixed attribute is in no namespace, even under a default namespace
-8336	test/XmlNsSpec.hs	-	xmlns: xml: is always bound; an undeclared prefix is NsOther
-8337	test/XmlNsSpec.hs	-	xmlns: namespace declarations are not attributes
-8338	test/XmlNsSpec.hs	-	xmlns: an element with an undeclared prefix, and one with no namespace at all
-8339	test/XmlNsSpec.hs	-	xmlns: resolvePrefix sees the scope of the element asked
-8340	test/XmlNsSpec.hs	-	xmlns: indentation between elements is dropped, text-only content is kept exactly
-8341	test/XmlNsSpec.hs	-	xmlns: child, children, descend, childVal
-8342	test/XmlNsSpec.hs	-	xmlns: toggle children: absent, bare, and switched off
-8343	test/XmlNsSpec.hs	-	xmlns: attr reaches another vocabulary's attribute; ownAttr does not
-8344	test/XmlNsSpec.hs	-	xmlns: ownAttr accepts the element's namespace or none
-8345	test/XmlNsSpec.hs	-	xmlns: textOf gathers nested text in order
-8346	test/XmlNsSpec.hs	-	xmlns: takeElement takes one subtree and returns the rest
-8347	test/XmlNsSpec.hs	-	xmlns: takeElement wants an element at the head
-8348	test/XmlNsSpec.hs	-	xmlns: skipElement drops exactly one subtree
-8349	test/XmlNsSpec.hs	-	xmlns: parseTree reads bytes, with or without a BOM, and nothing from nothing
-8350	test/XmlNsSpec.hs	-	xmlns: equal local names of one parse are equal QNames
-8351	test/XmlNsSpec.hs	-	xmlns: AlternateContent takes a Choice whose namespaces are all supported
-8352	test/XmlNsSpec.hs	-	xmlns: AlternateContent falls back when a required namespace is unknown
-8353	test/XmlNsSpec.hs	-	xmlns: AlternateContent falls back when a required prefix is not declared
-8354	test/XmlNsSpec.hs	-	xmlns: AlternateContent takes the first acceptable Choice, never two branches
-8355	test/XmlNsSpec.hs	-	xmlns: a Choice with no Requires, or an empty one, is never taken
-8356	test/XmlNsSpec.hs	-	xmlns: no acceptable Choice and no Fallback selects nothing
-8357	test/XmlNsSpec.hs	-	xmlns: Requires is resolved in the Choice's own scope
-8358	test/XmlNsSpec.hs	-	xmlns: selectAlternate on a hand-built element (the body parser's use)
-8359	test/XmlNsSpec.hs	-	xmlns: the drawing canvas is not supported by default, so its fallback is used
-8360	test/XmlNsSpec.hs	-	xmlns: a tree never contains an AlternateContent: the selected branch is spliced in place, nested ones included
-8361	test/XmlNsSpec.hs	-	xmlns: the plain helpers see one branch, not a shape and its fallback
-8362	test/XmlNsSpec.hs	-	xmlns: an AlternateContent taken as the root keeps its name and holds only the selected branch
-8363	test/XmlNsSpec.hs	-	xmlns: the predicate given to takeElement decides the branch
-8364	test/XmlNsSpec.hs	-	xmlns: a Choice requiring the Word 2010 drawing extensions falls back
-8365	test/XmlNsSpec.hs	-	xmlns: hostile nesting gives a well-nested stream no deeper than the cap
-8366	test/XmlNsSpec.hs	-	xmlns: hostile nesting builds a bounded tree
-8367	test/XmlNsSpec.hs	-	xmlns: a node budget cuts the tree, says so, and keeps the stream in step
-8368	test/XmlNsSpec.hs	-	xmlns: a budget that is not reached does not report a cut
-8369	test/XmlNsSpec.hs	-	xmlns: a budget of zero or less still returns the element itself
-8370	test/XmlNsSpec.hs	-	xmlns: bindings in scope are capped; later prefixes resolve to NsOther
-8371	test/XmlNsSpec.hs	-	xmlns: a prefix re-declared past the cap keeps its outer binding
-8372	test/XmlNsSpec.hs	-	xmlns: attributes per element are capped, in the stream and in the tree
-8373	test/XmlNsSpec.hs	-	xmlns: attributes are charged to the node budget
-8374	test/XmlNsSpec.hs	-	xmlns: stray closing tags and unclosed elements still nest
-8375	test/XmlNsSpec.hs	-	xmlns: text outside the root is dropped
-8376	test/XmlNsSpec.hs	-	xmlns: every truncation of a sample is well nested and builds a tree
-8377	test/XmlNsSpec.hs	-	xmlns: every truncation of the sample's bytes parses without an exception
-8378	test/XmlNsSpec.hs	-	xmlns: the untruncated sample reads as written
-8379	test/XmlNsSpec.hs	-	xmlns: readInt
-8380	test/XmlNsSpec.hs	-	xmlns: readInt saturates at every length, with no sign flip near the word size
-8381	test/XmlNsSpec.hs	-	xmlns: readInt saturates instead of overflowing
-8382	test/XmlNsSpec.hs	-	xmlns: readDouble
-8383	test/XmlNsSpec.hs	-	xmlns: readDouble never yields a non-finite number
-8384	test/XmlNsSpec.hs	-	xmlns: readOnOff
-8385	test/XmlNsSpec.hs	-	xmlns: readHexColor
-8386	test/XmlNsSpec.hs	-	xmlns: lengths in their own units
-8387	test/XmlNsSpec.hs	-	xmlns: universal measures
-8388	test/XmlNsSpec.hs	-	xmlns: a unit-measure attribute accepts a universal measure or a fraction
-8389	test/XmlNsSpec.hs	-	xmlns: lengths clamp absurd values instead of overflowing
-8390	test/XmlNsSpec.hs	-	xmlns: percentages, Transitional and Strict
-8391	test/XmlNsSpec.hs	-	xmlns: table-width percentages, Transitional and Strict
-8392	test/XmlNsSpec.hs	-	ordinal: body paragraphs count, in order; nothing outside the body does
-8393	test/XmlNsSpec.hs	-	ordinal: paragraphs in table cells count
-8394	test/XmlNsSpec.hs	-	ordinal: text-box paragraphs and DrawingML paragraphs do not count; their anchor paragraph does
-8395	test/XmlNsSpec.hs	-	ordinal: a Choice's paragraphs count whichever branch is selected; a Fallback's never do
-8396	test/XmlNsSpec.hs	-	ordinal: sdt content counts, sdt properties and tracked deletions do not
-8397	test/XmlNsSpec.hs	-	ordinal: the skip set is the reflow view's
-8398	test/XmlNsSpec.hs	-	ordinal: total on every truncation of a body
-8399	test/XmlNsSpec.hs	-	xmlns: noRels resolves nothing
-8400	test/XmlNsSpec.hs	-	docxdraw: the placeholder parsers are total
+8328	test/XmlNsSpec.hs	xml_ns	xmlns: Transitional and Strict URIs map to the same namespace
+8329	test/XmlNsSpec.hs	xml_ns	xmlns: the single-family namespaces
+8330	test/XmlNsSpec.hs	xml_ns	xmlns: an unknown URI is NsOther, the empty one NsNone, space is ignored
+8331	test/XmlNsSpec.hs	xml_ns	xmlns: no two listed namespaces share a constructor by accident
+8332	test/XmlNsSpec.hs	xml_ns	xmlns: elements resolve by URI whatever the prefix
+8333	test/XmlNsSpec.hs	xml_ns	xmlns: a prefix rebound in a nested scope reverts outside it
+8334	test/XmlNsSpec.hs	xml_ns	xmlns: the default namespace applies to unprefixed elements, and can be changed or removed
+8335	test/XmlNsSpec.hs	xml_ns	xmlns: an unprefixed attribute is in no namespace, even under a default namespace
+8336	test/XmlNsSpec.hs	xml_ns	xmlns: xml: is always bound; an undeclared prefix is NsOther
+8337	test/XmlNsSpec.hs	xml_ns	xmlns: namespace declarations are not attributes
+8338	test/XmlNsSpec.hs	xml_ns	xmlns: an element with an undeclared prefix, and one with no namespace at all
+8339	test/XmlNsSpec.hs	xml_ns	xmlns: resolvePrefix sees the scope of the element asked
+8340	test/XmlNsSpec.hs	xml_ns	xmlns: indentation between elements is dropped, text-only content is kept exactly
+8341	test/XmlNsSpec.hs	xml_ns	xmlns: child, children, descend, childVal
+8342	test/XmlNsSpec.hs	xml_ns	xmlns: toggle children: absent, bare, and switched off
+8343	test/XmlNsSpec.hs	xml_ns	xmlns: attr reaches another vocabulary's attribute; ownAttr does not
+8344	test/XmlNsSpec.hs	xml_ns	xmlns: ownAttr accepts the element's namespace or none
+8345	test/XmlNsSpec.hs	xml_ns	xmlns: textOf gathers nested text in order
+8346	test/XmlNsSpec.hs	xml_ns	xmlns: takeElement takes one subtree and returns the rest
+8347	test/XmlNsSpec.hs	xml_ns	xmlns: takeElement wants an element at the head
+8348	test/XmlNsSpec.hs	xml_ns	xmlns: skipElement drops exactly one subtree
+8349	test/XmlNsSpec.hs	xml_ns	xmlns: parseTree reads bytes, with or without a BOM, and nothing from nothing
+8350	test/XmlNsSpec.hs	xml_ns	xmlns: equal local names of one parse are equal QNames
+8351	test/XmlNsSpec.hs	xml_ns	xmlns: AlternateContent takes a Choice whose namespaces are all supported
+8352	test/XmlNsSpec.hs	xml_ns	xmlns: AlternateContent falls back when a required namespace is unknown
+8353	test/XmlNsSpec.hs	xml_ns	xmlns: AlternateContent falls back when a required prefix is not declared
+8354	test/XmlNsSpec.hs	xml_ns	xmlns: AlternateContent takes the first acceptable Choice, never two branches
+8355	test/XmlNsSpec.hs	xml_ns	xmlns: a Choice with no Requires, or an empty one, is never taken
+8356	test/XmlNsSpec.hs	xml_ns	xmlns: no acceptable Choice and no Fallback selects nothing
+8357	test/XmlNsSpec.hs	xml_ns	xmlns: Requires is resolved in the Choice's own scope
+8358	test/XmlNsSpec.hs	xml_ns	xmlns: selectAlternate on a hand-built element (the body parser's use)
+8359	test/XmlNsSpec.hs	xml_ns	xmlns: the drawing canvas is not supported by default, so its fallback is used
+8360	test/XmlNsSpec.hs	xml_ns	xmlns: a tree never contains an AlternateContent: the selected branch is spliced in place, nested ones included
+8361	test/XmlNsSpec.hs	xml_ns	xmlns: the plain helpers see one branch, not a shape and its fallback
+8362	test/XmlNsSpec.hs	xml_ns	xmlns: an AlternateContent taken as the root keeps its name and holds only the selected branch
+8363	test/XmlNsSpec.hs	xml_ns	xmlns: the predicate given to takeElement decides the branch
+8364	test/XmlNsSpec.hs	xml_ns	xmlns: a Choice requiring the Word 2010 drawing extensions falls back
+8365	test/XmlNsSpec.hs	xml_ns	xmlns: hostile nesting gives a well-nested stream no deeper than the cap
+8366	test/XmlNsSpec.hs	xml_ns	xmlns: hostile nesting builds a bounded tree
+8367	test/XmlNsSpec.hs	xml_ns	xmlns: a node budget cuts the tree, says so, and keeps the stream in step
+8368	test/XmlNsSpec.hs	xml_ns	xmlns: a budget that is not reached does not report a cut
+8369	test/XmlNsSpec.hs	xml_ns	xmlns: a budget of zero or less still returns the element itself
+8370	test/XmlNsSpec.hs	xml_ns	xmlns: bindings in scope are capped; later prefixes resolve to NsOther
+8371	test/XmlNsSpec.hs	xml_ns	xmlns: a prefix re-declared past the cap keeps its outer binding
+8372	test/XmlNsSpec.hs	xml_ns	xmlns: attributes per element are capped, in the stream and in the tree
+8373	test/XmlNsSpec.hs	xml_ns	xmlns: attributes are charged to the node budget
+8374	test/XmlNsSpec.hs	xml_ns	xmlns: stray closing tags and unclosed elements still nest
+8375	test/XmlNsSpec.hs	xml_ns	xmlns: text outside the root is dropped
+8376	test/XmlNsSpec.hs	xml_ns	xmlns: every truncation of a sample is well nested and builds a tree
+8377	test/XmlNsSpec.hs	xml_ns	xmlns: every truncation of the sample's bytes parses without an exception
+8378	test/XmlNsSpec.hs	xml_ns	xmlns: the untruncated sample reads as written
+8379	test/XmlNsSpec.hs	xml_ns	xmlns: readInt
+8380	test/XmlNsSpec.hs	xml_ns	xmlns: readInt saturates at every length, with no sign flip near the word size
+8381	test/XmlNsSpec.hs	xml_ns	xmlns: readInt saturates instead of overflowing
+8382	test/XmlNsSpec.hs	xml_ns	xmlns: readDouble
+8383	test/XmlNsSpec.hs	xml_ns	xmlns: readDouble never yields a non-finite number
+8384	test/XmlNsSpec.hs	xml_ns	xmlns: readOnOff
+8385	test/XmlNsSpec.hs	xml_ns	xmlns: readHexColor
+8386	test/XmlNsSpec.hs	xml_ns	xmlns: lengths in their own units
+8387	test/XmlNsSpec.hs	xml_ns	xmlns: universal measures
+8388	test/XmlNsSpec.hs	xml_ns	xmlns: a unit-measure attribute accepts a universal measure or a fraction
+8389	test/XmlNsSpec.hs	xml_ns	xmlns: lengths clamp absurd values instead of overflowing
+8390	test/XmlNsSpec.hs	xml_ns	xmlns: percentages, Transitional and Strict
+8391	test/XmlNsSpec.hs	xml_ns	xmlns: table-width percentages, Transitional and Strict
+8392	test/XmlNsSpec.hs	xml_ns	ordinal: body paragraphs count, in order; nothing outside the body does
+8393	test/XmlNsSpec.hs	xml_ns	ordinal: paragraphs in table cells count
+8394	test/XmlNsSpec.hs	xml_ns	ordinal: text-box paragraphs and DrawingML paragraphs do not count; their anchor paragraph does
+8395	test/XmlNsSpec.hs	xml_ns	ordinal: a Choice's paragraphs count whichever branch is selected; a Fallback's never do
+8396	test/XmlNsSpec.hs	xml_ns	ordinal: sdt content counts, sdt properties and tracked deletions do not
+8397	test/XmlNsSpec.hs	xml_ns	ordinal: the skip set is the reflow view's
+8398	test/XmlNsSpec.hs	xml_ns	ordinal: total on every truncation of a body
+8399	test/XmlNsSpec.hs	xml_ns	xmlns: noRels resolves nothing
+8400	test/XmlNsSpec.hs	xml_ns	docxdraw: the placeholder parsers are total
 8401	test/IconsSpec.hs	icons	icons: every kind has SVG source
 8402	test/IconsSpec.hs	icons	icons: no SVG uses <text>
 8403	test/IconsSpec.hs	icons	icons: IkFolder parses

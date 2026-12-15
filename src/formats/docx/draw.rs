@@ -15,7 +15,7 @@ pub struct Frame<'a> {
     pub transform: Matrix,
     pub align: f32,
 }
-fn emu(n: &E<'_>, k: &str) -> f32 {
+pub(super) fn emu(n: &E<'_>, k: &str) -> f32 {
     n.number(k).unwrap_or(0.) / 12700.
 }
 pub fn color(e: &E<'_>, theme: &Theme) -> Option<Pixel> {

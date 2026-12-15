@@ -164,7 +164,7 @@ fn values(n: Option<&E<'_>>) -> Vec<String> {
     }
 }
 
-fn number(s: &str) -> Option<f64> {
+pub(super) fn number(s: &str) -> Option<f64> {
     s.trim()
         .parse::<f64>()
         .ok()

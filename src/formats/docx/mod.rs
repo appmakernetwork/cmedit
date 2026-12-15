@@ -10,6 +10,8 @@ mod lines;
 mod math;
 mod model;
 mod node;
+#[cfg(test)]
+pub(crate) use node::original_xml_ns;
 mod number;
 mod objects;
 mod package;

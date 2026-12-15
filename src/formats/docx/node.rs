@@ -12,21 +12,96 @@ pub enum Ns {
     Math,
     DublinCore,
     Markup,
+    Unqualified,
+    Xml,
+    WordDrawing,
+    Picture,
+    LockedCanvas,
+    Chart,
+    Diagram,
+    Relationship,
+    Extended,
+    PackageRel,
+    ContentTypes,
+    Core,
+    Shape,
+    Group,
+    Canvas,
+    Word14,
+    Drawing14,
+    DiagramDrawing,
+    Svg,
+    Vml,
+    Office,
+    Word10,
+    DublinTerms,
     Other,
 }
 fn namespace(uri: &str) -> Ns {
-    match uri {
+    use Ns::*;
+    match uri.trim() {
+        "" => Unqualified,
+        "http://www.w3.org/XML/1998/namespace" => Xml,
         "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
         | "http://purl.oclc.org/ooxml/wordprocessingml/main"
-        | "w" => Ns::Word,
+        | "w" => Word,
         "http://schemas.openxmlformats.org/drawingml/2006/main"
-        | "http://purl.oclc.org/ooxml/drawingml/main" => Ns::Drawing,
+        | "http://purl.oclc.org/ooxml/drawingml/main" => Drawing,
+        "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+        | "http://purl.oclc.org/ooxml/drawingml/wordprocessingDrawing" => WordDrawing,
+        "http://schemas.openxmlformats.org/drawingml/2006/picture"
+        | "http://purl.oclc.org/ooxml/drawingml/picture" => Picture,
+        "http://schemas.openxmlformats.org/drawingml/2006/lockedCanvas"
+        | "http://purl.oclc.org/ooxml/drawingml/lockedCanvas" => LockedCanvas,
+        "http://schemas.openxmlformats.org/drawingml/2006/chart"
+        | "http://purl.oclc.org/ooxml/drawingml/chart" => Chart,
+        "http://schemas.openxmlformats.org/drawingml/2006/diagram"
+        | "http://purl.oclc.org/ooxml/drawingml/diagram" => Diagram,
         "http://schemas.openxmlformats.org/officeDocument/2006/math"
-        | "http://purl.oclc.org/ooxml/officeDocument/math" => Ns::Math,
-        "http://purl.org/dc/elements/1.1/" => Ns::DublinCore,
-        "http://schemas.openxmlformats.org/markup-compatibility/2006" => Ns::Markup,
-        _ => Ns::Other,
+        | "http://purl.oclc.org/ooxml/officeDocument/math" => Math,
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+        | "http://purl.oclc.org/ooxml/officeDocument/relationships" => Relationship,
+        "http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"
+        | "http://purl.oclc.org/ooxml/officeDocument/extendedProperties" => Extended,
+        "http://schemas.openxmlformats.org/markup-compatibility/2006" => Markup,
+        "http://schemas.openxmlformats.org/package/2006/relationships" => PackageRel,
+        "http://schemas.openxmlformats.org/package/2006/content-types" => ContentTypes,
+        "http://schemas.openxmlformats.org/package/2006/metadata/core-properties" => Core,
+        "http://schemas.microsoft.com/office/word/2010/wordprocessingShape" => Shape,
+        "http://schemas.microsoft.com/office/word/2010/wordprocessingGroup" => Group,
+        "http://schemas.microsoft.com/office/word/2010/wordprocessingCanvas" => Canvas,
+        "http://schemas.microsoft.com/office/word/2010/wordml" => Word14,
+        "http://schemas.microsoft.com/office/word/2010/wordprocessingDrawing" => Drawing14,
+        "http://schemas.microsoft.com/office/drawing/2008/diagram" => DiagramDrawing,
+        "http://schemas.microsoft.com/office/drawing/2016/SVG/main" => Svg,
+        "urn:schemas-microsoft-com:vml" => Vml,
+        "urn:schemas-microsoft-com:office:office" => Office,
+        "urn:schemas-microsoft-com:office:word" => Word10,
+        "http://purl.org/dc/elements/1.1/" => DublinCore,
+        "http://purl.org/dc/terms/" => DublinTerms,
+        _ => Other,
     }
+}
+
+fn resolve(scopes: &[(&str, Ns)], prefix: &str) -> Ns {
+    if prefix == "xml" {
+        return Ns::Xml;
+    }
+    scopes.iter().rev().find(|(k, _)| *k == prefix).map_or_else(
+        || match prefix {
+            "" => Ns::Unqualified,
+            // Also read abbreviated parts that omit the usual declarations.
+            "w" => Ns::Word,
+            "a" => Ns::Drawing,
+            "m" => Ns::Math,
+            "mc" => Ns::Markup,
+            _ => Ns::Other,
+        },
+        |(_, ns)| *ns,
+    )
+}
+fn supports(ns: Ns) -> bool {
+    !matches!(ns, Ns::Unqualified | Ns::Other | Ns::Canvas | Ns::Drawing14)
 }
 #[derive(Debug)]
 pub struct Element<'a> {
@@ -46,6 +121,7 @@ impl<'a> Element<'a> {
     }
     pub fn int(&self, k: &str) -> Option<i32> {
         self.attr(k)
+            .trim()
             .parse::<i64>()
             .ok()
             .map(|n| n.clamp(-100_000_000, 100_000_000) as i32)
@@ -60,7 +136,10 @@ impl<'a> Element<'a> {
         self.number(k).map(|v| (v / 20.).clamp(-32000., 32000.))
     }
     pub fn on(&self) -> bool {
-        !matches!(self.val().as_ref(), "0" | "off" | "false" | "none" | "no")
+        let value = self.val();
+        !["0", "off", "false", "none", "no"]
+            .iter()
+            .any(|k| value.trim().eq_ignore_ascii_case(k))
     }
     pub fn child(&self, name: &str) -> Option<&Self> {
         self.children.iter().find(|e| e.name == name)
@@ -117,7 +196,16 @@ type Sink<'a, 's> = &'s mut dyn FnMut(Element<'a>) -> Result<()>;
 fn parse<'a>(
     s: &'a str,
     stop: &dyn Fn() -> bool,
+    block: Option<Sink<'a, '_>>,
+) -> Result<Element<'a>> {
+    parse_with(s, stop, block, 160_000, supports)
+}
+fn parse_with<'a>(
+    s: &'a str,
+    stop: &dyn Fn() -> bool,
     mut block: Option<Sink<'a, '_>>,
+    max_nodes: usize,
+    accept: impl Fn(Ns) -> bool,
 ) -> Result<Element<'a>> {
     let mut stack: Vec<(Element<'a>, usize, bool)> = vec![];
     let mut scopes = vec![];
@@ -130,7 +218,7 @@ fn parse<'a>(
         match event {
             Event::Start(tag) => {
                 count += 1;
-                if count > 160000 || stack.len() >= 96 {
+                if count > max_nodes || stack.len() >= 96 {
                     return Err("DOCX XML nesting or node limit");
                 }
                 let prev = scopes.len();
@@ -145,27 +233,21 @@ fn parse<'a>(
                         scopes.push((prefix, namespace(&uri)))
                     }
                 }
-                let lookup = |key: &str| {
-                    scopes.iter().rev().find(|(k, _)| *k == key).map_or_else(
-                        || match key {
-                            "" | "w" => Ns::Word,
-                            "a" => Ns::Drawing,
-                            "m" => Ns::Math,
-                            "mc" => Ns::Markup,
-                            _ => Ns::Other,
-                        },
-                        |(_, v)| *v,
-                    )
-                };
+                if stack.is_empty()
+                    && tag.qualified == "document"
+                    && !scopes.iter().any(|(k, _)| k.is_empty())
+                {
+                    // Preserve the reader's support for plain, namespace-less
+                    // <document><body> inputs. An explicit xmlns='' still wins.
+                    scopes.push(("", Ns::Word));
+                }
                 let prefix = tag.qualified.split_once(':').map_or("", |(a, _)| a);
-                let ns = lookup(prefix);
+                let ns = resolve(&scopes, prefix);
                 let name = tag.name;
                 let supported = name != "Choice"
                     || tag.attr("Requires").is_some_and(|v| {
-                        v.split_whitespace().all(|k| {
-                            matches!(k, "wps" | "wpg" | "wpc" | "w14" | "pic" | "asvg")
-                                || lookup(k) != Ns::Other
-                        })
+                        !v.trim().is_empty()
+                            && v.split_whitespace().all(|k| accept(resolve(&scopes, k)))
                     });
                 let container = block.is_some()
                     && ns == Ns::Word
@@ -197,12 +279,17 @@ fn parse<'a>(
                     return Err("Malformed DOCX XML");
                 }
                 scopes.truncate(prev);
-                if e.ns == Ns::Markup && name == "AlternateContent" {
+                let alternate = e.ns == Ns::Markup && name == "AlternateContent";
+                if alternate {
                     let choice = e
                         .children
                         .iter()
-                        .position(|x| x.name == "Choice" && x.supported)
-                        .or_else(|| e.children.iter().position(|x| x.name == "Fallback"));
+                        .position(|x| x.ns == Ns::Markup && x.name == "Choice" && x.supported)
+                        .or_else(|| {
+                            e.children
+                                .iter()
+                                .position(|x| x.ns == Ns::Markup && x.name == "Fallback")
+                        });
                     let keep = choice
                         .map_or_else(Vec::new, |i| std::mem::take(&mut e.children[i].children));
                     e.children = keep;
@@ -213,6 +300,8 @@ fn parse<'a>(
                             cb(e)?
                         }
                         count = 0;
+                    } else if alternate {
+                        parent.children.append(&mut e.children)
                     } else if !container {
                         parent.children.push(e)
                     }
@@ -259,3 +348,7 @@ mod tests {
         assert_eq!(text, "onetwoyes")
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/original/xml_ns.rs"]
+pub(crate) mod original_xml_ns;

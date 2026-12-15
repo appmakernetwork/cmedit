@@ -821,7 +821,7 @@ fn margins(e: Option<&E<'_>>, mut padding: [f32; 4]) -> [f32; 4] {
     padding
 }
 /// Negative values are fractions of the available column.
-fn width(n: Option<&E<'_>>) -> f32 {
+pub(super) fn width(n: Option<&E<'_>>) -> f32 {
     let Some(n) = n else { return 0. };
     let w = n.number("w").unwrap_or(0.).max(0.);
     match n.attr("type").as_ref() {

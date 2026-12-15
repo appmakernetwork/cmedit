@@ -252,6 +252,7 @@ fn reference_assertions() {
         results: (0..COUNT).map(|_| None).collect(),
     };
     search::run(&mut t);
+    crate::formats::docx::original_xml_ns::run(&mut t);
     crate::app::original_xfer_engine::run(&mut t);
     crate::app::original_file_plan::run(&mut t);
     crate::editor::original_file_clip::run(&mut t);
