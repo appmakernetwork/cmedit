@@ -4547,231 +4547,231 @@ id	source	rust	assertion
 4546	test/PdfImageSpec.hs	pdf_images	fuzz: decodePdfImage truncations and bit flips of the data
 4547	test/PdfImageSpec.hs	pdf_images	fuzz: decodePdfImage with damaged dictionaries
 4548	test/PdfImageSpec.hs	pdf_functions	fuzz: PostScript functions, truncated and flipped
-4549	test/SvgSpec.hs	-	svg: compact numbers 1.5.5-3e2
-4550	test/SvgSpec.hs	-	svg: number list with commas and signs
-4551	test/SvgSpec.hs	-	svg: exponent needs digits (3em is 3 then em)
-4552	test/SvgSpec.hs	-	svg: trailing junk stops a list
-4553	test/SvgSpec.hs	-	svg: huge exponent rejected
-4554	test/SvgSpec.hs	-	svg: precise decimals
-4555	test/SvgSpec.hs	-	svg: points drop an odd trailing number
-4556	test/SvgSpec.hs	-	svg path: absolute and relative h/v/z
-4557	test/SvgSpec.hs	-	svg path: implicit lineto after moveto
-4558	test/SvgSpec.hs	-	svg path: relative moveto repeats are relative linetos
-4559	test/SvgSpec.hs	-	svg path: implicit repeated curves
-4560	test/SvgSpec.hs	-	svg path: smooth cubic reflects the control point
-4561	test/SvgSpec.hs	-	svg path: smooth cubic without a previous cubic uses the current point
-4562	test/SvgSpec.hs	-	svg path: smooth quadratic chain
-4563	test/SvgSpec.hs	-	svg path: error keeps the prefix
-4564	test/SvgSpec.hs	-	svg path: must start with a moveto
-4565	test/SvgSpec.hs	-	svg path: after close, relative is from the subpath start
-4566	test/SvgSpec.hs	-	svg path: close then draw starts a new subpath in the Path
-4567	test/SvgSpec.hs	-	svg path: compact arc flags (a5 5 0 1010 0)
-4568	test/SvgSpec.hs	-	svg path: arc flags with no separators before the end point (a1 1 0 00.5.5)
-4569	test/SvgSpec.hs	-	svg path: arc's last cubic ends exactly at the end point
-4570	test/SvgSpec.hs	-	svg path: out-of-range radii corrected (semicircle)
-4571	test/SvgSpec.hs	-	svg path: sweep flag picks the side
-4572	test/SvgSpec.hs	-	svg path: zero radius arc is a line
-4573	test/SvgSpec.hs	-	svg path: arc to the current point is dropped
-4574	test/SvgSpec.hs	-	svg path: large arc covers three quarter-turns or more
-4575	test/SvgSpec.hs	-	svg path: arc cubic approximates the circle
-4576	test/SvgSpec.hs	-	svg transform: translate then scale
-4577	test/SvgSpec.hs	-	svg transform: commas between and inside
-4578	test/SvgSpec.hs	-	svg transform: rotate about a point
-4579	test/SvgSpec.hs	-	svg transform: skewX(45)
-4580	test/SvgSpec.hs	-	svg transform: matrix passes through
-4581	test/SvgSpec.hs	-	svg transform: malformed is Nothing
-4582	test/SvgSpec.hs	-	svg transform: empty is identity
-4583	test/SvgSpec.hs	-	svg colour: #rgb
-4584	test/SvgSpec.hs	-	svg colour: #rgba
-4585	test/SvgSpec.hs	-	svg colour: #rrggbb
-4586	test/SvgSpec.hs	-	svg colour: #rrggbbaa
-4587	test/SvgSpec.hs	-	svg colour: rgb() numbers
-4588	test/SvgSpec.hs	-	svg colour: rgb() percentages
-4589	test/SvgSpec.hs	-	svg colour: CSS4 space form with slash alpha
-4590	test/SvgSpec.hs	-	svg colour: rgba()
-4591	test/SvgSpec.hs	-	svg colour: rgba with percentage alpha
-4592	test/SvgSpec.hs	-	svg colour: hsl()
-4593	test/SvgSpec.hs	-	svg colour: hsla() space form
-4594	test/SvgSpec.hs	-	svg colour: hsl hue in turns
-4595	test/SvgSpec.hs	-	svg colour: names are case-insensitive
-4596	test/SvgSpec.hs	-	svg colour: grey spellings
-4597	test/SvgSpec.hs	-	svg colour: transparent
-4598	test/SvgSpec.hs	-	svg colour: rebeccapurple
-4599	test/SvgSpec.hs	-	svg colour: currentColor
-4600	test/SvgSpec.hs	-	svg colour: ICC suffix ignored
-4601	test/SvgSpec.hs	-	svg colour: invalid forms
-4602	test/SvgSpec.hs	-	svg colour: all 147 SVG names present
-4603	test/SvgSpec.hs	-	svg css: specificity #a .b c
-4604	test/SvgSpec.hs	-	svg css: specificity of attribute and pseudo-class
-4605	test/SvgSpec.hs	-	svg css: universal has no specificity
-4606	test/SvgSpec.hs	-	svg css: bad selector rejected
-4607	test/SvgSpec.hs	-	svg css: declarations with !important and url;base64
-4608	test/SvgSpec.hs	-	svg css: comments and at-rules skipped
-4609	test/SvgSpec.hs	-	svg css: a selector list splits into rules
-4610	test/SvgSpec.hs	-	svg css: one bad selector drops the rule
-4611	test/SvgSpec.hs	-	svg cascade: type < class < id
-4612	test/SvgSpec.hs	-	svg cascade: presentation attribute loses to the sheet
-4613	test/SvgSpec.hs	-	svg cascade: style attribute beats the sheet
-4614	test/SvgSpec.hs	-	svg cascade: !important in the sheet beats the style attribute
-4615	test/SvgSpec.hs	-	svg cascade: child combinator
-4616	test/SvgSpec.hs	-	svg cascade: later rule of equal specificity wins
-4617	test/SvgSpec.hs	-	svg cascade: invalid value falls back to the next declaration
-4618	test/SvgSpec.hs	-	svg cascade: inheritance through groups
-4619	test/SvgSpec.hs	-	svg cascade: inherit keyword on a non-inherited property
-4620	test/SvgSpec.hs	-	svg cascade: :first-child and attribute selectors
-4621	test/SvgSpec.hs	-	svg cascade: :hover never matches
-4622	test/SvgSpec.hs	-	svg cascade: CDATA style sheet
-4623	test/SvgSpec.hs	-	svg cascade: currentColor follows the element's own color
-4624	test/SvgSpec.hs	-	svg cascade: the marker shorthand
-4625	test/SvgSpec.hs	-	svg size: width/height
-4626	test/SvgSpec.hs	-	svg size: units
-4627	test/SvgSpec.hs	-	svg size: viewBox only
-4628	test/SvgSpec.hs	-	svg size: width with viewBox aspect
-4629	test/SvgSpec.hs	-	svg size: nothing uses the environment viewport
-4630	test/SvgSpec.hs	-	svg size: zero area is Left
-4631	test/SvgSpec.hs	-	svg size: not SVG is Left
-4632	test/SvgSpec.hs	-	svg intrinsic size
-4633	test/SvgSpec.hs	-	svg sniff
-4634	test/SvgSpec.hs	-	svg viewBox: xMidYMid meet
-4635	test/SvgSpec.hs	-	svg viewBox: xMinYMin meet
-4636	test/SvgSpec.hs	-	svg viewBox: xMaxYMax meet
-4637	test/SvgSpec.hs	-	svg viewBox: xMidYMid slice
-4638	test/SvgSpec.hs	-	svg viewBox: xMinYMax slice
-4639	test/SvgSpec.hs	-	svg viewBox: none stretches
-4640	test/SvgSpec.hs	-	svg viewBox: offset origin
-4641	test/SvgSpec.hs	-	svg units: x vs y percentages
-4642	test/SvgSpec.hs	-	svg units: percentages use the viewBox
-4643	test/SvgSpec.hs	-	svg units: mm, cm, pc
-4644	test/SvgSpec.hs	-	svg units: em and ex follow font-size
-4645	test/SvgSpec.hs	-	svg units: circle r percentage uses the normalised diagonal
-4646	test/SvgSpec.hs	-	svg units: stroke-width percentage
-4647	test/SvgSpec.hs	-	svg xml: Illustrator entity for the namespace
-4648	test/SvgSpec.hs	-	svg xml: internal entities in Cmedit.Xml
-4649	test/SvgSpec.hs	-	svg xml: entity expansion is bounded
-4650	test/SvgSpec.hs	-	svg xml: an attribute grows by at most maxXmlAttrExpansion
-4651	test/SvgSpec.hs	-	svg xml: entity expansion has a document-wide budget
-4652	test/SvgSpec.hs	-	svg xml: past the budget, references are left as written
-4653	test/SvgSpec.hs	-	svg xml: text nodes share the budget
-4654	test/SvgSpec.hs	-	svg xml: a long attribute without entities is kept whole
-4655	test/SvgSpec.hs	-	svg xml: qualified names kept by parseXmlQualified
-4656	test/SvgSpec.hs	-	svg xml: foreign attributes do not answer for SVG ones
-4657	test/SvgSpec.hs	-	svg xml: foreign elements are skipped
-4658	test/SvgSpec.hs	-	svg xml: xlink:href and href (href wins)
-4659	test/SvgSpec.hs	-	svg encoding: UTF-16 with BOM
-4660	test/SvgSpec.hs	-	svg encoding: UTF-16 without BOM
-4661	test/SvgSpec.hs	-	svg encoding: UTF-8 BOM
-4662	test/SvgSpec.hs	-	svg gzip: .svgz (stored deflate block)
-4663	test/SvgSpec.hs	-	svg gzip: name field skipped
-4664	test/SvgSpec.hs	-	svg gzip: truncated stream is Left, not an exception
-4665	test/SvgSpec.hs	-	svg paint: none draws nothing
-4666	test/SvgSpec.hs	-	svg paint: missing server uses the fallback
-4667	test/SvgSpec.hs	-	svg paint: missing server without fallback is none
-4668	test/SvgSpec.hs	-	svg paint: fill-opacity folds into a solid colour
-4669	test/SvgSpec.hs	-	svg paint: element opacity on one leaf folds (no group)
-4670	test/SvgSpec.hs	-	svg paint: opacity on fill+stroke groups
-4671	test/SvgSpec.hs	-	svg gradient: objectBoundingBox maps onto the bbox
-4672	test/SvgSpec.hs	-	svg gradient: userSpaceOnUse with percentages and a transform
-4673	test/SvgSpec.hs	-	svg gradient: href chain inherits stops and attributes
-4674	test/SvgSpec.hs	-	svg gradient: self-referencing href terminates
-4675	test/SvgSpec.hs	-	svg gradient: offsets clamped and monotonic
-4676	test/SvgSpec.hs	-	svg gradient: one stop is a solid colour
-4677	test/SvgSpec.hs	-	svg gradient: no stops is none
-4678	test/SvgSpec.hs	-	svg paint: unusable server uses the fallback (no stops)
-4679	test/SvgSpec.hs	-	svg paint: horizontal line with an objectBoundingBox gradient uses the fallback
-4680	test/SvgSpec.hs	-	svg paint: horizontal line with an objectBoundingBox gradient and no fallback draws nothing
-4681	test/SvgSpec.hs	-	svg paint: empty pattern tile uses the fallback
-4682	test/SvgSpec.hs	-	svg gradient: stop-opacity and fill-opacity multiply
-4683	test/SvgSpec.hs	-	svg gradient: zero-area bbox with objectBoundingBox paints nothing
-4684	test/SvgSpec.hs	-	svg gradient: radial focal point and radius
-4685	test/SvgSpec.hs	-	svg gradient: stop-color currentColor
-4686	test/SvgSpec.hs	-	svg pattern: tile cell, steps and content
-4687	test/SvgSpec.hs	-	svg pattern: viewBox and patternTransform
-4688	test/SvgSpec.hs	-	svg pattern: recursive pattern does not hang
-4689	test/SvgSpec.hs	-	svg pattern: translucent pattern fill is grouped
-4690	test/SvgSpec.hs	-	svg use: x/y translate the instance
-4691	test/SvgSpec.hs	-	svg use: transform applies before the x/y translate
-4692	test/SvgSpec.hs	-	svg use: content inherits from the use
-4693	test/SvgSpec.hs	-	svg use: symbol with viewBox scales to the use's size
-4694	test/SvgSpec.hs	-	svg use: symbol clips to its viewport
-4695	test/SvgSpec.hs	-	svg use: symbols are not drawn in place
-4696	test/SvgSpec.hs	-	svg use: self reference terminates
-4697	test/SvgSpec.hs	-	svg use: mutual recursion terminates
-4698	test/SvgSpec.hs	-	svg use: exponential use fan is bounded (fuel) and noted
-4699	test/SvgSpec.hs	-	svg use: a fan of 1000 instances renders 1000 leaves
-4700	test/SvgSpec.hs	-	svg use: instances of one target share the same commands
-4701	test/SvgSpec.hs	-	svg use: paths are parsed once and shared across instances
-4702	test/SvgSpec.hs	-	svg nested svg: viewport translate, clip and viewBox
-4703	test/SvgSpec.hs	-	svg nested svg: overflow visible skips the clip
-4704	test/SvgSpec.hs	-	svg switch: first passing child only
-4705	test/SvgSpec.hs	-	svg display/visibility: none hides children, hidden does not
-4706	test/SvgSpec.hs	-	svg rect: rx alone sets ry, and is clamped
-4707	test/SvgSpec.hs	-	svg shapes: negative or zero sizes are not drawn
-4708	test/SvgSpec.hs	-	svg shapes: ellipse auto radius
-4709	test/SvgSpec.hs	-	svg shapes: polygon closes, polyline does not
-4710	test/SvgSpec.hs	-	svg stroke: properties and odd dash array
-4711	test/SvgSpec.hs	-	svg stroke: dash percentages, negative dash invalid, zero width none
-4712	test/SvgSpec.hs	-	svg stroke: paint-order puts stroke first
-4713	test/SvgSpec.hs	-	svg stroke: non-scaling-stroke strokes in scene space
-4714	test/SvgSpec.hs	-	svg clip: union of children with per-child clip-rule
-4715	test/SvgSpec.hs	-	svg clip: objectBoundingBox units map onto the bbox
-4716	test/SvgSpec.hs	-	svg clip: clip-path on the clipPath nests
-4717	test/SvgSpec.hs	-	svg clip: clip-path on a child becomes an alpha mask
-4718	test/SvgSpec.hs	-	svg clip: use inside clipPath
-4719	test/SvgSpec.hs	-	svg clip: empty clipPath clips everything
-4720	test/SvgSpec.hs	-	svg clip: missing reference is ignored
-4721	test/SvgSpec.hs	-	svg mask: luminance soft mask with the default region
-4722	test/SvgSpec.hs	-	svg mask: mask-type alpha
-4723	test/SvgSpec.hs	-	svg mask: element opacity shares the mask's group
-4724	test/SvgSpec.hs	-	svg marker: start/mid/end placed at every vertex
-4725	test/SvgSpec.hs	-	svg marker: orient auto, refX/refY and strokeWidth scale
-4726	test/SvgSpec.hs	-	svg marker: auto-start-reverse flips the start marker
-4727	test/SvgSpec.hs	-	svg marker: bisector at a corner
-4728	test/SvgSpec.hs	-	svg marker: arc counts as one vertex
-4729	test/SvgSpec.hs	-	svg marker: closed subpath has start, mids and a close vertex
-4730	test/SvgSpec.hs	-	svg image: data URI PNG with preserveAspectRatio
-4731	test/SvgSpec.hs	-	svg image: auto size from the image and pixelated rendering
-4732	test/SvgSpec.hs	-	svg image: nested SVG via a percent-encoded data URI
-4733	test/SvgSpec.hs	-	svg image: external reference through the resolver
-4734	test/SvgSpec.hs	-	svg image: opacity folds into the image
-4735	test/SvgSpec.hs	-	svg foreignObject is noted
-4736	test/SvgSpec.hs	-	svg text: glyphs advance by font size / em
-4737	test/SvgSpec.hs	-	svg text: glyph space is flipped (y up)
-4738	test/SvgSpec.hs	-	svg text: text-anchor middle and end over the chunk
-4739	test/SvgSpec.hs	-	svg text: x/y/dx/dy lists
-4740	test/SvgSpec.hs	-	svg text: tspan positions override, chunks re-anchor
-4741	test/SvgSpec.hs	-	svg text: whitespace collapses across elements and trims
-4742	test/SvgSpec.hs	-	svg text: xml:space preserve keeps spaces
-4743	test/SvgSpec.hs	-	svg text: letter- and word-spacing
-4744	test/SvgSpec.hs	-	svg text: kerning
-4745	test/SvgSpec.hs	-	svg text: rotate list, last value repeats
-4746	test/SvgSpec.hs	-	svg text: glyph cache keys are per face and glyph
-4747	test/SvgSpec.hs	-	svg text: tspan fill makes its own run
-4748	test/SvgSpec.hs	-	svg text: stroke outlines the glyphs
-4749	test/SvgSpec.hs	-	svg text: dominant-baseline central
-4750	test/SvgSpec.hs	-	svg text: no face means no glyphs and a note
-4751	test/SvgSpec.hs	-	svg text: per-character fallback through the family list
-4752	test/SvgSpec.hs	-	svg text: font query carries family list, weight and style
-4753	test/SvgSpec.hs	-	svg text: textPath places glyph midpoints on the path
-4754	test/SvgSpec.hs	-	svg text: textPath hides glyphs past the end, anchors along the path
-4755	test/SvgSpec.hs	-	svg text: text in a clip path
-4756	test/SvgSpec.hs	-	svg filter: blur with the default region
-4757	test/SvgSpec.hs	-	svg filter: named results, in/in2, merge and composite
-4758	test/SvgSpec.hs	-	svg filter: colour matrix types expand to 20 values
-4759	test/SvgSpec.hs	-	svg filter: primitiveUnits objectBoundingBox scales values and subregions
-4760	test/SvgSpec.hs	-	svg filter: color-interpolation-filters sRGB
-4761	test/SvgSpec.hs	-	svg filter: drop shadow and blend
-4762	test/SvgSpec.hs	-	svg filter: linear component transfer becomes a matrix
-4763	test/SvgSpec.hs	-	svg filter: unsupported primitive draws unfiltered with a note
-4764	test/SvgSpec.hs	-	svg filter: BackgroundImage input is unsupported
-4765	test/SvgSpec.hs	-	svg filter: a missing filter hides the element
-4766	test/SvgSpec.hs	-	svg filter: an empty filter hides the element
-4767	test/SvgSpec.hs	-	svg filter: CSS shorthand functions chain
-4768	test/SvgSpec.hs	-	svg filter: filter applies inside the clip
-4769	test/SvgSpec.hs	-	svg fuzz: truncations and bit flips never throw
-4770	test/SvgSpec.hs	-	svg fuzz: every fixture parses
-4771	test/SvgSpec.hs	-	svg fuzz: pathological inputs never throw
-4772	test/SvgSpec.hs	-	svg fuzz: pathological inputs are quick
-4773	test/SvgSpec.hs	-	svg image: nested data SVG renders
+4549	test/SvgSpec.hs	svg_path	svg: compact numbers 1.5.5-3e2
+4550	test/SvgSpec.hs	svg_path	svg: number list with commas and signs
+4551	test/SvgSpec.hs	svg_path	svg: exponent needs digits (3em is 3 then em)
+4552	test/SvgSpec.hs	svg_path	svg: trailing junk stops a list
+4553	test/SvgSpec.hs	svg_path	svg: huge exponent rejected
+4554	test/SvgSpec.hs	svg_path	svg: precise decimals
+4555	test/SvgSpec.hs	svg_path	svg: points drop an odd trailing number
+4556	test/SvgSpec.hs	svg_path	svg path: absolute and relative h/v/z
+4557	test/SvgSpec.hs	svg_path	svg path: implicit lineto after moveto
+4558	test/SvgSpec.hs	svg_path	svg path: relative moveto repeats are relative linetos
+4559	test/SvgSpec.hs	svg_path	svg path: implicit repeated curves
+4560	test/SvgSpec.hs	svg_path	svg path: smooth cubic reflects the control point
+4561	test/SvgSpec.hs	svg_path	svg path: smooth cubic without a previous cubic uses the current point
+4562	test/SvgSpec.hs	svg_path	svg path: smooth quadratic chain
+4563	test/SvgSpec.hs	svg_path	svg path: error keeps the prefix
+4564	test/SvgSpec.hs	svg_path	svg path: must start with a moveto
+4565	test/SvgSpec.hs	svg_path	svg path: after close, relative is from the subpath start
+4566	test/SvgSpec.hs	svg_path	svg path: close then draw starts a new subpath in the Path
+4567	test/SvgSpec.hs	svg_path	svg path: compact arc flags (a5 5 0 1010 0)
+4568	test/SvgSpec.hs	svg_path	svg path: arc flags with no separators before the end point (a1 1 0 00.5.5)
+4569	test/SvgSpec.hs	svg_path	svg path: arc's last cubic ends exactly at the end point
+4570	test/SvgSpec.hs	svg_path	svg path: out-of-range radii corrected (semicircle)
+4571	test/SvgSpec.hs	svg_path	svg path: sweep flag picks the side
+4572	test/SvgSpec.hs	svg_path	svg path: zero radius arc is a line
+4573	test/SvgSpec.hs	svg_path	svg path: arc to the current point is dropped
+4574	test/SvgSpec.hs	svg_path	svg path: large arc covers three quarter-turns or more
+4575	test/SvgSpec.hs	svg_path	svg path: arc cubic approximates the circle
+4576	test/SvgSpec.hs	svg_path	svg transform: translate then scale
+4577	test/SvgSpec.hs	svg_path	svg transform: commas between and inside
+4578	test/SvgSpec.hs	svg_path	svg transform: rotate about a point
+4579	test/SvgSpec.hs	svg_path	svg transform: skewX(45)
+4580	test/SvgSpec.hs	svg_path	svg transform: matrix passes through
+4581	test/SvgSpec.hs	svg_path	svg transform: malformed is Nothing
+4582	test/SvgSpec.hs	svg_path	svg transform: empty is identity
+4583	test/SvgSpec.hs	svg_path	svg colour: #rgb
+4584	test/SvgSpec.hs	svg_path	svg colour: #rgba
+4585	test/SvgSpec.hs	svg_path	svg colour: #rrggbb
+4586	test/SvgSpec.hs	svg_path	svg colour: #rrggbbaa
+4587	test/SvgSpec.hs	svg_path	svg colour: rgb() numbers
+4588	test/SvgSpec.hs	svg_path	svg colour: rgb() percentages
+4589	test/SvgSpec.hs	svg_path	svg colour: CSS4 space form with slash alpha
+4590	test/SvgSpec.hs	svg_path	svg colour: rgba()
+4591	test/SvgSpec.hs	svg_path	svg colour: rgba with percentage alpha
+4592	test/SvgSpec.hs	svg_path	svg colour: hsl()
+4593	test/SvgSpec.hs	svg_path	svg colour: hsla() space form
+4594	test/SvgSpec.hs	svg_path	svg colour: hsl hue in turns
+4595	test/SvgSpec.hs	svg_path	svg colour: names are case-insensitive
+4596	test/SvgSpec.hs	svg_path	svg colour: grey spellings
+4597	test/SvgSpec.hs	svg_path	svg colour: transparent
+4598	test/SvgSpec.hs	svg_path	svg colour: rebeccapurple
+4599	test/SvgSpec.hs	svg_path	svg colour: currentColor
+4600	test/SvgSpec.hs	svg_path	svg colour: ICC suffix ignored
+4601	test/SvgSpec.hs	svg_path	svg colour: invalid forms
+4602	test/SvgSpec.hs	svg_path	svg colour: all 147 SVG names present
+4603	test/SvgSpec.hs	svg_css	svg css: specificity #a .b c
+4604	test/SvgSpec.hs	svg_css	svg css: specificity of attribute and pseudo-class
+4605	test/SvgSpec.hs	svg_css	svg css: universal has no specificity
+4606	test/SvgSpec.hs	svg_css	svg css: bad selector rejected
+4607	test/SvgSpec.hs	svg_css	svg css: declarations with !important and url;base64
+4608	test/SvgSpec.hs	svg_css	svg css: comments and at-rules skipped
+4609	test/SvgSpec.hs	svg_css	svg css: a selector list splits into rules
+4610	test/SvgSpec.hs	svg_css	svg css: one bad selector drops the rule
+4611	test/SvgSpec.hs	svg	svg cascade: type < class < id
+4612	test/SvgSpec.hs	svg	svg cascade: presentation attribute loses to the sheet
+4613	test/SvgSpec.hs	svg	svg cascade: style attribute beats the sheet
+4614	test/SvgSpec.hs	svg	svg cascade: !important in the sheet beats the style attribute
+4615	test/SvgSpec.hs	svg	svg cascade: child combinator
+4616	test/SvgSpec.hs	svg	svg cascade: later rule of equal specificity wins
+4617	test/SvgSpec.hs	svg	svg cascade: invalid value falls back to the next declaration
+4618	test/SvgSpec.hs	svg	svg cascade: inheritance through groups
+4619	test/SvgSpec.hs	svg	svg cascade: inherit keyword on a non-inherited property
+4620	test/SvgSpec.hs	svg	svg cascade: :first-child and attribute selectors
+4621	test/SvgSpec.hs	svg	svg cascade: :hover never matches
+4622	test/SvgSpec.hs	svg	svg cascade: CDATA style sheet
+4623	test/SvgSpec.hs	svg	svg cascade: currentColor follows the element's own color
+4624	test/SvgSpec.hs	svg	svg cascade: the marker shorthand
+4625	test/SvgSpec.hs	svg	svg size: width/height
+4626	test/SvgSpec.hs	svg	svg size: units
+4627	test/SvgSpec.hs	svg	svg size: viewBox only
+4628	test/SvgSpec.hs	svg	svg size: width with viewBox aspect
+4629	test/SvgSpec.hs	svg	svg size: nothing uses the environment viewport
+4630	test/SvgSpec.hs	svg	svg size: zero area is Left
+4631	test/SvgSpec.hs	svg	svg size: not SVG is Left
+4632	test/SvgSpec.hs	svg	svg intrinsic size
+4633	test/SvgSpec.hs	svg	svg sniff
+4634	test/SvgSpec.hs	svg	svg viewBox: xMidYMid meet
+4635	test/SvgSpec.hs	svg	svg viewBox: xMinYMin meet
+4636	test/SvgSpec.hs	svg	svg viewBox: xMaxYMax meet
+4637	test/SvgSpec.hs	svg	svg viewBox: xMidYMid slice
+4638	test/SvgSpec.hs	svg	svg viewBox: xMinYMax slice
+4639	test/SvgSpec.hs	svg	svg viewBox: none stretches
+4640	test/SvgSpec.hs	svg	svg viewBox: offset origin
+4641	test/SvgSpec.hs	svg	svg units: x vs y percentages
+4642	test/SvgSpec.hs	svg	svg units: percentages use the viewBox
+4643	test/SvgSpec.hs	svg	svg units: mm, cm, pc
+4644	test/SvgSpec.hs	svg	svg units: em and ex follow font-size
+4645	test/SvgSpec.hs	svg	svg units: circle r percentage uses the normalised diagonal
+4646	test/SvgSpec.hs	svg	svg units: stroke-width percentage
+4647	test/SvgSpec.hs	svg	svg xml: Illustrator entity for the namespace
+4648	test/SvgSpec.hs	svg	svg xml: internal entities in Cmedit.Xml
+4649	test/SvgSpec.hs	svg	svg xml: entity expansion is bounded
+4650	test/SvgSpec.hs	svg	svg xml: an attribute grows by at most maxXmlAttrExpansion
+4651	test/SvgSpec.hs	svg	svg xml: entity expansion has a document-wide budget
+4652	test/SvgSpec.hs	svg	svg xml: past the budget, references are left as written
+4653	test/SvgSpec.hs	svg	svg xml: text nodes share the budget
+4654	test/SvgSpec.hs	svg	svg xml: a long attribute without entities is kept whole
+4655	test/SvgSpec.hs	svg	svg xml: qualified names kept by parseXmlQualified
+4656	test/SvgSpec.hs	svg	svg xml: foreign attributes do not answer for SVG ones
+4657	test/SvgSpec.hs	svg	svg xml: foreign elements are skipped
+4658	test/SvgSpec.hs	svg	svg xml: xlink:href and href (href wins)
+4659	test/SvgSpec.hs	svg	svg encoding: UTF-16 with BOM
+4660	test/SvgSpec.hs	svg	svg encoding: UTF-16 without BOM
+4661	test/SvgSpec.hs	svg	svg encoding: UTF-8 BOM
+4662	test/SvgSpec.hs	svg	svg gzip: .svgz (stored deflate block)
+4663	test/SvgSpec.hs	svg	svg gzip: name field skipped
+4664	test/SvgSpec.hs	svg	svg gzip: truncated stream is Left, not an exception
+4665	test/SvgSpec.hs	svg	svg paint: none draws nothing
+4666	test/SvgSpec.hs	svg	svg paint: missing server uses the fallback
+4667	test/SvgSpec.hs	svg	svg paint: missing server without fallback is none
+4668	test/SvgSpec.hs	svg	svg paint: fill-opacity folds into a solid colour
+4669	test/SvgSpec.hs	svg	svg paint: element opacity on one leaf folds (no group)
+4670	test/SvgSpec.hs	svg	svg paint: opacity on fill+stroke groups
+4671	test/SvgSpec.hs	svg	svg gradient: objectBoundingBox maps onto the bbox
+4672	test/SvgSpec.hs	svg	svg gradient: userSpaceOnUse with percentages and a transform
+4673	test/SvgSpec.hs	svg	svg gradient: href chain inherits stops and attributes
+4674	test/SvgSpec.hs	svg	svg gradient: self-referencing href terminates
+4675	test/SvgSpec.hs	svg	svg gradient: offsets clamped and monotonic
+4676	test/SvgSpec.hs	svg	svg gradient: one stop is a solid colour
+4677	test/SvgSpec.hs	svg	svg gradient: no stops is none
+4678	test/SvgSpec.hs	svg	svg paint: unusable server uses the fallback (no stops)
+4679	test/SvgSpec.hs	svg	svg paint: horizontal line with an objectBoundingBox gradient uses the fallback
+4680	test/SvgSpec.hs	svg	svg paint: horizontal line with an objectBoundingBox gradient and no fallback draws nothing
+4681	test/SvgSpec.hs	svg	svg paint: empty pattern tile uses the fallback
+4682	test/SvgSpec.hs	svg	svg gradient: stop-opacity and fill-opacity multiply
+4683	test/SvgSpec.hs	svg	svg gradient: zero-area bbox with objectBoundingBox paints nothing
+4684	test/SvgSpec.hs	svg	svg gradient: radial focal point and radius
+4685	test/SvgSpec.hs	svg	svg gradient: stop-color currentColor
+4686	test/SvgSpec.hs	svg	svg pattern: tile cell, steps and content
+4687	test/SvgSpec.hs	svg	svg pattern: viewBox and patternTransform
+4688	test/SvgSpec.hs	svg	svg pattern: recursive pattern does not hang
+4689	test/SvgSpec.hs	svg	svg pattern: translucent pattern fill is grouped
+4690	test/SvgSpec.hs	svg_structure	svg use: x/y translate the instance
+4691	test/SvgSpec.hs	svg_structure	svg use: transform applies before the x/y translate
+4692	test/SvgSpec.hs	svg_structure	svg use: content inherits from the use
+4693	test/SvgSpec.hs	svg_structure	svg use: symbol with viewBox scales to the use's size
+4694	test/SvgSpec.hs	svg_structure	svg use: symbol clips to its viewport
+4695	test/SvgSpec.hs	svg_structure	svg use: symbols are not drawn in place
+4696	test/SvgSpec.hs	svg_structure	svg use: self reference terminates
+4697	test/SvgSpec.hs	svg_structure	svg use: mutual recursion terminates
+4698	test/SvgSpec.hs	svg_structure	svg use: exponential use fan is bounded (fuel) and noted
+4699	test/SvgSpec.hs	svg_structure	svg use: a fan of 1000 instances renders 1000 leaves
+4700	test/SvgSpec.hs	svg_structure	svg use: instances of one target share the same commands
+4701	test/SvgSpec.hs	svg_structure	svg use: paths are parsed once and shared across instances
+4702	test/SvgSpec.hs	svg_structure	svg nested svg: viewport translate, clip and viewBox
+4703	test/SvgSpec.hs	svg_structure	svg nested svg: overflow visible skips the clip
+4704	test/SvgSpec.hs	svg_structure	svg switch: first passing child only
+4705	test/SvgSpec.hs	svg_structure	svg display/visibility: none hides children, hidden does not
+4706	test/SvgSpec.hs	svg_structure	svg rect: rx alone sets ry, and is clamped
+4707	test/SvgSpec.hs	svg_structure	svg shapes: negative or zero sizes are not drawn
+4708	test/SvgSpec.hs	svg_structure	svg shapes: ellipse auto radius
+4709	test/SvgSpec.hs	svg_structure	svg shapes: polygon closes, polyline does not
+4710	test/SvgSpec.hs	svg_structure	svg stroke: properties and odd dash array
+4711	test/SvgSpec.hs	svg_structure	svg stroke: dash percentages, negative dash invalid, zero width none
+4712	test/SvgSpec.hs	svg_structure	svg stroke: paint-order puts stroke first
+4713	test/SvgSpec.hs	svg_structure	svg stroke: non-scaling-stroke strokes in scene space
+4714	test/SvgSpec.hs	svg_structure	svg clip: union of children with per-child clip-rule
+4715	test/SvgSpec.hs	svg_structure	svg clip: objectBoundingBox units map onto the bbox
+4716	test/SvgSpec.hs	svg_structure	svg clip: clip-path on the clipPath nests
+4717	test/SvgSpec.hs	svg_structure	svg clip: clip-path on a child becomes an alpha mask
+4718	test/SvgSpec.hs	svg_structure	svg clip: use inside clipPath
+4719	test/SvgSpec.hs	svg_structure	svg clip: empty clipPath clips everything
+4720	test/SvgSpec.hs	svg_structure	svg clip: missing reference is ignored
+4721	test/SvgSpec.hs	svg_structure	svg mask: luminance soft mask with the default region
+4722	test/SvgSpec.hs	svg_structure	svg mask: mask-type alpha
+4723	test/SvgSpec.hs	svg_structure	svg mask: element opacity shares the mask's group
+4724	test/SvgSpec.hs	svg_structure	svg marker: start/mid/end placed at every vertex
+4725	test/SvgSpec.hs	svg_structure	svg marker: orient auto, refX/refY and strokeWidth scale
+4726	test/SvgSpec.hs	svg_structure	svg marker: auto-start-reverse flips the start marker
+4727	test/SvgSpec.hs	svg_structure	svg marker: bisector at a corner
+4728	test/SvgSpec.hs	svg_structure	svg marker: arc counts as one vertex
+4729	test/SvgSpec.hs	svg_structure	svg marker: closed subpath has start, mids and a close vertex
+4730	test/SvgSpec.hs	svg_structure	svg image: data URI PNG with preserveAspectRatio
+4731	test/SvgSpec.hs	svg_structure	svg image: auto size from the image and pixelated rendering
+4732	test/SvgSpec.hs	svg_structure	svg image: nested SVG via a percent-encoded data URI
+4733	test/SvgSpec.hs	svg_structure	svg image: external reference through the resolver
+4734	test/SvgSpec.hs	svg_structure	svg image: opacity folds into the image
+4735	test/SvgSpec.hs	svg_structure	svg foreignObject is noted
+4736	test/SvgSpec.hs	svg_text	svg text: glyphs advance by font size / em
+4737	test/SvgSpec.hs	svg_text	svg text: glyph space is flipped (y up)
+4738	test/SvgSpec.hs	svg_text	svg text: text-anchor middle and end over the chunk
+4739	test/SvgSpec.hs	svg_text	svg text: x/y/dx/dy lists
+4740	test/SvgSpec.hs	svg_text	svg text: tspan positions override, chunks re-anchor
+4741	test/SvgSpec.hs	svg_text	svg text: whitespace collapses across elements and trims
+4742	test/SvgSpec.hs	svg_text	svg text: xml:space preserve keeps spaces
+4743	test/SvgSpec.hs	svg_text	svg text: letter- and word-spacing
+4744	test/SvgSpec.hs	svg_text	svg text: kerning
+4745	test/SvgSpec.hs	svg_text	svg text: rotate list, last value repeats
+4746	test/SvgSpec.hs	svg_text	svg text: glyph cache keys are per face and glyph
+4747	test/SvgSpec.hs	svg_text	svg text: tspan fill makes its own run
+4748	test/SvgSpec.hs	svg_text	svg text: stroke outlines the glyphs
+4749	test/SvgSpec.hs	svg_text	svg text: dominant-baseline central
+4750	test/SvgSpec.hs	svg_text	svg text: no face means no glyphs and a note
+4751	test/SvgSpec.hs	svg_text	svg text: per-character fallback through the family list
+4752	test/SvgSpec.hs	svg_text	svg text: font query carries family list, weight and style
+4753	test/SvgSpec.hs	svg_text	svg text: textPath places glyph midpoints on the path
+4754	test/SvgSpec.hs	svg_text	svg text: textPath hides glyphs past the end, anchors along the path
+4755	test/SvgSpec.hs	svg_text	svg text: text in a clip path
+4756	test/SvgSpec.hs	svg_filters	svg filter: blur with the default region
+4757	test/SvgSpec.hs	svg_filters	svg filter: named results, in/in2, merge and composite
+4758	test/SvgSpec.hs	svg_filters	svg filter: colour matrix types expand to 20 values
+4759	test/SvgSpec.hs	svg_filters	svg filter: primitiveUnits objectBoundingBox scales values and subregions
+4760	test/SvgSpec.hs	svg_filters	svg filter: color-interpolation-filters sRGB
+4761	test/SvgSpec.hs	svg_filters	svg filter: drop shadow and blend
+4762	test/SvgSpec.hs	svg_filters	svg filter: linear component transfer becomes a matrix
+4763	test/SvgSpec.hs	svg_filters	svg filter: unsupported primitive draws unfiltered with a note
+4764	test/SvgSpec.hs	svg_filters	svg filter: BackgroundImage input is unsupported
+4765	test/SvgSpec.hs	svg_filters	svg filter: a missing filter hides the element
+4766	test/SvgSpec.hs	svg_filters	svg filter: an empty filter hides the element
+4767	test/SvgSpec.hs	svg_filters	svg filter: CSS shorthand functions chain
+4768	test/SvgSpec.hs	svg_filters	svg filter: filter applies inside the clip
+4769	test/SvgSpec.hs	svg_filters	svg fuzz: truncations and bit flips never throw
+4770	test/SvgSpec.hs	svg_filters	svg fuzz: every fixture parses
+4771	test/SvgSpec.hs	svg_filters	svg fuzz: pathological inputs never throw
+4772	test/SvgSpec.hs	svg_filters	svg fuzz: pathological inputs are quick
+4773	test/SvgSpec.hs	svg_filters	svg image: nested data SVG renders
 4774	test/SvgViewSpec.hs	-	svg: opening an .svg enters the picture view
 4775	test/SvgViewSpec.hs	-	svg: the buffer under the picture is the document
 4776	test/SvgViewSpec.hs	-	svg: a fresh picture asks the driver for a parse

@@ -538,3 +538,11 @@ impl<'a> Builder<'a, '_, '_> {
         Some(p)
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/original/svg_path.rs"]
+pub(crate) mod original_svg_path;
+
+#[cfg(test)]
+#[path = "../../../tests/original/svg.rs"]
+pub(crate) mod original_svg;

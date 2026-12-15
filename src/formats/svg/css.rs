@@ -322,3 +322,7 @@ pub(super) fn apply(
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "../../../tests/original/svg_css.rs"]
+pub(super) mod original_svg_css;

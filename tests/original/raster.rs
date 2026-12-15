@@ -1572,3 +1572,9 @@ fn limits(t: &mut Checks) {
     );
     t.eq(4269, ink(&single(20, 20, fill(huge))), 200.);
 }
+
+// SVG and document tests need the identities the raster cache actually
+// uses. Keep access to the private glyph hint in this test-only module.
+pub(crate) fn glyph_identity(node: &Node) -> Option<(&std::sync::Arc<font::Face>, usize)> {
+    node.glyph.as_ref().map(|g| (&g.face, g.id))
+}
