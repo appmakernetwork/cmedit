@@ -3386,23 +3386,23 @@ id	source	rust	assertion
 3385	test/Spec.hs	config	config write appends the changed key
 3386	test/Spec.hs	config	config write does not append unchanged keys
 3387	test/Spec.hs	config	config write keeps original content when appending
-3388	test/Spec.hs	-	recent parse count
-3389	test/Spec.hs	-	recent parse entry
-3390	test/Spec.hs	-	recent path may contain colons
-3391	test/Spec.hs	-	recent roundtrip
+3388	test/Spec.hs	session	recent parse count
+3389	test/Spec.hs	session	recent parse entry
+3390	test/Spec.hs	session	recent path may contain colons
+3391	test/Spec.hs	session	recent roundtrip
 3392	test/Spec.hs	-	the recents parser is byte-identical to the pre-0030 one (7400 inputs)
-3393	test/Spec.hs	-	a recent path ending in a blank round-trips
-3394	test/Spec.hs	-	recent list is capped
+3393	test/Spec.hs	session	a recent path ending in a blank round-trips
+3394	test/Spec.hs	session	recent list is capped
 3395	test/Spec.hs	config	recent most-recent-first
 3396	test/Spec.hs	config	touch moves to front, keeps pos
-3397	test/Spec.hs	-	setLoaded restores remembered cursor
+3397	test/Spec.hs	session	setLoaded restores remembered cursor
 3398	test/Spec.hs	config	setLoaded touches recents front
-3399	test/Spec.hs	-	restored cursor clamps to buffer
-3400	test/Spec.hs	-	close records cursor into recents
+3399	test/Spec.hs	session	restored cursor clamps to buffer
+3400	test/Spec.hs	session	close records cursor into recents
 3401	test/Spec.hs	config	File menu lists closed recents
 3402	test/Spec.hs	config	open files are not offered as recents
 3403	test/Spec.hs	config	recent entry emits EffOpen
-3404	test/Spec.hs	-	recentsForPersist uses live cursor
+3404	test/Spec.hs	session	recentsForPersist uses live cursor
 3405	test/Spec.hs	lines	dup line content
 3406	test/Spec.hs	lines	dup cursor follows down
 3407	test/Spec.hs	lines	dup-up content
@@ -3550,7 +3550,7 @@ id	source	rust	assertion
 3549	test/Spec.hs	editor	Down past newest restores the draft
 3550	test/Spec.hs	editor	browse state ends
 3551	test/Spec.hs	editor	no-history Up moves focus
-3552	test/Spec.hs	-	history file round-trip
+3552	test/Spec.hs	session	history file round-trip
 3553	test/Spec.hs	editor	typing replaces a seeded term
 3554	test/Spec.hs	editor	after an arrow, typing edits in place
 3555	test/Spec.hs	editor	candidates nearest-first, deduped
@@ -4003,137 +4003,137 @@ id	source	rust	assertion
 4002	test/Spec.hs	journal	a recovered table stays modified after editing and undoing
 4003	test/Spec.hs	journal	a recovered table keeps its journal after editing and undoing
 4004	test/Spec.hs	journal	saving a recovered table clears the flag normally
-4005	test/Spec.hs	-	session round-trip: folder, files, active, mtimes, closed
-4006	test/Spec.hs	-	session round-trip: no folder
-4007	test/Spec.hs	-	session round-trip: no closed stamp
-4008	test/Spec.hs	-	session round-trip: every mtime absent
-4009	test/Spec.hs	-	session round-trip: no files
-4010	test/Spec.hs	-	session round-trip: nothing at all
-4011	test/Spec.hs	-	the rendered version line is v2
-4012	test/Spec.hs	-	the format version written is 2
-4013	test/Spec.hs	-	a version from the future is no session
-4014	test/Spec.hs	-	a file that is not a session is rejected
-4015	test/Spec.hs	-	an empty session file is no session
-4016	test/Spec.hs	-	garbage is no session
-4017	test/Spec.hs	-	a truncated final entry line is skipped
-4018	test/Spec.hs	-	an active index out of range still parses (planRestore clamps it)
-4019	test/Spec.hs	-	v2 keeps colons in the path after three leading fields
-4020	test/Spec.hs	-	v1 keeps colons in the path after two leading fields
-4021	test/Spec.hs	-	splitLeadingFields takes exactly k fields
-4022	test/Spec.hs	-	splitLeadingFields fails when there are too few separators
-4023	test/Spec.hs	-	a v1 session file parses, with no mtimes
-4024	test/Spec.hs	-	a v1 session records no closed stamp
-4025	test/Spec.hs	-	CRLF, blanks and unknown keys are tolerated
-4026	test/Spec.hs	-	an absent active line reads as the first file
-4027	test/Spec.hs	-	an empty folder value is no folder
-4028	test/Spec.hs	-	restore keeps the session's order
-4029	test/Spec.hs	-	restore keeps the recorded active file
-4030	test/Spec.hs	-	restore skips the files that are gone
-4031	test/Spec.hs	-	a missing file ahead of the active one shifts it down
-4032	test/Spec.hs	-	two missing files ahead of it shift it twice
-4033	test/Spec.hs	-	a missing active file lands on the next survivor
-4034	test/Spec.hs	-	a missing active file at the end clamps to the last survivor
-4035	test/Spec.hs	-	an out-of-range active index is clamped
-4036	test/Spec.hs	-	the recorded count is reported for the 'N of M' note
-4037	test/Spec.hs	-	nothing surviving is an empty plan
-4038	test/Spec.hs	-	a short existence list means the rest are gone
-4039	test/Spec.hs	-	the session records open files in order
-4040	test/Spec.hs	-	the session records which file is active
-4041	test/Spec.hs	-	an untitled buffer is not recorded
-4042	test/Spec.hs	-	an untitled active buffer records the nearest recorded document
-4043	test/Spec.hs	-	the manual's pseudo-path is not recorded
+4005	test/Spec.hs	session	session round-trip: folder, files, active, mtimes, closed
+4006	test/Spec.hs	session	session round-trip: no folder
+4007	test/Spec.hs	session	session round-trip: no closed stamp
+4008	test/Spec.hs	session	session round-trip: every mtime absent
+4009	test/Spec.hs	session	session round-trip: no files
+4010	test/Spec.hs	session	session round-trip: nothing at all
+4011	test/Spec.hs	session	the rendered version line is v2
+4012	test/Spec.hs	session	the format version written is 2
+4013	test/Spec.hs	session	a version from the future is no session
+4014	test/Spec.hs	session	a file that is not a session is rejected
+4015	test/Spec.hs	session	an empty session file is no session
+4016	test/Spec.hs	session	garbage is no session
+4017	test/Spec.hs	session	a truncated final entry line is skipped
+4018	test/Spec.hs	session	an active index out of range still parses (planRestore clamps it)
+4019	test/Spec.hs	session	v2 keeps colons in the path after three leading fields
+4020	test/Spec.hs	session	v1 keeps colons in the path after two leading fields
+4021	test/Spec.hs	session	splitLeadingFields takes exactly k fields
+4022	test/Spec.hs	session	splitLeadingFields fails when there are too few separators
+4023	test/Spec.hs	session	a v1 session file parses, with no mtimes
+4024	test/Spec.hs	session	a v1 session records no closed stamp
+4025	test/Spec.hs	session	CRLF, blanks and unknown keys are tolerated
+4026	test/Spec.hs	session	an absent active line reads as the first file
+4027	test/Spec.hs	session	an empty folder value is no folder
+4028	test/Spec.hs	session	restore keeps the session's order
+4029	test/Spec.hs	session	restore keeps the recorded active file
+4030	test/Spec.hs	session	restore skips the files that are gone
+4031	test/Spec.hs	session	a missing file ahead of the active one shifts it down
+4032	test/Spec.hs	session	two missing files ahead of it shift it twice
+4033	test/Spec.hs	session	a missing active file lands on the next survivor
+4034	test/Spec.hs	session	a missing active file at the end clamps to the last survivor
+4035	test/Spec.hs	session	an out-of-range active index is clamped
+4036	test/Spec.hs	session	the recorded count is reported for the 'N of M' note
+4037	test/Spec.hs	session	nothing surviving is an empty plan
+4038	test/Spec.hs	session	a short existence list means the rest are gone
+4039	test/Spec.hs	session	the session records open files in order
+4040	test/Spec.hs	session	the session records which file is active
+4041	test/Spec.hs	session	an untitled buffer is not recorded
+4042	test/Spec.hs	session	an untitled active buffer records the nearest recorded document
+4043	test/Spec.hs	session	the manual's pseudo-path is not recorded
 4044	test/Spec.hs	-	the pure session carries no closed stamp
-4045	test/Spec.hs	-	a document with no disk baseline records no mtime
-4046	test/Spec.hs	-	the session records the open folder
-4047	test/Spec.hs	-	the session records live cursor positions
-4048	test/Spec.hs	-	a cursor move is not a session change
-4049	test/Spec.hs	-	opening a file is a session change
-4050	test/Spec.hs	-	switching files is a session change
-4051	test/Spec.hs	-	the shape is the persisted session's folder, paths and active index
+4045	test/Spec.hs	session	a document with no disk baseline records no mtime
+4046	test/Spec.hs	session	the session records the open folder
+4047	test/Spec.hs	session	the session records live cursor positions
+4048	test/Spec.hs	session	a cursor move is not a session change
+4049	test/Spec.hs	session	opening a file is a session change
+4050	test/Spec.hs	session	switching files is a session change
+4051	test/Spec.hs	session	the shape is the persisted session's folder, paths and active index
 4052	test/Spec.hs	-	0029: sessionShape does not force a table document's cursor position
 4053	test/Spec.hs	-	0029: ...and the bomb is armed (sessionForPersist does force it)
-4054	test/Spec.hs	-	a restored cursor is seeded from the session
-4055	test/Spec.hs	-	a restored cursor is clamped to the file as it is now
-4056	test/Spec.hs	-	a backgrounded document's cursor is seeded too
-4057	test/Spec.hs	-	seeding a path that is not open moves no cursor
-4058	test/Spec.hs	-	restore-session = on parses
-4059	test/Spec.hs	-	restore-session parses without warnings
-4060	test/Spec.hs	-	restore-session round-trips through updateConfigText
-4061	test/Spec.hs	-	restore-session is off by default
-4062	test/Spec.hs	-	a session file is named <hash>-<basename>.session
-4063	test/Spec.hs	-	two folders sharing a basename get different session files
-4064	test/Spec.hs	-	the same folder always gets the same session file
-4065	test/Spec.hs	-	the folderless session has its own key
-4066	test/Spec.hs	-	a folder's snapshot directory is its session file minus the extension
-4067	test/Spec.hs	-	only .session names are ours
-4068	test/Spec.hs	-	the fallback picks the most recently written session
-4069	test/Spec.hs	-	an unstamped v1 session loses to anything stamped
-4070	test/Spec.hs	-	an unstamped session still wins when it is all there is
-4071	test/Spec.hs	-	no sessions is no fallback
-4072	test/Spec.hs	-	a folder under home is abbreviated
-4073	test/Spec.hs	-	the home directory itself is just ~
-4074	test/Spec.hs	-	a trailing separator on $HOME does not eat the one after it
-4075	test/Spec.hs	-	a sibling that merely starts with home's name is left alone
-4076	test/Spec.hs	-	a path outside home is left alone
-4077	test/Spec.hs	-	an empty home abbreviates nothing
-4078	test/Spec.hs	-	summarizing keeps folder, count and stamp
-4079	test/Spec.hs	-	sessions are offered newest first
-4080	test/Spec.hs	-	at most sessionMenuMax sessions are offered
-4081	test/Spec.hs	-	the live session's own folder is not offered
-4082	test/Spec.hs	-	with a folder open, the folderless session is still omitted
-4083	test/Spec.hs	-	sessions are de-duplicated by folder, newest kept
-4084	test/Spec.hs	-	a session's label is its folder's basename and file count
-4085	test/Spec.hs	-	one file is not pluralised
+4054	test/Spec.hs	session	a restored cursor is seeded from the session
+4055	test/Spec.hs	session	a restored cursor is clamped to the file as it is now
+4056	test/Spec.hs	session	a backgrounded document's cursor is seeded too
+4057	test/Spec.hs	session	seeding a path that is not open moves no cursor
+4058	test/Spec.hs	session	restore-session = on parses
+4059	test/Spec.hs	session	restore-session parses without warnings
+4060	test/Spec.hs	session	restore-session round-trips through updateConfigText
+4061	test/Spec.hs	session	restore-session is off by default
+4062	test/Spec.hs	session	a session file is named <hash>-<basename>.session
+4063	test/Spec.hs	session	two folders sharing a basename get different session files
+4064	test/Spec.hs	session	the same folder always gets the same session file
+4065	test/Spec.hs	session	the folderless session has its own key
+4066	test/Spec.hs	session	a folder's snapshot directory is its session file minus the extension
+4067	test/Spec.hs	session	only .session names are ours
+4068	test/Spec.hs	session	the fallback picks the most recently written session
+4069	test/Spec.hs	session	an unstamped v1 session loses to anything stamped
+4070	test/Spec.hs	session	an unstamped session still wins when it is all there is
+4071	test/Spec.hs	session	no sessions is no fallback
+4072	test/Spec.hs	session	a folder under home is abbreviated
+4073	test/Spec.hs	session	the home directory itself is just ~
+4074	test/Spec.hs	session	a trailing separator on $HOME does not eat the one after it
+4075	test/Spec.hs	session	a sibling that merely starts with home's name is left alone
+4076	test/Spec.hs	session	a path outside home is left alone
+4077	test/Spec.hs	session	an empty home abbreviates nothing
+4078	test/Spec.hs	session	summarizing keeps folder, count and stamp
+4079	test/Spec.hs	session	sessions are offered newest first
+4080	test/Spec.hs	session	at most sessionMenuMax sessions are offered
+4081	test/Spec.hs	session	the live session's own folder is not offered
+4082	test/Spec.hs	session	with a folder open, the folderless session is still omitted
+4083	test/Spec.hs	session	sessions are de-duplicated by folder, newest kept
+4084	test/Spec.hs	session	a session's label is its folder's basename and file count
+4085	test/Spec.hs	session	one file is not pluralised
 4086	test/Spec.hs	-	the folderless session says so
-4087	test/Spec.hs	-	a very long basename is elided from the left
-4088	test/Spec.hs	-	MARestoreSession addresses the entry its label names
-4089	test/Spec.hs	-	sessions sit above the recents, and both above the tail
-4090	test/Spec.hs	-	no sessions means no session section
-4091	test/Spec.hs	-	folderless history adds no File-menu row or separators
-4092	test/Spec.hs	-	a session whose initial is free claims it
-4093	test/Spec.hs	-	a session whose initial is taken gets none
-4094	test/Spec.hs	-	a session whose initial is a digit gets none
-4095	test/Spec.hs	-	a folderless session has no mnemonic because it is omitted
-4096	test/Spec.hs	-	two sessions cannot claim the same letter
-4097	test/Spec.hs	-	every File-menu mnemonic is unique with sessions and recents present
-4098	test/Spec.hs	-	every dropdown's mnemonics stay unique
-4099	test/Spec.hs	-	assignSessionMnemonics touches nothing but session rows
-4100	test/Spec.hs	-	assignSessionMnemonics marks a free initial
-4101	test/Spec.hs	-	v1: no recorded mtime means no change detection
-4102	test/Spec.hs	-	recorded == disk: not listed
-4103	test/Spec.hs	-	recorded /= disk with a snapshot: offered
-4104	test/Spec.hs	-	recorded /= disk with no snapshot: listed and annotated
-4105	test/Spec.hs	-	the file is gone: skipped and counted by planRestore, never listed
-4106	test/Spec.hs	-	a stamp mismatch degrades to the disk-only row
-4107	test/Spec.hs	-	a file older than the record is a change too
-4108	test/Spec.hs	-	a plain text document is snapshotted
-4109	test/Spec.hs	-	an unmodified document is snapshotted too (unlike a journal)
-4110	test/Spec.hs	-	a CSV is snapshotted through its table, not its stale buffer
-4111	test/Spec.hs	-	an untitled buffer is not snapshotted
-4112	test/Spec.hs	-	the manual's pseudo-path is not snapshotted
-4113	test/Spec.hs	-	a read-only view with no buffer is not snapshotted
-4114	test/Spec.hs	-	a document over the cap gets no snapshot
-4115	test/Spec.hs	-	a snapshot round-trips through the unmodified Journal serialiser
-4116	test/Spec.hs	-	the snapshot's text replaces the buffer
-4117	test/Spec.hs	-	the installed document is modified
-4118	test/Spec.hs	-	and carries the changed-on-disk marker
-4119	test/Spec.hs	-	its disk baseline is the session's, not the file's now
-4120	test/Spec.hs	-	its saved baseline is what was loaded from disk
-4121	test/Spec.hs	-	the offer list is emptied by the answer
-4122	test/Spec.hs	-	a document now in a buffer-less view is not patched
-4123	test/Spec.hs	-	a file with no snapshot is left exactly as loaded
-4124	test/Spec.hs	-	a document with unsaved edits is never overwritten by a snapshot
-4125	test/Spec.hs	-	...and a backgrounded dirty document is protected too
-4126	test/Spec.hs	-	the changed-files dialog is titled as the plan pins it
-4127	test/Spec.hs	-	with a snapshot it offers both answers
-4128	test/Spec.hs	-	with nothing to offer it degrades to a single OK
-4129	test/Spec.hs	-	a file with no usable snapshot is annotated per file
-4130	test/Spec.hs	-	each listed file carries the stale marker
-4131	test/Spec.hs	-	nothing changed means no dialog
-4132	test/Spec.hs	-	Esc out of the changed-files prompt leaves the buffer alone
-4133	test/Spec.hs	-	Enter on the default answer (Latest on Disk) changes nothing
-4134	test/Spec.hs	-	Tab then Enter (As You Left Them) installs the snapshot
-4135	test/Spec.hs	-	the single-OK form has nothing but the no-op
+4087	test/Spec.hs	session	a very long basename is elided from the left
+4088	test/Spec.hs	session	MARestoreSession addresses the entry its label names
+4089	test/Spec.hs	session	sessions sit above the recents, and both above the tail
+4090	test/Spec.hs	session	no sessions means no session section
+4091	test/Spec.hs	session	folderless history adds no File-menu row or separators
+4092	test/Spec.hs	session	a session whose initial is free claims it
+4093	test/Spec.hs	session	a session whose initial is taken gets none
+4094	test/Spec.hs	session	a session whose initial is a digit gets none
+4095	test/Spec.hs	session	a folderless session has no mnemonic because it is omitted
+4096	test/Spec.hs	session	two sessions cannot claim the same letter
+4097	test/Spec.hs	session	every File-menu mnemonic is unique with sessions and recents present
+4098	test/Spec.hs	session	every dropdown's mnemonics stay unique
+4099	test/Spec.hs	session	assignSessionMnemonics touches nothing but session rows
+4100	test/Spec.hs	session	assignSessionMnemonics marks a free initial
+4101	test/Spec.hs	session	v1: no recorded mtime means no change detection
+4102	test/Spec.hs	session	recorded == disk: not listed
+4103	test/Spec.hs	session	recorded /= disk with a snapshot: offered
+4104	test/Spec.hs	session	recorded /= disk with no snapshot: listed and annotated
+4105	test/Spec.hs	session	the file is gone: skipped and counted by planRestore, never listed
+4106	test/Spec.hs	session	a stamp mismatch degrades to the disk-only row
+4107	test/Spec.hs	session	a file older than the record is a change too
+4108	test/Spec.hs	session	a plain text document is snapshotted
+4109	test/Spec.hs	session	an unmodified document is snapshotted too (unlike a journal)
+4110	test/Spec.hs	session	a CSV is snapshotted through its table, not its stale buffer
+4111	test/Spec.hs	session	an untitled buffer is not snapshotted
+4112	test/Spec.hs	session	the manual's pseudo-path is not snapshotted
+4113	test/Spec.hs	session	a read-only view with no buffer is not snapshotted
+4114	test/Spec.hs	session	a document over the cap gets no snapshot
+4115	test/Spec.hs	session	a snapshot round-trips through the unmodified Journal serialiser
+4116	test/Spec.hs	session	the snapshot's text replaces the buffer
+4117	test/Spec.hs	session	the installed document is modified
+4118	test/Spec.hs	session	and carries the changed-on-disk marker
+4119	test/Spec.hs	session	its disk baseline is the session's, not the file's now
+4120	test/Spec.hs	session	its saved baseline is what was loaded from disk
+4121	test/Spec.hs	session	the offer list is emptied by the answer
+4122	test/Spec.hs	session	a document now in a buffer-less view is not patched
+4123	test/Spec.hs	session	a file with no snapshot is left exactly as loaded
+4124	test/Spec.hs	session	a document with unsaved edits is never overwritten by a snapshot
+4125	test/Spec.hs	session	...and a backgrounded dirty document is protected too
+4126	test/Spec.hs	session	the changed-files dialog is titled as the plan pins it
+4127	test/Spec.hs	session	with a snapshot it offers both answers
+4128	test/Spec.hs	session	with nothing to offer it degrades to a single OK
+4129	test/Spec.hs	session	a file with no usable snapshot is annotated per file
+4130	test/Spec.hs	session	each listed file carries the stale marker
+4131	test/Spec.hs	session	nothing changed means no dialog
+4132	test/Spec.hs	session	Esc out of the changed-files prompt leaves the buffer alone
+4133	test/Spec.hs	session	Enter on the default answer (Latest on Disk) changes nothing
+4134	test/Spec.hs	session	Tab then Enter (As You Left Them) installs the snapshot
+4135	test/Spec.hs	session	the single-OK form has nothing but the no-op
 4136	test/RasterSpec.hs	-	raster: a sub-pixel rectangle's ink is its exact area
 4137	test/RasterSpec.hs	-	raster: a rectangle's edge pixels carry the covered fraction
 4138	test/RasterSpec.hs	-	raster: a pixel-aligned rectangle is exactly opaque inside and clear outside

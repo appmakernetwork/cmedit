@@ -428,6 +428,7 @@ impl Editor {
                 for snapshot in std::mem::take(&mut self.snapshots) {
                     if let Some(doc) = self.docs.iter_mut().find(|doc| {
                         doc.path == snapshot.path
+                            && doc.pager.is_none()
                             && !doc.modified()
                             && !doc.source_document().readonly
                     }) {

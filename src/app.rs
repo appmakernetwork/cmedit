@@ -40,6 +40,8 @@ mod problems;
 mod search;
 mod settings;
 mod store;
+#[cfg(test)]
+pub(crate) use store::original_session;
 mod terminal;
 mod transfer;
 mod vector;

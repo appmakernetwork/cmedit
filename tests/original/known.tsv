@@ -92,6 +92,16 @@ id	reason	observed
 3313	After dropping the unsolicited full-size result Rust still accepts the requested 1/2.	expected 1, saw 2
 3314	Since the full-size result was discarded, further zoom can still request it.	expected None, saw Some(1)
 3316	Rust ignores the second unsolicited refinement while 1/2 already covers this view.	expected 2, saw 1
+3388	The Rust recent-file list expects absolute paths alone and ignores the original line:column:path records.	expected 3, saw 0
+3389	The original recent cursor and path are not parsed.	expected true, saw false
+3390	The original recent-file format with a colon in the path is ignored.	expected Some("/tmp/with:colon.txt"), saw None
+3391	Rust round-trips recent filenames but drops their cursor coordinates.	expected true, saw false
+3393	Trailing whitespace survives in paths, but remembered positions do not round-trip.	expected true, saw false
+3394	The 200 original-format entries are ignored before the 50-entry cap is tested.	expected 50, saw 0
+3397	Opening a text file does not restore its recent cursor.	expected true, saw false
+3399	The recent cursor is never loaded, so the shortened file opens at the origin.	expected true, saw false
+3400	The Rust recent list records only paths on close.	expected Pos { line: 9, col: 1 }, saw Pos { line: 0, col: 0 }
+3404	The session records text cursors but recents do not.	expected 9, saw 0
 3513	Go To records a two-line move as a navigation stop.	expected 1, saw 2
 3534	Typing replaces the selected filename. Haskell starts with the caret at the end.	expected true, saw false
 3625	Horizontal wheel scrolling keeps the caret at its original document position.	expected true, saw false
@@ -126,6 +136,12 @@ id	reason	observed
 3997	Recovering a changed CSV as untitled text loses table mode.	expected true, saw false
 3999	The recovery has no CSV grid to mark dirty.	expected true, saw false
 4004	The changed CSV recovers as plain text, so there is no grid to mark saved.	expected true, saw false
+4018	Rust clamps an out-of-range active index at parse time. Haskell clamps it during restore.	expected 99, saw 0
+4080	Rust offers eight session entries instead of four.	expected 4, saw 8
+4081	Rust offers the current workspace in the list.	expected ["api"], saw ["website", "api"]
+4083	Two stored sessions naming the same folder appear twice.	expected true, saw false
+4087	The session label keeps a long basename at full length.	expected true, saw false
+4119	Installing a snapshot keeps the current file's disk timestamp. Rust marks the document as restored separately.	expected Some(1000), saw Some(5000)
 5491	Opaque PNG uses RGBA (6) instead of RGB (2); all decoded pixels match.	expected (Some(2), true), saw (Some(6), true)
 5493	Opaque PNG uses RGBA (6) instead of RGB (2); all decoded pixels match.	expected (Some(2), true), saw (Some(6), true)
 5496	Opaque PNG uses RGBA (6) instead of RGB (2); all decoded pixels match.	expected (Some(2), true), saw (Some(6), true)

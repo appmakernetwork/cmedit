@@ -13,9 +13,17 @@ use std::{
 };
 
 pub fn config_dir() -> Option<PathBuf> {
+    #[cfg(test)]
+    if let Some(p) = original_session::state("config") {
+        return Some(p);
+    }
     super::config_path()?.parent().map(Path::to_path_buf)
 }
 pub fn cache_dir() -> Option<PathBuf> {
+    #[cfg(test)]
+    if let Some(p) = original_session::state("cache") {
+        return Some(p);
+    }
     env::var_os("XDG_CACHE_HOME")
         .map(PathBuf::from)
         .or_else(|| env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
@@ -227,7 +235,9 @@ impl Store {
         };
         for (i, d) in e.docs.iter().enumerate() {
             if let Some(path) = &d.path {
-                if i == e.active {
+                // An untitled active tab has no entry. Keep the nearest
+                // preceding named tab, or the first entry if none precedes it.
+                if i <= e.active {
                     session.active = session.files.len()
                 }
                 session.files.push(SessionFile {
@@ -480,3 +490,7 @@ fn save_positions(e: &Editor, config: &Path) -> io::Result<()> {
     }
     atomic(&path, value.as_bytes())
 }
+
+#[cfg(test)]
+#[path = "../../tests/original/session.rs"]
+pub(crate) mod original_session;
