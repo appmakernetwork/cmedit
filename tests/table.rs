@@ -562,6 +562,42 @@ fn quotes_are_never_restored_by_ignoring_delimiters_or_unterminated_fields() {
 }
 
 #[test]
+fn editing_either_side_of_a_long_record_preserves_unicode_positions_and_undo() {
+    let left = "尾🙂,";
+    let field = "ø界\"\"".repeat(4097);
+    let source = format!("id,data,notes\n{left}\"{field}\n\"\"second\",tail\n2,y,z");
+    let mut e = editor("long.csv", &source);
+    keys(&mut e, "\x1b[B\x1b[F");
+    assert_eq!(e.doc().cursor, Pos::new(2, 10));
+    keys(&mut e, "more\x1b[13;2uagain\t");
+    assert_eq!(e.doc().cursor, Pos::start(4));
+    keys(&mut e, "\x1b[A\x1b[Habc\t");
+    assert_eq!(e.doc().cursor, Pos::new(1, 4));
+    let edited = e.doc().buffer.text().into_owned();
+    assert_eq!(
+        edited,
+        source
+            .replacen(left, "abc,", 1)
+            .replace("tail", "\"more\nagain\"")
+    );
+    for _ in 0..4 {
+        keys(&mut e, "\x1a\x1a");
+        assert_eq!(e.doc().buffer.text(), source);
+        assert!(!e.doc().modified());
+        keys(&mut e, "\x19\x19");
+        assert_eq!(e.doc().buffer.text(), edited);
+        assert_eq!(e.doc().table.as_ref().unwrap().first_line(2), 4);
+    }
+    keys(&mut e, "\x1b[Fnew");
+    e.update(Key::Esc);
+    assert_eq!(e.doc().buffer.text(), edited);
+    let d = e.doc_mut();
+    d.goto_text(Pos::new(2, 3));
+    assert_eq!(d.table.as_ref().unwrap().current, Cell::new(1, 1));
+    assert_eq!(d.cursor, Pos::new(1, 4));
+}
+
+#[test]
 fn cancelling_a_virtual_cell_preserves_exact_source_and_no_redo_side_effects() {
     let mut e = editor("short.csv", "long,header,spans\n\"one\"");
     keys(&mut e, "\x1b[B\x1b[Fz");

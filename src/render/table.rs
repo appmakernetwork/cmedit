@@ -1,6 +1,6 @@
 use super::{Screen, Style};
 use crate::{
-    csv::{Cell, Table, column_name, unquote},
+    csv::{Cell, Table, column_name},
     editor::{Editor, Layout, thumb},
     width,
 };
@@ -41,7 +41,7 @@ pub(super) fn draw(e: &Editor, l: Layout, s: &mut Screen, t: &Table) {
         } else {
             Style::Gutter
         };
-        let text = t.row_text(&d.buffer, r.row);
+        let text = t.row_view(&d.buffer, r.row);
         s.clip(
             y,
             l.left,
@@ -59,10 +59,15 @@ pub(super) fn draw(e: &Editor, l: Layout, s: &mut Screen, t: &Table) {
             let cell = Cell::new(r.row, c.col);
             let current = cell == t.current;
             let selected = (a.row..=b.row).contains(&r.row) && (a.col..=b.col).contains(&c.col);
-            let val = unquote(t.raw(&text, cell));
+            let edit = if current { t.edit.as_ref() } else { None };
+            let val = if let Some(edit) = edit {
+                std::borrow::Cow::Borrowed(edit.field.text.as_str())
+            } else {
+                text.text(c.col, c.width, r.height)
+            };
             let style = if current {
                 Style::Focus
-            } else if find.is_some_and(|p| p.indices(val.chars(), true).next().is_some()) {
+            } else if find.is_some_and(|p| text.contains(c.col, p)) {
                 Style::Find
             } else if selected {
                 Style::Selected
@@ -71,7 +76,6 @@ pub(super) fn draw(e: &Editor, l: Layout, s: &mut Screen, t: &Table) {
             } else {
                 Style::Text
             };
-            let edit = if current { t.edit.as_ref() } else { None };
             let (line, col) = edit.map_or((0, 0), |x| x.field.line_col());
             let first = (line + 1).saturating_sub(r.height);
             let mut lines = val.split('\n').skip(first);

@@ -177,14 +177,53 @@ impl Buffer {
             .slices(self.0.line_start(start).bytes, self.0.line_start(end).bytes)
     }
 
-    fn line_bounds(&self, i: usize) -> (usize, usize) {
-        let start = self.0.line_start(i).bytes;
-        let end = if i < self.0.size().breaks {
-            self.0.line_start(i + 1).bytes - 1
+    pub(crate) fn line_start_byte(&self, i: usize) -> usize {
+        self.0.line_start(i).bytes
+    }
+
+    pub(crate) fn line_end_byte(&self, i: usize) -> usize {
+        if i < self.0.size().breaks {
+            self.line_start_byte(i + 1) - 1
         } else {
             self.bytes()
-        };
-        (start, end)
+        }
+    }
+
+    /// Byte indexes from a reader refer to this exact rope and always
+    /// land on scalar boundaries. Translate without copying the line.
+    pub(crate) fn byte_pos(&self, byte: usize) -> Pos {
+        let (leaf, prefix) = self.0.at(byte);
+        let head = &leaf[..byte - prefix.bytes];
+        let line = prefix.breaks + head.bytes().filter(|&b| b == b'\n').count();
+        let col = prefix.chars + head.chars().count() - self.0.line_start(line).chars;
+        Pos::new(line, col)
+    }
+
+    pub(crate) fn byte_range(&self, start: usize, end: usize) -> Cow<'_, str> {
+        debug_assert!(start <= end && end <= self.bytes());
+        self.0.range(start, end)
+    }
+
+    pub(crate) fn byte_chars(&self, start: usize, end: usize) -> impl Iterator<Item = char> {
+        self.0.slices(start, end).flat_map(str::chars)
+    }
+
+    /// A limit may land inside a multi-byte character. Round only that
+    /// end down, before asking the rope to join any split leaves.
+    pub(crate) fn byte_prefix(&self, start: usize, end: usize, limit: usize) -> Cow<'_, str> {
+        if end - start <= limit {
+            return self.byte_range(start, end);
+        }
+        let cutoff = start + limit;
+        let (leaf, prefix) = self.0.at(cutoff);
+        self.byte_range(
+            start,
+            prefix.bytes + leaf.floor_char_boundary(cutoff - prefix.bytes),
+        )
+    }
+
+    fn line_bounds(&self, i: usize) -> (usize, usize) {
+        (self.line_start_byte(i), self.line_end_byte(i))
     }
 
     pub fn line(&self, i: usize) -> Cow<'_, str> {
@@ -212,7 +251,7 @@ impl Buffer {
         let i = p.line.min(self.lines() - 1);
         Pos::new(i, p.col.min(self.len(i)))
     }
-    fn byte(&self, p: Pos) -> usize {
+    pub(crate) fn byte(&self, p: Pos) -> usize {
         let start = self.0.line_start(p.line);
         if p.col == 0 {
             start.bytes

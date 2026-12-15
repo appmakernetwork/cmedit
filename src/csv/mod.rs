@@ -5,12 +5,15 @@
 //! Each field uses four index bytes (24-bit end byte and clamped cell width).
 //! A Fenwick tree maps records to physical lines even after inserting quoted
 //! newlines. Width histograms let the widest cell shrink without a grid scan.
+mod cell;
+pub(crate) use cell::CellIndex;
 mod edit;
 pub use edit::Structure;
 mod layout;
 mod sheets;
 mod sort;
 mod spelling;
+mod view;
 use crate::{
     buffer::{Buffer, Pos},
     dialog::Field,
@@ -67,6 +70,10 @@ pub fn unquote(s: &str) -> Cow<'_, str> {
     let Some(body) = s.strip_prefix('"') else {
         return Cow::Borrowed(s);
     };
+    unquote_body(body)
+}
+
+fn unquote_body(body: &str) -> Cow<'_, str> {
     let Some((first, mut tail)) = body.split_once('"') else {
         return Cow::Borrowed(body);
     };
@@ -90,6 +97,22 @@ pub fn unquote(s: &str) -> Cow<'_, str> {
     Cow::Owned(out)
 }
 
+/// Streaming counterpart to `unquote` for fields spanning many rope leaves.
+/// A closing quote ends escaping. Keep any subsequent plain suffix.
+fn decoded(chars: impl Iterator<Item = char>) -> impl Iterator<Item = char> {
+    let mut chars = chars.peekable();
+    let mut quoted = chars.next_if_eq(&'"').is_some();
+    std::iter::from_fn(move || {
+        let c = chars.next()?;
+        if quoted && c == '"' && chars.next_if_eq(&'"').is_none() {
+            quoted = false;
+            chars.next()
+        } else {
+            Some(c)
+        }
+    })
+}
+
 pub fn quote(s: &str, sep: char) -> Cow<'_, str> {
     if s.contains([sep, '\r', '\n', '"']) {
         Cow::Owned(format!("\"{}\"", s.replace('"', "\"\"")))
@@ -101,10 +124,37 @@ pub fn quote(s: &str, sep: char) -> Cow<'_, str> {
 #[derive(Debug, Default)]
 struct Record {
     unclosed: bool,
-    optional_quotes: bool,
+    optional_quotes: u16,
     fields: Vec<u32>,
     lines: usize,
     height: usize,
+}
+
+fn optional_quotes(raw: &str, sep: char) -> bool {
+    raw.strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
+        .is_some_and(|s| !s.contains([sep, '\n', '"', '\r']))
+}
+
+fn dimensions(val: &str) -> (usize, usize) {
+    if val.is_ascii() && !val.contains('\n') {
+        return (val.len().clamp(3, 32), 1);
+    }
+    measure(val.chars())
+}
+
+fn measure(chars: impl Iterator<Item = char>) -> (usize, usize) {
+    let (mut width, mut widest, mut lines) = (0, 0, 1);
+    for c in chars {
+        if c == '\n' {
+            widest = widest.max(width);
+            lines += 1;
+            width = 0;
+        } else if width < 32 && widest < 32 {
+            width += width::ui_width(width, c);
+        }
+    }
+    (widest.max(width).clamp(3, 32), lines)
 }
 
 impl Record {
@@ -113,28 +163,14 @@ impl Record {
             return Err("Too many columns for table view");
         }
         let raw = &s[lo..hi];
-        let val = unquote(raw);
-        if !self.optional_quotes
-            && raw.starts_with('"')
-            && raw.ends_with('"')
-            && raw.len() == val.len() + 2
-            && !val.contains([sep, '\n', '"', '\r'])
-        {
-            self.optional_quotes = true;
-        }
-        let mut w = 0;
-        if val.is_ascii() && !val.contains('\n') {
-            w = val.len()
+        self.optional_quotes += u16::from(optional_quotes(raw, sep));
+        let (w, lines) = if raw.len() > 4096 && raw.starts_with('"') {
+            measure(decoded(raw.chars()))
         } else {
-            let mut lines = 0;
-            for line in val.split('\n') {
-                lines += 1;
-                w = w.max(width::cells(line))
-            }
-            self.height = self.height.max(lines);
-        }
-        self.fields
-            .push(hi as u32 | ((w.clamp(3, 32) as u32) << 24));
+            dimensions(&unquote(raw))
+        };
+        self.height = self.height.max(lines);
+        self.fields.push(hi as u32 | ((w as u32) << 24));
         Ok(())
     }
     fn parse(s: &str, sep: char, lines: usize) -> Result<Self> {
@@ -143,7 +179,7 @@ impl Record {
         }
         let mut rec = Self {
             unclosed: false,
-            optional_quotes: false,
+            optional_quotes: 0,
             fields: vec![],
             height: 1,
             lines,
@@ -200,19 +236,17 @@ fn records(
         }
         let first = i;
         let mut open = false;
-        let mut bytes = 0;
-        loop {
+        let begin = buf.line_start_byte(first);
+        let mut start = begin;
+        let s = loop {
             if i.is_multiple_of(512) && stop() {
                 return Err("Table indexing cancelled");
             }
-            if buf.len(i) > MAX_RECORD {
+            let end = buf.line_end_byte(i);
+            if end - begin > MAX_RECORD {
                 return Err("Record exceeds 16 MiB table limit");
             }
-            let s = buf.line(i);
-            bytes += s.len();
-            if bytes > MAX_RECORD {
-                return Err("Record exceeds 16 MiB table limit");
-            }
+            let s = buf.byte_range(start, end);
             if s.contains('"') {
                 let mut start = !open;
                 let mut chars = s.bytes().peekable();
@@ -228,10 +262,15 @@ fn records(
             }
             i += 1;
             if !open || i == buf.lines() {
-                break;
+                // Reuse the borrowed line for the common one-line record.
+                break if i == first + 1 {
+                    s
+                } else {
+                    buf.byte_range(begin, end)
+                };
             }
-        }
-        let s = buf.range(Pos::start(first), buf.eol(i - 1));
+            start = end + 1;
+        };
         let record = Record::parse(&s, sep, i - first)?;
         cells += record.fields.len();
         if cells > MAX_CELLS {
@@ -271,6 +310,7 @@ pub struct Editing {
     // A cheap persistent snapshot. The live rope can be saved immediately,
     // but an abandoned edit never consumes an undo slot or clears redo.
     pub(crate) before: Buffer,
+    pub(crate) index: Option<CellIndex>,
     pub(crate) original: String,
 }
 
@@ -322,7 +362,7 @@ impl Table {
         };
         records(buf, sep, stop, |_, _, record| {
             t.cells += record.fields.len();
-            t.quoted_rows += usize::from(record.optional_quotes);
+            t.quoted_rows += usize::from(record.optional_quotes != 0);
             t.counts
                 .resize(t.counts.len().max(record.fields.len()), [0; 33]);
             for (col, hist) in t.counts.iter_mut().enumerate().take(record.fields.len()) {
@@ -365,18 +405,21 @@ impl Table {
         n
     }
     pub fn row_text<'a>(&self, buf: &'a Buffer, row: usize) -> Cow<'a, str> {
-        let first = self.first_line(row);
-        buf.range(
-            Pos::start(first),
-            buf.eol(first + self.records[row].lines - 1),
-        )
+        let start = buf.line_start_byte(self.first_line(row));
+        buf.byte_range(start, start + self.records[row].end(self.row_len(row) - 1))
     }
     pub fn raw<'a>(&self, record: &'a str, cell: Cell) -> &'a str {
         let (a, b) = self.records[cell.row].bounds(cell.col);
         &record[a..b]
     }
     pub fn value(&self, buf: &Buffer, cell: Cell) -> String {
-        unquote(self.raw(&self.row_text(buf, cell.row), cell)).into_owned()
+        let (a, b) = self.field_bytes(buf, cell);
+        unquote(&buf.byte_range(a, b)).into_owned()
+    }
+    fn field_bytes(&self, buf: &Buffer, Cell { row, col }: Cell) -> (usize, usize) {
+        let start = buf.line_start_byte(self.first_line(row));
+        let (a, b) = self.records[row].bounds(col);
+        (start + a, start + b)
     }
     pub fn text_position(&self, buf: &Buffer) -> Pos {
         let Cell { row, col } = self.current;
@@ -384,12 +427,7 @@ impl Table {
         if col == 0 {
             return Pos::start(start);
         }
-        let text = self.row_text(buf, row);
-        let prefix = &text[..self.records[row].bounds(col).0];
-        Pos::new(
-            start + prefix.matches('\n').count(),
-            prefix.rsplit('\n').next().unwrap().chars().count(),
-        )
+        buf.byte_pos(buf.line_start_byte(start) + self.records[row].bounds(col).0)
     }
     pub fn goto_text(&mut self, buf: &Buffer, p: Pos) {
         let p = buf.clamp(p);
@@ -403,7 +441,7 @@ impl Table {
                 b = mid
             }
         }
-        let off = buf.range(Pos::start(self.first_line(a)), p).len();
+        let off = buf.byte(p) - buf.line_start_byte(self.first_line(a));
         let fields = &self.records[a].fields;
         let col = fields
             .partition_point(|&field| ((field as usize) & MAX_RECORD) < off)
@@ -467,8 +505,8 @@ impl Table {
         let prev = std::mem::replace(&mut self.records[row], record);
         let new = &self.records[row];
         self.cells = self.cells - prev.fields.len() + new.fields.len();
-        self.quoted_rows =
-            self.quoted_rows - usize::from(prev.optional_quotes) + usize::from(new.optional_quotes);
+        self.quoted_rows = self.quoted_rows - usize::from(prev.optional_quotes != 0)
+            + usize::from(new.optional_quotes != 0);
         self.counts
             .resize(self.counts.len().max(new.fields.len()), [0; 33]);
         self.widths.resize(self.counts.len(), 3);
@@ -490,6 +528,9 @@ impl Table {
     }
     fn update_record(&mut self, row: usize, record: Record) {
         let (old, new) = self.account(row, record);
+        self.update_lines(row, old, new);
+    }
+    fn update_lines(&mut self, row: usize, old: usize, new: usize) {
         if old != new {
             let mut i = row;
             while i < self.line_index.len() {
@@ -585,52 +626,34 @@ impl Table {
         self.update_record(row, Record::parse(&text, self.sep, lines)?);
         Ok(())
     }
-    pub fn set(&mut self, buf: &mut Buffer, cell: Cell, value: &str) -> Result<()> {
-        let Cell { row, col } = cell;
-        if row >= self.rows() || col >= MAX_FIELDS {
-            return Err("Cell outside table");
-        }
-        let value = crate::buffer::normalize(value);
-        if value.len() > MAX_RECORD {
-            return Err("Record exceeds 16 MiB table limit");
-        }
-        if self.records[row].unclosed && col >= self.row_len(row) {
-            return Err(UNCLOSED);
-        }
-        let text = self.row_text(buf, row);
-        let (a, b) = self.records[row].bounds(col);
-        if col < self.row_len(row) && unquote(&text[a..b]) == value {
-            return Ok(());
-        }
-        let mut updated = String::with_capacity(text.len() + value.len());
-        updated.push_str(&text[..a]);
-        if col >= self.row_len(row) {
-            updated.extend(std::iter::repeat_n(self.sep, col + 1 - self.row_len(row)))
-        }
-        updated.push_str(&quote(&value, self.sep));
-        updated.push_str(&text[b..]);
-        self.restore_spelling(row, &mut updated, 0);
-        if updated.len() > MAX_RECORD {
-            return Err("Record exceeds 16 MiB table limit");
-        }
-        let rec = Record::parse(&updated, self.sep, updated.matches('\n').count() + 1)?;
-        if self.cells - self.row_len(row) + rec.fields.len() > MAX_CELLS {
-            return Err("Too many cells for table view");
-        }
-        let line = self.first_line(row);
-        buf.replace(
-            Pos::start(line),
-            buf.eol(line + self.records[row].lines - 1),
-            &updated,
-        );
-        self.update_record(row, rec);
-        Ok(())
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn streaming_field_decoding_agrees_with_plain_and_malformed_values() {
+        let alphabet = ['"', '界', ',', '\n'];
+        for size in 0..=7 {
+            for mut choice in 0..4usize.pow(size) {
+                let text: String = (0..size)
+                    .map(|_| {
+                        let c = alphabet[choice % 4];
+                        choice /= 4;
+                        c
+                    })
+                    .collect();
+                let plain = unquote(&text);
+                assert!(decoded(text.chars()).eq(plain.chars()), "{text:?}");
+                assert_eq!(
+                    measure(decoded(text.chars())),
+                    dimensions(&plain),
+                    "{text:?}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn clipboard_limit_includes_escaping_delimiters_and_utf8() {

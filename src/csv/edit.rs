@@ -67,13 +67,10 @@ impl Table {
         }
         let (mut count, mut ordinal) = (0, 0);
         for row in 0..self.rows() {
-            let text = self.row_text(buf, row);
+            let text = self.row_view(buf, row);
             for col in 0..self.row_len(row) {
                 let cell = Cell::new(row, col);
-                if p.indices(unquote(self.raw(&text, cell)).chars(), true)
-                    .next()
-                    .is_some()
-                {
+                if text.contains(col, p) {
                     count += 1;
                     if cell == self.current {
                         ordinal = count;
@@ -95,7 +92,7 @@ impl Table {
             } else {
                 (self.current.row + j) % self.rows()
             };
-            let text = self.row_text(b, row);
+            let text = self.row_view(b, row);
             let cols = self.row_len(row);
             for k in 0..cols {
                 let col = if back { cols - 1 - k } else { k };
@@ -111,8 +108,7 @@ impl Table {
                     continue;
                 }
                 let cell = Cell::new(row, col);
-                let val = unquote(self.raw(&text, cell));
-                if p.indices(val.chars(), true).next().is_some() {
+                if text.contains(col, p) {
                     self.current = cell;
                     self.anchor = None;
                     self.edit = None;

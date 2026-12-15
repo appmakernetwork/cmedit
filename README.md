@@ -211,6 +211,9 @@ Drag the header borders to change column widths and the gutter `+` to
 expand a multiline row. Double-click to reset. Live Find highlights
 individual cells and counts each once in tables up to 20,000 grid
 positions and 4 Mi characters. F3 can search larger tables as well.
+Large fields are clipped for display one physical line at a time.
+Searching still reads complete values. Ordinary typing, Escape and undo
+in a neighbouring cell reuse the surrounding record's index.
 
 ### Documents and images
 

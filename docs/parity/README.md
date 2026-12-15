@@ -488,6 +488,21 @@ comparison. The spelling baseline shares the saved rope and only needs a
 line offset array for quoted tables with embedded newlines. Save All uses
 the positions at dispatch even if editing continues during the write.
 
+Single-field edits update the rope slice, width histogram, following field
+offsets and line counts. The [cell index](../../src/csv/cell.rs) in history
+contains a fixed number of integers. If a missing field was materialised
+or another field's quotes were restored, undo rebuilds the affected record.
+For unusually wide records, [the renderer](../../src/csv/view.rs) seeks
+to the start of each displayed line and limits the number of bytes decoded
+to the available columns plus room for combining marks. Live highlighting
+and F3 still match against all characters in each searched field.
+
+`python3 -B tools/table_bench.py --wide --output target/wide-table.json`
+measures a short cell next to an 8 MiB quoted value with embedded quotes,
+wide glyphs and a newline. It checks all saved values independently with
+Python's CSV reader. Pass `--previous PATH` to compare two optimized Rust
+executables. The normal 32 MiB CSV benchmark accepts that flag too.
+
 The soak driver now sends the table operations through the editor so it
 exercises the same history checkpoints and error handling as interactive
 use. Compare memory trends within a run. Older soak timings used lower-level

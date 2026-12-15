@@ -76,6 +76,14 @@ fn randomized_cross_leaf_edits_match_string() {
             )
         };
         let (p, q) = (pos(lo), pos(hi));
+        assert_eq!(buf.byte_pos(lo), p);
+        assert_eq!(buf.byte_pos(hi), q);
+        assert_eq!(buf.byte_range(lo, hi), expected[lo..hi]);
+        let limit = (hi - lo) / 2;
+        assert_eq!(
+            buf.byte_prefix(lo, hi, limit),
+            expected[lo..expected.floor_char_boundary(lo + limit)]
+        );
         if step % 200 == 0 {
             saved.push((buf.clone(), expected.clone()))
         }
@@ -83,6 +91,7 @@ fn randomized_cross_leaf_edits_match_string() {
         let end = buf.replace(p, q, &text);
         expected.replace_range(lo..hi, &text);
         assert_eq!(buf.byte(end), lo + text.len());
+        assert_eq!(buf.byte_pos(lo + text.len()), end);
         if step % 17 == 0 {
             buf.0.check();
             assert_eq!(buf.text(), expected);

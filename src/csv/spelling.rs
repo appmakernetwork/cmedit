@@ -2,7 +2,7 @@
 //! Otherwise deleting a character we just added to `"a"` leaves `a`, and
 //! the file stays dirty forever. Keep a shared rope root, never a second
 //! decoded grid. Single-line tables need no extra row index.
-use super::{Buffer, Pos, Record, Table};
+use super::{Buffer, Record, Table};
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Spelling {
@@ -35,40 +35,50 @@ impl Table {
 
     // Only consider the record being rebuilt. Neither moving through the
     // grid nor editing a cell should require scanning any other records.
-    pub(super) fn restore_spelling(&self, row: usize, out: &mut String, start: usize) {
-        let Some(saved) = &self.spelling else { return };
+    pub(super) fn spelling_candidate(
+        &self,
+        row: usize,
+        bytes: usize,
+    ) -> Option<(&Buffer, usize, usize, usize)> {
+        let saved = self.spelling.as_ref()?;
         if saved.sep != self.sep {
-            return;
+            return None;
         }
         let (first, end) = if saved.starts.is_empty() {
             if row >= saved.source.lines() {
-                return;
+                return None;
             }
             (row, row + 1)
         } else {
-            let Some(&end) = saved.starts.get(row + 1) else {
-                return;
-            };
-            (saved.starts[row] as usize, end as usize)
+            (
+                saved.starts.get(row).copied()? as usize,
+                saved.starts.get(row + 1).copied()? as usize,
+            )
         };
-        let raw = saved
-            .source
-            .range(Pos::start(first), saved.source.eol(end - 1));
-        let mut tail = &out[start..];
+        let lo = saved.source.line_start_byte(first);
+        let hi = saved.source.line_end_byte(end - 1);
         // The only permitted difference is one or more absent pairs of
         // optional quotes. Reject most edits on the byte count alone.
-        let removed = raw.len().saturating_sub(tail.len());
-        if removed == 0
-            || !removed.is_multiple_of(2)
-            || removed > 2 * super::MAX_FIELDS
-            || !raw.contains('"')
-        {
-            return;
+        let removed = (hi - lo).saturating_sub(bytes);
+        if removed == 0 || !removed.is_multiple_of(2) || removed > 2 * super::MAX_FIELDS {
+            return None;
         }
-        let Ok(old) = Record::parse(&raw, self.sep, end - first) else {
+        Some((&saved.source, lo, hi, end - first))
+    }
+
+    pub(super) fn restore_spelling(&self, row: usize, out: &mut String, start: usize) {
+        let mut tail = &out[start..];
+        let Some((source, lo, hi, lines)) = self.spelling_candidate(row, tail.len()) else {
             return;
         };
-        if !old.optional_quotes || old.unclosed {
+        let raw = source.byte_range(lo, hi);
+        if !raw.contains('"') {
+            return;
+        }
+        let Ok(old) = Record::parse(&raw, self.sep, lines) else {
+            return;
+        };
+        if old.optional_quotes == 0 || old.unclosed {
             return;
         }
         for c in 0..old.fields.len() {

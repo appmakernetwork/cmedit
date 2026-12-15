@@ -298,7 +298,7 @@ impl Rope {
     }
 
     /// Leaf containing a byte, and total size of all preceding leaves.
-    fn at(&self, mut byte: usize) -> (&str, Size) {
+    pub(super) fn at(&self, mut byte: usize) -> (&str, Size) {
         let mut tree = self;
         let mut prefix = Size::default();
         loop {

@@ -212,9 +212,10 @@ impl Editor {
                             .flatten()
                     {
                         let mut t = doc.table.take().unwrap();
+                        let index = t.index_at(cell);
                         let result = doc.change_table(
                             &mut t,
-                            Some(crate::document::RowChange::Edit(cell.row)),
+                            Some(crate::document::RowChange::Edit(cell, index)),
                             |t, b| t.set(b, cell, &r.text),
                         );
                         doc.table = Some(t);

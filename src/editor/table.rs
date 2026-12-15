@@ -69,7 +69,7 @@ impl Editor {
                     && edit.original != edit.field.text
                 {
                     d.buffer = edit.before;
-                    t.reindex(&d.buffer, t.current.row)
+                    t.restore_index(&d.buffer, t.current, edit.index)
                         .expect("previously indexed cell");
                     d.cursor = t.text_position(&d.buffer);
                     d.revision += 1;
@@ -168,8 +168,8 @@ impl Editor {
         }
         if let Some(value) = paste {
             let (a, b) = t.rect();
-            let change =
-                (a == b && !value.contains([t.sep, '\n', '\r'])).then_some(RowChange::Edit(a.row));
+            let change = (a == b && !value.contains([t.sep, '\n', '\r']))
+                .then(|| RowChange::Edit(a, t.index_at(a)));
             if let Err(msg) = doc.change_table(t, change, |t, b| t.paste(b, value)) {
                 copied = None;
                 self.status = msg.into()
@@ -199,6 +199,7 @@ fn begin(t: &mut Table, d: &Document, fresh: bool) {
         field,
         original,
         before: d.buffer.clone(),
+        index: t.index_at(t.current),
     });
     t.anchor = None;
 }
@@ -259,7 +260,7 @@ fn edit_key(t: &mut Table, d: &mut Document, key: &Key) -> Result<bool, &'static
         if edit.field.text == edit.original {
             // Keep original quoting and ragged-row shape on a no-op.
             d.buffer = edit.before.clone();
-            t.reindex(&d.buffer, t.current.row)
+            t.restore_index(&d.buffer, t.current, edit.index)
                 .expect("previously indexed cell");
         } else if let Err(msg) = t.set(&mut d.buffer, t.current, &edit.field.text) {
             edit.field.text = t.value(&d.buffer, t.current);

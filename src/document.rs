@@ -72,7 +72,7 @@ pub struct Stamp {
 
 #[derive(Clone, Copy)]
 pub(crate) enum RowChange {
-    Edit(usize),
+    Edit(crate::csv::Cell, Option<crate::csv::CellIndex>),
     Splice(usize),
 }
 #[derive(Clone)]
@@ -283,7 +283,13 @@ impl Document {
         let Some(s) = change else { return false };
         self.source_quotes = None;
         let mut now = self.snapshot();
-        now.cell_row = s.cell_row;
+        now.cell_row = match s.cell_row {
+            Some(RowChange::Edit(cell, _)) => Some(RowChange::Edit(
+                cell,
+                self.table.as_ref().and_then(|t| t.index_at(cell)),
+            )),
+            other => other,
+        };
         if let Some(format) = s.reload {
             now.reload = Some(self.format);
             self.format = format;
@@ -295,8 +301,8 @@ impl Document {
         if let Some(mut t) = self.table.take() {
             let current = t.current;
             let updated = match s.cell_row {
-                Some(RowChange::Edit(row)) if row < t.rows() => {
-                    t.reindex(&self.buffer, row).is_ok()
+                Some(RowChange::Edit(cell, index)) if cell.row < t.rows() => {
+                    t.restore_index(&self.buffer, cell, index).is_ok()
                 }
                 Some(RowChange::Splice(row)) => t.splice_row(&self.buffer, row).is_ok(),
                 _ => false,
@@ -950,7 +956,7 @@ impl Document {
         if edit.original != edit.field.text {
             let mut snapshot = self.snapshot();
             snapshot.cell = Some(cell);
-            snapshot.cell_row = Some(RowChange::Edit(cell.row));
+            snapshot.cell_row = Some(RowChange::Edit(cell, edit.index));
             snapshot.buffer = edit.before;
             push(&mut self.undo, snapshot);
             self.redo.clear();
