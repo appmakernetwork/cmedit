@@ -779,6 +779,16 @@ id	reason	observed
 8193	Column proportions use floating-point multiplication and division with grid rounding. The caller guards zero sums, and the primitive alone has no symmetric clamp.	expected [8, 4, -3, 0, 1099511627776, 1099511627776, -1099511627776, 250], saw [8, 4, -4, 9223372036854775807, 1099511758848, 9223372036854775807, -9223372036854775808, 250]
 8194	The f32 points representation loses the final grid unit near 2^40.	expected [0, 1, 7, 1279, 1281, 92160, 762394, 1099511627775, -12345], saw [0, 1, 7, 1279, 1281, 92160, 762394, 1099511627776, -12345]
 8195	Word stores a 2049-character run whole, uses binary image budgets and allows different spacing and indent ranges.	expected (Some(2048), 8000000, 32000000, 1584.0, 1584.0), saw (Some(2049), 8388608, 33554432, 100.0, 32000.0)
+8202	Both anchors are committed with the paragraph. There is no checkpoint after placing just a float.	expected (true, 2, true), saw (true, 0, true)
+8206	The split-cell cursor cannot advance within this nested table. All 32 paragraphs are emitted.	expected (true, true, true, 32), saw (true, false, true, 32)
+8207	Both long footnote stories are attached to the last body page, with no continuation cursor.	expected (true, true, true, 26), saw (true, false, true, 26)
+8210	The local progress guard rejects stalled positions. It neither validates external page indices nor rejects backwards jumps between blocks.	expected [true, false, false, false], saw [true, true, true, true]
+8213	Stale indices clamp to a valid section. With no sections at all the flow returns an error.	expected [Some((792.0, 612.0)), Some((612.0, 792.0)), Some((612.0, 792.0))], saw [Some((792.0, 612.0)), Some((612.0, 792.0)), None]
+8216	Distinct face/glyph pairs use distinct outlines but an absent face gets a real bundled substitute and is cacheable.	expected (true, true), saw (true, false)
+8217	Rust walks reachable relationships, reading root relationships before content types. Orphan headers and charts are not read.	expected ["[Content_Types].xml", "_rels/.rels", "word/document.xml", "word/_rels/document.xml.rels", "word/styles.xml", "word/theme/theme1.xml", "word/footnotes.xml", "word/header1.xml", "word/charts/chart1.xm…, saw ["_rels/.rels", "[Content_Types].xml", "word/document.xml", "word/_rels/document.xml.rels", "word/styles.xml", "word/theme/theme1.xml", "word/footnotes.xml", "_rels/.rels"]
+8218	With no main body the archive is rejected before selecting any of the thousand XML members.	expected 256, saw 0
+8219	The page parser returns an error on an empty package instead of a placeholder model.	expected Ok((1, true, true)), saw Err("Invalid DOCX body")
+8223	The footer is painted after body text and footnotes. The other layers retain their order.	expected [1, 2, 3, 4, 5, 6, 7, 8], saw [1, 2, 4, 5, 6, 7, 3, 8]
 8335	The OOXML reader matches by local name. A preceding w:val shadows the unprefixed val.	expected ("2", "1"), saw ("1", "1")
 8337	The underlying attribute iterator also exposes xmlns declarations.	expected 4, saw 6
 8343	The unqualified id lookup also finds r:id. The element has no own-namespace-only lookup.	expected (true, true), saw (true, false)

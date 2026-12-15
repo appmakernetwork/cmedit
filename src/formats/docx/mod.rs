@@ -5,7 +5,7 @@ mod draw;
 mod geometry;
 mod layout;
 #[cfg(test)]
-pub(crate) use layout::original_docx_fixture;
+pub(crate) use layout::{original_docx_fixture, original_word_checkpoint};
 mod lines;
 mod math;
 mod model;
@@ -165,6 +165,16 @@ impl Book {
         input: R,
         resolve: &Resolver<'_>,
         stop: &dyn Fn() -> bool,
+        publish: impl FnMut(Self) -> bool,
+    ) -> Result<()> {
+        self.paginate_with(input, resolve, stop, PAGES, publish)
+    }
+    fn paginate_with<R: Read + Seek>(
+        &self,
+        input: R,
+        resolve: &Resolver<'_>,
+        stop: &dyn Fn() -> bool,
+        limit: usize,
         mut publish: impl FnMut(Self) -> bool,
     ) -> Result<()> {
         let mut work = if let Some(resume) = &self.resume {
@@ -212,7 +222,7 @@ impl Book {
             if done {
                 return Ok(());
             }
-            if pages.len() >= PAGES {
+            if pages.len() >= limit {
                 return Err("DOCX page limit");
             }
         }

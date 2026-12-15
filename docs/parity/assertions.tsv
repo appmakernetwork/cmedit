@@ -8194,35 +8194,35 @@ id	source	rust	assertion
 8193	test/DocModelSpec.hs	word_model	docmodel: mulDivT scales without overflow and rounds to nearest
 8194	test/DocModelSpec.hs	word_model	docmodel: units round-trip through points
 8195	test/DocModelSpec.hs	word_model	docmodel: the run and picture bounds
-8196	test/DocModelSpec.hs	-	doclayout: the initial checkpoint is page 1 at the top of block 0
-8197	test/DocModelSpec.hs	-	doclayout: the initial page number honours pgNumType and the note starts
-8198	test/DocModelSpec.hs	-	doclayout: PageStart equality is structural
-8199	test/DocModelSpec.hs	-	doclayout: PageStart equality sees every field
-8200	test/DocModelSpec.hs	-	doclayout: table cursors compare by row and by cell
-8201	test/DocModelSpec.hs	-	doclayout: progress rises: through a paragraph
-8202	test/DocModelSpec.hs	-	doclayout: progress rises: a page that only places a float
-8203	test/DocModelSpec.hs	-	doclayout: progress rises: consecutive page breaks, then content
-8204	test/DocModelSpec.hs	-	doclayout: progress rises: a section's endnotes, a parity blank, then the next section
-8205	test/DocModelSpec.hs	-	doclayout: progress rises: a row split across pages, then the next row
-8206	test/DocModelSpec.hs	-	doclayout: progress rises: a nested table inside a split cell
-8207	test/DocModelSpec.hs	-	doclayout: progress rises: footnotes continuing after the body has ended
-8208	test/DocModelSpec.hs	-	doclayout: body progress outranks the footnote backlog
-8209	test/DocModelSpec.hs	-	doclayout: a checkpoint does not advance to itself
-8210	test/DocModelSpec.hs	-	doclayout: pageStartAdvances wants the next page number and more progress
-8211	test/DocModelSpec.hs	-	doclayout: page number, parity and counters are not progress
-8212	test/DocModelSpec.hs	-	doclayout: pageStartSize reads the checkpoint's section
-8213	test/DocModelSpec.hs	-	doclayout: pageStartSize is total for a stale section index
-8214	test/DocModelSpec.hs	-	doclayout: pageHFKind: first page only with a title page, even only when distinguished
-8215	test/DocModelSpec.hs	-	doclayout: pageStartsFrom resumes at a checkpoint and honours the page cap from there
-8216	test/DocModelSpec.hs	-	docpaint: glyph keys differ by face and by glyph, and noFace is never cached
-8217	test/DocModelSpec.hs	-	docxparse: docxPartsToRead orders by importance and leaves payload out
-8218	test/DocModelSpec.hs	-	docxparse: docxPartsToRead is capped at maxDocParts
-8219	test/DocModelSpec.hs	-	docxparse: the placeholder parseDocx is total and its model is forced and valid
-8220	test/DocModelSpec.hs	-	doclayout: layoutPage is total for a stale checkpoint
-8221	test/DocModelSpec.hs	-	doclayout: pageStarts honours a page cap of one and of zero
-8222	test/DocModelSpec.hs	-	doclayout: header and footer heights default to zero
-8223	test/DocModelSpec.hs	-	doclayout: pageItems flattens frames in paint order
-8224	test/DocModelSpec.hs	-	doclayout: pageImages finds the pictures of placed objects, inside frames too
+8196	test/DocModelSpec.hs	word_checkpoint	doclayout: the initial checkpoint is page 1 at the top of block 0
+8197	test/DocModelSpec.hs	word_checkpoint	doclayout: the initial page number honours pgNumType and the note starts
+8198	test/DocModelSpec.hs	word_checkpoint	doclayout: PageStart equality is structural
+8199	test/DocModelSpec.hs	word_checkpoint	doclayout: PageStart equality sees every field
+8200	test/DocModelSpec.hs	word_checkpoint	doclayout: table cursors compare by row and by cell
+8201	test/DocModelSpec.hs	word_checkpoint	doclayout: progress rises: through a paragraph
+8202	test/DocModelSpec.hs	word_checkpoint	doclayout: progress rises: a page that only places a float
+8203	test/DocModelSpec.hs	word_checkpoint	doclayout: progress rises: consecutive page breaks, then content
+8204	test/DocModelSpec.hs	word_checkpoint	doclayout: progress rises: a section's endnotes, a parity blank, then the next section
+8205	test/DocModelSpec.hs	word_checkpoint	doclayout: progress rises: a row split across pages, then the next row
+8206	test/DocModelSpec.hs	word_checkpoint	doclayout: progress rises: a nested table inside a split cell
+8207	test/DocModelSpec.hs	word_checkpoint	doclayout: progress rises: footnotes continuing after the body has ended
+8208	test/DocModelSpec.hs	word_checkpoint	doclayout: body progress outranks the footnote backlog
+8209	test/DocModelSpec.hs	word_checkpoint	doclayout: a checkpoint does not advance to itself
+8210	test/DocModelSpec.hs	word_checkpoint	doclayout: pageStartAdvances wants the next page number and more progress
+8211	test/DocModelSpec.hs	word_checkpoint	doclayout: page number, parity and counters are not progress
+8212	test/DocModelSpec.hs	word_checkpoint	doclayout: pageStartSize reads the checkpoint's section
+8213	test/DocModelSpec.hs	word_checkpoint	doclayout: pageStartSize is total for a stale section index
+8214	test/DocModelSpec.hs	word_checkpoint	doclayout: pageHFKind: first page only with a title page, even only when distinguished
+8215	test/DocModelSpec.hs	word_checkpoint	doclayout: pageStartsFrom resumes at a checkpoint and honours the page cap from there
+8216	test/DocModelSpec.hs	word_checkpoint	docpaint: glyph keys differ by face and by glyph, and noFace is never cached
+8217	test/DocModelSpec.hs	word_checkpoint	docxparse: docxPartsToRead orders by importance and leaves payload out
+8218	test/DocModelSpec.hs	word_checkpoint	docxparse: docxPartsToRead is capped at maxDocParts
+8219	test/DocModelSpec.hs	word_checkpoint	docxparse: the placeholder parseDocx is total and its model is forced and valid
+8220	test/DocModelSpec.hs	word_checkpoint	doclayout: layoutPage is total for a stale checkpoint
+8221	test/DocModelSpec.hs	word_checkpoint	doclayout: pageStarts honours a page cap of one and of zero
+8222	test/DocModelSpec.hs	word_checkpoint	doclayout: header and footer heights default to zero
+8223	test/DocModelSpec.hs	word_checkpoint	doclayout: pageItems flattens frames in paint order
+8224	test/DocModelSpec.hs	word_checkpoint	doclayout: pageImages finds the pictures of placed objects, inside frames too
 8225	test/DocModelSpec.hs	-	textshape: emSize is 640 units per half-point, clamped to Word's range
 8226	test/DocModelSpec.hs	-	textshape: quantEm rounds to nearest and is total
 8227	test/DocModelSpec.hs	-	textshape: the kerning gate needs a threshold the size reaches

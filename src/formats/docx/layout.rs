@@ -42,6 +42,24 @@ pub struct Position {
     blank: bool,
     natural: bool,
 }
+impl Position {
+    // Guard applied when yielding a non-final page. The caller owns the
+    // physical page index and page numbering can restart in any section.
+    fn progressed_from(&self, earlier: &Self) -> bool {
+        (self.section, self.block, self.row) != (earlier.section, earlier.block, earlier.row)
+            || self.consumed > earlier.consumed
+            || self.cut > earlier.cut
+    }
+}
+fn header_kind(doc: &Model, section: &Section, pos: &Position, index: usize) -> usize {
+    if section.first && pos.within == 0 {
+        1
+    } else if doc.even && !index.is_multiple_of(2) {
+        2
+    } else {
+        0
+    }
+}
 impl Default for Position {
     fn default() -> Self {
         Self {
@@ -202,6 +220,10 @@ impl<'a> Flow<'a> {
     pub fn page(&mut self, index: usize) -> Result<(Page, bool)> {
         let mut pos = self.cursor;
         let doc = self.doc;
+        if doc.sections.is_empty() {
+            return Err("DOCX has no sections");
+        }
+        pos.section = pos.section.min(doc.sections.len() - 1);
         let section = &doc.sections[pos.section];
         if pos.within == 0 {
             pos.number = section.number.unwrap_or(pos.number)
@@ -235,13 +257,7 @@ impl<'a> Flow<'a> {
             y: 0.,
             obstacles: &[],
         };
-        let which = if section.first && pos.within == 0 {
-            1
-        } else if doc.even && !index.is_multiple_of(2) {
-            2
-        } else {
-            0
-        };
+        let which = header_kind(doc, section, &pos, index);
         let head = story(doc, &section.header, which, plain, &mut self.fuel)?;
         let foot = story(doc, &section.footer, which, plain, &mut self.fuel)?;
         let mut top = mt.max((section.head + head.height).min(section.h * 0.45));
@@ -657,12 +673,7 @@ impl<'a> Flow<'a> {
             page.items = behind
         }
         page.items.extend(front);
-        if !finished
-            && (pos.section, pos.block, pos.row)
-                == (self.cursor.section, self.cursor.block, self.cursor.row)
-            && pos.consumed <= self.cursor.consumed
-            && pos.cut <= self.cursor.cut
-        {
+        if !finished && !pos.progressed_from(&self.cursor) {
             return Err("DOCX pagination stopped making progress");
         }
         pos.within = if pos.section == section_start {
@@ -792,3 +803,7 @@ impl Page {
 #[cfg(test)]
 #[path = "../../../tests/original/docx_fixture.rs"]
 pub(crate) mod original_docx_fixture;
+
+#[cfg(test)]
+#[path = "../../../tests/original/word_checkpoint.rs"]
+pub(crate) mod original_word_checkpoint;
