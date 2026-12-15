@@ -820,6 +820,12 @@ id	reason	observed
 9014	The window capability still plans folder tiles when the global graphics setting is off.	expected true, saw false
 9017	The status bar reads Folder in title case, versus the reference's uppercase FOLDER.	expected true, saw false
 9028	The cell screen still contains the Duplicate row and border underneath the planned pixel menu. Actual terminal occlusion is checked separately.	expected true, saw false
+9043	The folder popup is dropped but the shared bounded glyph painter survives the wipe.	expected true, saw false
+9044	Labels match fresh rendering. The glyph cache retains independent sizes together instead of replacing all masks on a size change.	expected [true, true, true, true, true, true], saw [true, true, true, true, true, false]
+9051	Kitty folder menus fill their outer corners with opaque pixels.	expected (true, 255), saw (false, 255)
+9055	Cropped pictures remain in the uncovered parts of a tile. A partial overlap does not turn the entire tile into a cell icon.	expected (true, true), saw (true, false)
+9057	The Rust Kitty planner retains uncovered icon or label placements within a partially covered tile. The uploaded image set is unchanged.	expected [true, true, true, true], saw [true, false, true, true]
+9059	Sixel repaints visible fragments of partially covered tiles. Haskell removes all placements on each overlapping tile.	expected [true, true, true, true], saw [true, false, true, true]
 9067	Tree reveal looks only through loaded rows and sends no request for a missing ancestor.	expected true, saw false
 9070	Moving into a child of an expanded folder does not request that directory in the active grid.	expected true, saw false
 9071	The grid has no in-flight directory visit or pending child selection for a second explorer move.	expected true, saw false

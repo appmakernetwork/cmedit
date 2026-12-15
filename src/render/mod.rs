@@ -2,6 +2,8 @@
 mod about;
 mod folder;
 mod folder_menu;
+#[cfg(test)]
+pub(crate) use folder_menu::original_menu_pixels;
 mod glyphs;
 mod graphics;
 #[cfg(test)]
@@ -882,9 +884,13 @@ impl Renderer {
             );
             self.out.push_str("\x1b[?2026l")
         }
-        // Sixel tiles share the drawing surface with a popup. A badge
-        // update beneath it can repaint part of the card without an ED 2.
-        if wiped || self.folder_menu.sixel() && self.out.len() != before_tiles {
+        // Either a tile or a cell can overwrite a Sixel popup, including
+        // the part extending beyond the final row of tiles.
+        if wiped
+            || self.folder_menu.sixel()
+                && (self.out.len() != before_tiles
+                    || popup.is_some_and(|p| self.screen.changed(&self.previous, p.rect)))
+        {
             self.folder_menu.invalidate();
         }
         self.preview

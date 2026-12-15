@@ -210,16 +210,22 @@ pub(super) fn thumbnail(path: &Path, stop: &Cancellation) -> Option<Image> {
         stop,
     };
     let data = opts.load(path, Kind::of(path, false)).ok()?;
-    let img = data.image?;
-    if img.width > SIDE || img.height > SIDE {
-        return None;
+    Some(center_tile(data.image.as_deref()?, SIDE, SIDE))
+}
+
+fn center_tile(img: &Image, w: usize, h: usize) -> Image {
+    let mut tile = blank(w, h);
+    let cols = w.min(img.width);
+    let src_x = img.width.saturating_sub(w) / 2;
+    let src_y = img.height.saturating_sub(h) / 2;
+    let dst_x = w.saturating_sub(img.width) / 2;
+    let dst_y = h.saturating_sub(img.height) / 2;
+    for y in 0..h.min(img.height) {
+        let offset = (y + src_y) * img.width + src_x;
+        let start = (y + dst_y) * w + dst_x;
+        tile.pixels[start..start + cols].copy_from_slice(&img.pixels[offset..offset + cols]);
     }
-    let mut square = blank(SIDE, SIDE);
-    for (y, row) in img.pixels.chunks_exact(img.width).enumerate() {
-        let start = (y + (SIDE - img.height) / 2) * SIDE + (SIDE - img.width) / 2;
-        square.pixels[start..start + img.width].copy_from_slice(row)
-    }
-    Some(square)
+    tile
 }
 struct Options<'a> {
     pixels: (usize, usize),

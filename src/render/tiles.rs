@@ -56,6 +56,21 @@ fn label_size(ch: usize) -> f32 {
     (ch as f32 * 0.8).round().clamp(8., 64.)
 }
 
+pub(super) fn label_width(e: &Editor, file: &Entry) -> Option<f32> {
+    let face = e.faces.face(style(false, file.dir(), false));
+    let mut prev = None;
+    let mut width = 0.;
+    for c in file.name.chars() {
+        if c.is_control() {
+            return None;
+        }
+        let id = face.glyph(c)?;
+        width += face.advance(id) + prev.map_or(0., |p| face.kern(p, id));
+        prev = Some(id);
+    }
+    Some(width)
+}
+
 // Leave the complete name in the cell plane if Fine cannot set any part
 // of it. The same plan chooses the cell fallback and the pixel placement.
 fn label_rect(
@@ -77,16 +92,7 @@ fn label_rect(
         return None;
     }
     let face = e.faces.face(style(false, file.dir(), false));
-    let mut prev = None;
-    let mut width = 0.;
-    for c in file.name.chars() {
-        if c.is_control() {
-            return None;
-        }
-        let id = face.glyph(c)?;
-        width += face.advance(id) + prev.map_or(0., |p| face.kern(p, id));
-        prev = Some(id);
-    }
+    let width = label_width(e, file)?;
     let mut two = width * label_size(ch) > ((rect.w - 1) * cw) as f32;
     if file.search_hit
         && let Some(parent) = file

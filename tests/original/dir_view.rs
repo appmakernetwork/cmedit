@@ -36,7 +36,7 @@ fn files() -> Vec<Entry> {
     .map(|(s, n)| entry(s, n == 0, n))
     .collect()
 }
-fn shown() -> Editor {
+pub(crate) fn shown() -> Editor {
     view(files())
 }
 fn data(t: &mut Checks) {
@@ -433,7 +433,7 @@ fn search(t: &mut Checks) {
     e.update(Ctrl('f'));
     t.ok(8993, folder(&e).search.is_some());
 }
-fn on_file() -> Editor {
+pub(crate) fn on_file() -> Editor {
     let mut e = shown();
     keys(&mut e, (0..3).map(|_| Nav(N::Right, NONE)));
     let r = e.grid().unwrap().rect(0, 3).unwrap();
@@ -799,7 +799,7 @@ fn confirm(e: &mut Editor) -> Vec<Operation> {
     e.update(Nav(N::Left, NONE));
     ops(&e.update(Enter))
 }
-fn explorer(mut e: Editor) -> Editor {
+pub(crate) fn explorer(mut e: Editor) -> Editor {
     use crate::browser::{Entry, Target};
     let listing = files()
         .into_iter()

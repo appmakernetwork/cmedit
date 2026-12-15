@@ -24,16 +24,16 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-pub(super) const FOLDER: Range<u32> = 3_000_000_000..3_200_000_000;
+pub(crate) const FOLDER: Range<u32> = 3_000_000_000..3_200_000_000;
 const LOOK: Range<u32> = 2_700_000_000..2_800_000_000;
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
-pub(super) struct Place {
+pub(crate) struct Place {
     pub id: u32,
     pub slot: u32,
     pub w: u32,
     pub h: u32,
 }
-pub(super) fn places(wire: &str, ids: Range<u32>) -> Vec<Place> {
+pub(crate) fn places(wire: &str, ids: Range<u32>) -> Vec<Place> {
     wire.lines()
         .filter(|s| s.starts_with("a=p,"))
         .filter_map(|s| {
@@ -54,7 +54,7 @@ pub(super) fn places(wire: &str, ids: Range<u32>) -> Vec<Place> {
         })
         .collect()
 }
-pub(super) fn unplaced(s: &str, p: &Place) -> bool {
+pub(crate) fn unplaced(s: &str, p: &Place) -> bool {
     let token = format!("a=d,d=i,q=2,i={},p={}", p.id, p.slot);
     s.lines().any(|cmd| cmd == token)
 }
@@ -67,7 +67,7 @@ fn show(e: &mut Editor) {
     let v = Preview::picture(solid(40, 20, [200; 4]), String::new());
     assert!(Request::current(e).unwrap().publish(e, Arc::new(v)));
 }
-pub(super) fn kitty(e: &mut Editor) {
+pub(crate) fn kitty(e: &mut Editor) {
     e.caps.receive("_Gi=31;OK");
 }
 fn overlay(t: &mut Checks) {

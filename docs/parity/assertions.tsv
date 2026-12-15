@@ -9014,51 +9014,51 @@ id	source	rust	assertion
 9013	test/DirViewSpec.hs	dir_view	render: a sixel terminal with no cell size shows glyphs (it could not place pixels)
 9014	test/DirViewSpec.hs	dir_view	gui: graphics mode uses the folder overlay and Fine labels, cells remain available
 9015	test/DirViewSpec.hs	dir_view	gui: Ctrl+F still searches in the graphical folder view
-9016	test/DirViewSpec.hs	-	labels: a folder's name is measured in the Bold face it is set in
+9016	test/DirViewSpec.hs	menu_pixels	labels: a folder's name is measured in the Bold face it is set in
 9017	test/DirViewSpec.hs	dir_view	status: the folder view shows the tile and FOLDER, not Ln/Col
 9018	test/DirViewSpec.hs	dir_view	status: a file tile shows its kind and position
 9019	test/DirViewSpec.hs	dir_view	label: breaks after a hyphen, not mid-word
 9020	test/DirViewSpec.hs	dir_view	label: breaks before the extension's dot
 9021	test/DirViewSpec.hs	dir_view	label: no boundary in the second half falls back to cells
 9022	test/DirViewSpec.hs	dir_view	label: a name that fits is one row
-9023	test/DirViewSpec.hs	-	pad: centred in a transparent box
-9024	test/DirViewSpec.hs	-	pad: a picture already the box's size is returned as is
-9025	test/DirViewSpec.hs	-	pad: a larger picture is cropped to the box
+9023	test/DirViewSpec.hs	thumb	pad: centred in a transparent box
+9024	test/DirViewSpec.hs	thumb	pad: a picture already the box's size is returned as is
+9025	test/DirViewSpec.hs	thumb	pad: a larger picture is cropped to the box
 9026	test/DirViewSpec.hs	dir_view	ctx-gfx: inactive with no context menu open
 9027	test/DirViewSpec.hs	dir_view	ctx-gfx: pixel terminal keeps dirOverlayActive on while context menu is open
 9028	test/DirViewSpec.hs	dir_view	ctx-gfx: tile boxes stay blank and cell menu is suppressed under graphical menu
 9029	test/DirViewSpec.hs	dir_view	ctx-gfx: non-pixel terminal turns overlay off and draws cell context menu
 9030	test/DirViewSpec.hs	dir_view	ctx-gfx: folder-font = terminal falls back to cell context menu with partial occlusion
 9031	test/DirViewSpec.hs	dir_view	ctx-gfx: sixel with cell size keeps overlay on; without cell size turns off
-9032	test/DirViewSpec.hs	-	ctx-gfx: huge cell size falls back to cell menu with partial occlusion
-9033	test/DirViewSpec.hs	-	ctx-gfx: overflow-sized cell px falls back cleanly without wrapping
+9032	test/DirViewSpec.hs	menu_pixels	ctx-gfx: huge cell size falls back to cell menu with partial occlusion
+9033	test/DirViewSpec.hs	menu_pixels	ctx-gfx: overflow-sized cell px falls back cleanly without wrapping
 9034	test/DirViewSpec.hs	dir_view	ctx-gfx: explorer context menu next to folder view is cell-mode and keeps dirOverlayActive on
 9035	test/DirViewSpec.hs	dir_view	ctx-gfx: terminal panel context menu after folder menu is cell-mode and keeps dirOverlayActive on
-9036	test/DirViewSpec.hs	-	ctx-gfx: termRGB uses OSC 4 palette and falls back per index
-9037	test/DirViewSpec.hs	-	ctx-gfx: ctxMenuSpec selection background follows OSC 4 ANSI blue
-9038	test/DirViewSpec.hs	-	ctx-gfx: rectChanged distinguishes untouched and repainted rects
-9039	test/DirViewSpec.hs	-	ctx-gfx: sixel dirOverlay emits tiles and graphical menu
-9040	test/DirViewSpec.hs	-	ctx-gfx: sixel dirOverlay is quiet when nothing changed
-9041	test/DirViewSpec.hs	-	ctx-gfx: sixel dirOverlay re-sends menu when cells under it changed
-9042	test/DirViewSpec.hs	-	ctx-gfx: ddMenuBackdrop and ddFontCache populate while folder view/menu are open
-9043	test/DirViewSpec.hs	-	ctx-gfx: ddMenuBackdrop and ddFontCache clear on menu close/wipe
-9044	test/DirViewSpec.hs	-	fine-cache: renderLabelCached matches renderLabel and replaces cache on ppem change
-9045	test/DirViewSpec.hs	-	ctx-gfx: sixel wiped teardown returns Nothing (no cursorFix) and damages old menu + tiles
-9046	test/DirViewSpec.hs	-	ctx-gfx: menu spec geometry matches ctxMenuGeom cell rectangle
-9047	test/DirViewSpec.hs	-	ctx-gfx: moving highlighted row changes MenuSpec but keeps MenuBackdropKey
-9048	test/DirViewSpec.hs	-	ctx-gfx: theme colours follow resolvedTheme
-9049	test/DirViewSpec.hs	-	ctx-gfx: sixel menu spec carries opaque panel background from termBg
-9050	test/DirViewSpec.hs	-	ctx-gfx: renderMenu produces w*h*4 RGBA bytes and responds to selection
-9051	test/DirViewSpec.hs	-	ctx-gfx: kitty menu has transparent outer corner and opaque interior
-9052	test/DirViewSpec.hs	-	ctx-gfx: sixel menu has opaque outer corner
-9053	test/DirViewSpec.hs	-	ctx-gfx: renderMenu rejects empty, oversized and overflow specs
-9054	test/DirViewSpec.hs	-	occlusion: explorer ctx menu spilling onto grid occludes some tiles and leaves others pixels
-9055	test/DirViewSpec.hs	-	occlusion: Render leaves uncovered tile icon boxes blank and draws glyphs on covered ones
-9056	test/DirViewSpec.hs	-	occlusion: kitty places all visible tiles before menu opens
-9057	test/DirViewSpec.hs	-	occlusion: kitty deletes only covered tile/label placements and keeps uncovered + uploads
-9058	test/DirViewSpec.hs	-	occlusion: kitty Esc re-places covered tiles without re-uploading
-9059	test/DirViewSpec.hs	-	occlusion: sixel removes only covered tiles and returns damage for them
-9060	test/DirViewSpec.hs	-	occlusion: sixel Esc re-sends the uncovered tiles
+9036	test/DirViewSpec.hs	menu_pixels	ctx-gfx: termRGB uses OSC 4 palette and falls back per index
+9037	test/DirViewSpec.hs	menu_pixels	ctx-gfx: ctxMenuSpec selection background follows OSC 4 ANSI blue
+9038	test/DirViewSpec.hs	menu_pixels	ctx-gfx: rectChanged distinguishes untouched and repainted rects
+9039	test/DirViewSpec.hs	menu_pixels	ctx-gfx: sixel dirOverlay emits tiles and graphical menu
+9040	test/DirViewSpec.hs	menu_pixels	ctx-gfx: sixel dirOverlay is quiet when nothing changed
+9041	test/DirViewSpec.hs	menu_pixels	ctx-gfx: sixel dirOverlay re-sends menu when cells under it changed
+9042	test/DirViewSpec.hs	menu_pixels	ctx-gfx: ddMenuBackdrop and ddFontCache populate while folder view/menu are open
+9043	test/DirViewSpec.hs	menu_pixels	ctx-gfx: ddMenuBackdrop and ddFontCache clear on menu close/wipe
+9044	test/DirViewSpec.hs	menu_pixels	fine-cache: renderLabelCached matches renderLabel and replaces cache on ppem change
+9045	test/DirViewSpec.hs	menu_pixels	ctx-gfx: sixel wiped teardown returns Nothing (no cursorFix) and damages old menu + tiles
+9046	test/DirViewSpec.hs	menu_pixels	ctx-gfx: menu spec geometry matches ctxMenuGeom cell rectangle
+9047	test/DirViewSpec.hs	menu_pixels	ctx-gfx: moving highlighted row changes MenuSpec but keeps MenuBackdropKey
+9048	test/DirViewSpec.hs	menu_pixels	ctx-gfx: theme colours follow resolvedTheme
+9049	test/DirViewSpec.hs	menu_pixels	ctx-gfx: sixel menu spec carries opaque panel background from termBg
+9050	test/DirViewSpec.hs	menu_pixels	ctx-gfx: renderMenu produces w*h*4 RGBA bytes and responds to selection
+9051	test/DirViewSpec.hs	menu_pixels	ctx-gfx: kitty menu has transparent outer corner and opaque interior
+9052	test/DirViewSpec.hs	menu_pixels	ctx-gfx: sixel menu has opaque outer corner
+9053	test/DirViewSpec.hs	menu_pixels	ctx-gfx: renderMenu rejects empty, oversized and overflow specs
+9054	test/DirViewSpec.hs	menu_pixels	occlusion: explorer ctx menu spilling onto grid occludes some tiles and leaves others pixels
+9055	test/DirViewSpec.hs	menu_pixels	occlusion: Render leaves uncovered tile icon boxes blank and draws glyphs on covered ones
+9056	test/DirViewSpec.hs	menu_pixels	occlusion: kitty places all visible tiles before menu opens
+9057	test/DirViewSpec.hs	menu_pixels	occlusion: kitty deletes only covered tile/label placements and keeps uncovered + uploads
+9058	test/DirViewSpec.hs	menu_pixels	occlusion: kitty Esc re-places covered tiles without re-uploading
+9059	test/DirViewSpec.hs	menu_pixels	occlusion: sixel removes only covered tiles and returns damage for them
+9060	test/DirViewSpec.hs	menu_pixels	occlusion: sixel Esc re-sends the uncovered tiles
 9061	test/DirViewSpec.hs	dir_view	occlusion: menu-bar dropdown partially occludes only overlapping tiles
 9062	test/DirViewSpec.hs	dir_view	occlusion: closing menu-bar dropdown restores occluded placements
 9063	test/DirViewSpec.hs	dir_view	sync: folder-view single click selects entry in explorer without stealing focus

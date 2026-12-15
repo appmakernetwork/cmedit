@@ -195,6 +195,11 @@ impl Caps {
             self.fallback_cell = next;
         }
     }
+    // Exercise downstream layout bounds independently of probe validation.
+    #[cfg(test)]
+    pub(crate) fn force_cell(&mut self, dimensions: (usize, usize)) {
+        self.cell = Some(dimensions);
+    }
     pub fn cell_size(self) -> Option<(usize, usize)> {
         self.cell.or(self.fallback_cell).or(self.area_cell)
     }

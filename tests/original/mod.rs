@@ -12,11 +12,11 @@ mod control;
 mod conversion;
 pub(crate) mod couple;
 mod csv;
-mod dir_view;
+pub(crate) mod dir_view;
 pub(crate) mod editor;
 pub(crate) mod encode;
 mod files;
-mod folder_pixels;
+pub(crate) mod folder_pixels;
 mod globs;
 mod icons;
 pub(crate) mod image_view;
@@ -249,6 +249,7 @@ fn reference_assertions() {
         results: (0..COUNT).map(|_| None).collect(),
     };
     search::run(&mut t);
+    crate::render::original_menu_pixels::run(&mut t);
     crate::app::original_folder_io::run(&mut t);
     folder_pixels::run(&mut t);
     crate::app::original_quick_load::run(&mut t);

@@ -197,6 +197,7 @@ pub(crate) fn run(t: &mut Checks) {
     raster(t);
     hostile(t);
     files(t);
+    padding(t);
 }
 
 const MAIN: &[u8] = fixture!("smooth-160x120.jpg");
@@ -644,5 +645,33 @@ fn files(t: &mut Checks) {
     t.ok(
         8789,
         load(24, &root.file("text.png", "not a picture at all")).is_err(),
+    );
+}
+
+fn padding(t: &mut Checks) {
+    use super::center_tile;
+    use crate::original::encode::solid;
+    let a = center_tile(&solid(2, 2, [255; 4]), 4, 4);
+    let alpha = |x: usize, y: usize| a.pixels[4 * y + x][3];
+    t.eq(
+        9023,
+        (
+            a.pixels.len(),
+            alpha(1, 1),
+            alpha(2, 2),
+            alpha(0, 0),
+            alpha(3, 3),
+        ),
+        (16, 255, 255, 0, 0),
+    );
+    t.eq(
+        9024,
+        center_tile(&solid(4, 4, [7; 4]), 4, 4).pixels,
+        [[7; 4]; 16],
+    );
+    t.eq(
+        9025,
+        center_tile(&solid(6, 6, [9; 4]), 4, 4).pixels.len(),
+        16,
     );
 }

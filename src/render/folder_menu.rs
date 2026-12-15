@@ -31,6 +31,9 @@ pub(super) struct Plan {
     theme: Theme,
     tip: Option<Badge>,
 }
+fn menu_fits(w: usize, h: usize) -> bool {
+    crate::formats::image::fits_pixels(1_048_576, w, h)
+}
 pub(super) fn plan(e: &Editor) -> Option<Plan> {
     if e.caps.windowed() {
         return None;
@@ -52,7 +55,12 @@ pub(super) fn plan(e: &Editor) -> Option<Plan> {
     }
     let (protocol, cw, ch) = e.caps.pixels()?;
     let rect = m.rect(e.rows, e.cols).0;
-    if rect.w < 4 || rect.h < 3 || cw * ch * rect.w * rect.h > 1_048_576 || cw > 48 || ch > 80 {
+    if rect.w < 4
+        || rect.h < 3
+        || cw > 48
+        || ch > 80
+        || !menu_fits(rect.w.checked_mul(cw)?, rect.h.checked_mul(ch)?)
+    {
         return None;
     }
     Some(Plan {
@@ -268,3 +276,7 @@ impl Plan {
         image
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/original/menu_pixels.rs"]
+pub(crate) mod original_menu_pixels;
