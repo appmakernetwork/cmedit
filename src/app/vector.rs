@@ -357,6 +357,7 @@ impl Driver {
                 }
             }
             Ok(Product::Surface(result, packed)) => {
+                let warning = result.warning();
                 self.serial = self.serial.wrapping_add(1);
                 let target = req.raster.unwrap();
                 let mut s = Surface {
@@ -372,8 +373,8 @@ impl Driver {
                     s.image.mode = v.mode;
                     v.cells = Some(s)
                 }
-                if result.exhausted || result.skipped > 0 {
-                    e.status = "Partial picture — rendering limit".into()
+                if let Some(note) = warning {
+                    e.status = note.into()
                 }
             }
             Err(error) => {

@@ -244,6 +244,7 @@ fn reference_assertions() {
         results: (0..COUNT).map(|_| None).collect(),
     };
     search::run(&mut t);
+    crate::vector::original_raster::run(&mut t);
     quick_look::run(&mut t);
     xfer::run(&mut t);
     dir_view::run(&mut t);

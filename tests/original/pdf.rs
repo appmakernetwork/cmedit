@@ -10,7 +10,7 @@ const WIN: &str =
 const SHOWN: &str = "BT /F1 12 Tf 1 0 0 1 72 700 Tm (Shared) Tj ET\n";
 const TRAILER: &str = "trailer\n<< /Size 9 /Root 1 0 R >>\n%%EOF\n";
 
-fn stream(dict: &str, data: impl AsRef<[u8]>) -> Vec<u8> {
+pub(crate) fn stream(dict: &str, data: impl AsRef<[u8]>) -> Vec<u8> {
     let b = data.as_ref();
     let mut x = format!("<< {dict} /Length {} >>\nstream\n", b.len()).into_bytes();
     x.extend(b);
@@ -26,7 +26,7 @@ fn stored(b: &str) -> Vec<u8> {
     v.extend([0, 0, 0, 1]);
     v
 }
-fn pdf(objects: Vec<(usize, Vec<u8>)>) -> Vec<u8> {
+pub(crate) fn pdf(objects: Vec<(usize, Vec<u8>)>) -> Vec<u8> {
     let mut v = b"%PDF-1.4\n".to_vec();
     for (id, data) in objects {
         v.extend(format!("{id} 0 obj\n").as_bytes());

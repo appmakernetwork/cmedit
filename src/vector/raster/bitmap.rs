@@ -210,6 +210,12 @@ impl Context<'_> {
                 self.skipped += 1;
                 return Ok(None);
             }
+            #[cfg(test)]
+            {
+                self.remaining = self
+                    .remaining
+                    .min(self.room - crop.w * (crop.h + per_column));
+            }
             let touched =
                 |n: usize, count: usize, size: usize| n.min((count * n).div_ceil(size) + 2);
             if !budget.spend(touched(src.width, crop.w, w) * touched(src.height, crop.h, h)) {

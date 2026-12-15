@@ -322,3 +322,7 @@ impl Scene {
         total.min(LIMIT)
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/original/raster.rs"]
+pub(crate) mod original_raster;

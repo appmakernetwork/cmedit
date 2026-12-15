@@ -219,6 +219,23 @@ id	reason	observed
 4083	Two stored sessions naming the same folder appear twice.	expected true, saw false
 4087	The session label keeps a long basename at full length.	expected true, saw false
 4119	Installing a snapshot keeps the current file's disk timestamp. Rust marks the document as restored separately.	expected Some(1000), saw Some(5000)
+4165	With adjustment on the width is correct. With it off a 0.1 px line centred at y=10.5 misses all eight subpixel rows.	expected [true, true], saw [true, false]
+4192	The tile stores only the step width. Ink beyond the five-unit step is clipped instead of overlapping the next tile.	expected true, saw false
+4208	A separate 8-bit layer rounds antialiased edges before applying opacity. Folding the opacity directly into the leaf yields different bytes.	expected true, saw false
+4209	SoftLight differs from the original double-precision formula by more than one byte on the opaque pair. The Rust scene takes 8-bit input colours.	expected [], saw [SoftLight]
+4214	The PDF transparency group ignores /I false. Both groups are isolated, so the yellow Multiply child cannot see the blue backdrop.	expected [true, true], saw [false, true]
+4232	Eight vertical samples miss the independent clipped polygon area tolerance of 0.05 pixels at some offsets.	expected true, saw false
+4236	A retraced line's edge alpha rounds to eighths, beyond the six-byte tolerance around 0.7 and 0.3 coverage.	expected true, saw false
+4237	The shared top edge in row 3 is quantized to eight sampling levels in the vertical direction.	expected true, saw false
+4239	Knockout replaces the whole pixel even where the child only half covers the underlying red shape.	expected true, saw false
+4240	The largest finite f32 miter limit overflows the stroke bounds padding. The reversal is culled even with a valid path.	expected true, saw false
+4248	A group refused for lack of room increments skipped but spends only a command, so 600 refusals do not exhaust the work limit.	expected (true, true), saw (true, false)
+4249	Both refuse 20 MP. The Rust layer allowance excludes its RGBA8 canvas and is capped at 192 MiB. The reference counts a float canvas and caps at 512 MiB.	expected (true, [16777216, 48000000, 536870912]), saw (true, [16817216, 36000000, 265326592])
+4253	One skipped command is reported. The driver gives the generic partial-picture warning instead of a specific image-not-drawn note.	expected (1, true), saw (1, false)
+4257	The mesh exhausts its work budget. The driver reports a partial picture without the reference's incomplete wording.	expected (true, true, true), saw (true, true, false)
+4260	A zero-area source rectangle yields a non-finite fit matrix instead of falling back to translation.	expected [Matrix(0.5, 0.0, 0.0, 0.5, 0.0, 25.0), Matrix(1.0, 0.0, 0.0, 1.0, -10.0, -10.0)], saw [Matrix(0.5, 0.0, 0.0, 0.5, 0.0, 25.0), Matrix(NaN, NaN, NaN, NaN, NaN, NaN)]
+4267	Non-finite and huge points can leave partial ink. The renderer skips individual edges and does not count three rejected commands.	expected (0.0, 3), saw (28.007843137254902, 0)
+4269	The 1e11-coordinate rectangle disappears during clipping instead of filling the upper half of the image.	expected 200.0, saw 0.0
 5427	The graphics encoder emits dynamic blocks when it accepts data. The streaming fallback for tiny or noisy inputs can use stored or fixed blocks.	expected [5, 5, 5, 5], saw [1, 2, 5, 0]
 5439	The input layer emits Reply for a complete APC. The Kitty capability parser discards this unrecognized ID later.	expected true, saw false
 5440	The input layer emits Reply for a complete APC. The Kitty capability parser discards this unrecognized ID later.	expected true, saw false

@@ -20,6 +20,17 @@ pub struct Output {
     pub skipped: usize,
     pub exhausted: bool,
 }
+impl Output {
+    pub(crate) fn warning(&self) -> Option<&'static str> {
+        (self.exhausted || self.skipped > 0).then_some("Partial picture — rendering limit")
+    }
+}
+
+/// The layer allowance is in RGBA pixels, in addition to the destination.
+fn layer_room(w: usize, h: usize) -> usize {
+    (w * h * 8).clamp(4 * 1024 * 1024, 48 * 1024 * 1024)
+}
+
 pub(super) fn blank(w: usize, h: usize, bg: Pixel) -> Image {
     Image {
         width: w,
@@ -69,7 +80,11 @@ pub(crate) fn render_limited(
         stop,
         skipped: 0,
         fuel,
-        room: (w * h * 8).clamp(4 * 1024 * 1024, 48 * 1024 * 1024),
+        room: layer_room(w, h),
+        #[cfg(test)]
+        remaining: usize::MAX,
+        #[cfg(test)]
+        commands: 0,
         scan: Scan::default(),
         glyphs: Default::default(),
     };
@@ -272,6 +287,12 @@ struct Context<'a> {
     skipped: usize,
     fuel: u64,
     room: usize,
+    // Only the original raster tests observe the minimum remaining
+    // allowance and the number of commands started before exhaustion.
+    #[cfg(test)]
+    remaining: usize,
+    #[cfg(test)]
+    commands: usize,
     scan: Scan,
     glyphs: glyph::Cache,
 }
@@ -319,6 +340,10 @@ fn ink_bounds(nodes: &[Node], m: Matrix, left: &mut usize, depth: usize) -> Opti
 }
 impl Context<'_> {
     fn draw(&mut self, img: &mut Image, items: &[Node], parent: Matrix, depth: usize) -> bool {
+        #[cfg(test)]
+        {
+            self.remaining = self.remaining.min(self.room);
+        }
         if depth > MAX_DEPTH {
             self.skipped += 1;
             return true;
@@ -329,6 +354,10 @@ impl Context<'_> {
                 return false;
             }
             self.fuel -= 1;
+            #[cfg(test)]
+            {
+                self.commands += 1;
+            }
             let m = parent * node.m;
             if !m.valid() || node.opacity <= 0. || !node.opacity.is_finite() {
                 continue;
@@ -592,3 +621,7 @@ impl Context<'_> {
         self.fuel > 0
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/original/raster_limits.rs"]
+pub(super) mod original_limits;

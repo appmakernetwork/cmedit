@@ -4134,141 +4134,141 @@ id	source	rust	assertion
 4133	test/Spec.hs	session	Enter on the default answer (Latest on Disk) changes nothing
 4134	test/Spec.hs	session	Tab then Enter (As You Left Them) installs the snapshot
 4135	test/Spec.hs	session	the single-OK form has nothing but the no-op
-4136	test/RasterSpec.hs	-	raster: a sub-pixel rectangle's ink is its exact area
-4137	test/RasterSpec.hs	-	raster: a rectangle's edge pixels carry the covered fraction
-4138	test/RasterSpec.hs	-	raster: a pixel-aligned rectangle is exactly opaque inside and clear outside
-4139	test/RasterSpec.hs	-	raster: a circle's area is within 0.5%
-4140	test/RasterSpec.hs	-	raster: a small circle's area is within 1%
-4141	test/RasterSpec.hs	-	raster: a shape beyond every edge of the canvas fills it exactly
-4142	test/RasterSpec.hs	-	raster: a shape crossing the left edge keeps its winding
-4143	test/RasterSpec.hs	-	raster: a pentagram's centre is filled under non-zero
-4144	test/RasterSpec.hs	-	raster: a pentagram's centre is empty under even-odd
-4145	test/RasterSpec.hs	-	raster: a pentagram's points are filled under both rules
-4146	test/RasterSpec.hs	-	raster: even-odd ink is non-zero ink minus the pentagon
-4147	test/RasterSpec.hs	-	raster: overlapping same-direction subpaths fill once under non-zero
-4148	test/RasterSpec.hs	-	raster: an opposite-winding subpath cuts a hole under non-zero
-4149	test/RasterSpec.hs	-	raster: a twice-covered region stays covered under even-odd only once
-4150	test/RasterSpec.hs	-	raster: a transformed fill lands where the matrix puts it
-4151	test/RasterSpec.hs	-	raster: the view matrix scales the whole scene
-4152	test/RasterSpec.hs	-	raster: a butt-capped line's area is length × width
-4153	test/RasterSpec.hs	-	raster: a square cap adds half the width at each end
-4154	test/RasterSpec.hs	-	raster: a round cap adds a half disc at each end
-4155	test/RasterSpec.hs	-	raster: a right-angle miter join fills the corner square
-4156	test/RasterSpec.hs	-	raster: a bevel join cuts the corner square in half
-4157	test/RasterSpec.hs	-	raster: a round join adds a quarter disc
-4158	test/RasterSpec.hs	-	raster: a miter past its limit becomes a bevel
-4159	test/RasterSpec.hs	-	raster: a closed square stroke is the outer square minus the inner
-4160	test/RasterSpec.hs	-	raster: a self-crossing stroke is one shape (no double coverage)
-4161	test/RasterSpec.hs	-	raster: a stroke under a non-uniform scale is elliptical
-4162	test/RasterSpec.hs	-	raster: a stroke under a vertical stretch is thick across
-4163	test/RasterSpec.hs	-	raster: a zero-width stroke is one device pixel wide
-4164	test/RasterSpec.hs	-	raster: a hairline stays one pixel under a magnifying matrix
-4165	test/RasterSpec.hs	-	raster: stroke adjustment keeps a thin line one pixel wide
-4166	test/RasterSpec.hs	-	raster: dashes cover exactly the on-intervals
-4167	test/RasterSpec.hs	-	raster: the dash phase shifts the pattern
-4168	test/RasterSpec.hs	-	raster: an odd dash array repeats itself
-4169	test/RasterSpec.hs	-	raster: an all-zero or negative dash array strokes solid
-4170	test/RasterSpec.hs	-	raster: a dash running through a closed path's start is joined there
-4171	test/RasterSpec.hs	-	raster: zero-length dashes with round caps are dots
-4172	test/RasterSpec.hs	-	raster: a zero-length subpath with round caps is a dot, with butt caps nothing
-4173	test/RasterSpec.hs	-	raster: a bare moveto strokes nothing; moveto-closepath with round caps is a dot
-4174	test/RasterSpec.hs	-	raster: strokeToPath filled non-zero equals the stroke
-4175	test/RasterSpec.hs	-	raster: a hairpin turn strokes without a hole
-4176	test/RasterSpec.hs	-	raster: a rectangular clip intersects exactly, sub-pixel edges included
-4177	test/RasterSpec.hs	-	raster: nested clips intersect
-4178	test/RasterSpec.hs	-	raster: a clip is the union of its shapes
-4179	test/RasterSpec.hs	-	raster: a curved clip inside a rectangular one
-4180	test/RasterSpec.hs	-	raster: a rotated rectangle clip goes through the mask path
-4181	test/RasterSpec.hs	-	raster: an empty clip list clips everything away
-4182	test/RasterSpec.hs	-	raster: an even-odd clip shape is honoured
-4183	test/RasterSpec.hs	-	raster: a linear gradient is linear in t at pixel centres
-4184	test/RasterSpec.hs	-	raster: linear spreads: reflect, repeat and none beyond the end
-4185	test/RasterSpec.hs	-	raster: pad-start and pad-end extend one end only
-4186	test/RasterSpec.hs	-	raster: gradient stops interpolate straight colour, then premultiply
-4187	test/RasterSpec.hs	-	raster: a concentric radial gradient's t is distance over radius
-4188	test/RasterSpec.hs	-	raster: focal radial gradients take the largest t (brute-force reference)
-4189	test/RasterSpec.hs	-	raster: a two-circle cone takes the larger root and spreads correctly
-4190	test/RasterSpec.hs	-	raster: SpreadNone limits a radial to t in [0,1]
-4191	test/RasterSpec.hs	-	raster: a tiling pattern repeats its cell
-4192	test/RasterSpec.hs	-	raster: a tiling pattern's cell overlapping its step tiles correctly
-4193	test/RasterSpec.hs	-	raster: a transformed, offset pattern's lattice is pattern space's (analytic)
-4194	test/RasterSpec.hs	-	raster: a sampled paint maps the image's unit square
-4195	test/RasterSpec.hs	-	raster: a minified image is area-averaged
-4196	test/RasterSpec.hs	-	raster: a minified image at a non-integer factor averages too
-4197	test/RasterSpec.hs	-	raster: a magnified image samples nearest when asked
-4198	test/RasterSpec.hs	-	raster: a magnified image interpolates bilinearly by default
-4199	test/RasterSpec.hs	-	raster: image opacity scales alpha
-4200	test/RasterSpec.hs	-	raster: a rotated image keeps its area
-4201	test/RasterSpec.hs	-	raster: a stencil mask is painted with the paint
-4202	test/RasterSpec.hs	-	raster: a minified stencil averages its coverage
-4203	test/RasterSpec.hs	-	raster: a Gouraud triangle interpolates its corner colours
-4204	test/RasterSpec.hs	-	raster: adjacent Gouraud triangles leave no seam
-4205	test/RasterSpec.hs	-	raster: a ramp mesh interpolates t, then looks it up
-4206	test/RasterSpec.hs	-	raster: group opacity composites the group once
-4207	test/RasterSpec.hs	-	raster: a default group is drawn as if absent
-4208	test/RasterSpec.hs	-	raster: a group around one leaf folds its opacity into coverage
-4209	test/RasterSpec.hs	-	raster: every blend mode matches its W3C formula on opaque colours
-4210	test/RasterSpec.hs	-	raster: every blend mode matches the general formula with a translucent source
-4211	test/RasterSpec.hs	-	raster: a blend over a transparent backdrop is the source
-4212	test/RasterSpec.hs	-	raster: a blended group of two shapes uses its layer
-4213	test/RasterSpec.hs	-	raster: a knockout group composites each child against the initial backdrop
-4214	test/RasterSpec.hs	-	raster: a non-isolated group's blends see the backdrop, then the backdrop is removed
-4215	test/RasterSpec.hs	-	raster: a luminosity soft mask scales by the mask's luminance
-4216	test/RasterSpec.hs	-	raster: a luminosity mask's backdrop shows where the mask draws nothing
-4217	test/RasterSpec.hs	-	raster: an alpha soft mask uses the mask's alpha, and the transfer function
-4218	test/RasterSpec.hs	-	raster: a translucent glyph run does not double its overlaps
-4219	test/RasterSpec.hs	-	raster: glyphs are filled non-zero one by one, so opposite windings do not cancel
-4220	test/RasterSpec.hs	-	raster: a blur spreads an edge but keeps the ink
-4221	test/RasterSpec.hs	-	raster: a small-deviation blur keeps the ink too
-4222	test/RasterSpec.hs	-	raster: an offset moves the source
-4223	test/RasterSpec.hs	-	raster: a flood fills its subregion
-4224	test/RasterSpec.hs	-	raster: composite in keeps the flood where the source is
-4225	test/RasterSpec.hs	-	raster: a colour matrix swaps channels
-4226	test/RasterSpec.hs	-	raster: merge composites inputs in order
-4227	test/RasterSpec.hs	-	raster: a drop shadow is the source over its blurred, offset, tinted alpha
-4228	test/RasterSpec.hs	-	raster: linearRGB filters convert in and out
-4229	test/RasterSpec.hs	-	raster: a filter's output stays inside the filter region
-4230	test/RasterSpec.hs	-	raster: a filter with no source graphic still runs (a flood from nothing)
-4231	test/RasterSpec.hs	-	raster: a filter over invisible children still runs (an offset flood)
-4232	test/RasterSpec.hs	-	raster: shapes crossing the left edge at many sub-pixel offsets keep their exact area
-4233	test/RasterSpec.hs	-	raster: the reviewer's left-edge edge (7,0.1)-(0,0.7) and its neighbours rasterise exactly
-4234	test/RasterSpec.hs	-	raster: a rectangle drawn twice under even-odd is empty, edges included
-4235	test/RasterSpec.hs	-	raster: abutting opposite-winding rectangles leave no seam under non-zero
-4236	test/RasterSpec.hs	-	raster: a retraced stroke (M a L b Z) has single, not doubled, fringes
-4237	test/RasterSpec.hs	-	raster: overlapping same-direction shapes whose tops share a row are not over-covered
-4238	test/RasterSpec.hs	-	raster: even-odd overlaps (pentagram, self-crossing) are still exact in area
-4239	test/RasterSpec.hs	-	raster: a knockout group's soft-edged child group erases siblings only by its shape
-4240	test/RasterSpec.hs	-	raster: a huge miter limit at an exact reversal strokes like a bevel, with no NaN
-4241	test/RasterSpec.hs	-	raster: a stroke whose outline is not finite is skipped, not rasterised
-4242	test/RasterSpec.hs	-	raster: a zero-length dash exactly at an open path's end draws nothing there (as resvg)
-4243	test/RasterSpec.hs	-	raster: a cached glyph at a quantised phase is pixel-identical to the uncached one
-4244	test/RasterSpec.hs	-	raster: a cached glyph at an arbitrary phase lands within an eighth of a pixel
-4245	test/RasterSpec.hs	-	raster: many objects under one keyed soft mask equal the uncached rendering
-4246	test/RasterSpec.hs	-	raster: live memory never exceeds the cap, whatever the scene asks for
-4247	test/RasterSpec.hs	-	raster: cached tiles are evicted, not retained, past the cache's share
-4248	test/RasterSpec.hs	-	raster: refused allocations are charged to the budget
-4249	test/RasterSpec.hs	-	raster: the canvas is capped at 16 MP and the memory cap defaults to about three canvases
-4250	test/RasterSpec.hs	-	raster: feOffset under rotate(90) moves along the rotated axes (spec, not resvg)
-4251	test/RasterSpec.hs	-	raster: feOffset and feDropShadow under scale(-1,1) move the other way
-4252	test/RasterSpec.hs	-	raster: a large image is downscaled in memory independent of its size
-4253	test/RasterSpec.hs	-	raster: an image the memory cap refuses is counted and noted, never silently dropped
-4254	test/RasterSpec.hs	-	raster: a straddling source row is shared exactly between two output rows
-4255	test/RasterSpec.hs	-	raster: cached glyphs at every quarter phase stay inside their run's tight mask
-4256	test/RasterSpec.hs	-	raster: a run of cached translucent glyphs equals the uncached run in ink
-4257	test/RasterSpec.hs	-	raster: a huge mesh stops at the budget with the exhausted flag (not minutes later)
-4258	test/RasterSpec.hs	-	raster: a mesh's coverage is the union of its triangles without the exactness repair
-4259	test/RasterSpec.hs	-	raster: thousands of overlapping contours in one row stay bounded (no quadratic repair)
-4260	test/RasterSpec.hs	-	raster: fitView centres a wide rectangle
-4261	test/RasterSpec.hs	-	raster: dashPath yields the dashes as open subpaths
-4262	test/RasterSpec.hs	-	raster: flattenPath stays within tolerance of a circle
-4263	test/RasterSpec.hs	-	raster: a refused output size says so
-4264	test/RasterSpec.hs	-	raster: a zero-size output is refused, not crashed
-4265	test/RasterSpec.hs	-	raster: an exhausted budget returns what was drawn, flagged
-4266	test/RasterSpec.hs	-	raster: a group nested past the depth cap is skipped, not overflowed
-4267	test/RasterSpec.hs	-	raster: non-finite and absurd coordinates draw nothing and throw nothing
-4268	test/RasterSpec.hs	-	raster: a singular matrix draws nothing
-4269	test/RasterSpec.hs	-	raster: huge but finite coordinates still clip correctly
-4270	test/RasterSpec.hs	-	raster: random and degenerate scenes never throw (160 scenes, fully evaluated)
+4136	test/RasterSpec.hs	raster	raster: a sub-pixel rectangle's ink is its exact area
+4137	test/RasterSpec.hs	raster	raster: a rectangle's edge pixels carry the covered fraction
+4138	test/RasterSpec.hs	raster	raster: a pixel-aligned rectangle is exactly opaque inside and clear outside
+4139	test/RasterSpec.hs	raster	raster: a circle's area is within 0.5%
+4140	test/RasterSpec.hs	raster	raster: a small circle's area is within 1%
+4141	test/RasterSpec.hs	raster	raster: a shape beyond every edge of the canvas fills it exactly
+4142	test/RasterSpec.hs	raster	raster: a shape crossing the left edge keeps its winding
+4143	test/RasterSpec.hs	raster	raster: a pentagram's centre is filled under non-zero
+4144	test/RasterSpec.hs	raster	raster: a pentagram's centre is empty under even-odd
+4145	test/RasterSpec.hs	raster	raster: a pentagram's points are filled under both rules
+4146	test/RasterSpec.hs	raster	raster: even-odd ink is non-zero ink minus the pentagon
+4147	test/RasterSpec.hs	raster	raster: overlapping same-direction subpaths fill once under non-zero
+4148	test/RasterSpec.hs	raster	raster: an opposite-winding subpath cuts a hole under non-zero
+4149	test/RasterSpec.hs	raster	raster: a twice-covered region stays covered under even-odd only once
+4150	test/RasterSpec.hs	raster	raster: a transformed fill lands where the matrix puts it
+4151	test/RasterSpec.hs	raster	raster: the view matrix scales the whole scene
+4152	test/RasterSpec.hs	raster	raster: a butt-capped line's area is length × width
+4153	test/RasterSpec.hs	raster	raster: a square cap adds half the width at each end
+4154	test/RasterSpec.hs	raster	raster: a round cap adds a half disc at each end
+4155	test/RasterSpec.hs	raster	raster: a right-angle miter join fills the corner square
+4156	test/RasterSpec.hs	raster	raster: a bevel join cuts the corner square in half
+4157	test/RasterSpec.hs	raster	raster: a round join adds a quarter disc
+4158	test/RasterSpec.hs	raster	raster: a miter past its limit becomes a bevel
+4159	test/RasterSpec.hs	raster	raster: a closed square stroke is the outer square minus the inner
+4160	test/RasterSpec.hs	raster	raster: a self-crossing stroke is one shape (no double coverage)
+4161	test/RasterSpec.hs	raster	raster: a stroke under a non-uniform scale is elliptical
+4162	test/RasterSpec.hs	raster	raster: a stroke under a vertical stretch is thick across
+4163	test/RasterSpec.hs	raster	raster: a zero-width stroke is one device pixel wide
+4164	test/RasterSpec.hs	raster	raster: a hairline stays one pixel under a magnifying matrix
+4165	test/RasterSpec.hs	raster	raster: stroke adjustment keeps a thin line one pixel wide
+4166	test/RasterSpec.hs	raster	raster: dashes cover exactly the on-intervals
+4167	test/RasterSpec.hs	raster	raster: the dash phase shifts the pattern
+4168	test/RasterSpec.hs	raster	raster: an odd dash array repeats itself
+4169	test/RasterSpec.hs	raster	raster: an all-zero or negative dash array strokes solid
+4170	test/RasterSpec.hs	raster	raster: a dash running through a closed path's start is joined there
+4171	test/RasterSpec.hs	raster	raster: zero-length dashes with round caps are dots
+4172	test/RasterSpec.hs	raster	raster: a zero-length subpath with round caps is a dot, with butt caps nothing
+4173	test/RasterSpec.hs	raster	raster: a bare moveto strokes nothing; moveto-closepath with round caps is a dot
+4174	test/RasterSpec.hs	raster	raster: strokeToPath filled non-zero equals the stroke
+4175	test/RasterSpec.hs	raster	raster: a hairpin turn strokes without a hole
+4176	test/RasterSpec.hs	raster	raster: a rectangular clip intersects exactly, sub-pixel edges included
+4177	test/RasterSpec.hs	raster	raster: nested clips intersect
+4178	test/RasterSpec.hs	raster	raster: a clip is the union of its shapes
+4179	test/RasterSpec.hs	raster	raster: a curved clip inside a rectangular one
+4180	test/RasterSpec.hs	raster	raster: a rotated rectangle clip goes through the mask path
+4181	test/RasterSpec.hs	raster	raster: an empty clip list clips everything away
+4182	test/RasterSpec.hs	raster	raster: an even-odd clip shape is honoured
+4183	test/RasterSpec.hs	raster	raster: a linear gradient is linear in t at pixel centres
+4184	test/RasterSpec.hs	raster	raster: linear spreads: reflect, repeat and none beyond the end
+4185	test/RasterSpec.hs	raster	raster: pad-start and pad-end extend one end only
+4186	test/RasterSpec.hs	raster	raster: gradient stops interpolate straight colour, then premultiply
+4187	test/RasterSpec.hs	raster	raster: a concentric radial gradient's t is distance over radius
+4188	test/RasterSpec.hs	raster	raster: focal radial gradients take the largest t (brute-force reference)
+4189	test/RasterSpec.hs	raster	raster: a two-circle cone takes the larger root and spreads correctly
+4190	test/RasterSpec.hs	raster	raster: SpreadNone limits a radial to t in [0,1]
+4191	test/RasterSpec.hs	raster	raster: a tiling pattern repeats its cell
+4192	test/RasterSpec.hs	raster	raster: a tiling pattern's cell overlapping its step tiles correctly
+4193	test/RasterSpec.hs	raster	raster: a transformed, offset pattern's lattice is pattern space's (analytic)
+4194	test/RasterSpec.hs	raster	raster: a sampled paint maps the image's unit square
+4195	test/RasterSpec.hs	raster	raster: a minified image is area-averaged
+4196	test/RasterSpec.hs	raster	raster: a minified image at a non-integer factor averages too
+4197	test/RasterSpec.hs	raster	raster: a magnified image samples nearest when asked
+4198	test/RasterSpec.hs	raster	raster: a magnified image interpolates bilinearly by default
+4199	test/RasterSpec.hs	raster	raster: image opacity scales alpha
+4200	test/RasterSpec.hs	raster	raster: a rotated image keeps its area
+4201	test/RasterSpec.hs	raster	raster: a stencil mask is painted with the paint
+4202	test/RasterSpec.hs	raster	raster: a minified stencil averages its coverage
+4203	test/RasterSpec.hs	raster	raster: a Gouraud triangle interpolates its corner colours
+4204	test/RasterSpec.hs	raster	raster: adjacent Gouraud triangles leave no seam
+4205	test/RasterSpec.hs	raster	raster: a ramp mesh interpolates t, then looks it up
+4206	test/RasterSpec.hs	raster	raster: group opacity composites the group once
+4207	test/RasterSpec.hs	raster	raster: a default group is drawn as if absent
+4208	test/RasterSpec.hs	raster	raster: a group around one leaf folds its opacity into coverage
+4209	test/RasterSpec.hs	raster	raster: every blend mode matches its W3C formula on opaque colours
+4210	test/RasterSpec.hs	raster	raster: every blend mode matches the general formula with a translucent source
+4211	test/RasterSpec.hs	raster	raster: a blend over a transparent backdrop is the source
+4212	test/RasterSpec.hs	raster	raster: a blended group of two shapes uses its layer
+4213	test/RasterSpec.hs	raster	raster: a knockout group composites each child against the initial backdrop
+4214	test/RasterSpec.hs	raster	raster: a non-isolated group's blends see the backdrop, then the backdrop is removed
+4215	test/RasterSpec.hs	raster	raster: a luminosity soft mask scales by the mask's luminance
+4216	test/RasterSpec.hs	raster	raster: a luminosity mask's backdrop shows where the mask draws nothing
+4217	test/RasterSpec.hs	raster	raster: an alpha soft mask uses the mask's alpha, and the transfer function
+4218	test/RasterSpec.hs	raster	raster: a translucent glyph run does not double its overlaps
+4219	test/RasterSpec.hs	raster	raster: glyphs are filled non-zero one by one, so opposite windings do not cancel
+4220	test/RasterSpec.hs	raster	raster: a blur spreads an edge but keeps the ink
+4221	test/RasterSpec.hs	raster	raster: a small-deviation blur keeps the ink too
+4222	test/RasterSpec.hs	raster	raster: an offset moves the source
+4223	test/RasterSpec.hs	raster	raster: a flood fills its subregion
+4224	test/RasterSpec.hs	raster	raster: composite in keeps the flood where the source is
+4225	test/RasterSpec.hs	raster	raster: a colour matrix swaps channels
+4226	test/RasterSpec.hs	raster	raster: merge composites inputs in order
+4227	test/RasterSpec.hs	raster	raster: a drop shadow is the source over its blurred, offset, tinted alpha
+4228	test/RasterSpec.hs	raster	raster: linearRGB filters convert in and out
+4229	test/RasterSpec.hs	raster	raster: a filter's output stays inside the filter region
+4230	test/RasterSpec.hs	raster	raster: a filter with no source graphic still runs (a flood from nothing)
+4231	test/RasterSpec.hs	raster	raster: a filter over invisible children still runs (an offset flood)
+4232	test/RasterSpec.hs	raster	raster: shapes crossing the left edge at many sub-pixel offsets keep their exact area
+4233	test/RasterSpec.hs	raster	raster: the reviewer's left-edge edge (7,0.1)-(0,0.7) and its neighbours rasterise exactly
+4234	test/RasterSpec.hs	raster	raster: a rectangle drawn twice under even-odd is empty, edges included
+4235	test/RasterSpec.hs	raster	raster: abutting opposite-winding rectangles leave no seam under non-zero
+4236	test/RasterSpec.hs	raster	raster: a retraced stroke (M a L b Z) has single, not doubled, fringes
+4237	test/RasterSpec.hs	raster	raster: overlapping same-direction shapes whose tops share a row are not over-covered
+4238	test/RasterSpec.hs	raster	raster: even-odd overlaps (pentagram, self-crossing) are still exact in area
+4239	test/RasterSpec.hs	raster	raster: a knockout group's soft-edged child group erases siblings only by its shape
+4240	test/RasterSpec.hs	raster	raster: a huge miter limit at an exact reversal strokes like a bevel, with no NaN
+4241	test/RasterSpec.hs	raster	raster: a stroke whose outline is not finite is skipped, not rasterised
+4242	test/RasterSpec.hs	raster	raster: a zero-length dash exactly at an open path's end draws nothing there (as resvg)
+4243	test/RasterSpec.hs	raster	raster: a cached glyph at a quantised phase is pixel-identical to the uncached one
+4244	test/RasterSpec.hs	raster	raster: a cached glyph at an arbitrary phase lands within an eighth of a pixel
+4245	test/RasterSpec.hs	raster	raster: many objects under one keyed soft mask equal the uncached rendering
+4246	test/RasterSpec.hs	raster_limits	raster: live memory never exceeds the cap, whatever the scene asks for
+4247	test/RasterSpec.hs	raster_limits	raster: cached tiles are evicted, not retained, past the cache's share
+4248	test/RasterSpec.hs	raster_limits	raster: refused allocations are charged to the budget
+4249	test/RasterSpec.hs	raster_limits	raster: the canvas is capped at 16 MP and the memory cap defaults to about three canvases
+4250	test/RasterSpec.hs	raster	raster: feOffset under rotate(90) moves along the rotated axes (spec, not resvg)
+4251	test/RasterSpec.hs	raster	raster: feOffset and feDropShadow under scale(-1,1) move the other way
+4252	test/RasterSpec.hs	raster_limits	raster: a large image is downscaled in memory independent of its size
+4253	test/RasterSpec.hs	raster_limits	raster: an image the memory cap refuses is counted and noted, never silently dropped
+4254	test/RasterSpec.hs	raster	raster: a straddling source row is shared exactly between two output rows
+4255	test/RasterSpec.hs	raster	raster: cached glyphs at every quarter phase stay inside their run's tight mask
+4256	test/RasterSpec.hs	raster	raster: a run of cached translucent glyphs equals the uncached run in ink
+4257	test/RasterSpec.hs	raster	raster: a huge mesh stops at the budget with the exhausted flag (not minutes later)
+4258	test/RasterSpec.hs	raster	raster: a mesh's coverage is the union of its triangles without the exactness repair
+4259	test/RasterSpec.hs	raster	raster: thousands of overlapping contours in one row stay bounded (no quadratic repair)
+4260	test/RasterSpec.hs	raster	raster: fitView centres a wide rectangle
+4261	test/RasterSpec.hs	raster	raster: dashPath yields the dashes as open subpaths
+4262	test/RasterSpec.hs	raster	raster: flattenPath stays within tolerance of a circle
+4263	test/RasterSpec.hs	raster	raster: a refused output size says so
+4264	test/RasterSpec.hs	raster	raster: a zero-size output is refused, not crashed
+4265	test/RasterSpec.hs	raster_limits	raster: an exhausted budget returns what was drawn, flagged
+4266	test/RasterSpec.hs	raster	raster: a group nested past the depth cap is skipped, not overflowed
+4267	test/RasterSpec.hs	raster	raster: non-finite and absurd coordinates draw nothing and throw nothing
+4268	test/RasterSpec.hs	raster	raster: a singular matrix draws nothing
+4269	test/RasterSpec.hs	raster	raster: huge but finite coordinates still clip correctly
+4270	test/RasterSpec.hs	raster_fuzz	raster: random and degenerate scenes never throw (160 scenes, fully evaluated)
 4271	test/FontSpec.hs	-	TT: format, glyph count, matrix
 4272	test/FontSpec.hs	-	TT: name table (UTF-16 family, subfamily, Mac Roman full name)
 4273	test/FontSpec.hs	-	TT: bold from macStyle/subfamily; ascent/descent in ems
