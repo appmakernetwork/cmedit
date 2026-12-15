@@ -31,12 +31,13 @@ impl Editor {
                 continue;
             }
             d.fixup(&self.config);
+            let source = d.source_document();
             tasks.push(SaveTask {
                 id: d.id,
                 path: d.path.clone().unwrap(),
                 baseline: d.stamp,
-                format: d.format,
-                buffer: d.buffer.clone(),
+                format: source.format,
+                buffer: source.buffer.clone(),
                 spelling: d.table.as_ref().and_then(|t| t.save_spelling(&d.buffer)),
             });
         }
@@ -65,7 +66,9 @@ impl Editor {
                         .iter_mut()
                         .find(|d| d.id == task.id && d.path.as_ref() == Some(&task.path))
                     {
-                        d.saved_snapshot(task.buffer, task.format, stamp, task.spelling);
+                        d.change_source(|source| {
+                            source.saved_snapshot(task.buffer, task.format, stamp, task.spelling)
+                        });
                         newer |= d.modified();
                     }
                 }

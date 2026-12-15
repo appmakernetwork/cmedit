@@ -21,6 +21,7 @@ pub(super) fn open(e: &mut Editor, r: Request) -> Result<Option<u64>, String> {
                 return Err(e.status.clone());
             }
             if let Some(line) = line {
+                e.doc_mut().leave_rtf();
                 e.doc_mut().goto_text(Pos::start(line.saturating_sub(1)))
             }
         }

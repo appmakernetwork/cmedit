@@ -171,14 +171,14 @@ impl Editor {
             self.status = "This view cannot be saved as text".into();
             return vec![];
         }
-        if !as_copy && self.doc().readonly {
+        if !as_copy && self.doc().source_document().readonly {
             self.error("File is read-only — Save As (Ctrl+Shift+S) to write a copy".into());
             return vec![];
         }
         if !as_copy && let Some(path) = self.doc().path.clone() {
             return self.save_to(path, self.doc().stamp);
         }
-        if let Some(r) = &self.doc().reader {
+        if let Some(r) = &self.doc().source_document().reader {
             let value = self
                 .doc()
                 .path
@@ -232,7 +232,7 @@ impl Editor {
         vec![]
     }
     fn save_to(&mut self, path: PathBuf, stamp: Option<Stamp>) -> Vec<Effect> {
-        if !self.doc().readonly {
+        if !self.doc().source_document().readonly {
             self.docs[self.active].fixup(&self.config);
         }
         vec![Effect::Save(path, stamp)]
@@ -258,24 +258,25 @@ impl Editor {
         }
         self.remember_file(&path);
         self.status = format!("Saved {} bytes", stamp.len);
-        let doc = self.doc_mut();
-        if doc.path.as_ref() != Some(&path)
-            && let Some(view) = doc.vector.as_mut()
-        {
-            view.invalidate(doc.revision);
-            view.compressed = false;
-        }
-        if !matches!(doc.generated, Generated::None) {
-            doc.generated = Generated::None;
-            doc.label = None;
-        }
-        doc.path = Some(path);
-        if !doc.is_svg() {
-            doc.vector = None;
-        }
-        doc.stamp = Some(stamp);
-        doc.readonly = false;
-        doc.mark_saved();
+        self.doc_mut().change_source(|doc| {
+            if doc.path.as_ref() != Some(&path)
+                && let Some(view) = doc.vector.as_mut()
+            {
+                view.invalidate(doc.revision);
+                view.compressed = false;
+            }
+            if !matches!(doc.generated, Generated::None) {
+                doc.generated = Generated::None;
+                doc.label = None;
+            }
+            doc.path = Some(path);
+            if !doc.is_svg() {
+                doc.vector = None;
+            }
+            doc.stamp = Some(stamp);
+            doc.readonly = false;
+            doc.mark_saved();
+        });
         let mut effects = self.resume();
         if effects.is_empty() && self.dialog.is_none() {
             effects.extend(self.rerun_saved())
@@ -423,11 +424,11 @@ impl Editor {
             if button == 1 {
                 let mut count = 0;
                 for snapshot in std::mem::take(&mut self.snapshots) {
-                    if let Some(doc) = self
-                        .docs
-                        .iter_mut()
-                        .find(|doc| doc.path == snapshot.path && !doc.modified() && !doc.readonly)
-                    {
+                    if let Some(doc) = self.docs.iter_mut().find(|doc| {
+                        doc.path == snapshot.path
+                            && !doc.modified()
+                            && !doc.source_document().readonly
+                    }) {
                         doc.recover(snapshot);
                         doc.from_snapshot = true;
                         count += 1;

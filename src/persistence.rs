@@ -115,13 +115,14 @@ pub struct Journal {
 
 impl Journal {
     pub fn capture(d: &Document) -> Self {
+        let source = d.source_document();
         Self {
             path: d.path.clone(),
             mtime: d.stamp.map(|s| picos(s.modified)),
-            format: d.format,
-            readonly: d.readonly,
-            cursor: d.cursor,
-            buffer: d.buffer.clone(),
+            format: source.format,
+            readonly: source.readonly,
+            cursor: source.cursor,
+            buffer: source.buffer.clone(),
         }
     }
     pub fn header(&self) -> String {

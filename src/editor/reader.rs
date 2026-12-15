@@ -20,13 +20,15 @@ impl Document {
     }
 
     pub fn show_rtf(&mut self) -> Result<(), &'static str> {
-        if self.modified() {
-            return Err("Save markup before entering formatted view");
+        if self.reader.is_some() {
+            return Err("Already in a reading view");
         }
         let part = crate::formats::rtf::read(&self.buffer.text())?;
         let mut reader = Reader::new(Kind::Rtf, vec![part]);
         let mut original = std::mem::take(self);
         let (id, path, stamp) = (original.id, original.path.clone(), original.stamp);
+        let (revision, format) = (original.revision, original.format);
+        let (changed, snapshot) = (original.disk_changed, original.from_snapshot);
         let bookmarks = std::mem::take(&mut original.bookmarks);
         reader.markup = Some(Box::new(original));
         *self = Self::reader(reader);
@@ -34,7 +36,66 @@ impl Document {
         self.stamp = stamp;
         self.id = id;
         self.bookmarks = bookmarks;
+        self.revision = revision;
+        self.format = format;
+        self.disk_changed = changed;
+        self.from_snapshot = snapshot;
         Ok(())
+    }
+
+    /// An RTF preview owns a live source document. File writes, snapshots
+    /// and recovery must never treat its formatted text as the file.
+    pub(crate) fn source_document(&self) -> &Self {
+        self.reader
+            .as_ref()
+            .and_then(|r| r.markup.as_deref())
+            .unwrap_or(self)
+    }
+    pub fn is_rtf_preview(&self) -> bool {
+        self.reader.as_ref().is_some_and(|r| r.markup.is_some())
+    }
+    pub(crate) fn leave_rtf(&mut self) {
+        if let Some(mut source) = self.reader.as_mut().and_then(|r| r.markup.take()) {
+            source.id = self.id;
+            source.path = self.path.take();
+            source.stamp = self.stamp;
+            source.disk_changed = self.disk_changed;
+            source.from_snapshot = self.from_snapshot;
+            source.bookmarks = std::mem::take(&mut self.bookmarks);
+            *self = *source;
+        }
+    }
+    /// Reparse only after a source revision changes. Replacing a saved
+    /// baseline or moving the cursor never reparses the document.
+    pub(crate) fn change_source<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        let Some(source) = self.reader.as_mut().and_then(|r| r.markup.as_deref_mut()) else {
+            return f(self);
+        };
+        source.id = self.id;
+        source.path.clone_from(&self.path);
+        source.stamp = self.stamp;
+        source.disk_changed = self.disk_changed;
+        source.from_snapshot = self.from_snapshot;
+        let before = source.revision;
+        let result = f(source);
+        self.path.clone_from(&source.path);
+        self.format = source.format;
+        self.stamp = source.stamp;
+        self.disk_changed = source.disk_changed;
+        self.from_snapshot = source.from_snapshot;
+        self.revision = source.revision;
+        if !self.is_rtf() {
+            self.leave_rtf();
+        } else if self.revision != before {
+            let (top, cursor) = (self.top, self.cursor);
+            self.leave_rtf();
+            // A malformed or oversized edit is always recoverable as source.
+            if self.show_rtf().is_ok() {
+                self.cursor = self.buffer.clamp(cursor);
+                self.top.line = top.line.min(self.buffer.lines() - 1);
+            }
+        }
+        result
     }
 
     pub fn set_part(&mut self, index: usize) {
@@ -150,14 +211,26 @@ impl Editor {
         }
         let r = d.reader.as_ref()?;
         match key {
+            Key::Ctrl('z' | 'y') if r.markup.is_some() => {
+                let redo = *key == Key::Ctrl('y');
+                self.status = if self.doc_mut().undo(redo) {
+                    if self.doc().is_rtf_preview() {
+                        "Formatted view"
+                    } else {
+                        "RTF markup"
+                    }
+                } else if redo {
+                    "Nothing to redo"
+                } else {
+                    "Nothing to undo"
+                }
+                .into();
+            }
             Key::Alt('t' | 'T') => {
                 let d = self.doc_mut();
                 let reader = d.reader.as_mut().unwrap();
-                if let Some(mut markup) = reader.markup.take() {
-                    markup.id = d.id;
-                    markup.path = d.path.clone();
-                    markup.bookmarks = std::mem::take(&mut d.bookmarks);
-                    *d = *markup;
+                if reader.markup.is_some() {
+                    d.leave_rtf();
                     self.status = "RTF markup".into()
                 } else if reader.listing.is_some() {
                     reader.show_listing = !reader.show_listing;
@@ -203,7 +276,9 @@ impl Editor {
                 d.top = row;
                 self.status.clear();
             }
-            Key::Ctrl('s') => self.status = "Read-only — use Save As to export a copy".into(),
+            Key::Ctrl('s') if r.markup.is_none() => {
+                self.status = "Read-only — use Save As to export a copy".into()
+            }
             _ => return None,
         }
         self.ensure_visible();

@@ -67,6 +67,13 @@ fn arrived(e: &mut Editor, path: &Path, target: Target) {
     if !matches!(target, Target::File(0) | Target::Document(_)) {
         e.doc_mut().show_source()
     }
+    if matches!(
+        target,
+        Target::File(1..) | Target::Match(..) | Target::Problem(_)
+    ) {
+        // Explicit source locations address the markup, not its preview.
+        e.doc_mut().leave_rtf();
+    }
     match target {
         Target::File(0) | Target::Revert(_) | Target::Pipe => return,
         Target::File(n) => e.doc_mut().goto_text(Pos::start(n - 1)),

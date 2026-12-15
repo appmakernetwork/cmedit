@@ -194,7 +194,7 @@ impl Journals {
                 }
                 index = e.docs.iter().position(|d| {
                     d.path.as_ref() == Some(path)
-                        && !d.readonly
+                        && !d.source_document().readonly
                         && !d.modified()
                         && d.stamp == Some(disk)
                 });
@@ -311,7 +311,9 @@ impl Journals {
             // Do not re-arm on every key. After the first two seconds, limit
             // whole-buffer writes for a continuously edited large document.
             lease.due = now
-                + Duration::from_secs((d.buffer.bytes() as u64 / (2 * 1024 * 1024)).clamp(2, 30));
+                + Duration::from_secs(
+                    (d.source_document().buffer.bytes() as u64 / (2 * 1024 * 1024)).clamp(2, 30),
+                );
             let (id, generation, path) = (d.id, lease.generation, lease.path.clone());
             let data = Journal::capture(d);
             self.writer.start(move |stop, tx| {

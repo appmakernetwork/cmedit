@@ -144,6 +144,7 @@ fn open_text(
 }
 
 pub fn encode(d: &Document, mut w: impl Write) -> io::Result<()> {
+    let d = d.source_document();
     if d.format.bom {
         w.write_all(BOM)?
     }

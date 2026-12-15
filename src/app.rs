@@ -409,11 +409,11 @@ pub fn apply(e: &mut Editor, effects: Vec<Effect>, jobs: &mut Jobs) -> bool {
                     e.error("Already open in another document".into());
                     continue;
                 }
-                if e.doc().readonly && e.doc().path.as_ref() == Some(&path) {
+                if e.doc().source_document().readonly && e.doc().path.as_ref() == Some(&path) {
                     e.error("Choose a different path for this read-only file".into());
                     continue;
                 }
-                if let Some(r) = &e.doc().reader {
+                if let Some(r) = &e.doc().source_document().reader {
                     let export = crate::document::Document::new(r.export(), Default::default());
                     match file::save(&export, &path, expected) {
                         Ok(stamp) => e.status = format!("Exported {} bytes", stamp.len),

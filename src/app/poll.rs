@@ -106,7 +106,7 @@ impl Poll {
         let stable = self.changed.as_ref() == Some(&observed);
         self.changed = Some(observed);
         if d.image.is_some()
-            || d.reader.is_some()
+            || d.source_document().reader.is_some()
             || d.pager.is_some()
             || d.modified()
             || !e.config.auto_reload
@@ -115,7 +115,7 @@ impl Poll {
             if !stable {
                 e.status = if actual.is_none() {
                     "File no longer exists on disk"
-                } else if d.reader.is_some() || d.pager.is_some() {
+                } else if d.source_document().reader.is_some() || d.pager.is_some() {
                     "Changed on disk — reopen to reload"
                 } else {
                     "Changed on disk — File > Revert to reload"

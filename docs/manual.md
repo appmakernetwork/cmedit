@@ -353,8 +353,9 @@ text comparison.
 
 ## Reading documents
 
-A formatted view is read-only. Ctrl+Shift+S can export its text or a
-sheet as a new file. Check the proposed name and extension. Use Ctrl+F
+A formatted view is read-only. For PDFs and office documents,
+Ctrl+Shift+S exports text or a sheet to a new file. Check the proposed
+name and extension. Use Ctrl+F
 to find text where supported. Use [ and ] to step between pages, chapters
 or sheets and Ctrl+G to jump to a number.
 
@@ -368,8 +369,11 @@ for editing and full-text search.
 
 ### RTF documents
 
-Alt+T switches between the formatted reader and editable markup.
-Save changes to the markup before returning to the formatted reader.
+Alt+T switches between the formatted reader and editable markup. Preview
+unsaved edits as often as you like. Ctrl+Z and Ctrl+Y update the preview
+from the source. Save, Save As and Save All write the markup, including
+pictures and other groups the reader hides. Use `+LINE` when opening an
+RTF file to go straight to a source line.
 
 ### Reading PDFs and Word documents
 

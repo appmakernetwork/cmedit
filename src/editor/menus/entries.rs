@@ -42,7 +42,7 @@ impl Editor {
                 }
                 Action::Revert => {
                     return d.path.is_some()
-                        && d.reader.is_none()
+                        && d.source_document().reader.is_none()
                         && d.pager.is_none()
                         && (d.modified() || d.disk_changed)
                         && (d.image.is_none() || d.stamp.is_some());
@@ -65,11 +65,11 @@ impl Editor {
                         } else {
                             Item::new("&Save Picture", "Ctrl+S", Action::Picture(Picture::Save))
                         };
-                    } else if !copy && d.readonly {
+                    } else if !copy && d.source_document().readonly {
                         return false;
                     } else if copy && d.is_activity() {
                         *item = Item::key("Save a Cop&y…", "Ctrl+Shift+S", Key::CtrlShift('s'));
-                    } else if copy && let Some(r) = &d.reader {
+                    } else if copy && let Some(r) = &d.source_document().reader {
                         *item = Item::key(
                             if r.sheet() {
                                 "&Export Sheet as CSV…"
@@ -178,7 +178,10 @@ impl Editor {
             Action::Key(Key::Ctrl('a')) => {
                 d.pager.is_none() && (!d.showing_vector() || d.pages().is_some())
             }
-            Action::Key(Key::Ctrl('x' | 'v' | 'z' | 'y')) => !d.readonly && !d.showing_vector(),
+            Action::Key(Key::Ctrl('x' | 'v')) => !d.readonly && !d.showing_vector(),
+            Action::Key(Key::Ctrl('z' | 'y')) => {
+                !d.source_document().readonly && !d.showing_vector()
+            }
             Action::Key(Key::Nav(Nav::Delete, _)) => {
                 !d.readonly
                     && !d.showing_vector()

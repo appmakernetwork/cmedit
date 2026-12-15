@@ -258,13 +258,19 @@ impl Document {
         )
     }
     pub fn modified(&self) -> bool {
+        if self.is_rtf_preview() {
+            return self.source_document().modified();
+        }
         self.picture.as_ref().is_some_and(|p| p.modified())
             || self.recovered
             || self.format != self.saved_format
             || self.buffer != self.saved
     }
     pub(crate) fn batch_dirty(&self) -> bool {
-        !self.readonly && self.image.is_none() && self.path.is_some() && self.modified()
+        !self.source_document().readonly
+            && self.image.is_none()
+            && self.path.is_some()
+            && self.modified()
     }
     pub fn mark_saved(&mut self) {
         self.disk_changed = false;
@@ -279,6 +285,9 @@ impl Document {
         self.last = Edit::None;
     }
     pub fn history_depths(&self) -> (usize, usize) {
+        if self.is_rtf_preview() {
+            return self.source_document().history_depths();
+        }
         (self.undo.len(), self.redo.len())
     }
     fn snapshot(&self) -> Snapshot {
@@ -303,6 +312,9 @@ impl Document {
         self.revision += 1;
     }
     pub fn undo(&mut self, redo: bool) -> bool {
+        if self.is_rtf_preview() {
+            return self.change_source(|d| d.undo(redo));
+        }
         self.commit_table_edit();
         let change = if redo {
             self.redo.pop_back()
@@ -824,6 +836,9 @@ impl Document {
     }
 
     pub fn fixup(&mut self, cfg: &Config) {
+        if self.is_rtf_preview() {
+            return self.change_source(|d| d.fixup(cfg));
+        }
         if self.table.is_some()
             || self.image.is_some()
             || self.reader.is_some()
@@ -882,6 +897,9 @@ impl Document {
         }
     }
     pub fn reload(&mut self, d: Document) {
+        if self.is_rtf_preview() {
+            return self.change_source(|source| source.reload(d));
+        }
         if let Some(view) = self.vector.as_mut() {
             view.invalidate(self.revision);
             view.compressed = d.vector.as_ref().is_some_and(|v| v.compressed);
@@ -921,6 +939,9 @@ impl Document {
 
 impl Document {
     pub fn recover(&mut self, j: crate::persistence::Journal) {
+        if self.is_rtf_preview() {
+            return self.change_source(|d| d.recover(j));
+        }
         self.begin(Edit::Other);
         self.buffer = j.buffer;
         self.cursor = self.buffer.clamp(j.cursor);

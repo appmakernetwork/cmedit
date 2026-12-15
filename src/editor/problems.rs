@@ -159,6 +159,7 @@ impl Editor {
         self.explorer.focused = false;
         self.terminal.focused = false;
         self.panel.visible = false;
+        self.doc_mut().leave_rtf();
         self.doc_mut().goto_text(pos);
         self.sync_issues();
         self.status = self

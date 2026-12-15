@@ -330,7 +330,11 @@ fn write_snapshots(e: &Editor, session: &Session) -> io::Result<()> {
         }
     }
     for d in e.docs.iter().filter(|d| d.path.is_some()).take(50) {
-        if d.modified() || d.readonly || d.buffer.bytes() > SNAPSHOT_LIMIT || d.stamp.is_none() {
+        if d.modified()
+            || d.source_document().readonly
+            || d.source_document().buffer.bytes() > SNAPSHOT_LIMIT
+            || d.stamp.is_none()
+        {
             continue;
         }
         let data = crate::persistence::Journal::capture(d);
@@ -369,7 +373,7 @@ fn changed_files(e: &mut Editor, session: &Session) {
         }
         let name = f.path.file_name().unwrap_or_default().to_string_lossy();
         let copy = dir.as_ref().and_then(|root| {
-            if d.readonly {
+            if d.source_document().readonly {
                 return None;
             }
             let path = root.join(persistence::journal_name(Some(&f.path), 0));

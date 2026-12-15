@@ -230,7 +230,7 @@ in a neighbouring cell reuse the surrounding record's index.
 ### Documents and images
 
 Use `[` and `]` to change pages, chapters or sheets, and Ctrl+G to jump.
-Ctrl+Shift+S exports reader text or a sheet into a separate file.
+Ctrl+Shift+S exports text or a sheet from a read-only container.
 
 **PDF and DOCX.** Alt+T switches between pages and reflowed text. With
 `pdf-view = auto` and `docx-view = auto`, supported documents show pages
@@ -277,8 +277,10 @@ generated text with CMeDit.
 
 **Other documents.** OpenDocument, EPUB and Excel support bounded text,
 chapter or sheet views. Alt+T toggles the archive listing where available.
-In RTF it toggles between the formatted reader and editable markup. Save
-changed markup before switching back.
+In RTF it toggles between the formatted reader and editable markup,
+including unsaved edits. Undo, Redo, Save, Save As, Save All and crash
+recovery use the original markup. Use `+LINE` when opening a file to
+jump straight to that line of the markup.
 
 **Workbooks.** Excel and OpenDocument sheets keep their saved answers.
 If a formula has no stored value, the reader can calculate arithmetic,

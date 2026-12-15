@@ -1,4 +1,5 @@
 """Generated, disposable document fixtures. No office suite required."""
+import signal
 import zlib
 from pathlib import Path
 import subprocess
@@ -536,6 +537,73 @@ class Formats(unittest.TestCase):
         s.send(b"\x13\x11")
         self.assertTrue(s.wait_exit(2))
         self.assertEqual(rtf.read_bytes(),original)
+
+    def test_rtf_dirty_preview_recovery_and_save_as_use_the_markup(self):
+        path=self.home/"source.rtf"
+        original=(b"{\\rtf1\\ansi\r\nHello\\par\r\n"
+                  b"{\\pict\\pngblip 00ff1234}Hidden picture}")
+        path.write_bytes(original)
+        edited=original.replace(b"Hello", b"New Hello")
+        s=Session(str(self.home),[path.name])
+        self.addCleanup(s.close)
+        self.assertTrue(s.wait_screen("Hidden picture",3),s.screen.text())
+        s.send(b"\x1bt")
+        self.assertTrue(s.wait_screen(r"{\rtf1",3))
+        s.send(b"\x1b[B\x1b[HNew ")
+        self.assertTrue(s.wait_screen(r"New Hello\par",3),s.screen.text())
+        s.send(b"\x1bt")
+        self.assertTrue(s.wait_screen("Formatted view",3),s.screen.text())
+        self.assertFalse(s.screen.has(r"\pict"))
+        s.send(b"\x1a")
+        self.assertTrue(s.until(lambda: not s.screen.has("New Hello"),3))
+        s.send(b"\x19")
+        self.assertTrue(s.wait_screen("New Hello",3))
+        s.kill(signal.SIGTERM)
+        self.assertTrue(s.wait_exit(5))
+        self.assertEqual(path.read_bytes(),original)
+        journal=self.home/".cache/cmedit-rs/journal"
+        records=list(journal.glob("*.cmj"))
+        self.assertEqual(len(records),1)
+        self.assertIn(b"\\pict\\pngblip 00ff1234",records[0].read_bytes())
+
+        s=Session(str(self.home),[path.name])
+        self.addCleanup(s.close)
+        self.assertTrue(s.wait_screen("Unsaved Changes Recovered",4),s.screen.text())
+        s.send(b"\r")
+        self.assertTrue(s.wait_screen("New Hello",4),s.screen.text())
+        self.assertFalse(s.screen.has(r"\pict"))
+        s.send(b"\x1b[115;6u")
+        self.assertTrue(s.wait_screen("Save As",3),s.screen.text())
+        s.send(b"saved.rtf\r")
+        copy=self.home/"saved.rtf"
+        self.assertTrue(s.until(copy.exists,3),s.screen.text())
+        self.assertEqual(copy.read_bytes(),edited)
+        self.assertEqual(path.read_bytes(),original)
+        s.send(b"\x1bt")
+        self.assertTrue(s.wait_screen(r"\pict",3),s.screen.text())
+        s.send(b"\x11")
+        self.assertTrue(s.wait_exit(3))
+        self.assertFalse(list(journal.glob("*.cmj")))
+
+    def test_explicit_rtf_line_opens_the_source_and_reloads_in_preview(self):
+        path=self.home/"source.rtf"
+        original=b"{\\rtf1\\ansi\nHello\\par\nWorld}"
+        path.write_bytes(original)
+        s=Session(str(self.home),["+2",path.name])
+        self.addCleanup(s.close)
+        self.assertTrue(s.wait_screen("Ln 2,",3),s.screen.text())
+        self.assertTrue(s.screen.has(r"{\rtf1"))
+        s.send(b"New \x1bt\x13")
+        edited=original.replace(b"Hello",b"New Hello")
+        self.assertTrue(s.until(lambda:path.read_bytes()==edited,3),s.screen.text())
+        self.assertFalse(s.screen.has(r"{\rtf1"))
+        path.write_bytes(edited.replace(b"World",b"Elsewhere"))
+        self.assertTrue(s.wait_screen("Elsewhere",5),s.screen.text())
+        s.send(b"\x1a")
+        self.assertTrue(s.wait_screen("World",3),s.screen.text())
+        s.send(b"\x13\x11")
+        self.assertTrue(s.wait_exit(4),s.screen.text())
+        self.assertEqual(path.read_bytes(),edited)
 
 if __name__=="__main__":
     unittest.main(verbosity=2)
