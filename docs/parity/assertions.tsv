@@ -1021,8 +1021,8 @@ id	source	rust	assertion
 1020	test/Spec.hs	archive	xml survives a truncated tag
 1021	test/Spec.hs	archive	xml survives an unterminated comment
 1022	test/Spec.hs	archive	xml bounds nesting depth
-1023	test/Spec.hs	-	xml elemText gathers a subtree's text
-1024	test/Spec.hs	-	xml elemText stops at the matching close
+1023	test/Spec.hs	word	xml elemText gathers a subtree's text
+1024	test/Spec.hs	word	xml elemText stops at the matching close
 1025	test/Spec.hs	archive	xml decodes a utf-8 BOM
 1026	test/Spec.hs	archive	xml decodes utf-16 by its BOM
 1027	test/Spec.hs	archive	xml reads an integer attribute
@@ -1039,93 +1039,93 @@ id	source	rust	assertion
 1038	test/Spec.hs	archive	zip corrects member offsets past a self-extracting stub
 1039	test/Spec.hs	archive	zip local header rejects a foreign signature
 1040	test/Spec.hs	archive	zip local header rejects a truncated read
-1041	test/Spec.hs	-	docx reads a paragraph
-1042	test/Spec.hs	-	docx joins a paragraph's runs
-1043	test/Spec.hs	-	docx drops empty paragraphs
-1044	test/Spec.hs	-	docx spaces ordinary paragraphs
-1045	test/Spec.hs	-	docx reads bold
-1046	test/Spec.hs	-	docx honours an explicit w:val=0
-1047	test/Spec.hs	-	docx reads italic, underline and strike
-1048	test/Spec.hs	-	docx treats w:u w:val=none as no underline
-1049	test/Spec.hs	-	docx reads a run colour
-1050	test/Spec.hs	-	docx treats w:color auto as the theme's colour
-1051	test/Spec.hs	-	docx formatting does not leak into the next run
-1052	test/Spec.hs	-	docx gives a heading style a heading size
-1053	test/Spec.hs	-	docx honours an explicit w:sz
-1054	test/Spec.hs	-	docx reads alignment and indentation
-1055	test/Spec.hs	-	docx reads a hanging indent as a negative first line
-1056	test/Spec.hs	-	docx ignores a table's alignment
-1057	test/Spec.hs	-	docx marks a list item
-1058	test/Spec.hs	-	docx lays a table row out on tab stops
-1059	test/Spec.hs	-	docx reads w:tab and w:br
-1060	test/Spec.hs	-	docx skips field instructions, deletions and drawings
-1061	test/Spec.hs	-	docx skips hidden text
-1062	test/Spec.hs	-	docx skips an alternate-content fallback
-1063	test/Spec.hs	-	docx puts a page break's rule before the following text
-1064	test/Spec.hs	-	docx resolves entities in body text
-1065	test/Spec.hs	-	docx is detected by its body member
-1066	test/Spec.hs	-	docx detection declines an archive with no body
-1067	test/Spec.hs	-	docx yields nothing from garbage
-1068	test/Spec.hs	-	xlsx reads an A1 reference
-1069	test/Spec.hs	-	xlsx reads a two-letter column
-1070	test/Spec.hs	-	xlsx rejects a reference that is not one
-1071	test/Spec.hs	-	xlsx reads inline numbers
-1072	test/Spec.hs	-	xlsx resolves a shared string
-1073	test/Spec.hs	-	xlsx reads an inline string
-1074	test/Spec.hs	-	xlsx reads a boolean
-1075	test/Spec.hs	-	xlsx shows a formula's cached value, not its source
-1076	test/Spec.hs	-	xlsx materialises a column gap
-1077	test/Spec.hs	-	xlsx materialises a missing row
-1078	test/Spec.hs	-	xlsx pads every row to the widest
-1079	test/Spec.hs	-	xlsx ignores a column reference past the format's limit
-1080	test/Spec.hs	-	xlsx places an unreadable reference sequentially
-1081	test/Spec.hs	-	xlsx reads the sheets in tab order
-1082	test/Spec.hs	-	xlsx resolves a sheet through the relationship table
-1083	test/Spec.hs	-	xlsx resolves an absolute relationship target
-1084	test/Spec.hs	-	xlsx falls back to the conventional sheet name
-1085	test/Spec.hs	-	xlsx reads the shared-string table
-1086	test/Spec.hs	-	xlsx workbook detection
-1087	test/Spec.hs	-	xlsx declines an archive with no workbook
-1088	test/Spec.hs	-	workbook counts its sheets
-1089	test/Spec.hs	-	workbook names the showing sheet
-1090	test/Spec.hs	-	workbook turns to the next sheet
-1091	test/Spec.hs	-	workbook shows the next sheet's grid
-1092	test/Spec.hs	-	workbook turns back
-1093	test/Spec.hs	-	workbook restores the sheet it left
-1094	test/Spec.hs	-	workbook clamps past the last sheet
-1095	test/Spec.hs	-	workbook clamps before the first
-1096	test/Spec.hs	-	workbook status names the sheet
-1097	test/Spec.hs	-	and names it when the name is one cell per character
-1098	test/Spec.hs	-	a wide sheet name is kept out of the clickable status block
-1099	test/Spec.hs	-	so the status block stays one cell per character
-1100	test/Spec.hs	-	epub finds the package document
-1101	test/Spec.hs	-	epub declines a container with no root file
-1102	test/Spec.hs	-	epub is detected by its container member
-1103	test/Spec.hs	-	epub reads the spine in reading order
-1104	test/Spec.hs	-	epub reads the book's title
-1105	test/Spec.hs	-	epub resolves an href against the package directory
-1106	test/Spec.hs	-	epub resolves an href at the archive root
-1107	test/Spec.hs	-	epub percent-decodes an href
-1108	test/Spec.hs	-	epub drops a fragment
-1109	test/Spec.hs	-	epub folds away dot segments
-1110	test/Spec.hs	-	epub treats a leading slash as the archive root
-1111	test/Spec.hs	-	epub reads a chapter's title
-1112	test/Spec.hs	-	epub reads paragraphs
-1113	test/Spec.hs	-	epub collapses whitespace
-1114	test/Spec.hs	-	epub keeps the space between inline elements
-1115	test/Spec.hs	-	epub keeps whitespace inside pre
-1116	test/Spec.hs	-	epub nests inline formatting
+1041	test/Spec.hs	word	docx reads a paragraph
+1042	test/Spec.hs	word	docx joins a paragraph's runs
+1043	test/Spec.hs	word	docx drops empty paragraphs
+1044	test/Spec.hs	word	docx spaces ordinary paragraphs
+1045	test/Spec.hs	word	docx reads bold
+1046	test/Spec.hs	word	docx honours an explicit w:val=0
+1047	test/Spec.hs	word	docx reads italic, underline and strike
+1048	test/Spec.hs	word	docx treats w:u w:val=none as no underline
+1049	test/Spec.hs	word	docx reads a run colour
+1050	test/Spec.hs	word	docx treats w:color auto as the theme's colour
+1051	test/Spec.hs	word	docx formatting does not leak into the next run
+1052	test/Spec.hs	word	docx gives a heading style a heading size
+1053	test/Spec.hs	word	docx honours an explicit w:sz
+1054	test/Spec.hs	word	docx reads alignment and indentation
+1055	test/Spec.hs	word	docx reads a hanging indent as a negative first line
+1056	test/Spec.hs	word	docx ignores a table's alignment
+1057	test/Spec.hs	word	docx marks a list item
+1058	test/Spec.hs	word	docx lays a table row out on tab stops
+1059	test/Spec.hs	word	docx reads w:tab and w:br
+1060	test/Spec.hs	word	docx skips field instructions, deletions and drawings
+1061	test/Spec.hs	word	docx skips hidden text
+1062	test/Spec.hs	word	docx skips an alternate-content fallback
+1063	test/Spec.hs	word	docx puts a page break's rule before the following text
+1064	test/Spec.hs	word	docx resolves entities in body text
+1065	test/Spec.hs	word	docx is detected by its body member
+1066	test/Spec.hs	word	docx detection declines an archive with no body
+1067	test/Spec.hs	word	docx yields nothing from garbage
+1068	test/Spec.hs	formula	xlsx reads an A1 reference
+1069	test/Spec.hs	formula	xlsx reads a two-letter column
+1070	test/Spec.hs	formula	xlsx rejects a reference that is not one
+1071	test/Spec.hs	office	xlsx reads inline numbers
+1072	test/Spec.hs	office	xlsx resolves a shared string
+1073	test/Spec.hs	office	xlsx reads an inline string
+1074	test/Spec.hs	office	xlsx reads a boolean
+1075	test/Spec.hs	office	xlsx shows a formula's cached value, not its source
+1076	test/Spec.hs	office	xlsx materialises a column gap
+1077	test/Spec.hs	office	xlsx materialises a missing row
+1078	test/Spec.hs	office	xlsx pads every row to the widest
+1079	test/Spec.hs	office	xlsx ignores a column reference past the format's limit
+1080	test/Spec.hs	office	xlsx places an unreadable reference sequentially
+1081	test/Spec.hs	office	xlsx reads the sheets in tab order
+1082	test/Spec.hs	office	xlsx resolves a sheet through the relationship table
+1083	test/Spec.hs	office	xlsx resolves an absolute relationship target
+1084	test/Spec.hs	office	xlsx falls back to the conventional sheet name
+1085	test/Spec.hs	office	xlsx reads the shared-string table
+1086	test/Spec.hs	office	xlsx workbook detection
+1087	test/Spec.hs	office	xlsx declines an archive with no workbook
+1088	test/Spec.hs	office	workbook counts its sheets
+1089	test/Spec.hs	office	workbook names the showing sheet
+1090	test/Spec.hs	office	workbook turns to the next sheet
+1091	test/Spec.hs	office	workbook shows the next sheet's grid
+1092	test/Spec.hs	office	workbook turns back
+1093	test/Spec.hs	office	workbook restores the sheet it left
+1094	test/Spec.hs	office	workbook clamps past the last sheet
+1095	test/Spec.hs	office	workbook clamps before the first
+1096	test/Spec.hs	office	workbook status names the sheet
+1097	test/Spec.hs	office	and names it when the name is one cell per character
+1098	test/Spec.hs	office	a wide sheet name is kept out of the clickable status block
+1099	test/Spec.hs	office	so the status block stays one cell per character
+1100	test/Spec.hs	office	epub finds the package document
+1101	test/Spec.hs	office	epub declines a container with no root file
+1102	test/Spec.hs	office	epub is detected by its container member
+1103	test/Spec.hs	office	epub reads the spine in reading order
+1104	test/Spec.hs	office	epub reads the book's title
+1105	test/Spec.hs	office	epub resolves an href against the package directory
+1106	test/Spec.hs	office	epub resolves an href at the archive root
+1107	test/Spec.hs	office	epub percent-decodes an href
+1108	test/Spec.hs	office	epub drops a fragment
+1109	test/Spec.hs	office	epub folds away dot segments
+1110	test/Spec.hs	office	epub treats a leading slash as the archive root
+1111	test/Spec.hs	office	epub reads a chapter's title
+1112	test/Spec.hs	office	epub reads paragraphs
+1113	test/Spec.hs	office	epub collapses whitespace
+1114	test/Spec.hs	office	epub keeps the space between inline elements
+1115	test/Spec.hs	office	epub keeps whitespace inside pre
+1116	test/Spec.hs	office	epub nests inline formatting
 1117	test/Spec.hs	-	epub gives a heading a heading size
-1118	test/Spec.hs	-	epub numbers an ordered list and bullets an unordered one
-1119	test/Spec.hs	-	epub sets list items tight and paragraphs spaced
-1120	test/Spec.hs	-	epub indents a blockquote's paragraphs
-1121	test/Spec.hs	-	epub lays a table row out on tab stops
-1122	test/Spec.hs	-	epub skips scripts and styles
-1123	test/Spec.hs	-	epub shows an image's alternative text
-1124	test/Spec.hs	-	epub reads a line break
-1125	test/Spec.hs	-	epub drops empty blocks
-1126	test/Spec.hs	-	epub degrades broken markup to its text
-1127	test/Spec.hs	-	epub yields nothing from a chapter with no text
+1118	test/Spec.hs	office	epub numbers an ordered list and bullets an unordered one
+1119	test/Spec.hs	office	epub sets list items tight and paragraphs spaced
+1120	test/Spec.hs	office	epub indents a blockquote's paragraphs
+1121	test/Spec.hs	office	epub lays a table row out on tab stops
+1122	test/Spec.hs	office	epub skips scripts and styles
+1123	test/Spec.hs	office	epub shows an image's alternative text
+1124	test/Spec.hs	office	epub reads a line break
+1125	test/Spec.hs	office	epub drops empty blocks
+1126	test/Spec.hs	office	epub degrades broken markup to its text
+1127	test/Spec.hs	office	epub yields nothing from a chapter with no text
 1128	test/Spec.hs	-	container doc is read-only
 1129	test/Spec.hs	-	container doc has an empty buffer
 1130	test/Spec.hs	-	container doc is not a plain document

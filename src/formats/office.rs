@@ -707,3 +707,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/original/office.rs"]
+pub(crate) mod original_office;

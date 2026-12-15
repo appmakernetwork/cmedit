@@ -333,6 +333,7 @@ pub(crate) fn run(t: &mut Checks) {
     );
     budgets(t);
     workbook(t);
+    references(t);
 }
 fn sums(rows: usize, values: &[&str], count: usize, expr: &str) -> [(String, Grid); 2] {
     let mut data = Grid::default();
@@ -412,4 +413,26 @@ fn workbook(t: &mut Checks) {
     g.cell(0, "a").unwrap();
     let (g, counts) = single(g, "S");
     t.ok(1354, g.text == "a" && counts == (0, 0));
+}
+
+fn references(t: &mut Checks) {
+    for (id, addr, expected) in [
+        (1068, "A1", Some((0, 0))),
+        (1069, "AB12", Some((27, 11))),
+        (1070, "hello", None),
+    ] {
+        let mut nodes = vec![];
+        let root = parse::parse(
+            &format!("={addr}"),
+            0,
+            &HashMap::new(),
+            &[(1000, 703)],
+            &mut nodes,
+        );
+        let cell = match root.and_then(|i| nodes.get(i)) {
+            Some(Node::Cell(k)) => Some((k.col, k.row)),
+            _ => None,
+        };
+        t.eq(id, cell, expected);
+    }
 }

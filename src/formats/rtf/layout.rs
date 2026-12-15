@@ -30,6 +30,10 @@ pub(crate) struct Formatting {
     lines: Box<[Line]>,
 }
 impl Formatting {
+    #[cfg(test)]
+    pub(in crate::formats) fn paragraphs(&self) -> &[Paragraph] {
+        &self.paragraphs
+    }
     pub(crate) fn chapters(parts: &mut [crate::formats::Section]) -> Self {
         let mut pars = Vec::new();
         let mut count = 0;

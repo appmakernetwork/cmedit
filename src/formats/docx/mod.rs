@@ -251,3 +251,7 @@ impl Source for Book {
         Some(self)
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/original/word.rs"]
+pub(crate) mod original_word;
