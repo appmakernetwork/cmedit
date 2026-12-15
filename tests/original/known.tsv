@@ -1,1 +1,2 @@
 id	reason	observed
+2463	At terminal EOF the Rust driver ends the batch without flushing an unfinished bracketed paste.	expected [Paste("tail")], saw []

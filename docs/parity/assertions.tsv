@@ -52,44 +52,44 @@ id	source	rust	assertion
 51	test/Spec.hs	buffer	high voltage width
 52	test/Spec.hs	buffer	large red square
 53	test/Spec.hs	buffer	cellWidth sparkles cell
-54	test/Spec.hs	-	arrow up
-55	test/Spec.hs	-	ctrl-a
-56	test/Spec.hs	-	ctrl-right
-57	test/Spec.hs	-	shift-up
-58	test/Spec.hs	-	bare esc
-59	test/Spec.hs	-	enter
-60	test/Spec.hs	-	delete
-61	test/Spec.hs	-	home
-62	test/Spec.hs	-	shift-home 1;2H
-63	test/Spec.hs	-	shift-end 1;2F
-64	test/Spec.hs	-	shift-home 7;2~
-65	test/Spec.hs	-	shift-end 8;2~
-66	test/Spec.hs	-	shift-pageup 5;2~
-67	test/Spec.hs	-	shift-pagedown 6;2~
-68	test/Spec.hs	-	ctrl-shift-home 1;6H
-69	test/Spec.hs	-	utf8 euro
-70	test/Spec.hs	-	ctrl-enter modifyOtherKeys
-71	test/Spec.hs	-	ctrl-enter csi-u
-72	test/Spec.hs	-	f3 via 13~
-73	test/Spec.hs	-	unknown tilde is not the EOF sentinel
-74	test/Spec.hs	-	shift-enter modifyOtherKeys
-75	test/Spec.hs	-	shift-enter csi-u
-76	test/Spec.hs	-	alt-t csi-u
-77	test/Spec.hs	-	alt-shift-s csi-u is the capital
-78	test/Spec.hs	-	alt-shift-s legacy is the capital
-79	test/Spec.hs	-	ctrl-2 csi-u
-80	test/Spec.hs	-	ctrl-s csi-u
-81	test/Spec.hs	-	esc csi-u
-82	test/Spec.hs	-	plain enter csi-u
-83	test/Spec.hs	-	numpad enter csi-u
-84	test/Spec.hs	-	ctrl numpad enter csi-u
-85	test/Spec.hs	-	numpad 5 csi-u
-86	test/Spec.hs	-	numpad . csi-u
-87	test/Spec.hs	-	numpad up csi-u
-88	test/Spec.hs	-	numpad home csi-u
-89	test/Spec.hs	-	mouse col
-90	test/Spec.hs	-	mouse row
-91	test/Spec.hs	-	mouse pressed
+54	test/Spec.hs	input	arrow up
+55	test/Spec.hs	input	ctrl-a
+56	test/Spec.hs	input	ctrl-right
+57	test/Spec.hs	input	shift-up
+58	test/Spec.hs	input	bare esc
+59	test/Spec.hs	input	enter
+60	test/Spec.hs	input	delete
+61	test/Spec.hs	input	home
+62	test/Spec.hs	input	shift-home 1;2H
+63	test/Spec.hs	input	shift-end 1;2F
+64	test/Spec.hs	input	shift-home 7;2~
+65	test/Spec.hs	input	shift-end 8;2~
+66	test/Spec.hs	input	shift-pageup 5;2~
+67	test/Spec.hs	input	shift-pagedown 6;2~
+68	test/Spec.hs	input	ctrl-shift-home 1;6H
+69	test/Spec.hs	input	utf8 euro
+70	test/Spec.hs	input	ctrl-enter modifyOtherKeys
+71	test/Spec.hs	input	ctrl-enter csi-u
+72	test/Spec.hs	input	f3 via 13~
+73	test/Spec.hs	input	unknown tilde is not the EOF sentinel
+74	test/Spec.hs	input	shift-enter modifyOtherKeys
+75	test/Spec.hs	input	shift-enter csi-u
+76	test/Spec.hs	input	alt-t csi-u
+77	test/Spec.hs	input	alt-shift-s csi-u is the capital
+78	test/Spec.hs	input	alt-shift-s legacy is the capital
+79	test/Spec.hs	input	ctrl-2 csi-u
+80	test/Spec.hs	input	ctrl-s csi-u
+81	test/Spec.hs	input	esc csi-u
+82	test/Spec.hs	input	plain enter csi-u
+83	test/Spec.hs	input	numpad enter csi-u
+84	test/Spec.hs	input	ctrl numpad enter csi-u
+85	test/Spec.hs	input	numpad 5 csi-u
+86	test/Spec.hs	input	numpad . csi-u
+87	test/Spec.hs	input	numpad up csi-u
+88	test/Spec.hs	input	numpad home csi-u
+89	test/Spec.hs	input	mouse col
+90	test/Spec.hs	input	mouse row
+91	test/Spec.hs	input	mouse pressed
 92	test/Spec.hs	-	type chars
 93	test/Spec.hs	-	select all
 94	test/Spec.hs	-	copy effect
@@ -2447,25 +2447,25 @@ id	source	rust	assertion
 2446	test/Spec.hs	search	lineMatches agrees with the reference (term "\128512", line "  hello  ", cs=True, ww=False)
 2447	test/Spec.hs	search	lineMatches agrees with the reference (term "\128512", line "  hello  ", cs=False, ww=True)
 2448	test/Spec.hs	search	lineMatches agrees with the reference (term "\128512", line "  hello  ", cs=True, ww=True)
-2449	test/Spec.hs	-	paste reassembles across chunk size 1
-2450	test/Spec.hs	-	paste reassembles across chunk size 2
-2451	test/Spec.hs	-	paste reassembles across chunk size 3
-2452	test/Spec.hs	-	paste reassembles across chunk size 4
-2453	test/Spec.hs	-	paste reassembles across chunk size 5
-2454	test/Spec.hs	-	paste reassembles across chunk size 6
-2455	test/Spec.hs	-	paste reassembles across chunk size 7
-2456	test/Spec.hs	-	paste reassembles across chunk size 13
-2457	test/Spec.hs	-	paste reassembles across chunk size 4096
-2458	test/Spec.hs	-	paste then key, chunk 1
-2459	test/Spec.hs	-	paste then key, chunk 3
-2460	test/Spec.hs	-	paste then key, chunk 6
-2461	test/Spec.hs	-	paste then key, chunk 4096
-2462	test/Spec.hs	-	partial terminator inside the payload
-2463	test/Spec.hs	-	unterminated paste ends at EOF
-2464	test/Spec.hs	-	invalid UTF-8 in a paste is replaced
-2465	test/Spec.hs	-	empty paste
-2466	test/Spec.hs	-	truncated paste still inserts
-2467	test/Spec.hs	-	truncated paste says so
+2449	test/Spec.hs	input	paste reassembles across chunk size 1
+2450	test/Spec.hs	input	paste reassembles across chunk size 2
+2451	test/Spec.hs	input	paste reassembles across chunk size 3
+2452	test/Spec.hs	input	paste reassembles across chunk size 4
+2453	test/Spec.hs	input	paste reassembles across chunk size 5
+2454	test/Spec.hs	input	paste reassembles across chunk size 6
+2455	test/Spec.hs	input	paste reassembles across chunk size 7
+2456	test/Spec.hs	input	paste reassembles across chunk size 13
+2457	test/Spec.hs	input	paste reassembles across chunk size 4096
+2458	test/Spec.hs	input	paste then key, chunk 1
+2459	test/Spec.hs	input	paste then key, chunk 3
+2460	test/Spec.hs	input	paste then key, chunk 6
+2461	test/Spec.hs	input	paste then key, chunk 4096
+2462	test/Spec.hs	input	partial terminator inside the payload
+2463	test/Spec.hs	input	unterminated paste ends at EOF
+2464	test/Spec.hs	input	invalid UTF-8 in a paste is replaced
+2465	test/Spec.hs	input	empty paste
+2466	test/Spec.hs	input	truncated paste still inserts
+2467	test/Spec.hs	input	truncated paste says so
 2468	test/Spec.hs	-	undo stack is capped at maxUndo
 2469	test/Spec.hs	-	pushHist caps
 2470	test/Spec.hs	-	pushHist keeps newest first
@@ -3029,12 +3029,12 @@ id	source	rust	assertion
 3028	test/Spec.hs	-	quick open draws a CJK path whole
 3029	test/Spec.hs	-	the cursor stays inside a field full of wide text
 3030	test/Spec.hs	-	and the field is well formed
-3031	test/Spec.hs	-	CSI u with an impossible code point is an unknown key
-3032	test/Spec.hs	-	mouse button 8 is Back, never a left press
-3033	test/Spec.hs	-	mouse button 9 is Forward (its release too)
-3034	test/Spec.hs	-	motion with button 8 held is nothing
-3035	test/Spec.hs	-	buttons 10 and 11 stay nothing
-3036	test/Spec.hs	-	a left press still parses as left
+3031	test/Spec.hs	input	CSI u with an impossible code point is an unknown key
+3032	test/Spec.hs	input	mouse button 8 is Back, never a left press
+3033	test/Spec.hs	input	mouse button 9 is Forward (its release too)
+3034	test/Spec.hs	input	motion with button 8 held is nothing
+3035	test/Spec.hs	input	buttons 10 and 11 stay nothing
+3036	test/Spec.hs	input	a left press still parses as left
 3037	test/Spec.hs	search	lineMatches basic
 3038	test/Spec.hs	search	lineMatches case-insensitive
 3039	test/Spec.hs	search	lineMatches case-sensitive skips

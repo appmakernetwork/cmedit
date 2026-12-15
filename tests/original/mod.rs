@@ -7,6 +7,7 @@ use std::{
 
 mod buffer;
 mod files;
+mod input;
 mod search;
 
 const INVENTORY: &str = include_str!("../../docs/parity/assertions.tsv");
@@ -209,6 +210,7 @@ fn reference_assertions() {
         results: (0..COUNT).map(|_| None).collect(),
     };
     search::run(&mut t);
+    input::run(&mut t);
     files::run(&mut t);
     buffer::run(&mut t);
     t.finish(&std::env::var("CMEDIT_ORIGINAL").unwrap_or_default());

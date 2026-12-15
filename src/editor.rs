@@ -837,7 +837,7 @@ impl Editor {
                 doc.insert(s, Edit::Other);
                 desired = true;
                 self.status = if matches!(key, Key::Truncated(_)) {
-                    "Paste truncated to 32 MiB"
+                    "Paste was too large — only the first part was inserted"
                 } else {
                     "Pasted"
                 }
