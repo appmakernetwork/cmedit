@@ -16,6 +16,16 @@ impl Driver {
         self.job.running()
     }
     pub fn tick(&mut self, e: &mut Editor, missing: bool) -> bool {
+        self.tick_with(e, missing, fonts::resolve)
+    }
+    fn tick_with(
+        &mut self,
+        e: &mut Editor,
+        missing: bool,
+        resolve: impl FnOnce(&str, bool, bool) -> Option<std::sync::Arc<crate::vector::font::Face>>
+        + Send
+        + 'static,
+    ) -> bool {
         if !e.graphics() && !e.caps.windowed() {
             if self.name.is_empty() {
                 return false;
@@ -50,8 +60,8 @@ impl Driver {
                 let mut faces = TextFaces::default();
                 if name != "builtin" {
                     let family = if name == "system" { "monospace" } else { &name };
-                    faces.primary = fonts::resolve(family, false, false)
-                        .filter(|f| f.bytes() <= 8 * 1024 * 1024);
+                    faces.primary =
+                        resolve(family, false, false).filter(|f| f.bytes() <= 8 * 1024 * 1024);
                 }
                 if fallback && !cancel.stopped() {
                     faces.fallback = fonts::fallbacks(&|| cancel.stopped());
@@ -70,3 +80,7 @@ impl Driver {
         false
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/original/discovery.rs"]
+pub(crate) mod original_discovery;

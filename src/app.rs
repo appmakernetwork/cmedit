@@ -10,6 +10,8 @@ mod filter;
 mod folder;
 mod follow;
 mod fonts;
+#[cfg(test)]
+pub(crate) use fonts::original_discovery;
 mod git;
 #[cfg(test)]
 pub(crate) use git::original_badge_driver;

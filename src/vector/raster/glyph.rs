@@ -183,3 +183,7 @@ impl Mask {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/original/font_keys.rs"]
+pub(super) mod original_keys;

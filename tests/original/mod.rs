@@ -245,6 +245,9 @@ fn reference_assertions() {
         results: (0..COUNT).map(|_| None).collect(),
     };
     search::run(&mut t);
+    crate::app::original_discovery::run(&mut t);
+    crate::formats::docx::original_symbol_fonts::run(&mut t);
+    crate::platform::fonts::original_font_system::run(&mut t);
     crate::vector::font::original_fonts::run(&mut t);
     crate::vector::original_raster::run(&mut t);
     quick_look::run(&mut t);

@@ -255,3 +255,7 @@ impl Source for Book {
 #[cfg(test)]
 #[path = "../../../tests/original/word.rs"]
 pub(crate) mod original_word;
+
+#[cfg(test)]
+#[path = "../../../tests/original/symbol_fonts.rs"]
+pub(crate) mod original_symbol_fonts;

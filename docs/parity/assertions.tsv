@@ -489,10 +489,10 @@ id	source	rust	assertion
 488	test/Spec.hs	-	streamPng falls back when PLTE follows the image data
 489	test/Spec.hs	-	the whole-file read decodes a late PLTE (the case the fallback keeps)
 490	test/Spec.hs	-	streamPng falls back when no IHDR precedes the image data
-491	test/Spec.hs	-	font discovery: the first providerFiles runs the walk
-492	test/Spec.hs	-	font discovery: killing the claimer does not stop the walk
-493	test/Spec.hs	-	font discovery: the delayed thread runs the walk when nobody asks
-494	test/Spec.hs	-	font discovery: a walk slower than the caller's timeout completes once, onDone once
+491	test/Spec.hs	discovery	font discovery: the first providerFiles runs the walk
+492	test/Spec.hs	discovery	font discovery: killing the claimer does not stop the walk
+493	test/Spec.hs	discovery	font discovery: the delayed thread runs the walk when nobody asks
+494	test/Spec.hs	discovery	font discovery: a walk slower than the caller's timeout completes once, onDone once
 495	test/Spec.hs	images	png 1-byte IDAT chunks (ct0-bd1-adam1)
 496	test/Spec.hs	images	gif anim frame count
 497	test/Spec.hs	images	gif anim delays (50cs, clamp 0 -> 100ms, 30cs)
@@ -4310,20 +4310,20 @@ id	source	rust	assertion
 4309	test/FontSpec.hs	fonts	GPOS: fonts without GPOS kern nothing through it
 4310	test/FontSpec.hs	fonts	GPOS: truncations, bit flips and 0x00/0xFF bytes are total
 4311	test/FontSpec.hs	fonts	GPOS: DejaVu Sans kerns A-V negatively, and not V-V
-4312	test/FontSpec.hs	-	PUA: Word's bullets
-4313	test/FontSpec.hs	-	PUA: byte codes too (Symbol text is Greek), and the table ends where it should
-4314	test/FontSpec.hs	-	PUA: no mapping outside the ranges, for empty codes, and for fonts without a table
-4315	test/FontSpec.hs	-	PUA: Symbol agrees with the standard Symbol encoding by glyph name []
-4316	test/FontSpec.hs	-	PUA: families as written
-4317	test/FontSpec.hs	-	PUA: candidates add common near-equivalents after the exact character
-4318	test/FontSpec.hs	-	Sys: classes for the new families (full-width names folded)
-4319	test/FontSpec.hs	-	Sys: Cambria Math → the math faces, then serif
-4320	test/FontSpec.hs	-	Sys: Wingdings → the real file, else Unicode symbol faces
-4321	test/FontSpec.hs	-	Sys: CJK families → pan-CJK collections, then the region's own fonts
-4322	test/FontSpec.hs	-	Sys: substituteForClass forces the class; substituteFor is it at the derived class
-4323	test/FontSpec.hs	-	keys: system loads and reservations never share a key
-4324	test/FontSpec.hs	-	keys: n <= 0 reserves nothing; a call is capped; maxFaceKey is never passed
-4325	test/FontSpec.hs	-	keys: distinct keys pack to distinct glyph keys, even at the bound
+4312	test/FontSpec.hs	symbol_fonts	PUA: Word's bullets
+4313	test/FontSpec.hs	symbol_fonts	PUA: byte codes too (Symbol text is Greek), and the table ends where it should
+4314	test/FontSpec.hs	symbol_fonts	PUA: no mapping outside the ranges, for empty codes, and for fonts without a table
+4315	test/FontSpec.hs	symbol_fonts	PUA: Symbol agrees with the standard Symbol encoding by glyph name []
+4316	test/FontSpec.hs	symbol_fonts	PUA: families as written
+4317	test/FontSpec.hs	symbol_fonts	PUA: candidates add common near-equivalents after the exact character
+4318	test/FontSpec.hs	font_system	Sys: classes for the new families (full-width names folded)
+4319	test/FontSpec.hs	font_system	Sys: Cambria Math → the math faces, then serif
+4320	test/FontSpec.hs	font_system	Sys: Wingdings → the real file, else Unicode symbol faces
+4321	test/FontSpec.hs	font_system	Sys: CJK families → pan-CJK collections, then the region's own fonts
+4322	test/FontSpec.hs	font_system	Sys: substituteForClass forces the class; substituteFor is it at the derived class
+4323	test/FontSpec.hs	font_keys	keys: system loads and reservations never share a key
+4324	test/FontSpec.hs	font_keys	keys: n <= 0 reserves nothing; a call is capped; maxFaceKey is never passed
+4325	test/FontSpec.hs	font_keys	keys: distinct keys pack to distinct glyph keys, even at the bound
 4326	test/FontSpec.hs	fonts	CFF: recursive subrs, stack overflow, runaway hintmask, bad subr index all terminate
 4327	test/FontSpec.hs	fonts	CFF: a self-calling subr keeps what it drew before the depth limit
 4328	test/FontSpec.hs	fonts	CFF: an out-of-range subr ends the glyph with its outline closed
@@ -4373,16 +4373,16 @@ id	source	rust	assertion
 4372	test/FontSpec.hs	fonts	T1: large upper-case CRLF hex section decodes to the same font
 4373	test/FontSpec.hs	fonts	T1: PDF Length1/Length2 used when there is no eexec keyword
 4374	test/FontSpec.hs	fonts	T1: StandardEncoding built-in when the font says so
-4375	test/FontSpec.hs	-	Sys: family names parse (subset tag, vendor suffix, style)
-4376	test/FontSpec.hs	-	Sys: standard 14 on Linux map to URW base35, style from the name
-4377	test/FontSpec.hs	-	Sys: OpenType preferred over the Type 1 twin; non-fonts never returned
-4378	test/FontSpec.hs	-	Sys: Arial / Times New Roman go to Liberation first
-4379	test/FontSpec.hs	-	Sys: flags add style; missing style falls back within the family
-4380	test/FontSpec.hs	-	Sys: CSS generics and literal families
-4381	test/FontSpec.hs	-	Sys: unknown families follow the descriptor flags
-4382	test/FontSpec.hs	-	Sys: Windows core font names
-4383	test/FontSpec.hs	-	Sys: empty list gives no candidates
-4384	test/FontSpec.hs	-	Sys: font directories per OS
+4375	test/FontSpec.hs	font_system	Sys: family names parse (subset tag, vendor suffix, style)
+4376	test/FontSpec.hs	font_system	Sys: standard 14 on Linux map to URW base35, style from the name
+4377	test/FontSpec.hs	font_system	Sys: OpenType preferred over the Type 1 twin; non-fonts never returned
+4378	test/FontSpec.hs	font_system	Sys: Arial / Times New Roman go to Liberation first
+4379	test/FontSpec.hs	font_system	Sys: flags add style; missing style falls back within the family
+4380	test/FontSpec.hs	font_system	Sys: CSS generics and literal families
+4381	test/FontSpec.hs	font_system	Sys: unknown families follow the descriptor flags
+4382	test/FontSpec.hs	font_system	Sys: Windows core font names
+4383	test/FontSpec.hs	font_system	Sys: empty list gives no candidates
+4384	test/FontSpec.hs	font_system	Sys: font directories per OS
 4385	test/FontSpec.hs	fonts	fuzz TrueType: truncations are total
 4386	test/FontSpec.hs	fonts	fuzz TrueType: bit flips are total
 4387	test/FontSpec.hs	fonts	fuzz TrueType: 0x00/0xFF bytes are total

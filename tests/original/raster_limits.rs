@@ -68,6 +68,7 @@ fn masked(child: Node, mask: Node) -> Node {
     }))
 }
 pub(in crate::vector) fn run(t: &mut Checks) {
+    super::glyph::original_keys::run(t);
     let mut items = tiles(40);
     items.push(masked(
         Node::fill(square(40.), RED),

@@ -10,12 +10,15 @@ use std::{
 };
 
 fn roots() -> Vec<PathBuf> {
+    roots_for(cfg!(windows), |k| std::env::var_os(k))
+}
+fn roots_for(windows: bool, env: impl Fn(&str) -> Option<std::ffi::OsString>) -> Vec<PathBuf> {
     let mut roots = vec![];
-    if cfg!(windows) {
-        if let Some(r) = std::env::var_os("WINDIR") {
+    if windows {
+        if let Some(r) = env("WINDIR") {
             roots.push(PathBuf::from(r).join("Fonts"))
         }
-        if let Some(r) = std::env::var_os("LOCALAPPDATA") {
+        if let Some(r) = env("LOCALAPPDATA") {
             roots.push(PathBuf::from(r).join("Microsoft/Windows/Fonts"))
         }
     } else {
@@ -27,7 +30,7 @@ fn roots() -> Vec<PathBuf> {
         ] {
             roots.push(path.into())
         }
-        if let Some(home) = std::env::var_os("HOME") {
+        if let Some(home) = env("HOME") {
             let home = PathBuf::from(home);
             for path in [".local/share/fonts", ".fonts", "Library/Fonts"] {
                 roots.push(home.join(path))
@@ -43,53 +46,68 @@ fn norm(name: &str) -> String {
         .map(|c| c.to_ascii_lowercase())
         .collect()
 }
-fn files() -> &'static BTreeMap<String, Vec<PathBuf>> {
-    static LIST: OnceLock<BTreeMap<String, Vec<PathBuf>>> = OnceLock::new();
-    LIST.get_or_init(|| {
-        let mut fonts = BTreeMap::<String, Vec<PathBuf>>::new();
-        let mut dirs: Vec<_> = roots().into_iter().map(|r| (r, 0)).collect();
-        let mut budget = 32768;
-        while let Some((dir, depth)) = dirs.pop() {
-            let Ok(list) = std::fs::read_dir(dir) else {
-                continue;
-            };
-            for ent in list.flatten() {
-                if budget == 0 {
-                    return fonts;
-                }
-                budget -= 1;
-                let Ok(kind) = ent.file_type() else { continue };
-                let path = ent.path();
-                if kind.is_dir() && depth < 12 {
-                    dirs.push((path, depth + 1));
-                    continue;
-                }
-                if !kind.is_file() {
-                    continue;
-                }
-                let ext = path
-                    .extension()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .to_ascii_lowercase();
-                if !matches!(ext.as_str(), "ttf" | "otf" | "ttc" | "otc" | "pfb" | "t1") {
-                    continue;
-                }
-                let name = norm(&path.file_stem().unwrap_or_default().to_string_lossy());
-                if !name.is_empty() {
-                    fonts.entry(name).or_default().push(path)
-                }
+type Index = BTreeMap<String, Vec<PathBuf>>;
+fn files() -> &'static Index {
+    static LIST: OnceLock<Index> = OnceLock::new();
+    catalog(&LIST, roots)
+}
+
+fn catalog(list: &OnceLock<Index>, roots: impl FnOnce() -> Vec<PathBuf>) -> &Index {
+    list.get_or_init(|| scan(roots()))
+}
+
+fn scan(roots: Vec<PathBuf>) -> Index {
+    let mut fonts = BTreeMap::<String, Vec<PathBuf>>::new();
+    let mut dirs: Vec<_> = roots.into_iter().map(|r| (r, 0)).collect();
+    let mut budget = 32768;
+    while let Some((dir, depth)) = dirs.pop() {
+        let Ok(list) = std::fs::read_dir(dir) else {
+            continue;
+        };
+        for ent in list.flatten() {
+            if budget == 0 {
+                return fonts;
             }
+            budget -= 1;
+            let Ok(kind) = ent.file_type() else { continue };
+            let path = ent.path();
+            if kind.is_dir() && depth < 12 {
+                dirs.push((path, depth + 1));
+                continue;
+            }
+            if !kind.is_file() {
+                continue;
+            }
+            insert(&mut fonts, path);
         }
-        for group in fonts.values_mut() {
-            group.sort_by_key(|p| match p.extension().and_then(|e| e.to_str()) {
-                Some("ttf") => 0,
-                Some("otf") => 1,
-                _ => 2,
-            });
-        }
-        fonts
-    })
+    }
+    sort(&mut fonts);
+    fonts
+}
+
+fn insert(fonts: &mut Index, path: PathBuf) {
+    let ext = path
+        .extension()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_ascii_lowercase();
+    if !matches!(ext.as_str(), "ttf" | "otf" | "ttc" | "otc" | "pfb" | "t1") {
+        return;
+    }
+    let name = norm(&path.file_stem().unwrap_or_default().to_string_lossy());
+    if !name.is_empty() {
+        fonts.entry(name).or_default().push(path)
+    }
+}
+
+fn sort(fonts: &mut Index) {
+    for group in fonts.values_mut() {
+        group.sort_by_key(|p| match p.extension().and_then(|e| e.to_str()) {
+            Some("ttf") => 0,
+            Some("otf") => 1,
+            _ => 2,
+        });
+    }
 }
 
 #[derive(Default)]
@@ -137,6 +155,16 @@ fn cached(path: &Path) -> Option<Arc<Face>> {
     face
 }
 fn match_family(family: &str, bold: bool, italic: bool) -> Option<Arc<Face>> {
+    match_in(files(), family, bold, italic, cached)
+}
+
+fn match_in<T>(
+    files: &Index,
+    family: &str,
+    bold: bool,
+    italic: bool,
+    mut read: impl FnMut(&Path) -> Option<T>,
+) -> Option<T> {
     let suffixes: &[&str] = match (bold, italic) {
         (true, true) => &["bolditalic", "boldoblique", "boldital", "bdit", "bi", "z"],
         (true, false) => &["bold", "semibold", "bd", "b"],
@@ -144,9 +172,9 @@ fn match_family(family: &str, bold: bool, italic: bool) -> Option<Arc<Face>> {
         _ => &["", "regular", "roman", "book", "normal", "mt", "r"],
     };
     for suffix in suffixes {
-        if let Some(paths) = files().get(&format!("{family}{suffix}")) {
+        if let Some(paths) = files.get(&format!("{family}{suffix}")) {
             for file in paths.iter().take(4) {
-                if let Some(face) = cached(file) {
+                if let Some(face) = read(file) {
                     return Some(face);
                 }
             }
@@ -154,28 +182,45 @@ fn match_family(family: &str, bold: bool, italic: bool) -> Option<Arc<Face>> {
     }
     None
 }
+fn family_name(s: &str) -> String {
+    let s = s.trim_matches(|c: char| c.is_whitespace() || c == '\'' || c == '"');
+    let s = s
+        .split_once('+')
+        .filter(|(prefix, _)| prefix.len() == 6)
+        .map_or(s, |p| p.1);
+    norm(s)
+}
+fn family_stem<'a>(raw: &'a str, weight: &mut bool, slant: &mut bool) -> &'a str {
+    let mut f = raw;
+    for end in ["mt", "italic", "oblique", "bold", "regular", "ps"] {
+        if let Some(base) = f.strip_suffix(end) {
+            *weight |= end == "bold";
+            *slant |= matches!(end, "italic" | "oblique");
+            f = base
+        }
+    }
+    f
+}
+
 pub fn resolve(families: &str, bold: bool, italic: bool) -> Option<Arc<Face>> {
+    resolve_with(families, bold, italic, match_family)
+}
+
+fn resolve_with<T>(
+    families: &str,
+    bold: bool,
+    italic: bool,
+    mut lookup: impl FnMut(&str, bool, bool) -> Option<T>,
+) -> Option<T> {
     let mut candidates = vec![];
     let mut weight = bold;
     let mut slant = italic;
     for s in families.split(',').take(8) {
-        let s = s.trim_matches(|c: char| c.is_whitespace() || c == '\'' || c == '"');
-        let s = s
-            .split_once('+')
-            .filter(|(prefix, _)| prefix.len() == 6)
-            .map_or(s, |p| p.1);
-        let raw = norm(s);
+        let raw = family_name(s);
         if raw.is_empty() {
             continue;
         }
-        let mut f = raw.as_str();
-        for end in ["mt", "italic", "oblique", "bold", "regular", "ps"] {
-            if let Some(base) = f.strip_suffix(end) {
-                weight |= end == "bold";
-                slant |= matches!(end, "italic" | "oblique");
-                f = base
-            }
-        }
+        let f = family_stem(&raw, &mut weight, &mut slant);
         let aliases: &[&str] = match f {
             "sansserif" | "sans" | "systemui" => {
                 &["dejavusans", "notosans", "liberationsans", "arial"]
@@ -227,7 +272,7 @@ pub fn resolve(families: &str, bold: bool, italic: bool) -> Option<Arc<Face>> {
     }
     for variants in [(weight, slant), (weight, false), (false, false)] {
         for name in &candidates {
-            if let Some(f) = match_family(name, variants.0, variants.1) {
+            if let Some(f) = lookup(name, variants.0, variants.1) {
                 return Some(f);
             }
         }
@@ -235,7 +280,7 @@ pub fn resolve(families: &str, bold: bool, italic: bool) -> Option<Arc<Face>> {
             break;
         }
     }
-    match_family("dejavusans", weight, slant).or_else(|| match_family("arial", weight, slant))
+    lookup("dejavusans", weight, slant).or_else(|| lookup("arial", weight, slant))
 }
 
 /// Named families only. A miss must not insert the default sans face in
@@ -269,3 +314,7 @@ pub(crate) fn fallbacks(stop: &dyn Fn() -> bool) -> Vec<Arc<Face>> {
     }
     result
 }
+
+#[cfg(test)]
+#[path = "../../tests/original/font_system.rs"]
+pub(crate) mod original_font_system;
