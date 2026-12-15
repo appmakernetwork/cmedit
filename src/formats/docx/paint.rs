@@ -11,6 +11,22 @@ use crate::{
     vector::{font::Resolver, *},
 };
 const COMMANDS: usize = 240_000;
+pub(super) enum RasterPlan {
+    Native,
+    Jpeg(usize),
+}
+pub(super) fn raster_plan(full: Option<(usize, usize)>, budget: usize) -> Option<RasterPlan> {
+    let Some(full) = full else {
+        return Some(RasterPlan::Native);
+    };
+    [1, 2, 4, 8]
+        .into_iter()
+        .find(|&d| {
+            d >= image::jpeg_fit_scale(full) && full.0.div_ceil(d) * full.1.div_ceil(d) <= budget
+        })
+        .map(RasterPlan::Jpeg)
+}
+
 struct Painter<'a, 'b> {
     nodes: Vec<Node>,
     glyphs: Vec<PageGlyph>,
@@ -339,14 +355,9 @@ impl Painter<'_, '_> {
                 Some(Node::group(s.nodes).at(t))
             } else {
                 let budget = self.left.min(8 * 1024 * 1024);
-                let img = if let Some(full) = image::jpeg_dimensions(bytes) {
-                    let den = [1, 2, 4, 8].into_iter().find(|&d| {
-                        d >= image::jpeg_fit_scale(full)
-                            && full.0.div_ceil(d) * full.1.div_ceil(d) <= budget
-                    })?;
-                    image::jpeg_stored(bytes, den, self.stop).ok()?
-                } else {
-                    image::read(bytes).ok()?
+                let img = match raster_plan(image::jpeg_dimensions(bytes), budget)? {
+                    RasterPlan::Jpeg(den) => image::jpeg_stored(bytes, den, self.stop).ok()?,
+                    RasterPlan::Native => image::read(bytes).ok()?,
                 };
                 if img.pixels.len() > budget {
                     return None;

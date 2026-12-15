@@ -337,6 +337,37 @@ id	reason	observed
 4995	The small shared and expanded trees cost the same to draw. The retained-byte estimator also charges both trees the same storage.	expected (true, true), saw (true, false)
 4996	Fifty references to one image incur fifty pixel allocations in the estimate even when the underlying Arc is shared.	expected (true, true), saw (false, true)
 5003	The colour and pixel modes and strip overlay switch correctly, but the colour message omits “(half-block)”.	expected (Colour, "Page view: colour (half-block)", Auto, true), saw (Colour, "Page view: colour", Auto, true)
+5043	Layout updates trust the supplied page prefix. A repeated checkpoint passes the page-count guard.	expected 4, saw 6
+5044	A repeated start in a longer prefix neither ends pagination nor produces a warning.	expected true, saw false
+5053	A jump past the current prefix queues the correct goal but stays on page 1 instead of advancing to page 3.	expected 3, saw 1
+5055	Rust keeps the original page while page 6 is pending. It lands correctly once the prefix includes page 6.	expected (Some(6), 3), saw (Some(6), 1)
+5077	A failed page request is handled as a rendering error. It does not start a fresh pagination epoch.	expected true, saw false
+5078	The error path retains all four page starts with the source model.	expected (0, true), saw (4, true)
+5079	After a failed page request Rust enters reading view without setting a page goal for the retry.	expected Some(3), saw None
+5080	The short stale prefix is rejected but the original four checkpoints remain.	expected 0, saw 4
+5082	The second failure appears on the status bar. It is not retained in the book warnings.	expected true, saw false
+5083	Rust has no separate font arrival notification. Publishing a newly resolved prefix keeps the same epoch.	expected true, saw false
+5087	All five inactive documents retain their layout models. Rust trims scene caches but has no three-model parking limit.	expected true, saw false
+5091	Switching tabs does not evict inactive Word models based on their retained bytes, even at 200 MiB each.	expected true, saw false
+5099	The Revert action refuses all read-only document readers, including DOCX.	expected true, saw false
+5106	The Word painter probes JPEG dimensions only. A PNG header supplies no size to its image planner.	expected Some((5600, 5600)), saw None
+5107	The Word image planner passes GIF directly to the decoder without reading its logical screen size.	expected Some((320, 200)), saw None
+5108	The Word image planner has no BMP header probe for either orientation.	expected [Some((640, 480)), Some((640, 480))], saw [None, None]
+5110	Rust cannot predict a reduced PNG pixel count before decoding it.	expected Some(7840000), saw None
+5111	An oversized PNG is sent to the native decoder. It is not refused during the page's image planning step.	expected true, saw false
+5112	A zero-width PNG reaches the native decoder before being rejected.	expected true, saw false
+5113	Word resolves the Latin run family and makes no separate class-based CJK request.	expected true, saw false
+5114	The CJK run requests Liberation Sans. Rust does not prefer Noto Sans CJK over the run's literal family.	expected Some("NotoSansCJK-Regular.ttc"), saw Some("LiberationSans-Regular.ttf")
+5115	The run's weight reaches the resolver but there is no bold per-character CJK fallback.	expected true, saw false
+5120	The script detector names Arabic but groups Devanagari, Thai, Khmer, Myanmar and Tibetan together as complex-script.	expected [Some("Arabic"), Some("Devanagari"), Some("Thai"), Some("Khmer"), Some("Myanmar"), Some("Tibetan")], saw [Some("Arabic"), Some("complex-script"), Some("complex-script"), Some("complex-script"), Some("complex-script"), Some("complex-script")]
+5126	Alt+T opens pages but replaces the Hebrew shaping explanation with the generic page-view message.	expected true, saw false
+5129	A failed pagination always falls back to reading view, including when page mode was explicitly selected.	expected true, saw false
+5130	An empty pending model with text in the reflow leaves the page view open.	expected true, saw false
+5131	Reading positions preserve text coordinates, not the manually selected page view or its pending page number.	expected true, saw false
+5132	On reopening a DOCX, page mode from the settings overrides the previous reading mode.	expected true, saw false
+5133	Reopening with page mode uses the stored reading position as a source line. The previous reflow top row 3 becomes 1.	expected 3, saw 1
+5138	Opening in page mode has no temporary laying-out status to clear when pagination finishes.	expected true, saw false
+5140	Accepting a completed 5000-page prefix adds no page-cap warning. The worker reports a separate error when more pages remain.	expected true, saw false
 5149	The reflow export has the expected words but omits the two trailing newlines after the final paragraph.	expected "Hello world Second line\n\n", saw "Hello world Second line"
 5218	Rust uses the top anchor page for navigation even when more of the next page is visible.	expected [2, 1], saw [1, 1]
 5224	The strip enforces at least 100% zoom and does not centre a half-width column.	expected 200.0, saw -0.0

@@ -105,3 +105,7 @@ impl Pagination {
         true
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/original/docx_worker.rs"]
+pub(super) mod original_docx_worker;

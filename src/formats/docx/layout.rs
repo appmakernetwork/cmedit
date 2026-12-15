@@ -784,3 +784,7 @@ impl Page {
         Ok((used, more))
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/original/docx_fixture.rs"]
+pub(crate) mod original_docx_fixture;

@@ -358,15 +358,15 @@ pub fn deobfuscate(bytes: &mut [u8], guid: &str) -> Option<()> {
         .chars()
         .filter(|c| !matches!(c, '{' | '}' | '-'))
         .collect();
-    if raw.len() != 32 || !raw.is_ascii() || bytes.len() < 32 {
+    if raw.len() != 32 || !raw.is_ascii() {
         return None;
     }
     let mut key = [0u8; 16];
     for (i, v) in key.iter_mut().rev().enumerate() {
         *v = u8::from_str_radix(&raw[2 * i..2 * i + 2], 16).ok()?
     }
-    for i in 0..32 {
-        bytes[i] ^= key[i % 16]
+    for (i, byte) in bytes.iter_mut().take(32).enumerate() {
+        *byte ^= key[i % 16]
     }
     Some(())
 }

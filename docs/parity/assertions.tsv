@@ -5004,141 +5004,141 @@ id	source	rust	assertion
 5003	test/PdfViewSpec.hs	pdf_neighbors	pic view: a in the fit-width layout goes on to colour, then pixels
 5004	test/PdfViewSpec.hs	pdf_neighbors	pic view: fit page again keeps the view
 5005	test/PdfViewSpec.hs	pdf_neighbors	pic view: without pixels a toggles ASCII and colour
-5006	test/DocxViewSpec.hs	-	docx-view defaults to auto
-5007	test/DocxViewSpec.hs	-	docx-view = page parses
-5008	test/DocxViewSpec.hs	-	docx-view = auto parses
-5009	test/DocxViewSpec.hs	-	docx-view rejects other values
-5010	test/DocxViewSpec.hs	-	docx-view round-trips through the writer
-5011	test/DocxViewSpec.hs	-	docx-view is in the --help key list
-5012	test/DocxViewSpec.hs	-	the Settings row 18 sets docx-view
-5013	test/DocxViewSpec.hs	-	the lint rows moved past it, folder view, folder font, follow terminal, git status and the folder order rows (nEditingSettings is 28)
-5014	test/DocxViewSpec.hs	-	the Settings row 20 sets folder-view
-5015	test/DocxViewSpec.hs	-	the Settings row 21 sets folder-font (terminal, CMeDit Fine)
-5016	test/DocxViewSpec.hs	-	the Settings row 22 sets folder-follow-terminal (off by default)
-5017	test/DocxViewSpec.hs	-	the Settings row 23 sets folder-git (on by default)
-5018	test/DocxViewSpec.hs	-	the Settings row 28 is the linting master
-5019	test/DocxViewSpec.hs	-	a DOCX has a page source
-5020	test/DocxViewSpec.hs	-	... and a page view (the invariant), off under docx-view = reflow
-5021	test/DocxViewSpec.hs	-	by default (auto) a DOCX opens its pages when the terminal draws pixels
-5022	test/DocxViewSpec.hs	-	... and its text when it does not
-5023	test/DocxViewSpec.hs	-	... and its reflow view
-5024	test/DocxViewSpec.hs	-	reflow: no pagination is wanted
-5025	test/DocxViewSpec.hs	-	docx-view = page opens the page view without pixels
-5026	test/DocxViewSpec.hs	-	... and wants a pagination
-5027	test/DocxViewSpec.hs	-	... with an unknown page count
-5028	test/DocxViewSpec.hs	-	... and nothing to draw before the model
-5029	test/DocxViewSpec.hs	-	docx-view = auto, no pixels: reflow, waiting for caps
-5030	test/DocxViewSpec.hs	-	caps arriving switch an auto DOCX to its pages
-5031	test/DocxViewSpec.hs	-	docx-view = auto with pixels opens the pages
-5032	test/DocxViewSpec.hs	-	the model is stored
-5033	test/DocxViewSpec.hs	-	section sizes come from the model
-5034	test/DocxViewSpec.hs	-	page 1's checkpoint makes page 1 drawable
-5035	test/DocxViewSpec.hs	-	the want is (path, epoch, page 1)
-5036	test/DocxViewSpec.hs	-	status while paginating: 1/1…
-5037	test/DocxViewSpec.hs	-	the status names the format
-5038	test/DocxViewSpec.hs	-	a batch at the right index is appended
-5039	test/DocxViewSpec.hs	-	pvPages follows the prefix
-5040	test/DocxViewSpec.hs	-	a batch at the wrong index is dropped
-5041	test/DocxViewSpec.hs	-	a batch for another epoch is dropped
-5042	test/DocxViewSpec.hs	-	a batch for another file is dropped
-5043	test/DocxViewSpec.hs	-	a checkpoint that does not advance stops the pagination
-5044	test/DocxViewSpec.hs	-	... and ends it, with a note
-5045	test/DocxViewSpec.hs	-	done: the count is known
-5046	test/DocxViewSpec.hs	-	done: no pagination is wanted
-5047	test/DocxViewSpec.hs	-	a batch after done is dropped
-5048	test/DocxViewSpec.hs	-	page sizes follow each checkpoint's section
-5049	test/DocxViewSpec.hs	-	the strip sees each page's own size
-5050	test/DocxViewSpec.hs	-	failure: an error, no want, the reflow untouched
-5051	test/DocxViewSpec.hs	-	a page drawn before the total was known is redrawn once it is
-5052	test/DocxViewSpec.hs	-	... but not without total fields
-5053	test/DocxViewSpec.hs	-	Ctrl+G past the known pages goes as far as they go
-5054	test/DocxViewSpec.hs	-	... and leaves a goal
-5055	test/DocxViewSpec.hs	-	the goal waits while the page is not laid out
-5056	test/DocxViewSpec.hs	-	the goal lands when it is
-5057	test/DocxViewSpec.hs	-	End while paginating sets a goal for the last page
-5058	test/DocxViewSpec.hs	-	... which lands when the pagination ends
-5059	test/DocxViewSpec.hs	-	a manual turn drops the goal
-5060	test/DocxViewSpec.hs	-	Ctrl+G within the known pages turns at once
-5061	test/DocxViewSpec.hs	-	Ctrl+G past the end of a finished pagination clamps
-5062	test/DocxViewSpec.hs	-	PgDn turns
-5063	test/DocxViewSpec.hs	-	PgDn at the last known page stays
-5064	test/DocxViewSpec.hs	-	the Go To dialog says page
-5065	test/DocxViewSpec.hs	-	Alt+T leaves the page view for the reflow
-5066	test/DocxViewSpec.hs	-	... on the paragraph at the page's top
-5067	test/DocxViewSpec.hs	-	Alt+T straight back returns to the same page
-5068	test/DocxViewSpec.hs	-	reflow → page lands on the page the paragraph begins on
-5069	test/DocxViewSpec.hs	-	... a paragraph in mid-page maps to its page
-5070	test/DocxViewSpec.hs	-	reflow → page past the paginated prefix sets a paragraph goal
-5071	test/DocxViewSpec.hs	-	... resolved as the pages arrive
-5072	test/DocxViewSpec.hs	-	pageForOrd: a page starting at the paragraph
-5073	test/DocxViewSpec.hs	-	pageForOrd: a paragraph inside a page
-5074	test/DocxViewSpec.hs	-	pageForOrd: a continued paragraph is on the page it began
-5075	test/DocxViewSpec.hs	-	Ctrl+F in the page view goes to the reflow view
-5076	test/DocxViewSpec.hs	-	a reflow-only DOCX still toggles to its pages
-5077	test/DocxViewSpec.hs	-	a stale checkpoint re-paginates under a new epoch
-5078	test/DocxViewSpec.hs	-	... dropping the checkpoints, keeping the model
-5079	test/DocxViewSpec.hs	-	... and coming back to the page it was on
-5080	test/DocxViewSpec.hs	-	the old pagination's batches are now dropped
-5081	test/DocxViewSpec.hs	-	a second mismatch does not re-paginate
-5082	test/DocxViewSpec.hs	-	... it is noted
-5083	test/DocxViewSpec.hs	-	fonts arriving re-paginate a fontless DOCX
-5084	test/DocxViewSpec.hs	-	... a DOCX with fonts is left alone
-5085	test/DocxViewSpec.hs	-	parked documents keep their checkpoints
-5086	test/DocxViewSpec.hs	-	parked documents drop their scenes
-5087	test/DocxViewSpec.hs	-	at most docxKeepModels inactive models stay in memory
-5088	test/DocxViewSpec.hs	-	the active one keeps its model
-5089	test/DocxViewSpec.hs	-	the live environments are the models held
-5090	test/DocxViewSpec.hs	-	a parked model is re-parsed on return (the want reappears)
-5091	test/DocxViewSpec.hs	-	a kept model's layout environment counts its font programs
-5092	test/DocxViewSpec.hs	-	a view that does not draw the buffer keeps no highlight cache (it would hold the editor)
-5093	test/DocxViewSpec.hs	-	closing a document resets the highlight cache
-5094	test/DocxViewSpec.hs	-	the oldest are the ones dropped
-5095	test/DocxViewSpec.hs	-	View offers Reflow View in the page view
-5096	test/DocxViewSpec.hs	-	Archive Contents stays, without Alt+T
-5097	test/DocxViewSpec.hs	-	the page view's switches lost their (PDF) suffix
-5098	test/DocxViewSpec.hs	-	Alt+T in a DOCX toggles page and reflow, not the archive
-5099	test/DocxViewSpec.hs	-	Revert of a DOCX re-reads its document view
-5100	test/DocxViewSpec.hs	-	Save is still refused
-5101	test/DocxViewSpec.hs	-	odttf: de-obfuscation undoes the XOR of the first 32 bytes
-5102	test/DocxViewSpec.hs	-	odttf: it is its own inverse
-5103	test/DocxViewSpec.hs	-	odttf: bytes past 32 are untouched
-5104	test/DocxViewSpec.hs	-	odttf: a key that is not a GUID is refused
-5105	test/DocxViewSpec.hs	-	odttf: a program shorter than 32 bytes is XORed as far as it goes
-5106	test/DocxViewSpec.hs	-	picture header: PNG
-5107	test/DocxViewSpec.hs	-	picture header: GIF
-5108	test/DocxViewSpec.hs	-	picture header: BMP, bottom-up and top-down
-5109	test/DocxViewSpec.hs	-	picture header: unknown formats are not guessed
-5110	test/DocxViewSpec.hs	-	a big PNG's reduced size is known before decoding
-5111	test/DocxViewSpec.hs	-	a PNG past the whole page budget is refused outright
-5112	test/DocxViewSpec.hs	-	a picture with no area is refused
-5113	test/DocxViewSpec.hs	-	CJK fallback: the run's Latin family is not asked for
-5114	test/DocxViewSpec.hs	-	CJK fallback: a CJK face comes first, not the literal Latin family
-5115	test/DocxViewSpec.hs	-	CJK fallback: bold is kept
-5116	test/DocxViewSpec.hs	-	CJK fallback: a run that names a CJK family keeps it
-5117	test/DocxViewSpec.hs	-	the literal family is still reachable last (any font at all)
-5118	test/DocxViewSpec.hs	-	complex script: plain Latin, Greek, CJK need no fallback
-5119	test/DocxViewSpec.hs	-	complex script: Hebrew is found
-5120	test/DocxViewSpec.hs	-	complex script: Arabic, Devanagari, Thai, Khmer, Myanmar, Tibetan
-5121	test/DocxViewSpec.hs	-	auto never opens the pages of a Hebrew document, even with pixels
-5122	test/DocxViewSpec.hs	-	... and does not wait for caps either
-5123	test/DocxViewSpec.hs	-	... and says why
-5124	test/DocxViewSpec.hs	-	... caps arriving do not switch it
-5125	test/DocxViewSpec.hs	-	docx-view = page still shows its pages
-5126	test/DocxViewSpec.hs	-	Alt+T still shows its pages, with a note
-5127	test/DocxViewSpec.hs	-	auto page view failing falls back to reflow
-5128	test/DocxViewSpec.hs	-	... with the reason
-5129	test/DocxViewSpec.hs	-	a page view the user asked for stays, and says why it is empty
-5130	test/DocxViewSpec.hs	-	an empty model body while the reflow has text falls back too
-5131	test/DocxViewSpec.hs	-	a re-read comes back in the page view, going to its page
-5132	test/DocxViewSpec.hs	-	a re-read from reflow stays in reflow
-5133	test/DocxViewSpec.hs	-	... and keeps the reflow window's place
-5134	test/DocxViewSpec.hs	-	Ctrl+G 4 then the page view is on page 4
-5135	test/DocxViewSpec.hs	-	a DOCX's reflow hint bar offers Alt+T for the pages, not the archive
-5136	test/DocxViewSpec.hs	-	an image-only DOCX opens with an empty reflow view
-5137	test/DocxViewSpec.hs	-	... which scrolls and toggles without trouble
-5138	test/DocxViewSpec.hs	-	'laying out the pages' goes once the count is final
-5139	test/DocxViewSpec.hs	-	reflow from page 4 puts the caret on the page's paragraph (Find starts there)
-5140	test/DocxViewSpec.hs	-	a pagination stopped at the page cap says so
+5006	test/DocxViewSpec.hs	docx_view	docx-view defaults to auto
+5007	test/DocxViewSpec.hs	docx_view	docx-view = page parses
+5008	test/DocxViewSpec.hs	docx_view	docx-view = auto parses
+5009	test/DocxViewSpec.hs	docx_view	docx-view rejects other values
+5010	test/DocxViewSpec.hs	docx_view	docx-view round-trips through the writer
+5011	test/DocxViewSpec.hs	docx_view	docx-view is in the --help key list
+5012	test/DocxViewSpec.hs	docx_view	the Settings row 18 sets docx-view
+5013	test/DocxViewSpec.hs	docx_view	the lint rows moved past it, folder view, folder font, follow terminal, git status and the folder order rows (nEditingSettings is 28)
+5014	test/DocxViewSpec.hs	docx_view	the Settings row 20 sets folder-view
+5015	test/DocxViewSpec.hs	docx_view	the Settings row 21 sets folder-font (terminal, CMeDit Fine)
+5016	test/DocxViewSpec.hs	docx_view	the Settings row 22 sets folder-follow-terminal (off by default)
+5017	test/DocxViewSpec.hs	docx_view	the Settings row 23 sets folder-git (on by default)
+5018	test/DocxViewSpec.hs	docx_view	the Settings row 28 is the linting master
+5019	test/DocxViewSpec.hs	docx_view	a DOCX has a page source
+5020	test/DocxViewSpec.hs	docx_view	... and a page view (the invariant), off under docx-view = reflow
+5021	test/DocxViewSpec.hs	docx_view	by default (auto) a DOCX opens its pages when the terminal draws pixels
+5022	test/DocxViewSpec.hs	docx_view	... and its text when it does not
+5023	test/DocxViewSpec.hs	docx_view	... and its reflow view
+5024	test/DocxViewSpec.hs	docx_view	reflow: no pagination is wanted
+5025	test/DocxViewSpec.hs	docx_view	docx-view = page opens the page view without pixels
+5026	test/DocxViewSpec.hs	docx_view	... and wants a pagination
+5027	test/DocxViewSpec.hs	docx_view	... with an unknown page count
+5028	test/DocxViewSpec.hs	docx_view	... and nothing to draw before the model
+5029	test/DocxViewSpec.hs	docx_view	docx-view = auto, no pixels: reflow, waiting for caps
+5030	test/DocxViewSpec.hs	docx_view	caps arriving switch an auto DOCX to its pages
+5031	test/DocxViewSpec.hs	docx_view	docx-view = auto with pixels opens the pages
+5032	test/DocxViewSpec.hs	docx_view	the model is stored
+5033	test/DocxViewSpec.hs	docx_view	section sizes come from the model
+5034	test/DocxViewSpec.hs	docx_view	page 1's checkpoint makes page 1 drawable
+5035	test/DocxViewSpec.hs	docx_view	the want is (path, epoch, page 1)
+5036	test/DocxViewSpec.hs	docx_view	status while paginating: 1/1…
+5037	test/DocxViewSpec.hs	docx_view	the status names the format
+5038	test/DocxViewSpec.hs	docx_view	a batch at the right index is appended
+5039	test/DocxViewSpec.hs	docx_view	pvPages follows the prefix
+5040	test/DocxViewSpec.hs	docx_view	a batch at the wrong index is dropped
+5041	test/DocxViewSpec.hs	docx_view	a batch for another epoch is dropped
+5042	test/DocxViewSpec.hs	docx_view	a batch for another file is dropped
+5043	test/DocxViewSpec.hs	docx_view	a checkpoint that does not advance stops the pagination
+5044	test/DocxViewSpec.hs	docx_view	... and ends it, with a note
+5045	test/DocxViewSpec.hs	docx_view	done: the count is known
+5046	test/DocxViewSpec.hs	docx_view	done: no pagination is wanted
+5047	test/DocxViewSpec.hs	docx_view	a batch after done is dropped
+5048	test/DocxViewSpec.hs	docx_view	page sizes follow each checkpoint's section
+5049	test/DocxViewSpec.hs	docx_view	the strip sees each page's own size
+5050	test/DocxViewSpec.hs	docx_view	failure: an error, no want, the reflow untouched
+5051	test/DocxViewSpec.hs	docx_view	a page drawn before the total was known is redrawn once it is
+5052	test/DocxViewSpec.hs	docx_view	... but not without total fields
+5053	test/DocxViewSpec.hs	docx_view	Ctrl+G past the known pages goes as far as they go
+5054	test/DocxViewSpec.hs	docx_view	... and leaves a goal
+5055	test/DocxViewSpec.hs	docx_view	the goal waits while the page is not laid out
+5056	test/DocxViewSpec.hs	docx_view	the goal lands when it is
+5057	test/DocxViewSpec.hs	docx_view	End while paginating sets a goal for the last page
+5058	test/DocxViewSpec.hs	docx_view	... which lands when the pagination ends
+5059	test/DocxViewSpec.hs	docx_view	a manual turn drops the goal
+5060	test/DocxViewSpec.hs	docx_view	Ctrl+G within the known pages turns at once
+5061	test/DocxViewSpec.hs	docx_view	Ctrl+G past the end of a finished pagination clamps
+5062	test/DocxViewSpec.hs	docx_view	PgDn turns
+5063	test/DocxViewSpec.hs	docx_view	PgDn at the last known page stays
+5064	test/DocxViewSpec.hs	docx_view	the Go To dialog says page
+5065	test/DocxViewSpec.hs	docx_view	Alt+T leaves the page view for the reflow
+5066	test/DocxViewSpec.hs	docx_view	... on the paragraph at the page's top
+5067	test/DocxViewSpec.hs	docx_view	Alt+T straight back returns to the same page
+5068	test/DocxViewSpec.hs	docx_view	reflow → page lands on the page the paragraph begins on
+5069	test/DocxViewSpec.hs	docx_view	... a paragraph in mid-page maps to its page
+5070	test/DocxViewSpec.hs	docx_view	reflow → page past the paginated prefix sets a paragraph goal
+5071	test/DocxViewSpec.hs	docx_view	... resolved as the pages arrive
+5072	test/DocxViewSpec.hs	docx_view	pageForOrd: a page starting at the paragraph
+5073	test/DocxViewSpec.hs	docx_view	pageForOrd: a paragraph inside a page
+5074	test/DocxViewSpec.hs	docx_view	pageForOrd: a continued paragraph is on the page it began
+5075	test/DocxViewSpec.hs	docx_view	Ctrl+F in the page view goes to the reflow view
+5076	test/DocxViewSpec.hs	docx_view	a reflow-only DOCX still toggles to its pages
+5077	test/DocxViewSpec.hs	docx_view	a stale checkpoint re-paginates under a new epoch
+5078	test/DocxViewSpec.hs	docx_view	... dropping the checkpoints, keeping the model
+5079	test/DocxViewSpec.hs	docx_view	... and coming back to the page it was on
+5080	test/DocxViewSpec.hs	docx_view	the old pagination's batches are now dropped
+5081	test/DocxViewSpec.hs	docx_view	a second mismatch does not re-paginate
+5082	test/DocxViewSpec.hs	docx_view	... it is noted
+5083	test/DocxViewSpec.hs	docx_view	fonts arriving re-paginate a fontless DOCX
+5084	test/DocxViewSpec.hs	docx_view	... a DOCX with fonts is left alone
+5085	test/DocxViewSpec.hs	docx_view	parked documents keep their checkpoints
+5086	test/DocxViewSpec.hs	docx_view	parked documents drop their scenes
+5087	test/DocxViewSpec.hs	docx_view	at most docxKeepModels inactive models stay in memory
+5088	test/DocxViewSpec.hs	docx_view	the active one keeps its model
+5089	test/DocxViewSpec.hs	docx_view	the live environments are the models held
+5090	test/DocxViewSpec.hs	docx_view	a parked model is re-parsed on return (the want reappears)
+5091	test/DocxViewSpec.hs	docx_view	a kept model's layout environment counts its font programs
+5092	test/DocxViewSpec.hs	docx_view	a view that does not draw the buffer keeps no highlight cache (it would hold the editor)
+5093	test/DocxViewSpec.hs	docx_view	closing a document resets the highlight cache
+5094	test/DocxViewSpec.hs	docx_view	the oldest are the ones dropped
+5095	test/DocxViewSpec.hs	docx_view	View offers Reflow View in the page view
+5096	test/DocxViewSpec.hs	docx_view	Archive Contents stays, without Alt+T
+5097	test/DocxViewSpec.hs	docx_view	the page view's switches lost their (PDF) suffix
+5098	test/DocxViewSpec.hs	docx_view	Alt+T in a DOCX toggles page and reflow, not the archive
+5099	test/DocxViewSpec.hs	docx_view	Revert of a DOCX re-reads its document view
+5100	test/DocxViewSpec.hs	docx_view	Save is still refused
+5101	test/DocxViewSpec.hs	docx_fixture	odttf: de-obfuscation undoes the XOR of the first 32 bytes
+5102	test/DocxViewSpec.hs	docx_fixture	odttf: it is its own inverse
+5103	test/DocxViewSpec.hs	docx_fixture	odttf: bytes past 32 are untouched
+5104	test/DocxViewSpec.hs	docx_fixture	odttf: a key that is not a GUID is refused
+5105	test/DocxViewSpec.hs	docx_fixture	odttf: a program shorter than 32 bytes is XORed as far as it goes
+5106	test/DocxViewSpec.hs	docx_fixture	picture header: PNG
+5107	test/DocxViewSpec.hs	docx_fixture	picture header: GIF
+5108	test/DocxViewSpec.hs	docx_fixture	picture header: BMP, bottom-up and top-down
+5109	test/DocxViewSpec.hs	docx_fixture	picture header: unknown formats are not guessed
+5110	test/DocxViewSpec.hs	docx_fixture	a big PNG's reduced size is known before decoding
+5111	test/DocxViewSpec.hs	docx_fixture	a PNG past the whole page budget is refused outright
+5112	test/DocxViewSpec.hs	docx_fixture	a picture with no area is refused
+5113	test/DocxViewSpec.hs	font_system	CJK fallback: the run's Latin family is not asked for
+5114	test/DocxViewSpec.hs	font_system	CJK fallback: a CJK face comes first, not the literal Latin family
+5115	test/DocxViewSpec.hs	font_system	CJK fallback: bold is kept
+5116	test/DocxViewSpec.hs	font_system	CJK fallback: a run that names a CJK family keeps it
+5117	test/DocxViewSpec.hs	font_system	the literal family is still reachable last (any font at all)
+5118	test/DocxViewSpec.hs	docx_fixture	complex script: plain Latin, Greek, CJK need no fallback
+5119	test/DocxViewSpec.hs	docx_fixture	complex script: Hebrew is found
+5120	test/DocxViewSpec.hs	docx_fixture	complex script: Arabic, Devanagari, Thai, Khmer, Myanmar, Tibetan
+5121	test/DocxViewSpec.hs	docx_view	auto never opens the pages of a Hebrew document, even with pixels
+5122	test/DocxViewSpec.hs	docx_view	... and does not wait for caps either
+5123	test/DocxViewSpec.hs	docx_view	... and says why
+5124	test/DocxViewSpec.hs	docx_view	... caps arriving do not switch it
+5125	test/DocxViewSpec.hs	docx_view	docx-view = page still shows its pages
+5126	test/DocxViewSpec.hs	docx_view	Alt+T still shows its pages, with a note
+5127	test/DocxViewSpec.hs	docx_view	auto page view failing falls back to reflow
+5128	test/DocxViewSpec.hs	docx_view	... with the reason
+5129	test/DocxViewSpec.hs	docx_view	a page view the user asked for stays, and says why it is empty
+5130	test/DocxViewSpec.hs	docx_view	an empty model body while the reflow has text falls back too
+5131	test/DocxViewSpec.hs	docx_view	a re-read comes back in the page view, going to its page
+5132	test/DocxViewSpec.hs	docx_view	a re-read from reflow stays in reflow
+5133	test/DocxViewSpec.hs	docx_view	... and keeps the reflow window's place
+5134	test/DocxViewSpec.hs	docx_view	Ctrl+G 4 then the page view is on page 4
+5135	test/DocxViewSpec.hs	docx_view	a DOCX's reflow hint bar offers Alt+T for the pages, not the archive
+5136	test/DocxViewSpec.hs	docx_view	an image-only DOCX opens with an empty reflow view
+5137	test/DocxViewSpec.hs	docx_view	... which scrolls and toggles without trouble
+5138	test/DocxViewSpec.hs	docx_view	'laying out the pages' goes once the count is final
+5139	test/DocxViewSpec.hs	docx_view	reflow from page 4 puts the caret on the page's paragraph (Find starts there)
+5140	test/DocxViewSpec.hs	docx_view	a pagination stopped at the page cap says so
 5141	test/PdfSelectSpec.hs	pdf_select	pdfselect: one glyph per character, spaces included
 5142	test/PdfSelectSpec.hs	pdf_select	pdfselect: glyph texts in content order
 5143	test/PdfSelectSpec.hs	pdf_select	pdfselect: pgSeq counts content order

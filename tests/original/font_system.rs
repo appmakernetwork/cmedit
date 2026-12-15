@@ -470,6 +470,7 @@ pub(crate) fn run(t: &mut Checks) {
     names(t);
     classes(t);
     svg_queries(t);
+    word_fallback(t);
 }
 
 /// A private catalogue rooted in a scratch directory, using the same
@@ -516,4 +517,77 @@ fn svg_queries(t: &mut Checks) {
     let dir = crate::original::Scratch::new();
     let bad = dir.file("bad.ttf", "bad font");
     t.ok(4862, super::read(&bad).is_none());
+}
+
+fn word_fallback(t: &mut Checks) {
+    use crate::formats::{docx::Book, zip::original_archive::package};
+    use std::{cell::RefCell, io::Cursor};
+    let fonts = Files::of(&[
+        "/f/LiberationSans-Regular.ttf",
+        "/f/LiberationSans-Bold.ttf",
+        "/f/NotoSansCJK-Regular.ttc",
+        "/f/NotoSansCJK-Bold.ttc",
+        "/f/DejaVuSans.ttf",
+    ]);
+    // Collect the real requests for a CJK run, with an installed Latin
+    // face that cannot draw it. Include requests made while painting.
+    let query = |family: &str, bold: bool| {
+        let weight = if bold { "<w:b/>" } else { "" };
+        let xml = format!(
+            r#"<w:document><w:body><w:p><w:r><w:rPr><w:rFonts w:ascii="{family}"/>{weight}</w:rPr><w:t>中</w:t></w:r></w:p></w:body></w:document>"#
+        );
+        let data = package(&[("word/document.xml", &xml)]);
+        let calls = RefCell::new(vec![]);
+        let supply = |name: &str, b, i| {
+            let best = fonts.best(name, b, i);
+            let face = (!best.is_empty()).then(|| crate::vector::font::bundled(name));
+            calls.borrow_mut().push((name.to_string(), b, best));
+            face
+        };
+        let book = Book::open(Cursor::new(data), &supply, &|| false).unwrap();
+        book.render_page(0, &supply, &|| false, None).unwrap();
+        calls.into_inner()
+    };
+    // Exclude the independent paragraph/default-font lookups before
+    // Word processes the run. They can also match DejaVu Sans.
+    let control = query("Control", false);
+    let run = |family, bold| {
+        let mut requests = query(family, bold);
+        let common = requests
+            .iter()
+            .zip(&control)
+            .take_while(|(a, b)| a == b)
+            .count();
+        requests.drain(..common);
+        requests
+    };
+    let latin = run("Liberation Sans", false);
+    let bold = run("Liberation Sans", true);
+    let cjk = run("Noto Sans CJK SC", false);
+    let chosen = |calls: &[(String, bool, String)]| {
+        calls.iter().find(|r| !r.2.is_empty()).map(|r| r.2.clone())
+    };
+    t.ok(5113, latin.iter().any(|r| r.0.is_empty()));
+    t.eq(
+        5114,
+        chosen(&latin).as_deref(),
+        Some("NotoSansCJK-Regular.ttc"),
+    );
+    t.ok(
+        5115,
+        bold.iter().any(|r| r.1 && r.2 == "NotoSansCJK-Bold.ttc"),
+    );
+    t.ok(
+        5116,
+        cjk.iter().any(|r| family_name(&r.0) == "notosanscjksc"),
+    );
+    t.ok(
+        5117,
+        latin.iter().any(|r| {
+            fonts
+                .attempts(&r.0)
+                .iter()
+                .any(|n| n == "LiberationSans-Regular.ttf")
+        }),
+    );
 }

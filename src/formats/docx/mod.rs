@@ -4,6 +4,8 @@ mod chart;
 mod draw;
 mod geometry;
 mod layout;
+#[cfg(test)]
+pub(crate) use layout::original_docx_fixture;
 mod lines;
 mod math;
 mod model;

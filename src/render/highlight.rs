@@ -110,6 +110,11 @@ impl Request {
 
 impl Highlight {
     #[cfg(test)]
+    pub(crate) fn retains_buffer(&self) -> bool {
+        self.buffer.is_some()
+    }
+
+    #[cfg(test)]
     pub(crate) fn coverage(&self) -> usize {
         self.visible.values().filter(|line| line.verified).count()
     }

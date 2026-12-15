@@ -5,6 +5,8 @@
 mod neighbors;
 #[path = "page_strip.rs"]
 mod strip;
+#[path = "docx_view.rs"]
+mod word;
 use super::{
     Driver, Editor, Product, Request,
     original_svg_view::{cells, crop, ink, late, parse_request, scene, target, view},
@@ -341,6 +343,7 @@ pub(crate) fn run(t: &mut Checks) {
     modes(t);
     navigation(t);
     neighbors::run(t);
+    word::run(t);
     strip::run(t);
     identity(t);
     actions(t);
