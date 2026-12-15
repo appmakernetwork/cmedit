@@ -10,6 +10,7 @@ mod files;
 mod icons;
 mod input;
 mod search;
+mod sixel;
 mod vt_keys;
 
 const INVENTORY: &str = include_str!("../../docs/parity/assertions.tsv");
@@ -212,6 +213,7 @@ fn reference_assertions() {
         results: (0..COUNT).map(|_| None).collect(),
     };
     search::run(&mut t);
+    sixel::run(&mut t);
     icons::run(&mut t);
     vt_keys::run(&mut t);
     input::run(&mut t);

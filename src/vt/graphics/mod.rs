@@ -4,6 +4,8 @@ mod geometry;
 mod kitty;
 mod sixel;
 #[cfg(test)]
+pub(crate) use sixel::decode as decode_sixel;
+#[cfg(test)]
 mod tests;
 
 use super::Vt;

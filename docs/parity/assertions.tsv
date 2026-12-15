@@ -7057,73 +7057,73 @@ id	source	rust	assertion
 7056	test/VtKeysSpec.hs	vt_keys	vtkeys focus: off -> Nothing (out)
 7057	test/VtKeysSpec.hs	vt_keys	vtkeys focus: on -> CSI I (in)
 7058	test/VtKeysSpec.hs	vt_keys	vtkeys focus: on -> CSI O (out)
-7059	test/SixelSpec.hs	-	sixel: tiny image is 3x6
-7060	test/SixelSpec.hs	-	sixel: tiny exact pixels
-7061	test/SixelSpec.hs	-	sixel: tiny buffer length
-7062	test/SixelSpec.hs	-	sixel: !5~ is 5 wide
-7063	test/SixelSpec.hs	-	sixel: !5~ all red
-7064	test/SixelSpec.hs	-	sixel: !0 and bare ! repeat once
-7065	test/SixelSpec.hs	-	sixel: !3? then ~ is 4 wide
-7066	test/SixelSpec.hs	-	sixel: repeat before a non-data byte is dropped
-7067	test/SixelSpec.hs	-	sixel: - starts a new band
-7068	test/SixelSpec.hs	-	sixel: height is the lowest set pixel
-7069	test/SixelSpec.hs	-	sixel: partial band
-7070	test/SixelSpec.hs	-	sixel: trailing - adds no rows
-7071	test/SixelSpec.hs	-	sixel: - returns to column 0
-7072	test/SixelSpec.hs	-	sixel: $ returns to column 0 and overdraws
-7073	test/SixelSpec.hs	-	sixel: second band pixels
-7074	test/SixelSpec.hs	-	sixel: CR/LF and controls ignored
-7075	test/SixelSpec.hs	-	sixel: unknown bytes ignored
-7076	test/SixelSpec.hs	-	sixel: HLS hue 120 = red
-7077	test/SixelSpec.hs	-	sixel: HLS hue 240 = green
-7078	test/SixelSpec.hs	-	sixel: HLS hue 0 = blue
-7079	test/SixelSpec.hs	-	sixel: HLS hue 360 = blue
-7080	test/SixelSpec.hs	-	sixel: HLS hue 180 = yellow
-7081	test/SixelSpec.hs	-	sixel: HLS hue 60 = magenta
-7082	test/SixelSpec.hs	-	sixel: HLS lightness 100 = white
-7083	test/SixelSpec.hs	-	sixel: HLS lightness 0 = black
-7084	test/SixelSpec.hs	-	sixel: HLS saturation 0 = grey
-7085	test/SixelSpec.hs	-	sixel: RGB percent
-7086	test/SixelSpec.hs	-	sixel: RGB percent clamped
-7087	test/SixelSpec.hs	-	sixel: VT340 default register 2
-7088	test/SixelSpec.hs	-	sixel: VT340 default register 15
-7089	test/SixelSpec.hs	-	sixel: initial colour is register 0 (black)
-7090	test/SixelSpec.hs	-	sixel: register above 15 defaults to black
-7091	test/SixelSpec.hs	-	sixel: definition selects
-7092	test/SixelSpec.hs	-	sixel: #Pc;Pu (2 params) only selects
-7093	test/SixelSpec.hs	-	sixel: unknown Pu only selects
-7094	test/SixelSpec.hs	-	sixel: register index wraps (1024 + 2)
-7095	test/SixelSpec.hs	-	sixel: huge register index is harmless
-7096	test/SixelSpec.hs	-	sixel: redefinition does not recolour drawn pixels
-7097	test/SixelSpec.hs	-	sixel: raster larger than drawn sets the size
-7098	test/SixelSpec.hs	-	sixel: undrawn area is the background
-7099	test/SixelSpec.hs	-	sixel: raster alone gives a background image
-7100	test/SixelSpec.hs	-	sixel: drawn beyond a smaller raster grows
-7101	test/SixelSpec.hs	-	sixel: raster with only Ph
-7102	test/SixelSpec.hs	-	sixel: raster aspect ignored
-7103	test/SixelSpec.hs	-	sixel: transparent: drawn pixel opaque
-7104	test/SixelSpec.hs	-	sixel: transparent: unset bit is alpha 0
-7105	test/SixelSpec.hs	-	sixel: transparent: undrawn column is alpha 0
-7106	test/SixelSpec.hs	-	sixel: opaque: unset pixels are the background
-7107	test/SixelSpec.hs	-	sixel: empty body is Left
-7108	test/SixelSpec.hs	-	sixel: controls only is Left
-7109	test/SixelSpec.hs	-	sixel: no pixel set and no raster is Left
-7110	test/SixelSpec.hs	-	sixel: zero raster is Left
-7111	test/SixelSpec.hs	-	sixel: huge repeat is Left
-7112	test/SixelSpec.hs	-	sixel: huge repeat digits saturate
-7113	test/SixelSpec.hs	-	sixel: width just over the cap is Left
-7114	test/SixelSpec.hs	-	sixel: width at the cap is fine
-7115	test/SixelSpec.hs	-	sixel: huge declared raster is Left
-7116	test/SixelSpec.hs	-	sixel: declared raster over soMaxPixels is Left
-7117	test/SixelSpec.hs	-	sixel: drawn over soMaxPixels is Left
-7118	test/SixelSpec.hs	-	sixel: at soMaxPixels is fine
-7119	test/SixelSpec.hs	-	sixel: too many bands is Left
-7120	test/SixelSpec.hs	-	sixel: many empty bands then nothing is Left
-7121	test/SixelSpec.hs	-	sixel: unbounded overdraw is Left
-7122	test/SixelSpec.hs	-	sixel: modest overdraw decodes
-7123	test/SixelSpec.hs	-	sixel: fuzz never throws, Rights are well formed
-7124	test/SixelSpec.hs	-	sixel: magick round trip size
-7125	test/SixelSpec.hs	-	sixel: magick round trip pixels exact
+7059	test/SixelSpec.hs	sixel	sixel: tiny image is 3x6
+7060	test/SixelSpec.hs	sixel	sixel: tiny exact pixels
+7061	test/SixelSpec.hs	sixel	sixel: tiny buffer length
+7062	test/SixelSpec.hs	sixel	sixel: !5~ is 5 wide
+7063	test/SixelSpec.hs	sixel	sixel: !5~ all red
+7064	test/SixelSpec.hs	sixel	sixel: !0 and bare ! repeat once
+7065	test/SixelSpec.hs	sixel	sixel: !3? then ~ is 4 wide
+7066	test/SixelSpec.hs	sixel	sixel: repeat before a non-data byte is dropped
+7067	test/SixelSpec.hs	sixel	sixel: - starts a new band
+7068	test/SixelSpec.hs	sixel	sixel: height is the lowest set pixel
+7069	test/SixelSpec.hs	sixel	sixel: partial band
+7070	test/SixelSpec.hs	sixel	sixel: trailing - adds no rows
+7071	test/SixelSpec.hs	sixel	sixel: - returns to column 0
+7072	test/SixelSpec.hs	sixel	sixel: $ returns to column 0 and overdraws
+7073	test/SixelSpec.hs	sixel	sixel: second band pixels
+7074	test/SixelSpec.hs	sixel	sixel: CR/LF and controls ignored
+7075	test/SixelSpec.hs	sixel	sixel: unknown bytes ignored
+7076	test/SixelSpec.hs	sixel	sixel: HLS hue 120 = red
+7077	test/SixelSpec.hs	sixel	sixel: HLS hue 240 = green
+7078	test/SixelSpec.hs	sixel	sixel: HLS hue 0 = blue
+7079	test/SixelSpec.hs	sixel	sixel: HLS hue 360 = blue
+7080	test/SixelSpec.hs	sixel	sixel: HLS hue 180 = yellow
+7081	test/SixelSpec.hs	sixel	sixel: HLS hue 60 = magenta
+7082	test/SixelSpec.hs	sixel	sixel: HLS lightness 100 = white
+7083	test/SixelSpec.hs	sixel	sixel: HLS lightness 0 = black
+7084	test/SixelSpec.hs	sixel	sixel: HLS saturation 0 = grey
+7085	test/SixelSpec.hs	sixel	sixel: RGB percent
+7086	test/SixelSpec.hs	sixel	sixel: RGB percent clamped
+7087	test/SixelSpec.hs	sixel	sixel: VT340 default register 2
+7088	test/SixelSpec.hs	sixel	sixel: VT340 default register 15
+7089	test/SixelSpec.hs	sixel	sixel: initial colour is register 0 (black)
+7090	test/SixelSpec.hs	sixel	sixel: register above 15 defaults to black
+7091	test/SixelSpec.hs	sixel	sixel: definition selects
+7092	test/SixelSpec.hs	sixel	sixel: #Pc;Pu (2 params) only selects
+7093	test/SixelSpec.hs	sixel	sixel: unknown Pu only selects
+7094	test/SixelSpec.hs	sixel	sixel: register index wraps (1024 + 2)
+7095	test/SixelSpec.hs	sixel	sixel: huge register index is harmless
+7096	test/SixelSpec.hs	sixel	sixel: redefinition does not recolour drawn pixels
+7097	test/SixelSpec.hs	sixel	sixel: raster larger than drawn sets the size
+7098	test/SixelSpec.hs	sixel	sixel: undrawn area is the background
+7099	test/SixelSpec.hs	sixel	sixel: raster alone gives a background image
+7100	test/SixelSpec.hs	sixel	sixel: drawn beyond a smaller raster grows
+7101	test/SixelSpec.hs	sixel	sixel: raster with only Ph
+7102	test/SixelSpec.hs	sixel	sixel: raster aspect ignored
+7103	test/SixelSpec.hs	sixel	sixel: transparent: drawn pixel opaque
+7104	test/SixelSpec.hs	sixel	sixel: transparent: unset bit is alpha 0
+7105	test/SixelSpec.hs	sixel	sixel: transparent: undrawn column is alpha 0
+7106	test/SixelSpec.hs	sixel	sixel: opaque: unset pixels are the background
+7107	test/SixelSpec.hs	sixel	sixel: empty body is Left
+7108	test/SixelSpec.hs	sixel	sixel: controls only is Left
+7109	test/SixelSpec.hs	sixel	sixel: no pixel set and no raster is Left
+7110	test/SixelSpec.hs	sixel	sixel: zero raster is Left
+7111	test/SixelSpec.hs	sixel	sixel: huge repeat is Left
+7112	test/SixelSpec.hs	sixel	sixel: huge repeat digits saturate
+7113	test/SixelSpec.hs	sixel	sixel: width just over the cap is Left
+7114	test/SixelSpec.hs	sixel	sixel: width at the cap is fine
+7115	test/SixelSpec.hs	sixel	sixel: huge declared raster is Left
+7116	test/SixelSpec.hs	sixel	sixel: declared raster over soMaxPixels is Left
+7117	test/SixelSpec.hs	sixel	sixel: drawn over soMaxPixels is Left
+7118	test/SixelSpec.hs	sixel	sixel: at soMaxPixels is fine
+7119	test/SixelSpec.hs	sixel	sixel: too many bands is Left
+7120	test/SixelSpec.hs	sixel	sixel: many empty bands then nothing is Left
+7121	test/SixelSpec.hs	sixel	sixel: unbounded overdraw is Left
+7122	test/SixelSpec.hs	sixel	sixel: modest overdraw decodes
+7123	test/SixelSpec.hs	sixel	sixel: fuzz never throws, Rights are well formed
+7124	test/SixelSpec.hs	sixel	sixel: magick round trip size
+7125	test/SixelSpec.hs	sixel	sixel: magick round trip pixels exact
 7126	test/VtSpec.hs	-	vt: print
 7127	test/VtSpec.hs	-	vt: autowrap onto the next row
 7128	test/VtSpec.hs	-	vt: autowrap sets the soft-wrap flag

@@ -147,7 +147,14 @@ pub(super) fn run(t: &mut Checks) {
         }
     }
     let folder = Icon::Folder.raster(96, 64, &|| false).unwrap();
-    let ink = |x: usize| folder.pixels.chunks_exact(96).any(|r| r[x][3] >= 128);
+    let ink = |x: usize| {
+        folder
+            .pixels
+            .as_chunks::<96>()
+            .0
+            .iter()
+            .any(|r| r[x][3] >= 128)
+    };
     t.ok(8549, !(0..=12).chain(83..=95).any(ink));
     t.ok(8550, (40..=55).any(ink));
     t.ok(

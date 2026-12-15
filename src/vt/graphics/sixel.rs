@@ -177,7 +177,7 @@ fn extent(bytes: &[u8], cap: usize) -> Option<(usize, usize)> {
         .then_some((w, h))
 }
 
-fn decode(bytes: &[u8], bg: [u8; 4], cap: usize) -> Option<Picture> {
+pub(crate) fn decode(bytes: &[u8], bg: [u8; 4], cap: usize) -> Option<Picture> {
     let (w, h) = extent(bytes, cap)?;
     let mut pixels = vec![bg; w * h];
     let mut palette = [[0u8, 0, 0, 255]; 1024];
