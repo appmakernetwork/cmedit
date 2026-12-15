@@ -90,6 +90,8 @@ fn card(w: usize) -> (Vec<(usize, usize, Cell)>, bool) {
 }
 pub(crate) fn run(t: &mut Checks) {
     logo(t);
+    themes(t);
+    preferences(t);
     let mut e = Editor::new(30, 100, Default::default());
     let f1 = Key::Function(1, Mods::default());
     e.update(f1.clone());
@@ -122,4 +124,244 @@ pub(crate) fn run(t: &mut Checks) {
     t.ok(3358, manual(&e));
     e.update(Key::Ctrl('w'));
     t.ok(3359, e.recents.is_empty());
+}
+
+use super::{Style, theme::Theme};
+use crate::{config::Config, dialog::THEME_CHOICES, input::Nav, original::editor::screen};
+
+fn themes(t: &mut Checks) {
+    let parsed = |s: &str| {
+        let mut c = Config::default();
+        let w = c.apply(s);
+        (c, w)
+    };
+    let (light, w) = parsed("theme = light");
+    t.eq(3568, &light.theme, "light-terminal");
+    t.ok(3569, w.is_empty());
+    t.ok(3570, Config::default().freeze);
+    let off = parsed("freeze-header = off").0;
+    t.ok(3571, !off.freeze);
+    t.ok(
+        3572,
+        editor("").config.freeze && !Editor::new(24, 80, off).config.freeze,
+    );
+    t.ok(3573, !parsed("theme = solarized").1.is_empty());
+    let py = |name: &str| {
+        let mut e = editor("x = 42");
+        e.doc_mut().path = Some("/w/a.py".into());
+        e.config.theme = name.into();
+        e
+    };
+    let light_style = Theme::Light(Default::default());
+    let number = |t: Theme| t.paint(Style::Number);
+    t.ok(3574, number(Theme::default()) != number(light_style));
+    t.eq(
+        3575,
+        number(Theme::resolve(&py(&light.theme))),
+        number(light_style),
+    );
+    let cell = |name: &str| {
+        let s = screen(&py(name));
+        s.theme.paint(s.cells[s.cols + 4].style)
+    };
+    t.ok(3576, cell("auto") != cell(&light.theme));
+    let picker = || {
+        let mut e = py("auto");
+        e.update(Key::Alt('v'));
+        let m = e.menu.as_mut().unwrap();
+        m.selected = m
+            .items
+            .iter()
+            .position(|v| v.action == Action::Theme)
+            .unwrap();
+        e.update(Key::Enter);
+        e
+    };
+    let mut e = picker();
+    t.ok(
+        3577,
+        e.dialog.as_ref().is_some_and(|d| d.kind == Kind::Theme),
+    );
+    t.eq(3578, e.dialog.as_ref().map(|d| d.focus), Some(0));
+    let right = || Key::Nav(Nav::Right, Mods::default());
+    keys(&mut e, [right(), right()]);
+    t.ok(
+        3579,
+        Theme::resolve(&e) == light_style && e.config.theme == "auto",
+    );
+    e.update(Key::Enter);
+    t.eq(3580, e.config.theme.as_str(), "light-terminal");
+    t.ok(3581, e.dialog.is_none());
+    t.ok(
+        3582,
+        e.menu_items(3)
+            .iter()
+            .any(|i| i.action == Action::Theme && i.label.contains("light")),
+    );
+    let mut e = picker();
+    keys(&mut e, [right(), right(), Key::Esc]);
+    t.ok(
+        3583,
+        e.config.theme == "auto" && Theme::resolve(&e) == Theme::default() && e.dialog.is_none(),
+    );
+    for (id, index, name) in [
+        (3584, 7, "auto"),
+        (3585, 3, "cherry-blossom"),
+        (3598, 4, "flashbang"),
+        (3599, 5, "midnight"),
+        (3600, 6, "graphite"),
+    ] {
+        let mut e = picker();
+        e.dialog.as_mut().unwrap().focus = index;
+        e.update(Key::Enter);
+        t.eq(id, e.config.theme.as_str(), name);
+    }
+    let config = |s: &str| parsed(&format!("theme = {s}")).0.theme;
+    for (id, s, name) in [
+        (3586, "cherry-blossom", "cherry-blossom"),
+        (3587, "cherry", "cherry-blossom"),
+        (3590, "flashbang", "flashbang"),
+        (3591, "midnight", "midnight"),
+        (3592, "dark-terminal", "dark-terminal"),
+        (3593, "dark", "dark-terminal"),
+        (3601, "graphite", "graphite"),
+    ] {
+        t.eq(id, config(s), name);
+    }
+    t.ok(3594, THEME_CHOICES.iter().all(|&s| config(s) == s));
+    for (id, s) in [
+        (3588, "cherry-blossom"),
+        (3595, "flashbang"),
+        (3596, "midnight"),
+        (3602, "graphite"),
+    ] {
+        let scr = screen(&py(s));
+        t.ok(
+            id,
+            scr.cells
+                .iter()
+                .all(|c| scr.theme.paint(c.style).bg & crate::vt::TRUE != 0),
+        );
+    }
+    let keyword = |s: &str| Theme::resolve(&py(s)).paint(Style::Keyword);
+    t.ok(3589, keyword("cherry-blossom") != keyword("light-terminal"));
+    t.ok(3597, keyword("flashbang") != keyword("midnight"));
+    t.ok(3603, keyword("graphite") != keyword("midnight"));
+    let bg = |style| Theme::Graphite.rgb(style).1;
+    let lum = |[r, g, b]: [u8; 3]| r as f64 * 0.3 + g as f64 * 0.59 + b as f64 * 0.11;
+    t.ok(3604, lum(bg(Style::Menu)) < lum(bg(Style::Text)));
+    let page = bg(Style::Text);
+    t.ok(
+        3605,
+        page.iter().max().unwrap() - page.iter().min().unwrap() <= 4,
+    );
+    let d = Dialog::theme("auto");
+    let rect = d.rect(24, 80);
+    let buttons = d.button_positions(rect);
+    let mut rows = buttons.iter().map(|b| b.y).collect::<Vec<_>>();
+    rows.dedup();
+    t.eq(3606, rows.len(), 2);
+    t.ok(3607, rows.len() == 2 && rows[1] == rows[0] + 2);
+    t.ok(
+        3608,
+        buttons.len() == d.buttons.len() && buttons.iter().all(|b| b.w > 0 && b.h == 1),
+    );
+    t.ok(3609, rect.w <= 78);
+}
+fn preferences(t: &mut Checks) {
+    use crate::{
+        editor::Effect,
+        settings::{Line, ROWS},
+    };
+    let base = || {
+        let mut e = editor("hello world");
+        e.doc_mut().path = Some("/tmp/s.txt".into());
+        e
+    };
+    let open = || {
+        let mut e = base();
+        e.update(Key::Ctrl(','));
+        e
+    };
+    let mut e = base();
+    e.update(Key::Alt('f'));
+    let m = e.menu.as_mut().unwrap();
+    m.selected = m
+        .items
+        .iter()
+        .position(|it| it.action == Action::Key(Key::Ctrl(',')))
+        .unwrap();
+    e.update(Key::Enter);
+    t.ok(
+        3610,
+        ROWS.iter()
+            .all(|r| r.current(&Config::default()) < r.choices.len()),
+    );
+    t.ok(3611, e.settings.is_some());
+    t.ok(3612, open().settings.is_some());
+    e.resize(200, 120);
+    let settings = e.settings.as_ref().unwrap();
+    let g = settings.layout(200, 120);
+    let indices = g
+        .visible
+        .iter()
+        .filter_map(|l| {
+            if let Line::Choice(i) = l {
+                Some(*i)
+            } else {
+                None
+            }
+        })
+        .collect::<Vec<_>>();
+    let text = crate::original::editor::lines(&e).join("\n");
+    t.ok(
+        3613,
+        indices.iter().copied().eq(0..ROWS.len())
+            && text.contains("Save")
+            && text.contains("Cancel"),
+    );
+    let cycle = |index| {
+        let mut e = open();
+        e.settings.as_mut().unwrap().selected = index;
+        e.update(Key::Nav(Nav::Right, Mods::default()));
+        e
+    };
+    let mut e = cycle(5);
+    t.ok(
+        3614,
+        !base().config.numbers && e.config.numbers && e.layout().gutter > 0,
+    );
+    t.eq(3615, cycle(3).config.theme, "dark-terminal");
+    e.update(Key::Esc);
+    t.ok(3616, e.settings.is_none() && !e.config.numbers);
+    let button = |e: &mut Editor, index| {
+        e.settings.as_mut().unwrap().button = Some(index);
+        e.update(Key::Enter)
+    };
+    let mut e = cycle(5);
+    button(&mut e, 1);
+    t.ok(3617, !e.config.numbers && e.settings.is_none());
+    let mut e = cycle(5);
+    let fx = button(&mut e, 0);
+    t.ok(
+        3618,
+        fx == [Effect::SaveSettings] && e.settings.as_ref().is_some_and(|s| s.draft.numbers),
+    );
+    if fx == [Effect::SaveSettings] {
+        e.settings_saved(Ok(()))
+    }
+    t.ok(3619, e.settings.is_none() && e.config.numbers);
+    let mut e = base();
+    keys(&mut e, [Key::Alt('z'), Key::Ctrl(',')]);
+    t.ok(
+        3620,
+        e.settings
+            .as_ref()
+            .is_some_and(|s| ROWS[4].current(&s.draft) == 1),
+    );
+    t.ok(
+        3621,
+        button(&mut e, 0) == [Effect::SaveSettings]
+            && e.settings.as_ref().is_some_and(|s| s.draft.wrap),
+    );
 }

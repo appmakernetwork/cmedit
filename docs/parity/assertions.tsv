@@ -3566,60 +3566,60 @@ id	source	rust	assertion
 3565	test/Spec.hs	editor	Esc leaves the text alone
 3566	test/Spec.hs	editor	other open buffers contribute words
 3567	test/Spec.hs	editor	no-completions status
-3568	test/Spec.hs	-	config theme=light
-3569	test/Spec.hs	-	config theme parse clean
-3570	test/Spec.hs	-	freeze-header defaults on
-3571	test/Spec.hs	-	config freeze-header = off
-3572	test/Spec.hs	-	newEditor seeds edFreezeHeader from the config
-3573	test/Spec.hs	-	bad theme warns
-3574	test/Spec.hs	-	light tokens differ from dark
-3575	test/Spec.hs	-	themeFor maps names
-3576	test/Spec.hs	-	render follows the theme
-3577	test/Spec.hs	-	menu opens the theme picker
-3578	test/Spec.hs	-	picker focus starts on the current theme (auto)
-3579	test/Spec.hs	-	moving focus previews without committing
-3580	test/Spec.hs	-	Enter applies the focused theme
-3581	test/Spec.hs	-	picker closes after choosing
-3582	test/Spec.hs	-	menu label shows the value
-3583	test/Spec.hs	-	Esc drops the preview and keeps the old theme
-3584	test/Spec.hs	-	the Cancel button keeps the old theme too
-3585	test/Spec.hs	-	picking Cherry Blossom applies it
-3586	test/Spec.hs	-	config theme=cherry-blossom
-3587	test/Spec.hs	-	config theme=cherry shorthand
-3588	test/Spec.hs	-	cherry blossom forces an RGB background on every cell
-3589	test/Spec.hs	-	cherry blossom keyword colour differs from light theme
-3590	test/Spec.hs	-	config theme=flashbang
-3591	test/Spec.hs	-	config theme=midnight
-3592	test/Spec.hs	-	config theme=dark-terminal
-3593	test/Spec.hs	-	legacy theme=dark still parses
-3594	test/Spec.hs	-	every theme label parses back to its theme
-3595	test/Spec.hs	-	flashbang forces an RGB background on every cell
-3596	test/Spec.hs	-	midnight forces an RGB background on every cell
-3597	test/Spec.hs	-	flashbang and midnight keyword colours differ
-3598	test/Spec.hs	-	picking Flashbang applies it
-3599	test/Spec.hs	-	picking Midnight applies it
-3600	test/Spec.hs	-	picking Graphite applies it
-3601	test/Spec.hs	-	config theme=graphite
-3602	test/Spec.hs	-	graphite forces an RGB background on every cell
-3603	test/Spec.hs	-	graphite and midnight keyword colours differ
-3604	test/Spec.hs	-	graphite's bars sit below its page
-3605	test/Spec.hs	-	graphite's page is neutral (no colour cast)
-3606	test/Spec.hs	-	theme picker buttons wrap to two rows
-3607	test/Spec.hs	-	a blank line separates the wrapped button rows
-3608	test/Spec.hs	-	every picker button lands on exactly one row
-3609	test/Spec.hs	-	theme picker fits an 80-column terminal
-3610	test/Spec.hs	-	settingsSpec: every default index is in range
-3611	test/Spec.hs	-	settings opens from the File menu
-3612	test/Spec.hs	-	Ctrl+, opens settings
-3613	test/Spec.hs	-	settings has a row per spec entry and Save/Cancel
-3614	test/Spec.hs	-	cycling a row applies live (line numbers)
-3615	test/Spec.hs	-	theme row applies live
-3616	test/Spec.hs	-	Esc reverts live changes and closes
-3617	test/Spec.hs	-	Cancel button reverts too
-3618	test/Spec.hs	-	Save emits EffSaveConfig carrying the live config
-3619	test/Spec.hs	-	Save closes, keeps the setting, drops the stash
-3620	test/Spec.hs	-	rows show session-effective values (word wrap)
-3621	test/Spec.hs	-	Save persists session-effective values
+3568	test/Spec.hs	cards	config theme=light
+3569	test/Spec.hs	cards	config theme parse clean
+3570	test/Spec.hs	cards	freeze-header defaults on
+3571	test/Spec.hs	cards	config freeze-header = off
+3572	test/Spec.hs	cards	newEditor seeds edFreezeHeader from the config
+3573	test/Spec.hs	cards	bad theme warns
+3574	test/Spec.hs	cards	light tokens differ from dark
+3575	test/Spec.hs	cards	themeFor maps names
+3576	test/Spec.hs	cards	render follows the theme
+3577	test/Spec.hs	cards	menu opens the theme picker
+3578	test/Spec.hs	cards	picker focus starts on the current theme (auto)
+3579	test/Spec.hs	cards	moving focus previews without committing
+3580	test/Spec.hs	cards	Enter applies the focused theme
+3581	test/Spec.hs	cards	picker closes after choosing
+3582	test/Spec.hs	cards	menu label shows the value
+3583	test/Spec.hs	cards	Esc drops the preview and keeps the old theme
+3584	test/Spec.hs	cards	the Cancel button keeps the old theme too
+3585	test/Spec.hs	cards	picking Cherry Blossom applies it
+3586	test/Spec.hs	cards	config theme=cherry-blossom
+3587	test/Spec.hs	cards	config theme=cherry shorthand
+3588	test/Spec.hs	cards	cherry blossom forces an RGB background on every cell
+3589	test/Spec.hs	cards	cherry blossom keyword colour differs from light theme
+3590	test/Spec.hs	cards	config theme=flashbang
+3591	test/Spec.hs	cards	config theme=midnight
+3592	test/Spec.hs	cards	config theme=dark-terminal
+3593	test/Spec.hs	cards	legacy theme=dark still parses
+3594	test/Spec.hs	cards	every theme label parses back to its theme
+3595	test/Spec.hs	cards	flashbang forces an RGB background on every cell
+3596	test/Spec.hs	cards	midnight forces an RGB background on every cell
+3597	test/Spec.hs	cards	flashbang and midnight keyword colours differ
+3598	test/Spec.hs	cards	picking Flashbang applies it
+3599	test/Spec.hs	cards	picking Midnight applies it
+3600	test/Spec.hs	cards	picking Graphite applies it
+3601	test/Spec.hs	cards	config theme=graphite
+3602	test/Spec.hs	cards	graphite forces an RGB background on every cell
+3603	test/Spec.hs	cards	graphite and midnight keyword colours differ
+3604	test/Spec.hs	cards	graphite's bars sit below its page
+3605	test/Spec.hs	cards	graphite's page is neutral (no colour cast)
+3606	test/Spec.hs	cards	theme picker buttons wrap to two rows
+3607	test/Spec.hs	cards	a blank line separates the wrapped button rows
+3608	test/Spec.hs	cards	every picker button lands on exactly one row
+3609	test/Spec.hs	cards	theme picker fits an 80-column terminal
+3610	test/Spec.hs	cards	settingsSpec: every default index is in range
+3611	test/Spec.hs	cards	settings opens from the File menu
+3612	test/Spec.hs	cards	Ctrl+, opens settings
+3613	test/Spec.hs	cards	settings has a row per spec entry and Save/Cancel
+3614	test/Spec.hs	cards	cycling a row applies live (line numbers)
+3615	test/Spec.hs	cards	theme row applies live
+3616	test/Spec.hs	cards	Esc reverts live changes and closes
+3617	test/Spec.hs	cards	Cancel button reverts too
+3618	test/Spec.hs	cards	Save emits EffSaveConfig carrying the live config
+3619	test/Spec.hs	cards	Save closes, keeps the setting, drops the stash
+3620	test/Spec.hs	cards	rows show session-effective values (word wrap)
+3621	test/Spec.hs	cards	Save persists session-effective values
 3622	test/Spec.hs	-	wheel-left decodes
 3623	test/Spec.hs	-	wheel-right decodes
 3624	test/Spec.hs	-	shift+wheel pans right
